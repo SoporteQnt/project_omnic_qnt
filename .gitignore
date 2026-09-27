@@ -10,3 +10,5 @@ config/credentials.json
 
 downloads/
 app.db
+app_log.txt
+app_log.txt.*

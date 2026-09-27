@@ -1,6 +1,7 @@
 import csv
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import shutil
 import threading
@@ -100,6 +101,11 @@ def get_authorization_headers(server_name: str | None = None):
 LOG_FORMAT = "%(asctime)s - %(levelname)s - %(message)s"
 LOG_DATEFMT = "%Y-%m-%d %H:%M:%S"
 LOG_MAX_LINES = 3000
+# app_log.txt: todo lo que sale en consola; 5 MB por archivo, 10 respaldos
+# (app_log.txt.1 ... .10), ~50 MB en total.
+APP_LOG_FILE = BASE_DIR / "app_log.txt"
+APP_LOG_MAX_BYTES = 5 * 1024 * 1024
+APP_LOG_BACKUPS = 10
 ACTIVITY_LOG_MAX_LINES = 300
 _log_io_lock = threading.Lock()
 _activity_log: deque[str] = deque(maxlen=ACTIVITY_LOG_MAX_LINES)
@@ -151,6 +157,25 @@ def _configure_logging() -> None:
         activity_handler = ActivityLogHandler()
         activity_handler.setFormatter(formatter)
         root.addHandler(activity_handler)
+
+    # -----------------------------
+    # Archivo con todo lo de la consola (scanner, cargas Wolkvox, errores).
+    # El tablero solo guarda en memoria las últimas líneas (~1 hora) y se
+    # borra al reiniciar; este archivo queda como historial. Rota por tamaño.
+    # -----------------------------
+    if not any(
+        isinstance(h, RotatingFileHandler)
+        and Path(h.baseFilename).resolve() == APP_LOG_FILE.resolve()
+        for h in root.handlers
+    ):
+        app_file_handler = RotatingFileHandler(
+            str(APP_LOG_FILE),
+            maxBytes=APP_LOG_MAX_BYTES,
+            backupCount=APP_LOG_BACKUPS,
+            encoding="utf-8",
+        )
+        app_file_handler.setFormatter(formatter)
+        root.addHandler(app_file_handler)
 
     # ==================================================
     # LOGGER EXECUTION
