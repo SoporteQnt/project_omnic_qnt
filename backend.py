@@ -662,20 +662,25 @@ def execute_pending_tasks():
 
 
 # =============Elimina datos de las campñas============================
+# Servidores activos (los blasters están inactivos temporalmente).
+SERVIDORES_LIMPIEZA_DIARIA = [
+    "operacion-interna",
+    "qnt_digital",
+]
+
+
 def limpiar_campanas_wolkvox_diario():
-    """Limpia todas las campañas detenidas en Wolkvox a las 7 p. m."""
+    """
+    Cierre diario (20:00): detiene las campañas en play y limpia todas las
+    campañas de los servidores activos, para liberar los cupos y no dejar
+    registros de un día para otro. Si detener falla, igual se intenta limpiar.
+    """
     from auto_campaign_executor import _get_base_url_wolkvox
 
-    servidores = [
-        "operacion-interna",
-        "qnt_digital",
-        "qnt_juridico_blaster",
-        "qnt_cobro_blaster",
-        "Qnt_RBK_blaster",
-        "Qnt_recaudo_blaster",
-    ]
+    servidores = SERVIDORES_LIMPIEZA_DIARIA
 
     total_limpiadas = 0
+    total_detenidas = 0
 
     from modo_prueba import motivo_bloqueo_servidor
 
@@ -709,9 +714,22 @@ def limpiar_campanas_wolkvox_diario():
                     records = str(camp.get("records", "0")).strip()
                     type_campaign = str(camp.get("type_campaign", "predictive")).strip()
 
-                    # 🆕 Solo detenidas
+                    # En play: detener primero (misma acción que el botón "Detener").
                     if status != "stopped":
-                        continue
+                        stop_resp = requests.put(
+                            f"{base_url}/api/v2/campaign.php",
+                            params={"api": "stop", "campaign_id": campaign_id},
+                            headers={"wolkvox-token": token},
+                            timeout=60,
+                        )
+                        if stop_resp.ok:
+                            total_detenidas += 1
+                            logger.info(f"⏹️ {camp.get('campaign_name')} (ID={campaign_id}) detenida (estado '{status}')")
+                        else:
+                            logger.warning(
+                                f"⏹️ No se pudo detener {campaign_id} (estado '{status}'): "
+                                f"HTTP {stop_resp.status_code}; se intenta limpiar igual"
+                            )
 
                     logger.info(f"🧹 Limpiando {camp.get('campaign_name')} (ID={campaign_id})")
 
@@ -738,7 +756,10 @@ def limpiar_campanas_wolkvox_diario():
             except Exception as e:
                 logger.warning(f"❌ Error en {servidor}: {e}")
 
-        logger.info(f"🏁 Limpieza diaria Wolkvox finalizada. Total limpiadas: {total_limpiadas}")
+        logger.info(
+            f"🏁 Limpieza diaria Wolkvox finalizada. Detenidas: {total_detenidas}, "
+            f"limpiadas: {total_limpiadas}"
+        )
 
 
 servidores = [
