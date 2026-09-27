@@ -624,10 +624,20 @@ def run_auto_campaign(campaign_id: int) -> dict:
                 campaign.server_name,
             )
 
-        # 0.2 Una sola carga a la vez por campaña: si ya hay otra en curso,
+        # 0.3 Una sola carga a la vez por campaña: si ya hay otra en curso,
         # fallo controlado sin limpiar ni cargar.
-        motivo_reserva = None
+        # 0.2 Horario de contacto (horario_contacto.py): fuera de la ventana no
+        # se detiene, limpia ni carga nada.
+        motivo_horario = None
         if not motivo_copia and not motivo_servidor:
+            from horario_contacto import motivo_fuera_de_horario
+            import pytz
+            motivo_horario = motivo_fuera_de_horario(
+                datetime.now(pytz.timezone("America/Bogota"))
+            )
+
+        motivo_reserva = None
+        if not motivo_copia and not motivo_servidor and not motivo_horario:
             from wolkvox_filtros import CargaEnCurso, reservar_carga
             try:
                 clave_reserva = reservar_carga(campaign.server_name, campaign.wolkvox_campaign_id)
@@ -646,6 +656,10 @@ def run_auto_campaign(campaign_id: int) -> dict:
             error_message = (
                 f"{motivo_servidor} Carga cancelada: no se limpió ni se envió ningún registro."
             )
+            _log(f"⛔ {error_message}", level="ERROR")
+            limpieza_fallida = True
+        elif motivo_horario:
+            error_message = f"{motivo_horario} Carga cancelada: no se limpió ni se envió nada."
             _log(f"⛔ {error_message}", level="ERROR")
             limpieza_fallida = True
         elif motivo_reserva:

@@ -2828,11 +2828,20 @@ def numero_a_letras_es(numero):
 def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
                    detener_antes_de_limpiar=False):
     """
-    Una sola carga a la vez por campaña: si ya hay otra carga en curso a la
-    misma campaña del mismo servidor, lanza CargaEnCurso sin tocar Wolkvox.
+    Antes de tocar Wolkvox:
+      - Horario de contacto (horario_contacto.py): fuera de la ventana lanza
+        FueraDeHorario.
+      - Una sola carga a la vez por campaña: si ya hay otra carga en curso a
+        la misma campaña del mismo servidor, lanza CargaEnCurso.
     El trabajo lo hace _cargue_wolkvox_reservado.
     """
     from wolkvox_filtros import reservar_carga, liberar_carga
+    from horario_contacto import FueraDeHorario, motivo_fuera_de_horario
+
+    # Horario de contacto (todas las cargas): fuera de la ventana no se toca Wolkvox.
+    motivo_horario = motivo_fuera_de_horario(datetime.now(COLOMBIA_TZ))
+    if motivo_horario:
+        raise FueraDeHorario(f"{motivo_horario} No se limpió ni se envió nada.")
 
     clave = reservar_carga(campaign.server_name, campaign.wolkvox_campaign_id)
     try:
@@ -3606,21 +3615,38 @@ def execute_wolkvox_schedule():
                             )
                             continue
 
+                    # Hora efectiva de hoy según el horario de contacto
+                    # (p. ej. 07:00 → 08:00 el sábado; None = hoy no se carga).
+                    from horario_contacto import hora_de_carga_efectiva, motivo_fuera_de_horario
+                    hora_efectiva = hora_de_carga_efectiva(ahora.date(), prog.hora_inicio)
+                    if hora_efectiva is None:
+                        logger.info(
+                            f"   🌙 Recurrente #{prog.id} '{prog.nombre}': hoy no se carga "
+                            f"(domingo, festivo o fuera del horario de contacto)"
+                        )
+                        continue
+
                     # Estado: aún no es la hora
-                    if prog.hora_inicio and hora_actual < prog.hora_inicio:
-                        h_ini, m_ini = map(int, prog.hora_inicio.split(":"))
+                    if hora_actual < hora_efectiva:
+                        h_ini, m_ini = map(int, hora_efectiva.split(":"))
                         h_act, m_act = map(int, hora_actual.split(":"))
                         delta_min = (h_ini * 60 + m_ini) - (h_act * 60 + m_act)
                         logger.info(
                             f"   ⏰ Recurrente #{prog.id} '{prog.nombre}': "
-                            f"hora={prog.hora_inicio} (en {delta_min} min)"
+                            f"hora={hora_efectiva} (en {delta_min} min)"
                         )
+                        continue
+
+                    # Estado: ya cerró la ventana de hoy
+                    motivo_horario = motivo_fuera_de_horario(ahora)
+                    if motivo_horario:
+                        logger.info(f"   🌙 Recurrente #{prog.id} '{prog.nombre}': {motivo_horario}")
                         continue
 
                     # Estado: LISTA para ejecutar
                     logger.info(
                         f"   ✅ Recurrente #{prog.id} '{prog.nombre}': "
-                        f"LISTA para ejecutar (hora={prog.hora_inicio})"
+                        f"LISTA para ejecutar (hora={hora_efectiva})"
                     )
 
                 except Exception as e:
@@ -3743,6 +3769,14 @@ def execute_wolkvox_schedule():
                             f"hora_inicio={prog.hora_inicio}, "
                             f"hora_fin={prog.hora_fin}, hora_actual={hora_actual}"
                         )
+
+                    # 2.4 Horario de contacto (horario_contacto.py): fuera de la
+                    # ventana (domingo, festivo, antes de abrir o después de cerrar)
+                    # no se intenta ni se cuenta el intento; se espera.
+                    from horario_contacto import motivo_fuera_de_horario
+                    motivo_horario = motivo_fuera_de_horario(ahora)
+                    if motivo_horario:
+                        continue
 
                     # 2.5 Límite de intentos: máximo 2 por día y 10 min entre ellos.
                     # El intento se guarda ANTES de cargar, para que cuente aunque

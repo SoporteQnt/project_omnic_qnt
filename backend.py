@@ -1164,6 +1164,20 @@ scheduler.add_job(
     id="limpiar_campanas_wolkvox_diario",
     replace_existing=True,
 )
+# Cierre del horario de contacto (horario_contacto.py): al terminar la ventana
+# se detienen y limpian todas las campañas (la de las 20:00 queda de respaldo).
+scheduler.add_job(
+    limpiar_campanas_wolkvox_diario,
+    trigger=CronTrigger(day_of_week="mon-fri", hour=19, minute=0),
+    id="cierre_horario_contacto_semana",
+    replace_existing=True,
+)
+scheduler.add_job(
+    limpiar_campanas_wolkvox_diario,
+    trigger=CronTrigger(day_of_week="sat", hour=15, minute=0),
+    id="cierre_horario_contacto_sabado",
+    replace_existing=True,
+)
 logger.info(
     f"Scheduler de campañas iniciado: cada {_initial_interval} segundos"
 )
