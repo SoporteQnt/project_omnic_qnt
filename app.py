@@ -4187,6 +4187,13 @@ def editar_programacion(prog_id):
             "campos_ignorados": campos_ignorados,
         }), 400
 
+    # Simple: fecha_programada y hora_inicio con la misma hora.
+    from wolkvox_programaciones import sincronizar_hora_simple
+    motivo_sincronia = sincronizar_hora_simple(prog, campos_actualizados)
+    if motivo_sincronia:
+        db.session.rollback()
+        return jsonify({"success": False, "error": motivo_sincronia}), 400
+
     # Simple que queda ejecutable: hora_fin posterior a la hora de inicio y a la
     # hora actual (si no, se cerraría sola en el siguiente minuto sin cargar).
     campos_de_horario = ('fecha_programada', 'hora_inicio', 'hora_fin', 'estado', 'tipo_programacion')

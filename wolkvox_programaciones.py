@@ -130,6 +130,46 @@ def motivo_horario_invalido_simple(fecha, hora_inicio, hora_fin, ahora):
     return None
 
 
+def sincronizar_hora_simple(prog, campos_actualizados):
+    """
+    Programación simple editada: fecha_programada y hora_inicio deben tener la
+    misma hora (el buscador usa una u otra según el caso).
+      - Si cambió fecha_programada, hora_inicio toma su hora.
+      - Si cambió solo hora_inicio, se ajusta la hora de fecha_programada.
+      - Si llegaron las dos con horas distintas, es un error.
+    Devuelve el mensaje de error o None. No hace nada con las recurrentes
+    (no usan fecha_programada) ni si no hay fecha_programada.
+    """
+    if getattr(prog, "tipo_programacion", None) != "simple":
+        return None
+    fecha = _sin_zona(getattr(prog, "fecha_programada", None))
+    cambio_fecha = "fecha_programada" in campos_actualizados
+    cambio_hora = "hora_inicio" in campos_actualizados
+
+    if cambio_hora:
+        try:
+            h, m = (int(x) for x in str(prog.hora_inicio).split(":"))
+            if not (0 <= h <= 23 and 0 <= m <= 59) or len(str(prog.hora_inicio)) != 5:
+                raise ValueError
+        except (TypeError, ValueError):
+            return "Formato de hora de inicio inválido. Use HH:MM."
+
+    if fecha is None:
+        return None
+
+    hora_de_fecha = fecha.strftime("%H:%M")
+    if cambio_fecha and cambio_hora and prog.hora_inicio != hora_de_fecha:
+        return (
+            f"La hora de inicio ({prog.hora_inicio}) no coincide con la hora de la "
+            f"fecha programada ({hora_de_fecha}). Envíe solo una de las dos o la misma hora."
+        )
+    if cambio_fecha:
+        prog.hora_inicio = hora_de_fecha
+    elif cambio_hora:
+        prog.fecha_programada = fecha.replace(hour=h, minute=m, second=0, microsecond=0)
+    return None
+
+
 ESTADO_EN_CURSO = "en_curso"
 
 

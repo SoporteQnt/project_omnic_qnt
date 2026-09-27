@@ -689,8 +689,9 @@
     
     // Fecha programada
     if (data.fecha_programada) {
-      const fecha = new Date(data.fecha_programada);
-      document.getElementById('editFechaProgramada').value = fecha.toISOString().slice(0, 16);
+      // La fecha viene en hora de Colombia sin zona: se usa tal cual.
+      // (toISOString la pasaba a UTC y cada guardado corría la hora +5 h.)
+      document.getElementById('editFechaProgramada').value = String(data.fecha_programada).slice(0, 16);
     } else {
       document.getElementById('editFechaProgramada').value = '';
     }
