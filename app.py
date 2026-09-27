@@ -2765,7 +2765,9 @@ def numero_a_letras_es(numero):
         return resultado
 
     def _apocope(texto):
-        """Ajusta 'uno' -> 'un' antes de 'mil' o 'millón'."""
+        """Ajusta 'uno' -> 'un' ('veintiuno' -> 'veintiún') antes de 'mil' o 'millón'."""
+        if texto.endswith("veintiuno"):
+            return texto[:-9] + "veintiún"
         if texto.endswith("uno"):
             return texto[:-3] + "un"
         if texto == "uno":
