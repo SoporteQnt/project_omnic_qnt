@@ -468,86 +468,10 @@ function actualizarDashboard() {
                                 </tr>
                             `;
                         }).join('');
-                        // ========== DELEGACIÓN DE EVENTOS (una sola vez, fuera del .then) ==========
-                        // ============================================
-                        // MANEJADOR DE EVENTOS PARA BOTONES (ACTUALIZADO)
-                        // ============================================
-                        document.getElementById('campaignTableBody').addEventListener('click', async function(e) {
-                            const btn = e.target.closest('.btn-start-campaign, .btn-stop-campaign, .btn-clear-campaign');
-                            if (!btn) return;
-                            
-                            // Obtener datos del botón (directamente de Wolkvox)
-                            const campaignId = btn.dataset.campaignId;  // ← ID de Wolkvox (ej: "20717")
-                            const server = btn.dataset.server || '';    // ← Servidor (ej: "wv0016")
-                            
-                            // Validar
-                            if (!campaignId || campaignId === 'undefined' || campaignId === 'null') {
-                                showToast('❌ No se pudo identificar la campaña (ID inválido)', 'danger');
-                                return;
-                            }
-                            
-                            if (!server) {
-                                showToast('❌ No se pudo identificar el servidor', 'danger');
-                                return;
-                            }
-                            
-                            // Determinar acción
-                            let url, method, confirmMsg, successMsg;
-                            
-                            if (btn.classList.contains('btn-start-campaign')) {
-                                url = `/api/campaigns/${campaignId}/start`;  // 
-                                method = 'POST';
-                                confirmMsg = `¿Iniciar la campaña ${campaignId} en ${server}?`;
-                                successMsg = '✅ Campaña iniciada correctamente';
-                            } else if (btn.classList.contains('btn-stop-campaign')) {
-                                url = `/api/campaigns/${campaignId}/stop`;   //
-                                method = 'POST';
-                                confirmMsg = `¿Detener la campaña ${campaignId} en ${server}?`;
-                                successMsg = '⏹️ Campaña detenida correctamente';
-                            } else if (btn.classList.contains('btn-clear-campaign')) {
-                                url = `/api/campaigns/${campaignId}/clear`;  // 
-                                method = 'DELETE';
-                                confirmMsg = `¿Limpiar todos los registros de la campaña ${campaignId} en ${server}?`;
-                                successMsg = '🧹 Campaña limpiada correctamente';
-                            } else {
-                                return;
-                            }
-                            
-                            // Confirmar
-                            if (!confirm(confirmMsg)) return;
-                            
-                            // Ejecutar
-                            try {
-                                setLoading(btn, true);
-                                
-                                const resp = await fetch(url, {
-                                    method: method,
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ 
-                                        server_name: server,
-                                        campaign_id: campaignId
-                                    })
-                                });
-                                
-                                const data = await resp.json();
-                                
-                                if (data.success) {
-                                    showToast(successMsg, 'success');
-                                    showResult(true, data.message || successMsg);
-                                    // Recargar dashboard
-                                    setTimeout(actualizarDashboard, 1000);
-                                } else {
-                                    showToast('❌ ' + (data.message || 'Error en la operación'), 'danger');
-                                    showResult(false, data.message || 'Error en la operación');
-                                }
-                            } catch (err) {
-                                console.error('❌ Error:', err);
-                                showToast('❌ Error: ' + err.message, 'danger');
-                                showResult(false, '❌ Error: ' + err.message);
-                            } finally {
-                                setLoading(btn, false);
-                            }
-                        });
+                        // Los clics de los botones los atiende manejarClicCampana, que se
+                        // registra UNA sola vez al cargar la página (ver INICIALIZACIÓN).
+                        // Antes se registraba aquí en cada refresco y un clic enviaba la
+                        // orden varias veces.
                                                 
                         
                     } else {
@@ -574,6 +498,87 @@ function actualizarDashboard() {
                 if (icon) icon.classList.remove('fa-spin');
             }
         });
+}
+
+// ========== CLICS EN LOS BOTONES DE LA TABLA (iniciar / detener / limpiar) ==========
+// Se registra una sola vez sobre #campaignTableBody (ver INICIALIZACIÓN): la tabla
+// solo cambia su contenido, así que un único manejador atiende todas las filas.
+async function manejarClicCampana(e) {
+    const btn = e.target.closest('.btn-start-campaign, .btn-stop-campaign, .btn-clear-campaign');
+    if (!btn) return;
+    if (btn.disabled) return;  // ya hay una petición en curso para este botón
+
+    // Obtener datos del botón (directamente de Wolkvox)
+    const campaignId = btn.dataset.campaignId;  // ← ID de Wolkvox (ej: "20717")
+    const server = btn.dataset.server || '';    // ← Servidor (ej: "wv0016")
+
+    // Validar
+    if (!campaignId || campaignId === 'undefined' || campaignId === 'null') {
+        showToast('❌ No se pudo identificar la campaña (ID inválido)', 'danger');
+        return;
+    }
+
+    if (!server) {
+        showToast('❌ No se pudo identificar el servidor', 'danger');
+        return;
+    }
+
+    // Determinar acción
+    let url, method, confirmMsg, successMsg;
+
+    if (btn.classList.contains('btn-start-campaign')) {
+        url = `/api/campaigns/${campaignId}/start`;
+        method = 'POST';
+        confirmMsg = `¿Iniciar la campaña ${campaignId} en ${server}?`;
+        successMsg = '✅ Campaña iniciada correctamente';
+    } else if (btn.classList.contains('btn-stop-campaign')) {
+        url = `/api/campaigns/${campaignId}/stop`;
+        method = 'POST';
+        confirmMsg = `¿Detener la campaña ${campaignId} en ${server}?`;
+        successMsg = '⏹️ Campaña detenida correctamente';
+    } else if (btn.classList.contains('btn-clear-campaign')) {
+        url = `/api/campaigns/${campaignId}/clear`;
+        method = 'DELETE';
+        confirmMsg = `¿Limpiar todos los registros de la campaña ${campaignId} en ${server}?`;
+        successMsg = '🧹 Campaña limpiada correctamente';
+    } else {
+        return;
+    }
+
+    // Confirmar
+    if (!confirm(confirmMsg)) return;
+
+    // Ejecutar
+    try {
+        setLoading(btn, true);
+
+        const resp = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                server_name: server,
+                campaign_id: campaignId
+            })
+        });
+
+        const data = await resp.json();
+
+        if (data.success) {
+            showToast(successMsg, 'success');
+            showResult(true, data.message || successMsg);
+            // Recargar dashboard
+            setTimeout(actualizarDashboard, 1000);
+        } else {
+            showToast('❌ ' + (data.message || 'Error en la operación'), 'danger');
+            showResult(false, data.message || 'Error en la operación');
+        }
+    } catch (err) {
+        console.error('❌ Error:', err);
+        showToast('❌ Error: ' + err.message, 'danger');
+        showResult(false, '❌ Error: ' + err.message);
+    } finally {
+        setLoading(btn, false);
+    }
 }
 
 // ========== FUNCIÓN PARA CARGAR LOGS ==========
@@ -612,7 +617,13 @@ document.addEventListener('DOMContentLoaded', function() {
     } else {
         console.error('❌ No se encontró el botón #btnRefreshCampaigns');
     }
-    
+
+    // Botones de la tabla: un solo manejador para toda la vida de la página.
+    const tablaCampanas = document.getElementById('campaignTableBody');
+    if (tablaCampanas) {
+        tablaCampanas.addEventListener('click', manejarClicCampana);
+    }
+
     actualizarDashboard();
     cargarLogs();
 });

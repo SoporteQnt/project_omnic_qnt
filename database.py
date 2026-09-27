@@ -52,12 +52,32 @@ def _ensure_auto_campaign_columns():
     db.session.commit()
 
 
+def _ensure_programacion_campana_columns():
+    """Agrega columnas nuevas a programaciones_campanas (Wolkvox) si la tabla ya existía."""
+    inspector = inspect(db.engine)
+    if "programaciones_campanas" not in inspector.get_table_names():
+        return
+
+    existing = {col["name"] for col in inspector.get_columns("programaciones_campanas")}
+    migrations = {
+        "ultimo_error": "ALTER TABLE programaciones_campanas ADD COLUMN ultimo_error TEXT",
+        "intentos_hoy": "ALTER TABLE programaciones_campanas ADD COLUMN intentos_hoy INTEGER DEFAULT 0",
+        "fecha_ultimo_intento": "ALTER TABLE programaciones_campanas ADD COLUMN fecha_ultimo_intento DATETIME",
+        "campaign_type": "ALTER TABLE programaciones_campanas ADD COLUMN campaign_type VARCHAR(50) DEFAULT 'predictive'",
+    }
+    for column, ddl in migrations.items():
+        if column not in existing:
+            db.session.execute(text(ddl))
+    db.session.commit()
+
+
 def init_db(app):
     db.init_app(app)
     with app.app_context():
         db.create_all()
         _ensure_campaign_columns()
         _ensure_auto_campaign_columns()
+        _ensure_programacion_campana_columns()
 
 
 class ScheduledCSV(db.Model):
@@ -219,6 +239,12 @@ class ProgramacionCampana(db.Model):
     total_destinatarios = db.Column(db.Integer, default=0)
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
     fecha_actualizacion = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    # Tipo de campaña en Wolkvox (predictive / preview) para el add_record.
+    campaign_type = db.Column(db.String(50), default='predictive')
+    # Reintentos (ver wolkvox_programaciones.py)
+    ultimo_error = db.Column(db.Text, nullable=True)
+    intentos_hoy = db.Column(db.Integer, default=0)
+    fecha_ultimo_intento = db.Column(db.DateTime, nullable=True)
 class ProgramacionSms(db.Model):
     __tablename__ = 'programaciones_sms'
 

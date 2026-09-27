@@ -1,0 +1,365 @@
+"""
+Filtros para el cargue a Wolkvox. No importan Flask ni abren conexiones:
+el cliente de BigQuery se recibe como parámetro, para poder probarlos
+con datos falsos y sin red.
+"""
+
+import json
+import math
+import re
+from decimal import Decimal, InvalidOperation
+
+# Teléfonos adicionales del registro Wolkvox que se vacían si están en tutelas.
+# (tel1 es el principal: si está bloqueado se excluye el registro completo.)
+CAMPOS_TELEFONO_ADICIONALES = ("tel2", "tel3", "tel4", "recall_telephone")
+
+QUERY_TUTELAS = """
+    SELECT DISTINCT Telefono AS telefono
+    FROM `capable-arbor-209819.Tablas_Reporteria.Telefonos_Tutela`
+    WHERE Telefono IS NOT NULL
+      AND Telefono != ''
+"""
+
+
+class ErrorTutelas(RuntimeError):
+    """No se pudo obtener la lista de tutelas: la carga debe cancelarse."""
+
+
+_VACIOS = ("nan", "None", "NaT", "NoneType", "")
+_TEXTO_ENTERO_CON_CEROS = re.compile(r"^(-?\d+)\.0{1,2}$")
+
+
+def monto_texto_para_wolkvox(valor) -> str:
+    """
+    Monto en cifras para opt4/opt7 de Wolkvox: sin '.0' cuando es entero.
+      - int / float / Decimal (y numéricos de numpy): sin parte decimal →
+        '100000'; con decimales reales → igual que antes (str del valor).
+      - Texto: solo '100000.0' / '100000.00' → '100000'. Cualquier otro texto
+        (incluido '100.000', que puede ser separador de miles) queda igual.
+      - None, NaN, 'nan', 'None', 'NaT' o vacío → '' (como _clean).
+    """
+    if valor is None or isinstance(valor, bool):
+        return "" if valor is None else str(valor)
+    if isinstance(valor, float):
+        if math.isnan(valor) or math.isinf(valor):
+            return ""
+        return str(int(valor)) if valor.is_integer() else str(valor)
+    if isinstance(valor, Decimal):
+        if not valor.is_finite():
+            return ""
+        return str(int(valor)) if valor == valor.to_integral_value() else str(valor)
+    texto = str(valor).strip()
+    if texto in _VACIOS:
+        return ""
+    coincide = _TEXTO_ENTERO_CON_CEROS.match(texto)
+    return coincide.group(1) if coincide else texto
+
+
+def monto_a_entero(valor):
+    """
+    Parte entera (truncada) de un monto, o None si no se puede interpretar.
+
+    - int / float / Decimal (y los numéricos de pandas/numpy): se toma la parte
+      entera; 100000.0 → 100000 (antes el punto se borraba y daba 1000000).
+    - Texto: '100000.0' o '100000,50' → decimal; '100.000' o '1,500,000' →
+      separador de miles (grupos de 3 y el primero de 1 a 3 dígitos); con '.'
+      y ',' a la vez, el último es el decimal. Formato ambiguo o inválido → None.
+    """
+    if valor is None or isinstance(valor, bool):
+        return None
+    if isinstance(valor, int):
+        return valor
+    if isinstance(valor, float):
+        return None if (math.isnan(valor) or math.isinf(valor)) else int(valor)
+    if isinstance(valor, Decimal):
+        return int(valor) if valor.is_finite() else None
+
+    texto = str(valor).strip().replace(" ", "").replace("$", "")
+    signo = ""
+    if texto[:1] in ("+", "-"):
+        signo = "-" if texto[0] == "-" else ""
+        texto = texto[1:]
+    if not texto:
+        return None
+
+    if "," in texto and "." in texto:
+        decimal_sep = "," if texto.rfind(",") > texto.rfind(".") else "."
+        miles_sep = "." if decimal_sep == "," else ","
+        entero, _, decimales = texto.rpartition(decimal_sep)
+        grupos = entero.split(miles_sep)
+        if not (1 <= len(grupos[0]) <= 3 and all(len(g) == 3 for g in grupos[1:])):
+            return None
+        texto = "".join(grupos) + "." + decimales
+    elif "," in texto or "." in texto:
+        sep = "," if "," in texto else "."
+        partes = texto.split(sep)
+        es_miles = 1 <= len(partes[0]) <= 3 and len(partes) >= 2 and all(len(p) == 3 for p in partes[1:])
+        if len(partes) == 2 and (len(partes[1]) <= 2 or len(partes[0]) > 3):
+            texto = partes[0] + "." + partes[1]  # decimal: 100000.0, 100000,50, 100000.000
+        elif es_miles:
+            texto = "".join(partes)  # miles: 100.000, 1,500,000
+        else:
+            return None
+
+    try:
+        numero = Decimal(signo + texto)
+    except InvalidOperation:
+        return None
+    return int(numero) if numero.is_finite() else None
+
+
+LARGO_MAX_RESPUESTA = 300
+
+# Respuesta de Wolkvox a clear_campaign cuando la campaña ya está vacía
+# (confirmada con la campaña de prueba 20213):
+#   HTTP 404  {"code": "404", "error": "Not Found",
+#              "msg": "The campaign records have not been deleted, please validate the data"}
+FRASE_CAMPANA_YA_VACIA = "have not been deleted"
+
+# Segundos de espera entre limpiar la campaña (clear_campaign) y cargar
+# (add_record). Wolkvox responde 202 ("aceptado"): puede terminar de limpiar
+# después, y sin esta pausa podría borrar parte de lo recién cargado. La usan
+# las recurrentes (detener + limpiar + cargar) y AutoCampaign. 0 = sin espera.
+ESPERA_TRAS_LIMPIAR_SEGUNDOS = 3
+
+
+def respuesta_campana_ya_vacia(status_code, texto) -> bool:
+    """
+    True solo si clear_campaign respondió HTTP 404 con un JSON cuyo 'code' es
+    "404" y cuyo 'msg' contiene 'have not been deleted': la campaña ya estaba
+    vacía. Cualquier otro 404 (p. ej. una página 'Not Found' sin ese JSON) o
+    cualquier otro código no cuenta.
+    """
+    if status_code != 404:
+        return False
+    try:
+        cuerpo = json.loads(texto or "")
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(cuerpo, dict):
+        return False
+    if str(cuerpo.get("code", "")).strip() != "404":
+        return False
+    return FRASE_CAMPANA_YA_VACIA in str(cuerpo.get("msg", "")).lower()
+
+
+def resumen_respuesta_segura(texto, token=None, largo_max=LARGO_MAX_RESPUESTA) -> str:
+    """
+    Texto de una respuesta de Wolkvox apto para el registro:
+      - una sola línea (saltos y espacios repetidos se colapsan),
+      - el token, si aparece, se reemplaza por ***,
+      - toda secuencia de 7 o más dígitos se enmascara como [num]
+        (teléfonos, documentos),
+      - se recorta a largo_max caracteres.
+    """
+    limpio = " ".join(str(texto if texto is not None else "").split())
+    token = str(token or "").strip()
+    if token:
+        limpio = limpio.replace(token, "***")
+    limpio = re.sub(r"\d{7,}", "[num]", limpio)
+    if len(limpio) > largo_max:
+        limpio = limpio[: largo_max - 3] + "..."
+    return limpio or "(vacía)"
+
+
+_TEXTO_TELEFONO_CON_CEROS = re.compile(r"^(\+?\d+)\.0+$")
+
+
+def digitos_telefono(valor) -> str:
+    """
+    Solo los dígitos de un teléfono. Un valor que llegó como número desde
+    BigQuery/pandas (3001234567.0, o el texto '3001234567.0') se lee como
+    '3001234567' y no como '30012345670'.
+    """
+    if valor is None or isinstance(valor, bool):
+        return ""
+    if isinstance(valor, float):
+        if math.isnan(valor) or math.isinf(valor):
+            return ""
+        if valor.is_integer():
+            return str(int(valor))
+    if isinstance(valor, Decimal):
+        if not valor.is_finite():
+            return ""
+        if valor == valor.to_integral_value():
+            return str(int(valor))
+    texto = str(valor).strip()
+    coincide = _TEXTO_TELEFONO_CON_CEROS.match(texto)
+    if coincide:
+        texto = coincide.group(1)
+    return re.sub(r'[^0-9]', '', texto)
+
+
+def telefono_sin_decimal(valor) -> str:
+    """
+    Para tel2/tel3/tel4: igual que antes (texto limpio), pero sin el '.0' de un
+    teléfono que llegó como número (3001234567.0 → '3001234567'). Cualquier
+    otro formato de texto queda igual. Vacíos/NaN → ''.
+    """
+    if valor is None:
+        return ""
+    if isinstance(valor, (float, Decimal)):
+        if isinstance(valor, float) and (math.isnan(valor) or math.isinf(valor)):
+            return ""
+        if isinstance(valor, Decimal) and not valor.is_finite():
+            return ""
+        entero = valor.is_integer() if isinstance(valor, float) else valor == valor.to_integral_value()
+        return str(int(valor)) if entero else str(valor)
+    texto = str(valor).strip()
+    if texto in _VACIOS_TELEFONO:
+        return ""
+    coincide = _TEXTO_TELEFONO_CON_CEROS.match(texto)
+    return coincide.group(1) if coincide else texto
+
+
+_VACIOS_TELEFONO = ("nan", "None", "NaT", "NoneType", "")
+
+
+def telefono_para_comparar(valor) -> str:
+    """Deja solo dígitos y quita el prefijo 57 en números de 12 dígitos."""
+    telefono = digitos_telefono(valor)
+    if telefono.startswith('57') and len(telefono) == 12:
+        telefono = telefono[2:]
+    return telefono
+
+
+def filtrar_duplicados(registros, telefono_col, telefonos_dup):
+    """Devuelve los registros cuyo teléfono NO está en telefonos_dup."""
+    return [
+        r for r in registros
+        if telefono_para_comparar(r.get(telefono_col, '')) not in telefonos_dup
+    ]
+
+
+def normalizar_telefono(telefono):
+    """
+    Normaliza un teléfono para comparación en lista negra
+    - Elimina caracteres no numéricos
+    - Elimina prefijo 57 y +57
+    - Maneja diferentes formatos (celulares, fijos, etc.)
+    """
+    if not telefono:
+        return ""
+
+    # 1. Eliminar caracteres no numéricos (sin el '.0' de un número leído como float)
+    limpio = digitos_telefono(telefono)
+
+    if not limpio:
+        return ""
+
+    # 2. Eliminar prefijo 57 (si existe)
+    if limpio.startswith('57'):
+        limpio = limpio[2:]
+
+    # 3. Eliminar prefijo +57 (por si acaso, después de limpiar)
+    if limpio.startswith('57'):
+        limpio = limpio[2:]
+
+    # 4. Si tiene 9 al inicio y más de 10 dígitos, quitar el 9
+    if len(limpio) > 10 and limpio.startswith('9'):
+        limpio = limpio[1:]
+
+    # 5. Si tiene 10 dígitos, es celular colombiano
+    if len(limpio) == 10:
+        return limpio
+
+    # 6. Si tiene 7 dígitos, es fijo (asumimos Bogotá, código 1)
+    if len(limpio) == 7:
+        return f"1{limpio}"
+
+    # 7. Si tiene 8 dígitos, es fijo con código de ciudad
+    if len(limpio) == 8:
+        return limpio
+
+    # 8. Otros casos, devolver el número limpio sin modificar
+    return limpio
+
+
+def construir_blacklist(telefonos) -> set:
+    """Arma el set de teléfonos bloqueados (normalizados + variantes con 57)."""
+    blacklist = set()
+    for telefono in telefonos:
+        normalizado = normalizar_telefono(telefono)
+
+        if normalizado:
+            # Guardar el teléfono normalizado
+            blacklist.add(normalizado)
+
+            # Guardar variantes para comparación flexible
+            if len(normalizado) == 10:
+                # Celular con prefijo 57
+                blacklist.add(f"57{normalizado}")
+            elif len(normalizado) == 7:
+                # Fijo con prefijo 57 + código de ciudad
+                blacklist.add(f"571{normalizado}")
+            elif len(normalizado) == 8:
+                # Fijo con prefijo 57
+                blacklist.add(f"57{normalizado}")
+    return blacklist
+
+
+def cargar_blacklist_tutelas(client) -> set:
+    """
+    Consulta Telefonos_Tutela y devuelve el set de teléfonos bloqueados.
+    Lanza ErrorTutelas si no hay cliente o si la consulta falla: nunca
+    devuelve un set vacío por error, para no cargar teléfonos con tutela.
+    """
+    if client is None:
+        raise ErrorTutelas("No hay conexión a BigQuery para consultar la lista de tutelas.")
+    try:
+        df = client.query(QUERY_TUTELAS).to_dataframe()
+        telefonos = df['telefono'].astype(str)
+    except Exception as exc:
+        raise ErrorTutelas(f"No fue posible consultar la lista de tutelas: {exc}") from exc
+    return construir_blacklist(telefonos)
+
+
+def telefonos_para_tutela(valor, prefijo=None) -> set:
+    """
+    Formas del teléfono a comparar contra tutelas.
+
+    Siempre incluye la forma de telefono_para_comparar (comportamiento
+    original). Si el registro trae un prefijo de marcación numérico (p. ej.
+    '9157' en la carga desde Excel) y el teléfono empieza por él, agrega
+    también la forma sin prefijo. Solo para tutelas: los duplicados siguen
+    usando telefono_para_comparar.
+    """
+    formas = set()
+    original = telefono_para_comparar(valor)
+    if original:
+        formas.add(original)
+
+    prefijo = re.sub(r'[^0-9]', '', str(prefijo or ''))
+    digitos = digitos_telefono(valor)
+    if prefijo and digitos.startswith(prefijo) and len(digitos) > len(prefijo):
+        sin_prefijo = telefono_para_comparar(digitos[len(prefijo):])
+        if sin_prefijo:
+            formas.add(sin_prefijo)
+    return formas
+
+
+def telefono_bloqueado(valor, blacklist, prefijo=None) -> bool:
+    """True si alguna forma del teléfono (con o sin prefijo) está en la lista."""
+    return any(forma in blacklist for forma in telefonos_para_tutela(valor, prefijo))
+
+
+def aplicar_tutelas_a_registro(record, blacklist, prefijo=None):
+    """
+    Revisa todos los teléfonos de un registro Wolkvox ya formateado.
+
+    Devuelve (registro, principal_bloqueado, campos_vaciados):
+      - principal_bloqueado: tel1 está en tutelas → el registro no debe cargarse.
+      - campos_vaciados: teléfonos adicionales bloqueados que se dejaron vacíos.
+    prefijo: prefijo de marcación del registro (carga desde Excel), o None.
+    No modifica el registro recibido.
+    """
+    nuevo = dict(record)
+    if telefono_bloqueado(nuevo.get("tel1", ""), blacklist, prefijo):
+        return nuevo, True, []
+
+    vaciados = []
+    for campo in CAMPOS_TELEFONO_ADICIONALES:
+        if telefono_bloqueado(nuevo.get(campo, ""), blacklist, prefijo):
+            nuevo[campo] = ""
+            vaciados.append(campo)
+    return nuevo, False, vaciados

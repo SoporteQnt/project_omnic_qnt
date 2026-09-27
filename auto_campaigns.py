@@ -3,6 +3,7 @@ import threading
 from datetime import datetime, timedelta
 
 from campaigns import TIPO_CAMPANA_CON_FLUJO
+from consulta_segura import ConsultaNoPermitida, validar_consulta_lectura
 from database import AutoCampaign, AutoCampaignExecutionLog, db
 
 SCHEDULE_TYPES = ("manual", "one_time", "recurring")
@@ -198,6 +199,12 @@ def validate_auto_campaign_payload(data: dict, *, partial=False) -> tuple[dict |
         if key in data:
             payload[key] = (data.get(key) or "").strip()
 
+    if "bigquery_query" in payload:
+        try:
+            validar_consulta_lectura(payload["bigquery_query"])
+        except ConsultaNoPermitida as exc:
+            return None, str(exc)
+
     if "start_date" in data:
         payload["start_date"] = _parse_datetime(data.get("start_date"))
 
@@ -256,6 +263,11 @@ def create_auto_campaign(data: dict) -> dict:
     payload, error = validate_auto_campaign_payload(data)
     if error:
         return {"success": False, "message": error}
+    # Copia de prueba: no se crean AutoCampaigns fuera de 'prueba'/campaña permitida.
+    from modo_prueba import motivo_bloqueo_objetivo
+    motivo_copia = motivo_bloqueo_objetivo(payload.get("server_name"), payload.get("wolkvox_campaign_id"))
+    if motivo_copia:
+        return {"success": False, "message": motivo_copia}
     try:
         # Si el request incluye un id explícito, evitar sobreescribir una campaña existente
         explicit_id = None
@@ -284,6 +296,14 @@ def update_auto_campaign(campaign_id: int, data: dict) -> dict:
     payload, error = validate_auto_campaign_payload(data, partial=True)
     if error:
         return {"success": False, "message": error}
+    # Copia de prueba: si queda activa, debe ser de 'prueba' y de la campaña permitida.
+    from modo_prueba import motivo_bloqueo_objetivo
+    servidor_final = payload.get("server_name", campaign.server_name)
+    campana_final = payload.get("wolkvox_campaign_id", campaign.wolkvox_campaign_id)
+    activa_final = payload.get("status", campaign.status)
+    motivo_copia = motivo_bloqueo_objetivo(servidor_final, campana_final) if activa_final else None
+    if motivo_copia:
+        return {"success": False, "message": motivo_copia}
     try:
         for key, value in payload.items():
             setattr(campaign, key, value)

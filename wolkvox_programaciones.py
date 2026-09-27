@@ -1,0 +1,169 @@
+"""
+Reglas de intentos para las programaciones de Wolkvox (ProgramacionCampana).
+Sin Flask, base de datos ni red: reciben la programación y la hora actual,
+para poder probarlas con objetos falsos.
+
+- Máximo MAX_INTENTOS_POR_DIA intentos por día (el contador se reinicia al
+  cambiar el día).
+- Entre un intento y el siguiente deben pasar ESPERA_ENTRE_INTENTOS.
+- Un fallo deja la programación en 'pendiente' (reintentable) y guarda el
+  mensaje en ultimo_error.
+- Las fechas se guardan sin zona horaria, en hora de Colombia, como el resto
+  de columnas de la tabla en SQLite.
+"""
+
+from datetime import timedelta
+
+TIPOS_CAMPANA = ("predictive", "preview")  # opciones de la pantalla Programar
+TIPO_CAMPANA_POR_DEFECTO = "predictive"
+MAX_INTENTOS_POR_DIA = 2
+ESPERA_ENTRE_INTENTOS = timedelta(minutes=10)
+LARGO_MAX_ERROR = 1000
+
+
+def normalizar_tipo_campana(valor):
+    """
+    Devuelve (tipo, error). Vacío → 'predictive'. Solo se aceptan TIPOS_CAMPANA.
+    """
+    tipo = str(valor or "").strip().lower() or TIPO_CAMPANA_POR_DEFECTO
+    if tipo not in TIPOS_CAMPANA:
+        return None, (
+            f"Tipo de campaña inválido: '{valor}'. Use uno de: {', '.join(TIPOS_CAMPANA)}."
+        )
+    return tipo, None
+
+
+def _sin_zona(dt):
+    """Quita la zona horaria (las fechas se comparan en hora local de Colombia)."""
+    if dt is not None and dt.tzinfo is not None:
+        return dt.replace(tzinfo=None)
+    return dt
+
+
+def intentos_de_hoy(prog, ahora) -> int:
+    """Intentos hechos hoy (0 si el último intento fue otro día o nunca)."""
+    ultimo = _sin_zona(getattr(prog, "fecha_ultimo_intento", None))
+    if ultimo is None or ultimo.date() != _sin_zona(ahora).date():
+        return 0
+    return int(getattr(prog, "intentos_hoy", 0) or 0)
+
+
+def motivo_para_no_intentar(prog, ahora):
+    """Devuelve por qué no se debe intentar ahora, o None si se puede."""
+    ahora = _sin_zona(ahora)
+    intentos = intentos_de_hoy(prog, ahora)
+    if intentos >= MAX_INTENTOS_POR_DIA:
+        return f"máximo de {MAX_INTENTOS_POR_DIA} intentos alcanzado hoy"
+    if intentos >= 1:
+        siguiente = _sin_zona(prog.fecha_ultimo_intento) + ESPERA_ENTRE_INTENTOS
+        if ahora < siguiente:
+            faltan = int((siguiente - ahora).total_seconds() // 60) + 1
+            return f"esperando entre intentos (faltan {faltan} min)"
+    return None
+
+
+def registrar_intento(prog, ahora) -> None:
+    """Suma un intento del día (reinicia el contador si cambió el día)."""
+    prog.intentos_hoy = intentos_de_hoy(prog, ahora) + 1
+    prog.fecha_ultimo_intento = _sin_zona(ahora)
+
+
+def registrar_exito(prog, ahora, resultado) -> None:
+    prog.fecha_ejecucion = _sin_zona(ahora)
+    prog.total_destinatarios = (resultado or {}).get("records_sent", 0)
+    prog.ultimo_error = None
+    prog.fecha_actualizacion = _sin_zona(ahora)
+    if prog.tipo_programacion == "recurrente":
+        prog.estado = "enviado"
+
+
+def registrar_fallo(prog, ahora, mensaje) -> None:
+    """Guarda el error y deja la programación reintentable ('pendiente')."""
+    texto = str(mensaje or "Error desconocido").strip()
+    if len(texto) > LARGO_MAX_ERROR:
+        texto = texto[: LARGO_MAX_ERROR - 3] + "..."
+    prog.ultimo_error = texto
+    prog.estado = "pendiente"
+    prog.fecha_actualizacion = _sin_zona(ahora)
+
+
+def mensaje_de_resultado_fallido(resultado) -> str:
+    """
+    Resumen de una carga con success=False. Solo usa conteos: no copia el
+    texto de respuesta de Wolkvox, que puede traer datos de clientes.
+    """
+    resultado = resultado or {}
+    lotes_con_error = len(resultado.get("errors") or [])
+    return (
+        f"Carga incompleta: {resultado.get('records_sent', 0)} registros enviados, "
+        f"{resultado.get('records_failed', 0)} no enviados, "
+        f"{lotes_con_error} lotes con error."
+    )
+
+
+def motivo_horario_invalido_simple(fecha, hora_inicio, hora_fin, ahora):
+    """
+    Programación simple: hora_fin debe ser posterior a hora_inicio (mismo día)
+    y la fecha + hora_fin debe ser posterior al momento actual. Devuelve el
+    mensaje de error o None. fecha: datetime del día programado; horas 'HH:MM';
+    ahora: datetime en hora de Colombia.
+    """
+    try:
+        hi_h, hi_m = (int(x) for x in str(hora_inicio).split(":"))
+        hf_h, hf_m = (int(x) for x in str(hora_fin).split(":"))
+        dia = _sin_zona(fecha)
+        inicio = dia.replace(hour=hi_h, minute=hi_m, second=0, microsecond=0)
+        fin = dia.replace(hour=hf_h, minute=hf_m, second=0, microsecond=0)
+    except (TypeError, ValueError, AttributeError):
+        return "Formato de hora inválido. Use HH:MM."
+    if fin <= inicio:
+        return (
+            f"La hora de finalización ({hora_fin}) debe ser posterior a la hora de "
+            f"inicio ({hora_inicio})."
+        )
+    ahora = _sin_zona(ahora)
+    if fin <= ahora:
+        return (
+            f"La hora de finalización ({dia:%Y-%m-%d} {hora_fin}) ya pasó: debe ser "
+            f"posterior a la hora actual ({ahora:%Y-%m-%d %H:%M})."
+        )
+    return None
+
+
+ESTADO_EN_CURSO = "en_curso"
+
+
+def estado_para_mostrar(prog) -> str:
+    """
+    Estado que se muestra en el Historial. No cambia el estado guardado (el
+    buscador depende de 'pendiente'):
+      - simple en 'pendiente' que ya cargó con éxito (fecha_ejecucion) →
+        'en_curso': la campaña está cargada en Wolkvox y aún no se cerró en
+        hora_fin (al cerrarse pasa a 'completado', o 'fallido' si no cargó);
+      - cualquier otro caso → el estado guardado tal cual.
+    """
+    estado = getattr(prog, "estado", None)
+    if (getattr(prog, "tipo_programacion", None) == "simple" and estado == "pendiente"
+            and getattr(prog, "fecha_ejecucion", None)):
+        return ESTADO_EN_CURSO
+    return estado
+
+
+def llego_a_cargar(prog) -> bool:
+    """
+    True si la programación dejó registros en Wolkvox al menos una vez: una
+    carga exitosa (fecha_ejecucion) o una carga parcial que envió registros
+    (total_destinatarios > 0).
+    """
+    return bool(getattr(prog, "fecha_ejecucion", None)) or int(getattr(prog, "total_destinatarios", 0) or 0) > 0
+
+
+def estado_al_cerrar_simple(prog) -> str:
+    """Estado de una programación simple al llegar a hora_fin."""
+    return "completado" if prog.fecha_ejecucion else "fallido"
+
+
+def reiniciar_intentos(prog) -> None:
+    """Reactivación manual: vuelve a permitir los intentos del día."""
+    prog.intentos_hoy = 0
+    prog.fecha_ultimo_intento = None

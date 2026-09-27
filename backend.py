@@ -677,8 +677,15 @@ def limpiar_campanas_wolkvox_diario():
 
     total_limpiadas = 0
 
+    from modo_prueba import motivo_bloqueo_servidor
+
     with app.app_context():
         for servidor in servidores:
+            # Copia de prueba: ninguno de estos servidores es 'prueba' → se omiten.
+            motivo_copia = motivo_bloqueo_servidor(servidor)
+            if motivo_copia:
+                logger.warning(f"🧪 Limpieza diaria omitida para {servidor}: {motivo_copia}")
+                continue
             try:
                 token = _obtener_token_servidor(servidor)
                 if not token:
@@ -745,14 +752,31 @@ servidores = [
 def _fetch_servidor(servidor, app):
     """Trae las campañas de UN servidor. Corre en un hilo del pool."""
     from auto_campaign_executor import _get_base_url_wolkvox
+    from modo_prueba import (
+        CAMPANAS_PERMITIDAS, es_copia_prueba, id_de_campana_wolkvox,
+        motivo_bloqueo_destino, motivo_bloqueo_servidor,
+    )
+
+    # Copia de prueba: solo el servidor 'prueba' (además del filtro de total_campañas_hoy).
+    motivo_copia = motivo_bloqueo_servidor(servidor)
+    if motivo_copia:
+        logger.warning(f"🧪 Tablero: {motivo_copia}")
+        return servidor, []
+
     with app.app_context():
         try:
+            base_url = _get_base_url_wolkvox(servidor)
+            # Copia de prueba: el host debe ser el de 'prueba' (wv0016).
+            motivo_copia = motivo_bloqueo_destino(base_url)
+            if motivo_copia:
+                logger.warning(f"🧪 Tablero: {motivo_copia}")
+                return servidor, []
+
             token = _obtener_token_servidor(servidor)
             if not token:
                 logger.warning(f"⚠️ Sin token para {servidor}")
                 return servidor, []
 
-            base_url = _get_base_url_wolkvox(servidor)
             url = f"{base_url}/api/v2/real_time.php?api=campaigns"
             resp = requests.get(url, headers={"wolkvox-token": token}, timeout=20)
 
@@ -761,6 +785,10 @@ def _fetch_servidor(servidor, app):
                 return servidor, []
 
             campanas = resp.json().get("data", [])
+            # Copia de prueba: el Tablero solo muestra la campaña permitida
+            # (sin botones sobre otras campañas de la misma instancia).
+            if es_copia_prueba():
+                campanas = [c for c in campanas if id_de_campana_wolkvox(c) in CAMPANAS_PERMITIDAS]
             for c in campanas:
                 c["servidor"] = servidor
             logger.info(f"✅ {servidor}: {len(campanas)} campañas")
@@ -783,11 +811,30 @@ def limpiar_campana_wolkvox_por_id(server_name, campaign_id, token=None):
         logger.warning("⚠️ limpiar_campana_wolkvox_por_id: campaign_id vacío")
         return False
 
+    # Copia de prueba: solo el servidor 'prueba', la campaña permitida y el
+    # host de 'prueba' (wv0016).
+    from modo_prueba import es_copia_prueba, motivo_bloqueo_objetivo
+    motivo_copia = motivo_bloqueo_objetivo(
+        server_name, campaign_id,
+        url=_get_base_url_wolkvox(server_name) if es_copia_prueba() else None,
+    )
+    if motivo_copia:
+        logger.warning(f"🧪 clear_campaign campaña={campaign_id} rechazado: {motivo_copia}")
+        return False
+
     if not token:
         token = _obtener_token_servidor(server_name)   # 👈 esta función ya está en backend.py
     if not token:
         logger.warning(f"⚠️ Sin token para limpiar campaña {campaign_id} en {server_name}")
         return False
+
+    # Registro de cada limpieza: código HTTP y texto de la respuesta, sin
+    # token (se reemplaza por ***), sin números largos (se enmascaran),
+    # sin URL completa ni cabeceras. Las excepciones se registran solo por
+    # su tipo, porque su mensaje puede incluir la URL.
+    from wolkvox_filtros import resumen_respuesta_segura, respuesta_campana_ya_vacia
+
+    etiqueta = f"clear_campaign campaña={campaign_id} servidor={server_name}"
 
     try:
         base_url = _get_base_url_wolkvox(server_name)
@@ -795,6 +842,10 @@ def limpiar_campana_wolkvox_por_id(server_name, campaign_id, token=None):
 
         # Detectar tipo de campaña consultando la info de la campaña
         type_campaign = "predictive"  # default
+        origen_tipo = "por defecto"
+        # True solo si la consulta de campañas confirmó que este ID existe.
+        # Se usa también para aceptar el 404 de "campaña ya vacía".
+        encontrada = False
         try:
             info_url = f"{base_url}/api/v2/information.php?api=campaigns"
             info_resp = requests.get(
@@ -806,9 +857,18 @@ def limpiar_campana_wolkvox_por_id(server_name, campaign_id, token=None):
                 for camp in info_resp.json().get("data", []):
                     if str(camp.get("campaign_id", "")).strip() == campaign_id:
                         type_campaign = str(camp.get("type_campaign", "predictive")).strip()
+                        origen_tipo = "detectado"
+                        encontrada = True
                         break
+            logger.info(
+                f"🧹 {etiqueta} detección de tipo → HTTP {info_resp.status_code}, "
+                f"campaña {'encontrada' if encontrada else 'no encontrada'}"
+            )
         except Exception as e:
-            logger.warning(f"⚠️ No se pudo detectar tipo de campaña {campaign_id}: {e}")
+            logger.warning(
+                f"⚠️ {etiqueta} no se pudo detectar el tipo ({type(e).__name__}); "
+                f"se usa '{type_campaign}'"
+            )
 
         clear_params = {
             "api": "clear_campaign",
@@ -823,18 +883,43 @@ def limpiar_campana_wolkvox_por_id(server_name, campaign_id, token=None):
             timeout=60,
         )
 
+        linea = (
+            f"🧹 {etiqueta} type_campaign={type_campaign} ({origen_tipo}) → "
+            f"HTTP {clear_resp.status_code} | respuesta: "
+            f"{resumen_respuesta_segura(clear_resp.text, token)}"
+        )
+
         if clear_resp.ok:
+            logger.info(linea)
             logger.info(f"🧹 Campaña {campaign_id} ({server_name}) limpiada antes del cargue")
             return True
 
-        logger.warning(
-            f"❌ No se pudo limpiar campaña {campaign_id}: "
-            f"HTTP {clear_resp.status_code} - {clear_resp.text[:200]}"
-        )
+        # Campaña ya vacía: Wolkvox responde 404 "have not been deleted". Ya
+        # está en el estado deseado, así que cuenta como limpieza exitosa, pero
+        # SOLO si la consulta previa confirmó que la campaña existe: ese mensaje
+        # es genérico y también podría salir con un ID o tipo incorrectos.
+        if respuesta_campana_ya_vacia(clear_resp.status_code, clear_resp.text):
+            if encontrada:
+                logger.info(linea)
+                logger.info(
+                    f"🧹 Campaña {campaign_id} ({server_name}) ya estaba vacía "
+                    f"(HTTP 404 'have not been deleted'): se considera limpia"
+                )
+                return True
+            logger.warning(linea)
+            logger.warning(
+                f"❌ Campaña {campaign_id} ({server_name}): Wolkvox respondió 404 "
+                f"'have not been deleted', pero no se confirmó que la campaña exista "
+                f"(no encontrada o no se pudo consultar): se cuenta como fallo"
+            )
+            return False
+
+        logger.warning(linea)
+        logger.warning(f"❌ No se pudo limpiar campaña {campaign_id} en {server_name}")
         return False
 
     except Exception as e:
-        logger.exception(f"❌ Error limpiando campaña {campaign_id} en {server_name}: {e}")
+        logger.error(f"❌ {etiqueta} error al limpiar ({type(e).__name__})")
         return False
 
 def total_campañas_hoy(app=None):
@@ -849,7 +934,13 @@ def total_campañas_hoy(app=None):
         "Qnt_RBK_blaster",
         "Qnt_recaudo_blaster",
     ]
-    
+
+    # Copia de prueba: el Tablero solo consulta el servidor 'prueba', para no
+    # mostrar (ni ofrecer botones sobre) campañas de servidores reales.
+    from modo_prueba import es_copia_prueba, SERVIDOR_PRUEBA
+    if es_copia_prueba():
+        servidores = [SERVIDOR_PRUEBA]
+
     todas_las_campañas = []
     servidores_activos = []
 
@@ -1062,4 +1153,15 @@ log_activity("Aplicación iniciada; monitoreo de campañas activo")
 console_message_heartbeat()
 
 # ========== INICIAR DESCARGAS AUTOMÁTICAS ==========
-init_auto_download_on_startup()
+# En una copia de prueba (WOLKVOX_COPIA_PRUEBA=1) no se inician: las descargas
+# CDR/AMD y el bigquery_processor programado escriben en Embudos_Robot_Advanced
+# de producción.
+from modo_prueba import es_copia_prueba
+
+if es_copia_prueba():
+    logger.warning(
+        "🧪 WOLKVOX_COPIA_PRUEBA=1: copia de prueba. No se inician las descargas "
+        "CDR/AMD ni el bigquery_processor programado."
+    )
+else:
+    init_auto_download_on_startup()

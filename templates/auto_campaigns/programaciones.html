@@ -610,10 +610,12 @@
         <select id="filtroEstadoProg">
           <option value="">Todos los estados</option>
           <option value="pendiente">⏳ Pendiente</option>
+          <option value="en_curso">🔵 En curso</option>
           <option value="enviado">📤 Enviado</option>
           <option value="completado">✅ Completado</option>
           <option value="fallido">❌ Fallido</option>
           <option value="cancelado">⛔ Cancelado</option>
+          <option value="bloqueado_copia">🧪 Bloqueado (copia)</option>
         </select>
         <select id="filtroTipoProg">
           <option value="">Todos los tipos</option>
@@ -770,6 +772,20 @@
   });
 
   // ========== CARGAR PROGRAMACIONES ==========
+  // Confirmación de "Cancelar": dice si se va a tocar Wolkvox, con la misma regla
+  // que la ruta /cancelar (llego_a_cargar: si ya cargó alguna vez, detiene y limpia).
+  function mensajeConfirmarCancelacion(prog) {
+    const campana = prog.wolkvox_campaign_id || '—';
+    if (prog.llego_a_cargar) {
+      return `¿Cancelar la programación #${prog.id}?\n\n` +
+        `Esto DETENDRÁ y LIMPIARÁ la campaña ${campana} en Wolkvox ahora ` +
+        `(se borran sus registros cargados) y la programación no volverá a ejecutarse.`;
+    }
+    return `¿Cancelar la programación #${prog.id}?\n\n` +
+      `Nunca ha cargado: no se toca la campaña ${campana} en Wolkvox; ` +
+      `solo se cancela la programación para que no se ejecute.`;
+  }
+
   async function cargarProgramaciones() {
     const container = document.getElementById('progLista');
     if (!container) return;
@@ -847,15 +863,23 @@
 
         const estadoMap = {
           'pendiente': '<span class="badge badge-warning"><i class="fas fa-hourglass-half"></i> Pendiente</span>',
+          'en_curso': '<span class="badge badge-primary" title="Ya cargó en Wolkvox; se cierra en la hora de fin"><i class="fas fa-play-circle"></i> En curso</span>',
+          'bloqueado_copia': '<span class="badge badge-secondary" title="Bloqueada en la copia de prueba"><i class="fas fa-flask"></i> Bloqueado (copia)</span>',
           'enviado': '<span class="badge badge-success"><i class="fas fa-check-circle"></i> Enviado</span>',
           'completado': '<span class="badge badge-success" style="background:#17A673;color:#fff;"><i class="fas fa-check-double"></i> Completado</span>',
           'fallido': '<span class="badge badge-danger"><i class="fas fa-times-circle"></i> Fallido</span>',
           'cancelado': '<span class="badge badge-secondary"><i class="fas fa-ban"></i> Cancelado</span>'
         };
-        const estadoHtml = estadoMap[prog.estado] || `<span class="badge badge-secondary">${prog.estado}</span>`;
+        // Se muestra el estado calculado (p. ej. 'en_curso'); los botones siguen usando prog.estado.
+        const estadoVisible = prog.estado_mostrado || prog.estado;
+        const estadoHtml = estadoMap[estadoVisible] || `<span class="badge badge-secondary">${estadoVisible}</span>`;
 
-        const puedeCancelar = prog.estado === 'pendiente';
-        const puedeEliminar = ['pendiente', 'completado', 'fallido', 'cancelado'].includes(prog.estado);
+        // Simples y recurrentes activas (una recurrente queda en 'enviado' tras su primera carga).
+        const puedeCancelar = ['pendiente', 'enviado'].includes(prog.estado);
+        // Una simple "en curso" (guardada como 'pendiente') tiene la campaña cargada: eliminarla
+        // no la detiene ni la limpia y se perdería el cierre en hora_fin. Primero se cancela.
+        const puedeEliminar = ['pendiente', 'completado', 'fallido', 'cancelado'].includes(prog.estado)
+          && estadoVisible !== 'en_curso';
         const puedeReintentar = prog.estado === 'fallido';
 
         html += `
@@ -873,6 +897,7 @@
                 <button class="btn btn-outline-primary btn-sm editar-prog" data-id="${prog.id}" title="Editar programación">
                   <i class="fas fa-edit"></i>
                 </button>
+                ${puedeCancelar ? `<button class="btn btn-outline-warning btn-sm cancelar-prog" data-id="${prog.id}" title="Cancelar programación"><i class="fas fa-ban"></i></button>` : ''}
                 ${puedeEliminar ? `<button class="btn btn-outline-danger btn-sm eliminar-prog" data-id="${prog.id}" title="Eliminar programación"><i class="fas fa-trash"></i></button>` : ''}
                 ${puedeReintentar ? `<button class="btn btn-outline-success btn-sm reejecutar-prog" data-id="${prog.id}" title="Reintentar"><i class="fas fa-redo-alt"></i></button>` : ''}
               </div>
@@ -899,13 +924,16 @@
         btn.addEventListener('click', async function(e) {
           e.stopPropagation();
           const id = this.dataset.id;
-          if (!confirm(`¿Cancelar la programación #${id}?`)) return;
+          const prog = data.data.find(p => p.id == id);
+          if (!prog || !confirm(mensajeConfirmarCancelacion(prog))) return;
 
           try {
             const resp = await fetch(`/auto-campaigns/programaciones/${id}/cancelar`, { method: 'POST' });
             const data = await resp.json();
             if (data.success) {
-              showToast('✅ Programación cancelada', 'success');
+              // El mensaje dice si la campaña se detuvo y limpió en Wolkvox (o por qué no).
+              showToast((data.aviso ? '⚠️ ' : '✅ ') + (data.message || 'Programación cancelada'),
+                        data.aviso ? 'warning' : 'success');
               cargarProgramaciones();
             } else {
               showToast('❌ ' + data.error, 'danger');

@@ -5,6 +5,7 @@ from datetime import datetime
 import logging
 
 from services.query_validator import validate_and_normalize
+from consulta_segura import ConsultaNoPermitida, verificar_consulta_lectura
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,7 @@ def escribir_resultados_campana(client, registros):
             # Si sigue dando NaT, podrías imprimir df['date'].iloc[0] para ver qué falló
         
         logger.debug(f"DataFrame dtypes: {df.dtypes}")
-        logger.debug(f"Sample df row: {df.head(1).to_dict('records') if not df.empty else 'empty'}")
+        logger.debug(f"Columnas df: {list(df.columns)} ({len(df)} filas)")
         # campos_disponibles = [col for col in CAMPOS_CAMPANA if col in df.columns]
         campos_disponibles = ['agent_id', 'campaign_id', 'customer_id', 'cod_act', 'date', 'description_cod_act', 'hang_up', 'telephone', 'time_min', 'time_seg']  # Prueba con estos campos
         if not campos_disponibles:
@@ -187,13 +188,10 @@ def fetch_select_query_rows(client, query: str, *, max_rows: int = 50000) -> dic
         if not query or not isinstance(query, str):
             return {"success": False, "message": "La consulta es obligatoria.", "rows": []}
 
-        query_text = query.strip().rstrip(";")
-        if not re.match(r"^(SELECT|WITH)\b", query_text, re.IGNORECASE):
-            return {
-                "success": False,
-                "message": "Solo se permiten consultas SELECT o WITH para obtener clientes.",
-                "rows": [],
-            }
+        try:
+            query_text = verificar_consulta_lectura(client, query)
+        except ConsultaNoPermitida as exc:
+            return {"success": False, "message": str(exc), "rows": []}
 
         logger.debug(f"Ejecutando SELECT BigQuery para cargue ({len(query_text)} chars)")
         job = client.query(query_text)
@@ -229,9 +227,10 @@ def fetch_sms_query_rows(client, query: str, *, max_rows: int = 50000) -> dict:
     try:
         if not query or not isinstance(query, str):
             return {"success": False, "message": "La consulta es obligatoria.", "rows": []}
-        query_text = query.strip().rstrip(";")
-        if not re.match(r"^(SELECT|WITH)\b", query_text, re.IGNORECASE):
-            return {"success": False, "message": "Solo se permiten consultas SELECT o WITH.", "rows": []}
+        try:
+            query_text = verificar_consulta_lectura(client, query)
+        except ConsultaNoPermitida as exc:
+            return {"success": False, "message": str(exc), "rows": []}
         result = client.query(query_text).result(max_results=max_rows)
         rows = []
         for row in result:
@@ -251,12 +250,10 @@ def validate_query_columns(client, query: str, field_mapping: dict | None = None
         if not query or not isinstance(query, str):
             return {"success": False, "message": "La consulta es obligatoria."}
 
-        query_text = query.strip().rstrip(";")
-        if not re.match(r"^(SELECT|WITH)\b", query_text, re.IGNORECASE):
-            return {
-                "success": False,
-                "message": "Solo se permiten consultas SELECT o WITH para pruebas de compatibilidad.",
-            }
+        try:
+            query_text = verificar_consulta_lectura(client, query)
+        except ConsultaNoPermitida as exc:
+            return {"success": False, "message": str(exc)}
 
         job = client.query(query_text)
         result = job.result(max_results=1)
@@ -307,12 +304,14 @@ def count_query_results(client, query: str) -> dict:
         if not query or not isinstance(query, str):
             return {"success": False, "message": "La consulta es obligatoria."}
 
-        query_text = query.strip().rstrip(";")
-        if not re.match(r"^SELECT\b", query_text, re.IGNORECASE):
-            return {"success": False, "message": "Solo se permiten consultas SELECT para pruebas de conteo."}
+        try:
+            query_text = verificar_consulta_lectura(client, query)
+        except ConsultaNoPermitida as exc:
+            return {"success": False, "message": str(exc)}
 
         if not re.search(r"SELECT\s+COUNT\s*\(", query_text, re.IGNORECASE):
-            query_text = f"SELECT COUNT(*) AS total FROM ({query_text}) AS subquery"
+            # Saltos de línea: un comentario '--' al final no debe comerse el ')'.
+            query_text = f"SELECT COUNT(*) AS total FROM (\n{query_text}\n) AS subquery"
 
         logger.debug(f"Ejecutando conteo BigQuery: {query_text}")
         job = client.query(query_text)

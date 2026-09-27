@@ -6,6 +6,8 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from datos_personales import enmascarar_email
+
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.esmsv.com/v1"
@@ -52,11 +54,11 @@ class EmailClient:
             result = resp.json()
             
             if result.get("status") == "ok":
-                logger.info(f"✅ Contacto creado: {email}")
+                logger.info(f"✅ Contacto creado: {enmascarar_email(email)}")
                 return {"success": True, "data": result.get("data", {})}
             elif result.get("status") == "error":
                 if result.get("code") == "errorMsg_contactAlreadyExist":
-                    logger.warning(f"⚠️ Contacto ya existe: {email}")
+                    logger.warning(f"⚠️ Contacto ya existe: {enmascarar_email(email)}")
                     return {"success": True, "data": {"email": email}, "ya_existe": True}
                 raise EmailClientError(result.get("code", "Error desconocido"))
             return {"success": False, "error": result}

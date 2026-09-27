@@ -27,9 +27,12 @@ COLUMNA_EXCEL = "Contacto__c"
 
 def _aplicar_prefijo(telefono, prefijo: str) -> str:
     """Aplica prefijo al teléfono si no lo tiene."""
+    from wolkvox_filtros import digitos_telefono
+
     if pd.isna(telefono) or str(telefono).strip() == "":
         return ""
-    t = re.sub(r'[^0-9]', '', str(telefono))
+    # Sin el '.0' de un teléfono leído como número (3001234567.0 → 3001234567).
+    t = digitos_telefono(telefono)
     if not t:
         return ""
     if t.startswith(prefijo):

@@ -3,7 +3,22 @@ from flask import jsonify, render_template, request, send_from_directory, send_f
 from uuid import uuid4
 import io
 
+# Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): revisa carpeta y puerto ANTES de
+# importar backend, que arranca el scheduler, la base de datos y BigQuery. Si
+# la carpeta no es la de esta copia o el puerto es 5000, termina aquí.
+from modo_prueba import proteger_arranque_copia_prueba
+proteger_arranque_copia_prueba(__file__)
+
 from excel_report_builder import build_wolkvox_excel, _safe_filename
+from wolkvox_filtros import (
+    filtrar_duplicados, normalizar_telefono, cargar_blacklist_tutelas,
+    ErrorTutelas, aplicar_tutelas_a_registro, telefono_bloqueado, digitos_telefono,
+)
+from wolkvox_programaciones import (
+    motivo_para_no_intentar, registrar_intento, registrar_exito, registrar_fallo,
+    mensaje_de_resultado_fallido, estado_al_cerrar_simple, reiniciar_intentos,
+    intentos_de_hoy, normalizar_tipo_campana, llego_a_cargar, estado_para_mostrar,
+)
 import json
 import requests
 import re
@@ -31,6 +46,7 @@ from bigquery import (
     escribir_resultados_campana, count_query_results,
     fetch_sms_query_rows, sync_campaigns_to_bigquery, validate_query_columns
 )
+from consulta_segura import ConsultaNoPermitida, validar_consulta_lectura, verificar_consulta_lectura
 from services.sms_service import (
     SCHEDULE_TABLE, SMS_LOG_TABLE, SmsServiceError, aplicar_validaciones,
     enviar_sms_desde_filas, guardar_programacion, preview_sms,
@@ -212,6 +228,14 @@ def reports_download():
     if not server:
         return jsonify({'success': False, 'message': 'El parámetro server es obligatorio.'}), 400
 
+    # Copia de prueba: el reporte CDR es de toda la instancia (todas sus
+    # campañas), no de una campaña concreta → bloqueado.
+    from modo_prueba import motivo_bloqueo_solo_lectura_global
+    motivo_copia = motivo_bloqueo_solo_lectura_global("el reporte CDR de toda la instancia")
+    if motivo_copia:
+        logger.warning(f"🧪 {motivo_copia} (reporte CDR)")
+        return jsonify({'success': False, 'message': motivo_copia}), 403
+
     try:
         srv = get_server(server)
     except Exception:
@@ -270,6 +294,14 @@ def invoke_api():
     url = data.get("url")
     if not url:
         return jsonify({"error": "Se requiere 'url'"}), 400
+
+    # Copia de prueba: GET a una URL libre, no limitado a una campaña → bloqueado.
+    from modo_prueba import motivo_bloqueo_solo_lectura_global
+    motivo_copia = motivo_bloqueo_solo_lectura_global("/api/invoke (URL libre)")
+    if motivo_copia:
+        logger.warning(f"🧪 {motivo_copia} (/api/invoke)")
+        return jsonify({"success": False, "message": motivo_copia}), 403
+
     try:
         log_gui_action("API INVOKE", url=url)
         headers = get_authorization_headers()
@@ -648,6 +680,17 @@ def delete_bigquery_campaign():
 @app.route("/config-bigquery/sync", methods=["POST"])
 def sync_bigquery_campaigns():
     global bq_client
+    from modo_prueba import es_copia_prueba
+
+    # En una copia de prueba no se sincroniza: vaciaría la tabla de producción
+    # parametrizacion_campanas y la llenaría con las campañas de la copia.
+    if es_copia_prueba():
+        logger.warning("🧪 WOLKVOX_COPIA_PRUEBA=1: sincronización de campañas a BigQuery omitida")
+        return jsonify({
+            "success": False,
+            "message": "Desactivado en copia de prueba (WOLKVOX_COPIA_PRUEBA=1): no se escribió nada en BigQuery.",
+        }), 403
+
     if bq_client is None:
         init_bigquery()
     if bq_client is None:
@@ -717,101 +760,29 @@ def _get_sms_rows(query):
     return result["rows"], None
 
 
-#--------------------------Normalizar telefnos ------------------------------------------------#
-def normalizar_telefono(telefono):
-    """
-    Normaliza un teléfono para comparación en lista negra
-    - Elimina caracteres no numéricos
-    - Elimina prefijo 57 y +57
-    - Maneja diferentes formatos (celulares, fijos, etc.)
-    """
-    import re
-    
-    if not telefono:
-        return ""
-    
-    # 1. Eliminar caracteres no numéricos
-    limpio = re.sub(r'[^0-9]', '', str(telefono))
-    
-    if not limpio:
-        return ""
-    
-    # 2. Eliminar prefijo 57 (si existe)
-    if limpio.startswith('57'):
-        limpio = limpio[2:]
-    
-    # 3. Eliminar prefijo +57 (por si acaso, después de limpiar)
-    if limpio.startswith('57'):
-        limpio = limpio[2:]
-    
-    # 4. Si tiene 9 al inicio y más de 10 dígitos, quitar el 9
-    if len(limpio) > 10 and limpio.startswith('9'):
-        limpio = limpio[1:]
-    
-    # 5. Si tiene 10 dígitos, es celular colombiano
-    if len(limpio) == 10:
-        return limpio
-    
-    # 6. Si tiene 7 dígitos, es fijo (asumimos Bogotá, código 1)
-    if len(limpio) == 7:
-        return f"1{limpio}"
-    
-    # 7. Si tiene 8 dígitos, es fijo con código de ciudad
-    if len(limpio) == 8:
-        return limpio
-    
-    # 8. Otros casos, devolver el número limpio sin modificar
-    return limpio
-
 #------------------------ Listas Negras --------------------------------------------#
+# normalizar_telefono y la construcción de la lista viven en wolkvox_filtros.
 
 
 def get_blacklist_phones():
     """
     Obtiene los teléfonos en lista negra desde la tabla Telefonos_Tutela
     Retorna: set con teléfonos normalizados (múltiples variantes)
+    Lanza ErrorTutelas si no se puede consultar: la carga debe cancelarse.
     """
-    import re
-    
     try:
-        query = """
-            SELECT DISTINCT Telefono AS telefono
-            FROM `capable-arbor-209819.Tablas_Reporteria.Telefonos_Tutela`
-            WHERE Telefono IS NOT NULL
-              AND Telefono != ''
-        """
-        df = bq_client.query(query).to_dataframe()
-        
-        blacklist = set()
-        for telefono in df['telefono'].astype(str):
-            # Normalizar usando la misma función
-            normalizado = normalizar_telefono(telefono)
-            
-            if normalizado:
-                # Guardar el teléfono normalizado
-                blacklist.add(normalizado)
-                
-                # Guardar variantes para comparación flexible
-                if len(normalizado) == 10:
-                    # Celular con prefijo 57
-                    blacklist.add(f"57{normalizado}")
-                elif len(normalizado) == 7:
-                    # Fijo con prefijo 57 + código de ciudad
-                    blacklist.add(f"571{normalizado}")
-                elif len(normalizado) == 8:
-                    # Fijo con prefijo 57
-                    blacklist.add(f"57{normalizado}")
-        
-        print(f"📋 Lista negra cargada: {len(blacklist)} teléfonos")
-        
-        # Mostrar ejemplos para depuración
-        ejemplo = list(blacklist)[:5]
-        print(f"📋 Ejemplo de teléfonos en lista negra: {ejemplo}")
-        
-        return blacklist
-    except Exception as e:
+        blacklist = cargar_blacklist_tutelas(bq_client)
+    except ErrorTutelas as e:
         print(f"❌ Error cargando lista negra: {e}")
-        return set()
+        raise
+
+    print(f"📋 Lista negra cargada: {len(blacklist)} teléfonos")
+
+    # Mostrar ejemplos para depuración
+    ejemplo = list(blacklist)[:5]
+    print(f"📋 Ejemplo de teléfonos en lista negra: {ejemplo}")
+
+    return blacklist
 
     
 def validar_destinatarios_email(rows, client, confirmar_reenvio=False):
@@ -2234,6 +2205,17 @@ def create_auto_campaign():
     for field in required:
         if not data.get(field):
             return jsonify({"success": False, "message": f"Falta el campo: {field}"}), 400
+    try:
+        validar_consulta_lectura(data['bigquery_query'])
+    except ConsultaNoPermitida as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+
+    # Copia de prueba: no se crean AutoCampaigns fuera de 'prueba'/campaña permitida.
+    from modo_prueba import motivo_bloqueo_objetivo
+    motivo_copia = motivo_bloqueo_objetivo(data.get('server_name'), data.get('wolkvox_campaign_id'))
+    if motivo_copia:
+        logger.warning(f"🧪 AutoCampaign no creada: {motivo_copia}")
+        return jsonify({"success": False, "message": motivo_copia}), 403
 
     if not data.get('wolkvox_add_record_endpoint'):
         server_mapping = {
@@ -2314,9 +2296,10 @@ def auto_campaigns_validate_query_fields():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
 
     try:
-        query_text = query.strip().rstrip(";")
-        if not re.match(r"^(SELECT|WITH)\b", query_text, re.IGNORECASE):
-            return jsonify({"success": False, "message": "Solo se permiten consultas SELECT o WITH."}), 400
+        try:
+            query_text = verificar_consulta_lectura(bq_client, query)
+        except ConsultaNoPermitida as exc:
+            return jsonify({"success": False, "message": str(exc)}), 400
 
         job = bq_client.query(query_text)
         result = job.result(max_results=1)
@@ -2398,6 +2381,8 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
 
     # ============================================================
     # 3. LISTA NEGRA + VALIDACIÓN
+    # Si la consulta de tutelas falla, get_blacklist_phones lanza
+    # ErrorTutelas y la carga se cancela antes de tocar Wolkvox.
     # ============================================================
     blacklist = get_blacklist_phones()
 
@@ -2411,11 +2396,7 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
             row.get(telefono_col, '')
         ).strip()
 
-        telefono_limpio = re.sub(
-            r'[^0-9]',
-            '',
-            telefono_raw
-        )
+        telefono_limpio = digitos_telefono(telefono_raw)
 
         # --------------------------------------------------------
         # Teléfono inválido
@@ -2436,9 +2417,10 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
             telefono_limpio = telefono_limpio[2:]
 
         # --------------------------------------------------------
-        # Lista negra
+        # Lista negra (también sin el prefijo de marcación que
+        # agrega la carga desde Excel, si el registro lo trae)
         # --------------------------------------------------------
-        if telefono_limpio in blacklist:
+        if telefono_bloqueado(telefono_raw, blacklist, row.get('prefijo')):
 
             registros_bloqueados.append({
                 'telefono': telefono_limpio,
@@ -2474,11 +2456,7 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
                 row.get(telefono_col, '')
             ).strip()
 
-            t_limpio = re.sub(
-                r'[^0-9]',
-                '',
-                telefono_raw
-            )
+            t_limpio = digitos_telefono(telefono_raw)
 
             # Quitar 57
             if (
@@ -2584,11 +2562,7 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
                             )
                         ).strip()
 
-                        t_limpio = re.sub(
-                            r'[^0-9]',
-                            '',
-                            telefono_raw
-                        )
+                        t_limpio = digitos_telefono(telefono_raw)
 
                         # Quitar 57
                         if (
@@ -2701,6 +2675,7 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
         "registros_bloqueados": registros_bloqueados,
         "registros_duplicados": registros_duplicados,
         "telefonos_duplicados": telefonos_duplicados,
+        "blacklist": blacklist,
         "total_consulta": total_consulta,
         "validos": validos,
         "invalidos": invalidos,
@@ -2724,10 +2699,12 @@ def numero_a_letras_es(numero):
     if numero is None:
         return ""
 
-    # Convertir a entero si viene como string o float
-    try:
-        numero = int(float(str(numero).replace(',', '').replace('.', '').strip()))
-    except (ValueError, TypeError):
+    # Convertir a entero si viene como string, float o Decimal. Antes se
+    # borraba el punto decimal (100000.0 → 1000000, "un millón"); ahora se
+    # toma la parte entera del monto (wolkvox_filtros.monto_a_entero).
+    from wolkvox_filtros import monto_a_entero
+    numero = monto_a_entero(numero)
+    if numero is None:
         return ""
 
     if numero == 0:
@@ -2835,7 +2812,8 @@ def numero_a_letras_es(numero):
     return str(numero)
 
 
-def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None ):
+def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
+                   detener_antes_de_limpiar=False):
     """
     Formatea registros y envía a Wolkvox en lotes.
     Limpia la campaña antes de cargar para evitar acumulación.
@@ -2844,10 +2822,21 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
         campaign: objeto de campaña
         token: token de Wolkvox
         excluir_duplicados: si True, filtra teléfonos ya enviados hoy
+        detener_antes_de_limpiar: si True (programaciones recurrentes), detiene
+            la campaña (api=stop) antes de limpiarla. La carga con
+            campaign_status=1 la vuelve a poner en play (confirmado en Wolkvox).
     """
     from backend import limpiar_campana_wolkvox_por_id
     from datetime import datetime
     import json as _json
+    from modo_prueba import exigir_objetivo_permitido, motivo_bloqueo_destino, AccionBloqueadaEnCopia
+    from wolkvox_filtros import monto_texto_para_wolkvox, telefono_sin_decimal, digitos_telefono
+    import wolkvox_filtros as _filtros  # ESPERA_TRAS_LIMPIAR_SEGUNDOS (se lee al usarla)
+    import time as _time
+
+    # 0. Copia de prueba: solo el servidor 'prueba' y la campaña permitida
+    # (antes de consultar nada).
+    exigir_objetivo_permitido(campaign.server_name, campaign.wolkvox_campaign_id)
 
     # 1. Validar consulta
     validacion = validar_consulta_wolkvox(
@@ -2866,32 +2855,19 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
         telefonos_dup = validacion.get("telefonos_duplicados", set())
         if telefonos_dup:
             antes = len(registros_validos)
-            registros_filtrados = []
-            for r in registros_validos:
-                t = re.sub(r'[^0-9]', '', str(r.get(telefono_col, '')).strip())
-                if t.startswith('57') and len(t) == 12:
-                    t = t[2:]
-                if t not in telefonos_dup:
-                    registros_filtrados.append(r)
-    
+            registros_validos = filtrar_duplicados(registros_validos, telefono_col, telefonos_dup)
+            logger.info(f"🔁 Duplicados excluidos: {antes - len(registros_validos)} de {antes}")
+
             if not registros_validos:
                 raise ValueError("Todos los registros fueron excluidos por duplicados.")
 
-    # 1.3 Limpiar campaña antes de cargar
-    logger.info(f"🧹 Limpiando campaña {campaign.wolkvox_campaign_id} en {campaign.server_name}...")
-    limpieza_ok = limpiar_campana_wolkvox_por_id(
-        server_name=campaign.server_name,
-        campaign_id=campaign.wolkvox_campaign_id,
-        token=token,
-    )
-
-    if not limpieza_ok:
-        logger.warning(f"⚠️ No se pudo limpiar campaña {campaign.wolkvox_campaign_id}")
+    # 1.3 La limpieza de la campaña se hace en el paso 4.1, justo antes
+    # del envío, para no vaciarla si la carga se cancela antes.
 
     # ═══════════ HELPERS ═══════════
     def formatear_telefono(telefono):
-        telefono = re.sub(r'[^0-9]', '', str(telefono))
-        return f"{telefono}"
+        # Sin el '.0' de un teléfono leído como número (3001234567.0 → 3001234567).
+        return digitos_telefono(telefono)
 
     def _clean(val, default=''):
         if val is None:
@@ -2920,9 +2896,14 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
         return datetime.now().strftime("%Y%m%d%H%M%S")
 
     # 2. Formatear registros
+    blacklist = validacion["blacklist"]
+    bloqueados_tel1 = 0
+    telefonos_vaciados = 0
     records = []
     for idx, row in enumerate(registros_validos):
-        Contaco__c = _clean(row.get('Contaco__c', ''))
+        # ID del cliente: Contacto__c (nombre real del campo) o, si no trae
+        # valor, Contaco__c (nombre que usa la carga desde Excel).
+        Contaco__c = _clean(row.get('Contacto__c', '')) or _clean(row.get('Contaco__c', ''))
         if not Contaco__c:
             Contaco__c = _clean(row.get('tel1', '')) or f"CLI-{idx}"
 
@@ -2930,12 +2911,13 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
         
         Name = _clean(row.get('Name', '')) or 'Sin Nombre'
 
+        # Montos en cifras: sin '.0' cuando son enteros (100000.0 → '100000').
         saldo_raw = row.get('Saldo_Capital_cliente', '')
-        opt7_valor = _clean(saldo_raw)
+        opt7_valor = monto_texto_para_wolkvox(saldo_raw)
         opt11_valor = numero_a_letras_es(saldo_raw)
 
         valor_oferta = row.get('AcuVrTotalAcuerdo', '')
-        opt4_valor = _clean(valor_oferta)
+        opt4_valor = monto_texto_para_wolkvox(valor_oferta)
         opt12_valor = numero_a_letras_es(valor_oferta)
 
         apellido = _clean(row.get('customer_last_name', ''))
@@ -2947,9 +2929,9 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
             "id_type": "CC",
             "customer_id": Contaco__c,
             "tel1": telefono_formateado,
-            "tel2": _clean(row.get('Telefono_2', '')),
-            "tel3": _clean(row.get('Telefono_3', '')),
-            "tel4": _clean(row.get('Telefono_Whatsapp', '')),
+            "tel2": telefono_sin_decimal(row.get('Telefono_2', '')),
+            "tel3": telefono_sin_decimal(row.get('Telefono_3', '')),
+            "tel4": telefono_sin_decimal(row.get('Telefono_Whatsapp', '')),
             "tel5": "",
             "tel6": "", "tel7": "", "tel8": "", "tel9": "", "tel10": "",
             "tel_extra": "",
@@ -2981,7 +2963,25 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
                                     _clean(row.get('recall_telephone', ''))
                                 ),
         }
+
+        # 2.1 Tutelas sobre TODOS los teléfonos que se envían:
+        # tel1 bloqueado → no se carga el registro; tel2-tel4 y
+        # recall_telephone bloqueados → se dejan vacíos.
+        record, principal_bloqueado, vaciados = aplicar_tutelas_a_registro(
+            record, blacklist, prefijo=row.get('prefijo')
+        )
+        if principal_bloqueado:
+            bloqueados_tel1 += 1
+            continue
+        telefonos_vaciados += len(vaciados)
         records.append(record)
+
+    logger.info(
+        f"🚫 Tutelas en registro final: {bloqueados_tel1} registros excluidos por tel1, "
+        f"{telefonos_vaciados} teléfonos adicionales vaciados"
+    )
+    if not records:
+        raise ValueError("Todos los registros fueron bloqueados por lista de tutelas.")
 
     # 3. Señuelos
     senuelos_data_ = [
@@ -3013,7 +3013,8 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
             "recall_telephone": formatear_telefono(telefono_s),
         }
         records.append(senuelo)
-        logger_programacion.info(f"Señuelo agregado: {nombre_s}, {telefono_s}, {customer_id_s}")
+        from datos_personales import enmascarar_telefono
+        logger_programacion.info(f"Señuelo agregado: tel {enmascarar_telefono(telefono_s)}")
 
     # 4. URL Wolkvox
     server_mapping = {
@@ -3026,6 +3027,14 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
     }
     server_url = server_mapping.get(campaign.server_name, "https://wv0016.wolkvox.com")
     url = f"{server_url}/api/v2/campaign.php"
+
+    # 4.0 Copia de prueba: la URL de carga sale del mapeo fijo de arriba, no de
+    # config.json. Si no apunta al mismo host que el servidor 'prueba', no se
+    # limpia ni se carga nada.
+    motivo_destino = motivo_bloqueo_destino(url)
+    if motivo_destino:
+        raise AccionBloqueadaEnCopia(motivo_destino)
+
     params = {
         "api": "add_record",
         "type_campaign": campaign.campaign_type or "predictive",
@@ -3034,7 +3043,56 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
     }
 
     if records:
-        logger.info(f"📤 PAYLOAD PRIMER REGISTRO:\n{_json.dumps(records[0], indent=2, ensure_ascii=False, default=str)}")
+        # Enmascarado: el log no debe guardar nombres, teléfonos, identificaciones ni montos.
+        from datos_personales import enmascarar_registro
+        logger.info(
+            f"📤 PAYLOAD PRIMER REGISTRO (enmascarado, {len(records)} registros):\n"
+            f"{_json.dumps(enmascarar_registro(records[0]), indent=2, ensure_ascii=False, default=str)}"
+        )
+
+    # 4.1 Limpiar campaña antes de cargar. Si falla, se cancela la carga:
+    # cargar sobre una campaña sin limpiar acumula registros viejos.
+    # Con detener_antes_de_limpiar (recurrentes): detener → limpiar → cargar.
+    # Solo la limpieza cancela la carga; si detener falla, se registra y se sigue.
+    detenida_antes = None
+    if detener_antes_de_limpiar:
+        logger.info(
+            f"⏹️🧹 Deteniendo y limpiando campaña {campaign.wolkvox_campaign_id} "
+            f"en {campaign.server_name} antes de cargar..."
+        )
+        resultado_previo = _detener_y_limpiar_campana(
+            campaign.server_name,
+            campaign.wolkvox_campaign_id,
+            f"Carga de {campaign.name}",
+            token=token,
+        )
+        detenida_antes = resultado_previo["detenida"]
+        limpieza_ok = resultado_previo["limpia"]
+    else:
+        logger.info(f"🧹 Limpiando campaña {campaign.wolkvox_campaign_id} en {campaign.server_name}...")
+        limpieza_ok = limpiar_campana_wolkvox_por_id(
+            server_name=campaign.server_name,
+            campaign_id=campaign.wolkvox_campaign_id,
+            token=token,
+        )
+
+    if not limpieza_ok:
+        logger.error(
+            f"❌ No se pudo limpiar campaña {campaign.wolkvox_campaign_id} "
+            f"en {campaign.server_name}: carga cancelada"
+        )
+        raise RuntimeError(
+            f"No se pudo limpiar la campaña {campaign.wolkvox_campaign_id} en "
+            f"{campaign.server_name}. La carga se canceló y no se envió ningún registro."
+        )
+
+    # 4.2 Recurrentes: Wolkvox responde 202 a stop/clear_campaign (acepta y puede
+    # procesar después). Se espera antes del primer add_record para que una
+    # limpieza tardía no borre lo recién cargado.
+    espera = _filtros.ESPERA_TRAS_LIMPIAR_SEGUNDOS
+    if detener_antes_de_limpiar and espera and espera > 0:
+        logger.info(f"⏳ Esperando {espera} s tras limpiar la campaña {campaign.wolkvox_campaign_id} antes de cargar")
+        _time.sleep(espera)
 
     # 5. Enviar en lotes
     headers = {"wolkvox-token": token, "Content-Type": "application/json"}
@@ -3069,13 +3127,19 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
         "success": len(errores) == 0,
         "records_sent": total_enviados,
         "records_fetched": validacion["total_consulta"],
-        "records_blocked": validacion["lista_negra"],
+        "records_blocked": validacion["lista_negra"] + bloqueados_tel1,
+        "telefonos_adicionales_vaciados": telefonos_vaciados,
         "records_failed": len(records) - total_enviados,
         "duplicados": validacion["duplicados"],
         "invalidos": validacion["invalidos"],
         "errors": errores,
         "limpieza_previa": limpieza_ok,
-        "message": f"{total_enviados} registros cargados. {validacion['lista_negra']} bloqueados."
+        "detenida_antes": detenida_antes,  # None si no se pidió detener
+        "message": (
+            f"{total_enviados} registros cargados. "
+            f"{validacion['lista_negra'] + bloqueados_tel1} bloqueados. "
+            f"{telefonos_vaciados} teléfonos adicionales vaciados por tutela."
+        )
     }
 
 
@@ -3191,6 +3255,10 @@ def campaigns_schedule_simple():
     server_name = (data.get("server_name") or "").strip()
     fecha_programada = (data.get("fecha_programada") or "").strip()
     hora_terminar = (data.get("hora_fin") or "").strip()
+    from wolkvox_programaciones import normalizar_tipo_campana
+    campaign_type, error_tipo = normalizar_tipo_campana(data.get("campaign_type"))
+    if error_tipo:
+        return jsonify({"success": False, "message": error_tipo}), 400
 
     # ═══════════════════════════════════════════════════════════════
     # LOG 2: Campos leídos
@@ -3212,6 +3280,10 @@ def campaigns_schedule_simple():
     if not bigquery_query:
         logger_programacion.warning("🔴 [SIMPLE-3] Validación: query vacía")
         return jsonify({"success": False, "message": "La consulta SQL es obligatoria."}), 400
+    try:
+        validar_consulta_lectura(bigquery_query)
+    except ConsultaNoPermitida as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     if not wolkvox_campaign_id: 
         return jsonify({"success": False, "message": "El Campaign ID es obligatorio."}), 400
     if not server_name:
@@ -3221,6 +3293,13 @@ def campaigns_schedule_simple():
         return jsonify({"success": False, "message": "La fecha programada es obligatoria."}), 400
     if not hora_terminar:
         return jsonify({"success": False, "message": "No hay una fecha para terminar la programación"}), 400
+
+    # Copia de prueba: no se crean programaciones fuera de 'prueba'/campaña permitida.
+    from modo_prueba import motivo_bloqueo_objetivo
+    motivo_copia = motivo_bloqueo_objetivo(server_name, wolkvox_campaign_id)
+    if motivo_copia:
+        logger_programacion.warning(f"🧪 Programación simple no creada: {motivo_copia}")
+        return jsonify({"success": False, "message": motivo_copia}), 403
 
     logger_programacion.info(" Programcion simple Validaciones OK")
 
@@ -3253,6 +3332,16 @@ def campaigns_schedule_simple():
 
         ahora = datetime.now(COLOMBIA_TZ)
 
+        # hora_fin posterior a la hora de inicio y a la hora actual: si no, la
+        # programación se cerraría sola en el siguiente minuto sin cargar.
+        from wolkvox_programaciones import motivo_horario_invalido_simple
+        motivo_horario = motivo_horario_invalido_simple(
+            run_date, run_date.strftime('%H:%M'), hora_fin, ahora
+        )
+        if motivo_horario:
+            logger_programacion.warning(f"Programación simple no creada: {motivo_horario}")
+            return jsonify({"success": False, "message": motivo_horario}), 400
+
         # ═══════════════════════════════════════════════════════════
         # LOG 7: Crear registro en DB
         # ═══════════════════════════════════════════════════════════
@@ -3263,6 +3352,7 @@ def campaigns_schedule_simple():
             wolkvox_campaign_id=wolkvox_campaign_id,
             server_name=server_name,
             tipo_programacion='simple',
+            campaign_type=campaign_type,
             fecha_programada=run_date,
             hora_inicio=run_date.strftime('%H:%M'),
             hora_fin=hora_fin,
@@ -3301,7 +3391,10 @@ def campaigns_schedule_recurrent():
     bigquery_query = (data.get("bigquery_query") or "").strip()
     wolkvox_campaign_id = (data.get("wolkvox_campaign_id") or "").strip()
     server_name = (data.get("server_name") or "").strip()
-    campaign_type = (data.get("campaign_type") or "predictive").strip()
+    from wolkvox_programaciones import normalizar_tipo_campana
+    campaign_type, error_tipo = normalizar_tipo_campana(data.get("campaign_type"))
+    if error_tipo:
+        return jsonify({"success": False, "message": error_tipo}), 400
     hora_inicio = (data.get("hora_inicio") or "").strip()
     fecha_fin = (data.get("fecha_fin") or "").strip() or None
     fecha_inicio = (data.get("fecha_inicio") or "").strip() or None  # 🆕
@@ -3311,6 +3404,10 @@ def campaigns_schedule_recurrent():
         return jsonify({"success": False, "message": "El nombre es obligatorio."}), 400
     if not bigquery_query:
         return jsonify({"success": False, "message": "La consulta SQL es obligatoria."}), 400
+    try:
+        validar_consulta_lectura(bigquery_query)
+    except ConsultaNoPermitida as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     if not server_name:
         return jsonify({"success": False, "message": "El servidor es obligatorio."}), 400
     if not hora_inicio:
@@ -3323,6 +3420,13 @@ def campaigns_schedule_recurrent():
     if fecha_inicio and not re.match(r'^\d{4}-\d{2}-\d{2}$', fecha_inicio):
         return jsonify({"success": False, "message": "Formato de fecha de inicio inválido. Use YYYY-MM-DD."}), 400
 
+    # Copia de prueba: no se crean programaciones fuera de 'prueba'/campaña permitida.
+    from modo_prueba import motivo_bloqueo_objetivo
+    motivo_copia = motivo_bloqueo_objetivo(server_name, wolkvox_campaign_id)
+    if motivo_copia:
+        logger_programacion.warning(f"🧪 Programación recurrente no creada: {motivo_copia}")
+        return jsonify({"success": False, "message": motivo_copia}), 403
+
     try:
         nueva = ProgramacionCampana(
             nombre=nombre,
@@ -3330,6 +3434,7 @@ def campaigns_schedule_recurrent():
             wolkvox_campaign_id=wolkvox_campaign_id,
             server_name=server_name,
             tipo_programacion='recurrente',
+            campaign_type=campaign_type,
             hora_inicio=hora_inicio,
             fecha_inicio=fecha_inicio,  #
             fecha_fin=fecha_fin,
@@ -3497,7 +3602,30 @@ def execute_wolkvox_schedule():
             if not pendientes:
                 return
 
+            from modo_prueba import es_copia_prueba, motivo_bloqueo_objetivo
+
             for prog in pendientes:
+                # Copia de prueba: una programación fuera de 'prueba'/campaña permitida
+                # no se toca (ni carga, ni limpieza en hora_fin, ni intento) y se marca
+                # UNA vez como 'bloqueado_copia': el buscador solo toma pendiente/enviado,
+                # así que no vuelve a revisarla ni correría si luego se arranca sin la
+                # variable, hasta que alguien la reactive a mano.
+                motivo_copia = motivo_bloqueo_objetivo(
+                    prog.server_name,
+                    prog.wolkvox_campaign_id,
+                    url=_get_base_url_wolkvox(prog.server_name) if es_copia_prueba() else None,
+                )
+                if motivo_copia:
+                    logger.warning(f"🧪 Programación {prog.id} marcada como bloqueado_copia: {motivo_copia}")
+                    try:
+                        prog.estado = 'bloqueado_copia'
+                        prog.ultimo_error = motivo_copia
+                        prog.fecha_actualizacion = ahora.replace(tzinfo=None)
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()
+                        logger.exception(f"No se pudo marcar la programación {prog.id} como bloqueado_copia")
+                    continue
                 try:
                     # ================== RECURRENTE ==================
                     if prog.tipo_programacion == 'recurrente':
@@ -3534,40 +3662,32 @@ def execute_wolkvox_schedule():
                         if fecha_prog_str > hoy_str:
                             continue
 
-                        # COND 1: hora_fin alcanzada -> limpiar
+                        # COND 1: hora_fin alcanzada -> cerrar. Solo se limpia la
+                        # campaña si esta programación llegó a cargar (éxito o
+                        # carga parcial); si nunca cargó, no se toca Wolkvox.
                         if prog.hora_fin and hora_actual >= prog.hora_fin:
-                            token_clear = _get_token_desde_server(prog.server_name)
-                            if token_clear:
-                                try:
-                                    base_url = _get_base_url_wolkvox(prog.server_name)
-                                    clear_url = f"{base_url}/api/v2/campaign.php"
-                                    clear_params = {
-                                        "api": "clear_campaign",
-                                        "type_campaign": "predictive",
-                                        "campaign_id": prog.wolkvox_campaign_id,
-                                    }
-                                    clear_resp = requests.delete(
-                                        clear_url, params=clear_params,
-                                        headers={"wolkvox-token": token_clear},
-                                        timeout=60,
-                                    )
-                                    logger.info(
-                                        f"Campaña {prog.wolkvox_campaign_id} limpiada: "
-                                        f"HTTP {clear_resp.status_code}"
-                                    )
-                                    if not clear_resp.ok:
-                                        logger.warning(
-                                            f"No se pudo limpiar campaña {prog.wolkvox_campaign_id} "
-                                            f"(prog {prog.id}): HTTP {clear_resp.status_code}"
-                                        )
-                                except Exception:
-                                    logger.exception(
-                                        f"Error limpiando campaña de programación {prog.id}"
-                                    )
+                            if llego_a_cargar(prog):
+                                # Detener (libera uno de los cupos de campañas en play)
+                                # y después limpiar con la limpieza común.
+                                _detener_y_limpiar_campana(
+                                    prog.server_name,
+                                    prog.wolkvox_campaign_id,
+                                    f"Cierre en hora_fin de la programación {prog.id}",
+                                )
                             else:
-                                logger.warning(f"Sin token para limpiar programación {prog.id}")
+                                logger.info(
+                                    f"Programación {prog.id} llegó a hora_fin sin haber cargado: "
+                                    f"se cierra sin tocar la campaña {prog.wolkvox_campaign_id}"
+                                )
 
-                            prog.estado = 'completado'
+                            # Sin ejecución exitosa en su ventana → 'fallido'.
+                            prog.estado = estado_al_cerrar_simple(prog)
+                            if prog.estado == 'fallido' and not prog.ultimo_error:
+                                prog.ultimo_error = (
+                                    "Llegó a hora_fin sin una ejecución exitosa."
+                                    if llego_a_cargar(prog) else
+                                    "Llegó a hora_fin sin haber cargado; la campaña no se tocó."
+                                )
                             db.session.commit()
 
                             try:
@@ -3592,10 +3712,25 @@ def execute_wolkvox_schedule():
                             f"hora_fin={prog.hora_fin}, hora_actual={hora_actual}"
                         )
 
+                    # 2.5 Límite de intentos: máximo 2 por día y 10 min entre ellos.
+                    # El intento se guarda ANTES de cargar, para que cuente aunque
+                    # el proceso se caiga a mitad de la carga.
+                    motivo = motivo_para_no_intentar(prog, ahora)
+                    if motivo:
+                        logger.info(f"⏸️ Programación {prog.id} '{prog.nombre}': {motivo}")
+                        continue
+                    registrar_intento(prog, ahora)
+                    db.session.commit()
+
                     # 3. Obtener token
                     token = _get_token_desde_server(prog.server_name)
                     if not token:
                         logger.warning(f"Sin token para ejecutar campaña simple {prog.id}")
+                        registrar_fallo(
+                            prog, ahora,
+                            f"Sin token Wolkvox para el servidor '{prog.server_name}'.",
+                        )
+                        db.session.commit()
                         continue
 
                     # 4. Crear objeto temporal
@@ -3608,31 +3743,44 @@ def execute_wolkvox_schedule():
                     campaign.bigquery_query = prog.bigquery_query
                     campaign.wolkvox_campaign_id = prog.wolkvox_campaign_id
                     campaign.server_name = prog.server_name
-                    campaign.campaign_type = 'predictive'
+                    # Tipo guardado en la programación (antes siempre 'predictive').
+                    campaign.campaign_type = getattr(prog, 'campaign_type', None) or 'predictive'
 
                     # 5. Ejecutar carga
                     logger.info(f"📤 Ejecutando campaña simple {prog.id}: {prog.nombre}")
-                    resultado = Cargue_Wolkvox(campaign, token)
-
-                    # 6. Actualizar registro
-                    prog.fecha_ejecucion = ahora
-                    prog.total_destinatarios = resultado.get("records_sent", 0)
-                    prog.fecha_actualizacion = datetime.now(COLOMBIA_TZ)
-                    logger.info(
-                        f"📊 Campaña simple {prog.id} actualizada: "
-                        f"{prog.total_destinatarios} destinatarios"
+                    # Recurrente: detener + limpiar antes de cargar (la carga la vuelve a
+                    # poner en play; Wolkvox pausa todo a las 00:01). Simples: solo limpiar.
+                    resultado = Cargue_Wolkvox(
+                        campaign, token,
+                        detener_antes_de_limpiar=(prog.tipo_programacion == 'recurrente'),
                     )
 
-                    if prog.tipo_programacion == 'recurrente':
-                        prog.estado = 'enviado' if resultado.get("success") else 'fallido'
+                    # 6. Actualizar registro. Solo una carga exitosa marca la
+                    # ejecución; un fallo deja la programación reintentable.
+                    if resultado.get("success"):
+                        registrar_exito(prog, ahora, resultado)
+                        logger.info(
+                            f"📊 Programación {prog.id} ejecutada: "
+                            f"{prog.total_destinatarios} destinatarios"
+                        )
+                    else:
+                        prog.total_destinatarios = resultado.get("records_sent", 0)
+                        registrar_fallo(prog, ahora, mensaje_de_resultado_fallido(resultado))
+                        logger.warning(
+                            f"⚠️ Programación {prog.id} falló (intento "
+                            f"{prog.intentos_hoy} de hoy): {prog.ultimo_error}"
+                        )
 
                     db.session.commit()
 
                 except Exception as e:
-                    logger.exception(f"Error con campaña simple {prog.id}")
-                    if prog.tipo_programacion == 'recurrente':
-                        prog.estado = 'fallido'
+                    logger.exception(f"Error con programación {prog.id}")
+                    try:
+                        db.session.rollback()
+                        registrar_fallo(prog, ahora, f"{type(e).__name__}: {e}")
                         db.session.commit()
+                    except Exception:
+                        logger.exception(f"No se pudo registrar el fallo de la programación {prog.id}")
 
         except Exception as exc:
             logger.exception("Error en scheduler Wolkvox")
@@ -3700,16 +3848,37 @@ def _ejecutar_accion_wolkvox(campaign_id, server_name, accion, metodo_http):
     # Validar server_name
     if not server_name:
         return {"success": False, "message": "Se requiere server_name"}, 400
-    
+
+    # Copia de prueba: solo el servidor 'prueba' y la campaña permitida
+    # (antes de buscar el token).
+    from modo_prueba import motivo_bloqueo_objetivo, motivo_bloqueo_destino
+    motivo = motivo_bloqueo_objetivo(server_name, campaign_id)
+    if motivo:
+        logger.warning(f"🧪 {motivo} (acción={accion}, campaña={campaign_id})")
+        return {"success": False, "message": motivo}, 403
+
+    # Registro de cada acción: código HTTP y texto de la respuesta, sin token
+    # (***), sin números largos ([num]), sin URL completa ni cabeceras. Las
+    # excepciones se registran solo por su tipo (su mensaje puede traer la URL).
+    from wolkvox_filtros import resumen_respuesta_segura
+    etiqueta = f"🎛️ acción={accion} campaña={campaign_id} servidor={server_name}"
+
     # Obtener token
     token = _obtener_token_servidor(server_name)
     if not token:
+        logger.warning(f"{etiqueta} → no enviada: sin token para el servidor")
         return {"success": False, "message": f"Token no encontrado para {server_name}"}, 400
-    
+
     # Construir URL
     base_url = _get_base_url_wolkvox(server_name)
     url = f"{base_url}/api/v2/campaign.php?api={accion}&campaign_id={campaign_id}"
-    
+
+    # Copia de prueba: el host debe ser el de 'prueba' (wv0016).
+    motivo = motivo_bloqueo_destino(base_url)
+    if motivo:
+        logger.warning(f"🧪 {motivo} (acción={accion}, campaña={campaign_id})")
+        return {"success": False, "message": motivo}, 403
+
     # Ejecutar petición
     try:
         response = requests.request(
@@ -3718,15 +3887,70 @@ def _ejecutar_accion_wolkvox(campaign_id, server_name, accion, metodo_http):
             headers={"wolkvox-token": token},
             timeout=60
         )
-        
+
+        linea = (
+            f"{etiqueta} método={metodo_http} → HTTP {response.status_code} | respuesta: "
+            f"{resumen_respuesta_segura(response.text, token)}"
+        )
+
         if response.ok:
+            logger.info(linea)
             return {"success": True, "message": f"Campaña {campaign_id} {accion.replace('_', 'da ')}"}, 200
         else:
+            logger.warning(linea)
             return {"success": False, "message": f"Error HTTP {response.status_code}"}, response.status_code
     except requests.Timeout:
+        logger.warning(f"{etiqueta} método={metodo_http} → Timeout")
         return {"success": False, "message": f"Timeout en {server_name}"}, 504
     except Exception as e:
+        logger.error(f"{etiqueta} método={metodo_http} → error ({type(e).__name__})")
         return {"success": False, "message": str(e)}, 500
+
+
+def _detener_y_limpiar_campana(server_name, campaign_id, contexto, token=None):
+    """
+    Detiene la campaña en Wolkvox (misma acción que el botón rojo "Detener":
+    api=stop) y DESPUÉS la limpia (limpiar_campana_wolkvox_por_id: clear_campaign
+    con tipo detectado, registro '🧹' y regla del 404 "ya vacía").
+
+    Orden detener → limpiar: es el que usa el flujo de campañas (Parar →
+    Borrar clientes) y la limpieza diaria solo limpia campañas detenidas.
+    Si la detención falla, igual se intenta limpiar. En operacion-interna solo
+    puede haber 3 campañas en play: detenerla libera el cupo.
+
+    token: token para la limpieza (por defecto, el del servidor).
+    Devuelve {"detenida": bool, "limpia": bool}.
+    """
+    from backend import limpiar_campana_wolkvox_por_id
+
+    resultado = {"detenida": False, "limpia": False}
+    try:
+        cuerpo, _estado = _ejecutar_accion_wolkvox(str(campaign_id), server_name, "stop", "PUT")
+        resultado["detenida"] = bool(cuerpo.get("success"))
+        if not resultado["detenida"]:
+            logger.warning(
+                f"⏹️ {contexto}: no se pudo detener la campaña {campaign_id} en "
+                f"{server_name}: {cuerpo.get('message')}"
+            )
+    except Exception as exc:
+        logger.error(f"⏹️ {contexto}: error al detener la campaña {campaign_id} ({type(exc).__name__})")
+
+    try:
+        resultado["limpia"] = bool(limpiar_campana_wolkvox_por_id(
+            server_name=server_name,
+            campaign_id=campaign_id,
+            token=token or _get_token_desde_server(server_name) or None,
+        ))
+        if not resultado["limpia"]:
+            logger.warning(f"🧹 {contexto}: no se pudo limpiar la campaña {campaign_id} en {server_name}")
+    except Exception as exc:
+        logger.error(f"🧹 {contexto}: error al limpiar la campaña {campaign_id} ({type(exc).__name__})")
+
+    logger.info(
+        f"⏹️🧹 {contexto}: campaña {campaign_id} en {server_name} → "
+        f"detenida={resultado['detenida']}, limpia={resultado['limpia']}"
+    )
+    return resultado
 
 
 # ============================================
@@ -3751,10 +3975,39 @@ def api_campaigns_stop(campaign_id):
 
 @app.route("/api/campaigns/<string:campaign_id>/clear", methods=["DELETE"])
 def api_campaigns_clear(campaign_id):
+    """
+    Limpia con la misma función que Cargue_Wolkvox (limpiar_campana_wolkvox_por_id):
+    tipo de campaña detectado y registro '🧹 clear_campaign'.
+    """
+    from backend import limpiar_campana_wolkvox_por_id
+    from modo_prueba import motivo_bloqueo_objetivo
+
     data = request.get_json() or {}
     server_name = data.get("server_name", "").strip()
-    result, status = _ejecutar_accion_wolkvox(campaign_id, server_name, "clear_campaign", "DELETE")
-    return jsonify(result), status
+    if not server_name:
+        return jsonify({"success": False, "message": "Se requiere server_name"}), 400
+
+    # Copia de prueba: solo el servidor 'prueba' y la campaña permitida
+    # (antes de buscar el token).
+    motivo = motivo_bloqueo_objetivo(server_name, campaign_id)
+    if motivo:
+        logger.warning(f"🧪 {motivo} (acción=limpiar, campaña={campaign_id})")
+        return jsonify({"success": False, "message": motivo}), 403
+
+    token = _obtener_token_servidor(server_name)
+    if not token:
+        logger.warning(f"🧹 clear_campaign campaña={campaign_id} servidor={server_name} → no enviada: sin token")
+        return jsonify({"success": False, "message": f"Token no encontrado para {server_name}"}), 400
+
+    if limpiar_campana_wolkvox_por_id(server_name=server_name, campaign_id=campaign_id, token=token):
+        return jsonify({"success": True, "message": f"Campaña {campaign_id} limpiada"}), 200
+    return jsonify({
+        "success": False,
+        "message": (
+            f"No se pudo limpiar la campaña {campaign_id} en {server_name}. "
+            f"Revisa la línea '🧹 clear_campaign' en el registro."
+        ),
+    }), 502
 
 
 
@@ -3765,9 +4018,10 @@ def list_programacion():
 
     query = ProgramacionCampana.query
 
+    # El filtro por estado usa el estado que se muestra (incluye 'en_curso'),
+    # así coincide con lo que se ve en el Historial.
     estado = request.args.get("estado")
-    if estado:
-        query = query.filter_by(estado=estado)
+    from wolkvox_programaciones import estado_para_mostrar, llego_a_cargar
 
     tipo = request.args.get("tipo_programacion")
     if tipo:
@@ -3777,6 +4031,8 @@ def list_programacion():
 
     data = []
     for prog in programaciones:
+        if estado and estado_para_mostrar(prog) != estado:
+            continue
         data.append({
             'id': prog.id,
             'nombre': prog.nombre,
@@ -3794,6 +4050,12 @@ def list_programacion():
             'total_destinatarios': prog.total_destinatarios,
             'fecha_creacion': prog.fecha_creacion.isoformat() if prog.fecha_creacion else None,
             'fecha_actualizacion': prog.fecha_actualizacion.isoformat() if prog.fecha_actualizacion else None,
+            'ultimo_error': prog.ultimo_error,
+            'intentos_hoy': intentos_de_hoy(prog, datetime.now(COLOMBIA_TZ)),
+            'campaign_type': getattr(prog, 'campaign_type', None) or 'predictive',
+            'estado_mostrado': estado_para_mostrar(prog),
+            # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
+            'llego_a_cargar': llego_a_cargar(prog),
         })
 
     return jsonify({
@@ -3806,6 +4068,7 @@ def list_programacion():
 @app.route("/auto-campaigns/programaciones/<int:prog_id>", methods=["GET"])
 def get_programacion(prog_id):
     from database import ProgramacionCampana
+    from wolkvox_programaciones import estado_para_mostrar, llego_a_cargar
 
     prog = ProgramacionCampana.query.get(prog_id)
     if not prog:
@@ -3831,6 +4094,12 @@ def get_programacion(prog_id):
             'total_destinatarios': prog.total_destinatarios,
             'fecha_creacion': prog.fecha_creacion.isoformat() if prog.fecha_creacion else None,
             'fecha_actualizacion': prog.fecha_actualizacion.isoformat() if prog.fecha_actualizacion else None,
+            'ultimo_error': prog.ultimo_error,
+            'intentos_hoy': intentos_de_hoy(prog, datetime.now(COLOMBIA_TZ)),
+            'campaign_type': getattr(prog, 'campaign_type', None) or 'predictive',
+            'estado_mostrado': estado_para_mostrar(prog),
+            # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
+            'llego_a_cargar': llego_a_cargar(prog),
         }
     }), 200
 
@@ -3855,7 +4124,7 @@ def editar_programacion(prog_id):
     columnas_validas = {
         'nombre', 'campana_id', 'bigquery_query', 'wolkvox_campaign_id',
         'server_name', 'tipo_programacion', 'fecha_programada', 'hora_inicio',
-        'hora_fin', 'fecha_fin', 'estado', 'total_destinatarios'
+        'hora_fin', 'fecha_fin', 'estado', 'total_destinatarios', 'campaign_type'
     }
 
     campos_ignorados = []
@@ -3865,6 +4134,12 @@ def editar_programacion(prog_id):
         if campo not in columnas_validas:
             campos_ignorados.append(campo)
             continue
+
+        if campo == 'bigquery_query':
+            try:
+                validar_consulta_lectura(valor)
+            except ConsultaNoPermitida as exc:
+                return jsonify({"success": False, "error": str(exc)}), 400
         
         # 🔥 CONVERTIR fecha_programada de string a datetime
         if campo == 'fecha_programada' and valor:
@@ -3889,10 +4164,17 @@ def editar_programacion(prog_id):
         if campo == 'hora_fin' and valor:
             if not re.match(r'^\d{2}:\d{2}$', valor):
                 return jsonify({
-                    "success": False, 
+                    "success": False,
                     "error": f"Formato de hora inválido: {valor}. Use HH:MM"
                 }), 400
-        
+
+        # Tipo de campaña: solo los valores de la pantalla (predictive / preview).
+        if campo == 'campaign_type':
+            from wolkvox_programaciones import normalizar_tipo_campana
+            valor, error_tipo = normalizar_tipo_campana(valor)
+            if error_tipo:
+                return jsonify({"success": False, "error": error_tipo}), 400
+
         setattr(prog, campo, valor)
         campos_actualizados.append(campo)
 
@@ -3902,6 +4184,37 @@ def editar_programacion(prog_id):
             "error": "No se envió ningún campo válido para actualizar",
             "campos_ignorados": campos_ignorados,
         }), 400
+
+    # Simple que queda ejecutable: hora_fin posterior a la hora de inicio y a la
+    # hora actual (si no, se cerraría sola en el siguiente minuto sin cargar).
+    campos_de_horario = ('fecha_programada', 'hora_inicio', 'hora_fin', 'estado', 'tipo_programacion')
+    if (prog.tipo_programacion == 'simple' and prog.estado in ('pendiente', 'enviado')
+            and prog.fecha_programada and prog.hora_fin
+            and any(c in campos_actualizados for c in campos_de_horario)):
+        from wolkvox_programaciones import motivo_horario_invalido_simple
+        motivo_horario = motivo_horario_invalido_simple(
+            prog.fecha_programada,
+            prog.hora_inicio or prog.fecha_programada.strftime('%H:%M'),
+            prog.hora_fin,
+            datetime.now(COLOMBIA_TZ),
+        )
+        if motivo_horario:
+            db.session.rollback()
+            return jsonify({"success": False, "error": motivo_horario}), 400
+
+    # Copia de prueba: una programación que queda ejecutable (pendiente/enviado)
+    # debe ser de 'prueba' y de la campaña permitida. Cancelarla o cerrarla sí se puede.
+    from modo_prueba import motivo_bloqueo_objetivo
+    if prog.estado in ('pendiente', 'enviado'):
+        motivo_copia = motivo_bloqueo_objetivo(prog.server_name, prog.wolkvox_campaign_id)
+        if motivo_copia:
+            db.session.rollback()
+            logger.warning(f"🧪 Programación {prog_id} no modificada: {motivo_copia}")
+            return jsonify({"success": False, "error": motivo_copia}), 403
+
+    # Reactivación manual: al volver a 'pendiente' se reinician los intentos del día.
+    if 'estado' in campos_actualizados and prog.estado == 'pendiente':
+        reiniciar_intentos(prog)
 
     try:
         # Actualizar fecha_actualizacion
@@ -3946,6 +4259,21 @@ def eliminar_programacion(prog_id):
     if not prog:
         return jsonify({"success": False, "error": "Programación no encontrada"}), 404
 
+    # Simple "en curso" (mismo criterio que el Historial): la campaña está cargada en
+    # Wolkvox. Borrar la fila no la detiene ni la limpia y se perdería el cierre en
+    # hora_fin; primero se cancela (POST /cancelar), luego se puede eliminar.
+    from wolkvox_programaciones import estado_para_mostrar, ESTADO_EN_CURSO
+    if estado_para_mostrar(prog) == ESTADO_EN_CURSO:
+        logger.warning(f"🗑️ Programación {prog_id} no eliminada: está en curso")
+        return jsonify({
+            "success": False,
+            "error": (
+                f"La programación #{prog.id} está en curso: su campaña {prog.wolkvox_campaign_id} "
+                f"está cargada en Wolkvox. Cancélala primero (eso la detiene y la limpia) "
+                f"y después podrás eliminarla."
+            ),
+        }), 409
+
     # Si tiene job en scheduler, lo removemos
     try:
         scheduler.remove_job(f"wolkvox_simple_{prog.id}")
@@ -3967,6 +4295,69 @@ def eliminar_programacion(prog_id):
     logger.info(f"🗑️ Programación {prog_id} eliminada")
 
     return jsonify({"success": True, "message": f"Programación {prog_id} eliminada"}), 200
+
+
+@app.route("/auto-campaigns/programaciones/<int:prog_id>/cancelar", methods=["POST"])
+def cancelar_programacion_wolkvox(prog_id):
+    """
+    Cancela una programación de Wolkvox (el Historial ya llamaba a esta ruta,
+    pero no existía). Si la programación llegó a cargar su campaña (p. ej. una
+    simple "en curso"), además la detiene y la limpia en Wolkvox, igual que el
+    cierre en hora_fin; si nunca cargó, no toca Wolkvox.
+    """
+    from database import ProgramacionCampana, db
+    from wolkvox_programaciones import llego_a_cargar
+
+    prog = ProgramacionCampana.query.get(prog_id)
+    if not prog:
+        return jsonify({"success": False, "error": "Programación no encontrada"}), 404
+    if prog.estado not in ('pendiente', 'enviado'):
+        return jsonify({
+            "success": False,
+            "error": (
+                f"Solo se puede cancelar una programación pendiente o en curso "
+                f"(estado actual: {prog.estado})."
+            ),
+        }), 400
+
+    campana_cargada = llego_a_cargar(prog)
+    resultado = {"detenida": None, "limpia": None}
+    if campana_cargada:
+        resultado = _detener_y_limpiar_campana(
+            prog.server_name, prog.wolkvox_campaign_id, f"Cancelación de la programación {prog.id}"
+        )
+
+    aviso = None
+    if campana_cargada and not (resultado["detenida"] and resultado["limpia"]):
+        pendientes = [n for n, ok in (("detener", resultado["detenida"]), ("limpiar", resultado["limpia"])) if not ok]
+        aviso = (
+            f"Programación cancelada, pero no se pudo {' ni '.join(pendientes)} la campaña "
+            f"{prog.wolkvox_campaign_id} en Wolkvox: revísala a mano."
+        )
+
+    try:
+        prog.estado = 'cancelado'
+        if aviso:
+            prog.ultimo_error = aviso
+        prog.fecha_actualizacion = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        logger.exception(f"Error cancelando programación {prog_id}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+    if campana_cargada:
+        mensaje = aviso or f"Programación cancelada; campaña {prog.wolkvox_campaign_id} detenida y limpiada en Wolkvox."
+    else:
+        mensaje = "Programación cancelada (nunca cargó: no se tocó la campaña en Wolkvox)."
+    logger.info(f"⛔ Programación {prog_id} cancelada: {mensaje}")
+    return jsonify({
+        "success": True,
+        "message": mensaje,
+        "aviso": bool(aviso),
+        "campana_detenida": resultado["detenida"],
+        "campana_limpia": resultado["limpia"],
+    }), 200
 
 
 
@@ -3997,8 +4388,17 @@ def _get_token_desde_server(server_name):
 # ==================== funcion para guardar logs en Wolkvox ====================
 def guardar_wolkvox_log(client, records, campaign, usuario='sistema', resultado='enviado'):
     """Guarda cada registro enviado a Wolkvox en BigQuery."""
+    from modo_prueba import es_copia_prueba
+
+    if es_copia_prueba():
+        logger.info(
+            f"🧪 WOLKVOX_COPIA_PRUEBA=1: no se escriben {len(records or [])} "
+            f"registros en Temporal.WolkvoxLog"
+        )
+        return
+
     from google.cloud import bigquery
-    
+
     if not records:
         return
     
@@ -4255,9 +4655,10 @@ def api_list_programaciones():
 
     query = ProgramacionCampana.query
 
+    # El filtro por estado usa el estado que se muestra (incluye 'en_curso'),
+    # así coincide con lo que se ve en el Historial.
     estado = request.args.get("estado")
-    if estado:
-        query = query.filter_by(estado=estado)
+    from wolkvox_programaciones import estado_para_mostrar, llego_a_cargar
 
     tipo = request.args.get("tipo_programacion")
     if tipo:
@@ -4267,6 +4668,8 @@ def api_list_programaciones():
 
     data = []
     for prog in programaciones:
+        if estado and estado_para_mostrar(prog) != estado:
+            continue
         data.append({
             'id': prog.id,
             'nombre': prog.nombre,
@@ -4284,6 +4687,12 @@ def api_list_programaciones():
             'total_destinatarios': prog.total_destinatarios,
             'fecha_creacion': prog.fecha_creacion.isoformat() if prog.fecha_creacion else None,
             'fecha_actualizacion': prog.fecha_actualizacion.isoformat() if prog.fecha_actualizacion else None,
+            'ultimo_error': prog.ultimo_error,
+            'intentos_hoy': intentos_de_hoy(prog, datetime.now(COLOMBIA_TZ)),
+            'campaign_type': getattr(prog, 'campaign_type', None) or 'predictive',
+            'estado_mostrado': estado_para_mostrar(prog),
+            # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
+            'llego_a_cargar': llego_a_cargar(prog),
         })
 
     return jsonify({
@@ -4711,4 +5120,10 @@ if __name__ == "__main__":
     with app.app_context():
         db.create_all()
     init_bigquery()
-    app.run(debug=True, host="0.0.0.0", port=5000)
+    # Sin debug ni reloader: un solo proceso, y por lo tanto un solo scheduler.
+    # Con el reloader se levantaban dos procesos y cada tarea programada al
+    # arrancar corría dos veces. Tras editar un .py hay que reiniciar a mano.
+    # Puerto configurable con la variable de entorno PORT (por defecto 5000),
+    # para poder correr una copia de prueba sin chocar con la aplicación real.
+    app.run(debug=False, use_reloader=False, host="0.0.0.0",
+            port=int(os.environ.get("PORT", "5000")))
