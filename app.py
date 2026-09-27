@@ -4648,60 +4648,6 @@ def auto_campaigns_programaciones():
     result = load_servers()
     servers = result.get("servers", []) if result.get("success") else []
     return render_template("auto_campaigns/programaciones.html", servers=servers)
-# ================== API PROGRAMACIONES ==================
-
-@app.route("/api/programaciones", methods=["GET"])
-def api_list_programaciones():
-    """API para listar programaciones (JSON)"""
-    from database import ProgramacionCampana
-
-    query = ProgramacionCampana.query
-
-    # El filtro por estado usa el estado que se muestra (incluye 'en_curso'),
-    # así coincide con lo que se ve en el Historial.
-    estado = request.args.get("estado")
-    from wolkvox_programaciones import estado_para_mostrar, llego_a_cargar
-
-    tipo = request.args.get("tipo_programacion")
-    if tipo:
-        query = query.filter_by(tipo_programacion=tipo)
-
-    programaciones = query.order_by(ProgramacionCampana.id.desc()).all()
-
-    data = []
-    for prog in programaciones:
-        if estado and estado_para_mostrar(prog) != estado:
-            continue
-        data.append({
-            'id': prog.id,
-            'nombre': prog.nombre,
-            'campana_id': prog.campana_id,
-            'bigquery_query': prog.bigquery_query,
-            'wolkvox_campaign_id': prog.wolkvox_campaign_id,
-            'server_name': prog.server_name,
-            'tipo_programacion': prog.tipo_programacion,
-            'fecha_programada': prog.fecha_programada.isoformat() if prog.fecha_programada else None,
-            'hora_inicio': prog.hora_inicio,
-            'hora_fin': prog.hora_fin,
-            'fecha_fin': prog.fecha_fin,
-            'estado': prog.estado,
-            'fecha_ejecucion': prog.fecha_ejecucion.isoformat() if prog.fecha_ejecucion else None,
-            'total_destinatarios': prog.total_destinatarios,
-            'fecha_creacion': prog.fecha_creacion.isoformat() if prog.fecha_creacion else None,
-            'fecha_actualizacion': prog.fecha_actualizacion.isoformat() if prog.fecha_actualizacion else None,
-            'ultimo_error': prog.ultimo_error,
-            'intentos_hoy': intentos_de_hoy(prog, datetime.now(COLOMBIA_TZ)),
-            'campaign_type': getattr(prog, 'campaign_type', None) or 'predictive',
-            'estado_mostrado': estado_para_mostrar(prog),
-            # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
-            'llego_a_cargar': llego_a_cargar(prog),
-        })
-
-    return jsonify({
-        "success": True,
-        "total": len(data),
-        "data": data
-    }), 200
 
 
 
