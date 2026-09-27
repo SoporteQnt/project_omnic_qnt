@@ -580,6 +580,7 @@ def run_auto_campaign(campaign_id: int) -> dict:
     full_csv_path = ""
     error_message = ""
     bigquery_result = None
+    clave_reserva = None  # una sola carga a la vez por campaña (wolkvox_filtros)
 
     try:
         _log("=" * 60)
@@ -623,6 +624,16 @@ def run_auto_campaign(campaign_id: int) -> dict:
                 campaign.server_name,
             )
 
+        # 0.2 Una sola carga a la vez por campaña: si ya hay otra en curso,
+        # fallo controlado sin limpiar ni cargar.
+        motivo_reserva = None
+        if not motivo_copia and not motivo_servidor:
+            from wolkvox_filtros import CargaEnCurso, reservar_carga
+            try:
+                clave_reserva = reservar_carga(campaign.server_name, campaign.wolkvox_campaign_id)
+            except CargaEnCurso as exc:
+                motivo_reserva = str(exc)
+
         if motivo_copia:
             error_message = (
                 f"{motivo_copia} Carga cancelada: no se envió ningún registro. "
@@ -635,6 +646,10 @@ def run_auto_campaign(campaign_id: int) -> dict:
             error_message = (
                 f"{motivo_servidor} Carga cancelada: no se limpió ni se envió ningún registro."
             )
+            _log(f"⛔ {error_message}", level="ERROR")
+            limpieza_fallida = True
+        elif motivo_reserva:
+            error_message = motivo_reserva
             _log(f"⛔ {error_message}", level="ERROR")
             limpieza_fallida = True
         else:
@@ -829,6 +844,9 @@ def run_auto_campaign(campaign_id: int) -> dict:
         }
 
     finally:
+        from wolkvox_filtros import liberar_carga
+        liberar_carga(clave_reserva)
+
         with _running_lock:
             running_campaigns.pop(campaign_id, None)
 

@@ -2828,6 +2828,27 @@ def numero_a_letras_es(numero):
 def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
                    detener_antes_de_limpiar=False):
     """
+    Una sola carga a la vez por campaña: si ya hay otra carga en curso a la
+    misma campaña del mismo servidor, lanza CargaEnCurso sin tocar Wolkvox.
+    El trabajo lo hace _cargue_wolkvox_reservado.
+    """
+    from wolkvox_filtros import reservar_carga, liberar_carga
+
+    clave = reservar_carga(campaign.server_name, campaign.wolkvox_campaign_id)
+    try:
+        return _cargue_wolkvox_reservado(
+            campaign, token,
+            excluir_duplicados=excluir_duplicados,
+            rows_override=rows_override,
+            detener_antes_de_limpiar=detener_antes_de_limpiar,
+        )
+    finally:
+        liberar_carga(clave)
+
+
+def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_override=None,
+                              detener_antes_de_limpiar=False):
+    """
     Formatea registros y envía a Wolkvox en lotes.
     Limpia la campaña antes de cargar para evitar acumulación.
 

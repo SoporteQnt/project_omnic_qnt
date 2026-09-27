@@ -7,6 +7,7 @@ con datos falsos y sin red.
 import json
 import math
 import re
+import threading
 from urllib.parse import urlsplit
 from decimal import Decimal, InvalidOperation
 
@@ -406,3 +407,45 @@ def motivo_destino_otro_servidor(url_destino, url_config_servidor, server_name):
             f"son distintos en cada servidor: corrija la URL de carga."
         )
     return None
+
+
+# ─── Una sola carga a la vez por campaña ────────────────────────────────────
+# La app corre en un solo proceso (sin reloader), así que un registro en
+# memoria basta. Clave: (servidor, campaña). La segunda carga se rechaza en
+# vez de esperar: si esperara, su limpieza borraría lo que la primera cargó.
+
+class CargaEnCurso(RuntimeError):
+    """Ya hay una carga en curso a la misma campaña del mismo servidor."""
+
+
+_cargas_en_curso = set()
+_candado_cargas = threading.Lock()
+
+
+def _clave_carga(server_name, campaign_id):
+    return (str(server_name or "").strip().lower(), str(campaign_id or "").strip())
+
+
+def reservar_carga(server_name, campaign_id):
+    """
+    Marca la campaña como "cargando" y devuelve la clave para liberarla.
+    Lanza CargaEnCurso si ya hay otra carga en curso a esa campaña.
+    """
+    clave = _clave_carga(server_name, campaign_id)
+    with _candado_cargas:
+        if clave in _cargas_en_curso:
+            raise CargaEnCurso(
+                f"Ya hay una carga en curso a la campaña {clave[1]} del servidor "
+                f"'{server_name}'. Espere a que termine e intente de nuevo; "
+                f"no se limpió ni se envió nada."
+            )
+        _cargas_en_curso.add(clave)
+    return clave
+
+
+def liberar_carga(clave) -> None:
+    """Libera la campaña reservada con reservar_carga (no falla si ya estaba libre)."""
+    if clave is None:
+        return
+    with _candado_cargas:
+        _cargas_en_curso.discard(clave)
