@@ -2874,7 +2874,9 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
     def _clean(val, default=''):
         if val is None:
             return default
-        s = str(val).strip()
+        # Sin el '.0' de un entero leído como número (5.0 / '5.0' → '5'),
+        # con la misma regla que los montos; cualquier otro texto queda igual.
+        s = monto_texto_para_wolkvox(val)
         return default if s in ('nan', 'None', 'NaT', 'NoneType', '') else s
 
     def normalizar_gender(val):
