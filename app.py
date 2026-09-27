@@ -3220,7 +3220,10 @@ def auto_campaigns_load_wkv(campaign_id):
     try:
         resultado = Cargue_Wolkvox(
             campaign, token,
-            excluir_duplicados=excluir_duplicados   # 🆕
+            excluir_duplicados=excluir_duplicados,   # 🆕
+            # Igual que las recurrentes: detener → limpiar → cargar (la carga la
+            # vuelve a poner en play).
+            detener_antes_de_limpiar=True,
         )
 
         log.records_fetched = resultado.get("records_fetched", 0)
@@ -5076,6 +5079,8 @@ def auto_campaigns_load_excel_wkv():
             token,
             excluir_duplicados=True,
             rows_override=registros,
+            # Igual que las recurrentes: detener → limpiar → cargar.
+            detener_antes_de_limpiar=True,
         )
 
         logger.info(f"[SEND-7] Envío OK: {resultado.get('records_sent')} enviados")

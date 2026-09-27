@@ -232,6 +232,31 @@ def _build_start_campaign_url(add_record_url: str, campaign_id: str) -> str:
 # WOLKVOX - LIMPIEZA
 # ===========================================================================
 
+def _detener_campana(server_name: str, campaign_id: str, token: str) -> bool:
+    """
+    Detiene la campaña en Wolkvox (api=stop, PUT), como el botón "Detener".
+    Devuelve True si Wolkvox respondió OK. No lanza excepciones.
+    """
+    from wolkvox_filtros import resumen_respuesta_segura
+
+    url = f"{_get_base_url_wolkvox(server_name)}/api/v2/campaign.php?api=stop&campaign_id={campaign_id}"
+    try:
+        response = requests.put(url, headers={"wolkvox-token": token}, timeout=60)
+    except Exception as exc:
+        _log(f"⏹️ No se pudo detener la campaña {campaign_id} en {server_name} ({type(exc).__name__})", level="WARN")
+        return False
+    detalle = resumen_respuesta_segura(response.text, token)
+    if response.ok:
+        _log(f"⏹️ Campaña {campaign_id} detenida en {server_name} (HTTP {response.status_code})")
+        return True
+    _log(
+        f"⏹️ No se pudo detener la campaña {campaign_id} en {server_name}: "
+        f"HTTP {response.status_code} | {detalle}",
+        level="WARN",
+    )
+    return False
+
+
 def _clean_wolkvox_campaign(campaign: AutoCampaign, token: str) -> dict:
     """
     Limpia (borra) todos los registros existentes en una campaña de Wolkvox.
@@ -254,6 +279,11 @@ def _clean_wolkvox_campaign(campaign: AutoCampaign, token: str) -> dict:
             f"se ignora y se limpia con clear_campaign.",
             level="WARN",
         )
+
+    # Igual que las recurrentes: detener → limpiar → cargar (la carga con
+    # campaign_status=1 la vuelve a poner en play). Si detener falla, se registra
+    # y se sigue con la limpieza, que es la que decide si se carga.
+    _detener_campana(server_name, campaign_id, token)
 
     _log(f"Iniciando limpieza de campaña {campaign_id} en {server_name}...")
     limpia = limpiar_campana_wolkvox_por_id(
