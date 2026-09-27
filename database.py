@@ -64,11 +64,34 @@ def _ensure_programacion_campana_columns():
         "intentos_hoy": "ALTER TABLE programaciones_campanas ADD COLUMN intentos_hoy INTEGER DEFAULT 0",
         "fecha_ultimo_intento": "ALTER TABLE programaciones_campanas ADD COLUMN fecha_ultimo_intento DATETIME",
         "campaign_type": "ALTER TABLE programaciones_campanas ADD COLUMN campaign_type VARCHAR(50) DEFAULT 'predictive'",
+        "fecha_inicio": "ALTER TABLE programaciones_campanas ADD COLUMN fecha_inicio VARCHAR(10)",
     }
     for column, ddl in migrations.items():
         if column not in existing:
             db.session.execute(text(ddl))
     db.session.commit()
+
+
+def _avisar_columnas_faltantes():
+    """
+    Compara cada modelo con su tabla y avisa de las columnas que faltan
+    (create_all no las agrega a tablas existentes). Solo avisa: la columna
+    se agrega en el _ensure_*_columns que corresponda.
+    """
+    import logging
+    logger = logging.getLogger(__name__)
+    inspector = inspect(db.engine)
+    tablas = set(inspector.get_table_names())
+    for tabla in db.metadata.sorted_tables:
+        if tabla.name not in tablas:
+            continue
+        existentes = {col["name"] for col in inspector.get_columns(tabla.name)}
+        faltantes = [col.name for col in tabla.columns if col.name not in existentes]
+        if faltantes:
+            logger.warning(
+                f"⚠️ Tabla '{tabla.name}': faltan columnas {faltantes}. "
+                f"Agréguelas en el _ensure_*_columns correspondiente."
+            )
 
 
 def init_db(app):
@@ -78,6 +101,7 @@ def init_db(app):
         _ensure_campaign_columns()
         _ensure_auto_campaign_columns()
         _ensure_programacion_campana_columns()
+        _avisar_columnas_faltantes()
 
 
 class ScheduledCSV(db.Model):
