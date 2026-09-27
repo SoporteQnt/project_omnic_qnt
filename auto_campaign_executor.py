@@ -572,6 +572,27 @@ def run_auto_campaign(campaign_id: int) -> dict:
             )
             motivo_copia = motivo_bloqueo_destino(destino)
 
+        # 0.1 La URL de carga debe estar en el servidor de la campaña (config.json):
+        # los ID de campaña son distintos en cada servidor. Si no, fallo controlado
+        # antes de limpiar o cargar nada (la AutoCampaign no se modifica).
+        motivo_servidor = None
+        if not motivo_copia:
+            from backend import get_server
+            from wolkvox_filtros import motivo_destino_otro_servidor
+            try:
+                srv = get_server(campaign.server_name) if campaign.server_name else None
+            except Exception:
+                srv = None
+            motivo_servidor = motivo_destino_otro_servidor(
+                _resolve_wolkvox_url(
+                    campaign.wolkvox_add_record_endpoint,
+                    campaign.wolkvox_campaign_id,
+                    campaign.server_name or "",
+                ),
+                (srv or {}).get("url"),
+                campaign.server_name,
+            )
+
         if motivo_copia:
             error_message = (
                 f"{motivo_copia} Carga cancelada: no se envió ningún registro. "
@@ -579,6 +600,12 @@ def run_auto_campaign(campaign_id: int) -> dict:
             )
             _log(f"🧪 {error_message}", level="ERROR")
             campaign.status = False
+            limpieza_fallida = True
+        elif motivo_servidor:
+            error_message = (
+                f"{motivo_servidor} Carga cancelada: no se limpió ni se envió ningún registro."
+            )
+            _log(f"⛔ {error_message}", level="ERROR")
             limpieza_fallida = True
         else:
             # 1. Token

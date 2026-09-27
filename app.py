@@ -2217,16 +2217,27 @@ def create_auto_campaign():
         logger.warning(f"🧪 AutoCampaign no creada: {motivo_copia}")
         return jsonify({"success": False, "message": motivo_copia}), 403
 
+    # URL de carga: la del servidor en config.json. Los ID de campaña son
+    # distintos en cada servidor, así que no se acepta una URL de otro servidor.
+    try:
+        server_url = _url_servidor_configurado(data.get('server_name'))
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     if not data.get('wolkvox_add_record_endpoint'):
-        server_mapping = {
-            "operacion-interna": "wv0016", "qnt_digital": "wv0016",
-            "qnt_juridico_blaster": "wv0016", "qnt_cobro_blaster": "wv0016",
-            "Qnt_RBK_blaster": "wv0016", "Qnt_recaudo_blaster": "wv0016",
-        }
-        server_code = server_mapping.get(data.get('server_name'), "wv0016")
         campaign_id = data.get('wolkvox_campaign_id')
         campaign_type = data.get('campaign_type', 'predictive')
-        data['wolkvox_add_record_endpoint'] = f"https://{server_code}.wolkvox.com/api/v2/campaign.php?api=add_record&type_campaign={campaign_type}&campaign_id={campaign_id}&campaign_status=1"
+        data['wolkvox_add_record_endpoint'] = f"{server_url}/api/v2/campaign.php?api=add_record&type_campaign={campaign_type}&campaign_id={campaign_id}&campaign_status=1"
+    from wolkvox_filtros import motivo_destino_otro_servidor
+    # {{servidor}} se reemplaza al ejecutar por la URL del servidor: se compara ya resuelto.
+    endpoint_resuelto = (
+        str(data['wolkvox_add_record_endpoint'])
+        .replace("{{servidor}}", server_url).replace("{{server}}", server_url)
+    )
+    motivo_servidor = motivo_destino_otro_servidor(
+        endpoint_resuelto, server_url, data.get('server_name')
+    )
+    if motivo_servidor:
+        return jsonify({"success": False, "message": motivo_servidor}), 400
 
     campaign = AutoCampaign(
         name=data['name'],
@@ -3020,21 +3031,14 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
         from datos_personales import enmascarar_telefono
         logger_programacion.info(f"Señuelo agregado: tel {enmascarar_telefono(telefono_s)}")
 
-    # 4. URL Wolkvox
-    server_mapping = {
-        "operacion-interna": "https://wv0016.wolkvox.com",
-        "qnt_digital": "https://wv0010.wolkvox.com/",
-        "qnt_juridico_blaster": "https://wv0016.wolkvox.com",
-        "qnt_cobro_blaster": "https://wv0016.wolkvox.com",
-        "Qnt_RBK_blaster": "https://wv0016.wolkvox.com",
-        "Qnt_recaudo_blaster": "https://wv0016.wolkvox.com",
-    }
-    server_url = server_mapping.get(campaign.server_name, "https://wv0016.wolkvox.com")
+    # 4. URL Wolkvox: la del servidor en config.json (la misma que usan detener
+    # y limpiar). Los ID de campaña son distintos en cada servidor, así que un
+    # servidor sin URL configurada cancela la carga en vez de ir a otro.
+    server_url = _url_servidor_configurado(campaign.server_name)
     url = f"{server_url}/api/v2/campaign.php"
 
-    # 4.0 Copia de prueba: la URL de carga sale del mapeo fijo de arriba, no de
-    # config.json. Si no apunta al mismo host que el servidor 'prueba', no se
-    # limpia ni se carga nada.
+    # 4.0 Copia de prueba: si la URL de carga no apunta al mismo host que el
+    # servidor 'prueba', no se limpia ni se carga nada.
     motivo_destino = motivo_bloqueo_destino(url)
     if motivo_destino:
         raise AccionBloqueadaEnCopia(motivo_destino)
@@ -3838,6 +3842,25 @@ def _get_base_url_wolkvox(server_name: str) -> str:
         if server_name.lower().startswith("http"):
             return server_name.rstrip("/")
         return f"https://wv{server_name}.wolkvox.com"
+
+def _url_servidor_configurado(server_name: str) -> str:
+    """
+    URL base del servidor según config.json (cada servidor tiene su URL y su
+    token). A diferencia de _get_base_url_wolkvox, no inventa una URL: si el
+    servidor no existe o no tiene URL, lanza ValueError.
+    """
+    from backend import get_server
+    from modo_prueba import url_base_de_config
+
+    try:
+        srv = get_server(server_name) if server_name else None
+    except Exception:
+        srv = None
+    url = url_base_de_config((srv or {}).get("url"))
+    if not url:
+        raise ValueError(f"El servidor '{server_name}' no está configurado en config.json (sin URL).")
+    return url
+
 
 def _ejecutar_accion_wolkvox(campaign_id, server_name, accion, metodo_http):
     """

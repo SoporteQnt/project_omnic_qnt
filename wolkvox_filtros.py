@@ -7,6 +7,7 @@ con datos falsos y sin red.
 import json
 import math
 import re
+from urllib.parse import urlsplit
 from decimal import Decimal, InvalidOperation
 
 # Teléfonos adicionales del registro Wolkvox que se vacían si están en tutelas.
@@ -370,3 +371,38 @@ def aplicar_tutelas_a_registro(record, blacklist, prefijo=None):
             nuevo[campo] = ""
             vaciados.append(campo)
     return nuevo, False, vaciados
+
+
+def host_de_url_wolkvox(url_o_prefijo) -> str:
+    """
+    Host en minúsculas de una URL de Wolkvox o del valor 'url' de un servidor
+    en config.json (URL completa o prefijo tipo '0016' → wv0016.wolkvox.com).
+    """
+    valor = str(url_o_prefijo or "").strip()
+    if not valor:
+        return ""
+    if not valor.lower().startswith(("http://", "https://")):
+        valor = f"https://wv{valor.rstrip('/')}.wolkvox.com"
+    try:
+        return (urlsplit(valor).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def motivo_destino_otro_servidor(url_destino, url_config_servidor, server_name):
+    """
+    Una carga solo puede ir al servidor de su campaña: los ID de campaña son
+    distintos en cada servidor. Devuelve el motivo para no cargar, o None si
+    la URL de destino está en el mismo host que el servidor en config.json.
+    """
+    host_servidor = host_de_url_wolkvox(url_config_servidor)
+    if not host_servidor:
+        return f"El servidor '{server_name}' no tiene URL configurada en config.json."
+    host_destino = host_de_url_wolkvox(url_destino)
+    if host_destino != host_servidor:
+        return (
+            f"La URL de carga apunta a '{host_destino or 'sin host'}', pero el servidor "
+            f"'{server_name}' está configurado en '{host_servidor}'. Los ID de campaña "
+            f"son distintos en cada servidor: corrija la URL de carga."
+        )
+    return None
