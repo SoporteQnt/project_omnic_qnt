@@ -13,6 +13,11 @@ from decimal import Decimal, InvalidOperation
 # (tel1 es el principal: si está bloqueado se excluye el registro completo.)
 CAMPOS_TELEFONO_ADICIONALES = ("tel2", "tel3", "tel4", "recall_telephone")
 
+# Prefijo de marcación que las consultas SQL de programaciones agregan al
+# teléfono (CONCAT('9157', Telefono_1)). Se revisa siempre en tutelas, aunque
+# el registro no traiga columna 'prefijo'.
+PREFIJO_MARCACION_POR_DEFECTO = "9157"
+
 QUERY_TUTELAS = """
     SELECT DISTINCT Telefono AS telefono
     FROM `capable-arbor-209819.Tablas_Reporteria.Telefonos_Tutela`
@@ -321,7 +326,8 @@ def telefonos_para_tutela(valor, prefijo=None) -> set:
     Siempre incluye la forma de telefono_para_comparar (comportamiento
     original). Si el registro trae un prefijo de marcación numérico (p. ej.
     '9157' en la carga desde Excel) y el teléfono empieza por él, agrega
-    también la forma sin prefijo. Solo para tutelas: los duplicados siguen
+    también la forma sin prefijo. Lo mismo con PREFIJO_MARCACION_POR_DEFECTO
+    ('9157'), que agregan las consultas SQL. Solo para tutelas: los duplicados siguen
     usando telefono_para_comparar.
     """
     formas = set()
@@ -331,10 +337,11 @@ def telefonos_para_tutela(valor, prefijo=None) -> set:
 
     prefijo = re.sub(r'[^0-9]', '', str(prefijo or ''))
     digitos = digitos_telefono(valor)
-    if prefijo and digitos.startswith(prefijo) and len(digitos) > len(prefijo):
-        sin_prefijo = telefono_para_comparar(digitos[len(prefijo):])
-        if sin_prefijo:
-            formas.add(sin_prefijo)
+    for pref in {prefijo, PREFIJO_MARCACION_POR_DEFECTO}:
+        if pref and digitos.startswith(pref) and len(digitos) > len(pref):
+            sin_prefijo = telefono_para_comparar(digitos[len(pref):])
+            if sin_prefijo:
+                formas.add(sin_prefijo)
     return formas
 
 
