@@ -17,7 +17,7 @@ import csv
 import re
 import time
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from apis import get_api
@@ -751,7 +751,7 @@ def run_campaign_wolkvox_workflow(campaign_id: int) -> None:
 
             server_name = (campaign.servidor or "").strip()
             campaign_name = (campaign.nombre or "").strip() or f"campaign_{campaign.id}"
-            end_dt = datetime.utcnow()
+            end_dt = datetime.now(timezone.utc).replace(tzinfo=None)
 
             # Ventana: día completo del end_dt
             date_ini = end_dt.replace(hour=0, minute=0, second=0, microsecond=0).strftime("%Y-%m-%d")

@@ -4,7 +4,7 @@ import os
 import re
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional
 from logging import getLogger
@@ -539,7 +539,7 @@ def run_auto_campaign(campaign_id: int) -> dict:
 
     log = AutoCampaignExecutionLog(
         auto_campaign_id=campaign.id,
-        start_time=datetime.utcnow(),
+        start_time=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.session.add(log)
     campaign.running = True
@@ -675,11 +675,11 @@ def run_auto_campaign(campaign_id: int) -> dict:
         log.records_sent = records_sent
         log.records_failed = records_failed
         log.error_message = error_message or None
-        log.end_time = datetime.utcnow()
+        log.end_time = datetime.now(timezone.utc).replace(tzinfo=None)
 
         # Actualizar campaña
         campaign.running = False
-        campaign.last_run = datetime.utcnow()
+        campaign.last_run = datetime.now(timezone.utc).replace(tzinfo=None)
 
         if campaign.schedule_type == "one_time":
             campaign.next_run = None
@@ -754,11 +754,11 @@ def run_auto_campaign(campaign_id: int) -> dict:
         campaign = AutoCampaign.query.get(campaign_id)
         if campaign:
             campaign.running = False
-            campaign.last_run = datetime.utcnow()
+            campaign.last_run = datetime.now(timezone.utc).replace(tzinfo=None)
 
         log = AutoCampaignExecutionLog.query.get(log.id)
         if log:
-            log.end_time = datetime.utcnow()
+            log.end_time = datetime.now(timezone.utc).replace(tzinfo=None)
             log.records_sent = records_sent
             log.records_failed = records_failed or max(0, log.records_fetched - records_sent)
             log.error_message = error_message

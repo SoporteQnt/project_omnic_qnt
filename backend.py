@@ -6,7 +6,7 @@ import shutil
 import threading
 from collections import deque
 import requests
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from flask import Flask, current_app
 from database import db, init_db, Campaign, ScheduledCSV, APIEndpoint, ScheduledQuery
@@ -582,24 +582,24 @@ def execute_scheduled_query(query_id: int):
             filepath = DOWNLOAD_FOLDER / filename
             with filepath.open("w", encoding="utf-8") as f:
                 f.write(response.text)
-            query.last_run = datetime.utcnow()
+            query.last_run = datetime.now(timezone.utc).replace(tzinfo=None)
             query.last_status = "EXEC"
             query.last_error = None
-            query.last_execution_time = datetime.utcnow()
+            query.last_execution_time = datetime.now(timezone.utc).replace(tzinfo=None)
             db.session.commit()
             log_task(f"[EXEC] Query a {query.api_url}: Éxito, guardado en {filename}")
         else:
             error_msg = f"HTTP {response.status_code}"
             query.last_status = "FAILED"
             query.last_error = error_msg
-            query.last_execution_time = datetime.utcnow()
+            query.last_execution_time = datetime.now(timezone.utc).replace(tzinfo=None)
             db.session.commit()
             log_task(f"[EXEC] Query a {query.api_url}: Error {response.status_code}", level="WARNING")
     except Exception as e:
         error_msg = str(e)
         query.last_status = "FAILED"
         query.last_error = error_msg
-        query.last_execution_time = datetime.utcnow()
+        query.last_execution_time = datetime.now(timezone.utc).replace(tzinfo=None)
         db.session.commit()
         log_task(f"[EXEC] Error ejecutando query a {query.api_url}: {e}", level="ERROR")
 

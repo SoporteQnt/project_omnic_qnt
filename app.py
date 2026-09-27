@@ -269,7 +269,7 @@ def reports_download():
     except Exception:
         rows = [{'raw': resp.text}]
 
-    today_str = datetime.utcnow().strftime('%Y%m%d')
+    today_str = datetime.now(timezone.utc).replace(tzinfo=None).strftime('%Y%m%d')
     safe_server = _safe_filename(server or 'server')
     filename = f"1. Detalle de las llamadas.{today_str}-{safe_server}.xlsx"
     bio, _ = build_wolkvox_excel(rows=rows, filename=filename)
@@ -283,7 +283,7 @@ def reportes():
     load_config()
     servers_result = load_servers()
     servers = servers_result.get('servers', []) if servers_result.get('success') else []
-    today = datetime.utcnow().date()
+    today = datetime.now(timezone.utc).replace(tzinfo=None).date()
     return render_template("reportes.html", servidor="", wolkvox_token="",
                           servers=servers, default_start=today.isoformat(), default_end=today.isoformat())
 
@@ -4227,7 +4227,7 @@ def editar_programacion(prog_id):
 
     try:
         # Actualizar fecha_actualizacion
-        prog.fecha_actualizacion = datetime.utcnow()
+        prog.fecha_actualizacion = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
         db.session.commit()
     except Exception as e:
         db.session.rollback()

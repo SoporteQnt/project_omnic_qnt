@@ -1,9 +1,22 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
+import pytz
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import inspect, text
 
 db = SQLAlchemy()
+
+_COLOMBIA_TZ = pytz.timezone("America/Bogota")
+
+
+def _ahora_utc():
+    """Hora UTC sin zona (reemplazo de datetime.utcnow, obsoleto)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _ahora_colombia():
+    """Hora de Colombia sin zona, como el resto de fechas de programaciones Wolkvox."""
+    return datetime.now(_COLOMBIA_TZ).replace(tzinfo=None)
 
 
 def _ensure_campaign_columns():
@@ -175,12 +188,12 @@ class AutoCampaign(db.Model):
     last_run = db.Column(db.DateTime, nullable=True)
     next_run = db.Column(db.DateTime, nullable=True)
     last_precount = db.Column(db.Integer, nullable=False, default=0)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=_ahora_utc)
     updated_at = db.Column(
         db.DateTime,
         nullable=False,
-        default=datetime.utcnow,
-        onupdate=datetime.utcnow,
+        default=_ahora_utc,
+        onupdate=_ahora_utc,
     )
 
 
@@ -193,7 +206,7 @@ class AutoCampaignExecutionLog(db.Model):
         db.ForeignKey("auto_campaign.id"),
         nullable=False,
     )
-    start_time = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    start_time = db.Column(db.DateTime, nullable=False, default=_ahora_utc)
     end_time = db.Column(db.DateTime, nullable=True)
     records_fetched = db.Column(db.Integer, nullable=False, default=0)
     records_sent = db.Column(db.Integer, nullable=False, default=0)
@@ -208,7 +221,7 @@ class CampaignExecution(db.Model):
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     campaign_id = db.Column(db.Integer, db.ForeignKey("campaign_parametrization.id"), nullable=False)
-    start_time = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    start_time = db.Column(db.DateTime, nullable=False, default=_ahora_utc)
     end_time = db.Column(db.DateTime, nullable=True)
     status = db.Column(db.String(50), nullable=False)  # e.g., 'running', 'success', 'failed'
     total_rows = db.Column(db.Integer, nullable=False, default=0)
@@ -221,7 +234,7 @@ class CampaignLog(db.Model):
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     campaign_execution_id = db.Column(db.Integer, db.ForeignKey("campaign_execution.id"), nullable=False)
-    timestamp = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    timestamp = db.Column(db.DateTime, nullable=False, default=_ahora_utc)
     level = db.Column(db.String(20), nullable=False)  # e.g., 'INFO', 'WARNING', 'ERROR'
     message = db.Column(db.Text, nullable=False)
 
@@ -261,8 +274,8 @@ class ProgramacionCampana(db.Model):
     estado = db.Column(db.String(20), default='pendiente')
     fecha_ejecucion = db.Column(db.DateTime)
     total_destinatarios = db.Column(db.Integer, default=0)
-    fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
-    fecha_actualizacion = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
+    fecha_actualizacion = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
     # Tipo de campaña en Wolkvox (predictive / preview) para el add_record.
     campaign_type = db.Column(db.String(50), default='predictive')
     # Reintentos (ver wolkvox_programaciones.py)

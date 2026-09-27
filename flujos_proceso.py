@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 
 from database import Campaign, db
 
@@ -156,7 +156,7 @@ def save_flujo(
                     "id": flujo_id,
                     "nombre": nombre,
                     "servidor": servidor,
-                    "created_at": datetime.utcnow().isoformat(),
+                    "created_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
                 })
             else:
                 if flujo_id != original_id and any(
@@ -174,7 +174,7 @@ def save_flujo(
                 entry["id"] = flujo_id
                 entry["nombre"] = nombre
                 entry["servidor"] = servidor
-                entry["updated_at"] = datetime.utcnow().isoformat()
+                entry["updated_at"] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
 
                 if flujo_id != old_id:
                     _rename_flujo_in_campaigns(old_id, flujo_id)
