@@ -212,13 +212,15 @@ def resumen_por_grupo(df: pd.DataFrame) -> list:
     return [{"grupo": g, "total": int(conteo.get(g, 0))} for g in GRUPOS]
 
 
-# Tajadas por torta: los cargues con más positivos; el resto va a "Otros".
-MAX_CARGUES_GRAFICO = 5
+# En cada torta, sus 8 cargues más grandes llevan color (paleta categórica); los
+# demás también tienen su tajada, en gris, y se identifican en la tabla.
+MAX_CARGUES_COLOR = 8
+SIN_CARGUE = "Sin cargue identificado"
 
 
 def _etiqueta_cargue(cargue_id, cargue_nombre) -> str:
     if pd.isna(cargue_nombre) or not str(cargue_nombre).strip():
-        return "Sin cargue identificado"
+        return SIN_CARGUE
     if pd.isna(cargue_id) or str(cargue_id) in ("", "0"):
         return str(cargue_nombre)
     return f"#{cargue_id} · {cargue_nombre}"
@@ -226,9 +228,9 @@ def _etiqueta_cargue(cargue_id, cargue_nombre) -> str:
 
 def resumen_por_cargue(df: pd.DataFrame) -> dict:
     """
-    Positivos por grupo y cargue para las tortas. Los cargues se ordenan por
-    total general (así cada uno conserva su color en todas las tortas) y los
-    que pasen de MAX_CARGUES_GRAFICO se suman en "Otros".
+    Positivos por grupo y cargue para las tortas, sin agrupar: cada cargue es
+    una tajada. Las filas de cada grupo van de mayor a menor; en la torta,
+    las primeras MAX_CARGUES_COLOR llevan color y las demás gris.
     """
     if df.empty:
         return {"cargues": [], "grupos": []}
@@ -237,21 +239,23 @@ def resumen_por_cargue(df: pd.DataFrame) -> dict:
     ]
     datos = pd.DataFrame({"grupo": df["Grupo_Operador"].values, "cargue": etiquetas})
 
-    orden = datos["cargue"].value_counts()
-    principales = [c for c in orden.index if c != "Sin cargue identificado"][:MAX_CARGUES_GRAFICO]
-    datos["cargue"] = datos["cargue"].where(datos["cargue"].isin(principales), "Otros")
+    orden = [c for c in datos["cargue"].value_counts().index if c != SIN_CARGUE]
+    if (datos["cargue"] == SIN_CARGUE).any():
+        orden.append(SIN_CARGUE)
 
     conteo = datos.groupby(["grupo", "cargue"]).size()
-    leyenda = principales + (["Otros"] if (datos["cargue"] == "Otros").any() else [])
     # Lista y no dict: jsonify ordena las claves y se perdería el orden de GRUPOS.
     grupos = []
     for grupo in GRUPOS:
         if grupo in conteo.index.get_level_values(0):
             fila = conteo.loc[grupo]
-            grupos.append({"grupo": grupo, "filas": [
-                {"cargue": c, "total": int(fila.get(c, 0))} for c in leyenda if fila.get(c, 0)
-            ]})
-    return {"cargues": leyenda, "grupos": grupos}
+            filas = [
+                {"cargue": c, "total": int(fila.get(c, 0))} for c in orden if fila.get(c, 0)
+            ]
+            # Dentro de cada torta, de mayor a menor; "Sin cargue" siempre al final.
+            filas.sort(key=lambda f: (f["cargue"] == SIN_CARGUE, -f["total"]))
+            grupos.append({"grupo": grupo, "filas": filas})
+    return {"cargues": orden, "grupos": grupos}
 
 
 def etiqueta_archivo(desde: str, hasta: str, h_desde: int, h_hasta: int,

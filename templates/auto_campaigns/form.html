@@ -61,6 +61,11 @@
             <div class="section-title">
               <i class="fas fa-info-circle"></i> Datos de la campaña
             </div>
+            <div class="sms-field">
+              <label for="cargaNombre">Nombre <span class="text-danger">*</span></label>
+              <input class="form-control form-control-sm" id="cargaNombre" maxlength="120"
+                     placeholder="Ej: Cobro Septiembre RBK localizados">
+            </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
               <div class="sms-field" style="margin-bottom:0;">
                 <label for="serverName">Servidor <span class="text-danger">*</span></label>
@@ -223,6 +228,7 @@
   const campaignIdInput = document.getElementById('campaignId');
   const campaignTypeSelect = document.getElementById('campaignType');
   const prefijoSelect = document.getElementById('prefijo');
+  const nombreInput = document.getElementById('cargaNombre');
   const queryTextarea = document.getElementById('query');
   const switchDuplicados = document.getElementById('switchDuplicados');
   const validateStatus = document.getElementById('validateStatus');
@@ -234,6 +240,7 @@
 
   function datosFormulario() {
     return {
+      nombre: nombreInput.value.trim(),
       server_name: serverSelect.value,
       wolkvox_campaign_id: campaignIdInput.value.trim(),
       campaign_type: campaignTypeSelect.value,
@@ -354,7 +361,7 @@
     validateStatus.innerHTML = '<i class="fas fa-circle" style="font-size:6px;"></i> Sin validar';
     vkSummary.classList.remove('visible');
   }
-  [serverSelect, campaignIdInput, campaignTypeSelect, prefijoSelect, queryTextarea]
+  [nombreInput, serverSelect, campaignIdInput, campaignTypeSelect, prefijoSelect, queryTextarea]
     .forEach(el => el.addEventListener('input', invalidar));
   [serverSelect, campaignTypeSelect, prefijoSelect]
     .forEach(el => el.addEventListener('change', invalidar));
@@ -363,6 +370,7 @@
   // PASO 1: VALIDAR (campos + consulta + tutelas + duplicados)
   // ══════════════════════════════════════════════════════════════════
   function faltante(datos) {
+    if (!datos.nombre) return [nombreInput, 'Escribe el nombre de la carga.'];
     if (!datos.server_name) return [serverSelect, 'Elige el servidor.'];
     if (!datos.wolkvox_campaign_id) return [campaignIdInput, 'Escribe el Campaign ID.'];
     if (!datos.prefijo) return [prefijoSelect, 'Elige el prefijo.'];
@@ -453,7 +461,8 @@
     const confirmMsg = (datos.excluir_duplicados
       ? '¿Cargar registros a Wolkvox EXCLUYENDO duplicados del día?'
       : '¿Cargar registros a Wolkvox INCLUYENDO duplicados?')
-      + `\n\nServidor: ${datos.server_name}`
+      + `\n\nNombre: ${datos.nombre}`
+      + `\nServidor: ${datos.server_name}`
       + `\nCampaign ID: ${datos.wolkvox_campaign_id}`
       + `\nPrefijo: ${datos.prefijo}`;
     if (!confirm(confirmMsg)) return;

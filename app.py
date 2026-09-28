@@ -322,11 +322,11 @@ def _parametros_positivos():
 
 @app.route("/positivos")
 def positivos_pagina():
-    from positivos import GRUPOS, MAX_CARGUES_GRAFICO
+    from positivos import GRUPOS, MAX_CARGUES_COLOR
     return render_template(
         "positivos.html",
         grupos=GRUPOS,
-        max_cargues=MAX_CARGUES_GRAFICO,
+        max_cargues=MAX_CARGUES_COLOR,
         fecha_hoy=datetime.now(COLOMBIA_TZ).date().isoformat(),
     )
 
@@ -3408,8 +3408,11 @@ def auto_campaigns_cargar_directo():
     wolkvox_campaign_id = str(data.get("wolkvox_campaign_id") or "").strip()
     bigquery_query = str(data.get("bigquery_query") or "").strip()
     prefijo = str(data.get("prefijo") or "").strip()
+    nombre = " ".join(str(data.get("nombre") or "").split())[:120]
     excluir_duplicados = bool(data.get("excluir_duplicados", True))
 
+    if not nombre:
+        return jsonify({"success": False, "message": "Escribe el nombre de la carga."}), 400
     if not server_name or not wolkvox_campaign_id or not bigquery_query:
         return jsonify({"success": False, "message": "Faltan servidor, Campaign ID o consulta."}), 400
     # Prefijo obligatorio: sin él no se carga nada.
@@ -3436,8 +3439,9 @@ def auto_campaigns_cargar_directo():
 
     campaign = CampaignWrapper()
     campaign.id = 0   # no aplica
-    # Nombre en el log y en WolkvoxLog: campaña y prefijo con que se cargó.
-    campaign.name = f"Terminator {wolkvox_campaign_id} · {prefijo}"
+    # Nombre en el log y en WolkvoxLog (pestaña Positivos): el que se escribió,
+    # más la campaña y el prefijo con que se cargó.
+    campaign.name = f"{nombre} · Terminator {wolkvox_campaign_id} · {prefijo}"
     campaign.bigquery_query = bigquery_query
     campaign.wolkvox_campaign_id = wolkvox_campaign_id
     campaign.server_name = server_name
@@ -5293,10 +5297,13 @@ def auto_campaigns_load_excel_wkv():
     wolkvox_campaign_id = (data.get("wolkvox_campaign_id") or "").strip()
     server_name = (data.get("server_name") or "").strip()
     campaign_type = (data.get("campaign_type") or "predictive").strip()
+    nombre = " ".join(str(data.get("nombre") or "").split())[:120]
 
     # Validaciones
     if not upload_id:
         return jsonify({"success": False, "message": "upload_id es obligatorio."}), 400
+    if not nombre:
+        return jsonify({"success": False, "message": "Escribe el nombre de la carga."}), 400
     if not wolkvox_campaign_id:
         return jsonify({"success": False, "message": "Campaign ID es obligatorio."}), 400
     if not server_name:
@@ -5338,8 +5345,9 @@ def auto_campaigns_load_excel_wkv():
 
         campaign = CampaignWrapper()
         campaign.id = 0   # no aplica
-        # Nombre en el log y en WolkvoxLog: campaña y prefijo con que se enriqueció.
-        campaign.name = f"Excel {wolkvox_campaign_id} · {cache.get('prefijo', '')}".strip(" ·")
+        # Nombre en el log y en WolkvoxLog (pestaña Positivos): el que se escribió,
+        # más la campaña y el prefijo con que se enriqueció.
+        campaign.name = f"{nombre} · Excel {wolkvox_campaign_id} · {cache.get('prefijo', '')}".strip(" ·")
         campaign.bigquery_query = ""   # no aplica
         campaign.wolkvox_campaign_id = wolkvox_campaign_id
         campaign.server_name = server_name

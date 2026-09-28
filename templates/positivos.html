@@ -17,11 +17,11 @@
   /* Tortas por operación: colores de la paleta categórica, por cargue. */
   .pos-torta-root {
     --serie-1: #2a78d6; --serie-2: #eb6834; --serie-3: #1baf7a;
-    --serie-4: #eda100; --serie-5: #e87ba4; --serie-otros: #c3c2b7;
+    --serie-4: #eda100; --serie-5: #e87ba4; --serie-6: #008300;
+    --serie-7: #4a3aa7; --serie-8: #e34948;
+    --gris-1: #c3c2b7; --gris-2: #a3a29a;
     --superficie: #ffffff;
   }
-  .pos-leyenda { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 16px; font-size: .85rem; color: var(--text-secondary); }
-  .pos-leyenda span { display: inline-flex; align-items: center; gap: 6px; }
   .pos-muestra { width: 10px; height: 10px; border-radius: 3px; flex: none; }
   .pos-tortas { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
   .pos-torta { border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
@@ -32,6 +32,7 @@
   .pos-torta svg path:hover { opacity: 1; }
   .pos-torta .centro-num { font-size: 22px; font-weight: 700; fill: var(--text-primary); }
   .pos-torta .centro-txt { font-size: 11px; fill: var(--text-muted); }
+  .pos-torta .tabla-cargues { max-height: 220px; overflow-y: auto; }
   .pos-torta table { width: 100%; font-size: .8rem; color: var(--text-secondary); }
   .pos-torta td { padding: 2px 0; vertical-align: top; }
   .pos-torta td.num { text-align: right; white-space: nowrap; padding-left: 8px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
@@ -127,10 +128,10 @@
     <h3 class="card-title"><i class="fas fa-chart-pie mr-1"></i> Positivos por cargue en cada operación</h3>
   </div>
   <div class="card-body">
-    <div class="pos-leyenda" id="posLeyenda"></div>
     <div class="pos-tortas" id="posTortas"><span class="text-muted small">Cargando…</span></div>
     <p class="text-muted small mt-3 mb-0">
-      Los {{ max_cargues }} cargues con más positivos tienen su color en todas las tortas; el resto se suma en "Otros".
+      Cada cargue es una tajada. En cada torta, sus {{ max_cargues }} cargues más grandes llevan color (los colores
+      son de esa torta; la tabla de abajo dice cuál es cuál) y los demás van en gris, también con su fila en la tabla.
     </p>
   </div>
 </div>
@@ -227,9 +228,13 @@
   const fmt = n => n.toLocaleString('es-CO');
   const escapar = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-  function colorCargue(cargue, leyenda) {
-    if (cargue === 'Otros') return 'var(--serie-otros)';
-    return `var(--serie-${leyenda.indexOf(cargue) + 1})`;
+  const MAX_COLOR = {{ max_cargues }};
+  // Color por posición dentro de cada torta (sus filas vienen de mayor a menor):
+  // así cada operación ve con color sus propios cargues principales.
+  function colorFila(f, i) {
+    if (i < MAX_COLOR && f.cargue !== 'Sin cargue identificado') return `var(--serie-${i + 1})`;
+    // Grises alternados para que se distingan las tajadas vecinas.
+    return i % 2 ? 'var(--gris-2)' : 'var(--gris-1)';
   }
 
   function arco(r, rInt, a0, a1) {
@@ -245,11 +250,6 @@
 
   function pintarTortas(porCargue) {
     const cont = document.getElementById('posTortas');
-    const leyenda = porCargue.cargues;
-    document.getElementById('posLeyenda').innerHTML = leyenda.map(c =>
-      `<span><i class="pos-muestra" style="background:${colorCargue(c, leyenda)}"></i>${escapar(c)}</span>`
-    ).join('');
-
     const grupos = porCargue.grupos.map(g => [g.grupo, g.filas]);
     const pctTexto = (n, t) => { const p = n / t * 100; return p > 0 && p < 1 ? '<1%' : p.toFixed(0) + '%'; };
     if (!grupos.length) {
@@ -260,18 +260,18 @@
     cont.innerHTML = grupos.map(([grupo, filas]) => {
       const total = filas.reduce((s, f) => s + f.total, 0);
       let a = 0;
-      const tajadas = filas.map(f => {
+      const tajadas = filas.map((f, i) => {
         const a1 = a + (f.total / total) * Math.PI * 2;
         const d = arco(R, RI, a, a1);
         a = a1;
         const pct = (f.total / total * 100).toFixed(1);
         // Sin separación cuando es una sola tajada (se vería una raya en el anillo).
         const sinBorde = filas.length === 1 ? ' style="stroke:none"' : '';
-        return `<path d="${d}" fill="${colorCargue(f.cargue, leyenda)}"${sinBorde}
+        return `<path d="${d}" fill="${colorFila(f, i)}"${sinBorde}
                   data-tip="${escapar(f.cargue)}|${fmt(f.total)} positivos · ${pct}% de ${grupo}"></path>`;
       }).join('');
-      const tabla = filas.map(f =>
-        `<tr><td><i class="pos-muestra d-inline-block mr-1" style="background:${colorCargue(f.cargue, leyenda)}"></i>${escapar(f.cargue)}</td>
+      const tabla = filas.map((f, i) =>
+        `<tr><td><i class="pos-muestra d-inline-block mr-1" style="background:${colorFila(f, i)}"></i>${escapar(f.cargue)}</td>
              <td class="num">${fmt(f.total)} · ${escapar(pctTexto(f.total, total))}</td></tr>`
       ).join('');
       return `<div class="pos-torta">
@@ -282,7 +282,7 @@
           <text class="centro-num" text-anchor="middle" y="4">${fmt(total)}</text>
           <text class="centro-txt" text-anchor="middle" y="20">positivos</text>
         </svg>
-        <table>${tabla}</table>
+        <div class="tabla-cargues"><table>${tabla}</table></div>
       </div>`;
     }).join('');
   }

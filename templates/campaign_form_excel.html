@@ -394,6 +394,11 @@
         <div class="section-title">
           <i class="fas fa-info-circle"></i> Datos de la campaña
         </div>
+        <div class="sms-field">
+          <label for="excelNombre">Nombre <span class="text-danger">*</span></label>
+          <input class="form-control form-control-sm" id="excelNombre" maxlength="120"
+                 placeholder="Ej: Cobro Septiembre RBK localizados">
+        </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
           <div class="sms-field" style="margin-bottom:0;">
             <label>Campaign ID <span class="text-danger">*</span></label>
@@ -652,11 +657,17 @@
     const wolkvox_campaign_id = document.getElementById('excelCampaignId').value.trim();
     const server_name = document.getElementById('excelServerName').value;
     const campaign_type = document.getElementById('excelCampaignType').value;
+    const nombre = document.getElementById('excelNombre').value.trim();
 
+    if (!nombre) {
+      showToast('⚠️ El nombre es obligatorio', 'warning');
+      document.getElementById('excelNombre').focus();
+      return;
+    }
     if (!wolkvox_campaign_id) { showToast('⚠️ El Campaign ID es obligatorio', 'warning'); return; }
     if (!server_name) { showToast('⚠️ El servidor es obligatorio', 'warning'); return; }
 
-    if (!confirm(`¿Enviar los contactos del Excel a Wolkvox?\n\nServidor: ${server_name}\nCampaign ID: ${wolkvox_campaign_id}\nPrefijo: ${prefijoEnriquecido}`)) return;
+    if (!confirm(`¿Enviar los contactos del Excel a Wolkvox?\n\nNombre: ${nombre}\nServidor: ${server_name}\nCampaign ID: ${wolkvox_campaign_id}\nPrefijo: ${prefijoEnriquecido}`)) return;
 
     const btn = document.getElementById('btnEnviarExcel');
     setLoading(btn, true, 'Enviando...');
@@ -667,6 +678,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           upload_id: uploadId,
+          nombre: nombre,
           wolkvox_campaign_id: wolkvox_campaign_id,
           server_name: server_name,
           campaign_type: campaign_type,
