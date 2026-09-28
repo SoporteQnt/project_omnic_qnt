@@ -4086,7 +4086,8 @@ def _detener_y_limpiar_campana(server_name, campaign_id, contexto, token=None):
 def api_campaigns_start(campaign_id):
     data = request.get_json() or {}
     server_name = data.get("server_name", "").strip()
-    result, status = _ejecutar_accion_wolkvox(campaign_id, server_name, "start", "POST")
+    # Wolkvox solo acepta PUT en api=start (con POST responde 405).
+    result, status = _ejecutar_accion_wolkvox(campaign_id, server_name, "start", "PUT")
     return jsonify(result), status
 
 
