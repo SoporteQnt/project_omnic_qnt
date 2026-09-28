@@ -26,18 +26,12 @@ COLUMNA_EXCEL = "Contacto__c"
 # ══════════════════════════════════════════════════════════════════════
 
 def _aplicar_prefijo(telefono, prefijo: str) -> str:
-    """Aplica prefijo al teléfono si no lo tiene."""
-    from wolkvox_filtros import digitos_telefono
+    """Teléfono con el prefijo elegido (misma regla que Terminator y Programar)."""
+    from wolkvox_filtros import aplicar_prefijo_marcacion
 
-    if pd.isna(telefono) or str(telefono).strip() == "":
+    if pd.isna(telefono):
         return ""
-    # Sin el '.0' de un teléfono leído como número (3001234567.0 → 3001234567).
-    t = digitos_telefono(telefono)
-    if not t:
-        return ""
-    if t.startswith(prefijo):
-        return t
-    return f"{prefijo}{t}"
+    return aplicar_prefijo_marcacion(telefono, prefijo)
 
 
 # ══════════════════════════════════════════════════════════════════════

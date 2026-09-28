@@ -281,15 +281,6 @@
     margin-bottom: 12px;
   }
   .excel-upload-row .file-input-wrapper { flex: 1; min-width: 220px; }
-  .excel-upload-row .prefix-input-wrapper { width: 130px; }
-  .excel-upload-row .prefix-input-wrapper input {
-    text-align: center;
-    font-family: monospace;
-    font-weight: 700;
-    letter-spacing: 2px;
-    font-size: 1rem;
-    color: var(--primary);
-  }
   .excel-status {
     margin-top: 10px;
     padding: 10px 14px;
@@ -397,7 +388,6 @@
     .sms-side { position: relative; }
     .vk-summary-body { grid-template-columns: repeat(2, 1fr); }
     .excel-upload-row { flex-direction: column; }
-    .excel-upload-row .prefix-input-wrapper { width: 100%; }
   }
 </style>
 {% endblock %}
@@ -430,10 +420,6 @@
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
           <div class="sms-field" style="margin-bottom:0;">
-            <label>Nombre <span class="text-danger">*</span></label>
-            <input class="form-control form-control-sm" id="excelNombre" placeholder="Ej: Cobro Septiembre">
-          </div>
-          <div class="sms-field" style="margin-bottom:0;">
             <label>Campaign ID <span class="text-danger">*</span></label>
             <input class="form-control form-control-sm" id="excelCampaignId" placeholder="Ej: 20213">
           </div>
@@ -453,6 +439,17 @@
               <option value="preview">Vista previa</option>
             </select>
           </div>
+          <div class="sms-field" style="margin-bottom:0;">
+            <label for="excelPrefijo">Prefijo <span class="text-danger">*</span></label>
+            <select class="form-control form-control-sm" id="excelPrefijo">
+              <option value="">Seleccionar prefijo</option>
+              <option value="9157">9157</option>
+              <option value="95">95</option>
+            </select>
+          </div>
+        </div>
+        <div class="sms-help">
+          <span>El prefijo se aplica a tel1. Si lo cambias después de enriquecer, hay que enriquecer de nuevo.</span>
         </div>
       </div>
 
@@ -470,13 +467,6 @@
             <div class="sms-help" style="margin-top:4px;">
               <span>Debe tener columna <code>Contacto__c</code></span>
             </div>
-          </div>
-          <div class="prefix-input-wrapper">
-            <label for="excelPrefijo" style="font-size:0.8rem; font-weight:600; margin-bottom:4px; display:block;">
-              Prefijo tel1
-            </label>
-            <input type="text" id="excelPrefijo" class="form-control form-control-sm"
-                   value="9157" maxlength="6" inputmode="numeric">
           </div>
           <button type="button" class="btn btn-outline-primary btn-sm" id="btnEnriquecer">
             <i class="fas fa-magic"></i> Enriquecer
@@ -563,6 +553,21 @@
   'use strict';
 
   let uploadId = null;
+  let prefijoEnriquecido = null;
+
+  // Cambiar el archivo o el prefijo invalida lo enriquecido: hay que enriquecer de nuevo.
+  function invalidarEnriquecido() {
+    if (!uploadId) return;
+    uploadId = null;
+    prefijoEnriquecido = null;
+    document.getElementById('btnEnviarExcel').disabled = true;
+    document.getElementById('vkSummary').classList.remove('visible');
+    const statusBox = document.getElementById('excelStatus');
+    statusBox.className = 'excel-status visible info';
+    statusBox.innerHTML = 'ℹ️ Cambió el archivo o el prefijo: vuelve a enriquecer.';
+  }
+  document.getElementById('excelFile').addEventListener('change', invalidarEnriquecido);
+  document.getElementById('excelPrefijo').addEventListener('change', invalidarEnriquecido);
 
   // ══════════════════════════════════════════════════════
   // TOAST
@@ -620,8 +625,12 @@
     const prefijo = document.getElementById('excelPrefijo').value.trim();
     const statusBox = document.getElementById('excelStatus');
 
-    if (!file) { showToast('⚠️ Seleccioná un archivo Excel', 'warning'); return; }
-    if (!prefijo || !/^\d+$/.test(prefijo)) { showToast('⚠️ El prefijo debe ser numérico', 'warning'); return; }
+    if (!prefijo) {
+      showToast('⚠️ Elige el prefijo', 'warning');
+      document.getElementById('excelPrefijo').focus();
+      return;
+    }
+    if (!file) { showToast('⚠️ Selecciona un archivo Excel', 'warning'); return; }
 
     const btn = document.getElementById('btnEnriquecer');
     setLoading(btn, true, 'Enriqueciendo...');
@@ -638,6 +647,7 @@
 
       if (data.success) {
         uploadId = data.upload_id;
+        prefijoEnriquecido = prefijo;
 
         // Actualizar tabla y sidebar
         ['Total','Validos','Invalidos','Duplicados','ListaNegra','AEnviar'].forEach(k => {
@@ -690,18 +700,16 @@
   // ENVIAR
   // ══════════════════════════════════════════════════════
   document.getElementById('btnEnviarExcel').addEventListener('click', async () => {
-    if (!uploadId) { showToast('⚠️ Primero enriquecé el Excel', 'warning'); return; }
+    if (!uploadId) { showToast('⚠️ Primero enriquece el Excel', 'warning'); return; }
 
-    const nombre = document.getElementById('excelNombre').value.trim();
     const wolkvox_campaign_id = document.getElementById('excelCampaignId').value.trim();
     const server_name = document.getElementById('excelServerName').value;
     const campaign_type = document.getElementById('excelCampaignType').value;
 
-    if (!nombre) { showToast('⚠️ El nombre es obligatorio', 'warning'); return; }
     if (!wolkvox_campaign_id) { showToast('⚠️ El Campaign ID es obligatorio', 'warning'); return; }
     if (!server_name) { showToast('⚠️ El servidor es obligatorio', 'warning'); return; }
 
-    if (!confirm(`¿Enviar los contactos del Excel a la campaña ${wolkvox_campaign_id} en ${server_name}?`)) return;
+    if (!confirm(`¿Enviar los contactos del Excel a Wolkvox?\n\nServidor: ${server_name}\nCampaign ID: ${wolkvox_campaign_id}\nPrefijo: ${prefijoEnriquecido}`)) return;
 
     const btn = document.getElementById('btnEnviarExcel');
     setLoading(btn, true, 'Enviando...');
@@ -712,7 +720,6 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           upload_id: uploadId,
-          nombre: nombre,
           wolkvox_campaign_id: wolkvox_campaign_id,
           server_name: server_name,
           campaign_type: campaign_type,
@@ -728,13 +735,14 @@
         showToast('✅ Envío completado', 'success');
 
         uploadId = null;
+        prefijoEnriquecido = null;
         document.getElementById('excelFile').value = '';
         document.getElementById('excelStatus').className = 'excel-status';
         document.getElementById('vkSummary').classList.remove('visible');
         document.getElementById('btnEnviarExcel').disabled = true;
       } else {
-        showResult(false, '❌ ' + (data.message || 'Error'), data);
-        showToast('⚠️ Carga parcial', 'warning');
+        showResult(false, '❌ ' + (data.message || 'Error'), data.records_fetched ? data : null);
+        showToast('❌ ' + (data.message || 'Error en el envío'), 'danger');
       }
     } catch (e) {
       showResult(false, '❌ Error: ' + e.message);

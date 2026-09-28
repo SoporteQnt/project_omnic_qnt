@@ -5097,7 +5097,8 @@ def auto_campaigns_upload_excel():
         return jsonify({"success": False, "message": "No se envió archivo."}), 400
 
     file = request.files["file"]
-    prefijo = (request.form.get("prefijo") or "9157").strip()
+    from wolkvox_filtros import normalizar_prefijo
+    prefijo, error_prefijo = normalizar_prefijo(request.form.get("prefijo"))
 
     logger.info(f"[UPLOAD-2] Archivo: {file.filename} | Prefijo: {prefijo}")
 
@@ -5107,8 +5108,8 @@ def auto_campaigns_upload_excel():
     if not file.filename.lower().endswith((".xlsx", ".xls")):
         return jsonify({"success": False, "message": "Debe ser .xlsx o .xls"}), 400
 
-    if not prefijo.isdigit():
-        return jsonify({"success": False, "message": "El prefijo debe ser numérico."}), 400
+    if error_prefijo:
+        return jsonify({"success": False, "message": error_prefijo}), 400
 
     try:
         logger.info("[UPLOAD-3] Procesando Excel...")
@@ -5124,6 +5125,7 @@ def auto_campaigns_upload_excel():
         upload_id = str(uuid.uuid4())
         _EXCEL_CACHE[upload_id] = {
             "registros": validacion["registros_validos"],
+            "prefijo": prefijo,
             "expires": datetime.now(COLOMBIA_TZ) + timedelta(hours=1),
         }
 
@@ -5173,7 +5175,6 @@ def auto_campaigns_load_excel_wkv():
 
     data = request.get_json(silent=True) or {}
     upload_id = data.get("upload_id")
-    nombre = (data.get("nombre") or "").strip()
     wolkvox_campaign_id = (data.get("wolkvox_campaign_id") or "").strip()
     server_name = (data.get("server_name") or "").strip()
     campaign_type = (data.get("campaign_type") or "predictive").strip()
@@ -5188,7 +5189,7 @@ def auto_campaigns_load_excel_wkv():
 
     logger.info(
         f"[SEND-2] Datos: upload_id={upload_id} | "
-        f"nombre={nombre} | campaign_id={wolkvox_campaign_id} | "
+        f"campaign_id={wolkvox_campaign_id} | "
         f"server={server_name} | tipo={campaign_type}"
     )
 
@@ -5201,7 +5202,7 @@ def auto_campaigns_load_excel_wkv():
     if cache["expires"] < datetime.now(COLOMBIA_TZ):
         logger.warning(f"[SEND-3] upload_id={upload_id} expiró")
         _EXCEL_CACHE.pop(upload_id, None)
-        return jsonify({"success": False, "message": "Excel expiró. Volvé a subirlo."}), 400
+        return jsonify({"success": False, "message": "El Excel expiró. Vuelve a subirlo."}), 400
 
     registros = cache["registros"]
     logger.info(f"[SEND-4] {len(registros)} registros recuperados del cache")
@@ -5222,7 +5223,8 @@ def auto_campaigns_load_excel_wkv():
 
         campaign = CampaignWrapper()
         campaign.id = 0   # no aplica
-        campaign.name = nombre or f"Excel-{wolkvox_campaign_id}"
+        # Nombre en el log y en WolkvoxLog: campaña y prefijo con que se enriqueció.
+        campaign.name = f"Excel {wolkvox_campaign_id} · {cache.get('prefijo', '')}".strip(" ·")
         campaign.bigquery_query = ""   # no aplica
         campaign.wolkvox_campaign_id = wolkvox_campaign_id
         campaign.server_name = server_name
