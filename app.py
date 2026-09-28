@@ -2826,7 +2826,7 @@ def numero_a_letras_es(numero):
 
 
 def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
-                   detener_antes_de_limpiar=False):
+                   detener_antes_de_limpiar=False, prefijo=None):
     """
     Antes de tocar Wolkvox:
       - Horario de contacto (horario_contacto.py): fuera de la ventana lanza
@@ -2850,13 +2850,14 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
             excluir_duplicados=excluir_duplicados,
             rows_override=rows_override,
             detener_antes_de_limpiar=detener_antes_de_limpiar,
+            prefijo=prefijo,
         )
     finally:
         liberar_carga(clave)
 
 
 def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_override=None,
-                              detener_antes_de_limpiar=False):
+                              detener_antes_de_limpiar=False, prefijo=None):
     """
     Formatea registros y envía a Wolkvox en lotes.
     Limpia la campaña antes de cargar para evitar acumulación.
@@ -2868,12 +2869,18 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
         detener_antes_de_limpiar: si True (programaciones recurrentes), detiene
             la campaña (api=stop) antes de limpiarla. La carga con
             campaign_status=1 la vuelve a poner en play (confirmado en Wolkvox).
+        prefijo: prefijo de marcación elegido en Terminator ('9157' o '95')
+            para tel1/tel2/tel3. None: se deja el que traiga cada teléfono
+            y, si no trae, se pone 9157 (aplicar_prefijo_marcacion).
     """
     from backend import limpiar_campana_wolkvox_por_id
     from datetime import datetime
     import json as _json
     from modo_prueba import exigir_objetivo_permitido, motivo_bloqueo_destino, AccionBloqueadaEnCopia
-    from wolkvox_filtros import monto_texto_para_wolkvox, telefono_sin_decimal, digitos_telefono
+    from wolkvox_filtros import (
+        monto_texto_para_wolkvox, telefono_sin_decimal, digitos_telefono,
+        aplicar_prefijo_marcacion,
+    )
     import wolkvox_filtros as _filtros  # ESPERA_TRAS_LIMPIAR_SEGUNDOS (se lee al usarla)
     import time as _time
 
@@ -2928,18 +2935,6 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
             return "F"
         return "O"
 
-    def formatear_recall_date(val):
-        s = _clean(val)
-        if s and s.isdigit() and len(s) == 14:
-            return s
-        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S",
-                    "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-            try:
-                return datetime.strptime(s[:len(fmt) + 2], fmt).strftime("%Y%m%d%H%M%S")
-            except (ValueError, TypeError):
-                continue
-        return datetime.now().strftime("%Y%m%d%H%M%S")
-
     # 2. Formatear registros
     blacklist = validacion["blacklist"]
     bloqueados_tel1 = 0
@@ -2952,7 +2947,11 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
         if not Contaco__c:
             Contaco__c = _clean(row.get('tel1', '')) or f"CLI-{idx}"
 
-        telefono_formateado = formatear_telefono(row.get('tel1', ''))
+        if prefijo is None and row.get('prefijo'):
+            # Excel: tel1 ya trae el prefijo que se escribió en esa pestaña.
+            telefono_formateado = formatear_telefono(row.get('tel1', ''))
+        else:
+            telefono_formateado = aplicar_prefijo_marcacion(row.get('tel1', ''), prefijo)
         
         Name = _clean(row.get('Name', '')) or 'Sin Nombre'
 
@@ -2974,8 +2973,9 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
             "id_type": "CC",
             "customer_id": Contaco__c,
             "tel1": telefono_formateado,
-            "tel2": telefono_sin_decimal(row.get('Telefono_2', '')),
-            "tel3": telefono_sin_decimal(row.get('Telefono_3', '')),
+            "tel2": aplicar_prefijo_marcacion(row.get('Telefono_2', ''), prefijo),
+            "tel3": aplicar_prefijo_marcacion(row.get('Telefono_3', ''), prefijo),
+            # WhatsApp: va con 57 desde la consulta, sin prefijo de marcación.
             "tel4": telefono_sin_decimal(row.get('Telefono_Whatsapp', '')),
             "tel5": "",
             "tel6": "", "tel7": "", "tel8": "", "tel9": "", "tel10": "",
@@ -3003,10 +3003,9 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
             "opt11": opt11_valor,
             "opt12": opt12_valor,
 
-            "recall_date":      formatear_recall_date(row.get('recall_date', '')),
-            "recall_telephone": formatear_telefono(
-                                    _clean(row.get('recall_telephone', ''))
-                                ),
+            # Rellamada: siempre vacía.
+            "recall_date":      "",
+            "recall_telephone": "",
         }
 
         # 2.1 Tutelas sobre TODOS los teléfonos que se envían:
@@ -3054,8 +3053,8 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
             "opt1": "", "opt2": "", "opt3": "", "opt4": "",
             "opt5": "", "opt6": "", "opt7": "", "opt8": "", "opt9": "",
             "opt10": "", "opt11": "", "opt12": "",
-            "recall_date": datetime.now().strftime("%Y%m%d%H%M%S"),
-            "recall_telephone": formatear_telefono(telefono_s),
+            "recall_date": "",
+            "recall_telephone": "",
         }
         records.append(senuelo)
         from datos_personales import enmascarar_telefono
@@ -3245,6 +3244,15 @@ def auto_campaigns_load_wkv(campaign_id):
     data = request.get_json(silent=True) or {}
     excluir_duplicados = bool(data.get("excluir_duplicados", True))
 
+    # Prefijo obligatorio: sin él no se carga nada.
+    from wolkvox_filtros import PREFIJOS_MARCACION
+    prefijo = str(data.get("prefijo") or "").strip()
+    if prefijo not in PREFIJOS_MARCACION:
+        return jsonify({
+            "success": False,
+            "message": f"Elige el prefijo ({' o '.join(PREFIJOS_MARCACION)}) antes de cargar.",
+        }), 400
+
     log = AutoCampaignExecutionLog(
         auto_campaign_id=campaign.id,
         start_time=datetime.now(timezone.utc)
@@ -3259,6 +3267,7 @@ def auto_campaigns_load_wkv(campaign_id):
             # Igual que las recurrentes: detener → limpiar → cargar (la carga la
             # vuelve a poner en play).
             detener_antes_de_limpiar=True,
+            prefijo=prefijo,
         )
 
         log.records_fetched = resultado.get("records_fetched", 0)
@@ -3277,8 +3286,73 @@ def auto_campaigns_load_wkv(campaign_id):
         return jsonify({"success": False, "message": str(e)}), 500
 
 
+@app.route("/auto-campaigns/cargar", methods=["POST"])
+def auto_campaigns_cargar_directo():
+    """
+    Terminator: carga a Wolkvox con los datos que están en pantalla
+    (servidor, campaña, tipo, prefijo y consulta), sin guardar la campaña.
+    """
+    from wolkvox_filtros import PREFIJOS_MARCACION
+    from wolkvox_programaciones import normalizar_tipo_campana
 
-    
+    data = request.get_json(silent=True) or {}
+    server_name = str(data.get("server_name") or "").strip()
+    wolkvox_campaign_id = str(data.get("wolkvox_campaign_id") or "").strip()
+    bigquery_query = str(data.get("bigquery_query") or "").strip()
+    prefijo = str(data.get("prefijo") or "").strip()
+    excluir_duplicados = bool(data.get("excluir_duplicados", True))
+
+    if not server_name or not wolkvox_campaign_id or not bigquery_query:
+        return jsonify({"success": False, "message": "Faltan servidor, Campaign ID o consulta."}), 400
+    # Prefijo obligatorio: sin él no se carga nada.
+    if prefijo not in PREFIJOS_MARCACION:
+        return jsonify({
+            "success": False,
+            "message": f"Elige el prefijo ({' o '.join(PREFIJOS_MARCACION)}) antes de cargar.",
+        }), 400
+    campaign_type, error_tipo = normalizar_tipo_campana(data.get("campaign_type"))
+    if error_tipo:
+        return jsonify({"success": False, "message": error_tipo}), 400
+    try:
+        validar_consulta_lectura(bigquery_query)
+    except ConsultaNoPermitida as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+
+    token = _get_token_desde_server(server_name)
+    if not token:
+        return jsonify({"success": False, "message": f"Sin token para {server_name}."}), 400
+
+    # Campaña temporal (como las programaciones y el Excel).
+    class CampaignWrapper:
+        pass
+
+    campaign = CampaignWrapper()
+    campaign.id = 0   # no aplica
+    campaign.name = f"Terminator-{wolkvox_campaign_id}"
+    campaign.bigquery_query = bigquery_query
+    campaign.wolkvox_campaign_id = wolkvox_campaign_id
+    campaign.server_name = server_name
+    campaign.campaign_type = campaign_type
+
+    logger.info(
+        f"📤 Terminator: carga a campaña {wolkvox_campaign_id} ({server_name}), "
+        f"prefijo {prefijo}"
+    )
+    try:
+        resultado = Cargue_Wolkvox(
+            campaign, token,
+            excluir_duplicados=excluir_duplicados,
+            # Igual que las recurrentes: detener → limpiar → cargar (la carga la
+            # vuelve a poner en play).
+            detener_antes_de_limpiar=True,
+            prefijo=prefijo,
+        )
+        return jsonify(resultado)
+    except Exception as e:
+        logger.error(f"❌ Terminator: carga a campaña {wolkvox_campaign_id} falló: {e}")
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
 #============= Programcion Simple ==================#
 @app.route("/auto-campaigns/programar", methods=["POST"])
 def campaigns_schedule_simple():

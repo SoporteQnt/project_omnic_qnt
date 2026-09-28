@@ -20,6 +20,10 @@ CAMPOS_TELEFONO_ADICIONALES = ("tel2", "tel3", "tel4", "recall_telephone")
 # el registro no traiga columna 'prefijo'.
 PREFIJO_MARCACION_POR_DEFECTO = "9157"
 
+# Prefijos de marcación que se pueden elegir al cargar desde Terminator.
+# Se aplican a tel1, tel2 y tel3 (tel4 es WhatsApp y va con 57).
+PREFIJOS_MARCACION = ("9157", "95")
+
 QUERY_TUTELAS = """
     SELECT DISTINCT Telefono AS telefono
     FROM `capable-arbor-209819.Tablas_Reporteria.Telefonos_Tutela`
@@ -230,6 +234,32 @@ def telefono_para_comparar(valor) -> str:
     return telefono
 
 
+def aplicar_prefijo_marcacion(valor, prefijo=None) -> str:
+    """
+    Teléfono con prefijo de marcación, para tel1/tel2/tel3.
+
+    Quita el prefijo que ya traiga (9157 o 95) y el 57 de un número de
+    12 dígitos, y pone el prefijo elegido. Sin prefijo elegido
+    (programaciones, Excel) deja el que ya traiga y, si no trae ninguno,
+    pone el 9157: ningún número sale sin prefijo. Vacío, o solo el
+    prefijo (CONCAT('9157', '')), → ''.
+    """
+    if prefijo is not None and prefijo not in PREFIJOS_MARCACION:
+        raise ValueError(
+            f"Prefijo no permitido: {prefijo}. Use {' o '.join(PREFIJOS_MARCACION)}."
+        )
+    digitos = digitos_telefono(valor)
+    actual = next((p for p in PREFIJOS_MARCACION if digitos.startswith(p)), None)
+    base = digitos[len(actual):] if actual else digitos
+    if base.startswith('57') and len(base) == 12:
+        base = base[2:]
+    if not base:
+        return ""
+    if prefijo is None:
+        return digitos if actual else PREFIJO_MARCACION_POR_DEFECTO + base
+    return prefijo + base
+
+
 def filtrar_duplicados(registros, telefono_col, telefonos_dup):
     """Devuelve los registros cuyo teléfono NO está en telefonos_dup."""
     return [
@@ -328,8 +358,8 @@ def telefonos_para_tutela(valor, prefijo=None) -> set:
     Siempre incluye la forma de telefono_para_comparar (comportamiento
     original). Si el registro trae un prefijo de marcación numérico (p. ej.
     '9157' en la carga desde Excel) y el teléfono empieza por él, agrega
-    también la forma sin prefijo. Lo mismo con PREFIJO_MARCACION_POR_DEFECTO
-    ('9157'), que agregan las consultas SQL. Solo para tutelas: los duplicados siguen
+    también la forma sin prefijo. Lo mismo con PREFIJOS_MARCACION
+    ('9157', '95'), que agregan las consultas SQL o la carga. Solo para tutelas: los duplicados siguen
     usando telefono_para_comparar.
     """
     formas = set()
@@ -339,7 +369,7 @@ def telefonos_para_tutela(valor, prefijo=None) -> set:
 
     prefijo = re.sub(r'[^0-9]', '', str(prefijo or ''))
     digitos = digitos_telefono(valor)
-    for pref in {prefijo, PREFIJO_MARCACION_POR_DEFECTO}:
+    for pref in {prefijo, *PREFIJOS_MARCACION}:
         if pref and digitos.startswith(pref) and len(digitos) > len(pref):
             sin_prefijo = telefono_para_comparar(digitos[len(pref):])
             if sin_prefijo:

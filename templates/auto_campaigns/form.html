@@ -1,7 +1,7 @@
 {% extends "layouts/adminlte.html" %}
 {% set is_edit = campaign is not none %}
 
-{% block title %}{{ "Editar" if is_edit else "Nueva" }} campaña Wolkvox{% endblock %}
+{% block title %}Terminator · Carga a Wolkvox{% endblock %}
 
 {% block page_title %}
   <div class="d-flex align-items-center gap-3">
@@ -9,19 +9,26 @@
       <i class="fas fa-phone-volume"></i>
     </div>
     <div>
-      <h1 class="m-0" style="font-weight:700;">{{ "Editar" if is_edit else "Nueva" }} campaña Wolkvox</h1>
-      <small class="text-muted">BigQuery → Wolkvox · Carga automática de registros</small>
+      <h1 class="m-0" style="font-weight:700;">Carga a Wolkvox</h1>
+      <small class="text-muted">BigQuery → Wolkvox · Validar y cargar registros</small>
     </div>
   </div>
 {% endblock %}
 
 {% block breadcrumb %}
 <li><a href="/auto-campaigns">Campañas</a></li>
-<li class="active">{{ "Editar" if is_edit else "Nueva" }}</li>
+<li class="active">Terminator</li>
 {% endblock %}
 
 {% block extra_css %}
 <style>
+  .vk-step-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:16px 0 0; }
+  .vk-step-actions.hidden { display:none; }
+  .vk-control-bar {
+    display:flex; gap:8px; flex-wrap:wrap; align-items:center;
+    margin-top:20px; padding-top:16px; border-top:1px solid var(--border);
+  }
+  .vk-control-bar .vk-control-title { font-weight:600; font-size:0.85rem; margin-right:4px; }
 </style>
 {% endblock %}
 
@@ -47,29 +54,17 @@
 
       <!-- PANEL ENVIAR -->
       <div class="sms-tab-panel active" id="panel-send">
-        <form id="wolkvoxForm" data-id="{{ campaign.id if is_edit else '' }}">
+        <form id="wolkvoxForm" novalidate>
 
           <!-- DATOS DE LA CAMPAÑA -->
           <div class="sms-auto-section">
             <div class="section-title">
               <i class="fas fa-info-circle"></i> Datos de la campaña
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
               <div class="sms-field" style="margin-bottom:0;">
-                <label>Nombre <span class="text-danger">*</span></label>
-                <input class="form-control form-control-sm" name="name"
-                       value="{{ campaign.name if is_edit else '' }}"
-                       placeholder="Ej: Cobro Agosto 2026" required>
-              </div>
-              <div class="sms-field" style="margin-bottom:0;">
-                <label>Campaign ID <span class="text-danger">*</span></label>
-                <input class="form-control form-control-sm" name="wolkvox_campaign_id"
-                       value="{{ campaign.wolkvox_campaign_id if is_edit else '' }}"
-                       placeholder="Ej: 20213" required>
-              </div>
-              <div class="sms-field" style="margin-bottom:0;">
-                <label>Servidor <span class="text-danger">*</span></label>
-                <select class="form-control form-control-sm" name="server_name" required>
+                <label for="serverName">Servidor <span class="text-danger">*</span></label>
+                <select class="form-control form-control-sm" id="serverName">
                   <option value="">Seleccionar servidor</option>
                   {% for server in servers %}
                     <option value="{{ server.name }}"
@@ -80,30 +75,46 @@
                 </select>
               </div>
               <div class="sms-field" style="margin-bottom:0;">
-                <label>Tipo <span class="text-danger">*</span></label>
-                <select class="form-control form-control-sm" name="campaign_type" required>
+                <label for="campaignId">Campaign ID <span class="text-danger">*</span></label>
+                <input class="form-control form-control-sm" id="campaignId"
+                       value="{{ campaign.wolkvox_campaign_id if is_edit else '' }}"
+                       placeholder="Ej: 20213" inputmode="numeric">
+              </div>
+              <div class="sms-field" style="margin-bottom:0;">
+                <label for="campaignType">Tipo <span class="text-danger">*</span></label>
+                <select class="form-control form-control-sm" id="campaignType">
                   <option value="predictive" {% if is_edit and campaign.campaign_type == 'predictive' %}selected{% endif %}>Predictivo</option>
                   <option value="preview" {% if is_edit and campaign.campaign_type == 'preview' %}selected{% endif %}>Vista previa</option>
                 </select>
               </div>
+              <div class="sms-field" style="margin-bottom:0;">
+                <label for="prefijo">Prefijo <span class="text-danger">*</span></label>
+                <select class="form-control form-control-sm" id="prefijo">
+                  <option value="">Seleccionar prefijo</option>
+                  <option value="9157">9157</option>
+                  <option value="95">95</option>
+                </select>
+              </div>
+            </div>
+            <div class="sms-help">
+              <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
             </div>
           </div>
 
           <!-- CONSULTA SQL -->
           <div class="sms-field">
             <label for="query">Consulta SQL <span class="badge-required">requerido</span></label>
-            <textarea id="query" name="bigquery_query" class="form-control textarea-code"
-                      placeholder="SELECT celular, nombre, monto FROM ..." rows="4" required>{{ campaign.bigquery_query if is_edit else "SELECT * FROM Temporal.sms_campaign_data where tel1  = " }}</textarea>
+            <textarea id="query" class="form-control textarea-code"
+                      placeholder="SELECT * FROM Temporal.sms_campaign_data WHERE ..." rows="4">{{ campaign.bigquery_query if is_edit else "" }}</textarea>
             <div class="sms-help">
               <span>Incluye columna de teléfono: <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code>.</span>
-              <span id="rowCount" style="font-weight:600;color:var(--primary);">0 filas</span>
             </div>
           </div>
 
-          <!-- BARRA DE VALIDACIÓN + SWITCH DUPLICADOS -->
+          <!-- PASO 1: VALIDAR -->
           <div class="vk-validation-bar">
             <button type="button" class="btn btn-outline-primary" id="btnValidate">
-              <i class="fas fa-check-circle"></i> Validar consulta
+              <i class="fas fa-check-circle"></i> Validar
             </button>
             <span class="status-pill idle" id="validateStatus">
               <i class="fas fa-circle" style="font-size:6px;"></i> Sin validar
@@ -163,33 +174,28 @@
             </div>
           </div>
 
-          {% if is_edit %}
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 0;">
-            <button type="button" class="btn btn-warning btn-sm" id="btnClear">
-              <i class="fas fa-broom"></i> Limpiar campaña
-            </button>
-            <button type="button" class="btn btn-success btn-sm" id="btnLoad">
+          <!-- PASO 2: CARGAR (solo con una validación vigente) -->
+          <div class="vk-step-actions hidden" id="loadStep">
+            <button type="button" class="btn btn-success" id="btnLoad">
               <i class="fas fa-upload"></i> Cargar registros
             </button>
-            <button type="button" class="btn btn-primary btn-sm" id="btnStart">
-              <i class="fas fa-play"></i> Iniciar
-            </button>
-            <button type="button" class="btn btn-danger btn-sm" id="btnStop">
-              <i class="fas fa-stop"></i> Detener
-            </button>
+            <small class="text-muted">Detiene, limpia y carga la campaña; al terminar queda iniciada.</small>
           </div>
-          {% endif %}
 
           <div id="resultBox" class="result-box">
             <div id="resultContent" class="result-content"></div>
           </div>
 
-          <!-- BOTONES FINALES -->
-          <div class="sms-actions" style="margin-top:20px;">
-            <button class="btn btn-primary" type="submit">
-              <i class="fas fa-save"></i> Guardar campaña
+          <!-- CONTROL DE LA CAMPAÑA (siempre a mano) -->
+          <div class="vk-control-bar">
+            <span class="vk-control-title"><i class="fas fa-sliders-h"></i> Campaña en Wolkvox:</span>
+            <button type="button" class="btn btn-outline-primary btn-sm" id="btnStart">
+              <i class="fas fa-play"></i> Iniciar
             </button>
-            <a class="btn btn-outline-secondary" href="/auto-campaigns">Volver</a>
+            <button type="button" class="btn btn-danger btn-sm" id="btnStop">
+              <i class="fas fa-stop"></i> Detener
+            </button>
+            <small class="text-muted">Usa el servidor y el Campaign ID de arriba.</small>
           </div>
 
         </form>
@@ -240,33 +246,34 @@
   // REFERENCIAS
   // ══════════════════════════════════════════════════════════════════
   const form = document.getElementById('wolkvoxForm');
-  const campaignId = form.dataset.id;
-  const isEdit = !!campaignId;
   const resultBox = document.getElementById('resultBox');
   const resultContent = document.getElementById('resultContent');
+  const serverSelect = document.getElementById('serverName');
+  const campaignIdInput = document.getElementById('campaignId');
+  const campaignTypeSelect = document.getElementById('campaignType');
+  const prefijoSelect = document.getElementById('prefijo');
   const queryTextarea = document.getElementById('query');
-  const rowCountEl = document.getElementById('rowCount');
   const switchDuplicados = document.getElementById('switchDuplicados');
   const validateStatus = document.getElementById('validateStatus');
   const vkSummary = document.getElementById('vkSummary');
+  const loadStep = document.getElementById('loadStep');
 
-  let ultimaValidacionOk = false;
+  // Datos con los que se validó; Cargar usa exactamente estos.
+  let validado = null;
 
-  // ══════════════════════════════════════════════════════════════════
-  // CONTADOR DE FILAS SQL
-  // ══════════════════════════════════════════════════════════════════
-  function updateRowCount() {
-    const lines = queryTextarea.value.split('\n').filter(l => l.trim() !== '');
-    const hasSelect = /select/i.test(queryTextarea.value);
-    if (hasSelect) {
-      const dataLines = lines.filter(l => /^\s*(SELECT|'|\d|from)/i.test(l.trim()));
-      rowCountEl.textContent = dataLines.length + ' filas';
-    } else {
-      rowCountEl.textContent = '0 filas';
-    }
+  function datosFormulario() {
+    return {
+      server_name: serverSelect.value,
+      wolkvox_campaign_id: campaignIdInput.value.trim(),
+      campaign_type: campaignTypeSelect.value,
+      prefijo: prefijoSelect.value,
+      bigquery_query: queryTextarea.value.trim(),
+      excluir_duplicados: switchDuplicados.checked
+    };
   }
-  queryTextarea.addEventListener('input', updateRowCount);
-  updateRowCount();
+
+  // Enter en un campo no envía nada.
+  form.addEventListener('submit', (e) => e.preventDefault());
 
   // ══════════════════════════════════════════════════════════════════
   // TOAST
@@ -311,10 +318,6 @@
       `;
     }
     resultContent.innerHTML = html;
-
-    if (success) {
-      setTimeout(() => { resultBox.className = 'result-box'; }, 10000);
-    }
   }
 
   // ══════════════════════════════════════════════════════════════════
@@ -379,25 +382,52 @@
   }
 
   // ══════════════════════════════════════════════════════════════════
-  // VALIDAR CONSULTA
+  // VALIDACIÓN VENCIDA: cualquier cambio obliga a validar de nuevo
   // ══════════════════════════════════════════════════════════════════
-  async function validarConsulta() {
-    const query = queryTextarea.value.trim();
-    if (!query) {
-      showToast('⚠️ Escribe una consulta SQL primero.', 'warning');
+  function invalidar() {
+    validado = null;
+    loadStep.classList.add('hidden');
+    validateStatus.className = 'status-pill idle';
+    validateStatus.innerHTML = '<i class="fas fa-circle" style="font-size:6px;"></i> Sin validar';
+    vkSummary.classList.remove('visible');
+  }
+  [serverSelect, campaignIdInput, campaignTypeSelect, prefijoSelect, queryTextarea]
+    .forEach(el => el.addEventListener('input', invalidar));
+  [serverSelect, campaignTypeSelect, prefijoSelect]
+    .forEach(el => el.addEventListener('change', invalidar));
+
+  // ══════════════════════════════════════════════════════════════════
+  // PASO 1: VALIDAR (campos + consulta + tutelas + duplicados)
+  // ══════════════════════════════════════════════════════════════════
+  function faltante(datos) {
+    if (!datos.server_name) return [serverSelect, 'Elige el servidor.'];
+    if (!datos.wolkvox_campaign_id) return [campaignIdInput, 'Escribe el Campaign ID.'];
+    if (!datos.prefijo) return [prefijoSelect, 'Elige el prefijo.'];
+    if (!datos.bigquery_query) return [queryTextarea, 'Escribe la consulta SQL.'];
+    return null;
+  }
+
+  async function validar() {
+    const datos = datosFormulario();
+    const falta = faltante(datos);
+    if (falta) {
+      showToast('⚠️ ' + falta[1], 'warning');
+      falta[0].focus();
       return;
     }
 
+    validado = null;
+    loadStep.classList.add('hidden');
     validateStatus.className = 'status-pill loading';
     validateStatus.innerHTML = '<span class="spinner-sm" style="border-color:rgba(11,80,218,0.2);border-top-color:var(--primary);"></span> Validando...';
 
     try {
-      // Paso 1: columnas
+      // Columnas detectadas (informativo)
       try {
         const respColumns = await fetch('/auto-campaigns/validate-query-fields', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query })
+          body: JSON.stringify({ query: datos.bigquery_query })
         });
         const dataColumns = await respColumns.json();
         if (dataColumns.success) {
@@ -409,23 +439,29 @@
         console.log('⚠️ Error validando columnas:', e);
       }
 
-      // Paso 2: stats
+      // Conteos: válidos, tutelas, duplicados
       const respStats = await fetch('/api/wolkvox/validar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          query: query,
-          excluir_duplicados: switchDuplicados.checked
+          query: datos.bigquery_query,
+          excluir_duplicados: datos.excluir_duplicados
         })
       });
       const dataStats = await respStats.json();
 
       if (dataStats.success) {
-        validateStatus.className = 'status-pill ok';
-        validateStatus.innerHTML = '✅ ' + (dataStats.a_enviar || 0) + ' a enviar';
+        const aEnviar = dataStats.a_enviar || 0;
         updateResumen(dataStats);
-        ultimaValidacionOk = true;
-        showToast(`✅ Validación: ${dataStats.a_enviar} a enviar`, 'success');
+        validateStatus.className = 'status-pill ok';
+        validateStatus.innerHTML = '✅ ' + aEnviar.toLocaleString() + ' a enviar';
+        if (aEnviar > 0) {
+          validado = datos;
+          loadStep.classList.remove('hidden');
+          showToast(`✅ Validación: ${aEnviar.toLocaleString()} a enviar`, 'success');
+        } else {
+          showToast('⚠️ No hay registros para enviar.', 'warning');
+        }
       } else {
         validateStatus.className = 'status-pill err';
         validateStatus.innerHTML = '❌ ' + (dataStats.message || 'Error');
@@ -438,51 +474,25 @@
     }
   }
 
-  document.getElementById('btnValidate').addEventListener('click', validarConsulta);
+  document.getElementById('btnValidate').addEventListener('click', validar);
 
-  // ══════════════════════════════════════════════════════════════════
-  // SWITCH: re-validar si ya se validó antes
-  // ══════════════════════════════════════════════════════════════════
+  // El switch cambia los conteos: se valida de nuevo si ya había validación.
   switchDuplicados.addEventListener('change', function() {
-    if (ultimaValidacionOk) {
-      validarConsulta();
-    }
+    if (validado) validar();
   });
 
   // ══════════════════════════════════════════════════════════════════
-  // LIMPIAR CAMPAÑA
+  // PASO 2: CARGAR REGISTROS (con los datos validados)
   // ══════════════════════════════════════════════════════════════════
-  document.getElementById('btnClear')?.addEventListener('click', async () => {
-    if (!confirm('¿Limpiar todos los registros de la campaña en Wolkvox?')) return;
-    const btn = document.getElementById('btnClear');
-    try {
-      setLoading(btn, true);
-      const resp = await fetch('/auto-campaigns/' + campaignId + '/clear-wkv', { method: 'DELETE' });
-      const data = await resp.json();
-      showResult(data.success, data.message || '✅ Campaña limpiada');
-      if (data.success) {
-        showToast('✅ Campaña limpiada', 'success');
-        document.getElementById('statTotal').textContent = '—';
-        document.getElementById('statValidos').textContent = '—';
-        document.getElementById('statBlacklist').textContent = '—';
-        document.getElementById('statAEnviar').textContent = '—';
-      }
-    } catch (e) {
-      showResult(false, '❌ Error: ' + e.message);
-      showToast('❌ Error: ' + e.message, 'danger');
-    } finally {
-      setLoading(btn, false);
-    }
-  });
-
-  // ══════════════════════════════════════════════════════════════════
-  // CARGAR REGISTROS
-  // ══════════════════════════════════════════════════════════════════
-  document.getElementById('btnLoad')?.addEventListener('click', async () => {
-    const excluir = switchDuplicados.checked;
-    const confirmMsg = excluir
+  document.getElementById('btnLoad').addEventListener('click', async () => {
+    if (!validado) return;
+    const datos = validado;
+    const confirmMsg = (datos.excluir_duplicados
       ? '¿Cargar registros a Wolkvox EXCLUYENDO duplicados del día?'
-      : '¿Cargar registros a Wolkvox INCLUYENDO duplicados?';
+      : '¿Cargar registros a Wolkvox INCLUYENDO duplicados?')
+      + `\n\nServidor: ${datos.server_name}`
+      + `\nCampaign ID: ${datos.wolkvox_campaign_id}`
+      + `\nPrefijo: ${datos.prefijo}`;
     if (!confirm(confirmMsg)) return;
 
     const btn = document.getElementById('btnLoad');
@@ -490,23 +500,22 @@
       setLoading(btn, true);
       showToast('📤 Cargando registros...', 'info');
 
-      const resp = await fetch('/auto-campaigns/' + campaignId + '/load-wkv', {
+      const resp = await fetch('/auto-campaigns/cargar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ excluir_duplicados: excluir })
+        body: JSON.stringify(datos)
       });
       const data = await resp.json();
 
       if (data.success) {
         let message = `✅ ${data.records_sent || 0} registros cargados.`;
         if (data.records_blocked > 0) message += ` 🚫 ${data.records_blocked} bloqueados.`;
-        if (data.duplicados > 0 && excluir) message += ` 🚫 ${data.duplicados} duplicados excluidos.`;
+        if (data.duplicados > 0 && datos.excluir_duplicados) message += ` 🚫 ${data.duplicados} duplicados excluidos.`;
         showResult(true, message, data);
         showToast('✅ Carga completada', 'success');
       } else {
-        let message = '❌ ' + (data.message || 'Error en la carga');
-        showResult(false, message, data);
-        showToast('⚠️ Carga parcial', 'warning');
+        showResult(false, '❌ ' + (data.message || 'Error en la carga'), data.records_fetched ? data : null);
+        showToast('❌ ' + (data.message || 'Error en la carga'), 'danger');
       }
     } catch (e) {
       showResult(false, '❌ Error: ' + e.message);
@@ -517,86 +526,41 @@
   });
 
   // ══════════════════════════════════════════════════════════════════
-  // INICIAR CAMPAÑA
+  // INICIAR / DETENER (solo servidor y Campaign ID)
   // ══════════════════════════════════════════════════════════════════
-  document.getElementById('btnStart')?.addEventListener('click', async () => {
-    if (!confirm('¿Iniciar la campaña en Wolkvox?')) return;
-    const btn = document.getElementById('btnStart');
+  async function accionCampana(btn, accion, pregunta, textoOk) {
+    const serverName = serverSelect.value;
+    const campaignId = campaignIdInput.value.trim();
+    if (!serverName || !campaignId) {
+      showToast('⚠️ Elige el servidor y escribe el Campaign ID.', 'warning');
+      (serverName ? campaignIdInput : serverSelect).focus();
+      return;
+    }
+    if (!confirm(`${pregunta}\n\nServidor: ${serverName}\nCampaign ID: ${campaignId}`)) return;
     try {
       setLoading(btn, true);
-      const resp = await fetch('/auto-campaigns/' + campaignId + '/start-wkv', { method: 'POST' });
-      const data = await resp.json();
-      showResult(data.success, data.message || '✅ Campaña iniciada');
-      if (data.success) showToast('✅ Campaña iniciada', 'success');
-    } catch (e) {
-      showResult(false, '❌ Error: ' + e.message);
-      showToast('❌ Error: ' + e.message, 'danger');
-    } finally {
-      setLoading(btn, false);
-    }
-  });
-
-  // ══════════════════════════════════════════════════════════════════
-  // DETENER CAMPAÑA
-  // ══════════════════════════════════════════════════════════════════
-  document.getElementById('btnStop')?.addEventListener('click', async () => {
-    if (!confirm('¿Detener la campaña en Wolkvox?')) return;
-    const btn = document.getElementById('btnStop');
-    try {
-      setLoading(btn, true);
-      const resp = await fetch('/auto-campaigns/' + campaignId + '/stop-wkv', { method: 'POST' });
-      const data = await resp.json();
-      showResult(data.success, data.message || '✅ Campaña detenida');
-      if (data.success) showToast('✅ Campaña detenida', 'success');
-    } catch (e) {
-      showResult(false, '❌ Error: ' + e.message);
-      showToast('❌ Error: ' + e.message, 'danger');
-    } finally {
-      setLoading(btn, false);
-    }
-  });
-
-  // ══════════════════════════════════════════════════════════════════
-  // GUARDAR FORMULARIO
-  // ══════════════════════════════════════════════════════════════════
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const formData = new FormData(form);
-    const data = Object.fromEntries(formData);
-
-    data.operation = 'default';
-    data.type = 'predictivo';
-    data.user_name = 'admin';
-    data.schedule_type = 'manual';
-    data.status = 'true';
-
-    const url = campaignId ? '/auto-campaigns/' + campaignId : '/auto-campaigns';
-    const method = campaignId ? 'PUT' : 'POST';
-
-    try {
-      const resp = await fetch(url, {
-        method: method,
+      const resp = await fetch(`/api/campaigns/${encodeURIComponent(campaignId)}/${accion}`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
+        body: JSON.stringify({ server_name: serverName })
       });
-      const result = await resp.json();
-      if (result.success) {
-        const newId = result.campaign?.id || result.id || campaignId;
-        showToast('✅ Campaña guardada', 'success');
-        if (!campaignId) {
-          window.location.href = '/auto-campaigns/' + newId;
-        } else {
-          showResult(true, '✅ Campaña actualizada correctamente');
-        }
-      } else {
-        showResult(false, result.message || '❌ Error al guardar');
-        showToast('❌ Error: ' + result.message, 'danger');
-      }
+      const data = await resp.json();
+      showResult(data.success, data.message || (data.success ? textoOk : '❌ Error'));
+      showToast(data.success ? textoOk : '❌ ' + (data.message || 'Error'), data.success ? 'success' : 'danger');
     } catch (e) {
       showResult(false, '❌ Error: ' + e.message);
       showToast('❌ Error: ' + e.message, 'danger');
+    } finally {
+      setLoading(btn, false);
     }
-  });
+  }
+
+  const btnStart = document.getElementById('btnStart');
+  const btnStop = document.getElementById('btnStop');
+  btnStart.addEventListener('click', () =>
+    accionCampana(btnStart, 'start', '¿Iniciar la campaña en Wolkvox?', '✅ Campaña iniciada'));
+  btnStop.addEventListener('click', () =>
+    accionCampana(btnStop, 'stop', '¿Detener la campaña en Wolkvox?', '✅ Campaña detenida'));
 
 })();
 </script>
