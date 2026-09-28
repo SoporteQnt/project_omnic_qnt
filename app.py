@@ -4539,7 +4539,12 @@ def _get_token_desde_server(server_name):
 
 # ==================== funcion para guardar logs en Wolkvox ====================
 def guardar_wolkvox_log(client, records, campaign, usuario='sistema', resultado='enviado'):
-    """Guarda cada registro enviado a Wolkvox en BigQuery."""
+    """
+    Guarda cada registro enviado a Wolkvox en BigQuery.
+
+    campana_id es el ID interno de la app (programación, campaña; 0 en
+    Terminator y Excel) y id_campana_origen el ID de la campaña en Wolkvox.
+    """
     from modo_prueba import es_copia_prueba
 
     if es_copia_prueba():
@@ -4555,6 +4560,7 @@ def guardar_wolkvox_log(client, records, campaign, usuario='sistema', resultado=
         return
     
     now = datetime.now(COLOMBIA_TZ).isoformat()
+    wolkvox_campaign_id = str(getattr(campaign, "wolkvox_campaign_id", "") or "").strip()
     batch_size = 200
     total_guardados = 0
     
@@ -4610,7 +4616,7 @@ def guardar_wolkvox_log(client, records, campaign, usuario='sistema', resultado=
                 bigquery.ScalarQueryParameter(f"porcentaje_2_{idx}", "STRING", record.get('opt11', '')),
                 bigquery.ScalarQueryParameter(f"segmento_{idx}", "STRING", record.get('opt3', '')),
                 bigquery.ScalarQueryParameter(f"link_pago_{idx}", "STRING", record.get('opt12', '')),
-                bigquery.ScalarQueryParameter(f"id_campana_origen_{idx}", "STRING", ''),
+                bigquery.ScalarQueryParameter(f"id_campana_origen_{idx}", "STRING", wolkvox_campaign_id),
                 bigquery.ScalarQueryParameter(f"id_mensaje_{idx}", "STRING", ''),
                 bigquery.ScalarQueryParameter(f"descripcion_campana_{idx}", "STRING", ''),
                 bigquery.ScalarQueryParameter(f"objetivo_campana_{idx}", "STRING", ''),
