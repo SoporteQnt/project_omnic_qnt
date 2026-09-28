@@ -12,3 +12,6 @@ downloads/
 app.db
 app_log.txt
 app_log.txt.*
+
+# Bases de clientes con ofertas especiales (datos personales, no subir)
+ofertas_especiales/
