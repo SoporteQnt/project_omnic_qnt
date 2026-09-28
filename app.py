@@ -3328,7 +3328,8 @@ def auto_campaigns_cargar_directo():
 
     campaign = CampaignWrapper()
     campaign.id = 0   # no aplica
-    campaign.name = f"Terminator-{wolkvox_campaign_id}"
+    # Nombre en el log y en WolkvoxLog: campaña y prefijo con que se cargó.
+    campaign.name = f"Terminator {wolkvox_campaign_id} · {prefijo}"
     campaign.bigquery_query = bigquery_query
     campaign.wolkvox_campaign_id = wolkvox_campaign_id
     campaign.server_name = server_name
