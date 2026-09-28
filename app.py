@@ -195,6 +195,14 @@ logger_sms.propagate = False
 
  #==================== PÁGINAS PRINCIPALES ====================
 
+@app.context_processor
+def _endpoint_actual():
+    """Página actual para marcar el enlace activo de la barra lateral."""
+    from flask import has_request_context
+    # Los jobs del scheduler también renderizan plantillas, sin petición web.
+    return {"current_endpoint": (request.endpoint or "") if has_request_context() else ""}
+
+
 @app.route("/")
 def index():
     stats = get_dashboard_data()
