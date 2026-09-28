@@ -2371,6 +2371,32 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
         raise ValueError("La consulta no retornó registros.")
 
     # ============================================================
+    # 1.1 FORMATO WOLKVOX: la consulta puede traer solo Contacto__c;
+    # teléfono, nombre, correo y saldo capital que falten se toman de
+    # Campanas_intradia (valor oferta solo si lo trae la consulta).
+    # ============================================================
+    if rows_override is None:
+        from wolkvox_filtros import completar_consulta_wolkvox
+
+        columnas_originales = list(rows[0].keys())
+        try:
+            rows, resumen_formato = completar_consulta_wolkvox(rows, bq_client)
+        except Exception as exc:
+            raise ValueError(f"No fue posible completar la consulta desde Campanas_intradia: {exc}")
+
+        usadas = resumen_formato.get("columnas_consulta", {})
+        if "tel1" not in usadas and "Contacto__c" not in usadas:
+            raise ValueError(
+                f"La consulta debe traer Contacto__c o una columna de teléfono. "
+                f"Columnas disponibles: {columnas_originales}"
+            )
+        logger.info(
+            f"🧩 Formato Wolkvox: columnas de la consulta={usadas} | "
+            f"completados desde intradía={resumen_formato.get('completados', {})} | "
+            f"contactos no encontrados en intradía={resumen_formato.get('no_encontrados_intradia', 0)}"
+        )
+
+    # ============================================================
     # 2. DETECTAR COLUMNA DE TELÉFONO
     # ============================================================
     columnas = list(rows[0].keys())

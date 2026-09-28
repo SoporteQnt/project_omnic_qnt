@@ -347,6 +347,143 @@ def normalizar_telefono(telefono):
     return limpio
 
 
+# ══════════════════════════════════════════════════════════════════════
+# COMPLETAR LA CONSULTA AL FORMATO WOLKVOX
+# La consulta puede traer solo Contacto__c. Lo que falte se toma de
+# Campanas_intradia (una fila por Contacto__c); lo que traiga la
+# consulta tiene prioridad.
+# ══════════════════════════════════════════════════════════════════════
+
+TABLA_INTRADIA = "capable-arbor-209819.Campanas.Campanas_intradia"
+
+# Campo que usa Cargue_Wolkvox → nombres aceptados en la consulta
+# (sin importar mayúsculas) y columna de Campanas_intradia que lo
+# completa. Valor oferta no tiene columna: solo aplica en casos
+# puntuales y va vacío si la consulta no lo trae.
+CAMPOS_CONSULTA_WOLKVOX = {
+    "Contacto__c": (("contacto__c", "contaco__c", "customer_id"), None),
+    "tel1": (("tel1", "telefono", "telefono_1", "telefono1",
+              "celular", "movil", "phone"), "Telefono_1"),
+    "Name": (("name", "nombre", "customer_name", "nombre_cliente"), "Name"),
+    "MailPreferente": (("mailpreferente", "email", "email_1", "correo"), "email_1"),
+    "Saldo_Capital_cliente": (("saldo_capital_cliente", "saldo_capital",
+                               "saldo"), "Saldo_Capital_cliente"),
+    "AcuVrTotalAcuerdo": (("acuvrtotalacuerdo", "valor_oferta", "mejor_oferta",
+                           "oferta"), None),
+    "Telefono_2": (("telefono_2", "tel2"), None),
+    "Telefono_3": (("telefono_3", "tel3"), None),
+}
+
+
+def _valor_vacio(valor) -> bool:
+    if valor is None:
+        return True
+    if isinstance(valor, float) and math.isnan(valor):
+        return True
+    return str(valor).strip() in _VACIOS + ("<NA>",)
+
+
+def _columna_de_consulta(columnas, aceptados):
+    """Primera columna de la consulta cuyo nombre (sin mayúsculas) está en aceptados."""
+    por_nombre = {str(c).strip().lower(): c for c in columnas}
+    for nombre in aceptados:
+        if nombre in por_nombre:
+            return por_nombre[nombre]
+    return None
+
+
+def consultar_intradia(client, contactos) -> dict:
+    """{Contacto__c: fila} de Campanas_intradia con las columnas que completan."""
+    from google.cloud import bigquery
+
+    columnas = sorted({col for _, col in CAMPOS_CONSULTA_WOLKVOX.values() if col})
+    query = f"""
+        SELECT Contacto__c, {", ".join(columnas)}
+        FROM `{TABLA_INTRADIA}`
+        WHERE Contacto__c IN UNNEST(@contactos)
+    """
+    config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ArrayQueryParameter("contactos", "STRING", list(contactos)),
+    ])
+    df = client.query(query, job_config=config).to_dataframe()
+    return {str(fila["Contacto__c"]).strip(): fila for fila in df.to_dict("records")}
+
+
+def completar_consulta_wolkvox(rows, client):
+    """
+    Deja las filas de la consulta con los campos que usa Cargue_Wolkvox
+    (tel1, Name, Contacto__c, MailPreferente, Saldo_Capital_cliente,
+    AcuVrTotalAcuerdo, Telefono_2, Telefono_3).
+
+    - Lo que traiga la consulta (con cualquiera de los nombres aceptados)
+      se usa tal cual.
+    - Si la consulta trae Contacto__c y le falta teléfono, nombre, correo
+      o saldo capital, se completan desde Campanas_intradia.
+    - Valor oferta y los teléfonos 2 y 3 solo salen de la consulta.
+
+    Devuelve (filas, resumen). Las columnas originales se conservan.
+    Si la consulta no trae Contacto__c, solo se renombran las columnas.
+    """
+    if not rows:
+        return rows, {}
+
+    columnas = list(rows[0].keys())
+    origen = {
+        campo: _columna_de_consulta(columnas, aceptados)
+        for campo, (aceptados, _) in CAMPOS_CONSULTA_WOLKVOX.items()
+    }
+
+    completar = [
+        campo for campo, (_, col_intradia) in CAMPOS_CONSULTA_WOLKVOX.items()
+        if col_intradia
+    ]
+    faltantes = set()
+    contactos = set()
+    if origen["Contacto__c"]:
+        for row in rows:
+            contacto = row.get(origen["Contacto__c"])
+            if _valor_vacio(contacto):
+                continue
+            contacto = monto_texto_para_wolkvox(contacto)
+            if any(_valor_vacio(row.get(origen[c])) if origen[c] else True for c in completar):
+                contactos.add(contacto)
+                faltantes.update(
+                    c for c in completar
+                    if not origen[c] or _valor_vacio(row.get(origen[c]))
+                )
+
+    intradia = consultar_intradia(client, contactos) if contactos else {}
+
+    completados = {campo: 0 for campo in completar}
+    salida = []
+    for row in rows:
+        nueva = dict(row)
+        contacto = row.get(origen["Contacto__c"]) if origen["Contacto__c"] else None
+        contacto = "" if _valor_vacio(contacto) else monto_texto_para_wolkvox(contacto)
+        fila_intradia = intradia.get(contacto, {})
+
+        for campo, (_, col_intradia) in CAMPOS_CONSULTA_WOLKVOX.items():
+            valor = row.get(origen[campo]) if origen[campo] else None
+            if _valor_vacio(valor) and col_intradia:
+                valor = fila_intradia.get(col_intradia)
+                if not _valor_vacio(valor):
+                    completados[campo] += 1
+            if campo == "Contacto__c":
+                valor = contacto
+            nueva[campo] = "" if _valor_vacio(valor) else valor
+        salida.append(nueva)
+
+    resumen = {
+        "columnas_consulta": {c: o for c, o in origen.items() if o},
+        "contactos_buscados": len(contactos),
+        "encontrados_intradia": len(intradia),
+        "no_encontrados_intradia": len(contactos) - len(intradia),
+        "campos_faltantes": sorted(faltantes),
+        "completados": {c: n for c, n in completados.items() if n},
+    }
+    return salida, resumen
+
+
 def construir_blacklist(telefonos) -> set:
     """Arma el set de teléfonos bloqueados (normalizados + variantes con 57)."""
     blacklist = set()

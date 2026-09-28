@@ -5,19 +5,24 @@ NO hace validaciones (lista negra, duplicados, etc.).
 Solo:
   1. Lee el Excel.
   2. Extrae Contacto__c.
-  3. Consulta BQ para enriquecer.
+  3. Completa lo que falte desde Campanas_intradia, con la misma regla
+     que las consultas (wolkvox_filtros.completar_consulta_wolkvox):
+     teléfono, saldo capital o valor oferta del Excel si los trae; si no,
+     teléfono, nombre, correo y saldo del intradía y valor oferta vacío.
   4. Devuelve los registros en el formato que espera validar_consulta_wolkvox.
 
 Las validaciones las hace el flujo existente con rows_override.
 """
 
-import re
 import logging
 import pandas as pd
 
+from wolkvox_filtros import (
+    CAMPOS_CONSULTA_WOLKVOX, _columna_de_consulta, completar_consulta_wolkvox,
+)
+
 logger = logging.getLogger(__name__)
 
-TABLA_INTRADIA = "capable-arbor-209819.Campanas.Campanas_intradia"
 COLUMNA_EXCEL = "Contacto__c"
 
 
@@ -39,7 +44,10 @@ def _aplicar_prefijo(telefono, prefijo: str) -> str:
 # ══════════════════════════════════════════════════════════════════════
 
 def leer_excel(file) -> pd.DataFrame:
-    """Lee el Excel y valida que tenga la columna Contacto__c."""
+    """
+    Lee el Excel y valida que tenga la columna Contacto__c (se aceptan los
+    mismos nombres que en las consultas, sin importar mayúsculas).
+    """
     logger.info("[EXCEL-1] Leyendo archivo...")
 
     try:
@@ -51,11 +59,15 @@ def leer_excel(file) -> pd.DataFrame:
     logger.info(f"[EXCEL-1] Leído: {len(df)} filas")
     logger.info(f"[EXCEL-2] Columnas: {list(df.columns)}")
 
-    if COLUMNA_EXCEL not in df.columns:
+    aceptados_id = CAMPOS_CONSULTA_WOLKVOX[COLUMNA_EXCEL][0]
+    columna_id = _columna_de_consulta(df.columns, aceptados_id)
+    if columna_id is None:
         raise ValueError(
             f"El Excel debe tener una columna '{COLUMNA_EXCEL}'. "
             f"Columnas encontradas: {list(df.columns)}"
         )
+    if columna_id != COLUMNA_EXCEL:
+        df = df.rename(columns={columna_id: COLUMNA_EXCEL})
 
     df[COLUMNA_EXCEL] = df[COLUMNA_EXCEL].astype(str).str.strip()
     filas_antes = len(df)
@@ -66,48 +78,10 @@ def leer_excel(file) -> pd.DataFrame:
         f"(descartadas: {filas_antes - len(df)})"
     )
 
-    return df
+    # Un registro por contacto (el primero del Excel), como antes.
+    df = df.drop_duplicates(subset=[COLUMNA_EXCEL], keep="first")
+    logger.info(f"[EXCEL-3] Contactos únicos: {len(df)}")
 
-
-def extraer_contactos(df_excel: pd.DataFrame) -> list[str]:
-    """Extrae Contacto__c únicos."""
-    contactos = df_excel[COLUMNA_EXCEL].dropna().unique().tolist()
-    contactos = [c for c in contactos if c and c not in ("nan", "None", "")]
-    logger.info(f"[EXCEL-3] Contactos únicos: {len(contactos)}")
-    return contactos
-
-
-# ══════════════════════════════════════════════════════════════════════
-# ENRIQUECIMIENTO DESDE BQ
-# ══════════════════════════════════════════════════════════════════════
-
-def enriquecer_desde_bigquery(contactos: list[str], bq_client) -> pd.DataFrame:
-    """Consulta BQ con los IDs del Excel."""
-    if not contactos:
-        logger.warning("[EXCEL-4] Sin contactos para consultar")
-        return pd.DataFrame()
-
-    contactos_sql = ",".join([f"'{c}'" for c in contactos])
-
-    query = f"""
-        SELECT DISTINCT
-            Name,
-            Contacto__c,
-            Telefono_1,
-            email_1
-        FROM `{TABLA_INTRADIA}`
-        WHERE Contacto__c IN ({contactos_sql})
-    """
-
-    logger.info(f"[EXCEL-4] Consultando BQ para {len(contactos)} contactos...")
-
-    try:
-        df = bq_client.query(query).to_dataframe()
-    except Exception as exc:
-        logger.error(f"[EXCEL-4] Error BQ: {exc}")
-        raise ValueError(f"Error consultando BigQuery: {exc}")
-
-    logger.info(f"[EXCEL-5] BQ devolvió {len(df)} registros")
     return df
 
 
@@ -117,8 +91,9 @@ def enriquecer_desde_bigquery(contactos: list[str], bq_client) -> pd.DataFrame:
 
 def excel_a_registros(file, prefijo: str, bq_client) -> list[dict]:
     """
-    Lee el Excel, enriquece con BQ, y devuelve la lista de registros
-    en el formato que espera `validar_consulta_wolkvox(rows_override=...)`.
+    Lee el Excel, completa lo que falte desde Campanas_intradia y devuelve
+    la lista de registros en el formato que espera
+    `validar_consulta_wolkvox(rows_override=...)`.
 
     NO hace validaciones. Solo prepara los datos.
     """
@@ -128,32 +103,47 @@ def excel_a_registros(file, prefijo: str, bq_client) -> list[dict]:
 
     # 1. Leer Excel
     df_excel = leer_excel(file)
-    contactos = extraer_contactos(df_excel)
 
-    if not contactos:
+    if df_excel.empty:
         raise ValueError("El Excel no tiene contactos válidos en 'Contacto__c'.")
 
-    # 2. Enriquecer
-    df_bq = enriquecer_desde_bigquery(contactos, bq_client)
+    # 2. Completar con la misma regla que las consultas
+    try:
+        filas, resumen = completar_consulta_wolkvox(df_excel.to_dict("records"), bq_client)
+    except Exception as exc:
+        logger.error(f"[EXCEL-4] Error BQ: {exc}")
+        raise ValueError(f"Error consultando BigQuery: {exc}")
 
-    if df_bq.empty:
+    logger.info(
+        f"[EXCEL-4] Columnas del Excel={resumen.get('columnas_consulta', {})} | "
+        f"completados desde intradía={resumen.get('completados', {})} | "
+        f"no encontrados en intradía={resumen.get('no_encontrados_intradia', 0)}"
+    )
+
+    if not any(str(f.get("tel1", "")).strip() for f in filas):
         raise ValueError(
-            f"Ninguno de los {len(contactos)} contactos del Excel está en BigQuery."
+            f"Ninguno de los {len(filas)} contactos del Excel tiene teléfono "
+            f"(ni en el Excel ni en Campanas_intradia)."
         )
 
     # 3. Armar registros en el formato que espera el validador
     registros = []
-    for row in df_bq.to_dict("records"):
+    for row in filas:
+        nombre = str(row.get("Name", "")).strip() or "Sin Nombre"
+        correo = str(row.get("MailPreferente", "")).strip()
         registros.append({
-            # Campos para el validador
-            "tel1": _aplicar_prefijo(row.get("Telefono_1"), prefijo),
-            "customer_id": str(row.get("Contacto__c", "")).strip(),
-            "customer_name": str(row.get("Name", "")).strip() or "Sin Nombre",
+            **row,
+            # Campos para el validador (prefijo elegido en pantalla)
+            "tel1": _aplicar_prefijo(row.get("tel1"), prefijo),
+            "customer_id": row["Contacto__c"],
+            "customer_name": nombre,
             # Campos para Cargue_Wolkvox
-            "Name": str(row.get("Name", "")).strip() or "Sin Nombre",
-            "Contaco__c": str(row.get("Contacto__c", "")).strip(),
-            "MailPreferente": str(row.get("email_1", "")).strip(),
-            "email": str(row.get("email_1", "")).strip(),
+            "Name": nombre,
+            "Contaco__c": row["Contacto__c"],
+            "MailPreferente": correo,
+            "email": correo,
+            "Telefono_2": _aplicar_prefijo(row.get("Telefono_2"), prefijo),
+            "Telefono_3": _aplicar_prefijo(row.get("Telefono_3"), prefijo),
             # Referencia al prefijo aplicado
             "prefijo": prefijo,
         })
