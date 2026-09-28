@@ -449,3 +449,42 @@ def liberar_carga(clave) -> None:
         return
     with _candado_cargas:
         _cargas_en_curso.discard(clave)
+
+
+# ─── Campañas terminadas en el servidor ─────────────────────────────────────
+# Antes de cada carga se detienen y limpian las campañas del mismo servidor que
+# ya terminaron, para liberar su cupo de "en play". Wolkvox baja "records" a
+# medida que marca: una campaña en play con 0 registros ya no tiene a quién
+# llamar y se queda ocupando el cupo hasta el día siguiente.
+
+def campanas_terminadas(campanas, server_name, excluir_ids=()):
+    """
+    De la lista de information.php?api=campaigns, devuelve las campañas que
+    están en play (estado distinto de 'stopped') con 0 registros.
+
+    No devuelve:
+      - las de excluir_ids (la campaña que se va a cargar);
+      - las que tienen una carga en curso en este servidor (acaban de limpiarse
+        y están a punto de recibir registros);
+      - las que no traen un número de registros legible (ante la duda, no se tocan).
+    """
+    excluidas = {str(c).strip() for c in excluir_ids if str(c or "").strip()}
+    servidor = str(server_name or "").strip().lower()
+    with _candado_cargas:
+        en_carga = {cid for (srv, cid) in _cargas_en_curso if srv == servidor}
+
+    terminadas = []
+    for camp in campanas or []:
+        campaign_id = str(camp.get("campaign_id", "") or "").strip()
+        if not campaign_id or campaign_id in excluidas or campaign_id in en_carga:
+            continue
+        estado = str(camp.get("status", "") or "").strip().lower()
+        if not estado or estado == "stopped":
+            continue
+        try:
+            registros = int(str(camp.get("records", "")).strip())
+        except (TypeError, ValueError):
+            continue
+        if registros == 0:
+            terminadas.append(camp)
+    return terminadas

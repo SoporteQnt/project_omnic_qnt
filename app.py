@@ -3088,6 +3088,11 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
             f"{_json.dumps(enmascarar_registro(records[0]), indent=2, ensure_ascii=False, default=str)}"
         )
 
+    # 4.05 Campañas del mismo servidor que ya terminaron (en play con 0
+    # registros): se detienen y limpian para liberar su cupo. No cancela la carga.
+    from backend import liberar_campanas_terminadas
+    liberar_campanas_terminadas(campaign.server_name, campaign.wolkvox_campaign_id, token=token)
+
     # 4.1 Limpiar campaña antes de cargar. Si falla, se cancela la carga:
     # cargar sobre una campaña sin limpiar acumula registros viejos.
     # Con detener_antes_de_limpiar (recurrentes): detener → limpiar → cargar.

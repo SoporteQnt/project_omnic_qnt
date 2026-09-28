@@ -280,6 +280,11 @@ def _clean_wolkvox_campaign(campaign: AutoCampaign, token: str) -> dict:
             level="WARN",
         )
 
+    # Campañas del mismo servidor que ya terminaron (en play con 0 registros):
+    # se detienen y limpian para liberar su cupo. No cancela la carga.
+    from backend import liberar_campanas_terminadas
+    liberar_campanas_terminadas(server_name, campaign_id, token=token)
+
     # Igual que las recurrentes: detener → limpiar → cargar (la carga con
     # campaign_status=1 la vuelve a poner en play). Si detener falla, se registra
     # y se sigue con la limpieza, que es la que decide si se carga.

@@ -968,6 +968,89 @@ def limpiar_campana_wolkvox_por_id(server_name, campaign_id, token=None):
         logger.error(f"❌ {etiqueta} error al limpiar ({type(e).__name__})")
         return False
 
+
+def liberar_campanas_terminadas(server_name, campaign_id_a_cargar, token=None):
+    """
+    Antes de una carga: detiene y limpia las campañas del mismo servidor que
+    ya terminaron (en play con 0 registros; regla en
+    wolkvox_filtros.campanas_terminadas), para liberar su cupo de "en play".
+    Aplica a todas las campañas del servidor, también a las prendidas a mano.
+
+    Nunca toca la campaña que se va a cargar ni las que tienen una carga en
+    curso. No lanza excepciones: si algo falla se registra y la carga sigue.
+    En la copia de prueba no hace nada.
+    Devuelve la lista de IDs detenidos y limpiados.
+    """
+    from auto_campaign_executor import _get_base_url_wolkvox
+    from wolkvox_filtros import campanas_terminadas, resumen_respuesta_segura
+
+    if es_copia_prueba():
+        return []
+
+    contexto = f"Antes de cargar la campaña {campaign_id_a_cargar} en {server_name}"
+    liberadas = []
+    try:
+        token = token or _obtener_token_servidor(server_name)
+        if not token:
+            logger.warning(f"🔎 {contexto}: sin token, no se revisan campañas terminadas")
+            return []
+
+        base_url = _get_base_url_wolkvox(server_name)
+        resp = requests.get(
+            f"{base_url}/api/v2/information.php?api=campaigns",
+            headers={"wolkvox-token": token},
+            timeout=30,
+        )
+        if not resp.ok:
+            logger.warning(
+                f"🔎 {contexto}: no se pudo consultar las campañas (HTTP {resp.status_code}); "
+                f"no se revisan campañas terminadas"
+            )
+            return []
+
+        terminadas = campanas_terminadas(
+            resp.json().get("data", []), server_name, excluir_ids=[campaign_id_a_cargar]
+        )
+        if not terminadas:
+            logger.info(f"🔎 {contexto}: ninguna campaña terminada en el servidor")
+            return []
+
+        for camp in terminadas:
+            campaign_id = str(camp.get("campaign_id")).strip()
+            nombre = camp.get("campaign_name") or campaign_id
+            logger.info(
+                f"🔎 {contexto}: {nombre} (ID={campaign_id}) terminó "
+                f"(estado '{camp.get('status')}', 0 registros) → detener y limpiar"
+            )
+            try:
+                stop_resp = requests.put(
+                    f"{base_url}/api/v2/campaign.php",
+                    params={"api": "stop", "campaign_id": campaign_id},
+                    headers={"wolkvox-token": token},
+                    timeout=60,
+                )
+                detenida = stop_resp.ok
+                if not detenida:
+                    logger.warning(
+                        f"⏹️ No se pudo detener {campaign_id}: HTTP {stop_resp.status_code} | "
+                        f"{resumen_respuesta_segura(stop_resp.text, token)}; se intenta limpiar igual"
+                    )
+            except Exception as exc:
+                detenida = False
+                logger.warning(f"⏹️ Error al detener {campaign_id} ({type(exc).__name__}); se intenta limpiar igual")
+
+            limpia = limpiar_campana_wolkvox_por_id(server_name, campaign_id, token=token)
+            logger.info(
+                f"⏹️🧹 Campaña terminada {nombre} (ID={campaign_id}) en {server_name} → "
+                f"detenida={detenida}, limpia={limpia}"
+            )
+            if detenida:
+                liberadas.append(campaign_id)
+    except Exception as exc:
+        logger.warning(f"🔎 {contexto}: error revisando campañas terminadas ({type(exc).__name__})")
+    return liberadas
+
+
 def total_campañas_hoy(app=None):
     """Versión CONCURRENTE: consulta SOLO los servidores específicos."""
     app = app or current_app._get_current_object()
