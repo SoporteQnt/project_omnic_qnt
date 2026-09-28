@@ -13,6 +13,7 @@ from excel_report_builder import build_wolkvox_excel, _safe_filename
 from wolkvox_filtros import (
     filtrar_duplicados, normalizar_telefono, cargar_blacklist_tutelas,
     ErrorTutelas, aplicar_tutelas_a_registro, telefono_bloqueado, digitos_telefono,
+    telefono_sin_prefijo, REGEX_SIN_PREFIJO_BQ,
 )
 from wolkvox_programaciones import (
     motivo_para_no_intentar, registrar_intento, registrar_exito, registrar_fallo,
@@ -2475,14 +2476,8 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
                 row.get(telefono_col, '')
             ).strip()
 
-            t_limpio = digitos_telefono(telefono_raw)
-
-            # Quitar 57
-            if (
-                t_limpio.startswith('57')
-                and len(t_limpio) == 12
-            ):
-                t_limpio = t_limpio[2:]
+            # Sin 9157 / 95 / 57: Embudos guarda el prefijo con que se marcó.
+            t_limpio = telefono_sin_prefijo(telefono_raw)
 
             if len(t_limpio) >= 10:
 
@@ -2523,8 +2518,8 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
 
                     REGEXP_REPLACE(
                         CAST(TELEPHONE AS STRING),
-                        r'^57',
-                        ''
+                        r'{REGEX_SIN_PREFIJO_BQ}',
+                        r'\\2'
                     ) AS telefono_limpio
 
                 FROM `capable-arbor-209819.Operacion_Analitica.Embudos_Robot_Advanced`
@@ -2533,10 +2528,11 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
                     Fecha_dia AS DATE
                 ) = CURRENT_DATE('America/Bogota')
 
+                -- Sin 9157 / 95 / 57, igual que telefono_sin_prefijo().
                 AND REGEXP_REPLACE(
                     CAST(TELEPHONE AS STRING),
-                    r'^57',
-                    ''
+                    r'{REGEX_SIN_PREFIJO_BQ}',
+                    r'\\2'
                 ) IN ({telefonos_str})
             """
 
@@ -2581,14 +2577,7 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
                             )
                         ).strip()
 
-                        t_limpio = digitos_telefono(telefono_raw)
-
-                        # Quitar 57
-                        if (
-                            t_limpio.startswith('57')
-                            and len(t_limpio) == 12
-                        ):
-                            t_limpio = t_limpio[2:]
+                        t_limpio = telefono_sin_prefijo(telefono_raw)
 
                         if (
                             t_limpio

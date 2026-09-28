@@ -271,11 +271,35 @@ def aplicar_prefijo_marcacion(valor, prefijo=None) -> str:
     return prefijo + base
 
 
+# Prefijos que se quitan para comparar duplicados (el de marcación o el 57).
+PREFIJOS_DUPLICADOS = PREFIJOS_MARCACION + ("57",)
+
+# Lo mismo en BigQuery, para TELEPHONE de Embudos_Robot_Advanced:
+# REGEXP_REPLACE(tel, REGEX_SIN_PREFIJO_BQ, r'\2').
+REGEX_SIN_PREFIJO_BQ = r"^(9157|95|57)(\d{10})$"
+
+
+def telefono_sin_prefijo(valor) -> str:
+    """
+    Teléfono para comparar duplicados del día: sin el prefijo de marcación
+    (9157 o 95) ni el 57, solo si después quedan 10 dígitos.
+
+    Embudos_Robot_Advanced guarda el número con el prefijo con que se marcó,
+    y la consulta puede traer otro prefijo (el de la carga puede ser distinto)
+    o ninguno.
+    """
+    digitos = digitos_telefono(valor)
+    for pref in PREFIJOS_DUPLICADOS:
+        if digitos.startswith(pref) and len(digitos) == len(pref) + 10:
+            return digitos[len(pref):]
+    return digitos
+
+
 def filtrar_duplicados(registros, telefono_col, telefonos_dup):
     """Devuelve los registros cuyo teléfono NO está en telefonos_dup."""
     return [
         r for r in registros
-        if telefono_para_comparar(r.get(telefono_col, '')) not in telefonos_dup
+        if telefono_sin_prefijo(r.get(telefono_col, '')) not in telefonos_dup
     ]
 
 
