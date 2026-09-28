@@ -2372,8 +2372,9 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
 
     # ============================================================
     # 1.1 FORMATO WOLKVOX: la consulta puede traer solo Contacto__c;
-    # teléfono, nombre, correo y saldo capital que falten se toman de
-    # Campanas_intradia (valor oferta solo si lo trae la consulta).
+    # lo que falte se completa con las reglas de la consulta guía
+    # (intradía, WhatsApp, skill y fecha de gestión; valor oferta solo si
+    # lo trae la consulta). Ver completar_consulta_wolkvox.
     # ============================================================
     if rows_override is None:
         from wolkvox_filtros import completar_consulta_wolkvox

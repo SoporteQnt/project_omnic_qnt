@@ -7,8 +7,8 @@ Solo:
   2. Extrae Contacto__c.
   3. Completa lo que falte desde Campanas_intradia, con la misma regla
      que las consultas (wolkvox_filtros.completar_consulta_wolkvox):
-     teléfono, saldo capital o valor oferta del Excel si los trae; si no,
-     teléfono, nombre, correo y saldo del intradía y valor oferta vacío.
+     lo que traiga el Excel se usa; lo demás sale del intradía y de las
+     reglas de la consulta guía (WhatsApp, skill, fecha de gestión).
   4. Devuelve los registros en el formato que espera validar_consulta_wolkvox.
 
 Las validaciones las hace el flujo existente con rows_override.

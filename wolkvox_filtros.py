@@ -370,9 +370,56 @@ CAMPOS_CONSULTA_WOLKVOX = {
                                "saldo"), "Saldo_Capital_cliente"),
     "AcuVrTotalAcuerdo": (("acuvrtotalacuerdo", "valor_oferta", "mejor_oferta",
                            "oferta"), None),
-    "Telefono_2": (("telefono_2", "tel2"), None),
-    "Telefono_3": (("telefono_3", "tel3"), None),
+    "Telefono_2": (("telefono_2", "tel2"), "Telefono_2"),
+    "Telefono_3": (("telefono_3", "tel3"), "Telefono_3"),
+    # Solo para calcular el skill (SKILL_POR_OPERADOR).
+    "Operado_Por__c": (("operado_por__c",), "Operado_Por__c"),
 }
+
+# Campos que se calculan si la consulta no los trae, con las mismas reglas
+# de la consulta guía de campañas (ver skill_teleamigo y
+# completar_consulta_wolkvox).
+CAMPOS_CALCULADOS_WOLKVOX = {
+    "Telefono_Whatsapp": ("telefono_whatsapp", "whatsapp", "tel4"),
+    "Skill_TELEAMIGO": ("skill_teleamigo", "skill"),
+    "Fecha_Gestion__c": ("fecha_gestion__c",),
+}
+
+# Skill de Wolkvox (opt10) según Operado_Por__c, en el orden del CASE de
+# la consulta guía: el primero que coincide gana.
+SKILL_POR_OPERADOR = (
+    ("en", ("QNT_RBK_1.1", "QNT_RBK_1.2", "QNT_RBK_2"), "168396"),
+    ("en", ("GENNIALS_BPO",), "162824"),
+    ("en", ("GENNIALS_BPO_2",), "162825"),
+    ("en", ("QNT_COBRO",), "154627"),
+    ("en", ("HELLO_BPO",), "162826"),
+    ("contiene", ("MANT",), "162819"),
+    ("contiene", ("JUD",), "162816"),
+    ("contiene", ("RECAUDO",), "162818"),
+)
+SKILL_POR_DEFECTO = "168408"
+
+
+def skill_teleamigo(operado_por) -> str:
+    """
+    Skill_TELEAMIGO para un Operado_Por__c, igual que el CASE de la consulta
+    guía (IN exacto / LIKE '%...%', sensible a mayúsculas como en BigQuery).
+    Sin operador o sin coincidencia → SKILL_POR_DEFECTO.
+    """
+    operador = "" if _valor_vacio(operado_por) else str(operado_por).strip()
+    if operador:
+        for regla, valores, skill in SKILL_POR_OPERADOR:
+            if regla == "en" and operador in valores:
+                return skill
+            if regla == "contiene" and any(v in operador for v in valores):
+                return skill
+    return SKILL_POR_DEFECTO
+
+
+def whatsapp_desde_tel1(tel1) -> str:
+    """57 + los 10 dígitos de tel1 (sin 9157/95/57), como en la consulta guía."""
+    base = telefono_sin_prefijo(tel1)
+    return f"57{base}" if base else ""
 
 
 def _valor_vacio(valor) -> bool:
@@ -409,21 +456,27 @@ def consultar_intradia(client, contactos) -> dict:
     return {str(fila["Contacto__c"]).strip(): fila for fila in df.to_dict("records")}
 
 
-def completar_consulta_wolkvox(rows, client):
+def completar_consulta_wolkvox(rows, client, ahora_utc=None):
     """
-    Deja las filas de la consulta con los campos que usa Cargue_Wolkvox
-    (tel1, Name, Contacto__c, MailPreferente, Saldo_Capital_cliente,
-    AcuVrTotalAcuerdo, Telefono_2, Telefono_3).
+    Deja las filas de la consulta con los campos que usa Cargue_Wolkvox,
+    replicando la consulta guía de campañas:
 
     - Lo que traiga la consulta (con cualquiera de los nombres aceptados)
-      se usa tal cual.
-    - Si la consulta trae Contacto__c y le falta teléfono, nombre, correo
-      o saldo capital, se completan desde Campanas_intradia.
-    - Valor oferta y los teléfonos 2 y 3 solo salen de la consulta.
+      se usa tal cual. El teléfono con otra regla (p. ej. el de la última
+      gestión contactada) se manda en la consulta como tel1.
+    - Si la consulta trae Contacto__c, lo que falte de tel1, Name,
+      MailPreferente, Saldo_Capital_cliente, Telefono_2 y Telefono_3 sale
+      de Campanas_intradia.
+    - Telefono_Whatsapp = 57 + tel1; Skill_TELEAMIGO según Operado_Por__c
+      (skill_teleamigo); Fecha_Gestion__c = hora UTC de la carga, como
+      CURRENT_DATETIME() de BigQuery (ahora_utc, para pruebas).
+    - Valor oferta solo sale de la consulta (si no, vacío).
 
     Devuelve (filas, resumen). Las columnas originales se conservan.
-    Si la consulta no trae Contacto__c, solo se renombran las columnas.
+    Si la consulta no trae Contacto__c, no se consulta el intradía.
     """
+    from datetime import datetime, timezone
+
     if not rows:
         return rows, {}
 
@@ -432,10 +485,16 @@ def completar_consulta_wolkvox(rows, client):
         campo: _columna_de_consulta(columnas, aceptados)
         for campo, (aceptados, _) in CAMPOS_CONSULTA_WOLKVOX.items()
     }
+    origen_calculado = {
+        campo: _columna_de_consulta(columnas, aceptados)
+        for campo, aceptados in CAMPOS_CALCULADOS_WOLKVOX.items()
+    }
 
     completar = [
         campo for campo, (_, col_intradia) in CAMPOS_CONSULTA_WOLKVOX.items()
         if col_intradia
+        # Operado_Por__c solo hace falta si la consulta no trae el skill.
+        and not (campo == "Operado_Por__c" and origen_calculado["Skill_TELEAMIGO"])
     ]
     faltantes = set()
     contactos = set()
@@ -454,6 +513,9 @@ def completar_consulta_wolkvox(rows, client):
 
     intradia = consultar_intradia(client, contactos) if contactos else {}
 
+    # Una sola hora para toda la carga, como CURRENT_DATETIME() en la consulta.
+    fecha_gestion = ahora_utc or datetime.now(timezone.utc).replace(tzinfo=None)
+
     completados = {campo: 0 for campo in completar}
     salida = []
     for row in rows:
@@ -467,14 +529,25 @@ def completar_consulta_wolkvox(rows, client):
             if _valor_vacio(valor) and col_intradia:
                 valor = fila_intradia.get(col_intradia)
                 if not _valor_vacio(valor):
-                    completados[campo] += 1
+                    completados[campo] = completados.get(campo, 0) + 1
             if campo == "Contacto__c":
                 valor = contacto
             nueva[campo] = "" if _valor_vacio(valor) else valor
+
+        calculados = {
+            "Telefono_Whatsapp": lambda: whatsapp_desde_tel1(nueva["tel1"]),
+            "Skill_TELEAMIGO": lambda: skill_teleamigo(nueva["Operado_Por__c"]),
+            "Fecha_Gestion__c": lambda: fecha_gestion,
+        }
+        for campo, calcular in calculados.items():
+            valor = row.get(origen_calculado[campo]) if origen_calculado[campo] else None
+            nueva[campo] = calcular() if _valor_vacio(valor) else valor
         salida.append(nueva)
 
     resumen = {
-        "columnas_consulta": {c: o for c, o in origen.items() if o},
+        "columnas_consulta": {
+            c: o for c, o in {**origen, **origen_calculado}.items() if o
+        },
         "contactos_buscados": len(contactos),
         "encontrados_intradia": len(intradia),
         "no_encontrados_intradia": len(contactos) - len(intradia),
