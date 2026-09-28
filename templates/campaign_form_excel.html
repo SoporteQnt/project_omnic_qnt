@@ -168,29 +168,6 @@
   .btn-warning:hover { background: #D97706; }
   .btn-sm { padding: 0.35rem 0.8rem; font-size: 0.78rem; }
 
-  /* Sidebar */
-  .sms-side { position: sticky; top: 20px; display: flex; flex-direction: column; gap: 16px; }
-  .sms-stats {
-    background: #fff;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: 16px 18px;
-    box-shadow: var(--shadow);
-  }
-  .sms-stats .row {
-    display: flex;
-    justify-content: space-between;
-    font-size: 0.82rem;
-    padding: 5px 0;
-  }
-  .sms-stats .row + .row { border-top: 1px dashed var(--border); }
-  .sms-stats .label { color: var(--text-secondary); }
-  .sms-stats .value { font-weight: 700; color: var(--text-primary); }
-  .sms-stats .value.success { color: var(--success); }
-  .sms-stats .value.danger { color: var(--danger); }
-  .sms-stats .value.warning { color: var(--warning); }
-  .sms-stats .value.primary { color: var(--primary); }
-
   /* Status pill */
   .status-pill {
     display: inline-flex;
@@ -385,7 +362,6 @@
 
   @media (max-width: 768px) {
     .sms-card-body { padding: 16px; }
-    .sms-side { position: relative; }
     .vk-summary-body { grid-template-columns: repeat(2, 1fr); }
     .excel-upload-row { flex-direction: column; }
   }
@@ -396,7 +372,7 @@
 
 <div id="smsToastArea"></div>
 
-<div class="sms-container">
+<div class="sms-container sin-lateral">
   <div class="sms-card">
     <div class="sms-card-body">
 
@@ -529,20 +505,6 @@
     </div>
   </div>
 
-  <!-- SIDEBAR -->
-  <div class="sms-side">
-    <div class="sms-stats">
-      <div class="row"><span class="label"><i class="fas fa-users"></i> Total</span><span class="value" id="statTotal">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-check-circle" style="color:var(--success);"></i> Válidos</span><span class="value success" id="statValidos">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-exclamation-circle" style="color:var(--danger);"></i> Inválidos</span><span class="value danger" id="statInvalidos">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados hoy</span><span class="value warning" id="statDuplicados">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-ban" style="color:var(--danger);"></i> Lista negra</span><span class="value danger" id="statBlacklist">—</span></div>
-      <div class="row" style="border-top:2px solid var(--border);padding-top:8px;margin-top:4px;">
-        <span class="label" style="font-weight:700;">📤 A enviar</span>
-        <span class="value primary" id="statAEnviar" style="font-size:1.1rem;color:var(--primary);">—</span>
-      </div>
-    </div>
-  </div>
 </div>
 
 {% endblock %}
@@ -649,31 +611,16 @@
         uploadId = data.upload_id;
         prefijoEnriquecido = prefijo;
 
-        // Actualizar tabla y sidebar
-        ['Total','Validos','Invalidos','Duplicados','ListaNegra','AEnviar'].forEach(k => {
-          const id = 'vk' + k;
-          const side = 'stat' + k;
-          document.getElementById(id).textContent = (data[k.toLowerCase() === 'total' ? 'total_consulta' : k.toLowerCase()] || 0).toLocaleString();
-          document.getElementById(side).textContent = (data[k.toLowerCase() === 'total' ? 'total_consulta' : k.toLowerCase()] || 0).toLocaleString();
-        });
-
         document.getElementById('vkSummaryTime').textContent =
           new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
 
-        // Ajustar los IDs de la tabla (los nombres son distintos)
+        // Resumen de validación
         document.getElementById('vkTotal').textContent = (data.total_consulta || 0).toLocaleString();
         document.getElementById('vkValidos').textContent = (data.validos || 0).toLocaleString();
         document.getElementById('vkInvalidos').textContent = (data.invalidos || 0).toLocaleString();
         document.getElementById('vkDuplicados').textContent = (data.duplicados || 0).toLocaleString();
         document.getElementById('vkListaNegra').textContent = (data.lista_negra || 0).toLocaleString();
         document.getElementById('vkAEnviar').textContent = (data.a_enviar || 0).toLocaleString();
-
-        document.getElementById('statTotal').textContent = (data.total_consulta || 0).toLocaleString();
-        document.getElementById('statValidos').textContent = (data.validos || 0).toLocaleString();
-        document.getElementById('statInvalidos').textContent = (data.invalidos || 0).toLocaleString();
-        document.getElementById('statDuplicados').textContent = (data.duplicados || 0).toLocaleString();
-        document.getElementById('statBlacklist').textContent = (data.lista_negra || 0).toLocaleString();
-        document.getElementById('statAEnviar').textContent = (data.a_enviar || 0).toLocaleString();
 
         document.getElementById('vkSummary').classList.add('visible');
         statusBox.className = 'excel-status visible success';

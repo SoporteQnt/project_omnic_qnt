@@ -36,7 +36,7 @@
 
 <div id="smsToastArea"></div>
 
-<div class="sms-container">
+<div class="sms-container sin-lateral">
   <div class="sms-card">
     <div class="sms-card-body">
 
@@ -204,35 +204,6 @@
     </div>
   </div>
 
-  <!-- COLUMNA DERECHA: ESTADÍSTICAS -->
-  <div class="sms-side">
-    <div class="sms-stats">
-      <div class="row">
-        <span class="label"><i class="fas fa-users"></i> Total destinatarios</span>
-        <span class="value" id="statTotal">—</span>
-      </div>
-      <div class="row">
-        <span class="label"><i class="fas fa-check-circle" style="color:var(--success);"></i> Válidos</span>
-        <span class="value success" id="statValidos">—</span>
-      </div>
-      <div class="row">
-        <span class="label"><i class="fas fa-exclamation-circle" style="color:var(--danger);"></i> Inválidos</span>
-        <span class="value danger" id="statInvalidos">—</span>
-      </div>
-      <div class="row">
-        <span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados (hoy)</span>
-        <span class="value warning" id="statDuplicados">—</span>
-      </div>
-      <div class="row">
-        <span class="label"><i class="fas fa-ban" style="color:var(--danger);"></i> Lista negra</span>
-        <span class="value danger" id="statBlacklist">—</span>
-      </div>
-      <div class="row" style="border-top:2px solid var(--border);padding-top:8px;margin-top:4px;">
-        <span class="label" style="font-weight:700;">📤 A enviar</span>
-        <span class="value primary" id="statAEnviar" style="font-size:1.1rem;color:var(--primary);">—</span>
-      </div>
-    </div>
-  </div>
 </div>
 
 {% endblock %}
@@ -336,7 +307,7 @@
   }
 
   // ══════════════════════════════════════════════════════════════════
-  // ACTUALIZAR RESUMEN Y SIDEBAR
+  // ACTUALIZAR RESUMEN
   // ══════════════════════════════════════════════════════════════════
   function updateResumen(data) {
     const total = data.total_consulta || 0;
@@ -371,14 +342,6 @@
     }
 
     vkSummary.classList.add('visible');
-
-    // Sidebar
-    document.getElementById('statTotal').textContent = total.toLocaleString();
-    document.getElementById('statValidos').textContent = validos.toLocaleString();
-    document.getElementById('statInvalidos').textContent = invalidos.toLocaleString();
-    document.getElementById('statDuplicados').textContent = duplicados.toLocaleString();
-    document.getElementById('statBlacklist').textContent = negra.toLocaleString();
-    document.getElementById('statAEnviar').textContent = aEnviar.toLocaleString();
   }
 
   // ══════════════════════════════════════════════════════════════════

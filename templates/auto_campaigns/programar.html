@@ -23,7 +23,7 @@
 
 <div id="smsToastArea"></div>
 
-<div class="sms-container">
+<div class="sms-container sin-lateral">
   <div class="sms-card">
     <div class="sms-card-body">
 
@@ -202,38 +202,6 @@
     </div>
   </div>
 
-  <!-- SIDEBAR: ESTADÍSTICAS -->
-  <div class="sms-side">
-    <div class="sms-stats">
-      <div class="sms-stats-title">
-        <i class="fas fa-chart-bar"></i> Resumen de validación
-      </div>
-      <div class="row">
-        <span class="label"><i class="fas fa-users"></i> Total</span>
-        <span class="value" id="statTotalSide">—</span>
-      </div>
-      <div class="row">
-        <span class="label"><i class="fas fa-check-circle" style="color:var(--success);"></i> Válidos</span>
-        <span class="value success" id="statValidosSide">—</span>
-      </div>
-      <div class="row">
-        <span class="label"><i class="fas fa-exclamation-circle" style="color:var(--danger);"></i> Inválidos</span>
-        <span class="value danger" id="statInvalidosSide">—</span>
-      </div>
-      <div class="row">
-        <span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados</span>
-        <span class="value warning" id="statDuplicadosSide">—</span>
-      </div>
-      <div class="row">
-        <span class="label"><i class="fas fa-ban" style="color:var(--danger);"></i> Lista negra</span>
-        <span class="value danger" id="statBlacklistSide">—</span>
-      </div>
-      <div class="row" style="border-top:2px solid var(--border);padding-top:8px;margin-top:4px;">
-        <span class="label" style="font-weight:700;">📤 A enviar</span>
-        <span class="value primary" id="statAEnviarSide">—</span>
-      </div>
-    </div>
-  </div>
 </div>
 
 {% endblock %}
@@ -312,13 +280,6 @@
     $('statDuplicadosProg').textContent = (data.duplicados || 0).toLocaleString();
     $('statBlacklistProg').textContent = (data.lista_negra || 0).toLocaleString();
     $('statAEnviarProg').textContent = (data.a_enviar || 0).toLocaleString();
-
-    $('statTotalSide').textContent = (data.total_consulta || 0).toLocaleString();
-    $('statValidosSide').textContent = (data.validos || 0).toLocaleString();
-    $('statInvalidosSide').textContent = (data.invalidos || 0).toLocaleString();
-    $('statDuplicadosSide').textContent = (data.duplicados || 0).toLocaleString();
-    $('statBlacklistSide').textContent = (data.lista_negra || 0).toLocaleString();
-    $('statAEnviarSide').textContent = (data.a_enviar || 0).toLocaleString();
   }
 
   function updateRowCount() {

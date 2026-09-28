@@ -1801,6 +1801,9 @@ label {
   .sms-container { grid-template-columns: 1fr; }
 }
 
+/* Pantallas Wolkvox: el resumen va en el formulario, sin columna derecha. */
+.sms-container.sin-lateral { grid-template-columns: 1fr; }
+
 .sms-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
