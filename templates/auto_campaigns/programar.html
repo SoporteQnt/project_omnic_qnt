@@ -73,6 +73,17 @@
                 <option value="preview">Vista previa</option>
               </select>
             </div>
+            <div class="sms-field" style="margin-bottom:0;">
+              <label for="progPrefijo">Prefijo <span class="text-danger">*</span></label>
+              <select class="form-control form-control-sm" id="progPrefijo">
+                <option value="">Seleccionar prefijo</option>
+                <option value="9157">9157</option>
+                <option value="95">95</option>
+              </select>
+            </div>
+          </div>
+          <div class="sms-help">
+            <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
           </div>
 
           <!-- CONSULTA SQL -->
@@ -410,6 +421,7 @@
     const campaignId = $('progCampaignId').value.trim();
     const serverName = $('progServerName').value;
     const campaignType = $('progCampaignType').value;
+    const prefijo = $('progPrefijo').value;
     const query = $('progQuery').value.trim();
     const fecha = $('progFecha').value;
     const hora = $('progHora').value || '08:00';
@@ -418,6 +430,7 @@
     if (!nombre) { showToast('⚠️ El nombre es obligatorio', 'warning'); return; }
     if (!campaignId) { showToast('⚠️ El Campaign ID es obligatorio', 'warning'); return; }
     if (!serverName) { showToast('⚠️ El servidor es obligatorio', 'warning'); return; }
+    if (!prefijo) { showToast('⚠️ Elige el prefijo', 'warning'); $('progPrefijo').focus(); return; }
     if (!query) { showToast('⚠️ La consulta SQL es obligatoria', 'warning'); return; }
     if (!fecha) { showToast('⚠️ La fecha es obligatoria', 'warning'); return; }
     if (!horaTerminar) { showToast('⚠️ La hora de terminación es obligatoria', 'warning'); return; }
@@ -436,6 +449,7 @@
           wolkvox_campaign_id: campaignId,
           server_name: serverName,
           campaign_type: campaignType,
+          prefijo: prefijo,
           fecha_programada: fechaCompleta,
           hora_fin: horaTerminar
         })
@@ -469,6 +483,7 @@
     const campaignId = $('progCampaignId').value.trim();
     const serverName = $('progServerName').value;
     const campaignType = $('progCampaignType').value;
+    const prefijo = $('progPrefijo').value;
     const query = $('progQuery').value.trim();
     const hora = $('progHoraRecurrente').value;
     const fechaInicio = $('progFechaInicio').value;
@@ -477,6 +492,7 @@
     if (!nombre) { showToast('⚠️ El nombre es obligatorio', 'warning'); return; }
     if (!campaignId) { showToast('⚠️ El Campaign ID es obligatorio', 'warning'); return; }
     if (!serverName) { showToast('⚠️ El servidor es obligatorio', 'warning'); return; }
+    if (!prefijo) { showToast('⚠️ Elige el prefijo', 'warning'); $('progPrefijo').focus(); return; }
     if (!query) { showToast('⚠️ La consulta SQL es obligatoria', 'warning'); return; }
     if (!hora) { showToast('⚠️ La hora de envío es obligatoria', 'warning'); return; }
 
@@ -498,6 +514,7 @@
           wolkvox_campaign_id: campaignId,
           server_name: serverName,
           campaign_type: campaignType,
+          prefijo: prefijo,
           hora_inicio: hora,
           fecha_inicio: fechaInicio || null,
           fecha_fin: fechaFin || null
@@ -531,6 +548,7 @@
   function limpiarFormulario() {
     $('progNombre').value = '';
     $('progCampaignId').value = '';
+    $('progPrefijo').value = '';
     $('progQuery').value = '';
     $('progFecha').value = '';
     $('progHora').value = '08:00';

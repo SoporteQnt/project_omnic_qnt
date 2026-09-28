@@ -78,6 +78,7 @@ def _ensure_programacion_campana_columns():
         "fecha_ultimo_intento": "ALTER TABLE programaciones_campanas ADD COLUMN fecha_ultimo_intento DATETIME",
         "campaign_type": "ALTER TABLE programaciones_campanas ADD COLUMN campaign_type VARCHAR(50) DEFAULT 'predictive'",
         "fecha_inicio": "ALTER TABLE programaciones_campanas ADD COLUMN fecha_inicio VARCHAR(10)",
+        "prefijo": "ALTER TABLE programaciones_campanas ADD COLUMN prefijo VARCHAR(10)",
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -282,6 +283,9 @@ class ProgramacionCampana(db.Model):
     ultimo_error = db.Column(db.Text, nullable=True)
     intentos_hoy = db.Column(db.Integer, default=0)
     fecha_ultimo_intento = db.Column(db.DateTime, nullable=True)
+    # Prefijo de marcación para tel1/tel2/tel3 ('9157' o '95'). Vacío en las
+    # programaciones anteriores: se deja el que traiga la consulta.
+    prefijo = db.Column(db.String(10), nullable=True)
 class ProgramacionSms(db.Model):
     __tablename__ = 'programaciones_sms'
 

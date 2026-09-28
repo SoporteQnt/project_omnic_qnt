@@ -581,6 +581,14 @@
           </select>
         </div>
         <div class="sms-field">
+          <label>Prefijo <span class="text-danger">*</span></label>
+          <select class="form-control" id="editPrefijo">
+            <option value="">Seleccionar prefijo</option>
+            <option value="9157">9157</option>
+            <option value="95">95</option>
+          </select>
+        </div>
+        <div class="sms-field">
           <label>Estado</label>
           <select class="form-control" id="editEstado">
             <option value="pendiente">Pendiente</option>
@@ -685,6 +693,7 @@
     document.getElementById('editServerName').value = data.server_name || '';
     document.getElementById('editQuery').value = data.bigquery_query || '';
     document.getElementById('editTipo').value = data.tipo_programacion || 'simple';
+    document.getElementById('editPrefijo').value = data.prefijo || '';
     document.getElementById('editEstado').value = data.estado || 'pendiente';
     
     // Fecha programada
@@ -724,6 +733,7 @@
       server_name: document.getElementById('editServerName').value,
       bigquery_query: document.getElementById('editQuery').value.trim(),
       tipo_programacion: document.getElementById('editTipo').value,
+      prefijo: document.getElementById('editPrefijo').value,
       estado: document.getElementById('editEstado').value,
       fecha_programada: fechaProgramada || null,
       hora_fin: document.getElementById('editHoraFin').value || null
@@ -739,6 +749,11 @@
     }
     if (!data.server_name) {
       showToast('⚠️ El servidor es obligatorio', 'warning');
+      return;
+    }
+    if (!data.prefijo) {
+      showToast('⚠️ Elige el prefijo', 'warning');
+      document.getElementById('editPrefijo').focus();
       return;
     }
     if (!data.bigquery_query) {
@@ -887,7 +902,8 @@
           <tr>
             <td><code class="text-primary">#${prog.id}</code></td>
             <td><strong>${prog.nombre || '—'}</strong></td>
-            <td><code>${prog.wolkvox_campaign_id || '—'}</code></td>
+            <td><code>${prog.wolkvox_campaign_id || '—'}</code><br>
+              <small class="text-muted">${prog.prefijo ? 'Prefijo ' + prog.prefijo : 'Sin prefijo'}</small></td>
             <td>${tipoBadge}</td>
             <td>${fechaProg}</td>
             <td>${horaFin}</td>

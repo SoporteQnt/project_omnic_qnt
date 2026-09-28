@@ -3380,6 +3380,10 @@ def campaigns_schedule_simple():
     campaign_type, error_tipo = normalizar_tipo_campana(data.get("campaign_type"))
     if error_tipo:
         return jsonify({"success": False, "message": error_tipo}), 400
+    from wolkvox_filtros import normalizar_prefijo
+    prefijo, error_prefijo = normalizar_prefijo(data.get("prefijo"))
+    if error_prefijo:
+        return jsonify({"success": False, "message": error_prefijo}), 400
 
     # ═══════════════════════════════════════════════════════════════
     # LOG 2: Campos leídos
@@ -3474,6 +3478,7 @@ def campaigns_schedule_simple():
             server_name=server_name,
             tipo_programacion='simple',
             campaign_type=campaign_type,
+            prefijo=prefijo,
             fecha_programada=run_date,
             hora_inicio=run_date.strftime('%H:%M'),
             hora_fin=hora_fin,
@@ -3516,6 +3521,10 @@ def campaigns_schedule_recurrent():
     campaign_type, error_tipo = normalizar_tipo_campana(data.get("campaign_type"))
     if error_tipo:
         return jsonify({"success": False, "message": error_tipo}), 400
+    from wolkvox_filtros import normalizar_prefijo
+    prefijo, error_prefijo = normalizar_prefijo(data.get("prefijo"))
+    if error_prefijo:
+        return jsonify({"success": False, "message": error_prefijo}), 400
     hora_inicio = (data.get("hora_inicio") or "").strip()
     fecha_fin = (data.get("fecha_fin") or "").strip() or None
     fecha_inicio = (data.get("fecha_inicio") or "").strip() or None  # 🆕
@@ -3556,6 +3565,7 @@ def campaigns_schedule_recurrent():
             server_name=server_name,
             tipo_programacion='recurrente',
             campaign_type=campaign_type,
+            prefijo=prefijo,
             hora_inicio=hora_inicio,
             fecha_inicio=fecha_inicio,  #
             fecha_fin=fecha_fin,
@@ -3899,6 +3909,8 @@ def execute_wolkvox_schedule():
                     resultado = Cargue_Wolkvox(
                         campaign, token,
                         detener_antes_de_limpiar=(prog.tipo_programacion == 'recurrente'),
+                        # Sin prefijo (programaciones anteriores): el que traiga la consulta.
+                        prefijo=getattr(prog, 'prefijo', None) or None,
                     )
 
                     # 6. Actualizar registro. Solo una carga exitosa marca la
@@ -4218,6 +4230,7 @@ def list_programacion():
             'ultimo_error': prog.ultimo_error,
             'intentos_hoy': intentos_de_hoy(prog, datetime.now(COLOMBIA_TZ)),
             'campaign_type': getattr(prog, 'campaign_type', None) or 'predictive',
+            'prefijo': getattr(prog, 'prefijo', None) or '',
             'estado_mostrado': estado_para_mostrar(prog),
             # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
             'llego_a_cargar': llego_a_cargar(prog),
@@ -4262,6 +4275,7 @@ def get_programacion(prog_id):
             'ultimo_error': prog.ultimo_error,
             'intentos_hoy': intentos_de_hoy(prog, datetime.now(COLOMBIA_TZ)),
             'campaign_type': getattr(prog, 'campaign_type', None) or 'predictive',
+            'prefijo': getattr(prog, 'prefijo', None) or '',
             'estado_mostrado': estado_para_mostrar(prog),
             # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
             'llego_a_cargar': llego_a_cargar(prog),
@@ -4289,7 +4303,8 @@ def editar_programacion(prog_id):
     columnas_validas = {
         'nombre', 'campana_id', 'bigquery_query', 'wolkvox_campaign_id',
         'server_name', 'tipo_programacion', 'fecha_programada', 'hora_inicio',
-        'hora_fin', 'fecha_fin', 'estado', 'total_destinatarios', 'campaign_type'
+        'hora_fin', 'fecha_fin', 'estado', 'total_destinatarios', 'campaign_type',
+        'prefijo'
     }
 
     campos_ignorados = []
@@ -4339,6 +4354,13 @@ def editar_programacion(prog_id):
             valor, error_tipo = normalizar_tipo_campana(valor)
             if error_tipo:
                 return jsonify({"success": False, "error": error_tipo}), 400
+
+        # Prefijo: solo 9157 o 95.
+        if campo == 'prefijo':
+            from wolkvox_filtros import normalizar_prefijo
+            valor, error_prefijo = normalizar_prefijo(valor)
+            if error_prefijo:
+                return jsonify({"success": False, "error": error_prefijo}), 400
 
         setattr(prog, campo, valor)
         campos_actualizados.append(campo)

@@ -234,6 +234,17 @@ def telefono_para_comparar(valor) -> str:
     return telefono
 
 
+def normalizar_prefijo(valor):
+    """
+    Devuelve (prefijo, error). El prefijo es obligatorio y solo se aceptan
+    PREFIJOS_MARCACION.
+    """
+    prefijo = str(valor or "").strip()
+    if prefijo not in PREFIJOS_MARCACION:
+        return None, f"Elige el prefijo ({' o '.join(PREFIJOS_MARCACION)})."
+    return prefijo, None
+
+
 def aplicar_prefijo_marcacion(valor, prefijo=None) -> str:
     """
     Teléfono con prefijo de marcación, para tel1/tel2/tel3.
