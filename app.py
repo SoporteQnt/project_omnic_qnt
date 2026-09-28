@@ -297,6 +297,157 @@ def reportes():
                           servers=servers, default_start=today.isoformat(), default_end=today.isoformat())
 
 
+# ==================== POSITIVOS (COD_ACT 102) ====================
+# Ver positivos.py: embudo robot cruzado con WolkvoxLog, un XLSX por grupo.
+
+def _parametros_positivos():
+    """Filtros de la petición: fechas, horas y cargue (ValueError si no sirven)."""
+    import positivos as _positivos
+    hoy = datetime.now(COLOMBIA_TZ).date().isoformat()
+    desde = (request.args.get("fecha_desde") or "").strip() or hoy
+    hasta = (request.args.get("fecha_hasta") or "").strip() or desde
+    desde, hasta, h_desde, h_hasta = _positivos.normalizar_filtros(
+        desde, hasta,
+        (request.args.get("hora_desde") or "").strip(),
+        (request.args.get("hora_hasta") or "").strip(),
+    )
+    cargue_nombre = (request.args.get("cargue_nombre") or "").strip()
+    cargue_id = (request.args.get("cargue_id") or "").strip() if cargue_nombre else ""
+    return _positivos, {
+        "fecha_desde": desde, "fecha_hasta": hasta,
+        "hora_desde": h_desde, "hora_hasta": h_hasta,
+        "cargue_id": cargue_id, "cargue_nombre": cargue_nombre,
+    }
+
+
+@app.route("/positivos")
+def positivos_pagina():
+    from positivos import GRUPOS, MAX_CARGUES_GRAFICO
+    return render_template(
+        "positivos.html",
+        grupos=GRUPOS,
+        max_cargues=MAX_CARGUES_GRAFICO,
+        fecha_hoy=datetime.now(COLOMBIA_TZ).date().isoformat(),
+    )
+
+
+@app.route("/api/positivos/cargues")
+def positivos_cargues():
+    try:
+        _positivos, f = _parametros_positivos()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    try:
+        cargues = _positivos.listar_cargues(get_bigquery_client(), f["fecha_desde"], f["fecha_hasta"])
+        return jsonify({"success": True, "cargues": cargues})
+    except Exception as e:
+        logger.error(f"❌ Positivos: no se pudieron listar los cargues ({f}): {e}")
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
+@app.route("/api/positivos/resumen")
+def positivos_resumen():
+    try:
+        _positivos, f = _parametros_positivos()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    try:
+        client = get_bigquery_client()
+        df = _positivos.consultar_positivos(
+            client, usar_cache=request.args.get("refrescar") != "1", **f,
+        )
+        return jsonify({
+            "success": True,
+            "total": int(len(df)),
+            "grupos": _positivos.resumen_por_grupo(df),
+            "por_cargue": _positivos.resumen_por_cargue(df),
+            "ultima_hora": _positivos.ultima_hora_embudo(client, f["fecha_hasta"]),
+            "fecha_hasta": f["fecha_hasta"],
+            "consultado": datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S"),
+        })
+    except Exception as e:
+        logger.error(f"❌ Positivos: error consultando ({f}): {e}")
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
+@app.route("/positivos/descargar")
+def positivos_descargar():
+    try:
+        _positivos, f = _parametros_positivos()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    grupo = (request.args.get("grupo") or "TODOS").strip().upper()
+    if grupo != "TODOS" and grupo not in _positivos.GRUPOS:
+        return jsonify({"success": False, "message": f"Grupo no válido: {grupo}"}), 400
+    try:
+        df = _positivos.consultar_positivos(get_bigquery_client(), **f)
+    except Exception as e:
+        logger.error(f"❌ Positivos: error descargando {grupo} ({f}): {e}")
+        return jsonify({"success": False, "message": str(e)}), 500
+
+    etiqueta = _positivos.etiqueta_archivo(
+        f["fecha_desde"], f["fecha_hasta"], f["hora_desde"], f["hora_hasta"], f["cargue_id"],
+    )
+    if grupo == "TODOS":
+        return send_file(_positivos.zip_grupos(df, etiqueta), as_attachment=True,
+                         download_name=f"Positivos_{etiqueta}.zip", mimetype="application/zip")
+    return send_file(_positivos.excel_grupo(df, grupo), as_attachment=True,
+                     download_name=_positivos.nombre_archivo(etiqueta, grupo),
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+# Actualización manual del embudo del día: descarga el CDR de hoy de todos los
+# servidores y lo procesa (download_auto → bigquery_processor, que borra y vuelve
+# a subir el día en Embudos_Robot_Advanced). Corre en un hilo; una a la vez.
+import threading as _threading
+
+_embudo_lock = _threading.Lock()
+_embudo_estado = {"corriendo": False, "inicio": None, "fin": None, "ok": None, "mensaje": ""}
+
+
+def _actualizar_embudo_hilo(fecha):
+    import positivos as _positivos
+    try:
+        from download_auto import descargar_todos_los_reportes
+        log_task(f"🔄 Positivos: actualización manual del embudo robot para {fecha}")
+        ok = bool(descargar_todos_los_reportes(fecha))
+        _embudo_estado.update(
+            ok=ok,
+            mensaje="Embudo actualizado." if ok else
+                    "No se descargó CDR de ningún servidor; el embudo quedó igual.",
+        )
+        log_task(f"{'✅' if ok else '⚠️'} Positivos: {_embudo_estado['mensaje']}",
+                 level="INFO" if ok else "WARNING")
+    except Exception as e:
+        _embudo_estado.update(ok=False, mensaje=f"Error: {e}")
+        log_task(f"❌ Positivos: error actualizando el embudo: {e}", level="ERROR")
+    finally:
+        _positivos.limpiar_cache()
+        _embudo_estado.update(corriendo=False, fin=datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S"))
+        _embudo_lock.release()
+
+
+@app.route("/api/positivos/actualizar_embudo", methods=["POST"])
+def positivos_actualizar_embudo():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return jsonify({"success": False,
+                        "message": "Copia de prueba: no se descarga CDR ni se escribe en BigQuery."}), 403
+    if not _embudo_lock.acquire(blocking=False):
+        return jsonify({"success": False, "message": "Ya hay una actualización en curso.",
+                        "estado": _embudo_estado}), 409
+    fecha = datetime.now(COLOMBIA_TZ).date().isoformat()
+    _embudo_estado.update(corriendo=True, inicio=datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S"),
+                          fin=None, ok=None, mensaje=f"Descargando y procesando el CDR de {fecha}…")
+    _threading.Thread(target=_actualizar_embudo_hilo, args=(fecha,), daemon=True).start()
+    return jsonify({"success": True, "estado": _embudo_estado})
+
+
+@app.route("/api/positivos/estado_embudo")
+def positivos_estado_embudo():
+    return jsonify({"success": True, "estado": _embudo_estado})
+
+
 @app.route("/api/invoke", methods=["POST"])
 def invoke_api():
     data = request.get_json()
