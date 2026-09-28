@@ -2730,6 +2730,7 @@ def numero_a_letras_es(numero):
         407815     -> "cuatrocientos siete mil ochocientos quince"
         989597     -> "novecientos ochenta y nueve mil quinientos noventa y siete"
         1500000    -> "un millón quinientos mil"
+        2500000000 -> "dos mil quinientos millones"
     """
     if numero is None:
         return ""
@@ -2824,24 +2825,16 @@ def numero_a_letras_es(numero):
             texto += " " + _convertir_centenas(resto)
         return texto
 
-    if numero < 1_000_000_000:
+    if numero < 1_000_000_000_000:
+        # Los millones se cuentan hasta 999.999 y se nombran una sola vez:
+        # 2.500.000.000 → "dos mil quinientos millones" (antes salía
+        # "dos mil millones quinientos millones").
         millones = numero // 1_000_000
         resto = numero % 1_000_000
         if millones == 1:
             texto = "un millón"
         else:
-            texto = _apocope(_convertir_centenas(millones)) + " millones"
-        if resto > 0:
-            texto += " " + numero_a_letras_es(resto)
-        return texto
-
-    if numero < 1_000_000_000_000:
-        miles_millones = numero // 1_000_000_000
-        resto = numero % 1_000_000_000
-        if miles_millones == 1:
-            texto = "mil millones"
-        else:
-            texto = _apocope(_convertir_centenas(miles_millones)) + " mil millones"
+            texto = _apocope(numero_a_letras_es(millones)) + " millones"
         if resto > 0:
             texto += " " + numero_a_letras_es(resto)
         return texto
