@@ -3234,66 +3234,6 @@ def wolkvox_validar():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
-@app.route("/auto-campaigns/<int:campaign_id>/load-wkv", methods=["POST"])
-def auto_campaigns_load_wkv(campaign_id):
-    """Carga registros manualmente a Wolkvox."""
-    from database import AutoCampaign, AutoCampaignExecutionLog, db
-    from auto_campaign_executor import _get_token
-
-    campaign = AutoCampaign.query.get(campaign_id)
-    if not campaign:
-        return jsonify({"success": False, "message": "Campaña no encontrada."}), 404
-
-    token = _get_token(campaign)
-    if not token:
-        return jsonify({"success": False, "message": "No se encontró token Wolkvox."}), 400
-
-    # 🆕 Leer el flag del body
-    data = request.get_json(silent=True) or {}
-    excluir_duplicados = bool(data.get("excluir_duplicados", True))
-
-    # Prefijo obligatorio: sin él no se carga nada.
-    from wolkvox_filtros import PREFIJOS_MARCACION
-    prefijo = str(data.get("prefijo") or "").strip()
-    if prefijo not in PREFIJOS_MARCACION:
-        return jsonify({
-            "success": False,
-            "message": f"Elige el prefijo ({' o '.join(PREFIJOS_MARCACION)}) antes de cargar.",
-        }), 400
-
-    log = AutoCampaignExecutionLog(
-        auto_campaign_id=campaign.id,
-        start_time=datetime.now(timezone.utc)
-    )
-    db.session.add(log)
-    db.session.commit()
-
-    try:
-        resultado = Cargue_Wolkvox(
-            campaign, token,
-            excluir_duplicados=excluir_duplicados,   # 🆕
-            # Igual que las recurrentes: detener → limpiar → cargar (la carga la
-            # vuelve a poner en play).
-            detener_antes_de_limpiar=True,
-            prefijo=prefijo,
-        )
-
-        log.records_fetched = resultado.get("records_fetched", 0)
-        log.records_sent = resultado.get("records_sent", 0)
-        log.records_failed = resultado.get("records_failed", 0)
-        log.end_time = datetime.now(timezone.utc)
-        db.session.commit()
-
-        return jsonify(resultado)
-
-    except Exception as e:
-        db.session.rollback()
-        log.end_time = datetime.now(timezone.utc)
-        log.error_message = str(e)
-        db.session.commit()
-        return jsonify({"success": False, "message": str(e)}), 500
-
-
 @app.route("/auto-campaigns/cargar", methods=["POST"])
 def auto_campaigns_cargar_directo():
     """
