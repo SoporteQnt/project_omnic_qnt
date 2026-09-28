@@ -950,10 +950,19 @@ def subir_a_embudos_robot(df_procesado: pd.DataFrame, fecha: str, client) -> boo
 # FUNCION PRINCIPAL
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Código de salida del script cuando no hay CDR del día: es un aviso, no un
+# error (ejecutar_bigquery_processor en backend.py lo registra como WARNING).
+CODIGO_SALIDA_SIN_CDR = 2
+# Motivo de la última falla de procesar_y_actualizar_bigquery ("sin_cdr" o None)
+ultimo_motivo_fallo: Optional[str] = None
+
+
 def procesar_y_actualizar_bigquery(
     base_dir: Optional[str] = None,
     fecha: Optional[str] = None,
 ) -> bool:
+    global ultimo_motivo_fallo
+    ultimo_motivo_fallo = None
     try:
         if fecha is None:
             fecha = datetime.now().strftime("%Y-%m-%d")
@@ -975,6 +984,7 @@ def procesar_y_actualizar_bigquery(
         df_cdr = leer_cdr_excel(fecha)
         if df_cdr.empty:
             logger.warning(f"⚠️ Sin CDR para {fecha}")
+            ultimo_motivo_fallo = "sin_cdr"
             return False
 
         # 2. Leer campañas
@@ -1024,4 +1034,6 @@ if __name__ == "__main__":
     )
     fecha_arg = sys.argv[1] if len(sys.argv) > 1 else None
     exito = procesar_y_actualizar_bigquery(fecha=fecha_arg)
-    sys.exit(0 if exito else 1)
+    if exito:
+        sys.exit(0)
+    sys.exit(CODIGO_SALIDA_SIN_CDR if ultimo_motivo_fallo == "sin_cdr" else 1)

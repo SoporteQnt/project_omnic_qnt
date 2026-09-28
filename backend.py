@@ -1038,19 +1038,35 @@ def ejecutar_bigquery_processor(fecha: str = None):
             return False
         
         log_task(f"🔄 Ejecutando bigquery_processor.py para {fecha}...")
-        
+
+        # Se captura la salida para que quede en app_log.txt y, si falla, la
+        # causa llegue a execution_log.txt (antes solo se veía el código).
+        # PYTHONIOENCODING: en Windows la salida por tubería usa cp1252 y los
+        # emojis del log del script darían UnicodeEncodeError.
         resultado = subprocess.run(
             [sys.executable, "bigquery_processor.py", fecha],
-            capture_output=False,
+            capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             timeout=3600  # 1 hora máximo
         )
-        
+
+        lineas = (resultado.stdout + resultado.stderr).splitlines()
+        for linea in lineas:
+            logger.info(f"[bigquery_processor] {linea}")
+
         if resultado.returncode == 0:
             log_task(f"✅ bigquery_processor.py completado exitosamente para {fecha}")
             return True
+        elif resultado.returncode == 2:  # CODIGO_SALIDA_SIN_CDR
+            log_task(f"⚠️ bigquery_processor.py: sin archivos CDR para {fecha}, no se procesó", level="WARNING")
+            return False
         else:
             log_task(f"❌ bigquery_processor.py falló con código {resultado.returncode}", level="ERROR")
+            for linea in lineas[-15:]:
+                log_task(f"   {linea}", level="ERROR")
             return False
             
     except subprocess.TimeoutExpired:
