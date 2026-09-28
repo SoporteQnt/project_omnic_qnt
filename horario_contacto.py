@@ -3,7 +3,8 @@ Horario de contacto para TODAS las cargas a Wolkvox (programaciones simples y
 recurrentes, cargas manuales, Excel y AutoCampaign). Sin Flask, base de datos
 ni red: recibe la fecha/hora (en hora de Colombia) para poder probarlo.
 
-Regla (decidida con operación el 2026-09-27):
+Regla (decidida con operación el 2026-09-27, aprobada por jurídico el
+2026-09-28; cualquier cambio debe pasar de nuevo por jurídico):
   - Lunes a viernes: de 07:00 a 19:00.
   - Sábado: de 08:00 a 15:00.
   - Domingos y festivos de Colombia: no se carga.
