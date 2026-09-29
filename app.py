@@ -3528,6 +3528,20 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
             f"➕ Agregar sin tocar a {campaign.name}: {total_enviados} registros agregados | "
             f"antes: {estado_antes} | después: {estado_despues}"
         )
+        # Agregar sin tocar tampoco debe prender una campaña detenida: el
+        # 2026-09-29 la 20213 estaba Stopped y con add_record (status=0)
+        # Wolkvox la dejó Started. Si estaba detenida, se detiene otra vez.
+        if (total_enviados and "status=Stopped" in (estado_antes or "")
+                and "status=Stopped" not in (estado_despues or "")):
+            cuerpo_stop, _ = _ejecutar_accion_wolkvox(
+                str(campaign.wolkvox_campaign_id), campaign.server_name, "stop", "PUT"
+            )
+            detenida_despues = bool(cuerpo_stop.get("success"))
+            estado_despues = _estado_campana_wolkvox(campaign.server_name, campaign.wolkvox_campaign_id)
+            logger.info(
+                f"⏹️ Agregar sin tocar a {campaign.name}: estaba detenida y Wolkvox la inició; "
+                f"stop → detenida={detenida_despues} | Wolkvox dice {estado_despues}"
+            )
     elif not iniciar and total_enviados:
         cuerpo_stop, _ = _ejecutar_accion_wolkvox(
             str(campaign.wolkvox_campaign_id), campaign.server_name, "stop", "PUT"

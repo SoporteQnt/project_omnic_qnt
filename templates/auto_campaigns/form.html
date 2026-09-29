@@ -525,7 +525,8 @@
         let message = `✅ ${data.records_sent || 0} registros cargados.`;
         if (data.agregada) {
           message = `✅ ${data.records_sent || 0} registros agregados sin detener ni limpiar.`
-            + (data.estado_despues ? ` Wolkvox: ${data.estado_despues}.` : '');
+            + (data.estado_despues ? ` Wolkvox: ${data.estado_despues}.` : '')
+            + (data.detenida_despues === false ? ' ⚠️ Estaba detenida y Wolkvox la inició: no se pudo detener, revísala y dale "Detener".' : '');
         } else if (data.iniciada === false && data.detenida_despues === false) {
           message += ' ⚠️ No se pudo detener la campaña al terminar: revísala en Wolkvox y dale "Detener".';
         } else if (data.iniciada === false) {
