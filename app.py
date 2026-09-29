@@ -4153,6 +4153,10 @@ def execute_wolkvox_schedule():
             from modo_prueba import es_copia_prueba, motivo_bloqueo_objetivo
 
             for prog in pendientes:
+                # Con su carga todavía en curso (en otro hilo) no se toca.
+                with _programaciones_cargando_lock:
+                    if prog.id in _programaciones_cargando:
+                        continue
                 # Copia de prueba: una programación fuera de 'prueba'/campaña permitida
                 # no se toca (ni carga, ni limpieza en hora_fin, ni intento) y se marca
                 # UNA vez como 'bloqueado_copia': el buscador solo toma pendiente/enviado,
@@ -4278,72 +4282,10 @@ def execute_wolkvox_schedule():
                     registrar_intento(prog, ahora)
                     db.session.commit()
 
-                    # 3. Obtener token
-                    token = _get_token_desde_server(prog.server_name)
-                    if not token:
-                        logger.warning(f"Sin token para ejecutar campaña simple {prog.id}")
-                        registrar_fallo(
-                            prog, ahora,
-                            f"Sin token Wolkvox para el servidor '{prog.server_name}'.",
-                        )
-                        db.session.commit()
-                        continue
-
-                    # 3.1 Saludo guardado en la programación: si lo desactivaron o
-                    # ya no es válido, no se carga (se registra como fallo).
-                    saludo, error_saludo = _saludo_para_carga(getattr(prog, 'saludo_id', None))
-                    if error_saludo:
-                        logger.warning(f"Programación {prog.id}: {error_saludo}")
-                        registrar_fallo(prog, ahora, error_saludo)
-                        db.session.commit()
-                        continue
-
-                    # 4. Crear objeto temporal
-                    class CampaignWrapper:
-                        pass
-
-                    campaign = CampaignWrapper()
-                    campaign.id = prog.id
-                    campaign.name = prog.nombre
-                    campaign.bigquery_query = prog.bigquery_query
-                    campaign.wolkvox_campaign_id = prog.wolkvox_campaign_id
-                    campaign.server_name = prog.server_name
-                    # Tipo guardado en la programación (antes siempre 'predictive').
-                    campaign.campaign_type = getattr(prog, 'campaign_type', None) or 'predictive'
-
-                    # 5. Ejecutar carga
-                    logger.info(f"📤 Ejecutando campaña simple {prog.id}: {prog.nombre}")
-                    # Recurrente: detener + limpiar antes de cargar (la carga la vuelve a
-                    # poner en play; Wolkvox pausa todo a las 00:01). Simples: solo limpiar.
-                    resultado = Cargue_Wolkvox(
-                        campaign, token,
-                        # False: incluye teléfonos ya cargados hoy (interruptor de Programar).
-                        excluir_duplicados=getattr(prog, 'excluir_duplicados', True) is not False,
-                        detener_antes_de_limpiar=(prog.tipo_programacion == 'recurrente'),
-                        # Sin prefijo (programaciones anteriores): el que traiga la consulta.
-                        prefijo=getattr(prog, 'prefijo', None) or None,
-                        # False: queda detenida; el play se da en Programaciones.
-                        iniciar=getattr(prog, 'iniciar_al_cargar', True) is not False,
-                        saludo=saludo,
-                    )
-
-                    # 6. Actualizar registro. Solo una carga exitosa marca la
-                    # ejecución; un fallo deja la programación reintentable.
-                    if resultado.get("success"):
-                        registrar_exito(prog, ahora, resultado)
-                        logger.info(
-                            f"📊 Programación {prog.id} ejecutada: "
-                            f"{prog.total_destinatarios} destinatarios"
-                        )
-                    else:
-                        prog.total_destinatarios = resultado.get("records_sent", 0)
-                        registrar_fallo(prog, ahora, mensaje_de_resultado_fallido(resultado))
-                        logger.warning(
-                            f"⚠️ Programación {prog.id} falló (intento "
-                            f"{prog.intentos_hoy} de hoy): {prog.ultimo_error}"
-                        )
-
-                    db.session.commit()
+                    # 3. La carga corre en su propio hilo: así las programaciones de la
+                    # misma hora cargan a la vez (antes iban en fila y la última
+                    # quedaba lista 15 min tarde).
+                    _lanzar_carga_programacion(prog.id, ahora)
 
                 except Exception as e:
                     logger.exception(f"Error con programación {prog.id}")
@@ -4356,6 +4298,121 @@ def execute_wolkvox_schedule():
 
         except Exception as exc:
             logger.exception("Error en scheduler Wolkvox")
+
+
+# Programaciones con una carga en curso (ids). El escáner no las vuelve a tomar
+# hasta que su hilo termine, aunque la carga dure más de 10 minutos.
+_programaciones_cargando = set()
+_programaciones_cargando_lock = _threading.Lock()
+
+
+def _lanzar_carga_programacion(prog_id, ahora):
+    """Arranca la carga de la programación en un hilo aparte (una por id)."""
+    with _programaciones_cargando_lock:
+        if prog_id in _programaciones_cargando:
+            return
+        _programaciones_cargando.add(prog_id)
+    _threading.Thread(
+        target=_cargar_programacion_hilo,
+        args=(prog_id, ahora),
+        name=f"carga_programacion_{prog_id}",
+        daemon=True,
+    ).start()
+
+
+def _cargar_programacion_hilo(prog_id, ahora):
+    """Carga a Wolkvox una programación (el intento ya quedó registrado)."""
+    from database import ProgramacionCampana, db
+    from wolkvox_programaciones import registrar_exito, registrar_fallo, mensaje_de_resultado_fallido
+
+    try:
+        with app.app_context():
+            prog = ProgramacionCampana.query.get(prog_id)
+            if not prog:
+                return
+            try:
+                # 3.1 Token
+                token = _get_token_desde_server(prog.server_name)
+                if not token:
+                    logger.warning(f"Sin token para ejecutar campaña simple {prog.id}")
+                    registrar_fallo(
+                        prog, ahora,
+                        f"Sin token Wolkvox para el servidor '{prog.server_name}'.",
+                    )
+                    db.session.commit()
+                    return
+
+                # 3.2 Saludo guardado en la programación: si lo desactivaron o
+                # ya no es válido, no se carga (se registra como fallo).
+                saludo, error_saludo = _saludo_para_carga(getattr(prog, 'saludo_id', None))
+                if error_saludo:
+                    logger.warning(f"Programación {prog.id}: {error_saludo}")
+                    registrar_fallo(prog, ahora, error_saludo)
+                    db.session.commit()
+                    return
+
+                # 4. Crear objeto temporal
+                class CampaignWrapper:
+                    pass
+
+                campaign = CampaignWrapper()
+                campaign.id = prog.id
+                campaign.name = prog.nombre
+                campaign.bigquery_query = prog.bigquery_query
+                campaign.wolkvox_campaign_id = prog.wolkvox_campaign_id
+                campaign.server_name = prog.server_name
+                # Tipo guardado en la programación (antes siempre 'predictive').
+                campaign.campaign_type = getattr(prog, 'campaign_type', None) or 'predictive'
+
+                # 5. Ejecutar carga
+                logger.info(f"📤 Ejecutando campaña simple {prog.id}: {prog.nombre}")
+                # Recurrente: detener + limpiar antes de cargar (la carga la vuelve a
+                # poner en play; Wolkvox pausa todo a las 00:01). Simples: solo limpiar.
+                resultado = Cargue_Wolkvox(
+                    campaign, token,
+                    # False: incluye teléfonos ya cargados hoy (interruptor de Programar).
+                    excluir_duplicados=getattr(prog, 'excluir_duplicados', True) is not False,
+                    detener_antes_de_limpiar=(prog.tipo_programacion == 'recurrente'),
+                    # Sin prefijo (programaciones anteriores): el que traiga la consulta.
+                    prefijo=getattr(prog, 'prefijo', None) or None,
+                    # False: queda detenida; el play se da en Programaciones.
+                    iniciar=getattr(prog, 'iniciar_al_cargar', True) is not False,
+                    saludo=saludo,
+                )
+
+                # 6. Actualizar registro. Solo una carga exitosa marca la
+                # ejecución; un fallo deja la programación reintentable.
+                if resultado.get("success"):
+                    registrar_exito(prog, ahora, resultado)
+                    logger.info(
+                        f"📊 Programación {prog.id} ejecutada: "
+                        f"{prog.total_destinatarios} destinatarios"
+                    )
+                else:
+                    prog.total_destinatarios = resultado.get("records_sent", 0)
+                    registrar_fallo(prog, ahora, mensaje_de_resultado_fallido(resultado))
+                    logger.warning(
+                        f"⚠️ Programación {prog.id} falló (intento "
+                        f"{prog.intentos_hoy} de hoy): {prog.ultimo_error}"
+                    )
+
+                db.session.commit()
+
+            except Exception as e:
+                logger.exception(f"Error con programación {prog.id}")
+                try:
+                    db.session.rollback()
+                    registrar_fallo(prog, ahora, f"{type(e).__name__}: {e}")
+                    db.session.commit()
+                except Exception:
+                    logger.exception(f"No se pudo registrar el fallo de la programación {prog.id}")
+            finally:
+                db.session.remove()
+    except Exception:
+        logger.exception(f"Error en el hilo de carga de la programación {prog_id}")
+    finally:
+        with _programaciones_cargando_lock:
+            _programaciones_cargando.discard(prog_id)
 
 
 scheduler.add_job(
