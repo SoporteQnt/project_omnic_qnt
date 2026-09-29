@@ -2835,6 +2835,25 @@ def numero_a_letras_es(numero):
     return str(numero)
 
 
+
+@app.route("/auto-campaigns/<int:campaign_id>/excel", methods=["GET"])
+def campaign_form_excel(campaign_id):
+    """Vista para subir Excel y enriquecer contactos."""
+    from database import AutoCampaign
+    from servers import load_servers
+
+    campaign = AutoCampaign.query.get(campaign_id)
+    if not campaign:
+        return "Campaña no encontrada", 404
+
+    servers = load_servers()
+
+    return render_template(
+        "campaign_form_excel.html",
+        campaign=campaign,
+        servers=servers,
+    )
+
 def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None ):
     """
     Formatea registros y envía a Wolkvox en lotes.
@@ -2922,10 +2941,8 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
     # 2. Formatear registros
     records = []
     for idx, row in enumerate(registros_validos):
-        Contaco__c = _clean(row.get('Contaco__c', ''))
-        if not Contaco__c:
-            Contaco__c = _clean(row.get('tel1', '')) or f"CLI-{idx}"
-
+        Contacto__c = _clean(row.get('Contacto__c', ''))
+        
         telefono_formateado = formatear_telefono(row.get('tel1', ''))
         
         Name = _clean(row.get('Name', '')) or 'Sin Nombre'
@@ -2945,7 +2962,7 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None 
             "customer_name": Name,
             "customer_last_name": apellido,
             "id_type": "CC",
-            "customer_id": Contaco__c,
+            "customer_id": Contacto__c,
             "tel1": telefono_formateado,
             "tel2": _clean(row.get('Telefono_2', '')),
             "tel3": _clean(row.get('Telefono_3', '')),
@@ -4490,58 +4507,25 @@ def api_reejecutar_programacion(prog_id):
         db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
 
-# ══════════════════════════════════════════════════════════════════════
-# Excel: Funciones y subida de excel
-# ══════════════════════════════════════════════════════════════════════
-
-
-def _clean_expired_cache():
-    """Limpia entradas expiradas del cache."""
-    ahora = datetime.now(COLOMBIA_TZ)
-    expirados = [k for k, v in _EXCEL_CACHE.items() if v["expires"] < ahora]
-    for k in expirados:
-        _EXCEL_CACHE.pop(k, None)
-    if expirados:
-        logger.info(f"[CACHE] Limpiados {len(expirados)} uploads expirados")
-
-
-# ══════════════════════════════════════════════════════════════════════
-# VISTA: Formulario de Excel (standalone)
-# ══════════════════════════════════════════════════════════════════════
-
-@app.route("/auto-campaigns/excel", methods=["GET"])
-def campaign_form_excel():
-    """Vista standalone para enviar Excel a Wolkvox."""
-    from servers import load_servers
-
-    servers = load_servers()
-
-    return render_template(
-        "campaign_form_excel.html",
-        servers=servers,
-    )
-
-
-# ══════════════════════════════════════════════════════════════════════
-# ENDPOINT: Subir Excel y validar
-# ══════════════════════════════════════════════════════════════════════
-
-@app.route("/auto-campaigns/upload-excel", methods=["POST"])
-def auto_campaigns_upload_excel():
+@app.route("/auto-campaigns/<int:campaign_id>/upload-excel", methods=["POST"])
+def auto_campaigns_upload_excel(campaign_id):
     """
-    Recibe el Excel, enriquece con BQ, valida, guarda en cache.
-    NO requiere campaign_id. Genera un upload_id temporal.
+    Sube el Excel, enriquece con BQ, y aplica las MISMAS validaciones
+    que el flujo SQL (lista negra + duplicados + inválidos).
     """
+    from database import AutoCampaign
     from services.excel_campaigns import excel_a_registros
     import uuid
 
-    logger.info("[UPLOAD-1] Petición recibida en /auto-campaigns/upload-excel")
-
-    # Limpiar cache expirado
-    _clean_expired_cache()
+    logger.info(f"[UPLOAD-1] Petición para campaña #{campaign_id}")
 
     if bq_client is None:
         init_bigquery()
+
+    campaign = AutoCampaign.query.get(campaign_id)
+    if not campaign:
+        logger.warning(f"[UPLOAD-1] Campaña #{campaign_id} no encontrada")
+        return jsonify({"success": False, "message": "Campaña no encontrada."}), 404
 
     if "file" not in request.files:
         logger.warning("[UPLOAD-2] Sin archivo")
@@ -4562,16 +4546,18 @@ def auto_campaigns_upload_excel():
         return jsonify({"success": False, "message": "El prefijo debe ser numérico."}), 400
 
     try:
+        # 1. Excel → registros (enriquecidos + prefijo)
         logger.info("[UPLOAD-3] Procesando Excel...")
         registros = excel_a_registros(file, prefijo, bq_client)
 
+        # 2. 🆕 REUTILIZAMOS validar_consulta_wolkvox con rows_override
         logger.info(f"[UPLOAD-4] Aplicando validaciones a {len(registros)} registros...")
         validacion = validar_consulta_wolkvox(
             excluir_duplicados=True,
             rows_override=registros,
         )
 
-        # Guardar en cache con upload_id temporal
+        # 3. Guardar en cache
         upload_id = str(uuid.uuid4())
         _EXCEL_CACHE[upload_id] = {
             "registros": validacion["registros_validos"],
@@ -4585,10 +4571,10 @@ def auto_campaigns_upload_excel():
             f"inválidos={validacion['invalidos']} | "
             f"lista_negra={validacion['lista_negra']} | "
             f"duplicados={validacion['duplicados']} | "
-            f"a_enviar={validacion['a_enviar']} | "
-            f"upload_id={upload_id}"
+            f"a_enviar={validacion['a_enviar']}"
         )
 
+        # 4. Devolver MISMA estructura que el flujo SQL
         return jsonify({
             "success": True,
             "upload_id": upload_id,
@@ -4609,101 +4595,84 @@ def auto_campaigns_upload_excel():
 
 
 # ══════════════════════════════════════════════════════════════════════
-# ENDPOINT: Enviar Excel a Wolkvox (con datos del form)
+# ENVIAR EXCEL VALIDADO A WOLKVOX
 # ══════════════════════════════════════════════════════════════════════
 
-@app.route("/auto-campaigns/load-excel-wkv", methods=["POST"])
-def auto_campaigns_load_excel_wkv():
+@app.route("/auto-campaigns/<int:campaign_id>/load-excel-wkv", methods=["POST"])
+def auto_campaigns_load_excel_wkv(campaign_id):
     """
-    Recibe upload_id + datos del form. Envía a Wolkvox con Cargue_Wolkvox.
-    NO usa AutoCampaign. Arma un CampaignWrapper temporal.
+    Toma los registros validados del cache y los envía a Wolkvox.
+    Reutiliza  con rows_override.
     """
-    from auto_campaign_executor import _get_token, _get_base_url_wolkvox
+    from database import AutoCampaign, AutoCampaignExecutionLog, db
+    from auto_campaign_executor import _get_token
 
-    logger.info("[SEND-1] Petición de envío recibida")
+    logger.info(f"[SEND-1] Petición de envío para campaña #{campaign_id}")
+
+    campaign = AutoCampaign.query.get(campaign_id)
+    if not campaign:
+        return jsonify({"success": False, "message": "Campaña no encontrada."}), 404
 
     data = request.get_json(silent=True) or {}
     upload_id = data.get("upload_id")
-    nombre = (data.get("nombre") or "").strip()
-    wolkvox_campaign_id = (data.get("wolkvox_campaign_id") or "").strip()
-    server_name = (data.get("server_name") or "").strip()
-    campaign_type = (data.get("campaign_type") or "predictive").strip()
+    excluir_duplicados = bool(data.get("excluir_duplicados", True))
 
-    # Validaciones
-    if not upload_id:
-        return jsonify({"success": False, "message": "upload_id es obligatorio."}), 400
-    if not wolkvox_campaign_id:
-        return jsonify({"success": False, "message": "Campaign ID es obligatorio."}), 400
-    if not server_name:
-        return jsonify({"success": False, "message": "Servidor es obligatorio."}), 400
-
-    logger.info(
-        f"[SEND-2] Datos: upload_id={upload_id} | "
-        f"nombre={nombre} | campaign_id={wolkvox_campaign_id} | "
-        f"server={server_name} | tipo={campaign_type}"
-    )
-
-    # Recuperar del cache
     cache = _EXCEL_CACHE.get(upload_id)
     if not cache:
-        logger.warning(f"[SEND-3] upload_id={upload_id} no encontrado en cache")
+        logger.warning(f"[SEND-2] upload_id={upload_id} no encontrado")
         return jsonify({"success": False, "message": "Excel no cargado o expiró."}), 400
 
     if cache["expires"] < datetime.now(COLOMBIA_TZ):
-        logger.warning(f"[SEND-3] upload_id={upload_id} expiró")
+        logger.warning(f"[SEND-2] upload_id={upload_id} expiró")
         _EXCEL_CACHE.pop(upload_id, None)
         return jsonify({"success": False, "message": "Excel expiró. Volvé a subirlo."}), 400
 
     registros = cache["registros"]
-    logger.info(f"[SEND-4] {len(registros)} registros recuperados del cache")
+    logger.info(f"[SEND-3] {len(registros)} registros del cache")
 
     if not registros:
         return jsonify({"success": False, "message": "Sin registros para enviar."}), 400
 
-    # Obtener token del servidor
-    token = _get_token_desde_server(server_name)
+    token = _get_token(campaign)
     if not token:
-        logger.warning(f"[SEND-5] Sin token para {server_name}")
-        return jsonify({"success": False, "message": f"Sin token para {server_name}."}), 400
+        return jsonify({"success": False, "message": "Sin token Wolkvox."}), 400
+
+    log = AutoCampaignExecutionLog(
+        auto_campaign_id=campaign.id,
+        start_time=datetime.now(timezone.utc)
+    )
+    db.session.add(log)
+    db.session.commit()
 
     try:
-        # Armar un CampaignWrapper temporal (como hace el scanner)
-        class CampaignWrapper:
-            pass
+        logger.info(f"[SEND-4] Enviando {len(registros)} registros a Wolkvox...")
 
-        campaign = CampaignWrapper()
-        campaign.id = 0   # no aplica
-        campaign.name = nombre or f"Excel-{wolkvox_campaign_id}"
-        campaign.bigquery_query = ""   # no aplica
-        campaign.wolkvox_campaign_id = wolkvox_campaign_id
-        campaign.server_name = server_name
-        campaign.campaign_type = campaign_type
-
-        logger.info(f"[SEND-6] Enviando {len(registros)} registros a Wolkvox...")
-
-        # Enviar reutilizando Cargue_Wolkvox con rows_override
+        # 🆕 REUTILIZAMOS Cargue_Wolkvox con rows_override
         resultado = Cargue_Wolkvox(
             campaign,
             token,
-            excluir_duplicados=True,
+            excluir_duplicados=excluir_duplicados,
             rows_override=registros,
         )
 
-        logger.info(f"[SEND-7] Envío OK: {resultado.get('records_sent')} enviados")
+        log.records_fetched = resultado.get("records_fetched", 0)
+        log.records_sent = resultado.get("records_sent", 0)
+        log.records_failed = resultado.get("records_failed", 0)
+        log.end_time = datetime.now(timezone.utc)
+        db.session.commit()
 
-        # Limpiar cache
+        logger.info(f"[SEND-5] Envío OK: {resultado.get('records_sent')} enviados")
+
         _EXCEL_CACHE.pop(upload_id, None)
-        logger.info(f"[SEND-8] Cache limpiado para upload_id={upload_id}")
-
         return jsonify(resultado)
 
     except Exception as e:
+        db.session.rollback()
+        log.end_time = datetime.now(timezone.utc)
+        log.error_message = str(e)
+        db.session.commit()
         logger.exception("[SEND-ERROR] Error en el envío")
         return jsonify({"success": False, "message": str(e)}), 500
-
-
-
-
 
 # ==================== MAIN ====================
 
