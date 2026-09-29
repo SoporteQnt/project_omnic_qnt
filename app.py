@@ -5635,7 +5635,10 @@ def campaign_form_excel():
     """Vista standalone para enviar Excel a Wolkvox."""
     from servers import load_servers
 
-    servers = load_servers()
+    # load_servers devuelve {"success", "servers", "options"}: la plantilla
+    # necesita la lista (antes recibía el dict y salían opciones vacías).
+    result = load_servers()
+    servers = result.get("servers", []) if result.get("success") else []
 
     return render_template(
         "campaign_form_excel.html",
