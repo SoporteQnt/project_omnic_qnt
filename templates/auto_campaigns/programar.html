@@ -86,6 +86,20 @@
               <select class="form-control form-control-sm" id="progIniciar">
                 <option value="1">Iniciar la campaña</option>
                 <option value="0">Dejarla detenida</option>
+                <option value="terminar">Detenida, play al terminar otra</option>
+              </select>
+            </div>
+            <div class="sms-field prog-esperar" style="margin-bottom:0;display:none;">
+              <label for="progEsperarCampana">Campaña a esperar <span class="text-danger">*</span></label>
+              <input class="form-control form-control-sm" id="progEsperarCampana" placeholder="Ej: 7982" inputmode="numeric">
+            </div>
+            <div class="sms-field prog-esperar" style="margin-bottom:0;display:none;">
+              <label for="progEsperarServidor">Servidor de esa campaña</label>
+              <select class="form-control form-control-sm" id="progEsperarServidor">
+                <option value="">El mismo de la programación</option>
+                {% for server in servers %}
+                  <option value="{{ server.name }}">{{ server.name }}</option>
+                {% endfor %}
               </select>
             </div>
             <div class="sms-field" style="margin-bottom:0;">
@@ -99,6 +113,7 @@
           <div class="sms-help">
             <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
             <span>Detenida: se carga pero no marca; dale ▶ en Programaciones cuando la necesites.</span>
+            <span>Play al terminar otra: se carga detenida y la app le da ▶ sola cuando la campaña que esperas termina (llamados = total en el tablero de Wolkvox). Se revisa cada 2 min.</span>
             <span>Duplicados: teléfonos que ya se cargaron hoy. Incluirlos puede llamar dos veces al mismo cliente en el día.</span>
           </div>
           <div class="sms-field" style="margin-top:12px;margin-bottom:0;">
@@ -398,6 +413,24 @@
   }
 
   // ══════════════════════════════════════════════════════════════════
+  // AL CARGAR: iniciar / detenida / play al terminar otra campaña
+  // ══════════════════════════════════════════════════════════════════
+  function mostrarEsperar() {
+    const ver = $('progIniciar').value === 'terminar';
+    document.querySelectorAll('.prog-esperar').forEach(el => { el.style.display = ver ? '' : 'none'; });
+  }
+  $('progIniciar').addEventListener('change', mostrarEsperar);
+
+  function datosIniciar() {
+    const modo = $('progIniciar').value;
+    return {
+      iniciar_al_cargar: modo === '1',
+      esperar_campana: modo === 'terminar' ? $('progEsperarCampana').value.trim() : '',
+      esperar_servidor: modo === 'terminar' ? $('progEsperarServidor').value : ''
+    };
+  }
+
+  // ══════════════════════════════════════════════════════════════════
   // PROGRAMAR SIMPLE
   // ══════════════════════════════════════════════════════════════════
   async function programarSimple() {
@@ -416,6 +449,9 @@
     if (!serverName) { showToast('⚠️ El servidor es obligatorio', 'warning'); return; }
     if (!prefijo) { showToast('⚠️ Elige el prefijo', 'warning'); $('progPrefijo').focus(); return; }
     if (!query) { showToast('⚠️ La consulta SQL es obligatoria', 'warning'); return; }
+    if ($('progIniciar').value === 'terminar' && !/^\d+$/.test($('progEsperarCampana').value.trim())) {
+      showToast('⚠️ Escribe el ID de la campaña a esperar', 'warning'); $('progEsperarCampana').focus(); return;
+    }
     if (!fecha) { showToast('⚠️ La fecha es obligatoria', 'warning'); return; }
     if (!horaTerminar) { showToast('⚠️ La hora de terminación es obligatoria', 'warning'); return; }
 
@@ -434,7 +470,7 @@
           server_name: serverName,
           campaign_type: campaignType,
           prefijo: prefijo,
-          iniciar_al_cargar: $('progIniciar').value === '1',
+          ...datosIniciar(),
           excluir_duplicados: $('progDuplicados').value === '1',
           saludo_id: $('progSaludo').value || null,
           fecha_programada: fechaCompleta,
@@ -481,6 +517,9 @@
     if (!serverName) { showToast('⚠️ El servidor es obligatorio', 'warning'); return; }
     if (!prefijo) { showToast('⚠️ Elige el prefijo', 'warning'); $('progPrefijo').focus(); return; }
     if (!query) { showToast('⚠️ La consulta SQL es obligatoria', 'warning'); return; }
+    if ($('progIniciar').value === 'terminar' && !/^\d+$/.test($('progEsperarCampana').value.trim())) {
+      showToast('⚠️ Escribe el ID de la campaña a esperar', 'warning'); $('progEsperarCampana').focus(); return;
+    }
     if (!hora) { showToast('⚠️ La hora de envío es obligatoria', 'warning'); return; }
 
     if (fechaInicio && fechaFin && fechaInicio > fechaFin) {
@@ -502,7 +541,7 @@
           server_name: serverName,
           campaign_type: campaignType,
           prefijo: prefijo,
-          iniciar_al_cargar: $('progIniciar').value === '1',
+          ...datosIniciar(),
           excluir_duplicados: $('progDuplicados').value === '1',
           saludo_id: $('progSaludo').value || null,
           hora_inicio: hora,
@@ -540,6 +579,9 @@
     $('progCampaignId').value = '';
     $('progPrefijo').value = '';
     $('progIniciar').value = '1';
+    $('progEsperarCampana').value = '';
+    $('progEsperarServidor').value = '';
+    mostrarEsperar();
     $('progQuery').value = '';
     $('progFecha').value = '';
     $('progHora').value = '08:00';

@@ -224,3 +224,82 @@ def motivo_para_no_iniciar(prog, ahora):
     if not ejecucion or _sin_zona(ejecucion).date() != _sin_zona(ahora).date():
         return "Esta programación todavía no ha cargado hoy: no hay nada que iniciar."
     return None
+
+
+# ── "Al terminar": play automático cuando otra campaña acaba ──────────────
+
+def leer_esperar_campana(servidor, campana, servidor_propio, campana_propia):
+    """
+    Valida la campaña a esperar del formulario. Devuelve
+    (servidor, campaña, error). Campaña vacía → (None, None, None): no espera.
+    Sin servidor se usa el de la programación. No puede esperarse a sí misma.
+    """
+    campana = str(campana or "").strip()
+    if not campana:
+        return None, None, None
+    if not campana.isdigit():
+        return None, None, f"El ID de la campaña a esperar debe ser numérico (llegó '{campana}')."
+    servidor = str(servidor or "").strip() or str(servidor_propio or "").strip()
+    if servidor == str(servidor_propio or "").strip() and campana == str(campana_propia or "").strip():
+        return None, None, "La programación no puede esperar a su propia campaña."
+    return servidor, campana, None
+
+
+def _entero(valor):
+    try:
+        return int(str(valor).replace(".", "").replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def campana_termino(fila):
+    """
+    (terminó, detalle) según la fila de la campaña en el tablero de Wolkvox
+    (real_time.php?api=campaigns). Terminó cuando los llamados (dial) llegan
+    al total (records) y hay registros. El status no sirve: una campaña que
+    acabó sigue en 'started' (7982 el 29/09: records=dial=12885, started).
+    Sin registros no cuenta como terminada: puede que aún no se haya cargado.
+    """
+    if not fila:
+        return False, "no aparece en el tablero de Wolkvox"
+    total = _entero(fila.get("records"))
+    llamados = _entero(fila.get("dial"))
+    detalle = f"llamados={llamados} de {total} (status={fila.get('status', '-')})"
+    if not total or llamados is None:
+        return False, detalle
+    return llamados >= total, detalle
+
+
+def motivo_para_no_esperar(prog, ahora):
+    """
+    Motivo para que el escáner NO revise hoy la campaña esperada de esta
+    programación, o None si debe revisarla: tiene campaña a esperar, está
+    activa, ya cargó hoy (motivo_para_no_iniciar) y hoy no se le dio play
+    automático todavía.
+    """
+    if not str(getattr(prog, "esperar_campana", None) or "").strip():
+        return "no espera ninguna campaña"
+    motivo = motivo_para_no_iniciar(prog, ahora)
+    if motivo:
+        return motivo
+    ultimo = _sin_zona(getattr(prog, "fecha_inicio_al_terminar", None))
+    if ultimo is not None and ultimo.date() == _sin_zona(ahora).date():
+        return "ya se le dio play hoy al terminar la otra campaña"
+    return None
+
+
+def buscar_en_tablero(filas, campana):
+    """
+    Fila de la campaña en el tablero de Wolkvox. El tablero no trae
+    campaign_id: el ID va al inicio del nombre ('7982 - LOCALIZACION - ...').
+    """
+    campana = str(campana or "").strip()
+    for fila in filas or []:
+        if not isinstance(fila, dict):
+            continue
+        ident = str(fila.get("campaign_id") or "").strip()
+        if not ident:
+            ident = str(fila.get("campaign") or "").split(" - ")[0].strip()
+        if ident == campana:
+            return fila
+    return None

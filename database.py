@@ -82,6 +82,9 @@ def _ensure_programacion_campana_columns():
         "iniciar_al_cargar": "ALTER TABLE programaciones_campanas ADD COLUMN iniciar_al_cargar BOOLEAN NOT NULL DEFAULT 1",
         "saludo_id": "ALTER TABLE programaciones_campanas ADD COLUMN saludo_id INTEGER",
         "excluir_duplicados": "ALTER TABLE programaciones_campanas ADD COLUMN excluir_duplicados BOOLEAN NOT NULL DEFAULT 1",
+        "esperar_servidor": "ALTER TABLE programaciones_campanas ADD COLUMN esperar_servidor VARCHAR(255)",
+        "esperar_campana": "ALTER TABLE programaciones_campanas ADD COLUMN esperar_campana VARCHAR(100)",
+        "fecha_inicio_al_terminar": "ALTER TABLE programaciones_campanas ADD COLUMN fecha_inicio_al_terminar DATETIME",
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -298,6 +301,13 @@ class ProgramacionCampana(db.Model):
     # True (por defecto): no carga teléfonos ya cargados hoy, como siempre.
     # False: los incluye (mismo interruptor que "Excluir duplicados" de Enviar).
     excluir_duplicados = db.Column(db.Boolean, default=True, nullable=False)
+    # "Al terminar": se carga detenida (iniciar_al_cargar=False) y el escáner
+    # le da play cuando la campaña esperar_campana de esperar_servidor termina
+    # (en el tablero de Wolkvox, llamados = total). Vacío: no espera ninguna.
+    esperar_servidor = db.Column(db.String(255), nullable=True)
+    esperar_campana = db.Column(db.String(100), nullable=True)
+    # Último play automático "al terminar" (uno por día).
+    fecha_inicio_al_terminar = db.Column(db.DateTime, nullable=True)
 
 
 class SaludoRobot(db.Model):

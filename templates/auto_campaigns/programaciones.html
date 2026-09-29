@@ -606,6 +606,20 @@
           <select class="form-control" id="editIniciar">
             <option value="1">Iniciar la campaña</option>
             <option value="0">Dejarla detenida</option>
+            <option value="terminar">Detenida, play al terminar otra</option>
+          </select>
+        </div>
+        <div class="sms-field edit-esperar" style="display:none;">
+          <label>Campaña a esperar <span class="text-danger">*</span></label>
+          <input class="form-control" id="editEsperarCampana" placeholder="Ej: 7982" inputmode="numeric">
+        </div>
+        <div class="sms-field edit-esperar" style="display:none;">
+          <label>Servidor de esa campaña</label>
+          <select class="form-control" id="editEsperarServidor">
+            <option value="">El mismo de la programación</option>
+            {% for server in servers %}
+              <option value="{{ server.name }}">{{ server.name }}</option>
+            {% endfor %}
           </select>
         </div>
         <div class="sms-field">
@@ -706,6 +720,20 @@
   const closeModalBtn = document.getElementById('closeModal');
   const cancelEditBtn = document.getElementById('cancelEdit');
 
+  // "Al cargar" → play al terminar otra campaña
+  function escHtml(texto) {
+    return String(texto).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  }
+  function hoyIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  function mostrarEditEsperar() {
+    const ver = document.getElementById('editIniciar').value === 'terminar';
+    document.querySelectorAll('.edit-esperar').forEach(el => { el.style.display = ver ? '' : 'none'; });
+  }
+  document.getElementById('editIniciar').addEventListener('change', mostrarEditEsperar);
+
   function openModal(data) {
     document.getElementById('editId').value = data.id;
     document.getElementById('editNombre').value = data.nombre || '';
@@ -724,7 +752,12 @@
     }
     editSaludo.value = data.saludo_id || '';
     document.getElementById('editDuplicados').value = data.excluir_duplicados === false ? '0' : '1';
-    document.getElementById('editIniciar').value = data.iniciar_al_cargar === false ? '0' : '1';
+    document.getElementById('editIniciar').value =
+      data.iniciar_al_cargar !== false ? '1' : (data.esperar_campana ? 'terminar' : '0');
+    document.getElementById('editEsperarCampana').value = data.esperar_campana || '';
+    document.getElementById('editEsperarServidor').value =
+      data.esperar_servidor && data.esperar_servidor !== data.server_name ? data.esperar_servidor : '';
+    mostrarEditEsperar();
     document.getElementById('editEstado').value = data.estado || 'pendiente';
     
     // Fecha programada
@@ -766,12 +799,21 @@
       tipo_programacion: document.getElementById('editTipo').value,
       prefijo: document.getElementById('editPrefijo').value,
       iniciar_al_cargar: document.getElementById('editIniciar').value === '1',
+      esperar_campana: document.getElementById('editIniciar').value === 'terminar'
+        ? document.getElementById('editEsperarCampana').value.trim() : '',
+      esperar_servidor: document.getElementById('editIniciar').value === 'terminar'
+        ? document.getElementById('editEsperarServidor').value : '',
       saludo_id: document.getElementById('editSaludo').value || null,
       excluir_duplicados: document.getElementById('editDuplicados').value === '1',
       estado: document.getElementById('editEstado').value,
       fecha_programada: fechaProgramada || null,
       hora_fin: document.getElementById('editHoraFin').value || null
     };
+
+    if (document.getElementById('editIniciar').value === 'terminar' && !/^\d+$/.test(data.esperar_campana)) {
+      showToast('⚠️ Escribe el ID de la campaña a esperar', 'warning');
+      return;
+    }
 
     if (!data.nombre) {
       showToast('⚠️ El nombre es obligatorio', 'warning');
@@ -940,7 +982,8 @@
               <small class="text-muted">${prog.prefijo ? 'Prefijo ' + prog.prefijo : 'Sin prefijo'}</small>
               ${prog.saludo_nombre ? `<br><small class="text-muted" title="Saludo del robot"><i class="fas fa-comment-dots"></i> ${String(prog.saludo_nombre).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</small>` : ''}
               ${prog.excluir_duplicados === false ? '<br><small class="text-warning" title="Carga también teléfonos ya cargados hoy"><i class="fas fa-clone"></i> Incluye duplicados</small>' : ''}
-              ${prog.iniciar_al_cargar === false ? '<br><small class="text-warning" title="Se carga detenida: dale play con ▶"><i class="fas fa-pause-circle"></i> Carga detenida</small>' : ''}
+              ${prog.iniciar_al_cargar === false && !prog.esperar_campana ? '<br><small class="text-warning" title="Se carga detenida: dale play con ▶"><i class="fas fa-pause-circle"></i> Carga detenida</small>' : ''}
+              ${prog.iniciar_al_cargar === false && prog.esperar_campana ? `<br><small class="text-info" title="Se carga detenida y se le da play sola cuando esa campaña termina (llamados = total)"><i class="fas fa-flag-checkered"></i> Play al terminar ${escHtml(prog.esperar_campana)}${prog.esperar_servidor && prog.esperar_servidor !== prog.server_name ? ' (' + escHtml(prog.esperar_servidor) + ')' : ''}${prog.fecha_inicio_al_terminar && prog.fecha_inicio_al_terminar.slice(0, 10) === hoyIso() ? ' · ▶ ' + prog.fecha_inicio_al_terminar.slice(11, 16) : ''}</small>` : ''}
               ${puedeCancelar ? `<br><small class="wv-estado text-muted" data-key="${prog.server_name}|${prog.wolkvox_campaign_id}">Wolkvox: …</small>` : ''}</td>
             <td>${tipoBadge}</td>
             <td>${fechaProg}</td>

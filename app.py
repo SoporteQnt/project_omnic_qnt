@@ -3658,6 +3658,20 @@ def _leer_iniciar_al_cargar(data):
     return valor is not False and valor != 0
 
 
+def _leer_esperar_campana(data, server_name, wolkvox_campaign_id):
+    """
+    Campaña a esperar ("Al terminar") del formulario de Programar/Editar.
+    Solo aplica si la carga queda detenida. Devuelve (servidor, campaña, error).
+    """
+    from wolkvox_programaciones import leer_esperar_campana
+    if _leer_iniciar_al_cargar(data):
+        return None, None, None
+    return leer_esperar_campana(
+        data.get("esperar_servidor"), data.get("esperar_campana"),
+        server_name, wolkvox_campaign_id,
+    )
+
+
 @app.route("/auto-campaigns/cargar", methods=["POST"])
 def auto_campaigns_cargar_directo():
     """
@@ -3816,6 +3830,12 @@ def campaigns_schedule_simple():
     if error_saludo:
         return jsonify({"success": False, "message": error_saludo}), 400
 
+    esperar_servidor, esperar_campana, error_esperar = _leer_esperar_campana(
+        data, server_name, wolkvox_campaign_id
+    )
+    if error_esperar:
+        return jsonify({"success": False, "message": error_esperar}), 400
+
     logger_programacion.info(" Programcion simple Validaciones OK")
 
     try:
@@ -3872,6 +3892,8 @@ def campaigns_schedule_simple():
             iniciar_al_cargar=_leer_iniciar_al_cargar(data),
             saludo_id=saludo["id"] if saludo else None,
             excluir_duplicados=data.get("excluir_duplicados", True) is not False,
+            esperar_servidor=esperar_servidor,
+            esperar_campana=esperar_campana,
             fecha_programada=run_date,
             hora_inicio=run_date.strftime('%H:%M'),
             hora_fin=hora_fin,
@@ -3954,6 +3976,12 @@ def campaigns_schedule_recurrent():
     if error_saludo:
         return jsonify({"success": False, "message": error_saludo}), 400
 
+    esperar_servidor, esperar_campana, error_esperar = _leer_esperar_campana(
+        data, server_name, wolkvox_campaign_id
+    )
+    if error_esperar:
+        return jsonify({"success": False, "message": error_esperar}), 400
+
     try:
         nueva = ProgramacionCampana(
             nombre=nombre,
@@ -3966,6 +3994,8 @@ def campaigns_schedule_recurrent():
             iniciar_al_cargar=_leer_iniciar_al_cargar(data),
             saludo_id=saludo["id"] if saludo else None,
             excluir_duplicados=data.get("excluir_duplicados", True) is not False,
+            esperar_servidor=esperar_servidor,
+            esperar_campana=esperar_campana,
             hora_inicio=hora_inicio,
             fecha_inicio=fecha_inicio,  #
             fecha_fin=fecha_fin,
@@ -4425,6 +4455,98 @@ scheduler.add_job(
     misfire_grace_time=120,
 )
 
+
+def iniciar_al_terminar_scanner():
+    """
+    "Al terminar": a las programaciones que cargaron detenidas hoy y esperan
+    otra campaña, les da play cuando esa campaña termina (en el tablero de
+    Wolkvox, llamados = total). Antes del play detiene (sin limpiar) la
+    campaña terminada, que sigue en 'started' ocupando cupo. Un play por día;
+    si Wolkvox lo rechaza se reintenta en la siguiente revisión.
+    Una consulta de solo lectura al tablero por servidor.
+    """
+    from database import ProgramacionCampana, db
+    from backend import _fetch_servidor
+    from horario_contacto import motivo_fuera_de_horario
+    from wolkvox_programaciones import buscar_en_tablero, campana_termino, motivo_para_no_esperar
+
+    with app.app_context():
+        try:
+            ahora = datetime.now(COLOMBIA_TZ)
+            progs = [
+                p for p in ProgramacionCampana.query.filter(
+                    ProgramacionCampana.esperar_campana.isnot(None),
+                    ProgramacionCampana.estado.in_(['pendiente', 'enviado']),
+                ).all()
+                if not motivo_para_no_esperar(p, ahora)
+            ]
+            if not progs or motivo_fuera_de_horario(ahora):
+                return
+
+            tableros = {}
+            for prog in progs:
+                servidor = prog.esperar_servidor or prog.server_name
+                if servidor not in tableros:
+                    tableros[servidor] = _fetch_servidor(servidor, app)[1]
+                termino, detalle = campana_termino(
+                    buscar_en_tablero(tableros[servidor], prog.esperar_campana)
+                )
+                if not termino:
+                    continue
+
+                logger.info(
+                    f"🏁 Programación {prog.id} '{prog.nombre}': la campaña "
+                    f"{prog.esperar_campana} de {servidor} terminó ({detalle}); "
+                    f"iniciando {prog.wolkvox_campaign_id} en {prog.server_name}"
+                )
+                # La terminada sigue en 'started' y ocupa cupo (operacion-interna:
+                # máximo 3 en play): se detiene, sin limpiar, antes del play.
+                # Si no se puede detener, igual se intenta el play.
+                fila = buscar_en_tablero(tableros[servidor], prog.esperar_campana)
+                if str((fila or {}).get("status", "")).strip().lower() == "started":
+                    parada, _status = _ejecutar_accion_wolkvox(
+                        prog.esperar_campana, servidor, "stop", "PUT"
+                    )
+                    if parada.get("success"):
+                        fila["status"] = "stopped"
+                        logger.info(
+                            f"⏹️ Programación {prog.id}: campaña terminada "
+                            f"{prog.esperar_campana} detenida (sin limpiar) para liberar cupo"
+                        )
+                    else:
+                        logger.warning(
+                            f"⏹️ Programación {prog.id}: no se pudo detener la campaña "
+                            f"terminada {prog.esperar_campana} ({parada.get('message')})"
+                        )
+                result, _status = _ejecutar_accion_wolkvox(
+                    prog.wolkvox_campaign_id, prog.server_name, "start", "PUT"
+                )
+                if result.get("success"):
+                    prog.fecha_inicio_al_terminar = ahora.replace(tzinfo=None)
+                    db.session.commit()
+                    logger.info(f"▶️ Programación {prog.id}: campaña {prog.wolkvox_campaign_id} en play")
+                else:
+                    logger.warning(
+                        f"▶️ Programación {prog.id}: no se pudo iniciar la campaña "
+                        f"{prog.wolkvox_campaign_id} ({result.get('message')}); se reintenta"
+                    )
+        except Exception:
+            db.session.rollback()
+            logger.exception("Error en el escáner 'al terminar'")
+        finally:
+            db.session.remove()
+
+
+scheduler.add_job(
+    iniciar_al_terminar_scanner,
+    trigger=IntervalTrigger(seconds=120),
+    id="wolkvox_iniciar_al_terminar",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=120,
+)
+
 import re
 
 
@@ -4734,6 +4856,12 @@ def list_programacion():
             'iniciar_al_cargar': getattr(prog, 'iniciar_al_cargar', True) is not False,
             'saludo_id': getattr(prog, 'saludo_id', None),
             'excluir_duplicados': getattr(prog, 'excluir_duplicados', True) is not False,
+            'esperar_servidor': getattr(prog, 'esperar_servidor', None) or '',
+            'esperar_campana': getattr(prog, 'esperar_campana', None) or '',
+            'fecha_inicio_al_terminar': (
+                prog.fecha_inicio_al_terminar.isoformat()
+                if getattr(prog, 'fecha_inicio_al_terminar', None) else None
+            ),
             'saludo_nombre': _nombre_saludo(getattr(prog, 'saludo_id', None)),
             'estado_mostrado': estado_para_mostrar(prog),
             # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
@@ -4783,6 +4911,12 @@ def get_programacion(prog_id):
             'iniciar_al_cargar': getattr(prog, 'iniciar_al_cargar', True) is not False,
             'saludo_id': getattr(prog, 'saludo_id', None),
             'excluir_duplicados': getattr(prog, 'excluir_duplicados', True) is not False,
+            'esperar_servidor': getattr(prog, 'esperar_servidor', None) or '',
+            'esperar_campana': getattr(prog, 'esperar_campana', None) or '',
+            'fecha_inicio_al_terminar': (
+                prog.fecha_inicio_al_terminar.isoformat()
+                if getattr(prog, 'fecha_inicio_al_terminar', None) else None
+            ),
             'saludo_nombre': _nombre_saludo(getattr(prog, 'saludo_id', None)),
             'estado_mostrado': estado_para_mostrar(prog),
             # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
@@ -4812,8 +4946,26 @@ def editar_programacion(prog_id):
         'nombre', 'campana_id', 'bigquery_query', 'wolkvox_campaign_id',
         'server_name', 'tipo_programacion', 'fecha_programada', 'hora_inicio',
         'hora_fin', 'fecha_fin', 'estado', 'total_destinatarios', 'campaign_type',
-        'prefijo', 'iniciar_al_cargar', 'saludo_id', 'excluir_duplicados'
+        'prefijo', 'iniciar_al_cargar', 'saludo_id', 'excluir_duplicados',
+        'esperar_servidor', 'esperar_campana'
     }
+
+    # "Al terminar": se valida aparte (depende de iniciar_al_cargar, servidor
+    # y campaña). Si llega iniciar_al_cargar=True, se borra la espera.
+    if 'esperar_campana' in body or 'iniciar_al_cargar' in body:
+        datos_espera = {
+            'iniciar_al_cargar': body.get('iniciar_al_cargar', prog.iniciar_al_cargar),
+            'esperar_servidor': body.get('esperar_servidor', prog.esperar_servidor),
+            'esperar_campana': body.get('esperar_campana', prog.esperar_campana),
+        }
+        esperar_servidor, esperar_campana, error_esperar = _leer_esperar_campana(
+            datos_espera,
+            body.get('server_name') or prog.server_name,
+            body.get('wolkvox_campaign_id') or prog.wolkvox_campaign_id,
+        )
+        if error_esperar:
+            return jsonify({"success": False, "error": error_esperar}), 400
+        body = dict(body, esperar_servidor=esperar_servidor, esperar_campana=esperar_campana)
 
     campos_ignorados = []
     campos_actualizados = []
