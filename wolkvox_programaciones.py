@@ -207,3 +207,20 @@ def reiniciar_intentos(prog) -> None:
     """Reactivación manual: vuelve a permitir los intentos del día."""
     prog.intentos_hoy = 0
     prog.fecha_ultimo_intento = None
+
+
+def motivo_para_no_iniciar(prog, ahora):
+    """
+    Motivo para NO darle play desde Programaciones a la campaña de esta
+    programación, o None si se puede. Solo se inicia una campaña que esta
+    programación cargó hoy: así no se prende una campaña con registros viejos
+    ni una que todavía no se ha cargado. El horario de contacto se revisa
+    aparte (horario_contacto.motivo_fuera_de_horario).
+    """
+    estado = getattr(prog, "estado", None)
+    if estado not in ("pendiente", "enviado"):
+        return f"La programación no está activa (estado: {estado})."
+    ejecucion = getattr(prog, "fecha_ejecucion", None)
+    if not ejecucion or _sin_zona(ejecucion).date() != _sin_zona(ahora).date():
+        return "Esta programación todavía no ha cargado hoy: no hay nada que iniciar."
+    return None

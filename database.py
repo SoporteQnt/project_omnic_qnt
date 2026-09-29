@@ -79,6 +79,7 @@ def _ensure_programacion_campana_columns():
         "campaign_type": "ALTER TABLE programaciones_campanas ADD COLUMN campaign_type VARCHAR(50) DEFAULT 'predictive'",
         "fecha_inicio": "ALTER TABLE programaciones_campanas ADD COLUMN fecha_inicio VARCHAR(10)",
         "prefijo": "ALTER TABLE programaciones_campanas ADD COLUMN prefijo VARCHAR(10)",
+        "iniciar_al_cargar": "ALTER TABLE programaciones_campanas ADD COLUMN iniciar_al_cargar BOOLEAN NOT NULL DEFAULT 1",
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -286,6 +287,9 @@ class ProgramacionCampana(db.Model):
     # Prefijo de marcación para tel1/tel2/tel3 ('9157' o '95'). Vacío en las
     # programaciones anteriores: se deja el que traiga la consulta.
     prefijo = db.Column(db.String(10), nullable=True)
+    # False: la carga deja la campaña detenida (campaign_status=0) y se le da
+    # play a mano desde Programaciones. True (por defecto): queda en play.
+    iniciar_al_cargar = db.Column(db.Boolean, default=True, nullable=False)
 class ProgramacionSms(db.Model):
     __tablename__ = 'programaciones_sms'
 

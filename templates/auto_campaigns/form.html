@@ -184,7 +184,27 @@
             <button type="button" class="btn btn-success" id="btnLoad">
               <i class="fas fa-upload"></i> Cargar registros
             </button>
-            <small class="text-muted">Detiene, limpia y carga la campaña; al terminar queda iniciada.</small>
+            <div class="vk-switch-wrap" onclick="document.getElementById('switchIniciar').click();">
+              <label class="vk-switch" onclick="event.stopPropagation();">
+                <input type="checkbox" id="switchIniciar" checked>
+                <span class="vk-switch-slider"></span>
+              </label>
+              <div class="vk-switch-label">
+                <span class="vk-switch-title">Iniciar al cargar</span>
+                <span class="vk-switch-hint">Apagado: queda detenida</span>
+              </div>
+            </div>
+            <div class="vk-switch-wrap" onclick="document.getElementById('switchAgregar').click();">
+              <label class="vk-switch" onclick="event.stopPropagation();">
+                <input type="checkbox" id="switchAgregar">
+                <span class="vk-switch-slider"></span>
+              </label>
+              <div class="vk-switch-label">
+                <span class="vk-switch-title">Agregar sin tocar</span>
+                <span class="vk-switch-hint">No detiene ni limpia lo que está marcando</span>
+              </div>
+            </div>
+            <small class="text-muted" id="loadHint">Detiene, limpia y carga la campaña; al terminar queda iniciada.</small>
           </div>
 
           <div id="resultBox" class="result-box">
@@ -231,6 +251,9 @@
   const nombreInput = document.getElementById('cargaNombre');
   const queryTextarea = document.getElementById('query');
   const switchDuplicados = document.getElementById('switchDuplicados');
+  const switchIniciar = document.getElementById('switchIniciar');
+  const switchAgregar = document.getElementById('switchAgregar');
+  const loadHint = document.getElementById('loadHint');
   const validateStatus = document.getElementById('validateStatus');
   const vkSummary = document.getElementById('vkSummary');
   const loadStep = document.getElementById('loadStep');
@@ -457,14 +480,23 @@
   // ══════════════════════════════════════════════════════════════════
   document.getElementById('btnLoad').addEventListener('click', async () => {
     if (!validado) return;
-    const datos = validado;
+    // Iniciar o no se decide al cargar (no cambia la validación).
+    const datos = Object.assign({}, validado, {
+      iniciar_al_cargar: switchIniciar.checked,
+      agregar_sin_tocar: switchAgregar.checked,
+    });
     const confirmMsg = (datos.excluir_duplicados
       ? '¿Cargar registros a Wolkvox EXCLUYENDO duplicados del día?'
       : '¿Cargar registros a Wolkvox INCLUYENDO duplicados?')
       + `\n\nNombre: ${datos.nombre}`
       + `\nServidor: ${datos.server_name}`
       + `\nCampaign ID: ${datos.wolkvox_campaign_id}`
-      + `\nPrefijo: ${datos.prefijo}`;
+      + `\nPrefijo: ${datos.prefijo}`
+      + (datos.agregar_sin_tocar
+        ? '\n\nAGREGAR SIN TOCAR: los registros se suman a los que ya tiene la campaña. No se detiene ni se limpia.'
+        : datos.iniciar_al_cargar
+        ?'\n\nAl terminar la carga la campaña queda INICIADA.'
+        : '\n\nLa campaña queda DETENIDA: dale play con "Iniciar" cuando la necesites.');
     if (!confirm(confirmMsg)) return;
 
     const btn = document.getElementById('btnLoad');
@@ -481,6 +513,14 @@
 
       if (data.success) {
         let message = `✅ ${data.records_sent || 0} registros cargados.`;
+        if (data.agregada) {
+          message = `✅ ${data.records_sent || 0} registros agregados sin detener ni limpiar.`
+            + (data.estado_despues ? ` Wolkvox: ${data.estado_despues}.` : '');
+        } else if (data.iniciada === false && data.detenida_despues === false) {
+          message += ' ⚠️ No se pudo detener la campaña al terminar: revísala en Wolkvox y dale "Detener".';
+        } else if (data.iniciada === false) {
+          message += ' ⏸️ Campaña detenida: dale "Iniciar" cuando la necesites.';
+        }
         if (data.records_blocked > 0) message += ` 🚫 ${data.records_blocked} bloqueados.`;
         if (data.duplicados > 0 && datos.excluir_duplicados) message += ` 🚫 ${data.duplicados} duplicados excluidos.`;
         showResult(true, message, data);
@@ -526,6 +566,18 @@
       setLoading(btn, false);
     }
   }
+
+  function actualizarLoadHint() {
+    // Agregar sin tocar no detiene ni limpia: "Iniciar al cargar" no aplica.
+    switchIniciar.disabled = switchAgregar.checked;
+    loadHint.textContent = switchAgregar.checked
+      ? 'Suma los registros a los que ya tiene la campaña, sin detenerla ni limpiarla.'
+      : switchIniciar.checked
+      ? 'Detiene, limpia y carga la campaña; al terminar queda iniciada.'
+      : 'Detiene, limpia y carga la campaña; queda detenida hasta que le des "Iniciar".';
+  }
+  switchIniciar.addEventListener('change', actualizarLoadHint);
+  switchAgregar.addEventListener('change', actualizarLoadHint);
 
   const btnStart = document.getElementById('btnStart');
   const btnStop = document.getElementById('btnStop');

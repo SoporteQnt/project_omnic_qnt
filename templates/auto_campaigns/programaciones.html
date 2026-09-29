@@ -589,6 +589,13 @@
           </select>
         </div>
         <div class="sms-field">
+          <label>Al cargar</label>
+          <select class="form-control" id="editIniciar">
+            <option value="1">Iniciar la campaña</option>
+            <option value="0">Dejarla detenida</option>
+          </select>
+        </div>
+        <div class="sms-field">
           <label>Estado</label>
           <select class="form-control" id="editEstado">
             <option value="pendiente">Pendiente</option>
@@ -694,6 +701,7 @@
     document.getElementById('editQuery').value = data.bigquery_query || '';
     document.getElementById('editTipo').value = data.tipo_programacion || 'simple';
     document.getElementById('editPrefijo').value = data.prefijo || '';
+    document.getElementById('editIniciar').value = data.iniciar_al_cargar === false ? '0' : '1';
     document.getElementById('editEstado').value = data.estado || 'pendiente';
     
     // Fecha programada
@@ -734,6 +742,7 @@
       bigquery_query: document.getElementById('editQuery').value.trim(),
       tipo_programacion: document.getElementById('editTipo').value,
       prefijo: document.getElementById('editPrefijo').value,
+      iniciar_al_cargar: document.getElementById('editIniciar').value === '1',
       estado: document.getElementById('editEstado').value,
       fecha_programada: fechaProgramada || null,
       hora_fin: document.getElementById('editHoraFin').value || null
@@ -903,7 +912,9 @@
             <td><code class="text-primary">#${prog.id}</code></td>
             <td><strong>${prog.nombre || '—'}</strong></td>
             <td><code>${prog.wolkvox_campaign_id || '—'}</code><br>
-              <small class="text-muted">${prog.prefijo ? 'Prefijo ' + prog.prefijo : 'Sin prefijo'}</small></td>
+              <small class="text-muted">${prog.prefijo ? 'Prefijo ' + prog.prefijo : 'Sin prefijo'}</small>
+              ${prog.iniciar_al_cargar === false ? '<br><small class="text-warning" title="Se carga detenida: dale play con ▶"><i class="fas fa-pause-circle"></i> Carga detenida</small>' : ''}
+              ${puedeCancelar ? `<br><small class="wv-estado text-muted" data-key="${prog.server_name}|${prog.wolkvox_campaign_id}">Wolkvox: …</small>` : ''}</td>
             <td>${tipoBadge}</td>
             <td>${fechaProg}</td>
             <td>${horaFin}</td>
@@ -914,6 +925,8 @@
                 <button class="btn btn-outline-primary btn-sm editar-prog" data-id="${prog.id}" title="Editar programación">
                   <i class="fas fa-edit"></i>
                 </button>
+                ${puedeCancelar ? `<button class="btn btn-outline-success btn-sm iniciar-prog" data-id="${prog.id}" title="Iniciar la campaña en Wolkvox (play)"><i class="fas fa-play"></i></button>` : ''}
+                ${puedeCancelar ? `<button class="btn btn-outline-danger btn-sm detener-prog" data-id="${prog.id}" title="Detener la campaña en Wolkvox (sin limpiar)"><i class="fas fa-stop"></i></button>` : ''}
                 ${puedeCancelar ? `<button class="btn btn-outline-warning btn-sm cancelar-prog" data-id="${prog.id}" title="Cancelar programación"><i class="fas fa-ban"></i></button>` : ''}
                 ${puedeEliminar ? `<button class="btn btn-outline-danger btn-sm eliminar-prog" data-id="${prog.id}" title="Eliminar programación"><i class="fas fa-trash"></i></button>` : ''}
                 ${puedeReintentar ? `<button class="btn btn-outline-success btn-sm reejecutar-prog" data-id="${prog.id}" title="Reintentar"><i class="fas fa-redo-alt"></i></button>` : ''}
@@ -961,6 +974,43 @@
         });
       });
 
+      // Iniciar / Detener la campaña en Wolkvox
+      container.querySelectorAll('.iniciar-prog, .detener-prog').forEach(btn => {
+        btn.addEventListener('click', async function(e) {
+          e.stopPropagation();
+          const id = this.dataset.id;
+          const prog = data.data.find(p => p.id == id);
+          if (!prog) return;
+          const iniciar = this.classList.contains('iniciar-prog');
+          const pregunta = iniciar
+            ? `¿Iniciar (play) la campaña ${prog.wolkvox_campaign_id} en ${prog.server_name}?\n\nProgramación #${prog.id}: ${prog.nombre}`
+            : `¿Detener la campaña ${prog.wolkvox_campaign_id} en ${prog.server_name}?\n\nNo se limpian sus registros.`;
+          if (!confirm(pregunta)) return;
+
+          const icono = this.innerHTML;
+          try {
+            this.disabled = true;
+            this.innerHTML = '<span class="spinner-sm"></span>';
+            const resp = await fetch(`/auto-campaigns/programaciones/${id}/${iniciar ? 'iniciar' : 'detener'}`, { method: 'POST' });
+            const res = await resp.json();
+            if (res.success) {
+              showToast(iniciar ? '▶️ Campaña iniciada' : '⏹️ Campaña detenida', 'success');
+            } else {
+              showToast('❌ ' + (res.message || 'Error'), 'danger');
+            }
+          } catch (err) {
+            showToast('❌ Error: ' + err.message, 'danger');
+          } finally {
+            this.disabled = false;
+            this.innerHTML = icono;
+            // Wolkvox tarda unos segundos en reflejar el cambio.
+            setTimeout(cargarEstadoWolkvox, 5000);
+          }
+        });
+      });
+
+      cargarEstadoWolkvox();
+
       // Eliminar
       container.querySelectorAll('.eliminar-prog').forEach(btn => {
         btn.addEventListener('click', async function(e) {
@@ -995,6 +1045,35 @@
       `;
     }
   }
+
+  // ========== ESTADO EN WOLKVOX (en vivo) ==========
+  // Status y registros de las campañas de las programaciones activas, para ver
+  // cuándo una se queda sin registros y darle play a la siguiente.
+  async function cargarEstadoWolkvox() {
+    const celdas = document.querySelectorAll('.wv-estado');
+    if (!celdas.length) return;
+    try {
+      const resp = await fetch('/auto-campaigns/programaciones/estado-wolkvox');
+      const res = await resp.json();
+      const estados = (res && res.data) || {};
+      const nombres = { started: 'En play', stopped: 'Detenida' };
+      celdas.forEach(el => {
+        const info = estados[el.dataset.key];
+        if (!info) {
+          el.textContent = 'Wolkvox: sin dato';
+          el.className = 'wv-estado text-muted';
+          return;
+        }
+        const st = String(info.status || '').toLowerCase();
+        const registros = Number(info.records || 0);
+        el.textContent = `Wolkvox: ${nombres[st] || info.status} · ${registros.toLocaleString('es-CO')} registros`;
+        el.className = 'wv-estado ' + (st === 'started' ? (registros > 0 ? 'text-success' : 'text-danger') : 'text-muted');
+      });
+    } catch (e) {
+      celdas.forEach(el => { el.textContent = 'Wolkvox: sin dato'; });
+    }
+  }
+  setInterval(cargarEstadoWolkvox, 60000);
 
   // ========== FILTROS ==========
   document.getElementById('filtroEstadoProg')?.addEventListener('change', cargarProgramaciones);

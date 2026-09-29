@@ -81,9 +81,17 @@
                 <option value="95">95</option>
               </select>
             </div>
+            <div class="sms-field" style="margin-bottom:0;">
+              <label for="progIniciar">Al cargar</label>
+              <select class="form-control form-control-sm" id="progIniciar">
+                <option value="1">Iniciar la campaña</option>
+                <option value="0">Dejarla detenida</option>
+              </select>
+            </div>
           </div>
           <div class="sms-help">
             <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
+            <span>Detenida: se carga pero no marca; dale ▶ en Programaciones cuando la necesites.</span>
           </div>
 
           <!-- CONSULTA SQL -->
@@ -411,6 +419,7 @@
           server_name: serverName,
           campaign_type: campaignType,
           prefijo: prefijo,
+          iniciar_al_cargar: $('progIniciar').value === '1',
           fecha_programada: fechaCompleta,
           hora_fin: horaTerminar
         })
@@ -476,6 +485,7 @@
           server_name: serverName,
           campaign_type: campaignType,
           prefijo: prefijo,
+          iniciar_al_cargar: $('progIniciar').value === '1',
           hora_inicio: hora,
           fecha_inicio: fechaInicio || null,
           fecha_fin: fechaFin || null
@@ -510,6 +520,7 @@
     $('progNombre').value = '';
     $('progCampaignId').value = '';
     $('progPrefijo').value = '';
+    $('progIniciar').value = '1';
     $('progQuery').value = '';
     $('progFecha').value = '';
     $('progHora').value = '08:00';
