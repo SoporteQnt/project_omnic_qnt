@@ -15,6 +15,7 @@ Uso por consola:
     python wolkvox_flujos.py resumen Downloads/voice-61171.rbx
 """
 
+import base64
 import re
 import struct
 import sys
@@ -245,6 +246,31 @@ class Flujo:
         partes[3] = nuevo_texto
         poner_texto(comp, "G.Text", "|".join(partes))
         poner_texto(comp, "G.Hint", f"TTS - {nuevo_texto} - PLAY")
+
+    def cambiar_a_php(self, id_nodo, codigo, icono=None):
+        """
+        Convierte un nodo genérico (TRectangularNode: funciones, multi_compute)
+        en un nodo PHP (TurboSyntax), conservando posición y conexiones.
+        Formato de Studio: G.Text = b64(código CRLF)|b64('php')|b64(código LF).
+        icono: G.Background.Data de otro nodo PHP, para que se vea igual en Studio.
+        """
+        comp = self.nodo(id_nodo)
+        if prop(comp, "G.Obj_name") is None:
+            raise ValueError(f"El nodo {id_nodo} no es un nodo genérico con Obj_name")
+        lf = codigo.replace("\r\n", "\n")
+        crlf = lf.replace("\n", "\r\n")
+        b64 = lambda s: base64.b64encode(s.encode("utf-8")).decode("ascii")
+        poner_texto(comp, "G.Text", f"{b64(crlf)}|{b64('php')}|{b64(lf)}")
+        poner_texto(comp, "G.Obj_name", "TSyntaxPHP")
+        poner_texto(comp, "G.Hint", f"TurboSyntax  - php - \r\n{crlf}")
+        if icono is not None:
+            for par in comp["props"]:
+                if par[0] == b"G.Background.Data":
+                    par[1] = icono
+
+    def icono_de(self, id_nodo):
+        """G.Background.Data de un nodo, para copiarlo a otro."""
+        return prop(self.nodo(id_nodo), "G.Background.Data")
 
 
 # ══════════════════════════════════════════════════════════════════════
