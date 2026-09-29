@@ -396,6 +396,139 @@ def positivos_descargar():
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
+# ══════════════════════════════════════════════════════════════════════
+# Saludos del robot (issue #30): el texto que va en customer_last_name de
+# todos los registros de un cargue. Reglas en saludos_robot.py.
+# ══════════════════════════════════════════════════════════════════════
+
+@app.route("/saludos-robot")
+def saludos_robot_pagina():
+    from saludos_robot import MARCADORES, LARGO_MAXIMO
+    return render_template(
+        "saludos_robot.html",
+        marcadores={m: desc for m, (_, desc) in MARCADORES.items()},
+        largo_maximo=LARGO_MAXIMO,
+    )
+
+
+@app.route("/api/saludos-robot")
+def saludos_robot_listar():
+    from database import SaludoRobot
+    consulta = SaludoRobot.query
+    if request.args.get("activos") == "1":
+        consulta = consulta.filter_by(activo=True)
+    saludos = consulta.order_by(SaludoRobot.activo.desc(), SaludoRobot.nombre).all()
+    return jsonify({"success": True, "saludos": [s.a_dict() for s in saludos]})
+
+
+def _leer_saludo_formulario():
+    """(nombre, texto, errores) del JSON recibido, ya normalizados."""
+    from saludos_robot import errores_saludo, normalizar
+    data = request.get_json(silent=True) or {}
+    nombre, texto = normalizar(data.get("nombre"), data.get("texto"))
+    return nombre, texto, errores_saludo(nombre, texto)
+
+
+def _nombre_saludo_repetido(nombre, excepto_id=None):
+    from database import SaludoRobot
+    otro = SaludoRobot.query.filter(db.func.lower(SaludoRobot.nombre) == nombre.lower()).first()
+    return otro is not None and otro.id != excepto_id
+
+
+@app.route("/api/saludos-robot", methods=["POST"])
+def saludos_robot_crear():
+    from database import SaludoRobot
+    nombre, texto, errores = _leer_saludo_formulario()
+    if not errores and _nombre_saludo_repetido(nombre):
+        errores.append(f"Ya existe un saludo llamado '{nombre}'.")
+    if errores:
+        return jsonify({"success": False, "message": " ".join(errores)}), 400
+    saludo = SaludoRobot(nombre=nombre, texto=texto, activo=True)
+    db.session.add(saludo)
+    db.session.commit()
+    logger.info(f"💬 Saludo creado (id {saludo.id}): {nombre}")
+    return jsonify({"success": True, "saludo": saludo.a_dict()})
+
+
+@app.route("/api/saludos-robot/<int:saludo_id>", methods=["PUT"])
+def saludos_robot_editar(saludo_id):
+    """Cambia nombre y texto. Un saludo ya usado solo puede cambiar de nombre."""
+    from database import SaludoRobot
+    saludo = db.session.get(SaludoRobot, saludo_id)
+    if not saludo:
+        return jsonify({"success": False, "message": "Saludo no encontrado."}), 404
+    nombre, texto, errores = _leer_saludo_formulario()
+    if saludo.usos and texto != saludo.texto:
+        errores.append(
+            f"Este saludo ya se usó en {saludo.usos} cargue(s): su texto no se puede cambiar "
+            "para no mezclar resultados. Crea un saludo nuevo y desactiva este."
+        )
+    if not errores and _nombre_saludo_repetido(nombre, excepto_id=saludo.id):
+        errores.append(f"Ya existe un saludo llamado '{nombre}'.")
+    if errores:
+        return jsonify({"success": False, "message": " ".join(errores)}), 400
+    saludo.nombre, saludo.texto = nombre, texto
+    db.session.commit()
+    logger.info(f"💬 Saludo editado (id {saludo.id}): {nombre}")
+    return jsonify({"success": True, "saludo": saludo.a_dict()})
+
+
+@app.route("/api/saludos-robot/<int:saludo_id>/activo", methods=["POST"])
+def saludos_robot_activar(saludo_id):
+    """Activa o desactiva. No se borran: su nombre queda en WolkvoxLog."""
+    from database import SaludoRobot
+    saludo = db.session.get(SaludoRobot, saludo_id)
+    if not saludo:
+        return jsonify({"success": False, "message": "Saludo no encontrado."}), 404
+    saludo.activo = bool((request.get_json(silent=True) or {}).get("activo"))
+    db.session.commit()
+    logger.info(f"💬 Saludo {'activado' if saludo.activo else 'desactivado'} (id {saludo.id}): {saludo.nombre}")
+    return jsonify({"success": True, "saludo": saludo.a_dict()})
+
+
+@app.route("/api/saludos-robot/claude", methods=["POST"])
+def saludos_robot_url_claude():
+    """Link a claude.ai con el contexto del saludo y el pedido (sin API)."""
+    from saludos_robot import url_claude
+    pedido = str((request.get_json(silent=True) or {}).get("pedido") or "").strip()
+    if not pedido:
+        return jsonify({"success": False, "message": "Escribe qué saludo necesitas."}), 400
+    return jsonify({"success": True, "url": url_claude(pedido)})
+
+
+def _nombre_saludo(saludo_id):
+    """Nombre del saludo para mostrar en Programaciones ('' si no tiene)."""
+    if not saludo_id:
+        return ""
+    from database import SaludoRobot
+    saludo = db.session.get(SaludoRobot, saludo_id)
+    return saludo.nombre if saludo else f"(saludo {saludo_id} borrado)"
+
+
+def _saludo_para_carga(saludo_id):
+    """
+    (saludo, error) para Cargue_Wolkvox. saludo es un dict {id, nombre, texto}
+    o None si no se eligió saludo. Un saludo inactivo o con texto inválido
+    no se usa (error).
+    """
+    from database import SaludoRobot
+    from saludos_robot import errores_saludo
+    if saludo_id in (None, "", 0, "0"):
+        return None, None
+    try:
+        saludo = db.session.get(SaludoRobot, int(saludo_id))
+    except (TypeError, ValueError):
+        saludo = None
+    if not saludo:
+        return None, f"El saludo {saludo_id} no existe."
+    if not saludo.activo:
+        return None, f"El saludo '{saludo.nombre}' está desactivado."
+    errores = errores_saludo(saludo.nombre, saludo.texto)
+    if errores:
+        return None, f"El saludo '{saludo.nombre}' no es válido: {' '.join(errores)}"
+    return {"id": saludo.id, "nombre": saludo.nombre, "texto": saludo.texto}, None
+
+
 # Actualización manual del embudo del día: descarga el CDR de hoy de todos los
 # servidores y lo procesa (download_auto → bigquery_processor, que borra y vuelve
 # a subir el día en Embudos_Robot_Advanced). Corre en un hilo; una a la vez.
@@ -2995,7 +3128,7 @@ def numero_a_letras_es(numero):
 
 def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
                    detener_antes_de_limpiar=False, prefijo=None, iniciar=True,
-                   agregar=False):
+                   agregar=False, saludo=None):
     """
     Antes de tocar Wolkvox:
       - Horario de contacto (horario_contacto.py): fuera de la ventana lanza
@@ -3022,6 +3155,7 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
             prefijo=prefijo,
             iniciar=iniciar,
             agregar=agregar,
+            saludo=saludo,
         )
     finally:
         liberar_carga(clave)
@@ -3029,7 +3163,7 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
 
 def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_override=None,
                               detener_antes_de_limpiar=False, prefijo=None, iniciar=True,
-                              agregar=False):
+                              agregar=False, saludo=None):
     """
     Formatea registros y envía a Wolkvox en lotes.
     Limpia la campaña antes de cargar para evitar acumulación.
@@ -3051,6 +3185,9 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
             tiene la campaña: no detiene, no limpia, no libera otras campañas
             ni la detiene al final. Para dejar lista una base encima de una
             campaña que está marcando. Ignora iniciar y detener_antes_de_limpiar.
+        saludo: dict de SaludoRobot (_saludo_para_carga) o None. Todos los
+            registros llevan su texto en customer_last_name y se excluyen los
+            que no tienen el dato de un marcador que usa (saludos_robot.py).
     """
     from backend import limpiar_campana_wolkvox_por_id
     from datetime import datetime
@@ -3089,6 +3226,26 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
 
             if not registros_validos:
                 raise ValueError("Todos los registros fueron excluidos por duplicados.")
+
+    # 1.25 Saludo del robot: mismo texto para todos; sin el dato de un
+    # marcador ({OFERTA}, {SALDO}) el registro no se carga.
+    excluidos_saludo = {}
+    if saludo:
+        from saludos_robot import filtrar_por_marcadores, describir_excluidas
+        antes = len(registros_validos)
+        registros_validos, excluidos_saludo = filtrar_por_marcadores(registros_validos, saludo["texto"])
+        logger.info(
+            f"💬 Saludo '{saludo['nombre']}' (id {saludo['id']}) para {campaign.name}: "
+            f"{len(registros_validos)} de {antes} con los datos del saludo"
+            + (f" | excluidos: {describir_excluidas(excluidos_saludo)}" if excluidos_saludo else "")
+        )
+        if not registros_validos:
+            raise ValueError(
+                f"Ningún registro tiene los datos que usa el saludo '{saludo['nombre']}' "
+                f"({describir_excluidas(excluidos_saludo)}). No se cargó nada."
+            )
+        # En el log y en WolkvoxLog, para medir los positivos por saludo.
+        campaign.name = f"{campaign.name} · Saludo {saludo['nombre']}"
 
     # 1.3 La limpieza de la campaña se hace en el paso 4.1, justo antes
     # del envío, para no vaciarla si la carga se cancela antes.
@@ -3148,7 +3305,8 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
 
         record = {
             "customer_name": Name,
-            "customer_last_name": apellido,
+            # Con saludo: el mismo texto en todos (el flujo arma el saludo con él).
+            "customer_last_name": saludo["texto"] if saludo else apellido,
             "id_type": "CC",
             "customer_id": Contaco__c,
             "tel1": telefono_formateado,
@@ -3381,6 +3539,19 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
             f"detenida={detenida_despues} | Wolkvox dice {estado_final}"
         )
 
+    # 5.2 Saludo usado: desde aquí su texto ya no se puede editar.
+    if saludo and total_enviados:
+        try:
+            from database import SaludoRobot
+            registro_saludo = db.session.get(SaludoRobot, saludo["id"])
+            if registro_saludo:
+                registro_saludo.usos = (registro_saludo.usos or 0) + 1
+                registro_saludo.fecha_ultimo_uso = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+                db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            logger.warning(f"No se pudo registrar el uso del saludo {saludo['id']}: {e}")
+
     # 6. Guardar WolkvoxLog
     if records:
         try:
@@ -3405,12 +3576,18 @@ def _cargue_wolkvox_reservado(campaign, token, excluir_duplicados=True, rows_ove
         "estado_antes": estado_antes,
         "estado_despues": estado_despues,
         "iniciada": None if agregar else iniciar,  # False: quedó detenida
+        "saludo": saludo["nombre"] if saludo else None,
+        "excluidos_saludo": sum(excluidos_saludo.values()),
+        "excluidos_saludo_detalle": excluidos_saludo,
         "message": (
             f"{total_enviados} registros "
             f"{'agregados sin detener ni limpiar' if agregar else 'cargados'}"
             f"{'' if iniciar or agregar else ' (campaña detenida: falta darle play)'}. "
             f"{validacion['lista_negra'] + bloqueados_tel1} bloqueados. "
             f"{telefonos_vaciados} teléfonos adicionales vaciados por tutela."
+            + (f" Saludo '{saludo['nombre']}'." if saludo else "")
+            + (f" {sum(excluidos_saludo.values())} excluidos por el saludo "
+               f"({describir_excluidas(excluidos_saludo)})." if excluidos_saludo else "")
         )
     }
 
@@ -3504,6 +3681,10 @@ def auto_campaigns_cargar_directo():
     except ConsultaNoPermitida as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
 
+    saludo, error_saludo = _saludo_para_carga(data.get("saludo_id"))
+    if error_saludo:
+        return jsonify({"success": False, "message": error_saludo}), 400
+
     token = _get_token_desde_server(server_name)
     if not token:
         return jsonify({"success": False, "message": f"Sin token para {server_name}."}), 400
@@ -3537,6 +3718,7 @@ def auto_campaigns_cargar_directo():
             prefijo=prefijo,
             iniciar=iniciar,
             agregar=agregar,
+            saludo=saludo,
         )
         return jsonify(resultado)
     except Exception as e:
@@ -3616,6 +3798,10 @@ def campaigns_schedule_simple():
         logger_programacion.warning(f"🧪 Programación simple no creada: {motivo_copia}")
         return jsonify({"success": False, "message": motivo_copia}), 403
 
+    saludo, error_saludo = _saludo_para_carga(data.get("saludo_id"))
+    if error_saludo:
+        return jsonify({"success": False, "message": error_saludo}), 400
+
     logger_programacion.info(" Programcion simple Validaciones OK")
 
     try:
@@ -3670,6 +3856,7 @@ def campaigns_schedule_simple():
             campaign_type=campaign_type,
             prefijo=prefijo,
             iniciar_al_cargar=_leer_iniciar_al_cargar(data),
+            saludo_id=saludo["id"] if saludo else None,
             fecha_programada=run_date,
             hora_inicio=run_date.strftime('%H:%M'),
             hora_fin=hora_fin,
@@ -3748,6 +3935,10 @@ def campaigns_schedule_recurrent():
         logger_programacion.warning(f"🧪 Programación recurrente no creada: {motivo_copia}")
         return jsonify({"success": False, "message": motivo_copia}), 403
 
+    saludo, error_saludo = _saludo_para_carga(data.get("saludo_id"))
+    if error_saludo:
+        return jsonify({"success": False, "message": error_saludo}), 400
+
     try:
         nueva = ProgramacionCampana(
             nombre=nombre,
@@ -3758,6 +3949,7 @@ def campaigns_schedule_recurrent():
             campaign_type=campaign_type,
             prefijo=prefijo,
             iniciar_al_cargar=_leer_iniciar_al_cargar(data),
+            saludo_id=saludo["id"] if saludo else None,
             hora_inicio=hora_inicio,
             fecha_inicio=fecha_inicio,  #
             fecha_fin=fecha_fin,
@@ -4081,6 +4273,15 @@ def execute_wolkvox_schedule():
                         db.session.commit()
                         continue
 
+                    # 3.1 Saludo guardado en la programación: si lo desactivaron o
+                    # ya no es válido, no se carga (se registra como fallo).
+                    saludo, error_saludo = _saludo_para_carga(getattr(prog, 'saludo_id', None))
+                    if error_saludo:
+                        logger.warning(f"Programación {prog.id}: {error_saludo}")
+                        registrar_fallo(prog, ahora, error_saludo)
+                        db.session.commit()
+                        continue
+
                     # 4. Crear objeto temporal
                     class CampaignWrapper:
                         pass
@@ -4105,6 +4306,7 @@ def execute_wolkvox_schedule():
                         prefijo=getattr(prog, 'prefijo', None) or None,
                         # False: queda detenida; el play se da en Programaciones.
                         iniciar=getattr(prog, 'iniciar_al_cargar', True) is not False,
+                        saludo=saludo,
                     )
 
                     # 6. Actualizar registro. Solo una carga exitosa marca la
@@ -4455,6 +4657,8 @@ def list_programacion():
             'campaign_type': getattr(prog, 'campaign_type', None) or 'predictive',
             'prefijo': getattr(prog, 'prefijo', None) or '',
             'iniciar_al_cargar': getattr(prog, 'iniciar_al_cargar', True) is not False,
+            'saludo_id': getattr(prog, 'saludo_id', None),
+            'saludo_nombre': _nombre_saludo(getattr(prog, 'saludo_id', None)),
             'estado_mostrado': estado_para_mostrar(prog),
             # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
             'llego_a_cargar': llego_a_cargar(prog),
@@ -4501,6 +4705,8 @@ def get_programacion(prog_id):
             'campaign_type': getattr(prog, 'campaign_type', None) or 'predictive',
             'prefijo': getattr(prog, 'prefijo', None) or '',
             'iniciar_al_cargar': getattr(prog, 'iniciar_al_cargar', True) is not False,
+            'saludo_id': getattr(prog, 'saludo_id', None),
+            'saludo_nombre': _nombre_saludo(getattr(prog, 'saludo_id', None)),
             'estado_mostrado': estado_para_mostrar(prog),
             # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
             'llego_a_cargar': llego_a_cargar(prog),
@@ -4529,7 +4735,7 @@ def editar_programacion(prog_id):
         'nombre', 'campana_id', 'bigquery_query', 'wolkvox_campaign_id',
         'server_name', 'tipo_programacion', 'fecha_programada', 'hora_inicio',
         'hora_fin', 'fecha_fin', 'estado', 'total_destinatarios', 'campaign_type',
-        'prefijo', 'iniciar_al_cargar'
+        'prefijo', 'iniciar_al_cargar', 'saludo_id'
     }
 
     campos_ignorados = []
@@ -4589,6 +4795,15 @@ def editar_programacion(prog_id):
 
         if campo == 'iniciar_al_cargar':
             valor = _leer_iniciar_al_cargar(body)
+
+        # Saludo: vacío = sin saludo. Si no cambia se deja aunque esté
+        # desactivado (la ejecución lo rechaza y queda como fallo).
+        if campo == 'saludo_id':
+            valor = int(valor) if str(valor or '').strip().isdigit() else None
+            if valor and valor != prog.saludo_id:
+                _, error_saludo = _saludo_para_carga(valor)
+                if error_saludo:
+                    return jsonify({"success": False, "error": error_saludo}), 400
 
         setattr(prog, campo, valor)
         campos_actualizados.append(campo)
@@ -5547,6 +5762,10 @@ def auto_campaigns_load_excel_wkv():
     if not registros:
         return jsonify({"success": False, "message": "Sin registros para enviar."}), 400
 
+    saludo, error_saludo = _saludo_para_carga(data.get("saludo_id"))
+    if error_saludo:
+        return jsonify({"success": False, "message": error_saludo}), 400
+
     # Obtener token del servidor
     token = _get_token_desde_server(server_name)
     if not token:
@@ -5578,6 +5797,7 @@ def auto_campaigns_load_excel_wkv():
             rows_override=registros,
             # Igual que las recurrentes: detener → limpiar → cargar.
             detener_antes_de_limpiar=True,
+            saludo=saludo,
         )
 
         logger.info(f"[SEND-7] Envío OK: {resultado.get('records_sent')} enviados")

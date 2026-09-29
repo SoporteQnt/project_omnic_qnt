@@ -1,0 +1,297 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Saludos robot{% endblock %}
+{% block page_title %}Saludos del robot{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Texto que dice el robot después del nombre. Se elige en Terminator y va igual para todos los clientes del cargue.</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Saludos robot</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .sal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+  .sal-marcadores { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .sal-marcadores button { font-family: monospace; }
+  .sal-contador { font-size: .8rem; color: var(--text-muted); text-align: right; }
+  .sal-contador.excede { color: #dc3545; font-weight: 600; }
+  .sal-vista { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 10px 12px;
+               font-size: .9rem; min-height: 44px; }
+  .sal-vista .dato { background: #e0ecff; border-radius: 4px; padding: 0 3px; }
+  .sal-texto { font-size: .85rem; max-width: 520px; }
+  .sal-inactivo td { opacity: .55; }
+  .sal-codigo { font-family: monospace; font-size: .8rem; background: #eef2f7; border-radius: 4px; padding: 0 4px; }
+  /* Utilidades que qntkubo.css no trae. */
+  .d-none { display: none !important; }
+  .ml-auto { margin-left: auto !important; }
+  .text-nowrap { white-space: nowrap; }
+  .font-weight-bold { font-weight: 600; }
+  .small { font-size: .82rem; }
+  .shadow-sm { box-shadow: 0 4px 16px rgba(0,0,0,.12); }
+  .btn-link { background: none; border: 0; color: var(--primary, #0b50da); cursor: pointer; }
+  .btn-link:hover { text-decoration: underline; }
+  .form-check { display: flex; align-items: center; gap: 6px; }
+  .form-check-label { margin: 0; font-size: .85rem; }
+  .table-hover tbody tr:hover { background: #f8fafc; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="sal-grid">
+  <!-- NUEVO / EDITAR -->
+  <div class="card card-outline card-primary mb-0">
+    <div class="card-header">
+      <h3 class="card-title" id="salTituloForm"><i class="fas fa-plus mr-1"></i> Nuevo saludo</h3>
+    </div>
+    <div class="card-body">
+      <div class="form-group">
+        <label for="salNombre">Nombre <span class="text-danger">*</span></label>
+        <input id="salNombre" class="form-control" maxlength="80" placeholder="Ej: Jurídico fuerte con saldo">
+      </div>
+      <div class="form-group mb-1">
+        <label for="salTexto">Texto <span class="text-danger">*</span></label>
+        <textarea id="salTexto" class="form-control" rows="3"
+                  placeholder="Ej: su compromiso pendiente puede pasar a un proceso jurídico por {SALDO} pesos. ¿Quiere evitarlo?"></textarea>
+        <div class="d-flex justify-content-between align-items-start">
+          <div class="sal-marcadores">
+            {% for m, desc in marcadores.items() %}
+              <button type="button" class="btn btn-outline-secondary btn-sm" data-marcador="{{ m }}" title="{{ desc }}">{{ m }}</button>
+            {% endfor %}
+          </div>
+          <div class="sal-contador" id="salContador">0 / {{ largo_maximo }}</div>
+        </div>
+      </div>
+      <div class="form-group mt-3">
+        <label>Así lo diría el robot <small class="text-muted">(con datos de ejemplo)</small></label>
+        <div class="sal-vista" id="salVista"><span class="text-muted">Escribe el texto…</span></div>
+      </div>
+      <div class="d-flex" style="gap:8px;">
+        <button type="button" class="btn btn-primary" id="salGuardar"><i class="fas fa-save mr-1"></i> Guardar</button>
+        <button type="button" class="btn btn-outline-secondary d-none" id="salCancelar">Cancelar edición</button>
+      </div>
+      <p class="text-muted small mt-3 mb-0">
+        Los datos del cliente van con marcadores; el flujo los cambia por el valor en letras.
+        No escribas variables con <span class="sal-codigo">$</span>: Wolkvox las leería tal cual.
+        Los clientes sin el dato de un marcador que use el saludo no se cargan.
+      </p>
+    </div>
+  </div>
+
+  <!-- PEDIR A CLAUDE -->
+  <div class="card card-outline card-secondary mb-0">
+    <div class="card-header">
+      <h3 class="card-title"><i class="fas fa-magic mr-1"></i> Pedir ideas a Claude</h3>
+    </div>
+    <div class="card-body">
+      <div class="form-group">
+        <label for="salPedido">¿Qué saludo necesitas?</label>
+        <textarea id="salPedido" class="form-control" rows="3"
+                  placeholder="Ej: un mensaje fuerte que hable de un proceso jurídico y le diga el saldo capital"></textarea>
+      </div>
+      <button type="button" class="btn btn-outline-primary" id="salClaude">
+        <i class="fas fa-external-link-alt mr-1"></i> Abrir en Claude
+      </button>
+      <p class="text-muted small mt-3 mb-0">
+        Abre claude.ai en otra pestaña con tu pedido y las reglas del saludo (marcadores, largo,
+        pregunta de sí o no). Usa tu cuenta de Claude, sin costo adicional. No se envían datos de clientes.
+        Copia la opción que te guste en <strong>Texto</strong> y guárdala.
+      </p>
+    </div>
+  </div>
+</div>
+
+<!-- LISTA -->
+<div class="card card-outline card-primary mt-3">
+  <div class="card-header d-flex align-items-center">
+    <h3 class="card-title"><i class="fas fa-list mr-1"></i> Saludos</h3>
+    <div class="form-check ml-auto">
+      <input class="form-check-input" type="checkbox" id="salVerInactivos">
+      <label class="form-check-label" for="salVerInactivos">Ver desactivados</label>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-sm table-hover mb-0">
+        <thead>
+          <tr>
+            <th>Nombre</th><th>Texto</th><th>Datos</th><th class="text-right">Cargues</th>
+            <th>Último uso</th><th>Estado</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="salLista"><tr><td colspan="7" class="text-muted p-3">Cargando…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const LARGO_MAXIMO = {{ largo_maximo }};
+  // Valores de ejemplo para la vista previa (como los diría el robot).
+  const EJEMPLOS = { '{OFERTA}': 'ochocientos cincuenta mil', '{SALDO}': 'un millón quinientos mil' };
+
+  const nombre = document.getElementById('salNombre');
+  const texto = document.getElementById('salTexto');
+  const contador = document.getElementById('salContador');
+  const vista = document.getElementById('salVista');
+  const btnGuardar = document.getElementById('salGuardar');
+  const btnCancelar = document.getElementById('salCancelar');
+  const tituloForm = document.getElementById('salTituloForm');
+  const lista = document.getElementById('salLista');
+  const verInactivos = document.getElementById('salVerInactivos');
+
+  let editando = null;   // saludo en edición
+  let saludos = [];
+
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function avisar(mensaje, tipo) {
+    const clase = { success: 'alert-success', error: 'alert-danger', warning: 'alert-warning' }[tipo] || 'alert-info';
+    const aviso = document.createElement('div');
+    aviso.className = `alert ${clase} shadow-sm`;
+    aviso.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2000;max-width:420px;';
+    aviso.textContent = mensaje;
+    document.body.appendChild(aviso);
+    setTimeout(() => aviso.remove(), tipo === 'success' ? 3000 : 7000);
+  }
+
+  function actualizarVista() {
+    const t = texto.value;
+    contador.textContent = `${t.length} / ${LARGO_MAXIMO}`;
+    contador.classList.toggle('excede', t.length > LARGO_MAXIMO);
+    if (!t.trim()) { vista.innerHTML = '<span class="text-muted">Escribe el texto…</span>'; return; }
+    let html = esc(t);
+    for (const [m, v] of Object.entries(EJEMPLOS)) {
+      html = html.split(esc(m)).join(`<span class="dato">${esc(v)}</span>`);
+    }
+    vista.innerHTML = 'Julián, ' + html;
+  }
+  texto.addEventListener('input', actualizarVista);
+
+  document.querySelectorAll('[data-marcador]').forEach(btn => btn.addEventListener('click', () => {
+    const m = btn.dataset.marcador;
+    const ini = texto.selectionStart ?? texto.value.length;
+    const fin = texto.selectionEnd ?? texto.value.length;
+    texto.value = texto.value.slice(0, ini) + m + texto.value.slice(fin);
+    texto.focus();
+    texto.selectionStart = texto.selectionEnd = ini + m.length;
+    actualizarVista();
+  }));
+
+  function limpiarFormulario() {
+    editando = null;
+    nombre.value = '';
+    texto.value = '';
+    texto.readOnly = false;
+    tituloForm.innerHTML = '<i class="fas fa-plus mr-1"></i> Nuevo saludo';
+    btnCancelar.classList.add('d-none');
+    actualizarVista();
+  }
+  btnCancelar.addEventListener('click', limpiarFormulario);
+
+  async function pedir(url, opciones) {
+    const resp = await fetch(url, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opciones));
+    const data = await resp.json().catch(() => ({ success: false, message: `HTTP ${resp.status}` }));
+    if (!data.success) throw new Error(data.message || `HTTP ${resp.status}`);
+    return data;
+  }
+
+  btnGuardar.addEventListener('click', async () => {
+    const cuerpo = JSON.stringify({ nombre: nombre.value, texto: texto.value });
+    btnGuardar.disabled = true;
+    try {
+      if (editando) {
+        await pedir(`/api/saludos-robot/${editando.id}`, { method: 'PUT', body: cuerpo });
+        avisar('Saludo actualizado.', 'success');
+      } else {
+        await pedir('/api/saludos-robot', { method: 'POST', body: cuerpo });
+        avisar('Saludo guardado.', 'success');
+      }
+      limpiarFormulario();
+      cargar();
+    } catch (e) {
+      avisar(e.message, 'error');
+    } finally {
+      btnGuardar.disabled = false;
+    }
+  });
+
+  function editar(s) {
+    editando = s;
+    nombre.value = s.nombre;
+    texto.value = s.texto;
+    // Ya usado: solo se puede cambiar el nombre (para no mezclar resultados).
+    texto.readOnly = s.usos > 0;
+    tituloForm.innerHTML = `<i class="fas fa-pen mr-1"></i> Editar saludo`
+      + (s.usos > 0 ? ' <small class="text-muted">(ya usado: solo el nombre)</small>' : '');
+    btnCancelar.classList.remove('d-none');
+    actualizarVista();
+    nombre.focus();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function cambiarActivo(s) {
+    try {
+      await pedir(`/api/saludos-robot/${s.id}/activo`, { method: 'POST', body: JSON.stringify({ activo: !s.activo }) });
+      cargar();
+    } catch (e) {
+      avisar(e.message, 'error');
+    }
+  }
+
+  function pintar() {
+    const visibles = saludos.filter(s => s.activo || verInactivos.checked);
+    if (!visibles.length) {
+      lista.innerHTML = '<tr><td colspan="7" class="text-muted p-3">No hay saludos todavía. Crea el primero arriba.</td></tr>';
+      return;
+    }
+    lista.innerHTML = visibles.map(s => `
+      <tr class="${s.activo ? '' : 'sal-inactivo'}">
+        <td class="font-weight-bold">${esc(s.nombre)}</td>
+        <td class="sal-texto">${esc(s.texto)}</td>
+        <td>${s.marcadores.map(m => `<span class="sal-codigo">${esc(m)}</span>`).join(' ') || '<span class="text-muted">—</span>'}</td>
+        <td class="text-right">${s.usos}</td>
+        <td>${esc(s.fecha_ultimo_uso) || '<span class="text-muted">—</span>'}</td>
+        <td>${s.activo ? '<span class="badge badge-success">Activo</span>' : '<span class="badge badge-secondary">Desactivado</span>'}</td>
+        <td class="text-nowrap text-right">
+          <button class="btn btn-link btn-sm p-0 mr-2" data-accion="editar" data-id="${s.id}">Editar</button>
+          <button class="btn btn-link btn-sm p-0" data-accion="activo" data-id="${s.id}">${s.activo ? 'Desactivar' : 'Activar'}</button>
+        </td>
+      </tr>`).join('');
+  }
+
+  lista.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-accion]');
+    if (!btn) return;
+    const s = saludos.find(x => x.id === Number(btn.dataset.id));
+    if (!s) return;
+    if (btn.dataset.accion === 'editar') editar(s); else cambiarActivo(s);
+  });
+  verInactivos.addEventListener('change', pintar);
+
+  async function cargar() {
+    try {
+      saludos = (await pedir('/api/saludos-robot')).saludos;
+      pintar();
+    } catch (e) {
+      lista.innerHTML = `<tr><td colspan="7" class="text-danger p-3">${esc(e.message)}</td></tr>`;
+    }
+  }
+
+  document.getElementById('salClaude').addEventListener('click', async () => {
+    const pedido = document.getElementById('salPedido').value;
+    // La pestaña se abre antes del fetch para que el navegador no la bloquee.
+    const pestana = window.open('', '_blank');
+    try {
+      const data = await pedir('/api/saludos-robot/claude', { method: 'POST', body: JSON.stringify({ pedido }) });
+      if (pestana) { pestana.location = data.url; } else { window.location = data.url; }
+    } catch (e) {
+      if (pestana) pestana.close();
+      avisar(e.message, 'warning');
+    }
+  });
+
+  actualizarVista();
+  cargar();
+})();
+</script>
+{% endblock %}

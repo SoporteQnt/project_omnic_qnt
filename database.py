@@ -80,6 +80,7 @@ def _ensure_programacion_campana_columns():
         "fecha_inicio": "ALTER TABLE programaciones_campanas ADD COLUMN fecha_inicio VARCHAR(10)",
         "prefijo": "ALTER TABLE programaciones_campanas ADD COLUMN prefijo VARCHAR(10)",
         "iniciar_al_cargar": "ALTER TABLE programaciones_campanas ADD COLUMN iniciar_al_cargar BOOLEAN NOT NULL DEFAULT 1",
+        "saludo_id": "ALTER TABLE programaciones_campanas ADD COLUMN saludo_id INTEGER",
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -290,6 +291,44 @@ class ProgramacionCampana(db.Model):
     # False: la carga deja la campaña detenida (campaign_status=0) y se le da
     # play a mano desde Programaciones. True (por defecto): queda en play.
     iniciar_al_cargar = db.Column(db.Boolean, default=True, nullable=False)
+    # Saludo del robot (SaludoRobot) que va en customer_last_name de todos los
+    # registros. Vacío: sin saludo, se deja el apellido que traiga la consulta.
+    saludo_id = db.Column(db.Integer, nullable=True)
+
+
+class SaludoRobot(db.Model):
+    """
+    Saludo del robot de voz (issue #30, ver saludos_robot.py). Se elige en
+    Terminator (Enviar, Programar, Excel) y va igual en customer_last_name
+    de todos los registros del cargue. Una vez usado, el texto no se edita
+    (para poder medir cada mensaje): se crea otro y este se desactiva.
+    """
+    __tablename__ = 'saludos_robot'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    nombre = db.Column(db.String(80), nullable=False, unique=True)
+    texto = db.Column(db.Text, nullable=False)
+    activo = db.Column(db.Boolean, default=True, nullable=False)
+    usos = db.Column(db.Integer, default=0, nullable=False)
+    fecha_ultimo_uso = db.Column(db.DateTime, nullable=True)
+    fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
+    fecha_actualizacion = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+
+    def a_dict(self):
+        from saludos_robot import marcadores_usados
+        fecha = lambda d: d.strftime("%Y-%m-%d %H:%M") if d else ""
+        return {
+            "id": self.id,
+            "nombre": self.nombre,
+            "texto": self.texto,
+            "activo": bool(self.activo),
+            "usos": self.usos or 0,
+            "marcadores": marcadores_usados(self.texto),
+            "fecha_ultimo_uso": fecha(self.fecha_ultimo_uso),
+            "fecha_creacion": fecha(self.fecha_creacion),
+        }
+
+
 class ProgramacionSms(db.Model):
     __tablename__ = 'programaciones_sms'
 

@@ -432,6 +432,13 @@
         <div class="sms-help">
           <span>El prefijo se aplica a tel1. Si lo cambias después de enriquecer, hay que enriquecer de nuevo.</span>
         </div>
+        <div class="sms-field" style="margin-top:12px;margin-bottom:0;">
+          <label for="excelSaludo">Saludo del robot</label>
+          <select class="form-control form-control-sm" id="excelSaludo" data-saludos>
+            <option value="">Sin saludo (el flujo no lo usa)</option>
+          </select>
+          <div class="sms-help" data-saludo-texto></div>
+        </div>
       </div>
 
       <!-- SUBIR EXCEL -->
@@ -667,7 +674,8 @@
     if (!wolkvox_campaign_id) { showToast('⚠️ El Campaign ID es obligatorio', 'warning'); return; }
     if (!server_name) { showToast('⚠️ El servidor es obligatorio', 'warning'); return; }
 
-    if (!confirm(`¿Enviar los contactos del Excel a Wolkvox?\n\nNombre: ${nombre}\nServidor: ${server_name}\nCampaign ID: ${wolkvox_campaign_id}\nPrefijo: ${prefijoEnriquecido}`)) return;
+    const saludoExcel = document.getElementById('excelSaludo');
+    if (!confirm(`¿Enviar los contactos del Excel a Wolkvox?\n\nNombre: ${nombre}\nServidor: ${server_name}\nCampaign ID: ${wolkvox_campaign_id}\nPrefijo: ${prefijoEnriquecido}\nSaludo: ${saludoExcel.value ? saludoExcel.selectedOptions[0].textContent : 'sin saludo'}`)) return;
 
     const btn = document.getElementById('btnEnviarExcel');
     setLoading(btn, true, 'Enviando...');
@@ -682,6 +690,7 @@
           wolkvox_campaign_id: wolkvox_campaign_id,
           server_name: server_name,
           campaign_type: campaign_type,
+          saludo_id: saludoExcel.value || null,
         })
       });
       const data = await resp.json();
@@ -690,6 +699,7 @@
         let message = `✅ ${data.records_sent || 0} contactos enviados.`;
         if (data.records_blocked > 0) message += ` 🚫 ${data.records_blocked} bloqueados.`;
         if (data.duplicados > 0) message += ` 📋 ${data.duplicados} duplicados.`;
+        if (data.excluidos_saludo > 0) message += ` 💬 ${data.excluidos_saludo} sin los datos del saludo (no se cargaron).`;
         showResult(true, message, data);
         showToast('✅ Envío completado', 'success');
 
@@ -713,4 +723,5 @@
 
 })();
 </script>
+<script src="{{ url_for('static', filename='js/saludos_select.js') }}"></script>
 {% endblock %}

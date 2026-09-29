@@ -93,6 +93,13 @@
             <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
             <span>Detenida: se carga pero no marca; dale ▶ en Programaciones cuando la necesites.</span>
           </div>
+          <div class="sms-field" style="margin-top:12px;margin-bottom:0;">
+            <label for="progSaludo">Saludo del robot</label>
+            <select class="form-control form-control-sm" id="progSaludo" data-saludos>
+              <option value="">Sin saludo (el flujo no lo usa)</option>
+            </select>
+            <div class="sms-help" data-saludo-texto></div>
+          </div>
 
           <!-- CONSULTA SQL -->
           <div class="sms-field" style="margin-top:14px;">
@@ -420,6 +427,7 @@
           campaign_type: campaignType,
           prefijo: prefijo,
           iniciar_al_cargar: $('progIniciar').value === '1',
+          saludo_id: $('progSaludo').value || null,
           fecha_programada: fechaCompleta,
           hora_fin: horaTerminar
         })
@@ -486,6 +494,7 @@
           campaign_type: campaignType,
           prefijo: prefijo,
           iniciar_al_cargar: $('progIniciar').value === '1',
+          saludo_id: $('progSaludo').value || null,
           hora_inicio: hora,
           fecha_inicio: fechaInicio || null,
           fecha_fin: fechaFin || null
@@ -556,4 +565,5 @@
 
 })();
 </script>
+<script src="{{ url_for('static', filename='js/saludos_select.js') }}"></script>
 {% endblock %}
