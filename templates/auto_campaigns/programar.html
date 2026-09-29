@@ -88,10 +88,18 @@
                 <option value="0">Dejarla detenida</option>
               </select>
             </div>
+            <div class="sms-field" style="margin-bottom:0;">
+              <label for="progDuplicados">Duplicados del día</label>
+              <select class="form-control form-control-sm" id="progDuplicados">
+                <option value="1">Excluirlos</option>
+                <option value="0">Incluirlos</option>
+              </select>
+            </div>
           </div>
           <div class="sms-help">
             <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
             <span>Detenida: se carga pero no marca; dale ▶ en Programaciones cuando la necesites.</span>
+            <span>Duplicados: teléfonos que ya se cargaron hoy. Incluirlos puede llamar dos veces al mismo cliente en el día.</span>
           </div>
           <div class="sms-field" style="margin-top:12px;margin-bottom:0;">
             <label for="progSaludo">Saludo del robot</label>
@@ -427,6 +435,7 @@
           campaign_type: campaignType,
           prefijo: prefijo,
           iniciar_al_cargar: $('progIniciar').value === '1',
+          excluir_duplicados: $('progDuplicados').value === '1',
           saludo_id: $('progSaludo').value || null,
           fecha_programada: fechaCompleta,
           hora_fin: horaTerminar
@@ -494,6 +503,7 @@
           campaign_type: campaignType,
           prefijo: prefijo,
           iniciar_al_cargar: $('progIniciar').value === '1',
+          excluir_duplicados: $('progDuplicados').value === '1',
           saludo_id: $('progSaludo').value || null,
           hora_inicio: hora,
           fecha_inicio: fechaInicio || null,

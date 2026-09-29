@@ -81,6 +81,7 @@ def _ensure_programacion_campana_columns():
         "prefijo": "ALTER TABLE programaciones_campanas ADD COLUMN prefijo VARCHAR(10)",
         "iniciar_al_cargar": "ALTER TABLE programaciones_campanas ADD COLUMN iniciar_al_cargar BOOLEAN NOT NULL DEFAULT 1",
         "saludo_id": "ALTER TABLE programaciones_campanas ADD COLUMN saludo_id INTEGER",
+        "excluir_duplicados": "ALTER TABLE programaciones_campanas ADD COLUMN excluir_duplicados BOOLEAN NOT NULL DEFAULT 1",
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -294,6 +295,9 @@ class ProgramacionCampana(db.Model):
     # Saludo del robot (SaludoRobot) que va en customer_last_name de todos los
     # registros. Vacío: sin saludo, se deja el apellido que traiga la consulta.
     saludo_id = db.Column(db.Integer, nullable=True)
+    # True (por defecto): no carga teléfonos ya cargados hoy, como siempre.
+    # False: los incluye (mismo interruptor que "Excluir duplicados" de Enviar).
+    excluir_duplicados = db.Column(db.Boolean, default=True, nullable=False)
 
 
 class SaludoRobot(db.Model):

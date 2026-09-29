@@ -3871,6 +3871,7 @@ def campaigns_schedule_simple():
             prefijo=prefijo,
             iniciar_al_cargar=_leer_iniciar_al_cargar(data),
             saludo_id=saludo["id"] if saludo else None,
+            excluir_duplicados=data.get("excluir_duplicados", True) is not False,
             fecha_programada=run_date,
             hora_inicio=run_date.strftime('%H:%M'),
             hora_fin=hora_fin,
@@ -3964,6 +3965,7 @@ def campaigns_schedule_recurrent():
             prefijo=prefijo,
             iniciar_al_cargar=_leer_iniciar_al_cargar(data),
             saludo_id=saludo["id"] if saludo else None,
+            excluir_duplicados=data.get("excluir_duplicados", True) is not False,
             hora_inicio=hora_inicio,
             fecha_inicio=fecha_inicio,  #
             fecha_fin=fecha_fin,
@@ -4315,6 +4317,8 @@ def execute_wolkvox_schedule():
                     # poner en play; Wolkvox pausa todo a las 00:01). Simples: solo limpiar.
                     resultado = Cargue_Wolkvox(
                         campaign, token,
+                        # False: incluye teléfonos ya cargados hoy (interruptor de Programar).
+                        excluir_duplicados=getattr(prog, 'excluir_duplicados', True) is not False,
                         detener_antes_de_limpiar=(prog.tipo_programacion == 'recurrente'),
                         # Sin prefijo (programaciones anteriores): el que traiga la consulta.
                         prefijo=getattr(prog, 'prefijo', None) or None,
@@ -4672,6 +4676,7 @@ def list_programacion():
             'prefijo': getattr(prog, 'prefijo', None) or '',
             'iniciar_al_cargar': getattr(prog, 'iniciar_al_cargar', True) is not False,
             'saludo_id': getattr(prog, 'saludo_id', None),
+            'excluir_duplicados': getattr(prog, 'excluir_duplicados', True) is not False,
             'saludo_nombre': _nombre_saludo(getattr(prog, 'saludo_id', None)),
             'estado_mostrado': estado_para_mostrar(prog),
             # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
@@ -4720,6 +4725,7 @@ def get_programacion(prog_id):
             'prefijo': getattr(prog, 'prefijo', None) or '',
             'iniciar_al_cargar': getattr(prog, 'iniciar_al_cargar', True) is not False,
             'saludo_id': getattr(prog, 'saludo_id', None),
+            'excluir_duplicados': getattr(prog, 'excluir_duplicados', True) is not False,
             'saludo_nombre': _nombre_saludo(getattr(prog, 'saludo_id', None)),
             'estado_mostrado': estado_para_mostrar(prog),
             # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
@@ -4749,7 +4755,7 @@ def editar_programacion(prog_id):
         'nombre', 'campana_id', 'bigquery_query', 'wolkvox_campaign_id',
         'server_name', 'tipo_programacion', 'fecha_programada', 'hora_inicio',
         'hora_fin', 'fecha_fin', 'estado', 'total_destinatarios', 'campaign_type',
-        'prefijo', 'iniciar_al_cargar', 'saludo_id'
+        'prefijo', 'iniciar_al_cargar', 'saludo_id', 'excluir_duplicados'
     }
 
     campos_ignorados = []
@@ -4809,6 +4815,9 @@ def editar_programacion(prog_id):
 
         if campo == 'iniciar_al_cargar':
             valor = _leer_iniciar_al_cargar(body)
+
+        if campo == 'excluir_duplicados':
+            valor = valor is not False
 
         # Saludo: vacío = sin saludo. Si no cambia se deja aunque esté
         # desactivado (la ejecución lo rechaza y queda como fallo).
