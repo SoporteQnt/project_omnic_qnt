@@ -5675,7 +5675,12 @@ def auto_campaigns_upload_excel():
     from wolkvox_filtros import normalizar_prefijo
     prefijo, error_prefijo = normalizar_prefijo(request.form.get("prefijo"))
 
-    logger.info(f"[UPLOAD-2] Archivo: {file.filename} | Prefijo: {prefijo}")
+    # "Duplicados del día": por defecto se excluyen los teléfonos ya cargados hoy.
+    excluir_duplicados = str(request.form.get("excluir_duplicados", "1")).strip() != "0"
+    logger.info(
+        f"[UPLOAD-2] Archivo: {file.filename} | Prefijo: {prefijo} | "
+        f"excluir duplicados: {excluir_duplicados}"
+    )
 
     if not file or not file.filename:
         return jsonify({"success": False, "message": "Archivo vacío."}), 400
@@ -5692,7 +5697,7 @@ def auto_campaigns_upload_excel():
 
         logger.info(f"[UPLOAD-4] Aplicando validaciones a {len(registros)} registros...")
         validacion = validar_consulta_wolkvox(
-            excluir_duplicados=True,
+            excluir_duplicados=excluir_duplicados,
             rows_override=registros,
         )
 
@@ -5701,6 +5706,7 @@ def auto_campaigns_upload_excel():
         _EXCEL_CACHE[upload_id] = {
             "registros": validacion["registros_validos"],
             "prefijo": prefijo,
+            "excluir_duplicados": excluir_duplicados,
             "expires": datetime.now(COLOMBIA_TZ) + timedelta(hours=1),
         }
 
@@ -5724,6 +5730,7 @@ def auto_campaigns_upload_excel():
             "duplicados": validacion["duplicados"],
             "lista_negra": validacion["lista_negra"],
             "a_enviar": validacion["a_enviar"],
+            "excluir_duplicados": excluir_duplicados,
         })
 
     except ValueError as ve:
@@ -5819,7 +5826,8 @@ def auto_campaigns_load_excel_wkv():
         resultado = Cargue_Wolkvox(
             campaign,
             token,
-            excluir_duplicados=True,
+            # Lo elegido al enriquecer (por defecto excluir).
+            excluir_duplicados=cache.get("excluir_duplicados", True) is not False,
             rows_override=registros,
             # Igual que las recurrentes: detener → limpiar → cargar.
             detener_antes_de_limpiar=True,
