@@ -271,6 +271,7 @@
   .excel-status.info { background: var(--info-bg); color: #0C5460; }
   .excel-status.success { background: var(--success-bg); color: #065F46; }
   .excel-status.error { background: var(--danger-bg); color: #991B1B; }
+  .excel-status.warning { background: #FFF3CD; color: #856404; }
 
   /* Tabla resumen */
   .vk-summary {
@@ -647,6 +648,24 @@
         document.getElementById('vkAEnviar').textContent = (data.a_enviar || 0).toLocaleString();
 
         document.getElementById('vkSummary').classList.add('visible');
+
+        // Sin contactos para enviar: Enviar queda desactivado y se dice por qué.
+        if (!(data.a_enviar > 0)) {
+          const motivos = [];
+          if (data.duplicados > 0) motivos.push(`${data.duplicados} duplicados del día`);
+          if (data.lista_negra > 0) motivos.push(`${data.lista_negra} en tutelas`);
+          if (data.invalidos > 0) motivos.push(`${data.invalidos} inválidos`);
+          const consejo = data.duplicados > 0 && data.excluir_duplicados !== false
+            ? ' Si quieres incluir los duplicados, elige "Incluirlos" en Duplicados del día y enriquece de nuevo.'
+            : '';
+          statusBox.className = 'excel-status visible warning';
+          statusBox.innerHTML = `⚠️ Enriquecido, pero no hay contactos para enviar`
+            + (motivos.length ? ` (${motivos.join(', ')}).` : '.') + consejo;
+          document.getElementById('btnEnviarExcel').disabled = true;
+          showToast('⚠️ No hay contactos para enviar', 'warning');
+          return;
+        }
+
         statusBox.className = 'excel-status visible success';
         statusBox.innerHTML = `✅ Enriquecido: ${data.a_enviar} contactos listos`;
         document.getElementById('btnEnviarExcel').disabled = false;
