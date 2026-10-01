@@ -1162,7 +1162,7 @@ def ejecutar_bigquery_processor(fecha: str = None):
 
 def reprocesar_dia_anterior():
     """
-    Vuelve a bajar los CDR y AMD completos del día anterior y reprocesa
+    Vuelve a bajar los CDR completos del día anterior y reprocesa
     Embudos_Robot_Advanced para ese día. Sin esto, las ventas hechas después
     de la última corrida (o un día cuya corrida de la tarde falló) nunca
     quedaban marcadas. Si ayer fue domingo (sin llamadas) toma el sábado.
@@ -1178,11 +1178,8 @@ def reprocesar_dia_anterior():
         descargar_todos_los_reportes(fecha, procesar=False)
     except Exception as e:
         log_task(f"⚠️ No se pudieron volver a bajar los CDR de {fecha}: {e}", level="WARNING")
-    try:
-        from download_campaign_detail import descargar_todos_los_reportes_amd
-        descargar_todos_los_reportes_amd(fecha)
-    except Exception as e:
-        log_task(f"⚠️ No se pudieron volver a bajar los AMD de {fecha}: {e}", level="WARNING")
+    # Los AMD no se vuelven a bajar (solo dan nombres de campaña y gastan
+    # consultas de la API): se usan los guardados en la descarga de las 18:00.
 
     return ejecutar_bigquery_processor(fecha)
 
