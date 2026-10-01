@@ -14,7 +14,8 @@ Por cada día:
      el procesador: hora exacta de la venta vs hora exacta de la llamada).
   3. Actualiza en BigQuery Venta_Humano_Identificado y Valor_Acuerdo con un
      MERGE por Fecha_dia + CONN_ID. Las filas de la tabla que no están en el
-     CDR del disco no se tocan (se informan).
+     CDR del disco (p. ej. de servidores cuyo CDR no se guardó) no se tocan
+     (se informan).
 
 Uso:
     python reproceso_ventas_embudo.py 2026-04-01 2026-08-31
@@ -22,6 +23,7 @@ Uso:
 """
 
 import logging
+import os
 import sys
 from datetime import date, timedelta
 
@@ -38,6 +40,11 @@ TABLA_TEMPORAL = f"{bp.PROJECT_ID}.Operacion_Analitica.tmp_reproceso_ventas_embu
 
 def calcular_ventas_dia(fecha: str, client) -> pd.DataFrame:
     """Una fila por CONN_ID con Venta_Humano_Identificado y Valor_Acuerdo."""
+    # Si Google Drive (G:) se desconecta, leer_cdr_excel diría "no existe la
+    # carpeta" y el día pasaría como sin CDR: mejor fallar y poder repetirlo.
+    if not os.path.isdir(bp.BASE_DIR_DRIVE):
+        raise RuntimeError(f"No se puede leer la carpeta de CDR (¿Drive desconectado?): {bp.BASE_DIR_DRIVE}")
+
     df_cdr = bp.leer_cdr_excel(fecha)
     if df_cdr.empty:
         return pd.DataFrame()
@@ -47,7 +54,8 @@ def calcular_ventas_dia(fecha: str, client) -> pd.DataFrame:
     df = pd.DataFrame({
         "Contacto__c": df_cdr["Contacto__c"].astype(str).str.strip(),
         "DATE": pd.to_datetime(df_cdr["DATE"], errors="coerce"),
-        "CONN_ID": df_cdr["CONN_ID"].astype(str).replace({"nan": None, "None": None, "": None}),
+        "CONN_ID": df_cdr["CONN_ID"].astype(str).str.lstrip("'")
+                   .replace({"nan": None, "None": None, "": None}),
         "Fecha_dia": fecha,
     })
 
@@ -84,7 +92,9 @@ def actualizar_ventas_dia(fecha: str, client) -> dict:
     job = client.query(f"""
         MERGE `{bp.TABLE_EMBUDOS_ROBOT}` T
         USING `{TABLA_TEMPORAL}` S
-        ON T.Fecha_dia = '{fecha}' AND T.CONN_ID = S.CONN_ID
+        -- En abril/mayo la tabla guardó algunos CONN_ID con un apóstrofo
+        -- inicial ('ivr....), residuo de Excel.
+        ON T.Fecha_dia = '{fecha}' AND LTRIM(T.CONN_ID, "'") = S.CONN_ID
         WHEN MATCHED THEN UPDATE SET
             Venta_Humano_Identificado = S.Venta_Humano_Identificado,
             Valor_Acuerdo = S.Valor_Acuerdo
