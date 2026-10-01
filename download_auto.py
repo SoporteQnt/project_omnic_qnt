@@ -190,8 +190,12 @@ def guardar_reporte_cdr(data: list, servidor: str, fecha: str):
 
 # ========== FUNCIONES PRINCIPALES ==========
 
-def descargar_todos_los_reportes(fecha: str = None):
-    """Descarga reportes CDR para todos los servidores"""
+def descargar_todos_los_reportes(fecha: str = None, procesar: bool = True):
+    """Descarga reportes CDR para todos los servidores.
+
+    procesar=False solo descarga (el reproceso del día anterior en backend.py
+    corre bigquery_processor aparte, después de bajar también los AMD).
+    """
     if fecha is None:
         fecha = datetime.now().strftime("%Y-%m-%d")
     
@@ -235,7 +239,7 @@ def descargar_todos_los_reportes(fecha: str = None):
     logger.info("="*60)
     
     # ===== EJECUTAR BIGQUERY PROCESSOR =====
-    if descargados > 0:
+    if descargados > 0 and procesar:
         try:
             from bigquery_processor import procesar_y_actualizar_bigquery
             logger.info(f"\n🔄 Procesando BigQuery para {fecha}...")

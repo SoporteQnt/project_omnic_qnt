@@ -400,25 +400,22 @@ def consultar_auxiliares(fecha: str, mes_inicio: str, client) -> dict[str, pd.Da
             WHERE Fecha_Gestion__c >= '{mes_inicio}'
               AND Contacto__c IS NOT NULL
         """,
+        # Una fila por contacto y día (antes se agrupaba también por hora y un
+        # contacto con 2 acuerdos en horas distintas duplicaba sus llamadas).
+        # Fecha_Venta es la hora exacta del último acuerdo del día: se compara
+        # contra la hora exacta de la llamada (antes se truncaba a la hora en
+        # punto y se perdían las ventas hechas en la misma hora de la llamada).
         "venta": f"""
-            SELECT 
-            ID_ContactoSalesforce AS Contacto__c,
-            DATE(acu_FechaAcuerdoDePago) AS Fecha_dia,
-            EXTRACT(HOUR FROM acu_FechaAcuerdoDePago) AS HORA_VENTA,  
-            1 AS Venta_Humano_aux, 
-            SUM(acu_VrCuota1) AS acu_VrCuota1,
-            SUM(acu_VrCuotaMensual) AS acu_VrCuotaMensual,
-            SUM(acu_ValorPagadoFiltrado) AS acu_ValorPagadoFiltrado
-                    
-
-            FROM MySql.qnt_AcuerdoPago
-
-            WHERE acu_FechaAcuerdoDePago >='{mes_inicio}'
-
-            GROUP BY 
-            Contacto__c, 
-            Fecha_dia,
-            HORA_VENTA;
+            SELECT
+                ID_ContactoSalesforce AS Contacto__c,
+                CAST(DATE(acu_FechaAcuerdoDePago) AS STRING) AS Fecha_dia,
+                MAX(acu_FechaAcuerdoDePago) AS Fecha_Venta,
+                1 AS Venta_Humano_aux,
+                CAST(SUM(acu_VrTotalAcuerdo) AS FLOAT64) AS Valor_Acuerdo_aux
+            FROM `{PROJECT_ID}.MySql.qnt_AcuerdoPago`
+            WHERE DATE(acu_FechaAcuerdoDePago) = '{fecha}'
+              AND ID_ContactoSalesforce IS NOT NULL
+            GROUP BY Contacto__c, Fecha_dia
         """,
     }
 
@@ -683,30 +680,21 @@ def procesar_datos(
         df.drop(columns=["Gestion_Humano_aux"], inplace=True)
 
     # ── 8. Merge con ventas ──────────────────────────────────────────────
+    df["Fecha_Venta"] = pd.NaT
+    df["Valor_Acuerdo_aux"] = np.nan
     df_venta = auxiliares.get("venta", pd.DataFrame())
     if not df_venta.empty:
-        if "HORA_VENTA" not in df_venta.columns:
-            df_venta["HORA_VENTA"] = 0
-
-
-
-#=================== VENTAS =====================
-
-
-        df = df.merge(
-            df_venta[["Contacto__c", "Fecha_dia", "Venta_Humano_aux","HORA_VENTA"]],
+        df = df.drop(columns=["Fecha_Venta", "Valor_Acuerdo_aux"]).merge(
+            df_venta[["Contacto__c", "Fecha_dia", "Venta_Humano_aux",
+                      "Fecha_Venta", "Valor_Acuerdo_aux"]],
             on=["Contacto__c", "Fecha_dia"],
             how="left",
         )
         df["Venta_Humano"] = pd.to_numeric(
             df["Venta_Humano_aux"], errors="coerce"
         ).fillna(0).astype("int64")
-
-        df["Hora_Venta"] = pd.to_datetime(
-            df["Fecha_dia"] + " " + df["HORA_VENTA"].astype(str) + ":00:00",
-            errors= "coerce"
-        )
-
+        df["Fecha_Venta"] = pd.to_datetime(df["Fecha_Venta"], errors="coerce")
+        df["Valor_Acuerdo_aux"] = pd.to_numeric(df["Valor_Acuerdo_aux"], errors="coerce")
 
         df.drop(columns=["Venta_Humano_aux"], inplace=True)
 
@@ -734,20 +722,29 @@ def procesar_datos(
 
     df['Venta_Humano_Identificado'] = np.where(
         (df['Venta_Humano'].fillna(0) == 1) &
-        (df["Hora_Venta"] >= df ["DATE"]), 
-        
+        (df["Fecha_Venta"] >= df["DATE"]),
         1, 0
     ).astype("int64")
 
-    if "Venta_Humano" in df.columns:
-        df.drop(columns=["Venta_Humano"], inplace=True)
+    # Valor_Acuerdo (suma de acu_VrTotalAcuerdo del día) va en UNA sola fila
+    # por contacto: la última llamada antes de la venta. Así SUM(Valor_Acuerdo)
+    # sobre la tabla da el valor real sin multiplicarlo por llamadas.
+    df["Valor_Acuerdo"] = np.nan
+    filas_venta = df[df["Venta_Humano_Identificado"] == 1]
+    if not filas_venta.empty:
+        idx = filas_venta.sort_values("DATE").groupby("Contacto__c").tail(1).index
+        df.loc[idx, "Valor_Acuerdo"] = df.loc[idx, "Valor_Acuerdo_aux"]
+
+    df.drop(columns=[c for c in ["Venta_Humano", "Fecha_Venta", "Valor_Acuerdo_aux"]
+                     if c in df.columns], inplace=True)
 
     logger.info(
         f"   📊 Procesamiento: {len(df):,} registros | "
         f"Robot: {int(df['Contacto_Identificado_Robot'].sum()):,} | "
         f"Gestion: {int(df['Gestion_Humano'].sum()):,} | "
         f"Contacto: {int(df['Contacto_Identificado_Humano'].sum()):,} | "
-        f"Venta: {int(df['Venta_Humano_Identificado'].sum()):,}"
+        f"Venta: {int(df['Venta_Humano_Identificado'].sum()):,} | "
+        f"Valor: {df['Valor_Acuerdo'].sum():,.0f}"
     )
 
     return df
@@ -860,6 +857,10 @@ def convertir_tipos_bq(df: pd.DataFrame) -> pd.DataFrame:
                 "Gestion_Marcador", "Hora", "Numero_Dia_Semana"]:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).astype("int64")
+
+    # FLOAT64 (null donde no hay venta)
+    if "Valor_Acuerdo" in df.columns:
+        df["Valor_Acuerdo"] = pd.to_numeric(df["Valor_Acuerdo"], errors="coerce")
 
     if "TELEPHONE" in df.columns:
         df["TELEPHONE"] = pd.to_numeric(df["TELEPHONE"], errors="coerce").fillna(0).astype("int64")

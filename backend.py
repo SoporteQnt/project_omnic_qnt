@@ -7,7 +7,7 @@ import shutil
 import threading
 from collections import deque
 import requests
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from flask import Flask, current_app
 from database import db, init_db, Campaign, ScheduledCSV, APIEndpoint, ScheduledQuery
@@ -1160,6 +1160,33 @@ def ejecutar_bigquery_processor(fecha: str = None):
         return False
 
 
+def reprocesar_dia_anterior():
+    """
+    Vuelve a bajar los CDR y AMD completos del día anterior y reprocesa
+    Embudos_Robot_Advanced para ese día. Sin esto, las ventas hechas después
+    de la última corrida (o un día cuya corrida de la tarde falló) nunca
+    quedaban marcadas. Si ayer fue domingo (sin llamadas) toma el sábado.
+    """
+    anterior = datetime.now() - timedelta(days=1)
+    if anterior.weekday() == 6:
+        anterior -= timedelta(days=1)
+    fecha = anterior.strftime("%Y-%m-%d")
+    log_task(f"🔁 Reproceso del embudo del día anterior ({fecha})...")
+
+    try:
+        from download_auto import descargar_todos_los_reportes
+        descargar_todos_los_reportes(fecha, procesar=False)
+    except Exception as e:
+        log_task(f"⚠️ No se pudieron volver a bajar los CDR de {fecha}: {e}", level="WARNING")
+    try:
+        from download_campaign_detail import descargar_todos_los_reportes_amd
+        descargar_todos_los_reportes_amd(fecha)
+    except Exception as e:
+        log_task(f"⚠️ No se pudieron volver a bajar los AMD de {fecha}: {e}", level="WARNING")
+
+    return ejecutar_bigquery_processor(fecha)
+
+
 def programar_bigquery_processor():
     """
     Programa bigquery_processor.py para ejecutarse después de cada descarga.
@@ -1198,7 +1225,15 @@ def programar_bigquery_processor():
             args=[None]  # fecha=None = hoy
         )
         logger.info(f"   ✅ bigquery_processor programado a las {hora_str} (después de descarga a las {horario})")
-    
+
+    scheduler.add_job(
+        reprocesar_dia_anterior,
+        trigger=CronTrigger(day_of_week="mon-sat", hour=6, minute=30),
+        id="bigquery_processor_dia_anterior",
+        replace_existing=True,
+    )
+    logger.info("   ✅ Reproceso del día anterior programado a las 06:30 (lun-sáb)")
+
     logger.info("="*60)
 
 
