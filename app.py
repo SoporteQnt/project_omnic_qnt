@@ -6059,6 +6059,220 @@ def auto_campaigns_load_excel_wkv():
 
 
 
+# ==================== GASTOS WOLKVOX ====================
+# Ver gastos_wolkvox.py: consumo diario por servidor guardado en
+# ConsumoWolkvoxDia; la pestaña suma el mes y lo multiplica por TarifaWolkvox.
+
+_gastos_lock = _threading.Lock()
+_gastos_estado = {"corriendo": False, "mensaje": "", "inicio": None, "fin": None, "ok": None}
+
+
+def _tarifas_wolkvox():
+    """Tarifas guardadas; la primera vez siembra gastos_wolkvox.ITEMS_DEFECTO."""
+    from database import TarifaWolkvox
+    from gastos_wolkvox import ITEMS_DEFECTO
+    if TarifaWolkvox.query.count() == 0:
+        for orden, it in enumerate(ITEMS_DEFECTO):
+            db.session.add(TarifaWolkvox(clave=it["clave"], nombre=it["nombre"], fuente=it["fuente"],
+                                         cantidad=it["cantidad"], valor=it["valor"], orden=orden))
+        db.session.commit()
+    return [t.a_dict() for t in TarifaWolkvox.query.order_by(TarifaWolkvox.orden).all()]
+
+
+def _guardar_consumo_dia(fecha):
+    """Trae y guarda (reemplaza) el consumo de un día en cada servidor."""
+    import gastos_wolkvox as _gw
+    from database import ConsumoWolkvoxDia
+    from servers import get_server
+    errores = []
+    for nombre, _etiqueta in _gw.SERVIDORES:
+        try:
+            servidor = get_server(nombre)
+            if not servidor:
+                raise _gw.ErrorConsumo("no está en config.json")
+            datos = _gw.consumo_dia(servidor, fecha, requests.get)
+        except Exception as e:
+            errores.append(f"{nombre} {fecha}: {e}")
+            continue
+        fila = ConsumoWolkvoxDia.query.filter_by(fecha=fecha, servidor=nombre).first()
+        if not fila:
+            fila = ConsumoWolkvoxDia(fecha=fecha, servidor=nombre)
+            db.session.add(fila)
+        for campo, valor in datos.items():
+            setattr(fila, campo, valor)
+        fila.actualizado_en = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+        db.session.commit()
+    return errores
+
+
+def _sincronizar_gastos(mes, incluir_hoy=False, repetir_ayer=False):
+    """Guarda los días cerrados del mes que falten (y si se pide, ayer y hoy otra vez)."""
+    import gastos_wolkvox as _gw
+    from database import ConsumoWolkvoxDia
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    ayer = (hoy - timedelta(days=1)).isoformat()
+    por_dia = {}
+    for f in ConsumoWolkvoxDia.query.filter(ConsumoWolkvoxDia.fecha.like(f"{mes}-%")).all():
+        por_dia.setdefault(f.fecha, set()).add(f.servidor)
+    servidores = {n for n, _ in _gw.SERVIDORES}
+    guardados = {d for d, s in por_dia.items() if servidores <= s}
+    dias = _gw.dias_pendientes(mes, guardados, hoy)
+    if repetir_ayer and ayer.startswith(mes) and ayer not in dias:
+        dias.append(ayer)
+    if incluir_hoy and hoy.isoformat().startswith(mes):
+        dias.append(hoy.isoformat())
+    errores = []
+    for i, fecha in enumerate(dias, 1):
+        _gastos_estado["mensaje"] = f"Consultando {fecha} ({i}/{len(dias)})…"
+        errores += _guardar_consumo_dia(fecha)
+    return dias, errores
+
+
+def _gastos_hilo(mes, incluir_hoy, repetir_ayer, origen):
+    try:
+        with app.app_context():
+            try:
+                dias, errores = _sincronizar_gastos(mes, incluir_hoy, repetir_ayer)
+            finally:
+                db.session.remove()
+        if errores:
+            mensaje = f"{len(dias)} día(s) consultados, {len(errores)} con error: " + "; ".join(errores[:5])
+            log_task(f"⚠️ Gastos Wolkvox ({origen}) {mes}: {mensaje}", level="WARNING")
+        else:
+            mensaje = f"{len(dias)} día(s) actualizados." if dias else "El mes ya estaba completo."
+            log_task(f"💰 Gastos Wolkvox ({origen}) {mes}: {mensaje}")
+        _gastos_estado.update(ok=not errores, mensaje=mensaje)
+    except Exception as e:
+        logger.exception("Error actualizando gastos Wolkvox")
+        _gastos_estado.update(ok=False, mensaje=f"Error: {e}")
+    finally:
+        _gastos_estado.update(corriendo=False, fin=datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S"))
+        _gastos_lock.release()
+
+
+def _lanzar_gastos(mes, incluir_hoy=False, repetir_ayer=False, origen="manual"):
+    """Corre la sincronización en un hilo. False si ya hay una en curso."""
+    if not _gastos_lock.acquire(blocking=False):
+        return False
+    _gastos_estado.update(corriendo=True, ok=None, fin=None, mensaje="Iniciando…",
+                          inicio=datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S"))
+    _threading.Thread(target=_gastos_hilo, args=(mes, incluir_hoy, repetir_ayer, origen), daemon=True).start()
+    return True
+
+
+def gastos_wolkvox_diario():
+    """Tarea diaria: ayer (siempre se vuelve a pedir) y los días que falten de su mes."""
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    ayer = datetime.now(COLOMBIA_TZ).date() - timedelta(days=1)
+    _lanzar_gastos(ayer.strftime("%Y-%m"), repetir_ayer=True, origen="diario")
+
+
+def gastos_wolkvox_arranque():
+    """Al arrancar solo completa los días que falten del mes (no repite ninguno)."""
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    ayer = datetime.now(COLOMBIA_TZ).date() - timedelta(days=1)
+    _lanzar_gastos(ayer.strftime("%Y-%m"), origen="arranque")
+
+
+scheduler.add_job(
+    gastos_wolkvox_diario,
+    trigger=CronTrigger(hour=6, minute=0, timezone=COLOMBIA_TZ),
+    id="gastos_wolkvox_diario",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+scheduler.add_job(
+    gastos_wolkvox_arranque,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=2)),
+    id="gastos_wolkvox_arranque",
+    replace_existing=True,
+)
+
+
+@app.route("/gastos-wolkvox")
+def gastos_wolkvox_pagina():
+    from gastos_wolkvox import SERVIDORES
+    return render_template("gastos_wolkvox.html", servidores=SERVIDORES,
+                           mes_actual=datetime.now(COLOMBIA_TZ).strftime("%Y-%m"))
+
+
+@app.route("/api/gastos-wolkvox/resumen")
+def gastos_wolkvox_resumen():
+    import gastos_wolkvox as _gw
+    from database import ConsumoWolkvoxDia
+    mes = (request.args.get("mes") or datetime.now(COLOMBIA_TZ).strftime("%Y-%m")).strip()
+    try:
+        datetime.strptime(mes, "%Y-%m")
+    except ValueError:
+        return jsonify({"success": False, "message": "El mes debe ser AAAA-MM."}), 400
+    filas = [f.a_dict() for f in ConsumoWolkvoxDia.query
+             .filter(ConsumoWolkvoxDia.fecha.like(f"{mes}-%"))
+             .order_by(ConsumoWolkvoxDia.fecha).all()]
+    resumen = _gw.resumen_mes(filas)
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return jsonify({
+        "success": True,
+        "mes": mes,
+        "resumen": resumen,
+        "costos": _gw.calcular_costos(resumen["columnas"]["total"], _tarifas_wolkvox()),
+        "dias": filas,
+        "dias_esperados": len(_gw.dias_del_mes(mes, hoy - timedelta(days=1))),
+        "hoy": hoy.isoformat(),
+        "estado": _gastos_estado,
+    })
+
+
+@app.route("/api/gastos-wolkvox/actualizar", methods=["POST"])
+def gastos_wolkvox_actualizar():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return jsonify({"success": False, "message": "Copia de prueba: no se consultan reportes de Wolkvox."}), 403
+    datos = request.get_json(silent=True) or {}
+    mes = (datos.get("mes") or "").strip()
+    try:
+        datetime.strptime(mes, "%Y-%m")
+    except ValueError:
+        return jsonify({"success": False, "message": "El mes debe ser AAAA-MM."}), 400
+    incluir_hoy = bool(datos.get("incluir_hoy"))
+    if not _lanzar_gastos(mes, incluir_hoy=incluir_hoy, repetir_ayer=incluir_hoy):
+        return jsonify({"success": False, "message": "Ya hay una actualización en curso.",
+                        "estado": _gastos_estado}), 409
+    return jsonify({"success": True, "estado": _gastos_estado})
+
+
+@app.route("/api/gastos-wolkvox/estado")
+def gastos_wolkvox_estado():
+    return jsonify({"success": True, "estado": _gastos_estado})
+
+
+@app.route("/api/gastos-wolkvox/tarifas", methods=["POST"])
+def gastos_wolkvox_tarifas():
+    from database import TarifaWolkvox
+    datos = request.get_json(silent=True) or {}
+    try:
+        for it in datos.get("items", []):
+            tarifa = TarifaWolkvox.query.filter_by(clave=it.get("clave")).first()
+            if not tarifa:
+                continue
+            tarifa.valor = float(it.get("valor"))
+            if not tarifa.fuente and it.get("cantidad") is not None:
+                tarifa.cantidad = float(it.get("cantidad"))
+            if tarifa.valor < 0 or (tarifa.cantidad or 0) < 0:
+                raise ValueError("los valores no pueden ser negativos")
+        db.session.commit()
+    except (TypeError, ValueError) as e:
+        db.session.rollback()
+        return jsonify({"success": False, "message": f"Valor inválido: {e}"}), 400
+    log_gui_action("Gastos Wolkvox: tarifas actualizadas")
+    return jsonify({"success": True})
+
+
 # ==================== MAIN ====================
 
 if __name__ == "__main__":

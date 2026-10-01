@@ -343,6 +343,57 @@ class SaludoRobot(db.Model):
         }
 
 
+class ConsumoWolkvoxDia(db.Model):
+    """
+    Consumo de Wolkvox de un día en un servidor (pestaña Gastos Wolkvox).
+    Lo llena la tarea diaria con gastos_wolkvox.consumo_dia; el mes se arma
+    sumando días. asr_segundos es la suma de 'time' de diagram_7.
+    """
+    __tablename__ = 'consumo_wolkvox_dia'
+    __table_args__ = (db.UniqueConstraint('fecha', 'servidor', name='uq_consumo_wolkvox_fecha_servidor'),)
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    fecha = db.Column(db.String(10), nullable=False, index=True)
+    servidor = db.Column(db.String(80), nullable=False)
+    llamadas = db.Column(db.Integer, default=0, nullable=False)
+    ivr_minutos = db.Column(db.Float, default=0, nullable=False)
+    tts_creditos = db.Column(db.Float, default=0, nullable=False)
+    asr_segundos = db.Column(db.Float, default=0, nullable=False)
+    asr_reconocimientos = db.Column(db.Integer, default=0, nullable=False)
+    sms = db.Column(db.Integer, default=0, nullable=False)
+    nlp_creditos = db.Column(db.Float, default=0, nullable=False)
+    actualizado_en = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+
+    def a_dict(self):
+        from gastos_wolkvox import CAMPOS
+        datos = {c: getattr(self, c) or 0 for c in CAMPOS}
+        datos.update(fecha=self.fecha, servidor=self.servidor,
+                     actualizado_en=self.actualizado_en.strftime("%Y-%m-%d %H:%M") if self.actualizado_en else "")
+        return datos
+
+
+class TarifaWolkvox(db.Model):
+    """
+    Ítem de la tabla de costos de Wolkvox. Si fuente está vacía la cantidad es
+    fija (licencias, conector...) y se edita en la pestaña; si no, sale del
+    consumo del mes. Se siembra con gastos_wolkvox.ITEMS_DEFECTO.
+    """
+    __tablename__ = 'tarifas_wolkvox'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(40), nullable=False, unique=True)
+    nombre = db.Column(db.String(80), nullable=False)
+    fuente = db.Column(db.String(40), nullable=True)
+    cantidad = db.Column(db.Float, nullable=True)
+    valor = db.Column(db.Float, default=0, nullable=False)
+    orden = db.Column(db.Integer, default=0, nullable=False)
+    actualizado_en = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+
+    def a_dict(self):
+        return {"clave": self.clave, "nombre": self.nombre, "fuente": self.fuente,
+                "cantidad": self.cantidad, "valor": self.valor}
+
+
 class ProgramacionSms(db.Model):
     __tablename__ = 'programaciones_sms'
 

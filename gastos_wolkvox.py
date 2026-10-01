@@ -1,0 +1,172 @@
+"""
+gastos_wolkvox.py — Control de gastos de Wolkvox (consumo del mes × tarifa).
+
+Por cada servidor y día se piden a reports_manager.php estos reportes:
+
+  - diagram_1_1  ya viene totalizado por día: calls e ivr_minutes (coma decimal).
+  - diagram_8    una fila por TTS: se suman los credits.
+  - diagram_7    una fila por reconocimiento (ASR): se suma time, en segundos.
+                 La tarifa de ASR es por minuto: minutos = segundos / 60.
+  - cdr_3        una fila por SMS enviado: se cuentan las filas.
+  - cdr_8        NLP: se suman los créditos.
+
+Cuando un reporte no tiene registros, Wolkvox responde 404 con
+"Validate dates entered"; eso cuenta como 0, no como error.
+
+Los reportes por fila pesan (unas 15.000 filas por día y servidor), por eso se
+guarda el total de cada día y el mes se arma sumando días.
+
+Sin Flask ni base local: la función que hace el GET llega como parámetro.
+"""
+
+import calendar
+from datetime import date, datetime, timedelta
+
+# Servidores del control de gastos (nombre en config.json, columna en la tabla).
+SERVIDORES = [
+    ("operacion-interna", "Operación interna"),
+    ("qnt_digital", "Digital"),
+]
+
+# Campos guardados por día y servidor.
+CAMPOS = ["llamadas", "ivr_minutos", "tts_creditos", "asr_segundos", "asr_reconocimientos",
+          "sms", "nlp_creditos"]
+
+# Ítems de la tabla de costos. "fuente" = campo del consumo del mes que da la
+# cantidad (None = cantidad fija que se edita en la pestaña).
+ITEMS_DEFECTO = [
+    {"clave": "licencias", "nombre": "Licencias", "fuente": None, "cantidad": 4, "valor": 255601},
+    {"clave": "licencias_digitales", "nombre": "Licencias digitales", "fuente": None, "cantidad": 4, "valor": 54900},
+    {"clave": "whatsapp", "nombre": "Conector Whatsapp", "fuente": None, "cantidad": 1, "valor": 50000},
+    {"clave": "chatbot", "nombre": "Chatbot", "fuente": None, "cantidad": 0, "valor": 8.90},
+    {"clave": "nlp", "nombre": "NLP", "fuente": "nlp_creditos", "cantidad": None, "valor": 0.00217},
+    {"clave": "tts", "nombre": "TTS", "fuente": "tts_creditos", "cantidad": None, "valor": 0.164},
+    {"clave": "ivr", "nombre": "IVR", "fuente": "ivr_minutos", "cantidad": None, "valor": 36.34},
+    {"clave": "asr", "nombre": "ASR", "fuente": "asr_minutos", "cantidad": None, "valor": 160},
+    {"clave": "sms", "nombre": "SMS", "fuente": "sms", "cantidad": None, "valor": 5.2},
+]
+
+ENDPOINT = "{base}/api/v2/reports_manager.php?api={api}&date_ini={ini}&date_end={fin}"
+TIMEOUT_SEGUNDOS = 180
+SIN_DATOS = "validate dates entered"
+
+
+class ErrorConsumo(Exception):
+    """Un reporte de Wolkvox no se pudo leer; el día no se guarda."""
+
+
+def _numero(valor) -> float:
+    """'3475,22' / '356' / None -> float."""
+    texto = str(valor if valor is not None else "").strip().replace(",", ".")
+    try:
+        return float(texto) if texto else 0.0
+    except ValueError:
+        return 0.0
+
+
+def _base_url(servidor: dict) -> str:
+    url = (servidor.get("url") or "").strip().rstrip("/")
+    if not url.lower().startswith("http"):
+        raise ErrorConsumo(f"El servidor '{servidor.get('name')}' no tiene una URL válida ({url!r}).")
+    return url
+
+
+def _filas_reporte(servidor: dict, api: str, fecha: str, http_get) -> list:
+    """Filas de un reporte de un día. [] si Wolkvox dice que no hay registros."""
+    d = date.fromisoformat(fecha).strftime("%Y%m%d")
+    url = ENDPOINT.format(base=_base_url(servidor), api=api, ini=f"{d}000000", fin=f"{d}235959")
+    headers = {"wolkvox-token": servidor.get("token") or ""}
+    ultimo_error = ""
+    for _ in range(2):
+        try:
+            r = http_get(url, headers=headers, timeout=TIMEOUT_SEGUNDOS)
+        except Exception as e:
+            ultimo_error = f"sin respuesta ({e})"
+            continue
+        try:
+            datos = r.json()
+        except ValueError:
+            ultimo_error = f"HTTP {r.status_code}, respuesta no es JSON"
+            continue
+        if isinstance(datos, dict):
+            if SIN_DATOS in str(datos.get("msg", "")).lower():
+                return []
+            if r.status_code != 200 or datos.get("error"):
+                raise ErrorConsumo(f"{api}: HTTP {r.status_code} {datos.get('error') or ''} {datos.get('msg') or ''}".strip())
+            datos = datos.get("data", [])
+        return datos if isinstance(datos, list) else []
+    raise ErrorConsumo(f"{api}: {ultimo_error}")
+
+
+def consumo_dia(servidor: dict, fecha: str, http_get) -> dict:
+    """Totales de un día (AAAA-MM-DD) para un servidor. Lanza ErrorConsumo."""
+    ivr = _filas_reporte(servidor, "diagram_1_1", fecha, http_get)
+    tts = _filas_reporte(servidor, "diagram_8", fecha, http_get)
+    asr = _filas_reporte(servidor, "diagram_7", fecha, http_get)
+    sms = _filas_reporte(servidor, "cdr_3", fecha, http_get)
+    nlp = _filas_reporte(servidor, "cdr_8", fecha, http_get)
+    return {
+        "llamadas": int(sum(_numero(f.get("calls")) for f in ivr)),
+        "ivr_minutos": round(sum(_numero(f.get("ivr_minutes")) for f in ivr), 2),
+        "tts_creditos": sum(_numero(f.get("credits")) for f in tts),
+        "asr_segundos": sum(_numero(f.get("time")) for f in asr),
+        "asr_reconocimientos": len(asr),
+        "sms": len(sms),
+        "nlp_creditos": sum(_numero(f.get("total_credits", f.get("credits"))) for f in nlp),
+    }
+
+
+def dias_del_mes(mes: str, hasta: date) -> list:
+    """Días (AAAA-MM-DD) del mes 'AAAA-MM' que van hasta 'hasta' inclusive."""
+    anio, m = (int(x) for x in mes.split("-"))
+    ultimo = date(anio, m, calendar.monthrange(anio, m)[1])
+    fin = min(ultimo, hasta)
+    dia, dias = date(anio, m, 1), []
+    while dia <= fin:
+        dias.append(dia.isoformat())
+        dia += timedelta(days=1)
+    return dias
+
+
+def resumen_mes(filas: list) -> dict:
+    """
+    filas: dicts con servidor + CAMPOS (uno por día y servidor).
+    Devuelve por columna (cada servidor y 'total') los totales del mes,
+    los minutos de ASR y el promedio por llamada.
+    """
+    columnas = {nombre: dict.fromkeys(CAMPOS, 0) for nombre, _ in SERVIDORES}
+    columnas["total"] = dict.fromkeys(CAMPOS, 0)
+    dias = {nombre: 0 for nombre, _ in SERVIDORES}
+    for f in filas:
+        if f["servidor"] not in columnas:
+            continue
+        dias[f["servidor"]] += 1
+        for c in CAMPOS:
+            columnas[f["servidor"]][c] += f.get(c) or 0
+            columnas["total"][c] += f.get(c) or 0
+    for col in columnas.values():
+        col["asr_minutos"] = col["asr_segundos"] / 60
+        col["prom_llamada_min"] = col["ivr_minutos"] / col["llamadas"] if col["llamadas"] else 0
+        col["prom_llamada_seg"] = col["prom_llamada_min"] * 60
+    return {"columnas": columnas, "dias": dias}
+
+
+def calcular_costos(total: dict, items: list) -> dict:
+    """total: columna 'total' de resumen_mes. items: dicts como ITEMS_DEFECTO."""
+    filas, suma = [], 0.0
+    for it in items:
+        cantidad = total.get(it["fuente"], 0) if it.get("fuente") else (it.get("cantidad") or 0)
+        valor = it.get("valor") or 0
+        subtotal = cantidad * valor
+        suma += subtotal
+        filas.append({**it, "cantidad": cantidad, "valor": valor, "total": subtotal})
+    return {"items": filas, "total": suma}
+
+
+def dias_pendientes(mes: str, guardados: set, hoy: date) -> list:
+    """Días del mes ya cerrados (antes de hoy) que no están en 'guardados'."""
+    return [d for d in dias_del_mes(mes, hoy - timedelta(days=1)) if d not in guardados]
+
+
+def mes_actual(ahora: datetime) -> str:
+    return ahora.strftime("%Y-%m")

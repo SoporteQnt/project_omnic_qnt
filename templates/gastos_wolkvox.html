@@ -1,0 +1,224 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Gastos Wolkvox{% endblock %}
+{% block page_title %}Gastos Wolkvox{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Consumo acumulado del mes × tarifa, Operación interna y Digital</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Gastos Wolkvox</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .gw-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .gw-filtros .form-group { margin-bottom: 0; }
+  .gw-total { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; margin-bottom: 14px; }
+  .gw-total .valor { font-size: 2rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .gw-total .detalle { font-size: .85rem; color: #6c757d; }
+  .gw-tabla td.num, .gw-tabla th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .gw-tabla tr.grupo td { font-weight: 600; background: rgba(0,0,0,.03); }
+  .gw-tabla tr.total td { font-weight: 700; border-top: 2px solid #adb5bd; }
+  .gw-tabla .sub { font-size: .8rem; color: #6c757d; }
+  .gw-tabla input.form-control-sm { max-width: 130px; margin-left: auto; text-align: right; }
+  .gw-dias { max-height: 420px; overflow-y: auto; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fas fa-calendar-alt mr-1"></i> Mes</h3>
+  </div>
+  <div class="card-body">
+    <div class="gw-filtros">
+      <div class="form-group">
+        <label for="gwMes">Mes</label>
+        <input type="month" id="gwMes" class="form-control" value="{{ mes_actual }}">
+      </div>
+      <button type="button" class="btn btn-outline-primary" id="gwCompletar">
+        <i class="fas fa-cloud-download-alt mr-1"></i> Completar días que faltan
+      </button>
+      <button type="button" class="btn btn-outline-secondary" id="gwHoy">
+        <i class="fas fa-clock mr-1"></i> Traer ayer y hoy (parcial)
+      </button>
+    </div>
+    <div id="gwEstado" class="text-muted mt-2 small"></div>
+    <div class="text-muted mt-1 small">
+      Se actualiza solo todos los días a las 06:00 con el día anterior. Cada día tarda alrededor de un minuto.
+    </div>
+  </div>
+</div>
+
+<div class="card card-outline card-success">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fas fa-dollar-sign mr-1"></i> Costo del mes</h3>
+  </div>
+  <div class="card-body">
+    <div class="gw-total">
+      <div class="valor" id="gwTotal">…</div>
+      <div class="detalle" id="gwCobertura"></div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm gw-tabla mb-2">
+        <thead><tr><th>Ítem</th><th class="num">Cantidad</th><th class="num">Valor unitario</th><th class="num">Total</th></tr></thead>
+        <tbody id="gwCostos"></tbody>
+      </table>
+    </div>
+    <button type="button" class="btn btn-success btn-sm" id="gwGuardar"><i class="fas fa-save mr-1"></i> Guardar tarifas</button>
+    <span class="small text-muted ml-2">Las cantidades en blanco salen del consumo; las fijas (licencias, conector, chatbot) se editan aquí. Las tarifas valen para todos los meses.</span>
+  </div>
+</div>
+
+<div class="card card-outline card-info">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fas fa-chart-bar mr-1"></i> Consumo del mes</h3>
+  </div>
+  <div class="card-body">
+    <div class="table-responsive">
+      <table class="table table-sm gw-tabla">
+        <thead>
+          <tr><th>Reporte</th><th>Concepto</th>
+            {% for _n, etiqueta in servidores %}<th class="num">{{ etiqueta }}</th>{% endfor %}
+            <th class="num">Total</th></tr>
+        </thead>
+        <tbody id="gwConsumo"></tbody>
+      </table>
+    </div>
+    <div class="small text-muted">
+      ASR: la API de Wolkvox (Diagram reports 7) trae cada reconocimiento con un tiempo entero (5 s) y aquí se suman los
+      segundos ÷ 60. La pantalla de Wolkvox suma la duración con decimales, por eso su total sale cerca de un 2 % más alto
+      (30/09 Operación interna: 821,08 min aquí contra 837,51 min en Wolkvox).
+    </div>
+  </div>
+</div>
+
+<div class="card card-outline card-secondary">
+  <details>
+    <summary class="card-header" style="cursor:pointer;"><i class="fas fa-list mr-1"></i> Detalle por día</summary>
+    <div class="card-body gw-dias">
+      <table class="table table-sm gw-tabla">
+        <thead><tr><th>Fecha</th><th>Servidor</th><th class="num">Llamadas</th><th class="num">IVR min</th>
+          <th class="num">TTS créditos</th><th class="num">ASR min</th><th class="num">SMS</th><th class="num">NLP</th><th>Actualizado</th></tr></thead>
+        <tbody id="gwDias"></tbody>
+      </table>
+    </div>
+  </details>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const SERVIDORES = {{ servidores | tojson }};
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n, dec = 0) => Number(n || 0).toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const pesos = (n, dec = 0) => '$' + fmt(n, dec);
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  let sondeo = null;
+
+  const FILAS_CONSUMO = [
+    { grupo: 'IVR' },
+    { rep: 'Diagram reports 1.1', con: 'Minutos', campo: 'ivr_minutos', dec: 2 },
+    { rep: 'Diagram reports 1.1', con: 'Llamadas', campo: 'llamadas' },
+    { rep: 'Fórmula', con: 'Prom. llamada (min)', campo: 'prom_llamada_min', dec: 4 },
+    { rep: 'Fórmula', con: 'Prom. llamada (seg)', campo: 'prom_llamada_seg', dec: 2 },
+    { grupo: 'SMS' },
+    { rep: 'CDR 3', con: 'SMS enviados', campo: 'sms' },
+    { grupo: 'IA' },
+    { rep: 'CDR 8', con: 'NLP (créditos)', campo: 'nlp_creditos', dec: 2 },
+    { rep: 'Diagram reports 8', con: 'TTS (créditos)', campo: 'tts_creditos' },
+    { rep: 'Diagram reports 7', con: 'ASR (minutos)', campo: 'asr_minutos', dec: 2 },
+    { rep: 'Diagram reports 7', con: 'ASR (segundos API)', campo: 'asr_segundos', sub: true },
+    { rep: 'Diagram reports 7', con: 'ASR (reconocimientos)', campo: 'asr_reconocimientos', sub: true },
+  ];
+  const DEC_CANTIDAD = { ivr: 2, asr: 2, nlp: 2 };
+
+  function pintar(d) {
+    const cols = [...SERVIDORES.map(s => s[0]), 'total'];
+    $('gwConsumo').innerHTML = FILAS_CONSUMO.map(f => f.grupo
+      ? `<tr class="grupo"><td colspan="${cols.length + 2}">${f.grupo}</td></tr>`
+      : `<tr class="${f.sub ? 'sub' : ''}"><td class="${f.sub ? 'sub' : ''}">${f.rep}</td><td class="${f.sub ? 'sub' : ''}">${f.con}</td>` +
+        cols.map(c => `<td class="num ${f.sub ? 'sub' : ''}">${fmt(d.resumen.columnas[c][f.campo], f.dec || 0)}</td>`).join('') + '</tr>'
+    ).join('');
+
+    $('gwCostos').innerHTML = d.costos.items.map(it => {
+      const cantidad = it.fuente
+        ? fmt(it.cantidad, DEC_CANTIDAD[it.clave] || 0)
+        : `<input type="number" step="any" min="0" class="form-control form-control-sm" data-clave="${esc(it.clave)}" data-campo="cantidad" value="${it.cantidad}">`;
+      return `<tr><td>${esc(it.nombre)}</td><td class="num">${cantidad}</td>
+        <td class="num"><input type="number" step="any" min="0" class="form-control form-control-sm" data-clave="${esc(it.clave)}" data-campo="valor" value="${it.valor}"></td>
+        <td class="num">${pesos(it.total, 2)}</td></tr>`;
+    }).join('') + `<tr class="total"><td colspan="3">Total</td><td class="num">${pesos(d.costos.total, 2)}</td></tr>`;
+    $('gwTotal').textContent = pesos(d.costos.total);
+
+    const nombres = Object.fromEntries(SERVIDORES);
+    const dias = d.resumen.dias;
+    const hoyParcial = d.dias.some(x => x.fecha === d.hoy);
+    $('gwCobertura').textContent = SERVIDORES.map(([n, e]) => `${e}: ${dias[n]} día(s)`).join(' · ') +
+      ` de ${d.dias_esperados} cerrado(s) en el mes` + (hoyParcial ? ' · incluye hoy (parcial)' : '');
+
+    $('gwDias').innerHTML = d.dias.map(x => `<tr><td>${x.fecha}${x.fecha === d.hoy ? ' <span class="badge badge-warning bg-warning">parcial</span>' : ''}</td>
+      <td>${esc(nombres[x.servidor] || x.servidor)}</td><td class="num">${fmt(x.llamadas)}</td><td class="num">${fmt(x.ivr_minutos, 2)}</td>
+      <td class="num">${fmt(x.tts_creditos)}</td><td class="num">${fmt(x.asr_segundos / 60, 2)}</td><td class="num">${fmt(x.sms)}</td>
+      <td class="num">${fmt(x.nlp_creditos, 2)}</td><td class="sub">${esc(x.actualizado_en)}</td></tr>`).join('')
+      || '<tr><td colspan="9" class="text-muted">Sin días guardados para este mes.</td></tr>';
+    pintarEstado(d.estado);
+  }
+
+  function pintarEstado(e) {
+    const corriendo = e && e.corriendo;
+    $('gwCompletar').disabled = $('gwHoy').disabled = !!corriendo;
+    if (!e || (!corriendo && !e.mensaje)) { $('gwEstado').textContent = ''; return; }
+    $('gwEstado').className = 'mt-2 small ' + (corriendo ? 'text-primary' : e.ok ? 'text-success' : 'text-danger');
+    $('gwEstado').textContent = corriendo
+      ? `⏳ ${e.mensaje} (desde ${e.inicio})`
+      : `Última actualización (${e.fin || ''}): ${e.mensaje}`;
+    if (corriendo && !sondeo) sondeo = setInterval(revisarEstado, 5000);
+    if (!corriendo && sondeo) { clearInterval(sondeo); sondeo = null; cargar(); }
+  }
+
+  async function revisarEstado() {
+    try { const r = await fetch('/api/gastos-wolkvox/estado'); pintarEstado((await r.json()).estado); } catch (_) {}
+  }
+
+  async function cargar() {
+    try {
+      const r = await fetch('/api/gastos-wolkvox/resumen?mes=' + encodeURIComponent($('gwMes').value));
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+      pintar(d);
+    } catch (e) {
+      $('gwEstado').className = 'mt-2 small text-danger';
+      $('gwEstado').textContent = 'Error: ' + e.message;
+    }
+  }
+
+  async function actualizar(incluirHoy) {
+    const r = await fetch('/api/gastos-wolkvox/actualizar', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mes: $('gwMes').value, incluir_hoy: incluirHoy }),
+    });
+    const d = await r.json();
+    if (!d.success && !d.estado) { $('gwEstado').className = 'mt-2 small text-danger'; $('gwEstado').textContent = d.message; return; }
+    pintarEstado(d.estado);
+  }
+
+  async function guardarTarifas() {
+    const items = {};
+    document.querySelectorAll('#gwCostos input[data-clave]').forEach(i => {
+      (items[i.dataset.clave] ||= { clave: i.dataset.clave })[i.dataset.campo] = i.value;
+    });
+    const r = await fetch('/api/gastos-wolkvox/tarifas', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: Object.values(items) }),
+    });
+    const d = await r.json();
+    $('gwEstado').className = 'mt-2 small ' + (d.success ? 'text-success' : 'text-danger');
+    $('gwEstado').textContent = d.success ? 'Tarifas guardadas.' : d.message;
+    if (d.success) cargar();
+  }
+
+  $('gwMes').addEventListener('change', cargar);
+  $('gwCompletar').addEventListener('click', () => actualizar(false));
+  $('gwHoy').addEventListener('click', () => actualizar(true));
+  $('gwGuardar').addEventListener('click', guardarTarifas);
+  cargar();
+})();
+</script>
+{% endblock %}
