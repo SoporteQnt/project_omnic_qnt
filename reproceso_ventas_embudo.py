@@ -39,7 +39,11 @@ TABLA_TEMPORAL = f"{bp.PROJECT_ID}.Operacion_Analitica.tmp_reproceso_ventas_embu
 
 
 def calcular_ventas_dia(fecha: str, client) -> pd.DataFrame:
-    """Una fila por CONN_ID con Venta_Humano_Identificado y Valor_Acuerdo."""
+    """Una fila por CONN_ID + servidor con Venta_Humano_Identificado y Valor_Acuerdo.
+
+    El mismo CONN_ID puede existir en dos servidores (son llamadas distintas):
+    por eso la llave incluye el servidor.
+    """
     # Si Google Drive (G:) se desconecta, leer_cdr_excel diría "no existe la
     # carpeta" y el día pasaría como sin CDR: mejor fallar y poder repetirlo.
     if not os.path.isdir(bp.BASE_DIR_DRIVE):
@@ -57,6 +61,7 @@ def calcular_ventas_dia(fecha: str, client) -> pd.DataFrame:
         "CONN_ID": df_cdr["CONN_ID"].astype(str).str.lstrip("'")
                    .replace({"nan": None, "None": None, "": None}),
         "Fecha_dia": fecha,
+        "servidor": df_cdr["servidor"].astype(str),
     })
 
     df_venta = bp._run_query(client, bp.sql_ventas(fecha))
@@ -68,7 +73,7 @@ def calcular_ventas_dia(fecha: str, client) -> pd.DataFrame:
     df = df[df["CONN_ID"].notna()]
 
     return (
-        df.groupby("CONN_ID", as_index=False)
+        df.groupby(["CONN_ID", "servidor"], as_index=False)
         .agg(Venta_Humano_Identificado=("Venta_Humano_Identificado", "max"),
              Valor_Acuerdo=("Valor_Acuerdo", "max"))
     )
@@ -83,6 +88,7 @@ def actualizar_ventas_dia(fecha: str, client) -> dict:
         write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
         schema=[
             bigquery.SchemaField("CONN_ID", "STRING"),
+            bigquery.SchemaField("servidor", "STRING"),
             bigquery.SchemaField("Venta_Humano_Identificado", "INTEGER"),
             bigquery.SchemaField("Valor_Acuerdo", "FLOAT"),
         ],
@@ -94,7 +100,9 @@ def actualizar_ventas_dia(fecha: str, client) -> dict:
         USING `{TABLA_TEMPORAL}` S
         -- En abril/mayo la tabla guardó algunos CONN_ID con un apóstrofo
         -- inicial ('ivr....), residuo de Excel.
+        -- servidor viene vacío en las filas más viejas de la tabla.
         ON T.Fecha_dia = '{fecha}' AND LTRIM(T.CONN_ID, "'") = S.CONN_ID
+           AND (T.servidor IS NULL OR T.servidor = S.servidor)
         WHEN MATCHED THEN UPDATE SET
             Venta_Humano_Identificado = S.Venta_Humano_Identificado,
             Valor_Acuerdo = S.Valor_Acuerdo
