@@ -17,6 +17,34 @@
   .gw-tabla .sub { font-size: .8rem; color: #6c757d; }
   .gw-tabla input.form-control-sm { max-width: 130px; margin-left: auto; text-align: right; }
   .gw-dias { max-height: 420px; overflow-y: auto; }
+
+  /* Uso diario: paleta categórica de referencia (orden fijo por servicio). */
+  .gw-viz {
+    --serie-tts: #2a78d6; --serie-ivr: #eb6834; --serie-asr: #1baf7a;
+    --serie-sms: #eda100; --serie-nlp: #e87ba4; --serie-fijos: #008300;
+    --superficie: #ffffff; --grilla: #eceef3; --eje: #8890A8;
+  }
+  .gw-cabecera { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; margin-bottom: 8px; }
+  .gw-cabecera .nota { font-size: .8rem; color: var(--text-muted); max-width: 640px; }
+  .gw-hero { border: 1px solid var(--border); border-radius: 8px; padding: 10px 16px; min-width: 240px; }
+  .gw-hero .etq { font-size: .85rem; font-weight: 600; color: var(--text-primary); }
+  .gw-hero .per { font-size: .75rem; color: var(--text-muted); }
+  .gw-hero .valor { font-size: 1.8rem; font-weight: 700; line-height: 1.2; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .gw-grafico { position: relative; width: 100%; }
+  .gw-grafico svg { display: block; width: 100%; overflow: visible; }
+  .gw-grafico text { font-size: 11px; fill: var(--eje); font-variant-numeric: tabular-nums; }
+  .gw-grafico .seg { stroke: var(--superficie); stroke-width: 1; }
+  .gw-grafico .zona { fill: transparent; cursor: default; }
+  .gw-grafico .zona:hover, .gw-grafico .zona.activa { fill: rgba(28,35,51,.05); }
+  .gw-tooltip { position: fixed; pointer-events: none; background: #1C2333; color: #fff; font-size: .8rem; padding: 8px 10px;
+                border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; z-index: 1000; min-width: 200px; }
+  .gw-tooltip .fila { display: flex; align-items: center; gap: 6px; }
+  .gw-tooltip .fila .num { margin-left: auto; padding-left: 12px; font-variant-numeric: tabular-nums; }
+  .gw-tooltip .tot { border-top: 1px solid rgba(255,255,255,.25); margin-top: 4px; padding-top: 4px; font-weight: 700; }
+  .gw-muestra { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+  .gw-servicios td { vertical-align: middle; }
+  .gw-servicios .nombre { display: flex; align-items: center; gap: 8px; }
+  .gw-servicios .sub { font-size: .8rem; color: var(--text-muted); }
 </style>
 {% endblock %}
 
@@ -31,6 +59,21 @@
         <label for="gwMes">Mes</label>
         <input type="month" id="gwMes" class="form-control" value="{{ mes_actual }}">
       </div>
+      <div class="form-group">
+        <label for="gwDesde">Desde</label>
+        <input type="date" id="gwDesde" class="form-control">
+      </div>
+      <div class="form-group">
+        <label for="gwHasta">Hasta</label>
+        <input type="date" id="gwHasta" class="form-control">
+      </div>
+      <div class="form-group">
+        <label for="gwServidor">Servidor</label>
+        <select id="gwServidor" class="form-control">
+          <option value="">Todos</option>
+          {% for nombre, etiqueta in servidores %}<option value="{{ nombre }}">{{ etiqueta }}</option>{% endfor %}
+        </select>
+      </div>
       <button type="button" class="btn btn-outline-primary" id="gwCompletar">
         <i class="fas fa-cloud-download-alt mr-1"></i> Completar días que faltan
       </button>
@@ -44,6 +87,29 @@
     </div>
   </div>
 </div>
+
+<div class="card card-outline card-info gw-viz">
+  <div class="card-body">
+    <div class="gw-cabecera">
+      <div>
+        <h3 class="card-title mb-1" style="float:none;"><i class="fas fa-chart-bar mr-1"></i> Uso diario de la plataforma Wolkvox</h3>
+        <div class="nota">Costo por día = consumo guardado × tarifa. Los fijos (licencias y conector) se reparten por igual entre los
+          días del mes y solo se suman con "Todos" los servidores. ASR viene de nuestros datos (Wolkvox reporta fallas en el suyo).</div>
+      </div>
+      <div class="gw-hero">
+        <div class="etq">Total del período</div>
+        <div class="per" id="gwHeroPeriodo"></div>
+        <div class="valor" id="gwHeroTotal">…</div>
+      </div>
+    </div>
+    <div class="gw-grafico" id="gwGrafico" role="img" aria-label="Costo diario por servicio"></div>
+    <table class="table table-sm gw-tabla gw-servicios mt-3 mb-0">
+      <thead><tr><th style="width:36px;"></th><th>Servicio</th><th class="num">Cantidad</th><th class="num">Costo</th><th class="num">% del período</th></tr></thead>
+      <tbody id="gwServicios"></tbody>
+    </table>
+  </div>
+</div>
+<div class="gw-tooltip" id="gwTooltip"></div>
 
 <div class="card card-outline card-success">
   <div class="card-header">
@@ -130,6 +196,7 @@
   const DEC_CANTIDAD = { ivr: 2, asr: 2, nlp: 2 };
 
   function pintar(d) {
+    datos = d;
     const cols = [...SERVIDORES.map(s => s[0]), 'total'];
     $('gwConsumo').innerHTML = FILAS_CONSUMO.map(f => f.grupo
       ? `<tr class="grupo"><td colspan="${cols.length + 2}">${f.grupo}</td></tr>`
@@ -159,6 +226,7 @@
       <td class="num">${fmt(x.nlp_creditos, 2)}</td><td class="sub">${esc(x.actualizado_en)}</td></tr>`).join('')
       || '<tr><td colspan="9" class="text-muted">Sin días guardados para este mes.</td></tr>';
     pintarEstado(d.estado);
+    pintarUso();
   }
 
   function pintarEstado(e) {
@@ -214,10 +282,226 @@
     if (d.success) cargar();
   }
 
-  $('gwMes').addEventListener('change', cargar);
+  // ---------- Uso diario (gráfico + servicios), con filtros de días y servidor ----------
+  const SERIES = [
+    { k: 'tts', nombre: 'TTS', unidad: 'créditos', dec: 0, color: 'var(--serie-tts)', cant: f => f.tts_creditos },
+    { k: 'ivr', nombre: 'IVR', unidad: 'min', dec: 2, color: 'var(--serie-ivr)', cant: f => f.ivr_minutos },
+    { k: 'asr', nombre: 'ASR', unidad: 'min', dec: 2, color: 'var(--serie-asr)', cant: f => f.asr_segundos / 60 },
+    { k: 'sms', nombre: 'SMS', unidad: 'enviados', dec: 0, color: 'var(--serie-sms)', cant: f => f.sms },
+    { k: 'nlp', nombre: 'NLP', unidad: 'créditos', dec: 2, color: 'var(--serie-nlp)', cant: f => f.nlp_creditos },
+    { k: 'fijos', nombre: 'Licencias y conector', unidad: 'días', dec: 0, color: 'var(--serie-fijos)', fijo: true },
+  ];
+  const ocultas = new Set();
+  const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  let datos = null;
+
+  function limitesMes(mes) {
+    const [a, m] = mes.split('-').map(Number);
+    const ultimo = new Date(a, m, 0).getDate();
+    return { ini: `${mes}-01`, fin: `${mes}-${String(ultimo).padStart(2, '0')}`, dias: ultimo };
+  }
+
+  function reiniciarRango() {
+    const l = limitesMes($('gwMes').value);
+    for (const id of ['gwDesde', 'gwHasta']) { $(id).min = l.ini; $(id).max = l.fin; }
+    $('gwDesde').value = l.ini; $('gwHasta').value = l.fin;
+  }
+
+  function diasDelRango() {
+    const l = limitesMes(datos.mes);
+    let desde = $('gwDesde').value || l.ini, hasta = $('gwHasta').value || l.fin;
+    if (desde < l.ini || desde > l.fin) desde = l.ini;
+    if (hasta < l.ini || hasta > l.fin) hasta = l.fin;
+    if (desde > hasta) [desde, hasta] = [hasta, desde];
+    const dias = [];
+    for (let d = Number(desde.slice(8)); d <= Number(hasta.slice(8)); d++) dias.push(`${datos.mes}-${String(d).padStart(2, '0')}`);
+    return dias;
+  }
+
+  // Por día: cantidad y costo de cada servicio para el servidor elegido.
+  function calcularUso() {
+    const tarifa = Object.fromEntries(datos.costos.items.map(i => [i.clave, i.valor]));
+    const fijosMes = datos.costos.items.filter(i => !i.fuente).reduce((s, i) => s + i.total, 0);
+    const servidor = $('gwServidor').value;
+    const diasMes = limitesMes(datos.mes).dias;
+    const conDatos = new Set();
+    const porDia = diasDelRango().map(fecha => {
+      const filas = datos.dias.filter(f => f.fecha === fecha && (!servidor || f.servidor === servidor));
+      if (filas.length) conDatos.add(fecha);
+      const valores = {};
+      for (const s of SERIES) {
+        if (s.fijo) {
+          const aplica = !servidor && filas.length > 0;
+          valores[s.k] = { cant: aplica ? 1 : 0, costo: aplica ? fijosMes / diasMes : 0 };
+        } else {
+          const cant = filas.reduce((t, f) => t + (s.cant(f) || 0), 0);
+          valores[s.k] = { cant, costo: cant * (tarifa[s.k] || 0) };
+        }
+      }
+      return { fecha, valores };
+    });
+    return { porDia, conDatos };
+  }
+
+  function pesosCortos(n) {
+    if (n >= 1e6) return '$' + fmt(n / 1e6, 1) + ' M';
+    if (n >= 1e3) return '$' + fmt(n / 1e3, 0) + ' mil';
+    return '$' + fmt(n, 0);
+  }
+
+  function pasoBonito(max, n = 5) {
+    const bruto = max / n, pot = Math.pow(10, Math.floor(Math.log10(bruto)));
+    const f = bruto / pot;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * pot;
+  }
+
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, attrs, padre) {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (padre) padre.appendChild(e);
+    return e;
+  }
+
+  function dibujarGrafico(uso) {
+    const caja = $('gwGrafico');
+    caja.textContent = '';
+    const visibles = SERIES.filter(s => !ocultas.has(s.k));
+    const totalDia = d => visibles.reduce((t, s) => t + d.valores[s.k].costo, 0);
+    const W = Math.max(caja.clientWidth, 320), H = 300;
+    const m = { izq: 72, der: 8, arr: 10, aba: 26 };
+    const ancho = W - m.izq - m.der, alto = H - m.arr - m.aba;
+    const maxDia = Math.max(0, ...uso.porDia.map(totalDia));
+    const paso = maxDia > 0 ? pasoBonito(maxDia) : 1;
+    const tope = Math.max(paso, Math.ceil(maxDia / paso) * paso);
+    const y = v => m.arr + alto - (v / tope) * alto;
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, height: H }, caja);
+    const defs = el('defs', {}, svg);
+
+    for (let v = 0; v <= tope + 1e-9; v += paso) {
+      el('line', { x1: m.izq, x2: W - m.der, y1: y(v), y2: y(v), stroke: 'var(--grilla)', 'stroke-width': 1 }, svg);
+      el('text', { x: m.izq - 8, y: y(v) + 4, 'text-anchor': 'end' }, svg).textContent = pesosCortos(v);
+    }
+
+    const n = uso.porDia.length, banda = ancho / Math.max(n, 1);
+    const barra = Math.max(4, Math.min(banda * 0.72, 44));
+    const cadaCuanto = banda < 16 ? 2 : 1;
+    uso.porDia.forEach((d, i) => {
+      const x0 = m.izq + i * banda, xb = x0 + (banda - barra) / 2;
+      const total = totalDia(d);
+      if (total > 0) {
+        // Recorte con esquinas redondeadas solo arriba (el rect baja 4px bajo la base).
+        const id = `gwClip${i}`;
+        el('rect', { x: xb, y: y(total), width: barra, height: y(0) - y(total) + 4, rx: 4 }, el('clipPath', { id }, defs));
+        const g = el('g', { 'clip-path': `url(#${id})` }, svg);
+        let base = 0;
+        for (const s of visibles) {
+          const c = d.valores[s.k].costo;
+          if (c <= 0) continue;
+          el('rect', { class: 'seg', x: xb, y: y(base + c), width: barra, height: Math.max(0, y(base) - y(base + c)), fill: s.color }, g);
+          base += c;
+        }
+      }
+      if (i % cadaCuanto === 0) {
+        el('text', { x: x0 + banda / 2, y: H - 8, 'text-anchor': 'middle' }, svg).textContent = String(Number(d.fecha.slice(8)));
+      }
+      const zona = el('rect', { class: 'zona', x: x0, y: m.arr, width: banda, height: alto, tabindex: 0 }, svg);
+      const mostrar = (ev) => mostrarTooltip(ev, d, visibles, uso.conDatos.has(d.fecha), zona);
+      zona.addEventListener('pointermove', mostrar);
+      zona.addEventListener('focus', mostrar);
+      zona.addEventListener('pointerleave', ocultarTooltip);
+      zona.addEventListener('blur', ocultarTooltip);
+    });
+    el('line', { x1: m.izq, x2: W - m.der, y1: y(0), y2: y(0), stroke: 'var(--eje)', 'stroke-width': 1 }, svg);
+  }
+
+  function mostrarTooltip(ev, d, visibles, hayDatos, zona) {
+    const t = $('gwTooltip');
+    t.textContent = '';
+    const [a, mm, dd] = d.fecha.split('-');
+    const tit = document.createElement('div');
+    tit.style.fontWeight = '600'; tit.style.marginBottom = '4px';
+    tit.textContent = `${Number(dd)} ${MESES[Number(mm) - 1]} ${a}`;
+    t.appendChild(tit);
+    if (!hayDatos) {
+      const v = document.createElement('div'); v.textContent = 'Sin datos guardados'; t.appendChild(v);
+    }
+    let total = 0;
+    for (const s of [...visibles].reverse()) {
+      const c = d.valores[s.k].costo;
+      total += c;
+      if (c <= 0) continue;
+      const f = document.createElement('div'); f.className = 'fila';
+      const mu = document.createElement('span'); mu.className = 'gw-muestra'; mu.style.background = s.color;
+      const no = document.createElement('span'); no.textContent = s.nombre;
+      const nu = document.createElement('span'); nu.className = 'num'; nu.textContent = pesos(c);
+      f.append(mu, no, nu); t.appendChild(f);
+    }
+    if (hayDatos) {
+      const f = document.createElement('div'); f.className = 'fila tot';
+      const no = document.createElement('span'); no.textContent = 'Total';
+      const nu = document.createElement('span'); nu.className = 'num'; nu.textContent = pesos(total);
+      f.append(no, nu); t.appendChild(f);
+    }
+    document.querySelectorAll('#gwGrafico .zona.activa').forEach(z => z.classList.remove('activa'));
+    zona.classList.add('activa');
+    t.style.display = 'block';
+    const r = zona.getBoundingClientRect();
+    const px = ev.clientX ?? (r.left + r.width / 2), py = ev.clientY ?? (r.top + 40);
+    const izq = px + 14 + t.offsetWidth > window.innerWidth ? px - 14 - t.offsetWidth : px + 14;
+    t.style.left = `${Math.max(4, izq)}px`;
+    t.style.top = `${Math.max(4, py - t.offsetHeight / 2)}px`;
+  }
+
+  function ocultarTooltip() {
+    $('gwTooltip').style.display = 'none';
+    document.querySelectorAll('#gwGrafico .zona.activa').forEach(z => z.classList.remove('activa'));
+  }
+
+  function pintarServicios(uso) {
+    const tot = Object.fromEntries(SERIES.map(s => [s.k, { cant: 0, costo: 0 }]));
+    uso.porDia.forEach(d => SERIES.forEach(s => { tot[s.k].cant += d.valores[s.k].cant; tot[s.k].costo += d.valores[s.k].costo; }));
+    const totalVisible = SERIES.filter(s => !ocultas.has(s.k)).reduce((t, s) => t + tot[s.k].costo, 0);
+    $('gwServicios').innerHTML = SERIES.map(s => {
+      const c = tot[s.k];
+      const pct = totalVisible && !ocultas.has(s.k) ? fmt(c.costo / totalVisible * 100, 1) + ' %' : '—';
+      return `<tr><td><input type="checkbox" class="form-check-input position-static ml-1" data-serie="${s.k}" ${ocultas.has(s.k) ? '' : 'checked'}
+          aria-label="Mostrar ${esc(s.nombre)}"></td>
+        <td><span class="nombre"><span class="gw-muestra" style="background:${s.color}"></span>${esc(s.nombre)}</span></td>
+        <td class="num">${fmt(c.cant, s.dec)} <span class="sub">${s.unidad}</span></td>
+        <td class="num">${pesos(c.costo)}</td><td class="num sub">${pct}</td></tr>`;
+    }).join('') + `<tr class="total"><td></td><td>Total seleccionado</td><td></td><td class="num">${pesos(totalVisible)}</td><td></td></tr>`;
+    $('gwServicios').querySelectorAll('input[data-serie]').forEach(i => i.addEventListener('change', () => {
+      i.checked ? ocultas.delete(i.dataset.serie) : ocultas.add(i.dataset.serie);
+      pintarUso();
+    }));
+    return totalVisible;
+  }
+
+  function pintarUso() {
+    if (!datos) return;
+    const uso = calcularUso();
+    dibujarGrafico(uso);
+    const total = pintarServicios(uso);
+    const dias = uso.porDia.map(d => d.fecha);
+    const servidor = $('gwServidor');
+    const mes = MESES[Number(datos.mes.slice(5)) - 1];
+    $('gwHeroTotal').textContent = pesos(total, 2);
+    $('gwHeroPeriodo').textContent = dias.length
+      ? `${Number(dias[0].slice(8))}–${Number(dias[dias.length - 1].slice(8))} ${mes} ${datos.mes.slice(0, 4)} · ${servidor.options[servidor.selectedIndex].text}`
+        + ` · ${uso.conDatos.size} día(s) con datos`
+      : '';
+  }
+
+  let esperaRedimension = null;
+  window.addEventListener('resize', () => { clearTimeout(esperaRedimension); esperaRedimension = setTimeout(pintarUso, 150); });
+  ['gwDesde', 'gwHasta', 'gwServidor'].forEach(id => $(id).addEventListener('change', pintarUso));
+
+  $('gwMes').addEventListener('change', () => { reiniciarRango(); cargar(); });
   $('gwCompletar').addEventListener('click', () => actualizar(false));
   $('gwHoy').addEventListener('click', () => actualizar(true));
   $('gwGuardar').addEventListener('click', guardarTarifas);
+  reiniciarRango();
   cargar();
 })();
 </script>

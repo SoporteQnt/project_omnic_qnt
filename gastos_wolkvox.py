@@ -40,7 +40,7 @@ ITEMS_DEFECTO = [
     {"clave": "whatsapp", "nombre": "Conector Whatsapp", "fuente": None, "cantidad": 1, "valor": 50000},
     {"clave": "chatbot", "nombre": "Chatbot", "fuente": None, "cantidad": 0, "valor": 8.90},
     {"clave": "nlp", "nombre": "NLP", "fuente": "nlp_creditos", "cantidad": None, "valor": 0.00217},
-    {"clave": "tts", "nombre": "TTS", "fuente": "tts_creditos", "cantidad": None, "valor": 0.164},
+    {"clave": "tts", "nombre": "TTS", "fuente": "tts_creditos", "cantidad": None, "valor": 0.16},
     {"clave": "ivr", "nombre": "IVR", "fuente": "ivr_minutos", "cantidad": None, "valor": 36.34},
     {"clave": "asr", "nombre": "ASR", "fuente": "asr_minutos", "cantidad": None, "valor": 160},
     {"clave": "sms", "nombre": "SMS", "fuente": "sms", "cantidad": None, "valor": 5.2},
