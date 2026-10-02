@@ -181,8 +181,28 @@ COSTO_DIA AS (
     SELECT
         CAST(fecha AS STRING) AS Fecha_dia,
         servidor,
-        costo_ivr, costo_tts, costo_asr, costo_nlp, costo_robot
+        costo_ivr, costo_tts, costo_asr, costo_nlp, costo_robot,
+        tarifa_ivr, tarifa_tts, tarifa_asr
     FROM `capable-arbor-209819.Operacion_Analitica.Gastos_Wolkvox_Diario`
+),
+
+
+/* ============================================================
+   TTS Y ASR POR LLAMADA (Wolkvox_Consumo_Llamada, diagram_8 y
+   diagram_7 por conn_id). conn_id = CONN_ID del CDR sin "ivr.".
+   ============================================================ */
+
+CONSUMO_LLAMADA AS (
+
+    SELECT
+        CAST(fecha AS STRING) AS Fecha_dia,
+        servidor,
+        conn_id,
+        tts_creditos,
+        tts_caracteres,
+        asr_segundos
+    FROM `capable-arbor-209819.Operacion_Analitica.Wolkvox_Consumo_Llamada`
+    WHERE conn_id != ''
 ),
 
 
@@ -206,6 +226,16 @@ BASE_FINAL AS (
         cd.costo_tts  AS Costo_TTS_Dia_Servidor,
         cd.costo_asr  AS Costo_ASR_Dia_Servidor,
         cd.costo_nlp  AS Costo_NLP_Dia_Servidor,
+
+        /* Consumo propio de la llamada */
+        cl.tts_creditos  AS TTS_Creditos,
+        cl.tts_caracteres AS TTS_Caracteres,
+        cl.asr_segundos  AS ASR_Segundos,
+
+        /* Costo exacto de la llamada con su propio consumo × tarifa */
+        COALESCE(b.Duracion_Seg, 0) / 60 * cd.tarifa_ivr AS Exacto_IVR,
+        COALESCE(cl.tts_creditos, 0) * cd.tarifa_tts     AS Exacto_TTS,
+        COALESCE(cl.asr_segundos, 0) / 60 * cd.tarifa_asr AS Exacto_ASR,
 
         /* Parte de la llamada en el costo de su servidor ese día: por
            duración (IVR cuadra exacto con la suma de segundos); si el día
@@ -263,6 +293,11 @@ BASE_FINAL AS (
     LEFT JOIN COSTO_DIA cd
         ON b.Fecha_dia = cd.Fecha_dia
        AND b.servidor = cd.servidor
+
+    LEFT JOIN CONSUMO_LLAMADA cl
+        ON b.Fecha_dia = cl.Fecha_dia
+       AND b.servidor = cl.servidor
+       AND REGEXP_REPLACE(LTRIM(b.CONN_ID, "'"), r'^ivr\.', '') = cl.conn_id
 )
 
 
@@ -276,15 +311,30 @@ SELECT
 
     * EXCEPT (rn_venta, rn_recaudo, Recaudo_Mes_Venta, Recaudo_Desde_Venta,
               Costo_IVR_Dia_Servidor, Costo_TTS_Dia_Servidor, Costo_ASR_Dia_Servidor,
-              Costo_NLP_Dia_Servidor, Part_Duracion, Part_Llamada),
+              Costo_NLP_Dia_Servidor, Part_Duracion, Part_Llamada,
+              Exacto_IVR, Exacto_TTS, Exacto_ASR),
 
-    /* ---------------- COSTO DE LA LLAMADA (Wolkvox) ---------------- */
+    /* ---------------- COSTO DE LA LLAMADA (Wolkvox) ----------------
+       Costo exacto de la llamada (su duración, sus créditos de TTS y sus
+       segundos de ASR × tarifa) + su parte, por duración, de lo que el
+       servidor gastó ese día en llamadas que no están en el embudo. Así
+       cada saludo carga su consumo real y el total cuadra con Wolkvox.
+       Días sin detalle por llamada: todo sale del reparto por duración.
+       Si el detalle suma más que el total del día (se bajó más tarde), el
+       sobrante queda en 0 y no se reparte nada negativo. */
 
-    Costo_IVR_Dia_Servidor * COALESCE(Part_Duracion, Part_Llamada) AS Costo_IVR,
-    Costo_TTS_Dia_Servidor * COALESCE(Part_Duracion, Part_Llamada) AS Costo_TTS,
-    Costo_ASR_Dia_Servidor * COALESCE(Part_Duracion, Part_Llamada) AS Costo_ASR,
-    (Costo_IVR_Dia_Servidor + Costo_TTS_Dia_Servidor + Costo_ASR_Dia_Servidor + Costo_NLP_Dia_Servidor)
-        * COALESCE(Part_Duracion, Part_Llamada) AS Costo_Robot,
+    Exacto_IVR + GREATEST(Costo_IVR_Dia_Servidor - SUM(Exacto_IVR) OVER (PARTITION BY Fecha_dia, servidor), 0)
+                 * COALESCE(Part_Duracion, Part_Llamada) AS Costo_IVR,
+    Exacto_TTS + GREATEST(Costo_TTS_Dia_Servidor - SUM(Exacto_TTS) OVER (PARTITION BY Fecha_dia, servidor), 0)
+                 * COALESCE(Part_Duracion, Part_Llamada) AS Costo_TTS,
+    Exacto_ASR + GREATEST(Costo_ASR_Dia_Servidor - SUM(Exacto_ASR) OVER (PARTITION BY Fecha_dia, servidor), 0)
+                 * COALESCE(Part_Duracion, Part_Llamada) AS Costo_ASR,
+    Exacto_IVR + Exacto_TTS + Exacto_ASR
+        + (GREATEST(Costo_IVR_Dia_Servidor - SUM(Exacto_IVR) OVER (PARTITION BY Fecha_dia, servidor), 0)
+           + GREATEST(Costo_TTS_Dia_Servidor - SUM(Exacto_TTS) OVER (PARTITION BY Fecha_dia, servidor), 0)
+           + GREATEST(Costo_ASR_Dia_Servidor - SUM(Exacto_ASR) OVER (PARTITION BY Fecha_dia, servidor), 0)
+           + Costo_NLP_Dia_Servidor)
+          * COALESCE(Part_Duracion, Part_Llamada) AS Costo_Robot,
 
     /* ---------------- VENTA ---------------- */
 

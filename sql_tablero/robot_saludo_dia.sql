@@ -1,7 +1,7 @@
 /* ============================================================
    Robot_Saludo_Dia — resumen diario para el tablero de robots
 
-   Una fila por día, servidor, saludo/flujo y grupo operador.
+   Una fila por día, hora, servidor, saludo/flujo y grupo operador.
    Se guarda como TABLA (Operacion_Analitica.Robot_Saludo_Dia) y se
    refresca al final de cada corrida de bigquery_processor.py, para
    que Looker Studio no recalcule el detalle (v_robot_embudo) en
@@ -16,6 +16,7 @@ SELECT
     servidor                                          AS Servidor,
     Saludo,
     COALESCE(Grupo_Operador, 'OTRO')                  AS Grupo_Operador,
+    Hora,
 
     COUNT(*)                                          AS Llamadas,
     SUM(Duracion_Seg) / 60                            AS Minutos,
@@ -37,4 +38,4 @@ SELECT
     COUNTIF(Costo_Robot IS NOT NULL)                  AS Llamadas_Con_Costo
 
 FROM `capable-arbor-209819.Operacion_Analitica.v_robot_embudo`
-GROUP BY 1, 2, 3, 4
+GROUP BY 1, 2, 3, 4, 5

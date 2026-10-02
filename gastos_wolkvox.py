@@ -100,11 +100,43 @@ def _filas_reporte(servidor: dict, api: str, fecha: str, http_get) -> list:
 
 def consumo_dia(servidor: dict, fecha: str, http_get) -> dict:
     """Totales de un día (AAAA-MM-DD) para un servidor. Lanza ErrorConsumo."""
+    return consumo_dia_con_detalle(servidor, fecha, http_get)[0]
+
+
+def detalle_llamadas(tts: list, asr: list) -> list:
+    """
+    TTS y ASR de un día sumados por llamada (conn_id), para el costo exacto de
+    cada llamada en el tablero de robots. diagram_8 trae una fila por cada vez
+    que el robot habla y diagram_7 una por cada vez que escucha; los dos traen
+    conn_id (el CONN_ID del CDR sin el prefijo "ivr."). Filas sin conn_id
+    quedan en conn_id "" para que los totales cuadren con el día.
+    """
+    por_llamada = {}
+    vacio = {"tts_creditos": 0.0, "tts_caracteres": 0, "tts_mensajes": 0,
+             "asr_segundos": 0.0, "asr_reconocimientos": 0}
+    for f in tts:
+        d = por_llamada.setdefault(str(f.get("conn_id") or "").strip(), dict(vacio))
+        d["tts_creditos"] += _numero(f.get("credits"))
+        d["tts_caracteres"] += int(_numero(f.get("characters")))
+        d["tts_mensajes"] += 1
+    for f in asr:
+        d = por_llamada.setdefault(str(f.get("conn_id") or "").strip(), dict(vacio))
+        d["asr_segundos"] += _numero(f.get("time"))
+        d["asr_reconocimientos"] += 1
+    return [{"conn_id": k, **v} for k, v in por_llamada.items()]
+
+
+def consumo_dia_con_detalle(servidor: dict, fecha: str, http_get) -> tuple:
+    """(totales del día, detalle por llamada). Mismas consultas que consumo_dia."""
     ivr = _filas_reporte(servidor, "diagram_1_1", fecha, http_get)
     tts = _filas_reporte(servidor, "diagram_8", fecha, http_get)
     asr = _filas_reporte(servidor, "diagram_7", fecha, http_get)
     sms = _filas_reporte(servidor, "cdr_3", fecha, http_get)
     nlp = _filas_reporte(servidor, "cdr_8", fecha, http_get)
+    return _totales(ivr, tts, asr, sms, nlp), detalle_llamadas(tts, asr)
+
+
+def _totales(ivr, tts, asr, sms, nlp) -> dict:
     return {
         "llamadas": int(sum(_numero(f.get("calls")) for f in ivr)),
         "ivr_minutos": round(sum(_numero(f.get("ivr_minutes")) for f in ivr), 2),
@@ -177,6 +209,7 @@ def mes_actual(ahora: datetime) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 TABLA_BQ = "capable-arbor-209819.Operacion_Analitica.Gastos_Wolkvox_Diario"
+TABLA_LLAMADAS_BQ = "capable-arbor-209819.Operacion_Analitica.Wolkvox_Consumo_Llamada"
 
 # Servicios variables: (clave de la tarifa, campo de consumo, divisor).
 # ASR se cobra por minuto y se guarda en segundos. Licencias y conector son
@@ -243,4 +276,38 @@ def subir_costos_bq(client, filas_bq: list) -> int:
         WHEN NOT MATCHED THEN INSERT ({", ".join(columnas)}) VALUES ({", ".join(f"S.{c}" for c in columnas)})
     """).result()
     client.delete_table(tmp, not_found_ok=True)
+    return len(df)
+
+
+def subir_detalle_bq(client, fecha: str, servidor: str, detalle: list) -> int:
+    """
+    Reemplaza en TABLA_LLAMADAS_BQ el detalle por llamada de un día y servidor
+    (salida de detalle_llamadas). client: google.cloud.bigquery.Client.
+    """
+    import pandas as pd
+    from google.cloud import bigquery
+
+    esquema = [
+        bigquery.SchemaField("fecha", "DATE"), bigquery.SchemaField("servidor", "STRING"),
+        bigquery.SchemaField("conn_id", "STRING"), bigquery.SchemaField("tts_creditos", "FLOAT"),
+        bigquery.SchemaField("tts_caracteres", "INTEGER"), bigquery.SchemaField("tts_mensajes", "INTEGER"),
+        bigquery.SchemaField("asr_segundos", "FLOAT"), bigquery.SchemaField("asr_reconocimientos", "INTEGER"),
+        bigquery.SchemaField("actualizado_en", "TIMESTAMP"),
+    ]
+    tabla = bigquery.Table(TABLA_LLAMADAS_BQ, schema=esquema)
+    tabla.time_partitioning = bigquery.TimePartitioning(field="fecha")
+    tabla.description = ("TTS y ASR de Wolkvox por llamada (diagram_8 y diagram_7 por conn_id). "
+                         "Lo llena la tarea de Gastos Wolkvox. conn_id = CONN_ID del CDR sin 'ivr.'.")
+    client.create_table(tabla, exists_ok=True)
+    client.query(f"DELETE FROM `{TABLA_LLAMADAS_BQ}` WHERE fecha = '{fecha}' AND servidor = '{servidor}'").result()
+    if not detalle:
+        return 0
+    df = pd.DataFrame(detalle)
+    df.insert(0, "servidor", servidor)
+    df.insert(0, "fecha", pd.to_datetime(fecha).date())
+    df["actualizado_en"] = pd.Timestamp.now(tz="America/Bogota")
+    client.load_table_from_dataframe(
+        df[[c.name for c in esquema]], TABLA_LLAMADAS_BQ,
+        job_config=bigquery.LoadJobConfig(schema=esquema, write_disposition="WRITE_APPEND"),
+    ).result()
     return len(df)

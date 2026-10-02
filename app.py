@@ -6084,16 +6084,23 @@ def _guardar_consumo_dia(fecha):
     import gastos_wolkvox as _gw
     from database import ConsumoWolkvoxDia
     from servers import get_server
+    from modo_prueba import es_copia_prueba
     errores = []
     for nombre, _etiqueta in _gw.SERVIDORES:
         try:
             servidor = get_server(nombre)
             if not servidor:
                 raise _gw.ErrorConsumo("no está en config.json")
-            datos = _gw.consumo_dia(servidor, fecha, requests.get)
+            datos, detalle = _gw.consumo_dia_con_detalle(servidor, fecha, requests.get)
         except Exception as e:
             errores.append(f"{nombre} {fecha}: {e}")
             continue
+        # TTS y ASR por llamada: costo exacto por llamada en el tablero de robots
+        if not es_copia_prueba():
+            try:
+                _gw.subir_detalle_bq(get_bigquery_client(), fecha, nombre, detalle)
+            except Exception as e:
+                errores.append(f"{nombre} {fecha}: detalle por llamada a BigQuery: {e}")
         fila = ConsumoWolkvoxDia.query.filter_by(fecha=fecha, servidor=nombre).first()
         if not fila:
             fila = ConsumoWolkvoxDia(fecha=fecha, servidor=nombre)
