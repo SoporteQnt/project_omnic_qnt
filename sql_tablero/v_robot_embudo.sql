@@ -172,6 +172,21 @@ ACUERDOS_DIA AS (
 
 
 /* ============================================================
+   COSTO WOLKVOX POR DÍA Y SERVIDOR (Gastos_Wolkvox_Diario)
+   Solo operacion-interna y qnt_digital, desde julio 2026.
+   ============================================================ */
+
+COSTO_DIA AS (
+
+    SELECT
+        CAST(fecha AS STRING) AS Fecha_dia,
+        servidor,
+        costo_ivr, costo_tts, costo_asr, costo_nlp, costo_robot
+    FROM `capable-arbor-209819.Operacion_Analitica.Gastos_Wolkvox_Diario`
+),
+
+
+/* ============================================================
    BASE FINAL
    ============================================================ */
 
@@ -186,6 +201,20 @@ BASE_FINAL AS (
 
         rv.Recaudo_Mes_Venta,
         rv.Recaudo_Desde_Venta,
+
+        cd.costo_ivr  AS Costo_IVR_Dia_Servidor,
+        cd.costo_tts  AS Costo_TTS_Dia_Servidor,
+        cd.costo_asr  AS Costo_ASR_Dia_Servidor,
+        cd.costo_nlp  AS Costo_NLP_Dia_Servidor,
+
+        /* Parte de la llamada en el costo de su servidor ese día: por
+           duración (IVR cuadra exacto con la suma de segundos); si el día
+           no tiene duración, partes iguales. */
+        SAFE_DIVIDE(
+            COALESCE(b.Duracion_Seg, 0),
+            SUM(COALESCE(b.Duracion_Seg, 0)) OVER (PARTITION BY b.Fecha_dia, b.servidor)
+        ) AS Part_Duracion,
+        1 / COUNT(*) OVER (PARTITION BY b.Fecha_dia, b.servidor) AS Part_Llamada,
 
         /* Valor del acuerdo del contacto ese día (está en una sola fila).
            BIGNUMERIC: mismo tipo que tenía antes en el tablero. */
@@ -230,6 +259,10 @@ BASE_FINAL AS (
     LEFT JOIN RECAUDO_VENTA rv
         ON b.Contacto__c = rv.Contacto__c
        AND DATE_TRUNC(DATE(b.Fecha_dia), MONTH) = rv.Mes_Venta
+
+    LEFT JOIN COSTO_DIA cd
+        ON b.Fecha_dia = cd.Fecha_dia
+       AND b.servidor = cd.servidor
 )
 
 
@@ -241,7 +274,17 @@ BASE_FINAL AS (
 
 SELECT
 
-    * EXCEPT (rn_venta, rn_recaudo, Recaudo_Mes_Venta, Recaudo_Desde_Venta),
+    * EXCEPT (rn_venta, rn_recaudo, Recaudo_Mes_Venta, Recaudo_Desde_Venta,
+              Costo_IVR_Dia_Servidor, Costo_TTS_Dia_Servidor, Costo_ASR_Dia_Servidor,
+              Costo_NLP_Dia_Servidor, Part_Duracion, Part_Llamada),
+
+    /* ---------------- COSTO DE LA LLAMADA (Wolkvox) ---------------- */
+
+    Costo_IVR_Dia_Servidor * COALESCE(Part_Duracion, Part_Llamada) AS Costo_IVR,
+    Costo_TTS_Dia_Servidor * COALESCE(Part_Duracion, Part_Llamada) AS Costo_TTS,
+    Costo_ASR_Dia_Servidor * COALESCE(Part_Duracion, Part_Llamada) AS Costo_ASR,
+    (Costo_IVR_Dia_Servidor + Costo_TTS_Dia_Servidor + Costo_ASR_Dia_Servidor + Costo_NLP_Dia_Servidor)
+        * COALESCE(Part_Duracion, Part_Llamada) AS Costo_Robot,
 
     /* ---------------- VENTA ---------------- */
 

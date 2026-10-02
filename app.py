@@ -6128,11 +6128,26 @@ def _sincronizar_gastos(mes, incluir_hoy=False, repetir_ayer=False):
     return dias, errores
 
 
+def _subir_gastos_bq(mes):
+    """Sube a BigQuery los costos diarios del mes (tablero de robots en Looker)."""
+    from modo_prueba import es_copia_prueba
+    import gastos_wolkvox as _gw
+    from database import ConsumoWolkvoxDia
+    if es_copia_prueba():
+        return 0
+    filas = [f.a_dict() for f in ConsumoWolkvoxDia.query.filter(ConsumoWolkvoxDia.fecha.like(f"{mes}-%")).all()]
+    return _gw.subir_costos_bq(get_bigquery_client(), _gw.filas_costos_bq(filas, _tarifas_wolkvox()))
+
+
 def _gastos_hilo(mes, incluir_hoy, repetir_ayer, origen):
     try:
         with app.app_context():
             try:
                 dias, errores = _sincronizar_gastos(mes, incluir_hoy, repetir_ayer)
+                try:
+                    _subir_gastos_bq(mes)
+                except Exception as e:
+                    errores.append(f"subida a BigQuery: {e}")
             finally:
                 db.session.remove()
         if errores:

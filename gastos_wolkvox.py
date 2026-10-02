@@ -170,3 +170,77 @@ def dias_pendientes(mes: str, guardados: set, hoy: date) -> list:
 
 def mes_actual(ahora: datetime) -> str:
     return ahora.strftime("%Y-%m")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Costos diarios en BigQuery (tablero de robots en Looker Studio)
+# ─────────────────────────────────────────────────────────────────────────────
+
+TABLA_BQ = "capable-arbor-209819.Operacion_Analitica.Gastos_Wolkvox_Diario"
+
+# Servicios variables: (clave de la tarifa, campo de consumo, divisor).
+# ASR se cobra por minuto y se guarda en segundos. Licencias y conector son
+# fijos del mes: no van por día. SMS no es del robot: se guarda aparte y no
+# suma en costo_robot.
+SERVICIOS_BQ = [
+    ("ivr", "ivr_minutos", 1),
+    ("tts", "tts_creditos", 1),
+    ("asr", "asr_segundos", 60),
+    ("nlp", "nlp_creditos", 1),
+    ("sms", "sms", 1),
+]
+SERVICIOS_ROBOT = ("ivr", "tts", "asr", "nlp")
+
+
+def filas_costos_bq(filas: list, tarifas: list) -> list:
+    """
+    filas: dicts con fecha, servidor y CAMPOS (uno por día y servidor).
+    tarifas: dicts como ITEMS_DEFECTO (clave, valor).
+    Devuelve una fila por día y servidor con consumo, tarifa y costo de cada
+    servicio, y costo_robot = IVR + TTS + ASR + NLP.
+    """
+    valor = {t["clave"]: float(t.get("valor") or 0) for t in tarifas}
+    salida = []
+    for f in filas:
+        fila = {"fecha": f["fecha"], "servidor": f["servidor"]}
+        for c in CAMPOS:
+            fila[c] = f.get(c) or 0
+        for clave, campo, divisor in SERVICIOS_BQ:
+            fila[f"tarifa_{clave}"] = valor.get(clave, 0.0)
+            fila[f"costo_{clave}"] = round((f.get(campo) or 0) / divisor * valor.get(clave, 0.0), 2)
+        fila["costo_robot"] = round(sum(fila[f"costo_{c}"] for c in SERVICIOS_ROBOT), 2)
+        salida.append(fila)
+    return salida
+
+
+def subir_costos_bq(client, filas_bq: list) -> int:
+    """
+    Reemplaza en TABLA_BQ los días y servidores de filas_bq (MERGE por fecha y
+    servidor). client: google.cloud.bigquery.Client. Devuelve filas subidas.
+    """
+    if not filas_bq:
+        return 0
+    import pandas as pd
+    from google.cloud import bigquery
+
+    df = pd.DataFrame(filas_bq)
+    df["fecha"] = pd.to_datetime(df["fecha"]).dt.date
+    df["actualizado_en"] = pd.Timestamp.now(tz="America/Bogota")
+    tmp = TABLA_BQ + "_tmp"
+    client.load_table_from_dataframe(
+        df, tmp, job_config=bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE")
+    ).result()
+    columnas = list(df.columns)
+    client.query(f"""
+        CREATE TABLE IF NOT EXISTS `{TABLA_BQ}`
+        OPTIONS(description='Consumo y costo variable de Wolkvox por día y servidor (pestaña Gastos Wolkvox). costo_robot = IVR + TTS + ASR + NLP.')
+        AS SELECT * FROM `{tmp}` WHERE FALSE
+    """).result()
+    client.query(f"""
+        MERGE `{TABLA_BQ}` T USING `{tmp}` S
+        ON T.fecha = S.fecha AND T.servidor = S.servidor
+        WHEN MATCHED THEN UPDATE SET {", ".join(f"{c} = S.{c}" for c in columnas if c not in ("fecha", "servidor"))}
+        WHEN NOT MATCHED THEN INSERT ({", ".join(columnas)}) VALUES ({", ".join(f"S.{c}" for c in columnas)})
+    """).result()
+    client.delete_table(tmp, not_found_ok=True)
+    return len(df)

@@ -165,6 +165,9 @@ def leer_cdr_excel(fecha: str) -> pd.DataFrame:
         'TELEPHONE': 'TELEPHONE',
         'COD_ACT': 'COD_ACT',
         'CONN_ID': 'CONN_ID',
+        # Duración de la llamada en segundos: sum/60 da exacto los minutos de
+        # IVR que cobra Wolkvox (base del costo por llamada y por saludo).
+        'TIME_SEG': 'Duracion_Seg',
         'AGENT_ID': 'agent_id',
     }
     for old, new in mapeo.items():
@@ -177,7 +180,7 @@ def leer_cdr_excel(fecha: str) -> pd.DataFrame:
     columnas_a_eliminar = [
         'AGENT_NAME', 'COMMENT', 'COST',
         'DESCRIPTION_COD_ACT', 'DESCRIPTION_COD_ACT_2', 'DESTINY',
-        'SKILL_NAME', 'SKILL_ID', 'TIME_MIN', 'TIME_SEG',
+        'SKILL_NAME', 'SKILL_ID', 'TIME_MIN',
         'TYPE_INTERACTION', 'HANG_UP', 'COD_ACT_2',
     ]
     for col in columnas_a_eliminar:
@@ -869,7 +872,7 @@ def convertir_tipos_bq(df: pd.DataFrame) -> pd.DataFrame:
     # INT64
     for col in ["Contacto_Identificado_Robot", "Gestion_Humano",
                 "Contacto_Identificado_Humano", "Venta_Humano_Identificado",
-                "Gestion_Marcador", "Hora", "Numero_Dia_Semana"]:
+                "Gestion_Marcador", "Hora", "Numero_Dia_Semana", "Duracion_Seg"]:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).astype("int64")
 
@@ -966,6 +969,28 @@ def subir_a_embudos_robot(df_procesado: pd.DataFrame, fecha: str, client) -> boo
 # FUNCION PRINCIPAL
 # ─────────────────────────────────────────────────────────────────────────────
 
+TABLA_TABLERO = f"{PROJECT_ID}.Operacion_Analitica.Robot_Saludo_Dia"
+SQL_TABLERO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql_tablero", "robot_saludo_dia.sql")
+
+
+def refrescar_tablero(client) -> None:
+    """
+    Regenera Robot_Saludo_Dia (resumen del tablero de robots en Looker Studio)
+    desde la vista v_robot_embudo. Si falla solo avisa: el embudo ya se subió.
+    """
+    try:
+        with open(SQL_TABLERO, encoding="utf-8") as f:
+            sql = f.read()
+        client.query(f"""
+            CREATE OR REPLACE TABLE `{TABLA_TABLERO}`
+            OPTIONS(description='Resumen diario del tablero de robots. Lo regenera bigquery_processor.py; fuente: sql_tablero/robot_saludo_dia.sql')
+            AS {sql}
+        """).result()
+        logger.info(f"   📊 Tablero actualizado: {TABLA_TABLERO}")
+    except Exception as exc:
+        logger.warning(f"⚠️ No se pudo actualizar {TABLA_TABLERO}: {exc}")
+
+
 # Código de salida del script cuando no hay CDR del día: es un aviso, no un
 # error (ejecutar_bigquery_processor en backend.py lo registra como WARNING).
 CODIGO_SALIDA_SIN_CDR = 2
@@ -1028,6 +1053,8 @@ def procesar_y_actualizar_bigquery(
         if not subir_a_embudos_robot(df_procesado, fecha, client):
             logger.error("❌ Falló la subida")
             return False
+
+        refrescar_tablero(client)
 
         logger.info(sep)
         logger.info(f"EXITO  |  fecha={fecha}")
