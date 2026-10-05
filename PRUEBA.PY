@@ -8,8 +8,11 @@ from datetime import datetime, timedelta, timezone
 from collections import Counter, defaultdict
 
 # ============ CONFIGURACIÓN ============
-BASE_URL = "2knxjz.api.infobip.com"
-API_KEY  = "04ca14df6c5a47e6713cdb13e8272ab3-aa42acbb-c69f-4a29-a3f5-3ec8b2fae16d"   # ← 替换为真实 API Key
+# Credenciales de Infobip: sección "infobip" de config.json (no van en el código)
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"), encoding="utf-8") as _f:
+    _infobip = json.load(_f).get("infobip", {})
+BASE_URL = _infobip.get("base_url", "").replace("https://", "").replace("http://", "").strip("/")
+API_KEY  = _infobip.get("api_key", "")
 
 SALIDA_LOGS_JSON = "logs_hoy.json"
 SALIDA_CSV       = "logs_hoy.csv"

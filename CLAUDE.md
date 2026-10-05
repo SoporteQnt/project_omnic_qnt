@@ -15,6 +15,7 @@ python app.py                      # http://localhost:5000 (PORT env var overrid
 
 - The app runs with `debug=False, use_reloader=False` on purpose: the reloader spawned two processes → two schedulers → every job ran twice. **After editing any `.py` file, restart the process manually.**
 - BigQuery credentials: `config/google_key.json` (service account) or gcloud ADC — see `conexion_bigquery.get_bigquery_client()`.
+- `config.json` is not in git (holds Wolkvox/Infobip/email tokens and the `estaq` section). New copies start from `config.example.json` (same structure, empty tokens) and fill the tokens by hand. Scripts must read credentials from `config.json`, never hardcode them.
 - There is no test suite, linter or build step. `wolkvox_filtros.py` and `wolkvox_programaciones.py` are deliberately free of Flask/DB/network (BigQuery client passed as a parameter) so they can be exercised with fake objects; keep new business rules there in the same style.
 
 ### Test copy mode (`modo_prueba.py`)

@@ -21,3 +21,6 @@ ofertas_especiales/
 *.log.*
 execution_log.txt
 execution_log.txt.*
+
+# Credenciales: cada copia tiene su config.json (plantilla: config.example.json)
+config.json
