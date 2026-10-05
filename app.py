@@ -4674,6 +4674,161 @@ def auto_campaigns_load_excel_wkv(campaign_id):
         logger.exception("[SEND-ERROR] Error en el envío")
         return jsonify({"success": False, "message": str(e)}), 500
 
+# ==================== CAMPAÑAS IVR (ESTAQ) ====================
+# Flujo: consulta BigQuery -> validación (lista negra, duplicados) -> formulario
+# de campaña -> creación en EstaQ -> cargue de registros.
+
+def _ivr_registros_a_enviar(validacion, excluir_duplicados):
+    """Registros válidos de la validación, sin los duplicados del día si aplica."""
+    registros = validacion["registros_validos"]
+    duplicados = validacion.get("telefonos_duplicados") or set()
+    if not excluir_duplicados or not duplicados:
+        return registros
+    col = validacion["telefono_col"]
+    filtrados = []
+    for row in registros:
+        t = re.sub(r'[^0-9]', '', str(row.get(col, '')).strip())
+        if t.startswith('57') and len(t) == 12:
+            t = t[2:]
+        if t not in duplicados:
+            filtrados.append(row)
+    return filtrados
+
+
+@app.route("/ivr/campanas", methods=["GET"])
+def ivr_campanas():
+    from services.estaq_service import CAMPOS_CAMPANA_DEFAULT, DESTINOS_CSV
+    hoy = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d")
+    return render_template(
+        "ivr/form.html",
+        defaults={**CAMPOS_CAMPANA_DEFAULT, "DiaInicio": hoy, "DiaFinal": hoy},
+        destinos=DESTINOS_CSV,
+    )
+
+
+@app.route("/api/ivr/validar", methods=["POST"])
+def ivr_validar():
+    """Valida la consulta y devuelve estadísticas, columnas y una fila de muestra."""
+    global bq_client
+    if bq_client is None:
+        init_bigquery()
+    if bq_client is None:
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+
+    data = request.get_json(silent=True) or {}
+    query = (data.get("query") or "").strip().rstrip(";")
+    excluir_duplicados = bool(data.get("excluir_duplicados", True))
+    if not query:
+        return jsonify({"success": False, "message": "Consulta SQL requerida"}), 400
+    if not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+        return jsonify({"success": False, "message": "Solo se permiten consultas SELECT o WITH."}), 400
+
+    try:
+        validacion = validar_consulta_wolkvox(query, excluir_duplicados=excluir_duplicados)
+        rows = validacion["rows"]
+        muestra = {k: (None if v is None else str(v)) for k, v in rows[0].items()} if rows else {}
+        return jsonify({
+            "success": True,
+            "total_consulta": validacion["total_consulta"],
+            "validos": validacion["validos"],
+            "invalidos": validacion["invalidos"],
+            "duplicados": validacion["duplicados"],
+            "lista_negra": validacion["lista_negra"],
+            "a_enviar": validacion["a_enviar"],
+            "telefono_col": validacion["telefono_col"],
+            "columnas": list(rows[0].keys()) if rows else [],
+            "muestra": muestra,
+        })
+    except Exception as exc:
+        logger.exception("Error validando consulta IVR")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/ivr/cargar", methods=["POST"])
+def ivr_cargar():
+    """
+    Crea la campaña en EstaQ (o usa una existente) y carga los registros de la consulta.
+    multipart/form-data:
+      query, excluir_duplicados, campana_existente (opcional),
+      campos (JSON con los campos de Campanna_Nueva.php),
+      mapeo (JSON destino EstaQ -> columna de la consulta), col_id,
+      AudioInicial / AudioFinal (archivos .wav)
+    """
+    from services.estaq_service import EstaqClient, EstaqError, CAMPOS_AUDIO, construir_filas_estaq
+
+    global bq_client
+    if bq_client is None:
+        init_bigquery()
+    if bq_client is None:
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+
+    form = request.form
+    query = (form.get("query") or "").strip().rstrip(";")
+    excluir_duplicados = form.get("excluir_duplicados", "true").lower() == "true"
+    campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
+    try:
+        campos = json.loads(form.get("campos") or "{}")
+        mapeo = json.loads(form.get("mapeo") or "{}")
+    except ValueError:
+        return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
+    col_id = form.get("col_id") or None
+
+    if not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+        return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
+
+    audios = {}
+    for campo in CAMPOS_AUDIO:
+        archivo = request.files.get(campo)
+        if archivo and archivo.filename:
+            audios[campo] = (archivo.filename, archivo.read())
+    if not campana_existente and campos.get("Tipo", "Audio") == "Audio" and "AudioInicial" not in audios:
+        return jsonify({"success": False, "message": "Una campaña de Audio necesita el audio inicial."}), 400
+
+    try:
+        # 1. Consulta + validación
+        validacion = validar_consulta_wolkvox(query, excluir_duplicados=excluir_duplicados)
+        registros = _ivr_registros_a_enviar(validacion, excluir_duplicados)
+        if not registros:
+            return jsonify({"success": False, "message": "No quedan registros para cargar tras la validación."}), 400
+
+        # 2. Formato EstaQ
+        filas, destinos, usa_consecutivo = construir_filas_estaq(registros, mapeo, col_id)
+
+        # 3. Campaña
+        cliente = EstaqClient()
+        cliente.login()
+        creada = not campana_existente
+        campana_id = campana_existente or cliente.crear_campana(campos, audios)
+
+        # 4. Cargue
+        cargue = cliente.subir_registros(campana_id, filas, destinos)
+        total = cliente.total_registros(campana_id)
+
+        logger_programacion.info(
+            f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
+            f"{cargue['enviados']} registros enviados, total en campaña={total}"
+        )
+        return jsonify({
+            "success": True,
+            "campana_id": campana_id,
+            "campana_creada": creada,
+            "records_fetched": validacion["total_consulta"],
+            "records_sent": cargue["enviados"],
+            "records_blocked": validacion["lista_negra"],
+            "invalidos": validacion["invalidos"],
+            "duplicados": validacion["duplicados"] if excluir_duplicados else 0,
+            "total_en_campana": total,
+            "id_consecutivo": usa_consecutivo,
+            "respuesta_estaq": cargue["mensaje"],
+            "message": f"Campaña #{campana_id}: {cargue['enviados']} registros enviados a EstaQ.",
+        })
+    except EstaqError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error en cargue IVR EstaQ")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
 # ==================== MAIN ====================
 
 if __name__ == "__main__":

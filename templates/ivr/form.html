@@ -1,0 +1,389 @@
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Campaña IVR EstaQ{% endblock %}
+
+{% block page_title %}
+  <div class="d-flex align-items-center gap-3">
+    <div style="font-size:2rem; color:var(--primary);">
+      <i class="fas fa-voicemail"></i>
+    </div>
+    <div>
+      <h1 class="m-0" style="font-weight:700;">Campaña IVR EstaQ</h1>
+      <small class="text-muted">BigQuery → EstaQ · Consulta, campaña y cargue de registros</small>
+    </div>
+  </div>
+{% endblock %}
+
+{% block breadcrumb %}
+<li class="active">Campaña IVR</li>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+  .ivr-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+  .ivr-step { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px;
+              border-radius:50%; background:var(--primary); color:#fff; font-size:.75rem; margin-right:6px; }
+  .ivr-map { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
+  .ivr-map label { font-size:.8rem; margin-bottom:2px; }
+  .ivr-disabled { opacity:.5; pointer-events:none; }
+  .ivr-muestra { font-size:.75rem; color:var(--text-muted, #6c757d); }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<div id="smsToastArea"></div>
+
+<div class="sms-container">
+  <div class="sms-card">
+    <div class="sms-card-body">
+      <form id="ivrForm" enctype="multipart/form-data">
+
+        <!-- 1. CONSULTA -->
+        <div class="sms-auto-section">
+          <div class="section-title"><span class="ivr-step">1</span> Consulta</div>
+          <div class="sms-field">
+            <label for="query">Consulta SQL <span class="badge-required">requerido</span></label>
+            <textarea id="query" class="form-control textarea-code" rows="5" required
+                      placeholder="SELECT Contacto__c, Name, tel1, Telefono_2, Telefono_3 FROM ..."></textarea>
+            <div class="sms-help">
+              <span>Incluye columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code>.</span>
+            </div>
+          </div>
+
+          <div class="vk-validation-bar">
+            <button type="button" class="btn btn-outline-primary" id="btnValidate">
+              <i class="fas fa-check-circle"></i> Validar consulta
+            </button>
+            <span class="status-pill idle" id="validateStatus">
+              <i class="fas fa-circle" style="font-size:6px;"></i> Sin validar
+            </span>
+            <div class="vk-switch-wrap" onclick="document.getElementById('switchDuplicados').click();">
+              <label class="vk-switch" onclick="event.stopPropagation();">
+                <input type="checkbox" id="switchDuplicados" checked>
+                <span class="vk-switch-slider"></span>
+              </label>
+              <div class="vk-switch-label">
+                <span class="vk-switch-title">Excluir duplicados</span>
+                <span class="vk-switch-hint">Teléfonos enviados hoy</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. CAMPAÑA -->
+        <div class="sms-auto-section ivr-disabled" id="secCampana">
+          <div class="section-title"><span class="ivr-step">2</span> Campaña en EstaQ</div>
+
+          <div class="sms-field">
+            <label>Cargar en</label>
+            <div>
+              <label style="margin-right:16px;"><input type="radio" name="modo" value="nueva" checked> Campaña nueva</label>
+              <label><input type="radio" name="modo" value="existente"> Campaña existente</label>
+            </div>
+          </div>
+
+          <div class="sms-field" id="boxExistente" style="display:none;">
+            <label>ID de la campaña en EstaQ</label>
+            <input class="form-control form-control-sm" id="campanaExistente" placeholder="Ej: 171862">
+          </div>
+
+          <div id="boxNueva">
+            <div class="ivr-grid">
+              <div class="sms-field"><label>Nombre <span class="text-danger">*</span></label>
+                <input class="form-control form-control-sm" data-campo="Nombre" placeholder="Ej: IVR - MANTO CONTROL - OCT 2"></div>
+              <div class="sms-field"><label>Día inicio</label>
+                <input type="date" class="form-control form-control-sm" data-campo="DiaInicio" value="{{ defaults.DiaInicio }}"></div>
+              <div class="sms-field"><label>Día final</label>
+                <input type="date" class="form-control form-control-sm" data-campo="DiaFinal" value="{{ defaults.DiaFinal }}"></div>
+              <div class="sms-field"><label>Hora inicio <span class="text-danger">*</span></label>
+                <input type="time" class="form-control form-control-sm" data-campo="HoraInicio" value="08:00"></div>
+              <div class="sms-field"><label>Hora final <span class="text-danger">*</span></label>
+                <input type="time" class="form-control form-control-sm" data-campo="HoraFinal" value="19:00"></div>
+              <div class="sms-field"><label>Factor</label>
+                <input type="number" min="1" class="form-control form-control-sm" data-campo="Factor" value="{{ defaults.Factor }}"></div>
+              <div class="sms-field"><label>Nro. pasadas</label>
+                <input type="number" min="1" class="form-control form-control-sm" data-campo="NroPasadas" value="{{ defaults.NroPasadas }}"></div>
+              <div class="sms-field"><label>Tiempo remarcar (min)</label>
+                <input type="number" min="0" class="form-control form-control-sm" data-campo="TiempoRemarcar" value="{{ defaults.TiempoRemarcar }}"></div>
+              <div class="sms-field"><label>Tiempo dial (seg)</label>
+                <input type="number" min="1" class="form-control form-control-sm" data-campo="TiempoDial" value="{{ defaults.TiempoDial }}"></div>
+              <div class="sms-field"><label>Tipo marcador</label>
+                <select class="form-control form-control-sm" data-campo="TipoMarcador">
+                  <option value="Automatico" selected>Automático</option>
+                  <option value="Manual">Manual</option>
+                </select></div>
+              <div class="sms-field"><label>Subtipo</label>
+                <select class="form-control form-control-sm" data-campo="SubTipo">
+                  <option value="AMBAS" selected>Ambas</option>
+                  <option value="SALIDA">Salida</option>
+                </select></div>
+              <div class="sms-field"><label>Detecta buzón</label>
+                <select class="form-control form-control-sm" data-campo="DetectaBuzon">
+                  <option value="SI" selected>Sí</option>
+                  <option value="NO">No</option>
+                </select></div>
+              <div class="sms-field"><label>Modo avance</label>
+                <select class="form-control form-control-sm" data-campo="ModoAvanceRegistro">
+                  <option value="CALIFICAR_ANTES" selected>Calificar antes</option>
+                  <option value="REEMPLAZAR">Reemplazar</option>
+                </select></div>
+            </div>
+            <div class="sms-field">
+              <label>URL Adminfo</label>
+              <input class="form-control form-control-sm" data-campo="URL_Adminfo" value="{{ defaults.URL_Adminfo }}">
+            </div>
+            <div class="ivr-grid">
+              <div class="sms-field"><label>Audio inicial (.wav) <span class="text-danger">*</span></label>
+                <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioInicial"></div>
+              <div class="sms-field"><label>Audio final (.wav)</label>
+                <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioFinal"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. MAPEO -->
+        <div class="sms-auto-section ivr-disabled" id="secMapeo">
+          <div class="section-title"><span class="ivr-step">3</span> Columnas para EstaQ</div>
+          <div class="sms-field">
+            <label>ID (código único numérico)</label>
+            <select class="form-control form-control-sm" id="colId" style="max-width:320px;"></select>
+            <div class="sms-help"><span>Si falta, no es numérico o se repite, se usa un consecutivo 1..N.</span></div>
+          </div>
+          <div class="ivr-map" id="mapeo">
+            {% for destino in destinos %}
+            <div>
+              <label>{{ 'Token CRM (Adminfo)' if destino == 'Adminfo' else destino }}{% if destino == 'Telefono 1' %} <span class="text-danger">*</span>{% endif %}</label>
+              <select class="form-control form-control-sm" data-destino="{{ destino }}"></select>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div id="resultBox" class="result-box">
+          <div id="resultContent" class="result-content"></div>
+        </div>
+
+        <div class="sms-actions" style="margin-top:20px;">
+          <button class="btn btn-success" type="submit" id="btnCargar" disabled>
+            <i class="fas fa-upload"></i> Crear campaña y cargar
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- COLUMNA DERECHA: ESTADÍSTICAS -->
+  <div class="sms-side">
+    <div class="sms-stats">
+      <div class="row"><span class="label"><i class="fas fa-users"></i> Total consulta</span><span class="value" id="statTotal">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-check-circle" style="color:var(--success);"></i> Válidos</span><span class="value success" id="statValidos">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-exclamation-circle" style="color:var(--danger);"></i> Inválidos</span><span class="value danger" id="statInvalidos">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados (hoy)</span><span class="value warning" id="statDuplicados">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-ban" style="color:var(--danger);"></i> Lista negra</span><span class="value danger" id="statBlacklist">—</span></div>
+      <div class="row" style="border-top:2px solid var(--border);padding-top:8px;margin-top:4px;">
+        <span class="label" style="font-weight:700;">📤 A cargar</span>
+        <span class="value primary" id="statAEnviar" style="font-size:1.1rem;color:var(--primary);">—</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function() {
+  'use strict';
+
+  const form = document.getElementById('ivrForm');
+  const queryEl = document.getElementById('query');
+  const switchDup = document.getElementById('switchDuplicados');
+  const statusEl = document.getElementById('validateStatus');
+  const btnCargar = document.getElementById('btnCargar');
+  const resultBox = document.getElementById('resultBox');
+  const resultContent = document.getElementById('resultContent');
+
+  // Columnas sugeridas por destino (primera que exista en la consulta).
+  const SUGERENCIAS = {
+    'Nombre del Cliente': ['Name', 'customer_name', 'nombre', 'Nombre'],
+    'Telefono 2': ['Telefono_2', 'tel2'],
+    'Telefono 3': ['Telefono_3', 'tel3'],
+    'Telefono 4': ['Telefono_Whatsapp', 'tel4'],
+    'Adminfo': ['Contacto__c', 'customer_id'],
+  };
+  const SUGERENCIAS_ID = ['Contacto__c', 'customer_id', 'cedula', 'documento', 'id'];
+
+  let validado = false;
+
+  function showToast(message, type) {
+    const area = document.getElementById('smsToastArea');
+    const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    toast.innerHTML = `<span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span>
+      <div class="content"></div><button class="close-btn" onclick="this.parentElement.remove()">&times;</button>`;
+    toast.querySelector('.content').textContent = message;
+    area.appendChild(toast);
+    setTimeout(() => toast.remove(), 6000);
+  }
+
+  function setStatus(tipo, texto) {
+    statusEl.className = 'status-pill ' + tipo;
+    statusEl.innerHTML = '<i class="fas fa-circle" style="font-size:6px;"></i> ' + texto;
+  }
+
+  function setLoading(btn, loading) {
+    if (loading) { btn._orig = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner-sm"></span> Procesando...'; }
+    else { btn.disabled = false; btn.innerHTML = btn._orig || btn.innerHTML; }
+  }
+
+  function setStats(d) {
+    const fmt = v => (v === undefined || v === null) ? '—' : Number(v).toLocaleString();
+    document.getElementById('statTotal').textContent = fmt(d.total_consulta);
+    document.getElementById('statValidos').textContent = fmt(d.validos);
+    document.getElementById('statInvalidos').textContent = fmt(d.invalidos);
+    document.getElementById('statDuplicados').textContent = fmt(d.duplicados);
+    document.getElementById('statBlacklist').textContent = fmt(d.lista_negra);
+    document.getElementById('statAEnviar').textContent = fmt(d.a_enviar);
+  }
+
+  function llenarSelect(select, columnas, seleccion, conVacio) {
+    select.innerHTML = '';
+    if (conVacio) select.add(new Option('— No cargar —', ''));
+    columnas.forEach(c => select.add(new Option(c, c)));
+    select.value = seleccion || '';
+  }
+
+  function primeraExistente(columnas, candidatas) {
+    return candidatas.find(c => columnas.includes(c)) || '';
+  }
+
+  function prepararMapeo(data) {
+    const cols = data.columnas || [];
+    llenarSelect(document.getElementById('colId'), cols, primeraExistente(cols, SUGERENCIAS_ID), true);
+    document.querySelectorAll('#mapeo select').forEach(sel => {
+      const destino = sel.dataset.destino;
+      const sugerida = destino === 'Telefono 1' ? data.telefono_col : primeraExistente(cols, SUGERENCIAS[destino] || []);
+      llenarSelect(sel, cols, sugerida, true);
+      const muestra = data.muestra && sel.value ? data.muestra[sel.value] : null;
+      sel.title = muestra ? 'Ej: ' + muestra : '';
+    });
+  }
+
+  function invalidar() {
+    validado = false;
+    btnCargar.disabled = true;
+    setStatus('idle', 'Sin validar');
+  }
+  queryEl.addEventListener('input', invalidar);
+
+  async function validar() {
+    const query = queryEl.value.trim();
+    if (!query) { showToast('Escribe la consulta SQL', 'warning'); return; }
+    const btn = document.getElementById('btnValidate');
+    setLoading(btn, true);
+    setStatus('loading', 'Validando...');
+    try {
+      const resp = await fetch('/api/ivr/validar', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, excluir_duplicados: switchDup.checked })
+      });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message || 'Error validando');
+      setStats(data);
+      prepararMapeo(data);
+      document.getElementById('secCampana').classList.remove('ivr-disabled');
+      document.getElementById('secMapeo').classList.remove('ivr-disabled');
+      validado = data.a_enviar > 0;
+      btnCargar.disabled = !validado;
+      setStatus(validado ? 'ok' : 'err', validado ? `${data.a_enviar} registros a cargar` : 'Sin registros a cargar');
+    } catch (err) {
+      invalidar();
+      setStatus('err', 'Error');
+      showToast(err.message, 'danger');
+    } finally {
+      setLoading(btn, false);
+    }
+  }
+  document.getElementById('btnValidate').addEventListener('click', validar);
+  switchDup.addEventListener('change', () => { if (validado) validar(); });
+
+  // Campaña nueva / existente
+  document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', () => {
+    const existente = document.querySelector('input[name="modo"]:checked').value === 'existente';
+    document.getElementById('boxExistente').style.display = existente ? '' : 'none';
+    document.getElementById('boxNueva').style.display = existente ? 'none' : '';
+    btnCargar.innerHTML = existente ? '<i class="fas fa-upload"></i> Cargar registros'
+                                    : '<i class="fas fa-upload"></i> Crear campaña y cargar';
+  }));
+
+  function mostrarResultado(ok, html) {
+    resultBox.className = 'result-box visible ' + (ok ? 'success' : 'error');
+    resultContent.innerHTML = html;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!validado) { showToast('Valida la consulta primero', 'warning'); return; }
+
+    const existente = document.querySelector('input[name="modo"]:checked').value === 'existente';
+    const fd = new FormData();
+    fd.append('query', queryEl.value.trim());
+    fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
+    fd.append('col_id', document.getElementById('colId').value);
+
+    const mapeo = {};
+    document.querySelectorAll('#mapeo select').forEach(sel => { if (sel.value) mapeo[sel.dataset.destino] = sel.value; });
+    if (!mapeo['Telefono 1']) { showToast('Asigna la columna de Telefono 1', 'warning'); return; }
+    fd.append('mapeo', JSON.stringify(mapeo));
+
+    if (existente) {
+      const id = document.getElementById('campanaExistente').value.trim();
+      if (!id) { showToast('Escribe el ID de la campaña existente', 'warning'); return; }
+      fd.append('campana_existente', id);
+    } else {
+      const campos = { Tipo: 'Audio' };
+      document.querySelectorAll('#boxNueva [data-campo]').forEach(el => { campos[el.dataset.campo] = el.value; });
+      if (!campos.Nombre.trim()) { showToast('El nombre de la campaña es obligatorio', 'warning'); return; }
+      if (!campos.HoraInicio || !campos.HoraFinal) { showToast('Define hora de inicio y fin', 'warning'); return; }
+      const audio = document.getElementById('AudioInicial').files[0];
+      if (!audio) { showToast('Selecciona el audio inicial', 'warning'); return; }
+      fd.append('campos', JSON.stringify(campos));
+      fd.append('AudioInicial', audio);
+      const audioFinal = document.getElementById('AudioFinal').files[0];
+      if (audioFinal) fd.append('AudioFinal', audioFinal);
+    }
+
+    const total = document.getElementById('statAEnviar').textContent;
+    if (!confirm(`¿${existente ? 'Cargar' : 'Crear la campaña y cargar'} ${total} registros en EstaQ?`)) return;
+
+    setLoading(btnCargar, true);
+    try {
+      const resp = await fetch('/api/ivr/cargar', { method: 'POST', body: fd });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message || 'Error en el cargue');
+      const div = document.createElement('div');
+      div.textContent = data.message;
+      mostrarResultado(true, `
+        <strong>✅ ${div.innerHTML}</strong>
+        <div style="margin-top:10px;">
+          📋 Total consulta: ${data.records_fetched}<br>
+          📤 Enviados: ${data.records_sent}<br>
+          🚫 Lista negra: ${data.records_blocked} · Inválidos: ${data.invalidos} · Duplicados: ${data.duplicados}<br>
+          📞 Registros en la campaña según EstaQ: ${data.total_en_campana ?? 'no disponible'}
+          ${data.id_consecutivo ? '<br>⚠️ El ID no era numérico/único: se usó un consecutivo.' : ''}
+        </div>`);
+      showToast(data.message, 'success');
+    } catch (err) {
+      const div = document.createElement('div');
+      div.textContent = err.message;
+      mostrarResultado(false, '❌ ' + div.innerHTML);
+      showToast(err.message, 'danger');
+    } finally {
+      setLoading(btnCargar, false);
+    }
+  });
+})();
+</script>
+{% endblock %}
