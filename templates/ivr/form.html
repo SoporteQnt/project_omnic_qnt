@@ -47,7 +47,7 @@
             <textarea id="query" class="form-control textarea-code" rows="5" required
                       placeholder="SELECT Contacto__c, Name, tel1, Telefono_2, Telefono_3 FROM ..."></textarea>
             <div class="sms-help">
-              <span>Incluye columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code>.</span>
+              <span>Incluye <code>Contacto__c</code> y una columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code> o <code>Telefono_A_Marcar</code> (sin importar mayúsculas).</span>
             </div>
           </div>
 
@@ -100,9 +100,9 @@
             </div>
             <div class="sms-field">
               <label>Nombre de la campaña <span class="text-danger">*</span></label>
-              <input class="form-control form-control-sm" data-campo="Nombre" id="nombreCampana"
+              <input class="form-control form-control-sm" data-campo="Nombre" id="nombreCampana" maxlength="45"
                      placeholder="CLIENTE_SEGMENTO_IVR_AAAAMMDD_HHMM">
-              <div class="sms-help"><span>Formato: <code>&lt;CLIENTE&gt;_&lt;SEGMENTO&gt;_IVR_&lt;AAAAMMDD&gt;_&lt;HHMM&gt;</code>, por ejemplo <code>RBK_LOCALIZADOS_IVR_20261005_1100</code>. EstaQ no acepta dos campañas con el mismo nombre.</span></div>
+              <div class="sms-help"><span>Formato: <code>&lt;CLIENTE&gt;_&lt;SEGMENTO&gt;_IVR_&lt;AAAAMMDD&gt;_&lt;HHMM&gt;</code>, por ejemplo <code>RBK_LOCALIZADOS_IVR_20261005_1100</code>. Máximo 45 caracteres (EstaQ corta el resto). EstaQ no acepta dos campañas con el mismo nombre.</span></div>
             </div>
             <div class="ivr-grid">
               <div class="sms-field"><label>Día inicio <span class="text-danger">*</span></label>
@@ -290,7 +290,7 @@
     if (opcionesCargadas) return;
     try {
       const resp = await fetch('/api/ivr/opciones');
-      const data = await resp.json();
+      const data = await leerJson(resp);
       if (!data.success) throw new Error(data.message || 'No se pudieron leer las colas de EstaQ');
       llenarOpciones(document.getElementById('colaDestino'), data.ColaDestino || [], '— Elige la cola —');
       llenarOpciones(document.getElementById('wpDesde'), data.WPDesde || [], '— Elige el celular —');
@@ -306,7 +306,7 @@
     llenarOpciones(destino, [], 'Cargando plantillas...');
     try {
       const resp = await fetch('/api/ivr/plantillas-wp?celular=' + encodeURIComponent(e.target.value));
-      const data = await resp.json();
+      const data = await leerJson(resp);
       if (!data.success) throw new Error(data.message || 'No se pudieron leer las plantillas');
       llenarOpciones(destino, data.plantillas, data.plantillas.length ? '— Elige la plantilla —' : 'Ese celular no tiene plantillas');
       // Como en EstaQ: queda seleccionada la primera plantilla del celular (se puede cambiar).
@@ -353,6 +353,16 @@
     toast.querySelector('.content').textContent = message;
     area.appendChild(toast);
     setTimeout(() => toast.remove(), 6000);
+  }
+
+  // Si el servidor falla con una página HTML (error 500), da un mensaje claro en vez de un error de JSON.
+  async function leerJson(resp) {
+    const texto = await resp.text();
+    try {
+      return JSON.parse(texto);
+    } catch (e) {
+      throw new Error(`Error del servidor (HTTP ${resp.status}). Revisa la consola de la app.`);
+    }
   }
 
   function setStatus(tipo, texto) {
@@ -415,7 +425,7 @@
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, excluir_duplicados: switchDup.checked })
       });
-      const data = await resp.json();
+      const data = await leerJson(resp);
       if (!data.success) throw new Error(data.message || 'Error validando');
       setStats(data);
       prepararMapeo(data);
@@ -502,7 +512,7 @@
     setLoading(btnCargar, true);
     try {
       const resp = await fetch('/api/ivr/cargar', { method: 'POST', body: fd });
-      const data = await resp.json();
+      const data = await leerJson(resp);
       if (!data.success) throw new Error(data.message || 'Error en el cargue');
       const div = document.createElement('div');
       div.textContent = data.message;
@@ -540,7 +550,7 @@
   async function cargarHistorial() {
     try {
       const resp = await fetch('/api/ivr/cargues?limit=20');
-      const data = await resp.json();
+      const data = await leerJson(resp);
       if (!data.success) throw new Error(data.message || 'Error leyendo el historial');
       historialBody.innerHTML = '';
       if (!data.cargues.length) {
@@ -590,7 +600,7 @@
     setLoading(btn, true);
     try {
       const resp = await fetch(`/api/ivr/cargues/${id}/positivos`);
-      const data = await resp.json();
+      const data = await leerJson(resp);
       if (!data.success) throw new Error(data.message || 'Error consultando positivos');
       document.getElementById('pos-' + id).textContent =
         `${data.total_positivos} positivos · ${data.total_no_positivos} no positivos (de ${data.total})`;

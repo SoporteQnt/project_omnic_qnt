@@ -63,6 +63,9 @@ CAMPOS_CAMPANA_DEFAULT = {
 
 CHECKBOXES_CAMPANA = {f"EstadoRemarcar{i}" for i in range(1, 7)}
 
+# EstaQ guarda solo los primeros 45 caracteres del nombre de la campaña.
+MAX_NOMBRE_CAMPANA = 45
+
 CAMPOS_AUDIO = ["AudioInicial", "AudioInicial2", "AudioInicial3", "AudioIVR",
                 "AudioPregunta", "AudioInvalido", "AudioFinal"]
 
@@ -168,6 +171,11 @@ def get_estaq_config() -> dict:
     }
 
 
+def normalizar_nombre(nombre: str) -> str:
+    """Nombre de campaña para comparar: sin espacios repetidos ni a los lados, en mayúsculas."""
+    return re.sub(r"\s+", " ", nombre or "").strip().upper()
+
+
 def _texto_plano(fragmento: str) -> str:
     sin_tags = re.sub(r"<[^>]+>", " ", fragmento)
     return re.sub(r"\s+", " ", html.unescape(sin_tags)).strip()
@@ -235,15 +243,27 @@ class EstaqClient:
         return [(v.strip(), _texto_plano(t)) for v, t in opciones if v.strip()]
 
     # -------------------------------------------------------------- campañas
-    def buscar_campanas(self, nombre: str) -> list:
-        """IDs (sin '#') de las campañas cuyo nombre es exactamente `nombre`."""
+    def buscar_campanas(self, nombre: str, desde: str = None, hasta: str = None) -> list:
+        """
+        IDs (sin '#') de las campañas llamadas `nombre` (sin importar mayúsculas
+        ni espacios repetidos). El listado de EstaQ solo muestra por defecto las
+        campañas de hoy: con desde/hasta (AAAA-MM-DD) se filtra por esas fechas.
+        """
         self._asegurar_login()
         r = self.session.get(self._url("Campanna_Listado.php"), timeout=90)
+        if desde:
+            csrf = re.search(r"name=['\"]csrf_token['\"][^>]*value=['\"]([^'\"]+)", r.text)
+            r = self.session.post(self._url("Campanna_Listado.php"), timeout=120,
+                                  headers={"Referer": self._url("Campanna_Listado.php")},
+                                  data={"csrf_token": csrf.group(1) if csrf else "", "Todos": "1",
+                                        "FechaInicial": desde, "FechaFinal": hasta or desde,
+                                        "EstadoFiltro": ""})
+        buscado = normalizar_nombre(nombre)
         ids = []
         for fila in re.findall(r"<tr[^>]*>(.*?)</tr>", r.text, re.S | re.I):
             celdas = [html.unescape(c).strip() for c in re.split(r"<[^>]+>", fila)]
             celdas = [c for c in celdas if c]
-            if nombre in celdas:
+            if any(normalizar_nombre(c) == buscado for c in celdas):
                 ids += [c[1:] for c in celdas if re.fullmatch(r"#\d+", c)]
         return ids
 
@@ -255,10 +275,15 @@ class EstaqClient:
         """
         self._asegurar_login()
         datos = {**CAMPOS_CAMPANA_DEFAULT, **{k: v for k, v in campos.items() if v is not None}}
-        nombre = (datos.get("Nombre") or "").strip()
+        nombre = re.sub(r"\s+", " ", datos.get("Nombre") or "").strip()
+        datos["Nombre"] = nombre
         if not nombre:
             raise EstaqError("El nombre de la campaña es obligatorio.")
-        if self.buscar_campanas(nombre):
+        if len(nombre) > MAX_NOMBRE_CAMPANA:
+            raise EstaqError(f"El nombre tiene {len(nombre)} caracteres: EstaQ lo corta en {MAX_NOMBRE_CAMPANA}.")
+        desde = datos.get("DiaInicio") or None
+        hasta = datos.get("DiaFinal") or desde
+        if self.buscar_campanas(nombre) or (desde and self.buscar_campanas(nombre, desde, hasta)):
             raise EstaqError(f"Ya existe una campaña llamada '{nombre}' en EstaQ.")
 
         audios = audios or {}
@@ -278,9 +303,12 @@ class EstaqClient:
         if r.status_code != 200:
             raise EstaqError(f"EstaQ respondió {r.status_code} al crear la campaña.")
 
-        ids = self.buscar_campanas(nombre)
+        ids = self.buscar_campanas(nombre, desde, hasta) if desde else self.buscar_campanas(nombre)
         if not ids:
-            raise EstaqError("EstaQ no devolvió error, pero la campaña no aparece en el listado.")
+            mensaje = self._mensaje_respuesta(r.text)
+            raise EstaqError("EstaQ no devolvió error, pero la campaña no aparece en el listado"
+                             + (f". Respuesta de EstaQ: {mensaje}" if mensaje else
+                                ". Revisa en EstaQ antes de volver a intentar, puede haberse creado."))
         campana_id = max(ids, key=int)
         logger.info("EstaQ: campaña '%s' creada con ID %s", nombre, campana_id)
         return campana_id

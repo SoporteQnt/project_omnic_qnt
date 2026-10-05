@@ -15,14 +15,19 @@ Sin Flask, BigQuery ni base local: todo llega como parámetro.
 from services.estaq_service import COLUMNA_CONTACTO, telefono_estaq
 from wolkvox_filtros import telefono_bloqueado
 
-COLUMNAS_TELEFONO = ["tel1", "telefono", "celular", "Celular", "movil", "phone"]
+COLUMNAS_TELEFONO = ["tel1", "telefono", "celular", "movil", "phone", "telefono_a_marcar", "telefono_1"]
 
 
 def detectar_columna_telefono(columnas):
+    """Primera columna de teléfono conocida, sin importar mayúsculas (tel1, Telefono, Celular...)."""
+    por_nombre = {c.lower(): c for c in columnas}
     for candidata in COLUMNAS_TELEFONO:
-        if candidata in columnas:
-            return candidata
-    raise ValueError(f"No se encontró columna de teléfono. Columnas disponibles: {list(columnas)}")
+        if candidata in por_nombre:
+            return por_nombre[candidata]
+    raise ValueError(
+        f"No se encontró columna de teléfono ({', '.join(COLUMNAS_TELEFONO)}). "
+        f"Columnas de la consulta: {list(columnas)}"
+    )
 
 
 def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados=True):

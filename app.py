@@ -6486,7 +6486,11 @@ def validar_consulta_ivr(query, excluir_ya_cargados=True):
 
 
 def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, estado, mensaje):
-    """Guarda el cargue y, si quedó cargado, sus registros (para sacar positivos)."""
+    """
+    Guarda el cargue y, si quedó cargado, sus registros (para sacar positivos).
+    Si no se puede guardar lo deja en el log y devuelve None: el cargue en EstaQ ya pasó
+    y su resultado no debe perderse por un error del historial.
+    """
     from database import IvrCargue, IvrCargueRegistro
     from services.estaq_service import DESTINO_CONTACTO
     cargue = IvrCargue(
@@ -6510,7 +6514,12 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
                 telefono=valor("Telefono 1"),
                 nombre=valor("Nombre del Cliente"),
             ))
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.exception(f"No se pudo guardar el historial del cargue IVR (campaña {campana_id})")
+        return None
     return cargue
 
 
@@ -6686,11 +6695,12 @@ def ivr_cargar():
                                     "cargado", cargue["mensaje"])
     logger_programacion.info(
         f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
-        f"{cargue['enviados']} registros enviados, total en campaña={total}, cargue #{historial.id}"
+        f"{cargue['enviados']} registros enviados, total en campaña={total}, "
+        f"cargue #{historial.id if historial else 'sin historial'}"
     )
     return jsonify({
         "success": True,
-        "cargue_id": historial.id,
+        "cargue_id": historial.id if historial else None,
         "campana_id": campana_id,
         "campana_creada": creada,
         "tipo_marcado": tipo_marcado,

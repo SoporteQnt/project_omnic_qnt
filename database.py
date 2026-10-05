@@ -65,6 +65,22 @@ def _ensure_auto_campaign_columns():
     db.session.commit()
 
 
+def _ensure_ivr_cargue_columns():
+    """Agrega columnas nuevas a ivr_cargues (historial IVR EstaQ) si la tabla ya existía."""
+    inspector = inspect(db.engine)
+    if "ivr_cargues" not in inspector.get_table_names():
+        return
+
+    existing = {col["name"] for col in inspector.get_columns("ivr_cargues")}
+    migrations = {
+        "tipo_marcado": "ALTER TABLE ivr_cargues ADD COLUMN tipo_marcado VARCHAR(20)",
+    }
+    for column, ddl in migrations.items():
+        if column not in existing:
+            db.session.execute(text(ddl))
+    db.session.commit()
+
+
 def _ensure_programacion_campana_columns():
     """Agrega columnas nuevas a programaciones_campanas (Wolkvox) si la tabla ya existía."""
     inspector = inspect(db.engine)
@@ -121,6 +137,7 @@ def init_db(app):
         _ensure_campaign_columns()
         _ensure_auto_campaign_columns()
         _ensure_programacion_campana_columns()
+        _ensure_ivr_cargue_columns()
         _avisar_columnas_faltantes()
 
 
