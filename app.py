@@ -50,7 +50,7 @@ from bigquery import (
 from consulta_segura import ConsultaNoPermitida, validar_consulta_lectura, verificar_consulta_lectura
 from services.sms_service import (
     SCHEDULE_TABLE, SMS_LOG_TABLE, SmsServiceError, aplicar_validaciones,
-    enviar_sms_desde_filas, guardar_programacion, preview_sms,
+    enviar_sms_desde_filas, guardar_programacion, leer_bulkids_guardados, preview_sms,
     verificar_lista_negra, limpiar_numero, obtener_lista_negra,
 )
 
@@ -86,6 +86,7 @@ from auto_campaign_executor import (
     _get_token,
     _get_base_url_wolkvox,
 )
+from database import db, ProgramacionSms, init_db
 from auto_campaigns import (
     create_auto_campaign,
     delete_auto_campaign,
@@ -6608,11 +6609,606 @@ def ivr_cargar():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+
+# ==================================================
+# 📊 FUNCIÓN: LEER DATOS DESDE SMSLOG
+# ==================================================
+
+def obtener_datos_desde_smslog(client, filtros=None):
+    """
+    Lee los datos del dashboard desde SmsLog (histórico permanente).
+    
+    Args:
+        client: Cliente de BigQuery
+        filtros: Dict con filtros opcionales (desde, hasta, campana)
+    
+    Returns:
+        Lista de envíos agrupados por bulkId con estadísticas
+    """
+    from google.cloud import bigquery
+    
+    if client is None:
+        logger.warning("⚠️ Cliente de BigQuery no disponible")
+        return []
+    
+    filtros = filtros or {}
+    
+    # Construir WHERE dinámico
+    clauses = ["bulk_id IS NOT NULL", "bulk_id != ''"]
+    parameters = []
+    
+    if filtros.get("desde"):
+        clauses.append("DATE(fecha_envio, 'America/Bogota') >= @desde")
+        parameters.append(bigquery.ScalarQueryParameter("desde", "DATE", filtros["desde"]))
+    
+    if filtros.get("hasta"):
+        clauses.append("DATE(fecha_envio, 'America/Bogota') <= @hasta")
+        parameters.append(bigquery.ScalarQueryParameter("hasta", "DATE", filtros["hasta"]))
+    
+    if filtros.get("campana"):
+        clauses.append("LOWER(campana) LIKE LOWER(@campana)")
+        parameters.append(bigquery.ScalarQueryParameter("campana", "STRING", f"%{filtros['campana']}%"))
+    
+    where = "WHERE " + " AND ".join(clauses)
+    
+    # Query: agrupar por bulkId
+    query = f"""
+        SELECT
+            bulk_id,
+            campana,
+            usuario,
+            MIN(fecha_envio) AS fecha_envio,
+            COUNT(*) AS total,
+            SUM(CASE WHEN resultado = 'ENTREGADO' THEN 1 ELSE 0 END) AS entregados,
+            SUM(CASE WHEN resultado = 'FALLIDO' THEN 1 ELSE 0 END) AS fallidos,
+            SUM(CASE WHEN resultado IN ('PENDIENTE', 'enviado', 'SIN_REPORTE', 'PENDING') THEN 1 ELSE 0 END) AS pendientes,
+            MIN(message_id) AS primer_message_id
+        FROM `{SMS_LOG_TABLE}`
+        {where}
+        GROUP BY bulk_id, campana, usuario
+        ORDER BY fecha_envio DESC
+        LIMIT 500
+    """
+    
+    try:
+        job_config = bigquery.QueryJobConfig(query_parameters=parameters)
+        resultados = list(client.query(query, job_config=job_config).result())
+        
+        envios = []
+        for row in resultados:
+            total = row.total or 0
+            entregados = row.entregados or 0
+            tasa = (entregados / total * 100) if total > 0 else 0
+            
+            envios.append({
+                "bulk_id": row.bulk_id,
+                "campana": row.campana or "",
+                "usuario": row.usuario or "",
+                "fecha_envio": row.fecha_envio.strftime("%Y-%m-%d %H:%M:%S") if row.fecha_envio else "",
+                "total": total,
+                "entregados": entregados,
+                "fallidos": row.fallidos or 0,
+                "pendientes": row.pendientes or 0,
+                "tasa_entrega": round(tasa, 2),
+                "precio_total": 0,
+                "detalles": [],
+                "estado_reporte": "completo"
+            })
+        
+        logger.info(f"✅ {len(envios)} envíos leídos desde SmsLog")
+        return envios
+        
+    except Exception as e:
+        logger.error(f"❌ Error leyendo SmsLog: {e}")
+        import traceback
+        traceback.print_exc()
+        return []
+
+
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""
+SISTEMA DE ENVÍO DE SMS + DASHBOARD DE REPORTES
+Con paginación completa, filtros y descarga de reportes.
+"""
+
+import os
+import json
+import time
+import csv
+import requests
+import logging
+from io import StringIO
+from datetime import datetime, timedelta
+from flask import Flask, request, jsonify, render_template, Response
+from google.cloud import bigquery
+
+# ==================================================
+# ⚙️ CONFIGURACIÓN
+# ==================================================
+
+
+# Archivos de estado
+BULK_IDS_FILE = "bulk_ids_registrados.txt"
+CACHE_FILE = "dashboard_cache.json"
+NOTIFICACIONES_FILE = "notificaciones.txt"
+
+# Tablas de BigQuery
+SMS_LOG_TABLE = "capable-arbor-209819.Temporal.SmsLog"
+SMS_BULK_IDS_TABLE = "capable-arbor-209819.Temporal.SmsBulkIds"
+
+
+# ==================================================
+# 🧠 FUNCIONES AUXILIARES
+# ==================================================
+
+def leer_bulkids_guardados():
+    """
+    Lee el archivo bulk_ids_registrados.txt y devuelve una lista
+    con todos los bulkIds guardados.
+    """
+    try:
+        if not os.path.exists(BULK_IDS_FILE):
+            logger.warning(f"📂 Archivo no encontrado: {BULK_IDS_FILE}")
+            return []
+        
+        with open(BULK_IDS_FILE, "r", encoding="utf-8") as f:
+            lineas = f.readlines()
+        
+        bulkids = []
+        for linea in lineas:
+            linea = linea.strip()
+            if not linea:
+                continue
+            
+            datos = {}
+            partes = linea.split(" | ")
+            for parte in partes:
+                if ": " in parte:
+                    clave, valor = parte.split(": ", 1)
+                    datos[clave.strip()] = valor.strip()
+            
+            if "BULK_ID" in datos:
+                bulkids.append({
+                    "bulk_id": datos.get("BULK_ID", ""),
+                    "campana": datos.get("CAMPAÑA", ""),
+                    "usuario": datos.get("USUARIO", ""),
+                    "total": int(datos.get("TOTAL", 0) or 0),
+                    "fecha_envio": datos.get("FECHA_ENVIO", ""),
+                    "estado": datos.get("ESTADO", "PENDIENTE")
+                })
+        
+        logger.info(f"📦 {len(bulkids)} bulkIds leídos del archivo")
+        return bulkids
+        
+    except FileNotFoundError:
+        return []
+    except Exception as e:
+        logger.error(f"Error leyendo archivo bulkIds: {e}")
+        return []
+
+
+def actualizar_estado_bulkid(bulk_id, nuevo_estado):
+    """Actualiza el estado de un bulkId en el archivo .txt"""
+    try:
+        if not os.path.exists(BULK_IDS_FILE):
+            return
+        
+        with open(BULK_IDS_FILE, "r", encoding="utf-8") as f:
+            lineas = f.readlines()
+        
+        for i, linea in enumerate(lineas):
+            if f"BULK_ID: {bulk_id}" in linea:
+                if "| ESTADO:" in linea:
+                    partes = linea.split("| ESTADO:")
+                    lineas[i] = partes[0] + f"| ESTADO: {nuevo_estado}\n"
+                else:
+                    lineas[i] = linea.strip() + f" | ESTADO: {nuevo_estado}\n"
+                break
+        
+        with open(BULK_IDS_FILE, "w", encoding="utf-8") as f:
+            f.writelines(lineas)
+            
+    except Exception as e:
+        logger.error(f"Error actualizando estado: {e}")
+
+
+def eliminar_bulkid(bulk_id):
+    """Elimina un bulkId del archivo"""
+    try:
+        if not os.path.exists(BULK_IDS_FILE):
+            return False
+        
+        with open(BULK_IDS_FILE, "r", encoding="utf-8") as f:
+            lineas = f.readlines()
+        
+        nuevas_lineas = [l for l in lineas if f"BULK_ID: {bulk_id}" not in l]
+        
+        with open(BULK_IDS_FILE, "w", encoding="utf-8") as f:
+            f.writelines(nuevas_lineas)
+        
+        logger.info(f"🗑️ BulkId eliminado: {bulk_id}")
+        return True
+        
+    except Exception as e:
+        logger.error(f"Error eliminando bulkId: {e}")
+        return False
+
+
+def guardar_cache(datos):
+    """Guarda los datos del dashboard en caché"""
+    try:
+        with open(CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump({
+                "timestamp": datetime.now().isoformat(),
+                "data": datos
+            }, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.error(f"Error guardando cache: {e}")
+
+
+def cargar_cache():
+    """Carga los datos del dashboard desde caché"""
+    try:
+        if os.path.exists(CACHE_FILE):
+            with open(CACHE_FILE, "r", encoding="utf-8") as f:
+                cache = json.load(f)
+            return cache.get("data"), cache.get("timestamp")
+    except Exception as e:
+        logger.error(f"Error cargando cache: {e}")
+    return None, None
+
+
+def cargar_notificaciones():
+    """Lee las notificaciones guardadas"""
+    try:
+        if os.path.exists(NOTIFICACIONES_FILE):
+            with open(NOTIFICACIONES_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        return []
+    except Exception as e:
+        logger.error(f"Error cargando notificaciones: {e}")
+        return []
+
+
+def guardar_notificaciones(notificaciones):
+    """Guarda las notificaciones"""
+    try:
+        with open(NOTIFICACIONES_FILE, "w", encoding="utf-8") as f:
+            json.dump(notificaciones, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.error(f"Error guardando notificaciones: {e}")
+
+
+# ==================================================
+# 🔌 CONSULTA A INFOBIP (CON PAGINACIÓN COMPLETA)
+# ==================================================
+
+def consultar_reporte_infobip(bulk_id, api_key, base_url):
+    """
+    Consulta TODOS los datos de un bulkId manejando la paginación.
+    El endpoint /sms/2/reports solo devuelve 1000 registros por petición.
+    
+    Args:
+        bulk_id: ID del lote
+        api_key: API key de Infobip
+        base_url: URL base de Infobip
+    
+    Returns:
+        Lista con TODOS los resultados (puede ser +1000)
+    """
+    todos_los_resultados = []
+    offset = 0
+    limite = 1000  # Máximo permitido por Infobip
+    max_paginas = 50  # Límite de seguridad (50,000 registros máximo)
+    pagina = 0
+    
+    while pagina < max_paginas:
+        url = f"{base_url}/sms/3/reports"
+        headers = {
+            "Authorization": f"App {api_key}",
+            "Accept": "application/json"
+        }
+        params = {
+            "bulkId": bulk_id,
+            "limit": limite,
+            "offset": offset
+        }
+        
+        try:
+            response = requests.get(url, headers=headers, params=params, timeout=30)
+            
+            if response.status_code != 200:
+                logger.error(f"❌ Error {response.status_code} consultando {bulk_id}: {response.text[:200]}")
+                break
+            
+            data = response.json()
+            resultados = data.get("results", [])
+            
+            if not resultados:
+                break
+            
+            todos_los_resultados.extend(resultados)
+            
+            # Si obtuvimos menos del límite, ya no hay más
+            if len(resultados) < limite:
+                break
+            
+            offset += limite
+            pagina += 1
+            
+        except Exception as e:
+            logger.error(f"❌ Error en paginación de {bulk_id}: {e}")
+            break
+    
+    logger.info(f"📊 {bulk_id}: {len(todos_los_resultados)} registros obtenidos")
+    return todos_los_resultados
+
+# ==================================================
+# 📊 ENDPOINT PRINCIPAL DEL DASHBOARD
+# ==================================================
+
+@app.route("/dashboards", methods=["GET"])
+def dashboards_page():
+    """Página del dashboard"""
+    return render_template("dashboard.html")
+
+
+@app.route("/api/dashboards", methods=["GET"])
+def get_dashboards():
+    """
+    Dashboard con datos desde SmsLog (histórico permanente).
+    """
+    try:
+        logger.info("📊 Consultando dashboard desde SmsLog...")
+        
+        # Parámetros de filtros
+        search = request.args.get("search", "").strip().lower()
+        desde = request.args.get("desde", "").strip()
+        hasta = request.args.get("hasta", "").strip()
+        campana_filtro = request.args.get("campana", "").strip()
+        estado_filtro = request.args.get("estado", "").strip().lower()
+        page = int(request.args.get("page", 1))
+        per_page = int(request.args.get("per_page", 10))
+        orden = request.args.get("orden", "fecha_envio")
+        direccion = request.args.get("direccion", "desc").lower()
+        
+        # Leer desde SmsLog
+        envios = obtener_datos_desde_smslog(bq_client, {
+            "desde": desde or None,
+            "hasta": hasta or None,
+            "campana": campana_filtro or None,
+        })
+        
+        if not envios:
+            logger.warning("📭 No hay envíos en SmsLog")
+            return jsonify({
+                "success": True,
+                "data": {
+                    "total_envios": 0, "total_mensajes": 0,
+                    "entregados": 0, "fallidos": 0, "pendientes": 0,
+                    "tasa_entrega": 0, "envios": [],
+                    "paginacion": {"page": 1, "per_page": per_page, "total_registros": 0, "total_paginas": 0, "hay_siguiente": False, "hay_anterior": False},
+                    "filtros_aplicados": {"search": search, "desde": desde, "hasta": hasta, "campana": campana_filtro, "estado": estado_filtro},
+                    "opciones_filtros": {"campanas": [], "fechas": []},
+                    "ultima_actualizacion": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                }
+            })
+        
+        # Opciones de filtros
+        campanas_disponibles = sorted(list(set(e.get("campana", "") for e in envios if e.get("campana"))))
+        fechas_disponibles = sorted(list(set(e.get("fecha_envio", "")[:10] for e in envios if e.get("fecha_envio"))), reverse=True)
+        
+        # Aplicar filtros en memoria
+        envios_filtrados = envios
+        if search:
+            envios_filtrados = [e for e in envios_filtrados if (
+                search in e.get("bulk_id", "").lower() or
+                search in e.get("campana", "").lower() or
+                search in e.get("usuario", "").lower()
+            )]
+        if estado_filtro:
+            if estado_filtro == "entregado":
+                envios_filtrados = [e for e in envios_filtrados if e.get("entregados", 0) > 0]
+            elif estado_filtro == "fallido":
+                envios_filtrados = [e for e in envios_filtrados if e.get("fallidos", 0) > 0]
+            elif estado_filtro == "pendiente":
+                envios_filtrados = [e for e in envios_filtrados if e.get("pendientes", 0) > 0]
+        
+        # Ordenamiento
+        reverse = direccion == "desc"
+        if orden == "bulk_id":
+            envios_filtrados.sort(key=lambda x: x.get("bulk_id", ""), reverse=reverse)
+        elif orden == "campana":
+            envios_filtrados.sort(key=lambda x: x.get("campana", ""), reverse=reverse)
+        elif orden == "total":
+            envios_filtrados.sort(key=lambda x: x.get("total", 0), reverse=reverse)
+        elif orden == "tasa_entrega":
+            envios_filtrados.sort(key=lambda x: x.get("tasa_entrega", 0), reverse=reverse)
+        else:
+            envios_filtrados.sort(key=lambda x: x.get("fecha_envio", ""), reverse=reverse)
+        
+        # Paginación
+        total_registros = len(envios_filtrados)
+        total_paginas = (total_registros + per_page - 1) // per_page if per_page > 0 else 1
+        page = max(1, min(page, total_paginas)) if total_paginas > 0 else 1
+        inicio = (page - 1) * per_page
+        fin = inicio + per_page
+        envios_paginados = envios_filtrados[inicio:fin]
+        
+        # Totales
+        tf_mensajes = sum(e.get("total", 0) for e in envios_filtrados)
+        tf_entregados = sum(e.get("entregados", 0) for e in envios_filtrados)
+        tf_fallidos = sum(e.get("fallidos", 0) for e in envios_filtrados)
+        tf_pendientes = sum(e.get("pendientes", 0) for e in envios_filtrados)
+        tf_tasa = (tf_entregados / tf_mensajes * 100) if tf_mensajes > 0 else 0
+        
+        logger.info(f"✅ Dashboard: {len(envios_filtrados)} envíos desde SmsLog")
+        
+        return jsonify({
+            "success": True,
+            "data": {
+                "total_envios": len(envios_filtrados),
+                "total_mensajes": tf_mensajes,
+                "entregados": tf_entregados,
+                "fallidos": tf_fallidos,
+                "pendientes": tf_pendientes,
+                "tasa_entrega": round(tf_tasa, 2),
+                "envios": envios_paginados,
+                "paginacion": {
+                    "page": page, "per_page": per_page,
+                    "total_registros": total_registros, "total_paginas": total_paginas,
+                    "hay_siguiente": page < total_paginas,
+                    "hay_anterior": page > 1
+                },
+                "filtros_aplicados": {"search": search, "desde": desde, "hasta": hasta, "campana": campana_filtro, "estado": estado_filtro},
+                "opciones_filtros": {"campanas": campanas_disponibles, "fechas": fechas_disponibles[:30]},
+                "ultima_actualizacion": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            }
+        })
+        
+    except Exception as e:
+        logger.error(f"❌ Error en dashboard: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({"success": False, "message": str(e)}), 500
+# ==================================================
+# 📋 ENDPOINT: DETALLES DE UN BULKID
+# ==================================================
+
+@app.route("/api/dashboards/detalles/<path:bulk_id>", methods=["GET"])
+def get_detalles_dashboard(bulk_id):
+    """
+    Devuelve todos los detalles de un bulkId leyendo desde SmsLog.
+    """
+    try:
+        from google.cloud import bigquery
+        
+        logger.info(f"📋 Consultando detalles para bulkId: {bulk_id}")
+        
+        # 🔥 Verificar qué columnas existen en SmsLog
+        check_columns_query = """
+            SELECT column_name
+            FROM `capable-arbor-209819.Temporal.INFORMATION_SCHEMA.COLUMNS`
+            WHERE table_name = 'SmsLog'
+        """
+        
+        try:
+            columnas_existentes = {row.column_name for row in bq_client.query(check_columns_query).result()}
+        except Exception as e:
+            logger.warning(f"⚠️ No se pudo verificar columnas: {e}")
+            columnas_existentes = set()
+        
+        logger.info(f"📋 Columnas disponibles: {columnas_existentes}")
+        
+        # 🔥 Construir SELECT dinámico
+        columnas_select = ["telefono", "campana", "usuario", "fecha_envio", "resultado"]
+        
+        if "message_id" in columnas_existentes:
+            columnas_select.append("message_id")
+        else:
+            columnas_select.append("'' AS message_id")
+        
+        if "error" in columnas_existentes:
+            columnas_select.append("error")
+        else:
+            columnas_select.append("'' AS error")
+        
+        if "fecha_actualizacion" in columnas_existentes:
+            columnas_select.append("fecha_actualizacion")
+        else:
+            columnas_select.append("fecha_envio AS fecha_actualizacion")
+        
+        select_str = ", ".join(columnas_select)
+        
+        query = f"""
+            SELECT {select_str}
+            FROM `{SMS_LOG_TABLE}`
+            WHERE bulk_id = @bulk_id
+            ORDER BY fecha_envio DESC
+            LIMIT 5000
+        """
+        
+        job_config = bigquery.QueryJobConfig(query_parameters=[
+            bigquery.ScalarQueryParameter("bulk_id", "STRING", bulk_id)
+        ])
+        
+        resultados = list(bq_client.query(query, job_config=job_config).result())
+        
+        logger.info(f"📋 {len(resultados)} registros encontrados para {bulk_id}")
+        
+        if not resultados:
+            return jsonify({
+                "success": False,
+                "message": f"No se encontraron mensajes para el bulkId {bulk_id}"
+            }), 404
+        
+        # Mapear estado
+        detalles = []
+        for row in resultados:
+            resultado = (row.resultado or "").upper()
+            if resultado == "ENTREGADO":
+                estado = "ENTREGADO"
+            elif resultado in ["FALLIDO", "UNDELIVERABLE", "REJECTED", "EXPIRED"]:
+                estado = "FALLIDO"
+            elif resultado in ["PENDIENTE", "PENDING", "ENVIADO"]:
+                estado = "PENDIENTE"
+            else:
+                estado = "SIN_REPORTE"
+            
+            fecha_act = getattr(row, 'fecha_actualizacion', None) or row.fecha_envio
+            
+            detalles.append({
+                "telefono": row.telefono or "",
+                "message_id": getattr(row, 'message_id', '') or "",
+                "estado": estado,
+                "group_name": resultado,
+                "sent_at": row.fecha_envio.isoformat() if row.fecha_envio else "",
+                "done_at": fecha_act.isoformat() if fecha_act else "",
+                "precio": 0,
+                "currency": "COP",
+                "error": getattr(row, 'error', '') or ""
+            })
+        
+        # Calcular estadísticas
+        total = len(detalles)
+        entregados = sum(1 for d in detalles if d["estado"] == "ENTREGADO")
+        fallidos = sum(1 for d in detalles if d["estado"] == "FALLIDO")
+        pendientes = sum(1 for d in detalles if d["estado"] == "PENDIENTE")
+        tasa = (entregados / total * 100) if total > 0 else 0
+        
+        return jsonify({
+            "success": True,
+            "data": {
+                "bulk_id": bulk_id,
+                "campana": resultados[0].campana or "",
+                "usuario": resultados[0].usuario or "",
+                "fecha_envio": resultados[0].fecha_envio.strftime("%Y-%m-%d %H:%M:%S") if resultados[0].fecha_envio else "",
+                "total": total,
+                "entregados": entregados,
+                "fallidos": fallidos,
+                "pendientes": pendientes,
+                "tasa_entrega": round(tasa, 2),
+                "detalles": detalles
+            },
+            "detalles": detalles,
+            "total_detalles": len(detalles)
+        })
+        
+    except Exception as e:
+        logger.error(f"❌ Error obteniendo detalles: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({
+            "success": False,
+            "message": str(e)
+        }), 500
+
+
 # ==================== MAIN ====================
 
 if __name__ == "__main__":
-    with app.app_context():
-        db.create_all()
     init_bigquery()
     # Sin debug ni reloader: un solo proceso, y por lo tanto un solo scheduler.
     # Con el reloader se levantaban dos procesos y cada tarea programada al
