@@ -15,3 +15,9 @@ app_log.txt.*
 
 # Bases de clientes con ofertas especiales (datos personales, no subir)
 ofertas_especiales/
+
+# Logs: cada PC escribe los suyos; no van en git
+*.log
+*.log.*
+execution_log.txt
+execution_log.txt.*
