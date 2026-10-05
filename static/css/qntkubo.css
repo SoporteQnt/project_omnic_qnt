@@ -185,6 +185,50 @@ input:focus:not(:focus-visible) {
 
 .sidebar-section:first-child { padding-top: 6px; }
 
+/* Grupos desplegables del menú (Robot, SMS/Email/IVR, Configuración) */
+.sidebar-group { margin-top: 6px; }
+
+.sidebar-group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: #C3C9DA;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-align: left;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.sidebar-group-toggle:hover { background: var(--bg-sidebar-hover); color: #fff; }
+.sidebar-group-toggle span { flex: 1; }
+
+.sidebar-group-chevron {
+  font-size: 0.7rem;
+  transition: transform 0.2s ease;
+}
+
+.sidebar-group.open .sidebar-group-chevron { transform: rotate(180deg); }
+
+.sidebar-group-items {
+  display: none;
+  padding: 2px 0 4px 14px;
+  margin-left: 14px;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sidebar-group.open .sidebar-group-items { display: block; }
+
+.sidebar-group-items .sidebar-link { padding: 8px 12px; font-size: 0.84rem; }
+
 .sidebar-link {
   display: flex;
   align-items: center;
@@ -331,15 +375,62 @@ input:focus:not(:focus-visible) {
 /* ===== CONTENT ===== */
 .content { padding: 24px; }
 
-.content-header { margin-bottom: 20px; }
+/* Encabezado único de página: icono de la opción del menú + título + subtítulo.
+   Funciona igual si la página manda el título como texto o como <h1>. */
+.content-header {
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
 
+.content-header .page-icon {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background: var(--primary-light);
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+}
+
+/* Páginas que todavía traen su propio icono en el título: no repetirlo. */
+.content-header:has(.page-head i.fas, .page-head .wkv-page-icon) .page-icon { display: none; }
+
+.content-header .page-head-text { min-width: 0; }
+
+.content-header .page-head,
 .content-header h1 {
   font-size: 1.5rem;
   font-weight: 700;
   color: var(--text-primary);
-  margin: 0 0 4px;
+  margin: 0;
+  line-height: 1.25;
   letter-spacing: -0.01em;
 }
+
+.content-header .page-head small,
+.content-header .page-sub,
+.content-header .page-sub small {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+  letter-spacing: 0;
+  margin-top: 2px;
+}
+
+.content-header .page-sub:empty { display: none; }
+
+/* Ruta Grupo > Página en la barra superior */
+.navbar-top .nav-ruta { color: var(--text-muted); font-weight: 500; }
+.navbar-top .nav-ruta-sep { font-size: 0.65rem; color: var(--text-muted); margin: 0 8px; }
+
+/* Notas al pie de tarjeta (texto corrido): sin flex para que no se partan en columnas. */
+.card-footer.text-sm { display: block; }
 
 .breadcrumb {
   display: flex;
