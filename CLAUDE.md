@@ -46,3 +46,14 @@ python app.py                      # http://localhost:5000 (PORT env var overrid
 
 - `app.db` is the live database; timestamped `app_backup_*.db` copies sit alongside it. Back it up before schema or data changes.
 - `execution_log.txt` is what the dashboard's live log (`/api/recent_logs`) reads; use `backend.log_activity` / `log_task` so messages show up there.
+
+## Team workflow (two developers, each with their own Claude Code)
+
+Since 05/10/2026 two people work on this repo: **jcdelgadillo** (repo `jcdelgadillo-jpg/Python_Qnt-`) and **bcrodriguez** (repo `bcrodriguez-lab/Python_Qnt-`). Both repos share the same `develop`, which is the common version. This file is the only memory the two Claude Code sessions share: when a team rule changes, change it here and push it.
+
+- **Ownership.** Wolkvox/Terminator (programaciones, saludos, filtros, tutelas, positivos, tablero robots, gastos Wolkvox, flujos `.rbx`) → jcdelgadillo. SMS, email and Campañas IVR (EstaQ) → bcrodriguez. Before touching the other person's area, ask your user to check with them.
+- **Branches.** Every change goes in its own branch off an up-to-date `develop` (e.g. `jc/...`, `brayan/...`), small commits, then a PR or merge into `develop`, pushed to both remotes. Pull `develop` before starting and before pushing. Never force-push `develop`. `respaldo-sms` and other old branches are not merged as-is: bring over only what is missing, in a new branch.
+- **No credentials in git.** `config.json` (Wolkvox/Infobip/email tokens, `estaq` user and password), `config/google_key.json`, `app.db` and the logs are ignored and stay local to each copy. New config keys go in `config.example.json` with empty values. Scripts read credentials from `config.json` or environment variables, never hardcoded. Before every commit check `git diff --cached` for tokens, passwords or client data.
+- **One production app.** Only one instance with the scheduler may run against Wolkvox/SMS (today jcdelgadillo's PC, port 5000; later the company server). Each `app.db` holds its own programaciones (Wolkvox, SMS, email); data does not travel through git. Two running apps with active programaciones = duplicate loads/messages.
+- **Developing.** Use the test copy mode (`WOLKVOX_COPIA_PRUEBA=1`, `PORT=5001`, different folder). It blocks Wolkvox and BigQuery writes but **not** SMS/email programaciones: develop with an `app.db` that has none active. After editing any `.py`, the app must be restarted by hand; tell your user when a change needs a restart.
+- **Pulls that remove tracked files.** When a commit stops tracking a file (as with the logs and `config.json`), the other person must back it up outside the folder before `git pull` and restore it after; with the app running on Windows the pull can fail on open log files, so stop the app first.
