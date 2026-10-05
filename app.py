@@ -6448,24 +6448,76 @@ def gastos_wolkvox_tarifas():
 
 
 # ==================== CAMPAÑAS IVR (ESTAQ) ====================
-# Flujo: consulta BigQuery -> validación (lista negra, duplicados) -> formulario
-# de campaña -> creación en EstaQ -> cargue de registros.
+# Flujo: consulta BigQuery -> validación propia del IVR (ivr_validacion.py)
+# -> formulario de campaña -> creación en EstaQ -> cargue de registros
+# -> historial (ivr_cargues) -> positivos desde Campanas_Marcador (ivr_positivos.py).
 
-def _ivr_registros_a_enviar(validacion, excluir_duplicados):
-    """Registros válidos de la validación, sin los duplicados del día si aplica."""
-    registros = validacion["registros_validos"]
-    duplicados = validacion.get("telefonos_duplicados") or set()
-    if not excluir_duplicados or not duplicados:
-        return registros
-    col = validacion["telefono_col"]
-    filtrados = []
-    for row in registros:
-        t = re.sub(r'[^0-9]', '', str(row.get(col, '')).strip())
-        if t.startswith('57') and len(t) == 12:
-            t = t[2:]
-        if t not in duplicados:
-            filtrados.append(row)
-    return filtrados
+def _ivr_ya_cargados_hoy():
+    """Contactos y teléfonos ya cargados hoy al IVR (historial ivr_cargues)."""
+    from database import IvrCargue, IvrCargueRegistro
+    inicio_dia = datetime.now(COLOMBIA_TZ).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+    filas = (db.session.query(IvrCargueRegistro.contacto_id, IvrCargueRegistro.telefono)
+             .join(IvrCargue, IvrCargue.id == IvrCargueRegistro.cargue_id)
+             .filter(IvrCargue.fecha >= inicio_dia, IvrCargue.estado == "cargado")
+             .all())
+    return {"contactos": {c for c, _ in filas if c}, "telefonos": {t for _, t in filas if t}}
+
+
+def validar_consulta_ivr(query, excluir_ya_cargados=True):
+    """
+    Corre la consulta y la filtra para el IVR: lista negra de tutelas (si no
+    carga, lanza ErrorTutelas y el cargue se cancela), teléfonos de menos de 10
+    dígitos, duplicados en la consulta y, si aplica, ya cargados hoy al IVR.
+    """
+    from ivr_validacion import filtrar_registros_ivr
+    rows = fetch_data_from_bigquery(query)
+    if not rows:
+        raise ValueError("La consulta no retornó registros.")
+    blacklist = get_blacklist_phones()
+    ya_cargados = _ivr_ya_cargados_hoy() if excluir_ya_cargados else None
+    resultado = filtrar_registros_ivr(rows, blacklist, ya_cargados, excluir_ya_cargados)
+    resultado["duplicados"] = resultado["duplicados_consulta"] + resultado["ya_cargados_hoy"]
+    logger.info(
+        f"📊 Validación IVR: total={resultado['total_consulta']} | inválidos={resultado['invalidos']} | "
+        f"lista_negra={resultado['lista_negra']} | dup_consulta={resultado['duplicados_consulta']} | "
+        f"ya_cargados_hoy={resultado['ya_cargados_hoy']} | a_enviar={resultado['a_enviar']}"
+    )
+    return resultado
+
+
+def _ivr_guardar_cargue(campana_id, campana_nombre, query, filas, destinos, estado, mensaje):
+    """Guarda el cargue y, si quedó cargado, sus registros (para sacar positivos)."""
+    from database import IvrCargue, IvrCargueRegistro
+    from services.estaq_service import DESTINO_CONTACTO
+    cargue = IvrCargue(
+        campana_id=str(campana_id) if campana_id else None,
+        campana_nombre=campana_nombre,
+        enviados=len(filas) if estado == "cargado" else 0,
+        consulta_sql=query,
+        estado=estado,
+        mensaje_estaq=(mensaje or "")[:2000],
+    )
+    db.session.add(cargue)
+    if estado == "cargado":
+        pos = {d: i + 1 for i, d in enumerate(destinos)}  # +1: la columna 0 es el consecutivo
+        for fila in filas:
+            def valor(destino):
+                return str(fila[pos[destino]]) if destino in pos else None
+            cargue.registros.append(IvrCargueRegistro(
+                consecutivo=int(fila[0]),
+                contacto_id=valor(DESTINO_CONTACTO),
+                telefono=valor("Telefono 1"),
+                nombre=valor("Nombre del Cliente"),
+            ))
+    db.session.commit()
+    return cargue
+
+
+def _ivr_init_bq():
+    global bq_client
+    if bq_client is None:
+        init_bigquery()
+    return bq_client is not None
 
 
 @app.route("/ivr/campanas", methods=["GET"])
@@ -6483,36 +6535,37 @@ def ivr_campanas():
 @app.route("/api/ivr/validar", methods=["POST"])
 def ivr_validar():
     """Valida la consulta y devuelve estadísticas, columnas y una fila de muestra."""
-    global bq_client
-    if bq_client is None:
-        init_bigquery()
-    if bq_client is None:
+    if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
 
     data = request.get_json(silent=True) or {}
     query = (data.get("query") or "").strip().rstrip(";")
-    excluir_duplicados = bool(data.get("excluir_duplicados", True))
+    excluir = bool(data.get("excluir_duplicados", True))
     if not query:
         return jsonify({"success": False, "message": "Consulta SQL requerida"}), 400
     if not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
         return jsonify({"success": False, "message": "Solo se permiten consultas SELECT o WITH."}), 400
 
     try:
-        validacion = validar_consulta_wolkvox(query, excluir_duplicados=excluir_duplicados)
-        rows = validacion["rows"]
-        muestra = {k: (None if v is None else str(v)) for k, v in rows[0].items()} if rows else {}
+        v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+        rows = v["rows"]
+        muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()}
         return jsonify({
             "success": True,
-            "total_consulta": validacion["total_consulta"],
-            "validos": validacion["validos"],
-            "invalidos": validacion["invalidos"],
-            "duplicados": validacion["duplicados"],
-            "lista_negra": validacion["lista_negra"],
-            "a_enviar": validacion["a_enviar"],
-            "telefono_col": validacion["telefono_col"],
-            "columnas": list(rows[0].keys()) if rows else [],
+            "total_consulta": v["total_consulta"],
+            "validos": v["validos"],
+            "invalidos": v["invalidos"],
+            "duplicados": v["duplicados"],
+            "duplicados_consulta": v["duplicados_consulta"],
+            "ya_cargados_hoy": v["ya_cargados_hoy"],
+            "lista_negra": v["lista_negra"],
+            "a_enviar": v["a_enviar"],
+            "telefono_col": v["telefono_col"],
+            "columnas": list(rows[0].keys()),
             "muestra": muestra,
         })
+    except ErrorTutelas as exc:
+        return jsonify({"success": False, "message": f"No se pudo cargar la lista negra de tutelas: {exc}"}), 500
     except Exception as exc:
         logger.exception("Error validando consulta IVR")
         return jsonify({"success": False, "message": str(exc)}), 500
@@ -6521,7 +6574,8 @@ def ivr_validar():
 @app.route("/api/ivr/cargar", methods=["POST"])
 def ivr_cargar():
     """
-    Crea la campaña en EstaQ (o usa una existente) y carga los registros de la consulta.
+    Crea la campaña en EstaQ (o usa una existente), carga los registros de la
+    consulta y guarda el cargue en el historial.
     multipart/form-data:
       query, excluir_duplicados, campana_existente (opcional),
       campos (JSON con los campos de Campanna_Nueva.php),
@@ -6530,15 +6584,12 @@ def ivr_cargar():
     """
     from services.estaq_service import EstaqClient, EstaqError, CAMPOS_AUDIO, construir_filas_estaq
 
-    global bq_client
-    if bq_client is None:
-        init_bigquery()
-    if bq_client is None:
+    if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
 
     form = request.form
     query = (form.get("query") or "").strip().rstrip(";")
-    excluir_duplicados = form.get("excluir_duplicados", "true").lower() == "true"
+    excluir = form.get("excluir_duplicados", "true").lower() == "true"
     campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
     try:
         campos = json.loads(form.get("campos") or "{}")
@@ -6549,13 +6600,6 @@ def ivr_cargar():
     if not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
         return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
 
-    # Horario de contacto: igual que las cargas a Wolkvox, fuera de la ventana
-    # no se crea ni se carga nada en EstaQ.
-    from horario_contacto import motivo_fuera_de_horario
-    motivo_horario = motivo_fuera_de_horario(datetime.now(COLOMBIA_TZ))
-    if motivo_horario:
-        return jsonify({"success": False, "message": f"{motivo_horario} No se envió nada a EstaQ."}), 400
-
     audios = {}
     for campo in CAMPOS_AUDIO:
         archivo = request.files.get(campo)
@@ -6565,47 +6609,125 @@ def ivr_cargar():
         return jsonify({"success": False, "message": "Una campaña de Audio necesita el audio inicial."}), 400
 
     try:
-        # 1. Consulta + validación
-        validacion = validar_consulta_wolkvox(query, excluir_duplicados=excluir_duplicados)
-        registros = _ivr_registros_a_enviar(validacion, excluir_duplicados)
+        # 1. Consulta + validación propia del IVR
+        v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+        registros = v["registros"]
         if not registros:
             return jsonify({"success": False, "message": "No quedan registros para cargar tras la validación."}), 400
 
         # 2. Formato EstaQ
         filas, destinos = construir_filas_estaq(registros, mapeo)
+    except ErrorTutelas as exc:
+        return jsonify({"success": False, "message": f"Cargue cancelado: no se pudo cargar la lista negra de tutelas ({exc})."}), 500
+    except EstaqError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error validando cargue IVR")
+        return jsonify({"success": False, "message": str(exc)}), 500
 
+    creada = not campana_existente
+    campana_id = campana_existente or None
+    campana_nombre = None if campana_existente else campos.get("Nombre")
+    try:
         # 3. Campaña
         cliente = EstaqClient()
         cliente.login()
-        creada = not campana_existente
-        campana_id = campana_existente or cliente.crear_campana(campos, audios)
+        if creada:
+            campana_id = cliente.crear_campana(campos, audios)
 
         # 4. Cargue
         cargue = cliente.subir_registros(campana_id, filas, destinos)
         total = cliente.total_registros(campana_id)
-
-        logger_programacion.info(
-            f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
-            f"{cargue['enviados']} registros enviados, total en campaña={total}"
-        )
-        return jsonify({
-            "success": True,
-            "campana_id": campana_id,
-            "campana_creada": creada,
-            "records_fetched": validacion["total_consulta"],
-            "records_sent": cargue["enviados"],
-            "records_blocked": validacion["lista_negra"],
-            "invalidos": validacion["invalidos"],
-            "duplicados": validacion["duplicados"] if excluir_duplicados else 0,
-            "total_en_campana": total,
-            "respuesta_estaq": cargue["mensaje"],
-            "message": f"Campaña #{campana_id}: {cargue['enviados']} registros enviados a EstaQ.",
-        })
-    except EstaqError as exc:
-        return jsonify({"success": False, "message": str(exc)}), 400
     except Exception as exc:
+        _ivr_guardar_cargue(campana_id, campana_nombre, query, filas, destinos, "error", str(exc))
+        if isinstance(exc, EstaqError):
+            return jsonify({"success": False, "message": str(exc)}), 400
         logger.exception("Error en cargue IVR EstaQ")
         return jsonify({"success": False, "message": str(exc)}), 500
+
+    historial = _ivr_guardar_cargue(campana_id, campana_nombre, query, filas, destinos,
+                                    "cargado", cargue["mensaje"])
+    logger_programacion.info(
+        f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
+        f"{cargue['enviados']} registros enviados, total en campaña={total}, cargue #{historial.id}"
+    )
+    return jsonify({
+        "success": True,
+        "cargue_id": historial.id,
+        "campana_id": campana_id,
+        "campana_creada": creada,
+        "records_fetched": v["total_consulta"],
+        "records_sent": cargue["enviados"],
+        "records_blocked": v["lista_negra"],
+        "invalidos": v["invalidos"],
+        "duplicados": v["duplicados"],
+        "total_en_campana": total,
+        "respuesta_estaq": cargue["mensaje"],
+        "message": f"Campaña #{campana_id}: {cargue['enviados']} registros enviados a EstaQ.",
+    })
+
+
+@app.route("/api/ivr/cargues", methods=["GET"])
+def ivr_cargues():
+    """Últimos cargues IVR del historial."""
+    from database import IvrCargue
+    limite = min(request.args.get("limit", 20, type=int), 100)
+    cargues = IvrCargue.query.order_by(IvrCargue.fecha.desc()).limit(limite).all()
+    return jsonify({"success": True, "cargues": [c.to_dict() for c in cargues]})
+
+
+@app.route("/api/ivr/cargues/<int:cargue_id>/positivos", methods=["GET"])
+def ivr_cargue_positivos(cargue_id):
+    """
+    Positivos y no positivos de un cargue (cruce por Contacto__c con
+    SalesForce.Campanas_Marcador). ?formato=xlsx descarga un Excel con las dos hojas.
+    """
+    from database import IvrCargue, IvrCargueRegistro
+    from ivr_positivos import consultar_positivos_ivr, separar_resultados, MINUTOS_RETRASO_MARCADOR
+
+    cargue = IvrCargue.query.get(cargue_id)
+    if not cargue:
+        return jsonify({"success": False, "message": "Cargue no encontrado."}), 404
+    if cargue.estado != "cargado" or not cargue.campana_id:
+        return jsonify({"success": False, "message": "Ese cargue no se completó: no tiene positivos."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+
+    registros = [{"consecutivo": r.consecutivo, "contacto_id": r.contacto_id,
+                  "telefono": r.telefono, "nombre": r.nombre}
+                 for r in cargue.registros.order_by(IvrCargueRegistro.consecutivo)]
+    try:
+        positivos = consultar_positivos_ivr(bq_client, cargue.campana_id, cargue.fecha.date())
+    except Exception as exc:
+        logger.exception("Error consultando positivos IVR")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    con_positivo, sin_positivo = separar_resultados(registros, positivos)
+
+    minutos = (datetime.now(COLOMBIA_TZ).replace(tzinfo=None) - cargue.fecha).total_seconds() / 60
+    aviso = (f"El cargue tiene {int(minutos)} minutos: las llamadas tardan unos "
+             f"{MINUTOS_RETRASO_MARCADOR} minutos en aparecer, los resultados pueden estar incompletos."
+             if minutos < MINUTOS_RETRASO_MARCADOR else "")
+
+    if request.args.get("formato") == "xlsx":
+        columnas = ["consecutivo", "contacto_id", "telefono", "nombre"]
+        bio = io.BytesIO()
+        with pd.ExcelWriter(bio, engine="openpyxl") as writer:
+            pd.DataFrame(con_positivo, columns=columnas + ["telefono_1", "Operado_Por__c", "Nombre", "resultado"]
+                         ).to_excel(writer, sheet_name="Positivos", index=False)
+            pd.DataFrame(sin_positivo, columns=columnas).to_excel(writer, sheet_name="No positivos", index=False)
+        bio.seek(0)
+        return send_file(bio, as_attachment=True,
+                         download_name=f"ivr_{cargue.campana_id}_cargue_{cargue.id}_positivos.xlsx",
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    return jsonify({
+        "success": True,
+        "cargue": cargue.to_dict(),
+        "total": len(registros),
+        "total_positivos": len(con_positivo),
+        "total_no_positivos": len(sin_positivo),
+        "aviso": aviso,
+    })
 
 
 

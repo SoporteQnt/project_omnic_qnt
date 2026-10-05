@@ -463,3 +463,45 @@ class MensajeOperacion(db.Model):
             'categoria': self.Categoria,
 
         }
+
+
+class IvrCargue(db.Model):
+    """
+    Cargue de registros a una campaña IVR de EstaQ (pantalla /ivr/campanas).
+    Con sus registros se cruzan los positivos de SalesForce.Campanas_Marcador.
+    """
+    __tablename__ = 'ivr_cargues'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    campana_id = db.Column(db.String(20), nullable=True, index=True)
+    campana_nombre = db.Column(db.String(200), nullable=True)
+    fecha = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+    enviados = db.Column(db.Integer, default=0)
+    consulta_sql = db.Column(db.Text, nullable=True)
+    estado = db.Column(db.String(20), default='cargado')  # cargado / error
+    mensaje_estaq = db.Column(db.Text, nullable=True)
+    registros = db.relationship('IvrCargueRegistro', backref='cargue', lazy='dynamic',
+                                cascade='all, delete-orphan')
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "campana_id": self.campana_id,
+            "campana_nombre": self.campana_nombre,
+            "fecha": self.fecha.strftime("%Y-%m-%d %H:%M:%S") if self.fecha else "",
+            "enviados": self.enviados,
+            "estado": self.estado,
+            "mensaje_estaq": self.mensaje_estaq or "",
+        }
+
+
+class IvrCargueRegistro(db.Model):
+    """Registro enviado en un cargue IVR (consecutivo = columna 1 del CSV de EstaQ)."""
+    __tablename__ = 'ivr_cargue_registros'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    cargue_id = db.Column(db.Integer, db.ForeignKey('ivr_cargues.id'), nullable=False, index=True)
+    consecutivo = db.Column(db.Integer, nullable=False)
+    contacto_id = db.Column(db.String(60), nullable=True, index=True)
+    telefono = db.Column(db.String(20), nullable=True)
+    nombre = db.Column(db.String(200), nullable=True)

@@ -64,8 +64,8 @@
                 <span class="vk-switch-slider"></span>
               </label>
               <div class="vk-switch-label">
-                <span class="vk-switch-title">Excluir duplicados</span>
-                <span class="vk-switch-hint">Teléfonos enviados hoy</span>
+                <span class="vk-switch-title">Excluir ya cargados hoy</span>
+                <span class="vk-switch-hint">Cargues IVR de hoy (historial)</span>
               </div>
             </div>
           </div>
@@ -201,12 +201,28 @@
       <div class="row"><span class="label"><i class="fas fa-users"></i> Total consulta</span><span class="value" id="statTotal">—</span></div>
       <div class="row"><span class="label"><i class="fas fa-check-circle" style="color:var(--success);"></i> Válidos</span><span class="value success" id="statValidos">—</span></div>
       <div class="row"><span class="label"><i class="fas fa-exclamation-circle" style="color:var(--danger);"></i> Inválidos</span><span class="value danger" id="statInvalidos">—</span></div>
-      <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados (hoy)</span><span class="value warning" id="statDuplicados">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados / ya cargados</span><span class="value warning" id="statDuplicados">—</span></div>
       <div class="row"><span class="label"><i class="fas fa-ban" style="color:var(--danger);"></i> Lista negra</span><span class="value danger" id="statBlacklist">—</span></div>
       <div class="row" style="border-top:2px solid var(--border);padding-top:8px;margin-top:4px;">
         <span class="label" style="font-weight:700;">📤 A cargar</span>
         <span class="value primary" id="statAEnviar" style="font-size:1.1rem;color:var(--primary);">—</span>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- HISTORIAL DE CARGUES -->
+<div class="sms-card" style="margin-top:16px;">
+  <div class="sms-card-body">
+    <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;">
+      <span><i class="fas fa-history"></i> Últimos cargues IVR</span>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="btnRefrescarHistorial"><i class="fas fa-sync"></i></button>
+    </div>
+    <div style="overflow-x:auto;">
+      <table class="table table-sm" style="font-size:.85rem;">
+        <thead><tr><th>Fecha</th><th>Campaña</th><th>Enviados</th><th>Estado</th><th>Positivos</th><th></th></tr></thead>
+        <tbody id="historialBody"><tr><td colspan="6" class="text-muted">Cargando...</td></tr></tbody>
+      </table>
     </div>
   </div>
 </div>
@@ -415,8 +431,88 @@
       showToast(err.message, 'danger');
     } finally {
       setLoading(btnCargar, false);
+      cargarHistorial();
     }
   });
+
+  // ══════════════════════════════════════════════════════════════════
+  // HISTORIAL DE CARGUES Y POSITIVOS
+  // ══════════════════════════════════════════════════════════════════
+  const historialBody = document.getElementById('historialBody');
+
+  function celda(texto) {
+    const td = document.createElement('td');
+    td.textContent = texto ?? '';
+    return td;
+  }
+
+  async function cargarHistorial() {
+    try {
+      const resp = await fetch('/api/ivr/cargues?limit=20');
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message || 'Error leyendo el historial');
+      historialBody.innerHTML = '';
+      if (!data.cargues.length) {
+        historialBody.innerHTML = '<tr><td colspan="6" class="text-muted">Todavía no hay cargues.</td></tr>';
+        return;
+      }
+      data.cargues.forEach(c => {
+        const tr = document.createElement('tr');
+        tr.appendChild(celda(c.fecha));
+        tr.appendChild(celda(c.campana_id ? `#${c.campana_id}${c.campana_nombre ? ' · ' + c.campana_nombre : ''}` : '—'));
+        tr.appendChild(celda(c.enviados));
+        const tdEstado = celda(c.estado);
+        tdEstado.style.color = c.estado === 'cargado' ? 'var(--success)' : 'var(--danger)';
+        if (c.mensaje_estaq) tdEstado.title = c.mensaje_estaq;
+        tr.appendChild(tdEstado);
+        const tdPos = celda('—');
+        tdPos.id = 'pos-' + c.id;
+        tr.appendChild(tdPos);
+        const tdAcc = document.createElement('td');
+        if (c.estado === 'cargado') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-outline-primary btn-sm';
+          btn.innerHTML = '<i class="fas fa-search"></i> Ver positivos';
+          btn.addEventListener('click', () => verPositivos(c.id, btn));
+          const xlsx = document.createElement('a');
+          xlsx.className = 'btn btn-outline-success btn-sm';
+          xlsx.style.marginLeft = '4px';
+          xlsx.href = `/api/ivr/cargues/${c.id}/positivos?formato=xlsx`;
+          xlsx.innerHTML = '<i class="fas fa-file-excel"></i> Excel';
+          tdAcc.append(btn, xlsx);
+        }
+        tr.appendChild(tdAcc);
+        historialBody.appendChild(tr);
+      });
+    } catch (err) {
+      historialBody.innerHTML = '';
+      const tr = document.createElement('tr');
+      const td = celda('❌ ' + err.message);
+      td.colSpan = 6;
+      tr.appendChild(td);
+      historialBody.appendChild(tr);
+    }
+  }
+
+  async function verPositivos(id, btn) {
+    setLoading(btn, true);
+    try {
+      const resp = await fetch(`/api/ivr/cargues/${id}/positivos`);
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message || 'Error consultando positivos');
+      document.getElementById('pos-' + id).textContent =
+        `${data.total_positivos} positivos · ${data.total_no_positivos} no positivos (de ${data.total})`;
+      if (data.aviso) showToast(data.aviso, 'warning');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      setLoading(btn, false);
+    }
+  }
+
+  document.getElementById('btnRefrescarHistorial').addEventListener('click', cargarHistorial);
+  cargarHistorial();
 })();
 </script>
 {% endblock %}
