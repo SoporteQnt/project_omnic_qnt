@@ -13,6 +13,7 @@ import logging
 import os
 import time
 import traceback
+import uuid
 import warnings
 from datetime import datetime
 from typing import Optional
@@ -936,26 +937,33 @@ def subir_a_embudos_robot(df_procesado: pd.DataFrame, fecha: str, client) -> boo
     # 🔥 6. ORDENAR SEGÚN ESQUEMA
     df_subir = df_subir[columnas_destino]
 
-    # 🔥 7. ELIMINAR DATOS EXISTENTES
-    try:
-        sql_delete = f"""
-            DELETE FROM `{TABLE_EMBUDOS_ROBOT}`
-            WHERE Fecha_dia = '{fecha}'
-        """
-        logger.info(f"   🗑️ Eliminando registros de {fecha}...")
-        _run_dml(client, sql_delete, "DELETE")
-    except Exception as exc:
-        logger.warning(f"   ⚠️ No se pudo eliminar: {exc}")
-
-    # 🔥 8. SUBIR DATOS
+    # 🔥 7. SUBIR A UNA TABLA TEMPORAL Y REEMPLAZAR EL DÍA EN UNA TRANSACCIÓN
+    # Antes se hacía DELETE y luego la carga como dos pasos sueltos: si dos
+    # corridas del mismo día coincidían (el 02/10/2026 a las 18:06, desde otra
+    # copia de la app), las dos borraban y las dos cargaban → día duplicado.
+    # Con BEGIN/COMMIT el borrado y la inserción son un solo paso: si otra
+    # corrida choca, BigQuery aborta una de las dos transacciones y el
+    # reintento la vuelve a aplicar sobre el día ya cargado, sin duplicar.
+    tabla_temporal = f"{TABLE_EMBUDOS_ROBOT}_carga_{fecha.replace('-', '')}_{uuid.uuid4().hex[:8]}"
     try:
         job_config = bigquery.LoadJobConfig(
-            write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
+            schema=table.schema,
+            write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
         )
-
-        job = client.load_table_from_dataframe(df_subir, TABLE_EMBUDOS_ROBOT, job_config=job_config)
+        job = client.load_table_from_dataframe(df_subir, tabla_temporal, job_config=job_config)
         job.result()
-        
+
+        columnas = ", ".join(f"`{c}`" for c in columnas_destino)
+        sql_reemplazo = f"""
+            BEGIN TRANSACTION;
+            DELETE FROM `{TABLE_EMBUDOS_ROBOT}` WHERE Fecha_dia = '{fecha}';
+            INSERT INTO `{TABLE_EMBUDOS_ROBOT}` ({columnas})
+            SELECT {columnas} FROM `{tabla_temporal}`;
+            COMMIT TRANSACTION;
+        """
+        logger.info(f"   🔁 Reemplazando registros de {fecha} (transacción)...")
+        _retry_bq_operation(lambda: client.query(sql_reemplazo).result(), "REEMPLAZO")
+
         logger.info(f"   ✅ Upload OK. Filas: {len(df_subir):,}. Job ID: {job.job_id}")
         return True
 
@@ -963,6 +971,12 @@ def subir_a_embudos_robot(df_procesado: pd.DataFrame, fecha: str, client) -> boo
         logger.error(f"❌ Error subiendo: {exc}")
         traceback.print_exc()
         return False
+
+    finally:
+        try:
+            client.delete_table(tabla_temporal, not_found_ok=True)
+        except Exception as exc:
+            logger.warning(f"   ⚠️ No se pudo borrar la tabla temporal {tabla_temporal}: {exc}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
