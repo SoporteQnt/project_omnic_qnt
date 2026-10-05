@@ -33,6 +33,8 @@ CAMPOS_CAMPANA_DEFAULT = {
     "HoraFinal": "",
     "Factor": "1",
     "NroPasadas": "1",
+    # Checkboxes "Estados a remarcar": solo se envían los marcados (valor "on").
+    **{f"EstadoRemarcar{i}": "" for i in range(1, 7)},
     "TiempoRemarcar": "1",
     "TiempoDial": "25",
     "URL_Adminfo": "https://bpm.qnt.com.co/Web/Management/GetInfoContact.aspx?id=",
@@ -59,6 +61,8 @@ CAMPOS_CAMPANA_DEFAULT = {
     "Envio": "Guardar",
 }
 
+CHECKBOXES_CAMPANA = {f"EstadoRemarcar{i}" for i in range(1, 7)}
+
 CAMPOS_AUDIO = ["AudioInicial", "AudioInicial2", "AudioInicial3", "AudioIVR",
                 "AudioPregunta", "AudioInvalido", "AudioFinal"]
 
@@ -68,6 +72,11 @@ DESTINOS_CSV = ["Telefono 1", "Nombre del Cliente", "Telefono 2", "Telefono 3", 
                 "Agente", "Direccion", "Ciudad", "Adminfo",
                 *[f"Info {i}" for i in range(1, 11)]]
 MAX_COLUMNAS_CSV = 19  # campo0..campo18
+
+# El Contacto__c siempre viaja en "Info 1": los positivos del IVR se sacan de
+# SalesForce.Campanas_Marcador cruzando cm.Info1 = Contacto__c.
+DESTINO_CONTACTO = "Info 1"
+COLUMNA_CONTACTO = "Contacto__c"
 
 
 class EstaqError(Exception):
@@ -154,7 +163,10 @@ class EstaqClient:
             raise EstaqError(f"Ya existe una campaña llamada '{nombre}' en EstaQ.")
 
         audios = audios or {}
-        partes = [(k, (None, str(v))) for k, v in datos.items()]
+        # Como en el formulario web, un checkbox sin marcar no se envía.
+        partes = [(k, (None, "on" if k in CHECKBOXES_CAMPANA else str(v)))
+                  for k, v in datos.items()
+                  if k not in CHECKBOXES_CAMPANA or v]
         for campo in CAMPOS_AUDIO:
             if campo in audios and audios[campo]:
                 nombre_archivo, contenido = audios[campo]
@@ -232,31 +244,38 @@ class EstaqClient:
         return " | ".join(mensajes)[:500]
 
 
-def construir_filas_estaq(registros: list, mapeo: dict, col_id: str = None) -> tuple:
+def telefono_estaq(valor) -> str:
+    """Solo dígitos y sin el indicativo 57 (EstaQ marca el número de 10 dígitos)."""
+    t = re.sub(r"\D", "", "" if valor is None else str(valor))
+    if t.startswith("57") and len(t) == 12:
+        t = t[2:]
+    return t
+
+
+def construir_filas_estaq(registros: list, mapeo: dict) -> tuple:
     """
     Convierte filas de BigQuery al formato de cargue de EstaQ.
     mapeo: {"Telefono 1": "tel1", "Nombre del Cliente": "Name", ...} (destino -> columna de la consulta)
-    col_id: columna con el código único numérico; si falta, no es numérico o se repite,
-            se usa un consecutivo 1..N para todas las filas.
-    Devuelve (filas, destinos, usa_consecutivo).
+           "Info 1" siempre se llena con Contacto__c, aunque el mapeo diga otra cosa.
+    El código del cliente (columna 1) siempre es un consecutivo 1..N y los
+    teléfonos van sin el indicativo 57.
+    Devuelve (filas, destinos).
     """
+    if not registros or COLUMNA_CONTACTO not in registros[0]:
+        raise EstaqError(f"La consulta debe traer la columna {COLUMNA_CONTACTO}: "
+                         f"sin ella no se pueden sacar los positivos del IVR.")
+    mapeo = {**mapeo, DESTINO_CONTACTO: COLUMNA_CONTACTO}
     destinos = [d for d in DESTINOS_CSV if mapeo.get(d)]
     if "Telefono 1" not in destinos:
         raise EstaqError("Debes asignar la columna de 'Telefono 1'.")
 
-    def solo_digitos(v):
-        return re.sub(r"\D", "", "" if v is None else str(v))
-
-    codigos = [solo_digitos(row.get(col_id)) for row in registros] if col_id else []
-    usar_consecutivo = not codigos or not all(codigos) or len(set(codigos)) != len(codigos)
-
     filas = []
     for i, row in enumerate(registros, start=1):
-        fila = [str(i) if usar_consecutivo else codigos[i - 1]]
+        fila = [str(i)]
         for destino in destinos:
             valor = row.get(mapeo[destino])
             if destino.startswith("Telefono"):
-                valor = solo_digitos(valor)
+                valor = telefono_estaq(valor)
             fila.append("" if valor is None or str(valor) in ("nan", "None", "NaT") else valor)
         filas.append(fila)
-    return filas, destinos, usar_consecutivo
+    return filas, destinos

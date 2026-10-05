@@ -6470,12 +6470,13 @@ def _ivr_registros_a_enviar(validacion, excluir_duplicados):
 
 @app.route("/ivr/campanas", methods=["GET"])
 def ivr_campanas():
-    from services.estaq_service import CAMPOS_CAMPANA_DEFAULT, DESTINOS_CSV
+    from services.estaq_service import CAMPOS_CAMPANA_DEFAULT, DESTINOS_CSV, DESTINO_CONTACTO
     hoy = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d")
     return render_template(
         "ivr/form.html",
         defaults={**CAMPOS_CAMPANA_DEFAULT, "DiaInicio": hoy, "DiaFinal": hoy},
         destinos=DESTINOS_CSV,
+        destino_contacto=DESTINO_CONTACTO,
     )
 
 
@@ -6524,7 +6525,7 @@ def ivr_cargar():
     multipart/form-data:
       query, excluir_duplicados, campana_existente (opcional),
       campos (JSON con los campos de Campanna_Nueva.php),
-      mapeo (JSON destino EstaQ -> columna de la consulta), col_id,
+      mapeo (JSON destino EstaQ -> columna de la consulta),
       AudioInicial / AudioFinal (archivos .wav)
     """
     from services.estaq_service import EstaqClient, EstaqError, CAMPOS_AUDIO, construir_filas_estaq
@@ -6544,7 +6545,6 @@ def ivr_cargar():
         mapeo = json.loads(form.get("mapeo") or "{}")
     except ValueError:
         return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
-    col_id = form.get("col_id") or None
 
     if not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
         return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
@@ -6572,7 +6572,7 @@ def ivr_cargar():
             return jsonify({"success": False, "message": "No quedan registros para cargar tras la validación."}), 400
 
         # 2. Formato EstaQ
-        filas, destinos, usa_consecutivo = construir_filas_estaq(registros, mapeo, col_id)
+        filas, destinos = construir_filas_estaq(registros, mapeo)
 
         # 3. Campaña
         cliente = EstaqClient()
@@ -6598,7 +6598,6 @@ def ivr_cargar():
             "invalidos": validacion["invalidos"],
             "duplicados": validacion["duplicados"] if excluir_duplicados else 0,
             "total_en_campana": total,
-            "id_consecutivo": usa_consecutivo,
             "respuesta_estaq": cargue["mensaje"],
             "message": f"Campaña #{campana_id}: {cargue['enviados']} registros enviados a EstaQ.",
         })

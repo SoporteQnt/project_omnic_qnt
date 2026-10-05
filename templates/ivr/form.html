@@ -89,52 +89,78 @@
           </div>
 
           <div id="boxNueva">
+            <div class="sms-field">
+              <label>Nombre de la campaña <span class="text-danger">*</span></label>
+              <input class="form-control form-control-sm" data-campo="Nombre" id="nombreCampana"
+                     placeholder="CLIENTE_SEGMENTO_IVR_AAAAMMDD_HHMM">
+              <div class="sms-help"><span>Formato: <code>&lt;CLIENTE&gt;_&lt;SEGMENTO&gt;_IVR_&lt;AAAAMMDD&gt;_&lt;HHMM&gt;</code>, por ejemplo <code>RBK_LOCALIZADOS_IVR_20261005_1100</code>. EstaQ no acepta dos campañas con el mismo nombre.</span></div>
+            </div>
             <div class="ivr-grid">
-              <div class="sms-field"><label>Nombre <span class="text-danger">*</span></label>
-                <input class="form-control form-control-sm" data-campo="Nombre" placeholder="Ej: IVR - MANTO CONTROL - OCT 2"></div>
-              <div class="sms-field"><label>Día inicio</label>
-                <input type="date" class="form-control form-control-sm" data-campo="DiaInicio" value="{{ defaults.DiaInicio }}"></div>
-              <div class="sms-field"><label>Día final</label>
-                <input type="date" class="form-control form-control-sm" data-campo="DiaFinal" value="{{ defaults.DiaFinal }}"></div>
+              <div class="sms-field"><label>Tipo de campaña</label>
+                <select class="form-control form-control-sm" data-campo="Tipo" disabled title="Por ahora solo Audio">
+                  <option value="Audio" selected>Audio</option>
+                </select></div>
+              <div class="sms-field"><label>Día inicio <span class="text-danger">*</span></label>
+                <input type="date" class="form-control form-control-sm" data-campo="DiaInicio" value="{{ defaults.DiaInicio }}" required></div>
+              <div class="sms-field"><label>Día final <span class="text-danger">*</span></label>
+                <input type="date" class="form-control form-control-sm" data-campo="DiaFinal" value="{{ defaults.DiaFinal }}" required></div>
               <div class="sms-field"><label>Hora inicio <span class="text-danger">*</span></label>
-                <input type="time" class="form-control form-control-sm" data-campo="HoraInicio" value="08:00"></div>
+                <input type="time" class="form-control form-control-sm" data-campo="HoraInicio" required></div>
               <div class="sms-field"><label>Hora final <span class="text-danger">*</span></label>
-                <input type="time" class="form-control form-control-sm" data-campo="HoraFinal" value="19:00"></div>
-              <div class="sms-field"><label>Factor</label>
-                <input type="number" min="1" class="form-control form-control-sm" data-campo="Factor" value="{{ defaults.Factor }}"></div>
-              <div class="sms-field"><label>Nro. pasadas</label>
-                <input type="number" min="1" class="form-control form-control-sm" data-campo="NroPasadas" value="{{ defaults.NroPasadas }}"></div>
-              <div class="sms-field"><label>Tiempo remarcar (min)</label>
-                <input type="number" min="0" class="form-control form-control-sm" data-campo="TiempoRemarcar" value="{{ defaults.TiempoRemarcar }}"></div>
-              <div class="sms-field"><label>Tiempo dial (seg)</label>
-                <input type="number" min="1" class="form-control form-control-sm" data-campo="TiempoDial" value="{{ defaults.TiempoDial }}"></div>
-              <div class="sms-field"><label>Tipo marcador</label>
+                <input type="time" class="form-control form-control-sm" data-campo="HoraFinal" required></div>
+              <div class="sms-field"><label>Llamadas simultáneas <span class="text-danger">*</span></label>
+                <input type="number" min="1" max="500" class="form-control form-control-sm" data-campo="Factor" value="{{ defaults.Factor }}" required></div>
+              <div class="sms-field"><label>Reintentos (pasadas a la BD) <span class="text-danger">*</span></label>
+                <input type="number" min="0" max="50" class="form-control form-control-sm" data-campo="NroPasadas" value="{{ defaults.NroPasadas }}" required></div>
+              <div class="sms-field"><label>Remarcado inmediato (min)</label>
+                <input type="number" min="0" max="30" class="form-control form-control-sm" data-campo="TiempoRemarcar" value="{{ defaults.TiempoRemarcar }}"></div>
+              <div class="sms-field"><label>Tiempo de ring (seg)</label>
+                <input type="number" min="1" max="90" class="form-control form-control-sm" data-campo="TiempoDial" value="{{ defaults.TiempoDial }}"></div>
+              <div class="sms-field"><label>Tipo de marcador</label>
                 <select class="form-control form-control-sm" data-campo="TipoMarcador">
                   <option value="Automatico" selected>Automático</option>
                   <option value="Manual">Manual</option>
                 </select></div>
-              <div class="sms-field"><label>Subtipo</label>
+              <div class="sms-field"><label>Clase de campaña</label>
                 <select class="form-control form-control-sm" data-campo="SubTipo">
-                  <option value="AMBAS" selected>Ambas</option>
                   <option value="SALIDA">Salida</option>
+                  <option value="SALIDA SIN NUMEROS">Salida sin números</option>
+                  <option value="ENTRADA">Entrada</option>
+                  <option value="AMBAS" selected>Ambas</option>
+                  <option value="Cartera">Cartera</option>
                 </select></div>
               <div class="sms-field"><label>Detecta buzón</label>
                 <select class="form-control form-control-sm" data-campo="DetectaBuzon">
                   <option value="SI" selected>Sí</option>
                   <option value="NO">No</option>
                 </select></div>
-              <div class="sms-field"><label>Modo avance</label>
+              <div class="sms-field"><label>Avance de registros</label>
                 <select class="form-control form-control-sm" data-campo="ModoAvanceRegistro">
                   <option value="CALIFICAR_ANTES" selected>Calificar antes</option>
                   <option value="REEMPLAZAR">Reemplazar</option>
                 </select></div>
+              <div class="sms-field"><label>Área</label>
+                <select class="form-control form-control-sm" data-campo="Area">
+                  {% for valor, etiqueta in [('0', 'Ninguna'), ('223', 'TDR'), ('291', 'Mantenimiento'), ('304', 'Inbound digital'), ('306', 'Servicio al cliente'), ('307', 'Digital predictivo'), ('548', 'Mapnova'), ('560', 'JUD'), ('561', 'Recaudo')] %}
+                  <option value="{{ valor }}"{% if valor == defaults.Area %} selected{% endif %}>{{ etiqueta }}</option>
+                  {% endfor %}
+                </select></div>
             </div>
             <div class="sms-field">
-              <label>URL Adminfo</label>
+              <label>Estados a remarcar</label>
+              <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
+                {% for num, etiqueta in [(1, 'Máquina contestadora'), (2, 'Desconectado'), (3, 'Ocupado'), (4, 'Ingreso cola'), (5, 'Contesta sin procesar'), (6, 'Efectiva primer T2S')] %}
+                <label style="font-weight:normal;margin:0;"><input type="checkbox" data-campo="EstadoRemarcar{{ num }}"> {{ etiqueta }}</label>
+                {% endfor %}
+              </div>
+              <div class="sms-help"><span>"Marcado no contestado" siempre se remarca.</span></div>
+            </div>
+            <div class="sms-field">
+              <label>URL CRM</label>
               <input class="form-control form-control-sm" data-campo="URL_Adminfo" value="{{ defaults.URL_Adminfo }}">
             </div>
             <div class="ivr-grid">
-              <div class="sms-field"><label>Audio inicial (.wav) <span class="text-danger">*</span></label>
+              <div class="sms-field"><label>Audio a reproducir (.wav) <span class="text-danger">*</span></label>
                 <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioInicial"></div>
               <div class="sms-field"><label>Audio final (.wav)</label>
                 <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioFinal"></div>
@@ -145,16 +171,12 @@
         <!-- 3. MAPEO -->
         <div class="sms-auto-section ivr-disabled" id="secMapeo">
           <div class="section-title"><span class="ivr-step">3</span> Columnas para EstaQ</div>
-          <div class="sms-field">
-            <label>ID (código único numérico)</label>
-            <select class="form-control form-control-sm" id="colId" style="max-width:320px;"></select>
-            <div class="sms-help"><span>Si falta, no es numérico o se repite, se usa un consecutivo 1..N.</span></div>
-          </div>
+          <div class="sms-help" style="margin-bottom:10px;"><span>El código del cliente es un consecutivo 1..N y los teléfonos van sin el 57.</span></div>
           <div class="ivr-map" id="mapeo">
             {% for destino in destinos %}
             <div>
-              <label>{{ 'Token CRM (Adminfo)' if destino == 'Adminfo' else destino }}{% if destino == 'Telefono 1' %} <span class="text-danger">*</span>{% endif %}</label>
-              <select class="form-control form-control-sm" data-destino="{{ destino }}"></select>
+              <label>{{ 'Token CRM (Adminfo)' if destino == 'Adminfo' else destino }}{% if destino == 'Telefono 1' %} <span class="text-danger">*</span>{% endif %}{% if destino == destino_contacto %} <small class="text-muted">(fijo: Contacto__c)</small>{% endif %}</label>
+              <select class="form-control form-control-sm" data-destino="{{ destino }}"{% if destino == destino_contacto %} disabled title="Siempre Contacto__c: con él se sacan los positivos del IVR"{% endif %}></select>
             </div>
             {% endfor %}
           </div>
@@ -211,10 +233,18 @@
     'Telefono 3': ['Telefono_3', 'tel3'],
     'Telefono 4': ['Telefono_Whatsapp', 'tel4'],
     'Adminfo': ['Contacto__c', 'customer_id'],
+    // Fijo: el servidor siempre manda Contacto__c a Info 1 (positivos del IVR).
+    '{{ destino_contacto }}': ['Contacto__c'],
   };
-  const SUGERENCIAS_ID = ['Contacto__c', 'customer_id', 'cedula', 'documento', 'id'];
 
   let validado = false;
+
+  // Nombre sugerido: CLIENTE_SEGMENTO_IVR_AAAAMMDD_HHMM (se edita cliente y segmento).
+  (function sugerirNombre() {
+    const d = new Date(), dos = n => String(n).padStart(2, '0');
+    document.getElementById('nombreCampana').value =
+      `CLIENTE_SEGMENTO_IVR_${d.getFullYear()}${dos(d.getMonth() + 1)}${dos(d.getDate())}_${dos(d.getHours())}${dos(d.getMinutes())}`;
+  })();
 
   function showToast(message, type) {
     const area = document.getElementById('smsToastArea');
@@ -261,7 +291,6 @@
 
   function prepararMapeo(data) {
     const cols = data.columnas || [];
-    llenarSelect(document.getElementById('colId'), cols, primeraExistente(cols, SUGERENCIAS_ID), true);
     document.querySelectorAll('#mapeo select').forEach(sel => {
       const destino = sel.dataset.destino;
       const sugerida = destino === 'Telefono 1' ? data.telefono_col : primeraExistente(cols, SUGERENCIAS[destino] || []);
@@ -331,7 +360,6 @@
     const fd = new FormData();
     fd.append('query', queryEl.value.trim());
     fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
-    fd.append('col_id', document.getElementById('colId').value);
 
     const mapeo = {};
     document.querySelectorAll('#mapeo select').forEach(sel => { if (sel.value) mapeo[sel.dataset.destino] = sel.value; });
@@ -344,8 +372,14 @@
       fd.append('campana_existente', id);
     } else {
       const campos = { Tipo: 'Audio' };
-      document.querySelectorAll('#boxNueva [data-campo]').forEach(el => { campos[el.dataset.campo] = el.value; });
+      const invalido = Array.from(document.querySelectorAll('#boxNueva input[data-campo]')).find(el => !el.checkValidity());
+      if (invalido) { invalido.reportValidity(); return; }
+      document.querySelectorAll('#boxNueva [data-campo]').forEach(el => {
+        campos[el.dataset.campo] = el.type === 'checkbox' ? (el.checked ? 'on' : '') : el.value;
+      });
+      campos.Tipo = 'Audio';
       if (!campos.Nombre.trim()) { showToast('El nombre de la campaña es obligatorio', 'warning'); return; }
+      if (/^CLIENTE_SEGMENTO_/.test(campos.Nombre)) { showToast('Cambia CLIENTE y SEGMENTO en el nombre (ej. RBK_LOCALIZADOS_...)', 'warning'); return; }
       if (!campos.HoraInicio || !campos.HoraFinal) { showToast('Define hora de inicio y fin', 'warning'); return; }
       const audio = document.getElementById('AudioInicial').files[0];
       if (!audio) { showToast('Selecciona el audio inicial', 'warning'); return; }
@@ -372,7 +406,6 @@
           📤 Enviados: ${data.records_sent}<br>
           🚫 Lista negra: ${data.records_blocked} · Inválidos: ${data.invalidos} · Duplicados: ${data.duplicados}<br>
           📞 Registros en la campaña según EstaQ: ${data.total_en_campana ?? 'no disponible'}
-          ${data.id_consecutivo ? '<br>⚠️ El ID no era numérico/único: se usó un consecutivo.' : ''}
         </div>`);
       showToast(data.message, 'success');
     } catch (err) {
