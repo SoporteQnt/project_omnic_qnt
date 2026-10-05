@@ -47,7 +47,7 @@
         <a href="/auto-campaigns/programar" class="tab">
           <i class="fas fa-clock"></i> Programar
         </a>
-        <a href="/auto-campaigns/excel" class="tab">
+        <a href="{% if is_edit %}/auto-campaigns/{{ campaign.id }}/excel{% else %}/auto-campaigns/excel{% endif %}" class="tab">
           <i class="fas fa-file-excel"></i> Enviar Excel
         </a>
       </div>

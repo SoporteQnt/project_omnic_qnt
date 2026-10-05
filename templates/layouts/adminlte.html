@@ -54,6 +54,9 @@
             <a href="/saludos-robot" class="sidebar-link {% if current_endpoint == 'saludos_robot_pagina' %}active{% endif %}">
                 <i class="fas fa-comment-dots nav-icon"></i> Saludos robot
             </a>
+            <a href="/ivr/campanas" class="sidebar-link {% if current_endpoint and current_endpoint.startswith('ivr_') %}active{% endif %}">
+                <i class="fas fa-voicemail nav-icon"></i> Campañas IVR
+            </a>
 
             
             <div class="sidebar-section">PARAMETRIZACIÓN</div>

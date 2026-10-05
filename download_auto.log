@@ -744,3 +744,477 @@
 2026-09-03 12:14:39,903 - INFO - =================================================================
 2026-09-03 12:14:39,903 - INFO - EXITO  |  fecha=2026-09-03
 2026-09-03 12:14:39,903 - INFO - =================================================================
+2026-09-25 07:30:22,349 - INFO - ✅ Configuración cargada desde config.py
+2026-09-25 07:30:22,349 - INFO - 
+============================================================
+2026-09-25 07:30:22,349 - INFO - 📥 INICIANDO DESCARGA DE REPORTES (Llamadas)
+2026-09-25 07:30:22,350 - INFO - 📅 Fecha: 2026-09-25
+2026-09-25 07:30:22,350 - INFO - ============================================================
+2026-09-25 07:30:22,350 - INFO - 
+📂 Procesando servidor: qnt_digital
+2026-09-25 07:30:22,351 - INFO -    📡 Descargando qnt_digital para 2026-09-25
+2026-09-25 07:30:30,734 - INFO -       ✅ Guardado: qnt_digital_2026-09-25.xlsx
+2026-09-25 07:30:32,736 - INFO - ⏭️ Servidor qnt_digital_2_dashboard no está en el mapeo de cortes
+2026-09-25 07:30:32,736 - INFO - 
+📂 Procesando servidor: operacion-interna
+2026-09-25 07:30:32,736 - INFO -    📡 Descargando operacion-interna para 2026-09-25
+2026-09-25 07:30:36,560 - INFO -       ✅ Guardado: operacion-interna_2026-09-25.xlsx
+2026-09-25 07:30:38,561 - INFO - ⏭️ Servidor Prueba no está en el mapeo de cortes
+2026-09-25 07:30:38,561 - INFO - ⏭️ Servidor qnt_juridico_blaster no está en el mapeo de cortes
+2026-09-25 07:30:38,562 - INFO - ⏭️ Servidor qnt_cobro_blaster no está en el mapeo de cortes
+2026-09-25 07:30:38,562 - INFO - ⏭️ Servidor Qnt_RBK_blaster no está en el mapeo de cortes
+2026-09-25 07:30:38,562 - INFO - ⏭️ Servidor Qnt_recaudo_blaster no está en el mapeo de cortes
+2026-09-25 07:30:38,562 - INFO - 
+============================================================
+2026-09-25 07:30:38,562 - INFO - 📊 RESUMEN CDR: 2 descargados, 0 fallidos
+2026-09-25 07:30:38,562 - INFO - ============================================================
+2026-09-25 07:30:42,064 - INFO - 
+🔄 Procesando BigQuery para 2026-09-25...
+2026-09-25 07:30:42,065 - INFO - =================================================================
+2026-09-25 07:30:42,065 - INFO - 🚀 INICIO -- PROCESAMIENTO CDR (v10.12 - Embudos_Robot_Advanced) | fecha=2026-09-25
+2026-09-25 07:30:42,065 - INFO - =================================================================
+2026-09-25 07:30:42,144 - INFO - ✅ Credenciales cargadas desde: C:\Users\bcrodriguez\Desktop\Prueba_qnt\Python_Qnt-\config\google_key.json
+2026-09-25 07:30:42,144 - INFO - ─ Paso 1/5: Leer CDR desde Excel...
+2026-09-25 07:30:42,150 - INFO -    📁 Encontrados 2 archivos CDR
+2026-09-25 07:30:43,048 - INFO -       ✅ qnt_digital_2026-09-25.xlsx: 1998 registros
+2026-09-25 07:30:43,627 - INFO -       ✅ operacion-interna_2026-09-25.xlsx: 1464 registros
+2026-09-25 07:30:43,650 - INFO -    📊 CDR consolidado: 3,462 registros
+2026-09-25 07:30:43,650 - INFO -    📋 Columnas CDR: ['DATE', 'TELEPHONE', 'COD_ACT', 'Contacto__c', 'campaign_id', 'CONN_ID', 'agent_id', 'SERVIDOR', 'servidor', 'Fecha_dia']
+2026-09-25 07:30:43,655 - INFO -    ✅ servidor: 2 únicos
+2026-09-25 07:30:43,655 - INFO - ─ Paso 2/5: Leer campañas desde Excel...
+2026-09-25 07:30:43,657 - WARNING - ❌ Carpeta de campañas no existe: G:\Unidades compartidas\Analitica\Embudo de Conversión\Proyecto Robot Omnicanal\Producción\2026-06\Resultados\2026-09\2026-09-25\campanas
+2026-09-25 07:30:43,658 - INFO - ─ Paso 3/5: Consultar auxiliares BigQuery...
+2026-09-25 07:31:10,359 - INFO -    📋 Auxiliar intradia: 617,631 registros
+2026-09-25 07:31:11,335 - INFO -    📋 Auxiliar campanas_desarollo: 273 registros
+2026-09-25 07:31:14,425 - INFO -    📋 Auxiliar contacto: 34,370 registros
+2026-09-25 07:31:25,581 - INFO -    📋 Auxiliar gestion: 288,624 registros
+2026-09-25 07:31:26,825 - INFO -    📋 Auxiliar venta: 1,307 registros
+2026-09-25 07:31:26,825 - INFO - ─ Paso 4/5: Calcular métricas...
+2026-09-25 07:31:26,874 - INFO -    📋 Hora calculada: 7 - 7
+2026-09-25 07:31:26,874 - INFO -    📋 Rangos: ['6-8 PM']
+2026-09-25 07:31:26,885 - INFO -    📋 CDR campaign_id normalizados: 0 con dato
+2026-09-25 07:31:26,893 - INFO -    📋 Campañas en campanas_desarollo: 273 IDs
+2026-09-25 07:31:26,903 - INFO -    📋 campaign_name enriquecido desde campanas_desarollo: 0 con dato
+2026-09-25 07:31:27,170 - INFO -    📋 Operado_Por__c desde Intradia: 3,462 con dato
+2026-09-25 07:31:27,171 - INFO -    📋 Entidad_principal desde Intradia: 3,462 con dato
+2026-09-25 07:31:27,177 - INFO -    📋 Grupo_Operador: {'DIGITAL': 1998, 'RBK': 1464}
+2026-09-25 07:31:27,268 - INFO -    📋 Auxiliares aplicados | Contacto: 0 | Gestion: 0 | Venta: 0
+2026-09-25 07:31:27,274 - INFO -    📊 Procesamiento: 3,462 registros | Robot: 872 | Gestion: 0 | Contacto: 0 | Venta: 0
+2026-09-25 07:31:27,274 - INFO - ─ Paso 5/5: Enriquecer y subir a Embudos_Robot_Advanced...
+2026-09-25 07:31:50,710 - INFO -    📋 Ultimo_Contacto: 3,461
+2026-09-25 07:31:52,088 - INFO -    📋 Gestion_Marcador: 0
+2026-09-25 07:31:52,121 - INFO -    📋 localizado_historico: LOCALIZADO=3,454 | PERDIDO=7 | NO_LOCALIZADO=1
+2026-09-25 07:31:52,123 - INFO -    📤 Subiendo 3,462 registros a capable-arbor-209819.Operacion_Analitica.Embudos_Robot_Advanced
+2026-09-25 07:31:52,503 - INFO -    📋 Columnas en destino: 24
+2026-09-25 07:31:52,504 - WARNING -    ⚠️ Eliminando 4 columnas no existentes
+2026-09-25 07:31:52,504 - WARNING -       - DATE
+2026-09-25 07:31:52,504 - WARNING -       - SERVIDOR
+2026-09-25 07:31:52,504 - WARNING -       - HORA_VENTA
+2026-09-25 07:31:52,504 - WARNING -       - Hora_Venta
+2026-09-25 07:31:52,523 - INFO -    🗑️ Eliminando registros de 2026-09-25...
+2026-09-25 07:31:54,766 - INFO -    DELETE: 0 filas afectadas.
+2026-09-25 07:31:57,841 - INFO -    ✅ Upload OK. Filas: 3,462. Job ID: 085bbecc-5b85-4de8-b6ea-48695883a818
+2026-09-25 07:31:57,841 - INFO - =================================================================
+2026-09-25 07:31:57,842 - INFO - EXITO  |  fecha=2026-09-25
+2026-09-25 07:31:57,842 - INFO - =================================================================
+2026-09-25 08:05:17,575 - INFO - ✅ Configuración cargada desde config.py
+2026-09-25 08:05:17,575 - INFO - 
+============================================================
+2026-09-25 08:05:17,575 - INFO - 📥 INICIANDO DESCARGA DE REPORTES (Llamadas)
+2026-09-25 08:05:17,575 - INFO - 📅 Fecha: 2026-09-25
+2026-09-25 08:05:17,576 - INFO - ============================================================
+2026-09-25 08:05:17,576 - INFO - 
+📂 Procesando servidor: qnt_digital
+2026-09-25 08:05:17,576 - INFO -    📡 Descargando qnt_digital para 2026-09-25
+2026-09-25 08:05:33,411 - INFO -       ✅ Guardado: qnt_digital_2026-09-25.xlsx
+2026-09-25 08:05:35,412 - INFO - ⏭️ Servidor qnt_digital_2_dashboard no está en el mapeo de cortes
+2026-09-25 08:05:35,412 - INFO - 
+📂 Procesando servidor: operacion-interna
+2026-09-25 08:05:35,413 - INFO -    📡 Descargando operacion-interna para 2026-09-25
+2026-09-25 08:05:43,719 - INFO -       ✅ Guardado: operacion-interna_2026-09-25.xlsx
+2026-09-25 08:05:45,720 - INFO - ⏭️ Servidor Prueba no está en el mapeo de cortes
+2026-09-25 08:05:45,721 - INFO - ⏭️ Servidor qnt_juridico_blaster no está en el mapeo de cortes
+2026-09-25 08:05:45,721 - INFO - ⏭️ Servidor qnt_cobro_blaster no está en el mapeo de cortes
+2026-09-25 08:05:45,721 - INFO - ⏭️ Servidor Qnt_RBK_blaster no está en el mapeo de cortes
+2026-09-25 08:05:45,721 - INFO - ⏭️ Servidor Qnt_recaudo_blaster no está en el mapeo de cortes
+2026-09-25 08:05:45,721 - INFO - 
+============================================================
+2026-09-25 08:05:45,722 - INFO - 📊 RESUMEN CDR: 2 descargados, 0 fallidos
+2026-09-25 08:05:45,722 - INFO - ============================================================
+2026-09-25 08:05:46,772 - INFO - 
+🔄 Procesando BigQuery para 2026-09-25...
+2026-09-25 08:05:46,772 - INFO - =================================================================
+2026-09-25 08:05:46,772 - INFO - 🚀 INICIO -- PROCESAMIENTO CDR (v10.12 - Embudos_Robot_Advanced) | fecha=2026-09-25
+2026-09-25 08:05:46,772 - INFO - =================================================================
+2026-09-25 08:05:46,843 - INFO - ✅ Credenciales cargadas desde: C:\Users\bcrodriguez\Desktop\Prueba_qnt\Python_Qnt-\config\google_key.json
+2026-09-25 08:05:46,844 - INFO - ─ Paso 1/5: Leer CDR desde Excel...
+2026-09-25 08:05:46,849 - INFO -    📁 Encontrados 2 archivos CDR
+2026-09-25 08:05:48,813 - INFO -       ✅ qnt_digital_2026-09-25.xlsx: 5499 registros
+2026-09-25 08:05:50,873 - INFO -       ✅ operacion-interna_2026-09-25.xlsx: 5772 registros
+2026-09-25 08:05:50,916 - INFO -    📊 CDR consolidado: 11,271 registros
+2026-09-25 08:05:50,917 - INFO -    📋 Columnas CDR: ['DATE', 'TELEPHONE', 'COD_ACT', 'Contacto__c', 'campaign_id', 'CONN_ID', 'agent_id', 'SERVIDOR', 'servidor', 'Fecha_dia']
+2026-09-25 08:05:50,921 - INFO -    ✅ servidor: 2 únicos
+2026-09-25 08:05:50,922 - INFO - ─ Paso 2/5: Leer campañas desde Excel...
+2026-09-25 08:05:50,924 - WARNING - ❌ Carpeta de campañas no existe: G:\Unidades compartidas\Analitica\Embudo de Conversión\Proyecto Robot Omnicanal\Producción\2026-06\Resultados\2026-09\2026-09-25\campanas
+2026-09-25 08:05:50,924 - INFO - ─ Paso 3/5: Consultar auxiliares BigQuery...
+2026-09-25 08:06:13,839 - INFO -    📋 Auxiliar intradia: 617,631 registros
+2026-09-25 08:06:14,749 - INFO -    📋 Auxiliar campanas_desarollo: 273 registros
+2026-09-25 08:06:17,004 - INFO -    📋 Auxiliar contacto: 34,370 registros
+2026-09-25 08:06:28,646 - INFO -    📋 Auxiliar gestion: 288,624 registros
+2026-09-25 08:06:30,065 - INFO -    📋 Auxiliar venta: 1,307 registros
+2026-09-25 08:06:30,065 - INFO - ─ Paso 4/5: Calcular métricas...
+2026-09-25 08:06:30,157 - INFO -    📋 Hora calculada: 7 - 7
+2026-09-25 08:06:30,158 - INFO -    📋 Rangos: ['6-8 PM']
+2026-09-25 08:06:30,183 - INFO -    📋 CDR campaign_id normalizados: 0 con dato
+2026-09-25 08:06:30,193 - INFO -    📋 Campañas en campanas_desarollo: 273 IDs
+2026-09-25 08:06:30,212 - INFO -    📋 campaign_name enriquecido desde campanas_desarollo: 0 con dato
+2026-09-25 08:06:30,620 - INFO -    📋 Operado_Por__c desde Intradia: 11,271 con dato
+2026-09-25 08:06:30,621 - INFO -    📋 Entidad_principal desde Intradia: 11,271 con dato
+2026-09-25 08:06:30,651 - INFO -    📋 Grupo_Operador: {'DIGITAL': 5499, 'MANTENIMIENTO': 4308, 'RBK': 1464}
+2026-09-25 08:06:30,861 - INFO -    📋 Auxiliares aplicados | Contacto: 1 | Gestion: 1 | Venta: 0
+2026-09-25 08:06:30,870 - INFO -    📊 Procesamiento: 11,271 registros | Robot: 2,332 | Gestion: 0 | Contacto: 0 | Venta: 0
+2026-09-25 08:06:30,870 - INFO - ─ Paso 5/5: Enriquecer y subir a Embudos_Robot_Advanced...
+2026-09-25 08:06:49,745 - INFO -    📋 Ultimo_Contacto: 11,212
+2026-09-25 08:06:51,743 - INFO -    📋 Gestion_Marcador: 58
+2026-09-25 08:06:51,796 - INFO -    📋 localizado_historico: LOCALIZADO=8,693 | PERDIDO=2,519 | NO_LOCALIZADO=59
+2026-09-25 08:06:51,798 - INFO -    📤 Subiendo 11,271 registros a capable-arbor-209819.Operacion_Analitica.Embudos_Robot_Advanced
+2026-09-25 08:06:52,119 - INFO -    📋 Columnas en destino: 24
+2026-09-25 08:06:52,119 - WARNING -    ⚠️ Eliminando 4 columnas no existentes
+2026-09-25 08:06:52,120 - WARNING -       - DATE
+2026-09-25 08:06:52,120 - WARNING -       - SERVIDOR
+2026-09-25 08:06:52,120 - WARNING -       - HORA_VENTA
+2026-09-25 08:06:52,120 - WARNING -       - Hora_Venta
+2026-09-25 08:06:52,152 - INFO -    🗑️ Eliminando registros de 2026-09-25...
+2026-09-25 08:06:54,336 - INFO -    DELETE: 3,462 filas afectadas.
+2026-09-25 08:06:57,983 - INFO -    ✅ Upload OK. Filas: 11,271. Job ID: e4d9fde0-48a0-4217-a4ae-72026e0a385c
+2026-09-25 08:06:57,983 - INFO - =================================================================
+2026-09-25 08:06:57,983 - INFO - EXITO  |  fecha=2026-09-25
+2026-09-25 08:06:57,984 - INFO - =================================================================
+2026-09-25 11:28:27,386 - INFO - ✅ Configuración cargada desde config.py
+2026-09-25 11:28:27,386 - INFO - 
+============================================================
+2026-09-25 11:28:27,386 - INFO - 📥 INICIANDO DESCARGA DE REPORTES (Llamadas)
+2026-09-25 11:28:27,386 - INFO - 📅 Fecha: 2026-09-25
+2026-09-25 11:28:27,386 - INFO - ============================================================
+2026-09-25 11:28:27,386 - INFO - 
+📂 Procesando servidor: qnt_digital
+2026-09-25 11:28:27,387 - INFO -    📡 Descargando qnt_digital para 2026-09-25
+2026-09-25 11:28:40,216 - INFO -       ✅ Guardado: qnt_digital_2026-09-25.xlsx
+2026-09-25 11:28:42,217 - INFO - ⏭️ Servidor qnt_digital_2_dashboard no está en el mapeo de cortes
+2026-09-25 11:28:42,218 - INFO - 
+📂 Procesando servidor: operacion-interna
+2026-09-25 11:28:42,218 - INFO -    📡 Descargando operacion-interna para 2026-09-25
+2026-09-25 11:29:06,447 - INFO -       ✅ Guardado: operacion-interna_2026-09-25.xlsx
+2026-09-25 11:29:08,449 - INFO - ⏭️ Servidor Prueba no está en el mapeo de cortes
+2026-09-25 11:29:08,449 - INFO - ⏭️ Servidor qnt_juridico_blaster no está en el mapeo de cortes
+2026-09-25 11:29:08,449 - INFO - ⏭️ Servidor qnt_cobro_blaster no está en el mapeo de cortes
+2026-09-25 11:29:08,449 - INFO - ⏭️ Servidor Qnt_RBK_blaster no está en el mapeo de cortes
+2026-09-25 11:29:08,449 - INFO - ⏭️ Servidor Qnt_recaudo_blaster no está en el mapeo de cortes
+2026-09-25 11:29:08,449 - INFO - 
+============================================================
+2026-09-25 11:29:08,449 - INFO - 📊 RESUMEN CDR: 2 descargados, 0 fallidos
+2026-09-25 11:29:08,450 - INFO - ============================================================
+2026-09-25 11:29:09,282 - INFO - 
+🔄 Procesando BigQuery para 2026-09-25...
+2026-09-25 11:29:09,282 - INFO - =================================================================
+2026-09-25 11:29:09,282 - INFO - 🚀 INICIO -- PROCESAMIENTO CDR (v10.12 - Embudos_Robot_Advanced) | fecha=2026-09-25
+2026-09-25 11:29:09,283 - INFO - =================================================================
+2026-09-25 11:29:09,334 - INFO - ✅ Credenciales cargadas desde: C:\Users\bcrodriguez\Desktop\Prueba_qnt\Python_Qnt-\config\google_key.json
+2026-09-25 11:29:09,334 - INFO - ─ Paso 1/5: Leer CDR desde Excel...
+2026-09-25 11:29:09,339 - INFO -    📁 Encontrados 2 archivos CDR
+2026-09-25 11:29:11,183 - INFO -       ✅ qnt_digital_2026-09-25.xlsx: 6978 registros
+2026-09-25 11:29:17,899 - INFO -       ✅ operacion-interna_2026-09-25.xlsx: 20796 registros
+2026-09-25 11:29:17,925 - INFO -    📊 CDR consolidado: 27,774 registros
+2026-09-25 11:29:17,926 - INFO -    📋 Columnas CDR: ['DATE', 'TELEPHONE', 'COD_ACT', 'Contacto__c', 'campaign_id', 'CONN_ID', 'agent_id', 'SERVIDOR', 'servidor', 'Fecha_dia']
+2026-09-25 11:29:17,927 - INFO -    ✅ servidor: 2 únicos
+2026-09-25 11:29:17,929 - INFO - ─ Paso 2/5: Leer campañas desde Excel...
+2026-09-25 11:29:17,933 - INFO -    📁 Encontrados 2 archivos de campañas
+2026-09-25 11:29:21,481 - INFO -       ✅ operacion-interna_campaign_ALL_2026-09-25.xlsx: 21294 registros
+2026-09-25 11:29:22,595 - INFO -       ✅ qnt_digital_campaign_ALL_2026-09-25.xlsx: 8945 registros
+2026-09-25 11:29:22,596 - INFO -    📋 Columnas en campañas: ['CUSTOMER_ID', 'CAMPAIGN_ID', 'FILE_NAME', 'TELEPHONE', 'RESULT', 'DATE']
+2026-09-25 11:29:25,098 - INFO -    📋 Campañas únicas por customer: 26808
+2026-09-25 11:29:25,102 - INFO -    📋 Ejemplo: [{'campaign_id': '20731', 'customer_id': '0035A00003n9THbQAM', 'campaign_name': nan, 'Nombre_Campana': nan}, {'campaign_id': '20731', 'customer_id': '0036e00003rBx5oAAC', 'campaign_name': nan, 'Nombre_Campana': nan}, {'campaign_id': '20731', 'customer_id': '0035A00003PL0XQQA1', 'campaign_name': nan, 'Nombre_Campana': nan}]
+2026-09-25 11:29:25,104 - INFO -    ✅ 26808 campañas únicas cargadas
+2026-09-25 11:29:25,104 - INFO - ─ Paso 3/5: Consultar auxiliares BigQuery...
+2026-09-25 11:29:45,248 - INFO -    📋 Auxiliar intradia: 617,631 registros
+2026-09-25 11:29:46,324 - INFO -    📋 Auxiliar campanas_desarollo: 273 registros
+2026-09-25 11:29:48,755 - INFO -    📋 Auxiliar contacto: 34,865 registros
+2026-09-25 11:29:58,999 - INFO -    📋 Auxiliar gestion: 295,102 registros
+2026-09-25 11:30:00,248 - INFO -    📋 Auxiliar venta: 1,323 registros
+2026-09-25 11:30:00,248 - INFO - ─ Paso 4/5: Calcular métricas...
+2026-09-25 11:30:00,308 - INFO -    📋 Hora calculada: 7 - 8
+2026-09-25 11:30:00,309 - INFO -    📋 Rangos: ['8-10 AM', '6-8 PM']
+2026-09-25 11:30:02,724 - INFO -    📋 Diccionario de campañas: 26808 customer_ids mapeados
+2026-09-25 11:30:02,793 - INFO -    📋 campaign_id (Excel): 27,774 con dato
+2026-09-25 11:30:02,794 - INFO -    📋 campaign_name (Excel): 0 con dato
+2026-09-25 11:30:02,800 - INFO -    📋 CDR campaign_id normalizados: 27,774 con dato
+2026-09-25 11:30:02,802 - INFO -    📋 Campañas en campanas_desarollo: 273 IDs
+2026-09-25 11:30:02,809 - INFO -    📋 campaign_name enriquecido desde campanas_desarollo: 0 con dato
+2026-09-25 11:30:03,113 - INFO -    📋 Operado_Por__c desde Intradia: 27,774 con dato
+2026-09-25 11:30:03,113 - INFO -    📋 Entidad_principal desde Intradia: 27,774 con dato
+2026-09-25 11:30:03,140 - INFO -    📋 Grupo_Operador: {'RBK': 10690, 'DIGITAL': 6865, 'MANTENIMIENTO': 5356, 'SATELITES': 4862, 'OTRO': 1}
+2026-09-25 11:30:03,265 - INFO -    📋 Auxiliares aplicados | Contacto: 204 | Gestion: 2,823 | Venta: 7
+2026-09-25 11:30:03,271 - INFO -    📊 Procesamiento: 27,774 registros | Robot: 3,780 | Gestion: 484 | Contacto: 64 | Venta: 7
+2026-09-25 11:30:03,274 - INFO - ─ Paso 5/5: Enriquecer y subir a Embudos_Robot_Advanced...
+2026-09-25 11:30:22,996 - INFO -    📋 Ultimo_Contacto: 27,690
+2026-09-25 11:30:27,302 - INFO -    📋 Gestion_Marcador: 1,330
+2026-09-25 11:30:27,404 - INFO -    📋 localizado_historico: LOCALIZADO=24,565 | PERDIDO=3,125 | NO_LOCALIZADO=84
+2026-09-25 11:30:27,408 - INFO -    📤 Subiendo 27,774 registros a capable-arbor-209819.Operacion_Analitica.Embudos_Robot_Advanced
+2026-09-25 11:30:27,726 - INFO -    📋 Columnas en destino: 24
+2026-09-25 11:30:27,727 - WARNING -    ⚠️ Eliminando 4 columnas no existentes
+2026-09-25 11:30:27,727 - WARNING -       - DATE
+2026-09-25 11:30:27,727 - WARNING -       - SERVIDOR
+2026-09-25 11:30:27,728 - WARNING -       - HORA_VENTA
+2026-09-25 11:30:27,728 - WARNING -       - Hora_Venta
+2026-09-25 11:30:27,786 - INFO -    🗑️ Eliminando registros de 2026-09-25...
+2026-09-25 11:30:30,106 - INFO -    DELETE: 27,774 filas afectadas.
+2026-09-25 11:30:33,973 - INFO -    ✅ Upload OK. Filas: 27,774. Job ID: 0fa89deb-6246-4aba-96ee-206632b74645
+2026-09-25 11:30:33,974 - INFO - =================================================================
+2026-09-25 11:30:33,974 - INFO - EXITO  |  fecha=2026-09-25
+2026-09-25 11:30:33,974 - INFO - =================================================================
+2026-09-25 15:28:48,558 - INFO - ✅ Configuración cargada desde config.py
+2026-09-25 15:28:48,559 - INFO - 
+============================================================
+2026-09-25 15:28:48,559 - INFO - 📥 INICIANDO DESCARGA DE REPORTES (Llamadas)
+2026-09-25 15:28:48,559 - INFO - 📅 Fecha: 2026-09-25
+2026-09-25 15:28:48,560 - INFO - ============================================================
+2026-09-25 15:28:48,560 - INFO - 
+📂 Procesando servidor: qnt_digital
+2026-09-25 15:28:48,561 - INFO -    📡 Descargando qnt_digital para 2026-09-25
+2026-09-25 15:29:12,578 - INFO -       ✅ Guardado: qnt_digital_2026-09-25.xlsx
+2026-09-25 15:29:14,579 - INFO - ⏭️ Servidor qnt_digital_2_dashboard no está en el mapeo de cortes
+2026-09-25 15:29:14,579 - INFO - 
+📂 Procesando servidor: operacion-interna
+2026-09-25 15:29:14,580 - INFO -    📡 Descargando operacion-interna para 2026-09-25
+2026-09-25 15:29:55,731 - INFO -       ✅ Guardado: operacion-interna_2026-09-25.xlsx
+2026-09-25 15:29:57,733 - INFO - ⏭️ Servidor Prueba no está en el mapeo de cortes
+2026-09-25 15:29:57,733 - INFO - ⏭️ Servidor qnt_juridico_blaster no está en el mapeo de cortes
+2026-09-25 15:29:57,734 - INFO - ⏭️ Servidor qnt_cobro_blaster no está en el mapeo de cortes
+2026-09-25 15:29:57,734 - INFO - ⏭️ Servidor Qnt_RBK_blaster no está en el mapeo de cortes
+2026-09-25 15:29:57,734 - INFO - ⏭️ Servidor Qnt_recaudo_blaster no está en el mapeo de cortes
+2026-09-25 15:29:57,734 - INFO - 
+============================================================
+2026-09-25 15:29:57,735 - INFO - 📊 RESUMEN CDR: 2 descargados, 0 fallidos
+2026-09-25 15:29:57,735 - INFO - ============================================================
+2026-09-25 15:30:02,275 - INFO - 
+🔄 Procesando BigQuery para 2026-09-25...
+2026-09-25 15:30:02,276 - INFO - =================================================================
+2026-09-25 15:30:02,277 - INFO - 🚀 INICIO -- PROCESAMIENTO CDR (v10.12 - Embudos_Robot_Advanced) | fecha=2026-09-25
+2026-09-25 15:30:02,278 - INFO - =================================================================
+2026-09-25 15:30:02,387 - INFO - ✅ Credenciales cargadas desde: C:\Users\bcrodriguez\Desktop\Prueba_qnt\Python_Qnt-\config\google_key.json
+2026-09-25 15:30:02,388 - INFO - ─ Paso 1/5: Leer CDR desde Excel...
+2026-09-25 15:30:02,434 - INFO -    📁 Encontrados 2 archivos CDR
+2026-09-25 15:30:07,707 - INFO -       ✅ qnt_digital_2026-09-25.xlsx: 14708 registros
+2026-09-25 15:30:19,903 - INFO -       ✅ operacion-interna_2026-09-25.xlsx: 35168 registros
+2026-09-25 15:30:19,939 - INFO -    📊 CDR consolidado: 49,876 registros
+2026-09-25 15:30:19,940 - INFO -    📋 Columnas CDR: ['DATE', 'TELEPHONE', 'COD_ACT', 'Contacto__c', 'campaign_id', 'CONN_ID', 'agent_id', 'SERVIDOR', 'servidor', 'Fecha_dia']
+2026-09-25 15:30:19,943 - INFO -    ✅ servidor: 2 únicos
+2026-09-25 15:30:19,944 - INFO - ─ Paso 2/5: Leer campañas desde Excel...
+2026-09-25 15:30:19,956 - INFO -    📁 Encontrados 2 archivos de campañas
+2026-09-25 15:30:22,810 - INFO -       ✅ operacion-interna_campaign_ALL_2026-09-25.xlsx: 21294 registros
+2026-09-25 15:30:24,086 - INFO -       ✅ qnt_digital_campaign_ALL_2026-09-25.xlsx: 8945 registros
+2026-09-25 15:30:24,087 - INFO -    📋 Columnas en campañas: ['CUSTOMER_ID', 'CAMPAIGN_ID', 'FILE_NAME', 'TELEPHONE', 'RESULT', 'DATE']
+2026-09-25 15:30:27,614 - INFO -    📋 Campañas únicas por customer: 26808
+2026-09-25 15:30:27,627 - INFO -    📋 Ejemplo: [{'campaign_id': '20731', 'customer_id': '0035A00003n9THbQAM', 'campaign_name': nan, 'Nombre_Campana': nan}, {'campaign_id': '20731', 'customer_id': '0036e00003rBx5oAAC', 'campaign_name': nan, 'Nombre_Campana': nan}, {'campaign_id': '20731', 'customer_id': '0035A00003PL0XQQA1', 'campaign_name': nan, 'Nombre_Campana': nan}]
+2026-09-25 15:30:27,628 - INFO -    ✅ 26808 campañas únicas cargadas
+2026-09-25 15:30:27,629 - INFO - ─ Paso 3/5: Consultar auxiliares BigQuery...
+2026-09-25 15:30:50,979 - INFO -    📋 Auxiliar intradia: 617,631 registros
+2026-09-25 15:30:51,855 - INFO -    📋 Auxiliar campanas_desarollo: 273 registros
+2026-09-25 15:30:54,857 - INFO -    📋 Auxiliar contacto: 35,514 registros
+2026-09-25 15:31:07,113 - INFO -    📋 Auxiliar gestion: 301,054 registros
+2026-09-25 15:31:08,598 - INFO -    📋 Auxiliar venta: 1,356 registros
+2026-09-25 15:31:08,599 - INFO - ─ Paso 4/5: Calcular métricas...
+2026-09-25 15:31:08,744 - INFO -    📋 Hora calculada: 7 - 14
+2026-09-25 15:31:08,746 - INFO -    📋 Rangos: ['12-2 PM', '10-12 AM', '8-10 AM', '6-8 PM', '2-4 PM']
+2026-09-25 15:31:12,698 - INFO -    📋 Diccionario de campañas: 26808 customer_ids mapeados
+2026-09-25 15:31:12,845 - INFO -    📋 campaign_id (Excel): 28,587 con dato
+2026-09-25 15:31:12,846 - INFO -    📋 campaign_name (Excel): 0 con dato
+2026-09-25 15:31:12,852 - INFO -    📋 CDR campaign_id normalizados: 28,587 con dato
+2026-09-25 15:31:12,857 - INFO -    📋 Campañas en campanas_desarollo: 273 IDs
+2026-09-25 15:31:12,892 - INFO -    📋 campaign_name enriquecido desde campanas_desarollo: 0 con dato
+2026-09-25 15:31:13,343 - INFO -    📋 Operado_Por__c desde Intradia: 49,876 con dato
+2026-09-25 15:31:13,344 - INFO -    📋 Entidad_principal desde Intradia: 49,876 con dato
+2026-09-25 15:31:13,401 - INFO -    📋 Grupo_Operador: {'RBK': 19200, 'DIGITAL': 18937, 'MANTENIMIENTO': 5428, 'SATELITES': 5106, 'OTRO': 785, 'MONTOS_ALTOS': 420}
+2026-09-25 15:31:13,658 - INFO -    📋 Auxiliares aplicados | Contacto: 485 | Gestion: 5,996 | Venta: 24
+2026-09-25 15:31:13,668 - INFO -    📊 Procesamiento: 49,876 registros | Robot: 7,441 | Gestion: 1,144 | Contacto: 135 | Venta: 23
+2026-09-25 15:31:13,675 - INFO - ─ Paso 5/5: Enriquecer y subir a Embudos_Robot_Advanced...
+2026-09-25 15:31:35,834 - INFO -    📋 Ultimo_Contacto: 49,066
+2026-09-25 15:31:41,540 - INFO -    📋 Gestion_Marcador: 4,563
+2026-09-25 15:31:41,726 - INFO -    📋 localizado_historico: LOCALIZADO=26,314 | PERDIDO=22,752 | NO_LOCALIZADO=810
+2026-09-25 15:31:41,732 - INFO -    📤 Subiendo 49,876 registros a capable-arbor-209819.Operacion_Analitica.Embudos_Robot_Advanced
+2026-09-25 15:31:42,038 - INFO -    📋 Columnas en destino: 24
+2026-09-25 15:31:42,039 - WARNING -    ⚠️ Eliminando 4 columnas no existentes
+2026-09-25 15:31:42,039 - WARNING -       - DATE
+2026-09-25 15:31:42,040 - WARNING -       - SERVIDOR
+2026-09-25 15:31:42,040 - WARNING -       - HORA_VENTA
+2026-09-25 15:31:42,040 - WARNING -       - Hora_Venta
+2026-09-25 15:31:42,115 - INFO -    🗑️ Eliminando registros de 2026-09-25...
+2026-09-25 15:31:45,540 - INFO -    DELETE: 46,616 filas afectadas.
+2026-09-25 15:31:49,703 - INFO -    ✅ Upload OK. Filas: 49,876. Job ID: f7b62428-de4c-4281-ab74-e80b08c2d19b
+2026-09-25 15:31:49,703 - INFO - =================================================================
+2026-09-25 15:31:49,704 - INFO - EXITO  |  fecha=2026-09-25
+2026-09-25 15:31:49,704 - INFO - =================================================================
+2026-09-25 16:24:19,931 - INFO - ✅ Configuración cargada desde config.py
+2026-09-25 16:24:19,932 - INFO - 
+============================================================
+2026-09-25 16:24:19,933 - INFO - 📥 INICIANDO DESCARGA DE REPORTES (Llamadas)
+2026-09-25 16:24:19,934 - INFO - 📅 Fecha: 2026-09-25
+2026-09-25 16:24:19,934 - INFO - ============================================================
+2026-09-25 16:24:19,935 - INFO - 
+📂 Procesando servidor: qnt_digital
+2026-09-25 16:24:19,936 - INFO -    📡 Descargando qnt_digital para 2026-09-25
+2026-09-25 16:24:47,321 - INFO -       ✅ Guardado: qnt_digital_2026-09-25.xlsx
+2026-09-25 16:24:49,322 - INFO - ⏭️ Servidor qnt_digital_2_dashboard no está en el mapeo de cortes
+2026-09-25 16:24:49,322 - INFO - 
+📂 Procesando servidor: operacion-interna
+2026-09-25 16:24:49,323 - INFO -    📡 Descargando operacion-interna para 2026-09-25
+2026-09-25 16:25:10,350 - INFO -       ✅ Guardado: operacion-interna_2026-09-25.xlsx
+2026-09-25 16:25:12,352 - INFO - ⏭️ Servidor Prueba no está en el mapeo de cortes
+2026-09-25 16:25:12,353 - INFO - ⏭️ Servidor qnt_juridico_blaster no está en el mapeo de cortes
+2026-09-25 16:25:12,353 - INFO - ⏭️ Servidor qnt_cobro_blaster no está en el mapeo de cortes
+2026-09-25 16:25:12,353 - INFO - ⏭️ Servidor Qnt_RBK_blaster no está en el mapeo de cortes
+2026-09-25 16:25:12,353 - INFO - ⏭️ Servidor Qnt_recaudo_blaster no está en el mapeo de cortes
+2026-09-25 16:25:12,353 - INFO - 
+============================================================
+2026-09-25 16:25:12,353 - INFO - 📊 RESUMEN CDR: 2 descargados, 0 fallidos
+2026-09-25 16:25:12,353 - INFO - ============================================================
+2026-09-25 16:25:13,396 - INFO - 
+🔄 Procesando BigQuery para 2026-09-25...
+2026-09-25 16:25:13,396 - INFO - =================================================================
+2026-09-25 16:25:13,396 - INFO - 🚀 INICIO -- PROCESAMIENTO CDR (v10.12 - Embudos_Robot_Advanced) | fecha=2026-09-25
+2026-09-25 16:25:13,397 - INFO - =================================================================
+2026-09-25 16:25:13,449 - INFO - ✅ Credenciales cargadas desde: C:\Users\bcrodriguez\Desktop\Prueba_qnt\Python_Qnt-\config\google_key.json
+2026-09-25 16:25:13,449 - INFO - ─ Paso 1/5: Leer CDR desde Excel...
+2026-09-25 16:25:13,455 - INFO -    📁 Encontrados 2 archivos CDR
+2026-09-25 16:25:17,550 - INFO -       ✅ qnt_digital_2026-09-25.xlsx: 14708 registros
+2026-09-25 16:25:26,342 - INFO -       ✅ operacion-interna_2026-09-25.xlsx: 35168 registros
+2026-09-25 16:25:26,369 - INFO -    📊 CDR consolidado: 49,876 registros
+2026-09-25 16:25:26,370 - INFO -    📋 Columnas CDR: ['DATE', 'TELEPHONE', 'COD_ACT', 'Contacto__c', 'campaign_id', 'CONN_ID', 'agent_id', 'SERVIDOR', 'servidor', 'Fecha_dia']
+2026-09-25 16:25:26,376 - INFO -    ✅ servidor: 2 únicos
+2026-09-25 16:25:26,377 - INFO - ─ Paso 2/5: Leer campañas desde Excel...
+2026-09-25 16:25:26,381 - INFO -    📁 Encontrados 2 archivos de campañas
+2026-09-25 16:25:28,061 - INFO -       ✅ operacion-interna_campaign_ALL_2026-09-25.xlsx: 21294 registros
+2026-09-25 16:25:28,794 - INFO -       ✅ qnt_digital_campaign_ALL_2026-09-25.xlsx: 8945 registros
+2026-09-25 16:25:28,795 - INFO -    📋 Columnas en campañas: ['CUSTOMER_ID', 'CAMPAIGN_ID', 'FILE_NAME', 'TELEPHONE', 'RESULT', 'DATE']
+2026-09-25 16:25:30,847 - INFO -    📋 Campañas únicas por customer: 26808
+2026-09-25 16:25:30,856 - INFO -    📋 Ejemplo: [{'campaign_id': '20731', 'customer_id': '0035A00003n9THbQAM', 'campaign_name': nan, 'Nombre_Campana': nan}, {'campaign_id': '20731', 'customer_id': '0036e00003rBx5oAAC', 'campaign_name': nan, 'Nombre_Campana': nan}, {'campaign_id': '20731', 'customer_id': '0035A00003PL0XQQA1', 'campaign_name': nan, 'Nombre_Campana': nan}]
+2026-09-25 16:25:30,857 - INFO -    ✅ 26808 campañas únicas cargadas
+2026-09-25 16:25:30,857 - INFO - ─ Paso 3/5: Consultar auxiliares BigQuery...
+2026-09-25 16:25:53,061 - INFO -    📋 Auxiliar intradia: 617,631 registros
+2026-09-25 16:25:54,319 - INFO -    📋 Auxiliar campanas_desarollo: 273 registros
+2026-09-25 16:25:56,951 - INFO -    📋 Auxiliar contacto: 35,514 registros
+2026-09-25 16:26:07,974 - INFO -    📋 Auxiliar gestion: 302,910 registros
+2026-09-25 16:26:09,154 - INFO -    📋 Auxiliar venta: 1,364 registros
+2026-09-25 16:26:09,154 - INFO - ─ Paso 4/5: Calcular métricas...
+2026-09-25 16:26:09,263 - INFO -    📋 Hora calculada: 7 - 14
+2026-09-25 16:26:09,264 - INFO -    📋 Rangos: ['12-2 PM', '10-12 AM', '8-10 AM', '6-8 PM', '2-4 PM']
+2026-09-25 16:26:11,229 - INFO -    📋 Diccionario de campañas: 26808 customer_ids mapeados
+2026-09-25 16:26:11,316 - INFO -    📋 campaign_id (Excel): 28,587 con dato
+2026-09-25 16:26:11,317 - INFO -    📋 campaign_name (Excel): 0 con dato
+2026-09-25 16:26:11,321 - INFO -    📋 CDR campaign_id normalizados: 28,587 con dato
+2026-09-25 16:26:11,323 - INFO -    📋 Campañas en campanas_desarollo: 273 IDs
+2026-09-25 16:26:11,341 - INFO -    📋 campaign_name enriquecido desde campanas_desarollo: 0 con dato
+2026-09-25 16:26:11,587 - INFO -    📋 Operado_Por__c desde Intradia: 49,876 con dato
+2026-09-25 16:26:11,587 - INFO -    📋 Entidad_principal desde Intradia: 49,876 con dato
+2026-09-25 16:26:11,618 - INFO -    📋 Grupo_Operador: {'RBK': 19200, 'DIGITAL': 18937, 'MANTENIMIENTO': 5428, 'SATELITES': 5106, 'OTRO': 785, 'MONTOS_ALTOS': 420}
+2026-09-25 16:26:11,751 - INFO -    📋 Auxiliares aplicados | Contacto: 485 | Gestion: 6,850 | Venta: 28
+2026-09-25 16:26:11,760 - INFO -    📊 Procesamiento: 49,876 registros | Robot: 7,441 | Gestion: 1,283 | Contacto: 135 | Venta: 27
+2026-09-25 16:26:11,762 - INFO - ─ Paso 5/5: Enriquecer y subir a Embudos_Robot_Advanced...
+2026-09-25 16:26:29,083 - INFO -    📋 Ultimo_Contacto: 49,066
+2026-09-25 16:26:34,077 - INFO -    📋 Gestion_Marcador: 4,757
+2026-09-25 16:26:34,173 - INFO -    📋 localizado_historico: LOCALIZADO=26,314 | PERDIDO=22,752 | NO_LOCALIZADO=810
+2026-09-25 16:26:34,181 - INFO -    📤 Subiendo 49,876 registros a capable-arbor-209819.Operacion_Analitica.Embudos_Robot_Advanced
+2026-09-25 16:26:34,480 - INFO -    📋 Columnas en destino: 24
+2026-09-25 16:26:34,480 - WARNING -    ⚠️ Eliminando 4 columnas no existentes
+2026-09-25 16:26:34,480 - WARNING -       - DATE
+2026-09-25 16:26:34,481 - WARNING -       - SERVIDOR
+2026-09-25 16:26:34,481 - WARNING -       - HORA_VENTA
+2026-09-25 16:26:34,481 - WARNING -       - Hora_Venta
+2026-09-25 16:26:34,530 - INFO -    🗑️ Eliminando registros de 2026-09-25...
+2026-09-25 16:26:36,485 - INFO -    DELETE: 49,876 filas afectadas.
+2026-09-25 16:26:41,112 - INFO -    ✅ Upload OK. Filas: 49,876. Job ID: eeb1baa6-fc02-4b73-baf8-0aee25e88375
+2026-09-25 16:26:41,112 - INFO - =================================================================
+2026-09-25 16:26:41,112 - INFO - EXITO  |  fecha=2026-09-25
+2026-09-25 16:26:41,112 - INFO - =================================================================
+2026-09-28 07:37:01,349 - INFO - ✅ Configuración cargada desde config.py
+2026-09-28 07:37:01,349 - INFO - 
+============================================================
+2026-09-28 07:37:01,350 - INFO - 📥 INICIANDO DESCARGA DE REPORTES (Llamadas)
+2026-09-28 07:37:01,350 - INFO - 📅 Fecha: 2026-09-25
+2026-09-28 07:37:01,350 - INFO - ============================================================
+2026-09-28 07:37:01,350 - INFO - 
+📂 Procesando servidor: qnt_digital
+2026-09-28 07:37:01,351 - INFO -    📡 Descargando qnt_digital para 2026-09-25
+2026-09-28 07:37:14,202 - INFO -       ✅ Guardado: qnt_digital_2026-09-25.xlsx
+2026-09-28 07:37:16,203 - INFO - ⏭️ Servidor qnt_digital_2_dashboard no está en el mapeo de cortes
+2026-09-28 07:37:16,203 - INFO - 
+📂 Procesando servidor: operacion-interna
+2026-09-28 07:37:16,204 - INFO -    📡 Descargando operacion-interna para 2026-09-25
+2026-09-28 07:37:35,795 - INFO -       ✅ Guardado: operacion-interna_2026-09-25.xlsx
+2026-09-28 07:37:37,803 - INFO - ⏭️ Servidor Prueba no está en el mapeo de cortes
+2026-09-28 07:37:37,804 - INFO - ⏭️ Servidor qnt_juridico_blaster no está en el mapeo de cortes
+2026-09-28 07:37:37,804 - INFO - ⏭️ Servidor qnt_cobro_blaster no está en el mapeo de cortes
+2026-09-28 07:37:37,804 - INFO - ⏭️ Servidor Qnt_RBK_blaster no está en el mapeo de cortes
+2026-09-28 07:37:37,804 - INFO - ⏭️ Servidor Qnt_recaudo_blaster no está en el mapeo de cortes
+2026-09-28 07:37:37,805 - INFO - 
+============================================================
+2026-09-28 07:37:37,805 - INFO - 📊 RESUMEN CDR: 2 descargados, 0 fallidos
+2026-09-28 07:37:37,805 - INFO - ============================================================
+2026-09-28 07:37:39,471 - INFO - 
+🔄 Procesando BigQuery para 2026-09-25...
+2026-09-28 07:37:39,471 - INFO - =================================================================
+2026-09-28 07:37:39,471 - INFO - 🚀 INICIO -- PROCESAMIENTO CDR (v10.12 - Embudos_Robot_Advanced) | fecha=2026-09-25
+2026-09-28 07:37:39,471 - INFO - =================================================================
+2026-09-28 07:37:39,510 - INFO - ✅ Credenciales cargadas desde: C:\Users\bcrodriguez\Desktop\Prueba_qnt\Python_Qnt-\config\google_key.json
+2026-09-28 07:37:39,510 - INFO - ─ Paso 1/5: Leer CDR desde Excel...
+2026-09-28 07:37:39,515 - INFO -    📁 Encontrados 2 archivos CDR
+2026-09-28 07:37:42,952 - INFO -       ✅ qnt_digital_2026-09-25.xlsx: 14708 registros
+2026-09-28 07:37:53,859 - INFO -       ✅ operacion-interna_2026-09-25.xlsx: 35168 registros
+2026-09-28 07:37:53,879 - INFO -    📊 CDR consolidado: 49,876 registros
+2026-09-28 07:37:53,879 - INFO -    📋 Columnas CDR: ['DATE', 'TELEPHONE', 'COD_ACT', 'Contacto__c', 'campaign_id', 'CONN_ID', 'agent_id', 'SERVIDOR', 'servidor', 'Fecha_dia']
+2026-09-28 07:37:53,886 - INFO -    ✅ servidor: 2 únicos
+2026-09-28 07:37:53,887 - INFO - ─ Paso 2/5: Leer campañas desde Excel...
+2026-09-28 07:37:53,891 - INFO -    📁 Encontrados 2 archivos de campañas
+2026-09-28 07:37:57,476 - INFO -       ✅ operacion-interna_campaign_ALL_2026-09-25.xlsx: 44390 registros
+2026-09-28 07:37:59,348 - INFO -       ✅ qnt_digital_campaign_ALL_2026-09-25.xlsx: 21481 registros
+2026-09-28 07:37:59,349 - INFO -    📋 Columnas en campañas: ['CUSTOMER_ID', 'CAMPAIGN_ID', 'FILE_NAME', 'TELEPHONE', 'RESULT', 'DATE']
+2026-09-28 07:38:04,740 - INFO -    📋 Campañas únicas por customer: 51987
+2026-09-28 07:38:04,747 - INFO -    📋 Ejemplo: [{'campaign_id': '20731', 'customer_id': '0035A00003n9THbQAM', 'campaign_name': nan, 'Nombre_Campana': nan}, {'campaign_id': '20731', 'customer_id': '0036e00003rBx5oAAC', 'campaign_name': nan, 'Nombre_Campana': nan}, {'campaign_id': '20731', 'customer_id': '0035A00003PL0XQQA1', 'campaign_name': nan, 'Nombre_Campana': nan}]
+2026-09-28 07:38:04,748 - INFO -    ✅ 51987 campañas únicas cargadas
+2026-09-28 07:38:04,749 - INFO - ─ Paso 3/5: Consultar auxiliares BigQuery...
+2026-09-28 07:38:24,803 - INFO -    📋 Auxiliar intradia: 617,631 registros
+2026-09-28 07:38:26,177 - INFO -    📋 Auxiliar campanas_desarollo: 273 registros
+2026-09-28 07:38:28,886 - INFO -    📋 Auxiliar contacto: 37,214 registros
+2026-09-28 07:38:40,977 - INFO -    📋 Auxiliar gestion: 312,834 registros
+2026-09-28 07:38:42,382 - INFO -    📋 Auxiliar venta: 1,435 registros
+2026-09-28 07:38:42,383 - INFO - ─ Paso 4/5: Calcular métricas...
+2026-09-28 07:38:42,468 - INFO -    📋 Hora calculada: 7 - 14
+2026-09-28 07:38:42,469 - INFO -    📋 Rangos: ['12-2 PM', '10-12 AM', '8-10 AM', '6-8 PM', '2-4 PM']
+2026-09-28 07:38:46,084 - INFO -    📋 Diccionario de campañas: 51987 customer_ids mapeados
+2026-09-28 07:38:46,167 - INFO -    📋 campaign_id (Excel): 49,876 con dato
+2026-09-28 07:38:46,167 - INFO -    📋 campaign_name (Excel): 0 con dato
+2026-09-28 07:38:46,172 - INFO -    📋 CDR campaign_id normalizados: 49,876 con dato
+2026-09-28 07:38:46,173 - INFO -    📋 Campañas en campanas_desarollo: 273 IDs
+2026-09-28 07:38:46,189 - INFO -    📋 campaign_name enriquecido desde campanas_desarollo: 0 con dato
+2026-09-28 07:38:46,444 - INFO -    📋 Operado_Por__c desde Intradia: 49,876 con dato
+2026-09-28 07:38:46,444 - INFO -    📋 Entidad_principal desde Intradia: 49,876 con dato
+2026-09-28 07:38:46,477 - INFO -    📋 Grupo_Operador: {'RBK': 19200, 'DIGITAL': 18937, 'MANTENIMIENTO': 5428, 'SATELITES': 5106, 'OTRO': 785, 'MONTOS_ALTOS': 420}
+2026-09-28 07:38:46,628 - INFO -    📋 Auxiliares aplicados | Contacto: 749 | Gestion: 8,483 | Venta: 40
+2026-09-28 07:38:46,637 - INFO -    📊 Procesamiento: 49,876 registros | Robot: 7,441 | Gestion: 1,570 | Contacto: 192 | Venta: 39
+2026-09-28 07:38:46,640 - INFO - ─ Paso 5/5: Enriquecer y subir a Embudos_Robot_Advanced...
+2026-09-28 07:39:08,575 - INFO -    📋 Ultimo_Contacto: 49,066
+2026-09-28 07:39:14,145 - INFO -    📋 Gestion_Marcador: 5,426
+2026-09-28 07:39:14,282 - INFO -    📋 localizado_historico: LOCALIZADO=26,314 | PERDIDO=22,752 | NO_LOCALIZADO=810
+2026-09-28 07:39:14,288 - INFO -    📤 Subiendo 49,876 registros a capable-arbor-209819.Operacion_Analitica.Embudos_Robot_Advanced
+2026-09-28 07:39:14,592 - INFO -    📋 Columnas en destino: 24
+2026-09-28 07:39:14,592 - WARNING -    ⚠️ Eliminando 4 columnas no existentes
+2026-09-28 07:39:14,592 - WARNING -       - DATE
+2026-09-28 07:39:14,592 - WARNING -       - SERVIDOR
+2026-09-28 07:39:14,593 - WARNING -       - HORA_VENTA
+2026-09-28 07:39:14,593 - WARNING -       - Hora_Venta
+2026-09-28 07:39:14,649 - INFO -    🗑️ Eliminando registros de 2026-09-25...
+2026-09-28 07:39:17,394 - INFO -    DELETE: 49,876 filas afectadas.
+2026-09-28 07:39:23,375 - INFO -    ✅ Upload OK. Filas: 49,876. Job ID: d4cdc419-c5ad-45b7-9c8c-8f9a8e11eab7
+2026-09-28 07:39:23,375 - INFO - =================================================================
+2026-09-28 07:39:23,375 - INFO - EXITO  |  fecha=2026-09-25
+2026-09-28 07:39:23,375 - INFO - =================================================================

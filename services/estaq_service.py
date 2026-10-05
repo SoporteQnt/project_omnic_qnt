@@ -1,0 +1,262 @@
+"""
+Cliente para EstaQ (estaqueue.udpsa.com).
+
+EstaQ no tiene API: se imitan los formularios web.
+  - Login.php            -> LoginAction.php
+  - Campanna_Nueva.php   -> crea la campaña (multipart, con audios)
+  - Campanna_Listado.php -> listado, de donde se saca el ID de la campaña creada
+  - Campanna_SubirCSV.php-> carga de registros (CSV + mapeo de columnas)
+
+Credenciales en config.json, sección "estaq":
+  {"base_url": "...", "usuario": "...", "clave": "...", "codigo_2fa": ""}
+"""
+import html
+import io
+import json
+import logging
+import os
+import re
+
+import requests
+
+logger = logging.getLogger(__name__)
+
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config.json")
+
+# Valores por defecto del formulario "Nueva campaña" para una campaña IVR de audio.
+CAMPOS_CAMPANA_DEFAULT = {
+    "Nombre": "",
+    "Tipo": "Audio",
+    "DiaInicio": "",
+    "DiaFinal": "",
+    "HoraInicio": "",
+    "HoraFinal": "",
+    "Factor": "1",
+    "NroPasadas": "1",
+    "TiempoRemarcar": "1",
+    "TiempoDial": "25",
+    "URL_Adminfo": "https://bpm.qnt.com.co/Web/Management/GetInfoContact.aspx?id=",
+    "VersionAdminfo": "",
+    "AsignadaXAgente": "",
+    "TipoMarcador": "Automatico",
+    "SubTipo": "AMBAS",
+    "RespConsecutivo": "",
+    "ModoAvanceRegistro": "CALIFICAR_ANTES",
+    "DetectaBuzon": "SI",
+    "Siguiente": "",
+    "Guion": "",
+    "CodGuion": "0",
+    "MensajeSaludo": "",
+    "Prompt": "",
+    "TipoBot": "cobranza",
+    "TipoVoz": "Masculino",
+    "Area": "0",
+    "ExtensionDestino": "",
+    "ColaDestino": "",
+    "WPDesde": "",
+    "WPDestino": "",
+    **{f"NameResp{c}": "" for c in "0123456789A"},
+    "Envio": "Guardar",
+}
+
+CAMPOS_AUDIO = ["AudioInicial", "AudioInicial2", "AudioInicial3", "AudioIVR",
+                "AudioPregunta", "AudioInvalido", "AudioFinal"]
+
+# Destinos válidos de cada columna del CSV (valores del <select> de Campanna_SubirCSV.php).
+# La columna 1 del CSV siempre es el ID (código único numérico).
+DESTINOS_CSV = ["Telefono 1", "Nombre del Cliente", "Telefono 2", "Telefono 3", "Telefono 4",
+                "Agente", "Direccion", "Ciudad", "Adminfo",
+                *[f"Info {i}" for i in range(1, 11)]]
+MAX_COLUMNAS_CSV = 19  # campo0..campo18
+
+
+class EstaqError(Exception):
+    pass
+
+
+def get_estaq_config() -> dict:
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as fh:
+            cfg = json.load(fh).get("estaq", {}) or {}
+    except Exception:
+        cfg = {}
+    return {
+        "base_url": (cfg.get("base_url") or "https://estaqueue.udpsa.com").rstrip("/"),
+        "usuario": os.environ.get("ESTAQ_USER") or cfg.get("usuario", ""),
+        "clave": os.environ.get("ESTAQ_PASS") or cfg.get("clave", ""),
+        "codigo_2fa": os.environ.get("ESTAQ_2FA") or cfg.get("codigo_2fa", ""),
+    }
+
+
+def _texto_plano(fragmento: str) -> str:
+    sin_tags = re.sub(r"<[^>]+>", " ", fragmento)
+    return re.sub(r"\s+", " ", html.unescape(sin_tags)).strip()
+
+
+class EstaqClient:
+    def __init__(self, config: dict = None):
+        self.config = config or get_estaq_config()
+        self.base = self.config["base_url"]
+        self.session = requests.Session()
+        self.session.headers["User-Agent"] = "Mozilla/5.0"
+        self.logged_in = False
+
+    def _url(self, pagina: str) -> str:
+        return f"{self.base}/{pagina}"
+
+    # ------------------------------------------------------------------ login
+    def login(self):
+        if not self.config["usuario"] or not self.config["clave"]:
+            raise EstaqError("Faltan usuario/clave de EstaQ en config.json (sección 'estaq').")
+        self.session.get(self._url("Login.php"), timeout=30)  # PHPSESSID inicial
+        datos = {
+            "username": self.config["usuario"],
+            "psPassword": self.config["clave"],
+            "2FA": self.config["codigo_2fa"],
+            "psRefer": "",
+        }
+        r = self.session.post(self._url("LoginAction.php"), data=datos,
+                              headers={"Referer": self._url("Login.php")}, timeout=30)
+        if r.url.endswith("/Login.php") or 'type="password"' in r.text:
+            raise EstaqError("Login en EstaQ fallido. Revisa usuario, clave o código 2FA.")
+        self.logged_in = True
+        logger.info("EstaQ: login OK como %s", self.config["usuario"])
+
+    def _asegurar_login(self):
+        if not self.logged_in:
+            self.login()
+
+    # -------------------------------------------------------------- campañas
+    def buscar_campanas(self, nombre: str) -> list:
+        """IDs (sin '#') de las campañas cuyo nombre es exactamente `nombre`."""
+        self._asegurar_login()
+        r = self.session.get(self._url("Campanna_Listado.php"), timeout=90)
+        ids = []
+        for fila in re.findall(r"<tr[^>]*>(.*?)</tr>", r.text, re.S | re.I):
+            celdas = [html.unescape(c).strip() for c in re.split(r"<[^>]+>", fila)]
+            celdas = [c for c in celdas if c]
+            if nombre in celdas:
+                ids += [c[1:] for c in celdas if re.fullmatch(r"#\d+", c)]
+        return ids
+
+    def crear_campana(self, campos: dict, audios: dict = None) -> str:
+        """
+        Crea la campaña y devuelve su ID.
+        campos: valores del formulario (se completan con CAMPOS_CAMPANA_DEFAULT).
+        audios: {"AudioInicial": (nombre_archivo, bytes), ...}
+        """
+        self._asegurar_login()
+        datos = {**CAMPOS_CAMPANA_DEFAULT, **{k: v for k, v in campos.items() if v is not None}}
+        nombre = (datos.get("Nombre") or "").strip()
+        if not nombre:
+            raise EstaqError("El nombre de la campaña es obligatorio.")
+        if self.buscar_campanas(nombre):
+            raise EstaqError(f"Ya existe una campaña llamada '{nombre}' en EstaQ.")
+
+        audios = audios or {}
+        partes = [(k, (None, str(v))) for k, v in datos.items()]
+        for campo in CAMPOS_AUDIO:
+            if campo in audios and audios[campo]:
+                nombre_archivo, contenido = audios[campo]
+                partes.append((campo, (nombre_archivo, contenido, "audio/wav")))
+            else:
+                partes.append((campo, ("", b"", "application/octet-stream")))
+
+        r = self.session.post(self._url("Campanna_Nueva.php"), files=partes,
+                              headers={"Referer": self._url("Campanna_Nueva.php")}, timeout=180)
+        if r.status_code != 200:
+            raise EstaqError(f"EstaQ respondió {r.status_code} al crear la campaña.")
+
+        ids = self.buscar_campanas(nombre)
+        if not ids:
+            raise EstaqError("EstaQ no devolvió error, pero la campaña no aparece en el listado.")
+        campana_id = max(ids, key=int)
+        logger.info("EstaQ: campaña '%s' creada con ID %s", nombre, campana_id)
+        return campana_id
+
+    # --------------------------------------------------------------- cargue
+    def subir_registros(self, campana_id: str, filas: list, destinos: list, separador: str = ";") -> dict:
+        """
+        Sube registros a una campaña.
+        filas: lista de listas; la posición 0 es el ID numérico y las demás se
+               asignan en orden a `destinos` (valores de DESTINOS_CSV).
+        """
+        self._asegurar_login()
+        if not filas:
+            raise EstaqError("No hay registros para cargar.")
+        if len(destinos) + 1 > MAX_COLUMNAS_CSV:
+            raise EstaqError(f"EstaQ admite máximo {MAX_COLUMNAS_CSV} columnas.")
+        invalidos = [d for d in destinos if d not in DESTINOS_CSV]
+        if invalidos:
+            raise EstaqError(f"Destinos de columna no válidos: {invalidos}")
+
+        def limpiar(valor):
+            s = "" if valor is None else str(valor)
+            return re.sub(r"[\r\n]+", " ", s).replace(separador, " ").strip()
+
+        buffer = io.StringIO()
+        for fila in filas:
+            buffer.write(separador.join(limpiar(v) for v in fila) + "\n")
+        contenido = buffer.getvalue().encode("utf-8")
+
+        datos = {"MAX_FILE_SIZE": "20000000", "campanna": str(campana_id),
+                 "separador": separador, "Envio": "SUBIR ARCHIVO"}
+        # campo0 es la columna 2 del CSV (la columna 1 es el ID).
+        for i in range(MAX_COLUMNAS_CSV):
+            datos[f"campo{i}"] = destinos[i] if i < len(destinos) else "Seleccione"
+
+        pagina = f"Campanna_SubirCSV.php?Campanna={campana_id}"
+        r = self.session.post(self._url("Campanna_SubirCSV.php"), data=datos,
+                              files={"userfile": (f"campana_{campana_id}.csv", contenido, "text/csv")},
+                              headers={"Referer": self._url(pagina)}, timeout=300)
+        if r.status_code != 200:
+            raise EstaqError(f"EstaQ respondió {r.status_code} al subir el archivo.")
+        mensaje = self._mensaje_respuesta(r.text)
+        logger.info("EstaQ: cargue campaña %s, %s filas. Respuesta: %s", campana_id, len(filas), mensaje)
+        return {"enviados": len(filas), "mensaje": mensaje}
+
+    def total_registros(self, campana_id: str):
+        """Total de registros que muestra el resumen de la campaña, o None si no se puede leer."""
+        self._asegurar_login()
+        r = self.session.get(self._url(f"Campanna_Telefonos_Modal.php?Modal=1&Campanna={campana_id}&Registro=1"),
+                             timeout=60)
+        m = re.search(r"Total registros\s*(\d[\d.,]*)", _texto_plano(r.text))
+        return int(re.sub(r"\D", "", m.group(1))) if m else None
+
+    @staticmethod
+    def _mensaje_respuesta(texto: str) -> str:
+        """Extrae alertas o mensajes visibles de la página devuelta por EstaQ."""
+        alertas = re.findall(r"<div[^>]*class=['\"][^'\"]*alert[^'\"]*['\"][^>]*>(.*?)</div>", texto, re.S | re.I)
+        alertas += re.findall(r"alert\(['\"](.*?)['\"]\)", texto)
+        mensajes = [_texto_plano(a) for a in alertas if _texto_plano(a)]
+        return " | ".join(mensajes)[:500]
+
+
+def construir_filas_estaq(registros: list, mapeo: dict, col_id: str = None) -> tuple:
+    """
+    Convierte filas de BigQuery al formato de cargue de EstaQ.
+    mapeo: {"Telefono 1": "tel1", "Nombre del Cliente": "Name", ...} (destino -> columna de la consulta)
+    col_id: columna con el código único numérico; si falta, no es numérico o se repite,
+            se usa un consecutivo 1..N para todas las filas.
+    Devuelve (filas, destinos, usa_consecutivo).
+    """
+    destinos = [d for d in DESTINOS_CSV if mapeo.get(d)]
+    if "Telefono 1" not in destinos:
+        raise EstaqError("Debes asignar la columna de 'Telefono 1'.")
+
+    def solo_digitos(v):
+        return re.sub(r"\D", "", "" if v is None else str(v))
+
+    codigos = [solo_digitos(row.get(col_id)) for row in registros] if col_id else []
+    usar_consecutivo = not codigos or not all(codigos) or len(set(codigos)) != len(codigos)
+
+    filas = []
+    for i, row in enumerate(registros, start=1):
+        fila = [str(i) if usar_consecutivo else codigos[i - 1]]
+        for destino in destinos:
+            valor = row.get(mapeo[destino])
+            if destino.startswith("Telefono"):
+                valor = solo_digitos(valor)
+            fila.append("" if valor is None or str(valor) in ("nan", "None", "NaT") else valor)
+        filas.append(fila)
+    return filas, destinos, usar_consecutivo

@@ -396,29 +396,46 @@
           <i class="fas fa-info-circle"></i> Datos de la campaña
         </div>
         <div class="sms-field">
+          <label for="excelDesdeCampana">Desde una campaña (opcional)</label>
+          <select class="form-control form-control-sm" id="excelDesdeCampana"
+                  onchange="window.location.href = this.value ? '/auto-campaigns/' + this.value + '/excel' : '/auto-campaigns/excel';">
+            <option value="">Ninguna: escribir los datos a mano</option>
+            {% for c in campanas %}
+              <option value="{{ c.id }}" {% if campana and campana.id == c.id %}selected{% endif %}>
+                {{ c.name }} · {{ c.wolkvox_campaign_id }} · {{ c.server_name }}
+              </option>
+            {% endfor %}
+          </select>
+          <div class="sms-help">
+            <span>Llena nombre, Campaign ID, servidor y tipo con los de esa campaña. Se pueden cambiar antes de enviar.</span>
+          </div>
+        </div>
+        <div class="sms-field">
           <label for="excelNombre">Nombre <span class="text-danger">*</span></label>
           <input class="form-control form-control-sm" id="excelNombre" maxlength="120"
-                 placeholder="Ej: Cobro Septiembre RBK localizados">
+                 placeholder="Ej: Cobro Septiembre RBK localizados"
+                 value="{{ campana.name if campana else '' }}">
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
           <div class="sms-field" style="margin-bottom:0;">
             <label>Campaign ID <span class="text-danger">*</span></label>
-            <input class="form-control form-control-sm" id="excelCampaignId" placeholder="Ej: 20213">
+            <input class="form-control form-control-sm" id="excelCampaignId" placeholder="Ej: 20213"
+                   value="{{ campana.wolkvox_campaign_id if campana else '' }}">
           </div>
           <div class="sms-field" style="margin-bottom:0;">
             <label>Servidor <span class="text-danger">*</span></label>
             <select class="form-control form-control-sm" id="excelServerName">
               <option value="">Seleccionar servidor</option>
               {% for server in servers %}
-                <option value="{{ server.name }}">{{ server.name }}</option>
+                <option value="{{ server.name }}" {% if campana and campana.server_name == server.name %}selected{% endif %}>{{ server.name }}</option>
               {% endfor %}
             </select>
           </div>
           <div class="sms-field" style="margin-bottom:0;">
             <label>Tipo <span class="text-danger">*</span></label>
             <select class="form-control form-control-sm" id="excelCampaignType">
-              <option value="predictive">Predictivo</option>
-              <option value="preview">Vista previa</option>
+              <option value="predictive" {% if campana and campana.campaign_type == 'predictive' %}selected{% endif %}>Predictivo</option>
+              <option value="preview" {% if campana and campana.campaign_type == 'preview' %}selected{% endif %}>Vista previa</option>
             </select>
           </div>
           <div class="sms-field" style="margin-bottom:0;">
