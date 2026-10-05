@@ -14,11 +14,16 @@ venía cada contacto:
     (hora de carga <= Hora).
   - Queda una fila por contacto y día: la llamada positiva más reciente.
   - El embudo solo trae la hora entera (Hora), por eso el filtro es por horas.
+  - La operación es Operado_Por__c (DIGITAL_1, QNT_RBK_2, ...); el grupo
+    (Grupo_Operador) se calcula a partir de ella.
+  - El minuto de la última llamada no está en el embudo: se lee de los Excel
+    del CDR del día (los mismos que procesa bigquery_processor).
 
 Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 """
 
 import io
+import os
 import time
 import zipfile
 from datetime import date
@@ -46,6 +51,9 @@ COLUMNAS_EXCEL = [
 CACHE_SEGUNDOS = 120
 _cache = {}
 
+# Valor del filtro de operación para los positivos sin Operado_Por__c.
+SIN_OPERACION = "SIN_OPERACION"
+
 # Tope del rango de fechas (cada consulta recorre el embudo de esos días).
 MAX_DIAS_RANGO = 31
 
@@ -68,7 +76,15 @@ def normalizar_filtros(fecha_desde: str, fecha_hasta: str = "",
     return desde.isoformat(), hasta.isoformat(), h_desde, h_hasta
 
 
-def _sql_positivos(filtrar_cargue: bool) -> str:
+def _filtro_operacion(operacion: str) -> str:
+    if not operacion:
+        return ""
+    if operacion == SIN_OPERACION:
+        return "AND IFNULL(Operado_Por__c, '') = ''"
+    return "AND Operado_Por__c = @operacion"
+
+
+def _sql_positivos(filtrar_cargue: bool, operacion: str = "") -> str:
     filtro_log = (
         "AND campana_id = @cargue_id AND campana_nombre = @cargue_nombre"
         if filtrar_cargue else ""
@@ -87,6 +103,7 @@ def _sql_positivos(filtrar_cargue: bool) -> str:
       WHERE Fecha_dia BETWEEN @desde AND @hasta
         AND Hora BETWEEN @hora_desde AND @hora_hasta
         AND COD_ACT = @cod_act
+        {_filtro_operacion(operacion)}
     ),
     log AS (
       SELECT
@@ -129,14 +146,16 @@ def _sql_positivos(filtrar_cargue: bool) -> str:
 
 def consultar_positivos(client, fecha_desde: str, fecha_hasta: str = "",
                         hora_desde="", hora_hasta="", cargue_id: str = "",
-                        cargue_nombre: str = "", usar_cache: bool = True) -> pd.DataFrame:
-    """Positivos del rango (una fila por contacto y día), opcionalmente de un cargue."""
+                        cargue_nombre: str = "", operacion: str = "",
+                        usar_cache: bool = True) -> pd.DataFrame:
+    """Positivos del rango (una fila por contacto y día), opcionalmente de un cargue
+    y de una operación (Operado_Por__c)."""
     desde, hasta, h_desde, h_hasta = normalizar_filtros(
         fecha_desde, fecha_hasta, hora_desde, hora_hasta
     )
     filtrar = bool(cargue_nombre)
     clave = (desde, hasta, h_desde, h_hasta,
-             cargue_id if filtrar else "", cargue_nombre if filtrar else "")
+             cargue_id if filtrar else "", cargue_nombre if filtrar else "", operacion)
 
     ahora = time.time()
     if usar_cache and clave in _cache and ahora - _cache[clave][0] < CACHE_SEGUNDOS:
@@ -154,8 +173,10 @@ def consultar_positivos(client, fecha_desde: str, fecha_hasta: str = "",
             bigquery.ScalarQueryParameter("cargue_id", "STRING", str(cargue_id)),
             bigquery.ScalarQueryParameter("cargue_nombre", "STRING", cargue_nombre),
         ]
+    if operacion and operacion != SIN_OPERACION:
+        parametros.append(bigquery.ScalarQueryParameter("operacion", "STRING", operacion))
     job_config = bigquery.QueryJobConfig(query_parameters=parametros)
-    df = client.query(_sql_positivos(filtrar), job_config=job_config).result().to_dataframe()
+    df = client.query(_sql_positivos(filtrar, operacion), job_config=job_config).result().to_dataframe()
     df["Grupo_Operador"] = df["Grupo_Operador"].fillna("OTRO")
 
     _cache[clave] = (ahora, df)
@@ -195,6 +216,77 @@ def listar_cargues(client, fecha_desde: str, fecha_hasta: str = "") -> list:
     ]
 
 
+def listar_operaciones(client, fecha_desde: str, fecha_hasta: str = "") -> list:
+    """Operaciones (Operado_Por__c) con positivos en el rango, ordenadas por grupo."""
+    desde, hasta, _, _ = normalizar_filtros(fecha_desde, fecha_hasta)
+    sql = f"""
+        SELECT IFNULL(NULLIF(Operado_Por__c, ''), @sin) AS operacion,
+               IFNULL(ANY_VALUE(Grupo_Operador), 'OTRO') AS grupo
+        FROM `{TABLA_EMBUDO}`
+        WHERE Fecha_dia BETWEEN @desde AND @hasta AND COD_ACT = @cod_act
+        GROUP BY operacion
+    """
+    job_config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ScalarQueryParameter("desde", "STRING", desde),
+        bigquery.ScalarQueryParameter("hasta", "STRING", hasta),
+        bigquery.ScalarQueryParameter("cod_act", "STRING", COD_ACT_POSITIVO),
+        bigquery.ScalarQueryParameter("sin", "STRING", SIN_OPERACION),
+    ])
+    filas = [dict(r) for r in client.query(sql, job_config=job_config).result()]
+    orden = {g: i for i, g in enumerate(GRUPOS)}
+    # Por grupo (orden de GRUPOS) y nombre; "sin operación" al final.
+    filas.sort(key=lambda f: (f["operacion"] == SIN_OPERACION,
+                              orden.get(f["grupo"], len(GRUPOS)), f["operacion"]))
+    return filas
+
+
+# Última llamada del CDR: leer el Excel tarda varios segundos, así que se guarda
+# por archivo y solo se vuelve a leer cuando el archivo cambia (tamaño/fecha).
+_cache_cdr = {}
+
+
+def _leer_fechas_cdr(ruta: str) -> tuple:
+    """(llamadas, última fecha/hora) de un Excel del CDR."""
+    st = os.stat(ruta)
+    firma = (st.st_mtime, st.st_size)
+    if ruta in _cache_cdr and _cache_cdr[ruta][0] == firma:
+        return _cache_cdr[ruta][1]
+    df = pd.read_excel(ruta, usecols=lambda c: str(c).strip().lower() == "date")
+    fechas = pd.to_datetime(df.iloc[:, 0], errors="coerce") if not df.empty else pd.Series([], dtype="datetime64[ns]")
+    resultado = (int(len(df)), fechas.max() if fechas.notna().any() else None)
+    _cache_cdr[ruta] = (firma, resultado)
+    return resultado
+
+
+def ultima_llamada_cdr(base_dir: str, fecha: str) -> dict:
+    """
+    Hora con minuto de la última llamada del CDR de ese día, en total y por
+    servidor, con la cantidad de llamadas. La carpeta es la misma que lee
+    bigquery_processor.leer_cdr_excel: <base_dir>/<AAAA-MM>/<AAAA-MM-DD>.
+    """
+    date.fromisoformat(fecha)
+    carpeta = os.path.join(base_dir, fecha[:7], fecha)
+    if not os.path.isdir(carpeta):
+        return {"ultima": None, "llamadas": 0, "servidores": []}
+    servidores = []
+    for archivo in sorted(os.listdir(carpeta)):
+        if (not archivo.endswith(".xlsx") or archivo.startswith("~")
+                or "campaign" in archivo.lower()):
+            continue
+        llamadas, ultima = _leer_fechas_cdr(os.path.join(carpeta, archivo))
+        servidores.append({
+            "servidor": archivo.replace(f"_{fecha}.xlsx", "").replace(".xlsx", ""),
+            "llamadas": llamadas,
+            "ultima": ultima.strftime("%H:%M") if ultima is not None else None,
+        })
+    horas = [s["ultima"] for s in servidores if s["ultima"]]
+    return {
+        "ultima": max(horas) if horas else None,
+        "llamadas": sum(s["llamadas"] for s in servidores),
+        "servidores": servidores,
+    }
+
+
 def ultima_hora_embudo(client, fecha: str):
     """Hora de la última llamada cargada al embudo ese día (None si no hay)."""
     date.fromisoformat(fecha)
@@ -204,6 +296,42 @@ def ultima_hora_embudo(client, fecha: str):
     )
     filas = list(client.query(sql, job_config=job_config).result())
     return filas[0]["h"] if filas else None
+
+
+def clave_contacto(df: pd.DataFrame) -> pd.Series:
+    """
+    Clave del contacto para el registro de entregas: Contacto__c o, si no hay,
+    los últimos 10 dígitos del teléfono (la misma que usa la consulta para
+    dejar una fila por contacto y día).
+    """
+    if df.empty:
+        return pd.Series([], dtype=str, index=df.index)
+    tel10 = df["TELEPHONE"].map(lambda t: "" if pd.isna(t) else str(int(t))[-10:])
+    contacto = df["Contacto__c"].fillna("").astype(str).str.strip()
+    return contacto.where(contacto != "", tel10)
+
+
+def quitar_entregados(df: pd.DataFrame, entregados: set) -> tuple:
+    """(positivos sin los ya entregados, cuántos se quitaron). entregados = {(fecha, contacto)}."""
+    if df.empty or not entregados:
+        return df, 0
+    ya = [(f, c) in entregados for f, c in zip(df["Fecha_dia"], clave_contacto(df))]
+    ya = pd.Series(ya, index=df.index)
+    return df[~ya].copy(), int(ya.sum())
+
+
+def filas_entrega(df: pd.DataFrame, grupo: str) -> list:
+    """Filas para registrar como entregadas al descargar un grupo (o TODOS)."""
+    datos = df if grupo == "TODOS" or df.empty else df[df["Grupo_Operador"] == grupo]
+    if datos.empty:
+        return []
+    return [
+        {"fecha_dia": str(f), "contacto": c, "grupo": g,
+         "operacion": None if pd.isna(o) else str(o), "hora": None if pd.isna(h) else int(h)}
+        for f, c, g, o, h in zip(datos["Fecha_dia"], clave_contacto(datos),
+                                 datos["Grupo_Operador"], datos["Operado_Por__c"], datos["Hora"])
+        if c
+    ]
 
 
 def resumen_por_grupo(df: pd.DataFrame) -> list:
@@ -259,11 +387,13 @@ def resumen_por_cargue(df: pd.DataFrame) -> dict:
 
 
 def etiqueta_archivo(desde: str, hasta: str, h_desde: int, h_hasta: int,
-                     cargue_id: str = "") -> str:
-    """Parte del nombre de archivo con los filtros: fechas, horas y cargue."""
+                     cargue_id: str = "", operacion: str = "") -> str:
+    """Parte del nombre de archivo con los filtros: fechas, horas, operación y cargue."""
     etiqueta = desde if desde == hasta else f"{desde}_a_{hasta}"
     if (h_desde, h_hasta) != (0, 23):
         etiqueta += f"_{h_desde}a{h_hasta}h"
+    if operacion:
+        etiqueta += "_" + "".join(c if c.isalnum() or c in "._-" else "_" for c in operacion)
     if cargue_id not in ("", None):
         etiqueta += f"_cargue{cargue_id}"
     return etiqueta

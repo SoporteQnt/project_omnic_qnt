@@ -1,0 +1,654 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Tablero robots{% endblock %}
+{% block page_title %}<h1>Tablero robots</h1>{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Ventas, recaudo y costo de los robots de Wolkvox · <span id="actualizado">cargando datos…</span></small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Tablero robots</li>{% endblock %}
+
+{% block extra_css %}
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&display=swap">
+<style>
+/* Tablero robots: colores de la app (qntkubo.css) + paleta de gráficos validada. */
+.tr {
+  --bg: var(--bg-body); --surface: var(--bg-card); --surface-2: #eef1f6; --ink: var(--text-primary);
+  --ink-2: var(--text-secondary); --ink-3: var(--text-muted); --line: var(--border);
+  --accent: var(--primary); --accent-ink: #0940B0;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a;
+  --seq-0: #e6eef8; --seq-1: #b7d3f6; --seq-2: #86b6ef; --seq-3: #5598e7; --seq-4: #2a78d6; --seq-5: #1c5cab; --seq-6: #104281;
+  --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+  --good-bg: #e3f4e3; --warning-bg: #fdf2d8; --critical-bg: #fbe6e6; --rec-ink: #0e7a54;
+  --font-display: "Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif;
+  --font-body: inherit; --radius: var(--radius-sm, 8px);
+}
+.tr .top { position: static; background: transparent; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.tr .top-inner { padding: 0; }
+.tr .wrap { padding-inline: 0; }
+.tr .tr-estado { padding: 24px 0; color: var(--ink-2); }
+.tr .tr-acciones { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.tr .tr-embudo-estado { font-size: 12px; color: var(--ink-3); padding-bottom: 8px; }
+.tr .tr-acciones button[disabled] { opacity: .7; cursor: progress; }
+.tr .tr-acciones button { font: 600 12.5px var(--font-body); padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; }
+.tr .tr-acciones button:hover { color: var(--ink); border-color: var(--ink-3); }
+.tr * { box-sizing: border-box; }
+.tr { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.45; }
+.tr .wrap { max-width: 1366px; margin: 0 auto; padding-inline: 20px; padding-block: 0 40px; }
+.tr h1, .tr h2, .tr h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
+.tr .num { font-variant-numeric: tabular-nums; }
+.tr .top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+.tr .top-inner { max-width: 1366px; margin: 0 auto; padding: 14px 20px 0; display: grid; gap: 12px; }
+.tr .title-row { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; }
+.tr .brand { display: grid; gap: 2px; }
+.tr .brand h1 { font-size: 28px; font-weight: 700; letter-spacing: .2px; }
+.tr .brand p { margin: 0; color: var(--ink-3); font-size: 12.5px; }
+.tr .filters { display: flex; flex-wrap: wrap; gap: 10px; }
+.tr .filter { display: grid; gap: 3px; }
+.tr .filter label { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--ink-3); font-weight: 600; }
+.tr .filter select { font: inherit; padding: 7px 30px 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); min-width: 170px; }
+.tr .filter select:focus-visible, .tr .tab:focus-visible, .tr th button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tr .tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.tr .tab { font: 600 13.5px var(--font-body); color: var(--ink-2); background: none; border: 0; padding: 10px 14px 11px; border-bottom: 3px solid transparent; cursor: pointer; white-space: nowrap; }
+.tr .tab:hover { color: var(--ink); }
+.tr .tab[aria-selected="true"] { color: var(--accent-ink); border-bottom-color: var(--accent); }
+.tr .page { display: grid; gap: 16px; padding-top: 18px; }
+.tr .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; align-items: baseline; }
+.tr .page-head h2 { font-size: 22px; font-weight: 600; }
+.tr .page-head p { margin: 0; color: var(--ink-2); max-width: 70ch; }
+.tr .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.tr .c3 { grid-column: span 3; }
+.tr .c4 { grid-column: span 4; }
+.tr .c5 { grid-column: span 5; }
+.tr .c6 { grid-column: span 6; }
+.tr .c7 { grid-column: span 7; }
+.tr .c8 { grid-column: span 8; }
+.tr .c12 { grid-column: span 12; }
+@media (max-width: 1100px) {
+.tr .c3 { grid-column: span 6; }
+.tr .c4, .tr .c5, .tr .c7, .tr .c8 { grid-column: span 12; }
+.tr .c6 { grid-column: span 12; }
+}
+@media (max-width: 560px) {
+.tr .c3 { grid-column: span 12; }
+}
+.tr .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; display: grid; gap: 10px; min-width: 0; align-content: start; }
+.tr .panel h3 { font-size: 16.5px; font-weight: 600; }
+.tr .panel .sub { color: var(--ink-3); font-size: 12.5px; margin: -6px 0 0; }
+.tr .kpi { display: grid; gap: 4px; }
+.tr .kpi .lbl { font-size: 11.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--ink-3); font-weight: 600; }
+.tr .kpi .val { font-family: var(--font-display); font-size: 34px; font-weight: 600; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.tr .kpi .foot { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--ink-3); flex-wrap: wrap; }
+.tr .delta { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; font-size: 12px; padding: 1px 7px; border-radius: 999px; }
+.tr .delta.up { color: var(--good); background: var(--good-bg); }
+.tr .delta.down { color: var(--critical); background: var(--critical-bg); }
+.tr .delta.flat { color: var(--ink-2); background: var(--surface-2); }
+.tr .kpi.hero { border-top: 4px solid var(--accent); }
+.tr .kpi.hero .val { font-size: clamp(34px, 3.4vw, 46px); font-weight: 700; color: var(--accent-ink); }
+.tr .kpi.hero.recaudo { border-top-color: var(--s3); }
+.tr .kpi.hero.recaudo .val { color: var(--rec-ink); }
+.tr .lab-val { fill: var(--ink-2); font-size: 10px; font-weight: 600; font-family: var(--font-body); font-variant-numeric: tabular-nums; }
+.tr .kpi.hero .lbl { font-size: 13px; color: var(--ink-2); }
+.tr .kpi.hero .foot { font-size: 13.5px; color: var(--ink-2); }
+.tr .hero-sub { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13.5px; color: var(--ink-2); }
+.tr .hero-sub b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tr .filter input[type=date] { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.tr .filter input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tr .peso { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: baseline; }
+.tr .peso .big { font-family: var(--font-display); font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tr svg { display: block; max-width: 100%; overflow: visible; }
+.tr .axis text, .tr .lab { fill: var(--ink-3); font-size: 11px; font-family: var(--font-body); }
+.tr .lab-strong { fill: var(--ink); font-size: 11.5px; font-weight: 600; font-family: var(--font-body); }
+.tr .grid-line { stroke: var(--line); stroke-width: 1; }
+.tr .base-line { stroke: var(--ink-3); stroke-width: 1; }
+.tr .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--ink-2); }
+.tr .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.tr .chart-scroll { overflow-x: auto; }
+.tr .hit { fill: transparent; cursor: default; }
+.tr .tip { position: fixed; z-index: 20; pointer-events: none; background: var(--ink); color: var(--bg); padding: 8px 10px; border-radius: 6px; font-size: 12.5px; line-height: 1.4; max-width: 280px; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+.tr .tip b { font-weight: 600; }
+.tr .tbl-wrap { overflow-x: auto; }
+.tr table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.tr th { text-align: right; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--ink-3); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.tr th:first-child, .tr td:first-child { text-align: left; }
+.tr th button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-transform: inherit; letter-spacing: inherit; }
+.tr th button[aria-sort] { color: var(--accent-ink); }
+.tr td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.tr tr:hover td { background: var(--surface-2); }
+.tr td.name { font-weight: 500; white-space: normal; min-width: 180px; }
+.tr .bar-cell { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.tr .bar-cell span.b { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; background: var(--s1); }
+.tr .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.tr .pill.good { color: var(--good); background: var(--good-bg); }
+.tr .pill.warn { color: #9a6700; background: var(--warning-bg); }
+.tr .pill.crit { color: var(--critical); background: var(--critical-bg); }
+.tr .funnel { display: grid; gap: 8px; }
+.tr .f-row { display: grid; grid-template-columns: 170px minmax(0, 1fr) 118px 118px; gap: 12px; align-items: center; }
+.tr .f-head { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--ink-3); font-weight: 600; }
+.tr .f-cell { display: grid; gap: 2px; justify-items: end; text-align: right; }
+.tr .f-cell .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tr .pp { font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.tr .pp.up { color: var(--good); background: var(--good-bg); }
+.tr .pp.down { color: var(--critical); background: var(--critical-bg); }
+.tr .pp.flat { color: var(--ink-2); background: var(--surface-2); }
+.tr .f-row .n { font-weight: 500; }
+.tr .f-bar { height: 30px; background: var(--surface-2); border-radius: 4px; position: relative; }
+.tr .f-bar span { position: absolute; inset: 0 auto 0 0; background: var(--s1); border-radius: 4px; min-width: 2px; }
+.tr .f-bar em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-style: normal; font-weight: 600; font-size: 13px; color: var(--ink); mix-blend-mode: normal; }
+.tr .f-rate { text-align: right; color: var(--ink-2); font-size: 12.5px; }
+@media (max-width: 760px) {
+.tr .f-row { grid-template-columns: 110px minmax(0, 1fr) 96px; }
+.tr .f-row > :nth-child(4) { display: none; }
+}
+.tr .alerts { display: grid; gap: 10px; }
+.tr .alert { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 14px; align-items: start; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); border-left-width: 4px; }
+.tr .alert.crit { border-left-color: var(--critical); }
+.tr .alert.warn { border-left-color: var(--warning); }
+.tr .alert.good { border-left-color: var(--good); }
+.tr .alert h4 { margin: 0 0 2px; font-size: 14px; }
+.tr .alert p { margin: 0; color: var(--ink-2); }
+.tr .rule { font-size: 12px; color: var(--ink-3); margin-top: 4px !important; }
+.tr .note { font-size: 12.5px; color: var(--ink-3); }
+.tr .heat { display: grid; gap: 2px; }
+.tr .footer { color: var(--ink-3); font-size: 12px; padding-top: 6px; }
+.tr tr.total td { border-top: 2px solid var(--ink-3); background: var(--surface-2); }
+.tr .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.tr .seg button { font: 600 12.5px var(--font-body); padding: 6px 12px; background: var(--surface); color: var(--ink-2); border: 0; cursor: pointer; }
+.tr .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.tr .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tr td .delta { margin-left: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+.tr .f-bar span, .tr .bar-cell span.b { transition: width .35s ease; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+{# Diseño aprobado el 02/10/2026 (fase 2 del tablero de robots). Fuente de datos:
+   /api/tablero-robots/datos (tablero_robots.py), cacheada 10 minutos. #}
+<div class="tr">
+  <div class="top">
+    <div class="top-inner">
+      <div class="title-row">
+        <div class="filters">
+        <div class="filter"><label for="f-mes">Periodo</label><select id="f-mes"></select></div>
+        <div class="filter"><label for="f-desde">Desde</label><input type="date" id="f-desde"></div>
+        <div class="filter"><label for="f-hasta">Hasta</label><input type="date" id="f-hasta"></div>
+        <div class="filter"><label for="f-srv">Servidor</label><select id="f-srv"><option value="">Todos</option><option value="operacion-interna">Operación interna</option><option value="qnt_digital">Digital</option></select></div>
+        <div class="tr-acciones"><button type="button" id="tr-embudo" title="Descarga el CDR de hoy, reprocesa el embudo y actualiza este tablero">Actualizar embudo</button><span id="tr-embudo-estado" class="tr-embudo-estado"></span></div>
+        </div>
+      </div>
+      <div class="tabs" role="tablist" id="tabs"></div>
+    </div>
+  </div>
+  <main class="wrap" id="app"><p class="tr-estado">Cargando datos de BigQuery…</p></main>
+  <div class="tip" id="tip" hidden></div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let DATOS = null;
+function iniciar() {
+/* ---------- utilidades ---------- */
+const MESES = { '2026-04': 'Abril 2026', '2026-05': 'Mayo 2026', '2026-06': 'Junio 2026', '2026-07': 'Julio 2026', '2026-08': 'Agosto 2026', '2026-09': 'Septiembre 2026', '2026-10': 'Octubre 2026' };
+const MES_CORTO = m => ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'][+m.slice(5, 7)] + ' ' + m.slice(2, 4);
+const DIAS = ['', 'Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const nf = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : n.toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d });
+const money = n => (n == null || !isFinite(n)) ? '–' : '$' + nf(n);
+const moneyM = n => (n == null || !isFinite(n)) ? '–' : (Math.abs(n) >= 1e6 ? '$' + nf(n / 1e6, 1) + ' M' : money(n));
+const pct = (n, d = 1) => (n == null || !isFinite(n)) ? '–' : nf(n * 100, d) + '%';
+const x = (n, d = 1) => (n == null || !isFinite(n)) ? '–' : nf(n, d) + '×';
+const div = (a, b) => b ? a / b : null;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const CAMPOS = ['ll', 'cr', 'ch', 'gh', 'v', 'a', 'va', 're', 'cre', 'mi', 'ci', 'ct', 'ca', 'co'];
+function suma(rows) { const t = Object.fromEntries(CAMPOS.map(k => [k, 0])); for (const r of rows) for (const k of CAMPOS) t[k] += +r[k] || 0; return t; }
+function metr(t) {
+  return { ...t, tasaContacto: div(t.cr, t.ll), ventas1000: div(t.v * 1000, t.ll), ticket: div(t.va, t.v), costoLlamada: div(t.co, t.ll),
+    costoVenta: div(t.co, t.v), retornoValor: div(t.va, t.co), retornoRecaudo: div(t.re, t.co), costoContacto: div(t.co, t.cr) };
+}
+const mesDe = f => f.slice(0, 7);
+
+/* ---------- estado ---------- */
+const meses = [...new Set(DATOS.dia.map(r => mesDe(r.f)))].sort();
+const mesesTodos = [...new Set(DATOS.mes.map(r => r.m))].sort();
+const fechas = [...new Set(DATOS.dia.map(r => r.f))].sort();
+const MIN = fechas[0], MAX = fechas[fechas.length - 1];
+const iso = d => d.toISOString().slice(0, 10);
+const sumaDias = (f, n) => { const d = new Date(f + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
+const finMes = m => { const [a, mm] = m.split('-').map(Number); return iso(new Date(Date.UTC(a, mm, 0, 12))); };
+const PRESETS = [...meses.map(m => [m, MESES[m] || m, m + '-01', finMes(m)]), ['u7', 'Últimos 7 días', sumaDias(MAX, -6), MAX], ['todo', 'Julio a hoy', MIN, MAX]];
+const state = { preset: '2026-09', desde: '2026-09-01', hasta: '2026-09-30', srv: '', page: 'resumen' };
+try { Object.assign(state, JSON.parse(localStorage.getItem('tablero-robots2') || '{}')); } catch (e) {}
+const guardar = () => { try { localStorage.setItem('tablero-robots2', JSON.stringify(state)); } catch (e) {} };
+const enRango = (r, d, h) => r.f >= d && r.f <= h && (!state.srv || r.s === state.srv);
+const filtra = (rows, d = state.desde, h = state.hasta) => rows.filter(r => enRango(r, d, h));
+const filtraMes = (rows, m) => rows.filter(r => r.f.slice(0, 7) === m && (!state.srv || r.s === state.srv));
+/* Periodo anterior: los mismos días corridos justo antes del rango */
+const rangoAnterior = () => { const n = Math.round((new Date(state.hasta) - new Date(state.desde)) / 864e5) + 1; return [sumaDias(state.desde, -n), sumaDias(state.desde, -1)]; };
+const diasCon = rows => new Set(rows.filter(r => r.ll > 0).map(r => r.f)).size;
+
+/* ---------- tooltip ---------- */
+const tip = document.getElementById('tip');
+function bindTips(root) {
+  root.querySelectorAll('[data-tip]').forEach(el => {
+    el.addEventListener('mousemove', e => { tip.innerHTML = el.dataset.tip; tip.hidden = false;
+      const w = tip.offsetWidth, h = tip.offsetHeight; let l = e.clientX + 14, t = e.clientY + 14;
+      if (l + w > innerWidth - 8) l = e.clientX - w - 14; if (t + h > innerHeight - 8) t = e.clientY - h - 14;
+      tip.style.left = l + 'px'; tip.style.top = t + 'px'; });
+    el.addEventListener('mouseleave', () => { tip.hidden = true; });
+  });
+}
+
+/* ---------- componentes ---------- */
+function deltaHTML(actual, previo, mejorSiSube = true, esTasa = false) {
+  if (actual == null || previo == null || !previo) return '<span class="delta flat">sin comparación</span>';
+  const d = actual / previo - 1;
+  if (Math.abs(d) < 0.005) return '<span class="delta flat">= vs periodo ant.</span>';
+  const bueno = (d > 0) === mejorSiSube;
+  return `<span class="delta ${bueno ? 'up' : 'down'}" title="${esTasa ? 'Cambio de la tasa' : 'Cambio del promedio por día con llamadas'} frente al periodo anterior de igual duración">${d > 0 ? '▲' : '▼'} ${nf(Math.abs(d) * 100, 1)}%</span><span>vs periodo ant.</span>`;
+}
+function kpi(lbl, val, delta, extra = '', hero = false) {
+  return `<div class="panel kpi c3${hero ? ' hero' : ''}"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="foot">${delta}${extra ? `<span>${extra}</span>` : ''}</div></div>`;
+}
+
+/* Barras verticales por día (una sola serie) */
+/* Número resumido para etiquetas: 1,2 M · 850 mil · 12 */
+const corto = v => !v ? '' : v >= 1e6 ? nf(v / 1e6, v >= 1e7 ? 0 : 1) + ' M' : v >= 1e4 ? nf(v / 1e3) + ' mil' : nf(v);
+function barrasDia(rows, campo, fmt, titulo, color = 'var(--s1)') {
+  const W = 620, H = 220, P = { l: 52, r: 10, t: 22, b: 26 };
+  const etiquetas = rows.length <= 31; const iMax = rows.reduce((m, r, i) => r[campo] > rows[m][campo] ? i : m, 0);
+  const vals = rows.map(r => r[campo]); const max = Math.max(1, ...vals);
+  const paso = niceStep(max); const top = Math.ceil(max / paso) * paso;
+  const bw = (W - P.l - P.r) / Math.max(rows.length, 1); const y = v => P.t + (H - P.t - P.b) * (1 - v / top);
+  let g = '';
+  for (let v = 0; v <= top + 1e-9; v += paso) g += `<line class="grid-line" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end"><tspan class="lab">${fmt(v, true)}</tspan></text>`;
+  rows.forEach((r, i) => {
+    const x0 = P.l + i * bw + 1, w = Math.max(bw - 2, 1), h = (H - P.t - P.b) * (r[campo] / top);
+    if (h > 0) g += `<path d="M${x0},${P.t + (H - P.t - P.b)} v${-Math.max(h - 4, 0)} q0,-4 4,-4 h${Math.max(w - 8, 0)} q4,0 4,4 v${Math.max(h - 4, 0)} z" fill="${color}"/>`;
+    if (r[campo] > 0 && (etiquetas || i === iMax)) g += `<text class="lab-val" x="${x0 + w / 2}" y="${P.t + (H - P.t - P.b) - h - 4}" text-anchor="middle">${corto(r[campo])}</text>`;
+    g += `<rect class="hit" x="${x0 - 1}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}" data-tip="<b>${esc(fechaLarga(r.f))}</b><br>${esc(titulo)}: ${esc(fmt(r[campo]))}<br>Llamadas: ${nf(r.ll)}"/>`;
+    const d = +r.f.slice(8, 10);
+    if (rows.length <= 12 || d === 1 || d % 5 === 0) g += `<text class="lab" x="${x0 + w / 2}" y="${H - 8}" text-anchor="middle">${d}</text>`;
+  });
+  g += `<line class="base-line" x1="${P.l}" x2="${W - P.r}" y1="${P.t + (H - P.t - P.b)}" y2="${P.t + (H - P.t - P.b)}"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(titulo)} por día">${g}</svg>`;
+}
+function niceStep(max) { const raw = max / 4; const p = Math.pow(10, Math.floor(Math.log10(raw))); const n = raw / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p; }
+function fechaLarga(f) { const d = new Date(f + 'T12:00:00'); return d.toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short' }); }
+
+/* Por día (filtrado) agregando servidores */
+function serieDia() {
+  const por = {};
+  for (const r of filtra(DATOS.dia)) { (por[r.f] ||= []).push(r); }
+  return Object.keys(por).sort().map(f => ({ f, ...metr(suma(por[f])) }));
+}
+
+/* ---------- páginas ---------- */
+const PAGES = [
+  ['resumen', 'Resumen'], ['meses', 'Mes a mes'], ['embudo', 'Embudo'], ['saludos', 'Saludos y flujos'], ['donde', '¿Dónde funciona?'], ['alertas', 'Alertas']
+];
+
+function pResumen() {
+  const t = metr(suma(filtra(DATOS.dia))); const [pd, ph] = rangoAnterior();
+  const pr = filtra(DATOS.dia, pd, ph); const p = pr.length ? metr(suma(pr)) : null;
+  const dA = diasCon(filtra(DATOS.dia)), dP = diasCon(pr);
+  const prom = (v, d) => d ? v / d : null;
+  const dl = (k, up = true) => p ? deltaHTML(prom(t[k], dA), prom(p[k], dP), up) : deltaHTML(null, null);
+  const dr = (k, up = true) => p ? deltaHTML(t[k], p[k], up, true) : deltaHTML(null, null);
+  const serie = serieDia();
+  const axM = (v, ax) => ax ? (v >= 1e6 ? nf(v / 1e6, 1) + ' M' : v >= 1e3 ? nf(v / 1e3) + ' mil' : nf(v)) : money(v);
+  const hero = (cls, lbl, val, k, sub) => `<div class="panel kpi hero c3 ${cls}"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="foot">${dl(k)}</div><div class="hero-sub">${sub}</div></div>`;
+  return `
+  <div class="page-head"><h2>Resumen del periodo</h2><p>Lo que vendió el robot y lo que esos clientes ya pagaron. Los totales se comparan por promedio diario contra el periodo anterior de la misma duración.</p></div>
+  <div class="grid">
+    ${hero('', 'Ventas', nf(t.v), 'v', `<span><b>${nf(t.ventas1000, 2)}</b> por cada 1.000 llamadas</span>`)}
+    ${hero('', 'Valor de los acuerdos', moneyM(t.va), 'va', `<span>ticket <b>${moneyM(t.ticket)}</b></span>`)}
+    ${hero('recaudo', 'Recaudos', nf(t.cre), 'cre', `<span><b>${pct(div(t.cre, t.v), 0)}</b> de las ventas ya pagaron</span>`)}
+    ${hero('recaudo', 'Valor recaudado', moneyM(t.re), 're', `<span><b>${pct(div(t.re, t.va), 0)}</b> del valor de los acuerdos</span>`)}
+  </div>
+  <div class="grid">
+    <div class="panel c6"><h3>Ventas por día</h3><p class="sub">Clientes con acuerdo después de una llamada del robot</p>${barrasDia(serie, 'v', (v) => nf(v), 'Ventas')}</div>
+    <div class="panel c6"><h3>Valor de los acuerdos por día</h3><p class="sub">Suma de acu_VrTotalAcuerdo de esas ventas</p>${barrasDia(serie, 'va', axM, 'Valor de los acuerdos')}</div>
+    <div class="panel c6"><h3>Recaudos por día de la venta</h3><p class="sub">Clientes que firmaron ese día y ya pagaron en el mes. Los días recientes todavía están madurando.</p>${barrasDia(serie, 'cre', (v) => nf(v), 'Recaudos', 'var(--s3)')}</div>
+    <div class="panel c6"><h3>Valor recaudado por día de la venta</h3><p class="sub">Lo que pagaron en el mes los clientes que firmaron ese día</p>${barrasDia(serie, 're', axM, 'Valor recaudado', 'var(--s3)')}</div>
+  </div>
+  <div class="grid">
+    ${kpi('Llamadas', nf(t.ll), dl('ll'), `${nf(dA)} días con llamadas`)}
+    ${kpi('Contacto con el robot', pct(t.tasaContacto), dr('tasaContacto'), `${nf(t.cr)} contactos`)}
+    ${kpi('Costo del robot', moneyM(t.co), dl('co', false), `${money(t.costoVenta)} por venta`)}
+    <div class="panel kpi c3"><div class="lbl">Por cada $1 del robot</div><div class="peso"><span><span class="big">${money(div(t.va, t.co))}</span> en acuerdos</span><span><span class="big">${money(div(t.re, t.co))}</span> recaudados</span></div><div class="foot">${dr('retornoRecaudo')}</div></div>
+  </div>`;
+}
+
+let modoMes = 'total';
+/* Barras por mes (una serie). El mes en curso va más claro y marcado. */
+function barrasMes(rows, campo, titulo, color, fmtTip) {
+  const W = 620, H = 220, P = { l: 52, r: 10, t: 22, b: 26 };
+  const max = Math.max(1, ...rows.map(r => r[campo] || 0)); const paso = niceStep(max); const top = Math.ceil(max / paso) * paso;
+  const bw = (W - P.l - P.r) / Math.max(rows.length, 1); const y = v => P.t + (H - P.t - P.b) * (1 - v / top); const base = P.t + (H - P.t - P.b);
+  let g = '';
+  for (let v = 0; v <= top + 1e-9; v += paso) g += `<line class="grid-line" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text class="lab" x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">${corto(v) || 0}</text>`;
+  rows.forEach((r, i) => {
+    const v = r[campo] || 0; const w = Math.min(bw * 0.62, 64); const x0 = P.l + i * bw + (bw - w) / 2; const h = base - y(v);
+    if (h > 0) g += `<path d="M${x0},${base} v${-Math.max(h - 4, 0)} q0,-4 4,-4 h${Math.max(w - 8, 0)} q4,0 4,4 v${Math.max(h - 4, 0)} z" fill="${color}" fill-opacity="${r.enCurso ? .45 : 1}"/>`;
+    if (v > 0) g += `<text class="lab-val" x="${x0 + w / 2}" y="${base - h - 5}" text-anchor="middle">${corto(v)}</text>`;
+    g += `<text class="lab" x="${x0 + w / 2}" y="${H - 8}" text-anchor="middle">${MES_CORTO(r.m)}${r.enCurso ? '*' : ''}</text>`;
+    g += `<rect class="hit" x="${P.l + i * bw}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}" data-tip="<b>${esc(MESES[r.m] || r.m)}${r.enCurso ? ' (en curso)' : ''}</b><br>${esc(titulo)}: ${esc(fmtTip(v))}<br>${nf(r.dias)} días con llamadas"/>`;
+  });
+  g += `<line class="base-line" x1="${P.l}" x2="${W - P.r}" y1="${base}" y2="${base}"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(titulo)} por mes">${g}</svg>`;
+}
+
+function pMeses() {
+  const ultimo = mesesTodos[mesesTodos.length - 1];
+  const rows = mesesTodos.map(m => {
+    const rs = DATOS.mes.filter(r => r.m === m && (!state.srv || r.s === state.srv));
+    const dias = Math.max(0, ...rs.map(r => r.dias)); const t = metr(suma(rs));
+    const conCosto = rs.reduce((a, r) => a + (r.llc || 0), 0) > 0;
+    const k = modoMes === 'dia' && dias ? 1 / dias : 1;
+    const o = { m, dias, enCurso: m === ultimo, conCosto, raw: t, ll: t.ll * k, v: t.v * k, va: t.va * k, cre: t.cre * k, re: t.re * k, co: conCosto ? t.co * k : null,
+      ventas1000: t.ventas1000, recaudoPeso: conCosto ? div(t.re, t.co) : null, ticket: t.ticket,
+      costoLlamada: conCosto ? div(t.co, t.ll) : null };
+    return o;
+  }).filter(r => r.ll > 0);
+  /* Acumulado desde el primer mes (siempre en totales, sin promediar) */
+  let acum = 0; rows.forEach(r => { acum += r.raw.re; r.reAcum = acum; });
+  const T = metr(suma(rows.map(r => r.raw)));
+  const conC = rows.filter(r => r.conCosto); const TC = metr(suma(conC.map(r => r.raw)));
+  const diasT = rows.reduce((a, r) => a + r.dias, 0);
+  const primero = rows.length ? (MESES[rows[0].m] || rows[0].m).split(' ')[0].toLowerCase() : '';
+  const titDia = modoMes === 'dia' ? ' por día' : '';
+  const fN = v => modoMes === 'dia' ? nf(v, 1) : nf(v);
+  const dv = (r, i, k, up = true) => i ? deltaHTML(r[k], rows[i - 1][k], up).replace(/<span>vs periodo ant\.<\/span>/, '') : '';
+  const tabla = `<div class="tbl-wrap"><table><thead><tr><th>Mes</th><th>Días</th><th>Llamadas</th><th>Ventas</th><th>Valor acuerdos</th><th>Recaudos</th><th>Valor recaudado</th><th>Recaudo acumulado</th><th>Ventas por 1.000</th><th>Costo robot</th><th>Costo por llamada</th><th>Recaudo por $1</th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr><td class="name">${esc(MESES[r.m] || r.m)}${r.enCurso ? ' <span class="pill warn">en curso</span>' : ''}</td><td>${nf(r.dias)}</td><td>${fN(r.ll)}</td>
+      <td><b>${fN(r.v)}</b>${dv(r, i, 'v')}</td><td><b>${moneyM(r.va)}</b>${dv(r, i, 'va')}</td><td><b>${fN(r.cre)}</b>${dv(r, i, 'cre')}</td><td><b>${moneyM(r.re)}</b>${dv(r, i, 're')}</td>
+      <td>${moneyM(r.reAcum)}</td><td>${nf(r.ventas1000, 2)}</td><td>${r.co == null ? '<span class="note">sin dato</span>' : moneyM(r.co)}</td>
+      <td>${r.costoLlamada == null ? '<span class="note">sin dato</span>' : money(r.costoLlamada) + dv(r, i, 'costoLlamada', false)}</td>
+      <td>${r.recaudoPeso == null ? '<span class="note">sin dato</span>' : money(r.recaudoPeso)}</td></tr>`).join('')}
+    <tr class="total"><td class="name"><b>TOTAL</b></td><td><b>${nf(diasT)}</b></td><td><b>${nf(T.ll)}</b></td><td><b>${nf(T.v)}</b></td><td><b>${moneyM(T.va)}</b></td><td><b>${nf(T.cre)}</b></td><td><b>${moneyM(T.re)}</b></td>
+      <td><b>${moneyM(T.re)}</b></td><td><b>${nf(T.ventas1000, 2)}</b></td><td><b>${moneyM(TC.co)}</b></td><td><b>${money(TC.costoLlamada)}</b></td><td><b>${money(TC.retornoRecaudo)}</b></td></tr>
+    </tbody></table></div>`;
+  return `
+  <div class="page-head"><h2>Mes a mes</h2><p>El comportamiento total del robot, mes contra mes. Esta página no usa el filtro de fechas: muestra todos los meses. El filtro de servidor sí aplica.</p></div>
+  <div class="panel" style="grid-template-columns:minmax(0,1fr) auto;align-items:center">
+    <p style="margin:0;color:var(--ink-2)">Compara <b>totales</b> para ver el tamaño de cada mes, o el <b>promedio por día con llamadas</b> para comparar meses con distinta cantidad de días (y el mes en curso).</p>
+    <div class="seg" role="group" aria-label="Forma de comparar"><button data-modo="total" aria-pressed="${modoMes === 'total'}">Total del mes</button><button data-modo="dia" aria-pressed="${modoMes === 'dia'}">Promedio por día</button></div>
+  </div>
+  <div class="grid">
+    <div class="panel kpi hero c3"><div class="lbl">Ventas acumuladas</div><div class="val">${nf(T.v)}</div><div class="hero-sub"><span>desde ${primero}</span></div></div>
+    <div class="panel kpi hero c3"><div class="lbl">Valor de acuerdos acumulado</div><div class="val">${moneyM(T.va)}</div><div class="hero-sub"><span>ticket <b>${moneyM(T.ticket)}</b></span></div></div>
+    <div class="panel kpi hero recaudo c3"><div class="lbl">Recaudos acumulados</div><div class="val">${nf(T.cre)}</div><div class="hero-sub"><span><b>${pct(div(T.cre, T.v), 0)}</b> de las ventas pagaron</span></div></div>
+    <div class="panel kpi hero recaudo c3"><div class="lbl">Valor recaudado acumulado</div><div class="val">${moneyM(T.re)}</div><div class="hero-sub"><span><b>${pct(div(T.re, T.va), 0)}</b> del valor de los acuerdos</span></div></div>
+  </div>
+  <div class="grid">
+    <div class="panel c6"><h3>Ventas${titDia}</h3>${barrasMes(rows, 'v', 'Ventas' + titDia, 'var(--s1)', fN)}</div>
+    <div class="panel c6"><h3>Valor de los acuerdos${titDia}</h3>${barrasMes(rows, 'va', 'Valor de los acuerdos' + titDia, 'var(--s1)', money)}</div>
+    <div class="panel c6"><h3>Recaudos${titDia}</h3>${barrasMes(rows, 'cre', 'Recaudos' + titDia, 'var(--s3)', fN)}</div>
+    <div class="panel c6"><h3>Valor recaudado${titDia}</h3>${barrasMes(rows, 're', 'Valor recaudado' + titDia, 'var(--s3)', money)}</div>
+    <div class="panel c12"><h3>Costo por llamada</h3><p class="sub">Costo variable de Wolkvox ÷ llamadas, por mes. Desde julio (antes no hay costo).</p>${barrasMes(conC.map(r => ({ ...r, cpl: r.costoLlamada })), 'cpl', 'Costo por llamada', 'var(--s2)', v => money(v)).replace(/>(\d[\d.]*)<\/text>/g, '>$$$1</text>')}</div>
+    <div class="panel c12"><h3>Todos los meses</h3><p class="sub">La variación de cada protagonista y del costo por llamada es contra el mes anterior. * Mes en curso: compáralo con el promedio por día. La fila TOTAL siempre suma los meses completos, sin promediar.</p>${tabla}
+      <p class="note" style="margin:0">Abril a junio: faltan días sin CDR y parte de mayo y junio de servidores ya apagados, así que esos meses están por debajo de lo real. El costo de Wolkvox existe desde julio y solo para operacion-interna y qnt_digital.</p></div>
+  </div>`;
+}
+
+/* Variación de una tasa en puntos porcentuales (pp) */
+function ppHTML(act, prev, mejorSiSube = true) {
+  if (act == null || prev == null) return '<span class="pp flat">sin comparación</span>';
+  const d = (act - prev) * 100;
+  if (Math.abs(d) < 0.005) return '<span class="pp flat">= vs ant.</span>';
+  const bueno = (d > 0) === mejorSiSube;
+  const dec = Math.abs(d) < 0.1 ? 2 : 1;
+  return `<span class="pp ${bueno ? 'up' : 'down'}" title="Cambio de la tasa frente al periodo anterior, en puntos porcentuales">${d > 0 ? '▲' : '▼'} ${nf(Math.abs(d), dec)} pp</span>`;
+}
+/* Variación del volumen: promedio por día con llamadas vs periodo anterior */
+function volHTML(act, dA, prev, dP) {
+  if (!prev || !dA || !dP) return '<span class="pp flat">sin comparación</span>';
+  const d = (act / dA) / (prev / dP) - 1;
+  if (Math.abs(d) < 0.005) return '<span class="pp flat">= vs ant.</span>';
+  return `<span class="pp ${d > 0 ? 'up' : 'down'}" title="Cambio del promedio diario frente al periodo anterior">${d > 0 ? '▲' : '▼'} ${nf(Math.abs(d) * 100, 1)}%</span>`;
+}
+
+function pEmbudo() {
+  const t = metr(suma(filtra(DATOS.dia))); const [pd, ph] = rangoAnterior();
+  const pr = filtra(DATOS.dia, pd, ph); const p = pr.length ? metr(suma(pr)) : null;
+  const dA = diasCon(filtra(DATOS.dia)), dP = diasCon(pr);
+  const claves = [['Llamadas', 'll'], ['Contacto robot', 'cr'], ['Gestión', 'gh'], ['Contacto con el titular', 'ch'], ['Ventas', 'v'], ['Recaudos', 'cre']];
+  const pdec = (a, b) => { const r = div(a, b); return r == null ? '–' : pct(r, r < 0.01 ? 2 : 1); };
+  const filas = claves.map(([n, k], i) => {
+    const v = t[k], prevK = i ? claves[i - 1][1] : null; const w = Math.max(Math.sqrt(v / (t.ll || 1)) * 100, 0.6);
+    const tasa = i ? div(v, t[prevK]) : null, tasaP = i && p ? div(p[k], p[prevK]) : null;
+    return `<div class="f-row"><div class="n">${n}</div>
+      <div class="f-bar" data-tip="<b>${n}</b><br>${nf(v)}${p ? ` · antes ${nf(p[k])}` : ''}${i ? `<br>${pdec(v, t[prevK])} del paso anterior${p ? ` (antes ${pdec(p[k], p[prevK])})` : ''}` : ''}"><span style="width:${w}%"></span><em class="num">${nf(v)}</em></div>
+      <div class="f-cell"><span class="v">${nf(v)}</span>${p ? volHTML(v, dA, p[k], dP) : ''}</div>
+      <div class="f-cell">${i ? `<span class="v">${pdec(v, t[prevK])}</span>${p ? ppHTML(tasa, tasaP) : ''}` : '<span class="note">—</span>'}</div></div>`;
+  }).join('');
+  const porGrupo = rows => { const g = {}; for (const r of rows) (g[r.g] ||= []).push(r); return Object.fromEntries(Object.entries(g).map(([k, rs]) => [k, metr(suma(rs))])); };
+  const ga = porGrupo(filtra(DATOS.grupo)), gp = porGrupo(filtra(DATOS.grupo, pd, ph));
+  const tg = Object.entries(ga).map(([n, m]) => ({ n, ...m, prev: gp[n] })).filter(r => r.ll > 0).sort((a, b) => b.v - a.v || b.ll - a.ll);
+  const tabla = `<div class="tbl-wrap"><table><thead><tr><th>Grupo</th><th>Llamadas</th><th>Contacto robot</th><th>Ventas</th><th>Ventas por 1.000</th><th>Recaudo</th></tr></thead><tbody>
+    ${tg.map(r => `<tr><td class="name">${esc(r.n)}</td><td>${nf(r.ll)}</td>
+      <td>${pct(r.tasaContacto)} ${r.prev ? ppHTML(r.tasaContacto, r.prev.tasaContacto) : ''}</td>
+      <td><b>${nf(r.v)}</b> ${r.prev ? volHTML(r.v, dA, r.prev.v, dP) : ''}</td>
+      <td>${nf(r.ventas1000, 2)} ${r.prev && r.prev.ventas1000 != null ? deltaHTML(r.ventas1000, r.prev.ventas1000, true, true).replace(/<span>vs periodo ant\.<\/span>/, '') : ''}</td>
+      <td>${moneyM(r.re)}</td></tr>`).join('')}</tbody></table></div>`;
+  const peor = claves.slice(1).map(([n, k], i) => ({ n, d: p ? (div(t[k], t[claves[i][1]]) || 0) - (div(p[k], p[claves[i][1]]) || 0) : 0 })).sort((a, b) => a.d - b.d)[0];
+  const mejor = claves.slice(1).map(([n, k], i) => ({ n, d: p ? (div(t[k], t[claves[i][1]]) || 0) - (div(p[k], p[claves[i][1]]) || 0) : 0 })).sort((a, b) => b.d - a.d)[0];
+  const lectura = p ? `<p style="margin:0;color:var(--ink-2)">Frente a ${fechaLarga(pd)} – ${fechaLarga(ph)}: el paso que más mejoró fue <b>${esc(mejor.n)}</b> (${ppHTML(mejor.d + 0, 0)}) y el que más cayó fue <b>${esc(peor.n)}</b> (${ppHTML(peor.d + 0, 0)}).</p>` : '';
+  return `
+  <div class="page-head"><h2>Embudo de conversión</h2><p>Dónde se pierde la gente entre la llamada y el pago, y qué cambió frente al periodo anterior de la misma duración. Gestión es cualquier conversación registrada, aunque no sea con el titular (por ejemplo, "no lo conozco"); contacto es hablar con el titular.</p></div>
+  <div class="grid">
+    <div class="panel c12"><h3>De la llamada al pago</h3><p class="sub">Volumen: variación del promedio diario. Tasa del paso: variación en puntos porcentuales (pp). Largo de la barra en escala de raíz para que los pasos pequeños se vean.</p>
+      ${lectura}
+      <div class="funnel"><div class="f-row f-head"><div>Paso</div><div></div><div style="text-align:right">Volumen</div><div style="text-align:right">Tasa del paso</div></div>${filas}</div></div>
+    <div class="panel c12"><h3>Por grupo operador</h3><p class="sub">Grupo del cliente en Salesforce. Ordenado por ventas; variaciones frente al periodo anterior.</p>${tabla}</div>
+  </div>`;
+}
+
+function tablaSimple(rows, cols) {
+  return `<div class="tbl-wrap"><table><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cols.map(c => `<td class="${c[2] || ''}">${c[1](r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+let ordenSaludos = { k: 'v', dir: -1 };
+function datosSaludos() {
+  const por = {}; for (const r of filtra(DATOS.saludo)) (por[r.n] ||= []).push(r);
+  return Object.entries(por).map(([n, rs]) => ({ n, ...metr(suma(rs)) })).filter(r => r.ll >= 5000 && r.co > 0);
+}
+function pSaludos() {
+  const rows = datosSaludos(); const tot = metr(suma(filtra(DATOS.dia)));
+  const W = 640, H = 330, P = { l: 56, r: 20, t: 16, b: 40 };
+  const mx = Math.max(...rows.map(r => r.costoLlamada), tot.costoLlamada) * 1.12, my = Math.max(...rows.map(r => r.ventas1000), tot.ventas1000) * 1.15;
+  const X = v => P.l + (W - P.l - P.r) * v / mx, Y = v => P.t + (H - P.t - P.b) * (1 - v / my);
+  let g = '';
+  const sx = niceStep(mx), sy = niceStep(my);
+  for (let v = 0; v <= my + 1e-9; v += sy) g += `<line class="grid-line" x1="${P.l}" x2="${W - P.r}" y1="${Y(v)}" y2="${Y(v)}"/><text class="lab" x="${P.l - 6}" y="${Y(v) + 4}" text-anchor="end">${nf(v, 2)}</text>`;
+  for (let v = 0; v <= mx + 1e-9; v += sx) g += `<text class="lab" x="${X(v)}" y="${H - P.b + 16}" text-anchor="middle">$${nf(v)}</text>`;
+  g += `<line class="base-line" x1="${P.l}" x2="${W - P.r}" y1="${Y(0)}" y2="${Y(0)}"/>`;
+  g += `<line x1="${X(tot.costoLlamada)}" x2="${X(tot.costoLlamada)}" y1="${P.t}" y2="${Y(0)}" stroke="var(--ink-3)" stroke-dasharray="3 4"/><line x1="${P.l}" x2="${W - P.r}" y1="${Y(tot.ventas1000)}" y2="${Y(tot.ventas1000)}" stroke="var(--ink-3)" stroke-dasharray="3 4"/>`;
+  g += `<text class="lab" x="${W - P.r}" y="${P.t + 10}" text-anchor="end">Caro y efectivo</text><text class="lab" x="${P.l + 6}" y="${P.t + 10}">Barato y efectivo</text>`;
+  g += `<text class="lab" x="${W - P.r}" y="${Y(0) - 8}" text-anchor="end">Caro y poco efectivo</text><text class="lab" x="${P.l + 6}" y="${Y(0) - 8}">Barato y poco efectivo</text>`;
+  g += `<text class="lab" x="${(P.l + W - P.r) / 2}" y="${H - 4}" text-anchor="middle">Costo por llamada →</text><text class="lab" transform="translate(12 ${(P.t + H - P.b) / 2}) rotate(-90)" text-anchor="middle">Ventas por 1.000 llamadas →</text>`;
+  const top = [...rows].sort((a, b) => b.ll - a.ll).slice(0, 6).map(r => r.n);
+  for (const r of rows) {
+    const rad = 4 + 10 * Math.sqrt(r.ll / Math.max(...rows.map(q => q.ll)));
+    const col = (r.retornoRecaudo || 0) >= (tot.retornoRecaudo || 0) ? 'var(--s1)' : 'var(--s2)';
+    g += `<circle cx="${X(r.costoLlamada)}" cy="${Y(r.ventas1000)}" r="${rad}" fill="${col}" fill-opacity=".75" stroke="var(--surface)" stroke-width="2" data-tip="<b>${esc(r.n)}</b><br>${nf(r.ll)} llamadas · ${nf(r.v)} ventas<br>${nf(r.ventas1000, 2)} ventas por 1.000<br>${money(r.costoLlamada)} por llamada · ${money(r.costoVenta)} por venta<br>Recaudo ${moneyM(r.re)} · por cada $1: ${money(r.retornoRecaudo)} recaudados"/>`;
+    if (top.includes(r.n)) g += `<text class="lab-strong" x="${X(r.costoLlamada) + rad + 4}" y="${Y(r.ventas1000) + 4}">${esc(r.n)}</text>`;
+  }
+  const cols = [
+    ['n', 'Saludo / flujo'], ['v', 'Ventas'], ['re', 'Recaudo'], ['va', 'Valor acuerdos'], ['ventas1000', 'Ventas por 1.000'], ['ll', 'Llamadas'], ['costoLlamada', 'Costo/llamada'], ['costoVenta', 'Costo/venta'], ['retornoRecaudo', 'Recaudo por $1']
+  ];
+  const o = ordenSaludos; const ord = [...rows].sort((a, b) => (a[o.k] > b[o.k] ? 1 : a[o.k] < b[o.k] ? -1 : 0) * o.dir * (o.k === 'n' ? -1 : 1));
+  const maxV = Math.max(1, ...rows.map(r => r.v)), maxRe = Math.max(1, ...rows.map(r => r.re));
+  const fmt = { n: r => esc(r.n), ll: r => nf(r.ll), ventas1000: r => nf(r.ventas1000, 2), costoLlamada: r => money(r.costoLlamada), costoVenta: r => money(r.costoVenta), va: r => moneyM(r.va),
+    v: r => `<span class="bar-cell"><span class="b" style="width:${60 * r.v / maxV}px"></span><b>${nf(r.v)}</b></span>`,
+    re: r => `<span class="bar-cell"><span class="b" style="width:${60 * r.re / maxRe}px;background:var(--s3)"></span><b>${moneyM(r.re)}</b></span>`,
+    retornoRecaudo: r => money(r.retornoRecaudo) };
+  return `
+  <div class="page-head"><h2>Saludos y flujos</h2><p>Qué saludo trae más ventas y más recaudo, y si un mensaje más caro se paga solo. Arriba a la derecha están los caros que sí venden; abajo a la derecha, los que cuestan y no venden.</p></div>
+  <div class="grid">
+    <div class="panel c7"><h3>Costo por llamada vs. ventas por 1.000 llamadas</h3><p class="sub">Tamaño = llamadas. Azul: recauda por cada $1 del robot igual o más que el promedio (${money(tot.retornoRecaudo)}); naranja: menos. Líneas punteadas = promedio del periodo. Solo saludos con 5.000 llamadas o más.</p>
+      <div class="chart-scroll"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Saludos por costo y efectividad">${g}</svg></div>
+      <div class="legend"><span><i style="background:var(--s1)"></i>Recauda más que el promedio por $1</span><span><i style="background:var(--s2)"></i>Recauda menos</span></div></div>
+    <div class="panel c5"><h3>Cómo leer esta página</h3>
+      <p style="margin:0"><b>Ventas</b> y <b>recaudo</b> son lo principal: cuántos clientes firmaron y cuánto ya pagaron.</p>
+      <p style="margin:0"><b>Recaudo por $1</b>: cuánto entró por cada peso que costó el robot con ese saludo. Si un saludo de oferta cuesta más por llamada pero recauda más por cada $1, se paga solo.</p>
+      <p class="note" style="margin:0"><span id="nota-costo">El costo de cada llamada es exacto: su duración, sus créditos de TTS y sus segundos de ASR, por la tarifa. A eso se suma su parte de lo que el servidor gastó ese día en llamadas que no están en el embudo. Así los totales cuadran con Wolkvox.</span></p></div>
+    <div class="panel c12"><h3>Ranking de saludos y flujos</h3><p class="sub">Haz clic en un encabezado para ordenar</p>
+      <div class="tbl-wrap"><table><thead><tr>${cols.map(([k, l]) => `<th><button data-sort="${k}" ${o.k === k ? `aria-sort="${o.dir < 0 ? 'descending' : 'ascending'}"` : ''}>${l}${o.k === k ? (o.dir < 0 ? ' ↓' : ' ↑') : ''}</button></th>`).join('')}</tr></thead>
+      <tbody>${ord.map(r => `<tr>${cols.map(([k]) => `<td class="${k === 'n' ? 'name' : ''}">${fmt[k](r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
+  </div>`;
+}
+
+function pDonde() {
+  const rows = filtra(DATOS.hora); const horas = []; for (let h = 7; h <= 19; h++) horas.push(h); const dias = [2, 3, 4, 5, 6, 7];
+  const cel = {}; for (const r of rows) { const k = r.d + '-' + r.h; (cel[k] ||= []).push(r); }
+  const M = {}; let maxV = 0;
+  for (const d of dias) for (const h of horas) { const t = metr(suma(cel[d + '-' + h] || [])); M[d + '-' + h] = t; if (t.ll >= 1000) maxV = Math.max(maxV, t.ventas1000 || 0); }
+  const stops = ['--seq-0', '--seq-1', '--seq-2', '--seq-3', '--seq-4', '--seq-5', '--seq-6'];
+  const color = v => `var(${stops[Math.min(6, Math.floor((v / (maxV || 1)) * 6.999))]})`;
+  const cw = 46, ch = 30, L = 46, T = 22, W = L + horas.length * cw, H = T + dias.length * ch + 6;
+  let g = horas.map((h, i) => `<text class="lab" x="${L + i * cw + cw / 2}" y="14" text-anchor="middle">${h}h</text>`).join('');
+  dias.forEach((d, j) => {
+    g += `<text class="lab" x="${L - 8}" y="${T + j * ch + ch / 2 + 4}" text-anchor="end">${DIAS[d]}</text>`;
+    horas.forEach((h, i) => {
+      const t = M[d + '-' + h]; const poco = t.ll < 1000;
+      const fill = !t.ll ? 'var(--surface-2)' : poco ? 'var(--surface-2)' : color(t.ventas1000 || 0);
+      g += `<rect x="${L + i * cw + 1}" y="${T + j * ch + 1}" width="${cw - 2}" height="${ch - 2}" rx="3" fill="${fill}" data-tip="<b>${DIAS[d]} ${h}:00</b><br>${nf(t.ll)} llamadas · ${nf(t.v)} ventas<br>${t.ll ? nf(t.ventas1000, 2) + ' ventas por 1.000' : 'sin llamadas'}<br>Contacto ${pct(t.tasaContacto)}${poco && t.ll ? '<br><i>Menos de 1.000 llamadas: poco volumen</i>' : ''}"/>`;
+      if (poco && t.ll) g += `<line x1="${L + i * cw + 8}" y1="${T + j * ch + ch - 8}" x2="${L + i * cw + cw - 8}" y2="${T + j * ch + 8}" stroke="var(--ink-3)" stroke-width="1"/>`;
+    });
+  });
+  const leg = stops.map(s => `<i style="background:var(${s});width:22px;margin:0"></i>`).join('');
+  const srv = {}; for (const r of filtra(DATOS.dia)) (srv[r.s] ||= []).push(r);
+  const ts = Object.entries(srv).map(([n, rs]) => ({ n: n === 'qnt_digital' ? 'Digital' : 'Operación interna', ...metr(suma(rs)) }));
+  return `
+  <div class="page-head"><h2>¿Dónde y cuándo funciona?</h2><p>Ventas por cada 1.000 llamadas según el día y la hora de la llamada. Úsalo para decidir a qué hora programar las cargas.</p></div>
+  <div class="grid">
+    <div class="panel c8"><h3>Ventas por 1.000 llamadas, por día y hora</h3><p class="sub">Más oscuro = más efectivo. Las celdas tachadas tienen menos de 1.000 llamadas: no son confiables.</p>
+      <div class="chart-scroll"><svg viewBox="0 0 ${W} ${H}" width="${W}" role="img" aria-label="Mapa de calor por día y hora">${g}</svg></div>
+      <div class="legend"><span>0</span><span style="display:inline-flex;gap:2px">${leg}</span><span>${nf(maxV, 2)} ventas por 1.000</span></div></div>
+    <div class="panel c4"><h3>Por servidor</h3>${tablaSimple(ts, [['Servidor', r => r.n, 'name'], ['Llamadas', r => nf(r.ll)], ['Ventas', r => nf(r.v)], ['Recaudo', r => moneyM(r.re)]])}
+      <p class="note" style="margin:0">Pendiente para el tablero final: el mismo cruce por entidad y por número de intentos al cliente.</p></div>
+  </div>`;
+}
+
+function pCostos() {
+  const serie = serieDia(); const t = metr(suma(filtra(DATOS.dia)));
+  const W = 1000, H = 250, P = { l: 56, r: 10, t: 22, b: 26 };
+  const max = Math.max(1, ...serie.map(r => r.ci + r.ct + r.ca)); const paso = niceStep(max); const top = Math.ceil(max / paso) * paso;
+  const bw = (W - P.l - P.r) / Math.max(serie.length, 1); const y = v => P.t + (H - P.t - P.b) * (1 - v / top);
+  let g = '';
+  for (let v = 0; v <= top + 1e-9; v += paso) g += `<line class="grid-line" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text class="lab" x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">${v >= 1e6 ? nf(v / 1e6, 1) + ' M' : nf(v / 1e3) + ' mil'}</text>`;
+  const series = [['ci', 'IVR', 'var(--s1)'], ['ct', 'TTS', 'var(--s2)'], ['ca', 'ASR', 'var(--s3)']];
+  serie.forEach((r, i) => {
+    let base = 0; const x0 = P.l + i * bw + 1, w = Math.max(bw - 2, 1);
+    series.forEach(([k, , col], si) => { const v = r[k] || 0; if (v <= 0) return; const y1 = y(base + v), y0 = y(base);
+      const h = y0 - y1 - (si < 2 ? 2 : 0); if (h > 0) g += `<rect x="${x0}" y="${y1}" width="${w}" height="${h}" fill="${col}" rx="${si === 2 ? 2 : 0}"/>`; base += v; });
+    if (r.co > 0 && serie.length <= 31) g += `<text class="lab-val" x="${x0 + w / 2}" y="${y(base) - 4}" text-anchor="middle">${corto(r.co)}</text>`;
+    g += `<rect class="hit" x="${x0 - 1}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}" data-tip="<b>${esc(fechaLarga(r.f))}</b><br>IVR ${money(r.ci)}<br>TTS ${money(r.ct)}<br>ASR ${money(r.ca)}<br><b>Total ${money(r.co)}</b> · ${money(r.costoLlamada)} por llamada"/>`;
+    const d = +r.f.slice(8, 10); if (serie.length <= 12 || d === 1 || d % 5 === 0) g += `<text class="lab" x="${x0 + w / 2}" y="${H - 8}" text-anchor="middle">${d}</text>`;
+  });
+  g += `<line class="base-line" x1="${P.l}" x2="${W - P.r}" y1="${y(0)}" y2="${y(0)}"/>`;
+  const porMes = meses.map(m => ({ n: MESES[m] || m, ...metr(suma(filtraMes(DATOS.dia, m))) })).filter(r => r.ll);
+  return `
+  <div class="page-head"><h2>Costos de Wolkvox</h2><p>Costo variable del robot: minutos de IVR, créditos de voz (TTS) y reconocimiento de voz (ASR). Licencias y conectores son fijos y no se incluyen.</p></div>
+  <div class="grid">
+    ${kpi('Costo robot', moneyM(t.co), '', `${money(t.costoLlamada)} por llamada`)}
+    ${kpi('IVR (minutos)', moneyM(t.ci), '', `${pct(div(t.ci, t.co), 0)} del costo · ${nf(t.mi)} min`)}
+    ${kpi('TTS (voz del robot)', moneyM(t.ct), '', `${pct(div(t.ct, t.co), 0)} del costo`)}
+    ${kpi('ASR (escucha al cliente)', moneyM(t.ca), '', `${pct(div(t.ca, t.co), 0)} del costo`)}
+    <div class="panel c12"><h3>Costo por día y servicio</h3><p class="sub">Pasa el cursor sobre una barra para ver el detalle del día</p>
+      <div class="legend">${series.map(s => `<span><i style="background:${s[2]}"></i>${s[1]}</span>`).join('')}</div>
+      <div class="chart-scroll"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Costo diario por servicio">${g}</svg></div></div>
+    <div class="panel c12"><h3>Costo por mes</h3>${tablaSimple(porMes, [['Mes', r => r.n, 'name'], ['Llamadas', r => nf(r.ll)], ['IVR', r => moneyM(r.ci)], ['TTS', r => moneyM(r.ct)], ['ASR', r => moneyM(r.ca)], ['Total', r => moneyM(r.co)], ['Por llamada', r => money(r.costoLlamada)], ['Por contacto', r => money(r.costoContacto)], ['Por venta', r => money(r.costoVenta)], ['Por $ recaudado', r => '$' + nf(div(r.co, r.re), 2)]])}</div>
+  </div>`;
+}
+
+function pAlertas() {
+  const serie = serieDia(); const sal = datosSaludos(); const tot = metr(suma(filtra(DATOS.dia))); const al = [];
+  const med = arr => { const s = [...arr].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
+  const mc = med(sal.map(r => r.costoVenta).filter(v => v));
+  for (const r of sal) {
+    if (r.v === 0 && r.ll >= 10000) al.push(['crit', `“${r.n}” no vendió nada`, `${nf(r.ll)} llamadas y ${money(r.co)} de costo sin ninguna venta.`, 'Saludo con 10.000 llamadas o más y 0 ventas']);
+    else if (mc && r.costoVenta > 3 * mc) al.push(['crit', `“${r.n}” cuesta ${money(r.costoVenta)} por venta`, `Es ${nf(r.costoVenta / mc, 1)} veces la mediana de los saludos (${money(mc)}). Ventas: ${nf(r.v)}, recaudo: ${moneyM(r.re)}.`, 'Costo por venta mayor a 3 veces la mediana']);
+    else if (r.retornoRecaudo >= 2 * tot.retornoRecaudo && r.v >= 5) al.push(['good', `“${r.n}” recauda el doble del promedio`, `${money(r.retornoRecaudo)} recaudados por cada $1 del robot, frente a ${money(tot.retornoRecaudo)} del periodo, con ${nf(r.v)} ventas. Candidato a darle más volumen.`, 'Recaudo por cada $1 mayor a 2 veces el promedio y 5 ventas o más']);
+  }
+  const ult = serie.slice(-1)[0], prev7 = serie.slice(-8, -1);
+  if (ult && prev7.length >= 3) {
+    const pc = prev7.reduce((a, r) => a + r.cr, 0) / prev7.reduce((a, r) => a + r.ll, 0);
+    if (ult.tasaContacto < pc * 0.8) al.push(['warn', `La tasa de contacto bajó el ${fechaLarga(ult.f)}`, `${pct(ult.tasaContacto)} frente a ${pct(pc)} de los 7 días anteriores.`, 'Caída de más del 20% frente a los 7 días anteriores']);
+    const cl = prev7.reduce((a, r) => a + r.co, 0) / prev7.reduce((a, r) => a + r.ll, 0);
+    if (ult.costoLlamada > cl * 1.25) al.push(['warn', `Subió el costo por llamada el ${fechaLarga(ult.f)}`, `${money(ult.costoLlamada)} frente a ${money(cl)} de los 7 días anteriores. Revisa si un saludo nuevo es más largo.`, 'Costo por llamada 25% mayor a los 7 días anteriores']);
+  }
+  const huecos = serie.filter((r, i) => i && (new Date(r.f) - new Date(serie[i - 1].f)) / 864e5 > 2);
+  for (const r of huecos) al.push(['warn', `Hay días sin datos antes del ${fechaLarga(r.f)}`, 'Puede ser un día sin operación o una descarga que falló.', 'Más de un día hábil seguido sin llamadas']);
+  const orden = { crit: 0, warn: 1, good: 2 }; al.sort((a, b) => orden[a[0]] - orden[b[0]]);
+  const etiqueta = { crit: '● Crítico', warn: '▲ Atención', good: '✓ Oportunidad' };
+  return `
+  <div class="page-head"><h2>Alertas</h2><p>Reglas que se revisan solas con cada actualización. En Looker Studio se ven como esta lista y llegan por correo con el envío programado del informe.</p></div>
+  <div class="alerts">${al.length ? al.map(([s, h, p, r]) => `<div class="alert ${s}"><span class="pill ${s === 'crit' ? 'crit' : s === 'warn' ? 'warn' : 'good'}">${etiqueta[s]}</span><div><h4>${esc(h)}</h4><p>${esc(p)}</p><p class="rule">Regla: ${esc(r)}</p></div></div>`).join('') : '<div class="panel"><p>Sin alertas en este periodo.</p></div>'}</div>`;
+}
+
+/* ---------- render ---------- */
+const RENDER = { resumen: pResumen, meses: pMeses, embudo: pEmbudo, saludos: pSaludos, donde: pDonde, alertas: pAlertas };
+function render() {
+  document.getElementById('tabs').innerHTML = PAGES.map(([k, l]) => `<button class="tab" role="tab" id="tab-${k}" aria-selected="${state.page === k}" data-page="${k}">${l}</button>`).join('');
+  const app = document.getElementById('app');
+  const [pd, ph] = rangoAnterior();
+  app.innerHTML = `<section class="page" role="tabpanel" aria-labelledby="tab-${state.page}">${RENDER[state.page]()}<p class="footer">Periodo: ${fechaLarga(state.desde)} a ${fechaLarga(state.hasta)} · comparado con ${fechaLarga(pd)} a ${fechaLarga(ph)} · Servidor: ${state.srv || 'todos'} · Fuente: Operacion_Analitica.Robot_Saludo_Dia · Diseño de prueba con datos reales para construir en Looker Studio.</p></section>`;
+  bindTips(app);
+  app.querySelectorAll('[data-modo]').forEach(b => b.addEventListener('click', () => { modoMes = b.dataset.modo; render(); }));
+  app.querySelectorAll('[data-sort]').forEach(b => b.addEventListener('click', () => { const k = b.dataset.sort; ordenSaludos = { k, dir: ordenSaludos.k === k ? -ordenSaludos.dir : -1 }; render(); }));
+  document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => { state.page = b.dataset.page; guardar(); render(); }));
+}
+const fm = document.getElementById('f-mes'), fd = document.getElementById('f-desde'), fh = document.getElementById('f-hasta');
+fm.innerHTML = PRESETS.map(p => `<option value="${p[0]}">${p[1]}</option>`).join('') + '<option value="libre">Rango personalizado</option>';
+for (const el of [fd, fh]) { el.min = MIN; el.max = MAX; }
+const sincronizar = () => { fm.value = state.preset; fd.value = state.desde; fh.value = state.hasta; };
+fm.addEventListener('change', e => { const p = PRESETS.find(q => q[0] === e.target.value); if (p) { state.preset = p[0]; state.desde = p[2]; state.hasta = p[3] > MAX ? MAX : p[3]; } else state.preset = 'libre'; sincronizar(); guardar(); render(); });
+const cambioFecha = () => { if (!fd.value || !fh.value) return; state.desde = fd.value <= fh.value ? fd.value : fh.value; state.hasta = fd.value <= fh.value ? fh.value : fd.value; state.preset = 'libre'; sincronizar(); guardar(); render(); };
+fd.addEventListener('change', cambioFecha); fh.addEventListener('change', cambioFecha);
+if (state.hasta > MAX) state.hasta = MAX;
+sincronizar(); document.getElementById('f-srv').value = state.srv;
+document.getElementById('f-srv').addEventListener('change', e => { state.srv = e.target.value; guardar(); render(); });
+document.getElementById('actualizado').textContent = 'datos al ' + DATOS.actualizado;
+if (location.hash && RENDER[location.hash.slice(1)]) state.page = location.hash.slice(1);
+if (!RENDER[state.page]) state.page = 'resumen';
+render();
+}
+function cargarTablero(refrescar) {
+  const app = document.getElementById('app');
+  app.innerHTML = '<p class="tr-estado">Cargando datos de BigQuery…</p>';
+  fetch('/api/tablero-robots/datos' + (refrescar ? '?refrescar=1' : ''))
+    .then(r => r.json().then(j => ({ ok: r.ok, j })))
+    .then(({ ok, j }) => {
+      if (!ok || j.error) throw new Error(j.error || 'Respuesta inválida');
+      DATOS = j; iniciar();
+    })
+    .catch(e => { app.innerHTML = '<p class="tr-estado">No se pudieron cargar los datos: ' + String(e.message).replace(/</g, '&lt;') + '. Revisa la conexión con BigQuery y recarga la página.</p>'; });
+}
+/* Actualizar embudo: mismo proceso que el botón de Positivos (CDR de hoy →
+   Embudos_Robot_Advanced → Robot_Saludo_Dia). Al terminar se recarga la página. */
+const btnEmbudo = document.getElementById('tr-embudo'), txtEmbudo = document.getElementById('tr-embudo-estado');
+function mostrarEstado(est) {
+  if (est.corriendo) { btnEmbudo.disabled = true; btnEmbudo.textContent = 'Actualizando embudo…'; txtEmbudo.textContent = 'desde las ' + est.inicio + ' · tarda 2 a 4 minutos'; }
+  else { btnEmbudo.disabled = false; btnEmbudo.textContent = 'Actualizar embudo'; txtEmbudo.textContent = est.fin ? 'Última: ' + est.fin + (est.ok === false ? ' · ' + est.mensaje : '') : ''; }
+}
+function seguirEmbudo() {
+  fetch('/api/positivos/estado_embudo').then(r => r.json()).then(j => {
+    mostrarEstado(j.estado);
+    if (j.estado.corriendo) setTimeout(seguirEmbudo, 5000);
+    else if (j.estado.ok) location.reload();
+  }).catch(() => setTimeout(seguirEmbudo, 10000));
+}
+btnEmbudo.addEventListener('click', () => {
+  btnEmbudo.disabled = true;
+  fetch('/api/positivos/actualizar_embudo', { method: 'POST' }).then(r => r.json()).then(j => {
+    mostrarEstado(j.estado || {}); if (j.estado && j.estado.corriendo) setTimeout(seguirEmbudo, 5000);
+    else { btnEmbudo.disabled = false; txtEmbudo.textContent = j.message || ''; }
+  }).catch(() => { btnEmbudo.disabled = false; txtEmbudo.textContent = 'No se pudo iniciar la actualización.'; });
+});
+/* Si ya hay una actualización corriendo (por ejemplo desde Positivos), seguirla */
+fetch('/api/positivos/estado_embudo').then(r => r.json()).then(j => { mostrarEstado(j.estado); if (j.estado.corriendo) setTimeout(seguirEmbudo, 5000); }).catch(() => {});
+cargarTablero(false);
+</script>
+{% endblock %}

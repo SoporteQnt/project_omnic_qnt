@@ -301,7 +301,7 @@ def reportes():
 # Ver positivos.py: embudo robot cruzado con WolkvoxLog, un XLSX por grupo.
 
 def _parametros_positivos():
-    """Filtros de la petición: fechas, horas y cargue (ValueError si no sirven)."""
+    """Filtros de la petición: fechas, horas, operación y cargue (ValueError si no sirven)."""
     import positivos as _positivos
     hoy = datetime.now(COLOMBIA_TZ).date().isoformat()
     desde = (request.args.get("fecha_desde") or "").strip() or hoy
@@ -317,6 +317,7 @@ def _parametros_positivos():
         "fecha_desde": desde, "fecha_hasta": hasta,
         "hora_desde": h_desde, "hora_hasta": h_hasta,
         "cargue_id": cargue_id, "cargue_nombre": cargue_nombre,
+        "operacion": (request.args.get("operacion") or "").strip(),
     }
 
 
@@ -345,6 +346,79 @@ def positivos_cargues():
         return jsonify({"success": False, "message": str(e)}), 500
 
 
+@app.route("/api/positivos/operaciones")
+def positivos_operaciones():
+    try:
+        _positivos, f = _parametros_positivos()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    try:
+        operaciones = _positivos.listar_operaciones(
+            get_bigquery_client(), f["fecha_desde"], f["fecha_hasta"]
+        )
+        return jsonify({"success": True, "operaciones": operaciones,
+                        "sin_operacion": _positivos.SIN_OPERACION})
+    except Exception as e:
+        logger.error(f"❌ Positivos: no se pudieron listar las operaciones ({f}): {e}")
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
+# Registro de entregas: descargar un XLSX/ZIP marca esos contactos como
+# entregados ese día; con "solo_nuevos=1" la consulta los quita.
+def _entregados_rango(desde, hasta):
+    from database import PositivoEntregado
+    filas = (db.session.query(PositivoEntregado.fecha_dia, PositivoEntregado.contacto)
+             .filter(PositivoEntregado.fecha_dia.between(desde, hasta)).all())
+    return {(f, c) for f, c in filas}
+
+
+def _ultima_entrega(desde, hasta):
+    """Última descarga del rango: hora, cuántos contactos nuevos marcó y total entregado."""
+    from database import PositivoEntregado
+    from sqlalchemy import func
+    q = db.session.query(PositivoEntregado).filter(PositivoEntregado.fecha_dia.between(desde, hasta))
+    total = q.count()
+    if not total:
+        return {"total": 0}
+    ultima = q.with_entities(func.max(PositivoEntregado.entregado_en)).scalar()
+    return {
+        "total": total,
+        "hora": ultima.strftime("%Y-%m-%d %H:%M") if ultima else "",
+        "positivos": q.filter(PositivoEntregado.entregado_en == ultima).count(),
+    }
+
+
+def _registrar_entrega(filas, archivo):
+    """Guarda los contactos entregados; los que ya estaban ese día se ignoran."""
+    from database import PositivoEntregado
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    if not filas:
+        return 0
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None, microsecond=0)
+    for fila in filas:
+        fila.update(archivo=archivo, entregado_en=ahora)
+    nuevos = 0
+    # En bloques: SQLite tiene tope de variables por sentencia.
+    for i in range(0, len(filas), 500):
+        res = db.session.execute(
+            sqlite_insert(PositivoEntregado).values(filas[i:i + 500])
+            .on_conflict_do_nothing(index_elements=["fecha_dia", "contacto"])
+        )
+        nuevos += res.rowcount
+    db.session.commit()
+    return nuevos
+
+
+def _ultima_llamada_cdr(_positivos, fecha):
+    """Última llamada del CDR local; si la carpeta no se puede leer, None y sigue."""
+    try:
+        from bigquery_processor import BASE_DIR_DRIVE
+        return _positivos.ultima_llamada_cdr(BASE_DIR_DRIVE, fecha)
+    except Exception as e:
+        logger.warning(f"⚠️ Positivos: no se pudo leer el CDR de {fecha}: {e}")
+        return None
+
+
 @app.route("/api/positivos/resumen")
 def positivos_resumen():
     try:
@@ -356,12 +430,20 @@ def positivos_resumen():
         df = _positivos.consultar_positivos(
             client, usar_cache=request.args.get("refrescar") != "1", **f,
         )
+        ocultos = 0
+        if request.args.get("solo_nuevos") == "1":
+            df, ocultos = _positivos.quitar_entregados(
+                df, _entregados_rango(f["fecha_desde"], f["fecha_hasta"])
+            )
         return jsonify({
             "success": True,
             "total": int(len(df)),
+            "ocultos": ocultos,
+            "ultima_entrega": _ultima_entrega(f["fecha_desde"], f["fecha_hasta"]),
             "grupos": _positivos.resumen_por_grupo(df),
             "por_cargue": _positivos.resumen_por_cargue(df),
             "ultima_hora": _positivos.ultima_hora_embudo(client, f["fecha_hasta"]),
+            "ultima_llamada": _ultima_llamada_cdr(_positivos, f["fecha_hasta"]),
             "fecha_hasta": f["fecha_hasta"],
             "consultado": datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S"),
         })
@@ -379,20 +461,33 @@ def positivos_descargar():
     grupo = (request.args.get("grupo") or "TODOS").strip().upper()
     if grupo != "TODOS" and grupo not in _positivos.GRUPOS:
         return jsonify({"success": False, "message": f"Grupo no válido: {grupo}"}), 400
+    solo_nuevos = request.args.get("solo_nuevos") == "1"
+    etiqueta = _positivos.etiqueta_archivo(
+        f["fecha_desde"], f["fecha_hasta"], f["hora_desde"], f["hora_hasta"], f["cargue_id"],
+        f["operacion"],
+    ) + ("_nuevos" if solo_nuevos else "")
+    archivo = (f"Positivos_{etiqueta}.zip" if grupo == "TODOS"
+               else _positivos.nombre_archivo(etiqueta, grupo))
     try:
         df = _positivos.consultar_positivos(get_bigquery_client(), **f)
+        if solo_nuevos:
+            df, _ = _positivos.quitar_entregados(
+                df, _entregados_rango(f["fecha_desde"], f["fecha_hasta"])
+            )
+        # Descargar es entregar: sin registro no sale el archivo, para no
+        # repetir esos contactos en la próxima descarga.
+        nuevos = _registrar_entrega(_positivos.filas_entrega(df, grupo), archivo)
+        log_task(f"📤 Positivos: descargado {archivo} ({nuevos} contactos marcados como entregados)")
     except Exception as e:
+        db.session.rollback()
         logger.error(f"❌ Positivos: error descargando {grupo} ({f}): {e}")
         return jsonify({"success": False, "message": str(e)}), 500
 
-    etiqueta = _positivos.etiqueta_archivo(
-        f["fecha_desde"], f["fecha_hasta"], f["hora_desde"], f["hora_hasta"], f["cargue_id"],
-    )
     if grupo == "TODOS":
         return send_file(_positivos.zip_grupos(df, etiqueta), as_attachment=True,
-                         download_name=f"Positivos_{etiqueta}.zip", mimetype="application/zip")
+                         download_name=archivo, mimetype="application/zip")
     return send_file(_positivos.excel_grupo(df, grupo), as_attachment=True,
-                     download_name=_positivos.nombre_archivo(etiqueta, grupo),
+                     download_name=archivo,
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
@@ -6215,6 +6310,45 @@ scheduler.add_job(
     id="gastos_wolkvox_arranque",
     replace_existing=True,
 )
+
+
+# ========== TABLERO ROBOTS ==========
+# Ver tablero_robots.py: lee Robot_Saludo_Dia, que bigquery_processor regenera
+# en cada actualización del embudo (botón, 10:46, 18:05 y 06:30). Los datos se
+# guardan hasta que la tabla cambia: cada pedido revisa su fecha de
+# modificación (metadatos, menos de un segundo). ?refrescar=1 fuerza la lectura.
+_tablero_robots_cache = {"datos": None, "hora": None, "modificada": None}
+_TABLERO_ROBOTS_TTL = timedelta(minutes=10)  # solo si no se puede leer la fecha de la tabla
+
+
+@app.route("/tablero-robots")
+def tablero_robots_pagina():
+    return render_template("tablero_robots.html")
+
+
+@app.route("/api/tablero-robots/datos")
+def tablero_robots_datos():
+    import tablero_robots as _tr
+    ahora = datetime.now(COLOMBIA_TZ)
+    cache = _tablero_robots_cache
+    try:
+        client = get_bigquery_client()
+        modificada = _tr.ultima_modificacion(client)
+        vigente = cache["datos"] is not None and modificada == cache["modificada"]
+    except Exception as e:
+        logger.warning(f"Tablero robots: no se pudo leer la fecha de la tabla ({e}); se usa la caché de 10 minutos")
+        client, modificada = None, None
+        vigente = cache["datos"] is not None and ahora - cache["hora"] < _TABLERO_ROBOTS_TTL
+    if not vigente or request.args.get("refrescar") == "1":
+        try:
+            cache["datos"] = _tr.datos_tablero(client or get_bigquery_client(), ahora)
+            cache["hora"], cache["modificada"] = ahora, modificada
+            if modificada:
+                cache["datos"]["actualizado"] = modificada.astimezone(COLOMBIA_TZ).strftime("%d/%m/%Y %H:%M")
+        except Exception as e:
+            logger.exception("Error leyendo datos del tablero de robots")
+            return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    return jsonify(cache["datos"])
 
 
 @app.route("/gastos-wolkvox")

@@ -13,6 +13,10 @@
   .pos-grupo.vacio { opacity: .55; }
   .pos-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   .pos-filtros .form-group { margin-bottom: 0; }
+  .pos-ultima { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 14px;
+                padding: 10px 14px; border: 1px solid #dee2e6; border-radius: 8px; }
+  .pos-ultima .hora { font-size: 1.6rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .pos-ultima .detalle { font-size: .85rem; color: #6c757d; }
 
   /* Tortas por operación: colores de la paleta categórica, por cargue. */
   .pos-torta-root {
@@ -68,6 +72,12 @@
           {% for h in range(24) %}<option value="{{ h }}" {% if h == 23 %}selected{% endif %}>{{ '%02d' % h }}:59</option>{% endfor %}
         </select>
       </div>
+      <div class="form-group" style="min-width:220px;">
+        <label for="posOperacion">Operación</label>
+        <select id="posOperacion" class="form-control">
+          <option value="">Todas las operaciones</option>
+        </select>
+      </div>
       <div class="form-group" style="flex:1; min-width:260px;">
         <label for="posCargue">Cargue</label>
         <select id="posCargue" class="form-control">
@@ -77,6 +87,10 @@
       <button type="button" class="btn btn-primary" id="posActualizar">
         <i class="fas fa-sync-alt mr-1"></i> Actualizar
       </button>
+      <div class="form-check ml-2">
+        <input class="form-check-input" type="checkbox" id="posSoloNuevos" checked>
+        <label class="form-check-label" for="posSoloNuevos"><strong>Solo positivos no entregados</strong></label>
+      </div>
       <div class="form-check ml-2">
         <input class="form-check-input" type="checkbox" id="posAuto" checked>
         <label class="form-check-label" for="posAuto">Actualizar cada 5 min</label>
@@ -106,6 +120,18 @@
     <a href="#" class="btn btn-success btn-sm" id="posTodos"><i class="fas fa-file-archive mr-1"></i> Descargar todos (ZIP)</a>
   </div>
   <div class="card-body">
+    <div class="pos-ultima" id="posUltima">
+      <div>
+        <div class="detalle">Última llamada del CDR</div>
+        <div class="hora" id="posUltimaHora">…</div>
+      </div>
+      <div class="detalle" id="posUltimaDetalle"></div>
+      <div class="ml-auto text-right">
+        <div class="detalle">Última entrega</div>
+        <div class="hora" id="posEntregaHora">…</div>
+        <div class="detalle" id="posEntregaDetalle"></div>
+      </div>
+    </div>
     <div class="pos-grupos" id="posGrupos">
       {% for g in grupos %}
       <div class="pos-grupo" data-grupo="{{ g }}">
@@ -116,7 +142,9 @@
       {% endfor %}
     </div>
     <p class="text-muted small mt-3 mb-0">
-      Una fila por contacto y día (su llamada positiva más reciente). El embudo solo trae
+      Una fila por contacto y día (su llamada positiva más reciente). Descargar un XLSX o el
+      ZIP marca esos contactos como entregados ese día: con "Solo positivos no entregados"
+      no vuelven a salir, aunque den positivo otra vez. El embudo solo trae
       la hora entera de la llamada, por eso el filtro es por horas. Se actualiza cuando
       corre el procesamiento del CDR o con el botón "Actualizar embudo robot del día".
     </p>
@@ -125,7 +153,7 @@
 
 <div class="card card-outline card-info pos-torta-root">
   <div class="card-header">
-    <h3 class="card-title"><i class="fas fa-chart-pie mr-1"></i> Positivos por cargue en cada operación</h3>
+    <h3 class="card-title"><i class="fas fa-chart-pie mr-1"></i> Positivos por cargue en cada grupo</h3>
   </div>
   <div class="card-body">
     <div class="pos-tortas" id="posTortas"><span class="text-muted small">Cargando…</span></div>
@@ -146,6 +174,8 @@
   const horaDesde = document.getElementById('posHoraDesde');
   const horaHasta = document.getElementById('posHoraHasta');
   const cargue = document.getElementById('posCargue');
+  const operacion = document.getElementById('posOperacion');
+  const soloNuevos = document.getElementById('posSoloNuevos');
   const estado = document.getElementById('posEstado');
   const auto = document.getElementById('posAuto');
   const btnEmbudo = document.getElementById('posEmbudo');
@@ -161,6 +191,8 @@
     const p = new URLSearchParams(Object.assign(fechas(), {
       hora_desde: horaDesde.value, hora_hasta: horaHasta.value,
     }));
+    if (operacion.value) p.set('operacion', operacion.value);
+    if (soloNuevos.checked) p.set('solo_nuevos', '1');
     const opt = cargue.options[cargue.selectedIndex];
     if (opt && opt.value !== '') {
       p.set('cargue_id', opt.dataset.id);
@@ -199,6 +231,64 @@
     }
   }
 
+  async function cargarOperaciones() {
+    const previo = operacion.value;
+    operacion.innerHTML = '<option value="">Todas las operaciones</option>';
+    try {
+      const r = await fetch('/api/positivos/operaciones?' + new URLSearchParams(fechas()));
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+      d.operaciones.forEach(o => {
+        const el = document.createElement('option');
+        el.value = o.operacion;
+        el.textContent = o.operacion === d.sin_operacion
+          ? 'Sin operación' : `${o.operacion} (${o.grupo})`;
+        operacion.appendChild(el);
+      });
+      // Si la operación elegida no tiene positivos en las fechas nuevas, se deja.
+      if (previo && ![...operacion.options].some(o => o.value === previo)) {
+        const el = document.createElement('option');
+        el.value = previo;
+        el.textContent = `${previo} (sin positivos)`;
+        operacion.appendChild(el);
+      }
+      operacion.value = previo;
+    } catch (e) {
+      estado.innerHTML = `<span class="text-danger">No se pudieron cargar las operaciones: ${e.message}</span>`;
+    }
+  }
+
+  function pintarEntrega(e) {
+    const hora = document.getElementById('posEntregaHora');
+    const detalle = document.getElementById('posEntregaDetalle');
+    if (!e || !e.total) {
+      hora.textContent = '—';
+      detalle.textContent = 'Nada entregado en estas fechas';
+      return;
+    }
+    const [dia, hhmm] = e.hora.split(' ');
+    hora.textContent = hhmm;
+    detalle.textContent = `${dia} · ${fmt(e.positivos)} nuevos en esa descarga · ${fmt(e.total)} entregados en total`;
+  }
+
+  function pintarUltimaLlamada(u, fecha) {
+    const hora = document.getElementById('posUltimaHora');
+    const detalle = document.getElementById('posUltimaDetalle');
+    if (!u) {
+      hora.textContent = '—';
+      detalle.textContent = 'No se pudo leer la carpeta del CDR.';
+    } else if (!u.ultima) {
+      hora.textContent = '—';
+      detalle.textContent = `El ${fecha} aún no tiene CDR descargado.`;
+    } else {
+      hora.textContent = u.ultima;
+      const porServidor = u.servidores.map(s =>
+        `${escapar(s.servidor)}: <strong>${s.ultima || '—'}</strong> (${fmt(s.llamadas)} llamadas)`
+      ).join(' · ');
+      detalle.innerHTML = `${fecha} · ${fmt(u.llamadas)} llamadas en total<br>${porServidor}`;
+    }
+  }
+
   async function cargarResumen(refrescar) {
     actualizarEnlaces();
     estado.textContent = 'Consultando BigQuery…';
@@ -206,7 +296,10 @@
       const r = await fetch('/api/positivos/resumen?' + parametros(refrescar ? { refrescar: '1' } : {}));
       const d = await r.json();
       if (!d.success) throw new Error(d.message);
-      document.getElementById('posTotal').textContent = d.total.toLocaleString('es-CO') + ' positivos';
+      document.getElementById('posTotal').textContent = d.total.toLocaleString('es-CO') +
+        (soloNuevos.checked ? ' positivos sin entregar' : ' positivos') +
+        (d.ocultos ? ` (${d.ocultos.toLocaleString('es-CO')} ya entregados no se muestran)` : '');
+      pintarEntrega(d.ultima_entrega);
       d.grupos.forEach(g => {
         const el = document.querySelector(`.pos-grupo[data-grupo="${g.grupo}"]`);
         if (!el) return;
@@ -214,6 +307,7 @@
         el.classList.toggle('vacio', g.total === 0);
       });
       pintarTortas(d.por_cargue);
+      pintarUltimaLlamada(d.ultima_llamada, d.fecha_hasta);
       const hasta = d.ultima_hora === null
         ? `el ${d.fecha_hasta} aún no tiene datos`
         : `el ${d.fecha_hasta} tiene llamadas hasta las ${String(d.ultima_hora).padStart(2, '0')}:59`;
@@ -299,7 +393,7 @@
   document.getElementById('posTortas').addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
 
   function recargarTodo(refrescar) {
-    return cargarCargues().then(() => cargarResumen(refrescar));
+    return Promise.all([cargarCargues(), cargarOperaciones()]).then(() => cargarResumen(refrescar));
   }
 
   function programarAuto() {
@@ -358,6 +452,14 @@
   horaDesde.addEventListener('change', () => cargarResumen(false));
   horaHasta.addEventListener('change', () => cargarResumen(false));
   cargue.addEventListener('change', () => cargarResumen(false));
+  operacion.addEventListener('change', () => cargarResumen(false));
+  soloNuevos.addEventListener('change', () => cargarResumen(false));
+  // Tras descargar, esos contactos ya quedaron entregados: refrescar conteos.
+  document.addEventListener('click', ev => {
+    if (!ev.target.closest('#posTodos, .pos-grupo .descargar')) return;
+    setTimeout(() => cargarResumen(false), 3000);
+    setTimeout(() => cargarResumen(false), 10000);
+  });
   document.getElementById('posActualizar').addEventListener('click', () => recargarTodo(true));
   auto.addEventListener('change', programarAuto);
 

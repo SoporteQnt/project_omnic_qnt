@@ -33,6 +33,29 @@
             </a>
             
             
+            <div class="sidebar-section">ROBOT</div>
+            {# Primero lo que se mira (tablero, costos, positivos), luego lo que se programa. #}
+            <a href="/tablero-robots" class="sidebar-link {% if current_endpoint == 'tablero_robots_pagina' %}active{% endif %}">
+                <i class="fas fa-chart-line nav-icon"></i> Tablero robots
+            </a>
+            <a href="/gastos-wolkvox" class="sidebar-link {% if current_endpoint == 'gastos_wolkvox_pagina' %}active{% endif %}">
+                <i class="fas fa-dollar-sign nav-icon"></i> Gastos Wolkvox
+            </a>
+            <a href="/positivos" class="sidebar-link {% if current_endpoint == 'positivos_pagina' %}active{% endif %}">
+                <i class="fas fa-check-circle nav-icon"></i> Positivos
+            </a>
+            {# Terminator: sus pestañas Enviar, Programar y Enviar Excel; el historial va aparte. #}
+            <a href="/auto-campaigns/new" class="sidebar-link {% if (current_endpoint.startswith('auto_campaigns') and current_endpoint != 'auto_campaigns_programaciones') or current_endpoint == 'campaign_form_excel' %}active{% endif %}">
+                <i class="fas fa-robot nav-icon"></i> Terminator
+            </a>
+            <a href="/auto-campaigns/ver_programaciones" class="sidebar-link {% if current_endpoint == 'auto_campaigns_programaciones' %}active{% endif %}">
+                <i class="fas fa-robot nav-icon"></i> Programaciones Terminator  
+            </a>
+            <a href="/saludos-robot" class="sidebar-link {% if current_endpoint == 'saludos_robot_pagina' %}active{% endif %}">
+                <i class="fas fa-comment-dots nav-icon"></i> Saludos robot
+            </a>
+
+            
             <div class="sidebar-section">PARAMETRIZACIÓN</div>
             <a href="/config-general" class="sidebar-link {% if current_endpoint == 'config_general' %}active{% endif %}">
                 <i class="fas fa-cog nav-icon"></i> Parámetros generales
@@ -46,24 +69,8 @@
             <a href="/config-mensajes" class="sidebar-link {% if current_endpoint == 'config_mensajes' %}active{% endif %}">
                 <i class="fas fa-envelope nav-icon"></i> Configuración Mensajes
             </a>
-            {# Terminator: sus pestañas Enviar, Programar y Enviar Excel; el historial va aparte. #}
-            <a href="/auto-campaigns/new" class="sidebar-link {% if (current_endpoint.startswith('auto_campaigns') and current_endpoint != 'auto_campaigns_programaciones') or current_endpoint == 'campaign_form_excel' %}active{% endif %}">
-                <i class="fas fa-robot nav-icon"></i> Terminator
-            </a>
-            <a href="/auto-campaigns/ver_programaciones" class="sidebar-link {% if current_endpoint == 'auto_campaigns_programaciones' %}active{% endif %}">
-                <i class="fas fa-robot nav-icon"></i> Programaciones Terminator  
-            </a>
             <a href="/reportes" class="sidebar-link {% if current_endpoint == 'reportes' %}active{% endif %}">
                 <i class="fas fa-chart-bar nav-icon"></i> Reportes
-            </a>
-            <a href="/positivos" class="sidebar-link {% if current_endpoint == 'positivos_pagina' %}active{% endif %}">
-                <i class="fas fa-check-circle nav-icon"></i> Positivos
-            </a>
-            <a href="/gastos-wolkvox" class="sidebar-link {% if current_endpoint == 'gastos_wolkvox_pagina' %}active{% endif %}">
-                <i class="fas fa-dollar-sign nav-icon"></i> Gastos Wolkvox
-            </a>
-            <a href="/saludos-robot" class="sidebar-link {% if current_endpoint == 'saludos_robot_pagina' %}active{% endif %}">
-                <i class="fas fa-comment-dots nav-icon"></i> Saludos robot
             </a>
             <a href="/config-servers" class="sidebar-link {% if current_endpoint == 'config_servers' %}active{% endif %}">
                 <i class="fas fa-server nav-icon"></i> Servidores
