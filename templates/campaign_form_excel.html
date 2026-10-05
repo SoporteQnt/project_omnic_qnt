@@ -142,22 +142,6 @@
     cursor: pointer;
     font-family: inherit;
   }
-  .btn:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,0.08); }
-  .btn:active { transform: translateY(0); }
-  .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
-  .btn-outline-primary { background: #fff; color: var(--primary); border: 1.5px solid var(--primary); }
-  .btn-outline-primary:hover { background: var(--primary-light); color: var(--primary-hover); }
-  .btn-success { background: var(--success); color: #fff; box-shadow: 0 6px 16px rgba(16, 185, 129, 0.28); }
-  .btn-success:hover { background: #0D9668; }
-  .btn-primary { background: var(--primary); color: #fff; }
-  .btn-primary:hover { background: var(--primary-hover); }
-  .btn-outline-secondary { background: #fff; color: var(--text-secondary); border: 1.5px solid var(--border); }
-  .btn-outline-secondary:hover { background: var(--border-light); color: var(--text-primary); }
-  .btn-danger { background: var(--danger); color: #fff; }
-  .btn-danger:hover { background: #C0392B; }
-  .btn-warning { background: var(--warning); color: #fff; }
-  .btn-warning:hover { background: #D97706; }
-  .btn-sm { padding: 0.35rem 0.8rem; font-size: 0.78rem; }
 
   /* Status pill */
   .status-pill {
@@ -262,7 +246,7 @@
   .excel-status.info { background: var(--info-bg); color: #0C5460; }
   .excel-status.success { background: var(--success-bg); color: #065F46; }
   .excel-status.error { background: var(--danger-bg); color: #991B1B; }
-  .excel-status.warning { background: #FFF3CD; color: #856404; }
+  .excel-status.warning { background: var(--warning-bg); color: #B45309; }
 
   /* Tabla resumen */
   .vk-summary {
@@ -475,7 +459,7 @@
               <span>Debe tener columna <code>Contacto__c</code>. Opcionales: teléfono, saldo capital y valor oferta (si no vienen, teléfono y saldo se toman del intradía y la oferta va vacía).</span>
             </div>
           </div>
-          <button type="button" class="btn btn-outline-primary btn-sm" id="btnEnriquecer">
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="btnEnriquecer">
             <i class="fas fa-magic"></i> Enriquecer
           </button>
         </div>
@@ -518,7 +502,7 @@
 
       <!-- ACCIONES -->
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 0;">
-        <button type="button" class="btn btn-success btn-sm" id="btnEnviarExcel" disabled>
+        <button type="button" class="btn btn-primary btn-sm" id="btnEnviarExcel" disabled>
           <i class="fas fa-paper-plane"></i> Enviar Excel a Wolkvox
         </button>
       </div>
@@ -587,12 +571,12 @@
     box.className = 'result-box visible ' + (success ? 'success' : 'error');
     let html = message;
     if (extraData) {
-      html += `<div style="margin-top:12px;padding:12px;background:#FFF3CD;border-radius:8px;border:1px solid #FFC107;">
-          <strong>📊 Estadísticas:</strong><br>
-          <span style="color:#28a745;">✅ Enviados: ${extraData.records_sent || 0}</span><br>
-          <span style="color:#dc3545;">🚫 Bloqueados: ${extraData.records_blocked || 0}</span><br>
-          <span style="color:#f59e0b;">📋 Duplicados: ${extraData.duplicados || 0}</span><br>
-          <span style="color:#6c757d;">📋 Total: ${extraData.records_fetched || 0}</span>
+      html += `<div class="resumen-carga">
+          <strong>Estadísticas</strong>
+          <span class="ok"><i class="fas fa-check-circle"></i>Enviados: ${extraData.records_sent || 0}</span>
+          <span class="bloq"><i class="fas fa-ban"></i>Bloqueados: ${extraData.records_blocked || 0}</span>
+          <span class="dup"><i class="fas fa-clone"></i>Duplicados: ${extraData.duplicados || 0}</span>
+          <span class="tot"><i class="fas fa-list"></i>Total: ${extraData.records_fetched || 0}</span>
         </div>`;
     }
     content.innerHTML = html;

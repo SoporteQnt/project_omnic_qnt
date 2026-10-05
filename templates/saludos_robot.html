@@ -10,7 +10,7 @@
   .sal-marcadores { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .sal-marcadores button { font-family: monospace; }
   .sal-contador { font-size: .8rem; color: var(--text-muted); text-align: right; }
-  .sal-contador.excede { color: #dc3545; font-weight: 600; }
+  .sal-contador.excede { color: var(--danger); font-weight: 600; }
   .sal-vista { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 10px 12px;
                font-size: .9rem; min-height: 44px; }
   .sal-vista .dato { background: #e0ecff; border-radius: 4px; padding: 0 3px; }
@@ -28,7 +28,6 @@
   .btn-link:hover { text-decoration: underline; }
   .form-check { display: flex; align-items: center; gap: 6px; }
   .form-check-label { margin: 0; font-size: .85rem; }
-  .table-hover tbody tr:hover { background: #f8fafc; }
 </style>
 {% endblock %}
 
@@ -84,7 +83,7 @@
         <textarea id="salPedido" class="form-control" rows="3"
                   placeholder="Ej: un mensaje fuerte que hable de un proceso jurídico y le diga el saldo capital"></textarea>
       </div>
-      <button type="button" class="btn btn-outline-primary" id="salClaude">
+      <button type="button" class="btn btn-outline-secondary" id="salClaude">
         <i class="fas fa-external-link-alt mr-1"></i> Abrir en Claude
       </button>
       <p class="text-muted small mt-3 mb-0">
@@ -253,8 +252,11 @@
         <td>${esc(s.fecha_ultimo_uso) || '<span class="text-muted">—</span>'}</td>
         <td>${s.activo ? '<span class="badge badge-success">Activo</span>' : '<span class="badge badge-secondary">Desactivado</span>'}</td>
         <td class="text-nowrap text-right">
-          <button class="btn btn-link btn-sm p-0 mr-2" data-accion="editar" data-id="${s.id}">Editar</button>
-          <button class="btn btn-link btn-sm p-0" data-accion="activo" data-id="${s.id}">${s.activo ? 'Desactivar' : 'Activar'}</button>
+          <div class="acciones-fila">
+            <button class="btn-accion" data-accion="editar" data-id="${s.id}"><i class="fas fa-pen"></i> Editar</button>
+            <button class="btn-accion" data-accion="activo" data-id="${s.id}">${s.activo
+              ? '<i class="fas fa-eye-slash"></i> Desactivar' : '<i class="fas fa-eye"></i> Activar'}</button>
+          </div>
         </td>
       </tr>`).join('');
   }

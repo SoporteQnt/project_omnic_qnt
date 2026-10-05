@@ -7,16 +7,16 @@
 {% block extra_css %}
 <style>
   .pos-grupos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
-  .pos-grupo { border: 1px solid #dee2e6; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .pos-grupo { border: 1px solid var(--border); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
   .pos-grupo .nombre { font-weight: 600; font-size: .9rem; }
   .pos-grupo .total { font-size: 1.8rem; font-weight: 700; line-height: 1; }
   .pos-grupo.vacio { opacity: .55; }
   .pos-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   .pos-filtros .form-group { margin-bottom: 0; }
   .pos-ultima { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 14px;
-                padding: 10px 14px; border: 1px solid #dee2e6; border-radius: 8px; }
+                padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; }
   .pos-ultima .hora { font-size: 1.6rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
-  .pos-ultima .detalle { font-size: .85rem; color: #6c757d; }
+  .pos-ultima .detalle { font-size: .85rem; color: var(--text-secondary); }
 
   /* Tortas por operación: colores de la paleta categórica, por cargue. */
   .pos-torta-root {
@@ -40,7 +40,7 @@
   .pos-torta table { width: 100%; font-size: .8rem; color: var(--text-secondary); }
   .pos-torta td { padding: 2px 0; vertical-align: top; }
   .pos-torta td.num { text-align: right; white-space: nowrap; padding-left: 8px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
-  .pos-tooltip { position: fixed; pointer-events: none; background: #1C2333; color: #fff; font-size: .8rem;
+  .pos-tooltip { position: fixed; pointer-events: none; background: var(--text-primary); color: #fff; font-size: .8rem;
                  padding: 6px 10px; border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; z-index: 1000; max-width: 280px; }
 </style>
 {% endblock %}
@@ -100,12 +100,12 @@
   </div>
 </div>
 
-<div class="card card-outline card-warning">
+<div class="card card-outline">
   <div class="card-header">
     <h3 class="card-title"><i class="fas fa-database mr-1"></i> Embudo robot de hoy</h3>
   </div>
   <div class="card-body d-flex flex-wrap align-items-center" style="gap:12px;">
-    <button type="button" class="btn btn-warning" id="posEmbudo">
+    <button type="button" class="btn btn-outline-secondary" id="posEmbudo">
       <i class="fas fa-cloud-download-alt mr-1"></i> Actualizar embudo robot del día
     </button>
     <span id="posEmbudoEstado" class="small text-muted">

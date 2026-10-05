@@ -692,12 +692,96 @@ input:focus:not(:focus-visible) {
   white-space: nowrap;
 }
 
-.badge-success { background: var(--success-bg); color: var(--success); }
-.badge-danger { background: var(--danger-bg); color: var(--danger); }
-.badge-warning { background: var(--warning-bg); color: var(--warning); }
-.badge-info { background: var(--info-bg); color: var(--info); }
+/* Estados (una sola regla en toda la app):
+   verde = bien/activo · azul = en curso · amarillo = pendiente · gris = cancelado/inactivo · rojo = error.
+   El texto va un tono más oscuro que el color base para que se lea sobre el fondo claro. */
+.badge-success { background: var(--success-bg); color: #047857; }
+.badge-danger { background: var(--danger-bg); color: #B42318; }
+.badge-warning { background: var(--warning-bg); color: #B45309; }
+.badge-info { background: var(--info-bg); color: #1D4ED8; }
 .badge-primary { background: var(--primary-light); color: var(--primary); }
 .badge-secondary { background: #F0F2F8; color: var(--text-secondary); }
+
+/* Casilla + texto en la misma línea (sin Bootstrap CSS la casilla quedaba encima del texto). */
+.form-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+}
+.form-check-input { position: static; margin: 0; width: 15px; height: 15px; accent-color: var(--primary); }
+.form-check-label { margin: 0; font-size: 0.84rem; cursor: pointer; }
+
+/* Resumen de una carga (enviados / bloqueados / duplicados / total), mismos colores de estado. */
+.resumen-carga {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  display: grid;
+  gap: 3px;
+}
+.resumen-carga strong { color: var(--text-primary); margin-bottom: 2px; }
+.resumen-carga i { width: 16px; text-align: center; margin-right: 4px; }
+.resumen-carga .ok { color: #047857; }
+.resumen-carga .bloq { color: #B42318; }
+.resumen-carga .dup { color: #B45309; }
+.resumen-carga .tot { color: var(--text-secondary); }
+
+/* ===== ACCIONES DE FILA =====
+   Mismo botón pequeño (icono + texto) en todas las tablas. Neutro por defecto;
+   .peligro solo para borrar/detener/eliminar, y va al final, separado. */
+.acciones-fila {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-accion {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  transition: var(--transition);
+}
+
+.btn-accion i { font-size: 0.72rem; }
+
+.btn-accion:hover {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+  text-decoration: none;
+}
+
+.btn-accion.peligro { color: #B42318; border-color: var(--danger-border); }
+.btn-accion.peligro:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+.btn-accion:disabled,
+.btn-accion.disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+
+.table td .acciones-fila { flex-wrap: nowrap; }
+
+.acciones-fila .separador {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 2px;
+}
 
 /* Badge con dot */
 .badge-dot {

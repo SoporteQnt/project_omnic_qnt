@@ -13,7 +13,7 @@
 {% endif %}
 
 <div class="mb-3">
-    <button class="btn btn-outline-primary btn-sm" type="button" data-toggle="collapse" data-target="#flujosTable">Ver flujos</button>
+    <button class="btn btn-outline-secondary btn-sm" type="button" data-toggle="collapse" data-target="#flujosTable">Ver flujos</button>
     <button class="btn btn-primary btn-sm" type="button" data-toggle="collapse" data-target="#flujoForm" onclick="prepareNewFlujo()">Agregar flujo</button>
 </div>
 
@@ -38,12 +38,14 @@
                             <td>{{ f.nombre }}</td>
                             <td>{{ f.servidor }}{% if not f.server_exists %} <span class="text-danger small">(servidor no existe)</span>{% endif %}</td>
                             <td>
-                                <button type="button" class="btn btn-xs btn-outline-primary btn-edit-flujo" data-flujo-id="{{ f.id|e }}">Editar</button>
-                                {% if f.deletable %}
-                                <button type="button" class="btn btn-xs btn-outline-danger btn-delete-flujo" data-flujo-id="{{ f.id|e }}">Borrar</button>
-                                {% else %}
-                                <button type="button" class="btn btn-xs btn-secondary" disabled title="Tiene campañas asociadas">Borrar</button>
-                                {% endif %}
+                                <div class="acciones-fila">
+                                    <button type="button" class="btn-accion btn-edit-flujo" data-flujo-id="{{ f.id|e }}"><i class="fas fa-pen"></i> Editar</button>
+                                    {% if f.deletable %}
+                                    <button type="button" class="btn-accion peligro btn-delete-flujo" data-flujo-id="{{ f.id|e }}"><i class="fas fa-trash"></i> Borrar</button>
+                                    {% else %}
+                                    <button type="button" class="btn-accion" disabled title="Tiene campañas asociadas"><i class="fas fa-trash"></i> Borrar</button>
+                                    {% endif %}
+                                </div>
                             </td>
                         </tr>
                         {% endfor %}
@@ -84,7 +86,7 @@
                 </select>
             </div>
             <button class="btn btn-primary" onclick="saveFlujo()">Guardar</button>
-            <button class="btn btn-default" onclick="clearFlujoForm()">Limpiar</button>
+            <button class="btn btn-outline-secondary" onclick="clearFlujoForm()">Limpiar</button>
             <div id="flujoResult" class="mt-3 text-muted"></div>
         </div>
     </div>

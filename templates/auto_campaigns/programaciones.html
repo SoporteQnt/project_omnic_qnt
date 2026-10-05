@@ -13,32 +13,22 @@
 {% block extra_css %}
 <style>
   :root {
-    --sms-primary: #3452E1;
-    --sms-primary-dark: #2438B0;
-    --sms-primary-light: #EEF1FD;
-    --sms-success: #17A673;
-    --sms-success-bg: #E7F8F1;
-    --sms-danger: #E24C4B;
-    --sms-danger-bg: #FCEAEA;
-    --sms-warning: #B8790A;
-    --sms-warning-bg: #FDF2E1;
-    --sms-info: #00B4D8;
-    --sms-info-bg: #E3F6FC;
-    --sms-text: #1C2333;
-    --sms-muted: #6B7280;
-    --sms-border: #E4E7F0;
-    --sms-bg: #F5F6FA;
+    --sms-primary: var(--primary);
+    --sms-primary-dark: var(--primary-hover);
+    --sms-primary-light: var(--primary-light);
+    --sms-success: var(--success);
+    --sms-danger: var(--danger);
+    --sms-warning: var(--warning);
+    --sms-info: var(--info);
+    --sms-text: var(--text-primary);
+    --sms-muted: var(--text-secondary);
+    --sms-border: var(--border);
     --sms-radius: 16px;
     --sms-shadow: 0 8px 30px rgba(31, 41, 102, 0.08);
     --sms-transition: all 0.25s ease;
   }
 
-  .content-wrapper { background: var(--sms-bg); }
 
-  .sms-container {
-    max-width: 100%;
-    padding: 0 20px;
-  }
 
   .table-card {
     background: #ffffff;
@@ -71,119 +61,12 @@
     padding: 0;
     overflow-x: auto;
   }
-  .table-card table {
-    width: 100%;
-    font-size: 0.85rem;
-    border-collapse: collapse;
-    min-width: 900px;
-  }
-  .table-card table thead {
-    background: #F8FAFC;
-  }
-  .table-card table th {
-    font-weight: 600;
-    color: var(--sms-muted);
-    padding: 12px 16px;
-    border-bottom: 2px solid var(--sms-border);
-    white-space: nowrap;
-    text-transform: uppercase;
-    font-size: 0.7rem;
-    letter-spacing: 0.5px;
-  }
-  .table-card table td {
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--sms-border);
-    vertical-align: middle;
-  }
-  .table-card table tbody tr {
-    transition: var(--sms-transition);
-  }
-  .table-card table tbody tr:hover {
-    background: var(--sms-primary-light);
-  }
+  .table-card .table { min-width: 1000px; }
+  .table-card .table td.col-acciones { min-width: 330px; }
 
   /* Badges */
-  .badge {
-    padding: 4px 12px;
-    border-radius: 999px;
-    font-size: 0.7rem;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .badge-success {
-    background: var(--sms-success-bg);
-    color: var(--sms-success);
-  }
-  .badge-danger {
-    background: var(--sms-danger-bg);
-    color: var(--sms-danger);
-  }
-  .badge-warning {
-    background: var(--sms-warning-bg);
-    color: var(--sms-warning);
-  }
-  .badge-info {
-    background: var(--sms-info-bg);
-    color: var(--sms-info);
-  }
-  .badge-secondary {
-    background: #F1F3F8;
-    color: var(--sms-muted);
-  }
-  .badge-primary {
-    background: var(--sms-primary-light);
-    color: var(--sms-primary);
-  }
 
   /* Botones */
-  .btn-group .btn {
-    padding: 4px 10px;
-    font-size: 0.75rem;
-    border-radius: 6px;
-    border: none;
-    transition: var(--sms-transition);
-  }
-  .btn-group .btn:hover {
-    transform: scale(1.05);
-  }
-  .btn-outline-warning {
-    color: var(--sms-warning);
-    border: 1px solid var(--sms-warning);
-    background: transparent;
-  }
-  .btn-outline-warning:hover {
-    background: var(--sms-warning);
-    color: #fff;
-  }
-  .btn-outline-danger {
-    color: var(--sms-danger);
-    border: 1px solid var(--sms-danger);
-    background: transparent;
-  }
-  .btn-outline-danger:hover {
-    background: var(--sms-danger);
-    color: #fff;
-  }
-  .btn-outline-primary {
-    color: var(--sms-primary);
-    border: 1px solid var(--sms-primary);
-    background: transparent;
-  }
-  .btn-outline-primary:hover {
-    background: var(--sms-primary);
-    color: #fff;
-  }
-  .btn-outline-success {
-    color: var(--sms-success);
-    border: 1px solid var(--sms-success);
-    background: transparent;
-  }
-  .btn-outline-success:hover {
-    background: var(--sms-success);
-    color: #fff;
-  }
 
   /* Filtros */
   .filter-bar {
@@ -206,28 +89,7 @@
     outline: none;
     box-shadow: 0 0 0 3px rgba(52, 82, 225, 0.1);
   }
-  .filter-bar .btn {
-    padding: 6px 14px;
-    font-size: 0.8rem;
-    border-radius: 8px;
-  }
 
-  .btn-primary {
-    background: var(--sms-primary);
-    color: #fff;
-  }
-  .btn-primary:hover {
-    background: var(--sms-primary-dark);
-  }
-  .btn-outline-secondary {
-    background: #fff;
-    color: var(--sms-muted);
-    border: 1.5px solid var(--sms-border);
-  }
-  .btn-outline-secondary:hover {
-    background: #F0F2F8;
-    color: var(--sms-text);
-  }
 
   /* Estado vacío */
   .empty-state {
@@ -379,26 +241,6 @@
     background: #FAFAFD;
     border-radius: 0 0 var(--sms-radius) var(--sms-radius);
   }
-  .modal-footer .btn {
-    padding: 8px 20px;
-    border-radius: 8px;
-    font-weight: 600;
-  }
-  .modal-footer .btn-secondary {
-    background: #F1F3F8;
-    color: var(--sms-muted);
-    border: none;
-  }
-  .modal-footer .btn-secondary:hover {
-    background: #E4E7F0;
-  }
-  .modal-footer .btn-success {
-    background: var(--sms-success);
-    color: #fff;
-  }
-  .modal-footer .btn-success:hover {
-    background: #13895D;
-  }
 
   @keyframes fadeIn {
     from { opacity: 0; }
@@ -489,18 +331,6 @@
     .filter-bar select {
       flex: 1;
       min-width: 120px;
-    }
-    .table-card table {
-      font-size: 0.75rem;
-      min-width: 700px;
-    }
-    .table-card table th,
-    .table-card table td {
-      padding: 8px 10px;
-    }
-    .btn-group .btn {
-      padding: 3px 7px;
-      font-size: 0.7rem;
     }
     .modal-box {
       width: 95%;
@@ -627,7 +457,7 @@
     </div>
     <div class="modal-footer">
       <button class="btn btn-secondary" id="cancelEdit">Cancelar</button>
-      <button class="btn btn-success" id="saveEdit">
+      <button class="btn btn-primary" id="saveEdit">
         <i class="fas fa-save"></i> Guardar cambios
       </button>
     </div>
@@ -635,25 +465,25 @@
 </div>
 
 <!-- TABLA -->
-<div class="sms-container">
+<div class="prog-container">
   <div class="table-card">
     <div class="card-header">
-      <h3><i class="fas fa-clock-history"></i> Todas las programaciones</h3>
+      <h3><i class="fas fa-calendar-alt"></i> Todas las programaciones</h3>
       <div class="filter-bar">
         <select id="filtroEstadoProg">
           <option value="">Todos los estados</option>
-          <option value="pendiente">⏳ Pendiente</option>
-          <option value="en_curso">🔵 En curso</option>
-          <option value="enviado">📤 Enviado</option>
-          <option value="completado">✅ Completado</option>
-          <option value="fallido">❌ Fallido</option>
-          <option value="cancelado">⛔ Cancelado</option>
-          <option value="bloqueado_copia">🧪 Bloqueado (copia)</option>
+          <option value="pendiente">Pendiente</option>
+          <option value="en_curso">En curso</option>
+          <option value="enviado">Enviado</option>
+          <option value="completado">Completado</option>
+          <option value="fallido">Fallido</option>
+          <option value="cancelado">Cancelado</option>
+          <option value="bloqueado_copia">Bloqueado (copia)</option>
         </select>
         <select id="filtroTipoProg">
           <option value="">Todos los tipos</option>
-          <option value="simple">📅 Simple</option>
-          <option value="recurrente">🔄 Recurrente</option>
+          <option value="simple">Simple</option>
+          <option value="recurrente">Recurrente</option>
         </select>
         <button class="btn btn-outline-secondary btn-sm" id="btnRefrescarProg">
           <i class="fas fa-sync-alt"></i> Refrescar
@@ -913,7 +743,7 @@
       document.getElementById('updateTime').textContent = new Date().toLocaleString('es-CO');
 
       let html = `
-        <table>
+        <table class="table">
           <thead>
             <tr>
               <th>ID</th>
@@ -924,7 +754,7 @@
               <th>Hora Fin</th>
               <th>Últ. Ejecución</th>
               <th>Estado</th>
-              <th style="text-align:center;">Acciones</th>
+              <th>Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -932,8 +762,8 @@
 
       data.data.forEach(prog => {
         const tipoBadge = prog.tipo_programacion === 'recurrente'
-          ? '<span class="badge badge-info"><i class="fas fa-sync-alt"></i> Recurrente</span>'
-          : '<span class="badge badge-success"><i class="fas fa-clock"></i> Simple</span>';
+          ? '<span class="badge badge-primary"><i class="fas fa-sync-alt"></i> Recurrente</span>'
+          : '<span class="badge badge-secondary"><i class="fas fa-clock"></i> Simple</span>';
 
         const fechaProg = prog.fecha_programada 
           ? new Date(prog.fecha_programada).toLocaleString('es-CO')
@@ -949,7 +779,7 @@
           'en_curso': '<span class="badge badge-primary" title="Ya cargó en Wolkvox; se cierra en la hora de fin"><i class="fas fa-play-circle"></i> En curso</span>',
           'bloqueado_copia': '<span class="badge badge-secondary" title="Bloqueada en la copia de prueba"><i class="fas fa-flask"></i> Bloqueado (copia)</span>',
           'enviado': '<span class="badge badge-success"><i class="fas fa-check-circle"></i> Enviado</span>',
-          'completado': '<span class="badge badge-success" style="background:#17A673;color:#fff;"><i class="fas fa-check-double"></i> Completado</span>',
+          'completado': '<span class="badge badge-success"><i class="fas fa-check-double"></i> Completado</span>',
           'fallido': '<span class="badge badge-danger"><i class="fas fa-times-circle"></i> Fallido</span>',
           'cancelado': '<span class="badge badge-secondary"><i class="fas fa-ban"></i> Cancelado</span>'
         };
@@ -981,16 +811,15 @@
             <td>${horaFin}</td>
             <td>${fechaEjec}</td>
             <td>${estadoHtml}</td>
-            <td style="text-align:center;">
-              <div class="btn-group" role="group" style="display:inline-flex;gap:4px;flex-wrap:wrap;justify-content:center;">
-                <button class="btn btn-outline-primary btn-sm editar-prog" data-id="${prog.id}" title="Editar programación">
-                  <i class="fas fa-edit"></i>
-                </button>
-                ${puedeCancelar ? `<button class="btn btn-outline-success btn-sm iniciar-prog" data-id="${prog.id}" title="Iniciar la campaña en Wolkvox (play)"><i class="fas fa-play"></i></button>` : ''}
-                ${puedeCancelar ? `<button class="btn btn-outline-danger btn-sm detener-prog" data-id="${prog.id}" title="Detener la campaña en Wolkvox (sin limpiar)"><i class="fas fa-stop"></i></button>` : ''}
-                ${puedeCancelar ? `<button class="btn btn-outline-warning btn-sm cancelar-prog" data-id="${prog.id}" title="Cancelar programación"><i class="fas fa-ban"></i></button>` : ''}
-                ${puedeEliminar ? `<button class="btn btn-outline-danger btn-sm eliminar-prog" data-id="${prog.id}" title="Eliminar programación"><i class="fas fa-trash"></i></button>` : ''}
-                ${puedeReintentar ? `<button class="btn btn-outline-success btn-sm reejecutar-prog" data-id="${prog.id}" title="Reintentar"><i class="fas fa-redo-alt"></i></button>` : ''}
+            <td class="col-acciones">
+              <div class="acciones-fila">
+                <button class="btn-accion editar-prog" data-id="${prog.id}" title="Editar programación"><i class="fas fa-pen"></i> Editar</button>
+                ${puedeCancelar ? `<button class="btn-accion iniciar-prog" data-id="${prog.id}" title="Iniciar la campaña en Wolkvox (play)"><i class="fas fa-play"></i> Iniciar</button>` : ''}
+                ${puedeReintentar ? `<button class="btn-accion reejecutar-prog" data-id="${prog.id}" title="Reintentar"><i class="fas fa-redo-alt"></i> Reintentar</button>` : ''}
+                ${puedeCancelar ? `<button class="btn-accion cancelar-prog" data-id="${prog.id}" title="Cancelar programación"><i class="fas fa-ban"></i> Cancelar</button>` : ''}
+                ${puedeCancelar || puedeEliminar ? '<span class="separador"></span>' : ''}
+                ${puedeCancelar ? `<button class="btn-accion peligro detener-prog" data-id="${prog.id}" title="Detener la campaña en Wolkvox (sin limpiar)"><i class="fas fa-stop"></i> Detener</button>` : ''}
+                ${puedeEliminar ? `<button class="btn-accion peligro eliminar-prog" data-id="${prog.id}" title="Eliminar programación"><i class="fas fa-trash"></i> Eliminar</button>` : ''}
               </div>
             </td>
           </tr>

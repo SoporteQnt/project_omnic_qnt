@@ -159,45 +159,6 @@
     flex-wrap: wrap;
     justify-content: center;
   }
-  .btn-action-group .btn {
-    padding: 4px 10px;
-    font-size: 0.75rem;
-    border-radius: 6px;
-    border: none;
-    transition: var(--sms-transition);
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .btn-action-group .btn:hover {
-    transform: scale(1.05);
-  }
-  .btn-action-group .btn-start {
-    background: #17A673;
-    color: #fff;
-  }
-  .btn-action-group .btn-start:hover {
-    background: #13895D;
-  }
-  .btn-action-group .btn-stop {
-    background: #E24C4B;
-    color: #fff;
-  }
-  .btn-action-group .btn-stop:hover {
-    background: #C0392B;
-  }
-  .btn-action-group .btn-clear {
-    background: #B8790A;
-    color: #fff;
-  }
-  .btn-action-group .btn-clear:hover {
-    background: #A06700;
-  }
-  .btn-action-group .btn:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-    transform: none;
-  }
   .btn-action-group .spinner-border-sm {
     width: 14px;
     height: 14px;
@@ -447,15 +408,16 @@ function actualizarDashboard() {
                                     <td class="text-right">${faltantes.toLocaleString()}</td>
                                     <td class="text-right">${llamadasXMin}</td>
                                     <td class="text-center">
-                                        <div class="btn-action-group">
-                                            <button type="button" class="btn btn-start btn-start-campaign" data-campaign-id="${escapeHtml(String(campaignId))}" data-server="${escapeHtml(serverName)}" title="Iniciar campaña">
-                                                <i class="fas fa-play"></i>
+                                        <div class="btn-action-group acciones-fila">
+                                            <button type="button" class="btn-accion btn-start-campaign" data-campaign-id="${escapeHtml(String(campaignId))}" data-server="${escapeHtml(serverName)}" title="Iniciar campaña">
+                                                <i class="fas fa-play"></i> Iniciar
                                             </button>
-                                            <button type="button" class="btn btn-stop btn-stop-campaign" data-campaign-id="${escapeHtml(String(campaignId))}" data-server="${escapeHtml(serverName)}" title="Detener campaña">
-                                                <i class="fas fa-stop"></i>
+                                            <span class="separador"></span>
+                                            <button type="button" class="btn-accion peligro btn-stop-campaign" data-campaign-id="${escapeHtml(String(campaignId))}" data-server="${escapeHtml(serverName)}" title="Detener campaña">
+                                                <i class="fas fa-stop"></i> Detener
                                             </button>
-                                            <button type="button" class="btn btn-clear btn-clear-campaign" data-campaign-id="${escapeHtml(String(campaignId))}" data-server="${escapeHtml(serverName)}" title="Limpiar registros">
-                                                <i class="fas fa-broom"></i>
+                                            <button type="button" class="btn-accion peligro btn-clear-campaign" data-campaign-id="${escapeHtml(String(campaignId))}" data-server="${escapeHtml(serverName)}" title="Limpiar registros">
+                                                <i class="fas fa-broom"></i> Limpiar
                                             </button>
                                         </div>
                                     </td>
