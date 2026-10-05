@@ -6485,13 +6485,14 @@ def validar_consulta_ivr(query, excluir_ya_cargados=True):
     return resultado
 
 
-def _ivr_guardar_cargue(campana_id, campana_nombre, query, filas, destinos, estado, mensaje):
+def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, estado, mensaje):
     """Guarda el cargue y, si quedó cargado, sus registros (para sacar positivos)."""
     from database import IvrCargue, IvrCargueRegistro
     from services.estaq_service import DESTINO_CONTACTO
     cargue = IvrCargue(
         campana_id=str(campana_id) if campana_id else None,
         campana_nombre=campana_nombre,
+        tipo_marcado=tipo_marcado,
         enviados=len(filas) if estado == "cargado" else 0,
         consulta_sql=query,
         estado=estado,
@@ -6522,14 +6523,42 @@ def _ivr_init_bq():
 
 @app.route("/ivr/campanas", methods=["GET"])
 def ivr_campanas():
-    from services.estaq_service import CAMPOS_CAMPANA_DEFAULT, DESTINOS_CSV, DESTINO_CONTACTO
+    from services.estaq_service import (CAMPOS_CAMPANA_DEFAULT, CAMPOS_FIJOS_IVR, DESTINOS_CSV,
+                                        DESTINO_CONTACTO, TIPOS_MARCADO)
     hoy = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d")
     return render_template(
         "ivr/form.html",
-        defaults={**CAMPOS_CAMPANA_DEFAULT, "DiaInicio": hoy, "DiaFinal": hoy},
+        defaults={**CAMPOS_CAMPANA_DEFAULT, **CAMPOS_FIJOS_IVR, "DiaInicio": hoy, "DiaFinal": hoy},
         destinos=DESTINOS_CSV,
         destino_contacto=DESTINO_CONTACTO,
+        tipos_marcado=TIPOS_MARCADO,
     )
+
+
+@app.route("/api/ivr/opciones", methods=["GET"])
+def ivr_opciones():
+    """Colas destino y celulares de WhatsApp actuales de EstaQ (para doble y triple vía)."""
+    from services.estaq_service import EstaqClient
+    try:
+        opciones = EstaqClient().opciones_formulario()
+        return jsonify({"success": True, **opciones})
+    except Exception as exc:
+        logger.exception("Error leyendo opciones de EstaQ")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/ivr/plantillas-wp", methods=["GET"])
+def ivr_plantillas_wp():
+    """Plantillas de WhatsApp de un celular (triple vía)."""
+    from services.estaq_service import EstaqClient
+    celular = re.sub(r"\D", "", request.args.get("celular") or "")
+    if not celular:
+        return jsonify({"success": False, "message": "Falta el celular."}), 400
+    try:
+        return jsonify({"success": True, "plantillas": EstaqClient().plantillas_whatsapp(celular)})
+    except Exception as exc:
+        logger.exception("Error leyendo plantillas WhatsApp de EstaQ")
+        return jsonify({"success": False, "message": str(exc)}), 500
 
 
 @app.route("/api/ivr/validar", methods=["POST"])
@@ -6578,11 +6607,13 @@ def ivr_cargar():
     consulta y guarda el cargue en el historial.
     multipart/form-data:
       query, excluir_duplicados, campana_existente (opcional),
+      tipo_marcado (audio / doble_via / triple_via),
       campos (JSON con los campos de Campanna_Nueva.php),
       mapeo (JSON destino EstaQ -> columna de la consulta),
-      AudioInicial / AudioFinal (archivos .wav)
+      AudioInicial / AudioIVR / AudioFinal (archivos .wav)
     """
-    from services.estaq_service import EstaqClient, EstaqError, CAMPOS_AUDIO, construir_filas_estaq
+    from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO,
+                                        construir_filas_estaq, preparar_campos_tipo)
 
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
@@ -6591,6 +6622,9 @@ def ivr_cargar():
     query = (form.get("query") or "").strip().rstrip(";")
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
     campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
+    tipo_marcado = form.get("tipo_marcado") or "audio"
+    if tipo_marcado not in TIPOS_MARCADO:
+        return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
     try:
         campos = json.loads(form.get("campos") or "{}")
         mapeo = json.loads(form.get("mapeo") or "{}")
@@ -6605,8 +6639,11 @@ def ivr_cargar():
         archivo = request.files.get(campo)
         if archivo and archivo.filename:
             audios[campo] = (archivo.filename, archivo.read())
-    if not campana_existente and campos.get("Tipo", "Audio") == "Audio" and "AudioInicial" not in audios:
-        return jsonify({"success": False, "message": "Una campaña de Audio necesita el audio inicial."}), 400
+    if not campana_existente:
+        try:
+            campos = preparar_campos_tipo(tipo_marcado, campos, audios)
+        except EstaqError as exc:
+            return jsonify({"success": False, "message": str(exc)}), 400
 
     try:
         # 1. Consulta + validación propia del IVR
@@ -6639,13 +6676,13 @@ def ivr_cargar():
         cargue = cliente.subir_registros(campana_id, filas, destinos)
         total = cliente.total_registros(campana_id)
     except Exception as exc:
-        _ivr_guardar_cargue(campana_id, campana_nombre, query, filas, destinos, "error", str(exc))
+        _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, "error", str(exc))
         if isinstance(exc, EstaqError):
             return jsonify({"success": False, "message": str(exc)}), 400
         logger.exception("Error en cargue IVR EstaQ")
         return jsonify({"success": False, "message": str(exc)}), 500
 
-    historial = _ivr_guardar_cargue(campana_id, campana_nombre, query, filas, destinos,
+    historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos,
                                     "cargado", cargue["mensaje"])
     logger_programacion.info(
         f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
@@ -6656,6 +6693,7 @@ def ivr_cargar():
         "cargue_id": historial.id,
         "campana_id": campana_id,
         "campana_creada": creada,
+        "tipo_marcado": tipo_marcado,
         "records_fetched": v["total_consulta"],
         "records_sent": cargue["enviados"],
         "records_blocked": v["lista_negra"],

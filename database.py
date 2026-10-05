@@ -475,6 +475,7 @@ class IvrCargue(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     campana_id = db.Column(db.String(20), nullable=True, index=True)
     campana_nombre = db.Column(db.String(200), nullable=True)
+    tipo_marcado = db.Column(db.String(20), nullable=True)  # audio / doble_via / triple_via
     fecha = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
     enviados = db.Column(db.Integer, default=0)
     consulta_sql = db.Column(db.Text, nullable=True)
@@ -488,6 +489,7 @@ class IvrCargue(db.Model):
             "id": self.id,
             "campana_id": self.campana_id,
             "campana_nombre": self.campana_nombre,
+            "tipo_marcado": self.tipo_marcado or "",
             "fecha": self.fecha.strftime("%Y-%m-%d %H:%M:%S") if self.fecha else "",
             "enviados": self.enviados,
             "estado": self.estado,

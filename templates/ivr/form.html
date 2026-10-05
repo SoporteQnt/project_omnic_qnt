@@ -90,16 +90,21 @@
 
           <div id="boxNueva">
             <div class="sms-field">
+              <label>Tipo de marcado <span class="text-danger">*</span></label>
+              <select class="form-control form-control-sm" id="tipoMarcado" style="max-width:360px;">
+                {% for clave, tipo in tipos_marcado.items() %}
+                <option value="{{ clave }}" data-remarcar="{{ tipo.remarcar | join(',') }}"{% if clave == 'audio' %} selected{% endif %}>{{ tipo.etiqueta }}</option>
+                {% endfor %}
+              </select>
+              <div class="sms-help"><span id="ayudaTipo"></span></div>
+            </div>
+            <div class="sms-field">
               <label>Nombre de la campaña <span class="text-danger">*</span></label>
               <input class="form-control form-control-sm" data-campo="Nombre" id="nombreCampana"
                      placeholder="CLIENTE_SEGMENTO_IVR_AAAAMMDD_HHMM">
               <div class="sms-help"><span>Formato: <code>&lt;CLIENTE&gt;_&lt;SEGMENTO&gt;_IVR_&lt;AAAAMMDD&gt;_&lt;HHMM&gt;</code>, por ejemplo <code>RBK_LOCALIZADOS_IVR_20261005_1100</code>. EstaQ no acepta dos campañas con el mismo nombre.</span></div>
             </div>
             <div class="ivr-grid">
-              <div class="sms-field"><label>Tipo de campaña</label>
-                <select class="form-control form-control-sm" data-campo="Tipo" disabled title="Por ahora solo Audio">
-                  <option value="Audio" selected>Audio</option>
-                </select></div>
               <div class="sms-field"><label>Día inicio <span class="text-danger">*</span></label>
                 <input type="date" class="form-control form-control-sm" data-campo="DiaInicio" value="{{ defaults.DiaInicio }}" required></div>
               <div class="sms-field"><label>Día final <span class="text-danger">*</span></label>
@@ -116,24 +121,6 @@
                 <input type="number" min="0" max="30" class="form-control form-control-sm" data-campo="TiempoRemarcar" value="{{ defaults.TiempoRemarcar }}"></div>
               <div class="sms-field"><label>Tiempo de ring (seg)</label>
                 <input type="number" min="1" max="90" class="form-control form-control-sm" data-campo="TiempoDial" value="{{ defaults.TiempoDial }}"></div>
-              <div class="sms-field"><label>Tipo de marcador</label>
-                <select class="form-control form-control-sm" data-campo="TipoMarcador">
-                  <option value="Automatico" selected>Automático</option>
-                  <option value="Manual">Manual</option>
-                </select></div>
-              <div class="sms-field"><label>Clase de campaña</label>
-                <select class="form-control form-control-sm" data-campo="SubTipo">
-                  <option value="SALIDA">Salida</option>
-                  <option value="SALIDA SIN NUMEROS">Salida sin números</option>
-                  <option value="ENTRADA">Entrada</option>
-                  <option value="AMBAS" selected>Ambas</option>
-                  <option value="Cartera">Cartera</option>
-                </select></div>
-              <div class="sms-field"><label>Detecta buzón</label>
-                <select class="form-control form-control-sm" data-campo="DetectaBuzon">
-                  <option value="SI" selected>Sí</option>
-                  <option value="NO">No</option>
-                </select></div>
               <div class="sms-field"><label>Avance de registros</label>
                 <select class="form-control form-control-sm" data-campo="ModoAvanceRegistro">
                   <option value="CALIFICAR_ANTES" selected>Calificar antes</option>
@@ -153,15 +140,42 @@
                 <label style="font-weight:normal;margin:0;"><input type="checkbox" data-campo="EstadoRemarcar{{ num }}"> {{ etiqueta }}</label>
                 {% endfor %}
               </div>
-              <div class="sms-help"><span>"Marcado no contestado" siempre se remarca.</span></div>
+              <div class="sms-help"><span>"Marcado no contestado" siempre se remarca. Al cambiar el tipo de marcado se marcan los de ese tipo; se pueden cambiar.</span></div>
             </div>
             <div class="sms-field">
-              <label>URL CRM</label>
-              <input class="form-control form-control-sm" data-campo="URL_Adminfo" value="{{ defaults.URL_Adminfo }}">
+              <label>Fijos para todas las campañas IVR</label>
+              <div class="sms-help"><span>
+                Tipo de marcador: <code>{{ defaults.TipoMarcador }}</code> ·
+                Clase: <code>{{ defaults.SubTipo }}</code> ·
+                Detecta buzón: <code>{{ defaults.DetectaBuzon }}</code> ·
+                URL CRM: <code>{{ defaults.URL_Adminfo }}</code>
+              </span></div>
             </div>
+
+            <!-- Doble y triple vía: cola a la que pasa quien marca 1 -->
+            <div class="ivr-grid" id="boxCola" style="display:none;">
+              <div class="sms-field"><label>Cola destino <span class="text-danger">*</span></label>
+                <select class="form-control form-control-sm" data-campo="ColaDestino" id="colaDestino">
+                  <option value="">Cargando colas de EstaQ...</option>
+                </select></div>
+            </div>
+            <!-- Triple vía: WhatsApp -->
+            <div class="ivr-grid" id="boxWhatsapp" style="display:none;">
+              <div class="sms-field"><label>Celular WhatsApp <span class="text-danger">*</span></label>
+                <select class="form-control form-control-sm" data-campo="WPDesde" id="wpDesde">
+                  <option value="">Cargando celulares de EstaQ...</option>
+                </select></div>
+              <div class="sms-field"><label>Plantilla WhatsApp <span class="text-danger">*</span></label>
+                <select class="form-control form-control-sm" data-campo="WPDestino" id="wpDestino">
+                  <option value="">Elige primero el celular</option>
+                </select></div>
+            </div>
+
             <div class="ivr-grid">
               <div class="sms-field"><label>Audio a reproducir (.wav) <span class="text-danger">*</span></label>
                 <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioInicial"></div>
+              <div class="sms-field" id="boxAudioIVR" style="display:none;"><label><span id="labelAudioIVR">Audio IVR</span> (.wav) <span class="text-danger">*</span></label>
+                <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioIVR"></div>
               <div class="sms-field"><label>Audio final (.wav)</label>
                 <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioFinal"></div>
             </div>
@@ -254,6 +268,70 @@
   };
 
   let validado = false;
+
+  // ══════════════════════════════════════════════════════════════════
+  // TIPO DE MARCADO: Audio / Doble vía / Triple vía
+  // ══════════════════════════════════════════════════════════════════
+  const tipoMarcado = document.getElementById('tipoMarcado');
+  const AYUDA_TIPO = {
+    audio: 'El cliente escucha el audio.',
+    doble_via: 'El cliente escucha el audio y marca 1 para comunicarse con un asesor (pasa a la cola destino).',
+    triple_via: 'Como doble vía, y además puede marcar la opción de WhatsApp (se le envía la plantilla).',
+  };
+  let opcionesCargadas = false;
+
+  function llenarOpciones(select, opciones, vacio) {
+    select.innerHTML = '';
+    select.add(new Option(vacio, ''));
+    opciones.forEach(([valor, etiqueta]) => select.add(new Option(etiqueta, valor)));
+  }
+
+  async function cargarOpcionesEstaq() {
+    if (opcionesCargadas) return;
+    try {
+      const resp = await fetch('/api/ivr/opciones');
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message || 'No se pudieron leer las colas de EstaQ');
+      llenarOpciones(document.getElementById('colaDestino'), data.ColaDestino || [], '— Elige la cola —');
+      llenarOpciones(document.getElementById('wpDesde'), data.WPDesde || [], '— Elige el celular —');
+      opcionesCargadas = true;
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  }
+
+  document.getElementById('wpDesde').addEventListener('change', async (e) => {
+    const destino = document.getElementById('wpDestino');
+    if (!e.target.value) { llenarOpciones(destino, [], 'Elige primero el celular'); return; }
+    llenarOpciones(destino, [], 'Cargando plantillas...');
+    try {
+      const resp = await fetch('/api/ivr/plantillas-wp?celular=' + encodeURIComponent(e.target.value));
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message || 'No se pudieron leer las plantillas');
+      llenarOpciones(destino, data.plantillas, data.plantillas.length ? '— Elige la plantilla —' : 'Ese celular no tiene plantillas');
+    } catch (err) {
+      llenarOpciones(destino, [], 'Error leyendo plantillas');
+      showToast(err.message, 'danger');
+    }
+  });
+
+  function aplicarTipoMarcado() {
+    const tipo = tipoMarcado.value;
+    const conCola = tipo !== 'audio';
+    document.getElementById('ayudaTipo').textContent = AYUDA_TIPO[tipo] || '';
+    document.getElementById('boxCola').style.display = conCola ? '' : 'none';
+    document.getElementById('boxAudioIVR').style.display = conCola ? '' : 'none';
+    document.getElementById('boxWhatsapp').style.display = tipo === 'triple_via' ? '' : 'none';
+    document.getElementById('labelAudioIVR').textContent =
+      tipo === 'triple_via' ? 'Audio IVR ("marca 1 asesor, marca 2 WhatsApp")' : 'Audio IVR ("marca 1 y comunícate")';
+    const remarcar = (tipoMarcado.selectedOptions[0].dataset.remarcar || '').split(',').filter(Boolean);
+    for (let i = 1; i <= 6; i++) {
+      document.querySelector(`[data-campo="EstadoRemarcar${i}"]`).checked = remarcar.includes(String(i));
+    }
+    if (conCola) cargarOpcionesEstaq();
+  }
+  tipoMarcado.addEventListener('change', aplicarTipoMarcado);
+  aplicarTipoMarcado();
 
   // Nombre sugerido: CLIENTE_SEGMENTO_IVR_AAAAMMDD_HHMM (se edita cliente y segmento).
   (function sugerirNombre() {
@@ -387,20 +465,30 @@
       if (!id) { showToast('Escribe el ID de la campaña existente', 'warning'); return; }
       fd.append('campana_existente', id);
     } else {
-      const campos = { Tipo: 'Audio' };
+      const tipo = tipoMarcado.value;
+      const campos = {};
       const invalido = Array.from(document.querySelectorAll('#boxNueva input[data-campo]')).find(el => !el.checkValidity());
       if (invalido) { invalido.reportValidity(); return; }
       document.querySelectorAll('#boxNueva [data-campo]').forEach(el => {
         campos[el.dataset.campo] = el.type === 'checkbox' ? (el.checked ? 'on' : '') : el.value;
       });
-      campos.Tipo = 'Audio';
       if (!campos.Nombre.trim()) { showToast('El nombre de la campaña es obligatorio', 'warning'); return; }
       if (/^CLIENTE_SEGMENTO_/.test(campos.Nombre)) { showToast('Cambia CLIENTE y SEGMENTO en el nombre (ej. RBK_LOCALIZADOS_...)', 'warning'); return; }
       if (!campos.HoraInicio || !campos.HoraFinal) { showToast('Define hora de inicio y fin', 'warning'); return; }
       const audio = document.getElementById('AudioInicial').files[0];
-      if (!audio) { showToast('Selecciona el audio inicial', 'warning'); return; }
+      if (!audio) { showToast('Selecciona el audio a reproducir', 'warning'); return; }
+      const audioIVR = document.getElementById('AudioIVR').files[0];
+      if (tipo !== 'audio') {
+        if (!campos.ColaDestino) { showToast('Elige la cola destino', 'warning'); return; }
+        if (!audioIVR) { showToast('Selecciona el audio IVR', 'warning'); return; }
+      }
+      if (tipo === 'triple_via' && (!campos.WPDesde || !campos.WPDestino)) {
+        showToast('Elige el celular y la plantilla de WhatsApp', 'warning'); return;
+      }
+      fd.append('tipo_marcado', tipo);
       fd.append('campos', JSON.stringify(campos));
       fd.append('AudioInicial', audio);
+      if (tipo !== 'audio') fd.append('AudioIVR', audioIVR);
       const audioFinal = document.getElementById('AudioFinal').files[0];
       if (audioFinal) fd.append('AudioFinal', audioFinal);
     }

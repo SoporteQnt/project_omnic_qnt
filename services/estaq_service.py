@@ -78,9 +78,75 @@ MAX_COLUMNAS_CSV = 19  # campo0..campo18
 DESTINO_CONTACTO = "Info 1"
 COLUMNA_CONTACTO = "Contacto__c"
 
+# Valores fijos para todas las campañas IVR (no se editan en la pantalla).
+CAMPOS_FIJOS_IVR = {
+    "URL_Adminfo": "https://bpm.qnt.com.co/Web/Management/GetInfoContact.aspx?id=",
+    "TipoMarcador": "Automatico",
+    "SubTipo": "AMBAS",
+    "DetectaBuzon": "SI",
+}
+
+# Tipos de marcado de la pantalla IVR.
+#   tipo_estaq: valor del <select name="Tipo"> de EstaQ.
+#   audios / campos: obligatorios para ese tipo.
+#   remarcar: EstadoRemarcar marcados por defecto ("Marcado no contestado" siempre se remarca).
+# En EstaQ "Cola con Opcion" (ColaOpcion) muestra la cola destino y el WhatsApp:
+# doble vía usa solo la cola; triple vía, cola + celular y plantilla de WhatsApp.
+TIPOS_MARCADO = {
+    "audio": {
+        "etiqueta": "Audio",
+        "tipo_estaq": "Audio",
+        "audios": ["AudioInicial"],
+        "campos": [],
+        "remarcar": [],
+    },
+    "doble_via": {
+        "etiqueta": "Doble vía (marca 1 para un asesor)",
+        "tipo_estaq": "ColaOpcion",
+        "audios": ["AudioInicial", "AudioIVR"],
+        "campos": ["ColaDestino"],
+        "remarcar": [1, 2, 4, 5],
+    },
+    "triple_via": {
+        "etiqueta": "Triple vía (asesor o WhatsApp)",
+        "tipo_estaq": "ColaOpcion",
+        "audios": ["AudioInicial", "AudioIVR"],
+        "campos": ["ColaDestino", "WPDesde", "WPDestino"],
+        "remarcar": [1, 2, 4, 5],
+    },
+}
+
+NOMBRES_CAMPOS = {
+    "AudioInicial": "el audio a reproducir",
+    "AudioIVR": "el audio IVR (marca 1...)",
+    "ColaDestino": "la cola destino",
+    "WPDesde": "el celular de WhatsApp",
+    "WPDestino": "la plantilla de WhatsApp",
+}
+
 
 class EstaqError(Exception):
     pass
+
+
+def preparar_campos_tipo(tipo_marcado: str, campos: dict, audios: dict) -> dict:
+    """
+    Aplica el tipo de marcado: pone el Tipo de EstaQ y los campos fijos, y
+    revisa que estén los audios y campos obligatorios de ese tipo.
+    Los campos de cola/WhatsApp que el tipo no usa se envían vacíos.
+    """
+    tipo = TIPOS_MARCADO.get(tipo_marcado)
+    if not tipo:
+        raise EstaqError(f"Tipo de marcado no válido: {tipo_marcado!r}.")
+    datos = {**campos, **CAMPOS_FIJOS_IVR, "Tipo": tipo["tipo_estaq"]}
+    for campo in ("ColaDestino", "WPDesde", "WPDestino"):
+        if campo not in tipo["campos"]:
+            datos[campo] = ""
+    faltan = [c for c in tipo["audios"] if not audios.get(c)]
+    faltan += [c for c in tipo["campos"] if not str(datos.get(c) or "").strip()]
+    if faltan:
+        raise EstaqError(f"{tipo['etiqueta']}: falta {', '.join(NOMBRES_CAMPOS.get(c, c) for c in faltan)}.")
+    return datos
 
 
 def get_estaq_config() -> dict:
@@ -100,6 +166,15 @@ def get_estaq_config() -> dict:
 def _texto_plano(fragmento: str) -> str:
     sin_tags = re.sub(r"<[^>]+>", " ", fragmento)
     return re.sub(r"\s+", " ", html.unescape(sin_tags)).strip()
+
+
+def _opciones_select(pagina: str, nombre: str) -> list:
+    """[(valor, etiqueta)] de un <select name=nombre>, sin la opción vacía."""
+    m = re.search(r"<select[^>]*name=['\"]?%s['\"]?[^>]*>(.*?)</select>" % re.escape(nombre), pagina, re.S | re.I)
+    if not m:
+        return []
+    opciones = re.findall(r"<option[^>]*value=['\"]?([^'\">]*)['\"]?[^>]*>(.*?)</option>", m.group(1), re.S | re.I)
+    return [(v.strip(), _texto_plano(t)) for v, t in opciones if v.strip()]
 
 
 class EstaqClient:
@@ -134,6 +209,25 @@ class EstaqClient:
     def _asegurar_login(self):
         if not self.logged_in:
             self.login()
+
+    # ------------------------------------------------- listas del formulario
+    def opciones_formulario(self) -> dict:
+        """
+        Opciones actuales de los <select> de Campanna_Nueva.php que usa el IVR:
+        {"ColaDestino": [(valor, etiqueta), ...], "WPDesde": [...]}. Sin la opción vacía.
+        """
+        self._asegurar_login()
+        r = self.session.get(self._url("Campanna_Nueva.php"), timeout=60)
+        return {nombre: _opciones_select(r.text, nombre) for nombre in ("ColaDestino", "WPDesde")}
+
+    def plantillas_whatsapp(self, celular: str) -> list:
+        """Plantillas de WhatsApp de un celular (lo mismo que pide la página al elegir el celular)."""
+        self._asegurar_login()
+        r = self.session.post(self._url("Campanna_Nueva.php"), data={"celularWP": str(celular)},
+                              headers={"X-Requested-With": "XMLHttpRequest",
+                                       "Referer": self._url("Campanna_Nueva.php")}, timeout=60)
+        opciones = re.findall(r"<option[^>]*value=['\"]?([^'\">]*)['\"]?[^>]*>(.*?)</option>", r.text, re.S | re.I)
+        return [(v.strip(), _texto_plano(t)) for v, t in opciones if v.strip()]
 
     # -------------------------------------------------------------- campañas
     def buscar_campanas(self, nombre: str) -> list:
