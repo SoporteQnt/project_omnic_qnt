@@ -1350,15 +1350,21 @@ def polling_estados_sms():
 #  POLLING DE ESTADOS SMS - CADA 10 MINUTOS
 # ==================================================
 
-scheduler.add_job(
-    polling_estados_sms,
-    trigger=IntervalTrigger(minutes=1),  
-    id="sms_polling_estados",
-    replace_existing=True,
-    next_run_time=datetime.now() + timedelta(seconds=60)  # Primera en 60s
-)
+# En una copia de prueba (WOLKVOX_COPIA_PRUEBA=1) no se programa: el polling
+# actualiza en BigQuery los estados de los SMS de producción.
+from modo_prueba import es_copia_prueba
 
-logger.info("✅ Polling de estados SMS programado cada 10 minutos")
+if es_copia_prueba():
+    logger.warning("🧪 WOLKVOX_COPIA_PRUEBA=1: no se programa el polling de estados SMS.")
+else:
+    scheduler.add_job(
+        polling_estados_sms,
+        trigger=IntervalTrigger(minutes=10),
+        id="sms_polling_estados",
+        replace_existing=True,
+        next_run_time=datetime.now() + timedelta(seconds=60)  # Primera en 60s
+    )
+    logger.info("✅ Polling de estados SMS programado cada 10 minutos")
 
 
 # ========== INICIALIZAR SCHEDULER ==========
