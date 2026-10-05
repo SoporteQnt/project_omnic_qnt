@@ -54,9 +54,6 @@
             <a href="/saludos-robot" class="sidebar-link {% if current_endpoint == 'saludos_robot_pagina' %}active{% endif %}">
                 <i class="fas fa-comment-dots nav-icon"></i> Saludos robot
             </a>
-            <a href="/ivr/campanas" class="sidebar-link {% if current_endpoint and current_endpoint.startswith('ivr_') %}active{% endif %}">
-                <i class="fas fa-voicemail nav-icon"></i> Campañas IVR
-            </a>
 
             
             <div class="sidebar-section">PARAMETRIZACIÓN</div>
@@ -71,6 +68,9 @@
             </a>
             <a href="/config-mensajes" class="sidebar-link {% if current_endpoint == 'config_mensajes' %}active{% endif %}">
                 <i class="fas fa-envelope nav-icon"></i> Configuración Mensajes
+            </a>
+            <a href="/ivr/campanas" class="sidebar-link {% if current_endpoint and current_endpoint.startswith('ivr_') %}active{% endif %}">
+                <i class="fas fa-voicemail nav-icon"></i> Campañas IVR
             </a>
             <a href="/reportes" class="sidebar-link {% if current_endpoint == 'reportes' %}active{% endif %}">
                 <i class="fas fa-chart-bar nav-icon"></i> Reportes
