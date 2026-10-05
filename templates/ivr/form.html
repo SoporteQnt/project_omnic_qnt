@@ -133,14 +133,14 @@
                   {% endfor %}
                 </select></div>
             </div>
-            <div class="sms-field">
+            <div class="sms-field" id="boxRemarcar" style="display:none;">
               <label>Estados a remarcar</label>
               <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
                 {% for num, etiqueta in [(1, 'Máquina contestadora'), (2, 'Desconectado'), (3, 'Ocupado'), (4, 'Ingreso cola'), (5, 'Contesta sin procesar'), (6, 'Efectiva primer T2S')] %}
                 <label style="font-weight:normal;margin:0;"><input type="checkbox" data-campo="EstadoRemarcar{{ num }}"> {{ etiqueta }}</label>
                 {% endfor %}
               </div>
-              <div class="sms-help"><span>"Marcado no contestado" siempre se remarca. Al cambiar el tipo de marcado se marcan los de ese tipo; se pueden cambiar.</span></div>
+              <div class="sms-help"><span>"Marcado no contestado" siempre se remarca. Vienen marcados los de doble y triple vía; se pueden cambiar. Audio no remarca estados.</span></div>
             </div>
             <div class="sms-field">
               <label>Fijos para todas las campañas IVR</label>
@@ -309,6 +309,8 @@
       const data = await resp.json();
       if (!data.success) throw new Error(data.message || 'No se pudieron leer las plantillas');
       llenarOpciones(destino, data.plantillas, data.plantillas.length ? '— Elige la plantilla —' : 'Ese celular no tiene plantillas');
+      // Como en EstaQ: queda seleccionada la primera plantilla del celular (se puede cambiar).
+      if (data.plantillas.length) destino.value = data.plantillas[0][0];
     } catch (err) {
       llenarOpciones(destino, [], 'Error leyendo plantillas');
       showToast(err.message, 'danger');
@@ -322,6 +324,7 @@
     document.getElementById('boxCola').style.display = conCola ? '' : 'none';
     document.getElementById('boxAudioIVR').style.display = conCola ? '' : 'none';
     document.getElementById('boxWhatsapp').style.display = tipo === 'triple_via' ? '' : 'none';
+    document.getElementById('boxRemarcar').style.display = conCola ? '' : 'none';
     document.getElementById('labelAudioIVR').textContent =
       tipo === 'triple_via' ? 'Audio IVR ("marca 1 asesor, marca 2 WhatsApp")' : 'Audio IVR ("marca 1 y comunícate")';
     const remarcar = (tipoMarcado.selectedOptions[0].dataset.remarcar || '').split(',').filter(Boolean);

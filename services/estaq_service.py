@@ -89,7 +89,8 @@ CAMPOS_FIJOS_IVR = {
 # Tipos de marcado de la pantalla IVR.
 #   tipo_estaq: valor del <select name="Tipo"> de EstaQ.
 #   audios / campos: obligatorios para ese tipo.
-#   remarcar: EstadoRemarcar marcados por defecto ("Marcado no contestado" siempre se remarca).
+#   remarcar: EstadoRemarcar marcados por defecto ("Marcado no contestado" siempre se remarca);
+#             vacío = el tipo no remarca estados y no se envía ninguno.
 # En EstaQ "Cola con Opcion" (ColaOpcion) muestra la cola destino y el WhatsApp:
 # doble vía usa solo la cola; triple vía, cola + celular y plantilla de WhatsApp.
 TIPOS_MARCADO = {
@@ -141,6 +142,10 @@ def preparar_campos_tipo(tipo_marcado: str, campos: dict, audios: dict) -> dict:
     datos = {**campos, **CAMPOS_FIJOS_IVR, "Tipo": tipo["tipo_estaq"]}
     for campo in ("ColaDestino", "WPDesde", "WPDestino"):
         if campo not in tipo["campos"]:
+            datos[campo] = ""
+    if not tipo["remarcar"]:
+        # Audio no remarca estados: los EstadoRemarcar no se envían.
+        for campo in CHECKBOXES_CAMPANA:
             datos[campo] = ""
     faltan = [c for c in tipo["audios"] if not audios.get(c)]
     faltan += [c for c in tipo["campos"] if not str(datos.get(c) or "").strip()]
