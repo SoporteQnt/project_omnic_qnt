@@ -181,7 +181,15 @@
           <button class="btn btn-primary" type="submit" id="btnCargar" disabled>
             <i class="fas fa-upload"></i> Crear campaña y cargar
           </button>
+          <span id="boxProgramar" style="display:inline-flex;align-items:center;gap:8px;margin-left:12px;">
+            <input type="datetime-local" class="form-control form-control-sm" id="fechaProgramada" style="width:auto;"
+                   title="Fecha y hora en que se crea la campaña y se carga (hora Colombia)">
+            <button class="btn btn-outline-secondary" type="button" id="btnProgramar" disabled>
+              <i class="fas fa-clock"></i> Programar
+            </button>
+          </span>
         </div>
+        <div class="sms-help" id="ayudaProgramar"><span>Programar: a esa hora se vuelve a correr la consulta, se crea la campaña con el nombre de ese día (empieza a esa hora y termina 19:00) y se cargan los registros. Se ven en <a href="/ivr/programaciones">Programaciones IVR</a>.</span></div>
       </form>
     </div>
   </div>
@@ -411,6 +419,7 @@
   function invalidar() {
     validado = false;
     btnCargar.disabled = true;
+    document.getElementById('btnProgramar').disabled = true;
     setStatus('idle', 'Sin validar');
   }
   queryEl.addEventListener('input', invalidar);
@@ -434,6 +443,7 @@
       document.getElementById('secMapeo').classList.remove('ivr-disabled');
       validado = data.a_enviar > 0;
       btnCargar.disabled = !validado;
+      document.getElementById('btnProgramar').disabled = !validado;
       setStatus(validado ? 'ok' : 'err', validado ? `${data.a_enviar} registros a cargar` : 'Sin registros a cargar');
     } catch (err) {
       invalidar();
@@ -451,6 +461,8 @@
     const existente = document.querySelector('input[name="modo"]:checked').value === 'existente';
     document.getElementById('boxExistente').style.display = existente ? '' : 'none';
     document.getElementById('boxNueva').style.display = existente ? 'none' : '';
+    document.getElementById('boxProgramar').style.display = existente ? 'none' : 'inline-flex';
+    document.getElementById('ayudaProgramar').style.display = existente ? 'none' : '';
     btnCargar.innerHTML = existente ? '<i class="fas fa-upload"></i> Cargar registros'
                                     : '<i class="fas fa-upload"></i> Crear campaña y cargar';
   }));
@@ -460,11 +472,13 @@
     resultContent.innerHTML = html;
   }
 
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!validado) { showToast('Valida la consulta primero', 'warning'); return; }
+  function modoExistente() {
+    return document.querySelector('input[name="modo"]:checked').value === 'existente';
+  }
 
-    const existente = document.querySelector('input[name="modo"]:checked').value === 'existente';
+  // Arma el FormData de /api/ivr/cargar y /api/ivr/programar; null si falta algo (ya avisó).
+  function armarFormulario(programar) {
+    const existente = !programar && modoExistente();
     const fd = new FormData();
     fd.append('query', queryEl.value.trim());
     fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
@@ -472,38 +486,51 @@
 
     const mapeo = {};
     document.querySelectorAll('#mapeo select').forEach(sel => { if (sel.value) mapeo[sel.dataset.destino] = sel.value; });
-    if (!mapeo['Telefono 1']) { showToast('Asigna la columna de Telefono 1', 'warning'); return; }
+    if (!mapeo['Telefono 1']) { showToast('Asigna la columna de Telefono 1', 'warning'); return null; }
     fd.append('mapeo', JSON.stringify(mapeo));
 
     if (existente) {
       const id = document.getElementById('campanaExistente').value.trim();
-      if (!id) { showToast('Escribe el ID de la campaña existente', 'warning'); return; }
+      if (!id) { showToast('Escribe el ID de la campaña existente', 'warning'); return null; }
       fd.append('campana_existente', id);
     } else {
       const tipo = tipoMarcado.value;
       const campos = {};
-      const invalido = Array.from(document.querySelectorAll('#boxNueva input[data-campo]')).find(el => !el.checkValidity());
-      if (invalido) { invalido.reportValidity(); return; }
+      // Al programar, el día y la hora los pone la fecha programada.
+      const invalido = Array.from(document.querySelectorAll('#boxNueva input[data-campo]'))
+        .filter(el => !programar || !['DiaInicio', 'DiaFinal', 'HoraInicio'].includes(el.dataset.campo))
+        .find(el => !el.checkValidity());
+      if (invalido) { invalido.reportValidity(); return null; }
       document.querySelectorAll('#boxNueva [data-campo]').forEach(el => {
         campos[el.dataset.campo] = el.type === 'checkbox' ? (el.checked ? 'on' : '') : el.value;
       });
-      if (!campos.Nombre.trim()) { showToast('El nombre de la campaña es obligatorio', 'warning'); return; }
-      if (!campos.HoraInicio) { showToast('Define la hora de inicio', 'warning'); return; }
+      if (!campos.Nombre.trim()) { showToast('El nombre de la campaña es obligatorio', 'warning'); return null; }
+      if (!programar && !campos.HoraInicio) { showToast('Define la hora de inicio', 'warning'); return null; }
       const audio = document.getElementById('AudioInicial').files[0];
-      if (!audio) { showToast('Selecciona el audio a reproducir', 'warning'); return; }
+      if (!audio) { showToast('Selecciona el audio a reproducir', 'warning'); return null; }
       const audioIVR = document.getElementById('AudioIVR').files[0];
       if (tipo !== 'audio') {
-        if (!campos.ColaDestino) { showToast('Elige la cola destino', 'warning'); return; }
-        if (!audioIVR) { showToast('Selecciona el audio IVR', 'warning'); return; }
+        if (!campos.ColaDestino) { showToast('Elige la cola destino', 'warning'); return null; }
+        if (!audioIVR) { showToast('Selecciona el audio IVR', 'warning'); return null; }
       }
       if (tipo === 'triple_via' && (!campos.WPDesde || !campos.WPDestino)) {
-        showToast('Elige el celular y la plantilla de WhatsApp', 'warning'); return;
+        showToast('Elige el celular y la plantilla de WhatsApp', 'warning'); return null;
       }
       fd.append('tipo_marcado', tipo);
       fd.append('campos', JSON.stringify(campos));
       fd.append('AudioInicial', audio);
       if (tipo !== 'audio') fd.append('AudioIVR', audioIVR);
     }
+    return fd;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!validado) { showToast('Valida la consulta primero', 'warning'); return; }
+
+    const existente = modoExistente();
+    const fd = armarFormulario(false);
+    if (!fd) return;
 
     const total = document.getElementById('statAEnviar').textContent;
     if (!confirm(`¿${existente ? 'Cargar' : 'Crear la campaña y cargar'} ${total} registros en EstaQ?`)) return;
@@ -535,6 +562,30 @@
     }
   });
 
+  const btnProgramar = document.getElementById('btnProgramar');
+  btnProgramar.addEventListener('click', async () => {
+    if (!validado) { showToast('Valida la consulta primero', 'warning'); return; }
+    const fecha = document.getElementById('fechaProgramada').value;
+    if (!fecha) { showToast('Elige la fecha y hora de la programación', 'warning'); return; }
+    const fd = armarFormulario(true);
+    if (!fd) return;
+    fd.append('fecha_programada', fecha);
+    if (!confirm(`¿Programar el cargue para ${fecha.replace('T', ' ')}? A esa hora se vuelve a correr la consulta.`)) return;
+    setLoading(btnProgramar, true);
+    try {
+      const data = await leerJson(await fetch('/api/ivr/programar', { method: 'POST', body: fd }));
+      if (!data.success) throw new Error(data.message || 'No se pudo programar');
+      const div = document.createElement('div');
+      div.textContent = data.message;
+      mostrarResultado(true, `<strong>🗓️ ${div.innerHTML}</strong> <a href="/ivr/programaciones">Ver programaciones</a>`);
+      showToast(data.message, 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      setLoading(btnProgramar, false);
+    }
+  });
+
   // ══════════════════════════════════════════════════════════════════
   // HISTORIAL DE CARGUES Y POSITIVOS
   // ══════════════════════════════════════════════════════════════════
@@ -559,6 +610,8 @@
       }
       data.cargues.forEach(c => {
         const tr = document.createElement('tr');
+        tr.id = 'cargue-' + c.id;
+        if (location.hash === '#cargue-' + c.id) tr.style.background = 'var(--primary-light)';
         tr.appendChild(celda(c.fecha));
         tr.appendChild(celda(c.campana_id ? `#${c.campana_id}${c.campana_nombre ? ' · ' + c.campana_nombre : ''}` : '—'));
         const tdTipo = celda(TIPO_TEXTO[c.tipo_marcado] || '—');
@@ -597,6 +650,8 @@
         tr.appendChild(tdAcc);
         historialBody.appendChild(tr);
       });
+      const marcado = location.hash && document.getElementById(location.hash.slice(1));
+      if (marcado) marcado.scrollIntoView({ block: 'center' });
     } catch (err) {
       historialBody.innerHTML = '';
       const tr = document.createElement('tr');

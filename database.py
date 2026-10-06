@@ -530,3 +530,48 @@ class IvrCargueRegistro(db.Model):
     contacto_id = db.Column(db.String(60), nullable=True, index=True)
     telefono = db.Column(db.String(20), nullable=True)
     nombre = db.Column(db.String(200), nullable=True)
+
+
+
+class ProgramacionIvr(db.Model):
+    """
+    Cargue IVR (EstaQ) programado para una fecha y hora (job ivr_programado_<id>).
+    Al ejecutarse vuelve a correr la consulta, crea la campaña con el nombre
+    armado ese día (HoraInicio = hora de ejecución, HoraFinal 19:00) y sube los registros.
+    """
+    __tablename__ = 'programaciones_ivr'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    nombre = db.Column(db.String(100), nullable=False)  # sin fecha: se agrega al ejecutar
+    tipo_marcado = db.Column(db.String(20), nullable=False, default='audio')
+    consulta_sql = db.Column(db.Text, nullable=False)
+    campos = db.Column(db.Text, nullable=False, default='{}')  # JSON: campos EstaQ + "_audios" (rutas .wav)
+    mapeo = db.Column(db.Text, nullable=False, default='{}')   # JSON: destino EstaQ -> columna
+    excluir_duplicados = db.Column(db.Boolean, default=True)
+    fecha_programada = db.Column(db.DateTime, nullable=False)  # naive, hora Colombia
+    estado = db.Column(db.String(20), default='pendiente')
+    # pendiente / ejecutando / completado / fallido / cancelado / bloqueado_copia
+    intentos = db.Column(db.Integer, default=0)
+    ultimo_error = db.Column(db.Text, nullable=True)
+    campana_id = db.Column(db.String(20), nullable=True)  # campaña creada (un reintento la reutiliza)
+    cargue_id = db.Column(db.Integer, nullable=True)      # IvrCargue que generó
+    usuario = db.Column(db.String(100), nullable=True)
+    fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
+    fecha_actualizacion = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+
+    def to_dict(self):
+        def fecha(valor):
+            return valor.strftime("%Y-%m-%d %H:%M") if valor else ""
+        return {
+            "id": self.id,
+            "nombre": self.nombre,
+            "tipo_marcado": self.tipo_marcado,
+            "fecha_programada": fecha(self.fecha_programada),
+            "estado": self.estado,
+            "intentos": self.intentos or 0,
+            "ultimo_error": self.ultimo_error or "",
+            "campana_id": self.campana_id or "",
+            "cargue_id": self.cargue_id,
+            "usuario": self.usuario or "",
+            "fecha_creacion": fecha(self.fecha_creacion),
+        }

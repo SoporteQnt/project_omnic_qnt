@@ -6791,6 +6791,296 @@ def ivr_cargue_resultados(cargue_id):
     })
 
 
+# ==================== PROGRAMACIONES IVR (ESTAQ) ====================
+# Mismo patrón que las programaciones de SMS y los correos programados:
+# un job por programación (ivr_programado_<id>, DateTrigger). Al ejecutarse se
+# vuelve a correr la consulta (datos del momento), se crea la campaña con el
+# nombre armado ese día y se suben los registros. Si falla EstaQ se reintenta
+# a los 10 minutos (máximo 2 intentos, como las programaciones de Wolkvox).
+
+IVR_CARPETA_AUDIOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "ivr")
+IVR_MAX_INTENTOS = 2
+IVR_ESPERA_REINTENTO = timedelta(minutes=10)
+
+
+class _IvrSinReintento(Exception):
+    """Error de la programación que no se arregla reintentando (horario, datos, configuración)."""
+
+
+def _ivr_job_id(prog_id):
+    return f"ivr_programado_{prog_id}"
+
+
+def agendar_programacion_ivr(prog, run_date=None):
+    """Registra (o reemplaza) el job de una programación IVR pendiente."""
+    job_id = _ivr_job_id(prog.id)
+    try:
+        scheduler.remove_job(job_id)
+    except Exception:
+        pass
+    if prog.estado != "pendiente":
+        return
+    fecha = run_date or prog.fecha_programada
+    if fecha.tzinfo is None:
+        fecha = COLOMBIA_TZ.localize(fecha)
+    ahora = datetime.now(COLOMBIA_TZ)
+    if fecha <= ahora:
+        fecha = ahora + timedelta(seconds=5)
+    scheduler.add_job(
+        ejecutar_programacion_ivr,
+        trigger=DateTrigger(run_date=fecha),
+        args=[prog.id],
+        id=job_id,
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+    logger_programacion.info(f"🗓️ Programación IVR #{prog.id} agendada para {fecha:%Y-%m-%d %H:%M}")
+
+
+def _ivr_audios_de_programacion(campos):
+    """Lee del disco los audios guardados al programar: {"AudioInicial": (nombre, bytes)}."""
+    audios = {}
+    for campo, ruta in (campos.get("_audios") or {}).items():
+        if not os.path.isfile(ruta):
+            raise _IvrSinReintento(f"No se encontró el audio guardado {ruta}.")
+        with open(ruta, "rb") as fh:
+            audios[campo] = (os.path.basename(ruta), fh.read())
+    return audios
+
+
+def ejecutar_programacion_ivr(prog_id):
+    """Ejecuta una programación IVR (lo llama el job ivr_programado_<id>)."""
+    from database import ProgramacionIvr
+    from modo_prueba import es_copia_prueba
+    from horario_contacto import motivo_fuera_de_horario
+    from services.estaq_service import (EstaqClient, EstaqError, construir_filas_estaq,
+                                        preparar_campos_tipo, armar_nombre_campana)
+
+    with app.app_context():
+        prog = db.session.get(ProgramacionIvr, prog_id)
+        if not prog or prog.estado != "pendiente":
+            return
+        etiqueta = f"Programación IVR #{prog.id} '{prog.nombre}'"
+
+        if es_copia_prueba():
+            prog.estado = "bloqueado_copia"
+            prog.ultimo_error = "Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): no se carga a EstaQ."
+            db.session.commit()
+            log_activity(f"🧪 {etiqueta}: saltada en la copia de prueba (no se carga a EstaQ).", "WARNING")
+            return
+
+        prog.estado = "ejecutando"
+        prog.intentos = (prog.intentos or 0) + 1
+        db.session.commit()
+        log_activity(f"📞 {etiqueta}: intento {prog.intentos} de {IVR_MAX_INTENTOS}")
+
+        filas, destinos = [], []
+        ahora = datetime.now(COLOMBIA_TZ)
+        hoy = ahora.strftime("%Y-%m-%d")
+        try:
+            # 1. Horario de contacto
+            motivo = motivo_fuera_de_horario(ahora)
+            if motivo:
+                raise _IvrSinReintento(motivo)
+
+            # 2. Consulta con datos del momento + validación del IVR
+            if not _ivr_init_bq():
+                raise RuntimeError("No se pudo inicializar BigQuery.")
+            try:
+                v = validar_consulta_ivr(prog.consulta_sql, excluir_ya_cargados=prog.excluir_duplicados)
+            except ValueError as exc:  # sin registros, sin columna de teléfono...
+                raise _IvrSinReintento(str(exc))
+            if not v["registros"]:
+                raise _IvrSinReintento("No quedan registros para cargar tras la validación.")
+            try:
+                filas, destinos = construir_filas_estaq(v["registros"], json.loads(prog.mapeo or "{}"))
+                campos = json.loads(prog.campos or "{}")
+                audios = _ivr_audios_de_programacion(campos)
+                campos = {k: val for k, val in campos.items() if not k.startswith("_")}
+                campos.update(DiaInicio=hoy, DiaFinal=hoy, HoraInicio=ahora.strftime("%H:%M"))
+                campos = preparar_campos_tipo(prog.tipo_marcado, campos, audios)
+            except EstaqError as exc:
+                raise _IvrSinReintento(str(exc))
+
+            # 3. Campaña (si un intento anterior ya la creó, se reutiliza) y cargue
+            cliente = EstaqClient()
+            cliente.login()
+            nombre = prog.nombre
+            if not prog.campana_id:
+                existentes = cliente.nombres_campanas(hoy)
+                try:
+                    nombre = armar_nombre_campana(prog.nombre, hoy, existentes)
+                except EstaqError as exc:
+                    raise _IvrSinReintento(str(exc))
+                campos["Nombre"] = nombre
+                prog.campana_id = cliente.crear_campana(campos, audios)
+                db.session.commit()
+            cargue = cliente.subir_registros(prog.campana_id, filas, destinos)
+        except Exception as exc:
+            db.session.rollback()
+            prog = db.session.get(ProgramacionIvr, prog_id)
+            mensaje = str(exc)
+            if prog.campana_id or filas:
+                _ivr_guardar_cargue(prog.campana_id, prog.nombre, prog.tipo_marcado, prog.consulta_sql,
+                                    filas, destinos, "error", mensaje,
+                                    usuario=prog.usuario, programacion_id=prog.id)
+            prog.ultimo_error = mensaje
+            reintentar = not isinstance(exc, _IvrSinReintento) and prog.intentos < IVR_MAX_INTENTOS
+            if reintentar:
+                prog.estado = "pendiente"
+                db.session.commit()
+                agendar_programacion_ivr(prog, run_date=datetime.now(COLOMBIA_TZ) + IVR_ESPERA_REINTENTO)
+                log_activity(f"⚠️ {etiqueta}: falló ({mensaje}). Reintento en 10 minutos.", "WARNING")
+            else:
+                prog.estado = "fallido"
+                db.session.commit()
+                log_activity(f"❌ {etiqueta}: fallida. {mensaje}", "ERROR")
+            if isinstance(exc, _IvrSinReintento):
+                logger_programacion.warning(f"IVR programado #{prog_id}: {mensaje}")
+            else:
+                logger_programacion.exception(f"IVR programado #{prog_id} falló")
+            return
+
+        historial = _ivr_guardar_cargue(prog.campana_id, nombre, prog.tipo_marcado, prog.consulta_sql,
+                                        filas, destinos, "cargado", cargue["mensaje"],
+                                        usuario=prog.usuario, programacion_id=prog.id)
+        prog = db.session.get(ProgramacionIvr, prog_id)
+        prog.estado = "completado"
+        prog.ultimo_error = None
+        prog.cargue_id = historial.id if historial else None
+        db.session.commit()
+        log_activity(f"✅ {etiqueta}: campaña #{prog.campana_id} '{nombre}' con {cargue['enviados']} registros.")
+
+
+def cargar_programaciones_ivr_al_iniciar():
+    """
+    Al arrancar la app: las que quedaron 'ejecutando' por un reinicio pasan a
+    fallido, y las pendientes se vuelven a agendar.
+    """
+    from database import ProgramacionIvr
+    with app.app_context():
+        try:
+            for prog in ProgramacionIvr.query.filter_by(estado="ejecutando").all():
+                prog.estado = "fallido"
+                prog.ultimo_error = "La app se reinició durante la ejecución"
+            db.session.commit()
+            pendientes = ProgramacionIvr.query.filter_by(estado="pendiente").all()
+            logger_programacion.info(f"🔁 Re-agendando {len(pendientes)} programaciones IVR pendientes")
+            for prog in pendientes:
+                agendar_programacion_ivr(prog)
+        except Exception as exc:
+            db.session.rollback()
+            logger_programacion.exception(f"Error cargando programaciones IVR: {exc}")
+
+
+@app.route("/api/ivr/programar", methods=["POST"])
+def ivr_programar():
+    """
+    Programa un cargue IVR en una campaña nueva. Mismo formulario que /api/ivr/cargar
+    más fecha_programada (AAAA-MM-DDTHH:MM, hora Colombia). Los audios se guardan
+    en uploads/ivr/<id>/.
+    """
+    from database import ProgramacionIvr
+    from horario_contacto import motivo_fuera_de_horario
+    from services.estaq_service import EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO, preparar_campos_tipo
+
+    form = request.form
+    query = (form.get("query") or "").strip().rstrip(";")
+    tipo_marcado = form.get("tipo_marcado") or "audio"
+    if not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+        return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
+    if tipo_marcado not in TIPOS_MARCADO:
+        return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
+    try:
+        campos = json.loads(form.get("campos") or "{}")
+        mapeo = json.loads(form.get("mapeo") or "{}")
+        fecha = datetime.strptime((form.get("fecha_programada") or "")[:16], "%Y-%m-%dT%H:%M")
+    except ValueError:
+        return jsonify({"success": False, "message": "Fecha, campos o mapeo con formato inválido."}), 400
+    if not mapeo.get("Telefono 1"):
+        return jsonify({"success": False, "message": "Asigna la columna de Telefono 1."}), 400
+    if fecha <= datetime.now(COLOMBIA_TZ).replace(tzinfo=None):
+        return jsonify({"success": False, "message": "La fecha programada ya pasó."}), 400
+    motivo = motivo_fuera_de_horario(fecha)
+    if motivo:
+        return jsonify({"success": False, "message": motivo}), 400
+
+    audios = {}
+    for campo in CAMPOS_AUDIO:
+        archivo = request.files.get(campo)
+        if archivo and archivo.filename:
+            audios[campo] = (archivo.filename, archivo.read())
+    # Misma revisión que al cargar, con la fecha y hora de la programación.
+    dia = fecha.strftime("%Y-%m-%d")
+    try:
+        preparar_campos_tipo(tipo_marcado, {**campos, "DiaInicio": dia, "DiaFinal": dia,
+                                            "HoraInicio": fecha.strftime("%H:%M")}, audios)
+    except EstaqError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+
+    campos = {k: v for k, v in campos.items() if k not in ("DiaInicio", "DiaFinal", "HoraInicio")}
+    prog = ProgramacionIvr(
+        nombre=re.sub(r"\s+", " ", campos.get("Nombre") or "").strip().upper(),
+        tipo_marcado=tipo_marcado,
+        consulta_sql=query,
+        mapeo=json.dumps(mapeo, ensure_ascii=False),
+        excluir_duplicados=(form.get("excluir_duplicados", "true").lower() == "true"),
+        fecha_programada=fecha,
+        usuario=(form.get("usuario") or "").strip() or None,
+    )
+    db.session.add(prog)
+    db.session.flush()  # para tener el id y la carpeta de los audios
+    carpeta = os.path.join(IVR_CARPETA_AUDIOS, str(prog.id))
+    os.makedirs(carpeta, exist_ok=True)
+    rutas = {}
+    for campo, (nombre_archivo, contenido) in audios.items():
+        ruta = os.path.join(carpeta, f"{campo}{os.path.splitext(nombre_archivo)[1] or '.wav'}")
+        with open(ruta, "wb") as fh:
+            fh.write(contenido)
+        rutas[campo] = ruta
+    prog.campos = json.dumps({**campos, "_audios": rutas}, ensure_ascii=False)
+    db.session.commit()
+    agendar_programacion_ivr(prog)
+    log_activity(f"🗓️ Programación IVR #{prog.id} '{prog.nombre}' para {fecha:%Y-%m-%d %H:%M}")
+    return jsonify({"success": True, "programacion": prog.to_dict(),
+                    "message": f"Programación #{prog.id} agendada para {fecha:%Y-%m-%d %H:%M}."})
+
+
+@app.route("/ivr/programaciones", methods=["GET"])
+def ivr_programaciones_pagina():
+    return render_template("ivr/programaciones.html")
+
+
+@app.route("/api/ivr/programaciones", methods=["GET"])
+def ivr_programaciones_lista():
+    from database import ProgramacionIvr, IvrCargue
+    progs = ProgramacionIvr.query.order_by(ProgramacionIvr.fecha_programada.desc()).limit(200).all()
+    enviados = {c.id: c.enviados for c in IvrCargue.query.filter(
+        IvrCargue.id.in_([p.cargue_id for p in progs if p.cargue_id])).all()}
+    datos = [{**p.to_dict(), "enviados": enviados.get(p.cargue_id)} for p in progs]
+    return jsonify({"success": True, "programaciones": datos})
+
+
+@app.route("/api/ivr/programaciones/<int:prog_id>/cancelar", methods=["POST"])
+def ivr_programacion_cancelar(prog_id):
+    from database import ProgramacionIvr
+    prog = db.session.get(ProgramacionIvr, prog_id)
+    if not prog:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    if prog.estado != "pendiente":
+        return jsonify({"success": False, "message": f"Solo se cancelan las pendientes (está {prog.estado})."}), 400
+    prog.estado = "cancelado"
+    db.session.commit()
+    try:
+        scheduler.remove_job(_ivr_job_id(prog.id))
+    except Exception:
+        pass
+    log_activity(f"🚫 Programación IVR #{prog.id} '{prog.nombre}' cancelada")
+    return jsonify({"success": True, "message": f"Programación #{prog.id} cancelada."})
+
+
+cargar_programaciones_ivr_al_iniciar()
+
 
 # ==================================================
 # 📊 FUNCIÓN: LEER DATOS DESDE SMSLOG

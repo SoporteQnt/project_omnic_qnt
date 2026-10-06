@@ -1,0 +1,209 @@
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Programaciones IVR{% endblock %}
+
+{% block page_title %}Programaciones IVR{% endblock %}
+{% block page_subtitle %}Cargues a EstaQ programados para una fecha y hora{% endblock %}
+
+{% block extra_css %}
+<style>
+  .table-card {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: 0 8px 30px rgba(31, 41, 102, 0.08);
+    overflow: hidden;
+  }
+  .table-card .card-header {
+    padding: 18px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    background: #FAFAFD;
+  }
+  .table-card .card-header h3 { margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-primary); }
+  .table-card .card-header h3 i { color: var(--primary); margin-right: 8px; }
+  .table-card .card-body { padding: 0; overflow-x: auto; }
+  .table-card .table { min-width: 1000px; }
+  .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .filter-bar select {
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 0.8rem;
+    background: white;
+    color: var(--text-primary);
+  }
+  .empty-state { text-align: center; padding: 60px 20px; color: var(--text-secondary); }
+  .empty-state i { font-size: 3rem; display: block; margin-bottom: 16px; opacity: 0.3; }
+  .col-error { max-width: 320px; white-space: normal; font-size: 0.8rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<div id="smsToastArea"></div>
+
+<div class="table-card">
+  <div class="card-header">
+    <h3><i class="fas fa-calendar-alt"></i> Programaciones IVR</h3>
+    <div class="filter-bar">
+      <select id="filtroEstado">
+        <option value="">Todos los estados</option>
+        <option value="pendiente">Pendiente</option>
+        <option value="ejecutando">Ejecutando</option>
+        <option value="completado">Completado</option>
+        <option value="fallido">Fallido</option>
+        <option value="cancelado">Cancelado</option>
+        <option value="bloqueado_copia">Bloqueado (copia)</option>
+      </select>
+      <button class="btn btn-outline-secondary btn-sm" id="btnRefrescar">
+        <i class="fas fa-sync-alt"></i> Refrescar
+      </button>
+      <a href="/ivr/campanas" class="btn btn-primary btn-sm">
+        <i class="fas fa-plus"></i> Nueva
+      </a>
+    </div>
+  </div>
+  <div class="card-body" id="lista">
+    <div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Cargando programaciones...</p></div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function() {
+  'use strict';
+
+  const lista = document.getElementById('lista');
+  const filtroEstado = document.getElementById('filtroEstado');
+  let programaciones = [];
+
+  const TIPO_TEXTO = { audio: 'Audio', doble_via: 'Doble vía', triple_via: 'Triple vía' };
+  const ESTADOS = {
+    pendiente: ['badge-warning', 'fa-hourglass-half', 'Pendiente'],
+    ejecutando: ['badge-primary', 'fa-play-circle', 'Ejecutando'],
+    completado: ['badge-success', 'fa-check-double', 'Completado'],
+    fallido: ['badge-danger', 'fa-times-circle', 'Fallido'],
+    cancelado: ['badge-secondary', 'fa-ban', 'Cancelado'],
+    bloqueado_copia: ['badge-secondary', 'fa-flask', 'Bloqueado (copia)'],
+  };
+
+  function showToast(message, type) {
+    const area = document.getElementById('smsToastArea');
+    const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    toast.innerHTML = `<span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span>
+      <div class="content"></div><button class="close-btn" onclick="this.parentElement.remove()">&times;</button>`;
+    toast.querySelector('.content').textContent = message;
+    area.appendChild(toast);
+    setTimeout(() => toast.remove(), 6000);
+  }
+
+  async function leerJson(resp) {
+    const texto = await resp.text();
+    try { return JSON.parse(texto); }
+    catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}). Revisa la consola de la app.`); }
+  }
+
+  function celda(texto, clase) {
+    const td = document.createElement('td');
+    td.textContent = texto ?? '';
+    if (clase) td.className = clase;
+    return td;
+  }
+
+  function boton(icono, texto, clase, accion) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn-accion' + (clase ? ' ' + clase : '');
+    b.innerHTML = `<i class="fas ${icono}"></i> `;
+    b.appendChild(document.createTextNode(texto));
+    b.addEventListener('click', accion);
+    return b;
+  }
+
+  function pintar() {
+    const estado = filtroEstado.value;
+    const filas = programaciones.filter(p => !estado || p.estado === estado);
+    if (!filas.length) {
+      lista.innerHTML = '<div class="empty-state"><i class="fas fa-calendar-times"></i><p>No hay programaciones IVR.</p></div>';
+      return;
+    }
+    const tabla = document.createElement('table');
+    tabla.className = 'table';
+    tabla.innerHTML = `<thead><tr><th>ID</th><th>Nombre</th><th>Tipo</th><th>Fecha programada</th><th>Estado</th>
+      <th>Campaña</th><th>Registros</th><th>Responsable</th><th>Error</th><th>Acciones</th></tr></thead>`;
+    const tbody = document.createElement('tbody');
+    filas.forEach(p => {
+      const tr = document.createElement('tr');
+      tr.appendChild(celda('#' + p.id));
+      tr.appendChild(celda(p.nombre));
+      tr.appendChild(celda(TIPO_TEXTO[p.tipo_marcado] || p.tipo_marcado));
+      tr.appendChild(celda(p.fecha_programada));
+      const tdEstado = document.createElement('td');
+      const [clase, icono, texto] = ESTADOS[p.estado] || ['badge-secondary', 'fa-question', p.estado];
+      tdEstado.innerHTML = `<span class="badge ${clase}"><i class="fas ${icono}"></i> </span>`;
+      tdEstado.firstChild.appendChild(document.createTextNode(texto));
+      if (p.intentos > 1) tdEstado.appendChild(Object.assign(document.createElement('div'),
+        { className: 'text-muted small', textContent: `${p.intentos} intentos` }));
+      tr.appendChild(tdEstado);
+      tr.appendChild(celda(p.campana_id ? '#' + p.campana_id : '—'));
+      tr.appendChild(celda(p.enviados ?? '—'));
+      tr.appendChild(celda(p.usuario || '—'));
+      tr.appendChild(celda(p.ultimo_error || '', 'col-error text-danger'));
+      const tdAcc = document.createElement('td');
+      const acciones = document.createElement('div');
+      acciones.className = 'acciones-fila';
+      if (p.cargue_id) {
+        acciones.appendChild(boton('fa-search', 'Ver cargue', '', () => { location.href = `/ivr/campanas#cargue-${p.cargue_id}`; }));
+      }
+      if (p.estado === 'pendiente') {
+        acciones.appendChild(boton('fa-ban', 'Cancelar', 'peligro', () => cancelar(p)));
+      }
+      tdAcc.appendChild(acciones);
+      tr.appendChild(tdAcc);
+      tbody.appendChild(tr);
+    });
+    tabla.appendChild(tbody);
+    lista.innerHTML = '';
+    lista.appendChild(tabla);
+  }
+
+  async function cargar() {
+    try {
+      const data = await leerJson(await fetch('/api/ivr/programaciones'));
+      if (!data.success) throw new Error(data.message || 'Error leyendo programaciones');
+      programaciones = data.programaciones;
+      pintar();
+    } catch (err) {
+      lista.innerHTML = '';
+      lista.appendChild(Object.assign(document.createElement('div'), { className: 'empty-state', textContent: '❌ ' + err.message }));
+    }
+  }
+
+  async function cancelar(p) {
+    if (!confirm(`¿Cancelar la programación #${p.id} "${p.nombre}"?`)) return;
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/programaciones/${p.id}/cancelar`, { method: 'POST' }));
+      if (!data.success) throw new Error(data.message || 'No se pudo cancelar');
+      showToast(data.message, 'success');
+      cargar();
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  }
+
+  filtroEstado.addEventListener('change', pintar);
+  document.getElementById('btnRefrescar').addEventListener('click', cargar);
+  cargar();
+  setInterval(cargar, 60000);
+})();
+</script>
+{% endblock %}
