@@ -1966,6 +1966,12 @@ def email_validar():
         if not validacion.get("success"):
             return jsonify(validacion), 400
 
+        from services.email_service import validar_variables_plantilla, variables_de_plantilla
+        vars_consulta = validar_variables_plantilla(rows, plantilla, asunto)
+        encontradas = {v.strip().lower() for v in vars_consulta["variables_encontradas"]}
+        variables = [{"nombre": v, "en_consulta": v.lower() in encontradas}
+                     for v in variables_de_plantilla(plantilla, asunto)]
+
         preview = []
         email_column = validacion["email_column"]
         for row in rows[:3]:
@@ -1977,7 +1983,7 @@ def email_validar():
                 "contenido": contenido
             })
 
-        return jsonify({"success": True, **validacion, "preview": preview})
+        return jsonify({"success": True, **validacion, "preview": preview, "variables": variables})
     except Exception as exc:
         logger.exception("Error validando email")
         return jsonify({"success": False, "message": str(exc)}), 500
@@ -2004,10 +2010,12 @@ def email_send():
         rows, error_response = _get_sms_rows(query)
         if error_response:
             return error_response
+        plantilla_guardada = _plantilla_email_del_envio(data)
         resultado = enviar_campana_email(
-            bq_client, rows, plantilla, asunto, campana_nombre, usuario, reply_email,
-            confirmar_reenvio, (CONFIG or load_config()).get("email", {}),
+            bq_client, rows, plantilla, asunto, _campana_con_plantilla(campana_nombre, plantilla_guardada),
+            usuario, reply_email, confirmar_reenvio, (CONFIG or load_config()).get("email", {}),
         )
+        _registrar_uso_plantilla_email(plantilla_guardada)
         log_gui_action("Envio Email", campana_id=resultado["campana_id"], enviados=resultado["enviados"])
         return jsonify({"success": True, **resultado, "message": f"{resultado['enviados']} emails enviados"})
     except (EmailServiceError, EmailClientError) as exc:
@@ -2090,6 +2098,7 @@ def email_schedule():
         if not validacion["valido"]:
             return jsonify({"success": False, "message": validacion["error"], "validacion": validacion}), 400
 
+        plantilla_guardada = _plantilla_email_del_envio(data)
         schedule_id = str(uuid4())
         # Hora de Colombia (sin zona), como el resto de programaciones.
         if run_date.tzinfo is not None:
@@ -2103,7 +2112,7 @@ def email_schedule():
             bigquery.ScalarQueryParameter("consulta", "STRING", query),
             bigquery.ScalarQueryParameter("plantilla_param", "STRING", plantilla),
             bigquery.ScalarQueryParameter("asunto_param", "STRING", asunto),
-            bigquery.ScalarQueryParameter("campana", "STRING", campana_nombre or ""),
+            bigquery.ScalarQueryParameter("campana", "STRING", _campana_con_plantilla(campana_nombre, plantilla_guardada) or ""),
             bigquery.ScalarQueryParameter("usuario", "STRING", usuario or ""),
             bigquery.ScalarQueryParameter("reply", "STRING", reply_email or ""),
             bigquery.ScalarQueryParameter("now", "TIMESTAMP", now),
@@ -2122,6 +2131,7 @@ def email_schedule():
             misfire_grace_time=3600,
         )
 
+        _registrar_uso_plantilla_email(plantilla_guardada)
         return jsonify({"success": True, "id": schedule_id, "fecha_programada": run_date.isoformat(), "message": "Envío programado."})
     except (ValueError, EmailServiceError) as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
@@ -2292,6 +2302,164 @@ def email_cancelar_programacion(schedule_id):
         return jsonify({"success": True, "message": "Programación cancelada"})
     except Exception as exc:
         return jsonify({"success": False, "message": str(exc)}), 500
+
+
+# ==================== EMAIL - PLANTILLAS ====================
+# Plantillas guardadas (PlantillaEmail): asunto + HTML con {{variables}}. Una
+# plantilla ya usada no cambia su contenido: al editarla se guarda como "<nombre> v2".
+
+@app.route("/email/plantillas", methods=["GET"])
+def email_plantillas_pagina():
+    return render_template("email_plantillas.html")
+
+
+@app.route("/api/email/plantillas", methods=["GET"])
+def email_plantillas_listar():
+    from database import PlantillaEmail
+    consulta = PlantillaEmail.query
+    if request.args.get("todas") != "1":
+        consulta = consulta.filter_by(activa=True)
+    plantillas = consulta.order_by(PlantillaEmail.activa.desc(), PlantillaEmail.nombre).all()
+    return jsonify({"success": True, "plantillas": [p.a_dict() for p in plantillas]})
+
+
+def _leer_plantilla_formulario():
+    """(nombre, asunto, html, usuario, errores) del JSON recibido."""
+    from services.email_service import errores_plantilla
+    data = request.get_json(silent=True) or {}
+    nombre = re.sub(r"\s+", " ", str(data.get("nombre") or "")).strip()
+    asunto = str(data.get("asunto") or "").strip()
+    html = str(data.get("html") or "").strip()
+    usuario = str(data.get("usuario") or "").strip() or None
+    return nombre, asunto, html, usuario, errores_plantilla(nombre, asunto, html)
+
+
+def _nombre_plantilla_repetido(nombre, excepto_id=None):
+    from database import PlantillaEmail
+    otra = PlantillaEmail.query.filter(db.func.lower(PlantillaEmail.nombre) == nombre.lower()).first()
+    return otra is not None and otra.id != excepto_id
+
+
+def _nombres_plantillas():
+    from database import PlantillaEmail
+    return [n for (n,) in db.session.query(PlantillaEmail.nombre).all()]
+
+
+@app.route("/api/email/plantillas", methods=["POST"])
+def email_plantillas_crear():
+    from database import PlantillaEmail
+    nombre, asunto, html, usuario, errores = _leer_plantilla_formulario()
+    if not errores and _nombre_plantilla_repetido(nombre):
+        errores.append(f"Ya existe una plantilla llamada '{nombre}'.")
+    if errores:
+        return jsonify({"success": False, "message": " ".join(errores)}), 400
+    plantilla = PlantillaEmail(nombre=nombre, asunto=asunto, html=html, usuario=usuario, activa=True)
+    db.session.add(plantilla)
+    db.session.commit()
+    log_activity(f"📧 Plantilla de email creada (id {plantilla.id}): {nombre}")
+    return jsonify({"success": True, "plantilla": plantilla.a_dict()})
+
+
+@app.route("/api/email/plantillas/<int:plantilla_id>", methods=["PUT"])
+def email_plantillas_editar(plantilla_id):
+    """
+    Edita una plantilla. Si ya se usó y cambia el asunto o el HTML, responde 409
+    (requiere_nueva); con {"como_nueva": true} la guarda como "<nombre> v2".
+    """
+    from database import PlantillaEmail
+    from services.email_service import nombre_libre
+    plantilla = db.session.get(PlantillaEmail, plantilla_id)
+    if not plantilla:
+        return jsonify({"success": False, "message": "Plantilla no encontrada."}), 404
+    nombre, asunto, html, usuario, errores = _leer_plantilla_formulario()
+    if errores:
+        return jsonify({"success": False, "message": " ".join(errores)}), 400
+    cambia_contenido = asunto != (plantilla.asunto or "") or html != plantilla.html
+    if plantilla.usos and cambia_contenido:
+        if not (request.get_json(silent=True) or {}).get("como_nueva"):
+            return jsonify({
+                "success": False, "requiere_nueva": True,
+                "nombre_nueva": nombre_libre(nombre, _nombres_plantillas(), "v"),
+                "message": f"Esta plantilla ya se usó en {plantilla.usos} envío(s). "
+                           "¿Guardar los cambios como una plantilla nueva?",
+            }), 409
+        nueva = PlantillaEmail(nombre=nombre_libre(nombre, _nombres_plantillas(), "v"),
+                               asunto=asunto, html=html, usuario=usuario, activa=True)
+        db.session.add(nueva)
+        db.session.commit()
+        log_activity(f"📧 Plantilla de email '{plantilla.nombre}' guardada como nueva: {nueva.nombre}")
+        return jsonify({"success": True, "plantilla": nueva.a_dict(), "nueva": True})
+    if _nombre_plantilla_repetido(nombre, excepto_id=plantilla.id):
+        return jsonify({"success": False, "message": f"Ya existe una plantilla llamada '{nombre}'."}), 400
+    plantilla.nombre, plantilla.asunto, plantilla.html = nombre, asunto, html
+    if usuario:
+        plantilla.usuario = usuario
+    db.session.commit()
+    log_activity(f"📧 Plantilla de email editada (id {plantilla.id}): {nombre}")
+    return jsonify({"success": True, "plantilla": plantilla.a_dict()})
+
+
+@app.route("/api/email/plantillas/<int:plantilla_id>/duplicar", methods=["POST"])
+def email_plantillas_duplicar(plantilla_id):
+    from database import PlantillaEmail
+    from services.email_service import nombre_libre
+    original = db.session.get(PlantillaEmail, plantilla_id)
+    if not original:
+        return jsonify({"success": False, "message": "Plantilla no encontrada."}), 404
+    usuario = str((request.get_json(silent=True) or {}).get("usuario") or "").strip() or original.usuario
+    copia = PlantillaEmail(nombre=nombre_libre(original.nombre, _nombres_plantillas(), "copia "),
+                           asunto=original.asunto, html=original.html, usuario=usuario, activa=True)
+    db.session.add(copia)
+    db.session.commit()
+    log_activity(f"📧 Plantilla de email duplicada: {original.nombre} -> {copia.nombre}")
+    return jsonify({"success": True, "plantilla": copia.a_dict()})
+
+
+@app.route("/api/email/plantillas/<int:plantilla_id>/activa", methods=["POST"])
+def email_plantillas_activa(plantilla_id):
+    """Activa o desactiva. No se borran: su nombre queda en los envíos."""
+    from database import PlantillaEmail
+    plantilla = db.session.get(PlantillaEmail, plantilla_id)
+    if not plantilla:
+        return jsonify({"success": False, "message": "Plantilla no encontrada."}), 404
+    plantilla.activa = bool((request.get_json(silent=True) or {}).get("activa"))
+    db.session.commit()
+    log_activity(f"📧 Plantilla de email {'activada' if plantilla.activa else 'desactivada'}: {plantilla.nombre}")
+    return jsonify({"success": True, "plantilla": plantilla.a_dict()})
+
+
+def _plantilla_email_del_envio(data):
+    """PlantillaEmail elegida en /config-email (o None)."""
+    from database import PlantillaEmail
+    try:
+        plantilla_id = int(data.get("plantilla_id") or 0)
+    except (TypeError, ValueError):
+        return None
+    return db.session.get(PlantillaEmail, plantilla_id) if plantilla_id else None
+
+
+def _registrar_uso_plantilla_email(plantilla):
+    """Suma un uso (envío o programación) a la plantilla."""
+    if not plantilla:
+        return
+    try:
+        plantilla.usos = (plantilla.usos or 0) + 1
+        plantilla.fecha_ultimo_uso = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.exception(f"No se pudo registrar el uso de la plantilla de email {plantilla.id}")
+
+
+def _campana_con_plantilla(campana, plantilla):
+    """
+    Nombre de campaña con la plantilla: EmailLog y ProgramacionEmail no tienen
+    columna plantilla_id, así que va en el nombre (como "· Saludo" en Wolkvox).
+    """
+    if not plantilla:
+        return campana
+    base = campana or f"Email {datetime.now(COLOMBIA_TZ):%Y-%m-%d %H:%M}"
+    return f"{base} · Plantilla #{plantilla.id} {plantilla.nombre}"
 
 
 # ==================== AUTO CAMPAIGNS (WOLKVOX) ====================

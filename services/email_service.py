@@ -478,3 +478,45 @@ def enviar_campana_email(client_bq, rows: List[Dict], plantilla: str, asunto: st
         "duplicados_excluidos": filtro["duplicados"],
         "invalidos": filtro["invalidos"],
     }
+
+
+# ==================== PLANTILLAS GUARDADAS ====================
+
+def variables_de_plantilla(html: str, asunto: str = "") -> List[str]:
+    """Variables {{...}} del asunto y el HTML, sin repetir y en orden de aparición."""
+    vistas, resultado = set(), []
+    for var in re.findall(r"{{\s*([^{}]+?)\s*}}", f"{asunto or ''} {html or ''}"):
+        clave = var.strip().lower()
+        if clave not in vistas:
+            vistas.add(clave)
+            resultado.append(var.strip())
+    return resultado
+
+
+def errores_plantilla(nombre: str, asunto: str, html: str) -> List[str]:
+    """Problemas de una plantilla antes de guardarla."""
+    errores = []
+    if not (nombre or "").strip():
+        errores.append("El nombre es obligatorio.")
+    elif len(nombre.strip()) > 120:
+        errores.append("El nombre tiene más de 120 caracteres.")
+    if not (html or "").strip():
+        errores.append("El HTML no puede estar vacío.")
+    if len(asunto or "") > 255:
+        errores.append("El asunto tiene más de 255 caracteres.")
+    return errores
+
+
+def nombre_libre(base: str, existentes, sufijo: str) -> str:
+    """
+    Primer nombre libre: "<base> <sufijo>2", "... 3"... (sufijo "v" -> "<base> v2";
+    sufijo "copia " -> "<base> copia 2"). Quita una versión vieja del final de base.
+    """
+    usados = {str(n).strip().lower() for n in existentes}
+    base = re.sub(r"\s+v\d+$", "", base.strip()) if sufijo == "v" else base.strip()
+    if sufijo.strip() == "copia" and f"{base} copia".lower() not in usados:
+        return f"{base} copia"  # la primera copia va sin número
+    n = 2
+    while f"{base} {sufijo}{n}".lower() in usados:
+        n += 1
+    return f"{base} {sufijo}{n}"

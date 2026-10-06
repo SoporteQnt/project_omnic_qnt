@@ -343,6 +343,43 @@ class SaludoRobot(db.Model):
         }
 
 
+class PlantillaEmail(db.Model):
+    """
+    Plantilla de email guardada (asunto + HTML con {{variables}}). Se elige en
+    /config-email. Si ya se usó, editarla crea otra ("<nombre> v2") para que lo
+    enviado antes no cambie.
+    """
+    __tablename__ = 'plantillas_email'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    nombre = db.Column(db.String(120), nullable=False, unique=True)
+    asunto = db.Column(db.String(255), nullable=False, default='')
+    html = db.Column(db.Text, nullable=False)
+    activa = db.Column(db.Boolean, default=True, nullable=False)
+    usos = db.Column(db.Integer, default=0, nullable=False)
+    fecha_ultimo_uso = db.Column(db.DateTime, nullable=True)
+    usuario = db.Column(db.String(100), nullable=True)
+    fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
+    fecha_actualizacion = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+
+    def a_dict(self):
+        from services.email_service import variables_de_plantilla
+        fecha = lambda d: d.strftime("%Y-%m-%d %H:%M") if d else ""
+        return {
+            "id": self.id,
+            "nombre": self.nombre,
+            "asunto": self.asunto or "",
+            "html": self.html,
+            "activa": bool(self.activa),
+            "usos": self.usos or 0,
+            "variables": variables_de_plantilla(self.html, self.asunto),
+            "fecha_ultimo_uso": fecha(self.fecha_ultimo_uso),
+            "usuario": self.usuario or "",
+            "fecha_creacion": fecha(self.fecha_creacion),
+            "fecha_actualizacion": fecha(self.fecha_actualizacion),
+        }
+
+
 class PositivoEntregado(db.Model):
     """
     Positivo del robot ya entregado (pestaña Positivos): al descargar un XLSX o
