@@ -100,6 +100,7 @@ from services.email_client import EmailClient, EmailClientError
 from services.email_service import (
     EMAIL_LOG_TABLE, EmailServiceError, detectar_columna_email,
     construir_contenido, preview_email, guardar_email_log, extraer_variables,
+    filtrar_destinatarios, enviar_campana_email,
 )
 import logging
 from database import db, ProgramacionSms
@@ -1175,67 +1176,12 @@ def get_blacklist_phones():
 
     
 def validar_destinatarios_email(rows, client, confirmar_reenvio=False):
-    """Valida emails: inválidos, duplicados y lista negra."""
-    from datetime import datetime, timezone
-    
-    hoy = datetime.now(timezone.utc).strftime('%Y-%m-%d')
-    
-    email_column = None
-    for col in rows[0].keys():
-        if col.lower() in ['email', 'correo', 'mail']:
-            email_column = col
-            break
-    
-    if not email_column:
-        return {"success": False, "message": "No se encontró columna de email"}
-    
-    todos_emails = [str(row[email_column]).strip().lower() for row in rows if row.get(email_column)]
-    total_consulta = len(todos_emails)
-    validos = [e for e in todos_emails if '@' in e]
-    invalidos = total_consulta - len(validos)
-    
-    emails_validos_str = "', '".join(validos)
-    
-    # Duplicados
-    query_dup = f"""
-        SELECT DISTINCT LOWER(email) as email
-        FROM `{EMAIL_LOG_TABLE}`
-        WHERE DATE(fecha_envio) = '{hoy}'
-        AND LOWER(email) IN ('{emails_validos_str}')
-    """
+    """Conteos de emails: inválidos, duplicados del día y lista negra (si la lista no carga, error)."""
     try:
-        df_dup = client.query(query_dup).to_dataframe()
-        duplicados_set = set(df_dup['email'].tolist()) if not df_dup.empty else set()
-    except:
-        duplicados_set = set()
-    
-    # Lista negra
-    query_black = f"""
-        SELECT DISTINCT LOWER(EMAIL) as email
-        FROM `Tablas_Reporteria.Email_Tutela`
-        WHERE LOWER(EMAIL) IN ('{emails_validos_str}')
-    """
-    try:
-        df_black = client.query(query_black).to_dataframe()
-        blacklist_set = set(df_black['email'].tolist()) if not df_black.empty else set()
-    except:
-        blacklist_set = set()
-    
-    if confirmar_reenvio:
-        a_enviar = [e for e in validos if e not in blacklist_set]
-    else:
-        a_enviar = [e for e in validos if e not in duplicados_set and e not in blacklist_set]
-    
-    return {
-        "success": True,
-        "total_consulta": total_consulta,
-        "total_validos": len(validos),
-        "invalidos": invalidos,
-        "duplicados": len(duplicados_set),
-        "blacklist": len(blacklist_set),
-        "a_enviar": len(a_enviar),
-        "email_column": email_column
-    }
+        filtro = filtrar_destinatarios(client, rows, confirmar_reenvio)
+    except EmailServiceError as exc:
+        return {"success": False, "message": str(exc)}
+    return {"success": True, **{k: v for k, v in filtro.items() if k != "rows"}}
 
 
 def init_bigquery():
@@ -2041,7 +1987,7 @@ def email_validar():
 
 @app.route("/api/email/enviar", methods=["POST"])
 def email_send():
-    """Envía emails usando campos personalizados de la API."""
+    """Envía emails ya (la lógica vive en services.email_service.enviar_campana_email)."""
     data = request.get_json(silent=True) or {}
     query = (data.get("query") or "").strip()
     plantilla = (data.get("plantilla") or "").strip()
@@ -2055,243 +2001,15 @@ def email_send():
         return jsonify({"success": False, "message": "La consulta SQL y la plantilla son obligatorias."}), 400
 
     try:
-        config = (CONFIG or load_config())
-        email_config = config.get("email", {})
-        api_key = email_config.get("api_key", "")
-        from_email = email_config.get("from_email", "")
-        from_alias = email_config.get("from_alias", "")
-
-        if not api_key:
-            raise EmailServiceError("Configure email.api_key en config.json")
-        if not from_email:
-            raise EmailServiceError("Configure email.from_email en config.json")
-
         rows, error_response = _get_sms_rows(query)
         if error_response:
             return error_response
-
-        email_column = detectar_columna_email(rows)
-
-        # Filtro lista negra y duplicados
-        todos_emails = [str(row.get(email_column, "")).strip().lower() for row in rows if row.get(email_column)]
-        blacklist = set()
-        duplicados = set()
-
-        if todos_emails:
-            emails_str = "', '".join(todos_emails)
-            try:
-                query_black = f"""
-                    SELECT DISTINCT LOWER(EMAIL) as email FROM `Tablas_Reporteria.Email_Tutela`
-                    WHERE LOWER(EMAIL) IN ('{emails_str}')
-                """
-                df_black = bq_client.query(query_black).to_dataframe()
-                if not df_black.empty:
-                    blacklist = set(df_black['email'].tolist())
-            except Exception as e:
-                logger.warning(f"Error lista negra: {e}")
-
-            if not confirmar_reenvio:
-                try:
-                    hoy = datetime.now(timezone.utc).strftime('%Y-%m-%d')
-                    query_dup = f"""
-                        SELECT DISTINCT LOWER(email) as email FROM `{EMAIL_LOG_TABLE}`
-                        WHERE DATE(fecha_envio) = '{hoy}' AND LOWER(email) IN ('{emails_str}')
-                    """
-                    df_dup = bq_client.query(query_dup).to_dataframe()
-                    if not df_dup.empty:
-                        duplicados = set(df_dup['email'].tolist())
-                except Exception as e:
-                    logger.warning(f"Error duplicados: {e}")
-
-            excluir = blacklist | duplicados
-            if excluir:
-                rows = [row for row in rows if str(row.get(email_column, "")).strip().lower() not in excluir]
-
-        if not rows:
-            return jsonify({
-                "success": False,
-                "message": "No hay destinatarios después de aplicar filtros.",
-                "blacklist": len(blacklist), "duplicados": len(duplicados)
-            }), 400
-
-        from services.email_service import validar_variables_plantilla
-        validacion = validar_variables_plantilla(rows, plantilla, asunto)
-        if not validacion["valido"]:
-            return jsonify({"success": False, "message": validacion["error"], "validacion": validacion}), 400
-
-        client = EmailClient(api_key)
-
-        campos_result = client.obtener_campos_personalizados()
-        if not campos_result.get("success"):
-            raise EmailServiceError("No se pudieron obtener los campos personalizados")
-
-        email_config = config.get("email",{})
-        mapeo_campos = email_config.get("field_mapping", {})
-
-        if not mapeo_campos:
-        # Usar mapeo por defecto
-            mapeo_campos = {
-                "customer_name": 1, "nombre": 1, "customer_id": 3, "id_cliente": 3,
-                "cuotas": 5, "segmento": 7, "link_pago": 8, "link": 8,
-                "campaign_id": 10, "id_campana": 10, "id_mensaje": 11,
-                "descripcion_campana": 12, "objetivo_campana": 13,
-                "nombre_banco": 14, "nombre_campana": 15,
-                "canal_ley": 16, "ley_contacto": 17,
-                "id_asunto": 18, "asunto": 19,
-                "tel1": 21, "telefono": 21, "celular": 21,
-                "valor_pagar": 22, "porcentaje": 23, "fecha_pago": 24,
-                "valor_pagar_2": 2, "valor_oferta_esp_2": 4,
-                "porcentaje_2": 6, "link_2": 9, "fecha_pago_2": 20,
-            }
-        for campo in campos_result.get("data", []):
-            nombre_original = campo["name"]
-            id_campo = campo["id"]
-            mapeo_campos[nombre_original.lower()] = id_campo
-            mapeo_campos[nombre_original.lower().replace(" ", "_")] = id_campo
-            mapeo_campos[nombre_original.lower().replace(" ", "")] = id_campo
-
-        lista_nombre = f"API_Email_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-        lista_result = client.crear_lista(lista_nombre)
-        if not lista_result.get("success"):
-            raise EmailServiceError("No se pudo crear la lista de contactos")
-        lista_id = lista_result["data"]["id"]
-
-        contact_ids = []
-        emails_enviados = []
-        errores = []
-        contenido_preview = ""
-        asunto_preview = ""
-
-        # 🔥🔥🔥 RECORRER FILAS Y PROCESAR PLANTILLA 🔥🔥🔥
-        for i, row in enumerate(rows):
-            email = str(row.get(email_column, "")).strip()
-            if not email or "@" not in email:
-                continue
-
-            # 🔥 PROCESAR PLANTILLA PARA CADA FILA
-            contenido_personalizado = construir_contenido(row, plantilla)
-            asunto_personalizado = construir_contenido(row, asunto) if asunto else "Sin asunto"
-            
-            if i == 0:
-                contenido_preview = contenido_personalizado
-                asunto_preview = asunto_personalizado
-
-            # Mapear valores de la fila a campos personalizados
-            campos_personalizados = {}
-            for col_name, col_value in row.items():
-                if col_value is None or str(col_value).strip() == "":
-                    continue
-                col_lower = col_name.lower().strip()
-                col_guion = col_lower.replace(" ", "_")
-                col_sin_espacios = col_lower.replace(" ", "")
-
-                if col_lower in mapeo_campos:
-                    campo_id = mapeo_campos[col_lower]
-                elif col_guion in mapeo_campos:
-                    campo_id = mapeo_campos[col_guion]
-                elif col_sin_espacios in mapeo_campos:
-                    campo_id = mapeo_campos[col_sin_espacios]
-                else:
-                    continue
-                campos_personalizados[campo_id] = str(col_value).strip()
-
-            contact_result = client.crear_contacto(email, campos_personalizados)
-
-            if contact_result.get("success"):
-                contact_id = contact_result.get("data", {}).get("id")
-                ya_existe = contact_result.get("ya_existe", False)
-                if contact_id:
-                    contact_ids.append(contact_id)
-                    emails_enviados.append(email)
-                elif ya_existe:
-                    buscar = client.obtener_contactos(email=email)
-                    if buscar.get("success"):
-                        encontrados = buscar.get("data", {}).get("data", [])
-                        if encontrados:
-                            old_id = encontrados[0]["id"]
-                            client.eliminar_contactos([old_id])
-                            nuevo_result = client.crear_contacto(email, campos_personalizados)
-                            if nuevo_result.get("success") and nuevo_result.get("data", {}).get("id"):
-                                contact_ids.append(nuevo_result["data"]["id"])
-                                emails_enviados.append(email)
-                            else:
-                                errores.append({"email": email, "error": "No se pudo recrear contacto"})
-                        else:
-                            errores.append({"email": email, "error": "Contacto no encontrado"})
-                    else:
-                        errores.append({"email": email, "error": "Error buscando contacto"})
-                else:
-                    errores.append({"email": email, "error": "No se obtuvo ID"})
-            else:
-                errores.append({"email": email, "error": str(contact_result.get("error", "Error"))})
-
-        if not contact_ids:
-            raise EmailServiceError("No se pudieron crear contactos")
-
-        client.suscribir_contactos(contact_ids, lista_id)
-
-        # ========== 🔥🔥🔥 CREAR CAMPAÑA CON CONTENIDO PROCESADO 🔥🔥🔥 ==========
-        from services.email_service import traducir_a_member
-        
-        # 🔥 IMPORTANTE: Traducir la plantilla ORIGINAL (con {{variables}}) a formato Member
-        plantilla_api = traducir_a_member(plantilla, mapeo_campos)
-        asunto_api = traducir_a_member(asunto, mapeo_campos) if asunto else ""
-
-        # 🔥 La campaña se crea con la plantilla traducida
-        # Infobip reemplazará %Member:CustomFieldX% con los valores de cada contacto
-        campana_result = client.crear_campana({
-            "name": campana_nombre or f"Email {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-            "subject": asunto_api or "Sin asunto",
-            "fromAlias": from_alias or "QNT",
-            "fromEmail": from_email,
-            "replyEmail": reply_email or from_email,
-            "content": plantilla_api,  # ← Plantilla traducida con %Member:CustomFieldX%
-            "mailListsIds": [lista_id]
-        })
-        
-        if not campana_result.get("success"):
-            raise EmailServiceError("No se pudo crear la campaña")
-
-        campana_id = campana_result["data"]["id"]
-        send_result = client.enviar_campana(campana_id, send_now=1)
-        if not send_result.get("success"):
-            raise EmailServiceError("No se pudo enviar la campaña")
-
-        # ========== GUARDAR LOGS ==========
-        now = datetime.now(timezone.utc).isoformat()
-        registros = []
-        for email in emails_enviados:
-            registros.append({
-                "id": str(uuid4()),
-                "email": email,
-                "asunto": asunto_preview or asunto,
-                "contenido": str(contenido_preview)[:1000] if contenido_preview else plantilla[:1000],
-                "campana_id": str(campana_id),
-                "campana_nombre": campana_nombre or "",
-                "fecha_envio": now,
-                "resultado": "enviado",
-                "bulk_id": str(campana_id),
-                "error": "",
-                "campana": campana_nombre or "",
-                "usuario": usuario or "",
-                "fecha_creacion": now,
-                "fecha_actualizacion": now
-            })
-
-        guardar_email_log(bq_client, registros)
-        log_gui_action("Envio Email", campana_id=campana_id, enviados=len(emails_enviados))
-
-        return jsonify({
-            "success": True,
-            "campana_id": campana_id,
-            "enviados": len(emails_enviados),
-            "fallidos": len(errores),
-            "errores": errores[:10],
-            "blacklist_excluidos": len(blacklist),
-            "duplicados_excluidos": len(duplicados),
-            "message": f"{len(emails_enviados)} emails enviados"
-        })
-        
+        resultado = enviar_campana_email(
+            bq_client, rows, plantilla, asunto, campana_nombre, usuario, reply_email,
+            confirmar_reenvio, (CONFIG or load_config()).get("email", {}),
+        )
+        log_gui_action("Envio Email", campana_id=resultado["campana_id"], enviados=resultado["enviados"])
+        return jsonify({"success": True, **resultado, "message": f"{resultado['enviados']} emails enviados"})
     except (EmailServiceError, EmailClientError) as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
     except Exception as exc:
@@ -2360,7 +2078,7 @@ def email_schedule():
 
     try:
         run_date = datetime.fromisoformat(fecha_programada)
-        if run_date <= datetime.now():
+        if run_date.replace(tzinfo=None) <= datetime.now(COLOMBIA_TZ).replace(tzinfo=None):
             raise EmailServiceError("La fecha programada debe ser futura.")
 
         rows, error_response = _get_sms_rows(query)
@@ -2373,6 +2091,9 @@ def email_schedule():
             return jsonify({"success": False, "message": validacion["error"], "validacion": validacion}), 400
 
         schedule_id = str(uuid4())
+        # Hora de Colombia (sin zona), como el resto de programaciones.
+        if run_date.tzinfo is not None:
+            run_date = run_date.astimezone(COLOMBIA_TZ).replace(tzinfo=None)
         now = datetime.now(timezone.utc).isoformat()
 
         from google.cloud import bigquery
@@ -2397,7 +2118,8 @@ def email_schedule():
 
         scheduler.add_job(
             execute_email_schedule, trigger="date", run_date=run_date,
-            args=[schedule_id], id=f"email_programado_{schedule_id}", replace_existing=True
+            args=[schedule_id], id=f"email_programado_{schedule_id}", replace_existing=True,
+            misfire_grace_time=3600,
         )
 
         return jsonify({"success": True, "id": schedule_id, "fecha_programada": run_date.isoformat(), "message": "Envío programado."})
@@ -2408,110 +2130,109 @@ def email_schedule():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+PROGRAMACION_EMAIL_TABLE = "capable-arbor-209819.Temporal.ProgramacionEmail"
+
+
+def _email_programacion_estado(client, schedule_id, nuevo, solo_si=None):
+    """
+    Cambia el estado de una programación de email. Con solo_si, solo si está en
+    ese estado; devuelve cuántas filas cambió (para que una sola app la tome).
+    """
+    from google.cloud import bigquery
+    condicion = " AND estado = @solo_si" if solo_si else ""
+    params = [bigquery.ScalarQueryParameter("id", "STRING", schedule_id),
+              bigquery.ScalarQueryParameter("estado", "STRING", nuevo)]
+    if solo_si:
+        params.append(bigquery.ScalarQueryParameter("solo_si", "STRING", solo_si))
+    job = client.query(f"""
+        UPDATE `{PROGRAMACION_EMAIL_TABLE}`
+        SET estado = @estado, fecha_actualizacion = CURRENT_TIMESTAMP()
+        WHERE id = @id{condicion}
+    """, job_config=bigquery.QueryJobConfig(query_parameters=params))
+    job.result()
+    return job.num_dml_affected_rows or 0
+
+
 def execute_email_schedule(schedule_id: str):
-    """Job de APScheduler que ejecuta una programación de email."""
+    """Job email_programado_<id>: envía una programación de email con los mismos filtros que el envío inmediato."""
+    from google.cloud import bigquery
+    client = bq_client or get_bigquery_client()
+    if client is None:
+        logger.error(f"❌ Email programado {schedule_id}: no se pudo conectar a BigQuery")
+        return
     try:
-        client = bq_client or get_bigquery_client()
-        if client is None:
-            raise EmailServiceError("No se pudo conectar a BigQuery")
-
-        query = f"""
-            SELECT * FROM `capable-arbor-209819.Temporal.ProgramacionEmail`
-            WHERE id = '{schedule_id}' AND estado = 'pendiente'
-        """
-        df = client.query(query).to_dataframe()
-        if df.empty:
+        # Reservarla: si otra app ya la tomó (o se canceló), no se envía dos veces.
+        if _email_programacion_estado(client, schedule_id, "enviando", solo_si="pendiente") != 1:
+            logger.info(f"Email programado {schedule_id}: ya no está pendiente, no se envía")
             return
+        prog = dict(next(iter(client.query(
+            f"SELECT * FROM `{PROGRAMACION_EMAIL_TABLE}` WHERE id = @id",
+            job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("id", "STRING", schedule_id)])).result())).items())
 
-        prog = df.iloc[0].to_dict()
-        config = CONFIG or load_config()
-        email_config = config.get("email", {})
-        api_key = email_config.get("api_key", "")
-        from_email = email_config.get("from_email", "")
-        from_alias = email_config.get("from_alias", "")
-
-        fetched = fetch_sms_query_rows(client, prog['consulta_sql'])
+        fetched = fetch_sms_query_rows(client, prog["consulta_sql"])
         if not fetched.get("success"):
-            raise EmailServiceError(fetched.get("message", "Error en consulta"))
-
-        rows = fetched["rows"]
-        email_column = detectar_columna_email(rows)
-        email_client = EmailClient(api_key)
-
-        campos_result = email_client.obtener_campos_personalizados()
-        mapeo_campos = {}
-        for campo in campos_result.get("data", []):
-            mapeo_campos[campo["name"].lower()] = campo["id"]
-
-        from services.email_service import traducir_a_member
-        plantilla_api = traducir_a_member(prog['plantilla'], mapeo_campos)
-        asunto_api = traducir_a_member(prog.get('asunto', ''), mapeo_campos)
-
-        lista_nombre = f"API_Sched_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-        lista_result = email_client.crear_lista(lista_nombre)
-        lista_id = lista_result["data"]["id"]
-
-        contact_ids = []
-        for row in rows:
-            email = str(row.get(email_column, "")).strip()
-            if not email or "@" not in email:
-                continue
-            campos_personalizados = {}
-            for col_name, col_value in row.items():
-                if col_value is None or str(col_value).strip() == "":
-                    continue
-                col_lower = col_name.lower().strip()
-                if col_lower in mapeo_campos:
-                    campos_personalizados[mapeo_campos[col_lower]] = str(col_value).strip()
-            contact_result = email_client.crear_contacto(email, campos_personalizados)
-            if contact_result.get("success"):
-                cid = contact_result.get("data", {}).get("id")
-                if cid:
-                    contact_ids.append(cid)
-                elif contact_result.get("ya_existe"):
-                    buscar = email_client.obtener_contactos(email=email)
-                    if buscar.get("success"):
-                        encontrados = buscar.get("data", {}).get("data", [])
-                        if encontrados:
-                            email_client.eliminar_contactos([encontrados[0]["id"]])
-                            nuevo = email_client.crear_contacto(email, campos_personalizados)
-                            if nuevo.get("success") and nuevo.get("data", {}).get("id"):
-                                contact_ids.append(nuevo["data"]["id"])
-
-        if not contact_ids:
-            raise EmailServiceError("No se pudieron crear contactos")
-
-        email_client.suscribir_contactos(contact_ids, lista_id)
-
-        campana_result = email_client.crear_campana({
-            "name": prog.get('campana') or f"Email Programado {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-            "subject": asunto_api or "Sin asunto",
-            "fromAlias": from_alias or "QNT",
-            "fromEmail": from_email,
-            "replyEmail": prog.get('reply_email') or from_email,
-            "content": plantilla_api,
-            "mailListsIds": [lista_id]
-        })
-        campana_id = campana_result["data"]["id"]
-        email_client.enviar_campana(campana_id, send_now=1)
-
-        client.query(f"""
-            UPDATE `capable-arbor-209819.Temporal.ProgramacionEmail`
-            SET estado = 'enviado', fecha_actualizacion = CURRENT_TIMESTAMP()
-            WHERE id = '{schedule_id}'
-        """).result()
+            raise EmailServiceError(fetched.get("message", "Error en la consulta"))
+        resultado = enviar_campana_email(
+            client, fetched["rows"], prog["plantilla"], prog.get("asunto") or "",
+            prog.get("campana") or "", prog.get("usuario") or "sistema", prog.get("reply_email") or "",
+            False, (CONFIG or load_config()).get("email", {}),
+        )
+        _email_programacion_estado(client, schedule_id, "enviado")
+        log_activity(f"📧 Email programado '{prog.get('campana') or schedule_id}': "
+                     f"{resultado['enviados']} enviados (campaña {resultado['campana_id']}).")
     except Exception as exc:
         logger.exception(f"Error en programación Email {schedule_id}")
+        log_activity(f"❌ Email programado {schedule_id} falló: {exc}", "ERROR")
         try:
-            client = bq_client or get_bigquery_client()
-            if client:
-                client.query(f"""
-                    UPDATE `capable-arbor-209819.Temporal.ProgramacionEmail`
-                    SET estado = 'fallido', fecha_actualizacion = CURRENT_TIMESTAMP()
-                    WHERE id = '{schedule_id}'
-                """).result()
-        except:
-            pass
+            _email_programacion_estado(client, schedule_id, "fallido")
+        except Exception:
+            logger.exception(f"No se pudo marcar como fallida la programación Email {schedule_id}")
+
+
+def cargar_programaciones_email_al_iniciar():
+    """
+    Vuelve a agendar las programaciones de email pendientes (los jobs se pierden
+    al reiniciar). Si ya pasó la hora: menos de 1 hora, se envía en 5 segundos;
+    más de 1 hora, queda fallida. En la copia de prueba no se recargan: la tabla
+    es compartida y la app de producción las enviaría dos veces.
+    """
+    from google.cloud import bigquery
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        logger.warning("🧪 Copia de prueba: no se recargan las programaciones de email (las envía la app de producción).")
+        return
+    client = bq_client or get_bigquery_client()
+    if client is None:
+        logger.error("❌ No se pudieron recargar las programaciones de email: sin BigQuery")
+        return
+    try:
+        pendientes = list(client.query(
+            f"SELECT id, fecha_programada, campana FROM `{PROGRAMACION_EMAIL_TABLE}` WHERE estado = 'pendiente'"
+        ).result())
+        ahora = datetime.now(COLOMBIA_TZ)
+        for fila in pendientes:
+            # Se guardó la hora de Colombia como si fuera UTC: se toma tal cual, como hora de Colombia.
+            fecha = COLOMBIA_TZ.localize(fila["fecha_programada"].replace(tzinfo=None))
+            if ahora - fecha > timedelta(hours=1):
+                _email_programacion_estado(client, fila["id"], "fallido", solo_si="pendiente")
+                log_activity(f"⚠️ Email programado '{fila['campana'] or fila['id']}' para {fecha:%Y-%m-%d %H:%M} "
+                             f"no se envió (pasó más de 1 hora con la app apagada): queda fallido.", "WARNING")
+                continue
+            scheduler.add_job(
+                execute_email_schedule, trigger=DateTrigger(run_date=max(fecha, ahora + timedelta(seconds=5))),
+                args=[fila["id"]], id=f"email_programado_{fila['id']}", replace_existing=True,
+                misfire_grace_time=3600,
+            )
+        logger.info(f"🔁 Programaciones de email pendientes revisadas: {len(pendientes)}")
+    except Exception:
+        logger.exception("Error recargando programaciones de email")
+
+
+# Al arrancar (unos segundos después, para no demorar el inicio de la app).
+scheduler.add_job(cargar_programaciones_email_al_iniciar, trigger=DateTrigger(
+    run_date=datetime.now(COLOMBIA_TZ) + timedelta(seconds=15)), id="email_recargar_programaciones",
+    replace_existing=True)
 
 
 # ==================== EMAIL - PROGRAMACIONES ====================

@@ -170,28 +170,6 @@ def traducir_a_member(html: str, mapeo: Dict[str, int]) -> str:
     
     return resultado
 
-def execute_email_schedule(schedule_id: str):
-    """Ejecuta un envío de email programado."""
-    try:
-        query_sql = f"""
-            SELECT * FROM `capable-arbor-209819.Temporal.ProgramacionEmail`
-            WHERE id = '{schedule_id}' AND estado = 'pendiente'
-        """
-        df = bq_client.query(query_sql).to_dataframe()
-        if df.empty:
-            logger.warning(f"Programación {schedule_id} no encontrada")
-            return
-
-        prog = df.iloc[0].to_dict()
-        
-        # Simular el request al endpoint de envío
-        with app.test_request_context():
-            from flask import jsonify
-            # Aquí iría la lógica de envío...
-        
-    except Exception as exc:
-        logger.exception(f"Error ejecutando programación {schedule_id}")
-
 def validar_variables_plantilla(rows: List[Dict], plantilla: str, asunto: str = "") -> Dict:
     """
     Valida que todas las variables de la plantilla existan en los datos.
@@ -241,3 +219,262 @@ def _escape_sql(valor: str) -> str:
         return ""
     # Escapar backslash primero, luego comillas simples
     return str(valor).replace("\\", "\\\\").replace("'", "\\'")
+
+
+# ==================== ENVÍO DE UNA CAMPAÑA DE EMAIL ====================
+# Lo usan el envío inmediato (/api/email/enviar), los programados
+# (execute_email_schedule) y, más adelante, el flujo multicanal: por eso recibe
+# filas ya consultadas y no SQL.
+
+EMAIL_TUTELA_TABLE = "capable-arbor-209819.Tablas_Reporteria.Email_Tutela"
+
+# Columna de la consulta -> CustomField de la cuenta de email. Se completa con los
+# campos personalizados que devuelve la API (por su nombre).
+MAPEO_CAMPOS_DEFECTO = {
+    "customer_name": 1, "nombre": 1, "customer_id": 3, "id_cliente": 3,
+    "cuotas": 5, "segmento": 7, "link_pago": 8, "link": 8,
+    "campaign_id": 10, "id_campana": 10, "id_mensaje": 11,
+    "descripcion_campana": 12, "objetivo_campana": 13,
+    "nombre_banco": 14, "nombre_campana": 15,
+    "canal_ley": 16, "ley_contacto": 17,
+    "id_asunto": 18, "asunto": 19,
+    "tel1": 21, "telefono": 21, "celular": 21,
+    "valor_pagar": 22, "porcentaje": 23, "fecha_pago": 24,
+    "valor_pagar_2": 2, "valor_oferta_esp_2": 4,
+    "porcentaje_2": 6, "link_2": 9, "fecha_pago_2": 20,
+}
+
+
+class ErrorListaNegraEmail(EmailServiceError):
+    """No se pudo consultar la lista negra de emails: el envío se cancela."""
+
+
+def hoy_colombia() -> str:
+    """Fecha de hoy en Colombia (AAAA-MM-DD). En UTC, después de las 7 p. m. ya es mañana."""
+    import pytz
+    return datetime.now(pytz.timezone("America/Bogota")).strftime("%Y-%m-%d")
+
+
+def _variantes(nombre: str) -> List[str]:
+    base = str(nombre).strip().lower()
+    return [base, base.replace(" ", "_"), base.replace(" ", "")]
+
+
+def construir_mapeo_campos(email_config: Dict, campos_api: List[Dict]) -> Dict[str, int]:
+    """
+    Mapeo columna -> CustomField: el de config.json (email.field_mapping) o el
+    de por defecto, más los campos personalizados de la cuenta (por su nombre).
+    """
+    mapeo = dict(email_config.get("field_mapping") or MAPEO_CAMPOS_DEFECTO)
+    for campo in campos_api or []:
+        for variante in _variantes(campo["name"]):
+            mapeo[variante] = campo["id"]
+    return mapeo
+
+
+def campo_de(nombre: str, mapeo: Dict[str, int]) -> Optional[int]:
+    """CustomField de una columna o variable (sin importar mayúsculas, espacios o guiones bajos)."""
+    for variante in _variantes(nombre):
+        if variante in mapeo:
+            return mapeo[variante]
+    return None
+
+
+def variables_sin_campo(plantilla: str, asunto: str, mapeo: Dict[str, int]) -> List[str]:
+    """Variables {{...}} que no tienen CustomField: saldrían literales en el correo."""
+    variables = re.findall(r"{{\s*([^{}]+?)\s*}}", f"{plantilla or ''} {asunto or ''}")
+    return sorted({v.strip() for v in variables if campo_de(v, mapeo) is None})
+
+
+def _emails_en_tabla(client_bq, sql: str, emails: List[str], extra_params=None) -> set:
+    """Ejecuta una consulta con @emails (ARRAY<STRING>) y devuelve el set de la columna email."""
+    from google.cloud import bigquery
+    config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ArrayQueryParameter("emails", "STRING", emails), *(extra_params or [])])
+    return {str(r["email"]).strip().lower() for r in client_bq.query(sql, job_config=config).result()}
+
+
+def filtrar_destinatarios(client_bq, rows: List[Dict], confirmar_reenvio: bool = False) -> Dict:
+    """
+    Quita correos inválidos, lista negra (Email_Tutela) y, salvo confirmar_reenvio,
+    los ya enviados hoy (EmailLog, fecha de Colombia).
+    Si la lista negra no carga lanza ErrorListaNegraEmail: no se envía.
+    """
+    from google.cloud import bigquery
+    email_column = detectar_columna_email(rows)
+    todos = [str(r.get(email_column) or "").strip().lower() for r in rows]
+    validos = sorted({e for e in todos if "@" in e})
+    invalidos = sum(1 for e in todos if "@" not in e)
+
+    blacklist, duplicados = set(), set()
+    if validos:
+        try:
+            blacklist = _emails_en_tabla(client_bq, f"""
+                SELECT DISTINCT LOWER(EMAIL) AS email FROM `{EMAIL_TUTELA_TABLE}`
+                WHERE LOWER(EMAIL) IN UNNEST(@emails)""", validos)
+        except Exception as exc:
+            raise ErrorListaNegraEmail(
+                f"No se pudo consultar la lista negra de emails (Email_Tutela): {exc}. "
+                "El envío se canceló.") from exc
+        if not confirmar_reenvio:
+            try:
+                duplicados = _emails_en_tabla(client_bq, f"""
+                    SELECT DISTINCT LOWER(email) AS email FROM `{EMAIL_LOG_TABLE}`
+                    WHERE DATE(fecha_envio, 'America/Bogota') = @hoy AND LOWER(email) IN UNNEST(@emails)""",
+                    validos, [bigquery.ScalarQueryParameter("hoy", "DATE", hoy_colombia())])
+            except Exception as exc:
+                logger.warning(f"⚠️ No se pudieron revisar los duplicados del día en EmailLog: {exc}")
+
+    excluir = blacklist | duplicados
+    vistos, a_enviar = set(), []
+    for row in rows:
+        email = str(row.get(email_column) or "").strip().lower()
+        if "@" not in email or email in excluir or email in vistos:
+            continue
+        vistos.add(email)
+        a_enviar.append(row)
+
+    return {
+        "email_column": email_column,
+        "rows": a_enviar,
+        "total_consulta": len(todos),
+        "total_validos": len(validos),
+        "invalidos": invalidos,
+        "blacklist": len(blacklist),
+        "duplicados": len(duplicados & set(validos)),
+        "a_enviar": len(a_enviar),
+    }
+
+
+def _crear_contacto(client, email: str, campos: Dict[int, str]) -> Optional[int]:
+    """Crea el contacto; si ya existe, lo borra y lo crea de nuevo con los datos de hoy."""
+    resultado = client.crear_contacto(email, campos)
+    if not resultado.get("success"):
+        raise EmailServiceError(str(resultado.get("error", "Error creando contacto")))
+    contact_id = resultado.get("data", {}).get("id")
+    if contact_id:
+        return contact_id
+    if not resultado.get("ya_existe"):
+        raise EmailServiceError("No se obtuvo ID del contacto")
+    buscar = client.obtener_contactos(email=email)
+    encontrados = buscar.get("data", {}).get("data", []) if buscar.get("success") else []
+    if not encontrados:
+        raise EmailServiceError("Contacto existente no encontrado")
+    client.eliminar_contactos([encontrados[0]["id"]])
+    nuevo = client.crear_contacto(email, campos)
+    if nuevo.get("success") and nuevo.get("data", {}).get("id"):
+        return nuevo["data"]["id"]
+    raise EmailServiceError("No se pudo recrear el contacto")
+
+
+def enviar_campana_email(client_bq, rows: List[Dict], plantilla: str, asunto: str, campana: str,
+                         usuario: str, reply_email: str, confirmar_reenvio: bool,
+                         email_config: Dict, email_client=None) -> Dict:
+    """
+    Envía una campaña de email a las filas dadas: filtros (lista negra y
+    duplicados del día), validación de variables, contactos, lista, campaña,
+    envío y EmailLog. Lanza EmailServiceError (o ErrorListaNegraEmail) si no se puede.
+    """
+    from services.email_client import EmailClient
+
+    api_key = email_config.get("api_key", "")
+    from_email = email_config.get("from_email", "")
+    if not api_key:
+        raise EmailServiceError("Configure email.api_key en config.json")
+    if not from_email:
+        raise EmailServiceError("Configure email.from_email en config.json")
+    if not plantilla:
+        raise EmailServiceError("La plantilla (HTML) es obligatoria.")
+
+    filtro = filtrar_destinatarios(client_bq, rows, confirmar_reenvio)
+    destinatarios, email_column = filtro["rows"], filtro["email_column"]
+    if not destinatarios:
+        raise EmailServiceError(
+            f"No hay destinatarios después de los filtros (lista negra: {filtro['blacklist']}, "
+            f"duplicados de hoy: {filtro['duplicados']}, inválidos: {filtro['invalidos']}).")
+
+    validacion = validar_variables_plantilla(destinatarios, plantilla, asunto)
+    if not validacion["valido"]:
+        raise EmailServiceError(validacion["error"])
+
+    client = email_client or EmailClient(api_key)
+    campos_api = client.obtener_campos_personalizados()
+    if not campos_api.get("success"):
+        raise EmailServiceError("No se pudieron obtener los campos personalizados de la cuenta de email.")
+    mapeo = construir_mapeo_campos(email_config, campos_api.get("data", []))
+    sin_campo = variables_sin_campo(plantilla, asunto, mapeo)
+    if sin_campo:
+        raise EmailServiceError(
+            f"Estas variables no tienen campo personalizado en la cuenta de email y saldrían "
+            f"como texto: {', '.join(sin_campo)}. Créalas en la cuenta o quítalas de la plantilla.")
+
+    lista = client.crear_lista(f"API_Email_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+    if not lista.get("success"):
+        raise EmailServiceError("No se pudo crear la lista de contactos")
+    lista_id = lista["data"]["id"]
+
+    contact_ids, enviados, errores = [], [], []
+    for row in destinatarios:
+        email = str(row.get(email_column) or "").strip()
+        campos = {}
+        for columna, valor in row.items():
+            if valor is None or str(valor).strip() == "":
+                continue
+            campo_id = campo_de(columna, mapeo)
+            if campo_id is not None:
+                campos[campo_id] = str(valor).strip()
+        try:
+            contact_ids.append(_crear_contacto(client, email, campos))
+            enviados.append(row)
+        except Exception as exc:
+            errores.append({"email": email, "error": str(exc)})
+    if not contact_ids:
+        raise EmailServiceError("No se pudieron crear contactos")
+    client.suscribir_contactos(contact_ids, lista_id)
+
+    nombre_campana = campana or f"Email {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+    resultado = client.crear_campana({
+        "name": nombre_campana,
+        "subject": traducir_a_member(asunto, mapeo) if asunto else "Sin asunto",
+        "fromAlias": email_config.get("from_alias") or "QNT",
+        "fromEmail": from_email,
+        "replyEmail": reply_email or from_email,
+        "content": traducir_a_member(plantilla, mapeo),
+        "mailListsIds": [lista_id],
+    })
+    if not resultado.get("success"):
+        raise EmailServiceError("No se pudo crear la campaña")
+    campana_id = resultado["data"]["id"]
+    if not client.enviar_campana(campana_id, send_now=1).get("success"):
+        raise EmailServiceError("No se pudo enviar la campaña")
+
+    ahora = datetime.now(timezone.utc).isoformat()
+    primera = enviados[0]
+    asunto_ejemplo = construir_contenido(primera, asunto) if asunto else "Sin asunto"
+    contenido_ejemplo = construir_contenido(primera, plantilla)[:1000]
+    guardar_email_log(client_bq, [{
+        "id": str(uuid4()),
+        "email": str(row.get(email_column) or "").strip(),
+        "asunto": asunto_ejemplo,
+        "contenido": contenido_ejemplo,
+        "campana_id": str(campana_id),
+        "campana_nombre": campana or "",
+        "fecha_envio": ahora,
+        "resultado": "enviado",
+        "bulk_id": str(campana_id),
+        "error": "",
+        "campana": campana or "",
+        "usuario": usuario or "",
+        "fecha_creacion": ahora,
+        "fecha_actualizacion": ahora,
+    } for row in enviados])
+
+    return {
+        "campana_id": campana_id,
+        "enviados": len(enviados),
+        "fallidos": len(errores),
+        "errores": errores[:10],
+        "blacklist_excluidos": filtro["blacklist"],
+        "duplicados_excluidos": filtro["duplicados"],
+        "invalidos": filtro["invalidos"],
+    }
