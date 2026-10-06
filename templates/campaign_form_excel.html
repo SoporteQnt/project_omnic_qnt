@@ -302,6 +302,12 @@
     }
     if (!file) { showToast('⚠️ Selecciona un archivo Excel', 'warning'); return; }
 
+    // Lo enriquecido antes deja de valer: si este intento falla, Enviar no
+    // puede quedar activo con el Excel anterior.
+    uploadId = null;
+    prefijoEnriquecido = null;
+    limpiarResumen();
+
     const btn = document.getElementById('btnEnriquecer');
     setLoading(btn, true, 'Enriqueciendo...');
     statusBox.className = 'excel-status visible info';
@@ -344,6 +350,8 @@
           statusBox.className = 'excel-status visible warning';
           statusBox.innerHTML = `⚠️ Enriquecido, pero no hay contactos para enviar`
             + (motivos.length ? ` (${motivos.join(', ')}).` : '.') + consejo;
+          uploadId = null;
+          prefijoEnriquecido = null;
           desactivarEnviar();
           showToast('⚠️ No hay contactos para enviar', 'warning');
           return;
