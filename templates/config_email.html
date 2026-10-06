@@ -122,6 +122,22 @@
   .em-preview-box .preview-body {
     padding: 0; max-height: 600px; overflow-y: auto; font-size: 0.8rem;
   }
+  .em-preview-box .preview-nav { display: flex; align-items: center; gap: 6px; }
+  .em-preview-box .preview-nav button {
+    background: rgba(255,255,255,0.15); border: 0; color: #fff; border-radius: 4px;
+    width: 26px; height: 24px; cursor: pointer;
+  }
+  .em-preview-box .preview-nav button:disabled { opacity: 0.35; cursor: default; }
+  .em-preview-box .preview-meta {
+    padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 0.8rem;
+    background: #F8F9FC; word-break: break-word;
+  }
+  .em-preview-box .preview-meta div + div { margin-top: 3px; }
+  .em-preview-box .preview-aviso {
+    padding: 8px 16px; font-size: 0.78rem; background: #FFF4E0; color: #8A5300;
+    border-bottom: 1px solid var(--border);
+  }
+  .em-preview-box iframe { width: 100%; height: 560px; border: 0; display: block; background: #fff; }
 
   /* ESTADÍSTICAS */
   .em-stats {
@@ -204,6 +220,27 @@
           </div>
         </div>
 
+        <!-- PLANTILLA GUARDADA -->
+        <div class="em-field">
+          <label for="plantillaSel">
+            <i class="fas fa-file-alt"></i> Plantilla
+          </label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <select id="plantillaSel" class="form-control" style="flex:1;min-width:220px;">
+              <option value="">— Sin plantilla (escribir a mano) —</option>
+            </select>
+            <button type="button" id="guardarPlantillaBtn" class="btn btn-outline-secondary">
+              <i class="fas fa-save"></i> Guardar como plantilla
+            </button>
+            <a href="/email/plantillas" class="btn btn-outline-secondary" title="Crear y editar plantillas">
+              <i class="fas fa-list"></i> Plantillas
+            </a>
+          </div>
+          <div class="em-help">
+            <span>Al elegirla se llenan asunto y HTML; puedes ajustarlos solo para este envío.</span>
+          </div>
+        </div>
+
         <!-- DATOS DEL EMAIL -->
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
           <div class="em-field">
@@ -211,7 +248,7 @@
               <i class="fas fa-heading"></i> Asunto 
               <span class="badge-required">requerido</span>
             </label>
-            <input type="text" id="asunto" class="form-control" placeholder="Aviso importante - {{nombre}}">
+            <input type="text" id="asunto" class="form-control" placeholder="Aviso importante - {{'{{'}}nombre{{'}}'}}">
             <div class="em-help">
               <span>Usa <code>{{'{{'}}variable{{'}}'}}</code> para personalizar.</span>
             </div>
@@ -230,10 +267,14 @@
             <i class="fas fa-code"></i> Contenido HTML 
             <span class="badge-required">requerido</span>
           </label>
-          <textarea id="plantilla" class="form-control textarea-html" placeholder="<h1>Hola {{nombre}}</h1><p>Tienes un pago pendiente de ${{monto}}.</p>"></textarea>
+          <textarea id="plantilla" class="form-control textarea-html" placeholder="<h1>Hola {{'{{'}}nombre{{'}}'}}</h1><p>Tienes un pago pendiente de ${{'{{'}}monto{{'}}'}}.</p>"></textarea>
           <div class="em-help">
             <span>Usa <code>{{'{{'}}variable{{'}}'}}</code> para personalizar. Estilos inline recomendados.</span>
             <span id="charCounter">0 caracteres</span>
+          </div>
+          <div class="em-help" id="variablesBox" style="display:none;flex-wrap:wrap;gap:6px;align-items:center;">
+            <span><i class="fas fa-tags"></i> Variables:</span>
+            <span id="variablesLista"></span>
           </div>
         </div>
 
@@ -353,10 +394,19 @@
     <!-- VISTA PREVIA - ORIGINAL INTACTO -->
     <div class="em-preview-box" id="previewBox" style="display:none;">
       <div class="preview-header">
-        <span><i class="fas fa-eye"></i> Vista previa</span>
-        <span id="previewCount" style="font-size:0.75rem;opacity:0.8;"></span>
+        <span><i class="fas fa-eye"></i> Vista previa con datos de la consulta</span>
+        <span class="preview-nav">
+          <button type="button" id="previewPrev" title="Cliente anterior">&lsaquo;</button>
+          <span id="previewCount" style="font-size:0.75rem;opacity:0.85;"></span>
+          <button type="button" id="previewNext" title="Cliente siguiente">&rsaquo;</button>
+        </span>
       </div>
-      <div class="preview-body" id="previewContent"></div>
+      <div class="preview-meta">
+        <div><strong>Para:</strong> <span id="previewPara"></span></div>
+        <div><strong>Asunto:</strong> <span id="previewAsunto"></span></div>
+      </div>
+      <div class="preview-aviso" id="previewAviso" style="display:none;"></div>
+      <div class="preview-body"><iframe id="previewContent" sandbox="" title="Vista previa del correo"></iframe></div>
     </div>
   </div>
 
@@ -377,6 +427,8 @@
   const replyEmailEl = document.getElementById('replyEmail');
   const confirmarReenvioEl = document.getElementById('confirmarReenvio');
   const fechaProgramadaEl = document.getElementById('fechaProgramada');
+  const plantillaSelEl = document.getElementById('plantillaSel');
+  let plantillasGuardadas = [];
   
   const previewBtn = document.getElementById('previewBtn');
   const sendBtn = document.getElementById('sendBtn');
@@ -406,6 +458,9 @@
 
   let previewData = null;
   let totalAEnviar = 0;
+  let vistaPrevia = [];
+  let vistaIndice = 0;
+  let variablesConProblema = 0;
 
   function escapeHtml(str) {
     const div = document.createElement('div');
@@ -422,7 +477,8 @@
       usuario: usuarioEl.value.trim(),
       reply_email: replyEmailEl.value.trim(),
       confirmar_reenvio: confirmarReenvioEl.checked,
-      fecha_programada: fechaProgramadaEl.value || null
+      fecha_programada: fechaProgramadaEl.value || null,
+      plantilla_id: plantillaSelEl.value || null
     };
   }
 
@@ -487,6 +543,121 @@
     charCounter.textContent = `${len.toLocaleString()} caracteres`;
   }
 
+  // ========== PLANTILLAS GUARDADAS ==========
+  function pintarVariables(lista) {
+    const box = document.getElementById('variablesBox');
+    const cont = document.getElementById('variablesLista');
+    cont.innerHTML = '';
+    if (!lista || !lista.length) { box.style.display = 'none'; return; }
+    lista.forEach(v => {
+      const span = document.createElement('span');
+      const estado = v.en_consulta === undefined ? 'secondary'
+        : (!v.en_consulta ? 'danger' : (v.sin_campo ? 'warning' : 'success'));
+      span.className = 'badge badge-' + estado;
+      span.style.marginRight = '4px';
+      span.textContent = v.nombre;
+      span.title = v.en_consulta === undefined ? 'Prueba la consulta para revisarla'
+        : (!v.en_consulta ? 'La consulta NO trae esta columna'
+          : (v.sin_campo ? 'No tiene campo personalizado en la cuenta de email: saldría como texto'
+            : 'La consulta trae esta columna'));
+      cont.appendChild(span);
+    });
+    box.style.display = 'flex';
+  }
+
+  async function cargarPlantillas(seleccionar) {
+    try {
+      const resp = await fetch('/api/email/plantillas');
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message || 'Error leyendo plantillas');
+      plantillasGuardadas = data.plantillas;
+      const actual = seleccionar || plantillaSelEl.value;
+      plantillaSelEl.innerHTML = '<option value="">— Sin plantilla (escribir a mano) —</option>';
+      plantillasGuardadas.forEach(p => plantillaSelEl.add(new Option(p.usos ? `${p.nombre} (usada ${p.usos})` : p.nombre, p.id)));
+      plantillaSelEl.value = actual && plantillasGuardadas.some(p => String(p.id) === String(actual)) ? actual : '';
+    } catch (err) {
+      showToast(`❌ ${escapeHtml(err.message)}`, 'danger');
+    }
+  }
+
+  plantillaSelEl.addEventListener('change', () => {
+    const p = plantillasGuardadas.find(x => String(x.id) === plantillaSelEl.value);
+    if (!p) { pintarVariables([]); return; }
+    asuntoEl.value = p.asunto;
+    plantillaEl.value = p.html;
+    updateCharCounter();
+    pintarVariables(p.variables.map(v => ({ nombre: v })));
+    vistaPreviaVencida();  // hay que volver a probar la consulta con la plantilla
+    showToast(`📄 Plantilla "${escapeHtml(p.nombre)}" cargada. Prueba la consulta antes de enviar.`, 'info', 4000);
+  });
+
+  document.getElementById('guardarPlantillaBtn').addEventListener('click', async () => {
+    if (!plantillaEl.value.trim()) { showToast('⚠️ Escribe el HTML antes de guardarlo', 'warning'); return; }
+    const nombre = (prompt('Nombre de la plantilla:', campanaEl.value.trim()) || '').trim();
+    if (!nombre) return;
+    try {
+      const resp = await fetch('/api/email/plantillas', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nombre, asunto: asuntoEl.value.trim(), html: plantillaEl.value.trim(), usuario: usuarioEl.value.trim() })
+      });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message || 'No se pudo guardar');
+      await cargarPlantillas(data.plantilla.id);
+      showToast(`✅ Plantilla "${escapeHtml(data.plantilla.nombre)}" guardada`, 'success');
+    } catch (err) {
+      showToast(`❌ ${escapeHtml(err.message)}`, 'danger');
+    }
+  });
+
+  // ========== VISTA PREVIA ==========
+  function mostrarVistaPrevia(items) {
+    vistaPrevia = items; vistaIndice = 0;
+    if (!items.length) { previewBox.style.display = 'none'; return; }
+    previewBox.style.display = 'block';
+    pintarVistaPrevia();
+  }
+
+  function pintarVistaPrevia() {
+    const item = vistaPrevia[vistaIndice];
+    previewCount.textContent = `${vistaIndice + 1} de ${vistaPrevia.length}`;
+    document.getElementById('previewPrev').disabled = vistaIndice === 0;
+    document.getElementById('previewNext').disabled = vistaIndice >= vistaPrevia.length - 1;
+    document.getElementById('previewPara').textContent = item.email || '(sin email)';
+    document.getElementById('previewAsunto').textContent = item.asunto || '(Sin asunto)';
+    const aviso = document.getElementById('previewAviso');
+    if (item.vacias && item.vacias.length) {
+      aviso.style.display = 'block';
+      aviso.textContent = `⚠️ Este cliente no tiene dato en: ${item.vacias.join(', ')} (saldría en blanco).`;
+    } else {
+      aviso.style.display = 'none';
+    }
+    // sandbox sin permisos: el HTML se ve tal cual, sin ejecutar scripts ni tocar la página.
+    previewContent.srcdoc = item.contenido || '';
+  }
+
+  function vistaPreviaVencida() {
+    if (!previewData) return;
+    previewData = null;
+    sendBtn.disabled = true;
+    previewCount.textContent = 'desactualizada';
+    const aviso = document.getElementById('previewAviso');
+    aviso.style.display = 'block';
+    aviso.textContent = '✏️ Cambiaste la plantilla o la consulta: vuelve a "Probar consulta" para ver la vista previa y enviar.';
+  }
+
+  document.getElementById('previewPrev').addEventListener('click', () => {
+    if (vistaIndice > 0) { vistaIndice--; pintarVistaPrevia(); }
+  });
+  document.getElementById('previewNext').addEventListener('click', () => {
+    if (vistaIndice < vistaPrevia.length - 1) { vistaIndice++; pintarVistaPrevia(); }
+  });
+  [queryEl, asuntoEl, plantillaEl].forEach(el => el.addEventListener('input', vistaPreviaVencida));
+  confirmarReenvioEl.addEventListener('change', () => {
+    if (previewData && confirmarReenvioEl.checked) {
+      showToast('🔁 Vuelve a "Probar consulta" para incluir a los que ya recibieron correo hoy.', 'info', 5000);
+    }
+  });
+
   // ========== PROBAR CONSULTA ==========
   previewBtn.addEventListener('click', async () => {
     const payload = getPayload();
@@ -511,19 +682,17 @@
       statBlacklist.textContent = data.blacklist || 0;
       statAEnviar.textContent = totalAEnviar;
       rowCount.textContent = `${data.total_consulta || 0} filas`;
+      pintarVariables(data.variables || []);
+      const faltantes = (data.variables || []).filter(v => !v.en_consulta).map(v => v.nombre);
+      if (faltantes.length) showToast(`⚠️ La consulta no trae: ${escapeHtml(faltantes.join(', '))}`, 'warning', 8000);
       
-      // ===== VISTA PREVIA - EXACTAMENTE IGUAL AL ORIGINAL =====
-      if (data.preview_html) {
-        previewBox.style.display = 'block';
-        previewCount.textContent = 'Vista previa completa';
-        previewContent.innerHTML = data.preview_html;
-      } else if (data.preview && data.preview.length > 0) {
-        previewBox.style.display = 'block';
-        previewCount.textContent = `1 de ${data.total_filas}`;
-        previewContent.innerHTML = data.preview[0].contenido;
-      } else {
-        previewBox.style.display = 'none';
-      }
+      const sinCampo = (data.variables || []).filter(v => v.en_consulta && v.sin_campo).map(v => v.nombre);
+      if (sinCampo.length) showToast(`⚠️ Sin campo en la cuenta de email (saldrían como texto): ${escapeHtml(sinCampo.join(', '))}`, 'warning', 10000);
+      if (data.aviso_campos) showToast(`⚠️ ${escapeHtml(data.aviso_campos)}`, 'warning', 8000);
+      variablesConProblema = faltantes.length + sinCampo.length;
+
+      // ===== VISTA PREVIA: la plantilla con los datos de los clientes =====
+      mostrarVistaPrevia(data.preview || []);
       
       // 🆕 Manejar flag de duplicados
       if (data.duplicados > 0 && !payload.confirmar_reenvio) {
@@ -542,7 +711,7 @@
           <span style="display:block;font-size:0.78rem;color:#155724;margin-top:2px;">
             <i class="fas fa-check-circle"></i> ${data.a_enviar || 0} emails listos para enviar.
           </span>`;
-        sendBtn.disabled = (totalAEnviar === 0);
+        sendBtn.disabled = (totalAEnviar === 0) || variablesConProblema > 0;
       }
       
       showToast(totalAEnviar === 0 ? '⚠️ Sin destinatarios' : `✅ ${totalAEnviar} emails listos`, 
@@ -575,6 +744,7 @@
         <div style="grid-column:1/-1;"><strong>📦 ID:</strong> <code>${data.campana_id || 'N/A'}</code></div></div>`);
       showToast(data.enviados ? `✅ ${data.enviados} emails enviados` : '❌ Error', data.enviados ? 'success' : 'danger');
       if (data.enviados) clearResult();
+      cargarPlantillas();
     } catch (e) { 
       showToast(`❌ ${escapeHtml(e.message)}`, 'danger'); 
     } finally { 
@@ -597,6 +767,8 @@
       showToast(`✅ Programado (ID: ${data.id})`, 'success', 5000);
       showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programado</strong><br>ID: <code>${data.id}</code><br>Fecha: ${new Date(data.fecha_programada).toLocaleString()}</div>`);
       fechaProgramadaEl.value = '';
+      cargarPlantillas();
+      loadScheduled();
     } catch (e) { 
       showToast(`❌ ${escapeHtml(e.message)}`, 'danger'); 
     } finally { 
@@ -609,6 +781,7 @@
     queryEl.value = ''; asuntoEl.value = ''; plantillaEl.value = '';
     campanaEl.value = ''; usuarioEl.value = ''; replyEmailEl.value = '';
     confirmarReenvioEl.checked = false; fechaProgramadaEl.value = '';
+    plantillaSelEl.value = ''; pintarVariables([]);
     clearResult(); rowCount.textContent = '0 filas';
     updateCharCounter();
     document.getElementById('duplicateFlag').className = 'em-duplicate-flag';
@@ -651,6 +824,11 @@
   }
 
   // ========== PROGRAMACIONES ==========
+  // La fecha programada es hora de Colombia: se muestra tal cual, sin convertirla.
+  function colorEstado(estado) {
+    return { pendiente: 'warning', enviando: 'info', enviado: 'success', cancelado: 'secondary' }[estado] || 'danger';
+  }
+
   async function loadScheduled() {
     const c = document.getElementById('scheduledResult');
     c.innerHTML = '<div class="text-center text-muted py-4"><div class="spinner"></div><div class="mt-2">Cargando...</div></div>';
@@ -661,16 +839,21 @@
       c.innerHTML = '<table class="table table-sm"><thead><tr><th>ID</th><th>Fecha</th><th>Campaña</th><th>Estado</th><th></th></tr></thead><tbody>' +
         data.items.map(row => `<tr>
           <td><code>${escapeHtml(row.id||'')}</code></td>
-          <td>${row.fecha_programada ? new Date(row.fecha_programada).toLocaleString() : '—'}</td>
+          <td>${row.fecha_programada ? escapeHtml(row.fecha_programada.slice(0, 16)) : '—'}</td>
           <td>${escapeHtml(row.campana||'—')}</td>
-          <td><span class="badge badge-${row.estado==='pendiente'?'warning':row.estado==='enviado'?'success':'danger'}">${row.estado}</span></td>
+          <td><span class="badge badge-${colorEstado(row.estado)}">${escapeHtml(row.estado||'?')}</span></td>
           <td>${row.estado==='pendiente' ? `<button class="btn btn-sm btn-outline-danger cancelar-btn" data-id="${row.id}"><i class="fas fa-times"></i> Cancelar</button>` : ''}</td>
         </tr>`).join('') + '</tbody></table>';
       
       c.querySelectorAll('.cancelar-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
           if (!confirm('¿Cancelar programación?')) return;
-          await fetch(`/api/email/cancelar/${btn.dataset.id}`, {method:'POST'});
+          try {
+            await callAPI(`/api/email/cancelar/${btn.dataset.id}`, {});
+            showToast('🗑️ Programación cancelada', 'success', 3000);
+          } catch (e) {
+            showToast(`❌ ${escapeHtml(e.message)}`, 'danger');
+          }
           loadScheduled();
         });
       });
@@ -680,6 +863,7 @@
   // Event listeners
   document.getElementById('histFiltrarBtn').addEventListener('click', loadHistory);
   plantillaEl.addEventListener('input', updateCharCounter);
+  cargarPlantillas();
   
   // Inicialización
   updateCharCounter();
