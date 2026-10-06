@@ -13,7 +13,7 @@
 {% endif %}
 
 <div class="mb-3">
-    <button class="btn btn-outline-primary btn-sm" type="button" data-toggle="collapse" data-target="#serversTable">Ver servidores</button>
+    <button class="btn btn-outline-secondary btn-sm" type="button" data-toggle="collapse" data-target="#serversTable">Ver servidores</button>
     <button class="btn btn-primary btn-sm" type="button" data-toggle="collapse" data-target="#serverForm" onclick="prepareNewServer()">Agregar servidor</button>
 </div>
 
@@ -38,12 +38,14 @@
                             <td><a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.url }}</a></td>
                             <td>{{ (s.token[:4] ~ '...') if s.token else '—' }}</td>
                             <td>
-                                <button type="button" class="btn btn-xs btn-outline-primary btn-edit-server" data-server-name="{{ s.name|e }}">Editar</button>
-                                {% if s.deletable %}
-                                <button type="button" class="btn btn-xs btn-outline-danger btn-delete-server" data-server-name="{{ s.name|e }}">Borrar</button>
-                                {% else %}
-                                <button type="button" class="btn btn-xs btn-secondary" disabled title="Tiene campañas programadas sin ejecutar">Borrar</button>
-                                {% endif %}
+                                <div class="acciones-fila">
+                                    <button type="button" class="btn-accion btn-edit-server" data-server-name="{{ s.name|e }}"><i class="fas fa-pen"></i> Editar</button>
+                                    {% if s.deletable %}
+                                    <button type="button" class="btn-accion peligro btn-delete-server" data-server-name="{{ s.name|e }}"><i class="fas fa-trash"></i> Borrar</button>
+                                    {% else %}
+                                    <button type="button" class="btn-accion" disabled title="Tiene campañas programadas sin ejecutar"><i class="fas fa-trash"></i> Borrar</button>
+                                    {% endif %}
+                                </div>
                             </td>
                         </tr>
                         {% endfor %}
@@ -75,7 +77,7 @@
                 <input id="srvToken" class="form-control" placeholder="Token (opcional)" />
             </div>
             <button class="btn btn-primary" onclick="saveServer()">Guardar</button>
-            <button class="btn btn-default" onclick="clearServerForm()">Limpiar</button>
+            <button class="btn btn-outline-secondary" onclick="clearServerForm()">Limpiar</button>
             <div id="serverResult" class="mt-3 text-muted"></div>
         </div>
     </div>

@@ -3,17 +3,8 @@
 
 {% block title %}Terminator · Carga a Wolkvox{% endblock %}
 
-{% block page_title %}
-  <div class="d-flex align-items-center gap-3">
-    <div style="font-size:2rem; color:var(--primary);">
-      <i class="fas fa-phone-volume"></i>
-    </div>
-    <div>
-      <h1 class="m-0" style="font-weight:700;">Carga a Wolkvox</h1>
-      <small class="text-muted">BigQuery → Wolkvox · Validar y cargar registros</small>
-    </div>
-  </div>
-{% endblock %}
+{% block page_title %}Carga a Wolkvox{% endblock %}
+{% block page_subtitle %}BigQuery → Wolkvox · Validar y cargar registros{% endblock %}
 
 {% block breadcrumb %}
 <li><a href="/auto-campaigns">Campañas</a></li>
@@ -125,7 +116,7 @@
 
           <!-- PASO 1: VALIDAR -->
           <div class="vk-validation-bar">
-            <button type="button" class="btn btn-outline-primary" id="btnValidate">
+            <button type="button" class="btn btn-outline-secondary" id="btnValidate">
               <i class="fas fa-check-circle"></i> Validar
             </button>
             <span class="status-pill idle" id="validateStatus">
@@ -188,7 +179,7 @@
 
           <!-- PASO 2: CARGAR (solo con una validación vigente) -->
           <div class="vk-step-actions hidden" id="loadStep">
-            <button type="button" class="btn btn-success" id="btnLoad">
+            <button type="button" class="btn btn-primary" id="btnLoad">
               <i class="fas fa-upload"></i> Cargar registros
             </button>
             <div class="vk-switch-wrap" onclick="document.getElementById('switchIniciar').click();">
@@ -221,10 +212,10 @@
           <!-- CONTROL DE LA CAMPAÑA (siempre a mano) -->
           <div class="vk-control-bar">
             <span class="vk-control-title"><i class="fas fa-sliders-h"></i> Campaña en Wolkvox:</span>
-            <button type="button" class="btn btn-outline-primary btn-sm" id="btnStart">
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="btnStart">
               <i class="fas fa-play"></i> Iniciar
             </button>
-            <button type="button" class="btn btn-danger btn-sm" id="btnStop">
+            <button type="button" class="btn btn-outline-danger btn-sm" id="btnStop">
               <i class="fas fa-stop"></i> Detener
             </button>
             <small class="text-muted">Usa el servidor y el Campaign ID de arriba.</small>
@@ -318,12 +309,12 @@
     let html = message;
     if (extraData) {
       html += `
-        <div style="margin-top:12px;padding:12px;background:#FFF3CD;border-radius:8px;border:1px solid #FFC107;">
-          <strong>📊 Estadísticas:</strong><br>
-          <span style="color:#28a745;">✅ Enviados: ${extraData.records_sent || 0}</span><br>
-          <span style="color:#dc3545;">🚫 Bloqueados: ${extraData.records_blocked || 0}</span><br>
-          <span style="color:#f59e0b;">📋 Duplicados: ${extraData.duplicados || 0}</span><br>
-          <span style="color:#6c757d;">📋 Total: ${extraData.records_fetched || 0}</span>
+        <div class="resumen-carga">
+          <strong>Estadísticas</strong>
+          <span class="ok"><i class="fas fa-check-circle"></i>Enviados: ${extraData.records_sent || 0}</span>
+          <span class="bloq"><i class="fas fa-ban"></i>Bloqueados: ${extraData.records_blocked || 0}</span>
+          <span class="dup"><i class="fas fa-clone"></i>Duplicados: ${extraData.duplicados || 0}</span>
+          <span class="tot"><i class="fas fa-list"></i>Total: ${extraData.records_fetched || 0}</span>
         </div>
       `;
     }

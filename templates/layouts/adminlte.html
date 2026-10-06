@@ -26,70 +26,60 @@
             </div>
         </div>
         
+        {# Menú: cada grupo se despliega al hacer clic en su nombre. El grupo de la
+           página actual arranca abierto. "activo" decide qué opción se resalta y
+           también arma la ruta (Grupo > Página) de la barra superior. #}
+        {% set ep = current_endpoint or '' %}
+        {% set menu = [
+            {'id': 'robot', 'titulo': 'Robot', 'icono': 'fa-robot', 'items': [
+                {'url': '/tablero-robots', 'texto': 'Tablero robots', 'icono': 'fa-chart-line', 'activo': ep == 'tablero_robots_pagina'},
+                {'url': '/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'positivos_pagina'},
+                {'url': '/gastos-wolkvox', 'texto': 'Gastos Wolkvox', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_wolkvox_pagina'},
+                {'url': '/auto-campaigns/new', 'texto': 'Cargar a Wolkvox', 'icono': 'fa-upload',
+                 'activo': (ep.startswith('auto_campaigns') and ep not in ['auto_campaigns_programaciones', 'auto_campaigns_programacioness']) or ep == 'campaign_form_excel'},
+                {'url': '/auto-campaigns/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'auto_campaigns_programaciones'},
+                {'url': '/saludos-robot', 'texto': 'Saludos robot', 'icono': 'fa-comment-dots', 'activo': ep == 'saludos_robot_pagina'},
+                {'url': '/reportes', 'texto': 'Reportes Wolkvox', 'icono': 'fa-file-excel', 'activo': ep == 'reportes'},
+            ]},
+            {'id': 'mensajeria', 'titulo': 'SMS, Email e IVR', 'icono': 'fa-paper-plane', 'items': [
+                {'url': '/config-sms', 'texto': 'Enviar SMS', 'icono': 'fa-sms', 'activo': ep in ['config_sms', 'auto_campaigns_programacioness']},
+                {'url': '/config-mensajes', 'texto': 'Plantillas SMS', 'icono': 'fa-file-alt', 'activo': ep == 'config_mensajes'},
+                {'url': '/dashboards', 'texto': 'Dashboard SMS', 'icono': 'fa-chart-pie', 'activo': ep == 'dashboards_page'},
+                {'url': '/config-email', 'texto': 'Enviar Email', 'icono': 'fa-envelope', 'activo': ep == 'config_email'},
+                {'url': '/ivr/campanas', 'texto': 'Campañas IVR', 'icono': 'fa-voicemail', 'activo': ep.startswith('ivr_')},
+            ]},
+            {'id': 'config', 'titulo': 'Configuración', 'icono': 'fa-cog', 'items': [
+                {'url': '/config-general', 'texto': 'Parámetros generales', 'icono': 'fa-sliders-h', 'activo': ep == 'config_general'},
+                {'url': '/config-servers', 'texto': 'Servidores', 'icono': 'fa-server', 'activo': ep == 'config_servers'},
+                {'url': '/config-flujos-proceso', 'texto': 'Flujos de proceso', 'icono': 'fa-project-diagram', 'activo': ep == 'config_flujos_proceso'},
+                {'url': '/config-apis', 'texto': 'APIs', 'icono': 'fa-plug', 'activo': ep == 'config_apis'},
+                {'url': '/config-server-apis', 'texto': 'APIs por servidor', 'icono': 'fa-th', 'activo': ep == 'config_server_apis'},
+            ]},
+        ] %}
+        {% set ns = namespace(grupo=None, item=None) %}
+        {% for g in menu %}{% for it in g['items'] if it['activo'] %}{% set ns.grupo = g %}{% set ns.item = it %}{% endfor %}{% endfor %}
+
         <nav class="sidebar-nav">
-            <div class="sidebar-section">INICIO</div>
-            <a href="/" class="sidebar-link {% if current_endpoint == 'index' %}active{% endif %}">
+            <a href="/" class="sidebar-link {% if ep == 'index' %}active{% endif %}">
                 <i class="fas fa-tachometer-alt nav-icon"></i> Tablero
             </a>
-            
-            
-            <div class="sidebar-section">ROBOT</div>
-            {# Primero lo que se mira (tablero, costos, positivos), luego lo que se programa. #}
-            <a href="/tablero-robots" class="sidebar-link {% if current_endpoint == 'tablero_robots_pagina' %}active{% endif %}">
-                <i class="fas fa-chart-line nav-icon"></i> Tablero robots
-            </a>
-            <a href="/gastos-wolkvox" class="sidebar-link {% if current_endpoint == 'gastos_wolkvox_pagina' %}active{% endif %}">
-                <i class="fas fa-dollar-sign nav-icon"></i> Gastos Wolkvox
-            </a>
-            <a href="/positivos" class="sidebar-link {% if current_endpoint == 'positivos_pagina' %}active{% endif %}">
-                <i class="fas fa-check-circle nav-icon"></i> Positivos
-            </a>
-            {# Terminator: sus pestañas Enviar, Programar y Enviar Excel; el historial va aparte. #}
-            <a href="/auto-campaigns/new" class="sidebar-link {% if (current_endpoint.startswith('auto_campaigns') and current_endpoint != 'auto_campaigns_programaciones') or current_endpoint == 'campaign_form_excel' %}active{% endif %}">
-                <i class="fas fa-robot nav-icon"></i> Terminator
-            </a>
-            <a href="/auto-campaigns/ver_programaciones" class="sidebar-link {% if current_endpoint == 'auto_campaigns_programaciones' %}active{% endif %}">
-                <i class="fas fa-robot nav-icon"></i> Programaciones Terminator  
-            </a>
-            <a href="/saludos-robot" class="sidebar-link {% if current_endpoint == 'saludos_robot_pagina' %}active{% endif %}">
-                <i class="fas fa-comment-dots nav-icon"></i> Saludos robot
-            </a>
-
-            
-            <div class="sidebar-section">PARAMETRIZACIÓN</div>
-            <a href="/config-general" class="sidebar-link {% if current_endpoint == 'config_general' %}active{% endif %}">
-                <i class="fas fa-cog nav-icon"></i> Parámetros generales
-            </a>
-            <a href="/config-email" class="sidebar-link {% if current_endpoint == 'config_email' %}active{% endif %}">
-                <i class="fas fa-envelope nav-icon"></i> Envío Email
-            </a>
-            <a href="/config-sms" class="sidebar-link {% if current_endpoint == 'config_sms' %}active{% endif %}">
-                <i class="fas fa-sms nav-icon"></i> SMS
-            </a>
-            <a href="/dashboards" class="sidebar-link {% if current_endpoint == 'dashboards_page' %}active{% endif %}">
-                <i class="fas fa-chart-pie nav-icon"></i> Dashboard SMS
-            </a>
-            <a href="/config-mensajes" class="sidebar-link {% if current_endpoint == 'config_mensajes' %}active{% endif %}">
-                <i class="fas fa-envelope nav-icon"></i> Configuración Mensajes
-            </a>
-            <a href="/ivr/campanas" class="sidebar-link {% if current_endpoint and current_endpoint.startswith('ivr_') %}active{% endif %}">
-                <i class="fas fa-voicemail nav-icon"></i> Campañas IVR
-            </a>
-            <a href="/reportes" class="sidebar-link {% if current_endpoint == 'reportes' %}active{% endif %}">
-                <i class="fas fa-chart-bar nav-icon"></i> Reportes
-            </a>
-            <a href="/config-servers" class="sidebar-link {% if current_endpoint == 'config_servers' %}active{% endif %}">
-                <i class="fas fa-server nav-icon"></i> Servidores
-            </a>
-            <a href="/config-flujos-proceso" class="sidebar-link {% if current_endpoint == 'config_flujos_proceso' %}active{% endif %}">
-                <i class="fas fa-project-diagram nav-icon"></i> Flujos de proceso
-            </a>
-            <a href="/config-apis" class="sidebar-link {% if current_endpoint == 'config_apis' %}active{% endif %}">
-                <i class="fas fa-plug nav-icon"></i> APIs
-            </a>
-            <a href="/config-server-apis" class="sidebar-link {% if current_endpoint == 'config_server_apis' %}active{% endif %}">
-                <i class="fas fa-th nav-icon"></i> APIs por servidor
-            </a>
+            {% for g in menu %}
+            {% set abierto = ns.grupo and ns.grupo['id'] == g['id'] %}
+            <div class="sidebar-group {% if abierto %}open{% endif %}" data-grupo="{{ g['id'] }}" {% if abierto %}data-actual="1"{% endif %}>
+                <button type="button" class="sidebar-group-toggle" aria-expanded="{{ 'true' if abierto else 'false' }}">
+                    <i class="fas {{ g['icono'] }} nav-icon"></i>
+                    <span>{{ g['titulo'] }}</span>
+                    <i class="fas fa-chevron-down sidebar-group-chevron"></i>
+                </button>
+                <div class="sidebar-group-items">
+                    {% for it in g['items'] %}
+                    <a href="{{ it['url'] }}" class="sidebar-link {% if it['activo'] %}active{% endif %}">
+                        <i class="fas {{ it['icono'] }} nav-icon"></i> {{ it['texto'] }}
+                    </a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endfor %}
         </nav>
         
         
@@ -104,22 +94,26 @@
                 <button class="menu-toggle" id="menuToggle">
                     <i class="fas fa-bars"></i>
                 </button>
-                <span class="nav-title">{% block navbar_title %}QNT Kubo{% endblock %}</span>
-            </div>
-            <div class="nav-right">
-                <a href="/" title="Inicio"><i class="fas fa-home"></i></a>
+                <span class="nav-title">{% block navbar_title %}
+                    {%- if ns.item -%}
+                    <span class="nav-ruta">{{ ns.grupo['titulo'] }}</span>
+                    <i class="fas fa-chevron-right nav-ruta-sep"></i>
+                    {{ ns.item['texto'] }}
+                    {%- elif ep == 'index' -%}Tablero{%- else -%}QNT Kubo{%- endif -%}
+                {% endblock %}</span>
             </div>
         </nav>
 
         <!-- CONTENT -->
         <div class="content">
             <div class="content-header">
-                {% block page_title %}<h1>Panel</h1>{% endblock %}
-                {% block page_subtitle %}{% endblock %}
-                <ol class="breadcrumb">
-                    <li><a href="/">Inicio</a></li>
-                    {% block breadcrumb %}{% endblock %}
-                </ol>
+                {% if ns.item or ep == 'index' %}
+                <div class="page-icon"><i class="fas {{ ns.item['icono'] if ns.item else 'fa-tachometer-alt' }}"></i></div>
+                {% endif %}
+                <div class="page-head-text">
+                    <div class="page-head">{% block page_title %}<h1>Panel</h1>{% endblock %}</div>
+                    <div class="page-sub">{% block page_subtitle %}{% endblock %}</div>
+                </div>
             </div>
             
             {% block content %}{% endblock %}
@@ -156,7 +150,7 @@
         } else {
             sidebar.classList.remove('hidden');
             contentWrapper.classList.remove('full');
-            mainFooter.classList.remove('full');
+            if (mainFooter) mainFooter.classList.remove('full');
         }
     }
     
@@ -167,7 +161,7 @@
         } else {
             sidebar.classList.add('hidden');
             contentWrapper.classList.add('full');
-            mainFooter.classList.add('full');
+            if (mainFooter) mainFooter.classList.add('full');
         }
     }
     
@@ -197,6 +191,26 @@
         overlay.classList.remove('active');
     });
     
+    const CLAVE_GRUPOS = 'menu_grupos_abiertos';
+    let abiertos = {};
+    try { abiertos = JSON.parse(localStorage.getItem(CLAVE_GRUPOS)) || {}; } catch (e) { abiertos = {}; }
+    document.querySelectorAll('.sidebar-group').forEach(function(grupo) {
+        const id = grupo.dataset.grupo;
+        const boton = grupo.querySelector('.sidebar-group-toggle');
+        // El grupo de la página actual siempre arranca abierto.
+        if (!grupo.dataset.actual && abiertos[id]) {
+            grupo.classList.add('open');
+            boton.setAttribute('aria-expanded', 'true');
+        }
+        boton.addEventListener('click', function() {
+            const abrir = !grupo.classList.contains('open');
+            grupo.classList.toggle('open', abrir);
+            boton.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+            abiertos[id] = abrir;
+            try { localStorage.setItem(CLAVE_GRUPOS, JSON.stringify(abiertos)); } catch (e) {}
+        });
+    });
+
     document.addEventListener('keydown', function(e) {
         if (e.key === 'Escape') {
             sidebar.classList.remove('open');

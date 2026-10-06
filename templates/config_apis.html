@@ -24,7 +24,7 @@
 {% endif %}
 
 <div class="mb-3">
-    <button class="btn btn-outline-primary btn-sm" type="button" data-toggle="collapse" data-target="#apisTable">Ver APIs</button>
+    <button class="btn btn-outline-secondary btn-sm" type="button" data-toggle="collapse" data-target="#apisTable">Ver APIs</button>
     <button class="btn btn-primary btn-sm" type="button" data-toggle="collapse" data-target="#apiForm" onclick="prepareNewApi()">Registrar API</button>
 </div>
 
@@ -55,16 +55,18 @@
                                         <td><code>{{ (a.metodo or '')|upper if a.metodo else '—' }}</code></td>
                                         <td>{{ a.frecuencia_ejecucion }}</td>
                                         <td>
+                                            <div class="acciones-fila">
                                             {% if a.editable %}
-                                                <button type="button" class="btn btn-sm btn-outline-primary mb-1 btn-edit-api" data-api-name="{{ a.name|e }}">Editar</button>
+                                                <button type="button" class="btn-accion btn-edit-api" data-api-name="{{ a.name|e }}"><i class="fas fa-pen"></i> Editar</button>
                                             {% else %}
-                                                <button type="button" class="btn btn-sm btn-outline-secondary mb-1" disabled title="{% if a.system %}API de referencia del sistema{% else %}No editable{% endif %}">Editar</button>
+                                                <button type="button" class="btn-accion" disabled title="{% if a.system %}API de referencia del sistema{% else %}No editable{% endif %}"><i class="fas fa-pen"></i> Editar</button>
                                             {% endif %}
                                             {% if a.deletable %}
-                                                <button type="button" class="btn btn-sm btn-outline-danger btn-delete-api" data-api-name="{{ a.name|e }}">Borrar</button>
+                                                <button type="button" class="btn-accion peligro btn-delete-api" data-api-name="{{ a.name|e }}"><i class="fas fa-trash"></i> Borrar</button>
                                             {% else %}
-                                                <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="{% if a.system %}API de referencia del sistema{% else %}Tiene campañas programadas sin ejecutar{% endif %}">Borrar</button>
+                                                <button type="button" class="btn-accion" disabled title="{% if a.system %}API de referencia del sistema{% else %}Tiene campañas programadas sin ejecutar{% endif %}"><i class="fas fa-trash"></i> Borrar</button>
                                             {% endif %}
+                                            </div>
                                         </td>
                                     </tr>
                                 {% endfor %}
@@ -157,10 +159,10 @@
                     <textarea id="apiTestResponse" class="form-control api-test-textarea api-test-response" readonly spellcheck="false" placeholder="La respuesta aparecerá aquí"></textarea>
                 </div>
                 <div class="mb-2">
-                    <button type="button" class="btn btn-info" onclick="runApiTest()">
+                    <button type="button" class="btn btn-primary" onclick="runApiTest()">
                         <i class="fas fa-play mr-1"></i> Ejecutar prueba
                     </button>
-                    <button type="button" class="btn btn-outline-info" onclick="previewApiBody()">Previsualizar body</button>
+                    <button type="button" class="btn btn-outline-secondary" onclick="previewApiBody()">Previsualizar body</button>
                     <button type="button" class="btn btn-outline-secondary" onclick="loadApiTestTemplate()">Cargar plantilla</button>
                     <button type="button" class="btn btn-outline-secondary" onclick="formatApiTestJson()">Formatear JSON</button>
                 </div>

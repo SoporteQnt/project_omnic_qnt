@@ -2,17 +2,8 @@
 
 {% block title %}Programar envío Wolkvox{% endblock %}
 
-{% block page_title %}
-  <div class="d-flex align-items-center gap-3">
-    <div class="wkv-page-icon">
-      <i class="fas fa-clock"></i>
-    </div>
-    <div>
-      <h1 class="m-0 wkv-page-title">Programar envío Wolkvox</h1>
-      <small class="wkv-page-subtitle">Programación simple o recurrente de campañas</small>
-    </div>
-  </div>
-{% endblock %}
+{% block page_title %}Programar envío Wolkvox{% endblock %}
+{% block page_subtitle %}Programación simple o recurrente de campañas{% endblock %}
 
 {% block breadcrumb %}
 <li><a href="/auto-campaigns">Campañas</a></li>
@@ -137,7 +128,7 @@
 
           <!-- BOTÓN VALIDAR -->
           <div class="sms-actions" style="margin-top:6px;align-items:center;">
-            <button type="button" class="btn btn-outline-primary btn-sm" id="btnProgValidar">
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="btnProgValidar">
               <i class="fas fa-check-circle"></i> Validar consulta
             </button>
             <span class="status-pill idle" id="validateStatusProg">
@@ -191,7 +182,7 @@
               <label style="font-size:0.75rem;font-weight:600;display:block;margin-bottom:4px;">⏰ Hora de terminar</label>
               <input type="time" id="progHorater" class="form-control form-control-sm">
             </div>
-            <button type="button" class="btn btn-outline-primary btn-sm" id="btnProgramarSimple">
+            <button type="button" class="btn btn-primary btn-sm" id="btnProgramarSimple">
               <i class="fas fa-clock"></i> Programar Simple
             </button>
           </div>
@@ -285,11 +276,11 @@
 
     if (extra) {
       html += `
-        <div style="margin-top:12px;padding:12px;background:#FFF3CD;border-radius:8px;border:1px solid #FFC107;font-size:0.82rem;">
-          <strong>📊 Estadísticas</strong><br>
-          <span style="color:#10B981;">✅ Válidos: ${extra.validos || 0}</span><br>
-          <span style="color:#E1352B;">🚫 Bloqueados: ${extra.lista_negra || 0}</span><br>
-          <span style="color:#606E8A;">📋 Total: ${extra.total_consulta || 0}</span>
+        <div class="resumen-carga">
+          <strong>Estadísticas</strong>
+          <span class="ok"><i class="fas fa-check-circle"></i>Válidos: ${extra.validos || 0}</span>
+          <span class="bloq"><i class="fas fa-ban"></i>Bloqueados: ${extra.lista_negra || 0}</span>
+          <span class="tot"><i class="fas fa-list"></i>Total: ${extra.total_consulta || 0}</span>
         </div>
       `;
     }

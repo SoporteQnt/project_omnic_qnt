@@ -185,6 +185,50 @@ input:focus:not(:focus-visible) {
 
 .sidebar-section:first-child { padding-top: 6px; }
 
+/* Grupos desplegables del menú (Robot, SMS/Email/IVR, Configuración) */
+.sidebar-group { margin-top: 6px; }
+
+.sidebar-group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: #C3C9DA;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-align: left;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.sidebar-group-toggle:hover { background: var(--bg-sidebar-hover); color: #fff; }
+.sidebar-group-toggle span { flex: 1; }
+
+.sidebar-group-chevron {
+  font-size: 0.7rem;
+  transition: transform 0.2s ease;
+}
+
+.sidebar-group.open .sidebar-group-chevron { transform: rotate(180deg); }
+
+.sidebar-group-items {
+  display: none;
+  padding: 2px 0 4px 14px;
+  margin-left: 14px;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sidebar-group.open .sidebar-group-items { display: block; }
+
+.sidebar-group-items .sidebar-link { padding: 8px 12px; font-size: 0.84rem; }
+
 .sidebar-link {
   display: flex;
   align-items: center;
@@ -331,15 +375,62 @@ input:focus:not(:focus-visible) {
 /* ===== CONTENT ===== */
 .content { padding: 24px; }
 
-.content-header { margin-bottom: 20px; }
+/* Encabezado único de página: icono de la opción del menú + título + subtítulo.
+   Funciona igual si la página manda el título como texto o como <h1>. */
+.content-header {
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
 
+.content-header .page-icon {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background: var(--primary-light);
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+}
+
+/* Páginas que todavía traen su propio icono en el título: no repetirlo. */
+.content-header:has(.page-head i.fas, .page-head .wkv-page-icon) .page-icon { display: none; }
+
+.content-header .page-head-text { min-width: 0; }
+
+.content-header .page-head,
 .content-header h1 {
   font-size: 1.5rem;
   font-weight: 700;
   color: var(--text-primary);
-  margin: 0 0 4px;
+  margin: 0;
+  line-height: 1.25;
   letter-spacing: -0.01em;
 }
+
+.content-header .page-head small,
+.content-header .page-sub,
+.content-header .page-sub small {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+  letter-spacing: 0;
+  margin-top: 2px;
+}
+
+.content-header .page-sub:empty { display: none; }
+
+/* Ruta Grupo > Página en la barra superior */
+.navbar-top .nav-ruta { color: var(--text-muted); font-weight: 500; }
+.navbar-top .nav-ruta-sep { font-size: 0.65rem; color: var(--text-muted); margin: 0 8px; }
+
+/* Notas al pie de tarjeta (texto corrido): sin flex para que no se partan en columnas. */
+.card-footer.text-sm { display: block; }
 
 .breadcrumb {
   display: flex;
@@ -601,12 +692,96 @@ input:focus:not(:focus-visible) {
   white-space: nowrap;
 }
 
-.badge-success { background: var(--success-bg); color: var(--success); }
-.badge-danger { background: var(--danger-bg); color: var(--danger); }
-.badge-warning { background: var(--warning-bg); color: var(--warning); }
-.badge-info { background: var(--info-bg); color: var(--info); }
+/* Estados (una sola regla en toda la app):
+   verde = bien/activo · azul = en curso · amarillo = pendiente · gris = cancelado/inactivo · rojo = error.
+   El texto va un tono más oscuro que el color base para que se lea sobre el fondo claro. */
+.badge-success { background: var(--success-bg); color: #047857; }
+.badge-danger { background: var(--danger-bg); color: #B42318; }
+.badge-warning { background: var(--warning-bg); color: #B45309; }
+.badge-info { background: var(--info-bg); color: #1D4ED8; }
 .badge-primary { background: var(--primary-light); color: var(--primary); }
 .badge-secondary { background: #F0F2F8; color: var(--text-secondary); }
+
+/* Casilla + texto en la misma línea (sin Bootstrap CSS la casilla quedaba encima del texto). */
+.form-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+}
+.form-check-input { position: static; margin: 0; width: 15px; height: 15px; accent-color: var(--primary); }
+.form-check-label { margin: 0; font-size: 0.84rem; cursor: pointer; }
+
+/* Resumen de una carga (enviados / bloqueados / duplicados / total), mismos colores de estado. */
+.resumen-carga {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  display: grid;
+  gap: 3px;
+}
+.resumen-carga strong { color: var(--text-primary); margin-bottom: 2px; }
+.resumen-carga i { width: 16px; text-align: center; margin-right: 4px; }
+.resumen-carga .ok { color: #047857; }
+.resumen-carga .bloq { color: #B42318; }
+.resumen-carga .dup { color: #B45309; }
+.resumen-carga .tot { color: var(--text-secondary); }
+
+/* ===== ACCIONES DE FILA =====
+   Mismo botón pequeño (icono + texto) en todas las tablas. Neutro por defecto;
+   .peligro solo para borrar/detener/eliminar, y va al final, separado. */
+.acciones-fila {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-accion {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  transition: var(--transition);
+}
+
+.btn-accion i { font-size: 0.72rem; }
+
+.btn-accion:hover {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+  text-decoration: none;
+}
+
+.btn-accion.peligro { color: #B42318; border-color: var(--danger-border); }
+.btn-accion.peligro:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+.btn-accion:disabled,
+.btn-accion.disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+
+.table td .acciones-fila { flex-wrap: nowrap; }
+
+.acciones-fila .separador {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 2px;
+}
 
 /* Badge con dot */
 .badge-dot {

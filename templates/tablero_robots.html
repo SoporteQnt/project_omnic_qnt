@@ -1,35 +1,27 @@
 {% extends "layouts/adminlte.html" %}
 {% block title %}Tablero robots{% endblock %}
-{% block page_title %}<h1>Tablero robots</h1>{% endblock %}
+{% block page_title %}Tablero robots{% endblock %}
 {% block page_subtitle %}<small class="text-muted">Ventas, recaudo y costo de los robots de Wolkvox · <span id="actualizado">cargando datos…</span></small>{% endblock %}
 {% block breadcrumb %}<li class="breadcrumb-item active">Tablero robots</li>{% endblock %}
 
 {% block extra_css %}
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&display=swap">
 <style>
 /* Tablero robots: colores de la app (qntkubo.css) + paleta de gráficos validada. */
 .tr {
   --bg: var(--bg-body); --surface: var(--bg-card); --surface-2: #eef1f6; --ink: var(--text-primary);
   --ink-2: var(--text-secondary); --ink-3: var(--text-muted); --line: var(--border);
-  --accent: var(--primary); --accent-ink: #0940B0;
+  --accent: var(--primary); --accent-ink: var(--primary-hover);
   --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a;
   --seq-0: #e6eef8; --seq-1: #b7d3f6; --seq-2: #86b6ef; --seq-3: #5598e7; --seq-4: #2a78d6; --seq-5: #1c5cab; --seq-6: #104281;
   --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
   --good-bg: #e3f4e3; --warning-bg: #fdf2d8; --critical-bg: #fbe6e6; --rec-ink: #0e7a54;
-  --font-display: "Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif;
+  --font-display: inherit;
   --font-body: inherit; --radius: var(--radius-sm, 8px);
 }
-.tr .top { position: static; background: transparent; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-.tr .top-inner { padding: 0; }
-.tr .wrap { padding-inline: 0; }
 .tr .tr-estado { padding: 24px 0; color: var(--ink-2); }
 .tr .tr-acciones { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
 .tr .tr-embudo-estado { font-size: 12px; color: var(--ink-3); padding-bottom: 8px; }
 .tr .tr-acciones button[disabled] { opacity: .7; cursor: progress; }
-.tr .tr-acciones button { font: 600 12.5px var(--font-body); padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; }
-.tr .tr-acciones button:hover { color: var(--ink); border-color: var(--ink-3); }
 .tr * { box-sizing: border-box; }
 .tr { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.45; }
 .tr .wrap { max-width: 1366px; margin: 0 auto; padding-inline: 20px; padding-block: 0 40px; }
@@ -158,6 +150,11 @@
 @media (prefers-reduced-motion: no-preference) {
 .tr .f-bar span, .tr .bar-cell span.b { transition: width .35s ease; }
 }
+/* Ajustes a la app: van al final para ganarle a las reglas del diseño original. */
+.tr .top { position: static; background: transparent; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.tr .top-inner { max-width: none; margin: 0; padding: 0; }
+.tr .wrap { max-width: none; margin: 0; padding-inline: 0; }
+.tr .panel { border-radius: var(--radius); box-shadow: var(--shadow); }
 </style>
 {% endblock %}
 
@@ -173,7 +170,7 @@
         <div class="filter"><label for="f-desde">Desde</label><input type="date" id="f-desde"></div>
         <div class="filter"><label for="f-hasta">Hasta</label><input type="date" id="f-hasta"></div>
         <div class="filter"><label for="f-srv">Servidor</label><select id="f-srv"><option value="">Todos</option><option value="operacion-interna">Operación interna</option><option value="qnt_digital">Digital</option></select></div>
-        <div class="tr-acciones"><button type="button" id="tr-embudo" title="Descarga el CDR de hoy, reprocesa el embudo y actualiza este tablero">Actualizar embudo</button><span id="tr-embudo-estado" class="tr-embudo-estado"></span></div>
+        <div class="tr-acciones"><button type="button" class="btn btn-outline-secondary btn-sm" id="tr-embudo" title="Descarga el CDR de hoy, reprocesa el embudo y actualiza este tablero">Actualizar embudo</button><span id="tr-embudo-estado" class="tr-embudo-estado"></span></div>
         </div>
       </div>
       <div class="tabs" role="tablist" id="tabs"></div>
