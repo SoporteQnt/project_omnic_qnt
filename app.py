@@ -6791,6 +6791,36 @@ def ivr_cargue_resultados(cargue_id):
     })
 
 
+# ==================== DASHBOARD MARCADOR (ESTAQ) ====================
+# Lo enviado por el marcador (SalesForce.Campanas_Marcador). Cálculos en dashboard_marcador.py.
+
+@app.route("/ivr/dashboard", methods=["GET"])
+def ivr_dashboard_pagina():
+    return render_template("ivr/dashboard.html")
+
+
+@app.route("/api/ivr/dashboard", methods=["GET"])
+def ivr_dashboard_datos():
+    from dashboard_marcador import obtener_dashboard
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or hoy.replace(day=1).isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    if desde > hasta:
+        return jsonify({"success": False, "message": "La fecha inicial es posterior a la final."}), 400
+    if (hasta - desde).days > 92:
+        return jsonify({"success": False, "message": "El rango máximo es de 3 meses."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        return jsonify({"success": True, **obtener_dashboard(bq_client, desde, hasta, request.args.get("tipo") or "")})
+    except Exception as exc:
+        logger.exception("Error en el dashboard del marcador")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
 # ==================== PROGRAMACIONES IVR (ESTAQ) ====================
 # Mismo patrón que las programaciones de SMS y los correos programados:
 # un job por programación (ivr_programado_<id>, DateTrigger). Al ejecutarse se
