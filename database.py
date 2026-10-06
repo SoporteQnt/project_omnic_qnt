@@ -74,6 +74,8 @@ def _ensure_ivr_cargue_columns():
     existing = {col["name"] for col in inspector.get_columns("ivr_cargues")}
     migrations = {
         "tipo_marcado": "ALTER TABLE ivr_cargues ADD COLUMN tipo_marcado VARCHAR(20)",
+        "programacion_id": "ALTER TABLE ivr_cargues ADD COLUMN programacion_id INTEGER",
+        "usuario": "ALTER TABLE ivr_cargues ADD COLUMN usuario VARCHAR(100)",
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -498,6 +500,8 @@ class IvrCargue(db.Model):
     consulta_sql = db.Column(db.Text, nullable=True)
     estado = db.Column(db.String(20), default='cargado')  # cargado / error
     mensaje_estaq = db.Column(db.Text, nullable=True)
+    programacion_id = db.Column(db.Integer, nullable=True, index=True)  # ProgramacionIvr que lo generó
+    usuario = db.Column(db.String(100), nullable=True)
     registros = db.relationship('IvrCargueRegistro', backref='cargue', lazy='dynamic',
                                 cascade='all, delete-orphan')
 
@@ -511,6 +515,8 @@ class IvrCargue(db.Model):
             "enviados": self.enviados,
             "estado": self.estado,
             "mensaje_estaq": self.mensaje_estaq or "",
+            "programacion_id": self.programacion_id,
+            "usuario": self.usuario or "",
         }
 
 

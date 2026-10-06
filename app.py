@@ -6485,7 +6485,8 @@ def validar_consulta_ivr(query, excluir_ya_cargados=True):
     return resultado
 
 
-def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, estado, mensaje):
+def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, estado, mensaje,
+                        usuario=None, programacion_id=None):
     """
     Guarda el cargue y, si quedó cargado, sus registros (para sacar positivos).
     Si no se puede guardar lo deja en el log y devuelve None: el cargue en EstaQ ya pasó
@@ -6501,6 +6502,8 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
         consulta_sql=query,
         estado=estado,
         mensaje_estaq=(mensaje or "")[:2000],
+        usuario=usuario or None,
+        programacion_id=programacion_id,
     )
     db.session.add(cargue)
     if estado == "cargado":
@@ -6636,6 +6639,7 @@ def ivr_cargar():
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
     campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
     tipo_marcado = form.get("tipo_marcado") or "audio"
+    usuario = (form.get("usuario") or "").strip()
     if tipo_marcado not in TIPOS_MARCADO:
         return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
     try:
@@ -6693,14 +6697,15 @@ def ivr_cargar():
         cargue = cliente.subir_registros(campana_id, filas, destinos)
         total = cliente.total_registros(campana_id)
     except Exception as exc:
-        _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, "error", str(exc))
+        _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, "error", str(exc),
+                            usuario=usuario)
         if isinstance(exc, EstaqError):
             return jsonify({"success": False, "message": str(exc)}), 400
         logger.exception("Error en cargue IVR EstaQ")
         return jsonify({"success": False, "message": str(exc)}), 500
 
     historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos,
-                                    "cargado", cargue["mensaje"])
+                                    "cargado", cargue["mensaje"], usuario=usuario)
     logger_programacion.info(
         f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
         f"{cargue['enviados']} registros enviados, total en campaña={total}, "
@@ -6732,8 +6737,8 @@ def ivr_cargues():
     return jsonify({"success": True, "cargues": [c.to_dict() for c in cargues]})
 
 
-@app.route("/api/ivr/cargues/<int:cargue_id>/positivos", methods=["GET"])
-def ivr_cargue_positivos(cargue_id):
+@app.route("/api/ivr/cargues/<int:cargue_id>/resultados", methods=["GET"])
+def ivr_cargue_resultados(cargue_id):
     """
     Positivos y no positivos de un cargue (cruce por Contacto__c con
     SalesForce.Campanas_Marcador). ?formato=xlsx descarga un Excel con las dos hojas.
