@@ -1557,7 +1557,7 @@ def agendar_programacion_sms(prog):
             max_instances=1,
             coalesce=True,
         )
-        logger_sms.info(f"🔄 SMS recurrente #{prog.id} agendado cada 1 min")
+        logger_sms.info(f"🔄 SMS recurrente #{prog.id} agendado cada 10 min")
 
 
 def _sms_desagendar(prog):
