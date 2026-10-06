@@ -1175,15 +1175,6 @@ def get_blacklist_phones():
     return blacklist
 
     
-def validar_destinatarios_email(rows, client, confirmar_reenvio=False):
-    """Conteos de emails: inválidos, duplicados del día y lista negra (si la lista no carga, error)."""
-    try:
-        filtro = filtrar_destinatarios(client, rows, confirmar_reenvio)
-    except EmailServiceError as exc:
-        return {"success": False, "message": str(exc)}
-    return {"success": True, **{k: v for k, v in filtro.items() if k != "rows"}}
-
-
 def init_bigquery():
     """Inicializar conexión BigQuery."""
     global bq_client
@@ -1946,6 +1937,28 @@ def email_preview():
 
 # ==================== EMAIL - VALIDAR ====================
 
+def _variables_sin_campo_email(plantilla, asunto):
+    """
+    (variables sin campo personalizado en la cuenta de email, aviso). Esas
+    variables saldrían como texto en el correo. Si no se pudo revisar la cuenta,
+    la lista va vacía y el aviso dice por qué.
+    """
+    from services.email_service import construir_mapeo_campos, variables_sin_campo
+    if not plantilla:
+        return [], None
+    try:
+        email_config = (CONFIG or load_config()).get("email", {})
+        if not email_config.get("api_key"):
+            return [], "No se revisaron los campos de la cuenta de email: falta email.api_key en config.json."
+        campos_api = EmailClient(email_config["api_key"]).obtener_campos_personalizados()
+        if not campos_api.get("success"):
+            return [], "No se pudieron leer los campos personalizados de la cuenta de email."
+        mapeo = construir_mapeo_campos(email_config, campos_api.get("data", []))
+        return variables_sin_campo(plantilla, asunto, mapeo), None
+    except Exception as exc:
+        return [], f"No se pudieron revisar los campos de la cuenta de email: {exc}"
+
+
 @app.route("/api/email/validar", methods=["POST"])
 def email_validar():
     try:
@@ -1962,26 +1975,24 @@ def email_validar():
         if error_response:
             return error_response
 
-        validacion = validar_destinatarios_email(rows, bq_client, confirmar_reenvio)
-        if not validacion.get("success"):
-            return jsonify(validacion), 400
+        try:
+            filtro = filtrar_destinatarios(bq_client, rows, confirmar_reenvio)
+        except EmailServiceError as exc:
+            return jsonify({"success": False, "message": str(exc)}), 400
+        validacion = {k: v for k, v in filtro.items() if k != "rows"}
 
-        from services.email_service import validar_variables_plantilla, variables_de_plantilla
+        from services.email_service import validar_variables_plantilla, variables_de_plantilla, vista_previa_email
         vars_consulta = validar_variables_plantilla(rows, plantilla, asunto)
         encontradas = {v.strip().lower() for v in vars_consulta["variables_encontradas"]}
-        variables = [{"nombre": v, "en_consulta": v.lower() in encontradas}
+        sin_campo, aviso_campos = _variables_sin_campo_email(plantilla, asunto)
+        sin_campo = {v.lower() for v in sin_campo}
+        variables = [{"nombre": v, "en_consulta": v.lower() in encontradas, "sin_campo": v.lower() in sin_campo}
                      for v in variables_de_plantilla(plantilla, asunto)]
 
-        preview = []
-        email_column = validacion["email_column"]
-        for row in rows[:3]:
-            contenido = construir_contenido(row, plantilla)
-            asunto_reemplazado = construir_contenido(row, asunto) if asunto else "(Sin asunto)"
-            preview.append({
-                "email": row.get(email_column, ''),
-                "asunto": asunto_reemplazado,
-                "contenido": contenido
-            })
+        # Vista previa con los datos de los clientes que sí recibirían el correo
+        # (si los filtros los quitan a todos, con las primeras filas de la consulta).
+        preview = vista_previa_email(filtro["rows"] or rows, plantilla, asunto, validacion["email_column"])
+        validacion["aviso_campos"] = aviso_campos
 
         return jsonify({"success": True, **validacion, "preview": preview, "variables": variables})
     except Exception as exc:
@@ -2097,6 +2108,11 @@ def email_schedule():
         validacion = validar_variables_plantilla(rows, plantilla, asunto)
         if not validacion["valido"]:
             return jsonify({"success": False, "message": validacion["error"], "validacion": validacion}), 400
+        sin_campo, _ = _variables_sin_campo_email(plantilla, asunto)
+        if sin_campo:
+            return jsonify({"success": False, "message":
+                f"Estas variables no tienen campo personalizado en la cuenta de email y el envío fallaría: "
+                f"{', '.join(sin_campo)}. Créalas en la cuenta o quítalas de la plantilla."}), 400
 
         plantilla_guardada = _plantilla_email_del_envio(data)
         schedule_id = str(uuid4())
@@ -2281,26 +2297,20 @@ def email_programaciones():
 @app.route("/api/email/cancelar/<schedule_id>", methods=["POST"])
 def email_cancelar_programacion(schedule_id):
     try:
-        from google.cloud import bigquery
         client = bq_client or get_bigquery_client()
         if client is None:
             return jsonify({"success": False, "message": "No se pudo conectar a BigQuery"}), 500
-
-        query = """
-            UPDATE `capable-arbor-209819.Temporal.ProgramacionEmail`
-            SET estado = 'cancelado', fecha_actualizacion = CURRENT_TIMESTAMP()
-            WHERE id = @schedule_id AND estado = 'pendiente'
-        """
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[bigquery.ScalarQueryParameter("schedule_id", "STRING", schedule_id)]
-        )
-        client.query(query, job_config=job_config).result()
+        # Solo si sigue pendiente: si ya se está enviando o ya salió, no se puede cancelar.
+        if _email_programacion_estado(client, schedule_id, "cancelado", solo_si="pendiente") != 1:
+            return jsonify({"success": False, "message": "Esta programación ya no está pendiente: no se puede cancelar."}), 409
         try:
             scheduler.remove_job(f"email_programado_{schedule_id}")
-        except:
+        except Exception:
             pass
+        log_activity(f"🗑️ Email programado {schedule_id} cancelado")
         return jsonify({"success": True, "message": "Programación cancelada"})
     except Exception as exc:
+        logger.exception(f"Error cancelando programación Email {schedule_id}")
         return jsonify({"success": False, "message": str(exc)}), 500
 
 

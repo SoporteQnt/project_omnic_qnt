@@ -42,25 +42,50 @@ def extraer_variables(texto: str) -> List[str]:
     return re.findall(r"{{(.*?)}}", texto)
 
 
-def construir_contenido(row: Dict, plantilla: str) -> str:
-    """Construye el contenido reemplazando variables."""
-    contenido = plantilla
-    row_lower = {str(k).strip().lower(): v for k, v in row.items()}
-    
-    variables = extraer_variables(plantilla)
-    for var in variables:
-        var_lower = var.strip().lower()
-        valor = row_lower.get(var_lower, "")
-        if valor is None:
-            valor = ""
-        contenido = re.sub(
-            r"{{\s*" + re.escape(var) + r"\s*}}",
-            str(valor),
-            contenido,
-            flags=re.IGNORECASE
-        )
-    
-    return contenido
+def _clave_variable(nombre) -> str:
+    """Clave para comparar una variable con una columna: sin mayúsculas y con _ en vez de espacios."""
+    return re.sub(r"\s+", "_", str(nombre).strip().lower())
+
+
+def construir_contenido(row: Dict, plantilla: str, si_falta: Optional[str] = "") -> str:
+    """
+    Reemplaza las {{variables}} con los datos de la fila. Si la fila no trae la
+    columna se pone si_falta; con si_falta=None la variable queda tal cual.
+    """
+    datos = {_clave_variable(k): v for k, v in row.items()}
+
+    def reemplazo(m):
+        clave = _clave_variable(m.group(1))
+        if clave not in datos:
+            return m.group(0) if si_falta is None else si_falta
+        valor = datos[clave]
+        return "" if valor is None else str(valor)
+
+    return re.sub(r"{{\s*([^{}]+?)\s*}}", reemplazo, plantilla or "")
+
+
+def _vacio(valor) -> bool:
+    return valor is None or str(valor).strip() == "" or str(valor).strip().lower() == "nan"
+
+
+def vista_previa_email(rows: List[Dict], plantilla: str, asunto: str, email_column: str,
+                       limite: int = 5) -> List[Dict]:
+    """
+    Vista previa con los datos reales de las primeras filas: el HTML y el asunto
+    como los recibiría cada cliente. "vacias" son las variables que en esa fila
+    vienen sin dato (saldrían en blanco).
+    """
+    variables = variables_de_plantilla(plantilla, asunto)
+    items = []
+    for row in rows[:limite]:
+        datos = {_clave_variable(k): v for k, v in row.items()}
+        items.append({
+            "email": str(row.get(email_column) or "").strip(),
+            "asunto": construir_contenido(row, asunto, si_falta=None) if asunto else "(Sin asunto)",
+            "contenido": construir_contenido(row, plantilla, si_falta=None),
+            "vacias": [v for v in variables if _clave_variable(v) in datos and _vacio(datos[_clave_variable(v)])],
+        })
+    return items
 
 
 def preview_email(rows: List[Dict], plantilla: str, asunto: str, limit: int = 3) -> Dict:
@@ -191,15 +216,14 @@ def validar_variables_plantilla(rows: List[Dict], plantilla: str, asunto: str = 
         }
     
     # Columnas disponibles en la primera fila
-    columnas_disponibles = {str(k).strip().lower() for k in rows[0].keys()}
+    columnas_disponibles = {_clave_variable(k) for k in rows[0].keys()}
     
     # Verificar cada variable
     faltantes = []
     encontradas = []
     
     for var in todas_vars:
-        var_lower = var.strip().lower()
-        if var_lower in columnas_disponibles:
+        if _clave_variable(var) in columnas_disponibles:
             encontradas.append(var)
         else:
             faltantes.append(var)
@@ -504,6 +528,10 @@ def errores_plantilla(nombre: str, asunto: str, html: str) -> List[str]:
         errores.append("El HTML no puede estar vacío.")
     if len(asunto or "") > 255:
         errores.append("El asunto tiene más de 255 caracteres.")
+    for campo, texto in (("asunto", asunto), ("HTML", html)):
+        sin_variables = re.sub(r"{{\s*[^{}]+?\s*}}", "", texto or "")
+        if "{{" in sin_variables or "}}" in sin_variables:
+            errores.append(f"El {campo} tiene una variable mal cerrada: cada {{{{ debe tener su }}}}.")
     return errores
 
 
