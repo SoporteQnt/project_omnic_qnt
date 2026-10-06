@@ -6533,7 +6533,8 @@ def _ivr_init_bq():
 @app.route("/ivr/campanas", methods=["GET"])
 def ivr_campanas():
     from services.estaq_service import (CAMPOS_CAMPANA_DEFAULT, CAMPOS_FIJOS_IVR, DESTINOS_CSV,
-                                        DESTINO_CONTACTO, TIPOS_MARCADO)
+                                        DESTINO_CONTACTO, TIPOS_MARCADO, PREFIJO_NOMBRE,
+                                        SUGERENCIAS_NOMBRE_AUDIO)
     hoy = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d")
     return render_template(
         "ivr/form.html",
@@ -6541,6 +6542,8 @@ def ivr_campanas():
         destinos=DESTINOS_CSV,
         destino_contacto=DESTINO_CONTACTO,
         tipos_marcado=TIPOS_MARCADO,
+        prefijo_nombre=PREFIJO_NOMBRE,
+        sugerencias_nombre=SUGERENCIAS_NOMBRE_AUDIO,
     )
 
 
@@ -6622,7 +6625,8 @@ def ivr_cargar():
       AudioInicial / AudioIVR / AudioFinal (archivos .wav)
     """
     from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO,
-                                        construir_filas_estaq, preparar_campos_tipo)
+                                        construir_filas_estaq, preparar_campos_tipo,
+                                        armar_nombre_campana)
 
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
@@ -6679,6 +6683,10 @@ def ivr_cargar():
         cliente = EstaqClient()
         cliente.login()
         if creada:
+            # Nombre final: mayúsculas, " - DD MES" del día de inicio y " 2", " 3"... si ya existe.
+            existentes = cliente.nombres_campanas(campos["DiaInicio"], campos.get("DiaFinal"))
+            campos["Nombre"] = armar_nombre_campana(campos.get("Nombre"), campos["DiaInicio"], existentes)
+            campana_nombre = campos["Nombre"]
             campana_id = cliente.crear_campana(campos, audios)
 
         # 4. Cargue
@@ -7373,7 +7381,6 @@ def get_detalles_dashboard(bulk_id):
             "success": False,
             "message": str(e)
         }), 500
-
 
 # ==================== MAIN ====================
 

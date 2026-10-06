@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+from datetime import datetime
 
 import requests
 
@@ -87,7 +88,23 @@ CAMPOS_FIJOS_IVR = {
     "TipoMarcador": "Automatico",
     "SubTipo": "AMBAS",
     "DetectaBuzon": "SI",
+    "ModoAvanceRegistro": "CALIFICAR_ANTES",
+    "HoraFinal": "19:00",
+    "Area": "0",
 }
+
+# Nombre de la campaña: el campo arranca con el prefijo del tipo y la app agrega
+# " - DD MES" (día de inicio). Sugerencias solo para el tipo Audio.
+PREFIJO_NOMBRE = {"audio": "IVR", "doble_via": "IVR DOBLE VIA", "triple_via": "IVR TRIPLE VIA"}
+SUGERENCIAS_NOMBRE_AUDIO = [
+    "LOCALIZACION RBK", "LOCALIZACION JUD", "LOCALIZACION RECAUDO", "LOCALIZACION DIGITAL",
+    "LOCALIZACION SATELITES 1", "LOCALIZACION SATELITES 2", "LOCALIZACION SATELITES 3",
+    "RBK - ANALITICA AM", "RBK2 - ANALITICA AM", "JUD - ANALITICA AM", "COBRO - ANALITICA AM",
+    "RECAUDO - ANALITICA AM", "DIGITAL - ANALITICA AM", "DIGITAL 2 - ANALITICA AM",
+    "MANTO - ANALITICA AM", "AVALOGIC - ANALITICA AM", "MORACERO", "VICBRA BARRIDO 0",
+    "VICBRA ILOCALIZADOS BANCOLOMBIA",
+]
+MESES_ABREV = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"]
 
 # Tipos de marcado de la pantalla IVR.
 #   tipo_estaq: valor del <select name="Tipo"> de EstaQ.
@@ -120,7 +137,14 @@ TIPOS_MARCADO = {
     },
 }
 
+# Obligatorios para cualquier tipo de marcado.
+CAMPOS_OBLIGATORIOS_IVR = ["Nombre", "DiaInicio", "DiaFinal", "HoraInicio"]
+
 NOMBRES_CAMPOS = {
+    "Nombre": "el nombre",
+    "DiaInicio": "el día de inicio",
+    "DiaFinal": "el día final",
+    "HoraInicio": "la hora de inicio",
     "AudioInicial": "el audio a reproducir",
     "AudioIVR": "el audio IVR (marca 1...)",
     "ColaDestino": "la cola destino",
@@ -150,7 +174,8 @@ def preparar_campos_tipo(tipo_marcado: str, campos: dict, audios: dict) -> dict:
         # Audio no remarca estados: los EstadoRemarcar no se envían.
         for campo in CHECKBOXES_CAMPANA:
             datos[campo] = ""
-    faltan = [c for c in tipo["audios"] if not audios.get(c)]
+    faltan = [c for c in CAMPOS_OBLIGATORIOS_IVR if not str(datos.get(c) or "").strip()]
+    faltan += [c for c in tipo["audios"] if not audios.get(c)]
     faltan += [c for c in tipo["campos"] if not str(datos.get(c) or "").strip()]
     if faltan:
         raise EstaqError(f"{tipo['etiqueta']}: falta {', '.join(NOMBRES_CAMPOS.get(c, c) for c in faltan)}.")
@@ -169,6 +194,31 @@ def get_estaq_config() -> dict:
         "clave": os.environ.get("ESTAQ_PASS") or cfg.get("clave", ""),
         "codigo_2fa": os.environ.get("ESTAQ_2FA") or cfg.get("codigo_2fa", ""),
     }
+
+
+def armar_nombre_campana(nombre_usuario: str, fecha, existentes=()) -> str:
+    """
+    Nombre final de la campaña: mayúsculas, sin espacios dobles y con " - DD MES"
+    al final (fecha = día de inicio, date o "AAAA-MM-DD"). Si el usuario ya puso
+    esa fecha no se repite. Si el nombre ya está en `existentes` (nombres de
+    EstaQ), agrega " 2", " 3"... antes de la fecha.
+    """
+    if isinstance(fecha, str):
+        fecha = datetime.strptime(fecha[:10], "%Y-%m-%d").date()
+    sufijo = f" - {fecha.day:02d} {MESES_ABREV[fecha.month - 1]}"
+    base = normalizar_nombre(nombre_usuario)
+    if not base:
+        raise EstaqError("El nombre de la campaña es obligatorio.")
+    # Quitar la fecha si el usuario ya la escribió (con o sin espacios alrededor del guion).
+    base = re.sub(r"\s*-\s*%02d\s+%s$" % (fecha.day, MESES_ABREV[fecha.month - 1]), "", base).strip()
+    usados = {normalizar_nombre(n) for n in existentes}
+    nombre, n = f"{base}{sufijo}", 2
+    while nombre in usados:
+        nombre, n = f"{base} {n}{sufijo}", n + 1
+    if len(nombre) > MAX_NOMBRE_CAMPANA:
+        raise EstaqError(f"El nombre '{nombre}' tiene {len(nombre)} caracteres: "
+                         f"EstaQ guarda máximo {MAX_NOMBRE_CAMPANA}. Acórtalo.")
+    return nombre
 
 
 def normalizar_nombre(nombre: str) -> str:
@@ -243,10 +293,9 @@ class EstaqClient:
         return [(v.strip(), _texto_plano(t)) for v, t in opciones if v.strip()]
 
     # -------------------------------------------------------------- campañas
-    def buscar_campanas(self, nombre: str, desde: str = None, hasta: str = None) -> list:
+    def listado_campanas(self, desde: str = None, hasta: str = None) -> list:
         """
-        IDs (sin '#') de las campañas llamadas `nombre` (sin importar mayúsculas
-        ni espacios repetidos). El listado de EstaQ solo muestra por defecto las
+        [(id, nombre)] del listado de EstaQ. Por defecto EstaQ solo muestra las
         campañas de hoy: con desde/hasta (AAAA-MM-DD) se filtra por esas fechas.
         """
         self._asegurar_login()
@@ -258,14 +307,24 @@ class EstaqClient:
                                   data={"csrf_token": csrf.group(1) if csrf else "", "Todos": "1",
                                         "FechaInicial": desde, "FechaFinal": hasta or desde,
                                         "EstadoFiltro": ""})
-        buscado = normalizar_nombre(nombre)
-        ids = []
+        campanas = []
         for fila in re.findall(r"<tr[^>]*>(.*?)</tr>", r.text, re.S | re.I):
-            celdas = [html.unescape(c).strip() for c in re.split(r"<[^>]+>", fila)]
-            celdas = [c for c in celdas if c]
-            if any(normalizar_nombre(c) == buscado for c in celdas):
-                ids += [c[1:] for c in celdas if re.fullmatch(r"#\d+", c)]
-        return ids
+            tds = re.findall(r"<td[^>]*>(.*?)</td>", fila, re.S | re.I)
+            # Del texto visible: el HTML trae colores como "#333".
+            id_campana = re.search(r"#(\d+)", _texto_plano(tds[0])) if tds else None
+            if id_campana and len(tds) > 1:
+                campanas.append((id_campana.group(1), _texto_plano(tds[1])))
+        return campanas
+
+    def buscar_campanas(self, nombre: str, desde: str = None, hasta: str = None) -> list:
+        """IDs de las campañas llamadas `nombre` (sin importar mayúsculas ni espacios repetidos)."""
+        buscado = normalizar_nombre(nombre)
+        return [i for i, n in self.listado_campanas(desde, hasta) if normalizar_nombre(n) == buscado]
+
+    def nombres_campanas(self, desde: str, hasta: str = None) -> set:
+        """Nombres de las campañas de hoy y de las fechas dadas (para no repetir nombre)."""
+        return ({n for _, n in self.listado_campanas()} |
+                {n for _, n in self.listado_campanas(desde, hasta)})
 
     def crear_campana(self, campos: dict, audios: dict = None) -> str:
         """

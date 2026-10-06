@@ -2,17 +2,9 @@
 
 {% block title %}Campaña IVR EstaQ{% endblock %}
 
-{% block page_title %}
-  <div class="d-flex align-items-center gap-3">
-    <div style="font-size:2rem; color:var(--primary);">
-      <i class="fas fa-voicemail"></i>
-    </div>
-    <div>
-      <h1 class="m-0" style="font-weight:700;">Campaña IVR EstaQ</h1>
-      <small class="text-muted">BigQuery → EstaQ · Consulta, campaña y cargue de registros</small>
-    </div>
-  </div>
-{% endblock %}
+
+{% block page_title %}Campañas IVR{% endblock %}
+{% block page_subtitle %}BigQuery → EstaQ · Consulta, campaña y cargue de registros{% endblock %}
 
 {% block breadcrumb %}
 <li class="active">Campaña IVR</li>
@@ -52,7 +44,7 @@
           </div>
 
           <div class="vk-validation-bar">
-            <button type="button" class="btn btn-outline-primary" id="btnValidate">
+            <button type="button" class="btn btn-outline-secondary" id="btnValidate">
               <i class="fas fa-check-circle"></i> Validar consulta
             </button>
             <span class="status-pill idle" id="validateStatus">
@@ -101,18 +93,20 @@
             <div class="sms-field">
               <label>Nombre de la campaña <span class="text-danger">*</span></label>
               <input class="form-control form-control-sm" data-campo="Nombre" id="nombreCampana" maxlength="45"
-                     placeholder="CLIENTE_SEGMENTO_IVR_AAAAMMDD_HHMM">
-              <div class="sms-help"><span>Formato: <code>&lt;CLIENTE&gt;_&lt;SEGMENTO&gt;_IVR_&lt;AAAAMMDD&gt;_&lt;HHMM&gt;</code>, por ejemplo <code>RBK_LOCALIZADOS_IVR_20261005_1100</code>. Máximo 45 caracteres (EstaQ corta el resto). EstaQ no acepta dos campañas con el mismo nombre.</span></div>
+                     list="sugerenciasNombre" autocomplete="off" value="{{ prefijo_nombre['audio'] }} ">
+              <datalist id="sugerenciasNombre">
+                {% for sugerencia in sugerencias_nombre %}<option value="{{ prefijo_nombre['audio'] }} {{ sugerencia }}">{% endfor %}
+              </datalist>
+              <div class="sms-help"><span>Nombre final: <strong id="nombreFinal">—</strong></span></div>
+              <div class="sms-help"><span>La app agrega la fecha <code>- DD MES</code> del día de inicio. Si el nombre ya existe en EstaQ, agrega <code>2</code>, <code>3</code>... antes de la fecha. Máximo 45 caracteres.</span></div>
             </div>
             <div class="ivr-grid">
               <div class="sms-field"><label>Día inicio <span class="text-danger">*</span></label>
                 <input type="date" class="form-control form-control-sm" data-campo="DiaInicio" value="{{ defaults.DiaInicio }}" required></div>
               <div class="sms-field"><label>Día final <span class="text-danger">*</span></label>
                 <input type="date" class="form-control form-control-sm" data-campo="DiaFinal" value="{{ defaults.DiaFinal }}" required></div>
-              <div class="sms-field"><label>Hora inicio <span class="text-danger">*</span></label>
+              <div class="sms-field"><label>Hora inicio <span class="text-danger">*</span> <small class="text-muted">(termina 19:00)</small></label>
                 <input type="time" class="form-control form-control-sm" data-campo="HoraInicio" required></div>
-              <div class="sms-field"><label>Hora final <span class="text-danger">*</span></label>
-                <input type="time" class="form-control form-control-sm" data-campo="HoraFinal" required></div>
               <div class="sms-field"><label>Llamadas simultáneas <span class="text-danger">*</span></label>
                 <input type="number" min="1" max="500" class="form-control form-control-sm" data-campo="Factor" value="{{ defaults.Factor }}" required></div>
               <div class="sms-field"><label>Reintentos (pasadas a la BD) <span class="text-danger">*</span></label>
@@ -121,17 +115,6 @@
                 <input type="number" min="0" max="30" class="form-control form-control-sm" data-campo="TiempoRemarcar" value="{{ defaults.TiempoRemarcar }}"></div>
               <div class="sms-field"><label>Tiempo de ring (seg)</label>
                 <input type="number" min="1" max="90" class="form-control form-control-sm" data-campo="TiempoDial" value="{{ defaults.TiempoDial }}"></div>
-              <div class="sms-field"><label>Avance de registros</label>
-                <select class="form-control form-control-sm" data-campo="ModoAvanceRegistro">
-                  <option value="CALIFICAR_ANTES" selected>Calificar antes</option>
-                  <option value="REEMPLAZAR">Reemplazar</option>
-                </select></div>
-              <div class="sms-field"><label>Área</label>
-                <select class="form-control form-control-sm" data-campo="Area">
-                  {% for valor, etiqueta in [('0', 'Ninguna'), ('223', 'TDR'), ('291', 'Mantenimiento'), ('304', 'Inbound digital'), ('306', 'Servicio al cliente'), ('307', 'Digital predictivo'), ('548', 'Mapnova'), ('560', 'JUD'), ('561', 'Recaudo')] %}
-                  <option value="{{ valor }}"{% if valor == defaults.Area %} selected{% endif %}>{{ etiqueta }}</option>
-                  {% endfor %}
-                </select></div>
             </div>
             <div class="sms-field" id="boxRemarcar" style="display:none;">
               <label>Estados a remarcar</label>
@@ -141,15 +124,6 @@
                 {% endfor %}
               </div>
               <div class="sms-help"><span>"Marcado no contestado" siempre se remarca. Vienen marcados los de doble y triple vía; se pueden cambiar. Audio no remarca estados.</span></div>
-            </div>
-            <div class="sms-field">
-              <label>Fijos para todas las campañas IVR</label>
-              <div class="sms-help"><span>
-                Tipo de marcador: <code>{{ defaults.TipoMarcador }}</code> ·
-                Clase: <code>{{ defaults.SubTipo }}</code> ·
-                Detecta buzón: <code>{{ defaults.DetectaBuzon }}</code> ·
-                URL CRM: <code>{{ defaults.URL_Adminfo }}</code>
-              </span></div>
             </div>
 
             <!-- Doble y triple vía: cola a la que pasa quien marca 1 -->
@@ -176,8 +150,6 @@
                 <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioInicial"></div>
               <div class="sms-field" id="boxAudioIVR" style="display:none;"><label><span id="labelAudioIVR">Audio IVR</span> (.wav) <span class="text-danger">*</span></label>
                 <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioIVR"></div>
-              <div class="sms-field"><label>Audio final (.wav)</label>
-                <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioFinal"></div>
             </div>
           </div>
         </div>
@@ -201,7 +173,7 @@
         </div>
 
         <div class="sms-actions" style="margin-top:20px;">
-          <button class="btn btn-success" type="submit" id="btnCargar" disabled>
+          <button class="btn btn-primary" type="submit" id="btnCargar" disabled>
             <i class="fas fa-upload"></i> Crear campaña y cargar
           </button>
         </div>
@@ -317,8 +289,38 @@
     }
   });
 
+  const PREFIJOS = {{ prefijo_nombre | tojson }};
+  const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+  const nombreInput = document.getElementById('nombreCampana');
+  const diaInicio = document.querySelector('[data-campo="DiaInicio"]');
+
+  // Igual que armar_nombre_campana (el servidor además agrega " 2", " 3"... si ya existe).
+  function nombreFinal() {
+    let base = nombreInput.value.toUpperCase().replace(/\s+/g, ' ').trim();
+    const [a, m, d] = (diaInicio.value || '').split('-');
+    if (!base || !d) return '—';
+    const mes = MESES[Number(m) - 1];
+    base = base.replace(new RegExp(`\\s*-\\s*${d}\\s+${mes}$`), '').trim();
+    const nombre = `${base} - ${d} ${mes}`;
+    return nombre.length > 45 ? `${nombre} (muy largo: ${nombre.length} de 45)` : nombre;
+  }
+  function mostrarNombreFinal() { document.getElementById('nombreFinal').textContent = nombreFinal(); }
+  nombreInput.addEventListener('input', mostrarNombreFinal);
+  diaInicio.addEventListener('change', mostrarNombreFinal);
+
+  // Cambia el prefijo del nombre (IVR / IVR DOBLE VIA / IVR TRIPLE VIA) sin borrar lo demás.
+  function aplicarPrefijo(tipo) {
+    const actual = nombreInput.value.toUpperCase().replace(/\s+/g, ' ').trim();
+    const viejo = Object.values(PREFIJOS).sort((x, y) => y.length - x.length).find(p => actual === p || actual.startsWith(p + ' '));
+    const resto = viejo ? actual.slice(viejo.length).trim() : actual;
+    nombreInput.value = `${PREFIJOS[tipo]} ${resto}`.trimEnd() + (resto ? '' : ' ');
+    nombreInput.setAttribute('list', tipo === 'audio' ? 'sugerenciasNombre' : '');
+    mostrarNombreFinal();
+  }
+
   function aplicarTipoMarcado() {
     const tipo = tipoMarcado.value;
+    aplicarPrefijo(tipo);
     const conCola = tipo !== 'audio';
     document.getElementById('ayudaTipo').textContent = AYUDA_TIPO[tipo] || '';
     document.getElementById('boxCola').style.display = conCola ? '' : 'none';
@@ -336,12 +338,6 @@
   tipoMarcado.addEventListener('change', aplicarTipoMarcado);
   aplicarTipoMarcado();
 
-  // Nombre sugerido: CLIENTE_SEGMENTO_IVR_AAAAMMDD_HHMM (se edita cliente y segmento).
-  (function sugerirNombre() {
-    const d = new Date(), dos = n => String(n).padStart(2, '0');
-    document.getElementById('nombreCampana').value =
-      `CLIENTE_SEGMENTO_IVR_${d.getFullYear()}${dos(d.getMonth() + 1)}${dos(d.getDate())}_${dos(d.getHours())}${dos(d.getMinutes())}`;
-  })();
 
   function showToast(message, type) {
     const area = document.getElementById('smsToastArea');
@@ -486,8 +482,7 @@
         campos[el.dataset.campo] = el.type === 'checkbox' ? (el.checked ? 'on' : '') : el.value;
       });
       if (!campos.Nombre.trim()) { showToast('El nombre de la campaña es obligatorio', 'warning'); return; }
-      if (/^CLIENTE_SEGMENTO_/.test(campos.Nombre)) { showToast('Cambia CLIENTE y SEGMENTO en el nombre (ej. RBK_LOCALIZADOS_...)', 'warning'); return; }
-      if (!campos.HoraInicio || !campos.HoraFinal) { showToast('Define hora de inicio y fin', 'warning'); return; }
+      if (!campos.HoraInicio) { showToast('Define la hora de inicio', 'warning'); return; }
       const audio = document.getElementById('AudioInicial').files[0];
       if (!audio) { showToast('Selecciona el audio a reproducir', 'warning'); return; }
       const audioIVR = document.getElementById('AudioIVR').files[0];
@@ -502,8 +497,6 @@
       fd.append('campos', JSON.stringify(campos));
       fd.append('AudioInicial', audio);
       if (tipo !== 'audio') fd.append('AudioIVR', audioIVR);
-      const audioFinal = document.getElementById('AudioFinal').files[0];
-      if (audioFinal) fd.append('AudioFinal', audioFinal);
     }
 
     const total = document.getElementById('statAEnviar').textContent;
