@@ -10,6 +10,9 @@ config/credentials.json
 
 downloads/
 app.db
+# Copias de la base (datos de clientes, no subir)
+app_backup_*.db
+app.db.antes_*
 app_log.txt
 app_log.txt.*
 
