@@ -1015,7 +1015,8 @@ def guardar_programacion(
     tipo_programacion: str = "simple",
     fecha_programada: str = None,
     hora_inicio: str = None,
-    fecha_fin: str = None
+    fecha_fin: str = None,
+    filas_excel: str = None
 ) -> int:
 
     try:
@@ -1038,7 +1039,8 @@ def guardar_programacion(
             confirmar_reenvio=allow_resend,
             fecha_programada=fecha_prog,
             hora_inicio=hora_inicio,
-            fecha_fin=fecha_fin
+            fecha_fin=fecha_fin,
+            filas_excel=filas_excel
         )
 
         db.session.add(nueva_programacion)

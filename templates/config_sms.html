@@ -45,6 +45,18 @@
   }
   .sms-tabs .tab:hover { color: var(--text-primary); background: rgba(255,255,255,0.5); }
   .sms-tabs .tab.active { background: var(--bg-card); color: var(--primary); box-shadow: var(--shadow-sm); }
+  /* Origen de la base: consulta o Excel (issue #39) */
+  .sms-origen {
+    display: inline-flex; gap: 2px; background: var(--border-light);
+    border-radius: 8px; padding: 3px; margin-bottom: 10px;
+  }
+  .sms-origen button {
+    padding: 5px 14px; border: none; border-radius: 6px; background: transparent;
+    font-weight: 600; font-size: 0.78rem; color: var(--text-secondary); cursor: pointer;
+  }
+  .sms-origen button.active { background: var(--bg-card); color: var(--primary); box-shadow: var(--shadow-sm); }
+  .sms-excel-resumen { font-size: 0.78rem; color: var(--text-secondary); margin-top: 8px; line-height: 1.5; }
+  .sms-excel-resumen code { font-size: 0.72rem; }
   .sms-tab-panel { display: none; animation: fadeIn 0.3s ease; }
   .sms-tab-panel.active { display: block; }
 
@@ -351,8 +363,26 @@
           </div>
         </div>
 
+        <!-- ORIGEN DE LA BASE -->
+        <div class="sms-origen" id="smsOrigen">
+          <button type="button" class="active" data-origen="consulta"><i class="fas fa-database"></i> Consulta BigQuery</button>
+          <button type="button" data-origen="excel"><i class="fas fa-file-excel"></i> Excel</button>
+        </div>
+
+        <!-- EXCEL -->
+        <div class="sms-field" id="excelField" style="display:none;">
+          <label for="excelFile">Base en Excel <span class="badge-required">requerido</span></label>
+          <input id="excelFile" type="file" accept=".xlsx,.xls" class="form-control">
+          <div class="sms-help">
+            <span>Columnas con el nombre de la variable (<code>Celular</code>, <code>Id Cliente</code>, <code>Fecha de Pago</code>…).
+              Con <code>Id Cliente</code> lo que falte sale del intradía.</span>
+            <a href="/api/sms/excel/plantilla"><i class="fas fa-download"></i> Plantilla</a>
+          </div>
+          <div class="sms-excel-resumen" id="excelResumen"></div>
+        </div>
+
         <!-- CONSULTA SQL -->
-        <div class="sms-field">
+        <div class="sms-field" id="queryField">
           <label for="query">Consulta SQL <span class="badge-required">requerido</span></label>
           <textarea id="query" class="form-control textarea-code" placeholder="SELECT celular, nombre, monto FROM ..." rows="4">SELECT * FROM `capable-arbor-209819.Temporal.sms_prueba_python`</textarea>
           <div class="sms-help">
@@ -557,6 +587,73 @@
   let totalAEnviar = 0;
   let msOperador = null;
 
+  // ========== ORIGEN: CONSULTA O EXCEL (issue #39) ==========
+  const excelFileEl = document.getElementById('excelFile');
+  const excelResumenEl = document.getElementById('excelResumen');
+  const recurrenteSection = esRecurrenteEl.closest('.sms-auto-section');
+  let origen = 'consulta';
+  let excelId = null;
+
+  function tieneBase() {
+    return origen === 'excel' ? !!excelId : !!queryEl.value.trim();
+  }
+
+  function avisarSinBase() {
+    if (origen === 'excel') { showToast('⚠️ Sube el Excel con la base', 'warning'); excelFileEl.focus(); }
+    else { showToast('⚠️ Escribe una consulta SQL', 'warning'); queryEl.focus(); }
+  }
+
+  function limpiarExcel() {
+    excelId = null;
+    excelFileEl.value = '';
+    excelResumenEl.innerHTML = '';
+  }
+
+  document.querySelectorAll('#smsOrigen button').forEach(btn => btn.addEventListener('click', () => {
+    origen = btn.dataset.origen;
+    document.querySelectorAll('#smsOrigen button').forEach(b => b.classList.toggle('active', b === btn));
+    document.getElementById('excelField').style.display = origen === 'excel' ? 'block' : 'none';
+    document.getElementById('queryField').style.display = origen === 'excel' ? 'none' : 'block';
+    // Con Excel solo se programa una vez: la base no cambia de un día a otro.
+    if (origen === 'excel' && esRecurrenteEl.checked) {
+      esRecurrenteEl.checked = false;
+      esRecurrenteEl.dispatchEvent(new Event('change'));
+    }
+    recurrenteSection.style.display = origen === 'excel' ? 'none' : '';
+    clearResult();
+  }));
+
+  excelFileEl.addEventListener('change', async () => {
+    excelId = null;
+    excelResumenEl.innerHTML = '';
+    clearResult();
+    const archivo = excelFileEl.files[0];
+    if (!archivo) return;
+    const form = new FormData();
+    form.append('file', archivo);
+    excelResumenEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Leyendo el Excel y completando desde el intradía...';
+    try {
+      const resp = await fetch('/api/sms/excel', { method: 'POST', body: form });
+      let data;
+      try { data = await resp.json(); } catch (e) { data = { message: `Error HTTP ${resp.status}` }; }
+      if (!resp.ok || !data.success) throw new Error(data.message || `Error HTTP ${resp.status}`);
+      excelId = data.excel_id;
+      const completados = Object.entries(data.completados || {})
+        .map(([k, n]) => `${escapeHtml(k)} (${n})`).join(', ');
+      excelResumenEl.innerHTML =
+        `<strong>✅ ${escapeHtml(data.archivo)}</strong>: ${data.total_filas} filas` +
+        (data.sin_celular ? ` · <span style="color:var(--danger);">${data.sin_celular} sin celular</span>` : '') +
+        (data.no_encontrados_intradia ? ` · ${data.no_encontrados_intradia} Id Cliente no están en el intradía` : '') +
+        (completados ? `<br>Completado desde el intradía: ${completados}` : '') +
+        `<br>Variables para la plantilla: ${(data.columnas || []).map(c => `<code>{{'{{'}}${escapeHtml(c)}{{'}}'}}</code>`).join(' ')}`;
+      rowCount.textContent = `${data.total_filas} filas`;
+      showToast(`✅ Excel cargado: ${data.total_filas} filas`, 'success', 3000);
+    } catch (error) {
+      excelResumenEl.innerHTML = `<span style="color:var(--danger);">❌ ${escapeHtml(error.message)}</span>`;
+      showToast(`❌ ${escapeHtml(error.message)}`, 'danger');
+    }
+  });
+
   // ========== UTILIDADES ==========
   function escapeHtml(str) {
     const el = document.createElement('span');
@@ -580,7 +677,8 @@
   function getPayload() {
     const esRecurrente = esRecurrenteEl.checked;
     const payload = {
-      query: queryEl.value.trim(),
+      query: origen === 'excel' ? '' : queryEl.value.trim(),
+      excel_id: origen === 'excel' ? excelId : null,
       plantilla: plantillaEl.value.trim(),
       campana: campanaEl.value.trim(),
       usuario: usuarioEl.value.trim(),
@@ -899,7 +997,7 @@
   // ========== PROBAR CONSULTA ==========
   previewBtn.addEventListener('click', async () => {
     const payload = getPayload();
-    if (!payload.query) { showToast('⚠️ Escribe una consulta SQL', 'warning'); queryEl.focus(); return; }
+    if (!tieneBase()) { avisarSinBase(); return; }
     if (!payload.plantilla) { showToast('⚠️ Escribe una plantilla', 'warning'); plantillaEl.focus(); return; }
 
     try {
@@ -982,10 +1080,8 @@
     const fecha = fechaProgramadaEl.value;
     const hora = horaProgramadaEl.value || '08:00';
     if (!fecha) { showToast('⚠️ Selecciona la fecha', 'warning'); return; }
-    if (!queryEl.value.trim() || !plantillaEl.value.trim()) { 
-      showToast('⚠️ Completa consulta y plantilla', 'warning'); 
-      return; 
-    }
+    if (!tieneBase()) { avisarSinBase(); return; }
+    if (!plantillaEl.value.trim()) { showToast('⚠️ Escribe una plantilla', 'warning'); return; }
     try {
       setLoading(scheduleBtn, true);
       const payload = getPayload();
@@ -1006,7 +1102,8 @@
     const hora = horaRecurrenteEl.value;
     const fechaFin = fechaLimiteEl.value;
     if (!hora) { showToast('⚠️ Selecciona la hora', 'warning'); return; }
-    if (!queryEl.value.trim() || !plantillaEl.value.trim()) { showToast('⚠️ Completa consulta y plantilla', 'warning'); return; }
+    if (!tieneBase()) { avisarSinBase(); return; }
+    if (!plantillaEl.value.trim()) { showToast('⚠️ Escribe una plantilla', 'warning'); return; }
     try {
       setLoading(scheduleRecurrentBtn, true);
       const payload = getPayload();
@@ -1028,6 +1125,7 @@
   // ========== LIMPIAR ==========
   clearBtn.addEventListener('click', () => {
     queryEl.value = ''; plantillaEl.value = ''; campanaEl.value = ''; usuarioEl.value = '';
+    limpiarExcel();
     confirmarReenvioEl.checked = false;
     fechaProgramadaEl.value = ''; horaProgramadaEl.value = '08:00';
     esRecurrenteEl.checked = false; recurrenciaOpciones.style.display = 'none';

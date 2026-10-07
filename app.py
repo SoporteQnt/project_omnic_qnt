@@ -1150,6 +1150,95 @@ def _get_sms_rows(query):
     return result["rows"], None
 
 
+# Bases SMS subidas desde Excel (issue #39): excel_id → filas, 2 horas.
+_SMS_EXCEL_CACHE = {}
+
+
+def _sms_excel_del_cache(excel_id):
+    """Entrada del cache del Excel SMS o None si no existe o expiró."""
+    ahora = datetime.now(COLOMBIA_TZ)
+    for clave in [k for k, v in _SMS_EXCEL_CACHE.items() if v["expires"] < ahora]:
+        _SMS_EXCEL_CACHE.pop(clave, None)
+    return _SMS_EXCEL_CACHE.get(excel_id)
+
+
+def _sms_filas_de_peticion(data):
+    """
+    Filas de la base SMS según el origen elegido en pantalla: el Excel
+    subido (excel_id) o la consulta. Devuelve (filas, origen, error_response);
+    origen es la consulta o "Excel: <archivo>" (queda en SmsLog y en la
+    programación).
+    """
+    excel_id = (data.get("excel_id") or "").strip()
+    if excel_id:
+        cache = _sms_excel_del_cache(excel_id)
+        if not cache:
+            return None, "", (jsonify({"success": False,
+                                       "message": "El Excel no está cargado o expiró. Vuelve a subirlo."}), 400)
+        campana = (data.get("campana") or "").strip()
+        filas = []
+        for fila in cache["filas"]:
+            fila = dict(fila)
+            # Nombre Campaña es obligatorio: si el Excel no lo trae, el de pantalla.
+            if campana and not fila.get("Nombre Campaña"):
+                fila["Nombre Campaña"] = campana
+            filas.append(fila)
+        return filas, f"Excel: {cache['archivo']}", None
+
+    query = (data.get("query") or "").strip()
+    rows, error_response = _get_sms_rows(query)
+    return rows, query, error_response
+
+
+@app.route("/api/sms/excel", methods=["POST"])
+def sms_subir_excel():
+    """Sube el Excel de la base SMS, completa desde el intradía y lo deja en cache."""
+    from services.sms_excel import excel_a_filas_sms
+    import uuid
+
+    archivo = request.files.get("file")
+    if not archivo or not archivo.filename:
+        return jsonify({"success": False, "message": "No se envió archivo."}), 400
+    if not archivo.filename.lower().endswith((".xlsx", ".xls")):
+        return jsonify({"success": False, "message": "Debe ser .xlsx o .xls"}), 400
+
+    if bq_client is None:
+        init_bigquery()
+
+    try:
+        filas, resumen = excel_a_filas_sms(archivo, bq_client)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger_sms.exception("Error procesando Excel SMS")
+        return jsonify({"success": False, "message": f"Error: {exc}"}), 500
+
+    excel_id = str(uuid.uuid4())
+    _SMS_EXCEL_CACHE[excel_id] = {
+        "filas": filas,
+        "archivo": archivo.filename,
+        "expires": datetime.now(COLOMBIA_TZ) + timedelta(hours=2),
+    }
+    logger_sms.info(f"📄 Excel SMS '{archivo.filename}': {resumen}")
+    return jsonify({
+        "success": True,
+        "excel_id": excel_id,
+        "archivo": archivo.filename,
+        "columnas": list(filas[0].keys()) if filas else [],
+        **resumen,
+    })
+
+
+@app.route("/api/sms/excel/plantilla", methods=["GET"])
+def sms_plantilla_excel():
+    """Excel vacío con las columnas de la base SMS."""
+    from services.sms_excel import plantilla_excel_sms
+
+    return send_file(io.BytesIO(plantilla_excel_sms()), as_attachment=True,
+                     download_name="plantilla_base_sms.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 #------------------------ Listas Negras --------------------------------------------#
 # normalizar_telefono y la construcción de la lista viven en wolkvox_filtros.
 
@@ -1218,11 +1307,11 @@ def sms_preview():
     query = (data.get("query") or "").strip()
     plantilla = (data.get("plantilla") or "").strip()
 
-    if not query or not plantilla:
-        return jsonify({"success": False, "message": "La consulta SQL y la plantilla son obligatorias."}), 400
+    if not (query or data.get("excel_id")) or not plantilla:
+        return jsonify({"success": False, "message": "La consulta SQL (o el Excel) y la plantilla son obligatorias."}), 400
 
     try:
-        rows, error_response = _get_sms_rows(query)
+        rows, _, error_response = _sms_filas_de_peticion(data)
         if error_response:
             return error_response
         result = preview_sms(rows, plantilla)
@@ -1245,20 +1334,20 @@ def sms_send():
     usuario = (data.get("usuario") or "").strip()
     allow_resend = bool(data.get("confirmar_reenvio", False))
 
-    if not query or not plantilla:
-        return jsonify({"success": False, "message": "La consulta SQL y la plantilla son obligatorias."}), 400
+    if not (query or data.get("excel_id")) or not plantilla:
+        return jsonify({"success": False, "message": "La consulta SQL (o el Excel) y la plantilla son obligatorias."}), 400
 
     try:
-        rows, error_response = _get_sms_rows(query)
+        rows, origen, error_response = _sms_filas_de_peticion(data)
         if error_response:
             return error_response
         infobip_config = (CONFIG or load_config()).get("infobip", {})
         result = enviar_sms_desde_filas(
             rows, plantilla, infobip_config,
             client=bq_client, campaign=campaign, usuario=usuario,
-            query_sql=query, allow_resend=allow_resend
+            query_sql=origen, allow_resend=allow_resend
         )
-        registrar_resumen_sms(campaign, usuario, query, plantilla,
+        registrar_resumen_sms(campaign, usuario, origen, plantilla,
                              result["total_preparados"], result["enviados"],
                              result["fallidos"], "exitoso" if result["fallidos"] == 0 else "parcial")
         return jsonify({"success": result["fallidos"] == 0, **result})
@@ -1278,11 +1367,11 @@ def sms_validar():
     plantilla = (data.get("plantilla") or "").strip()
     allow_resend = bool(data.get("confirmar_reenvio", False))
 
-    if not query or not plantilla:
-        return jsonify({"success": False, "message": "La consulta SQL y la plantilla son obligatorias."}), 400
+    if not (query or data.get("excel_id")) or not plantilla:
+        return jsonify({"success": False, "message": "La consulta SQL (o el Excel) y la plantilla son obligatorias."}), 400
 
     try:
-        rows, error_response = _get_sms_rows(query)
+        rows, _, error_response = _sms_filas_de_peticion(data)
         if error_response:
             return error_response
         preview = preview_sms(rows, plantilla)
@@ -1405,12 +1494,16 @@ def execute_sms_schedule(schedule_id: str):
             config = (CONFIG or load_config())
             infobip_config = config.get("infobip", {})
 
-            fetched = fetch_sms_query_rows(bq_client, prog.consulta_sql)
-            if not fetched.get("success"):
-                raise SmsServiceError(fetched.get("message", "Error en consulta"))
+            if prog.filas_excel:
+                filas = json.loads(prog.filas_excel)
+            else:
+                fetched = fetch_sms_query_rows(bq_client, prog.consulta_sql)
+                if not fetched.get("success"):
+                    raise SmsServiceError(fetched.get("message", "Error en consulta"))
+                filas = fetched["rows"]
 
             resultado = enviar_sms_desde_filas(
-                fetched["rows"],
+                filas,
                 prog.plantilla,
                 infobip_config,
                 client=bq_client,
@@ -1546,10 +1639,10 @@ def sms_programar_simple():
     allow_resend = bool(data.get("confirmar_reenvio", False))
     fecha_programada = (data.get("fecha_programada") or "").strip()
 
-    if not query or not plantilla or not fecha_programada:
+    if not (query or data.get("excel_id")) or not plantilla or not fecha_programada:
         return jsonify({
             "success": False,
-            "message": "Consulta, plantilla y fecha programada son obligatorias."
+            "message": "Consulta (o Excel), plantilla y fecha programada son obligatorias."
         }), 400
 
     try:
@@ -1562,9 +1655,12 @@ def sms_programar_simple():
         if run_date <= datetime.now(COLOMBIA_TZ):
             raise SmsServiceError("La fecha programada debe ser futura.")
 
-        rows, error_response = _get_sms_rows(query)
+        rows, origen, error_response = _sms_filas_de_peticion(data)
         if error_response:
             return error_response
+        # Con Excel la base se guarda en la programación (la consulta queda
+        # como "Excel: <archivo>" para verla en el listado).
+        filas_excel = json.dumps(rows, ensure_ascii=False) if data.get("excel_id") else None
 
         mensajes_validos, _ = aplicar_validaciones(
             rows, plantilla, bq_client, allow_resend=allow_resend
@@ -1573,7 +1669,7 @@ def sms_programar_simple():
             raise SmsServiceError("La programación no tiene destinatarios válidos.")
 
         schedule_id = guardar_programacion(
-            query=query,
+            query=origen,
             plantilla=plantilla,
             campaign=campana,
             usuario=usuario,
@@ -1582,6 +1678,7 @@ def sms_programar_simple():
             tipo_programacion="simple",
             fecha_programada=run_date.isoformat(),
             hora_inicio=run_date.strftime("%H:%M"),
+            filas_excel=filas_excel,
         )
 
         from database import ProgramacionSms
@@ -1629,6 +1726,14 @@ def sms_programar_recurrente():
     allow_resend = bool(data.get("confirmar_reenvio", False))
     hora_inicio = (data.get("hora_inicio") or "").strip()
     fecha_fin = (data.get("fecha_fin") or "").strip() or None
+
+    if data.get("excel_id"):
+        # La base de un Excel no cambia: repetirla cada día enviaría lo mismo.
+        return jsonify({
+            "success": False,
+            "message": "Con Excel solo se puede programar un envío (no recurrente). "
+                       "Para recurrentes use una consulta."
+        }), 400
 
     if not query or not plantilla or not hora_inicio:
         return jsonify({
@@ -5683,6 +5788,7 @@ def api_list_programaciones_sms():
             'bigquery_query': prog.consulta_sql,
             'tipo_programacion': prog.tipo_programacion,
             'consulta_sql': prog.consulta_sql,
+            'origen': 'excel' if prog.filas_excel else 'consulta',
             'plantilla': prog.plantilla,
             'campana': prog.campana,
             'usuario': prog.usuario,
@@ -5720,6 +5826,7 @@ def api_get_programacion(prog_id):
             'bigquery_query': prog.consulta_sql,
             'tipo_programacion': prog.tipo_programacion,
             'consulta_sql': prog.consulta_sql,
+            'origen': 'excel' if prog.filas_excel else 'consulta',
             'plantilla': prog.plantilla,
             'campana': prog.campana,
             'usuario': prog.usuario,
