@@ -99,6 +99,11 @@ class InfobipSenderV2:
 # 📱 LIMPIEZA DE NÚMEROS
 # ==================================================
 
+def telefono_10(valor: Any) -> str:
+    """Últimos 10 dígitos del teléfono (sin 57 ni signos), para comparar formatos distintos."""
+    return re.sub(r"\D", "", str(valor or ""))[-10:]
+
+
 def limpiar_numero(value: Any) -> Optional[str]:
     """Limpia y normaliza número de teléfono al formato E.164 de Colombia."""
     if value is None:
@@ -433,25 +438,25 @@ def enviar_sms_desde_filas(
     failed = [r for r in results if not r.get("success")]
     bulk_ids = []
     
-    # 🔥 NUEVO: Mapear message_id con teléfono
+    # message_id y bulk_id de cada SMS: con ellos el polling actualiza su estado.
+    # El teléfono se compara por sus últimos 10 dígitos (Infobip puede devolverlo con 57).
+    sin_asignar = {}
+    for item in prepared:
+        sin_asignar.setdefault(telefono_10(item["phone"]), []).append(item)
     for r in successful:
         data = r.get("data", {})
         bulk_id = data.get("bulkId")
         if bulk_id:
             bulk_ids.append(bulk_id)
-        
-        # Mapear message_id con cada teléfono
-        messages_response = data.get("messages", [])
-        for msg_resp in messages_response:
-            message_id = msg_resp.get("messageId")
-            telefono = msg_resp.get("to")
-            
-            # Buscar el mensaje en preparados y asignarle el message_id
-            for item in prepared:
-                if item["phone"] == telefono:
-                    item["message_id"] = message_id  # 🔥 ASIGNAR
-                    logger.info(f"   🔗 message_id asignado: {telefono} → {message_id}")
-                    break
+        for msg_resp in data.get("messages", []):
+            candidatos = sin_asignar.get(telefono_10(msg_resp.get("to")), [])
+            if candidatos:
+                item = candidatos.pop(0)
+                item["message_id"] = msg_resp.get("messageId") or ""
+                item["bulk_id"] = bulk_id or ""
+    sin_id = sum(len(v) for v in sin_asignar.values())
+    if sin_id:
+        logger.warning(f"⚠️ {sin_id} SMS quedaron sin message_id (el polling los busca por lote y teléfono)")
     
     # ============================================================
     # GUARDAR BULKID EN ARCHIVO .TXT
@@ -663,7 +668,7 @@ def guardar_sms_log(
             bigquery.ScalarQueryParameter(f"consulta_sql_{i}", "STRING", ""),
             bigquery.ScalarQueryParameter(f"fecha_envio_{i}", "TIMESTAMP", now),
             bigquery.ScalarQueryParameter(f"resultado_{i}", "STRING", status),
-            bigquery.ScalarQueryParameter(f"bulk_id_{i}", "STRING", bulk_id),
+            bigquery.ScalarQueryParameter(f"bulk_id_{i}", "STRING", item.get("bulk_id") or bulk_id),
             bigquery.ScalarQueryParameter(f"message_id_{i}", "STRING", item.get("message_id", "")),  # 🔥 NUEVO
             bigquery.ScalarQueryParameter(f"error_{i}", "STRING", ""),
             bigquery.ScalarQueryParameter(f"campana_{i}", "STRING", campaign or ""),
@@ -686,6 +691,43 @@ def guardar_sms_log(
 # ==================================================
 # 🔥 NUEVO: FUNCIONES DE POLLING Y ACTUALIZACIÓN DE ESTADOS
 # ==================================================
+
+def _normalizar_item_infobip(item: Dict) -> Dict:
+    """Mismo formato para logs y reportes (v1 usa "to", v3 de logs usa "destination")."""
+    return {
+        "messageId": item.get("messageId"),
+        "to": item.get("to") or item.get("destination") or "",
+        "status": item.get("status") or {},
+        "error": item.get("error") or {},
+        "price": item.get("price") or {},
+        "sentAt": item.get("sentAt"),
+        "doneAt": item.get("doneAt"),
+    }
+
+
+def consultar_estados_infobip(bulk_id: str, api_key: str, base_url: str) -> List[Dict]:
+    """
+    Estado de cada SMS de un lote. Primero los logs (/sms/3/logs: se pueden
+    consultar varias veces durante 48 horas); si no responden, los reportes
+    (/sms/3/reports, que Infobip entrega una sola vez).
+    """
+    try:
+        response = requests.get(
+            f"{base_url}/sms/3/logs",
+            headers={"Authorization": f"App {api_key}", "Accept": "application/json"},
+            params={"bulkId": bulk_id, "limit": 1000},
+            timeout=30,
+        )
+        if response.status_code == 200:
+            resultados = response.json().get("results", [])
+            if resultados:
+                return [_normalizar_item_infobip(r) for r in resultados]
+        else:
+            logger.warning(f"⚠️ Logs de Infobip {response.status_code} para {bulk_id}: {response.text[:200]}")
+    except Exception as e:
+        logger.warning(f"⚠️ No se pudieron leer los logs de Infobip para {bulk_id}: {e}")
+    return [_normalizar_item_infobip(r) for r in consultar_reporte_infobip(bulk_id, api_key, base_url)]
+
 
 def consultar_reporte_infobip(bulk_id: str, api_key: str, base_url: str) -> List[Dict]:
     """
@@ -763,13 +805,13 @@ def actualizar_estados_pendientes(api_key: str, base_url: str, client=None):
     
     logger.info("🔄 Iniciando polling de estados pendientes...")
     
-    # 1. Buscar mensajes pendientes en SmsLog (últimas 48h)
+    # 1. Mensajes sin estado final en SmsLog (últimas 48h), con o sin message_id:
+    #    los que no lo tienen se actualizan por lote y teléfono.
     query_pendientes = f"""
         SELECT DISTINCT message_id, telefono, bulk_id, campana, usuario
         FROM `{SMS_LOG_TABLE}`
-        WHERE resultado IN ('PENDIENTE', 'enviado', 'SIN_REPORTE')
-          AND message_id IS NOT NULL
-          AND message_id != ''
+        WHERE UPPER(resultado) IN ('PENDIENTE', 'ENVIADO', 'SIN_REPORTE', 'PENDING')
+          AND bulk_id IS NOT NULL AND bulk_id != ''
           AND fecha_envio >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {POLLING_MAX_HOURS} HOUR)
         LIMIT {POLLING_BATCH_SIZE}
     """
@@ -802,7 +844,7 @@ def actualizar_estados_pendientes(api_key: str, base_url: str, client=None):
     for bulk_id, mensajes in por_bulk.items():
         logger.info(f"🔍 Consultando bulkId: {bulk_id} ({len(mensajes)} mensajes)")
         
-        todos_los_datos = consultar_reporte_infobip(bulk_id, api_key, base_url)
+        todos_los_datos = consultar_estados_infobip(bulk_id, api_key, base_url)
         
         if not todos_los_datos:
             logger.warning(f"⚠️ Sin datos para {bulk_id}")
@@ -847,7 +889,7 @@ def actualizar_estados_pendientes(api_key: str, base_url: str, client=None):
                 total_errores += 1
         
         # 5. Actualizar estado en SmsLog
-        actualizados = actualizar_estados_sms_log(client, todos_los_datos)
+        actualizados = actualizar_estados_sms_log(client, todos_los_datos, bulk_id=bulk_id)
         total_actualizados += actualizados
         total_sin_cambios += len(todos_los_datos) - actualizados
     
@@ -862,70 +904,81 @@ def actualizar_estados_pendientes(api_key: str, base_url: str, client=None):
     }
 
 
-def actualizar_estados_sms_log(client, resultados: List[Dict]) -> int:
+def estado_sms_desde_infobip(item: Dict) -> Tuple[str, str]:
+    """(resultado para SmsLog, error) según el groupName de Infobip."""
+    grupo = (item.get("status") or {}).get("groupName", "PENDING")
+    if grupo == "DELIVERED":
+        return "ENTREGADO", ""
+    if grupo in ("UNDELIVERABLE", "REJECTED", "EXPIRED"):
+        return "FALLIDO", (item.get("error") or {}).get("description", "") or grupo
+    if grupo in ("PENDING", "ACCEPTED"):
+        return "PENDIENTE", ""
+    return "SIN_REPORTE", ""
+
+
+def actualizar_estados_sms_log(client, resultados: List[Dict], bulk_id: str = None) -> int:
     """
-    🔥 NUEVO: Actualiza el estado en SmsLog basándose en los reportes.
-    
-    Returns:
-        Número de registros actualizados
+    Actualiza el estado en SmsLog con dos MERGE (no un UPDATE por mensaje):
+    por message_id y, para las filas guardadas sin message_id, por lote y
+    últimos 10 dígitos del teléfono (de paso les guarda el message_id).
+    Devuelve cuántas filas cambiaron.
     """
     from google.cloud import bigquery
-    
+
     if not resultados:
         return 0
-    
-    actualizados = 0
-    
+    por_id, por_telefono = {}, {}
     for item in resultados:
-        message_id = item.get("messageId")
-        status = item.get("status", {})
-        group_name = status.get("groupName", "PENDING")
-        error = item.get("error", {})
-        
-        # Mapear estado
-        if group_name == "DELIVERED":
-            resultado = "ENTREGADO"
-            error_msg = ""
-        elif group_name in ["UNDELIVERABLE", "REJECTED", "EXPIRED"]:
-            resultado = "FALLIDO"
-            error_msg = error.get("description", "")
-        elif group_name in ["PENDING", "ACCEPTED"]:
-            resultado = "PENDIENTE"
-            error_msg = ""
-        else:
-            resultado = "SIN_REPORTE"
-            error_msg = ""
-        
-        # Actualizar
-        update_sql = f"""
-            UPDATE `{SMS_LOG_TABLE}`
-            SET resultado = @resultado,
-                error = @error,
-                fecha_actualizacion = CURRENT_TIMESTAMP()
-            WHERE message_id = @message_id
-              AND resultado != @resultado
-        """
-        
-        job_config = bigquery.QueryJobConfig(query_parameters=[
-            bigquery.ScalarQueryParameter("resultado", "STRING", resultado),
-            bigquery.ScalarQueryParameter("error", "STRING", error_msg),
-            bigquery.ScalarQueryParameter("message_id", "STRING", message_id),
-        ])
-        
+        resultado, error = estado_sms_desde_infobip(item)
+        fila = (item.get("messageId") or "", telefono_10(item.get("to")), resultado, error[:500])
+        if fila[0]:
+            por_id[fila[0]] = fila
+        if fila[1]:
+            por_telefono.setdefault(fila[1], fila)  # una fila por teléfono: MERGE no admite duplicados
+
+    def struct_array(filas):
+        return bigquery.ArrayQueryParameter("reportes", "STRUCT", [
+            bigquery.StructQueryParameter(
+                None,
+                bigquery.ScalarQueryParameter("message_id", "STRING", f[0]),
+                bigquery.ScalarQueryParameter("tel10", "STRING", f[1]),
+                bigquery.ScalarQueryParameter("resultado", "STRING", f[2]),
+                bigquery.ScalarQueryParameter("error", "STRING", f[3]),
+            ) for f in filas])
+
+    actualizados = 0
+    consultas = [
+        (f"""
+            MERGE `{SMS_LOG_TABLE}` T
+            USING UNNEST(@reportes) R
+            ON T.message_id = R.message_id AND R.message_id != ''
+            WHEN MATCHED AND T.resultado != R.resultado THEN UPDATE SET
+              resultado = R.resultado, error = R.error, fecha_actualizacion = CURRENT_TIMESTAMP()
+        """, list(por_id.values()), []),
+    ]
+    if bulk_id and por_telefono:
+        consultas.append((f"""
+            MERGE `{SMS_LOG_TABLE}` T
+            USING UNNEST(@reportes) R
+            ON T.bulk_id = @bulk_id AND IFNULL(T.message_id, '') = ''
+               AND RIGHT(REGEXP_REPLACE(IFNULL(T.telefono, ''), r'\\D', ''), 10) = R.tel10
+            WHEN MATCHED THEN UPDATE SET
+              resultado = R.resultado, error = R.error, message_id = R.message_id,
+              fecha_actualizacion = CURRENT_TIMESTAMP()
+        """, list(por_telefono.values()), [bigquery.ScalarQueryParameter("bulk_id", "STRING", bulk_id)]))
+
+    for sql, filas, extra in consultas:
+        if not filas:
+            continue
         try:
-            job = client.query(update_sql, job_config=job_config)
+            job = client.query(sql, job_config=bigquery.QueryJobConfig(
+                query_parameters=[struct_array(filas), *extra]))
             job.result()
-            if job.num_dml_affected_rows > 0:
-                actualizados += 1
+            actualizados += job.num_dml_affected_rows or 0
         except Exception as e:
-            logger.error(f"Error actualizando {message_id}: {e}")
-    
+            logger.error(f"❌ Error actualizando estados en SmsLog: {e}")
     return actualizados
 
-
-# ==================================================
-# FUNCIONES EXISTENTES (SIN CAMBIOS)
-# ==================================================
 
 def guardar_programacion(
     query: str,
