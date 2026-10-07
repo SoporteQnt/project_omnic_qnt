@@ -41,13 +41,20 @@
                 {'url': '/saludos-robot', 'texto': 'Saludos robot', 'icono': 'fa-comment-dots', 'activo': ep == 'saludos_robot_pagina'},
                 {'url': '/reportes', 'texto': 'Reportes Wolkvox', 'icono': 'fa-file-excel', 'activo': ep == 'reportes'},
             ]},
-            {'id': 'mensajeria', 'titulo': 'SMS, Email e IVR', 'icono': 'fa-paper-plane', 'items': [
-                {'url': '/config-sms', 'texto': 'Enviar SMS', 'icono': 'fa-sms', 'activo': ep in ['config_sms', 'auto_campaigns_programacioness']},
+            {'id': 'sms', 'titulo': 'SMS', 'icono': 'fa-sms', 'items': [
+                {'url': '/config-sms', 'texto': 'Enviar SMS', 'icono': 'fa-paper-plane', 'activo': ep == 'config_sms'},
+                {'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones SMS', 'icono': 'fa-calendar-alt', 'activo': ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']},
                 {'url': '/config-mensajes', 'texto': 'Plantillas SMS', 'icono': 'fa-file-alt', 'activo': ep == 'config_mensajes'},
                 {'url': '/dashboards', 'texto': 'Dashboard SMS', 'icono': 'fa-chart-pie', 'activo': ep == 'dashboards_page'},
-                {'url': '/config-email', 'texto': 'Enviar Email', 'icono': 'fa-envelope', 'activo': ep == 'config_email'},
+            ]},
+            {'id': 'email', 'titulo': 'Email', 'icono': 'fa-envelope', 'items': [
+                {'url': '/config-email', 'texto': 'Enviar Email', 'icono': 'fa-paper-plane', 'activo': ep == 'config_email'},
                 {'url': '/email/plantillas', 'texto': 'Plantillas email', 'icono': 'fa-file-alt', 'activo': ep == 'email_plantillas_pagina'},
-                {'url': '/ivr/campanas', 'texto': 'Campañas IVR', 'icono': 'fa-voicemail', 'activo': ep.startswith('ivr_')},
+            ]},
+            {'id': 'ivr', 'titulo': 'IVR', 'icono': 'fa-voicemail', 'items': [
+                {'url': '/ivr/campanas', 'texto': 'Campañas IVR', 'icono': 'fa-phone-volume', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina']},
+                {'url': '/ivr/programaciones', 'texto': 'Programaciones IVR', 'icono': 'fa-calendar-alt', 'activo': ep == 'ivr_programaciones_pagina'},
+                {'url': '/ivr/dashboard', 'texto': 'Dashboard marcador', 'icono': 'fa-chart-bar', 'activo': ep == 'ivr_dashboard_pagina'},
             ]},
             {'id': 'config', 'titulo': 'Configuración', 'icono': 'fa-cog', 'items': [
                 {'url': '/config-general', 'texto': 'Parámetros generales', 'icono': 'fa-sliders-h', 'activo': ep == 'config_general'},

@@ -1,0 +1,525 @@
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Dashboard marcador{% endblock %}
+{% block page_title %}Dashboard del marcador{% endblock %}
+{% block page_subtitle %}Lo enviado por el marcador (EstaQ): contestados, no contestados, máquina, avance y mejores bases{% endblock %}
+
+{% block extra_css %}
+<style>
+  /* Colores de los gráficos: paleta de referencia (validada para barras apiladas
+     en este orden). Los textos usan tintas, nunca el color de la serie. */
+  .dm {
+    --surface-1: #fcfcfb;
+    --ink-1: #0b0b0b;
+    --ink-2: #52514e;
+    --ink-muted: #898781;
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --s-contestado: #2a78d6;
+    --s-maquina: #eb6834;
+    --s-no-contesta: #1baf7a;
+    --s-desconectado: #eda100;
+    --s-pendiente: #c3c2b7;
+    color: var(--ink-1);
+  }
+  .dm-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 16px; }
+  .dm-filtros label { display: block; font-size: .75rem; color: var(--ink-2); margin-bottom: 2px; }
+  .dm-filtros .form-control { width: auto; }
+  .dm-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .dm-presets .btn.activo { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .dm-estado { font-size: .8rem; color: var(--ink-muted); margin-left: auto; }
+
+  .dm-hero { display: grid; grid-template-columns: minmax(240px, 1.2fr) 3fr; gap: 16px; margin-bottom: 16px; }
+  /* .content-wrapper es un elemento flex: sin min-width 0 crece al ancho de la tabla más ancha
+     y la página se sale por la derecha. Solo en esta página (el CSS común es de Diseño). */
+  .content-wrapper { min-width: 0; }
+  .dm-hero > *, .dm-grid2 > * { min-width: 0; }  /* que las tablas anchas no empujen la página */
+  .dm-card { min-width: 0; background: var(--surface-1); border: 1px solid rgba(11,11,11,.10); border-radius: 12px; padding: 16px 18px; }
+  .dm-card h3 { font-size: .95rem; font-weight: 700; margin: 0 0 4px; color: var(--ink-1); }
+  .dm-card .dm-sub { font-size: .78rem; color: var(--ink-2); margin-bottom: 10px; }
+  .dm-hero-num { font-size: 56px; font-weight: 700; line-height: 1; }
+  .dm-hero-lbl { font-size: .85rem; color: var(--ink-2); margin-top: 6px; }
+  .dm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .dm-tile { border: 1px solid rgba(11,11,11,.08); border-radius: 10px; padding: 10px 12px; background: #fff; }
+  .dm-tile .v { font-size: 1.45rem; font-weight: 700; line-height: 1.15; }
+  .dm-tile .l { font-size: .75rem; color: var(--ink-2); }
+  .dm-tile .s { font-size: .72rem; color: var(--ink-muted); }
+  .dm-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: baseline; }
+
+  .dm-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .dm-chart { position: relative; height: 280px; }
+  .dm-leyenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .78rem; color: var(--ink-2); margin-bottom: 8px; }
+  .dm-tabla { width: 100%; font-size: .8rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .dm-tabla th { text-align: left; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--grid); padding: 6px 8px; white-space: nowrap; cursor: default; }
+  .dm-tabla th.ordenable { cursor: pointer; }
+  .dm-tabla th.ordenable:hover { color: var(--ink-1); }
+  .dm-tabla td { border-bottom: 1px solid #f0efec; padding: 5px 8px; white-space: nowrap; }
+  .dm-tabla td.n, .dm-tabla th.n { text-align: right; }
+  .dm-tabla td.nombre { white-space: normal; min-width: 220px; }
+  .dm-barra { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; background: var(--s-contestado); vertical-align: middle; margin-right: 6px; }
+  details.dm-ver-tabla { margin-top: 8px; font-size: .8rem; }
+  details.dm-ver-tabla summary { cursor: pointer; color: var(--ink-2); }
+  .dm-scroll { overflow-x: auto; max-height: 520px; overflow-y: auto; }
+  .dm-buscar { max-width: 260px; }
+  .dm-vacio { text-align: center; color: var(--ink-muted); padding: 40px 10px; }
+  @media (max-width: 900px) { .dm-hero { grid-template-columns: 1fr; } .dm-grid2 { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="smsToastArea"></div>
+<div class="dm" id="dm">
+
+  <!-- FILTROS (una sola fila, arriba de los gráficos) -->
+  <div class="dm-filtros">
+    <div>
+      <label>Periodo</label>
+      <div class="dm-presets" id="dmPresets">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="hoy">Hoy</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="7d">Últimos 7 días</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm activo" data-preset="mes">Este mes</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="mes_ant">Mes anterior</button>
+      </div>
+    </div>
+    <div><label for="dmDesde">Desde</label><input type="date" id="dmDesde" class="form-control form-control-sm"></div>
+    <div><label for="dmHasta">Hasta</label><input type="date" id="dmHasta" class="form-control form-control-sm"></div>
+    <div>
+      <label for="dmTipo">Tipo de campaña</label>
+      <select id="dmTipo" class="form-control form-control-sm">
+        <option value="">Todas</option>
+        <option value="Audio">IVR Audio</option>
+        <option value="ColaOpcion">IVR Doble/Triple vía</option>
+        <option value="Predictivo">Predictivo</option>
+      </select>
+    </div>
+    <button type="button" class="btn btn-primary btn-sm" id="dmActualizar"><i class="fas fa-sync-alt"></i> Actualizar</button>
+    <span class="dm-estado" id="dmEstado">—</span>
+  </div>
+
+  <div id="dmContenido"><div class="dm-vacio"><i class="fas fa-spinner fa-spin"></i> Cargando datos del marcador…</div></div>
+</div>
+
+<template id="dmPlantilla">
+  <!-- CIFRA PRINCIPAL + INDICADORES -->
+  <div class="dm-hero">
+    <div class="dm-card">
+      <h3>Contactabilidad</h3>
+      <div class="dm-sub">Contestados sobre lo marcado</div>
+      <div class="dm-hero-num" id="kContacto">—</div>
+      <div class="dm-hero-lbl" id="kContactoSub">—</div>
+    </div>
+    <div class="dm-card">
+      <div class="dm-tiles" id="kTiles"></div>
+    </div>
+  </div>
+
+  <!-- POR TIPO -->
+  <div class="dm-card" style="margin-bottom:16px;">
+    <h3>Por tipo de campaña</h3>
+    <div class="dm-sub">Porcentajes sobre lo marcado. Positivos IVR = "Efectiva Audio 1" y "Contestada sin Procesar".</div>
+    <div class="dm-scroll"><table class="dm-tabla" id="tTipos"></table></div>
+  </div>
+
+  <div class="dm-grid2">
+    <div class="dm-card">
+      <h3>Resultado por día</h3>
+      <div class="dm-sub">Registros marcados cada día, por resultado</div>
+      <div class="dm-leyenda" id="leyendaDias"></div>
+      <div class="dm-chart"><canvas id="gDias" aria-label="Resultado por día"></canvas></div>
+      <details class="dm-ver-tabla"><summary>Ver tabla</summary><div class="dm-scroll"><table class="dm-tabla" id="tDias"></table></div></details>
+    </div>
+    <div class="dm-card">
+      <h3>Contactabilidad por día</h3>
+      <div class="dm-sub">% de contestados sobre lo marcado</div>
+      <div class="dm-chart"><canvas id="gContactoDia" aria-label="Contactabilidad por día"></canvas></div>
+    </div>
+  </div>
+
+  <div class="dm-grid2">
+    <div class="dm-card">
+      <h3>Contactabilidad por hora</h3>
+      <div class="dm-sub">Hora del último intento de cada registro. Sirve para elegir a qué hora marcar.</div>
+      <div class="dm-chart"><canvas id="gHoras" aria-label="Contactabilidad por hora"></canvas></div>
+      <details class="dm-ver-tabla"><summary>Ver tabla</summary><div class="dm-scroll"><table class="dm-tabla" id="tHoras"></table></div></details>
+    </div>
+    <div class="dm-card">
+      <h3>Contactabilidad por número de intentos</h3>
+      <div class="dm-sub">Registros según cuántas veces se marcaron (10 = 10 o más)</div>
+      <div class="dm-chart"><canvas id="gIntentos" aria-label="Contactabilidad por intentos"></canvas></div>
+      <details class="dm-ver-tabla"><summary>Ver tabla</summary><div class="dm-scroll"><table class="dm-tabla" id="tIntentos"></table></div></details>
+    </div>
+  </div>
+
+  <div class="dm-grid2">
+    <div class="dm-card">
+      <h3>Resultados del marcador</h3>
+      <div class="dm-sub">Registros por resultado (el color es su grupo)</div>
+      <div class="dm-leyenda" id="leyendaResultados"></div>
+      <div class="dm-chart" style="height:340px;"><canvas id="gResultados" aria-label="Resultados del marcador"></canvas></div>
+      <details class="dm-ver-tabla"><summary>Ver tabla</summary><div class="dm-scroll"><table class="dm-tabla" id="tResultados"></table></div></details>
+    </div>
+    <div class="dm-card">
+      <h3>Mejores bases</h3>
+      <div class="dm-sub" id="subMejores">Campañas con mayor contactabilidad</div>
+      <div class="dm-scroll"><table class="dm-tabla" id="tMejores"></table></div>
+      <h3 style="margin-top:14px;">Bases con menor contactabilidad</h3>
+      <div class="dm-scroll"><table class="dm-tabla" id="tPeores"></table></div>
+    </div>
+  </div>
+
+  <!-- CAMPAÑAS -->
+  <div class="dm-card" style="margin-bottom:16px;">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+      <h3 style="margin:0;">Campañas</h3>
+      <input type="search" class="form-control form-control-sm dm-buscar" id="dmBuscar" placeholder="Buscar campaña o ID">
+      <button type="button" class="btn btn-success btn-sm" id="dmCsv" style="margin-left:auto;"><i class="fas fa-file-csv"></i> Descargar CSV</button>
+    </div>
+    <div class="dm-sub">Clic en una columna para ordenar. Avance = (base − pendientes) / base.</div>
+    <div class="dm-scroll"><table class="dm-tabla" id="tCampanas"></table></div>
+  </div>
+
+  <!-- AGENTES -->
+  <div class="dm-card">
+    <h3>Agentes (llamadas atendidas por agente)</h3>
+    <div class="dm-sub">Solo las llamadas que pasaron a un agente. Top 25 por atendidas.</div>
+    <div class="dm-scroll"><table class="dm-tabla" id="tAgentes"></table></div>
+  </div>
+</template>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+{% raw %}
+<script>
+(function () {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const css = getComputedStyle($('dm'));
+  const color = v => css.getPropertyValue(v).trim();
+  const C = {
+    contestado: color('--s-contestado'), maquina: color('--s-maquina'), no_contesta: color('--s-no-contesta'),
+    desconectado: color('--s-desconectado'), pendiente: color('--s-pendiente'), otro: color('--s-pendiente'),
+    superficie: color('--surface-1'), grid: color('--grid'), eje: color('--axis'), muted: color('--ink-muted'),
+    ink2: color('--ink-2'),
+  };
+  const CATS = [
+    ['contestado', 'Contestado'], ['maquina', 'Máquina contestadora'],
+    ['no_contesta', 'No contesta'], ['desconectado', 'Desconectado'],
+  ];
+  // Nombre del conteo de cada categoría en los datos del servidor.
+  const CAMPO = { contestado: 'contestados', maquina: 'maquina', no_contesta: 'no_contesta', desconectado: 'desconectado' };
+  const TIPO_TXT = { Audio: 'IVR Audio', ColaOpcion: 'IVR Doble/Triple vía', Predictivo: 'Predictivo' };
+  const nf = new Intl.NumberFormat('es-CO');
+  const num = v => nf.format(v || 0);
+  const pct = v => `${(v || 0).toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
+  const seg = s => s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s || 0} s`;
+
+  let graficos = [];
+  let datos = null;
+  let orden = { col: 'fecha', desc: true };
+
+  // ---------- utilidades ----------
+  function showToast(message, type) {
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    toast.innerHTML = '<span class="icon"><i class="fas fa-info-circle"></i></span><div class="content"></div>' +
+      '<button class="close-btn" onclick="this.parentElement.remove()">&times;</button>';
+    toast.querySelector('.content').textContent = message;
+    $('smsToastArea').appendChild(toast);
+    setTimeout(() => toast.remove(), 6000);
+  }
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  function preset(nombre) {
+    const hoy = new Date();
+    let desde = new Date(hoy), hasta = new Date(hoy);
+    if (nombre === '7d') desde.setDate(hoy.getDate() - 6);
+    if (nombre === 'mes') desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+    if (nombre === 'mes_ant') { desde = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1); hasta = new Date(hoy.getFullYear(), hoy.getMonth(), 0); }
+    $('dmDesde').value = iso(desde);
+    $('dmHasta').value = iso(hasta);
+    document.querySelectorAll('#dmPresets .btn').forEach(b => b.classList.toggle('activo', b.dataset.preset === nombre));
+  }
+
+  // Tabla genérica: columnas = [[clave, título, formato, numérica]]
+  function tabla(el, columnas, filas, opciones) {
+    opciones = opciones || {};
+    el.innerHTML = '';
+    const thead = el.createTHead().insertRow();
+    columnas.forEach(([clave, titulo, , n]) => {
+      const th = document.createElement('th');
+      th.textContent = titulo;
+      if (n) th.className = 'n';
+      if (opciones.ordenar) {
+        th.classList.add('ordenable');
+        th.title = 'Ordenar';
+        if (orden.col === clave) th.textContent += orden.desc ? ' ▼' : ' ▲';
+        th.addEventListener('click', () => opciones.ordenar(clave));
+      }
+      thead.appendChild(th);
+    });
+    const tbody = el.createTBody();
+    if (!filas.length) {
+      const td = tbody.insertRow().insertCell();
+      td.colSpan = columnas.length; td.className = 'dm-vacio'; td.textContent = 'Sin datos en el periodo.';
+      return;
+    }
+    filas.forEach(f => {
+      const tr = tbody.insertRow();
+      columnas.forEach(([clave, , fmt, n]) => {
+        const td = tr.insertCell();
+        if (n) td.className = 'n';
+        if (clave === 'nombre') td.className = 'nombre';
+        const valor = fmt ? fmt(f[clave], f) : (f[clave] ?? '—');
+        if (valor instanceof Node) td.appendChild(valor); else td.textContent = valor;
+      });
+    });
+  }
+
+  function barraPct(v) {
+    const span = document.createElement('span');
+    const b = document.createElement('span');
+    b.className = 'dm-barra';
+    b.style.width = `${Math.max(2, Math.min(100, v || 0)) * 0.6}px`;
+    span.append(b, document.createTextNode(pct(v)));
+    return span;
+  }
+
+  function leyenda(el, cats) {
+    el.innerHTML = '';
+    cats.forEach(([clave, texto]) => {
+      const s = document.createElement('span');
+      s.innerHTML = `<span class="dm-dot" style="background:${C[clave]}"></span>`;
+      s.appendChild(document.createTextNode(texto));
+      el.appendChild(s);
+    });
+  }
+
+  // ---------- gráficos (Chart.js) ----------
+  Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+  Chart.defaults.color = C.muted;
+
+  function ejes(opciones) {
+    return {
+      x: { grid: { display: false }, border: { color: C.eje }, ticks: { color: C.muted }, stacked: !!opciones.stacked },
+      y: { grid: { color: C.grid, lineWidth: 1 }, border: { display: false }, beginAtZero: true, stacked: !!opciones.stacked,
+           max: opciones.max, ticks: { color: C.muted, callback: opciones.pct ? v => `${v} %` : v => nf.format(v) } },
+    };
+  }
+  const tooltipBase = { backgroundColor: '#0b0b0b', titleColor: '#fff', bodyColor: '#fff', padding: 10, boxPadding: 4, usePointStyle: true };
+
+  function nuevo(id, config) {
+    const g = new Chart($(id), config);
+    graficos.push(g);
+    return g;
+  }
+
+  function barras(id, etiquetas, valores, opciones) {
+    return nuevo(id, {
+      type: 'bar',
+      data: { labels: etiquetas, datasets: [{
+        label: opciones.titulo, data: valores, backgroundColor: opciones.colores || C.contestado,
+        borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 }, borderSkipped: 'start',
+        maxBarThickness: 24, borderColor: C.superficie, borderWidth: 0,
+      }] },
+      options: {
+        responsive: true, maintainAspectRatio: false, indexAxis: opciones.horizontal ? 'y' : 'x',
+        plugins: { legend: { display: false }, tooltip: { ...tooltipBase, callbacks: opciones.tooltip || {} } },
+        scales: opciones.horizontal
+          ? { x: { grid: { color: C.grid }, border: { display: false }, beginAtZero: true, ticks: { callback: v => nf.format(v) } },
+              y: { grid: { display: false }, border: { color: C.eje }, ticks: { color: C.ink2, font: { size: 11 } } } }
+          : ejes(opciones),
+      },
+    });
+  }
+
+  function pintarGraficos(d) {
+    graficos.forEach(g => g.destroy());
+    graficos = [];
+
+    // Resultado por día: barras apiladas, 2px de superficie entre segmentos.
+    const dias = d.dias.map(x => x.fecha.slice(5));
+    nuevo('gDias', {
+      type: 'bar',
+      data: { labels: dias, datasets: CATS.map(([clave, texto], i) => ({
+        label: texto, data: d.dias.map(x => x[CAMPO[clave]]), backgroundColor: C[clave],
+        borderColor: C.superficie, borderWidth: { top: 2, bottom: 0, left: 0, right: 0 }, borderSkipped: false,
+        borderRadius: i === CATS.length - 1 ? { topLeft: 4, topRight: 4 } : 0, maxBarThickness: 24,
+      })) },
+      options: {
+        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: false }, tooltip: { ...tooltipBase, callbacks: {
+          label: c => ` ${c.dataset.label}: ${num(c.raw)} (${pct(d.dias[c.dataIndex].marcados ? 100 * c.raw / d.dias[c.dataIndex].marcados : 0)})`,
+          footer: items => `Marcados: ${num(d.dias[items[0].dataIndex].marcados)}`,
+        } } },
+        scales: ejes({ stacked: true }),
+      },
+    });
+
+    // Contactabilidad por día: una línea de 2px, marcadores de 8px con anillo de superficie.
+    nuevo('gContactoDia', {
+      type: 'line',
+      data: { labels: dias, datasets: [{
+        label: 'Contactabilidad', data: d.dias.map(x => x.pct_contacto), borderColor: C.contestado, backgroundColor: C.contestado,
+        borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, pointBorderColor: C.superficie, pointBorderWidth: 2, tension: 0,
+      }] },
+      options: {
+        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: false }, tooltip: { ...tooltipBase, callbacks: {
+          label: c => ` Contactabilidad: ${pct(c.raw)}`,
+          afterLabel: c => ` ${num(d.dias[c.dataIndex].contestados)} de ${num(d.dias[c.dataIndex].marcados)} marcados`,
+        } } },
+        scales: ejes({ pct: true, max: 100 }),
+      },
+    });
+
+    barras('gHoras', d.horas.map(h => `${h.hora}:00`), d.horas.map(h => h.pct_contacto), {
+      titulo: 'Contactabilidad', pct: true, max: 100,
+      tooltip: { label: c => ` Contactabilidad: ${pct(c.raw)}`, afterLabel: c => ` ${num(d.horas[c.dataIndex].contestados)} de ${num(d.horas[c.dataIndex].marcados)} marcados` },
+    });
+    barras('gIntentos', d.intentos.map(i => i.intentos >= 10 ? '10+' : String(i.intentos)), d.intentos.map(i => i.pct_contacto), {
+      titulo: 'Contactabilidad', pct: true, max: 100,
+      tooltip: { title: items => `${items[0].label} intento(s)`, label: c => ` Contactabilidad: ${pct(c.raw)}`,
+                 afterLabel: c => ` ${num(d.intentos[c.dataIndex].marcados)} registros` },
+    });
+    barras('gResultados', d.resultados.map(r => r.resultado), d.resultados.map(r => r.registros), {
+      titulo: 'Registros', horizontal: true, colores: d.resultados.map(r => C[r.categoria] || C.pendiente),
+      tooltip: { label: c => ` ${num(c.raw)} registros` },
+    });
+  }
+
+  // ---------- secciones ----------
+  function pintarKpis(t) {
+    $('kContacto').textContent = pct(t.pct_contacto);
+    $('kContactoSub').textContent = `${num(t.contestados)} contestados de ${num(t.marcados)} marcados`;
+    const tiles = [
+      ['Campañas', num(t.campanas), ''],
+      ['Base total', num(t.base), `Avance ${pct(t.avance)} · ${num(t.pendientes)} sin marcar`],
+      ['Marcados', num(t.marcados), `${num(t.llamadas)} llamadas · ${t.llamadas_por_registro} por registro`],
+      ['Máquina contestadora', pct(t.pct_maquina), `${num(t.maquina)} registros`, 'maquina'],
+      ['No contesta', pct(t.pct_no_contesta), `${num(t.no_contesta)} registros`, 'no_contesta'],
+      ['Desconectados', pct(t.pct_desconectado), `${num(t.desconectado)} registros`, 'desconectado'],
+      ['Positivos IVR', num(t.positivos_ivr), 'Efectiva Audio 1 + Contestada sin Procesar'],
+      ['Atendidas por agente', num(t.atendidas_agente), `Tiempo hablado promedio ${seg(t.segundos_promedio)}`],
+    ];
+    const cont = $('kTiles');
+    cont.innerHTML = '';
+    tiles.forEach(([l, v, s, cat]) => {
+      const div = document.createElement('div');
+      div.className = 'dm-tile';
+      div.innerHTML = `<div class="l">${cat ? `<span class="dm-dot" style="background:${C[cat]}"></span>` : ''}</div><div class="v"></div><div class="s"></div>`;
+      div.querySelector('.l').appendChild(document.createTextNode(l));
+      div.querySelector('.v').textContent = v;
+      div.querySelector('.s').textContent = s;
+      cont.appendChild(div);
+    });
+  }
+
+  const colsPct = [
+    ['marcados', 'Marcados', num, true], ['contestados', 'Contestados', num, true],
+    ['pct_contacto', '% contacto', barraPct, true], ['pct_maquina', '% máquina', pct, true],
+    ['pct_no_contesta', '% no contesta', pct, true], ['pct_desconectado', '% desconectado', pct, true],
+  ];
+
+  function filasCampanas() {
+    const q = ($('dmBuscar').value || '').trim().toLowerCase();
+    const filas = datos.campanas.filter(c => !q || `${c.nombre} ${c.campana_id}`.toLowerCase().includes(q));
+    const { col, desc } = orden;
+    return filas.sort((a, b) => {
+      const x = a[col] ?? '', y = b[col] ?? '';
+      const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'es');
+      return desc ? -r : r;
+    });
+  }
+
+  const COLS_CAMPANAS = [
+    ['fecha', 'Fecha'], ['campana_id', 'ID'], ['nombre', 'Campaña'], ['tipo', 'Tipo', v => TIPO_TXT[v] || v],
+    ['base', 'Base', num, true], ['avance', 'Avance', pct, true], ['pendientes', 'Sin marcar', num, true],
+    ...colsPct, ['positivos_ivr', 'Positivos IVR', num, true], ['llamadas_por_registro', 'Llamadas/registro', null, true],
+  ];
+
+  function pintarCampanas() {
+    tabla($('tCampanas'), COLS_CAMPANAS, filasCampanas(), {
+      ordenar: col => { orden = { col, desc: orden.col === col ? !orden.desc : true }; pintarCampanas(); },
+    });
+  }
+
+  function descargarCsv() {
+    const filas = filasCampanas();
+    const columnas = COLS_CAMPANAS.map(c => c[0]);
+    const escapar = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = [COLS_CAMPANAS.map(c => escapar(c[1])).join(';'),
+                 ...filas.map(f => columnas.map(c => escapar(f[c])).join(';'))].join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `campanas_marcador_${datos.desde}_${datos.hasta}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  function pintar(d) {
+    datos = d;
+    $('dmContenido').innerHTML = '';
+    $('dmContenido').appendChild($('dmPlantilla').content.cloneNode(true));
+    if (!d.campanas.length) {
+      $('dmContenido').innerHTML = '<div class="dm-vacio">No hay registros del marcador en este periodo.</div>';
+      return;
+    }
+    pintarKpis(d.total);
+    tabla($('tTipos'), [['tipo', 'Tipo', v => TIPO_TXT[v] || v], ['campanas', 'Campañas', num, true],
+      ['base', 'Base', num, true], ['avance', 'Avance', pct, true], ...colsPct, ['positivos_ivr', 'Positivos IVR', num, true]],
+      Object.entries(d.por_tipo).map(([tipo, v]) => ({ tipo, ...v })));
+    leyenda($('leyendaDias'), CATS);
+    leyenda($('leyendaResultados'), [...CATS, ['pendiente', 'Pendiente / otro']]);
+    tabla($('tDias'), [['fecha', 'Fecha'], ['campanas', 'Campañas', num, true], ...colsPct], d.dias);
+    tabla($('tHoras'), [['hora', 'Hora', v => `${v}:00`], ...colsPct], d.horas);
+    tabla($('tIntentos'), [['intentos', 'Intentos', v => v >= 10 ? '10+' : v], ...colsPct], d.intentos);
+    tabla($('tResultados'), [['resultado', 'Resultado'], ['registros', 'Registros', num, true]], d.resultados);
+    $('subMejores').textContent = `Campañas con mayor contactabilidad (mínimo ${num(d.min_marcados_ranking)} marcados)`;
+    const colsRank = [['nombre', 'Campaña'], ['tipo', 'Tipo', v => TIPO_TXT[v] || v], ['marcados', 'Marcados', num, true],
+                      ['pct_contacto', '% contacto', barraPct, true], ['pct_maquina', '% máquina', pct, true]];
+    tabla($('tMejores'), colsRank, d.mejores);
+    tabla($('tPeores'), colsRank, d.peores);
+    tabla($('tAgentes'), [['agente', 'Agente'], ['usuario', 'Usuario'], ['atendidas', 'Atendidas', num, true],
+      ['segundos_promedio', 'Tiempo prom.', seg, true], ['segundos_total', 'Tiempo total', seg, true],
+      ['pct_cuelga_cliente', '% cuelga cliente', pct, true], ['campanas', 'Campañas', num, true]], d.agentes);
+    pintarCampanas();
+    $('dmBuscar').addEventListener('input', pintarCampanas);
+    $('dmCsv').addEventListener('click', descargarCsv);
+    pintarGraficos(d);
+  }
+
+  async function cargar() {
+    const params = new URLSearchParams({ desde: $('dmDesde').value, hasta: $('dmHasta').value, tipo: $('dmTipo').value });
+    $('dmEstado').textContent = 'Consultando BigQuery…';
+    $('dmActualizar').disabled = true;
+    try {
+      const resp = await fetch('/api/ivr/dashboard?' + params);
+      const texto = await resp.text();
+      let d;
+      try { d = JSON.parse(texto); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}).`); }
+      if (!d.success) throw new Error(d.message || 'Error leyendo el dashboard');
+      pintar(d);
+      $('dmEstado').textContent = `Datos de ${d.desde} a ${d.hasta} · actualizado ${d.generado.slice(11, 16)}`;
+    } catch (err) {
+      $('dmEstado').textContent = '';
+      showToast(err.message, 'danger');
+      $('dmContenido').innerHTML = '';
+      $('dmContenido').appendChild(Object.assign(document.createElement('div'), { className: 'dm-vacio', textContent: '❌ ' + err.message }));
+    } finally {
+      $('dmActualizar').disabled = false;
+    }
+  }
+
+  document.querySelectorAll('#dmPresets .btn').forEach(b => b.addEventListener('click', () => { preset(b.dataset.preset); cargar(); }));
+  ['dmDesde', 'dmHasta'].forEach(id => $(id).addEventListener('change', () =>
+    document.querySelectorAll('#dmPresets .btn').forEach(b => b.classList.remove('activo'))));
+  $('dmTipo').addEventListener('change', cargar);
+  $('dmActualizar').addEventListener('click', cargar);
+  preset('mes');
+  cargar();
+})();
+</script>
+{% endraw %}
+{% endblock %}

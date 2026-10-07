@@ -65,6 +65,24 @@ def _ensure_auto_campaign_columns():
     db.session.commit()
 
 
+def _ensure_ivr_cargue_columns():
+    """Agrega columnas nuevas a ivr_cargues (historial IVR EstaQ) si la tabla ya existía."""
+    inspector = inspect(db.engine)
+    if "ivr_cargues" not in inspector.get_table_names():
+        return
+
+    existing = {col["name"] for col in inspector.get_columns("ivr_cargues")}
+    migrations = {
+        "tipo_marcado": "ALTER TABLE ivr_cargues ADD COLUMN tipo_marcado VARCHAR(20)",
+        "programacion_id": "ALTER TABLE ivr_cargues ADD COLUMN programacion_id INTEGER",
+        "usuario": "ALTER TABLE ivr_cargues ADD COLUMN usuario VARCHAR(100)",
+    }
+    for column, ddl in migrations.items():
+        if column not in existing:
+            db.session.execute(text(ddl))
+    db.session.commit()
+
+
 def _ensure_programacion_campana_columns():
     """Agrega columnas nuevas a programaciones_campanas (Wolkvox) si la tabla ya existía."""
     inspector = inspect(db.engine)
@@ -121,6 +139,7 @@ def init_db(app):
         _ensure_campaign_columns()
         _ensure_auto_campaign_columns()
         _ensure_programacion_campana_columns()
+        _ensure_ivr_cargue_columns()
         _avisar_columnas_faltantes()
 
 
@@ -499,4 +518,97 @@ class MensajeOperacion(db.Model):
             'operadores': self.Operadores,
             'categoria': self.Categoria,
 
+        }
+
+
+class IvrCargue(db.Model):
+    """
+    Cargue de registros a una campaña IVR de EstaQ (pantalla /ivr/campanas).
+    Con sus registros se cruzan los positivos de SalesForce.Campanas_Marcador.
+    """
+    __tablename__ = 'ivr_cargues'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    campana_id = db.Column(db.String(20), nullable=True, index=True)
+    campana_nombre = db.Column(db.String(200), nullable=True)
+    tipo_marcado = db.Column(db.String(20), nullable=True)  # audio / doble_via / triple_via
+    fecha = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+    enviados = db.Column(db.Integer, default=0)
+    consulta_sql = db.Column(db.Text, nullable=True)
+    estado = db.Column(db.String(20), default='cargado')  # cargado / error
+    mensaje_estaq = db.Column(db.Text, nullable=True)
+    programacion_id = db.Column(db.Integer, nullable=True, index=True)  # ProgramacionIvr que lo generó
+    usuario = db.Column(db.String(100), nullable=True)
+    registros = db.relationship('IvrCargueRegistro', backref='cargue', lazy='dynamic',
+                                cascade='all, delete-orphan')
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "campana_id": self.campana_id,
+            "campana_nombre": self.campana_nombre,
+            "tipo_marcado": self.tipo_marcado or "",
+            "fecha": self.fecha.strftime("%Y-%m-%d %H:%M:%S") if self.fecha else "",
+            "enviados": self.enviados,
+            "estado": self.estado,
+            "mensaje_estaq": self.mensaje_estaq or "",
+            "programacion_id": self.programacion_id,
+            "usuario": self.usuario or "",
+        }
+
+
+class IvrCargueRegistro(db.Model):
+    """Registro enviado en un cargue IVR (consecutivo = columna 1 del CSV de EstaQ)."""
+    __tablename__ = 'ivr_cargue_registros'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    cargue_id = db.Column(db.Integer, db.ForeignKey('ivr_cargues.id'), nullable=False, index=True)
+    consecutivo = db.Column(db.Integer, nullable=False)
+    contacto_id = db.Column(db.String(60), nullable=True, index=True)
+    telefono = db.Column(db.String(20), nullable=True)
+    nombre = db.Column(db.String(200), nullable=True)
+
+
+
+class ProgramacionIvr(db.Model):
+    """
+    Cargue IVR (EstaQ) programado para una fecha y hora (job ivr_programado_<id>).
+    Al ejecutarse vuelve a correr la consulta, crea la campaña con el nombre
+    armado ese día (HoraInicio = hora de ejecución, HoraFinal 19:00) y sube los registros.
+    """
+    __tablename__ = 'programaciones_ivr'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    nombre = db.Column(db.String(100), nullable=False)  # sin fecha: se agrega al ejecutar
+    tipo_marcado = db.Column(db.String(20), nullable=False, default='audio')
+    consulta_sql = db.Column(db.Text, nullable=False)
+    campos = db.Column(db.Text, nullable=False, default='{}')  # JSON: campos EstaQ + "_audios" (rutas .wav)
+    mapeo = db.Column(db.Text, nullable=False, default='{}')   # JSON: destino EstaQ -> columna
+    excluir_duplicados = db.Column(db.Boolean, default=True)
+    fecha_programada = db.Column(db.DateTime, nullable=False)  # naive, hora Colombia
+    estado = db.Column(db.String(20), default='pendiente')
+    # pendiente / ejecutando / completado / fallido / cancelado / bloqueado_copia
+    intentos = db.Column(db.Integer, default=0)
+    ultimo_error = db.Column(db.Text, nullable=True)
+    campana_id = db.Column(db.String(20), nullable=True)  # campaña creada (un reintento la reutiliza)
+    cargue_id = db.Column(db.Integer, nullable=True)      # IvrCargue que generó
+    usuario = db.Column(db.String(100), nullable=True)
+    fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
+    fecha_actualizacion = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+
+    def to_dict(self):
+        def fecha(valor):
+            return valor.strftime("%Y-%m-%d %H:%M") if valor else ""
+        return {
+            "id": self.id,
+            "nombre": self.nombre,
+            "tipo_marcado": self.tipo_marcado,
+            "fecha_programada": fecha(self.fecha_programada),
+            "estado": self.estado,
+            "intentos": self.intentos or 0,
+            "ultimo_error": self.ultimo_error or "",
+            "campana_id": self.campana_id or "",
+            "cargue_id": self.cargue_id,
+            "usuario": self.usuario or "",
+            "fecha_creacion": fecha(self.fecha_creacion),
         }

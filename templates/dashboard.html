@@ -1,817 +1,464 @@
-<!DOCTYPE html>
-<html lang="es">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>📊 Dashboard de SMS</title>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 20px; }
-        .container { max-width: 1600px; margin: 0 auto; }
-        h1 { color: #1a1a2e; margin-bottom: 20px; }
-        
-        .header-actions { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
-        .btn { padding: 10px 20px; border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: all 0.3s; color: white; }
-        .btn-primary { background: #4a6cf7; }
-        .btn-primary:hover { background: #3a56d4; }
-        .btn-success { background: #28a745; }
-        .btn-success:hover { background: #218838; }
-        .btn-warning { background: #ffc107; color: #333; }
-        .btn-warning:hover { background: #e0a800; }
-        .btn-danger { background: #dc3545; }
-        .btn-danger:hover { background: #c82333; }
-        .btn-sm { padding: 5px 12px; font-size: 12px; }
-        
-        /* Notificaciones Toast */
-        .toast-container { position: fixed; top: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 10px; max-width: 400px; }
-        .toast { background: white; border-radius: 8px; padding: 15px 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); border-left: 4px solid #4a6cf7; animation: slideIn 0.3s; display: flex; align-items: center; gap: 12px; }
-        .toast.success { border-left-color: #28a745; }
-        .toast.error { border-left-color: #dc3545; }
-        .toast.warning { border-left-color: #ffc107; }
-        .toast .icon { font-size: 24px; }
-        .toast .content { flex: 1; }
-        .toast .title { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
-        .toast .message { font-size: 13px; color: #6c757d; }
-        .toast .close { cursor: pointer; font-size: 18px; color: #6c757d; }
-        @keyframes slideIn { from { transform: translateX(400px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
-        @keyframes slideOut { from { transform: translateX(0); opacity: 1; } to { transform: translateX(400px); opacity: 0; } }
-        
-        /* Panel de Filtros */
-        .filtros-panel { background: white; border-radius: 12px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
-        .filtros-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 15px; align-items: end; }
-        .filtro-item { display: flex; flex-direction: column; gap: 5px; }
-        .filtro-item label { font-size: 12px; font-weight: 600; color: #495057; text-transform: uppercase; }
-        .filtro-item input, .filtro-item select { padding: 10px 12px; border: 1px solid #dee2e6; border-radius: 8px; font-size: 14px; transition: border 0.2s; }
-        .filtro-item input:focus, .filtro-item select:focus { outline: none; border-color: #4a6cf7; box-shadow: 0 0 0 3px rgba(74,108,247,0.1); }
-        .filtros-botones { display: flex; gap: 10px; align-items: end; }
-        
-        /* Gráficos */
-        .graficos-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(350px, 1fr)); gap: 20px; margin-bottom: 20px; }
-        .grafico-card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
-        .grafico-card h3 { font-size: 14px; color: #6c757d; margin-bottom: 15px; text-transform: uppercase; font-weight: 600; }
-        .grafico-card canvas { max-height: 250px; }
-        
-        /* Tarjetas resumen */
-        .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 20px; margin-bottom: 20px; }
-        .summary-card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); text-align: center; transition: all 0.3s; }
-        .summary-card:hover { transform: translateY(-2px); box-shadow: 0 4px 20px rgba(0,0,0,0.12); }
-        .summary-card .number { font-size: 32px; font-weight: 700; color: #1a1a2e; }
-        .summary-card .label { font-size: 13px; color: #6c757d; margin-top: 5px; }
-        .summary-card .icon { font-size: 24px; margin-bottom: 5px; }
-        .summary-card.delivered .number { color: #28a745; }
-        .summary-card.failed .number { color: #dc3545; }
-        .summary-card.pending .number { color: #ffc107; }
-        .summary-card.total .number { color: #4a6cf7; }
-        .summary-card.rate .number { color: #17a2b8; }
-        .summary-card.money .number { color: #6f42c1; }
-        
-        /* Tabla */
-        .table-container { background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
-        table { width: 100%; border-collapse: collapse; }
-        th { background: #1a1a2e; color: white; padding: 15px; text-align: left; font-weight: 600; font-size: 12px; text-transform: uppercase; cursor: pointer; user-select: none; }
-        th:hover { background: #2a2a4e; }
-        th .sort-icon { margin-left: 5px; opacity: 0.5; }
-        th.sorted .sort-icon { opacity: 1; }
-        td { padding: 12px 15px; border-bottom: 1px solid #e9ecef; font-size: 14px; }
-        tr:hover { background: #f8f9fa; }
-        .badge { display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-        .badge-success { background: #d4edda; color: #155724; }
-        .badge-danger { background: #f8d7da; color: #721c24; }
-        .badge-warning { background: #fff3cd; color: #856404; }
-        .badge-info { background: #d1ecf1; color: #0c5460; }
-        .progress-bar { height: 8px; background: #e9ecef; border-radius: 4px; overflow: hidden; min-width: 60px; }
-        .progress-bar .fill { height: 100%; border-radius: 4px; background: #28a745; transition: width 0.3s; }
-        .progress-bar .fill.warning { background: #ffc107; }
-        .progress-bar .fill.danger { background: #dc3545; }
-        
-        /* Paginación */
-        .paginacion { display: flex; justify-content: space-between; align-items: center; padding: 15px 20px; background: white; border-top: 1px solid #e9ecef; flex-wrap: wrap; gap: 10px; }
-        .paginacion .info { font-size: 13px; color: #6c757d; }
-        .paginacion .botones { display: flex; gap: 5px; align-items: center; }
-        .paginacion .botones button { padding: 6px 12px; border: 1px solid #dee2e6; background: white; border-radius: 6px; cursor: pointer; font-size: 13px; transition: all 0.2s; }
-        .paginacion .botones button:hover:not(:disabled) { background: #4a6cf7; color: white; border-color: #4a6cf7; }
-        .paginacion .botones button:disabled { opacity: 0.5; cursor: not-allowed; }
-        .paginacion .botones button.active { background: #4a6cf7; color: white; border-color: #4a6cf7; }
-        .paginacion select { padding: 6px 10px; border: 1px solid #dee2e6; border-radius: 6px; font-size: 13px; }
-        
-        /* Modal */
-        .modal-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; justify-content: center; align-items: center; }
-        .modal-overlay.show { display: flex; }
-        .modal { background: white; border-radius: 12px; width: 95%; max-width: 1200px; max-height: 90vh; display: flex; flex-direction: column; }
-        .modal-header { display: flex; justify-content: space-between; align-items: center; padding: 20px; border-bottom: 1px solid #e9ecef; }
-        .modal-header h2 { font-size: 18px; color: #1a1a2e; }
-        .modal-header .info { font-size: 13px; color: #6c757d; margin-top: 5px; }
-        .modal-close { cursor: pointer; font-size: 24px; color: #6c757d; background: none; border: none; }
-        .modal-body { padding: 20px; overflow-y: auto; flex: 1; }
-        .modal-footer { padding: 15px 20px; border-top: 1px solid #e9ecef; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-        .modal-filtros { display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; align-items: center; }
-        .modal-filtros input, .modal-filtros select { padding: 8px 12px; border: 1px solid #dee2e6; border-radius: 6px; font-size: 13px; }
-        .modal-stats { display: flex; gap: 15px; margin-bottom: 15px; flex-wrap: wrap; }
-        .modal-stat { background: #f8f9fa; border-radius: 8px; padding: 10px 15px; font-size: 13px; }
-        .modal-stat strong { color: #1a1a2e; }
-        
-        /* Reporte Campaña */
-        .reporte-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 15px; margin-bottom: 20px; }
-        .reporte-card { background: white; border-radius: 12px; padding: 18px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); border-left: 4px solid #4a6cf7; }
-        .reporte-card h4 { font-size: 15px; color: #1a1a2e; margin-bottom: 10px; }
-        .reporte-card .stat { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; color: #495057; }
-        .reporte-card .stat strong { color: #1a1a2e; }
-        
-        .loading { text-align: center; padding: 40px; font-size: 18px; color: #6c757d; }
-        .empty { text-align: center; padding: 40px; color: #6c757d; }
-        .empty .icon { font-size: 48px; margin-bottom: 15px; }
-        .timestamp { color: #6c757d; font-size: 13px; margin-top: 15px; text-align: right; }
-        .timestamp .live { color: #28a745; font-weight: 600; margin-left: 10px; }
-        .error-msg { background: #f8d7da; color: #721c24; padding: 12px; border-radius: 8px; margin-bottom: 15px; }
-        
-        .tabs { display: flex; gap: 5px; margin-bottom: 20px; border-bottom: 2px solid #e9ecef; }
-        .tab { padding: 10px 20px; cursor: pointer; font-weight: 600; color: #6c757d; border-bottom: 2px solid transparent; margin-bottom: -2px; transition: all 0.2s; }
-        .tab:hover { color: #4a6cf7; }
-        .tab.active { color: #4a6cf7; border-bottom-color: #4a6cf7; }
-        .tab-content { display: none; }
-        .tab-content.active { display: block; }
-        
-        .detalles-table { width: 100%; font-size: 13px; border-collapse: collapse; }
-        .detalles-table th { background: #e9ecef; color: #1a1a2e; padding: 8px 12px; font-size: 12px; position: sticky; top: 0; z-index: 10; }
-        .detalles-table td { padding: 6px 12px; border-bottom: 1px solid #dee2e6; }
-        
-        @media (max-width: 768px) {
-            .summary-grid { grid-template-columns: repeat(2, 1fr); }
-            .graficos-grid { grid-template-columns: 1fr; }
-            th, td { font-size: 12px; padding: 8px 10px; }
-            .header-actions { flex-direction: column; align-items: flex-start; }
-        }
-    </style>
-</head>
-<body>
-    <div class="toast-container" id="toastContainer"></div>
-    
-    <div class="container">
-        <div class="header-actions">
-            <h1>📊 Dashboard de Reportes SMS</h1>
-            <div>
-                <span style="color:#28a745;font-size:14px;font-weight:600;margin-right:15px;">🔴 EN VIVO (10s)</span>
-                <button class="btn btn-warning" onclick="actualizarEstados()" id="btnActualizarEstados">🔄 Actualizar Estados</button>
-                <button class="btn btn-primary" onclick="cargarDashboard(1)">🔄 Refrescar</button>
-                <button class="btn btn-success" onclick="exportarDatos()">📥 Exportar CSV</button>
-            </div>
-        </div>
-        
-        <!-- TABS -->
-        <div class="tabs">
-            <div class="tab active" onclick="cambiarTab('dashboard', this)">📊 Dashboard</div>
-            <div class="tab" onclick="cambiarTab('comparacion', this)">⚖️ Comparar Campañas</div>
-        </div>
-        
-        <!-- TAB DASHBOARD -->
-        <div id="tab-dashboard" class="tab-content active">
-            <!-- FILTROS -->
-            <div class="filtros-panel">
-                <div class="filtros-grid">
-                    <div class="filtro-item">
-                        <label>🔍 Buscar</label>
-                        <input type="text" id="filtro-search" placeholder="Bulk ID, campaña, usuario..." oninput="debounceBuscar()">
-                    </div>
-                    <div class="filtro-item">
-                        <label>📅 Desde</label>
-                        <input type="date" id="filtro-desde" onchange="cargarDashboard(1)">
-                    </div>
-                    <div class="filtro-item">
-                        <label>📅 Hasta</label>
-                        <input type="date" id="filtro-hasta" onchange="cargarDashboard(1)">
-                    </div>
-                    <div class="filtro-item">
-                        <label>📝 Campaña</label>
-                        <select id="filtro-campana" onchange="cargarDashboard(1)">
-                            <option value="">Todas</option>
-                        </select>
-                    </div>
-                    <div class="filtro-item">
-                        <label>📊 Estado</label>
-                        <select id="filtro-estado" onchange="cargarDashboard(1)">
-                            <option value="">Todos</option>
-                            <option value="entregado">Con entregados</option>
-                            <option value="fallido">Con fallidos</option>
-                            <option value="pendiente">Con pendientes</option>
-                        </select>
-                    </div>
-                    <div class="filtros-botones">
-                        <button class="btn btn-warning btn-sm" onclick="limpiarFiltros()">🧹 Limpiar</button>
-                    </div>
-                </div>
-            </div>
-            
-            <!-- RESUMEN -->
-            <div id="resumen-container"></div>
-            
-            <!-- GRÁFICOS -->
-            <div class="graficos-grid">
-                <div class="grafico-card">
-                    <h3>📊 Distribución de Estados</h3>
-                    <canvas id="grafico-pastel"></canvas>
-                </div>
-                <div class="grafico-card">
-                    <h3>📈 Tasa de Entrega por Envío</h3>
-                    <canvas id="grafico-barras"></canvas>
-                </div>
-                <div class="grafico-card">
-                    <h3>📉 Envíos por Día</h3>
-                    <canvas id="grafico-linea"></canvas>
-                </div>
-            </div>
-            
-            <!-- TABLA -->
-            <div id="tabla-container"></div>
-        </div>
-        
-        <!-- TAB COMPARACIÓN -->
-        <div id="tab-comparacion" class="tab-content">
-            <div id="comparacion-container"></div>
-        </div>
-        
-        <div class="timestamp">
-            🕐 Última actualización: <span id="fecha_actualizacion">--</span>
-            <span class="live">🔴 Actualizando cada 10 segundos</span>
-        </div>
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Dashboard SMS{% endblock %}
+{% block page_title %}Dashboard SMS{% endblock %}
+{% block page_subtitle %}Todos los SMS de la cuenta de Infobip: entrega, operadores, costo y errores. Por defecto, hoy.{% endblock %}
+
+{% block extra_css %}
+<style>
+  /* Estados con la paleta de estado (siempre con su etiqueta, nunca solo color). */
+  .ds {
+    --surface-1: #fcfcfb; --ink-1: #0b0b0b; --ink-2: #52514e; --ink-muted: #898781;
+    --grid: #e1e0d9; --axis: #c3c2b7;
+    --e-entregado: #0ca30c; --e-fallido: #d03b3b; --e-pendiente: #fab219; --e-sin-reporte: #c3c2b7;
+    color: var(--ink-1);
+  }
+  .content-wrapper { min-width: 0; }  /* que las tablas anchas no estiren la página */
+  .ds-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 16px; }
+  .ds-filtros label { display: block; font-size: .75rem; color: var(--ink-2); margin-bottom: 2px; }
+  .ds-filtros .form-control { width: auto; }
+  .ds-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ds-presets .btn.activo { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .ds-estado { font-size: .78rem; color: var(--ink-muted); margin-left: auto; text-align: right; }
+  .ds-aviso { background: #fff8e6; border: 1px solid #f3d27a; border-radius: 10px; padding: 10px 14px; font-size: .85rem; margin-bottom: 16px; }
+  .ds-aviso.error { background: #fdecec; border-color: #f0a8a8; }
+  .ds-hero { display: grid; grid-template-columns: minmax(240px, 1fr) 3fr; gap: 16px; margin-bottom: 16px; }
+  .ds-hero > *, .ds-grid2 > * { min-width: 0; }
+  .ds-card { min-width: 0; background: var(--surface-1); border: 1px solid rgba(11,11,11,.10); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+  .ds-grid2 .ds-card, .ds-hero .ds-card { margin-bottom: 0; }
+  .ds-card h3 { font-size: .95rem; font-weight: 700; margin: 0 0 4px; }
+  .ds-sub { font-size: .78rem; color: var(--ink-2); margin-bottom: 10px; }
+  .ds-hero-num { font-size: 56px; font-weight: 700; line-height: 1; }
+  .ds-hero-lbl { font-size: .85rem; color: var(--ink-2); margin-top: 6px; }
+  .ds-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .ds-tile { border: 1px solid rgba(11,11,11,.08); border-radius: 10px; padding: 10px 12px; background: #fff; }
+  .ds-tile .v { font-size: 1.4rem; font-weight: 700; line-height: 1.15; }
+  .ds-tile .l { font-size: .75rem; color: var(--ink-2); }
+  .ds-tile .s { font-size: .72rem; color: var(--ink-muted); }
+  .ds-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
+  .ds-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .ds-chart { position: relative; height: 280px; }
+  .ds-leyenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .78rem; color: var(--ink-2); margin-bottom: 8px; }
+  .ds-tabla { width: 100%; font-size: .8rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .ds-tabla th { text-align: left; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--grid); padding: 6px 8px; white-space: nowrap; position: sticky; top: 0; background: var(--surface-1); }
+  .ds-tabla th.ordenable { cursor: pointer; }
+  .ds-tabla td { border-bottom: 1px solid #f0efec; padding: 5px 8px; white-space: nowrap; }
+  .ds-tabla td.texto { white-space: normal; min-width: 240px; max-width: 420px; color: var(--ink-2); }
+  .ds-tabla .n { text-align: right; }
+  .ds-scroll { overflow-x: auto; max-height: 480px; overflow-y: auto; }
+  .ds-filtros-det { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .ds-filtros-det .form-control { width: auto; max-width: 240px; }
+  details.ds-ver-tabla { margin-top: 8px; font-size: .8rem; }
+  details.ds-ver-tabla summary { cursor: pointer; color: var(--ink-2); }
+  .ds-vacio { text-align: center; color: var(--ink-muted); padding: 30px 10px; }
+  .ds-paginas { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: .8rem; color: var(--ink-2); }
+  @media (max-width: 900px) { .ds-hero { grid-template-columns: 1fr; } .ds-grid2 { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="smsToastArea"></div>
+<div class="ds" id="ds">
+  <div class="ds-filtros">
+    <div>
+      <label>Periodo</label>
+      <div class="ds-presets" id="dsPresets">
+        <button type="button" class="btn btn-outline-secondary btn-sm activo" data-periodo="hoy">Hoy</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-periodo="ayer">Ayer</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-periodo="48h">Últimas 48 horas</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-periodo="7d">7 días</button>
+      </div>
     </div>
-    
-    <!-- MODAL DE DETALLES -->
-    <div class="modal-overlay" id="modal-overlay">
-        <div class="modal">
-            <div class="modal-header">
-                <div>
-                    <h2 id="modal-titulo">Detalles del Envío</h2>
-                    <div class="info" id="modal-info"></div>
-                </div>
-                <button class="modal-close" onclick="cerrarModal()">×</button>
-            </div>
-            <div class="modal-body">
-                <div class="modal-stats" id="modal-stats"></div>
-                <div class="modal-filtros">
-                    <input type="text" id="modal-search" placeholder="🔍 Buscar teléfono..." oninput="filtrarModal()">
-                    <select id="modal-estado" onchange="filtrarModal()">
-                        <option value="">Todos los estados</option>
-                        <option value="ENTREGADO">✅ Entregados</option>
-                        <option value="FALLIDO">❌ Fallidos</option>
-                        <option value="PENDIENTE">⏳ Pendientes</option>
-                    </select>
-                    <span id="modal-contador" style="font-size:13px;color:#6c757d;"></span>
-                </div>
-                <div id="modal-content"></div>
-            </div>
-            <div class="modal-footer">
-                <div>
-                    <button class="btn btn-success btn-sm" onclick="descargarReporteCompleto()">📥 Descargar reporte completo (CSV)</button>
-                    <button class="btn btn-primary btn-sm" onclick="exportarDetalleActual()">📥 Exportar desde BD</button>
-                </div>
-                <button class="btn btn-primary btn-sm" onclick="cerrarModal()">Cerrar</button>
-            </div>
-        </div>
+    <div><label for="dsDesde">Desde</label><input type="date" id="dsDesde" class="form-control form-control-sm"></div>
+    <div><label for="dsHasta">Hasta</label><input type="date" id="dsHasta" class="form-control form-control-sm"></div>
+    <div>
+      <label for="dsFuente">Fuente</label>
+      <select id="dsFuente" class="form-control form-control-sm">
+        <option value="">API Infobip (todos los SMS)</option>
+        <option value="smslog">SmsLog (solo enviados desde la app)</option>
+      </select>
     </div>
+    <button type="button" class="btn btn-primary btn-sm" id="dsActualizar"><i class="fas fa-sync-alt"></i> Actualizar</button>
+    <span class="ds-estado" id="dsEstado">—</span>
+  </div>
 
-    <script>
-        let datosDashboard = null;
-        let datosComparacion = null;
-        let intervaloActualizacion = null;
-        let debounceTimer = null;
-        let ordenActual = { campo: 'fecha_envio', direccion: 'desc' };
-        let bulkIdModalActual = null;
-        let datosModalActual = null;
-        let datosModalFiltrados = [];
-        let graficos = { pastel: null, barras: null, linea: null };
-        let ultimoHashDatos = '';
+  <div id="dsContenido"><div class="ds-vacio"><i class="fas fa-spinner fa-spin"></i> Cargando…</div></div>
+</div>
 
-        // ============ NOTIFICACIONES TOAST ============
-        function mostrarToast(titulo, mensaje, tipo = 'info') {
-            const container = document.getElementById('toastContainer');
-            const icons = { success: '✅', error: '❌', warning: '⚠️', info: 'ℹ️' };
-            const toast = document.createElement('div');
-            toast.className = `toast ${tipo}`;
-            toast.innerHTML = `
-                <span class="icon">${icons[tipo] || 'ℹ️'}</span>
-                <div class="content">
-                    <div class="title">${titulo}</div>
-                    <div class="message">${mensaje}</div>
-                </div>
-                <span class="close" onclick="this.parentElement.remove()">×</span>
-            `;
-            container.appendChild(toast);
-            setTimeout(() => {
-                toast.style.animation = 'slideOut 0.3s';
-                setTimeout(() => toast.remove(), 300);
-            }, 5000);
-        }
+<template id="dsPlantilla">
+  <div class="ds-aviso" id="avisoVentanas" style="display:none;"></div>
+  <div class="ds-aviso" id="avisoSinDatos" style="display:none;"></div>
 
-        // ============ DEBOUNCE BÚSQUEDA ============
-        function debounceBuscar() {
-            clearTimeout(debounceTimer);
-            debounceTimer = setTimeout(() => cargarDashboard(1), 400);
-        }
+  <div class="ds-hero">
+    <div class="ds-card">
+      <h3>Tasa de entrega</h3>
+      <div class="ds-sub">Entregados sobre los SMS enviados</div>
+      <div class="ds-hero-num" id="kTasa">—</div>
+      <div class="ds-hero-lbl" id="kTasaSub">—</div>
+    </div>
+    <div class="ds-card"><div class="ds-tiles" id="kTiles"></div></div>
+  </div>
 
-        // ============ CAMBIAR TAB ============
-        function cambiarTab(tab, element) {
-            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
-            element.classList.add('active');
-            document.getElementById(`tab-${tab}`).classList.add('active');
-            if (tab === 'comparacion') cargarComparacion();
-        }
+  <div class="ds-card" id="cardDias" style="display:none;">
+    <h3>Comparación por día</h3>
+    <div class="ds-scroll"><table class="ds-tabla" id="tDias"></table></div>
+  </div>
 
-        // ============ ACTUALIZAR ESTADOS MANUALMENTE ============
-        function actualizarEstados() {
-            if (!confirm('¿Consultar el estado de los SMS pendientes a Infobip?\n\nEsto puede tardar unos segundos.')) return;
-            
-            const btn = document.getElementById('btnActualizarEstados');
-            btn.disabled = true;
-            btn.textContent = '⏳ Actualizando...';
-            
-            mostrarToast('Consultando', 'Actualizando estados de SMS pendientes...', 'info');
-            
-            fetch('/api/dashboards/actualizar-estados', { method: 'POST' })
-                .then(r => r.json())
-                .then(data => {
-                    btn.disabled = false;
-                    btn.textContent = '🔄 Actualizar Estados';
-                    
-                    if (data.success) {
-                        const actualizados = data.resultado?.actualizados || 0;
-                        mostrarToast('Actualizado', `${actualizados} mensajes actualizados`, 'success');
-                        cargarDashboard(1);
-                    } else {
-                        mostrarToast('Error', data.message || 'Error desconocido', 'error');
-                    }
-                })
-                .catch(err => {
-                    btn.disabled = false;
-                    btn.textContent = '🔄 Actualizar Estados';
-                    mostrarToast('Error', err.message, 'error');
-                });
-        }
+  <div class="ds-grid2">
+    <div class="ds-card">
+      <h3>SMS por hora</h3>
+      <div class="ds-sub">Enviados cada hora (Colombia), por estado de entrega</div>
+      <div class="ds-leyenda" id="leyendaHoras"></div>
+      <div class="ds-chart"><canvas id="gHoras" aria-label="SMS por hora"></canvas></div>
+      <details class="ds-ver-tabla"><summary>Ver tabla</summary><div class="ds-scroll"><table class="ds-tabla" id="tHoras"></table></div></details>
+    </div>
+    <div class="ds-card" id="cardOperadores">
+      <h3>Operadores</h3>
+      <div class="ds-sub">Entrega, costo y tiempo de entrega (P50 / P95 en segundos) por operador</div>
+      <div class="ds-scroll"><table class="ds-tabla" id="tOperadores"></table></div>
+    </div>
+  </div>
 
-        // ============ CARGAR DASHBOARD ============
-        function cargarDashboard(page = 1) {
-            const search = document.getElementById('filtro-search').value;
-            const desde = document.getElementById('filtro-desde').value;
-            const hasta = document.getElementById('filtro-hasta').value;
-            const campana = document.getElementById('filtro-campana').value;
-            const estado = document.getElementById('filtro-estado').value;
-            const per_page = 10;
+  <div class="ds-card">
+    <h3>Errores y acción sugerida</h3>
+    <div class="ds-scroll"><table class="ds-tabla" id="tErrores"></table></div>
+  </div>
 
-            const params = new URLSearchParams({
-                search, desde, hasta, campana, estado,
-                page: page, per_page: per_page,
-                orden: ordenActual.campo, direccion: ordenActual.direccion
-            });
+  <div class="ds-card">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+      <h3 style="margin:0;">Envíos (lotes)</h3>
+      <input type="search" class="form-control form-control-sm" style="max-width:260px;" id="dsBuscar" placeholder="Buscar bulk ID, campaña o texto">
+    </div>
+    <div class="ds-sub">Un lote = un bulk ID de Infobip. "Desde la app" = está en SmsLog (con campaña y usuario). Clic en "Ver" para sus SMS.</div>
+    <div class="ds-scroll"><table class="ds-tabla" id="tEnvios"></table></div>
+  </div>
 
-            fetch(`/api/dashboards?${params}`)
-                .then(r => r.json())
-                .then(data => {
-                    if (data.success && data.data) {
-                        // Detectar cambios
-                        const hash = JSON.stringify(data.data.envios);
-                        if (hash !== ultimoHashDatos) {
-                            ultimoHashDatos = hash;
-                        }
-                        
-                        datosDashboard = data.data;
-                        renderizarResumen(datosDashboard);
-                        renderizarGraficos(datosDashboard);
-                        renderizarTabla(datosDashboard);
-                        actualizarOpcionesFiltros(datosDashboard.opciones_filtros);
-                        document.getElementById('fecha_actualizacion').textContent = new Date().toLocaleString();
-                    } else {
-                        mostrarToast('Error', data.message || 'Error desconocido', 'error');
-                    }
-                })
-                .catch(err => {
-                    mostrarToast('Error de conexión', err.message, 'error');
-                });
-        }
+  <div class="ds-card" id="cardMensajes">
+    <h3>Mensajes</h3>
+    <div class="ds-sub">Cada SMS del periodo, con filtros. El CSV descarga todos los que cumplen los filtros.</div>
+    <div class="ds-filtros-det">
+      <select class="form-control form-control-sm" id="mLote"><option value="">Todos los lotes</option></select>
+      <select class="form-control form-control-sm" id="mEstado">
+        <option value="">Todos los estados</option>
+        <option value="DELIVERED">Entregado (DELIVERED)</option>
+        <option value="REJECTED">Rechazado (REJECTED)</option>
+        <option value="UNDELIVERABLE">No entregable (UNDELIVERABLE)</option>
+        <option value="EXPIRED">Vencido (EXPIRED)</option>
+        <option value="PENDING">Pendiente (PENDING)</option>
+      </select>
+      <select class="form-control form-control-sm" id="mOperador"><option value="">Todos los operadores</option></select>
+      <select class="form-control form-control-sm" id="mError"><option value="">Todos los errores</option></select>
+      <input type="search" class="form-control form-control-sm" id="mBuscar" placeholder="Teléfono o texto">
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="mFiltrar"><i class="fas fa-search"></i> Filtrar</button>
+      <a class="btn btn-success btn-sm" id="mCsv" href="#"><i class="fas fa-file-csv"></i> Descargar CSV</a>
+    </div>
+    <div class="ds-scroll"><table class="ds-tabla" id="tMensajes"></table></div>
+    <div class="ds-paginas">
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="mAnterior">‹ Anterior</button>
+      <span id="mPagina">—</span>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="mSiguiente">Siguiente ›</button>
+    </div>
+  </div>
+</template>
+{% endblock %}
 
-        // ============ RENDERIZAR RESUMEN ============
-        function renderizarResumen(data) {
-            const html = `
-                <div class="summary-grid">
-                    <div class="summary-card total">
-                        <div class="icon">📦</div>
-                        <div class="number">${data.total_envios}</div>
-                        <div class="label">Envíos</div>
-                    </div>
-                    <div class="summary-card total">
-                        <div class="icon">📱</div>
-                        <div class="number">${data.total_mensajes}</div>
-                        <div class="label">Mensajes</div>
-                    </div>
-                    <div class="summary-card delivered">
-                        <div class="icon">✅</div>
-                        <div class="number">${data.entregados}</div>
-                        <div class="label">Entregados</div>
-                    </div>
-                    <div class="summary-card failed">
-                        <div class="icon">❌</div>
-                        <div class="number">${data.fallidos}</div>
-                        <div class="label">Fallidos</div>
-                    </div>
-                    <div class="summary-card pending">
-                        <div class="icon">⏳</div>
-                        <div class="number">${data.pendientes}</div>
-                        <div class="label">Pendientes</div>
-                    </div>
-                    <div class="summary-card rate">
-                        <div class="icon">📈</div>
-                        <div class="number">${data.tasa_entrega}%</div>
-                        <div class="label">Tasa</div>
-                    </div>
-                </div>
-            `;
-            document.getElementById('resumen-container').innerHTML = html;
-        }
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+{% raw %}
+<script>
+(function () {
+  'use strict';
 
-        // ============ RENDERIZAR GRÁFICOS ============
-        function renderizarGraficos(data) {
-            // Pastel
-            if (graficos.pastel) graficos.pastel.destroy();
-            graficos.pastel = new Chart(document.getElementById('grafico-pastel'), {
-                type: 'doughnut',
-                data: {
-                    labels: ['✅ Entregados', '❌ Fallidos', '⏳ Pendientes'],
-                    datasets: [{
-                        data: [data.entregados, data.fallidos, data.pendientes],
-                        backgroundColor: ['#28a745', '#dc3545', '#ffc107']
-                    }]
-                },
-                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
-            });
+  const $ = id => document.getElementById(id);
+  const css = getComputedStyle($('ds'));
+  const col = v => css.getPropertyValue(v).trim();
+  const C = { entregado: col('--e-entregado'), fallido: col('--e-fallido'), pendiente: col('--e-pendiente'),
+              sin_reporte: col('--e-sin-reporte'), superficie: col('--surface-1'), grid: col('--grid'),
+              eje: col('--axis'), muted: col('--ink-muted') };
+  const ESTADOS = [['entregado', 'entregados', 'Entregado'], ['fallido', 'fallidos', 'Fallido'],
+                   ['pendiente', 'pendientes', 'Pendiente'], ['sin_reporte', 'sin_reporte', 'Sin reporte']];
+  const CAT_ESTADO = { DELIVERED: 'entregado', REJECTED: 'fallido', UNDELIVERABLE: 'fallido', EXPIRED: 'fallido', PENDING: 'pendiente', ACCEPTED: 'pendiente' };
+  const nf = new Intl.NumberFormat('es-CO');
+  const num = v => nf.format(v || 0);
+  const pct = v => `${(v || 0).toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
+  const pesos = v => `$${nf.format(Math.round(v || 0))}`;
+  const seg = v => v === null || v === undefined ? '—' : `${v} s`;
+  const pesos2 = v => `$${(v || 0).toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const REFRESCO_MS = 60000;
 
-            // Barras
-            const top10 = (data.envios || []).slice(0, 10);
-            if (graficos.barras) graficos.barras.destroy();
-            graficos.barras = new Chart(document.getElementById('grafico-barras'), {
-                type: 'bar',
-                data: {
-                    labels: top10.map(e => e.bulk_id.slice(-6)),
-                    datasets: [{
-                        label: 'Tasa %',
-                        data: top10.map(e => e.tasa_entrega),
-                        backgroundColor: top10.map(e => e.tasa_entrega >= 80 ? '#28a745' : (e.tasa_entrega >= 50 ? '#ffc107' : '#dc3545'))
-                    }]
-                },
-                options: {
-                    responsive: true, maintainAspectRatio: false,
-                    scales: { y: { beginAtZero: true, max: 100 } },
-                    plugins: { legend: { display: false } }
-                }
-            });
+  let filtro = { periodo: 'hoy' };
+  let datos = null, grafico = null, paginaMsj = 1, totalMsj = 0, porPagina = 500;
+  let orden = { col: 'orden', desc: true };
 
-            // Línea
-            const porDia = {};
-            (data.envios || []).forEach(e => {
-                const dia = (e.fecha_envio || '').substring(0, 10);
-                if (dia) porDia[dia] = (porDia[dia] || 0) + e.total;
-            });
-            const dias = Object.keys(porDia).sort();
-            if (graficos.linea) graficos.linea.destroy();
-            graficos.linea = new Chart(document.getElementById('grafico-linea'), {
-                type: 'line',
-                data: {
-                    labels: dias,
-                    datasets: [{
-                        label: 'Mensajes por día',
-                        data: dias.map(d => porDia[d]),
-                        borderColor: '#4a6cf7',
-                        backgroundColor: 'rgba(74,108,247,0.1)',
-                        tension: 0.3,
-                        fill: true
-                    }]
-                },
-                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
-            });
-        }
+  function showToast(message, type) {
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    toast.innerHTML = '<span class="icon"><i class="fas fa-info-circle"></i></span><div class="content"></div>' +
+      '<button class="close-btn" onclick="this.parentElement.remove()">&times;</button>';
+    toast.querySelector('.content').textContent = message;
+    $('smsToastArea').appendChild(toast);
+    setTimeout(() => toast.remove(), 7000);
+  }
+  async function leerJson(resp) {
+    const texto = await resp.text();
+    try { return JSON.parse(texto); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}).`); }
+  }
 
-        // ============ RENDERIZAR TABLA ============
-        function renderizarTabla(data) {
-            const envios = data.envios || [];
-            const pag = data.paginacion;
+  function tabla(el, columnas, filas, opciones) {
+    opciones = opciones || {};
+    el.innerHTML = '';
+    const head = el.createTHead().insertRow();
+    columnas.forEach(([clave, titulo, , n]) => {
+      const th = document.createElement('th');
+      th.textContent = titulo + (opciones.ordenar && orden.col === clave ? (orden.desc ? ' ▼' : ' ▲') : '');
+      if (n) th.className = 'n';
+      if (opciones.ordenar && clave !== 'ver') { th.classList.add('ordenable'); th.addEventListener('click', () => opciones.ordenar(clave)); }
+      head.appendChild(th);
+    });
+    const body = el.createTBody();
+    if (!filas.length) {
+      const td = body.insertRow().insertCell();
+      td.colSpan = columnas.length; td.className = 'ds-vacio'; td.textContent = opciones.vacio || 'Sin datos en el periodo.';
+      return;
+    }
+    filas.forEach(f => {
+      const tr = body.insertRow();
+      columnas.forEach(([clave, , fmt, n]) => {
+        const td = tr.insertCell();
+        if (n) td.className = 'n';
+        if (clave === 'texto') td.className = 'texto';
+        const v = fmt ? fmt(f[clave], f) : (f[clave] ?? '—');
+        if (v instanceof Node) td.appendChild(v); else td.textContent = v;
+      });
+    });
+  }
 
-            let html = `<div class="table-container"><table><thead><tr>
-                <th onclick="ordenarPor('bulk_id')" class="${ordenActual.campo === 'bulk_id' ? 'sorted' : ''}">Bulk ID <span class="sort-icon">${ordenActual.campo === 'bulk_id' ? (ordenActual.direccion === 'asc' ? '▲' : '▼') : '⇅'}</span></th>
-                <th onclick="ordenarPor('campana')" class="${ordenActual.campo === 'campana' ? 'sorted' : ''}">Campaña <span class="sort-icon">${ordenActual.campo === 'campana' ? (ordenActual.direccion === 'asc' ? '▲' : '▼') : '⇅'}</span></th>
-                <th>Usuario</th>
-                <th onclick="ordenarPor('fecha_envio')" class="${ordenActual.campo === 'fecha_envio' ? 'sorted' : ''}">Fecha <span class="sort-icon">${ordenActual.campo === 'fecha_envio' ? (ordenActual.direccion === 'asc' ? '▲' : '▼') : '⇅'}</span></th>
-                <th onclick="ordenarPor('total')" class="${ordenActual.campo === 'total' ? 'sorted' : ''}">Total <span class="sort-icon">${ordenActual.campo === 'total' ? (ordenActual.direccion === 'asc' ? '▲' : '▼') : '⇅'}</span></th>
-                <th>✅</th><th>❌</th><th>⏳</th>
-                <th onclick="ordenarPor('tasa_entrega')" class="${ordenActual.campo === 'tasa_entrega' ? 'sorted' : ''}">Tasa <span class="sort-icon">${ordenActual.campo === 'tasa_entrega' ? (ordenActual.direccion === 'asc' ? '▲' : '▼') : '⇅'}</span></th>
-                <th>Acciones</th>
-            </tr></thead><tbody>`;
+  function etiquetaEstado(clave, texto) {
+    const s = document.createElement('span');
+    s.innerHTML = `<span class="ds-dot" style="background:${C[clave]}"></span>`;
+    s.appendChild(document.createTextNode(texto));
+    return s;
+  }
 
-            if (envios.length === 0) {
-                html += `<tr><td colspan="10" style="text-align:center;padding:40px;color:#6c757d;">📭 No hay envíos que coincidan con los filtros</td></tr>`;
-            } else {
-                envios.forEach(e => {
-                    const tasa = e.tasa_entrega || 0;
-                    const barClass = tasa >= 80 ? '' : (tasa >= 50 ? 'warning' : 'danger');
-                    html += `<tr>
-                        <td><code style="font-size:11px;">${e.bulk_id}</code></td>
-                        <td>${e.campana || 'N/A'}</td>
-                        <td>${e.usuario || 'N/A'}</td>
-                        <td>${e.fecha_envio || 'N/A'}</td>
-                        <td>${e.total}</td>
-                        <td><span class="badge badge-success">${e.entregados}</span></td>
-                        <td><span class="badge badge-danger">${e.fallidos}</span></td>
-                        <td><span class="badge badge-warning">${e.pendientes}</span></td>
-                        <td><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:12px;">${tasa}%</span><div class="progress-bar"><div class="fill ${barClass}" style="width:${tasa}%"></div></div></div></td>
-                        <td>
-                            <button class="btn btn-primary btn-sm" onclick="abrirModal('${e.bulk_id}')">📋 Ver</button>
-                            <button class="btn btn-success btn-sm" onclick="descargarReporteCompletoById('${e.bulk_id}')">📥</button>
-                            <button class="btn btn-danger btn-sm" onclick="eliminarEnvio('${e.bulk_id}')">🗑️</button>
-                        </td>
-                    </tr>`;
-                });
-            }
+  // ---------- secciones ----------
+  function pintarKpis(t, infobip) {
+    $('kTasa').textContent = pct(t.tasa_entrega);
+    $('kTasaSub').textContent = `${num(t.entregados)} entregados de ${num(t.total)} SMS`;
+    const tiles = [
+      ['SMS enviados', num(t.total), infobip ? `${num(t.destinos_unicos)} destinos únicos` : `${num(t.envios)} envíos`],
+      ['Entregado', num(t.entregados), infobip ? `${pct(t.tasa_5s)} en menos de 5 s` : `${pct(t.tasa_entrega)} del total`, 'entregado'],
+      ['Fallido', num(t.fallidos), infobip ? `${num(t.rechazados)} rechazados · ${num(t.no_entregados)} no entregados` : `${pct(t.tasa_fallo)} del total`, 'fallido'],
+      ['Pendiente', num(t.pendientes), 'Todavía sin estado final', 'pendiente'],
+    ];
+    if (infobip) {
+      tiles.push(['Costo total', pesos(t.costo), `${pesos2(t.costo_por_entrega)} por SMS entregado`]);
+      tiles.push(['Lotes', num(t.envios), `${num(t.envios - t.no_registrados)} desde la app`]);
+    } else {
+      tiles.push(['Sin reporte', num(t.sin_reporte), 'Sin estado de Infobip', 'sin_reporte']);
+    }
+    const cont = $('kTiles');
+    cont.innerHTML = '';
+    tiles.forEach(([l, v, s, clave]) => {
+      const div = document.createElement('div');
+      div.className = 'ds-tile';
+      const lbl = document.createElement('div'); lbl.className = 'l';
+      lbl.appendChild(clave ? etiquetaEstado(clave, l) : document.createTextNode(l));
+      div.appendChild(lbl);
+      div.appendChild(Object.assign(document.createElement('div'), { className: 'v', textContent: v }));
+      div.appendChild(Object.assign(document.createElement('div'), { className: 's', textContent: s }));
+      cont.appendChild(div);
+    });
+  }
 
-            html += `</tbody></table>`;
-            
-            // Paginación
-            html += `<div class="paginacion">
-                <div class="info">Mostrando ${((pag.page - 1) * pag.per_page) + 1}-${Math.min(pag.page * pag.per_page, pag.total_registros)} de ${pag.total_registros} registros</div>
-                <div class="botones">
-                    <button ${!pag.hay_anterior ? 'disabled' : ''} onclick="cargarDashboard(${pag.page - 1})">◀ Anterior</button>`;
-            
-            const totalPags = pag.total_paginas;
-            const rango = 2;
-            for (let i = 1; i <= totalPags; i++) {
-                if (i === 1 || i === totalPags || (i >= pag.page - rango && i <= pag.page + rango)) {
-                    html += `<button class="${i === pag.page ? 'active' : ''}" onclick="cargarDashboard(${i})">${i}</button>`;
-                } else if (i === pag.page - rango - 1 || i === pag.page + rango + 1) {
-                    html += `<span style="padding:6px;">...</span>`;
-                }
-            }
-            
-            html += `<button ${!pag.hay_siguiente ? 'disabled' : ''} onclick="cargarDashboard(${pag.page + 1})">Siguiente ▶</button>
-                </div>
-                <select onchange="cambiarPerPage(this.value)">
-                    <option value="10" ${pag.per_page === 10 ? 'selected' : ''}>10/pág</option>
-                    <option value="25" ${pag.per_page === 25 ? 'selected' : ''}>25/pág</option>
-                    <option value="50" ${pag.per_page === 50 ? 'selected' : ''}>50/pág</option>
-                </select>
-            </div></div>`;
+  function pintarGrafico(horas) {
+    if (grafico) grafico.destroy();
+    $('leyendaHoras').innerHTML = '';
+    ESTADOS.forEach(([clave, , texto]) => $('leyendaHoras').appendChild(etiquetaEstado(clave, texto)));
+    grafico = new Chart($('gHoras'), {
+      type: 'bar',
+      data: { labels: horas.map(h => h.hora.slice(5)), datasets: ESTADOS.map(([clave, campo, texto], i) => ({
+        label: texto, data: horas.map(h => h[campo]), backgroundColor: C[clave],
+        borderColor: C.superficie, borderWidth: { top: 2, bottom: 0, left: 0, right: 0 }, borderSkipped: false,
+        borderRadius: i === ESTADOS.length - 1 ? { topLeft: 4, topRight: 4 } : 0, maxBarThickness: 24,
+      })) },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: false }, tooltip: { backgroundColor: '#0b0b0b', padding: 10, usePointStyle: true,
+          callbacks: { label: c => ` ${c.dataset.label}: ${num(c.raw)}`, footer: items => `Total: ${num(horas[items[0].dataIndex].total)} SMS` } } },
+        scales: {
+          x: { stacked: true, grid: { display: false }, border: { color: C.eje }, ticks: { color: C.muted, maxRotation: 0, autoSkip: true } },
+          y: { stacked: true, beginAtZero: true, grid: { color: C.grid }, border: { display: false }, ticks: { color: C.muted, callback: v => nf.format(v) } },
+        },
+      },
+    });
+  }
 
-            document.getElementById('tabla-container').innerHTML = html;
-        }
+  const COLS_ESTADO = [['total', 'SMS', num, true], ['entregados', 'Entregados', num, true], ['fallidos', 'Fallidos', num, true],
+                       ['pendientes', 'Pendientes', num, true], ['tasa_entrega', 'Tasa entrega', pct, true]];
 
-        function cambiarPerPage(valor) {
-            cargarDashboard(1);
-        }
+  function filasEnvios() {
+    const q = ($('dsBuscar').value || '').trim().toLowerCase();
+    return datos.envios.filter(e => !q || `${e.bulk_id} ${e.campana || ''} ${e.usuario || ''} ${e.texto || ''}`.toLowerCase().includes(q))
+      .sort((a, b) => {
+        const x = a[orden.col] ?? '', y = b[orden.col] ?? '';
+        const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'es');
+        return orden.desc ? -r : r;
+      });
+  }
+  function botonVer(_, e) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'btn-accion' });
+    b.innerHTML = '<i class="fas fa-search"></i> Ver';
+    b.addEventListener('click', () => { $('mLote').value = e.bulk_id; paginaMsj = 1; cargarMensajes(); $('cardMensajes').scrollIntoView({ behavior: 'smooth' }); });
+    return b;
+  }
+  function pintarEnvios() {
+    const infobip = datos.fuente === 'infobip';
+    const cols = [['orden', 'Primer SMS', (v, f) => f.fecha_envio], ['bulk_id', 'Bulk ID']];
+    if (infobip) cols.push(['en_smslog', 'Desde la app', (v, f) => v ? `Sí · ${f.campana || 'sin campaña'}` : 'No'],
+                           ['sender', 'Remitente'], ['operador_principal', 'Operador principal']);
+    else cols.push(['campana', 'Campaña', v => v || '—'], ['usuario', 'Usuario', v => v || '—']);
+    cols.push(...COLS_ESTADO);
+    if (infobip) cols.push(['costo', 'Costo', pesos, true], ['texto', 'Texto', v => v || ''], ['ver', '', botonVer]);
+    tabla($('tEnvios'), cols, filasEnvios(), {
+      ordenar: c => { orden = { col: c, desc: orden.col === c ? !orden.desc : true }; pintarEnvios(); }, vacio: 'No hay envíos en el periodo.',
+    });
+  }
 
-        function ordenarPor(campo) {
-            if (ordenActual.campo === campo) {
-                ordenActual.direccion = ordenActual.direccion === 'asc' ? 'desc' : 'asc';
-            } else {
-                ordenActual.campo = campo;
-                ordenActual.direccion = 'asc';
-            }
-            cargarDashboard(1);
-        }
+  // ---------- mensajes (servidor, con filtros) ----------
+  function paramsBase() {
+    const p = new URLSearchParams();
+    if (filtro.periodo) p.set('periodo', filtro.periodo);
+    else { p.set('desde', $('dsDesde').value); p.set('hasta', $('dsHasta').value || $('dsDesde').value); }
+    return p;
+  }
+  function paramsMensajes() {
+    const p = paramsBase();
+    [['bulk_id', 'mLote'], ['estado', 'mEstado'], ['operador', 'mOperador'], ['error', 'mError'], ['buscar', 'mBuscar']]
+      .forEach(([k, id]) => { if ($(id).value) p.set(k, $(id).value); });
+    return p;
+  }
+  function llenarSelect(id, valores, vacio) {
+    const sel = $(id), actual = sel.value;
+    sel.innerHTML = '';
+    sel.add(new Option(vacio, ''));
+    valores.forEach(([v, t]) => sel.add(new Option(t, v)));
+    if ([...sel.options].some(o => o.value === actual)) sel.value = actual;
+  }
+  async function cargarMensajes() {
+    $('mCsv').href = '/api/dashboards/exportar?' + paramsMensajes();
+    const p = paramsMensajes(); p.set('pagina', paginaMsj);
+    try {
+      const d = await leerJson(await fetch('/api/dashboards/mensajes?' + p));
+      if (!d.success) throw new Error(d.message || 'No se pudieron leer los mensajes');
+      totalMsj = d.total; porPagina = d.por_pagina;
+      tabla($('tMensajes'), [['enviado', 'Enviado'], ['bulk_id', 'Bulk ID'], ['destino', 'Destino'], ['operador', 'Operador'],
+        ['estado', 'Estado', v => etiquetaEstado(CAT_ESTADO[v] || 'sin_reporte', v || '—')], ['demora_seg', 'Demora', seg, true],
+        ['error', 'Error', v => v && v !== 'NO_ERROR' ? v : ''], ['accion', 'Acción sugerida'], ['precio', 'Precio', v => v, true], ['texto', 'Texto']],
+        d.filas, { vacio: 'Sin SMS con esos filtros.' });
+      const paginas = Math.max(1, Math.ceil(totalMsj / porPagina));
+      $('mPagina').textContent = `${num(totalMsj)} SMS · página ${paginaMsj} de ${paginas}`;
+      $('mAnterior').disabled = paginaMsj <= 1;
+      $('mSiguiente').disabled = paginaMsj >= paginas;
+    } catch (err) {
+      showToast(err.message, 'danger');
+    }
+  }
 
-        function actualizarOpcionesFiltros(opciones) {
-            if (!opciones) return;
-            const selectCampana = document.getElementById('filtro-campana');
-            const valorActual = selectCampana.value;
-            selectCampana.innerHTML = '<option value="">Todas</option>' +
-                (opciones.campanas || []).map(c => `<option value="${c}" ${c === valorActual ? 'selected' : ''}>${c}</option>`).join('');
-        }
+  function pintar(d) {
+    datos = d;
+    const infobip = d.fuente === 'infobip';
+    if (!$('kTasa')) {
+      $('dsContenido').innerHTML = '';
+      $('dsContenido').appendChild($('dsPlantilla').content.cloneNode(true));
+      $('dsBuscar').addEventListener('input', pintarEnvios);
+      $('mFiltrar').addEventListener('click', () => { paginaMsj = 1; cargarMensajes(); });
+      ['mLote', 'mEstado', 'mOperador', 'mError'].forEach(id => $(id).addEventListener('change', () => { paginaMsj = 1; cargarMensajes(); }));
+      $('mBuscar').addEventListener('keydown', e => { if (e.key === 'Enter') { paginaMsj = 1; cargarMensajes(); } });
+      $('mAnterior').addEventListener('click', () => { paginaMsj--; cargarMensajes(); });
+      $('mSiguiente').addEventListener('click', () => { paginaMsj++; cargarMensajes(); });
+    }
+    $('avisoSinDatos').style.display = d.total.total ? 'none' : '';
+    $('avisoSinDatos').textContent = `No hay SMS entre ${d.desde} y ${d.hasta}.` + (d.ultimo_envio ? ` El último registrado es del ${d.ultimo_envio}.` : '');
+    const fallas = d.ventanas_con_error || [];
+    $('avisoVentanas').style.display = fallas.length ? '' : 'none';
+    $('avisoVentanas').textContent = `Infobip no respondió para ${fallas.length} tramo(s) de 30 minutos (${fallas.slice(0, 6).join(', ')}${fallas.length > 6 ? '…' : ''}): ` +
+      'los totales pueden estar incompletos. Se vuelven a pedir en la próxima actualización.';
+    pintarKpis(d.total, infobip);
+    pintarGrafico(d.horas);
+    tabla($('tHoras'), [['hora', 'Hora'], ...COLS_ESTADO], d.horas);
 
-        function limpiarFiltros() {
-            document.getElementById('filtro-search').value = '';
-            document.getElementById('filtro-desde').value = '';
-            document.getElementById('filtro-hasta').value = '';
-            document.getElementById('filtro-campana').value = '';
-            document.getElementById('filtro-estado').value = '';
-            cargarDashboard(1);
-            mostrarToast('Filtros limpiados', 'Se eliminaron todos los filtros', 'info');
-        }
-        function abrirModal(bulkId) {
-            bulkIdModalActual = bulkId;
-            const content = document.getElementById('modal-content');
-            content.innerHTML = '<div class="loading">⏳ Cargando detalles...</div>';
-            document.getElementById('modal-overlay').classList.add('show');
-            
-            console.log('📋 Consultando detalles para bulkId:', bulkId);
-            
-            fetch(`/api/dashboards/detalles/${encodeURIComponent(bulkId)}`)
-                .then(response => {
-                    console.log('📡 Status:', response.status);
-                    console.log('📡 Content-Type:', response.headers.get('content-type'));
-                    
-                    // 🔥 Verificar si es JSON
-                    const contentType = response.headers.get('content-type');
-                    if (!contentType || !contentType.includes('application/json')) {
-                        // Si no es JSON, leer como texto para ver el error
-                        return response.text().then(text => {
-                            console.error('❌ Servidor devolvió:', text.substring(0, 500));
-                            throw new Error(`El servidor devolvió ${response.status}: ${text.substring(0, 200)}`);
-                        });
-                    }
-                    
-                    return response.json();
-                })
-                .then(data => {
-                    console.log('✅ Datos recibidos:', data);
-                    
-                    if (data.success) {
-                        datosModalActual = data.detalles || [];
-                        datosModalFiltrados = [...datosModalActual];
-                        
-                        const envio = data.data || {};
-                        document.getElementById('modal-titulo').textContent = `📦 Envío: ${bulkId.slice(-12)}`;
-                        document.getElementById('modal-info').innerHTML = `
-                            📝 ${envio.campana || 'Sin campaña'} | 
-                            👤 ${envio.usuario || 'Sin usuario'} | 
-                            📅 ${envio.fecha_envio || 'Sin fecha'}
-                        `;
-                        
-                        const entregados = datosModalActual.filter(d => d.estado === 'ENTREGADO').length;
-                        const fallidos = datosModalActual.filter(d => d.estado === 'FALLIDO').length;
-                        const pendientes = datosModalActual.filter(d => d.estado === 'PENDIENTE').length;
-                        
-                        document.getElementById('modal-stats').innerHTML = `
-                            <div class="modal-stat">📱 Total: <strong>${datosModalActual.length}</strong></div>
-                            <div class="modal-stat" style="color:#28a745;">✅ Entregados: <strong>${entregados}</strong></div>
-                            <div class="modal-stat" style="color:#dc3545;">❌ Fallidos: <strong>${fallidos}</strong></div>
-                            <div class="modal-stat" style="color:#ffc107;">⏳ Pendientes: <strong>${pendientes}</strong></div>
-                        `;
-                        
-                        document.getElementById('modal-search').value = '';
-                        document.getElementById('modal-estado').value = '';
-                        renderizarDetallesModal(datosModalFiltrados);
-                    } else {
-                        content.innerHTML = `
-                            <div class="error-msg">
-                                ❌ ${data.message || 'Error desconocido'}
-                                <br><br>
-                                <small>Bulk ID: ${bulkId}</small>
-                            </div>
-                        `;
-                    }
-                })
-                .catch(err => {
-                    console.error('❌ Error:', err);
-                    content.innerHTML = `
-                        <div class="error-msg">
-                            ❌ Error: ${err.message}
-                            <br><br>
-                            <small>Bulk ID: ${bulkId}</small>
-                            <br>
-                            <small>Verifica que el bulkId exista en la base de datos</small>
-                        </div>
-                    `;
-                });
-        }
-        
+    const dias = d.dias || [];
+    $('cardDias').style.display = dias.length > 1 ? '' : 'none';
+    tabla($('tDias'), [['dia', 'Día'], ...COLS_ESTADO, ['rechazados', 'Rechazados', num, true], ['costo', 'Costo', pesos, true],
+                       ['costo_por_entrega', '$ por entrega', pesos2, true]], dias);
 
-        function renderizarDetallesModal(detalles) {
-            document.getElementById('modal-contador').textContent = `Mostrando ${detalles.length} registros`;
-            
-            if (!detalles || detalles.length === 0) {
-                document.getElementById('modal-content').innerHTML = '<div class="empty"><div class="icon">📭</div><p>Sin detalles disponibles</p></div>';
-                return;
-            }
-            
-            let html = `<table class="detalles-table">
-                <thead><tr>
-                    <th>Teléfono</th>
-                    <th>Estado</th>
-                    <th>Enviado</th>
-                    <th>Entregado</th>
-                    <th>Error</th>
-                </tr></thead><tbody>`;
-            
-            detalles.forEach(d => {
-                const badgeClass = d.estado === 'ENTREGADO' ? 'badge-success' : (d.estado === 'PENDIENTE' ? 'badge-warning' : 'badge-danger');
-                html += `<tr>
-                    <td>${d.telefono}</td>
-                    <td><span class="badge ${badgeClass}">${d.estado}</span></td>
-                    <td>${d.sent_at ? new Date(d.sent_at).toLocaleString() : 'N/A'}</td>
-                    <td>${d.done_at ? new Date(d.done_at).toLocaleString() : 'N/A'}</td>
-                    <td style="font-size:11px;color:#dc3545;">${d.error || '-'}</td>
-                </tr>`;
-            });
-            
-            html += `</tbody></table>`;
-            document.getElementById('modal-content').innerHTML = html;
-        }
+    $('cardOperadores').style.display = infobip ? '' : 'none';
+    tabla($('tOperadores'), [['operador', 'Operador'], ['total', 'SMS', num, true], ['tasa_entrega', 'Entrega', pct, true],
+      ['tasa_fallo', 'Fallo', pct, true], ['costo', 'Costo', pesos, true], ['costo_por_entrega', '$ por entrega', pesos2, true],
+      ['p50_seg', 'P50', seg, true], ['p95_seg', 'P95', seg, true], ['mas_5min', '> 5 min', num, true]], d.operadores || []);
+    tabla($('tErrores'), infobip
+      ? [['error', 'Error'], ['descripcion', 'Descripción'], ['mensajes', 'SMS', num, true], ['accion', 'Acción sugerida']]
+      : [['error', 'Error'], ['mensajes', 'SMS', num, true]], d.errores, { vacio: 'Sin SMS fallidos.' });
+    pintarEnvios();
 
-        function filtrarModal() {
-            const search = document.getElementById('modal-search').value.toLowerCase();
-            const estado = document.getElementById('modal-estado').value;
-            
-            let filtrados = [...datosModalActual];
-            if (search) filtrados = filtrados.filter(d => d.telefono.includes(search));
-            if (estado) filtrados = filtrados.filter(d => d.estado === estado);
-            
-            datosModalFiltrados = filtrados;
-            renderizarDetallesModal(filtrados);
-        }
+    $('cardMensajes').style.display = infobip ? '' : 'none';
+    if (infobip) {
+      llenarSelect('mLote', d.envios.map(e => [e.bulk_id, `${e.bulk_id} (${num(e.total)})`]), 'Todos los lotes');
+      llenarSelect('mOperador', (d.operadores || []).map(o => [o.operador, `${o.operador} (${num(o.total)})`]), 'Todos los operadores');
+      llenarSelect('mError', (d.errores || []).map(e => [e.error, `${e.error} (${num(e.mensajes)})`]), 'Todos los errores');
+      cargarMensajes();
+    }
+  }
 
-        function cerrarModal() {
-            document.getElementById('modal-overlay').classList.remove('show');
-            bulkIdModalActual = null;
-            datosModalActual = null;
-            datosModalFiltrados = [];
-        }
+  function params() {
+    const p = paramsBase();
+    if ($('dsFuente').value) {
+      p.set('fuente', $('dsFuente').value);
+      if (filtro.periodo) { p.delete('periodo'); p.set('horas', { hoy: 24, ayer: 48, '48h': 48, '7d': 168 }[filtro.periodo]); }
+    }
+    return p;
+  }
 
-        function exportarDetalleActual() {
-            if (!bulkIdModalActual) return;
-            window.location.href = `/api/dashboards/exportar?bulk_id=${bulkIdModalActual}`;
-            mostrarToast('Exportando', 'Descargando desde la base de datos...', 'success');
-        }
+  async function cargar(silencioso) {
+    if (!silencioso) $('dsEstado').textContent = 'Consultando…';
+    $('dsActualizar').disabled = true;
+    try {
+      const d = await leerJson(await fetch('/api/dashboards?' + params()));
+      if (!d.success) throw new Error(d.message || 'Error leyendo el dashboard');
+      pintar(d);
+      const fuente = d.fuente === 'infobip' ? 'Infobip (BigQuery)' : 'SmsLog';
+      const sinc = d.ultima_sincronizacion ? ` · copiado de Infobip a las ${d.ultima_sincronizacion.slice(11)}` : '';
+      $('dsEstado').textContent = `Fuente: ${fuente} · ${d.desde} a ${d.hasta}${sinc} · actualizado ${d.generado.slice(11, 16)} · se actualiza cada minuto`;
+    } catch (err) {
+      $('dsEstado').textContent = '';
+      if (!silencioso || !datos) {
+        $('dsContenido').innerHTML = '';
+        $('dsContenido').appendChild(Object.assign(document.createElement('div'), { className: 'ds-aviso error', textContent: '❌ ' + err.message }));
+        datos = null;
+      }
+    } finally {
+      $('dsActualizar').disabled = false;
+    }
+  }
 
-        function descargarReporteCompleto() {
-            if (!bulkIdModalActual) return;
-            descargarReporteCompletoById(bulkIdModalActual);
-        }
-
-        function descargarReporteCompletoById(bulkId) {
-            mostrarToast('Descargando', `Consultando TODOS los datos de ${bulkId.slice(-8)}...`, 'info');
-            window.location.href = `/api/dashboards/descargar/${bulkId}`;
-        }
-
-        // ============ ELIMINAR ============
-        function eliminarEnvio(bulkId) {
-            if (!confirm(`¿Eliminar el envío ${bulkId}?\n\nEsta acción no se puede deshacer.`)) return;
-            fetch(`/api/dashboards/eliminar/${bulkId}`, { method: 'DELETE' })
-                .then(r => r.json())
-                .then(data => {
-                    if (data.success) {
-                        mostrarToast('Eliminado', `Envío ${bulkId.slice(-8)} eliminado`, 'success');
-                        cargarDashboard(1);
-                    } else {
-                        mostrarToast('Error', data.message || 'No se pudo eliminar', 'error');
-                    }
-                });
-        }
-
-        // ============ EXPORTAR ============
-        function exportarDatos() {
-            window.location.href = '/api/dashboards/exportar';
-            mostrarToast('Exportando', 'Descargando datos del dashboard...', 'success');
-        }
-
-        // ============ COMPARACIÓN DE CAMPAÑAS ============
-        function cargarComparacion() {
-            fetch('/api/dashboards/comparar')
-                .then(r => r.json())
-                .then(data => {
-                    if (data.success) {
-                        datosComparacion = data.data || [];
-                        renderizarComparacion(datosComparacion);
-                    } else {
-                        mostrarToast('Error', data.message, 'error');
-                    }
-                });
-        }
-
-        function renderizarComparacion(campanas) {
-            if (!campanas || campanas.length === 0) {
-                document.getElementById('comparacion-container').innerHTML = '<div class="empty"><div class="icon">📭</div><p>No hay campañas para comparar</p></div>';
-                return;
-            }
-            let html = '<div class="reporte-grid">';
-            campanas.forEach(c => {
-                const barClass = c.tasa_entrega >= 80 ? '' : (c.tasa_entrega >= 50 ? 'warning' : 'danger');
-                html += `<div class="reporte-card">
-                    <h4>📊 ${c.campana}</h4>
-                    <div class="stat"><span>Envíos:</span><strong>${c.envios}</strong></div>
-                    <div class="stat"><span>Total mensajes:</span><strong>${c.total}</strong></div>
-                    <div class="stat"><span>✅ Entregados:</span><strong style="color:#28a745;">${c.entregados}</strong></div>
-                    <div class="stat"><span>❌ Fallidos:</span><strong style="color:#dc3545;">${c.fallidos}</strong></div>
-                    <div class="stat"><span>⏳ Pendientes:</span><strong style="color:#ffc107;">${c.pendientes}</strong></div>
-                    <div class="stat"><span>💰 Costo:</span><strong>${(c.precio_total || 0).toFixed(2)} COP</strong></div>
-                    <div style="margin-top:10px;">
-                        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
-                            <span>Tasa de entrega</span><strong>${c.tasa_entrega}%</strong>
-                        </div>
-                        <div class="progress-bar"><div class="fill ${barClass}" style="width:${c.tasa_entrega}%"></div></div>
-                    </div>
-                </div>`;
-            });
-            html += '</div>';
-            document.getElementById('comparacion-container').innerHTML = html;
-        }
-
-        // ============ INICIALIZACIÓN ============
-        document.addEventListener('DOMContentLoaded', function() {
-            cargarDashboard(1);
-            if (intervaloActualizacion) clearInterval(intervaloActualizacion);
-            intervaloActualizacion = setInterval(() => cargarDashboard(1), 10000);
-            mostrarToast('Dashboard activo', 'Actualización automática cada 10 segundos', 'info');
-        });
-
-        // Cerrar modal con ESC
-        document.addEventListener('keydown', e => {
-            if (e.key === 'Escape') cerrarModal();
-        });
-    </script>
-</body>
-</html>
+  document.querySelectorAll('#dsPresets .btn').forEach(b => b.addEventListener('click', () => {
+    filtro = { periodo: b.dataset.periodo };
+    $('dsDesde').value = $('dsHasta').value = '';
+    document.querySelectorAll('#dsPresets .btn').forEach(x => x.classList.toggle('activo', x === b));
+    cargar();
+  }));
+  ['dsDesde', 'dsHasta'].forEach(id => $(id).addEventListener('change', () => {
+    if (!$('dsDesde').value) return;
+    filtro = { periodo: null };
+    document.querySelectorAll('#dsPresets .btn').forEach(x => x.classList.remove('activo'));
+    cargar();
+  }));
+  $('dsFuente').addEventListener('change', () => cargar());
+  $('dsActualizar').addEventListener('click', () => cargar());
+  cargar();
+  // Se actualiza solo cada minuto, sin perder filtros ni la página de mensajes.
+  setInterval(() => { if (!document.hidden) cargar(true); }, REFRESCO_MS);
+})();
+</script>
+{% endraw %}
+{% endblock %}

@@ -967,6 +967,11 @@
       const data = await callAPI('/api/sms/enviar', getPayload());
       showResult(`<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;"><div><strong>✅ Enviados:</strong> ${data.enviados || 0}</div><div><strong>❌ Fallidos:</strong> ${data.fallidos || 0}</div><div><strong>📦 Bulk ID:</strong> <code>${data.bulk_id || 'N/A'}</code></div></div>`);
       showToast(data.enviados > 0 ? `✅ ${data.enviados} SMS enviados` : '❌ Error', data.enviados > 0 ? 'success' : 'danger');
+      const registro = data.registro_smslog || {};
+      if (registro.errores && registro.errores.length) {
+        showToast(`⚠️ Solo ${registro.guardados} de ${registro.total} SMS quedaron registrados en SmsLog. ` +
+                  'Se enviaron, pero no tendrán seguimiento en el dashboard.', 'warning');
+      }
       if (data.enviados > 0) clearResult();
     } catch (error) { showToast(`❌ ${escapeHtml(error.message)}`, 'danger'); }
     finally { setLoading(sendBtn, false); }

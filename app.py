@@ -1429,6 +1429,10 @@ def execute_sms_schedule(schedule_id: str):
             db.session.commit()
 
             logger_sms.info(f"✅ SMS {tipo.capitalize()} enviado: #{prog.id}")
+            registro = resultado.get("registro_smslog") or {}
+            if registro.get("errores"):
+                log_activity(f"⚠️ SMS programado #{prog.id}: solo {registro.get('guardados', 0)} de "
+                             f"{registro.get('total', 0)} SMS quedaron en SmsLog ({registro['errores'][0]})", "WARNING")
             log_gui_action("SMS programado ejecutado", programacion=str(prog.id))
 
         except Exception as exc:
@@ -1494,7 +1498,7 @@ def agendar_programacion_sms(prog):
             max_instances=1,
             coalesce=True,
         )
-        logger_sms.info(f"🔄 SMS recurrente #{prog.id} agendado cada 1 min")
+        logger_sms.info(f"🔄 SMS recurrente #{prog.id} agendado cada 10 min")
 
 
 def _sms_desagendar(prog):
@@ -6347,70 +6351,168 @@ def gastos_wolkvox_tarifas():
 
 
 # ==================== CAMPAÑAS IVR (ESTAQ) ====================
-# Flujo: consulta BigQuery -> validación (lista negra, duplicados) -> formulario
-# de campaña -> creación en EstaQ -> cargue de registros.
+# Flujo: consulta BigQuery -> validación propia del IVR (ivr_validacion.py)
+# -> formulario de campaña -> creación en EstaQ -> cargue de registros
+# -> historial (ivr_cargues) -> positivos desde Campanas_Marcador (ivr_positivos.py).
 
-def _ivr_registros_a_enviar(validacion, excluir_duplicados):
-    """Registros válidos de la validación, sin los duplicados del día si aplica."""
-    registros = validacion["registros_validos"]
-    duplicados = validacion.get("telefonos_duplicados") or set()
-    if not excluir_duplicados or not duplicados:
-        return registros
-    col = validacion["telefono_col"]
-    filtrados = []
-    for row in registros:
-        t = re.sub(r'[^0-9]', '', str(row.get(col, '')).strip())
-        if t.startswith('57') and len(t) == 12:
-            t = t[2:]
-        if t not in duplicados:
-            filtrados.append(row)
-    return filtrados
+def _ivr_ya_cargados_hoy():
+    """Contactos y teléfonos ya cargados hoy al IVR (historial ivr_cargues)."""
+    from database import IvrCargue, IvrCargueRegistro
+    inicio_dia = datetime.now(COLOMBIA_TZ).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+    filas = (db.session.query(IvrCargueRegistro.contacto_id, IvrCargueRegistro.telefono)
+             .join(IvrCargue, IvrCargue.id == IvrCargueRegistro.cargue_id)
+             .filter(IvrCargue.fecha >= inicio_dia, IvrCargue.estado == "cargado")
+             .all())
+    return {"contactos": {c for c, _ in filas if c}, "telefonos": {t for _, t in filas if t}}
+
+
+def validar_consulta_ivr(query, excluir_ya_cargados=True):
+    """
+    Corre la consulta y la filtra para el IVR: lista negra de tutelas (si no
+    carga, lanza ErrorTutelas y el cargue se cancela), teléfonos de menos de 10
+    dígitos, duplicados en la consulta y, si aplica, ya cargados hoy al IVR.
+    """
+    from ivr_validacion import filtrar_registros_ivr
+    rows = fetch_data_from_bigquery(query)
+    if not rows:
+        raise ValueError("La consulta no retornó registros.")
+    blacklist = get_blacklist_phones()
+    ya_cargados = _ivr_ya_cargados_hoy() if excluir_ya_cargados else None
+    resultado = filtrar_registros_ivr(rows, blacklist, ya_cargados, excluir_ya_cargados)
+    resultado["duplicados"] = resultado["duplicados_consulta"] + resultado["ya_cargados_hoy"]
+    logger.info(
+        f"📊 Validación IVR: total={resultado['total_consulta']} | inválidos={resultado['invalidos']} | "
+        f"lista_negra={resultado['lista_negra']} | dup_consulta={resultado['duplicados_consulta']} | "
+        f"ya_cargados_hoy={resultado['ya_cargados_hoy']} | a_enviar={resultado['a_enviar']}"
+    )
+    return resultado
+
+
+def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, estado, mensaje,
+                        usuario=None, programacion_id=None):
+    """
+    Guarda el cargue y, si quedó cargado, sus registros (para sacar positivos).
+    Si no se puede guardar lo deja en el log y devuelve None: el cargue en EstaQ ya pasó
+    y su resultado no debe perderse por un error del historial.
+    """
+    from database import IvrCargue, IvrCargueRegistro
+    from services.estaq_service import DESTINO_CONTACTO
+    cargue = IvrCargue(
+        campana_id=str(campana_id) if campana_id else None,
+        campana_nombre=campana_nombre,
+        tipo_marcado=tipo_marcado,
+        enviados=len(filas) if estado == "cargado" else 0,
+        consulta_sql=query,
+        estado=estado,
+        mensaje_estaq=(mensaje or "")[:2000],
+        usuario=usuario or None,
+        programacion_id=programacion_id,
+    )
+    db.session.add(cargue)
+    if estado == "cargado":
+        pos = {d: i + 1 for i, d in enumerate(destinos)}  # +1: la columna 0 es el consecutivo
+        for fila in filas:
+            def valor(destino):
+                return str(fila[pos[destino]]) if destino in pos else None
+            cargue.registros.append(IvrCargueRegistro(
+                consecutivo=int(fila[0]),
+                contacto_id=valor(DESTINO_CONTACTO),
+                telefono=valor("Telefono 1"),
+                nombre=valor("Nombre del Cliente"),
+            ))
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.exception(f"No se pudo guardar el historial del cargue IVR (campaña {campana_id})")
+        return None
+    return cargue
+
+
+def _ivr_init_bq():
+    global bq_client
+    if bq_client is None:
+        init_bigquery()
+    return bq_client is not None
 
 
 @app.route("/ivr/campanas", methods=["GET"])
 def ivr_campanas():
-    from services.estaq_service import CAMPOS_CAMPANA_DEFAULT, DESTINOS_CSV
+    from services.estaq_service import (CAMPOS_CAMPANA_DEFAULT, CAMPOS_FIJOS_IVR, DESTINOS_CSV,
+                                        DESTINO_CONTACTO, TIPOS_MARCADO, PREFIJO_NOMBRE,
+                                        SUGERENCIAS_NOMBRE_AUDIO)
     hoy = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d")
     return render_template(
         "ivr/form.html",
-        defaults={**CAMPOS_CAMPANA_DEFAULT, "DiaInicio": hoy, "DiaFinal": hoy},
+        defaults={**CAMPOS_CAMPANA_DEFAULT, **CAMPOS_FIJOS_IVR, "DiaInicio": hoy, "DiaFinal": hoy},
         destinos=DESTINOS_CSV,
+        destino_contacto=DESTINO_CONTACTO,
+        tipos_marcado=TIPOS_MARCADO,
+        prefijo_nombre=PREFIJO_NOMBRE,
+        sugerencias_nombre=SUGERENCIAS_NOMBRE_AUDIO,
     )
+
+
+@app.route("/api/ivr/opciones", methods=["GET"])
+def ivr_opciones():
+    """Colas destino y celulares de WhatsApp actuales de EstaQ (para doble y triple vía)."""
+    from services.estaq_service import EstaqClient
+    try:
+        opciones = EstaqClient().opciones_formulario()
+        return jsonify({"success": True, **opciones})
+    except Exception as exc:
+        logger.exception("Error leyendo opciones de EstaQ")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/ivr/plantillas-wp", methods=["GET"])
+def ivr_plantillas_wp():
+    """Plantillas de WhatsApp de un celular (triple vía)."""
+    from services.estaq_service import EstaqClient
+    celular = re.sub(r"\D", "", request.args.get("celular") or "")
+    if not celular:
+        return jsonify({"success": False, "message": "Falta el celular."}), 400
+    try:
+        return jsonify({"success": True, "plantillas": EstaqClient().plantillas_whatsapp(celular)})
+    except Exception as exc:
+        logger.exception("Error leyendo plantillas WhatsApp de EstaQ")
+        return jsonify({"success": False, "message": str(exc)}), 500
 
 
 @app.route("/api/ivr/validar", methods=["POST"])
 def ivr_validar():
     """Valida la consulta y devuelve estadísticas, columnas y una fila de muestra."""
-    global bq_client
-    if bq_client is None:
-        init_bigquery()
-    if bq_client is None:
+    if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
 
     data = request.get_json(silent=True) or {}
     query = (data.get("query") or "").strip().rstrip(";")
-    excluir_duplicados = bool(data.get("excluir_duplicados", True))
+    excluir = bool(data.get("excluir_duplicados", True))
     if not query:
         return jsonify({"success": False, "message": "Consulta SQL requerida"}), 400
     if not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
         return jsonify({"success": False, "message": "Solo se permiten consultas SELECT o WITH."}), 400
 
     try:
-        validacion = validar_consulta_wolkvox(query, excluir_duplicados=excluir_duplicados)
-        rows = validacion["rows"]
-        muestra = {k: (None if v is None else str(v)) for k, v in rows[0].items()} if rows else {}
+        v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+        rows = v["rows"]
+        muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()}
         return jsonify({
             "success": True,
-            "total_consulta": validacion["total_consulta"],
-            "validos": validacion["validos"],
-            "invalidos": validacion["invalidos"],
-            "duplicados": validacion["duplicados"],
-            "lista_negra": validacion["lista_negra"],
-            "a_enviar": validacion["a_enviar"],
-            "telefono_col": validacion["telefono_col"],
-            "columnas": list(rows[0].keys()) if rows else [],
+            "total_consulta": v["total_consulta"],
+            "validos": v["validos"],
+            "invalidos": v["invalidos"],
+            "duplicados": v["duplicados"],
+            "duplicados_consulta": v["duplicados_consulta"],
+            "ya_cargados_hoy": v["ya_cargados_hoy"],
+            "lista_negra": v["lista_negra"],
+            "a_enviar": v["a_enviar"],
+            "telefono_col": v["telefono_col"],
+            "columnas": list(rows[0].keys()),
             "muestra": muestra,
         })
+    except ErrorTutelas as exc:
+        return jsonify({"success": False, "message": f"No se pudo cargar la lista negra de tutelas: {exc}"}), 500
     except Exception as exc:
         logger.exception("Error validando consulta IVR")
         return jsonify({"success": False, "message": str(exc)}), 500
@@ -6419,189 +6521,498 @@ def ivr_validar():
 @app.route("/api/ivr/cargar", methods=["POST"])
 def ivr_cargar():
     """
-    Crea la campaña en EstaQ (o usa una existente) y carga los registros de la consulta.
+    Crea la campaña en EstaQ (o usa una existente), carga los registros de la
+    consulta y guarda el cargue en el historial.
     multipart/form-data:
       query, excluir_duplicados, campana_existente (opcional),
+      tipo_marcado (audio / doble_via / triple_via),
       campos (JSON con los campos de Campanna_Nueva.php),
-      mapeo (JSON destino EstaQ -> columna de la consulta), col_id,
-      AudioInicial / AudioFinal (archivos .wav)
+      mapeo (JSON destino EstaQ -> columna de la consulta),
+      AudioInicial / AudioIVR / AudioFinal (archivos .wav)
     """
-    from services.estaq_service import EstaqClient, EstaqError, CAMPOS_AUDIO, construir_filas_estaq
+    from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO,
+                                        construir_filas_estaq, preparar_campos_tipo,
+                                        armar_nombre_campana)
 
-    global bq_client
-    if bq_client is None:
-        init_bigquery()
-    if bq_client is None:
+    if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
 
     form = request.form
     query = (form.get("query") or "").strip().rstrip(";")
-    excluir_duplicados = form.get("excluir_duplicados", "true").lower() == "true"
+    excluir = form.get("excluir_duplicados", "true").lower() == "true"
     campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
+    tipo_marcado = form.get("tipo_marcado") or "audio"
+    usuario = (form.get("usuario") or "").strip()
+    if tipo_marcado not in TIPOS_MARCADO:
+        return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
     try:
         campos = json.loads(form.get("campos") or "{}")
         mapeo = json.loads(form.get("mapeo") or "{}")
     except ValueError:
         return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
-    col_id = form.get("col_id") or None
 
     if not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
         return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
-
-    # Horario de contacto: igual que las cargas a Wolkvox, fuera de la ventana
-    # no se crea ni se carga nada en EstaQ.
-    from horario_contacto import motivo_fuera_de_horario
-    motivo_horario = motivo_fuera_de_horario(datetime.now(COLOMBIA_TZ))
-    if motivo_horario:
-        return jsonify({"success": False, "message": f"{motivo_horario} No se envió nada a EstaQ."}), 400
 
     audios = {}
     for campo in CAMPOS_AUDIO:
         archivo = request.files.get(campo)
         if archivo and archivo.filename:
             audios[campo] = (archivo.filename, archivo.read())
-    if not campana_existente and campos.get("Tipo", "Audio") == "Audio" and "AudioInicial" not in audios:
-        return jsonify({"success": False, "message": "Una campaña de Audio necesita el audio inicial."}), 400
+    if not campana_existente:
+        try:
+            campos = preparar_campos_tipo(tipo_marcado, campos, audios)
+        except EstaqError as exc:
+            return jsonify({"success": False, "message": str(exc)}), 400
 
     try:
-        # 1. Consulta + validación
-        validacion = validar_consulta_wolkvox(query, excluir_duplicados=excluir_duplicados)
-        registros = _ivr_registros_a_enviar(validacion, excluir_duplicados)
+        # 1. Consulta + validación propia del IVR
+        v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+        registros = v["registros"]
         if not registros:
             return jsonify({"success": False, "message": "No quedan registros para cargar tras la validación."}), 400
 
         # 2. Formato EstaQ
-        filas, destinos, usa_consecutivo = construir_filas_estaq(registros, mapeo, col_id)
+        filas, destinos = construir_filas_estaq(registros, mapeo)
+    except ErrorTutelas as exc:
+        return jsonify({"success": False, "message": f"Cargue cancelado: no se pudo cargar la lista negra de tutelas ({exc})."}), 500
+    except EstaqError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error validando cargue IVR")
+        return jsonify({"success": False, "message": str(exc)}), 500
 
+    creada = not campana_existente
+    campana_id = campana_existente or None
+    campana_nombre = None if campana_existente else campos.get("Nombre")
+    try:
         # 3. Campaña
         cliente = EstaqClient()
         cliente.login()
-        creada = not campana_existente
-        campana_id = campana_existente or cliente.crear_campana(campos, audios)
+        if creada:
+            # Nombre final: mayúsculas, " - DD MES" del día de inicio y " 2", " 3"... si ya existe.
+            existentes = cliente.nombres_campanas(campos["DiaInicio"], campos.get("DiaFinal"))
+            campos["Nombre"] = armar_nombre_campana(campos.get("Nombre"), campos["DiaInicio"], existentes)
+            campana_nombre = campos["Nombre"]
+            campana_id = cliente.crear_campana(campos, audios)
 
         # 4. Cargue
         cargue = cliente.subir_registros(campana_id, filas, destinos)
         total = cliente.total_registros(campana_id)
-
-        logger_programacion.info(
-            f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
-            f"{cargue['enviados']} registros enviados, total en campaña={total}"
-        )
-        return jsonify({
-            "success": True,
-            "campana_id": campana_id,
-            "campana_creada": creada,
-            "records_fetched": validacion["total_consulta"],
-            "records_sent": cargue["enviados"],
-            "records_blocked": validacion["lista_negra"],
-            "invalidos": validacion["invalidos"],
-            "duplicados": validacion["duplicados"] if excluir_duplicados else 0,
-            "total_en_campana": total,
-            "id_consecutivo": usa_consecutivo,
-            "respuesta_estaq": cargue["mensaje"],
-            "message": f"Campaña #{campana_id}: {cargue['enviados']} registros enviados a EstaQ.",
-        })
-    except EstaqError as exc:
-        return jsonify({"success": False, "message": str(exc)}), 400
     except Exception as exc:
+        _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, "error", str(exc),
+                            usuario=usuario)
+        if isinstance(exc, EstaqError):
+            return jsonify({"success": False, "message": str(exc)}), 400
         logger.exception("Error en cargue IVR EstaQ")
         return jsonify({"success": False, "message": str(exc)}), 500
 
+    historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos,
+                                    "cargado", cargue["mensaje"], usuario=usuario)
+    logger_programacion.info(
+        f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
+        f"{cargue['enviados']} registros enviados, total en campaña={total}, "
+        f"cargue #{historial.id if historial else 'sin historial'}"
+    )
+    return jsonify({
+        "success": True,
+        "cargue_id": historial.id if historial else None,
+        "campana_id": campana_id,
+        "campana_creada": creada,
+        "tipo_marcado": tipo_marcado,
+        "records_fetched": v["total_consulta"],
+        "records_sent": cargue["enviados"],
+        "records_blocked": v["lista_negra"],
+        "invalidos": v["invalidos"],
+        "duplicados": v["duplicados"],
+        "total_en_campana": total,
+        "respuesta_estaq": cargue["mensaje"],
+        "message": f"Campaña #{campana_id}: {cargue['enviados']} registros enviados a EstaQ.",
+    })
 
 
-# ==================================================
-# 📊 FUNCIÓN: LEER DATOS DESDE SMSLOG
-# ==================================================
+@app.route("/api/ivr/cargues", methods=["GET"])
+def ivr_cargues():
+    """Últimos cargues IVR del historial."""
+    from database import IvrCargue
+    limite = min(request.args.get("limit", 20, type=int), 100)
+    cargues = IvrCargue.query.order_by(IvrCargue.fecha.desc()).limit(limite).all()
+    return jsonify({"success": True, "cargues": [c.to_dict() for c in cargues]})
 
-def obtener_datos_desde_smslog(client, filtros=None):
+
+@app.route("/api/ivr/cargues/<int:cargue_id>/resultados", methods=["GET"])
+def ivr_cargue_resultados(cargue_id):
     """
-    Lee los datos del dashboard desde SmsLog (histórico permanente).
-    
-    Args:
-        client: Cliente de BigQuery
-        filtros: Dict con filtros opcionales (desde, hasta, campana)
-    
-    Returns:
-        Lista de envíos agrupados por bulkId con estadísticas
+    Positivos y no positivos de un cargue (cruce por Contacto__c con
+    SalesForce.Campanas_Marcador). ?formato=xlsx descarga un Excel con las dos hojas.
     """
-    from google.cloud import bigquery
-    
-    if client is None:
-        logger.warning("⚠️ Cliente de BigQuery no disponible")
-        return []
-    
-    filtros = filtros or {}
-    
-    # Construir WHERE dinámico
-    clauses = ["bulk_id IS NOT NULL", "bulk_id != ''"]
-    parameters = []
-    
-    if filtros.get("desde"):
-        clauses.append("DATE(fecha_envio, 'America/Bogota') >= @desde")
-        parameters.append(bigquery.ScalarQueryParameter("desde", "DATE", filtros["desde"]))
-    
-    if filtros.get("hasta"):
-        clauses.append("DATE(fecha_envio, 'America/Bogota') <= @hasta")
-        parameters.append(bigquery.ScalarQueryParameter("hasta", "DATE", filtros["hasta"]))
-    
-    if filtros.get("campana"):
-        clauses.append("LOWER(campana) LIKE LOWER(@campana)")
-        parameters.append(bigquery.ScalarQueryParameter("campana", "STRING", f"%{filtros['campana']}%"))
-    
-    where = "WHERE " + " AND ".join(clauses)
-    
-    # Query: agrupar por bulkId
-    query = f"""
-        SELECT
-            bulk_id,
-            campana,
-            usuario,
-            MIN(fecha_envio) AS fecha_envio,
-            COUNT(*) AS total,
-            SUM(CASE WHEN resultado = 'ENTREGADO' THEN 1 ELSE 0 END) AS entregados,
-            SUM(CASE WHEN resultado = 'FALLIDO' THEN 1 ELSE 0 END) AS fallidos,
-            SUM(CASE WHEN resultado IN ('PENDIENTE', 'enviado', 'SIN_REPORTE', 'PENDING') THEN 1 ELSE 0 END) AS pendientes,
-            MIN(message_id) AS primer_message_id
-        FROM `{SMS_LOG_TABLE}`
-        {where}
-        GROUP BY bulk_id, campana, usuario
-        ORDER BY fecha_envio DESC
-        LIMIT 500
-    """
-    
+    from database import IvrCargue, IvrCargueRegistro
+    from ivr_positivos import consultar_positivos_ivr, separar_resultados, MINUTOS_RETRASO_MARCADOR
+
+    cargue = IvrCargue.query.get(cargue_id)
+    if not cargue:
+        return jsonify({"success": False, "message": "Cargue no encontrado."}), 404
+    if cargue.estado != "cargado" or not cargue.campana_id:
+        return jsonify({"success": False, "message": "Ese cargue no se completó: no tiene positivos."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+
+    registros = [{"consecutivo": r.consecutivo, "contacto_id": r.contacto_id,
+                  "telefono": r.telefono, "nombre": r.nombre}
+                 for r in cargue.registros.order_by(IvrCargueRegistro.consecutivo)]
     try:
-        job_config = bigquery.QueryJobConfig(query_parameters=parameters)
-        resultados = list(client.query(query, job_config=job_config).result())
-        
-        envios = []
-        for row in resultados:
-            total = row.total or 0
-            entregados = row.entregados or 0
-            tasa = (entregados / total * 100) if total > 0 else 0
-            
-            envios.append({
-                "bulk_id": row.bulk_id,
-                "campana": row.campana or "",
-                "usuario": row.usuario or "",
-                "fecha_envio": row.fecha_envio.strftime("%Y-%m-%d %H:%M:%S") if row.fecha_envio else "",
-                "total": total,
-                "entregados": entregados,
-                "fallidos": row.fallidos or 0,
-                "pendientes": row.pendientes or 0,
-                "tasa_entrega": round(tasa, 2),
-                "precio_total": 0,
-                "detalles": [],
-                "estado_reporte": "completo"
-            })
-        
-        logger.info(f"✅ {len(envios)} envíos leídos desde SmsLog")
-        return envios
-        
-    except Exception as e:
-        logger.error(f"❌ Error leyendo SmsLog: {e}")
-        import traceback
-        traceback.print_exc()
-        return []
+        positivos = consultar_positivos_ivr(bq_client, cargue.campana_id, cargue.fecha.date())
+    except Exception as exc:
+        logger.exception("Error consultando positivos IVR")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    con_positivo, sin_positivo = separar_resultados(registros, positivos)
+
+    minutos = (datetime.now(COLOMBIA_TZ).replace(tzinfo=None) - cargue.fecha).total_seconds() / 60
+    aviso = (f"El cargue tiene {int(minutos)} minutos: las llamadas tardan unos "
+             f"{MINUTOS_RETRASO_MARCADOR} minutos en aparecer, los resultados pueden estar incompletos."
+             if minutos < MINUTOS_RETRASO_MARCADOR else "")
+
+    if request.args.get("formato") == "xlsx":
+        columnas = ["consecutivo", "contacto_id", "telefono", "nombre"]
+        bio = io.BytesIO()
+        with pd.ExcelWriter(bio, engine="openpyxl") as writer:
+            pd.DataFrame(con_positivo, columns=columnas + ["telefono_1", "Operado_Por__c", "Nombre", "resultado"]
+                         ).to_excel(writer, sheet_name="Positivos", index=False)
+            pd.DataFrame(sin_positivo, columns=columnas).to_excel(writer, sheet_name="No positivos", index=False)
+        bio.seek(0)
+        return send_file(bio, as_attachment=True,
+                         download_name=f"ivr_{cargue.campana_id}_cargue_{cargue.id}_positivos.xlsx",
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    return jsonify({
+        "success": True,
+        "cargue": cargue.to_dict(),
+        "total": len(registros),
+        "total_positivos": len(con_positivo),
+        "total_no_positivos": len(sin_positivo),
+        "aviso": aviso,
+    })
+
+
+# ==================== DASHBOARD MARCADOR (ESTAQ) ====================
+# Lo enviado por el marcador (SalesForce.Campanas_Marcador). Cálculos en dashboard_marcador.py.
+
+@app.route("/ivr/dashboard", methods=["GET"])
+def ivr_dashboard_pagina():
+    return render_template("ivr/dashboard.html")
+
+
+@app.route("/api/ivr/dashboard", methods=["GET"])
+def ivr_dashboard_datos():
+    from dashboard_marcador import obtener_dashboard
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or hoy.replace(day=1).isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    if desde > hasta:
+        return jsonify({"success": False, "message": "La fecha inicial es posterior a la final."}), 400
+    if (hasta - desde).days > 92:
+        return jsonify({"success": False, "message": "El rango máximo es de 3 meses."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        return jsonify({"success": True, **obtener_dashboard(bq_client, desde, hasta, request.args.get("tipo") or "")})
+    except Exception as exc:
+        logger.exception("Error en el dashboard del marcador")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+# ==================== PROGRAMACIONES IVR (ESTAQ) ====================
+# Mismo patrón que las programaciones de SMS y los correos programados:
+# un job por programación (ivr_programado_<id>, DateTrigger). Al ejecutarse se
+# vuelve a correr la consulta (datos del momento), se crea la campaña con el
+# nombre armado ese día y se suben los registros. Si falla EstaQ se reintenta
+# a los 10 minutos (máximo 2 intentos, como las programaciones de Wolkvox).
+
+IVR_CARPETA_AUDIOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "ivr")
+IVR_MAX_INTENTOS = 2
+IVR_ESPERA_REINTENTO = timedelta(minutes=10)
+
+
+class _IvrSinReintento(Exception):
+    """Error de la programación que no se arregla reintentando (horario, datos, configuración)."""
+
+
+def _ivr_job_id(prog_id):
+    return f"ivr_programado_{prog_id}"
+
+
+def agendar_programacion_ivr(prog, run_date=None):
+    """Registra (o reemplaza) el job de una programación IVR pendiente."""
+    job_id = _ivr_job_id(prog.id)
+    try:
+        scheduler.remove_job(job_id)
+    except Exception:
+        pass
+    if prog.estado != "pendiente":
+        return
+    fecha = run_date or prog.fecha_programada
+    if fecha.tzinfo is None:
+        fecha = COLOMBIA_TZ.localize(fecha)
+    ahora = datetime.now(COLOMBIA_TZ)
+    if fecha <= ahora:
+        fecha = ahora + timedelta(seconds=5)
+    scheduler.add_job(
+        ejecutar_programacion_ivr,
+        trigger=DateTrigger(run_date=fecha),
+        args=[prog.id],
+        id=job_id,
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+    logger_programacion.info(f"🗓️ Programación IVR #{prog.id} agendada para {fecha:%Y-%m-%d %H:%M}")
+
+
+def _ivr_audios_de_programacion(campos):
+    """Lee del disco los audios guardados al programar: {"AudioInicial": (nombre, bytes)}."""
+    audios = {}
+    for campo, ruta in (campos.get("_audios") or {}).items():
+        if not os.path.isfile(ruta):
+            raise _IvrSinReintento(f"No se encontró el audio guardado {ruta}.")
+        with open(ruta, "rb") as fh:
+            audios[campo] = (os.path.basename(ruta), fh.read())
+    return audios
+
+
+def ejecutar_programacion_ivr(prog_id):
+    """Ejecuta una programación IVR (lo llama el job ivr_programado_<id>)."""
+    from database import ProgramacionIvr
+    from modo_prueba import es_copia_prueba
+    from horario_contacto import motivo_fuera_de_horario
+    from services.estaq_service import (EstaqClient, EstaqError, construir_filas_estaq,
+                                        preparar_campos_tipo, armar_nombre_campana)
+
+    with app.app_context():
+        prog = db.session.get(ProgramacionIvr, prog_id)
+        if not prog or prog.estado != "pendiente":
+            return
+        etiqueta = f"Programación IVR #{prog.id} '{prog.nombre}'"
+
+        if es_copia_prueba():
+            prog.estado = "bloqueado_copia"
+            prog.ultimo_error = "Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): no se carga a EstaQ."
+            db.session.commit()
+            log_activity(f"🧪 {etiqueta}: saltada en la copia de prueba (no se carga a EstaQ).", "WARNING")
+            return
+
+        prog.estado = "ejecutando"
+        prog.intentos = (prog.intentos or 0) + 1
+        db.session.commit()
+        log_activity(f"📞 {etiqueta}: intento {prog.intentos} de {IVR_MAX_INTENTOS}")
+
+        filas, destinos = [], []
+        ahora = datetime.now(COLOMBIA_TZ)
+        hoy = ahora.strftime("%Y-%m-%d")
+        try:
+            # 1. Horario de contacto
+            motivo = motivo_fuera_de_horario(ahora)
+            if motivo:
+                raise _IvrSinReintento(motivo)
+
+            # 2. Consulta con datos del momento + validación del IVR
+            if not _ivr_init_bq():
+                raise RuntimeError("No se pudo inicializar BigQuery.")
+            try:
+                v = validar_consulta_ivr(prog.consulta_sql, excluir_ya_cargados=prog.excluir_duplicados)
+            except ValueError as exc:  # sin registros, sin columna de teléfono...
+                raise _IvrSinReintento(str(exc))
+            if not v["registros"]:
+                raise _IvrSinReintento("No quedan registros para cargar tras la validación.")
+            try:
+                filas, destinos = construir_filas_estaq(v["registros"], json.loads(prog.mapeo or "{}"))
+                campos = json.loads(prog.campos or "{}")
+                audios = _ivr_audios_de_programacion(campos)
+                campos = {k: val for k, val in campos.items() if not k.startswith("_")}
+                campos.update(DiaInicio=hoy, DiaFinal=hoy, HoraInicio=ahora.strftime("%H:%M"))
+                campos = preparar_campos_tipo(prog.tipo_marcado, campos, audios)
+            except EstaqError as exc:
+                raise _IvrSinReintento(str(exc))
+
+            # 3. Campaña (si un intento anterior ya la creó, se reutiliza) y cargue
+            cliente = EstaqClient()
+            cliente.login()
+            nombre = prog.nombre
+            if not prog.campana_id:
+                existentes = cliente.nombres_campanas(hoy)
+                try:
+                    nombre = armar_nombre_campana(prog.nombre, hoy, existentes)
+                except EstaqError as exc:
+                    raise _IvrSinReintento(str(exc))
+                campos["Nombre"] = nombre
+                prog.campana_id = cliente.crear_campana(campos, audios)
+                db.session.commit()
+            cargue = cliente.subir_registros(prog.campana_id, filas, destinos)
+        except Exception as exc:
+            db.session.rollback()
+            prog = db.session.get(ProgramacionIvr, prog_id)
+            mensaje = str(exc)
+            if prog.campana_id or filas:
+                _ivr_guardar_cargue(prog.campana_id, prog.nombre, prog.tipo_marcado, prog.consulta_sql,
+                                    filas, destinos, "error", mensaje,
+                                    usuario=prog.usuario, programacion_id=prog.id)
+            prog.ultimo_error = mensaje
+            reintentar = not isinstance(exc, _IvrSinReintento) and prog.intentos < IVR_MAX_INTENTOS
+            if reintentar:
+                prog.estado = "pendiente"
+                db.session.commit()
+                agendar_programacion_ivr(prog, run_date=datetime.now(COLOMBIA_TZ) + IVR_ESPERA_REINTENTO)
+                log_activity(f"⚠️ {etiqueta}: falló ({mensaje}). Reintento en 10 minutos.", "WARNING")
+            else:
+                prog.estado = "fallido"
+                db.session.commit()
+                log_activity(f"❌ {etiqueta}: fallida. {mensaje}", "ERROR")
+            if isinstance(exc, _IvrSinReintento):
+                logger_programacion.warning(f"IVR programado #{prog_id}: {mensaje}")
+            else:
+                logger_programacion.exception(f"IVR programado #{prog_id} falló")
+            return
+
+        historial = _ivr_guardar_cargue(prog.campana_id, nombre, prog.tipo_marcado, prog.consulta_sql,
+                                        filas, destinos, "cargado", cargue["mensaje"],
+                                        usuario=prog.usuario, programacion_id=prog.id)
+        prog = db.session.get(ProgramacionIvr, prog_id)
+        prog.estado = "completado"
+        prog.ultimo_error = None
+        prog.cargue_id = historial.id if historial else None
+        db.session.commit()
+        log_activity(f"✅ {etiqueta}: campaña #{prog.campana_id} '{nombre}' con {cargue['enviados']} registros.")
+
+
+def cargar_programaciones_ivr_al_iniciar():
+    """
+    Al arrancar la app: las que quedaron 'ejecutando' por un reinicio pasan a
+    fallido, y las pendientes se vuelven a agendar.
+    """
+    from database import ProgramacionIvr
+    with app.app_context():
+        try:
+            for prog in ProgramacionIvr.query.filter_by(estado="ejecutando").all():
+                prog.estado = "fallido"
+                prog.ultimo_error = "La app se reinició durante la ejecución"
+            db.session.commit()
+            pendientes = ProgramacionIvr.query.filter_by(estado="pendiente").all()
+            logger_programacion.info(f"🔁 Re-agendando {len(pendientes)} programaciones IVR pendientes")
+            for prog in pendientes:
+                agendar_programacion_ivr(prog)
+        except Exception as exc:
+            db.session.rollback()
+            logger_programacion.exception(f"Error cargando programaciones IVR: {exc}")
+
+
+@app.route("/api/ivr/programar", methods=["POST"])
+def ivr_programar():
+    """
+    Programa un cargue IVR en una campaña nueva. Mismo formulario que /api/ivr/cargar
+    más fecha_programada (AAAA-MM-DDTHH:MM, hora Colombia). Los audios se guardan
+    en uploads/ivr/<id>/.
+    """
+    from database import ProgramacionIvr
+    from horario_contacto import motivo_fuera_de_horario
+    from services.estaq_service import EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO, preparar_campos_tipo
+
+    form = request.form
+    query = (form.get("query") or "").strip().rstrip(";")
+    tipo_marcado = form.get("tipo_marcado") or "audio"
+    if not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+        return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
+    if tipo_marcado not in TIPOS_MARCADO:
+        return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
+    try:
+        campos = json.loads(form.get("campos") or "{}")
+        mapeo = json.loads(form.get("mapeo") or "{}")
+        fecha = datetime.strptime((form.get("fecha_programada") or "")[:16], "%Y-%m-%dT%H:%M")
+    except ValueError:
+        return jsonify({"success": False, "message": "Fecha, campos o mapeo con formato inválido."}), 400
+    if not mapeo.get("Telefono 1"):
+        return jsonify({"success": False, "message": "Asigna la columna de Telefono 1."}), 400
+    if fecha <= datetime.now(COLOMBIA_TZ).replace(tzinfo=None):
+        return jsonify({"success": False, "message": "La fecha programada ya pasó."}), 400
+    motivo = motivo_fuera_de_horario(fecha)
+    if motivo:
+        return jsonify({"success": False, "message": motivo}), 400
+
+    audios = {}
+    for campo in CAMPOS_AUDIO:
+        archivo = request.files.get(campo)
+        if archivo and archivo.filename:
+            audios[campo] = (archivo.filename, archivo.read())
+    # Misma revisión que al cargar, con la fecha y hora de la programación.
+    dia = fecha.strftime("%Y-%m-%d")
+    try:
+        preparar_campos_tipo(tipo_marcado, {**campos, "DiaInicio": dia, "DiaFinal": dia,
+                                            "HoraInicio": fecha.strftime("%H:%M")}, audios)
+    except EstaqError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+
+    campos = {k: v for k, v in campos.items() if k not in ("DiaInicio", "DiaFinal", "HoraInicio")}
+    prog = ProgramacionIvr(
+        nombre=re.sub(r"\s+", " ", campos.get("Nombre") or "").strip().upper(),
+        tipo_marcado=tipo_marcado,
+        consulta_sql=query,
+        mapeo=json.dumps(mapeo, ensure_ascii=False),
+        excluir_duplicados=(form.get("excluir_duplicados", "true").lower() == "true"),
+        fecha_programada=fecha,
+        usuario=(form.get("usuario") or "").strip() or None,
+    )
+    db.session.add(prog)
+    db.session.flush()  # para tener el id y la carpeta de los audios
+    carpeta = os.path.join(IVR_CARPETA_AUDIOS, str(prog.id))
+    os.makedirs(carpeta, exist_ok=True)
+    rutas = {}
+    for campo, (nombre_archivo, contenido) in audios.items():
+        ruta = os.path.join(carpeta, f"{campo}{os.path.splitext(nombre_archivo)[1] or '.wav'}")
+        with open(ruta, "wb") as fh:
+            fh.write(contenido)
+        rutas[campo] = ruta
+    prog.campos = json.dumps({**campos, "_audios": rutas}, ensure_ascii=False)
+    db.session.commit()
+    agendar_programacion_ivr(prog)
+    log_activity(f"🗓️ Programación IVR #{prog.id} '{prog.nombre}' para {fecha:%Y-%m-%d %H:%M}")
+    return jsonify({"success": True, "programacion": prog.to_dict(),
+                    "message": f"Programación #{prog.id} agendada para {fecha:%Y-%m-%d %H:%M}."})
+
+
+@app.route("/ivr/programaciones", methods=["GET"])
+def ivr_programaciones_pagina():
+    return render_template("ivr/programaciones.html")
+
+
+@app.route("/api/ivr/programaciones", methods=["GET"])
+def ivr_programaciones_lista():
+    from database import ProgramacionIvr, IvrCargue
+    progs = ProgramacionIvr.query.order_by(ProgramacionIvr.fecha_programada.desc()).limit(200).all()
+    enviados = {c.id: c.enviados for c in IvrCargue.query.filter(
+        IvrCargue.id.in_([p.cargue_id for p in progs if p.cargue_id])).all()}
+    datos = [{**p.to_dict(), "enviados": enviados.get(p.cargue_id)} for p in progs]
+    return jsonify({"success": True, "programaciones": datos})
+
+
+@app.route("/api/ivr/programaciones/<int:prog_id>/cancelar", methods=["POST"])
+def ivr_programacion_cancelar(prog_id):
+    from database import ProgramacionIvr
+    prog = db.session.get(ProgramacionIvr, prog_id)
+    if not prog:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    if prog.estado != "pendiente":
+        return jsonify({"success": False, "message": f"Solo se cancelan las pendientes (está {prog.estado})."}), 400
+    prog.estado = "cancelado"
+    db.session.commit()
+    try:
+        scheduler.remove_job(_ivr_job_id(prog.id))
+    except Exception:
+        pass
+    log_activity(f"🚫 Programación IVR #{prog.id} '{prog.nombre}' cancelada")
+    return jsonify({"success": True, "message": f"Programación #{prog.id} cancelada."})
+
+
+cargar_programaciones_ivr_al_iniciar()
 
 
 #!/usr/bin/env python3
@@ -6854,124 +7265,152 @@ def dashboards_page():
     return render_template("dashboard.html")
 
 
+def _infobip_config():
+    infobip = (CONFIG or load_config()).get("infobip", {})
+    return infobip.get("api_key", "").strip(), infobip.get("base_url", "").strip()
+
+
 @app.route("/api/dashboards", methods=["GET"])
 def get_dashboards():
     """
-    Dashboard con datos desde SmsLog (histórico permanente).
+    Dashboard de SMS (cálculos en dashboard_sms.py).
+    Fuente por defecto: todos los SMS de la cuenta de Infobip, copiados a
+    BigQuery (Temporal.SmsInfobip) por el job sms_infobip_sync, con
+    ?periodo=hoy|ayer|48h|7d o ?desde=AAAA-MM-DD&hasta=AAAA-MM-DD.
+    ?fuente=smslog: solo lo enviado desde la app (SmsLog, histórico), con ?horas=N o fechas.
     """
+    import dashboard_sms
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    desde, hasta = request.args.get("desde") or None, request.args.get("hasta") or None
+    campana = request.args.get("campana") or ""
     try:
-        logger.info("📊 Consultando dashboard desde SmsLog...")
-        
-        # Parámetros de filtros
-        search = request.args.get("search", "").strip().lower()
-        desde = request.args.get("desde", "").strip()
-        hasta = request.args.get("hasta", "").strip()
-        campana_filtro = request.args.get("campana", "").strip()
-        estado_filtro = request.args.get("estado", "").strip().lower()
-        page = int(request.args.get("page", 1))
-        per_page = int(request.args.get("per_page", 10))
-        orden = request.args.get("orden", "fecha_envio")
-        direccion = request.args.get("direccion", "desc").lower()
-        
-        # Leer desde SmsLog
-        envios = obtener_datos_desde_smslog(bq_client, {
-            "desde": desde or None,
-            "hasta": hasta or None,
-            "campana": campana_filtro or None,
-        })
-        
-        if not envios:
-            logger.warning("📭 No hay envíos en SmsLog")
-            return jsonify({
-                "success": True,
-                "data": {
-                    "total_envios": 0, "total_mensajes": 0,
-                    "entregados": 0, "fallidos": 0, "pendientes": 0,
-                    "tasa_entrega": 0, "envios": [],
-                    "paginacion": {"page": 1, "per_page": per_page, "total_registros": 0, "total_paginas": 0, "hay_siguiente": False, "hay_anterior": False},
-                    "filtros_aplicados": {"search": search, "desde": desde, "hasta": hasta, "campana": campana_filtro, "estado": estado_filtro},
-                    "opciones_filtros": {"campanas": [], "fechas": []},
-                    "ultima_actualizacion": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                }
-            })
-        
-        # Opciones de filtros
-        campanas_disponibles = sorted(list(set(e.get("campana", "") for e in envios if e.get("campana"))))
-        fechas_disponibles = sorted(list(set(e.get("fecha_envio", "")[:10] for e in envios if e.get("fecha_envio"))), reverse=True)
-        
-        # Aplicar filtros en memoria
-        envios_filtrados = envios
-        if search:
-            envios_filtrados = [e for e in envios_filtrados if (
-                search in e.get("bulk_id", "").lower() or
-                search in e.get("campana", "").lower() or
-                search in e.get("usuario", "").lower()
-            )]
-        if estado_filtro:
-            if estado_filtro == "entregado":
-                envios_filtrados = [e for e in envios_filtrados if e.get("entregados", 0) > 0]
-            elif estado_filtro == "fallido":
-                envios_filtrados = [e for e in envios_filtrados if e.get("fallidos", 0) > 0]
-            elif estado_filtro == "pendiente":
-                envios_filtrados = [e for e in envios_filtrados if e.get("pendientes", 0) > 0]
-        
-        # Ordenamiento
-        reverse = direccion == "desc"
-        if orden == "bulk_id":
-            envios_filtrados.sort(key=lambda x: x.get("bulk_id", ""), reverse=reverse)
-        elif orden == "campana":
-            envios_filtrados.sort(key=lambda x: x.get("campana", ""), reverse=reverse)
-        elif orden == "total":
-            envios_filtrados.sort(key=lambda x: x.get("total", 0), reverse=reverse)
-        elif orden == "tasa_entrega":
-            envios_filtrados.sort(key=lambda x: x.get("tasa_entrega", 0), reverse=reverse)
-        else:
-            envios_filtrados.sort(key=lambda x: x.get("fecha_envio", ""), reverse=reverse)
-        
-        # Paginación
-        total_registros = len(envios_filtrados)
-        total_paginas = (total_registros + per_page - 1) // per_page if per_page > 0 else 1
-        page = max(1, min(page, total_paginas)) if total_paginas > 0 else 1
-        inicio = (page - 1) * per_page
-        fin = inicio + per_page
-        envios_paginados = envios_filtrados[inicio:fin]
-        
-        # Totales
-        tf_mensajes = sum(e.get("total", 0) for e in envios_filtrados)
-        tf_entregados = sum(e.get("entregados", 0) for e in envios_filtrados)
-        tf_fallidos = sum(e.get("fallidos", 0) for e in envios_filtrados)
-        tf_pendientes = sum(e.get("pendientes", 0) for e in envios_filtrados)
-        tf_tasa = (tf_entregados / tf_mensajes * 100) if tf_mensajes > 0 else 0
-        
-        logger.info(f"✅ Dashboard: {len(envios_filtrados)} envíos desde SmsLog")
-        
-        return jsonify({
-            "success": True,
-            "data": {
-                "total_envios": len(envios_filtrados),
-                "total_mensajes": tf_mensajes,
-                "entregados": tf_entregados,
-                "fallidos": tf_fallidos,
-                "pendientes": tf_pendientes,
-                "tasa_entrega": round(tf_tasa, 2),
-                "envios": envios_paginados,
-                "paginacion": {
-                    "page": page, "per_page": per_page,
-                    "total_registros": total_registros, "total_paginas": total_paginas,
-                    "hay_siguiente": page < total_paginas,
-                    "hay_anterior": page > 1
-                },
-                "filtros_aplicados": {"search": search, "desde": desde, "hasta": hasta, "campana": campana_filtro, "estado": estado_filtro},
-                "opciones_filtros": {"campanas": campanas_disponibles, "fechas": fechas_disponibles[:30]},
-                "ultima_actualizacion": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            }
-        })
-        
-    except Exception as e:
-        logger.error(f"❌ Error en dashboard: {e}")
-        import traceback
-        traceback.print_exc()
-        return jsonify({"success": False, "message": str(e)}), 500
+        if request.args.get("fuente") != "smslog":
+            datos = dashboard_sms.obtener_dashboard_infobip(
+                bq_client, request.args.get("periodo") or "hoy", desde, hasta, campana)
+            return jsonify({"success": True, **datos})
+        horas = request.args.get("horas", type=int)
+        if horas is not None and not 1 <= horas <= 24 * 31:
+            return jsonify({"success": False, "message": "Horas entre 1 y 744."}), 400
+        datos = dashboard_sms.obtener_dashboard(bq_client, horas=horas, desde=desde, hasta=hasta, campana=campana)
+        return jsonify({"success": True, **datos})
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    except Exception as exc:
+        logger.exception("Error en el dashboard de SMS")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+def _filtros_detalle_infobip():
+    a = request.args
+    return dict(periodo=a.get("periodo") or "hoy", desde=a.get("desde") or None, hasta=a.get("hasta") or None,
+                bulk_id=a.get("bulk_id") or "", estado=a.get("estado") or "", operador=a.get("operador") or "",
+                error=a.get("error") or "", buscar=a.get("buscar") or "")
+
+
+@app.route("/api/dashboards/mensajes", methods=["GET"])
+def dashboards_mensajes():
+    """SMS de Infobip (tabla SmsInfobip) filtrados (bulk_id, estado, operador, error, buscar), de a 500 por página."""
+    import dashboard_sms
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        datos = dashboard_sms.detalle_infobip(bq_client, **_filtros_detalle_infobip(),
+                                              pagina=request.args.get("pagina", 1, type=int))
+        return jsonify({"success": True, **datos})
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+
+
+@app.route("/api/dashboards/exportar", methods=["GET"])
+def dashboards_exportar():
+    """CSV (;) con los SMS de Infobip (tabla SmsInfobip) que cumplen los filtros (máximo 300.000)."""
+    import csv
+    import dashboard_sms
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    datos = dashboard_sms.detalle_infobip(bq_client, **_filtros_detalle_infobip(), todo=True)
+    columnas = ["enviado", "entregado", "demora_seg", "bulk_id", "destino", "sender", "operador", "estado",
+                "nombre_estado", "error", "descripcion_error", "accion", "precio", "texto", "message_id"]
+    salida = io.StringIO()
+    salida.write("\ufeff")
+    escritor = csv.DictWriter(salida, fieldnames=columnas, delimiter=";", extrasaction="ignore")
+    escritor.writeheader()
+    escritor.writerows(datos["filas"])
+    nombre = f"sms_infobip_{request.args.get('bulk_id') or request.args.get('periodo') or 'hoy'}.csv"
+    return send_file(io.BytesIO(salida.getvalue().encode("utf-8")), as_attachment=True,
+                     download_name=nombre, mimetype="text/csv")
+
+
+_sms_infobip_primera_sync = True
+
+
+def _sincronizar_sms_infobip(horas=2, dia_anterior=False):
+    """
+    Jobs sms_infobip_sync (cada 5 min, últimas 2 horas: los SMS que todavía
+    cambian de estado) y sms_infobip_sync_dia (03:00, el día anterior completo
+    con sus estados finales): copian los SMS de Infobip a Temporal.SmsInfobip.
+    La primera corrida tras arrancar la app copia desde las 00:00 (cubre el
+    tiempo que la app estuvo apagada). En la copia de prueba no corren (escriben en BigQuery).
+    """
+    global _sms_infobip_primera_sync
+    import infobip_sync
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    api_key, base_url = _infobip_config()
+    if not api_key or not base_url or not _ivr_init_bq():
+        return
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
+    if dia_anterior:
+        desde, hasta = hoy - timedelta(days=1), hoy
+    elif _sms_infobip_primera_sync:
+        desde, hasta = min(hoy, ahora - timedelta(hours=horas)), ahora
+    else:
+        desde, hasta = ahora - timedelta(hours=horas), ahora
+    try:
+        resumen = infobip_sync.sincronizar(bq_client, api_key, base_url, desde, hasta)
+        if not dia_anterior:
+            _sms_infobip_primera_sync = False
+        if resumen["ventanas_con_error"]:
+            log_activity(f"⚠️ SMS Infobip: {len(resumen['ventanas_con_error'])} tramos sin sincronizar "
+                         f"({', '.join(resumen['ventanas_con_error'][:5])}); se reintentan en la próxima corrida.", "WARNING")
+        elif dia_anterior:
+            log_activity(f"📨 SMS Infobip: día {desde:%Y-%m-%d} sincronizado ({resumen['sms']:,} SMS).")
+    except Exception as exc:
+        logger.exception(f"Error sincronizando SMS de Infobip: {exc}")
+
+
+scheduler.add_job(_sincronizar_sms_infobip, trigger=IntervalTrigger(minutes=5), id="sms_infobip_sync",
+                  replace_existing=True, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=30))
+scheduler.add_job(_sincronizar_sms_infobip, trigger=CronTrigger(hour=3, minute=0), kwargs={"dia_anterior": True},
+                  id="sms_infobip_sync_dia", replace_existing=True, max_instances=1, coalesce=True)
+
+
+@app.route("/api/dashboards/actualizar-estados", methods=["POST"])
+def dashboards_actualizar_estados():
+    """Consulta ya a Infobip el estado de los SMS de las últimas 48 h (lo mismo que el polling)."""
+    from modo_prueba import es_copia_prueba
+    from services.sms_service import actualizar_estados_pendientes
+    if es_copia_prueba():
+        return jsonify({"success": False, "message": "En la copia de prueba no se actualizan estados (escribe en SmsLog)."}), 400
+    infobip = (CONFIG or load_config()).get("infobip", {})
+    api_key, base_url = infobip.get("api_key", "").strip(), infobip.get("base_url", "").strip()
+    if not api_key or not base_url:
+        return jsonify({"success": False, "message": "Falta la configuración de Infobip en config.json."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        resultado = actualizar_estados_pendientes(api_key=api_key, base_url=base_url, client=bq_client)
+        from dashboard_sms import _cache
+        _cache.clear()
+        log_activity(f"📨 Estados SMS actualizados a mano: {resultado}")
+        return jsonify({**resultado, "success": bool(resultado.get("success"))})
+    except Exception as exc:
+        logger.exception("Error actualizando estados SMS")
+        return jsonify({"success": False, "message": str(exc)}), 500
 # ==================================================
 # 📋 ENDPOINT: DETALLES DE UN BULKID
 # ==================================================
@@ -6979,7 +7418,8 @@ def get_dashboards():
 @app.route("/api/dashboards/detalles/<path:bulk_id>", methods=["GET"])
 def get_detalles_dashboard(bulk_id):
     """
-    Devuelve todos los detalles de un bulkId leyendo desde SmsLog.
+    Devuelve todos los detalles de un bulkId leyendo desde SmsLog
+    (los de Infobip van por /api/dashboards/mensajes).
     """
     try:
         from google.cloud import bigquery
@@ -7103,7 +7543,6 @@ def get_detalles_dashboard(bulk_id):
             "success": False,
             "message": str(e)
         }), 500
-
 
 # ==================== MAIN ====================
 
