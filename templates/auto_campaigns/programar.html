@@ -1,9 +1,9 @@
 {% extends "layouts/adminlte.html" %}
 
-{% block title %}Programar envío Wolkvox{% endblock %}
+{% block title %}Programar carga a Wolkvox{% endblock %}
 
-{% block page_title %}Programar envío Wolkvox{% endblock %}
-{% block page_subtitle %}Programación simple o recurrente de campañas{% endblock %}
+{% block page_title %}Carga a Wolkvox{% endblock %}
+{% block page_subtitle %}Programar una carga: una vez o todos los días{% endblock %}
 
 {% block breadcrumb %}
 <li><a href="/auto-campaigns">Campañas</a></li>
@@ -14,221 +14,200 @@
 
 <div id="smsToastArea"></div>
 
-<div class="sms-container sin-lateral">
-  <div class="sms-card">
-    <div class="sms-card-body">
+<div class="sms-tabs" id="smsTabs" style="margin-bottom:18px;">
+  <a href="/auto-campaigns/new" class="tab">
+    <i class="fas fa-paper-plane"></i> Enviar
+  </a>
+  <button class="tab active" type="button" data-tab="schedule">
+    <i class="fas fa-clock"></i> Programar
+  </button>
+  <a href="/auto-campaigns/excel" class="tab">
+    <i class="fas fa-file-excel"></i> Enviar Excel
+  </a>
+</div>
 
-      <!-- TABS -->
-      <div class="sms-tabs" id="smsTabs">
-        <a href="/auto-campaigns/new" class="tab">
-          <i class="fas fa-paper-plane"></i> Enviar
-        </a>
-        <button class="tab active" data-tab="schedule">
-          <i class="fas fa-clock"></i> Programar
-        </button>
-        <a href="/auto-campaigns/excel" class="tab">
-          <i class="fas fa-file-excel"></i> Enviar Excel
-        </a>
+<div class="carga-grid">
+
+  <!-- IZQUIERDA: 3 PASOS -->
+  <div class="sms-card"><div class="sms-card-body">
+
+    <!-- PASO 1: DESTINO -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">1</span> Destino en Wolkvox</div>
+      <div class="sms-field">
+        <label for="progNombre">Nombre <span class="text-danger">*</span></label>
+        <input class="form-control form-control-sm" id="progNombre" placeholder="Ej: Cobro Septiembre">
       </div>
-
-      <!-- PANEL PROGRAMAR -->
-      <div class="sms-tab-panel active" id="panel-schedule">
-        <div class="sms-auto-section">
-          <div class="section-title">
-            <i class="fas fa-clock"></i> Programar envío a Wolkvox
-          </div>
-
-          <!-- DATOS DE LA PROGRAMACIÓN -->
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
-            <div class="sms-field" style="margin-bottom:0;">
-              <label>Nombre <span class="text-danger">*</span></label>
-              <input class="form-control form-control-sm" id="progNombre" placeholder="Ej: Cobro Septiembre">
-            </div>
-            <div class="sms-field" style="margin-bottom:0;">
-              <label>Campaign ID <span class="text-danger">*</span></label>
-              <input class="form-control form-control-sm" id="progCampaignId" placeholder="Ej: 20213">
-            </div>
-            <div class="sms-field" style="margin-bottom:0;">
-              <label>Servidor <span class="text-danger">*</span></label>
-              <select class="form-control form-control-sm" id="progServerName">
-                <option value="">Seleccionar servidor</option>
-                {% for server in servers %}
-                  <option value="{{ server.name }}">{{ server.name }}</option>
-                {% endfor %}
-              </select>
-            </div>
-            <div class="sms-field" style="margin-bottom:0;">
-              <label>Tipo <span class="text-danger">*</span></label>
-              <select class="form-control form-control-sm" id="progCampaignType">
-                <option value="predictive">Predictivo</option>
-                <option value="preview">Vista previa</option>
-              </select>
-            </div>
-            <div class="sms-field" style="margin-bottom:0;">
-              <label for="progPrefijo">Prefijo <span class="text-danger">*</span></label>
-              <select class="form-control form-control-sm" id="progPrefijo">
-                <option value="">Seleccionar prefijo</option>
-                <option value="9157">9157</option>
-                <option value="95">95</option>
-              </select>
-            </div>
-            <div class="sms-field" style="margin-bottom:0;">
-              <label for="progIniciar">Al cargar</label>
-              <select class="form-control form-control-sm" id="progIniciar">
-                <option value="1">Iniciar la campaña</option>
-                <option value="0">Dejarla detenida</option>
-                <option value="terminar">Detenida, play al terminar otra</option>
-              </select>
-            </div>
-            <div class="sms-field prog-esperar" style="margin-bottom:0;display:none;">
-              <label for="progEsperarCampana">Campaña a esperar <span class="text-danger">*</span></label>
-              <input class="form-control form-control-sm" id="progEsperarCampana" placeholder="Ej: 7982" inputmode="numeric">
-            </div>
-            <div class="sms-field prog-esperar" style="margin-bottom:0;display:none;">
-              <label for="progEsperarServidor">Servidor de esa campaña</label>
-              <select class="form-control form-control-sm" id="progEsperarServidor">
-                <option value="">El mismo de la programación</option>
-                {% for server in servers %}
-                  <option value="{{ server.name }}">{{ server.name }}</option>
-                {% endfor %}
-              </select>
-            </div>
-            <div class="sms-field" style="margin-bottom:0;">
-              <label for="progDuplicados">Duplicados del día</label>
-              <select class="form-control form-control-sm" id="progDuplicados">
-                <option value="1">Excluirlos</option>
-                <option value="0">Incluirlos</option>
-              </select>
-            </div>
-          </div>
-          <div class="sms-help">
-            <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
-            <span>Detenida: se carga pero no marca; dale ▶ en Programaciones cuando la necesites.</span>
-            <span>Play al terminar otra: se carga detenida y la app le da ▶ sola cuando la campaña que esperas termina (llamados = total en el tablero de Wolkvox). Se revisa cada 2 min.</span>
-            <span>Duplicados: teléfonos que ya se cargaron hoy. Incluirlos puede llamar dos veces al mismo cliente en el día.</span>
-          </div>
-          <div class="sms-field" style="margin-top:12px;margin-bottom:0;">
-            <label for="progSaludo">Saludo del robot</label>
-            <select class="form-control form-control-sm" id="progSaludo" data-saludos>
-              <option value="">Sin saludo (el flujo no lo usa)</option>
-            </select>
-            <div class="sms-help" data-saludo-texto></div>
-          </div>
-
-          <!-- CONSULTA SQL -->
-          <div class="sms-field" style="margin-top:14px;">
-            <label for="progQuery">Consulta SQL <span class="badge-required">requerido</span></label>
-            <textarea id="progQuery" class="form-control textarea-code"
-                      placeholder="SELECT telefono, nombre FROM..." rows="4"></textarea>
-            <div class="sms-help">
-              <span>Incluye columna de teléfono.</span>
-              <span id="rowCountProg" style="font-weight:600;color:var(--primary);">0 filas</span>
-            </div>
-          </div>
-
-          <!-- BOTÓN VALIDAR -->
-          <div class="sms-actions" style="margin-top:6px;align-items:center;">
-            <button type="button" class="btn btn-outline-secondary btn-sm" id="btnProgValidar">
-              <i class="fas fa-check-circle"></i> Validar consulta
-            </button>
-            <span class="status-pill idle" id="validateStatusProg">
-              <i class="fas fa-circle" style="font-size:6px;"></i> Sin validar
-            </span>
-          </div>
-
-          <div id="columnsInfoProg" style="display:none;padding:10px;background:var(--primary-light);border-radius:10px;margin:12px 0;font-size:0.8rem;">
-            <i class="fas fa-table"></i> Columnas detectadas: <span id="detectedColumnsProg"></span>
-          </div>
-
-          <!-- ESTADÍSTICAS DE VALIDACIÓN -->
-          <div class="stats-grid" id="statsGridProg" style="display:none;">
-            <div class="stat-item">
-              <span class="stat-value muted" id="statTotalProg">—</span>
-              <span class="stat-label">Total</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-value success" id="statValidosProg">—</span>
-              <span class="stat-label">Válidos</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-value danger" id="statInvalidosProg">—</span>
-              <span class="stat-label">Inválidos</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-value warning" id="statDuplicadosProg">—</span>
-              <span class="stat-label">Duplicados</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-value danger" id="statBlacklistProg">—</span>
-              <span class="stat-label">Lista negra</span>
-            </div>
-            <div class="stat-item highlight">
-              <span class="stat-value" id="statAEnviarProg">—</span>
-              <span class="stat-label">A enviar</span>
-            </div>
-          </div>
-
-          <!-- FECHA/HORA SIMPLE -->
-          <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-top:16px;">
-            <div style="flex:1;min-width:140px;">
-              <label style="font-size:0.75rem;font-weight:600;display:block;margin-bottom:4px;">📅 Fecha</label>
-              <input type="date" id="progFecha" class="form-control form-control-sm">
-            </div>
-            <div style="flex:1;min-width:120px;">
-              <label style="font-size:0.75rem;font-weight:600;display:block;margin-bottom:4px;">⏰ Hora</label>
-              <input type="time" id="progHora" class="form-control form-control-sm" value="08:00">
-            </div>
-            <div style="flex:1;min-width:120px;">
-              <label style="font-size:0.75rem;font-weight:600;display:block;margin-bottom:4px;">⏰ Hora de terminar</label>
-              <input type="time" id="progHorater" class="form-control form-control-sm">
-            </div>
-            <button type="button" class="btn btn-primary btn-sm" id="btnProgramarSimple">
-              <i class="fas fa-clock"></i> Programar Simple
-            </button>
-          </div>
+      <div class="fila-campos">
+        <div class="sms-field">
+          <label for="progServerName">Servidor <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="progServerName">
+            <option value="">Seleccionar servidor</option>
+            {% for server in servers %}
+              <option value="{{ server.name }}">{{ server.name }}</option>
+            {% endfor %}
+          </select>
         </div>
-
-        <!-- RECURRENTE -->
-        <div style="margin-top:20px;">
-          <div class="switch-wrap" id="switchRecurrenteWrap">
-            <label class="switch-sm" onclick="event.stopPropagation();">
-              <input type="checkbox" id="progEsRecurrente">
-              <span class="slider-sm"></span>
-            </label>
-            <div class="switch-label">
-              <strong>Programación recurrente diaria</strong>
-              <small>Se ejecuta todos los días a la hora indicada</small>
-            </div>
-          </div>
-
-          <div id="progRecurrenteOpciones" style="display:none;">
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:14px;">
-              <div>
-                <label style="font-size:0.72rem;">📅 Fecha de inicio</label>
-                <input type="date" id="progFechaInicio" class="form-control form-control-sm">
-              </div>
-              <div>
-                <label style="font-size:0.72rem;">⏰ Hora de envío</label>
-                <input type="time" id="progHoraRecurrente" class="form-control form-control-sm" value="08:00">
-              </div>
-              <div>
-                <label style="font-size:0.72rem;">📅 Fecha fin (opcional)</label>
-                <input type="date" id="progFechaFin" class="form-control form-control-sm">
-              </div>
-            </div>
-            <button type="button" class="btn btn-primary btn-sm" id="btnProgramarRecurrente" style="margin-top:12px;">
-              <i class="fas fa-sync-alt"></i> Programar Recurrente
-            </button>
-          </div>
+        <div class="sms-field">
+          <label for="progCampaignId">Campaign ID <span class="text-danger">*</span></label>
+          <input class="form-control form-control-sm" id="progCampaignId" placeholder="Ej: 20213" inputmode="numeric">
+        </div>
+        <div class="sms-field">
+          <label for="progCampaignType">Tipo <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="progCampaignType">
+            <option value="predictive">Predictivo</option>
+            <option value="preview">Vista previa</option>
+          </select>
+        </div>
+        <div class="sms-field">
+          <label for="progPrefijo">Prefijo <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="progPrefijo">
+            <option value="">Seleccionar prefijo</option>
+            <option value="9157">9157</option>
+            <option value="95">95</option>
+          </select>
         </div>
       </div>
-
-      <!-- RESULTADO -->
-      <div id="resultBoxProg" class="result-box">
-        <div id="resultContentProg" class="result-content"></div>
+      <div class="sms-help" style="margin-top:0;">
+        <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
       </div>
-
+      <div class="sms-field" style="margin-top:12px;margin-bottom:0;">
+        <label for="progSaludo">Saludo del robot</label>
+        <select class="form-control form-control-sm" id="progSaludo" data-saludos>
+          <option value="">Sin saludo (el flujo no lo usa)</option>
+        </select>
+        <div class="sms-help" data-saludo-texto></div>
+      </div>
     </div>
+
+    <!-- PASO 2: CONTACTOS -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">2</span> Contactos (consulta SQL)</div>
+      <div class="sms-field">
+        <textarea id="progQuery" class="form-control textarea-code"
+                  placeholder="SELECT telefono, nombre FROM..." rows="4"></textarea>
+        <div class="sms-help">
+          <span>Incluye columna de teléfono: <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code>.</span>
+        </div>
+      </div>
+      <div class="fila-acciones">
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="btnProgValidar">
+          <i class="fas fa-check-circle"></i> Validar
+        </button>
+        <span class="status-pill idle" id="validateStatusProg">
+          <i class="fas fa-circle" style="font-size:6px;"></i> Sin validar
+        </span>
+        <label class="opcion-carga" style="margin:0;">
+          <input type="checkbox" id="progDuplicados" checked>
+          <span>Excluir duplicados del día <span class="text-muted">— teléfonos cargados hoy</span></span>
+        </label>
+      </div>
+      <div id="columnsInfoProg" class="sms-help" style="display:none;">
+        <span><i class="fas fa-table"></i> Columnas detectadas: <span id="detectedColumnsProg"></span></span>
+      </div>
+      <div class="sms-help">
+        <span>Validar es opcional: la consulta se corre de nuevo al momento de cargar. Incluir duplicados puede llamar dos veces al mismo cliente en el día.</span>
+      </div>
+    </div>
+
+    <!-- PASO 3: CUÁNDO CARGAR -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">3</span> Cuándo cargar</div>
+      <div class="fila-campos">
+        <div class="sms-field">
+          <label for="progRepetir">Repetir</label>
+          <select class="form-control form-control-sm" id="progRepetir">
+            <option value="una">Una vez</option>
+            <option value="diaria">Todos los días (recurrente)</option>
+          </select>
+        </div>
+        <div class="sms-field prog-una">
+          <label for="progFecha">Fecha <span class="text-danger">*</span></label>
+          <input type="date" id="progFecha" class="form-control form-control-sm">
+        </div>
+        <div class="sms-field prog-una">
+          <label for="progHora">Hora</label>
+          <input type="time" id="progHora" class="form-control form-control-sm" value="08:00">
+        </div>
+        <div class="sms-field prog-una">
+          <label for="progHorater">Hora de terminar <span class="text-danger">*</span></label>
+          <input type="time" id="progHorater" class="form-control form-control-sm">
+        </div>
+        <div class="sms-field prog-diaria" style="display:none;">
+          <label for="progFechaInicio">Desde</label>
+          <input type="date" id="progFechaInicio" class="form-control form-control-sm">
+        </div>
+        <div class="sms-field prog-diaria" style="display:none;">
+          <label for="progHoraRecurrente">Hora <span class="text-danger">*</span></label>
+          <input type="time" id="progHoraRecurrente" class="form-control form-control-sm" value="08:00">
+        </div>
+        <div class="sms-field prog-diaria" style="display:none;">
+          <label for="progFechaFin">Hasta (opcional)</label>
+          <input type="date" id="progFechaFin" class="form-control form-control-sm">
+        </div>
+      </div>
+      <div class="fila-campos">
+        <div class="sms-field">
+          <label for="progIniciar">Al cargar</label>
+          <select class="form-control form-control-sm" id="progIniciar">
+            <option value="1">Iniciar la campaña</option>
+            <option value="0">Dejarla detenida</option>
+            <option value="terminar">Detenida, play al terminar otra</option>
+          </select>
+        </div>
+        <div class="sms-field prog-esperar" style="display:none;">
+          <label for="progEsperarCampana">Campaña a esperar <span class="text-danger">*</span></label>
+          <input class="form-control form-control-sm" id="progEsperarCampana" placeholder="Ej: 7982" inputmode="numeric">
+        </div>
+        <div class="sms-field prog-esperar" style="display:none;">
+          <label for="progEsperarServidor">Servidor de esa campaña</label>
+          <select class="form-control form-control-sm" id="progEsperarServidor">
+            <option value="">El mismo de la programación</option>
+            {% for server in servers %}
+              <option value="{{ server.name }}">{{ server.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="sms-help" style="margin-top:0;">
+        <span id="progIniciarAyuda"></span>
+      </div>
+    </div>
+
+  </div></div>
+
+  <!-- DERECHA: RESUMEN FIJO CON EL BOTÓN PRINCIPAL -->
+  <div class="panel-resumen">
+    <div class="sms-card"><div class="sms-card-body">
+      <div class="vk-summary">
+        <div class="vk-summary-header">
+          <h4><i class="fas fa-clipboard-check"></i> Resumen</h4>
+          <span class="vk-summary-badge" id="vkSummaryTime">sin validar</span>
+        </div>
+      </div>
+      <div class="destino-mini">
+        <div><span>Destino</span><b id="resDestino">—</b></div>
+        <div><span>Prefijo</span><b id="resPrefijo">—</b></div>
+        <div><span>Saludo</span><b id="resSaludo">Sin saludo</b></div>
+        <div><span>Cuándo</span><b id="resCuando">—</b></div>
+      </div>
+      <table class="tabla-resumen">
+        <tr><td>Total consulta</td><td id="statTotalProg">—</td></tr>
+        <tr><td>Inválidos</td><td class="rojo" id="statInvalidosProg">—</td></tr>
+        <tr><td>Lista negra (tutelas)</td><td class="rojo" id="statBlacklistProg">—</td></tr>
+        <tr><td>Duplicados hoy</td><td class="ambar" id="statDuplicadosProg">—</td></tr>
+        <tr class="total"><td>A cargar hoy</td><td id="statAEnviarProg">—</td></tr>
+      </table>
+      <div class="resumen-pie">
+        <button type="button" class="btn btn-primary" id="btnProgramar">
+          <i class="fas fa-clock"></i> Programar carga
+        </button>
+        <div class="sms-help">Se valida de nuevo al momento de cargar.</div>
+        <div id="resultBoxProg" class="result-box">
+          <div id="resultContentProg" class="result-content"></div>
+        </div>
+      </div>
+    </div></div>
   </div>
 
 </div>
@@ -301,52 +280,64 @@
     }
   }
 
+  const fmt = (n) => (n || 0).toLocaleString('es-CO');
+  const IDS_RESUMEN = ['statTotalProg', 'statInvalidosProg', 'statBlacklistProg', 'statDuplicadosProg', 'statAEnviarProg'];
+
   function updateStats(data) {
-    $('statsGridProg').style.display = 'grid';
-    $('statTotalProg').textContent = (data.total_consulta || 0).toLocaleString();
-    $('statValidosProg').textContent = (data.validos || 0).toLocaleString();
-    $('statInvalidosProg').textContent = (data.invalidos || 0).toLocaleString();
-    $('statDuplicadosProg').textContent = (data.duplicados || 0).toLocaleString();
-    $('statBlacklistProg').textContent = (data.lista_negra || 0).toLocaleString();
-    $('statAEnviarProg').textContent = (data.a_enviar || 0).toLocaleString();
+    const menos = (n) => n > 0 ? '−' + fmt(n) : '0';
+    const excluyendo = data.excluir_duplicados !== false;
+    $('statTotalProg').textContent = fmt(data.total_consulta);
+    $('statInvalidosProg').textContent = menos(data.invalidos || 0);
+    $('statBlacklistProg').textContent = menos(data.lista_negra || 0);
+    $('statDuplicadosProg').textContent =
+      excluyendo ? menos(data.duplicados || 0) : fmt(data.duplicados) + ' incluidos';
+    $('statAEnviarProg').textContent = fmt(data.a_enviar);
+    $('vkSummaryTime').textContent = 'validado ' +
+      new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   }
 
-  function updateRowCount() {
-    const ta = $('progQuery');
-    const el = $('rowCountProg');
-    if (!ta || !el) return;
-    const value = ta.value;
-    if (!/select/i.test(value)) {
-      el.textContent = '0 filas';
-      return;
+  function limpiarResumen() {
+    IDS_RESUMEN.forEach(id => { $(id).textContent = '—'; });
+    $('vkSummaryTime').textContent = 'sin validar';
+    $('validateStatusProg').className = 'status-pill idle';
+    $('validateStatusProg').innerHTML = '<i class="fas fa-circle" style="font-size:6px;"></i> Sin validar';
+  }
+
+  function fechaCorta(iso) {
+    const [a, m, d] = iso.split('-');
+    return `${d}/${m}/${a}`;
+  }
+
+  // Destino, prefijo, saludo y cuándo del panel derecho, al día con los pasos.
+  function actualizarDestino() {
+    const server = $('progServerName').value;
+    const id = $('progCampaignId').value.trim();
+    $('resDestino').textContent = server || id ? `${server || '?'} · ${id || '?'}` : '—';
+    $('resPrefijo').textContent = $('progPrefijo').value || '—';
+    const saludo = $('progSaludo');
+    $('resSaludo').textContent = saludo.value ? saludo.selectedOptions[0].textContent : 'Sin saludo';
+    let cuando = '—';
+    if ($('progRepetir').value === 'diaria') {
+      const hora = $('progHoraRecurrente').value;
+      if (hora) {
+        cuando = `Todos los días ${hora}`;
+        if ($('progFechaInicio').value) cuando += ` desde ${fechaCorta($('progFechaInicio').value)}`;
+        if ($('progFechaFin').value) cuando += ` hasta ${fechaCorta($('progFechaFin').value)}`;
+      }
+    } else if ($('progFecha').value) {
+      cuando = `${fechaCorta($('progFecha').value)} ${$('progHora').value || '08:00'}`;
     }
-    const lines = value.split('\n').filter(l => l.trim() !== '');
-    const dataLines = lines.filter(l => /^\s*(SELECT|'|\d|from)/i.test(l.trim()));
-    el.textContent = dataLines.length + ' filas';
+    $('resCuando').textContent = cuando;
   }
 
   // ══════════════════════════════════════════════════════════════════
-  // SWITCH RECURRENTE
+  // REPETIR: una vez o todos los días
   // ══════════════════════════════════════════════════════════════════
-  function initSwitchRecurrente() {
-    const wrap = $('switchRecurrenteWrap');
-    const checkbox = $('progEsRecurrente');
-    const opciones = $('progRecurrenteOpciones');
-
-    if (!wrap || !checkbox || !opciones) return;
-
-    function toggle() {
-      const active = checkbox.checked;
-      opciones.style.display = active ? 'block' : 'none';
-      wrap.classList.toggle('active', active);
-    }
-
-    wrap.addEventListener('click', (e) => {
-      if (e.target.closest('.switch-sm')) return;
-      checkbox.click();
-    });
-
-    checkbox.addEventListener('change', toggle);
+  function mostrarRepetir() {
+    const diaria = $('progRepetir').value === 'diaria';
+    document.querySelectorAll('.prog-una').forEach(el => { el.style.display = diaria ? 'none' : ''; });
+    document.querySelectorAll('.prog-diaria').forEach(el => { el.style.display = diaria ? '' : 'none'; });
+    actualizarDestino();
   }
 
   // ══════════════════════════════════════════════════════════════════
@@ -382,15 +373,15 @@
       const resp = await fetch('/api/wolkvox/validar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: query })
+        body: JSON.stringify({ query: query, excluir_duplicados: $('progDuplicados').checked })
       });
       const data = await resp.json();
 
       if (data.success) {
         status.className = 'status-pill ok';
-        status.innerHTML = `✅ ${data.a_enviar || 0} a enviar`;
+        status.innerHTML = `✅ ${fmt(data.a_enviar)} a cargar hoy`;
         updateStats(data);
-        showToast(`✅ Validación completa: ${data.a_enviar} a enviar`, 'success');
+        showToast(`✅ Validación completa: ${fmt(data.a_enviar)} a cargar hoy`, 'success');
       } else {
         status.className = 'status-pill err';
         status.innerHTML = '❌ ' + (data.message || 'Error');
@@ -406,9 +397,15 @@
   // ══════════════════════════════════════════════════════════════════
   // AL CARGAR: iniciar / detenida / play al terminar otra campaña
   // ══════════════════════════════════════════════════════════════════
+  const AYUDA_INICIAR = {
+    '1': 'Al llegar la hora: detiene, limpia y carga la campaña; al terminar queda iniciada.',
+    '0': 'Se carga pero no marca; dale ▶ en Programaciones cuando la necesites.',
+    'terminar': 'Se carga detenida y la app le da ▶ sola cuando la campaña que esperas termina (llamados = total en el tablero de Wolkvox). Se revisa cada 2 min.'
+  };
   function mostrarEsperar() {
-    const ver = $('progIniciar').value === 'terminar';
-    document.querySelectorAll('.prog-esperar').forEach(el => { el.style.display = ver ? '' : 'none'; });
+    const modo = $('progIniciar').value;
+    document.querySelectorAll('.prog-esperar').forEach(el => { el.style.display = modo === 'terminar' ? '' : 'none'; });
+    $('progIniciarAyuda').textContent = AYUDA_INICIAR[modo] || '';
   }
   $('progIniciar').addEventListener('change', mostrarEsperar);
 
@@ -447,7 +444,7 @@
     if (!horaTerminar) { showToast('⚠️ La hora de terminación es obligatoria', 'warning'); return; }
 
     const fechaCompleta = `${fecha}T${hora}`;
-    const btn = $('btnProgramarSimple');
+    const btn = $('btnProgramar');
 
     try {
       setLoading(btn, true, 'Programando...');
@@ -462,7 +459,7 @@
           campaign_type: campaignType,
           prefijo: prefijo,
           ...datosIniciar(),
-          excluir_duplicados: $('progDuplicados').value === '1',
+          excluir_duplicados: $('progDuplicados').checked,
           saludo_id: $('progSaludo').value || null,
           fecha_programada: fechaCompleta,
           hora_fin: horaTerminar
@@ -518,7 +515,7 @@
       return;
     }
 
-    const btn = $('btnProgramarRecurrente');
+    const btn = $('btnProgramar');
 
     try {
       setLoading(btn, true, 'Programando...');
@@ -533,7 +530,7 @@
           campaign_type: campaignType,
           prefijo: prefijo,
           ...datosIniciar(),
-          excluir_duplicados: $('progDuplicados').value === '1',
+          excluir_duplicados: $('progDuplicados').checked,
           saludo_id: $('progSaludo').value || null,
           hora_inicio: hora,
           fecha_inicio: fechaInicio || null,
@@ -581,29 +578,34 @@
     $('progFechaInicio').value = '';
     $('progFechaFin').value = '';
 
-    $('rowCountProg').textContent = '0 filas';
+    $('progRepetir').value = 'una';
     $('columnsInfoProg').style.display = 'none';
-    $('statsGridProg').style.display = 'none';
-    $('validateStatusProg').className = 'status-pill idle';
-    $('validateStatusProg').innerHTML = '<i class="fas fa-circle" style="font-size:6px;"></i> Sin validar';
-
-    const checkbox = $('progEsRecurrente');
-    if (checkbox) checkbox.checked = false;
-    const opciones = $('progRecurrenteOpciones');
-    if (opciones) opciones.style.display = 'none';
-    const wrap = $('switchRecurrenteWrap');
-    if (wrap) wrap.classList.remove('active');
+    limpiarResumen();
+    mostrarRepetir();
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    initSwitchRecurrente();
+    $('btnProgValidar').addEventListener('click', validarConsulta);
+    $('btnProgramar').addEventListener('click', () =>
+      $('progRepetir').value === 'diaria' ? programarRecurrente() : programarSimple());
+    $('progRepetir').addEventListener('change', mostrarRepetir);
 
-    $('progQuery')?.addEventListener('input', updateRowCount);
-    $('btnProgValidar')?.addEventListener('click', validarConsulta);
-    $('btnProgramarSimple')?.addEventListener('click', programarSimple);
-    $('btnProgramarRecurrente')?.addEventListener('click', programarRecurrente);
+    // Cambiar la consulta deja vencida la validación; el checkbox valida de nuevo.
+    $('progQuery').addEventListener('input', () => {
+      if ($('vkSummaryTime').textContent !== 'sin validar') limpiarResumen();
+    });
+    $('progDuplicados').addEventListener('change', () => {
+      if ($('vkSummaryTime').textContent !== 'sin validar') validarConsulta();
+    });
 
-    updateRowCount();
+    ['progServerName', 'progCampaignId', 'progPrefijo', 'progSaludo', 'progFecha', 'progHora',
+     'progHoraRecurrente', 'progFechaInicio', 'progFechaFin'].forEach(id => {
+      $(id).addEventListener('input', actualizarDestino);
+      $(id).addEventListener('change', actualizarDestino);
+    });
+
+    mostrarEsperar();
+    mostrarRepetir();
   });
 
 })();

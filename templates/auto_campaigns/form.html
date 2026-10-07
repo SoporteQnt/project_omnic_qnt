@@ -1,7 +1,7 @@
 {% extends "layouts/adminlte.html" %}
 {% set is_edit = campaign is not none %}
 
-{% block title %}Terminator · Carga a Wolkvox{% endblock %}
+{% block title %}Cargar a Wolkvox{% endblock %}
 
 {% block page_title %}Carga a Wolkvox{% endblock %}
 {% block page_subtitle %}BigQuery → Wolkvox · Validar y cargar registros{% endblock %}
@@ -11,223 +11,182 @@
 <li class="active">Terminator</li>
 {% endblock %}
 
-{% block extra_css %}
-<style>
-  .vk-step-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:16px 0 0; }
-  .vk-step-actions.hidden { display:none; }
-  .vk-control-bar {
-    display:flex; gap:8px; flex-wrap:wrap; align-items:center;
-    margin-top:20px; padding-top:16px; border-top:1px solid var(--border);
-  }
-  .vk-control-bar .vk-control-title { font-weight:600; font-size:0.85rem; margin-right:4px; }
-</style>
-{% endblock %}
-
 {% block content %}
 
 <div id="smsToastArea"></div>
 
-<div class="sms-container sin-lateral">
-  <div class="sms-card">
-    <div class="sms-card-body">
+<div class="sms-tabs" id="smsTabs" style="margin-bottom:18px;">
+  <button class="tab active" type="button" data-tab="send">
+    <i class="fas fa-paper-plane"></i> Enviar
+  </button>
+  <a href="/auto-campaigns/programar" class="tab">
+    <i class="fas fa-clock"></i> Programar
+  </a>
+  <a href="{% if is_edit %}/auto-campaigns/{{ campaign.id }}/excel{% else %}/auto-campaigns/excel{% endif %}" class="tab">
+    <i class="fas fa-file-excel"></i> Enviar Excel
+  </a>
+</div>
 
-      <div class="sms-tabs" id="smsTabs">
-        <button class="tab active" data-tab="send">
-          <i class="fas fa-paper-plane"></i> Enviar
-        </button>
-        <a href="/auto-campaigns/programar" class="tab">
-          <i class="fas fa-clock"></i> Programar
-        </a>
-        <a href="{% if is_edit %}/auto-campaigns/{{ campaign.id }}/excel{% else %}/auto-campaigns/excel{% endif %}" class="tab">
-          <i class="fas fa-file-excel"></i> Enviar Excel
-        </a>
+<form id="wolkvoxForm" novalidate>
+<div class="carga-grid">
+
+  <!-- IZQUIERDA: 3 PASOS -->
+  <div class="sms-card"><div class="sms-card-body">
+
+    <!-- PASO 1: DESTINO -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">1</span> Destino en Wolkvox</div>
+      <div class="sms-field">
+        <label for="cargaNombre">Nombre <span class="text-danger">*</span></label>
+        <input class="form-control form-control-sm" id="cargaNombre" maxlength="120"
+               placeholder="Ej: Cobro Septiembre RBK localizados">
       </div>
-
-      <!-- PANEL ENVIAR -->
-      <div class="sms-tab-panel active" id="panel-send">
-        <form id="wolkvoxForm" novalidate>
-
-          <!-- DATOS DE LA CAMPAÑA -->
-          <div class="sms-auto-section">
-            <div class="section-title">
-              <i class="fas fa-info-circle"></i> Datos de la campaña
-            </div>
-            <div class="sms-field">
-              <label for="cargaNombre">Nombre <span class="text-danger">*</span></label>
-              <input class="form-control form-control-sm" id="cargaNombre" maxlength="120"
-                     placeholder="Ej: Cobro Septiembre RBK localizados">
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
-              <div class="sms-field" style="margin-bottom:0;">
-                <label for="serverName">Servidor <span class="text-danger">*</span></label>
-                <select class="form-control form-control-sm" id="serverName">
-                  <option value="">Seleccionar servidor</option>
-                  {% for server in servers %}
-                    <option value="{{ server.name }}"
-                      {% if is_edit and campaign.server_name == server.name %}selected{% endif %}>
-                      {{ server.name }}
-                    </option>
-                  {% endfor %}
-                </select>
-              </div>
-              <div class="sms-field" style="margin-bottom:0;">
-                <label for="campaignId">Campaign ID <span class="text-danger">*</span></label>
-                <input class="form-control form-control-sm" id="campaignId"
-                       value="{{ campaign.wolkvox_campaign_id if is_edit else '' }}"
-                       placeholder="Ej: 20213" inputmode="numeric">
-              </div>
-              <div class="sms-field" style="margin-bottom:0;">
-                <label for="campaignType">Tipo <span class="text-danger">*</span></label>
-                <select class="form-control form-control-sm" id="campaignType">
-                  <option value="predictive" {% if is_edit and campaign.campaign_type == 'predictive' %}selected{% endif %}>Predictivo</option>
-                  <option value="preview" {% if is_edit and campaign.campaign_type == 'preview' %}selected{% endif %}>Vista previa</option>
-                </select>
-              </div>
-              <div class="sms-field" style="margin-bottom:0;">
-                <label for="prefijo">Prefijo <span class="text-danger">*</span></label>
-                <select class="form-control form-control-sm" id="prefijo">
-                  <option value="">Seleccionar prefijo</option>
-                  <option value="9157">9157</option>
-                  <option value="95">95</option>
-                </select>
-              </div>
-            </div>
-            <div class="sms-help">
-              <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
-            </div>
-            <div class="sms-field" style="margin-top:12px;margin-bottom:0;">
-              <label for="saludo">Saludo del robot</label>
-              <select class="form-control form-control-sm" id="saludo" data-saludos>
-                <option value="">Sin saludo (el flujo no lo usa)</option>
-              </select>
-              <div class="sms-help" data-saludo-texto></div>
-            </div>
-          </div>
-
-          <!-- CONSULTA SQL -->
-          <div class="sms-field">
-            <label for="query">Consulta SQL <span class="badge-required">requerido</span></label>
-            <textarea id="query" class="form-control textarea-code"
-                      placeholder="SELECT * FROM Temporal.sms_campaign_data WHERE ..." rows="4">{{ campaign.bigquery_query if is_edit else "" }}</textarea>
-            <div class="sms-help">
-              <span>Incluye columna de teléfono: <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code>.</span>
-            </div>
-          </div>
-
-          <!-- PASO 1: VALIDAR -->
-          <div class="vk-validation-bar">
-            <button type="button" class="btn btn-outline-secondary" id="btnValidate">
-              <i class="fas fa-check-circle"></i> Validar
-            </button>
-            <span class="status-pill idle" id="validateStatus">
-              <i class="fas fa-circle" style="font-size:6px;"></i> Sin validar
-            </span>
-
-            <div class="vk-switch-wrap" onclick="document.getElementById('switchDuplicados').click();">
-              <label class="vk-switch" onclick="event.stopPropagation();">
-                <input type="checkbox" id="switchDuplicados" checked>
-                <span class="vk-switch-slider"></span>
-              </label>
-              <div class="vk-switch-label">
-                <span class="vk-switch-title">Excluir duplicados</span>
-                <span class="vk-switch-hint">Teléfonos enviados hoy</span>
-              </div>
-            </div>
-          </div>
-
-          <div id="columnsInfo" style="display:none;">
-            <small><i class="fas fa-table"></i> Columnas detectadas: <span id="detectedColumns"></span></small>
-          </div>
-
-          <!-- TABLA RESUMEN DE VALIDACIÓN -->
-          <div class="vk-summary" id="vkSummary">
-            <div class="vk-summary-header">
-              <h4><i class="fas fa-clipboard-check"></i> Resumen de validación</h4>
-              <span class="vk-summary-badge" id="vkSummaryTime">—</span>
-            </div>
-            <div class="vk-summary-body">
-              <div class="vk-summary-item">
-                <span class="vk-stat value-muted" id="vkTotal">—</span>
-                <span class="vk-stat-label">Total consulta</span>
-              </div>
-              <div class="vk-summary-item">
-                <span class="vk-stat value-success" id="vkValidos">—</span>
-                <span class="vk-stat-label">Válidos</span>
-              </div>
-              <div class="vk-summary-item">
-                <span class="vk-stat value-danger" id="vkInvalidos">—</span>
-                <span class="vk-stat-label">Inválidos</span>
-              </div>
-              <div class="vk-summary-item">
-                <span class="vk-stat value-danger" id="vkListaNegra">—</span>
-                <span class="vk-stat-label">Lista negra</span>
-              </div>
-              <div class="vk-summary-item">
-                <span class="vk-stat value-warning" id="vkDuplicados">—</span>
-                <span class="vk-stat-label">Duplicados hoy</span>
-              </div>
-              <div class="vk-summary-item vk-highlight">
-                <span class="vk-stat" id="vkAEnviar">—</span>
-                <span class="vk-stat-label">A enviar</span>
-              </div>
-            </div>
-            <div class="vk-summary-note hidden" id="vkSummaryNote">
-              <i class="fas fa-info-circle"></i>
-              <span id="vkSummaryNoteText"></span>
-            </div>
-          </div>
-
-          <!-- PASO 2: CARGAR (solo con una validación vigente) -->
-          <div class="vk-step-actions hidden" id="loadStep">
-            <button type="button" class="btn btn-primary" id="btnLoad">
-              <i class="fas fa-upload"></i> Cargar registros
-            </button>
-            <div class="vk-switch-wrap" onclick="document.getElementById('switchIniciar').click();">
-              <label class="vk-switch" onclick="event.stopPropagation();">
-                <input type="checkbox" id="switchIniciar" checked>
-                <span class="vk-switch-slider"></span>
-              </label>
-              <div class="vk-switch-label">
-                <span class="vk-switch-title">Iniciar al cargar</span>
-                <span class="vk-switch-hint">Apagado: queda detenida</span>
-              </div>
-            </div>
-            <div class="vk-switch-wrap" onclick="document.getElementById('switchAgregar').click();">
-              <label class="vk-switch" onclick="event.stopPropagation();">
-                <input type="checkbox" id="switchAgregar">
-                <span class="vk-switch-slider"></span>
-              </label>
-              <div class="vk-switch-label">
-                <span class="vk-switch-title">Agregar sin tocar</span>
-                <span class="vk-switch-hint">No detiene ni limpia lo que está marcando</span>
-              </div>
-            </div>
-            <small class="text-muted" id="loadHint">Detiene, limpia y carga la campaña; al terminar queda iniciada.</small>
-          </div>
-
-          <div id="resultBox" class="result-box">
-            <div id="resultContent" class="result-content"></div>
-          </div>
-
-          <!-- CONTROL DE LA CAMPAÑA (siempre a mano) -->
-          <div class="vk-control-bar">
-            <span class="vk-control-title"><i class="fas fa-sliders-h"></i> Campaña en Wolkvox:</span>
-            <button type="button" class="btn btn-outline-secondary btn-sm" id="btnStart">
-              <i class="fas fa-play"></i> Iniciar
-            </button>
-            <button type="button" class="btn btn-outline-danger btn-sm" id="btnStop">
-              <i class="fas fa-stop"></i> Detener
-            </button>
-            <small class="text-muted">Usa el servidor y el Campaign ID de arriba.</small>
-          </div>
-
-        </form>
+      <div class="fila-campos">
+        <div class="sms-field">
+          <label for="serverName">Servidor <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="serverName">
+            <option value="">Seleccionar servidor</option>
+            {% for server in servers %}
+              <option value="{{ server.name }}"
+                {% if is_edit and campaign.server_name == server.name %}selected{% endif %}>
+                {{ server.name }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="sms-field">
+          <label for="campaignId">Campaign ID <span class="text-danger">*</span></label>
+          <input class="form-control form-control-sm" id="campaignId"
+                 value="{{ campaign.wolkvox_campaign_id if is_edit else '' }}"
+                 placeholder="Ej: 20213" inputmode="numeric">
+        </div>
+        <div class="sms-field">
+          <label for="campaignType">Tipo <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="campaignType">
+            <option value="predictive" {% if is_edit and campaign.campaign_type == 'predictive' %}selected{% endif %}>Predictivo</option>
+            <option value="preview" {% if is_edit and campaign.campaign_type == 'preview' %}selected{% endif %}>Vista previa</option>
+          </select>
+        </div>
+        <div class="sms-field">
+          <label for="prefijo">Prefijo <span class="text-danger">*</span></label>
+          <select class="form-control form-control-sm" id="prefijo">
+            <option value="">Seleccionar prefijo</option>
+            <option value="9157">9157</option>
+            <option value="95">95</option>
+          </select>
+        </div>
       </div>
-
+      <div class="sms-help" style="margin-top:0;">
+        <span>El prefijo se aplica a tel1, tel2 y tel3. tel4 (WhatsApp) va con 57.</span>
+      </div>
+      <div class="sms-field" style="margin-top:12px;margin-bottom:0;">
+        <label for="saludo">Saludo del robot</label>
+        <select class="form-control form-control-sm" id="saludo" data-saludos>
+          <option value="">Sin saludo (el flujo no lo usa)</option>
+        </select>
+        <div class="sms-help" data-saludo-texto></div>
+      </div>
     </div>
+
+    <!-- PASO 2: CONTACTOS -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">2</span> Contactos (consulta SQL)</div>
+      <div class="sms-field">
+        <textarea id="query" class="form-control textarea-code"
+                  placeholder="SELECT * FROM Temporal.sms_campaign_data WHERE ..." rows="4">{{ campaign.bigquery_query if is_edit else "" }}</textarea>
+        <div class="sms-help">
+          <span>Incluye columna de teléfono: <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code>.</span>
+        </div>
+      </div>
+      <div class="fila-acciones">
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="btnValidate">
+          <i class="fas fa-check-circle"></i> Validar
+        </button>
+        <span class="status-pill idle" id="validateStatus">
+          <i class="fas fa-circle" style="font-size:6px;"></i> Sin validar
+        </span>
+        <label class="opcion-carga" style="margin:0;">
+          <input type="checkbox" id="switchDuplicados" checked>
+          <span>Excluir duplicados del día <span class="text-muted">— teléfonos cargados hoy</span></span>
+        </label>
+      </div>
+      <div id="columnsInfo" class="sms-help" style="display:none;">
+        <span><i class="fas fa-table"></i> Columnas detectadas: <span id="detectedColumns"></span></span>
+      </div>
+    </div>
+
+    <!-- PASO 3: CÓMO CARGAR -->
+    <div class="paso">
+      <div class="paso-titulo"><span class="paso-num">3</span> Cómo cargar</div>
+      <label class="opcion-carga">
+        <input type="checkbox" id="switchIniciar" checked>
+        <span><b>Iniciar al cargar</b> <span class="text-muted">— apagado: queda detenida</span></span>
+      </label>
+      <label class="opcion-carga">
+        <input type="checkbox" id="switchAgregar">
+        <span><b>Agregar sin tocar</b> <span class="text-muted">— no detiene ni limpia lo que está marcando</span></span>
+      </label>
+    </div>
+
+  </div></div>
+
+  <!-- DERECHA: RESUMEN FIJO CON EL BOTÓN PRINCIPAL -->
+  <div class="panel-resumen">
+    <div class="sms-card"><div class="sms-card-body">
+      <div class="vk-summary">
+        <div class="vk-summary-header">
+          <h4><i class="fas fa-clipboard-check"></i> Resumen</h4>
+          <span class="vk-summary-badge" id="vkSummaryTime">sin validar</span>
+        </div>
+      </div>
+      <div class="destino-mini">
+        <div><span>Destino</span><b id="resDestino">—</b></div>
+        <div><span>Prefijo</span><b id="resPrefijo">—</b></div>
+        <div><span>Saludo</span><b id="resSaludo">Sin saludo</b></div>
+      </div>
+      <table class="tabla-resumen">
+        <tr><td>Total consulta</td><td id="vkTotal">—</td></tr>
+        <tr><td>Inválidos</td><td class="rojo" id="vkInvalidos">—</td></tr>
+        <tr><td>Lista negra (tutelas)</td><td class="rojo" id="vkListaNegra">—</td></tr>
+        <tr><td>Duplicados hoy</td><td class="ambar" id="vkDuplicados">—</td></tr>
+        <tr class="total"><td>A cargar</td><td id="vkAEnviar">—</td></tr>
+      </table>
+      <div class="resumen-pie">
+        <button type="button" class="btn btn-primary" id="btnLoad" disabled>
+          <i class="fas fa-upload"></i> Cargar registros
+        </button>
+        <div class="sms-help" id="loadHint">Valida primero para poder cargar.</div>
+        <div class="sms-help" id="vkSummaryNote" style="display:none;"></div>
+        <div id="resultBox" class="result-box">
+          <div id="resultContent" class="result-content"></div>
+        </div>
+      </div>
+    </div></div>
   </div>
 
 </div>
+</form>
+
+<!-- CONTROL DE UNA CAMPAÑA, APARTE DE LA CARGA -->
+<details class="control-aparte" id="controlAparte">
+  <summary><i class="fas fa-sliders-h"></i> Controlar una campaña en Wolkvox (iniciar / detener) <span class="text-muted">— aparte de la carga</span></summary>
+  <div class="fila-acciones">
+    <select class="form-control form-control-sm" id="ctrlServer" style="width:220px;">
+      <option value="">Seleccionar servidor</option>
+      {% for server in servers %}
+        <option value="{{ server.name }}">{{ server.name }}</option>
+      {% endfor %}
+    </select>
+    <input class="form-control form-control-sm" id="ctrlCampaignId" style="width:140px;"
+           placeholder="Campaign ID" inputmode="numeric">
+    <button type="button" class="btn btn-outline-secondary btn-sm" id="btnStart">
+      <i class="fas fa-play"></i> Iniciar
+    </button>
+    <button type="button" class="btn btn-outline-danger btn-sm" id="btnStop">
+      <i class="fas fa-stop"></i> Detener
+    </button>
+  </div>
+</details>
 
 {% endblock %}
 
@@ -254,8 +213,24 @@
   const switchAgregar = document.getElementById('switchAgregar');
   const loadHint = document.getElementById('loadHint');
   const validateStatus = document.getElementById('validateStatus');
-  const vkSummary = document.getElementById('vkSummary');
-  const loadStep = document.getElementById('loadStep');
+  const btnLoad = document.getElementById('btnLoad');
+  const fmt = (n) => (n || 0).toLocaleString('es-CO');
+
+  // Destino, prefijo y saludo del panel derecho, al día con el paso 1.
+  function actualizarDestino() {
+    const server = serverSelect.value;
+    const id = campaignIdInput.value.trim();
+    document.getElementById('resDestino').textContent =
+      server || id ? `${server || '?'} · ${id || '?'}` : '—';
+    document.getElementById('resPrefijo').textContent = prefijoSelect.value || '—';
+    document.getElementById('resSaludo').textContent =
+      saludoSelect.value ? saludoSelect.selectedOptions[0].textContent : 'Sin saludo';
+  }
+  [serverSelect, campaignIdInput, prefijoSelect, saludoSelect].forEach(el => {
+    el.addEventListener('input', actualizarDestino);
+    el.addEventListener('change', actualizarDestino);
+  });
+  actualizarDestino();
 
   // Datos con los que se validó; Cargar usa exactamente estos.
   let validado = null;
@@ -337,41 +312,39 @@
   }
 
   // ══════════════════════════════════════════════════════════════════
-  // ACTUALIZAR RESUMEN
+  // ACTUALIZAR RESUMEN (panel derecho)
   // ══════════════════════════════════════════════════════════════════
   function updateResumen(data) {
-    const total = data.total_consulta || 0;
     const validos = data.validos || 0;
-    const invalidos = data.invalidos || 0;
-    const negra = data.lista_negra || 0;
     const duplicados = data.duplicados || 0;
     const aEnviar = data.a_enviar || 0;
     const excluyendo = data.excluir_duplicados !== false;
+    const menos = (n) => n > 0 ? '−' + fmt(n) : '0';
 
-    // Tabla resumen
-    document.getElementById('vkTotal').textContent = total.toLocaleString();
-    document.getElementById('vkValidos').textContent = validos.toLocaleString();
-    document.getElementById('vkInvalidos').textContent = invalidos.toLocaleString();
-    document.getElementById('vkListaNegra').textContent = negra.toLocaleString();
-    document.getElementById('vkDuplicados').textContent = duplicados.toLocaleString();
-    document.getElementById('vkAEnviar').textContent = aEnviar.toLocaleString();
-    document.getElementById('vkSummaryTime').textContent =
-      new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+    document.getElementById('vkTotal').textContent = fmt(data.total_consulta);
+    document.getElementById('vkInvalidos').textContent = menos(data.invalidos || 0);
+    document.getElementById('vkListaNegra').textContent = menos(data.lista_negra || 0);
+    document.getElementById('vkDuplicados').textContent =
+      excluyendo ? menos(duplicados) : fmt(duplicados) + ' incluidos';
+    document.getElementById('vkAEnviar').textContent = fmt(aEnviar);
+    document.getElementById('vkSummaryTime').textContent = 'validado ' +
+      new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-    // Nota inferior
+    // Incluir duplicados puede llamar dos veces al mismo cliente: se avisa.
     const note = document.getElementById('vkSummaryNote');
-    const noteText = document.getElementById('vkSummaryNoteText');
-    if (excluyendo && duplicados > 0) {
-      note.classList.remove('hidden');
-      noteText.textContent = `Se excluirán ${duplicados.toLocaleString()} duplicados (enviados hoy). Se enviarán ${aEnviar.toLocaleString()} de ${validos.toLocaleString()} válidos.`;
-    } else if (!excluyendo && duplicados > 0) {
-      note.classList.remove('hidden');
-      noteText.textContent = `Modo sin exclusión: se enviarán TODOS los ${validos.toLocaleString()} válidos, incluidos ${duplicados.toLocaleString()} duplicados.`;
+    if (!excluyendo && duplicados > 0) {
+      note.style.display = '';
+      note.textContent = `⚠️ Sin excluir duplicados: se cargan los ${fmt(validos)} válidos, incluidos ${fmt(duplicados)} teléfonos ya cargados hoy.`;
     } else {
-      note.classList.add('hidden');
+      note.style.display = 'none';
     }
+  }
 
-    vkSummary.classList.add('visible');
+  function limpiarResumen() {
+    ['vkTotal', 'vkInvalidos', 'vkListaNegra', 'vkDuplicados', 'vkAEnviar']
+      .forEach(id => { document.getElementById(id).textContent = '—'; });
+    document.getElementById('vkSummaryTime').textContent = 'sin validar';
+    document.getElementById('vkSummaryNote').style.display = 'none';
   }
 
   // ══════════════════════════════════════════════════════════════════
@@ -379,10 +352,12 @@
   // ══════════════════════════════════════════════════════════════════
   function invalidar() {
     validado = null;
-    loadStep.classList.add('hidden');
+    btnLoad.disabled = true;
+    btnLoad.innerHTML = '<i class="fas fa-upload"></i> Cargar registros';
     validateStatus.className = 'status-pill idle';
     validateStatus.innerHTML = '<i class="fas fa-circle" style="font-size:6px;"></i> Sin validar';
-    vkSummary.classList.remove('visible');
+    limpiarResumen();
+    actualizarLoadHint();
   }
   [nombreInput, serverSelect, campaignIdInput, campaignTypeSelect, prefijoSelect, queryTextarea]
     .forEach(el => el.addEventListener('input', invalidar));
@@ -410,8 +385,7 @@
       return;
     }
 
-    validado = null;
-    loadStep.classList.add('hidden');
+    invalidar();
     validateStatus.className = 'status-pill loading';
     validateStatus.innerHTML = '<span class="spinner-sm" style="border-color:rgba(11,80,218,0.2);border-top-color:var(--primary);"></span> Validando...';
 
@@ -448,11 +422,13 @@
         const aEnviar = dataStats.a_enviar || 0;
         updateResumen(dataStats);
         validateStatus.className = 'status-pill ok';
-        validateStatus.innerHTML = '✅ ' + aEnviar.toLocaleString() + ' a enviar';
+        validateStatus.innerHTML = '✅ ' + fmt(aEnviar) + ' a cargar';
         if (aEnviar > 0) {
           validado = datos;
-          loadStep.classList.remove('hidden');
-          showToast(`✅ Validación: ${aEnviar.toLocaleString()} a enviar`, 'success');
+          btnLoad.disabled = false;
+          btnLoad.innerHTML = `<i class="fas fa-upload"></i> Cargar ${fmt(aEnviar)} registros`;
+          actualizarLoadHint();
+          showToast(`✅ Validación: ${fmt(aEnviar)} a cargar`, 'success');
         } else {
           showToast('⚠️ No hay registros para enviar.', 'warning');
         }
@@ -541,14 +517,23 @@
   });
 
   // ══════════════════════════════════════════════════════════════════
-  // INICIAR / DETENER (solo servidor y Campaign ID)
+  // INICIAR / DETENER (aparte de la carga: su propio servidor y Campaign ID)
   // ══════════════════════════════════════════════════════════════════
+  const ctrlServer = document.getElementById('ctrlServer');
+  const ctrlCampaignId = document.getElementById('ctrlCampaignId');
+  // Al abrirlo trae los del paso 1 si aún están vacíos.
+  document.getElementById('controlAparte').addEventListener('toggle', function() {
+    if (!this.open) return;
+    if (!ctrlServer.value) ctrlServer.value = serverSelect.value;
+    if (!ctrlCampaignId.value.trim()) ctrlCampaignId.value = campaignIdInput.value.trim();
+  });
+
   async function accionCampana(btn, accion, pregunta, textoOk) {
-    const serverName = serverSelect.value;
-    const campaignId = campaignIdInput.value.trim();
+    const serverName = ctrlServer.value;
+    const campaignId = ctrlCampaignId.value.trim();
     if (!serverName || !campaignId) {
       showToast('⚠️ Elige el servidor y escribe el Campaign ID.', 'warning');
-      (serverName ? campaignIdInput : serverSelect).focus();
+      (serverName ? ctrlCampaignId : ctrlServer).focus();
       return;
     }
     if (!confirm(`${pregunta}\n\nServidor: ${serverName}\nCampaign ID: ${campaignId}`)) return;
@@ -560,10 +545,8 @@
         body: JSON.stringify({ server_name: serverName })
       });
       const data = await resp.json();
-      showResult(data.success, data.message || (data.success ? textoOk : '❌ Error'));
       showToast(data.success ? textoOk : '❌ ' + (data.message || 'Error'), data.success ? 'success' : 'danger');
     } catch (e) {
-      showResult(false, '❌ Error: ' + e.message);
       showToast('❌ Error: ' + e.message, 'danger');
     } finally {
       setLoading(btn, false);
@@ -573,7 +556,9 @@
   function actualizarLoadHint() {
     // Agregar sin tocar no detiene ni limpia: "Iniciar al cargar" no aplica.
     switchIniciar.disabled = switchAgregar.checked;
-    loadHint.textContent = switchAgregar.checked
+    loadHint.textContent = !validado
+      ? 'Valida primero (paso 2) para poder cargar.'
+      : switchAgregar.checked
       ? 'Suma los registros a los que ya tiene la campaña, sin detenerla ni limpiarla.'
       : switchIniciar.checked
       ? 'Detiene, limpia y carga la campaña; al terminar queda iniciada.'
@@ -581,6 +566,7 @@
   }
   switchIniciar.addEventListener('change', actualizarLoadHint);
   switchAgregar.addEventListener('change', actualizarLoadHint);
+  actualizarLoadHint();
 
   const btnStart = document.getElementById('btnStart');
   const btnStop = document.getElementById('btnStop');
