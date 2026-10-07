@@ -419,6 +419,7 @@
           <input id="linkWhatsapp" class="form-control" placeholder="Link del día para los mensajes WS" value="">
           <div class="sms-help">
             <span>Cambia cada día. Va en <code>{{'{{'}}Link{{'}}'}}</code> de los clientes con Id Mensaje <code>WS</code> que no traen link.
+              Con Excel es mejor ponerlo en la columna <code>Link WhatsApp</code> (una sola fila basta); el del Excel tiene prioridad.
               Las recurrentes no lo guardan: sin link esos clientes se excluyen.</span>
           </div>
         </div>
@@ -656,6 +657,8 @@
         (data.sin_celular ? ` · <span style="color:var(--danger);">${data.sin_celular} sin celular</span>` : '') +
         (data.no_encontrados_intradia ? ` · ${data.no_encontrados_intradia} Id Cliente no están en el intradía` : '') +
         (completados ? `<br>Completado desde el intradía: ${completados}` : '') +
+        (data.con_link_whatsapp ? `<br>Link WhatsApp del Excel en ${data.con_link_whatsapp} registros WS` : '') +
+        (data.ws_sin_link ? `<br><span style="color:var(--warning);">${data.ws_sin_link} registros WS sin link: escríbalo en la columna Link WhatsApp o abajo en Link WhatsApp</span>` : '') +
         `<br>Variables para la plantilla: ${(data.columnas || []).map(c => `<code>{{'{{'}}${escapeHtml(c)}{{'}}'}}</code>`).join(' ')}`;
       rowCount.textContent = `${data.total_filas} filas`;
       showToast(`✅ Excel cargado: ${data.total_filas} filas`, 'success', 3000);
