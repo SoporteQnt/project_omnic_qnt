@@ -388,16 +388,21 @@ CAMPOS_CALCULADOS_WOLKVOX = {
 # Skill de Wolkvox (opt10) según Operado_Por__c, en el orden del CASE de
 # la consulta guía: el primero que coincide gana.
 SKILL_POR_OPERADOR = (
-    ("en", ("QNT_RBK_1.1", "QNT_RBK_1.2", "QNT_RBK_2"), "168396"),
-    ("en", ("GENNIALS_BPO",), "162824"),
-    ("en", ("GENNIALS_BPO_2",), "162825"),
-    ("en", ("QNT_COBRO",), "154627"),
-    ("en", ("HELLO_BPO",), "162826"),
-    ("contiene", ("MANT",), "162819"),
-    ("contiene", ("JUD",), "162816"),
-    ("contiene", ("RECAUDO",), "162818"),
+    ("en", ("QNT_RBK_1.1", "QNT_RBK_1.2", "QNT_RBK_2"), "172564"),
+    ("contiene", ("MANT",), "172572"),
+    ("en", ("DIGITAL_1", "DIGITAL_2", "DIGITAL_ESPECIAL",
+            "DIGITAL_MONTOS_BAJOS"), "172569"),
+    ("contiene", ("RECAUDO",), "172585"),
+    ("contiene", ("JUD",), "172586"),
+    ("en", ("QNT_COBRO",), "172604"),
+    ("en", ("VICBRA",), "172606"),
+    # Todos los Gennials (GENNIALS_BPO, GENNIALS_BPO_2, GENNIALS_BPO_CD...).
+    ("contiene", ("GENNIALS",), "172607"),
+    ("en", ("MORACERO_CD2", "MORACERO_CD"), "172609"),
+    ("en", ("AVALOGIC",), "172611"),
 )
-SKILL_POR_DEFECTO = "168408"
+# Inbound: cualquier otro operador (p. ej. HELLO_BPO, que ya no existe).
+SKILL_POR_DEFECTO = "172583"
 
 
 def skill_teleamigo(operado_por) -> str:
