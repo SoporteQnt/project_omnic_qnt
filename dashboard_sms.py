@@ -141,21 +141,16 @@ def obtener_dashboard(client, horas=None, desde=None, hasta=None, campana="") ->
 
 
 # ==================== FUENTE: API DE INFOBIP ====================
-# Los SMS de las últimas 48 horas salen de los logs de Infobip (lo que de
-# verdad se envió) y se cruzan con SmsLog por bulk_id para traer campaña y
-# usuario. Un envío de Infobip que no está en SmsLog se marca: no quedó
-# registrado al enviar.
+# Todos los SMS de la cuenta (cientos de miles al día), descargados por
+# infobip_logs.py como en reporte_qnt.py. Se cruzan con SmsLog por bulk_id
+# para mostrar campaña y usuario de los envíos hechos desde la app.
 
-_ESTADO_INFOBIP = {"ENTREGADO": "entregado", "FALLIDO": "fallido", "PENDIENTE": "pendiente"}
-_mensajes_infobip = {}  # clave de rango -> (momento, mensajes), para el detalle por envío
+import infobip_logs
 
-
-def _contar(mensajes):
-    fila = {"total": len(mensajes), "entregados": 0, "fallidos": 0, "pendientes": 0, "sin_reporte": 0}
-    campo = {"entregado": "entregados", "fallido": "fallidos", "pendiente": "pendientes", "sin_reporte": "sin_reporte"}
-    for m in mensajes:
-        fila[campo[_ESTADO_INFOBIP.get(m["estado"], "sin_reporte")]] += 1
-    return _con_tasas(fila)
+FALLIDOS_INFOBIP = ("REJECTED", "UNDELIVERABLE", "EXPIRED")
+PENDIENTES_INFOBIP = ("PENDING", "ACCEPTED")
+FILAS_DETALLE = 500
+_agregado = {}  # (desde, hasta, campaña) -> (momento, resultado)
 
 
 def _datos_smslog_por_bulk(client, bulk_ids):
@@ -169,84 +164,190 @@ def _datos_smslog_por_bulk(client, bulk_ids):
     return {f["bulk_id"]: (f["campana"], f["usuario"]) for f in client.query(sql, job_config=config).result()}
 
 
-def mensajes_infobip(api_key, base_url, horas):
-    """SMS de Infobip de las últimas `horas` (máximo 48), con caché corto."""
-    from services.sms_service import INFOBIP_LOGS_MAX_HORAS, consultar_logs_infobip
-    horas = min(int(horas or HORAS_POR_DEFECTO), INFOBIP_LOGS_MAX_HORAS)
-    clave = horas
-    guardado = _mensajes_infobip.get(clave)
+def periodo_infobip(periodo, desde=None, hasta=None):
+    """(desde, hasta) en hora Colombia: hoy, ayer, 48h o fechas (AAAA-MM-DD)."""
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
+    if desde:
+        ini = COLOMBIA_TZ.localize(datetime.strptime(desde, "%Y-%m-%d"))
+        fin = COLOMBIA_TZ.localize(datetime.strptime(hasta or desde, "%Y-%m-%d")) + timedelta(days=1)
+        return ini, min(fin, ahora)
+    if periodo == "ayer":
+        return hoy - timedelta(days=1), hoy
+    if periodo == "48h":
+        return ahora - timedelta(hours=48), ahora
+    return hoy, ahora
+
+
+def _categoria(estado):
+    if estado == "DELIVERED":
+        return "entregado"
+    if estado in FALLIDOS_INFOBIP:
+        return "fallido"
+    if estado in PENDIENTES_INFOBIP:
+        return "pendiente"
+    return "sin_reporte"
+
+
+def _nuevo_conteo():
+    return {"total": 0, "entregados": 0, "fallidos": 0, "pendientes": 0, "sin_reporte": 0,
+            "rechazados": 0, "no_entregados": 0, "costo": 0.0}
+
+
+_CAMPO = {"entregado": "entregados", "fallido": "fallidos", "pendiente": "pendientes", "sin_reporte": "sin_reporte"}
+
+
+def _sumar(c, sms):
+    c["total"] += 1
+    c[_CAMPO[_categoria(sms.estado)]] += 1
+    if sms.estado == "REJECTED":
+        c["rechazados"] += 1
+    elif sms.estado in ("UNDELIVERABLE", "EXPIRED"):
+        c["no_entregados"] += 1
+    c["costo"] += sms.precio
+
+
+def _cerrar(c):
+    c = _con_tasas(c)
+    c["costo"] = round(c["costo"])
+    c["costo_por_entrega"] = round(c["costo"] / c["entregados"], 2) if c["entregados"] else 0
+    return c
+
+
+def _percentil(valores, p):
+    if not valores:
+        return None
+    valores = sorted(valores)
+    return round(valores[min(int(len(valores) * p), len(valores) - 1)], 1)
+
+
+def obtener_dashboard_infobip(client, api_key, base_url, periodo="hoy", desde=None, hasta=None, campana=""):
+    """Totales, lotes, horas, operadores, errores y días con los SMS de Infobip."""
+    ini, fin = periodo_infobip(periodo, desde, hasta)
+    clave = (ini.strftime("%Y%m%d%H"), fin.strftime("%Y%m%d%H%M"), campana or "")
+    guardado = _agregado.get(clave)
     if guardado and time.time() - guardado[0] < CACHE_SEGUNDOS:
-        return horas, guardado[1]
-    hasta = datetime.now(COLOMBIA_TZ)
-    mensajes = consultar_logs_infobip(api_key, base_url, hasta - timedelta(hours=horas), hasta)
-    _mensajes_infobip[clave] = (time.time(), mensajes)
-    return horas, mensajes
+        return guardado[1]
 
+    mensajes, ventanas_con_error = infobip_logs.descargar(api_key, base_url, ini, fin)
+    bulks = {m.bulk_id for m in mensajes if m.bulk_id}
+    en_smslog = _datos_smslog_por_bulk(client, bulks) if client else {}
 
-def detalle_infobip(bulk_id):
-    """SMS de un lote desde la última consulta a Infobip (None si no está en caché)."""
-    for _, (_, mensajes) in sorted(_mensajes_infobip.items(), key=lambda x: -x[1][0]):
-        filas = [m for m in mensajes if m["bulk_id"] == bulk_id]
-        if filas:
-            return filas
-    return None
-
-
-def obtener_dashboard_infobip(client, api_key, base_url, horas=None, campana="") -> dict:
-    """Mismo formato que obtener_dashboard, con los SMS que reporta Infobip."""
-    horas, mensajes = mensajes_infobip(api_key, base_url, horas)
-    lotes = {}
+    total, destinos = _nuevo_conteo(), set()
+    lotes, horas, dias, operadores, errores = {}, {}, {}, {}, {}
+    entregados_5s = 0
     for m in mensajes:
-        lotes.setdefault(m["bulk_id"] or "(sin bulk_id)", []).append(m)
-    en_smslog = _datos_smslog_por_bulk(client, [b for b in lotes if b != "(sin bulk_id)"])
+        camp = en_smslog.get(m.bulk_id, ("", ""))[0] or ""
+        if campana and campana.lower() not in camp.lower():
+            continue
+        _sumar(total, m)
+        destinos.add(m.destino)
+        enviado = m.sent_at.astimezone(COLOMBIA_TZ) if m.sent_at else None
+        demora = (m.done_at - m.sent_at).total_seconds() if (m.done_at and m.sent_at) else None
+        if m.estado == "DELIVERED" and demora is not None and demora < 5:
+            entregados_5s += 1
+
+        lote = lotes.get(m.bulk_id)
+        if lote is None:
+            lote = lotes[m.bulk_id] = {**_nuevo_conteo(), "primero": enviado, "ultimo": enviado,
+                                       "operadores": {}, "sender": m.sender, "texto": m.texto}
+        _sumar(lote, m)
+        if enviado:
+            lote["primero"] = min(x for x in (lote["primero"], enviado) if x)
+            lote["ultimo"] = max(x for x in (lote["ultimo"], enviado) if x)
+        op = infobip_logs.operador(m.mcc_mnc)
+        lote["operadores"][op] = lote["operadores"].get(op, 0) + 1
+
+        if enviado:
+            _sumar(horas.setdefault(enviado.strftime("%Y-%m-%d %H:00"), _nuevo_conteo()), m)
+            _sumar(dias.setdefault(enviado.strftime("%Y-%m-%d"), _nuevo_conteo()), m)
+        o = operadores.setdefault(op, {**_nuevo_conteo(), "demoras": [], "mas_5min": 0})
+        _sumar(o, m)
+        if m.estado == "DELIVERED" and demora is not None:
+            o["demoras"].append(demora)
+            if demora > 300:
+                o["mas_5min"] += 1
+        if m.error and m.error != "NO_ERROR":
+            e = errores.setdefault(m.error, {"error": m.error, "descripcion": m.descripcion_error, "mensajes": 0,
+                                             "accion": infobip_logs.ACCIONES_ERROR.get(m.error, "—")})
+            e["mensajes"] += 1
 
     envios = []
-    for bulk_id, filas in lotes.items():
+    for bulk_id, lote in lotes.items():
         camp, usuario = en_smslog.get(bulk_id, ("", ""))
-        if campana and campana.lower() not in (camp or "").lower():
-            continue
-        enviados = [m["sent_at"] for m in filas if m["sent_at"]]
-        cambios = [m["done_at"] for m in filas if m["done_at"]]
         envios.append({
-            "bulk_id": bulk_id,
-            "campana": camp or "",
-            "usuario": usuario or "",
-            "en_smslog": bulk_id in en_smslog,
-            "fecha_envio": min(enviados).astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M") if enviados else "",
-            "ultima_actualizacion": max(cambios).astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M") if cambios else "",
-            "orden": int(min(enviados).timestamp()) if enviados else 0,
-            "sin_message_id": 0,
-            **_contar(filas),
+            **_cerrar({k: lote[k] for k in _nuevo_conteo()}),
+            "bulk_id": bulk_id or "(sin bulk_id)", "campana": camp or "", "usuario": usuario or "",
+            "en_smslog": bulk_id in en_smslog, "sender": lote["sender"], "texto": lote["texto"],
+            "operador_principal": max(lote["operadores"], key=lote["operadores"].get) if lote["operadores"] else "",
+            "fecha_envio": lote["primero"].strftime("%Y-%m-%d %H:%M") if lote["primero"] else "",
+            "ultima_actualizacion": lote["ultimo"].strftime("%Y-%m-%d %H:%M") if lote["ultimo"] else "",
+            "orden": int(lote["primero"].timestamp()) if lote["primero"] else 0,
         })
     envios.sort(key=lambda e: e["orden"], reverse=True)
-    incluidos = {e["bulk_id"] for e in envios}
-    filtrados = [m for m in mensajes if (m["bulk_id"] or "(sin bulk_id)") in incluidos]
 
-    por_hora, por_campana, errores = {}, {}, {}
-    for m in filtrados:
-        if m["sent_at"]:
-            por_hora.setdefault(m["sent_at"].astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:00"), []).append(m)
-        camp = en_smslog.get(m["bulk_id"], ("", ""))[0] or "(sin campaña en SmsLog)"
-        por_campana.setdefault(camp, []).append(m)
-        if m["estado"] == "FALLIDO":
-            errores[m["error"] or "(sin descripción)"] = errores.get(m["error"] or "(sin descripción)", 0) + 1
+    filas_operadores = []
+    for op, o in operadores.items():
+        demoras = o.pop("demoras")
+        filas_operadores.append({**_cerrar(o), "operador": op, "p50_seg": _percentil(demoras, 0.5),
+                                 "p95_seg": _percentil(demoras, 0.95)})
+    filas_operadores.sort(key=lambda x: -x["total"])
 
-    total = _contar(filtrados)
-    total["envios"] = len(envios)
-    total["sin_message_id"] = 0
-    total["no_registrados"] = sum(1 for e in envios if not e["en_smslog"])
+    total = _cerrar(total)
+    total.update(envios=len(envios), destinos_unicos=len(destinos), entregados_5s=entregados_5s,
+                 tasa_5s=_pct(entregados_5s, total["entregados"]), sin_message_id=0,
+                 no_registrados=sum(1 for e in envios if not e["en_smslog"]))
     ahora = datetime.now(COLOMBIA_TZ)
-    ultimo = max((m["sent_at"] for m in mensajes if m["sent_at"]), default=None)
-    return {
+    ultimo = mensajes[-1].sent_at if mensajes and mensajes[-1].sent_at else None
+    resultado = {
         "fuente": "infobip",
-        "desde": (ahora - timedelta(hours=horas)).strftime("%Y-%m-%d %H:%M"),
-        "hasta": ahora.strftime("%Y-%m-%d %H:%M"),
+        "desde": ini.strftime("%Y-%m-%d %H:%M"),
+        "hasta": min(fin, ahora).strftime("%Y-%m-%d %H:%M"),
         "total": total,
         "envios": envios,
-        "horas": [{"hora": h, **_contar(f)} for h, f in sorted(por_hora.items())],
-        "campanas": sorted(({"campana": c, "envios": len({m["bulk_id"] for m in f}), **_contar(f)}
-                            for c, f in por_campana.items()), key=lambda x: -x["total"])[:50],
-        "errores": [{"error": e, "mensajes": n} for e, n in sorted(errores.items(), key=lambda x: -x[1])[:10]],
+        "horas": [{"hora": h, **_cerrar(c)} for h, c in sorted(horas.items())],
+        "dias": [{"dia": d, **_cerrar(c)} for d, c in sorted(dias.items())],
+        "operadores": filas_operadores,
+        "errores": sorted(errores.values(), key=lambda e: -e["mensajes"])[:15],
+        "campanas": [],
+        "ventanas_con_error": ventanas_con_error,
         "ultimo_envio": ultimo.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M") if ultimo else None,
         "generado": ahora.strftime("%Y-%m-%d %H:%M:%S"),
     }
+    _agregado[clave] = (time.time(), resultado)
+    return resultado
+
+
+def detalle_infobip(api_key, base_url, bulk_id="", periodo="hoy", desde=None, hasta=None,
+                    estado="", operador="", error="", buscar="", pagina=1, todo=False):
+    """SMS de Infobip filtrados (del caché), de a FILAS_DETALLE por página (todo=True para el CSV)."""
+    ini, fin = periodo_infobip(periodo, desde, hasta)
+    mensajes, _ = infobip_logs.descargar(api_key, base_url, ini, fin)
+    buscar = (buscar or "").strip().lower()
+    filas = [m for m in mensajes
+             if (not bulk_id or m.bulk_id == bulk_id) and (not estado or m.estado == estado)
+             and (not operador or infobip_logs.operador(m.mcc_mnc) == operador) and (not error or m.error == error)
+             and (not buscar or buscar in f"{m.destino} {m.texto} {m.bulk_id}".lower())]
+    pagina = max(1, int(pagina or 1))
+    filas_pagina = filas if todo else filas[(pagina - 1) * FILAS_DETALLE:pagina * FILAS_DETALLE]
+
+    def fila(m):
+        demora = (m.done_at - m.sent_at).total_seconds() if (m.done_at and m.sent_at) else None
+        return {
+            "enviado": m.sent_at.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M:%S") if m.sent_at else "",
+            "entregado": m.done_at.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M:%S") if m.done_at else "",
+            "demora_seg": round(demora, 1) if demora is not None else None,
+            "bulk_id": m.bulk_id, "destino": m.destino, "sender": m.sender,
+            "operador": infobip_logs.operador(m.mcc_mnc), "estado": m.estado, "nombre_estado": m.nombre_estado,
+            "error": m.error, "descripcion_error": m.descripcion_error,
+            "accion": infobip_logs.ACCIONES_ERROR.get(m.error, "—") if m.error and m.error != "NO_ERROR" else "",
+            "precio": m.precio, "texto": m.texto, "message_id": m.message_id,
+        }
+    return {"total": len(filas), "pagina": pagina, "por_pagina": FILAS_DETALLE,
+            "filas": [fila(m) for m in filas_pagina]}
+
+
+def precargar_hoy(api_key, base_url):
+    """Para el job de fondo: mantiene en caché los SMS de hoy (solo pide las ventanas recientes)."""
+    ini, fin = periodo_infobip("hoy")
+    infobip_logs.descargar(api_key, base_url, ini, fin)
