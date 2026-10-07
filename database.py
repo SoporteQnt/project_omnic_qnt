@@ -110,6 +110,22 @@ def _ensure_programacion_campana_columns():
     db.session.commit()
 
 
+def _ensure_programacion_sms_columns():
+    """Agrega columnas nuevas a programaciones_sms si la tabla ya existía."""
+    inspector = inspect(db.engine)
+    if "programaciones_sms" not in inspector.get_table_names():
+        return
+
+    existing = {col["name"] for col in inspector.get_columns("programaciones_sms")}
+    migrations = {
+        "filas_excel": "ALTER TABLE programaciones_sms ADD COLUMN filas_excel TEXT",
+    }
+    for column, ddl in migrations.items():
+        if column not in existing:
+            db.session.execute(text(ddl))
+    db.session.commit()
+
+
 def _avisar_columnas_faltantes():
     """
     Compara cada modelo con su tabla y avisa de las columnas que faltan
@@ -140,6 +156,7 @@ def init_db(app):
         _ensure_auto_campaign_columns()
         _ensure_programacion_campana_columns()
         _ensure_ivr_cargue_columns()
+        _ensure_programacion_sms_columns()
         _avisar_columnas_faltantes()
 
 
@@ -485,6 +502,8 @@ class ProgramacionSms(db.Model):
     fecha_programada = db.Column(db.DateTime)
     hora_inicio = db.Column(db.String(5), default='08:00')
     fecha_fin = db.Column(db.String(10))
+    # Filas del Excel (JSON) cuando la base no sale de una consulta (issue #39).
+    filas_excel = db.Column(db.Text, nullable=True)
     fecha_ejecucion = db.Column(
         db.DateTime,
         nullable=True
