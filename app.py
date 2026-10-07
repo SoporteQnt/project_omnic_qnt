@@ -1167,8 +1167,13 @@ def _sms_filas_de_peticion(data):
     Filas de la base SMS según el origen elegido en pantalla: el Excel
     subido (excel_id) o la consulta. Devuelve (filas, origen, error_response);
     origen es la consulta o "Excel: <archivo>" (queda en SmsLog y en la
-    programación).
+    programación). El link de WhatsApp de pantalla (cambia cada día) va en
+    las filas con Id Mensaje WS que no traen Link.
     """
+    from services.sms_excel import aplicar_link_whatsapp
+
+    link_whatsapp = (data.get("link_whatsapp") or "").strip()
+    id_mensaje = (data.get("id_mensaje") or "").strip()
     excel_id = (data.get("excel_id") or "").strip()
     if excel_id:
         cache = _sms_excel_del_cache(excel_id)
@@ -1183,10 +1188,13 @@ def _sms_filas_de_peticion(data):
             if campana and not fila.get("Nombre Campaña"):
                 fila["Nombre Campaña"] = campana
             filas.append(fila)
+        aplicar_link_whatsapp(filas, link_whatsapp, id_mensaje)
         return filas, f"Excel: {cache['archivo']}", None
 
     query = (data.get("query") or "").strip()
     rows, error_response = _get_sms_rows(query)
+    if rows:
+        aplicar_link_whatsapp(rows, link_whatsapp, id_mensaje)
     return rows, query, error_response
 
 
@@ -1502,6 +1510,9 @@ def execute_sms_schedule(schedule_id: str):
                 if not fetched.get("success"):
                     raise SmsServiceError(fetched.get("message", "Error en consulta"))
                 filas = fetched["rows"]
+                if prog.link_whatsapp:
+                    from services.sms_excel import aplicar_link_whatsapp
+                    aplicar_link_whatsapp(filas, prog.link_whatsapp)
 
             resultado = enviar_sms_desde_filas(
                 filas,
@@ -1680,6 +1691,8 @@ def sms_programar_simple():
             fecha_programada=run_date.isoformat(),
             hora_inicio=run_date.strftime("%H:%M"),
             filas_excel=filas_excel,
+            # Con Excel el link ya va en las filas; con consulta se aplica al ejecutar.
+            link_whatsapp=None if filas_excel else ((data.get("link_whatsapp") or "").strip() or None),
         )
 
         from database import ProgramacionSms

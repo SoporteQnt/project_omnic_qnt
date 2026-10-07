@@ -163,6 +163,30 @@ def link_por_id_mensaje(id_mensaje) -> str:
     return ""
 
 
+def aplicar_link_whatsapp(filas, link, id_mensaje_pantalla="") -> int:
+    """
+    Link de WhatsApp (cambia cada día, se escribe con la campaña en pantalla)
+    en las filas cuyo Id Mensaje contiene WS y no traen Link. Si la fila no
+    trae Id Mensaje se usa el del mensaje elegido en pantalla. Modifica las
+    filas y devuelve cuántas completó.
+    """
+    link = (link or "").strip()
+    if not link:
+        return 0
+    completadas = 0
+    for fila in filas:
+        # Las consultas pueden traer 'link' o 'id_mensaje' con otro formato.
+        columnas = {_clave(k): k for k in fila}
+        col_link = columnas.get("link", "Link")
+        id_mensaje = fila.get(columnas.get("id_mensaje", "Id Mensaje"))
+        if _vacio(id_mensaje):
+            id_mensaje = id_mensaje_pantalla
+        if "WS" in str(id_mensaje or "").upper() and _vacio(fila.get(col_link)):
+            fila[col_link] = link
+            completadas += 1
+    return completadas
+
+
 def _texto(valor) -> str:
     """Valor de celda como texto para el SMS."""
     if _vacio(valor):

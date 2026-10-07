@@ -1026,7 +1026,8 @@ def guardar_programacion(
     fecha_programada: str = None,
     hora_inicio: str = None,
     fecha_fin: str = None,
-    filas_excel: str = None
+    filas_excel: str = None,
+    link_whatsapp: str = None
 ) -> int:
 
     try:
@@ -1050,7 +1051,8 @@ def guardar_programacion(
             fecha_programada=fecha_prog,
             hora_inicio=hora_inicio,
             fecha_fin=fecha_fin,
-            filas_excel=filas_excel
+            filas_excel=filas_excel,
+            link_whatsapp=link_whatsapp
         )
 
         db.session.add(nueva_programacion)

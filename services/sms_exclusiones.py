@@ -7,6 +7,7 @@ Cada regla aplica solo si la plantilla usa esa variable:
   1.2 Valor Oferta Esp / Valor Oferta Esp 2: sin valor → se excluye.
   1.3 Fecha de Pago / Fecha de Pago 2: sin valor → se excluye.
   1.4 Porcentaje / Porcentaje 2: sin valor → se excluye.
+  Link: sin valor → se excluye (p. ej. WS sin el link de WhatsApp del día).
 
 Sin Flask ni base de datos: funciones puras sobre las filas.
 """
@@ -24,6 +25,7 @@ VARIABLES_OBLIGATORIAS = {
     "Sin valor oferta": ("valor oferta esp", "valor oferta esp 2"),
     "Sin fecha de pago": ("fecha de pago", "fecha de pago 2"),
     "Sin porcentaje": ("porcentaje", "porcentaje 2"),
+    "Sin link": ("link",),
 }
 REGLA_BANCO = "Banco excluido"
 

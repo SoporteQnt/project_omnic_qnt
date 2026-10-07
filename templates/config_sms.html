@@ -413,6 +413,16 @@
           </div>
         </div>
 
+        <!-- LINK WHATSAPP (issue #37) -->
+        <div class="sms-field">
+          <label for="linkWhatsapp"><i class="fab fa-whatsapp"></i> Link WhatsApp <span class="badge" style="background:#E2E4EE;color:var(--text-secondary);font-size:0.7rem;">Opcional</span></label>
+          <input id="linkWhatsapp" class="form-control" placeholder="Link del día para los mensajes WS" value="">
+          <div class="sms-help">
+            <span>Cambia cada día. Va en <code>{{'{{'}}Link{{'}}'}}</code> de los clientes con Id Mensaje <code>WS</code> que no traen link.
+              Las recurrentes no lo guardan: sin link esos clientes se excluyen.</span>
+          </div>
+        </div>
+
         <input type="hidden" id="idMensajeHidden" value="">
 
         <!-- FLAG DUPLICADOS -->
@@ -683,6 +693,7 @@
       plantilla: plantillaEl.value.trim(),
       campana: campanaEl.value.trim(),
       usuario: usuarioEl.value.trim(),
+      link_whatsapp: document.getElementById('linkWhatsapp').value.trim(),
       confirmar_reenvio: confirmarReenvioEl.checked,
       id_mensaje: document.getElementById('idMensajeHidden').value || null
     };
@@ -1131,6 +1142,7 @@
   clearBtn.addEventListener('click', () => {
     queryEl.value = ''; plantillaEl.value = ''; campanaEl.value = ''; usuarioEl.value = '';
     limpiarExcel();
+    document.getElementById('linkWhatsapp').value = '';
     confirmarReenvioEl.checked = false;
     fechaProgramadaEl.value = ''; horaProgramadaEl.value = '08:00';
     esRecurrenteEl.checked = false; recurrenciaOpciones.style.display = 'none';
