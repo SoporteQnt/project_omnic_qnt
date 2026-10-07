@@ -7011,101 +7011,6 @@ def ivr_programacion_cancelar(prog_id):
 cargar_programaciones_ivr_al_iniciar()
 
 
-# ==================================================
-# 📊 FUNCIÓN: LEER DATOS DESDE SMSLOG
-# ==================================================
-
-def obtener_datos_desde_smslog(client, filtros=None):
-    """
-    Lee los datos del dashboard desde SmsLog (histórico permanente).
-    
-    Args:
-        client: Cliente de BigQuery
-        filtros: Dict con filtros opcionales (desde, hasta, campana)
-    
-    Returns:
-        Lista de envíos agrupados por bulkId con estadísticas
-    """
-    from google.cloud import bigquery
-    
-    if client is None:
-        logger.warning("⚠️ Cliente de BigQuery no disponible")
-        return []
-    
-    filtros = filtros or {}
-    
-    # Construir WHERE dinámico
-    clauses = ["bulk_id IS NOT NULL", "bulk_id != ''"]
-    parameters = []
-    
-    if filtros.get("desde"):
-        clauses.append("DATE(fecha_envio, 'America/Bogota') >= @desde")
-        parameters.append(bigquery.ScalarQueryParameter("desde", "DATE", filtros["desde"]))
-    
-    if filtros.get("hasta"):
-        clauses.append("DATE(fecha_envio, 'America/Bogota') <= @hasta")
-        parameters.append(bigquery.ScalarQueryParameter("hasta", "DATE", filtros["hasta"]))
-    
-    if filtros.get("campana"):
-        clauses.append("LOWER(campana) LIKE LOWER(@campana)")
-        parameters.append(bigquery.ScalarQueryParameter("campana", "STRING", f"%{filtros['campana']}%"))
-    
-    where = "WHERE " + " AND ".join(clauses)
-    
-    # Query: agrupar por bulkId
-    query = f"""
-        SELECT
-            bulk_id,
-            campana,
-            usuario,
-            MIN(fecha_envio) AS fecha_envio,
-            COUNT(*) AS total,
-            SUM(CASE WHEN resultado = 'ENTREGADO' THEN 1 ELSE 0 END) AS entregados,
-            SUM(CASE WHEN resultado = 'FALLIDO' THEN 1 ELSE 0 END) AS fallidos,
-            SUM(CASE WHEN resultado IN ('PENDIENTE', 'enviado', 'SIN_REPORTE', 'PENDING') THEN 1 ELSE 0 END) AS pendientes,
-            MIN(message_id) AS primer_message_id
-        FROM `{SMS_LOG_TABLE}`
-        {where}
-        GROUP BY bulk_id, campana, usuario
-        ORDER BY fecha_envio DESC
-        LIMIT 500
-    """
-    
-    try:
-        job_config = bigquery.QueryJobConfig(query_parameters=parameters)
-        resultados = list(client.query(query, job_config=job_config).result())
-        
-        envios = []
-        for row in resultados:
-            total = row.total or 0
-            entregados = row.entregados or 0
-            tasa = (entregados / total * 100) if total > 0 else 0
-            
-            envios.append({
-                "bulk_id": row.bulk_id,
-                "campana": row.campana or "",
-                "usuario": row.usuario or "",
-                "fecha_envio": row.fecha_envio.strftime("%Y-%m-%d %H:%M:%S") if row.fecha_envio else "",
-                "total": total,
-                "entregados": entregados,
-                "fallidos": row.fallidos or 0,
-                "pendientes": row.pendientes or 0,
-                "tasa_entrega": round(tasa, 2),
-                "precio_total": 0,
-                "detalles": [],
-                "estado_reporte": "completo"
-            })
-        
-        logger.info(f"✅ {len(envios)} envíos leídos desde SmsLog")
-        return envios
-        
-    except Exception as e:
-        logger.error(f"❌ Error leyendo SmsLog: {e}")
-        import traceback
-        traceback.print_exc()
-        return []
-
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -7359,121 +7264,48 @@ def dashboards_page():
 @app.route("/api/dashboards", methods=["GET"])
 def get_dashboards():
     """
-    Dashboard con datos desde SmsLog (histórico permanente).
+    Dashboard de SMS desde SmsLog (cálculos en dashboard_sms.py). Por defecto
+    las últimas 48 horas (?horas=N); o ?desde=AAAA-MM-DD&hasta=AAAA-MM-DD.
     """
+    from dashboard_sms import obtener_dashboard
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
     try:
-        logger.info("📊 Consultando dashboard desde SmsLog...")
-        
-        # Parámetros de filtros
-        search = request.args.get("search", "").strip().lower()
-        desde = request.args.get("desde", "").strip()
-        hasta = request.args.get("hasta", "").strip()
-        campana_filtro = request.args.get("campana", "").strip()
-        estado_filtro = request.args.get("estado", "").strip().lower()
-        page = int(request.args.get("page", 1))
-        per_page = int(request.args.get("per_page", 10))
-        orden = request.args.get("orden", "fecha_envio")
-        direccion = request.args.get("direccion", "desc").lower()
-        
-        # Leer desde SmsLog
-        envios = obtener_datos_desde_smslog(bq_client, {
-            "desde": desde or None,
-            "hasta": hasta or None,
-            "campana": campana_filtro or None,
-        })
-        
-        if not envios:
-            logger.warning("📭 No hay envíos en SmsLog")
-            return jsonify({
-                "success": True,
-                "data": {
-                    "total_envios": 0, "total_mensajes": 0,
-                    "entregados": 0, "fallidos": 0, "pendientes": 0,
-                    "tasa_entrega": 0, "envios": [],
-                    "paginacion": {"page": 1, "per_page": per_page, "total_registros": 0, "total_paginas": 0, "hay_siguiente": False, "hay_anterior": False},
-                    "filtros_aplicados": {"search": search, "desde": desde, "hasta": hasta, "campana": campana_filtro, "estado": estado_filtro},
-                    "opciones_filtros": {"campanas": [], "fechas": []},
-                    "ultima_actualizacion": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                }
-            })
-        
-        # Opciones de filtros
-        campanas_disponibles = sorted(list(set(e.get("campana", "") for e in envios if e.get("campana"))))
-        fechas_disponibles = sorted(list(set(e.get("fecha_envio", "")[:10] for e in envios if e.get("fecha_envio"))), reverse=True)
-        
-        # Aplicar filtros en memoria
-        envios_filtrados = envios
-        if search:
-            envios_filtrados = [e for e in envios_filtrados if (
-                search in e.get("bulk_id", "").lower() or
-                search in e.get("campana", "").lower() or
-                search in e.get("usuario", "").lower()
-            )]
-        if estado_filtro:
-            if estado_filtro == "entregado":
-                envios_filtrados = [e for e in envios_filtrados if e.get("entregados", 0) > 0]
-            elif estado_filtro == "fallido":
-                envios_filtrados = [e for e in envios_filtrados if e.get("fallidos", 0) > 0]
-            elif estado_filtro == "pendiente":
-                envios_filtrados = [e for e in envios_filtrados if e.get("pendientes", 0) > 0]
-        
-        # Ordenamiento
-        reverse = direccion == "desc"
-        if orden == "bulk_id":
-            envios_filtrados.sort(key=lambda x: x.get("bulk_id", ""), reverse=reverse)
-        elif orden == "campana":
-            envios_filtrados.sort(key=lambda x: x.get("campana", ""), reverse=reverse)
-        elif orden == "total":
-            envios_filtrados.sort(key=lambda x: x.get("total", 0), reverse=reverse)
-        elif orden == "tasa_entrega":
-            envios_filtrados.sort(key=lambda x: x.get("tasa_entrega", 0), reverse=reverse)
-        else:
-            envios_filtrados.sort(key=lambda x: x.get("fecha_envio", ""), reverse=reverse)
-        
-        # Paginación
-        total_registros = len(envios_filtrados)
-        total_paginas = (total_registros + per_page - 1) // per_page if per_page > 0 else 1
-        page = max(1, min(page, total_paginas)) if total_paginas > 0 else 1
-        inicio = (page - 1) * per_page
-        fin = inicio + per_page
-        envios_paginados = envios_filtrados[inicio:fin]
-        
-        # Totales
-        tf_mensajes = sum(e.get("total", 0) for e in envios_filtrados)
-        tf_entregados = sum(e.get("entregados", 0) for e in envios_filtrados)
-        tf_fallidos = sum(e.get("fallidos", 0) for e in envios_filtrados)
-        tf_pendientes = sum(e.get("pendientes", 0) for e in envios_filtrados)
-        tf_tasa = (tf_entregados / tf_mensajes * 100) if tf_mensajes > 0 else 0
-        
-        logger.info(f"✅ Dashboard: {len(envios_filtrados)} envíos desde SmsLog")
-        
-        return jsonify({
-            "success": True,
-            "data": {
-                "total_envios": len(envios_filtrados),
-                "total_mensajes": tf_mensajes,
-                "entregados": tf_entregados,
-                "fallidos": tf_fallidos,
-                "pendientes": tf_pendientes,
-                "tasa_entrega": round(tf_tasa, 2),
-                "envios": envios_paginados,
-                "paginacion": {
-                    "page": page, "per_page": per_page,
-                    "total_registros": total_registros, "total_paginas": total_paginas,
-                    "hay_siguiente": page < total_paginas,
-                    "hay_anterior": page > 1
-                },
-                "filtros_aplicados": {"search": search, "desde": desde, "hasta": hasta, "campana": campana_filtro, "estado": estado_filtro},
-                "opciones_filtros": {"campanas": campanas_disponibles, "fechas": fechas_disponibles[:30]},
-                "ultima_actualizacion": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            }
-        })
-        
-    except Exception as e:
-        logger.error(f"❌ Error en dashboard: {e}")
-        import traceback
-        traceback.print_exc()
-        return jsonify({"success": False, "message": str(e)}), 500
+        horas = request.args.get("horas", type=int)
+        if horas is not None and not 1 <= horas <= 24 * 31:
+            return jsonify({"success": False, "message": "Horas entre 1 y 744."}), 400
+        datos = obtener_dashboard(bq_client, horas=horas, desde=request.args.get("desde") or None,
+                                  hasta=request.args.get("hasta") or None, campana=request.args.get("campana") or "")
+        return jsonify({"success": True, **datos})
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    except Exception as exc:
+        logger.exception("Error en el dashboard de SMS")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/dashboards/actualizar-estados", methods=["POST"])
+def dashboards_actualizar_estados():
+    """Consulta ya a Infobip el estado de los SMS de las últimas 48 h (lo mismo que el polling)."""
+    from modo_prueba import es_copia_prueba
+    from services.sms_service import actualizar_estados_pendientes
+    if es_copia_prueba():
+        return jsonify({"success": False, "message": "En la copia de prueba no se actualizan estados (escribe en SmsLog)."}), 400
+    infobip = (CONFIG or load_config()).get("infobip", {})
+    api_key, base_url = infobip.get("api_key", "").strip(), infobip.get("base_url", "").strip()
+    if not api_key or not base_url:
+        return jsonify({"success": False, "message": "Falta la configuración de Infobip en config.json."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        resultado = actualizar_estados_pendientes(api_key=api_key, base_url=base_url, client=bq_client)
+        from dashboard_sms import _cache
+        _cache.clear()
+        log_activity(f"📨 Estados SMS actualizados a mano: {resultado}")
+        return jsonify({**resultado, "success": bool(resultado.get("success"))})
+    except Exception as exc:
+        logger.exception("Error actualizando estados SMS")
+        return jsonify({"success": False, "message": str(exc)}), 500
 # ==================================================
 # 📋 ENDPOINT: DETALLES DE UN BULKID
 # ==================================================
