@@ -33,8 +33,10 @@ POR_PAGINA = 1000
 MAX_PAGINAS_POR_VENTANA = 200
 FMT = "%Y-%m-%dT%H:%M:%S.000+0000"
 
+# precio es por parte (pricePerMessage); el costo del SMS es precio × partes
+# (messageCount: un SMS de más de 160 caracteres va en 2 o más partes).
 Sms = namedtuple("Sms", "message_id bulk_id sender destino sent_at done_at mcc_mnc estado nombre_estado "
-                        "error descripcion_error precio texto")
+                        "error descripcion_error precio texto partes moneda", defaults=(1, ""))
 
 OPERADORES = {
     "732101": "Claro", "732102": "Movistar", "732103": "Tigo/Une",
@@ -94,6 +96,8 @@ def _a_sms(log):
         descripcion_error=i(er.get("description") or ""),
         precio=float(pr.get("pricePerMessage") or 0),
         texto=i((ct.get("text") or "").replace("\n", " ")[:200]),
+        partes=int(log.get("messageCount") or 1),
+        moneda=i(pr.get("currency") or ""),
     )
 
 
