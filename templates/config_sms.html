@@ -527,6 +527,7 @@
       <div class="row"><span class="label"><i class="fas fa-times-circle" style="color:var(--danger);"></i> Inválidos</span><span class="value" id="valInvalidos">—</span></div>
       <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados hoy</span><span class="value" id="valDuplicados">—</span></div>
       <div class="row"><span class="label"><i class="fas fa-ban" style="color:var(--danger);"></i> Lista negra</span><span class="value" id="valBlacklist">—</span></div>
+      <div id="valExclusiones"></div>
       <div class="row" style="border-top:2px solid var(--primary);padding-top:8px;margin-top:4px;">
         <span class="label" style="font-weight:700;font-size:0.9rem;">📤 A ENVIAR</span>
         <span class="value" id="valAEnviar" style="font-size:1.2rem;color:var(--primary);font-weight:700;">—</span>
@@ -1014,6 +1015,10 @@
       document.getElementById('valDuplicados').textContent = validacionData.duplicados || 0;
       document.getElementById('valBlacklist').textContent = validacionData.blacklist || 0;
       document.getElementById('valAEnviar').textContent = validacionData.a_enviar || 0;
+      // Exclusiones del equipo SMS (#38): una fila por regla.
+      document.getElementById('valExclusiones').innerHTML = Object.entries(validacionData.excluidos_reglas || {})
+        .map(([regla, n]) => `<div class="row"><span class="label"><i class="fas fa-filter" style="color:var(--warning);"></i> ${escapeHtml(regla)}</span><span class="value">${n}</span></div>`)
+        .join('');
 
       statTotal.textContent = validacionData.total_consulta || 0;
       statValidos.textContent = validacionData.total_validos || 0;

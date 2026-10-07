@@ -249,7 +249,15 @@ def preparar_sms(rows: List[Dict], plantilla: str) -> Tuple[List[Dict], Dict]:
             f"Variables no encontradas en la consulta: {', '.join(missing)}. "
             "Verifique los nombres de las variables en la plantilla."
         )
-    
+
+    # Exclusiones del equipo de SMS (#38): bancos NO y filas sin el dato
+    # de una variable que usa la plantilla (oferta, fecha de pago, porcentaje).
+    from services.sms_exclusiones import aplicar_exclusiones
+    total_filas = len(rows)
+    rows, excluidos = aplicar_exclusiones(rows, variables)
+    if excluidos:
+        logger.info(f"🚫 Excluidos por reglas SMS: {excluidos}")
+
     seen = set()
     prepared = []
     invalid_numbers = 0
@@ -292,7 +300,9 @@ def preparar_sms(rows: List[Dict], plantilla: str) -> Tuple[List[Dict], Dict]:
             "invalid_numbers": invalid_numbers,
             "duplicates": len(rows) - invalid_numbers - len(prepared),
             "empty_variables": empty_variables,
-            "total_validos": len(prepared)
+            "total_validos": len(prepared),
+            "total_filas": total_filas,
+            "excluidos_reglas": excluidos,
         }
 
 

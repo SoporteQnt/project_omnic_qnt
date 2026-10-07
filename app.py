@@ -1397,6 +1397,7 @@ def sms_validar():
             "invalidos": details.get("invalid_numbers", 0),
             "duplicados": len(duplicates),
             "blacklist": len(blocked),
+            "excluidos_reglas": details.get("excluidos_reglas", {}),
             "a_enviar": len(allowed),
             "preview": preview_mensajes
         })
