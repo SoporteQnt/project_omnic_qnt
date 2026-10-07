@@ -131,7 +131,8 @@ def _traer_ventana(session, url, desde, hasta):
         lote = data.get("results") or []
         salida.extend(_a_sms(log) for log in lote)
         cursor = (data.get("cursor") or {}).get("nextCursor")
-        if not cursor or not lote:
+        # Infobip a veces manda una página vacía con nextCursor: se sigue hasta que no haya cursor.
+        if not cursor:
             break
     return salida
 
