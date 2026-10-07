@@ -1429,6 +1429,10 @@ def execute_sms_schedule(schedule_id: str):
             db.session.commit()
 
             logger_sms.info(f"✅ SMS {tipo.capitalize()} enviado: #{prog.id}")
+            registro = resultado.get("registro_smslog") or {}
+            if registro.get("errores"):
+                log_activity(f"⚠️ SMS programado #{prog.id}: solo {registro.get('guardados', 0)} de "
+                             f"{registro.get('total', 0)} SMS quedaron en SmsLog ({registro['errores'][0]})", "WARNING")
             log_gui_action("SMS programado ejecutado", programacion=str(prog.id))
 
         except Exception as exc:

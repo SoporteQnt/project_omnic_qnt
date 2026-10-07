@@ -40,6 +40,11 @@ MAX_REINTENTOS = 2
 POLLING_BATCH_SIZE = 1000
 POLLING_MAX_HOURS = 48  # Solo consultar mensajes de las últimas 48h
 
+# SmsLog se guarda en INSERTs de esta cantidad de filas: cada fila lleva 14
+# parámetros y BigQuery no acepta tantos parámetros en una sola consulta (un
+# envío grande se quedaba sin registrar).
+SMS_LOG_FILAS_POR_INSERT = 500
+
 
 class SmsServiceError(Exception):
     """Error que se puede mostrar de forma segura en la interfaz."""
@@ -508,20 +513,26 @@ def enviar_sms_desde_filas(
     for result in failed:
         errores.append(result.get("message", "Error desconocido"))
     
-    # Guardar en SmsLog
+    # Guardar en SmsLog (por partes). Un error aquí no deshace el envío, pero
+    # queda en el resultado para que se vea: sin registro no hay seguimiento.
+    registro_smslog = {"total": len(prepared), "guardados": 0, "errores": []}
     if client and prepared:
         try:
-            guardar_sms_log(
-                client, prepared, 
-                campaign=campaign, 
+            registro_smslog = guardar_sms_log(
+                client, prepared,
+                campaign=campaign,
                 usuario=usuario,
-                bulk_ids=bulk_ids, 
-                reenvios=set(), 
-                status="PENDIENTE",  # 🔥 MODIFICADO: Estado inicial
+                bulk_ids=bulk_ids,
+                reenvios=set(),
+                status="PENDIENTE",
                 plantilla=plantilla
             )
         except Exception as e:
-            logger.error(f"Error guardando logs: {e}")
+            logger.error(f"❌ Error guardando SmsLog: {e}")
+            registro_smslog["errores"].append(str(e)[:300])
+    if registro_smslog["errores"]:
+        logger.error(f"❌ SmsLog: {registro_smslog['guardados']} de {registro_smslog['total']} SMS registrados. "
+                     f"Errores: {registro_smslog['errores'][:3]}")
     
     enviados = len(successful) * batch_size  # Aproximado
     fallidos = len(failed) * batch_size
@@ -538,7 +549,8 @@ def enviar_sms_desde_filas(
         "bulk_ids": bulk_ids,
         "errores": errores[:10],
         "details": details,
-        "archivo_guardado": "bulk_ids_registrados.txt" if bulk_ids else None
+        "archivo_guardado": "bulk_ids_registrados.txt" if bulk_ids else None,
+        "registro_smslog": registro_smslog,
     }
 
 
@@ -631,10 +643,11 @@ def guardar_sms_log(
     reenvios: set, 
     status: str, 
     plantilla: str = ""
-) -> None:
+) -> Dict:
     """
-    🔥 MODIFICADO: Ahora incluye message_id individual.
-    Guarda registros en SmsLog vía INSERT (query job, no streaming insert).
+    Guarda los SMS en SmsLog (INSERT por query job, no streaming insert), en
+    partes de SMS_LOG_FILAS_POR_INSERT filas. Si una parte falla sigue con
+    las demás y lo devuelve: {"total", "guardados", "errores": [...]}.
     """
     from google.cloud import bigquery
 
@@ -642,7 +655,16 @@ def guardar_sms_log(
     bulk_id = bulk_ids[0] if bulk_ids else None
 
     if not mensajes or not client:
-        return
+        return {"total": len(mensajes or []), "guardados": 0, "errores": []}
+    if len(mensajes) > SMS_LOG_FILAS_POR_INSERT:
+        resumen = {"total": len(mensajes), "guardados": 0, "errores": []}
+        for i in range(0, len(mensajes), SMS_LOG_FILAS_POR_INSERT):
+            parte = guardar_sms_log(client, mensajes[i:i + SMS_LOG_FILAS_POR_INSERT], campaign=campaign,
+                                    usuario=usuario, bulk_ids=bulk_ids, reenvios=reenvios,
+                                    status=status, plantilla=plantilla)
+            resumen["guardados"] += parte["guardados"]
+            resumen["errores"] += parte["errores"]
+        return resumen
 
     insert_sql = f"""
         INSERT INTO `{SMS_LOG_TABLE}` (
@@ -684,8 +706,10 @@ def guardar_sms_log(
     try:
         client.query(insert_sql, job_config=job_config).result()
         logger.info(f"✅ {len(mensajes)} registros guardados en SmsLog (vía query job)")
+        return {"total": len(mensajes), "guardados": len(mensajes), "errores": []}
     except Exception as e:
-        logger.error(f"Error guardando logs: {e}")
+        logger.error(f"❌ Error guardando {len(mensajes)} SMS en SmsLog: {e}")
+        return {"total": len(mensajes), "guardados": 0, "errores": [str(e)[:300]]}
 
 
 # ==================================================
