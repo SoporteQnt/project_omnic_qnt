@@ -72,6 +72,14 @@
     </div>
     <div><label for="dsDesde">Desde</label><input type="date" id="dsDesde" class="form-control form-control-sm"></div>
     <div><label for="dsHasta">Hasta</label><input type="date" id="dsHasta" class="form-control form-control-sm"></div>
+    <div>
+      <label for="dsFuente">Fuente</label>
+      <select id="dsFuente" class="form-control form-control-sm" title="Automática: API de Infobip si el periodo cabe en 48 horas; si no, SmsLog">
+        <option value="">Automática</option>
+        <option value="infobip">API Infobip (48 h)</option>
+        <option value="smslog">SmsLog (histórico)</option>
+      </select>
+    </div>
     <div><label for="dsCampana">Campaña</label><input id="dsCampana" class="form-control form-control-sm" placeholder="Contiene…"></div>
     <button type="button" class="btn btn-primary btn-sm" id="dsActualizar"><i class="fas fa-sync-alt"></i> Actualizar</button>
     <button type="button" class="btn btn-outline-secondary btn-sm" id="dsEstados" title="Consulta ya a Infobip el estado de los SMS de las últimas 48 h">
@@ -84,7 +92,9 @@
 </div>
 
 <template id="dsPlantilla">
+  <div class="ds-aviso" id="avisoFuente" style="display:none;"></div>
   <div class="ds-aviso" id="avisoSinDatos" style="display:none;"></div>
+  <div class="ds-aviso" id="avisoNoRegistrados" style="display:none;"></div>
   <div class="ds-aviso" id="avisoSinId" style="display:none;"></div>
 
   <div class="ds-hero">
@@ -286,7 +296,8 @@
 
   function pintarEnvios() {
     tabla($('tEnvios'), [['orden', 'Fecha', (v, f) => f.fecha_envio], ['bulk_id', 'Bulk ID'], ['campana', 'Campaña', v => v || '—'], ['usuario', 'Usuario', v => v || '—'],
-      ...COLS_ESTADO, ['ultima_actualizacion', 'Últ. estado', v => v || '—'], ['ver', '', botonVer]],
+      ...COLS_ESTADO, ['ultima_actualizacion', 'Últ. estado', v => v || '—'],
+      ...(datos.fuente === 'infobip' ? [['en_smslog', 'En SmsLog', v => v ? 'Sí' : 'No']] : []), ['ver', '', botonVer]],
       filasEnvios(), {
         ordenar: c => { if (c === 'ver') return; orden = { col: c, desc: orden.col === c ? !orden.desc : true }; pintarEnvios(); },
         seleccion: e => e.bulk_id === detalleBulk, vacio: 'No hay envíos en el periodo.',
@@ -302,7 +313,8 @@
     $('tDetalle').innerHTML = '';
     $('detalleCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
-      const d = await leerJson(await fetch(`/api/dashboards/detalles/${encodeURIComponent(e.bulk_id)}`));
+      const fuente = datos && datos.fuente === 'infobip' ? '?fuente=infobip' : '';
+      const d = await leerJson(await fetch(`/api/dashboards/detalles/${encodeURIComponent(e.bulk_id)}${fuente}`));
       if (!d.success) throw new Error(d.message || 'No se pudo leer el detalle');
       detalle = d.detalles || [];
       $('detalleSub').textContent = `${e.campana || 'Sin campaña'} · ${e.usuario || 'sin usuario'} · ${num(detalle.length)} SMS`;
@@ -351,7 +363,12 @@
     avisoVacio.style.display = d.total.total ? 'none' : '';
     avisoVacio.textContent = `No hay SMS entre ${d.desde} y ${d.hasta}.` + (d.ultimo_envio ? ` El último SMS registrado es del ${d.ultimo_envio}.` : '');
     const avisoId = $('avisoSinId');
-    avisoId.style.display = d.total.sin_message_id ? '' : 'none';
+    avisoId.style.display = d.fuente === 'smslog' && d.total.sin_message_id ? '' : 'none';
+    $('avisoFuente').style.display = d.aviso_fuente ? '' : 'none';
+    $('avisoFuente').textContent = d.aviso_fuente || '';
+    $('avisoNoRegistrados').style.display = d.total.no_registrados ? '' : 'none';
+    $('avisoNoRegistrados').textContent = `${num(d.total.no_registrados)} envío(s) están en Infobip pero no en SmsLog: ` +
+      'se enviaron, pero no quedaron registrados en la app (sin campaña ni usuario).';
     avisoId.textContent = `${num(d.total.sin_message_id)} SMS del periodo se guardaron sin message_id (versión anterior del envío). ` +
       'El polling los busca por lote y teléfono solo dentro de las 48 horas; después quedan "Sin reporte".';
     pintarKpis(d.total);
@@ -367,6 +384,7 @@
     if (filtro.horas) p.set('horas', filtro.horas);
     else { p.set('desde', $('dsDesde').value); p.set('hasta', $('dsHasta').value || $('dsDesde').value); }
     if ($('dsCampana').value.trim()) p.set('campana', $('dsCampana').value.trim());
+    if ($('dsFuente').value) p.set('fuente', $('dsFuente').value);
     return p;
   }
 
@@ -376,7 +394,8 @@
       const d = await leerJson(await fetch('/api/dashboards?' + params()));
       if (!d.success) throw new Error(d.message || 'Error leyendo el dashboard');
       pintar(d);
-      $('dsEstado').textContent = `${d.desde} a ${d.hasta} · actualizado ${d.generado.slice(11, 16)} · se actualiza cada minuto`;
+      const fuente = d.fuente === 'infobip' ? 'API de Infobip' : 'SmsLog';
+      $('dsEstado').textContent = `Fuente: ${fuente} · ${d.desde} a ${d.hasta} · actualizado ${d.generado.slice(11, 16)} · se actualiza cada minuto`;
     } catch (err) {
       $('dsEstado').textContent = '❌ ' + err.message;
       if (!silencioso) showToast(err.message, 'danger');
@@ -411,6 +430,7 @@
     cargar();
   }));
   $('dsCampana').addEventListener('change', () => cargar());
+  $('dsFuente').addEventListener('change', () => cargar());
   $('dsActualizar').addEventListener('click', () => cargar());
   $('dsEstados').addEventListener('click', actualizarEstados);
   cargar();

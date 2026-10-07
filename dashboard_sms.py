@@ -125,6 +125,7 @@ def obtener_dashboard(client, horas=None, desde=None, hasta=None, campana="") ->
     total["envios"] = len(envios)
     total["sin_message_id"] = sum(e["sin_message_id"] for e in envios)
     resultado = {
+        "fuente": "smslog",
         "desde": inicio.strftime("%Y-%m-%d %H:%M"),
         "hasta": min(fin, datetime.now(COLOMBIA_TZ)).strftime("%Y-%m-%d %H:%M"),
         "total": total,
@@ -137,3 +138,115 @@ def obtener_dashboard(client, horas=None, desde=None, hasta=None, campana="") ->
     }
     _cache[clave] = (time.time(), resultado)
     return resultado
+
+
+# ==================== FUENTE: API DE INFOBIP ====================
+# Los SMS de las últimas 48 horas salen de los logs de Infobip (lo que de
+# verdad se envió) y se cruzan con SmsLog por bulk_id para traer campaña y
+# usuario. Un envío de Infobip que no está en SmsLog se marca: no quedó
+# registrado al enviar.
+
+_ESTADO_INFOBIP = {"ENTREGADO": "entregado", "FALLIDO": "fallido", "PENDIENTE": "pendiente"}
+_mensajes_infobip = {}  # clave de rango -> (momento, mensajes), para el detalle por envío
+
+
+def _contar(mensajes):
+    fila = {"total": len(mensajes), "entregados": 0, "fallidos": 0, "pendientes": 0, "sin_reporte": 0}
+    campo = {"entregado": "entregados", "fallido": "fallidos", "pendiente": "pendientes", "sin_reporte": "sin_reporte"}
+    for m in mensajes:
+        fila[campo[_ESTADO_INFOBIP.get(m["estado"], "sin_reporte")]] += 1
+    return _con_tasas(fila)
+
+
+def _datos_smslog_por_bulk(client, bulk_ids):
+    """{bulk_id: (campana, usuario)} de SmsLog para los lotes dados."""
+    if not bulk_ids:
+        return {}
+    sql = f"""
+      SELECT bulk_id, ANY_VALUE(campana) AS campana, ANY_VALUE(usuario) AS usuario
+      FROM `{TABLA_SMS_LOG}` WHERE bulk_id IN UNNEST(@bulks) GROUP BY bulk_id"""
+    config = bigquery.QueryJobConfig(query_parameters=[bigquery.ArrayQueryParameter("bulks", "STRING", list(bulk_ids))])
+    return {f["bulk_id"]: (f["campana"], f["usuario"]) for f in client.query(sql, job_config=config).result()}
+
+
+def mensajes_infobip(api_key, base_url, horas):
+    """SMS de Infobip de las últimas `horas` (máximo 48), con caché corto."""
+    from services.sms_service import INFOBIP_LOGS_MAX_HORAS, consultar_logs_infobip
+    horas = min(int(horas or HORAS_POR_DEFECTO), INFOBIP_LOGS_MAX_HORAS)
+    clave = horas
+    guardado = _mensajes_infobip.get(clave)
+    if guardado and time.time() - guardado[0] < CACHE_SEGUNDOS:
+        return horas, guardado[1]
+    hasta = datetime.now(COLOMBIA_TZ)
+    mensajes = consultar_logs_infobip(api_key, base_url, hasta - timedelta(hours=horas), hasta)
+    _mensajes_infobip[clave] = (time.time(), mensajes)
+    return horas, mensajes
+
+
+def detalle_infobip(bulk_id):
+    """SMS de un lote desde la última consulta a Infobip (None si no está en caché)."""
+    for _, (_, mensajes) in sorted(_mensajes_infobip.items(), key=lambda x: -x[1][0]):
+        filas = [m for m in mensajes if m["bulk_id"] == bulk_id]
+        if filas:
+            return filas
+    return None
+
+
+def obtener_dashboard_infobip(client, api_key, base_url, horas=None, campana="") -> dict:
+    """Mismo formato que obtener_dashboard, con los SMS que reporta Infobip."""
+    horas, mensajes = mensajes_infobip(api_key, base_url, horas)
+    lotes = {}
+    for m in mensajes:
+        lotes.setdefault(m["bulk_id"] or "(sin bulk_id)", []).append(m)
+    en_smslog = _datos_smslog_por_bulk(client, [b for b in lotes if b != "(sin bulk_id)"])
+
+    envios = []
+    for bulk_id, filas in lotes.items():
+        camp, usuario = en_smslog.get(bulk_id, ("", ""))
+        if campana and campana.lower() not in (camp or "").lower():
+            continue
+        enviados = [m["sent_at"] for m in filas if m["sent_at"]]
+        cambios = [m["done_at"] for m in filas if m["done_at"]]
+        envios.append({
+            "bulk_id": bulk_id,
+            "campana": camp or "",
+            "usuario": usuario or "",
+            "en_smslog": bulk_id in en_smslog,
+            "fecha_envio": min(enviados).astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M") if enviados else "",
+            "ultima_actualizacion": max(cambios).astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M") if cambios else "",
+            "orden": int(min(enviados).timestamp()) if enviados else 0,
+            "sin_message_id": 0,
+            **_contar(filas),
+        })
+    envios.sort(key=lambda e: e["orden"], reverse=True)
+    incluidos = {e["bulk_id"] for e in envios}
+    filtrados = [m for m in mensajes if (m["bulk_id"] or "(sin bulk_id)") in incluidos]
+
+    por_hora, por_campana, errores = {}, {}, {}
+    for m in filtrados:
+        if m["sent_at"]:
+            por_hora.setdefault(m["sent_at"].astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:00"), []).append(m)
+        camp = en_smslog.get(m["bulk_id"], ("", ""))[0] or "(sin campaña en SmsLog)"
+        por_campana.setdefault(camp, []).append(m)
+        if m["estado"] == "FALLIDO":
+            errores[m["error"] or "(sin descripción)"] = errores.get(m["error"] or "(sin descripción)", 0) + 1
+
+    total = _contar(filtrados)
+    total["envios"] = len(envios)
+    total["sin_message_id"] = 0
+    total["no_registrados"] = sum(1 for e in envios if not e["en_smslog"])
+    ahora = datetime.now(COLOMBIA_TZ)
+    ultimo = max((m["sent_at"] for m in mensajes if m["sent_at"]), default=None)
+    return {
+        "fuente": "infobip",
+        "desde": (ahora - timedelta(hours=horas)).strftime("%Y-%m-%d %H:%M"),
+        "hasta": ahora.strftime("%Y-%m-%d %H:%M"),
+        "total": total,
+        "envios": envios,
+        "horas": [{"hora": h, **_contar(f)} for h, f in sorted(por_hora.items())],
+        "campanas": sorted(({"campana": c, "envios": len({m["bulk_id"] for m in f}), **_contar(f)}
+                            for c, f in por_campana.items()), key=lambda x: -x["total"])[:50],
+        "errores": [{"error": e, "mensajes": n} for e, n in sorted(errores.items(), key=lambda x: -x[1])[:10]],
+        "ultimo_envio": ultimo.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M") if ultimo else None,
+        "generado": ahora.strftime("%Y-%m-%d %H:%M:%S"),
+    }

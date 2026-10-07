@@ -7264,19 +7264,35 @@ def dashboards_page():
 @app.route("/api/dashboards", methods=["GET"])
 def get_dashboards():
     """
-    Dashboard de SMS desde SmsLog (cálculos en dashboard_sms.py). Por defecto
-    las últimas 48 horas (?horas=N); o ?desde=AAAA-MM-DD&hasta=AAAA-MM-DD.
+    Dashboard de SMS (cálculos en dashboard_sms.py). Por defecto las últimas 48
+    horas (?horas=N) o ?desde=AAAA-MM-DD&hasta=AAAA-MM-DD.
+    ?fuente=infobip: logs de la API de Infobip (máximo 48 h) cruzados con SmsLog.
+    ?fuente=smslog: solo SmsLog. Sin fuente: Infobip si el rango cabe en 48 h;
+    si Infobip no responde, SmsLog con un aviso.
     """
-    from dashboard_sms import obtener_dashboard
+    from dashboard_sms import obtener_dashboard, obtener_dashboard_infobip
+    from services.sms_service import INFOBIP_LOGS_MAX_HORAS, SmsServiceError
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
     try:
         horas = request.args.get("horas", type=int)
         if horas is not None and not 1 <= horas <= 24 * 31:
             return jsonify({"success": False, "message": "Horas entre 1 y 744."}), 400
-        datos = obtener_dashboard(bq_client, horas=horas, desde=request.args.get("desde") or None,
-                                  hasta=request.args.get("hasta") or None, campana=request.args.get("campana") or "")
-        return jsonify({"success": True, **datos})
+        desde, hasta = request.args.get("desde") or None, request.args.get("hasta") or None
+        campana = request.args.get("campana") or ""
+        fuente = request.args.get("fuente") or ("infobip" if not desde and (horas or 48) <= INFOBIP_LOGS_MAX_HORAS else "smslog")
+        aviso = ""
+        if fuente == "infobip":
+            infobip = (CONFIG or load_config()).get("infobip", {})
+            try:
+                datos = obtener_dashboard_infobip(bq_client, infobip.get("api_key", "").strip(),
+                                                  infobip.get("base_url", "").strip().rstrip("/"), horas, campana)
+                return jsonify({"success": True, **datos})
+            except SmsServiceError as exc:
+                logger.warning(f"⚠️ Dashboard SMS: Infobip no respondió, se usa SmsLog ({exc})")
+                aviso = f"No se pudo leer Infobip ({exc}). Se muestran los datos de SmsLog."
+        datos = obtener_dashboard(bq_client, horas=horas, desde=desde, hasta=hasta, campana=campana)
+        return jsonify({"success": True, **datos, "aviso_fuente": aviso})
     except ValueError:
         return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
     except Exception as exc:
@@ -7313,8 +7329,18 @@ def dashboards_actualizar_estados():
 @app.route("/api/dashboards/detalles/<path:bulk_id>", methods=["GET"])
 def get_detalles_dashboard(bulk_id):
     """
-    Devuelve todos los detalles de un bulkId leyendo desde SmsLog.
+    Devuelve todos los detalles de un bulkId leyendo desde SmsLog
+    (?fuente=infobip: desde la última consulta a los logs de Infobip).
     """
+    if request.args.get("fuente") == "infobip":
+        from dashboard_sms import detalle_infobip
+        filas = detalle_infobip(bulk_id)
+        if filas is not None:
+            detalles = [{"telefono": m["telefono"], "message_id": m["message_id"], "estado": m["estado"],
+                         "sent_at": m["sent_at"].isoformat() if m["sent_at"] else "",
+                         "done_at": m["done_at"].isoformat() if m["done_at"] else "",
+                         "error": m["error"], "precio": m["precio"]} for m in filas]
+            return jsonify({"success": True, "detalles": detalles, "total_detalles": len(detalles)})
     try:
         from google.cloud import bigquery
         
