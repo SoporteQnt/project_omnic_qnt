@@ -30,3 +30,9 @@ config.json
 
 # Archivos subidos (audios de programaciones IVR, bases): no van en git
 uploads/
+
+# Salidas de PRUEBA.PY (reporte de Infobip): datos personales de clientes, no van en git
+logs_*.json
+logs_*.csv
+reporte_*.html
+historico.csv

@@ -140,214 +140,195 @@ def obtener_dashboard(client, horas=None, desde=None, hasta=None, campana="") ->
     return resultado
 
 
-# ==================== FUENTE: API DE INFOBIP ====================
-# Todos los SMS de la cuenta (cientos de miles al día), descargados por
-# infobip_logs.py como en reporte_qnt.py. Se cruzan con SmsLog por bulk_id
-# para mostrar campaña y usuario de los envíos hechos desde la app.
+# ==================== FUENTE: SMS DE INFOBIP EN BIGQUERY ====================
+# Todos los SMS de la cuenta, copiados de Infobip a Temporal.SmsInfobip por
+# infobip_sync.py (job sms_infobip_sync). El dashboard lee la tabla: abre en
+# segundos, sirve para cualquier rango y guarda historia (Infobip solo ~2 días).
+# Se cruzan con SmsLog por bulk_id para campaña y usuario ("desde la app").
 
+from infobip_sync import TABLA as TABLA_SMS_INFOBIP
 import infobip_logs
 
-FALLIDOS_INFOBIP = ("REJECTED", "UNDELIVERABLE", "EXPIRED")
-PENDIENTES_INFOBIP = ("PENDING", "ACCEPTED")
 FILAS_DETALLE = 500
-_agregado = {}  # (desde, hasta, campaña) -> (momento, resultado)
+MAX_FILAS_CSV = 300000
 
+_CATEGORIA_INFOBIP = """
+  CASE
+    WHEN estado = 'DELIVERED' THEN 'entregado'
+    WHEN estado IN ('REJECTED', 'UNDELIVERABLE', 'EXPIRED') THEN 'fallido'
+    WHEN estado IN ('PENDING', 'ACCEPTED') THEN 'pendiente'
+    ELSE 'sin_reporte'
+  END"""
 
-def _datos_smslog_por_bulk(client, bulk_ids):
-    """{bulk_id: (campana, usuario)} de SmsLog para los lotes dados."""
-    if not bulk_ids:
-        return {}
-    sql = f"""
-      SELECT bulk_id, ANY_VALUE(campana) AS campana, ANY_VALUE(usuario) AS usuario
-      FROM `{TABLA_SMS_LOG}` WHERE bulk_id IN UNNEST(@bulks) GROUP BY bulk_id"""
-    config = bigquery.QueryJobConfig(query_parameters=[bigquery.ArrayQueryParameter("bulks", "STRING", list(bulk_ids))])
-    return {f["bulk_id"]: (f["campana"], f["usuario"]) for f in client.query(sql, job_config=config).result()}
+_BASE_INFOBIP = f"""
+  SELECT s.*, {_CATEGORIA_INFOBIP} AS categoria, l.campana, l.usuario, l.bulk_id IS NOT NULL AS en_smslog,
+         TIMESTAMP_DIFF(s.done_at, s.sent_at, MILLISECOND) / 1000 AS demora
+  FROM `{TABLA_SMS_INFOBIP}` s
+  LEFT JOIN (SELECT bulk_id, ANY_VALUE(campana) AS campana, ANY_VALUE(usuario) AS usuario
+             FROM `{TABLA_SMS_LOG}` WHERE IFNULL(bulk_id, '') != '' GROUP BY bulk_id) l USING (bulk_id)
+  WHERE s.sent_at >= @desde AND s.sent_at < @hasta
+    AND (@campana = '' OR LOWER(IFNULL(l.campana, '')) LIKE CONCAT('%', LOWER(@campana), '%'))"""
+
+_CONTEOS_INFOBIP = """
+  COUNT(*) AS total,
+  COUNTIF(categoria = 'entregado') AS entregados,
+  COUNTIF(categoria = 'fallido') AS fallidos,
+  COUNTIF(categoria = 'pendiente') AS pendientes,
+  COUNTIF(categoria = 'sin_reporte') AS sin_reporte,
+  COUNTIF(estado = 'REJECTED') AS rechazados,
+  COUNTIF(estado IN ('UNDELIVERABLE', 'EXPIRED')) AS no_entregados,
+  ROUND(SUM(IFNULL(precio, 0))) AS costo"""
+
+CONSULTAS_INFOBIP = {
+    "total": f"""
+      SELECT {_CONTEOS_INFOBIP}, COUNT(DISTINCT destino) AS destinos_unicos,
+        COUNTIF(categoria = 'entregado' AND demora < 5) AS entregados_5s,
+        COUNT(DISTINCT bulk_id) AS envios, COUNT(DISTINCT IF(en_smslog, bulk_id, NULL)) AS desde_app,
+        FORMAT_TIMESTAMP('%Y-%m-%d %H:%M', MAX(sent_at), 'America/Bogota') AS ultimo_envio
+      FROM ({_BASE_INFOBIP})""",
+    "envios": f"""
+      SELECT IFNULL(NULLIF(bulk_id, ''), '(sin bulk_id)') AS bulk_id, {_CONTEOS_INFOBIP},
+        ANY_VALUE(campana) AS campana, ANY_VALUE(usuario) AS usuario, LOGICAL_OR(en_smslog) AS en_smslog,
+        ANY_VALUE(sender) AS sender, ANY_VALUE(texto) AS texto,
+        APPROX_TOP_COUNT(operador, 1)[OFFSET(0)].value AS operador_principal,
+        FORMAT_TIMESTAMP('%Y-%m-%d %H:%M', MIN(sent_at), 'America/Bogota') AS fecha_envio,
+        FORMAT_TIMESTAMP('%Y-%m-%d %H:%M', MAX(sent_at), 'America/Bogota') AS ultima_actualizacion,
+        UNIX_SECONDS(MIN(sent_at)) AS orden
+      FROM ({_BASE_INFOBIP})
+      GROUP BY 1 ORDER BY orden DESC LIMIT 2000""",
+    "horas": f"""
+      SELECT FORMAT_TIMESTAMP('%Y-%m-%d %H:00', sent_at, 'America/Bogota') AS hora, {_CONTEOS_INFOBIP}
+      FROM ({_BASE_INFOBIP}) GROUP BY 1 ORDER BY 1""",
+    "dias": f"""
+      SELECT FORMAT_TIMESTAMP('%Y-%m-%d', sent_at, 'America/Bogota') AS dia, {_CONTEOS_INFOBIP}
+      FROM ({_BASE_INFOBIP}) GROUP BY 1 ORDER BY 1""",
+    "operadores": f"""
+      SELECT IFNULL(operador, 'Desconocido') AS operador, {_CONTEOS_INFOBIP},
+        APPROX_QUANTILES(IF(categoria = 'entregado', demora, NULL), 100)[OFFSET(50)] AS p50_seg,
+        APPROX_QUANTILES(IF(categoria = 'entregado', demora, NULL), 100)[OFFSET(95)] AS p95_seg,
+        COUNTIF(categoria = 'entregado' AND demora > 300) AS mas_5min
+      FROM ({_BASE_INFOBIP}) GROUP BY 1 ORDER BY total DESC""",
+    "errores": f"""
+      SELECT error, ANY_VALUE(descripcion_error) AS descripcion, COUNT(*) AS mensajes
+      FROM ({_BASE_INFOBIP})
+      WHERE IFNULL(error, '') NOT IN ('', 'NO_ERROR')
+      GROUP BY 1 ORDER BY mensajes DESC LIMIT 15""",
+    "sincronizado": f"""
+      SELECT FORMAT_TIMESTAMP('%Y-%m-%d %H:%M', MAX(fecha_actualizacion), 'America/Bogota') AS ultima
+      FROM `{TABLA_SMS_INFOBIP}` WHERE sent_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 3 DAY)""",
+}
+_agregado = {}
 
 
 def periodo_infobip(periodo, desde=None, hasta=None):
-    """(desde, hasta) en hora Colombia: hoy, ayer, 48h o fechas (AAAA-MM-DD)."""
+    """(desde, hasta) en hora Colombia: hoy, ayer, 48h, 7d o fechas (AAAA-MM-DD)."""
     ahora = datetime.now(COLOMBIA_TZ)
     hoy = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
     if desde:
         ini = COLOMBIA_TZ.localize(datetime.strptime(desde, "%Y-%m-%d"))
         fin = COLOMBIA_TZ.localize(datetime.strptime(hasta or desde, "%Y-%m-%d")) + timedelta(days=1)
-        return ini, min(fin, ahora)
+        return ini, min(fin, ahora + timedelta(minutes=1))
     if periodo == "ayer":
         return hoy - timedelta(days=1), hoy
     if periodo == "48h":
-        return ahora - timedelta(hours=48), ahora
-    return hoy, ahora
+        return ahora - timedelta(hours=48), ahora + timedelta(minutes=1)
+    if periodo == "7d":
+        return hoy - timedelta(days=6), ahora + timedelta(minutes=1)
+    return hoy, ahora + timedelta(minutes=1)
 
 
-def _categoria(estado):
-    if estado == "DELIVERED":
-        return "entregado"
-    if estado in FALLIDOS_INFOBIP:
-        return "fallido"
-    if estado in PENDIENTES_INFOBIP:
-        return "pendiente"
-    return "sin_reporte"
+def _params_infobip(ini, fin, campana):
+    return [bigquery.ScalarQueryParameter("desde", "TIMESTAMP", ini),
+            bigquery.ScalarQueryParameter("hasta", "TIMESTAMP", fin),
+            bigquery.ScalarQueryParameter("campana", "STRING", campana or "")]
 
 
-def _nuevo_conteo():
-    return {"total": 0, "entregados": 0, "fallidos": 0, "pendientes": 0, "sin_reporte": 0,
-            "rechazados": 0, "no_entregados": 0, "costo": 0.0}
+def _cerrar_infobip(fila):
+    fila = _con_tasas(fila)
+    fila["costo_por_entrega"] = round(fila["costo"] / fila["entregados"], 2) if fila.get("entregados") else 0
+    for k in ("p50_seg", "p95_seg"):
+        if fila.get(k) is not None:
+            fila[k] = round(fila[k], 1)
+    return fila
 
 
-_CAMPO = {"entregado": "entregados", "fallido": "fallidos", "pendiente": "pendientes", "sin_reporte": "sin_reporte"}
-
-
-def _sumar(c, sms):
-    c["total"] += 1
-    c[_CAMPO[_categoria(sms.estado)]] += 1
-    if sms.estado == "REJECTED":
-        c["rechazados"] += 1
-    elif sms.estado in ("UNDELIVERABLE", "EXPIRED"):
-        c["no_entregados"] += 1
-    c["costo"] += sms.precio
-
-
-def _cerrar(c):
-    c = _con_tasas(c)
-    c["costo"] = round(c["costo"])
-    c["costo_por_entrega"] = round(c["costo"] / c["entregados"], 2) if c["entregados"] else 0
-    return c
-
-
-def _percentil(valores, p):
-    if not valores:
-        return None
-    valores = sorted(valores)
-    return round(valores[min(int(len(valores) * p), len(valores) - 1)], 1)
-
-
-def obtener_dashboard_infobip(client, api_key, base_url, periodo="hoy", desde=None, hasta=None, campana=""):
-    """Totales, lotes, horas, operadores, errores y días con los SMS de Infobip."""
+def obtener_dashboard_infobip(client, periodo="hoy", desde=None, hasta=None, campana=""):
+    """Totales, lotes, horas, días, operadores y errores desde Temporal.SmsInfobip."""
     ini, fin = periodo_infobip(periodo, desde, hasta)
-    clave = (ini.strftime("%Y%m%d%H"), fin.strftime("%Y%m%d%H%M"), campana or "")
+    clave = (ini.strftime("%Y%m%d%H%M"), fin.strftime("%Y%m%d%H%M")[:-1], campana or "")
     guardado = _agregado.get(clave)
     if guardado and time.time() - guardado[0] < CACHE_SEGUNDOS:
         return guardado[1]
 
-    mensajes, ventanas_con_error = infobip_logs.descargar(api_key, base_url, ini, fin)
-    bulks = {m.bulk_id for m in mensajes if m.bulk_id}
-    en_smslog = _datos_smslog_por_bulk(client, bulks) if client else {}
+    params = _params_infobip(ini, fin, campana)
 
-    total, destinos = _nuevo_conteo(), set()
-    lotes, horas, dias, operadores, errores = {}, {}, {}, {}, {}
-    entregados_5s = 0
-    for m in mensajes:
-        camp = en_smslog.get(m.bulk_id, ("", ""))[0] or ""
-        if campana and campana.lower() not in camp.lower():
-            continue
-        _sumar(total, m)
-        destinos.add(m.destino)
-        enviado = m.sent_at.astimezone(COLOMBIA_TZ) if m.sent_at else None
-        demora = (m.done_at - m.sent_at).total_seconds() if (m.done_at and m.sent_at) else None
-        if m.estado == "DELIVERED" and demora is not None and demora < 5:
-            entregados_5s += 1
+    def ejecutar(sql):
+        return [dict(f.items()) for f in client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result()]
 
-        lote = lotes.get(m.bulk_id)
-        if lote is None:
-            lote = lotes[m.bulk_id] = {**_nuevo_conteo(), "primero": enviado, "ultimo": enviado,
-                                       "operadores": {}, "sender": m.sender, "texto": m.texto}
-        _sumar(lote, m)
-        if enviado:
-            lote["primero"] = min(x for x in (lote["primero"], enviado) if x)
-            lote["ultimo"] = max(x for x in (lote["ultimo"], enviado) if x)
-        op = infobip_logs.operador(m.mcc_mnc)
-        lote["operadores"][op] = lote["operadores"].get(op, 0) + 1
+    with ThreadPoolExecutor(max_workers=len(CONSULTAS_INFOBIP)) as pool:
+        futuros = {n: pool.submit(ejecutar, sql) for n, sql in CONSULTAS_INFOBIP.items()}
+        datos = {n: f.result() for n, f in futuros.items()}
 
-        if enviado:
-            _sumar(horas.setdefault(enviado.strftime("%Y-%m-%d %H:00"), _nuevo_conteo()), m)
-            _sumar(dias.setdefault(enviado.strftime("%Y-%m-%d"), _nuevo_conteo()), m)
-        o = operadores.setdefault(op, {**_nuevo_conteo(), "demoras": [], "mas_5min": 0})
-        _sumar(o, m)
-        if m.estado == "DELIVERED" and demora is not None:
-            o["demoras"].append(demora)
-            if demora > 300:
-                o["mas_5min"] += 1
-        if m.error and m.error != "NO_ERROR":
-            e = errores.setdefault(m.error, {"error": m.error, "descripcion": m.descripcion_error, "mensajes": 0,
-                                             "accion": infobip_logs.ACCIONES_ERROR.get(m.error, "—")})
-            e["mensajes"] += 1
-
-    envios = []
-    for bulk_id, lote in lotes.items():
-        camp, usuario = en_smslog.get(bulk_id, ("", ""))
-        envios.append({
-            **_cerrar({k: lote[k] for k in _nuevo_conteo()}),
-            "bulk_id": bulk_id or "(sin bulk_id)", "campana": camp or "", "usuario": usuario or "",
-            "en_smslog": bulk_id in en_smslog, "sender": lote["sender"], "texto": lote["texto"],
-            "operador_principal": max(lote["operadores"], key=lote["operadores"].get) if lote["operadores"] else "",
-            "fecha_envio": lote["primero"].strftime("%Y-%m-%d %H:%M") if lote["primero"] else "",
-            "ultima_actualizacion": lote["ultimo"].strftime("%Y-%m-%d %H:%M") if lote["ultimo"] else "",
-            "orden": int(lote["primero"].timestamp()) if lote["primero"] else 0,
-        })
-    envios.sort(key=lambda e: e["orden"], reverse=True)
-
-    filas_operadores = []
-    for op, o in operadores.items():
-        demoras = o.pop("demoras")
-        filas_operadores.append({**_cerrar(o), "operador": op, "p50_seg": _percentil(demoras, 0.5),
-                                 "p95_seg": _percentil(demoras, 0.95)})
-    filas_operadores.sort(key=lambda x: -x["total"])
-
-    total = _cerrar(total)
-    total.update(envios=len(envios), destinos_unicos=len(destinos), entregados_5s=entregados_5s,
-                 tasa_5s=_pct(entregados_5s, total["entregados"]), sin_message_id=0,
-                 no_registrados=sum(1 for e in envios if not e["en_smslog"]))
+    total = _cerrar_infobip(datos["total"][0])
+    total.update(tasa_5s=_pct(total["entregados_5s"], total["entregados"]), sin_message_id=0,
+                 no_registrados=total["envios"] - total["desde_app"])
+    for e in datos["errores"]:
+        e["accion"] = infobip_logs.ACCIONES_ERROR.get(e["error"], "—")
     ahora = datetime.now(COLOMBIA_TZ)
-    ultimo = mensajes[-1].sent_at if mensajes and mensajes[-1].sent_at else None
     resultado = {
         "fuente": "infobip",
         "desde": ini.strftime("%Y-%m-%d %H:%M"),
         "hasta": min(fin, ahora).strftime("%Y-%m-%d %H:%M"),
         "total": total,
-        "envios": envios,
-        "horas": [{"hora": h, **_cerrar(c)} for h, c in sorted(horas.items())],
-        "dias": [{"dia": d, **_cerrar(c)} for d, c in sorted(dias.items())],
-        "operadores": filas_operadores,
-        "errores": sorted(errores.values(), key=lambda e: -e["mensajes"])[:15],
+        "envios": [_cerrar_infobip(e) for e in datos["envios"]],
+        "horas": [_cerrar_infobip(h) for h in datos["horas"]],
+        "dias": [_cerrar_infobip(d) for d in datos["dias"]],
+        "operadores": [_cerrar_infobip(o) for o in datos["operadores"]],
+        "errores": datos["errores"],
         "campanas": [],
-        "ventanas_con_error": ventanas_con_error,
-        "ultimo_envio": ultimo.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M") if ultimo else None,
+        "ventanas_con_error": [],
+        "ultimo_envio": total.pop("ultimo_envio"),
+        "ultima_sincronizacion": datos["sincronizado"][0]["ultima"] if datos["sincronizado"] else None,
         "generado": ahora.strftime("%Y-%m-%d %H:%M:%S"),
     }
     _agregado[clave] = (time.time(), resultado)
     return resultado
 
 
-def detalle_infobip(api_key, base_url, bulk_id="", periodo="hoy", desde=None, hasta=None,
+def _consulta_mensajes(filtros):
+    """(sql WHERE extra, parámetros) para los filtros del detalle de mensajes."""
+    condiciones, params = [], []
+    for campo, columna in (("bulk_id", "bulk_id"), ("estado", "estado"), ("operador", "operador"), ("error", "error")):
+        if filtros.get(campo):
+            condiciones.append(f"{columna} = @{campo}")
+            params.append(bigquery.ScalarQueryParameter(campo, "STRING", filtros[campo]))
+    if filtros.get("buscar"):
+        condiciones.append("LOWER(CONCAT(IFNULL(destino, ''), ' ', IFNULL(texto, ''), ' ', IFNULL(bulk_id, ''))) LIKE @buscar")
+        params.append(bigquery.ScalarQueryParameter("buscar", "STRING", f"%{filtros['buscar'].strip().lower()}%"))
+    return (" AND " + " AND ".join(condiciones)) if condiciones else "", params
+
+
+_COLUMNAS_MENSAJE = """
+  FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S', sent_at, 'America/Bogota') AS enviado,
+  FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S', done_at, 'America/Bogota') AS entregado,
+  ROUND(demora, 1) AS demora_seg, bulk_id, destino, sender, operador, estado, nombre_estado,
+  error, descripcion_error, precio, texto, message_id"""
+
+
+def detalle_infobip(client, bulk_id="", periodo="hoy", desde=None, hasta=None,
                     estado="", operador="", error="", buscar="", pagina=1, todo=False):
-    """SMS de Infobip filtrados (del caché), de a FILAS_DETALLE por página (todo=True para el CSV)."""
+    """SMS de la tabla filtrados, de a FILAS_DETALLE por página (todo=True para el CSV)."""
     ini, fin = periodo_infobip(periodo, desde, hasta)
-    mensajes, _ = infobip_logs.descargar(api_key, base_url, ini, fin)
-    buscar = (buscar or "").strip().lower()
-    filas = [m for m in mensajes
-             if (not bulk_id or m.bulk_id == bulk_id) and (not estado or m.estado == estado)
-             and (not operador or infobip_logs.operador(m.mcc_mnc) == operador) and (not error or m.error == error)
-             and (not buscar or buscar in f"{m.destino} {m.texto} {m.bulk_id}".lower())]
+    extra, params = _consulta_mensajes(dict(bulk_id=bulk_id, estado=estado, operador=operador, error=error, buscar=buscar))
+    params += _params_infobip(ini, fin, "")
     pagina = max(1, int(pagina or 1))
-    filas_pagina = filas if todo else filas[(pagina - 1) * FILAS_DETALLE:pagina * FILAS_DETALLE]
-
-    def fila(m):
-        demora = (m.done_at - m.sent_at).total_seconds() if (m.done_at and m.sent_at) else None
-        return {
-            "enviado": m.sent_at.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M:%S") if m.sent_at else "",
-            "entregado": m.done_at.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M:%S") if m.done_at else "",
-            "demora_seg": round(demora, 1) if demora is not None else None,
-            "bulk_id": m.bulk_id, "destino": m.destino, "sender": m.sender,
-            "operador": infobip_logs.operador(m.mcc_mnc), "estado": m.estado, "nombre_estado": m.nombre_estado,
-            "error": m.error, "descripcion_error": m.descripcion_error,
-            "accion": infobip_logs.ACCIONES_ERROR.get(m.error, "—") if m.error and m.error != "NO_ERROR" else "",
-            "precio": m.precio, "texto": m.texto, "message_id": m.message_id,
-        }
-    return {"total": len(filas), "pagina": pagina, "por_pagina": FILAS_DETALLE,
-            "filas": [fila(m) for m in filas_pagina]}
-
-
-def precargar_hoy(api_key, base_url):
-    """Para el job de fondo: mantiene en caché los SMS de hoy (solo pide las ventanas recientes)."""
-    ini, fin = periodo_infobip("hoy")
-    infobip_logs.descargar(api_key, base_url, ini, fin)
+    config = bigquery.QueryJobConfig(query_parameters=params)
+    total = next(iter(client.query(f"SELECT COUNT(*) AS n FROM ({_BASE_INFOBIP}) WHERE TRUE{extra}",
+                                   job_config=config).result()))["n"]
+    limite = f"LIMIT {MAX_FILAS_CSV}" if todo else f"LIMIT {FILAS_DETALLE} OFFSET {(pagina - 1) * FILAS_DETALLE}"
+    filas = [dict(f.items()) for f in client.query(
+        f"SELECT {_COLUMNAS_MENSAJE} FROM ({_BASE_INFOBIP}) WHERE TRUE{extra} ORDER BY sent_at, message_id {limite}",
+        job_config=config).result()]
+    for f in filas:
+        f["accion"] = infobip_logs.ACCIONES_ERROR.get(f["error"], "—") if f.get("error") not in (None, "", "NO_ERROR") else ""
+    return {"total": total, "pagina": pagina, "por_pagina": FILAS_DETALLE, "filas": filas}

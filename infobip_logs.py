@@ -136,13 +136,27 @@ def _traer_ventana(session, url, desde, hasta):
     return salida
 
 
-def descargar(api_key, base_url, desde, hasta):
+def _filtrar_y_ordenar(mensajes, desde_utc, hasta_utc, ahora):
+    vistos, salida = set(), []
+    for sms in mensajes:
+        if sms.sent_at and not (desde_utc <= sms.sent_at < hasta_utc):
+            continue
+        if sms.message_id and sms.message_id in vistos:
+            continue
+        vistos.add(sms.message_id)
+        salida.append(sms)
+    salida.sort(key=lambda s: s.sent_at or ahora)
+    return salida
+
+
+def descargar(api_key, base_url, desde, hasta, usar_cache=True):
     """
     (sms, ventanas_con_error): SMS enviados entre desde y hasta (datetime con
     zona), sin repetir y en orden de envío, usando el caché por ventana. Una
     ventana que falla después de los reintentos no entra al caché y se
     devuelve en ventanas_con_error (hora Colombia "HH:MM"). Lanza ErrorInfobip
-    si fallan todas.
+    si fallan todas. usar_cache=False: pide todo a Infobip y no guarda nada
+    (la sincronización con BigQuery).
     """
     if not api_key or not base_url:
         raise ErrorInfobip("Falta la configuración de Infobip (api_key / base_url) en config.json.")
@@ -164,9 +178,10 @@ def descargar(api_key, base_url, desde, hasta):
     with _cache_lock:
         for ini, fin in ventanas:
             guardado = _cache.get(ini)
-            if not guardado or time.time() - guardado[0] > _ttl(min(fin, ahora), ahora):
+            if not usar_cache or not guardado or time.time() - guardado[0] > _ttl(min(fin, ahora), ahora):
                 pendientes.append((ini, fin))
 
+    resultados = {}
     if pendientes:
         session = requests.Session()
         session.headers.update({"Authorization": f"App {api_key}", "Accept": "application/json"})
@@ -183,6 +198,16 @@ def descargar(api_key, base_url, desde, hasta):
                 except ErrorInfobip as e:
                     fallidas.append(k[0])
                     ultimo_error = e
+        # Segunda pasada: las ventanas que fallaron, de una en una (sin concurrencia,
+        # que es cuando Infobip corta menos las conexiones).
+        for ini in list(fallidas):
+            fin = ini + TAMANO_VENTANA
+            try:
+                time.sleep(2)
+                resultados[(ini, fin)] = _traer_ventana(session, url, ini, min(fin, ahora))
+                fallidas.remove(ini)
+            except ErrorInfobip as e:
+                ultimo_error = e
         if fallidas and not resultados and len(fallidas) == len(ventanas):
             raise ultimo_error
         with _cache_lock:
@@ -192,6 +217,9 @@ def descargar(api_key, base_url, desde, hasta):
                     f"en {time.time() - t0:.1f}s" + (f", {len(fallidas)} con error" if fallidas else ""))
     else:
         fallidas = []
+
+    if not usar_cache:
+        return _filtrar_y_ordenar([s for ventana in resultados.values() for s in ventana], desde_utc, hasta_utc, ahora),             sorted(f.astimezone(timezone(timedelta(hours=-5))).strftime("%Y-%m-%d %H:%M") for f in fallidas)
 
     vistos, salida = set(), []
     with _cache_lock:

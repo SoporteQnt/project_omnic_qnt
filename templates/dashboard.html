@@ -66,6 +66,7 @@
         <button type="button" class="btn btn-outline-secondary btn-sm activo" data-periodo="hoy">Hoy</button>
         <button type="button" class="btn btn-outline-secondary btn-sm" data-periodo="ayer">Ayer</button>
         <button type="button" class="btn btn-outline-secondary btn-sm" data-periodo="48h">Últimas 48 horas</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-periodo="7d">7 días</button>
       </div>
     </div>
     <div><label for="dsDesde">Desde</label><input type="date" id="dsDesde" class="form-control form-control-sm"></div>
@@ -413,20 +414,21 @@
     const p = paramsBase();
     if ($('dsFuente').value) {
       p.set('fuente', $('dsFuente').value);
-      if (filtro.periodo) { p.delete('periodo'); p.set('horas', { hoy: 24, ayer: 48, '48h': 48 }[filtro.periodo]); }
+      if (filtro.periodo) { p.delete('periodo'); p.set('horas', { hoy: 24, ayer: 48, '48h': 48, '7d': 168 }[filtro.periodo]); }
     }
     return p;
   }
 
   async function cargar(silencioso) {
-    if (!silencioso) $('dsEstado').textContent = 'Consultando Infobip… la primera vez del día puede tardar unos minutos.';
+    if (!silencioso) $('dsEstado').textContent = 'Consultando…';
     $('dsActualizar').disabled = true;
     try {
       const d = await leerJson(await fetch('/api/dashboards?' + params()));
       if (!d.success) throw new Error(d.message || 'Error leyendo el dashboard');
       pintar(d);
-      const fuente = d.fuente === 'infobip' ? 'API de Infobip' : 'SmsLog';
-      $('dsEstado').textContent = `Fuente: ${fuente} · ${d.desde} a ${d.hasta} · actualizado ${d.generado.slice(11, 16)} · se actualiza cada minuto`;
+      const fuente = d.fuente === 'infobip' ? 'Infobip (BigQuery)' : 'SmsLog';
+      const sinc = d.ultima_sincronizacion ? ` · copiado de Infobip a las ${d.ultima_sincronizacion.slice(11)}` : '';
+      $('dsEstado').textContent = `Fuente: ${fuente} · ${d.desde} a ${d.hasta}${sinc} · actualizado ${d.generado.slice(11, 16)} · se actualiza cada minuto`;
     } catch (err) {
       $('dsEstado').textContent = '';
       if (!silencioso || !datos) {
