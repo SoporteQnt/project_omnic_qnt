@@ -119,6 +119,7 @@ def _ensure_programacion_sms_columns():
     existing = {col["name"] for col in inspector.get_columns("programaciones_sms")}
     migrations = {
         "filas_excel": "ALTER TABLE programaciones_sms ADD COLUMN filas_excel TEXT",
+        "link_whatsapp": "ALTER TABLE programaciones_sms ADD COLUMN link_whatsapp TEXT",
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -504,6 +505,8 @@ class ProgramacionSms(db.Model):
     fecha_fin = db.Column(db.String(10))
     # Filas del Excel (JSON) cuando la base no sale de una consulta (issue #39).
     filas_excel = db.Column(db.Text, nullable=True)
+    # Link de WhatsApp del día (Id Mensaje WS) en programaciones simples con consulta.
+    link_whatsapp = db.Column(db.Text, nullable=True)
     fecha_ejecucion = db.Column(
         db.DateTime,
         nullable=True

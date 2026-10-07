@@ -36,7 +36,7 @@ TABLA_INTRADIA = "capable-arbor-209819.Campanas.Campanas_intradia"
 VARIABLES_CARGA = (
     "Celular", "Nombre Cliente", "Id Cliente", "Fecha de Pago", "Fecha de Pago 2",
     "Valor a pagar", "Valor a pagar 2", "Valor Oferta Esp", "Valor Oferta Esp 2",
-    "Cuotas", "Porcentaje", "Porcentaje 2", "Segmento", "Link", "Id Campaña",
+    "Cuotas", "Porcentaje", "Porcentaje 2", "Segmento", "Link", "Link WhatsApp", "Id Campaña",
     "Id Mensaje", "Descripcion Campaña", "Objetivo", "Nombre Banco",
     "Nombre Campaña", "Canal Ley", "Ley Contacto",
 )
@@ -51,6 +51,7 @@ ALIAS_EXCEL = {
     "Nombre Banco": ("entidad_principal",),
     "Canal Ley": ("canal_ley",),
     "Ley Contacto": ("ley_contacto",),
+    "Link WhatsApp": ("link_ws", "whatsapp", "link_de_whatsapp"),
 }
 
 # Variable → columnas de Campanas_intradia que la completan (la primera con valor).
@@ -65,7 +66,8 @@ COMPLETAR_DESDE_INTRADIA = {
 }
 
 # Link según lo que contenga el Id Mensaje. WS (WhatsApp) cambia cada día:
-# va en la columna Link del Excel.
+# va en la columna Link WhatsApp del Excel; basta escribirlo en una fila y
+# se usa para todos los WS de la base.
 LINK_POR_ID_MENSAJE = (
     ("PBX", "https://qnt.com.co/wp-content/llamar.html"),
     ("PAG", "https://qnt.com.co/pagos-qnt/"),
@@ -161,6 +163,30 @@ def link_por_id_mensaje(id_mensaje) -> str:
         if marca in texto:
             return link
     return ""
+
+
+def aplicar_link_whatsapp(filas, link, id_mensaje_pantalla="") -> int:
+    """
+    Link de WhatsApp (cambia cada día, se escribe con la campaña en pantalla)
+    en las filas cuyo Id Mensaje contiene WS y no traen Link. Si la fila no
+    trae Id Mensaje se usa el del mensaje elegido en pantalla. Modifica las
+    filas y devuelve cuántas completó.
+    """
+    link = (link or "").strip()
+    if not link:
+        return 0
+    completadas = 0
+    for fila in filas:
+        # Las consultas pueden traer 'link' o 'id_mensaje' con otro formato.
+        columnas = {_clave(k): k for k in fila}
+        col_link = columnas.get("link", "Link")
+        id_mensaje = fila.get(columnas.get("id_mensaje", "Id Mensaje"))
+        if _vacio(id_mensaje):
+            id_mensaje = id_mensaje_pantalla
+        if "WS" in str(id_mensaje or "").upper() and _vacio(fila.get(col_link)):
+            fila[col_link] = link
+            completadas += 1
+    return completadas
 
 
 def _texto(valor) -> str:
@@ -275,6 +301,11 @@ def completar_filas_sms(filas, client) -> tuple[list[dict], dict]:
         except Exception as exc:
             raise ValueError(f"Error consultando Campanas_intradia: {exc}")
 
+    # Link WhatsApp: el primero que aparezca sirve para toda la base.
+    link_ws_base = next((fila.get("Link WhatsApp") for fila in filas
+                         if not _vacio(fila.get("Link WhatsApp"))), "")
+    con_link_ws = 0
+
     completados = {v: 0 for v in COMPLETAR_DESDE_INTRADIA}
     salida = []
     for fila in filas:
@@ -307,6 +338,11 @@ def completar_filas_sms(filas, client) -> tuple[list[dict], dict]:
             if _vacio(nueva.get(variable)):
                 nueva[variable] = calcular()
 
+        if _vacio(nueva.get("Link")) and "WS" in _texto(nueva.get("Id Mensaje")).upper():
+            link_ws = nueva.get("Link WhatsApp")
+            nueva["Link"] = link_ws_base if _vacio(link_ws) else link_ws
+            con_link_ws += 0 if _vacio(nueva["Link"]) else 1
+
         for variable in VARIABLES_CARGA:
             nueva.setdefault(variable, "")
         salida.append({k: _texto(v) for k, v in nueva.items()})
@@ -317,6 +353,8 @@ def completar_filas_sms(filas, client) -> tuple[list[dict], dict]:
         "no_encontrados_intradia": len(contactos) - len(intradia),
         "completados": {v: n for v, n in completados.items() if n},
         "sin_celular": sum(1 for f in salida if not f["Celular"]),
+        "con_link_whatsapp": con_link_ws,
+        "ws_sin_link": sum(1 for f in salida if "WS" in f["Id Mensaje"].upper() and not f["Link"]),
     }
     logger.info(f"[SMS-EXCEL] {resumen}")
     return salida, resumen
