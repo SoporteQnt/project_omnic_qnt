@@ -146,7 +146,7 @@ def obtener_dashboard(client, horas=None, desde=None, hasta=None, campana="") ->
 # segundos, sirve para cualquier rango y guarda historia (Infobip solo ~2 días).
 # Se cruzan con SmsLog por bulk_id para campaña y usuario ("desde la app").
 
-from infobip_sync import TABLA as TABLA_SMS_INFOBIP
+from infobip_sync import COSTO_SQL, TABLA as TABLA_SMS_INFOBIP
 import infobip_logs
 
 FILAS_DETALLE = 500
@@ -169,7 +169,7 @@ _BASE_INFOBIP = f"""
   WHERE s.sent_at >= @desde AND s.sent_at < @hasta
     AND (@campana = '' OR LOWER(IFNULL(l.campana, '')) LIKE CONCAT('%', LOWER(@campana), '%'))"""
 
-_CONTEOS_INFOBIP = """
+_CONTEOS_INFOBIP = f"""
   COUNT(*) AS total,
   COUNTIF(categoria = 'entregado') AS entregados,
   COUNTIF(categoria = 'fallido') AS fallidos,
@@ -177,7 +177,7 @@ _CONTEOS_INFOBIP = """
   COUNTIF(categoria = 'sin_reporte') AS sin_reporte,
   COUNTIF(estado = 'REJECTED') AS rechazados,
   COUNTIF(estado IN ('UNDELIVERABLE', 'EXPIRED')) AS no_entregados,
-  ROUND(SUM(IFNULL(precio, 0))) AS costo"""
+  ROUND(SUM({COSTO_SQL})) AS costo"""
 
 CONSULTAS_INFOBIP = {
     "total": f"""

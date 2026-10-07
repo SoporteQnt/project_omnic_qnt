@@ -41,11 +41,19 @@ ESQUEMA = [
     bigquery.SchemaField("nombre_estado", "STRING"),
     bigquery.SchemaField("error", "STRING"),
     bigquery.SchemaField("descripcion_error", "STRING"),
-    bigquery.SchemaField("precio", "FLOAT"),
+    bigquery.SchemaField("precio", "FLOAT", description="Precio por parte (pricePerMessage de Infobip)"),
+    bigquery.SchemaField("partes", "INTEGER", description="messageCount: partes del SMS (más de 160 caracteres = 2 o más)"),
+    bigquery.SchemaField("moneda", "STRING"),
     bigquery.SchemaField("texto", "STRING"),
     bigquery.SchemaField("fecha_actualizacion", "TIMESTAMP", description="Última vez que la sincronización escribió la fila"),
 ]
 COLUMNAS = [c.name for c in ESQUEMA]
+
+# Costo de cada SMS (issue #41): precio × partes, en todos los estados (Infobip
+# también cobra rechazados y no entregados). Validado contra el portal de
+# Infobip el 06/10/2026: 679.943,7 vs 679.944 COP. Las filas copiadas antes de
+# guardar partes (hasta el 07/10) se estiman por el largo del texto.
+COSTO_SQL = "IFNULL(precio, 0) * IFNULL(partes, IF(LENGTH(texto) > 160, 2, 1))"
 
 
 def asegurar_tabla(client):
@@ -56,7 +64,14 @@ def asegurar_tabla(client):
         type_=bigquery.TimePartitioningType.DAY, field="sent_at",
         expiration_ms=DIAS_HISTORIA * 24 * 3600 * 1000)
     tabla.clustering_fields = ["bulk_id", "estado"]
-    client.create_table(tabla, exists_ok=True)
+    tabla = client.create_table(tabla, exists_ok=True)
+    # Columnas nuevas (partes, moneda) en la tabla que ya existía.
+    existentes = {c.name for c in tabla.schema}
+    nuevas = [c for c in ESQUEMA if c.name not in existentes]
+    if nuevas:
+        tabla.schema = list(tabla.schema) + nuevas
+        client.update_table(tabla, ["schema"])
+        logger.info(f"📨 SmsInfobip: columnas agregadas {[c.name for c in nuevas]}")
 
 
 def _fila(sms, ahora_iso):
@@ -66,6 +81,7 @@ def _fila(sms, ahora_iso):
         "sent_at": fecha(sms.sent_at), "done_at": fecha(sms.done_at), "mcc_mnc": sms.mcc_mnc,
         "operador": infobip_logs.operador(sms.mcc_mnc), "estado": sms.estado, "nombre_estado": sms.nombre_estado,
         "error": sms.error, "descripcion_error": sms.descripcion_error, "precio": sms.precio,
+        "partes": sms.partes, "moneda": sms.moneda,
         "texto": sms.texto, "fecha_actualizacion": ahora_iso,
     }
 
@@ -103,7 +119,8 @@ def sincronizar(client, api_key, base_url, desde, hasta):
                AND T.sent_at >= TIMESTAMP_SUB(@primero, INTERVAL 1 DAY)
             WHEN MATCHED AND (IFNULL(T.estado, '') != IFNULL(S.estado, '')
                               OR IFNULL(T.done_at, TIMESTAMP '1970-01-01') != IFNULL(S.done_at, TIMESTAMP '1970-01-01')
-                              OR IFNULL(T.error, '') != IFNULL(S.error, ''))
+                              OR IFNULL(T.error, '') != IFNULL(S.error, '')
+                              OR IFNULL(T.partes, 0) != IFNULL(S.partes, 0))
               THEN UPDATE SET {actualizar}
             WHEN NOT MATCHED THEN INSERT ({", ".join(COLUMNAS)}) VALUES ({", ".join("S." + c for c in COLUMNAS)})
         """, job_config=bigquery.QueryJobConfig(query_parameters=[
