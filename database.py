@@ -553,11 +553,11 @@ class IvrCargue(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     campana_id = db.Column(db.String(20), nullable=True, index=True)
     campana_nombre = db.Column(db.String(200), nullable=True)
-    tipo_marcado = db.Column(db.String(20), nullable=True)  # audio / doble_via / triple_via
+    tipo_marcado = db.Column(db.String(20), nullable=True)  # audio / doble_via / triple_via / predictivo
     fecha = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
     enviados = db.Column(db.Integer, default=0)
     consulta_sql = db.Column(db.Text, nullable=True)
-    estado = db.Column(db.String(20), default='cargado')  # cargado / error
+    estado = db.Column(db.String(20), default='cargado')  # cargado / error / creada (campaña sin registros)
     mensaje_estaq = db.Column(db.Text, nullable=True)
     programacion_id = db.Column(db.Integer, nullable=True, index=True)  # ProgramacionIvr que lo generó
     usuario = db.Column(db.String(100), nullable=True)

@@ -95,7 +95,8 @@ CAMPOS_FIJOS_IVR = {
 
 # Nombre de la campaña: el campo arranca con el prefijo del tipo y la app agrega
 # " - DD MES" (día de inicio). Sugerencias solo para el tipo Audio.
-PREFIJO_NOMBRE = {"audio": "IVR", "doble_via": "IVR DOBLE VIA", "triple_via": "IVR TRIPLE VIA"}
+PREFIJO_NOMBRE = {"audio": "IVR", "doble_via": "IVR DOBLE VIA", "triple_via": "IVR TRIPLE VIA",
+                  "predictivo": "PREDICTIVO"}
 SUGERENCIAS_NOMBRE_AUDIO = [
     "LOCALIZACION RBK", "LOCALIZACION JUD", "LOCALIZACION RECAUDO", "LOCALIZACION DIGITAL",
     "LOCALIZACION SATELITES 1", "LOCALIZACION SATELITES 2", "LOCALIZACION SATELITES 3",
@@ -111,8 +112,12 @@ MESES_ABREV = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "O
 #   audios / campos: obligatorios para ese tipo.
 #   remarcar: EstadoRemarcar marcados por defecto ("Marcado no contestado" siempre se remarca);
 #             vacío = el tipo no remarca estados y no se envía ninguno.
+#   nombres: cómo se llama un campo en los mensajes de ese tipo (si no, NOMBRES_CAMPOS).
 # En EstaQ "Cola con Opcion" (ColaOpcion) muestra la cola destino y el WhatsApp:
 # doble vía usa solo la cola; triple vía, cola + celular y plantilla de WhatsApp.
+# Predictivo no lleva audio: quien contesta pasa directo a un asesor de la skill
+# (la cola destino de la campaña). La skill queda en la campaña de EstaQ, así que
+# todo lo que se cargue después a esa campaña va a la misma skill.
 TIPOS_MARCADO = {
     "audio": {
         "etiqueta": "Audio",
@@ -134,6 +139,14 @@ TIPOS_MARCADO = {
         "audios": ["AudioInicial", "AudioIVR"],
         "campos": ["ColaDestino", "WPDesde", "WPDestino"],
         "remarcar": [1, 2, 4, 5],
+    },
+    "predictivo": {
+        "etiqueta": "Predictivo (directo a la skill, sin audio)",
+        "tipo_estaq": "Predictivo",
+        "audios": [],
+        "campos": ["ColaDestino"],
+        "remarcar": [1, 2, 4, 5],
+        "nombres": {"ColaDestino": "la skill"},
     },
 }
 
@@ -178,7 +191,8 @@ def preparar_campos_tipo(tipo_marcado: str, campos: dict, audios: dict) -> dict:
     faltan += [c for c in tipo["audios"] if not audios.get(c)]
     faltan += [c for c in tipo["campos"] if not str(datos.get(c) or "").strip()]
     if faltan:
-        raise EstaqError(f"{tipo['etiqueta']}: falta {', '.join(NOMBRES_CAMPOS.get(c, c) for c in faltan)}.")
+        nombres = {**NOMBRES_CAMPOS, **tipo.get("nombres", {})}
+        raise EstaqError(f"{tipo['etiqueta']}: falta {', '.join(nombres.get(c, c) for c in faltan)}.")
     return datos
 
 
@@ -278,6 +292,7 @@ class EstaqClient:
         """
         Opciones actuales de los <select> de Campanna_Nueva.php que usa el IVR:
         {"ColaDestino": [(valor, etiqueta), ...], "WPDesde": [...]}. Sin la opción vacía.
+        ColaDestino es la cola de doble/triple vía y la skill del Predictivo.
         """
         self._asegurar_login()
         r = self.session.get(self._url("Campanna_Nueva.php"), timeout=60)
@@ -438,19 +453,24 @@ def telefono_estaq(valor) -> str:
     return t
 
 
-def construir_filas_estaq(registros: list, mapeo: dict) -> tuple:
+def construir_filas_estaq(registros: list, mapeo: dict, exigir_contacto: bool = True) -> tuple:
     """
-    Convierte filas de BigQuery al formato de cargue de EstaQ.
-    mapeo: {"Telefono 1": "tel1", "Nombre del Cliente": "Name", ...} (destino -> columna de la consulta)
+    Convierte filas de BigQuery (o de un Excel) al formato de cargue de EstaQ.
+    mapeo: {"Telefono 1": "tel1", "Nombre del Cliente": "Name", ...} (destino -> columna de la base)
            "Info 1" siempre se llena con Contacto__c, aunque el mapeo diga otra cosa.
+    exigir_contacto=False (bases de Excel): si no viene Contacto__c, "Info 1"
+           queda como diga el mapeo y ese cargue no tendrá positivos.
     El código del cliente (columna 1) siempre es un consecutivo 1..N y los
     teléfonos van sin el indicativo 57.
     Devuelve (filas, destinos).
     """
-    if not registros or COLUMNA_CONTACTO not in registros[0]:
+    if not registros:
+        raise EstaqError("No hay registros para cargar.")
+    if COLUMNA_CONTACTO in registros[0]:
+        mapeo = {**mapeo, DESTINO_CONTACTO: COLUMNA_CONTACTO}
+    elif exigir_contacto:
         raise EstaqError(f"La consulta debe traer la columna {COLUMNA_CONTACTO}: "
                          f"sin ella no se pueden sacar los positivos del IVR.")
-    mapeo = {**mapeo, DESTINO_CONTACTO: COLUMNA_CONTACTO}
     destinos = [d for d in DESTINOS_CSV if mapeo.get(d)]
     if "Telefono 1" not in destinos:
         raise EstaqError("Debes asignar la columna de 'Telefono 1'.")
