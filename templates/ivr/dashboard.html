@@ -379,7 +379,7 @@
     mantener: { titulo: 'Mantener', badge: 'badge-secondary', icono: 'fa-equals', accion: 'Mantener la estrategia' },
     revisar: { titulo: 'Revisar', badge: 'badge-warning', icono: 'fa-exclamation-triangle', accion: 'Revisar base y marcación' },
   };
-  const BADGE_RECO = { Escalar: 'badge-success', Mantener: 'badge-secondary', Optimizar: 'badge-warning', Suspender: 'badge-danger' };
+  const BADGE_RECO = { Escalar: 'badge-success', Mantener: 'badge-secondary', Revisar: 'badge-warning' };
   const nf = new Intl.NumberFormat('es-CO');
   const num = v => nf.format(v || 0);
   const pct = v => `${(v || 0).toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
@@ -1001,10 +1001,14 @@
     else if (grupo === 'revisar') cifras.append(dato('Marcados', num(c.marcados)), dato('Sin contacto', num(c.sin_contacto)));
     else cifras.append(dato('Marcados', num(c.marcados)));
     b.appendChild(cifras);
-    const acc = grupo === 'revisar'
+    const acc = !c.marcados ? 'Aún no tiene registros marcados. Qué hacer: revisar que esté activa y con base cargada.'
+      : grupo === 'revisar'
       ? `Lo que más falla: ${c.causa.nombre.toLowerCase()} (${Math.round(c.causa.pct)} %). Qué hacer: ${c.causa.accion}.`
       : `Qué hacer: ${GRUPOS[grupo].accion.toLowerCase()}.`;
     b.appendChild(h('div', 'acc', acc));
+    if (c.poco_volumen && c.marcados) {
+      b.appendChild(h('div', 'acc', `Preliminar: menos de ${num(datos.reglas.min_marcados)} marcados, puede cambiar al seguir marcando.`));
+    }
     b.addEventListener('click', () => abrirCampana(c.campana_id, alVolver));
     return b;
   }
@@ -1043,7 +1047,8 @@
         });
         sc.appendChild(tabla(h('table', 'dm-tabla'), [['campana_id', 'ID'], ['nombre', 'Campaña'], ['tipo', 'Tipo', v => TIPO_TXT[v] || v],
           ['marcados', 'Marcados', num, true], ['contestados', 'Contactos', num, true], ['pct_contacto', '% contacto', pct, true],
-          ['diferencia', 'vs. su tipo', pts, true]], resto,
+          ['diferencia', 'vs. su tipo', pts, true],
+          ['poco_volumen', 'Volumen', v => v ? `Preliminar (<${num(datos.reglas.min_marcados)})` : 'Suficiente']], resto,
           { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle'; tr.addEventListener('click', () => abrirCampana(f.campana_id, volver)); } }));
         c.appendChild(sc);
       }

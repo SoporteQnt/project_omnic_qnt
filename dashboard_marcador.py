@@ -55,8 +55,9 @@ ACCION_POSITIVO = {
     "Contestada sin Procesar": "Recontactar",
 }
 
-# Clasificación de campañas (decidido con analítica el 2026-10-09):
-# solo campañas con al menos MIN_MARCADOS_DECISION marcados; escalar si la
+# Clasificación de campañas (decidido con analítica el 2026-10-09): toda
+# campaña entra a un grupo (con menos de MIN_MARCADOS_DECISION marcados se
+# avisa que es preliminar); escalar si la
 # contactabilidad supera el promedio general en UMBRAL_PUNTOS o más, revisar si
 # está UMBRAL_PUNTOS o más por debajo. Máximo MAX_POR_GRUPO por grupo.
 MIN_MARCADOS_DECISION = 500
@@ -343,9 +344,9 @@ def causa_principal(fila) -> dict:
 
 def recomendar_campana(c, promedio) -> dict:
     """
-    Recomendación para una campaña (Escalar / Mantener / Optimizar / Suspender)
-    con su justificación en cifras. promedio: contactabilidad de
-    referencia (%), la del tipo de la campaña.
+    Recomendación para una campaña (Escalar / Mantener / Revisar, el mismo
+    nombre del grupo de clasificar_campanas) con su justificación en cifras.
+    promedio: contactabilidad de referencia (%), la del tipo de la campaña.
     """
     # Texto corto y en lenguaje sencillo (porcentajes enteros); las cifras con
     # decimales están en las tarjetas del detalle.
@@ -357,22 +358,26 @@ def recomendar_campana(c, promedio) -> dict:
     tipo = f"las campañas de su tipo ({_ent(promedio)})"
     causa = causa_principal(c)
     falla = f"Lo que más falla: {causa['nombre'].lower()} ({_ent(causa['pct'])})"
-    if marcados < MIN_MARCADOS_DECISION:
-        return {"accion": "Mantener", "justificacion":
-                f"{base}. Todavía tiene pocos marcados (menos de {_num(MIN_MARCADOS_DECISION)}) para decidir: "
-                f"seguir marcando y volver a revisar."}
-    if pct < promedio * FRACCION_SUSPENDER:
-        return {"accion": "Suspender", "justificacion":
+    # La acción siempre cuadra con el grupo de clasificar_campanas. En Revisar,
+    # la justificación dice si basta con ajustar o hay que pausarla. Con pocos
+    # marcados se clasifica igual, con la advertencia de que es preliminar.
+    aviso = (f" Ojo: solo {_num(marcados)} marcados (menos de {_num(MIN_MARCADOS_DECISION)}), "
+             f"la cifra puede cambiar al seguir marcando." if marcados < MIN_MARCADOS_DECISION else "")
+    if not marcados:
+        return {"accion": "Revisar", "justificacion":
+                "Aún no tiene registros marcados. Qué hacer: revisar que la campaña esté activa y con base cargada."}
+    if pct < promedio * FRACCION_SUSPENDER and dif <= -UMBRAL_PUNTOS:
+        return {"accion": "Revisar", "justificacion":
                 f"{base}, menos de la mitad que {tipo}. {falla}. Qué hacer: pausarla y revisar la base "
-                f"antes de seguir."}
+                f"antes de seguir.{aviso}"}
     if dif <= -UMBRAL_PUNTOS:
-        return {"accion": "Optimizar", "justificacion":
-                f"{base}, {puntos} puntos menos que {tipo}. {falla}. Qué hacer: {causa['accion']}."}
+        return {"accion": "Revisar", "justificacion":
+                f"{base}, {puntos} puntos menos que {tipo}. {falla}. Qué hacer: {causa['accion']}.{aviso}"}
     if dif >= UMBRAL_PUNTOS:
         return {"accion": "Escalar", "justificacion":
-                f"{base}, {puntos} puntos más que {tipo}. Funciona bien: darle más volumen."}
+                f"{base}, {puntos} puntos más que {tipo}. Funciona bien: darle más volumen.{aviso}"}
     return {"accion": "Mantener", "justificacion":
-            f"{base}, parecido a {tipo}. Qué hacer: seguir igual."}
+            f"{base}, parecido a {tipo}. Qué hacer: seguir igual.{aviso}"}
 
 
 def clasificar_campanas(campanas, promedio) -> dict:
@@ -380,23 +385,24 @@ def clasificar_campanas(campanas, promedio) -> dict:
     Campañas que requieren una decisión. Cada campaña se compara con el
     promedio de su tipo (c["promedio_tipo"]; si no lo trae, con promedio):
     Audio, Cola y Predictivo tienen contactabilidades naturalmente distintas.
-    Solo las que tienen al menos
-    MIN_MARCADOS_DECISION marcados; máximo MAX_POR_GRUPO por grupo:
+    Todas las campañas entran a un grupo (las de menos de MIN_MARCADOS_DECISION
+    marcados quedan marcadas con "poco_volumen"); máximo MAX_POR_GRUPO prioritarias:
       - escalar: contactabilidad ≥ promedio + UMBRAL_PUNTOS, por contactos generados;
-      - revisar: ≤ promedio − UMBRAL_PUNTOS, por marcados sin contacto (volumen desperdiciado);
+      - revisar: ≤ promedio − UMBRAL_PUNTOS (o sin marcados), por marcados sin contacto;
       - mantener: el resto, por volumen marcado.
     Cada grupo trae sus MAX_POR_GRUPO prioritarias ("campanas"), el grupo
     completo ("todas") y los totales.
     """
     grupos = {"escalar": [], "mantener": [], "revisar": []}
     for c in campanas:
-        if (c.get("marcados") or 0) < MIN_MARCADOS_DECISION:
-            continue
         # Redondeada a 1 decimal, igual que recomendar_campana: sin redondeo,
         # 31,3 − 36,3 da −4,9999… y una campaña justo en el límite quedaba en
-        # Mantener con recomendación Optimizar.
+        # Mantener con recomendación Revisar.
         dif = round((c.get("pct_contacto") or 0) - c.get("promedio_tipo", promedio), 1)
-        grupo = "escalar" if dif >= UMBRAL_PUNTOS else "revisar" if dif <= -UMBRAL_PUNTOS else "mantener"
+        if not c.get("marcados"):
+            grupo = "revisar"  # sin marcar nada: hay que ver por qué
+        else:
+            grupo = "escalar" if dif >= UMBRAL_PUNTOS else "revisar" if dif <= -UMBRAL_PUNTOS else "mantener"
         grupos[grupo].append(c)
 
     orden = {
@@ -416,6 +422,7 @@ def clasificar_campanas(campanas, promedio) -> dict:
             "diferencia": round((c.get("pct_contacto") or 0) - c.get("promedio_tipo", promedio), 1),
             "causa": causa_principal(c),
             "recomendacion": c.get("recomendacion"),
+            "poco_volumen": (c.get("marcados") or 0) < MIN_MARCADOS_DECISION,
         } for c in filas]
         salida[grupo] = {
             "total": len(filas),
@@ -425,6 +432,24 @@ def clasificar_campanas(campanas, promedio) -> dict:
             "contestados": sum(c.get("contestados") or 0 for c in filas),
         }
     return salida
+
+
+def validar_clasificacion(clasificacion, campanas, total) -> list:
+    """Los tres grupos deben cubrir todas las campañas y sumar los totales."""
+    problemas = []
+    grupos = [clasificacion[g] for g in ("escalar", "mantener", "revisar")]
+    en_grupos = sum(g["total"] for g in grupos)
+    if en_grupos != len(campanas):
+        problemas.append(f"Escalar + mantener + revisar suman {_num(en_grupos)} campañas y hay {_num(len(campanas))}.")
+    contestados = sum(g["contestados"] for g in grupos)
+    if contestados != total["contestados"]:
+        problemas.append(f"Los contestados de los grupos suman {_num(contestados)} y el total es "
+                         f"{_num(total['contestados'])}.")
+    sin_contacto = sum(g["sin_contacto"] for g in grupos)
+    if sin_contacto != total["marcados"] - total["contestados"]:
+        problemas.append(f"Los sin contacto de los grupos suman {_num(sin_contacto)} y el total es "
+                         f"{_num(total['marcados'] - total['contestados'])}.")
+    return problemas
 
 
 def analizar_horas(horas, total_marcados) -> dict | None:
@@ -712,7 +737,7 @@ def semaforos(total, por_tipo, dias, clasificacion, horas, intentos) -> dict:
     decididas = sum(clasificacion[g]["total"] for g in ("escalar", "mantener", "revisar"))
     pct_revisar = _pct(clasificacion["revisar"]["total"], decididas)
     nivel_revisar = _nivel(pct_revisar, u, False) if decididas else "atencion"
-    motivo_revisar = (f"{clasificacion['revisar']['total']} de {decididas} campañas con volumen están en Revisar: "
+    motivo_revisar = (f"{clasificacion['revisar']['total']} de {decididas} campañas están en Revisar: "
                       f"{_p(pct_revisar)} ({_regla(u, False)}).")
     for clave in ("campanas", "ranking", "todas"):
         poner(clave, nivel_revisar, motivo_revisar)
@@ -929,6 +954,9 @@ def obtener_dashboard(client, desde: date, hasta: date, tipo: str = "", buscar: 
             c["pendientes"] = (c.get("filas") or 0) - (c.get("marcados") or 0)
     for c in campanas:
         base = _base_campana(c)
+        # La columna Base muestra la misma base de los cálculos y del total: si
+        # TotalBase de EstaQ es menor que los registros, quedaba Base < Marcados.
+        c["base"] = base
         c["avance"] = _pct(base - (c.get("pendientes") or 0), base)
         # Sin marcar = base − marcados: cuadra con el embudo (la columna Pendientes
         # de EstaQ es otra foto y no coincide con las filas).
@@ -983,7 +1011,8 @@ def obtener_dashboard(client, desde: date, hasta: date, tipo: str = "", buscar: 
         "positivos": positivos,
         "insights": generar_insights(total, clasificacion, analisis_horas, analisis_intentos, positivos),
         "semaforos": semaforos(total, por_tipo, dias, clasificacion, analisis_horas, analisis_intentos),
-        "validacion": validar_totales(total, por_tipo, dias, horas, intentos, datos["minutos"]),
+        "validacion": (validar_totales(total, por_tipo, dias, horas, intentos, datos["minutos"])
+                       + validar_clasificacion(clasificacion, campanas, total)),
         "reglas": {
             "min_marcados": MIN_MARCADOS_DECISION, "umbral_puntos": UMBRAL_PUNTOS,
             "max_por_grupo": MAX_POR_GRUPO,
