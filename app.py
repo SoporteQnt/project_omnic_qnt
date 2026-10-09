@@ -6765,9 +6765,9 @@ def ivr_cargar():
 
     audios = {}
     for campo in CAMPOS_AUDIO:
-        archivo = request.files.get(campo)
-        if archivo and archivo.filename:
-            audios[campo] = (archivo.filename, archivo.read())
+        audio = request.files.get(campo)
+        if audio and audio.filename:
+            audios[campo] = (audio.filename, audio.read())
     if not campana_existente:
         try:
             campos = preparar_campos_tipo(tipo_marcado, campos, audios)
