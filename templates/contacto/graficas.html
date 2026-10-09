@@ -1,0 +1,197 @@
+{% extends "contacto/base.html" %}
+{% block title %}Contacto · Gráficas{% endblock %}
+{% block page_title %}Gráficas de contacto, cierres y recaudo{% endblock %}
+{% block page_subtitle %}Acumulado día a día de cada mes de 2026, con el mejor mes resaltado y la proyección del mes en curso{% endblock %}
+
+{% block filtros %}
+<div class="filter"><label for="f-grupo">Grupo</label><select id="f-grupo"></select></div>
+<div class="filter"><label for="f-op">Operador</label><select id="f-op"></select></div>
+{% endblock %}
+
+{% block contacto_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+(() => {
+const { nf, pct, esc, fecha, delta, nombreMes, mesCorto, moneyM, money, DIA_SEM } = CT;
+const $grupo = document.getElementById('f-grupo'), $op = document.getElementById('f-op');
+let D = null, graficos = [], mesDet = '', fechaDet = '';
+const KPIS = [
+  { k: 'contactos', titulo: 'Contacto', eje: 'Día hábil del mes', fmt: nf, fmtLargo: nf, icono: 'fa-comments' },
+  { k: 'cierres', titulo: 'Cierres', eje: 'Día hábil del mes', fmt: nf, fmtLargo: nf, icono: 'fa-handshake' },
+  { k: 'recaudo', titulo: 'Recaudo', eje: 'Día igual (alineado al cierre)', fmt: moneyM, fmtLargo: money, icono: 'fa-coins' },
+];
+const filtros = () => ({ grupo: $grupo.value, operador: $op.value, mes: mesDet });
+// Meses que no son el actual, el anterior ni el mejor: tonos apagados.
+const APAGADOS = ['#9aa5b8', '#b4a7c9', '#a8c3b9', '#c9b79c', '#9fb8d0', '#c4a2a9', '#a9b38f', '#b9b0a0', '#8fa9a6', '#bfb2c7', '#a3a3a3'];
+
+async function cargar(refrescar = false) {
+  const btn = document.getElementById('btn-refrescar');
+  btn.disabled = true;
+  document.getElementById('app').innerHTML = '<p class="estado">Cargando datos de BigQuery…</p>';
+  try {
+    D = await CT.cargar('/api/contacto/graficas', filtros(), refrescar);
+    mesDet = D.mes_detalle;
+    llenarFiltros();
+    pintar();
+    CT.pintarAlertas(D.alertas);
+    CT.actualizado(D.actualizado);
+  } catch (e) { CT.error(e); }
+  btn.disabled = false;
+}
+
+function llenarFiltros() {
+  CT.opciones($grupo, D.grupos_lista, $grupo.value);
+  const ops = [...new Set(D.operadores_lista.filter(o => !$grupo.value || o.grupo === $grupo.value).map(o => o.operador))];
+  CT.opciones($op, ops, ops.includes($op.value) ? $op.value : '');
+}
+
+function pintar() {
+  graficos.forEach(g => g.destroy());
+  graficos = [];
+  const filtro = [$grupo.value, $op.value].filter(Boolean).join(' · ') || 'Todos los operadores';
+  let h = `<div class="page"><div class="grid">`;
+  for (const K of KPIS) {
+    const r = D.graficas[K.k].resumen, g = D.graficas[K.k];
+    h += `<div class="panel kpi c4 hero"><div class="lbl"><i class="fas ${K.icono}"></i> ${K.titulo} · ${nombreMes(D.mes_actual)}</div>
+      <div class="val num">${K.fmtLargo(r.actual)}</div>
+      <div class="foot">${delta(r.var_anterior)} vs mes anterior al día ${g.dia_actual} (${K.fmt(r.anterior)})</div>
+      <div class="foot">${r.mejor_mes ? `${delta(r.var_mejor)} vs mejor mes ${mesCorto(r.mejor_mes)} al mismo día (${K.fmt(r.mejor_mismo_dia)})` : ''}</div>
+      <div class="foot">Proyección: <b>${K.fmt(r.proyeccion_total)}</b>${r.mejor_mes ? ` · mejor cierre ${mesCorto(r.mejor_mes)}: ${K.fmt(r.mejor_total)}` : ''}</div></div>`;
+  }
+  h += `</div>`;
+  for (const K of KPIS) {
+    h += `<div class="panel"><div class="panel-head"><h3><i class="fas ${K.icono}"></i> ${K.titulo} acumulado · ${esc(filtro)}</h3>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-excel="${K.k}"><i class="fas fa-file-excel"></i> Excel</button></div>
+      <p class="sub">${K.eje} · la línea punteada es la proyección del mes en curso según cómo se comportaron los meses cerrados</p>
+      <div class="legend" id="ley-${K.k}"></div>
+      <div class="chart"><canvas id="g-${K.k}" aria-label="${K.titulo} acumulado por mes"></canvas></div></div>`;
+  }
+  h += tablaOperadores();
+  h += `<div class="panel" id="detalle"></div></div>`;
+  document.getElementById('app').innerHTML = h;
+  KPIS.forEach(dibujar);
+  pintarDetalle();
+  document.querySelectorAll('[data-excel]').forEach(b => b.addEventListener('click', () => CT.excel(b.dataset.excel, filtros())));
+}
+
+function dibujar(K) {
+  const g = D.graficas[K.k];
+  const meses = Object.keys(g.series).sort();
+  const ant = meses[meses.indexOf(D.mes_actual) - 1];
+  const largo = Math.max(g.largo_actual || 0, ...meses.map(m => g.series[m].length));
+  const labels = Array.from({ length: largo }, (_, i) => i + 1);
+  let iApagado = 0;
+  const conjuntos = meses.map(m => {
+    const actual = m === D.mes_actual, mejor = m === g.mejor, previo = m === ant;
+    const color = actual ? '#2a78d6' : mejor ? '#1baf7a' : previo ? '#eb6834' : APAGADOS[iApagado++ % APAGADOS.length];
+    return {
+      label: mesCorto(m), mes: m, data: g.series[m], borderColor: color, backgroundColor: color,
+      borderWidth: actual || mejor ? 3.5 : previo ? 2.5 : 1.5, pointRadius: actual || mejor ? 3 : 2, pointHoverRadius: 5,
+      tension: .15, order: actual ? 0 : mejor ? 1 : 2, mejor, actual,
+    };
+  });
+  if (g.proyeccion) {
+    const datos = Array(largo).fill(null);
+    g.proyeccion.forEach((v, i) => { datos[g.dia_actual - 1 + i] = v; });
+    conjuntos.push({ label: 'Proyección ' + mesCorto(D.mes_actual), data: datos, borderColor: '#2a78d6', backgroundColor: '#2a78d6',
+      borderDash: [6, 5], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .15, order: 0, proyeccion: true });
+  }
+  const graf = new Chart(document.getElementById('g-' + K.k), {
+    type: 'line',
+    data: { labels, datasets: conjuntos },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: { itemSort: (a, b) => b.parsed.y - a.parsed.y,
+          callbacks: { title: it => `${K.eje.split(' (')[0]} ${it[0].label}`,
+                       label: c => ` ${c.dataset.label}${c.dataset.mejor ? ' ★' : ''}: ${K.fmtLargo(c.parsed.y)}` } },
+      },
+      scales: {
+        x: { grid: { display: false }, title: { display: true, text: K.eje } },
+        y: { beginAtZero: true, ticks: { callback: v => K.fmt(v) } },
+      },
+    },
+  });
+  graficos.push(graf);
+  // Leyenda propia: el mejor mes con estrella y fondo verde; clic para ocultar/mostrar.
+  const ley = document.getElementById('ley-' + K.k);
+  ley.innerHTML = conjuntos.map((c, i) => {
+    const cls = c.mejor ? 'mejor' : c.actual ? 'actual' : '';
+    const fin = c.data.filter(v => v != null).slice(-1)[0];
+    const extra = c.mejor ? ` ★ mejor mes · ${K.fmt(fin)}` : c.actual ? ` · en curso` : '';
+    const sw = c.proyeccion ? `background:repeating-linear-gradient(90deg,${c.borderColor} 0 4px,transparent 4px 7px)` : `background:${c.borderColor}`;
+    return `<button type="button" class="${cls}" data-i="${i}"><i class="sw" style="${sw}"></i>${esc(c.label)}${extra}</button>`;
+  }).join('');
+  ley.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    const i = +b.dataset.i, vis = graf.isDatasetVisible(i);
+    graf.setDatasetVisibility(i, !vis);
+    b.classList.toggle('off', vis);
+    graf.update();
+  }));
+}
+
+function tablaOperadores() {
+  const ops = D.operadores;
+  if (!ops.length) return '';
+  const celda = (o, k, fmt) => `<td>${fmt(o[k].actual)}</td><td>${delta(o[k].var)}${o[k].peor ? ' <span class="pill crit">peor</span>' : ''}</td>`;
+  return `<div class="panel"><div class="panel-head"><h3>Cómo va cada operador</h3>
+      <p class="sub">Lo que va del mes contra el mes anterior al mismo día de cada gráfica · resaltado el operador que peor va en promedio</p></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Operador</th><th class="izq">Grupo</th><th>Contacto</th><th>Var.</th><th>Cierres</th><th>Var.</th>
+      <th>Recaudo</th><th>Var.</th><th>Var. promedio</th></tr></thead><tbody>
+    ${ops.map(o => `<tr class="${o.peor ? 'peor' : ''}"><td>${o.peor ? '<i class="fas fa-arrow-down" style="color:var(--critical)"></i> ' : ''}${esc(o.operador)}</td>
+      <td class="izq">${esc(o.grupo)}</td>${celda(o, 'contactos', nf)}${celda(o, 'cierres', nf)}${celda(o, 'recaudo', moneyM)}
+      <td>${delta(o.var_promedio)}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+}
+
+// Detalle de operadores (consulta de tipos de contacto): con operador elegido,
+// todas sus fechas; con fecha elegida, todos los operadores.
+function pintarDetalle() {
+  const det = D.detalle;
+  const fechas = [...new Set(det.map(f => f.f))].sort();
+  if (fechaDet && !fechas.includes(fechaDet)) fechaDet = '';
+  // Filas por fecha si hay operador y no fecha; si no, por operador.
+  const esFecha = !!$op.value && !fechaDet;
+  const filas = {};
+  for (const f of det) {
+    if (fechaDet && f.f !== fechaDet) continue;
+    const clave = esFecha ? f.f : f.o;
+    const r = filas[clave] || (filas[clave] = { clave, grupo: f.g, Nuevo_Localizado: 0, Contacto_Mes: 0, Recontacto_Mes: 0 });
+    r[f.t] += f.n;
+  }
+  const lista = Object.values(filas).sort((a, b) => esFecha ? a.clave.localeCompare(b.clave)
+    : (b.Nuevo_Localizado + b.Contacto_Mes) - (a.Nuevo_Localizado + a.Contacto_Mes));
+  let acum = 0;
+  const cuerpo = lista.map(r => {
+    const tot = r.Nuevo_Localizado + r.Contacto_Mes + r.Recontacto_Mes, u = r.Nuevo_Localizado + r.Contacto_Mes;
+    acum += u;
+    return `<tr><td>${esFecha ? DIA_SEM(r.clave) + ' ' + fecha(r.clave) : esc(r.clave)}</td>${esFecha ? '' : `<td class="izq">${esc(r.grupo)}</td>`}
+      <td>${nf(r.Nuevo_Localizado)}</td><td>${nf(r.Contacto_Mes)}</td><td>${nf(r.Recontacto_Mes)}</td><td>${nf(tot)}</td><td><b>${nf(u)}</b></td>
+      ${esFecha ? `<td>${nf(acum)}</td>` : ''}<td>${r.Recontacto_Mes && tot ? pct(r.Recontacto_Mes / tot) : ''}</td></tr>`;
+  }).join('');
+  const titulo = esFecha ? `${esc($op.value)} por fecha` : fechaDet ? `Operadores el ${fecha(fechaDet)}` : 'Operadores en el mes';
+  document.getElementById('detalle').innerHTML = `<div class="panel-head"><h3>Detalle de operadores · ${titulo}</h3>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="det-excel"><i class="fas fa-file-excel"></i> Excel</button></div>
+    <p class="sub">Elige un operador arriba para ver todas sus fechas, o una fecha aquí para ver todos los operadores ese día</p>
+    <div class="filters">
+      <div class="filter"><label for="d-mes">Mes</label><select id="d-mes"></select></div>
+      <div class="filter"><label for="d-fecha">Fecha</label><select id="d-fecha"></select></div></div>
+    <div class="tbl-wrap"><table><thead><tr><th>${esFecha ? 'Fecha' : 'Operador'}</th>${esFecha ? '' : '<th class="izq">Grupo</th>'}<th>Nuevo_Localizado</th><th>Contacto_Mes</th>
+      <th>Recontacto_Mes</th><th>Total</th><th>Contactos únicos</th>${esFecha ? '<th>Únicos acum.</th>' : ''}<th>% Recontacto</th></tr></thead>
+    <tbody>${cuerpo || '<tr><td colspan="8" class="izq note">Sin contactos con estos filtros.</td></tr>'}</tbody></table></div>`;
+  CT.opciones(document.getElementById('d-mes'), D.meses.map(m => [m, nombreMes(m)]).reverse(), mesDet, null);
+  CT.opciones(document.getElementById('d-fecha'), fechas.map(f => [f, DIA_SEM(f) + ' ' + fecha(f)]), fechaDet, 'Todas');
+  document.getElementById('d-mes').addEventListener('change', e => { mesDet = e.target.value; fechaDet = ''; cargar(); });
+  document.getElementById('d-fecha').addEventListener('change', e => { fechaDet = e.target.value; pintarDetalle(); });
+  document.getElementById('det-excel').addEventListener('click', () => CT.excel('operadores', filtros()));
+}
+
+$grupo.addEventListener('change', () => { $op.value = ''; cargar(); });
+$op.addEventListener('change', () => cargar());
+document.getElementById('btn-refrescar').addEventListener('click', () => cargar(true));
+cargar();
+})();
+</script>
+{% endblock %}

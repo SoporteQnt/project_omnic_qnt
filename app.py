@@ -6393,6 +6393,278 @@ def tablero_robots_datos():
     return jsonify(cache["datos"])
 
 
+# ========== CONTACTO ==========
+# Ver contacto.py: contacto único del mes por tipo (Nuevo_Localizado,
+# Contacto_Mes, Recontacto_Mes), gráficas de contacto/cierres/recaudo,
+# clientes por estado de localización y alertas. Los datos se guardan en
+# caché (10 min el mes en curso; ?refrescar=1 fuerza la lectura).
+# Fotos diarias en Temporal.Contacto_Foto_Diaria: al arrancar se completan los
+# días que falten del mes y a las 23:55 se toma la del día.
+
+@app.route("/contacto/diario")
+def contacto_diario_pagina():
+    return render_template("contacto/diario.html")
+
+
+@app.route("/contacto/graficas")
+def contacto_graficas_pagina():
+    return render_template("contacto/graficas.html")
+
+
+@app.route("/contacto/clientes")
+def contacto_clientes_pagina():
+    return render_template("contacto/clientes.html")
+
+
+@app.route("/contacto/alertas")
+def contacto_alertas_pagina():
+    return render_template("contacto/alertas.html")
+
+
+def _contacto_mes_pedido(hoy):
+    import contacto as _ct
+    mes = (request.args.get("mes") or "").strip()
+    meses = _ct.meses_del_anio(hoy)
+    return mes if mes in meses else _ct.mes_de(hoy)
+
+
+def _contacto_operadores(filas):
+    pares = sorted({(f["g"], f["o"]) for f in filas if f.get("o")})
+    return [{"grupo": g, "operador": o} for g, o in pares]
+
+
+def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
+    import contacto as _ct
+    hoy = ahora.date()
+    aggs = _ct.agregados_anio(client, mes, hoy, refrescar)
+    filas = _ct._filtrar(aggs[mes], grupo, operador)
+    comp = _ct.comparativo(aggs, mes, hoy, grupo, operador)
+    ant = comp["anterior"]
+    kpis_ant = None
+    if ant["fecha"]:
+        kpis_ant = _ct.kpis_mes([f for f in _ct._filtrar(aggs.get(ant["mes"], []), grupo, operador)
+                                 if f["f"] <= ant["fecha"]])
+    kpis = _ct.kpis_mes(filas)
+    grupos = _ct.por_grupo(aggs, mes, hoy)
+    hoy_prom = None
+    if mes == _ct.mes_de(hoy):
+        hoy_prom = _ct.hoy_vs_promedio(filas, hoy, ahora.hour, _ct.dias_habiles(mes))
+    sh = _ct.resumen_semana_hora(_ct.semana_hora_mes(client, mes, hoy, refrescar), grupo, operador)
+    sh_ant = _ct.resumen_semana_hora(_ct.semana_hora_mes(client, ant["mes"], hoy), grupo, operador)
+    alertas = (_ct.alertas_diario(comp, grupos, hoy_prom, kpis, kpis_ant)
+               + _ct.alertas_franjas(sh, sh_ant))
+    return {
+        "mes": mes, "meses": _ct.meses_del_anio(hoy), "grupos_lista": list(_ct.GRUPOS),
+        "operadores": _contacto_operadores(aggs[mes]),
+        "tabla": _ct.tabla_diaria(filas), "kpis": kpis, "kpis_anterior": kpis_ant,
+        "comparativo": comp, "por_grupo": grupos, "hoy": hoy_prom,
+        "semana_hora": sh, "semana_hora_anterior": sh_ant, "alertas": alertas,
+    }
+
+
+def _contacto_graficas(client, mes_det, grupo, operador, ahora, refrescar=False):
+    import contacto as _ct
+    hoy = ahora.date()
+    mes_actual = _ct.mes_de(hoy)
+    datos = _ct.series_graficas(client, hoy, refrescar)
+    habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
+    salida, para_tabla = {}, {}
+    for kpi, filas in datos.items():
+        if kpi == "recaudo":
+            # dia_igual ya viene alineado al cierre: todos los meses terminan en el mismo día.
+            tope = max((int(f["d"]) for f in filas if f["d"] is not None), default=26)
+            largos = {m: tope for m in habiles}
+        else:
+            largos = habiles
+        s = _ct.serie_grafica(filas, mes_actual, largos, grupo, operador)
+        salida[kpi] = s
+        para_tabla[kpi] = (filas, s["dia_actual"])
+    operadores = _ct.tabla_operadores(para_tabla, mes_actual, grupo, operador)
+    agg = _ct.agregado_mes(client, mes_det, hoy, refrescar)
+    detalle = {}
+    for f in _ct._filtrar(agg, grupo, operador):
+        clave = (f["f"], f["g"], f["o"], f["t"])
+        detalle[clave] = detalle.get(clave, 0) + f["n"]
+    todos = [f for filas in datos.values() for f in filas] + agg
+    return {
+        "mes_actual": mes_actual, "mes_detalle": mes_det, "meses": _ct.meses_del_anio(hoy),
+        "grupos_lista": list(_ct.GRUPOS), "operadores_lista": _contacto_operadores(todos),
+        "graficas": salida, "operadores": operadores,
+        "detalle": [{"f": k[0], "g": k[1], "o": k[2], "t": k[3], "n": n} for k, n in sorted(detalle.items())],
+        "alertas": _ct.alertas_graficas({k: v["resumen"] for k, v in salida.items()}, operadores),
+    }
+
+
+def _contacto_clientes(client, mes, ahora, refrescar=False):
+    import contacto as _ct
+    hoy = ahora.date()
+    filas = _ct.clientes_mes(client, mes, hoy, refrescar=refrescar)
+    grupos = _ct.clientes_por_grupo(filas)
+    # Mes anterior con las gestiones hasta el mismo número de días hábiles antes del cierre.
+    ant = _ct.mes_anterior(mes)
+    hab = _ct.dias_habiles(mes)
+    restantes = len(hab) - _ct.posicion_habil(hab, min(hoy, _ct.fin_mes(mes)))
+    fecha_ant = _ct.fecha_con_mismos_restantes(_ct.dias_habiles(ant), restantes)
+    grupos_ant = []
+    if fecha_ant:
+        grupos_ant = _ct.clientes_por_grupo(_ct.clientes_mes(client, ant, hoy, hasta=fecha_ant))
+    return {
+        "mes": mes, "meses": _ct.meses_del_anio(hoy), "mes_anterior": ant,
+        "fecha_anterior": fecha_ant.isoformat() if fecha_ant else None,
+        "grupos": grupos, "grupos_anterior": grupos_ant,
+        "alertas": _ct.alertas_clientes(grupos, grupos_ant),
+    }
+
+
+def _contacto_responder(construir):
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        datos = construir(get_bigquery_client(), ahora)
+    except Exception as e:
+        logger.exception("Error leyendo datos de Contacto")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    datos["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
+    return jsonify(datos)
+
+
+def _contacto_filtros():
+    return (request.args.get("grupo") or "").strip(), (request.args.get("operador") or "").strip(), \
+        request.args.get("refrescar") == "1"
+
+
+@app.route("/api/contacto/diario")
+def contacto_diario_datos():
+    grupo, operador, refrescar = _contacto_filtros()
+    return _contacto_responder(lambda client, ahora: _contacto_diario(
+        client, _contacto_mes_pedido(ahora.date()), grupo, operador, ahora, refrescar))
+
+
+@app.route("/api/contacto/graficas")
+def contacto_graficas_datos():
+    grupo, operador, refrescar = _contacto_filtros()
+    return _contacto_responder(lambda client, ahora: _contacto_graficas(
+        client, _contacto_mes_pedido(ahora.date()), grupo, operador, ahora, refrescar))
+
+
+@app.route("/api/contacto/clientes")
+def contacto_clientes_datos():
+    _, _, refrescar = _contacto_filtros()
+    return _contacto_responder(lambda client, ahora: _contacto_clientes(
+        client, _contacto_mes_pedido(ahora.date()), ahora, refrescar))
+
+
+@app.route("/api/contacto/alertas")
+def contacto_alertas_datos():
+    import contacto as _ct
+
+    def construir(client, ahora):
+        mes = _ct.mes_de(ahora.date())
+        secciones = {}
+        for nombre, fn in (("Diario", lambda: _contacto_diario(client, mes, "", "", ahora)),
+                           ("Gráficas", lambda: _contacto_graficas(client, mes, "", "", ahora)),
+                           ("Clientes", lambda: _contacto_clientes(client, mes, ahora))):
+            try:
+                secciones[nombre] = fn()["alertas"]
+            except Exception as e:
+                logger.exception(f"Contacto: no se pudieron calcular las alertas de {nombre}")
+                secciones[nombre] = [{"nivel": "warn", "seccion": nombre, "titulo": "No se pudieron calcular",
+                                      "detalle": str(e)}]
+        return {"mes": mes, "alertas": [a for lista in secciones.values() for a in lista]}
+    return _contacto_responder(construir)
+
+
+@app.route("/api/contacto/excel")
+def contacto_excel():
+    """Excel con el detalle de lo que se ve: tipo = diario, detalle, recaudo,
+    cierres, contactos, operadores, clientes o franjas."""
+    import contacto as _ct
+    tipo = (request.args.get("tipo") or "").strip()
+    grupo, operador, _ = _contacto_filtros()
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    mes = _contacto_mes_pedido(hoy)
+    try:
+        client = get_bigquery_client()
+        if tipo == "diario":
+            filas = _ct.tabla_diaria(_ct._filtrar(_ct.agregado_mes(client, mes, hoy), grupo, operador))
+            df = pd.DataFrame(filas).rename(columns={
+                "fecha": "Fecha", "total": "Total", "unicos": "Contactos_Unicos_Diarios",
+                "unicos_acum": "Contactos_Unicos_Acum", "pct_recontacto": "% Recontacto"})
+        elif tipo == "detalle":
+            df = pd.DataFrame(_ct.filas_detalle(client, mes, hoy))
+            if grupo:
+                df = df[df["OPERADOR"] == grupo]
+            if operador:
+                df = df[df["Operado_Por__c"] == operador]
+        elif tipo in ("recaudo", "cierres", "contactos"):
+            filas = _ct._filtrar(_ct.series_graficas(client, hoy)[tipo], grupo, operador)
+            eje = "dia_igual" if tipo == "recaudo" else "Numero_Dia_Habil"
+            valor = {"recaudo": "Valor_Pagos", "cierres": "Cierres", "contactos": "Contactos"}[tipo]
+            df = pd.DataFrame(filas).rename(columns={"m": "Mes", "d": eje, "o": "Operado_Por__c",
+                                                    "g": "Grupo", "v": valor})
+            if not df.empty:
+                df = df.sort_values(["Mes", eje, "Grupo", "Operado_Por__c"])
+        elif tipo == "operadores":
+            filas = [f for f in _ct._filtrar(_ct.agregado_mes(client, mes, hoy), grupo, operador)]
+            df = pd.DataFrame(filas)
+            if not df.empty:
+                df = (df.pivot_table(index=["f", "g", "o"], columns="t", values="n", aggfunc="sum", fill_value=0)
+                      .reset_index().rename(columns={"f": "Fecha", "g": "Grupo", "o": "Operado_Por__c"}))
+        elif tipo == "clientes":
+            df = pd.DataFrame(_ct.clientes_mes(client, mes, hoy)).rename(columns={
+                "g": "Grupo", "o": "Operado_Por__c", "total": "Total_Clientes", "loc": "Localizados",
+                "loc_con": "Localizados_Con_Contacto", "loc_sin": "Localizados_Sin_Contacto",
+                "no_loc": "No_Localizados", "perdidos": "Perdidos"})
+        elif tipo == "franjas":
+            df = pd.DataFrame(_ct._filtrar(_ct.semana_hora_mes(client, mes, hoy), grupo, operador)).rename(columns={
+                "d": "Dia_Semana (1=Dom)", "h": "Hora_Colombia", "g": "Grupo", "o": "Operado_Por__c",
+                "ges": "Gestiones", "con": "Contactados"})
+        else:
+            return jsonify({"error": "Tipo de Excel no válido"}), 400
+    except Exception as e:
+        logger.exception("Error generando Excel de Contacto")
+        return jsonify({"error": f"No se pudo generar el Excel: {e}"}), 500
+    bio = io.BytesIO()
+    df.to_excel(bio, index=False, sheet_name=tipo[:31])
+    bio.seek(0)
+    sufijo = "_".join(x for x in (mes, grupo, operador) if x)
+    return send_file(bio, as_attachment=True, download_name=f"Contacto_{tipo}_{sufijo}.xlsx",
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+def contacto_fotos(incluir_hoy=False):
+    """Completa las fotos diarias que falten (y con incluir_hoy, la de hoy)."""
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        logger.info("🧪 WOLKVOX_COPIA_PRUEBA=1: no se toman fotos de Contacto en BigQuery")
+        return
+    import contacto as _ct
+    try:
+        tomadas = _ct.completar_fotos(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date(), incluir_hoy)
+        if tomadas:
+            log_task(f"📸 Contacto: fotos guardadas de {', '.join(d.isoformat() for d in tomadas)}")
+    except Exception as e:
+        logger.exception(f"Contacto: no se pudieron tomar las fotos diarias: {e}")
+
+
+scheduler.add_job(
+    contacto_fotos,
+    trigger=CronTrigger(hour=23, minute=55, timezone=COLOMBIA_TZ),
+    kwargs={"incluir_hoy": True},
+    id="contacto_foto_diaria",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=600,
+)
+scheduler.add_job(
+    contacto_fotos,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=1)),
+    id="contacto_fotos_arranque",
+    replace_existing=True,
+)
+
+
 @app.route("/gastos-wolkvox")
 def gastos_wolkvox_pagina():
     from gastos_wolkvox import SERVIDORES
