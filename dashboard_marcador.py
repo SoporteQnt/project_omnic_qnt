@@ -13,8 +13,8 @@ Clasificación de resultados:
   - no_contesta: marcado sin respuesta, ocupado o por remarcar
   - desconectado: número desconectado
   - pendiente:  sin marcar todavía (No Marcado, Pendiente Marcar Telefono N)
-Positivos IVR = "Efectiva Audio 1" y "Contestada sin Procesar" (la misma regla
-que ivr_positivos.py).
+Positivos IVR = "Efectiva Audio 1" y "Contestada sin Procesar" (la regla de IVR de
+ivr_positivos.py; los del Predictivo, "Predictivo - Contesto Agente", van en atendidas_agente).
 
 Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 """

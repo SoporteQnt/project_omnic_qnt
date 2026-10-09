@@ -6639,6 +6639,18 @@ def ivr_validar():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+def _ivr_datos_campana(campana_id):
+    """
+    (tipo_marcado, nombre) de una campaña según el primer registro del historial,
+    el que la creó (un Predictivo creado sin registros sigue siendo Predictivo
+    cuando se le cargan datos). (None, None) si la campaña no se creó desde la app.
+    """
+    from database import IvrCargue
+    origen = (IvrCargue.query.filter_by(campana_id=str(campana_id))
+              .order_by(IvrCargue.fecha.asc(), IvrCargue.id.asc()).first())
+    return (origen.tipo_marcado, origen.campana_nombre) if origen else (None, None)
+
+
 def _ivr_crear_campana_estaq(cliente, campos, audios):
     """
     Crea la campaña en EstaQ con el nombre final (mayúsculas, " - DD MES" del día
@@ -6707,9 +6719,10 @@ def ivr_cargar():
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
     campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
     solo_crear = form.get("solo_crear", "false").lower() == "true"
-    tipo_marcado = form.get("tipo_marcado") or "audio"
+    # A una campaña existente el formulario no manda tipo: se toma del historial (más abajo).
+    tipo_marcado = form.get("tipo_marcado") or (None if campana_existente else "audio")
     usuario = (form.get("usuario") or "").strip()
-    if tipo_marcado not in TIPOS_MARCADO:
+    if tipo_marcado is not None and tipo_marcado not in TIPOS_MARCADO:
         return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
     if solo_crear and campana_existente:
         return jsonify({"success": False, "message": "Para cargar a una campaña existente hace falta la consulta."}), 400
@@ -6759,6 +6772,8 @@ def ivr_cargar():
     creada = not campana_existente
     campana_id = campana_existente or None
     campana_nombre = None if campana_existente else campos.get("Nombre")
+    if campana_existente:
+        tipo_marcado, campana_nombre = _ivr_datos_campana(campana_existente)
     try:
         # 3. Campaña
         cliente = EstaqClient()

@@ -521,6 +521,11 @@
     resultContent.innerHTML = html;
   }
 
+  // Mientras un envío está en curso no se cambia de modo (volvería a habilitar los botones).
+  function bloquearModo(bloquear) {
+    document.querySelectorAll('input[name="modo"]').forEach(r => { r.disabled = bloquear; });
+  }
+
   function escaparHtml(texto) {
     const div = document.createElement('div');
     div.textContent = texto ?? '';
@@ -598,6 +603,7 @@
     if (!confirm(pregunta)) return;
 
     setLoading(btnCargar, true);
+    bloquearModo(true);
     try {
       const resp = await fetch('/api/ivr/cargar', { method: 'POST', body: fd });
       const data = await leerJson(resp);
@@ -626,6 +632,7 @@
       showToast(err.message, 'danger');
     } finally {
       setLoading(btnCargar, false);
+      bloquearModo(false);
       cargarHistorial();
     }
   });
@@ -640,6 +647,7 @@
     fd.append('fecha_programada', fecha);
     if (!confirm(`¿Programar el cargue para ${fecha.replace('T', ' ')}? A esa hora se vuelve a correr la consulta.`)) return;
     setLoading(btnProgramar, true);
+    bloquearModo(true);
     try {
       const data = await leerJson(await fetch('/api/ivr/programar', { method: 'POST', body: fd }));
       if (!data.success) throw new Error(data.message || 'No se pudo programar');
@@ -651,6 +659,7 @@
       showToast(err.message, 'danger');
     } finally {
       setLoading(btnProgramar, false);
+      bloquearModo(false);
     }
   });
 
@@ -670,10 +679,10 @@
     const lista = document.getElementById('campanasRecientes');
     lista.innerHTML = '';
     const vistas = new Set();
-    cargues.filter(c => c.campana_id && c.estado !== 'error' && !vistas.has(c.campana_id)).forEach(c => {
+    cargues.forEach(c => {
+      if (!c.campana_id || c.estado === 'error' || vistas.has(c.campana_id)) return;
       vistas.add(c.campana_id);
-      const opcion = new Option(`${c.campana_nombre || ''} (${TIPO_TEXTO[c.tipo_marcado] || '—'})`, c.campana_id);
-      lista.appendChild(opcion);
+      lista.appendChild(new Option(`${c.campana_nombre || ''} (${TIPO_TEXTO[c.tipo_marcado] || '—'})`, c.campana_id));
     });
   }
 
