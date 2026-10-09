@@ -4,7 +4,7 @@
 
 
 {% block page_title %}Campañas IVR{% endblock %}
-{% block page_subtitle %}BigQuery → EstaQ · Consulta, campaña y cargue de registros{% endblock %}
+{% block page_subtitle %}EstaQ · Campaña y cargue de registros (consulta de BigQuery opcional){% endblock %}
 
 {% block breadcrumb %}
 <li class="active">Campaña IVR</li>
@@ -29,61 +29,25 @@
 <div class="sms-container">
   <div class="sms-card">
     <div class="sms-card-body">
-      <!-- novalidate: los campos ocultos (consulta en "solo crear", campaña nueva en "existente") no deben frenar el envío; armarFormulario revisa lo que sí aplica. -->
+      <!-- novalidate: los campos ocultos (campaña nueva cuando se carga a una existente) no deben frenar el envío; armarFormulario revisa lo que sí aplica. -->
       <form id="ivrForm" enctype="multipart/form-data" novalidate>
 
-        <!-- QUÉ HACER -->
-        <div class="sms-auto-section">
-          <div class="sms-field" style="margin-bottom:0;">
-            <label>¿Qué vas a hacer?</label>
-            <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
-              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="nueva" checked> Crear campaña y cargar registros</label>
-              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="vacia"> Solo crear la campaña (sin registros)</label>
-              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="existente"> Cargar registros a una campaña existente</label>
-            </div>
-            <div class="sms-help"><span id="ayudaModo"></span></div>
-          </div>
-        </div>
-
-        <!-- 1. CONSULTA -->
-        <div class="sms-auto-section" id="secConsulta">
-          <div class="section-title"><span class="ivr-step">1</span> Consulta</div>
-          <div class="sms-field">
-            <label for="query">Consulta SQL <span class="badge-required">requerido</span></label>
-            <textarea id="query" class="form-control textarea-code" rows="5" required
-                      placeholder="SELECT Contacto__c, Name, tel1, Telefono_2, Telefono_3 FROM ..."></textarea>
-            <div class="sms-help">
-              <span>Incluye <code>Contacto__c</code> y una columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code> o <code>Telefono_A_Marcar</code> (sin importar mayúsculas).</span>
-            </div>
-          </div>
-
-          <div class="vk-validation-bar">
-            <button type="button" class="btn btn-outline-secondary" id="btnValidate">
-              <i class="fas fa-check-circle"></i> Validar consulta
-            </button>
-            <span class="status-pill idle" id="validateStatus">
-              <i class="fas fa-circle" style="font-size:6px;"></i> Sin validar
-            </span>
-            <div class="vk-switch-wrap" onclick="document.getElementById('switchDuplicados').click();">
-              <label class="vk-switch" onclick="event.stopPropagation();">
-                <input type="checkbox" id="switchDuplicados" checked>
-                <span class="vk-switch-slider"></span>
-              </label>
-              <div class="vk-switch-label">
-                <span class="vk-switch-title">Excluir ya cargados hoy</span>
-                <span class="vk-switch-hint">Cargues IVR de hoy (historial)</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 2. CAMPAÑA -->
-        <div class="sms-auto-section ivr-disabled" id="secCampana">
-          <div class="section-title"><span class="ivr-step">2</span> Campaña en EstaQ</div>
+        <!-- 1. CAMPAÑA -->
+        <div class="sms-auto-section" id="secCampana">
+          <div class="section-title"><span class="ivr-step">1</span> Campaña en EstaQ</div>
 
           <div class="sms-field" style="max-width:360px;">
             <label for="usuario">Responsable</label>
             <input id="usuario" class="form-control form-control-sm" placeholder="Tu nombre" value="{{ session.get('user', '') }}">
+          </div>
+
+          <div class="sms-field">
+            <label>Campaña</label>
+            <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="nueva" checked> Crear campaña nueva</label>
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="existente"> Cargar a una campaña existente</label>
+            </div>
+            <div class="sms-help"><span id="ayudaModo"></span></div>
           </div>
 
           <div class="sms-field" id="boxExistente" style="display:none;">
@@ -168,7 +132,40 @@
           </div>
         </div>
 
-        <!-- 3. MAPEO -->
+        <!-- 2. REGISTROS: en campaña nueva la consulta es opcional (sin consulta se crea vacía) -->
+        <div class="sms-auto-section" id="secConsulta">
+          <div class="section-title"><span class="ivr-step">2</span> Registros <small class="text-muted" id="notaConsulta">(opcional)</small></div>
+          <div class="sms-field">
+            <label for="query">Consulta SQL</label>
+            <textarea id="query" class="form-control textarea-code" rows="5"
+                      placeholder="SELECT Contacto__c, Name, tel1, Telefono_2, Telefono_3 FROM ..."></textarea>
+            <div class="sms-help" id="ayudaSinConsulta"><span>Sin consulta, la campaña se crea sin registros y le cargas datos después.</span></div>
+            <div class="sms-help">
+              <span>Incluye <code>Contacto__c</code> y una columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code> o <code>Telefono_A_Marcar</code> (sin importar mayúsculas).</span>
+            </div>
+          </div>
+
+          <div class="vk-validation-bar">
+            <button type="button" class="btn btn-outline-secondary" id="btnValidate">
+              <i class="fas fa-check-circle"></i> Validar consulta
+            </button>
+            <span class="status-pill idle" id="validateStatus">
+              <i class="fas fa-circle" style="font-size:6px;"></i> Sin consulta
+            </span>
+            <div class="vk-switch-wrap" onclick="document.getElementById('switchDuplicados').click();">
+              <label class="vk-switch" onclick="event.stopPropagation();">
+                <input type="checkbox" id="switchDuplicados" checked>
+                <span class="vk-switch-slider"></span>
+              </label>
+              <div class="vk-switch-label">
+                <span class="vk-switch-title">Excluir ya cargados hoy</span>
+                <span class="vk-switch-hint">Cargues IVR de hoy (historial)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. MAPEO (solo con consulta) -->
         <div class="sms-auto-section ivr-disabled" id="secMapeo">
           <div class="section-title"><span class="ivr-step">3</span> Columnas para EstaQ</div>
           <div class="sms-help" style="margin-bottom:10px;"><span>El código del cliente es un consecutivo 1..N y los teléfonos van sin el 57.</span></div>
@@ -198,7 +195,7 @@
             </button>
           </span>
         </div>
-        <div class="sms-help" id="ayudaProgramar"><span>Programar: a esa hora se vuelve a correr la consulta, se crea la campaña con el nombre de ese día (empieza a esa hora y termina 19:00) y se cargan los registros. Se ven en <a href="/ivr/programaciones">Programaciones IVR</a>.</span></div>
+        <div class="sms-help" id="ayudaProgramar"><span>Programar (solo con consulta): a esa hora se vuelve a correr la consulta, se crea la campaña con el nombre de ese día (empieza a esa hora y termina 19:00) y se cargan los registros. Se ven en <a href="/ivr/programaciones">Programaciones IVR</a>.</span></div>
       </form>
     </div>
   </div>
@@ -262,7 +259,8 @@
   };
 
   let validado = false;
-  let consultaValidada = false;  // habilita los pasos 2 y 3 aunque no queden registros
+  let consultaSinFilas = false;  // la consulta se validó pero no dejó registros
+  let enviando = false;  // mientras se crea/carga/programa no se puede enviar otra cosa
 
   // ══════════════════════════════════════════════════════════════════
   // TIPO DE MARCADO: Audio / Doble vía / Triple vía
@@ -374,11 +372,11 @@
   aplicarTipoMarcado();
 
 
-  function modoActual() {
-    return document.querySelector('input[name="modo"]:checked').value;
+  function modoExistente() {
+    return document.querySelector('input[name="modo"]:checked').value === 'existente';
   }
-  function modoExistente() { return modoActual() === 'existente'; }
-  function modoVacia() { return modoActual() === 'vacia'; }
+  // Campaña nueva sin consulta: solo se crea la campaña, sin registros.
+  function soloCrear() { return !modoExistente() && !queryEl.value.trim(); }
 
   function showToast(message, type) {
     const area = document.getElementById('smsToastArea');
@@ -444,16 +442,35 @@
     });
   }
 
-  // "Solo crear la campaña" no necesita consulta: su botón no espera la validación.
+  // El botón principal siempre se puede pulsar: si falta la consulta o validarla, el envío dice qué hacer.
   function actualizarBotones() {
-    btnCargar.disabled = modoVacia() ? false : !validado;
-    document.getElementById('btnProgramar').disabled = !validado;
+    if (enviando) return;
+    const existente = modoExistente();
+    const sinRegistros = soloCrear();
+    btnCargar.disabled = false;
+    btnCargar.innerHTML = existente ? '<i class="fas fa-upload"></i> Cargar registros'
+                        : sinRegistros ? '<i class="fas fa-plus"></i> Crear campaña sin registros'
+                        : '<i class="fas fa-upload"></i> Crear campaña y cargar';
+    // Programar vuelve a correr la consulta a esa hora: solo campaña nueva con consulta validada.
+    document.getElementById('btnProgramar').disabled = !validado || !queryEl.value.trim();
+  }
+
+  // Por qué no se puede cargar todavía (consulta vacía en existente, sin validar o sin registros).
+  function motivoSinValidar() {
+    if (!queryEl.value.trim()) return 'Para cargar a una campaña existente escribe y valida la consulta.';
+    const motivo = consultaSinFilas ? 'La consulta no deja registros para cargar.' : 'Valida la consulta primero.';
+    return modoExistente() ? motivo : `${motivo} Si no quieres cargar registros, borra la consulta y se crea la campaña sin registros.`;
   }
 
   function invalidar() {
     validado = false;
+    consultaSinFilas = false;
+    if (!queryEl.value.trim()) {
+      setStats({});
+      document.getElementById('secMapeo').classList.add('ivr-disabled');
+    }
     actualizarBotones();
-    setStatus('idle', 'Sin validar');
+    setStatus('idle', queryEl.value.trim() ? 'Sin validar' : 'Sin consulta');
   }
   queryEl.addEventListener('input', invalidar);
 
@@ -469,16 +486,18 @@
         body: JSON.stringify({ query, excluir_duplicados: switchDup.checked })
       });
       const data = await leerJson(resp);
+      // Si la consulta cambió (o se borró) mientras se validaba, esta respuesta ya no aplica.
+      if (queryEl.value.trim() !== query) return;
       if (!data.success) throw new Error(data.message || 'Error validando');
       setStats(data);
       prepararMapeo(data);
-      consultaValidada = true;
-      document.getElementById('secCampana').classList.remove('ivr-disabled');
       document.getElementById('secMapeo').classList.remove('ivr-disabled');
       validado = data.a_enviar > 0;
+      consultaSinFilas = !validado;
       actualizarBotones();
       setStatus(validado ? 'ok' : 'err', validado ? `${data.a_enviar} registros a cargar` : 'Sin registros a cargar');
     } catch (err) {
+      if (queryEl.value.trim() !== query) return;
       invalidar();
       setStatus('err', 'Error');
       showToast(err.message, 'danger');
@@ -489,29 +508,21 @@
   document.getElementById('btnValidate').addEventListener('click', validar);
   switchDup.addEventListener('change', () => { if (validado) validar(); });
 
-  // Qué hacer: campaña nueva con registros / solo la campaña / registros a una existente
+  // Campaña nueva (la consulta es opcional) / campaña existente (la consulta es obligatoria)
   const AYUDA_MODO = {
-    nueva: 'Corre la consulta, crea la campaña en EstaQ y le carga los registros.',
-    vacia: 'Crea la campaña en EstaQ sin consulta y sin registros. Después le cargas datos con "Cargar registros a una campaña existente" y su ID.',
-    existente: 'Corre la consulta y carga los registros a una campaña que ya está en EstaQ.',
+    nueva: 'Crea la campaña en EstaQ. Si pones consulta, también le carga los registros; si no, queda vacía y le cargas datos después.',
+    existente: 'Carga los registros de la consulta a una campaña que ya está en EstaQ.',
   };
 
   function aplicarModo() {
-    const modo = modoActual();
-    const existente = modo === 'existente';
-    const vacia = modo === 'vacia';
-    document.getElementById('ayudaModo').textContent = AYUDA_MODO[modo];
-    document.getElementById('secConsulta').style.display = vacia ? 'none' : '';
-    document.getElementById('secMapeo').style.display = vacia ? 'none' : '';
-    document.getElementById('secCampana').classList.toggle('ivr-disabled', !vacia && !consultaValidada);
+    const existente = modoExistente();
+    document.getElementById('ayudaModo').textContent = AYUDA_MODO[existente ? 'existente' : 'nueva'];
+    document.getElementById('notaConsulta').textContent = existente ? '(obligatorio)' : '(opcional)';
+    document.getElementById('ayudaSinConsulta').style.display = existente ? 'none' : '';
     document.getElementById('boxExistente').style.display = existente ? '' : 'none';
     document.getElementById('boxNueva').style.display = existente ? 'none' : '';
-    // Programar vuelve a correr la consulta a esa hora: solo para campaña nueva con registros.
-    document.getElementById('boxProgramar').style.display = modo === 'nueva' ? 'inline-flex' : 'none';
-    document.getElementById('ayudaProgramar').style.display = modo === 'nueva' ? '' : 'none';
-    btnCargar.innerHTML = existente ? '<i class="fas fa-upload"></i> Cargar registros'
-                        : vacia ? '<i class="fas fa-plus"></i> Crear campaña sin registros'
-                        : '<i class="fas fa-upload"></i> Crear campaña y cargar';
+    document.getElementById('boxProgramar').style.display = existente ? 'none' : 'inline-flex';
+    document.getElementById('ayudaProgramar').style.display = existente ? 'none' : '';
     actualizarBotones();
   }
   document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', aplicarModo));
@@ -521,9 +532,25 @@
     resultContent.innerHTML = html;
   }
 
-  // Mientras un envío está en curso no se cambia de modo (volvería a habilitar los botones).
+  // Mientras un envío está en curso no se cambia de modo ni se puede crear, cargar o programar otra vez.
   function bloquearModo(bloquear) {
+    enviando = bloquear;
     document.querySelectorAll('input[name="modo"]').forEach(r => { r.disabled = bloquear; });
+    if (bloquear) {
+      btnCargar.disabled = true;
+      document.getElementById('btnProgramar').disabled = true;
+    } else {
+      actualizarBotones();
+    }
+  }
+
+  // Después de crear una campaña vacía: pasa a "campaña existente" con su ID para cargarle datos.
+  function usarCampanaExistente(id) {
+    if (enviando) return;
+    document.querySelector('input[name="modo"][value="existente"]').checked = true;
+    aplicarModo();
+    document.getElementById('campanaExistente').value = id;
+    queryEl.focus();
   }
 
   function escaparHtml(texto) {
@@ -535,11 +562,11 @@
   // Arma el FormData de /api/ivr/cargar y /api/ivr/programar; null si falta algo (ya avisó).
   function armarFormulario(programar) {
     const existente = !programar && modoExistente();
-    const vacia = !programar && modoVacia();
+    const sinRegistros = !programar && soloCrear();
     const fd = new FormData();
     fd.append('usuario', document.getElementById('usuario').value.trim());
 
-    if (vacia) {
+    if (sinRegistros) {
       // Solo la campaña: sin consulta ni columnas.
       fd.append('solo_crear', 'true');
     } else {
@@ -590,15 +617,16 @@
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (enviando) return;
     const existente = modoExistente();
-    const vacia = modoVacia();
-    if (!vacia && !validado) { showToast('Valida la consulta primero', 'warning'); return; }
+    const sinRegistros = soloCrear();
+    if (!sinRegistros && !validado) { showToast(motivoSinValidar(), 'warning'); return; }
 
     const fd = armarFormulario(false);
     if (!fd) return;
 
     const total = document.getElementById('statAEnviar').textContent;
-    const pregunta = vacia ? `¿Crear la campaña ${nombreFinal()} en EstaQ sin registros?`
+    const pregunta = sinRegistros ? `¿Crear la campaña ${nombreFinal()} en EstaQ sin registros?`
                            : `¿${existente ? 'Cargar' : 'Crear la campaña y cargar'} ${total} registros en EstaQ?`;
     if (!confirm(pregunta)) return;
 
@@ -612,7 +640,10 @@
       div.textContent = data.message;
       if (data.sin_registros) {
         mostrarResultado(true, `<strong>✅ ${div.innerHTML}</strong>
-          <div style="margin-top:10px;">Para cargarle datos elige "Cargar registros a una campaña existente" y usa el ID ${escaparHtml(data.campana_id)}.</div>`);
+          <div style="margin-top:10px;">Para cargarle datos usa "Cargar a una campaña existente" con el ID ${escaparHtml(data.campana_id)}.
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="btnCargarAhora" style="margin-left:8px;">
+              <i class="fas fa-upload"></i> Cargarle registros ahora</button></div>`);
+        document.getElementById('btnCargarAhora').addEventListener('click', () => usarCampanaExistente(data.campana_id));
         showToast(data.message, 'success');
         return;
       }
@@ -639,6 +670,7 @@
 
   const btnProgramar = document.getElementById('btnProgramar');
   btnProgramar.addEventListener('click', async () => {
+    if (enviando) return;
     if (!validado) { showToast('Valida la consulta primero', 'warning'); return; }
     const fecha = document.getElementById('fechaProgramada').value;
     if (!fecha) { showToast('Elige la fecha y hora de la programación', 'warning'); return; }
@@ -777,6 +809,7 @@
 
   document.getElementById('btnRefrescarHistorial').addEventListener('click', cargarHistorial);
   aplicarModo();
+  invalidar();  // el navegador puede devolver la consulta escrita al recargar
   cargarHistorial();
 })();
 </script>
