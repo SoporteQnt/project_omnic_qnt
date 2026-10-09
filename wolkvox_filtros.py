@@ -388,8 +388,8 @@ CAMPOS_CALCULADOS_WOLKVOX = {
 # Skill de Wolkvox (opt10) según Operado_Por__c, en el orden del CASE de
 # la consulta guía: el primero que coincide gana.
 SKILL_POR_OPERADOR = (
-    ("en", ("QNT_RBK_1.1", "QNT_RBK_1.2", "QNT_RBK_2"), "172564"),
-    ("contiene", ("MANT",), "172572"),
+    ("en", ("QNT_RBK_1.1", "QNT_RBK_1.2", "QNT_RBK_2"), "172897"),
+    ("contiene", ("MANT",), "172895"),
     ("en", ("DIGITAL_1", "DIGITAL_2", "DIGITAL_ESPECIAL",
             "DIGITAL_MONTOS_BAJOS"), "172569"),
     ("contiene", ("RECAUDO",), "172585"),
