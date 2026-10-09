@@ -6628,8 +6628,11 @@ def ivr_validar():
     if not archivo:
         if not query:
             return jsonify({"success": False, "message": "Sube un Excel o escribe una consulta SQL."}), 400
-        if not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
-            return jsonify({"success": False, "message": "Solo se permiten consultas SELECT o WITH."}), 400
+        # Acepta comentarios (#, --, /* */) antes del SELECT/WITH, como BigQuery.
+        try:
+            query = validar_consulta_lectura(query)
+        except ConsultaNoPermitida as exc:
+            return jsonify({"success": False, "message": str(exc)}), 400
     # También con Excel: la lista negra de tutelas sale de BigQuery.
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
@@ -6760,8 +6763,13 @@ def ivr_cargar():
     except ValueError:
         return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
 
-    if not solo_crear and not archivo and (not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE)):
-        return jsonify({"success": False, "message": "Sube el Excel o escribe una consulta SELECT/WITH."}), 400
+    if not solo_crear and not archivo:
+        if not query:
+            return jsonify({"success": False, "message": "Sube el Excel o escribe una consulta SELECT/WITH."}), 400
+        try:
+            query = validar_consulta_lectura(query)
+        except ConsultaNoPermitida as exc:
+            return jsonify({"success": False, "message": str(exc)}), 400
 
     audios = {}
     for campo in CAMPOS_AUDIO:
@@ -7171,8 +7179,12 @@ def ivr_programar():
     form = request.form
     query = (form.get("query") or "").strip().rstrip(";")
     tipo_marcado = form.get("tipo_marcado") or "audio"
-    if not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+    if not query:
         return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
+    try:
+        query = validar_consulta_lectura(query)
+    except ConsultaNoPermitida as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     if tipo_marcado not in TIPOS_MARCADO:
         return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
     try:
