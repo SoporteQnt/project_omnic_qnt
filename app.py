@@ -6937,9 +6937,41 @@ def ivr_dashboard_datos():
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
     try:
-        return jsonify({"success": True, **obtener_dashboard(bq_client, desde, hasta, request.args.get("tipo") or "")})
+        # buscar: parte del ID o del nombre; campana: ID exacto (detalle de una campaña).
+        return jsonify({"success": True, **obtener_dashboard(
+            bq_client, desde, hasta, request.args.get("tipo") or "",
+            buscar=request.args.get("buscar") or "", campana=request.args.get("campana") or "",
+            operacion=request.args.get("operacion") or "",
+        )})
     except Exception as exc:
         logger.exception("Error en el dashboard del marcador")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/ivr/dashboard/minuto", methods=["GET"])
+def ivr_dashboard_minuto():
+    """Campañas y operaciones de un minuto de la gráfica minuto a minuto (mismos filtros)."""
+    from dashboard_marcador import detalle_minuto
+    try:
+        desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or "", "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    if desde > hasta or (hasta - desde).days > 92:
+        return jsonify({"success": False, "message": "Rango de fechas inválido (máximo 3 meses)."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        return jsonify({"success": True, **detalle_minuto(
+            bq_client, desde, hasta, request.args.get("minuto") or "",
+            ventana=15 if request.args.get("ventana") == "15" else 1,
+            tipo=request.args.get("tipo") or "", buscar=request.args.get("buscar") or "",
+            campana=request.args.get("campana") or "", operacion=request.args.get("operacion") or "",
+        )})
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error en el detalle por minuto del marcador")
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
