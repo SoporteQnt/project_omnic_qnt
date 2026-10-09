@@ -6576,7 +6576,7 @@ def ivr_campanas():
 
 @app.route("/api/ivr/opciones", methods=["GET"])
 def ivr_opciones():
-    """Colas destino y celulares de WhatsApp actuales de EstaQ (para doble y triple vía)."""
+    """Colas destino (skills del Predictivo) y celulares de WhatsApp actuales de EstaQ."""
     from services.estaq_service import EstaqClient
     try:
         opciones = EstaqClient().opciones_formulario()
@@ -6639,40 +6639,87 @@ def ivr_validar():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+def _ivr_crear_campana_estaq(cliente, campos, audios):
+    """
+    Crea la campaña en EstaQ con el nombre final (mayúsculas, " - DD MES" del día
+    de inicio y " 2", " 3"... si ya existe). Devuelve (campana_id, nombre).
+    """
+    from services.estaq_service import armar_nombre_campana
+    existentes = cliente.nombres_campanas(campos["DiaInicio"], campos.get("DiaFinal"))
+    campos["Nombre"] = armar_nombre_campana(campos.get("Nombre"), campos["DiaInicio"], existentes)
+    return cliente.crear_campana(campos, audios), campos["Nombre"]
+
+
+def _ivr_crear_sin_registros(tipo_marcado, campos, audios, usuario):
+    """Solo crea la campaña en EstaQ; los registros se cargan después como campaña existente."""
+    from services.estaq_service import EstaqClient, EstaqError
+    campana_id, campana_nombre = None, campos.get("Nombre")
+    try:
+        cliente = EstaqClient()
+        cliente.login()
+        campana_id, campana_nombre = _ivr_crear_campana_estaq(cliente, campos, audios)
+    except Exception as exc:
+        # campos["Nombre"] ya tiene el nombre final si se alcanzó a armar.
+        _ivr_guardar_cargue(campana_id, campos.get("Nombre"), tipo_marcado, None, [], [], "error", str(exc),
+                            usuario=usuario)
+        if isinstance(exc, EstaqError):
+            return jsonify({"success": False, "message": str(exc)}), 400
+        logger.exception("Error creando campaña IVR EstaQ sin registros")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+    historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, None, [], [],
+                                    "creada", "Campaña creada sin registros.", usuario=usuario)
+    logger_programacion.info(
+        f"IVR EstaQ campaña {campana_id} '{campana_nombre}' ({tipo_marcado}) creada sin registros, "
+        f"historial #{historial.id if historial else 'sin historial'}"
+    )
+    return jsonify({
+        "success": True,
+        "cargue_id": historial.id if historial else None,
+        "campana_id": campana_id,
+        "campana_nombre": campana_nombre,
+        "campana_creada": True,
+        "sin_registros": True,
+        "tipo_marcado": tipo_marcado,
+        "records_sent": 0,
+        "message": f"Campaña #{campana_id} '{campana_nombre}' creada sin registros.",
+    })
+
+
 @app.route("/api/ivr/cargar", methods=["POST"])
 def ivr_cargar():
     """
     Crea la campaña en EstaQ (o usa una existente), carga los registros de la
-    consulta y guarda el cargue en el historial.
+    consulta y guarda el cargue en el historial. Con solo_crear=true solo crea
+    la campaña, sin consulta ni registros (se cargan después como existente).
     multipart/form-data:
-      query, excluir_duplicados, campana_existente (opcional),
-      tipo_marcado (audio / doble_via / triple_via),
+      query, excluir_duplicados, campana_existente (opcional), solo_crear (opcional),
+      tipo_marcado (audio / doble_via / triple_via / predictivo),
       campos (JSON con los campos de Campanna_Nueva.php),
       mapeo (JSON destino EstaQ -> columna de la consulta),
-      AudioInicial / AudioIVR / AudioFinal (archivos .wav)
+      AudioInicial / AudioIVR / AudioFinal (archivos .wav; Predictivo no lleva)
     """
     from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO,
-                                        construir_filas_estaq, preparar_campos_tipo,
-                                        armar_nombre_campana)
-
-    if not _ivr_init_bq():
-        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+                                        construir_filas_estaq, preparar_campos_tipo)
 
     form = request.form
     query = (form.get("query") or "").strip().rstrip(";")
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
     campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
+    solo_crear = form.get("solo_crear", "false").lower() == "true"
     tipo_marcado = form.get("tipo_marcado") or "audio"
     usuario = (form.get("usuario") or "").strip()
     if tipo_marcado not in TIPOS_MARCADO:
         return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
+    if solo_crear and campana_existente:
+        return jsonify({"success": False, "message": "Para cargar a una campaña existente hace falta la consulta."}), 400
     try:
         campos = json.loads(form.get("campos") or "{}")
         mapeo = json.loads(form.get("mapeo") or "{}")
     except ValueError:
         return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
 
-    if not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+    if not solo_crear and (not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE)):
         return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
 
     audios = {}
@@ -6685,6 +6732,12 @@ def ivr_cargar():
             campos = preparar_campos_tipo(tipo_marcado, campos, audios)
         except EstaqError as exc:
             return jsonify({"success": False, "message": str(exc)}), 400
+
+    if solo_crear:
+        return _ivr_crear_sin_registros(tipo_marcado, campos, audios, usuario)
+
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
 
     try:
         # 1. Consulta + validación propia del IVR
@@ -6711,18 +6764,15 @@ def ivr_cargar():
         cliente = EstaqClient()
         cliente.login()
         if creada:
-            # Nombre final: mayúsculas, " - DD MES" del día de inicio y " 2", " 3"... si ya existe.
-            existentes = cliente.nombres_campanas(campos["DiaInicio"], campos.get("DiaFinal"))
-            campos["Nombre"] = armar_nombre_campana(campos.get("Nombre"), campos["DiaInicio"], existentes)
-            campana_nombre = campos["Nombre"]
-            campana_id = cliente.crear_campana(campos, audios)
+            campana_id, campana_nombre = _ivr_crear_campana_estaq(cliente, campos, audios)
 
         # 4. Cargue
         cargue = cliente.subir_registros(campana_id, filas, destinos)
         total = cliente.total_registros(campana_id)
     except Exception as exc:
-        _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, "error", str(exc),
-                            usuario=usuario)
+        # En campaña nueva, campos["Nombre"] ya tiene el nombre final si se alcanzó a armar.
+        _ivr_guardar_cargue(campana_id, campos.get("Nombre") if creada else campana_nombre, tipo_marcado,
+                            query, filas, destinos, "error", str(exc), usuario=usuario)
         if isinstance(exc, EstaqError):
             return jsonify({"success": False, "message": str(exc)}), 400
         logger.exception("Error en cargue IVR EstaQ")

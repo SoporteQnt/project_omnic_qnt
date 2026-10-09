@@ -29,10 +29,24 @@
 <div class="sms-container">
   <div class="sms-card">
     <div class="sms-card-body">
-      <form id="ivrForm" enctype="multipart/form-data">
+      <!-- novalidate: los campos ocultos (consulta en "solo crear", campaña nueva en "existente") no deben frenar el envío; armarFormulario revisa lo que sí aplica. -->
+      <form id="ivrForm" enctype="multipart/form-data" novalidate>
+
+        <!-- QUÉ HACER -->
+        <div class="sms-auto-section">
+          <div class="sms-field" style="margin-bottom:0;">
+            <label>¿Qué vas a hacer?</label>
+            <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="nueva" checked> Crear campaña y cargar registros</label>
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="vacia"> Solo crear la campaña (sin registros)</label>
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="existente"> Cargar registros a una campaña existente</label>
+            </div>
+            <div class="sms-help"><span id="ayudaModo"></span></div>
+          </div>
+        </div>
 
         <!-- 1. CONSULTA -->
-        <div class="sms-auto-section">
+        <div class="sms-auto-section" id="secConsulta">
           <div class="section-title"><span class="ivr-step">1</span> Consulta</div>
           <div class="sms-field">
             <label for="query">Consulta SQL <span class="badge-required">requerido</span></label>
@@ -72,17 +86,12 @@
             <input id="usuario" class="form-control form-control-sm" placeholder="Tu nombre" value="{{ session.get('user', '') }}">
           </div>
 
-          <div class="sms-field">
-            <label>Cargar en</label>
-            <div>
-              <label style="margin-right:16px;"><input type="radio" name="modo" value="nueva" checked> Campaña nueva</label>
-              <label><input type="radio" name="modo" value="existente"> Campaña existente</label>
-            </div>
-          </div>
-
           <div class="sms-field" id="boxExistente" style="display:none;">
             <label>ID de la campaña en EstaQ</label>
-            <input class="form-control form-control-sm" id="campanaExistente" placeholder="Ej: 171862">
+            <input class="form-control form-control-sm" id="campanaExistente" placeholder="Ej: 171862"
+                   list="campanasRecientes" autocomplete="off" style="max-width:360px;">
+            <datalist id="campanasRecientes"></datalist>
+            <div class="sms-help"><span>Los registros quedan con la configuración que la campaña ya tiene en EstaQ (en Predictivo, van a su skill).</span></div>
           </div>
 
           <div id="boxNueva">
@@ -128,12 +137,12 @@
                 <label style="font-weight:normal;margin:0;"><input type="checkbox" data-campo="EstadoRemarcar{{ num }}"> {{ etiqueta }}</label>
                 {% endfor %}
               </div>
-              <div class="sms-help"><span>"Marcado no contestado" siempre se remarca. Vienen marcados los de doble y triple vía; se pueden cambiar. Audio no remarca estados.</span></div>
+              <div class="sms-help"><span>"Marcado no contestado" siempre se remarca. Vienen marcados los de doble vía, triple vía y predictivo; se pueden cambiar. Audio no remarca estados.</span></div>
             </div>
 
-            <!-- Doble y triple vía: cola a la que pasa quien marca 1 -->
+            <!-- Doble y triple vía: cola a la que pasa quien marca 1. Predictivo: skill que recibe las llamadas -->
             <div class="ivr-grid" id="boxCola" style="display:none;">
-              <div class="sms-field"><label>Cola destino <span class="text-danger">*</span></label>
+              <div class="sms-field"><label><span id="labelCola">Cola destino</span> <span class="text-danger">*</span></label>
                 <select class="form-control form-control-sm" data-campo="ColaDestino" id="colaDestino">
                   <option value="">Cargando colas de EstaQ...</option>
                 </select></div>
@@ -151,7 +160,7 @@
             </div>
 
             <div class="ivr-grid">
-              <div class="sms-field"><label>Audio a reproducir (.wav) <span class="text-danger">*</span></label>
+              <div class="sms-field" id="boxAudioInicial"><label>Audio a reproducir (.wav) <span class="text-danger">*</span></label>
                 <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioInicial"></div>
               <div class="sms-field" id="boxAudioIVR" style="display:none;"><label><span id="labelAudioIVR">Audio IVR</span> (.wav) <span class="text-danger">*</span></label>
                 <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioIVR"></div>
@@ -253,6 +262,7 @@
   };
 
   let validado = false;
+  let consultaValidada = false;  // habilita los pasos 2 y 3 aunque no queden registros
 
   // ══════════════════════════════════════════════════════════════════
   // TIPO DE MARCADO: Audio / Doble vía / Triple vía
@@ -262,6 +272,7 @@
     audio: 'El cliente escucha el audio.',
     doble_via: 'El cliente escucha el audio y marca 1 para comunicarse con un asesor (pasa a la cola destino).',
     triple_via: 'Como doble vía, y además puede marcar la opción de WhatsApp (se le envía la plantilla).',
+    predictivo: 'Sin audio: el marcador llama y quien contesta pasa directo a un asesor de la skill. Todo lo que cargues después a esta campaña va a esa skill.',
   };
   let opcionesCargadas = false;
 
@@ -277,7 +288,7 @@
       const resp = await fetch('/api/ivr/opciones');
       const data = await leerJson(resp);
       if (!data.success) throw new Error(data.message || 'No se pudieron leer las colas de EstaQ');
-      llenarOpciones(document.getElementById('colaDestino'), data.ColaDestino || [], '— Elige la cola —');
+      llenarOpciones(document.getElementById('colaDestino'), data.ColaDestino || [], vacioCola());
       llenarOpciones(document.getElementById('wpDesde'), data.WPDesde || [], '— Elige el celular —');
       opcionesCargadas = true;
     } catch (err) {
@@ -331,13 +342,24 @@
     mostrarNombreFinal();
   }
 
+  // En Predictivo la "cola destino" de EstaQ es la skill.
+  function vacioCola() {
+    return tipoMarcado.value === 'predictivo' ? '— Elige la skill —' : '— Elige la cola —';
+  }
+
   function aplicarTipoMarcado() {
     const tipo = tipoMarcado.value;
     aplicarPrefijo(tipo);
     const conCola = tipo !== 'audio';
+    const conAudioIVR = tipo === 'doble_via' || tipo === 'triple_via';
+    const predictivo = tipo === 'predictivo';
     document.getElementById('ayudaTipo').textContent = AYUDA_TIPO[tipo] || '';
     document.getElementById('boxCola').style.display = conCola ? '' : 'none';
-    document.getElementById('boxAudioIVR').style.display = conCola ? '' : 'none';
+    document.getElementById('labelCola').textContent = predictivo ? 'Skill (asesores que reciben las llamadas)' : 'Cola destino';
+    const colaDestino = document.getElementById('colaDestino');
+    if (opcionesCargadas && colaDestino.options.length && !colaDestino.options[0].value) colaDestino.options[0].text = vacioCola();
+    document.getElementById('boxAudioInicial').style.display = predictivo ? 'none' : '';
+    document.getElementById('boxAudioIVR').style.display = conAudioIVR ? '' : 'none';
     document.getElementById('boxWhatsapp').style.display = tipo === 'triple_via' ? '' : 'none';
     document.getElementById('boxRemarcar').style.display = conCola ? '' : 'none';
     document.getElementById('labelAudioIVR').textContent =
@@ -351,6 +373,12 @@
   tipoMarcado.addEventListener('change', aplicarTipoMarcado);
   aplicarTipoMarcado();
 
+
+  function modoActual() {
+    return document.querySelector('input[name="modo"]:checked').value;
+  }
+  function modoExistente() { return modoActual() === 'existente'; }
+  function modoVacia() { return modoActual() === 'vacia'; }
 
   function showToast(message, type) {
     const area = document.getElementById('smsToastArea');
@@ -416,10 +444,15 @@
     });
   }
 
+  // "Solo crear la campaña" no necesita consulta: su botón no espera la validación.
+  function actualizarBotones() {
+    btnCargar.disabled = modoVacia() ? false : !validado;
+    document.getElementById('btnProgramar').disabled = !validado;
+  }
+
   function invalidar() {
     validado = false;
-    btnCargar.disabled = true;
-    document.getElementById('btnProgramar').disabled = true;
+    actualizarBotones();
     setStatus('idle', 'Sin validar');
   }
   queryEl.addEventListener('input', invalidar);
@@ -439,11 +472,11 @@
       if (!data.success) throw new Error(data.message || 'Error validando');
       setStats(data);
       prepararMapeo(data);
+      consultaValidada = true;
       document.getElementById('secCampana').classList.remove('ivr-disabled');
       document.getElementById('secMapeo').classList.remove('ivr-disabled');
       validado = data.a_enviar > 0;
-      btnCargar.disabled = !validado;
-      document.getElementById('btnProgramar').disabled = !validado;
+      actualizarBotones();
       setStatus(validado ? 'ok' : 'err', validado ? `${data.a_enviar} registros a cargar` : 'Sin registros a cargar');
     } catch (err) {
       invalidar();
@@ -456,38 +489,62 @@
   document.getElementById('btnValidate').addEventListener('click', validar);
   switchDup.addEventListener('change', () => { if (validado) validar(); });
 
-  // Campaña nueva / existente
-  document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', () => {
-    const existente = document.querySelector('input[name="modo"]:checked').value === 'existente';
+  // Qué hacer: campaña nueva con registros / solo la campaña / registros a una existente
+  const AYUDA_MODO = {
+    nueva: 'Corre la consulta, crea la campaña en EstaQ y le carga los registros.',
+    vacia: 'Crea la campaña en EstaQ sin consulta y sin registros. Después le cargas datos con "Cargar registros a una campaña existente" y su ID.',
+    existente: 'Corre la consulta y carga los registros a una campaña que ya está en EstaQ.',
+  };
+
+  function aplicarModo() {
+    const modo = modoActual();
+    const existente = modo === 'existente';
+    const vacia = modo === 'vacia';
+    document.getElementById('ayudaModo').textContent = AYUDA_MODO[modo];
+    document.getElementById('secConsulta').style.display = vacia ? 'none' : '';
+    document.getElementById('secMapeo').style.display = vacia ? 'none' : '';
+    document.getElementById('secCampana').classList.toggle('ivr-disabled', !vacia && !consultaValidada);
     document.getElementById('boxExistente').style.display = existente ? '' : 'none';
     document.getElementById('boxNueva').style.display = existente ? 'none' : '';
-    document.getElementById('boxProgramar').style.display = existente ? 'none' : 'inline-flex';
-    document.getElementById('ayudaProgramar').style.display = existente ? 'none' : '';
+    // Programar vuelve a correr la consulta a esa hora: solo para campaña nueva con registros.
+    document.getElementById('boxProgramar').style.display = modo === 'nueva' ? 'inline-flex' : 'none';
+    document.getElementById('ayudaProgramar').style.display = modo === 'nueva' ? '' : 'none';
     btnCargar.innerHTML = existente ? '<i class="fas fa-upload"></i> Cargar registros'
-                                    : '<i class="fas fa-upload"></i> Crear campaña y cargar';
-  }));
+                        : vacia ? '<i class="fas fa-plus"></i> Crear campaña sin registros'
+                        : '<i class="fas fa-upload"></i> Crear campaña y cargar';
+    actualizarBotones();
+  }
+  document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', aplicarModo));
 
   function mostrarResultado(ok, html) {
     resultBox.className = 'result-box visible ' + (ok ? 'success' : 'error');
     resultContent.innerHTML = html;
   }
 
-  function modoExistente() {
-    return document.querySelector('input[name="modo"]:checked').value === 'existente';
+  function escaparHtml(texto) {
+    const div = document.createElement('div');
+    div.textContent = texto ?? '';
+    return div.innerHTML;
   }
 
   // Arma el FormData de /api/ivr/cargar y /api/ivr/programar; null si falta algo (ya avisó).
   function armarFormulario(programar) {
     const existente = !programar && modoExistente();
+    const vacia = !programar && modoVacia();
     const fd = new FormData();
-    fd.append('query', queryEl.value.trim());
-    fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
     fd.append('usuario', document.getElementById('usuario').value.trim());
 
-    const mapeo = {};
-    document.querySelectorAll('#mapeo select').forEach(sel => { if (sel.value) mapeo[sel.dataset.destino] = sel.value; });
-    if (!mapeo['Telefono 1']) { showToast('Asigna la columna de Telefono 1', 'warning'); return null; }
-    fd.append('mapeo', JSON.stringify(mapeo));
+    if (vacia) {
+      // Solo la campaña: sin consulta ni columnas.
+      fd.append('solo_crear', 'true');
+    } else {
+      fd.append('query', queryEl.value.trim());
+      fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
+      const mapeo = {};
+      document.querySelectorAll('#mapeo select').forEach(sel => { if (sel.value) mapeo[sel.dataset.destino] = sel.value; });
+      if (!mapeo['Telefono 1']) { showToast('Asigna la columna de Telefono 1', 'warning'); return null; }
+      fd.append('mapeo', JSON.stringify(mapeo));
+    }
 
     if (existente) {
       const id = document.getElementById('campanaExistente').value.trim();
@@ -506,34 +563,39 @@
       });
       if (!campos.Nombre.trim()) { showToast('El nombre de la campaña es obligatorio', 'warning'); return null; }
       if (!programar && !campos.HoraInicio) { showToast('Define la hora de inicio', 'warning'); return null; }
+      const conAudio = tipo !== 'predictivo';  // Predictivo pasa directo a la skill, sin audio
+      const conAudioIVR = tipo === 'doble_via' || tipo === 'triple_via';
       const audio = document.getElementById('AudioInicial').files[0];
-      if (!audio) { showToast('Selecciona el audio a reproducir', 'warning'); return null; }
+      if (conAudio && !audio) { showToast('Selecciona el audio a reproducir', 'warning'); return null; }
       const audioIVR = document.getElementById('AudioIVR').files[0];
-      if (tipo !== 'audio') {
-        if (!campos.ColaDestino) { showToast('Elige la cola destino', 'warning'); return null; }
-        if (!audioIVR) { showToast('Selecciona el audio IVR', 'warning'); return null; }
+      if (tipo !== 'audio' && !campos.ColaDestino) {
+        showToast(tipo === 'predictivo' ? 'Elige la skill' : 'Elige la cola destino', 'warning'); return null;
       }
+      if (conAudioIVR && !audioIVR) { showToast('Selecciona el audio IVR', 'warning'); return null; }
       if (tipo === 'triple_via' && (!campos.WPDesde || !campos.WPDestino)) {
         showToast('Elige el celular y la plantilla de WhatsApp', 'warning'); return null;
       }
       fd.append('tipo_marcado', tipo);
       fd.append('campos', JSON.stringify(campos));
-      fd.append('AudioInicial', audio);
-      if (tipo !== 'audio') fd.append('AudioIVR', audioIVR);
+      if (conAudio) fd.append('AudioInicial', audio);
+      if (conAudioIVR) fd.append('AudioIVR', audioIVR);
     }
     return fd;
   }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!validado) { showToast('Valida la consulta primero', 'warning'); return; }
-
     const existente = modoExistente();
+    const vacia = modoVacia();
+    if (!vacia && !validado) { showToast('Valida la consulta primero', 'warning'); return; }
+
     const fd = armarFormulario(false);
     if (!fd) return;
 
     const total = document.getElementById('statAEnviar').textContent;
-    if (!confirm(`¿${existente ? 'Cargar' : 'Crear la campaña y cargar'} ${total} registros en EstaQ?`)) return;
+    const pregunta = vacia ? `¿Crear la campaña ${nombreFinal()} en EstaQ sin registros?`
+                           : `¿${existente ? 'Cargar' : 'Crear la campaña y cargar'} ${total} registros en EstaQ?`;
+    if (!confirm(pregunta)) return;
 
     setLoading(btnCargar, true);
     try {
@@ -542,6 +604,12 @@
       if (!data.success) throw new Error(data.message || 'Error en el cargue');
       const div = document.createElement('div');
       div.textContent = data.message;
+      if (data.sin_registros) {
+        mostrarResultado(true, `<strong>✅ ${div.innerHTML}</strong>
+          <div style="margin-top:10px;">Para cargarle datos elige "Cargar registros a una campaña existente" y usa el ID ${escaparHtml(data.campana_id)}.</div>`);
+        showToast(data.message, 'success');
+        return;
+      }
       mostrarResultado(true, `
         <strong>✅ ${div.innerHTML}</strong>
         <div style="margin-top:10px;">
@@ -590,7 +658,24 @@
   // HISTORIAL DE CARGUES Y POSITIVOS
   // ══════════════════════════════════════════════════════════════════
   const historialBody = document.getElementById('historialBody');
-  const TIPO_TEXTO = { audio: 'Audio', doble_via: 'Doble vía', triple_via: 'Triple vía' };
+  const TIPO_TEXTO = { audio: 'Audio', doble_via: 'Doble vía', triple_via: 'Triple vía', predictivo: 'Predictivo' };
+  const ESTADO_CARGUE = {
+    cargado: ['badge badge-success', 'Cargado'],
+    creada: ['badge badge-info', 'Creada sin registros'],
+    error: ['badge badge-danger', 'Error'],
+  };
+
+  // IDs de las campañas del historial, para elegirlos en "campaña existente".
+  function llenarCampanasRecientes(cargues) {
+    const lista = document.getElementById('campanasRecientes');
+    lista.innerHTML = '';
+    const vistas = new Set();
+    cargues.filter(c => c.campana_id && c.estado !== 'error' && !vistas.has(c.campana_id)).forEach(c => {
+      vistas.add(c.campana_id);
+      const opcion = new Option(`${c.campana_nombre || ''} (${TIPO_TEXTO[c.tipo_marcado] || '—'})`, c.campana_id);
+      lista.appendChild(opcion);
+    });
+  }
 
   function celda(texto) {
     const td = document.createElement('td');
@@ -604,6 +689,7 @@
       const data = await leerJson(resp);
       if (!data.success) throw new Error(data.message || 'Error leyendo el historial');
       historialBody.innerHTML = '';
+      llenarCampanasRecientes(data.cargues);
       if (!data.cargues.length) {
         historialBody.innerHTML = '<tr><td colspan="8" class="text-muted">Todavía no hay cargues.</td></tr>';
         return;
@@ -621,8 +707,9 @@
         tr.appendChild(celda(c.enviados));
         const tdEstado = document.createElement('td');
         const badge = document.createElement('span');
-        badge.className = c.estado === 'cargado' ? 'badge badge-success' : 'badge badge-danger';
-        badge.textContent = c.estado === 'cargado' ? 'Cargado' : 'Error';
+        const [claseEstado, textoEstado] = ESTADO_CARGUE[c.estado] || ESTADO_CARGUE.error;
+        badge.className = claseEstado;
+        badge.textContent = textoEstado;
         if (c.mensaje_estaq) badge.title = c.mensaje_estaq;
         tdEstado.appendChild(badge);
         tr.appendChild(tdEstado);
@@ -680,6 +767,7 @@
   }
 
   document.getElementById('btnRefrescarHistorial').addEventListener('click', cargarHistorial);
+  aplicarModo();
   cargarHistorial();
 })();
 </script>
