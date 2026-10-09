@@ -6493,10 +6493,15 @@ def validar_consulta_ivr(query, excluir_ya_cargados=True):
     carga, lanza ErrorTutelas y el cargue se cancela), teléfonos de menos de 10
     dígitos, duplicados en la consulta y, si aplica, ya cargados hoy al IVR.
     """
-    from ivr_validacion import filtrar_registros_ivr
     rows = fetch_data_from_bigquery(query)
     if not rows:
         raise ValueError("La consulta no retornó registros.")
+    return validar_registros_ivr(rows, excluir_ya_cargados)
+
+
+def validar_registros_ivr(rows, excluir_ya_cargados=True):
+    """Filtros del IVR sobre una base ya leída (consulta o Excel); ver validar_consulta_ivr."""
+    from ivr_validacion import filtrar_registros_ivr
     blacklist = get_blacklist_phones()
     ya_cargados = _ivr_ya_cargados_hoy() if excluir_ya_cargados else None
     resultado = filtrar_registros_ivr(rows, blacklist, ya_cargados, excluir_ya_cargados)
@@ -6548,6 +6553,14 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
         logger.exception(f"No se pudo guardar el historial del cargue IVR (campaña {campana_id})")
         return None
     return cargue
+
+
+def _ivr_archivo_base():
+    """(nombre, contenido) del Excel/CSV de registros que llegó en el form ("archivo"), o None."""
+    archivo = request.files.get("archivo")
+    if not archivo or not archivo.filename:
+        return None
+    return archivo.filename, archivo.read()
 
 
 def _ivr_init_bq():
@@ -6602,20 +6615,30 @@ def ivr_plantillas_wp():
 
 @app.route("/api/ivr/validar", methods=["POST"])
 def ivr_validar():
-    """Valida la consulta y devuelve estadísticas, columnas y una fila de muestra."""
+    """
+    Valida la base y devuelve estadísticas, columnas y una fila de muestra.
+    La base es un Excel/CSV (multipart, campo "archivo") o una consulta (JSON o form, "query").
+    """
+    from ivr_validacion import leer_base_archivo
+    from services.estaq_service import COLUMNA_CONTACTO
+    archivo = _ivr_archivo_base()
+    data = request.form if archivo or request.form else (request.get_json(silent=True) or {})
+    query = (data.get("query") or "").strip().rstrip(";")
+    excluir = str(data.get("excluir_duplicados", True)).lower() not in ("false", "0")
+    if not archivo:
+        if not query:
+            return jsonify({"success": False, "message": "Sube un Excel o escribe una consulta SQL."}), 400
+        if not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+            return jsonify({"success": False, "message": "Solo se permiten consultas SELECT o WITH."}), 400
+    # También con Excel: la lista negra de tutelas sale de BigQuery.
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
 
-    data = request.get_json(silent=True) or {}
-    query = (data.get("query") or "").strip().rstrip(";")
-    excluir = bool(data.get("excluir_duplicados", True))
-    if not query:
-        return jsonify({"success": False, "message": "Consulta SQL requerida"}), 400
-    if not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
-        return jsonify({"success": False, "message": "Solo se permiten consultas SELECT o WITH."}), 400
-
     try:
-        v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+        if archivo:
+            v = validar_registros_ivr(leer_base_archivo(*archivo), excluir_ya_cargados=excluir)
+        else:
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
         rows = v["rows"]
         muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()}
         return jsonify({
@@ -6631,11 +6654,14 @@ def ivr_validar():
             "telefono_col": v["telefono_col"],
             "columnas": list(rows[0].keys()),
             "muestra": muestra,
+            "con_contacto": COLUMNA_CONTACTO in rows[0],
         })
     except ErrorTutelas as exc:
         return jsonify({"success": False, "message": f"No se pudo cargar la lista negra de tutelas: {exc}"}), 500
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     except Exception as exc:
-        logger.exception("Error validando consulta IVR")
+        logger.exception("Error validando base IVR")
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
@@ -6701,20 +6727,22 @@ def _ivr_crear_sin_registros(tipo_marcado, campos, audios, usuario):
 @app.route("/api/ivr/cargar", methods=["POST"])
 def ivr_cargar():
     """
-    Crea la campaña en EstaQ (o usa una existente), carga los registros de la
-    consulta y guarda el cargue en el historial. Con solo_crear=true solo crea
-    la campaña, sin consulta ni registros (se cargan después como existente).
+    Crea la campaña en EstaQ (o usa una existente), carga los registros del
+    Excel o de la consulta y guarda el cargue en el historial. Con solo_crear=true
+    solo crea la campaña, sin registros (se cargan después como existente).
     multipart/form-data:
-      query, excluir_duplicados, campana_existente (opcional), solo_crear (opcional),
+      archivo (Excel/CSV) o query, excluir_duplicados, campana_existente (opcional), solo_crear (opcional),
       tipo_marcado (audio / doble_via / triple_via / predictivo),
       campos (JSON con los campos de Campanna_Nueva.php),
-      mapeo (JSON destino EstaQ -> columna de la consulta),
+      mapeo (JSON destino EstaQ -> columna de la base),
       AudioInicial / AudioIVR / AudioFinal (archivos .wav; Predictivo no lleva)
     """
+    from ivr_validacion import leer_base_archivo
     from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO,
                                         construir_filas_estaq, preparar_campos_tipo)
 
     form = request.form
+    archivo = _ivr_archivo_base()
     query = (form.get("query") or "").strip().rstrip(";")
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
     campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
@@ -6725,15 +6753,15 @@ def ivr_cargar():
     if tipo_marcado is not None and tipo_marcado not in TIPOS_MARCADO:
         return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
     if solo_crear and campana_existente:
-        return jsonify({"success": False, "message": "Para cargar a una campaña existente hace falta la consulta."}), 400
+        return jsonify({"success": False, "message": "Para cargar a una campaña existente sube el Excel o escribe la consulta."}), 400
     try:
         campos = json.loads(form.get("campos") or "{}")
         mapeo = json.loads(form.get("mapeo") or "{}")
     except ValueError:
         return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
 
-    if not solo_crear and (not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE)):
-        return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
+    if not solo_crear and not archivo and (not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE)):
+        return jsonify({"success": False, "message": "Sube el Excel o escribe una consulta SELECT/WITH."}), 400
 
     audios = {}
     for campo in CAMPOS_AUDIO:
@@ -6749,21 +6777,26 @@ def ivr_cargar():
     if solo_crear:
         return _ivr_crear_sin_registros(tipo_marcado, campos, audios, usuario)
 
+    # También con Excel: la lista negra de tutelas sale de BigQuery.
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
 
     try:
-        # 1. Consulta + validación propia del IVR
-        v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+        # 1. Base (Excel o consulta) + validación propia del IVR
+        if archivo:
+            v = validar_registros_ivr(leer_base_archivo(*archivo), excluir_ya_cargados=excluir)
+            query = f"Excel: {archivo[0]}"  # el historial guarda de dónde salió la base
+        else:
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
         registros = v["registros"]
         if not registros:
             return jsonify({"success": False, "message": "No quedan registros para cargar tras la validación."}), 400
 
-        # 2. Formato EstaQ
-        filas, destinos = construir_filas_estaq(registros, mapeo)
+        # 2. Formato EstaQ (el Excel puede no traer Contacto__c: ese cargue queda sin positivos)
+        filas, destinos = construir_filas_estaq(registros, mapeo, exigir_contacto=not archivo)
     except ErrorTutelas as exc:
         return jsonify({"success": False, "message": f"Cargue cancelado: no se pudo cargar la lista negra de tutelas ({exc})."}), 500
-    except EstaqError as exc:
+    except (EstaqError, ValueError) as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
     except Exception as exc:
         logger.exception("Error validando cargue IVR")

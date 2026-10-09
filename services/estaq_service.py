@@ -453,19 +453,24 @@ def telefono_estaq(valor) -> str:
     return t
 
 
-def construir_filas_estaq(registros: list, mapeo: dict) -> tuple:
+def construir_filas_estaq(registros: list, mapeo: dict, exigir_contacto: bool = True) -> tuple:
     """
-    Convierte filas de BigQuery al formato de cargue de EstaQ.
-    mapeo: {"Telefono 1": "tel1", "Nombre del Cliente": "Name", ...} (destino -> columna de la consulta)
+    Convierte filas de BigQuery (o de un Excel) al formato de cargue de EstaQ.
+    mapeo: {"Telefono 1": "tel1", "Nombre del Cliente": "Name", ...} (destino -> columna de la base)
            "Info 1" siempre se llena con Contacto__c, aunque el mapeo diga otra cosa.
+    exigir_contacto=False (bases de Excel): si no viene Contacto__c, "Info 1"
+           queda como diga el mapeo y ese cargue no tendrá positivos.
     El código del cliente (columna 1) siempre es un consecutivo 1..N y los
     teléfonos van sin el indicativo 57.
     Devuelve (filas, destinos).
     """
-    if not registros or COLUMNA_CONTACTO not in registros[0]:
+    if not registros:
+        raise EstaqError("No hay registros para cargar.")
+    if COLUMNA_CONTACTO in registros[0]:
+        mapeo = {**mapeo, DESTINO_CONTACTO: COLUMNA_CONTACTO}
+    elif exigir_contacto:
         raise EstaqError(f"La consulta debe traer la columna {COLUMNA_CONTACTO}: "
                          f"sin ella no se pueden sacar los positivos del IVR.")
-    mapeo = {**mapeo, DESTINO_CONTACTO: COLUMNA_CONTACTO}
     destinos = [d for d in DESTINOS_CSV if mapeo.get(d)]
     if "Telefono 1" not in destinos:
         raise EstaqError("Debes asignar la columna de 'Telefono 1'.")

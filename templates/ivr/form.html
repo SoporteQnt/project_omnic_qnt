@@ -4,7 +4,7 @@
 
 
 {% block page_title %}Campañas IVR{% endblock %}
-{% block page_subtitle %}EstaQ · Campaña y cargue de registros (consulta de BigQuery opcional){% endblock %}
+{% block page_subtitle %}EstaQ · Campaña y cargue de registros (Excel o consulta, opcional){% endblock %}
 
 {% block breadcrumb %}
 <li class="active">Campaña IVR</li>
@@ -132,14 +132,28 @@
           </div>
         </div>
 
-        <!-- 2. REGISTROS: en campaña nueva la consulta es opcional (sin consulta se crea vacía) -->
+        <!-- 2. REGISTROS: en campaña nueva son opcionales (sin Excel ni consulta se crea vacía) -->
         <div class="sms-auto-section" id="secConsulta">
           <div class="section-title"><span class="ivr-step">2</span> Registros <small class="text-muted" id="notaConsulta">(opcional)</small></div>
           <div class="sms-field">
+            <label>Origen de los registros</label>
+            <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="origen" value="excel" checked> Excel / CSV</label>
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="origen" value="sql"> Consulta SQL (BigQuery)</label>
+            </div>
+            <div class="sms-help" id="ayudaSinConsulta"><span>Sin Excel ni consulta, la campaña se crea sin registros y le cargas datos después.</span></div>
+          </div>
+          <div class="sms-field" id="boxExcel">
+            <label for="archivoBase">Archivo (.xlsx, .xls o .csv)</label>
+            <input type="file" id="archivoBase" accept=".xlsx,.xls,.csv" class="form-control form-control-sm" style="max-width:460px;">
+            <div class="sms-help">
+              <span>Primera hoja, con los nombres de columna en la primera fila. Debe traer una columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>Telefono 1</code>, <code>celular</code>, <code>movil</code>, <code>phone</code> o <code>Telefono_A_Marcar</code> (sin importar mayúsculas). Si trae <code>Contacto__c</code>, el cargue tendrá positivos.</span>
+            </div>
+          </div>
+          <div class="sms-field" id="boxSql" style="display:none;">
             <label for="query">Consulta SQL</label>
             <textarea id="query" class="form-control textarea-code" rows="5"
                       placeholder="SELECT Contacto__c, Name, tel1, Telefono_2, Telefono_3 FROM ..."></textarea>
-            <div class="sms-help" id="ayudaSinConsulta"><span>Sin consulta, la campaña se crea sin registros y le cargas datos después.</span></div>
             <div class="sms-help">
               <span>Incluye <code>Contacto__c</code> y una columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>celular</code>, <code>movil</code>, <code>phone</code> o <code>Telefono_A_Marcar</code> (sin importar mayúsculas).</span>
             </div>
@@ -147,10 +161,10 @@
 
           <div class="vk-validation-bar">
             <button type="button" class="btn btn-outline-secondary" id="btnValidate">
-              <i class="fas fa-check-circle"></i> Validar consulta
+              <i class="fas fa-check-circle"></i> Validar registros
             </button>
             <span class="status-pill idle" id="validateStatus">
-              <i class="fas fa-circle" style="font-size:6px;"></i> Sin consulta
+              <i class="fas fa-circle" style="font-size:6px;"></i> Sin registros
             </span>
             <div class="vk-switch-wrap" onclick="document.getElementById('switchDuplicados').click();">
               <label class="vk-switch" onclick="event.stopPropagation();">
@@ -165,10 +179,11 @@
           </div>
         </div>
 
-        <!-- 3. MAPEO (solo con consulta) -->
+        <!-- 3. MAPEO (solo con registros) -->
         <div class="sms-auto-section ivr-disabled" id="secMapeo">
           <div class="section-title"><span class="ivr-step">3</span> Columnas para EstaQ</div>
           <div class="sms-help" style="margin-bottom:10px;"><span>El código del cliente es un consecutivo 1..N y los teléfonos van sin el 57.</span></div>
+          <div class="sms-help" id="avisoSinContacto" style="display:none;margin-bottom:10px;color:var(--warning);"><span>⚠️ El archivo no trae <code>Contacto__c</code>: se carga igual, pero ese cargue no tendrá positivos.</span></div>
           <div class="ivr-map" id="mapeo">
             {% for destino in destinos %}
             <div>
@@ -195,7 +210,7 @@
             </button>
           </span>
         </div>
-        <div class="sms-help" id="ayudaProgramar"><span>Programar (solo con consulta): a esa hora se vuelve a correr la consulta, se crea la campaña con el nombre de ese día (empieza a esa hora y termina 19:00) y se cargan los registros. Se ven en <a href="/ivr/programaciones">Programaciones IVR</a>.</span></div>
+        <div class="sms-help" id="ayudaProgramar"><span>Programar (solo con consulta SQL, no con Excel): a esa hora se vuelve a correr la consulta, se crea la campaña con el nombre de ese día (empieza a esa hora y termina 19:00) y se cargan los registros. Se ven en <a href="/ivr/programaciones">Programaciones IVR</a>.</span></div>
       </form>
     </div>
   </div>
@@ -203,7 +218,7 @@
   <!-- COLUMNA DERECHA: ESTADÍSTICAS -->
   <div class="sms-side">
     <div class="sms-stats">
-      <div class="row"><span class="label"><i class="fas fa-users"></i> Total consulta</span><span class="value" id="statTotal">—</span></div>
+      <div class="row"><span class="label"><i class="fas fa-users"></i> Total base</span><span class="value" id="statTotal">—</span></div>
       <div class="row"><span class="label"><i class="fas fa-check-circle" style="color:var(--success);"></i> Válidos</span><span class="value success" id="statValidos">—</span></div>
       <div class="row"><span class="label"><i class="fas fa-exclamation-circle" style="color:var(--danger);"></i> Inválidos</span><span class="value danger" id="statInvalidos">—</span></div>
       <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados / ya cargados</span><span class="value warning" id="statDuplicados">—</span></div>
@@ -241,6 +256,7 @@
 
   const form = document.getElementById('ivrForm');
   const queryEl = document.getElementById('query');
+  const archivoEl = document.getElementById('archivoBase');
   const switchDup = document.getElementById('switchDuplicados');
   const statusEl = document.getElementById('validateStatus');
   const btnCargar = document.getElementById('btnCargar');
@@ -375,8 +391,21 @@
   function modoExistente() {
     return document.querySelector('input[name="modo"]:checked').value === 'existente';
   }
-  // Campaña nueva sin consulta: solo se crea la campaña, sin registros.
-  function soloCrear() { return !modoExistente() && !queryEl.value.trim(); }
+  // Origen de los registros: Excel/CSV o consulta SQL.
+  function origenExcel() {
+    return document.querySelector('input[name="origen"]:checked').value === 'excel';
+  }
+  // Identifica la base actual: si cambia mientras se valida, esa respuesta ya no aplica. '' = sin registros.
+  function firmaBase() {
+    if (origenExcel()) {
+      const f = archivoEl.files[0];
+      return f ? `excel:${f.name}:${f.size}:${f.lastModified}` : '';
+    }
+    const q = queryEl.value.trim();
+    return q ? 'sql:' + q : '';
+  }
+  // Campaña nueva sin Excel ni consulta: solo se crea la campaña, sin registros.
+  function soloCrear() { return !modoExistente() && !firmaBase(); }
 
   function showToast(message, type) {
     const area = document.getElementById('smsToastArea');
@@ -451,53 +480,70 @@
     btnCargar.innerHTML = existente ? '<i class="fas fa-upload"></i> Cargar registros'
                         : sinRegistros ? '<i class="fas fa-plus"></i> Crear campaña sin registros'
                         : '<i class="fas fa-upload"></i> Crear campaña y cargar';
-    // Programar vuelve a correr la consulta a esa hora: solo campaña nueva con consulta validada.
-    document.getElementById('btnProgramar').disabled = !validado || !queryEl.value.trim();
+    // Programar vuelve a correr la consulta a esa hora: solo campaña nueva con consulta SQL validada.
+    document.getElementById('btnProgramar').disabled = !validado || origenExcel() || !queryEl.value.trim();
   }
 
-  // Por qué no se puede cargar todavía (consulta vacía en existente, sin validar o sin registros).
+  // Por qué no se puede cargar todavía (sin registros en existente, sin validar o la base no deja registros).
   function motivoSinValidar() {
-    if (!queryEl.value.trim()) return 'Para cargar a una campaña existente escribe y valida la consulta.';
-    const motivo = consultaSinFilas ? 'La consulta no deja registros para cargar.' : 'Valida la consulta primero.';
-    return modoExistente() ? motivo : `${motivo} Si no quieres cargar registros, borra la consulta y se crea la campaña sin registros.`;
+    const excel = origenExcel();
+    if (!firmaBase()) return excel ? 'Para cargar a una campaña existente sube el Excel y valídalo.'
+                                   : 'Para cargar a una campaña existente escribe y valida la consulta.';
+    const base = excel ? 'El archivo' : 'La consulta';
+    const motivo = consultaSinFilas ? `${base} no deja registros para cargar.` : 'Pulsa "Validar registros" primero.';
+    const quitar = excel ? 'quita el archivo' : 'borra la consulta';
+    return modoExistente() ? motivo : `${motivo} Si no quieres cargar registros, ${quitar} y se crea la campaña sin registros.`;
   }
 
   function invalidar() {
     validado = false;
     consultaSinFilas = false;
-    if (!queryEl.value.trim()) {
+    if (!firmaBase()) {
       setStats({});
       document.getElementById('secMapeo').classList.add('ivr-disabled');
+      document.getElementById('avisoSinContacto').style.display = 'none';
     }
     actualizarBotones();
-    setStatus('idle', queryEl.value.trim() ? 'Sin validar' : 'Sin consulta');
+    setStatus('idle', firmaBase() ? 'Sin validar' : 'Sin registros');
   }
   queryEl.addEventListener('input', invalidar);
+  // Con Excel se valida apenas se elige el archivo.
+  archivoEl.addEventListener('change', () => { invalidar(); if (archivoEl.files[0]) validar(); });
+
+  function aplicarOrigen() {
+    const excel = origenExcel();
+    document.getElementById('boxExcel').style.display = excel ? '' : 'none';
+    document.getElementById('boxSql').style.display = excel ? 'none' : '';
+    invalidar();
+  }
+  document.querySelectorAll('input[name="origen"]').forEach(r => r.addEventListener('change', aplicarOrigen));
 
   async function validar() {
-    const query = queryEl.value.trim();
-    if (!query) { showToast('Escribe la consulta SQL', 'warning'); return; }
+    const firma = firmaBase();
+    if (!firma) { showToast(origenExcel() ? 'Sube el Excel con los registros' : 'Escribe la consulta SQL', 'warning'); return; }
     const btn = document.getElementById('btnValidate');
     setLoading(btn, true);
     setStatus('loading', 'Validando...');
     try {
-      const resp = await fetch('/api/ivr/validar', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, excluir_duplicados: switchDup.checked })
-      });
+      const fd = new FormData();
+      if (origenExcel()) fd.append('archivo', archivoEl.files[0]);
+      else fd.append('query', queryEl.value.trim());
+      fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
+      const resp = await fetch('/api/ivr/validar', { method: 'POST', body: fd });
       const data = await leerJson(resp);
-      // Si la consulta cambió (o se borró) mientras se validaba, esta respuesta ya no aplica.
-      if (queryEl.value.trim() !== query) return;
+      // Si la base cambió (o se quitó) mientras se validaba, esta respuesta ya no aplica.
+      if (firmaBase() !== firma) return;
       if (!data.success) throw new Error(data.message || 'Error validando');
       setStats(data);
       prepararMapeo(data);
       document.getElementById('secMapeo').classList.remove('ivr-disabled');
+      document.getElementById('avisoSinContacto').style.display = data.con_contacto ? 'none' : '';
       validado = data.a_enviar > 0;
       consultaSinFilas = !validado;
       actualizarBotones();
       setStatus(validado ? 'ok' : 'err', validado ? `${data.a_enviar} registros a cargar` : 'Sin registros a cargar');
     } catch (err) {
-      if (queryEl.value.trim() !== query) return;
+      if (firmaBase() !== firma) return;
       invalidar();
       setStatus('err', 'Error');
       showToast(err.message, 'danger');
@@ -508,10 +554,10 @@
   document.getElementById('btnValidate').addEventListener('click', validar);
   switchDup.addEventListener('change', () => { if (validado) validar(); });
 
-  // Campaña nueva (la consulta es opcional) / campaña existente (la consulta es obligatoria)
+  // Campaña nueva (los registros son opcionales) / campaña existente (los registros son obligatorios)
   const AYUDA_MODO = {
-    nueva: 'Crea la campaña en EstaQ. Si pones consulta, también le carga los registros; si no, queda vacía y le cargas datos después.',
-    existente: 'Carga los registros de la consulta a una campaña que ya está en EstaQ.',
+    nueva: 'Crea la campaña en EstaQ. Si subes un Excel (o pones una consulta), también le carga los registros; si no, queda vacía y le cargas datos después.',
+    existente: 'Carga los registros del Excel (o de la consulta) a una campaña que ya está en EstaQ.',
   };
 
   function aplicarModo() {
@@ -535,7 +581,8 @@
   // Mientras un envío está en curso no se cambia de modo ni se puede crear, cargar o programar otra vez.
   function bloquearModo(bloquear) {
     enviando = bloquear;
-    document.querySelectorAll('input[name="modo"]').forEach(r => { r.disabled = bloquear; });
+    document.querySelectorAll('input[name="modo"], input[name="origen"]').forEach(r => { r.disabled = bloquear; });
+    archivoEl.disabled = bloquear;
     if (bloquear) {
       btnCargar.disabled = true;
       document.getElementById('btnProgramar').disabled = true;
@@ -550,7 +597,7 @@
     document.querySelector('input[name="modo"][value="existente"]').checked = true;
     aplicarModo();
     document.getElementById('campanaExistente').value = id;
-    queryEl.focus();
+    (origenExcel() ? archivoEl : queryEl).focus();
   }
 
   function escaparHtml(texto) {
@@ -567,10 +614,12 @@
     fd.append('usuario', document.getElementById('usuario').value.trim());
 
     if (sinRegistros) {
-      // Solo la campaña: sin consulta ni columnas.
+      // Solo la campaña: sin registros ni columnas.
       fd.append('solo_crear', 'true');
     } else {
-      fd.append('query', queryEl.value.trim());
+      // Programar siempre es con consulta (vuelve a correrla a esa hora).
+      if (!programar && origenExcel()) fd.append('archivo', archivoEl.files[0]);
+      else fd.append('query', queryEl.value.trim());
       fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
       const mapeo = {};
       document.querySelectorAll('#mapeo select').forEach(sel => { if (sel.value) mapeo[sel.dataset.destino] = sel.value; });
@@ -650,7 +699,7 @@
       mostrarResultado(true, `
         <strong>✅ ${div.innerHTML}</strong>
         <div style="margin-top:10px;">
-          📋 Total consulta: ${data.records_fetched}<br>
+          📋 Total base: ${data.records_fetched}<br>
           📤 Enviados: ${data.records_sent}<br>
           🚫 Lista negra: ${data.records_blocked} · Inválidos: ${data.invalidos} · Duplicados: ${data.duplicados}<br>
           📞 Registros en la campaña según EstaQ: ${data.total_en_campana ?? 'no disponible'}
@@ -671,6 +720,7 @@
   const btnProgramar = document.getElementById('btnProgramar');
   btnProgramar.addEventListener('click', async () => {
     if (enviando) return;
+    if (origenExcel()) { showToast('Programar solo funciona con consulta SQL: el Excel se carga de una vez.', 'warning'); return; }
     if (!validado) { showToast('Valida la consulta primero', 'warning'); return; }
     const fecha = document.getElementById('fechaProgramada').value;
     if (!fecha) { showToast('Elige la fecha y hora de la programación', 'warning'); return; }
@@ -809,7 +859,7 @@
 
   document.getElementById('btnRefrescarHistorial').addEventListener('click', cargarHistorial);
   aplicarModo();
-  invalidar();  // el navegador puede devolver la consulta escrita al recargar
+  aplicarOrigen();  // también invalida: el navegador puede devolver la consulta o el archivo al recargar
   cargarHistorial();
 })();
 </script>
