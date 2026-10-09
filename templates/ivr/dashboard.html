@@ -2,13 +2,14 @@
 
 {% block title %}Dashboard marcador{% endblock %}
 {% block page_title %}Dashboard del marcador{% endblock %}
-{% block page_subtitle %}Lo enviado por el marcador (EstaQ): contestados, no contestados, máquina, avance y mejores bases{% endblock %}
+{% block page_subtitle %}Qué campañas escalar, mantener o revisar, dónde se pierde el contacto y qué hacer (EstaQ){% endblock %}
 
 {% block extra_css %}
 <style>
   /* Colores de los gráficos: paleta de referencia (validada para barras apiladas
-     en este orden). Los textos usan tintas, nunca el color de la serie. */
-  .dm {
+     en este orden). Los textos usan tintas, nunca el color de la serie.
+     .dm-modal: el modal se mueve al <body>, por eso repite las variables. */
+  .dm, .dm-modal {
     --surface-1: #fcfcfb;
     --ink-1: #0b0b0b;
     --ink-2: #52514e;
@@ -20,6 +21,7 @@
     --s-no-contesta: #1baf7a;
     --s-desconectado: #eda100;
     --s-pendiente: #c3c2b7;
+    --s-critico: #e1352b;  /* --danger del proyecto */
     color: var(--ink-1);
   }
   .dm-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 16px; }
@@ -27,28 +29,113 @@
   .dm-filtros .form-control { width: auto; }
   .dm-presets { display: flex; gap: 6px; flex-wrap: wrap; }
   .dm-presets .btn.activo { background: var(--primary); color: #fff; border-color: var(--primary); }
-  .dm-estado { font-size: .8rem; color: var(--ink-muted); margin-left: auto; }
+  .dm-estado { font-size: .8rem; color: var(--ink-muted); margin-left: auto; text-align: right; }
+  .dm-ultima { font-size: .82rem; color: var(--ink-2); margin-bottom: 2px; }
+  .dm-ultima b { color: var(--ink-1); }
+  /* Filtro de operación con selección múltiple */
+  .dm-multi { position: relative; }
+  .dm-multi-btn { width: 210px !important; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; cursor: pointer; background: #fff; }
+  .dm-multi-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dm-multi-btn i { font-size: .7rem; color: var(--ink-muted); }
+  .dm-multi-panel { position: absolute; z-index: 50; top: calc(100% + 4px); left: 0; width: 300px; background: #fff; border: 1px solid rgba(11,11,11,.12); border-radius: 10px; box-shadow: 0 8px 24px rgba(11,11,11,.12); padding: 10px; }
+  .dm-multi-lista { max-height: 320px; overflow-y: auto; margin: 8px 0; font-size: .8rem; }
+  .dm-multi-grupo { border-top: 1px solid #f0efec; padding-top: 4px; margin-top: 4px; }
+  .dm-multi-grupo:first-child { border-top: 0; margin-top: 0; }
+  .dm-multi-lista label { display: flex; align-items: center; gap: 7px; margin: 0; padding: 3px 4px; border-radius: 6px; cursor: pointer; color: var(--ink-1); font-size: .8rem; }
+  .dm-multi-lista label:hover { background: #f6f6f3; }
+  .dm-multi-lista label.grupo { font-weight: 700; }
+  .dm-multi-lista label.operador { padding-left: 22px; }
+  .dm-multi-lista label.inactivo { color: var(--ink-muted); }
+  .dm-multi-lista .n { margin-left: auto; color: var(--ink-muted); font-variant-numeric: tabular-nums; font-weight: 400; }
+  .dm-multi-pie { display: flex; align-items: center; gap: 6px; }
+  .dm-multi-pie span { margin-right: auto; font-size: .74rem; color: var(--ink-muted); }
 
-  .dm-hero { display: grid; grid-template-columns: minmax(240px, 1.2fr) 3fr; gap: 16px; margin-bottom: 16px; }
+  .dm-hero { display: grid; grid-template-columns: minmax(240px, 1fr) 3fr; gap: 16px; margin-bottom: 16px; }
   /* .content-wrapper es un elemento flex: sin min-width 0 crece al ancho de la tabla más ancha
      y la página se sale por la derecha. Solo en esta página (el CSS común es de Diseño). */
   .content-wrapper { min-width: 0; }
-  .dm-hero > *, .dm-grid2 > * { min-width: 0; }  /* que las tablas anchas no empujen la página */
+  .dm-hero > *, .dm-grid2 > *, .dm-grid3 > * { min-width: 0; }  /* que las tablas anchas no empujen la página */
   .dm-card { min-width: 0; background: var(--surface-1); border: 1px solid rgba(11,11,11,.10); border-radius: 12px; padding: 16px 18px; }
-  .dm-card h3 { font-size: .95rem; font-weight: 700; margin: 0 0 4px; color: var(--ink-1); }
-  .dm-card .dm-sub { font-size: .78rem; color: var(--ink-2); margin-bottom: 10px; }
+  .dm-card h3, .dm-modal .modal-body h3 { font-size: .95rem; font-weight: 700; margin: 0 0 4px; color: var(--ink-1); }
+  .dm-card h4, .dm-modal h4 { font-size: .85rem; font-weight: 700; margin: 16px 0 6px; color: var(--ink-1); }
+  .dm-sub { font-size: .78rem; color: var(--ink-2); margin-bottom: 10px; }
+  .dm-seccion { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); margin: 22px 0 8px; }
   .dm-hero-num { font-size: 56px; font-weight: 700; line-height: 1; }
   .dm-hero-lbl { font-size: .85rem; color: var(--ink-2); margin-top: 6px; }
+  #kHero { display: flex; flex-direction: column; }
+  .dm-hero-btn { margin-top: auto; }  /* al pie de la tarjeta, en el espacio libre */
+  #kHero .dm-hero-lbl:last-of-type { margin-bottom: 14px; }
   .dm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-  .dm-tile { border: 1px solid rgba(11,11,11,.08); border-radius: 10px; padding: 10px 12px; background: #fff; }
+  .dm-tile { border: 1px solid rgba(11,11,11,.08); border-radius: 10px; padding: 10px 12px; background: #fff; text-align: left; color: inherit; font: inherit; width: 100%; }
   .dm-tile .v { font-size: 1.45rem; font-weight: 700; line-height: 1.15; }
+  .dm-tile .v.txt { font-size: 1.05rem; }
   .dm-tile .l { font-size: .75rem; color: var(--ink-2); }
   .dm-tile .s { font-size: .72rem; color: var(--ink-muted); }
+  /* Indicador clicable: abre su detalle en el modal. */
+  .dm-clic { cursor: pointer; position: relative; transition: border-color .15s, box-shadow .15s; }
+  .dm-clic:hover, .dm-clic:focus-visible { border-color: var(--primary); box-shadow: 0 2px 8px rgba(11,11,11,.06); outline: none; }
+  .dm-clic::after { content: "\f05a"; font-family: "Font Awesome 6 Free"; font-weight: 900; position: absolute; top: 9px; right: 11px; font-size: .72rem; color: var(--ink-muted); opacity: 0; transition: opacity .15s; }
+  .dm-clic:hover::after, .dm-clic:focus-visible::after { opacity: 1; }
   .dm-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: baseline; }
+  .dm-pista { font-size: .72rem; color: var(--ink-muted); margin-top: 8px; }
+  /* Semáforo del título: prioridad para el negocio (azul bueno, naranja atención,
+     rojo crítico). El motivo va en el title y en el texto para lectores de pantalla. */
+  .dm-sem { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 7px; vertical-align: baseline; background: var(--s-pendiente); cursor: help; }
+  .dm-sem.bueno { background: var(--s-contestado); }
+  .dm-sem.atencion { background: var(--s-maquina); }
+  .dm-sem.critico { background: var(--s-critico); }
+  .dm-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* Embudo: pasos en fila; tras Contactados, sus tres ramas. */
+  .dm-embudo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .dm-ramas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--grid); }
+  .dm-ramas-lbl { grid-column: 1 / -1; font-size: .72rem; color: var(--ink-muted); margin-bottom: -4px; }
+
+  /* Botones de grupo (Escalar / Mantener / Revisar) */
+  .dm-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .dm-fila-dia { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(260px, 1fr); gap: 16px; margin-bottom: 16px; }
+  .dm-fila-dia > * { min-width: 0; }
+  .dm-fila-dia .dm-botones { display: grid; grid-template-rows: 1fr 1fr; gap: 16px; }
+  .dm-grupo-btn .dm-grupo-tit { font-size: .95rem; font-weight: 700; color: var(--ink-1); }
+  .dm-grupo-btn .dm-grupo-tit i { color: var(--primary); margin-right: 6px; }
+  @media (max-width: 900px) { .dm-fila-dia { grid-template-columns: 1fr; } }
+  .dm-grupo-btn { display: flex; flex-direction: column; gap: 6px; text-align: left; width: 100%; font: inherit; color: inherit; }
+  .dm-grupo-cab { display: flex; align-items: center; gap: 8px; }
+  .dm-grupo-cab .badge { font-size: .85rem; padding: .35em .7em; }
+  .dm-grupo-num { font-size: 1.6rem; font-weight: 700; line-height: 1.1; }
+  .dm-grupo-res { font-size: .82rem; color: var(--ink-2); }
+  .dm-grupo-ver { font-size: .76rem; color: var(--primary); font-weight: 600; margin-top: 2px; }
+
+  /* Tarjetas de campaña (en el modal del grupo) */
+  .dm-camps { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .dm-camp { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid rgba(11,11,11,.08); border-radius: 10px; padding: 9px 11px; cursor: pointer; color: inherit; font: inherit; }
+  .dm-camp:hover, .dm-camp:focus-visible { border-color: var(--primary); outline: none; }
+  .dm-camp .id { font-size: .7rem; color: var(--ink-muted); }
+  .dm-camp .nm { font-size: .82rem; font-weight: 600; line-height: 1.25; margin: 1px 0 4px; }
+  .dm-camp .cifras { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: .75rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .dm-camp .cifras b { color: var(--ink-1); }
+  .dm-camp .acc { font-size: .74rem; color: var(--ink-2); margin-top: 4px; }
+  .dm-pie { font-size: .74rem; color: var(--ink-muted); margin-top: 2px; }
+
+  .dm-reco { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid rgba(11,11,11,.08); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: .82rem; color: var(--ink-2); }
+  .dm-reco .badge { font-size: .8rem; flex-shrink: 0; }
+  .dm-apilada { display: flex; height: 14px; border-radius: 4px; overflow: hidden; gap: 2px; background: var(--surface-1); margin: 4px 0 8px; }
+  .dm-apilada span { display: block; height: 100%; min-width: 2px; }
+
+  .dm-conclusion { font-size: .85rem; color: var(--ink-1); margin-bottom: 4px; }
+  .dm-conclusion b { font-weight: 700; }
+  .dm-accion-btn { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; margin-top: 10px; white-space: normal; }
+  .dm-accion-btn .fa-chart-column, .dm-accion-btn .fa-lightbulb { flex-shrink: 0; }
+  .dm-accion-btn .ir { margin-left: auto; flex-shrink: 0; }
+  .dm-vinetas { margin: 12px 0 0; padding-left: 18px; font-size: .84rem; color: var(--ink-1); }
+  .dm-vinetas li { margin-bottom: 5px; }
+  .dm-insights { margin: 0; padding-left: 20px; font-size: .86rem; }
+  .dm-insights li { margin-bottom: 6px; }
 
   .dm-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
-  .dm-chart { position: relative; height: 280px; }
+  .dm-chart { position: relative; height: 260px; }
   .dm-leyenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .78rem; color: var(--ink-2); margin-bottom: 8px; }
+  .dm-linea { display: inline-block; width: 16px; height: 2px; margin-right: 5px; vertical-align: middle; }
   .dm-tabla { width: 100%; font-size: .8rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .dm-tabla th { text-align: left; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--grid); padding: 6px 8px; white-space: nowrap; cursor: default; }
   .dm-tabla th.ordenable { cursor: pointer; }
@@ -56,13 +143,34 @@
   .dm-tabla td { border-bottom: 1px solid #f0efec; padding: 5px 8px; white-space: nowrap; }
   .dm-tabla td.n, .dm-tabla th.n { text-align: right; }
   .dm-tabla td.nombre { white-space: normal; min-width: 220px; }
+  .dm-tabla tr.dm-fila-clic { cursor: pointer; }
+  /* Por tipo comparte fila con Resultado por día: tabla compacta que cabe sin desplazar. */
+  .dm-tabla tr.dm-fila-clic:hover td { background: #f6f6f3; }
   .dm-barra { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; background: var(--s-contestado); vertical-align: middle; margin-right: 6px; }
   details.dm-ver-tabla { margin-top: 8px; font-size: .8rem; }
   details.dm-ver-tabla summary { cursor: pointer; color: var(--ink-2); }
+  /* "Ver tabla" que abre la tabla en la ventana emergente */
+  .dm-ver-tabla-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 0; border: 0; background: none; font-size: .8rem; color: var(--ink-2); cursor: pointer; }
+  .dm-ver-tabla-btn:hover, .dm-ver-tabla-btn:focus-visible { color: var(--primary); outline: none; }
   .dm-scroll { overflow-x: auto; max-height: 520px; overflow-y: auto; }
-  .dm-buscar { max-width: 260px; }
+  .dm-buscar { width: 190px !important; }
   .dm-vacio { text-align: center; color: var(--ink-muted); padding: 40px 10px; }
-  @media (max-width: 900px) { .dm-hero { grid-template-columns: 1fr; } .dm-grid2 { grid-template-columns: 1fr; } }
+  .dm-nota { font-size: .74rem; color: var(--ink-muted); margin-top: 6px; }
+  .dm [hidden], .dm-modal [hidden] { display: none !important; }  /* .alert y .dm-card definen display */
+
+  /* Modal: componente modal-overlay / modal-box de qntkubo.css, más ancho para
+     tarjetas y gráficos. */
+  .dm-modal .modal-box { max-width: 1100px; width: 94%; background: var(--surface-1); }
+  .dm-modal .modal-header { align-items: flex-start; position: sticky; top: 0; z-index: 1; }
+  .dm-modal .modal-sub { font-size: .78rem; color: var(--ink-2); margin-top: 2px; }
+  .dm-modal .modal-body { padding: 16px 22px 22px; }
+  .dm-volver { margin-bottom: 10px; }
+
+  @media (max-width: 900px) { .dm-grid3 { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) {
+    .dm-hero { grid-template-columns: 1fr; } .dm-grid2 { grid-template-columns: 1fr; }
+    .dm-embudo, .dm-ramas { grid-template-columns: 1fr; }
+  }
 </style>
 {% endblock %}
 
@@ -88,101 +196,148 @@
       <select id="dmTipo" class="form-control form-control-sm">
         <option value="">Todas</option>
         <option value="Audio">IVR Audio</option>
+        <option value="Cola">IVR Cola</option>
         <option value="ColaOpcion">IVR Doble/Triple vía</option>
         <option value="Predictivo">Predictivo</option>
       </select>
     </div>
+    <div>
+      <label for="dmOpBtn">Operación</label>
+      <div class="dm-multi" id="dmOperacion">
+        <button type="button" class="form-control form-control-sm dm-multi-btn" id="dmOpBtn" aria-haspopup="true" aria-expanded="false">
+          <span id="dmOpTxt">Todas</span><i class="fas fa-chevron-down"></i>
+        </button>
+        <div class="dm-multi-panel" id="dmOpPanel" hidden>
+          <input type="search" class="form-control form-control-sm" id="dmOpBuscar" placeholder="Buscar operador…" autocomplete="off">
+          <div class="dm-multi-lista" id="dmOpLista"></div>
+          <div class="dm-multi-pie">
+            <span id="dmOpCuenta"></span>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="dmOpLimpiar">Limpiar</button>
+            <button type="button" class="btn btn-primary btn-sm" id="dmOpAplicar">Aplicar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <label for="dmBuscar">Buscar campaña o ID</label>
+      <input type="search" id="dmBuscar" class="form-control form-control-sm dm-buscar" placeholder="Ej.: 172423 o JUD ANALITICA" maxlength="100">
+    </div>
     <button type="button" class="btn btn-primary btn-sm" id="dmActualizar"><i class="fas fa-sync-alt"></i> Actualizar</button>
-    <span class="dm-estado" id="dmEstado">—</span>
+    <div class="dm-estado">
+      <div class="dm-ultima" id="dmUltima" hidden>Última hora registrada: <b id="dmUltimaHora">—</b></div>
+      <div id="dmEstado">—</div>
+    </div>
   </div>
 
   <div id="dmContenido"><div class="dm-vacio"><i class="fas fa-spinner fa-spin"></i> Cargando datos del marcador…</div></div>
 </div>
 
+<!-- Modal único (componente modal-overlay / modal-box del proyecto): el
+     contenido lo arma el script según lo que se abra. -->
+<div class="modal-overlay dm-modal" id="dmModal" role="dialog" aria-modal="true" aria-labelledby="dmModalTitulo">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div>
+        <h3 id="dmModalTitulo">—</h3>
+        <div class="modal-sub" id="dmModalSub"></div>
+      </div>
+      <button type="button" class="modal-close" id="dmModalCerrar" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="modal-body" id="dmModalCuerpo"></div>
+  </div>
+</div>
+
 <template id="dmPlantilla">
-  <!-- CIFRA PRINCIPAL + INDICADORES -->
+  <div class="alert alert-warning" id="dmValidacion" hidden></div>
+
+  <!-- CAMPAÑAS QUE REQUIEREN ACCIÓN -->
+  <div class="dm-seccion">Campañas que requieren una decisión</div>
+  <div class="dm-grid3" id="dmGrupos"></div>
+
+  <!-- RESUMEN EJECUTIVO -->
+  <div class="dm-seccion">Resumen ejecutivo</div>
   <div class="dm-hero">
-    <div class="dm-card">
-      <h3>Contactabilidad</h3>
+    <div class="dm-card dm-clic" id="kHero" role="button" tabindex="0" title="Ver detalle de la contactabilidad">
+      <h3><span class="dm-sem" data-sem="contactabilidad"></span>Contactabilidad</h3>
       <div class="dm-sub">Contestados sobre lo marcado</div>
       <div class="dm-hero-num" id="kContacto">—</div>
       <div class="dm-hero-lbl" id="kContactoSub">—</div>
+      <div class="dm-hero-lbl" id="kContactoCien">—</div>
+      <!-- Conclusión (insights automáticos): al pie de la tarjeta -->
+      <button type="button" class="btn btn-primary dm-accion-btn dm-hero-btn" id="dmBtnConclusion" title="Insights automáticos con los datos del filtro actual">
+        <i class="fas fa-lightbulb"></i><span id="dmConclusionTxt">Conclusión</span><i class="fas fa-chevron-right ir"></i>
+      </button>
     </div>
     <div class="dm-card">
-      <div class="dm-tiles" id="kTiles"></div>
+      <h3>Embudo principal</h3>
+      <div class="dm-sub">De la base cargada, cuántos se marcaron y cuántos contestaron. Los que contestaron se dividen en tres grupos.</div>
+      <div class="dm-embudo" id="kEmbudo"></div>
+      <div class="dm-ramas" id="kRamas"></div>
+      <div class="dm-pista"><i class="fas fa-hand-pointer"></i> Clic en cualquier indicador para ver su detalle.</div>
     </div>
   </div>
 
-  <!-- POR TIPO -->
-  <div class="dm-card" style="margin-bottom:16px;">
-    <h3>Por tipo de campaña</h3>
-    <div class="dm-sub">Porcentajes sobre lo marcado. Positivos IVR = "Efectiva Audio 1" y "Contestada sin Procesar".</div>
-    <div class="dm-scroll"><table class="dm-tabla" id="tTipos"></table></div>
+  <!-- DETALLE OPERATIVO -->
+  <div class="dm-seccion">Detalle operativo</div>
+  <div class="dm-grid2">
+    <div class="dm-card">
+      <h3>Campañas más rentables</h3>
+      <div class="dm-sub" id="subRanking">—</div>
+      <div class="dm-chart" style="height:320px;"><canvas id="gRanking" aria-label="Campañas más rentables"></canvas></div>
+      <button type="button" class="dm-ver-tabla-btn" id="btnTablaRanking"><i class="fas fa-table"></i> Ver tabla</button>
+    </div>
+    <div class="dm-card">
+      <h3>Contactabilidad minuto a minuto</h3>
+      <div class="dm-sub" id="subMinutos">—</div>
+      <div class="dm-leyenda" id="leyendaMinutos"></div>
+      <div class="dm-chart" style="height:296px;"><canvas id="gMinutos" aria-label="Contactabilidad minuto a minuto"></canvas></div>
+      <button type="button" class="dm-ver-tabla-btn" id="btnTablaMinutos"><i class="fas fa-table"></i> Ver tabla</button>
+    </div>
   </div>
-
+  <!-- RESULTADO POR DÍA Y RESULTADOS DEL MARCADOR -->
   <div class="dm-grid2">
     <div class="dm-card">
       <h3>Resultado por día</h3>
       <div class="dm-sub">Registros marcados cada día, por resultado</div>
       <div class="dm-leyenda" id="leyendaDias"></div>
-      <div class="dm-chart"><canvas id="gDias" aria-label="Resultado por día"></canvas></div>
+      <div class="dm-chart" style="height:280px;"><canvas id="gDias" aria-label="Resultado por día"></canvas></div>
       <details class="dm-ver-tabla"><summary>Ver tabla</summary><div class="dm-scroll"><table class="dm-tabla" id="tDias"></table></div></details>
     </div>
-    <div class="dm-card">
-      <h3>Contactabilidad por día</h3>
-      <div class="dm-sub">% de contestados sobre lo marcado</div>
-      <div class="dm-chart"><canvas id="gContactoDia" aria-label="Contactabilidad por día"></canvas></div>
-    </div>
-  </div>
-
-  <div class="dm-grid2">
-    <div class="dm-card">
-      <h3>Contactabilidad por hora</h3>
-      <div class="dm-sub">Hora del último intento de cada registro. Sirve para elegir a qué hora marcar.</div>
-      <div class="dm-chart"><canvas id="gHoras" aria-label="Contactabilidad por hora"></canvas></div>
-      <details class="dm-ver-tabla"><summary>Ver tabla</summary><div class="dm-scroll"><table class="dm-tabla" id="tHoras"></table></div></details>
-    </div>
-    <div class="dm-card">
-      <h3>Contactabilidad por número de intentos</h3>
-      <div class="dm-sub">Registros según cuántas veces se marcaron (10 = 10 o más)</div>
-      <div class="dm-chart"><canvas id="gIntentos" aria-label="Contactabilidad por intentos"></canvas></div>
-      <details class="dm-ver-tabla"><summary>Ver tabla</summary><div class="dm-scroll"><table class="dm-tabla" id="tIntentos"></table></div></details>
-    </div>
-  </div>
-
-  <div class="dm-grid2">
     <div class="dm-card">
       <h3>Resultados del marcador</h3>
       <div class="dm-sub">Registros por resultado (el color es su grupo)</div>
       <div class="dm-leyenda" id="leyendaResultados"></div>
-      <div class="dm-chart" style="height:340px;"><canvas id="gResultados" aria-label="Resultados del marcador"></canvas></div>
+      <div class="dm-chart" style="height:280px;"><canvas id="gResultados" aria-label="Resultados del marcador"></canvas></div>
       <details class="dm-ver-tabla"><summary>Ver tabla</summary><div class="dm-scroll"><table class="dm-tabla" id="tResultados"></table></div></details>
     </div>
+  </div>
+
+  <!-- CALIDAD DE CONTACTO + BOTONES DE HORARIOS E INTENTOS -->
+  <div class="dm-fila-dia">
     <div class="dm-card">
-      <h3>Mejores bases</h3>
-      <div class="dm-sub" id="subMejores">Campañas con mayor contactabilidad</div>
-      <div class="dm-scroll"><table class="dm-tabla" id="tMejores"></table></div>
-      <h3 style="margin-top:14px;">Bases con menor contactabilidad</h3>
-      <div class="dm-scroll"><table class="dm-tabla" id="tPeores"></table></div>
+      <h3>Calidad de contacto</h3>
+      <div class="dm-sub">Por qué no se logra el contacto</div>
+      <div class="dm-conclusion" id="cConclusion"></div>
+      <div class="dm-tiles" id="cTiles" style="margin-top:8px;"></div>
+      <div class="dm-sub" id="cAccion" style="margin:10px 0 0;"></div>
+      <h4>Cómo terminan los marcados</h4>
+      <div id="cDistribucion"></div>
+    </div>
+    <!-- Horarios e intentos: botones; el detalle se abre en la ventana emergente -->
+    <div class="dm-botones">
+      <button type="button" class="dm-card dm-grupo-btn" id="btnHorarios"></button>
+      <button type="button" class="dm-card dm-grupo-btn" id="btnIntentos"></button>
     </div>
   </div>
 
-  <!-- CAMPAÑAS -->
+  <!-- TODAS LAS CAMPAÑAS (al final) -->
   <div class="dm-card" style="margin-bottom:16px;">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
-      <h3 style="margin:0;">Campañas</h3>
-      <input type="search" class="form-control form-control-sm dm-buscar" id="dmBuscar" placeholder="Buscar campaña o ID">
+      <h3 style="margin:0;">Todas las campañas</h3>
       <button type="button" class="btn btn-success btn-sm" id="dmCsv" style="margin-left:auto;"><i class="fas fa-file-csv"></i> Descargar CSV</button>
     </div>
-    <div class="dm-sub">Clic en una columna para ordenar. Avance = (base − pendientes) / base.</div>
+    <div class="dm-sub">Clic en una columna para ordenar y en una fila para ver su detalle. Gestionado = marcados / base.</div>
     <div class="dm-scroll"><table class="dm-tabla" id="tCampanas"></table></div>
-  </div>
-
-  <!-- AGENTES -->
-  <div class="dm-card">
-    <h3>Agentes (llamadas atendidas por agente)</h3>
-    <div class="dm-sub">Solo las llamadas que pasaron a un agente. Top 25 por atendidas.</div>
-    <div class="dm-scroll"><table class="dm-tabla" id="tAgentes"></table></div>
   </div>
 </template>
 {% endblock %}
@@ -195,6 +350,8 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
+  // El modal va directo en <body>: así ningún contenedor con transform lo descoloca.
+  document.body.appendChild($('dmModal'));
   const css = getComputedStyle($('dm'));
   const color = v => css.getPropertyValue(v).trim();
   const C = {
@@ -209,13 +366,31 @@
   ];
   // Nombre del conteo de cada categoría en los datos del servidor.
   const CAMPO = { contestado: 'contestados', maquina: 'maquina', no_contesta: 'no_contesta', desconectado: 'desconectado' };
-  const TIPO_TXT = { Audio: 'IVR Audio', ColaOpcion: 'IVR Doble/Triple vía', Predictivo: 'Predictivo' };
+  const CAUSA_TXT = { maquina: 'Máquina contestadora', no_contesta: 'No contesta', desconectado: 'Desconectado' };
+  const CAUSA_ACCION = {
+    maquina: 'Probar otras franjas horarias y ajustar la detección de máquina.',
+    no_contesta: 'Cambiar la franja horaria de marcación.',
+    desconectado: 'Depurar los teléfonos de la base.',
+  };
+  const TIPO_TXT = { Audio: 'IVR Audio', Cola: 'IVR Cola', ColaOpcion: 'IVR Doble/Triple vía', Predictivo: 'Predictivo' };
+  // Grupos de campañas y recomendaciones: estado con su texto (nunca solo el color).
+  const GRUPOS = {
+    escalar: { titulo: 'Escalar', badge: 'badge-success', icono: 'fa-arrow-up', accion: 'Incrementar volumen' },
+    mantener: { titulo: 'Mantener', badge: 'badge-secondary', icono: 'fa-equals', accion: 'Mantener la estrategia' },
+    revisar: { titulo: 'Revisar', badge: 'badge-warning', icono: 'fa-exclamation-triangle', accion: 'Revisar base y marcación' },
+  };
+  const BADGE_RECO = { Escalar: 'badge-success', Mantener: 'badge-secondary', Optimizar: 'badge-warning', Suspender: 'badge-danger' };
   const nf = new Intl.NumberFormat('es-CO');
   const num = v => nf.format(v || 0);
   const pct = v => `${(v || 0).toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
-  const seg = s => s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s || 0} s`;
+  const pts = v => `${v > 0 ? '+' : ''}${(v || 0).toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pts`;
+  const seg = s => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`
+    : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s || 0} s`;
+  const p100 = (a, b) => b ? Math.round(1000 * a / b) / 10 : 0;
+  const corto = (t, n) => (t || '').length > n ? t.slice(0, n - 1) + '…' : (t || '');
 
-  let graficos = [];
+  let graficos = [];        // gráficos de la página
+  let graficosModal = [];   // gráficos del modal (se destruyen al cerrarlo)
   let datos = null;
   let orden = { col: 'fecha', desc: true };
 
@@ -230,6 +405,42 @@
     setTimeout(() => toast.remove(), 6000);
   }
   const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  // Elemento con clase y texto (el texto siempre como textContent, nunca HTML).
+  function h(tag, clase, texto) {
+    const e = document.createElement(tag);
+    if (clase) e.className = clase;
+    if (texto !== undefined && texto !== null) e.textContent = texto;
+    return e;
+  }
+  function icono(clase) { return h('i', `fas ${clase}`); }
+  function badge(clase, texto, ico) {
+    const b = h('span', `badge ${clase}`);
+    if (ico) { const i = icono(ico); i.style.marginRight = '4px'; b.appendChild(i); }
+    b.appendChild(document.createTextNode(texto));
+    return b;
+  }
+  // Texto con partes en negrita: partes = ['normal', ['negrita'], 'normal', ...]
+  function frase(clase, partes, tag) {
+    const e = h(tag || 'div', clase);
+    partes.forEach(p => e.appendChild(Array.isArray(p) ? h('b', '', p[0]) : document.createTextNode(p)));
+    return e;
+  }
+  // Lista de viñetas; cada viñeta es texto o una lista de partes (ver frase).
+  function vinetas(items) {
+    const ul = h('ul', 'dm-vinetas');
+    items.filter(Boolean).forEach(i => ul.appendChild(Array.isArray(i) ? frase('', i, 'li') : h('li', '', i)));
+    return ul;
+  }
+  // Hace clicable un elemento (también con teclado).
+  function clicable(el, accion, titulo) {
+    el.classList.add('dm-clic');
+    if (el.tagName !== 'BUTTON') { el.setAttribute('role', 'button'); el.tabIndex = 0; }
+    if (titulo) el.title = titulo;
+    el.addEventListener('click', accion);
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); accion(); } });
+    return el;
+  }
 
   function preset(nombre) {
     const hoy = new Date();
@@ -263,10 +474,11 @@
     if (!filas.length) {
       const td = tbody.insertRow().insertCell();
       td.colSpan = columnas.length; td.className = 'dm-vacio'; td.textContent = 'Sin datos en el periodo.';
-      return;
+      return el;
     }
     filas.forEach(f => {
       const tr = tbody.insertRow();
+      if (opciones.fila) opciones.fila(tr, f);
       columnas.forEach(([clave, , fmt, n]) => {
         const td = tr.insertCell();
         if (n) td.className = 'n';
@@ -275,7 +487,13 @@
         if (valor instanceof Node) td.appendChild(valor); else td.textContent = valor;
       });
     });
+    return el;
   }
+  // Fila que abre el detalle de su campaña.
+  const filaCampana = (tr, f) => {
+    tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle de la campaña';
+    tr.addEventListener('click', () => abrirCampana(f.campana_id));
+  };
 
   function barraPct(v) {
     const span = document.createElement('span');
@@ -296,51 +514,198 @@
     });
   }
 
+  // nivel: {nivel: 'bueno'|'atencion'|'critico', motivo} (ver nv, fijo, sec, porRango).
+  function tile(etiqueta, valor, sub, nivel, textoLargo) {
+    const div = h('div', 'dm-tile');
+    const l = h('div', 'l');
+    if (nivel) { const q = h('span', 'dm-sem'); aplicarSemaforo(q, nivel); l.appendChild(q); }
+    l.appendChild(document.createTextNode(etiqueta));
+    div.append(l, h('div', 'v' + (textoLargo ? ' txt' : ''), valor), h('div', 's', sub));
+    return div;
+  }
+  function tiles(lista) {
+    const cont = h('div', 'dm-tiles');
+    lista.filter(Boolean).forEach(t => cont.appendChild(t));
+    return cont;
+  }
+
+  // ---------- modal ----------
+  // abrirModal(título, subtítulo, cuerpo => {...}, alMostrar): alMostrar dibuja los
+  // gráficos cuando el modal ya es visible (un canvas oculto no tiene tamaño).
+  function abrirModal(titulo, sub, construir, alMostrar) {
+    graficosModal.forEach(g => g.destroy());
+    graficosModal = [];
+    $('dmModalTitulo').textContent = titulo;
+    $('dmModalSub').textContent = sub || '';
+    const cuerpo = $('dmModalCuerpo');
+    cuerpo.innerHTML = '';
+    construir(cuerpo);
+    const modal = $('dmModal');
+    modal.classList.add('active');
+    modal.querySelector('.modal-box').scrollTop = 0;
+    document.body.style.overflow = 'hidden';
+    // Ya visible: el siguiente cuadro tiene el tamaño real para los gráficos.
+    if (alMostrar) requestAnimationFrame(() => alMostrar());
+  }
+  function cerrarModal() {
+    $('dmModal').classList.remove('active');
+    document.body.style.overflow = '';
+    graficosModal.forEach(g => g.destroy());
+    graficosModal = [];
+  }
+  $('dmModalCerrar').addEventListener('click', cerrarModal);
+  $('dmModal').addEventListener('click', e => { if (e.target === $('dmModal')) cerrarModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('dmModal').classList.contains('active')) cerrarModal(); });
+
   // ---------- gráficos (Chart.js) ----------
   Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
   Chart.defaults.color = C.muted;
 
   function ejes(opciones) {
     return {
-      x: { grid: { display: false }, border: { color: C.eje }, ticks: { color: C.muted }, stacked: !!opciones.stacked },
+      x: { grid: { display: false }, border: { color: C.eje }, ticks: { color: C.muted, ...(opciones.ticksX || {}) }, stacked: !!opciones.stacked },
       y: { grid: { color: C.grid, lineWidth: 1 }, border: { display: false }, beginAtZero: true, stacked: !!opciones.stacked,
            max: opciones.max, ticks: { color: C.muted, callback: opciones.pct ? v => `${v} %` : v => nf.format(v) } },
     };
   }
   const tooltipBase = { backgroundColor: '#0b0b0b', titleColor: '#fff', bodyColor: '#fff', padding: 10, boxPadding: 4, usePointStyle: true };
 
-  function nuevo(id, config) {
-    const g = new Chart($(id), config);
-    graficos.push(g);
+  function nuevo(canvas, config, lista) {
+    // En el modal, sin animación: el gráfico aparece completo al abrir la ventana.
+    if (lista === graficosModal) config.options = { ...config.options, animation: false };
+    const g = new Chart(canvas, config);
+    (lista || graficos).push(g);
     return g;
   }
 
-  function barras(id, etiquetas, valores, opciones) {
-    return nuevo(id, {
+  function barras(canvas, etiquetas, valores, opciones, lista) {
+    return nuevo(canvas, {
       type: 'bar',
       data: { labels: etiquetas, datasets: [{
         label: opciones.titulo, data: valores, backgroundColor: opciones.colores || C.contestado,
-        borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 }, borderSkipped: 'start',
-        maxBarThickness: 24, borderColor: C.superficie, borderWidth: 0,
+        borderRadius: opciones.horizontal ? { topRight: 4, bottomRight: 4 } : { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 },
+        borderSkipped: 'start', maxBarThickness: 24, borderColor: C.superficie, borderWidth: 0,
       }] },
       options: {
         responsive: true, maintainAspectRatio: false, indexAxis: opciones.horizontal ? 'y' : 'x',
         plugins: { legend: { display: false }, tooltip: { ...tooltipBase, callbacks: opciones.tooltip || {} } },
         scales: opciones.horizontal
-          ? { x: { grid: { color: C.grid }, border: { display: false }, beginAtZero: true, ticks: { callback: v => nf.format(v) } },
-              y: { grid: { display: false }, border: { color: C.eje }, ticks: { color: C.ink2, font: { size: 11 } } } }
+          ? { x: { grid: { color: C.grid }, border: { display: false }, beginAtZero: true, max: opciones.max,
+                   ticks: { callback: opciones.pct ? v => `${v} %` : v => nf.format(v) } },
+              y: { grid: { display: false }, border: { color: C.eje }, ticks: { color: C.ink2, font: { size: 11 }, autoSkip: false } } }
           : ejes(opciones),
       },
-    });
+    }, lista);
   }
 
-  function pintarGraficos(d) {
-    graficos.forEach(g => g.destroy());
-    graficos = [];
+  function canvasEn(cont, alto, etiqueta) {
+    const caja = h('div', 'dm-chart');
+    caja.style.height = `${alto}px`;
+    const cv = document.createElement('canvas');
+    cv.setAttribute('aria-label', etiqueta);
+    caja.appendChild(cv);
+    cont.appendChild(caja);
+    return cv;
+  }
 
-    // Resultado por día: barras apiladas, 2px de superficie entre segmentos.
+  function graficoHoras(canvas, d) {
+    const minimo = d.analisis_horas ? d.analisis_horas.minimo_marcados : 0;
+    return barras(canvas, d.horas.map(x => `${x.hora}:00`), d.horas.map(x => x.pct_contacto), {
+      titulo: 'Contactabilidad', pct: true, max: 100,
+      colores: d.horas.map(x => x.marcados >= minimo ? C.contestado : C.pendiente),
+      tooltip: {
+        label: c => ` Contactabilidad: ${pct(c.raw)}`,
+        afterLabel: c => {
+          const x = d.horas[c.dataIndex];
+          return ` ${num(x.contestados)} de ${num(x.marcados)} marcados` + (x.marcados < minimo ? ' · volumen bajo' : '');
+        },
+      },
+    }, graficosModal);
+  }
+
+  function graficoIntentos(canvas, d) {
+    // El 10+ acumula varios intentos: no es comparable, solo va en la tabla.
+    const a = d.analisis_intentos;
+    const ti = a ? a.tabla.filter(i => !i.acumulado) : [];
+    return barras(canvas, ti.map(i => String(i.intento)), ti.map(i => i.tasa), {
+      titulo: 'Tasa de contacto', pct: true,
+      colores: ti.map(i => a.corte && i.intento >= a.corte ? C.pendiente : C.contestado),
+      tooltip: {
+        title: items => `Intento ${items[0].label}`,
+        label: c => ` Tasa: ${pct(c.raw)}`,
+        afterLabel: c => {
+          const i = ti[c.dataIndex];
+          return [` ${num(i.contestados)} contactados de ${num(i.llegaron)} que llegaron`,
+                  ` ${pct(i.pct_de_contactos)} de todos los contactos`];
+        },
+      },
+    }, graficosModal);
+  }
+
+  const colsHoras = [['hora', 'Hora', v => `${v}:00`], ['marcados', 'Marcados', num, true], ['contestados', 'Contestados', num, true],
+    ['pct_contacto', '% contacto', barraPct, true], ['pct_maquina', '% máquina', pct, true], ['pct_no_contesta', '% no contesta', pct, true]];
+  const colsIntentos = [['intento', 'Intento', v => v >= 10 ? '10+ (acumulado)' : v], ['llegaron', 'Llegaron', num, true],
+    ['contestados', 'Contactados', num, true], ['tasa', 'Tasa', pct, true], ['pct_de_contactos', '% de contactos', pct, true]];
+
+  function verTabla(cont, columnas, filas, opciones) {
+    const det = h('details', 'dm-ver-tabla');
+    det.appendChild(h('summary', '', 'Ver tabla'));
+    const sc = h('div', 'dm-scroll');
+    sc.appendChild(tabla(h('table', 'dm-tabla'), columnas, filas, opciones));
+    det.appendChild(sc);
+    cont.appendChild(det);
+    return det;
+  }
+
+  // Gráficos de la sección operativa (siempre visibles).
+  function pintarGraficosPagina(d) {
+    // Campañas más rentables: contactabilidad, de mayor a menor.
+    const rk = d.destacadas ? d.destacadas.ranking : [];
+    barras($('gRanking'), rk.map(c => `${c.campana_id} · ${corto(c.nombre, 26)}`), rk.map(c => c.pct_contacto), {
+      titulo: 'Contactabilidad', horizontal: true, pct: true, max: 100,
+      tooltip: {
+        title: items => rk[items[0].dataIndex].nombre,
+        label: c => ` Contactabilidad: ${pct(c.raw)}`,
+        afterLabel: c => {
+          const x = rk[c.dataIndex];
+          return [` ${num(x.contestados)} contactos de ${num(x.marcados)} marcados`,
+                  ` ${TIPO_TXT[x.tipo] || x.tipo} · promedio del tipo ${pct(x.promedio_tipo)}`];
+        },
+      },
+    });
+
+    // Minuto a minuto: el minuto (gris, fino) y el promedio de 15 min (azul).
+    const m = d.minutos;
+    nuevo($('gMinutos'), {
+      type: 'line',
+      data: { labels: m.map(x => x.minuto), datasets: [
+        { label: 'Minuto', data: m.map(x => x.pct_contacto), borderColor: C.pendiente, backgroundColor: C.pendiente,
+          borderWidth: 1, pointRadius: 0, pointHoverRadius: 3, tension: 0, spanGaps: false },
+        { label: 'Promedio 15 min', data: m.map(x => x.pct_ventana), borderColor: C.contestado, backgroundColor: C.contestado,
+          borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, pointHoverBorderColor: C.superficie, pointHoverBorderWidth: 2,
+          tension: 0, spanGaps: false },
+      ] },
+      options: {
+        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: false }, tooltip: { ...tooltipBase, callbacks: {
+          label: c => c.raw === null ? ` ${c.dataset.label}: volumen bajo` : ` ${c.dataset.label}: ${pct(c.raw)}`,
+          footer: items => {
+            const x = m[items[0].dataIndex];
+            return [`${num(x.contestados)} de ${num(x.marcados)} marcados en el minuto · ${num(x.marcados_ventana)} en 15 min`,
+                    'Clic: ver campañas y operaciones de este minuto'];
+          },
+        } } },
+        scales: ejes({ pct: true, max: 100, ticksX: { maxTicksLimit: 13, maxRotation: 0 } }),
+        onHover: (e, el) => { e.native.target.style.cursor = el.length ? 'pointer' : 'default'; },
+        onClick: (e, el, chart) => {
+          const pts = chart.getElementsAtEventForMode(e, 'index', { intersect: false }, false);
+          if (pts.length) abrirMinuto(m[pts[0].index].minuto, 1);
+        },
+      },
+    });
+
     const dias = d.dias.map(x => x.fecha.slice(5));
-    nuevo('gDias', {
+    nuevo($('gDias'), {
       type: 'bar',
       data: { labels: dias, datasets: CATS.map(([clave, texto], i) => ({
         label: texto, data: d.dias.map(x => x[CAMPO[clave]]), backgroundColor: C[clave],
@@ -350,72 +715,681 @@
       options: {
         responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
         plugins: { legend: { display: false }, tooltip: { ...tooltipBase, callbacks: {
-          label: c => ` ${c.dataset.label}: ${num(c.raw)} (${pct(d.dias[c.dataIndex].marcados ? 100 * c.raw / d.dias[c.dataIndex].marcados : 0)})`,
+          label: c => ` ${c.dataset.label}: ${num(c.raw)} (${pct(p100(c.raw, d.dias[c.dataIndex].marcados))})`,
           footer: items => `Marcados: ${num(d.dias[items[0].dataIndex].marcados)}`,
         } } },
         scales: ejes({ stacked: true }),
       },
     });
-
-    // Contactabilidad por día: una línea de 2px, marcadores de 8px con anillo de superficie.
-    nuevo('gContactoDia', {
-      type: 'line',
-      data: { labels: dias, datasets: [{
-        label: 'Contactabilidad', data: d.dias.map(x => x.pct_contacto), borderColor: C.contestado, backgroundColor: C.contestado,
-        borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, pointBorderColor: C.superficie, pointBorderWidth: 2, tension: 0,
-      }] },
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { display: false }, tooltip: { ...tooltipBase, callbacks: {
-          label: c => ` Contactabilidad: ${pct(c.raw)}`,
-          afterLabel: c => ` ${num(d.dias[c.dataIndex].contestados)} de ${num(d.dias[c.dataIndex].marcados)} marcados`,
-        } } },
-        scales: ejes({ pct: true, max: 100 }),
-      },
-    });
-
-    barras('gHoras', d.horas.map(h => `${h.hora}:00`), d.horas.map(h => h.pct_contacto), {
-      titulo: 'Contactabilidad', pct: true, max: 100,
-      tooltip: { label: c => ` Contactabilidad: ${pct(c.raw)}`, afterLabel: c => ` ${num(d.horas[c.dataIndex].contestados)} de ${num(d.horas[c.dataIndex].marcados)} marcados` },
-    });
-    barras('gIntentos', d.intentos.map(i => i.intentos >= 10 ? '10+' : String(i.intentos)), d.intentos.map(i => i.pct_contacto), {
-      titulo: 'Contactabilidad', pct: true, max: 100,
-      tooltip: { title: items => `${items[0].label} intento(s)`, label: c => ` Contactabilidad: ${pct(c.raw)}`,
-                 afterLabel: c => ` ${num(d.intentos[c.dataIndex].marcados)} registros` },
-    });
-    barras('gResultados', d.resultados.map(r => r.resultado), d.resultados.map(r => r.registros), {
+    barras($('gResultados'), d.resultados.map(r => r.resultado), d.resultados.map(r => r.registros), {
       titulo: 'Registros', horizontal: true, colores: d.resultados.map(r => C[r.categoria] || C.pendiente),
       tooltip: { label: c => ` ${num(c.raw)} registros` },
     });
   }
 
-  // ---------- secciones ----------
-  function pintarKpis(t) {
-    $('kContacto').textContent = pct(t.pct_contacto);
-    $('kContactoSub').textContent = `${num(t.contestados)} contestados de ${num(t.marcados)} marcados`;
-    const tiles = [
-      ['Campañas', num(t.campanas), ''],
-      ['Base total', num(t.base), `Avance ${pct(t.avance)} · ${num(t.pendientes)} sin marcar`],
-      ['Marcados', num(t.marcados), `${num(t.llamadas)} llamadas · ${t.llamadas_por_registro} por registro`],
-      ['Máquina contestadora', pct(t.pct_maquina), `${num(t.maquina)} registros`, 'maquina'],
-      ['No contesta', pct(t.pct_no_contesta), `${num(t.no_contesta)} registros`, 'no_contesta'],
-      ['Desconectados', pct(t.pct_desconectado), `${num(t.desconectado)} registros`, 'desconectado'],
-      ['Positivos IVR', num(t.positivos_ivr), 'Efectiva Audio 1 + Contestada sin Procesar'],
-      ['Atendidas por agente', num(t.atendidas_agente), `Tiempo hablado promedio ${seg(t.segundos_promedio)}`],
-    ];
-    const cont = $('kTiles');
-    cont.innerHTML = '';
-    tiles.forEach(([l, v, s, cat]) => {
-      const div = document.createElement('div');
-      div.className = 'dm-tile';
-      div.innerHTML = `<div class="l">${cat ? `<span class="dm-dot" style="background:${C[cat]}"></span>` : ''}</div><div class="v"></div><div class="s"></div>`;
-      div.querySelector('.l').appendChild(document.createTextNode(l));
-      div.querySelector('.v').textContent = v;
-      div.querySelector('.s').textContent = s;
-      cont.appendChild(div);
+  // ---------- detalle de cada indicador (modal) ----------
+  function topCampanas(campo, cuantas, filtro) {
+    return [...datos.campanas].filter(filtro || (() => true))
+      .sort((a, b) => (b[campo] || 0) - (a[campo] || 0)).slice(0, cuantas || 5);
+  }
+  function tiposComo(fn) {
+    return Object.entries(datos.por_tipo).map(([t, v]) => fn(TIPO_TXT[t] || t, v));
+  }
+  const colsTop = (clave, titulo, fmt) => [['campana_id', 'ID'], ['nombre', 'Campaña'], ['tipo', 'Tipo', v => TIPO_TXT[v] || v],
+    ['marcados', 'Marcados', num, true], [clave, titulo, fmt || num, true]];
+
+  function abrirKpi(clave) {
+    const d = datos, t = d.total;
+    const res = nombre => (d.resultados.find(r => r.resultado === nombre) || {}).registros || 0;
+    const K = {
+      contactabilidad: () => abrirModal('Contactabilidad', `De ${num(t.marcados)} registros marcados`, c => {
+        c.appendChild(tiles([
+          tile('Contactabilidad', pct(t.pct_contacto), `${num(t.contestados)} contestados de ${num(t.marcados)} marcados`, nv('contactabilidad', t.pct_contacto)),
+          tile('Sin contacto', pct(t.pct_sin_contacto), `${num(t.sin_contacto)} marcados sin contacto`, nv('sin_contacto', t.pct_sin_contacto)),
+          d.analisis_horas && tile('Mejor franja', `${d.analisis_horas.mejor.desde}–${d.analisis_horas.mejor.hasta}`,
+            `${pct(d.analisis_horas.mejor.pct_contacto)} de contactabilidad`, fijo('bueno', 'Franja con mayor contactabilidad.'), true),
+        ]));
+        c.appendChild(h('h4', '', 'Por tipo de campaña'));
+        c.appendChild(tiles(tiposComo((n, v) => tile(n, pct(v.pct_contacto), `${num(v.contestados)} de ${num(v.marcados)} marcados`, nv('contactabilidad', v.pct_contacto)))));
+        const porTipo = Object.entries(d.por_tipo).sort((a, b) => b[1].pct_contacto - a[1].pct_contacto);
+        c.appendChild(vinetas([
+          ['De cada 100 registros marcados, ', [String(Math.round(t.pct_contacto))], ' generan contacto.'],
+          porTipo.length > 1 && ['El tipo con mayor contactabilidad es ', [TIPO_TXT[porTipo[0][0]] || porTipo[0][0]], ` (${pct(porTipo[0][1].pct_contacto)}) y el de menor, `,
+            [TIPO_TXT[porTipo.at(-1)[0]] || porTipo.at(-1)[0]], ` (${pct(porTipo.at(-1)[1].pct_contacto)}).`],
+          d.causa_principal && ['La principal causa de no contacto es ', [d.causa_principal.nombre.toLowerCase()], ` (${pct(d.causa_principal.pct)} de lo marcado).`],
+        ]));
+      }),
+      base: () => abrirModal('Base total', `Registros cargados en ${num(t.campanas)} campaña(s)`, c => {
+        c.appendChild(tiles([
+          tile('Base total', num(t.base), `${num(t.campanas)} campañas`, nv('gestion', t.pct_gestionado)),
+          tile('Marcados', num(t.marcados), `${pct(t.pct_gestionado)} de la base`, nv('gestion', t.pct_gestionado)),
+          tile('Sin marcar', num(t.sin_marcar), `${pct(t.pct_sin_marcar)} de la base`, nv('gestion', t.pct_gestionado)),
+        ]));
+        c.appendChild(h('h4', '', 'Por tipo de campaña'));
+        c.appendChild(tiles(tiposComo((n, v) => tile(n, num(v.base), `${num(v.campanas)} campañas · ${pct(v.pct_gestionado)} gestionado`, nv('gestion', v.pct_gestionado)))));
+        c.appendChild(vinetas([
+          ['Se gestionó el ', [pct(t.pct_gestionado)], ` de la base disponible (${num(t.marcados)} marcados de ${num(t.base)}).`],
+          ['Quedan ', [num(t.sin_marcar)], ` registros sin marcar (${pct(t.pct_sin_marcar)} de la base).`],
+        ]));
+        c.appendChild(h('h4', '', 'Campañas con más registros sin marcar'));
+        c.appendChild(tabla(h('table', 'dm-tabla'), colsTop('sin_marcar', 'Sin marcar'), topCampanas('sin_marcar'), { fila: filaCampana }));
+      }),
+      marcados: () => abrirModal('Marcados', `De una base de ${num(t.base)} registros`, c => {
+        c.appendChild(tiles([
+          tile('Marcados', num(t.marcados), `${pct(t.pct_gestionado)} de la base`, nv('gestion', t.pct_gestionado)),
+          tile('Llamadas realizadas', num(t.llamadas), `${t.llamadas_por_registro.toLocaleString('es-CO')} por registro marcado`, sec('intentos')),
+          tile('Generaron contacto', num(t.contestados), `${pct(t.pct_contacto)} de los marcados`, nv('contactabilidad', t.pct_contacto)),
+        ]));
+        c.appendChild(h('h4', '', 'Por tipo de campaña'));
+        c.appendChild(tiles(tiposComo((n, v) => tile(n, num(v.marcados), `${pct(p100(v.marcados, t.marcados))} de lo marcado · ${pct(v.pct_gestionado)} de su base`, nv('gestion', v.pct_gestionado)))));
+        c.appendChild(vinetas([
+          ['Se gestionó el ', [pct(t.pct_gestionado)], ` de la base disponible (${num(t.marcados)} marcados de ${num(t.base)}).`],
+          ['Se hicieron ', [num(t.llamadas)], ` llamadas: ${t.llamadas_por_registro.toLocaleString('es-CO')} por registro marcado.`],
+          ['De los marcados, ', [num(t.contestados)], ` generaron contacto (${pct(t.pct_contacto)}) y ${num(t.sin_contacto)} no (${pct(t.pct_sin_contacto)}).`],
+        ]));
+      }),
+      contactados: () => abrirModal('Contactados', `Quiénes contestaron, de ${num(t.marcados)} registros marcados`, c => {
+        c.appendChild(tiles([
+          tile('Contactados', num(t.contestados), `${pct(t.pct_contacto)} de los marcados`, nv('contactabilidad', t.pct_contacto)),
+          tile('Positivos IVR', num(t.positivos_ivr), `${pct(t.pct_positivos)} de los contactados`, nv('positivos', t.pct_positivos_marcados)),
+          tile('Transferidos a agente', num(t.transferidos), `${pct(t.pct_transferidos)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
+          tile('Otros contestados', num(t.otros_contestados), `${pct(t.pct_otros_contestados)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
+        ]));
+        c.appendChild(vinetas([
+          ['De cada 100 marcados, ', [String(Math.round(t.pct_contacto))], ' contestan.'],
+          ['De cada 100 que contestan, ', [String(Math.round(t.pct_positivos))], ' son positivos IVR, ', [String(Math.round(t.pct_transferidos))],
+            ' pasan a un agente y ', [String(Math.round(t.pct_otros_contestados))], ' tienen otro resultado (cola, opción o WhatsApp).'],
+        ]));
+        c.appendChild(h('h4', '', 'Campañas con más contactos'));
+        c.appendChild(tabla(h('table', 'dm-tabla'), [...colsTop('contestados', 'Contactados'), ['pct_contacto', '% contacto', pct, true]],
+          topCampanas('contestados'), { fila: filaCampana }));
+      }),
+      positivos: () => abrirModal('Positivos IVR', '"Efectiva Audio 1" y "Contestada sin Procesar"', c => {
+        const p = d.positivos;
+        c.appendChild(tiles([
+          tile('Positivos IVR', num(p.total), `${pct(t.pct_positivos)} de los contactados · ${pct(p.pct_marcados)} de lo marcado`, nv('positivos', t.pct_positivos_marcados)),
+          // Cada tipo abre las campañas que lo tienen.
+          ...p.tipos.map(x => clicable(tile(x.tipo, num(x.cantidad), `${pct(x.pct)} de los positivos · ${x.accion}`,
+            x.tipo === 'Efectiva Audio 1' ? fijo('bueno', 'Alta prioridad comercial.') : fijo('atencion', 'Recontactar.')),
+            () => abrirPositivoTipo(x), `Ver las campañas con ${x.tipo}`)),
+        ]));
+        c.appendChild(vinetas([
+          [`${num(t.marcados)} registros marcados generaron `, [num(p.total)], ` positivos IVR (${pct(p.pct_marcados)}).`],
+          p.tipos[0] && p.tipos[0].cantidad && ['El ', [pct(p.tipos[0].pct)], ` es ${p.tipos[0].tipo}. Acción: ${p.tipos[0].accion.toLowerCase()}.`],
+        ]));
+        c.appendChild(h('h4', '', 'Qué hacer con cada tipo'));
+        c.appendChild(tabla(h('table', 'dm-tabla'), [['tipo', 'Tipo'], ['cantidad', 'Cantidad', num, true], ['pct', '%', pct, true],
+          ['accion', 'Acción recomendada']], p.tipos.filter(x => x.cantidad)));
+        c.appendChild(h('div', 'dm-pista', 'Clic en Efectiva Audio 1 o Contestada sin Procesar para ver sus campañas.'));
+      }),
+      transferidos: () => abrirModal('Transferidos a agente', 'Resultado "Predictivo - Contesto Agente"', c => {
+        c.appendChild(tiles([
+          tile('Transferidos', num(t.transferidos), `${pct(t.pct_transferidos)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
+          tile('Con agente identificado', num(t.atendidas_agente), 'Registros con el campo Agente lleno', nv('contactabilidad', t.pct_contacto)),
+          tile('Tiempo hablado promedio', seg(t.segundos_promedio), `${seg(t.segundos_hablados)} en total`, nv('contactabilidad', t.pct_contacto), true),
+        ]));
+        c.appendChild(vinetas([
+          ['De ', [num(t.contestados)], ' contactados, ', [num(t.transferidos)], ` pasaron a un agente (${pct(t.pct_transferidos)}).`],
+        ]));
+        c.appendChild(h('h4', '', 'Campañas con más transferidos'));
+        c.appendChild(tabla(h('table', 'dm-tabla'), colsTop('transferidos', 'Transferidos'), topCampanas('transferidos', 5, x => x.transferidos), { fila: filaCampana }));
+      }),
+      otros: () => abrirModal('Otros contestados', 'Contestaron pero no fueron positivo IVR ni pasaron a agente', c => {
+        const otros = ['Ingreso Cola', 'Cola Opcion (Marco 1)', 'Envia WhatsApp'].map(n => [n, res(n)]).filter(x => x[1]);
+        c.appendChild(tiles([
+          tile('Otros contestados', num(t.otros_contestados), `${pct(t.pct_otros_contestados)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
+          ...otros.map(([n, v]) => tile(n, num(v), `${pct(p100(v, t.otros_contestados))} de este grupo`, nv('contactabilidad', t.pct_contacto))),
+        ]));
+        c.appendChild(vinetas([
+          ['Son ', [num(t.otros_contestados)], ` registros (${pct(t.pct_otros_contestados)} de los contactados) que entraron a cola, eligieron una opción o recibieron WhatsApp.`],
+        ]));
+      }),
+    };
+    ['maquina', 'no_contesta', 'desconectado'].forEach(k => {
+      K[k] = () => abrirModal(CAUSA_TXT[k], `De ${num(t.marcados)} registros marcados`, c => {
+        c.appendChild(tiles([
+          tile(CAUSA_TXT[k], pct(t[`pct_${k}`]), `${num(t[k])} de ${num(t.marcados)} marcados`, nivelCausa(t, k)),
+          tile('Del total sin contacto', pct(p100(t[k], t.sin_contacto)), `${num(t.sin_contacto)} marcados sin contacto`, nv('sin_contacto', t.pct_sin_contacto)),
+        ]));
+        c.appendChild(h('h4', '', 'Por tipo de campaña'));
+        const rangoTipos = porRango(Object.values(d.por_tipo).map(v => v[`pct_${k}`]), `${CAUSA_TXT[k]} por tipo`);
+        c.appendChild(tiles(tiposComo((n, v) => tile(n, pct(v[`pct_${k}`]), `${num(v[k])} de ${num(v.marcados)} marcados`,
+          rangoTipos[Object.values(d.por_tipo).indexOf(v)]))));
+        c.appendChild(vinetas([
+          ['El ', [pct(t[`pct_${k}`])], ` de lo marcado terminó en "${CAUSA_TXT[k]}".`],
+          ['Acción: ', [CAUSA_ACCION[k]]],
+        ]));
+        c.appendChild(h('h4', '', `Campañas con mayor % de ${CAUSA_TXT[k].toLowerCase()} (${num(d.reglas.min_marcados)}+ marcados)`));
+        c.appendChild(tabla(h('table', 'dm-tabla'), colsTop(`pct_${k}`, `% ${CAUSA_TXT[k].toLowerCase()}`, pct),
+          topCampanas(`pct_${k}`, 5, x => x.marcados >= d.reglas.min_marcados), { fila: filaCampana }));
+      });
+    });
+    if (K[clave]) K[clave]();
+  }
+
+  // ---------- campañas de un tipo de positivo (modal) ----------
+  // x: fila de datos.positivos.tipos. Lista todas las campañas que tienen ese
+  // positivo, de más a menos; la suma de la columna es el total de la tarjeta.
+  const CAMPO_POSITIVO = { 'Efectiva Audio 1': 'efectiva_audio', 'Contestada sin Procesar': 'sin_procesar' };
+  function abrirPositivoTipo(x) {
+    const campo = CAMPO_POSITIVO[x.tipo];
+    const volver = () => abrirPositivoTipo(x);
+    const filas = datos.campanas.filter(c => c[campo])
+      .map(c => ({ ...c, cantidad: c[campo], pct_tipo: p100(c[campo], x.cantidad), pct_marcados_tipo: p100(c[campo], c.marcados) }))
+      .sort((a, b) => b.cantidad - a.cantidad);
+    abrirModal(x.tipo, `${num(x.cantidad)} positivos en ${num(filas.length)} campaña(s) · ${x.accion}`, c => {
+      const b = h('button', 'btn btn-outline-secondary btn-sm dm-volver');
+      b.type = 'button';
+      b.append(icono('fa-arrow-left'), document.createTextNode(' Volver a Positivos IVR'));
+      b.addEventListener('click', () => abrirKpi('positivos'));
+      c.appendChild(b);
+      const sc = h('div', 'dm-scroll');
+      sc.style.maxHeight = '460px';
+      sc.appendChild(tabla(h('table', 'dm-tabla'), [['campana_id', 'ID'], ['nombre', 'Campaña'], ['tipo', 'Tipo', v => TIPO_TXT[v] || v],
+        ['marcados', 'Marcados', num, true], ['cantidad', x.tipo, num, true], ['pct_marcados_tipo', '% de sus marcados', pct, true],
+        ['pct_tipo', `% del total`, pct, true]], filas,
+        { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle'; tr.addEventListener('click', () => abrirCampana(f.campana_id, volver)); } }));
+      c.appendChild(sc);
     });
   }
 
+  // ---------- campañas de un tipo (modal) ----------
+  // Resumen del tipo y todas sus campañas (de más a menos marcados); cada fila abre su campaña.
+  function abrirTipo(tipo) {
+    const v = datos.por_tipo[tipo];
+    if (!v) return;
+    const nombre = TIPO_TXT[tipo] || tipo;
+    const volver = () => abrirTipo(tipo);
+    const filas = datos.campanas.filter(c => (c.tipo || '(sin tipo)') === tipo).sort((a, b) => b.marcados - a.marcados);
+    abrirModal(nombre, `${num(v.campanas)} campaña(s) · ${num(v.marcados)} registros marcados`, c => {
+      c.appendChild(tiles([
+        tile('Contactabilidad', pct(v.pct_contacto), `${num(v.contestados)} de ${num(v.marcados)} marcados`, nv('contactabilidad', v.pct_contacto)),
+        tile('Base gestionada', pct(v.pct_gestionado), `${num(v.marcados)} de ${num(v.base)}`, nv('gestion', v.pct_gestionado)),
+        tile('Positivos IVR', num(v.positivos_ivr), `${pct(v.pct_positivos_marcados)} de lo marcado`, nv('positivos', v.pct_positivos_marcados)),
+        tile('Sin contacto', pct(v.pct_sin_contacto), `${num(v.sin_contacto)} marcados`, nv('sin_contacto', v.pct_sin_contacto)),
+      ]));
+      c.appendChild(h('h4', '', `Campañas (${num(filas.length)})`));
+      const sc = h('div', 'dm-scroll');
+      sc.style.maxHeight = '420px';
+      sc.appendChild(tabla(h('table', 'dm-tabla'), [['campana_id', 'ID'], ['nombre', 'Campaña'], ['marcados', 'Marcados', num, true],
+        ['contestados', 'Contactos', num, true], ['pct_contacto', '% contacto', pct, true],
+        ['recomendacion', 'Recomendación', x => x ? badge(BADGE_RECO[x.accion] || 'badge-secondary', x.accion) : '—']], filas,
+        { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle'; tr.addEventListener('click', () => abrirCampana(f.campana_id, volver)); } }));
+      c.appendChild(sc);
+    });
+  }
+
+  // ---------- detalle de un minuto (gráfica minuto a minuto) ----------
+  // ventana 1 = solo ese minuto; 15 = los 15 minutos que terminan en él (línea azul).
+  async function abrirMinuto(minuto, ventana) {
+    const volver = () => abrirMinuto(minuto, ventana);
+    const titulo = ventana > 1 ? `Minuto ${minuto} · últimos 15 minutos` : `Minuto ${minuto}`;
+    abrirModal(titulo, 'Consultando…', c => c.appendChild(h('div', 'dm-vacio', 'Consultando campañas y operaciones…')));
+    let r;
+    try {
+      const params = new URLSearchParams({ desde: datos.desde, hasta: datos.hasta, tipo: datos.tipo || '',
+        operacion: datos.operacion || '', buscar: datos.buscar || '', campana: datos.campana || '',
+        minuto, ventana: String(ventana) });
+      const resp = await fetch('/api/ivr/dashboard/minuto?' + params);
+      r = await resp.json();
+      if (!r.success) throw new Error(r.message || 'Error leyendo el minuto');
+    } catch (err) {
+      abrirModal(titulo, '', c => c.appendChild(h('div', 'dm-vacio', '❌ ' + err.message)));
+      return;
+    }
+    const t = r.total;
+    const rango = r.ventana > 1 ? `de ${r.desde_minuto} a ${r.minuto}` : `a las ${r.minuto}`;
+    abrirModal(titulo, `Registros cuyo último intento fue ${rango}, sumando los días de ${datos.desde} a ${datos.hasta} (con los filtros actuales)`, c => {
+      // Este minuto / 15 minutos
+      const sw = h('div', 'dm-presets');
+      sw.style.marginBottom = '12px';
+      [[1, 'Este minuto'], [15, 'Últimos 15 minutos']].forEach(([v, txt]) => {
+        const b = h('button', 'btn btn-outline-secondary btn-sm' + (r.ventana === v ? ' activo' : ''), txt);
+        b.type = 'button';
+        b.addEventListener('click', () => { if (r.ventana !== v) abrirMinuto(minuto, v); });
+        sw.appendChild(b);
+      });
+      c.appendChild(sw);
+      c.appendChild(tiles([
+        tile('Marcados', num(t.marcados), rango, null),
+        tile('Contactabilidad', pct(t.pct_contacto), `${num(t.contestados)} de ${num(t.marcados)} marcados`, nv('contactabilidad', t.pct_contacto)),
+        tile('Máquina contestadora', pct(t.pct_maquina), `${num(t.maquina)} registros`, nv('sin_contacto', t.pct_maquina + t.pct_no_contesta)),
+        tile('No contesta', pct(t.pct_no_contesta), `${num(t.no_contesta)} registros`, nv('sin_contacto', t.pct_maquina + t.pct_no_contesta)),
+      ]));
+      if (!t.marcados) { c.appendChild(h('div', 'dm-vacio', 'Sin registros en este minuto.')); return; }
+      const colsCont = [['marcados', 'Marcados', num, true], ['pct_del_minuto', '% del minuto', pct, true],
+                        ['contestados', 'Contestados', num, true], ['pct_contacto', '% contacto', barraPct, true]];
+      // Una tabla debajo de la otra, a todo el ancho (así se ven todas las columnas).
+      const g2 = h('div');
+      g2.style.marginTop = '6px';
+      const colOp = h('div');
+      colOp.appendChild(h('h4', '', 'Por operación'));
+      const filasOp = [];
+      r.grupos.forEach(g => {
+        filasOp.push({ ...g, nombre_op: g.grupo === 'SIN' ? 'Sin operación' : `Todo ${GRUPO_TXT[g.grupo] || g.grupo}`, es_grupo: true });
+        r.operadores.filter(o => o.grupo === g.grupo && o.operador)
+          .forEach(o => filasOp.push({ ...o, nombre_op: `   ${o.operador}`, es_grupo: false }));
+      });
+      const scOp = h('div', 'dm-scroll');
+      scOp.style.maxHeight = '260px';
+      scOp.appendChild(tabla(h('table', 'dm-tabla'), [['nombre_op', 'Operación', (v, f) => f.es_grupo ? h('b', '', v) : v], ...colsCont], filasOp));
+      colOp.appendChild(scOp);
+      const colCa = h('div');
+      colCa.appendChild(h('h4', '', `Por campaña (${num(r.campanas.length)})`));
+      const scCa = h('div', 'dm-scroll');
+      scCa.style.maxHeight = '300px';
+      scCa.appendChild(tabla(h('table', 'dm-tabla'), [['campana_id', 'ID'], ['nombre', 'Campaña'], ['marcados', 'Marcados', num, true],
+        ['pct_del_minuto', '% del minuto', pct, true], ['pct_contacto', '% contacto', pct, true]], r.campanas,
+        { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle de la campaña'; tr.addEventListener('click', () => abrirCampana(f.campana_id, volver)); } }));
+      colCa.appendChild(scCa);
+      g2.append(colOp, colCa);
+      c.appendChild(g2);
+      c.appendChild(h('div', 'dm-nota', 'La operación es la actual del cliente (Campanas_intradia). Clic en una campaña para ver su detalle.'));
+    });
+  }
+
+  // ---------- grupos de campañas (modal) ----------
+  function tarjetaCampana(c, grupo, alVolver) {
+    const b = h('button', 'dm-camp');
+    b.type = 'button';
+    b.title = 'Ver detalle de la campaña';
+    b.append(h('div', 'id', `ID ${c.campana_id} · ${TIPO_TXT[c.tipo] || c.tipo || '—'}`), h('div', 'nm', c.nombre || '—'));
+    const cifras = h('div', 'cifras');
+    const dato = (lbl, val) => { const s = h('span', '', `${lbl} `); s.appendChild(h('b', '', val)); return s; };
+    cifras.append(dato('Contactabilidad', pct(c.pct_contacto)), dato('vs. su tipo', pts(c.diferencia)));
+    if (grupo === 'escalar') cifras.append(dato('Contactos', num(c.contestados)));
+    else if (grupo === 'revisar') cifras.append(dato('Marcados', num(c.marcados)), dato('Sin contacto', num(c.sin_contacto)));
+    else cifras.append(dato('Marcados', num(c.marcados)));
+    b.appendChild(cifras);
+    const acc = grupo === 'revisar'
+      ? `Lo que más falla: ${c.causa.nombre.toLowerCase()} (${Math.round(c.causa.pct)} %). Qué hacer: ${c.causa.accion}.`
+      : `Qué hacer: ${GRUPOS[grupo].accion.toLowerCase()}.`;
+    b.appendChild(h('div', 'acc', acc));
+    b.addEventListener('click', () => abrirCampana(c.campana_id, alVolver));
+    return b;
+  }
+
+  function resumenGrupo(clave, info) {
+    return clave === 'escalar' ? `Generan ${num(info.contestados)} contactos (${pct(p100(info.contestados, datos.total.contestados))} del total)`
+      : clave === 'revisar' ? `Suman ${num(info.sin_contacto)} marcados sin contacto`
+      : 'Desempeño en línea con su tipo (±' + datos.reglas.umbral_puntos + ' pts)';
+  }
+
+  function abrirGrupo(clave) {
+    const g = GRUPOS[clave], info = datos.clasificacion[clave];
+    const volver = () => abrirGrupo(clave);
+    abrirModal(`${g.titulo}: ${num(info.total)} campaña(s)`, resumenGrupo(clave, info), c => {
+      if (!info.total) { c.appendChild(h('div', 'dm-vacio', 'Ninguna campaña cumple el criterio.')); return; }
+      c.appendChild(h('h4', '', `Prioritarias (${info.campanas.length})`));
+      const camps = h('div', 'dm-camps');
+      info.campanas.forEach(x => camps.appendChild(tarjetaCampana(x, clave, volver)));
+      c.appendChild(camps);
+      const resto = info.todas.slice(info.campanas.length);
+      if (resto.length) {
+        // El resto del grupo queda oculto hasta pedirlo.
+        const mostrar = h('button', 'btn btn-outline-secondary btn-sm');
+        mostrar.type = 'button';
+        mostrar.style.marginTop = '14px';
+        const txtMostrar = `Mostrar las ${num(resto.length)} campañas restantes del grupo`;
+        mostrar.append(icono('fa-list'), document.createTextNode(' ' + txtMostrar));
+        c.appendChild(mostrar);
+        const sc = h('div', 'dm-scroll');
+        sc.hidden = true;
+        sc.style.maxHeight = '360px';
+        sc.style.marginTop = '10px';
+        mostrar.addEventListener('click', () => {
+          sc.hidden = !sc.hidden;
+          mostrar.lastChild.textContent = sc.hidden ? ' ' + txtMostrar : ' Ocultar las campañas restantes';
+        });
+        sc.appendChild(tabla(h('table', 'dm-tabla'), [['campana_id', 'ID'], ['nombre', 'Campaña'], ['tipo', 'Tipo', v => TIPO_TXT[v] || v],
+          ['marcados', 'Marcados', num, true], ['contestados', 'Contactos', num, true], ['pct_contacto', '% contacto', pct, true],
+          ['diferencia', 'vs. su tipo', pts, true]], resto,
+          { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle'; tr.addEventListener('click', () => abrirCampana(f.campana_id, volver)); } }));
+        c.appendChild(sc);
+      }
+    });
+  }
+
+  // Barra apilada con cómo terminan los registros marcados, y su leyenda.
+  function distribucion(c, t) {
+    const partes = [['contestado', t.contestados], ['maquina', t.maquina], ['no_contesta', t.no_contesta],
+                    ['desconectado', t.desconectado], ['otro', t.otro]].filter(x => x[1]);
+    const nombres = { contestado: 'Contestado', maquina: 'Máquina contestadora', no_contesta: 'No contesta', desconectado: 'Desconectado', otro: 'Otros resultados' };
+    const ap = h('div', 'dm-apilada');
+    ap.setAttribute('role', 'img');
+    ap.setAttribute('aria-label', 'Cómo terminan los registros marcados');
+    partes.forEach(([k, v]) => {
+      const s = h('span');
+      s.style.width = `${p100(v, t.marcados)}%`;
+      s.style.background = C[k];
+      s.title = `${nombres[k]}: ${num(v)} (${pct(p100(v, t.marcados))})`;
+      ap.appendChild(s);
+    });
+    c.appendChild(ap);
+    const ley = h('div', 'dm-leyenda');
+    partes.forEach(([k, v]) => {
+      const s = h('span');
+      s.innerHTML = `<span class="dm-dot" style="background:${C[k]}"></span>`;
+      s.appendChild(document.createTextNode(`${nombres[k]}: ${num(v)} (${pct(p100(v, t.marcados))})`));
+      ley.appendChild(s);
+    });
+    c.appendChild(ley);
+  }
+
+  // ---------- detalle de una campaña (modal) ----------
+  async function abrirCampana(campanaId, alVolver) {
+    abrirModal(`Campaña ${campanaId}`, 'Consultando…', c => {
+      if (alVolver) agregarVolver(c, alVolver);
+      c.appendChild(h('div', 'dm-vacio', 'Consultando la campaña…'));
+    });
+    try {
+      const params = new URLSearchParams({ desde: datos.desde, hasta: datos.hasta, tipo: datos.tipo || '',
+                                           operacion: datos.operacion || '', campana: campanaId });
+      const resp = await fetch('/api/ivr/dashboard?' + params);
+      const d = await resp.json();
+      if (!d.success) throw new Error(d.message || 'Error leyendo la campaña');
+      pintarCampana(d, alVolver);
+    } catch (err) {
+      abrirModal(`Campaña ${campanaId}`, '', c => { if (alVolver) agregarVolver(c, alVolver); c.appendChild(h('div', 'dm-vacio', '❌ ' + err.message)); });
+    }
+  }
+  function agregarVolver(c, alVolver) {
+    const b = h('button', 'btn btn-outline-secondary btn-sm dm-volver');
+    b.type = 'button';
+    b.append(icono('fa-arrow-left'), document.createTextNode(' Volver'));
+    b.addEventListener('click', alVolver);
+    c.appendChild(b);
+  }
+
+  function pintarCampana(d, alVolver) {
+    const c0 = d.campanas[0];
+    if (!c0) { abrirModal('Campaña', '', c => c.appendChild(h('div', 'dm-vacio', 'La campaña no tiene registros en el periodo.'))); return; }
+    const t = d.total;
+    let cvH = null, cvI = null;
+    abrirModal(c0.nombre || '—', `ID ${c0.campana_id} · ${TIPO_TXT[c0.tipo] || c0.tipo || '—'} · ${d.desde} a ${d.hasta}`, c => {
+      if (alVolver) agregarVolver(c, alVolver);
+      const reco = c0.recomendacion;
+      const r = h('div', 'dm-reco');
+      r.append(badge(BADGE_RECO[reco.accion] || 'badge-secondary', reco.accion), h('div', '', reco.justificacion));
+      c.appendChild(r);
+      c.appendChild(tiles([
+        tile('Base total', num(t.base), `${num(t.sin_marcar)} sin marcar`, nv('gestion', t.pct_gestionado)),
+        tile('Marcados', num(t.marcados), `${pct(t.pct_gestionado)} de la base`, nv('gestion', t.pct_gestionado)),
+        tile('Contactados', num(t.contestados), `${pct(t.pct_contacto)} de los marcados`, nv('contactabilidad', t.pct_contacto)),
+        tile('Positivos IVR', num(t.positivos_ivr), `${pct(t.pct_positivos)} de los contactados`, nv('positivos', t.pct_positivos_marcados)),
+        tile('Transferidos a agente', num(t.transferidos), `${pct(t.pct_transferidos)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
+      ]));
+      // Distribución de resultados (sobre lo marcado)
+      c.appendChild(h('h4', '', 'Distribución de resultados'));
+      c.appendChild(h('div', 'dm-sub', `% sobre ${num(t.marcados)} registros marcados`));
+      distribucion(c, t);
+      // Horarios e intentos de la campaña
+      const g2 = h('div', 'dm-grid2');
+      const hCol = h('div');
+      hCol.appendChild(h('h4', '', 'Horarios'));
+      const ah = d.analisis_horas;
+      if (ah) {
+        const fila = x => `${x.hora}:00 · ${pct(x.pct_contacto)} (${num(x.contestados)} de ${num(x.marcados)})`;
+        hCol.append(frase('dm-conclusion', ['Mejores: ', [ah.mejores_horas.map(fila).join(' · ')]]),
+                    frase('dm-conclusion', ['Menores: ', [ah.peores_horas.map(fila).join(' · ')]]));
+      } else {
+        hCol.appendChild(h('div', 'dm-pie', 'Volumen insuficiente para comparar horas.'));
+      }
+      cvH = canvasEn(hCol, 200, 'Contactabilidad por hora de la campaña');
+      const iCol = h('div');
+      iCol.appendChild(h('h4', '', 'Rentabilidad por intento'));
+      const ai = d.analisis_intentos;
+      if (ai) {
+        iCol.appendChild(frase('dm-conclusion', ['El intento 1 genera el ', [pct(ai.primer_intento.pct_de_contactos)], ' de sus contactos',
+          ai.corte ? `; desde el intento ${ai.corte} la tasa cae a menos de la mitad.` : '.']));
+        cvI = canvasEn(iCol, 200, 'Tasa por intento de la campaña');
+        verTabla(iCol, colsIntentos, ai.tabla);
+      } else {
+        iCol.appendChild(h('div', 'dm-pie', 'Sin intentos registrados.'));
+      }
+      g2.append(hCol, iCol);
+      c.appendChild(g2);
+    }, () => {
+      if (cvH) graficoHoras(cvH, d);
+      if (cvI) graficoIntentos(cvI, d);
+    });
+  }
+
+  // ---------- horarios, intentos y conclusión (modales) ----------
+  function abrirHorarios() {
+    const d = datos, a = d.analisis_horas;
+    let cv;
+    abrirModal('Horarios de mayor efectividad', 'Hora del último intento de cada registro. En gris, horas con volumen bajo (no entran a la conclusión).', c => {
+      if (a) {
+        c.appendChild(tilesHorarios(a));
+        const acc = frase('dm-conclusion', [' Acción: ', ['concentrar la mayor carga de marcación en esa franja'], '.']);
+        acc.style.margin = '12px 0 4px';
+        acc.prepend(icono('fa-lightbulb'));
+        c.appendChild(acc);
+      } else {
+        c.appendChild(h('div', 'dm-pie', 'No hay suficientes horas con volumen para comparar franjas.'));
+      }
+      c.appendChild(h('h4', '', 'Contactabilidad por hora'));
+      cv = canvasEn(c, 280, 'Contactabilidad por hora');
+      verTabla(c, colsHoras, d.horas);
+    }, () => graficoHoras(cv, d));
+  }
+
+  function abrirIntentos() {
+    const d = datos, a = d.analisis_intentos;
+    let cv;
+    abrirModal('Rentabilidad por intento', 'Tasa del intento N = contactados en el intento N / registros que llegaron al intento N. El 10+ acumula varios intentos: solo en la tabla.', c => {
+      if (!a) { c.appendChild(h('div', 'dm-pie', 'Sin intentos registrados en el periodo.')); return; }
+      c.appendChild(tilesIntentos(a));
+      if (a.corte) {
+        const acc = frase('dm-conclusion', [' Acción: ', [`limitar a máximo ${a.max_recomendado} intento(s) antes de reciclar la base`],
+          `. En gris, desde el intento ${a.corte}: la tasa cae a menos de la mitad del primero.`]);
+        acc.style.margin = '12px 0 4px';
+        acc.prepend(icono('fa-lightbulb'));
+        c.appendChild(acc);
+      }
+      c.appendChild(h('h4', '', 'Tasa de contacto por intento'));
+      cv = canvasEn(c, 280, 'Tasa de contacto por intento');
+      verTabla(c, colsIntentos, a ? a.tabla : []);
+    }, () => { if (cv) graficoIntentos(cv, d); });
+  }
+
+  function abrirConclusion() {
+    const d = datos, de = d.destacadas, ah = d.analisis_horas, ai = d.analisis_intentos;
+    abrirModal('Conclusión', `Con los datos de ${d.desde} a ${d.hasta}${d.buscar ? ` · búsqueda "${d.buscar}"` : ''}`, c => {
+      const tarjetaCamp = (etq, x, sub, nivel) => {
+        const tl = tile(etq, x ? corto(x.nombre, 40) : '—', x ? sub(x) : 'Sin campañas con volumen suficiente', x ? nivel : null, true);
+        if (x) clicable(tl, () => abrirCampana(x.campana_id, abrirConclusion), 'Ver detalle de la campaña');
+        return tl;
+      };
+      c.appendChild(h('h4', '', 'Campañas'));
+      c.appendChild(tiles([
+        tarjetaCamp('Más rentable', de && de.mas_rentable, x => `ID ${x.campana_id} · ${pct(x.pct_contacto)} (${num(x.contestados)} de ${num(x.marcados)})`, fijo('bueno', 'La de mayor contactabilidad.')),
+        tarjetaCamp('Menos rentable', de && de.menos_rentable, x => `ID ${x.campana_id} · ${pct(x.pct_contacto)} (${num(x.contestados)} de ${num(x.marcados)})`, fijo('critico', 'La de menor contactabilidad.')),
+        tarjetaCamp('Más contactos generados', de && de.mas_contactos, x => `ID ${x.campana_id} · ${num(x.contestados)} contactos (${pct(x.pct_contacto)})`, fijo('bueno', 'La que más contactos generó.')),
+      ]));
+      c.appendChild(h('h4', '', 'Operación'));
+      c.appendChild(tiles([
+        ah && tile('Franja óptima', `${ah.mejor.desde} a ${ah.mejor.hasta}`, `${pct(ah.mejor.pct_contacto)} · ${pts(ah.diferencia)} vs. ${ah.peor.desde}–${ah.peor.hasta}`, fijo('bueno', 'Franja con mayor contactabilidad.'), true),
+        ai && tile('Intentos', ai.max_recomendado ? `Máximo ${ai.max_recomendado}` : 'Sin corte', `El intento 1 da el ${pct(ai.primer_intento.pct_de_contactos)} de los contactos`, sec('intentos'), true),
+        d.causa_principal && tile('Principal causa sin contacto', d.causa_principal.nombre, `${pct(d.causa_principal.pct)} de lo marcado`, fijo('critico', 'Causa a atacar primero.'), true),
+        d.positivos.total && tile('Positivos IVR', num(d.positivos.total), `${pct(d.positivos.pct_marcados)} de lo marcado`, nv('positivos', d.positivos.pct_marcados)),
+      ]));
+      c.appendChild(h('h4', '', 'Insights'));
+      const ol = h('ol', 'dm-insights');
+      if (!d.insights.length) ol.appendChild(h('li', '', 'Sin datos suficientes para conclusiones.'));
+      d.insights.forEach(i => ol.appendChild(frase('', [[`${i.tema}: `], i.texto], 'li')));
+      c.appendChild(ol);
+    });
+  }
+
+  // ---------- semáforo de los títulos ----------
+  const NIVEL_TXT = { bueno: 'Bueno', atencion: 'Atención', critico: 'Crítico' };
+  function aplicarSemaforo(el, info) {
+    el.classList.remove('bueno', 'atencion', 'critico');
+    if (!info) { el.hidden = true; return; }
+    el.hidden = false;
+    el.classList.add(info.nivel);
+    el.title = `${NIVEL_TXT[info.nivel]}: ${info.motivo}`;
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', el.title);
+  }
+  // Nivel de una tarjeta según los umbrales de SEMAFORO (dashboard_marcador.py).
+  const MENOS_ES_MEJOR = new Set(['sin_contacto', 'franjas', 'intentos', 'revisar']);
+  function nv(metrica, valor) {
+    const u = ((datos && datos.reglas && datos.reglas.semaforo) || {})[metrica];
+    if (!u) return null;
+    const [bueno, atencion] = u, menos = MENOS_ES_MEJOR.has(metrica), signo = menos ? '≤' : '≥';
+    const nivel = menos ? (valor <= bueno ? 'bueno' : valor <= atencion ? 'atencion' : 'critico')
+                        : (valor >= bueno ? 'bueno' : valor >= atencion ? 'atencion' : 'critico');
+    const un = metrica === 'franjas' ? ' pts' : ' %';
+    return { nivel, motivo: `Regla: bueno ${signo} ${bueno}${un}, atención ${signo} ${atencion}${un}.` };
+  }
+  const fijo = (nivel, motivo) => ({ nivel, motivo });
+  const CAUSAS = ['maquina', 'no_contesta', 'desconectado'];
+  const nivelCausa = (t, k) => porRango(CAUSAS.map(c => t[c] || 0), 'Causa de no contacto')[CAUSAS.indexOf(k)];
+  const sec = clave => (datos.semaforos || {})[clave] || null;
+  // Para cosas donde más es peor (causas de no contacto): la mayor en rojo, la
+  // menor en azul y el resto en naranja. Indica qué atacar primero.
+  function porRango(valores, etiqueta) {
+    const max = Math.max(...valores), min = Math.min(...valores);
+    return valores.map(v => valores.length < 2 || max === min ? fijo('atencion', etiqueta)
+      : v === max ? fijo('critico', `${etiqueta}: la mayor, atacar primero.`)
+      : v === min ? fijo('bueno', `${etiqueta}: la menor.`) : fijo('atencion', etiqueta));
+  }
+  function pintarSemaforos(d) {
+    document.querySelectorAll('#dmContenido [data-sem]').forEach(el => aplicarSemaforo(el, (d.semaforos || {})[el.dataset.sem]));
+  }
+
+  // ---------- secciones de la página ----------
+  function pintarValidacion(d) {
+    const el = $('dmValidacion');
+    if (!d.validacion || !d.validacion.length) { el.hidden = true; return; }
+    el.hidden = false;
+    el.innerHTML = '';
+    el.appendChild(frase('', [['Revisar cifras: '], 'algunos totales no cuadran entre sí. ']));
+    const ul = h('ul');
+    ul.style.margin = '4px 0 0';
+    d.validacion.forEach(v => ul.appendChild(h('li', '', v)));
+    el.appendChild(ul);
+  }
+
+  function pintarResumen(t, d) {
+    $('kContacto').textContent = pct(t.pct_contacto);
+    $('kContactoSub').textContent = `${num(t.contestados)} contestados de ${num(t.marcados)} marcados`;
+    $('kContactoCien').textContent = `De cada 100 registros marcados, ${Math.round(t.pct_contacto)} generan contacto.`;
+    clicable($('kHero'), () => abrirKpi('contactabilidad'));
+
+    const kpi = (clave, el) => clicable(el, () => abrirKpi(clave), 'Ver detalle');
+    const emb = $('kEmbudo');
+    emb.innerHTML = '';
+    emb.append(
+      kpi('base', tile('Base total', num(t.base), `${num(t.campanas)} campañas · ${num(t.sin_marcar)} sin marcar`, nv('gestion', t.pct_gestionado))),
+      kpi('marcados', tile('Marcados', num(t.marcados), `${pct(t.pct_gestionado)} de la base`, nv('gestion', t.pct_gestionado))),
+      kpi('contactados', tile('Contactados', num(t.contestados), `${pct(t.pct_contacto)} de los marcados`, nv('contactabilidad', t.pct_contacto))),
+    );
+    const ramas = $('kRamas');
+    ramas.innerHTML = '';
+    ramas.append(
+      h('div', 'dm-ramas-lbl', 'De los contactados:'),
+      kpi('positivos', tile('Positivos IVR', num(t.positivos_ivr), `${pct(t.pct_positivos)} de los contactados`, nv('positivos', t.pct_positivos_marcados))),
+      kpi('transferidos', tile('Transferidos a agente', num(t.transferidos), `${pct(t.pct_transferidos)} de los contactados`, nv('contactabilidad', t.pct_contacto))),
+      kpi('otros', tile('Otros contestados', num(t.otros_contestados), `${pct(t.pct_otros_contestados)} · cola, opción, WhatsApp`, nv('contactabilidad', t.pct_contacto))),
+    );
+  }
+
+  function pintarClasificacion(d) {
+    const cont = $('dmGrupos');
+    cont.innerHTML = '';
+    Object.entries(GRUPOS).forEach(([clave, g]) => {
+      const info = d.clasificacion[clave];
+      const btn = h('button', 'dm-card dm-grupo-btn');
+      btn.type = 'button';
+      const cab = h('div', 'dm-grupo-cab');
+      cab.append(badge(g.badge, g.titulo, g.icono));
+      btn.append(cab, h('div', 'dm-grupo-num', `${num(info.total)} campaña(s)`), h('div', 'dm-grupo-res', resumenGrupo(clave, info)));
+      const ver = h('div', 'dm-grupo-ver', info.total ? 'Ver campañas ' : 'Ninguna campaña cumple el criterio');
+      if (info.total) ver.appendChild(icono('fa-chevron-right'));
+      btn.appendChild(ver);
+      clicable(btn, () => abrirGrupo(clave), `Ver las campañas para ${g.titulo.toLowerCase()}`);
+      cont.appendChild(btn);
+    });
+  }
+
+  function pintarCalidad(d) {
+    const t = d.total, causa = d.causa_principal;
+    $('cDistribucion').innerHTML = '';
+    distribucion($('cDistribucion'), t);
+    $('cConclusion').innerHTML = '';
+    $('cConclusion').appendChild(frase('dm-conclusion', ['De cada 10 marcados, ', [String(Math.round(t.pct_sin_contacto / 10))],
+      ` no contestan (${num(t.sin_contacto)} de ${num(t.marcados)}).`]));
+    const cont = $('cTiles');
+    cont.innerHTML = '';
+    ['maquina', 'no_contesta', 'desconectado'].forEach(k =>
+      cont.appendChild(clicable(tile(CAUSA_TXT[k], pct(t[`pct_${k}`]), `${num(t[k])} registros`, nivelCausa(t, k)), () => abrirKpi(k), 'Ver detalle')));
+    $('cAccion').innerHTML = '';
+    if (causa) {
+      const acc = frase('', [' Causa principal: ', [`${causa.nombre} (${pct(causa.pct)})`], ` → ${causa.accion}.`]);
+      acc.prepend(icono('fa-lightbulb'));
+      $('cAccion').appendChild(acc);
+    }
+  }
+
+  function botonAccion(texto, alClic, ico) {
+    const b = h('button', 'btn btn-outline-primary btn-sm dm-accion-btn');
+    b.type = 'button';
+    b.append(icono(ico || 'fa-chart-column'), h('span', '', texto), (() => { const i = icono('fa-chevron-right'); i.classList.add('ir'); return i; })());
+    b.addEventListener('click', alClic);
+    return b;
+  }
+
+  function tilesHorarios(a) {
+    return tiles([
+      tile('Ventana óptima', `${a.mejor.desde} a ${a.mejor.hasta}`, `${pct(a.mejor.pct_contacto)} · ${num(a.mejor.contestados)} de ${num(a.mejor.marcados)} marcados`, fijo('bueno', 'Franja con mayor contactabilidad.'), true),
+      tile('Menor rendimiento', `${a.peor.desde} a ${a.peor.hasta}`, `${pct(a.peor.pct_contacto)} · ${num(a.peor.contestados)} de ${num(a.peor.marcados)} marcados`, fijo('critico', 'Franja con menor contactabilidad.'), true),
+      tile('Diferencia', pts(a.diferencia), 'Ventana óptima frente a la de menor rendimiento', sec('horarios'), true),
+    ]);
+  }
+
+  function tilesIntentos(a) {
+    return tiles([
+      tile('Intento 1', pct(a.primer_intento.pct_de_contactos), `de todos los contactos · tasa ${pct(a.primer_intento.tasa)}`, fijo('bueno', 'El intento que más contactos genera.')),
+      a.corte
+        ? tile('Intentos rentables', `1 a ${a.max_recomendado}`, `${pct(a.pct_contactos_rentables)} de los contactos`, fijo('bueno', 'Intentos que mantienen la tasa.'), true)
+        : tile('Intentos rentables', 'Todos', 'Ninguno cae a menos de la mitad del primero', fijo('bueno', 'Todos los intentos rinden.'), true),
+      a.corte && tile('Punto de corte', `Intento ${a.corte}`, `Tasa < mitad del primero · predomina "${a.predominante_tras_corte}"`, sec('intentos'), true),
+    ]);
+  }
+
+  // Botón resumen (mismo formato que Escalar / Mantener / Revisar).
+  function botonResumen(el, ico, titulo, valor, resumen, nivel, alClic) {
+    el.innerHTML = '';
+    const tit = h('div', 'dm-grupo-tit');
+    if (nivel) { const q = h('span', 'dm-sem'); aplicarSemaforo(q, nivel); tit.appendChild(q); }
+    tit.append(icono(ico), document.createTextNode(titulo));
+    const ver = h('div', 'dm-grupo-ver', 'Ver detalle ');
+    ver.appendChild(icono('fa-chevron-right'));
+    el.append(tit, h('div', 'dm-grupo-num', valor), h('div', 'dm-grupo-res', resumen), ver);
+    if (!el.dataset.listo) { clicable(el, alClic, `Ver ${titulo.toLowerCase()}`); el.dataset.listo = '1'; }
+  }
+
+  function pintarHorarios(d) {
+    const a = d.analisis_horas;
+    botonResumen($('btnHorarios'), 'fa-clock', 'Horarios de mayor efectividad',
+      a ? `${a.mejor.desde} a ${a.mejor.hasta}` : 'Sin datos suficientes',
+      a ? `Ventana óptima: ${pct(a.mejor.pct_contacto)} de contacto, ${pts(a.diferencia)} frente a ${a.peor.desde}–${a.peor.hasta}` : 'Pocas horas con volumen para comparar',
+      sec('horarios'), abrirHorarios);
+  }
+
+  function pintarIntentos(d) {
+    const a = d.analisis_intentos;
+    botonResumen($('btnIntentos'), 'fa-redo', 'Rentabilidad por intento',
+      a ? (a.max_recomendado ? `Máximo ${a.max_recomendado} intentos` : 'Todos los intentos rinden') : 'Sin intentos',
+      a ? `El intento 1 genera el ${pct(a.primer_intento.pct_de_contactos)} de los contactos (tasa ${pct(a.primer_intento.tasa)})` : 'Sin intentos registrados en el periodo',
+      sec('intentos'), abrirIntentos);
+  }
+
+  // ---------- sección operativa ----------
   const colsPct = [
     ['marcados', 'Marcados', num, true], ['contestados', 'Contestados', num, true],
     ['pct_contacto', '% contacto', barraPct, true], ['pct_maquina', '% máquina', pct, true],
@@ -423,10 +1397,8 @@
   ];
 
   function filasCampanas() {
-    const q = ($('dmBuscar').value || '').trim().toLowerCase();
-    const filas = datos.campanas.filter(c => !q || `${c.nombre} ${c.campana_id}`.toLowerCase().includes(q));
     const { col, desc } = orden;
-    return filas.sort((a, b) => {
+    return [...datos.campanas].sort((a, b) => {
       const x = a[col] ?? '', y = b[col] ?? '';
       const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'es');
       return desc ? -r : r;
@@ -435,22 +1407,25 @@
 
   const COLS_CAMPANAS = [
     ['fecha', 'Fecha'], ['campana_id', 'ID'], ['nombre', 'Campaña'], ['tipo', 'Tipo', v => TIPO_TXT[v] || v],
-    ['base', 'Base', num, true], ['avance', 'Avance', pct, true], ['pendientes', 'Sin marcar', num, true],
-    ...colsPct, ['positivos_ivr', 'Positivos IVR', num, true], ['llamadas_por_registro', 'Llamadas/registro', null, true],
+    ['base', 'Base', num, true], ['pct_gestionado', 'Gestionado', pct, true], ['sin_marcar', 'Sin marcar', num, true],
+    ...colsPct, ['positivos_ivr', 'Positivos IVR', num, true], ['transferidos', 'Transferidos', num, true],
+    ['llamadas_por_registro', 'Llamadas/registro', null, true],
+    ['recomendacion', 'Recomendación', v => v ? badge(BADGE_RECO[v.accion] || 'badge-secondary', v.accion) : '—'],
   ];
 
   function pintarCampanas() {
     tabla($('tCampanas'), COLS_CAMPANAS, filasCampanas(), {
       ordenar: col => { orden = { col, desc: orden.col === col ? !orden.desc : true }; pintarCampanas(); },
+      fila: filaCampana,
     });
   }
 
   function descargarCsv() {
     const filas = filasCampanas();
-    const columnas = COLS_CAMPANAS.map(c => c[0]);
     const escapar = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const valor = (f, c) => c === 'recomendacion' ? (f.recomendacion || {}).accion : f[c];
     const csv = [COLS_CAMPANAS.map(c => escapar(c[1])).join(';'),
-                 ...filas.map(f => columnas.map(c => escapar(f[c])).join(';'))].join('\r\n');
+                 ...filas.map(f => COLS_CAMPANAS.map(c => escapar(valor(f, c[0]))).join(';'))].join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
     a.download = `campanas_marcador_${datos.desde}_${datos.hasta}.csv`;
@@ -458,40 +1433,179 @@
     URL.revokeObjectURL(a.href);
   }
 
-  function pintar(d) {
-    datos = d;
-    $('dmContenido').innerHTML = '';
-    $('dmContenido').appendChild($('dmPlantilla').content.cloneNode(true));
-    if (!d.campanas.length) {
-      $('dmContenido').innerHTML = '<div class="dm-vacio">No hay registros del marcador en este periodo.</div>';
-      return;
-    }
-    pintarKpis(d.total);
-    tabla($('tTipos'), [['tipo', 'Tipo', v => TIPO_TXT[v] || v], ['campanas', 'Campañas', num, true],
-      ['base', 'Base', num, true], ['avance', 'Avance', pct, true], ...colsPct, ['positivos_ivr', 'Positivos IVR', num, true]],
-      Object.entries(d.por_tipo).map(([tipo, v]) => ({ tipo, ...v })));
+  function pintarOperativo(d) {
+    const de = d.destacadas;
+    $('subRanking').textContent = de
+      ? `Las ${de.ranking.length} con más contactos por registro marcado (de ${num(de.elegibles)} campañas con ${num(d.reglas.min_marcados)}+ marcados).`
+      : `Ninguna campaña tiene ${num(d.reglas.min_marcados)}+ marcados en el periodo.`;
+    // Ver tabla: en la ventana emergente; cada fila abre su campaña (con volver a la tabla).
+    const verRanking = () => abrirModal('Campañas más rentables', $('subRanking').textContent, c => {
+      c.appendChild(tabla(h('table', 'dm-tabla'), [['campana_id', 'ID'], ['nombre', 'Campaña'], ['tipo', 'Tipo', v => TIPO_TXT[v] || v],
+        ['marcados', 'Marcados', num, true], ['contestados', 'Contactos', num, true], ['pct_contacto', '% contacto', pct, true],
+        ['promedio_tipo', 'Promedio del tipo', pct, true]], de ? de.ranking : [],
+        { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle'; tr.addEventListener('click', () => abrirCampana(f.campana_id, verRanking)); } }));
+    });
+    $('btnTablaRanking').addEventListener('click', verRanking);
+    $('subMinutos').textContent = 'Contactabilidad por minuto del día, sumando todos los días del periodo. Clic en la gráfica para ver de qué campañas y operaciones viene cada minuto.';
+    const ley = $('leyendaMinutos');
+    ley.innerHTML = '';
+    [['pendiente', 'Minuto'], ['contestado', 'Promedio de 15 minutos']].forEach(([k, txt]) => {
+      const s = h('span');
+      s.innerHTML = `<span class="dm-linea" style="background:${C[k]}"></span>`;
+      s.appendChild(document.createTextNode(txt));
+      ley.appendChild(s);
+    });
+    $('btnTablaMinutos').addEventListener('click', () => abrirModal('Contactabilidad minuto a minuto', $('subMinutos').textContent, c => {
+      const sc = h('div', 'dm-scroll');
+      sc.style.maxHeight = '520px';
+      sc.appendChild(tabla(h('table', 'dm-tabla'), [['minuto', 'Minuto'], ['marcados', 'Marcados', num, true], ['contestados', 'Contestados', num, true],
+        ['pct_contacto', '% minuto', v => v === null ? '—' : pct(v), true], ['pct_ventana', '% 15 min', v => v === null ? '—' : pct(v), true]], d.minutos));
+      c.appendChild(sc);
+      c.appendChild(h('div', 'dm-nota', 'Minutos con menos de 10 marcados quedan sin valor (—).'));
+    }));
     leyenda($('leyendaDias'), CATS);
     leyenda($('leyendaResultados'), [...CATS, ['pendiente', 'Pendiente / otro']]);
     tabla($('tDias'), [['fecha', 'Fecha'], ['campanas', 'Campañas', num, true], ...colsPct], d.dias);
-    tabla($('tHoras'), [['hora', 'Hora', v => `${v}:00`], ...colsPct], d.horas);
-    tabla($('tIntentos'), [['intentos', 'Intentos', v => v >= 10 ? '10+' : v], ...colsPct], d.intentos);
     tabla($('tResultados'), [['resultado', 'Resultado'], ['registros', 'Registros', num, true]], d.resultados);
-    $('subMejores').textContent = `Campañas con mayor contactabilidad (mínimo ${num(d.min_marcados_ranking)} marcados)`;
-    const colsRank = [['nombre', 'Campaña'], ['tipo', 'Tipo', v => TIPO_TXT[v] || v], ['marcados', 'Marcados', num, true],
-                      ['pct_contacto', '% contacto', barraPct, true], ['pct_maquina', '% máquina', pct, true]];
-    tabla($('tMejores'), colsRank, d.mejores);
-    tabla($('tPeores'), colsRank, d.peores);
-    tabla($('tAgentes'), [['agente', 'Agente'], ['usuario', 'Usuario'], ['atendidas', 'Atendidas', num, true],
-      ['segundos_promedio', 'Tiempo prom.', seg, true], ['segundos_total', 'Tiempo total', seg, true],
-      ['pct_cuelga_cliente', '% cuelga cliente', pct, true], ['campanas', 'Campañas', num, true]], d.agentes);
     pintarCampanas();
-    $('dmBuscar').addEventListener('input', pintarCampanas);
     $('dmCsv').addEventListener('click', descargarCsv);
-    pintarGraficos(d);
+  }
+
+  function pintar(d) {
+    datos = d;
+    graficos.forEach(g => g.destroy());
+    graficos = [];
+    $('dmContenido').innerHTML = '';
+    if (!d.campanas.length) {
+      const msg = d.buscar ? `Ninguna campaña coincide con "${d.buscar}" en este periodo.` : 'No hay registros del marcador en este periodo.';
+      $('dmContenido').appendChild(h('div', 'dm-vacio', msg));
+      return;
+    }
+    $('dmContenido').appendChild($('dmPlantilla').content.cloneNode(true));
+    pintarValidacion(d);
+    pintarSemaforos(d);
+    pintarResumen(d.total, d);
+    pintarClasificacion(d);
+    pintarCalidad(d);
+    pintarHorarios(d);
+    pintarIntentos(d);
+    $('dmConclusionTxt').textContent = `Conclusión · ${d.insights.length} hallazgo(s)`;
+    $('dmBtnConclusion').addEventListener('click', e => { e.stopPropagation(); abrirConclusion(); });
+    $('dmBtnConclusion').addEventListener('keydown', e => e.stopPropagation());
+    pintarOperativo(d);
+    pintarGraficosPagina(d);
+    // Con una búsqueda de una sola campaña, su detalle se abre solo.
+    if (d.buscar && d.campanas.length === 1) abrirCampana(d.campanas[0].campana_id);
+  }
+
+  // ---------- filtro de operación ----------
+  const GRUPO_TXT = { DIGITAL: 'Digital', RBK: 'RBK', MONTOS_ALTOS: 'Montos altos', SATELITES: 'Satélites',
+                      MANTENIMIENTO: 'Mantenimiento', OTRO: 'Otro', SIN: 'Sin operación' };
+  function textoOperacion(v) {
+    if (!v) return 'Todas';
+    if (v === 'SIN') return 'Sin operación';
+    if (v.startsWith('G:')) return `Todo ${GRUPO_TXT[v.slice(2)] || v.slice(2)}`;
+    return v.slice(2);
+  }
+  // Selección aplicada (la que filtra) y la que se está editando en el panel.
+  let opAplicada = new Set();
+  let opEdicion = new Set();
+  let opCatalogo = [];
+  const valorOperacion = () => [...opAplicada].join(',');
+  function textoSeleccion(set) {
+    const v = [...set];
+    if (!v.length) return 'Todas';
+    if (v.length <= 2) return v.map(textoOperacion).join(', ');
+    return `${v.length} seleccionadas`;
+  }
+  function pintarBotonOperacion() {
+    $('dmOpTxt').textContent = textoSeleccion(opAplicada);
+    $('dmOpBtn').title = opAplicada.size
+      ? `Operaciones: ${[...opAplicada].map(textoOperacion).join(', ')}`
+      : 'Operación actual del cliente (Operado_Por__c en Campanas_intradia).';
+  }
+  // Lista con casillas: un bloque por grupo ("Todo Digital") y sus operadores.
+  // Marcar el grupo incluye a todos sus operadores (se muestran marcados e inactivos).
+  function pintarListaOperaciones() {
+    const q = ($('dmOpBuscar').value || '').trim().toUpperCase();
+    const lista = $('dmOpLista');
+    lista.innerHTML = '';
+    const casilla = (valor, texto, cantidad, clase, marcada, inactiva) => {
+      const l = h('label', clase + (inactiva ? ' inactivo' : ''));
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = marcada; cb.disabled = inactiva; cb.value = valor;
+      cb.addEventListener('change', () => {
+        if (cb.checked) opEdicion.add(valor); else opEdicion.delete(valor);
+        // Al marcar un grupo, sus operadores sueltos sobran (ya están incluidos).
+        if (cb.checked && valor.startsWith('G:')) {
+          const g = opCatalogo.find(x => `G:${x.grupo}` === valor);
+          (g ? g.operadores : []).forEach(o => opEdicion.delete(`O:${o.operador}`));
+        }
+        pintarListaOperaciones();
+      });
+      l.append(cb, document.createTextNode(texto), h('span', 'n', num(cantidad)));
+      return l;
+    };
+    opCatalogo.forEach(g => {
+      const nombreGrupo = g.grupo === 'SIN' ? 'Sin operación (no cruza con intradía)' : `Todo ${GRUPO_TXT[g.grupo] || g.grupo}`;
+      const ops = g.operadores.filter(o => !q || o.operador.toUpperCase().includes(q));
+      const grupoVisible = !q || nombreGrupo.toUpperCase().includes(q) || ops.length;
+      if (!grupoVisible) return;
+      const bloque = h('div', 'dm-multi-grupo');
+      const valorGrupo = g.grupo === 'SIN' ? 'SIN' : `G:${g.grupo}`;
+      const grupoMarcado = opEdicion.has(valorGrupo);
+      bloque.appendChild(casilla(valorGrupo, nombreGrupo, g.marcados, 'grupo', grupoMarcado, false));
+      ops.forEach(o => bloque.appendChild(casilla(`O:${o.operador}`, o.operador, o.marcados, 'operador',
+        grupoMarcado || opEdicion.has(`O:${o.operador}`), grupoMarcado)));
+      lista.appendChild(bloque);
+    });
+    if (!lista.children.length) lista.appendChild(h('div', 'dm-pie', 'Ningún operador coincide.'));
+    $('dmOpCuenta').textContent = opEdicion.size ? `${opEdicion.size} elegida(s)` : 'Todas';
+  }
+  function abrirPanelOperacion() {
+    opEdicion = new Set(opAplicada);
+    $('dmOpBuscar').value = '';
+    pintarListaOperaciones();
+    $('dmOpPanel').hidden = false;
+    $('dmOpBtn').setAttribute('aria-expanded', 'true');
+    $('dmOpBuscar').focus();
+  }
+  function cerrarPanelOperacion() {
+    $('dmOpPanel').hidden = true;
+    $('dmOpBtn').setAttribute('aria-expanded', 'false');
+  }
+  $('dmOpBtn').addEventListener('click', () => { if ($('dmOpPanel').hidden) abrirPanelOperacion(); else cerrarPanelOperacion(); });
+  $('dmOpBuscar').addEventListener('input', pintarListaOperaciones);
+  $('dmOpLimpiar').addEventListener('click', () => { opEdicion.clear(); pintarListaOperaciones(); });
+  $('dmOpAplicar').addEventListener('click', () => {
+    const cambio = [...opEdicion].sort().join(',') !== [...opAplicada].sort().join(',');
+    opAplicada = new Set(opEdicion);
+    cerrarPanelOperacion();
+    pintarBotonOperacion();
+    if (cambio) cargar();
+  });
+  // Clic fuera o Escape: se cierra sin aplicar.
+  document.addEventListener('click', e => { if (!$('dmOpPanel').hidden && !$('dmOperacion').contains(e.target)) cerrarPanelOperacion(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('dmOpPanel').hidden) cerrarPanelOperacion(); });
+  // Opciones según el periodo y el tipo; conserva lo elegido.
+  function pintarOperaciones(d) {
+    opCatalogo = d.operaciones || [];
+    opAplicada = new Set((d.operacion || '').split(',').filter(Boolean));
+    pintarBotonOperacion();
+    if (!$('dmOpPanel').hidden) pintarListaOperaciones();
+  }
+  function pintarUltimaLlamada(d) {
+    const u = d.ultima_llamada;
+    $('dmUltima').hidden = !u;
+    if (!u) return;
+    const [f, hm] = u.split(' ');
+    $('dmUltimaHora').textContent = `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)} ${hm.slice(0, 5)}`;
+    $('dmUltima').title = `Hora del último intento registrado por el marcador con los filtros actuales (${u}).`;
   }
 
   async function cargar() {
-    const params = new URLSearchParams({ desde: $('dmDesde').value, hasta: $('dmHasta').value, tipo: $('dmTipo').value });
+    const params = new URLSearchParams({ desde: $('dmDesde').value, hasta: $('dmHasta').value, tipo: $('dmTipo').value,
+                                         operacion: valorOperacion(), buscar: $('dmBuscar').value.trim() });
     $('dmEstado').textContent = 'Consultando BigQuery…';
     $('dmActualizar').disabled = true;
     try {
@@ -501,12 +1615,15 @@
       try { d = JSON.parse(texto); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}).`); }
       if (!d.success) throw new Error(d.message || 'Error leyendo el dashboard');
       pintar(d);
-      $('dmEstado').textContent = `Datos de ${d.desde} a ${d.hasta} · actualizado ${d.generado.slice(11, 16)}`;
+      pintarOperaciones(d);
+      pintarUltimaLlamada(d);
+      const opTxt = d.operacion ? ` · operación ${d.operacion.split(',').map(textoOperacion).join(', ')}` : '';
+      $('dmEstado').textContent = `Datos de ${d.desde} a ${d.hasta}${opTxt}${d.buscar ? ` · búsqueda "${d.buscar}"` : ''} · consultado ${d.generado.slice(11, 16)}`;
     } catch (err) {
       $('dmEstado').textContent = '';
       showToast(err.message, 'danger');
       $('dmContenido').innerHTML = '';
-      $('dmContenido').appendChild(Object.assign(document.createElement('div'), { className: 'dm-vacio', textContent: '❌ ' + err.message }));
+      $('dmContenido').appendChild(h('div', 'dm-vacio', '❌ ' + err.message));
     } finally {
       $('dmActualizar').disabled = false;
     }
@@ -517,8 +1634,34 @@
     document.querySelectorAll('#dmPresets .btn').forEach(b => b.classList.remove('activo'))));
   $('dmTipo').addEventListener('change', cargar);
   $('dmActualizar').addEventListener('click', cargar);
+  // Búsqueda: actualiza todo el dashboard al dejar de escribir (o con Enter).
+  let esperaBusqueda = null;
+  $('dmBuscar').addEventListener('input', () => { clearTimeout(esperaBusqueda); esperaBusqueda = setTimeout(cargar, 700); });
+  $('dmBuscar').addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(esperaBusqueda); cargar(); } });
   preset('mes');
-  cargar();
+  // Enlace directo: /ivr/dashboard?buscar=172423 · ?abrir=marcados (abre ese detalle al cargar)
+  const qs = new URLSearchParams(location.search);
+  $('dmBuscar').value = qs.get('buscar') || '';
+  // ?operacion=O:DIGITAL_1,O:DIGITAL_2 (grupos G:…, operadores O:…, SIN), separados por coma.
+  opAplicada = new Set((qs.get('operacion') || '').split(',').map(x => x.trim()).filter(Boolean));
+  pintarBotonOperacion();
+  cargar().then(() => {
+    const abrir = qs.get('abrir');
+    if (!abrir || !datos) return;
+    if (GRUPOS[abrir]) abrirGrupo(abrir);
+    else if (abrir === 'horarios') abrirHorarios();
+    else if (abrir === 'intentos') abrirIntentos();
+    else if (abrir === 'conclusion') abrirConclusion();
+    else if (abrir === 'tabla_ranking') $('btnTablaRanking').click();
+    else if (abrir.startsWith('tipo_')) abrirTipo(abrir.slice(5));
+    else if (abrir === 'tabla_minutos') $('btnTablaMinutos').click();
+    else if (abrir.startsWith('minuto_')) abrirMinuto(abrir.slice(7, 12), abrir.endsWith('_15') ? 15 : 1);
+    else if (abrir === 'efectiva_audio' || abrir === 'sin_procesar') {
+      const x = datos.positivos.tipos.find(y => CAMPO_POSITIVO[y.tipo] === abrir);
+      if (x) abrirPositivoTipo(x);
+    }
+    else abrirKpi(abrir);
+  });
 })();
 </script>
 {% endraw %}
