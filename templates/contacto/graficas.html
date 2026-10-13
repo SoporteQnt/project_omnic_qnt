@@ -12,11 +12,19 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
 (() => {
-const { nf, pct, esc, fecha, delta, nombreMes, mesCorto, moneyM, money, DIA_SEM } = CT;
+const { nf, pct, esc, fecha, delta, deltaPts, nombreMes, mesCorto, moneyM, money, DIA_SEM } = CT;
 const $grupo = document.getElementById('f-grupo'), $op = document.getElementById('f-op');
-let D = null, graficos = [], mesDet = '', fechaDet = '';
+let D = null, graficos = [], mesDet = '', fechaDet = '', kpiOp = 'contactos', grafOp = null;
+// Gráfica por operador: un KPI a la vez.
+const KPIS_OP = [
+  { k: 'contactos', titulo: 'Contacto', fmt: nf },
+  { k: 'cierres', titulo: 'Cierres', fmt: nf },
+  { k: 'ventas', titulo: 'Ventas', fmt: nf },
+  { k: 'recaudo', titulo: 'Recaudo', fmt: moneyM },
+];
+const dif = (v, fmt = nf) => v == null ? '' : `<span class="dif ${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}</span>`;
 const KPIS = [
-  { k: 'contactos', titulo: 'Contacto', eje: 'Día hábil del mes', fmt: nf, fmtLargo: nf, icono: 'fa-comments' },
+  { k: 'contactos', titulo: 'Contacto único', eje: 'Día hábil del mes', fmt: nf, fmtLargo: nf, icono: 'fa-comments' },
   { k: 'cierres', titulo: 'Cierres', eje: 'Día hábil del mes', fmt: nf, fmtLargo: nf, icono: 'fa-handshake' },
   { k: 'recaudo', titulo: 'Recaudo', eje: 'Día igual (alineado al cierre)', fmt: moneyM, fmtLargo: money, icono: 'fa-coins' },
 ];
@@ -54,7 +62,7 @@ function pintar() {
     const r = D.graficas[K.k].resumen, g = D.graficas[K.k];
     h += `<div class="panel kpi c4 hero"><div class="lbl"><i class="fas ${K.icono}"></i> ${K.titulo} · ${nombreMes(D.mes_actual)}</div>
       <div class="val num">${K.fmtLargo(r.actual)}</div>
-      <div class="foot">${delta(r.var_anterior)} vs mes anterior al día ${g.dia_actual} (${K.fmt(r.anterior)})</div>
+      <div class="foot">${delta(r.var_anterior)} ${dif(r.anterior != null ? r.actual - r.anterior : null, K.fmt)} vs mes anterior al día ${g.dia_actual} (${K.fmt(r.anterior)})</div>
       <div class="foot">${r.mejor_mes ? `${delta(r.var_mejor)} vs mejor mes ${mesCorto(r.mejor_mes)} al mismo día (${K.fmt(r.mejor_mismo_dia)})` : ''}</div>
       <div class="foot">Proyección: <b>${K.fmt(r.proyeccion_total)}</b>${r.mejor_mes ? ` · mejor cierre ${mesCorto(r.mejor_mes)}: ${K.fmt(r.mejor_total)}` : ''}</div></div>`;
   }
@@ -66,10 +74,22 @@ function pintar() {
       <div class="legend" id="ley-${K.k}"></div>
       <div class="chart"><canvas id="g-${K.k}" aria-label="${K.titulo} acumulado por mes"></canvas></div></div>`;
   }
+  h += `<div class="panel"><div class="panel-head"><h3><i class="fas fa-user-tie"></i> Cómo va cada operador · ${esc(filtro)}</h3>
+      <div class="seg" role="group" aria-label="Indicador">${KPIS_OP.map(K => `<button type="button" data-kop="${K.k}" aria-pressed="${K.k === kpiOp}">${K.titulo}</button>`).join('')}</div></div>
+    <p class="sub">Lo que va del mes contra el mes anterior al mismo día de cada gráfica · ventas = acuerdos con Fecha_Acuerdo_de_Pago__c_1 en el mes</p>
+    <div class="chart alto"><canvas id="g-op" aria-label="Indicador por operador"></canvas></div></div>`;
+  h += embudo();
+  h += perdidos();
   h += tablaOperadores();
   h += `<div class="panel" id="detalle"></div></div>`;
   document.getElementById('app').innerHTML = h;
   KPIS.forEach(dibujar);
+  dibujarOperadores();
+  document.querySelectorAll('[data-kop]').forEach(b => b.addEventListener('click', () => {
+    kpiOp = b.dataset.kop;
+    document.querySelectorAll('[data-kop]').forEach(x => x.setAttribute('aria-pressed', x.dataset.kop === kpiOp));
+    dibujarOperadores();
+  }));
   pintarDetalle();
   document.querySelectorAll('[data-excel]').forEach(b => b.addEventListener('click', () => CT.excel(b.dataset.excel, filtros())));
 }
@@ -132,16 +152,93 @@ function dibujar(K) {
   }));
 }
 
+function dibujarOperadores() {
+  const K = KPIS_OP.find(x => x.k === kpiOp);
+  const ops = D.operadores.filter(o => o[K.k].actual || o[K.k].anterior)
+    .sort((a, b) => b[K.k].actual - a[K.k].actual);
+  const cont = document.getElementById('g-op').parentElement;
+  cont.style.height = Math.max(160, ops.length * 26 + 60) + 'px';
+  if (grafOp) grafOp.destroy();
+  grafOp = new Chart(document.getElementById('g-op'), {
+    type: 'bar',
+    data: { labels: ops.map(o => o.operador), datasets: [
+      { label: nombreMes(D.mes_actual), data: ops.map(o => o[K.k].actual), backgroundColor: '#2a78d6', borderRadius: 3 },
+      { label: 'Mes anterior al mismo día', data: ops.map(o => o[K.k].anterior), backgroundColor: '#c3cad6', borderRadius: 3 },
+    ] },
+    options: {
+      indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { position: 'top', align: 'start', labels: { boxWidth: 12 } },
+        tooltip: { callbacks: {
+          label: c => ` ${c.dataset.label}: ${K.fmt(c.parsed.x)}`,
+          afterBody: it => { const o = ops[it[0].dataIndex][K.k];
+            return [`Diferencia: ${o.dif > 0 ? '+' : ''}${K.fmt(o.dif)}`,
+                    `Variación: ${o.var == null ? '–' : (o.var * 100).toFixed(1).replace('.', ',') + '%'}`]; } } },
+      },
+      scales: { x: { beginAtZero: true, ticks: { callback: v => K.fmt(v) } }, y: { grid: { display: false }, ticks: { autoSkip: false } } },
+    },
+  });
+}
+
+// Efectividad del contacto por estado al inicio del mes: contactados → ventas → cierres → recaudo.
+function embudo() {
+  const E = D.embudo, A = D.embudo_anterior;
+  const NOMBRES = { LOCALIZADO: 'Localizados', NO_LOCALIZADO: 'No localizados', PERDIDO: 'Perdidos', TOTAL: 'Total' };
+  const barra = p => `<span class="barra"><span style="width:${Math.min(100, (p || 0) * 100)}%"></span></span>`;
+  const comp = (p, pa) => pa != null && p != null ? deltaPts(p - pa) : '';
+  const tarjeta = e => {
+    const x = E[e], a = A[e] || {};
+    return `<div class="emb e-${e} c3"><h4>${NOMBRES[e]}</h4>
+      <div class="paso"><span class="t">Clientes al inicio del mes</span><span class="n">${nf(x.base)}</span></div>
+      <div class="paso"><span class="t">Contactados</span><span class="n">${nf(x.con)}</span>
+        <span class="r">${barra(x.p_con)} ${pct(x.p_con, 2)} de los clientes ${comp(x.p_con, a.p_con)}</span></div>
+      <div class="paso"><span class="t">Ventas</span><span class="n">${nf(x.ven)}</span>
+        <span class="r">${barra(x.p_ven)} ${pct(x.p_ven)} de los contactados ${comp(x.p_ven, a.p_ven)}</span></div>
+      <div class="paso"><span class="t">Cierres</span><span class="n">${nf(x.cie)}</span>
+        <span class="r">${barra(x.p_cie)} ${pct(x.p_cie)} de las ventas ${comp(x.p_cie, a.p_cie)}</span></div>
+      <div class="paso"><span class="t">Recaudo de los cierres</span><span class="n">${moneyM(x.rec_cie)}</span>
+        <span class="r">${money(x.rec_por_cie)} por cierre · mes anterior ${money(a.rec_por_cie)}</span></div>
+      <div class="paso"><span class="t">Recaudo de los contactados</span><span class="n">${moneyM(x.rec_con)}</span>
+        <span class="r">${money(x.rec_por_con)} por contactado · mes anterior ${money(a.rec_por_con)}</span></div></div>`;
+  };
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-filter"></i> Efectividad del contacto por estado al inicio del mes · ${nombreMes(D.mes_actual)}</h3>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-excel="embudo"><i class="fas fa-file-excel"></i> Excel</button></div>
+    <p class="sub">Clientes del intradía según Estado_Contacto_Inicio_Mes · contactado = último contacto en el mes · venta = acuerdo con fecha en el mes ·
+      cierre = venta con pago · recaudo = Recaudo_Mes_Actual · las pastillas comparan con el cierre de ${nombreMes(D.mes_anterior)}</p>
+    <div class="grid">${['LOCALIZADO', 'NO_LOCALIZADO', 'PERDIDO', 'TOTAL'].map(tarjeta).join('')}</div></div>`;
+}
+
+// Recuperación de perdidos por operador y clientes próximos a perderse.
+function perdidos() {
+  const P = D.perdidos;
+  if (!P.length) return '';
+  const t = P.reduce((a, o) => { ['perdidos', 'con', 'ven', 'rec_con', 'prox', 'clientes'].forEach(k => a[k] += o[k]); return a; },
+    { perdidos: 0, con: 0, ven: 0, rec_con: 0, prox: 0, clientes: 0 });
+  const maxProx = Math.max(...P.map(o => o.prox));
+  const fila = (o, cls = '') => `<tr class="${cls}"><td>${esc(o.operador)}</td><td class="izq">${esc(o.grupo || '')}</td>
+    <td>${nf(o.perdidos)}</td><td>${nf(o.con)}</td><td>${pct(o.perdidos ? o.con / o.perdidos : null, 2)}</td><td>${nf(o.ven)}</td><td>${moneyM(o.rec_con)}</td>
+    <td>${o.prox ? `<span class="pill ${o.prox === maxProx && !cls ? 'crit' : 'warn'}"><i class="fas fa-exclamation-triangle"></i> ${nf(o.prox)}</span>` : '<span class="note">0</span>'}</td></tr>`;
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-life-ring"></i> Recuperación de perdidos</h3>
+      <button type="button" class="btn btn-outline-danger btn-sm" data-excel="proximos"><i class="fas fa-download"></i> Descargar próximos a perderse</button></div>
+    <p class="sub">Clientes que empezaron el mes en PERDIDO y cuántos van contactados · próximos a perderse = último contacto en ${nombreMes(D.mes_proximos)}
+      (hace 6 meses): si no se contactan este mes pasan a PERDIDO</p>
+    <div class="tbl-wrap alto"><table><thead><tr><th>Operador</th><th class="izq">Grupo</th><th>Perdidos al inicio</th><th>Contactados</th><th>% recuperado</th>
+      <th>Ventas</th><th>Recaudo</th><th>Próximos a perderse</th></tr></thead><tbody>
+    ${P.map(o => fila(o)).join('')}${fila({ operador: 'Total', grupo: '', ...t }, 'total')}</tbody></table></div></div>`;
+}
+
 function tablaOperadores() {
   const ops = D.operadores;
   if (!ops.length) return '';
-  const celda = (o, k, fmt) => `<td>${fmt(o[k].actual)}</td><td>${delta(o[k].var)}${o[k].peor ? ' <span class="pill crit">peor</span>' : ''}</td>`;
-  return `<div class="panel"><div class="panel-head"><h3>Cómo va cada operador</h3>
-      <p class="sub">Lo que va del mes contra el mes anterior al mismo día de cada gráfica · resaltado el operador que peor va en promedio</p></div>
-    <div class="tbl-wrap"><table><thead><tr><th>Operador</th><th class="izq">Grupo</th><th>Contacto</th><th>Var.</th><th>Cierres</th><th>Var.</th>
-      <th>Recaudo</th><th>Var.</th><th>Var. promedio</th></tr></thead><tbody>
+  const celda = (o, k, fmt) => `<td>${fmt(o[k].actual)}</td><td>${dif(o[k].dif, fmt)}</td><td>${delta(o[k].var)}${o[k].peor ? ' <span class="pill crit">peor</span>' : ''}</td>`;
+  const cab = t => `<th>${t}</th><th>Dif.</th><th>Var.</th>`;
+  return `<div class="panel"><div class="panel-head"><h3>Tabla por operador</h3>
+      <p class="sub">Contra el mes anterior al mismo día de cada gráfica · Dif. = diferencia en valor · resaltado el operador que peor va en promedio</p></div>
+    <div class="tbl-wrap alto"><table><thead><tr><th>Operador</th><th class="izq">Grupo</th>${cab('Contacto')}${cab('Cierres')}${cab('Ventas')}${cab('Recaudo')}
+      <th>Var. prom.</th></tr></thead><tbody>
     ${ops.map(o => `<tr class="${o.peor ? 'peor' : ''}"><td>${o.peor ? '<i class="fas fa-arrow-down" style="color:var(--critical)"></i> ' : ''}${esc(o.operador)}</td>
-      <td class="izq">${esc(o.grupo)}</td>${celda(o, 'contactos', nf)}${celda(o, 'cierres', nf)}${celda(o, 'recaudo', moneyM)}
+      <td class="izq">${esc(o.grupo)}</td>${celda(o, 'contactos', nf)}${celda(o, 'cierres', nf)}${celda(o, 'ventas', nf)}${celda(o, 'recaudo', moneyM)}
       <td>${delta(o.var_promedio)}</td></tr>`).join('')}
     </tbody></table></div></div>`;
 }
