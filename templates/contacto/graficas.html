@@ -24,7 +24,7 @@ const KPIS_OP = [
 ];
 const dif = (v, fmt = nf) => v == null ? '' : `<span class="dif ${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}</span>`;
 const KPIS = [
-  { k: 'contactos', titulo: 'Contacto único', eje: 'Día hábil del mes', fmt: nf, fmtLargo: nf, icono: 'fa-comments' },
+  { k: 'contactos', titulo: 'Contacto', eje: 'Día hábil del mes', fmt: nf, fmtLargo: nf, icono: 'fa-comments' },
   { k: 'cierres', titulo: 'Cierres', eje: 'Día hábil del mes', fmt: nf, fmtLargo: nf, icono: 'fa-handshake' },
   { k: 'recaudo', titulo: 'Recaudo', eje: 'Día igual (alineado al cierre)', fmt: moneyM, fmtLargo: money, icono: 'fa-coins' },
 ];
@@ -187,6 +187,10 @@ function embudo() {
   const NOMBRES = { LOCALIZADO: 'Localizados', NO_LOCALIZADO: 'No localizados', PERDIDO: 'Perdidos', TOTAL: 'Total' };
   const barra = p => `<span class="barra"><span style="width:${Math.min(100, (p || 0) * 100)}%"></span></span>`;
   const comp = (p, pa) => pa != null && p != null ? deltaPts(p - pa) : '';
+  // Recaudo total del mes: query de la gráfica de recaudo (no trae el cliente, por eso no se reparte por estado).
+  const recaudoMes = () => { const r = D.graficas.recaudo.resumen;
+    return `<div class="paso"><span class="t">Recaudo del mes (gráfica de recaudo)</span><span class="n">${moneyM(r.actual)}</span>
+      <span class="r">${delta(r.var_anterior)} ${dif(r.anterior != null ? r.actual - r.anterior : null, moneyM)} vs mes anterior al mismo día</span></div>`; };
   const tarjeta = e => {
     const x = E[e], a = A[e] || {};
     return `<div class="emb e-${e} c3"><h4>${NOMBRES[e]}</h4>
@@ -199,13 +203,12 @@ function embudo() {
         <span class="r">${barra(x.p_cie)} ${pct(x.p_cie)} de las ventas ${comp(x.p_cie, a.p_cie)}</span></div>
       <div class="paso"><span class="t">Recaudo de los cierres</span><span class="n">${moneyM(x.rec_cie)}</span>
         <span class="r">${money(x.rec_por_cie)} por cierre · mes anterior ${money(a.rec_por_cie)}</span></div>
-      <div class="paso"><span class="t">Recaudo de los contactados</span><span class="n">${moneyM(x.rec_con)}</span>
-        <span class="r">${money(x.rec_por_con)} por contactado · mes anterior ${money(a.rec_por_con)}</span></div></div>`;
+      ${e === 'TOTAL' ? recaudoMes() : ''}</div>`;
   };
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-filter"></i> Efectividad del contacto por estado al inicio del mes · ${nombreMes(D.mes_actual)}</h3>
       <button type="button" class="btn btn-outline-secondary btn-sm" data-excel="embudo"><i class="fas fa-file-excel"></i> Excel</button></div>
-    <p class="sub">Clientes del intradía según Estado_Contacto_Inicio_Mes · contactado = último contacto en el mes · venta = acuerdo con fecha en el mes ·
-      cierre = venta con pago · recaudo = Recaudo_Mes_Actual · las pastillas comparan con el cierre de ${nombreMes(D.mes_anterior)}</p>
+    <p class="sub">Clientes del intradía según Estado_Contacto_Inicio_Mes · contactado = último contacto en el mes · venta = acuerdo con fecha en el mes (sin importar el pago) ·
+      cierre = venta con pago en el mes · recaudo por estado = pagos del mes de esos cierres (intradía); el total del mes sale de la gráfica de recaudo · las pastillas comparan con el cierre de ${nombreMes(D.mes_anterior)}</p>
     <div class="grid">${['LOCALIZADO', 'NO_LOCALIZADO', 'PERDIDO', 'TOTAL'].map(tarjeta).join('')}</div></div>`;
 }
 

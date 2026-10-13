@@ -87,8 +87,8 @@ function pintar() {
   const mp = c.mejor_mismo_punto, mt = c.mejor_total;
   h += `<div class="panel"><div class="panel-head"><h3>Comparativo de contacto único · ${esc(filtro)}</h3>
       <p class="sub">Mismos días hábiles antes del cierre (faltan ${c.restantes}) · lunes a sábado sin festivos ·
-        el mes elegido y los cierres cuentan los clientes del intradía con último contacto en el mes; a mitad de mes, los otros meses
-        cuentan los contactos únicos acumulados hasta la fecha equivalente</p></div>
+        el mes elegido cuenta los clientes del intradía con último contacto en el mes; los otros meses, lo que llevaban acumulado
+        en Contactos_Dias_Habiles al día hábil equivalente</p></div>
     <div class="comp">
       <div><span class="lbl">${nombreMes(D.mes)}</span><span class="v num">${nf(c.actual)}</span>
         <span class="n">al ${fecha(c.fecha)} · proyección del mes ${nf(c.proyeccion)}</span></div>
@@ -114,7 +114,7 @@ function pintar() {
   // Por grupo
   const maxAbs = Math.max(1, ...D.por_grupo.map(g => Math.abs(g.delta)));
   h += `<div class="panel ${D.hoy ? 'c7' : 'c12'}"><div class="panel-head"><h3>Contacto único por grupo</h3>
-      <p class="sub">Clientes del intradía con último contacto en el mes, contra ${nombreMes(c.anterior.mes)} con los mismos días al cierre · todos los operadores</p></div>
+      <p class="sub">Clientes del intradía con último contacto en el mes, contra lo que llevaba ${nombreMes(c.anterior.mes)} en Contactos_Dias_Habiles con los mismos días al cierre · todos los operadores</p></div>
     <div class="tbl-wrap"><table><thead><tr><th>Grupo</th><th>Actual</th><th>Mes anterior</th><th>Diferencia</th><th>Var.</th></tr></thead><tbody>
     ${D.por_grupo.map(g => `<tr><td>${esc(g.grupo)}</td><td>${nf(g.actual)}</td><td>${nf(g.anterior)}</td>
       <td><div class="bar-cell">${(g.delta > 0 ? '+' : '') + nf(g.delta)}<span class="b ${g.delta < 0 ? 'neg' : ''}" style="width:${Math.round(Math.abs(g.delta) / maxAbs * 80)}px"></span></div></td>
