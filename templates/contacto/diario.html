@@ -43,8 +43,9 @@ function llenarFiltros() {
   CT.opciones($op, ops, ops.includes($op.value) ? $op.value : '');
 }
 
-function tarjeta(lbl, val, pie, hero = false) {
-  return `<div class="panel kpi c3 ${hero ? 'hero' : ''}"><div class="lbl">${lbl}</div><div class="val num">${val}</div><div class="foot">${pie}</div></div>`;
+function tarjeta(lbl, icono, val, pie, hero = false) {
+  return `<div class="panel kpi ${hero ? 'hero' : ''}"><div class="lbl"><i class="fas ${icono} ic"></i>${lbl}</div>
+    <div class="val num">${val}</div><div class="foot">${pie}</div></div>`;
 }
 
 const dif = (v, fmt = nf) => v == null ? '' : `<span class="dif ${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}</span>`;
@@ -70,15 +71,22 @@ function diaEnCurso() {
 function pintar() {
   const k = D.kpis, ka = D.kpis_anterior, c = D.comparativo;
   const filtro = [$grupo.value, $op.value].filter(Boolean).join(' · ') || 'Todos los operadores';
-  let h = `<div class="page"><div class="grid">`;
-  h += tarjeta('Contactos del mes', nf(c.actual),
-    `${delta(c.anterior.var)} ${dif(c.anterior.valor != null ? c.actual - c.anterior.valor : null)} vs ${mesCorto(c.anterior.mes)} con los mismos días al cierre · dato al ${fecha(c.fecha)}`, true);
-  h += `<div class="panel kpi c3 cierre"><div class="lbl">Días hábiles para el cierre</div>
-    <div class="val num">${c.restantes}</div>
-    <div class="foot">Día hábil ${c.dia_habil} de ${c.dias_habiles} · cierre ${fecha(c.fecha_cierre)}</div></div>`;
-  h += tarjeta('Nuevos localizados', nf(k.Nuevo_Localizado),
+  let h = `<div class="page"><div class="kpis">`;
+  const cumple = c.anterior.valor ? c.actual / c.anterior.valor : null;
+  const colorCumple = cumple == null ? 'var(--ink-3)' : cumple >= 1 ? 'var(--good)' : cumple >= 0.95 ? 'var(--warning)' : 'var(--critical)';
+  h += `<div class="panel kpi hero anillo"><div class="lbl"><i class="fas fa-hand ic"></i>Contactos del mes</div>
+    ${CT.anillo(cumple, cumple == null ? '–' : nf(cumple * 100, 0) + '%', 'cumplimiento', colorCumple)}
+    <div><div class="val num">${nf(c.actual)}</div>
+      <div class="foot">${delta(c.anterior.var)} ${dif(c.anterior.valor != null ? c.actual - c.anterior.valor : null)}</div>
+      <div class="foot">vs ${mesCorto(c.anterior.mes)} (${nf(c.anterior.valor)}) faltando los mismos ${c.restantes_cruce} días · dato al ${fecha(c.fecha)}</div></div></div>`;
+  h += `<div class="panel kpi anillo"><div class="lbl"><i class="fas fa-hourglass-half ic"></i>Días hábiles para el cierre</div>
+    ${CT.anillo(c.dias_habiles ? c.dia_habil / c.dias_habiles : 0, c.restantes, 'faltan', 'var(--warning)')}
+    <div><div class="val num">${nf(c.dias_habiles ? c.dia_habil / c.dias_habiles * 100 : 0, 0)}%</div>
+      <div class="foot">del mes recorrido · día hábil ${c.dia_habil} de ${c.dias_habiles}</div>
+      <div class="foot">cierre ${fecha(c.fecha_cierre)}</div></div></div>`;
+  h += tarjeta('Nuevos localizados', 'fa-user-plus', nf(k.Nuevo_Localizado),
     `${ka ? delta(k.Nuevo_Localizado / (ka.Nuevo_Localizado || NaN) - 1) + ' ' + dif(k.Nuevo_Localizado - ka.Nuevo_Localizado) + ' vs mes anterior al mismo punto' : ''}`);
-  h += tarjeta('% Recontacto del mes', pct(k.pct_recontacto) || '–',
+  h += tarjeta('% Recontacto del mes', 'fa-rotate', pct(k.pct_recontacto) || '–',
     `${ka && ka.pct_recontacto != null && k.pct_recontacto != null ? deltaPts(k.pct_recontacto - ka.pct_recontacto, false) + ' vs mes anterior al mismo punto' : ''}`);
   h += `</div>`;
   h += diaEnCurso();
@@ -113,56 +121,94 @@ function pintar() {
   // Por grupo
   const maxAbs = Math.max(1, ...D.por_grupo.map(g => Math.abs(g.delta)));
   h += `<div class="panel ${D.hoy ? 'c7' : 'c12'}"><div class="panel-head"><h3>Contacto por grupo</h3>
-      <p class="sub">Contactos_Dias_Habiles acumulado, contra lo que llevaba ${nombreMes(c.anterior.mes)} con los mismos días al cierre · todos los operadores</p></div>
-    <div class="tbl-wrap"><table><thead><tr><th>Grupo</th><th>Actual</th><th>Mes anterior</th><th>Diferencia</th><th>Var.</th></tr></thead><tbody>
+      <p class="sub">Contactos_Dias_Habiles acumulado faltando los mismos ${c.restantes_cruce} días hábiles para el cierre en los dos meses · todos los operadores</p></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Grupo</th><th>${mesCorto(D.mes)} al ${fecha(c.fecha)}</th><th>${mesCorto(c.anterior.mes)} al ${fecha(c.anterior.fecha)}</th>
+      <th>Diferencia</th><th>Var.</th></tr></thead><tbody>
     ${D.por_grupo.map(g => `<tr><td>${esc(g.grupo)}</td><td>${nf(g.actual)}</td><td>${nf(g.anterior)}</td>
       <td><div class="bar-cell">${(g.delta > 0 ? '+' : '') + nf(g.delta)}<span class="b ${g.delta < 0 ? 'neg' : ''}" style="width:${Math.round(Math.abs(g.delta) / maxAbs * 80)}px"></span></div></td>
-      <td>${delta(g.var)}</td></tr>`).join('')}
+      <td class="${g.var != null && g.var <= -0.15 ? 't-crit' : g.var != null && g.var <= -0.05 ? 't-warn' : ''}">${delta(g.var)}</td></tr>`).join('')}
     </tbody></table></div></div>`;
   h += `</div>`;
 
-  // Tabla diaria
-  const t = D.tabla;
-  const sum = key => t.reduce((a, r) => a + (r[key] || 0), 0);
-  const tot = { N: sum('Nuevo_Localizado'), C: sum('Contacto_Mes'), R: sum('Recontacto_Mes'), T: sum('total'), U: sum('unicos') };
-  h += `<div class="panel"><div class="panel-head"><h3>Contacto día a día · ${nombreMes(D.mes)}</h3>
-      <p class="sub">Los días cerrados se leen de la foto diaria · hora Colombia</p></div>
-    <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Nuevo_Localizado</th><th>Contacto_Mes</th><th>Recontacto_Mes</th><th>Total</th>
-      <th>Contactos_Unicos_Diarios</th><th>Contactos_Unicos_Acum</th><th>% Recontacto</th></tr></thead><tbody>
-    ${t.map(r => `<tr><td>${DIA_SEM(r.fecha)} ${fecha(r.fecha)}</td><td>${nf(r.Nuevo_Localizado)}</td><td>${nf(r.Contacto_Mes)}</td>
-      <td>${nf(r.Recontacto_Mes)}</td><td>${nf(r.total)}</td><td><b>${nf(r.unicos)}</b></td><td>${nf(r.unicos_acum)}</td>
-      <td>${r.pct_recontacto ? pct(r.pct_recontacto) : ''}</td></tr>`).join('')}
-    <tr class="total"><td>Total mes</td><td>${nf(tot.N)}</td><td>${nf(tot.C)}</td><td>${nf(tot.R)}</td><td>${nf(tot.T)}</td>
-      <td>${nf(tot.U)}</td><td>${nf(tot.U)}</td><td>${tot.R && tot.T ? pct(tot.R / tot.T) : ''}</td></tr>
-    </tbody></table></div></div>`;
+  h += tablaDiaria();
 
   h += franjas();
   h += `</div>`;
   document.getElementById('app').innerHTML = h;
 }
 
+// Contacto día a día: minigráficos arriba; barras en los tipos, flechas del
+// único diario vs el día hábil anterior y vs el promedio del mes, semáforo del % recontacto.
+function tablaDiaria() {
+  const t = D.tabla;
+  const sum = key => t.reduce((a, r) => a + (r[key] || 0), 0);
+  const tot = { N: sum('Nuevo_Localizado'), C: sum('Contacto_Mes'), R: sum('Recontacto_Mes'), T: sum('total'), U: sum('unicos') };
+  const habil = r => r.habil;
+  const habiles = t.filter(habil);
+  const prom = habiles.length ? habiles.reduce((a, r) => a + r.unicos, 0) / habiles.length : null;
+  const pRec = tot.T ? tot.R / tot.T : null;
+  const max = k => Math.max(1, ...t.map(r => r[k] || 0));
+  const mx = { N: max('Nuevo_Localizado'), C: max('Contacto_Mes'), R: max('Recontacto_Mes'), T: max('total') };
+  const semaforo = p => p == null ? '' : pRec == null ? '' : p >= pRec * 1.25 ? 't-crit' : p >= pRec * 1.05 ? 't-warn' : p <= pRec * 0.85 ? 't-good' : '';
+  let previo = null;
+  const filas = t.map(r => {
+    const vsAnt = habil(r) && previo ? r.unicos / (previo.unicos || NaN) - 1 : null;
+    const vsProm = habil(r) && prom ? r.unicos / prom - 1 : null;
+    if (habil(r)) previo = r;
+    return `<tr class="${habil(r) ? '' : 'domingo'}"><td data-v="${r.fecha}">${DIA_SEM(r.fecha)} ${fecha(r.fecha)}${habil(r) || DIA_SEM(r.fecha) === 'Dom' ? '' : ' <span class="note">festivo</span>'}</td>
+      <td ${CT.barra(r.Nuevo_Localizado, mx.N, '#c9ecd9')}>${nf(r.Nuevo_Localizado)}</td>
+      <td ${CT.barra(r.Contacto_Mes, mx.C)}>${nf(r.Contacto_Mes)}</td>
+      <td ${CT.barra(r.Recontacto_Mes, mx.R, '#fbe0cf')}>${nf(r.Recontacto_Mes)}</td>
+      <td>${nf(r.total)}</td><td><b>${nf(r.unicos)}</b></td>
+      <td data-v="${vsAnt ?? ''}">${habil(r) && vsAnt != null ? CT.flecha(vsAnt) : ''}</td>
+      <td data-v="${vsProm ?? ''}">${habil(r) ? CT.flecha(vsProm) : ''}</td>
+      <td>${nf(r.unicos_acum)}</td>
+      <td class="${semaforo(r.pct_recontacto)}" data-v="${r.pct_recontacto ?? ''}">${r.pct_recontacto ? pct(r.pct_recontacto) : ''}</td></tr>`;
+  }).join('');
+  const ult = habiles[habiles.length - 1] || {};
+  const mini = (lbl, v, vals, color) => `<div class="spark"><span class="lbl">${lbl}</span><span class="v num">${v}</span>${CT.spark(vals, color)}</div>`;
+  return `<div class="panel"><div class="panel-head"><h3>Contacto día a día · ${nombreMes(D.mes)}</h3>
+      <p class="sub">Flechas del único diario: vs el día hábil anterior y vs el promedio de los días hábiles del mes (${nf(prom, 0)}) ·
+        % recontacto en rojo si supera en 25% el del mes, verde si está 15% por debajo · domingos y festivos en gris (no cuentan en flechas ni promedio) · hora Colombia</p></div>
+    <div class="sparks">
+      ${mini('Únicos diarios · último día hábil', nf(ult.unicos), habiles.map(r => r.unicos), '#2a78d6')}
+      ${mini('Nuevos localizados por día', nf(ult.Nuevo_Localizado), habiles.map(r => r.Nuevo_Localizado), '#1baf7a')}
+      ${mini('% recontacto por día', pct(ult.pct_recontacto), habiles.map(r => r.pct_recontacto), '#eb6834')}
+      ${mini('Únicos acumulados', nf(ult.unicos_acum), habiles.map(r => r.unicos_acum), '#104281')}
+    </div>
+    <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Nuevo localizado</th><th>Contacto mes</th><th>Recontacto mes</th><th>Total</th>
+      <th>Únicos diarios</th><th>vs día ant.</th><th>vs promedio</th><th>Únicos acum.</th><th>% Recontacto</th></tr></thead><tbody>
+    ${filas}
+    <tr class="total"><td>Total mes</td><td>${nf(tot.N)}</td><td>${nf(tot.C)}</td><td>${nf(tot.R)}</td><td>${nf(tot.T)}</td>
+      <td>${nf(tot.U)}</td><td></td><td></td><td>${nf(tot.U)}</td><td>${pct(pRec)}</td></tr>
+    </tbody></table></div></div>`;
+}
+
 // Día de la semana × hora: tasa de contacto (contactados / gestiones) y comparación con el mes anterior.
 function franjas() {
   const sh = D.semana_hora, sa = D.semana_hora_anterior;
-  const horas = [...new Set(sh.celdas.filter(x => x.ges >= 20).map(x => x.h))].sort((a, b) => a - b);
-  const dias = [2, 3, 4, 5, 6, 7, 1].filter(d => sh.celdas.some(x => x.d === d && x.ges >= 20));
+  const totalSem = sh.celdas.reduce((a, x) => a + x.con, 0);
+  const porHora = {};
+  sh.celdas.forEach(x => { porHora[x.h] = (porHora[x.h] || 0) + x.con; });
+  const horas = Object.keys(porHora).map(Number).filter(hh => porHora[hh] >= totalSem * 0.01).sort((a, b) => a - b);
+  const dias = [2, 3, 4, 5, 6, 7, 1].filter(d => sh.celdas.some(x => x.d === d && x.con > 0));
   const celda = (d, hh) => sh.celdas.find(x => x.d === d && x.h === hh);
-  // Escala entre los percentiles 5 y 95 para que una celda atípica no se lleve todo el color.
-  const tasas = sh.celdas.filter(x => x.ges >= 20).map(x => x.tasa).sort((a, b) => a - b);
-  const q = p => tasas.length ? tasas[Math.min(tasas.length - 1, Math.floor(p * tasas.length))] : 0;
-  const tmin = q(.05), tmax = q(.95);
-  const norm = v => tmax > tmin ? Math.max(0, Math.min(1, (v - tmin) / (tmax - tmin))) : .5;
   let h = `<div class="grid"><div class="panel c8"><div class="panel-head"><h3>¿Cuándo se contacta mejor?</h3>
-      <p class="sub">Tasa de contacto (cliente contactado / gestiones) por día y hora Colombia · celdas con 20+ gestiones</p></div>
-    <div class="tbl-wrap"><table class="heat"><thead><tr><th></th>${horas.map(hh => `<th>${hh}h</th>`).join('')}</tr></thead><tbody>`;
+      <p class="sub">De los contactos de cada día de la semana, qué parte se logró en cada hora (Colombia): cada fila suma 100% ·
+        el color se compara dentro del mismo día · al pasar el mouse, la tasa de contacto de la franja</p></div>
+    <div class="tbl-wrap"><table class="heat"><thead><tr><th></th>${horas.map(hh => `<th>${hh}h</th>`).join('')}<th title="Horas con menos del 1% de los contactos de la semana">Otras</th><th>Total</th></tr></thead><tbody>`;
   for (const d of dias) {
-    h += `<tr><th>${DIAS[d]}</th>` + horas.map(hh => {
-      const c = celda(d, hh);
-      if (!c || c.ges < 20) return '<td></td>';
-      const t = norm(c.tasa);
-      return `<td style="background:${CT.colorEscala(t)};color:${t > .55 ? '#fff' : 'inherit'}"
-        title="${DIAS[d]} ${hh}:00 · ${nf(c.con)} contactos de ${nf(c.ges)} gestiones">${pct(c.tasa, 1)}</td>`;
-    }).join('') + '</tr>';
+    const fila = horas.map(hh => celda(d, hh));
+    const totalDia = sh.celdas.filter(x => x.d === d).reduce((a, x) => a + x.con, 0);
+    const otras = totalDia - fila.reduce((a, c) => a + (c ? c.con : 0), 0);
+    const maxParte = Math.max(...fila.map(c => c ? c.con / totalDia : 0));
+    h += `<tr><th>${DIAS[d]}</th>` + fila.map((c, i) => {
+      if (!c || !c.con) return '<td></td>';
+      const parte = c.con / totalDia, t = maxParte ? parte / maxParte : 0;
+      return `<td style="background:${CT.colorEscala(t * 0.99)};color:${t > .55 ? '#fff' : 'inherit'}"
+        title="${DIAS[d]} ${horas[i]}:00 · ${nf(c.con)} de ${nf(totalDia)} contactos del día · tasa de contacto ${pct(c.tasa, 1)} (${nf(c.ges)} gestiones)">${pct(parte, 1)}</td>`;
+    }).join('') + `<td class="note" title="${nf(otras)} contactos fuera de las horas mostradas">${otras ? pct(otras / totalDia, 1) : ''}</td>
+      <td><b>100%</b><br><span class="note">${nf(totalDia)}</span></td></tr>`;
   }
   h += `</tbody></table></div></div>`;
   const ant = Object.fromEntries((sa.dias || []).map(x => [x.d, x]));
