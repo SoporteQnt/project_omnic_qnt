@@ -6733,7 +6733,8 @@ def estrategias_pagina():
 
 @app.route("/api/estrategias")
 def estrategias_datos():
-    """?objetivo=&operadores=a|b&cuartiles_b=1,3&cuartiles_g=2&estrategias=x,y&dia=&franja=&cantidad=&refrescar=1"""
+    """?objetivo=&operadores=a|b&cuartiles_b=1,3&cuartiles_g=2&estrategias=x,y&fecha=AAAA-MM-DD&dia=&franja=&cantidad=&refrescar=1
+    fecha (de envío de la base) manda sobre dia."""
     import estrategias as _es
     ahora = datetime.now(COLOMBIA_TZ)
     hoy = ahora.date()
@@ -6747,10 +6748,16 @@ def estrategias_datos():
         cuartiles = {col: [int(q) for q in (request.args.get(f"cuartiles_{col}") or "").split(",") if q.strip()]
                      for col in _es.CUARTILES_DE}
         dia = int(request.args.get("dia") or 0)
+        fecha = request.args.get("fecha")
+        fecha = datetime.strptime(fecha, "%Y-%m-%d").date() if fecha else None
         cantidad = request.args.get("cantidad")
         cantidad = max(1, int(cantidad)) if cantidad not in (None, "") else None
     except ValueError:
-        return jsonify({"error": "Cuartiles, día y cantidad deben ser números"}), 400
+        return jsonify({"error": "Cuartiles, día y cantidad deben ser números y la fecha AAAA-MM-DD"}), 400
+    if fecha:
+        dia = _es.dia_bigquery(fecha)
+        if dia not in _es.DIAS:
+            return jsonify({"error": "Los domingos no se gestiona: elige otra fecha"}), 400
     refrescar = request.args.get("refrescar") == "1"
     try:
         client = get_bigquery_client()
@@ -6759,7 +6766,7 @@ def estrategias_datos():
         lista_ops = _es.operadores(viv["clientes"])
         validos = {o["operador"] for o in lista_ops}
         ops = [o for o in ops if o in validos]
-        datos = _es.generar(hist, viv, objetivo, ops, cuartiles, activas, dia, franja, cantidad, hoy, ahora)
+        datos = _es.generar(hist, viv, objetivo, ops, cuartiles, activas, dia, franja, cantidad, hoy, ahora, fecha)
     except Exception as e:
         logger.exception("Error generando la estrategia")
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500

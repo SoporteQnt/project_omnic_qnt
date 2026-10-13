@@ -5,11 +5,15 @@
    recalcula (la historia queda en caché del servidor, así que tarda ~1 s). #}
 {% block title %}Estrategias{% endblock %}
 {% block page_title %}Generador de estrategias{% endblock %}
-{% block page_subtitle %}Elige la tarea, dónde hacer fuerza (cuartiles de barridos y de gestiones), las estrategias y la franja: te da los clientes, los contactos y ventas esperadas y los queries por canal{% endblock %}
+{% block page_subtitle %}Elige la tarea, dónde hacer fuerza (cuartiles de barridos y de gestiones), las estrategias y la franja: te da los clientes, lo que rinde gestionarlos (contactos y ventas) y los queries por canal{% endblock %}
 
 {% block contacto_css %}
 <style>
 .ct .panel { grid-template-columns: minmax(0, 1fr); }
+.ct .filter input[type=date] { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.ct .aviso { padding: 10px 14px; border-radius: 8px; font-size: 13.5px; }
+.ct .aviso.falta { background: #fde8e8; color: #8a1c1c; }
+.ct .aviso.sobra { background: #eaf2fd; color: #12305f; }
 .ct .filter input[type=number] { font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); width: 110px; }
 .ct .multi { position: relative; }
 .ct .multi summary { list-style: none; cursor: pointer; padding: 7px 30px 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); min-width: 200px; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -73,7 +77,9 @@
 <div class="filter"><label for="f-obj">Tarea</label><select id="f-obj"></select></div>
 <div class="filter"><label>Operadores</label>
   <details class="multi" id="f-ops"><summary>Todos</summary><div class="caja"></div></details></div>
-<div class="filter"><label for="f-cant" title="LIMIT de los queries (vacío = todos)">Cantidad máx.</label><input type="number" id="f-cant" min="1" placeholder="todos"></div>
+<div class="filter"><label for="f-fecha">Fecha de envío</label><input type="date" id="f-fecha"></div>
+<div class="filter"><label for="f-franja">Franja</label><select id="f-franja"><option value="">La mejor del día</option></select></div>
+<div class="filter"><label for="f-cant" title="Cuántos clientes quieres cargar (vacío = todos los que cumplan)">Cantidad</label><input type="number" id="f-cant" min="1" placeholder="todos"></div>
 {% endblock %}
 
 {% block contacto_js %}
@@ -94,13 +100,27 @@ const NOMBRE_SEG = s => ({ VENTA: 'Venta', CONTACTO: 'Contacto', PERDIDOS: 'Perd
 const NOMBRE_COL = { b: 'barridos', g: 'gestiones del mes' };
 
 // Estado de la elección (lo que se manda al servidor).
-const E = { objetivo: 'todos', operadores: new Set(), cuartiles: { b: new Set(), g: new Set() }, estrategias: new Set(), dia: '', franja: '' };
+const E = { objetivo: 'todos', operadores: new Set(), cuartiles: { b: new Set(), g: new Set() }, estrategias: new Set(), fecha: '', franja: '' };
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Próxima fecha (desde mañana) con ese DAYOFWEEK de BigQuery (1 = domingo); sin d, mañana (o lunes si cae domingo).
+function proximaFecha(d) {
+  const x = new Date(); x.setDate(x.getDate() + 1);
+  for (let i = 0; i < 7; i++) {
+    const dow = x.getDay() + 1;
+    if (d ? dow === +d : dow !== 1) return iso(x);
+    x.setDate(x.getDate() + 1);
+  }
+  return iso(x);
+}
+const fechaTxt = f => f ? new Date(f + 'T00:00:00').toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'short' }) : '';
+E.fecha = proximaFecha();
+$('f-fecha').value = E.fecha;
 let D = null, canal = 'robot', pedido = 0, gestionesAbierto = false;
 
 function params() {
   return { objetivo: E.objetivo, operadores: [...E.operadores].join('|'),
            cuartiles_b: [...E.cuartiles.b].join(','), cuartiles_g: [...E.cuartiles.g].join(','),
-           estrategias: [...E.estrategias].join(','), dia: E.dia, franja: E.franja, cantidad: $('f-cant').value };
+           estrategias: [...E.estrategias].join(','), fecha: E.fecha, franja: E.franja, cantidad: $('f-cant').value };
 }
 
 async function cargar(refrescar = false) {
@@ -114,7 +134,7 @@ async function cargar(refrescar = false) {
     D.ordenFranjas = D.franjas.map(x => x[0]); D.franjas = Object.fromEntries(D.franjas);
     const f = D.filtros;
     E.cuartiles = { b: new Set(f.cuartiles.b), g: new Set(f.cuartiles.g) }; E.estrategias = new Set(f.estrategias);
-    E.dia = String(f.dia); E.franja = f.franja; E.operadores = new Set(f.operadores);
+    E.operadores = new Set(f.operadores);
     llenarFiltros();
     pintar();
     CT.actualizado(D.actualizado);
@@ -125,6 +145,10 @@ async function cargar(refrescar = false) {
 /* ---------- filtros de arriba ---------- */
 
 function llenarFiltros() {
+  const sf = $('f-franja');
+  if (sf.options.length === 1) sf.insertAdjacentHTML('beforeend', D.ordenFranjas.map(k => `<option value="${k}">${esc(D.franjas[k])}</option>`).join(''));
+  sf.value = E.franja;
+  sf.options[0].textContent = E.franja ? 'La mejor del día' : `La mejor del día (${D.franjas[D.filtros.franja]})`;
   CT.opciones($('f-obj'), Object.entries(D.objetivos), D.filtros.objetivo, null);
   const caja = $('f-ops').querySelector('.caja');
   if (!caja.dataset.lleno) {
@@ -169,9 +193,15 @@ document.addEventListener('click', e => {
   if ($('f-ops').open && !$('f-ops').contains(e.target)) { $('f-ops').open = false; cambiarBase(); }
 });
 // Cambiar la tarea o los operadores cambia los cuartiles: se vuelve a elegir desde ahí.
-function cambiarBase() { E.cuartiles.b.clear(); E.cuartiles.g.clear(); E.estrategias.clear(); E.dia = ''; E.franja = ''; cargar(); }
+function cambiarBase() { E.cuartiles.b.clear(); E.cuartiles.g.clear(); E.estrategias.clear(); cargar(); }
 $('f-obj').addEventListener('change', () => { E.objetivo = $('f-obj').value; cambiarBase(); });
 $('f-cant').addEventListener('change', () => cargar());
+$('f-franja').addEventListener('change', () => { E.franja = $('f-franja').value; cargar(); });
+$('f-fecha').addEventListener('change', () => {
+  const v = $('f-fecha').value;
+  if (v && new Date(v + 'T00:00:00').getDay() === 0) { CT.error(new Error('Los domingos no se gestiona: elige otra fecha.')); $('f-fecha').value = E.fecha; return; }
+  E.fecha = v; cargar();
+});
 
 /* ---------- pintar ---------- */
 
@@ -180,18 +210,33 @@ function tarjeta(lbl, val, pie, hero) {
 }
 const rango = (d, h) => d == null ? '–' : (d === h ? `${d}` : (h >= 30 ? `${d} o más` : `${d}–${h}`));
 const paso = (n, titulo, extra = '') => `<div class="etapa"><span class="num">${n}</span><h3>${titulo}</h3>${extra}</div>`;
-const entre = x => x.min != null ? `entre ${nf(x.min)} y ${nf(x.max)} según el mes de la historia` : 'sin historia suficiente';
 const nombreMeta = () => D.objetivo.meta_nombre === 'venta' ? 'acuerdos' : 'contactos';
 
-function resumen() {
-  const X = D.estimacion, f = D.filtros, meta = D.objetivo.meta;
-  const cel = `${esc(D.dias[f.dia])} ${esc(D.franjas[f.franja])}`;
-  return `<div class="grid">
-    ${tarjeta('Clientes elegidos', nf(X.clientes), `${esc(D.objetivo.nombre)} · sin acuerdo ni pago este mes`, true)}
-    ${tarjeta('Contactos esperados de aquí al cierre', nf(X.contactos.esperado), entre(X.contactos), meta === 'con')}
-    ${tarjeta('Ventas esperadas de aquí al cierre', nf(X.ventas.esperado), entre(X.ventas), meta === 'ven')}
-    ${tarjeta(`Contactos por pasada · ${cel}`, nf(X.contactos_pasada), X.p_contacto_llamada != null ? `${pct(X.p_contacto_llamada)} de contacto por llamada en esa franja` : 'Casi no hay llamadas en esa franja')}
-  </div>`;
+function textoPedido() {
+  const f = D.filtros, c = D.carga;
+  return `Base de <b>${esc(D.objetivo.nombre)}</b> para el <b>${esc(fechaTxt(f.fecha) || D.dias[f.dia])}</b>, franja <b>${esc(D.franjas[f.franja])}</b>
+    · ${c.pedidos ? `<b>${nf(c.pedidos)}</b> clientes` : 'todos los que cumplan'}`;
+}
+
+function tuBase() {
+  const X = D.estimacion, C = D.carga, meta = D.objetivo.meta;
+  let aviso = '';
+  if (C.faltan) aviso = `<div class="aviso falta">Pediste ${nf(C.pedidos)} y con esta elección hay <b>${nf(C.disponibles)}</b>: faltan ${nf(C.faltan)}.
+    Desmarca una estrategia o marca otro cuartil arriba.</div>`;
+  else if (C.sobran) aviso = `<div class="aviso sobra">Hay <b>${nf(C.disponibles)}</b> y se cargan los primeros ${nf(C.cargar)} (primero los de contacto más reciente, que son los que más rinden; luego los que coinciden con el día y la franja).
+    Sobran ${nf(C.sobran)}: puedes ser más exigente con un cuartil o una estrategia.</div>`;
+  const rangoV = C.ventas_min != null ? ` · entre ${nf(C.ventas_min, 1)} y ${nf(C.ventas_max, 1)} según el mes` : '';
+  const tareas = X.por_tarea.length > 1 ? `<p class="note">Por tarea (todos los disponibles): ${X.por_tarea.map(t =>
+    `${esc(NOMBRE_SEG(t.tarea))} ${nf(t.clientes)} clientes → ${nf(t.contactos)} contactos (${pct(t.p_contacto, 2)}) → ${nf(t.ventas, 1)} ventas`).join(' · ')}</p>` : '';
+  return `<p class="sub" style="margin:0">${textoPedido()}</p>${aviso}
+    <div class="grid">
+    ${tarjeta('Se cargan', nf(C.cargar), C.pedidos ? `de ${nf(C.pedidos)} pedidos · ${nf(C.disponibles)} disponibles` : `${nf(C.disponibles)} disponibles`, true)}
+    ${tarjeta('Contactos esperados', nf(C.contactos), C.p_contacto != null ? `${pct(C.p_contacto, 2)} contesta por intento en esa franja` : 'Casi no hay llamadas en esa franja', meta === 'con')}
+    ${tarjeta('Ventas esperadas', nf(C.ventas, 1), C.ventas_por_contacto != null ? `${pct(C.ventas_por_contacto, 1)} de los contactados firma en ${X.dias_venta} días${rangoV}` : 'Sin historia suficiente', meta === 'ven')}
+    </div>${tareas}
+    <p class="note">Con una pasada: un intento de llamada (un barrido) a cada cliente cargado ese día y en esa franja. No es la proyección al cierre del mes (esa está en Performance).
+    Contacto por intento = clientes que contestaron una llamada ÷ barridos, en la historia, ajustado por cómo contesta cada tarea en esa franja. Ventas = de los que contestaron, con los mismos cuartiles y estrategias,
+    cuántos firmaron acuerdo en los ${X.dias_venta} días siguientes.</p>`;
 }
 
 function tablaCuartiles(col) {
@@ -244,7 +289,7 @@ function estrategias() {
         <span class="t">${esc(s.nombre)}</span>
         <span class="m"><span class="x ${s.lift != null && s.lift < 1 ? 'bajo' : ''}">${s.lift != null ? '×' + nf(s.lift, 1) : '–'}</span>
           <span>${meta} ${pct(s.pct_meta, 2)} · arriba ${s.meses_arriba}/${s.meses} meses</span></span>
-        <span class="m">${s.activa ? 'Activa' : 'Si la activas'}: <b>${nf(s.clientes_hoy)}</b> clientes</span>
+        <span class="m">${s.activa ? 'Activa' : 'Si la activas'}: <b>${nf(s.clientes_hoy)}</b> clientes${D.carga.pedidos && s.clientes_hoy < D.carga.pedidos ? ` <span class="pill crit" title="Con esta estrategia no se alcanzan los ${nf(D.carga.pedidos)} pedidos">no alcanza</span>` : ''}</span>
         <span class="d">${s.entidades ? s.entidades.map(e => `${esc(e.entidad)} (${pct(e.pct, 0)})`).join(', ') + ' del valor de los acuerdos' : esc(s.detalle)}</span>
       </button>`).join('')}</div>${quedan}</div>`;
 }
@@ -266,7 +311,7 @@ function mapaCalor() {
     h += '</tr>';
   }
   return h + `</tbody></table></div>
-    <p class="note">Contacto por llamada (marcador y outbound) de la tarea y operadores elegidos · ★ mejor franja · borde naranja = tu elección · "–" = menos de 300 llamadas.
+    <p class="note">Contacto por llamada (marcador y outbound) de la tarea y operadores elegidos · ★ mejor franja · borde naranja = tu pedido · clic en una celda para cambiar la fecha (el próximo día así) y la franja · "–" = menos de 300 llamadas.
     Los queries ponen primero a los clientes cuyo día y franja recomendados coinciden.</p>`;
 }
 
@@ -276,7 +321,7 @@ function queries() {
       <div class="acciones" style="margin-left:0"><button type="button" class="btn btn-outline-secondary btn-sm" id="btn-copiar"><i class="fas fa-copy"></i> Copiar query</button>
       <a class="btn btn-outline-secondary btn-sm" href="${c[2]}" target="_blank"><i class="fas fa-external-link-alt"></i> Abrir ${c[3]}</a></div></div>
     <pre class="sql" id="sql">${esc(q)}</pre>
-    <p class="note">${NOTAS[canal]} Orden de prioridad: tarea, coincide con el día y la franja recomendados, menos barridos y mayor saldo.</p>`;
+    <p class="note">${NOTAS[canal]} Orden de prioridad: tarea, contacto más reciente, coincide con el día y la franja recomendados, menos barridos y mayor saldo.</p>`;
 }
 
 function tablaGestiones() {
@@ -312,13 +357,14 @@ function pintar() {
       <span class="chip">Se busca: ${esc(D.objetivo.meta_nombre)}</span>
       <span class="chip">Historia: ${rangoMeses}, vista al día ${D.dia_corte}</span>
       <span class="chip">Operadores: ${f.operadores.length ? esc(f.operadores.join(', ')) : 'todos'}</span></div>
-    <div class="resumen">${resumen()}</div>
+    <div class="panel"><p class="sub" style="margin:0"><i class="fas fa-clipboard-list"></i> Tu pedido: ${textoPedido()}. Cámbialo arriba (fecha, franja, cantidad).</p></div>
     ${cuartiles()}
     ${estrategias()}
     <div class="grid">
-      <div class="panel c5">${paso(3, '¿Cuándo llamar? · día y franja')}${mapaCalor()}</div>
-      <div class="panel c7">${paso(4, 'Queries por canal')}<div id="q-panel">${queries()}</div></div>
+      <div class="panel c5">${paso(3, '¿Cuándo llamar? · guía')}${mapaCalor()}</div>
+      <div class="panel c7">${paso(4, 'Tu base')}${tuBase()}</div>
     </div>
+    <div class="panel">${paso(5, 'Queries por canal')}<div id="q-panel">${queries()}</div></div>
     <div class="panel"><details class="detalle" ${gestionesAbierto ? 'open' : ''}><summary><i class="fas fa-chevron-right"></i> Detalle: gestiones registradas por tarea</summary>
       <p class="sub">Cuántas gestiones hay en Gestion_Oportunidad__c en cada caso, este mes y en la historia</p>${tablaGestiones()}</details></div>
     <p class="note">Tareas según localizado_historico: Localización = NO_LOCALIZADO · Perdidos = PERDIDO (último contacto hace más de 6 meses) ·
@@ -345,7 +391,7 @@ $('app').addEventListener('click', e => {
     cargar(); return;
   }
   const celda = e.target.closest('.heat td[data-d]');
-  if (celda) { E.dia = celda.dataset.d; E.franja = celda.dataset.fr; cargar(); return; }
+  if (celda) { E.fecha = proximaFecha(celda.dataset.d); $('f-fecha').value = E.fecha; E.franja = celda.dataset.fr; cargar(); return; }
   const t = e.target.closest('[data-canal]');
   if (t) { canal = t.dataset.canal; $('q-panel').innerHTML = queries(); return; }
   if (e.target.closest('#btn-copiar')) {
