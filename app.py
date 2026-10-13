@@ -6665,6 +6665,84 @@ scheduler.add_job(
 )
 
 
+# ========== ESTRATEGIAS ==========
+# Ver estrategias.py: tarea (según localizado_historico), operadores,
+# cuartiles de barridos y de gestiones, banco de estrategias, día y franja →
+# contactos y ventas esperadas y queries para SMS, MAIL, ROBOT y
+# Predictivo / IVR. La historia (6 meses cerrados, vistos el mismo día del
+# mes) se calcula una vez al día y queda en cache/ (solo lee BigQuery).
+
+@app.route("/estrategias")
+def estrategias_pagina():
+    return render_template("estrategias.html")
+
+
+@app.route("/api/estrategias")
+def estrategias_datos():
+    """?objetivo=&operadores=a|b&cuartiles_b=1,3&cuartiles_g=2&estrategias=x,y&dia=&franja=&cantidad=&refrescar=1"""
+    import estrategias as _es
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    objetivo = (request.args.get("objetivo") or "todos").strip()
+    if objetivo not in _es.OBJETIVOS:
+        return jsonify({"error": "Objetivo no válido"}), 400
+    ops = [o for o in (request.args.get("operadores") or "").split("|") if o.strip()]
+    activas = [e for e in (request.args.get("estrategias") or "").split(",") if e.strip()]
+    franja = (request.args.get("franja") or "").strip()
+    try:
+        cuartiles = {col: [int(q) for q in (request.args.get(f"cuartiles_{col}") or "").split(",") if q.strip()]
+                     for col in _es.CUARTILES_DE}
+        dia = int(request.args.get("dia") or 0)
+        cantidad = request.args.get("cantidad")
+        cantidad = max(1, int(cantidad)) if cantidad not in (None, "") else None
+    except ValueError:
+        return jsonify({"error": "Cuartiles, día y cantidad deben ser números"}), 400
+    refrescar = request.args.get("refrescar") == "1"
+    try:
+        client = get_bigquery_client()
+        hist = _es.historia(client, hoy)
+        viv = _es.vivo(client, hoy, refrescar)
+        lista_ops = _es.operadores(viv["clientes"])
+        validos = {o["operador"] for o in lista_ops}
+        ops = [o for o in ops if o in validos]
+        datos = _es.generar(hist, viv, objetivo, ops, cuartiles, activas, dia, franja, cantidad, hoy, ahora)
+    except Exception as e:
+        logger.exception("Error generando la estrategia")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    datos["operadores_lista"] = lista_ops
+    datos["objetivos"] = {k: v["nombre"] for k, v in _es.OBJETIVOS.items()}
+    datos["dias"] = _es.DIAS
+    datos["franjas"] = [[k, v] for k, v in _es.NOMBRE_FRANJA.items()]  # lista: jsonify ordena las claves
+    datos["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
+    return jsonify(datos)
+
+
+def estrategias_historia_arranque():
+    """Deja lista la historia del día para que la primera consulta no espere."""
+    import estrategias as _es
+    try:
+        _es.historia(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date())
+    except Exception as e:
+        logger.exception(f"Estrategias: no se pudo preparar la historia: {e}")
+
+
+scheduler.add_job(
+    estrategias_historia_arranque,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=2)),
+    id="estrategias_historia_arranque",
+    replace_existing=True,
+)
+scheduler.add_job(
+    estrategias_historia_arranque,
+    trigger=CronTrigger(hour=6, minute=0, timezone=COLOMBIA_TZ),
+    id="estrategias_historia_dia",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+
+
 @app.route("/gastos-wolkvox")
 def gastos_wolkvox_pagina():
     from gastos_wolkvox import SERVIDORES
