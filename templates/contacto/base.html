@@ -138,6 +138,24 @@
   box-shadow: 0 10px 24px -14px rgba(11, 31, 69, .7); }
 .ct .kpis .panel { border: 0; box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45); }
 .ct .kpis .kpi.hero { border-top: 4px solid #4da3ff; }
+/* Detalle emergente de un KPI: aparece al pasar el mouse (o con el foco del teclado). */
+.ct .kpis .kpi { position: relative; overflow: visible; }
+.ct .kpis .kpi[data-pop], .ct .kpis .kpi[tabindex] { cursor: help; }
+.ct .kpi .pop { display: none; position: absolute; top: calc(100% - 4px); left: 0; z-index: 200; width: 460px; max-width: 92vw;
+  background: #fff; border: 1px solid #dfe5ef; border-top: 4px solid var(--s1); border-radius: 10px; padding: 12px 14px; color: var(--ink);
+  box-shadow: 0 18px 40px -12px rgba(11, 31, 69, .55); text-transform: none; letter-spacing: 0; font-weight: 400; cursor: default; }
+.ct .kpi .pop.der { left: auto; right: 0; }
+.ct .kpi:hover .pop, .ct .kpi:focus-within .pop { display: grid; gap: 8px; }
+.ct .kpi .pop > b { font-size: 14px; color: #12305f; }
+.ct .pop-chart { position: relative; height: 240px; }
+.ct .pop-tabla { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.ct .pop-tabla td { padding: 4px 8px; text-align: right; }
+.ct .pop-tabla td:nth-child(2) { text-align: left; }
+.ct .pop-tabla tr.proy td { color: var(--ink-3); font-style: italic; background: #f7f9fc; }
+.ct .cierre-tot { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.ct .cierre-tot > div { display: grid; padding: 8px 10px; border-radius: 8px; background: #eef4fc; }
+.ct .cierre-tot .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--ink-3); font-weight: 600; }
+.ct .cierre-tot b { font-size: 20px; color: #12305f; font-variant-numeric: tabular-nums; }
 .ct .kpi .lbl i.ic { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; margin-right: 6px;
   background: var(--surface-2); color: var(--accent); font-size: 12.5px; }
 .ct .kpi.anillo { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; }
