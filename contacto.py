@@ -723,15 +723,18 @@ def tabla_diaria(filas) -> list:
     for f in filas:
         d = por_dia.setdefault(f["f"], {t: 0 for t in TIPOS})
         d[f["t"]] += f["n"]
-    salida, acum = [], 0
+    salida, acum, habiles = [], 0, {}
     for fecha in sorted(por_dia):
         d = por_dia[fecha]
+        mes = fecha[:7]
+        if mes not in habiles:
+            habiles[mes] = {x.isoformat() for x in dias_habiles(mes)}
         total = sum(d.values())
         unicos = d["Nuevo_Localizado"] + d["Contacto_Mes"]
         acum += unicos
         rec = d["Recontacto_Mes"]
         salida.append({
-            "fecha": fecha, **d, "total": total, "unicos": unicos, "unicos_acum": acum,
+            "fecha": fecha, "habil": fecha in habiles[mes], **d, "total": total, "unicos": unicos, "unicos_acum": acum,
             "pct_recontacto": (rec / total) if rec and total else None,
         })
     return salida
