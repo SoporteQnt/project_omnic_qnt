@@ -886,6 +886,37 @@ def a_dia_habil(por_mes: dict, habiles_de=dias_habiles) -> list:
     return [{"m": k[0], "d": k[1], "o": k[2], "g": k[3], "v": v} for k, v in sorted(suma.items())]
 
 
+def contacto_dia_en_curso(agregados: dict, mes: str, hoy: date, hora: int, mejor=None, grupo="", operador="",
+                          habiles_de=dias_habiles) -> dict:
+    """Contactos de hoy hasta 'hora' (los tres tipos, el mismo total de "Hoy vs lo
+    que viene del mes") contra el día del mes anterior y del mejor mes al que le
+    faltaban los mismos días hábiles para el cierre, cortado a la misma hora.
+    agregados: {mes: filas (f, h, g, o, t, n)}."""
+    hab = habiles_de(mes)
+    pos = posicion_habil(hab, hoy)
+    restantes = len(hab) - pos
+
+    def total(m, fecha_iso):
+        return sum(f["n"] for f in _filtrar(agregados.get(m, []), grupo, operador)
+                   if f["f"] == fecha_iso and f["h"] < hora)
+
+    actual = total(mes, hoy.isoformat())
+
+    def punto(m):
+        if not m or m not in agregados:
+            return None
+        hab_m = habiles_de(m)
+        k = len(hab_m) - restantes
+        if k < 1:
+            return None
+        v = total(m, hab_m[k - 1].isoformat())
+        return {"mes": m, "dia": k, "fecha": hab_m[k - 1].isoformat(), "valor": v, "dif": actual - v,
+                "var": variacion(actual, v)}
+
+    return {"dia": pos, "restantes": restantes, "actual": actual, "hora": hora,
+            "anterior": punto(mes_anterior(mes)), "mejor": punto(mejor)}
+
+
 def dia_en_curso(filas, mes_actual: str, largos: dict, mejor=None, grupo="", operador="", dia_actual=None) -> dict:
     """Lo que se lleva en el día del eje en curso contra el día al que le faltaban
     los mismos días para el cierre en el mes anterior y en el mejor mes."""
