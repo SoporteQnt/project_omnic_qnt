@@ -47,33 +47,57 @@ function tarjeta(lbl, val, pie, hero = false) {
   return `<div class="panel kpi c3 ${hero ? 'hero' : ''}"><div class="lbl">${lbl}</div><div class="val num">${val}</div><div class="foot">${pie}</div></div>`;
 }
 
+const dif = (v, fmt = nf) => v == null ? '' : `<span class="dif ${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}</span>`;
+
+// Día hábil en curso: lo que va hoy contra el día al que le faltaban los mismos días al cierre.
+function diaEnCurso() {
+  const d = D.dia_en_curso;
+  if (!d) return '';
+  const ITEMS = [['contactos', 'Contacto', 'fa-comments', nf], ['cierres', 'Cierres', 'fa-handshake', nf], ['recaudo', 'Recaudo', 'fa-coins', CT.moneyM]];
+  const ref = (r, nombre, fmt) => r ? `<div class="ref"><span class="lbl">${nombre} · ${mesCorto(r.mes)} día ${r.dia}</span>
+      <span class="num">${fmt(r.valor)}</span> ${dif(r.dif, fmt)} ${delta(r.var)}</div>`
+    : `<div class="ref"><span class="lbl">${nombre}</span><span class="note">sin dato</span></div>`;
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-day"></i> Día hábil en curso</h3>
+      <p class="sub">Lo que va del día (aún abierto) contra el día del mes anterior y del mejor mes al que le faltaban los mismos días hábiles para el cierre</p></div>
+    <div class="grid">${ITEMS.map(([k, t, ic, fmt]) => {
+      const x = d[k];
+      if (!x) return '';
+      return `<div class="dia c4"><div class="lbl"><i class="fas ${ic}"></i> ${t} · día ${x.dia} · faltan ${x.restantes}</div>
+        <div class="v num">${fmt(x.actual)}</div>${ref(x.anterior, 'Mes anterior', fmt)}${ref(x.mejor, 'Mejor mes', fmt)}</div>`;
+    }).join('')}</div></div>`;
+}
+
 function pintar() {
   const k = D.kpis, ka = D.kpis_anterior, c = D.comparativo;
   const filtro = [$grupo.value, $op.value].filter(Boolean).join(' · ') || 'Todos los operadores';
   let h = `<div class="page"><div class="grid">`;
-  h += tarjeta('Contactos únicos del mes', nf(k.unicos),
-    `${delta(c.anterior.var)} vs ${mesCorto(c.anterior.mes)} · día hábil ${c.dia_habil} de ${c.dias_habiles} · faltan ${c.restantes}`, true);
+  h += tarjeta('Contactos únicos del mes', nf(c.actual),
+    `${delta(c.anterior.var)} ${dif(c.anterior.valor != null ? c.actual - c.anterior.valor : null)} vs ${mesCorto(c.anterior.mes)} con los mismos días al cierre`, true);
+  h += `<div class="panel kpi c3 cierre"><div class="lbl">Días hábiles para el cierre</div>
+    <div class="val num">${c.restantes}</div>
+    <div class="foot">Día hábil ${c.dia_habil} de ${c.dias_habiles} · cierre ${fecha(c.fecha_cierre)}</div></div>`;
   h += tarjeta('Nuevos localizados', nf(k.Nuevo_Localizado),
-    `${ka ? delta(k.Nuevo_Localizado / (ka.Nuevo_Localizado || NaN) - 1) + ' vs mes anterior al mismo punto' : ''}`);
-  h += tarjeta('Contactos totales del mes', nf(k.total),
-    `Contacto mes ${nf(k.Contacto_Mes)} · Recontacto ${nf(k.Recontacto_Mes)}`);
+    `${ka ? delta(k.Nuevo_Localizado / (ka.Nuevo_Localizado || NaN) - 1) + ' ' + dif(k.Nuevo_Localizado - ka.Nuevo_Localizado) + ' vs mes anterior al mismo punto' : ''}`);
   h += tarjeta('% Recontacto del mes', pct(k.pct_recontacto) || '–',
     `${ka && ka.pct_recontacto != null && k.pct_recontacto != null ? deltaPts(k.pct_recontacto - ka.pct_recontacto, false) + ' vs mes anterior al mismo punto' : ''}`);
   h += `</div>`;
+  h += diaEnCurso();
 
   // Comparativo: mes vs mes anterior vs mejor mes (mismo punto y total)
   const mp = c.mejor_mismo_punto, mt = c.mejor_total;
   h += `<div class="panel"><div class="panel-head"><h3>Comparativo de contacto único · ${esc(filtro)}</h3>
-      <p class="sub">Mismos días hábiles antes del cierre (faltan ${c.restantes}) · lunes a sábado sin festivos</p></div>
+      <p class="sub">Mismos días hábiles antes del cierre (faltan ${c.restantes}) · lunes a sábado sin festivos ·
+        el mes elegido y los cierres cuentan los clientes del intradía con último contacto en el mes; a mitad de mes, los otros meses
+        cuentan los contactos únicos acumulados hasta la fecha equivalente</p></div>
     <div class="comp">
       <div><span class="lbl">${nombreMes(D.mes)}</span><span class="v num">${nf(c.actual)}</span>
         <span class="n">al ${fecha(c.fecha)} · proyección del mes ${nf(c.proyeccion)}</span></div>
       <div><span class="lbl">Mes anterior · ${mesCorto(c.anterior.mes)}</span><span class="v num">${nf(c.anterior.valor)}</span>
-        <span class="n">al ${fecha(c.anterior.fecha)} ${delta(c.anterior.var)}</span></div>
+        <span class="n">al ${fecha(c.anterior.fecha)} ${delta(c.anterior.var)} ${dif(c.anterior.valor != null ? c.actual - c.anterior.valor : null)}</span></div>
       <div><span class="lbl">Mejor mes al mismo punto${mp ? ' · ' + mesCorto(mp.mes) : ''}</span><span class="v num">${mp ? nf(mp.valor) : '–'}</span>
-        <span class="n">${mp ? 'al ' + fecha(mp.fecha) + ' ' + delta(mp.var) : 'Sin meses cerrados en el año'}</span></div>
+        <span class="n">${mp ? 'al ' + fecha(mp.fecha) + ' ' + delta(mp.var) + ' ' + dif(c.actual - mp.valor) : 'Sin meses cerrados en el año'}</span></div>
       <div><span class="lbl">Mejor mes total${mt ? ' · ' + mesCorto(mt.mes) : ''}</span><span class="v num">${mt ? nf(mt.valor) : '–'}</span>
-        <span class="n">${mt ? 'cierre del mes ' + delta(mt.var) : ''}</span></div>
+        <span class="n">${mt ? 'cierre del mes ' + delta(mt.var) + ' ' + dif(c.actual - mt.valor) : ''}</span></div>
     </div></div>`;
 
   h += `<div class="grid">`;
@@ -90,7 +114,7 @@ function pintar() {
   // Por grupo
   const maxAbs = Math.max(1, ...D.por_grupo.map(g => Math.abs(g.delta)));
   h += `<div class="panel ${D.hoy ? 'c7' : 'c12'}"><div class="panel-head"><h3>Contacto único por grupo</h3>
-      <p class="sub">Contra ${nombreMes(c.anterior.mes)} con los mismos días al cierre · todos los operadores</p></div>
+      <p class="sub">Clientes del intradía con último contacto en el mes, contra ${nombreMes(c.anterior.mes)} con los mismos días al cierre · todos los operadores</p></div>
     <div class="tbl-wrap"><table><thead><tr><th>Grupo</th><th>Actual</th><th>Mes anterior</th><th>Diferencia</th><th>Var.</th></tr></thead><tbody>
     ${D.por_grupo.map(g => `<tr><td>${esc(g.grupo)}</td><td>${nf(g.actual)}</td><td>${nf(g.anterior)}</td>
       <td><div class="bar-cell">${(g.delta > 0 ? '+' : '') + nf(g.delta)}<span class="b ${g.delta < 0 ? 'neg' : ''}" style="width:${Math.round(Math.abs(g.delta) / maxAbs * 80)}px"></span></div></td>
