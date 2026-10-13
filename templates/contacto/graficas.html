@@ -57,10 +57,10 @@ function pintar() {
   graficos.forEach(g => g.destroy());
   graficos = [];
   const filtro = [$grupo.value, $op.value].filter(Boolean).join(' · ') || 'Todos los operadores';
-  let h = `<div class="page"><div class="grid">`;
+  let h = `<div class="page"><div class="kpis">`;
   for (const K of KPIS) {
     const r = D.graficas[K.k].resumen, g = D.graficas[K.k];
-    h += `<div class="panel kpi c4 hero"><div class="lbl"><i class="fas ${K.icono}"></i> ${K.titulo} · ${nombreMes(D.mes_actual)}</div>
+    h += `<div class="panel kpi hero"><div class="lbl"><i class="fas ${K.icono} ic"></i>${K.titulo} · ${nombreMes(D.mes_actual)}</div>
       <div class="val num">${K.fmtLargo(r.actual)}</div>
       <div class="foot">${delta(r.var_anterior)} ${dif(r.anterior != null ? r.actual - r.anterior : null, K.fmt)} vs mes anterior al día ${g.dia_actual} (${K.fmt(r.anterior)})</div>
       <div class="foot">${r.mejor_mes ? `${delta(r.var_mejor)} vs mejor mes ${mesCorto(r.mejor_mes)} al mismo día (${K.fmt(r.mejor_mismo_dia)})` : ''}</div>
@@ -249,7 +249,7 @@ function tablaOperadores() {
   const celda = (o, k, fmt) => `<td data-v="${o[k].actual}">${fmt(o[k].actual)}</td><td data-v="${o[k].dif}" class="${critico(o[k]) ? 't-crit' : ''}">${dif(o[k].dif, fmt)}</td>
     <td data-v="${o[k].var ?? ''}" class="${semaforo(o[k])}">${delta(o[k].var)}${o[k].peor ? ' <span class="pill crit">peor</span>' : ''}</td>`;
   const cab = t => `<th>${t}</th><th>Dif.</th><th>Var.</th>`;
-  return `<div class="panel"><div class="panel-head"><h3>Tabla por operador</h3>
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-table"></i> Tabla por operador</h3>
       <p class="sub">Contra el mes anterior al mismo día de cada gráfica · Dif. = diferencia en valor · rojo: caída de 15% o más · ámbar: de 5% a 15% ·
         verde: sube 5% o más · clic en un encabezado para ordenar</p></div>
     <div class="tbl-wrap alto"><table><thead><tr><th>Operador</th><th class="izq">Grupo</th>${cab('Contacto')}${cab('Cierres')}${cab('Ventas')}${cab('Recaudo')}
@@ -303,7 +303,7 @@ function pintarDetalle() {
       <td data-v="${pr ?? ''}" class="${pr == null || !pRec ? '' : pr >= pRec * 1.5 ? 't-crit' : pr >= pRec * 1.15 ? 't-warn' : pr <= pRec * 0.85 ? 't-good' : ''}">${r.Recontacto_Mes && tot_ ? pct(pr) : ''}</td></tr>`;
   }).join('');
   const titulo = esFecha ? `${esc($op.value)} por fecha` : fechaDet ? `Operadores el ${fecha(fechaDet)}` : 'Operadores en el mes';
-  document.getElementById('detalle').innerHTML = `<div class="panel-head"><h3>Detalle de operadores · ${titulo}</h3>
+  document.getElementById('detalle').innerHTML = `<div class="panel-head"><h3><i class="fas fa-magnifying-glass-chart"></i> Detalle de operadores · ${titulo}</h3>
       <button type="button" class="btn btn-outline-secondary btn-sm" id="det-excel"><i class="fas fa-file-excel"></i> Excel</button></div>
     <p class="sub">Elige un operador arriba para ver todas sus fechas, o una fecha aquí para ver todos los operadores ese día ·
       en rojo los casos críticos: % recontacto 50% por encima del total${$op.value && !fechaDet ? '' : ' o menos de la cuarta parte de los únicos promedio'} · clic en un encabezado para ordenar</p>

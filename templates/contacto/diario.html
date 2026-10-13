@@ -79,7 +79,7 @@ function pintar() {
     <div><div class="val num">${nf(c.actual)}</div>
       <div class="foot">${delta(c.anterior.var)} ${dif(c.anterior.valor != null ? c.actual - c.anterior.valor : null)}</div>
       <div class="foot">vs ${mesCorto(c.anterior.mes)} (${nf(c.anterior.valor)}) faltando los mismos ${c.restantes_cruce} días · dato al ${fecha(c.fecha)}</div></div></div>`;
-  h += `<div class="panel kpi anillo"><div class="lbl"><i class="fas fa-hourglass-half ic"></i>Días hábiles para el cierre</div>
+  h += `<div class="panel kpi anillo cierre"><div class="lbl"><i class="fas fa-hourglass-half ic"></i>Días hábiles para el cierre</div>
     ${CT.anillo(c.dias_habiles ? c.dia_habil / c.dias_habiles : 0, c.restantes, 'faltan', 'var(--warning)')}
     <div><div class="val num">${nf(c.dias_habiles ? c.dia_habil / c.dias_habiles * 100 : 0, 0)}%</div>
       <div class="foot">del mes recorrido · día hábil ${c.dia_habil} de ${c.dias_habiles}</div>
@@ -93,7 +93,7 @@ function pintar() {
 
   // Comparativo: mes vs mes anterior vs mejor mes (mismo punto y total)
   const mp = c.mejor_mismo_punto, mt = c.mejor_total;
-  h += `<div class="panel"><div class="panel-head"><h3>Comparativo de contacto · ${esc(filtro)}</h3>
+  h += `<div class="panel"><div class="panel-head"><h3><i class="fas fa-scale-balanced"></i> Comparativo de contacto · ${esc(filtro)}</h3>
       <p class="sub">Contactos_Dias_Habiles acumulado · cruce en el último día con dato (día hábil ${c.dia_dato}, faltan ${c.restantes_cruce} para el cierre)
         contra el día al que le faltaban los mismos días hábiles en cada mes · lunes a sábado sin festivos</p></div>
     <div class="comp">
@@ -112,7 +112,7 @@ function pintar() {
   if (D.hoy) {
     const hp = D.hoy;
     const fila = (n, x) => `<tr><td>${n}</td><td>${nf(x.hoy)}</td><td>${nf(x.promedio, 1)}</td><td>${delta(x.var)}</td></tr>`;
-    h += `<div class="panel c5"><div class="panel-head"><h3>Hoy vs lo que viene del mes</h3>
+    h += `<div class="panel c5"><div class="panel-head"><h3><i class="fas fa-clock"></i> Hoy vs lo que viene del mes</h3>
         <p class="sub">Hasta las ${hp.hora}:00, contra el promedio de los días hábiles anteriores a la misma hora</p></div>
       <div class="tbl-wrap"><table><thead><tr><th>Tipo</th><th>Hoy</th><th>Promedio</th><th>Var.</th></tr></thead><tbody>
       ${fila('Nuevo localizado', hp.nuevos)}${fila('Contacto mes', hp.contacto_mes)}${fila('Recontacto mes', hp.recontacto)}${fila('Total', hp.total)}
@@ -120,7 +120,7 @@ function pintar() {
   }
   // Por grupo
   const maxAbs = Math.max(1, ...D.por_grupo.map(g => Math.abs(g.delta)));
-  h += `<div class="panel ${D.hoy ? 'c7' : 'c12'}"><div class="panel-head"><h3>Contacto por grupo</h3>
+  h += `<div class="panel ${D.hoy ? 'c7' : 'c12'}"><div class="panel-head"><h3><i class="fas fa-layer-group"></i> Contacto por grupo</h3>
       <p class="sub">Contactos_Dias_Habiles acumulado faltando los mismos ${c.restantes_cruce} días hábiles para el cierre en los dos meses · todos los operadores</p></div>
     <div class="tbl-wrap"><table><thead><tr><th>Grupo</th><th>${mesCorto(D.mes)} al ${fecha(c.fecha)}</th><th>${mesCorto(c.anterior.mes)} al ${fecha(c.anterior.fecha)}</th>
       <th>Diferencia</th><th>Var.</th></tr></thead><tbody>
@@ -167,7 +167,7 @@ function tablaDiaria() {
   }).join('');
   const ult = habiles[habiles.length - 1] || {};
   const mini = (lbl, v, vals, color) => `<div class="spark"><span class="lbl">${lbl}</span><span class="v num">${v}</span>${CT.spark(vals, color)}</div>`;
-  return `<div class="panel"><div class="panel-head"><h3>Contacto día a día · ${nombreMes(D.mes)}</h3>
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-days"></i> Contacto día a día · ${nombreMes(D.mes)}</h3>
       <p class="sub">Flechas del único diario: vs el día hábil anterior y vs el promedio de los días hábiles del mes (${nf(prom, 0)}) ·
         % recontacto en rojo si supera en 25% el del mes, verde si está 15% por debajo · domingos y festivos en gris (no cuentan en flechas ni promedio) · hora Colombia</p></div>
     <div class="sparks">
@@ -193,7 +193,7 @@ function franjas() {
   const horas = Object.keys(porHora).map(Number).filter(hh => porHora[hh] >= totalSem * 0.01).sort((a, b) => a - b);
   const dias = [2, 3, 4, 5, 6, 7, 1].filter(d => sh.celdas.some(x => x.d === d && x.con > 0));
   const celda = (d, hh) => sh.celdas.find(x => x.d === d && x.h === hh);
-  let h = `<div class="grid"><div class="panel c8"><div class="panel-head"><h3>¿Cuándo se contacta mejor?</h3>
+  let h = `<div class="grid"><div class="panel c8"><div class="panel-head"><h3><i class="fas fa-fire"></i> ¿Cuándo se contacta mejor?</h3>
       <p class="sub">De los contactos de cada día de la semana, qué parte se logró en cada hora (Colombia): cada fila suma 100% ·
         el color se compara dentro del mismo día · al pasar el mouse, la tasa de contacto de la franja</p></div>
     <div class="tbl-wrap"><table class="heat"><thead><tr><th></th>${horas.map(hh => `<th>${hh}h</th>`).join('')}<th title="Horas con menos del 1% de los contactos de la semana">Otras</th><th>Total</th></tr></thead><tbody>`;
@@ -213,7 +213,7 @@ function franjas() {
   h += `</tbody></table></div></div>`;
   const ant = Object.fromEntries((sa.dias || []).map(x => [x.d, x]));
   const antH = Object.fromEntries((sa.horas || []).map(x => [x.h, x]));
-  h += `<div class="panel c4"><div class="panel-head"><h3>Día de la semana vs mes anterior</h3></div>
+  h += `<div class="panel c4"><div class="panel-head"><h3><i class="fas fa-calendar-week"></i> Día de la semana vs mes anterior</h3></div>
     <div class="tbl-wrap"><table><thead><tr><th>Día</th><th>Contactos</th><th>Tasa</th><th>Mes ant.</th><th>Dif.</th></tr></thead><tbody>
     ${[2, 3, 4, 5, 6, 7, 1].map(d => sh.dias.find(x => x.d === d)).filter(x => x && x.ges >= 20).map(x => `<tr><td>${DIAS[x.d]}</td><td>${nf(x.con)}</td>
       <td>${pct(x.tasa)}</td><td>${ant[x.d] ? pct(ant[x.d].tasa) : '–'}</td><td>${ant[x.d] ? deltaPts(x.tasa - ant[x.d].tasa) : ''}</td></tr>`).join('')}
