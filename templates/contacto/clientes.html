@@ -58,14 +58,15 @@ function pintar() {
   const totA = { ...tot };
   G.forEach(g => Object.keys(tot).forEach(k => tot[k] += g[k]));
   D.grupos_anterior.forEach(g => Object.keys(totA).forEach(k => totA[k] += g[k]));
-  const tarjeta = (lbl, val, pie, hero) => `<div class="panel kpi c3 ${hero ? 'hero' : ''}"><div class="lbl">${lbl}</div><div class="val num">${val}</div><div class="foot">${pie}</div></div>`;
+  const ICONOS = { 'Clientes': 'fa-users', 'Localizados con contacto': 'fa-hand', 'No localizados': 'fa-user-slash', 'Perdidos': 'fa-user-xmark' };
+  const tarjeta = (lbl, val, pie, hero) => `<div class="panel kpi ${hero ? 'hero' : ''}"><div class="lbl"><i class="fas ${ICONOS[lbl]} ic"></i>${lbl}</div><div class="val num">${val}</div><div class="foot">${pie}</div></div>`;
   const pc = p(tot.loc_con, tot.loc), pca = p(totA.loc_con, totA.loc);
-  let h = `<div class="page"><div class="grid">`;
+  let h = `<div class="page"><div class="kpis">`;
   h += tarjeta('Clientes', nf(tot.total), `${nf(tot.loc)} localizados (${pct(p(tot.loc, tot.total))})`, true);
   h += tarjeta('Localizados con contacto', nf(tot.loc_con), `${pct(pc)} de los localizados ${pca != null ? deltaPts(pc - pca) + ' vs ' + mesCorto(D.mes_anterior) + ' al ' + fecha(D.fecha_anterior) : ''}`);
   h += tarjeta('No localizados', nf(tot.no_loc), `${pct(p(tot.no_loc, tot.total))} de los clientes`);
   h += tarjeta('Perdidos', nf(tot.perdidos), `${pct(p(tot.perdidos, tot.total))} de los clientes`);
-  h += `</div><div class="panel"><div class="panel-head"><h3>Clientes por grupo y operador · ${nombreMes(D.mes)}</h3>
+  h += `</div><div class="panel"><div class="panel-head"><h3><i class="fas fa-users"></i> Clientes por grupo y operador · ${nombreMes(D.mes)}</h3>
       <p class="sub">Clic en un grupo para ver sus operadores · la variación de "% con contacto" es contra ${nombreMes(D.mes_anterior)} con los mismos días hábiles al cierre</p></div>
     <div class="legend">${[['loc_con', 'Localizado con contacto'], ['loc_sin', 'Localizado sin contacto'], ['no_loc', 'No localizado'], ['perdidos', 'Perdido'], ['otros', 'Otro estado']]
       .map(([k, t]) => `<span><i class="sw" style="display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;background:${COLORES[k]}"></i>${t}</span>`).join('')}</div>
