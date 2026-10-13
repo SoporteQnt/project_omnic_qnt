@@ -17,7 +17,9 @@
 }
 .ct * { box-sizing: border-box; }
 .ct .num { font-variant-numeric: tabular-nums; }
-.ct .top { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 4px; }
+/* Filtros fijos debajo de la barra superior (60 px) mientras se recorre la página. */
+.ct .top { position: sticky; top: 60px; z-index: 90; background: var(--bg-body, #f4f6fa); border-bottom: 1px solid var(--line);
+  padding: 10px 0 12px; margin: -10px 0 4px; box-shadow: 0 6px 8px -8px rgba(16, 24, 40, .25); }
 .ct .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
 .ct .filter { display: grid; gap: 3px; }
 .ct .filter label { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--ink-3); font-weight: 600; }
@@ -37,9 +39,16 @@
   .ct .c4, .ct .c5, .ct .c6, .ct .c7, .ct .c8 { grid-column: span 12; }
 }
 @media (max-width: 560px) { .ct .c3 { grid-column: span 12; } }
-.ct .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; display: grid; gap: 10px; min-width: 0; align-content: start; box-shadow: var(--shadow); }
-.ct .panel-head { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: baseline; }
-.ct .panel h3 { font-size: 16.5px; font-weight: 600; margin: 0; }
+.ct .panel { background: var(--surface); border: 1px solid #dfe5ef; border-radius: 10px; padding: 16px 18px; display: grid; gap: 10px; min-width: 0; align-content: start;
+  box-shadow: 0 1px 2px rgba(16, 42, 90, .06), 0 8px 20px -12px rgba(16, 42, 90, .28); }
+/* Encabezado de cada recuadro: barra de acento, icono en chip y línea inferior. */
+.ct .panel-head { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center;
+  margin: -16px -18px 2px; padding: 12px 18px 10px; border-bottom: 1px solid #e6ebf3; border-radius: 10px 10px 0 0;
+  background: linear-gradient(180deg, #f5f8fd, #ffffff); }
+.ct .panel h3 { font-size: 16px; font-weight: 700; margin: 0; color: #12305f; display: flex; align-items: center; gap: 10px;
+  border-left: 4px solid var(--s1); padding-left: 10px; line-height: 1.3; }
+.ct .panel h3 > i { width: 30px; height: 30px; border-radius: 8px; display: inline-grid; place-items: center; flex: none;
+  background: linear-gradient(135deg, #2a78d6, #12305f); color: #fff; font-size: 13.5px; box-shadow: 0 2px 6px rgba(42, 120, 214, .35); }
 .ct .panel .sub { color: var(--ink-3); font-size: 12.5px; margin: 0; }
 .ct .kpi { display: grid; gap: 4px; }
 .ct .kpi .lbl { font-size: 11.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--ink-3); font-weight: 600; }
@@ -60,7 +69,7 @@
 @media (max-width: 900px) { .ct .comp { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; } .ct .comp > div:nth-child(3) { border-left: 0; padding-left: 0; } }
 .ct .tbl-wrap { overflow-x: auto; }
 .ct table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-.ct th { text-align: right; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--ink-3); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--surface); }
+.ct th { text-align: right; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--ink-3); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: normal; vertical-align: bottom; min-width: 64px; position: sticky; top: 0; background: var(--surface); }
 .ct th:first-child, .ct td:first-child, .ct th.izq, .ct td.izq { text-align: left; }
 .ct td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .ct tbody tr:hover td { background: var(--surface-2); }
@@ -96,12 +105,67 @@
 .ct .legend button.actual { border-color: var(--s1); color: var(--s1); font-weight: 700; }
 .ct .chart { position: relative; height: 320px; }
 .ct .heat td { text-align: center; font-size: 12px; padding: 6px 4px; min-width: 42px; border: 1px solid var(--surface); }
-.ct .heat th { text-align: center; }
+.ct .heat th { text-align: center; min-width: 0; }
 .ct .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .ct .seg button { font: 600 12.5px inherit; padding: 6px 12px; background: var(--surface); color: var(--ink-2); border: 0; cursor: pointer; }
 .ct .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .ct .stack { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--surface-2); min-width: 140px; }
 .ct .stack span { display: block; height: 100%; }
+.ct .dif { font-weight: 600; font-size: 12px; white-space: nowrap; color: var(--ink-2); }
+.ct .dif.neg { color: var(--critical); } .ct .dif.pos { color: var(--good); }
+.ct .kpi.cierre { border-top: 4px solid var(--warning); background: #fff4d6; }
+.ct .kpi.cierre .val { font-size: clamp(32px, 3.2vw, 44px); font-weight: 700; color: #9a6700; }
+.ct .dia { display: grid; gap: 6px; align-content: start; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+.ct .dia .lbl, .ct .ref .lbl { font-size: 11.5px; text-transform: uppercase; letter-spacing: .5px; color: var(--ink-3); font-weight: 600; }
+.ct .dia .v { font-size: 28px; font-weight: 700; color: var(--accent-ink); }
+.ct .ref { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 13px; border-top: 1px dashed var(--line); padding-top: 6px; }
+.ct .ref .lbl { flex-basis: 100%; }
+.ct .tbl-wrap.alto { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.ct .emb { display: grid; gap: 8px; align-content: start; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); border-top: 4px solid var(--s1); }
+.ct .emb.e-LOCALIZADO { border-top-color: var(--s3); } .ct .emb.e-NO_LOCALIZADO { border-top-color: var(--warning); } .ct .emb.e-PERDIDO { border-top-color: var(--critical); }
+.ct .emb h4 { margin: 0; font-size: 15px; font-weight: 600; }
+.ct .emb .pe { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: baseline; }
+.ct .emb .pe .t { font-size: 12.5px; color: var(--ink-2); }
+.ct .emb .pe .n { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.ct .emb .pe .r { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-3); }
+.ct .emb .barra { display: block; height: 6px; min-width: 50px; border-radius: 3px; background: var(--surface-2); overflow: hidden; flex: 1; }
+.ct .emb .barra span { display: block; height: 100%; background: var(--s1); }
+.ct .chart.alto { height: auto; }
+/* KPIs: ancho según el contenido, icono por indicador y anillo de avance. */
+/* Franja de KPIs: fondo azul oscuro; las tarjetas siguen blancas (y amarilla la de días al cierre) para que resalten. */
+.ct .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px;
+  padding: 18px; border-radius: 12px; background: linear-gradient(135deg, #0b1f45 0%, #12305f 55%, #1c4f9c 100%);
+  box-shadow: 0 10px 24px -14px rgba(11, 31, 69, .7); }
+.ct .kpis .panel { border: 0; box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45); }
+.ct .kpis .kpi.hero { border-top: 4px solid #4da3ff; }
+.ct .kpi .lbl i.ic { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; margin-right: 6px;
+  background: var(--surface-2); color: var(--accent); font-size: 12.5px; }
+.ct .kpi.anillo { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; }
+.ct .kpi.anillo .lbl { grid-column: 1 / -1; }
+.ct .ring { position: relative; width: 92px; height: 92px; }
+.ct .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ct .ring .c { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; line-height: 1.05; }
+.ct .ring .c b { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ct .ring .c small { font-size: 10.5px; color: var(--ink-3); }
+.ct .ring.mini { width: 64px; height: 64px; } .ct .ring.mini .c b { font-size: 15px; }
+/* Celdas con barra de datos, flechas de estado y semáforo. */
+.ct td.db { background-image: linear-gradient(90deg, var(--db, #d7e6f8) var(--w, 0%), transparent var(--w, 0%)); background-repeat: no-repeat; }
+.ct .fl { font-weight: 700; font-size: 12px; white-space: nowrap; }
+.ct .fl.up { color: var(--good); } .ct .fl.down { color: var(--critical); } .ct .fl.flat { color: var(--ink-3); }
+.ct td.crit, .ct td.t-crit { background: var(--critical-bg) !important; color: var(--critical); font-weight: 600; }
+.ct td.t-warn { background: var(--warning-bg) !important; }
+.ct td.t-good { background: var(--good-bg) !important; }
+.ct tr.domingo td { color: var(--ink-3); background: #fafbfc; }
+.ct .sparks { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.ct .spark { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: grid; gap: 2px; }
+.ct .spark .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--ink-3); font-weight: 600; }
+.ct .spark .v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ct .spark svg { width: 100%; height: 38px; display: block; }
+/* Tablas ordenables: clic en el encabezado. */
+.ct table[data-ord] th { cursor: pointer; user-select: none; }
+.ct table[data-ord] th:hover { color: var(--ink); }
+.ct table[data-ord] th.asc::after { content: ' ▲'; color: var(--accent); }
+.ct table[data-ord] th.desc::after { content: ' ▼'; color: var(--accent); }
 </style>
 {% block contacto_css %}{% endblock %}
 {% endblock %}
@@ -191,8 +255,76 @@ const CT = (() => {
   // Color de celda (escala azul) para mapas de calor.
   const ESCALA = ['#e6eef8', '#b7d3f6', '#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#104281'];
   const colorEscala = t => ESCALA[Math.max(0, Math.min(ESCALA.length - 1, Math.floor(t * ESCALA.length)))];
+  // Anillo de avance (p de 0 a 1) con texto al centro.
+  function anillo(p, centro, sub = '', color = 'var(--accent)', mini = false) {
+    const r = 42, l = 2 * Math.PI * r, v = Math.max(0, Math.min(1, p || 0));
+    return `<div class="ring ${mini ? 'mini' : ''}" role="img" aria-label="${esc(sub)} ${Math.round(v * 100)}%">
+      <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--surface-2)" stroke-width="10"/>
+      <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="10" stroke-linecap="round"
+        stroke-dasharray="${(v * l).toFixed(1)} ${l.toFixed(1)}"/></svg>
+      <div class="c"><b>${centro}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div></div>`;
+  }
+  // Minigráfico de línea con el último punto marcado.
+  function spark(vals, color = '#2a78d6') {
+    const xs = vals.map((v, i) => [i, v]).filter(([, v]) => v != null && isFinite(v));
+    if (xs.length < 2) return '<svg></svg>';
+    const min = Math.min(...xs.map(x => x[1])), max = Math.max(...xs.map(x => x[1])), n = vals.length - 1 || 1;
+    const X = i => 2 + i / n * 196, Y = v => 34 - (max > min ? (v - min) / (max - min) : .5) * 30;
+    const pts = xs.map(([i, v]) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
+    const [li, lv] = xs[xs.length - 1];
+    return `<svg viewBox="0 0 200 38" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      <circle cx="${X(li)}" cy="${Y(lv)}" r="3" fill="${color}"/></svg>`;
+  }
+  // Flecha de estado: ▲ verde si sube, ▼ roja si baja (al revés con mayorEsMejor=false).
+  function flecha(v, mayorEsMejor = true) {
+    if (v == null || !isFinite(v)) return '<span class="fl flat">–</span>';
+    const cls = Math.abs(v) < 0.005 ? 'flat' : ((v > 0) === mayorEsMejor ? 'up' : 'down');
+    return `<span class="fl ${cls}">${v > 0 ? '▲' : v < 0 ? '▼' : '●'} ${(v > 0 ? '+' : '') + nf(v * 100, 0)}%</span>`;
+  }
+  // Atributos de una celda con barra de datos proporcional a v/max.
+  const barra = (v, max, color) => `class="db" data-v="${v ?? ''}" style="--w:${max ? Math.round(Math.max(0, v) / max * 100) : 0}%${color ? ';--db:' + color : ''}"`;
+
+  // Ordenar tablas por cualquier columna (clic en el encabezado). Las filas de
+  // operador (tr.oper) viajan con su grupo y los totales quedan al final.
+  function valorCelda(td) {
+    if (!td) return '';
+    if (td.dataset.v !== undefined) { const n = parseFloat(td.dataset.v); return td.dataset.v === '' ? '' : isNaN(n) ? td.dataset.v : n; }
+    const t = td.textContent.replace(/[▲▼●★]/g, '').replace(/−/g, '-').trim();
+    const m = t.match(/-?\s?\$?\s?\d[\d.]*(,\d+)?/);
+    if (!m) return t === '–' ? '' : t.toLowerCase();
+    let n = parseFloat(m[0].replace(/[$\s]/g, '').replace(/\./g, '').replace(',', '.'));
+    if (/^\s*M\b/.test(t.slice(m.index + m[0].length))) n *= 1e6;
+    return n;
+  }
+  function ordenable(tabla) {
+    tabla.dataset.ord = '1';
+    const ths = [...tabla.querySelectorAll('thead th')];
+    ths.forEach((th, col) => th.addEventListener('click', () => {
+      const asc = !th.classList.contains('asc');
+      ths.forEach(x => x.classList.remove('asc', 'desc'));
+      th.classList.add(asc ? 'asc' : 'desc');
+      const tb = tabla.tBodies[0];
+      const bloques = [], fijos = [];
+      for (const tr of [...tb.rows]) {
+        if (tr.classList.contains('total')) fijos.push(tr);
+        else if (tr.classList.contains('oper') && bloques.length) bloques[bloques.length - 1].push(tr);
+        else bloques.push([tr]);
+      }
+      bloques.sort((a, b) => {
+        const x = valorCelda(a[0].cells[col]), y = valorCelda(b[0].cells[col]);
+        if (x === '' && y !== '') return 1;
+        if (y === '' && x !== '') return -1;
+        const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'es', { numeric: true });
+        return asc ? r : -r;
+      });
+      bloques.flat().concat(fijos).forEach(tr => tb.appendChild(tr));
+    }));
+  }
+  new MutationObserver(() => document.querySelectorAll('.ct table:not(.heat):not([data-ord])').forEach(ordenable))
+    .observe(document.body, { childList: true, subtree: true });
+
   return { nombreMes, mesCorto, nf, money, moneyM, pct, esc, fecha, DIAS, DIA_SEM, delta, deltaPts, alertas,
-           pintarAlertas, opciones, cargar, excel, error, actualizado, colorEscala };
+           pintarAlertas, opciones, cargar, excel, error, actualizado, colorEscala, anillo, spark, flecha, barra };
 })();
 document.querySelectorAll('.page-sub').forEach(s => s.dataset.base = s.textContent.trim());
 </script>

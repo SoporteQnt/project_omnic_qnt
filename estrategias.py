@@ -56,7 +56,7 @@ import contacto as ct
 
 P, TZ = ct.P, ct.TZ
 CARPETA_CACHE = Path(__file__).resolve().parent / "cache"
-VERSION_HISTORIA = 3        # cambiarla obliga a recalcular la historia guardada
+VERSION_HISTORIA = 4        # cambiarla obliga a recalcular la historia guardada
 MESES_HISTORIA = 6
 TOPE = 30                   # barridos y gestiones mayores se agrupan en 30
 TOPE_MESES = 13             # meses sin contacto mayores se agrupan en 13
@@ -169,7 +169,7 @@ def _sql_gestiones(desde: date, hasta_excl: date) -> str:
 
 
 def _contactado(col: str = "Estado_Contacto__c") -> str:
-    return f"({col} IN ({_lista(ct.ESTADOS_CONTACTADO)}) AND canal NOT IN ({_lista(CANALES_EXCLUIDOS)}))"
+    return f"({ct.sql_contactado(col)} AND canal NOT IN ({_lista(CANALES_EXCLUIDOS)}))"
 
 
 def _sql_marcas(ini: date, hasta_excl=None) -> str:

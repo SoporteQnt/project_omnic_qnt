@@ -6433,31 +6433,60 @@ def _contacto_operadores(filas):
     return [{"grupo": g, "operador": o} for g, o in pares]
 
 
+def _contacto_series(client, hoy, refrescar=False):
+    """Filas (m, d, o, g, v) y eje de cada KPI de las gráficas del año:
+    contacto, cierres (Contactos/Cierres_Dias_Habiles), ventas y recaudo (día igual)."""
+    import contacto as _ct
+    meses = _ct.meses_del_anio(hoy)
+    datos = dict(_ct.series_graficas(client, hoy, refrescar))
+    datos["ventas"] = _ct.a_dia_habil(_ct.ventas_anio(client, hoy, refrescar))
+    habiles = {m: len(_ct.dias_habiles(m)) for m in meses}
+    salida = {}
+    for kpi in ("contactos", "cierres", "ventas", "recaudo"):
+        filas = datos[kpi]
+        if kpi == "recaudo":
+            # dia_igual ya viene alineado al cierre: todos los meses terminan en el mismo día.
+            tope = max((int(f["d"]) for f in filas if f["d"] is not None), default=26)
+            largos = {m: tope for m in habiles}
+        else:
+            largos = habiles
+        salida[kpi] = (filas, largos)
+    return salida
+
+
 def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
     import contacto as _ct
     hoy = ahora.date()
-    aggs = _ct.agregados_anio(client, mes, hoy, refrescar)
-    filas = _ct._filtrar(aggs[mes], grupo, operador)
-    comp = _ct.comparativo(aggs, mes, hoy, grupo, operador)
+    agg = _ct.agregado_mes(client, mes, hoy, refrescar)
+    series = _contacto_series(client, hoy, refrescar)
+    historico = series["contactos"][0]
+    filas = _ct._filtrar(agg, grupo, operador)
+    comp = _ct.comparativo(historico, mes, hoy, grupo, operador)
     ant = comp["anterior"]
     kpis_ant = None
     if ant["fecha"]:
-        kpis_ant = _ct.kpis_mes([f for f in _ct._filtrar(aggs.get(ant["mes"], []), grupo, operador)
+        kpis_ant = _ct.kpis_mes([f for f in _ct._filtrar(_ct.agregado_mes(client, ant["mes"], hoy), grupo, operador)
                                  if f["f"] <= ant["fecha"]])
     kpis = _ct.kpis_mes(filas)
-    grupos = _ct.por_grupo(aggs, mes, hoy)
-    hoy_prom = None
+    grupos = _ct.por_grupo(historico, mes, hoy)
+    hoy_prom = dia = None
     if mes == _ct.mes_de(hoy):
         hoy_prom = _ct.hoy_vs_promedio(filas, hoy, ahora.hour, _ct.dias_habiles(mes))
+        dia = {}
+        for kpi, (filas_kpi, largos) in series.items():
+            if kpi == "ventas":
+                continue
+            s = _ct.serie_grafica(filas_kpi, mes, largos, grupo, operador)
+            dia[kpi] = _ct.dia_en_curso(filas_kpi, mes, largos, s["mejor"], grupo, operador, s["dia_actual"])
     sh = _ct.resumen_semana_hora(_ct.semana_hora_mes(client, mes, hoy, refrescar), grupo, operador)
     sh_ant = _ct.resumen_semana_hora(_ct.semana_hora_mes(client, ant["mes"], hoy), grupo, operador)
     alertas = (_ct.alertas_diario(comp, grupos, hoy_prom, kpis, kpis_ant)
                + _ct.alertas_franjas(sh, sh_ant))
     return {
         "mes": mes, "meses": _ct.meses_del_anio(hoy), "grupos_lista": list(_ct.GRUPOS),
-        "operadores": _contacto_operadores(aggs[mes]),
+        "operadores": _contacto_operadores(agg),
         "tabla": _ct.tabla_diaria(filas), "kpis": kpis, "kpis_anterior": kpis_ant,
-        "comparativo": comp, "por_grupo": grupos, "hoy": hoy_prom,
+        "comparativo": comp, "por_grupo": grupos, "hoy": hoy_prom, "dia_en_curso": dia,
         "semana_hora": sh, "semana_hora_anterior": sh_ant, "alertas": alertas,
     }
 
@@ -6466,16 +6495,9 @@ def _contacto_graficas(client, mes_det, grupo, operador, ahora, refrescar=False)
     import contacto as _ct
     hoy = ahora.date()
     mes_actual = _ct.mes_de(hoy)
-    datos = _ct.series_graficas(client, hoy, refrescar)
-    habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
+    datos = _contacto_series(client, hoy, refrescar)
     salida, para_tabla = {}, {}
-    for kpi, filas in datos.items():
-        if kpi == "recaudo":
-            # dia_igual ya viene alineado al cierre: todos los meses terminan en el mismo día.
-            tope = max((int(f["d"]) for f in filas if f["d"] is not None), default=26)
-            largos = {m: tope for m in habiles}
-        else:
-            largos = habiles
+    for kpi, (filas, largos) in datos.items():
         s = _ct.serie_grafica(filas, mes_actual, largos, grupo, operador)
         salida[kpi] = s
         para_tabla[kpi] = (filas, s["dia_actual"])
@@ -6485,13 +6507,24 @@ def _contacto_graficas(client, mes_det, grupo, operador, ahora, refrescar=False)
     for f in _ct._filtrar(agg, grupo, operador):
         clave = (f["f"], f["g"], f["o"], f["t"])
         detalle[clave] = detalle.get(clave, 0) + f["n"]
-    todos = [f for filas in datos.values() for f in filas] + agg
+    # Embudo del mes en curso contra el cierre del mes anterior, y recuperación de perdidos.
+    emb_filas = _ct.embudo_mes(client, mes_actual, hoy, refrescar)
+    emb = _ct.embudo(emb_filas, grupo, operador)
+    emb_ant = _ct.embudo(_ct.embudo_mes(client, _ct.mes_anterior(mes_actual), hoy), grupo, operador)
+    perdidos = _ct.perdidos_por_operador(emb_filas, grupo, operador)
+    mes_prox = _ct.mes_menos(mes_actual, _ct.MESES_PARA_PERDERSE)
+    todos = [f for filas, _ in datos.values() for f in filas] + agg
+    resumenes = {k: v["resumen"] for k, v in salida.items() if k != "ventas"}
     return {
         "mes_actual": mes_actual, "mes_detalle": mes_det, "meses": _ct.meses_del_anio(hoy),
         "grupos_lista": list(_ct.GRUPOS), "operadores_lista": _contacto_operadores(todos),
         "graficas": salida, "operadores": operadores,
         "detalle": [{"f": k[0], "g": k[1], "o": k[2], "t": k[3], "n": n} for k, n in sorted(detalle.items())],
-        "alertas": _ct.alertas_graficas({k: v["resumen"] for k, v in salida.items()}, operadores),
+        "embudo": emb, "embudo_anterior": emb_ant, "perdidos": perdidos, "mes_proximos": mes_prox,
+        "mes_anterior": _ct.mes_anterior(mes_actual),
+        "alertas": _ct.alertas_graficas(resumenes, operadores,
+                                        {e: (emb[e], emb_ant[e]) for e in _ct.ESTADOS_INICIO},
+                                        perdidos, mes_prox),
     }
 
 
@@ -6576,7 +6609,7 @@ def contacto_alertas_datos():
 @app.route("/api/contacto/excel")
 def contacto_excel():
     """Excel con el detalle de lo que se ve: tipo = diario, detalle, recaudo,
-    cierres, contactos, operadores, clientes o franjas."""
+    cierres, contactos, ventas, operadores, clientes, franjas, embudo o proximos."""
     import contacto as _ct
     tipo = (request.args.get("tipo") or "").strip()
     grupo, operador, _ = _contacto_filtros()
@@ -6596,14 +6629,29 @@ def contacto_excel():
                 df = df[df["OPERADOR"] == grupo]
             if operador:
                 df = df[df["Operado_Por__c"] == operador]
-        elif tipo in ("recaudo", "cierres", "contactos"):
-            filas = _ct._filtrar(_ct.series_graficas(client, hoy)[tipo], grupo, operador)
+        elif tipo in ("recaudo", "cierres", "contactos", "ventas"):
+            filas = _ct._filtrar(_contacto_series(client, hoy)[tipo][0], grupo, operador)
             eje = "dia_igual" if tipo == "recaudo" else "Numero_Dia_Habil"
-            valor = {"recaudo": "Valor_Pagos", "cierres": "Cierres", "contactos": "Contactos"}[tipo]
+            valor = {"recaudo": "Valor_Pagos", "cierres": "Cierres", "contactos": "Contactos",
+                     "ventas": "Ventas"}[tipo]
             df = pd.DataFrame(filas).rename(columns={"m": "Mes", "d": eje, "o": "Operado_Por__c",
                                                     "g": "Grupo", "v": valor})
             if not df.empty:
                 df = df.sort_values(["Mes", eje, "Grupo", "Operado_Por__c"])
+        elif tipo == "proximos":
+            mes = _ct.mes_de(hoy)
+            df = pd.DataFrame(_ct.proximos_a_perderse(client, mes, hoy))
+            if not df.empty:
+                if grupo:
+                    df = df[df["Grupo"] == grupo]
+                if operador:
+                    df = df[df["Operado_Por__c"] == operador]
+        elif tipo == "embudo":
+            filas = _ct._filtrar(_ct.embudo_mes(client, _ct.mes_de(hoy), hoy), grupo, operador)
+            df = pd.DataFrame(filas).rename(columns={
+                "g": "Grupo", "o": "Operado_Por__c", "e": "Estado_Contacto_Inicio_Mes", "base": "Clientes",
+                "con": "Contactados", "ven": "Ventas", "cie": "Cierres", "rec_con": "Recaudo_Contactados",
+                "rec_cie": "Recaudo_Cierres", "prox": "Proximos_a_Perderse"}).drop(columns=["Recaudo_Contactados"], errors="ignore")
         elif tipo == "operadores":
             filas = [f for f in _ct._filtrar(_ct.agregado_mes(client, mes, hoy), grupo, operador)]
             df = pd.DataFrame(filas)
