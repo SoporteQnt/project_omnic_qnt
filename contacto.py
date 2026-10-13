@@ -9,21 +9,25 @@ Fuentes (solo las de las consultas de negocio que entregó el equipo):
     Tablas_Mensuales.Campanas_intradia_AAAA_MM (meses cerrados).
   - Tablas_Reporteria.Intradia_Prog_Rebancarizacion (o su copia mensual):
     clientes que se excluyen.
-  - Tablas_Reporteria.Recaudo_Dias_Habiles_2 y Cierres_Dias_Habiles: gráficas
-    de recaudo y cierres. La de contacto sale de la consulta de contactos
-    (únicos por día hábil) y las ventas del intradía de cada mes.
+  - Tablas_Reporteria.Recaudo_Dias_Habiles_2, Cierres_Dias_Habiles y
+    Contactos_Dias_Habiles: gráficas, día a día por día hábil. También dan
+    "cómo iba" cada mes a los mismos días hábiles del cierre.
+  - Ventas: intradía de cada mes.
 
 Tipo de contacto (una fila por contacto × día: la última gestión contactada del día):
   - el primer día del mes en que se contactó al cliente es Nuevo_Localizado
     (si su Fecha_Primer_contacto es de este mes) o Contacto_Mes (si es anterior);
   - los demás días son Recontacto_Mes.
   Contactos únicos del mes (KPI) = clientes del intradía con Fecha_Ultimo_contacto
-  dentro del mes. Para "cómo iba" otro mes a los mismos días del cierre se usan
-  los Nuevo_Localizado + Contacto_Mes acumulados hasta esa fecha.
+  dentro del mes; los otros meses, a los mismos días del cierre, salen de
+  Contactos_Dias_Habiles.
 
-Ventas = acuerdos del intradía: cada Fecha_Acuerdo_de_Pago__c_1 no nula cuenta 1
-en su fecha. Embudo por Estado_Contacto_Inicio_Mes: contactados → ventas →
-cierres (venta con pago) → recaudo (Recaudo_Mes_Actual).
+Ventas = acuerdos: cada Fecha_Acuerdo_de_Pago__c_1 no nula cuenta 1 en su fecha
+(sin importar el pago). Cierres = pagos. Recaudo = valor de los pagos
+(Recaudo_Dias_Habiles_2). Embudo por Estado_Contacto_Inicio_Mes: contactados →
+ventas → cierres (ventas con pago en el mes: Recaudo_Mes_Actual > 0) → recaudo de
+esos pagos. Recaudo_Dias_Habiles_2 no trae el cliente, así que por estado el
+recaudo sale del intradía; el total del mes, de Recaudo_Dias_Habiles_2.
 
 Fotos diarias: Temporal.Contacto_Foto_Diaria guarda, al cierre de cada día, las
 filas de ese día tal como quedaron. Los días con foto se leen de ahí para que no
@@ -46,11 +50,11 @@ TABLA_FOTO = f"{P}.Temporal.Contacto_Foto_Diaria"
 
 # Operado_Por__c que no cuentan en ninguna vista.
 OPERADORES_PROHIBIDOS = (
-    "GENNIALS_BPO_CD", "GRADUADOS", "MORACERO_CD", "MORACERO_CD2", "MORACERO_CD3",
-    "FALLECIDOS", "QNT_OPERADOR_ESPECIAL", "VENTAS_TERCEROSJUD",
+    "GENNIALS_BPO_CD", "GRADUADOS", "MORACERO_CD", "MORACERO_CD2", "MORACERO_CD3", "MORA_CERO_CD3",
+    "FALLECIDOS", "QNT_FALLECIDOS", "QNT_OPERADOR_ESPECIAL", "VENTAS_TERCEROSJUD", "VENTA_TERCEROSJUD",
 )
-# Únicos Operado_Por__c que se clasifican como EXTERNOS.
-OPERADORES_EXTERNOS = ("QNT_COBRO", "AVALOGIC", "HELLO BPO", "VICBRA", "GENNIALS_BPO", "GENNIALS_BPO_2",
+# Únicos Operado_Por__c que se clasifican como EXTERNOS (con las dos escrituras de HELLO BPO).
+OPERADORES_EXTERNOS = ("QNT_COBRO", "AVALOGIC", "HELLO BPO", "HELLO_BPO", "VICBRA", "GENNIALS_BPO", "GENNIALS_BPO_2",
                        "ALVIA_TECH", "SATELITE_1")
 
 GRUPOS = ("RBK", "JURIDICO", "RECAUDO", "MANTENIMIENTO", "DIGITAL", "EXTERNOS", "OTROS")
@@ -380,6 +384,12 @@ SELECT Mes m, Numero_Dia_Habil d, IFNULL(Operado_Por__c, '') o, {sql_grupo('Oper
 FROM `{P}.Tablas_Reporteria.Cierres_Dias_Habiles`
 WHERE Mes >= '{desde}' AND {sql_permitido('Operado_Por__c')}
 GROUP BY 1, 2, 3, 4""",
+        "contactos": f"""
+SELECT mes m, Numero_Dia_Habil d, IFNULL(Operado_Por__c, '') o, {sql_grupo('Operado_Por__c')} g,
+       SUM(Contactos) v
+FROM `{P}.Tablas_Reporteria.Contactos_Dias_Habiles`
+WHERE mes >= '{desde}' AND {sql_permitido('Operado_Por__c')}
+GROUP BY 1, 2, 3, 4""",
     }
 
 
@@ -404,7 +414,7 @@ def _sql_marcas(desde: date, hasta_excl: date) -> str:
     contactado = f"({_rango_ts('c.Fecha_Ultimo_contacto', desde, hasta_excl)})"
     venta = (f"(SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) >= '{d}' "
              f"AND SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) < '{h}')")
-    pagado = "(IFNULL(c.Pagos_acuerdo_1, 0) > 0 OR UPPER(IFNULL(c.Estado_Acuerdo_Pago_1, '')) LIKE 'PAGADO%')"
+    pagado = "(IFNULL(c.Recaudo_Mes_Actual, 0) > 0)"  # cierre = pago en el mes
     return f"""IFNULL({contactado}, FALSE) AS con,
         IFNULL({contactado} AND {venta}, FALSE) AS ven,
         IFNULL({contactado} AND {venta} AND {pagado}, FALSE) AS cie,
@@ -569,14 +579,6 @@ def agregado_mes(client, mes: str, hoy: date, refrescar=False) -> list:
                      lambda: _filas(client, sql_agregado(sql_filas_mes(client, mes, hoy))), refrescar and vivo)
 
 
-def agregados_anio(client, mes: str, hoy: date, refrescar=False) -> dict:
-    """Agregados del mes elegido, de su mes anterior y de los meses del año."""
-    meses = sorted(set(meses_del_anio(hoy)) | {mes, mes_anterior(mes)})
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        futuros = {m: ex.submit(agregado_mes, client, m, hoy, refrescar) for m in meses}
-        return {m: f.result() for m, f in futuros.items()}
-
-
 def filas_detalle(client, mes: str, hoy: date) -> list:
     """Filas completas (una por contacto × día × asesor) para el Excel."""
     return _filas(client, sql_filas_mes(client, mes, hoy) + "\nORDER BY Fecha_Gestion, OPERADOR, Operado_Por__c, Contacto__c")
@@ -636,13 +638,6 @@ def embudo_mes(client, mes: str, hoy: date, refrescar=False) -> list:
     return _guardado(("embudo", mes, None if vivo else hoy), TTL_VIVO if vivo else TTL_CERRADO,
                      lambda: _filas(client, sql_embudo(intradia, rebanca, inicio_mes(mes), _hasta_mes(mes, hoy))),
                      refrescar and vivo)
-
-
-def embudos_anio(client, mes: str, hoy: date, refrescar=False) -> dict:
-    meses = sorted(set(meses_del_anio(hoy)) | {mes, mes_anterior(mes)})
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        futuros = {m: ex.submit(embudo_mes, client, m, hoy, refrescar) for m in meses}
-        return {m: f.result() for m, f in futuros.items()}
 
 
 def proximos_a_perderse(client, mes: str, hoy: date) -> list:
@@ -743,51 +738,45 @@ def tabla_diaria(filas) -> list:
     return salida
 
 
-def unicos_hasta(filas, fecha_iso: str) -> int:
-    return sum(f["n"] for f in filas if f["t"] != "Recontacto_Mes" and f["f"] <= fecha_iso)
+def contactados_mes(embudo_filas, grupo="", operador="") -> int:
+    """Clientes del intradía con Fecha_Ultimo_contacto en el mes."""
+    return sum(f["con"] for f in _filtrar(embudo_filas, grupo, operador))
 
 
-def contactados_por_mes(embudos: dict, grupo="", operador="") -> dict:
-    """{mes: clientes del intradía con Fecha_Ultimo_contacto en el mes}."""
-    return {m: sum(f["con"] for f in _filtrar(filas, grupo, operador)) for m, filas in embudos.items() if filas}
+def acumulado_hasta(historico, m: str, dia: int, grupo="", operador="") -> int:
+    """Contactos de Contactos_Dias_Habiles del mes m hasta su día hábil 'dia'."""
+    return sum(f["v"] or 0 for f in _filtrar(historico, grupo, operador)
+               if f["m"] == m and f["d"] is not None and int(f["d"]) <= dia)
 
 
-def comparativo(agregados: dict, mes: str, hoy: date, grupo="", operador="", habiles_de=dias_habiles,
-                totales=None) -> dict:
-    """Mes elegido vs mes anterior y vs mejor mes del año, con los mismos días
-    hábiles antes del cierre; y vs el mejor mes total.
-
-    totales ({mes: contactados del intradía}) da el valor del mes elegido y el de
-    los meses al cierre; a mitad de mes los otros meses se miden con los únicos
-    (Nuevo_Localizado + Contacto_Mes) acumulados hasta la fecha equivalente."""
-    totales = totales or {}
+def comparativo(historico, mes: str, hoy: date, actual: int, grupo="", operador="",
+                habiles_de=dias_habiles) -> dict:
+    """Mes elegido (actual = contactados del intradía) vs mes anterior y vs mejor
+    mes del año con los mismos días hábiles antes del cierre, y vs el mejor mes
+    total. Los otros meses salen de Contactos_Dias_Habiles (historico: filas
+    m, d, o, g, v)."""
     ref = min(hoy, fin_mes(mes))
     hab = habiles_de(mes)
     pos = posicion_habil(hab, ref)
     restantes = len(hab) - pos
-    actual = totales.get(mes)
-    if actual is None:
-        actual = unicos_hasta(_filtrar(agregados.get(mes, []), grupo, operador), ref.isoformat())
+    meses = {f["m"] for f in historico}
 
     def punto(m):
-        fecha = fecha_con_mismos_restantes(habiles_de(m), restantes)
-        if fecha is None:
+        hab_m = habiles_de(m)
+        k = len(hab_m) - restantes
+        if m not in meses or k < 1:
             return None, None
-        if restantes == 0 and m in totales:
-            return totales[m], fecha.isoformat()
-        return unicos_hasta(_filtrar(agregados.get(m, []), grupo, operador), fecha.isoformat()), fecha.isoformat()
+        return acumulado_hasta(historico, m, k, grupo, operador), hab_m[k - 1].isoformat()
 
     ant = mes_anterior(mes)
-    v_ant, f_ant = punto(ant) if ant in agregados else (None, None)
-    otros = [m for m in agregados if m != mes and m[:4] == mes[:4] and m < mes_de(hoy)]
+    v_ant, f_ant = punto(ant)
+    otros = sorted(m for m in meses if m != mes and m[:4] == mes[:4] and m < mes_de(hoy))
     mejor_punto = mejor_total = None
     for m in otros:
         v, f = punto(m)
         if v is not None and (mejor_punto is None or v > mejor_punto["valor"]):
             mejor_punto = {"mes": m, "valor": v, "fecha": f}
-        tot = totales.get(m)
-        if tot is None:
-            tot = unicos_hasta(_filtrar(agregados[m], grupo, operador), fin_mes(m).isoformat())
+        tot = acumulado_hasta(historico, m, 99, grupo, operador)
         if mejor_total is None or tot > mejor_total["valor"]:
             mejor_total = {"mes": m, "valor": tot}
     return {
@@ -826,12 +815,11 @@ def hoy_vs_promedio(filas, hoy: date, hora: int, habiles: list) -> dict | None:
     return salida
 
 
-def por_grupo(agregados: dict, mes: str, hoy: date, embudos=None) -> list:
+def por_grupo(historico, embudo_filas, mes: str, hoy: date) -> list:
     """Contactos únicos de cada grupo vs el mes anterior con los mismos días al cierre."""
     salida = []
     for g in GRUPOS:
-        c = comparativo(agregados, mes, hoy, grupo=g,
-                        totales=contactados_por_mes(embudos, grupo=g) if embudos else None)
+        c = comparativo(historico, mes, hoy, contactados_mes(embudo_filas, grupo=g), grupo=g)
         salida.append({"grupo": g, "actual": c["actual"], "anterior": c["anterior"]["valor"],
                        "delta": c["actual"] - (c["anterior"]["valor"] or 0), "var": c["anterior"]["var"]})
     return salida
@@ -874,16 +862,14 @@ def _acumulada(diarios: dict, largo: int) -> list:
     return salida
 
 
-def a_dia_habil(por_mes: dict, solo_unicos=False, habiles_de=dias_habiles) -> list:
-    """Pasa filas diarias (f, g, o, n[, t]) de cada mes a filas de gráfica
+def a_dia_habil(por_mes: dict, habiles_de=dias_habiles) -> list:
+    """Pasa filas diarias (f, g, o, n) de cada mes a filas de gráfica
     (m, d, o, g, v) con d = día hábil del mes. Un domingo o festivo suma al día
     hábil anterior (al primero si el mes empieza en festivo)."""
     suma = {}
     for m, filas in por_mes.items():
         hab = habiles_de(m)
         for f in filas:
-            if solo_unicos and f.get("t") == "Recontacto_Mes":
-                continue
             try:
                 dia = date.fromisoformat(f["f"])
             except (TypeError, ValueError):
