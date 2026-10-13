@@ -6484,6 +6484,17 @@ def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
                 dia[kpi] = _ct.contacto_dia_en_curso(meses_dia, mes, hoy, ahora.hour, s["mejor"], grupo, operador)
             else:
                 dia[kpi] = _ct.dia_en_curso(filas_kpi, mes, largos, s["mejor"], grupo, operador, s["dia_actual"])
+    # Detalle de los KPIs al pasar el mouse: días hábiles con su fecha y proyección
+    # de cierre (contacto y recaudo), y nuevos localizados por grupo.
+    filas_c, largos_c = series["contactos"]
+    s_con = _ct.serie_grafica(filas_c, mes, largos_c, grupo, operador)
+    cierre = {"dias": _ct.dias_y_proyeccion(filas_c, mes, s_con, grupo, operador),
+              "contactos_actual": s_con["resumen"]["actual"],
+              "contactos_proyeccion": s_con["resumen"]["proyeccion_total"]}
+    if mes == _ct.mes_de(hoy):
+        filas_r, largos_r = series["recaudo"]
+        s_rec = _ct.serie_grafica(filas_r, mes, largos_r, grupo, operador)
+        cierre.update(recaudo_actual=s_rec["resumen"]["actual"], recaudo_proyeccion=s_rec["resumen"]["proyeccion_total"])
     sh = _ct.resumen_semana_hora(_ct.semana_hora_mes(client, mes, hoy, refrescar), grupo, operador)
     sh_ant = _ct.resumen_semana_hora(_ct.semana_hora_mes(client, ant["mes"], hoy), grupo, operador)
     alertas = (_ct.alertas_diario(comp, grupos, hoy_prom, kpis, kpis_ant)
@@ -6493,6 +6504,7 @@ def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
         "operadores": _contacto_operadores(agg),
         "tabla": _ct.tabla_diaria(filas), "kpis": kpis, "kpis_anterior": kpis_ant,
         "comparativo": comp, "por_grupo": grupos, "hoy": hoy_prom, "dia_en_curso": dia,
+        "cierre": cierre, "nuevos_por_grupo": _ct.por_grupo_tipo(filas, "Nuevo_Localizado"),
         "semana_hora": sh, "semana_hora_anterior": sh_ant, "alertas": alertas,
     }
 

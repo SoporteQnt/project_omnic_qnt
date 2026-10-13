@@ -15,11 +15,12 @@
 {% endblock %}
 
 {% block contacto_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
 (() => {
 const { nf, pct, esc, fecha, delta, deltaPts, nombreMes, mesCorto, DIAS, DIA_SEM } = CT;
 const $mes = document.getElementById('f-mes'), $grupo = document.getElementById('f-grupo'), $op = document.getElementById('f-op');
-let D = null;
+let D = null, popCharts = {};
 const filtros = () => ({ mes: $mes.value, grupo: $grupo.value, operador: $op.value });
 
 async function cargar(refrescar = false) {
@@ -43,9 +44,82 @@ function llenarFiltros() {
   CT.opciones($op, ops, ops.includes($op.value) ? $op.value : '');
 }
 
-function tarjeta(lbl, icono, val, pie, hero = false) {
-  return `<div class="panel kpi ${hero ? 'hero' : ''}"><div class="lbl"><i class="fas ${icono} ic"></i>${lbl}</div>
-    <div class="val num">${val}</div><div class="foot">${pie}</div></div>`;
+function tarjeta(lbl, icono, val, pie, hero = false, pop = '', clave = '') {
+  return `<div class="panel kpi ${hero ? 'hero' : ''}" ${pop ? `tabindex="0" data-pop="${clave}"` : ''}><div class="lbl"><i class="fas ${icono} ic"></i>${lbl}</div>
+    <div class="val num">${val}</div><div class="foot">${pie}</div>${pop}</div>`;
+}
+
+// ---- Detalle emergente de los KPIs (al pasar el mouse o con el foco) ----
+const COLORES_GRUPO = { RBK: '#2a78d6', JURIDICO: '#7b5bd6', RECAUDO: '#1baf7a', MANTENIMIENTO: '#eb6834',
+  DIGITAL: '#00a3b4', EXTERNOS: '#d6457a', OTROS: '#8a94a6' };
+
+function popContacto() {
+  return `<div class="pop"><b>Contacto por grupo · cascada</b>
+    <span class="note">Cuánto aporta cada grupo al total al ${fecha(D.comparativo.fecha)} · verde: va mejor que ${mesCorto(D.comparativo.anterior.mes)} con los mismos días al cierre · rojo: va peor · todos los operadores</span>
+    <div class="pop-chart"><canvas id="pop-contacto"></canvas></div></div>`;
+}
+
+function popDias() {
+  const C = D.cierre;
+  if (!C) return '';
+  const filas = C.dias.map(x => `<tr class="${x.proyectado ? 'proy' : ''}"><td>${x.d}</td><td>${DIA_SEM(x.fecha)} ${fecha(x.fecha)}</td>
+    <td>${nf(x.v)}</td><td>${nf(x.acum)}</td><td>${x.proyectado ? '<span class="note">proyectado</span>' : ''}</td></tr>`).join('');
+  const rec = C.recaudo_proyeccion != null
+    ? `<div><span class="lbl">Recaudo</span><b>${CT.moneyM(C.recaudo_proyeccion)}</b><span class="note">lleva ${CT.moneyM(C.recaudo_actual)}</span></div>` : '';
+  return `<div class="pop der"><b>Contacto por día hábil y cierre proyectado</b>
+    <span class="note">Contactos_Dias_Habiles con la fecha real de cada día hábil; desde el último dato, la proyección según los meses cerrados</span>
+    <div class="cierre-tot"><div><span class="lbl">Contacto al cierre</span><b>${nf(C.contactos_proyeccion)}</b><span class="note">lleva ${nf(C.contactos_actual)}</span></div>${rec}</div>
+    <div class="tbl-wrap pop-tabla"><table class="heat"><thead><tr><th>Día</th><th>Fecha</th><th>Contactos</th><th>Acumulado</th><th></th></tr></thead>
+    <tbody>${filas}</tbody></table></div></div>`;
+}
+
+function popNuevos() {
+  const total = D.nuevos_por_grupo.reduce((a, x) => a + x.n, 0);
+  return `<div class="pop"><b>Nuevos localizados por grupo</b>
+    <span class="note">${nf(total)} nuevos localizados en ${nombreMes(D.mes)}${$op.value ? ' · ' + esc($op.value) : $grupo.value ? ' · ' + esc($grupo.value) : ''}</span>
+    <div class="pop-chart"><canvas id="pop-nuevos"></canvas></div></div>`;
+}
+
+function dibujarPop(clave) {
+  if (popCharts[clave]) return;
+  if (clave === 'contacto') {
+    const G = [...D.por_grupo].sort((a, b) => b.actual - a.actual);
+    let base = 0;
+    const tramos = G.map(g => { const t = [base, base + g.actual]; base += g.actual; return t; });
+    popCharts[clave] = new Chart(document.getElementById('pop-contacto'), {
+      type: 'bar',
+      data: { labels: [...G.map(g => g.grupo), 'Total'], datasets: [{ data: [...tramos, [0, base]], borderRadius: 3,
+        backgroundColor: [...G.map(g => g.delta >= 0 ? '#1baf7a' : '#d03b3b'), '#12305f'] }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => {
+          if (c.dataIndex === G.length) return ` Total: ${nf(base)}`;
+          const g = G[c.dataIndex];
+          return [` ${nf(g.actual)} contactos (${nf(g.actual / base * 100, 1)}% del total)`,
+                  ` ${mesCorto(D.comparativo.anterior.mes)}: ${nf(g.anterior)} · ${g.delta > 0 ? '+' : ''}${nf(g.delta)}${g.var != null ? ' (' + (g.var > 0 ? '+' : '') + nf(g.var * 100, 1) + '%)' : ''}`];
+        } } } },
+        scales: { x: { grid: { display: false }, ticks: { font: { size: 10.5 } } }, y: { beginAtZero: true, ticks: { callback: v => nf(v) } } } },
+    });
+  } else if (clave === 'nuevos') {
+    const N = D.nuevos_por_grupo, total = N.reduce((a, x) => a + x.n, 0);
+    popCharts[clave] = new Chart(document.getElementById('pop-nuevos'), {
+      type: 'doughnut',
+      data: { labels: N.map(x => `${x.grupo} · ${nf(x.n)}`), datasets: [{ data: N.map(x => x.n),
+        backgroundColor: N.map(x => COLORES_GRUPO[x.grupo] || '#8a94a6'), borderColor: '#fff', borderWidth: 2 }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: '55%',
+        plugins: { legend: { position: 'right', labels: { boxWidth: 12, font: { size: 11.5 } } },
+          tooltip: { callbacks: { label: c => ` ${N[c.dataIndex].grupo}: ${nf(c.parsed)} (${nf(c.parsed / total * 100, 1)}%)` } } } },
+    });
+  }
+}
+
+function activarPops() {
+  Object.values(popCharts).forEach(g => g.destroy());
+  popCharts = {};
+  document.querySelectorAll('[data-pop]').forEach(card => {
+    const abrir = () => dibujarPop(card.dataset.pop);
+    card.addEventListener('mouseenter', abrir);
+    card.addEventListener('focusin', abrir);
+  });
 }
 
 const dif = (v, fmt = nf) => v == null ? '' : `<span class="dif ${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}</span>`;
@@ -75,18 +149,21 @@ function pintar() {
   let h = `<div class="page"><div class="kpis">`;
   const cumple = c.anterior.valor ? c.actual / c.anterior.valor : null;
   const colorCumple = cumple == null ? 'var(--ink-3)' : cumple >= 1 ? 'var(--good)' : cumple >= 0.95 ? 'var(--warning)' : 'var(--critical)';
-  h += `<div class="panel kpi hero anillo"><div class="lbl"><i class="fas fa-hand ic"></i>Contactos del mes</div>
+  h += `<div class="panel kpi hero anillo" tabindex="0" data-pop="contacto"><div class="lbl"><i class="fas fa-hand ic"></i>Contactos del mes</div>
     ${CT.anillo(cumple, cumple == null ? '–' : nf(cumple * 100, 0) + '%', 'cumplimiento', colorCumple)}
     <div><div class="val num">${nf(c.actual)}</div>
       <div class="foot">${delta(c.anterior.var)} ${dif(c.anterior.valor != null ? c.actual - c.anterior.valor : null)}</div>
-      <div class="foot">vs ${mesCorto(c.anterior.mes)} (${nf(c.anterior.valor)}) faltando los mismos ${c.restantes_cruce} días · dato al ${fecha(c.fecha)}</div></div></div>`;
-  h += `<div class="panel kpi anillo cierre"><div class="lbl"><i class="fas fa-hourglass-half ic"></i>Días hábiles para el cierre</div>
+      <div class="foot">vs ${mesCorto(c.anterior.mes)} (${nf(c.anterior.valor)}) faltando los mismos ${c.restantes_cruce} días · dato al ${fecha(c.fecha)}</div></div>
+    ${popContacto()}</div>`;
+  h += `<div class="panel kpi anillo cierre" tabindex="0"><div class="lbl"><i class="fas fa-hourglass-half ic"></i>Días hábiles para el cierre</div>
     ${CT.anillo(c.dias_habiles ? c.dia_habil / c.dias_habiles : 0, c.restantes, 'faltan', 'var(--warning)')}
     <div><div class="val num">${nf(c.dias_habiles ? c.dia_habil / c.dias_habiles * 100 : 0, 0)}%</div>
       <div class="foot">del mes recorrido · día hábil ${c.dia_habil} de ${c.dias_habiles}</div>
-      <div class="foot">cierre ${fecha(c.fecha_cierre)}</div></div></div>`;
+      <div class="foot">cierre ${fecha(c.fecha_cierre)}</div></div>
+    ${popDias()}</div>`;
   h += tarjeta('Nuevos localizados', 'fa-user-plus', nf(k.Nuevo_Localizado),
-    `${ka ? delta(k.Nuevo_Localizado / (ka.Nuevo_Localizado || NaN) - 1) + ' ' + dif(k.Nuevo_Localizado - ka.Nuevo_Localizado) + ' vs mes anterior al mismo punto' : ''}`);
+    `${ka ? delta(k.Nuevo_Localizado / (ka.Nuevo_Localizado || NaN) - 1) + ' ' + dif(k.Nuevo_Localizado - ka.Nuevo_Localizado) + ' vs mes anterior al mismo punto' : ''}`,
+    false, popNuevos(), 'nuevos');
   h += tarjeta('% Recontacto del mes', 'fa-rotate', pct(k.pct_recontacto) || '–',
     `${ka && ka.pct_recontacto != null && k.pct_recontacto != null ? deltaPts(k.pct_recontacto - ka.pct_recontacto, false) + ' vs mes anterior al mismo punto' : ''}`);
   h += `</div>`;
@@ -136,6 +213,7 @@ function pintar() {
   h += franjas();
   h += `</div>`;
   document.getElementById('app').innerHTML = h;
+  activarPops();
 }
 
 // Contacto día a día: minigráficos arriba; barras en los tipos, flechas del

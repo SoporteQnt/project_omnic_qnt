@@ -886,6 +886,37 @@ def a_dia_habil(por_mes: dict, habiles_de=dias_habiles) -> list:
     return [{"m": k[0], "d": k[1], "o": k[2], "g": k[3], "v": v} for k, v in sorted(suma.items())]
 
 
+def dias_y_proyeccion(filas, mes: str, serie: dict, grupo="", operador="", habiles_de=dias_habiles) -> list:
+    """Cada día hábil del mes con su fecha real: lo que trajo (hasta el último día
+    con dato) y, después, lo que proyecta la curva de la gráfica hasta el cierre."""
+    hab = habiles_de(mes)
+    por_dia = {}
+    for f in _filtrar(filas, grupo, operador):
+        if f["m"] == mes and f["d"] is not None:
+            por_dia[int(f["d"])] = por_dia.get(int(f["d"]), 0) + (f["v"] or 0)
+    dia_act, proy = serie.get("dia_actual") or 0, serie.get("proyeccion") or []
+    salida, acum = [], 0
+    for i, dia in enumerate(hab, 1):
+        if i <= dia_act:
+            v = por_dia.get(i, 0)
+            acum += v
+            salida.append({"d": i, "fecha": dia.isoformat(), "v": v, "acum": acum, "proyectado": False})
+        elif i - dia_act < len(proy):
+            nuevo_acum = proy[i - dia_act]
+            salida.append({"d": i, "fecha": dia.isoformat(), "v": nuevo_acum - acum, "acum": nuevo_acum, "proyectado": True})
+            acum = nuevo_acum
+    return salida
+
+
+def por_grupo_tipo(filas, tipo: str) -> list:
+    """Cuántos de un tipo de contacto trajo cada grupo (filas ya filtradas)."""
+    tot = {}
+    for f in filas:
+        if f["t"] == tipo:
+            tot[f["g"]] = tot.get(f["g"], 0) + f["n"]
+    return [{"grupo": g, "n": n} for g, n in sorted(tot.items(), key=lambda x: -x[1]) if n]
+
+
 def contacto_dia_en_curso(agregados: dict, mes: str, hoy: date, hora: int, mejor=None, grupo="", operador="",
                           habiles_de=dias_habiles) -> dict:
     """Contactos de hoy hasta 'hora' (los tres tipos, el mismo total de "Hoy vs lo
