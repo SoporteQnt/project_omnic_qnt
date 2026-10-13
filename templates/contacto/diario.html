@@ -1,5 +1,5 @@
 {% extends "contacto/base.html" %}
-{% block title %}Contacto · Diario{% endblock %}
+{% block title %}Performance · Diario{% endblock %}
 {% block page_title %}Contacto diario{% endblock %}
 {% block page_subtitle %}Contacto único del mes por tipo, comparado con el mes anterior y el mejor mes del año a los mismos días hábiles del cierre{% endblock %}
 
@@ -55,15 +55,16 @@ function diaEnCurso() {
   const d = D.dia_en_curso;
   if (!d) return '';
   const ITEMS = [['contactos', 'Contacto', 'fa-comments', nf], ['cierres', 'Cierres', 'fa-handshake', nf], ['recaudo', 'Recaudo', 'fa-coins', CT.moneyM]];
-  const ref = (r, nombre, fmt) => r ? `<div class="ref"><span class="lbl">${nombre} · ${mesCorto(r.mes)} día ${r.dia}</span>
+  const ref = (r, nombre, fmt) => r ? `<div class="ref"><span class="lbl">${nombre} · ${mesCorto(r.mes)} día ${r.dia}${r.fecha ? ' (' + fecha(r.fecha) + ')' : ''}</span>
       <span class="num">${fmt(r.valor)}</span> ${dif(r.dif, fmt)} ${delta(r.var)}</div>`
     : `<div class="ref"><span class="lbl">${nombre}</span><span class="note">sin dato</span></div>`;
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-day"></i> Día hábil en curso</h3>
-      <p class="sub">Lo que va del día (aún abierto) contra el día del mes anterior y del mejor mes al que le faltaban los mismos días hábiles para el cierre</p></div>
+      <p class="sub">Lo que va del día (aún abierto) contra el día del mes anterior y del mejor mes al que le faltaban los mismos días hábiles para el cierre ·
+        contacto = gestiones contactadas de hoy (los tres tipos) hasta la hora actual, igual que "Hoy vs lo que viene del mes", y los otros meses a la misma hora</p></div>
     <div class="grid">${ITEMS.map(([k, t, ic, fmt]) => {
       const x = d[k];
       if (!x) return '';
-      return `<div class="dia c4"><div class="lbl"><i class="fas ${ic}"></i> ${t} · día ${x.dia} · faltan ${x.restantes}</div>
+      return `<div class="dia c4"><div class="lbl"><i class="fas ${ic}"></i> ${t} · día ${x.dia} · faltan ${x.restantes}${x.hora != null ? ` · hasta las ${x.hora}:00` : ''}</div>
         <div class="v num">${fmt(x.actual)}</div>${ref(x.anterior, 'Mes anterior', fmt)}${ref(x.mejor, 'Mejor mes', fmt)}</div>`;
     }).join('')}</div></div>`;
 }

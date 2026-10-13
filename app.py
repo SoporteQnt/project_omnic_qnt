@@ -6477,7 +6477,13 @@ def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
             if kpi == "ventas":
                 continue
             s = _ct.serie_grafica(filas_kpi, mes, largos, grupo, operador)
-            dia[kpi] = _ct.dia_en_curso(filas_kpi, mes, largos, s["mejor"], grupo, operador, s["dia_actual"])
+            if kpi == "contactos":
+                # Mismo total que "Hoy vs lo que viene del mes": gestiones contactadas de hoy hasta la hora actual.
+                meses_dia = {m: _ct.agregado_mes(client, m, hoy) for m in {_ct.mes_anterior(mes), s["mejor"]} if m}
+                meses_dia[mes] = agg
+                dia[kpi] = _ct.contacto_dia_en_curso(meses_dia, mes, hoy, ahora.hour, s["mejor"], grupo, operador)
+            else:
+                dia[kpi] = _ct.dia_en_curso(filas_kpi, mes, largos, s["mejor"], grupo, operador, s["dia_actual"])
     sh = _ct.resumen_semana_hora(_ct.semana_hora_mes(client, mes, hoy, refrescar), grupo, operador)
     sh_ant = _ct.resumen_semana_hora(_ct.semana_hora_mes(client, ant["mes"], hoy), grupo, operador)
     alertas = (_ct.alertas_diario(comp, grupos, hoy_prom, kpis, kpis_ant)
