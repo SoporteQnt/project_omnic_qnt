@@ -36,3 +36,6 @@ logs_*.json
 logs_*.csv
 reporte_*.html
 historico.csv
+
+# Caché local del generador de estrategias (estrategias.py)
+cache/
