@@ -18,9 +18,8 @@ Tipo de contacto (una fila por contacto × día: la última gestión contactada 
   - el primer día del mes en que se contactó al cliente es Nuevo_Localizado
     (si su Fecha_Primer_contacto es de este mes) o Contacto_Mes (si es anterior);
   - los demás días son Recontacto_Mes.
-  Contactos únicos del mes (KPI) = clientes del intradía con Fecha_Ultimo_contacto
-  dentro del mes; los otros meses, a los mismos días del cierre, salen de
-  Contactos_Dias_Habiles.
+  El contacto del mes y su cruce con otros meses a los mismos días del cierre
+  salen de Contactos_Dias_Habiles.
 
 Ventas = acuerdos: cada Fecha_Acuerdo_de_Pago__c_1 no nula cuenta 1 en su fecha
 (sin importar el pago). Cierres = pagos. Recaudo = valor de los pagos
@@ -738,32 +737,34 @@ def tabla_diaria(filas) -> list:
     return salida
 
 
-def contactados_mes(embudo_filas, grupo="", operador="") -> int:
-    """Clientes del intradía con Fecha_Ultimo_contacto en el mes."""
-    return sum(f["con"] for f in _filtrar(embudo_filas, grupo, operador))
-
-
 def acumulado_hasta(historico, m: str, dia: int, grupo="", operador="") -> int:
     """Contactos de Contactos_Dias_Habiles del mes m hasta su día hábil 'dia'."""
     return sum(f["v"] or 0 for f in _filtrar(historico, grupo, operador)
                if f["m"] == m and f["d"] is not None and int(f["d"]) <= dia)
 
 
-def comparativo(historico, mes: str, hoy: date, actual: int, grupo="", operador="",
-                habiles_de=dias_habiles) -> dict:
-    """Mes elegido (actual = contactados del intradía) vs mes anterior y vs mejor
-    mes del año con los mismos días hábiles antes del cierre, y vs el mejor mes
-    total. Los otros meses salen de Contactos_Dias_Habiles (historico: filas
-    m, d, o, g, v)."""
+def ultimo_dia_con_dato(historico, m: str) -> int:
+    return max((int(f["d"]) for f in historico if f["m"] == m and f["d"] is not None and f["v"]), default=0)
+
+
+def comparativo(historico, mes: str, hoy: date, grupo="", operador="", habiles_de=dias_habiles) -> dict:
+    """Contacto del mes elegido vs mes anterior y vs mejor mes del año con los
+    mismos días hábiles antes del cierre, y vs el mejor mes total. Todo sale de
+    Contactos_Dias_Habiles (historico: filas m, d, o, g, v). Como la tabla va con
+    rezago, el cruce se hace en el último día hábil con dato del mes elegido;
+    'restantes' sigue contando desde hoy."""
     ref = min(hoy, fin_mes(mes))
     hab = habiles_de(mes)
     pos = posicion_habil(hab, ref)
     restantes = len(hab) - pos
+    dia_dato = min(pos, ultimo_dia_con_dato(historico, mes)) or pos
+    restantes_cruce = len(hab) - dia_dato
+    actual = acumulado_hasta(historico, mes, dia_dato, grupo, operador)
     meses = {f["m"] for f in historico}
 
     def punto(m):
         hab_m = habiles_de(m)
-        k = len(hab_m) - restantes
+        k = len(hab_m) - restantes_cruce
         if m not in meses or k < 1:
             return None, None
         return acumulado_hasta(historico, m, k, grupo, operador), hab_m[k - 1].isoformat()
@@ -779,13 +780,15 @@ def comparativo(historico, mes: str, hoy: date, actual: int, grupo="", operador=
         tot = acumulado_hasta(historico, m, 99, grupo, operador)
         if mejor_total is None or tot > mejor_total["valor"]:
             mejor_total = {"mes": m, "valor": tot}
+    fecha_dato = hab[dia_dato - 1] if 1 <= dia_dato <= len(hab) else ref
     return {
-        "actual": actual, "fecha": ref.isoformat(), "fecha_cierre": hab[-1].isoformat() if hab else None,
+        "actual": actual, "fecha": fecha_dato.isoformat(), "fecha_cierre": hab[-1].isoformat() if hab else None,
         "dias_habiles": len(hab), "dia_habil": pos, "restantes": restantes,
+        "dia_dato": dia_dato, "restantes_cruce": restantes_cruce,
         "anterior": {"mes": ant, "valor": v_ant, "fecha": f_ant, "var": variacion(actual, v_ant)},
         "mejor_mismo_punto": mejor_punto and {**mejor_punto, "var": variacion(actual, mejor_punto["valor"])},
         "mejor_total": mejor_total and {**mejor_total, "var": variacion(actual, mejor_total["valor"])},
-        "proyeccion": round(actual / pos * len(hab)) if pos else None,
+        "proyeccion": round(actual / dia_dato * len(hab)) if dia_dato else None,
     }
 
 
@@ -815,11 +818,11 @@ def hoy_vs_promedio(filas, hoy: date, hora: int, habiles: list) -> dict | None:
     return salida
 
 
-def por_grupo(historico, embudo_filas, mes: str, hoy: date) -> list:
-    """Contactos únicos de cada grupo vs el mes anterior con los mismos días al cierre."""
+def por_grupo(historico, mes: str, hoy: date) -> list:
+    """Contacto de cada grupo vs el mes anterior con los mismos días al cierre."""
     salida = []
     for g in GRUPOS:
-        c = comparativo(historico, mes, hoy, contactados_mes(embudo_filas, grupo=g), grupo=g)
+        c = comparativo(historico, mes, hoy, grupo=g)
         salida.append({"grupo": g, "actual": c["actual"], "anterior": c["anterior"]["valor"],
                        "delta": c["actual"] - (c["anterior"]["valor"] or 0), "var": c["anterior"]["var"]})
     return salida
@@ -1128,20 +1131,21 @@ def alertas_diario(comp, grupos, hoy_prom, kpis, kpis_ant) -> list:
     var = comp["anterior"]["var"]
     if var is not None:
         n = nivel(var)
-        punto = f"a {comp['restantes']} días del cierre" if comp["restantes"] else "al cierre del mes"
+        r = comp["restantes_cruce"]
+        punto = f"a {r} días del cierre" if r else "al cierre del mes"
         dif = comp["actual"] - comp["anterior"]["valor"]
         sal.append(_alerta(n if n != "flat" else "good" if var >= 0 else "warn", "Diario",
-                           f"Contacto único {_f_pct(var)} ({_f_dif(dif)}) vs {comp['anterior']['mes']} {punto}",
-                           f"Van {_f_num(comp['actual'])} contactos únicos; el mes anterior, faltando los mismos "
-                           f"{comp['restantes']} días hábiles ({comp['anterior']['fecha']}), iba en "
-                           f"{_f_num(comp['anterior']['valor'])}."))
+                           f"Contacto {_f_pct(var)} ({_f_dif(dif)}) vs {comp['anterior']['mes']} {punto}",
+                           f"Al día hábil {comp['dia_dato']} ({comp['fecha']}, último dato de Contactos_Dias_Habiles) "
+                           f"van {_f_num(comp['actual'])} contactos; el mes anterior, faltando los mismos {r} días "
+                           f"hábiles ({comp['anterior']['fecha']}), iba en {_f_num(comp['anterior']['valor'])}."))
     mp = comp.get("mejor_mismo_punto")
     if mp and mp["var"] is not None and mp["var"] < UMBRAL_ATENCION:
         sal.append(_alerta(nivel(mp["var"]), "Diario",
                            f"{_f_pct(mp['var'])} ({_f_dif(comp['actual'] - mp['valor'])}) frente al mejor mes "
                            f"({mp['mes']}) al mismo punto",
-                           f"{mp['mes']} llevaba {_f_num(mp['valor'])} contactos únicos faltando los mismos días; "
-                           f"hoy van {_f_num(comp['actual'])}."))
+                           f"{mp['mes']} llevaba {_f_num(mp['valor'])} contactos faltando los mismos días; "
+                           f"este mes van {_f_num(comp['actual'])}."))
     if hoy_prom:
         for clave, nombre in (("nuevos", "nuevo localizado"), ("contacto_mes", "contacto mes"), ("total", "contacto total")):
             d = hoy_prom[clave]

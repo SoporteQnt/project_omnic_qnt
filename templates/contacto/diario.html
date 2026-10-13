@@ -71,8 +71,8 @@ function pintar() {
   const k = D.kpis, ka = D.kpis_anterior, c = D.comparativo;
   const filtro = [$grupo.value, $op.value].filter(Boolean).join(' · ') || 'Todos los operadores';
   let h = `<div class="page"><div class="grid">`;
-  h += tarjeta('Contactos únicos del mes', nf(c.actual),
-    `${delta(c.anterior.var)} ${dif(c.anterior.valor != null ? c.actual - c.anterior.valor : null)} vs ${mesCorto(c.anterior.mes)} con los mismos días al cierre`, true);
+  h += tarjeta('Contactos del mes', nf(c.actual),
+    `${delta(c.anterior.var)} ${dif(c.anterior.valor != null ? c.actual - c.anterior.valor : null)} vs ${mesCorto(c.anterior.mes)} con los mismos días al cierre · dato al ${fecha(c.fecha)}`, true);
   h += `<div class="panel kpi c3 cierre"><div class="lbl">Días hábiles para el cierre</div>
     <div class="val num">${c.restantes}</div>
     <div class="foot">Día hábil ${c.dia_habil} de ${c.dias_habiles} · cierre ${fecha(c.fecha_cierre)}</div></div>`;
@@ -85,10 +85,9 @@ function pintar() {
 
   // Comparativo: mes vs mes anterior vs mejor mes (mismo punto y total)
   const mp = c.mejor_mismo_punto, mt = c.mejor_total;
-  h += `<div class="panel"><div class="panel-head"><h3>Comparativo de contacto único · ${esc(filtro)}</h3>
-      <p class="sub">Mismos días hábiles antes del cierre (faltan ${c.restantes}) · lunes a sábado sin festivos ·
-        el mes elegido cuenta los clientes del intradía con último contacto en el mes; los otros meses, lo que llevaban acumulado
-        en Contactos_Dias_Habiles al día hábil equivalente</p></div>
+  h += `<div class="panel"><div class="panel-head"><h3>Comparativo de contacto · ${esc(filtro)}</h3>
+      <p class="sub">Contactos_Dias_Habiles acumulado · cruce en el último día con dato (día hábil ${c.dia_dato}, faltan ${c.restantes_cruce} para el cierre)
+        contra el día al que le faltaban los mismos días hábiles en cada mes · lunes a sábado sin festivos</p></div>
     <div class="comp">
       <div><span class="lbl">${nombreMes(D.mes)}</span><span class="v num">${nf(c.actual)}</span>
         <span class="n">al ${fecha(c.fecha)} · proyección del mes ${nf(c.proyeccion)}</span></div>
@@ -113,8 +112,8 @@ function pintar() {
   }
   // Por grupo
   const maxAbs = Math.max(1, ...D.por_grupo.map(g => Math.abs(g.delta)));
-  h += `<div class="panel ${D.hoy ? 'c7' : 'c12'}"><div class="panel-head"><h3>Contacto único por grupo</h3>
-      <p class="sub">Clientes del intradía con último contacto en el mes, contra lo que llevaba ${nombreMes(c.anterior.mes)} en Contactos_Dias_Habiles con los mismos días al cierre · todos los operadores</p></div>
+  h += `<div class="panel ${D.hoy ? 'c7' : 'c12'}"><div class="panel-head"><h3>Contacto por grupo</h3>
+      <p class="sub">Contactos_Dias_Habiles acumulado, contra lo que llevaba ${nombreMes(c.anterior.mes)} con los mismos días al cierre · todos los operadores</p></div>
     <div class="tbl-wrap"><table><thead><tr><th>Grupo</th><th>Actual</th><th>Mes anterior</th><th>Diferencia</th><th>Var.</th></tr></thead><tbody>
     ${D.por_grupo.map(g => `<tr><td>${esc(g.grupo)}</td><td>${nf(g.actual)}</td><td>${nf(g.anterior)}</td>
       <td><div class="bar-cell">${(g.delta > 0 ? '+' : '') + nf(g.delta)}<span class="b ${g.delta < 0 ? 'neg' : ''}" style="width:${Math.round(Math.abs(g.delta) / maxAbs * 80)}px"></span></div></td>
