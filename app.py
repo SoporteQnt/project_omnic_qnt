@@ -6458,18 +6458,17 @@ def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
     import contacto as _ct
     hoy = ahora.date()
     agg = _ct.agregado_mes(client, mes, hoy, refrescar)
-    emb = _ct.embudo_mes(client, mes, hoy, refrescar)
     series = _contacto_series(client, hoy, refrescar)
     historico = series["contactos"][0]
     filas = _ct._filtrar(agg, grupo, operador)
-    comp = _ct.comparativo(historico, mes, hoy, _ct.contactados_mes(emb, grupo, operador), grupo, operador)
+    comp = _ct.comparativo(historico, mes, hoy, grupo, operador)
     ant = comp["anterior"]
     kpis_ant = None
     if ant["fecha"]:
         kpis_ant = _ct.kpis_mes([f for f in _ct._filtrar(_ct.agregado_mes(client, ant["mes"], hoy), grupo, operador)
                                  if f["f"] <= ant["fecha"]])
     kpis = _ct.kpis_mes(filas)
-    grupos = _ct.por_grupo(historico, emb, mes, hoy)
+    grupos = _ct.por_grupo(historico, mes, hoy)
     hoy_prom = dia = None
     if mes == _ct.mes_de(hoy):
         hoy_prom = _ct.hoy_vs_promedio(filas, hoy, ahora.hour, _ct.dias_habiles(mes))
