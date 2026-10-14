@@ -6828,10 +6828,7 @@ def contacto_seguimiento_informe():
              "const r=await fetch('/api/contacto/seguimiento/informe/prueba',{method:'POST'});"
              "const d=await r.json().catch(()=>({error:'Respuesta no válida'}));"
              "m.textContent=d.error?d.error:'Enviado a '+d.enviado_a;this.disabled=false;};</script>")
-    return (f"<!doctype html><html lang='es'><head><meta charset='utf-8'>"
-            f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
-            f"<title>Informe del marcador</title></head><body style='margin:0;background:#f2f4f7'>"
-            f"{barra}{_im.html_informe(datos)}</body></html>")
+    return _im.documento_html(datos, antes=barra)
 
 
 @app.route("/api/contacto/seguimiento/informe.xlsx")
