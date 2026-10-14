@@ -5,31 +5,80 @@
 
 {% block extra_css %}
 <style>
-  .rp-card { max-width: 760px; }
-  .rp-estado { font-size: .9rem; margin-top: 14px; }
+  .rp-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .rp-filtros .form-group { margin: 0; }
+  .rp-filtros label { font-size: .8rem; margin-bottom: 2px; }
+  .rp-tabla-caja { max-height: 62vh; overflow: auto; border: 1px solid #e2e8f0; border-radius: 8px; }
+  .rp-tabla { font-size: .85rem; margin: 0; }
+  .rp-tabla thead th { position: sticky; top: 0; background: #f8fafc; z-index: 1; white-space: nowrap; }
+  .rp-tabla td { vertical-align: middle; }
+  .rp-nombre { min-width: 260px; }
+  .rp-num { text-align: right; white-space: nowrap; }
+  .rp-estado-fila { font-size: .78rem; white-space: nowrap; }
+  .rp-borrador td { opacity: .5; }
+  .rp-chip { font-size: .72rem; border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
+  .rp-chip-actual { background: #dbeafe; color: #1e40af; }
+  .rp-chip-anterior { background: #f1f5f9; color: #475569; }
   .d-none { display: none !important; }
   .small { font-size: .82rem; }
+  .ml-auto { margin-left: auto !important; }
 </style>
 {% endblock %}
 
 {% block content %}
 <div id="smsToastArea"></div>
 
-<div class="card card-outline card-primary rp-card" data-tipo="{{ tipo }}" id="rpCard">
-  <div class="card-header">
-    <h3 class="card-title"><i class="fas {{ reporte.icono }} mr-1"></i> Reporte de {{ reporte.titulo | lower }} por campaña</h3>
+<div class="card card-outline card-primary" data-tipo="{{ tipo }}" data-titulo="{{ reporte.titulo }}" id="rpCard">
+  <div class="card-header d-flex align-items-center">
+    <h3 class="card-title"><i class="fas {{ reporte.icono }} mr-1"></i> Campañas enviadas · reporte de {{ reporte.titulo | lower }}</h3>
+    <button type="button" class="btn btn-outline-secondary btn-sm ml-auto" id="rpRefrescar"><i class="fas fa-sync-alt"></i> Actualizar lista</button>
   </div>
   <div class="card-body">
-    <div class="form-group">
-      <label for="rpCampana">Campaña <span class="text-danger">*</span></label>
-      <select id="rpCampana" class="form-control">
-        <option value="">Cargando campañas…</option>
-      </select>
-      <small class="text-muted">Si no aparece, escribe su ID:</small>
-      <input id="rpCampanaId" class="form-control form-control-sm mt-1" type="number" min="1" placeholder="ID de la campaña" style="max-width: 200px;">
+    <div class="rp-filtros mb-3">
+      <div class="form-group">
+        <label for="rpDesde">Desde</label>
+        <input id="rpDesde" type="date" class="form-control form-control-sm">
+      </div>
+      <div class="form-group">
+        <label for="rpHasta">Hasta</label>
+        <input id="rpHasta" type="date" class="form-control form-control-sm">
+      </div>
+      <div class="form-group">
+        <label for="rpCuenta">Aplicativo</label>
+        <select id="rpCuenta" class="form-control form-control-sm">
+          <option value="">Los dos</option>
+          {% for clave, nombre in cuentas.items() %}<option value="{{ clave }}">{{ nombre }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-group" style="flex: 1; min-width: 200px;">
+        <label for="rpBuscar">Buscar por nombre o ID</label>
+        <input id="rpBuscar" class="form-control form-control-sm" placeholder="Ej: APOYO DIG, LIC DIG 2, 78">
+      </div>
+      <div class="form-group">
+        <div class="form-check">
+          <input id="rpBorradores" type="checkbox" class="form-check-input">
+          <label for="rpBorradores" class="form-check-label small">Ver borradores</label>
+        </div>
+      </div>
     </div>
-    <button type="button" class="btn btn-primary" id="rpGenerar"><i class="fas fa-file-excel"></i> Generar Excel</button>
-    <div class="rp-estado d-none" id="rpEstado"></div>
+
+    <div id="rpAvisos"></div>
+    <div class="small text-muted mb-2" id="rpConteo">Cargando campañas de los dos aplicativos…</div>
+
+    <div class="rp-tabla-caja">
+      <table class="table table-sm table-hover rp-tabla">
+        <thead>
+          <tr>
+            <th>Fecha envío</th><th>Aplicativo</th><th>ID</th><th class="rp-nombre">Campaña</th>
+            <th>Estado</th><th class="rp-num">Destinatarios</th><th>Reporte</th>
+          </tr>
+        </thead>
+        <tbody id="rpFilas">
+          <tr><td colspan="7" class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin"></i> Cargando…</td></tr>
+        </tbody>
+      </table>
+    </div>
+
     <p class="small text-muted mt-3 mb-0">
       Solo consulta la plataforma de email: no envía correos ni escribe en BigQuery.
       {% if tipo != 'enviados' %}Consulta cada contacto uno por uno, así que en campañas grandes puede tardar varios minutos.{% endif %}
@@ -46,7 +95,11 @@
 
   const $ = id => document.getElementById(id);
   const tipo = $('rpCard').dataset.tipo;
-  let consultando = null;
+  const NOMBRE_CUENTA = {};
+  Array.from($('rpCuenta').options).forEach(o => { if (o.value) NOMBRE_CUENTA[o.value] = o.textContent; });
+  let campanas = [];
+  // Estado de cada reporte por campaña ("cuenta:id"): {trabajoId, estado, texto}.
+  const trabajos = {};
 
   function showToast(message, type) {
     const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
@@ -68,77 +121,141 @@
     return data;
   }
 
-  function estado(html, clase) {
-    const el = $('rpEstado');
-    el.className = 'rp-estado alert alert-' + clase;
-    el.innerHTML = html;
-  }
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const sinTildes = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
-  async function cargarCampanas() {
-    const sel = $('rpCampana');
+  async function cargar(refrescar) {
+    $('rpConteo').textContent = 'Cargando campañas de los dos aplicativos…';
+    $('rpAvisos').innerHTML = '';
     try {
-      const data = await api('/api/email/reportes/campanas');
-      if (!data.success) throw new Error(data.message || 'No se pudieron cargar las campañas.');
-      sel.innerHTML = '<option value="">— Elige una campaña —</option>';
-      data.campanas.forEach(c => {
-        const op = document.createElement('option');
-        op.value = c.id;
-        op.textContent = `${c.id} · ${c.nombre || '(sin nombre)'}${c.estado ? ' · ' + c.estado : ''}${c.fecha ? ' · ' + c.fecha : ''}`;
-        // Un borrador no se ha enviado: la plataforma no tiene reporte (errorMsg_campaignNotFound).
-        if (c.estado === 'Draft') { op.disabled = true; op.textContent += ' (borrador, sin reporte)'; }
-        sel.appendChild(op);
+      const d = await api('/api/email/reportes/campanas' + (refrescar ? '?refrescar=1' : ''));
+      if (!d.success) throw new Error(d.message || 'No se pudieron cargar las campañas.');
+      campanas = d.campanas;
+      (d.avisos || []).forEach(a => {
+        const div = document.createElement('div');
+        div.className = 'alert alert-warning py-2 small';
+        div.textContent = a;
+        $('rpAvisos').appendChild(div);
       });
+      pintar();
     } catch (e) {
-      sel.innerHTML = '<option value="">No se pudieron cargar (usa el ID)</option>';
-      showToast(e.message, 'warning');
+      $('rpConteo').textContent = '';
+      $('rpFilas').innerHTML = '';
+      const div = document.createElement('div');
+      div.className = 'alert alert-danger py-2 small';
+      div.textContent = e.message + ' Pulsa "Actualizar lista" para intentar de nuevo.';
+      $('rpAvisos').appendChild(div);
     }
   }
 
-  async function revisar(trabajoId) {
+  function filtradas() {
+    const desde = $('rpDesde').value, hasta = $('rpHasta').value, cuenta = $('rpCuenta').value;
+    const buscar = sinTildes($('rpBuscar').value), borradores = $('rpBorradores').checked;
+    return campanas.filter(c => {
+      const dia = (c.fecha || '').slice(0, 10);
+      if (desde && dia < desde) return false;
+      if (hasta && dia > hasta) return false;
+      if (cuenta && c.cuenta !== cuenta) return false;
+      if (!borradores && c.estado === 'Draft') return false;
+      if (buscar && !sinTildes(c.nombre).includes(buscar) && String(c.id) !== buscar) return false;
+      return true;
+    });
+  }
+
+  function celdaReporte(c) {
+    const clave = c.cuenta + ':' + c.id;
+    const t = trabajos[clave];
+    if (c.estado === 'Draft') return '<span class="text-muted small">Borrador, sin reporte</span>';
+    if (t && t.estado === 'corriendo') {
+      return `<span class="rp-estado-fila text-info"><i class="fas fa-spinner fa-spin"></i> ${esc(t.texto)}</span>`;
+    }
+    let extra = '';
+    if (t && t.estado === 'listo') {
+      extra = `<a class="btn btn-success btn-xs btn-sm ml-1" href="/api/email/reportes/descargar/${t.trabajoId}" title="Descargar otra vez"><i class="fas fa-download"></i></a>
+               <div class="rp-estado-fila text-success">${esc(t.texto)}</div>`;
+    } else if (t) {
+      extra = `<div class="rp-estado-fila text-${t.estado === 'vacio' ? 'warning' : 'danger'}">${esc(t.texto)}</div>`;
+    }
+    return `<button type="button" class="btn btn-primary btn-sm" data-generar="${esc(clave)}"><i class="fas fa-file-excel"></i> Excel</button>${extra}`;
+  }
+
+  function pintar() {
+    const filas = filtradas();
+    const total = campanas.filter(c => $('rpBorradores').checked || c.estado !== 'Draft').length;
+    $('rpConteo').textContent = `${filas.length.toLocaleString('es-CO')} de ${total.toLocaleString('es-CO')} campañas`;
+    if (!filas.length) {
+      $('rpFilas').innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">Ninguna campaña coincide con los filtros.</td></tr>';
+      return;
+    }
+    $('rpFilas').innerHTML = filas.map(c => `
+      <tr class="${c.estado === 'Draft' ? 'rp-borrador' : ''}" data-fila="${esc(c.cuenta + ':' + c.id)}">
+        <td style="white-space:nowrap">${esc((c.fecha || '').slice(0, 16))}</td>
+        <td><span class="rp-chip rp-chip-${esc(c.cuenta)}">${esc(NOMBRE_CUENTA[c.cuenta] || c.cuenta)}</span></td>
+        <td>${esc(c.id)}</td>
+        <td class="rp-nombre">${esc(c.nombre)}</td>
+        <td>${esc(c.estado)}</td>
+        <td class="rp-num">${Number(c.destinatarios || 0).toLocaleString('es-CO')}</td>
+        <td class="rp-celda-reporte">${celdaReporte(c)}</td>
+      </tr>`).join('');
+  }
+
+  function repintarFila(clave) {
+    const fila = document.querySelector(`[data-fila="${CSS.escape(clave)}"] .rp-celda-reporte`);
+    const c = campanas.find(x => x.cuenta + ':' + x.id === clave);
+    if (fila && c) fila.innerHTML = celdaReporte(c);
+  }
+
+  async function revisar(clave) {
+    const t = trabajos[clave];
     try {
-      const d = await api('/api/email/reportes/estado/' + trabajoId);
+      const d = await api('/api/email/reportes/estado/' + t.trabajoId);
       if (!d.success) throw new Error(d.message);
       if (d.estado === 'corriendo') {
-        estado(`<i class="fas fa-spinner fa-spin"></i> Generando… ${d.segundos} s`, 'info');
-        consultando = setTimeout(() => revisar(trabajoId), 3000);
+        t.texto = `Generando… ${d.segundos} s`;
+        repintarFila(clave);
+        setTimeout(() => revisar(clave), 3000);
         return;
       }
-      $('rpGenerar').disabled = false;
+      t.estado = d.estado;
       if (d.estado === 'listo') {
-        estado(`<i class="fas fa-check-circle"></i> Listo: ${d.filas.toLocaleString('es-CO')} filas en ${d.segundos} s.
-                <a class="btn btn-success btn-sm ml-2" href="/api/email/reportes/descargar/${trabajoId}"><i class="fas fa-download"></i> Descargar Excel</a>`, 'success');
-        window.location.href = '/api/email/reportes/descargar/' + trabajoId;
+        t.texto = `${d.filas.toLocaleString('es-CO')} filas en ${d.segundos} s`;
+        window.location.href = '/api/email/reportes/descargar/' + t.trabajoId;
       } else if (d.estado === 'vacio') {
-        estado('<i class="fas fa-info-circle"></i> La campaña no tiene registros para este reporte.', 'warning');
+        t.texto = 'La campaña no tiene registros para este reporte.';
       } else {
-        estado('', 'danger');
-        $('rpEstado').textContent = 'Error: ' + (d.mensaje || 'no se pudo generar el reporte.');
+        t.texto = d.mensaje || 'No se pudo generar el reporte.';
       }
     } catch (e) {
-      $('rpGenerar').disabled = false;
-      estado('', 'danger');
-      $('rpEstado').textContent = e.message;
+      t.estado = 'error';
+      t.texto = e.message;
     }
+    repintarFila(clave);
   }
 
-  $('rpGenerar').addEventListener('click', async () => {
-    const id = parseInt($('rpCampanaId').value || $('rpCampana').value, 10);
-    if (!id || id < 1) { showToast('Elige una campaña o escribe su ID.', 'warning'); return; }
-    clearTimeout(consultando);
-    $('rpGenerar').disabled = true;
-    estado('<i class="fas fa-spinner fa-spin"></i> Iniciando…', 'info');
+  $('rpFilas').addEventListener('click', async ev => {
+    const boton = ev.target.closest('[data-generar]');
+    if (!boton) return;
+    const clave = boton.dataset.generar;
+    const [cuenta, id] = clave.split(':');
+    trabajos[clave] = { estado: 'corriendo', texto: 'Iniciando…' };
+    repintarFila(clave);
     try {
-      const d = await api(`/api/email/reportes/${tipo}/generar`, 'POST', { campaign_id: id });
+      const d = await api(`/api/email/reportes/${tipo}/generar`, 'POST', { cuenta: cuenta, campaign_id: parseInt(id, 10) });
       if (!d.success) throw new Error(d.message);
-      revisar(d.trabajo_id);
+      trabajos[clave].trabajoId = d.trabajo_id;
+      revisar(clave);
     } catch (e) {
-      $('rpGenerar').disabled = false;
-      estado('', 'danger');
-      $('rpEstado').textContent = e.message;
+      trabajos[clave] = { estado: 'error', texto: e.message };
+      repintarFila(clave);
+      showToast(e.message, 'danger');
     }
   });
 
-  cargarCampanas();
+  ['rpDesde', 'rpHasta', 'rpCuenta', 'rpBorradores'].forEach(id => $(id).addEventListener('change', pintar));
+  $('rpBuscar').addEventListener('input', pintar);
+  $('rpRefrescar').addEventListener('click', () => cargar(true));
+
+  cargar(false);
 })();
 </script>
 {% endraw %}
