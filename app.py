@@ -6820,10 +6820,17 @@ def contacto_seguimiento_informe():
              f"margin-bottom:12px;font-size:13px'><b>Vista previa del correo</b> · "
              f"<a href='/api/contacto/seguimiento/informe.xlsx?fecha={datos['dia']}'>Descargar el Excel adjunto</a> · "
              f"<a href='?fecha={datos['dia']}&refrescar=1'>Actualizar</a> · "
-             f"<a href='/contacto/seguimiento'>Volver a Seguimiento tareas</a></div>")
+             f"<a href='/contacto/seguimiento'>Volver a Seguimiento tareas</a> · "
+             f"<button type='button' id='prueba' style='font:inherit;cursor:pointer'>Enviarme una prueba</button> "
+             f"<span id='msg'></span></div>"
+             "<script>document.getElementById('prueba').onclick=async function(){this.disabled=true;"
+             "const m=document.getElementById('msg');m.textContent='Enviando…';"
+             "const r=await fetch('/api/contacto/seguimiento/informe/prueba',{method:'POST'});"
+             "const d=await r.json().catch(()=>({error:'Respuesta no válida'}));"
+             "m.textContent=d.error?d.error:'Enviado a '+d.enviado_a;this.disabled=false;};</script>")
     return (f"<!doctype html><html lang='es'><head><meta charset='utf-8'>"
             f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
-            f"<title>Informe del marcador</title></head><body style='margin:16px;background:#fff'>"
+            f"<title>Informe del marcador</title></head><body style='margin:0;background:#f2f4f7'>"
             f"{barra}{_im.html_informe(datos)}</body></html>")
 
 
@@ -6839,6 +6846,58 @@ def contacto_seguimiento_informe_excel():
     return send_file(io.BytesIO(_im.excel_informe(datos)), as_attachment=True,
                      download_name=f"informe_marcador_{datos['dia']}_{datos['generado'][11:].replace(':', '')}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/contacto/seguimiento/informe/prueba", methods=["POST"])
+def contacto_seguimiento_informe_prueba():
+    """Envía el informe solo al correo de la cuenta de Gmail (usuario), para revisarlo."""
+    import backend as _be
+    import informe_marcador as _im
+    cfg = _im.leer_config_gmail(_be.load_config())
+    try:
+        datos = _im.obtener_informe(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date(), datetime.now(COLOMBIA_TZ))
+        _im.enviar_informe(datos, cfg, [cfg["usuario"]] if cfg["usuario"] else [])
+    except Exception as e:
+        logger.exception("Informe del marcador: no se pudo enviar la prueba")
+        return jsonify({"error": f"No se pudo enviar: {e}"}), 400
+    log_activity(f"📧 Informe del marcador: prueba enviada a {cfg['usuario']}")
+    return jsonify({"ok": True, "enviado_a": cfg["usuario"]})
+
+
+def informe_marcador_programado():
+    """Cada hora (minuto 5): envía el informe a los destinatarios de la sección
+    "gmail" de config.json si está activo y es un día y hora de los configurados.
+    Se lee config.json en cada corrida: cambiar destinatarios u horario no pide reiniciar."""
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import informe_marcador as _im
+    if es_copia_prueba():
+        return
+    cfg = _im.leer_config_gmail(_be.load_config())
+    ahora = datetime.now(COLOMBIA_TZ)
+    if not cfg["activo"] or not cfg["destinatarios"] or ahora.weekday() not in cfg["dias"] \
+            or ahora.hour not in cfg["horas"]:
+        return
+    try:
+        datos = _im.obtener_informe(get_bigquery_client(), ahora.date(), ahora, refrescar=True)
+        if not datos["totales"]["activas"]:
+            log_task("📧 Informe del marcador: sin campañas activas en la última hora, no se envía")
+            return
+        _im.enviar_informe(datos, cfg, cfg["destinatarios"])
+        log_task(f"📧 Informe del marcador enviado a {len(cfg['destinatarios'])} destinatario(s)")
+    except Exception as e:
+        logger.exception(f"Informe del marcador: no se pudo enviar: {e}")
+
+
+scheduler.add_job(
+    informe_marcador_programado,
+    trigger=CronTrigger(minute=5, timezone=COLOMBIA_TZ),
+    id="informe_marcador_hora",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=600,
+)
 
 
 @app.route("/api/contacto/seguimiento", methods=["POST"])
