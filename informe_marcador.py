@@ -676,8 +676,9 @@ def leer_config_gmail(config: dict) -> dict:
     return g
 
 
-def enviar_informe(d: dict, cfg: dict, destinatarios: list) -> None:
-    """Envía el informe (HTML + texto + Excel) desde la cuenta de Gmail."""
+def enviar_informe(d: dict, cfg: dict, destinatarios: list, sufijo_asunto: str = "") -> None:
+    """Envía el informe (HTML + texto + Excel) desde la cuenta de Gmail.
+    sufijo_asunto: texto al final del asunto (p. ej. "(PRUEBA)")."""
     if not cfg.get("usuario") or not cfg.get("clave_app"):
         raise ValueError('Falta la sección "gmail" (usuario y clave_app) en config.json')
     if not destinatarios:
@@ -685,7 +686,8 @@ def enviar_informe(d: dict, cfg: dict, destinatarios: list) -> None:
     T = d["totales"]
     msg = EmailMessage()
     msg["Subject"] = (f"Campañas del marcador {d['generado'][11:]} · Mover ya {T['cuenta']['Mover ya']} · "
-                      f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}")
+                      f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}"
+                      + (f" {sufijo_asunto}" if sufijo_asunto else ""))
     msg["From"] = cfg.get("remitente") or cfg["usuario"]
     msg["To"] = ", ".join(destinatarios)
     msg.set_content(texto_informe(d))
