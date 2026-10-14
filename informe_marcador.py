@@ -58,7 +58,7 @@ def operacion(operador: str) -> str:
     o = (operador or "").strip().upper()
     if o.startswith("DIGITAL"):
         return "DIGITAL"
-    if o in SATELITES:
+    if o in SATELITES or o.startswith("MORACERO"):
         return "SATELITES"
     if "MANT" in o:
         return "MANTENIMIENTO"
