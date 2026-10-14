@@ -666,3 +666,21 @@ class TareaSeguimiento(db.Model):
             "creada": fecha(self.creada), "desde": fecha(self.desde), "hasta": fecha(self.hasta),
             "registros": self.registros or 0, "p_esperado": self.p_esperado,
         }
+
+
+class AvisoInformeMarcador(db.Model):
+    """
+    Veces que el informe del marcador (informe_marcador.py) avisó "Mover ya"
+    de una campaña en el día: una fila por día × CodCampanna. Solo cuentan los
+    envíos programados (no la vista previa ni las pruebas) y una vez por hora
+    ('ultima' guarda la hora del último aviso contado).
+    """
+    __tablename__ = 'avisos_informe_marcador'
+    __table_args__ = (db.UniqueConstraint('dia', 'campana', name='uq_aviso_dia_campana'),)
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    dia = db.Column(db.Date, nullable=False)
+    campana = db.Column(db.String(30), nullable=False)
+    nombre = db.Column(db.String(200), nullable=True)
+    veces = db.Column(db.Integer, default=0, nullable=False)
+    ultima = db.Column(db.DateTime, nullable=True)   # Colombia, sin zona

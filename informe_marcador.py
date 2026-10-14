@@ -152,6 +152,28 @@ def _resumir(filas: list, contestacion: dict) -> dict:
     return tot
 
 
+# Semáforo de avisos: cuántas veces en el día el correo programado avisó "Mover
+# ya" de una campaña (tabla avisos_informe_marcador en app.db, la guarda app.py
+# solo al enviar). Al llegar a MAX_AVISOS la campaña queda resaltada el resto
+# del día, aunque después cambie de estado o deje de marcar.
+MAX_AVISOS = 4
+
+
+def aplicar_avisos(d: dict, previos: dict) -> list:
+    """Pone en cada fila 'avisos' (los del día + este informe si es Mover ya y
+    está activa) y 'resaltada'. previos: {CodCampanna: veces ya avisadas}.
+    Devuelve las campañas que este informe avisa (para guardarlas al enviar)."""
+    nuevos = []
+    for f in d["filas"]:
+        nuevo = f["activa"] and f["seccion"] == "Mover ya"
+        if nuevo:
+            nuevos.append(f)
+        f["avisos"] = previos.get(f["campana"], 0) + (1 if nuevo else 0)
+        f["resaltada"] = f["avisos"] >= MAX_AVISOS
+    d["resaltadas"] = [f for f in d["filas"] if f["resaltada"]]
+    return nuevos
+
+
 # "Lo que está funcionando": las mejores campañas del día de cada tipo en todas
 # las operaciones (activas o ya terminadas), para que cada director vea qué
 # replicar. Solo entran con volumen suficiente y por encima de su tipo.
@@ -296,7 +318,9 @@ CSS = """
 .box{background:#fff;border:1px solid #eaecf0;border-radius:10px;width:100%}
 .hd{padding:12px 14px;background:#fcfcfd;border-bottom:1px solid #eaecf0;border-radius:10px 10px 0 0}
 .fin{padding:10px 14px;font-size:12px;color:#667085}
-.tp{border-radius:10px;padding:14px 18px;color:#fff}
+.sm{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:2px;background:#eaecf0}
+.sm1{background:#d92d20}
+.t tr.hl td{background:#fef3f2;border-bottom:1px solid #fecdca}.tp{border-radius:10px;padding:14px 18px;color:#fff}
 .tp1{font-size:19px;font-weight:700}
 .tp2{font-size:12px;color:#eaecf0}
 """
@@ -343,10 +367,33 @@ def _comparar_puntos(valor, ref) -> str:
     return "up" if valor - ref >= dm.UMBRAL_PUNTOS else "dn" if ref - valor >= dm.UMBRAL_PUNTOS else ""
 
 
+def _semaforo(avisos: int) -> str:
+    """Cuadritos de avisos "Mover ya" del día (se llenan hasta MAX_AVISOS)."""
+    if not avisos:
+        return ""
+    cuadros = "".join(f"<span class='sm{' sm1' if i < avisos else ''}'></span>" for i in range(MAX_AVISOS))
+    texto = f"{avisos} avisos" if avisos != 1 else "1 aviso"
+    return f"<div style='margin-top:5px;white-space:nowrap'>{cuadros} <span class='s'>{texto}</span></div>"
+
+
+def _que_hacer(f: dict) -> str:
+    if f["activa"]:
+        return f["que_hacer"]
+    return f"Sin llamadas desde las {f['ultima']}; avisada {f.get('avisos', 0)} veces para mover hoy."
+
+
+def _clase_fila(f: dict, i: int) -> str:
+    clases = (["hl"] if f.get("resaltada") else []) + (["z"] if i % 2 else [])
+    return f" class='{' '.join(clases)}'" if clases else ""
+
+
 def _celdas_comunes(f: dict, color: str) -> str:
     sub = " · ".join(x for x in (f["operador"], str(f["campana"])) if x)
-    return (f"<td>{_etiqueta(f['seccion'])}</td>"
-            f"<td class='n'><b>{escape(f['nombre'])}</b><br><span class='s'>{escape(sub)}</span></td>"
+    alerta = (f"<div class='s dn' style='font-weight:700'>{MAX_AVISOS}+ avisos sin moverse</div>"
+              if f.get("resaltada") else "")
+    borde = " style='border-left:4px solid #d92d20'" if f.get("resaltada") else ""
+    return (f"<td{borde}>{_etiqueta(f['seccion'])}{_semaforo(f.get('avisos', 0))}</td>"
+            f"<td class='n'><b>{escape(f['nombre'])}</b><br><span class='s'>{escape(sub)}</span>{alerta}</td>"
             f"<td class='nw'>{f['desde']} – {f['ultima'] or '…'}</td>"
             f"<td class='nw'>{_pc(f['avance'], 0)}<span class='s'> · {_n(f['marcados'])}/{_n(f['base'])}</span>"
             f"{_barra(f['avance'], 100, color)}</td>")
@@ -359,13 +406,13 @@ def _tabla_predictivo(filas: list, color: str) -> str:
          "· transferidos</span></th><th>Qué hacer</th></tr>"]
     for i, f in enumerate(filas):
         h.append(
-            f"<tr{' class=z' if i % 2 else ''}>{_celdas_comunes(f, color)}"
+            f"<tr{_clase_fila(f, i)}>{_celdas_comunes(f, color)}"
             f"<td class='nw'><b class='{_comparar(f['contactabilidad'], f['referencia'])}' style='font-size:14px'>"
             f"{_fr(f['contactabilidad'])}</b> <span class='g'>({_fr(f['referencia'])})</span></td>"
             f"<td><b>{_n(f['efectivos'])}</b><br><span class='s'>de {_n(f['registros'])}</span></td>"
             f"<td class='c'><b>{_n(f['acuerdos'])}</b></td>"
             f"<td class='nw g'>{_pc(f['pct_contestacion'])}<br><span class='s'>{_n(f['transferidos'])} al agente"
-            f"</span></td><td class='q'>{escape(f['que_hacer'])}</td></tr>")
+            f"</span></td><td class='q'>{escape(_que_hacer(f))}</td></tr>")
     h.append("</table>")
     return "".join(h)
 
@@ -376,7 +423,7 @@ def _tabla_ivr(filas: list, color: str) -> str:
          "<th>Sin contacto</th><th>Positivos IVR</th><th>Acuerdos</th><th>Qué hacer</th></tr>"]
     for i, f in enumerate(filas):
         h.append(
-            f"<tr{' class=z' if i % 2 else ''}>{_celdas_comunes(f, color)}"
+            f"<tr{_clase_fila(f, i)}>{_celdas_comunes(f, color)}"
             f"<td class='nw'><b class='{_comparar_puntos(f['pct_contestacion'], f['pct_contestacion_tipo'])}' "
             f"style='font-size:14px'>{_pc(f['pct_contestacion'])}</b> "
             f"<span class='g'>({_pc(f['pct_contestacion_tipo'])})</span></td>"
@@ -384,7 +431,7 @@ def _tabla_ivr(filas: list, color: str) -> str:
             f"<br>desconectado {_pc(f['pct_desconectado'], 0)}</td>"
             f"<td class='nw'><b>{_n(f['positivos_ivr'])}</b><br><span class='s'>{_pc(f['pct_positivos'])} de "
             f"marcados</span></td>"
-            f"<td class='c'><b>{_n(f['acuerdos'])}</b></td><td class='q'>{escape(f['que_hacer'])}</td></tr>")
+            f"<td class='c'><b>{_n(f['acuerdos'])}</b></td><td class='q'>{escape(_que_hacer(f))}</td></tr>")
     h.append("</table>")
     return "".join(h)
 
@@ -408,6 +455,37 @@ def _regla(pred: bool) -> str:
 def _cuentas(cu: dict) -> str:
     partes = [_etiqueta(s, f"{s} {cu[s]}") for s in ("Mover ya", "Revisar", "Reforzar") if cu[s]]
     return " ".join(partes) or "<span class='s'>sin alertas</span>"
+
+
+def _resaltadas_op(d: dict, op: str) -> str:
+    n = sum(1 for f in d.get("resaltadas", []) if f["operacion"] == op)
+    return (f" <span class='p' style='background:#d92d20;color:#fff'>{n} con {MAX_AVISOS}+ avisos</span>"
+            if n else "")
+
+
+def _bloque_resaltadas(d: dict) -> str:
+    """Campañas con MAX_AVISOS o más avisos "Mover ya" hoy (quedan aquí todo el día)."""
+    filas = d.get("resaltadas") or []
+    if not filas:
+        return ""
+    h = ["<tr><td style='padding:14px 0 0'><table cellpadding='0' cellspacing='0' width='100%' "
+         "style='background:#fef3f2;border:1px solid #fecdca;border-left:6px solid #d92d20;border-radius:10px'>"
+         "<tr><td style='padding:12px 14px'><div style='font-size:15px;font-weight:700;color:#b42318'>"
+         f"Avisadas {MAX_AVISOS} veces o más para mover ({len(filas)})</div>"
+         "<div class='s' style='margin-bottom:6px'>Siguen sin moverse después de varios avisos; quedan aquí el "
+         "resto del día.</div><table class='t' cellpadding='0' cellspacing='0'>"]
+    for f in sorted(filas, key=lambda f: (-f["avisos"], OPERACIONES.index(f["operacion"]))):
+        valor = (f"contactabilidad {_fr(f['contactabilidad'])} (su tipo {_fr(f['referencia'])})"
+                 if es_predictivo(f["tipo"]) else
+                 f"contestación {_pc(f['pct_contestacion'])} (su tipo {_pc(f['pct_contestacion_tipo'])})")
+        estado = "marcando" if f["activa"] else f"sin llamadas desde {f['ultima']}"
+        h.append(f"<tr><td class='nw'>{_semaforo(f['avisos'])}</td>"
+                 f"<td><span class='p' style='background:{COLOR_OPERACION[f['operacion']]};color:#fff'>"
+                 f"{f['operacion']}</span></td><td class='n'><b>{escape(f['nombre'])}</b><br><span class='s'>"
+                 f"{NOMBRE_TIPO.get(f['tipo'], f['tipo'])} · {f['campana']}</span></td>"
+                 f"<td class='nw'>{valor}</td><td class='nw s'>{estado}</td></tr>")
+    h.append("</table></td></tr></table></td></tr>")
+    return "".join(h)
 
 
 def _funcionando(d: dict) -> str:
@@ -503,7 +581,7 @@ def html_informe(d: dict) -> str:
          _tarjeta("IVR contestación", _pc(I["pct_contestacion"]),
                   f"{_n(I['marcados'])} marcados · {_n(I['positivos_ivr'])} positivos", COLOR_TIPO["Audio"]),
          _tarjeta("Acuerdos", _n(T["acuerdos"]), "desde el día de carga", "#12b76a"),
-         "</tr></table></td></tr>", _funcionando(d),
+         "</tr></table></td></tr>", _bloque_resaltadas(d), _funcionando(d),
          "<tr><td style='padding:14px 0 0'><div style='font-size:15px;font-weight:700;margin-bottom:6px'>"
          "Resumen por operación</div>", _resumen(d), "</td></tr>"]
     for o in d["operaciones"]:
@@ -512,13 +590,15 @@ def html_informe(d: dict) -> str:
                  f"<td class='tp' style='background:{col}'><div class='tp1'>{op} "
                  f"<span style='font-weight:400;font-size:14px'>· {_n(o['activas'])} activas de "
                  f"{_n(o['campanas'])} · {_n(o['efectivos'])} contactos · {_n(o['acuerdos'])} acuerdos</span></div>"
-                 f"<div style='margin-top:6px'>{_cuentas(o['cuenta'])}</div></td></tr></table></td></tr>")
+                 f"<div style='margin-top:6px'>{_cuentas(o['cuenta'])}{_resaltadas_op(d, op)}</div>"
+                 f"</td></tr></table></td></tr>")
         for tp in o["tipos"]:
             tipo, pred = tp["tipo"], tp["predictivo"]
             r = ref[tipo]
             del_tp = [f for f in d["filas"] if f["operacion"] == op and f["tipo"] == tipo]
-            activas = [f for f in del_tp if f["activa"]]
-            quietas = [f for f in del_tp if not f["activa"]]
+            # Las resaltadas (MAX_AVISOS o más) siguen en la tabla aunque dejen de marcar.
+            activas = [f for f in del_tp if f["activa"] or f.get("resaltada")]
+            quietas = [f for f in del_tp if not (f["activa"] or f.get("resaltada"))]
             val = (f"contactabilidad {_fr(tp['contactabilidad'])} (su tipo {_fr(r['contactabilidad'])})" if pred
                    else f"contestación {_pc(tp['pct_contestacion'])} (su tipo {_pc(r['pct_contestacion'])})")
             h.append(f"<tr><td style='padding:10px 0 0'><table class='box' cellpadding='0' cellspacing='0'>"
@@ -563,8 +643,10 @@ def texto_informe(d: dict) -> str:
     T = d["totales"]
     lineas = [f"Campañas del marcador · {d['generado']}",
               f"Activas {T['activas']} de {T['campanas']} · Mover ya {T['cuenta']['Mover ya']} · "
-              f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}", "",
-              "LO QUE ESTÁ FUNCIONANDO"]
+              f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}", ""]
+    for f in d.get("resaltadas") or []:
+        lineas.append(f"  ¡{f['avisos']} AVISOS SIN MOVERSE! {f['operacion']} · {f['nombre']}")
+    lineas += ["", "LO QUE ESTÁ FUNCIONANDO"]
     for g in d["funcionando"]:
         for f in g["campanas"]:
             veces = f"{f['veces']:.1f}".replace(".", ",")
@@ -591,7 +673,7 @@ def excel_informe(d: dict) -> bytes:
             "positivos_ivr": "Positivos IVR", "pct_positivos": "% Positivos", "transferidos": "Transferidos",
             "registros": "Registros", "gestionados": "Gestionados", "efectivos": "Contactos efectivos",
             "contactabilidad": "% Contactabilidad", "referencia": "% Contactabilidad tipo",
-            "acuerdos": "Acuerdos", "que_hacer": "Qué hacer"}
+            "acuerdos": "Acuerdos", "avisos": "Avisos Mover ya hoy", "que_hacer": "Qué hacer"}
     df = pd.DataFrame(d["filas"], columns=list(cols)).rename(columns=cols)
     for c in ("% Contactabilidad", "% Contactabilidad tipo"):
         df[c] = (df[c] * 100).round(2)
