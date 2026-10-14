@@ -152,6 +152,45 @@ def _resumir(filas: list, contestacion: dict) -> dict:
     return tot
 
 
+# "Lo que está funcionando": las mejores campañas del día de cada tipo en todas
+# las operaciones (activas o ya terminadas), para que cada director vea qué
+# replicar. Solo entran con volumen suficiente y por encima de su tipo.
+MAX_FUNCIONANDO = 3
+MIN_REGISTROS_FUNCIONANDO = 300   # predictivo: registros de la campaña
+
+
+def lo_que_funciona(filas: list, tipos: list) -> list:
+    """[{tipo, predictivo, referencia, campanas: [fila + 'veces']}] por tipo.
+    Predictivo: contactabilidad ≥ SEG_BUENA de su tipo, ≥ MIN_REGISTROS y ≥
+    SEG_MIN_MINUTOS marcando; IVR: contestación ≥ UMBRAL_PUNTOS sobre su tipo
+    con ≥ MIN_MARCADOS_DECISION marcados. Orden: veces su tipo."""
+    salida = []
+    for tp in tipos:
+        pred = tp["predictivo"]
+        ref = tp["contactabilidad"] if pred else tp["pct_contestacion"]
+        if not ref:
+            continue
+        mejores = []
+        for f in filas:
+            if f["tipo"] != tp["tipo"]:
+                continue
+            if pred:
+                ok = (f["registros"] >= MIN_REGISTROS_FUNCIONANDO and f["minutos"] >= ct.SEG_MIN_MINUTOS
+                      and f["contactabilidad"] is not None and f["contactabilidad"] >= ref * ct.SEG_BUENA)
+                valor = f["contactabilidad"]
+            else:
+                ok = (f["marcados"] >= dm.MIN_MARCADOS_DECISION and f["pct_contestacion"] is not None
+                      and f["pct_contestacion"] - ref >= dm.UMBRAL_PUNTOS)
+                valor = f["pct_contestacion"]
+            if ok:
+                mejores.append({**f, "veces": valor / ref})
+        mejores.sort(key=lambda f: -f["veces"])
+        if mejores:
+            salida.append({"tipo": tp["tipo"], "predictivo": pred, "referencia": ref,
+                           "campanas": mejores[:MAX_FUNCIONANDO]})
+    return salida
+
+
 def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: datetime) -> dict:
     """Filas por campaña con su acción, totales y la estructura tipo → operación.
     tareas/medidas: de contacto.medir_marcador; contestacion: de leer_contestacion."""
@@ -187,7 +226,7 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
             "transferidos": c.get("transferidos") or 0,
             "registros": t["registros"], "gestionados": t["gestionados"], "efectivos": t["efectivos"],
             "acuerdos": t["acuerdos"], "contactabilidad": t["contactabilidad"], "referencia": t["referencia"],
-            "que_hacer": que_hacer,
+            "que_hacer": que_hacer, "minutos": t["minutos"],
         })
     filas.sort(key=lambda f: (OPERACIONES.index(f["operacion"]), _orden_tipo(f["tipo"]), f["tipo"],
                               ACCIONES.index(f["seccion"]), -f["registros"]))
@@ -207,6 +246,7 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
         operaciones.append({"operacion": o, **_resumir(de_op, contestacion), "tipos": sub})
     ivr = [f for f in filas if not es_predictivo(f["tipo"])]
     return {"filas": filas, "totales": _resumir(filas, contestacion), "tipos": tipos, "operaciones": operaciones,
+            "funcionando": lo_que_funciona(filas, tipos),
             "pred_contacto": _resumir([f for f in filas if f["tipo"] == PRED_CONTACTO], contestacion),
             "pred_localizacion": _resumir([f for f in filas if f["tipo"] == PRED_LOCALIZACION], contestacion),
             "ivr": _resumir(ivr, contestacion),
@@ -370,6 +410,42 @@ def _cuentas(cu: dict) -> str:
     return " ".join(partes) or "<span class='s'>sin alertas</span>"
 
 
+def _funcionando(d: dict) -> str:
+    """Las mejores campañas de cada tipo en todas las operaciones."""
+    if not d["funcionando"]:
+        return ""
+    h = ["<tr><td style='padding:14px 0 0'><div style='font-size:15px;font-weight:700;margin-bottom:2px'>"
+         "Lo que está funcionando hoy</div><div class='s' style='margin-bottom:6px'>Las mejores campañas de cada tipo "
+         "en todas las operaciones: estrategias para replicar.</div>"
+         "<table class='t box' cellpadding='0' cellspacing='0'><tr><th>Campaña</th><th>Operación</th>"
+         "<th>Resultado</th><th>Volumen</th><th>Acuerdos</th><th>Estado</th></tr>"]
+    for g in d["funcionando"]:
+        pred = g["predictivo"]
+        ref = _fr(g["referencia"]) if pred else _pc(g["referencia"])
+        h.append(f"<tr class='th'><td colspan='6' style='color:{COLOR_TIPO.get(g['tipo'], '#344054')}'>"
+                 f"{NOMBRE_TIPO.get(g['tipo'], g['tipo'])} <span class='g' style='font-weight:400'>· su tipo "
+                 f"{ref} de {'contactabilidad' if pred else 'contestación'}</span></td></tr>")
+        for f in g["campanas"]:
+            col = COLOR_OPERACION[f["operacion"]]
+            if pred:
+                res = _fr(f["contactabilidad"])
+                vol = f"{_n(f['efectivos'])} contactos de {_n(f['registros'])}"
+            else:
+                res = _pc(f["pct_contestacion"])
+                vol = f"{_n(f['positivos_ivr'])} positivos de {_n(f['marcados'])} marcados"
+            estado = "marcando" if f["activa"] else f"terminó {f['ultima']}"
+            veces = f"{f['veces']:.1f}".replace(".", ",")
+            h.append(f"<tr><td class='n'><b>{escape(f['nombre'])}</b><br><span class='s'>"
+                     f"{escape(f['operador'])} · {f['campana']}</span></td>"
+                     f"<td><span class='p' style='background:{col};color:#fff'>{f['operacion']}</span></td>"
+                     f"<td class='nw'><b class='up' style='font-size:14px'>{res}</b> "
+                     f"<span class='s'>{veces} veces su tipo</span></td>"
+                     f"<td class='nw s'>{vol}</td><td class='c'><b>{_n(f['acuerdos'])}</b></td>"
+                     f"<td class='nw s'>{estado}</td></tr>")
+    h.append("</table></td></tr>")
+    return "".join(h)
+
+
 def _resumen(d: dict) -> str:
     """Una fila por operación (con lo que tiene que mover) y por tipo dentro."""
     h = ["<table class='t box' cellpadding='0' cellspacing='0'><tr>"]
@@ -427,7 +503,7 @@ def html_informe(d: dict) -> str:
          _tarjeta("IVR contestación", _pc(I["pct_contestacion"]),
                   f"{_n(I['marcados'])} marcados · {_n(I['positivos_ivr'])} positivos", COLOR_TIPO["Audio"]),
          _tarjeta("Acuerdos", _n(T["acuerdos"]), "desde el día de carga", "#12b76a"),
-         "</tr></table></td></tr>",
+         "</tr></table></td></tr>", _funcionando(d),
          "<tr><td style='padding:14px 0 0'><div style='font-size:15px;font-weight:700;margin-bottom:6px'>"
          "Resumen por operación</div>", _resumen(d), "</td></tr>"]
     for o in d["operaciones"]:
@@ -487,7 +563,14 @@ def texto_informe(d: dict) -> str:
     T = d["totales"]
     lineas = [f"Campañas del marcador · {d['generado']}",
               f"Activas {T['activas']} de {T['campanas']} · Mover ya {T['cuenta']['Mover ya']} · "
-              f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}", ""]
+              f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}", "",
+              "LO QUE ESTÁ FUNCIONANDO"]
+    for g in d["funcionando"]:
+        for f in g["campanas"]:
+            veces = f"{f['veces']:.1f}".replace(".", ",")
+            lineas.append(f"  {NOMBRE_TIPO.get(g['tipo'], g['tipo'])} · {f['operacion']} · {f['nombre']} "
+                          f"({veces} veces su tipo)")
+    lineas.append("")
     for o in d["operaciones"]:
         lineas.append(o["operacion"])
         for f in d["filas"]:
