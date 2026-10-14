@@ -389,8 +389,13 @@ def _clase_fila(f: dict, i: int) -> str:
 
 def _celdas_comunes(f: dict, color: str) -> str:
     sub = " · ".join(x for x in (f["operador"], str(f["campana"])) if x)
-    alerta = (f"<div class='s dn' style='font-weight:700'>{MAX_AVISOS}+ avisos sin moverse</div>"
-              if f.get("resaltada") else "")
+    alerta = ""
+    if f.get("resaltada"):
+        # Queda resaltada todo el día; si después mejoró, se dice.
+        alerta = (f"<div class='s dn' style='font-weight:700'>{MAX_AVISOS}+ avisos sin moverse</div>"
+                  if f["accion"] == "Mover ya" else
+                  f"<div class='s' style='font-weight:700'><span class='dn'>{MAX_AVISOS}+ avisos hoy</span> · "
+                  f"<span class='up'>ya no está para mover</span></div>")
     borde = " style='border-left:4px solid #d92d20'" if f.get("resaltada") else ""
     return (f"<td{borde}>{_etiqueta(f['seccion'])}{_semaforo(f.get('avisos', 0))}</td>"
             f"<td class='n'><b>{escape(f['nombre'])}</b><br><span class='s'>{escape(sub)}</span>{alerta}</td>"
@@ -461,31 +466,6 @@ def _resaltadas_op(d: dict, op: str) -> str:
     n = sum(1 for f in d.get("resaltadas", []) if f["operacion"] == op)
     return (f" <span class='p' style='background:#d92d20;color:#fff'>{n} con {MAX_AVISOS}+ avisos</span>"
             if n else "")
-
-
-def _bloque_resaltadas(d: dict) -> str:
-    """Campañas con MAX_AVISOS o más avisos "Mover ya" hoy (quedan aquí todo el día)."""
-    filas = d.get("resaltadas") or []
-    if not filas:
-        return ""
-    h = ["<tr><td style='padding:14px 0 0'><table cellpadding='0' cellspacing='0' width='100%' "
-         "style='background:#fef3f2;border:1px solid #fecdca;border-left:6px solid #d92d20;border-radius:10px'>"
-         "<tr><td style='padding:12px 14px'><div style='font-size:15px;font-weight:700;color:#b42318'>"
-         f"Avisadas {MAX_AVISOS} veces o más para mover ({len(filas)})</div>"
-         "<div class='s' style='margin-bottom:6px'>Siguen sin moverse después de varios avisos; quedan aquí el "
-         "resto del día.</div><table class='t' cellpadding='0' cellspacing='0'>"]
-    for f in sorted(filas, key=lambda f: (-f["avisos"], OPERACIONES.index(f["operacion"]))):
-        valor = (f"contactabilidad {_fr(f['contactabilidad'])} (su tipo {_fr(f['referencia'])})"
-                 if es_predictivo(f["tipo"]) else
-                 f"contestación {_pc(f['pct_contestacion'])} (su tipo {_pc(f['pct_contestacion_tipo'])})")
-        estado = "marcando" if f["activa"] else f"sin llamadas desde {f['ultima']}"
-        h.append(f"<tr><td class='nw'>{_semaforo(f['avisos'])}</td>"
-                 f"<td><span class='p' style='background:{COLOR_OPERACION[f['operacion']]};color:#fff'>"
-                 f"{f['operacion']}</span></td><td class='n'><b>{escape(f['nombre'])}</b><br><span class='s'>"
-                 f"{NOMBRE_TIPO.get(f['tipo'], f['tipo'])} · {f['campana']}</span></td>"
-                 f"<td class='nw'>{valor}</td><td class='nw s'>{estado}</td></tr>")
-    h.append("</table></td></tr></table></td></tr>")
-    return "".join(h)
 
 
 def _funcionando(d: dict) -> str:
@@ -581,7 +561,7 @@ def html_informe(d: dict) -> str:
          _tarjeta("IVR contestación", _pc(I["pct_contestacion"]),
                   f"{_n(I['marcados'])} marcados · {_n(I['positivos_ivr'])} positivos", COLOR_TIPO["Audio"]),
          _tarjeta("Acuerdos", _n(T["acuerdos"]), "desde el día de carga", "#12b76a"),
-         "</tr></table></td></tr>", _bloque_resaltadas(d), _funcionando(d),
+         "</tr></table></td></tr>", _funcionando(d),
          "<tr><td style='padding:14px 0 0'><div style='font-size:15px;font-weight:700;margin-bottom:6px'>"
          "Resumen por operación</div>", _resumen(d), "</td></tr>"]
     for o in d["operaciones"]:
@@ -644,9 +624,7 @@ def texto_informe(d: dict) -> str:
     lineas = [f"Campañas del marcador · {d['generado']}",
               f"Activas {T['activas']} de {T['campanas']} · Mover ya {T['cuenta']['Mover ya']} · "
               f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}", ""]
-    for f in d.get("resaltadas") or []:
-        lineas.append(f"  ¡{f['avisos']} AVISOS SIN MOVERSE! {f['operacion']} · {f['nombre']}")
-    lineas += ["", "LO QUE ESTÁ FUNCIONANDO"]
+    lineas.append("LO QUE ESTÁ FUNCIONANDO")
     for g in d["funcionando"]:
         for f in g["campanas"]:
             veces = f"{f['veces']:.1f}".replace(".", ",")
@@ -657,7 +635,8 @@ def texto_informe(d: dict) -> str:
         lineas.append(o["operacion"])
         for f in d["filas"]:
             if f["operacion"] == o["operacion"] and f["activa"] and f["seccion"] in ("Mover ya", "Revisar", "Reforzar"):
-                lineas.append(f"  [{f['seccion']}] {NOMBRE_TIPO.get(f['tipo'], f['tipo'])} · {f['nombre']} — "
+                avisos = f" ({f['avisos']} avisos hoy)" if f.get("avisos", 0) >= MAX_AVISOS else ""
+                lineas.append(f"  [{f['seccion']}{avisos}] {NOMBRE_TIPO.get(f['tipo'], f['tipo'])} · {f['nombre']} — "
                               f"{f['que_hacer']}")
         lineas.append("")
     return "\n".join(lineas)
