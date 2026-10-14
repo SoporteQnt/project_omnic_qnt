@@ -6731,6 +6731,143 @@ scheduler.add_job(
 )
 
 
+# ========== SEGUIMIENTO DE TAREAS (Performance) ==========
+# Bases cargadas (TareaSeguimiento en app.db) medidas en BigQuery desde la
+# hora de carga: gestionados, efectivos, acuerdos, % contactabilidad y %
+# efectividad de gestión, con el veredicto (buena / regular / mala) y qué hacer.
+# Ver contacto.medir_tareas y contacto.seguimiento_tareas.
+
+@app.route("/contacto/seguimiento")
+def contacto_seguimiento_pagina():
+    return render_template("contacto/seguimiento.html")
+
+
+def _seguimiento_contactos(archivo) -> list:
+    """Contacto__c de un Excel o CSV (columna Contacto__c, sin importar mayúsculas)."""
+    nombre = (archivo.filename or "").lower()
+    df = pd.read_csv(archivo, dtype=str, sep=None, engine="python") if nombre.endswith((".csv", ".txt")) \
+        else pd.read_excel(archivo, dtype=str)
+    col = next((c for c in df.columns if str(c).strip().lower() in ("contacto__c", "contacto", "contaco__c")), None)
+    if col is None:
+        raise ValueError(f"El archivo debe tener la columna Contacto__c. Columnas: {list(df.columns)}")
+    return list(dict.fromkeys(v.strip() for v in df[col].dropna().astype(str) if v.strip()))
+
+
+def _seguimiento_nueva(nombre, contactos, desde, operador="", objetivo="", estrategia="", p_esperado=None):
+    from database import TareaSeguimiento
+    t = TareaSeguimiento(nombre=nombre[:200], operador=operador or None, objetivo=objetivo or None,
+                         estrategia=(estrategia or "")[:300] or None, desde=desde, registros=len(contactos),
+                         contactos=json.dumps(contactos), p_esperado=p_esperado)
+    db.session.add(t)
+    return t
+
+
+@app.route("/api/contacto/seguimiento", methods=["GET"])
+def contacto_seguimiento_datos():
+    """?fecha=AAAA-MM-DD (por defecto hoy): tareas cargadas ese día con sus medidas."""
+    import contacto as _ct
+    from database import TareaSeguimiento
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        dia = datetime.strptime(request.args.get("fecha") or ahora.strftime("%Y-%m-%d"), "%Y-%m-%d")
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    filas = (TareaSeguimiento.query.filter(TareaSeguimiento.desde >= dia,
+                                           TareaSeguimiento.desde < dia + timedelta(days=1))
+             .order_by(TareaSeguimiento.desde, TareaSeguimiento.id).all())
+    tareas = [{**t.to_dict(), "desde": t.desde, "hasta": t.hasta, "contactos": json.loads(t.contactos or "[]")}
+              for t in filas]
+    refrescar = request.args.get("refrescar") == "1"
+    clave = ("seguimiento", tuple((t["id"], t["desde"], t["hasta"], t["registros"]) for t in tareas))
+    try:
+        medidas = _ct._guardado(clave, 180, lambda: _ct.medir_tareas(get_bigquery_client(), tareas, ahora),
+                                refrescar) if tareas else {}
+    except Exception as e:
+        logger.exception("Seguimiento de tareas: error leyendo BigQuery")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    datos = _ct.seguimiento_tareas(tareas, medidas, ahora)
+    datos.update({"fecha": dia.strftime("%Y-%m-%d"), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
+                  "reglas": {"buena": _ct.SEG_BUENA, "mala": _ct.SEG_MALA, "min_minutos": _ct.SEG_MIN_MINUTOS,
+                             "agotada": _ct.SEG_AGOTADA}})
+    return jsonify(datos)
+
+
+@app.route("/api/contacto/seguimiento", methods=["POST"])
+def contacto_seguimiento_crear():
+    """Nueva tarea: nombre, operador, estrategia, desde (AAAA-MM-DDTHH:MM, por
+    defecto ahora) y archivo (Excel/CSV con Contacto__c). Con un _tareas.json
+    del generador de bases (lista de {nombre, operador, objetivo, estrategias,
+    p_esperado, contactos}) crea todas sus tareas."""
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None, second=0, microsecond=0)
+    archivo = request.files.get("archivo")
+    if not archivo or not archivo.filename:
+        return jsonify({"error": "Adjunta el Excel o CSV con la columna Contacto__c"}), 400
+    try:
+        desde = request.form.get("desde")
+        desde = datetime.strptime(desde, "%Y-%m-%dT%H:%M") if desde else ahora
+        if archivo.filename.lower().endswith(".json"):
+            lista = json.load(archivo)
+            creadas = [_seguimiento_nueva(x["nombre"], list(dict.fromkeys(x["contactos"])), desde, x.get("operador"),
+                                          x.get("objetivo"), ", ".join(x.get("estrategias") or []), x.get("p_esperado"))
+                       for x in lista if x.get("contactos")]
+        else:
+            contactos = _seguimiento_contactos(archivo)
+            if not contactos:
+                return jsonify({"error": "El archivo no trae ningún Contacto__c"}), 400
+            nombre = (request.form.get("nombre") or "").strip() or archivo.filename.rsplit(".", 1)[0]
+            creadas = [_seguimiento_nueva(nombre, contactos, desde, (request.form.get("operador") or "").strip(),
+                                          "", (request.form.get("estrategia") or "").strip())]
+        db.session.commit()
+    except ValueError as e:
+        db.session.rollback()
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        db.session.rollback()
+        logger.exception("Seguimiento de tareas: no se pudo crear la tarea")
+        return jsonify({"error": f"No se pudo leer el archivo: {e}"}), 400
+    log_activity(f"Seguimiento tareas: {len(creadas)} tarea(s) creada(s) desde {desde:%d/%m %H:%M}")
+    return jsonify({"ok": True, "creadas": [t.to_dict() for t in creadas]})
+
+
+@app.route("/api/contacto/seguimiento/<int:tarea_id>/<accion>", methods=["POST"])
+def contacto_seguimiento_accion(tarea_id, accion):
+    """accion = cargada (se mide desde ahora), cerrar (deja de medirse) o reabrir."""
+    from database import TareaSeguimiento
+    t = TareaSeguimiento.query.get_or_404(tarea_id)
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None, second=0, microsecond=0)
+    if accion == "cargada":
+        t.desde, t.hasta = ahora, None
+    elif accion == "cerrar":
+        t.hasta = ahora
+    elif accion == "reabrir":
+        t.hasta = None
+    else:
+        return jsonify({"error": "Acción no válida"}), 400
+    db.session.commit()
+    return jsonify({"ok": True, "tarea": t.to_dict()})
+
+
+@app.route("/api/contacto/seguimiento/<int:tarea_id>", methods=["DELETE"])
+def contacto_seguimiento_borrar(tarea_id):
+    from database import TareaSeguimiento
+    t = TareaSeguimiento.query.get_or_404(tarea_id)
+    db.session.delete(t)
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/contacto/seguimiento/<int:tarea_id>/excel")
+def contacto_seguimiento_excel(tarea_id):
+    """Los Contacto__c de la tarea, para volver a cargarla."""
+    from database import TareaSeguimiento
+    t = TareaSeguimiento.query.get_or_404(tarea_id)
+    salida = io.BytesIO()
+    pd.DataFrame({"Contacto__c": json.loads(t.contactos or "[]")}).to_excel(salida, index=False)
+    salida.seek(0)
+    return send_file(salida, as_attachment=True, download_name=f"{_safe_filename(t.nombre)}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 # ========== ESTRATEGIAS ==========
 # Ver estrategias.py: tarea (según localizado_historico), operadores,
 # cuartiles de barridos y de gestiones, banco de estrategias, día y franja →

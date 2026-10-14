@@ -634,3 +634,35 @@ class ProgramacionIvr(db.Model):
             "usuario": self.usuario or "",
             "fecha_creacion": fecha(self.fecha_creacion),
         }
+
+
+class TareaSeguimiento(db.Model):
+    """
+    Tarea de Performance · Seguimiento tareas: una base cargada (lista de
+    Contacto__c) que se mide desde la hora de carga ('desde') hasta 'hasta'
+    (o ahora). Ver contacto.seguimiento_tareas.
+    """
+    __tablename__ = 'tareas_seguimiento'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    nombre = db.Column(db.String(200), nullable=False)
+    operador = db.Column(db.String(100), nullable=True)
+    objetivo = db.Column(db.String(40), nullable=True)
+    estrategia = db.Column(db.String(300), nullable=True)
+    creada = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+    desde = db.Column(db.DateTime, nullable=False)   # hora de carga (Colombia, sin zona)
+    hasta = db.Column(db.DateTime, nullable=True)    # cerrada; sin valor = sigue corriendo
+    registros = db.Column(db.Integer, default=0)
+    contactos = db.Column(db.Text, nullable=False)   # JSON con los Contacto__c
+    p_esperado = db.Column(db.Float, nullable=True)  # contacto por llamada que esperaba el generador
+    usuario = db.Column(db.String(100), nullable=True)
+
+    def to_dict(self):
+        def fecha(valor):
+            return valor.strftime("%Y-%m-%d %H:%M") if valor else ""
+        return {
+            "id": self.id, "nombre": self.nombre, "operador": self.operador or "",
+            "objetivo": self.objetivo or "", "estrategia": self.estrategia or "",
+            "creada": fecha(self.creada), "desde": fecha(self.desde), "hasta": fecha(self.hasta),
+            "registros": self.registros or 0, "p_esperado": self.p_esperado,
+        }
