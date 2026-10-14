@@ -84,6 +84,8 @@
         const op = document.createElement('option');
         op.value = c.id;
         op.textContent = `${c.id} · ${c.nombre || '(sin nombre)'}${c.estado ? ' · ' + c.estado : ''}${c.fecha ? ' · ' + c.fecha : ''}`;
+        // Un borrador no se ha enviado: la plataforma no tiene reporte (errorMsg_campaignNotFound).
+        if (c.estado === 'Draft') { op.disabled = true; op.textContent += ' (borrador, sin reporte)'; }
         sel.appendChild(op);
       });
     } catch (e) {

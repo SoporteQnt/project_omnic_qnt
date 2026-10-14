@@ -2648,7 +2648,18 @@ def _correr_email_reporte(trabajo_id):
                      f"{trabajo['campaign_id']}: {len(df)} filas")
     except Exception as exc:
         logger.exception(f"Error generando reporte email {trabajo['tipo']} campaña {trabajo['campaign_id']}")
-        trabajo.update(estado="error", mensaje=str(exc), fin=time.time())
+        trabajo.update(estado="error", mensaje=_mensaje_error_email_reporte(exc), fin=time.time())
+
+
+def _mensaje_error_email_reporte(exc):
+    """Error de la API de email en palabras: el 400 trae el motivo en el cuerpo."""
+    respuesta = getattr(exc, "response", None)
+    cuerpo = respuesta.text if respuesta is not None else str(exc)
+    if "errorMsg_campaignNotFound" in cuerpo:
+        return "La plataforma no tiene reporte de esta campaña: está en borrador o no se ha enviado."
+    if isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+        return "La plataforma de email (api.esmsv.com) no respondió. Intenta de nuevo en unos minutos."
+    return str(exc) if respuesta is None else f"{exc} — {cuerpo[:300]}"
 
 
 @app.route("/email/reportes/<tipo>", methods=["GET"])
