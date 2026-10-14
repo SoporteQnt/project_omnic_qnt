@@ -1484,7 +1484,7 @@ por_cli AS (
   LEFT JOIN ges g ON g.c = cli.c AND g.f >= v.desde AND g.f < v.hasta
   GROUP BY 1, 2
 )
-SELECT v.id, v.nombre, v.tipo, v.desde, v.hasta,
+SELECT v.id, v.nombre, v.tipo, v.desde, v.hasta, v.ultima,
        COUNT(*) AS registros,
        SUM(p.gestiones) AS gestiones,
        COUNTIF(p.gestiones > 0 OR (i.ult >= v.desde AND i.ult < v.hasta)) AS gestionados,
@@ -1493,7 +1493,7 @@ SELECT v.id, v.nombre, v.tipo, v.desde, v.hasta,
        APPROX_TOP_COUNT(i.operador, 1)[SAFE_OFFSET(0)].value AS operador
 FROM por_cli p JOIN camp_v v USING (id)
 LEFT JOIN intra i ON i.c = p.c
-GROUP BY 1, 2, 3, 4, 5
+GROUP BY 1, 2, 3, 4, 5, 6
 ORDER BY v.desde, v.id
 """
 
@@ -1516,7 +1516,9 @@ def medir_marcador(client, dia: date, ahora: datetime):
         tareas.append({"id": clave, "nombre": f["nombre"] or f"Campaña {f['id']}", "operador": f["operador"] or "",
                        "objetivo": f["tipo"] or "", "estrategia": f"Marcador · {f['tipo'] or ''} · campaña {f['id']}",
                        "desde": f["desde"], "hasta": None if hoy else f["hasta"], "registros": f["registros"],
-                       "contactos": [], "origen": "marcador", "grupo": f["tipo"] or "Marcador"})
+                       "contactos": [], "origen": "marcador", "grupo": f["tipo"] or "Marcador",
+                       "campana": f["id"],
+                       "ultima": f["ultima"].strftime("%Y-%m-%d %H:%M") if f["ultima"] else ""})
         medidas[clave] = {k: int(f[k] or 0) for k in ("registros", "gestionados", "efectivos", "acuerdos", "gestiones")}
     return tareas, medidas
 

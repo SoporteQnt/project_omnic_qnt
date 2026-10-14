@@ -6798,6 +6798,49 @@ def contacto_seguimiento_datos():
     return jsonify(datos)
 
 
+def _informe_marcador_datos():
+    """Informe gerencial de las campañas del marcador (?fecha=AAAA-MM-DD, por defecto hoy)."""
+    import informe_marcador as _im
+    ahora = datetime.now(COLOMBIA_TZ)
+    dia = datetime.strptime(request.args.get("fecha") or ahora.strftime("%Y-%m-%d"), "%Y-%m-%d").date()
+    return _im, _im.obtener_informe(get_bigquery_client(), dia, ahora, request.args.get("refrescar") == "1")
+
+
+@app.route("/contacto/seguimiento/informe")
+def contacto_seguimiento_informe():
+    """Vista previa del correo del informe gerencial (el mismo HTML que se envía)."""
+    try:
+        _im, datos = _informe_marcador_datos()
+    except ValueError:
+        return "La fecha debe ser AAAA-MM-DD", 400
+    except Exception as e:
+        logger.exception("Informe del marcador: error leyendo BigQuery")
+        return f"No se pudieron leer los datos de BigQuery: {e}", 500
+    barra = (f"<div style='font-family:Segoe UI,Arial,sans-serif;background:#eef4ff;padding:8px 12px;"
+             f"margin-bottom:12px;font-size:13px'><b>Vista previa del correo</b> · "
+             f"<a href='/api/contacto/seguimiento/informe.xlsx?fecha={datos['dia']}'>Descargar el Excel adjunto</a> · "
+             f"<a href='?fecha={datos['dia']}&refrescar=1'>Actualizar</a> · "
+             f"<a href='/contacto/seguimiento'>Volver a Seguimiento tareas</a></div>")
+    return (f"<!doctype html><html lang='es'><head><meta charset='utf-8'>"
+            f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            f"<title>Informe del marcador</title></head><body style='margin:16px;background:#fff'>"
+            f"{barra}{_im.html_informe(datos)}</body></html>")
+
+
+@app.route("/api/contacto/seguimiento/informe.xlsx")
+def contacto_seguimiento_informe_excel():
+    try:
+        _im, datos = _informe_marcador_datos()
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Informe del marcador: error leyendo BigQuery")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    return send_file(io.BytesIO(_im.excel_informe(datos)), as_attachment=True,
+                     download_name=f"informe_marcador_{datos['dia']}_{datos['generado'][11:].replace(':', '')}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @app.route("/api/contacto/seguimiento", methods=["POST"])
 def contacto_seguimiento_crear():
     """Nueva tarea: nombre, operador, estrategia, desde (AAAA-MM-DDTHH:MM, por
