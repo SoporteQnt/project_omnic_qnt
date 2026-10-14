@@ -1355,3 +1355,141 @@ def alertas_clientes(grupos: list, grupos_ant: list) -> list:
                            f"{_f_num(peor['loc_sin'])} de {_f_num(peor['loc'])} localizados de {peor['o']} no se han "
                            f"contactado este mes: es el operador con más pendientes en proporción."))
     return sal
+
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Seguimiento de tareas (bases cargadas)
+# ─────────────────────────────────────────────────────────────────────────────
+# Cada tarea es una lista de Contacto__c cargada a una hora. Desde esa hora:
+#   gestionados = clientes con alguna gestión en Gestion_Oportunidad__c o con
+#                 Fecha_ultima_gestion del intradía posterior (ahí llegan los
+#                 "No contactado-wolkvox" del predictivo, cuando se actualiza);
+#   efectivos   = clientes con gestión "Cliente contactado";
+#   acuerdos    = Fecha_Acuerdo_de_Pago__c_1 desde el día de carga (intradía).
+# % contactabilidad = efectivos / registros; % efectividad de gestión =
+# efectivos / gestionados. Sin web, Facebook ni Instagram.
+
+SEG_CANALES_EXCLUIDOS = ("PAGINA WEB", "FACEBOOK", "INSTAGRAM")
+SEG_MIN_MINUTOS = 20       # antes de esto no se califica la tarea
+SEG_MIN_MALA = 30          # minutos para declararla mala
+SEG_BUENA = 1.15           # contactabilidad ≥ 115% de la referencia del día
+SEG_MALA = 0.85            # contactabilidad < 85% de la referencia del día
+SEG_AGOTADA = 0.8          # gestionados / registros: la base ya se recorrió
+
+def sql_seguimiento_gestiones() -> str:
+    return f"""
+SELECT Contacto__c, DATETIME(Fecha_Gestion__c, '{TZ}') AS f, {sql_contactado('Estado_Contacto__c')} AS c
+FROM `{P}.SalesForce.Gestion_Oportunidad__c`
+WHERE Fecha_Gestion__c >= TIMESTAMP(@inicio, '{TZ}')
+  AND Contacto__c IN UNNEST(@ids)
+  AND NOT IFNULL(IsDeleted, FALSE)
+  AND UPPER(TRIM(IFNULL(Canal__c, ''))) NOT IN ({_lista(SEG_CANALES_EXCLUIDOS)})
+"""
+
+
+def sql_seguimiento_intradia() -> str:
+    return f"""
+SELECT Contacto__c, MAX(Fecha_ultima_gestion) AS ult, MAX(DATE(Fecha_Acuerdo_de_Pago__c_1)) AS acuerdo
+FROM `{P}.Campanas.Campanas_intradia`
+WHERE Contacto__c IN UNNEST(@ids)
+GROUP BY 1
+"""
+
+
+def medir_tareas(client, tareas: list, ahora: datetime) -> dict:
+    """{id: {registros, gestionados, efectivos, acuerdos, gestiones}} de las
+    tareas [{id, desde, hasta, contactos}] (datetimes de Colombia sin zona).
+    Dos consultas (gestiones desde la primera carga e intradía) y el cruce
+    por tarea aquí: con los Contacto__c en UNNEST tardan segundos."""
+    from google.cloud import bigquery
+    tareas = [t for t in tareas if t["contactos"]]
+    if not tareas:
+        return {}
+    fin = ahora.replace(tzinfo=None)
+    ids = sorted({c for t in tareas for c in t["contactos"]})
+    config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ArrayQueryParameter("ids", "STRING", ids),
+        bigquery.ScalarQueryParameter("inicio", "STRING", min(t["desde"] for t in tareas).date().isoformat()),
+    ])
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fg = ex.submit(lambda: list(client.query(sql_seguimiento_gestiones(), job_config=config).result()))
+        fi = ex.submit(lambda: list(client.query(sql_seguimiento_intradia(), job_config=config).result()))
+        gestiones, intradia = fg.result(), {f["Contacto__c"]: f for f in fi.result()}
+    por_cliente = {}
+    for g in gestiones:
+        por_cliente.setdefault(g["Contacto__c"], []).append((g["f"], bool(g["c"])))
+    salida = {}
+    for t in tareas:
+        desde, hasta = t["desde"], t["hasta"] or fin
+        m = {"registros": 0, "gestionados": 0, "efectivos": 0, "acuerdos": 0, "gestiones": 0}
+        for c in dict.fromkeys(t["contactos"]):
+            lineas = [x for x in por_cliente.get(c, ()) if desde <= x[0] < hasta]
+            i = intradia.get(c)
+            barrido = bool(i and i["ult"] and desde <= i["ult"] < hasta)
+            m["registros"] += 1
+            m["gestiones"] += len(lineas)
+            m["gestionados"] += bool(lineas) or barrido
+            m["efectivos"] += any(x[1] for x in lineas)
+            m["acuerdos"] += bool(i and i["acuerdo"] and i["acuerdo"] >= desde.date())
+        salida[t["id"]] = m
+    return salida
+
+
+def veredicto(m: dict, minutos: float, referencia) -> dict:
+    """Si la tarea va bien o mal contra la contactabilidad de todas las tareas
+    del día (referencia) y qué hacer: cambiarla o cargar más de lo mismo."""
+    reg = m.get("registros") or 0
+    c = _pct(m.get("efectivos", 0), reg)
+    cobertura = _pct(m.get("gestionados", 0), reg) or 0
+    r = c / referencia if c is not None and referencia else None
+    agotada = cobertura >= SEG_AGOTADA
+    if not reg:
+        return {"estado": "espera", "titulo": "Sin registros", "accion": "La tarea no tiene clientes."}
+    if minutos < SEG_MIN_MINUTOS:
+        return {"estado": "espera", "titulo": "Muy pronto",
+                "accion": f"Lleva {minutos:.0f} min: espera a los {SEG_MIN_MINUTOS} para calificarla."}
+    if r is None:
+        return {"estado": "espera", "titulo": "Sin referencia",
+                "accion": "Todavía no hay contactos en las tareas del día para comparar."}
+    if r >= SEG_BUENA:
+        return {"estado": "buena", "titulo": "Buena",
+                "accion": ("Ya recorrió la base: carga nuevos contactos de la misma naturaleza." if agotada else
+                           "Déjala correr y prepara más contactos de la misma naturaleza.")}
+    if r < SEG_MALA:
+        if minutos < SEG_MIN_MALA:
+            return {"estado": "regular", "titulo": "Va floja",
+                    "accion": "Contacta por debajo del día; revísala de nuevo en 10 minutos."}
+        return {"estado": "mala", "titulo": "Mala",
+                "accion": "Cámbiala: otra estrategia, franja o canal para este operador."}
+    return {"estado": "regular", "titulo": "Regular",
+            "accion": ("Ya recorrió la base y contacta como el promedio: carga más de la misma naturaleza."
+                       if agotada else "Contacta como el promedio del día: mantenla.")}
+
+
+def seguimiento_tareas(tareas: list, medidas: dict, ahora: datetime) -> dict:
+    """Filas de la pantalla con %, minutos y veredicto, y los totales del día.
+    La referencia es la contactabilidad de todas las tareas juntas."""
+    fin = ahora.replace(tzinfo=None)
+    filas, tot = [], {k: 0 for k in ("registros", "gestionados", "efectivos", "acuerdos", "gestiones")}
+    for t in tareas:
+        m = medidas.get(t["id"]) or {"registros": len(set(t["contactos"])), "gestionados": 0, "efectivos": 0,
+                                     "acuerdos": 0, "gestiones": 0}
+        for k in tot:
+            tot[k] += m.get(k, 0)
+        minutos = max(0.0, ((t["hasta"] or fin) - t["desde"]).total_seconds() / 60)
+        filas.append({**{k: v for k, v in t.items() if k not in ("contactos", "desde", "hasta")}, **m,
+                      "desde": t["desde"].strftime("%Y-%m-%d %H:%M"),
+                      "hasta": t["hasta"].strftime("%Y-%m-%d %H:%M") if t["hasta"] else "",
+                      "minutos": round(minutos),
+                      "contactabilidad": _pct(m["efectivos"], m["registros"]),
+                      "efectividad": _pct(m["efectivos"], m["gestionados"]),
+                      "cobertura": _pct(m["gestionados"], m["registros"]),
+                      "efectivos_hora": m["efectivos"] / (minutos / 60) if minutos >= 1 else None})
+    referencia = _pct(tot["efectivos"], tot["registros"])
+    for f in filas:
+        f["referencia"] = referencia
+        f["veredicto"] = veredicto(f, f["minutos"], referencia)
+    return {"tareas": filas, "totales": {**tot, "contactabilidad": referencia,
+                                         "efectividad": _pct(tot["efectivos"], tot["gestionados"]),
+                                         "cobertura": _pct(tot["gestionados"], tot["registros"])}}
