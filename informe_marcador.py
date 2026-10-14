@@ -1,11 +1,13 @@
 """
 informe_marcador.py — Informe gerencial por campaña del marcador (EstaQ).
 
-Para los directores, cada hora: qué campañas mover, revisar o reforzar,
-separadas por tipo de campaña y, dentro de cada tipo, por operación
-(DIGITAL, SATELITES, MANTENIMIENTO, RBK, JURIDICO, RECAUDO; la operación de
-una campaña es la de la mayoría de sus clientes en el intradía, ver
-contacto.medir_marcador). Cada campaña se compara con las de su tipo.
+Para los directores, cada hora: qué campañas mover, revisar o reforzar. Un
+bloque por operación (DIGITAL, SATELITES, MANTENIMIENTO, RBK, JURIDICO,
+RECAUDO: cada director encuentra todo lo suyo junto; la operación de una
+campaña es la de la mayoría de sus clientes en el intradía) y dentro, una
+tabla por tipo. Cada campaña se compara con las de su tipo de TODAS las
+operaciones (contacto.grupo_marcador: el predictivo se parte en Contacto y
+Localización según localizado_historico de sus clientes).
 
 Cada tipo se mide distinto:
   - Predictivo (pasa la llamada a un agente): por CONTACTO en SalesForce
@@ -43,11 +45,14 @@ MINUTOS_ACTIVA = 60
 
 ACCIONES = ["Mover ya", "Revisar", "Reforzar", "Mantener", "Esperar", "Sin llamadas"]
 
-PREDICTIVO = "Predictivo"
-TIPOS = [PREDICTIVO, "Audio", "ColaOpcion", "Cola"]
-NOMBRE_TIPO = {PREDICTIVO: "Predictivo", "Audio": "IVR · Audio", "ColaOpcion": "IVR · Cola opción",
-               "Cola": "IVR · Cola"}
-COLOR_TIPO = {PREDICTIVO: "#175cd3", "Audio": "#6941c6", "ColaOpcion": "#0e9384", "Cola": "#c4320a"}
+# Grupos de comparación (contacto.grupo_marcador): el predictivo se parte en
+# Contacto y Localización según localizado_historico de sus clientes.
+PRED_CONTACTO, PRED_LOCALIZACION = "Predictivo · Contacto", "Predictivo · Localización"
+TIPOS = [PRED_CONTACTO, PRED_LOCALIZACION, "Audio", "ColaOpcion", "Cola"]
+NOMBRE_TIPO = {PRED_CONTACTO: "Predictivo · Contacto", PRED_LOCALIZACION: "Predictivo · Localización",
+               "Audio": "IVR · Audio", "ColaOpcion": "IVR · Cola opción", "Cola": "IVR · Cola"}
+COLOR_TIPO = {PRED_CONTACTO: "#175cd3", PRED_LOCALIZACION: "#0086c9", "Audio": "#6941c6", "ColaOpcion": "#0e9384",
+              "Cola": "#c4320a"}
 
 # Operación por Operado_Por__c (el dominante de la campaña).
 OPERACIONES = ["DIGITAL", "SATELITES", "MANTENIMIENTO", "RBK", "JURIDICO", "RECAUDO", "OTROS"]
@@ -75,7 +80,7 @@ def operacion(operador: str) -> str:
 
 
 def es_predictivo(tipo: str) -> bool:
-    return tipo == PREDICTIVO
+    return (tipo or "").startswith("Predictivo")
 
 
 def _orden_tipo(tipo: str) -> int:
@@ -158,7 +163,9 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
     filas = []
     for t in seg:
         c = contestacion.get(t["campana"]) or {}
-        prom = (por_tipo.get(t["grupo"]) or {}).get("pct_contacto") or 0.0
+        # Contestación promedio del tipo del marcador (Predictivo, Audio…): en
+        # el predictivo es solo contexto.
+        prom = (por_tipo.get(t["objetivo"]) or {}).get("pct_contacto") or 0.0
         if es_predictivo(t["grupo"]):
             accion, que_hacer = accion_predictivo(t, c, prom)
         else:
@@ -182,19 +189,27 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
             "acuerdos": t["acuerdos"], "contactabilidad": t["contactabilidad"], "referencia": t["referencia"],
             "que_hacer": que_hacer,
         })
-    filas.sort(key=lambda f: (_orden_tipo(f["tipo"]), f["tipo"], OPERACIONES.index(f["operacion"]),
+    filas.sort(key=lambda f: (OPERACIONES.index(f["operacion"]), _orden_tipo(f["tipo"]), f["tipo"],
                               ACCIONES.index(f["seccion"]), -f["registros"]))
-    tipos = []
-    for tipo in sorted({f["tipo"] for f in filas}, key=lambda x: (_orden_tipo(x), x)):
-        del_tipo = [f for f in filas if f["tipo"] == tipo]
-        ops = [{"operacion": o, **_resumir([f for f in del_tipo if f["operacion"] == o], contestacion)}
-               for o in OPERACIONES if any(f["operacion"] == o for f in del_tipo)]
-        tipos.append({"tipo": tipo, "predictivo": es_predictivo(tipo), **_resumir(del_tipo, contestacion),
-                      "operaciones": ops})
-    pred = [f for f in filas if es_predictivo(f["tipo"])]
+    orden_tipos = sorted({f["tipo"] for f in filas}, key=lambda x: (_orden_tipo(x), x))
+    # Totales de cada tipo (todas las operaciones): son la referencia.
+    tipos = [{"tipo": tp, "predictivo": es_predictivo(tp),
+              **_resumir([f for f in filas if f["tipo"] == tp], contestacion)} for tp in orden_tipos]
+    # Bloque por operación, con sus tipos dentro.
+    operaciones = []
+    for o in OPERACIONES:
+        de_op = [f for f in filas if f["operacion"] == o]
+        if not de_op:
+            continue
+        sub = [{"tipo": tp, "predictivo": es_predictivo(tp),
+                **_resumir([f for f in de_op if f["tipo"] == tp], contestacion)}
+               for tp in orden_tipos if any(f["tipo"] == tp for f in de_op)]
+        operaciones.append({"operacion": o, **_resumir(de_op, contestacion), "tipos": sub})
     ivr = [f for f in filas if not es_predictivo(f["tipo"])]
-    return {"filas": filas, "totales": _resumir(filas, contestacion), "tipos": tipos,
-            "predictivo": _resumir(pred, contestacion), "ivr": _resumir(ivr, contestacion),
+    return {"filas": filas, "totales": _resumir(filas, contestacion), "tipos": tipos, "operaciones": operaciones,
+            "pred_contacto": _resumir([f for f in filas if f["tipo"] == PRED_CONTACTO], contestacion),
+            "pred_localizacion": _resumir([f for f in filas if f["tipo"] == PRED_LOCALIZACION], contestacion),
+            "ivr": _resumir(ivr, contestacion),
             "dia": ahora.date().isoformat(), "generado": ahora.strftime("%d/%m/%Y %H:%M")}
 
 
@@ -281,6 +296,13 @@ def _comparar(valor, ref) -> str:
     return "up" if r >= ct.SEG_BUENA else "dn" if r < ct.SEG_MALA else ""
 
 
+def _comparar_puntos(valor, ref) -> str:
+    """Contestación (IVR) contra su tipo con la misma regla de la acción: ±UMBRAL_PUNTOS."""
+    if valor is None or ref is None:
+        return ""
+    return "up" if valor - ref >= dm.UMBRAL_PUNTOS else "dn" if ref - valor >= dm.UMBRAL_PUNTOS else ""
+
+
 def _celdas_comunes(f: dict, color: str) -> str:
     sub = " · ".join(x for x in (f["operador"], str(f["campana"])) if x)
     return (f"<td>{_etiqueta(f['seccion'])}</td>"
@@ -315,7 +337,7 @@ def _tabla_ivr(filas: list, color: str) -> str:
     for i, f in enumerate(filas):
         h.append(
             f"<tr{' class=z' if i % 2 else ''}>{_celdas_comunes(f, color)}"
-            f"<td class='nw'><b class='{_comparar(f['pct_contestacion'], f['pct_contestacion_tipo'])}' "
+            f"<td class='nw'><b class='{_comparar_puntos(f['pct_contestacion'], f['pct_contestacion_tipo'])}' "
             f"style='font-size:14px'>{_pc(f['pct_contestacion'])}</b> "
             f"<span class='g'>({_pc(f['pct_contestacion_tipo'])})</span></td>"
             f"<td class='nw s'>máquina {_pc(f['pct_maquina'], 0)}<br>no contesta {_pc(f['pct_no_contesta'], 0)}"
@@ -333,92 +355,103 @@ def _tarjeta(lbl, val, pie, color) -> str:
             f"<div class='kv'>{val}</div><div class='s'>{pie}</div></td></tr></table></td>")
 
 
-def _principal(o: dict, predictivo: bool) -> tuple:
-    """(métrica principal, secundaria) de un resumen según cómo se mide el tipo."""
-    if predictivo:
-        return f"contactabilidad {_fr(o['contactabilidad'])}", f"{_n(o['efectivos'])} contactos"
-    return f"contestación {_pc(o['pct_contestacion'])}", f"{_n(o['positivos_ivr'])} positivos IVR"
+def _regla(pred: bool) -> str:
+    if pred:
+        return ("se mide por contacto (clientes con \"Cliente contactado\" ÷ registros): reforzar con "
+                f"{round(ct.SEG_BUENA * 100)}% o más de su tipo, revisar por debajo del {round(ct.SEG_MALA * 100)}%, "
+                "mover si contacta menos de la mitad")
+    return (f"se mide por contestación (contestados ÷ marcados): reforzar con {dm._num(dm.UMBRAL_PUNTOS)} puntos o "
+            f"más sobre su tipo, revisar con {dm._num(dm.UMBRAL_PUNTOS)} o más por debajo, mover (pausar) si contesta "
+            "menos de la mitad")
+
+
+def _cuentas(cu: dict) -> str:
+    partes = [_etiqueta(s, f"{s} {cu[s]}") for s in ("Mover ya", "Revisar", "Reforzar") if cu[s]]
+    return " ".join(partes) or "<span class='s'>sin alertas</span>"
 
 
 def _resumen(d: dict) -> str:
+    """Una fila por operación (con lo que tiene que mover) y por tipo dentro."""
     h = ["<table class='t box' cellpadding='0' cellspacing='0'><tr>"]
-    h += [f"<th>{c}</th>" for c in ("Tipo · operación", "Activas", "Mover ya", "Revisar", "Reforzar", "Se mide por",
-                                    "Resultado", "Acuerdos")]
+    h += [f"<th>{c}</th>" for c in ("Operación · tipo", "Activas", "Mover ya", "Revisar", "Reforzar", "Resultado",
+                                    "Su tipo", "Acuerdos")]
     h.append("</tr>")
-    for tp in d["tipos"]:
-        pri, sec = _principal(tp, tp["predictivo"])
-        h.append(f"<tr class='th'><td colspan='5' style='color:{COLOR_TIPO.get(tp['tipo'], '#344054')}'>"
-                 f"{NOMBRE_TIPO.get(tp['tipo'], tp['tipo'])} <span class='g' style='font-weight:400'>· "
-                 f"{_n(tp['activas'])} activas de {_n(tp['campanas'])}</span></td>"
-                 f"<td colspan='3'>{pri} <span class='g' style='font-weight:400'>· {sec}</span></td></tr>")
-        for o in tp["operaciones"]:
-            cu = o["cuenta"]
-            pri, sec = _principal(o, tp["predictivo"])
-            h.append(f"<tr><td class='nw'><span style='display:inline-block;width:10px;height:10px;border-radius:2px;"
-                     f"background:{COLOR_OPERACION[o['operacion']]};margin-right:6px'></span>{o['operacion']}</td>"
-                     f"<td>{_n(o['activas'])} <span class='g'>de {_n(o['campanas'])}</span></td>")
+    ref = {tp["tipo"]: tp for tp in d["tipos"]}
+    for o in d["operaciones"]:
+        cu = o["cuenta"]
+        h.append(f"<tr class='th'><td style='color:{COLOR_OPERACION[o['operacion']]}'>{o['operacion']}</td>"
+                 f"<td>{_n(o['activas'])} <span class='g' style='font-weight:400'>de {_n(o['campanas'])}</span></td>")
+        for s in ("Mover ya", "Revisar", "Reforzar"):
+            h.append(f"<td class='c'>{_etiqueta(s, cu[s]) if cu[s] else '–'}</td>")
+        h.append(f"<td colspan='2'></td><td>{_n(o['acuerdos'])}</td></tr>")
+        for tp in o["tipos"]:
+            pred, cu = tp["predictivo"], tp["cuenta"]
+            r = ref[tp["tipo"]]
+            val, val_ref = ((_fr(tp["contactabilidad"]), _fr(r["contactabilidad"])) if pred
+                            else (_pc(tp["pct_contestacion"]), _pc(r["pct_contestacion"])))
+            h.append(f"<tr><td class='nw' style='padding-left:20px'>{NOMBRE_TIPO.get(tp['tipo'], tp['tipo'])}</td>"
+                     f"<td>{_n(tp['activas'])} <span class='g'>de {_n(tp['campanas'])}</span></td>")
             for s in ("Mover ya", "Revisar", "Reforzar"):
                 h.append(f"<td class='c'>{_etiqueta(s, cu[s]) if cu[s] else '–'}</td>")
-            h.append(f"<td class='g'>{'Contacto' if tp['predictivo'] else 'Contestación'}</td>"
-                     f"<td class='nw'>{pri.split(' ', 1)[1]} <span class='s'>· {sec}</span></td>"
-                     f"<td>{_n(o['acuerdos'])}</td></tr>")
+            h.append(f"<td class='nw'><b>{val}</b> <span class='s'>{'contacto' if pred else 'contestación'}</span></td>"
+                     f"<td class='g'>{val_ref}</td><td>{_n(tp['acuerdos'])}</td></tr>")
     h.append("</table>")
     return "".join(h)
 
 
 def html_informe(d: dict) -> str:
-    """Cuerpo del correo (también la vista previa); los estilos van en CSS."""
-    T, P, I = d["totales"], d["predictivo"], d["ivr"]
+    """Cuerpo del correo (también la vista previa); los estilos van en CSS.
+    Un bloque por operación con todo lo suyo; dentro, una tabla por tipo."""
+    T, PC, PL, I = d["totales"], d["pred_contacto"], d["pred_localizacion"], d["ivr"]
     C = T["cuenta"]
+    ref = {tp["tipo"]: tp for tp in d["tipos"]}
     h = ["<table class='w' cellpadding='0' cellspacing='0' width='100%'><tr><td style='padding:16px'>"
          "<table cellpadding='0' cellspacing='0' width='100%' style='max-width:1200px;margin:0 auto'>",
          "<tr><td style='background:#101828;background-image:linear-gradient(135deg,#101828,#1d2939 60%,#175cd3);"
          "border-radius:10px;padding:18px 22px;color:#fff'>"
          "<div style='font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#b2ddff'>QNT · Performance</div>"
          f"<div style='font-size:22px;font-weight:700;margin:2px 0'>Campañas del marcador · {d['generado']}</div>"
-         "<div style='font-size:13px;color:#d0d5dd'>Qué campañas mover, por tipo y operación. El predictivo se mide "
-         "por contacto y los IVR por contestación; cada campaña se compara con las de su tipo.</div></td></tr>",
+         "<div style='font-size:13px;color:#d0d5dd'>Un bloque por operación con todas sus campañas. El predictivo se "
+         "mide por contacto (separado en contacto y localización) y los IVR por contestación; cada campaña se compara "
+         "con las de su tipo en todas las operaciones.</div></td></tr>",
          "<tr><td style='padding:12px 0 4px'><table cellpadding='0' cellspacing='0' width='100%' "
          "style='margin:0 -5px'><tr>",
          _tarjeta("Campañas activas", f"{_n(T['activas'])}<span style='font-size:14px;color:#667085'> / "
                   f"{_n(T['campanas'])}</span>", "con llamadas en la última hora", "#344054"),
-         _tarjeta("Mover ya", _n(C["Mover ya"]), "las peores de su tipo", "#d92d20"),
-         _tarjeta("Revisar", _n(C["Revisar"]), "por debajo de su tipo", "#f79009"),
-         _tarjeta("Reforzar", _n(C["Reforzar"]), "por encima de su tipo", "#12b76a"),
-         _tarjeta("Predictivo · contacto", _fr(P["contactabilidad"]),
-                  f"{_n(P['efectivos'])} contactos · {_n(P['acuerdos'])} acuerdos", COLOR_TIPO[PREDICTIVO]),
-         _tarjeta("IVR · contestación", _pc(I["pct_contestacion"]),
+         _tarjeta("Mover ya", _n(C["Mover ya"]), f"revisar {_n(C['Revisar'])} · reforzar {_n(C['Reforzar'])}",
+                  "#d92d20"),
+         _tarjeta("Predictivo contacto", _fr(PC["contactabilidad"]),
+                  f"{_n(PC['efectivos'])} contactos · {_n(PC['acuerdos'])} acuerdos", COLOR_TIPO[PRED_CONTACTO]),
+         _tarjeta("Predictivo localización", _fr(PL["contactabilidad"]),
+                  f"{_n(PL['efectivos'])} contactos · {_n(PL['acuerdos'])} acuerdos", COLOR_TIPO[PRED_LOCALIZACION]),
+         _tarjeta("IVR contestación", _pc(I["pct_contestacion"]),
                   f"{_n(I['marcados'])} marcados · {_n(I['positivos_ivr'])} positivos", COLOR_TIPO["Audio"]),
+         _tarjeta("Acuerdos", _n(T["acuerdos"]), "desde el día de carga", "#12b76a"),
          "</tr></table></td></tr>",
          "<tr><td style='padding:14px 0 0'><div style='font-size:15px;font-weight:700;margin-bottom:6px'>"
-         "Resumen por tipo y operación</div>", _resumen(d), "</td></tr>"]
-    for tp in d["tipos"]:
-        tipo, pred = tp["tipo"], tp["predictivo"]
-        ct_ = COLOR_TIPO.get(tipo, "#344054")
-        pri, sec = _principal(tp, pred)
-        regla = ("Se mide por contacto: clientes con gestión \"Cliente contactado\" ÷ registros. Reforzar con "
-                 f"{round(ct.SEG_BUENA * 100)}% o más del tipo; revisar por debajo del {round(ct.SEG_MALA * 100)}%; "
-                 "mover si contacta menos de la mitad que el tipo."
-                 if pred else
-                 f"Se mide por contestación: contestados ÷ marcados. Reforzar con {dm._num(dm.UMBRAL_PUNTOS)} puntos "
-                 f"o más sobre el tipo; revisar con {dm._num(dm.UMBRAL_PUNTOS)} o más por debajo; mover (pausar) si "
-                 f"contesta menos de la mitad que el tipo.")
-        h.append(f"<tr><td style='padding:26px 0 0'><table cellpadding='0' cellspacing='0' width='100%'><tr>"
-                 f"<td class='tp' style='background:{ct_}'><div class='tp1'>{NOMBRE_TIPO.get(tipo, tipo)} "
-                 f"<span style='font-weight:400;font-size:14px'>· {pri} · {sec} · {_n(tp['acuerdos'])} acuerdos · "
-                 f"{_n(tp['activas'])} activas de {_n(tp['campanas'])}</span></div>"
-                 f"<div class='tp2'>{regla}</div></td></tr></table></td></tr>")
-        for o in tp["operaciones"]:
-            op, col = o["operacion"], COLOR_OPERACION[o["operacion"]]
-            del_op = [f for f in d["filas"] if f["tipo"] == tipo and f["operacion"] == op]
-            activas = [f for f in del_op if f["activa"]]
-            quietas = [f for f in del_op if not f["activa"]]
-            pri_o, sec_o = _principal(o, pred)
-            h.append(f"<tr><td style='padding:12px 0 0'><table class='box' cellpadding='0' cellspacing='0'>"
-                     f"<tr><td class='hd' style='border-left:6px solid {col}'>"
-                     f"<span style='font-size:16px;font-weight:700;color:{col}'>{op}</span>"
-                     f"<span class='s'> &nbsp;·&nbsp; {_n(o['activas'])} activas de {_n(o['campanas'])} · {pri_o} · "
-                     f"{sec_o} · {_n(o['acuerdos'])} acuerdos</span></td></tr>")
+         "Resumen por operación</div>", _resumen(d), "</td></tr>"]
+    for o in d["operaciones"]:
+        op, col = o["operacion"], COLOR_OPERACION[o["operacion"]]
+        h.append(f"<tr><td style='padding:28px 0 0'><table cellpadding='0' cellspacing='0' width='100%'><tr>"
+                 f"<td class='tp' style='background:{col}'><div class='tp1'>{op} "
+                 f"<span style='font-weight:400;font-size:14px'>· {_n(o['activas'])} activas de "
+                 f"{_n(o['campanas'])} · {_n(o['efectivos'])} contactos · {_n(o['acuerdos'])} acuerdos</span></div>"
+                 f"<div style='margin-top:6px'>{_cuentas(o['cuenta'])}</div></td></tr></table></td></tr>")
+        for tp in o["tipos"]:
+            tipo, pred = tp["tipo"], tp["predictivo"]
+            r = ref[tipo]
+            del_tp = [f for f in d["filas"] if f["operacion"] == op and f["tipo"] == tipo]
+            activas = [f for f in del_tp if f["activa"]]
+            quietas = [f for f in del_tp if not f["activa"]]
+            val = (f"contactabilidad {_fr(tp['contactabilidad'])} (su tipo {_fr(r['contactabilidad'])})" if pred
+                   else f"contestación {_pc(tp['pct_contestacion'])} (su tipo {_pc(r['pct_contestacion'])})")
+            h.append(f"<tr><td style='padding:10px 0 0'><table class='box' cellpadding='0' cellspacing='0'>"
+                     f"<tr><td class='hd' style='border-left:6px solid {COLOR_TIPO.get(tipo, '#344054')}'>"
+                     f"<span style='font-size:15px;font-weight:700;color:{COLOR_TIPO.get(tipo, '#344054')}'>"
+                     f"{NOMBRE_TIPO.get(tipo, tipo)}</span><span class='s'> &nbsp;·&nbsp; {_n(tp['activas'])} activas "
+                     f"de {_n(tp['campanas'])} · {val} · {_n(tp['acuerdos'])} acuerdos</span>"
+                     f"<div class='s' style='margin-top:2px'>{_regla(pred)[0].upper() + _regla(pred)[1:]}.</div>"
+                     f"</td></tr>")
             if activas:
                 tabla = _tabla_predictivo if pred else _tabla_ivr
                 h.append(f"<tr><td>{tabla(activas, col)}</td></tr>")
@@ -429,11 +462,15 @@ def html_informe(d: dict) -> str:
                          f"</td></tr>")
             h.append("</table></td></tr>")
     h.append("<tr><td style='padding:16px 4px 0;color:#98a2b3;font-size:11px'>"
-             "Entre paréntesis, el valor de las campañas del mismo tipo en el día (verde: "
-             f"{round(ct.SEG_BUENA * 100)}% o más de ese valor; rojo: menos del {round(ct.SEG_MALA * 100)}%). "
-             "Positivos IVR = \"Efectiva Audio 1\" y \"Contestada sin Procesar\". La operación es la de la mayoría "
-             "de los clientes de la campaña. El marcador tarda hasta 30 minutos en subir datos. Detalle de todas las "
-             "campañas en el Excel adjunto. Generado por la app de QNT.</td></tr></table></td></tr></table>")
+             "Entre paréntesis, el valor de las campañas del mismo tipo en todas las operaciones (contacto en "
+             f"verde con {round(ct.SEG_BUENA * 100)}% o más de ese valor y en rojo con menos del "
+             f"{round(ct.SEG_MALA * 100)}%; contestación en verde o rojo con {dm._num(dm.UMBRAL_PUNTOS)} puntos "
+             "o más de diferencia). "
+             "Predictivo · Contacto = la mayoría de sus clientes está LOCALIZADO en el intradía; Localización = "
+             "NO_LOCALIZADO o PERDIDO. Positivos IVR = \"Efectiva Audio 1\" y \"Contestada sin Procesar\". La "
+             "operación es la de la mayoría de los clientes de la campaña. El marcador tarda hasta 30 minutos en "
+             "subir datos. Detalle de todas las campañas en el Excel adjunto. Generado por la app de QNT."
+             "</td></tr></table></td></tr></table>")
     return "".join(h)
 
 
@@ -451,11 +488,12 @@ def texto_informe(d: dict) -> str:
     lineas = [f"Campañas del marcador · {d['generado']}",
               f"Activas {T['activas']} de {T['campanas']} · Mover ya {T['cuenta']['Mover ya']} · "
               f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}", ""]
-    for tp in d["tipos"]:
-        lineas.append(NOMBRE_TIPO.get(tp["tipo"], tp["tipo"]).upper())
+    for o in d["operaciones"]:
+        lineas.append(o["operacion"])
         for f in d["filas"]:
-            if f["tipo"] == tp["tipo"] and f["activa"] and f["seccion"] in ("Mover ya", "Revisar", "Reforzar"):
-                lineas.append(f"  [{f['seccion']}] {f['operacion']} · {f['nombre']} — {f['que_hacer']}")
+            if f["operacion"] == o["operacion"] and f["activa"] and f["seccion"] in ("Mover ya", "Revisar", "Reforzar"):
+                lineas.append(f"  [{f['seccion']}] {NOMBRE_TIPO.get(f['tipo'], f['tipo'])} · {f['nombre']} — "
+                              f"{f['que_hacer']}")
         lineas.append("")
     return "\n".join(lineas)
 

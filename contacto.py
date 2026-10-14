@@ -1473,7 +1473,7 @@ ges AS (
 ),
 intra AS (
   SELECT Contacto__c AS c, MAX(Fecha_ultima_gestion) AS ult, MAX(DATE(Fecha_Acuerdo_de_Pago__c_1)) AS acuerdo,
-         ANY_VALUE(Operado_Por__c) AS operador
+         ANY_VALUE(Operado_Por__c) AS operador, ANY_VALUE(localizado_historico) AS loc
   FROM `{P}.Campanas.Campanas_intradia`
   WHERE Contacto__c IN (SELECT c FROM cli)
   GROUP BY 1
@@ -1490,12 +1490,24 @@ SELECT v.id, v.nombre, v.tipo, v.desde, v.hasta, v.ultima,
        COUNTIF(p.gestiones > 0 OR (i.ult >= v.desde AND i.ult < v.hasta)) AS gestionados,
        COUNTIF(p.efectivo) AS efectivos,
        COUNTIF(i.acuerdo >= DATE(v.desde)) AS acuerdos,
-       APPROX_TOP_COUNT(i.operador, 1)[SAFE_OFFSET(0)].value AS operador
+       APPROX_TOP_COUNT(i.operador, 1)[SAFE_OFFSET(0)].value AS operador,
+       COUNTIF(i.loc = 'LOCALIZADO') AS localizados
 FROM por_cli p JOIN camp_v v USING (id)
 LEFT JOIN intra i ON i.c = p.c
 GROUP BY 1, 2, 3, 4, 5, 6
 ORDER BY v.desde, v.id
 """
+
+
+def grupo_marcador(tipo, localizados, registros) -> str:
+    """Grupo de comparación de una campaña del marcador. El predictivo se parte
+    en Contacto (la mayoría de sus clientes con localizado_historico =
+    LOCALIZADO en el intradía) y Localización (NO_LOCALIZADO / PERDIDO): las de
+    localización contactan casi 0% y no se pueden comparar con las de contacto."""
+    tipo = tipo or "Marcador"
+    if tipo != "Predictivo":
+        return tipo
+    return "Predictivo · Contacto" if registros and localizados * 2 >= registros else "Predictivo · Localización"
 
 
 def medir_marcador(client, dia: date, ahora: datetime):
@@ -1513,10 +1525,11 @@ def medir_marcador(client, dia: date, ahora: datetime):
     tareas, medidas = [], {}
     for f in client.query(sql_seguimiento_marcador(), job_config=config).result():
         clave = f"m{f['id']}"
+        grupo = grupo_marcador(f["tipo"], f["localizados"], f["registros"])
         tareas.append({"id": clave, "nombre": f["nombre"] or f"Campaña {f['id']}", "operador": f["operador"] or "",
-                       "objetivo": f["tipo"] or "", "estrategia": f"Marcador · {f['tipo'] or ''} · campaña {f['id']}",
+                       "objetivo": f["tipo"] or "", "estrategia": f"Marcador · {grupo} · campaña {f['id']}",
                        "desde": f["desde"], "hasta": None if hoy else f["hasta"], "registros": f["registros"],
-                       "contactos": [], "origen": "marcador", "grupo": f["tipo"] or "Marcador",
+                       "contactos": [], "origen": "marcador", "grupo": grupo,
                        "campana": f["id"],
                        "ultima": f["ultima"].strftime("%Y-%m-%d %H:%M") if f["ultima"] else ""})
         medidas[clave] = {k: int(f[k] or 0) for k in ("registros", "gestionados", "efectivos", "acuerdos", "gestiones")}
