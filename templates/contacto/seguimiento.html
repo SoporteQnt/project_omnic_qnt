@@ -21,13 +21,14 @@
 
 {% block filtros %}
 <div class="filter"><label for="f-fecha">Día</label><input type="date" id="f-fecha" class="form-control form-control-sm"></div>
+<div class="filter"><label for="f-grupo">Tipo</label><select id="f-grupo" class="form-select form-select-sm"><option value="">Todas</option></select></div>
 {% endblock %}
 
 {% block contacto_js %}
 <script>
 (() => {
 const { nf, pct, esc } = CT;
-const $fecha = document.getElementById('f-fecha');
+const $fecha = document.getElementById('f-fecha'), $grupo = document.getElementById('f-grupo');
 let D = null;
 const ESTADO = { buena: ['good', 'fa-circle-check'], regular: ['warn', 'fa-circle-minus'], mala: ['crit', 'fa-circle-xmark'], espera: ['wait', 'fa-hourglass-half'] };
 
@@ -50,20 +51,30 @@ function tarjeta(lbl, icono, val, pie, hero = false) {
 }
 
 function pintar() {
-  const T = D.totales, L = D.tareas, R = D.reglas;
+  const R = D.reglas;
+  // Tipo: los del marcador (Predictivo, Audio, ColaOpcion…) y "Cargadas" (a mano).
+  const grupos = [...new Set(D.tareas.map(t => t.grupo))].sort();
+  const elegido = grupos.includes($grupo.value) ? $grupo.value : '';
+  $grupo.innerHTML = '<option value="">Todas</option>' + grupos.map(g => `<option${g === elegido ? ' selected' : ''}>${esc(g)}</option>`).join('');
+  const L = elegido ? D.tareas.filter(t => t.grupo === elegido) : D.tareas;
+  const T = { registros: 0, gestionados: 0, efectivos: 0, acuerdos: 0 };
+  L.forEach(t => Object.keys(T).forEach(k => { T[k] += t[k] || 0; }));
+  T.contactabilidad = T.registros ? T.efectivos / T.registros : null;
+  T.efectividad = T.gestionados ? T.efectivos / T.gestionados : null;
+  T.cobertura = T.registros ? T.gestionados / T.registros : null;
   const cuenta = e => L.filter(t => t.veredicto.estado === e).length;
   let h = `<div class="page"><div class="kpis">`;
-  h += tarjeta('Contactabilidad del día', 'fa-hand', pct(T.contactabilidad, 2) || '–', `${nf(T.efectivos)} efectivos de ${nf(T.registros)} registros · es la referencia de cada tarea`, true);
+  h += tarjeta('Contactabilidad del día', 'fa-hand', pct(T.contactabilidad, 2) || '–', `${nf(T.efectivos)} efectivos de ${nf(T.registros)} registros · cada tarea se compara con las de su tipo`, true);
   h += tarjeta('Efectividad de gestión', 'fa-bullseye', pct(T.efectividad) || '–', `${nf(T.efectivos)} efectivos de ${nf(T.gestionados)} gestionados`);
   h += tarjeta('Tareas', 'fa-list-check', nf(L.length), `<span class="pill good">${cuenta('buena')} buenas</span><span class="pill warn">${cuenta('regular')} regulares</span><span class="pill crit">${cuenta('mala')} malas</span>`);
   h += tarjeta('Acuerdos', 'fa-handshake', nf(T.acuerdos), `${nf(T.gestionados)} gestionados · ${pct(T.cobertura)} de la base`);
   h += `</div>`;
 
   h += `<div class="panel"><div class="panel-head"><h3><i class="fas fa-list-check"></i> Tareas del ${CT.fecha(D.fecha)}</h3>
-    <p class="sub">Buena: contactabilidad ${nf(R.buena * 100)}% o más de la del día · mala: menos del ${nf(R.mala * 100)}% después de 30 min ·
+    <p class="sub">Campañas del marcador (EstaQ) automáticas + las cargadas a mano · buena: contactabilidad ${nf(R.buena * 100)}% o más de la de su tipo en el día · mala: menos del ${nf(R.mala * 100)}% después de 30 min ·
       antes de ${R.min_minutos} min no se califica · "recorrida" cuando ya se gestionó el ${nf(R.agotada * 100)}% de la base · clic en un encabezado para ordenar</p></div>`;
   if (!L.length) {
-    h += `<p class="note">No hay tareas cargadas este día. Agrega una abajo.</p>`;
+    h += `<p class="note">No hay campañas del marcador ni tareas cargadas este día.</p>`;
   } else {
     h += `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th>Carga</th><th>Min.</th><th>Registros</th><th>Gestionados</th>
       <th>Contactos efectivos</th><th>% Contactabilidad</th><th>% Efectividad de gestión</th><th>Efectivos / hora</th><th>Acuerdos</th>
@@ -74,7 +85,7 @@ function pintar() {
       const r = t.contactabilidad != null && t.referencia ? t.contactabilidad / t.referencia : null;
       const sem = t.veredicto.estado === 'espera' || r == null ? '' : r >= R.buena ? 't-good' : r < R.mala ? 't-crit' : 't-warn';
       h += `<tr class="${t.hasta ? 'cerrada' : ''}">
-        <td class="tarea-nom"><b>${esc(t.nombre)}</b><small>${esc(t.estrategia)}</small></td>
+        <td class="tarea-nom"><b>${esc(t.nombre)}</b><small>${esc(t.estrategia)}${t.operador ? ' · ' + esc(t.operador) : ''}</small></td>
         <td data-v="${esc(t.desde)}">${t.desde.slice(11)}${t.hasta ? ' – ' + t.hasta.slice(11) : ''}</td>
         <td>${nf(t.minutos)}</td><td>${nf(t.registros)}</td>
         <td data-v="${t.gestionados}">${nf(t.gestionados)} <span class="note">${pct(t.cobertura, 0)}</span></td>
@@ -84,20 +95,20 @@ function pintar() {
         <td data-v="${t.efectivos_hora ?? ''}">${t.efectivos_hora != null ? nf(t.efectivos_hora, 1) : '–'}</td>
         <td>${nf(t.acuerdos)}</td>
         <td data-v="${t.veredicto.estado}"><div class="ver"><span class="pill ${cls}"><i class="fas ${ic}"></i>${esc(t.veredicto.titulo)}</span><small>${esc(t.veredicto.accion)}</small></div></td>
-        <td class="acc">
+        <td class="acc">${t.origen === 'marcador' ? '' : `
           <button type="button" class="btn btn-outline-primary btn-sm" data-acc="cargada" data-id="${t.id}" title="La cargué ahora: medir desde este momento"><i class="fas fa-play"></i></button>
           ${t.hasta ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="reabrir" data-id="${t.id}" title="Volver a medirla"><i class="fas fa-rotate-left"></i></button>`
                     : `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="cerrar" data-id="${t.id}" title="Terminó: dejar de medirla"><i class="fas fa-stop"></i></button>`}
           <a class="btn btn-outline-success btn-sm" href="/api/contacto/seguimiento/${t.id}/excel" title="Descargar los Contacto__c"><i class="fas fa-file-excel"></i></a>
-          <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" data-id="${t.id}" title="Borrar la tarea"><i class="fas fa-trash"></i></button>
+          <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" data-id="${t.id}" title="Borrar la tarea"><i class="fas fa-trash"></i></button>`}
         </td></tr>`;
     }
     h += `</tbody></table></div>`;
   }
   h += `</div>`;
 
-  h += `<div class="panel"><div class="panel-head"><h3><i class="fas fa-plus"></i> Nueva tarea</h3>
-    <p class="sub">Excel o CSV con la columna Contacto__c (la misma base que cargas en Wolkvox), o el <b>_tareas.json</b> de una carpeta de bases para crear todas sus tareas de una vez</p></div>
+  h += `<div class="panel"><div class="panel-head"><h3><i class="fas fa-plus"></i> Nueva tarea manual</h3>
+    <p class="sub">Solo para bases que no pasan por el marcador (p. ej. Wolkvox): Excel o CSV con la columna Contacto__c, o el <b>_tareas.json</b> de una carpeta de bases para crear todas sus tareas de una vez</p></div>
     <form id="f-nueva" class="seg-form">
       <label>Nombre<input name="nombre" class="form-control form-control-sm" placeholder="Si lo dejas vacío, el del archivo"></label>
       <label>Operador<input name="operador" class="form-control form-control-sm" placeholder="Opcional"></label>
@@ -139,6 +150,7 @@ async function crear(ev) {
 }
 
 $fecha.addEventListener('change', () => cargar());
+$grupo.addEventListener('change', () => pintar());
 document.getElementById('btn-refrescar').addEventListener('click', () => cargar(true));
 setInterval(() => { if (!document.hidden) cargar(); }, 180000);
 cargar();
