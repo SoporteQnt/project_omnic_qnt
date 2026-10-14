@@ -6782,9 +6782,15 @@ def contacto_seguimiento_datos():
     try:
         medidas = _ct._guardado(clave, 180, lambda: _ct.medir_tareas(get_bigquery_client(), tareas, ahora),
                                 refrescar) if tareas else {}
+        # Campañas del marcador (EstaQ) del día: salen solas de BigQuery.
+        marcador, medidas_m = _ct._guardado(("seguimiento_marcador", dia.date().isoformat()), 180,
+                                            lambda: _ct.medir_marcador(get_bigquery_client(), dia.date(), ahora),
+                                            refrescar)
     except Exception as e:
         logger.exception("Seguimiento de tareas: error leyendo BigQuery")
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    tareas = marcador + [{**t, "origen": "cargada"} for t in tareas]
+    medidas = {**medidas, **medidas_m}
     datos = _ct.seguimiento_tareas(tareas, medidas, ahora)
     datos.update({"fecha": dia.strftime("%Y-%m-%d"), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
                   "reglas": {"buena": _ct.SEG_BUENA, "mala": _ct.SEG_MALA, "min_minutos": _ct.SEG_MIN_MINUTOS,

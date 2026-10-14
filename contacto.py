@@ -1436,6 +1436,91 @@ def medir_tareas(client, tareas: list, ahora: datetime) -> dict:
     return salida
 
 
+# Campañas del marcador (EstaQ, SalesForce.Campanas_Marcador) como tareas: no
+# hay que cargarlas a mano. Una tarea por CodCampanna con filas en el día;
+# clientes = Info1 (Contacto__c); desde = primer FechaInicioMarcacion del día
+# (una campaña que viene de días anteriores, desde su primera llamada del día:
+# FechaMod); hasta = ahora si es
+# hoy, si no la última llamada (FechaMod). Las medidas se cruzan en BigQuery
+# (son decenas de miles de clientes, no caben cómodos en un UNNEST).
+
+def sql_seguimiento_marcador() -> str:
+    return f"""
+WITH filas AS (
+  SELECT CodCampanna AS id, TRIM(REGEXP_REPLACE(Nombre, r'\\s+', ' ')) AS nombre, Tipo AS tipo, TRIM(Info1) AS c,
+         SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion) AS ini,
+         SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS modif
+  FROM `{P}.SalesForce.Campanas_Marcador`
+  WHERE Fecha = @dia AND IFNULL(TRIM(Info1), '') != ''
+),
+camp AS (
+  SELECT id, ANY_VALUE(nombre) AS nombre, ANY_VALUE(tipo) AS tipo,
+         GREATEST(DATETIME(@dia), IF(MIN(ini) >= DATETIME(@dia), MIN(ini), IFNULL(MIN(modif), MIN(ini)))) AS desde,
+         MAX(modif) AS ultima
+  FROM filas GROUP BY id
+),
+camp_v AS (
+  SELECT *, IF(@hoy, @ahora, GREATEST(IFNULL(ultima, desde), desde)) AS hasta FROM camp
+),
+cli AS (SELECT DISTINCT id, c FROM filas),
+ges AS (
+  SELECT Contacto__c AS c, DATETIME(Fecha_Gestion__c, '{TZ}') AS f, {sql_contactado('Estado_Contacto__c')} AS e
+  FROM `{P}.SalesForce.Gestion_Oportunidad__c`
+  WHERE Fecha_Gestion__c >= TIMESTAMP(DATETIME(@dia), '{TZ}')
+    AND Contacto__c IN (SELECT c FROM cli)
+    AND NOT IFNULL(IsDeleted, FALSE)
+    AND UPPER(TRIM(IFNULL(Canal__c, ''))) NOT IN ({_lista(SEG_CANALES_EXCLUIDOS)})
+),
+intra AS (
+  SELECT Contacto__c AS c, MAX(Fecha_ultima_gestion) AS ult, MAX(DATE(Fecha_Acuerdo_de_Pago__c_1)) AS acuerdo,
+         ANY_VALUE(Operado_Por__c) AS operador
+  FROM `{P}.Campanas.Campanas_intradia`
+  WHERE Contacto__c IN (SELECT c FROM cli)
+  GROUP BY 1
+),
+por_cli AS (
+  SELECT cli.id, cli.c, COUNT(g.f) AS gestiones, IFNULL(LOGICAL_OR(g.e), FALSE) AS efectivo
+  FROM cli JOIN camp_v v USING (id)
+  LEFT JOIN ges g ON g.c = cli.c AND g.f >= v.desde AND g.f < v.hasta
+  GROUP BY 1, 2
+)
+SELECT v.id, v.nombre, v.tipo, v.desde, v.hasta,
+       COUNT(*) AS registros,
+       SUM(p.gestiones) AS gestiones,
+       COUNTIF(p.gestiones > 0 OR (i.ult >= v.desde AND i.ult < v.hasta)) AS gestionados,
+       COUNTIF(p.efectivo) AS efectivos,
+       COUNTIF(i.acuerdo >= DATE(v.desde)) AS acuerdos,
+       APPROX_TOP_COUNT(i.operador, 1)[SAFE_OFFSET(0)].value AS operador
+FROM por_cli p JOIN camp_v v USING (id)
+LEFT JOIN intra i ON i.c = p.c
+GROUP BY 1, 2, 3, 4, 5
+ORDER BY v.desde, v.id
+"""
+
+
+def medir_marcador(client, dia: date, ahora: datetime):
+    """Tareas [{id, nombre, operador, objetivo, estrategia, desde, hasta,
+    registros, contactos, origen}] y medidas {id: {...}} de las campañas del
+    marcador del día, con la misma forma que las tareas cargadas a mano."""
+    from google.cloud import bigquery
+    ahora = ahora.replace(tzinfo=None, second=0, microsecond=0)
+    hoy = dia == ahora.date()
+    config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ScalarQueryParameter("dia", "DATE", dia),
+        bigquery.ScalarQueryParameter("hoy", "BOOL", hoy),
+        bigquery.ScalarQueryParameter("ahora", "DATETIME", ahora),
+    ])
+    tareas, medidas = [], {}
+    for f in client.query(sql_seguimiento_marcador(), job_config=config).result():
+        clave = f"m{f['id']}"
+        tareas.append({"id": clave, "nombre": f["nombre"] or f"Campaña {f['id']}", "operador": f["operador"] or "",
+                       "objetivo": f["tipo"] or "", "estrategia": f"Marcador · {f['tipo'] or ''} · campaña {f['id']}",
+                       "desde": f["desde"], "hasta": None if hoy else f["hasta"], "registros": f["registros"],
+                       "contactos": [], "origen": "marcador", "grupo": f["tipo"] or "Marcador"})
+        medidas[clave] = {k: int(f[k] or 0) for k in ("registros", "gestionados", "efectivos", "acuerdos", "gestiones")}
+    return tareas, medidas
+
+
 def veredicto(m: dict, minutos: float, referencia) -> dict:
     """Si la tarea va bien o mal contra la contactabilidad de todas las tareas
     del día (referencia) y qué hacer: cambiarla o cargar más de lo mismo."""
@@ -1487,9 +1572,18 @@ def seguimiento_tareas(tareas: list, medidas: dict, ahora: datetime) -> dict:
                       "cobertura": _pct(m["gestionados"], m["registros"]),
                       "efectivos_hora": m["efectivos"] / (minutos / 60) if minutos >= 1 else None})
     referencia = _pct(tot["efectivos"], tot["registros"])
+    # Cada tarea se compara con las de su grupo (tipo de campaña del marcador:
+    # un robot de audio no contacta como un predictivo; las cargadas a mano
+    # entre ellas).
+    grupos = {}
     for f in filas:
-        f["referencia"] = referencia
-        f["veredicto"] = veredicto(f, f["minutos"], referencia)
+        g = grupos.setdefault(f.get("grupo") or "Cargadas", [0, 0])
+        g[0] += f["efectivos"]
+        g[1] += f["registros"]
+    for f in filas:
+        f["grupo"] = f.get("grupo") or "Cargadas"
+        f["referencia"] = _pct(*grupos[f["grupo"]])
+        f["veredicto"] = veredicto(f, f["minutos"], f["referencia"])
     return {"tareas": filas, "totales": {**tot, "contactabilidad": referencia,
                                          "efectividad": _pct(tot["efectivos"], tot["gestionados"]),
                                          "cobertura": _pct(tot["gestionados"], tot["registros"])}}
