@@ -8,8 +8,9 @@ Flujo de la pantalla:
   3. Estrategias opcionales (ESTRATEGIAS, el banco de estrategias del
      equipo), con su "×" contra el promedio de la tarea en la historia.
   4. Día y franja (AM, almuerzo, PM) con el mapa de contacto por llamada.
-  5. Resultado: clientes, contactos y ventas esperadas de aquí al cierre y
-     queries para SMS, MAIL, ROBOT y Predictivo / IVR.
+  5. Resultado: lo que rinde gestionar esa base (contactos y ventas de una
+     pasada de llamadas, ver estimacion) y queries para SMS, MAIL, ROBOT y
+     Predictivo / IVR.
 
 Tareas (un cliente cae en una sola). La base es toda la del intradía y el
 filtro principal es localizado_historico:
@@ -28,7 +29,7 @@ prioridades (en abril-2026 una carga web marcó 96 mil clientes).
 Historia: los 6 meses cerrados anteriores, vistos el mismo día del mes que
 hoy (DIA DE CORTE). Para cada mes: cómo estaba el cliente al corte (foto del
 mes anterior + gestiones del mes antes del corte) y qué pasó del corte al
-cierre (contacto y acuerdo). Así las tasas ya son "de aquí al cierre". Se
+cierre (contacto, acuerdo y acuerdo tras contestar una llamada). Se
 agrega por tarea, operador, barridos, gestiones, entidad, meses sin contacto y
 una columna por estrategia, y se guarda en cache/ una vez al día (solo lee
 BigQuery). localizado_historico equivale a Fecha_Ultimo_contacto: nulo =
@@ -56,11 +57,13 @@ import contacto as ct
 
 P, TZ = ct.P, ct.TZ
 CARPETA_CACHE = Path(__file__).resolve().parent / "cache"
-VERSION_HISTORIA = 4        # cambiarla obliga a recalcular la historia guardada
+VERSION_HISTORIA = 5        # cambiarla obliga a recalcular la historia guardada
 MESES_HISTORIA = 6
 TOPE = 30                   # barridos y gestiones mayores se agrupan en 30
 TOPE_MESES = 13             # meses sin contacto mayores se agrupan en 13
 MIN_CLIENTES_TASA = 200     # menos clientes en la historia: se usa una tasa más general
+DIAS_VENTA_CONTACTO = 7     # una venta cuenta para el contacto si el acuerdo llega en los 7 días siguientes
+MIN_CONTACTOS_TASA = 100    # menos contactos por llamada en la historia: se usa la tasa de la tarea
 
 SEGMENTOS = ("VENTA", "CONTACTO", "PERDIDOS", "LOCALIZACION")
 # meta: lo que se busca en la tarea (el "×" de las estrategias y el
@@ -236,7 +239,8 @@ g_antes AS (
     FROM gest WHERE f < {_dt(corte)} GROUP BY 1
 ),
 g_mes AS (
-    SELECT Contacto__c, COUNT(*) AS lin, LOGICAL_OR(f >= {_dt(corte)} AND {_contactado()}) AS con_d
+    SELECT Contacto__c, COUNT(*) AS lin, LOGICAL_OR(f >= {_dt(corte)} AND {_contactado()}) AS con_d,
+           MIN(IF(f >= {_dt(corte)} AND canal IN ({_lista(CANALES_VOZ)}) AND {_contactado()}, DATE(f), NULL)) AS f_voz
     FROM gest GROUP BY 1
 ),
 pre AS (
@@ -244,7 +248,7 @@ pre AS (
            s.Vr_Total_Acuerdo__c_1, a.Entidad_principal, a.Nivel_p, {_intensidad('a')} AS intensidad,
            IFNULL(DATE(a.Fecha_ultima_gestion) < DATE '{_restar_meses(ini, 1).isoformat()}', TRUE) AS sin_gest,
            {mc} AS mc, IFNULL(ga.g, 0) AS g, IFNULL(ga.con, FALSE) AS con_a, IFNULL(ga.con_ok, FALSE) AS con_ok,
-           IFNULL(gm.lin, 0) AS lin, IFNULL(gm.con_d, FALSE) AS con_d,
+           IFNULL(gm.lin, 0) AS lin, IFNULL(gm.con_d, FALSE) AS con_d, gm.f_voz,
            IFNULL(mk.vol_rec, FALSE) AS vol_rec, IFNULL(mk.vol_hist, FALSE) AS vol_hist,
            IFNULL(mk.otras, FALSE) AS otras, i.Contacto__c IS NOT NULL AS inter
     FROM {intradia} s
@@ -271,7 +275,9 @@ seg AS (
                 ELSE 'CONTACTO' END AS s,
            otras AS k_otras, inter AS k_inter, vol_rec AS k_vol, vol_hist AS k_vol_hist,
            IFNULL(Nivel_p = 'P1', FALSE) AS k_p1, sin_gest AS k_sin_gest, intensidad >= {INTENSIDAD_ALTA} AS k_int,
-           lin, con_d,
+           lin, con_d, f_voz IS NOT NULL AS con_voz,
+           IFNULL(DATE(Fecha_Acuerdo_de_Pago__c_1) BETWEEN f_voz AND DATE_ADD(f_voz, INTERVAL {DIAS_VENTA_CONTACTO} DAY)
+                  AND DATE(Fecha_Acuerdo_de_Pago__c_1) >= DATE '{corte.isoformat()}', FALSE) AS ven_voz,
            IFNULL(DATE(Fecha_Acuerdo_de_Pago__c_1) >= DATE '{corte.isoformat()}'
                   AND DATE(Fecha_Acuerdo_de_Pago__c_1) < DATE '{sig.isoformat()}', FALSE) AS venta,
            IFNULL(Vr_Total_Acuerdo__c_1, 0) AS valor
@@ -281,7 +287,8 @@ seg AS (
     clientes = base + f"""
 SELECT '{mes}' AS m, s, o, b, g, ent, mc, {nombres},
        COUNT(*) AS cli, COUNTIF(lin > 0) AS ges, SUM(lin) AS lin, COUNTIF(con_d) AS con,
-       COUNTIF(venta) AS ven, SUM(IF(venta, valor, 0)) AS val
+       COUNTIF(venta) AS ven, SUM(IF(venta, valor, 0)) AS val,
+       COUNTIF(con_voz) AS cvoz, COUNTIF(ven_voz) AS vvoz
 FROM seg
 GROUP BY m, s, o, b, g, ent, mc, {nombres}
 """
@@ -383,7 +390,7 @@ def _categorias(df: pd.DataFrame) -> pd.DataFrame:
     for col in df.columns:
         if col.startswith("k_"):
             df[col] = df[col].astype(bool)
-    for col in ("cli", "ges", "lin", "con", "ven"):
+    for col in ("cli", "ges", "lin", "con", "ven", "cvoz", "vvoz"):
         if col in df.columns:
             df[col] = df[col].astype("int64")
     if "val" in df.columns:
@@ -696,52 +703,94 @@ def mejor_franja(mapa) -> tuple:
     return max(celdas, key=lambda x: mapa[x[0]][x[1]]["pct"] or 0)
 
 
-def _esperado(V: pd.DataFrame, H: pd.DataFrame, campo: str, meses) -> dict:
-    """Esperado de aquí al cierre: tasa de la historia por tarea y cuartiles
-    (si el grupo es chico, por tarea y cuartil de barridos, luego por tarea y
-    luego la general). Rango = el peor y el mejor mes."""
-    claves = (["s", "qb", "qg"], ["s", "qb"], ["s"])
-    tablas = [H.groupby(c, observed=True)[["cli", campo]].sum() for c in claves]
-    tablas_m = [H.groupby(["m"] + c, observed=True)[["cli", campo]].sum() for c in claves]
-    general = H.groupby("m", observed=True)[["cli", campo]].sum()
-    tot = _div(H[campo].sum(), H["cli"].sum()) or 0
+def _factor_franja(franjas: pd.DataFrame, ops, dia, franja) -> dict:
+    """{tarea: % de contacto en la celda ÷ % de contacto de la tarea} con las
+    llamadas registradas. Solo sirve para comparar celdas: en
+    Gestion_Oportunidad__c no queda cada intento (Localización: 1,2 millones
+    de barridos al mes y 37 mil gestiones), así que su % no es el de un intento."""
+    f = _filtrar(franjas, None, ops)
+    celda = f[(f["d"] == dia) & (f["fr"] == franja)].groupby("s", observed=True)[["lin", "con"]].sum()
+    tarea = f.groupby("s", observed=True)[["lin", "con"]].sum()
+    salida = {}
+    for s in SEGMENTOS:
+        if s in celda.index and celda.loc[s, "lin"] >= 300 and s in tarea.index and tarea.loc[s, "con"]:
+            salida[s] = (celda.loc[s, "con"] / celda.loc[s, "lin"]) / (tarea.loc[s, "con"] / tarea.loc[s, "lin"])
+    return salida
 
-    def tasa(tabs, prefijo, fila):
-        for tabla, c in zip(tabs, claves):
-            clave = tuple(prefijo) + tuple(fila[x] for x in c)
-            if clave in tabla.index:
-                cli, val = tabla.loc[clave, "cli"], tabla.loc[clave, campo]
-                if cli >= MIN_CLIENTES_TASA:
-                    return val / cli
+
+def _fraccion_despues_corte(meses, dia_corte: int) -> float:
+    """Parte del mes que va del día de corte al cierre (promedio de los meses):
+    los barridos de la historia son los del mes completo."""
+    partes = []
+    for m in meses:
+        largo = ct.fin_mes(m).day
+        partes.append((largo - min(dia_corte, largo) + 1) / largo)
+    return sum(partes) / len(partes) if partes else 1.0
+
+
+def _tasas(df: pd.DataFrame, f_rest: float) -> tuple:
+    """(contactos por llamada por barrido, ventas por contactado) o None si hay pocos contactos."""
+    cvoz = float(df["cvoz"].sum())
+    if cvoz < MIN_CONTACTOS_TASA:
         return None
+    barridos = float((df["b"] * df["cli"]).sum()) * f_rest
+    return (cvoz / barridos if barridos else None), float(df["vvoz"].sum()) / cvoz
 
-    grupos = V.groupby(["s", "qb", "qg"], observed=True)["cli"].sum()
-    esperado, por_mes = 0.0, {m: 0.0 for m in meses}
-    for (s, qb, qg), n in grupos.items():
+
+def estimacion(V: pd.DataFrame, Hf: pd.DataFrame, H: pd.DataFrame, franjas: pd.DataFrame, ops, dia, franja,
+               meses, dia_corte: int) -> dict:
+    """Lo que rinde gestionar la base elegida: una pasada = un intento de
+    llamada (un barrido) a cada cliente, en el día y la franja elegidos.
+      contactos = clientes × contactos por llamada por barrido de la historia
+        (clientes que contestaron una llamada del corte al cierre ÷ barridos
+        de ese tiempo), ajustado por lo bien o mal que contesta la tarea en
+        esa celda del mapa (_factor_franja).
+      ventas = contactos × ventas por contactado: de los que contestaron una
+        llamada, cuántos firmaron acuerdo en los DIAS_VENTA_CONTACTO días
+        siguientes.
+    Las tasas salen de la historia con los mismos cuartiles y estrategias
+    (Hf); si hay pocos contactos, de la tarea (H). No es la proyección al
+    cierre: no cuenta lo que esos clientes harían sin gestionarlos."""
+    f_rest = _fraccion_despues_corte(meses, dia_corte or 1)
+    factor = _factor_franja(franjas, ops, dia, franja)
+    contactos = ventas = 0.0
+    por_mes = {m: 0.0 for m in meses}
+    detalle = []
+    # Por tarea y meses sin contacto (pesa mucho: M-1 contesta y vende más que M-6).
+    grupos = V.groupby(["s", "mc"], observed=True)["cli"].sum()
+    por_tarea = {}
+    for (s, mc), n in grupos.items():
         if not n:
             continue
-        fila = {"s": s, "qb": qb, "qg": qg}
-        esperado += n * (tasa(tablas, (), fila) or tot)
+        hf, hs = Hf[Hf["s"] == s], H[H["s"] == s]
+        t = (_tasas(hf[hf["mc"] == mc], f_rest) or _tasas(hs[hs["mc"] == mc], f_rest)
+             or _tasas(hf, f_rest) or _tasas(hs, f_rest))
+        if not t or t[0] is None:
+            continue
+        c = n * t[0] * factor.get(s, 1.0)
+        contactos += c
+        ventas += c * t[1]
         for m in meses:
-            t = tasa(tablas_m, (m,), fila)
-            if t is None and m in general.index and general.loc[m, "cli"]:
-                t = general.loc[m, campo] / general.loc[m, "cli"]
-            por_mes[m] += n * (t or 0)
+            tm = _tasas(hf[(hf["m"] == m) & (hf["mc"] == mc)], f_rest) or _tasas(hf[hf["m"] == m], f_rest) or t
+            por_mes[m] += n * (tm[0] or t[0]) * factor.get(s, 1.0) * tm[1]
+        d = por_tarea.setdefault(str(s), {"tarea": str(s), "clientes": 0, "contactos": 0.0, "ventas": 0.0})
+        d["clientes"] += n
+        d["contactos"] += c
+        d["ventas"] += c * t[1]
+    for d in por_tarea.values():
+        d["p_contacto"] = _div(d["contactos"], d["clientes"])
+        d["ventas_por_contacto"] = _div(d["ventas"], d["contactos"])
+        detalle.append(d)
     valores = [v for v in por_mes.values() if v]
-    return {"esperado": esperado, "min": min(valores) if valores else None, "max": max(valores) if valores else None}
-
-
-def estimacion(V: pd.DataFrame, H: pd.DataFrame, mapa, dia, franja, meses) -> dict:
-    clientes = int(V["cli"].sum())
-    p_con = mapa.get(dia, {}).get(franja, {}).get("pct")
     return {
-        "clientes": clientes,
-        "ventas": _esperado(V, H, "ven", meses),
-        "contactos": _esperado(V, H, "con", meses),
-        # Una pasada: una llamada a cada cliente en el día y la franja
-        # elegidos, con el contacto por llamada de la historia.
-        "p_contacto_llamada": p_con,
-        "contactos_pasada": clientes * p_con if p_con is not None else None,
+        "clientes": int(round(V["cli"].sum())),
+        "contactos_pasada": contactos if detalle else None,
+        "p_contacto_llamada": _div(contactos, sum(d["clientes"] for d in detalle)),
+        "ventas_pasada": ventas if detalle else None,
+        "ventas_por_contacto": _div(ventas, contactos),
+        "ventas_min": min(valores) if valores else None, "ventas_max": max(valores) if valores else None,
+        "dias_venta": DIAS_VENTA_CONTACTO,
+        "por_tarea": detalle,
     }
 
 
@@ -750,11 +799,60 @@ def operadores(vivo_clientes: pd.DataFrame) -> list:
     return [{"operador": str(o), "clientes": int(n)} for o, n in sorted(g.items()) if o]
 
 
+def dia_bigquery(fecha: date) -> int:
+    """DAYOFWEEK de BigQuery (1 = domingo) de una fecha."""
+    return fecha.isoweekday() % 7 + 1
+
+
+def _meses_orden(mc: pd.Series) -> pd.Series:
+    """Meses sin contacto para ordenar: el contacto más reciente primero. Al
+    final los nunca contactados (-1) y, en Contacto, los de este mes (0), que
+    ahí son los que contestaron con EQUIVOCADO o RENUENTE."""
+    return mc.where(mc > 0, 99)
+
+
+def primeros(V: pd.DataFrame, cantidad, segmentos) -> pd.DataFrame:
+    """Los 'cantidad' clientes que toma el query, en su mismo orden: tarea y
+    meses sin contacto (en la historia, más reciente = rinde más; M-1 ×1,8
+    contra M-6 ×0,4). El grupo que queda a medias se toma en proporción."""
+    if not cantidad or V["cli"].sum() <= cantidad:
+        return V
+    orden = {s: i for i, s in enumerate(segmentos)}
+    V = V.assign(_t=V["s"].astype(str).map(orden), _m=_meses_orden(V["mc"]))
+    claves = V.groupby(["_t", "_m"], observed=True)["cli"].sum().sort_index()
+    partes, falta = [], float(cantidad)
+    for (t, m), n in claves.items():
+        if falta <= 0:
+            break
+        g = V[(V["_t"] == t) & (V["_m"] == m)]
+        if n > falta:
+            g = g.assign(cli=g["cli"] * (falta / n))
+        partes.append(g)
+        falta -= min(n, falta)
+    return pd.concat(partes).drop(columns=["_t", "_m"])
+
+
+def carga(est: dict, est_carga: dict, cantidad, fecha) -> dict:
+    """La base a cargar: lo pedido contra lo disponible y lo que rendirían
+    los que se cargan (los primeros del query, ver primeros)."""
+    disponibles = est["clientes"]
+    cargar = min(cantidad, disponibles) if cantidad else disponibles
+    return {
+        "fecha": fecha.isoformat() if fecha else None,
+        "pedidos": cantidad, "disponibles": disponibles, "cargar": cargar,
+        "faltan": max(0, cantidad - disponibles) if cantidad else 0,
+        "sobran": max(0, disponibles - cantidad) if cantidad else 0,
+        "contactos": est_carga["contactos_pasada"], "ventas": est_carga["ventas_pasada"],
+        "ventas_min": est_carga["ventas_min"], "ventas_max": est_carga["ventas_max"],
+        "p_contacto": est_carga["p_contacto_llamada"], "ventas_por_contacto": est_carga["ventas_por_contacto"],
+    }
+
+
 _ents_cache = {}
 
 
 def generar(hist: dict, viv: dict, objetivo: str, ops: list, cuartiles: dict, activas, dia, franja,
-            cantidad, hoy: date, ahora: datetime) -> dict:
+            cantidad, hoy: date, ahora: datetime, fecha=None) -> dict:
     """Todo lo que muestra la pantalla para la elección hecha.
     cuartiles = {"b": [..], "g": [..]} (vacío = todos)."""
     segmentos = OBJETIVOS[objetivo]["segmentos"]
@@ -793,12 +891,18 @@ def generar(hist: dict, viv: dict, objetivo: str, ops: list, cuartiles: dict, ac
 
     mapa = mapa_franjas(hist["franjas"], segmentos, ops)
     mejor = mejor_franja(mapa)
-    if dia not in DIAS or franja not in FRANJAS:
+    if dia not in DIAS:
         dia, franja = mejor if mejor else (2, "AM")
+    elif franja not in FRANJAS:  # día pedido sin franja: la mejor de ese día
+        franja = max(FRANJAS, key=lambda fr: (mapa[dia][fr]["lin"] >= 500, mapa[dia][fr]["pct"] or 0))
+    est = estimacion(Vf, Hf, H, hist["franjas"], ops, dia, franja, hist["meses"], hist.get("dia_corte"))
+    est_carga = estimacion(primeros(Vf, cantidad, segmentos), Hf, H, hist["franjas"], ops, dia, franja,
+                           hist["meses"], hist.get("dia_corte"))
     rangos_sel = {col: [(d, h) for q, d, h in rangos[col][0] if q in seleccion[col]] for col in CUARTILES_DE}
     return {
         "filtros": {"objetivo": objetivo, "operadores": ops, "cuartiles": elegidos, "estrategias": activas,
-                    "dia": dia, "franja": franja, "cantidad": cantidad},
+                    "dia": dia, "franja": franja, "cantidad": cantidad,
+                    "fecha": fecha.isoformat() if fecha else None},
         "objetivo": {**OBJETIVOS[objetivo], "meta_nombre": NOMBRE_META[meta]},
         "meses_historia": hist["meses"], "historia_generada": hist.get("generado"),
         "dia_corte": hist.get("dia_corte"),
@@ -808,9 +912,10 @@ def generar(hist: dict, viv: dict, objetivo: str, ops: list, cuartiles: dict, ac
                                      n_meses),
         "mapa": {str(d): fila for d, fila in mapa.items()},
         "mejor_franja": {"dia": mejor[0], "franja": mejor[1]} if mejor else None,
-        "estimacion": estimacion(Vf, Hf, mapa, dia, franja, hist["meses"]),
+        "estimacion": est,
+        "carga": carga(est, est_carga, cantidad, fecha),
         "queries": {c: sql_query_canal(c, objetivo, ops, rangos_sel, activas, ents, dia, franja, cantidad, viv, hoy,
-                                       ahora)
+                                       ahora, fecha)
                     for c in CANALES_QUERY},
     }
 
@@ -872,7 +977,7 @@ def _sql_estrategias(activas, ents) -> str:
 
 
 def sql_query_canal(canal: str, objetivo: str, ops: list, rangos: dict, activas, ents, dia: int, franja: str,
-                    cantidad, viv: dict, hoy: date, ahora: datetime) -> str:
+                    cantidad, viv: dict, hoy: date, ahora: datetime, fecha=None) -> str:
     """Query listo para la pantalla del canal (SMS, Email, Cargar a Wolkvox, IVR)."""
     segmentos = OBJETIVOS[objetivo]["segmentos"]
     orden_seg = " ".join(f"WHEN '{s}' THEN {i}" for i, s in enumerate(segmentos))
@@ -884,17 +989,20 @@ def sql_query_canal(canal: str, objetivo: str, ops: list, rangos: dict, activas,
     encabezado = (
         f"-- Estrategia {OBJETIVOS[objetivo]['nombre']} · {canal_txt} · generado {ahora.strftime('%d/%m/%Y %H:%M')}\n"
         f"-- Operadores: {', '.join(ops) if ops else 'todos'} · {DIAS.get(dia, '')} "
+        f"{fecha.strftime('%d/%m/%Y') + ' ' if fecha else ''}"
         f"{NOMBRE_FRANJA.get(franja, franja)}\n"
         f"-- Barridos: {txt_rangos(rangos['b'])} · gestiones del mes: {txt_rangos(rangos['g'])}\n"
         f"-- Estrategias: {'; '.join(nombres_estr) if nombres_estr else 'ninguna'}\n"
         f"-- Sin operadores prohibidos, rebancarización, Altura_mora -99, recaudo o acuerdo de este mes "
         f"ni teléfonos en tutela.\n"
-        f"-- Orden: tarea, coincide con el día/franja recomendados, menos barridos, mayor saldo."
+        f"-- Orden: tarea, contacto más reciente, coincide con el día/franja recomendados, menos barridos, "
+        f"mayor saldo."
     )
     base = f"""{encabezado}{sql_vivo_base(hoy, viv['rebanca'], viv['tabla_ant'], viv['interacciones'])},
 objetivo AS (
     SELECT seg.* EXCEPT (e_b, e_g, e_ent, e_mc, e_op), e_seg AS Tarea,
         CASE e_seg {orden_seg} END AS Orden_Tarea,
+        IF(e_mc <= 0, 99, e_mc) AS Meses_Sin_Contacto,
         UPPER(IFNULL(Dia_Recomendado, '')) LIKE '%{DIA_RECOMENDADO.get(dia, '')}%' AS Coincide_Dia,
         IFNULL(Hora_Recomendado, '') = '{FRANJA_RECOMENDADA.get(franja, '')}' AS Coincide_Franja
     FROM seg
@@ -902,13 +1010,13 @@ objetivo AS (
       AND {_sql_rangos('e_b', rangos['b'])}
       AND {_sql_rangos('e_g', rangos['g'])}{_sql_estrategias(activas, ents)}
 )"""
-    orden = ("ORDER BY Orden_Tarea, Coincide_Dia DESC, Coincide_Franja DESC, "
+    orden = ("ORDER BY Orden_Tarea, Meses_Sin_Contacto, Coincide_Dia DESC, Coincide_Franja DESC, "
              "Num_Barridos_mes, Saldo_Capital_cliente DESC")
     if canal != "mail":
         base += _sql_telefonos()
     if canal == "sms":
         cuerpo = f"""
-SELECT Contacto__c, Name, celular, Operado_Por__c, Tarea, Num_Barridos_mes, Gestiones_Mes, Saldo_Capital_cliente
+SELECT Contacto__c, Name, celular, Operado_Por__c, Tarea, Meses_Sin_Contacto, Num_Barridos_mes, Gestiones_Mes, Saldo_Capital_cliente
 FROM (
     SELECT f.*, (SELECT t FROM UNNEST(f.tels) AS t WITH OFFSET k
                  WHERE STARTS_WITH(t, '3') ORDER BY k LIMIT 1) AS celular
@@ -918,7 +1026,7 @@ WHERE celular IS NOT NULL
 {orden}"""
     elif canal == "mail":
         cuerpo = f"""
-SELECT Contacto__c, Name, email, Saldo_Capital_cliente, Mejor_Oferta, Operado_Por__c, Tarea, Num_Barridos_mes,
+SELECT Contacto__c, Name, email, Saldo_Capital_cliente, Mejor_Oferta, Operado_Por__c, Tarea, Meses_Sin_Contacto, Num_Barridos_mes,
        Gestiones_Mes
 FROM (
     SELECT o.*, (SELECT LOWER(TRIM(e)) FROM UNNEST([o.email_1, o.email_2, o.email_3]) AS e WITH OFFSET k
@@ -932,14 +1040,14 @@ WHERE email IS NOT NULL
         cuerpo = f"""
 SELECT Contacto__c, tels[SAFE_OFFSET(0)] AS tel1, tels[SAFE_OFFSET(1)] AS Telefono_2,
        tels[SAFE_OFFSET(2)] AS Telefono_3, Name, email_1 AS MailPreferente, Saldo_Capital_cliente,
-       Mejor_Oferta AS AcuVrTotalAcuerdo, Operado_Por__c, Tarea, Num_Barridos_mes, Gestiones_Mes
+       Mejor_Oferta AS AcuVrTotalAcuerdo, Operado_Por__c, Tarea, Meses_Sin_Contacto, Num_Barridos_mes, Gestiones_Mes
 FROM final
 {orden}"""
     else:
         cuerpo = f"""
 SELECT Contacto__c, tels[SAFE_OFFSET(0)] AS tel1, tels[SAFE_OFFSET(1)] AS Telefono_2,
        tels[SAFE_OFFSET(2)] AS Telefono_3, Name, Saldo_Capital_cliente, Operado_Por__c,
-       Tarea, Num_Barridos_mes, Gestiones_Mes
+       Tarea, Meses_Sin_Contacto, Num_Barridos_mes, Gestiones_Mes
 FROM final
 {orden}"""
     return base + cuerpo + limite
