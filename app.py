@@ -6798,12 +6798,46 @@ def contacto_seguimiento_datos():
     return jsonify(datos)
 
 
+def _avisos_marcador_previos(dia, ahora) -> dict:
+    """{CodCampanna: avisos "Mover ya" ya enviados el día}. Si ya se contó uno
+    en esta misma hora (el job se repitió), no se cuenta dos veces."""
+    from database import AvisoInformeMarcador
+    hora = ahora.replace(tzinfo=None, minute=0, second=0, microsecond=0)
+    return {a.campana: a.veces - (1 if a.ultima and a.ultima >= hora else 0)
+            for a in AvisoInformeMarcador.query.filter_by(dia=dia).all()}
+
+
+def _guardar_avisos_marcador(dia, avisadas, ahora) -> None:
+    """Suma un aviso a cada campaña avisada "Mover ya" en un envío programado
+    (como máximo uno por campaña y hora)."""
+    from database import AvisoInformeMarcador
+    ahora = ahora.replace(tzinfo=None, second=0, microsecond=0)
+    hora = ahora.replace(minute=0)
+    for f in avisadas:
+        a = AvisoInformeMarcador.query.filter_by(dia=dia, campana=str(f["campana"])).first()
+        if a is None:
+            a = AvisoInformeMarcador(dia=dia, campana=str(f["campana"]), veces=0)
+            db.session.add(a)
+        if a.ultima and a.ultima >= hora:
+            continue
+        a.veces, a.ultima, a.nombre = (a.veces or 0) + 1, ahora, (f["nombre"] or "")[:200]
+    db.session.commit()
+
+
+def _informe_marcador_con_avisos(dia, ahora, refrescar=False):
+    """Informe con el semáforo de avisos: (datos, campañas que este informe avisa)."""
+    import informe_marcador as _im
+    datos = _im.obtener_informe(get_bigquery_client(), dia, ahora, refrescar)
+    avisadas = _im.aplicar_avisos(datos, _avisos_marcador_previos(dia, ahora))
+    return datos, avisadas
+
+
 def _informe_marcador_datos():
     """Informe gerencial de las campañas del marcador (?fecha=AAAA-MM-DD, por defecto hoy)."""
     import informe_marcador as _im
     ahora = datetime.now(COLOMBIA_TZ)
     dia = datetime.strptime(request.args.get("fecha") or ahora.strftime("%Y-%m-%d"), "%Y-%m-%d").date()
-    return _im, _im.obtener_informe(get_bigquery_client(), dia, ahora, request.args.get("refrescar") == "1")
+    return _im, _informe_marcador_con_avisos(dia, ahora, request.args.get("refrescar") == "1")[0]
 
 
 @app.route("/contacto/seguimiento/informe")
@@ -6852,7 +6886,8 @@ def contacto_seguimiento_informe_prueba():
     import informe_marcador as _im
     cfg = _im.leer_config_gmail(_be.load_config())
     try:
-        datos = _im.obtener_informe(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date(), datetime.now(COLOMBIA_TZ))
+        ahora = datetime.now(COLOMBIA_TZ)
+        datos = _informe_marcador_con_avisos(ahora.date(), ahora)[0]   # la prueba no cuenta avisos
         _im.enviar_informe(datos, cfg, [cfg["usuario"]] if cfg["usuario"] else [])
     except Exception as e:
         logger.exception("Informe del marcador: no se pudo enviar la prueba")
@@ -6876,12 +6911,16 @@ def informe_marcador_programado():
             or ahora.hour not in cfg["horas"]:
         return
     try:
-        datos = _im.obtener_informe(get_bigquery_client(), ahora.date(), ahora, refrescar=True)
-        if not datos["totales"]["activas"]:
-            log_task("📧 Informe del marcador: sin campañas activas en la última hora, no se envía")
-            return
-        _im.enviar_informe(datos, cfg, cfg["destinatarios"])
-        log_task(f"📧 Informe del marcador enviado a {len(cfg['destinatarios'])} destinatario(s)")
+        with app.app_context():
+            datos, avisadas = _informe_marcador_con_avisos(ahora.date(), ahora, refrescar=True)
+            if not datos["totales"]["activas"]:
+                log_task("📧 Informe del marcador: sin campañas activas en la última hora, no se envía")
+                return
+            _im.enviar_informe(datos, cfg, cfg["destinatarios"])
+            # Solo los envíos programados suman al semáforo de avisos.
+            _guardar_avisos_marcador(ahora.date(), avisadas, ahora)
+        log_task(f"📧 Informe del marcador enviado a {len(cfg['destinatarios'])} destinatario(s); "
+                 f"{len(avisadas)} campaña(s) avisadas para mover")
     except Exception as e:
         logger.exception(f"Informe del marcador: no se pudo enviar: {e}")
 
