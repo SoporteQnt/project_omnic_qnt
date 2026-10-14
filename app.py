@@ -2615,6 +2615,12 @@ EMAIL_REPORTES = {
                "descripcion": "Aperturas del correo (país, ciudad, dispositivo) con los campos personalizados de cada contacto.",
                "archivo": "reporte_aperturas_campana_{id}.xlsx", "hoja": "Sheet1"},
 }
+def _api_key_reportes_email():
+    """Cuenta de campañas (email.api_Campañas); si está vacía, la de Enviar Email (email.api_key)."""
+    email = (CONFIG or load_config()).get("email", {})
+    return (email.get("api_Campañas") or email.get("api_key") or "").strip()
+
+
 _email_reportes_trabajos = {}
 _email_reportes_lock = _threading.Lock()
 MAX_TRABAJOS_EMAIL_REPORTES = 20
@@ -2673,14 +2679,13 @@ def email_reporte_pagina(tipo):
 def email_reportes_campanas():
     """Campañas de la plataforma de email (las más recientes primero)."""
     try:
-        api_key = (CONFIG or load_config()).get("email", {}).get("api_key", "")
-        cliente = EmailClient(api_key)
+        cliente = EmailClient(_api_key_reportes_email())
         campanas, page = [], 1
         while page <= 10:
             data = cliente.obtener_campanas(limit=100, page=page).get("data", {})
             filas = data if isinstance(data, list) else data.get("data", [])
             campanas.extend({"id": c.get("id"), "nombre": c.get("name", ""), "estado": c.get("status", ""),
-                             "fecha": c.get("sendDate") or c.get("created_at") or ""} for c in filas)
+                             "fecha": c.get("start_date") or c.get("created") or ""} for c in filas)
             ultima = 1 if isinstance(data, list) else int(data.get("last_page") or 1)
             if page >= ultima:
                 break
@@ -2702,8 +2707,8 @@ def email_reportes_generar(tipo):
         campaign_id = 0
     if campaign_id <= 0:
         return jsonify({"success": False, "message": "Elige una campaña válida."}), 400
-    if not (CONFIG or load_config()).get("email", {}).get("api_key"):
-        return jsonify({"success": False, "message": "Falta email.api_key en config.json."}), 400
+    if not _api_key_reportes_email():
+        return jsonify({"success": False, "message": "Falta email.api_Campañas en config.json."}), 400
 
     import uuid
     with _email_reportes_lock:

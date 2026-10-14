@@ -15,11 +15,15 @@ from urllib.parse import urlparse
 
 
 def leer_api_key():
-    """Token de email marketing desde config.json (email.api_key), nunca en el código."""
+    """
+    Token de la cuenta de campañas desde config.json (email.api_Campañas; si está
+    vacío, email.api_key, la de Enviar Email). Nunca en el código.
+    """
     ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
     try:
         with open(ruta, encoding="utf-8") as archivo:
-            return (json.load(archivo).get("email", {}).get("api_key") or "").strip()
+            email = json.load(archivo).get("email", {})
+        return (email.get("api_Campañas") or email.get("api_key") or "").strip()
     except (OSError, ValueError):
         return ""
 
