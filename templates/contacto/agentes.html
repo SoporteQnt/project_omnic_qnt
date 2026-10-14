@@ -1,0 +1,279 @@
+{% extends "contacto/base.html" %}
+{# Análisis por agente. Datos: /api/agentes (agentes.py). Operación = la del
+   cliente gestionado; cada agente se evalúa en su operación principal contra
+   el mejor de esa operación (ventas por contacto y contactos por hora). Hoy se
+   refresca solo cada 5 minutos (el servidor guarda caché de 5 minutos). #}
+{% block title %}Performance · Agentes{% endblock %}
+{% block page_title %}Agentes{% endblock %}
+{% block page_subtitle %}Tiempo hablado, contactos, ventas y recaudo por agente, comparados con el mejor de su operación{% endblock %}
+
+{% block contacto_css %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+.ct .fresco { font-size: 12px; color: var(--ink-3); display: flex; gap: 12px; flex-wrap: wrap; }
+.ct .punto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--ink-3); }
+.ct .punto.on { background: var(--good); box-shadow: 0 0 0 3px var(--good-bg); }
+.ct .punto.off { background: var(--warning); }
+.ct td .emp { display: block; font-size: 11.5px; color: var(--ink-3); }
+.ct td.agente { white-space: normal; min-width: 210px; }
+.ct td .vs { display: block; font-size: 11px; }
+.ct tr.ops td { background: #f7f9fc; white-space: normal; text-align: left; font-size: 12.5px; color: var(--ink-2); }
+.ct tr.fila-agente { cursor: pointer; }
+.ct tr.auto td { color: var(--ink-3); font-style: italic; }
+.ct tr.op-fila { cursor: pointer; }
+.ct tr.op-fila.sel td { background: #eaf2fd; }
+.ct tr.op-fila.sel td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
+.ct .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.ct .mejor-txt { font-size: 12px; color: var(--ink-2); white-space: normal; text-align: left; min-width: 150px; }
+.ct .chk { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 7px 0; }
+</style>
+{% endblock %}
+
+{% block filtros %}
+<div class="filter"><label>Periodo</label><div class="seg" id="f-periodo"></div></div>
+<div class="filter"><label for="f-grupo">Operación</label><select id="f-grupo"></select></div>
+<div class="filter"><label for="f-buscar">Agente</label>
+  <input type="search" id="f-buscar" placeholder="Buscar por nombre" style="font:inherit;padding:6px 10px;border-radius:6px;border:1px solid var(--line);min-width:180px"></div>
+<div class="filter"><label>&nbsp;</label><label class="chk" style="text-transform:none;letter-spacing:0;font-weight:400;color:var(--ink)">
+  <input type="checkbox" id="f-alertas"> Solo con alertas</label></div>
+{% endblock %}
+
+{% block acciones %}
+<label class="chk" title="Solo en Hoy: vuelve a leer cada 5 minutos"><input type="checkbox" id="f-auto" checked> Auto 5 min</label>
+<button type="button" class="btn btn-outline-success btn-sm" id="btn-excel"><i class="fas fa-file-excel"></i> Excel</button>
+{% endblock %}
+
+{% block contacto_js %}
+<script>
+(() => {
+const { nf, pct, esc, moneyM } = CT;
+const $ = id => document.getElementById(id);
+const COLORES_GRUPO = { RBK: '#2a78d6', JURIDICO: '#7b5bd6', RECAUDO: '#1baf7a', MANTENIMIENTO: '#eb6834',
+  DIGITAL: '#00a3b4', EXTERNOS: '#d6457a', OTROS: '#8a94a6' };
+const NIVEL_TXT = { good: 'Bien', warn: 'Atención', crit: 'Crítico' };
+let D = null, periodo = 'hoy', grupo = '', abiertos = new Set(), grafica = null, reloj = null;
+
+async function cargar(refrescar = false) {
+  const btn = $('btn-refrescar');
+  btn.disabled = true;
+  if (!D) $('app').innerHTML = '<p class="estado">Leyendo gestiones, marcador e intradía en BigQuery…</p>';
+  try {
+    D = await CT.cargar('/api/agentes', { periodo }, refrescar);
+    llenarFiltros();
+    pintar();
+    CT.actualizado(D.actualizado);
+  } catch (e) { CT.error(e); }
+  btn.disabled = false;
+}
+
+function llenarFiltros() {
+  $('f-periodo').innerHTML = D.periodos.map(([k, v]) =>
+    `<button type="button" data-p="${k}" aria-pressed="${k === periodo}">${esc(v)}</button>`).join('');
+  $('f-periodo').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    periodo = b.dataset.p; abiertos.clear(); D = null; cargar();
+  }));
+  const grupos = D.operaciones.map(o => o.grupo);
+  if (grupo && !grupos.includes(grupo)) grupo = '';
+  CT.opciones($('f-grupo'), grupos, grupo, 'Todas');
+}
+
+// Pastilla con la fracción del mejor de la operación.
+function vsMejor(f, nivel) {
+  if (f == null) return '<span class="vs note">sin volumen</span>';
+  const cls = { good: 'good', warn: 'warn', crit: 'crit' }[nivel] || '';
+  return `<span class="vs"><span class="pill ${cls}">${nf(f * 100)}% del mejor</span></span>`;
+}
+
+function estadoActividad(a) {
+  if (periodo !== 'hoy' || a.min_sin_actividad == null) return a.ultima ? `<span class="note">${esc(a.ultima.slice(5).replace('-', '/'))}</span>` : '–';
+  const on = a.activo_ahora;
+  return `<span title="Última actividad ${esc(a.ultima || '')}"><span class="punto ${on ? 'on' : 'off'}"></span>${on ? 'Activo' : 'Hace ' + nf(a.min_sin_actividad) + ' min'}</span>`;
+}
+
+function kpis() {
+  const T = D.total, R = D.reglas;
+  const prom = (v, n) => n ? v / n : null;
+  const activos = periodo === 'hoy'
+    ? `<div class="val num">${nf(T.activos_ahora)}<small style="font-size:16px;color:var(--ink-3)"> / ${nf(T.agentes)}</small></div>
+       <div class="foot">activos ahora (actividad en los últimos ${R.minutos_inactivo} min de datos)</div>`
+    : `<div class="val num">${nf(T.agentes)}</div><div class="foot">con gestiones o llamadas en el periodo</div>`;
+  return `<div class="kpis">
+    <div class="panel kpi hero"><div class="lbl"><i class="fas fa-headset ic"></i>Agentes</div>${activos}</div>
+    <div class="panel kpi"><div class="lbl"><i class="fas fa-clock ic"></i>Tiempo hablado</div>
+      <div class="val num">${nf(T.min_hablados / 60, 1)} h</div>
+      <div class="foot">${nf(prom(T.min_hablados, T.agentes))} min por agente · ${nf(T.atendidas)} llamadas del marcador</div></div>
+    <div class="panel kpi"><div class="lbl"><i class="fas fa-user-check ic"></i>Contactos</div>
+      <div class="val num">${nf(T.contactos)}</div>
+      <div class="foot">${T.contactos_hora != null ? nf(T.contactos_hora, 1) + ' por hora activa' : ''} · ${nf(T.gestiones)} gestiones</div></div>
+    <div class="panel kpi"><div class="lbl"><i class="fas fa-handshake ic"></i>Ventas (acuerdos)</div>
+      <div class="val num">${nf(T.ventas)}</div>
+      <div class="foot">${pct(T.ventas_contacto)} de los contactos · ${moneyM(T.vr)} en acuerdos</div></div>
+    <div class="panel kpi"><div class="lbl"><i class="fas fa-coins ic"></i>Recaudo</div>
+      <div class="val num">${moneyM(T.recaudo)}</div>
+      <div class="foot">${nf(T.pagos)} clientes pagaron${D.automaticos.recaudo ? ' · + ' + moneyM(D.automaticos.recaudo) + ' por portal' : ''}</div></div>
+  </div>`;
+}
+
+function tablaOperaciones() {
+  const filas = D.operaciones.map(o => {
+    const m = o.mejor || {};
+    const mejor = k => m[k] ? `${esc(m[k].nombre)} <b>${k === 'ventas_contacto' ? pct(m[k].valor) : nf(m[k].valor, 1)}</b>` : '<span class="note">sin volumen</span>';
+    return `<tr class="op-fila ${o.grupo === grupo ? 'sel' : ''}" data-g="${esc(o.grupo)}">
+      <td><span class="sw" style="background:${COLORES_GRUPO[o.grupo] || '#8a94a6'}"></span>${esc(o.grupo)}</td>
+      <td>${nf(o.agentes)}${o.trabajaron > o.agentes ? `<span class="emp">${nf(o.trabajaron)} la tocaron</span>` : ''}</td>
+      ${periodo === 'hoy' ? `<td>${nf(o.activos_ahora)}</td>` : ''}
+      <td>${nf(o.atendidas)}</td><td>${nf(o.min_hablados)}</td><td>${nf(o.contactos)}</td>
+      <td>${o.contactos_hora != null ? nf(o.contactos_hora, 1) : '–'}</td>
+      <td>${nf(o.ventas)}</td><td>${pct(o.ventas_contacto) || '–'}</td><td>${moneyM(o.recaudo)}</td>
+      <td class="mejor-txt">${mejor('ventas_contacto')}</td><td class="mejor-txt">${mejor('contactos_hora')}</td>
+      <td>${o.alertas_crit ? `<span class="pill crit">${o.alertas_crit}</span>` : '<span class="pill good">0</span>'}</td></tr>`;
+  }).join('');
+  const T = D.total;
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-sitemap"></i> Por operación</h3>
+      <span class="note">Operación del cliente gestionado. Clic en una fila para filtrar.</span></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Operación</th><th title="Agentes con esta operación como principal">Agentes</th>
+      ${periodo === 'hoy' ? '<th>Activos ahora</th>' : ''}<th>Atendidas marcador</th><th>Min hablados</th><th>Contactos</th>
+      <th title="Contactos ÷ horas activas de los agentes de la operación">Contactos / hora</th><th>Ventas</th><th>Ventas / contacto</th><th>Recaudo</th>
+      <th class="izq">Mejor en ventas / contacto</th><th class="izq">Mejor en contactos / hora</th><th>Alertas críticas</th></tr></thead>
+    <tbody>${filas}<tr class="total"><td>Total</td><td>${nf(T.agentes)}</td>${periodo === 'hoy' ? `<td>${nf(T.activos_ahora)}</td>` : ''}
+      <td>${nf(T.atendidas)}</td><td>${nf(T.min_hablados)}</td><td>${nf(T.contactos)}</td><td>${T.contactos_hora != null ? nf(T.contactos_hora, 1) : '–'}</td>
+      <td>${nf(T.ventas)}</td><td>${pct(T.ventas_contacto) || '–'}</td><td>${moneyM(T.recaudo)}</td><td></td><td></td>
+      <td>${nf(D.alertas.filter(a => a.nivel === 'crit').length)}</td></tr></tbody></table></div></div>`;
+}
+
+function panelHoras() {
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-chart-bar"></i> Contactos por hora</h3>
+    <span class="note">${periodo === 'mes' ? 'Suma del mes por hora del día' : 'Hora Colombia'} · la línea es el número de agentes con actividad</span></div>
+    <div class="chart"><canvas id="g-horas"></canvas></div></div>`;
+}
+
+function dibujarHoras() {
+  if (grafica) { grafica.destroy(); grafica = null; }
+  const el = $('g-horas');
+  if (!el) return;
+  const grupos = Object.keys(D.horas).filter(g => !grupo || g === grupo);
+  const hs = [...new Set(grupos.flatMap(g => Object.keys(D.horas[g]).map(Number)))].sort((a, b) => a - b)
+    .filter(h => h >= 6 && h <= 21);
+  const agentes = hs.map(h => grupos.reduce((s, g) => s + ((D.horas[g][h] || {}).agentes || 0), 0));
+  grafica = new Chart(el, {
+    data: { labels: hs.map(h => `${h}:00`), datasets: [
+      ...grupos.map(g => ({ type: 'bar', label: g, stack: 'c', backgroundColor: COLORES_GRUPO[g] || '#8a94a6', borderRadius: 2,
+        data: hs.map(h => (D.horas[g][h] || {}).contactos || 0), yAxisID: 'y' })),
+      { type: 'line', label: 'Agentes con actividad', data: agentes, borderColor: '#12305f', backgroundColor: '#12305f',
+        borderWidth: 2, pointRadius: 2, tension: .25, yAxisID: 'y2' },
+    ] },
+    options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11.5 } } },
+        tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${nf(c.parsed.y)}` } } },
+      scales: { x: { stacked: true, grid: { display: false } },
+        y: { stacked: true, beginAtZero: true, title: { display: true, text: 'Contactos' }, ticks: { callback: v => nf(v) } },
+        y2: { position: 'right', beginAtZero: true, grid: { display: false }, title: { display: true, text: 'Agentes' } } } },
+  });
+}
+
+function agentesVisibles() {
+  const q = $('f-buscar').value.trim().toLowerCase();
+  const conAlerta = new Set(D.alertas.filter(a => a.nivel !== 'good').map(a => a.agente));
+  return D.agentes.filter(a => (!grupo || a.grupo === grupo)
+    && (!q || a.nombre.toLowerCase().includes(q) || (a.satelite || '').toLowerCase().includes(q))
+    && (!$('f-alertas').checked || conAlerta.has(a.nombre)));
+}
+
+function tablaAgentes() {
+  const lista = agentesVisibles();
+  const alertasDe = {};
+  D.alertas.filter(a => a.nivel !== 'good').forEach(a => (alertasDe[a.agente] = alertasDe[a.agente] || []).push(a));
+  const maxC = Math.max(1, ...lista.map(a => a.contactos)), maxR = Math.max(1, ...lista.map(a => a.recaudo));
+  const filas = lista.map(a => {
+    const al = alertasDe[a.nombre] || [];
+    const nivel = a.nivel_general;
+    const peor = al.some(x => x.nivel === 'crit') ? 'crit' : al.length ? 'warn' : '';
+    const abierto = abiertos.has(a.nombre);
+    const det = abierto ? `<tr class="ops oper"><td colspan="14">
+        <b>Por operación del cliente:</b> ${a.ops.map(o => `${esc(o.g)}${o.o ? ' · ' + esc(o.o) : ''}: ${nf(o.gestiones)} gest., ${nf(o.contactos)} cont., ${nf(o.atendidas)} llamadas, ${nf(o.ventas)} ventas, ${moneyM(o.recaudo)}`).join(' &nbsp;|&nbsp; ')}
+        ${al.length ? '<div class="alerts" style="margin-top:8px">' + CT.alertas(al, true) + '</div>' : ''}
+        <div class="note" style="margin-top:6px">Id: ${a.ids.map(esc).join(', ')}</div></td></tr>` : '';
+    return `<tr class="fila-agente ${a.automatico ? 'auto' : ''}" data-a="${esc(a.nombre)}">
+      <td class="agente"><i class="fas fa-chevron-${abierto ? 'down' : 'right'} note"></i> ${esc(a.nombre)}
+        <span class="emp">${esc(a.satelite || '')}${a.automatico ? ' · automático, no se evalúa' : ''}</span></td>
+      <td class="izq"><span class="sw" style="background:${COLORES_GRUPO[a.grupo] || '#8a94a6'}"></span>${esc(a.grupo)}</td>
+      <td class="izq">${estadoActividad(a)}</td>
+      <td>${nf(a.horas, 1)}</td><td>${nf(a.atendidas)}</td>
+      <td title="${a.min_hora != null ? nf(a.min_hora, 1) + ' min hablados por hora activa' : ''}">${nf(a.min_hablados)}</td>
+      <td>${nf(a.gestiones)}</td><td ${CT.barra(a.contactos, maxC)}>${nf(a.contactos)}</td>
+      <td data-v="${a.contactos_hora ?? ''}">${a.contactos_hora != null ? nf(a.contactos_hora, 1) : '–'}${a.automatico ? '' : vsMejor(a.vs_mejor.contactos_hora, a.nivel.contactos_hora)}</td>
+      <td>${nf(a.ventas)}</td>
+      <td data-v="${a.ventas_contacto ?? ''}">${a.ventas_contacto != null ? pct(a.ventas_contacto) : '–'}${a.automatico ? '' : vsMejor(a.vs_mejor.ventas_contacto, a.nivel.ventas_contacto)}</td>
+      <td ${CT.barra(a.recaudo, maxR, '#cdeedd')}>${a.recaudo ? moneyM(a.recaudo) : '–'}</td>
+      <td data-v="${a.indice ?? ''}" class="${nivel ? 't-' + nivel : ''}">${a.indice != null ? nf(a.indice * 100) + '%' : '–'}</td>
+      <td data-v="${al.length}">${peor ? `<span class="pill ${peor}">${al.length}</span>` : ''}</td></tr>${det}`;
+  }).join('');
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users"></i> Agentes${grupo ? ' · ' + esc(grupo) : ''} (${nf(lista.length)})</h3>
+      <span class="note">Clic en un agente para ver su detalle por operación y sus alertas</span></div>
+    <div class="tbl-wrap alto" style="max-height:640px"><table id="t-agentes"><thead><tr>
+      <th>Agente</th><th class="izq">Operación principal</th><th class="izq">Actividad</th><th>Horas activas</th><th>Atendidas marcador</th>
+      <th>Min hablados</th><th>Gestiones</th><th>Contactos</th><th>Contactos / hora</th><th>Ventas</th><th>Ventas / contacto</th>
+      <th>Recaudo</th><th title="Promedio de las dos comparaciones con el mejor de la operación">Índice vs mejor</th><th>Alertas</th>
+    </tr></thead><tbody>${filas || '<tr><td colspan="14" class="izq note">Sin agentes con este filtro.</td></tr>'}</tbody></table></div></div>`;
+}
+
+function panelAlertas() {
+  const lista = D.alertas.filter(a => !grupo || a.seccion === grupo);
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-bell"></i> Alertas${grupo ? ' · ' + esc(grupo) : ''}</h3>
+    <span class="note">${nf(lista.filter(a => a.nivel === 'crit').length)} críticas · ${nf(lista.filter(a => a.nivel === 'warn').length)} de atención</span></div>
+    <div class="alerts" style="max-height:460px;overflow:auto">${CT.alertas(lista, true)}</div></div>`;
+}
+
+function notas() {
+  const R = D.reglas, F = D.frescura || {};
+  const m = R.minimos;
+  return `<p class="note">
+    <b>Datos hasta:</b> gestiones ${esc(F.gestiones || '–')} · marcador ${esc(F.marcador || '–')} (el marcador llega ~30 min tarde; los pagos del intradía, hasta ayer).<br>
+    <b>Reglas:</b> contactos = cliente × día con gestión "Cliente contactado"; ventas = acuerdos del periodo por agente del acuerdo;
+    recaudo = pagos del cliente asignados al agente de su última gestión hasta el día del pago. Horas activas = de la primera a la última
+    actividad de cada día. Cada agente se compara con el mejor de su operación principal: verde desde ${nf(R.nivel_bueno * 100)}% del mejor,
+    rojo por debajo de ${nf(R.nivel_critico * 100)}%. Para comparar ventas por contacto se piden ${nf(m.ventas_contacto.valor)} contactos
+    y para contactos por hora ${nf(m.contactos_hora.valor)} horas activas en el periodo. Tiempo hablado solo existe para Predictivo y Cola del marcador.</p>`;
+}
+
+function pintar() {
+  $('app').innerHTML = `<div class="page">${kpis()}${tablaOperaciones()}
+    <div class="grid"><div class="c7">${panelHoras()}</div><div class="c5">${panelAlertas()}</div></div>
+    <div id="sec-agentes">${tablaAgentes()}</div>${notas()}</div>`;
+  dibujarHoras();
+  document.querySelectorAll('tr.op-fila').forEach(tr => tr.addEventListener('click', () => {
+    grupo = grupo === tr.dataset.g ? '' : tr.dataset.g;
+    $('f-grupo').value = grupo;
+    pintar();
+  }));
+  activarAgentes();
+}
+
+function pintarAgentes() {
+  $('sec-agentes').innerHTML = tablaAgentes();
+  activarAgentes();
+}
+
+function activarAgentes() {
+  document.querySelectorAll('tr.fila-agente').forEach(tr => tr.addEventListener('click', () => {
+    const n = tr.dataset.a;
+    abiertos.has(n) ? abiertos.delete(n) : abiertos.add(n);
+    pintarAgentes();
+  }));
+}
+
+function programarAuto() {
+  clearInterval(reloj);
+  reloj = setInterval(() => { if ($('f-auto').checked && periodo === 'hoy' && !document.hidden) cargar(); }, 5 * 60 * 1000);
+}
+
+$('f-grupo').addEventListener('change', e => { grupo = e.target.value; pintar(); });
+$('f-buscar').addEventListener('input', () => D && pintarAgentes());
+$('f-alertas').addEventListener('change', () => D && pintarAgentes());
+$('btn-refrescar').addEventListener('click', () => cargar(true));
+$('btn-excel').addEventListener('click', () => { window.location.href = '/api/agentes/excel?periodo=' + periodo; });
+programarAuto();
+cargar();
+})();
+</script>
+{% endblock %}
