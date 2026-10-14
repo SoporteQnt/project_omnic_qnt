@@ -2595,6 +2595,140 @@ def _campana_con_plantilla(campana, plantilla):
     return f"{base} · Plantilla #{plantilla.id} {plantilla.nombre}"
 
 
+# ==================== EMAIL - REPORTES (Enviados / Clics / Rebote) ====================
+# Reportes por campaña de la plataforma de email (api.esmsv.com) con los scripts
+# Enviados.py, Click.py y Rebote.py (Rebote.py descarga las APERTURAS, endpoint
+# reads; los rebotes duros/blandos salen en Enviados.py). Solo leen la API, no
+# escriben en BigQuery ni envían nada. Click/Rebote consultan cada contacto, así
+# que pueden tardar minutos: corren en un hilo y la página consulta el estado.
+import time
+from flask import redirect
+
+EMAIL_REPORTES = {
+    "enviados": {"titulo": "Enviados", "icono": "fa-paper-plane",
+                 "descripcion": "Correos enviados de la campaña con su estado: Enviado, Rebote duro o Rebote blando.",
+                 "archivo": "reporte_enviados_campana_{id}.xlsx", "hoja": "Enviados"},
+    "clicks": {"titulo": "Clics", "icono": "fa-mouse-pointer",
+               "descripcion": "Clics en los links del correo, con los campos personalizados de cada contacto.",
+               "archivo": "reporte_completo_campana_{id}.xlsx", "hoja": "Sheet1"},
+    "rebote": {"titulo": "Aperturas", "icono": "fa-envelope-open",
+               "descripcion": "Aperturas del correo (país, ciudad, dispositivo) con los campos personalizados de cada contacto.",
+               "archivo": "reporte_aperturas_campana_{id}.xlsx", "hoja": "Sheet1"},
+}
+_email_reportes_trabajos = {}
+_email_reportes_lock = _threading.Lock()
+MAX_TRABAJOS_EMAIL_REPORTES = 20
+
+
+def _generar_email_reporte(tipo, campaign_id):
+    """DataFrame del reporte con la función del script correspondiente."""
+    if tipo == "enviados":
+        import Enviados
+        return Enviados.construir_reporte(campaign_id)
+    if tipo == "clicks":
+        import Click
+        return Click.construir_reporte(campaign_id)
+    import asyncio
+    import Rebote
+    return asyncio.run(Rebote.construir_reporte_aperturas(campaign_id))
+
+
+def _correr_email_reporte(trabajo_id):
+    trabajo = _email_reportes_trabajos[trabajo_id]
+    try:
+        df = _generar_email_reporte(trabajo["tipo"], trabajo["campaign_id"])
+        if df is None or df.empty:
+            trabajo.update(estado="vacio", fin=time.time())
+            return
+        bio = io.BytesIO()
+        with pd.ExcelWriter(bio, engine="openpyxl") as writer:
+            df.to_excel(writer, sheet_name=EMAIL_REPORTES[trabajo["tipo"]]["hoja"], index=False)
+        trabajo.update(estado="listo", filas=len(df), excel=bio.getvalue(), fin=time.time())
+        log_activity(f"📧 Reporte email {EMAIL_REPORTES[trabajo['tipo']]['titulo']} de la campaña "
+                     f"{trabajo['campaign_id']}: {len(df)} filas")
+    except Exception as exc:
+        logger.exception(f"Error generando reporte email {trabajo['tipo']} campaña {trabajo['campaign_id']}")
+        trabajo.update(estado="error", mensaje=str(exc), fin=time.time())
+
+
+@app.route("/email/reportes/<tipo>", methods=["GET"])
+def email_reporte_pagina(tipo):
+    if tipo not in EMAIL_REPORTES:
+        return redirect("/config-email")
+    return render_template("email_reporte.html", tipo=tipo, reporte=EMAIL_REPORTES[tipo])
+
+
+@app.route("/api/email/reportes/campanas", methods=["GET"])
+def email_reportes_campanas():
+    """Campañas de la plataforma de email (las más recientes primero)."""
+    try:
+        api_key = (CONFIG or load_config()).get("email", {}).get("api_key", "")
+        cliente = EmailClient(api_key)
+        campanas, page = [], 1
+        while page <= 10:
+            data = cliente.obtener_campanas(limit=100, page=page).get("data", {})
+            filas = data if isinstance(data, list) else data.get("data", [])
+            campanas.extend({"id": c.get("id"), "nombre": c.get("name", ""), "estado": c.get("status", ""),
+                             "fecha": c.get("sendDate") or c.get("created_at") or ""} for c in filas)
+            ultima = 1 if isinstance(data, list) else int(data.get("last_page") or 1)
+            if page >= ultima:
+                break
+            page += 1
+        campanas.sort(key=lambda c: int(c["id"] or 0), reverse=True)
+        return jsonify({"success": True, "campanas": campanas})
+    except Exception as exc:
+        logger.exception("Error listando campañas de email")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/email/reportes/<tipo>/generar", methods=["POST"])
+def email_reportes_generar(tipo):
+    if tipo not in EMAIL_REPORTES:
+        return jsonify({"success": False, "message": "Reporte no válido."}), 404
+    try:
+        campaign_id = int((request.get_json(silent=True) or {}).get("campaign_id") or 0)
+    except (TypeError, ValueError):
+        campaign_id = 0
+    if campaign_id <= 0:
+        return jsonify({"success": False, "message": "Elige una campaña válida."}), 400
+    if not (CONFIG or load_config()).get("email", {}).get("api_key"):
+        return jsonify({"success": False, "message": "Falta email.api_key en config.json."}), 400
+
+    import uuid
+    with _email_reportes_lock:
+        # El mismo reporte de la misma campaña en curso: se reutiliza.
+        for trabajo_id, t in _email_reportes_trabajos.items():
+            if t["tipo"] == tipo and t["campaign_id"] == campaign_id and t["estado"] == "corriendo":
+                return jsonify({"success": True, "trabajo_id": trabajo_id})
+        terminados = sorted((t["inicio"], k) for k, t in _email_reportes_trabajos.items() if t["estado"] != "corriendo")
+        while len(_email_reportes_trabajos) >= MAX_TRABAJOS_EMAIL_REPORTES and terminados:
+            _email_reportes_trabajos.pop(terminados.pop(0)[1], None)
+        trabajo_id = uuid.uuid4().hex
+        _email_reportes_trabajos[trabajo_id] = {"tipo": tipo, "campaign_id": campaign_id, "estado": "corriendo",
+                                                "inicio": time.time(), "fin": None, "filas": 0, "mensaje": ""}
+    _threading.Thread(target=_correr_email_reporte, args=(trabajo_id,), daemon=True).start()
+    return jsonify({"success": True, "trabajo_id": trabajo_id})
+
+
+@app.route("/api/email/reportes/estado/<trabajo_id>", methods=["GET"])
+def email_reportes_estado(trabajo_id):
+    t = _email_reportes_trabajos.get(trabajo_id)
+    if not t:
+        return jsonify({"success": False, "message": "El reporte ya no existe; vuelve a generarlo."}), 404
+    return jsonify({"success": True, "estado": t["estado"], "filas": t["filas"], "mensaje": t["mensaje"],
+                    "segundos": int((t["fin"] or time.time()) - t["inicio"])})
+
+
+@app.route("/api/email/reportes/descargar/<trabajo_id>", methods=["GET"])
+def email_reportes_descargar(trabajo_id):
+    t = _email_reportes_trabajos.get(trabajo_id)
+    if not t or t["estado"] != "listo":
+        return jsonify({"success": False, "message": "El reporte no está listo."}), 404
+    nombre = EMAIL_REPORTES[t["tipo"]]["archivo"].format(id=t["campaign_id"])
+    return send_file(io.BytesIO(t["excel"]), as_attachment=True, download_name=nombre,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 # ==================== AUTO CAMPAIGNS (WOLKVOX) ====================
 
 @app.route("/auto-campaigns", methods=["GET"])

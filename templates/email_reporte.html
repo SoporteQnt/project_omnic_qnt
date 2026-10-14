@@ -1,0 +1,143 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}{{ reporte.titulo }} email{% endblock %}
+{% block page_title %}{{ reporte.titulo }} de email{% endblock %}
+{% block page_subtitle %}<small class="text-muted">{{ reporte.descripcion }}</small>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .rp-card { max-width: 760px; }
+  .rp-estado { font-size: .9rem; margin-top: 14px; }
+  .d-none { display: none !important; }
+  .small { font-size: .82rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="smsToastArea"></div>
+
+<div class="card card-outline card-primary rp-card" data-tipo="{{ tipo }}" id="rpCard">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fas {{ reporte.icono }} mr-1"></i> Reporte de {{ reporte.titulo | lower }} por campaña</h3>
+  </div>
+  <div class="card-body">
+    <div class="form-group">
+      <label for="rpCampana">Campaña <span class="text-danger">*</span></label>
+      <select id="rpCampana" class="form-control">
+        <option value="">Cargando campañas…</option>
+      </select>
+      <small class="text-muted">Si no aparece, escribe su ID:</small>
+      <input id="rpCampanaId" class="form-control form-control-sm mt-1" type="number" min="1" placeholder="ID de la campaña" style="max-width: 200px;">
+    </div>
+    <button type="button" class="btn btn-primary" id="rpGenerar"><i class="fas fa-file-excel"></i> Generar Excel</button>
+    <div class="rp-estado d-none" id="rpEstado"></div>
+    <p class="small text-muted mt-3 mb-0">
+      Solo consulta la plataforma de email: no envía correos ni escribe en BigQuery.
+      {% if tipo != 'enviados' %}Consulta cada contacto uno por uno, así que en campañas grandes puede tardar varios minutos.{% endif %}
+    </p>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{% raw %}
+<script>
+(function () {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const tipo = $('rpCard').dataset.tipo;
+  let consultando = null;
+
+  function showToast(message, type) {
+    const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    toast.innerHTML = `<span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span>
+      <div class="content"></div><button class="close-btn" onclick="this.parentElement.remove()">&times;</button>`;
+    toast.querySelector('.content').textContent = message;
+    $('smsToastArea').appendChild(toast);
+    setTimeout(() => toast.remove(), 6000);
+  }
+
+  async function api(url, metodo, cuerpo) {
+    const resp = await fetch(url, { method: metodo || 'GET', headers: { 'Content-Type': 'application/json' },
+                                    body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+    const texto = await resp.text();
+    let data;
+    try { data = JSON.parse(texto); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}).`); }
+    return data;
+  }
+
+  function estado(html, clase) {
+    const el = $('rpEstado');
+    el.className = 'rp-estado alert alert-' + clase;
+    el.innerHTML = html;
+  }
+
+  async function cargarCampanas() {
+    const sel = $('rpCampana');
+    try {
+      const data = await api('/api/email/reportes/campanas');
+      if (!data.success) throw new Error(data.message || 'No se pudieron cargar las campañas.');
+      sel.innerHTML = '<option value="">— Elige una campaña —</option>';
+      data.campanas.forEach(c => {
+        const op = document.createElement('option');
+        op.value = c.id;
+        op.textContent = `${c.id} · ${c.nombre || '(sin nombre)'}${c.estado ? ' · ' + c.estado : ''}${c.fecha ? ' · ' + c.fecha : ''}`;
+        sel.appendChild(op);
+      });
+    } catch (e) {
+      sel.innerHTML = '<option value="">No se pudieron cargar (usa el ID)</option>';
+      showToast(e.message, 'warning');
+    }
+  }
+
+  async function revisar(trabajoId) {
+    try {
+      const d = await api('/api/email/reportes/estado/' + trabajoId);
+      if (!d.success) throw new Error(d.message);
+      if (d.estado === 'corriendo') {
+        estado(`<i class="fas fa-spinner fa-spin"></i> Generando… ${d.segundos} s`, 'info');
+        consultando = setTimeout(() => revisar(trabajoId), 3000);
+        return;
+      }
+      $('rpGenerar').disabled = false;
+      if (d.estado === 'listo') {
+        estado(`<i class="fas fa-check-circle"></i> Listo: ${d.filas.toLocaleString('es-CO')} filas en ${d.segundos} s.
+                <a class="btn btn-success btn-sm ml-2" href="/api/email/reportes/descargar/${trabajoId}"><i class="fas fa-download"></i> Descargar Excel</a>`, 'success');
+        window.location.href = '/api/email/reportes/descargar/' + trabajoId;
+      } else if (d.estado === 'vacio') {
+        estado('<i class="fas fa-info-circle"></i> La campaña no tiene registros para este reporte.', 'warning');
+      } else {
+        estado('', 'danger');
+        $('rpEstado').textContent = 'Error: ' + (d.mensaje || 'no se pudo generar el reporte.');
+      }
+    } catch (e) {
+      $('rpGenerar').disabled = false;
+      estado('', 'danger');
+      $('rpEstado').textContent = e.message;
+    }
+  }
+
+  $('rpGenerar').addEventListener('click', async () => {
+    const id = parseInt($('rpCampanaId').value || $('rpCampana').value, 10);
+    if (!id || id < 1) { showToast('Elige una campaña o escribe su ID.', 'warning'); return; }
+    clearTimeout(consultando);
+    $('rpGenerar').disabled = true;
+    estado('<i class="fas fa-spinner fa-spin"></i> Iniciando…', 'info');
+    try {
+      const d = await api(`/api/email/reportes/${tipo}/generar`, 'POST', { campaign_id: id });
+      if (!d.success) throw new Error(d.message);
+      revisar(d.trabajo_id);
+    } catch (e) {
+      $('rpGenerar').disabled = false;
+      estado('', 'danger');
+      $('rpEstado').textContent = e.message;
+    }
+  });
+
+  cargarCampanas();
+})();
+</script>
+{% endraw %}
+{% endblock %}
