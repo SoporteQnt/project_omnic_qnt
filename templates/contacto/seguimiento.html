@@ -22,6 +22,7 @@
 {% block filtros %}
 <div class="filter"><label for="f-fecha">Día</label><input type="date" id="f-fecha" class="form-control form-control-sm"></div>
 <div class="filter"><label for="f-grupo">Tipo</label><select id="f-grupo" class="form-select form-select-sm"><option value="">Todas</option></select></div>
+<div class="filter"><label>&nbsp;</label><a id="btn-informe" class="btn btn-outline-primary btn-sm" href="/contacto/seguimiento/informe" target="_blank" title="El correo gerencial por campaña que se enviará a los directores"><i class="fas fa-envelope-open-text"></i> Vista previa del informe</a></div>
 {% endblock %}
 
 {% block contacto_js %}
@@ -39,6 +40,7 @@ async function cargar(refrescar = false) {
   try {
     D = await CT.cargar('/api/contacto/seguimiento', { fecha: $fecha.value }, refrescar);
     if (!$fecha.value) $fecha.value = D.fecha;
+    document.getElementById('btn-informe').href = '/contacto/seguimiento/informe?fecha=' + encodeURIComponent(D.fecha);
     pintar();
     CT.actualizado(D.actualizado);
   } catch (e) { CT.error(e); }
