@@ -2728,3 +2728,104 @@ label {
 }
 .control-aparte summary { cursor: pointer; font-weight: 600; font-size: 0.85rem; }
 .control-aparte .fila-acciones { padding: 12px 4px 2px; }
+
+/* ══════════════════════════════════════════════════════
+   OMNIC · PÁGINAS DE ROBOT (Cargar a Wolkvox, Programar, Excel, Programaciones)
+   Las clases .sms-* las comparten SMS e IVR (área de bcrodriguez): aquí solo se
+   ajustan bajo body.grupo-robot. Las .vk-*, .paso y el resumen son solo de Robot.
+   ══════════════════════════════════════════════════════ */
+
+/* Tarjetas y pestañas Enviar / Programar / Excel */
+.grupo-robot .sms-card { border-radius: var(--r-md); box-shadow: none; }
+.grupo-robot .sms-card:hover { box-shadow: none; }
+.grupo-robot .sms-card-body { padding: var(--sp-6); }
+.grupo-robot .sms-tabs { background: var(--surface-2); border-radius: var(--r-md); padding: var(--sp-1); margin-bottom: var(--sp-6); }
+.grupo-robot .sms-tabs .tab { height: var(--control-h-sm); padding: 0 var(--sp-3); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--text-2); }
+.grupo-robot .sms-tabs .tab:hover { background: var(--surface); color: var(--text); }
+.grupo-robot .sms-tabs .tab.active { background: var(--surface); color: var(--primary-600); box-shadow: var(--shadow-sm); }
+
+/* Campos */
+.grupo-robot .sms-field { margin-bottom: var(--sp-4); }
+.grupo-robot .sms-field label { font-size: var(--fs-sm); margin-bottom: var(--sp-1); }
+.grupo-robot .sms-field label .badge-required { background: var(--danger-bg); color: var(--danger-fg); border-radius: var(--r-sm); font-size: 11px; }
+.grupo-robot .sms-help { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); margin-top: var(--sp-1); }
+.grupo-robot .sms-help code { background: var(--surface-2); color: var(--text-2); font-family: var(--font-mono); border-radius: var(--r-sm); }
+.grupo-robot .sms-field .form-control,
+.grupo-robot .sms-field .form-control-sm { border: 1px solid var(--border-strong); border-radius: var(--r-md); font-size: var(--fs-md); height: var(--control-h); padding: 0 var(--sp-3); }
+.grupo-robot .sms-field textarea.form-control,
+.grupo-robot .sms-field textarea.form-control-sm { height: auto; padding: var(--sp-2) var(--sp-3); }
+.grupo-robot .sms-field select[multiple] { height: auto; }
+.grupo-robot .sms-field .form-control:focus,
+.grupo-robot .sms-field .form-control-sm:focus { border-color: var(--primary-600); box-shadow: var(--focus-ring); }
+.grupo-robot .sms-field textarea.textarea-code { font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--n-50); }
+.grupo-robot .sms-auto-section { background: var(--n-50); border: 1px dashed var(--border-strong); border-radius: var(--r-md); }
+.grupo-robot .sms-auto-section .section-title { color: var(--text); font-size: var(--fs-md); }
+
+/* Botones de acción: los mismos de toda la app (sin sombras de color ni salto al pasar el mouse) */
+.grupo-robot .sms-actions { gap: var(--sp-2); }
+.grupo-robot .sms-actions .btn { height: var(--control-h); padding: 0 var(--sp-4); border-radius: var(--r-md); font-size: var(--fs-md); box-shadow: none; }
+.grupo-robot .sms-actions .btn:hover { transform: none; box-shadow: none; }
+.grupo-robot .sms-actions .btn-sm { height: var(--control-h-sm); padding: 0 var(--sp-3); font-size: var(--fs-sm); }
+.grupo-robot .sms-actions .btn-outline-primary,
+.grupo-robot .sms-actions .btn-outline-secondary { border-width: 1px; }
+.grupo-robot .sms-actions .btn-success,
+.grupo-robot .sms-actions .btn-danger { box-shadow: none; }
+.grupo-robot .sms-actions .btn-success:disabled { background: var(--n-300); }
+
+/* Resultado y avisos */
+.grupo-robot .result-box { border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); }
+.grupo-robot .result-box.success { border-color: var(--success-border); }
+.grupo-robot .result-box.error { border-color: var(--danger-border); }
+.grupo-robot .sms-toast { border-radius: var(--r-md); border: 1px solid var(--border); border-left-width: 4px; box-shadow: var(--shadow-md); }
+
+/* Validación y casilla de duplicados (solo Robot) */
+.vk-validation-bar { background: var(--n-50); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); }
+.vk-validation-bar:hover { border-color: var(--border-strong); box-shadow: none; }
+.vk-switch-wrap { border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); }
+.vk-switch-wrap:hover { border-color: var(--primary-600); box-shadow: none; }
+.vk-switch-slider, .slider-sm { background: var(--n-300); box-shadow: none; }
+.vk-switch input:checked + .vk-switch-slider,
+.switch-sm input:checked + .slider-sm { background: var(--primary-600); box-shadow: none; }
+.vk-switch-slider::before, .slider-sm::before { box-shadow: var(--shadow-sm); }
+.vk-switch-title { font-size: var(--fs-sm); }
+.vk-switch-hint { font-size: var(--fs-xs); color: var(--text-3); }
+.switch-wrap { background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-md); }
+.switch-wrap:hover { border-color: var(--primary-600); }
+.switch-wrap.active { background: var(--primary-50); border-color: var(--primary-600); }
+
+/* Resumen de la carga (panel derecho): encabezado plano, sin degradado azul */
+.vk-summary { border-radius: var(--r-md); box-shadow: none; }
+.vk-summary-header { background: var(--surface); color: var(--text); border-bottom: 1px solid var(--border); padding: var(--sp-3) var(--sp-4); }
+.vk-summary-header h4 { font-size: var(--fs-lg); font-weight: var(--fw-semibold); }
+.vk-summary-header h4 i { color: var(--text-3); }
+.vk-summary-header .vk-summary-badge { background: var(--surface-2); color: var(--text-2); border-radius: var(--r-sm); font-size: var(--fs-xs); }
+.vk-summary-item:hover { background: var(--n-50); }
+.vk-summary-item .vk-stat { font-size: var(--fs-xl); }
+.vk-summary-item .vk-stat-label { font-size: var(--fs-xs); text-transform: none; letter-spacing: 0; font-weight: var(--fw-medium); }
+.vk-summary-item.vk-highlight { background: var(--primary-50); }
+.vk-summary-item.vk-highlight::before { background: var(--primary-500); }
+.vk-summary-item.vk-highlight .vk-stat { font-size: var(--fs-kpi); color: var(--primary-600); }
+.vk-summary-item.vk-highlight .vk-stat-label { color: var(--primary-700); }
+.vk-summary-note { background: var(--warning-bg); border-top: 1px solid var(--warning-border); color: var(--text); font-size: var(--fs-sm); }
+.vk-summary-note i { color: var(--warning-fg); }
+
+/* Pasos 1-2-3 y resumen */
+.paso { background: var(--surface); border-radius: var(--r-md); padding: var(--sp-4); margin-bottom: var(--sp-4); }
+.paso-titulo { font-size: var(--fs-lg); font-weight: var(--fw-semibold); margin-bottom: var(--sp-3); gap: var(--sp-2); }
+.paso-num { background: var(--primary-50); color: var(--primary-600); font-size: var(--fs-sm); font-weight: var(--fw-bold); }
+.fila-campos { gap: var(--sp-3); }
+.opcion-carga { font-size: var(--fs-md); }
+.opcion-carga input { accent-color: var(--primary-600); }
+.carga-grid { gap: var(--sp-6); }
+.carga-grid .panel-resumen { top: calc(var(--topbar-h) + var(--sp-4)); }
+.destino-mini { padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+.destino-mini span { color: var(--text-2); }
+.tabla-resumen { font-size: var(--fs-sm); }
+.tabla-resumen td { padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--border); height: auto; }
+.tabla-resumen .rojo { color: var(--danger-fg); }
+.tabla-resumen .ambar { color: var(--warning-fg); }
+.tabla-resumen .total td { background: var(--primary-50); font-size: var(--fs-lg); color: var(--primary-700); }
+.resumen-pie { padding: var(--sp-4); }
+.control-aparte { background: var(--surface); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); margin-top: var(--sp-6); }
+.control-aparte summary { font-size: var(--fs-md); }
+.wkv-page-icon { background: var(--primary-50); color: var(--primary-600); box-shadow: none; border-radius: var(--r-md); width: 40px; height: 40px; }

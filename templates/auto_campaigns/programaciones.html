@@ -23,15 +23,15 @@
     --sms-text: var(--text-primary);
     --sms-muted: var(--text-secondary);
     --sms-border: var(--border);
-    --sms-radius: 16px;
-    --sms-shadow: 0 8px 30px rgba(31, 41, 102, 0.08);
+    --sms-radius: var(--r-md);
+    --sms-shadow: none;
     --sms-transition: all 0.25s ease;
   }
 
 
 
   .table-card {
-    background: #ffffff;
+    background: var(--surface);
     border: 1px solid var(--sms-border);
     border-radius: var(--sms-radius);
     box-shadow: var(--sms-shadow);
@@ -45,7 +45,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 12px;
-    background: #FAFAFD;
+    background: var(--surface);
   }
   .table-card .card-header h3 {
     margin: 0;
@@ -76,18 +76,19 @@
     align-items: center;
   }
   .filter-bar select {
-    border: 1.5px solid var(--sms-border);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
-    padding: 6px 12px;
-    font-size: 0.8rem;
-    background: white;
+    height: var(--control-h-sm);
+    padding: 0 var(--sp-2);
+    font-size: var(--fs-sm);
+    background: var(--surface);
     color: var(--sms-text);
     transition: var(--sms-transition);
   }
   .filter-bar select:focus {
     border-color: var(--sms-primary);
     outline: none;
-    box-shadow: 0 0 0 3px rgba(52, 82, 225, 0.1);
+    box-shadow: var(--focus-ring);
   }
 
 
@@ -97,7 +98,8 @@
     padding: 60px 20px;
     color: var(--sms-muted);
   }
-  .empty-state i {
+  /* Solo el ícono grande del estado vacío, no el del botón. */
+  .empty-state > i {
     font-size: 3rem;
     display: block;
     margin-bottom: 16px;
@@ -128,7 +130,7 @@
     left: 0;
     width: 100%;
     height: 100%;
-    background: rgba(0,0,0,0.5);
+    background: rgba(11, 13, 16, 0.5);
     z-index: 9998;
     justify-content: center;
     align-items: center;
@@ -139,9 +141,9 @@
   }
 
   .modal-box {
-    background: #fff;
-    border-radius: var(--sms-radius);
-    box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+    background: var(--surface);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-lg);
     width: 90%;
     max-width: 550px;
     max-height: 90vh;
@@ -155,7 +157,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: #FAFAFD;
+    background: var(--surface);
     border-radius: var(--sms-radius) var(--sms-radius) 0 0;
   }
   .modal-header h3 {
@@ -178,8 +180,7 @@
     transition: var(--sms-transition);
   }
   .modal-close:hover {
-    color: var(--sms-danger);
-    transform: rotate(90deg);
+    color: var(--text);
   }
 
   .modal-body {
@@ -204,8 +205,8 @@
     margin-left: 4px;
   }
   .modal-body .form-control {
-    border: 1.5px solid var(--sms-border);
-    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
     padding: 8px 12px;
     font-size: 0.9rem;
     color: var(--sms-text);
@@ -215,11 +216,11 @@
   .modal-body .form-control:focus {
     border-color: var(--sms-primary);
     outline: none;
-    box-shadow: 0 0 0 3px rgba(52, 82, 225, 0.1);
+    box-shadow: var(--focus-ring);
   }
   .modal-body textarea.form-control {
     min-height: 80px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 0.82rem;
     resize: vertical;
   }
@@ -238,7 +239,7 @@
     display: flex;
     justify-content: flex-end;
     gap: 10px;
-    background: #FAFAFD;
+    background: var(--surface);
     border-radius: 0 0 var(--sms-radius) var(--sms-radius);
   }
 
@@ -264,9 +265,9 @@
     width: 100%;
   }
   .sms-toast {
-    background: #fff;
-    border-radius: 12px;
-    box-shadow: 0 12px 40px rgba(0,0,0,0.15);
+    background: var(--surface);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-md);
     padding: 12px 16px;
     border-left: 5px solid var(--sms-primary);
     animation: slideIn 0.3s ease;
@@ -295,7 +296,7 @@
     display: inline-block;
     width: 18px;
     height: 18px;
-    border: 2px solid rgba(52,82,225,0.2);
+    border: 2px solid var(--primary-100);
     border-top-color: var(--sms-primary);
     border-radius: 50%;
     animation: spin 0.7s linear infinite;
@@ -304,7 +305,7 @@
 
   .footer-info {
     padding: 12px 20px;
-    background: #FAFAFD;
+    background: var(--surface);
     border-top: 1px solid var(--sms-border);
     display: flex;
     justify-content: space-between;
