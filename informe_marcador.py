@@ -642,6 +642,140 @@ def texto_informe(d: dict) -> str:
     return "\n".join(lineas)
 
 
+# ─── Cierre del día (correo de las 7 a. m. con el día anterior) ──────────
+# Sin tarjetas, total ni "lo que está funcionando": un capítulo por operación
+# y dentro una tabla por tipo con TODAS las campañas del día y cómo terminaron
+# (la acción del informe horario, leída al cierre, pasa a ser un resultado).
+
+RESULTADO = {"Reforzar": ("Buena", "pf"), "Mantener": ("Normal", "pk"), "Revisar": ("Floja", "pr"),
+             "Mover ya": ("Mala", "pm"), "Esperar": ("Sin calificar", "pk")}
+ORDEN_RESULTADO = ["Buena", "Normal", "Floja", "Mala", "Sin calificar"]
+
+
+def resultado(f: dict) -> str:
+    return RESULTADO.get(f["accion"], ("Sin calificar", "pk"))[0]
+
+
+def dia_cierre(hoy: date) -> date:
+    """Día que resume el correo de la mañana: ayer; el lunes, el sábado (el
+    domingo no marca)."""
+    ayer = hoy - timedelta(days=1)
+    return ayer - timedelta(days=1) if ayer.weekday() == 6 else ayer
+
+
+def _cuentas_resultado(filas: list) -> str:
+    partes = []
+    for r in ORDEN_RESULTADO[:4]:
+        n = sum(1 for f in filas if resultado(f) == r)
+        if n:
+            clase = next(c for t, c in RESULTADO.values() if t == r)
+            partes.append(f"<span class='p {clase}'>{r} {n}</span>")
+    return " ".join(partes)
+
+
+def _tabla_cierre(filas: list, pred: bool, color: str) -> str:
+    h = ["<table class='t' cellpadding='0' cellspacing='0'><tr><th>Terminó</th><th>Campaña</th><th>Horario</th>"
+         "<th>Avance</th>",
+         ("<th>Contactabilidad<br><span style='text-transform:none'>(su tipo)</span></th><th>Contactos</th>"
+          if pred else
+          "<th>Contestación<br><span style='text-transform:none'>(su tipo)</span></th><th>Positivos IVR</th>"),
+         "<th>Acuerdos</th></tr>"]
+    filas = sorted(filas, key=lambda f: (ORDEN_RESULTADO.index(resultado(f)), -f["registros"]))
+    for i, f in enumerate(filas):
+        texto, clase = RESULTADO.get(f["accion"], ("Sin calificar", "pk"))
+        sub = " · ".join(x for x in (f["operador"], str(f["campana"])) if x)
+        avisos = f.get("avisos", 0)
+        aviso = (f"<div class='s dn'>avisada {avisos} {'vez' if avisos == 1 else 'veces'} para mover</div>"
+                 if avisos else "")
+        if pred:
+            medida = (f"<td class='nw'><b class='{_comparar(f['contactabilidad'], f['referencia'])}'>"
+                      f"{_fr(f['contactabilidad'])}</b> <span class='g'>({_fr(f['referencia'])})</span></td>"
+                      f"<td class='nw'><b>{_n(f['efectivos'])}</b><span class='s'> de {_n(f['registros'])}</span></td>")
+        else:
+            medida = (f"<td class='nw'><b class='{_comparar_puntos(f['pct_contestacion'], f['pct_contestacion_tipo'])}'>"
+                      f"{_pc(f['pct_contestacion'])}</b> <span class='g'>({_pc(f['pct_contestacion_tipo'])})</span></td>"
+                      f"<td class='nw'><b>{_n(f['positivos_ivr'])}</b><span class='s'> de {_n(f['marcados'])}</span>"
+                      f"</td>")
+        h.append(f"<tr{' class=z' if i % 2 else ''}><td><span class='p {clase}'>{texto}</span></td>"
+                 f"<td class='n'><b>{escape(f['nombre'])}</b><br><span class='s'>{escape(sub)}</span>{aviso}</td>"
+                 f"<td class='nw'>{f['desde']} – {f['ultima'] or '…'}</td>"
+                 f"<td class='nw'>{_pc(f['avance'], 0)}<span class='s'> · {_n(f['marcados'])}/{_n(f['base'])}</span>"
+                 f"{_barra(f['avance'], 100, color)}</td>{medida}"
+                 f"<td class='c'><b>{_n(f['acuerdos'])}</b></td></tr>")
+    h.append("</table>")
+    return "".join(h)
+
+
+def _fecha_larga(dia: str) -> str:
+    dias = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+    d = date.fromisoformat(dia)
+    return f"{dias[d.weekday()]} {d.strftime('%d/%m/%Y')}"
+
+
+def html_cierre(d: dict) -> str:
+    """Cuerpo del correo de cierre: un capítulo por operación, una tabla por tipo."""
+    ref = {tp["tipo"]: tp for tp in d["tipos"]}
+    h = ["<table class='w' cellpadding='0' cellspacing='0' width='100%'><tr><td style='padding:16px'>"
+         "<table cellpadding='0' cellspacing='0' width='100%' style='max-width:1100px;margin:0 auto'>",
+         "<tr><td style='background:#101828;background-image:linear-gradient(135deg,#101828,#1d2939 60%,#175cd3);"
+         "border-radius:10px;padding:18px 22px;color:#fff'>"
+         "<div style='font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#b2ddff'>QNT · Performance</div>"
+         f"<div style='font-size:22px;font-weight:700;margin:2px 0'>Cierre del marcador · {_fecha_larga(d['dia'])}</div>"
+         "<div style='font-size:13px;color:#d0d5dd'>Todas las campañas del día y cómo terminaron, por operación y "
+         "tipo. El predictivo se mide por contacto y los IVR por contestación, cada campaña contra las de su tipo "
+         "en todas las operaciones.</div></td></tr>"]
+    for o in d["operaciones"]:
+        op, col = o["operacion"], COLOR_OPERACION[o["operacion"]]
+        de_op = [f for f in d["filas"] if f["operacion"] == op]
+        h.append(f"<tr><td style='padding:24px 0 0'><table cellpadding='0' cellspacing='0' width='100%'><tr>"
+                 f"<td class='tp' style='background:{col}'><div class='tp1'>{op} "
+                 f"<span style='font-weight:400;font-size:14px'>· {_n(o['campanas'])} campañas · "
+                 f"{_n(o['efectivos'])} contactos · {_n(o['acuerdos'])} acuerdos</span></div>"
+                 f"<div style='margin-top:6px'>{_cuentas_resultado(de_op)}</div></td></tr></table></td></tr>")
+        for tp in o["tipos"]:
+            tipo, pred = tp["tipo"], tp["predictivo"]
+            r, color_tp = ref[tipo], COLOR_TIPO.get(tipo, "#344054")
+            del_tp = [f for f in de_op if f["tipo"] == tipo]
+            val = (f"contactabilidad {_fr(tp['contactabilidad'])} (su tipo {_fr(r['contactabilidad'])})" if pred
+                   else f"contestación {_pc(tp['pct_contestacion'])} (su tipo {_pc(r['pct_contestacion'])})")
+            h.append(f"<tr><td style='padding:10px 0 0'><table class='box' cellpadding='0' cellspacing='0'>"
+                     f"<tr><td class='hd' style='border-left:6px solid {color_tp}'>"
+                     f"<span style='font-size:15px;font-weight:700;color:{color_tp}'>{NOMBRE_TIPO.get(tipo, tipo)}"
+                     f"</span><span class='s'> &nbsp;·&nbsp; {_n(tp['campanas'])} campañas · {val} · "
+                     f"{_n(tp['acuerdos'])} acuerdos</span></td></tr>"
+                     f"<tr><td>{_tabla_cierre(del_tp, pred, col)}</td></tr></table></td></tr>")
+    h.append("<tr><td style='padding:16px 4px 0;color:#98a2b3;font-size:11px'>"
+             f"Terminó: Buena = contacta {round(ct.SEG_BUENA * 100)}% o más que su tipo (IVR: contesta "
+             f"{dm._num(dm.UMBRAL_PUNTOS)} puntos o más); Floja = menos del {round(ct.SEG_MALA * 100)}% (IVR: "
+             f"{dm._num(dm.UMBRAL_PUNTOS)} puntos o más por debajo); Mala = menos de la mitad que su tipo; Normal = lo "
+             "demás; Sin calificar = marcó muy poco. Entre paréntesis, el valor de las campañas del mismo tipo en "
+             "todas las operaciones. \"Avisada para mover\" = veces que el correo de cada hora la marcó \"Mover ya\". "
+             "Acuerdos desde el día de carga. Detalle en el Excel adjunto. Generado por la app de QNT."
+             "</td></tr></table></td></tr></table>")
+    return "".join(h)
+
+
+def documento_cierre_html(d: dict, antes: str = "") -> str:
+    return (f"<!doctype html><html lang='es'><head><meta charset='utf-8'>"
+            f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            f"<title>Cierre del marcador</title><style>{CSS}</style></head>"
+            f"<body style='margin:0;background:#f2f4f7'>{antes}{html_cierre(d)}</body></html>")
+
+
+def texto_cierre(d: dict) -> str:
+    lineas = [f"Cierre del marcador · {_fecha_larga(d['dia'])}", ""]
+    for o in d["operaciones"]:
+        lineas.append(f"{o['operacion']} · {o['campanas']} campañas · {o['acuerdos']} acuerdos")
+        for tp in o["tipos"]:
+            lineas.append(f"  {NOMBRE_TIPO.get(tp['tipo'], tp['tipo'])}")
+            del_tp = [f for f in d["filas"] if f["operacion"] == o["operacion"] and f["tipo"] == tp["tipo"]]
+            for f in sorted(del_tp, key=lambda f: (ORDEN_RESULTADO.index(resultado(f)), -f["registros"])):
+                valor = _fr(f["contactabilidad"]) if tp["predictivo"] else _pc(f["pct_contestacion"])
+                lineas.append(f"    [{resultado(f)}] {f['nombre']} · {valor} · {f['acuerdos']} acuerdos")
+        lineas.append("")
+    return "\n".join(lineas)
+
+
 def excel_informe(d: dict) -> bytes:
     import pandas as pd
     cols = {"tipo": "Tipo", "mide": "Se mide por", "operacion": "Operación", "seccion": "Acción",
@@ -673,28 +807,45 @@ def leer_config_gmail(config: dict) -> dict:
     g["activo"] = bool(g.get("activo"))
     g["dias"] = g.get("dias") if g.get("dias") is not None else [0, 1, 2, 3, 4, 5]
     g["horas"] = g.get("horas") if g.get("horas") is not None else list(range(8, 19))
+    # Hora del cierre del día anterior (None o "" = no se envía).
+    g["hora_cierre"] = g.get("hora_cierre", 7)
     return g
 
 
 def enviar_informe(d: dict, cfg: dict, destinatarios: list, sufijo_asunto: str = "") -> None:
     """Envía el informe (HTML + texto + Excel) desde la cuenta de Gmail.
     sufijo_asunto: texto al final del asunto (p. ej. "(PRUEBA)")."""
+    T = d["totales"]
+    _enviar(cfg, destinatarios,
+            f"Campañas del marcador {d['generado'][11:]} · Mover ya {T['cuenta']['Mover ya']} · "
+            f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}",
+            sufijo_asunto, texto_informe(d), documento_html(d), excel_informe(d),
+            f"informe_marcador_{d['dia']}_{d['generado'][11:].replace(':', '')}.xlsx")
+
+
+def enviar_cierre(d: dict, cfg: dict, destinatarios: list, sufijo_asunto: str = "") -> None:
+    """Envía el cierre del día (HTML + texto + Excel) desde la cuenta de Gmail."""
+    malas = sum(1 for f in d["filas"] if resultado(f) == "Mala")
+    _enviar(cfg, destinatarios,
+            f"Cierre del marcador {_fecha_larga(d['dia'])} · {len(d['filas'])} campañas · {malas} malas",
+            sufijo_asunto, texto_cierre(d), documento_cierre_html(d), excel_informe(d),
+            f"cierre_marcador_{d['dia']}.xlsx")
+
+
+def _enviar(cfg: dict, destinatarios: list, asunto: str, sufijo_asunto: str, texto: str, html: str,
+            excel: bytes, nombre_excel: str) -> None:
     if not cfg.get("usuario") or not cfg.get("clave_app"):
         raise ValueError('Falta la sección "gmail" (usuario y clave_app) en config.json')
     if not destinatarios:
         raise ValueError("No hay destinatarios")
-    T = d["totales"]
     msg = EmailMessage()
-    msg["Subject"] = (f"Campañas del marcador {d['generado'][11:]} · Mover ya {T['cuenta']['Mover ya']} · "
-                      f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}"
-                      + (f" {sufijo_asunto}" if sufijo_asunto else ""))
+    msg["Subject"] = asunto + (f" {sufijo_asunto}" if sufijo_asunto else "")
     msg["From"] = cfg.get("remitente") or cfg["usuario"]
     msg["To"] = ", ".join(destinatarios)
-    msg.set_content(texto_informe(d))
-    msg.add_alternative(documento_html(d), subtype="html")
-    msg.add_attachment(excel_informe(d), maintype="application",
-                       subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                       filename=f"informe_marcador_{d['dia']}_{d['generado'][11:].replace(':', '')}.xlsx")
+    msg.set_content(texto)
+    msg.add_alternative(html, subtype="html")
+    msg.add_attachment(excel, maintype="application",
+                       subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=nombre_excel)
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as s:
         s.login(cfg["usuario"], cfg["clave_app"])
         s.send_message(msg)

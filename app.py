@@ -6957,6 +6957,95 @@ scheduler.add_job(
 )
 
 
+def _cierre_marcador_datos(dia):
+    """Cierre del día (todas las campañas y cómo terminaron) con los avisos que recibió."""
+    return _informe_marcador_con_avisos(dia, datetime.now(COLOMBIA_TZ))[0]
+
+
+@app.route("/contacto/seguimiento/cierre")
+def contacto_seguimiento_cierre():
+    """Vista previa del correo de cierre (?fecha=AAAA-MM-DD, por defecto el día que se enviaría hoy)."""
+    import informe_marcador as _im
+    try:
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        dia = datetime.strptime(request.args["fecha"], "%Y-%m-%d").date() if request.args.get("fecha") \
+            else _im.dia_cierre(hoy)
+        datos = _cierre_marcador_datos(dia)
+    except ValueError:
+        return "La fecha debe ser AAAA-MM-DD", 400
+    except Exception as e:
+        logger.exception("Cierre del marcador: error leyendo BigQuery")
+        return f"No se pudieron leer los datos de BigQuery: {e}", 500
+    barra = (f"<div style='font-family:Segoe UI,Arial,sans-serif;background:#eef4ff;padding:8px 12px;"
+             f"margin-bottom:12px;font-size:13px'><b>Vista previa del cierre</b> · "
+             f"<a href='/api/contacto/seguimiento/informe.xlsx?fecha={datos['dia']}'>Descargar el Excel adjunto</a> · "
+             f"<a href='/contacto/seguimiento/informe'>Informe de cada hora</a> · "
+             f"<button type='button' id='prueba' style='font:inherit;cursor:pointer'>Enviarme una prueba</button> "
+             f"<span id='msg'></span></div>"
+             "<script>document.getElementById('prueba').onclick=async function(){this.disabled=true;"
+             "const m=document.getElementById('msg');m.textContent='Enviando…';"
+             f"const r=await fetch('/api/contacto/seguimiento/cierre/prueba?fecha={datos['dia']}',{{method:'POST'}});"
+             "const d=await r.json().catch(()=>({error:'Respuesta no válida'}));"
+             "m.textContent=d.error?d.error:'Enviado a '+d.enviado_a;this.disabled=false;};</script>")
+    return _im.documento_cierre_html(datos, antes=barra)
+
+
+@app.route("/api/contacto/seguimiento/cierre/prueba", methods=["POST"])
+def contacto_seguimiento_cierre_prueba():
+    """Envía el cierre solo al correo de la cuenta de Gmail, con "(PRUEBA)" en el asunto."""
+    import backend as _be
+    import informe_marcador as _im
+    cfg = _im.leer_config_gmail(_be.load_config())
+    try:
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        dia = datetime.strptime(request.args["fecha"], "%Y-%m-%d").date() if request.args.get("fecha") \
+            else _im.dia_cierre(hoy)
+        _im.enviar_cierre(_cierre_marcador_datos(dia), cfg, [cfg["usuario"]] if cfg["usuario"] else [], "(PRUEBA)")
+    except Exception as e:
+        logger.exception("Cierre del marcador: no se pudo enviar la prueba")
+        return jsonify({"error": f"No se pudo enviar: {e}"}), 400
+    log_activity(f"📧 Cierre del marcador: prueba enviada a {cfg['usuario']}")
+    return jsonify({"ok": True, "enviado_a": cfg["usuario"]})
+
+
+def cierre_marcador_programado():
+    """Cada hora en punto: a la hora_cierre (sección "gmail", por defecto 7) de
+    los días configurados envía el cierre del día anterior (el lunes, el sábado)."""
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import informe_marcador as _im
+    if es_copia_prueba():
+        return
+    cfg = _im.leer_config_gmail(_be.load_config())
+    ahora = datetime.now(COLOMBIA_TZ)
+    if not cfg["activo"] or not cfg["destinatarios"] or cfg["hora_cierre"] in (None, "") \
+            or ahora.weekday() not in cfg["dias"] or ahora.hour != int(cfg["hora_cierre"]):
+        return
+    dia = _im.dia_cierre(ahora.date())
+    try:
+        with app.app_context():
+            datos = _cierre_marcador_datos(dia)
+            if not datos["filas"]:
+                log_task(f"📧 Cierre del marcador: sin campañas el {dia}, no se envía")
+                return
+            _im.enviar_cierre(datos, cfg, cfg["destinatarios"])
+        log_task(f"📧 Cierre del marcador del {dia} enviado a {len(cfg['destinatarios'])} destinatario(s); "
+                 f"{len(datos['filas'])} campañas")
+    except Exception as e:
+        logger.exception(f"Cierre del marcador: no se pudo enviar: {e}")
+
+
+scheduler.add_job(
+    cierre_marcador_programado,
+    trigger=CronTrigger(minute=0, timezone=COLOMBIA_TZ),
+    id="cierre_marcador_dia",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=1800,
+)
+
+
 @app.route("/api/contacto/seguimiento", methods=["POST"])
 def contacto_seguimiento_crear():
     """Nueva tarea: nombre, operador, estrategia, desde (AAAA-MM-DDTHH:MM, por
