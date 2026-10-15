@@ -2730,53 +2730,53 @@ label {
 .control-aparte .fila-acciones { padding: 12px 4px 2px; }
 
 /* ══════════════════════════════════════════════════════
-   OMNIC · PÁGINAS DE ROBOT (Cargar a Wolkvox, Programar, Excel, Programaciones)
-   Las clases .sms-* las comparten SMS e IVR (área de bcrodriguez): aquí solo se
-   ajustan bajo body.grupo-robot. Las .vk-*, .paso y el resumen son solo de Robot.
+   OMNIC · FORMULARIOS DE CARGA Y ENVÍO (Robot, SMS, Email e IVR)
+   Las clases .sms-* las comparten Cargar a Wolkvox, SMS, Email e IVR; aquí se
+   igualan a las piezas comunes. Las .vk-*, .paso y el resumen son de Robot.
    ══════════════════════════════════════════════════════ */
 
 /* Tarjetas y pestañas Enviar / Programar / Excel */
-.grupo-robot .sms-card { border-radius: var(--r-md); box-shadow: none; }
-.grupo-robot .sms-card:hover { box-shadow: none; }
-.grupo-robot .sms-card-body { padding: var(--sp-6); }
-.grupo-robot .sms-tabs { background: var(--surface-2); border-radius: var(--r-md); padding: var(--sp-1); margin-bottom: var(--sp-6); }
-.grupo-robot .sms-tabs .tab { height: var(--control-h-sm); padding: 0 var(--sp-3); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--text-2); }
-.grupo-robot .sms-tabs .tab:hover { background: var(--surface); color: var(--text); }
-.grupo-robot .sms-tabs .tab.active { background: var(--surface); color: var(--primary-600); box-shadow: var(--shadow-sm); }
+.sms-card { border-radius: var(--r-md); box-shadow: none; }
+.sms-card:hover { box-shadow: none; }
+.sms-card-body { padding: var(--sp-6); }
+.sms-tabs { background: var(--surface-2); border-radius: var(--r-md); padding: var(--sp-1); margin-bottom: var(--sp-6); }
+.sms-tabs .tab { height: var(--control-h-sm); padding: 0 var(--sp-3); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--text-2); }
+.sms-tabs .tab:hover { background: var(--surface); color: var(--text); }
+.sms-tabs .tab.active { background: var(--surface); color: var(--primary-600); box-shadow: var(--shadow-sm); }
 
 /* Campos */
-.grupo-robot .sms-field { margin-bottom: var(--sp-4); }
-.grupo-robot .sms-field label { font-size: var(--fs-sm); margin-bottom: var(--sp-1); }
-.grupo-robot .sms-field label .badge-required { background: var(--danger-bg); color: var(--danger-fg); border-radius: var(--r-sm); font-size: 11px; }
-.grupo-robot .sms-help { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); margin-top: var(--sp-1); }
-.grupo-robot .sms-help code { background: var(--surface-2); color: var(--text-2); font-family: var(--font-mono); border-radius: var(--r-sm); }
-.grupo-robot .sms-field .form-control,
-.grupo-robot .sms-field .form-control-sm { border: 1px solid var(--border-strong); border-radius: var(--r-md); font-size: var(--fs-md); height: var(--control-h); padding: 0 var(--sp-3); }
-.grupo-robot .sms-field textarea.form-control,
-.grupo-robot .sms-field textarea.form-control-sm { height: auto; padding: var(--sp-2) var(--sp-3); }
-.grupo-robot .sms-field select[multiple] { height: auto; }
-.grupo-robot .sms-field .form-control:focus,
-.grupo-robot .sms-field .form-control-sm:focus { border-color: var(--primary-600); box-shadow: var(--focus-ring); }
-.grupo-robot .sms-field textarea.textarea-code { font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--n-50); }
-.grupo-robot .sms-auto-section { background: var(--n-50); border: 1px dashed var(--border-strong); border-radius: var(--r-md); }
-.grupo-robot .sms-auto-section .section-title { color: var(--text); font-size: var(--fs-md); }
+.sms-field { margin-bottom: var(--sp-4); }
+.sms-field label { font-size: var(--fs-sm); margin-bottom: var(--sp-1); }
+.sms-field label .badge-required { background: var(--danger-bg); color: var(--danger-fg); border-radius: var(--r-sm); font-size: 11px; }
+.sms-help { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); margin-top: var(--sp-1); }
+.sms-help code { background: var(--surface-2); color: var(--text-2); font-family: var(--font-mono); border-radius: var(--r-sm); }
+.sms-field .form-control,
+.sms-field .form-control-sm { border: 1px solid var(--border-strong); border-radius: var(--r-md); font-size: var(--fs-md); height: var(--control-h); padding: 0 var(--sp-3); }
+.sms-field textarea.form-control,
+.sms-field textarea.form-control-sm { height: auto; padding: var(--sp-2) var(--sp-3); }
+.sms-field select[multiple] { height: auto; }
+.sms-field .form-control:focus,
+.sms-field .form-control-sm:focus { border-color: var(--primary-600); box-shadow: var(--focus-ring); }
+.sms-field textarea.textarea-code { font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--n-50); }
+.sms-auto-section { background: var(--n-50); border: 1px dashed var(--border-strong); border-radius: var(--r-md); }
+.sms-auto-section .section-title { color: var(--text); font-size: var(--fs-md); }
 
 /* Botones de acción: los mismos de toda la app (sin sombras de color ni salto al pasar el mouse) */
-.grupo-robot .sms-actions { gap: var(--sp-2); }
-.grupo-robot .sms-actions .btn { height: var(--control-h); padding: 0 var(--sp-4); border-radius: var(--r-md); font-size: var(--fs-md); box-shadow: none; }
-.grupo-robot .sms-actions .btn:hover { transform: none; box-shadow: none; }
-.grupo-robot .sms-actions .btn-sm { height: var(--control-h-sm); padding: 0 var(--sp-3); font-size: var(--fs-sm); }
-.grupo-robot .sms-actions .btn-outline-primary,
-.grupo-robot .sms-actions .btn-outline-secondary { border-width: 1px; }
-.grupo-robot .sms-actions .btn-success,
-.grupo-robot .sms-actions .btn-danger { box-shadow: none; }
-.grupo-robot .sms-actions .btn-success:disabled { background: var(--n-300); }
+.sms-actions { gap: var(--sp-2); }
+.sms-actions .btn { height: var(--control-h); padding: 0 var(--sp-4); border-radius: var(--r-md); font-size: var(--fs-md); box-shadow: none; }
+.sms-actions .btn:hover { transform: none; box-shadow: none; }
+.sms-actions .btn-sm { height: var(--control-h-sm); padding: 0 var(--sp-3); font-size: var(--fs-sm); }
+.sms-actions .btn-outline-primary,
+.sms-actions .btn-outline-secondary { border-width: 1px; }
+.sms-actions .btn-success,
+.sms-actions .btn-danger { box-shadow: none; }
+.sms-actions .btn-success:disabled { background: var(--n-300); }
 
 /* Resultado y avisos */
-.grupo-robot .result-box { border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); }
-.grupo-robot .result-box.success { border-color: var(--success-border); }
-.grupo-robot .result-box.error { border-color: var(--danger-border); }
-.grupo-robot .sms-toast { border-radius: var(--r-md); border: 1px solid var(--border); border-left-width: 4px; box-shadow: var(--shadow-md); }
+.result-box { border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); }
+.result-box.success { border-color: var(--success-border); }
+.result-box.error { border-color: var(--danger-border); }
+.sms-toast { border-radius: var(--r-md); border: 1px solid var(--border); border-left-width: 4px; box-shadow: var(--shadow-md); }
 
 /* Validación y casilla de duplicados (solo Robot) */
 .vk-validation-bar { background: var(--n-50); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); }

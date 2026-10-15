@@ -8,10 +8,10 @@
 {% block extra_css %}
 <style>
   .table-card {
-    background: #ffffff;
+    background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 16px;
-    box-shadow: 0 8px 30px rgba(31, 41, 102, 0.08);
+    border-radius: var(--r-md);
+    box-shadow: none;
     overflow: hidden;
   }
   .table-card .card-header {
@@ -22,7 +22,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 12px;
-    background: #FAFAFD;
+    background: var(--n-50);
   }
   .table-card .card-header h3 { margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-primary); }
   .table-card .card-header h3 i { color: var(--primary); margin-right: 8px; }
@@ -34,7 +34,7 @@
     border-radius: 8px;
     padding: 6px 12px;
     font-size: 0.8rem;
-    background: white;
+    background: var(--surface);
     color: var(--text-primary);
   }
   .empty-state { text-align: center; padding: 60px 20px; color: var(--text-secondary); }
