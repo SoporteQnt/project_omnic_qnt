@@ -11,9 +11,26 @@
     <!-- QNT Kubo Design System -->
     <link rel="stylesheet" href="{{ url_for('static', filename='css/qntkubo.css') }}">
     
+    {% if usuario_actual and usuario_actual.perfil == 'comercial' %}
+    {# Comercial: el servidor ya rechaza estas acciones (usuarios.py); aquí solo
+       se ocultan los botones de las páginas que sí puede ver. #}
+    <style>
+        .acciones-fila, a[href="/auto-campaigns/new"], a[href="/config-servers"], a[href="/config-bigquery"],
+        .card:has(#posEmbudo), #posEmbudo, #tr-embudo, #tr-embudo-estado, #gwCompletar, #gwHoy, #gwGuardar { display: none !important; }
+    </style>
+    {% endif %}
     {% block extra_css %}{% endblock %}
+    <style>
+        .sidebar-usuario { padding: 14px 20px; border-top: 1px solid rgba(255, 255, 255, 0.06);
+                           display: flex; align-items: center; gap: 10px; color: #fff; font-size: .82rem; }
+        .sidebar-usuario .quien { flex: 1; min-width: 0; }
+        .sidebar-usuario .nombre { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .sidebar-usuario .perfil { color: var(--text-sidebar); font-size: .72rem; }
+        .sidebar-usuario a { color: var(--text-sidebar); text-decoration: none; white-space: nowrap; }
+        .sidebar-usuario a:hover { color: #fff; }
+    </style>
 </head>
-<body>
+<body class="{{ 'perfil-' ~ usuario_actual.perfil if usuario_actual else '' }}">
 
 <div class="wrapper">
 
@@ -56,6 +73,10 @@
                 {'url': '/ivr/programaciones', 'texto': 'Programaciones IVR', 'icono': 'fa-calendar-alt', 'activo': ep == 'ivr_programaciones_pagina'},
                 {'url': '/ivr/dashboard', 'texto': 'Dashboard marcador', 'icono': 'fa-chart-bar', 'activo': ep == 'ivr_dashboard_pagina'},
             ]},
+            {'id': 'seguridad', 'titulo': 'Seguridad', 'icono': 'fa-user-shield', 'items': [
+                {'url': '/usuarios', 'texto': 'Usuarios', 'icono': 'fa-users', 'activo': ep == 'usuarios_pagina'},
+                {'url': '/registro', 'texto': 'Registro', 'icono': 'fa-list', 'activo': ep == 'registro_pagina'},
+            ]},
             {'id': 'config', 'titulo': 'Configuración', 'icono': 'fa-cog', 'items': [
                 {'url': '/config-general', 'texto': 'Parámetros generales', 'icono': 'fa-sliders-h', 'activo': ep == 'config_general'},
                 {'url': '/config-servers', 'texto': 'Servidores', 'icono': 'fa-server', 'activo': ep == 'config_servers'},
@@ -68,10 +89,16 @@
         {% for g in menu %}{% for it in g['items'] if it['activo'] %}{% set ns.grupo = g %}{% set ns.item = it %}{% endfor %}{% endfor %}
 
         <nav class="sidebar-nav">
+            {# Cada opción se muestra solo si el perfil puede abrirla (usuarios.puede). #}
+            {% if puede_ver('/') %}
             <a href="/" class="sidebar-link {% if ep == 'index' %}active{% endif %}">
                 <i class="fas fa-tachometer-alt nav-icon"></i> Tablero
             </a>
+            {% endif %}
             {% for g in menu %}
+            {% set visibles = [] %}
+            {% for it in g['items'] if puede_ver(it['url']) %}{% set _ = visibles.append(it) %}{% endfor %}
+            {% if visibles %}
             {% set abierto = ns.grupo and ns.grupo['id'] == g['id'] %}
             <div class="sidebar-group {% if abierto %}open{% endif %}" data-grupo="{{ g['id'] }}" {% if abierto %}data-actual="1"{% endif %}>
                 <button type="button" class="sidebar-group-toggle" aria-expanded="{{ 'true' if abierto else 'false' }}">
@@ -80,17 +107,27 @@
                     <i class="fas fa-chevron-down sidebar-group-chevron"></i>
                 </button>
                 <div class="sidebar-group-items">
-                    {% for it in g['items'] %}
+                    {% for it in visibles %}
                     <a href="{{ it['url'] }}" class="sidebar-link {% if it['activo'] %}active{% endif %}">
                         <i class="fas {{ it['icono'] }} nav-icon"></i> {{ it['texto'] }}
                     </a>
                     {% endfor %}
                 </div>
             </div>
+            {% endif %}
             {% endfor %}
         </nav>
-        
-        
+
+        {% if usuario_actual %}
+        <div class="sidebar-usuario">
+            <i class="fas fa-user-circle" style="font-size:1.4rem;"></i>
+            <div class="quien">
+                <div class="nombre" title="{{ usuario_actual.usuario }}">{{ usuario_actual.nombre or usuario_actual.usuario }}</div>
+                <div class="perfil">{{ perfil_actual }} · <a href="/cambiar-clave">Clave</a></div>
+            </div>
+            <a href="/logout" title="Salir"><i class="fas fa-sign-out-alt"></i> Salir</a>
+        </div>
+        {% endif %}
     </aside>
 
     <!-- CONTENT WRAPPER -->

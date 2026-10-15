@@ -41,6 +41,11 @@ from backend import (
     reschedule_console_message_job, DOWNLOAD_FOLDER,
     log_activity,
 )
+# Login, perfiles (Analítica / Comercial) y registro de acciones: protege
+# todas las rutas desde un solo lugar (ver usuarios.py).
+import usuarios
+usuarios.instalar(app)
+
 from general_params import load_general_parameters, save_general_parameters
 from conexion_bigquery import get_bigquery_client
 from bigquery import (
