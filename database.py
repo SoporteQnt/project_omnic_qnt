@@ -636,6 +636,48 @@ class ProgramacionIvr(db.Model):
         }
 
 
+class Usuario(db.Model):
+    """
+    Usuario de la aplicación (login). Perfiles en usuarios.py:
+    'analitica' usa todo; 'comercial' solo ve tableros y descarga positivos.
+    La clave se guarda con generate_password_hash, nunca en texto plano.
+    """
+    __tablename__ = 'usuarios'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    usuario = db.Column(db.String(50), unique=True, nullable=False)  # en minúsculas
+    nombre = db.Column(db.String(100), nullable=False, default='')
+    clave_hash = db.Column(db.String(255), nullable=False)
+    perfil = db.Column(db.String(20), nullable=False, default='comercial')
+    activo = db.Column(db.Boolean, nullable=False, default=True)
+    # True: al ingresar solo puede ir a /cambiar-clave (usuario admin sembrado,
+    # o clave puesta por otra persona desde /usuarios).
+    debe_cambiar_clave = db.Column(db.Boolean, nullable=False, default=False)
+    fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
+    ultimo_ingreso = db.Column(db.DateTime, nullable=True)
+
+
+class RegistroAccion(db.Model):
+    """
+    Lo que hace cada usuario (todo lo que no es GET, descargas e ingresos).
+    Nunca guarda el cuerpo de la petición, teléfonos, correos ni claves.
+    """
+    __tablename__ = 'registro_acciones'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    fecha = db.Column(db.DateTime, default=_ahora_colombia, nullable=False, index=True)
+    usuario = db.Column(db.String(50), nullable=False, default='', index=True)
+    perfil = db.Column(db.String(20), nullable=False, default='')
+    metodo = db.Column(db.String(10), nullable=False, default='')
+    ruta = db.Column(db.String(255), nullable=False, default='')
+    canal = db.Column(db.String(20), nullable=False, default='otro', index=True)
+    accion = db.Column(db.String(300), nullable=False, default='')
+    campana = db.Column(db.String(200), nullable=True)
+    registros = db.Column(db.Integer, nullable=True)
+    estado_http = db.Column(db.Integer, nullable=True)
+    resultado = db.Column(db.String(320), nullable=True)
+
+
 class TareaSeguimiento(db.Model):
     """
     Tarea de Performance · Seguimiento tareas: una base cargada (lista de
