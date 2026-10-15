@@ -6978,7 +6978,7 @@ def contacto_seguimiento_cierre():
         return f"No se pudieron leer los datos de BigQuery: {e}", 500
     barra = (f"<div style='font-family:Segoe UI,Arial,sans-serif;background:#eef4ff;padding:8px 12px;"
              f"margin-bottom:12px;font-size:13px'><b>Vista previa del cierre</b> · "
-             f"<a href='/api/contacto/seguimiento/informe.xlsx?fecha={datos['dia']}'>Descargar el Excel adjunto</a> · "
+             f"<a href='/api/contacto/seguimiento/cierre.xlsx?fecha={datos['dia']}'>Descargar el Excel adjunto</a> · "
              f"<a href='/contacto/seguimiento/informe'>Informe de cada hora</a> · "
              f"<button type='button' id='prueba' style='font:inherit;cursor:pointer'>Enviarme una prueba</button> "
              f"<span id='msg'></span></div>"
@@ -6988,6 +6988,22 @@ def contacto_seguimiento_cierre():
              "const d=await r.json().catch(()=>({error:'Respuesta no válida'}));"
              "m.textContent=d.error?d.error:'Enviado a '+d.enviado_a;this.disabled=false;};</script>")
     return _im.documento_cierre_html(datos, antes=barra)
+
+
+@app.route("/api/contacto/seguimiento/cierre.xlsx")
+def contacto_seguimiento_cierre_excel():
+    import informe_marcador as _im
+    try:
+        dia = datetime.strptime(request.args.get("fecha") or "", "%Y-%m-%d").date()
+        datos = _cierre_marcador_datos(dia)
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Cierre del marcador: error leyendo BigQuery")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    return send_file(io.BytesIO(_im.excel_cierre(datos)), as_attachment=True,
+                     download_name=f"cierre_marcador_{datos['dia']}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/api/contacto/seguimiento/cierre/prueba", methods=["POST"])

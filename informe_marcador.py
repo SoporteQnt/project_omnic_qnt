@@ -706,6 +706,48 @@ def _tabla_cierre(filas: list, pred: bool, color: str) -> str:
     return "".join(h)
 
 
+def _medidas_operacion(filas: list) -> str:
+    """Cada tipo con su medida: contactos del predictivo y contestación del IVR
+    (los contactos en SalesForce de un IVR no son su medida)."""
+    pred = [f for f in filas if es_predictivo(f["tipo"])]
+    ivr = [f for f in filas if not es_predictivo(f["tipo"])]
+    partes = []
+    if pred:
+        partes.append(f"predictivo {_n(sum(f['efectivos'] for f in pred))} contactos de "
+                      f"{_n(sum(f['registros'] for f in pred))}")
+    if ivr:
+        marcados = sum(f["marcados"] for f in ivr)
+        contestados = sum((f["pct_contestacion"] or 0) * f["marcados"] / 100 for f in ivr)
+        partes.append(f"IVR contestación {_pc(dm._pct(contestados, marcados))} de {_n(marcados)} marcados")
+    return " · ".join(partes)
+
+
+def excel_cierre(d: dict) -> bytes:
+    """Excel del cierre: una sola medida por campaña según su tipo (contacto en
+    el predictivo, contestación en el IVR) y cómo terminó."""
+    import pandas as pd
+    filas = []
+    for f in d["filas"]:
+        pred = es_predictivo(f["tipo"])
+        filas.append({
+            "Operación": f["operacion"], "Tipo": NOMBRE_TIPO.get(f["tipo"], f["tipo"]),
+            "Se mide por": f["mide"], "Terminó": resultado(f), "Campaña": f["campana"], "Nombre": f["nombre"],
+            "Operador": f["operador"], "Desde": f["desde"], "Última llamada": f["ultima"], "Base": f["base"],
+            "Marcados": f["marcados"], "% Avance": f["avance"],
+            "% Resultado": round(f["contactabilidad"] * 100, 2) if pred and f["contactabilidad"] is not None
+            else None if pred else f["pct_contestacion"],
+            "% Resultado del tipo": round(f["referencia"] * 100, 2) if pred and f["referencia"] is not None
+            else None if pred else f["pct_contestacion_tipo"],
+            "Contactos efectivos": f["efectivos"] if pred else None, "Registros": f["registros"] if pred else None,
+            "Positivos IVR": None if pred else f["positivos_ivr"],
+            "% Máquina": None if pred else f["pct_maquina"], "% No contesta": None if pred else f["pct_no_contesta"],
+            "% Desconectado": None if pred else f["pct_desconectado"],
+            "Acuerdos": f["acuerdos"], "Avisos Mover ya": f.get("avisos", 0)})
+    buf = io.BytesIO()
+    pd.DataFrame(filas).to_excel(buf, index=False, sheet_name="Cierre")
+    return buf.getvalue()
+
+
 def _fecha_larga(dia: str) -> str:
     dias = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
     d = date.fromisoformat(dia)
@@ -730,7 +772,7 @@ def html_cierre(d: dict) -> str:
         h.append(f"<tr><td style='padding:24px 0 0'><table cellpadding='0' cellspacing='0' width='100%'><tr>"
                  f"<td class='tp' style='background:{col}'><div class='tp1'>{op} "
                  f"<span style='font-weight:400;font-size:14px'>· {_n(o['campanas'])} campañas · "
-                 f"{_n(o['efectivos'])} contactos · {_n(o['acuerdos'])} acuerdos</span></div>"
+                 f"{_medidas_operacion(de_op)} · {_n(o['acuerdos'])} acuerdos</span></div>"
                  f"<div style='margin-top:6px'>{_cuentas_resultado(de_op)}</div></td></tr></table></td></tr>")
         for tp in o["tipos"]:
             tipo, pred = tp["tipo"], tp["predictivo"]
@@ -828,7 +870,7 @@ def enviar_cierre(d: dict, cfg: dict, destinatarios: list, sufijo_asunto: str = 
     malas = sum(1 for f in d["filas"] if resultado(f) == "Mala")
     _enviar(cfg, destinatarios,
             f"Cierre del marcador {_fecha_larga(d['dia'])} · {len(d['filas'])} campañas · {malas} malas",
-            sufijo_asunto, texto_cierre(d), documento_cierre_html(d), excel_informe(d),
+            sufijo_asunto, texto_cierre(d), documento_cierre_html(d), excel_cierre(d),
             f"cierre_marcador_{d['dia']}.xlsx")
 
 
