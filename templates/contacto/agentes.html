@@ -8,7 +8,6 @@
 {% block page_subtitle %}Tiempo hablado, contactos, ventas y recaudo por agente, comparados con el mejor de su operación{% endblock %}
 
 {% block contacto_css %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <style>
 .ct .fresco { font-size: 12px; color: var(--ink-3); display: flex; gap: 12px; flex-wrap: wrap; }
 .ct .punto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--ink-3); }
@@ -17,11 +16,11 @@
 .ct td .emp { display: block; font-size: 11.5px; color: var(--ink-3); }
 .ct td.agente { white-space: normal; min-width: 210px; }
 .ct td .vs { display: block; font-size: 11px; }
-.ct tr.ops td { background: #f7f9fc; white-space: normal; text-align: left; font-size: 12.5px; color: var(--ink-2); }
+.ct tr.ops td { background: var(--n-50); white-space: normal; text-align: left; font-size: 12.5px; color: var(--ink-2); }
 .ct tr.fila-agente { cursor: pointer; }
 .ct tr.auto td { color: var(--ink-3); font-style: italic; }
 .ct tr.op-fila { cursor: pointer; }
-.ct tr.op-fila.sel td { background: #eaf2fd; }
+.ct tr.op-fila.sel td { background: var(--primary-50); }
 .ct tr.op-fila.sel td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
 .ct .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .ct .mejor-txt { font-size: 12px; color: var(--ink-2); white-space: normal; text-align: left; min-width: 150px; }
@@ -33,7 +32,7 @@
 <div class="filter"><label>Periodo</label><div class="seg" id="f-periodo"></div></div>
 <div class="filter"><label for="f-grupo">Operación</label><select id="f-grupo"></select></div>
 <div class="filter"><label for="f-buscar">Agente</label>
-  <input type="search" id="f-buscar" placeholder="Buscar por nombre" style="font:inherit;padding:6px 10px;border-radius:6px;border:1px solid var(--line);min-width:180px"></div>
+  <input type="search" id="f-buscar" placeholder="Buscar por nombre" style="font:inherit;height:var(--control-h);padding:0 var(--sp-3);border-radius:var(--r-md);border:1px solid var(--border-strong);min-width:180px"></div>
 <div class="filter"><label>&nbsp;</label><label class="chk" style="text-transform:none;letter-spacing:0;font-weight:400;color:var(--ink)">
   <input type="checkbox" id="f-alertas"> Solo con alertas</label></div>
 {% endblock %}
@@ -48,8 +47,7 @@
 (() => {
 const { nf, pct, esc, moneyM } = CT;
 const $ = id => document.getElementById(id);
-const COLORES_GRUPO = { RBK: '#2a78d6', JURIDICO: '#7b5bd6', RECAUDO: '#1baf7a', MANTENIMIENTO: '#eb6834',
-  DIGITAL: '#00a3b4', EXTERNOS: '#d6457a', OTROS: '#8a94a6' };
+const COLORES_GRUPO = CT.GRUPO;
 const NIVEL_TXT = { good: 'Bien', warn: 'Atención', crit: 'Crítico' };
 let D = null, periodo = 'hoy', grupo = '', abiertos = new Set(), grafica = null, reloj = null;
 
@@ -119,7 +117,7 @@ function tablaOperaciones() {
     const m = o.mejor || {};
     const mejor = k => m[k] ? `${esc(m[k].nombre)} <b>${k === 'ventas_contacto' ? pct(m[k].valor) : nf(m[k].valor, 1)}</b>` : '<span class="note">sin volumen</span>';
     return `<tr class="op-fila ${o.grupo === grupo ? 'sel' : ''}" data-g="${esc(o.grupo)}">
-      <td><span class="sw" style="background:${COLORES_GRUPO[o.grupo] || '#8a94a6'}"></span>${esc(o.grupo)}</td>
+      <td><span class="sw" style="background:${COLORES_GRUPO[o.grupo] || CT.C.gris}"></span>${esc(o.grupo)}</td>
       <td>${nf(o.agentes)}${o.trabajaron > o.agentes ? `<span class="emp">${nf(o.trabajaron)} la tocaron</span>` : ''}</td>
       ${periodo === 'hoy' ? `<td>${nf(o.activos_ahora)}</td>` : ''}
       <td>${nf(o.atendidas)}</td><td>${nf(o.min_hablados)}</td><td>${nf(o.contactos)}</td>
@@ -157,9 +155,9 @@ function dibujarHoras() {
   const agentes = hs.map(h => grupos.reduce((s, g) => s + ((D.horas[g][h] || {}).agentes || 0), 0));
   grafica = new Chart(el, {
     data: { labels: hs.map(h => `${h}:00`), datasets: [
-      ...grupos.map(g => ({ type: 'bar', label: g, stack: 'c', backgroundColor: COLORES_GRUPO[g] || '#8a94a6', borderRadius: 2,
+      ...grupos.map(g => ({ type: 'bar', label: g, stack: 'c', backgroundColor: COLORES_GRUPO[g] || CT.C.gris, borderRadius: 4,
         data: hs.map(h => (D.horas[g][h] || {}).contactos || 0), yAxisID: 'y' })),
-      { type: 'line', label: 'Agentes con actividad', data: agentes, borderColor: '#12305f', backgroundColor: '#12305f',
+      { type: 'line', label: 'Agentes con actividad', data: agentes, borderColor: CT.C.tinta, backgroundColor: CT.C.tinta,
         borderWidth: 2, pointRadius: 2, tension: .25, yAxisID: 'y2' },
     ] },
     options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
@@ -196,7 +194,7 @@ function tablaAgentes() {
     return `<tr class="fila-agente ${a.automatico ? 'auto' : ''}" data-a="${esc(a.nombre)}">
       <td class="agente"><i class="fas fa-chevron-${abierto ? 'down' : 'right'} note"></i> ${esc(a.nombre)}
         <span class="emp">${esc(a.satelite || '')}${a.automatico ? ' · automático, no se evalúa' : ''}</span></td>
-      <td class="izq"><span class="sw" style="background:${COLORES_GRUPO[a.grupo] || '#8a94a6'}"></span>${esc(a.grupo)}</td>
+      <td class="izq"><span class="sw" style="background:${COLORES_GRUPO[a.grupo] || CT.C.gris}"></span>${esc(a.grupo)}</td>
       <td class="izq">${estadoActividad(a)}</td>
       <td>${nf(a.horas, 1)}</td><td>${nf(a.atendidas)}</td>
       <td title="${a.min_hora != null ? nf(a.min_hora, 1) + ' min hablados por hora activa' : ''}">${nf(a.min_hablados)}</td>

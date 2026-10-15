@@ -9,7 +9,6 @@
 {% endblock %}
 
 {% block contacto_js %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
 (() => {
 const { nf, pct, esc, fecha, delta, deltaPts, nombreMes, mesCorto, moneyM, money, DIA_SEM } = CT;
@@ -78,9 +77,9 @@ function pintar() {
       <div class="seg" role="group" aria-label="Indicador">${KPIS_OP.map(K => `<button type="button" data-kop="${K.k}" aria-pressed="${K.k === kpiOp}">${K.titulo}</button>`).join('')}</div></div>
     <p class="sub">Lo que va del mes contra el mes anterior al mismo día de cada gráfica · ventas = acuerdos con Fecha_Acuerdo_de_Pago__c_1 en el mes</p>
     <div class="legend">
-      <span><i class="sw" style="display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;background:#2a78d6"></i>${nombreMes(D.mes_actual)}</span>
-      <span><i class="sw" style="display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;background:#d03b3b"></i>${nombreMes(D.mes_actual)} con caída crítica (−15% o más)</span>
-      <span><i class="sw" style="display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;background:#f2b54a"></i>Mes anterior al mismo día</span></div>
+      <span><i class="sw" style="display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;background:${CT.C.s1}"></i>${nombreMes(D.mes_actual)}</span>
+      <span><i class="sw" style="display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;background:${CT.C.mal}"></i>${nombreMes(D.mes_actual)} con caída crítica (−15% o más)</span>
+      <span><i class="sw" style="display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;background:${CT.C.s2}"></i>Mes anterior al mismo día</span></div>
     <div class="chart alto"><canvas id="g-op" aria-label="Indicador por operador"></canvas></div></div>`;
   h += embudo();
   h += perdidos();
@@ -107,7 +106,7 @@ function dibujar(K) {
   let iApagado = 0;
   const conjuntos = meses.map(m => {
     const actual = m === D.mes_actual, mejor = m === g.mejor, previo = m === ant;
-    const color = actual ? '#2a78d6' : mejor ? '#1baf7a' : previo ? '#eb6834' : APAGADOS[iApagado++ % APAGADOS.length];
+    const color = actual ? CT.C.s1 : mejor ? CT.C.s3 : previo ? CT.C.s2 : APAGADOS[iApagado++ % APAGADOS.length];
     return {
       label: mesCorto(m), mes: m, data: g.series[m], borderColor: color, backgroundColor: color,
       borderWidth: actual || mejor ? 3.5 : previo ? 2.5 : 1.5, pointRadius: actual ? 3 : mejor || previo ? 2 : 0, pointHoverRadius: 5,
@@ -117,7 +116,7 @@ function dibujar(K) {
   if (g.proyeccion) {
     const datos = Array(largo).fill(null);
     g.proyeccion.forEach((v, i) => { datos[g.dia_actual - 1 + i] = v; });
-    conjuntos.push({ label: 'Proyección ' + mesCorto(D.mes_actual), data: datos, borderColor: '#2a78d6', backgroundColor: '#2a78d6',
+    conjuntos.push({ label: 'Proyección ' + mesCorto(D.mes_actual), data: datos, borderColor: CT.C.s1, backgroundColor: CT.C.s1,
       borderDash: [6, 5], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .15, order: 0, proyeccion: true });
   }
   const graf = new Chart(document.getElementById('g-' + K.k), {
@@ -171,8 +170,8 @@ function dibujarOperadores() {
     type: 'bar',
     data: { labels: ops.map(o => o.operador), datasets: [
       { label: nombreMes(D.mes_actual), data: ops.map(o => o[K.k].actual), borderRadius: 3,
-        backgroundColor: ops.map(o => critico(o[K.k]) ? '#d03b3b' : '#2a78d6') },
-      { label: 'Mes anterior al mismo día', data: ops.map(o => o[K.k].anterior), backgroundColor: '#f2b54a', borderRadius: 3 },
+        backgroundColor: ops.map(o => critico(o[K.k]) ? CT.C.mal : CT.C.s1) },
+      { label: 'Mes anterior al mismo día', data: ops.map(o => o[K.k].anterior), backgroundColor: CT.C.s2, borderRadius: 4 },
     ] },
     options: {
       indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: false,
@@ -187,7 +186,7 @@ function dibujarOperadores() {
       },
       scales: { x: { beginAtZero: true, ticks: { callback: v => K.fmt(v) } },
                 y: { grid: { display: false }, ticks: { autoSkip: false,
-                     color: c => critico(ops[c.index] && ops[c.index][K.k]) ? '#d03b3b' : '#4b5565',
+                     color: c => critico(ops[c.index] && ops[c.index][K.k]) ? CT.C.mal : CT.C.texto2,
                      font: c => ({ weight: critico(ops[c.index] && ops[c.index][K.k]) ? 'bold' : 'normal' }) } } },
     },
   });

@@ -15,7 +15,6 @@
 {% endblock %}
 
 {% block contacto_js %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
 (() => {
 const { nf, pct, esc, fecha, delta, deltaPts, nombreMes, mesCorto, DIAS, DIA_SEM } = CT;
@@ -50,8 +49,7 @@ function tarjeta(lbl, icono, val, pie, hero = false, pop = '', clave = '') {
 }
 
 // ---- Detalle emergente de los KPIs (al pasar el mouse o con el foco) ----
-const COLORES_GRUPO = { RBK: '#2a78d6', JURIDICO: '#7b5bd6', RECAUDO: '#1baf7a', MANTENIMIENTO: '#eb6834',
-  DIGITAL: '#00a3b4', EXTERNOS: '#d6457a', OTROS: '#8a94a6' };
+const COLORES_GRUPO = CT.GRUPO;
 
 function popContacto() {
   return `<div class="pop"><b>Contacto por grupo · cascada</b>
@@ -89,7 +87,7 @@ function dibujarPop(clave) {
     popCharts[clave] = new Chart(document.getElementById('pop-contacto'), {
       type: 'bar',
       data: { labels: [...G.map(g => g.grupo), 'Total'], datasets: [{ data: [...tramos, [0, base]], borderRadius: 3,
-        backgroundColor: [...G.map(g => g.delta >= 0 ? '#1baf7a' : '#d03b3b'), '#12305f'] }] },
+        backgroundColor: [...G.map(g => g.delta >= 0 ? CT.C.bien : CT.C.mal), CT.C.tinta] }] },
       options: { responsive: true, maintainAspectRatio: false, animation: false,
         plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => {
           if (c.dataIndex === G.length) return ` Total: ${nf(base)}`;
@@ -104,7 +102,7 @@ function dibujarPop(clave) {
     popCharts[clave] = new Chart(document.getElementById('pop-nuevos'), {
       type: 'doughnut',
       data: { labels: N.map(x => `${x.grupo} · ${nf(x.n)}`), datasets: [{ data: N.map(x => x.n),
-        backgroundColor: N.map(x => COLORES_GRUPO[x.grupo] || '#8a94a6'), borderColor: '#fff', borderWidth: 2 }] },
+        backgroundColor: N.map(x => COLORES_GRUPO[x.grupo] || CT.C.gris), borderColor: '#FFFFFF', borderWidth: 2 }] },
       options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: '55%',
         plugins: { legend: { position: 'right', labels: { boxWidth: 12, font: { size: 11.5 } } },
           tooltip: { callbacks: { label: c => ` ${N[c.dataIndex].grupo}: ${nf(c.parsed)} (${nf(c.parsed / total * 100, 1)}%)` } } } },
@@ -250,10 +248,10 @@ function tablaDiaria() {
       <p class="sub">Flechas del único diario: vs el día hábil anterior y vs el promedio de los días hábiles del mes (${nf(prom, 0)}) ·
         % recontacto en rojo si supera en 25% el del mes, verde si está 15% por debajo · domingos y festivos en gris (no cuentan en flechas ni promedio) · hora Colombia</p></div>
     <div class="sparks">
-      ${mini('Únicos diarios · último día hábil', nf(ult.unicos), habiles.map(r => r.unicos), '#2a78d6')}
-      ${mini('Nuevos localizados por día', nf(ult.Nuevo_Localizado), habiles.map(r => r.Nuevo_Localizado), '#1baf7a')}
-      ${mini('% recontacto por día', pct(ult.pct_recontacto), habiles.map(r => r.pct_recontacto), '#eb6834')}
-      ${mini('Únicos acumulados', nf(ult.unicos_acum), habiles.map(r => r.unicos_acum), '#104281')}
+      ${mini('Únicos diarios · último día hábil', nf(ult.unicos), habiles.map(r => r.unicos), CT.C.s1)}
+      ${mini('Nuevos localizados por día', nf(ult.Nuevo_Localizado), habiles.map(r => r.Nuevo_Localizado), CT.C.s3)}
+      ${mini('% recontacto por día', pct(ult.pct_recontacto), habiles.map(r => r.pct_recontacto), CT.C.s2)}
+      ${mini('Únicos acumulados', nf(ult.unicos_acum), habiles.map(r => r.unicos_acum), CT.C.tinta)}
     </div>
     <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Nuevo localizado</th><th>Contacto mes</th><th>Recontacto mes</th><th>Total</th>
       <th>Únicos diarios</th><th>vs día ant.</th><th>vs promedio</th><th>Únicos acum.</th><th>% Recontacto</th></tr></thead><tbody>
@@ -297,7 +295,7 @@ function franjas() {
     ${[2, 3, 4, 5, 6, 7, 1].map(d => sh.dias.find(x => x.d === d)).filter(x => x && x.ges >= 20).map(x => `<tr><td>${DIAS[x.d]}</td><td>${nf(x.con)}</td>
       <td>${pct(x.tasa)}</td><td>${ant[x.d] ? pct(ant[x.d].tasa) : '–'}</td><td>${ant[x.d] ? deltaPts(x.tasa - ant[x.d].tasa) : ''}</td></tr>`).join('')}
     </tbody></table></div>
-    <h3 style="font-size:14.5px;margin-top:6px">Franja horaria vs mes anterior</h3>
+    <h3 style="margin-top:var(--sp-2)">Franja horaria vs mes anterior</h3>
     <div class="tbl-wrap"><table><thead><tr><th>Hora</th><th>Contactos</th><th>Tasa</th><th>Mes ant.</th><th>Dif.</th></tr></thead><tbody>
     ${sh.horas.filter(x => x.ges >= 100).map(x => `<tr><td>${x.h}:00</td><td>${nf(x.con)}</td><td>${pct(x.tasa)}</td>
       <td>${antH[x.h] ? pct(antH[x.h].tasa) : '–'}</td><td>${antH[x.h] ? deltaPts(x.tasa - antH[x.h].tasa) : ''}</td></tr>`).join('')}

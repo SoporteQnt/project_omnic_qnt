@@ -347,7 +347,9 @@ input:focus:not(:focus-visible) {
 .navbar-top .nav-right a:hover { background: var(--surface-2); color: var(--primary-600); }
 
 /* ===== CONTENT ===== */
-.content { padding: var(--page-pad); max-width: var(--content-max); }
+/* Usa todo el ancho en pantallas de PC normales (1280–1920). En monitores muy anchos
+   el contenido se centra para que las tablas y gráficas no se estiren de más. */
+.content { padding: var(--page-pad); max-width: 2000px; margin-inline: auto; }
 
 /* Encabezado único de página: icono de la opción del menú + título + subtítulo.
    Funciona igual si la página manda el título como texto o como <h1>. */

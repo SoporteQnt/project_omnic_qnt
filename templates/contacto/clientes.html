@@ -17,7 +17,7 @@ const { nf, pct, esc, delta, deltaPts, nombreMes, mesCorto, fecha } = CT;
 const $mes = document.getElementById('f-mes');
 let D = null;
 const abiertos = new Set();
-const COLORES = { loc_con: '#1baf7a', loc_sin: '#86b6ef', no_loc: '#fab219', perdidos: '#d03b3b', otros: '#cfd5e1' };
+const COLORES = { loc_con: CT.C.s3, loc_sin: CT.C.claro, no_loc: CT.C.s4, perdidos: CT.C.mal, otros: '#C6CED7' };
 
 async function cargar(refrescar = false) {
   const btn = document.getElementById('btn-refrescar');

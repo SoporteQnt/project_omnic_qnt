@@ -35,7 +35,7 @@ function pintar() {
   const cuenta = n => D.alertas.filter(a => a.nivel === n).length;
   let h = `<div class="page"><div class="grid">
     <div class="panel kpi c4"><div class="lbl">Críticas</div><div class="val num" style="color:var(--critical)">${cuenta('crit')}</div></div>
-    <div class="panel kpi c4"><div class="lbl">Atención</div><div class="val num" style="color:#c98a00">${cuenta('warn')}</div></div>
+    <div class="panel kpi c4"><div class="lbl">Atención</div><div class="val num" style="color:var(--warning)">${cuenta('warn')}</div></div>
     <div class="panel kpi c4"><div class="lbl">Buenas noticias</div><div class="val num" style="color:var(--good)">${cuenta('good')}</div></div></div>`;
   for (const [sec, icono, url] of SECCIONES) {
     const de = lista.filter(a => a.seccion === sec);
