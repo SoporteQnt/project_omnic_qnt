@@ -160,6 +160,14 @@
 .ct .ring .c { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; line-height: 1.05; }
 .ct .ring .c b { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ct .ring .c small { font-size: 10px; line-height: 12px; color: var(--ink-3); }
+/* Tarjeta con anillo angosta (portátiles de 1280 px): anillo y cifra más chicos para que nada toque el borde. */
+.ct .kpi.anillo { container-type: inline-size; }
+@container (max-width: 300px) {
+  .ct .kpi.anillo .ring { width: 84px; height: 84px; }
+  .ct .kpi.anillo .ring .c b { font-size: 18px; }
+  .ct .kpi.anillo .ring .c small { font-size: 9px; }
+  .ct .kpi.anillo .val { font-size: var(--fs-kpi) !important; line-height: var(--lh-kpi) !important; }
+}
 .ct .ring.mini { width: 64px; height: 64px; } .ct .ring.mini .c b { font-size: 15px; }
 /* Celdas con barra de datos, flechas de estado y semáforo. */
 .ct td.db { background-image: linear-gradient(90deg, var(--db, var(--primary-100)) var(--w, 0%), transparent var(--w, 0%)); background-repeat: no-repeat; }
