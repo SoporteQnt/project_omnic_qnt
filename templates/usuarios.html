@@ -67,7 +67,7 @@
         <tr class="{{ '' if u.activo else 'us-inactivo' }}">
           <td><strong>{{ u.usuario }}</strong>{% if yo %} <span class="badge badge-info">tú</span>{% endif %}</td>
           <td>{{ u.nombre }}</td>
-          <td><span class="badge {{ 'badge-primary' if u.perfil == 'analitica' else 'badge-secondary' }}">{{ perfiles.get(u.perfil, u.perfil) }}</span></td>
+          <td><span class="badge {{ 'badge-primary' if u.perfil == 'admin' else 'badge-info' if u.perfil == 'analitica' else 'badge-secondary' }}">{{ perfiles.get(u.perfil, u.perfil) }}</span></td>
           <td>
             {% if u.activo %}<span class="badge badge-success">Activo</span>{% else %}<span class="badge badge-danger">Inactivo</span>{% endif %}
             {% if u.debe_cambiar_clave %}<br><span class="badge badge-warning">Debe cambiar clave</span>{% endif %}

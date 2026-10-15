@@ -18,12 +18,15 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='omnic/omnic-motion.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/qntkubo.css') }}">
     
-    {% if usuario_actual and usuario_actual.perfil == 'comercial' %}
-    {# Comercial: el servidor ya rechaza estas acciones (usuarios.py); aquí solo
-       se ocultan los botones de las páginas que sí puede ver. #}
+    {% if usuario_actual and usuario_actual.perfil != 'admin' %}
+    {# Analítica y Comercial: el servidor ya rechaza estas acciones (usuarios.py); aquí
+       solo se ocultan los botones de cargar, programar, editar y configurar de las
+       páginas que sí pueden ver. Actualizar embudo y completar días sí los usan. #}
     <style>
-        .acciones-fila, a[href="/auto-campaigns/new"], a[href="/config-servers"], a[href="/config-bigquery"],
-        .card:has(#posEmbudo), #posEmbudo, #tr-embudo, #tr-embudo-estado, #gwCompletar, #gwHoy, #gwGuardar { display: none !important; }
+        .acciones-fila, #gwGuardar,
+        a[href="/auto-campaigns/new"], a[href="/auto-campaigns/programar"], a[href="/auto-campaigns/excel"],
+        a[href="/config-sms"], a[href="/config-email"], a[href="/ivr/campanas"], a[href="/saludos-robot"],
+        a[href="/config-servers"], a[href="/config-bigquery"] { display: none !important; }
     </style>
     {% endif %}
     {% block extra_css %}{% endblock %}

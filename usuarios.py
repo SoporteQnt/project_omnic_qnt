@@ -1,24 +1,30 @@
 """
 Login, perfiles y registro de acciones.
 
-Dos perfiles:
-  - analitica: ve y usa todo (cargues IVR, SMS, email, Wolkvox, programar,
-    editar, borrar) y administra los usuarios.
-  - comercial: solo ve los tableros y descarga positivos (GET de RUTAS_COMERCIAL).
+Tres perfiles (desde el 15/10/2026):
+  - admin: ve y usa todo (cargues IVR, SMS, email, Wolkvox, programar, editar,
+    borrar, configuración) y administra los usuarios.
+  - analitica y comercial: los mismos permisos. Ven todo (inicio, Performance,
+    tableros, reportes, positivos, gastos, estrategias, listas de programaciones)
+    pero no cargan, envían, programan, editan plantillas ni configuran: las
+    páginas de BLOQUEADAS_LECTORES no se abren y de lo que no es GET solo pasan
+    ESCRITURAS_LECTORES (actualizar embudo, completar días de gastos, subir bases
+    a Seguimiento tareas y lecturas que van por POST).
 
-Toda ruta nueva queda protegida sin hacer nada: para abrirla a Comercial hay
-que agregarla a RUTAS_COMERCIAL. Todo lo que no es GET (y las descargas) se
-guarda en RegistroAccion: quién, cuándo, canal, campaña, registros, resultado.
-Nunca se guardan cuerpos de peticiones, teléfonos, correos ni claves.
+Toda escritura nueva queda solo para Admin sin hacer nada. Una página nueva de
+operación (cargar, enviar, configurar) hay que agregarla a BLOQUEADAS_LECTORES.
+Todo lo que no es GET (y las descargas) se guarda en RegistroAccion: quién,
+cuándo, canal, campaña, registros, resultado. Nunca se guardan cuerpos de
+peticiones, teléfonos, correos ni claves.
 
 Arriba: reglas puras (sin Flask) para probarlas con valores simples.
 Abajo: la parte Flask, que app.py instala con usuarios.instalar(app).
 
 Usuario inicial: al arrancar, si no existe el usuario "admin" se crea
-(Analítica, clave "usuario_admin_clave" de config.json o CLAVE_ADMIN_DEFECTO)
+(Admin, clave "usuario_admin_clave" de config.json o CLAVE_ADMIN_DEFECTO)
 con debe_cambiar_clave: al ingresar solo puede ir a /cambiar-clave hasta
 cambiarla. Si ya existe no se toca. De respaldo, por línea de comandos:
-    python usuarios.py crear <usuario> "<Nombre>" <analitica|comercial>
+    python usuarios.py crear <usuario> "<Nombre>" <admin|analitica|comercial>
     python usuarios.py clave <usuario>
 """
 import json
@@ -28,7 +34,10 @@ import re
 # Reglas puras
 # ══════════════════════════════════════════════════════════════════════
 
-PERFILES = {"analitica": "Analítica", "comercial": "Comercial"}
+PERFILES = {"admin": "Admin", "analitica": "Analítica", "comercial": "Comercial"}
+PERFIL_ADMIN = "admin"
+# Analítica y Comercial tienen los mismos permisos: ven todo, no cargan ni configuran.
+PERFILES_LECTORES = ("analitica", "comercial")
 
 # Sin sesión: login, salir y archivos estáticos.
 RUTAS_LIBRES = {"/login", "/logout", "/favicon.ico"}
@@ -42,29 +51,38 @@ NOMBRE_ADMIN = "Admin"
 CLAVE_ADMIN_DEFECTO = "Admin123"
 PREFIJOS_LIBRES = ("/static/",)
 
-# Comercial: solo GET de estas rutas (páginas de tableros y positivos, y las
-# APIs de lectura que esas páginas llaman).
-RUTAS_COMERCIAL = {
-    # Inicio y Campañas en vivo (el tablero que antes era el inicio)
-    "/", "/campanas-en-vivo", "/api/dashboard", "/api/recent_logs",
-    # Positivos
-    "/positivos", "/positivos/descargar",
-    "/api/positivos/cargues", "/api/positivos/operaciones",
-    "/api/positivos/resumen", "/api/positivos/estado_embudo",
-    # Tablero robots
-    "/tablero-robots", "/api/tablero-robots/datos",
-    # Gastos Wolkvox (solo lectura: sin actualizar ni tarifas)
-    "/gastos-wolkvox", "/api/gastos-wolkvox/resumen", "/api/gastos-wolkvox/estado",
-    # Dashboard marcador IVR
-    "/ivr/dashboard", "/api/ivr/dashboard", "/api/ivr/dashboard/minuto",
-    # Dashboard SMS
-    "/dashboards", "/api/dashboards", "/api/dashboards/mensajes", "/api/dashboards/exportar",
-}
-PREFIJOS_COMERCIAL = ("/api/dashboards/detalles/",)
+# Analítica y Comercial: páginas (GET) que NO pueden abrir. Son las de cargar,
+# enviar, programar, editar plantillas/saludos, configurar y administrar usuarios
+# (y lo que va debajo de cada una). Todo lo demás en GET sí lo ven.
+BLOQUEADAS_LECTORES = (
+    # Robot: cargar, programar y Excel; saludos (se editan en la misma página)
+    "/auto-campaigns/new", "/auto-campaigns/form", "/auto-campaigns/programar",
+    "/auto-campaigns/excel", "/saludos-robot",
+    # SMS, email e IVR: enviar, plantillas y campañas
+    "/config-sms", "/config-mensajes", "/api/sms/editar",
+    "/config-email", "/email/plantillas",
+    "/ivr/campanas",
+    # Configuración y seguridad
+    "/config-general", "/config-servers", "/config-apis", "/config-server-apis",
+    "/config-flujos-proceso", "/config-bigquery", "/api/servers",
+    "/usuarios", "/registro",
+)
 
-# POST que solo leen: el Tablero de inicio arma su tabla con este POST
-# (consulta en tiempo real las campañas de Wolkvox, no cambia nada).
-LECTURAS_POST_COMERCIAL = {"/api/dashboard/refresh"}
+# Analítica y Comercial: lo único que no es GET que pueden usar. Lecturas que van
+# por POST y las acciones aprobadas el 15/10 (no cargan a Wolkvox, SMS, email ni IVR).
+ESCRITURAS_LECTORES = {
+    "/api/dashboard/refresh",            # Campañas en vivo arma su tabla con este POST (solo lee)
+    "/reports/download",                 # Reportes Wolkvox: descarga
+    "/api/positivos/actualizar_embudo",  # Actualizar embudo robot del día
+    "/api/gastos-wolkvox/actualizar",    # Gastos: completar días que faltan
+    "/api/dashboards/actualizar-estados",  # Dashboard SMS: refrescar estados de entrega
+}
+# Seguimiento tareas: subir y manejar sus bases (no el correo de prueba del informe).
+PREFIJOS_ESCRITURAS_LECTORES = ("/api/contacto/seguimiento",)
+ESCRITURAS_BLOQUEADAS_LECTORES = {"/api/contacto/seguimiento/informe/prueba"}
+
+# POST que solo leen: no se guardan en el registro de acciones.
+LECTURAS_POST = {"/api/dashboard/refresh"}
 
 # GET que se registran igual (descargas de datos).
 DESCARGAS = {"/positivos/descargar", "/api/dashboards/exportar"}
@@ -96,7 +114,8 @@ CLAVES_CAMPANA = ("campana", "nombre_campana", "campaign_name", "nombre", "name"
 CLAVES_REGISTROS = ("enviados", "records_sent", "cargados", "registros", "total_enviados",
                     "a_enviar", "total_destinatarios", "total")
 
-USUARIO_VALIDO = re.compile(r"^[a-z0-9._-]{3,50}$")
+# El usuario es el correo completo (jcdelgadillo@qnt.com.co) o un nombre corto (admin).
+USUARIO_VALIDO = re.compile(r"^[a-z0-9._@+-]{3,80}$")
 LARGO_MINIMO_CLAVE = 8
 
 
@@ -117,19 +136,21 @@ def es_ruta_libre(ruta):
 
 
 def puede(perfil, ruta, metodo="GET"):
-    """¿El perfil puede usar esa ruta con ese método? Analítica todo; Comercial solo lectura de tableros."""
-    if perfil == "analitica":
+    """¿El perfil puede usar esa ruta con ese método? Admin todo; Analítica y Comercial
+    ven todo menos las páginas de operación y solo escriben en ESCRITURAS_LECTORES."""
+    if perfil == PERFIL_ADMIN:
         return True
-    if perfil != "comercial":
+    if perfil not in PERFILES_LECTORES:
         return False
-    if _ruta(ruta) == RUTA_CAMBIAR_CLAVE:  # todos pueden cambiar su propia clave
-        return True
-    original = (ruta or "/").split("?", 1)[0]
     ruta = _ruta(ruta)
+    if ruta == RUTA_CAMBIAR_CLAVE:  # todos pueden cambiar su propia clave
+        return True
     metodo = (metodo or "GET").upper()
     if metodo in ("GET", "HEAD"):
-        return ruta in RUTAS_COMERCIAL or original.startswith(PREFIJOS_COMERCIAL)
-    return metodo == "POST" and ruta in LECTURAS_POST_COMERCIAL
+        return not any(_bajo(ruta, p) for p in BLOQUEADAS_LECTORES)
+    if ruta in ESCRITURAS_BLOQUEADAS_LECTORES:
+        return False
+    return ruta in ESCRITURAS_LECTORES or any(_bajo(ruta, p) for p in PREFIJOS_ESCRITURAS_LECTORES)
 
 
 def es_descarga(ruta):
@@ -207,25 +228,25 @@ def resumir_resultado(estado_http, respuesta=None, archivo=None):
 
 
 def motivo_bloqueo_usuario(es_uno_mismo, perfil_actual, activo_actual,
-                           perfil_nuevo, activo_nuevo, analiticas_activas):
+                           perfil_nuevo, activo_nuevo, admins_activos):
     """Por qué no se puede hacer el cambio (texto) o None si se puede."""
     if es_uno_mismo and not activo_nuevo:
         return "No puedes desactivarte a ti mismo."
     if es_uno_mismo and perfil_nuevo != perfil_actual:
         return "No puedes cambiar tu propio perfil."
-    deja_de_ser = (perfil_actual == "analitica" and activo_actual
-                   and (perfil_nuevo != "analitica" or not activo_nuevo))
-    if deja_de_ser and analiticas_activas <= 1:
-        return "Debe quedar al menos un usuario Analítica activo."
+    deja_de_ser = (perfil_actual == PERFIL_ADMIN and activo_actual
+                   and (perfil_nuevo != PERFIL_ADMIN or not activo_nuevo))
+    if deja_de_ser and admins_activos <= 1:
+        return "Debe quedar al menos un usuario Admin activo."
     return None
 
 
-def motivo_no_eliminar(es_uno_mismo, perfil, activo, analiticas_activas):
+def motivo_no_eliminar(es_uno_mismo, perfil, activo, admins_activos):
     """Por qué no se puede eliminar el usuario (texto) o None si se puede."""
     if es_uno_mismo:
         return "No puedes eliminarte a ti mismo."
-    if perfil == "analitica" and activo and analiticas_activas <= 1:
-        return "Debe quedar al menos un usuario Analítica activo."
+    if perfil == PERFIL_ADMIN and activo and admins_activos <= 1:
+        return "Debe quedar al menos un usuario Admin activo."
     return None
 
 
@@ -237,7 +258,7 @@ def puede_con_clave_pendiente(ruta):
 def errores_usuario_nuevo(usuario, nombre, perfil, clave):
     errores = []
     if not USUARIO_VALIDO.match(usuario or ""):
-        errores.append("El usuario debe tener de 3 a 50 caracteres: minúsculas, números, punto, guion.")
+        errores.append("El usuario debe ser el correo o tener de 3 a 80 caracteres: minúsculas, números, punto, guion, @.")
     if not (nombre or "").strip():
         errores.append("Escribe el nombre.")
     if perfil not in PERFILES:
@@ -329,7 +350,7 @@ def registrar(response):
             return response
         if metodo == "GET" and not es_descarga(request.path):
             return response
-        if _ruta(request.path) in LECTURAS_POST_COMERCIAL:  # solo lee (el Tablero lo llama solo)
+        if _ruta(request.path) in LECTURAS_POST:  # solo lee (Campañas en vivo lo llama solo)
             return response
         datos_json = request.get_json(silent=True) if request.is_json else None
         respuesta = None
@@ -440,13 +461,13 @@ def logout():
     return redirect("/login")
 
 
-def _solo_analitica():
+def _solo_admin():
     usuario = g.get("usuario")
-    return usuario is not None and usuario.perfil == "analitica"
+    return usuario is not None and usuario.perfil == PERFIL_ADMIN
 
 
 def usuarios_pagina():
-    if not _solo_analitica():  # la guardia ya lo impide; esto es por si acaso
+    if not _solo_admin():  # la guardia ya lo impide; esto es por si acaso
         return render_template("sin_permiso.html"), 403
     if request.method == "POST":
         _accion_usuarios()
@@ -483,7 +504,7 @@ def _accion_usuarios():
     if objetivo is None:
         return _aviso("error", "El usuario no existe.")
     g.registro_campana = f"usuario {objetivo.usuario}"
-    analiticas = Usuario.query.filter_by(perfil="analitica", activo=True).count()
+    admins = Usuario.query.filter_by(perfil=PERFIL_ADMIN, activo=True).count()
 
     if accion in ("perfil", "activo"):
         perfil_nuevo = f.get("perfil") if accion == "perfil" else objetivo.perfil
@@ -493,7 +514,7 @@ def _accion_usuarios():
         if perfil_nuevo not in PERFILES:
             return _aviso("error", "Perfil no válido.")
         motivo = motivo_bloqueo_usuario(objetivo.id == yo.id, objetivo.perfil, objetivo.activo,
-                                        perfil_nuevo, activo_nuevo, analiticas)
+                                        perfil_nuevo, activo_nuevo, admins)
         if motivo:
             return _aviso("error", motivo)
         objetivo.perfil, objetivo.activo = perfil_nuevo, activo_nuevo
@@ -517,7 +538,7 @@ def _accion_usuarios():
 
     if accion == "eliminar":
         g.registro_accion = "Eliminar usuario"
-        motivo = motivo_no_eliminar(objetivo.id == yo.id, objetivo.perfil, objetivo.activo, analiticas)
+        motivo = motivo_no_eliminar(objetivo.id == yo.id, objetivo.perfil, objetivo.activo, admins)
         if motivo:
             return _aviso("error", motivo)
         # RegistroAccion guarda el usuario como texto: su historial se conserva.
@@ -574,21 +595,36 @@ def _clave_admin_config():
 
 
 def crear_admin_si_falta(clave):
-    """Crea el usuario admin (Analítica, debe cambiar la clave) solo si no existe. True si lo creó."""
+    """Crea el usuario admin (Admin, debe cambiar la clave) solo si no existe. True si lo creó."""
     if Usuario.query.filter(func.lower(Usuario.usuario) == USUARIO_ADMIN).first():
         return False
-    db.session.add(Usuario(usuario=USUARIO_ADMIN, nombre=NOMBRE_ADMIN, perfil="analitica", activo=True,
+    db.session.add(Usuario(usuario=USUARIO_ADMIN, nombre=NOMBRE_ADMIN, perfil=PERFIL_ADMIN, activo=True,
                            debe_cambiar_clave=True, clave_hash=generate_password_hash(clave)))
     db.session.commit()
     return True
+
+
+def promover_admins_si_falta():
+    """Antes del 15/10/2026 Analítica era el perfil con todo. Si todavía no hay ningún
+    Admin, los Analítica activos pasan a Admin para no perder permisos. Devuelve cuántos."""
+    if Usuario.query.filter_by(perfil=PERFIL_ADMIN).first():
+        return 0
+    viejos = Usuario.query.filter_by(perfil="analitica", activo=True).all()
+    for u in viejos:
+        u.perfil = PERFIL_ADMIN
+    db.session.commit()
+    return len(viejos)
 
 
 def instalar(app):
     """Registra la guardia, el registro de acciones, el contexto y las páginas; crea admin si falta."""
     with app.app_context():
         try:
+            promovidos = promover_admins_si_falta()
+            if promovidos:
+                app.logger.warning(f"⚠️ {promovidos} usuario(s) Analítica pasaron a Admin (perfil nuevo con todo).")
             if crear_admin_si_falta(_clave_admin_config()):
-                app.logger.warning(f"⚠️ Usuario '{USUARIO_ADMIN}' creado (Analítica). "
+                app.logger.warning(f"⚠️ Usuario '{USUARIO_ADMIN}' creado (Admin). "
                                    f"Debe cambiar la clave en el primer ingreso.")
         except Exception as e:
             db.session.rollback()
@@ -630,7 +666,7 @@ def _pedir_clave():
 
 
 def main(argumentos):
-    uso = ('Uso:\n  python usuarios.py crear <usuario> "<Nombre>" <analitica|comercial>\n'
+    uso = ('Uso:\n  python usuarios.py crear <usuario> "<Nombre>" <admin|analitica|comercial>\n'
            '  python usuarios.py clave <usuario>')
     if len(argumentos) < 2 or argumentos[0] not in ("crear", "clave"):
         raise SystemExit(uso)
