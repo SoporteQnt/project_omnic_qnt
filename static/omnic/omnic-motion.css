@@ -1,0 +1,73 @@
+/* =========================================================================
+   Omnic · Transiciones del logo
+   Requiere el SVG de animations/omnic-logo-inline.svg pegado en línea (no <img>),
+   porque las clases internas (.o-mark, .o-rest, .o-dot, .o-wave) se animan con CSS.
+
+   Estados (se ponen en el contenedor .omnic-logo-wrap):
+     .is-collapsed  → sidebar colapsado: queda solo la burbuja (isotipo)
+     .is-loading    → ondas de canales en bucle (cargando datos)
+     .is-ping       → una sola onda + pulso de la cola (llegó una conversación)
+   ========================================================================= */
+
+.omnic-logo-wrap {
+  --omnic-h: 28px;                          /* alto del logo; el ancho se calcula */
+  display: inline-flex;
+  align-items: center;
+  height: var(--omnic-h);
+  width: calc(var(--omnic-h) * 580 / 143);  /* proporción del logo completo */
+  overflow: hidden;
+  color: var(--logo-ink, #000);
+  transition: width var(--dur-slow, 320ms) var(--ease-out, cubic-bezier(.2,.8,.2,1));
+}
+.omnic-logo-wrap.has-waves { overflow: visible; }
+.omnic-logo { height: 100%; width: auto; flex: none; overflow: visible; display: block; }
+.omnic-logo .o-ink { fill: currentColor; }
+
+/* ---------- Colapso del sidebar: logo completo ↔ isotipo ---------- */
+.omnic-logo .o-rest,
+.omnic-logo .o-dot {
+  transition:
+    opacity var(--dur-base, 200ms) var(--ease-out, ease),
+    transform var(--dur-slow, 320ms) var(--ease-out, ease);
+}
+.omnic-logo-wrap.is-collapsed { width: calc(var(--omnic-h) * 152 / 143); }
+.omnic-logo-wrap.is-collapsed .o-rest,
+.omnic-logo-wrap.is-collapsed .o-dot { opacity: 0; transform: translateX(-28px); }
+
+/* ---------- Ondas de canales ---------- */
+.omnic-logo .o-wave {
+  fill: none;
+  stroke-width: 5;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.is-loading .o-wave { animation: omnic-wave 1.6s cubic-bezier(.2,.6,.3,1) infinite; }
+.is-loading .o-wave:nth-of-type(2) { animation-delay: .22s; }
+.is-loading .o-wave:nth-of-type(3) { animation-delay: .44s; }
+
+.is-ping .o-wave { animation: omnic-wave 1.2s cubic-bezier(.2,.6,.3,1) 1 both; }
+.is-ping .o-wave:nth-of-type(2) { animation-delay: .15s; }
+.is-ping .o-wave:nth-of-type(3) { animation-delay: .3s; }
+
+@keyframes omnic-wave {
+  0%   { opacity: .9; transform: scale(1); }
+  100% { opacity: 0;  transform: scale(2.3); }
+}
+
+/* ---------- Pulso de la cola (azul y rojo) ---------- */
+.omnic-logo .o-blue { transform-box: fill-box; transform-origin: left bottom; }
+.omnic-logo .o-red  { transform-box: fill-box; transform-origin: left top; }
+.is-ping .o-blue, .is-loading .o-blue { animation: omnic-tail 1.6s var(--ease-in-out, ease-in-out) 1; }
+.is-ping .o-red,  .is-loading .o-red  { animation: omnic-tail 1.6s var(--ease-in-out, ease-in-out) .1s 1; }
+.is-loading .o-blue, .is-loading .o-red { animation-iteration-count: infinite; }
+@keyframes omnic-tail {
+  0%, 40%, 100% { transform: scale(1); }
+  20%           { transform: scale(1.1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omnic-logo-wrap, .omnic-logo .o-rest, .omnic-logo .o-dot { transition: none; }
+  .omnic-logo .o-wave, .omnic-logo .o-blue, .omnic-logo .o-red { animation: none !important; }
+  .is-loading .o-wave:first-of-type { opacity: .5; }
+}

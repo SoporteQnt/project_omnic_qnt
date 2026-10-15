@@ -1,32 +1,31 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Ingresar | QNT Kubo</title>
+    <title>Ingresar | Omnic</title>
+    <link rel="icon" href="{{ url_for('static', filename='omnic/logos/favicon.svg') }}" type="image/svg+xml">
+    <link rel="stylesheet" href="{{ url_for('static', filename='omnic/tokens.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='omnic/omnic-motion.css') }}">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.2/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/qntkubo.css') }}">
     <style>
         body { background: var(--bg-sidebar); min-height: 100vh; display: flex; align-items: center;
                justify-content: center; padding: 16px; }
         .login-caja { width: 100%; max-width: 380px; }
-        .login-logo { display: flex; align-items: center; gap: 12px; justify-content: center; margin-bottom: 20px; }
-        .login-logo .logo-icon { width: 42px; height: 42px; background: var(--primary); border-radius: 10px;
-                                 color: #fff; font-weight: 700; font-size: 1.3rem; display: flex;
-                                 align-items: center; justify-content: center; }
-        .login-logo .logo-text { color: #fff; font-size: 1.4rem; font-weight: 700; }
+        .login-logo { display: flex; justify-content: center; margin-bottom: 24px; color: #fff; }
+        .login-pie { text-align: center; color: var(--n-500); font-size: var(--fs-xs); margin-top: 16px; }
         .login-caja .card { margin: 0; }
         .login-caja label { display: block; font-weight: 600; font-size: .85rem; margin-bottom: 6px; }
         .login-caja .btn { width: 100%; justify-content: center; }
-        .login-codigo { font-family: monospace; font-size: .8rem; background: #eef2f7; border-radius: 4px;
+        .login-codigo { font-family: monospace; font-size: .8rem; background: var(--surface-2); border-radius: 4px;
                         padding: 6px 8px; display: block; margin-top: 6px; word-break: break-all; }
     </style>
 </head>
 <body>
 <div class="login-caja">
     <div class="login-logo">
-        <div class="logo-icon">Q</div>
-        <div class="logo-text">QNT Kubo</div>
+        <span class="omnic-logo-wrap" style="--omnic-h: 44px; color: #fff">{% include '_omnic_logo.svg' %}</span>
     </div>
     <div class="card">
         <div class="card-header"><h3><i class="fas fa-lock"></i> Ingresar</h3></div>
@@ -57,6 +56,7 @@
             </form>
         </div>
     </div>
+    <div class="login-pie">Plataforma omnicanal de QNT</div>
 </div>
 </body>
 </html>

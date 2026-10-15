@@ -1,0 +1,176 @@
+/* =========================================================================
+   Omnic · Design tokens
+   Fuente única de verdad para color, tipografía, espacio, radios, sombras
+   y movimiento. Ningún componente debe usar valores literales: siempre var().
+   Tema claro por defecto; oscuro con [data-theme="dark"] o preferencia del SO.
+   ========================================================================= */
+
+@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap");
+
+:root {
+  /* ---------- Marca (solo logo y acentos puntuales) ---------- */
+  --brand-ink: #000000;      /* tinta del logo */
+  --brand-blue: #007FBC;     /* azul QNT: decorativo y texto grande */
+  --brand-red: #E1352B;      /* rojo QNT: NUNCA como color de error */
+  --brand-green: #63AD22;    /* verde QNT: NUNCA como color de éxito */
+
+  /* ---------- Neutros (gris con leve sesgo azul) ---------- */
+  --n-0: #FFFFFF;
+  --n-50: #F6F8FA;
+  --n-100: #EEF1F4;
+  --n-200: #DFE4EA;
+  --n-300: #C6CED7;
+  --n-400: #98A3AF;
+  --n-500: #6B7682;
+  --n-600: #4D5762;
+  --n-700: #353D46;
+  --n-800: #22282F;
+  --n-900: #14181D;
+  --n-950: #0B0D10;
+
+  /* ---------- Acción principal (azul de marca ajustado a AA) ---------- */
+  --primary-50: #EAF5FB;
+  --primary-100: #CDE7F5;
+  --primary-500: #007FBC;
+  --primary-600: #006BA0;    /* botones primarios, links: 5.8:1 sobre blanco */
+  --primary-700: #00577F;    /* hover / pressed */
+
+  /* ---------- Semánticos (estados del sistema) ---------- */
+  --success-fg: #067647;  --success-bg: #ECFDF3;  --success-border: #ABEFC6;
+  --warning-fg: #B54708;  --warning-bg: #FFFAEB;  --warning-border: #FEDF89;
+  --danger-fg:  #B42318;  --danger-bg:  #FEF3F2;  --danger-border:  #FECDCA;
+  --info-fg:    #006BA0;  --info-bg:    #EAF5FB;  --info-border:    #B9DDF0;
+
+  /* ---------- Canales (categórico, siempre con ícono + etiqueta) ---------- */
+  --ch-voice:    #5B4BDB;  /* Voz / llamadas */
+  --ch-whatsapp: #0E9F6E;  /* WhatsApp */
+  --ch-webchat:  #007FBC;  /* Chat web */
+  --ch-email:    #C2410C;  /* Correo */
+  --ch-sms:      #B42387;  /* SMS */
+  --ch-social:   #A16207;  /* Redes sociales */
+  --ch-other:    #6B7682;  /* Otros */
+
+  /* ---------- Roles de superficie y texto ---------- */
+  --bg: var(--n-50);            /* fondo de la app */
+  --surface: var(--n-0);        /* tarjetas, tablas, paneles */
+  --surface-2: var(--n-100);    /* hover de filas, zonas hundidas */
+  --surface-sidebar: var(--n-950);
+  --border: var(--n-200);
+  --border-strong: var(--n-300);
+  --text: var(--n-900);
+  --text-2: var(--n-600);       /* secundario */
+  --text-3: var(--n-500);       /* ayudas, placeholders */
+  --text-on-primary: #FFFFFF;
+  --text-on-sidebar: #E7EBEF;
+  --link: var(--primary-600);
+  --focus-ring: 0 0 0 3px rgba(0, 127, 188, .35);
+  --logo-ink: var(--brand-ink);
+
+  /* ---------- Tipografía ---------- */
+  --font-sans: "Manrope", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --fs-xs: 12px;  --lh-xs: 16px;   /* etiquetas, ayudas */
+  --fs-sm: 13px;  --lh-sm: 20px;   /* tablas, filtros */
+  --fs-md: 14px;  --lh-md: 22px;   /* texto base */
+  --fs-lg: 16px;  --lh-lg: 24px;   /* títulos de tarjeta */
+  --fs-xl: 20px;  --lh-xl: 28px;   /* títulos de sección */
+  --fs-2xl: 24px; --lh-2xl: 32px;  /* título de página */
+  --fs-kpi: 28px; --lh-kpi: 32px;  /* cifras de KPI */
+  --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600; --fw-bold: 700; --fw-black: 800;
+
+  /* ---------- Espacio (base 4) ---------- */
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px; --sp-5: 20px;
+  --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 48px; --sp-16: 64px;
+
+  /* ---------- Radios ---------- */
+  --r-sm: 4px;    /* chips, badges, checkboxes */
+  --r-md: 8px;    /* botones, inputs, tarjetas */
+  --r-lg: 12px;   /* modales, paneles laterales */
+  --r-pill: 999px;
+
+  /* ---------- Sombras (solo para elevar lo que flota) ---------- */
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, .06);
+  --shadow-md: 0 4px 12px rgba(16, 24, 40, .08);
+  --shadow-lg: 0 12px 32px rgba(16, 24, 40, .16);
+
+  /* ---------- Layout ---------- */
+  --sidebar-w: 248px;
+  --sidebar-w-collapsed: 72px;
+  --topbar-h: 56px;
+  --content-max: 1440px;
+  --page-pad: var(--sp-6);
+  --control-h: 36px;  --control-h-sm: 28px;  --control-h-lg: 44px;
+  --row-h: 40px;      --row-h-compact: 32px;
+
+  /* ---------- Movimiento ---------- */
+  --dur-fast: 120ms;  --dur-base: 200ms;  --dur-slow: 320ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
+
+  /* ---------- Capas ---------- */
+  --z-sticky: 10; --z-sidebar: 20; --z-dropdown: 30; --z-modal: 40; --z-toast: 50;
+}
+
+/* ---------- Tema oscuro ---------- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: var(--n-950);
+    --surface: var(--n-900);
+    --surface-2: var(--n-800);
+    --surface-sidebar: #07090B;
+    --border: var(--n-800);
+    --border-strong: var(--n-700);
+    --text: #EEF1F4;
+    --text-2: #A9B3BE;
+    --text-3: #87929E;
+    --primary-600: #3AA0E8;  --primary-700: #63B5EE;  --primary-50: #0D2433;
+    --text-on-primary: var(--n-950);
+    --link: #63B5EE;
+    --success-fg: #47CD89; --success-bg: #0B2A1C; --success-border: #135C3B;
+    --warning-fg: #FDB022; --warning-bg: #2E1F05; --warning-border: #6A4508;
+    --danger-fg:  #F97066; --danger-bg:  #2E0E0B; --danger-border:  #7A1A12;
+    --info-fg:    #63B5EE; --info-bg:    #0D2433; --info-border:    #144B6B;
+    --ch-voice: #8B7FF0; --ch-whatsapp: #34C38F; --ch-webchat: #3AA0E8;
+    --ch-email: #F08A4B; --ch-sms: #E05BB5; --ch-social: #D9A520; --ch-other: #98A3AF;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-md: 0 4px 12px rgba(0,0,0,.45);
+    --shadow-lg: 0 12px 32px rgba(0,0,0,.55);
+    --logo-ink: #FFFFFF;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: var(--n-950);
+  --surface: var(--n-900);
+  --surface-2: var(--n-800);
+  --surface-sidebar: #07090B;
+  --border: var(--n-800);
+  --border-strong: var(--n-700);
+  --text: #EEF1F4;
+  --text-2: #A9B3BE;
+  --text-3: #87929E;
+  --primary-600: #3AA0E8;  --primary-700: #63B5EE;  --primary-50: #0D2433;
+  --text-on-primary: var(--n-950);
+  --link: #63B5EE;
+  --success-fg: #47CD89; --success-bg: #0B2A1C; --success-border: #135C3B;
+  --warning-fg: #FDB022; --warning-bg: #2E1F05; --warning-border: #6A4508;
+  --danger-fg:  #F97066; --danger-bg:  #2E0E0B; --danger-border:  #7A1A12;
+  --info-fg:    #63B5EE; --info-bg:    #0D2433; --info-border:    #144B6B;
+  --ch-voice: #8B7FF0; --ch-whatsapp: #34C38F; --ch-webchat: #3AA0E8;
+  --ch-email: #F08A4B; --ch-sms: #E05BB5; --ch-social: #D9A520; --ch-other: #98A3AF;
+  --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+  --shadow-md: 0 4px 12px rgba(0,0,0,.45);
+  --shadow-lg: 0 12px 32px rgba(0,0,0,.55);
+  --logo-ink: #FFFFFF;
+  color-scheme: dark;
+}
+
+/* ---------- Base ---------- */
+html { font-family: var(--font-sans); font-size: var(--fs-md); line-height: var(--lh-md); color: var(--text); background: var(--bg); }
+body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--r-sm); }
+.num, td.num, .kpi-value { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { :root { --page-pad: var(--sp-4); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+}
