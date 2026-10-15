@@ -127,6 +127,21 @@ def _ensure_programacion_sms_columns():
     db.session.commit()
 
 
+def _ensure_usuarios_columns():
+    """Agrega columnas nuevas a usuarios si la tabla ya existía."""
+    inspector = inspect(db.engine)
+    if "usuarios" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("usuarios")}
+    migrations = {
+        "actualizado": "ALTER TABLE usuarios ADD COLUMN actualizado DATETIME",
+    }
+    for column, ddl in migrations.items():
+        if column not in existing:
+            db.session.execute(text(ddl))
+    db.session.commit()
+
+
 def _avisar_columnas_faltantes():
     """
     Compara cada modelo con su tabla y avisa de las columnas que faltan
@@ -158,6 +173,7 @@ def init_db(app):
         _ensure_programacion_campana_columns()
         _ensure_ivr_cargue_columns()
         _ensure_programacion_sms_columns()
+        _ensure_usuarios_columns()
         _avisar_columnas_faltantes()
 
 
@@ -655,6 +671,9 @@ class Usuario(db.Model):
     debe_cambiar_clave = db.Column(db.Boolean, nullable=False, default=False)
     fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
     ultimo_ingreso = db.Column(db.DateTime, nullable=True)
+    # Último cambio real (crear, perfil, activo, clave): decide qué copia gana al
+    # sincronizar con BigQuery (usuarios_bq.py). None = nunca cambió en este PC.
+    actualizado = db.Column(db.DateTime, nullable=True)
 
 
 class RegistroAccion(db.Model):

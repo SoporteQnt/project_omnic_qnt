@@ -41,10 +41,18 @@ from backend import (
     reschedule_console_message_job, DOWNLOAD_FOLDER,
     log_activity,
 )
-# Login, perfiles (Analítica / Comercial) y registro de acciones: protege
+# Login, perfiles (Admin / Analítica / Comercial) y registro de acciones: protege
 # todas las rutas desde un solo lugar (ver usuarios.py).
 import usuarios
 usuarios.instalar(app)
+# Usuarios compartidos entre PC (tabla Temporal.Omnic_Usuarios): al arrancar y cada minuto.
+import usuarios_bq
+from apscheduler.triggers.date import DateTrigger as _DateTriggerUsuarios
+from datetime import datetime as _dt_usuarios, timedelta as _td_usuarios
+scheduler.add_job(usuarios_bq.sincronizar, trigger=_DateTriggerUsuarios(run_date=_dt_usuarios.now() + _td_usuarios(seconds=3)),
+                  args=[app, "arranque"], id="usuarios_sync_arranque", replace_existing=True)
+scheduler.add_job(usuarios_bq.sincronizar, "interval", seconds=60, args=[app], id="usuarios_sync",
+                  replace_existing=True, max_instances=1, coalesce=True)
 
 from general_params import load_general_parameters, save_general_parameters
 from conexion_bigquery import get_bigquery_client
