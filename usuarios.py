@@ -66,6 +66,7 @@ BLOQUEADAS_LECTORES = (
     "/config-sms", "/config-mensajes", "/api/sms/editar",
     "/config-email", "/email/plantillas",
     "/ivr/campanas",
+    "/ivr/campanas-estaq", "/api/ivr/estaq",  # líneas, pausar y borrar campañas de EstaQ
     # Configuración y seguridad
     "/config-general", "/config-servers", "/config-apis", "/config-server-apis",
     "/config-flujos-proceso", "/config-bigquery", "/api/servers",
