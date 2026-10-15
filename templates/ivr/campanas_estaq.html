@@ -1,0 +1,328 @@
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Campañas EstaQ{% endblock %}
+
+{% block page_title %}Campañas EstaQ{% endblock %}
+{% block page_subtitle %}Todas las campañas del marcador, de cualquier usuario: líneas, pausar y borrar{% endblock %}
+
+{% block extra_css %}
+<style>
+  .table-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    box-shadow: none;
+    overflow: hidden;
+  }
+  .table-card .card-header {
+    padding: 18px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+    background: var(--n-50);
+  }
+  .table-card .card-header h3 { margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-primary); }
+  .table-card .card-header h3 i { color: var(--primary); margin-right: 8px; }
+  .table-card .card-body { padding: 0; overflow-x: auto; }
+  .table-card .table { min-width: 1250px; font-size: .85rem; }
+  .table-card .table td { vertical-align: middle; }
+  .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+  .filter-bar label { display: block; font-size: .72rem; color: var(--text-secondary); margin: 0 0 2px; }
+  .filter-bar select, .filter-bar input {
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 0.8rem;
+    background: var(--surface);
+    color: var(--text-primary);
+  }
+  .filter-bar input[type=search] { width: 190px; }
+  .resumen { display: flex; gap: 18px; flex-wrap: wrap; padding: 12px 24px; border-bottom: 1px solid var(--border);
+             font-size: .82rem; color: var(--text-secondary); }
+  .resumen b { color: var(--text-primary); font-size: .95rem; }
+  .empty-state { text-align: center; padding: 60px 20px; color: var(--text-secondary); }
+  .empty-state > i { font-size: 3rem; display: block; margin-bottom: 16px; opacity: 0.3; }
+  .lineas { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .lineas .n { min-width: 26px; text-align: center; font-weight: 700; font-size: .95rem; }
+  .lineas .btn-accion { padding: 2px 8px; }
+  .nombre-camp { font-weight: 600; color: var(--text-primary); }
+  .sub { font-size: .74rem; color: var(--text-secondary); }
+  .barra { height: 5px; background: var(--n-100, #eee); border-radius: 3px; overflow: hidden; min-width: 90px; }
+  .barra > div { height: 100%; background: var(--success, #28a745); }
+  tr.trabajando { opacity: .55; pointer-events: none; }
+  .badge-app { background: var(--primary); color: #fff; font-size: .65rem; margin-left: 4px; vertical-align: middle; }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<div id="smsToastArea"></div>
+
+<div class="table-card">
+  <div class="card-header">
+    <h3><i class="fas fa-list-ul"></i> Campañas en EstaQ</h3>
+    <div class="filter-bar">
+      <div><label for="desde">Desde</label><input type="date" id="desde"></div>
+      <div><label for="hasta">Hasta</label><input type="date" id="hasta"></div>
+      <div><label for="estado">Estado</label>
+        <select id="estado">
+          <option value="">Todos</option>
+          {% for valor, texto in estados.items() %}<option value="{{ valor }}">{{ texto }}</option>{% endfor %}
+        </select></div>
+      <button class="btn btn-outline-secondary btn-sm" id="btnBuscar"><i class="fas fa-search"></i> Buscar en EstaQ</button>
+      <div><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
+      <div><label for="texto">Nombre o ID</label><input type="search" id="texto" placeholder="Buscar..."></div>
+      <div><label for="usuario">Responsable</label>
+        <input id="usuario" placeholder="Tu nombre" value="{{ session.get('user', '') }}" style="width:140px;"></div>
+    </div>
+  </div>
+  <div class="resumen" id="resumen"></div>
+  <div class="card-body" id="lista">
+    <div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Leyendo campañas de EstaQ...</p></div>
+  </div>
+</div>
+<p class="sub" style="margin-top:8px;">Sin fechas se ven las campañas que EstaQ muestra hoy (las de hoy y las vigentes).
+  Las acciones son las mismas del listado de EstaQ y quedan en el log con el responsable.</p>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function() {
+  'use strict';
+
+  const lista = document.getElementById('lista');
+  const resumen = document.getElementById('resumen');
+  const el = id => document.getElementById(id);
+  let campanas = [];
+  let filtrosUsados = {};
+  let ocupado = 0;  // acciones en curso: no se refresca solo mientras tanto
+
+  const ESTADOS = {
+    'En ejecución': 'badge-primary', 'Pausada': 'badge-warning', 'Programada': 'badge-info',
+    'Terminada': 'badge-secondary', 'Terminada por fecha': 'badge-secondary',
+  };
+
+  try { el('usuario').value = el('usuario').value || localStorage.getItem('ivr_responsable') || ''; } catch (e) {}
+  el('usuario').addEventListener('change', () => {
+    try { localStorage.setItem('ivr_responsable', el('usuario').value.trim()); } catch (e) {}
+  });
+
+  function showToast(message, type) {
+    const area = document.getElementById('smsToastArea');
+    const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    toast.innerHTML = `<span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span>
+      <div class="content"></div><button class="close-btn" onclick="this.parentElement.remove()">&times;</button>`;
+    toast.querySelector('.content').textContent = message;
+    area.appendChild(toast);
+    setTimeout(() => toast.remove(), 7000);
+  }
+
+  async function leerJson(resp) {
+    const texto = await resp.text();
+    try { return JSON.parse(texto); }
+    catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}). Revisa la consola de la app.`); }
+  }
+
+  function nodo(tag, clase, texto) {
+    const n = document.createElement(tag);
+    if (clase) n.className = clase;
+    if (texto !== undefined && texto !== null) n.textContent = texto;
+    return n;
+  }
+
+  function boton(icono, texto, clase, titulo, accion) {
+    const b = nodo('button', 'btn-accion' + (clase ? ' ' + clase : ''));
+    b.type = 'button';
+    b.title = titulo || texto || '';
+    b.innerHTML = `<i class="fas ${icono}"></i>`;
+    if (texto) b.appendChild(document.createTextNode(' ' + texto));
+    b.addEventListener('click', accion);
+    return b;
+  }
+
+  function filtradas() {
+    const creador = el('creador').value;
+    const q = el('texto').value.trim().toUpperCase();
+    return campanas.filter(c => (!creador || c.creador === creador)
+      && (!q || c.nombre.toUpperCase().includes(q) || c.id.includes(q)));
+  }
+
+  function pintarResumen(filas) {
+    const ejecucion = filas.filter(c => c.estado === 'En ejecución');
+    const lineas = ejecucion.reduce((s, c) => s + (c.lineas || 0), 0);
+    const pausadas = filas.filter(c => c.estado === 'Pausada').length;
+    resumen.innerHTML = '';
+    [['Campañas', filas.length], ['En ejecución', ejecucion.length], ['Líneas en ejecución', lineas],
+     ['Pausadas', pausadas], ['Del aplicativo', filas.filter(c => c.aplicativo).length]].forEach(([t, v]) => {
+      const s = nodo('span', '', t + ': ');
+      s.appendChild(nodo('b', '', v));
+      resumen.appendChild(s);
+    });
+  }
+
+  function fila(c) {
+    const tr = nodo('tr');
+    tr.dataset.id = c.id;
+
+    tr.appendChild(nodo('td', '', '#' + c.id));
+
+    const tdNombre = nodo('td');
+    const nombre = nodo('div', 'nombre-camp', c.nombre);
+    if (c.aplicativo) nombre.appendChild(nodo('span', 'badge badge-app', 'Aplicativo'));
+    tdNombre.appendChild(nombre);
+    tdNombre.appendChild(nodo('div', 'sub', [c.tipo, c.modo].filter(Boolean).join(' · ')));
+    tr.appendChild(tdNombre);
+
+    tr.appendChild(nodo('td', '', c.creador || '—'));
+
+    const tdVig = nodo('td');
+    tdVig.appendChild(nodo('div', '', c.inicio === c.fin ? c.inicio : `${c.inicio} a ${c.fin}`));
+    tdVig.appendChild(nodo('div', 'sub', c.horario));
+    tr.appendChild(tdVig);
+
+    const tdLin = nodo('td');
+    const lin = nodo('div', 'lineas');
+    if (c.acciones.bajar) lin.appendChild(boton('fa-minus', '', '', 'Bajar una línea', () => accion(c, 'bajar')));
+    lin.appendChild(nodo('span', 'n', c.lineas ?? '—'));
+    if (c.acciones.subir) lin.appendChild(boton('fa-plus', '', '', 'Subir una línea', () => accion(c, 'subir')));
+    tdLin.appendChild(lin);
+    tr.appendChild(tdLin);
+
+    const tdEst = nodo('td');
+    tdEst.appendChild(nodo('span', 'badge ' + (ESTADOS[c.estado] || 'badge-secondary'), c.estado || '—'));
+    if (c.duracion) tdEst.appendChild(nodo('div', 'sub', c.duracion));
+    tr.appendChild(tdEst);
+
+    const tdProg = nodo('td');
+    if (c.progreso) {
+      const [hechos, total] = c.progreso;
+      const pct = total ? Math.round(100 * hechos / total) : 0;
+      tdProg.appendChild(nodo('div', 'sub', `${hechos.toLocaleString('es-CO')} / ${total.toLocaleString('es-CO')} (${pct}%)`));
+      const barra = nodo('div', 'barra');
+      const relleno = nodo('div');
+      relleno.style.width = Math.min(pct, 100) + '%';
+      barra.appendChild(relleno);
+      tdProg.appendChild(barra);
+    } else {
+      tdProg.textContent = '—';
+    }
+    tr.appendChild(tdProg);
+
+    tr.appendChild(nodo('td', '', c.reintentos ? `${c.reintentos[0]} / ${c.reintentos[1]}` : '—'));
+    tr.appendChild(nodo('td', '', c.destino || '—'));
+    tr.appendChild(nodo('td', 'sub', c.motor || '—'));
+
+    const tdAcc = nodo('td');
+    const acciones = nodo('div', 'acciones-fila');
+    if (c.acciones.pausa) {
+      const pausar = c.acciones.pausa_titulo === 'Pausar';
+      acciones.appendChild(boton(pausar ? 'fa-pause' : 'fa-play', c.acciones.pausa_titulo || 'Pausa', '',
+        '', () => accion(c, 'pausa')));
+    }
+    if (c.acciones.borrar) acciones.appendChild(boton('fa-trash', 'Borrar', 'peligro', 'Borrar la campaña y sus teléfonos', () => borrar(c)));
+    tdAcc.appendChild(acciones);
+    tr.appendChild(tdAcc);
+    return tr;
+  }
+
+  function pintar() {
+    const filas = filtradas();
+    pintarResumen(filas);
+    if (!filas.length) {
+      lista.innerHTML = '<div class="empty-state"><i class="fas fa-phone-slash"></i><p>No hay campañas con esos filtros.</p></div>';
+      return;
+    }
+    const tabla = nodo('table', 'table');
+    tabla.innerHTML = `<thead><tr><th>ID</th><th>Campaña</th><th>Creada por</th><th>Vigencia</th><th>Líneas</th>
+      <th>Estado</th><th>Progreso</th><th>Reintentos</th><th>Destino</th><th>Motor</th><th>Acciones</th></tr></thead>`;
+    const tbody = nodo('tbody');
+    filas.forEach(c => tbody.appendChild(fila(c)));
+    tabla.appendChild(tbody);
+    lista.innerHTML = '';
+    lista.appendChild(tabla);
+  }
+
+  function llenarCreadores() {
+    const sel = el('creador');
+    const actual = sel.value;
+    const nombres = [...new Set(campanas.map(c => c.creador).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    sel.innerHTML = '<option value="">Todos</option>';
+    nombres.forEach(n => {
+      const o = nodo('option', '', `${n} (${campanas.filter(c => c.creador === n).length})`);
+      o.value = n;
+      sel.appendChild(o);
+    });
+    if (nombres.includes(actual)) sel.value = actual;
+  }
+
+  async function cargar(silencioso) {
+    if (ocupado) return;
+    const filtros = { desde: el('desde').value, hasta: el('hasta').value, estado: el('estado').value };
+    if (!silencioso) {
+      lista.innerHTML = '<div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Leyendo campañas de EstaQ...</p></div>';
+    }
+    try {
+      const data = await leerJson(await fetch('/api/ivr/estaq/campanas?' + new URLSearchParams(filtros)));
+      if (!data.success) throw new Error(data.message || 'No se pudo leer el listado de EstaQ');
+      if (ocupado) return;  // empezó una acción mientras se leía: su respuesta manda
+      campanas = data.campanas;
+      filtrosUsados = filtros;
+      llenarCreadores();
+      pintar();
+    } catch (err) {
+      if (silencioso) { showToast(err.message, 'danger'); return; }
+      lista.innerHTML = '';
+      lista.appendChild(nodo('div', 'empty-state', '❌ ' + err.message));
+    }
+  }
+
+  async function accion(c, tipo, extra) {
+    const tr = lista.querySelector(`tr[data-id="${c.id}"]`);
+    if (tr) tr.classList.add('trabajando');
+    ocupado++;
+    try {
+      const resp = await fetch(`/api/ivr/estaq/campanas/${c.id}/accion`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accion: tipo, campana: c.nombre, usuario: el('usuario').value.trim(),
+                               ...filtrosUsados, ...(extra || {}) }),
+      });
+      const data = await leerJson(resp);
+      const i = campanas.findIndex(x => x.id === c.id);
+      if (data.campana && i >= 0) campanas[i] = { ...data.campana, aplicativo: c.aplicativo };
+      else if (tipo === 'borrar' && data.success && i >= 0) campanas.splice(i, 1);
+      showToast(data.message || (data.success ? 'Hecho' : 'No se pudo'), data.success ? 'success' : 'warning');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      ocupado--;
+      pintar();
+    }
+  }
+
+  function borrar(c) {
+    if (!el('usuario').value.trim()) {
+      showToast('Escribe tu nombre en Responsable antes de borrar.', 'warning');
+      el('usuario').focus();
+      return;
+    }
+    const escrito = prompt(`Se borrará en EstaQ la campaña #${c.id} "${c.nombre}" (creada por ${c.creador || 'sin dato'}) `
+      + `con TODOS sus teléfonos. No se puede deshacer.\n\nEscribe el ID ${c.id} para confirmar:`);
+    if (escrito === null) return;
+    if (escrito.trim() !== c.id) { showToast('El ID no coincide: no se borró nada.', 'warning'); return; }
+    accion(c, 'borrar', { confirmar_id: escrito.trim() });
+  }
+
+  el('btnBuscar').addEventListener('click', () => cargar(false));
+  el('creador').addEventListener('change', pintar);
+  el('texto').addEventListener('input', pintar);
+  cargar(false);
+  setInterval(() => cargar(true), 60000);
+})();
+</script>
+{% endblock %}

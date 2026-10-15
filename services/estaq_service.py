@@ -6,10 +6,13 @@ EstaQ no tiene API: se imitan los formularios web.
   - Campanna_Nueva.php   -> crea la campaña (multipart, con audios)
   - Campanna_Listado.php -> listado, de donde se saca el ID de la campaña creada
   - Campanna_SubirCSV.php-> carga de registros (CSV + mapeo de columnas)
+  - Campanna_Listado.php?aumFactor= / disFactor= / CEstado=&Pausa= / usuBorrar=
+                         -> subir/bajar líneas, pausar/reanudar y borrar (enlaces del listado)
 
 Credenciales en config.json, sección "estaq":
   {"base_url": "...", "usuario": "...", "clave": "...", "codigo_2fa": ""}
 """
+import codecs
 import html
 import io
 import json
@@ -254,6 +257,112 @@ def _opciones_select(pagina: str, nombre: str) -> list:
     return [(v.strip(), _texto_plano(t)) for v, t in opciones if v.strip()]
 
 
+# EstaQ declara UTF-8 pero parte de sus textos ("En ejecución") viene en cp1252:
+# los bytes que no son UTF-8 válido se leen como cp1252.
+codecs.register_error("estaq_cp1252", lambda e: (e.object[e.start:e.end].decode("cp1252", errors="replace"), e.end))
+
+
+def decodificar_pagina(contenido: bytes) -> str:
+    return contenido.decode("utf-8", errors="estaq_cp1252")
+
+
+# Filtro "Estado" del listado de EstaQ (valor del <select name="EstadoFiltro">).
+ESTADOS_LISTADO = {"0": "Programada", "1": "Terminada", "2": "Pausada", "3": "En ejecución",
+                   "4": "Terminada por fecha"}
+# Columna del listado -> clave, por el comienzo del encabezado (sin tildes, minúsculas).
+COLUMNAS_LISTADO = {"tipo": "tipo", "nombre": "nombre", "vigencia": "vigencia", "lineas": "lineas",
+                    "estado": "estado", "reintentos": "reintentos", "area": "area", "destino": "destino",
+                    "clase": "clase", "progreso": "progreso", "motor": "motor", "acciones": "acciones"}
+
+
+def _sin_tildes(texto: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", texto or "") if unicodedata.category(c) != "Mn")
+
+
+def _entero(texto):
+    m = re.search(r"\d+", (texto or "").replace(".", "").replace(",", ""))
+    return int(m.group(0)) if m else None
+
+
+def _href(fragmento: str, patron: str):
+    """Enlace (sin escapar) del fragmento que contiene `patron`, o None."""
+    m = re.search(r"href=['\"]([^'\"]*%s[^'\"]*)['\"]" % patron, fragmento or "")
+    return html.unescape(m.group(1)) if m else None
+
+
+def leer_listado_campanas(pagina: str) -> list:
+    """
+    Campañas del listado de EstaQ (todas, de cualquier usuario), una por fila:
+    id, tipo, modo, creador, nombre, inicio, fin, horario, lineas, estado,
+    reintentos, destino, clase, progreso, motor y los enlaces de sus acciones
+    ("subir", "bajar", "pausa" + "pausa_titulo", "borrar") tal como los trae EstaQ.
+    """
+    tabla = re.search(r"<table[^>]*>(.*?)</table>", pagina, re.S | re.I)
+    if not tabla:
+        return []
+    encabezados = [_sin_tildes(_texto_plano(th)).lower()
+                   for th in re.findall(r"<th[^>]*>(.*?)</th>", tabla.group(1), re.S | re.I)]
+    columnas = {}
+    for i, enc in enumerate(encabezados):
+        for inicio, clave in COLUMNAS_LISTADO.items():
+            if enc.startswith(inicio) and clave not in columnas:
+                columnas[clave] = i
+    campanas = []
+    for fila in re.findall(r"<tr[^>]*>(.*?)</tr>", tabla.group(1), re.S | re.I):
+        tds = re.findall(r"<td[^>]*>(.*?)</td>", fila, re.S | re.I)
+        if len(tds) < len(columnas):  # encabezado o fila de totales
+            continue
+        celda = lambda clave: tds[columnas[clave]] if clave in columnas else ""
+        tipo_html = celda("tipo")
+        id_campana = re.search(r"#(\d+)", _texto_plano(tipo_html))
+        if not id_campana:
+            continue
+        negritas = re.findall(r"<div[^>]*fw-bold[^>]*>(.*?)</div>", tipo_html, re.S | re.I)
+        modo = re.search(r"<div[^>]*text-muted[^>]*>(.*?)<span", tipo_html, re.S | re.I)
+        creador = re.search(r"fa-user-circle[^>]*></i>\s*<span[^>]*>(.*?)</span>", tipo_html, re.S | re.I)
+        vigencia = _texto_plano(celda("vigencia"))
+        fechas = re.findall(r"\d{4}-\d{2}-\d{2}", vigencia)
+        horario = re.search(r"\d{2}:\d{2}(?::\d{2})?\s*-\s*\d{2}:\d{2}(?::\d{2})?", vigencia)
+        lineas_html = celda("lineas")
+        estado_html = celda("estado")
+        duracion = re.search(r"<small[^>]*>(.*?)</small>", estado_html, re.S | re.I)
+        estado = _texto_plano(re.sub(r"<small.*?</small>|<a\b.*?</a>", " ", estado_html, flags=re.S | re.I))
+        pausa = re.search(r"href=['\"]([^'\"]*CEstado=[^'\"]*)['\"][^>]*title=['\"]([^'\"]*)['\"]", estado_html)
+        reintentos = re.search(r"(\d+)\s*/\s*(\d+)", _texto_plano(celda("reintentos")))
+        destino_html = celda("destino")
+        destino = re.search(r"<span[^>]*badge[^>]*>(.*?)</span>", destino_html, re.S | re.I)
+        progreso = re.search(r"([\d.,]+)\s*/\s*([\d.,]+)", _texto_plano(celda("progreso")))
+        motor = re.search(r"<div class='d-flex flex-wrap[^>]*>(.*?)</div>", celda("motor"), re.S | re.I)
+        acciones_html = celda("acciones")
+        campanas.append({
+            "id": id_campana.group(1),
+            "tipo": _texto_plano(negritas[0]) if negritas else "",
+            "modo": _texto_plano(modo.group(1)) if modo else "",
+            "creador": _texto_plano(creador.group(1)) if creador else "",
+            "nombre": _texto_plano(celda("nombre")),
+            "inicio": fechas[0] if fechas else "",
+            "fin": fechas[1] if len(fechas) > 1 else (fechas[0] if fechas else ""),
+            "horario": re.sub(r"\s+", " ", horario.group(0)) if horario else "",
+            "lineas": _entero(_texto_plano(re.sub(r"<a\b.*?</a>", " ", lineas_html, flags=re.S | re.I))),
+            "estado": estado,
+            "duracion": _texto_plano(duracion.group(1)).strip("()") if duracion else "",
+            "reintentos": [int(reintentos.group(1)), int(reintentos.group(2))] if reintentos else None,
+            "destino": _texto_plano(destino.group(1)) if destino else _texto_plano(destino_html),
+            "clase": _texto_plano(celda("clase")),
+            "progreso": [_entero(progreso.group(1)), _entero(progreso.group(2))] if progreso else None,
+            "motor": _texto_plano(motor.group(1)) if motor else "",
+            "acciones": {
+                "subir": _href(lineas_html, "aumFactor="),
+                "bajar": _href(lineas_html, "disFactor="),
+                "pausa": html.unescape(pausa.group(1)) if pausa else None,
+                "pausa_titulo": pausa.group(2) if pausa else "",
+                "borrar": _href(acciones_html, "usuBorrar="),
+            },
+        })
+    return campanas
+
+
 class EstaqClient:
     def __init__(self, config: dict = None):
         self.config = config or get_estaq_config()
@@ -435,6 +544,48 @@ class EstaqClient:
                              timeout=60)
         m = re.search(r"Total registros\s*(\d[\d.,]*)", _texto_plano(r.text))
         return int(re.sub(r"\D", "", m.group(1))) if m else None
+
+    # ------------------------------------------- listado completo y acciones
+    def campanas_detalle(self, desde: str = None, hasta: str = None, estado: str = "") -> list:
+        """
+        Todas las campañas del listado de EstaQ (de cualquier usuario) con su
+        detalle (ver leer_listado_campanas). Sin fechas EstaQ muestra las de hoy
+        y las vigentes; con desde/hasta (AAAA-MM-DD) filtra por esas fechas.
+        estado: clave de ESTADOS_LISTADO o "" para todos.
+        """
+        self._asegurar_login()
+        r = self.session.get(self._url("Campanna_Listado.php"), timeout=90)
+        if desde or estado:
+            csrf = re.search(r"name=['\"]csrf_token['\"][^>]*value=['\"]([^'\"]+)", r.text)
+            hoy = datetime.now().strftime("%Y-%m-%d")
+            r = self.session.post(self._url("Campanna_Listado.php"), timeout=120,
+                                  headers={"Referer": self._url("Campanna_Listado.php")},
+                                  data={"csrf_token": csrf.group(1) if csrf else "", "Todos": "1",
+                                        "FechaInicial": desde or hoy, "FechaFinal": hasta or desde or hoy,
+                                        "EstadoFiltro": estado or ""})
+        if r.status_code != 200:
+            raise EstaqError(f"EstaQ respondió {r.status_code} al leer el listado de campañas.")
+        return leer_listado_campanas(decodificar_pagina(r.content))
+
+    def accion_campana(self, campana: dict, accion: str) -> str:
+        """
+        Ejecuta una acción del listado sobre la campaña (un dict de campanas_detalle):
+        "subir" / "bajar" líneas, "pausa" (pausar o reanudar, según el estado) o
+        "borrar" (borra la campaña y todos sus teléfonos). Usa el mismo enlace que
+        trae EstaQ en el listado. Devuelve el mensaje que muestre EstaQ.
+        """
+        enlace = (campana.get("acciones") or {}).get(accion)
+        if accion not in ("subir", "bajar", "pausa", "borrar") or not enlace:
+            raise EstaqError(f"EstaQ no ofrece la acción '{accion}' para la campaña #{campana.get('id')}.")
+        if not enlace.startswith("Campanna_Listado.php?"):
+            raise EstaqError(f"Enlace inesperado de EstaQ para '{accion}': {enlace}")
+        self._asegurar_login()
+        r = self.session.get(self._url(enlace), headers={"Referer": self._url("Campanna_Listado.php")}, timeout=90)
+        if r.status_code != 200:
+            raise EstaqError(f"EstaQ respondió {r.status_code} a '{accion}' en la campaña #{campana.get('id')}.")
+        mensaje = self._mensaje_respuesta(decodificar_pagina(r.content))
+        logger.info("EstaQ: campaña %s, acción %s. Respuesta: %s", campana.get("id"), accion, mensaje)
+        return mensaje
 
     @staticmethod
     def _mensaje_respuesta(texto: str) -> str:

@@ -8033,6 +8033,138 @@ def ivr_programacion_cancelar(prog_id):
     return jsonify({"success": True, "message": f"Programación #{prog.id} cancelada."})
 
 
+# ---------------------------------------------------------------------------
+# Campañas EstaQ: todas las campañas del marcador (de cualquier usuario, no solo
+# las cargadas desde aquí), con subir/bajar líneas, pausar/reanudar y borrar.
+# ---------------------------------------------------------------------------
+IVR_ACCIONES_ESTAQ = {"subir": "subir líneas", "bajar": "bajar líneas", "pausa": None, "borrar": "borrar"}
+# EstaQ tarda ~15 s en dar el listado: la acción toma los enlaces del último
+# listado leído con esos filtros (5 min). Un enlace viejo no hace daño: Pausa=N
+# lleva el estado final, no alterna.
+IVR_LISTADO_SEGUNDOS = 300
+_ivr_listado_cache = {}
+
+
+def _ivr_listado_estaq(cliente, filtros, usar_cache=True):
+    import time as _time
+    guardado = _ivr_listado_cache.get(filtros)
+    if usar_cache and guardado and _time.monotonic() - guardado[0] < IVR_LISTADO_SEGUNDOS:
+        return guardado[1]
+    campanas = cliente.campanas_detalle(*filtros)
+    _ivr_listado_cache[filtros] = (_time.monotonic(), campanas)
+    return campanas
+
+
+def _ivr_filtros_estaq(datos):
+    """desde, hasta (AAAA-MM-DD) y estado del listado; ValueError si no sirven."""
+    from services.estaq_service import ESTADOS_LISTADO
+    desde = (datos.get("desde") or "").strip()
+    hasta = (datos.get("hasta") or "").strip() or desde
+    estado = str(datos.get("estado") or "").strip()
+    for fecha in (desde, hasta):
+        if fecha and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
+            raise ValueError("Fechas con formato inválido (AAAA-MM-DD).")
+    if desde and hasta < desde:
+        raise ValueError("La fecha final es anterior a la inicial.")
+    if estado and estado not in ESTADOS_LISTADO:
+        raise ValueError(f"Estado no válido: {estado}")
+    return desde or None, hasta or None, estado
+
+
+@app.route("/ivr/campanas-estaq", methods=["GET"])
+def ivr_campanas_estaq_pagina():
+    from services.estaq_service import ESTADOS_LISTADO
+    return render_template("ivr/campanas_estaq.html", estados=ESTADOS_LISTADO)
+
+
+@app.route("/api/ivr/estaq/campanas", methods=["GET"])
+def ivr_estaq_campanas():
+    """Listado de EstaQ con detalle; marca las campañas creadas desde el aplicativo."""
+    from database import IvrCargue
+    from services.estaq_service import EstaqClient, EstaqError
+    try:
+        filtros = _ivr_filtros_estaq(request.args)
+        campanas = _ivr_listado_estaq(EstaqClient(), filtros, usar_cache=False)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except EstaqError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 502
+    except Exception as exc:
+        logger.exception("Error leyendo el listado de campañas de EstaQ")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    ids = [c["id"] for c in campanas]
+    del_app = {str(i) for (i,) in db.session.query(IvrCargue.campana_id)
+               .filter(IvrCargue.campana_id.in_(ids)).distinct()} if ids else set()
+    for c in campanas:
+        c["aplicativo"] = c["id"] in del_app
+    return jsonify({"success": True, "campanas": campanas, "total": len(campanas)})
+
+
+@app.route("/api/ivr/estaq/campanas/<campana_id>/accion", methods=["POST"])
+def ivr_estaq_campana_accion(campana_id):
+    """
+    JSON: accion (subir / bajar / pausa / borrar), desde / hasta / estado (los
+    filtros con que se ve la campaña en el listado), usuario y, para borrar,
+    confirmar_id igual al ID de la campaña.
+    """
+    from modo_prueba import es_copia_prueba
+    from services.estaq_service import EstaqClient, EstaqError
+    datos = request.get_json(silent=True) or {}
+    accion = datos.get("accion") or ""
+    usuario = " ".join(str(datos.get("usuario") or "").split())[:80]
+    campana_id = re.sub(r"\D", "", campana_id or "")
+    if accion not in IVR_ACCIONES_ESTAQ or not campana_id:
+        return jsonify({"success": False, "message": "Acción o campaña no válida."}), 400
+    if accion == "borrar":
+        if re.sub(r"\D", "", str(datos.get("confirmar_id") or "")) != campana_id:
+            return jsonify({"success": False, "message": "Para borrar escribe el ID de la campaña."}), 400
+        if not usuario:
+            return jsonify({"success": False, "message": "Escribe tu nombre en Responsable para borrar."}), 400
+    if es_copia_prueba():
+        return jsonify({"success": False,
+                        "message": "Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): no se cambian campañas de EstaQ."}), 403
+    try:
+        filtros = _ivr_filtros_estaq(datos)
+        cliente = EstaqClient()
+        campana = next((c for c in _ivr_listado_estaq(cliente, filtros) if c["id"] == campana_id), None)
+        if campana is None:
+            return jsonify({"success": False, "message": f"La campaña #{campana_id} no está en el listado "
+                                                         f"de EstaQ con esos filtros. Refresca."}), 404
+        texto = IVR_ACCIONES_ESTAQ[accion] or campana["acciones"]["pausa_titulo"].lower() or "pausar/reanudar"
+        mensaje_estaq = cliente.accion_campana(campana, accion)
+        despues = next((c for c in _ivr_listado_estaq(cliente, filtros, usar_cache=False)
+                        if c["id"] == campana_id), None)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except EstaqError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 502
+    except Exception as exc:
+        logger.exception(f"Error en la acción {accion} sobre la campaña EstaQ {campana_id}")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+    etiqueta = f"campaña #{campana_id} '{campana['nombre']}'"
+    if accion == "borrar":
+        ok = despues is None
+        mensaje = f"Campaña #{campana_id} '{campana['nombre']}' borrada." if ok else \
+            f"EstaQ no borró la {etiqueta}" + (f": {mensaje_estaq}" if mensaje_estaq else ".")
+    elif despues is None:
+        ok, mensaje = True, f"Hecho ({texto}), pero la {etiqueta} ya no aparece con esos filtros."
+    elif accion in ("subir", "bajar"):
+        ok = despues["lineas"] != campana["lineas"]
+        mensaje = (f"Líneas de la {etiqueta}: {campana['lineas']} → {despues['lineas']}." if ok else
+                   f"EstaQ dejó la {etiqueta} en {despues['lineas']} líneas"
+                   + (f": {mensaje_estaq}" if mensaje_estaq else " (puede estar en su mínimo o máximo)."))
+    else:
+        ok = despues["estado"] != campana["estado"]
+        mensaje = (f"La {etiqueta} pasó de {campana['estado']} a {despues['estado']}." if ok else
+                   f"EstaQ dejó la {etiqueta} en {despues['estado']}" + (f": {mensaje_estaq}" if mensaje_estaq else "."))
+    # En execution_log.txt: queda quién subió/bajó líneas, pausó o borró.
+    log_task(f"{'📞' if ok else '⚠️'} EstaQ {texto}: {mensaje} (responsable: {usuario or 'sin nombre'})",
+             "INFO" if ok else "WARNING")
+    return jsonify({"success": ok, "message": mensaje, "campana": despues, "campana_nombre": campana["nombre"],
+                    "accion": texto}), (200 if ok else 409)
+
+
 cargar_programaciones_ivr_al_iniciar()
 
 

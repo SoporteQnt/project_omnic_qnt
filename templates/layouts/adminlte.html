@@ -60,8 +60,9 @@
     ]},
     {'id': 'ivr', 'titulo': 'IVR', 'icono': 'fa-voicemail', 'items': [
         {'sec': 'Resultados', 'url': '/ivr/dashboard', 'texto': 'Dashboard marcador', 'icono': 'fa-chart-bar', 'activo': ep == 'ivr_dashboard_pagina'},
-        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Campañas IVR', 'icono': 'fa-phone-volume', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina']},
+        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Campañas IVR', 'icono': 'fa-phone-volume', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_campanas_estaq_pagina']},
         {'sec': 'Operación', 'url': '/ivr/programaciones', 'texto': 'Programaciones IVR', 'icono': 'fa-calendar-alt', 'activo': ep == 'ivr_programaciones_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/campanas-estaq', 'texto': 'Campañas EstaQ', 'icono': 'fa-list-ul', 'activo': ep == 'ivr_campanas_estaq_pagina'},
     ]},
     {'id': 'robot', 'titulo': 'Robot', 'icono': 'fa-robot', 'items': [
         {'sec': 'Resultados', 'url': '/tablero-robots', 'texto': 'Tablero robots', 'icono': 'fa-chart-line', 'activo': ep == 'tablero_robots_pagina'},
