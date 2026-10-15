@@ -2936,3 +2936,17 @@ td.omnic-cargando, .omnic-cargando.text-center { text-align: center; }
 @media (prefers-reduced-motion: reduce) {
   .spinner, .spinner-sm, .wkv-spinner, .spinner-border, i.fa-spin, .omnic-cargando-mini::before { animation-duration: 3s !important; }
 }
+
+/* ══════════════════════════════════════════════════════
+   OMNIC · FRANJA DE KPIS PRINCIPALES
+   Fondo oscuro detrás de la fila de cifras más importante de cada pantalla: del casi
+   negro de la marca al color del grupo (azul Performance/Inicio, violeta Robot, verde
+   azulado marcador, magenta SMS). Las tarjetas siguen claras y con sombra encima.
+   ══════════════════════════════════════════════════════ */
+.franja-kpis {
+  padding: var(--sp-4); border-radius: var(--r-lg);
+  background: linear-gradient(135deg, var(--n-950) 0%,
+    color-mix(in srgb, var(--acento) 30%, var(--n-950)) 55%,
+    color-mix(in srgb, var(--acento) 70%, var(--n-950)) 100%);
+}
+.franja-kpis > * { border-color: transparent !important; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .35)); }

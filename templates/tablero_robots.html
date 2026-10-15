@@ -301,7 +301,7 @@ function pResumen() {
   const hero = (cls, lbl, val, k, sub) => `<div class="panel kpi hero c3 ${cls}"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="foot">${dl(k)}</div><div class="hero-sub">${sub}</div></div>`;
   return `
   <div class="page-head"><h2>Resumen del periodo</h2><p>Lo que vendió el robot y lo que esos clientes ya pagaron. Los totales se comparan por promedio diario contra el periodo anterior de la misma duración.</p></div>
-  <div class="grid">
+  <div class="grid franja-kpis">
     ${hero('', 'Ventas', nf(t.v), 'v', `<span><b>${nf(t.ventas1000, 2)}</b> por cada 1.000 llamadas</span>`)}
     ${hero('', 'Valor de los acuerdos', moneyM(t.va), 'va', `<span>ticket <b>${moneyM(t.ticket)}</b></span>`)}
     ${hero('recaudo', 'Recaudos', nf(t.cre), 'cre', `<span><b>${pct(div(t.cre, t.v), 0)}</b> de las ventas ya pagaron</span>`)}
@@ -376,7 +376,7 @@ function pMeses() {
     <p style="margin:0;color:var(--ink-2)">Compara <b>totales</b> para ver el tamaño de cada mes, o el <b>promedio por día con llamadas</b> para comparar meses con distinta cantidad de días (y el mes en curso).</p>
     <div class="seg" role="group" aria-label="Forma de comparar"><button data-modo="total" aria-pressed="${modoMes === 'total'}">Total del mes</button><button data-modo="dia" aria-pressed="${modoMes === 'dia'}">Promedio por día</button></div>
   </div>
-  <div class="grid">
+  <div class="grid franja-kpis">
     <div class="panel kpi hero c3"><div class="lbl">Ventas acumuladas</div><div class="val">${nf(T.v)}</div><div class="hero-sub"><span>desde ${primero}</span></div></div>
     <div class="panel kpi hero c3"><div class="lbl">Valor de acuerdos acumulado</div><div class="val">${moneyM(T.va)}</div><div class="hero-sub"><span>ticket <b>${moneyM(T.ticket)}</b></span></div></div>
     <div class="panel kpi hero recaudo c3"><div class="lbl">Recaudos acumulados</div><div class="val">${nf(T.cre)}</div><div class="hero-sub"><span><b>${pct(div(T.cre, T.v), 0)}</b> de las ventas pagaron</span></div></div>
