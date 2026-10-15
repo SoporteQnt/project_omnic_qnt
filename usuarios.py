@@ -84,7 +84,8 @@ ESCRITURAS_LECTORES = {
 }
 # Seguimiento tareas: subir y manejar sus bases (no el correo de prueba del informe).
 PREFIJOS_ESCRITURAS_LECTORES = ("/api/contacto/seguimiento",)
-ESCRITURAS_BLOQUEADAS_LECTORES = {"/api/contacto/seguimiento/informe/prueba"}
+ESCRITURAS_BLOQUEADAS_LECTORES = {"/api/contacto/seguimiento/informe/prueba",
+                                  "/api/contacto/seguimiento/cierre/prueba"}
 
 # POST que solo leen: no se guardan en el registro de acciones.
 LECTURAS_POST = {"/api/dashboard/refresh"}
