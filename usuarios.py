@@ -20,6 +20,10 @@ peticiones, teléfonos, correos ni claves.
 Arriba: reglas puras (sin Flask) para probarlas con valores simples.
 Abajo: la parte Flask, que app.py instala con usuarios.instalar(app).
 
+Los usuarios son los mismos en todos los PC: se sincronizan con la tabla
+Temporal.Omnic_Usuarios de BigQuery (usuarios_bq.py) al arrancar, cada minuto,
+después de cada cambio y cuando alguien no logra ingresar.
+
 Usuario inicial: al arrancar, si no existe el usuario "admin" se crea
 (Admin, clave "usuario_admin_clave" de config.json o CLAVE_ADMIN_DEFECTO)
 con debe_cambiar_clave: al ingresar solo puede ir a /cambiar-clave hasta
@@ -401,11 +405,20 @@ def login():
     error = ""
     nombre_usuario = ""
     if request.method == "POST":
-        nombre_usuario = (request.form.get("usuario") or "").strip().lower()[:50]
+        nombre_usuario = (request.form.get("usuario") or "").strip().lower()[:80]
         clave = request.form.get("clave") or ""
-        usuario = (Usuario.query.filter(func.lower(Usuario.usuario) == nombre_usuario).first()
-                   if nombre_usuario else None)
-        clave_ok = bool(usuario and check_password_hash(usuario.clave_hash, clave))
+
+        def buscar():
+            u = (Usuario.query.filter(func.lower(Usuario.usuario) == nombre_usuario).first()
+                 if nombre_usuario else None)
+            return u, bool(u and check_password_hash(u.clave_hash, clave))
+        usuario, clave_ok = buscar()
+        # Puede ser un usuario creado (o una clave cambiada) en otro PC: se traen
+        # los usuarios de BigQuery y se intenta otra vez.
+        if not clave_ok and nombre_usuario:
+            import usuarios_bq
+            if usuarios_bq.sincronizar_por_ingreso(current_app._get_current_object()):
+                usuario, clave_ok = buscar()
         valido = clave_ok and usuario.activo
         if valido:
             resultado = "ok"
@@ -448,7 +461,9 @@ def cambiar_clave():
         if not errores:
             usuario.clave_hash = generate_password_hash(clave)
             usuario.debe_cambiar_clave = False
+            _cambio(usuario)
             db.session.commit()
+            _compartir()
             g.registro_resultado = "ok: clave cambiada"
             return redirect("/")
         error = " ".join(errores)
@@ -496,9 +511,12 @@ def _accion_usuarios():
             errores.append(f"Ya existe el usuario {usuario}.")
         if errores:
             return _aviso("error", " ".join(errores))
-        db.session.add(Usuario(usuario=usuario, nombre=nombre, perfil=perfil, activo=True,
-                               clave_hash=generate_password_hash(f.get("clave"))))
+        nuevo = Usuario(usuario=usuario, nombre=nombre, perfil=perfil, activo=True,
+                        clave_hash=generate_password_hash(f.get("clave")))
+        _cambio(nuevo)
+        db.session.add(nuevo)
         db.session.commit()
+        _compartir()
         return _aviso("ok", f"Usuario {usuario} creado ({PERFILES[perfil]}).")
 
     objetivo = db.session.get(Usuario, f.get("id", type=int) or 0)
@@ -519,7 +537,9 @@ def _accion_usuarios():
         if motivo:
             return _aviso("error", motivo)
         objetivo.perfil, objetivo.activo = perfil_nuevo, activo_nuevo
+        _cambio(objetivo)
         db.session.commit()
+        _compartir()
         return _aviso("ok", f"{objetivo.usuario}: {PERFILES[objetivo.perfil]}, "
                             f"{'activo' if objetivo.activo else 'inactivo'}.")
 
@@ -533,7 +553,9 @@ def _accion_usuarios():
         objetivo.clave_hash = generate_password_hash(f.get("clave"))
         # Clave puesta por otra persona: el dueño la cambia al ingresar.
         objetivo.debe_cambiar_clave = objetivo.id != yo.id
+        _cambio(objetivo)
         db.session.commit()
+        _compartir()
         return _aviso("ok", f"Clave de {objetivo.usuario} cambiada"
                             + (" (deberá cambiarla al ingresar)." if objetivo.debe_cambiar_clave else "."))
 
@@ -542,11 +564,31 @@ def _accion_usuarios():
         motivo = motivo_no_eliminar(objetivo.id == yo.id, objetivo.perfil, objetivo.activo, admins)
         if motivo:
             return _aviso("error", motivo)
-        # RegistroAccion guarda el usuario como texto: su historial se conserva.
+        # Primero se marca eliminado en BigQuery (si no, volvería en la próxima
+        # sincronización); RegistroAccion guarda el usuario como texto: su historial se conserva.
+        try:
+            import usuarios_bq
+            usuarios_bq.marcar_eliminado(objetivo)
+        except Exception as e:
+            return _aviso("error", f"No se pudo eliminar en BigQuery (los demás PC lo seguirían viendo): {e}")
         db.session.delete(objetivo)
         db.session.commit()
         return _aviso("ok", f"Usuario {objetivo.usuario} eliminado.")
     return _aviso("error", "Acción no válida.")
+
+
+def _cambio(usuario):
+    """Marca un cambio real del usuario para que viaje a los otros PC."""
+    import usuarios_bq
+    usuarios_bq.marcar_cambio(usuario)
+
+
+def _compartir():
+    """Sube el cambio a BigQuery en segundo plano (no demora la página)."""
+    import threading
+    import usuarios_bq
+    app = current_app._get_current_object()
+    threading.Thread(target=usuarios_bq.sincronizar, args=(app, "cambio"), daemon=True).start()
 
 
 def _aviso(tipo, texto):
@@ -555,7 +597,7 @@ def _aviso(tipo, texto):
 
 
 def registro_pagina():
-    if not _solo_analitica():
+    if not _solo_admin():
         return render_template("sin_permiso.html"), 403
     a = request.args
     filtros = {"usuario": (a.get("usuario") or "").strip().lower(), "canal": a.get("canal") or "",
@@ -687,7 +729,8 @@ def main(argumentos):
                 raise SystemExit(f"Ya existe el usuario {nombre_usuario}.")
             clave = _pedir_clave()
             db.session.add(Usuario(usuario=nombre_usuario, nombre=" ".join(nombre.split()), perfil=perfil,
-                                   activo=True, clave_hash=generate_password_hash(clave)))
+                                   activo=True, clave_hash=generate_password_hash(clave),
+                                   actualizado=_ahora_colombia()))
             db.session.commit()
             print(f"Usuario {nombre_usuario} creado ({PERFILES[perfil]}).")
         else:
@@ -696,6 +739,7 @@ def main(argumentos):
                 raise SystemExit(f"No existe el usuario {nombre_usuario}.")
             usuario.clave_hash = generate_password_hash(_pedir_clave())
             usuario.debe_cambiar_clave = False
+            usuario.actualizado = _ahora_colombia()
             db.session.commit()
             print(f"Clave de {nombre_usuario} cambiada.")
 
