@@ -284,6 +284,7 @@ input:focus:not(:focus-visible) {
 /* ===== CONTENT WRAPPER ===== */
 .content-wrapper {
   flex: 1;
+  min-width: 0; /* sin esto una tabla ancha estira toda la página en vez de hacer scroll en su caja */
   min-height: 100vh;
   background: var(--bg-body);
   margin-left: 260px;
