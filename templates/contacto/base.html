@@ -130,9 +130,16 @@
 .ct .emb .barra span { display: block; height: 100%; background: var(--s1); border-radius: 0 3px 3px 0; }
 .ct .chart.alto { height: auto; }
 /* KPIs: ancho según el contenido, icono por indicador y anillo de avance. */
-/* Franja de KPIs: rejilla simple; resaltan por la cifra, no por el fondo. */
-/* 200 px mínimo: caben 4 tarjetas en un portátil de 1280 px (con 230 la cuarta quedaba sola abajo). */
-.ct .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-4); margin: 0; }
+/* Franja de KPIs: fondo azul oscuro de Omnic (del casi negro de la marca al azul Omnic) para
+   resaltar los indicadores principales; las tarjetas siguen blancas (y amarilla la de días al
+   cierre). 200 px mínimo: caben 4 tarjetas en un portátil de 1280 px. */
+.ct .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-4); margin: 0;
+  padding: var(--sp-4); border-radius: var(--r-lg);
+  background: linear-gradient(135deg, var(--n-950) 0%, #0A2A3D 55%, var(--primary-700) 100%); }
+.ct .kpis .panel { border: 0; box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45); }
+.ct .kpis .panel.kpi:not(.hero):not(.cierre) { box-shadow: inset 0 3px 0 var(--acento), 0 6px 16px -6px rgba(0, 0, 0, .45); }
+.ct .kpis .kpi.hero { box-shadow: inset 0 3px 0 #3AA0E8, 0 6px 16px -6px rgba(0, 0, 0, .45); }
+.ct .kpis .kpi.cierre { box-shadow: inset 0 3px 0 var(--warning), 0 6px 16px -6px rgba(0, 0, 0, .45); }
 /* Detalle emergente de un KPI: aparece al pasar el mouse (o con el foco del teclado). */
 .ct .kpis .kpi { position: relative; overflow: visible; }
 .ct .kpis .kpi[data-pop], .ct .kpis .kpi[tabindex] { cursor: help; }
