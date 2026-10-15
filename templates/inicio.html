@@ -75,25 +75,25 @@
     {% if puede_ver('/contacto/diario') %}
     <a class="ini-canal performance" id="c-performance" href="/contacto/diario">
       <div class="cab"><span class="chip"><i class="fas fa-chart-column"></i></span><span class="nombre">Performance</span><span class="ir">Diario →</span></div>
-      <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
+      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
     </a>
     {% endif %}
     {% if puede_ver('/ivr/dashboard') %}
     <a class="ini-canal marcador" id="c-marcador" href="/ivr/dashboard">
       <div class="cab"><span class="chip"><i class="fas fa-phone-volume"></i></span><span class="nombre">Marcador</span><span class="ir">Dashboard →</span></div>
-      <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
+      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
     </a>
     {% endif %}
     {% if puede_ver('/tablero-robots') %}
     <a class="ini-canal robot" id="c-robot" href="/tablero-robots">
       <div class="cab"><span class="chip"><i class="fas fa-robot"></i></span><span class="nombre">Robot</span><span class="ir">Tablero →</span></div>
-      <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
+      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
     </a>
     {% endif %}
     {% if puede_ver('/dashboards') %}
     <a class="ini-canal sms" id="c-sms" href="/dashboards">
       <div class="cab"><span class="chip"><i class="fas fa-sms"></i></span><span class="nombre">SMS</span><span class="ir">Dashboard →</span></div>
-      <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
+      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
     </a>
     {% endif %}
   </section>
@@ -115,7 +115,7 @@
     <div class="card">
       <div class="card-header"><h3><i class="fas fa-calendar-day"></i> Programaciones de hoy</h3>
         <span class="actualizado" id="prog-estado">cargando…</span></div>
-      <div id="prog-lista"><div style="padding:16px"><span class="skeleton fila"></span><span class="skeleton fila"></span><span class="skeleton fila"></span></div></div>
+      <div id="prog-lista"><p class="omnic-cargando" style="padding:24px 16px;margin:0;text-align:center;color:var(--text-3)">Cargando programaciones…</p></div>
     </div>
     {% endif %}
     {% if accesos_visibles %}

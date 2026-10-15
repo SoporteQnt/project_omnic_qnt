@@ -219,6 +219,46 @@
     };
 })();
 
+// Textos de carga ("Cargando…", "Consultando…", "Calculando…", "Leyendo…", "Midiendo…",
+// "Validando…") con la animación de Omnic: bloque → loader completo; en botón o en línea → O pequeña.
+// Revisa también lo que las páginas pintan después (MutationObserver).
+(function () {
+    const PATRON = /^\s*(cargando|consultando|calculando|leyendo|midiendo|validando|procesando|actualizando)\b[^]*?(\.\.\.|…)\s*\)?\s*$/i;
+    const SALTAR = 'script,style,select,option,textarea,input,svg,.omnic-logo-wrap,.logs-panel,pre,code';
+    function textoPropio(el) {
+        let t = '';
+        for (const n of el.childNodes) if (n.nodeType === 3) t += n.textContent;
+        return t;
+    }
+    function revisar(el) {
+        if (!(el instanceof Element) || el.closest(SALTAR)) return;
+        const t = textoPropio(el);
+        const tiene = el.classList.contains('omnic-cargando') || el.classList.contains('omnic-cargando-mini');
+        if (t.trim() && PATRON.test(t) && !el.querySelector('.fa-spin,.spinner,.spinner-sm,.wkv-spinner,.spinner-border')) {
+            if (tiene) return;
+            // En botones, elementos en línea o cajas angostas va la O pequeña para no descuadrar.
+            const enLinea = el.closest('button,.btn') || /^inline/.test(getComputedStyle(el).display) || el.getBoundingClientRect().width < 280;
+            el.classList.add(enLinea ? 'omnic-cargando-mini' : 'omnic-cargando');
+        } else if (tiene) {
+            el.classList.remove('omnic-cargando', 'omnic-cargando-mini');
+        }
+    }
+    function barrer(raiz) {
+        if (!(raiz instanceof Element)) return;
+        revisar(raiz);
+        raiz.querySelectorAll('*').forEach(revisar);
+    }
+    const raiz = document.querySelector('.content-wrapper');
+    if (!raiz) return;
+    barrer(raiz);
+    new MutationObserver(cambios => {
+        for (const c of cambios) {
+            if (c.type === 'characterData') revisar(c.target.parentElement);
+            else { revisar(c.target); c.addedNodes.forEach(barrer); }
+        }
+    }).observe(raiz, { childList: true, subtree: true, characterData: true });
+})();
+
 (function() {
     const sidebar = document.getElementById('sidebar');
     const toggle = document.getElementById('menuToggle');

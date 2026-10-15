@@ -2897,3 +2897,42 @@ body { --acento-50: color-mix(in srgb, var(--acento) 10%, var(--surface)); }
 .ct .estado:not(.error)::before,
 .tr .tr-estado:not(.error)::before { content: ""; width: 64px; height: 64px;
   background: url("../omnic/omnic-loader.svg") center / contain no-repeat; }
+
+/* ══════════════════════════════════════════════════════
+   OMNIC · LA O GIRANDO EN TODAS LAS CARGAS
+   - Spinners (.spinner, .spinner-sm, .wkv-spinner, .spinner-border) e íconos girando
+     (fa-spin) se dibujan como la O de Omnic. En botones de color va en blanco.
+   - .omnic-cargando: bloque de "Cargando…/Consultando…" con el loader completo
+     (O girando + ondas). La marca la pone el layout al ver ese texto.
+   - .omnic-cargando-mini: el mismo texto dentro de un botón o en línea: O pequeña.
+   ══════════════════════════════════════════════════════ */
+.spinner, .spinner-sm, .wkv-spinner, .spinner-border, .spinner-grow {
+  border: 0 !important; border-radius: 0 !important;
+  background: url("../omnic/omnic-o.svg") center / contain no-repeat !important;
+  animation: omnic-spin 1.2s cubic-bezier(.5, .1, .5, .9) infinite !important;
+}
+.spinner-white, .btn-primary .spinner-sm, .btn-success .spinner-sm, .btn-danger .spinner-sm, .btn-info .spinner-sm,
+.btn-primary .spinner-border, .btn-success .spinner-border, .btn-danger .spinner-border,
+.btn-primary .wkv-spinner, .btn-success .wkv-spinner, .btn-danger .wkv-spinner, .wkv-spinner:not(.dark) {
+  background-image: url("../omnic/omnic-o-blanco.svg") !important;
+}
+.wkv-spinner.dark { background-image: url("../omnic/omnic-o.svg") !important; }
+i.fa-spin { animation: omnic-spin 1.2s cubic-bezier(.5, .1, .5, .9) infinite !important; }
+i.fa-spin::before { content: "" !important; display: inline-block; width: 1em; height: 1em; vertical-align: -0.125em;
+  background: url("../omnic/omnic-o.svg") center / contain no-repeat; }
+.btn-primary i.fa-spin::before, .btn-success i.fa-spin::before, .btn-danger i.fa-spin::before,
+.btn-info i.fa-spin::before, .btn-warning i.fa-spin::before { background-image: url("../omnic/omnic-o-blanco.svg"); }
+@keyframes omnic-spin { to { transform: rotate(360deg); } }
+
+.omnic-cargando::before { content: ""; display: block; width: 88px; height: 88px; margin: calc(-1 * var(--sp-4)) auto 0;
+  background: url("../omnic/omnic-loader.svg") center / contain no-repeat; }
+td.omnic-cargando, .omnic-cargando.text-center { text-align: center; }
+.omnic-cargando { text-align: center; }
+.omnic-cargando-mini::before { content: ""; display: inline-block; width: 1em; height: 1em; vertical-align: -0.15em;
+  margin-right: .4em; background: url("../omnic/omnic-o.svg") center / contain no-repeat;
+  animation: omnic-spin 1.2s cubic-bezier(.5, .1, .5, .9) infinite; }
+.btn-primary .omnic-cargando-mini::before, .btn-primary.omnic-cargando-mini::before,
+.btn-success.omnic-cargando-mini::before, .btn-danger.omnic-cargando-mini::before { background-image: url("../omnic/omnic-o-blanco.svg"); }
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .spinner-sm, .wkv-spinner, .spinner-border, i.fa-spin, .omnic-cargando-mini::before { animation-duration: 3s !important; }
+}
