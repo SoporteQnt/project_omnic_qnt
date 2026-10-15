@@ -131,7 +131,8 @@
 .ct .chart.alto { height: auto; }
 /* KPIs: ancho según el contenido, icono por indicador y anillo de avance. */
 /* Franja de KPIs: rejilla simple; resaltan por la cifra, no por el fondo. */
-.ct .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--sp-4); margin: 0; }
+/* 200 px mínimo: caben 4 tarjetas en un portátil de 1280 px (con 230 la cuarta quedaba sola abajo). */
+.ct .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-4); margin: 0; }
 /* Detalle emergente de un KPI: aparece al pasar el mouse (o con el foco del teclado). */
 .ct .kpis .kpi { position: relative; overflow: visible; }
 .ct .kpis .kpi[data-pop], .ct .kpis .kpi[tabindex] { cursor: help; }
