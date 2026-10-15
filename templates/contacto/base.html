@@ -154,11 +154,12 @@
 .ct .kpi .lbl i.ic { width: 16px; text-align: center; margin-right: var(--sp-1); color: var(--ink-3); font-size: var(--fs-xs); }
 .ct .kpi.anillo { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; }
 .ct .kpi.anillo .lbl { grid-column: 1 / -1; }
-.ct .ring { position: relative; width: 92px; height: 92px; }
+/* 100 px: el hueco (74 px) alcanza para "cumplimiento" sin salirse del anillo. */
+.ct .ring { position: relative; width: 100px; height: 100px; flex: none; }
 .ct .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ct .ring .c { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; line-height: 1.05; }
 .ct .ring .c b { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.ct .ring .c small { font-size: 11px; color: var(--ink-3); }
+.ct .ring .c small { font-size: 10px; line-height: 12px; color: var(--ink-3); }
 .ct .ring.mini { width: 64px; height: 64px; } .ct .ring.mini .c b { font-size: 15px; }
 /* Celdas con barra de datos, flechas de estado y semáforo. */
 .ct td.db { background-image: linear-gradient(90deg, var(--db, var(--primary-100)) var(--w, 0%), transparent var(--w, 0%)); background-repeat: no-repeat; }
