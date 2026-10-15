@@ -39,6 +39,19 @@
 @media (max-width: 1100px) { .ini-fila { grid-template-columns: 1fr; } }
 .ini .card { margin: 0; }
 
+/* Alertas del día: críticas primero; color e ícono del estado + canal */
+.ini-alertas { list-style: none; margin: 0; padding: 0; }
+.ini-alertas li { display: grid; grid-template-columns: 20px 96px minmax(0, 1fr); gap: var(--sp-3); align-items: start;
+  padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
+.ini-alertas li:last-child { border-bottom: 0; }
+.ini-alertas li > i { margin-top: 3px; }
+.ini-alertas li.crit > i { color: var(--danger-fg); }
+.ini-alertas li.warn > i { color: var(--warning-fg); }
+.ini-alertas b { font-weight: var(--fw-semibold); }
+.ini-alertas p { margin: 2px 0 0; color: var(--text-2); font-size: var(--fs-sm); }
+.ini-alertas-pie { display: flex; gap: var(--sp-4); flex-wrap: wrap; padding: var(--sp-2) var(--sp-4) var(--sp-3); font-size: var(--fs-sm); }
+.canal-performance { --c: #007FBC; }
+
 /* Programaciones de hoy */
 .ini-prog { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .ini-prog td { padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -97,6 +110,14 @@
     </a>
     {% endif %}
   </section>
+
+  {% if puede_ver('/contacto/diario') or puede_ver('/ivr/dashboard') %}
+  <div class="card" id="ini-alertas">
+    <div class="card-header"><h3><i class="fas fa-triangle-exclamation"></i> Alertas del día</h3>
+      <span class="actualizado" id="alertas-estado">cargando…</span></div>
+    <div id="alertas-lista"><div style="padding:16px"><span class="skeleton fila"></span><span class="skeleton fila"></span></div></div>
+  </div>
+  {% endif %}
 
   {% set ver_prog = puede_ver('/auto-campaigns/ver_programaciones') or puede_ver('/api/sms/ver_programaciones') or puede_ver('/ivr/programaciones') %}
   {% set accesos = [
@@ -169,6 +190,10 @@
     if (!r.ok || d.error || d.success === false) throw new Error(d.error || d.message || 'No se pudo cargar.');
     return d;
   }
+  // Una sola consulta por API aunque la usen la tarjeta y las alertas.
+  const cache = {};
+  const una = url => (cache[url] = cache[url] || json(url));
+
   function pintar(id, fn, url) {
     const el = document.getElementById(id);
     if (!el) return;
@@ -179,7 +204,7 @@
 
   // Performance: contactos del mes vs el mes anterior al mismo punto.
   pintar('c-performance', async () => {
-    const d = await json('/api/contacto/diario');
+    const d = await una('/api/contacto/diario');
     const c = d.comparativo || {}, dc = (d.dia_en_curso || {}).contactos || {};
     return `<div class="lbl">Contactos del mes</div><div class="val">${nf(c.actual)}</div>
       <div class="linea">${delta(c.anterior && c.anterior.var, 'vs mes anterior al mismo día')}</div>
@@ -216,13 +241,50 @@
 
   // Marcador: contactabilidad de hoy (EstaQ).
   pintar('c-marcador', async () => {
-    const d = await json(`/api/ivr/dashboard?desde=${hoy}&hasta=${hoy}`);
+    const d = await una(`/api/ivr/dashboard?desde=${hoy}&hasta=${hoy}`);
     const t = d.total || {};
     return `<div class="lbl">Contactabilidad de hoy</div><div class="val">${nf(t.pct_contacto, 1)} %</div>
       <div class="linea"><b>${nf(t.contestados)}</b> contestados de ${nf(t.marcados)} marcados</div>
       <div class="linea">Positivos IVR <b>${nf(t.positivos_ivr)}</b> · ${nf(t.campanas)} campañas</div>
       <div class="nota">Última llamada ${esc(String(d.ultima_llamada || '–').slice(11, 16) || '–')}</div>`;
   });
+
+  // Alertas del día: las que ya calculan Performance (Diario) y el marcador (semáforos).
+  const cajaAlertas = document.getElementById('alertas-lista');
+  if (cajaAlertas) {
+    const NOMBRES_IVR = { calidad: 'Calidad de la base', campanas: 'Campañas en Revisar', contactabilidad: 'Contactabilidad del marcador',
+      dias: 'Último día del marcador', embudo: 'Base gestionada', escalar: 'Campañas para escalar' };
+    const fuentes = [];
+    {% if puede_ver('/contacto/diario') %}
+    fuentes.push(una('/api/contacto/diario').then(d => (d.alertas || []).map(a => ({
+      nivel: a.nivel, canal: ['performance', 'fa-chart-column', 'Performance'], titulo: a.titulo, detalle: a.detalle }))));
+    {% endif %}
+    {% if puede_ver('/ivr/dashboard') %}
+    fuentes.push(una(`/api/ivr/dashboard?desde=${hoy}&hasta=${hoy}`).then(d => Object.entries(d.semaforos || {}).map(([k, v]) => ({
+      nivel: v.nivel === 'critico' ? 'crit' : v.nivel === 'atencion' ? 'warn' : 'good',
+      canal: ['marcador', 'fa-phone-volume', 'Marcador'], titulo: NOMBRES_IVR[k] || k, detalle: v.motivo }))));
+    {% endif %}
+    Promise.allSettled(fuentes).then(res => {
+      const todas = res.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+      const malas = todas.filter(a => a.nivel === 'crit' || a.nivel === 'warn')
+        .sort((a, b) => (a.nivel === 'crit' ? 0 : 1) - (b.nivel === 'crit' ? 0 : 1));
+      const n = niv => todas.filter(a => a.nivel === niv).length;
+      document.getElementById('alertas-estado').textContent = res.some(r => r.status === 'rejected') && !todas.length
+        ? 'no se pudieron cargar' : `${n('crit')} críticas · ${n('warn')} de atención · ${n('good')} buenas`;
+      if (!malas.length) {
+        cajaAlertas.innerHTML = `<div class="empty-state" style="padding:24px 16px"><i class="fas fa-circle-check empty-icon" style="color:var(--success-fg)"></i>
+          <h3>Sin alertas críticas ni de atención</h3><p>Performance y el marcador van dentro de lo esperado.</p></div>`;
+        return;
+      }
+      cajaAlertas.innerHTML = `<ul class="ini-alertas">${malas.slice(0, 6).map(a => `<li class="${a.nivel}">
+          <i class="fas ${a.nivel === 'crit' ? 'fa-circle-exclamation' : 'fa-triangle-exclamation'}" aria-label="${a.nivel === 'crit' ? 'Crítica' : 'Atención'}"></i>
+          <span class="canal canal-${a.canal[0]}"><i class="fas ${a.canal[1]}"></i>${a.canal[2]}</span>
+          <div><b>${esc(a.titulo)}</b><p>${esc(a.detalle || '')}</p></div></li>`).join('')}</ul>
+        <div class="ini-alertas-pie">${malas.length > 6 ? `<span class="actualizado">y ${malas.length - 6} más</span>` : ''}
+          {% if puede_ver('/contacto/alertas') %}<a href="/contacto/alertas">Todas las alertas de Performance →</a>{% endif %}
+          {% if puede_ver('/ivr/dashboard') %}<a href="/ivr/dashboard">Semáforos del marcador →</a>{% endif %}</div>`;
+    });
+  }
 
   // Programaciones de hoy: Wolkvox (robot), SMS e IVR en una sola lista por hora.
   const lista = document.getElementById('prog-lista');
