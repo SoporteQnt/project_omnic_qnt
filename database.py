@@ -639,7 +639,7 @@ class ProgramacionIvr(db.Model):
 class Usuario(db.Model):
     """
     Usuario de la aplicación (login). Perfiles en usuarios.py:
-    'analitica' usa todo; 'comercial' solo ve tableros y descarga positivos.
+    'admin' usa todo; 'analitica' y 'comercial' ven todo sin cargar, enviar ni configurar.
     La clave se guarda con generate_password_hash, nunca en texto plano.
     """
     __tablename__ = 'usuarios'
