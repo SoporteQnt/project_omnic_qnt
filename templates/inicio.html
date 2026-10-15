@@ -1,0 +1,290 @@
+{% extends "layouts/adminlte.html" %}
+{# Inicio: resumen del día por canal. Cada tarjeta lee la API del tablero de su canal
+   (las mismas que usan esas pantallas, solo lectura) y se pinta sola: si el perfil
+   no puede ver un canal (403) o la API falla, la tarjeta lo dice sin romper las demás. #}
+{% set nombre = (usuario_actual.nombre or usuario_actual.usuario).split(' ')[0] if usuario_actual else '' %}
+{% block title %}Inicio{% endblock %}
+{% block page_title %}<h1 id="ini-saludo">Hola{{ ', ' ~ nombre if nombre }}</h1>{% endblock %}
+{% block page_subtitle %}<span id="ini-fecha">Resumen del día por canal · hora Colombia</span>{% endblock %}
+
+{% block extra_css %}
+<style>
+.ini { display: grid; gap: var(--sp-6); }
+.ini-canales { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-4); }
+
+/* Tarjeta de canal: franja y chip del color del canal; la cifra en negro. */
+.ini-canal { --c: var(--primary-500); position: relative; display: flex; flex-direction: column; gap: var(--sp-2);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-4);
+  box-shadow: inset 0 3px 0 var(--c); color: var(--text); text-decoration: none; min-height: 188px;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.ini-canal:hover { border-color: var(--c); box-shadow: inset 0 3px 0 var(--c), var(--shadow-md); color: var(--text); text-decoration: none; }
+.ini-canal:focus-visible { box-shadow: inset 0 3px 0 var(--c), var(--focus-ring); }
+.ini-canal.performance { --c: #007FBC; }
+.ini-canal.robot { --c: var(--ch-voice); }
+.ini-canal.sms { --c: var(--ch-sms); }
+.ini-canal.marcador { --c: #0F766E; }
+.ini-canal .cab { display: flex; align-items: center; gap: var(--sp-2); }
+.ini-canal .chip { width: 32px; height: 32px; border-radius: var(--r-md); display: inline-grid; place-items: center; flex: none;
+  background: var(--c); color: #FFFFFF; font-size: var(--fs-md); }
+.ini-canal .nombre { font-weight: var(--fw-semibold); font-size: var(--fs-md); }
+.ini-canal .ir { margin-left: auto; color: var(--c); font-size: var(--fs-sm); font-weight: var(--fw-semibold); white-space: nowrap; }
+.ini-canal .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-medium); }
+.ini-canal .val { font-size: var(--fs-kpi); line-height: var(--lh-kpi); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; }
+.ini-canal .linea { font-size: var(--fs-sm); color: var(--text-2); display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); align-items: center; }
+.ini-canal .linea b { color: var(--text); font-variant-numeric: tabular-nums; }
+.ini-canal .nota { font-size: var(--fs-xs); color: var(--text-3); margin-top: auto; }
+.ini-canal .error { font-size: var(--fs-sm); color: var(--text-3); }
+
+.ini-fila { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: var(--sp-4); align-items: start; }
+@media (max-width: 1100px) { .ini-fila { grid-template-columns: 1fr; } }
+.ini .card { margin: 0; }
+
+/* Programaciones de hoy */
+.ini-prog { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.ini-prog td { padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--border); vertical-align: middle; }
+.ini-prog tr:last-child td { border-bottom: 0; }
+.ini-prog td.hora { width: 64px; font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); color: var(--text); }
+.ini-prog td.que { width: 92px; }
+.ini-prog td.est { width: 140px; text-align: right; }
+.ini-prog .sub { display: block; font-size: var(--fs-xs); color: var(--text-3); }
+.canal-robot { --c: var(--ch-voice); } .canal-marcador { --c: #0F766E; }
+
+/* Accesos rápidos */
+.ini-accesos { display: grid; gap: var(--sp-2); padding: var(--sp-4); }
+.ini-acceso { --c: var(--primary-500); display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border); border-radius: var(--r-md); color: var(--text); font-weight: var(--fw-semibold); text-decoration: none; }
+.ini-acceso i { width: 28px; height: 28px; border-radius: var(--r-sm); display: inline-grid; place-items: center;
+  background: color-mix(in srgb, var(--c) 12%, transparent); color: var(--c); flex: none; }
+.ini-acceso:hover { border-color: var(--c); color: var(--text); text-decoration: none; background: color-mix(in srgb, var(--c) 5%, transparent); }
+.ini-acceso small { display: block; font-weight: var(--fw-regular); color: var(--text-3); font-size: var(--fs-xs); }
+
+/* Actividad en vivo, plegada */
+.ini-log { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
+.ini-log summary { cursor: pointer; padding: var(--sp-3) var(--sp-4); font-weight: var(--fw-semibold); display: flex; align-items: center; gap: var(--sp-2); }
+.ini-log summary i { color: var(--text-3); }
+.ini-log summary .estado { margin-left: auto; font-weight: var(--fw-regular); font-size: var(--fs-xs); color: var(--text-3); }
+.ini-log pre { margin: 0; max-height: 280px; overflow: auto; background: var(--n-900); color: var(--n-300); font-family: var(--font-mono);
+  font-size: 11px; line-height: 1.6; padding: var(--sp-3) var(--sp-4); border-radius: 0 0 var(--r-md) var(--r-md); white-space: pre-wrap; }
+.ini-log .warn { color: #FDB022; } .ini-log .err { color: #F97066; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ini">
+  <section class="ini-canales" aria-label="Resumen por canal">
+    {% if puede_ver('/contacto/diario') %}
+    <a class="ini-canal performance" id="c-performance" href="/contacto/diario">
+      <div class="cab"><span class="chip"><i class="fas fa-chart-column"></i></span><span class="nombre">Performance</span><span class="ir">Diario →</span></div>
+      <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
+    </a>
+    {% endif %}
+    {% if puede_ver('/tablero-robots') %}
+    <a class="ini-canal robot" id="c-robot" href="/tablero-robots">
+      <div class="cab"><span class="chip"><i class="fas fa-robot"></i></span><span class="nombre">Robot</span><span class="ir">Tablero →</span></div>
+      <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
+    </a>
+    {% endif %}
+    {% if puede_ver('/dashboards') %}
+    <a class="ini-canal sms" id="c-sms" href="/dashboards">
+      <div class="cab"><span class="chip"><i class="fas fa-sms"></i></span><span class="nombre">SMS</span><span class="ir">Dashboard →</span></div>
+      <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
+    </a>
+    {% endif %}
+    {% if puede_ver('/ivr/dashboard') %}
+    <a class="ini-canal marcador" id="c-marcador" href="/ivr/dashboard">
+      <div class="cab"><span class="chip"><i class="fas fa-phone-volume"></i></span><span class="nombre">Marcador</span><span class="ir">Dashboard →</span></div>
+      <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
+    </a>
+    {% endif %}
+  </section>
+
+  {% set ver_prog = puede_ver('/auto-campaigns/ver_programaciones') or puede_ver('/api/sms/ver_programaciones') or puede_ver('/ivr/programaciones') %}
+  {% set accesos = [
+      ('/auto-campaigns/new', 'fa-upload', 'Cargar a Wolkvox', 'Robot · BigQuery a una campaña', 'var(--ch-voice)'),
+      ('/auto-campaigns/programar', 'fa-calendar-plus', 'Programar carga', 'Robot · una vez o todos los días', 'var(--ch-voice)'),
+      ('/config-sms', 'fa-paper-plane', 'Enviar SMS', 'SMS · consulta o Excel', 'var(--ch-sms)'),
+      ('/config-email', 'fa-envelope', 'Enviar email', 'Email · consulta y plantilla', 'var(--ch-email)'),
+      ('/ivr/campanas', 'fa-phone-volume', 'Campaña IVR', 'Marcador · EstaQ', '#0F766E'),
+      ('/estrategias', 'fa-chess', 'Estrategias', 'Performance · armar la base de mañana', '#007FBC'),
+  ] %}
+  {% set accesos_visibles = [] %}
+  {% for a in accesos if puede_ver(a[0]) %}{% set _ = accesos_visibles.append(a) %}{% endfor %}
+  {% if ver_prog or accesos_visibles %}
+  <section class="ini-fila">
+    {% if ver_prog %}
+    <div class="card">
+      <div class="card-header"><h3><i class="fas fa-calendar-day"></i> Programaciones de hoy</h3>
+        <span class="actualizado" id="prog-estado">cargando…</span></div>
+      <div id="prog-lista"><div style="padding:16px"><span class="skeleton fila"></span><span class="skeleton fila"></span><span class="skeleton fila"></span></div></div>
+    </div>
+    {% endif %}
+    {% if accesos_visibles %}
+    <div class="card">
+      <div class="card-header"><h3><i class="fas fa-bolt"></i> Accesos rápidos</h3></div>
+      <div class="ini-accesos">
+        {% for url, icono, texto, sub, color in accesos_visibles %}
+        <a class="ini-acceso" href="{{ url }}" style="--c: {{ color }}"><i class="fas {{ icono }}"></i><span>{{ texto }}<small>{{ sub }}</small></span></a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if puede_ver('/api/recent_logs') %}
+  <details class="ini-log" id="ini-log">
+    <summary><i class="fas fa-terminal"></i> Actividad en vivo <span class="estado">se actualiza cada 5 s mientras está abierta</span></summary>
+    <pre id="ini-log-txt">Cargando…</pre>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(() => {
+  const nf = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : Number(n).toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const moneyM = n => (n == null || !isFinite(n)) ? '–' : (Math.abs(n) >= 1e6 ? '$' + nf(n / 1e6, 1) + ' M' : '$' + nf(n));
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // Variación coloreada por significado (verde si es buena), con flecha para la dirección.
+  const delta = (v, txt) => {
+    if (v == null || !isFinite(v)) return '';
+    const cls = Math.abs(v) < 0.0005 ? '' : (v > 0 ? 'bien' : 'mal');
+    return `<span class="delta ${cls}">${v > 0 ? '▲' : v < 0 ? '▼' : ''} ${nf(Math.abs(v) * 100, 1)} %</span><span class="contra">${txt}</span>`;
+  };
+
+  // Fecha y saludo según la hora de Colombia.
+  const ahora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bogota' }));
+  const hoy = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')}`;
+  const h = ahora.getHours();
+  const saludo = document.getElementById('ini-saludo');
+  if (saludo) saludo.textContent = saludo.textContent.replace(/^Hola/, h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches');
+  const fecha = document.getElementById('ini-fecha');
+  if (fecha) fecha.textContent = ahora.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · resumen del día por canal · hora Colombia';
+
+  async function json(url) {
+    const r = await fetch(url);
+    if (r.status === 403) throw new Error('Tu perfil no ve este canal.');
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error || d.success === false) throw new Error(d.error || d.message || 'No se pudo cargar.');
+    return d;
+  }
+  function pintar(id, fn, url) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const cuerpo = el.querySelector('.cuerpo');
+    fn().then(html => { cuerpo.outerHTML = html; })
+        .catch(e => { cuerpo.outerHTML = `<p class="error"><i class="fas fa-circle-exclamation"></i> ${esc(e.message)} Ábrelo para reintentar.</p>`; });
+  }
+
+  // Performance: contactos del mes vs el mes anterior al mismo punto.
+  pintar('c-performance', async () => {
+    const d = await json('/api/contacto/diario');
+    const c = d.comparativo || {}, dc = (d.dia_en_curso || {}).contactos || {};
+    return `<div class="lbl">Contactos del mes</div><div class="val">${nf(c.actual)}</div>
+      <div class="linea">${delta(c.anterior && c.anterior.var, 'vs mes anterior al mismo día')}</div>
+      <div class="linea">Hoy <b>${nf(dc.actual)}</b> hasta las ${esc(dc.hora ?? '')}${dc.hora != null ? ' h' : ''}</div>
+      <div class="nota">Proyección del mes ${nf(c.proyeccion)} · ${nf(c.restantes)} días hábiles para el cierre</div>`;
+  });
+
+  // Robot: ventas del mes (embudo) vs los mismos días del mes anterior.
+  pintar('c-robot', async () => {
+    const d = await json('/api/tablero-robots/datos');
+    const mes = hoy.slice(0, 7), dia = +hoy.slice(8, 10);
+    const ant = new Date(ahora.getFullYear(), ahora.getMonth() - 1, 1);
+    const mesAnt = `${ant.getFullYear()}-${String(ant.getMonth() + 1).padStart(2, '0')}`;
+    const suma = (filas, k) => filas.reduce((a, r) => a + (+r[k] || 0), 0);
+    const filas = (d.dia || []).filter(r => r.f && r.f.startsWith(mes));
+    const filasAnt = (d.dia || []).filter(r => r.f && r.f.startsWith(mesAnt) && +r.f.slice(8, 10) <= dia);
+    const v = suma(filas, 'v'), vAnt = suma(filasAnt, 'v');
+    const vHoy = suma(filas.filter(r => r.f === hoy), 'v');
+    return `<div class="lbl">Ventas del robot en el mes</div><div class="val">${nf(v)}</div>
+      <div class="linea">${vAnt ? delta(v / vAnt - 1, 'vs mismos días del mes anterior') : ''}</div>
+      <div class="linea">Acuerdos <b>${moneyM(suma(filas, 'va'))}</b> · hoy <b>${nf(vHoy)}</b> ventas</div>
+      <div class="nota">Datos del embudo al ${esc(d.actualizado || '')}</div>`;
+  });
+
+  // SMS: entregados hoy y tasa de entrega (Infobip).
+  pintar('c-sms', async () => {
+    const d = await json('/api/dashboards');
+    const t = d.total || {};
+    return `<div class="lbl">SMS entregados hoy</div><div class="val">${nf(t.entregados)}</div>
+      <div class="linea"><b>${nf(t.tasa_entrega, 1)} %</b> de ${nf(t.total)} enviados</div>
+      <div class="linea">Costo <b>${moneyM(t.costo)}</b> · ${nf(t.envios)} envíos</div>
+      <div class="nota">Infobip · actualizado ${esc((d.generado || '').slice(11, 16))}</div>`;
+  });
+
+  // Marcador: contactabilidad de hoy (EstaQ).
+  pintar('c-marcador', async () => {
+    const d = await json(`/api/ivr/dashboard?desde=${hoy}&hasta=${hoy}`);
+    const t = d.total || {};
+    return `<div class="lbl">Contactabilidad de hoy</div><div class="val">${nf(t.pct_contacto, 1)} %</div>
+      <div class="linea"><b>${nf(t.contestados)}</b> contestados de ${nf(t.marcados)} marcados</div>
+      <div class="linea">Positivos IVR <b>${nf(t.positivos_ivr)}</b> · ${nf(t.campanas)} campañas</div>
+      <div class="nota">Última llamada ${esc(String(d.ultima_llamada || '–').slice(11, 16) || '–')}</div>`;
+  });
+
+  // Programaciones de hoy: Wolkvox (robot), SMS e IVR en una sola lista por hora.
+  const lista = document.getElementById('prog-lista');
+  if (lista) {
+    const deHoy = p => {
+      const f = (p.fecha_programada || '').slice(0, 10);
+      if (p.tipo_programacion === 'recurrente') {
+        const fin = (p.fecha_fin || '').slice(0, 10);
+        return (!f || f <= hoy) && (!fin || fin >= hoy) && !/cancel|finaliz|elimin/i.test(p.estado_mostrado || p.estado || '');
+      }
+      return f === hoy;
+    };
+    const hora = p => p.tipo_programacion === 'recurrente' && p.hora_inicio ? p.hora_inicio.slice(0, 5) : (p.fecha_programada || '').slice(11, 16);
+    // Una recurrente guarda el estado de su última corrida: si no ha corrido hoy, está pendiente.
+    const ahoraHM = `${String(h).padStart(2, '0')}:${String(ahora.getMinutes()).padStart(2, '0')}`;
+    const estadoHoy = p => {
+      if (p.tipo_programacion !== 'recurrente' || (p.fecha_ejecucion || '').slice(0, 10) === hoy) return p.estado_mostrado || p.estado;
+      return hora(p) && hora(p) < ahoraHM ? 'sin correr hoy' : 'pendiente';
+    };
+    const chip = e => {
+      const t = String(e || '').toLowerCase();
+      const cls = /error|fall|rechaz|sin correr/.test(t) ? 'error' : /curso|ejecut|cargando|enviando/.test(t) ? 'curso'
+        : /complet|enviad|cargad|exito|ok|termin/.test(t) ? 'ok' : /cancel|detenid|inactiv/.test(t) ? 'inactivo' : 'pendiente';
+      return `<span class="chip-estado ${cls}">${esc(String(e || 'pendiente').replace(/_/g, ' '))}</span>`;
+    };
+    const fuentes = [
+      ['{{ "1" if puede_ver("/auto-campaigns/ver_programaciones") }}', '/api/programaciones', d => d.data, 'robot', 'fa-robot', 'Robot', p => p.nombre, p => [p.server_name, p.wolkvox_campaign_id && 'campaña ' + p.wolkvox_campaign_id].filter(Boolean).join(' · ')],
+      ['{{ "1" if puede_ver("/api/sms/ver_programaciones") }}', '/api/sms/programaciones', d => d.data, 'sms', 'fa-sms', 'SMS', p => p.campana || p.nombre, p => p.total_destinatarios ? nf(p.total_destinatarios) + ' destinatarios' : ''],
+      ['{{ "1" if puede_ver("/ivr/programaciones") }}', '/api/ivr/programaciones', d => d.programaciones, 'marcador', 'fa-phone-volume', 'IVR', p => p.nombre, p => p.campana_id ? 'campaña ' + p.campana_id : ''],
+    ].filter(f => f[0]);
+    Promise.allSettled(fuentes.map(f => json(f[1]).then(d => (f[2](d) || []).filter(deHoy).map(p => ({ p, f })))))
+      .then(res => {
+        const filas = res.flatMap(r => r.status === 'fulfilled' ? r.value : []).sort((a, b) => hora(a.p).localeCompare(hora(b.p)));
+        const fallas = res.filter(r => r.status === 'rejected').length;
+        document.getElementById('prog-estado').textContent = `${nf(filas.length)} para hoy` + (fallas ? ` · ${fallas} lista(s) sin cargar` : '');
+        if (!filas.length) {
+          lista.innerHTML = `<div class="empty-state" style="padding:32px 16px"><i class="fas fa-calendar-check empty-icon"></i>
+            <h3>No hay programaciones para hoy</h3><p>Las cargas y envíos programados para hoy aparecen aquí.</p></div>`;
+          return;
+        }
+        lista.innerHTML = `<table class="ini-prog"><tbody>${filas.slice(0, 12).map(({ p, f }) => `<tr>
+            <td class="hora">${esc(hora(p) || '–')}</td>
+            <td class="que"><span class="canal canal-${f[3]}"><i class="fas ${f[4]}"></i>${f[5]}</span></td>
+            <td>${esc(f[6](p) || '(sin nombre)')}<span class="sub">${esc(f[7](p) || '')}${p.tipo_programacion === 'recurrente' ? ' · todos los días' : ''}</span></td>
+            <td class="est">${chip(estadoHoy(p))}</td></tr>`).join('')}</tbody></table>`
+          + (filas.length > 12 ? `<p class="note" style="padding:8px 16px;margin:0">y ${filas.length - 12} más en cada lista de programaciones.</p>` : '');
+      });
+  }
+
+  // Actividad en vivo: solo se consulta con el panel abierto.
+  const log = document.getElementById('ini-log');
+  if (log) {
+    let timer = null;
+    const cargar = () => fetch('/api/recent_logs').then(r => r.json()).then(lineas => {
+      document.getElementById('ini-log-txt').innerHTML = (lineas || []).map(l =>
+        `<span class="${/ERROR/.test(l) ? 'err' : /WARNING/.test(l) ? 'warn' : ''}">${esc(l)}</span>`).join('\n') || 'Sin actividad.';
+    }).catch(() => { document.getElementById('ini-log-txt').textContent = 'No se pudo cargar la actividad.'; });
+    log.addEventListener('toggle', () => {
+      clearInterval(timer);
+      if (log.open) { cargar(); timer = setInterval(cargar, 5000); }
+    });
+  }
+})();
+</script>
+{% endblock %}

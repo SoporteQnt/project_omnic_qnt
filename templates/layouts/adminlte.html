@@ -57,6 +57,7 @@
     ]},
     {'id': 'robot', 'titulo': 'Robot', 'icono': 'fa-robot', 'items': [
         {'sec': 'Resultados', 'url': '/tablero-robots', 'texto': 'Tablero robots', 'icono': 'fa-chart-line', 'activo': ep == 'tablero_robots_pagina'},
+        {'sec': 'Resultados', 'url': '/campanas-en-vivo', 'texto': 'Campañas en vivo', 'icono': 'fa-tower-broadcast', 'activo': ep == 'campanas_en_vivo_pagina'},
         {'sec': 'Resultados', 'url': '/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'positivos_pagina'},
         {'sec': 'Resultados', 'url': '/gastos-wolkvox', 'texto': 'Gastos Wolkvox', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_wolkvox_pagina'},
         {'sec': 'Resultados', 'url': '/reportes', 'texto': 'Reportes Wolkvox', 'icono': 'fa-file-excel', 'activo': ep == 'reportes'},
@@ -111,7 +112,7 @@
             {# Cada opción se muestra solo si el perfil puede abrirla (usuarios.puede). #}
             {% if puede_ver('/') %}
             <a href="/" class="sidebar-link {% if ep == 'index' %}active{% endif %}">
-                <i class="fas fa-tachometer-alt nav-icon"></i> Tablero
+                <i class="fas fa-house nav-icon"></i> Inicio
             </a>
             {% endif %}
             {% for g in menu %}
@@ -167,7 +168,7 @@
                     <span class="nav-ruta">{{ ns.grupo['titulo'] }}</span>
                     <i class="fas fa-chevron-right nav-ruta-sep"></i>
                     {{ ns.item['texto'] }}
-                    {%- elif ep == 'index' -%}Tablero{%- else -%}Omnic{%- endif -%}
+                    {%- elif ep == 'index' -%}Inicio{%- else -%}Omnic{%- endif -%}
                 {% endblock %}</span>
             </div>
         </nav>
@@ -176,7 +177,7 @@
         <div class="content">
             <div class="content-header">
                 {% if ns.item or ep == 'index' %}
-                <div class="page-icon"><i class="fas {{ ns.item['icono'] if ns.item else 'fa-tachometer-alt' }}"></i></div>
+                <div class="page-icon"><i class="fas {{ ns.item['icono'] if ns.item else 'fa-house' }}"></i></div>
                 {% endif %}
                 <div class="page-head-text">
                     <div class="page-head">{% block page_title %}<h1>Panel</h1>{% endblock %}</div>
