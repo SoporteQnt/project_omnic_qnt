@@ -98,7 +98,8 @@ function dibujarPop(clave) {
         scales: { x: { grid: { display: false }, ticks: { font: { size: 10.5 } } }, y: { beginAtZero: true, ticks: { callback: v => nf(v) } } } },
     });
   } else if (clave === 'nuevos') {
-    const N = D.nuevos_por_grupo, total = N.reduce((a, x) => a + x.n, 0);
+    // Orden fijo de grupos (no por tamaño) para que los colores vecinos siempre se distingan.
+    const N = [...D.nuevos_por_grupo].sort((a, b) => CT.ordenGrupo(a.grupo) - CT.ordenGrupo(b.grupo)), total = N.reduce((a, x) => a + x.n, 0);
     popCharts[clave] = new Chart(document.getElementById('pop-nuevos'), {
       type: 'doughnut',
       data: { labels: N.map(x => `${x.grupo} · ${nf(x.n)}`), datasets: [{ data: N.map(x => x.n),

@@ -149,7 +149,7 @@ function dibujarHoras() {
   if (grafica) { grafica.destroy(); grafica = null; }
   const el = $('g-horas');
   if (!el) return;
-  const grupos = Object.keys(D.horas).filter(g => !grupo || g === grupo);
+  const grupos = Object.keys(D.horas).filter(g => !grupo || g === grupo).sort((a, b) => CT.ordenGrupo(a) - CT.ordenGrupo(b));
   const hs = [...new Set(grupos.flatMap(g => Object.keys(D.horas[g]).map(Number)))].sort((a, b) => a - b)
     .filter(h => h >= 6 && h <= 21);
   const agentes = hs.map(h => grupos.reduce((s, g) => s + ((D.horas[g][h] || {}).agentes || 0), 0));

@@ -218,7 +218,12 @@ const CT = (() => {
   const C = { s1: '#007FBC', s2: '#eb6834', s3: '#1baf7a', s4: '#eda100', s5: '#e87ba4', s6: '#008300', s7: '#4a3aa7',
               bien: '#067647', mal: '#B42318', alerta: '#B54708', tinta: '#22282F', texto2: '#4D5762', gris: '#98A3AF',
               rejilla: '#DFE4EA', claro: '#86b6ef' };
-  const GRUPO = { RBK: C.s1, JURIDICO: C.s7, RECAUDO: C.s3, MANTENIMIENTO: C.s2, DIGITAL: C.s6, EXTERNOS: C.s5, OTROS: C.gris };
+  // Grupos siempre en este orden (dona, barras apiladas, leyendas) y con estos colores: la
+  // secuencia azul, naranja, aguamarina, amarillo, rosado, violeta, gris pasa la validación de
+  // color entre vecinos (también daltonismo), incluido el cierre de la dona (gris junto a azul).
+  const GRUPOS_ORDEN = ['DIGITAL', 'EXTERNOS', 'RBK', 'RECAUDO', 'JURIDICO', 'MANTENIMIENTO', 'OTROS'];
+  const GRUPO = { DIGITAL: C.s1, EXTERNOS: C.s2, RBK: C.s3, RECAUDO: C.s4, JURIDICO: C.s5, MANTENIMIENTO: C.s7, OTROS: C.gris };
+  const ordenGrupo = g => { const i = GRUPOS_ORDEN.indexOf(g); return i < 0 ? 99 : i; };
   // Chart.js con la letra y los grises de Omnic en todas las gráficas.
   if (window.Chart) {
     Chart.defaults.font.family = getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() || 'Manrope, sans-serif';
@@ -359,7 +364,7 @@ const CT = (() => {
   new MutationObserver(() => document.querySelectorAll('.ct table:not(.heat):not([data-ord])').forEach(ordenable))
     .observe(document.body, { childList: true, subtree: true });
 
-  return { C, GRUPO, nombreMes, mesCorto, nf, money, moneyM, pct, esc, fecha, DIAS, DIA_SEM, delta, deltaPts, alertas,
+  return { C, GRUPO, GRUPOS_ORDEN, ordenGrupo, nombreMes, mesCorto, nf, money, moneyM, pct, esc, fecha, DIAS, DIA_SEM, delta, deltaPts, alertas,
            pintarAlertas, opciones, cargar, excel, error, actualizado, colorEscala, anillo, spark, flecha, barra };
 })();
 document.querySelectorAll('.page-sub').forEach(s => s.dataset.base = s.textContent.trim());
