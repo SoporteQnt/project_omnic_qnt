@@ -78,6 +78,12 @@
       <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
     </a>
     {% endif %}
+    {% if puede_ver('/ivr/dashboard') %}
+    <a class="ini-canal marcador" id="c-marcador" href="/ivr/dashboard">
+      <div class="cab"><span class="chip"><i class="fas fa-phone-volume"></i></span><span class="nombre">Marcador</span><span class="ir">Dashboard →</span></div>
+      <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
+    </a>
+    {% endif %}
     {% if puede_ver('/tablero-robots') %}
     <a class="ini-canal robot" id="c-robot" href="/tablero-robots">
       <div class="cab"><span class="chip"><i class="fas fa-robot"></i></span><span class="nombre">Robot</span><span class="ir">Tablero →</span></div>
@@ -90,22 +96,16 @@
       <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
     </a>
     {% endif %}
-    {% if puede_ver('/ivr/dashboard') %}
-    <a class="ini-canal marcador" id="c-marcador" href="/ivr/dashboard">
-      <div class="cab"><span class="chip"><i class="fas fa-phone-volume"></i></span><span class="nombre">Marcador</span><span class="ir">Dashboard →</span></div>
-      <div class="cuerpo"><span class="skeleton cifra"></span><span class="skeleton" style="margin-top:8px;width:80%"></span></div>
-    </a>
-    {% endif %}
   </section>
 
   {% set ver_prog = puede_ver('/auto-campaigns/ver_programaciones') or puede_ver('/api/sms/ver_programaciones') or puede_ver('/ivr/programaciones') %}
   {% set accesos = [
+      ('/estrategias', 'fa-chess', 'Estrategias', 'Performance · armar la base de mañana', '#007FBC'),
+      ('/ivr/campanas', 'fa-phone-volume', 'Campaña IVR', 'Marcador · EstaQ', '#0F766E'),
       ('/auto-campaigns/new', 'fa-upload', 'Cargar a Wolkvox', 'Robot · BigQuery a una campaña', 'var(--ch-voice)'),
       ('/auto-campaigns/programar', 'fa-calendar-plus', 'Programar carga', 'Robot · una vez o todos los días', 'var(--ch-voice)'),
       ('/config-sms', 'fa-paper-plane', 'Enviar SMS', 'SMS · consulta o Excel', 'var(--ch-sms)'),
       ('/config-email', 'fa-envelope', 'Enviar email', 'Email · consulta y plantilla', 'var(--ch-email)'),
-      ('/ivr/campanas', 'fa-phone-volume', 'Campaña IVR', 'Marcador · EstaQ', '#0F766E'),
-      ('/estrategias', 'fa-chess', 'Estrategias', 'Performance · armar la base de mañana', '#007FBC'),
   ] %}
   {% set accesos_visibles = [] %}
   {% for a in accesos if puede_ver(a[0]) %}{% set _ = accesos_visibles.append(a) %}{% endfor %}
