@@ -2885,3 +2885,15 @@ body { --acento-50: color-mix(in srgb, var(--acento) 10%, var(--surface)); }
 .sidebar-group > .sidebar-group-toggle .nav-icon { color: var(--g, var(--n-400)); }
 .sidebar-group .sidebar-link.active::before { background: var(--g, var(--brand-blue)); }
 .sidebar-group .sidebar-link.active .nav-icon { color: var(--g, #FFFFFF); }
+
+/* ══════════════════════════════════════════════════════
+   OMNIC · INDICADOR DE CARGA
+   Los mensajes "Cargando datos de BigQuery…" llevan el loader de la marca (la O gira
+   y salen las ondas de color). Los de error no.
+   ══════════════════════════════════════════════════════ */
+.ct .estado:not(.error),
+.tr .tr-estado:not(.error) { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-12) 0; text-align: center; color: var(--text-2); }
+.ct .estado:not(.error)::before,
+.tr .tr-estado:not(.error)::before { content: ""; width: 64px; height: 64px;
+  background: url("../omnic/omnic-loader.svg") center / contain no-repeat; }

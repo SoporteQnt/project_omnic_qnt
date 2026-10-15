@@ -646,7 +646,7 @@ function cargarTablero(refrescar) {
       if (!ok || j.error) throw new Error(j.error || 'Respuesta inválida');
       DATOS = j; iniciar();
     })
-    .catch(e => { app.innerHTML = '<p class="tr-estado">No se pudieron cargar los datos: ' + String(e.message).replace(/</g, '&lt;') + '. Revisa la conexión con BigQuery y recarga la página.</p>'; });
+    .catch(e => { app.innerHTML = '<p class="tr-estado error">No se pudieron cargar los datos: ' + String(e.message).replace(/</g, '&lt;') + '. Revisa la conexión con BigQuery y recarga la página.</p>'; });
 }
 /* Actualizar embudo: mismo proceso que el botón de Positivos (CDR de hoy →
    Embudos_Robot_Advanced → Robot_Saludo_Dia). Al terminar se recarga la página. */

@@ -5,7 +5,7 @@
 
    Estados (se ponen en el contenedor .omnic-logo-wrap):
      .is-collapsed  → sidebar colapsado: queda solo la burbuja (isotipo)
-     .is-loading    → ondas de canales en bucle (cargando datos)
+     .is-loading    → la O gira y salen ondas de canales (cargando datos)
      .is-ping       → una sola onda + pulso de la cola (llegó una conversación)
    ========================================================================= */
 
@@ -55,19 +55,15 @@
   100% { opacity: 0;  transform: scale(2.3); }
 }
 
-/* ---------- Pulso de la cola (azul y rojo) ---------- */
-.omnic-logo .o-blue { transform-box: fill-box; transform-origin: left bottom; }
-.omnic-logo .o-red  { transform-box: fill-box; transform-origin: left top; }
-.is-ping .o-blue, .is-loading .o-blue { animation: omnic-tail 1.6s var(--ease-in-out, ease-in-out) 1; }
-.is-ping .o-red,  .is-loading .o-red  { animation: omnic-tail 1.6s var(--ease-in-out, ease-in-out) .1s 1; }
-.is-loading .o-blue, .is-loading .o-red { animation-iteration-count: infinite; }
-@keyframes omnic-tail {
-  0%, 40%, 100% { transform: scale(1); }
-  20%           { transform: scale(1.1); }
-}
+/* ---------- La O gira como spinner (cargando) y late (ping) ---------- */
+.omnic-logo .o-mark { transform-box: fill-box; transform-origin: center; }
+.is-loading .o-mark { animation: omnic-spin 1.2s cubic-bezier(.5,.1,.5,.9) infinite; }
+.is-ping .o-mark { animation: omnic-beat 600ms var(--ease-in-out, ease-in-out) 1; }
+@keyframes omnic-spin { to { transform: rotate(360deg); } }
+@keyframes omnic-beat { 0%, 100% { transform: scale(1); } 40% { transform: scale(1.08); } }
 
 @media (prefers-reduced-motion: reduce) {
   .omnic-logo-wrap, .omnic-logo .o-rest, .omnic-logo .o-dot { transition: none; }
-  .omnic-logo .o-wave, .omnic-logo .o-blue, .omnic-logo .o-red { animation: none !important; }
+  .omnic-logo .o-wave, .omnic-logo .o-mark { animation: none !important; }
   .is-loading .o-wave:first-of-type { opacity: .5; }
 }

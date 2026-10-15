@@ -195,6 +195,30 @@
 <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js"></script>
 <script>
+// Logo del menú como indicador de carga (guía Omnic: .is-loading + .has-waves):
+// la O gira y salen las ondas mientras una consulta tarda más de 400 ms.
+// El log en vivo se consulta cada pocos segundos y no cuenta.
+(function () {
+    const logo = document.getElementById('omnicLogo');
+    if (!logo || !window.fetch) return;
+    const IGNORAR = ['/api/recent_logs'];
+    let pendientes = 0, encender = null, apagar = null;
+    const original = window.fetch;
+    window.fetch = function (recurso) {
+        const url = typeof recurso === 'string' ? recurso : (recurso && recurso.url) || '';
+        if (IGNORAR.some(u => url.indexOf(u) !== -1)) return original.apply(this, arguments);
+        pendientes++;
+        clearTimeout(apagar);
+        if (!encender) encender = setTimeout(() => logo.classList.add('has-waves', 'is-loading'), 400);
+        return original.apply(this, arguments).finally(() => {
+            if (--pendientes > 0) return;
+            pendientes = 0;
+            clearTimeout(encender); encender = null;
+            apagar = setTimeout(() => logo.classList.remove('is-loading'), 300);
+        });
+    };
+})();
+
 (function() {
     const sidebar = document.getElementById('sidebar');
     const toggle = document.getElementById('menuToggle');

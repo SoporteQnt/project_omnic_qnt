@@ -27,6 +27,10 @@
                       width: min(80%, 460px); height: auto; overflow: visible; position: relative; }
         .intro-logo .ink { stroke: #000; fill: none; stroke-width: 19; stroke-linecap: butt; }
         .logo-fijo { width: min(70%, 380px); height: auto; display: none; }
+        .intro-tag { position: relative; margin-top: calc(-1 * var(--sp-4)); font-size: var(--fs-md); color: var(--text-2);
+                     letter-spacing: .32em; text-transform: uppercase; font-weight: var(--fw-semibold); }
+        .intro-tag b { color: #000; font-weight: var(--fw-black); }
+        .sin-animacion .intro-tag { opacity: 1; }
         .sin-animacion .intro-logo { display: none; }
         .sin-animacion .logo-fijo { display: block; }
         .marca .lema { position: relative; display: grid; gap: var(--sp-2); max-width: 460px; }
@@ -75,6 +79,7 @@
 <main class="login" id="login">
     <section class="marca" aria-label="Omnic">
         {% include '_omnic_intro.svg' %}
+        <div class="intro-tag" id="introTag">omnicanalidad · by <b>QNT</b></div>
         <img class="logo-fijo" src="{{ url_for('static', filename='omnic/logos/omnic-color.svg') }}" alt="Omnic">
         <div class="lema">
             <h1>Plataforma omnicanal de QNT</h1>
@@ -142,8 +147,9 @@
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 <script>
-// Intro QNT → Omnic (del paquete de marca). Corre una vez por sesión del navegador;
-// sin GSAP o con movimiento reducido se muestra el logo fijo.
+// Transición completa QNT ↔ Omnic (omnic-transicion-preview del paquete de marca): la Q se
+// cierra en la O, la n viaja, aparecen la m y la c, salen las ondas y el lema; luego vuelve
+// a QNT y repite en bucle. Sin GSAP o con movimiento reducido se muestra el logo fijo.
 (function () {
     const raiz = document.getElementById('login');
     const listo = () => raiz.classList.add('listo');
@@ -151,25 +157,34 @@
     const q = s => document.querySelector('#introLogo ' + s);
     const c = q('#c'), cL = c.getTotalLength();
     c.style.strokeDasharray = cL; c.style.strokeDashoffset = cL;
+    ['#arcBlue', '#arcRed'].forEach(id => { const el = q(id), L = el.getTotalLength(); el.style.strokeDasharray = L; el.style.strokeDashoffset = L; });
     gsap.set(q('#word'), { x: 133.1 });
+    gsap.set('#introTag', { opacity: 0, y: 8 });
     const move = { duration: 1.1, ease: 'power3.inOut' };
-    const tl = gsap.timeline({ paused: true, onComplete: listo });
+    const tl = gsap.timeline({ paused: true });
     tl.to({}, { duration: .6 })
       .to(q('#tRestP'), { scaleX: 0, scaleY: .7, opacity: 0, svgOrigin: '265.75 64', duration: .4, ease: 'power2.in' }, .6)
       .to(q('#word'), { x: 0, ...move }, .9)
       .to(q('#n'), { x: 186.8, ...move }, .9)
       .to(q('#stem'), { attr: { x: 444.7, height: 98.65 }, ...move }, .9)
       .to(q('#dot'), { attr: { x: 444.7, y: 9, height: 19 }, duration: 1.1, ease: 'back.inOut(1.4)' }, .9)
-      .to(q('#blue'), { scale: 1.08, svgOrigin: '80.3 103.1', duration: .25, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 1.25)
-      .to(q('#red'), { scale: 1.08, svgOrigin: '114.2 104', duration: .25, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 1.35)
+      .to(q('#blue'), { scale: 0, opacity: 0, svgOrigin: '113.6 103.5', duration: .45, ease: 'power2.in' }, 1.0)
+      .to(q('#red'), { scale: 0, opacity: 0, svgOrigin: '113.6 103.5', duration: .45, ease: 'power2.in' }, 1.0)
+      .to(q('#qPath'), { opacity: 0, duration: .35, ease: 'none' }, 1.2)
+      .to(q('#oRing'), { opacity: 1, duration: .35, ease: 'none' }, 1.2)
+      .to(q('#arcBlue'), { strokeDashoffset: 0, duration: .5, ease: 'power2.out' }, 1.4)
+      .to(q('#arcRed'), { strokeDashoffset: 0, duration: .5, ease: 'power2.out' }, 1.4)
       .to(q('#mWipe'), { attr: { width: 182 }, duration: .8, ease: 'power2.out' }, 1.75)
       .to(q('#c'), { strokeDashoffset: 0, duration: .7, ease: 'power2.out' }, 1.95)
       .fromTo(document.querySelectorAll('#introLogo .wave'), { attr: { r: 69 }, opacity: .9 },
-              { attr: { r: 175 }, opacity: 0, immediateRender: false, duration: 1.2, stagger: .18, ease: 'power1.out' }, 2.55);
-    let vista = false;
-    try { vista = sessionStorage.getItem('omnic_intro') === '1'; sessionStorage.setItem('omnic_intro', '1'); } catch (e) {}
-    if (vista || matchMedia('(prefers-reduced-motion: reduce)').matches) { tl.progress(1); listo(); }
-    else gsap.delayedCall(.3, () => tl.play());
+              { attr: { r: 175 }, opacity: 0, immediateRender: false, duration: 1.2, stagger: .18, ease: 'power1.out' }, 2.55)
+      .to('#introTag', { opacity: 1, y: 0, duration: .6, ease: 'power2.out' }, 2.7)
+      .to({}, { duration: .3 });
+    // Bucle: Omnic se queda 1,6 s, vuelve a QNT, espera y otra vez.
+    tl.eventCallback('onComplete', () => { listo(); gsap.delayedCall(1.6, () => tl.reverse()); });
+    tl.eventCallback('onReverseComplete', () => gsap.delayedCall(1.6, () => tl.play()));
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { tl.progress(1).pause(); listo(); }
+    else gsap.delayedCall(.4, () => tl.play());
 })();
 </script>
 </body>
