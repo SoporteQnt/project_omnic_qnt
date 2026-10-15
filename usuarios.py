@@ -45,8 +45,8 @@ PREFIJOS_LIBRES = ("/static/",)
 # Comercial: solo GET de estas rutas (páginas de tableros y positivos, y las
 # APIs de lectura que esas páginas llaman).
 RUTAS_COMERCIAL = {
-    # Tablero (inicio)
-    "/", "/api/dashboard", "/api/recent_logs",
+    # Inicio y Campañas en vivo (el tablero que antes era el inicio)
+    "/", "/campanas-en-vivo", "/api/dashboard", "/api/recent_logs",
     # Positivos
     "/positivos", "/positivos/descargar",
     "/api/positivos/cargues", "/api/positivos/operaciones",
@@ -74,7 +74,7 @@ PREFIJOS_DESCARGAS = ("/downloads/",)
 CANALES = [
     ("usuarios", ("/login", "/logout", "/usuarios", "/registro", RUTA_CAMBIAR_CLAVE)),
     ("positivos", ("/positivos", "/api/positivos")),
-    ("dashboards", ("/dashboards", "/api/dashboards", "/api/dashboard", "/api/recent_logs",
+    ("dashboards", ("/dashboards", "/api/dashboards", "/api/dashboard", "/api/recent_logs", "/campanas-en-vivo",
                     "/ivr/dashboard", "/api/ivr/dashboard", "/tablero-robots",
                     "/api/tablero-robots", "/gastos-wolkvox", "/api/gastos-wolkvox")),
     ("sms", ("/config-sms", "/config-mensajes", "/api/sms", "/sms")),

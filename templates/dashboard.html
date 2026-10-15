@@ -8,9 +8,9 @@
 <style>
   /* Estados con la paleta de estado (siempre con su etiqueta, nunca solo color). */
   .ds {
-    --surface-1: #fcfcfb; --ink-1: #0b0b0b; --ink-2: #52514e; --ink-muted: #898781;
-    --grid: #e1e0d9; --axis: #c3c2b7;
-    --e-entregado: #0ca30c; --e-fallido: #d03b3b; --e-pendiente: #fab219; --e-sin-reporte: #c3c2b7;
+    --surface-1: var(--surface); --ink-1: var(--text); --ink-2: var(--text-2); --ink-muted: var(--text-3);
+    --grid: var(--border); --axis: var(--border-strong);
+    --e-entregado: var(--success-fg); --e-fallido: var(--danger-fg); --e-pendiente: #eda100; --e-sin-reporte: var(--n-300);
     color: var(--ink-1);
   }
   .content-wrapper { min-width: 0; }  /* que las tablas anchas no estiren la página */
@@ -20,18 +20,18 @@
   .ds-presets { display: flex; gap: 6px; flex-wrap: wrap; }
   .ds-presets .btn.activo { background: var(--primary); color: #fff; border-color: var(--primary); }
   .ds-estado { font-size: .78rem; color: var(--ink-muted); margin-left: auto; text-align: right; }
-  .ds-aviso { background: #fff8e6; border: 1px solid #f3d27a; border-radius: 10px; padding: 10px 14px; font-size: .85rem; margin-bottom: 16px; }
-  .ds-aviso.error { background: #fdecec; border-color: #f0a8a8; }
+  .ds-aviso { background: var(--warning-bg); border: 1px solid var(--warning-border); border-radius: var(--r-md); padding: 10px 14px; font-size: .85rem; margin-bottom: 16px; }
+  .ds-aviso.error { background: var(--danger-bg); border-color: var(--danger-border); }
   .ds-hero { display: grid; grid-template-columns: minmax(240px, 1fr) 3fr; gap: 16px; margin-bottom: 16px; }
   .ds-hero > *, .ds-grid2 > * { min-width: 0; }
-  .ds-card { min-width: 0; background: var(--surface-1); border: 1px solid rgba(11,11,11,.10); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+  .ds-card { min-width: 0; background: var(--surface-1); border: 1px solid rgba(11,11,11,.10); border-radius: var(--r-md); padding: 16px 18px; margin-bottom: 16px; }
   .ds-grid2 .ds-card, .ds-hero .ds-card { margin-bottom: 0; }
   .ds-card h3 { font-size: .95rem; font-weight: 700; margin: 0 0 4px; }
   .ds-sub { font-size: .78rem; color: var(--ink-2); margin-bottom: 10px; }
   .ds-hero-num { font-size: 56px; font-weight: 700; line-height: 1; }
   .ds-hero-lbl { font-size: .85rem; color: var(--ink-2); margin-top: 6px; }
   .ds-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-  .ds-tile { border: 1px solid rgba(11,11,11,.08); border-radius: 10px; padding: 10px 12px; background: #fff; }
+  .ds-tile { border: 1px solid rgba(11,11,11,.08); border-radius: var(--r-md); padding: 10px 12px; background: var(--surface); }
   .ds-tile .v { font-size: 1.4rem; font-weight: 700; line-height: 1.15; }
   .ds-tile .l { font-size: .75rem; color: var(--ink-2); }
   .ds-tile .s { font-size: .72rem; color: var(--ink-muted); }
@@ -42,7 +42,7 @@
   .ds-tabla { width: 100%; font-size: .8rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .ds-tabla th { text-align: left; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--grid); padding: 6px 8px; white-space: nowrap; position: sticky; top: 0; background: var(--surface-1); }
   .ds-tabla th.ordenable { cursor: pointer; }
-  .ds-tabla td { border-bottom: 1px solid #f0efec; padding: 5px 8px; white-space: nowrap; }
+  .ds-tabla td { border-bottom: 1px solid var(--surface-2); padding: 5px 8px; white-space: nowrap; }
   .ds-tabla td.texto { white-space: normal; min-width: 240px; max-width: 420px; color: var(--ink-2); }
   .ds-tabla .n { text-align: right; }
   .ds-scroll { overflow-x: auto; max-height: 480px; overflow-y: auto; }
@@ -89,7 +89,7 @@
   <div class="ds-aviso" id="avisoVentanas" style="display:none;"></div>
   <div class="ds-aviso" id="avisoSinDatos" style="display:none;"></div>
 
-  <div class="ds-hero">
+  <div class="ds-hero franja-kpis">
     <div class="ds-card">
       <h3>Tasa de entrega</h3>
       <div class="ds-sub">Entregados sobre los SMS enviados</div>
@@ -164,6 +164,7 @@
 
 {% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="{{ url_for('static', filename='omnic/graficas.js') }}"></script>
 {% raw %}
 <script>
 (function () {
@@ -283,7 +284,7 @@
       })) },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { display: false }, tooltip: { backgroundColor: '#0b0b0b', padding: 10, usePointStyle: true,
+        plugins: { legend: { display: false }, tooltip: { backgroundColor: '#14181D', padding: 10, usePointStyle: true,
           callbacks: { label: c => ` ${c.dataset.label}: ${num(c.raw)}`, footer: items => `Total: ${num(horas[items[0].dataIndex].total)} SMS` } } },
         scales: {
           x: { stacked: true, grid: { display: false }, border: { color: C.eje }, ticks: { color: C.muted, maxRotation: 0, autoSkip: true } },

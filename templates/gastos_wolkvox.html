@@ -20,9 +20,9 @@
 
   /* Uso diario: paleta categórica de referencia (orden fijo por servicio). */
   .gw-viz {
-    --serie-tts: #2a78d6; --serie-ivr: #eb6834; --serie-asr: #1baf7a;
+    --serie-tts: #007FBC; --serie-ivr: #eb6834; --serie-asr: #1baf7a;
     --serie-sms: #eda100; --serie-nlp: #e87ba4; --serie-fijos: #008300;
-    --superficie: #ffffff; --grilla: #eceef3; --eje: #8890A8;
+    --superficie: var(--surface); --grilla: var(--border); --eje: var(--text-3);
   }
   .gw-cabecera { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; margin-bottom: 8px; }
   .gw-cabecera .nota { font-size: .8rem; color: var(--text-muted); max-width: 640px; }
@@ -35,9 +35,9 @@
   .gw-grafico text { font-size: 11px; fill: var(--eje); font-variant-numeric: tabular-nums; }
   .gw-grafico .seg { stroke: var(--superficie); stroke-width: 1; }
   .gw-grafico .zona { fill: transparent; cursor: default; }
-  .gw-grafico .zona:hover, .gw-grafico .zona.activa { fill: rgba(28,35,51,.05); }
+  .gw-grafico .zona:hover, .gw-grafico .zona.activa { fill: rgba(20,24,29,.05); }
   .gw-tooltip { position: fixed; pointer-events: none; background: var(--text-primary); color: #fff; font-size: .8rem; padding: 8px 10px;
-                border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; z-index: 1000; min-width: 200px; }
+                border-radius: var(--r-md); box-shadow: var(--shadow-md); display: none; z-index: 1000; min-width: 200px; }
   .gw-tooltip .fila { display: flex; align-items: center; gap: 6px; }
   .gw-tooltip .fila .num { margin-left: auto; padding-left: 12px; font-variant-numeric: tabular-nums; }
   .gw-tooltip .tot { border-top: 1px solid rgba(255,255,255,.25); margin-top: 4px; padding-top: 4px; font-weight: 700; }

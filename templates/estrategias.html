@@ -10,17 +10,17 @@
 {% block contacto_css %}
 <style>
 .ct .panel { grid-template-columns: minmax(0, 1fr); }
-.ct .filter input[type=date] { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.ct .filter input[type=date] { font: inherit; height: var(--control-h); padding: 0 var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); }
 .ct .aviso { padding: 10px 14px; border-radius: 8px; font-size: 13.5px; }
-.ct .aviso.falta { background: #fde8e8; color: #8a1c1c; }
-.ct .aviso.sobra { background: #eaf2fd; color: #12305f; }
-.ct .filter input[type=number] { font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); width: 110px; }
+.ct .aviso.falta { background: var(--danger-bg); color: var(--danger-fg); }
+.ct .aviso.sobra { background: var(--primary-50); color: var(--primary-700); }
+.ct .filter input[type=number] { font: inherit; height: var(--control-h); padding: 0 var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); width: 110px; }
 .ct .multi { position: relative; }
-.ct .multi summary { list-style: none; cursor: pointer; padding: 7px 30px 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); min-width: 200px; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct .multi summary { list-style: none; cursor: pointer; height: var(--control-h); line-height: calc(var(--control-h) - 2px); padding: 0 30px 0 var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); min-width: 200px; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ct .multi summary::-webkit-details-marker { display: none; }
-.ct .multi summary::after { content: '▾'; position: absolute; right: 10px; top: 7px; color: var(--ink-3); }
-.ct .multi .caja { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); padding: 8px; width: 300px; max-height: 340px; overflow: auto; display: grid; gap: 2px; }
-.ct .multi .caja input[type=search] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px; }
+.ct .multi summary::after { content: '▾'; position: absolute; right: 10px; top: 0; line-height: var(--control-h); color: var(--ink-3); }
+.ct .multi .caja { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-md); padding: var(--sp-2); width: 300px; max-height: 340px; overflow: auto; display: grid; gap: 2px; }
+.ct .multi .caja input[type=search] { font: inherit; height: var(--control-h-sm); padding: 0 var(--sp-2); border: 1px solid var(--border-strong); border-radius: var(--r-md); margin-bottom: 6px; }
 .ct .multi .caja label { display: flex; gap: 8px; align-items: center; font-size: 13px; text-transform: none; letter-spacing: 0; color: var(--ink); font-weight: 400; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
 .ct .multi .caja label:hover { background: var(--surface-2); }
 .ct .multi .caja label span.n { margin-left: auto; color: var(--ink-3); font-variant-numeric: tabular-nums; font-size: 12px; }
@@ -34,7 +34,7 @@
 .ct .opcional { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--ink-3); font-weight: 600; }
 
 .ct table.cuart tbody tr { cursor: pointer; }
-.ct table.cuart tbody tr.sel td { background: #eaf2fd; }
+.ct table.cuart tbody tr.sel td { background: var(--primary-50); }
 .ct table.cuart tbody tr.sel td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
 .ct table.cuart tbody tr.vacio { cursor: default; color: var(--ink-3); }
 .ct table.cuart tbody tr.vacio td { background: transparent !important; }
@@ -46,7 +46,7 @@
 .ct .estr { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .ct .estr button { font: inherit; text-align: left; display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); cursor: pointer; position: relative; }
 .ct .estr button:hover { border-color: var(--accent); }
-.ct .estr button[aria-pressed="true"] { border-color: var(--accent); background: #eaf2fd; box-shadow: inset 0 0 0 1px var(--accent); }
+.ct .estr button[aria-pressed="true"] { border-color: var(--accent); background: var(--primary-50); box-shadow: inset 0 0 0 1px var(--accent); }
 .ct .estr button[disabled] { opacity: .5; cursor: not-allowed; }
 .ct .estr .t { font-weight: 600; padding-right: 26px; }
 .ct .estr .chk { position: absolute; right: 12px; top: 12px; width: 18px; height: 18px; border: 1.5px solid var(--ink-3); border-radius: 4px; display: grid; place-items: center; font-size: 11px; color: #fff; }
@@ -63,7 +63,7 @@
 .ct .tabs button { font: 600 13px inherit; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-2); cursor: pointer; }
 .ct .tabs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .ct #q-panel { min-width: 0; display: grid; gap: 10px; }
-.ct pre.sql { max-width: 100%; background: #0f1724; color: #e6edf6; border-radius: 6px; padding: 14px; font-size: 12px; line-height: 1.45; max-height: 420px; overflow: auto; white-space: pre; margin: 0; }
+.ct pre.sql { max-width: 100%; background: var(--n-900); color: var(--n-100); font-family: var(--font-mono); border-radius: var(--r-md); padding: 14px; font-size: 12px; line-height: 1.45; max-height: 420px; overflow: auto; white-space: pre; margin: 0; }
 .ct .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .ct .chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
 .ct details.detalle > summary { cursor: pointer; font-weight: 600; font-size: 15px; list-style: none; display: flex; gap: 8px; align-items: center; }

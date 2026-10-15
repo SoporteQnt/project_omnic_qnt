@@ -213,6 +213,14 @@ def _endpoint_actual():
 
 @app.route("/")
 def index():
+    """Inicio: resumen del día por canal. Los datos los trae la página desde las
+    APIs de cada tablero (no consulta nada aquí)."""
+    return render_template("inicio.html")
+
+
+@app.route("/campanas-en-vivo")
+def campanas_en_vivo_pagina():
+    """Antes era el inicio: campañas de Wolkvox de hoy, servidores y llamadas por minuto."""
     stats = get_dashboard_data()
     return render_template("index.html", **stats)
 
