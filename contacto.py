@@ -1,0 +1,1604 @@
+"""
+contacto.py — Datos de la sección "Contacto" (Diario, Gráficas, Clientes, Alertas).
+
+Fuentes (solo las de las consultas de negocio que entregó el equipo):
+  - SalesForce.Gestion_Oportunidad__c + SalesForce.User_RBK__c: gestiones.
+    Fecha_Gestion__c viene en UTC; todo se pasa a hora Colombia (una gestión a
+    las 8 p. m. queda en su mismo día, con hora 20).
+  - Campanas.Campanas_intradia (mes en curso) o
+    Tablas_Mensuales.Campanas_intradia_AAAA_MM (meses cerrados).
+  - Tablas_Reporteria.Intradia_Prog_Rebancarizacion (o su copia mensual):
+    clientes que se excluyen.
+  - Tablas_Reporteria.Recaudo_Dias_Habiles_2, Cierres_Dias_Habiles y
+    Contactos_Dias_Habiles: gráficas, día a día por día hábil. También dan
+    "cómo iba" cada mes a los mismos días hábiles del cierre.
+  - Ventas: intradía de cada mes.
+
+Tipo de contacto (una fila por contacto × día: la última gestión contactada del día):
+  - el primer día del mes en que se contactó al cliente es Nuevo_Localizado
+    (si su Fecha_Primer_contacto es de este mes) o Contacto_Mes (si es anterior);
+  - los demás días son Recontacto_Mes.
+  El contacto del mes y su cruce con otros meses a los mismos días del cierre
+  salen de Contactos_Dias_Habiles.
+
+Ventas = acuerdos: cada Fecha_Acuerdo_de_Pago__c_1 no nula cuenta 1 en su fecha
+(sin importar el pago). Cierres = pagos. Recaudo = valor de los pagos
+(Recaudo_Dias_Habiles_2). Embudo por Estado_Contacto_Inicio_Mes: contactados →
+ventas → cierres (ventas con pago en el mes: Recaudo_Mes_Actual > 0) → recaudo de
+esos pagos. Recaudo_Dias_Habiles_2 no trae el cliente, así que por estado el
+recaudo sale del intradía; el total del mes, de Recaudo_Dias_Habiles_2.
+
+Fotos diarias: Temporal.Contacto_Foto_Diaria guarda, al cierre de cada día, las
+filas de ese día tal como quedaron. Los días con foto se leen de ahí para que no
+se muevan si el cliente cambia de operador o sale del intradía.
+
+Días hábiles: lunes a sábado sin festivos de Colombia. Las comparaciones entre
+meses se hacen con los mismos días hábiles que faltan para el cierre.
+
+Sin Flask: el cliente de BigQuery llega como parámetro.
+"""
+
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+
+P = "capable-arbor-209819"
+TZ = "America/Bogota"
+TABLA_FOTO = f"{P}.Temporal.Contacto_Foto_Diaria"
+
+# Operado_Por__c que no cuentan en ninguna vista.
+OPERADORES_PROHIBIDOS = (
+    "GENNIALS_BPO_CD", "GRADUADOS", "MORACERO_CD", "MORACERO_CD2", "MORACERO_CD3", "MORA_CERO_CD3",
+    "FALLECIDOS", "QNT_FALLECIDOS", "QNT_OPERADOR_ESPECIAL", "VENTAS_TERCEROSJUD", "VENTA_TERCEROSJUD",
+)
+# Únicos Operado_Por__c que se clasifican como EXTERNOS (con las dos escrituras de HELLO BPO).
+OPERADORES_EXTERNOS = ("QNT_COBRO", "AVALOGIC", "HELLO BPO", "HELLO_BPO", "VICBRA", "GENNIALS_BPO", "GENNIALS_BPO_2",
+                       "ALVIA_TECH", "SATELITE_1")
+
+GRUPOS = ("RBK", "JURIDICO", "RECAUDO", "MANTENIMIENTO", "DIGITAL", "EXTERNOS", "OTROS")
+TIPOS = ("Nuevo_Localizado", "Contacto_Mes", "Recontacto_Mes")
+ESTADOS_CONTACTADO = ("CLIENTE CONTACTADO", "CLIENTE_CONTACTADO")  # comparados con UPPER(TRIM())
+ESTADOS_INICIO = ("LOCALIZADO", "NO_LOCALIZADO", "PERDIDO")
+MESES_PARA_PERDERSE = 6  # sin contacto en 6 meses el cliente pasa a PERDIDO
+
+# Umbrales de las alertas (variación contra la referencia).
+UMBRAL_CRITICO = -0.15
+UMBRAL_ATENCION = -0.05
+UMBRAL_BUENO = 0.05
+
+COLUMNAS_FOTO = [
+    ("Fecha_Gestion", "DATE"), ("Fecha_Gestion_Col", "DATETIME"), ("Hora", "INT64"),
+    ("Contacto__c", "STRING"), ("User_RBK__c", "STRING"), ("Name", "STRING"),
+    ("Estado_Contacto__c", "STRING"), ("OPERADOR", "STRING"), ("Operado_Por__c", "STRING"),
+    ("Fecha_Primer_contacto", "DATE"), ("Primera_Fecha_Gestion_Mes", "DATE"),
+    ("Entidad_principal", "STRING"), ("Saldo_Capital_cliente", "FLOAT64"),
+    ("Nivel_t", "STRING"), ("Nivel_p", "STRING"), ("Hora_Recomendado", "STRING"),
+    ("Dia_Recomendado", "STRING"), ("Telefono_1", "STRING"), ("Telefono_2", "STRING"),
+    ("Num_Barridos_mes", "INT64"), ("Tipo_Contacto", "STRING"),
+]
+_NOMBRES_FOTO = ", ".join(c for c, _ in COLUMNAS_FOTO)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Fechas y días hábiles
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _es_festivo(dia: date) -> bool:
+    import holidays
+    return dia in holidays.country_holidays("CO", years=[dia.year])
+
+
+def inicio_mes(mes: str) -> date:
+    return date(int(mes[:4]), int(mes[5:7]), 1)
+
+
+def fin_mes(mes: str) -> date:
+    ini = inicio_mes(mes)
+    sig = date(ini.year + (ini.month == 12), ini.month % 12 + 1, 1)
+    return sig - timedelta(days=1)
+
+
+def mes_de(dia: date) -> str:
+    return dia.strftime("%Y-%m")
+
+
+def mes_anterior(mes: str) -> str:
+    return mes_de(inicio_mes(mes) - timedelta(days=1))
+
+
+def mes_menos(mes: str, n: int) -> str:
+    for _ in range(n):
+        mes = mes_anterior(mes)
+    return mes
+
+
+def meses_del_anio(hoy: date) -> list:
+    return [f"{hoy.year}-{m:02d}" for m in range(1, hoy.month + 1)]
+
+
+def dias_habiles(mes: str, festivo=None) -> list:
+    """Lunes a sábado que no son festivo de Colombia."""
+    festivo = festivo or _es_festivo
+    dia, fin, salida = inicio_mes(mes), fin_mes(mes), []
+    while dia <= fin:
+        if dia.weekday() != 6 and not festivo(dia):
+            salida.append(dia)
+        dia += timedelta(days=1)
+    return salida
+
+
+def posicion_habil(habiles: list, fecha: date) -> int:
+    """Cuántos días hábiles del mes van hasta 'fecha' (incluida)."""
+    return sum(1 for d in habiles if d <= fecha)
+
+
+def fecha_con_mismos_restantes(habiles: list, restantes: int):
+    """Día hábil de otro mes al que le faltan 'restantes' días hábiles para cerrar."""
+    k = len(habiles) - restantes
+    if k < 1:
+        return None
+    return habiles[min(k, len(habiles)) - 1]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SQL
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _lista(valores) -> str:
+    return ", ".join("'" + v.replace("'", "\\'") + "'" for v in valores)
+
+
+def sql_grupo(col: str) -> str:
+    u = f"UPPER({col})"
+    return f"""CASE
+            WHEN {u} LIKE '%RBK%' THEN 'RBK'
+            WHEN {u} = 'QNT_JUD' OR {u} LIKE '%JURID%' THEN 'JURIDICO'
+            WHEN {u} LIKE '%RECAUDO%' THEN 'RECAUDO'
+            WHEN {u} LIKE '%MANTENIMIENTO%' THEN 'MANTENIMIENTO'
+            WHEN {u} LIKE '%DIGITAL%' THEN 'DIGITAL'
+            WHEN {u} LIKE '%PAZ%' THEN 'OTROS'
+            WHEN {u} LIKE '%GRADUAD%' THEN 'OTROS'
+            WHEN {u} LIKE '%FALLE%' THEN 'OTROS'
+            WHEN {u} LIKE '%CD%' THEN 'OTROS'
+            WHEN {u} LIKE '%OPERADOR_ESPEC%' THEN 'OTROS'
+            WHEN {u} LIKE '%PERSONA%' THEN 'OTROS'
+            WHEN {u} IN ({_lista(OPERADORES_EXTERNOS)}) THEN 'EXTERNOS'
+            ELSE 'OTROS'
+        END"""
+
+
+def sql_permitido(col: str) -> str:
+    return f"IFNULL({col}, '') NOT IN ({_lista(OPERADORES_PROHIBIDOS)})"
+
+
+def sql_contactado(col: str) -> str:
+    return f"UPPER(TRIM({col})) IN ({_lista(ESTADOS_CONTACTADO)})"
+
+
+def sql_campanas_unicas(intradia: str) -> str:
+    """Una fila por cliente del intradía."""
+    return f"""SELECT * EXCEPT(rn) FROM (
+        SELECT c.*, ROW_NUMBER() OVER (PARTITION BY c.Contacto__c ORDER BY c.Contacto__c) AS rn
+        FROM {intradia} c
+    ) WHERE rn = 1"""
+
+
+def _rango_ts(col: str, desde: date, hasta_excl: date) -> str:
+    return (f"{col} >= TIMESTAMP('{desde.isoformat()}', '{TZ}') "
+            f"AND {col} < TIMESTAMP('{hasta_excl.isoformat()}', '{TZ}')")
+
+
+def _excluir(rebanca) -> str:
+    if rebanca:
+        return f"SELECT DISTINCT Contacto__c FROM {rebanca}"
+    return "SELECT CAST(NULL AS STRING) AS Contacto__c LIMIT 0"
+
+
+def sql_filas(intradia: str, rebanca, desde: date, hasta_excl: date) -> str:
+    """Una fila por contacto × día (la última gestión contactada del día), con su
+    tipo (consulta del equipo, con la fecha en hora Colombia)."""
+    d = desde.isoformat()
+    tipo = f"""CASE
+        WHEN Fecha_Primer_contacto >= DATE '{d}' AND Fecha_Gestion = Primera_Fecha_Gestion_Mes THEN 'Nuevo_Localizado'
+        WHEN Fecha_Primer_contacto < DATE '{d}' AND Fecha_Gestion = Primera_Fecha_Gestion_Mes THEN 'Contacto_Mes'
+        ELSE 'Recontacto_Mes'
+    END AS Tipo_Contacto"""
+    return f"""
+WITH gestiones AS (
+    SELECT * FROM (
+        SELECT
+            g.Contacto__c,
+            DATE(g.Fecha_Gestion__c, '{TZ}') AS Fecha_Gestion,
+            DATETIME(g.Fecha_Gestion__c, '{TZ}') AS Fecha_Gestion_Col,
+            g.User_RBK__c,
+            u.Name,
+            g.Estado_Contacto__c,
+            ROW_NUMBER() OVER (
+                PARTITION BY g.Contacto__c, DATE(g.Fecha_Gestion__c, '{TZ}')
+                ORDER BY g.Fecha_Gestion__c DESC, g.User_RBK__c DESC
+            ) AS rn
+        FROM `{P}.SalesForce.Gestion_Oportunidad__c` g
+        LEFT JOIN `{P}.SalesForce.User_RBK__c` u ON u.Id = g.User_RBK__c
+        WHERE {sql_contactado('g.Estado_Contacto__c')}
+          AND {_rango_ts('g.Fecha_Gestion__c', desde, hasta_excl)}
+    )
+    WHERE rn = 1
+),
+primera_gestion_mes AS (
+    SELECT Contacto__c, MIN(Fecha_Gestion) AS Primera_Fecha_Gestion_Mes
+    FROM gestiones GROUP BY Contacto__c
+),
+campanas_unicas AS ({sql_campanas_unicas(intradia)}),
+excluir AS ({_excluir(rebanca)}),
+base AS (
+    SELECT
+        g.Fecha_Gestion, g.Fecha_Gestion_Col, EXTRACT(HOUR FROM g.Fecha_Gestion_Col) AS Hora,
+        g.Contacto__c, g.User_RBK__c, g.Name, g.Estado_Contacto__c,
+        {sql_grupo('c.Operado_Por__c')} AS OPERADOR,
+        c.Operado_Por__c,
+        DATE(c.Fecha_Primer_contacto, '{TZ}') AS Fecha_Primer_contacto,
+        p.Primera_Fecha_Gestion_Mes,
+        SAFE_CAST(c.Entidad_principal AS STRING) AS Entidad_principal,
+        SAFE_CAST(c.Saldo_Capital_cliente AS FLOAT64) AS Saldo_Capital_cliente,
+        SAFE_CAST(c.Nivel_t AS STRING) AS Nivel_t,
+        SAFE_CAST(c.Nivel_p AS STRING) AS Nivel_p,
+        SAFE_CAST(c.Hora_Recomendado AS STRING) AS Hora_Recomendado,
+        SAFE_CAST(c.Dia_Recomendado AS STRING) AS Dia_Recomendado,
+        SAFE_CAST(c.Telefono_1 AS STRING) AS Telefono_1,
+        SAFE_CAST(c.Telefono_2 AS STRING) AS Telefono_2,
+        SAFE_CAST(c.Num_Barridos_mes AS INT64) AS Num_Barridos_mes
+    FROM gestiones g
+    INNER JOIN primera_gestion_mes p ON g.Contacto__c = p.Contacto__c
+    INNER JOIN campanas_unicas c ON g.Contacto__c = c.Contacto__c
+    LEFT JOIN excluir e ON g.Contacto__c = e.Contacto__c
+    WHERE e.Contacto__c IS NULL
+      AND {sql_permitido('c.Operado_Por__c')}
+)
+SELECT
+    {_NOMBRES_FOTO.replace('Tipo_Contacto', tipo)}
+FROM base
+"""
+
+
+def sql_filas_con_fotos(intradia, rebanca, desde: date, hoy: date) -> str:
+    """Mes en curso: días anteriores a hoy desde la foto (si la hay), el resto en vivo.
+
+    Las fotos tomadas antes del ajuste de la consulta tienen varias filas por
+    contacto y día (una por asesor): se deja la última del día y conserva el tipo
+    único (Nuevo_Localizado/Contacto_Mes) si alguna de las filas lo tenía."""
+    vivo = sql_filas(intradia, rebanca, desde, hoy + timedelta(days=1))
+    return f"""
+WITH vivo AS (SELECT * FROM ({vivo})),
+foto AS (
+    -- El grupo se recalcula: las fotos guardan el de la clasificación vigente al tomarlas.
+    SELECT * EXCEPT(rn, tipo_unico) REPLACE(IFNULL(tipo_unico, 'Recontacto_Mes') AS Tipo_Contacto,
+                                            {sql_grupo('Operado_Por__c')} AS OPERADOR)
+    FROM (
+        SELECT {_NOMBRES_FOTO},
+            ROW_NUMBER() OVER (PARTITION BY Contacto__c, Fecha_Gestion
+                               ORDER BY Fecha_Gestion_Col DESC, User_RBK__c DESC) AS rn,
+            MAX(IF(Tipo_Contacto != 'Recontacto_Mes', Tipo_Contacto, NULL))
+                OVER (PARTITION BY Contacto__c, Fecha_Gestion) AS tipo_unico
+        FROM `{TABLA_FOTO}`
+        WHERE Fecha_Gestion BETWEEN DATE '{desde.isoformat()}' AND DATE_SUB(DATE '{hoy.isoformat()}', INTERVAL 1 DAY)
+    )
+    WHERE rn = 1
+),
+dias_foto AS (SELECT DISTINCT Fecha_Gestion FROM foto)
+SELECT {_NOMBRES_FOTO} FROM foto
+UNION ALL
+SELECT {_NOMBRES_FOTO} FROM vivo
+WHERE Fecha_Gestion NOT IN (SELECT Fecha_Gestion FROM dias_foto)
+"""
+
+
+def sql_agregado(filas_sql: str) -> str:
+    return f"""
+SELECT CAST(Fecha_Gestion AS STRING) f, Hora h, OPERADOR g, IFNULL(Operado_Por__c, '') o,
+       Tipo_Contacto t, COUNT(*) n
+FROM ({filas_sql})
+GROUP BY 1, 2, 3, 4, 5
+"""
+
+
+def sql_clientes(intradia, rebanca, desde: date, hasta_excl: date) -> str:
+    """Clientes del intradía por estado de localización (consulta del equipo)."""
+    return f"""
+WITH gestiones AS (
+    SELECT DISTINCT Contacto__c
+    FROM `{P}.SalesForce.Gestion_Oportunidad__c`
+    WHERE {sql_contactado('Estado_Contacto__c')}
+      AND {_rango_ts('Fecha_Gestion__c', desde, hasta_excl)}
+),
+excluir AS ({_excluir(rebanca)}),
+base AS (
+    SELECT c.Contacto__c, c.Operado_Por__c, c.localizado_historico AS Localizado_Historico,
+           {sql_grupo('c.Operado_Por__c')} AS OPERADOR
+    FROM ({sql_campanas_unicas(intradia)}) c
+    LEFT JOIN excluir e ON c.Contacto__c = e.Contacto__c
+    WHERE e.Contacto__c IS NULL
+      AND {sql_permitido('c.Operado_Por__c')}
+)
+SELECT
+    b.OPERADOR g,
+    IFNULL(b.Operado_Por__c, '') o,
+    COUNT(DISTINCT b.Contacto__c) total,
+    COUNT(DISTINCT IF(b.Localizado_Historico = 'LOCALIZADO', b.Contacto__c, NULL)) loc,
+    COUNT(DISTINCT IF(b.Localizado_Historico = 'LOCALIZADO' AND g.Contacto__c IS NOT NULL, b.Contacto__c, NULL)) loc_con,
+    COUNT(DISTINCT IF(b.Localizado_Historico = 'LOCALIZADO' AND g.Contacto__c IS NULL, b.Contacto__c, NULL)) loc_sin,
+    COUNT(DISTINCT IF(b.Localizado_Historico = 'NO_LOCALIZADO', b.Contacto__c, NULL)) no_loc,
+    COUNT(DISTINCT IF(b.Localizado_Historico = 'PERDIDO', b.Contacto__c, NULL)) perdidos
+FROM base b
+LEFT JOIN gestiones g ON b.Contacto__c = g.Contacto__c
+GROUP BY 1, 2
+"""
+
+
+def sql_semana_hora(intradia, rebanca, desde: date, hasta_excl: date) -> str:
+    """Gestiones y contactos por día de la semana y hora (Colombia)."""
+    return f"""
+WITH gestiones AS (
+    SELECT * FROM (
+        SELECT g.Contacto__c, g.Estado_Contacto__c,
+               DATETIME(g.Fecha_Gestion__c, '{TZ}') AS Fecha_Col,
+               ROW_NUMBER() OVER (
+                   PARTITION BY g.Contacto__c, DATE(g.Fecha_Gestion__c, '{TZ}'), g.User_RBK__c, UPPER(TRIM(g.Estado_Contacto__c))
+                   ORDER BY g.Fecha_Gestion__c
+               ) AS rn
+        FROM `{P}.SalesForce.Gestion_Oportunidad__c` g
+        WHERE {_rango_ts('g.Fecha_Gestion__c', desde, hasta_excl)}
+    )
+    WHERE rn = 1
+),
+excluir AS ({_excluir(rebanca)})
+SELECT
+    EXTRACT(DAYOFWEEK FROM g.Fecha_Col) d,
+    EXTRACT(HOUR FROM g.Fecha_Col) h,
+    {sql_grupo('c.Operado_Por__c')} g,
+    IFNULL(c.Operado_Por__c, '') o,
+    COUNT(*) ges,
+    COUNTIF({sql_contactado('g.Estado_Contacto__c')}) con
+FROM gestiones g
+INNER JOIN ({sql_campanas_unicas(intradia)}) c ON g.Contacto__c = c.Contacto__c
+LEFT JOIN excluir e ON g.Contacto__c = e.Contacto__c
+WHERE e.Contacto__c IS NULL
+  AND {sql_permitido('c.Operado_Por__c')}
+GROUP BY 1, 2, 3, 4
+"""
+
+
+def sql_graficas(anio: int) -> dict:
+    desde = f"{anio}-01"
+    return {
+        "recaudo": f"""
+SELECT mes m, dia_igual d, IFNULL(Operado_Por__c, '') o, {sql_grupo('Operado_Por__c')} g,
+       ROUND(SUM(Valor_Pagos)) v
+FROM `{P}.Tablas_Reporteria.Recaudo_Dias_Habiles_2`
+WHERE mes >= '{desde}' AND {sql_permitido('Operado_Por__c')}
+GROUP BY 1, 2, 3, 4""",
+        "cierres": f"""
+SELECT Mes m, Numero_Dia_Habil d, IFNULL(Operado_Por__c, '') o, {sql_grupo('Operado_Por__c')} g,
+       SUM(COALESCE(Cierres, 0)) v
+FROM `{P}.Tablas_Reporteria.Cierres_Dias_Habiles`
+WHERE Mes >= '{desde}' AND {sql_permitido('Operado_Por__c')}
+GROUP BY 1, 2, 3, 4""",
+        "contactos": f"""
+SELECT mes m, Numero_Dia_Habil d, IFNULL(Operado_Por__c, '') o, {sql_grupo('Operado_Por__c')} g,
+       SUM(Contactos) v
+FROM `{P}.Tablas_Reporteria.Contactos_Dias_Habiles`
+WHERE mes >= '{desde}' AND {sql_permitido('Operado_Por__c')}
+GROUP BY 1, 2, 3, 4""",
+    }
+
+
+def sql_ventas(intradia: str, desde: date, hasta_excl: date) -> str:
+    """Ventas (acuerdos) del intradía: cada Fecha_Acuerdo_de_Pago__c_1 no nula
+    del mes cuenta 1 en su fecha → f, g, o, n."""
+    return f"""
+SELECT SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) f, {sql_grupo('c.Operado_Por__c')} g,
+       IFNULL(c.Operado_Por__c, '') o, COUNT(*) n
+FROM ({sql_campanas_unicas(intradia)}) c
+WHERE c.Fecha_Acuerdo_de_Pago__c_1 IS NOT NULL
+  AND SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) >= '{desde.isoformat()}'
+  AND SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) < '{hasta_excl.isoformat()}'
+  AND {sql_permitido('c.Operado_Por__c')}
+GROUP BY 1, 2, 3
+"""
+
+
+def _sql_marcas(desde: date, hasta_excl: date) -> str:
+    """Columnas con las marcas del embudo de cada cliente del intradía."""
+    d, h = desde.isoformat(), hasta_excl.isoformat()
+    contactado = f"({_rango_ts('c.Fecha_Ultimo_contacto', desde, hasta_excl)})"
+    venta = (f"(SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) >= '{d}' "
+             f"AND SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) < '{h}')")
+    pagado = "(IFNULL(c.Recaudo_Mes_Actual, 0) > 0)"  # cierre = pago en el mes
+    return f"""IFNULL({contactado}, FALSE) AS con,
+        IFNULL({contactado} AND {venta}, FALSE) AS ven,
+        IFNULL({contactado} AND {venta} AND {pagado}, FALSE) AS cie,
+        IFNULL(c.Recaudo_Mes_Actual, 0) AS rec"""
+
+
+def sql_embudo(intradia, rebanca, desde: date, hasta_excl: date) -> str:
+    """Por grupo, operador y Estado_Contacto_Inicio_Mes: clientes, contactados en
+    el mes, ventas, cierres (venta con pago), recaudo y próximos a perderse
+    (último contacto hace MESES_PARA_PERDERSE meses, en ese mes)."""
+    prox = inicio_mes(mes_menos(mes_de(desde), MESES_PARA_PERDERSE))
+    prox_fin = fin_mes(mes_de(prox)) + timedelta(days=1)
+    return f"""
+WITH excluir AS ({_excluir(rebanca)}),
+base AS (
+    SELECT {sql_grupo('c.Operado_Por__c')} g, IFNULL(c.Operado_Por__c, '') o,
+           IFNULL(c.Estado_Contacto_Inicio_Mes, 'SIN_ESTADO') e,
+           {_sql_marcas(desde, hasta_excl)},
+           IFNULL({_rango_ts('c.Fecha_Ultimo_contacto', prox, prox_fin)}, FALSE) AS prox
+    FROM ({sql_campanas_unicas(intradia)}) c
+    LEFT JOIN excluir x ON c.Contacto__c = x.Contacto__c
+    WHERE x.Contacto__c IS NULL
+      AND {sql_permitido('c.Operado_Por__c')}
+)
+SELECT g, o, e, COUNT(*) base, COUNTIF(con) con, COUNTIF(ven) ven, COUNTIF(cie) cie,
+       ROUND(SUM(IF(con, rec, 0))) rec_con, ROUND(SUM(IF(cie, rec, 0))) rec_cie, COUNTIF(prox) prox
+FROM base
+GROUP BY 1, 2, 3
+"""
+
+
+def sql_proximos(intradia, rebanca, desde: date) -> str:
+    """Clientes próximos a perderse (último contacto hace MESES_PARA_PERDERSE meses)
+    con los datos básicos del intradía."""
+    prox = inicio_mes(mes_menos(mes_de(desde), MESES_PARA_PERDERSE))
+    prox_fin = fin_mes(mes_de(prox)) + timedelta(days=1)
+    return f"""
+WITH excluir AS ({_excluir(rebanca)})
+SELECT c.Contacto__c, c.NombreCompleto, {sql_grupo('c.Operado_Por__c')} AS Grupo, c.Operado_Por__c,
+       c.Entidad_principal, c.Saldo_Capital_cliente, c.Saldo_Total_cliente, c.Altura_mora, c.Dias_Mora,
+       c.Estado_Contacto_Inicio_Mes, c.localizado_historico,
+       DATETIME(c.Fecha_Ultimo_contacto, '{TZ}') AS Fecha_Ultimo_contacto, c.Canal_Ult_Contacto,
+       DATETIME(c.Fecha_Primer_contacto, '{TZ}') AS Fecha_Primer_contacto,
+       c.Fecha_ultima_gestion, c.ult_gestion, c.Num_Barridos_mes,
+       c.Telefono_1, c.Telefono_2, c.Telefono_3, c.email_1,
+       c.Dia_Recomendado, c.Hora_Recomendado, c.Nivel_t, c.Nivel_p,
+       c.Mejor_Oferta, c.Mejor_Descuento, c.Mejor_cuota, c.Mejor_Plazo, c.Ciudad
+FROM ({sql_campanas_unicas(intradia)}) c
+LEFT JOIN excluir x ON c.Contacto__c = x.Contacto__c
+WHERE x.Contacto__c IS NULL
+  AND {sql_permitido('c.Operado_Por__c')}
+  AND {_rango_ts('c.Fecha_Ultimo_contacto', prox, prox_fin)}
+ORDER BY Grupo, c.Operado_Por__c, c.Saldo_Capital_cliente DESC
+"""
+
+
+def sql_crear_foto() -> str:
+    columnas = ",\n    ".join(f"{c} {t}" for c, t in COLUMNAS_FOTO)
+    return f"""
+CREATE TABLE IF NOT EXISTS `{TABLA_FOTO}` (
+    {columnas},
+    Fecha_Foto TIMESTAMP
+)
+PARTITION BY Fecha_Gestion"""
+
+
+def sql_tomar_foto(intradia, rebanca, dia: date) -> str:
+    filas = sql_filas(intradia, rebanca, inicio_mes(mes_de(dia)), dia + timedelta(days=1))
+    return f"""
+DELETE FROM `{TABLA_FOTO}` WHERE Fecha_Gestion = DATE '{dia.isoformat()}';
+INSERT INTO `{TABLA_FOTO}` ({_NOMBRES_FOTO}, Fecha_Foto)
+SELECT {_NOMBRES_FOTO}, CURRENT_TIMESTAMP()
+FROM ({filas})
+WHERE Fecha_Gestion = DATE '{dia.isoformat()}';
+"""
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Lectura de BigQuery (con caché en memoria)
+# ─────────────────────────────────────────────────────────────────────────────
+
+_cache = {}
+_candado = threading.Lock()
+TTL_VIVO = 600        # mes en curso y gráficas: 10 minutos
+TTL_CERRADO = 6 * 3600  # meses cerrados: cambian poco
+
+
+def _guardado(clave, ttl, calcular, refrescar=False):
+    with _candado:
+        g = _cache.get(clave)
+    if g and not refrescar and time.time() - g[0] < ttl:
+        return g[1]
+    valor = calcular()
+    with _candado:
+        _cache[clave] = (time.time(), valor)
+    return valor
+
+
+def limpiar_cache():
+    with _candado:
+        _cache.clear()
+
+
+def _filas(client, sql: str) -> list:
+    """Filas como dicts con números de Python (sin Decimal ni NaN)."""
+    salida = []
+    for fila in client.query(sql).result():
+        d = {}
+        for k, v in fila.items():
+            if v is None or isinstance(v, (str, int)):
+                d[k] = v
+            elif isinstance(v, (date, datetime)):
+                d[k] = v.isoformat()
+            else:
+                d[k] = float(v)
+        salida.append(d)
+    return salida
+
+
+def _existe(client, tabla: str) -> bool:
+    def calcular():
+        try:
+            client.get_table(tabla)
+            return True
+        except Exception:
+            return False
+    return _guardado(("existe", tabla), TTL_CERRADO, calcular)
+
+
+def tablas_del_mes(client, mes: str, hoy: date) -> tuple:
+    """(intradía, rebancarización) del mes: las vivas para el mes en curso,
+    las de Tablas_Mensuales para meses cerrados (si aún no existen, las vivas)."""
+    vivas = (f"`{P}.Campanas.Campanas_intradia`", f"`{P}.Tablas_Reporteria.Intradia_Prog_Rebancarizacion`")
+    if mes >= mes_de(hoy):
+        return vivas
+    s = mes.replace("-", "_")
+    intradia = f"{P}.Tablas_Mensuales.Campanas_intradia_{s}"
+    rebanca = f"{P}.Tablas_Mensuales.Intradia_Prog_Rebancarizacion_{s}"
+    if not _existe(client, intradia):
+        return vivas
+    return f"`{intradia}`", (f"`{rebanca}`" if _existe(client, rebanca) else None)
+
+
+def _foto_existe(client) -> bool:
+    return _existe(client, TABLA_FOTO)
+
+
+def sql_filas_mes(client, mes: str, hoy: date) -> str:
+    intradia, rebanca = tablas_del_mes(client, mes, hoy)
+    desde = inicio_mes(mes)
+    if mes == mes_de(hoy):
+        if _foto_existe(client):
+            return sql_filas_con_fotos(intradia, rebanca, desde, hoy)
+        return sql_filas(intradia, rebanca, desde, hoy + timedelta(days=1))
+    return sql_filas(intradia, rebanca, desde, fin_mes(mes) + timedelta(days=1))
+
+
+def agregado_mes(client, mes: str, hoy: date, refrescar=False) -> list:
+    """Filas (f, h, g, o, t, n) del mes."""
+    vivo = mes == mes_de(hoy)
+    return _guardado(("agregado", mes, hoy if not vivo else None), TTL_VIVO if vivo else TTL_CERRADO,
+                     lambda: _filas(client, sql_agregado(sql_filas_mes(client, mes, hoy))), refrescar and vivo)
+
+
+def filas_detalle(client, mes: str, hoy: date) -> list:
+    """Filas completas (una por contacto × día × asesor) para el Excel."""
+    return _filas(client, sql_filas_mes(client, mes, hoy) + "\nORDER BY Fecha_Gestion, OPERADOR, Operado_Por__c, Contacto__c")
+
+
+def clientes_mes(client, mes: str, hoy: date, hasta=None, refrescar=False) -> list:
+    intradia, rebanca = tablas_del_mes(client, mes, hoy)
+    hasta = hasta or min(hoy, fin_mes(mes))
+    vivo = mes == mes_de(hoy)
+    return _guardado(("clientes", mes, hasta), TTL_VIVO if vivo else TTL_CERRADO,
+                     lambda: _filas(client, sql_clientes(intradia, rebanca, inicio_mes(mes), hasta + timedelta(days=1))),
+                     refrescar and vivo)
+
+
+def semana_hora_mes(client, mes: str, hoy: date, refrescar=False) -> list:
+    intradia, rebanca = tablas_del_mes(client, mes, hoy)
+    hasta = min(hoy, fin_mes(mes))
+    vivo = mes == mes_de(hoy)
+    return _guardado(("semana_hora", mes, hasta), TTL_VIVO if vivo else TTL_CERRADO,
+                     lambda: _filas(client, sql_semana_hora(intradia, rebanca, inicio_mes(mes), hasta + timedelta(days=1))),
+                     refrescar and vivo)
+
+
+def series_graficas(client, hoy: date, refrescar=False) -> dict:
+    def calcular():
+        sqls = sql_graficas(hoy.year)
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            futuros = {k: ex.submit(_filas, client, s) for k, s in sqls.items()}
+            return {k: f.result() for k, f in futuros.items()}
+    return _guardado(("graficas", hoy), TTL_VIVO, calcular, refrescar)
+
+
+def _hasta_mes(mes: str, hoy: date) -> date:
+    """Día siguiente al último día con datos del mes (hoy incluido)."""
+    return min(hoy, fin_mes(mes)) + timedelta(days=1)
+
+
+def ventas_mes(client, mes: str, hoy: date, refrescar=False) -> list:
+    """Filas (f, g, o, n) de ventas del mes."""
+    intradia, _ = tablas_del_mes(client, mes, hoy)
+    vivo = mes == mes_de(hoy)
+    return _guardado(("ventas", mes, None if vivo else hoy), TTL_VIVO if vivo else TTL_CERRADO,
+                     lambda: _filas(client, sql_ventas(intradia, inicio_mes(mes), _hasta_mes(mes, hoy))),
+                     refrescar and vivo)
+
+
+def ventas_anio(client, hoy: date, refrescar=False) -> dict:
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        futuros = {m: ex.submit(ventas_mes, client, m, hoy, refrescar) for m in meses_del_anio(hoy)}
+        return {m: f.result() for m, f in futuros.items()}
+
+
+def embudo_mes(client, mes: str, hoy: date, refrescar=False) -> list:
+    """Filas (g, o, e, base, con, ven, cie, rec_con, rec_cie, prox) del mes."""
+    intradia, rebanca = tablas_del_mes(client, mes, hoy)
+    vivo = mes == mes_de(hoy)
+    return _guardado(("embudo", mes, None if vivo else hoy), TTL_VIVO if vivo else TTL_CERRADO,
+                     lambda: _filas(client, sql_embudo(intradia, rebanca, inicio_mes(mes), _hasta_mes(mes, hoy))),
+                     refrescar and vivo)
+
+
+def proximos_a_perderse(client, mes: str, hoy: date) -> list:
+    intradia, rebanca = tablas_del_mes(client, mes, hoy)
+    return _filas(client, sql_proximos(intradia, rebanca, inicio_mes(mes)))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Fotos diarias
+# ─────────────────────────────────────────────────────────────────────────────
+
+def asegurar_tabla_foto(client) -> None:
+    client.query(sql_crear_foto()).result()
+    with _candado:
+        _cache.pop(("existe", TABLA_FOTO), None)
+
+
+def dias_con_foto(client, desde: date, hasta: date) -> set:
+    sql = (f"SELECT DISTINCT Fecha_Gestion FROM `{TABLA_FOTO}` "
+           f"WHERE Fecha_Gestion BETWEEN DATE '{desde.isoformat()}' AND DATE '{hasta.isoformat()}'")
+    return {fila[0] for fila in client.query(sql).result()}
+
+
+def tomar_foto(client, dia: date, hoy: date) -> None:
+    """Guarda (o reemplaza) la foto del día. Usa las tablas vivas: la foto se toma
+    mientras el mes del día sigue en curso (o justo al cerrarlo)."""
+    intradia, rebanca = tablas_del_mes(client, mes_de(dia), dia)
+    client.query(sql_tomar_foto(intradia, rebanca, dia)).result()
+    with _candado:
+        for clave in [k for k in _cache if k[0] == "agregado" and k[1] == mes_de(dia)]:
+            _cache.pop(clave, None)
+
+
+def completar_fotos(client, hoy: date, incluir_hoy=False) -> list:
+    """Toma las fotos que falten desde el inicio del mes (o desde ayer, si ayer
+    era del mes anterior) hasta ayer; con incluir_hoy también la de hoy."""
+    asegurar_tabla_foto(client)
+    ayer = hoy - timedelta(days=1)
+    desde = min(inicio_mes(mes_de(hoy)), ayer)
+    tomadas = dias_con_foto(client, desde, hoy)
+    faltan = []
+    dia = desde
+    while dia <= ayer:
+        if dia not in tomadas:
+            faltan.append(dia)
+        dia += timedelta(days=1)
+    if incluir_hoy:
+        faltan.append(hoy)
+    for dia in faltan:
+        tomar_foto(client, dia, hoy)
+    return faltan
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Cálculos puros (sin BigQuery)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _filtrar(filas, grupo="", operador=""):
+    return [f for f in filas if (not grupo or f.get("g") == grupo) and (not operador or f.get("o") == operador)]
+
+
+def variacion(actual, referencia):
+    if actual is None or not referencia:
+        return None
+    return actual / referencia - 1
+
+
+def nivel(var, mayor_es_mejor=True):
+    if var is None:
+        return "flat"
+    v = var if mayor_es_mejor else -var
+    if v <= UMBRAL_CRITICO:
+        return "crit"
+    if v <= UMBRAL_ATENCION:
+        return "warn"
+    if v >= UMBRAL_BUENO:
+        return "good"
+    return "flat"
+
+
+def tabla_diaria(filas) -> list:
+    """Fecha, tipos en columnas, total, únicos diarios, únicos acumulados y % recontacto."""
+    por_dia = {}
+    for f in filas:
+        d = por_dia.setdefault(f["f"], {t: 0 for t in TIPOS})
+        d[f["t"]] += f["n"]
+    salida, acum, habiles = [], 0, {}
+    for fecha in sorted(por_dia):
+        d = por_dia[fecha]
+        mes = fecha[:7]
+        if mes not in habiles:
+            habiles[mes] = {x.isoformat() for x in dias_habiles(mes)}
+        total = sum(d.values())
+        unicos = d["Nuevo_Localizado"] + d["Contacto_Mes"]
+        acum += unicos
+        rec = d["Recontacto_Mes"]
+        salida.append({
+            "fecha": fecha, "habil": fecha in habiles[mes], **d, "total": total, "unicos": unicos, "unicos_acum": acum,
+            "pct_recontacto": (rec / total) if rec and total else None,
+        })
+    return salida
+
+
+def acumulado_hasta(historico, m: str, dia: int, grupo="", operador="") -> int:
+    """Contactos de Contactos_Dias_Habiles del mes m hasta su día hábil 'dia'."""
+    return sum(f["v"] or 0 for f in _filtrar(historico, grupo, operador)
+               if f["m"] == m and f["d"] is not None and int(f["d"]) <= dia)
+
+
+def ultimo_dia_con_dato(historico, m: str) -> int:
+    return max((int(f["d"]) for f in historico if f["m"] == m and f["d"] is not None and f["v"]), default=0)
+
+
+def comparativo(historico, mes: str, hoy: date, grupo="", operador="", habiles_de=dias_habiles) -> dict:
+    """Contacto del mes elegido vs mes anterior y vs mejor mes del año con los
+    mismos días hábiles antes del cierre, y vs el mejor mes total. Todo sale de
+    Contactos_Dias_Habiles (historico: filas m, d, o, g, v). Como la tabla va con
+    rezago, el cruce se hace en el último día hábil con dato del mes elegido;
+    'restantes' sigue contando desde hoy."""
+    ref = min(hoy, fin_mes(mes))
+    hab = habiles_de(mes)
+    pos = posicion_habil(hab, ref)
+    restantes = len(hab) - pos
+    dia_dato = min(pos, ultimo_dia_con_dato(historico, mes)) or pos
+    restantes_cruce = len(hab) - dia_dato
+    actual = acumulado_hasta(historico, mes, dia_dato, grupo, operador)
+    meses = {f["m"] for f in historico}
+
+    def punto(m):
+        hab_m = habiles_de(m)
+        k = len(hab_m) - restantes_cruce
+        if m not in meses or k < 1:
+            return None, None
+        return acumulado_hasta(historico, m, k, grupo, operador), hab_m[k - 1].isoformat()
+
+    ant = mes_anterior(mes)
+    v_ant, f_ant = punto(ant)
+    otros = sorted(m for m in meses if m != mes and m[:4] == mes[:4] and m < mes_de(hoy))
+    mejor_punto = mejor_total = None
+    for m in otros:
+        v, f = punto(m)
+        if v is not None and (mejor_punto is None or v > mejor_punto["valor"]):
+            mejor_punto = {"mes": m, "valor": v, "fecha": f}
+        tot = acumulado_hasta(historico, m, 99, grupo, operador)
+        if mejor_total is None or tot > mejor_total["valor"]:
+            mejor_total = {"mes": m, "valor": tot}
+    fecha_dato = hab[dia_dato - 1] if 1 <= dia_dato <= len(hab) else ref
+    return {
+        "actual": actual, "fecha": fecha_dato.isoformat(), "fecha_cierre": hab[-1].isoformat() if hab else None,
+        "dias_habiles": len(hab), "dia_habil": pos, "restantes": restantes,
+        "dia_dato": dia_dato, "restantes_cruce": restantes_cruce,
+        "anterior": {"mes": ant, "valor": v_ant, "fecha": f_ant, "var": variacion(actual, v_ant)},
+        "mejor_mismo_punto": mejor_punto and {**mejor_punto, "var": variacion(actual, mejor_punto["valor"])},
+        "mejor_total": mejor_total and {**mejor_total, "var": variacion(actual, mejor_total["valor"])},
+        "proyeccion": round(actual / dia_dato * len(hab)) if dia_dato else None,
+    }
+
+
+def kpis_mes(filas) -> dict:
+    tot = {t: sum(f["n"] for f in filas if f["t"] == t) for t in TIPOS}
+    total = sum(tot.values())
+    return {**tot, "total": total, "unicos": tot["Nuevo_Localizado"] + tot["Contacto_Mes"],
+            "pct_recontacto": (tot["Recontacto_Mes"] / total) if total else None}
+
+
+def hoy_vs_promedio(filas, hoy: date, hora: int, habiles: list) -> dict | None:
+    """Lo que va hoy hasta 'hora' contra el promedio de los días hábiles
+    anteriores del mes hasta la misma hora."""
+    previos = [d.isoformat() for d in habiles if d < hoy]
+    if not previos or hoy not in habiles:
+        return None
+
+    def corte(fecha_iso, tipo=None):
+        return sum(f["n"] for f in filas if f["f"] == fecha_iso and f["h"] < hora and (tipo is None or f["t"] == tipo))
+
+    salida = {"hora": hora}
+    for clave, tipo in (("nuevos", "Nuevo_Localizado"), ("contacto_mes", "Contacto_Mes"),
+                        ("recontacto", "Recontacto_Mes"), ("total", None)):
+        h = corte(hoy.isoformat(), tipo)
+        prom = sum(corte(p, tipo) for p in previos) / len(previos)
+        salida[clave] = {"hoy": h, "promedio": prom, "var": variacion(h, prom)}
+    return salida
+
+
+def por_grupo(historico, mes: str, hoy: date) -> list:
+    """Contacto de cada grupo vs el mes anterior con los mismos días al cierre."""
+    salida = []
+    for g in GRUPOS:
+        c = comparativo(historico, mes, hoy, grupo=g)
+        salida.append({"grupo": g, "actual": c["actual"], "anterior": c["anterior"]["valor"],
+                       "delta": c["actual"] - (c["anterior"]["valor"] or 0), "var": c["anterior"]["var"]})
+    return salida
+
+
+def resumen_semana_hora(filas, grupo="", operador="") -> dict:
+    filas = _filtrar(filas, grupo, operador)
+    celdas, dias, horas = {}, {}, {}
+    for f in filas:
+        for clave, dic in (((f["d"], f["h"]), celdas), (f["d"], dias), (f["h"], horas)):
+            c = dic.setdefault(clave, [0, 0])
+            c[0] += f["ges"]
+            c[1] += f["con"]
+    a_lista = lambda dic, nombre: [{nombre: k, "ges": v[0], "con": v[1], "tasa": v[1] / v[0] if v[0] else None}
+                                   for k, v in sorted(dic.items())]
+    return {
+        "celdas": [{"d": k[0], "h": k[1], "ges": v[0], "con": v[1], "tasa": v[1] / v[0] if v[0] else None}
+                   for k, v in sorted(celdas.items())],
+        "dias": a_lista(dias, "d"),
+        "horas": a_lista(horas, "h"),
+    }
+
+
+def mejor_franja(resumen: dict, minimo_gestiones=200) -> dict | None:
+    horas = [h for h in resumen["horas"] if h["ges"] >= minimo_gestiones and h["tasa"] is not None]
+    dias = [d for d in resumen["dias"] if d["ges"] >= minimo_gestiones and d["tasa"] is not None]
+    if not horas or not dias:
+        return None
+    return {"hora": max(horas, key=lambda x: x["tasa"]), "dia": max(dias, key=lambda x: x["tasa"]),
+            "hora_vol": max(horas, key=lambda x: x["con"])}
+
+
+# ── Gráficas ────────────────────────────────────────────────────────────────
+
+def _acumulada(diarios: dict, largo: int) -> list:
+    salida, acum = [], 0
+    for x in range(1, largo + 1):
+        acum += diarios.get(x, 0)
+        salida.append(acum)
+    return salida
+
+
+def a_dia_habil(por_mes: dict, habiles_de=dias_habiles) -> list:
+    """Pasa filas diarias (f, g, o, n) de cada mes a filas de gráfica
+    (m, d, o, g, v) con d = día hábil del mes. Un domingo o festivo suma al día
+    hábil anterior (al primero si el mes empieza en festivo)."""
+    suma = {}
+    for m, filas in por_mes.items():
+        hab = habiles_de(m)
+        for f in filas:
+            try:
+                dia = date.fromisoformat(f["f"])
+            except (TypeError, ValueError):
+                continue
+            d = max(1, posicion_habil(hab, dia))
+            clave = (m, d, f["o"], f["g"])
+            suma[clave] = suma.get(clave, 0) + (f["n"] or 0)
+    return [{"m": k[0], "d": k[1], "o": k[2], "g": k[3], "v": v} for k, v in sorted(suma.items())]
+
+
+def dias_y_proyeccion(filas, mes: str, serie: dict, grupo="", operador="", habiles_de=dias_habiles) -> list:
+    """Cada día hábil del mes con su fecha real: lo que trajo (hasta el último día
+    con dato) y, después, lo que proyecta la curva de la gráfica hasta el cierre."""
+    hab = habiles_de(mes)
+    por_dia = {}
+    for f in _filtrar(filas, grupo, operador):
+        if f["m"] == mes and f["d"] is not None:
+            por_dia[int(f["d"])] = por_dia.get(int(f["d"]), 0) + (f["v"] or 0)
+    dia_act, proy = serie.get("dia_actual") or 0, serie.get("proyeccion") or []
+    salida, acum = [], 0
+    for i, dia in enumerate(hab, 1):
+        if i <= dia_act:
+            v = por_dia.get(i, 0)
+            acum += v
+            salida.append({"d": i, "fecha": dia.isoformat(), "v": v, "acum": acum, "proyectado": False})
+        elif i - dia_act < len(proy):
+            nuevo_acum = proy[i - dia_act]
+            salida.append({"d": i, "fecha": dia.isoformat(), "v": nuevo_acum - acum, "acum": nuevo_acum, "proyectado": True})
+            acum = nuevo_acum
+    return salida
+
+
+def por_grupo_tipo(filas, tipo: str) -> list:
+    """Cuántos de un tipo de contacto trajo cada grupo (filas ya filtradas)."""
+    tot = {}
+    for f in filas:
+        if f["t"] == tipo:
+            tot[f["g"]] = tot.get(f["g"], 0) + f["n"]
+    return [{"grupo": g, "n": n} for g, n in sorted(tot.items(), key=lambda x: -x[1]) if n]
+
+
+def contacto_dia_en_curso(agregados: dict, mes: str, hoy: date, hora: int, mejor=None, grupo="", operador="",
+                          habiles_de=dias_habiles) -> dict:
+    """Contactos de hoy hasta 'hora' (los tres tipos, el mismo total de "Hoy vs lo
+    que viene del mes") contra el día del mes anterior y del mejor mes al que le
+    faltaban los mismos días hábiles para el cierre, cortado a la misma hora.
+    agregados: {mes: filas (f, h, g, o, t, n)}."""
+    hab = habiles_de(mes)
+    pos = posicion_habil(hab, hoy)
+    restantes = len(hab) - pos
+
+    def total(m, fecha_iso):
+        return sum(f["n"] for f in _filtrar(agregados.get(m, []), grupo, operador)
+                   if f["f"] == fecha_iso and f["h"] < hora)
+
+    actual = total(mes, hoy.isoformat())
+
+    def punto(m):
+        if not m or m not in agregados:
+            return None
+        hab_m = habiles_de(m)
+        k = len(hab_m) - restantes
+        if k < 1:
+            return None
+        v = total(m, hab_m[k - 1].isoformat())
+        return {"mes": m, "dia": k, "fecha": hab_m[k - 1].isoformat(), "valor": v, "dif": actual - v,
+                "var": variacion(actual, v)}
+
+    return {"dia": pos, "restantes": restantes, "actual": actual, "hora": hora,
+            "anterior": punto(mes_anterior(mes)), "mejor": punto(mejor)}
+
+
+def dia_en_curso(filas, mes_actual: str, largos: dict, mejor=None, grupo="", operador="", dia_actual=None) -> dict:
+    """Lo que se lleva en el día del eje en curso contra el día al que le faltaban
+    los mismos días para el cierre en el mes anterior y en el mejor mes."""
+    por = {}
+    for f in _filtrar(filas, grupo, operador):
+        if f["d"] is not None:
+            clave = (f["m"], int(f["d"]))
+            por[clave] = por.get(clave, 0) + (f["v"] or 0)
+    if dia_actual is None:
+        dias = [int(f["d"]) for f in filas if f["m"] == mes_actual and f["d"] is not None and f["v"]]
+        dia_actual = max(dias) if dias else 0
+    restantes = largos.get(mes_actual, dia_actual) - dia_actual
+    actual = por.get((mes_actual, dia_actual), 0)
+
+    def punto(m):
+        if not m or m not in largos:
+            return None
+        d = largos[m] - restantes
+        if d < 1:
+            return None
+        v = por.get((m, d), 0)
+        return {"mes": m, "dia": d, "valor": v, "dif": actual - v, "var": variacion(actual, v)}
+
+    return {"dia": dia_actual, "restantes": restantes, "actual": actual,
+            "anterior": punto(mes_anterior(mes_actual)), "mejor": punto(mejor)}
+
+
+def serie_grafica(filas, mes_actual: str, largos: dict, grupo="", operador="", dia_actual=None) -> dict:
+    """Acumulado día a día por mes, mejor mes y proyección del mes en curso.
+
+    largos: {mes: último día del eje}. dia_actual: hasta qué día llega el mes en
+    curso (por defecto, el último día con datos de todos los operadores)."""
+    filas_f = _filtrar(filas, grupo, operador)
+    por_mes = {}
+    for f in filas_f:
+        if f["d"] is None:
+            continue
+        por_mes.setdefault(f["m"], {})
+        por_mes[f["m"]][int(f["d"])] = por_mes[f["m"]].get(int(f["d"]), 0) + (f["v"] or 0)
+    if dia_actual is None:
+        dias_act = [int(f["d"]) for f in filas if f["m"] == mes_actual and f["d"] is not None and f["v"]]
+        dia_actual = max(dias_act) if dias_act else 0
+    meses = sorted(set(largos) | set(por_mes))
+    series = {}
+    for m in meses:
+        largo = dia_actual if m == mes_actual else largos.get(m, max(por_mes.get(m, {0: 0})))
+        series[m] = _acumulada(por_mes.get(m, {}), largo)
+    cerrados = [m for m in meses if m < mes_actual and series[m] and series[m][-1] > 0]
+    mejor = max(cerrados, key=lambda m: series[m][-1]) if cerrados else None
+
+    # Proyección: forma promedio de los meses cerrados según los días que faltan.
+    largo_act = largos.get(mes_actual, dia_actual)
+    actual = series.get(mes_actual, [])
+    proyeccion = None
+    if actual and dia_actual:
+        v_hoy = actual[-1]
+
+        def parte(m, faltan):
+            s = series[m]
+            x = len(s) - faltan
+            return (s[x - 1] / s[-1]) if 1 <= x <= len(s) else None
+
+        def forma(faltan):
+            partes = [p for p in (parte(m, faltan) for m in cerrados) if p]
+            return sum(partes) / len(partes) if partes else None
+
+        f_hoy = forma(largo_act - dia_actual)
+        total = (v_hoy / f_hoy) if f_hoy else (v_hoy / dia_actual * largo_act)
+        proyeccion = []
+        for x in range(dia_actual, largo_act + 1):
+            fx = forma(largo_act - x)
+            proyeccion.append(round(total * fx) if (fx and f_hoy) else round(v_hoy / dia_actual * x))
+        proyeccion[0] = v_hoy
+        proyeccion[-1] = round(total)
+
+    def valor_en(m, x):
+        s = series.get(m) or []
+        return s[min(x, len(s)) - 1] if s and x >= 1 else None
+
+    ant = mes_anterior(mes_actual)
+    v_act = actual[-1] if actual else 0
+    v_ant = valor_en(ant, dia_actual) if ant in series else None
+    v_mejor_punto = valor_en(mejor, dia_actual) if mejor else None
+    return {
+        "series": series, "mejor": mejor, "dia_actual": dia_actual, "largo_actual": largo_act,
+        "proyeccion": proyeccion,
+        "resumen": {
+            "actual": v_act, "anterior": v_ant, "var_anterior": variacion(v_act, v_ant),
+            "mejor_mes": mejor, "mejor_mismo_dia": v_mejor_punto, "var_mejor": variacion(v_act, v_mejor_punto),
+            "mejor_total": series[mejor][-1] if mejor else None,
+            "proyeccion_total": proyeccion[-1] if proyeccion else None,
+        },
+    }
+
+
+def tabla_operadores(series_por_kpi: dict, mes_actual: str, grupo="", operador="") -> list:
+    """Cada operador: lo que va en contacto, cierres y recaudo vs el mes anterior
+    al mismo día del eje de cada gráfica. Marca el que peor va."""
+    ant = mes_anterior(mes_actual)
+    operadores = {}
+    for kpi, (filas, dia) in series_por_kpi.items():
+        for f in _filtrar(filas, grupo, operador):
+            if f["m"] not in (mes_actual, ant) or f["d"] is None or int(f["d"]) > dia:
+                continue
+            o = operadores.setdefault(f["o"], {"operador": f["o"], "grupo": f["g"]})
+            k = o.setdefault(kpi, {"actual": 0, "anterior": 0})
+            k["actual" if f["m"] == mes_actual else "anterior"] += f["v"] or 0
+    salida = list(operadores.values())
+    caida_total = {kpi: 0 for kpi in series_por_kpi}
+    for o in salida:
+        vars_ = []
+        for kpi in series_por_kpi:
+            k = o.setdefault(kpi, {"actual": 0, "anterior": 0})
+            k["var"] = variacion(k["actual"], k["anterior"])
+            k["dif"] = k["actual"] - k["anterior"]
+            if k["dif"] < 0:
+                caida_total[kpi] += k["dif"]
+            if k["var"] is not None:
+                vars_.append(k["var"])
+        o["var_promedio"] = sum(vars_) / len(vars_) if vars_ else None
+    # Qué parte de la caída de los operadores que bajan explica cada uno.
+    for o in salida:
+        for kpi in series_por_kpi:
+            k = o[kpi]
+            k["parte_caida"] = (k["dif"] / caida_total[kpi]) if k["dif"] < 0 and caida_total[kpi] else None
+    con_var = [o for o in salida if o["var_promedio"] is not None]
+    if con_var:
+        min(con_var, key=lambda o: o["var_promedio"])["peor"] = True
+    for kpi in series_por_kpi:
+        con = [o for o in salida if o[kpi]["var"] is not None and o[kpi]["anterior"] > 0]
+        if con:
+            min(con, key=lambda o: o[kpi]["var"])[kpi]["peor"] = True
+    salida.sort(key=lambda o: (o["grupo"], o["operador"]))
+    return salida
+
+
+# ── Embudo y recuperación de perdidos ───────────────────────────────────────
+
+CAMPOS_EMBUDO = ("base", "con", "ven", "cie", "rec_con", "rec_cie", "prox")
+
+
+def _sumar(filas) -> dict:
+    tot = {c: 0 for c in CAMPOS_EMBUDO}
+    for f in filas:
+        for c in CAMPOS_EMBUDO:
+            tot[c] += f.get(c) or 0
+    return tot
+
+
+def _tasas(t: dict) -> dict:
+    return {**t, "p_con": _pct(t["con"], t["base"]), "p_ven": _pct(t["ven"], t["con"]),
+            "p_cie": _pct(t["cie"], t["ven"]), "rec_por_con": _pct(t["rec_con"], t["con"]),
+            "rec_por_cie": _pct(t["rec_cie"], t["cie"])}
+
+
+def embudo(filas, grupo="", operador="") -> dict:
+    """Embudo por Estado_Contacto_Inicio_Mes (y total): clientes → contactados →
+    ventas → cierres → recaudo, con sus tasas."""
+    filas = _filtrar(filas, grupo, operador)
+    salida = {e: _tasas(_sumar(f for f in filas if f["e"] == e)) for e in ESTADOS_INICIO}
+    salida["TOTAL"] = _tasas(_sumar(filas))
+    return salida
+
+
+def perdidos_por_operador(filas, grupo="", operador="") -> list:
+    """Por operador: clientes que empezaron el mes en PERDIDO, cuántos van
+    contactados, ventas y recaudo de ellos, y clientes próximos a perderse."""
+    ops = {}
+    for f in _filtrar(filas, grupo, operador):
+        o = ops.setdefault(f["o"], {"operador": f["o"], "grupo": f["g"], "clientes": 0, "perdidos": 0,
+                                    "con": 0, "ven": 0, "rec_con": 0, "prox": 0})
+        o["clientes"] += f["base"]
+        o["prox"] += f["prox"]
+        if f["e"] == "PERDIDO":
+            for c in ("con", "ven", "rec_con"):
+                o[c] += f[c]
+            o["perdidos"] += f["base"]
+    salida = [o for o in ops.values() if o["perdidos"] or o["prox"]]
+    for o in salida:
+        o["p_con"] = _pct(o["con"], o["perdidos"])
+        o["p_prox"] = _pct(o["prox"], o["clientes"])
+    salida.sort(key=lambda o: -o["perdidos"])
+    return salida
+
+
+# ── Clientes ────────────────────────────────────────────────────────────────
+
+CAMPOS_CLIENTES = ("total", "loc", "loc_con", "loc_sin", "no_loc", "perdidos")
+
+
+def clientes_por_grupo(filas) -> list:
+    grupos = {}
+    for f in filas:
+        g = grupos.setdefault(f["g"], {"grupo": f["g"], "operadores": [], **{c: 0 for c in CAMPOS_CLIENTES}})
+        g["operadores"].append(f)
+        for c in CAMPOS_CLIENTES:
+            g[c] += f[c] or 0
+    salida = sorted(grupos.values(), key=lambda g: -g["total"])
+    for g in salida:
+        g["operadores"].sort(key=lambda o: -o["total"])
+    return salida
+
+
+def _pct(a, b):
+    return a / b if b else None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Alertas: {nivel, seccion, titulo (corto), detalle}
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _f_pct(v, d=1):
+    return "–" if v is None else f"{v * 100:+.{d}f}%".replace(".", ",")
+
+
+def _f_num(v):
+    return "–" if v is None else f"{v:,.0f}".replace(",", ".")
+
+
+def _f_dinero(v, signo=False):
+    if v is None:
+        return "–"
+    s = "-" if v < 0 else ("+" if signo and v > 0 else "")
+    a = abs(v)
+    if a >= 1e6:
+        return f"{s}${a / 1e6:,.1f} M".replace(",", "#").replace(".", ",").replace("#", ".")
+    return f"{s}${a:,.0f}".replace(",", ".")
+
+
+def _f_dif(v, dinero=False):
+    """Diferencia con signo: +1.234 / -$12,3 M."""
+    if v is None:
+        return "–"
+    return _f_dinero(v, signo=True) if dinero else ("+" if v > 0 else "") + _f_num(v)
+
+
+NOMBRES_KPI = {"contactos": "contacto", "cierres": "cierres", "ventas": "ventas", "recaudo": "recaudo"}
+
+
+def _alerta(nivel_, seccion, titulo, detalle):
+    return {"nivel": nivel_, "seccion": seccion, "titulo": titulo, "detalle": detalle}
+
+
+def alertas_diario(comp, grupos, hoy_prom, kpis, kpis_ant) -> list:
+    sal = []
+    var = comp["anterior"]["var"]
+    if var is not None:
+        n = nivel(var)
+        r = comp["restantes_cruce"]
+        punto = f"a {r} días del cierre" if r else "al cierre del mes"
+        dif = comp["actual"] - comp["anterior"]["valor"]
+        sal.append(_alerta(n if n != "flat" else "good" if var >= 0 else "warn", "Diario",
+                           f"Contacto {_f_pct(var)} ({_f_dif(dif)}) vs {comp['anterior']['mes']} {punto}",
+                           f"Al día hábil {comp['dia_dato']} ({comp['fecha']}, último dato de Contactos_Dias_Habiles) "
+                           f"van {_f_num(comp['actual'])} contactos; el mes anterior, faltando los mismos {r} días "
+                           f"hábiles ({comp['anterior']['fecha']}), iba en {_f_num(comp['anterior']['valor'])}."))
+    mp = comp.get("mejor_mismo_punto")
+    if mp and mp["var"] is not None and mp["var"] < UMBRAL_ATENCION:
+        sal.append(_alerta(nivel(mp["var"]), "Diario",
+                           f"{_f_pct(mp['var'])} ({_f_dif(comp['actual'] - mp['valor'])}) frente al mejor mes "
+                           f"({mp['mes']}) al mismo punto",
+                           f"{mp['mes']} llevaba {_f_num(mp['valor'])} contactos faltando los mismos días; "
+                           f"este mes van {_f_num(comp['actual'])}."))
+    if hoy_prom:
+        for clave, nombre in (("nuevos", "nuevo localizado"), ("contacto_mes", "contacto mes"), ("total", "contacto total")):
+            d = hoy_prom[clave]
+            if d["var"] is not None and d["var"] <= UMBRAL_ATENCION and d["promedio"] >= 5:
+                sal.append(_alerta(nivel(d["var"]), "Diario",
+                                   f"El {nombre} de hoy va {_f_pct(d['var'])} ({_f_dif(round(d['hoy'] - d['promedio']))}) "
+                                   f"vs lo que viene del mes",
+                                   f"Hasta las {hoy_prom['hora']}:00 van {_f_num(d['hoy'])}; el promedio de los "
+                                   f"días hábiles anteriores del mes a esa hora es {_f_num(d['promedio'])}."))
+    caidas = sorted([g for g in grupos if g["delta"] < 0 and g["anterior"]], key=lambda g: g["delta"])
+    if caidas and (var or 0) < 0:
+        g = caidas[0]
+        total_caida = sum(x["delta"] for x in grupos if x["delta"] < 0)
+        sal.append(_alerta(nivel(g["var"]), "Diario",
+                           f"{g['grupo']} es el grupo que más hace caer el contacto acumulado ({_f_dif(g['delta'])}, "
+                           f"{g['delta'] / total_caida * 100:.0f}% de la caída)",
+                           f"{g['grupo']} lleva {_f_num(g['actual'])} contactos únicos vs {_f_num(g['anterior'])} del mes "
+                           f"anterior al mismo punto ({_f_pct(g['var'])}); explica {_f_num(-g['delta'])} de los "
+                           f"{_f_num(-total_caida)} contactos que pierden los grupos que bajan."))
+    subidas = sorted([g for g in grupos if g["delta"] > 0 and g["anterior"]], key=lambda g: -g["delta"])
+    if subidas:
+        g = subidas[0]
+        sal.append(_alerta("good", "Diario", f"{g['grupo']} es el grupo que más empuja el contacto "
+                                             f"({_f_pct(g['var'])}, {_f_dif(g['delta'])})",
+                           f"{g['grupo']} suma {_f_num(g['delta'])} contactos únicos más que el mes anterior al mismo punto."))
+    if kpis["pct_recontacto"] is not None and kpis_ant and kpis_ant.get("pct_recontacto"):
+        dif = kpis["pct_recontacto"] - kpis_ant["pct_recontacto"]
+        if dif >= 0.03:
+            sal.append(_alerta("warn", "Diario", f"El recontacto sube {dif * 100:.1f} puntos frente al mes anterior".replace(".", ","),
+                               f"El {kpis['pct_recontacto'] * 100:.1f}% de los contactos del mes son recontactos; el mes anterior, "
+                               f"al mismo punto, era {kpis_ant['pct_recontacto'] * 100:.1f}%.".replace(".", ",")))
+    return sal
+
+
+def alertas_franjas(actual: dict, anterior: dict) -> list:
+    sal = []
+    m = mejor_franja(actual)
+    if m:
+        dias = ["", "domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"]
+        sal.append(_alerta("good", "Diario", f"Mejor franja: {m['hora']['h']}:00 · mejor día: {dias[m['dia']['d']]}",
+                           f"A las {m['hora']['h']}:00 se contacta el {m['hora']['tasa'] * 100:.1f}% de lo que se gestiona; "
+                           f"el {dias[m['dia']['d']]} el {m['dia']['tasa'] * 100:.1f}%. La hora con más contactos es "
+                           f"las {m['hora_vol']['h']}:00 ({_f_num(m['hora_vol']['con'])}).".replace(".", ",", 2)))
+    a = mejor_franja(anterior) if anterior else None
+    if m and a and a["hora"]["h"] != m["hora"]["h"]:
+        sal.append(_alerta("warn", "Diario", f"La mejor hora cambió: {a['hora']['h']}:00 → {m['hora']['h']}:00",
+                           "El mes anterior la hora con mejor tasa de contacto era otra; revisar si conviene mover "
+                           "la intensidad de marcación."))
+    return sal
+
+
+def alertas_graficas(resumenes: dict, operadores: list, embudo_=None, perdidos=None, mes_prox=None) -> list:
+    sal = []
+    for kpi, r in resumenes.items():
+        dinero = kpi == "recaudo"
+        fmt = _f_dinero if dinero else _f_num
+        nombre = NOMBRES_KPI[kpi].capitalize()
+        v = r["var_anterior"]
+        if v is not None:
+            n = nivel(v)
+            dif = r["actual"] - r["anterior"]
+            sal.append(_alerta(n if n != "flat" else "good" if v >= 0 else "warn", "Gráficas",
+                               f"{nombre} {_f_pct(v)} ({_f_dif(dif, dinero)}) vs el mes anterior al mismo día",
+                               f"Van {fmt(r['actual'])} contra {fmt(r['anterior'])} del mes anterior al mismo día. "
+                               f"Proyección del mes: {fmt(r['proyeccion_total'])}"
+                               + (f"; el mejor mes ({r['mejor_mes']}) cerró en {fmt(r['mejor_total'])}." if r["mejor_mes"] else ".")))
+        if r["proyeccion_total"] and r["mejor_total"] and r["proyeccion_total"] > r["mejor_total"]:
+            sal.append(_alerta("good", "Gráficas",
+                               f"{nombre} proyecta superar el mejor mes "
+                               f"({_f_dif(r['proyeccion_total'] - r['mejor_total'], dinero)})",
+                               f"La proyección ({fmt(r['proyeccion_total'])}) supera el cierre de {r['mejor_mes']} "
+                               f"({fmt(r['mejor_total'])})."))
+    for kpi in ("recaudo", "cierres", "ventas", "contactos"):
+        if not operadores or kpi not in operadores[0]:
+            continue
+        dinero = kpi == "recaudo"
+        fmt = _f_dinero if dinero else _f_num
+        caidos = sorted([o for o in operadores if o[kpi]["var"] is not None and o[kpi]["anterior"] > 0
+                         and o[kpi]["var"] < UMBRAL_ATENCION],
+                        key=lambda o: o[kpi]["dif"])[:3]
+        if caidos:
+            lista = ", ".join(f"{o['operador']} ({_f_pct(o[kpi]['var'])}, {_f_dif(o[kpi]['dif'], dinero)})" for o in caidos)
+            caida = sum(o[kpi]["dif"] for o in operadores if o[kpi]["dif"] < 0)
+            detalle = "; ".join(
+                f"{o['operador']}: {fmt(o[kpi]['actual'])} vs {fmt(o[kpi]['anterior'])}, "
+                f"explica el {(o[kpi]['parte_caida'] or 0) * 100:.0f}% de la caída" for o in caidos)
+            sal.append(_alerta(nivel(caidos[0][kpi]["var"]), "Gráficas",
+                               f"Más caídas en {NOMBRES_KPI[kpi]}: {lista}",
+                               f"Contra el mes anterior al mismo día — {detalle}. Los operadores que bajan "
+                               f"pierden {_f_dif(caida, dinero)} en total."))
+    if embudo_:
+        nombres = {"LOCALIZADO": "localizados", "NO_LOCALIZADO": "no localizados", "PERDIDO": "perdidos"}
+        for e, (act, ant) in embudo_.items():
+            if act["p_con"] is None or not ant or ant.get("p_con") is None:
+                continue
+            dif = act["p_con"] - ant["p_con"]
+            if dif <= -0.03:
+                faltan = round(ant["p_con"] * act["base"]) - act["con"]
+                sal.append(_alerta("warn", "Gráficas",
+                                   f"Contacto de {nombres.get(e, e)} {dif * 100:+.1f} pts vs el cierre del mes "
+                                   f"anterior ({_f_num(faltan)} clientes)".replace(".", ",", 1),
+                                   f"Va contactado el {act['p_con'] * 100:.1f}% de los que empezaron el mes como "
+                                   f"{e}; el mes anterior cerró en {ant['p_con'] * 100:.1f}%. A esa tasa serían "
+                                   f"{_f_num(faltan)} contactos más.".replace(".", ",", 2)))
+    if perdidos:
+        total = sum(o["prox"] for o in perdidos)
+        if total:
+            top = sorted(perdidos, key=lambda o: -o["prox"])[:3]
+            lista = ", ".join(f"{o['operador']} ({_f_num(o['prox'])})" for o in top)
+            sal.append(_alerta("crit" if total >= 1000 else "warn", "Gráficas",
+                               f"{_f_num(total)} clientes próximos a perderse · más en {lista}",
+                               f"Su último contacto fue en {mes_prox}: si no se contactan este mes pasan a PERDIDO. "
+                               f"Descárgalos con el botón 'Descargar próximos a perderse'."))
+    return sal
+
+
+def alertas_clientes(grupos: list, grupos_ant: list) -> list:
+    sal = []
+    ant = {g["grupo"]: g for g in grupos_ant or []}
+    con_total = [g for g in grupos if g["total"] >= 500]
+    if con_total:
+        g = max(con_total, key=lambda x: _pct(x["perdidos"], x["total"]))
+        p_perd = _pct(g["perdidos"], g["total"])
+        sal.append(_alerta("warn", "Clientes", f"{g['grupo']} es el grupo con más PERDIDOS ({p_perd * 100:.0f}%)",
+                           f"{_f_num(g['perdidos'])} de {_f_num(g['total'])} clientes del grupo están en PERDIDO."))
+    for g in grupos:
+        p_con = _pct(g["loc_con"], g["loc"])
+        a = ant.get(g["grupo"])
+        p_con_ant = _pct(a["loc_con"], a["loc"]) if a else None
+        if p_con is not None and p_con_ant:
+            dif = p_con - p_con_ant
+            if dif <= -0.03:
+                sal.append(_alerta("crit" if dif <= -0.08 else "warn", "Clientes",
+                                   f"{g['grupo']}: localizados con contacto {dif * 100:+.1f} pts".replace(".", ","),
+                                   f"Va en {p_con * 100:.1f}% de los localizados contactados; el mes anterior, al mismo "
+                                   f"punto, iba en {p_con_ant * 100:.1f}%.".replace(".", ",")))
+    ops = [o for g in grupos for o in g["operadores"] if o["loc"] >= 300]
+    if ops:
+        peor = max(ops, key=lambda o: _pct(o["loc_sin"], o["loc"]))
+        sal.append(_alerta("warn", "Clientes",
+                           f"{peor['o']} tiene el {_pct(peor['loc_sin'], peor['loc']) * 100:.0f}% de localizados sin contacto",
+                           f"{_f_num(peor['loc_sin'])} de {_f_num(peor['loc'])} localizados de {peor['o']} no se han "
+                           f"contactado este mes: es el operador con más pendientes en proporción."))
+    return sal
+
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Seguimiento de tareas (bases cargadas)
+# ─────────────────────────────────────────────────────────────────────────────
+# Cada tarea es una lista de Contacto__c cargada a una hora. Desde esa hora:
+#   gestionados = clientes con alguna gestión en Gestion_Oportunidad__c o con
+#                 Fecha_ultima_gestion del intradía posterior (ahí llegan los
+#                 "No contactado-wolkvox" del predictivo, cuando se actualiza);
+#   efectivos   = clientes con gestión "Cliente contactado";
+#   acuerdos    = Fecha_Acuerdo_de_Pago__c_1 desde el día de carga (intradía).
+# % contactabilidad = efectivos / registros; % efectividad de gestión =
+# efectivos / gestionados. Sin web, Facebook ni Instagram.
+
+SEG_CANALES_EXCLUIDOS = ("PAGINA WEB", "FACEBOOK", "INSTAGRAM")
+SEG_MIN_MINUTOS = 20       # antes de esto no se califica la tarea
+SEG_MIN_MALA = 30          # minutos para declararla mala
+SEG_BUENA = 1.15           # contactabilidad ≥ 115% de la referencia del día
+SEG_MALA = 0.85            # contactabilidad < 85% de la referencia del día
+SEG_AGOTADA = 0.8          # gestionados / registros: la base ya se recorrió
+
+def sql_seguimiento_gestiones() -> str:
+    return f"""
+SELECT Contacto__c, DATETIME(Fecha_Gestion__c, '{TZ}') AS f, {sql_contactado('Estado_Contacto__c')} AS c
+FROM `{P}.SalesForce.Gestion_Oportunidad__c`
+WHERE Fecha_Gestion__c >= TIMESTAMP(@inicio, '{TZ}')
+  AND Contacto__c IN UNNEST(@ids)
+  AND NOT IFNULL(IsDeleted, FALSE)
+  AND UPPER(TRIM(IFNULL(Canal__c, ''))) NOT IN ({_lista(SEG_CANALES_EXCLUIDOS)})
+"""
+
+
+def sql_seguimiento_intradia() -> str:
+    return f"""
+SELECT Contacto__c, MAX(Fecha_ultima_gestion) AS ult, MAX(DATE(Fecha_Acuerdo_de_Pago__c_1)) AS acuerdo
+FROM `{P}.Campanas.Campanas_intradia`
+WHERE Contacto__c IN UNNEST(@ids)
+GROUP BY 1
+"""
+
+
+def medir_tareas(client, tareas: list, ahora: datetime) -> dict:
+    """{id: {registros, gestionados, efectivos, acuerdos, gestiones}} de las
+    tareas [{id, desde, hasta, contactos}] (datetimes de Colombia sin zona).
+    Dos consultas (gestiones desde la primera carga e intradía) y el cruce
+    por tarea aquí: con los Contacto__c en UNNEST tardan segundos."""
+    from google.cloud import bigquery
+    tareas = [t for t in tareas if t["contactos"]]
+    if not tareas:
+        return {}
+    fin = ahora.replace(tzinfo=None)
+    ids = sorted({c for t in tareas for c in t["contactos"]})
+    config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ArrayQueryParameter("ids", "STRING", ids),
+        bigquery.ScalarQueryParameter("inicio", "STRING", min(t["desde"] for t in tareas).date().isoformat()),
+    ])
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fg = ex.submit(lambda: list(client.query(sql_seguimiento_gestiones(), job_config=config).result()))
+        fi = ex.submit(lambda: list(client.query(sql_seguimiento_intradia(), job_config=config).result()))
+        gestiones, intradia = fg.result(), {f["Contacto__c"]: f for f in fi.result()}
+    por_cliente = {}
+    for g in gestiones:
+        por_cliente.setdefault(g["Contacto__c"], []).append((g["f"], bool(g["c"])))
+    salida = {}
+    for t in tareas:
+        desde, hasta = t["desde"], t["hasta"] or fin
+        m = {"registros": 0, "gestionados": 0, "efectivos": 0, "acuerdos": 0, "gestiones": 0}
+        for c in dict.fromkeys(t["contactos"]):
+            lineas = [x for x in por_cliente.get(c, ()) if desde <= x[0] < hasta]
+            i = intradia.get(c)
+            barrido = bool(i and i["ult"] and desde <= i["ult"] < hasta)
+            m["registros"] += 1
+            m["gestiones"] += len(lineas)
+            m["gestionados"] += bool(lineas) or barrido
+            m["efectivos"] += any(x[1] for x in lineas)
+            m["acuerdos"] += bool(i and i["acuerdo"] and i["acuerdo"] >= desde.date())
+        salida[t["id"]] = m
+    return salida
+
+
+# Campañas del marcador (EstaQ, SalesForce.Campanas_Marcador) como tareas: no
+# hay que cargarlas a mano. Una tarea por CodCampanna con filas en el día;
+# clientes = Info1 (Contacto__c); desde = primer FechaInicioMarcacion del día
+# (una campaña que viene de días anteriores, desde su primera llamada del día:
+# FechaMod); hasta = ahora si es
+# hoy, si no la última llamada (FechaMod). Las medidas se cruzan en BigQuery
+# (son decenas de miles de clientes, no caben cómodos en un UNNEST).
+
+def sql_seguimiento_marcador() -> str:
+    return f"""
+WITH filas AS (
+  SELECT CodCampanna AS id, TRIM(REGEXP_REPLACE(Nombre, r'\\s+', ' ')) AS nombre, Tipo AS tipo, TRIM(Info1) AS c,
+         SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion) AS ini,
+         SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS modif
+  FROM `{P}.SalesForce.Campanas_Marcador`
+  WHERE Fecha = @dia AND IFNULL(TRIM(Info1), '') != ''
+),
+camp AS (
+  SELECT id, ANY_VALUE(nombre) AS nombre, ANY_VALUE(tipo) AS tipo,
+         GREATEST(DATETIME(@dia), IF(MIN(ini) >= DATETIME(@dia), MIN(ini), IFNULL(MIN(modif), MIN(ini)))) AS desde,
+         MAX(modif) AS ultima
+  FROM filas GROUP BY id
+),
+camp_v AS (
+  SELECT *, IF(@hoy, @ahora, GREATEST(IFNULL(ultima, desde), desde)) AS hasta FROM camp
+),
+cli AS (SELECT DISTINCT id, c FROM filas),
+ges AS (
+  SELECT Contacto__c AS c, DATETIME(Fecha_Gestion__c, '{TZ}') AS f, {sql_contactado('Estado_Contacto__c')} AS e
+  FROM `{P}.SalesForce.Gestion_Oportunidad__c`
+  WHERE Fecha_Gestion__c >= TIMESTAMP(DATETIME(@dia), '{TZ}')
+    AND Contacto__c IN (SELECT c FROM cli)
+    AND NOT IFNULL(IsDeleted, FALSE)
+    AND UPPER(TRIM(IFNULL(Canal__c, ''))) NOT IN ({_lista(SEG_CANALES_EXCLUIDOS)})
+),
+intra AS (
+  SELECT Contacto__c AS c, MAX(Fecha_ultima_gestion) AS ult, MAX(DATE(Fecha_Acuerdo_de_Pago__c_1)) AS acuerdo,
+         ANY_VALUE(Operado_Por__c) AS operador, ANY_VALUE(localizado_historico) AS loc
+  FROM `{P}.Campanas.Campanas_intradia`
+  WHERE Contacto__c IN (SELECT c FROM cli)
+  GROUP BY 1
+),
+por_cli AS (
+  SELECT cli.id, cli.c, COUNT(g.f) AS gestiones, IFNULL(LOGICAL_OR(g.e), FALSE) AS efectivo
+  FROM cli JOIN camp_v v USING (id)
+  LEFT JOIN ges g ON g.c = cli.c AND g.f >= v.desde AND g.f < v.hasta
+  GROUP BY 1, 2
+)
+SELECT v.id, v.nombre, v.tipo, v.desde, v.hasta, v.ultima,
+       COUNT(*) AS registros,
+       SUM(p.gestiones) AS gestiones,
+       COUNTIF(p.gestiones > 0 OR (i.ult >= v.desde AND i.ult < v.hasta)) AS gestionados,
+       COUNTIF(p.efectivo) AS efectivos,
+       COUNTIF(i.acuerdo >= DATE(v.desde)) AS acuerdos,
+       APPROX_TOP_COUNT(i.operador, 1)[SAFE_OFFSET(0)].value AS operador,
+       COUNTIF(i.loc = 'LOCALIZADO') AS localizados
+FROM por_cli p JOIN camp_v v USING (id)
+LEFT JOIN intra i ON i.c = p.c
+GROUP BY 1, 2, 3, 4, 5, 6
+ORDER BY v.desde, v.id
+"""
+
+
+def grupo_marcador(tipo, localizados, registros) -> str:
+    """Grupo de comparación de una campaña del marcador. El predictivo se parte
+    en Contacto (la mayoría de sus clientes con localizado_historico =
+    LOCALIZADO en el intradía) y Localización (NO_LOCALIZADO / PERDIDO): las de
+    localización contactan casi 0% y no se pueden comparar con las de contacto."""
+    tipo = tipo or "Marcador"
+    if tipo != "Predictivo":
+        return tipo
+    return "Predictivo · Contacto" if registros and localizados * 2 >= registros else "Predictivo · Localización"
+
+
+def medir_marcador(client, dia: date, ahora: datetime):
+    """Tareas [{id, nombre, operador, objetivo, estrategia, desde, hasta,
+    registros, contactos, origen}] y medidas {id: {...}} de las campañas del
+    marcador del día, con la misma forma que las tareas cargadas a mano."""
+    from google.cloud import bigquery
+    ahora = ahora.replace(tzinfo=None, second=0, microsecond=0)
+    hoy = dia == ahora.date()
+    config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ScalarQueryParameter("dia", "DATE", dia),
+        bigquery.ScalarQueryParameter("hoy", "BOOL", hoy),
+        bigquery.ScalarQueryParameter("ahora", "DATETIME", ahora),
+    ])
+    tareas, medidas = [], {}
+    for f in client.query(sql_seguimiento_marcador(), job_config=config).result():
+        clave = f"m{f['id']}"
+        grupo = grupo_marcador(f["tipo"], f["localizados"], f["registros"])
+        tareas.append({"id": clave, "nombre": f["nombre"] or f"Campaña {f['id']}", "operador": f["operador"] or "",
+                       "objetivo": f["tipo"] or "", "estrategia": f"Marcador · {grupo} · campaña {f['id']}",
+                       "desde": f["desde"], "hasta": None if hoy else f["hasta"], "registros": f["registros"],
+                       "contactos": [], "origen": "marcador", "grupo": grupo,
+                       "campana": f["id"],
+                       "ultima": f["ultima"].strftime("%Y-%m-%d %H:%M") if f["ultima"] else ""})
+        medidas[clave] = {k: int(f[k] or 0) for k in ("registros", "gestionados", "efectivos", "acuerdos", "gestiones")}
+    return tareas, medidas
+
+
+def veredicto(m: dict, minutos: float, referencia) -> dict:
+    """Si la tarea va bien o mal contra la contactabilidad de todas las tareas
+    del día (referencia) y qué hacer: cambiarla o cargar más de lo mismo."""
+    reg = m.get("registros") or 0
+    c = _pct(m.get("efectivos", 0), reg)
+    cobertura = _pct(m.get("gestionados", 0), reg) or 0
+    r = c / referencia if c is not None and referencia else None
+    agotada = cobertura >= SEG_AGOTADA
+    if not reg:
+        return {"estado": "espera", "titulo": "Sin registros", "accion": "La tarea no tiene clientes."}
+    if minutos < SEG_MIN_MINUTOS:
+        return {"estado": "espera", "titulo": "Muy pronto",
+                "accion": f"Lleva {minutos:.0f} min: espera a los {SEG_MIN_MINUTOS} para calificarla."}
+    if r is None:
+        return {"estado": "espera", "titulo": "Sin referencia",
+                "accion": "Todavía no hay contactos en las tareas del día para comparar."}
+    if r >= SEG_BUENA:
+        return {"estado": "buena", "titulo": "Buena",
+                "accion": ("Ya recorrió la base: carga nuevos contactos de la misma naturaleza." if agotada else
+                           "Déjala correr y prepara más contactos de la misma naturaleza.")}
+    if r < SEG_MALA:
+        if minutos < SEG_MIN_MALA:
+            return {"estado": "regular", "titulo": "Va floja",
+                    "accion": "Contacta por debajo del día; revísala de nuevo en 10 minutos."}
+        return {"estado": "mala", "titulo": "Mala",
+                "accion": "Cámbiala: otra estrategia, franja o canal para este operador."}
+    return {"estado": "regular", "titulo": "Regular",
+            "accion": ("Ya recorrió la base y contacta como el promedio: carga más de la misma naturaleza."
+                       if agotada else "Contacta como el promedio del día: mantenla.")}
+
+
+def seguimiento_tareas(tareas: list, medidas: dict, ahora: datetime) -> dict:
+    """Filas de la pantalla con %, minutos y veredicto, y los totales del día.
+    La referencia es la contactabilidad de todas las tareas juntas."""
+    fin = ahora.replace(tzinfo=None)
+    filas, tot = [], {k: 0 for k in ("registros", "gestionados", "efectivos", "acuerdos", "gestiones")}
+    for t in tareas:
+        m = medidas.get(t["id"]) or {"registros": len(set(t["contactos"])), "gestionados": 0, "efectivos": 0,
+                                     "acuerdos": 0, "gestiones": 0}
+        for k in tot:
+            tot[k] += m.get(k, 0)
+        minutos = max(0.0, ((t["hasta"] or fin) - t["desde"]).total_seconds() / 60)
+        filas.append({**{k: v for k, v in t.items() if k not in ("contactos", "desde", "hasta")}, **m,
+                      "desde": t["desde"].strftime("%Y-%m-%d %H:%M"),
+                      "hasta": t["hasta"].strftime("%Y-%m-%d %H:%M") if t["hasta"] else "",
+                      "minutos": round(minutos),
+                      "contactabilidad": _pct(m["efectivos"], m["registros"]),
+                      "efectividad": _pct(m["efectivos"], m["gestionados"]),
+                      "cobertura": _pct(m["gestionados"], m["registros"]),
+                      "efectivos_hora": m["efectivos"] / (minutos / 60) if minutos >= 1 else None})
+    referencia = _pct(tot["efectivos"], tot["registros"])
+    # Cada tarea se compara con las de su grupo (tipo de campaña del marcador:
+    # un robot de audio no contacta como un predictivo; las cargadas a mano
+    # entre ellas).
+    grupos = {}
+    for f in filas:
+        g = grupos.setdefault(f.get("grupo") or "Cargadas", [0, 0])
+        g[0] += f["efectivos"]
+        g[1] += f["registros"]
+    for f in filas:
+        f["grupo"] = f.get("grupo") or "Cargadas"
+        f["referencia"] = _pct(*grupos[f["grupo"]])
+        f["veredicto"] = veredicto(f, f["minutos"], f["referencia"])
+    return {"tareas": filas, "totales": {**tot, "contactabilidad": referencia,
+                                         "efectividad": _pct(tot["efectivos"], tot["gestionados"]),
+                                         "cobertura": _pct(tot["gestionados"], tot["registros"])}}

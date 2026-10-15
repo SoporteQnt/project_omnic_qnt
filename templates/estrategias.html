@@ -1,0 +1,408 @@
+{% extends "contacto/base.html" %}
+{# Generador de estrategias por canal. Datos: /api/estrategias (estrategias.py).
+   Flujo: tarea y operadores → cuartiles de barridos y de gestiones →
+   estrategias opcionales → día y franja → resultado y queries. Cada cambio
+   recalcula (la historia queda en caché del servidor, así que tarda ~1 s). #}
+{% block title %}Estrategias{% endblock %}
+{% block page_title %}Generador de estrategias{% endblock %}
+{% block page_subtitle %}Elige la tarea, dónde hacer fuerza (cuartiles de barridos y de gestiones), las estrategias y la franja: te da los clientes, lo que rinde gestionarlos (contactos y ventas) y los queries por canal{% endblock %}
+
+{% block contacto_css %}
+<style>
+.ct .panel { grid-template-columns: minmax(0, 1fr); }
+.ct .filter input[type=date] { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.ct .aviso { padding: 10px 14px; border-radius: 8px; font-size: 13.5px; }
+.ct .aviso.falta { background: #fde8e8; color: #8a1c1c; }
+.ct .aviso.sobra { background: #eaf2fd; color: #12305f; }
+.ct .filter input[type=number] { font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); width: 110px; }
+.ct .multi { position: relative; }
+.ct .multi summary { list-style: none; cursor: pointer; padding: 7px 30px 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); min-width: 200px; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct .multi summary::-webkit-details-marker { display: none; }
+.ct .multi summary::after { content: '▾'; position: absolute; right: 10px; top: 7px; color: var(--ink-3); }
+.ct .multi .caja { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); padding: 8px; width: 300px; max-height: 340px; overflow: auto; display: grid; gap: 2px; }
+.ct .multi .caja input[type=search] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px; }
+.ct .multi .caja label { display: flex; gap: 8px; align-items: center; font-size: 13px; text-transform: none; letter-spacing: 0; color: var(--ink); font-weight: 400; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+.ct .multi .caja label:hover { background: var(--surface-2); }
+.ct .multi .caja label span.n { margin-left: auto; color: var(--ink-3); font-variant-numeric: tabular-nums; font-size: 12px; }
+.ct .multi .caja .lnk { display: flex; gap: 10px; font-size: 12px; margin-bottom: 4px; }
+.ct .multi .caja .lnk a { cursor: pointer; }
+.ct .multi .caja .pie { display: flex; justify-content: flex-end; margin-top: 6px; }
+
+.ct .etapa { display: flex; align-items: center; gap: 10px; }
+.ct .etapa .num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px; flex: none; }
+.ct .etapa h3 { margin: 0; }
+.ct .opcional { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--ink-3); font-weight: 600; }
+
+.ct table.cuart tbody tr { cursor: pointer; }
+.ct table.cuart tbody tr.sel td { background: #eaf2fd; }
+.ct table.cuart tbody tr.sel td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
+.ct table.cuart tbody tr.vacio { cursor: default; color: var(--ink-3); }
+.ct table.cuart tbody tr.vacio td { background: transparent !important; }
+.ct table.cuart input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); vertical-align: -3px; margin-right: 6px; }
+.ct td.dim, .ct th.dim { color: var(--ink-3); }
+.ct th.grupo-h { text-align: center; border-bottom: 0; color: var(--ink-2); }
+.ct td.sep, .ct th.sep { border-left: 1px solid var(--line); }
+
+.ct .estr { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.ct .estr button { font: inherit; text-align: left; display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); cursor: pointer; position: relative; }
+.ct .estr button:hover { border-color: var(--accent); }
+.ct .estr button[aria-pressed="true"] { border-color: var(--accent); background: #eaf2fd; box-shadow: inset 0 0 0 1px var(--accent); }
+.ct .estr button[disabled] { opacity: .5; cursor: not-allowed; }
+.ct .estr .t { font-weight: 600; padding-right: 26px; }
+.ct .estr .chk { position: absolute; right: 12px; top: 12px; width: 18px; height: 18px; border: 1.5px solid var(--ink-3); border-radius: 4px; display: grid; place-items: center; font-size: 11px; color: #fff; }
+.ct .estr button[aria-pressed="true"] .chk { background: var(--accent); border-color: var(--accent); }
+.ct .estr .m { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 12.5px; color: var(--ink-2); }
+.ct .estr .x { font-weight: 700; font-size: 15px; color: var(--rec-ink); }
+.ct .estr .x.bajo { color: var(--critical); }
+.ct .estr .d { font-size: 12px; color: var(--ink-3); }
+
+.ct .heat td.sel { outline: 3px solid var(--s2); outline-offset: -3px; font-weight: 700; }
+.ct .heat td.mejor::after { content: ' ★'; }
+.ct .heat td[data-d] { cursor: pointer; }
+.ct .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.ct .tabs button { font: 600 13px inherit; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-2); cursor: pointer; }
+.ct .tabs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ct #q-panel { min-width: 0; display: grid; gap: 10px; }
+.ct pre.sql { max-width: 100%; background: #0f1724; color: #e6edf6; border-radius: 6px; padding: 14px; font-size: 12px; line-height: 1.45; max-height: 420px; overflow: auto; white-space: pre; margin: 0; }
+.ct .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ct .chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.ct details.detalle > summary { cursor: pointer; font-weight: 600; font-size: 15px; list-style: none; display: flex; gap: 8px; align-items: center; }
+.ct details.detalle > summary::-webkit-details-marker { display: none; }
+.ct details.detalle[open] > summary i { transform: rotate(90deg); }
+.ct #cargando { position: fixed; right: 22px; bottom: 22px; background: var(--ink); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 13px; z-index: 50; }
+</style>
+{% endblock %}
+
+{% block filtros %}
+<div class="filter"><label for="f-obj">Tarea</label><select id="f-obj"></select></div>
+<div class="filter"><label>Operadores</label>
+  <details class="multi" id="f-ops"><summary>Todos</summary><div class="caja"></div></details></div>
+<div class="filter"><label for="f-fecha">Fecha de envío</label><input type="date" id="f-fecha"></div>
+<div class="filter"><label for="f-franja">Franja</label><select id="f-franja"><option value="">La mejor del día</option></select></div>
+<div class="filter"><label for="f-cant" title="Cuántos clientes quieres cargar (vacío = todos los que cumplan)">Cantidad</label><input type="number" id="f-cant" min="1" placeholder="todos"></div>
+{% endblock %}
+
+{% block contacto_js %}
+<div id="cargando" hidden><i class="fas fa-circle-notch fa-spin"></i> Calculando…</div>
+<script>
+(() => {
+const { nf, pct, esc } = CT;
+const $ = id => document.getElementById(id);
+const CANALES = [['sms', 'SMS', '/config-sms', 'Enviar SMS'], ['mail', 'MAIL', '/config-email', 'Enviar Email'],
+                 ['robot', 'ROBOT', '/auto-campaigns/new', 'Cargar a Wolkvox'], ['predictivo', 'Predictivo / IVR', '/ivr/campanas', 'Campañas IVR']];
+const NOTAS = {
+  sms: 'Un celular por cliente (el primero que empiece por 3, sin tutelas). Columna "celular" para Enviar SMS.',
+  mail: 'Primer correo válido de email_1..3. Columna "email" para Enviar Email.',
+  robot: 'Columnas de Cargar a Wolkvox: tel1, Telefono_2, Telefono_3, Name, MailPreferente, Saldo_Capital_cliente y AcuVrTotalAcuerdo (= Mejor_Oferta, para {OFERTA} del saludo).',
+  predictivo: 'tel1 a Telefono_3 sin tutelas ni repetidos, para la campaña predictiva o IVR.',
+};
+const NOMBRE_SEG = s => ({ VENTA: 'Venta', CONTACTO: 'Contacto', PERDIDOS: 'Perdidos', LOCALIZACION: 'Localización' }[s] || s);
+const NOMBRE_COL = { b: 'barridos', g: 'gestiones del mes' };
+
+// Estado de la elección (lo que se manda al servidor).
+const E = { objetivo: 'todos', operadores: new Set(), cuartiles: { b: new Set(), g: new Set() }, estrategias: new Set(), fecha: '', franja: '' };
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Próxima fecha (desde mañana) con ese DAYOFWEEK de BigQuery (1 = domingo); sin d, mañana (o lunes si cae domingo).
+function proximaFecha(d) {
+  const x = new Date(); x.setDate(x.getDate() + 1);
+  for (let i = 0; i < 7; i++) {
+    const dow = x.getDay() + 1;
+    if (d ? dow === +d : dow !== 1) return iso(x);
+    x.setDate(x.getDate() + 1);
+  }
+  return iso(x);
+}
+const fechaTxt = f => f ? new Date(f + 'T00:00:00').toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'short' }) : '';
+E.fecha = proximaFecha();
+$('f-fecha').value = E.fecha;
+let D = null, canal = 'robot', pedido = 0, gestionesAbierto = false;
+
+function params() {
+  return { objetivo: E.objetivo, operadores: [...E.operadores].join('|'),
+           cuartiles_b: [...E.cuartiles.b].join(','), cuartiles_g: [...E.cuartiles.g].join(','),
+           estrategias: [...E.estrategias].join(','), fecha: E.fecha, franja: E.franja, cantidad: $('f-cant').value };
+}
+
+async function cargar(refrescar = false) {
+  const n = ++pedido;
+  $('cargando').hidden = false;
+  if (!D) $('app').innerHTML = '<p class="estado">Calculando la estrategia con BigQuery… (la primera vez del día tarda un poco más)</p>';
+  try {
+    const d = await CT.cargar('/api/estrategias', params(), refrescar);
+    if (n !== pedido) return;  // llegó una respuesta vieja
+    D = d;
+    D.ordenFranjas = D.franjas.map(x => x[0]); D.franjas = Object.fromEntries(D.franjas);
+    const f = D.filtros;
+    E.cuartiles = { b: new Set(f.cuartiles.b), g: new Set(f.cuartiles.g) }; E.estrategias = new Set(f.estrategias);
+    E.operadores = new Set(f.operadores);
+    llenarFiltros();
+    pintar();
+    CT.actualizado(D.actualizado);
+  } catch (e) { if (n === pedido) CT.error(e); }
+  if (n === pedido) $('cargando').hidden = true;
+}
+
+/* ---------- filtros de arriba ---------- */
+
+function llenarFiltros() {
+  const sf = $('f-franja');
+  if (sf.options.length === 1) sf.insertAdjacentHTML('beforeend', D.ordenFranjas.map(k => `<option value="${k}">${esc(D.franjas[k])}</option>`).join(''));
+  sf.value = E.franja;
+  sf.options[0].textContent = E.franja ? 'La mejor del día' : `La mejor del día (${D.franjas[D.filtros.franja]})`;
+  CT.opciones($('f-obj'), Object.entries(D.objetivos), D.filtros.objetivo, null);
+  const caja = $('f-ops').querySelector('.caja');
+  if (!caja.dataset.lleno) {
+    caja.innerHTML = `<input type="search" placeholder="Buscar operador…"><div class="lnk"><a data-todos>Marcar todos</a><a data-ninguno>Limpiar</a></div>` +
+      D.operadores_lista.map(o => `<label data-op="${esc(o.operador)}"><input type="checkbox" value="${esc(o.operador)}">
+        ${esc(o.operador)}<span class="n">${nf(o.clientes)}</span></label>`).join('') +
+      `<div class="pie"><button type="button" class="btn btn-primary btn-sm" data-aplicar>Aplicar</button></div>`;
+    caja.dataset.lleno = '1';
+  }
+  caja.querySelectorAll('input[type=checkbox]').forEach(i => i.checked = E.operadores.has(i.value));
+  resumenOps();
+}
+
+function resumenOps() {
+  const s = $('f-ops').querySelector('summary');
+  s.textContent = E.operadores.size ? (E.operadores.size <= 2 ? [...E.operadores].join(', ') : `${E.operadores.size} operadores`) : 'Todos';
+  s.title = [...E.operadores].join(', ');
+}
+
+$('f-ops').addEventListener('change', e => {
+  if (e.target.type !== 'checkbox') return;
+  e.target.checked ? E.operadores.add(e.target.value) : E.operadores.delete(e.target.value);
+  resumenOps();
+});
+$('f-ops').addEventListener('input', e => {
+  if (e.target.type !== 'search') return;
+  const q = e.target.value.toLowerCase();
+  $('f-ops').querySelectorAll('label[data-op]').forEach(l => l.hidden = !l.dataset.op.toLowerCase().includes(q));
+});
+$('f-ops').addEventListener('click', e => {
+  if (e.target.matches('[data-todos], [data-ninguno]')) {
+    const marcar = e.target.matches('[data-todos]');
+    $('f-ops').querySelectorAll('label[data-op]:not([hidden]) input').forEach(i => {
+      i.checked = marcar; marcar ? E.operadores.add(i.value) : E.operadores.delete(i.value);
+    });
+    resumenOps();
+  }
+  if (e.target.matches('[data-aplicar]')) { $('f-ops').open = false; cambiarBase(); }
+});
+// Al cerrar la lista de operadores (clic afuera) se aplica lo marcado.
+document.addEventListener('click', e => {
+  if ($('f-ops').open && !$('f-ops').contains(e.target)) { $('f-ops').open = false; cambiarBase(); }
+});
+// Cambiar la tarea o los operadores cambia los cuartiles: se vuelve a elegir desde ahí.
+function cambiarBase() { E.cuartiles.b.clear(); E.cuartiles.g.clear(); E.estrategias.clear(); cargar(); }
+$('f-obj').addEventListener('change', () => { E.objetivo = $('f-obj').value; cambiarBase(); });
+$('f-cant').addEventListener('change', () => cargar());
+$('f-franja').addEventListener('change', () => { E.franja = $('f-franja').value; cargar(); });
+$('f-fecha').addEventListener('change', () => {
+  const v = $('f-fecha').value;
+  if (v && new Date(v + 'T00:00:00').getDay() === 0) { CT.error(new Error('Los domingos no se gestiona: elige otra fecha.')); $('f-fecha').value = E.fecha; return; }
+  E.fecha = v; cargar();
+});
+
+/* ---------- pintar ---------- */
+
+function tarjeta(lbl, val, pie, hero) {
+  return `<div class="panel kpi c3 ${hero ? 'hero' : ''}"><div class="lbl">${lbl}</div><div class="val num">${val}</div><div class="foot">${pie}</div></div>`;
+}
+const rango = (d, h) => d == null ? '–' : (d === h ? `${d}` : (h >= 30 ? `${d} o más` : `${d}–${h}`));
+const paso = (n, titulo, extra = '') => `<div class="etapa"><span class="num">${n}</span><h3>${titulo}</h3>${extra}</div>`;
+const nombreMeta = () => D.objetivo.meta_nombre === 'venta' ? 'acuerdos' : 'contactos';
+
+function textoPedido() {
+  const f = D.filtros, c = D.carga;
+  return `Base de <b>${esc(D.objetivo.nombre)}</b> para el <b>${esc(fechaTxt(f.fecha) || D.dias[f.dia])}</b>, franja <b>${esc(D.franjas[f.franja])}</b>
+    · ${c.pedidos ? `<b>${nf(c.pedidos)}</b> clientes` : 'todos los que cumplan'}`;
+}
+
+function tuBase() {
+  const X = D.estimacion, C = D.carga, meta = D.objetivo.meta;
+  let aviso = '';
+  if (C.faltan) aviso = `<div class="aviso falta">Pediste ${nf(C.pedidos)} y con esta elección hay <b>${nf(C.disponibles)}</b>: faltan ${nf(C.faltan)}.
+    Desmarca una estrategia o marca otro cuartil arriba.</div>`;
+  else if (C.sobran) aviso = `<div class="aviso sobra">Hay <b>${nf(C.disponibles)}</b> y se cargan los primeros ${nf(C.cargar)} (primero los de contacto más reciente, que son los que más rinden; luego los que coinciden con el día y la franja).
+    Sobran ${nf(C.sobran)}: puedes ser más exigente con un cuartil o una estrategia.</div>`;
+  const rangoV = C.ventas_min != null ? ` · entre ${nf(C.ventas_min, 1)} y ${nf(C.ventas_max, 1)} según el mes` : '';
+  const tareas = X.por_tarea.length > 1 ? `<p class="note">Por tarea (todos los disponibles): ${X.por_tarea.map(t =>
+    `${esc(NOMBRE_SEG(t.tarea))} ${nf(t.clientes)} clientes → ${nf(t.contactos)} contactos (${pct(t.p_contacto, 2)}) → ${nf(t.ventas, 1)} ventas`).join(' · ')}</p>` : '';
+  return `<p class="sub" style="margin:0">${textoPedido()}</p>${aviso}
+    <div class="grid">
+    ${tarjeta('Se cargan', nf(C.cargar), C.pedidos ? `de ${nf(C.pedidos)} pedidos · ${nf(C.disponibles)} disponibles` : `${nf(C.disponibles)} disponibles`, true)}
+    ${tarjeta('Contactos esperados', nf(C.contactos), C.p_contacto != null ? `${pct(C.p_contacto, 2)} contesta por intento en esa franja` : 'Casi no hay llamadas en esa franja', meta === 'con')}
+    ${tarjeta('Ventas esperadas', nf(C.ventas, 1), C.ventas_por_contacto != null ? `${pct(C.ventas_por_contacto, 1)} de los contactados firma en ${X.dias_venta} días${rangoV}` : 'Sin historia suficiente', meta === 'ven')}
+    </div>${tareas}
+    <p class="note">Con una pasada: un intento de llamada (un barrido) a cada cliente cargado ese día y en esa franja. No es la proyección al cierre del mes (esa está en Performance).
+    Contacto por intento = clientes que contestaron una llamada ÷ barridos, en la historia, ajustado por cómo contesta cada tarea en esa franja. Ventas = de los que contestaron, con los mismos cuartiles y estrategias,
+    cuántos firmaron acuerdo en los ${X.dias_venta} días siguientes.</p>`;
+}
+
+function tablaCuartiles(col) {
+  const F = D.cuartiles[col], sel = E.cuartiles[col], meta = D.objetivo.meta_nombre;
+  const histRango = col === 'b' ? 'Barridos al cierre' : `Gestiones al día ${D.dia_corte}`;
+  let h = `<div class="tbl-wrap"><table class="cuart"><thead>
+    <tr><th></th><th class="grupo-h sep" colspan="5">Hoy (mes en curso)</th><th class="grupo-h sep" colspan="5">Ese cuartil en los últimos ${D.meses_historia.length} meses (del día ${D.dia_corte} al cierre)</th></tr>
+    <tr><th>Cuartil</th><th class="sep">${col === 'b' ? 'Barridos' : 'Gestiones'}</th><th>Clientes</th><th>% clientes</th><th title="Registros de Gestion_Oportunidad__c este mes">Gestiones</th><th>% gestiones</th>
+    <th class="sep">${histRango}</th><th>% de las gestiones</th><th>% de los ${nombreMeta()}</th><th>Tasa de contacto</th><th>Tasa de venta</th></tr></thead><tbody>`;
+  for (const f of F) {
+    if (f.vacio) {
+      h += `<tr class="vacio"><td><b>Q${f.cuartil}</b></td><td class="sep" colspan="10">Sin clientes: muchos tienen el mismo número de ${NOMBRE_COL[col]} y los cuartiles se juntaron.</td></tr>`;
+      continue;
+    }
+    const caro = f.h_pct_gestiones != null && f.h_pct_meta != null && f.h_pct_gestiones > f.h_pct_meta * 1.3;
+    const rinde = f.h_pct_gestiones != null && f.h_pct_meta != null && f.h_pct_meta > f.h_pct_gestiones * 1.3;
+    h += `<tr data-col="${col}" data-q="${f.cuartil}" class="${sel.has(f.cuartil) ? 'sel' : ''}">
+      <td><input type="checkbox" ${sel.has(f.cuartil) ? 'checked' : ''} tabindex="-1"><b>Q${f.cuartil}</b>
+        ${f.recomendado ? ` <span class="pill good" title="Donde cada gestión rindió más para la ${meta} en la historia">recomendado</span>` : ''}</td>
+      <td class="sep">${rango(f.desde, f.hasta)}</td><td>${nf(f.clientes)}</td><td>${pct(f.pct_clientes)}</td>
+      <td>${nf(f.gestiones)}</td><td>${pct(f.pct_gestiones)}</td>
+      <td class="sep dim">${rango(f.h_desde, f.h_hasta)}</td>
+      <td>${pct(f.h_pct_gestiones)}</td>
+      <td>${pct(f.h_pct_meta)} ${caro ? '<span class="pill crit" title="Se lleva más gestiones de las que rinde">rinde poco</span>' : ''}${rinde ? '<span class="pill good" title="Rinde más de lo que se gestiona">rinde bien</span>' : ''}</td>
+      <td>${pct(f.h_pct_contacto, 2)}</td><td>${pct(f.h_pct_venta, 2)}</td></tr>`;
+  }
+  return h + '</tbody></table></div>';
+}
+
+function cuartiles() {
+  return `<div class="panel">${paso(1, '¿Dónde hacer fuerza? · cuartiles',
+      `<span class="sub" style="margin-left:auto">Clic en uno o varios cuartiles de cada tabla · sin marcar = todos</span>`)}
+    <h4 class="sub" style="margin:10px 0 4px"><b>Por barridos</b> (Num_Barridos_mes)</h4>${tablaCuartiles('b')}
+    <h4 class="sub" style="margin:16px 0 4px"><b>Por gestiones del mes</b> (registros en Gestion_Oportunidad__c)</h4>${tablaCuartiles('g')}
+    <p class="note">Cada tabla se calcula con lo elegido en la otra. Gestiones = registros en Gestion_Oportunidad__c (cada llamada, mensaje o intento; un cliente puede tener varias).
+    Los barridos de la historia son los del cierre del mes (hoy van a mitad de mes): se compara cuartil con cuartil. Las gestiones de la historia sí son las que llevaba al día ${D.dia_corte}.
+    "Rinde bien / poco" = trae más / menos % de los ${nombreMeta()} que % de las gestiones que se lleva.</p></div>`;
+}
+
+function estrategias() {
+  const L = D.estrategias, meta = D.objetivo.meta_nombre;
+  const quedan = L.length ? '' : '<p class="note">No hay estrategias para esta tarea.</p>';
+  const hayGrupos = L.some(s => s.grupo);
+  return `<div class="panel">${paso(2, 'Estrategias', '<span class="opcional">opcional · se pueden combinar</span>')}
+    <p class="sub">"×" = cuánto rinde ese grupo en ${meta} frente al promedio de la tarea (con los cuartiles elegidos) en la historia, del día ${D.dia_corte} al cierre.
+    ${hayGrupos ? 'Las del mismo tipo (meses de contacto, perdidos) se suman entre sí; las demás se cruzan.' : 'Si activas varias, se cruzan (cumplen todas).'}</p>
+    <div class="estr">${L.map(s => `
+      <button type="button" data-estr="${s.id}" aria-pressed="${s.activa}" ${s.disponible ? '' : 'disabled'} title="${esc(s.detalle)}">
+        <span class="chk">${s.activa ? '✓' : ''}</span>
+        <span class="t">${esc(s.nombre)}</span>
+        <span class="m"><span class="x ${s.lift != null && s.lift < 1 ? 'bajo' : ''}">${s.lift != null ? '×' + nf(s.lift, 1) : '–'}</span>
+          <span>${meta} ${pct(s.pct_meta, 2)} · arriba ${s.meses_arriba}/${s.meses} meses</span></span>
+        <span class="m">${s.activa ? 'Activa' : 'Si la activas'}: <b>${nf(s.clientes_hoy)}</b> clientes${D.carga.pedidos && s.clientes_hoy < D.carga.pedidos ? ` <span class="pill crit" title="Con esta estrategia no se alcanzan los ${nf(D.carga.pedidos)} pedidos">no alcanza</span>` : ''}</span>
+        <span class="d">${s.entidades ? s.entidades.map(e => `${esc(e.entidad)} (${pct(e.pct, 0)})`).join(', ') + ' del valor de los acuerdos' : esc(s.detalle)}</span>
+      </button>`).join('')}</div>${quedan}</div>`;
+}
+
+function mapaCalor() {
+  const M = D.mapa, f = D.filtros, mejor = D.mejor_franja || {}, FR = D.ordenFranjas;
+  const vals = Object.values(M).flatMap(r => Object.values(r)).filter(c => c.lin >= 300).map(c => c.pct);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  let h = `<div class="tbl-wrap"><table class="heat"><thead><tr><th class="izq">Día</th>${FR.map(fr => `<th>${esc(D.franjas[fr])}</th>`).join('')}</tr></thead><tbody>`;
+  for (const [d, nombre] of Object.entries(D.dias)) {
+    h += `<tr><th class="izq">${nombre}</th>`;
+    for (const fr of FR) {
+      const c = M[d][fr], ok = c.lin >= 300;
+      const t = ok && hi > lo ? (c.pct - lo) / (hi - lo) : 0;
+      const cls = [String(f.dia) === d && f.franja === fr ? 'sel' : '', String(mejor.dia) === d && mejor.franja === fr ? 'mejor' : ''].join(' ');
+      h += `<td class="${cls}" data-d="${d}" data-fr="${fr}" style="background:${ok ? CT.colorEscala(t) : 'var(--surface-2)'};color:${t > .55 ? '#fff' : 'inherit'}"
+        title="${nombre} ${esc(D.franjas[fr])} · ${nf(c.lin)} llamadas · ${nf(c.con)} contactos">${ok ? pct(c.pct) : '–'}</td>`;
+    }
+    h += '</tr>';
+  }
+  return h + `</tbody></table></div>
+    <p class="note">Contacto por llamada (marcador y outbound) de la tarea y operadores elegidos · ★ mejor franja · borde naranja = tu pedido · clic en una celda para cambiar la fecha (el próximo día así) y la franja · "–" = menos de 300 llamadas.
+    Los queries ponen primero a los clientes cuyo día y franja recomendados coinciden.</p>`;
+}
+
+function queries() {
+  const q = D.queries[canal], c = CANALES.find(x => x[0] === canal);
+  return `<div class="panel-head"><div class="tabs">${CANALES.map(([k, n]) => `<button type="button" data-canal="${k}" aria-pressed="${k === canal}">${n}</button>`).join('')}</div>
+      <div class="acciones" style="margin-left:0"><button type="button" class="btn btn-outline-secondary btn-sm" id="btn-copiar"><i class="fas fa-copy"></i> Copiar query</button>
+      <a class="btn btn-outline-secondary btn-sm" href="${c[2]}" target="_blank"><i class="fas fa-external-link-alt"></i> Abrir ${c[3]}</a></div></div>
+    <pre class="sql" id="sql">${esc(q)}</pre>
+    <p class="note">${NOTAS[canal]} Orden de prioridad: tarea, contacto más reciente, coincide con el día y la franja recomendados, menos barridos y mayor saldo.</p>`;
+}
+
+function tablaGestiones() {
+  const G = D.gestiones, segsObj = new Set(D.objetivo.segmentos);
+  const COL = ['#e6eef8', '#b7d3f6', '#86b6ef', '#5598e7', '#1c5cab', '#104281'], B = ['0', '1', '2-3', '4-7', '8-15', '16+'];
+  let h = `<div class="tbl-wrap"><table><thead>
+    <tr><th></th><th class="grupo-h sep" colspan="5">Este mes</th><th class="grupo-h sep" colspan="5">Historia (promedio mensual)</th></tr>
+    <tr><th>Tarea</th><th class="sep">Clientes</th><th>Con gestión</th><th>Gestiones</th><th>Gestiones por cliente gestionado</th><th class="izq">Clientes según cuántas gestiones llevan</th>
+    <th class="sep">Clientes</th><th>Gestiones en el mes</th><th>Gestiones por cliente gestionado</th><th title="Del día de corte al cierre">% contacto</th><th title="Del día de corte al cierre">Ventas</th></tr></thead><tbody>`;
+  const tot = { clientes: 0, gestionados: 0, gestiones: 0, hc: 0, hg: 0, hv: 0 };
+  for (const g of G) {
+    tot.clientes += g.clientes; tot.gestionados += g.gestionados; tot.gestiones += g.gestiones;
+    tot.hc += g.h_clientes_mes || 0; tot.hg += g.h_gestiones_mes || 0; tot.hv += g.h_ventas_mes || 0;
+    const barra = g.clientes ? `<div class="stack" title="${B.map(b => `${b} gestiones: ${nf(g.buckets[b])} clientes`).join(' · ')}">` +
+      B.map((b, i) => g.buckets[b] ? `<span style="width:${g.buckets[b] / g.clientes * 100}%;background:${COL[i]}"></span>` : '').join('') + '</div>' : '';
+    h += `<tr ${segsObj.has(g.segmento) && D.filtros.objetivo !== 'todos' ? 'style="font-weight:600"' : ''}><td>${esc(NOMBRE_SEG(g.segmento))}</td>
+      <td class="sep">${nf(g.clientes)}</td><td>${nf(g.gestionados)}</td><td>${nf(g.gestiones)}</td><td>${nf(g.gestiones_x_cliente, 1)}</td><td class="izq">${barra}</td>
+      <td class="sep">${nf(g.h_clientes_mes)}</td><td>${nf(g.h_gestiones_mes)}</td>
+      <td>${nf(g.h_gestiones_x_cliente, 1)}</td><td>${pct(g.h_pct_contacto)}</td><td>${nf(g.h_ventas_mes)}</td></tr>`;
+  }
+  h += `<tr class="total"><td>Total</td><td class="sep">${nf(tot.clientes)}</td><td>${nf(tot.gestionados)}</td><td>${nf(tot.gestiones)}</td>
+    <td>${nf(tot.gestiones / tot.gestionados, 1)}</td><td></td><td class="sep">${nf(tot.hc)}</td><td>${nf(tot.hg)}</td><td></td><td></td><td>${nf(tot.hv)}</td></tr>`;
+  return h + `</tbody></table></div>
+    <div class="legend">${B.map((b, i) => `<span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;background:${COL[i]}"></i>${b} gestiones</span>`).join('')}</div>
+    <p class="note">Cada fila de Gestion_Oportunidad__c es una gestión (una llamada, un mensaje, un intento); un cliente puede tener varias en el mes.</p>`;
+}
+
+function pintar() {
+  const f = D.filtros, meses = D.meses_historia;
+  const rangoMeses = meses.length ? `${CT.mesCorto(meses[0])} a ${CT.mesCorto(meses[meses.length - 1])}` : '–';
+  let h = `<div class="page">
+    <div class="chips"><span class="chip"><b>${esc(D.objetivo.nombre)}</b>: ${esc(D.objetivo.detalle)}</span>
+      <span class="chip">Se busca: ${esc(D.objetivo.meta_nombre)}</span>
+      <span class="chip">Historia: ${rangoMeses}, vista al día ${D.dia_corte}</span>
+      <span class="chip">Operadores: ${f.operadores.length ? esc(f.operadores.join(', ')) : 'todos'}</span></div>
+    <div class="panel"><p class="sub" style="margin:0"><i class="fas fa-clipboard-list"></i> Tu pedido: ${textoPedido()}. Cámbialo arriba (fecha, franja, cantidad).</p></div>
+    ${cuartiles()}
+    ${estrategias()}
+    <div class="grid">
+      <div class="panel c5">${paso(3, '¿Cuándo llamar? · guía')}${mapaCalor()}</div>
+      <div class="panel c7">${paso(4, 'Tu base')}${tuBase()}</div>
+    </div>
+    <div class="panel">${paso(5, 'Queries por canal')}<div id="q-panel">${queries()}</div></div>
+    <div class="panel"><details class="detalle" ${gestionesAbierto ? 'open' : ''}><summary><i class="fas fa-chevron-right"></i> Detalle: gestiones registradas por tarea</summary>
+      <p class="sub">Cuántas gestiones hay en Gestion_Oportunidad__c en cada caso, este mes y en la historia</p>${tablaGestiones()}</details></div>
+    <p class="note">Tareas según localizado_historico: Localización = NO_LOCALIZADO · Perdidos = PERDIDO (último contacto hace más de 6 meses) ·
+      Contacto = LOCALIZADO sin contacto este mes · Venta = LOCALIZADO con contacto este mes (sin equivocado ni renuente) o con voluntad de pago el mes anterior o este mes.
+      Venta = acuerdo (Fecha_Acuerdo_de_Pago__c_1) en el mes. Se excluyen operadores prohibidos, rebancarización, Altura_mora -99 y los que ya tienen acuerdo o pago este mes.
+      Historia generada ${esc(D.historia_generada || '')}.</p></div>`;
+  $('app').innerHTML = h;
+}
+
+$('app').addEventListener('toggle', e => { if (e.target.matches('details.detalle')) gestionesAbierto = e.target.open; }, true);
+$('app').addEventListener('click', e => {
+  const fila = e.target.closest('table.cuart tr[data-q]');
+  if (fila) {
+    const col = fila.dataset.col, q = +fila.dataset.q, sel = E.cuartiles[col];
+    sel.has(q) ? sel.delete(q) : sel.add(q);
+    // Todos marcados = sin filtro.
+    if (sel.size === D.cuartiles[col].filter(c => !c.vacio).length) sel.clear();
+    cargar(); return;
+  }
+  const est = e.target.closest('[data-estr]');
+  if (est && !est.disabled) {
+    const k = est.dataset.estr;
+    E.estrategias.has(k) ? E.estrategias.delete(k) : E.estrategias.add(k);
+    cargar(); return;
+  }
+  const celda = e.target.closest('.heat td[data-d]');
+  if (celda) { E.fecha = proximaFecha(celda.dataset.d); $('f-fecha').value = E.fecha; E.franja = celda.dataset.fr; cargar(); return; }
+  const t = e.target.closest('[data-canal]');
+  if (t) { canal = t.dataset.canal; $('q-panel').innerHTML = queries(); return; }
+  if (e.target.closest('#btn-copiar')) {
+    navigator.clipboard.writeText(D.queries[canal]).then(() => {
+      const b = $('btn-copiar'); b.innerHTML = '<i class="fas fa-check"></i> Copiado';
+      setTimeout(() => { if ($('btn-copiar')) $('btn-copiar').innerHTML = '<i class="fas fa-copy"></i> Copiar query'; }, 1500);
+    });
+  }
+});
+$('btn-refrescar').addEventListener('click', () => cargar(true));
+cargar();
+})();
+</script>
+{% endblock %}

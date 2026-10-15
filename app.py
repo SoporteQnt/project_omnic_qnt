@@ -6398,6 +6398,763 @@ def tablero_robots_datos():
     return jsonify(cache["datos"])
 
 
+# ========== CONTACTO ==========
+# Ver contacto.py: contacto único del mes por tipo (Nuevo_Localizado,
+# Contacto_Mes, Recontacto_Mes), gráficas de contacto/cierres/recaudo,
+# clientes por estado de localización y alertas. Los datos se guardan en
+# caché (10 min el mes en curso; ?refrescar=1 fuerza la lectura).
+# Fotos diarias en Temporal.Contacto_Foto_Diaria: al arrancar se completan los
+# días que falten del mes y a las 23:55 se toma la del día.
+
+@app.route("/contacto/diario")
+def contacto_diario_pagina():
+    return render_template("contacto/diario.html")
+
+
+@app.route("/contacto/graficas")
+def contacto_graficas_pagina():
+    return render_template("contacto/graficas.html")
+
+
+@app.route("/contacto/clientes")
+def contacto_clientes_pagina():
+    return render_template("contacto/clientes.html")
+
+
+@app.route("/contacto/alertas")
+def contacto_alertas_pagina():
+    return render_template("contacto/alertas.html")
+
+
+def _contacto_mes_pedido(hoy):
+    import contacto as _ct
+    mes = (request.args.get("mes") or "").strip()
+    meses = _ct.meses_del_anio(hoy)
+    return mes if mes in meses else _ct.mes_de(hoy)
+
+
+def _contacto_operadores(filas):
+    pares = sorted({(f["g"], f["o"]) for f in filas if f.get("o")})
+    return [{"grupo": g, "operador": o} for g, o in pares]
+
+
+def _contacto_series(client, hoy, refrescar=False):
+    """Filas (m, d, o, g, v) y eje de cada KPI de las gráficas del año:
+    contacto, cierres (Contactos/Cierres_Dias_Habiles), ventas y recaudo (día igual)."""
+    import contacto as _ct
+    meses = _ct.meses_del_anio(hoy)
+    datos = dict(_ct.series_graficas(client, hoy, refrescar))
+    datos["ventas"] = _ct.a_dia_habil(_ct.ventas_anio(client, hoy, refrescar))
+    habiles = {m: len(_ct.dias_habiles(m)) for m in meses}
+    salida = {}
+    for kpi in ("contactos", "cierres", "ventas", "recaudo"):
+        filas = datos[kpi]
+        if kpi == "recaudo":
+            # dia_igual ya viene alineado al cierre: todos los meses terminan en el mismo día.
+            tope = max((int(f["d"]) for f in filas if f["d"] is not None), default=26)
+            largos = {m: tope for m in habiles}
+        else:
+            largos = habiles
+        salida[kpi] = (filas, largos)
+    return salida
+
+
+def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
+    import contacto as _ct
+    hoy = ahora.date()
+    agg = _ct.agregado_mes(client, mes, hoy, refrescar)
+    series = _contacto_series(client, hoy, refrescar)
+    historico = series["contactos"][0]
+    filas = _ct._filtrar(agg, grupo, operador)
+    comp = _ct.comparativo(historico, mes, hoy, grupo, operador)
+    ant = comp["anterior"]
+    kpis_ant = None
+    if ant["fecha"]:
+        kpis_ant = _ct.kpis_mes([f for f in _ct._filtrar(_ct.agregado_mes(client, ant["mes"], hoy), grupo, operador)
+                                 if f["f"] <= ant["fecha"]])
+    kpis = _ct.kpis_mes(filas)
+    grupos = _ct.por_grupo(historico, mes, hoy)
+    hoy_prom = dia = None
+    if mes == _ct.mes_de(hoy):
+        hoy_prom = _ct.hoy_vs_promedio(filas, hoy, ahora.hour, _ct.dias_habiles(mes))
+        dia = {}
+        for kpi, (filas_kpi, largos) in series.items():
+            if kpi == "ventas":
+                continue
+            s = _ct.serie_grafica(filas_kpi, mes, largos, grupo, operador)
+            if kpi == "contactos":
+                # Mismo total que "Hoy vs lo que viene del mes": gestiones contactadas de hoy hasta la hora actual.
+                meses_dia = {m: _ct.agregado_mes(client, m, hoy) for m in {_ct.mes_anterior(mes), s["mejor"]} if m}
+                meses_dia[mes] = agg
+                dia[kpi] = _ct.contacto_dia_en_curso(meses_dia, mes, hoy, ahora.hour, s["mejor"], grupo, operador)
+            else:
+                dia[kpi] = _ct.dia_en_curso(filas_kpi, mes, largos, s["mejor"], grupo, operador, s["dia_actual"])
+    # Detalle de los KPIs al pasar el mouse: días hábiles con su fecha y proyección
+    # de cierre (contacto y recaudo), y nuevos localizados por grupo.
+    filas_c, largos_c = series["contactos"]
+    s_con = _ct.serie_grafica(filas_c, mes, largos_c, grupo, operador)
+    cierre = {"dias": _ct.dias_y_proyeccion(filas_c, mes, s_con, grupo, operador),
+              "contactos_actual": s_con["resumen"]["actual"],
+              "contactos_proyeccion": s_con["resumen"]["proyeccion_total"]}
+    if mes == _ct.mes_de(hoy):
+        filas_r, largos_r = series["recaudo"]
+        s_rec = _ct.serie_grafica(filas_r, mes, largos_r, grupo, operador)
+        cierre.update(recaudo_actual=s_rec["resumen"]["actual"], recaudo_proyeccion=s_rec["resumen"]["proyeccion_total"])
+    sh = _ct.resumen_semana_hora(_ct.semana_hora_mes(client, mes, hoy, refrescar), grupo, operador)
+    sh_ant = _ct.resumen_semana_hora(_ct.semana_hora_mes(client, ant["mes"], hoy), grupo, operador)
+    alertas = (_ct.alertas_diario(comp, grupos, hoy_prom, kpis, kpis_ant)
+               + _ct.alertas_franjas(sh, sh_ant))
+    return {
+        "mes": mes, "meses": _ct.meses_del_anio(hoy), "grupos_lista": list(_ct.GRUPOS),
+        "operadores": _contacto_operadores(agg),
+        "tabla": _ct.tabla_diaria(filas), "kpis": kpis, "kpis_anterior": kpis_ant,
+        "comparativo": comp, "por_grupo": grupos, "hoy": hoy_prom, "dia_en_curso": dia,
+        "cierre": cierre, "nuevos_por_grupo": _ct.por_grupo_tipo(filas, "Nuevo_Localizado"),
+        "semana_hora": sh, "semana_hora_anterior": sh_ant, "alertas": alertas,
+    }
+
+
+def _contacto_graficas(client, mes_det, grupo, operador, ahora, refrescar=False):
+    import contacto as _ct
+    hoy = ahora.date()
+    mes_actual = _ct.mes_de(hoy)
+    datos = _contacto_series(client, hoy, refrescar)
+    salida, para_tabla = {}, {}
+    for kpi, (filas, largos) in datos.items():
+        s = _ct.serie_grafica(filas, mes_actual, largos, grupo, operador)
+        salida[kpi] = s
+        para_tabla[kpi] = (filas, s["dia_actual"])
+    operadores = _ct.tabla_operadores(para_tabla, mes_actual, grupo, operador)
+    agg = _ct.agregado_mes(client, mes_det, hoy, refrescar)
+    detalle = {}
+    for f in _ct._filtrar(agg, grupo, operador):
+        clave = (f["f"], f["g"], f["o"], f["t"])
+        detalle[clave] = detalle.get(clave, 0) + f["n"]
+    # Embudo del mes en curso contra el cierre del mes anterior, y recuperación de perdidos.
+    emb_filas = _ct.embudo_mes(client, mes_actual, hoy, refrescar)
+    emb = _ct.embudo(emb_filas, grupo, operador)
+    emb_ant = _ct.embudo(_ct.embudo_mes(client, _ct.mes_anterior(mes_actual), hoy), grupo, operador)
+    perdidos = _ct.perdidos_por_operador(emb_filas, grupo, operador)
+    mes_prox = _ct.mes_menos(mes_actual, _ct.MESES_PARA_PERDERSE)
+    todos = [f for filas, _ in datos.values() for f in filas] + agg
+    resumenes = {k: v["resumen"] for k, v in salida.items() if k != "ventas"}
+    return {
+        "mes_actual": mes_actual, "mes_detalle": mes_det, "meses": _ct.meses_del_anio(hoy),
+        "grupos_lista": list(_ct.GRUPOS), "operadores_lista": _contacto_operadores(todos),
+        "graficas": salida, "operadores": operadores,
+        "detalle": [{"f": k[0], "g": k[1], "o": k[2], "t": k[3], "n": n} for k, n in sorted(detalle.items())],
+        "embudo": emb, "embudo_anterior": emb_ant, "perdidos": perdidos, "mes_proximos": mes_prox,
+        "mes_anterior": _ct.mes_anterior(mes_actual),
+        "alertas": _ct.alertas_graficas(resumenes, operadores,
+                                        {e: (emb[e], emb_ant[e]) for e in _ct.ESTADOS_INICIO},
+                                        perdidos, mes_prox),
+    }
+
+
+def _contacto_clientes(client, mes, ahora, refrescar=False):
+    import contacto as _ct
+    hoy = ahora.date()
+    filas = _ct.clientes_mes(client, mes, hoy, refrescar=refrescar)
+    grupos = _ct.clientes_por_grupo(filas)
+    # Mes anterior con las gestiones hasta el mismo número de días hábiles antes del cierre.
+    ant = _ct.mes_anterior(mes)
+    hab = _ct.dias_habiles(mes)
+    restantes = len(hab) - _ct.posicion_habil(hab, min(hoy, _ct.fin_mes(mes)))
+    fecha_ant = _ct.fecha_con_mismos_restantes(_ct.dias_habiles(ant), restantes)
+    grupos_ant = []
+    if fecha_ant:
+        grupos_ant = _ct.clientes_por_grupo(_ct.clientes_mes(client, ant, hoy, hasta=fecha_ant))
+    return {
+        "mes": mes, "meses": _ct.meses_del_anio(hoy), "mes_anterior": ant,
+        "fecha_anterior": fecha_ant.isoformat() if fecha_ant else None,
+        "grupos": grupos, "grupos_anterior": grupos_ant,
+        "alertas": _ct.alertas_clientes(grupos, grupos_ant),
+    }
+
+
+def _contacto_responder(construir):
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        datos = construir(get_bigquery_client(), ahora)
+    except Exception as e:
+        logger.exception("Error leyendo datos de Contacto")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    datos["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
+    return jsonify(datos)
+
+
+def _contacto_filtros():
+    return (request.args.get("grupo") or "").strip(), (request.args.get("operador") or "").strip(), \
+        request.args.get("refrescar") == "1"
+
+
+@app.route("/api/contacto/diario")
+def contacto_diario_datos():
+    grupo, operador, refrescar = _contacto_filtros()
+    return _contacto_responder(lambda client, ahora: _contacto_diario(
+        client, _contacto_mes_pedido(ahora.date()), grupo, operador, ahora, refrescar))
+
+
+@app.route("/api/contacto/graficas")
+def contacto_graficas_datos():
+    grupo, operador, refrescar = _contacto_filtros()
+    return _contacto_responder(lambda client, ahora: _contacto_graficas(
+        client, _contacto_mes_pedido(ahora.date()), grupo, operador, ahora, refrescar))
+
+
+@app.route("/api/contacto/clientes")
+def contacto_clientes_datos():
+    _, _, refrescar = _contacto_filtros()
+    return _contacto_responder(lambda client, ahora: _contacto_clientes(
+        client, _contacto_mes_pedido(ahora.date()), ahora, refrescar))
+
+
+@app.route("/api/contacto/alertas")
+def contacto_alertas_datos():
+    import contacto as _ct
+
+    def construir(client, ahora):
+        mes = _ct.mes_de(ahora.date())
+        secciones = {}
+        for nombre, fn in (("Diario", lambda: _contacto_diario(client, mes, "", "", ahora)),
+                           ("Gráficas", lambda: _contacto_graficas(client, mes, "", "", ahora)),
+                           ("Clientes", lambda: _contacto_clientes(client, mes, ahora))):
+            try:
+                secciones[nombre] = fn()["alertas"]
+            except Exception as e:
+                logger.exception(f"Contacto: no se pudieron calcular las alertas de {nombre}")
+                secciones[nombre] = [{"nivel": "warn", "seccion": nombre, "titulo": "No se pudieron calcular",
+                                      "detalle": str(e)}]
+        return {"mes": mes, "alertas": [a for lista in secciones.values() for a in lista]}
+    return _contacto_responder(construir)
+
+
+@app.route("/api/contacto/excel")
+def contacto_excel():
+    """Excel con el detalle de lo que se ve: tipo = diario, detalle, recaudo,
+    cierres, contactos, ventas, operadores, clientes, franjas, embudo o proximos."""
+    import contacto as _ct
+    tipo = (request.args.get("tipo") or "").strip()
+    grupo, operador, _ = _contacto_filtros()
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    mes = _contacto_mes_pedido(hoy)
+    try:
+        client = get_bigquery_client()
+        if tipo == "diario":
+            filas = _ct.tabla_diaria(_ct._filtrar(_ct.agregado_mes(client, mes, hoy), grupo, operador))
+            df = pd.DataFrame(filas).rename(columns={
+                "fecha": "Fecha", "total": "Total", "unicos": "Contactos_Unicos_Diarios",
+                "unicos_acum": "Contactos_Unicos_Acum", "pct_recontacto": "% Recontacto"})
+        elif tipo == "detalle":
+            df = pd.DataFrame(_ct.filas_detalle(client, mes, hoy))
+            if grupo:
+                df = df[df["OPERADOR"] == grupo]
+            if operador:
+                df = df[df["Operado_Por__c"] == operador]
+        elif tipo in ("recaudo", "cierres", "contactos", "ventas"):
+            filas = _ct._filtrar(_contacto_series(client, hoy)[tipo][0], grupo, operador)
+            eje = "dia_igual" if tipo == "recaudo" else "Numero_Dia_Habil"
+            valor = {"recaudo": "Valor_Pagos", "cierres": "Cierres", "contactos": "Contactos",
+                     "ventas": "Ventas"}[tipo]
+            df = pd.DataFrame(filas).rename(columns={"m": "Mes", "d": eje, "o": "Operado_Por__c",
+                                                    "g": "Grupo", "v": valor})
+            if not df.empty:
+                df = df.sort_values(["Mes", eje, "Grupo", "Operado_Por__c"])
+        elif tipo == "proximos":
+            mes = _ct.mes_de(hoy)
+            df = pd.DataFrame(_ct.proximos_a_perderse(client, mes, hoy))
+            if not df.empty:
+                if grupo:
+                    df = df[df["Grupo"] == grupo]
+                if operador:
+                    df = df[df["Operado_Por__c"] == operador]
+        elif tipo == "embudo":
+            filas = _ct._filtrar(_ct.embudo_mes(client, _ct.mes_de(hoy), hoy), grupo, operador)
+            df = pd.DataFrame(filas).rename(columns={
+                "g": "Grupo", "o": "Operado_Por__c", "e": "Estado_Contacto_Inicio_Mes", "base": "Clientes",
+                "con": "Contactados", "ven": "Ventas", "cie": "Cierres", "rec_con": "Recaudo_Contactados",
+                "rec_cie": "Recaudo_Cierres", "prox": "Proximos_a_Perderse"}).drop(columns=["Recaudo_Contactados"], errors="ignore")
+        elif tipo == "operadores":
+            filas = [f for f in _ct._filtrar(_ct.agregado_mes(client, mes, hoy), grupo, operador)]
+            df = pd.DataFrame(filas)
+            if not df.empty:
+                df = (df.pivot_table(index=["f", "g", "o"], columns="t", values="n", aggfunc="sum", fill_value=0)
+                      .reset_index().rename(columns={"f": "Fecha", "g": "Grupo", "o": "Operado_Por__c"}))
+        elif tipo == "clientes":
+            df = pd.DataFrame(_ct.clientes_mes(client, mes, hoy)).rename(columns={
+                "g": "Grupo", "o": "Operado_Por__c", "total": "Total_Clientes", "loc": "Localizados",
+                "loc_con": "Localizados_Con_Contacto", "loc_sin": "Localizados_Sin_Contacto",
+                "no_loc": "No_Localizados", "perdidos": "Perdidos"})
+        elif tipo == "franjas":
+            df = pd.DataFrame(_ct._filtrar(_ct.semana_hora_mes(client, mes, hoy), grupo, operador)).rename(columns={
+                "d": "Dia_Semana (1=Dom)", "h": "Hora_Colombia", "g": "Grupo", "o": "Operado_Por__c",
+                "ges": "Gestiones", "con": "Contactados"})
+        else:
+            return jsonify({"error": "Tipo de Excel no válido"}), 400
+    except Exception as e:
+        logger.exception("Error generando Excel de Contacto")
+        return jsonify({"error": f"No se pudo generar el Excel: {e}"}), 500
+    bio = io.BytesIO()
+    df.to_excel(bio, index=False, sheet_name=tipo[:31])
+    bio.seek(0)
+    sufijo = "_".join(x for x in (mes, grupo, operador) if x)
+    return send_file(bio, as_attachment=True, download_name=f"Contacto_{tipo}_{sufijo}.xlsx",
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+def contacto_fotos(incluir_hoy=False):
+    """Completa las fotos diarias que falten (y con incluir_hoy, la de hoy)."""
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        logger.info("🧪 WOLKVOX_COPIA_PRUEBA=1: no se toman fotos de Contacto en BigQuery")
+        return
+    import contacto as _ct
+    try:
+        tomadas = _ct.completar_fotos(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date(), incluir_hoy)
+        if tomadas:
+            log_task(f"📸 Contacto: fotos guardadas de {', '.join(d.isoformat() for d in tomadas)}")
+    except Exception as e:
+        logger.exception(f"Contacto: no se pudieron tomar las fotos diarias: {e}")
+
+
+scheduler.add_job(
+    contacto_fotos,
+    trigger=CronTrigger(hour=23, minute=55, timezone=COLOMBIA_TZ),
+    kwargs={"incluir_hoy": True},
+    id="contacto_foto_diaria",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=600,
+)
+scheduler.add_job(
+    contacto_fotos,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=1)),
+    id="contacto_fotos_arranque",
+    replace_existing=True,
+)
+
+
+# ========== SEGUIMIENTO DE TAREAS (Performance) ==========
+# Bases cargadas (TareaSeguimiento en app.db) medidas en BigQuery desde la
+# hora de carga: gestionados, efectivos, acuerdos, % contactabilidad y %
+# efectividad de gestión, con el veredicto (buena / regular / mala) y qué hacer.
+# Ver contacto.medir_tareas y contacto.seguimiento_tareas.
+
+@app.route("/contacto/seguimiento")
+def contacto_seguimiento_pagina():
+    return render_template("contacto/seguimiento.html")
+
+
+def _seguimiento_contactos(archivo) -> list:
+    """Contacto__c de un Excel o CSV (columna Contacto__c, sin importar mayúsculas)."""
+    nombre = (archivo.filename or "").lower()
+    df = pd.read_csv(archivo, dtype=str, sep=None, engine="python") if nombre.endswith((".csv", ".txt")) \
+        else pd.read_excel(archivo, dtype=str)
+    col = next((c for c in df.columns if str(c).strip().lower() in ("contacto__c", "contacto", "contaco__c")), None)
+    if col is None:
+        raise ValueError(f"El archivo debe tener la columna Contacto__c. Columnas: {list(df.columns)}")
+    return list(dict.fromkeys(v.strip() for v in df[col].dropna().astype(str) if v.strip()))
+
+
+def _seguimiento_nueva(nombre, contactos, desde, operador="", objetivo="", estrategia="", p_esperado=None):
+    from database import TareaSeguimiento
+    t = TareaSeguimiento(nombre=nombre[:200], operador=operador or None, objetivo=objetivo or None,
+                         estrategia=(estrategia or "")[:300] or None, desde=desde, registros=len(contactos),
+                         contactos=json.dumps(contactos), p_esperado=p_esperado)
+    db.session.add(t)
+    return t
+
+
+@app.route("/api/contacto/seguimiento", methods=["GET"])
+def contacto_seguimiento_datos():
+    """?fecha=AAAA-MM-DD (por defecto hoy): tareas cargadas ese día con sus medidas."""
+    import contacto as _ct
+    from database import TareaSeguimiento
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        dia = datetime.strptime(request.args.get("fecha") or ahora.strftime("%Y-%m-%d"), "%Y-%m-%d")
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    filas = (TareaSeguimiento.query.filter(TareaSeguimiento.desde >= dia,
+                                           TareaSeguimiento.desde < dia + timedelta(days=1))
+             .order_by(TareaSeguimiento.desde, TareaSeguimiento.id).all())
+    tareas = [{**t.to_dict(), "desde": t.desde, "hasta": t.hasta, "contactos": json.loads(t.contactos or "[]")}
+              for t in filas]
+    refrescar = request.args.get("refrescar") == "1"
+    clave = ("seguimiento", tuple((t["id"], t["desde"], t["hasta"], t["registros"]) for t in tareas))
+    try:
+        medidas = _ct._guardado(clave, 180, lambda: _ct.medir_tareas(get_bigquery_client(), tareas, ahora),
+                                refrescar) if tareas else {}
+        # Campañas del marcador (EstaQ) del día: salen solas de BigQuery.
+        marcador, medidas_m = _ct._guardado(("seguimiento_marcador", dia.date().isoformat()), 180,
+                                            lambda: _ct.medir_marcador(get_bigquery_client(), dia.date(), ahora),
+                                            refrescar)
+    except Exception as e:
+        logger.exception("Seguimiento de tareas: error leyendo BigQuery")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    tareas = marcador + [{**t, "origen": "cargada"} for t in tareas]
+    medidas = {**medidas, **medidas_m}
+    datos = _ct.seguimiento_tareas(tareas, medidas, ahora)
+    datos.update({"fecha": dia.strftime("%Y-%m-%d"), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
+                  "reglas": {"buena": _ct.SEG_BUENA, "mala": _ct.SEG_MALA, "min_minutos": _ct.SEG_MIN_MINUTOS,
+                             "agotada": _ct.SEG_AGOTADA}})
+    return jsonify(datos)
+
+
+def _avisos_marcador_previos(dia, ahora) -> dict:
+    """{CodCampanna: avisos "Mover ya" ya enviados el día}. Si ya se contó uno
+    en esta misma hora (el job se repitió), no se cuenta dos veces."""
+    from database import AvisoInformeMarcador
+    hora = ahora.replace(tzinfo=None, minute=0, second=0, microsecond=0)
+    return {a.campana: a.veces - (1 if a.ultima and a.ultima >= hora else 0)
+            for a in AvisoInformeMarcador.query.filter_by(dia=dia).all()}
+
+
+def _guardar_avisos_marcador(dia, avisadas, ahora) -> None:
+    """Suma un aviso a cada campaña avisada "Mover ya" en un envío programado
+    (como máximo uno por campaña y hora)."""
+    from database import AvisoInformeMarcador
+    ahora = ahora.replace(tzinfo=None, second=0, microsecond=0)
+    hora = ahora.replace(minute=0)
+    for f in avisadas:
+        a = AvisoInformeMarcador.query.filter_by(dia=dia, campana=str(f["campana"])).first()
+        if a is None:
+            a = AvisoInformeMarcador(dia=dia, campana=str(f["campana"]), veces=0)
+            db.session.add(a)
+        if a.ultima and a.ultima >= hora:
+            continue
+        a.veces, a.ultima, a.nombre = (a.veces or 0) + 1, ahora, (f["nombre"] or "")[:200]
+    db.session.commit()
+
+
+def _informe_marcador_con_avisos(dia, ahora, refrescar=False):
+    """Informe con el semáforo de avisos: (datos, campañas que este informe avisa)."""
+    import informe_marcador as _im
+    datos = _im.obtener_informe(get_bigquery_client(), dia, ahora, refrescar)
+    avisadas = _im.aplicar_avisos(datos, _avisos_marcador_previos(dia, ahora))
+    return datos, avisadas
+
+
+def _informe_marcador_datos():
+    """Informe gerencial de las campañas del marcador (?fecha=AAAA-MM-DD, por defecto hoy)."""
+    import informe_marcador as _im
+    ahora = datetime.now(COLOMBIA_TZ)
+    dia = datetime.strptime(request.args.get("fecha") or ahora.strftime("%Y-%m-%d"), "%Y-%m-%d").date()
+    return _im, _informe_marcador_con_avisos(dia, ahora, request.args.get("refrescar") == "1")[0]
+
+
+@app.route("/contacto/seguimiento/informe")
+def contacto_seguimiento_informe():
+    """Vista previa del correo del informe gerencial (el mismo HTML que se envía)."""
+    try:
+        _im, datos = _informe_marcador_datos()
+    except ValueError:
+        return "La fecha debe ser AAAA-MM-DD", 400
+    except Exception as e:
+        logger.exception("Informe del marcador: error leyendo BigQuery")
+        return f"No se pudieron leer los datos de BigQuery: {e}", 500
+    barra = (f"<div style='font-family:Segoe UI,Arial,sans-serif;background:#eef4ff;padding:8px 12px;"
+             f"margin-bottom:12px;font-size:13px'><b>Vista previa del correo</b> · "
+             f"<a href='/api/contacto/seguimiento/informe.xlsx?fecha={datos['dia']}'>Descargar el Excel adjunto</a> · "
+             f"<a href='?fecha={datos['dia']}&refrescar=1'>Actualizar</a> · "
+             f"<a href='/contacto/seguimiento'>Volver a Seguimiento tareas</a> · "
+             f"<button type='button' id='prueba' style='font:inherit;cursor:pointer'>Enviarme una prueba</button> "
+             f"<span id='msg'></span></div>"
+             "<script>document.getElementById('prueba').onclick=async function(){this.disabled=true;"
+             "const m=document.getElementById('msg');m.textContent='Enviando…';"
+             "const r=await fetch('/api/contacto/seguimiento/informe/prueba',{method:'POST'});"
+             "const d=await r.json().catch(()=>({error:'Respuesta no válida'}));"
+             "m.textContent=d.error?d.error:'Enviado a '+d.enviado_a;this.disabled=false;};</script>")
+    return _im.documento_html(datos, antes=barra)
+
+
+@app.route("/api/contacto/seguimiento/informe.xlsx")
+def contacto_seguimiento_informe_excel():
+    try:
+        _im, datos = _informe_marcador_datos()
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Informe del marcador: error leyendo BigQuery")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    return send_file(io.BytesIO(_im.excel_informe(datos)), as_attachment=True,
+                     download_name=f"informe_marcador_{datos['dia']}_{datos['generado'][11:].replace(':', '')}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/contacto/seguimiento/informe/prueba", methods=["POST"])
+def contacto_seguimiento_informe_prueba():
+    """Envía el informe solo al correo de la cuenta de Gmail (usuario), para revisarlo."""
+    import backend as _be
+    import informe_marcador as _im
+    cfg = _im.leer_config_gmail(_be.load_config())
+    try:
+        ahora = datetime.now(COLOMBIA_TZ)
+        datos = _informe_marcador_con_avisos(ahora.date(), ahora)[0]   # la prueba no cuenta avisos
+        _im.enviar_informe(datos, cfg, [cfg["usuario"]] if cfg["usuario"] else [])
+    except Exception as e:
+        logger.exception("Informe del marcador: no se pudo enviar la prueba")
+        return jsonify({"error": f"No se pudo enviar: {e}"}), 400
+    log_activity(f"📧 Informe del marcador: prueba enviada a {cfg['usuario']}")
+    return jsonify({"ok": True, "enviado_a": cfg["usuario"]})
+
+
+def informe_marcador_programado():
+    """Cada hora (minuto 5): envía el informe a los destinatarios de la sección
+    "gmail" de config.json si está activo y es un día y hora de los configurados.
+    Se lee config.json en cada corrida: cambiar destinatarios u horario no pide reiniciar."""
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import informe_marcador as _im
+    if es_copia_prueba():
+        return
+    cfg = _im.leer_config_gmail(_be.load_config())
+    ahora = datetime.now(COLOMBIA_TZ)
+    if not cfg["activo"] or not cfg["destinatarios"] or ahora.weekday() not in cfg["dias"] \
+            or ahora.hour not in cfg["horas"]:
+        return
+    try:
+        with app.app_context():
+            datos, avisadas = _informe_marcador_con_avisos(ahora.date(), ahora, refrescar=True)
+            if not datos["totales"]["activas"]:
+                log_task("📧 Informe del marcador: sin campañas activas en la última hora, no se envía")
+                return
+            _im.enviar_informe(datos, cfg, cfg["destinatarios"])
+            # Solo los envíos programados suman al semáforo de avisos.
+            _guardar_avisos_marcador(ahora.date(), avisadas, ahora)
+        log_task(f"📧 Informe del marcador enviado a {len(cfg['destinatarios'])} destinatario(s); "
+                 f"{len(avisadas)} campaña(s) avisadas para mover")
+    except Exception as e:
+        logger.exception(f"Informe del marcador: no se pudo enviar: {e}")
+
+
+scheduler.add_job(
+    informe_marcador_programado,
+    trigger=CronTrigger(minute=5, timezone=COLOMBIA_TZ),
+    id="informe_marcador_hora",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=600,
+)
+
+
+@app.route("/api/contacto/seguimiento", methods=["POST"])
+def contacto_seguimiento_crear():
+    """Nueva tarea: nombre, operador, estrategia, desde (AAAA-MM-DDTHH:MM, por
+    defecto ahora) y archivo (Excel/CSV con Contacto__c). Con un _tareas.json
+    del generador de bases (lista de {nombre, operador, objetivo, estrategias,
+    p_esperado, contactos}) crea todas sus tareas."""
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None, second=0, microsecond=0)
+    archivo = request.files.get("archivo")
+    if not archivo or not archivo.filename:
+        return jsonify({"error": "Adjunta el Excel o CSV con la columna Contacto__c"}), 400
+    try:
+        desde = request.form.get("desde")
+        desde = datetime.strptime(desde, "%Y-%m-%dT%H:%M") if desde else ahora
+        if archivo.filename.lower().endswith(".json"):
+            lista = json.load(archivo)
+            creadas = [_seguimiento_nueva(x["nombre"], list(dict.fromkeys(x["contactos"])), desde, x.get("operador"),
+                                          x.get("objetivo"), ", ".join(x.get("estrategias") or []), x.get("p_esperado"))
+                       for x in lista if x.get("contactos")]
+        else:
+            contactos = _seguimiento_contactos(archivo)
+            if not contactos:
+                return jsonify({"error": "El archivo no trae ningún Contacto__c"}), 400
+            nombre = (request.form.get("nombre") or "").strip() or archivo.filename.rsplit(".", 1)[0]
+            creadas = [_seguimiento_nueva(nombre, contactos, desde, (request.form.get("operador") or "").strip(),
+                                          "", (request.form.get("estrategia") or "").strip())]
+        db.session.commit()
+    except ValueError as e:
+        db.session.rollback()
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        db.session.rollback()
+        logger.exception("Seguimiento de tareas: no se pudo crear la tarea")
+        return jsonify({"error": f"No se pudo leer el archivo: {e}"}), 400
+    log_activity(f"Seguimiento tareas: {len(creadas)} tarea(s) creada(s) desde {desde:%d/%m %H:%M}")
+    return jsonify({"ok": True, "creadas": [t.to_dict() for t in creadas]})
+
+
+@app.route("/api/contacto/seguimiento/<int:tarea_id>/<accion>", methods=["POST"])
+def contacto_seguimiento_accion(tarea_id, accion):
+    """accion = cargada (se mide desde ahora), cerrar (deja de medirse) o reabrir."""
+    from database import TareaSeguimiento
+    t = TareaSeguimiento.query.get_or_404(tarea_id)
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None, second=0, microsecond=0)
+    if accion == "cargada":
+        t.desde, t.hasta = ahora, None
+    elif accion == "cerrar":
+        t.hasta = ahora
+    elif accion == "reabrir":
+        t.hasta = None
+    else:
+        return jsonify({"error": "Acción no válida"}), 400
+    db.session.commit()
+    return jsonify({"ok": True, "tarea": t.to_dict()})
+
+
+@app.route("/api/contacto/seguimiento/<int:tarea_id>", methods=["DELETE"])
+def contacto_seguimiento_borrar(tarea_id):
+    from database import TareaSeguimiento
+    t = TareaSeguimiento.query.get_or_404(tarea_id)
+    db.session.delete(t)
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/contacto/seguimiento/<int:tarea_id>/excel")
+def contacto_seguimiento_excel(tarea_id):
+    """Los Contacto__c de la tarea, para volver a cargarla."""
+    from database import TareaSeguimiento
+    t = TareaSeguimiento.query.get_or_404(tarea_id)
+    salida = io.BytesIO()
+    pd.DataFrame({"Contacto__c": json.loads(t.contactos or "[]")}).to_excel(salida, index=False)
+    salida.seek(0)
+    return send_file(salida, as_attachment=True, download_name=f"{_safe_filename(t.nombre)}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ========== ESTRATEGIAS ==========
+# Ver estrategias.py: tarea (según localizado_historico), operadores,
+# cuartiles de barridos y de gestiones, banco de estrategias, día y franja →
+# contactos y ventas esperadas y queries para SMS, MAIL, ROBOT y
+# Predictivo / IVR. La historia (6 meses cerrados, vistos el mismo día del
+# mes) se calcula una vez al día y queda en cache/ (solo lee BigQuery).
+
+@app.route("/estrategias")
+def estrategias_pagina():
+    return render_template("estrategias.html")
+
+
+@app.route("/api/estrategias")
+def estrategias_datos():
+    """?objetivo=&operadores=a|b&cuartiles_b=1,3&cuartiles_g=2&estrategias=x,y&fecha=AAAA-MM-DD&dia=&franja=&cantidad=&refrescar=1
+    fecha (de envío de la base) manda sobre dia."""
+    import estrategias as _es
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    objetivo = (request.args.get("objetivo") or "todos").strip()
+    if objetivo not in _es.OBJETIVOS:
+        return jsonify({"error": "Objetivo no válido"}), 400
+    ops = [o for o in (request.args.get("operadores") or "").split("|") if o.strip()]
+    activas = [e for e in (request.args.get("estrategias") or "").split(",") if e.strip()]
+    franja = (request.args.get("franja") or "").strip()
+    try:
+        cuartiles = {col: [int(q) for q in (request.args.get(f"cuartiles_{col}") or "").split(",") if q.strip()]
+                     for col in _es.CUARTILES_DE}
+        dia = int(request.args.get("dia") or 0)
+        fecha = request.args.get("fecha")
+        fecha = datetime.strptime(fecha, "%Y-%m-%d").date() if fecha else None
+        cantidad = request.args.get("cantidad")
+        cantidad = max(1, int(cantidad)) if cantidad not in (None, "") else None
+    except ValueError:
+        return jsonify({"error": "Cuartiles, día y cantidad deben ser números y la fecha AAAA-MM-DD"}), 400
+    if fecha:
+        dia = _es.dia_bigquery(fecha)
+        if dia not in _es.DIAS:
+            return jsonify({"error": "Los domingos no se gestiona: elige otra fecha"}), 400
+    refrescar = request.args.get("refrescar") == "1"
+    try:
+        client = get_bigquery_client()
+        hist = _es.historia(client, hoy)
+        viv = _es.vivo(client, hoy, refrescar)
+        lista_ops = _es.operadores(viv["clientes"])
+        validos = {o["operador"] for o in lista_ops}
+        ops = [o for o in ops if o in validos]
+        datos = _es.generar(hist, viv, objetivo, ops, cuartiles, activas, dia, franja, cantidad, hoy, ahora, fecha)
+    except Exception as e:
+        logger.exception("Error generando la estrategia")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    datos["operadores_lista"] = lista_ops
+    datos["objetivos"] = {k: v["nombre"] for k, v in _es.OBJETIVOS.items()}
+    datos["dias"] = _es.DIAS
+    datos["franjas"] = [[k, v] for k, v in _es.NOMBRE_FRANJA.items()]  # lista: jsonify ordena las claves
+    datos["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
+    return jsonify(datos)
+
+
+def estrategias_historia_arranque():
+    """Deja lista la historia del día para que la primera consulta no espere."""
+    import estrategias as _es
+    try:
+        _es.historia(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date())
+    except Exception as e:
+        logger.exception(f"Estrategias: no se pudo preparar la historia: {e}")
+
+
+scheduler.add_job(
+    estrategias_historia_arranque,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=2)),
+    id="estrategias_historia_arranque",
+    replace_existing=True,
+)
+scheduler.add_job(
+    estrategias_historia_arranque,
+    trigger=CronTrigger(hour=6, minute=0, timezone=COLOMBIA_TZ),
+    id="estrategias_historia_dia",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+
+
+# ========== AGENTES ==========
+# Ver agentes.py: por operación del cliente y por agente, tiempo hablado
+# (marcador), contactos (gestiones), ventas (acuerdos) y recaudo (al agente de
+# la última gestión), comparados con el mejor agente de su operación.
+
+@app.route("/agentes")
+def agentes_pagina():
+    return render_template("contacto/agentes.html")
+
+
+def _agentes_datos(refrescar=False):
+    import agentes as _ag
+    periodo = (request.args.get("periodo") or "hoy").strip()
+    if periodo not in _ag.PERIODOS:
+        periodo = "hoy"
+    ahora = datetime.now(COLOMBIA_TZ)
+    return _ag.datos(get_bigquery_client(), periodo, ahora, refrescar), ahora
+
+
+@app.route("/api/agentes")
+def agentes_datos():
+    """?periodo=hoy|ayer|mes&refrescar=1"""
+    import agentes as _ag
+    try:
+        datos, ahora = _agentes_datos(request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Error leyendo datos de Agentes")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    datos["periodos"] = [[k, v] for k, v in _ag.PERIODOS.items()]
+    datos["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
+    return jsonify(datos)
+
+
+@app.route("/api/agentes/excel")
+def agentes_excel():
+    """Excel con tres hojas: agentes, agentes por operación y alertas."""
+    import agentes as _ag
+    try:
+        datos, ahora = _agentes_datos()
+        hojas = _ag.hojas_excel(datos)
+    except Exception as e:
+        logger.exception("Error generando Excel de Agentes")
+        return jsonify({"error": f"No se pudo generar el Excel: {e}"}), 500
+    bio = io.BytesIO()
+    with pd.ExcelWriter(bio) as xw:
+        for nombre, filas in hojas.items():
+            pd.DataFrame(filas).to_excel(xw, index=False, sheet_name=nombre)
+    bio.seek(0)
+    return send_file(bio, as_attachment=True,
+                     download_name=f"Agentes_{datos['periodo']}_{ahora.strftime('%Y%m%d_%H%M')}.xlsx",
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
 @app.route("/gastos-wolkvox")
 def gastos_wolkvox_pagina():
     from gastos_wolkvox import SERVIDORES

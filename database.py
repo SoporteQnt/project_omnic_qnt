@@ -676,3 +676,53 @@ class RegistroAccion(db.Model):
     registros = db.Column(db.Integer, nullable=True)
     estado_http = db.Column(db.Integer, nullable=True)
     resultado = db.Column(db.String(320), nullable=True)
+
+
+class TareaSeguimiento(db.Model):
+    """
+    Tarea de Performance · Seguimiento tareas: una base cargada (lista de
+    Contacto__c) que se mide desde la hora de carga ('desde') hasta 'hasta'
+    (o ahora). Ver contacto.seguimiento_tareas.
+    """
+    __tablename__ = 'tareas_seguimiento'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    nombre = db.Column(db.String(200), nullable=False)
+    operador = db.Column(db.String(100), nullable=True)
+    objetivo = db.Column(db.String(40), nullable=True)
+    estrategia = db.Column(db.String(300), nullable=True)
+    creada = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+    desde = db.Column(db.DateTime, nullable=False)   # hora de carga (Colombia, sin zona)
+    hasta = db.Column(db.DateTime, nullable=True)    # cerrada; sin valor = sigue corriendo
+    registros = db.Column(db.Integer, default=0)
+    contactos = db.Column(db.Text, nullable=False)   # JSON con los Contacto__c
+    p_esperado = db.Column(db.Float, nullable=True)  # contacto por llamada que esperaba el generador
+    usuario = db.Column(db.String(100), nullable=True)
+
+    def to_dict(self):
+        def fecha(valor):
+            return valor.strftime("%Y-%m-%d %H:%M") if valor else ""
+        return {
+            "id": self.id, "nombre": self.nombre, "operador": self.operador or "",
+            "objetivo": self.objetivo or "", "estrategia": self.estrategia or "",
+            "creada": fecha(self.creada), "desde": fecha(self.desde), "hasta": fecha(self.hasta),
+            "registros": self.registros or 0, "p_esperado": self.p_esperado,
+        }
+
+
+class AvisoInformeMarcador(db.Model):
+    """
+    Veces que el informe del marcador (informe_marcador.py) avisó "Mover ya"
+    de una campaña en el día: una fila por día × CodCampanna. Solo cuentan los
+    envíos programados (no la vista previa ni las pruebas) y una vez por hora
+    ('ultima' guarda la hora del último aviso contado).
+    """
+    __tablename__ = 'avisos_informe_marcador'
+    __table_args__ = (db.UniqueConstraint('dia', 'campana', name='uq_aviso_dia_campana'),)
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    dia = db.Column(db.Date, nullable=False)
+    campana = db.Column(db.String(30), nullable=False)
+    nombre = db.Column(db.String(200), nullable=True)
+    veces = db.Column(db.Integer, default=0, nullable=False)
+    ultima = db.Column(db.DateTime, nullable=True)   # Colombia, sin zona

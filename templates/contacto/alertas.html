@@ -1,0 +1,59 @@
+{% extends "contacto/base.html" %}
+{% block title %}Performance · Alertas{% endblock %}
+{% block page_title %}Alertas de contacto{% endblock %}
+{% block page_subtitle %}Todo lo que encuentran Diario, Gráficas y Clientes, con su detalle · mes en curso, todos los operadores{% endblock %}
+
+{% block filtros %}
+<div class="filter"><label>Nivel</label><div class="seg" id="f-nivel">
+  <button type="button" data-n="" aria-pressed="true">Todas</button>
+  <button type="button" data-n="crit" aria-pressed="false">Críticas</button>
+  <button type="button" data-n="warn" aria-pressed="false">Atención</button>
+  <button type="button" data-n="good" aria-pressed="false">Buenas</button>
+</div></div>
+{% endblock %}
+
+{% block contacto_js %}
+<script>
+(() => {
+let D = null, nivel = '';
+const SECCIONES = [['Diario', 'fa-sun', '/contacto/diario'], ['Gráficas', 'fa-chart-line', '/contacto/graficas'], ['Clientes', 'fa-users', '/contacto/clientes']];
+
+async function cargar(refrescar = false) {
+  const btn = document.getElementById('btn-refrescar');
+  btn.disabled = true;
+  document.getElementById('app').innerHTML = '<p class="estado">Calculando alertas (lee las tres subventanas)…</p>';
+  try {
+    D = await CT.cargar('/api/contacto/alertas', {}, refrescar);
+    pintar();
+    CT.actualizado(D.actualizado);
+  } catch (e) { CT.error(e); }
+  btn.disabled = false;
+}
+
+function pintar() {
+  const lista = D.alertas.filter(a => !nivel || a.nivel === nivel);
+  const cuenta = n => D.alertas.filter(a => a.nivel === n).length;
+  let h = `<div class="page"><div class="grid">
+    <div class="panel kpi c4"><div class="lbl">Críticas</div><div class="val num" style="color:var(--critical)">${cuenta('crit')}</div></div>
+    <div class="panel kpi c4"><div class="lbl">Atención</div><div class="val num" style="color:#c98a00">${cuenta('warn')}</div></div>
+    <div class="panel kpi c4"><div class="lbl">Buenas noticias</div><div class="val num" style="color:var(--good)">${cuenta('good')}</div></div></div>`;
+  for (const [sec, icono, url] of SECCIONES) {
+    const de = lista.filter(a => a.seccion === sec);
+    h += `<div class="panel"><div class="panel-head"><h3><i class="fas ${icono}"></i> ${sec}</h3><a class="note" href="${url}">Ir a ${sec} →</a></div>
+      <div class="alerts">${CT.alertas(de, true)}</div></div>`;
+  }
+  h += `<p class="note">Reglas: rojo si la variación es de −15% o peor, amarillo entre −5% y −15%, verde si sube 5% o más.
+    Las comparaciones entre meses usan los mismos días hábiles antes del cierre (lunes a sábado sin festivos).</p></div>`;
+  document.getElementById('app').innerHTML = h;
+}
+
+document.querySelectorAll('#f-nivel button').forEach(b => b.addEventListener('click', () => {
+  nivel = b.dataset.n;
+  document.querySelectorAll('#f-nivel button').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+  if (D) pintar();
+}));
+document.getElementById('btn-refrescar').addEventListener('click', () => cargar(true));
+cargar();
+})();
+</script>
+{% endblock %}
