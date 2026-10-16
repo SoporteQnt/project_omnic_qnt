@@ -93,7 +93,8 @@ ESCRITURAS_BLOQUEADAS_LECTORES = {"/api/contacto/seguimiento/informe/prueba",
 LECTURAS_POST = {"/api/dashboard/refresh"}
 
 # GET que se registran igual (descargas de datos).
-DESCARGAS = {"/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx"}
+DESCARGAS = {"/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx",
+             "/api/sms/reportes/descargar"}
 PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/")
 
 # Canal de cada ruta (el primero que coincide). "/" va aparte.
@@ -103,7 +104,8 @@ CANALES = [
     ("dashboards", ("/dashboards", "/api/dashboards", "/api/dashboard", "/api/recent_logs", "/campanas-en-vivo",
                     "/ivr/dashboard", "/api/ivr/dashboard", "/tablero-robots",
                     "/api/tablero-robots", "/gastos-wolkvox", "/api/gastos-wolkvox",
-                    "/gastos-email", "/api/gastos-email", "/gastos-ivr", "/api/gastos-ivr",
+                    "/gastos-email", "/api/gastos-email", "/gastos-sms", "/api/gastos-sms",
+                    "/gastos-ivr", "/api/gastos-ivr",
                     "/acuerdos", "/api/acuerdos")),
     ("sms", ("/config-sms", "/config-mensajes", "/api/sms", "/sms")),
     ("email", ("/config-email", "/api/email", "/email")),

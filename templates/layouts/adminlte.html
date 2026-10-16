@@ -83,6 +83,8 @@
     ]},
     {'id': 'sms', 'titulo': 'SMS', 'icono': 'fa-sms', 'items': [
         {'sec': 'Resultados', 'url': '/dashboards', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'dashboards_page'},
+        {'sec': 'Resultados', 'url': '/gastos-sms', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_sms_pagina'},
+        {'sec': 'Descargas', 'url': '/sms/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'sms_reportes_pagina'},
         {'sec': 'Operación', 'url': '/config-sms', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep == 'config_sms'},
         {'sec': 'Operación', 'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']},
         {'sec': 'Ajustes', 'url': '/config-mensajes', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'config_mensajes'},

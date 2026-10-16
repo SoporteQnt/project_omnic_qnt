@@ -7935,6 +7935,81 @@ def gastos_email_tarifa():
     return jsonify({"success": True})
 
 
+# ==================== GASTOS SMS ====================
+# Ver gastos_sms.py: saldo de Infobip en vivo (solo lectura) y gasto real por
+# SMS (precio × partes) de Temporal.SmsInfobip. Se guarda en memoria 10 min.
+
+_gastos_sms_cache = {}
+_gastos_sms_lock = _threading.Lock()
+_GASTOS_SMS_CACHE_SEG = 600
+
+
+def _gastos_sms_leer(clave, leer, refrescar=False):
+    """(valor, leído_en) de 'clave' con caché de 10 minutos."""
+    with _gastos_sms_lock:
+        guardado = _gastos_sms_cache.get(clave)
+        if refrescar or not guardado or time.time() - guardado[0] > _GASTOS_SMS_CACHE_SEG:
+            guardado = (time.time(), leer(), datetime.now(COLOMBIA_TZ).strftime("%H:%M"))
+            _gastos_sms_cache[clave] = guardado
+        return guardado[1], guardado[2]
+
+
+@app.route("/gastos-sms")
+def gastos_sms_pagina():
+    return render_template("gastos_sms.html", mes_actual=datetime.now(COLOMBIA_TZ).strftime("%Y-%m"))
+
+
+@app.route("/api/gastos-sms/resumen")
+def gastos_sms_resumen():
+    import gastos_sms as _gs
+    mes = (request.args.get("mes") or datetime.now(COLOMBIA_TZ).strftime("%Y-%m")).strip()
+    try:
+        datetime.strptime(mes, "%Y-%m")
+    except ValueError:
+        return jsonify({"success": False, "message": "El mes debe ser AAAA-MM."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    refrescar = request.args.get("refrescar") == "1"
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    desde = (hoy.replace(day=1) - timedelta(days=366)).replace(day=1)
+    try:
+        dias, leido_en = _gastos_sms_leer("dias", lambda: _gs.leer_dias(bq_client, desde), refrescar)
+        del_mes, _ = _gastos_sms_leer(("mes", mes), lambda: _gs.leer_mes(bq_client, mes), refrescar)
+    except Exception as e:
+        logger.exception("Error leyendo BigQuery para Gastos SMS")
+        return jsonify({"success": False, "message": f"No se pudo leer el gasto de SMS: {e}"}), 502
+    # El saldo es aparte: si Infobip no responde, el gasto se muestra igual.
+    saldo, error_saldo = None, None
+    try:
+        api_key, base_url = _infobip_config()
+        if not api_key or not base_url:
+            raise _gs.ErrorSms("falta infobip.api_key / base_url en config.json")
+        saldo, _ = _gastos_sms_leer("saldo", lambda: _gs.leer_saldo(api_key, base_url, requests.get), refrescar)
+    except Exception as e:
+        error_saldo = "Infobip no respondió" if isinstance(e, requests.exceptions.RequestException) else str(e)
+        logger.warning(f"Gastos SMS: no se pudo leer el saldo de Infobip: {e}")
+    ritmo = _gs.ritmo_diario(dias, hoy)
+    # Mes anterior hasta el mismo día (el mes elegido va completo si ya cerró).
+    dia_corte = hoy.day if mes == hoy.strftime("%Y-%m") else 31
+    anterior = _gs.mes_anterior(mes)
+    return jsonify({
+        "success": True,
+        "mes": mes,
+        "resumen": _gs.resumen_mes(dias, mes),
+        "envios": del_mes["envios"],
+        "operadores": del_mes["operadores"],
+        "anterior": {"mes": anterior, "dia_corte": dia_corte, **_gs.acumulado_hasta_dia(dias, anterior, dia_corte)},
+        "historia": _gs.historia_meses(dias, mes),
+        "primer_dia": min((f["fecha"] for f in dias), default=None),
+        "saldo": saldo,
+        "error_saldo": error_saldo,
+        "ritmo": ritmo,
+        "alcanza_dias": _gs.alcanza(saldo["saldo"] if saldo else None, ritmo["costo"]),
+        "hoy": hoy.isoformat(),
+        "leido_en": leido_en,
+    })
+
+
 # ==================== GASTOS IVR ====================
 # Ver gastos_ivr.py: ConsumoTroncalDia arranca con los días del PDF del
 # proveedor (gastos_ivr.CONSUMO_PDF, fila = None). Si se conecta la hoja de
@@ -9429,6 +9504,72 @@ def dashboards_exportar():
     nombre = f"sms_infobip_{request.args.get('bulk_id') or request.args.get('periodo') or 'hoy'}.csv"
     return send_file(io.BytesIO(salida.getvalue().encode("utf-8")), as_attachment=True,
                      download_name=nombre, mimetype="text/csv")
+
+
+# ==================== REPORTES SMS ====================
+# Ver reportes_sms.py: resumen diario, detalle de mensajes y embudo por cliente.
+# Una sola pestaña (?tipo=); la pantalla muestra una vista previa y la descarga
+# es un CSV que se arma por partes (un día puede tener más de 500 mil SMS).
+
+def _reporte_sms_filtros():
+    """(tipo, desde, hasta, campaña, solo_clic) validados o ValueError."""
+    import reportes_sms
+    a = request.args
+    tipo = a.get("tipo") or "resumen"
+    desde, hasta = reportes_sms.validar_rango(tipo, a.get("desde") or "", a.get("hasta") or "",
+                                              datetime.now(COLOMBIA_TZ).date())
+    return tipo, desde, hasta, (a.get("campana") or "").strip(), a.get("solo_clic") == "1"
+
+
+@app.route("/sms/reportes", methods=["GET"])
+def sms_reportes_pagina():
+    import reportes_sms
+    tipo = request.args.get("tipo") or "resumen"
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return render_template("sms_reportes.html", tipo=tipo if tipo in reportes_sms.REPORTES else "resumen",
+                           reportes=reportes_sms.REPORTES, hoy=hoy.isoformat(), inicio_mes=hoy.replace(day=1).isoformat())
+
+
+@app.route("/api/sms/reportes/vista", methods=["GET"])
+def sms_reportes_vista():
+    """Total de filas del reporte y las primeras 200 (el resumen diario va completo)."""
+    import reportes_sms
+    try:
+        tipo, desde, hasta, campana, solo_clic = _reporte_sms_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        datos = reportes_sms.vista(bq_client, tipo, desde, hasta, datetime.now(COLOMBIA_TZ).date(), campana, solo_clic)
+    except Exception as e:
+        logger.exception("Error en la vista de reportes SMS")
+        return jsonify({"success": False, "message": str(e)}), 500
+    return jsonify({"success": True, "max_filas": reportes_sms.MAX_FILAS_CSV, **datos})
+
+
+@app.route("/api/sms/reportes/descargar", methods=["GET"])
+def sms_reportes_descargar():
+    """CSV (; y BOM) del reporte, armado por partes (máximo reportes_sms.MAX_FILAS_CSV filas)."""
+    from itertools import chain
+    import reportes_sms
+    try:
+        tipo, desde, hasta, campana, solo_clic = _reporte_sms_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    partes = reportes_sms.csv_por_partes(bq_client, tipo, desde, hasta, datetime.now(COLOMBIA_TZ).date(),
+                                         campana, solo_clic)
+    try:
+        primera = next(partes)  # corre la consulta: si falla, se responde el error y no un archivo roto
+    except Exception as e:
+        logger.exception("Error generando el reporte SMS")
+        return jsonify({"success": False, "message": str(e)}), 500
+    nombre = f"sms_{tipo}{'_clics' if tipo == 'embudo' and solo_clic else ''}_{desde:%Y%m%d}_{hasta:%Y%m%d}.csv"
+    log_activity(f"📥 Reporte SMS {reportes_sms.REPORTES[tipo]['titulo']} {desde} a {hasta} descargado")
+    return Response((p.encode("utf-8") for p in chain([primera], partes)), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
 _sms_infobip_primera_sync = True
