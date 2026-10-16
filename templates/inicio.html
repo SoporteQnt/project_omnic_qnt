@@ -35,29 +35,62 @@
 .ini-canal .nota { font-size: var(--fs-xs); color: var(--text-3); margin-top: auto; }
 .ini-canal .error { font-size: var(--fs-sm); color: var(--text-3); }
 
-.ini-fila { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: var(--sp-4); align-items: start; }
-@media (max-width: 1100px) { .ini-fila { grid-template-columns: 1fr; } }
 .ini .card { margin: 0; }
 
-/* El mes: nuevos localizados, contacto, ventas y recaudo vs mes anterior y mejor mes */
-.ini-mes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--sp-3); padding: var(--sp-4); }
-.ini-kpi { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--border);
-  border-radius: var(--r-md); color: var(--text); text-decoration: none; }
-.ini-kpi:hover { border-color: var(--primary-500); color: var(--text); text-decoration: none; }
-.ini-kpi .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-medium); }
-.ini-kpi .val { font-size: var(--fs-xl); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; line-height: 1.2; }
-.ini-kpi .linea { font-size: var(--fs-sm); color: var(--text-2); display: flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
-.ini-kpi .nota { font-size: var(--fs-xs); color: var(--text-3); margin-top: auto; padding-top: var(--sp-1); }
+/* El mes: lo importante son las comparaciones (vs mes anterior y vs mejor mes al mismo punto).
+   Cada familia tiene su color (paleta CT.C de Performance) en la franja, barras y minigráfica. */
+.ini { --k-venta: #007FBC; --k-recaudo: #4a3aa7; --k-contacto: #1baf7a; --k-localizados: #eda100; }
+.ini-kpi.k-venta { --k: var(--k-venta); } .ini-kpi.k-recaudo { --k: var(--k-recaudo); }
+.ini-kpi.k-contacto { --k: var(--k-contacto); } .ini-kpi.k-localizados { --k: var(--k-localizados); }
+.ini-mes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); padding: var(--sp-4); }
+@media (max-width: 640px) { .ini-mes { grid-template-columns: 1fr; } }
+.ini-kpi { --k: var(--primary-500); display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--border);
+  border-radius: var(--r-md); color: var(--text); text-decoration: none; background: var(--surface); box-shadow: inset 0 3px 0 var(--k); }
+.ini-kpi:hover { border-color: var(--k); box-shadow: inset 0 3px 0 var(--k), var(--shadow-md); color: var(--text); text-decoration: none; }
+.ini-kpi .cab { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); }
+.ini-kpi .lbl { font-size: var(--fs-sm); color: var(--text-2); font-weight: var(--fw-semibold); display: inline-flex; align-items: center; gap: 6px; }
+.ini-kpi .lbl::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--k); flex: none; }
+.ini-kpi .corte { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
+.ini-kpi .val { font-size: var(--fs-kpi); line-height: var(--lh-kpi); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; }
+/* Comparaciones: dos cifras grandes, verde si va mejor, roja si va peor. */
+.ini-comp { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+.ini-comp .ficha { color: var(--text-3); }
+.ini-comp .ficha.bien { color: var(--success-fg); }
+.ini-comp .ficha.mal { color: var(--danger-fg); }
+.ini-comp .pct { font-size: var(--fs-xl); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; line-height: 1.15; }
+.ini-comp .contra { font-size: var(--fs-xs); color: var(--text-2); }
+/* Barras: el mes contra el anterior y el mejor, al mismo punto. */
+.ini-barras { display: grid; gap: 6px; }
+.ini-barra { display: grid; grid-template-columns: 34px 1fr auto; gap: var(--sp-2); align-items: center; font-size: var(--fs-xs); color: var(--text-2); }
+.ini-barra .riel { height: 10px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.ini-barra .riel i { display: block; height: 100%; border-radius: 99px; background: var(--n-400); }
+.ini-barra.actual { color: var(--text); font-weight: var(--fw-semibold); }
+.ini-barra.actual .riel i { background: var(--k); }
+.ini-barra b { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); }
+/* Minigráfica por día con el último día marcado. */
+.ini-spark { border-top: 1px solid var(--border); padding-top: var(--sp-2); display: grid; grid-template-columns: 1fr auto; gap: 2px var(--sp-2); align-items: end; }
+.ini-spark .lbl2 { font-size: var(--fs-xs); color: var(--text-3); }
+.ini-spark .ult { font-size: var(--fs-md); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; text-align: right; }
+.ini-spark svg { grid-column: 1 / -1; width: 100%; height: 38px; display: block; }
+.ini-kpi .bloque { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.ini-mes-largos { display: grid; grid-template-columns: 1fr; gap: var(--sp-4); padding: 0 var(--sp-4) var(--sp-4); }
+.ini-mes-largos:empty { display: none; }
+.ini-kpi.largo { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(170px, 1fr); gap: var(--sp-3) var(--sp-5); align-items: start; }
+.ini-kpi.largo .bloque.der { grid-column: 2; grid-row: 1 / span 2; justify-content: space-between; height: 100%; }
+.ini-kpi.largo .ini-spark { border-top: 0; padding-top: 0; }
+.ini-kpi.largo .ini-spark svg { height: 64px; }
+@media (max-width: 560px) { .ini-mes-largos { grid-template-columns: 1fr; } .ini-kpi.largo { grid-template-columns: 1fr; }
+  .ini-kpi.largo .bloque.der { grid-column: auto; grid-row: auto; } }
+/* Título de cada familia (ventas, recaudo, contacto, localización) sobre sus cuadros. */
+.ini-familia { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-2); margin-bottom: calc(-1 * var(--sp-2));
+  font-size: var(--fs-xs); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; color: var(--k); }
+.ini-familia::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.ini-familia.k-venta { --k: var(--k-venta); } .ini-familia.k-recaudo { --k: var(--k-recaudo); }
+.ini-familia.k-contacto { --k: var(--k-contacto); } .ini-familia.k-localizados { --k: var(--k-localizados); }
 .ini-mes-msg { padding: 24px 16px; margin: 0; text-align: center; color: var(--text-3); grid-column: 1 / -1; }
-
-/* Accesos rápidos */
-.ini-accesos { display: grid; gap: var(--sp-2); padding: var(--sp-4); }
-.ini-acceso { --c: var(--primary-500); display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--border); border-radius: var(--r-md); color: var(--text); font-weight: var(--fw-semibold); text-decoration: none; }
-.ini-acceso i { width: 28px; height: 28px; border-radius: var(--r-sm); display: inline-grid; place-items: center;
-  background: color-mix(in srgb, var(--c) 12%, transparent); color: var(--c); flex: none; }
-.ini-acceso:hover { border-color: var(--c); color: var(--text); text-decoration: none; background: color-mix(in srgb, var(--c) 5%, transparent); }
-.ini-acceso small { display: block; font-weight: var(--fw-regular); color: var(--text-3); font-size: var(--fs-xs); }
+.ini-mes-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.ini-mes-head .chip-cierre { font-size: var(--fs-xs); font-weight: var(--fw-semibold); padding: 2px 10px; border-radius: 99px;
+  background: var(--surface-2); color: var(--text-2); }
 
 /* Actividad en vivo, plegada */
 .ini-log { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
@@ -102,36 +135,14 @@
   </section>
 
   {% set ver_mes = puede_ver('/contacto/diario') %}
-  {% set accesos = [
-      ('/estrategias', 'fa-chess', 'Estrategias', 'Performance · armar la base de mañana', '#007FBC'),
-      ('/ivr/campanas', 'fa-phone-volume', 'Enviar al marcador', 'Marcador · EstaQ', '#0F766E'),
-      ('/auto-campaigns/new', 'fa-upload', 'Enviar al robot', 'Robot · BigQuery a una campaña de Wolkvox', 'var(--ch-voice)'),
-      ('/auto-campaigns/programar', 'fa-calendar-plus', 'Programar robot', 'Robot · una vez o todos los días', 'var(--ch-voice)'),
-      ('/config-sms', 'fa-paper-plane', 'Enviar SMS', 'SMS · consulta o Excel', 'var(--ch-sms)'),
-      ('/config-email', 'fa-envelope', 'Enviar Email', 'Email · consulta y plantilla', 'var(--ch-email)'),
-  ] %}
-  {% set accesos_visibles = [] %}
-  {% for a in accesos if puede_ver(a[0]) %}{% set _ = accesos_visibles.append(a) %}{% endfor %}
-  {% if ver_mes or accesos_visibles %}
-  <section class="ini-fila">
-    {% if ver_mes %}
-    <div class="card">
-      <div class="card-header"><h3><i class="fas fa-chart-column"></i> El mes</h3>
-        <span class="actualizado" id="mes-estado">cargando…</span></div>
-      <div class="ini-mes" id="mes-cuadros"><p class="ini-mes-msg omnic-cargando">Consultando BigQuery…</p></div>
-    </div>
-    {% endif %}
-    {% if accesos_visibles %}
-    <div class="card">
-      <div class="card-header"><h3><i class="fas fa-bolt"></i> Accesos rápidos</h3></div>
-      <div class="ini-accesos">
-        {% for url, icono, texto, sub, color in accesos_visibles %}
-        <a class="ini-acceso" href="{{ url }}" style="--c: {{ color }}"><i class="fas {{ icono }}"></i><span>{{ texto }}<small>{{ sub }}</small></span></a>
-        {% endfor %}
-      </div>
-    </div>
-    {% endif %}
-  </section>
+  {% if ver_mes %}
+  <div class="card">
+    <div class="card-header"><div class="ini-mes-head"><h3><i class="fas fa-chart-column"></i> El mes</h3>
+      <span class="chip-cierre" id="mes-cierre"></span></div>
+      <span class="actualizado" id="mes-estado">cargando…</span></div>
+    <div class="ini-mes" id="mes-cuadros"><p class="ini-mes-msg omnic-cargando">Consultando BigQuery…</p></div>
+    <div class="ini-mes-largos" id="mes-largos"></div>
+  </div>
   {% endif %}
 
   {% if puede_ver('/api/recent_logs') %}
@@ -222,23 +233,57 @@
   if (cuadros) {
     const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
     const mesCorto = m => m ? MESES[+m.slice(5, 7) - 1] : '';
-    const cuadro = (k, titulo, url, fmt) => {
+    const fechaCorta = f => f ? `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}` : '';
+    // Ficha de comparación: verde si va mejor, roja si va peor.
+    const ficha = (c, txt) => {
+      if (!c || c.valor == null || c.var == null) return `<div class="ficha"><div class="pct">–</div><div class="contra">${txt}</div></div>`;
+      const cls = Math.abs(c.var) < 0.0005 ? '' : (c.var > 0 ? 'bien' : 'mal');
+      return `<div class="ficha ${cls}"><div class="pct">${c.var > 0 ? '▲' : c.var < 0 ? '▼' : ''} ${nf(Math.abs(c.var) * 100, 1)} %</div><div class="contra">${txt}</div></div>`;
+    };
+    // Barras del mes, el anterior y el mejor, al mismo punto.
+    const barras = (k, mes, fmt) => {
+      const filas = [[mesCorto(mes), k.actual, 'actual'], [mesCorto(k.anterior && k.anterior.mes), k.anterior && k.anterior.valor, ''],
+                     [k.mejor ? mesCorto(k.mejor.mes) : '', k.mejor && k.mejor.valor, '']].filter(f => f[1] != null);
+      const max = Math.max(...filas.map(f => f[1]), 1);
+      return `<div class="ini-barras">${filas.map(([m, v, cls]) => `<div class="ini-barra ${cls}"><span>${m}</span>
+        <span class="riel"><i style="width:${Math.max(2, v / max * 100).toFixed(1)}%"></i></span><b>${fmt(v)}</b></div>`).join('')}</div>`;
+    };
+    // Minigráfica de lo que trajo cada día del mes, con el último día marcado.
+    const spark = (vals, fecha, fmt) => {
+      const xs = (vals || []).map((v, i) => [i, v]).filter(([, v]) => v != null && isFinite(v));
+      if (xs.length < 2) return '';
+      const min = Math.min(...xs.map(x => x[1])), max = Math.max(...xs.map(x => x[1])), n = vals.length - 1 || 1;
+      const X = i => 2 + i / n * 196, Y = v => 34 - (max > min ? (v - min) / (max - min) : .5) * 30;
+      const [li, lv] = xs[xs.length - 1];
+      const cuando = fecha === hoy ? 'hoy' : fecha ? fechaCorta(fecha) : 'último día';
+      return `<div class="ini-spark"><span class="lbl2">Por día · ${cuando}</span><span class="ult">${fmt(lv)}</span>
+        <svg viewBox="0 0 200 38" preserveAspectRatio="none"><polyline points="${xs.map(([i, v]) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')}"
+          fill="none" stroke="var(--k)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+          <polyline points="${X(li)},${Y(lv)} ${X(li)},${Y(lv)}" stroke="var(--k)" stroke-width="7" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg></div>`;
+    };
+    const cuadro = (k, titulo, url, fmt, mes, familia, nota, largo) => {
       if (!k) return '';
       const ant = k.anterior || {}, mej = k.mejor;
-      return `<a class="ini-kpi" href="${url}">
-        <div class="lbl">${titulo}</div><div class="val">${fmt(k.actual)}</div>
-        <div class="linea">${ant.valor != null ? delta(ant.var, 'vs ' + mesCorto(ant.mes)) : 'Sin dato de ' + mesCorto(ant.mes)}</div>
-        <div class="linea">${mej ? delta(mej.var, 'vs mejor mes (' + mesCorto(mej.mes) + ')') : 'Sin mejor mes para comparar'}</div>
-        <div class="nota">${[ant.valor != null && mesCorto(ant.mes) + ' ' + fmt(ant.valor), mej && mesCorto(mej.mes) + ' ' + fmt(mej.valor),
-          k.proyeccion != null && 'proyección ' + fmt(k.proyeccion)].filter(Boolean).join(' · ')}</div></a>`;
+      return `<a class="ini-kpi k-${familia}${largo ? ' largo' : ''}" href="${url}"${nota ? ` title="${esc(nota)}"` : ''}>
+        <div class="bloque">
+          <div class="cab"><span class="lbl">${titulo}</span><span class="corte">${k.fecha ? 'hasta el ' + fechaCorta(k.fecha) : ''}</span></div>
+          <div class="val">${fmt(k.actual)}</div>
+          <div class="ini-comp">${ficha(ant, 'vs ' + mesCorto(ant.mes))}${ficha(mej, mej ? 'vs mejor mes · ' + mesCorto(mej.mes) : 'sin mejor mes')}</div>
+        </div>
+        <div class="bloque der">${barras(k, mes, fmt)}${spark(k.diario, k.fecha, fmt)}</div></a>`;
     };
+    const familia = (clase, titulo) => `<div class="ini-familia k-${clase}">${titulo}</div>`;
     json('/api/inicio/mes').then(d => {
-      document.getElementById('mes-estado').textContent =
-        `al mismo punto del mes · ${nf(d.restantes)} días hábiles para el cierre · ${d.actualizado || ''}`;
-      cuadros.innerHTML = cuadro(d.nuevos, 'Nuevos localizados', '/contacto/diario', nf)
-        + cuadro(d.contacto, 'Contacto', '/contacto/diario', nf)
-        + cuadro(d.ventas, 'Ventas (acuerdos)', '/contacto/graficas', nf)
-        + cuadro(d.recaudo, 'Recaudo', '/contacto/graficas', moneyM);
+      document.getElementById('mes-cierre').textContent = `${nf(d.restantes)} días hábiles para el cierre`;
+      document.getElementById('mes-estado').textContent = `comparado al mismo punto del mes · ${d.actualizado || ''}`;
+      cuadros.innerHTML = familia('venta', 'Ventas · acuerdos') + cuadro(d.acuerdos, 'Acuerdos', '/contacto/graficas', nf, d.mes, 'venta')
+        + cuadro(d.valor_acuerdos, 'Valor de los acuerdos', '/contacto/graficas', moneyM, d.mes, 'venta')
+        + familia('recaudo', 'Recaudo') + cuadro(d.clientes_recaudo, 'Clientes con recaudo', '/contacto/graficas', nf, d.mes, 'recaudo',
+                 'Clientes detrás del recaudo. Los meses anteriores se reconstruyen con la base de hoy (reporteMes).')
+        + cuadro(d.recaudo, 'Recaudo', '/contacto/graficas', moneyM, d.mes, 'recaudo');
+      document.getElementById('mes-largos').innerHTML =
+        familia('contacto', 'Contacto') + cuadro(d.contacto, 'Contacto', '/contacto/diario', nf, d.mes, 'contacto', 'Contacto único del mes (Contactos_Dias_Habiles), como Diario.', true)
+        + familia('localizados', 'Localización') + cuadro(d.nuevos, 'Nuevos localizados', '/contacto/diario', nf, d.mes, 'localizados', 'Clientes contactados por primera vez (intradía), como Diario.', true);
     }).catch(e => {
       document.getElementById('mes-estado').textContent = '';
       cuadros.innerHTML = `<p class="ini-mes-msg"><i class="fas fa-circle-exclamation"></i> ${esc(e.message)}</p>`;

@@ -6939,26 +6939,39 @@ def contacto_graficas_datos():
 
 
 def _inicio_mes(client, ahora):
-    """Los 4 cuadros del mes del Inicio, cada uno vs el mes anterior y el mejor mes
-    del año al mismo punto del mes. Contacto como Diario (Contactos_Dias_Habiles);
-    ventas (acuerdos) y recaudo como Gráficas; nuevos localizados del intradía."""
+    """Los cuadros del mes del Inicio (acuerdos, valor de los acuerdos, clientes
+    con recaudo y recaudo; abajo contacto y nuevos localizados), cada uno vs el mes anterior y el mejor mes del año al
+    mismo punto del mes, con lo que trajo cada día del mes para la minigráfica.
+    Acuerdos y recaudo salen de las mismas fuentes de Gráficas; los clientes con
+    recaudo, de los pagos detrás de Recaudo_Dias_Habiles (contacto.sql_clientes_recaudo)."""
     import contacto as _ct
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
     mes = _ct.mes_de(hoy)
     series = _contacto_series(client, hoy)
-    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
-    salida = {
-        "mes": mes, "restantes": comp["restantes"],
-        "contacto": {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
-                     "proyeccion": comp["proyeccion"]},
+    habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
+    fuentes = {
+        "acuerdos": series["ventas"],
+        "valor_acuerdos": (_ct.a_dia_habil_valor(_ct.ventas_anio(client, hoy)), habiles),
+        "clientes_recaudo": (_ct.a_dia_habil(_ct.clientes_recaudo_anio(client, hoy)), habiles),
+        "recaudo": series["recaudo"],
     }
-    for kpi in ("ventas", "recaudo"):
-        filas, largos = series[kpi]
+    hab_mes = _ct.dias_habiles(mes)
+    salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy)}
+    for kpi, (filas, largos) in fuentes.items():
         s = _ct.serie_grafica(filas, mes, largos)
-        salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], s["dia_actual"]), mes),
-                       "proyeccion": s["resumen"]["proyeccion_total"]}
-    # Nuevos localizados: un agregado por mes (los cerrados quedan en caché 6 h).
+        dia = s["dia_actual"]
+        salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
+                       "diario": _ct.diario_de_acumulado(s["series"].get(mes) or []),
+                       # El recaudo va por día igual al cierre; los demás, por día hábil.
+                       "fecha": hab_mes[dia - 1].isoformat() if kpi != "recaudo" and 1 <= dia <= len(hab_mes) else None}
+    # Contacto como Diario (Contactos_Dias_Habiles, cruce en el último día hábil con dato).
+    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
+    filas_c, largos_c = series["contactos"]
+    s_con = _ct.serie_grafica(filas_c, mes, largos_c)
+    salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
+                          "diario": _ct.diario_de_acumulado(s_con["series"].get(mes) or []), "fecha": comp["fecha"]}
+    # Nuevos localizados del intradía: un agregado por mes (los cerrados quedan en caché 6 h).
     meses = sorted(set(_ct.meses_del_anio(hoy)) | {_ct.mes_anterior(mes)})
     with ThreadPoolExecutor(max_workers=4) as pool:
         por_mes = dict(zip(meses, pool.map(lambda m: _ct.agregado_mes(client, m, hoy), meses)))
