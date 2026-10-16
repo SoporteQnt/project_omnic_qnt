@@ -7847,10 +7847,11 @@ def gastos_email_tarifa():
 
 
 # ==================== GASTOS IVR ====================
-# Ver gastos_ivr.py: el área que tiene el reporte de la troncal lo copia cada
-# día en una hoja de Google Sheets (config.json ivr_gastos.hoja, compartida con
-# la cuenta de servicio); la app la lee a diario (corte: ayer) y la guarda en
-# ConsumoTroncalDia. Solo lectura de la hoja; nada va a BigQuery.
+# Ver gastos_ivr.py: ConsumoTroncalDia arranca con los días del PDF del
+# proveedor (gastos_ivr.CONSUMO_PDF, fila = None). Si se conecta la hoja de
+# Google Sheets (config.json ivr_gastos.hoja, compartida con la cuenta de
+# servicio), se lee a diario (corte: ayer) y sus filas reemplazan esos días.
+# Solo lectura de la hoja; nada va a BigQuery.
 
 _gastos_ivr_lock = _threading.Lock()
 _gastos_ivr_estado = {"leida_en": None, "ok": None, "mensaje": "", "avisos": []}
@@ -7860,15 +7861,30 @@ def _config_gastos_ivr():
     return load_config().get("ivr_gastos") or {}
 
 
+def _sembrar_consumo_pdf():
+    """Carga los días del PDF (gastos_ivr.CONSUMO_PDF) que no estén en la tabla."""
+    import gastos_ivr as _gi
+    from database import ConsumoTroncalDia
+    hay = {f for (f,) in db.session.query(ConsumoTroncalDia.fecha).all()}
+    nuevos = [d for d in _gi.CONSUMO_PDF if d["fecha"] not in hay]
+    for d in nuevos:
+        db.session.add(ConsumoTroncalDia(**{c: d.get(c) for c in ConsumoTroncalDia.CAMPOS}))
+    if nuevos:
+        db.session.commit()
+
+
 def _leer_hoja_ivr(origen="manual"):
-    """Lee la hoja y reemplaza ConsumoTroncalDia. Devuelve el estado."""
+    """
+    Lee la hoja: borra lo que vino de la hoja antes (fila no vacía) y los días
+    del PDF que la hoja traiga, y guarda las filas de la hoja. Sin hoja
+    conectada no hace nada. Devuelve el estado.
+    """
     import gastos_ivr as _gi
     from database import ConsumoTroncalDia
     from google.oauth2 import service_account
     from google.auth.transport.requests import AuthorizedSession
     conf = _config_gastos_ivr()
     if not (conf.get("hoja") or "").strip():
-        _gastos_ivr_estado.update(ok=False, mensaje="Falta el enlace de la hoja (ivr_gastos.hoja en config.json).", avisos=[])
         return _gastos_ivr_estado
     with _gastos_ivr_lock:
         try:
@@ -7876,7 +7892,9 @@ def _leer_hoja_ivr(origen="manual"):
             sesion = AuthorizedSession(service_account.Credentials.from_service_account_file(clave, scopes=[_gi.SCOPE]))
             valores = _gi.leer_hoja(sesion, conf["hoja"], conf.get("pestana") or "")
             filas, avisos = _gi.filas_consumo(valores, datetime.now(COLOMBIA_TZ).date())
-            ConsumoTroncalDia.query.delete()
+            fechas = [f["fecha"] for f in filas]
+            ConsumoTroncalDia.query.filter(db.or_(ConsumoTroncalDia.fila.isnot(None),
+                                                  ConsumoTroncalDia.fecha.in_(fechas))).delete(synchronize_session=False)
             for f in filas:
                 db.session.add(ConsumoTroncalDia(**{c: f.get(c) for c in ConsumoTroncalDia.CAMPOS}))
             db.session.commit()
@@ -7896,6 +7914,7 @@ def gastos_ivr_diario():
     """Tarea: lee la hoja (ellos la llenan en la mañana con el día anterior)."""
     with app.app_context():
         try:
+            _sembrar_consumo_pdf()
             _leer_hoja_ivr("diario")
         finally:
             db.session.remove()
@@ -7933,6 +7952,7 @@ def gastos_ivr_resumen():
         datetime.strptime(mes, "%Y-%m")
     except ValueError:
         return jsonify({"success": False, "message": "El mes debe ser AAAA-MM."}), 400
+    _sembrar_consumo_pdf()
     filas = [f.a_dict() for f in ConsumoTroncalDia.query.order_by(ConsumoTroncalDia.fecha).all()]
     hoy = datetime.now(COLOMBIA_TZ).date()
     dia_corte = hoy.day if mes == hoy.strftime("%Y-%m") else 31
@@ -7949,6 +7969,7 @@ def gastos_ivr_resumen():
         "dias_ritmo": _gi.DIAS_RITMO,
         "hoy": hoy.isoformat(),
         "estado": _gastos_ivr_estado,
+        "hay_hoja": bool((_config_gastos_ivr().get("hoja") or "").strip()),
     })
 
 
