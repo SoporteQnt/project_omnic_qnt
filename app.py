@@ -6554,13 +6554,14 @@ def _contacto_graficas(client, mes_det, grupo, operador, ahora, refrescar=False)
     mes_prox = _ct.mes_menos(mes_actual, _ct.MESES_PARA_PERDERSE)
     todos = [f for filas, _ in datos.values() for f in filas] + agg
     resumenes = {k: v["resumen"] for k, v in salida.items() if k != "ventas"}
+    por_fecha = _ct.tabla_por_fecha(_ct.kpis_por_fecha(client, hoy, refrescar), mes_actual, hoy, grupo, operador)
     return {
         "mes_actual": mes_actual, "mes_detalle": mes_det, "meses": _ct.meses_del_anio(hoy),
         "grupos_lista": list(_ct.GRUPOS), "operadores_lista": _contacto_operadores(todos),
         "graficas": salida, "operadores": operadores,
         "detalle": [{"f": k[0], "g": k[1], "o": k[2], "t": k[3], "n": n} for k, n in sorted(detalle.items())],
         "embudo": emb, "embudo_anterior": emb_ant, "perdidos": perdidos, "mes_proximos": mes_prox,
-        "mes_anterior": _ct.mes_anterior(mes_actual),
+        "mes_anterior": _ct.mes_anterior(mes_actual), "por_fecha": por_fecha,
         "alertas": _ct.alertas_graficas(resumenes, operadores,
                                         {e: (emb[e], emb_ant[e]) for e in _ct.ESTADOS_INICIO},
                                         perdidos, mes_prox),

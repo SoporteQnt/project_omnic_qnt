@@ -407,6 +407,24 @@ GROUP BY 1, 2, 3
 """
 
 
+def sql_kpis_por_fecha(desde: date, hasta_excl: date) -> dict:
+    """Contactos (Contactos_Dias_Habiles) y recaudo (Recaudo_Dias_Habiles_2) por
+    fecha calendario → f, g, o, v. Las ventas salen de sql_ventas."""
+    d, h = desde.isoformat(), hasta_excl.isoformat()
+    return {
+        "contactos": f"""
+SELECT CAST(Fecha_Gestion__c AS STRING) f, {sql_grupo('Operado_Por__c')} g, IFNULL(Operado_Por__c, '') o, SUM(Contactos) v
+FROM `{P}.Tablas_Reporteria.Contactos_Dias_Habiles`
+WHERE Fecha_Gestion__c >= DATE '{d}' AND Fecha_Gestion__c < DATE '{h}' AND {sql_permitido('Operado_Por__c')}
+GROUP BY 1, 2, 3""",
+        "recaudo": f"""
+SELECT SUBSTR(Fecha_Pago__c, 1, 10) f, {sql_grupo('Operado_Por__c')} g, IFNULL(Operado_Por__c, '') o, ROUND(SUM(Valor_Pagos)) v
+FROM `{P}.Tablas_Reporteria.Recaudo_Dias_Habiles_2`
+WHERE SUBSTR(Fecha_Pago__c, 1, 10) >= '{d}' AND SUBSTR(Fecha_Pago__c, 1, 10) < '{h}' AND {sql_permitido('Operado_Por__c')}
+GROUP BY 1, 2, 3""",
+    }
+
+
 def _sql_marcas(desde: date, hasta_excl: date) -> str:
     """Columnas con las marcas del embudo de cada cliente del intradía."""
     d, h = desde.isoformat(), hasta_excl.isoformat()
@@ -630,6 +648,23 @@ def ventas_anio(client, hoy: date, refrescar=False) -> dict:
         return {m: f.result() for m, f in futuros.items()}
 
 
+def kpis_por_fecha(client, hoy: date, refrescar=False) -> dict:
+    """{kpi: filas (f, g, o, v)} de contactos, ventas y recaudo por fecha, desde
+    7 días antes del inicio del mes (para comparar con el mismo día de la semana)."""
+    mes = mes_de(hoy)
+    desde, hasta = inicio_mes(mes) - timedelta(days=7), hoy + timedelta(days=1)
+
+    def calcular():
+        sqls = sql_kpis_por_fecha(desde, hasta)
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            futuros = {k: ex.submit(_filas, client, s) for k, s in sqls.items()}
+            return {k: f.result() for k, f in futuros.items()}
+    datos = dict(_guardado(("kpis_fecha", hoy), TTL_VIVO, calcular, refrescar))
+    ventas = ventas_mes(client, mes_anterior(mes), hoy) + ventas_mes(client, mes, hoy, refrescar)
+    datos["ventas"] = [{"f": f["f"], "g": f["g"], "o": f["o"], "v": f["n"]} for f in ventas if f["f"] >= desde.isoformat()]
+    return datos
+
+
 def embudo_mes(client, mes: str, hoy: date, refrescar=False) -> list:
     """Filas (g, o, e, base, con, ven, cie, rec_con, rec_cie, prox) del mes."""
     intradia, rebanca = tablas_del_mes(client, mes, hoy)
@@ -715,6 +750,39 @@ def nivel(var, mayor_es_mejor=True):
     if v >= UMBRAL_BUENO:
         return "good"
     return "flat"
+
+
+def tabla_por_fecha(datos: dict, mes: str, hoy: date, grupo="", operador="", habiles_de=dias_habiles) -> dict:
+    """Contactos, ventas y recaudo de cada fecha del mes contra el día hábil
+    anterior, el mismo día de la semana anterior y el promedio de los días
+    hábiles cerrados del mes (hoy no entra: va en curso).
+    datos: {kpi: filas (f, g, o, v)}."""
+    por = {}
+    for k, filas in datos.items():
+        por[k] = {}
+        for f in _filtrar(filas, grupo, operador):
+            if f.get("f"):
+                d = str(f["f"])[:10]
+                por[k][d] = por[k].get(d, 0) + (f.get("v") or 0)
+    habiles = {d.isoformat() for d in habiles_de(mes)}
+    ini, fin = inicio_mes(mes).isoformat(), min(hoy, fin_mes(mes)).isoformat()
+    fechas = sorted({d for v in por.values() for d in v if ini <= d <= fin})
+    cerrados = [d for d in fechas if d in habiles and d < hoy.isoformat()]
+    promedio = {k: (sum(por[k].get(d, 0) for d in cerrados) / len(cerrados)) if cerrados else None for k in por}
+    filas, previo = [], None
+    for d in fechas:
+        semana = (date.fromisoformat(d) - timedelta(days=7)).isoformat()
+        fila = {"fecha": d, "habil": d in habiles, "en_curso": d == hoy.isoformat()}
+        for k in por:
+            v = por[k].get(d, 0)
+            ant = por[k].get(previo, 0) if previo else None
+            sem = por[k].get(semana, 0)  # los datos traen desde 7 días antes del mes
+            fila[k] = {"v": v, "ant": ant, "sem": sem, "prom": promedio[k],
+                       "var_ant": variacion(v, ant), "var_sem": variacion(v, sem), "var_prom": variacion(v, promedio[k])}
+        filas.append(fila)
+        if d in habiles:
+            previo = d
+    return {"filas": filas, "promedio": promedio, "dias_promedio": len(cerrados)}
 
 
 def tabla_diaria(filas) -> list:

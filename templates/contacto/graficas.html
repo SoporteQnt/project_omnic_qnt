@@ -84,7 +84,7 @@ function pintar() {
   h += embudo();
   h += perdidos();
   h += tablaOperadores();
-  h += `<div class="panel" id="detalle"></div></div>`;
+  h += `<div class="panel" id="detalle"></div>${tablaFechas()}</div>`;
   document.getElementById('app').innerHTML = h;
   KPIS.forEach(dibujar);
   dibujarOperadores();
@@ -257,6 +257,29 @@ function tablaOperadores() {
       <td class="izq">${esc(o.grupo)}</td>${celda(o, 'contactos', nf)}${celda(o, 'cierres', nf)}${celda(o, 'ventas', nf)}${celda(o, 'recaudo', moneyM)}
       <td data-v="${o.var_promedio ?? ''}" class="${o.var_promedio != null && o.var_promedio <= -0.15 ? 't-crit' : ''}">${delta(o.var_promedio)}</td></tr>`).join('')}
     </tbody></table></div></div>`;
+}
+
+// Contactos, acuerdos y recaudo de cada fecha del mes: contra el día hábil anterior,
+// el mismo día de la semana anterior y el promedio de los días hábiles cerrados del mes.
+function tablaFechas() {
+  const T = D.por_fecha;
+  if (!T || !T.filas.length) return '';
+  const K = [['contactos', 'Contactos', nf], ['ventas', 'Acuerdos', nf], ['recaudo', 'Recaudo', moneyM]];
+  const comp = (v, ref, fmt, txt) => `<td data-v="${v ?? ''}" title="${txt}: ${fmt(ref)}">${CT.flecha(v)}<br><small class="note">${fmt(ref)}</small></td>`;
+  const fila = r => `<tr class="${r.habil ? '' : 'domingo'}">
+    <td data-v="${r.fecha}">${DIA_SEM(r.fecha)} ${fecha(r.fecha)}${r.en_curso ? ' <span class="pill warn">en curso</span>' : ''}${r.habil ? '' : ' <span class="note">no hábil</span>'}</td>
+    ${K.map(([k, , fmt]) => { const x = r[k];
+      return `<td data-v="${x.v}"><b>${fmt(x.v)}</b></td>${comp(x.var_ant, x.ant, fmt, 'Día hábil anterior')}${comp(x.var_sem, x.sem, fmt, 'Mismo día de la semana anterior')}${comp(x.var_prom, x.prom, fmt, 'Promedio del mes')}`;
+    }).join('')}</tr>`;
+  const cab = K.map(([, t]) => `<th>${t}</th><th>vs día ant.</th><th>vs mismo día sem. ant.</th><th>vs prom. mes</th>`).join('');
+  const prom = `<tr class="total"><td>Promedio día hábil (${T.dias_promedio} días)</td>${K.map(([k, , fmt]) => `<td>${fmt(T.promedio[k])}</td><td></td><td></td><td></td>`).join('')}</tr>`;
+  const filtro = [$grupo.value, $op.value].filter(Boolean).join(' · ') || 'Todos los operadores';
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-day"></i> Indicadores por fecha · ${esc(filtro)} · ${nombreMes(D.mes_actual)}</h3></div>
+    <p class="sub">Contactos = clientes únicos del mes en su primer contacto (Contactos_Dias_Habiles) · acuerdos = Fecha_Acuerdo_de_Pago__c_1 del día ·
+      recaudo = Valor_Pagos por Fecha_Pago__c (Recaudo_Dias_Habiles_2) · ▲ verde sube, ▼ rojo baja; debajo, el valor con el que se compara ·
+      el promedio usa los días hábiles cerrados del mes (hoy no entra) · las tablas de BigQuery llegan con rezago, el día en curso queda incompleto</p>
+    <div class="tbl-wrap alto"><table><thead><tr><th>Fecha</th>${cab}</tr></thead>
+    <tbody>${[...T.filas].reverse().map(fila).join('')}${prom}</tbody></table></div></div>`;
 }
 
 // Detalle de operadores (consulta de tipos de contacto): con operador elegido,
