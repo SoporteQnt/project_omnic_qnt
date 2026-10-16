@@ -9207,6 +9207,152 @@ def ivr_estaq_campanas():
                     "max_lineas_clic": IVR_MAX_LINEAS_POR_CLIC, "estaq_url": EstaqClient().base})
 
 
+# ---------------------------------------------------------------------------
+# Marcador › Positivos: positivos IVR de todas las campañas por operación, como
+# Robot › Positivos (ivr_positivos.consultar_positivos_dia). Descargar registra
+# los contactos en PositivoIvrEntregado para "Solo no entregados".
+# ---------------------------------------------------------------------------
+
+def _ivr_pos_filtros():
+    """Filtros de la petición (ValueError si no sirven)."""
+    from positivos import normalizar_filtros
+    import ivr_positivos as _ip
+    hoy = datetime.now(COLOMBIA_TZ).date().isoformat()
+    desde = (request.args.get("fecha_desde") or "").strip() or hoy
+    hasta = (request.args.get("fecha_hasta") or "").strip() or desde
+    desde, hasta, h_desde, h_hasta = normalizar_filtros(desde, hasta, (request.args.get("hora_desde") or "").strip(),
+                                                        (request.args.get("hora_hasta") or "").strip())
+    tipo = (request.args.get("tipo") or "").strip()
+    if tipo and tipo not in _ip.TIPOS_IVR:
+        raise ValueError(f"Tipo no válido: {tipo}")
+    return {"fecha_desde": desde, "fecha_hasta": hasta, "hora_desde": h_desde, "hora_hasta": h_hasta,
+            "campana": re.sub(r"\D", "", request.args.get("campana") or ""),
+            "operacion": (request.args.get("operacion") or "").strip(), "tipo": tipo}
+
+
+def _ivr_pos_entregados(desde, hasta):
+    from database import PositivoIvrEntregado
+    filas = (db.session.query(PositivoIvrEntregado.fecha_dia, PositivoIvrEntregado.contacto)
+             .filter(PositivoIvrEntregado.fecha_dia.between(desde, hasta)).all())
+    return {(f, c) for f, c in filas}
+
+
+def _ivr_pos_ultima_entrega(desde, hasta):
+    from database import PositivoIvrEntregado
+    from sqlalchemy import func
+    q = db.session.query(PositivoIvrEntregado).filter(PositivoIvrEntregado.fecha_dia.between(desde, hasta))
+    total = q.count()
+    if not total:
+        return {"total": 0}
+    ultima = q.with_entities(func.max(PositivoIvrEntregado.entregado_en)).scalar()
+    return {"total": total, "hora": ultima.strftime("%Y-%m-%d %H:%M") if ultima else "",
+            "positivos": q.filter(PositivoIvrEntregado.entregado_en == ultima).count()}
+
+
+def _ivr_pos_registrar(filas, archivo):
+    from database import PositivoIvrEntregado
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    if not filas:
+        return 0
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None, microsecond=0)
+    for fila in filas:
+        fila.update(archivo=archivo, entregado_en=ahora)
+    nuevos = 0
+    for i in range(0, len(filas), 500):
+        res = db.session.execute(sqlite_insert(PositivoIvrEntregado).values(filas[i:i + 500])
+                                 .on_conflict_do_nothing(index_elements=["fecha_dia", "contacto"]))
+        nuevos += res.rowcount
+    db.session.commit()
+    return nuevos
+
+
+@app.route("/ivr/positivos")
+def ivr_positivos_pagina():
+    import ivr_positivos as _ip
+    return render_template("ivr/positivos.html", grupos=_ip.grupos_ivr(), tipos=_ip.TIPOS_IVR,
+                           fecha_hoy=datetime.now(COLOMBIA_TZ).date().isoformat(),
+                           max_campanas=_ip.MAX_CAMPANAS_COLOR)
+
+
+@app.route("/api/ivr/positivos/campanas")
+def ivr_positivos_campanas():
+    import ivr_positivos as _ip
+    try:
+        f = _ivr_pos_filtros()
+        if not _ivr_init_bq():
+            raise RuntimeError("No se pudo conectar a BigQuery.")
+        return jsonify({"success": True, "campanas": _ip.listar_campanas_dia(bq_client, f["fecha_desde"], f["fecha_hasta"])})
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    except Exception as e:
+        logger.exception("Positivos IVR: no se pudieron listar las campañas")
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
+@app.route("/api/ivr/positivos/resumen")
+def ivr_positivos_resumen():
+    import ivr_positivos as _ip
+    try:
+        f = _ivr_pos_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    try:
+        if not _ivr_init_bq():
+            raise RuntimeError("No se pudo conectar a BigQuery.")
+        df = _ip.consultar_positivos_dia(bq_client, usar_cache=request.args.get("refrescar") != "1", **f)
+        # Las operaciones del filtro salen de todos los positivos del rango (sin el filtro de operación).
+        todos = df if not f["operacion"] else _ip.consultar_positivos_dia(bq_client, **{**f, "operacion": ""})
+        ocultos = 0
+        if request.args.get("solo_nuevos") == "1":
+            df, ocultos = _ip.quitar_entregados_ivr(df, _ivr_pos_entregados(f["fecha_desde"], f["fecha_hasta"]))
+        return jsonify({
+            "success": True, "total": int(len(df)), "ocultos": ocultos,
+            "efectiva": int((df["Resultado"] == "Efectiva Audio 1").sum()) if len(df) else 0,
+            "ultima_entrega": _ivr_pos_ultima_entrega(f["fecha_desde"], f["fecha_hasta"]),
+            "grupos": _ip.resumen_por_grupo_ivr(df), "por_campana": _ip.resumen_por_campana(df),
+            "operaciones": _ip.operaciones_de(todos), "sin_operacion": _ip.SIN_OPERACION,
+            "ultima_llamada": _ip.ultima_llamada_ivr(bq_client, f["fecha_hasta"]),
+            "fecha_hasta": f["fecha_hasta"], "consultado": datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S"),
+        })
+    except Exception as e:
+        logger.exception("Positivos IVR: error consultando")
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
+@app.route("/ivr/positivos/descargar")
+def ivr_positivos_descargar():
+    import ivr_positivos as _ip
+    try:
+        f = _ivr_pos_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    grupo = (request.args.get("grupo") or "TODOS").strip().upper()
+    if grupo != "TODOS" and grupo not in _ip.grupos_ivr():
+        return jsonify({"success": False, "message": f"Grupo no válido: {grupo}"}), 400
+    solo_nuevos = request.args.get("solo_nuevos") == "1"
+    etiqueta = _ip.etiqueta_archivo_ivr(f["fecha_desde"], f["fecha_hasta"], f["hora_desde"], f["hora_hasta"],
+                                        f["campana"], f["operacion"], f["tipo"]) + ("_nuevos" if solo_nuevos else "")
+    archivo = f"Positivos_IVR_{etiqueta}.zip" if grupo == "TODOS" else _ip.nombre_archivo_ivr(etiqueta, grupo)
+    try:
+        if not _ivr_init_bq():
+            raise RuntimeError("No se pudo conectar a BigQuery.")
+        df = _ip.consultar_positivos_dia(bq_client, **f)
+        if solo_nuevos:
+            df, _ = _ip.quitar_entregados_ivr(df, _ivr_pos_entregados(f["fecha_desde"], f["fecha_hasta"]))
+        # Descargar es entregar: quedan registrados para no repetirlos.
+        nuevos = _ivr_pos_registrar(_ip.filas_entrega_ivr(df, grupo), archivo)
+        log_task(f"📤 Positivos IVR: descargado {archivo} ({nuevos} contactos marcados como entregados)")
+    except Exception as e:
+        db.session.rollback()
+        logger.exception("Positivos IVR: error descargando")
+        return jsonify({"success": False, "message": str(e)}), 500
+    if grupo == "TODOS":
+        return send_file(_ip.zip_grupos_ivr(df, etiqueta), as_attachment=True, download_name=archivo,
+                         mimetype="application/zip")
+    return send_file(_ip.excel_grupo_ivr(df, grupo), as_attachment=True, download_name=archivo,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @app.route("/api/ivr/estaq/campanas/<campana_id>/positivos", methods=["GET"])
 def ivr_estaq_campana_positivos(campana_id):
     """Excel con los positivos de una campaña de EstaQ (de cualquier usuario), leídos de
