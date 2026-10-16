@@ -10,7 +10,7 @@ Todo sale de la API, en vivo y solo lectura:
                                     Colombia, la cuenta está en -05:00) y
                                     recipients_count = correos enviados.
 
-Puede haber varias cuentas (QNT y Valoro, cada una con su API key): la de
+Puede haber varias cuentas (cada una con su API key): email.api_Campañas,
 email.api_key y las de email.cuentas_gastos en config.json (cuentas()).
 
 Costo = correos × tarifa por correo (4 pesos por defecto, se edita en la
@@ -37,17 +37,24 @@ class ErrorEmail(Exception):
 
 def cuentas(email_config: dict) -> list:
     """
-    [{'nombre', 'api_key'}] de las cuentas con API key: la principal
-    (email.api_key, nombre email.nombre_cuenta o 'QNT') y las de
-    email.cuentas_gastos ([{'nombre': 'Valoro', 'api_key': '...'}]).
+    [{'nombre', 'api_key'}] de las cuentas con API key, sin repetir claves:
+    email.api_Campañas (la cuenta de campañas actual, la que usan los reportes
+    de email), email.api_key (la de Enviar Email; nombre email.nombre_cuenta o
+    'QNT') y las de email.cuentas_gastos ([{'nombre': 'Valoro', 'api_key': '...'}]).
     """
-    salida = []
-    if (email_config.get("api_key") or "").strip():
-        salida.append({"nombre": email_config.get("nombre_cuenta") or "QNT",
-                       "api_key": email_config["api_key"].strip()})
+    candidatas = []
+    # Tolera espacios en el nombre del campo (p. ej. "api_Campañas "), como email_tabla_bigquery.
+    campanas = next((v for k, v in email_config.items() if k.strip() == "api_Campañas"), "")
+    candidatas.append(("Campañas", campanas))
+    candidatas.append((email_config.get("nombre_cuenta") or "QNT", email_config.get("api_key")))
     for c in email_config.get("cuentas_gastos") or []:
-        if (c.get("api_key") or "").strip() and c["api_key"].strip() not in {x["api_key"] for x in salida}:
-            salida.append({"nombre": c.get("nombre") or f"Cuenta {len(salida) + 1}", "api_key": c["api_key"].strip()})
+        candidatas.append((c.get("nombre"), c.get("api_key")))
+    salida, vistas = [], set()
+    for nombre, clave in candidatas:
+        clave = (clave or "").strip()
+        if clave and clave not in vistas:
+            vistas.add(clave)
+            salida.append({"nombre": nombre or f"Cuenta {len(salida) + 1}", "api_key": clave})
     return salida
 
 

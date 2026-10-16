@@ -44,59 +44,65 @@
    página actual arranca abierto. "activo" decide qué opción se resalta y
    también arma la ruta (Grupo > Página) de la barra superior. #}
 {% set ep = current_endpoint or '' %}
-{# Orden del menú: Performance primero (lo que más se mira), luego IVR (marcador) y los demás canales.
+{# Orden del menú: Performance primero (lo que más se mira), luego Marcador y los demás canales.
    Dentro de cada canal siempre el mismo orden por secciones ('sec'):
    Resultados (tableros y reportes) → Operación (enviar, programar) → Ajustes
-   (plantillas, saludos). Así cada canal se lee igual. #}
+   (plantillas, saludos). Así cada canal se lee igual.
+   Canales (Robot, Marcador, SMS, Email): mismas pestañas con el mismo nombre, solo las que
+   apliquen: Resultados (Tablero, Positivos, Gastos) → Descargas (Reportes) → Operación
+   (En vivo, Enviar, Programaciones) → Ajustes (Comunicaciones). Faltantes: #52, #53 y Email en
+   bcrodriguez-lab#15 (Enviados/Clics/Aperturas se unen en "Reportes"). Íconos: los de siempre. "Flujos de proceso" (/config-flujos-proceso)
+   queda fuera del menú hasta retomarlo en Robot. #}
 {% set menu = [
     {'id': 'contacto', 'titulo': 'Performance', 'icono': 'fa-chart-column', 'items': [
-        {'sec': 'Resultados', 'url': '/contacto/diario', 'texto': 'Diario', 'icono': 'fa-sun', 'activo': ep == 'contacto_diario_pagina'},
-        {'sec': 'Resultados', 'url': '/contacto/graficas', 'texto': 'Gráficas', 'icono': 'fa-chart-line', 'activo': ep == 'contacto_graficas_pagina'},
-        {'sec': 'Resultados', 'url': '/contacto/clientes', 'texto': 'Clientes', 'icono': 'fa-users', 'activo': ep == 'contacto_clientes_pagina'},
-        {'sec': 'Resultados', 'url': '/agentes', 'texto': 'Agentes', 'icono': 'fa-headset', 'activo': ep == 'agentes_pagina'},
-        {'sec': 'Resultados', 'url': '/contacto/seguimiento', 'texto': 'Seguimiento tareas', 'icono': 'fa-list-check', 'activo': ep == 'contacto_seguimiento_pagina'},
-        {'sec': 'Resultados', 'url': '/contacto/alertas', 'texto': 'Alertas', 'icono': 'fa-bell', 'activo': ep == 'contacto_alertas_pagina'},
+        {'sec': '', 'url': '/agentes', 'texto': 'Agentes', 'icono': 'fa-headset', 'activo': ep == 'agentes_pagina'},
+        {'sec': '', 'url': '/contacto/clientes', 'texto': 'Cartera', 'icono': 'fa-users', 'activo': ep == 'contacto_clientes_pagina'},
         {'sec': 'Planeación', 'url': '/estrategias', 'texto': 'Estrategias', 'icono': 'fa-chess', 'activo': ep == 'estrategias_pagina'},
+        {'sec': 'Contacto', 'url': '/contacto/diario', 'texto': 'Diario', 'icono': 'fa-sun', 'activo': ep == 'contacto_diario_pagina'},
+        {'sec': 'Contacto', 'url': '/contacto/graficas', 'texto': 'Gráficas', 'icono': 'fa-chart-line', 'activo': ep == 'contacto_graficas_pagina'},
+        {'sec': 'Contacto', 'url': '/contacto/alertas', 'texto': 'Alertas', 'icono': 'fa-bell', 'activo': ep == 'contacto_alertas_pagina'},
+        {'sec': 'Contacto', 'url': '/contacto/seguimiento', 'texto': 'Seguimiento tareas', 'icono': 'fa-list-check', 'activo': ep == 'contacto_seguimiento_pagina'},
     ]},
-    {'id': 'ivr', 'titulo': 'IVR', 'icono': 'fa-voicemail', 'items': [
-        {'sec': 'Resultados', 'url': '/ivr/dashboard', 'texto': 'Dashboard marcador', 'icono': 'fa-chart-bar', 'activo': ep == 'ivr_dashboard_pagina'},
-        {'sec': 'Resultados', 'url': '/gastos-ivr', 'texto': 'Gastos IVR', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_ivr_pagina'},
-        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Campañas IVR', 'icono': 'fa-phone-volume', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_campanas_estaq_pagina']},
-        {'sec': 'Operación', 'url': '/ivr/programaciones', 'texto': 'Programaciones IVR', 'icono': 'fa-calendar-alt', 'activo': ep == 'ivr_programaciones_pagina'},
-        {'sec': 'Operación', 'url': '/ivr/campanas-estaq', 'texto': 'Campañas EstaQ', 'icono': 'fa-list-ul', 'activo': ep == 'ivr_campanas_estaq_pagina'},
+    {'id': 'ivr', 'titulo': 'Marcador', 'icono': 'fa-voicemail', 'items': [
+        {'sec': 'Resultados', 'url': '/ivr/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-bar', 'activo': ep == 'ivr_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/gastos-ivr', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_ivr_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/campanas-estaq', 'texto': 'En vivo', 'icono': 'fa-list-ul', 'activo': ep == 'ivr_campanas_estaq_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Enviar', 'icono': 'fa-phone-volume', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_campanas_estaq_pagina']},
+        {'sec': 'Operación', 'url': '/ivr/programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'ivr_programaciones_pagina'},
     ]},
     {'id': 'robot', 'titulo': 'Robot', 'icono': 'fa-robot', 'items': [
-        {'sec': 'Resultados', 'url': '/tablero-robots', 'texto': 'Tablero robots', 'icono': 'fa-chart-line', 'activo': ep == 'tablero_robots_pagina'},
-        {'sec': 'Resultados', 'url': '/campanas-en-vivo', 'texto': 'Campañas en vivo', 'icono': 'fa-tower-broadcast', 'activo': ep == 'campanas_en_vivo_pagina'},
+        {'sec': 'Resultados', 'url': '/tablero-robots', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'tablero_robots_pagina'},
         {'sec': 'Resultados', 'url': '/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'positivos_pagina'},
-        {'sec': 'Resultados', 'url': '/gastos-wolkvox', 'texto': 'Gastos Wolkvox', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_wolkvox_pagina'},
-        {'sec': 'Resultados', 'url': '/reportes', 'texto': 'Reportes Wolkvox', 'icono': 'fa-file-excel', 'activo': ep == 'reportes'},
-        {'sec': 'Operación', 'url': '/auto-campaigns/new', 'texto': 'Cargar a Wolkvox', 'icono': 'fa-upload',
+        {'sec': 'Resultados', 'url': '/gastos-wolkvox', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_wolkvox_pagina'},
+        {'sec': 'Descargas', 'url': '/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'reportes'},
+        {'sec': 'Operación', 'url': '/campanas-en-vivo', 'texto': 'En vivo', 'icono': 'fa-tower-broadcast', 'activo': ep == 'campanas_en_vivo_pagina'},
+        {'sec': 'Operación', 'url': '/auto-campaigns/new', 'texto': 'Enviar', 'icono': 'fa-upload',
          'activo': (ep.startswith('auto_campaigns') and ep not in ['auto_campaigns_programaciones', 'auto_campaigns_programacioness']) or ep == 'campaign_form_excel'},
         {'sec': 'Operación', 'url': '/auto-campaigns/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'auto_campaigns_programaciones'},
-        {'sec': 'Ajustes', 'url': '/saludos-robot', 'texto': 'Saludos robot', 'icono': 'fa-comment-dots', 'activo': ep == 'saludos_robot_pagina'},
+        {'sec': 'Ajustes', 'url': '/saludos-robot', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'saludos_robot_pagina'},
     ]},
     {'id': 'sms', 'titulo': 'SMS', 'icono': 'fa-sms', 'items': [
-        {'sec': 'Resultados', 'url': '/dashboards', 'texto': 'Dashboard SMS', 'icono': 'fa-chart-pie', 'activo': ep == 'dashboards_page'},
-        {'sec': 'Operación', 'url': '/config-sms', 'texto': 'Enviar SMS', 'icono': 'fa-paper-plane', 'activo': ep == 'config_sms'},
-        {'sec': 'Operación', 'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones SMS', 'icono': 'fa-calendar-alt', 'activo': ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']},
-        {'sec': 'Ajustes', 'url': '/config-mensajes', 'texto': 'Plantillas SMS', 'icono': 'fa-file-alt', 'activo': ep == 'config_mensajes'},
+        {'sec': 'Resultados', 'url': '/dashboards', 'texto': 'Tablero', 'icono': 'fa-chart-pie', 'activo': ep == 'dashboards_page'},
+        {'sec': 'Operación', 'url': '/config-sms', 'texto': 'Enviar', 'icono': 'fa-paper-plane', 'activo': ep == 'config_sms'},
+        {'sec': 'Operación', 'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']},
+        {'sec': 'Ajustes', 'url': '/config-mensajes', 'texto': 'Comunicaciones', 'icono': 'fa-file-alt', 'activo': ep == 'config_mensajes'},
     ]},
     {'id': 'email', 'titulo': 'Email', 'icono': 'fa-envelope', 'items': [
-        {'sec': 'Resultados', 'url': '/gastos-email', 'texto': 'Gastos Email', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_email_pagina'},
-        {'sec': 'Operación', 'url': '/config-email', 'texto': 'Enviar Email', 'icono': 'fa-paper-plane', 'activo': ep == 'config_email'},
-        {'sec': 'Ajustes', 'url': '/email/plantillas', 'texto': 'Plantillas email', 'icono': 'fa-file-alt', 'activo': ep == 'email_plantillas_pagina'},
+        {'sec': 'Resultados', 'url': '/email/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'email_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/gastos-email', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_email_pagina'},
+        {'sec': 'Descargas', 'url': '/email/reportes/enviados', 'texto': 'Enviados', 'icono': 'fa-paper-plane', 'activo': request.path == '/email/reportes/enviados'},
+        {'sec': 'Descargas', 'url': '/email/reportes/clicks', 'texto': 'Clics', 'icono': 'fa-mouse-pointer', 'activo': request.path == '/email/reportes/clicks'},
+        {'sec': 'Descargas', 'url': '/email/reportes/rebote', 'texto': 'Aperturas', 'icono': 'fa-envelope-open', 'activo': request.path == '/email/reportes/rebote'},
+        {'sec': 'Operación', 'url': '/config-email', 'texto': 'Enviar', 'icono': 'fa-paper-plane', 'activo': ep == 'config_email'},
+        {'sec': 'Ajustes', 'url': '/email/plantillas', 'texto': 'Comunicaciones', 'icono': 'fa-file-alt', 'activo': ep == 'email_plantillas_pagina'},
     ]},
-    {'id': 'seguridad', 'titulo': 'Seguridad', 'icono': 'fa-user-shield', 'items': [
-        {'url': '/usuarios', 'texto': 'Usuarios', 'icono': 'fa-users', 'activo': ep == 'usuarios_pagina'},
-        {'url': '/registro', 'texto': 'Registro', 'icono': 'fa-list', 'activo': ep == 'registro_pagina'},
-    ]},
-    {'id': 'config', 'titulo': 'Configuración', 'icono': 'fa-cog', 'items': [
-        {'url': '/config-general', 'texto': 'Parámetros generales', 'icono': 'fa-sliders-h', 'activo': ep == 'config_general'},
-        {'url': '/config-servers', 'texto': 'Servidores', 'icono': 'fa-server', 'activo': ep == 'config_servers'},
-        {'url': '/config-flujos-proceso', 'texto': 'Flujos de proceso', 'icono': 'fa-project-diagram', 'activo': ep == 'config_flujos_proceso'},
-        {'url': '/config-apis', 'texto': 'APIs', 'icono': 'fa-plug', 'activo': ep == 'config_apis'},
-        {'url': '/config-server-apis', 'texto': 'APIs por servidor', 'icono': 'fa-th', 'activo': ep == 'config_server_apis'},
+    {'id': 'config', 'titulo': 'Administración', 'icono': 'fa-user-shield', 'items': [
+        {'sec': 'Seguridad', 'url': '/usuarios', 'texto': 'Usuarios', 'icono': 'fa-users', 'activo': ep == 'usuarios_pagina'},
+        {'sec': 'Seguridad', 'url': '/registro', 'texto': 'Registro', 'icono': 'fa-list', 'activo': ep == 'registro_pagina'},
+        {'sec': 'Configuración', 'url': '/config-general', 'texto': 'Parámetros generales', 'icono': 'fa-sliders-h', 'activo': ep == 'config_general'},
+        {'sec': 'Configuración', 'url': '/config-servers', 'texto': 'Servidores', 'icono': 'fa-server', 'activo': ep == 'config_servers'},
+        {'sec': 'Configuración', 'url': '/config-apis', 'texto': 'APIs', 'icono': 'fa-plug', 'activo': ep == 'config_apis'},
+        {'sec': 'Configuración', 'url': '/config-server-apis', 'texto': 'APIs por servidor', 'icono': 'fa-th', 'activo': ep == 'config_server_apis'},
     ]},
 ] %}
 {% set ns = namespace(grupo=None, item=None) %}
@@ -137,7 +143,7 @@
                     {% set secs = visibles | map(attribute='sec') | select | unique | list %}
                     {% set ps = namespace(sec=None) %}
                     {% for it in visibles %}
-                    {% if secs | length > 1 and it['sec'] != ps.sec %}<div class="sidebar-subtitulo">{{ it['sec'] }}</div>{% set ps.sec = it['sec'] %}{% endif %}
+                    {% if it['sec'] and secs | length > 1 and it['sec'] != ps.sec %}<div class="sidebar-subtitulo">{{ it['sec'] }}</div>{% set ps.sec = it['sec'] %}{% endif %}
                     <a href="{{ it['url'] }}" class="sidebar-link {% if it['activo'] %}active{% endif %}">
                         <i class="fas {{ it['icono'] }} nav-icon"></i> {{ it['texto'] }}
                     </a>

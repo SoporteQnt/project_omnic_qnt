@@ -862,6 +862,53 @@ def comparativo(historico, mes: str, hoy: date, grupo="", operador="", habiles_d
     }
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Inicio: los 4 cuadros del mes (nuevos localizados, contacto, ventas, recaudo)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def comparar_con_meses(actual, puntos: dict, mes: str) -> dict:
+    """'actual' contra el mes anterior y contra el mejor mes cerrado del mismo año.
+    puntos: {mes: valor de ese mes al mismo punto del mes}."""
+    ant = mes_anterior(mes)
+    v_ant = puntos.get(ant)
+    otros = {m: v for m, v in puntos.items() if m < mes and m[:4] == mes[:4] and v is not None}
+    m_mejor = max(otros, key=otros.get) if otros else None
+    return {
+        "actual": actual,
+        "anterior": {"mes": ant, "valor": v_ant, "var": variacion(actual, v_ant)},
+        "mejor": m_mejor and {"mes": m_mejor, "valor": otros[m_mejor], "var": variacion(actual, otros[m_mejor])},
+    }
+
+
+def puntos_al_mismo_dia(series: dict, dia: int) -> dict:
+    """Valor acumulado de cada mes en la posición 'dia' de su serie (eje de serie_grafica)."""
+    if not dia or dia < 1:
+        return {}
+    return {m: s[min(dia, len(s)) - 1] for m, s in series.items() if s}
+
+
+def nuevos_hasta(filas, fecha_iso: str) -> int:
+    """Nuevos localizados de las filas de agregado_mes hasta 'fecha_iso' (incluida)."""
+    return sum(f["n"] for f in filas if f["t"] == "Nuevo_Localizado" and f["f"] <= fecha_iso)
+
+
+def nuevos_comparados(por_mes: dict, mes: str, hoy: date, habiles_de=dias_habiles) -> dict:
+    """Nuevos localizados del mes contra el mes anterior y el mejor mes del año,
+    cada uno cortado con los mismos días hábiles que le faltan hoy al cierre.
+    por_mes: {mes: filas de agregado_mes}."""
+    hab = habiles_de(mes)
+    restantes = len(hab) - posicion_habil(hab, min(hoy, fin_mes(mes)))
+    actual = nuevos_hasta(por_mes.get(mes, []), hoy.isoformat())
+    puntos = {}
+    for m, filas in por_mes.items():
+        if m == mes:
+            continue
+        corte = fecha_con_mismos_restantes(habiles_de(m), restantes)
+        if corte:
+            puntos[m] = nuevos_hasta(filas, corte.isoformat())
+    return {**comparar_con_meses(actual, puntos, mes), "restantes": restantes}
+
+
 def kpis_mes(filas) -> dict:
     tot = {t: sum(f["n"] for f in filas if f["t"] == t) for t in TIPOS}
     total = sum(tot.values())

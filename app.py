@@ -2616,6 +2616,315 @@ def _campana_con_plantilla(campana, plantilla):
     return f"{base} · Plantilla #{plantilla.id} {plantilla.nombre}"
 
 
+# ==================== EMAIL - REPORTES (Enviados / Clics / Rebote) ====================
+# Reportes por campaña de la plataforma de email (api.esmsv.com) con los scripts
+# Enviados.py, Click.py y Rebote.py (Rebote.py descarga las APERTURAS, endpoint
+# reads; los rebotes duros/blandos salen en Enviados.py). Solo leen la API, no
+# escriben en BigQuery ni envían nada. Click/Rebote consultan cada contacto, así
+# que pueden tardar minutos: corren en un hilo y la página consulta el estado.
+#
+# Hay dos cuentas (aplicativos) en la plataforma y los IDs de campaña se repiten
+# entre ellas: cada campaña se identifica con (cuenta, id).
+import time
+from flask import redirect
+
+EMAIL_REPORTES = {
+    "enviados": {"titulo": "Enviados", "icono": "fa-paper-plane", "script": "Enviados",
+                 "descripcion": "Correos enviados de la campaña con su estado: Enviado, Rebote duro o Rebote blando.",
+                 "archivo": "reporte_enviados_campana_{id}_{cuenta}.xlsx", "hoja": "Enviados"},
+    "clicks": {"titulo": "Clics", "icono": "fa-mouse-pointer", "script": "Click",
+               "descripcion": "Clics en los links del correo, con los campos personalizados de cada contacto.",
+               "archivo": "reporte_completo_campana_{id}_{cuenta}.xlsx", "hoja": "Sheet1"},
+    "rebote": {"titulo": "Aperturas", "icono": "fa-envelope-open", "script": "Rebote",
+               "descripcion": "Aperturas del correo (país, ciudad, dispositivo) con los campos personalizados de cada contacto.",
+               "archivo": "reporte_aperturas_campana_{id}_{cuenta}.xlsx", "hoja": "Sheet1"},
+}
+# Cuenta -> campo de config.json["email"] con su token.
+EMAIL_CUENTAS = {
+    "actual": {"nombre": "Aplicativo actual", "campo": "api_Campañas"},
+    "anterior": {"nombre": "Aplicativo anterior", "campo": "api_key"},
+}
+CACHE_CAMPANAS_EMAIL_SEGUNDOS = 300
+_email_campanas_cache = {}
+_email_reportes_trabajos = {}
+_email_reportes_modulos = {}
+_email_reportes_lock = _threading.Lock()
+MAX_TRABAJOS_EMAIL_REPORTES = 20
+
+
+def _api_key_email_cuenta(cuenta):
+    # Tolera espacios en el nombre del campo (p. ej. "api_Campañas " escrito a mano en config.json).
+    email = {str(k).strip(): v for k, v in (CONFIG or load_config()).get("email", {}).items()}
+    return (email.get(EMAIL_CUENTAS[cuenta]["campo"]) or "").strip()
+
+
+def _modulo_email_reporte(script, cuenta):
+    """
+    Copia del script (Enviados/Click/Rebote) para una cuenta. Los scripts toman
+    el token de variables globales (HEADERS, API_KEY): cada cuenta tiene su propia
+    copia del módulo para que dos reportes de cuentas distintas no se pisen.
+    """
+    with _email_reportes_lock:
+        modulo = _email_reportes_modulos.get((script, cuenta))
+        if modulo is None:
+            import importlib.util
+            ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{script}.py")
+            spec = importlib.util.spec_from_file_location(f"_email_{script}_{cuenta}", ruta)
+            modulo = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(modulo)
+            _email_reportes_modulos[(script, cuenta)] = modulo
+    api_key = _api_key_email_cuenta(cuenta)
+    for nombre in ("HEADERS", "HEADERS_FORM", "HEADERS_GET"):
+        if isinstance(getattr(modulo, nombre, None), dict):
+            getattr(modulo, nombre)["Authorization"] = api_key
+    if hasattr(modulo, "API_KEY"):
+        modulo.API_KEY = api_key
+    return modulo
+
+
+def _generar_email_reporte(tipo, cuenta, campaign_id):
+    """DataFrame del reporte con la función del script correspondiente."""
+    modulo = _modulo_email_reporte(EMAIL_REPORTES[tipo]["script"], cuenta)
+    if tipo == "rebote":
+        import asyncio
+        return asyncio.run(modulo.construir_reporte_aperturas(campaign_id))
+    return modulo.construir_reporte(campaign_id)
+
+
+def _correr_email_reporte(trabajo_id):
+    trabajo = _email_reportes_trabajos[trabajo_id]
+    try:
+        df = _generar_email_reporte(trabajo["tipo"], trabajo["cuenta"], trabajo["campaign_id"])
+        if df is None or df.empty:
+            trabajo.update(estado="vacio", fin=time.time())
+            return
+        bio = io.BytesIO()
+        with pd.ExcelWriter(bio, engine="openpyxl") as writer:
+            df.to_excel(writer, sheet_name=EMAIL_REPORTES[trabajo["tipo"]]["hoja"], index=False)
+        trabajo.update(estado="listo", filas=len(df), excel=bio.getvalue(), fin=time.time())
+        log_activity(f"📧 Reporte email {EMAIL_REPORTES[trabajo['tipo']]['titulo']} de la campaña "
+                     f"{trabajo['campaign_id']} ({EMAIL_CUENTAS[trabajo['cuenta']]['nombre']}): {len(df)} filas")
+    except Exception as exc:
+        logger.exception(f"Error generando reporte email {trabajo['tipo']} campaña {trabajo['campaign_id']} "
+                         f"cuenta {trabajo['cuenta']}")
+        trabajo.update(estado="error", mensaje=_mensaje_error_email_reporte(exc), fin=time.time())
+
+
+def _mensaje_error_email_reporte(exc):
+    """Error de la API de email en palabras: el 400 trae el motivo en el cuerpo."""
+    respuesta = getattr(exc, "response", None)
+    cuerpo = respuesta.text if respuesta is not None else str(exc)
+    if "errorMsg_campaignNotFound" in cuerpo:
+        return "La plataforma no tiene reporte de esta campaña: está en borrador o no se ha enviado."
+    if isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+        return "La plataforma de email (api.esmsv.com) no respondió. Intenta de nuevo en unos minutos."
+    return str(exc) if respuesta is None else f"{exc} — {cuerpo[:300]}"
+
+
+def _campanas_email_cuenta(cuenta):
+    """
+    Todas las campañas de una cuenta (100 por página). api.esmsv.com corta la
+    conexión a ratos: cada página se reintenta hasta 4 veces.
+    """
+    sesion = requests.Session()
+    sesion.headers.update({"Authorization": _api_key_email_cuenta(cuenta), "Accept": "application/json"})
+    campanas, page, ultima = [], 1, 1
+    while page <= ultima and page <= 50:
+        for intento in range(1, 5):
+            try:
+                resp = sesion.post("https://api.esmsv.com/v1/campaign/getAll",
+                                   data={"limit": 100, "page": page}, timeout=(8, 40))
+                resultado = resp.json()
+                break
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+                if intento == 4:
+                    raise
+                time.sleep(2 * intento)
+        if resultado.get("status") != "ok":
+            raise RuntimeError(f"La plataforma respondió: {resultado.get('code', resultado)}")
+        data = resultado.get("data", {})
+        for c in data.get("data", []):
+            campanas.append({
+                "cuenta": cuenta, "id": c.get("id"), "nombre": c.get("name", ""), "estado": c.get("status", ""),
+                "fecha": c.get("start_date") or c.get("created") or "",
+                "destinatarios": c.get("recipients_count") or 0,
+            })
+        ultima = int(data.get("last_page") or 1)
+        page += 1
+    return campanas
+
+
+@app.route("/email/reportes/<tipo>", methods=["GET"])
+def email_reporte_pagina(tipo):
+    if tipo not in EMAIL_REPORTES:
+        return redirect("/config-email")
+    return render_template("email_reporte.html", tipo=tipo, reporte=EMAIL_REPORTES[tipo],
+                           cuentas={k: v["nombre"] for k, v in EMAIL_CUENTAS.items()})
+
+
+@app.route("/api/email/reportes/campanas", methods=["GET"])
+def email_reportes_campanas():
+    """
+    Campañas de las dos cuentas, más recientes primero. Se guardan 5 minutos;
+    ?refrescar=1 las vuelve a pedir. Si una cuenta falla, se devuelve la otra con aviso.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    refrescar = request.args.get("refrescar") == "1"
+    ahora = time.time()
+    cuentas = [c for c in EMAIL_CUENTAS if _api_key_email_cuenta(c)]
+    if not cuentas:
+        return jsonify({"success": False, "message": "Falta email.api_Campañas / email.api_key en config.json."}), 400
+
+    pendientes = [c for c in cuentas if refrescar or c not in _email_campanas_cache
+                  or ahora - _email_campanas_cache[c][0] > CACHE_CAMPANAS_EMAIL_SEGUNDOS]
+    avisos = []
+    with ThreadPoolExecutor(max_workers=len(EMAIL_CUENTAS)) as pool:
+        futuros = {c: pool.submit(_campanas_email_cuenta, c) for c in pendientes}
+    for cuenta, futuro in futuros.items():
+        try:
+            _email_campanas_cache[cuenta] = (ahora, futuro.result())
+        except Exception as exc:
+            logger.exception(f"Error listando campañas de email ({cuenta})")
+            nombre = EMAIL_CUENTAS[cuenta]["nombre"]
+            if cuenta in _email_campanas_cache:
+                avisos.append(f"{nombre}: no respondió, se muestra la última lista cargada.")
+            else:
+                avisos.append(f"{nombre}: no se pudieron cargar sus campañas ({_mensaje_error_email_reporte(exc)})")
+
+    campanas = [c for cuenta in cuentas if cuenta in _email_campanas_cache for c in _email_campanas_cache[cuenta][1]]
+    campanas.sort(key=lambda c: (c["fecha"], int(c["id"] or 0)), reverse=True)
+    return jsonify({"success": True, "campanas": campanas, "avisos": avisos})
+
+
+CACHE_CONTEOS_EMAIL_SEGUNDOS = 900
+_email_conteos_cache = {}
+
+
+def _pagina_email_reporte(cuenta, campaign_id, endpoint, pagina, limite):
+    """Una página de reads/clicks. {} si la campaña no tiene registros; None si la plataforma no respondió."""
+    for intento in range(1, 4):
+        try:
+            resp = requests.post(f"https://api.esmsv.com/v1/report/campaign/{endpoint}",
+                                 headers={"Authorization": _api_key_email_cuenta(cuenta), "Accept": "application/json"},
+                                 data={"id": campaign_id, "limit": limite, "page": pagina, "order": "asc"},
+                                 timeout=(8, 60))
+            resultado = resp.json()
+            break
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, ValueError):
+            if intento == 3:
+                return None
+            time.sleep(2 * intento)
+    if resultado.get("status") != "ok":
+        return {} if "NotFound" in str(resultado.get("code", "")) else None
+    return resultado.get("data", {})
+
+
+def _conteos_email_campana(cuenta, campaign_id):
+    """
+    Aperturas = personas distintas que abrieron (recorre todas las páginas de reads, 100 por página, que
+    es el máximo de la API). Clics = total de clics (lo trae la paginación). None si la plataforma falló.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    clics = _pagina_email_reporte(cuenta, campaign_id, "clicks", 1, 1)
+    clics = None if clics is None else int(clics.get("total") or 0)
+    primera = _pagina_email_reporte(cuenta, campaign_id, "reads", 1, 100)
+    if primera is None:
+        return {"aperturas": None, "clics": clics}
+    paginas = [primera]
+    ultima = int(primera.get("last_page") or 1)
+    if ultima > 1:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            paginas += list(pool.map(lambda p: _pagina_email_reporte(cuenta, campaign_id, "reads", p, 100),
+                                     range(2, ultima + 1)))
+    if any(p is None for p in paginas):
+        return {"aperturas": None, "clics": clics}
+    correos = {str(r.get("email", "")).strip().lower() for p in paginas for r in p.get("data", []) if r.get("email")}
+    return {"aperturas": len(correos), "clics": clics}
+
+
+@app.route("/api/email/reportes/conteos", methods=["POST"])
+def email_reportes_conteos():
+    """
+    Aperturas (personas) y clics (total) de las campañas pedidas, ["actual:92", ...].
+    Se guardan 15 minutos: las aperturas de una campaña grande son decenas de páginas.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    claves = [str(c) for c in (request.get_json(silent=True) or {}).get("campanas", [])][:60]
+    ahora = time.time()
+    pendientes = []
+    for clave in claves:
+        cuenta, _, campaign_id = clave.partition(":")
+        if cuenta in EMAIL_CUENTAS and campaign_id.isdigit():
+            guardado = _email_conteos_cache.get(clave)
+            if not guardado or ahora - guardado[0] > CACHE_CONTEOS_EMAIL_SEGUNDOS:
+                pendientes.append((clave, cuenta, int(campaign_id)))
+
+    def contar(tarea):
+        clave, cuenta, campaign_id = tarea
+        return clave, _conteos_email_campana(cuenta, campaign_id)
+
+    conteos = {clave: _email_conteos_cache[clave][1] for clave in claves if clave in _email_conteos_cache}
+    if pendientes:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for clave, conteo in pool.map(contar, pendientes):
+                conteos[clave] = conteo  # None = la plataforma no respondió (no se guarda: se reintenta)
+                if None not in conteo.values():
+                    _email_conteos_cache[clave] = (ahora, conteo)
+    return jsonify({"success": True, "conteos": conteos})
+
+
+@app.route("/api/email/reportes/<tipo>/generar", methods=["POST"])
+def email_reportes_generar(tipo):
+    if tipo not in EMAIL_REPORTES:
+        return jsonify({"success": False, "message": "Reporte no válido."}), 404
+    data = request.get_json(silent=True) or {}
+    cuenta = data.get("cuenta")
+    try:
+        campaign_id = int(data.get("campaign_id") or 0)
+    except (TypeError, ValueError):
+        campaign_id = 0
+    if cuenta not in EMAIL_CUENTAS or campaign_id <= 0:
+        return jsonify({"success": False, "message": "Elige una campaña válida."}), 400
+    if not _api_key_email_cuenta(cuenta):
+        return jsonify({"success": False,
+                        "message": f"Falta email.{EMAIL_CUENTAS[cuenta]['campo']} en config.json."}), 400
+
+    import uuid
+    with _email_reportes_lock:
+        # El mismo reporte de la misma campaña en curso: se reutiliza.
+        for trabajo_id, t in _email_reportes_trabajos.items():
+            if (t["tipo"], t["cuenta"], t["campaign_id"]) == (tipo, cuenta, campaign_id) and t["estado"] == "corriendo":
+                return jsonify({"success": True, "trabajo_id": trabajo_id})
+        terminados = sorted((t["inicio"], k) for k, t in _email_reportes_trabajos.items() if t["estado"] != "corriendo")
+        while len(_email_reportes_trabajos) >= MAX_TRABAJOS_EMAIL_REPORTES and terminados:
+            _email_reportes_trabajos.pop(terminados.pop(0)[1], None)
+        trabajo_id = uuid.uuid4().hex
+        _email_reportes_trabajos[trabajo_id] = {"tipo": tipo, "cuenta": cuenta, "campaign_id": campaign_id,
+                                                "estado": "corriendo", "inicio": time.time(), "fin": None,
+                                                "filas": 0, "mensaje": ""}
+    _threading.Thread(target=_correr_email_reporte, args=(trabajo_id,), daemon=True).start()
+    return jsonify({"success": True, "trabajo_id": trabajo_id})
+
+
+@app.route("/api/email/reportes/estado/<trabajo_id>", methods=["GET"])
+def email_reportes_estado(trabajo_id):
+    t = _email_reportes_trabajos.get(trabajo_id)
+    if not t:
+        return jsonify({"success": False, "message": "El reporte ya no existe; vuelve a generarlo."}), 404
+    return jsonify({"success": True, "estado": t["estado"], "filas": t["filas"], "mensaje": t["mensaje"],
+                    "segundos": int((t["fin"] or time.time()) - t["inicio"])})
+
+
+@app.route("/api/email/reportes/descargar/<trabajo_id>", methods=["GET"])
+def email_reportes_descargar(trabajo_id):
+    t = _email_reportes_trabajos.get(trabajo_id)
+    if not t or t["estado"] != "listo":
+        return jsonify({"success": False, "message": "El reporte no está listo."}), 404
+    nombre = EMAIL_REPORTES[t["tipo"]]["archivo"].format(id=t["campaign_id"], cuenta=t["cuenta"])
+    return send_file(io.BytesIO(t["excel"]), as_attachment=True, download_name=nombre,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 # ==================== AUTO CAMPAIGNS (WOLKVOX) ====================
 
 @app.route("/auto-campaigns", methods=["GET"])
@@ -6619,6 +6928,39 @@ def contacto_graficas_datos():
         client, _contacto_mes_pedido(ahora.date()), grupo, operador, ahora, refrescar))
 
 
+def _inicio_mes(client, ahora):
+    """Los 4 cuadros del mes del Inicio, cada uno vs el mes anterior y el mejor mes
+    del año al mismo punto del mes. Contacto como Diario (Contactos_Dias_Habiles);
+    ventas (acuerdos) y recaudo como Gráficas; nuevos localizados del intradía."""
+    import contacto as _ct
+    from concurrent.futures import ThreadPoolExecutor
+    hoy = ahora.date()
+    mes = _ct.mes_de(hoy)
+    series = _contacto_series(client, hoy)
+    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
+    salida = {
+        "mes": mes, "restantes": comp["restantes"],
+        "contacto": {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
+                     "proyeccion": comp["proyeccion"]},
+    }
+    for kpi in ("ventas", "recaudo"):
+        filas, largos = series[kpi]
+        s = _ct.serie_grafica(filas, mes, largos)
+        salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], s["dia_actual"]), mes),
+                       "proyeccion": s["resumen"]["proyeccion_total"]}
+    # Nuevos localizados: un agregado por mes (los cerrados quedan en caché 6 h).
+    meses = sorted(set(_ct.meses_del_anio(hoy)) | {_ct.mes_anterior(mes)})
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        por_mes = dict(zip(meses, pool.map(lambda m: _ct.agregado_mes(client, m, hoy), meses)))
+    salida["nuevos"] = _ct.nuevos_comparados(por_mes, mes, hoy)
+    return salida
+
+
+@app.route("/api/inicio/mes")
+def inicio_mes_datos():
+    return _contacto_responder(_inicio_mes)
+
+
 @app.route("/api/contacto/clientes")
 def contacto_clientes_datos():
     _, _, refrescar = _contacto_filtros()
@@ -8081,6 +8423,90 @@ def ivr_dashboard_datos():
     except Exception as exc:
         logger.exception("Error en el dashboard del marcador")
         return jsonify({"success": False, "message": str(exc)}), 500
+
+
+# ==================== DASHBOARD EMAIL ====================
+# Mensajeria.Email_Envios_Temporal (email_tabla_bigquery.py) + respuestas del Excel
+# consolidado. Cálculos y reglas de negocio en dashboard_email.py.
+
+def _email_dashboard_filtros():
+    """(desde, hasta, filtros) del request, o (None, None, respuesta de error)."""
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or hoy.replace(day=1).isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return None, None, (jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400)
+    if desde > hasta:
+        return None, None, (jsonify({"success": False, "message": "La fecha inicial es posterior a la final."}), 400)
+    if (hasta - desde).days > 366:
+        return None, None, (jsonify({"success": False, "message": "El rango máximo es de un año."}), 400)
+    if not _ivr_init_bq():
+        return None, None, (jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500)
+    return desde, hasta, {"campana": request.args.get("campana") or "", "buscar": request.args.get("buscar") or "",
+                          "operacion": request.args.get("operacion") or ""}
+
+
+@app.route("/email/dashboard", methods=["GET"])
+def email_dashboard_pagina():
+    return render_template("email_dashboard.html")
+
+
+@app.route("/api/email/dashboard", methods=["GET"])
+def email_dashboard_datos():
+    from dashboard_email import obtener_dashboard
+    desde, hasta, filtros = _email_dashboard_filtros()
+    if desde is None:
+        return filtros
+    try:
+        return jsonify({"success": True, **obtener_dashboard(bq_client, desde, hasta, **filtros)})
+    except Exception as exc:
+        logger.exception("Error en el dashboard de email")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/email/dashboard/positivos.xlsx", methods=["GET"])
+def email_dashboard_positivos_excel():
+    """Respuestas positivas (leads) y todas las respuestas del filtro, con su seguimiento."""
+    from dashboard_email import excel_positivos
+    desde, hasta, filtros = _email_dashboard_filtros()
+    if desde is None:
+        return filtros
+    try:
+        contenido, nombre = excel_positivos(bq_client, desde, hasta, **filtros)
+    except Exception as exc:
+        logger.exception("Error generando el Excel de positivos de email")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    log_activity(f"📥 Excel de positivos de email {desde} a {hasta} descargado")
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/ivr/dashboard/positivos.xlsx", methods=["GET"])
+def ivr_dashboard_positivos_excel():
+    """Excel de positivos IVR y transferidos con los mismos filtros del dashboard."""
+    from dashboard_marcador import excel_positivos
+    try:
+        desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or "", "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    if desde > hasta or (hasta - desde).days > 92:
+        return jsonify({"success": False, "message": "Rango de fechas inválido (máximo 3 meses)."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        contenido, nombre = excel_positivos(
+            bq_client, desde, hasta, request.args.get("tipo") or "", buscar=request.args.get("buscar") or "",
+            campana=request.args.get("campana") or "", operacion=request.args.get("operacion") or "")
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error generando el Excel de positivos del marcador")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    log_activity(f"📥 Excel de positivos del marcador {desde} a {hasta} descargado")
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/api/ivr/dashboard/minuto", methods=["GET"])
