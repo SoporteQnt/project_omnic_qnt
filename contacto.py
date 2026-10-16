@@ -408,15 +408,10 @@ GROUP BY 1, 2, 3
 
 
 def sql_kpis_por_fecha(desde: date, hasta_excl: date) -> dict:
-    """Contactos (Contactos_Dias_Habiles) y recaudo (Recaudo_Dias_Habiles_2) por
-    fecha calendario → f, g, o, v. Las ventas salen de sql_ventas."""
+    """Recaudo (Recaudo_Dias_Habiles_2) por fecha calendario → f, g, o, v. Los
+    contactos salen de agregado_mes y las ventas de sql_ventas."""
     d, h = desde.isoformat(), hasta_excl.isoformat()
     return {
-        "contactos": f"""
-SELECT CAST(Fecha_Gestion__c AS STRING) f, {sql_grupo('Operado_Por__c')} g, IFNULL(Operado_Por__c, '') o, SUM(Contactos) v
-FROM `{P}.Tablas_Reporteria.Contactos_Dias_Habiles`
-WHERE Fecha_Gestion__c >= DATE '{d}' AND Fecha_Gestion__c < DATE '{h}' AND {sql_permitido('Operado_Por__c')}
-GROUP BY 1, 2, 3""",
         "recaudo": f"""
 SELECT SUBSTR(Fecha_Pago__c, 1, 10) f, {sql_grupo('Operado_Por__c')} g, IFNULL(Operado_Por__c, '') o, ROUND(SUM(Valor_Pagos)) v
 FROM `{P}.Tablas_Reporteria.Recaudo_Dias_Habiles_2`
@@ -650,16 +645,18 @@ def ventas_anio(client, hoy: date, refrescar=False) -> dict:
 
 def kpis_por_fecha(client, hoy: date, refrescar=False) -> dict:
     """{kpi: filas (f, g, o, v)} de contactos, ventas y recaudo por fecha, desde
-    7 días antes del inicio del mes (para comparar con el mismo día de la semana)."""
+    7 días antes del inicio del mes (para comparar con el mismo día de la semana).
+    Contactos = todos los días-cliente contactados (nuevo localizado + contacto
+    mes + recontacto mes), como el detalle de operadores."""
     mes = mes_de(hoy)
     desde, hasta = inicio_mes(mes) - timedelta(days=7), hoy + timedelta(days=1)
 
     def calcular():
         sqls = sql_kpis_por_fecha(desde, hasta)
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            futuros = {k: ex.submit(_filas, client, s) for k, s in sqls.items()}
-            return {k: f.result() for k, f in futuros.items()}
+        return {k: _filas(client, s) for k, s in sqls.items()}
     datos = dict(_guardado(("kpis_fecha", hoy), TTL_VIVO, calcular, refrescar))
+    contactos = agregado_mes(client, mes_anterior(mes), hoy) + agregado_mes(client, mes, hoy, refrescar)
+    datos["contactos"] = [{"f": f["f"], "g": f["g"], "o": f["o"], "v": f["n"]} for f in contactos if f["f"] >= desde.isoformat()]
     ventas = ventas_mes(client, mes_anterior(mes), hoy) + ventas_mes(client, mes, hoy, refrescar)
     datos["ventas"] = [{"f": f["f"], "g": f["g"], "o": f["o"], "v": f["n"]} for f in ventas if f["f"] >= desde.isoformat()]
     return datos
