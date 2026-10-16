@@ -101,11 +101,11 @@
   {% set ver_prog = puede_ver('/auto-campaigns/ver_programaciones') or puede_ver('/api/sms/ver_programaciones') or puede_ver('/ivr/programaciones') %}
   {% set accesos = [
       ('/estrategias', 'fa-chess', 'Estrategias', 'Performance · armar la base de mañana', '#007FBC'),
-      ('/ivr/campanas', 'fa-phone-volume', 'Campaña IVR', 'Marcador · EstaQ', '#0F766E'),
-      ('/auto-campaigns/new', 'fa-upload', 'Cargar a Wolkvox', 'Robot · BigQuery a una campaña', 'var(--ch-voice)'),
-      ('/auto-campaigns/programar', 'fa-calendar-plus', 'Programar carga', 'Robot · una vez o todos los días', 'var(--ch-voice)'),
+      ('/ivr/campanas', 'fa-phone-volume', 'Enviar al marcador', 'Marcador · EstaQ', '#0F766E'),
+      ('/auto-campaigns/new', 'fa-upload', 'Enviar al robot', 'Robot · BigQuery a una campaña de Wolkvox', 'var(--ch-voice)'),
+      ('/auto-campaigns/programar', 'fa-calendar-plus', 'Programar robot', 'Robot · una vez o todos los días', 'var(--ch-voice)'),
       ('/config-sms', 'fa-paper-plane', 'Enviar SMS', 'SMS · consulta o Excel', 'var(--ch-sms)'),
-      ('/config-email', 'fa-envelope', 'Enviar email', 'Email · consulta y plantilla', 'var(--ch-email)'),
+      ('/config-email', 'fa-envelope', 'Enviar Email', 'Email · consulta y plantilla', 'var(--ch-email)'),
   ] %}
   {% set accesos_visibles = [] %}
   {% for a in accesos if puede_ver(a[0]) %}{% set _ = accesos_visibles.append(a) %}{% endfor %}
