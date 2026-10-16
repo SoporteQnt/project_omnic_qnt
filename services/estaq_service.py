@@ -8,6 +8,7 @@ EstaQ no tiene API: se imitan los formularios web.
   - Campanna_SubirCSV.php-> carga de registros (CSV + mapeo de columnas)
   - Campanna_Listado.php?aumFactor= / disFactor= / CEstado=&Pausa= / usuBorrar=
                          -> subir/bajar líneas, pausar/reanudar y borrar (enlaces del listado)
+  - Campanna_Listado.php?camBorrar= -> "Borrar base": borra los teléfonos y deja la campaña
 
 Credenciales en config.json, sección "estaq":
   {"base_url": "...", "usuario": "...", "clave": "...", "codigo_2fa": ""}
@@ -358,6 +359,8 @@ def leer_listado_campanas(pagina: str) -> list:
                 "pausa": html.unescape(pausa.group(1)) if pausa else None,
                 "pausa_titulo": pausa.group(2) if pausa else "",
                 "borrar": _href(acciones_html, "usuBorrar="),
+                # "Borrar base" está en la ventana de teléfonos de EstaQ (no en el listado).
+                "borrar_base": f"Campanna_Listado.php?camBorrar={id_campana.group(1)}",
             },
         })
     return campanas
@@ -567,25 +570,39 @@ class EstaqClient:
             raise EstaqError(f"EstaQ respondió {r.status_code} al leer el listado de campañas.")
         return leer_listado_campanas(decodificar_pagina(r.content))
 
-    def accion_campana(self, campana: dict, accion: str) -> str:
+    def accion_campana(self, campana: dict, accion: str, veces: int = 1) -> str:
         """
         Ejecuta una acción del listado sobre la campaña (un dict de campanas_detalle):
-        "subir" / "bajar" líneas, "pausa" (pausar o reanudar, según el estado) o
-        "borrar" (borra la campaña y todos sus teléfonos). Usa el mismo enlace que
-        trae EstaQ en el listado. Devuelve el mensaje que muestre EstaQ.
+        "subir" / "bajar" líneas (veces = cuántas, cada clic de EstaQ mueve una),
+        "pausa" (pausar o reanudar, según el estado), "borrar" (borra la campaña y
+        todos sus teléfonos) o "borrar_base" (borra los teléfonos y deja la campaña).
+        Usa los mismos enlaces de EstaQ. Devuelve el mensaje que muestre EstaQ.
         """
         enlace = (campana.get("acciones") or {}).get(accion)
-        if accion not in ("subir", "bajar", "pausa", "borrar") or not enlace:
+        if accion not in ("subir", "bajar", "pausa", "borrar", "borrar_base") or not enlace:
             raise EstaqError(f"EstaQ no ofrece la acción '{accion}' para la campaña #{campana.get('id')}.")
         if not enlace.startswith("Campanna_Listado.php?"):
             raise EstaqError(f"Enlace inesperado de EstaQ para '{accion}': {enlace}")
         self._asegurar_login()
-        r = self.session.get(self._url(enlace), headers={"Referer": self._url("Campanna_Listado.php")}, timeout=90)
-        if r.status_code != 200:
-            raise EstaqError(f"EstaQ respondió {r.status_code} a '{accion}' en la campaña #{campana.get('id')}.")
-        mensaje = self._mensaje_respuesta(decodificar_pagina(r.content))
-        logger.info("EstaQ: campaña %s, acción %s. Respuesta: %s", campana.get("id"), accion, mensaje)
+        veces = max(1, int(veces)) if accion in ("subir", "bajar") else 1
+        mensaje = ""
+        for _ in range(veces):
+            r = self.session.get(self._url(enlace), headers={"Referer": self._url("Campanna_Listado.php")}, timeout=90)
+            if r.status_code != 200:
+                raise EstaqError(f"EstaQ respondió {r.status_code} a '{accion}' en la campaña #{campana.get('id')}.")
+            mensaje = self._mensaje_respuesta(decodificar_pagina(r.content))
+        logger.info("EstaQ: campaña %s, acción %s ×%s. Respuesta: %s", campana.get("id"), accion, veces, mensaje)
         return mensaje
+
+    def borrar_base(self, campana_id: str) -> int:
+        """Borra los teléfonos de la campaña ("Borrar base" de EstaQ) y devuelve cuántos
+        registros le quedan (debería ser 0; None si EstaQ no lo muestra)."""
+        cid = re.sub(r"\D", "", str(campana_id))
+        self.accion_campana({"id": cid, "acciones": {"borrar_base": f"Campanna_Listado.php?camBorrar={cid}"}}, "borrar_base")
+        quedan = self.total_registros(campana_id)
+        if quedan:
+            raise EstaqError(f"EstaQ no borró la base de la campaña #{campana_id}: aún tiene {quedan} registros.")
+        return quedan
 
     @staticmethod
     def _mensaje_respuesta(texto: str) -> str:

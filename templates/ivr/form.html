@@ -56,6 +56,11 @@
                    list="campanasRecientes" autocomplete="off" style="max-width:360px;">
             <datalist id="campanasRecientes"></datalist>
             <div class="sms-help"><span>Los registros quedan con la configuración que la campaña ya tiene en EstaQ (en Predictivo, van a su skill).</span></div>
+            <label style="font-weight:normal;margin:8px 0 0;display:flex;gap:8px;align-items:flex-start;">
+              <input type="checkbox" id="reemplazarBase" style="margin-top:3px;">
+              <span><b>Reemplazar la base:</b> borrar los registros que tiene la campaña en EstaQ y cargar estos en su lugar.
+                <span class="text-muted">Si cargas clientes que ya estaban en esta campaña hoy, apaga "Excluir ya cargados hoy".</span></span>
+            </label>
           </div>
 
           <div id="boxNueva">
@@ -600,6 +605,16 @@
     (origenExcel() ? archivoEl : queryEl).focus();
   }
 
+  // Desde Campañas EstaQ ("Cambiar registros"): /ivr/campanas?existente=ID&reemplazar=1
+  // (al terminar de cargar el script, cuando ya existen todas sus variables).
+  setTimeout(() => {
+    const p = new URLSearchParams(location.search);
+    const id = (p.get('existente') || '').replace(/\D/g, '');
+    if (!id) return;
+    usarCampanaExistente(id);
+    if (p.get('reemplazar') === '1') document.getElementById('reemplazarBase').checked = true;
+  }, 0);
+
   function escaparHtml(texto) {
     const div = document.createElement('div');
     div.textContent = texto ?? '';
@@ -631,6 +646,7 @@
       const id = document.getElementById('campanaExistente').value.trim();
       if (!id) { showToast('Escribe el ID de la campaña existente', 'warning'); return null; }
       fd.append('campana_existente', id);
+      if (document.getElementById('reemplazarBase').checked) fd.append('reemplazar', 'true');
     } else {
       const tipo = tipoMarcado.value;
       const campos = {};
@@ -675,8 +691,11 @@
     if (!fd) return;
 
     const total = document.getElementById('statAEnviar').textContent;
+    const reemplazar = existente && document.getElementById('reemplazarBase').checked;
+    const idExistente = document.getElementById('campanaExistente').value.trim();
     const pregunta = sinRegistros ? `¿Crear la campaña ${nombreFinal()} en EstaQ sin registros?`
-                           : `¿${existente ? 'Cargar' : 'Crear la campaña y cargar'} ${total} registros en EstaQ?`;
+                   : reemplazar ? `¿Borrar TODOS los registros de la campaña #${idExistente} en EstaQ y cargar ${total} registros nuevos? No se puede deshacer.`
+                   : `¿${existente ? 'Cargar' : 'Crear la campaña y cargar'} ${total} registros en EstaQ?`;
     if (!confirm(pregunta)) return;
 
     setLoading(btnCargar, true);
