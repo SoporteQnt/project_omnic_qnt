@@ -456,7 +456,9 @@ def clasificacion(filas, t) -> dict:
 
 def tiempos_respuesta(filas) -> dict:
     """Cuánto tarda el cliente en responder (desde el envío atribuido)."""
-    minutos = sorted(int(f["minutos"]) for f in filas if f.get("minutos") is not None and f["minutos"] >= 0)
+    validas = [f for f in filas if f.get("minutos") is not None and f["minutos"] >= 0]
+    minutos = sorted(int(f["minutos"]) for f in validas)
+    min_positivas = [int(f["minutos"]) for f in validas if f.get("positiva")]
     if not minutos:
         return {"n": 0}
 
@@ -464,7 +466,8 @@ def tiempos_respuesta(filas) -> dict:
         return minutos[min(len(minutos) - 1, int(q * len(minutos)))]
     tramos = [("Menos de 1 hora", 0, 60), ("1 a 6 horas", 60, 360), ("6 a 24 horas", 360, 1440),
               ("1 a 3 días", 1440, 4320), ("3 a 7 días", 4320, 10080), ("Más de 7 días", 10080, None)]
-    dist = [{"tramo": n, "n": sum(1 for m in minutos if m >= a and (b is None or m < b))} for n, a, b in tramos]
+    dentro = lambda lista, a, b: sum(1 for m in lista if m >= a and (b is None or m < b))
+    dist = [{"tramo": n, "n": dentro(minutos, a, b), "positivas": dentro(min_positivas, a, b)} for n, a, b in tramos]
     for d in dist:
         d["pct"] = _pct(d["n"], len(minutos))
     return {"n": len(minutos), "mediana_min": cuantil(0.5), "p25_min": cuantil(0.25), "p75_min": cuantil(0.75),
