@@ -7276,6 +7276,71 @@ def agentes_excel():
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
+# ========== ACUERDOS ==========
+# Ver acuerdos.py: la página lee siempre Temporal.Omnic_Acuerdos y
+# Omnic_Acuerdos_Flujos (pocos MB). "Actualizar datos" las recalcula (~26 GB,
+# ~30 s), como mucho cada 30 minutos; en la copia de prueba no se escribe.
+
+@app.route("/acuerdos")
+def acuerdos_pagina():
+    return render_template("contacto/acuerdos.html")
+
+
+@app.route("/api/acuerdos")
+def acuerdos_datos():
+    """?mes=AAAA-MM (vacío = año) &grupo= &operador="""
+    import acuerdos as _ac
+    mes = (request.args.get("mes") or "").strip()
+    if mes and not re.fullmatch(r"\d{4}-\d{2}", mes):
+        return jsonify({"error": "Mes con formato inválido (AAAA-MM)"}), 400
+    try:
+        client = get_bigquery_client()
+        A, F, modificada = _ac.leer(client)
+        if A is None:
+            return jsonify({"sin_datos": True, "estado": _ac.estado(),
+                            "mensaje": "Todavía no hay datos: pulsa «Actualizar datos»."})
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        datos = _ac.datos(A, F, hoy, mes, (request.args.get("grupo") or "").strip(),
+                          (request.args.get("operador") or "").strip())
+    except Exception as e:
+        logger.exception("Error leyendo Acuerdos")
+        return jsonify({"error": f"No se pudieron leer los acuerdos: {e}"}), 500
+    datos["actualizado"] = modificada.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M")
+    datos["estado"] = _ac.estado()
+    datos["minutos_entre_actualizaciones"] = _ac.MINUTOS_ENTRE_ACTUALIZACIONES
+    return jsonify(datos)
+
+
+@app.route("/api/acuerdos/estado")
+def acuerdos_estado():
+    import acuerdos as _ac
+    return jsonify(_ac.estado())
+
+
+@app.route("/api/acuerdos/actualizar", methods=["POST"])
+def acuerdos_actualizar():
+    """Recalcula las tablas de BigQuery en segundo plano (la página consulta /api/acuerdos/estado)."""
+    import acuerdos as _ac
+    from flask import g
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return jsonify({"success": False, "message": "Copia de prueba: no se escriben las tablas de BigQuery."}), 403
+    client = get_bigquery_client()
+    motivo = _ac.motivo_no_actualizar(client, datetime.now(timezone.utc))
+    if motivo:
+        return jsonify({"success": False, "message": motivo, "estado": _ac.estado()}), 409
+    quien = getattr(getattr(g, "usuario", None), "usuario", "") or "sin usuario"
+
+    def al_terminar(r, error):
+        if error:
+            log_task(f"❌ Acuerdos: no se pudieron actualizar las tablas ({quien}): {error}", "ERROR")
+        else:
+            log_task(f"🤝 Acuerdos: tablas actualizadas por {quien} en {r['segundos']} s ({r['gb']} GB leídos)")
+
+    _ac.actualizar_en_segundo_plano(client, datetime.now(COLOMBIA_TZ).date(), al_terminar)
+    return jsonify({"success": True, "message": "Actualizando… tarda cerca de medio minuto.", "estado": _ac.estado()})
+
+
 @app.route("/gastos-wolkvox")
 def gastos_wolkvox_pagina():
     from gastos_wolkvox import SERVIDORES
@@ -8707,7 +8772,7 @@ def get_detalles_dashboard(bulk_id):
         
         logger.info(f"📋 Columnas disponibles: {columnas_existentes}")
         
-        # 🔥 Construir SELECT dinámico
+        #  Construir SELECT dinámico
         columnas_select = ["telefono", "campana", "usuario", "fecha_envio", "resultado"]
         
         if "message_id" in columnas_existentes:

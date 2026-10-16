@@ -81,6 +81,7 @@ ESCRITURAS_LECTORES = {
     "/api/positivos/actualizar_embudo",  # Actualizar embudo robot del día
     "/api/gastos-wolkvox/actualizar",    # Gastos: completar días que faltan
     "/api/dashboards/actualizar-estados",  # Dashboard SMS: refrescar estados de entrega
+    "/api/acuerdos/actualizar",          # Acuerdos: recalcular sus tablas de BigQuery (cada 30 min como mucho)
 }
 # Seguimiento tareas: subir y manejar sus bases (no el correo de prueba del informe).
 PREFIJOS_ESCRITURAS_LECTORES = ("/api/contacto/seguimiento",)
@@ -100,7 +101,7 @@ CANALES = [
     ("positivos", ("/positivos", "/api/positivos")),
     ("dashboards", ("/dashboards", "/api/dashboards", "/api/dashboard", "/api/recent_logs", "/campanas-en-vivo",
                     "/ivr/dashboard", "/api/ivr/dashboard", "/tablero-robots",
-                    "/api/tablero-robots", "/gastos-wolkvox", "/api/gastos-wolkvox")),
+                    "/api/tablero-robots", "/gastos-wolkvox", "/api/gastos-wolkvox", "/acuerdos", "/api/acuerdos")),
     ("sms", ("/config-sms", "/config-mensajes", "/api/sms", "/sms")),
     ("email", ("/config-email", "/api/email", "/email")),
     ("ivr", ("/ivr", "/api/ivr")),
