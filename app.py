@@ -8255,6 +8255,8 @@ def ivr_cargar():
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
     campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
     solo_crear = form.get("solo_crear", "false").lower() == "true"
+    # Reemplazar: a una campaña existente se le borra la base antes de cargar la nueva.
+    reemplazar = form.get("reemplazar", "false").lower() == "true" and bool(campana_existente)
     # A una campaña existente el formulario no manda tipo: se toma del historial (más abajo).
     tipo_marcado = form.get("tipo_marcado") or (None if campana_existente else "audio")
     usuario = (form.get("usuario") or "").strip()
@@ -8322,7 +8324,11 @@ def ivr_cargar():
         if creada:
             campana_id, campana_nombre = _ivr_crear_campana_estaq(cliente, campos, audios)
 
-        # 4. Cargue
+        # 4. Cargue (con reemplazar, primero se borra la base que tenía la campaña)
+        if reemplazar:
+            cliente.borrar_base(campana_id)
+            log_task(f"🗑️ IVR EstaQ: base de la campaña #{campana_id} borrada para cargar una nueva "
+                     f"(responsable: {usuario or 'sin nombre'})")
         cargue = cliente.subir_registros(campana_id, filas, destinos)
         total = cliente.total_registros(campana_id)
     except Exception as exc:
@@ -8885,6 +8891,86 @@ def ivr_programacion_cancelar(prog_id):
 # las cargadas desde aquí), con subir/bajar líneas, pausar/reanudar y borrar.
 # ---------------------------------------------------------------------------
 IVR_ACCIONES_ESTAQ = {"subir": "subir líneas", "bajar": "bajar líneas", "pausa": None, "borrar": "borrar"}
+# Aviso cuando las campañas en ejecución suman más líneas simultáneas que esto.
+IVR_LIMITE_LINEAS = 300
+IVR_MAX_LINEAS_POR_CLIC = 50
+
+
+_ivr_operacion_cache = {}  # {ID de campaña: (monotonic, operación)}
+
+
+def _ivr_operacion_campanas(campanas):
+    """Operación de las campañas sin calificación de hoy (pausadas, terminadas o de días
+    anteriores): la del Operado_Por__c de la mayoría de los clientes que marcó desde su
+    inicio (Campanas_Marcador × intradía, ~0,1 GB). Se guarda 30 minutos."""
+    import time as _time
+    import informe_marcador as _im
+    from google.cloud import bigquery
+    ahora = _time.monotonic()
+    faltan = [c for c in campanas if not (c["id"] in _ivr_operacion_cache
+                                          and ahora - _ivr_operacion_cache[c["id"]][0] < 1800)]
+    if faltan and _ivr_init_bq():
+        desde = min((c["inicio"] for c in faltan if c.get("inicio")), default=None) or datetime.now(COLOMBIA_TZ).date().isoformat()
+        sql = f"""WITH x AS (
+          SELECT m.CodCampanna c, ci.Operado_Por__c o, COUNT(DISTINCT m.Info1) n
+          FROM `{PROJECT_ID}.SalesForce.Campanas_Marcador` m
+          JOIN `{PROJECT_ID}.Campanas.Campanas_intradia` ci ON ci.Contacto__c = m.Info1
+          WHERE m.Fecha BETWEEN @desde AND CURRENT_DATE('America/Bogota') AND m.CodCampanna IN UNNEST(@ids)
+          GROUP BY 1, 2)
+        SELECT c, ARRAY_AGG(o ORDER BY n DESC LIMIT 1)[OFFSET(0)] o FROM x GROUP BY c"""
+        try:
+            filas = bq_client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("desde", "DATE", desde),
+                bigquery.ArrayQueryParameter("ids", "STRING", [c["id"] for c in faltan])])).result()
+            encontradas = {str(f["c"]): _im.operacion(f["o"]) for f in filas}
+            for c in faltan:  # las que no marcaron quedan sin datos (y se vuelven a buscar en 30 min)
+                _ivr_operacion_cache[c["id"]] = (ahora, encontradas.get(c["id"]))
+        except Exception:
+            logger.exception("Campañas EstaQ: no se pudo buscar la operación de las campañas")
+    return {c["id"]: (_ivr_operacion_cache.get(c["id"]) or (0, None))[1] for c in campanas}
+
+
+def _ivr_operacion_por_nombre(c):
+    """Última opción (campañas que no han marcado): la operación por la cola destino y el
+    nombre. Las de tipo Agente son de logueo de asesores, no marcan: van aparte."""
+    import informe_marcador as _im
+    if c.get("tipo") == "Agente":
+        return "LOGUEO"
+    texto = f" {c.get('destino') or ''} {c.get('nombre') or ''} ".upper()
+    for palabra, op in (("RBK", "RBK"), ("JUD", "JURIDICO"), ("JURID", "JURIDICO"), ("DIGITAL", "DIGITAL"),
+                        ("MANT", "MANTENIMIENTO"), ("RECAUDO", "RECAUDO"), ("MORACERO", "SATELITES")):
+        if palabra in texto:
+            return op
+    for operador in _im.SATELITES:
+        if operador.replace("_", " ") in texto.replace("_", " ") or operador.replace("_", "") in texto.replace(" ", ""):
+            return "SATELITES"
+    return None
+
+
+def _ivr_calificacion_estaq():
+    """{ID de campaña: calificación del día} con las reglas del informe del marcador
+    (informe_marcador: cada campaña contra las de su tipo; operación = la de la mayoría
+    de sus clientes). Si BigQuery falla devuelve ({}, mensaje)."""
+    import informe_marcador as _im
+    if not _ivr_init_bq():
+        return {}, "No se pudo conectar a BigQuery: sin calificación ni operación."
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        d = _im.obtener_informe(bq_client, ahora.date(), ahora)
+    except Exception as exc:
+        logger.exception("Campañas EstaQ: no se pudo leer la calificación del marcador")
+        return {}, f"Sin calificación del marcador: {exc}"
+    salida = {}
+    for f in d["filas"]:
+        contacto = f["mide"] == "Contacto"
+        valor = f["contactabilidad"] if contacto else (f["pct_contestacion"] / 100 if f["pct_contestacion"] is not None else None)
+        ref = f["referencia"] if contacto else (f["pct_contestacion_tipo"] / 100 if f["pct_contestacion_tipo"] else None)
+        salida[str(f["campana"])] = {
+            "operacion": f["operacion"], "grupo": f["tipo"], "mide": f["mide"], "accion": f["accion"],
+            "seccion": f["seccion"], "que_hacer": f["que_hacer"], "valor": valor, "referencia": ref,
+            "marcados": f["marcados"], "efectivos": f["efectivos"], "acuerdos": f["acuerdos"],
+            "positivos_ivr": f["positivos_ivr"], "activa": f["activa"]}
+    return salida, ""
 # EstaQ tarda ~15 s en dar el listado: la acción toma los enlaces del último
 # listado leído con esos filtros (5 min). Un enlace viejo no hace daño: Pausa=N
 # lleva el estado final, no alterna.
@@ -8942,17 +9028,58 @@ def ivr_estaq_campanas():
     ids = [c["id"] for c in campanas]
     del_app = {str(i) for (i,) in db.session.query(IvrCargue.campana_id)
                .filter(IvrCargue.campana_id.in_(ids)).distinct()} if ids else set()
+    calificacion, aviso = _ivr_calificacion_estaq()
+    sin_cal = [c for c in campanas if c["id"] not in calificacion]
+    operacion = _ivr_operacion_campanas(sin_cal) if sin_cal else {}
+    salida = []
     for c in campanas:
-        c["aplicativo"] = c["id"] in del_app
-    return jsonify({"success": True, "campanas": campanas, "total": len(campanas)})
+        cal = calificacion.get(c["id"])
+        salida.append({**c, "aplicativo": c["id"] in del_app, "calificacion": cal,
+                       "operacion": ((cal or {}).get("operacion") or operacion.get(c["id"])
+                                     or _ivr_operacion_por_nombre(c) or "SIN DATOS")})
+    lineas = sum(c["lineas"] or 0 for c in campanas if c["estado"] == "En ejecución")
+    return jsonify({"success": True, "campanas": salida, "total": len(salida), "aviso_calificacion": aviso,
+                    "lineas_ejecucion": lineas, "limite_lineas": IVR_LIMITE_LINEAS,
+                    "max_lineas_clic": IVR_MAX_LINEAS_POR_CLIC, "estaq_url": EstaqClient().base})
+
+
+@app.route("/api/ivr/estaq/campanas/<campana_id>/positivos", methods=["GET"])
+def ivr_estaq_campana_positivos(campana_id):
+    """Excel con los positivos de una campaña de EstaQ (de cualquier usuario), leídos de
+    SalesForce.Campanas_Marcador desde ?desde=AAAA-MM-DD (el inicio de la campaña)."""
+    from ivr_positivos import consultar_positivos_ivr
+    campana_id = re.sub(r"\D", "", campana_id or "")
+    try:
+        desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
+    except ValueError:
+        desde = datetime.now(COLOMBIA_TZ).date()
+    if not campana_id:
+        return jsonify({"success": False, "message": "Campaña no válida."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        positivos = consultar_positivos_ivr(bq_client, campana_id, desde)
+    except Exception as exc:
+        logger.exception("Error consultando positivos de una campaña EstaQ")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    columnas = ["Contacto__c", "telefono_1", "Nombre", "Operado_Por__c", "resultado"]
+    bio = io.BytesIO()
+    with pd.ExcelWriter(bio, engine="openpyxl") as writer:
+        pd.DataFrame(positivos, columns=columnas).to_excel(writer, sheet_name="Positivos", index=False)
+    bio.seek(0)
+    nombre = _safe_filename(request.args.get("nombre") or "")[:60]
+    log_task(f"📥 EstaQ: positivos de la campaña #{campana_id} descargados ({len(positivos)} registros)")
+    return send_file(bio, as_attachment=True,
+                     download_name=f"positivos_{campana_id}{'_' + nombre if nombre else ''}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/api/ivr/estaq/campanas/<campana_id>/accion", methods=["POST"])
 def ivr_estaq_campana_accion(campana_id):
     """
-    JSON: accion (subir / bajar / pausa / borrar), desde / hasta / estado (los
-    filtros con que se ve la campaña en el listado), usuario y, para borrar,
-    confirmar_id igual al ID de la campaña.
+    JSON: accion (subir / bajar / pausa / borrar), cantidad (líneas a subir o bajar,
+    1 por defecto), desde / hasta / estado (los filtros con que se ve la campaña en el
+    listado), usuario y, para borrar, confirmar_id igual al ID de la campaña.
     """
     from modo_prueba import es_copia_prueba
     from services.estaq_service import EstaqClient, EstaqError
@@ -8962,6 +9089,13 @@ def ivr_estaq_campana_accion(campana_id):
     campana_id = re.sub(r"\D", "", campana_id or "")
     if accion not in IVR_ACCIONES_ESTAQ or not campana_id:
         return jsonify({"success": False, "message": "Acción o campaña no válida."}), 400
+    try:
+        cantidad = int(datos.get("cantidad") or 1)
+    except (TypeError, ValueError):
+        cantidad = 0
+    if accion in ("subir", "bajar") and not 1 <= cantidad <= IVR_MAX_LINEAS_POR_CLIC:
+        return jsonify({"success": False,
+                        "message": f"La cantidad de líneas debe ser de 1 a {IVR_MAX_LINEAS_POR_CLIC}."}), 400
     if accion == "borrar":
         if re.sub(r"\D", "", str(datos.get("confirmar_id") or "")) != campana_id:
             return jsonify({"success": False, "message": "Para borrar escribe el ID de la campaña."}), 400
@@ -8978,7 +9112,7 @@ def ivr_estaq_campana_accion(campana_id):
             return jsonify({"success": False, "message": f"La campaña #{campana_id} no está en el listado "
                                                          f"de EstaQ con esos filtros. Refresca."}), 404
         texto = IVR_ACCIONES_ESTAQ[accion] or campana["acciones"]["pausa_titulo"].lower() or "pausar/reanudar"
-        mensaje_estaq = cliente.accion_campana(campana, accion)
+        mensaje_estaq = cliente.accion_campana(campana, accion, cantidad)
         despues = next((c for c in _ivr_listado_estaq(cliente, filtros, usar_cache=False)
                         if c["id"] == campana_id), None)
     except ValueError as exc:
@@ -8998,7 +9132,10 @@ def ivr_estaq_campana_accion(campana_id):
         ok, mensaje = True, f"Hecho ({texto}), pero la {etiqueta} ya no aparece con esos filtros."
     elif accion in ("subir", "bajar"):
         ok = despues["lineas"] != campana["lineas"]
-        mensaje = (f"Líneas de la {etiqueta}: {campana['lineas']} → {despues['lineas']}." if ok else
+        esperado = (campana["lineas"] or 0) + (cantidad if accion == "subir" else -cantidad)
+        mensaje = (f"Líneas de la {etiqueta}: {campana['lineas']} → {despues['lineas']}"
+                   + ("." if despues["lineas"] == esperado else f" (se pidieron {cantidad}; EstaQ dejó {despues['lineas']}).")
+                   if ok else
                    f"EstaQ dejó la {etiqueta} en {despues['lineas']} líneas"
                    + (f": {mensaje_estaq}" if mensaje_estaq else " (puede estar en su mínimo o máximo)."))
     else:

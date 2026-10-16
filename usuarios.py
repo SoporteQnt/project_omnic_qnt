@@ -93,7 +93,8 @@ LECTURAS_POST = {"/api/dashboard/refresh"}
 
 # GET que se registran igual (descargas de datos).
 DESCARGAS = {"/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx"}
-PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/")
+PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/",
+                      "/api/ivr/estaq/campanas/")  # positivos de una campaña EstaQ (sus POST ya se guardan)
 
 # Canal de cada ruta (el primero que coincide). "/" va aparte.
 CANALES = [
