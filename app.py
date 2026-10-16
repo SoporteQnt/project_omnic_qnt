@@ -8768,6 +8768,8 @@ def ivr_dashboard_minuto():
 # vuelve a correr la consulta (datos del momento), se crea la campaña con el
 # nombre armado ese día y se suben los registros. Si falla EstaQ se reintenta
 # a los 10 minutos (máximo 2 intentos, como las programaciones de Wolkvox).
+# Las recurrentes (todos los días, ivr_programaciones.py) al terminar el día,
+# bien o mal, quedan agendadas para el siguiente día con horario.
 
 IVR_CARPETA_AUDIOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "ivr")
 IVR_MAX_INTENTOS = 2
@@ -8806,6 +8808,32 @@ def agendar_programacion_ivr(prog, run_date=None):
         misfire_grace_time=3600,
     )
     logger_programacion.info(f"🗓️ Programación IVR #{prog.id} agendada para {fecha:%Y-%m-%d %H:%M}")
+
+
+def _ivr_pasar_al_siguiente_dia(prog, resultado):
+    """
+    Recurrente: cierra el día (resultado = completado / fallido) y la deja
+    pendiente para el siguiente día con horario, o completada si no queda
+    ninguno. Devuelve la próxima fecha o None.
+    """
+    from ivr_programaciones import proxima_ejecucion
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    prog.ejecuciones = (prog.ejecuciones or 0) + 1
+    prog.ultima_ejecucion = ahora
+    prog.ultimo_resultado = resultado
+    prog.intentos = 0
+    prog.campana_id = None  # cada día crea su campaña
+    manana = datetime.combine(ahora.date() + timedelta(days=1), datetime.min.time())
+    siguiente = proxima_ejecucion(prog.hora_inicio, prog.fecha_inicio, prog.fecha_fin, manana)
+    if siguiente is None:
+        prog.estado = "completado"
+    else:
+        prog.estado = "pendiente"
+        prog.fecha_programada = siguiente
+    db.session.commit()
+    if siguiente:
+        agendar_programacion_ivr(prog)
+    return siguiente
 
 
 def _ivr_audios_de_programacion(campos):
@@ -8902,6 +8930,11 @@ def ejecutar_programacion_ivr(prog_id):
                 db.session.commit()
                 agendar_programacion_ivr(prog, run_date=datetime.now(COLOMBIA_TZ) + IVR_ESPERA_REINTENTO)
                 log_activity(f"⚠️ {etiqueta}: falló ({mensaje}). Reintento en 10 minutos.", "WARNING")
+            elif prog.tipo_programacion == "recurrente":
+                siguiente = _ivr_pasar_al_siguiente_dia(prog, "fallido")
+                log_activity(f"❌ {etiqueta}: falló hoy ({mensaje}). "
+                             + (f"Sigue el {siguiente:%Y-%m-%d %H:%M}." if siguiente else "No quedan más días."),
+                             "ERROR")
             else:
                 prog.estado = "fallido"
                 db.session.commit()
@@ -8916,11 +8949,17 @@ def ejecutar_programacion_ivr(prog_id):
                                         filas, destinos, "cargado", cargue["mensaje"],
                                         usuario=prog.usuario, programacion_id=prog.id)
         prog = db.session.get(ProgramacionIvr, prog_id)
-        prog.estado = "completado"
+        campana_id = prog.campana_id
         prog.ultimo_error = None
         prog.cargue_id = historial.id if historial else None
-        db.session.commit()
-        log_activity(f"✅ {etiqueta}: campaña #{prog.campana_id} '{nombre}' con {cargue['enviados']} registros.")
+        siguiente = None
+        if prog.tipo_programacion == "recurrente":
+            siguiente = _ivr_pasar_al_siguiente_dia(prog, "completado")
+        else:
+            prog.estado = "completado"
+            db.session.commit()
+        log_activity(f"✅ {etiqueta}: campaña #{campana_id} '{nombre}' con {cargue['enviados']} registros."
+                     + (f" Siguiente: {siguiente:%Y-%m-%d %H:%M}." if siguiente else ""))
 
 
 def cargar_programaciones_ivr_al_iniciar():
@@ -8931,9 +8970,23 @@ def cargar_programaciones_ivr_al_iniciar():
     from database import ProgramacionIvr
     with app.app_context():
         try:
+            from ivr_programaciones import proxima_ejecucion
             for prog in ProgramacionIvr.query.filter_by(estado="ejecutando").all():
-                prog.estado = "fallido"
                 prog.ultimo_error = "La app se reinició durante la ejecución"
+                if prog.tipo_programacion == "recurrente":
+                    _ivr_pasar_al_siguiente_dia(prog, "fallido")
+                else:
+                    prog.estado = "fallido"
+            db.session.commit()
+            # Recurrentes que quedaron en un día anterior (la app estuvo apagada): al próximo día con horario.
+            ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+            for prog in ProgramacionIvr.query.filter_by(estado="pendiente", tipo_programacion="recurrente").all():
+                if prog.fecha_programada and prog.fecha_programada.date() < ahora.date():
+                    siguiente = proxima_ejecucion(prog.hora_inicio, prog.fecha_inicio, prog.fecha_fin, ahora)
+                    if siguiente is None:
+                        prog.estado = "completado"
+                    else:
+                        prog.fecha_programada = siguiente
             db.session.commit()
             pendientes = ProgramacionIvr.query.filter_by(estado="pendiente").all()
             logger_programacion.info(f"🔁 Re-agendando {len(pendientes)} programaciones IVR pendientes")
@@ -8948,11 +9001,14 @@ def cargar_programaciones_ivr_al_iniciar():
 def ivr_programar():
     """
     Programa un cargue IVR en una campaña nueva. Mismo formulario que /api/ivr/cargar
-    más fecha_programada (AAAA-MM-DDTHH:MM, hora Colombia). Los audios se guardan
+    más repetir: 'una' (fecha_programada AAAA-MM-DDTHH:MM, hora Colombia) o
+    'diaria' (hora_inicio HH:MM, fecha_inicio y fecha_fin AAAA-MM-DD, fin opcional).
+    Sin hora de terminar: la campaña termina a las 19:00. Los audios se guardan
     en uploads/ivr/<id>/.
     """
     from database import ProgramacionIvr
     from horario_contacto import motivo_fuera_de_horario
+    from ivr_programaciones import motivo_recurrente_invalida, proxima_ejecucion, aviso_sabados, descripcion
     from services.estaq_service import EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO, preparar_campos_tipo
 
     form = request.form
@@ -8962,19 +9018,31 @@ def ivr_programar():
         return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
     if tipo_marcado not in TIPOS_MARCADO:
         return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
+    recurrente = (form.get("repetir") or "una") == "diaria"
+    hora_inicio = (form.get("hora_inicio") or "").strip()[:5]
+    fecha_inicio = (form.get("fecha_inicio") or "").strip()[:10] or None
+    fecha_fin = (form.get("fecha_fin") or "").strip()[:10] or None
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     try:
         campos = json.loads(form.get("campos") or "{}")
         mapeo = json.loads(form.get("mapeo") or "{}")
-        fecha = datetime.strptime((form.get("fecha_programada") or "")[:16], "%Y-%m-%dT%H:%M")
+        if not recurrente:
+            fecha = datetime.strptime((form.get("fecha_programada") or "")[:16], "%Y-%m-%dT%H:%M")
     except ValueError:
         return jsonify({"success": False, "message": "Fecha, campos o mapeo con formato inválido."}), 400
     if not mapeo.get("Telefono 1"):
         return jsonify({"success": False, "message": "Asigna la columna de Telefono 1."}), 400
-    if fecha <= datetime.now(COLOMBIA_TZ).replace(tzinfo=None):
-        return jsonify({"success": False, "message": "La fecha programada ya pasó."}), 400
-    motivo = motivo_fuera_de_horario(fecha)
-    if motivo:
-        return jsonify({"success": False, "message": motivo}), 400
+    if recurrente:
+        motivo = motivo_recurrente_invalida(hora_inicio, fecha_inicio, fecha_fin, ahora)
+        if motivo:
+            return jsonify({"success": False, "message": motivo}), 400
+        fecha = proxima_ejecucion(hora_inicio, fecha_inicio, fecha_fin, ahora)
+    else:
+        if fecha <= ahora:
+            return jsonify({"success": False, "message": "La fecha programada ya pasó."}), 400
+        motivo = motivo_fuera_de_horario(fecha)
+        if motivo:
+            return jsonify({"success": False, "message": motivo}), 400
 
     audios = {}
     for campo in CAMPOS_AUDIO:
@@ -8998,6 +9066,10 @@ def ivr_programar():
         excluir_duplicados=(form.get("excluir_duplicados", "true").lower() == "true"),
         fecha_programada=fecha,
         usuario=(form.get("usuario") or "").strip() or None,
+        tipo_programacion="recurrente" if recurrente else "simple",
+        hora_inicio=hora_inicio if recurrente else None,
+        fecha_inicio=(fecha_inicio or ahora.strftime("%Y-%m-%d")) if recurrente else None,
+        fecha_fin=fecha_fin if recurrente else None,
     )
     db.session.add(prog)
     db.session.flush()  # para tener el id y la carpeta de los audios
@@ -9012,9 +9084,13 @@ def ivr_programar():
     prog.campos = json.dumps({**campos, "_audios": rutas}, ensure_ascii=False)
     db.session.commit()
     agendar_programacion_ivr(prog)
-    log_activity(f"🗓️ Programación IVR #{prog.id} '{prog.nombre}' para {fecha:%Y-%m-%d %H:%M}")
+    cuando = descripcion(prog.tipo_programacion, fecha, prog.hora_inicio, prog.fecha_inicio, prog.fecha_fin)
+    log_activity(f"🗓️ Programación IVR #{prog.id} '{prog.nombre}': {cuando}")
+    mensaje = (f"Programación #{prog.id}: {cuando}. Primera carga el {fecha:%Y-%m-%d %H:%M}." if recurrente
+               else f"Programación #{prog.id} agendada para {fecha:%Y-%m-%d %H:%M}.")
+    aviso = aviso_sabados(hora_inicio) if recurrente else None
     return jsonify({"success": True, "programacion": prog.to_dict(),
-                    "message": f"Programación #{prog.id} agendada para {fecha:%Y-%m-%d %H:%M}."})
+                    "message": mensaje + (f" {aviso}" if aviso else "")})
 
 
 @app.route("/ivr/programaciones", methods=["GET"])
@@ -9028,7 +9104,10 @@ def ivr_programaciones_lista():
     progs = ProgramacionIvr.query.order_by(ProgramacionIvr.fecha_programada.desc()).limit(200).all()
     enviados = {c.id: c.enviados for c in IvrCargue.query.filter(
         IvrCargue.id.in_([p.cargue_id for p in progs if p.cargue_id])).all()}
-    datos = [{**p.to_dict(), "enviados": enviados.get(p.cargue_id)} for p in progs]
+    from ivr_programaciones import descripcion
+    datos = [{**p.to_dict(), "enviados": enviados.get(p.cargue_id),
+              "cuando": descripcion(p.tipo_programacion, p.fecha_programada, p.hora_inicio, p.fecha_inicio, p.fecha_fin)}
+             for p in progs]
     return jsonify({"success": True, "programaciones": datos})
 
 

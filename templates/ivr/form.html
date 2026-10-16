@@ -207,15 +207,48 @@
           <button class="btn btn-primary" type="submit" id="btnCargar" disabled>
             <i class="fas fa-upload"></i> Crear campaña y cargar
           </button>
-          <span id="boxProgramar" style="display:inline-flex;align-items:center;gap:8px;margin-left:12px;">
-            <input type="datetime-local" class="form-control form-control-sm" id="fechaProgramada" style="width:auto;"
-                   title="Fecha y hora en que se crea la campaña y se carga (hora Colombia)">
+        </div>
+
+        <!-- 4. PROGRAMAR (opcional): como el paso 3 de Robot, sin hora de terminar (EstaQ termina a las 19:00) -->
+        <div class="sms-auto-section" id="boxProgramar" style="margin-top:18px;">
+          <div class="section-title"><span class="ivr-step">4</span> Programar <small class="text-muted">(opcional, en vez de cargar ahora)</small></div>
+          <div class="ivr-grid">
+            <div class="sms-field">
+              <label for="progRepetir">Repetir</label>
+              <select class="form-control form-control-sm" id="progRepetir">
+                <option value="una">Una vez</option>
+                <option value="diaria">Todos los días (recurrente)</option>
+              </select>
+            </div>
+            <div class="sms-field prog-una">
+              <label for="progFecha">Fecha <span class="text-danger">*</span></label>
+              <input type="date" id="progFecha" class="form-control form-control-sm">
+            </div>
+            <div class="sms-field prog-una">
+              <label for="progHora">Hora de inicio <span class="text-danger">*</span></label>
+              <input type="time" id="progHora" class="form-control form-control-sm" value="08:00">
+            </div>
+            <div class="sms-field prog-diaria" style="display:none;">
+              <label for="progFechaInicio">Desde</label>
+              <input type="date" id="progFechaInicio" class="form-control form-control-sm">
+            </div>
+            <div class="sms-field prog-diaria" style="display:none;">
+              <label for="progHoraRecurrente">Hora de inicio <span class="text-danger">*</span></label>
+              <input type="time" id="progHoraRecurrente" class="form-control form-control-sm" value="08:00">
+            </div>
+            <div class="sms-field prog-diaria" style="display:none;">
+              <label for="progFechaFin">Hasta (opcional)</label>
+              <input type="date" id="progFechaFin" class="form-control form-control-sm">
+            </div>
+          </div>
+          <div class="sms-actions" style="margin-top:8px;">
             <button class="btn btn-outline-secondary" type="button" id="btnProgramar" disabled>
               <i class="fas fa-clock"></i> Programar
             </button>
-          </span>
+            <span class="text-muted small" id="progCuando" style="margin-left:10px;"></span>
+          </div>
+          <div class="sms-help" id="ayudaProgramar"><span>Solo con consulta SQL (no con Excel). A la hora de inicio se vuelve a correr la consulta, se crea la campaña con el nombre de ese día (termina a las 19:00) y se cargan los registros. En "Todos los días" se repite cada día con horario de contacto y se saltan domingos, festivos y los sábados después de las 15:00. Se ven en <a href="/ivr/programaciones">Programaciones</a>.</span></div>
         </div>
-        <div class="sms-help" id="ayudaProgramar"><span>Programar (solo con consulta SQL, no con Excel): a esa hora se vuelve a correr la consulta, se crea la campaña con el nombre de ese día (empieza a esa hora y termina 19:00) y se cargan los registros. Se ven en <a href="/ivr/programaciones">Programaciones IVR</a>.</span></div>
       </form>
     </div>
   </div>
@@ -572,7 +605,7 @@
     document.getElementById('ayudaSinConsulta').style.display = existente ? 'none' : '';
     document.getElementById('boxExistente').style.display = existente ? '' : 'none';
     document.getElementById('boxNueva').style.display = existente ? 'none' : '';
-    document.getElementById('boxProgramar').style.display = existente ? 'none' : 'inline-flex';
+    document.getElementById('boxProgramar').style.display = existente ? 'none' : '';
     document.getElementById('ayudaProgramar').style.display = existente ? 'none' : '';
     actualizarBotones();
   }
@@ -736,17 +769,61 @@
     }
   });
 
+  // ══════════════════════════════════════════════════════════════════
+  // PROGRAMAR: una vez o todos los días (como Robot, sin hora de terminar)
+  // ══════════════════════════════════════════════════════════════════
+  const $p = id => document.getElementById(id);
+  const hoyIso = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+  const fechaCorta = iso => { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; };
+  const esDiaria = () => $p('progRepetir').value === 'diaria';
+
+  // Texto de cuándo va a cargar (también se usa en la confirmación).
+  function textoCuando() {
+    if (esDiaria()) {
+      const hora = $p('progHoraRecurrente').value;
+      if (!hora) return '';
+      let txt = `Todos los días a las ${hora}`;
+      txt += ` desde ${fechaCorta($p('progFechaInicio').value || hoyIso())}`;
+      txt += $p('progFechaFin').value ? ` hasta ${fechaCorta($p('progFechaFin').value)}` : ' sin fecha final';
+      return txt + ' (se saltan domingos y festivos)';
+    }
+    if (!$p('progFecha').value || !$p('progHora').value) return '';
+    return `Una vez, el ${fechaCorta($p('progFecha').value)} a las ${$p('progHora').value}`;
+  }
+  function mostrarRepetir() {
+    document.querySelectorAll('.prog-una').forEach(el => { el.style.display = esDiaria() ? 'none' : ''; });
+    document.querySelectorAll('.prog-diaria').forEach(el => { el.style.display = esDiaria() ? '' : 'none'; });
+    $p('progCuando').textContent = textoCuando();
+  }
+  $p('progFecha').value = $p('progFechaInicio').value = hoyIso();
+  ['progRepetir', 'progFecha', 'progHora', 'progFechaInicio', 'progHoraRecurrente', 'progFechaFin'].forEach(id => {
+    $p(id).addEventListener('change', mostrarRepetir);
+    $p(id).addEventListener('input', mostrarRepetir);
+  });
+  mostrarRepetir();
+
   const btnProgramar = document.getElementById('btnProgramar');
   btnProgramar.addEventListener('click', async () => {
     if (enviando) return;
     if (origenExcel()) { showToast('Programar solo funciona con consulta SQL: el Excel se carga de una vez.', 'warning'); return; }
     if (!validado) { showToast('Valida la consulta primero', 'warning'); return; }
-    const fecha = document.getElementById('fechaProgramada').value;
-    if (!fecha) { showToast('Elige la fecha y hora de la programación', 'warning'); return; }
+    if (esDiaria() && !$p('progHoraRecurrente').value) { showToast('Elige la hora de inicio', 'warning'); return; }
+    if (!esDiaria() && (!$p('progFecha').value || !$p('progHora').value)) { showToast('Elige la fecha y la hora de inicio', 'warning'); return; }
+    if (esDiaria() && $p('progFechaFin').value && $p('progFechaFin').value < ($p('progFechaInicio').value || hoyIso())) {
+      showToast("La fecha 'Hasta' es anterior a 'Desde'", 'warning'); return;
+    }
     const fd = armarFormulario(true);
     if (!fd) return;
-    fd.append('fecha_programada', fecha);
-    if (!confirm(`¿Programar el cargue para ${fecha.replace('T', ' ')}? A esa hora se vuelve a correr la consulta.`)) return;
+    if (esDiaria()) {
+      fd.append('repetir', 'diaria');
+      fd.append('hora_inicio', $p('progHoraRecurrente').value);
+      fd.append('fecha_inicio', $p('progFechaInicio').value || hoyIso());
+      if ($p('progFechaFin').value) fd.append('fecha_fin', $p('progFechaFin').value);
+    } else {
+      fd.append('repetir', 'una');
+      fd.append('fecha_programada', `${$p('progFecha').value}T${$p('progHora').value}`);
+    }
+    if (!confirm(`¿Programar el cargue? ${textoCuando()}. A esa hora se vuelve a correr la consulta.`)) return;
     setLoading(btnProgramar, true);
     bloquearModo(true);
     try {
