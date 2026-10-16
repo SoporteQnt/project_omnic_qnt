@@ -6928,6 +6928,39 @@ def contacto_graficas_datos():
         client, _contacto_mes_pedido(ahora.date()), grupo, operador, ahora, refrescar))
 
 
+def _inicio_mes(client, ahora):
+    """Los 4 cuadros del mes del Inicio, cada uno vs el mes anterior y el mejor mes
+    del año al mismo punto del mes. Contacto como Diario (Contactos_Dias_Habiles);
+    ventas (acuerdos) y recaudo como Gráficas; nuevos localizados del intradía."""
+    import contacto as _ct
+    from concurrent.futures import ThreadPoolExecutor
+    hoy = ahora.date()
+    mes = _ct.mes_de(hoy)
+    series = _contacto_series(client, hoy)
+    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
+    salida = {
+        "mes": mes, "restantes": comp["restantes"],
+        "contacto": {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
+                     "proyeccion": comp["proyeccion"]},
+    }
+    for kpi in ("ventas", "recaudo"):
+        filas, largos = series[kpi]
+        s = _ct.serie_grafica(filas, mes, largos)
+        salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], s["dia_actual"]), mes),
+                       "proyeccion": s["resumen"]["proyeccion_total"]}
+    # Nuevos localizados: un agregado por mes (los cerrados quedan en caché 6 h).
+    meses = sorted(set(_ct.meses_del_anio(hoy)) | {_ct.mes_anterior(mes)})
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        por_mes = dict(zip(meses, pool.map(lambda m: _ct.agregado_mes(client, m, hoy), meses)))
+    salida["nuevos"] = _ct.nuevos_comparados(por_mes, mes, hoy)
+    return salida
+
+
+@app.route("/api/inicio/mes")
+def inicio_mes_datos():
+    return _contacto_responder(_inicio_mes)
+
+
 @app.route("/api/contacto/clientes")
 def contacto_clientes_datos():
     _, _, refrescar = _contacto_filtros()
