@@ -261,24 +261,6 @@ def preparar_sms(rows: List[Dict], plantilla: str) -> Tuple[List[Dict], Dict]:
     seen = set()
     prepared = []
     invalid_numbers = 0
-    señuelos = [
-        
-        ("3144051619", "Catalina","https://qnt.com.co/pagos-qnt/"),
-    
-
-]
-
-    for (telefono, Name, Link) in señuelos:
-        row = {
-            "Nombre Cliente": Name,
-            "Link": Link,
-            "telefono": telefono
-        }
-        prepared.append({
-            "phone": telefono,
-            "text": construir_mensaje(row, plantilla, variables),
-            "row": row
-        })
     for row in rows:
             phone = limpiar_numero(row.get(phone_column))
             if not phone:
@@ -334,6 +316,60 @@ def preview_sms(rows: List[Dict], plantilla: str, limit: int = 3) -> Dict:
 
 
 # ==================================================
+# 📟 NÚMEROS DE CONTROL (issue #46)
+# ==================================================
+
+# Columnas que llevan el nombre del cliente (se cambian por el del control).
+COLUMNAS_NOMBRE = ("nombre cliente", "nombre_cliente", "nombre", "name")
+
+
+def numeros_control(config: Dict) -> List[Dict]:
+    """
+    infobip.numeros_control de config.json: [{"telefono": "...", "nombre": "..."}].
+    Personas del equipo que reciben una copia de cada envío para verlo
+    como lo ve el cliente. Vacío = no se agrega ninguno.
+    """
+    salida = []
+    for item in (config or {}).get("numeros_control") or []:
+        telefono = limpiar_numero((item or {}).get("telefono"))
+        if telefono:
+            salida.append({"telefono": telefono, "nombre": str(item.get("nombre") or "").strip()})
+    return salida
+
+
+def mensajes_de_control(prepared: List[Dict], plantilla: str, config: Dict,
+                        phone_column: Optional[str] = None) -> List[Dict]:
+    """
+    Un mensaje por número de control, armado con la fila del primer cliente
+    (así llegan todas las variables) cambiando teléfono y nombre. Sin
+    clientes no hay mensajes de control.
+    """
+    controles = numeros_control(config)
+    if not prepared or not controles:
+        return []
+    variables = extraer_variables(plantilla)
+    base = prepared[0]["row"]
+    salida = []
+    for control in controles:
+        if any(item["phone"] == control["telefono"] for item in prepared):
+            continue  # ya está en la base
+        row = dict(base)
+        for key in list(row):
+            nombre_col = str(key).strip().lower()
+            if phone_column and key == phone_column:
+                row[key] = control["telefono"]
+            elif nombre_col in COLUMNAS_NOMBRE and control["nombre"]:
+                row[key] = control["nombre"]
+        salida.append({
+            "phone": control["telefono"],
+            "text": construir_mensaje(row, plantilla, variables),
+            "row": row,
+            "control": True,
+        })
+    return salida
+
+
+# ==================================================
 # 📤 ENVÍO DE LOTES CON CALLBACKDATA Y ACORTAMIENTO
 # ==================================================
 
@@ -352,6 +388,14 @@ def enviar_sms_desde_filas(
     Función principal: valida, genera mensajes, envía por lotes con callbackData.
     🔥 MODIFICADO: Ahora captura y guarda message_id individual.
     """
+    # En la copia de prueba no se envían SMS (#45): validar y vista previa sí.
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        raise SmsServiceError(
+            "Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): aquí no se envían SMS. "
+            "Validar y vista previa sí funcionan."
+        )
+
     api_key = (config.get("api_key") or "").strip()
     base_url = (config.get("base_url") or "").strip()
     sender_id = (config.get("sender_id") or "").strip()
@@ -364,9 +408,6 @@ def enviar_sms_desde_filas(
     
     # Preparar mensajes
     prepared, details = preparar_sms(rows, plantilla)
-    logger.debug(f"🔍 DEBUG - Details: {details}")
-    for i, item in enumerate(prepared):
-        logger.debug(f"🔍 DEBUG - Preparado {i}: phone={item['phone']}")
     # Aplicar validaciones (lista negra, duplicados)
     if client:
         phones = [item["phone"] for item in prepared]
@@ -385,16 +426,15 @@ def enviar_sms_desde_filas(
         })
         
         prepared = allowed
-    # En enviar_sms_desde_filas, después de verificar duplicados
-    logger.debug(f"🔍 DEBUG - Blocked: {blocked}")
-    logger.debug(f"🔍 DEBUG - Duplicates: {duplicates}")
-    logger.debug(f"🔍 DEBUG - Allow resend: {allow_resend}")
-    logger.debug(f"🔍 DEBUG - Allowed antes del filtro: {[item['phone'] for item in allowed]}")
-
-    logger.debug(f"🔍 DEBUG - Aplicando filtro de duplicados...")
-    logger.debug(f"🔍 DEBUG - Allowed después del filtro: {[item['phone'] for item in allowed]}")
     if not prepared:
         raise SmsServiceError("No hay destinatarios válidos después de aplicar las validaciones.")
+
+    # Números de control (#46): solo si hay clientes a quienes enviar, y sin
+    # contar en los totales.
+    control = mensajes_de_control(prepared, plantilla, config, details.get("phone_column"))
+    if control:
+        logger.info(f"📟 {len(control)} número(s) de control agregados al envío")
+        prepared = control + prepared
     
     # Construir mensajes para Infobip con callbackData
     batch_size = max(1, min(int(config.get("batch_size", BATCH_SIZE)), 500))
@@ -551,7 +591,7 @@ def enviar_sms_desde_filas(
     # NUEVO: Agregar bulk_ids al resultado
     # ============================================================
     return {
-        "total_preparados": len(messages),
+        "total_preparados": len(messages) - len(control),  # sin los números de control
         "lotes_enviados": len(successful),
         "lotes_fallidos": len(failed),
         "enviados": enviados,
@@ -1120,7 +1160,7 @@ def verificar_lista_negra(client, phones: List[str]) -> Set[str]:
         rows = client.query(query, job_config=job_config).result()
         blocked_10 = {str(row.telefono).strip() for row in rows}
         
-        logger.info(f"📋 Lista negra encontrados: {blocked_10}")
+        logger.info(f"📋 Lista negra: {len(blocked_10)} teléfonos de la consulta están en tutelas")
         
         # Encontrar qué teléfonos originales están bloqueados
         result = set()
@@ -1139,7 +1179,7 @@ def verificar_lista_negra(client, phones: List[str]) -> Set[str]:
                 result.add(p)
         
         if result:
-            logger.info(f"🚫 {len(result)} números en lista negra: {sorted(result)}")
+            logger.info(f"🚫 {len(result)} números en lista negra")
         else:
             logger.info(f"✅ Ningún número en lista negra")
         

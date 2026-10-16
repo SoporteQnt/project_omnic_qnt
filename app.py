@@ -1517,9 +1517,23 @@ def execute_sms_schedule(schedule_id: str):
                 except Exception:
                     pass
 
+            # 4) Reintentos: máximo 2 por día, 10 minutos entre uno y otro (#44).
+            from wolkvox_programaciones import motivo_para_no_intentar
+            motivo = motivo_para_no_intentar(prog, ahora)
+            if motivo:
+                logger_sms.info(f"⏸️ Recurrente SMS #{prog.id}: {motivo}")
+                return
+
         # ---------- EJECUTAR ----------
+        from wolkvox_programaciones import registrar_intento, registrar_fallo, MAX_INTENTOS_POR_DIA
+        registrar_intento(prog, ahora)
+        db.session.commit()
         try:
             logger_sms.info(f"📤 Ejecutando SMS {tipo.upper()} #{prog.id} - {prog.campana}")
+
+            global bq_client
+            if bq_client is None:
+                init_bigquery()
 
             config = (CONFIG or load_config())
             infobip_config = config.get("infobip", {})
@@ -1535,6 +1549,8 @@ def execute_sms_schedule(schedule_id: str):
                     from services.sms_excel import aplicar_link_whatsapp
                     aplicar_link_whatsapp(filas, prog.link_whatsapp)
 
+            # Todo lo que lanza una excepción pasa antes de llamar a Infobip
+            # (consulta, lista negra, base vacía): reintentar no repite SMS.
             resultado = enviar_sms_desde_filas(
                 filas,
                 prog.plantilla,
@@ -1551,10 +1567,17 @@ def execute_sms_schedule(schedule_id: str):
 
             prog.fecha_ejecucion = datetime.utcnow()
             prog.total_destinatarios = resultado.get("total_preparados", 0)
+            # Lotes que Infobip rechazó: se avisa, pero no se reintenta (los
+            # demás lotes ya salieron y se repetirían).
+            lotes_fallidos = resultado.get("lotes_fallidos", 0)
+            prog.ultimo_error = (f"{lotes_fallidos} de {lotes_fallidos + resultado.get('lotes_enviados', 0)} "
+                                 f"lotes no los recibió Infobip") if lotes_fallidos else None
             prog.fecha_actualizacion = datetime.utcnow()
             db.session.commit()
 
             logger_sms.info(f"✅ SMS {tipo.capitalize()} enviado: #{prog.id}")
+            if lotes_fallidos:
+                log_activity(f"⚠️ SMS programado #{prog.id} '{prog.campana}': {prog.ultimo_error}", "WARNING")
             registro = resultado.get("registro_smslog") or {}
             if registro.get("errores"):
                 log_activity(f"⚠️ SMS programado #{prog.id}: solo {registro.get('guardados', 0)} de "
@@ -1563,14 +1586,24 @@ def execute_sms_schedule(schedule_id: str):
 
         except Exception as exc:
             logger_sms.exception(f"❌ Error ejecutando SMS #{prog.id}")
+            # Solo el mensaje de SmsServiceError es seguro de mostrar; los demás
+            # pueden traer datos de la consulta.
+            mensaje = str(exc) if isinstance(exc, SmsServiceError) else f"Error inesperado ({type(exc).__name__})"
             try:
-                prog.estado = 'fallido'
-                prog.fecha_actualizacion = datetime.utcnow()
+                db.session.rollback()
+                if tipo == 'recurrente':
+                    registrar_fallo(prog, ahora, mensaje)  # sigue 'pendiente'
+                    quedan = MAX_INTENTOS_POR_DIA - (prog.intentos_hoy or 0)
+                    siguiente = "reintenta en 10 min" if quedan > 0 else "vuelve a intentar mañana"
+                else:
+                    prog.estado = 'fallido'
+                    prog.ultimo_error = mensaje
+                    prog.fecha_actualizacion = datetime.utcnow()
+                    siguiente = "queda fallida"
                 db.session.commit()
+                log_activity(f"⚠️ SMS programado #{prog.id} '{prog.campana}' falló: {mensaje} ({siguiente})", "WARNING")
             except Exception:
-                pass
-
-
+                logger_sms.exception(f"No se pudo guardar el error de la programación SMS #{prog.id}")
 
 
 def agendar_programacion_sms(prog):
@@ -1583,6 +1616,13 @@ def agendar_programacion_sms(prog):
         pass
 
     if prog.estado != 'pendiente':
+        return
+
+    # En la copia de prueba no se envían SMS (#45): la programación queda
+    # guardada, pero sin job.
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        logger_sms.warning(f"🧪 Copia de prueba: SMS #{prog.id} no se agenda (aquí no se envían SMS).")
         return
 
     tipo = (prog.tipo_programacion or 'simple').lower()
@@ -1637,18 +1677,47 @@ def _sms_desagendar(prog):
 
 
 def cargar_programaciones_sms_al_iniciar():
-    """Al arrancar, re-agenda todos los jobs SMS pendientes."""
-    from database import ProgramacionSms
+    """
+    Al arrancar, re-agenda las programaciones SMS pendientes (los jobs se
+    pierden al reiniciar). Una simple cuya hora pasó hace más de 1 hora queda
+    fallida, como en email: no se envía tarde sin que nadie lo sepa.
+    """
+    from database import db, ProgramacionSms
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        logger_sms.warning("🧪 Copia de prueba: no se recargan las programaciones SMS.")
+        return
     try:
-        pendientes = ProgramacionSms.query.filter_by(estado='pendiente').all()
-        logger_sms.info(f"🔁 Re-agendando {len(pendientes)} programaciones SMS pendientes")
-        for prog in pendientes:
-            try:
-                agendar_programacion_sms(prog)
-            except Exception as e:
-                logger_sms.exception(f"Error agendando SMS #{prog.id}: {e}")
+        with app.app_context():
+            pendientes = ProgramacionSms.query.filter_by(estado='pendiente').all()
+            logger_sms.info(f"🔁 Re-agendando {len(pendientes)} programaciones SMS pendientes")
+            ahora = _sms_now()
+            for prog in pendientes:
+                try:
+                    if (prog.tipo_programacion or 'simple').lower() == 'simple' and prog.fecha_programada:
+                        fecha = prog.fecha_programada
+                        fecha = COLOMBIA_TZ.localize(fecha) if fecha.tzinfo is None else fecha.astimezone(COLOMBIA_TZ)
+                        if ahora - fecha > timedelta(hours=1):
+                            prog.estado = 'fallido'
+                            prog.ultimo_error = "No se envió: la app estaba apagada a la hora programada."
+                            prog.fecha_actualizacion = datetime.utcnow()
+                            db.session.commit()
+                            log_activity(f"⚠️ SMS programado #{prog.id} '{prog.campana}' para "
+                                         f"{fecha:%Y-%m-%d %H:%M} no se envió (pasó más de 1 hora con la "
+                                         f"app apagada): queda fallido.", "WARNING")
+                            continue
+                    agendar_programacion_sms(prog)
+                except Exception as e:
+                    logger_sms.exception(f"Error agendando SMS #{prog.id}: {e}")
     except Exception as e:
         logger_sms.exception(f"Error cargando programaciones SMS: {e}")
+
+
+# Al arrancar (unos segundos después, como las de email). Antes no se llamaba:
+# tras cada reinicio las programaciones SMS dejaban de ejecutarse.
+scheduler.add_job(cargar_programaciones_sms_al_iniciar, trigger=DateTrigger(
+    run_date=datetime.now(COLOMBIA_TZ) + timedelta(seconds=20)), id="sms_recargar_programaciones",
+    replace_existing=True)
 
 
 # ==================== API SMS - PROGRAMAR ====================
@@ -6155,6 +6224,8 @@ def api_list_programaciones_sms():
             'fecha_ejecucion': prog.fecha_ejecucion.isoformat() if prog.fecha_ejecucion else None,
             'fecha_creacion': prog.fecha_creacion.isoformat() if prog.fecha_creacion else None,
             'fecha_actualizacion': prog.fecha_actualizacion.isoformat() if prog.fecha_actualizacion else None,
+            'ultimo_error': prog.ultimo_error or '',
+            'intentos_hoy': prog.intentos_hoy or 0,
         })
     logger.info(f"📄 Listando {len(data)} programaciones de SMS")
 
@@ -6193,6 +6264,8 @@ def api_get_programacion(prog_id):
             'fecha_ejecucion': prog.fecha_ejecucion.isoformat() if prog.fecha_ejecucion else None,
             'fecha_creacion': prog.fecha_creacion.isoformat() if prog.fecha_creacion else None,
             'fecha_actualizacion': prog.fecha_actualizacion.isoformat() if prog.fecha_actualizacion else None,
+            'ultimo_error': prog.ultimo_error or '',
+            'intentos_hoy': prog.intentos_hoy or 0,
         }
     }), 200
 
@@ -6227,6 +6300,7 @@ def api_update_programacion(prog_id):
 
     try:
         db.session.commit()
+        agendar_programacion_sms(prog)  # quita el job anterior; lo vuelve a crear si sigue pendiente
         return jsonify({"success": True}), 200
     except Exception as e:
         db.session.rollback()
@@ -6241,6 +6315,7 @@ def api_delete_programacion(prog_id):
         return jsonify({"success": False, "error": "No encontrada"}), 404
     logger.info(f"📄 Eliminando programación de SMS con ID {prog_id}")
     try:
+        _sms_desagendar(prog)
         db.session.delete(prog)
         db.session.commit()
         return jsonify({"success": True}), 200
@@ -6259,6 +6334,7 @@ def api_cancelar_programacion(prog_id):
     prog.estado = 'cancelado'
     try:
         db.session.commit()
+        _sms_desagendar(prog)
         return jsonify({"success": True}), 200
     except Exception as e:
         db.session.rollback()
@@ -6271,10 +6347,17 @@ def api_reejecutar_programacion(prog_id):
     prog = ProgramacionSms.query.get(prog_id)
     if not prog:
         return jsonify({"success": False, "error": "No encontrada"}), 404
+    from wolkvox_programaciones import reiniciar_intentos
     prog.estado = 'pendiente'
     prog.fecha_ejecucion = None
+    prog.ultimo_error = None
+    reiniciar_intentos(prog)
+    if (prog.tipo_programacion or 'simple').lower() == 'simple':
+        # Una simple vuelve a salir ya (en 5 segundos), no a su hora original.
+        prog.fecha_programada = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     try:
         db.session.commit()
+        agendar_programacion_sms(prog)  # antes quedaba 'pendiente' sin job y no salía
         return jsonify({"success": True}), 200
     except Exception as e:
         db.session.rollback()
