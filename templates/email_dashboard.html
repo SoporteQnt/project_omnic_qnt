@@ -2,7 +2,7 @@
 
 {% block title %}Dashboard email{% endblock %}
 {% block page_title %}Dashboard de email{% endblock %}
-{% block page_subtitle %}Qué respuestas trae el email, por qué y qué hacer: tasas sobre lo entregado, comparadas con el periodo anterior{% endblock %}
+{% block page_subtitle %}{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -125,6 +125,28 @@
   .dm-accion-btn .ir { margin-left: auto; flex-shrink: 0; }
   #kPositiva .em-var { margin-bottom: 14px; }
   .em-dos { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  /* Pestañas de la ventana Envíos y respuestas */
+  .em-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--grid); margin-bottom: 14px; }
+  .em-tabs button { border: 0; background: none; padding: 8px 14px; font: inherit; font-size: .85rem; color: var(--ink-2); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .em-tabs button.activa { color: var(--ink-1); font-weight: 700; border-bottom-color: var(--acento, var(--primary)); }
+  .em-panel[hidden] { display: none !important; }
+  /* Resumen agrupado: Alcance · Respuesta · Resultado */
+  .em-grupos { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .em-grupo { border: 1px solid rgba(11,11,11,.08); border-radius: 10px; background: #fff; padding: 12px 14px; }
+  .em-grupo .tit { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-muted); margin-bottom: 6px; }
+  .em-met { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 7px 0; border-top: 1px solid #f0efec; }
+  .em-met:first-of-type { border-top: 0; }
+  .em-met .n { font-size: .82rem; color: var(--ink-2); }
+  .em-met .v { font-size: 1.05rem; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+  .em-met .a { grid-column: 1 / -1; font-size: .72rem; color: var(--ink-muted); }
+  .em-met.destacada { background: var(--acento-50, #fff4ed); border-radius: 8px; padding: 8px 10px; border-top: 0; margin: 4px -4px; }
+  .em-met.destacada .v { font-size: 1.4rem; color: var(--acento-texto, var(--ink-1)); }
+  .em-met.destacada .n { font-weight: 700; color: var(--ink-1); }
+  .em-encurso td { color: var(--ink-muted) !important; }
+  .em-encurso-tag { display: inline-block; font-size: .68rem; font-weight: 600; color: var(--ink-2); background: #f0efec; border-radius: 10px; padding: 1px 8px; margin-left: 6px; }
+  details.em-desplegable { margin-top: 8px; border: 1px solid var(--grid); border-radius: 10px; background: #fff; }
+  details.em-desplegable > summary { cursor: pointer; padding: 9px 12px; font-size: .85rem; font-weight: 700; color: var(--ink-1); }
+  details.em-desplegable > .dm-scroll { padding: 0 8px 8px; }
   .em-reco { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid rgba(11,11,11,.08); border-radius: 10px; padding: 9px 12px; margin-bottom: 8px; font-size: .84rem; }
   .em-reco .badge { flex-shrink: 0; font-size: .74rem; }
   .em-alerta { border-left: 4px solid var(--s-critico); }
@@ -314,23 +336,13 @@
 
   <!-- 4. ESTRATEGIA: QUÉ HACER -->
   <div class="dm-seccion">4 · Qué hacer</div>
-  <div class="dm-grid2">
-    <div class="dm-card">
-      <h3>Positivos</h3>
-      <div class="dm-sub">Personas con respuesta positiva y su seguimiento desde la entrega del correo</div>
-      <div class="dm-tiles" id="kLeads"></div>
-      <h4>Sin seguimiento (más recientes primero)</h4>
-      <div class="dm-scroll" style="max-height:260px;"><table class="dm-tabla" id="tLeads"></table></div>
-      <button type="button" class="dm-ver-tabla-btn" id="btnLeads"><i class="fas fa-table"></i> Ver todos los positivos</button>
-    </div>
-    <div class="dm-card">
+  <div class="dm-card" style="margin-bottom:16px;">
     <h3>Proyección del próximo envío</h3>
     <div class="dm-sub">Proyección lineal con las tasas del periodo filtrado (no es una garantía: las respuestas son pocas y varían por campaña)</div>
     <div class="em-proy">
       <div><label for="inpProy" class="small">Correos a enviar</label><input type="number" id="inpProy" class="form-control form-control-sm" min="0" step="100"></div>
     </div>
     <div class="dm-tiles" id="kProy"></div>
-    </div>
   </div>
 </template>
 {% endblock %}
@@ -392,20 +404,20 @@
   function agrupar(unidad) {
     const grupos = new Map();
     datos.dias.forEach(r => {
-      let clave = r.dia, etiqueta = ddmm(r.dia);
+      let clave = r.dia, etiqueta = ddmm(r.dia), fin = r.dia;
       if (unidad === 'semana') {
         const f = aFecha(r.dia);
         const lunes = new Date(f); lunes.setDate(f.getDate() - ((f.getDay() + 6) % 7));
         const domingo = new Date(lunes); domingo.setDate(lunes.getDate() + 6);
         const ini = iso(lunes) < datos.desde ? datos.desde : iso(lunes);
-        const fin = iso(domingo) > datos.hasta ? datos.hasta : iso(domingo);
-        clave = ini; etiqueta = ini === fin ? ddmm(ini) : `${ddmm(ini)}–${ddmm(fin)}`;
+        const fin2 = iso(domingo) > datos.hasta ? datos.hasta : iso(domingo);
+        clave = ini; fin = fin2; etiqueta = ini === fin2 ? ddmm(ini) : `${ddmm(ini)}–${ddmm(fin2)}`;
       } else if (unidad === 'mes') {
-        clave = r.dia.slice(0, 7); etiqueta = `${MESES[+r.dia.slice(5, 7) - 1]} ${r.dia.slice(0, 4)}`;
+        clave = r.dia.slice(0, 7); fin = clave + '-31'; etiqueta = `${MESES[+r.dia.slice(5, 7) - 1]} ${r.dia.slice(0, 4)}`;
       } else if (unidad === 'anio') {
-        clave = r.dia.slice(0, 4); etiqueta = clave;
+        clave = r.dia.slice(0, 4); fin = clave + '-12-31'; etiqueta = clave;
       }
-      const g = grupos.get(clave) || { clave, etiqueta };
+      const g = grupos.get(clave) || { clave, etiqueta, fin };
       Object.entries(r).forEach(([k, v]) => { if (typeof v === 'number') g[k] = (g[k] || 0) + v; });
       grupos.set(clave, g);
     });
@@ -415,6 +427,8 @@
       tasa_respuesta: p100(g.respuestas, g.entregados, 3), tasa_positiva: p100(g.positivas, g.entregados, 3),
       tasa_acuerdo: p100(g.acuerdos, g.positivas, 1), tasa_rebote_duro: p100(g.rebote_duro, g.envios, 1),
       tasa_baja: p100(g.bajas, g.entregados, 3),
+      // El periodo que incluye hoy sigue recibiendo respuestas: sus tasas aún van a subir.
+      en_curso: g.fin >= iso(new Date()),
     }));
   }
   const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -610,7 +624,7 @@
     const pa = datos.periodo_anterior;
     $('subResumen').textContent = `${num(t.campanas)} campañas · comparado con el ${pa.nombre} (${fechaCorta(pa.desde)} a ${fechaCorta(pa.hasta)})`;
     $('pistaResumen').innerHTML = '<i class="fas fa-hand-pointer"></i> ';
-    $('pistaResumen').appendChild(document.createTextNode(`Clic en un indicador para ver el detalle por ${UNIDAD_TXT[unidadDelPeriodo()]} y por campaña.`));
+    $('pistaResumen').appendChild(document.createTextNode('Clic en un indicador para ver el detalle.'));
     tiles($('kTiles'), [
       tile('Emails enviados', num(t.envios), `${num(t.personas)} personas distintas`, { var: 'envios', clic: abrirEnvios }),
       tile('Entregados', num(t.entregados), `${pct(t.tasa_entrega)} de lo enviado`, { var: 'entregados', sem: s.tasa_entrega, clic: abrirEnvios }),
@@ -621,38 +635,113 @@
     ]);
   }
 
-  // Detalle del periodo por día, semana, mes o año (según el filtro).
-  function tablaDetalle(c, unidad) {
-    if (unidad === 'campana') return;
-    c.appendChild(h('h4', '', `Por ${UNIDAD_TXT[unidad]}`));
-    const caja = h('div', 'dm-scroll');
-    caja.appendChild(tabla(h('table', 'dm-tabla'), [['etiqueta', UNIDAD_TXT[unidad][0].toUpperCase() + UNIDAD_TXT[unidad].slice(1)],
-      ['envios', 'Enviados', num, true], ['entregados', 'Entregados', num, true], ['tasa_apertura', 'Apertura', pct, true],
-      ['respuestas', 'Respondieron', num, true], ['positivas', 'Positivas', num, true], ['tasa_positiva', 'Resp. positiva', pct, true],
-      ['acuerdos', 'Acuerdos', num, true], ['pagos', 'Pagos', num, true], ['tasa_rebote_duro', 'Rebote duro', pct, true]], agrupar(unidad)));
-    c.appendChild(caja);
+  // Métrica del resumen: valor, valor anterior y cambio (▲/▼).
+  function metrica(nombre, clave, fmt, destacada, sub) {
+    const t = datos.total, p = datos.previo;
+    const d = h('div', 'em-met' + (destacada ? ' destacada' : ''));
+    d.append(h('div', 'n', nombre), h('div', 'v', fmt(t[clave])));
+    const a = h('div', 'a');
+    if (sub) a.appendChild(document.createTextNode(sub + ' · '));
+    if (p) {
+      a.appendChild(document.createTextNode(`antes ${fmt(p[clave])} `));
+      const v = variacion(clave, true);
+      v.style.display = 'inline'; v.style.marginLeft = '4px';
+      a.appendChild(v);
+    } else {
+      a.appendChild(document.createTextNode(`sin datos del ${nombrePrevio()}`));
+    }
+    d.appendChild(a);
+    return d;
+  }
+  function grupoResumen(titulo, metricas) {
+    const g = h('div', 'em-grupo');
+    g.appendChild(h('div', 'tit', titulo));
+    metricas.forEach(m => g.appendChild(m));
+    return g;
   }
 
-  function abrirEnvios() {
-    const t = datos.total, p = datos.previo, pa = datos.periodo_anterior;
-    const anterior = pa.nombre[0].toUpperCase() + pa.nombre.slice(1);
-    abrirModal('Envíos y respuestas', `${fechaCorta(datos.desde)} a ${fechaCorta(datos.hasta)} · ${anterior}: ${fechaCorta(pa.desde)} a ${fechaCorta(pa.hasta)}`, c => {
-      const filas = [
-        ['Emails enviados', 'envios', num], ['Entregados', 'entregados', num], ['Abiertos', 'abiertos', num],
-        ['Respondieron', 'respuestas', num], ['Respuestas positivas', 'positivas', num], ['Acuerdos de pago', 'acuerdos', num],
-        ['Pagos', 'pagos', num], ['Valor pagado', 'valor_pagado', plata],
-        ['Tasa de respuesta', 'tasa_respuesta', pct], ['Tasa de respuesta positiva', 'tasa_positiva', pct],
-        ['Rebote duro', 'tasa_rebote_duro', pct], ['Bajas', 'tasa_baja', pct],
-      ].map(([nombre, k, fmt]) => ({ nombre, actual: fmt(t[k]), anterior: p ? fmt(p[k]) : '—', clave: k }));
-      c.appendChild(h('h4', '', `Este periodo contra el ${pa.nombre}`));
-      c.appendChild(tabla(h('table', 'dm-tabla'), [['nombre', 'Indicador'], ['actual', 'Este periodo', null, true],
-        ['anterior', anterior, null, true], ['clave', 'Cambio', k => variacion(k, true)]], filas));
-      tablaDetalle(c, unidadDelPeriodo());
-      c.appendChild(h('h4', '', 'Por campaña (clic para ver su detalle)'));
-      const caja = h('div', 'dm-scroll');
-      caja.appendChild(tabla(h('table', 'dm-tabla'), COLS_CAMPANA, datos.campanas, { fila: filaCampana(abrirEnvios) }));
-      c.appendChild(caja);
+  // Detalle por día, semana, mes o año: mini gráfico de la respuesta positiva y tabla desplegable.
+  // El periodo que incluye hoy va en gris: sus respuestas aún están llegando.
+  function pintarPorUnidad(c, unidad) {
+    const filas = agrupar(unidad);
+    const caja = h('div', 'dm-chart'); caja.style.height = '220px';
+    const cv = h('canvas'); caja.appendChild(cv); c.appendChild(caja);
+    grafico(graficosModal, cv, {
+      type: 'bar',
+      data: { labels: filas.map(f => f.en_curso ? `${f.etiqueta} (en curso)` : f.etiqueta),
+              datasets: [{ data: filas.map(f => f.tasa_positiva), borderRadius: 4,
+                           backgroundColor: filas.map(f => f.en_curso ? C.gris : C.azul) }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { display: false },
+        tooltip: { callbacks: {
+          label: i => `Respuesta positiva: ${pct(filas[i.dataIndex].tasa_positiva)}`,
+          afterLabel: i => { const f = filas[i.dataIndex];
+            return `${num(f.positivas)} positivas de ${num(f.entregados)} entregados` + (f.en_curso ? ' · en curso: respuestas aún llegando' : ''); } } } },
+        scales: { x: { grid: { display: false }, ticks: { color: C.muted } },
+                  y: { beginAtZero: true, grid: { color: C.grid }, ticks: { color: C.muted, callback: v => pct(v) } } } },
     });
+    c.appendChild(h('div', 'dm-nota', 'Respuesta positiva por ' + UNIDAD_TXT[unidad] + '. En gris, el periodo en curso: sus respuestas aún están llegando.'));
+    const det = h('details', 'em-desplegable');
+    det.appendChild(h('summary', '', 'Ver tabla'));
+    const sc = h('div', 'dm-scroll');
+    const gris = (fmt) => (v, f) => { const s = h('span', '', fmt(v)); return s; };
+    sc.appendChild(tabla(h('table', 'dm-tabla'), [
+      ['etiqueta', UNIDAD_TXT[unidad][0].toUpperCase() + UNIDAD_TXT[unidad].slice(1), (v, f) => {
+        const s = h('span', '', v); if (f.en_curso) s.appendChild(h('span', 'em-encurso-tag', 'En curso — respuestas aún llegando')); return s; }],
+      ['envios', 'Enviados', num, true], ['entregados', 'Entregados', num, true], ['tasa_apertura', 'Apertura', gris(pct), true],
+      ['respuestas', 'Respondieron', num, true], ['positivas', 'Positivas', num, true], ['tasa_positiva', 'Resp. positiva', gris(pct), true],
+      ['acuerdos', 'Acuerdos', num, true], ['pagos', 'Pagos', num, true]], filas,
+      { fila: (tr, f) => { if (f.en_curso) { tr.className = 'em-encurso'; tr.title = 'En curso: respuestas aún llegando'; } } }));
+    det.appendChild(sc);
+    c.appendChild(det);
+  }
+
+  function abrirEnvios(pestana) {
+    const pa = datos.periodo_anterior;
+    const anterior = pa.nombre[0].toUpperCase() + pa.nombre.slice(1);
+    const unidad = unidadDelPeriodo();
+    const t = datos.total;
+    abrirModal('Envíos y respuestas', `${fechaCorta(datos.desde)} a ${fechaCorta(datos.hasta)} · ${anterior}: ${fechaCorta(pa.desde)} a ${fechaCorta(pa.hasta)}`, c => {
+      const pestanas = [['resumen', 'Resumen']];
+      if (unidad !== 'campana') pestanas.push(['unidad', `Por ${UNIDAD_TXT[unidad]}`]);
+      pestanas.push(['campana', 'Por campaña']);
+      const barra = h('div', 'em-tabs');
+      const paneles = {};
+      pestanas.forEach(([id, txt]) => {
+        const b = h('button', '', txt); b.type = 'button'; b.dataset.p = id;
+        barra.appendChild(b);
+        paneles[id] = h('div', 'em-panel'); paneles[id].hidden = true;
+      });
+      c.appendChild(barra);
+      Object.values(paneles).forEach(x => c.appendChild(x));
+
+      // Resumen: agrupado y solo lo que importa (rebote y bajas van en salud de la lista).
+      paneles.resumen.appendChild(h('div', 'dm-sub', `Este periodo contra el ${pa.nombre}.`));
+      const gr = h('div', 'em-grupos');
+      gr.append(
+        grupoResumen('Alcance', [metrica('Enviados', 'envios', num), metrica('Entregados', 'entregados', num, false, `${pct(t.tasa_entrega)} de lo enviado`),
+                                 metrica('Abiertos', 'abiertos', num, false, `${pct(t.tasa_apertura)} de lo entregado`)]),
+        grupoResumen('Respuesta', [metrica('Tasa de respuesta positiva', 'tasa_positiva', pct, true, `${num(t.positivas)} personas con interés`),
+                                   metrica('Tasa de respuesta', 'tasa_respuesta', pct, false, `${num(t.respuestas)} respondieron`)]),
+        grupoResumen('Resultado', [metrica('Acuerdos de pago', 'acuerdos', num, false, `${pct(t.tasa_acuerdo)} de las positivas`),
+                                   metrica('Pagos', 'pagos', num, false, plata(t.valor_pagado))]));
+      paneles.resumen.appendChild(gr);
+
+      let unidadPintada = false;
+      // Por campaña: tabla (clic en una fila para ver su detalle).
+      paneles.campana.appendChild(h('div', 'dm-sub', `${num(datos.campanas.length)} campañas · clic en una para ver su detalle`));
+      const sc = h('div', 'dm-scroll');
+      sc.appendChild(tabla(h('table', 'dm-tabla'), COLS_CAMPANA, datos.campanas, { fila: filaCampana(() => abrirEnvios('campana')) }));
+      paneles.campana.appendChild(sc);
+
+      const mostrar = id => {
+        barra.querySelectorAll('button').forEach(b => b.classList.toggle('activa', b.dataset.p === id));
+        Object.entries(paneles).forEach(([k, el]) => { el.hidden = k !== id; });
+        // El gráfico se dibuja cuando su pestaña ya está visible (un canvas oculto no tiene tamaño).
+        if (id === 'unidad' && !unidadPintada) { unidadPintada = true; pintarPorUnidad(paneles.unidad, unidad); }
+      };
+      barra.querySelectorAll('button').forEach(b => b.addEventListener('click', () => mostrar(b.dataset.p)));
+      c._mostrar = () => mostrar(paneles[pestana] ? pestana : 'resumen');
+    }, () => $('emModalCuerpo')._mostrar());
   }
   const filaCampana = alVolver => (tr, f) => {
     tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle de la campaña';
@@ -901,10 +990,12 @@
         tile('Pagos', num(g.pagos), plata(g.valor_pagado)),
         tile('Bajas', pct(g.tasa_baja), `${num(g.bajas)} personas`),
       ]);
-      c.appendChild(h('h4', '', 'Campañas de este tipo (clic para ver su detalle)'));
+      const det = h('details', 'em-desplegable');
+      det.appendChild(h('summary', '', `Campañas de este tipo (${num(camps.length)}) · clic en una para ver su detalle`));
       const caja = h('div', 'dm-scroll');
       caja.appendChild(tabla(h('table', 'dm-tabla'), COLS_CAMPANA, camps, { fila: filaCampana(() => abrirTipologia(g)) }));
-      c.appendChild(caja);
+      det.appendChild(caja);
+      c.appendChild(det);
     });
   }
   function abrirTodasCampanas() {
@@ -961,18 +1052,6 @@
   }
 
   function pintarEstrategia() {
-    const l = datos.leads, ps = l.por_seguimiento;
-    tiles($('kLeads'), [
-      tile('Positivos', num(l.total), 'En el periodo'),
-      tile('Sin seguimiento', num(ps['Sin seguimiento'] || 0), 'Sin contacto ni acuerdo después de responder'),
-      tile('Contactados después', num(ps['Contactado después'] || 0), 'Llamada, WhatsApp o marcador'),
-      tile('Con acuerdo de pago', num(ps['Con acuerdo de pago'] || 0), 'Acuerdo nuevo, sin pago todavía'),
-      tile('Con acuerdo y pago', num(ps['Con acuerdo y pago'] || 0), 'Acuerdo nuevo y ya pagó'),
-      ps['Pagó un acuerdo anterior'] && tile('Pagó un acuerdo anterior', num(ps['Pagó un acuerdo anterior']), 'Cuota de un acuerdo de antes del correo'),
-    ]);
-    tabla($('tLeads'), COLS_LEAD.filter(c => c[0] !== 'seguimiento' && c[0] !== 'campana'),
-      l.lista.filter(x => x.seguimiento === 'Sin seguimiento'), { vacio: 'Todas las respuestas positivas tienen seguimiento.' });
-
     const p = datos.proyeccion;
     if (!$('inpProy').value) $('inpProy').value = p.envios_sugeridos || 5000;
     pintarProyeccion();
@@ -990,19 +1069,6 @@
            `Con ${pct(p.tasa_pago)} de los acuerdos · ${plata(p.pago_promedio)} por pago en promedio`),
     ]);
   }
-  function abrirLeads() {
-    abrirModal('Positivos y su seguimiento', `${num(datos.leads.lista.length)} personas · más recientes primero`, c => {
-      const b = h('button', 'btn btn-success btn-sm');
-      b.type = 'button'; b.style.marginBottom = '10px';
-      b.innerHTML = '<i class="fas fa-file-excel"></i> Descargar en Excel';
-      b.addEventListener('click', () => descargarPositivos(b));
-      c.appendChild(b);
-      const caja = h('div', 'dm-scroll');
-      caja.appendChild(tabla(h('table', 'dm-tabla'), COLS_LEAD, datos.leads.lista));
-      c.appendChild(caja);
-    });
-  }
-
   // ---------- carga ----------
   function pintar(d) {
     graficos.forEach(g => g.destroy());
@@ -1032,7 +1098,6 @@
     $('selUnidad').addEventListener('change', pintarSemanas);
     $('selCalor').addEventListener('change', pintarCalor);
     $('btnCampanas').addEventListener('click', abrirTodasCampanas);
-    $('btnLeads').addEventListener('click', abrirLeads);
     $('inpProy').addEventListener('input', pintarProyeccion);
   }
 
