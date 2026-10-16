@@ -93,7 +93,7 @@ ESCRITURAS_BLOQUEADAS_LECTORES = {"/api/contacto/seguimiento/informe/prueba",
 LECTURAS_POST = {"/api/dashboard/refresh"}
 
 # GET que se registran igual (descargas de datos).
-DESCARGAS = {"/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx",
+DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx",
              "/api/sms/reportes/descargar"}
 PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/",
                       "/api/ivr/estaq/campanas/")  # positivos de una campaña EstaQ (sus POST ya se guardan)

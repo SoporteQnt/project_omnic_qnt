@@ -1,0 +1,294 @@
+{% extends "layouts/adminlte.html" %}
+{# Marcador › Positivos: como Robot › Positivos, pero con los positivos del IVR de todas las
+   campañas (Efectiva Audio 1 y Contestada sin Procesar), por operación. Datos:
+   /api/ivr/positivos/* (ivr_positivos.consultar_positivos_dia). #}
+{% block title %}Positivos IVR{% endblock %}
+{% block page_title %}Positivos del IVR{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Efectiva Audio 1 y Contestada sin Procesar de todas las campañas del marcador, un XLSX por operación</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Positivos</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .pos-grupos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  .pos-grupo { border: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 8px; padding: 14px;
+               display: flex; flex-direction: column; gap: 6px; }
+  .pos-grupo .nombre { font-weight: 700; font-size: .85rem; color: var(--c); letter-spacing: .02em; }
+  .pos-grupo .total { font-size: 1.9rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .pos-grupo .detalle { font-size: .75rem; color: var(--text-secondary); min-height: 1.1em; }
+  .pos-grupo.vacio { opacity: .5; }
+  .pos-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .pos-filtros .form-group { margin-bottom: 0; }
+  .pos-ultima { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 28px; margin-bottom: 14px;
+                padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; }
+  .pos-ultima .hora { font-size: 1.6rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .pos-ultima .detalle { font-size: .85rem; color: var(--text-secondary); }
+  .pos-ultima .bloque { display: grid; gap: 4px; }
+
+  .pos-torta-root {
+    --serie-1: #007FBC; --serie-2: #eb6834; --serie-3: #1baf7a; --serie-4: #eda100; --serie-5: #e87ba4;
+    --serie-6: #008300; --serie-7: #4a3aa7; --serie-8: #e34948; --gris-1: #c3c2b7; --gris-2: #a3a29a;
+    --superficie: var(--surface);
+  }
+  .pos-muestra { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .pos-tortas { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+  .pos-torta { border: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 8px; padding: 14px; }
+  .pos-torta h4 { font-size: .9rem; font-weight: 700; margin: 0 0 8px; color: var(--c); }
+  .pos-torta svg { display: block; margin: 0 auto 10px; overflow: visible; }
+  .pos-torta path { stroke: var(--superficie); stroke-width: 2; cursor: default; transition: opacity .15s; }
+  .pos-torta svg:hover path { opacity: .55; }
+  .pos-torta svg path:hover { opacity: 1; }
+  .pos-torta .centro-num { font-size: 22px; font-weight: 700; fill: var(--text-primary); }
+  .pos-torta .centro-txt { font-size: 11px; fill: var(--text-muted); }
+  .pos-torta .tabla-cargues { max-height: 220px; overflow-y: auto; }
+  .pos-torta table { width: 100%; font-size: .8rem; color: var(--text-secondary); }
+  .pos-torta td { padding: 2px 0; vertical-align: top; text-align: left; }
+  .pos-torta td.cifra { text-align: right; white-space: nowrap; padding-left: 8px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .pos-tooltip { position: fixed; pointer-events: none; background: var(--text-primary); color: #fff; font-size: .8rem;
+                 padding: 6px 10px; border-radius: var(--r-md); box-shadow: var(--shadow-md); display: none; z-index: 1000; max-width: 280px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-filter mr-1"></i> Filtros</h3></div>
+  <div class="card-body">
+    <div class="pos-filtros">
+      <div class="form-group"><label for="posDesde">Fecha desde</label>
+        <input type="date" id="posDesde" class="form-control" value="{{ fecha_hoy }}"></div>
+      <div class="form-group"><label for="posHasta">Fecha hasta</label>
+        <input type="date" id="posHasta" class="form-control" value="{{ fecha_hoy }}"></div>
+      <div class="form-group"><label for="posHoraDesde">Hora desde</label>
+        <select id="posHoraDesde" class="form-control">
+          {% for h in range(24) %}<option value="{{ h }}" {% if h == 0 %}selected{% endif %}>{{ '%02d' % h }}:00</option>{% endfor %}
+        </select></div>
+      <div class="form-group"><label for="posHoraHasta">Hora hasta</label>
+        <select id="posHoraHasta" class="form-control">
+          {% for h in range(24) %}<option value="{{ h }}" {% if h == 23 %}selected{% endif %}>{{ '%02d' % h }}:59</option>{% endfor %}
+        </select></div>
+      <div class="form-group" style="min-width:170px;"><label for="posTipo">Tipo de IVR</label>
+        <select id="posTipo" class="form-control"><option value="">Todos los tipos</option>
+          {% for k, v in tipos.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+        </select></div>
+      <div class="form-group" style="min-width:220px;"><label for="posOperacion">Operación</label>
+        <select id="posOperacion" class="form-control"><option value="">Todas las operaciones</option></select></div>
+      <div class="form-group" style="flex:1; min-width:260px;"><label for="posCampana">Campaña</label>
+        <select id="posCampana" class="form-control"><option value="">Todas las campañas</option></select></div>
+      <button type="button" class="btn btn-primary" id="posActualizar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
+      <div class="form-check ml-2">
+        <input class="form-check-input" type="checkbox" id="posSoloNuevos" checked>
+        <label class="form-check-label" for="posSoloNuevos"><strong>Solo positivos no entregados</strong></label>
+      </div>
+      <div class="form-check ml-2">
+        <input class="form-check-input" type="checkbox" id="posAuto" checked>
+        <label class="form-check-label" for="posAuto">Actualizar cada 5 min</label>
+      </div>
+    </div>
+    <div id="posEstado" class="text-muted mt-2 small"></div>
+  </div>
+</div>
+
+<div class="card card-outline card-success">
+  <div class="card-header d-flex align-items-center justify-content-between">
+    <h3 class="card-title"><i class="fas fa-file-excel mr-1"></i> Positivos por operación — <span id="posTotal">…</span></h3>
+    <a href="#" class="btn btn-success btn-sm" id="posTodos"><i class="fas fa-file-archive mr-1"></i> Descargar todos (ZIP)</a>
+  </div>
+  <div class="card-body">
+    <div class="pos-ultima">
+      <div class="bloque"><div class="detalle">Última llamada IVR en BigQuery</div><div class="hora" id="posUltimaHora">…</div></div>
+      <div class="bloque"><div class="detalle">Efectiva Audio 1 / Contestada sin Procesar</div><div class="hora" id="posMezcla">…</div></div>
+      <div class="detalle" id="posUltimaDetalle">Las llamadas del marcador tardan unos 30 minutos en llegar a BigQuery.</div>
+      <div class="ml-auto text-right bloque">
+        <div class="detalle">Última entrega</div>
+        <div class="hora" id="posEntregaHora">…</div>
+        <div class="detalle" id="posEntregaDetalle"></div>
+      </div>
+    </div>
+    <div class="pos-grupos" id="posGrupos">
+      {% set colores = {'DIGITAL': '#1570ef', 'SATELITES': '#6938ef', 'MANTENIMIENTO': '#039855', 'RBK': '#dc6803', 'JURIDICO': '#3e4784', 'RECAUDO': '#c11574', 'OTROS': '#667085'} %}
+      {% for g in grupos %}
+      <div class="pos-grupo" data-grupo="{{ g }}" style="--c:{{ colores.get(g, '#667085') }}">
+        <div class="nombre">{{ g }}</div>
+        <div class="total">…</div>
+        <div class="detalle"></div>
+        <a href="#" class="btn btn-outline-success btn-sm descargar"><i class="fas fa-download mr-1"></i> XLSX</a>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="text-muted small mt-3 mb-0">
+      Una fila por cliente y día (su llamada positiva más reciente), de todas las campañas IVR del marcador
+      (Audio, doble/triple vía y Cola), no solo las cargadas desde el aplicativo. La operación es la del cliente
+      en la intradía de hoy. Descargar un XLSX o el ZIP marca esos clientes como entregados ese día: con
+      "Solo positivos no entregados" no vuelven a salir, aunque den positivo otra vez.
+    </p>
+  </div>
+</div>
+
+<div class="card card-outline card-info pos-torta-root">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-chart-pie mr-1"></i> Positivos por campaña en cada operación</h3></div>
+  <div class="card-body">
+    <div class="pos-tortas" id="posTortas"><span class="text-muted small">Cargando…</span></div>
+    <p class="text-muted small mt-3 mb-0">
+      Cada campaña es una tajada. En cada torta, sus {{ max_campanas }} campañas más grandes llevan color y las demás van en gris,
+      también con su fila en la tabla.
+    </p>
+  </div>
+</div>
+<div class="pos-tooltip" id="posTooltip"></div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const desde = $('posDesde'), hasta = $('posHasta'), horaDesde = $('posHoraDesde'), horaHasta = $('posHoraHasta');
+  const tipo = $('posTipo'), operacion = $('posOperacion'), campana = $('posCampana');
+  const soloNuevos = $('posSoloNuevos'), estado = $('posEstado'), auto = $('posAuto');
+  const COLORES = { DIGITAL: '#1570ef', SATELITES: '#6938ef', MANTENIMIENTO: '#039855', RBK: '#dc6803',
+                    JURIDICO: '#3e4784', RECAUDO: '#c11574', OTROS: '#667085' };
+  const fmt = n => Number(n || 0).toLocaleString('es-CO');
+  const escapar = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  let temporizador = null;
+
+  const fechas = () => ({ fecha_desde: desde.value, fecha_hasta: hasta.value || desde.value });
+  function parametros(extra) {
+    const p = new URLSearchParams(Object.assign(fechas(), { hora_desde: horaDesde.value, hora_hasta: horaHasta.value }));
+    if (tipo.value) p.set('tipo', tipo.value);
+    if (operacion.value) p.set('operacion', operacion.value);
+    if (campana.value) p.set('campana', campana.value);
+    if (soloNuevos.checked) p.set('solo_nuevos', '1');
+    Object.entries(extra || {}).forEach(([k, v]) => p.set(k, v));
+    return p;
+  }
+
+  function actualizarEnlaces() {
+    document.querySelectorAll('.pos-grupo').forEach(el => {
+      el.querySelector('.descargar').href = '/ivr/positivos/descargar?' + parametros({ grupo: el.dataset.grupo });
+    });
+    $('posTodos').href = '/ivr/positivos/descargar?' + parametros({ grupo: 'TODOS' });
+  }
+
+  async function cargarCampanas() {
+    const previo = campana.value;
+    campana.innerHTML = '<option value="">Todas las campañas</option>';
+    try {
+      const d = await (await fetch('/api/ivr/positivos/campanas?' + new URLSearchParams(fechas()))).json();
+      if (!d.success) throw new Error(d.message);
+      d.campanas.forEach(c => {
+        const o = document.createElement('option');
+        o.value = c.id;
+        o.textContent = `#${c.id} · ${c.nombre} — ${c.tipo} (${fmt(c.positivos)} positivos)`;
+        campana.appendChild(o);
+      });
+      campana.value = [...campana.options].some(o => o.value === previo) ? previo : '';
+    } catch (e) {
+      estado.innerHTML = `<span class="text-danger">No se pudieron cargar las campañas: ${escapar(e.message)}</span>`;
+    }
+  }
+
+  function llenarOperaciones(lista, sinOperacion) {
+    const previo = operacion.value;
+    operacion.innerHTML = '<option value="">Todas las operaciones</option>' + lista.map(o =>
+      `<option value="${escapar(o.operacion)}">${o.operacion === sinOperacion ? 'Sin operación' : escapar(o.operacion) + ' (' + escapar(o.grupo) + ')'}</option>`).join('');
+    if (previo && ![...operacion.options].some(o => o.value === previo)) {
+      operacion.insertAdjacentHTML('beforeend', `<option value="${escapar(previo)}">${escapar(previo)} (sin positivos)</option>`);
+    }
+    operacion.value = previo;
+  }
+
+  function pintarEntrega(e) {
+    if (!e || !e.total) { $('posEntregaHora').textContent = '—'; $('posEntregaDetalle').textContent = 'Nada entregado en estas fechas'; return; }
+    const [dia, hhmm] = e.hora.split(' ');
+    $('posEntregaHora').textContent = hhmm;
+    $('posEntregaDetalle').textContent = `${dia} · ${fmt(e.positivos)} nuevos en esa descarga · ${fmt(e.total)} entregados en total`;
+  }
+
+  async function cargarResumen(refrescar) {
+    actualizarEnlaces();
+    estado.textContent = 'Consultando BigQuery…';
+    try {
+      const d = await (await fetch('/api/ivr/positivos/resumen?' + parametros(refrescar ? { refrescar: '1' } : {}))).json();
+      if (!d.success) throw new Error(d.message);
+      llenarOperaciones(d.operaciones, d.sin_operacion);
+      $('posTotal').textContent = fmt(d.total) + (soloNuevos.checked ? ' positivos sin entregar' : ' positivos') +
+        (d.ocultos ? ` (${fmt(d.ocultos)} ya entregados no se muestran)` : '');
+      $('posUltimaHora').textContent = d.ultima_llamada || '—';
+      $('posMezcla').textContent = `${fmt(d.efectiva)} / ${fmt(d.total - d.efectiva)}`;
+      pintarEntrega(d.ultima_entrega);
+      d.grupos.forEach(g => {
+        const el = document.querySelector(`.pos-grupo[data-grupo="${g.grupo}"]`);
+        if (!el) return;
+        el.querySelector('.total').textContent = fmt(g.total);
+        el.querySelector('.detalle').textContent = g.total ? `${fmt(g.efectiva)} Efectiva Audio 1 · ${fmt(g.total - g.efectiva)} sin procesar` : '';
+        el.classList.toggle('vacio', g.total === 0);
+      });
+      pintarTortas(d.por_campana);
+      estado.textContent = `Marcador: el ${d.fecha_hasta} tiene llamadas IVR hasta las ${d.ultima_llamada || '—'} · consultado a las ${d.consultado}`;
+    } catch (e) {
+      estado.innerHTML = `<span class="text-danger">Error: ${escapar(e.message)}</span>`;
+    }
+  }
+
+  // ── Tortas por operación (como Robot › Positivos) ─────────────────────
+  const tooltip = $('posTooltip');
+  const MAX_COLOR = {{ max_campanas }};
+  const colorFila = (f, i) => i < MAX_COLOR ? `var(--serie-${i + 1})` : (i % 2 ? 'var(--gris-2)' : 'var(--gris-1)');
+  function arco(r, rInt, a0, a1) {
+    if (a1 - a0 >= Math.PI * 2 - 1e-6) return arco(r, rInt, a0, a0 + Math.PI) + ' ' + arco(r, rInt, a0 + Math.PI, a1);
+    const p = (rad, a) => `${(rad * Math.sin(a)).toFixed(2)} ${(-rad * Math.cos(a)).toFixed(2)}`;
+    const grande = a1 - a0 > Math.PI ? 1 : 0;
+    return `M ${p(r, a0)} A ${r} ${r} 0 ${grande} 1 ${p(r, a1)} L ${p(rInt, a1)} A ${rInt} ${rInt} 0 ${grande} 0 ${p(rInt, a0)} Z`;
+  }
+  function pintarTortas(porCampana) {
+    const cont = $('posTortas');
+    if (!porCampana.grupos.length) { cont.innerHTML = '<span class="text-muted small">Sin positivos con estos filtros.</span>'; return; }
+    const R = 80, RI = 50;
+    const pctTexto = (n, t) => { const p = n / t * 100; return p > 0 && p < 1 ? '<1%' : p.toFixed(0) + '%'; };
+    cont.innerHTML = porCampana.grupos.map(({ grupo, filas }) => {
+      const total = filas.reduce((s, f) => s + f.total, 0);
+      let a = 0;
+      const tajadas = filas.map((f, i) => {
+        const a1 = a + (f.total / total) * Math.PI * 2, d = arco(R, RI, a, a1);
+        a = a1;
+        return `<path d="${d}" fill="${colorFila(f, i)}"${filas.length === 1 ? ' style="stroke:none"' : ''}
+          data-tip="${escapar(f.cargue)}|${fmt(f.total)} positivos · ${(f.total / total * 100).toFixed(1)}% de ${grupo}"></path>`;
+      }).join('');
+      const tabla = filas.map((f, i) => `<tr><td><i class="pos-muestra d-inline-block mr-1" style="background:${colorFila(f, i)}"></i>${escapar(f.cargue)}</td>
+        <td class="cifra">${fmt(f.total)} · ${escapar(pctTexto(f.total, total))}</td></tr>`).join('');
+      return `<div class="pos-torta" style="--c:${COLORES[grupo] || '#667085'}"><h4>${grupo}</h4>
+        <svg width="${R * 2}" height="${R * 2}" viewBox="${-R} ${-R} ${R * 2} ${R * 2}" role="img" aria-label="Positivos de ${grupo} por campaña">
+          ${tajadas}<text class="centro-num" text-anchor="middle" y="4">${fmt(total)}</text>
+          <text class="centro-txt" text-anchor="middle" y="20">positivos</text></svg>
+        <div class="tabla-cargues"><table>${tabla}</table></div></div>`;
+    }).join('');
+  }
+  $('posTortas').addEventListener('mousemove', ev => {
+    const t = ev.target.closest('path[data-tip]');
+    if (!t) { tooltip.style.display = 'none'; return; }
+    const [titulo, detalle] = t.dataset.tip.split('|');
+    tooltip.innerHTML = `<strong>${titulo}</strong><br>${detalle}`;
+    Object.assign(tooltip.style, { display: 'block', left: (ev.clientX + 14) + 'px', top: (ev.clientY + 14) + 'px' });
+  });
+  $('posTortas').addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
+
+  const recargarTodo = refrescar => cargarCampanas().then(() => cargarResumen(refrescar));
+  function programarAuto() {
+    clearInterval(temporizador);
+    if (auto.checked) temporizador = setInterval(() => cargarResumen(true), 5 * 60 * 1000);
+  }
+
+  desde.addEventListener('change', () => { if (!hasta.value || hasta.value < desde.value) hasta.value = desde.value; recargarTodo(false); });
+  hasta.addEventListener('change', () => recargarTodo(false));
+  [horaDesde, horaHasta, tipo, operacion, campana, soloNuevos].forEach(el => el.addEventListener('change', () => cargarResumen(false)));
+  // Tras descargar, esos clientes ya quedaron entregados: refrescar conteos.
+  document.addEventListener('click', ev => {
+    if (!ev.target.closest('#posTodos, .pos-grupo .descargar')) return;
+    setTimeout(() => cargarResumen(false), 3000);
+    setTimeout(() => cargarResumen(false), 10000);
+  });
+  $('posActualizar').addEventListener('click', () => recargarTodo(true));
+  auto.addEventListener('change', programarAuto);
+  recargarTodo(false);
+  programarAuto();
+})();
+</script>
+{% endblock %}

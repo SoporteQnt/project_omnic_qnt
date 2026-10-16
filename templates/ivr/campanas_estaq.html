@@ -75,14 +75,14 @@
 
   /* Tabla */
   .eq .tabla-wrap { overflow: auto; max-height: calc(100vh - 220px); }
-  .eq table { width: 100%; min-width: 960px; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
+  .eq table { width: max-content; min-width: 0; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
   .eq thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold);
     text-transform: uppercase; letter-spacing: .04em; padding: 10px 12px; border-bottom: 1px solid var(--border-strong); text-align: left; white-space: nowrap; }
-  .eq tbody td { padding: 12px; border-bottom: 1px solid var(--border); vertical-align: middle; background: var(--surface); text-align: left; }
+  .eq tbody td { padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; background: var(--surface); text-align: left; }
   .eq thead th, .eq tbody td, .eq tbody td * { text-align: left !important; }
   .eq .kpi, .eq .kpi * { text-align: left !important; }
   .eq .kpi .val { margin: 2px 0; }
-  .eq .avance { display: grid; gap: 3px; min-width: 150px; }
+  .eq .avance { display: grid; gap: 3px; width: 210px; }
   .eq .avance .fila { display: flex; align-items: center; gap: 8px; }
   .eq .avance .fila b { min-width: 38px; }
   .eq .vig { white-space: nowrap; }
@@ -107,16 +107,18 @@
   .eq .metrica b { font-size: var(--fs-sm); color: var(--text); }
   .eq .metrica .vs { color: var(--text-3); }
   .eq .metrica .dif { font-weight: 700; font-size: 11px; padding: 0 6px; border-radius: var(--r-pill); }
-  .eq td.col-lin { width: 130px; }
+  .eq td.col-lin { width: auto; }
+  .eq td.col-camp { width: 380px; max-width: 380px; }
+  .eq td.col-cal { width: 230px; }
   .eq .stepper { display: inline-flex; width: max-content; align-items: stretch; border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; height: 30px; }
   .eq .stepper button { width: 30px; flex: none; padding: 0; border: 0; background: var(--surface-2); color: var(--text-2); cursor: pointer; font-size: 11px; }
   .eq .stepper button:hover { background: var(--primary-50); color: var(--primary-600); }
   .eq .stepper input { width: 40px !important; min-width: 0 !important; height: 100% !important; padding: 0 !important; border-radius: 0 !important; border: 0; border-left: 1px solid var(--border); border-right: 1px solid var(--border); text-align: center;
     font: inherit; font-size: var(--fs-sm); color: var(--text); -moz-appearance: textfield; }
   .eq .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; }
-  .eq .lin { display: grid; gap: 4px; justify-items: start; }
-  .eq .lin .n { font-size: 20px; font-weight: 800; line-height: 1; }
-  .eq .lin .n small { font-size: var(--fs-xs); color: var(--text-3); font-weight: var(--fw-semibold); margin-left: 3px; }
+  .eq .lin { display: flex; gap: 10px; align-items: center; }
+  .eq .lin .n { font-size: 20px; font-weight: 800; line-height: 1; min-width: 34px; display: grid; justify-items: center; }
+  .eq .lin .n small { font-size: 10px; color: var(--text-3); font-weight: var(--fw-semibold); margin: 2px 0 0; letter-spacing: .03em; text-transform: uppercase; }
   .eq .avance .barra { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; flex: 1; min-width: 90px; }
   .eq .avance .barra > div { height: 100%; border-radius: var(--r-pill); background: var(--primary-500); }
   .eq .herr { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
@@ -155,6 +157,7 @@
       </div>
       <div class="grupo-f">
         <div class="campo buscar"><label for="texto">Campaña</label><i class="fas fa-search"></i><input type="search" id="texto" placeholder="Nombre o ID"></div>
+        <div class="campo"><label for="fTipo">Tipo de campaña</label><select id="fTipo"><option value="">Todos</option></select></div>
         <div class="campo"><label for="fCal">Calificación</label><select id="fCal"></select></div>
         <div class="campo"><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
         <div class="campo"><label for="usuario">Responsable</label>
@@ -198,6 +201,7 @@
     'Sin llamadas': { c: '#98a2b3', i: 'fa-phone-slash', orden: 5 },
     'Sin datos': { c: '#98a2b3', i: 'fa-circle-question', orden: 6 },
   };
+  const NOMBRE_TIPO = { Predictivo: 'Predictivo', Audio: 'IVR Audio', ColaOpcion: 'IVR doble/triple vía', Cola: 'Cola', Agente: 'Agente (logueo)' };
   const EST = { 'En ejecución': '#067647', 'Pausada': '#b54708', 'Programada': '#6938ef', 'Terminada': '#98a3af', 'Terminada por fecha': '#98a3af' };
 
   const nf = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : Number(n).toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -230,8 +234,8 @@
   /* ---------- filtros ---------- */
   const visibles = () => D.campanas.filter(c => el('verLogueo').checked || opSel === 'LOGUEO' || c.operacion !== 'LOGUEO');
   function filtradas() {
-    const creador = el('creador').value, q = el('texto').value.trim().toUpperCase();
-    return visibles().filter(c => (!opSel || c.operacion === opSel) && (!calSel || calDe(c) === calSel)
+    const creador = el('creador').value, tipo = el('fTipo').value, q = el('texto').value.trim().toUpperCase();
+    return visibles().filter(c => (!opSel || c.operacion === opSel) && (!calSel || calDe(c) === calSel) && (!tipo || c.tipo === tipo)
       && (!creador || c.creador === creador) && (!q || c.nombre.toUpperCase().includes(q) || c.id.includes(q)));
   }
 
@@ -250,6 +254,10 @@
     const nombres = [...new Set(D.campanas.map(c => c.creador).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     cr.innerHTML = '<option value="">Todos</option>' + nombres.map(n => `<option value="${esc(n)}">${esc(n)} (${D.campanas.filter(c => c.creador === n).length})</option>`).join('');
     if (nombres.includes(actual)) cr.value = actual;
+    const ft = el('fTipo'), tipoActual = ft.value;
+    const tipos = [...new Set(D.campanas.map(c => c.tipo).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    ft.innerHTML = '<option value="">Todos</option>' + tipos.map(t => `<option value="${esc(t)}">${esc(NOMBRE_TIPO[t] || t)} (${D.campanas.filter(c => c.tipo === t).length})</option>`).join('');
+    if (tipos.includes(tipoActual)) ft.value = tipoActual;
     el('fCal').innerHTML = '<option value="">Todas</option>' + Object.keys(CAL).map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('');
     el('fCal').value = calSel;
   }
@@ -296,15 +304,16 @@
         <div class="sub">su tipo: ${pct(q.referencia)}</div>`;
     } else if (q) met = `<div class="metrica">${esc(q.que_hacer)}</div>`;
     else met = '<div class="metrica">Sin llamadas de hoy en BigQuery</div>';
-    return `<td title="${esc(q ? q.que_hacer : 'La campaña no tiene llamadas de hoy en BigQuery (llegan ~30 min tarde).')}">
+    return `<td class="col-cal" title="${esc(q ? q.que_hacer : 'La campaña no tiene llamadas de hoy en BigQuery (llegan ~30 min tarde).')}">
       <span class="cal ${conf.fuerte ? '' : 'suave'}" style="--c:${conf.c}"><i class="fas ${conf.i}"></i>${esc(k)}</span>${met}</td>`;
   }
 
   function fila(c) {
     const k = calDe(c), q = c.calificacion || {};
     const colorOp = COLOR_OP[c.operacion] || '#98a2b3';
-    const extra = [q.efectivos ? `${nf(q.efectivos)} contactos` : '', q.acuerdos ? `${nf(q.acuerdos)} acuerdos` : '',
-                   q.positivos_ivr ? `${nf(q.positivos_ivr)} positivos` : ''].filter(Boolean).join(' · ');
+    const plural = (n, uno, varios) => n ? `${nf(n)} ${n === 1 ? uno : varios}` : '';
+    const extra = [plural(q.efectivos, 'contacto', 'contactos'), plural(q.acuerdos, 'acuerdo', 'acuerdos'),
+                   plural(q.positivos_ivr, 'positivo', 'positivos')].filter(Boolean).join(' · ');
     const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
       return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
         <div class="sub num">${nf(h)} de ${nf(t)} registros</div>${extra ? `<div class="sub">${extra}</div>` : ''}</div>`; })()
@@ -312,7 +321,7 @@
     const pausar = c.acciones.pausa_titulo === 'Pausar';
     const colorEst = EST[c.estado] || '#98a3af';
     return `<tr data-id="${esc(c.id)}" style="--cal:${CAL[k].c}">
-      <td style="min-width:300px">
+      <td class="col-camp">
         <div class="nombre" title="Creada por ${esc(c.creador || 'sin dato')}">${esc(c.nombre)}</div>
         <div class="sub">#${esc(c.id)} · ${esc([c.tipo, c.modo].filter(Boolean).join(' · '))}${c.destino ? ' · ' + esc(c.destino) : ''}</div>
         <div class="meta"><span class="estado ${c.estado === 'En ejecución' ? 'vivo' : ''}" style="--c:${colorEst}"><span class="pt"></span>${esc(c.estado || '–')}${c.duracion ? ` <span class="sub">· ${esc(c.duracion)}</span>` : ''}</span>
@@ -432,6 +441,7 @@
 
   el('btnBuscar').addEventListener('click', () => cargar(false));
   el('creador').addEventListener('change', pintar);
+  el('fTipo').addEventListener('change', pintar);
   el('verLogueo').addEventListener('change', pintar);
   el('fCal').addEventListener('change', e => { calSel = e.target.value; pintar(); });
   el('texto').addEventListener('input', pintar);

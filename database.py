@@ -476,6 +476,26 @@ class PositivoEntregado(db.Model):
     entregado_en = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
 
 
+class PositivoIvrEntregado(db.Model):
+    """
+    Positivo IVR ya entregado (Marcador › Positivos): como PositivoEntregado del
+    robot, pero aparte para no mezclar los dos canales. Uno por cliente y día.
+    contacto = Contacto__c o, si no hay, los 10 dígitos del celular.
+    """
+    __tablename__ = 'positivos_ivr_entregados'
+    __table_args__ = (db.UniqueConstraint('fecha_dia', 'contacto', name='uq_positivo_ivr_dia_contacto'),)
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    fecha_dia = db.Column(db.String(10), nullable=False, index=True)
+    contacto = db.Column(db.String(60), nullable=False)
+    grupo = db.Column(db.String(40), nullable=True)
+    operacion = db.Column(db.String(80), nullable=True)
+    campana = db.Column(db.String(20), nullable=True)
+    hora = db.Column(db.Integer, nullable=True)
+    archivo = db.Column(db.String(200), nullable=True)
+    entregado_en = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+
+
 class ConsumoWolkvoxDia(db.Model):
     """
     Consumo de Wolkvox de un día en un servidor (pestaña Gastos Wolkvox).
