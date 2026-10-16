@@ -19,10 +19,10 @@
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
 .ini-canal:hover { border-color: var(--c); box-shadow: inset 0 3px 0 var(--c), var(--shadow-md); color: var(--text); text-decoration: none; }
 .ini-canal:focus-visible { box-shadow: inset 0 3px 0 var(--c), var(--focus-ring); }
-.ini-canal.performance { --c: #007FBC; }
 .ini-canal.robot { --c: var(--ch-voice); }
 .ini-canal.sms { --c: var(--ch-sms); }
 .ini-canal.marcador { --c: #0F766E; }
+.ini-canal.email { --c: var(--ch-email); }
 .ini-canal .cab { display: flex; align-items: center; gap: var(--sp-2); }
 .ini-canal .chip { width: 32px; height: 32px; border-radius: var(--r-md); display: inline-grid; place-items: center; flex: none;
   background: var(--c); color: #FFFFFF; font-size: var(--fs-md); }
@@ -39,15 +39,16 @@
 @media (max-width: 1100px) { .ini-fila { grid-template-columns: 1fr; } }
 .ini .card { margin: 0; }
 
-/* Programaciones de hoy */
-.ini-prog { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
-.ini-prog td { padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--border); vertical-align: middle; }
-.ini-prog tr:last-child td { border-bottom: 0; }
-.ini-prog td.hora { width: 64px; font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); color: var(--text); }
-.ini-prog td.que { width: 92px; }
-.ini-prog td.est { width: 140px; text-align: right; }
-.ini-prog .sub { display: block; font-size: var(--fs-xs); color: var(--text-3); }
-.canal-robot { --c: var(--ch-voice); } .canal-marcador { --c: #0F766E; }
+/* El mes: nuevos localizados, contacto, ventas y recaudo vs mes anterior y mejor mes */
+.ini-mes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--sp-3); padding: var(--sp-4); }
+.ini-kpi { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--border);
+  border-radius: var(--r-md); color: var(--text); text-decoration: none; }
+.ini-kpi:hover { border-color: var(--primary-500); color: var(--text); text-decoration: none; }
+.ini-kpi .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-medium); }
+.ini-kpi .val { font-size: var(--fs-xl); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.ini-kpi .linea { font-size: var(--fs-sm); color: var(--text-2); display: flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
+.ini-kpi .nota { font-size: var(--fs-xs); color: var(--text-3); margin-top: auto; padding-top: var(--sp-1); }
+.ini-mes-msg { padding: 24px 16px; margin: 0; text-align: center; color: var(--text-3); grid-column: 1 / -1; }
 
 /* Accesos rápidos */
 .ini-accesos { display: grid; gap: var(--sp-2); padding: var(--sp-4); }
@@ -72,15 +73,9 @@
 {% block content %}
 <div class="ini">
   <section class="ini-canales franja-kpis" aria-label="Resumen por canal">
-    {% if puede_ver('/contacto/diario') %}
-    <a class="ini-canal performance" id="c-performance" href="/contacto/diario">
-      <div class="cab"><span class="chip"><i class="fas fa-chart-column"></i></span><span class="nombre">Performance</span><span class="ir">Diario →</span></div>
-      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
-    </a>
-    {% endif %}
     {% if puede_ver('/ivr/dashboard') %}
     <a class="ini-canal marcador" id="c-marcador" href="/ivr/dashboard">
-      <div class="cab"><span class="chip"><i class="fas fa-phone-volume"></i></span><span class="nombre">Marcador</span><span class="ir">Dashboard →</span></div>
+      <div class="cab"><span class="chip"><i class="fas fa-phone-volume"></i></span><span class="nombre">Marcador</span><span class="ir">Tablero →</span></div>
       <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
     </a>
     {% endif %}
@@ -92,13 +87,21 @@
     {% endif %}
     {% if puede_ver('/dashboards') %}
     <a class="ini-canal sms" id="c-sms" href="/dashboards">
-      <div class="cab"><span class="chip"><i class="fas fa-sms"></i></span><span class="nombre">SMS</span><span class="ir">Dashboard →</span></div>
+      <div class="cab"><span class="chip"><i class="fas fa-sms"></i></span><span class="nombre">SMS</span><span class="ir">Tablero →</span></div>
       <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
+    </a>
+    {% endif %}
+    {# Email: mapeada sin cifras hasta definir qué mostrar del tablero de email. #}
+    {% if puede_ver('/email/dashboard') %}
+    <a class="ini-canal email" id="c-email" href="/email/dashboard">
+      <div class="cab"><span class="chip"><i class="fas fa-envelope"></i></span><span class="nombre">Email</span><span class="ir">Tablero →</span></div>
+      <div style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:var(--sp-1);color:var(--text-3);font-size:var(--fs-sm);text-align:center">
+        <i class="fas fa-person-digging" style="font-size:var(--fs-lg)"></i>En construcción<span style="font-size:var(--fs-xs)">El resumen de email llega aquí cuando esté listo</span></div>
     </a>
     {% endif %}
   </section>
 
-  {% set ver_prog = puede_ver('/auto-campaigns/ver_programaciones') or puede_ver('/api/sms/ver_programaciones') or puede_ver('/ivr/programaciones') %}
+  {% set ver_mes = puede_ver('/contacto/diario') %}
   {% set accesos = [
       ('/estrategias', 'fa-chess', 'Estrategias', 'Performance · armar la base de mañana', '#007FBC'),
       ('/ivr/campanas', 'fa-phone-volume', 'Enviar al marcador', 'Marcador · EstaQ', '#0F766E'),
@@ -109,13 +112,13 @@
   ] %}
   {% set accesos_visibles = [] %}
   {% for a in accesos if puede_ver(a[0]) %}{% set _ = accesos_visibles.append(a) %}{% endfor %}
-  {% if ver_prog or accesos_visibles %}
+  {% if ver_mes or accesos_visibles %}
   <section class="ini-fila">
-    {% if ver_prog %}
+    {% if ver_mes %}
     <div class="card">
-      <div class="card-header"><h3><i class="fas fa-calendar-day"></i> Programaciones de hoy</h3>
-        <span class="actualizado" id="prog-estado">cargando…</span></div>
-      <div id="prog-lista"><p class="omnic-cargando" style="padding:24px 16px;margin:0;text-align:center;color:var(--text-3)">Cargando programaciones…</p></div>
+      <div class="card-header"><h3><i class="fas fa-chart-column"></i> El mes</h3>
+        <span class="actualizado" id="mes-estado">cargando…</span></div>
+      <div class="ini-mes" id="mes-cuadros"><p class="ini-mes-msg omnic-cargando">Consultando BigQuery…</p></div>
     </div>
     {% endif %}
     {% if accesos_visibles %}
@@ -177,16 +180,6 @@
         .catch(e => { cuerpo.outerHTML = `<p class="error"><i class="fas fa-circle-exclamation"></i> ${esc(e.message)} Ábrelo para reintentar.</p>`; });
   }
 
-  // Performance: contactos del mes vs el mes anterior al mismo punto.
-  pintar('c-performance', async () => {
-    const d = await json('/api/contacto/diario');
-    const c = d.comparativo || {}, dc = (d.dia_en_curso || {}).contactos || {};
-    return `<div class="lbl">Contactos del mes</div><div class="val">${nf(c.actual)}</div>
-      <div class="linea">${delta(c.anterior && c.anterior.var, 'vs mes anterior al mismo día')}</div>
-      <div class="linea">Hoy <b>${nf(dc.actual)}</b> hasta las ${esc(dc.hora ?? '')}${dc.hora != null ? ' h' : ''}</div>
-      <div class="nota">Proyección del mes ${nf(c.proyeccion)} · ${nf(c.restantes)} días hábiles para el cierre</div>`;
-  });
-
   // Robot: ventas del mes (embudo) vs los mismos días del mes anterior.
   pintar('c-robot', async () => {
     const d = await json('/api/tablero-robots/datos');
@@ -224,52 +217,32 @@
       <div class="nota">Última llamada ${esc(String(d.ultima_llamada || '–').slice(11, 16) || '–')}</div>`;
   });
 
-  // Programaciones de hoy: Wolkvox (robot), SMS e IVR en una sola lista por hora.
-  const lista = document.getElementById('prog-lista');
-  if (lista) {
-    const deHoy = p => {
-      const f = (p.fecha_programada || '').slice(0, 10);
-      if (p.tipo_programacion === 'recurrente') {
-        const fin = (p.fecha_fin || '').slice(0, 10);
-        return (!f || f <= hoy) && (!fin || fin >= hoy) && !/cancel|finaliz|elimin/i.test(p.estado_mostrado || p.estado || '');
-      }
-      return f === hoy;
+  // El mes: cada cuadro contra el mes anterior y el mejor mes del año al mismo punto del mes.
+  const cuadros = document.getElementById('mes-cuadros');
+  if (cuadros) {
+    const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    const mesCorto = m => m ? MESES[+m.slice(5, 7) - 1] : '';
+    const cuadro = (k, titulo, url, fmt) => {
+      if (!k) return '';
+      const ant = k.anterior || {}, mej = k.mejor;
+      return `<a class="ini-kpi" href="${url}">
+        <div class="lbl">${titulo}</div><div class="val">${fmt(k.actual)}</div>
+        <div class="linea">${ant.valor != null ? delta(ant.var, 'vs ' + mesCorto(ant.mes)) : 'Sin dato de ' + mesCorto(ant.mes)}</div>
+        <div class="linea">${mej ? delta(mej.var, 'vs mejor mes (' + mesCorto(mej.mes) + ')') : 'Sin mejor mes para comparar'}</div>
+        <div class="nota">${[ant.valor != null && mesCorto(ant.mes) + ' ' + fmt(ant.valor), mej && mesCorto(mej.mes) + ' ' + fmt(mej.valor),
+          k.proyeccion != null && 'proyección ' + fmt(k.proyeccion)].filter(Boolean).join(' · ')}</div></a>`;
     };
-    const hora = p => p.tipo_programacion === 'recurrente' && p.hora_inicio ? p.hora_inicio.slice(0, 5) : (p.fecha_programada || '').slice(11, 16);
-    // Una recurrente guarda el estado de su última corrida: si no ha corrido hoy, está pendiente.
-    const ahoraHM = `${String(h).padStart(2, '0')}:${String(ahora.getMinutes()).padStart(2, '0')}`;
-    const estadoHoy = p => {
-      if (p.tipo_programacion !== 'recurrente' || (p.fecha_ejecucion || '').slice(0, 10) === hoy) return p.estado_mostrado || p.estado;
-      return hora(p) && hora(p) < ahoraHM ? 'sin correr hoy' : 'pendiente';
-    };
-    const chip = e => {
-      const t = String(e || '').toLowerCase();
-      const cls = /error|fall|rechaz|sin correr/.test(t) ? 'error' : /curso|ejecut|cargando|enviando/.test(t) ? 'curso'
-        : /complet|enviad|cargad|exito|ok|termin/.test(t) ? 'ok' : /cancel|detenid|inactiv/.test(t) ? 'inactivo' : 'pendiente';
-      return `<span class="chip-estado ${cls}">${esc(String(e || 'pendiente').replace(/_/g, ' '))}</span>`;
-    };
-    const fuentes = [
-      ['{{ "1" if puede_ver("/auto-campaigns/ver_programaciones") }}', '/api/programaciones', d => d.data, 'robot', 'fa-robot', 'Robot', p => p.nombre, p => [p.server_name, p.wolkvox_campaign_id && 'campaña ' + p.wolkvox_campaign_id].filter(Boolean).join(' · ')],
-      ['{{ "1" if puede_ver("/api/sms/ver_programaciones") }}', '/api/sms/programaciones', d => d.data, 'sms', 'fa-sms', 'SMS', p => p.campana || p.nombre, p => p.total_destinatarios ? nf(p.total_destinatarios) + ' destinatarios' : ''],
-      ['{{ "1" if puede_ver("/ivr/programaciones") }}', '/api/ivr/programaciones', d => d.programaciones, 'marcador', 'fa-phone-volume', 'IVR', p => p.nombre, p => p.campana_id ? 'campaña ' + p.campana_id : ''],
-    ].filter(f => f[0]);
-    Promise.allSettled(fuentes.map(f => json(f[1]).then(d => (f[2](d) || []).filter(deHoy).map(p => ({ p, f })))))
-      .then(res => {
-        const filas = res.flatMap(r => r.status === 'fulfilled' ? r.value : []).sort((a, b) => hora(a.p).localeCompare(hora(b.p)));
-        const fallas = res.filter(r => r.status === 'rejected').length;
-        document.getElementById('prog-estado').textContent = `${nf(filas.length)} para hoy` + (fallas ? ` · ${fallas} lista(s) sin cargar` : '');
-        if (!filas.length) {
-          lista.innerHTML = `<div class="empty-state" style="padding:32px 16px"><i class="fas fa-calendar-check empty-icon"></i>
-            <h3>No hay programaciones para hoy</h3><p>Las cargas y envíos programados para hoy aparecen aquí.</p></div>`;
-          return;
-        }
-        lista.innerHTML = `<table class="ini-prog"><tbody>${filas.slice(0, 12).map(({ p, f }) => `<tr>
-            <td class="hora">${esc(hora(p) || '–')}</td>
-            <td class="que"><span class="canal canal-${f[3]}"><i class="fas ${f[4]}"></i>${f[5]}</span></td>
-            <td>${esc(f[6](p) || '(sin nombre)')}<span class="sub">${esc(f[7](p) || '')}${p.tipo_programacion === 'recurrente' ? ' · todos los días' : ''}</span></td>
-            <td class="est">${chip(estadoHoy(p))}</td></tr>`).join('')}</tbody></table>`
-          + (filas.length > 12 ? `<p class="note" style="padding:8px 16px;margin:0">y ${filas.length - 12} más en cada lista de programaciones.</p>` : '');
-      });
+    json('/api/inicio/mes').then(d => {
+      document.getElementById('mes-estado').textContent =
+        `al mismo punto del mes · ${nf(d.restantes)} días hábiles para el cierre · ${d.actualizado || ''}`;
+      cuadros.innerHTML = cuadro(d.nuevos, 'Nuevos localizados', '/contacto/diario', nf)
+        + cuadro(d.contacto, 'Contacto', '/contacto/diario', nf)
+        + cuadro(d.ventas, 'Ventas (acuerdos)', '/contacto/graficas', nf)
+        + cuadro(d.recaudo, 'Recaudo', '/contacto/graficas', moneyM);
+    }).catch(e => {
+      document.getElementById('mes-estado').textContent = '';
+      cuadros.innerHTML = `<p class="ini-mes-msg"><i class="fas fa-circle-exclamation"></i> ${esc(e.message)}</p>`;
+    });
   }
 
   // Actividad en vivo: solo se consulta con el panel abierto.
