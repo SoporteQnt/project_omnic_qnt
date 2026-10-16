@@ -34,17 +34,6 @@
   .sms-card:hover { box-shadow: var(--shadow-lg); }
   .sms-card-body { padding: 24px 26px 26px; }
 
-  .sms-tabs {
-    display: flex; gap: 2px; background: var(--border-light);
-    border-radius: var(--r-md); padding: 4px; margin-bottom: 22px;
-  }
-  .sms-tabs .tab {
-    flex: 1; padding: 8px 14px; border: none; border-radius: 8px;
-    background: transparent; font-weight: 600; font-size: 0.82rem;
-    color: var(--text-secondary); cursor: pointer; transition: var(--transition); text-align: center;
-  }
-  .sms-tabs .tab:hover { color: var(--text-primary); background: rgba(255,255,255,0.5); }
-  .sms-tabs .tab.active { background: var(--bg-card); color: var(--primary); box-shadow: var(--shadow-sm); }
   /* Origen de la base: consulta o Excel (issue #39) */
   .sms-origen {
     display: inline-flex; gap: 2px; background: var(--border-light);
@@ -266,37 +255,6 @@
   }
   .multi-select-actions .btn-aplicar { background: var(--primary); color: #fff; border-color: var(--primary); }
 
-  /* Estilos para programaciones */
-  .scheduled-card {
-    background: var(--bg-card); border: 1px solid var(--border);
-    border-radius: var(--radius-sm); padding: 16px 18px;
-    margin-bottom: 12px; transition: var(--transition);
-  }
-  .scheduled-card:hover { border-color: var(--primary); box-shadow: var(--shadow); }
-  .scheduled-card .header {
-    display: flex; justify-content: space-between; align-items: flex-start;
-    margin-bottom: 10px;
-  }
-  .scheduled-card .title { font-weight: 700; font-size: 0.95rem; color: var(--text-primary); }
-  .scheduled-card .meta { font-size: 0.78rem; color: var(--text-secondary); }
-  .scheduled-card .preview {
-    background: var(--bg-code); border-radius: 8px;
-    padding: 10px 14px; font-size: 0.82rem;
-    margin: 8px 0; border-left: 3px solid var(--primary);
-  }
-  .scheduled-card .actions {
-    display: flex; gap: 8px; margin-top: 10px;
-    flex-wrap: wrap;
-  }
-  .badge-scheduled {
-    display: inline-block; padding: 3px 10px;
-    border-radius: var(--r-md); font-size: 0.65rem; font-weight: 600;
-  }
-  .badge-scheduled.pendiente { background: var(--warning-bg); color: var(--warning); }
-  .badge-scheduled.enviado { background: var(--success-bg); color: var(--success); }
-  .badge-scheduled.fallido { background: var(--danger-bg); color: var(--danger); }
-  .badge-scheduled.procesando { background: var(--info-bg); color: var(--info); }
-
   @media (max-width: 768px) {
     .sms-card-body { padding: 16px; }
     .sms-schedule-row { flex-direction: column; align-items: stretch; }
@@ -313,11 +271,6 @@
 
   <div class="sms-card">
     <div class="sms-card-body">
-
-      <div class="sms-tabs" id="smsTabs">
-        <button class="tab active" data-tab="send"><i class="fas fa-paper-plane"></i> Enviar</button>
-        <button class="tab" data-tab="scheduled"><i class="fas fa-clock"></i> Programaciones</button>
-      </div>
 
       <!-- PANEL ENVIAR -->
       <div class="sms-tab-panel active" id="panel-send">
@@ -488,19 +441,6 @@
         <div id="smsResult" class="sms-result"></div>
       </div>
 
-      <!-- PANEL PROGRAMACIONES (NUEVO - Con vista previa y envío) -->
-      <div class="sms-tab-panel" id="panel-scheduled">
-        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
-          <input id="schedFiltroFecha" type="date" class="form-control" style="width:auto;flex:1;min-width:140px;" placeholder="Fecha">
-          <input id="schedFiltroCampana" class="form-control" style="width:auto;flex:1;min-width:140px;" placeholder="Campaña">
-          <button id="schedFiltrarBtn" class="btn btn-outline-primary"><i class="fas fa-search"></i> Filtrar</button>
-          <button id="schedRefreshBtn" class="btn btn-outline-secondary"><i class="fas fa-sync-alt"></i> Actualizar</button>
-        </div>
-        <div id="scheduledResult">
-          <div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin"></i> Cargando programaciones...</div>
-        </div>
-      </div>
-
     </div>
   </div>
 
@@ -589,11 +529,6 @@
   const statDuplicados = document.getElementById('statDuplicados');
   const statBlacklist = document.getElementById('statBlacklist');
   const statAEnviar = document.getElementById('statAEnviar');
-  const tabs = document.querySelectorAll('.sms-tabs .tab');
-  const panels = {
-    send: document.getElementById('panel-send'),
-    scheduled: document.getElementById('panel-scheduled')
-  };
 
   let previewData = null;
   let totalAEnviar = 0;
@@ -1094,6 +1029,9 @@
     finally { setLoading(sendBtn, false); }
   });
 
+  // Las programaciones se ven y se manejan en SMS › Programaciones (#43).
+  const LINK_PROGRAMACIONES = '<a href="/api/sms/ver_programaciones"><i class="fas fa-calendar-alt"></i> Ver en Programaciones</a>';
+
   // ========== PROGRAMAR SIMPLE ==========
   scheduleBtn.addEventListener('click', async () => {
     const fecha = fechaProgramadaEl.value;
@@ -1107,11 +1045,9 @@
       payload.fecha_programada = `${fecha}T${hora}`;
       const data = await callAPI('/api/sms/programar', payload);
       showToast(`✅ Programado (ID: ${data.id})`, 'success', 5000);
-      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programado</strong><br>ID: <code>${data.id}</code><br>Fecha: ${fecha} ${hora}<br>Destinatarios: ${data.total_destinatarios || '—'}</div>`);
+      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programado</strong><br>ID: <code>${data.id}</code><br>Fecha: ${fecha} ${hora}<br>Destinatarios: ${data.total_destinatarios || '—'}<br>${LINK_PROGRAMACIONES}</div>`);
       fechaProgramadaEl.value = '';
       horaProgramadaEl.value = '08:00';
-      // Recargar programaciones
-      loadScheduled();
     } catch (error) { showToast(`❌ ${escapeHtml(error.message)}`, 'danger'); }
     finally { setLoading(scheduleBtn, false); }
   });
@@ -1128,15 +1064,13 @@
       const payload = getPayload();
       const data = await callAPI('/api/sms/programar-recurrente', payload);
       showToast(`✅ Programación recurrente creada (ID: ${data.id})`, 'success', 5000);
-      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programación recurrente</strong><br>ID: <code>${data.id}</code><br>Hora: ${hora}<br>${fechaFin ? 'Fecha fin: ' + fechaFin + '<br>' : ''}Destinatarios: ${data.total_destinatarios || '—'}</div>`);
+      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programación recurrente</strong><br>ID: <code>${data.id}</code><br>Hora: ${hora}<br>${fechaFin ? 'Fecha fin: ' + fechaFin + '<br>' : ''}Destinatarios: ${data.total_destinatarios || '—'}<br>${LINK_PROGRAMACIONES}</div>`);
       esRecurrenteEl.checked = false;
       recurrenciaOpciones.style.display = 'none';
       scheduleRecurrentBtn.style.display = 'none';
       scheduleBtn.style.display = 'inline-flex';
       horaRecurrenteEl.value = '08:00';
       fechaLimiteEl.value = '';
-      // Recargar programaciones
-      loadScheduled();
     } catch (error) { showToast(`❌ ${escapeHtml(error.message)}`, 'danger'); }
     finally { setLoading(scheduleRecurrentBtn, false); }
   });
@@ -1162,202 +1096,11 @@
     showToast('🧹 Limpiado', 'info', 2000);
   });
 
-  // ========== TABS ==========
-  tabs.forEach(tab => tab.addEventListener('click', () => {
-    tabs.forEach(t => t.classList.remove('active'));
-    tab.classList.add('active');
-    Object.keys(panels).forEach(key => panels[key].classList.toggle('active', key === tab.dataset.tab));
-    if (tab.dataset.tab === 'scheduled') loadScheduled();
-  }));
-
-  // ========== CARGAR PROGRAMACIONES (CON VISTA PREVIA Y ENVÍO) ==========
-  async function loadScheduled() {
-    const container = document.getElementById('scheduledResult');
-    container.innerHTML = '<div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin"></i> Cargando programaciones...</div>';
-    
-    try {
-      const fechaFiltro = document.getElementById('schedFiltroFecha')?.value || '';
-      const campanaFiltro = document.getElementById('schedFiltroCampana')?.value || '';
-      
-      let url = '/api/sms/programaciones';
-      const params = new URLSearchParams();
-      if (fechaFiltro) params.append('fecha', fechaFiltro);
-      if (campanaFiltro) params.append('campana', campanaFiltro);
-      if (params.toString()) url += '?' + params.toString();
-      
-      const resp = await fetch(url);
-      const data = await resp.json();
-      
-      if (!data.items?.length) {
-        container.innerHTML = '<div class="text-center text-muted py-4">📭 No hay programaciones</div>';
-        return;
-      }
-      
-      let html = '';
-      data.items.forEach(item => {
-        const tipo = item.tipo_programacion || 'simple';
-        const fecha = item.fecha_programada ? new Date(item.fecha_programada).toLocaleString() : (item.hora_inicio || '—');
-        const estadoClass = item.estado === 'pendiente' ? 'pendiente' :
-          item.estado === 'enviado' ? 'enviado' :
-          item.estado === 'completado' ? 'enviado' :
-          item.estado === 'fallido' ? 'fallido' : 'procesando';
-        
-        const tipoLabel = tipo === 'recurrente' ? '🔄 Recurrente' : '📅 Programado';
-        
-        html += `
-          <div class="scheduled-card">
-            <div class="header">
-              <div>
-                <div class="title">${escapeHtml(item.campana || 'Sin campaña')}</div>
-                <div class="meta">
-                  <span class="badge-scheduled ${estadoClass}">${item.estado || '?'}</span>
-                  <span style="margin-left:10px;">${tipoLabel}</span>
-                  <span style="margin-left:10px;">📅 ${fecha}</span>
-                  ${item.fecha_fin ? `<span style="margin-left:10px;">📌 Hasta: ${new Date(item.fecha_fin).toLocaleDateString()}</span>` : ''}
-                </div>
-              </div>
-              <div>
-                <span class="badge" style="background:var(--primary-light);color:var(--primary);">
-                  ${item.total_destinatarios || 0} destinatarios
-                </span>
-              </div>
-            </div>
-            
-            <!-- VISTA PREVIA DEL MENSAJE -->
-            <div class="preview">
-              <div style="font-weight:600;font-size:0.7rem;color:var(--text-secondary);margin-bottom:4px;">
-                <i class="fas fa-comment"></i> Vista previa del mensaje:
-              </div>
-              ${item.preview_mensaje ? escapeHtml(item.preview_mensaje) : 'Sin vista previa disponible'}
-              ${item.cantidad_mensajes ? `<div style="font-size:0.7rem;color:var(--text-muted);margin-top:4px;">📊 ${item.cantidad_mensajes} mensajes generados</div>` : ''}
-            </div>
-            
-            <!-- ACCIONES -->
-            <div class="actions">
-              ${item.estado === 'pendiente' ? `
-                <button class="btn btn-success btn-sm enviar-ahora-btn" data-id="${item.id}" data-tipo="${tipo}">
-                  <i class="fas fa-paper-plane"></i> Enviar ahora
-                </button>
-                <button class="btn btn-outline-danger btn-sm cancelar-btn" data-id="${item.id}">
-                  <i class="fas fa-times"></i> Cancelar
-                </button>
-              ` : ''}
-              ${item.estado === 'enviado' || item.estado === 'completado' ? `
-                <span class="badge badge-success"><i class="fas fa-check"></i> Enviado</span>
-              ` : ''}
-              ${item.estado === 'fallido' ? `
-                <button class="btn btn-outline-warning btn-sm reintentar-btn" data-id="${item.id}">
-                  <i class="fas fa-redo"></i> Reintentar
-                </button>
-              ` : ''}
-              <button class="btn btn-outline-secondary btn-sm ver-detalle-btn" data-id="${item.id}">
-                <i class="fas fa-info-circle"></i> Detalle
-              </button>
-            </div>
-          </div>
-        `;
-      });
-      
-      container.innerHTML = html;
-      
-      // Event listeners para acciones
-      container.querySelectorAll('.enviar-ahora-btn').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const id = btn.dataset.id;
-          const tipo = btn.dataset.tipo;
-          if (!confirm(`📤 ¿Enviar ${tipo === 'recurrente' ? 'la programación recurrente' : 'el envío programado'} ahora?`)) return;
-          
-          try {
-            setLoading(btn, true);
-            const resp = await fetch(`/api/sms/enviar-programacion/${id}`, { method: 'POST' });
-            const data = await resp.json();
-            if (data.success) {
-              showToast(`✅ Envío iniciado: ${data.enviados || 0} SMS`, 'success');
-              loadScheduled();
-            } else {
-              showToast(`❌ ${data.message || 'Error'}`, 'danger');
-            }
-          } catch (error) {
-            showToast(`❌ ${error.message}`, 'danger');
-          } finally {
-            setLoading(btn, false);
-          }
-        });
-      });
-      
-      container.querySelectorAll('.cancelar-btn').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          if (!confirm('¿Cancelar esta programación?')) return;
-          try {
-            const resp = await fetch(`/api/sms/cancelar/${btn.dataset.id}`, { method: 'POST' });
-            const data = await resp.json();
-            if (data.success) {
-              showToast('✅ Programación cancelada', 'success');
-              loadScheduled();
-            } else {
-              showToast(`❌ ${data.message}`, 'danger');
-            }
-          } catch (error) {
-            showToast(`❌ ${error.message}`, 'danger');
-          }
-        });
-      });
-      
-      container.querySelectorAll('.reintentar-btn').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          if (!confirm('¿Reintentar envío?')) return;
-          try {
-            const resp = await fetch(`/api/sms/reintentar/${btn.dataset.id}`, { method: 'POST' });
-            const data = await resp.json();
-            if (data.success) {
-              showToast('✅ Reintentando envío', 'success');
-              loadScheduled();
-            } else {
-              showToast(`❌ ${data.message}`, 'danger');
-            }
-          } catch (error) {
-            showToast(`❌ ${error.message}`, 'danger');
-          }
-        });
-      });
-      
-      container.querySelectorAll('.ver-detalle-btn').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          try {
-            const resp = await fetch(`/api/sms/programacion/${btn.dataset.id}`);
-            const data = await resp.json();
-            if (data.success) {
-              const item = data.item;
-              showToast(`
-                📋 <strong>Detalle:</strong><br>
-                Campaña: ${item.campana || '—'}<br>
-                Destinatarios: ${item.total_destinatarios || 0}<br>
-                Estado: ${item.estado || '?'}<br>
-                ${item.error ? '❌ Error: ' + item.error : ''}
-              `, 'info', 8000);
-            }
-          } catch (error) {
-            showToast(`❌ ${error.message}`, 'danger');
-          }
-        });
-      });
-      
-    } catch (error) {
-      container.innerHTML = `<div class="alert alert-danger">${escapeHtml(error.message)}</div>`;
-    }
-  }
-
-  // ========== FILTROS DE PROGRAMACIONES ==========
-  document.getElementById('schedFiltrarBtn')?.addEventListener('click', loadScheduled);
-  document.getElementById('schedRefreshBtn')?.addEventListener('click', loadScheduled);
-
   // ========== INICIALIZACIÓN ==========
   plantillaEl.addEventListener('input', actualizarMockup);
   actualizarMockup();
   
-  // Cargar programaciones al inicio
   setTimeout(() => {
-    loadScheduled();
     showToast('💬 Listo · Usa "Probar consulta" para validar', 'info', 4000);
   }, 500);
 
