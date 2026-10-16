@@ -394,10 +394,10 @@ GROUP BY 1, 2, 3, 4""",
 
 def sql_ventas(intradia: str, desde: date, hasta_excl: date) -> str:
     """Ventas (acuerdos) del intradía: cada Fecha_Acuerdo_de_Pago__c_1 no nula
-    del mes cuenta 1 en su fecha → f, g, o, n."""
+    del mes cuenta 1 en su fecha → f, g, o, n, valor (Vr_Total_Acuerdo__c_1)."""
     return f"""
 SELECT SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) f, {sql_grupo('c.Operado_Por__c')} g,
-       IFNULL(c.Operado_Por__c, '') o, COUNT(*) n
+       IFNULL(c.Operado_Por__c, '') o, COUNT(*) n, ROUND(SUM(IFNULL(c.Vr_Total_Acuerdo__c_1, 0))) valor
 FROM ({sql_campanas_unicas(intradia)}) c
 WHERE c.Fecha_Acuerdo_de_Pago__c_1 IS NOT NULL
   AND SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) >= '{desde.isoformat()}'
@@ -658,7 +658,9 @@ def kpis_por_fecha(client, hoy: date, refrescar=False) -> dict:
     contactos = agregado_mes(client, mes_anterior(mes), hoy) + agregado_mes(client, mes, hoy, refrescar)
     datos["contactos"] = [{"f": f["f"], "g": f["g"], "o": f["o"], "v": f["n"]} for f in contactos if f["f"] >= desde.isoformat()]
     ventas = ventas_mes(client, mes_anterior(mes), hoy) + ventas_mes(client, mes, hoy, refrescar)
-    datos["ventas"] = [{"f": f["f"], "g": f["g"], "o": f["o"], "v": f["n"]} for f in ventas if f["f"] >= desde.isoformat()]
+    ventas = [f for f in ventas if f["f"] >= desde.isoformat()]
+    datos["ventas"] = [{"f": f["f"], "g": f["g"], "o": f["o"], "v": f["n"]} for f in ventas]
+    datos["valor_acuerdos"] = [{"f": f["f"], "g": f["g"], "o": f["o"], "v": f.get("valor") or 0} for f in ventas]
     return datos
 
 

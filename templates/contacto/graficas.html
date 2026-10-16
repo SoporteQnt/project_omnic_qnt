@@ -269,13 +269,14 @@ function tablaFechas() {
   const fila = r => `<tr class="${r.habil ? '' : 'domingo'}">
     <td data-v="${r.fecha}">${DIA_SEM(r.fecha)} ${fecha(r.fecha)}${r.en_curso ? ' <span class="pill warn">en curso</span>' : ''}${r.habil ? '' : ' <span class="note">no hábil</span>'}</td>
     ${K.map(([k, , fmt]) => { const x = r[k];
-      return `<td data-v="${x.v}"><b>${fmt(x.v)}</b></td>${comp(x.var_ant, x.ant, fmt, 'Día hábil anterior')}${comp(x.var_sem, x.sem, fmt, 'Mismo día de la semana anterior')}${comp(x.var_prom, x.prom, fmt, 'Promedio del mes')}`;
+      const valor = k === 'ventas' ? `<br><small class="note" title="Valor de los acuerdos (Vr_Total_Acuerdo__c_1)">${moneyM(r.valor_acuerdos.v)}</small>` : '';
+      return `<td data-v="${x.v}"><b>${fmt(x.v)}</b>${valor}</td>${comp(x.var_ant, x.ant, fmt, 'Día hábil anterior')}${comp(x.var_sem, x.sem, fmt, 'Mismo día de la semana anterior')}${comp(x.var_prom, x.prom, fmt, 'Promedio del mes')}`;
     }).join('')}</tr>`;
   const cab = K.map(([, t]) => `<th>${t}</th><th>vs día ant.</th><th>vs mismo día sem. ant.</th><th>vs prom. mes</th>`).join('');
-  const prom = `<tr class="total"><td>Promedio día hábil (${T.dias_promedio} días)</td>${K.map(([k, , fmt]) => `<td>${fmt(T.promedio[k])}</td><td></td><td></td><td></td>`).join('')}</tr>`;
+  const prom = `<tr class="total"><td>Promedio día hábil (${T.dias_promedio} días)</td>${K.map(([k, , fmt]) => `<td>${fmt(T.promedio[k])}${k === 'ventas' ? `<br><small class="note">${moneyM(T.promedio.valor_acuerdos)}</small>` : ''}</td><td></td><td></td><td></td>`).join('')}</tr>`;
   const filtro = [$grupo.value, $op.value].filter(Boolean).join(' · ') || 'Todos los operadores';
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-day"></i> Indicadores por fecha · ${esc(filtro)} · ${nombreMes(D.mes_actual)}</h3></div>
-    <p class="sub">Contactos = todos los contactos del día: nuevo localizado + contacto mes + recontacto mes (como el detalle de operadores) · acuerdos = Fecha_Acuerdo_de_Pago__c_1 del día ·
+    <p class="sub">Contactos = todos los contactos del día: nuevo localizado + contacto mes + recontacto mes (como el detalle de operadores) · acuerdos = Fecha_Acuerdo_de_Pago__c_1 del día, debajo su valor (Vr_Total_Acuerdo__c_1) ·
       recaudo = Valor_Pagos por Fecha_Pago__c (Recaudo_Dias_Habiles_2) · ▲ verde sube, ▼ rojo baja; debajo, el valor con el que se compara ·
       el promedio usa los días hábiles cerrados del mes (hoy no entra) · las tablas de BigQuery llegan con rezago, el día en curso queda incompleto</p>
     <div class="tbl-wrap alto"><table><thead><tr><th>Fecha</th>${cab}</tr></thead>
