@@ -766,7 +766,13 @@
         const estadoHtml = estadoMap[prog.estado] || `<span class="badge badge-secondary">${esc(prog.estado)}</span>`;
 
         const puedeEliminar   = ['pendiente','completado','fallido','cancelado'].includes(prog.estado);
-        const puedeReintentar = prog.estado === 'fallido';
+        // Recurrente que agotó los 2 intentos del día: se puede reactivar a mano (#44).
+        const agotada = prog.tipo_programacion === 'recurrente' && prog.estado === 'pendiente'
+                        && prog.ultimo_error && (prog.intentos_hoy || 0) >= 2;
+        const puedeReintentar = prog.estado === 'fallido' || agotada;
+        const errorHtml = prog.ultimo_error
+          ? `<div class="text-danger small mt-1 text-truncate-cell" title="${esc(prog.ultimo_error)}"><i class="fas fa-exclamation-triangle"></i> ${esc(prog.ultimo_error)}${prog.tipo_programacion === 'recurrente' && prog.estado === 'pendiente' ? ` · intentos hoy ${prog.intentos_hoy || 0}/2` : ''}</div>`
+          : '';
 
         html += `
           <tr>
@@ -779,7 +785,7 @@
             <td>${esc(prog.fecha_fin) || '—'}</td>
             <td>${fmtFecha(prog.fecha_ejecucion)}</td>
             <td>${prog.total_destinatarios || 0}</td>
-            <td>${estadoHtml}</td>
+            <td>${estadoHtml}${errorHtml}</td>
             <td style="text-align:center;">
               <div class="btn-group" role="group" style="display:inline-flex;gap:4px;flex-wrap:wrap;justify-content:center;">
                 <button class="btn btn-outline-primary btn-sm editar-prog" data-id="${prog.id}" title="Editar">

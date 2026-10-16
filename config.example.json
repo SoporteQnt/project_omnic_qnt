@@ -40,7 +40,8 @@
     "base_url": "https://2knxjz.api.infobip.com",
     "sender_id": "599982",
     "batch_size": 500,
-    "max_workers": 3
+    "max_workers": 3,
+    "numeros_control": []
   },
   "wolkvox-token": "",
   "servidor": "https://wv0051.wolkvox.com",

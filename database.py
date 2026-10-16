@@ -142,6 +142,9 @@ def _ensure_programacion_sms_columns():
     migrations = {
         "filas_excel": "ALTER TABLE programaciones_sms ADD COLUMN filas_excel TEXT",
         "link_whatsapp": "ALTER TABLE programaciones_sms ADD COLUMN link_whatsapp TEXT",
+        "ultimo_error": "ALTER TABLE programaciones_sms ADD COLUMN ultimo_error TEXT",
+        "intentos_hoy": "ALTER TABLE programaciones_sms ADD COLUMN intentos_hoy INTEGER DEFAULT 0",
+        "fecha_ultimo_intento": "ALTER TABLE programaciones_sms ADD COLUMN fecha_ultimo_intento DATETIME",
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -608,6 +611,11 @@ class ProgramacionSms(db.Model):
     filas_excel = db.Column(db.Text, nullable=True)
     # Link de WhatsApp del día (Id Mensaje WS) en programaciones simples con consulta.
     link_whatsapp = db.Column(db.Text, nullable=True)
+    # Reintentos (issue #44), mismas reglas que las programaciones Wolkvox:
+    # una recurrente que falla sigue 'pendiente' y reintenta (máx. 2 por día).
+    ultimo_error = db.Column(db.Text, nullable=True)
+    intentos_hoy = db.Column(db.Integer, default=0)
+    fecha_ultimo_intento = db.Column(db.DateTime, nullable=True)  # hora de Colombia, sin zona
     fecha_ejecucion = db.Column(
         db.DateTime,
         nullable=True
