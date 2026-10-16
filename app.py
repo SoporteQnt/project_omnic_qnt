@@ -6939,26 +6939,39 @@ def contacto_graficas_datos():
 
 
 def _inicio_mes(client, ahora):
-    """Los 4 cuadros del mes del Inicio, cada uno vs el mes anterior y el mejor mes
-    del año al mismo punto del mes. Contacto como Diario (Contactos_Dias_Habiles);
-    ventas (acuerdos) y recaudo como Gráficas; nuevos localizados del intradía."""
+    """Los cuadros del mes del Inicio (acuerdos, valor de los acuerdos, clientes
+    con recaudo y recaudo; abajo contacto y nuevos localizados), cada uno vs el mes anterior y el mejor mes del año al
+    mismo punto del mes, con lo que trajo cada día del mes para la minigráfica.
+    Acuerdos y recaudo salen de las mismas fuentes de Gráficas; los clientes con
+    recaudo, de los pagos detrás de Recaudo_Dias_Habiles (contacto.sql_clientes_recaudo)."""
     import contacto as _ct
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
     mes = _ct.mes_de(hoy)
     series = _contacto_series(client, hoy)
-    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
-    salida = {
-        "mes": mes, "restantes": comp["restantes"],
-        "contacto": {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
-                     "proyeccion": comp["proyeccion"]},
+    habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
+    fuentes = {
+        "acuerdos": series["ventas"],
+        "valor_acuerdos": (_ct.a_dia_habil_valor(_ct.ventas_anio(client, hoy)), habiles),
+        "clientes_recaudo": (_ct.a_dia_habil(_ct.clientes_recaudo_anio(client, hoy)), habiles),
+        "recaudo": series["recaudo"],
     }
-    for kpi in ("ventas", "recaudo"):
-        filas, largos = series[kpi]
+    hab_mes = _ct.dias_habiles(mes)
+    salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy)}
+    for kpi, (filas, largos) in fuentes.items():
         s = _ct.serie_grafica(filas, mes, largos)
-        salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], s["dia_actual"]), mes),
-                       "proyeccion": s["resumen"]["proyeccion_total"]}
-    # Nuevos localizados: un agregado por mes (los cerrados quedan en caché 6 h).
+        dia = s["dia_actual"]
+        salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
+                       "diario": _ct.diario_de_acumulado(s["series"].get(mes) or []),
+                       # El recaudo va por día igual al cierre; los demás, por día hábil.
+                       "fecha": hab_mes[dia - 1].isoformat() if kpi != "recaudo" and 1 <= dia <= len(hab_mes) else None}
+    # Contacto como Diario (Contactos_Dias_Habiles, cruce en el último día hábil con dato).
+    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
+    filas_c, largos_c = series["contactos"]
+    s_con = _ct.serie_grafica(filas_c, mes, largos_c)
+    salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
+                          "diario": _ct.diario_de_acumulado(s_con["series"].get(mes) or []), "fecha": comp["fecha"]}
+    # Nuevos localizados del intradía: un agregado por mes (los cerrados quedan en caché 6 h).
     meses = sorted(set(_ct.meses_del_anio(hoy)) | {_ct.mes_anterior(mes)})
     with ThreadPoolExecutor(max_workers=4) as pool:
         por_mes = dict(zip(meses, pool.map(lambda m: _ct.agregado_mes(client, m, hoy), meses)))
@@ -7629,6 +7642,82 @@ def agentes_excel():
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
+# ========== ACUERDOS ==========
+# Ver acuerdos.py: la página lee siempre Temporal.Omnic_Acuerdos y
+# Omnic_Acuerdos_Flujos (pocos MB). "Actualizar datos" las recalcula (~26 GB,
+# ~30 s), como mucho cada 30 minutos; en la copia de prueba no se escribe.
+
+_acuerdos_bq = None
+
+
+def _acuerdos_cliente():
+    """Un solo cliente de BigQuery para Acuerdos (crearlo tarda ~2 s)."""
+    global _acuerdos_bq
+    if _acuerdos_bq is None:
+        _acuerdos_bq = get_bigquery_client()
+    return _acuerdos_bq
+
+
+@app.route("/acuerdos")
+def acuerdos_pagina():
+    return render_template("contacto/acuerdos.html")
+
+
+@app.route("/api/acuerdos")
+def acuerdos_datos():
+    """?mes=AAAA-MM (vacío = año) &grupo= &operador="""
+    import acuerdos as _ac
+    mes = (request.args.get("mes") or "").strip()
+    if mes and not re.fullmatch(r"\d{4}-\d{2}", mes):
+        return jsonify({"error": "Mes con formato inválido (AAAA-MM)"}), 400
+    try:
+        client = _acuerdos_cliente()
+        A, F, O, modificada = _ac.leer(client)
+        if A is None:
+            return jsonify({"sin_datos": True, "estado": _ac.estado(),
+                            "mensaje": "Todavía no hay datos: pulsa «Actualizar datos»."})
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        datos = _ac.datos(A, F, O, hoy, mes, (request.args.get("grupo") or "").strip(),
+                          (request.args.get("operador") or "").strip())
+    except Exception as e:
+        logger.exception("Error leyendo Acuerdos")
+        return jsonify({"error": f"No se pudieron leer los acuerdos: {e}"}), 500
+    datos = {**datos, "actualizado": modificada.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M"),
+             "estado": _ac.estado()}
+    datos["minutos_entre_actualizaciones"] = _ac.MINUTOS_ENTRE_ACTUALIZACIONES
+    return jsonify(datos)
+
+
+@app.route("/api/acuerdos/estado")
+def acuerdos_estado():
+    import acuerdos as _ac
+    return jsonify(_ac.estado())
+
+
+@app.route("/api/acuerdos/actualizar", methods=["POST"])
+def acuerdos_actualizar():
+    """Recalcula las tablas de BigQuery en segundo plano (la página consulta /api/acuerdos/estado)."""
+    import acuerdos as _ac
+    from flask import g
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return jsonify({"success": False, "message": "Copia de prueba: no se escriben las tablas de BigQuery."}), 403
+    client = _acuerdos_cliente()
+    motivo = _ac.motivo_no_actualizar(client, datetime.now(timezone.utc))
+    if motivo:
+        return jsonify({"success": False, "message": motivo, "estado": _ac.estado()}), 409
+    quien = getattr(getattr(g, "usuario", None), "usuario", "") or "sin usuario"
+
+    def al_terminar(r, error):
+        if error:
+            log_task(f"❌ Acuerdos: no se pudieron actualizar las tablas ({quien}): {error}", "ERROR")
+        else:
+            log_task(f"🤝 Acuerdos: tablas actualizadas por {quien} en {r['segundos']} s ({r['gb']} GB leídos)")
+
+    _ac.actualizar_en_segundo_plano(client, datetime.now(COLOMBIA_TZ).date(), al_terminar)
+    return jsonify({"success": True, "message": "Actualizando… tarda cerca de medio minuto.", "estado": _ac.estado()})
+
+
 @app.route("/gastos-wolkvox")
 def gastos_wolkvox_pagina():
     from gastos_wolkvox import SERVIDORES
@@ -7846,11 +7935,87 @@ def gastos_email_tarifa():
     return jsonify({"success": True})
 
 
+# ==================== GASTOS SMS ====================
+# Ver gastos_sms.py: saldo de Infobip en vivo (solo lectura) y gasto real por
+# SMS (precio × partes) de Temporal.SmsInfobip. Se guarda en memoria 10 min.
+
+_gastos_sms_cache = {}
+_gastos_sms_lock = _threading.Lock()
+_GASTOS_SMS_CACHE_SEG = 600
+
+
+def _gastos_sms_leer(clave, leer, refrescar=False):
+    """(valor, leído_en) de 'clave' con caché de 10 minutos."""
+    with _gastos_sms_lock:
+        guardado = _gastos_sms_cache.get(clave)
+        if refrescar or not guardado or time.time() - guardado[0] > _GASTOS_SMS_CACHE_SEG:
+            guardado = (time.time(), leer(), datetime.now(COLOMBIA_TZ).strftime("%H:%M"))
+            _gastos_sms_cache[clave] = guardado
+        return guardado[1], guardado[2]
+
+
+@app.route("/gastos-sms")
+def gastos_sms_pagina():
+    return render_template("gastos_sms.html", mes_actual=datetime.now(COLOMBIA_TZ).strftime("%Y-%m"))
+
+
+@app.route("/api/gastos-sms/resumen")
+def gastos_sms_resumen():
+    import gastos_sms as _gs
+    mes = (request.args.get("mes") or datetime.now(COLOMBIA_TZ).strftime("%Y-%m")).strip()
+    try:
+        datetime.strptime(mes, "%Y-%m")
+    except ValueError:
+        return jsonify({"success": False, "message": "El mes debe ser AAAA-MM."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    refrescar = request.args.get("refrescar") == "1"
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    desde = (hoy.replace(day=1) - timedelta(days=366)).replace(day=1)
+    try:
+        dias, leido_en = _gastos_sms_leer("dias", lambda: _gs.leer_dias(bq_client, desde), refrescar)
+        del_mes, _ = _gastos_sms_leer(("mes", mes), lambda: _gs.leer_mes(bq_client, mes), refrescar)
+    except Exception as e:
+        logger.exception("Error leyendo BigQuery para Gastos SMS")
+        return jsonify({"success": False, "message": f"No se pudo leer el gasto de SMS: {e}"}), 502
+    # El saldo es aparte: si Infobip no responde, el gasto se muestra igual.
+    saldo, error_saldo = None, None
+    try:
+        api_key, base_url = _infobip_config()
+        if not api_key or not base_url:
+            raise _gs.ErrorSms("falta infobip.api_key / base_url en config.json")
+        saldo, _ = _gastos_sms_leer("saldo", lambda: _gs.leer_saldo(api_key, base_url, requests.get), refrescar)
+    except Exception as e:
+        error_saldo = "Infobip no respondió" if isinstance(e, requests.exceptions.RequestException) else str(e)
+        logger.warning(f"Gastos SMS: no se pudo leer el saldo de Infobip: {e}")
+    ritmo = _gs.ritmo_diario(dias, hoy)
+    # Mes anterior hasta el mismo día (el mes elegido va completo si ya cerró).
+    dia_corte = hoy.day if mes == hoy.strftime("%Y-%m") else 31
+    anterior = _gs.mes_anterior(mes)
+    return jsonify({
+        "success": True,
+        "mes": mes,
+        "resumen": _gs.resumen_mes(dias, mes),
+        "envios": del_mes["envios"],
+        "operadores": del_mes["operadores"],
+        "anterior": {"mes": anterior, "dia_corte": dia_corte, **_gs.acumulado_hasta_dia(dias, anterior, dia_corte)},
+        "historia": _gs.historia_meses(dias, mes),
+        "primer_dia": min((f["fecha"] for f in dias), default=None),
+        "saldo": saldo,
+        "error_saldo": error_saldo,
+        "ritmo": ritmo,
+        "alcanza_dias": _gs.alcanza(saldo["saldo"] if saldo else None, ritmo["costo"]),
+        "hoy": hoy.isoformat(),
+        "leido_en": leido_en,
+    })
+
+
 # ==================== GASTOS IVR ====================
-# Ver gastos_ivr.py: el área que tiene el reporte de la troncal lo copia cada
-# día en una hoja de Google Sheets (config.json ivr_gastos.hoja, compartida con
-# la cuenta de servicio); la app la lee a diario (corte: ayer) y la guarda en
-# ConsumoTroncalDia. Solo lectura de la hoja; nada va a BigQuery.
+# Ver gastos_ivr.py: ConsumoTroncalDia arranca con los días del PDF del
+# proveedor (gastos_ivr.CONSUMO_PDF, fila = None). Si se conecta la hoja de
+# Google Sheets (config.json ivr_gastos.hoja, compartida con la cuenta de
+# servicio), se lee a diario (corte: ayer) y sus filas reemplazan esos días.
+# Solo lectura de la hoja; nada va a BigQuery.
 
 _gastos_ivr_lock = _threading.Lock()
 _gastos_ivr_estado = {"leida_en": None, "ok": None, "mensaje": "", "avisos": []}
@@ -7860,15 +8025,30 @@ def _config_gastos_ivr():
     return load_config().get("ivr_gastos") or {}
 
 
+def _sembrar_consumo_pdf():
+    """Carga los días del PDF (gastos_ivr.CONSUMO_PDF) que no estén en la tabla."""
+    import gastos_ivr as _gi
+    from database import ConsumoTroncalDia
+    hay = {f for (f,) in db.session.query(ConsumoTroncalDia.fecha).all()}
+    nuevos = [d for d in _gi.CONSUMO_PDF if d["fecha"] not in hay]
+    for d in nuevos:
+        db.session.add(ConsumoTroncalDia(**{c: d.get(c) for c in ConsumoTroncalDia.CAMPOS}))
+    if nuevos:
+        db.session.commit()
+
+
 def _leer_hoja_ivr(origen="manual"):
-    """Lee la hoja y reemplaza ConsumoTroncalDia. Devuelve el estado."""
+    """
+    Lee la hoja: borra lo que vino de la hoja antes (fila no vacía) y los días
+    del PDF que la hoja traiga, y guarda las filas de la hoja. Sin hoja
+    conectada no hace nada. Devuelve el estado.
+    """
     import gastos_ivr as _gi
     from database import ConsumoTroncalDia
     from google.oauth2 import service_account
     from google.auth.transport.requests import AuthorizedSession
     conf = _config_gastos_ivr()
     if not (conf.get("hoja") or "").strip():
-        _gastos_ivr_estado.update(ok=False, mensaje="Falta el enlace de la hoja (ivr_gastos.hoja en config.json).", avisos=[])
         return _gastos_ivr_estado
     with _gastos_ivr_lock:
         try:
@@ -7876,7 +8056,9 @@ def _leer_hoja_ivr(origen="manual"):
             sesion = AuthorizedSession(service_account.Credentials.from_service_account_file(clave, scopes=[_gi.SCOPE]))
             valores = _gi.leer_hoja(sesion, conf["hoja"], conf.get("pestana") or "")
             filas, avisos = _gi.filas_consumo(valores, datetime.now(COLOMBIA_TZ).date())
-            ConsumoTroncalDia.query.delete()
+            fechas = [f["fecha"] for f in filas]
+            ConsumoTroncalDia.query.filter(db.or_(ConsumoTroncalDia.fila.isnot(None),
+                                                  ConsumoTroncalDia.fecha.in_(fechas))).delete(synchronize_session=False)
             for f in filas:
                 db.session.add(ConsumoTroncalDia(**{c: f.get(c) for c in ConsumoTroncalDia.CAMPOS}))
             db.session.commit()
@@ -7896,6 +8078,7 @@ def gastos_ivr_diario():
     """Tarea: lee la hoja (ellos la llenan en la mañana con el día anterior)."""
     with app.app_context():
         try:
+            _sembrar_consumo_pdf()
             _leer_hoja_ivr("diario")
         finally:
             db.session.remove()
@@ -7933,6 +8116,7 @@ def gastos_ivr_resumen():
         datetime.strptime(mes, "%Y-%m")
     except ValueError:
         return jsonify({"success": False, "message": "El mes debe ser AAAA-MM."}), 400
+    _sembrar_consumo_pdf()
     filas = [f.a_dict() for f in ConsumoTroncalDia.query.order_by(ConsumoTroncalDia.fecha).all()]
     hoy = datetime.now(COLOMBIA_TZ).date()
     dia_corte = hoy.day if mes == hoy.strftime("%Y-%m") else 31
@@ -7949,6 +8133,7 @@ def gastos_ivr_resumen():
         "dias_ritmo": _gi.DIAS_RITMO,
         "hoy": hoy.isoformat(),
         "estado": _gastos_ivr_estado,
+        "hay_hoja": bool((_config_gastos_ivr().get("hoja") or "").strip()),
     })
 
 
@@ -8234,6 +8419,8 @@ def ivr_cargar():
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
     campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
     solo_crear = form.get("solo_crear", "false").lower() == "true"
+    # Reemplazar: a una campaña existente se le borra la base antes de cargar la nueva.
+    reemplazar = form.get("reemplazar", "false").lower() == "true" and bool(campana_existente)
     # A una campaña existente el formulario no manda tipo: se toma del historial (más abajo).
     tipo_marcado = form.get("tipo_marcado") or (None if campana_existente else "audio")
     usuario = (form.get("usuario") or "").strip()
@@ -8301,7 +8488,11 @@ def ivr_cargar():
         if creada:
             campana_id, campana_nombre = _ivr_crear_campana_estaq(cliente, campos, audios)
 
-        # 4. Cargue
+        # 4. Cargue (con reemplazar, primero se borra la base que tenía la campaña)
+        if reemplazar:
+            cliente.borrar_base(campana_id)
+            log_task(f"🗑️ IVR EstaQ: base de la campaña #{campana_id} borrada para cargar una nueva "
+                     f"(responsable: {usuario or 'sin nombre'})")
         cargue = cliente.subir_registros(campana_id, filas, destinos)
         total = cliente.total_registros(campana_id)
     except Exception as exc:
@@ -8577,6 +8768,8 @@ def ivr_dashboard_minuto():
 # vuelve a correr la consulta (datos del momento), se crea la campaña con el
 # nombre armado ese día y se suben los registros. Si falla EstaQ se reintenta
 # a los 10 minutos (máximo 2 intentos, como las programaciones de Wolkvox).
+# Las recurrentes (todos los días, ivr_programaciones.py) al terminar el día,
+# bien o mal, quedan agendadas para el siguiente día con horario.
 
 IVR_CARPETA_AUDIOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "ivr")
 IVR_MAX_INTENTOS = 2
@@ -8615,6 +8808,32 @@ def agendar_programacion_ivr(prog, run_date=None):
         misfire_grace_time=3600,
     )
     logger_programacion.info(f"🗓️ Programación IVR #{prog.id} agendada para {fecha:%Y-%m-%d %H:%M}")
+
+
+def _ivr_pasar_al_siguiente_dia(prog, resultado):
+    """
+    Recurrente: cierra el día (resultado = completado / fallido) y la deja
+    pendiente para el siguiente día con horario, o completada si no queda
+    ninguno. Devuelve la próxima fecha o None.
+    """
+    from ivr_programaciones import proxima_ejecucion
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    prog.ejecuciones = (prog.ejecuciones or 0) + 1
+    prog.ultima_ejecucion = ahora
+    prog.ultimo_resultado = resultado
+    prog.intentos = 0
+    prog.campana_id = None  # cada día crea su campaña
+    manana = datetime.combine(ahora.date() + timedelta(days=1), datetime.min.time())
+    siguiente = proxima_ejecucion(prog.hora_inicio, prog.fecha_inicio, prog.fecha_fin, manana)
+    if siguiente is None:
+        prog.estado = "completado"
+    else:
+        prog.estado = "pendiente"
+        prog.fecha_programada = siguiente
+    db.session.commit()
+    if siguiente:
+        agendar_programacion_ivr(prog)
+    return siguiente
 
 
 def _ivr_audios_de_programacion(campos):
@@ -8711,6 +8930,11 @@ def ejecutar_programacion_ivr(prog_id):
                 db.session.commit()
                 agendar_programacion_ivr(prog, run_date=datetime.now(COLOMBIA_TZ) + IVR_ESPERA_REINTENTO)
                 log_activity(f"⚠️ {etiqueta}: falló ({mensaje}). Reintento en 10 minutos.", "WARNING")
+            elif prog.tipo_programacion == "recurrente":
+                siguiente = _ivr_pasar_al_siguiente_dia(prog, "fallido")
+                log_activity(f"❌ {etiqueta}: falló hoy ({mensaje}). "
+                             + (f"Sigue el {siguiente:%Y-%m-%d %H:%M}." if siguiente else "No quedan más días."),
+                             "ERROR")
             else:
                 prog.estado = "fallido"
                 db.session.commit()
@@ -8725,11 +8949,17 @@ def ejecutar_programacion_ivr(prog_id):
                                         filas, destinos, "cargado", cargue["mensaje"],
                                         usuario=prog.usuario, programacion_id=prog.id)
         prog = db.session.get(ProgramacionIvr, prog_id)
-        prog.estado = "completado"
+        campana_id = prog.campana_id
         prog.ultimo_error = None
         prog.cargue_id = historial.id if historial else None
-        db.session.commit()
-        log_activity(f"✅ {etiqueta}: campaña #{prog.campana_id} '{nombre}' con {cargue['enviados']} registros.")
+        siguiente = None
+        if prog.tipo_programacion == "recurrente":
+            siguiente = _ivr_pasar_al_siguiente_dia(prog, "completado")
+        else:
+            prog.estado = "completado"
+            db.session.commit()
+        log_activity(f"✅ {etiqueta}: campaña #{campana_id} '{nombre}' con {cargue['enviados']} registros."
+                     + (f" Siguiente: {siguiente:%Y-%m-%d %H:%M}." if siguiente else ""))
 
 
 def cargar_programaciones_ivr_al_iniciar():
@@ -8740,9 +8970,23 @@ def cargar_programaciones_ivr_al_iniciar():
     from database import ProgramacionIvr
     with app.app_context():
         try:
+            from ivr_programaciones import proxima_ejecucion
             for prog in ProgramacionIvr.query.filter_by(estado="ejecutando").all():
-                prog.estado = "fallido"
                 prog.ultimo_error = "La app se reinició durante la ejecución"
+                if prog.tipo_programacion == "recurrente":
+                    _ivr_pasar_al_siguiente_dia(prog, "fallido")
+                else:
+                    prog.estado = "fallido"
+            db.session.commit()
+            # Recurrentes que quedaron en un día anterior (la app estuvo apagada): al próximo día con horario.
+            ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+            for prog in ProgramacionIvr.query.filter_by(estado="pendiente", tipo_programacion="recurrente").all():
+                if prog.fecha_programada and prog.fecha_programada.date() < ahora.date():
+                    siguiente = proxima_ejecucion(prog.hora_inicio, prog.fecha_inicio, prog.fecha_fin, ahora)
+                    if siguiente is None:
+                        prog.estado = "completado"
+                    else:
+                        prog.fecha_programada = siguiente
             db.session.commit()
             pendientes = ProgramacionIvr.query.filter_by(estado="pendiente").all()
             logger_programacion.info(f"🔁 Re-agendando {len(pendientes)} programaciones IVR pendientes")
@@ -8757,11 +9001,14 @@ def cargar_programaciones_ivr_al_iniciar():
 def ivr_programar():
     """
     Programa un cargue IVR en una campaña nueva. Mismo formulario que /api/ivr/cargar
-    más fecha_programada (AAAA-MM-DDTHH:MM, hora Colombia). Los audios se guardan
+    más repetir: 'una' (fecha_programada AAAA-MM-DDTHH:MM, hora Colombia) o
+    'diaria' (hora_inicio HH:MM, fecha_inicio y fecha_fin AAAA-MM-DD, fin opcional).
+    Sin hora de terminar: la campaña termina a las 19:00. Los audios se guardan
     en uploads/ivr/<id>/.
     """
     from database import ProgramacionIvr
     from horario_contacto import motivo_fuera_de_horario
+    from ivr_programaciones import motivo_recurrente_invalida, proxima_ejecucion, aviso_sabados, descripcion
     from services.estaq_service import EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO, preparar_campos_tipo
 
     form = request.form
@@ -8771,19 +9018,31 @@ def ivr_programar():
         return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
     if tipo_marcado not in TIPOS_MARCADO:
         return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
+    recurrente = (form.get("repetir") or "una") == "diaria"
+    hora_inicio = (form.get("hora_inicio") or "").strip()[:5]
+    fecha_inicio = (form.get("fecha_inicio") or "").strip()[:10] or None
+    fecha_fin = (form.get("fecha_fin") or "").strip()[:10] or None
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     try:
         campos = json.loads(form.get("campos") or "{}")
         mapeo = json.loads(form.get("mapeo") or "{}")
-        fecha = datetime.strptime((form.get("fecha_programada") or "")[:16], "%Y-%m-%dT%H:%M")
+        if not recurrente:
+            fecha = datetime.strptime((form.get("fecha_programada") or "")[:16], "%Y-%m-%dT%H:%M")
     except ValueError:
         return jsonify({"success": False, "message": "Fecha, campos o mapeo con formato inválido."}), 400
     if not mapeo.get("Telefono 1"):
         return jsonify({"success": False, "message": "Asigna la columna de Telefono 1."}), 400
-    if fecha <= datetime.now(COLOMBIA_TZ).replace(tzinfo=None):
-        return jsonify({"success": False, "message": "La fecha programada ya pasó."}), 400
-    motivo = motivo_fuera_de_horario(fecha)
-    if motivo:
-        return jsonify({"success": False, "message": motivo}), 400
+    if recurrente:
+        motivo = motivo_recurrente_invalida(hora_inicio, fecha_inicio, fecha_fin, ahora)
+        if motivo:
+            return jsonify({"success": False, "message": motivo}), 400
+        fecha = proxima_ejecucion(hora_inicio, fecha_inicio, fecha_fin, ahora)
+    else:
+        if fecha <= ahora:
+            return jsonify({"success": False, "message": "La fecha programada ya pasó."}), 400
+        motivo = motivo_fuera_de_horario(fecha)
+        if motivo:
+            return jsonify({"success": False, "message": motivo}), 400
 
     audios = {}
     for campo in CAMPOS_AUDIO:
@@ -8807,6 +9066,10 @@ def ivr_programar():
         excluir_duplicados=(form.get("excluir_duplicados", "true").lower() == "true"),
         fecha_programada=fecha,
         usuario=(form.get("usuario") or "").strip() or None,
+        tipo_programacion="recurrente" if recurrente else "simple",
+        hora_inicio=hora_inicio if recurrente else None,
+        fecha_inicio=(fecha_inicio or ahora.strftime("%Y-%m-%d")) if recurrente else None,
+        fecha_fin=fecha_fin if recurrente else None,
     )
     db.session.add(prog)
     db.session.flush()  # para tener el id y la carpeta de los audios
@@ -8821,9 +9084,13 @@ def ivr_programar():
     prog.campos = json.dumps({**campos, "_audios": rutas}, ensure_ascii=False)
     db.session.commit()
     agendar_programacion_ivr(prog)
-    log_activity(f"🗓️ Programación IVR #{prog.id} '{prog.nombre}' para {fecha:%Y-%m-%d %H:%M}")
+    cuando = descripcion(prog.tipo_programacion, fecha, prog.hora_inicio, prog.fecha_inicio, prog.fecha_fin)
+    log_activity(f"🗓️ Programación IVR #{prog.id} '{prog.nombre}': {cuando}")
+    mensaje = (f"Programación #{prog.id}: {cuando}. Primera carga el {fecha:%Y-%m-%d %H:%M}." if recurrente
+               else f"Programación #{prog.id} agendada para {fecha:%Y-%m-%d %H:%M}.")
+    aviso = aviso_sabados(hora_inicio) if recurrente else None
     return jsonify({"success": True, "programacion": prog.to_dict(),
-                    "message": f"Programación #{prog.id} agendada para {fecha:%Y-%m-%d %H:%M}."})
+                    "message": mensaje + (f" {aviso}" if aviso else "")})
 
 
 @app.route("/ivr/programaciones", methods=["GET"])
@@ -8837,7 +9104,10 @@ def ivr_programaciones_lista():
     progs = ProgramacionIvr.query.order_by(ProgramacionIvr.fecha_programada.desc()).limit(200).all()
     enviados = {c.id: c.enviados for c in IvrCargue.query.filter(
         IvrCargue.id.in_([p.cargue_id for p in progs if p.cargue_id])).all()}
-    datos = [{**p.to_dict(), "enviados": enviados.get(p.cargue_id)} for p in progs]
+    from ivr_programaciones import descripcion
+    datos = [{**p.to_dict(), "enviados": enviados.get(p.cargue_id),
+              "cuando": descripcion(p.tipo_programacion, p.fecha_programada, p.hora_inicio, p.fecha_inicio, p.fecha_fin)}
+             for p in progs]
     return jsonify({"success": True, "programaciones": datos})
 
 
@@ -8864,6 +9134,86 @@ def ivr_programacion_cancelar(prog_id):
 # las cargadas desde aquí), con subir/bajar líneas, pausar/reanudar y borrar.
 # ---------------------------------------------------------------------------
 IVR_ACCIONES_ESTAQ = {"subir": "subir líneas", "bajar": "bajar líneas", "pausa": None, "borrar": "borrar"}
+# Aviso cuando las campañas en ejecución suman más líneas simultáneas que esto.
+IVR_LIMITE_LINEAS = 300
+IVR_MAX_LINEAS_POR_CLIC = 50
+
+
+_ivr_operacion_cache = {}  # {ID de campaña: (monotonic, operación)}
+
+
+def _ivr_operacion_campanas(campanas):
+    """Operación de las campañas sin calificación de hoy (pausadas, terminadas o de días
+    anteriores): la del Operado_Por__c de la mayoría de los clientes que marcó desde su
+    inicio (Campanas_Marcador × intradía, ~0,1 GB). Se guarda 30 minutos."""
+    import time as _time
+    import informe_marcador as _im
+    from google.cloud import bigquery
+    ahora = _time.monotonic()
+    faltan = [c for c in campanas if not (c["id"] in _ivr_operacion_cache
+                                          and ahora - _ivr_operacion_cache[c["id"]][0] < 1800)]
+    if faltan and _ivr_init_bq():
+        desde = min((c["inicio"] for c in faltan if c.get("inicio")), default=None) or datetime.now(COLOMBIA_TZ).date().isoformat()
+        sql = f"""WITH x AS (
+          SELECT m.CodCampanna c, ci.Operado_Por__c o, COUNT(DISTINCT m.Info1) n
+          FROM `{PROJECT_ID}.SalesForce.Campanas_Marcador` m
+          JOIN `{PROJECT_ID}.Campanas.Campanas_intradia` ci ON ci.Contacto__c = m.Info1
+          WHERE m.Fecha BETWEEN @desde AND CURRENT_DATE('America/Bogota') AND m.CodCampanna IN UNNEST(@ids)
+          GROUP BY 1, 2)
+        SELECT c, ARRAY_AGG(o ORDER BY n DESC LIMIT 1)[OFFSET(0)] o FROM x GROUP BY c"""
+        try:
+            filas = bq_client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("desde", "DATE", desde),
+                bigquery.ArrayQueryParameter("ids", "STRING", [c["id"] for c in faltan])])).result()
+            encontradas = {str(f["c"]): _im.operacion(f["o"]) for f in filas}
+            for c in faltan:  # las que no marcaron quedan sin datos (y se vuelven a buscar en 30 min)
+                _ivr_operacion_cache[c["id"]] = (ahora, encontradas.get(c["id"]))
+        except Exception:
+            logger.exception("Campañas EstaQ: no se pudo buscar la operación de las campañas")
+    return {c["id"]: (_ivr_operacion_cache.get(c["id"]) or (0, None))[1] for c in campanas}
+
+
+def _ivr_operacion_por_nombre(c):
+    """Última opción (campañas que no han marcado): la operación por la cola destino y el
+    nombre. Las de tipo Agente son de logueo de asesores, no marcan: van aparte."""
+    import informe_marcador as _im
+    if c.get("tipo") == "Agente":
+        return "LOGUEO"
+    texto = f" {c.get('destino') or ''} {c.get('nombre') or ''} ".upper()
+    for palabra, op in (("RBK", "RBK"), ("JUD", "JURIDICO"), ("JURID", "JURIDICO"), ("DIGITAL", "DIGITAL"),
+                        ("MANT", "MANTENIMIENTO"), ("RECAUDO", "RECAUDO"), ("MORACERO", "SATELITES")):
+        if palabra in texto:
+            return op
+    for operador in _im.SATELITES:
+        if operador.replace("_", " ") in texto.replace("_", " ") or operador.replace("_", "") in texto.replace(" ", ""):
+            return "SATELITES"
+    return None
+
+
+def _ivr_calificacion_estaq():
+    """{ID de campaña: calificación del día} con las reglas del informe del marcador
+    (informe_marcador: cada campaña contra las de su tipo; operación = la de la mayoría
+    de sus clientes). Si BigQuery falla devuelve ({}, mensaje)."""
+    import informe_marcador as _im
+    if not _ivr_init_bq():
+        return {}, "No se pudo conectar a BigQuery: sin calificación ni operación."
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        d = _im.obtener_informe(bq_client, ahora.date(), ahora)
+    except Exception as exc:
+        logger.exception("Campañas EstaQ: no se pudo leer la calificación del marcador")
+        return {}, f"Sin calificación del marcador: {exc}"
+    salida = {}
+    for f in d["filas"]:
+        contacto = f["mide"] == "Contacto"
+        valor = f["contactabilidad"] if contacto else (f["pct_contestacion"] / 100 if f["pct_contestacion"] is not None else None)
+        ref = f["referencia"] if contacto else (f["pct_contestacion_tipo"] / 100 if f["pct_contestacion_tipo"] else None)
+        salida[str(f["campana"])] = {
+            "operacion": f["operacion"], "grupo": f["tipo"], "mide": f["mide"], "accion": f["accion"],
+            "seccion": f["seccion"], "que_hacer": f["que_hacer"], "valor": valor, "referencia": ref,
+            "marcados": f["marcados"], "efectivos": f["efectivos"], "acuerdos": f["acuerdos"],
+            "positivos_ivr": f["positivos_ivr"], "activa": f["activa"]}
+    return salida, ""
 # EstaQ tarda ~15 s en dar el listado: la acción toma los enlaces del último
 # listado leído con esos filtros (5 min). Un enlace viejo no hace daño: Pausa=N
 # lleva el estado final, no alterna.
@@ -8921,17 +9271,204 @@ def ivr_estaq_campanas():
     ids = [c["id"] for c in campanas]
     del_app = {str(i) for (i,) in db.session.query(IvrCargue.campana_id)
                .filter(IvrCargue.campana_id.in_(ids)).distinct()} if ids else set()
+    calificacion, aviso = _ivr_calificacion_estaq()
+    sin_cal = [c for c in campanas if c["id"] not in calificacion]
+    operacion = _ivr_operacion_campanas(sin_cal) if sin_cal else {}
+    salida = []
     for c in campanas:
-        c["aplicativo"] = c["id"] in del_app
-    return jsonify({"success": True, "campanas": campanas, "total": len(campanas)})
+        cal = calificacion.get(c["id"])
+        salida.append({**c, "aplicativo": c["id"] in del_app, "calificacion": cal,
+                       "operacion": ((cal or {}).get("operacion") or operacion.get(c["id"])
+                                     or _ivr_operacion_por_nombre(c) or "SIN DATOS")})
+    lineas = sum(c["lineas"] or 0 for c in campanas if c["estado"] == "En ejecución")
+    return jsonify({"success": True, "campanas": salida, "total": len(salida), "aviso_calificacion": aviso,
+                    "lineas_ejecucion": lineas, "limite_lineas": IVR_LIMITE_LINEAS,
+                    "max_lineas_clic": IVR_MAX_LINEAS_POR_CLIC, "estaq_url": EstaqClient().base})
+
+
+# ---------------------------------------------------------------------------
+# Marcador › Positivos: positivos IVR de todas las campañas por operación, como
+# Robot › Positivos (ivr_positivos.consultar_positivos_dia). Descargar registra
+# los contactos en PositivoIvrEntregado para "Solo no entregados".
+# ---------------------------------------------------------------------------
+
+def _ivr_pos_filtros():
+    """Filtros de la petición (ValueError si no sirven)."""
+    from positivos import normalizar_filtros
+    import ivr_positivos as _ip
+    hoy = datetime.now(COLOMBIA_TZ).date().isoformat()
+    desde = (request.args.get("fecha_desde") or "").strip() or hoy
+    hasta = (request.args.get("fecha_hasta") or "").strip() or desde
+    desde, hasta, h_desde, h_hasta = normalizar_filtros(desde, hasta, (request.args.get("hora_desde") or "").strip(),
+                                                        (request.args.get("hora_hasta") or "").strip())
+    tipo = (request.args.get("tipo") or "").strip()
+    if tipo and tipo not in _ip.TIPOS_IVR:
+        raise ValueError(f"Tipo no válido: {tipo}")
+    return {"fecha_desde": desde, "fecha_hasta": hasta, "hora_desde": h_desde, "hora_hasta": h_hasta,
+            "campana": re.sub(r"\D", "", request.args.get("campana") or ""),
+            "operacion": (request.args.get("operacion") or "").strip(), "tipo": tipo}
+
+
+def _ivr_pos_entregados(desde, hasta):
+    from database import PositivoIvrEntregado
+    filas = (db.session.query(PositivoIvrEntregado.fecha_dia, PositivoIvrEntregado.contacto)
+             .filter(PositivoIvrEntregado.fecha_dia.between(desde, hasta)).all())
+    return {(f, c) for f, c in filas}
+
+
+def _ivr_pos_ultima_entrega(desde, hasta):
+    from database import PositivoIvrEntregado
+    from sqlalchemy import func
+    q = db.session.query(PositivoIvrEntregado).filter(PositivoIvrEntregado.fecha_dia.between(desde, hasta))
+    total = q.count()
+    if not total:
+        return {"total": 0}
+    ultima = q.with_entities(func.max(PositivoIvrEntregado.entregado_en)).scalar()
+    return {"total": total, "hora": ultima.strftime("%Y-%m-%d %H:%M") if ultima else "",
+            "positivos": q.filter(PositivoIvrEntregado.entregado_en == ultima).count()}
+
+
+def _ivr_pos_registrar(filas, archivo):
+    from database import PositivoIvrEntregado
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    if not filas:
+        return 0
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None, microsecond=0)
+    for fila in filas:
+        fila.update(archivo=archivo, entregado_en=ahora)
+    nuevos = 0
+    for i in range(0, len(filas), 500):
+        res = db.session.execute(sqlite_insert(PositivoIvrEntregado).values(filas[i:i + 500])
+                                 .on_conflict_do_nothing(index_elements=["fecha_dia", "contacto"]))
+        nuevos += res.rowcount
+    db.session.commit()
+    return nuevos
+
+
+@app.route("/ivr/positivos")
+def ivr_positivos_pagina():
+    import ivr_positivos as _ip
+    return render_template("ivr/positivos.html", grupos=_ip.grupos_ivr(), tipos=_ip.TIPOS_IVR,
+                           fecha_hoy=datetime.now(COLOMBIA_TZ).date().isoformat(),
+                           max_campanas=_ip.MAX_CAMPANAS_COLOR)
+
+
+@app.route("/api/ivr/positivos/campanas")
+def ivr_positivos_campanas():
+    import ivr_positivos as _ip
+    try:
+        f = _ivr_pos_filtros()
+        if not _ivr_init_bq():
+            raise RuntimeError("No se pudo conectar a BigQuery.")
+        return jsonify({"success": True, "campanas": _ip.listar_campanas_dia(bq_client, f["fecha_desde"], f["fecha_hasta"])})
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    except Exception as e:
+        logger.exception("Positivos IVR: no se pudieron listar las campañas")
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
+@app.route("/api/ivr/positivos/resumen")
+def ivr_positivos_resumen():
+    import ivr_positivos as _ip
+    try:
+        f = _ivr_pos_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    try:
+        if not _ivr_init_bq():
+            raise RuntimeError("No se pudo conectar a BigQuery.")
+        df = _ip.consultar_positivos_dia(bq_client, usar_cache=request.args.get("refrescar") != "1", **f)
+        # Las operaciones del filtro salen de todos los positivos del rango (sin el filtro de operación).
+        todos = df if not f["operacion"] else _ip.consultar_positivos_dia(bq_client, **{**f, "operacion": ""})
+        ocultos = 0
+        if request.args.get("solo_nuevos") == "1":
+            df, ocultos = _ip.quitar_entregados_ivr(df, _ivr_pos_entregados(f["fecha_desde"], f["fecha_hasta"]))
+        return jsonify({
+            "success": True, "total": int(len(df)), "ocultos": ocultos,
+            "efectiva": int((df["Resultado"] == "Efectiva Audio 1").sum()) if len(df) else 0,
+            "ultima_entrega": _ivr_pos_ultima_entrega(f["fecha_desde"], f["fecha_hasta"]),
+            "grupos": _ip.resumen_por_grupo_ivr(df), "por_campana": _ip.resumen_por_campana(df),
+            "operaciones": _ip.operaciones_de(todos), "sin_operacion": _ip.SIN_OPERACION,
+            "ultima_llamada": _ip.ultima_llamada_ivr(bq_client, f["fecha_hasta"]),
+            "fecha_hasta": f["fecha_hasta"], "consultado": datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S"),
+        })
+    except Exception as e:
+        logger.exception("Positivos IVR: error consultando")
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
+@app.route("/ivr/positivos/descargar")
+def ivr_positivos_descargar():
+    import ivr_positivos as _ip
+    try:
+        f = _ivr_pos_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    grupo = (request.args.get("grupo") or "TODOS").strip().upper()
+    if grupo != "TODOS" and grupo not in _ip.grupos_ivr():
+        return jsonify({"success": False, "message": f"Grupo no válido: {grupo}"}), 400
+    solo_nuevos = request.args.get("solo_nuevos") == "1"
+    etiqueta = _ip.etiqueta_archivo_ivr(f["fecha_desde"], f["fecha_hasta"], f["hora_desde"], f["hora_hasta"],
+                                        f["campana"], f["operacion"], f["tipo"]) + ("_nuevos" if solo_nuevos else "")
+    archivo = f"Positivos_IVR_{etiqueta}.zip" if grupo == "TODOS" else _ip.nombre_archivo_ivr(etiqueta, grupo)
+    try:
+        if not _ivr_init_bq():
+            raise RuntimeError("No se pudo conectar a BigQuery.")
+        df = _ip.consultar_positivos_dia(bq_client, **f)
+        if solo_nuevos:
+            df, _ = _ip.quitar_entregados_ivr(df, _ivr_pos_entregados(f["fecha_desde"], f["fecha_hasta"]))
+        # Descargar es entregar: quedan registrados para no repetirlos.
+        nuevos = _ivr_pos_registrar(_ip.filas_entrega_ivr(df, grupo), archivo)
+        log_task(f"📤 Positivos IVR: descargado {archivo} ({nuevos} contactos marcados como entregados)")
+    except Exception as e:
+        db.session.rollback()
+        logger.exception("Positivos IVR: error descargando")
+        return jsonify({"success": False, "message": str(e)}), 500
+    if grupo == "TODOS":
+        return send_file(_ip.zip_grupos_ivr(df, etiqueta), as_attachment=True, download_name=archivo,
+                         mimetype="application/zip")
+    return send_file(_ip.excel_grupo_ivr(df, grupo), as_attachment=True, download_name=archivo,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/ivr/estaq/campanas/<campana_id>/positivos", methods=["GET"])
+def ivr_estaq_campana_positivos(campana_id):
+    """Excel con los positivos de una campaña de EstaQ (de cualquier usuario), leídos de
+    SalesForce.Campanas_Marcador desde ?desde=AAAA-MM-DD (el inicio de la campaña)."""
+    from ivr_positivos import consultar_positivos_ivr
+    campana_id = re.sub(r"\D", "", campana_id or "")
+    try:
+        desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
+    except ValueError:
+        desde = datetime.now(COLOMBIA_TZ).date()
+    if not campana_id:
+        return jsonify({"success": False, "message": "Campaña no válida."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        positivos = consultar_positivos_ivr(bq_client, campana_id, desde)
+    except Exception as exc:
+        logger.exception("Error consultando positivos de una campaña EstaQ")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    columnas = ["Contacto__c", "telefono_1", "Nombre", "Operado_Por__c", "resultado"]
+    bio = io.BytesIO()
+    with pd.ExcelWriter(bio, engine="openpyxl") as writer:
+        pd.DataFrame(positivos, columns=columnas).to_excel(writer, sheet_name="Positivos", index=False)
+    bio.seek(0)
+    nombre = _safe_filename(request.args.get("nombre") or "")[:60]
+    log_task(f"📥 EstaQ: positivos de la campaña #{campana_id} descargados ({len(positivos)} registros)")
+    return send_file(bio, as_attachment=True,
+                     download_name=f"positivos_{campana_id}{'_' + nombre if nombre else ''}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/api/ivr/estaq/campanas/<campana_id>/accion", methods=["POST"])
 def ivr_estaq_campana_accion(campana_id):
     """
-    JSON: accion (subir / bajar / pausa / borrar), desde / hasta / estado (los
-    filtros con que se ve la campaña en el listado), usuario y, para borrar,
-    confirmar_id igual al ID de la campaña.
+    JSON: accion (subir / bajar / pausa / borrar), cantidad (líneas a subir o bajar,
+    1 por defecto), desde / hasta / estado (los filtros con que se ve la campaña en el
+    listado), usuario y, para borrar, confirmar_id igual al ID de la campaña.
     """
     from modo_prueba import es_copia_prueba
     from services.estaq_service import EstaqClient, EstaqError
@@ -8941,6 +9478,13 @@ def ivr_estaq_campana_accion(campana_id):
     campana_id = re.sub(r"\D", "", campana_id or "")
     if accion not in IVR_ACCIONES_ESTAQ or not campana_id:
         return jsonify({"success": False, "message": "Acción o campaña no válida."}), 400
+    try:
+        cantidad = int(datos.get("cantidad") or 1)
+    except (TypeError, ValueError):
+        cantidad = 0
+    if accion in ("subir", "bajar") and not 1 <= cantidad <= IVR_MAX_LINEAS_POR_CLIC:
+        return jsonify({"success": False,
+                        "message": f"La cantidad de líneas debe ser de 1 a {IVR_MAX_LINEAS_POR_CLIC}."}), 400
     if accion == "borrar":
         if re.sub(r"\D", "", str(datos.get("confirmar_id") or "")) != campana_id:
             return jsonify({"success": False, "message": "Para borrar escribe el ID de la campaña."}), 400
@@ -8957,7 +9501,7 @@ def ivr_estaq_campana_accion(campana_id):
             return jsonify({"success": False, "message": f"La campaña #{campana_id} no está en el listado "
                                                          f"de EstaQ con esos filtros. Refresca."}), 404
         texto = IVR_ACCIONES_ESTAQ[accion] or campana["acciones"]["pausa_titulo"].lower() or "pausar/reanudar"
-        mensaje_estaq = cliente.accion_campana(campana, accion)
+        mensaje_estaq = cliente.accion_campana(campana, accion, cantidad)
         despues = next((c for c in _ivr_listado_estaq(cliente, filtros, usar_cache=False)
                         if c["id"] == campana_id), None)
     except ValueError as exc:
@@ -8977,7 +9521,10 @@ def ivr_estaq_campana_accion(campana_id):
         ok, mensaje = True, f"Hecho ({texto}), pero la {etiqueta} ya no aparece con esos filtros."
     elif accion in ("subir", "bajar"):
         ok = despues["lineas"] != campana["lineas"]
-        mensaje = (f"Líneas de la {etiqueta}: {campana['lineas']} → {despues['lineas']}." if ok else
+        esperado = (campana["lineas"] or 0) + (cantidad if accion == "subir" else -cantidad)
+        mensaje = (f"Líneas de la {etiqueta}: {campana['lineas']} → {despues['lineas']}"
+                   + ("." if despues["lineas"] == esperado else f" (se pidieron {cantidad}; EstaQ dejó {despues['lineas']}).")
+                   if ok else
                    f"EstaQ dejó la {etiqueta} en {despues['lineas']} líneas"
                    + (f": {mensaje_estaq}" if mensaje_estaq else " (puede estar en su mínimo o máximo)."))
     else:
@@ -9321,6 +9868,72 @@ def dashboards_exportar():
                      download_name=nombre, mimetype="text/csv")
 
 
+# ==================== REPORTES SMS ====================
+# Ver reportes_sms.py: resumen diario, detalle de mensajes y embudo por cliente.
+# Una sola pestaña (?tipo=); la pantalla muestra una vista previa y la descarga
+# es un CSV que se arma por partes (un día puede tener más de 500 mil SMS).
+
+def _reporte_sms_filtros():
+    """(tipo, desde, hasta, campaña, solo_clic) validados o ValueError."""
+    import reportes_sms
+    a = request.args
+    tipo = a.get("tipo") or "resumen"
+    desde, hasta = reportes_sms.validar_rango(tipo, a.get("desde") or "", a.get("hasta") or "",
+                                              datetime.now(COLOMBIA_TZ).date())
+    return tipo, desde, hasta, (a.get("campana") or "").strip(), a.get("solo_clic") == "1"
+
+
+@app.route("/sms/reportes", methods=["GET"])
+def sms_reportes_pagina():
+    import reportes_sms
+    tipo = request.args.get("tipo") or "resumen"
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return render_template("sms_reportes.html", tipo=tipo if tipo in reportes_sms.REPORTES else "resumen",
+                           reportes=reportes_sms.REPORTES, hoy=hoy.isoformat(), inicio_mes=hoy.replace(day=1).isoformat())
+
+
+@app.route("/api/sms/reportes/vista", methods=["GET"])
+def sms_reportes_vista():
+    """Total de filas del reporte y las primeras 200 (el resumen diario va completo)."""
+    import reportes_sms
+    try:
+        tipo, desde, hasta, campana, solo_clic = _reporte_sms_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        datos = reportes_sms.vista(bq_client, tipo, desde, hasta, datetime.now(COLOMBIA_TZ).date(), campana, solo_clic)
+    except Exception as e:
+        logger.exception("Error en la vista de reportes SMS")
+        return jsonify({"success": False, "message": str(e)}), 500
+    return jsonify({"success": True, "max_filas": reportes_sms.MAX_FILAS_CSV, **datos})
+
+
+@app.route("/api/sms/reportes/descargar", methods=["GET"])
+def sms_reportes_descargar():
+    """CSV (; y BOM) del reporte, armado por partes (máximo reportes_sms.MAX_FILAS_CSV filas)."""
+    from itertools import chain
+    import reportes_sms
+    try:
+        tipo, desde, hasta, campana, solo_clic = _reporte_sms_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    partes = reportes_sms.csv_por_partes(bq_client, tipo, desde, hasta, datetime.now(COLOMBIA_TZ).date(),
+                                         campana, solo_clic)
+    try:
+        primera = next(partes)  # corre la consulta: si falla, se responde el error y no un archivo roto
+    except Exception as e:
+        logger.exception("Error generando el reporte SMS")
+        return jsonify({"success": False, "message": str(e)}), 500
+    nombre = f"sms_{tipo}{'_clics' if tipo == 'embudo' and solo_clic else ''}_{desde:%Y%m%d}_{hasta:%Y%m%d}.csv"
+    log_activity(f"📥 Reporte SMS {reportes_sms.REPORTES[tipo]['titulo']} {desde} a {hasta} descargado")
+    return Response((p.encode("utf-8") for p in chain([primera], partes)), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+
+
 _sms_infobip_primera_sync = True
 
 
@@ -9420,7 +10033,7 @@ def get_detalles_dashboard(bulk_id):
         
         logger.info(f"📋 Columnas disponibles: {columnas_existentes}")
         
-        # 🔥 Construir SELECT dinámico
+        #  Construir SELECT dinámico
         columnas_select = ["telefono", "campana", "usuario", "fecha_envio", "resultado"]
         
         if "message_id" in columnas_existentes:

@@ -57,6 +57,27 @@ NUMERICAS = ("costo", "saldo", "costo_celular", "costo_fijo")
 DURACIONES = ("segundos", "seg_celular", "seg_fijo")
 
 
+# Consumo diario de la troncal del PDF "Consumo Octubre Troncal Principal" (impreso el
+# 16/10/2026) y, para el 15/10, la factura del día (saldo, celular/fijo y llamadas).
+# Se cargan al arrancar los días que falten (fila = None); la hoja, si se conecta,
+# reemplaza los días que traiga.
+CONSUMO_PDF = [
+    {"fecha": "2026-10-01", "costo": 447297.75, "segundos": 1279785},
+    {"fecha": "2026-10-02", "costo": 356228.85, "segundos": 1019071},
+    {"fecha": "2026-10-03", "costo": 202932.45, "segundos": 581227},
+    {"fecha": "2026-10-05", "costo": 408447.50, "segundos": 1168670},
+    {"fecha": "2026-10-06", "costo": 534275.55, "segundos": 1528793},
+    {"fecha": "2026-10-07", "costo": 372674.95, "segundos": 1066677},
+    {"fecha": "2026-10-08", "costo": 502176.05, "segundos": 1437403},
+    {"fecha": "2026-10-09", "costo": 576780.30, "segundos": 1650318},
+    {"fecha": "2026-10-10", "costo": 188323.60, "segundos": 538696},
+    {"fecha": "2026-10-13", "costo": 375506.90, "segundos": 1074774},
+    {"fecha": "2026-10-14", "costo": 503258.80, "segundos": 1440308},
+    {"fecha": "2026-10-15", "costo": 530793.30, "segundos": 1518998, "saldo": 5331453.783,
+     "costo_celular": 513673.30, "seg_celular": 1467638, "costo_fijo": 17120.0, "seg_fijo": 51360, "llamadas": 158722},
+]
+
+
 class ErrorHoja(Exception):
     """La hoja no se pudo leer o no tiene las columnas obligatorias."""
 
@@ -206,10 +227,17 @@ def mes_anterior(mes: str) -> str:
     return f"{anio - 1}-12" if m == 1 else f"{anio}-{m - 1:02d}"
 
 
-def dias_sin_cargar(mes: str, cargados: set, hoy: date) -> list:
-    """Lunes a sábado ya cerrados (antes de hoy) del mes que no están en la hoja."""
+def _es_festivo(dia: date) -> bool:
+    import holidays
+    return dia in holidays.country_holidays("CO", years=[dia.year])
+
+
+def dias_sin_cargar(mes: str, cargados: set, hoy: date, festivo=None) -> list:
+    """Lunes a sábado no festivos ya cerrados (antes de hoy) del mes que no están cargados."""
+    festivo = festivo or _es_festivo
     return [d for d in dias_del_mes(mes)
-            if d < hoy.isoformat() and date.fromisoformat(d).weekday() < 6 and d not in cargados]
+            if d < hoy.isoformat() and d not in cargados and date.fromisoformat(d).weekday() < 6
+            and not festivo(date.fromisoformat(d))]
 
 
 def resumen_mes(filas: list, mes: str) -> dict:

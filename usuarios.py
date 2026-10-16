@@ -82,6 +82,7 @@ ESCRITURAS_LECTORES = {
     "/api/gastos-wolkvox/actualizar",    # Gastos: completar días que faltan
     "/api/gastos-ivr/leer",              # Gastos IVR: volver a leer la hoja de Google Sheets (solo lee)
     "/api/dashboards/actualizar-estados",  # Dashboard SMS: refrescar estados de entrega
+    "/api/acuerdos/actualizar",          # Acuerdos: recalcular sus tablas de BigQuery (cada 30 min como mucho)
 }
 # Seguimiento tareas: subir y manejar sus bases (no el correo de prueba del informe).
 PREFIJOS_ESCRITURAS_LECTORES = ("/api/contacto/seguimiento",)
@@ -92,8 +93,10 @@ ESCRITURAS_BLOQUEADAS_LECTORES = {"/api/contacto/seguimiento/informe/prueba",
 LECTURAS_POST = {"/api/dashboard/refresh"}
 
 # GET que se registran igual (descargas de datos).
-DESCARGAS = {"/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx"}
-PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/")
+DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx",
+             "/api/sms/reportes/descargar"}
+PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/",
+                      "/api/ivr/estaq/campanas/")  # positivos de una campaña EstaQ (sus POST ya se guardan)
 
 # Canal de cada ruta (el primero que coincide). "/" va aparte.
 CANALES = [
@@ -102,7 +105,9 @@ CANALES = [
     ("dashboards", ("/dashboards", "/api/dashboards", "/api/dashboard", "/api/recent_logs", "/campanas-en-vivo",
                     "/ivr/dashboard", "/api/ivr/dashboard", "/tablero-robots",
                     "/api/tablero-robots", "/gastos-wolkvox", "/api/gastos-wolkvox",
-                    "/gastos-email", "/api/gastos-email", "/gastos-ivr", "/api/gastos-ivr")),
+                    "/gastos-email", "/api/gastos-email", "/gastos-sms", "/api/gastos-sms",
+                    "/gastos-ivr", "/api/gastos-ivr",
+                    "/acuerdos", "/api/acuerdos")),
     ("sms", ("/config-sms", "/config-mensajes", "/api/sms", "/sms")),
     ("email", ("/config-email", "/api/email", "/email")),
     ("ivr", ("/ivr", "/api/ivr")),

@@ -407,6 +407,48 @@ GROUP BY 1, 2, 3
 """
 
 
+def sql_clientes_recaudo(anio: int) -> str:
+    """Clientes (Contacto__c) detrás del recaudo: mismos filtros con que se arma
+    Recaudo_Dias_Habiles (RegistroPagoProducto, sin los canales de
+    Produccion.Canal_Pagos_Excluir_Tableros, solo productos con Catalogo_Entidad > 0
+    en reporteMes, domingo → lunes) y sin operadores prohibidos. Cada cliente cuenta
+    una vez por mes, en la fecha de su primer pago → f, g, o, n. reporteMes es la
+    foto de hoy: el mes en curso cuadra con el recaudo; los cerrados son una
+    reconstrucción."""
+    return f"""
+WITH prod AS (
+  SELECT Oportunidad_Producto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
+  FROM `{P}.Tablas_Reporteria.reporteMes` WHERE Catalogo_Entidad > 0 GROUP BY 1),
+pagos AS (
+  SELECT a.Contacto__c, IFNULL(prod.Operado_Por__c, 'SIN ASIGNACION') Operado_Por__c,
+         SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE) fecha
+  FROM `{P}.Tablas_Reporteria.RegistroPagoProducto` a
+  JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c
+  WHERE (LOWER(a.Canal__c) NOT IN (SELECT LOWER(Canal_Pago) FROM `{P}.Produccion.Canal_Pagos_Excluir_Tableros`)
+         OR a.Canal__c IS NULL)
+    AND a.Fecha_Pago__c >= '{anio}-01'),
+habil AS (
+  SELECT Contacto__c, Operado_Por__c,
+         IF(EXTRACT(DAYOFWEEK FROM fecha) = 1, DATE_ADD(fecha, INTERVAL 1 DAY), fecha) fecha
+  FROM pagos WHERE fecha IS NOT NULL AND {sql_permitido('Operado_Por__c')}),
+primero AS (
+  SELECT ARRAY_AGG(STRUCT(fecha, Operado_Por__c) ORDER BY fecha LIMIT 1)[OFFSET(0)] p
+  FROM habil GROUP BY Contacto__c, FORMAT_DATE('%Y-%m', fecha))
+SELECT CAST(p.fecha AS STRING) f, {sql_grupo('p.Operado_Por__c')} g, p.Operado_Por__c o, COUNT(*) n
+FROM primero GROUP BY 1, 2, 3
+"""
+
+
+def clientes_recaudo_anio(client, hoy: date, refrescar=False) -> dict:
+    """{mes: filas (f, g, o, n)} de clientes con recaudo del año."""
+    def calcular():
+        por_mes = {}
+        for f in _filas(client, sql_clientes_recaudo(hoy.year)):
+            por_mes.setdefault(f["f"][:7], []).append(f)
+        return por_mes
+    return _guardado(("clientes_recaudo", hoy), TTL_VIVO, calcular, refrescar)
+
+
 def sql_kpis_por_fecha(desde: date, hasta_excl: date) -> dict:
     """Recaudo (Recaudo_Dias_Habiles_2) por fecha calendario → f, g, o, v. Los
     contactos salen de agregado_mes y las ventas de sql_ventas."""
@@ -894,19 +936,40 @@ def nuevos_hasta(filas, fecha_iso: str) -> int:
 
 def nuevos_comparados(por_mes: dict, mes: str, hoy: date, habiles_de=dias_habiles) -> dict:
     """Nuevos localizados del mes contra el mes anterior y el mejor mes del año,
-    cada uno cortado con los mismos días hábiles que le faltan hoy al cierre.
+    cada uno cortado con los mismos días hábiles que le faltan hoy al cierre, y lo
+    que trajo cada día hábil del mes (un domingo o festivo suma al hábil anterior).
     por_mes: {mes: filas de agregado_mes}."""
     hab = habiles_de(mes)
     restantes = len(hab) - posicion_habil(hab, min(hoy, fin_mes(mes)))
-    actual = nuevos_hasta(por_mes.get(mes, []), hoy.isoformat())
+    filas = por_mes.get(mes, [])
+    actual = nuevos_hasta(filas, hoy.isoformat())
     puntos = {}
-    for m, filas in por_mes.items():
+    for m, filas_m in por_mes.items():
         if m == mes:
             continue
         corte = fecha_con_mismos_restantes(habiles_de(m), restantes)
         if corte:
-            puntos[m] = nuevos_hasta(filas, corte.isoformat())
-    return {**comparar_con_meses(actual, puntos, mes), "restantes": restantes}
+            puntos[m] = nuevos_hasta(filas_m, corte.isoformat())
+    por_dia = {}
+    for f in filas:
+        if f["t"] == "Nuevo_Localizado":
+            d = max(1, posicion_habil(hab, date.fromisoformat(f["f"])))
+            por_dia[d] = por_dia.get(d, 0) + f["n"]
+    # Hasta hoy aunque hoy no lleve nuevos localizados todavía (cuenta 0).
+    ultimo = max(max(por_dia, default=0), posicion_habil(hab, min(hoy, fin_mes(mes))))
+    return {**comparar_con_meses(actual, puntos, mes),
+            "diario": [por_dia.get(d, 0) for d in range(1, ultimo + 1)],
+            "fecha": hab[ultimo - 1].isoformat() if 1 <= ultimo <= len(hab) else None}
+
+
+def diario_de_acumulado(acum: list) -> list:
+    """Valor de cada día a partir de la serie acumulada (para la minigráfica)."""
+    return [v - (acum[i - 1] if i else 0) for i, v in enumerate(acum)]
+
+
+def a_dia_habil_valor(por_mes: dict, habiles_de=dias_habiles) -> list:
+    """Como a_dia_habil, pero sumando el valor de los acuerdos (columna 'valor' de ventas_mes)."""
+    return a_dia_habil({m: [{**f, "n": f.get("valor") or 0} for f in filas] for m, filas in por_mes.items()}, habiles_de)
 
 
 def kpis_mes(filas) -> dict:

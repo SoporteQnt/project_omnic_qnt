@@ -1,7 +1,7 @@
 {% extends "layouts/adminlte.html" %}
 {% block title %}Gastos IVR{% endblock %}
 {% block page_title %}Gastos IVR{% endblock %}
-{% block page_subtitle %}<small class="text-muted">Costo real de la troncal del IVR, leído de la hoja de Google Sheets que se llena cada día con el reporte del proveedor</small>{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Costo real de la troncal del IVR según el reporte de consumo del proveedor</small>{% endblock %}
 {% block breadcrumb %}<li class="breadcrumb-item active">Gastos IVR</li>{% endblock %}
 
 {% block extra_css %}
@@ -39,22 +39,6 @@
 {% endblock %}
 
 {% block content %}
-{% if not hay_hoja %}
-<div class="card card-outline card-warning">
-  <div class="card-header"><h3 class="card-title"><i class="fas fa-table mr-1"></i> Falta conectar la hoja de Google Sheets</h3></div>
-  <div class="card-body gi-pasos">
-    <ol class="mb-2">
-      <li>Crear una hoja de Google Sheets con estos encabezados en la fila 1:
-        <code>Fecha</code> · <code>Costo total</code> · <code>Duración total (segundos)</code> · <code>Saldo</code> ·
-        <code>Costo celular</code> · <code>Duración celular (segundos)</code> · <code>Costo fijo</code> ·
-        <code>Duración fijo (segundos)</code> · <code>Llamadas</code></li>
-      <li>Compartirla como <b>Lector</b> con <code>{{ cuenta_servicio or 'la cuenta de servicio de config/google_key.json' }}</code>.</li>
-      <li>Poner el enlace en <code>config.json</code>: <code>"ivr_gastos": {"hoja": "&lt;enlace&gt;", "pestana": ""}</code>.</li>
-    </ol>
-    <div class="gi-nota">Solo Fecha y Costo total son obligatorias. Cada día se agrega una fila con el reporte del día anterior.</div>
-  </div>
-</div>
-{% endif %}
 
 <div class="card card-outline card-primary">
   <div class="card-body">
@@ -63,13 +47,15 @@
         <label for="giMes">Mes</label>
         <input type="month" id="giMes" class="form-control" value="{{ mes_actual }}">
       </div>
+      {% if hay_hoja %}
       <button type="button" class="btn btn-outline-secondary" id="giLeer">
         <i class="fas fa-sync-alt mr-1"></i> Leer la hoja ahora
       </button>
+      {% endif %}
     </div>
     <div id="giEstado" class="mt-2 small text-muted">Cargando…</div>
-    <div class="mt-1 small text-muted">La hoja se lee sola todos los días a las 10:00 y a las 15:00, con corte al día anterior.
-      El costo es el que cobra el proveedor (celular $21/min y fijo $20/min, por segundo); no es una estimación.</div>
+    <div class="mt-1 small text-muted">El costo es el que cobra el proveedor de la troncal (celular $21/min y fijo $20/min, por segundo);
+      no es una estimación.{% if hay_hoja %} La hoja de consumo se lee sola a las 10:00 y a las 15:00, con corte al día anterior.{% endif %}</div>
   </div>
 </div>
 
@@ -109,7 +95,7 @@
     <div class="card-header"><h3 class="card-title"><i class="fas fa-chart-column mr-1"></i> Últimos 12 meses</h3></div>
     <div class="card-body">
       <div class="gi-grafico" id="gMeses" role="img" aria-label="Gasto de la troncal por mes"></div>
-      <div class="gi-nota mt-2">Solo suma los días que están en la hoja.</div>
+      <div class="gi-nota mt-2">Solo suma los días con reporte de consumo.</div>
     </div>
   </div>
 </div>
@@ -120,11 +106,11 @@
     <div class="gi-dias table-responsive">
       <table class="table table-sm gi-tabla mb-2">
         <thead><tr><th>Fecha</th><th class="num">Costo</th><th class="num">Minutos</th><th class="num">Llamadas</th>
-          <th class="num">Celular</th><th class="num">Fijo</th><th class="num">Saldo</th><th class="num">Fila hoja</th></tr></thead>
+          <th class="num">Celular</th><th class="num">Fijo</th><th class="num">Saldo</th><th class="num">Origen</th></tr></thead>
         <tbody id="tDias"></tbody>
       </table>
     </div>
-    <div class="gi-nota">Los días que faltan (lunes a sábado ya cerrados sin fila en la hoja) salen en amarillo. Domingos y festivos sin llamadas pueden no tener fila.</div>
+    <div class="gi-nota">Los días que faltan (lunes a sábado no festivos ya cerrados sin reporte) salen en amarillo.</div>
   </div>
 </div>
 <div class="gi-tooltip" id="giTooltip"></div>
@@ -246,11 +232,11 @@
   function pintarAvisos(d) {
     const partes = [];
     if (d.faltan.length) {
-      partes.push(`<div class="gi-aviso"><b>Faltan ${d.faltan.length} día(s) en la hoja:</b> ${d.faltan.map(nombreDia).join(', ')}.
+      partes.push(`<div class="gi-aviso"><b>Faltan ${d.faltan.length} día(s) del reporte de consumo:</b> ${d.faltan.map(nombreDia).join(', ')}.
         El gasto del mes no está completo hasta que se agreguen.</div>`);
     }
     const e = d.estado;
-    if (e && e.ok === false) partes.push(`<div class="gi-aviso error">${esc(e.mensaje)}</div>`);
+    if (d.hay_hoja && e && e.ok === false) partes.push(`<div class="gi-aviso error">${esc(e.mensaje)}</div>`);
     if (e && e.avisos && e.avisos.length) {
       partes.push(`<div class="gi-aviso"><b>Filas de la hoja con problemas:</b><ul class="mb-0">${e.avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>`);
     }
@@ -265,8 +251,8 @@
       ? `<tr><td>${nombreDia(x.fecha)}</td><td class="num">${pesos(x.costo)}</td><td class="num">${fmt(x.minutos)}</td>
           <td class="num">${val(x.llamadas, fmt)}</td><td class="num">${val(x.costo_celular, pesos)}</td>
           <td class="num">${val(x.costo_fijo, pesos)}</td><td class="num">${val(x.saldo, pesos)}</td>
-          <td class="num sub">${esc(datosFila(x.fecha))}</td></tr>`
-      : `<tr class="falta"><td>${nombreDia(x.fecha)}</td><td colspan="7">Falta en la hoja</td></tr>`).join('')
+          <td class="num sub">${x.fila ? 'Hoja, fila ' + esc(x.fila) : 'PDF'}</td></tr>`
+      : `<tr class="falta"><td>${nombreDia(x.fecha)}</td><td colspan="7">Falta el reporte de este día</td></tr>`).join('')
       + (filas.length ? `<tr class="total"><td>Total</td><td class="num">${pesos(d.resumen.costo)}</td>
           <td class="num">${fmt(d.resumen.minutos)}</td><td class="num">${d.resumen.llamadas ? fmt(d.resumen.llamadas) : ''}</td><td colspan="4"></td></tr>`
         : '<tr><td colspan="8" class="text-muted">Sin días cargados para este mes.</td></tr>');
@@ -277,7 +263,7 @@
     if (!datos) return;
     barras($('gDias'), datos.resumen.dias.map(x => ({
       etq: String(Number(x.fecha.slice(8))), valor: x.costo, tenue: false, titulo: nombreDia(x.fecha),
-      tip: x.cargado ? [['Gasto', pesos(x.costo)], ['Minutos', fmt(x.minutos)]] : [['', 'Sin fila en la hoja']],
+      tip: x.cargado ? [['Gasto', pesos(x.costo)], ['Minutos', fmt(x.minutos)]] : [['', 'Sin reporte']],
     })));
     barras($('gMeses'), datos.historia.map(x => ({
       etq: MESES[Number(x.mes.slice(5)) - 1], valor: x.costo, tenue: x.mes === datos.hoy.slice(0, 7),
@@ -287,6 +273,12 @@
   }
 
   function pintarEstado(e) {
+    if (!datos.hay_hoja) {
+      const cargados = datos.resumen.dias_cargados;
+      $('giEstado').className = 'mt-2 small text-muted';
+      $('giEstado').textContent = cargados ? `${cargados} día(s) cargados del reporte de consumo de la troncal.` : '';
+      return;
+    }
     if (!e || !e.leida_en) { $('giEstado').className = 'mt-2 small text-muted'; $('giEstado').textContent = 'La hoja aún no se ha leído desde que arrancó la app.'; return; }
     $('giEstado').className = 'mt-2 small ' + (e.ok ? 'text-muted' : 'text-danger');
     $('giEstado').textContent = `Última lectura de la hoja: ${e.leida_en}. ${e.mensaje}`;
@@ -321,7 +313,7 @@
   let espera = null;
   window.addEventListener('resize', () => { clearTimeout(espera); espera = setTimeout(pintarGraficos, 150); });
   $('giMes').addEventListener('change', cargar);
-  $('giLeer').addEventListener('click', leer);
+  if ($('giLeer')) $('giLeer').addEventListener('click', leer);
   cargar();
 })();
 </script>

@@ -56,6 +56,7 @@
     {'id': 'contacto', 'titulo': 'Performance', 'icono': 'fa-chart-column', 'items': [
         {'sec': '', 'url': '/agentes', 'texto': 'Agentes', 'icono': 'fa-headset', 'activo': ep == 'agentes_pagina'},
         {'sec': '', 'url': '/contacto/clientes', 'texto': 'Cartera', 'icono': 'fa-users', 'activo': ep == 'contacto_clientes_pagina'},
+        {'sec': '', 'url': '/acuerdos', 'texto': 'Acuerdos', 'icono': 'fa-handshake', 'activo': ep == 'acuerdos_pagina'},
         {'sec': 'Planeación', 'url': '/estrategias', 'texto': 'Estrategias', 'icono': 'fa-chess', 'activo': ep == 'estrategias_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/diario', 'texto': 'Diario', 'icono': 'fa-sun', 'activo': ep == 'contacto_diario_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/graficas', 'texto': 'Gráficas', 'icono': 'fa-chart-line', 'activo': ep == 'contacto_graficas_pagina'},
@@ -64,9 +65,10 @@
     ]},
     {'id': 'ivr', 'titulo': 'Marcador', 'icono': 'fa-voicemail', 'items': [
         {'sec': 'Resultados', 'url': '/ivr/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'ivr_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/ivr/positivos', 'texto': 'Positivos', 'icono': 'fa-circle-check', 'activo': ep == 'ivr_positivos_pagina'},
         {'sec': 'Resultados', 'url': '/gastos-ivr', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_ivr_pagina'},
         {'sec': 'Operación', 'url': '/ivr/campanas-estaq', 'texto': 'En vivo', 'icono': 'fa-tower-broadcast', 'activo': ep == 'ivr_campanas_estaq_pagina'},
-        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_campanas_estaq_pagina']},
+        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_campanas_estaq_pagina', 'ivr_positivos_pagina']},
         {'sec': 'Operación', 'url': '/ivr/programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'ivr_programaciones_pagina'},
     ]},
     {'id': 'robot', 'titulo': 'Robot', 'icono': 'fa-robot', 'items': [
@@ -82,6 +84,8 @@
     ]},
     {'id': 'sms', 'titulo': 'SMS', 'icono': 'fa-sms', 'items': [
         {'sec': 'Resultados', 'url': '/dashboards', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'dashboards_page'},
+        {'sec': 'Resultados', 'url': '/gastos-sms', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_sms_pagina'},
+        {'sec': 'Descargas', 'url': '/sms/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'sms_reportes_pagina'},
         {'sec': 'Operación', 'url': '/config-sms', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep == 'config_sms'},
         {'sec': 'Operación', 'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']},
         {'sec': 'Ajustes', 'url': '/config-mensajes', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'config_mensajes'},

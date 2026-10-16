@@ -1,285 +1,405 @@
 {% extends "layouts/adminlte.html" %}
+{# Campañas EstaQ: todas las campañas del marcador con su calificación del día contra las
+   de su tipo (informe_marcador), operación, líneas, positivos y acciones sobre EstaQ.
+   Datos: /api/ivr/estaq/campanas. Estilos con los tokens de Omnic (static/omnic/tokens.css). #}
 
 {% block title %}Campañas EstaQ{% endblock %}
 
 {% block page_title %}Campañas EstaQ{% endblock %}
-{% block page_subtitle %}Todas las campañas del marcador, de cualquier usuario: líneas, pausar y borrar{% endblock %}
+{% block page_subtitle %}Cómo va cada campaña del marcador contra las de su tipo, sus líneas, positivos y acciones{% endblock %}
 
 {% block extra_css %}
 <style>
-  .table-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    box-shadow: none;
-    overflow: hidden;
-  }
-  .table-card .card-header {
-    padding: 18px 24px;
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    flex-wrap: wrap;
-    gap: 12px;
-    background: var(--n-50);
-  }
-  .table-card .card-header h3 { margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-primary); }
-  .table-card .card-header h3 i { color: var(--primary); margin-right: 8px; }
-  .table-card .card-body { padding: 0; overflow-x: auto; }
-  .table-card .table { min-width: 1250px; font-size: .85rem; }
-  .table-card .table td { vertical-align: middle; }
-  .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
-  .filter-bar label { display: block; font-size: .72rem; color: var(--text-secondary); margin: 0 0 2px; }
-  .filter-bar select, .filter-bar input {
-    border: 1.5px solid var(--border);
-    border-radius: 8px;
-    padding: 5px 10px;
-    font-size: 0.8rem;
-    background: var(--surface);
-    color: var(--text-primary);
-  }
-  .filter-bar input[type=search] { width: 190px; }
-  .resumen { display: flex; gap: 18px; flex-wrap: wrap; padding: 12px 24px; border-bottom: 1px solid var(--border);
-             font-size: .82rem; color: var(--text-secondary); }
-  .resumen b { color: var(--text-primary); font-size: .95rem; }
-  .empty-state { text-align: center; padding: 60px 20px; color: var(--text-secondary); }
-  .empty-state > i { font-size: 3rem; display: block; margin-bottom: 16px; opacity: 0.3; }
-  .lineas { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-  .lineas .n { min-width: 26px; text-align: center; font-weight: 700; font-size: .95rem; }
-  .lineas .btn-accion { padding: 2px 8px; }
-  .nombre-camp { font-weight: 600; color: var(--text-primary); }
-  .sub { font-size: .74rem; color: var(--text-secondary); }
-  .barra { height: 5px; background: var(--n-100, #eee); border-radius: 3px; overflow: hidden; min-width: 90px; }
-  .barra > div { height: 100%; background: var(--success, #28a745); }
-  tr.trabajando { opacity: .55; pointer-events: none; }
-  .badge-app { background: var(--primary); color: #fff; font-size: .65rem; margin-left: 4px; vertical-align: middle; }
+  .eq { display: grid; gap: var(--sp-4); color: var(--text); font-size: var(--fs-md); }
+  .eq .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- Franja de indicadores (como Performance) ---------- */
+  .eq .kpis { display: grid; grid-template-columns: minmax(280px, 1.6fr) repeat(4, minmax(140px, 1fr)); gap: var(--sp-3);
+    padding: var(--sp-4); border-radius: var(--r-lg);
+    background: linear-gradient(135deg, var(--n-950) 0%, color-mix(in srgb, var(--acento, #6941c6) 30%, var(--n-950)) 55%,
+                color-mix(in srgb, var(--acento, #6941c6) 70%, var(--n-950)) 100%); }
+  @media (max-width: 1100px) { .eq .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .eq .kpi.lineas-kpi { grid-column: 1 / -1; } }
+  .eq .kpi { background: var(--surface); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: 4px;
+    justify-content: flex-start; box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45); position: relative; }
+  .eq .kpi .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-semibold); display: flex; gap: 6px; align-items: center; }
+  .eq .kpi .val { font-size: 30px; line-height: 34px; font-weight: 800; }
+  .eq .kpi .val small { font-size: var(--fs-md); color: var(--text-3); font-weight: var(--fw-semibold); }
+  .eq .kpi .pie { font-size: var(--fs-xs); color: var(--text-3); }
+  .eq .kpi.kc { cursor: pointer; box-shadow: inset 0 3px 0 var(--c), 0 6px 16px -6px rgba(0, 0, 0, .45); transition: transform var(--dur-fast, .12s); }
+  .eq .kpi.kc:hover { transform: translateY(-2px); }
+  .eq .kpi.kc .val { color: var(--c); }
+  .eq .kpi.kc.on { outline: 2px solid var(--c); outline-offset: 2px; }
+  .eq .medidor { height: 10px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; }
+  .eq .medidor > div { height: 100%; border-radius: var(--r-pill); background: var(--success-fg); transition: width .4s var(--ease-out, ease); }
+  .eq .medidor.warn > div { background: var(--warning-fg); }
+  .eq .medidor.crit > div { background: var(--danger-fg); }
+  .eq .kpi.lineas-kpi.crit { box-shadow: inset 0 3px 0 var(--danger-fg), 0 6px 16px -6px rgba(0, 0, 0, .45); }
+  .eq .kpi.lineas-kpi.crit .val { color: var(--danger-fg); }
+  .eq .kpi.lineas-kpi.warn .val { color: var(--warning-fg); }
+
+  .eq .alerta { display: none; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md);
+    border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger-fg); font-weight: var(--fw-semibold); }
+  .eq .alerta.warn { border-color: var(--warning-border); background: var(--warning-bg); color: var(--warning-fg); }
+  .eq .alerta i { font-size: 18px; }
+  .eq .nota-cal { font-size: var(--fs-xs); color: var(--warning-fg); }
+  .eq .nota-cal:empty { display: none; }
+
+  /* ---------- Panel principal ---------- */
+  .eq .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sm); }
+  .eq .toolbar { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; justify-content: space-between;
+    padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .eq .grupo-f { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: flex-end; }
+  .eq .campo { display: grid; gap: 3px; }
+  .eq .campo label { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-medium, 500); margin: 0; }
+  .eq .campo input, .eq .campo select { font: inherit; font-size: var(--fs-sm); height: var(--control-h-sm, 32px); padding: 0 var(--sp-2);
+    border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: var(--text); }
+  .eq .campo input:focus-visible, .eq .campo select:focus-visible, .eq button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+  .eq .buscar { position: relative; }
+  .eq .buscar i { position: absolute; left: 9px; bottom: 9px; color: var(--text-3); font-size: 12px; }
+  .eq .buscar input { padding-left: 28px; width: 200px; }
+  .eq .btn-buscar { height: var(--control-h-sm, 32px); border-radius: var(--r-md); border: 1px solid var(--primary-600); background: var(--primary-600);
+    color: var(--text-on-primary, #fff); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); padding: 0 var(--sp-3); cursor: pointer;
+    display: inline-flex; gap: 6px; align-items: center; }
+  .eq .btn-buscar:hover { background: var(--primary-700); }
+  .eq .interruptor { display: inline-flex; gap: 6px; align-items: center; font-size: var(--fs-sm); color: var(--text-2); height: var(--control-h-sm, 32px); cursor: pointer; }
+
+  /* Operaciones como pestañas de color */
+  .eq .ops { display: flex; gap: 2px; padding: 0 var(--sp-4); border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .eq .ops button { font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); background: none; border: 0; cursor: pointer;
+    padding: 10px 12px; color: var(--text-2); border-bottom: 3px solid transparent; white-space: nowrap; display: inline-flex; gap: 8px; align-items: center; }
+  .eq .ops button .pt { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .eq .ops button .ct { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); background: var(--n-100); border-radius: var(--r-pill); padding: 0 7px; }
+  .eq .ops button:hover { color: var(--text); }
+  .eq .ops button.on { color: var(--c); border-bottom-color: var(--c); }
+  .eq .ops button.on .ct { background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
+
+  /* Tabla */
+  .eq .tabla-wrap { overflow: auto; max-height: calc(100vh - 220px); }
+  .eq table { width: max-content; min-width: 0; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
+  .eq thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold);
+    text-transform: uppercase; letter-spacing: .04em; padding: 10px 12px; border-bottom: 1px solid var(--border-strong); text-align: left; white-space: nowrap; }
+  .eq tbody td { padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; background: var(--surface); text-align: left; }
+  .eq thead th, .eq tbody td, .eq tbody td * { text-align: left !important; }
+  .eq .kpi, .eq .kpi * { text-align: left !important; }
+  .eq .kpi .val { margin: 2px 0; }
+  .eq .avance { display: grid; gap: 3px; width: 210px; }
+  .eq .avance .fila { display: flex; align-items: center; gap: 8px; }
+  .eq .avance .fila b { min-width: 38px; }
+  .eq .vig { white-space: nowrap; }
+  .eq tbody tr td:first-child { box-shadow: inset 4px 0 0 var(--cal, transparent); padding-left: 16px; }
+  .eq tbody tr:hover td { background: var(--n-50); }
+  .eq tr.trabajando td { opacity: .45; pointer-events: none; }
+  .eq .nombre { font-weight: 700; color: var(--text); line-height: 1.3; }
+  .eq .sub { font-size: var(--fs-xs); color: var(--text-3); line-height: 1.4; }
+  .eq .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 6px; font-size: var(--fs-xs); color: var(--text-2); }
+  .eq .meta i { color: var(--text-3); margin-right: 3px; }
+  .eq .etiquetas { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; }
+  .eq .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: var(--r-pill);
+    color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); white-space: nowrap; }
+  .eq .chip .pt { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+  .eq .estado { display: inline-flex; align-items: center; gap: 6px; font-weight: var(--fw-semibold); white-space: nowrap; color: var(--text); }
+  .eq .estado .pt { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .eq .estado.vivo .pt { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 25%, transparent); }
+  .eq .cal { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: var(--fs-xs); letter-spacing: .02em; text-transform: uppercase;
+    padding: 3px 10px; border-radius: var(--r-pill); color: #fff; background: var(--c); white-space: nowrap; }
+  .eq .cal.suave { color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); }
+  .eq .metrica { margin-top: 5px; font-size: var(--fs-xs); color: var(--text-2); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; max-width: 240px; }
+  .eq .metrica b { font-size: var(--fs-sm); color: var(--text); }
+  .eq .metrica .vs { color: var(--text-3); }
+  .eq .metrica .dif { font-weight: 700; font-size: 11px; padding: 0 6px; border-radius: var(--r-pill); }
+  .eq td.col-lin { width: auto; }
+  .eq td.col-camp { width: 380px; max-width: 380px; }
+  .eq td.col-cal { width: 230px; }
+  .eq .stepper { display: inline-flex; width: max-content; align-items: stretch; border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; height: 30px; }
+  .eq .stepper button { width: 30px; flex: none; padding: 0; border: 0; background: var(--surface-2); color: var(--text-2); cursor: pointer; font-size: 11px; }
+  .eq .stepper button:hover { background: var(--primary-50); color: var(--primary-600); }
+  .eq .stepper input { width: 40px !important; min-width: 0 !important; height: 100% !important; padding: 0 !important; border-radius: 0 !important; border: 0; border-left: 1px solid var(--border); border-right: 1px solid var(--border); text-align: center;
+    font: inherit; font-size: var(--fs-sm); color: var(--text); -moz-appearance: textfield; }
+  .eq .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; }
+  .eq .lin { display: flex; gap: 10px; align-items: center; }
+  .eq .lin .n { font-size: 20px; font-weight: 800; line-height: 1; min-width: 34px; display: grid; justify-items: center; }
+  .eq .lin .n small { font-size: 10px; color: var(--text-3); font-weight: var(--fw-semibold); margin: 2px 0 0; letter-spacing: .03em; text-transform: uppercase; }
+  .eq .avance .barra { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; flex: 1; min-width: 90px; }
+  .eq .avance .barra > div { height: 100%; border-radius: var(--r-pill); background: var(--primary-500); }
+  .eq .herr { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+  .eq .herr button { width: 32px; height: 30px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-2); cursor: pointer; font-size: 13px; position: relative; }
+  .eq .herr button:hover { background: var(--primary-50); color: var(--primary-600); }
+  .eq .herr button.peligro:hover { background: var(--danger-bg); color: var(--danger-fg); }
+  .eq .herr button.pausar { color: var(--warning-fg); }
+  .eq .herr button.reanudar { color: var(--success-fg); }
+  .eq .herr .div { width: 1px; background: var(--border); margin: 4px 2px; }
+  .eq .vacio { text-align: center; padding: 56px 20px; color: var(--text-3); }
+  .eq .vacio i { font-size: 34px; display: block; margin-bottom: 12px; opacity: .35; }
+  .eq details.leyenda { font-size: var(--fs-xs); color: var(--text-3); }
+  .eq details.leyenda summary { cursor: pointer; color: var(--text-2); font-weight: var(--fw-semibold); }
+  .eq details.leyenda p { margin: 6px 0 0; max-width: 1000px; line-height: 1.5; }
 </style>
 {% endblock %}
 
 {% block content %}
-
 <div id="smsToastArea"></div>
 
-<div class="table-card">
-  <div class="card-header">
-    <h3><i class="fas fa-list-ul"></i> Campañas en EstaQ</h3>
-    <div class="filter-bar">
-      <div><label for="desde">Desde</label><input type="date" id="desde"></div>
-      <div><label for="hasta">Hasta</label><input type="date" id="hasta"></div>
-      <div><label for="estado">Estado</label>
-        <select id="estado">
-          <option value="">Todos</option>
-          {% for valor, texto in estados.items() %}<option value="{{ valor }}">{{ texto }}</option>{% endfor %}
-        </select></div>
-      <button class="btn btn-outline-secondary btn-sm" id="btnBuscar"><i class="fas fa-search"></i> Buscar en EstaQ</button>
-      <div><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
-      <div><label for="texto">Nombre o ID</label><input type="search" id="texto" placeholder="Buscar..."></div>
-      <div><label for="usuario">Responsable</label>
-        <input id="usuario" placeholder="Tu nombre" value="{{ session.get('user', '') }}" style="width:140px;"></div>
-    </div>
-  </div>
-  <div class="resumen" id="resumen"></div>
-  <div class="card-body" id="lista">
-    <div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Leyendo campañas de EstaQ...</p></div>
-  </div>
-</div>
-<p class="sub" style="margin-top:8px;">Sin fechas se ven las campañas que EstaQ muestra hoy (las de hoy y las vigentes).
-  Las acciones son las mismas del listado de EstaQ y quedan en el log con el responsable.</p>
+<div class="eq">
+  <div class="kpis" id="kpis"></div>
+  <div class="alerta" id="alertaLineas"><i class="fas fa-triangle-exclamation"></i><span id="alertaTexto"></span></div>
+  <div class="nota-cal" id="avisoCal"></div>
 
+  <div class="panel">
+    <div class="toolbar">
+      <div class="grupo-f" title="Estos filtros se buscan en EstaQ">
+        <div class="campo"><label for="desde">Desde</label><input type="date" id="desde"></div>
+        <div class="campo"><label for="hasta">Hasta</label><input type="date" id="hasta"></div>
+        <div class="campo"><label for="estado">Estado</label>
+          <select id="estado"><option value="">Todos</option>
+            {% for valor, texto in estados.items() %}<option value="{{ valor }}">{{ texto }}</option>{% endfor %}
+          </select></div>
+        <button type="button" class="btn-buscar" id="btnBuscar"><i class="fas fa-rotate"></i> Buscar en EstaQ</button>
+      </div>
+      <div class="grupo-f">
+        <div class="campo buscar"><label for="texto">Campaña</label><i class="fas fa-search"></i><input type="search" id="texto" placeholder="Nombre o ID"></div>
+        <div class="campo"><label for="fTipo">Tipo de campaña</label><select id="fTipo"><option value="">Todos</option></select></div>
+        <div class="campo"><label for="fCal">Calificación</label><select id="fCal"></select></div>
+        <div class="campo"><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
+        <div class="campo"><label for="usuario">Responsable</label>
+          <input id="usuario" placeholder="Tu nombre" value="{{ session.get('user', '') }}" style="width:140px;"></div>
+        <label class="interruptor"><input type="checkbox" id="verLogueo"> Logueos</label>
+      </div>
+    </div>
+    <div class="ops" id="ops"></div>
+    <div class="tabla-wrap" id="lista"><div class="vacio"><i class="fas fa-spinner fa-spin"></i>Leyendo campañas de EstaQ…</div></div>
+  </div>
+
+  <details class="leyenda"><summary>Cómo se califica cada campaña</summary>
+    <p>Con las mismas reglas del informe del marcador: cada campaña del día se compara con las de su <b>tipo</b> (Predictivo · Contacto,
+    Predictivo · Localización, IVR Audio, IVR doble/triple vía, Cola) de todas las operaciones. El predictivo y la doble/triple vía se miden
+    por <b>contacto</b> (contactos efectivos ÷ registros); el IVR Audio y Cola, por <b>contestación</b> (contestados ÷ marcados).
+    <b>Reforzar</b>: rinde claramente más que su tipo · <b>Mantener</b>: como su tipo · <b>Revisar</b>: por debajo · <b>Mover ya</b>: menos de la
+    mitad que su tipo · <b>Esperar</b>: muy poco tiempo o pocos marcados para calificar. La operación es la de la mayoría de sus clientes en la
+    intradía. Las llamadas tardan ~30 min en llegar a BigQuery. Sin fechas se ven las campañas que EstaQ muestra hoy. Las campañas de tipo
+    Agente son de logueo de asesores y se ocultan salvo que marques "Logueos".</p>
+  </details>
+</div>
 {% endblock %}
 
 {% block extra_js %}
 <script>
 (function() {
   'use strict';
-
-  const lista = document.getElementById('lista');
-  const resumen = document.getElementById('resumen');
   const el = id => document.getElementById(id);
-  let campanas = [];
-  let filtrosUsados = {};
-  let ocupado = 0;  // acciones en curso: no se refresca solo mientras tanto
+  const lista = el('lista');
+  let D = { campanas: [] }, filtrosUsados = {}, ocupado = 0, opSel = '', calSel = '';
 
-  const ESTADOS = {
-    'En ejecución': 'badge-primary', 'Pausada': 'badge-warning', 'Programada': 'badge-info',
-    'Terminada': 'badge-secondary', 'Terminada por fecha': 'badge-secondary',
+  const COLOR_OP = { DIGITAL: '#1570ef', SATELITES: '#6938ef', MANTENIMIENTO: '#039855', RBK: '#dc6803',
+                     JURIDICO: '#3e4784', RECAUDO: '#c11574', OTROS: '#667085', 'SIN DATOS': '#98a2b3', LOGUEO: '#98a2b3' };
+  const ORDEN_OP = ['DIGITAL', 'SATELITES', 'MANTENIMIENTO', 'RBK', 'JURIDICO', 'RECAUDO', 'OTROS', 'SIN DATOS', 'LOGUEO'];
+  const CAL = {
+    'Mover ya': { c: '#d92d20', i: 'fa-circle-exclamation', orden: 0, fuerte: true },
+    'Revisar': { c: '#dc6803', i: 'fa-triangle-exclamation', orden: 1, fuerte: true },
+    'Mantener': { c: '#1570ef', i: 'fa-circle-check', orden: 2 },
+    'Reforzar': { c: '#039855', i: 'fa-arrow-trend-up', orden: 3, fuerte: true },
+    'Esperar': { c: '#667085', i: 'fa-hourglass-half', orden: 4 },
+    'Sin llamadas': { c: '#98a2b3', i: 'fa-phone-slash', orden: 5 },
+    'Sin datos': { c: '#98a2b3', i: 'fa-circle-question', orden: 6 },
   };
+  const NOMBRE_TIPO = { Predictivo: 'Predictivo', Audio: 'IVR Audio', ColaOpcion: 'IVR doble/triple vía', Cola: 'Cola', Agente: 'Agente (logueo)' };
+  const EST = { 'En ejecución': '#067647', 'Pausada': '#b54708', 'Programada': '#6938ef', 'Terminada': '#98a3af', 'Terminada por fecha': '#98a3af' };
+
+  const nf = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : Number(n).toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pct = v => v == null ? '–' : nf(v * 100, 1) + '%';
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const fechaCorta = f => f && f.length >= 10 ? `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}` + (f.slice(0, 4) !== String(new Date().getFullYear()) ? ' ' + f.slice(0, 4) : '') : '–';
+  const horaCorta = h => (h || '').replace(/(\d{2}:\d{2}):\d{2}/g, '$1').replace(/\s*-\s*/, '–');
+  const calDe = c => c.calificacion ? (c.calificacion.activa ? c.calificacion.accion : 'Sin llamadas') : 'Sin datos';
 
   try { el('usuario').value = el('usuario').value || localStorage.getItem('ivr_responsable') || ''; } catch (e) {}
-  el('usuario').addEventListener('change', () => {
-    try { localStorage.setItem('ivr_responsable', el('usuario').value.trim()); } catch (e) {}
-  });
+  el('usuario').addEventListener('change', () => { try { localStorage.setItem('ivr_responsable', el('usuario').value.trim()); } catch (e) {} });
 
   function showToast(message, type) {
-    const area = document.getElementById('smsToastArea');
     const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
-    const toast = document.createElement('div');
-    toast.className = 'sms-toast ' + (type || 'info');
-    toast.innerHTML = `<span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span>
-      <div class="content"></div><button class="close-btn" onclick="this.parentElement.remove()">&times;</button>`;
-    toast.querySelector('.content').textContent = message;
-    area.appendChild(toast);
-    setTimeout(() => toast.remove(), 7000);
+    const t = document.createElement('div');
+    t.className = 'sms-toast ' + (type || 'info');
+    t.innerHTML = `<span class="icon"><i class="fas ${icons[type] || icons.info}"></i></span><div class="content"></div><button class="close-btn">&times;</button>`;
+    t.querySelector('.content').textContent = message;
+    t.querySelector('.close-btn').addEventListener('click', () => t.remove());
+    el('smsToastArea').appendChild(t);
+    setTimeout(() => t.remove(), 8000);
   }
 
   async function leerJson(resp) {
     const texto = await resp.text();
-    try { return JSON.parse(texto); }
-    catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}). Revisa la consola de la app.`); }
+    try { return JSON.parse(texto); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}). Revisa la consola de la app.`); }
   }
 
-  function nodo(tag, clase, texto) {
-    const n = document.createElement(tag);
-    if (clase) n.className = clase;
-    if (texto !== undefined && texto !== null) n.textContent = texto;
-    return n;
-  }
-
-  function boton(icono, texto, clase, titulo, accion) {
-    const b = nodo('button', 'btn-accion' + (clase ? ' ' + clase : ''));
-    b.type = 'button';
-    b.title = titulo || texto || '';
-    b.innerHTML = `<i class="fas ${icono}"></i>`;
-    if (texto) b.appendChild(document.createTextNode(' ' + texto));
-    b.addEventListener('click', accion);
-    return b;
-  }
-
+  /* ---------- filtros ---------- */
+  const visibles = () => D.campanas.filter(c => el('verLogueo').checked || opSel === 'LOGUEO' || c.operacion !== 'LOGUEO');
   function filtradas() {
-    const creador = el('creador').value;
-    const q = el('texto').value.trim().toUpperCase();
-    return campanas.filter(c => (!creador || c.creador === creador)
-      && (!q || c.nombre.toUpperCase().includes(q) || c.id.includes(q)));
+    const creador = el('creador').value, tipo = el('fTipo').value, q = el('texto').value.trim().toUpperCase();
+    return visibles().filter(c => (!opSel || c.operacion === opSel) && (!calSel || calDe(c) === calSel) && (!tipo || c.tipo === tipo)
+      && (!creador || c.creador === creador) && (!q || c.nombre.toUpperCase().includes(q) || c.id.includes(q)));
   }
 
-  function pintarResumen(filas) {
-    const ejecucion = filas.filter(c => c.estado === 'En ejecución');
-    const lineas = ejecucion.reduce((s, c) => s + (c.lineas || 0), 0);
-    const pausadas = filas.filter(c => c.estado === 'Pausada').length;
-    resumen.innerHTML = '';
-    [['Campañas', filas.length], ['En ejecución', ejecucion.length], ['Líneas en ejecución', lineas],
-     ['Pausadas', pausadas], ['Del aplicativo', filas.filter(c => c.aplicativo).length]].forEach(([t, v]) => {
-      const s = nodo('span', '', t + ': ');
-      s.appendChild(nodo('b', '', v));
-      resumen.appendChild(s);
-    });
+  function pintarOps() {
+    const base = visibles(), conteo = {};
+    base.forEach(c => { conteo[c.operacion] = (conteo[c.operacion] || 0) + 1; });
+    const ops = ORDEN_OP.filter(o => conteo[o]);
+    el('ops').innerHTML = `<button type="button" data-o="" class="${opSel ? '' : 'on'}" style="--c:var(--text)">Todas <span class="ct">${nf(base.length)}</span></button>` +
+      ops.map(o => `<button type="button" data-o="${esc(o)}" class="${o === opSel ? 'on' : ''}" style="--c:${COLOR_OP[o]}">
+        <span class="pt"></span>${esc(o.charAt(0) + o.slice(1).toLowerCase())} <span class="ct">${nf(conteo[o])}</span></button>`).join('');
+    el('ops').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { opSel = b.dataset.o; pintar(); }));
+  }
+
+  function llenarSelects() {
+    const cr = el('creador'), actual = cr.value;
+    const nombres = [...new Set(D.campanas.map(c => c.creador).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    cr.innerHTML = '<option value="">Todos</option>' + nombres.map(n => `<option value="${esc(n)}">${esc(n)} (${D.campanas.filter(c => c.creador === n).length})</option>`).join('');
+    if (nombres.includes(actual)) cr.value = actual;
+    const ft = el('fTipo'), tipoActual = ft.value;
+    const tipos = [...new Set(D.campanas.map(c => c.tipo).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    ft.innerHTML = '<option value="">Todos</option>' + tipos.map(t => `<option value="${esc(t)}">${esc(NOMBRE_TIPO[t] || t)} (${D.campanas.filter(c => c.tipo === t).length})</option>`).join('');
+    if (tipos.includes(tipoActual)) ft.value = tipoActual;
+    el('fCal').innerHTML = '<option value="">Todas</option>' + Object.keys(CAL).map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('');
+    el('fCal').value = calSel;
+  }
+
+  /* ---------- franja de indicadores y alerta de líneas ---------- */
+  function pintarKpis() {
+    const lim = D.limite_lineas || 300, lin = D.lineas_ejecucion || 0;
+    const ejec = D.campanas.filter(c => c.estado === 'En ejecución' && c.operacion !== 'LOGUEO').length;
+    const frac = lin / lim, clase = frac > 1 ? 'crit' : frac >= 0.9 ? 'warn' : '';
+    const conteo = {};
+    D.campanas.filter(c => c.estado === 'En ejecución').forEach(c => { const k = calDe(c); conteo[k] = (conteo[k] || 0) + 1; });
+    const sub = { 'Mover ya': 'menos de la mitad que su tipo', 'Revisar': 'por debajo de su tipo', 'Mantener': 'como su tipo', 'Reforzar': 'por encima de su tipo' };
+    el('kpis').innerHTML = `
+      <div class="kpi lineas-kpi ${clase}"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas simultáneas en ejecución</span>
+        <span class="val num">${nf(lin)} <small>/ ${nf(lim)}</small></span>
+        <div class="medidor ${clase}"><div style="width:${Math.min(100, frac * 100).toFixed(1)}%"></div></div>
+        <span class="pie">${nf(ejec)} campañas marcando · quedan ${nf(Math.max(0, lim - lin))} líneas antes del tope</span></div>` +
+      ['Mover ya', 'Revisar', 'Mantener', 'Reforzar'].map(k => `
+      <div class="kpi kc ${calSel === k ? 'on' : ''}" data-k="${k}" style="--c:${CAL[k].c}" title="Clic para ver solo estas" role="button" tabindex="0">
+        <span class="lbl"><i class="fas ${CAL[k].i}" style="color:${CAL[k].c}"></i> ${k}</span>
+        <span class="val num">${nf(conteo[k] || 0)}</span><span class="pie">en ejecución · ${sub[k]}</span></div>`).join('');
+    el('kpis').querySelectorAll('.kpi.kc').forEach(t => t.addEventListener('click', () => {
+      calSel = calSel === t.dataset.k ? '' : t.dataset.k; el('fCal').value = calSel; pintar();
+    }));
+    const a = el('alertaLineas');
+    if (frac > 1) {
+      a.className = 'alerta'; a.style.display = 'flex';
+      el('alertaTexto').textContent = `Hay ${nf(lin)} líneas simultáneas en ejecución: se pasó del tope de ${nf(lim)}. Baja líneas o pausa las campañas en "Mover ya".`;
+    } else if (frac >= 0.9) {
+      a.className = 'alerta warn'; a.style.display = 'flex';
+      el('alertaTexto').textContent = `Hay ${nf(lin)} líneas simultáneas en ejecución: cerca del tope de ${nf(lim)}.`;
+    } else a.style.display = 'none';
+    el('avisoCal').textContent = D.aviso_calificacion || '';
+  }
+
+  /* ---------- tabla ---------- */
+  function celdaCalificacion(c) {
+    const k = calDe(c), q = c.calificacion, conf = CAL[k];
+    let met = '';
+    if (q && q.valor != null && q.referencia) {
+      const dif = q.valor - q.referencia;
+      met = `<div class="metrica"><span>${q.mide === 'Contacto' ? 'Contacto' : 'Contesta'}</span><b class="num">${pct(q.valor)}</b>
+        <span class="dif num" style="color:${dif >= 0 ? 'var(--success-fg)' : 'var(--danger-fg)'};background:${dif >= 0 ? 'var(--success-bg)' : 'var(--danger-bg)'}">${dif >= 0 ? '▲' : '▼'} ${nf(Math.abs(dif) * 100, 1)} pts</span></div>
+        <div class="sub">su tipo: ${pct(q.referencia)}</div>`;
+    } else if (q) met = `<div class="metrica">${esc(q.que_hacer)}</div>`;
+    else met = '<div class="metrica">Sin llamadas de hoy en BigQuery</div>';
+    return `<td class="col-cal" title="${esc(q ? q.que_hacer : 'La campaña no tiene llamadas de hoy en BigQuery (llegan ~30 min tarde).')}">
+      <span class="cal ${conf.fuerte ? '' : 'suave'}" style="--c:${conf.c}"><i class="fas ${conf.i}"></i>${esc(k)}</span>${met}</td>`;
   }
 
   function fila(c) {
-    const tr = nodo('tr');
-    tr.dataset.id = c.id;
-
-    tr.appendChild(nodo('td', '', '#' + c.id));
-
-    const tdNombre = nodo('td');
-    const nombre = nodo('div', 'nombre-camp', c.nombre);
-    if (c.aplicativo) nombre.appendChild(nodo('span', 'badge badge-app', 'Aplicativo'));
-    tdNombre.appendChild(nombre);
-    tdNombre.appendChild(nodo('div', 'sub', [c.tipo, c.modo].filter(Boolean).join(' · ')));
-    tr.appendChild(tdNombre);
-
-    tr.appendChild(nodo('td', '', c.creador || '—'));
-
-    const tdVig = nodo('td');
-    tdVig.appendChild(nodo('div', '', c.inicio === c.fin ? c.inicio : `${c.inicio} a ${c.fin}`));
-    tdVig.appendChild(nodo('div', 'sub', c.horario));
-    tr.appendChild(tdVig);
-
-    const tdLin = nodo('td');
-    const lin = nodo('div', 'lineas');
-    if (c.acciones.bajar) lin.appendChild(boton('fa-minus', '', '', 'Bajar una línea', () => accion(c, 'bajar')));
-    lin.appendChild(nodo('span', 'n', c.lineas ?? '—'));
-    if (c.acciones.subir) lin.appendChild(boton('fa-plus', '', '', 'Subir una línea', () => accion(c, 'subir')));
-    tdLin.appendChild(lin);
-    tr.appendChild(tdLin);
-
-    const tdEst = nodo('td');
-    tdEst.appendChild(nodo('span', 'badge ' + (ESTADOS[c.estado] || 'badge-secondary'), c.estado || '—'));
-    if (c.duracion) tdEst.appendChild(nodo('div', 'sub', c.duracion));
-    tr.appendChild(tdEst);
-
-    const tdProg = nodo('td');
-    if (c.progreso) {
-      const [hechos, total] = c.progreso;
-      const pct = total ? Math.round(100 * hechos / total) : 0;
-      tdProg.appendChild(nodo('div', 'sub', `${hechos.toLocaleString('es-CO')} / ${total.toLocaleString('es-CO')} (${pct}%)`));
-      const barra = nodo('div', 'barra');
-      const relleno = nodo('div');
-      relleno.style.width = Math.min(pct, 100) + '%';
-      barra.appendChild(relleno);
-      tdProg.appendChild(barra);
-    } else {
-      tdProg.textContent = '—';
-    }
-    tr.appendChild(tdProg);
-
-    tr.appendChild(nodo('td', '', c.reintentos ? `${c.reintentos[0]} / ${c.reintentos[1]}` : '—'));
-    tr.appendChild(nodo('td', '', c.destino || '—'));
-    tr.appendChild(nodo('td', 'sub', c.motor || '—'));
-
-    const tdAcc = nodo('td');
-    const acciones = nodo('div', 'acciones-fila');
-    if (c.acciones.pausa) {
-      const pausar = c.acciones.pausa_titulo === 'Pausar';
-      acciones.appendChild(boton(pausar ? 'fa-pause' : 'fa-play', c.acciones.pausa_titulo || 'Pausa', '',
-        '', () => accion(c, 'pausa')));
-    }
-    if (c.acciones.borrar) acciones.appendChild(boton('fa-trash', 'Borrar', 'peligro', 'Borrar la campaña y sus teléfonos', () => borrar(c)));
-    tdAcc.appendChild(acciones);
-    tr.appendChild(tdAcc);
-    return tr;
+    const k = calDe(c), q = c.calificacion || {};
+    const colorOp = COLOR_OP[c.operacion] || '#98a2b3';
+    const plural = (n, uno, varios) => n ? `${nf(n)} ${n === 1 ? uno : varios}` : '';
+    const extra = [plural(q.efectivos, 'contacto', 'contactos'), plural(q.acuerdos, 'acuerdo', 'acuerdos'),
+                   plural(q.positivos_ivr, 'positivo', 'positivos')].filter(Boolean).join(' · ');
+    const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
+      return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
+        <div class="sub num">${nf(h)} de ${nf(t)} registros</div>${extra ? `<div class="sub">${extra}</div>` : ''}</div>`; })()
+      : (extra ? `<div class="sub">${extra}</div>` : '<span class="sub">–</span>');
+    const pausar = c.acciones.pausa_titulo === 'Pausar';
+    const colorEst = EST[c.estado] || '#98a3af';
+    return `<tr data-id="${esc(c.id)}" style="--cal:${CAL[k].c}">
+      <td class="col-camp">
+        <div class="nombre" title="Creada por ${esc(c.creador || 'sin dato')}">${esc(c.nombre)}</div>
+        <div class="sub">#${esc(c.id)} · ${esc([c.tipo, c.modo].filter(Boolean).join(' · '))}${c.destino ? ' · ' + esc(c.destino) : ''}</div>
+        <div class="meta"><span class="estado ${c.estado === 'En ejecución' ? 'vivo' : ''}" style="--c:${colorEst}"><span class="pt"></span>${esc(c.estado || '–')}${c.duracion ? ` <span class="sub">· ${esc(c.duracion)}</span>` : ''}</span>
+          <span class="num"><i class="far fa-calendar"></i>${c.inicio === c.fin ? fechaCorta(c.inicio) : fechaCorta(c.inicio) + ' → ' + fechaCorta(c.fin)} · ${esc(horaCorta(c.horario))}</span></div>
+        <div class="etiquetas"><span class="chip" style="--c:${colorOp}"><span class="pt"></span>${esc(c.operacion)}</span>
+          ${q.grupo ? `<span class="chip" style="--c:var(--text-3)">${esc(q.grupo)}</span>` : ''}
+          ${c.aplicativo ? '<span class="chip" style="--c:var(--primary-600)"><i class="fas fa-bolt"></i>Aplicativo</span>' : ''}</div></td>
+      ${celdaCalificacion(c)}
+      <td class="col-lin"><div class="lin"><span class="n num">${nf(c.lineas)}<small>líneas</small></span>
+        ${c.acciones.subir || c.acciones.bajar ? `<div class="stepper">
+          <button type="button" data-a="bajar" title="Bajar la cantidad indicada" ${c.acciones.bajar ? '' : 'disabled'}><i class="fas fa-minus"></i></button>
+          <input type="number" min="1" max="${D.max_lineas_clic || 50}" value="1" class="cant num" title="Cuántas líneas subir o bajar">
+          <button type="button" data-a="subir" title="Subir la cantidad indicada" ${c.acciones.subir ? '' : 'disabled'}><i class="fas fa-plus"></i></button></div>` : ''}</div></td>
+      <td>${avance}</td>
+      <td><div class="herr">
+        ${c.acciones.pausa ? `<button type="button" data-a="pausa" class="${pausar ? 'pausar' : 'reanudar'}" title="${esc(c.acciones.pausa_titulo)}"><i class="fas ${pausar ? 'fa-pause' : 'fa-play'}"></i></button><span class="div"></span>` : ''}
+        <button type="button" data-a="positivos" title="Descargar positivos (Excel)"><i class="fas fa-file-arrow-down"></i></button>
+        <button type="button" data-a="cambiar" title="Cambiar registros (borra la base y carga una nueva)"><i class="fas fa-right-left"></i></button>
+        <button type="button" data-a="editar" title="Editar en EstaQ (horario, fechas…)"><i class="fas fa-pen-to-square"></i></button>
+        ${c.acciones.borrar ? `<span class="div"></span><button type="button" data-a="borrar" class="peligro" title="Borrar la campaña"><i class="fas fa-trash-can"></i></button>` : ''}
+      </div></td></tr>`;
   }
 
   function pintar() {
-    const filas = filtradas();
-    pintarResumen(filas);
-    if (!filas.length) {
-      lista.innerHTML = '<div class="empty-state"><i class="fas fa-phone-slash"></i><p>No hay campañas con esos filtros.</p></div>';
-      return;
-    }
-    const tabla = nodo('table', 'table');
-    tabla.innerHTML = `<thead><tr><th>ID</th><th>Campaña</th><th>Creada por</th><th>Vigencia</th><th>Líneas</th>
-      <th>Estado</th><th>Progreso</th><th>Reintentos</th><th>Destino</th><th>Motor</th><th>Acciones</th></tr></thead>`;
-    const tbody = nodo('tbody');
-    filas.forEach(c => tbody.appendChild(fila(c)));
-    tabla.appendChild(tbody);
-    lista.innerHTML = '';
-    lista.appendChild(tabla);
-  }
-
-  function llenarCreadores() {
-    const sel = el('creador');
-    const actual = sel.value;
-    const nombres = [...new Set(campanas.map(c => c.creador).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    sel.innerHTML = '<option value="">Todos</option>';
-    nombres.forEach(n => {
-      const o = nodo('option', '', `${n} (${campanas.filter(c => c.creador === n).length})`);
-      o.value = n;
-      sel.appendChild(o);
+    pintarKpis(); pintarOps();
+    const filas = filtradas().sort((a, b) => (ORDEN_OP.indexOf(a.operacion) - ORDEN_OP.indexOf(b.operacion))
+      || ((a.estado === 'En ejecución' ? 0 : 1) - (b.estado === 'En ejecución' ? 0 : 1))
+      || (CAL[calDe(a)].orden - CAL[calDe(b)].orden) || ((b.lineas || 0) - (a.lineas || 0)));
+    if (!filas.length) { lista.innerHTML = '<div class="vacio"><i class="fas fa-phone-slash"></i>No hay campañas con esos filtros.</div>'; return; }
+    lista.innerHTML = `<table><thead><tr><th>Campaña</th><th>Cómo va vs su tipo</th><th>Líneas</th>
+      <th>Avance</th><th>Acciones</th></tr></thead><tbody>${filas.map(fila).join('')}</tbody></table>`;
+    lista.querySelectorAll('tbody tr').forEach(tr => {
+      const c = D.campanas.find(x => x.id === tr.dataset.id);
+      tr.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => ejecutar(c, b.dataset.a, tr)));
     });
-    if (nombres.includes(actual)) sel.value = actual;
   }
 
   async function cargar(silencioso) {
     if (ocupado) return;
     const filtros = { desde: el('desde').value, hasta: el('hasta').value, estado: el('estado').value };
-    if (!silencioso) {
-      lista.innerHTML = '<div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Leyendo campañas de EstaQ...</p></div>';
-    }
+    if (!silencioso) lista.innerHTML = '<div class="vacio"><i class="fas fa-spinner fa-spin"></i>Leyendo campañas de EstaQ y su calificación…</div>';
     try {
       const data = await leerJson(await fetch('/api/ivr/estaq/campanas?' + new URLSearchParams(filtros)));
       if (!data.success) throw new Error(data.message || 'No se pudo leer el listado de EstaQ');
-      if (ocupado) return;  // empezó una acción mientras se leía: su respuesta manda
-      campanas = data.campanas;
-      filtrosUsados = filtros;
-      llenarCreadores();
-      pintar();
+      if (ocupado) return;
+      D = data; filtrosUsados = filtros;
+      llenarSelects(); pintar();
     } catch (err) {
       if (silencioso) { showToast(err.message, 'danger'); return; }
-      lista.innerHTML = '';
-      lista.appendChild(nodo('div', 'empty-state', '❌ ' + err.message));
+      lista.innerHTML = `<div class="vacio"><i class="fas fa-plug-circle-xmark"></i>${esc(err.message)}</div>`;
     }
+  }
+
+  /* ---------- acciones ---------- */
+  function ejecutar(c, tipo, tr) {
+    if (tipo === 'positivos') {
+      const q = new URLSearchParams({ desde: c.inicio || '', nombre: c.nombre || '' });
+      location.href = `/api/ivr/estaq/campanas/${c.id}/positivos?` + q;
+      showToast('Preparando el Excel de positivos (puede tardar unos segundos)…', 'info');
+      return;
+    }
+    if (tipo === 'editar') { window.open(`${D.estaq_url}/Campanna_Nueva.php?usuEdit=${encodeURIComponent(c.id)}`, '_blank', 'noopener'); return; }
+    if (tipo === 'cambiar') {
+      if (!confirm(`Vas a cambiar los registros de la campaña #${c.id} "${c.nombre}".\n\nSe abre el formulario de cargue con la campaña elegida y "Reemplazar la base" marcado: la base actual se borra solo cuando confirmes el cargue de la nueva.\n\nPara cambiar la hora de inicio usa "Editar en EstaQ".`)) return;
+      location.href = `/ivr/campanas?existente=${encodeURIComponent(c.id)}&reemplazar=1`;
+      return;
+    }
+    if (tipo === 'borrar') return borrar(c);
+    let cantidad = 1;
+    if (tipo === 'subir' || tipo === 'bajar') {
+      cantidad = parseInt(tr.querySelector('.cant').value, 10);
+      const max = D.max_lineas_clic || 50;
+      if (!(cantidad >= 1 && cantidad <= max)) { showToast(`Escribe una cantidad de 1 a ${max}.`, 'warning'); return; }
+      if (tipo === 'subir' && c.estado === 'En ejecución' && (D.lineas_ejecucion + cantidad) > (D.limite_lineas || 300)) {
+        if (!confirm(`Con ${cantidad} línea(s) más quedarían ${D.lineas_ejecucion + cantidad} líneas simultáneas en ejecución, más que el tope de ${D.limite_lineas}. ¿Subir de todas formas?`)) return;
+      }
+    }
+    accion(c, tipo, { cantidad });
   }
 
   async function accion(c, tipo, extra) {
@@ -289,13 +409,19 @@
     try {
       const resp = await fetch(`/api/ivr/estaq/campanas/${c.id}/accion`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accion: tipo, campana: c.nombre, usuario: el('usuario').value.trim(),
-                               ...filtrosUsados, ...(extra || {}) }),
+        body: JSON.stringify({ accion: tipo, campana: c.nombre, usuario: el('usuario').value.trim(), ...filtrosUsados, ...(extra || {}) }),
       });
       const data = await leerJson(resp);
-      const i = campanas.findIndex(x => x.id === c.id);
-      if (data.campana && i >= 0) campanas[i] = { ...data.campana, aplicativo: c.aplicativo };
-      else if (tipo === 'borrar' && data.success && i >= 0) campanas.splice(i, 1);
+      const i = D.campanas.findIndex(x => x.id === c.id);
+      if (data.campana && i >= 0) {
+        const antes = D.campanas[i];
+        if (antes.estado === 'En ejecución') D.lineas_ejecucion -= antes.lineas || 0;
+        if (data.campana.estado === 'En ejecución') D.lineas_ejecucion += data.campana.lineas || 0;
+        D.campanas[i] = { ...data.campana, aplicativo: antes.aplicativo, calificacion: antes.calificacion, operacion: antes.operacion };
+      } else if (tipo === 'borrar' && data.success && i >= 0) {
+        if (D.campanas[i].estado === 'En ejecución') D.lineas_ejecucion -= D.campanas[i].lineas || 0;
+        D.campanas.splice(i, 1);
+      }
       showToast(data.message || (data.success ? 'Hecho' : 'No se pudo'), data.success ? 'success' : 'warning');
     } catch (err) {
       showToast(err.message, 'danger');
@@ -306,13 +432,8 @@
   }
 
   function borrar(c) {
-    if (!el('usuario').value.trim()) {
-      showToast('Escribe tu nombre en Responsable antes de borrar.', 'warning');
-      el('usuario').focus();
-      return;
-    }
-    const escrito = prompt(`Se borrará en EstaQ la campaña #${c.id} "${c.nombre}" (creada por ${c.creador || 'sin dato'}) `
-      + `con TODOS sus teléfonos. No se puede deshacer.\n\nEscribe el ID ${c.id} para confirmar:`);
+    if (!el('usuario').value.trim()) { showToast('Escribe tu nombre en Responsable antes de borrar.', 'warning'); el('usuario').focus(); return; }
+    const escrito = prompt(`Se borrará en EstaQ la campaña #${c.id} "${c.nombre}" (creada por ${c.creador || 'sin dato'}) con TODOS sus teléfonos. No se puede deshacer.\n\nEscribe el ID ${c.id} para confirmar:`);
     if (escrito === null) return;
     if (escrito.trim() !== c.id) { showToast('El ID no coincide: no se borró nada.', 'warning'); return; }
     accion(c, 'borrar', { confirmar_id: escrito.trim() });
@@ -320,9 +441,12 @@
 
   el('btnBuscar').addEventListener('click', () => cargar(false));
   el('creador').addEventListener('change', pintar);
+  el('fTipo').addEventListener('change', pintar);
+  el('verLogueo').addEventListener('change', pintar);
+  el('fCal').addEventListener('change', e => { calSel = e.target.value; pintar(); });
   el('texto').addEventListener('input', pintar);
   cargar(false);
-  setInterval(() => cargar(true), 60000);
+  setInterval(() => { if (!document.hidden) cargar(true); }, 60000);
 })();
 </script>
 {% endblock %}
