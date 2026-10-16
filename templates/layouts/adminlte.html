@@ -23,7 +23,7 @@
        solo se ocultan los botones de cargar, programar, editar y configurar de las
        páginas que sí pueden ver. Actualizar embudo y completar días sí los usan. #}
     <style>
-        .acciones-fila, #gwGuardar,
+        .acciones-fila, #gwGuardar, #geTarifaCaja,
         a[href="/auto-campaigns/new"], a[href="/auto-campaigns/programar"], a[href="/auto-campaigns/excel"],
         a[href="/config-sms"], a[href="/config-email"], a[href="/ivr/campanas"], a[href="/saludos-robot"],
         a[href="/config-servers"], a[href="/config-bigquery"] { display: none !important; }
@@ -65,6 +65,7 @@
     ]},
     {'id': 'ivr', 'titulo': 'Marcador', 'icono': 'fa-voicemail', 'items': [
         {'sec': 'Resultados', 'url': '/ivr/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-bar', 'activo': ep == 'ivr_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/gastos-ivr', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_ivr_pagina'},
         {'sec': 'Operación', 'url': '/ivr/campanas-estaq', 'texto': 'En vivo', 'icono': 'fa-list-ul', 'activo': ep == 'ivr_campanas_estaq_pagina'},
         {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Enviar', 'icono': 'fa-phone-volume', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_campanas_estaq_pagina']},
         {'sec': 'Operación', 'url': '/ivr/programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'ivr_programaciones_pagina'},
@@ -88,6 +89,7 @@
     ]},
     {'id': 'email', 'titulo': 'Email', 'icono': 'fa-envelope', 'items': [
         {'sec': 'Resultados', 'url': '/email/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'email_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/gastos-email', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_email_pagina'},
         {'sec': 'Descargas', 'url': '/email/reportes/enviados', 'texto': 'Enviados', 'icono': 'fa-paper-plane', 'activo': request.path == '/email/reportes/enviados'},
         {'sec': 'Descargas', 'url': '/email/reportes/clicks', 'texto': 'Clics', 'icono': 'fa-mouse-pointer', 'activo': request.path == '/email/reportes/clicks'},
         {'sec': 'Descargas', 'url': '/email/reportes/rebote', 'texto': 'Aperturas', 'icono': 'fa-envelope-open', 'activo': request.path == '/email/reportes/rebote'},

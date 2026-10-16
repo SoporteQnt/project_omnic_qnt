@@ -7697,6 +7697,257 @@ def gastos_wolkvox_tarifas():
     return jsonify({"success": True})
 
 
+# ==================== GASTOS EMAIL ====================
+# Ver gastos_email.py: saldo y campañas de cada cuenta de EnvíaloSimple (QNT,
+# Valoro...) leídos en vivo de la API (solo lectura); costo = correos ×
+# TarifaEmail. Se guarda en memoria 10 min.
+
+_gastos_email_cache = {"en": None, "cuentas": None}
+_gastos_email_lock = _threading.Lock()
+_GASTOS_EMAIL_CACHE_SEG = 600
+
+
+def _tarifa_email():
+    """Valor de un correo; la primera vez siembra gastos_email.TARIFA_DEFECTO."""
+    from sqlalchemy.exc import IntegrityError
+    from database import TarifaEmail
+    from gastos_email import TARIFA_DEFECTO
+    tarifa = TarifaEmail.query.filter_by(clave="correo").first()
+    if not tarifa:
+        try:
+            tarifa = TarifaEmail(clave="correo", valor=TARIFA_DEFECTO)
+            db.session.add(tarifa)
+            db.session.commit()
+        except IntegrityError:
+            # Otra petición la sembró al mismo tiempo: se usa esa.
+            db.session.rollback()
+            tarifa = TarifaEmail.query.filter_by(clave="correo").first()
+    return float(tarifa.valor or 0)
+
+
+def _datos_email(refrescar=False):
+    """
+    ([{'nombre', 'campanas', 'perfil', 'error', 'leida_en'}], leído_en) de cada
+    cuenta, con caché de 10 minutos. Cada cuenta se intenta dos veces; si aun
+    así falla, se muestran sus últimos datos buenos (con el error) y las demás
+    cuentas igual.
+    """
+    import gastos_email as _ge
+    with _gastos_email_lock:
+        c = _gastos_email_cache
+        vigente = c["en"] and (datetime.now(COLOMBIA_TZ) - c["en"]).total_seconds() < _GASTOS_EMAIL_CACHE_SEG
+        if refrescar or not vigente:
+            cuentas = _ge.cuentas(load_config().get("email", {}))
+            if not cuentas:
+                raise _ge.ErrorEmail("falta email.api_key en config.json")
+            anteriores = {f["nombre"]: f for f in (c["cuentas"] or []) if f.get("leida_en")}
+            leidas = []
+            for cuenta in cuentas:
+                fila = {"nombre": cuenta["nombre"], "campanas": [], "perfil": {"tipo": "", "creditos": None},
+                        "error": None, "leida_en": None}
+                for intento in (1, 2):
+                    try:
+                        fila["campanas"] = _ge.leer_campanas(cuenta["api_key"], requests.post)
+                        fila["perfil"] = _ge.leer_perfil(cuenta["api_key"], requests.get)
+                        fila["error"], fila["leida_en"] = None, datetime.now(COLOMBIA_TZ).strftime("%H:%M")
+                        break
+                    except Exception as e:
+                        fila["error"] = "EnvíaloSimple no respondió" if isinstance(e, requests.exceptions.RequestException) else str(e)
+                        logger.warning(f"Gastos Email: intento {intento}, no se pudo leer la cuenta {cuenta['nombre']}: {e}")
+                if fila["error"] and cuenta["nombre"] in anteriores:
+                    previa = anteriores[cuenta["nombre"]]
+                    fila.update(campanas=previa["campanas"], perfil=previa["perfil"], leida_en=previa["leida_en"])
+                leidas.append(fila)
+            c["cuentas"], c["en"] = leidas, datetime.now(COLOMBIA_TZ)
+        return c["cuentas"], c["en"]
+
+
+@app.route("/gastos-email")
+def gastos_email_pagina():
+    return render_template("gastos_email.html", mes_actual=datetime.now(COLOMBIA_TZ).strftime("%Y-%m"))
+
+
+@app.route("/api/gastos-email/resumen")
+def gastos_email_resumen():
+    import gastos_email as _ge
+    mes = (request.args.get("mes") or datetime.now(COLOMBIA_TZ).strftime("%Y-%m")).strip()
+    cuenta_elegida = (request.args.get("cuenta") or "").strip()
+    try:
+        datetime.strptime(mes, "%Y-%m")
+    except ValueError:
+        return jsonify({"success": False, "message": "El mes debe ser AAAA-MM."}), 400
+    try:
+        cuentas, leido_en = _datos_email(refrescar=request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Error leyendo EnvíaloSimple para Gastos Email")
+        return jsonify({"success": False, "message": f"No se pudo leer la cuenta de email: {e}"}), 502
+    tarifa = _tarifa_email()
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    saldos, env = [], []
+    for cu in cuentas:
+        propias = _ge.enviadas(cu["campanas"], cu["nombre"])
+        saldos.append({"nombre": cu["nombre"], "error": cu["error"], "leida_en": cu["leida_en"],
+                       "activa": _ge.activa(propias, hoy),
+                       **_ge.saldo(cu["perfil"], tarifa, _ge.ritmo_diario(propias, hoy))})
+        if not cuenta_elegida or cu["nombre"] == cuenta_elegida:
+            env += propias
+    elegidos = [s for s in saldos if not cuenta_elegida or s["nombre"] == cuenta_elegida]
+    leidos = [s for s in elegidos if s["creditos"] is not None]
+    creditos = sum(s["creditos"] for s in leidos) if leidos else None
+    ritmo = sum(s["ritmo"] for s in elegidos)
+    total = _ge.saldo({"tipo": " / ".join(sorted({s["tipo"] for s in leidos if s["tipo"]})), "creditos": creditos},
+                      tarifa, ritmo)
+    total["incompleto"] = len(leidos) < len(elegidos)  # alguna cuenta sin dato: el saldo no es el real
+    # Mes anterior hasta el mismo día (el mes elegido va completo si ya cerró).
+    dia_corte = hoy.day if mes == hoy.strftime("%Y-%m") else 31
+    anterior = _ge.mes_anterior(mes)
+    return jsonify({
+        "success": True,
+        "mes": mes,
+        "cuenta": cuenta_elegida,
+        "cuentas": saldos,
+        "tarifa": tarifa,
+        "resumen": _ge.resumen_mes(env, mes, tarifa),
+        "anterior": {"mes": anterior, "dia_corte": dia_corte,
+                     "correos": _ge.acumulado_hasta_dia(env, anterior, dia_corte)},
+        "historia": _ge.historia_meses(env, mes, tarifa),
+        "saldo": total,
+        "ritmo_diario": ritmo,
+        "dias_ritmo": _ge.DIAS_RITMO,
+        "hoy": hoy.isoformat(),
+        "leido_en": leido_en.strftime("%H:%M"),
+    })
+
+
+@app.route("/api/gastos-email/tarifa", methods=["POST"])
+def gastos_email_tarifa():
+    from database import TarifaEmail
+    datos = request.get_json(silent=True) or {}
+    try:
+        valor = float(datos.get("valor"))
+        if valor < 0:
+            raise ValueError("no puede ser negativa")
+    except (TypeError, ValueError) as e:
+        return jsonify({"success": False, "message": f"Tarifa inválida: {e}"}), 400
+    _tarifa_email()
+    TarifaEmail.query.filter_by(clave="correo").first().valor = valor
+    db.session.commit()
+    log_gui_action(f"Gastos Email: tarifa por correo = {valor}")
+    return jsonify({"success": True})
+
+
+# ==================== GASTOS IVR ====================
+# Ver gastos_ivr.py: el área que tiene el reporte de la troncal lo copia cada
+# día en una hoja de Google Sheets (config.json ivr_gastos.hoja, compartida con
+# la cuenta de servicio); la app la lee a diario (corte: ayer) y la guarda en
+# ConsumoTroncalDia. Solo lectura de la hoja; nada va a BigQuery.
+
+_gastos_ivr_lock = _threading.Lock()
+_gastos_ivr_estado = {"leida_en": None, "ok": None, "mensaje": "", "avisos": []}
+
+
+def _config_gastos_ivr():
+    return load_config().get("ivr_gastos") or {}
+
+
+def _leer_hoja_ivr(origen="manual"):
+    """Lee la hoja y reemplaza ConsumoTroncalDia. Devuelve el estado."""
+    import gastos_ivr as _gi
+    from database import ConsumoTroncalDia
+    from google.oauth2 import service_account
+    from google.auth.transport.requests import AuthorizedSession
+    conf = _config_gastos_ivr()
+    if not (conf.get("hoja") or "").strip():
+        _gastos_ivr_estado.update(ok=False, mensaje="Falta el enlace de la hoja (ivr_gastos.hoja en config.json).", avisos=[])
+        return _gastos_ivr_estado
+    with _gastos_ivr_lock:
+        try:
+            clave = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "google_key.json")
+            sesion = AuthorizedSession(service_account.Credentials.from_service_account_file(clave, scopes=[_gi.SCOPE]))
+            valores = _gi.leer_hoja(sesion, conf["hoja"], conf.get("pestana") or "")
+            filas, avisos = _gi.filas_consumo(valores, datetime.now(COLOMBIA_TZ).date())
+            ConsumoTroncalDia.query.delete()
+            for f in filas:
+                db.session.add(ConsumoTroncalDia(**{c: f.get(c) for c in ConsumoTroncalDia.CAMPOS}))
+            db.session.commit()
+            mensaje = f"{len(filas)} día(s) leídos de la hoja."
+            _gastos_ivr_estado.update(ok=True, mensaje=mensaje, avisos=avisos)
+            log_task(f"📞 Gastos IVR ({origen}): {mensaje}" + (f" {len(avisos)} aviso(s)." if avisos else ""))
+        except Exception as e:
+            db.session.rollback()
+            logger.warning(f"Gastos IVR ({origen}): no se pudo leer la hoja: {e}")
+            _gastos_ivr_estado.update(ok=False, mensaje=f"No se pudo leer la hoja: {e}", avisos=[])
+        finally:
+            _gastos_ivr_estado["leida_en"] = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M")
+    return _gastos_ivr_estado
+
+
+def gastos_ivr_diario():
+    """Tarea: lee la hoja (ellos la llenan en la mañana con el día anterior)."""
+    with app.app_context():
+        try:
+            _leer_hoja_ivr("diario")
+        finally:
+            db.session.remove()
+
+
+for _id, _trigger in (
+    ("gastos_ivr_diario_10", CronTrigger(hour=10, minute=0, timezone=COLOMBIA_TZ)),
+    ("gastos_ivr_diario_15", CronTrigger(hour=15, minute=0, timezone=COLOMBIA_TZ)),
+    ("gastos_ivr_arranque", DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=3))),
+):
+    scheduler.add_job(gastos_ivr_diario, trigger=_trigger, id=_id, replace_existing=True,
+                      max_instances=1, coalesce=True, misfire_grace_time=3600)
+
+
+@app.route("/gastos-ivr")
+def gastos_ivr_pagina():
+    import gastos_ivr as _gi
+    import json as _json
+    cuenta = ""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "google_key.json"), encoding="utf-8") as f:
+            cuenta = _json.load(f).get("client_email", "")
+    except Exception:
+        pass
+    return render_template("gastos_ivr.html", mes_actual=datetime.now(COLOMBIA_TZ).strftime("%Y-%m"),
+                           cuenta_servicio=cuenta, hay_hoja=bool((_config_gastos_ivr().get("hoja") or "").strip()))
+
+
+@app.route("/api/gastos-ivr/resumen")
+def gastos_ivr_resumen():
+    import gastos_ivr as _gi
+    from database import ConsumoTroncalDia
+    mes = (request.args.get("mes") or datetime.now(COLOMBIA_TZ).strftime("%Y-%m")).strip()
+    try:
+        datetime.strptime(mes, "%Y-%m")
+    except ValueError:
+        return jsonify({"success": False, "message": "El mes debe ser AAAA-MM."}), 400
+    filas = [f.a_dict() for f in ConsumoTroncalDia.query.order_by(ConsumoTroncalDia.fecha).all()]
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    dia_corte = hoy.day if mes == hoy.strftime("%Y-%m") else 31
+    anterior = _gi.mes_anterior(mes)
+    return jsonify({
+        "success": True,
+        "mes": mes,
+        "resumen": _gi.resumen_mes(filas, mes),
+        "faltan": _gi.dias_sin_cargar(mes, {f["fecha"] for f in filas}, hoy),
+        "anterior": {"mes": anterior, "dia_corte": dia_corte,
+                     "costo": _gi.acumulado_hasta_dia(filas, anterior, dia_corte)},
+        "historia": _gi.historia_meses(filas, mes),
+        "saldo": _gi.saldo(filas),
+        "dias_ritmo": _gi.DIAS_RITMO,
+        "hoy": hoy.isoformat(),
+        "estado": _gastos_ivr_estado,
+    })
+
+
+@app.route("/api/gastos-ivr/leer", methods=["POST"])
+def gastos_ivr_leer():
+    estado = _leer_hoja_ivr("manual")
+    return jsonify({"success": bool(estado["ok"]), "message": estado["mensaje"], "estado": estado})
+
+
 # ==================== CAMPAÑAS IVR (ESTAQ) ====================
 # Flujo: consulta BigQuery -> validación propia del IVR (ivr_validacion.py)
 # -> formulario de campaña -> creación en EstaQ -> cargue de registros

@@ -17,7 +17,13 @@
     "api_key": "",
     "api_Campañas": "",
     "from_email": "noreply@qnt.com.co",
-    "from_alias": "QNT"
+    "from_alias": "QNT",
+    "nombre_cuenta": "QNT",
+    "cuentas_gastos": [{"nombre": "Valoro", "api_key": ""}]
+  },
+  "ivr_gastos": {
+    "hoja": "",
+    "pestana": ""
   },
   "gmail": {
     "usuario": "",
