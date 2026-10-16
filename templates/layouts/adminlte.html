@@ -82,6 +82,10 @@
         {'sec': 'Ajustes', 'url': '/config-mensajes', 'texto': 'Plantillas SMS', 'icono': 'fa-file-alt', 'activo': ep == 'config_mensajes'},
     ]},
     {'id': 'email', 'titulo': 'Email', 'icono': 'fa-envelope', 'items': [
+        {'sec': 'Resultados', 'url': '/email/dashboard', 'texto': 'Dashboard email', 'icono': 'fa-chart-line', 'activo': ep == 'email_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/email/reportes/enviados', 'texto': 'Enviados', 'icono': 'fa-paper-plane', 'activo': request.path == '/email/reportes/enviados'},
+        {'sec': 'Resultados', 'url': '/email/reportes/clicks', 'texto': 'Clics', 'icono': 'fa-mouse-pointer', 'activo': request.path == '/email/reportes/clicks'},
+        {'sec': 'Resultados', 'url': '/email/reportes/rebote', 'texto': 'Aperturas', 'icono': 'fa-envelope-open', 'activo': request.path == '/email/reportes/rebote'},
         {'sec': 'Operación', 'url': '/config-email', 'texto': 'Enviar Email', 'icono': 'fa-paper-plane', 'activo': ep == 'config_email'},
         {'sec': 'Ajustes', 'url': '/email/plantillas', 'texto': 'Plantillas email', 'icono': 'fa-file-alt', 'activo': ep == 'email_plantillas_pagina'},
     ]},

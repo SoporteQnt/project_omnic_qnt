@@ -7,3 +7,4 @@ google-cloud-bigquery>=3.0
 pandas>=2.0
 pytz
 holidays>=0.50
+aiohttp>=3.9
