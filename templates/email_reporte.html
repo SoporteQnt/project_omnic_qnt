@@ -1,7 +1,7 @@
 {% extends "layouts/adminlte.html" %}
-{% block title %}{{ reporte.titulo }} email{% endblock %}
-{% block page_title %}{{ reporte.titulo }} de email{% endblock %}
-{% block page_subtitle %}<small class="text-muted">{{ reporte.descripcion }}</small>{% endblock %}
+{% block title %}Reportes email{% endblock %}
+{% block page_title %}Reportes de email{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Se elige el reporte y se descarga en Excel por campaña: Enviados, Clics o Aperturas.</small>{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -28,13 +28,19 @@
 {% block content %}
 <div id="smsToastArea"></div>
 
-<div class="card card-outline card-primary" data-tipo="{{ tipo }}" data-titulo="{{ reporte.titulo }}" id="rpCard">
+<div class="card card-outline card-primary" id="rpCard">
   <div class="card-header d-flex align-items-center">
-    <h3 class="card-title"><i class="fas {{ reporte.icono }} mr-1"></i> Campañas enviadas · reporte de {{ reporte.titulo | lower }}</h3>
+    <h3 class="card-title"><i class="fas fa-file-excel mr-1"></i> Campañas enviadas</h3>
     <button type="button" class="btn btn-outline-secondary btn-sm ml-auto" id="rpRefrescar"><i class="fas fa-sync-alt"></i> Actualizar lista</button>
   </div>
   <div class="card-body">
     <div class="rp-filtros mb-3">
+      <div class="form-group">
+        <label for="rpTipo">Reporte</label>
+        <select id="rpTipo" class="form-control form-control-sm">
+          {% for clave, r in reportes.items() %}<option value="{{ clave }}" data-descripcion="{{ r.descripcion }}" {% if clave == tipo %}selected{% endif %}>{{ r.titulo }}</option>{% endfor %}
+        </select>
+      </div>
       <div class="form-group">
         <label for="rpDesde">Desde</label>
         <input id="rpDesde" type="date" class="form-control form-control-sm">
@@ -62,6 +68,7 @@
       </div>
     </div>
 
+    <div class="small mb-2" id="rpDescripcion"></div>
     <div id="rpAvisos"></div>
     <div class="small text-muted mb-2" id="rpConteo">Cargando campañas de los dos aplicativos…</div>
 
@@ -83,7 +90,7 @@
 
     <p class="small text-muted mt-3 mb-0">
       Solo consulta la plataforma de email: no envía correos ni escribe en BigQuery.
-      {% if tipo != 'enviados' %}Consulta cada contacto uno por uno, así que en campañas grandes puede tardar varios minutos.{% endif %}
+      <span id="rpLento">Consulta cada contacto uno por uno, así que en campañas grandes puede tardar varios minutos.</span>
     </p>
   </div>
 </div>
@@ -96,12 +103,14 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const tipo = $('rpCard').dataset.tipo;
+  // Reporte elegido. Los trabajos se guardan por reporte: cambiar de reporte no corta uno en curso.
+  let tipo = $('rpTipo').value;
+  const trabajosPorTipo = {};
   const NOMBRE_CUENTA = {};
   Array.from($('rpCuenta').options).forEach(o => { if (o.value) NOMBRE_CUENTA[o.value] = o.textContent; });
   let campanas = [];
-  // Estado de cada reporte por campaña ("cuenta:id"): {trabajoId, estado, texto}.
-  const trabajos = {};
+  // Estado de cada reporte por campaña ("cuenta:id"): {trabajoId, estado, texto}, del reporte elegido.
+  let trabajos = trabajosPorTipo[tipo] = {};
   // Aperturas y clics por campaña ("cuenta:id"): se piden solo para las filas que se ven en pantalla.
   const conteos = {};
   const porPedir = new Set();
@@ -264,15 +273,14 @@
     if (fila && c) fila.innerHTML = celdaReporte(c);
   }
 
-  async function revisar(clave) {
-    const t = trabajos[clave];
+  async function revisar(clave, t, tipoTrabajo) {
     try {
       const d = await api('/api/email/reportes/estado/' + t.trabajoId);
       if (!d.success) throw new Error(d.message);
       if (d.estado === 'corriendo') {
         t.texto = `Generando… ${d.segundos} s`;
-        repintarFila(clave);
-        setTimeout(() => revisar(clave), 3000);
+        if (tipoTrabajo === tipo) repintarFila(clave);
+        setTimeout(() => revisar(clave, t, tipoTrabajo), 3000);
         return;
       }
       t.estado = d.estado;
@@ -288,7 +296,7 @@
       t.estado = 'error';
       t.texto = e.message;
     }
-    repintarFila(clave);
+    if (tipoTrabajo === tipo) repintarFila(clave);
   }
 
   $('rpFilas').addEventListener('click', async ev => {
@@ -302,13 +310,24 @@
       const d = await api(`/api/email/reportes/${tipo}/generar`, 'POST', { cuenta: cuenta, campaign_id: parseInt(id, 10) });
       if (!d.success) throw new Error(d.message);
       trabajos[clave].trabajoId = d.trabajo_id;
-      revisar(clave);
+      revisar(clave, trabajos[clave], tipo);
     } catch (e) {
       trabajos[clave] = { estado: 'error', texto: e.message };
       repintarFila(clave);
       showToast(e.message, 'danger');
     }
   });
+
+  function elegirTipo() {
+    tipo = $('rpTipo').value;
+    trabajos = trabajosPorTipo[tipo] = trabajosPorTipo[tipo] || {};
+    const op = $('rpTipo').selectedOptions[0];
+    $('rpDescripcion').textContent = op ? op.dataset.descripcion : '';
+    $('rpLento').style.display = tipo === 'enviados' ? 'none' : '';
+    history.replaceState(null, '', '/email/reportes?tipo=' + encodeURIComponent(tipo));
+  }
+  $('rpTipo').addEventListener('change', () => { elegirTipo(); pintar(); });
+  elegirTipo();
 
   ['rpDesde', 'rpHasta', 'rpCuenta', 'rpBorradores'].forEach(id => $(id).addEventListener('change', pintar));
   $('rpBuscar').addEventListener('input', pintar);

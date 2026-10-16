@@ -1,0 +1,187 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Positivos email{% endblock %}
+{% block page_title %}Positivos de email{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Personas que respondieron "Quiere acuerdo de pago" o "Pide información", y si ya se les hizo seguimiento</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Positivos</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .ep-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .ep-filtros .form-group { margin-bottom: 0; }
+  .ep-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .ep-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; }
+  .ep-kpi .l { font-size: .8rem; font-weight: 600; color: var(--text-2); }
+  .ep-kpi .v { font-size: 1.8rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
+  .ep-kpi .s { font-size: .78rem; color: var(--text-3); }
+  .ep-tabla-caja { max-height: 62vh; overflow: auto; }
+  .ep-tabla { font-size: .85rem; }
+  .ep-tabla thead th { position: sticky; top: 0; background: var(--surface-2); z-index: 1; white-space: nowrap; }
+  .ep-tabla td.num, .ep-tabla th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-body">
+    <div class="ep-filtros">
+      <div class="form-group">
+        <label for="epDesde">Envío desde</label>
+        <input type="date" id="epDesde" class="form-control" value="{{ desde }}">
+      </div>
+      <div class="form-group">
+        <label for="epHasta">Envío hasta</label>
+        <input type="date" id="epHasta" class="form-control" value="{{ hasta }}">
+      </div>
+      <div class="form-group">
+        <label for="epOperacion">Operación</label>
+        <select id="epOperacion" class="form-control"><option value="">Todas</option></select>
+      </div>
+      <div class="form-group">
+        <label for="epBuscar">Buscar</label>
+        <input id="epBuscar" class="form-control" placeholder="Correo, nombre o Contacto__c">
+      </div>
+      <button type="button" class="btn btn-primary" id="epConsultar"><i class="fas fa-search mr-1"></i> Consultar</button>
+      <button type="button" class="btn btn-success" id="epExcel"><i class="fas fa-file-excel mr-1"></i> Descargar Excel</button>
+    </div>
+    <div id="epEstado" class="mt-2 small text-muted"></div>
+  </div>
+</div>
+
+<div class="ep-kpis franja-kpis">
+  <div class="ep-kpi"><div class="l">Respuestas positivas</div><div class="v" id="kTotal">—</div><div class="s" id="kTotalSub"></div></div>
+  <div class="ep-kpi"><div class="l">Sin seguimiento</div><div class="v" id="kSin">—</div><div class="s">Respondieron con interés y nadie las ha contactado</div></div>
+  <div class="ep-kpi"><div class="l">Con acuerdo de pago</div><div class="v" id="kAcuerdo">—</div><div class="s" id="kAcuerdoSub"></div></div>
+  <div class="ep-kpi"><div class="l">Contactadas después</div><div class="v" id="kContactado">—</div><div class="s">Sin acuerdo todavía</div></div>
+</div>
+
+<div class="card card-outline card-success">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fas fa-check-circle mr-1"></i> Positivos</h3>
+    <div class="card-tools">
+      <select id="epSeguimiento" class="form-control form-control-sm"><option value="">Todo seguimiento</option></select>
+    </div>
+  </div>
+  <div class="card-body">
+    <div class="ep-tabla-caja table-responsive">
+      <table class="table table-sm table-hover ep-tabla mb-0">
+        <thead><tr><th>Entrega</th><th>Respuesta</th><th>Nombre</th><th>Correo</th><th>Teléfono</th><th>Clasificación</th>
+          <th>Operador</th><th>Campaña</th><th class="num">Días</th><th class="num">Pagado</th><th>Seguimiento</th></tr></thead>
+        <tbody id="tPositivos"><tr><td colspan="11" class="text-muted text-center py-4">Cargando…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="small text-muted mt-2">Se cuenta todo desde la entrega del correo. La tabla muestra hasta <span id="epMax">2.000</span> personas; el Excel trae todas.</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const nf = new Intl.NumberFormat('es-CO');
+  const num = (v) => nf.format(v || 0);
+  const plata = (v) => v ? `$ ${nf.format(Math.round(v))}` : '—';
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fecha = (v) => v ? esc(String(v).slice(0, 16)) : '—';
+  const BADGE = { 'Sin seguimiento': 'badge-danger', 'Contactado después': 'badge-info', 'Con acuerdo de pago': 'badge-primary',
+                  'Con acuerdo y pago': 'badge-success', 'Pagó un acuerdo anterior': 'badge-secondary' };
+  let lista = [];
+
+  const parametros = () => new URLSearchParams({ desde: $('epDesde').value, hasta: $('epHasta').value,
+    operacion: $('epOperacion').value, buscar: $('epBuscar').value.trim() }).toString();
+
+  function pintarOperaciones(ops, actual) {
+    const grupos = {};
+    ops.forEach(o => { grupos[o.grupo] = (grupos[o.grupo] || 0) + (o.envios || 0); });
+    const sel = $('epOperacion');
+    sel.innerHTML = '<option value="">Todas</option>' + Object.keys(grupos).filter(g => g && g !== 'SIN').sort()
+      .map(g => `<option value="G:${esc(g)}">${esc(g)}</option>`).join('')
+      + (grupos.SIN !== undefined ? '<option value="SIN">Sin operación</option>' : '');
+    sel.value = actual || '';
+  }
+
+  function pintarTabla() {
+    const seg = $('epSeguimiento').value;
+    const filas = lista.filter(f => !seg || f.seguimiento === seg);
+    $('tPositivos').innerHTML = filas.map(f => `<tr>
+        <td>${fecha(f.fecha_entrega)}</td><td>${fecha(f.fecha_respuesta)}</td><td>${esc(f.nombre || '—')}</td>
+        <td>${esc(f.correo_respuesta)}</td><td>${esc(f.telefono || '—')}</td><td>${esc(f.clase)}</td>
+        <td>${esc(f.operador || 'Sin operación')}</td><td>${esc(f.campana)}</td>
+        <td class="num">${num(f.dias_desde_respuesta)}</td><td class="num">${plata(f.valor_pagado)}</td>
+        <td><span class="badge ${BADGE[f.seguimiento] || 'badge-secondary'}">${esc(f.seguimiento)}</span></td></tr>`).join('')
+      || '<tr><td colspan="11" class="text-muted text-center py-4">No hay respuestas positivas con estos filtros.</td></tr>';
+  }
+
+  function pintar(d) {
+    const l = d.leads, seg = l.por_seguimiento || {};
+    lista = l.lista || [];
+    $('kTotal').textContent = num(l.total);
+    $('kTotalSub').textContent = `${d.clases_positivas.join(' + ')} · envíos del ${d.desde} al ${d.hasta}`;
+    $('kSin').textContent = num(l.sin_seguimiento);
+    const acuerdo = (seg['Con acuerdo de pago'] || 0) + (seg['Con acuerdo y pago'] || 0);
+    $('kAcuerdo').textContent = num(acuerdo);
+    $('kAcuerdoSub').textContent = `${num(seg['Con acuerdo y pago'])} ya pagaron`;
+    $('kContactado').textContent = num(seg['Contactado después']);
+    $('epMax').textContent = num(d.max);
+    const elegido = $('epSeguimiento').value;
+    $('epSeguimiento').innerHTML = '<option value="">Todo seguimiento</option>'
+      + Object.keys(seg).sort().map(s => `<option>${esc(s)}</option>`).join('');
+    $('epSeguimiento').value = seg[elegido] ? elegido : '';
+    pintarOperaciones(d.operaciones || [], d.operacion);
+    pintarTabla();
+  }
+
+  async function consultar() {
+    $('epEstado').className = 'mt-2 small text-primary';
+    $('epEstado').textContent = '⏳ Consultando BigQuery…';
+    $('epConsultar').disabled = true;
+    try {
+      const r = await fetch('/api/email/positivos?' + parametros());
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+      pintar(d);
+      $('epEstado').className = 'mt-2 small text-muted';
+      $('epEstado').textContent = '';
+    } catch (e) {
+      $('epEstado').className = 'mt-2 small text-danger';
+      $('epEstado').textContent = 'Error: ' + e.message;
+    } finally {
+      $('epConsultar').disabled = false;
+    }
+  }
+
+  async function excel() {
+    const b = $('epExcel');
+    b.disabled = true;
+    $('epEstado').className = 'mt-2 small text-primary';
+    $('epEstado').textContent = '⏳ Armando el Excel…';
+    try {
+      const r = await fetch('/api/email/dashboard/positivos.xlsx?' + parametros());
+      if (!r.ok) {
+        let msg = `HTTP ${r.status}`;
+        try { msg = (await r.json()).message || msg; } catch (_) {}
+        throw new Error(msg);
+      }
+      const nombre = ((r.headers.get('content-disposition') || '').match(/filename="?([^";]+)"?/) || [])[1] || 'positivos_email.xlsx';
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      $('epEstado').className = 'mt-2 small text-success';
+      $('epEstado').textContent = 'Excel descargado.';
+    } catch (e) {
+      $('epEstado').className = 'mt-2 small text-danger';
+      $('epEstado').textContent = 'Error: ' + e.message;
+    } finally {
+      b.disabled = false;
+    }
+  }
+
+  $('epConsultar').addEventListener('click', consultar);
+  $('epExcel').addEventListener('click', excel);
+  $('epSeguimiento').addEventListener('change', pintarTabla);
+  $('epBuscar').addEventListener('keydown', (e) => { if (e.key === 'Enter') consultar(); });
+  consultar();
+})();
+</script>
+{% endblock %}

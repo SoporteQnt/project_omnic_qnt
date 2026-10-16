@@ -29,7 +29,7 @@ efectivas, aperturas, clics). Por correo se le pegan:
 
 Las dos cuentas de la plataforma repiten IDs de campaña: una campaña es
 (Aplicativo, Campaign_Id). Tokens en config.json → email.api_Campañas (actual) y
-email.api_key (anterior).
+email.api_anterior (anterior; si no está, email.api_key).
 
 Uso:
   python email_tabla_bigquery.py --solo-local           # mes pasado; arma sin subir (parquet en cache/email_bq)
@@ -59,7 +59,8 @@ RAIZ = os.path.dirname(os.path.abspath(__file__))
 BASE_URL = "https://api.esmsv.com/v1"
 PROJECT_ID = "capable-arbor-209819"
 TABLA_ENVIOS = f"{PROJECT_ID}.Mensajeria.Email_Envios_Temporal"
-CUENTAS = {"actual": "api_Campañas", "anterior": "api_key"}
+CUENTAS = {"actual": "api_Campañas", "anterior": "api_anterior"}
+RESPALDO = {"anterior": "api_key"}  # sin api_anterior, el anterior es la cuenta de Enviar Email (como antes)
 EXCEL_CONSOLIDADO = os.path.join(RAIZ, "downloads", "Consolidado_Deudores_Unicos_Agosto_Octubre_2026.xlsx")
 CACHE = os.path.join(RAIZ, "cache", "email_bq")
 HILOS = 4
@@ -79,7 +80,7 @@ def leer_tokens():
     """Tokens por aplicativo. Tolera espacios en el nombre del campo (p. ej. "api_Campañas ")."""
     with open(os.path.join(RAIZ, "config.json"), encoding="utf-8") as archivo:
         email = {k.strip(): (v or "").strip() for k, v in json.load(archivo).get("email", {}).items()}
-    tokens = {cuenta: email.get(campo, "") for cuenta, campo in CUENTAS.items()}
+    tokens = {cuenta: email.get(campo) or email.get(RESPALDO.get(cuenta, ""), "") for cuenta, campo in CUENTAS.items()}
     faltan = [CUENTAS[c] for c, t in tokens.items() if not t]
     if faltan:
         raise SystemExit(f"Falta en config.json → email: {', '.join(faltan)}")
