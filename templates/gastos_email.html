@@ -1,0 +1,356 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Gastos Email{% endblock %}
+{% block page_title %}Gastos Email{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Saldo de las cuentas de EnvíaloSimple y correos enviados del mes × tarifa por correo</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Gastos Email</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .ge-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .ge-filtros .form-group { margin-bottom: 0; }
+  .ge-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .ge-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; }
+  .ge-kpi .l { font-size: .8rem; font-weight: 600; color: var(--text-2); }
+  .ge-kpi .v { font-size: 1.8rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
+  .ge-kpi .s { font-size: .78rem; color: var(--text-3); }
+  .ge-kpi .s.alerta { color: var(--danger-fg); font-weight: 600; }
+  .ge-kpi .s.ojo { color: var(--warning-fg); font-weight: 600; }
+  .ge-kpi .s.bien { color: var(--success-fg); }
+  .ge-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .ge-grid > * { min-width: 0; }
+  .ge-nota { font-size: .8rem; color: var(--text-3); }
+  .ge-grafico { position: relative; width: 100%; }
+  .ge-grafico svg { display: block; width: 100%; overflow: visible; }
+  .ge-grafico text { font-size: 11px; fill: var(--text-3); font-variant-numeric: tabular-nums; }
+  .ge-grafico .zona { fill: transparent; }
+  .ge-grafico .zona:hover, .ge-grafico .zona.activa { fill: rgba(20,24,29,.05); }
+  .ge-tooltip { position: fixed; pointer-events: none; background: var(--text); color: #fff; font-size: .8rem; padding: 8px 10px;
+                border-radius: var(--r-md); box-shadow: var(--shadow-md); display: none; z-index: 1000; min-width: 160px; }
+  .ge-tabla td.num, .ge-tabla th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .ge-tabla tr.total td { font-weight: 700; border-top: 2px solid var(--border-strong); }
+  .ge-tabla .sub { font-size: .8rem; color: var(--text-3); }
+  .ge-campanas { max-height: 480px; overflow-y: auto; }
+  .ge-tarifa { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .ge-tarifa input { max-width: 120px; text-align: right; }
+  .ge-una-cuenta .col-cuenta { display: none; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-body">
+    <div class="ge-filtros">
+      <div class="form-group">
+        <label for="geMes">Mes</label>
+        <input type="month" id="geMes" class="form-control" value="{{ mes_actual }}">
+      </div>
+      <div class="form-group">
+        <label for="geCuenta">Cuenta</label>
+        <select id="geCuenta" class="form-control"><option value="">Todas</option></select>
+      </div>
+      <button type="button" class="btn btn-outline-secondary" id="geRefrescar">
+        <i class="fas fa-sync-alt mr-1"></i> Volver a leer EnvíaloSimple
+      </button>
+      <div class="ge-tarifa ml-auto" id="geTarifaCaja">
+        <label for="geTarifa" class="mb-0">Tarifa por correo $</label>
+        <input type="number" step="any" min="0" id="geTarifa" class="form-control form-control-sm">
+        <button type="button" class="btn btn-primary btn-sm" id="geGuardar"><i class="fas fa-save mr-1"></i> Guardar</button>
+      </div>
+    </div>
+    <div class="mt-2 small text-muted">Los correos enviados y el saldo salen de la API de EnvíaloSimple; la API no da precios,
+      así que el costo es correos × la tarifa por correo que se pone aquí.</div>
+    <div id="geEstado" class="mt-2 small text-muted">Cargando…</div>
+  </div>
+</div>
+
+<div class="ge-kpis franja-kpis">
+  <div class="ge-kpi">
+    <div class="l">Saldo hoy</div>
+    <div class="v" id="kSaldo">—</div>
+    <div class="s" id="kSaldoSub"></div>
+  </div>
+  <div class="ge-kpi">
+    <div class="l">Alcanza para</div>
+    <div class="v" id="kDias">—</div>
+    <div class="s" id="kDiasSub"></div>
+  </div>
+  <div class="ge-kpi">
+    <div class="l">Gasto del mes</div>
+    <div class="v" id="kGasto">—</div>
+    <div class="s" id="kGastoSub"></div>
+  </div>
+  <div class="ge-kpi">
+    <div class="l">Correos enviados</div>
+    <div class="v" id="kCorreos">—</div>
+    <div class="s" id="kCorreosSub"></div>
+  </div>
+</div>
+
+<div class="ge-grid">
+  <div class="card card-outline card-info">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-chart-bar mr-1"></i> Gasto por día</h3></div>
+    <div class="card-body">
+      <div class="ge-grafico" id="gDias" role="img" aria-label="Gasto en email por día del mes"></div>
+      <div class="ge-nota mt-2">Cada barra suma las campañas que arrancaron ese día (hora de Colombia).</div>
+    </div>
+  </div>
+  <div class="card card-outline card-info">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-chart-column mr-1"></i> Últimos 12 meses</h3></div>
+    <div class="card-body">
+      <div class="ge-grafico" id="gMeses" role="img" aria-label="Gasto en email por mes"></div>
+      <div class="ge-nota mt-2">Todos los meses con la tarifa actual.</div>
+    </div>
+  </div>
+</div>
+
+<div class="card card-outline card-success">
+  <div class="card-header">
+    <h3 class="card-title"><i class="fas fa-list mr-1"></i> Campañas del mes</h3>
+    <div class="card-tools">
+      <input type="search" id="geBuscar" class="form-control form-control-sm" style="max-width:260px;" placeholder="Buscar campaña">
+    </div>
+  </div>
+  <div class="card-body">
+    <div class="ge-campanas table-responsive">
+      <table class="table table-sm ge-tabla mb-2">
+        <thead><tr><th>Campaña</th><th class="col-cuenta">Cuenta</th><th>Inicio</th><th class="num">Correos</th><th class="num">Costo</th><th class="num">% del mes</th></tr></thead>
+        <tbody id="tCampanas"></tbody>
+      </table>
+    </div>
+    <div class="ge-nota">Ordenadas de mayor a menor costo. Las de 10 correos o menos se marcan como prueba (también gastan).
+      Los borradores y campañas pausadas sin destinatarios no gastan y no salen.</div>
+  </div>
+</div>
+<div class="ge-tooltip" id="geTooltip"></div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n, dec = 0) => Number(n || 0).toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const pesos = (n) => '$' + fmt(n);
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const nombreMes = (m) => `${MESES[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
+  let datos = null;
+
+  function pesosCortos(n) {
+    if (n >= 1e6) return '$' + fmt(n / 1e6, 1) + ' M';
+    if (n >= 1e3) return '$' + fmt(n / 1e3, 0) + ' mil';
+    return '$' + fmt(n, 0);
+  }
+  function pasoBonito(max, n = 4) {
+    const bruto = max / n, pot = Math.pow(10, Math.floor(Math.log10(bruto)));
+    const f = bruto / pot;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * pot;
+  }
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, attrs, padre) {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (padre) padre.appendChild(e);
+    return e;
+  }
+
+  // Barras de una sola serie. puntos: [{etq, valor, tip: [[texto, valor], ...], tenue}]
+  function barras(caja, puntos) {
+    caja.textContent = '';
+    const W = Math.max(caja.clientWidth, 300), H = 240;
+    const m = { izq: 64, der: 6, arr: 8, aba: 24 };
+    const ancho = W - m.izq - m.der, alto = H - m.arr - m.aba;
+    const max = Math.max(0, ...puntos.map(p => p.valor));
+    const paso = max > 0 ? pasoBonito(max) : 1;
+    const tope = Math.max(paso, Math.ceil(max / paso) * paso);
+    const y = v => m.arr + alto - (v / tope) * alto;
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, height: H }, caja);
+    for (let v = 0; v <= tope + 1e-9; v += paso) {
+      el('line', { x1: m.izq, x2: W - m.der, y1: y(v), y2: y(v), stroke: 'var(--border)', 'stroke-width': 1 }, svg);
+      el('text', { x: m.izq - 8, y: y(v) + 4, 'text-anchor': 'end' }, svg).textContent = pesosCortos(v);
+    }
+    const banda = ancho / Math.max(puntos.length, 1);
+    const barra = Math.max(4, Math.min(banda * 0.7, 40));
+    const cadaCuanto = banda < 16 ? 2 : 1;
+    puntos.forEach((p, i) => {
+      const x0 = m.izq + i * banda, xb = x0 + (banda - barra) / 2;
+      if (p.valor > 0) {
+        const alt = y(0) - y(p.valor);
+        el('path', { d: `M${xb},${y(0)} v${-Math.max(0, alt - 3)} q0,-3 3,-3 h${barra - 6} q3,0 3,3 v${Math.max(0, alt - 3)} z`,
+                     fill: 'var(--acento)', opacity: p.tenue ? .45 : 1 }, svg);
+      }
+      if (i % cadaCuanto === 0) el('text', { x: x0 + banda / 2, y: H - 6, 'text-anchor': 'middle' }, svg).textContent = p.etq;
+      const zona = el('rect', { class: 'zona', x: x0, y: m.arr, width: banda, height: alto, tabindex: 0 }, svg);
+      const mostrar = (ev) => tooltip(ev, p, zona);
+      zona.addEventListener('pointermove', mostrar);
+      zona.addEventListener('focus', mostrar);
+      zona.addEventListener('pointerleave', ocultar);
+      zona.addEventListener('blur', ocultar);
+    });
+    el('line', { x1: m.izq, x2: W - m.der, y1: y(0), y2: y(0), stroke: 'var(--text-3)', 'stroke-width': 1 }, svg);
+  }
+
+  function tooltip(ev, p, zona) {
+    const t = $('geTooltip');
+    t.innerHTML = `<div style="font-weight:600;margin-bottom:4px;">${esc(p.titulo)}</div>` +
+      p.tip.map(([k, v]) => `<div style="display:flex;gap:12px;"><span>${esc(k)}</span><span style="margin-left:auto;">${esc(v)}</span></div>`).join('');
+    document.querySelectorAll('.ge-grafico .zona.activa').forEach(z => z.classList.remove('activa'));
+    zona.classList.add('activa');
+    t.style.display = 'block';
+    const r = zona.getBoundingClientRect();
+    const px = ev.clientX ?? (r.left + r.width / 2), py = ev.clientY ?? (r.top + 40);
+    t.style.left = `${Math.max(4, px + 14 + t.offsetWidth > window.innerWidth ? px - 14 - t.offsetWidth : px + 14)}px`;
+    t.style.top = `${Math.max(4, py - t.offsetHeight / 2)}px`;
+  }
+  function ocultar() {
+    $('geTooltip').style.display = 'none';
+    document.querySelectorAll('.ge-grafico .zona.activa').forEach(z => z.classList.remove('activa'));
+  }
+
+  function pintarKpis(d) {
+    const s = d.saldo;
+    pintarGastoYCorreos(d);
+    // EnvíaloSimple solo da el saldo de hoy (no guarda historial de saldos ni recargas):
+    // en un mes pasado no se muestra para que no se lea como el saldo de ese mes.
+    if (d.mes !== d.hoy.slice(0, 7)) {
+      $('kSaldo').textContent = $('kDias').textContent = '—';
+      $('kSaldoSub').textContent = `El saldo que había en ${nombreMes(d.mes)} no se puede saber: EnvíaloSimple solo da el de hoy`;
+      $('kDiasSub').className = 's';
+      $('kDiasSub').textContent = 'Solo se calcula en el mes en curso';
+      return;
+    }
+    if (s.creditos === null) {
+      $('kSaldo').textContent = '—';
+      $('kSaldoSub').textContent = 'La cuenta no reportó créditos';
+    } else {
+      $('kSaldo').textContent = fmt(s.creditos) + ' correos';
+      $('kSaldoSub').textContent = `≈ ${pesos(s.pesos)}` + (s.tipo ? ` · ${s.tipo === 'Prepaid' ? 'prepagada' : s.tipo}` : '');
+    }
+    // Con varias cuentas se ve el saldo de cada una.
+    const elegidas = d.cuentas.filter(c => !d.cuenta || c.nombre === d.cuenta);
+    if (d.cuentas.length > 1 && elegidas.length > 1) {
+      $('kSaldoSub').textContent += ' · ' + elegidas.map(c => `${c.nombre}: ${c.creditos === null ? 'sin dato' : fmt(c.creditos)}`).join(' · ');
+    }
+    const sub = $('kDiasSub');
+    // Solo alertan las cuentas en uso (campaña real en los últimos 14 días).
+    const sinSaldo = elegidas.filter(c => c.creditos === 0 && c.activa).map(c => c.nombre);
+    const sinDato = elegidas.filter(c => c.creditos === null).map(c => c.nombre);
+    if (s.incompleto) {
+      $('kDias').textContent = '—';
+      sub.className = 's ojo';
+      sub.textContent = `Falta el saldo de ${sinDato.join(', ')}: dale a "Volver a leer EnvíaloSimple"`;
+    } else if (s.creditos === 0) {
+      $('kDias').textContent = 'Sin saldo';
+      sub.className = 's alerta';
+      sub.textContent = 'Las campañas nuevas no van a salir hasta recargar';
+    } else if (s.dias === null) {
+      $('kDias').textContent = '—';
+      sub.className = 's';
+      sub.textContent = `Sin envíos en los últimos ${d.dias_ritmo} días`;
+    } else {
+      $('kDias').textContent = fmt(s.dias) + ' días';
+      sub.className = 's ' + (s.dias < 7 ? 'alerta' : s.dias < 15 ? 'ojo' : 'bien');
+      sub.textContent = `Al ritmo de ${fmt(d.ritmo_diario)} correos/día (últimos ${d.dias_ritmo} días)`;
+    }
+    if (!s.incompleto && s.creditos > 0 && sinSaldo.length) {
+      sub.className = 's alerta';
+      sub.textContent = `Sin saldo en ${sinSaldo.join(', ')}: sus campañas no van a salir`;
+    }
+  }
+
+  function pintarGastoYCorreos(d) {
+    const r = d.resumen;
+    $('kGasto').textContent = pesos(r.costo);
+    $('kGastoSub').textContent = `${nombreMes(d.mes)} · ${fmt(r.num_campanas)} campaña(s) · ${pesos(d.tarifa)} por correo`;
+    $('kCorreos').textContent = fmt(r.correos);
+    const ant = d.anterior.correos;
+    const corte = d.mes === d.hoy.slice(0, 7) ? ` al día ${d.anterior.dia_corte}` : '';
+    if (ant > 0) {
+      const v = (r.correos - ant) / ant * 100;
+      $('kCorreosSub').textContent = `${v >= 0 ? '+' : ''}${fmt(v, 0)} % vs ${nombreMes(d.anterior.mes)}${corte} (${fmt(ant)})`;
+    } else {
+      $('kCorreosSub').textContent = `${nombreMes(d.anterior.mes)}${corte}: sin envíos`;
+    }
+  }
+
+  function pintarCampanas() {
+    if (!datos) return;
+    const r = datos.resumen, q = $('geBuscar').value.trim().toLowerCase();
+    const filas = [...r.campanas].sort((a, b) => b.costo - a.costo).filter(c => !q || c.nombre.toLowerCase().includes(q));
+    // La columna Cuenta solo sirve con "Todas" y más de una cuenta.
+    document.querySelector('.ge-campanas').classList.toggle('ge-una-cuenta', !!datos.cuenta || datos.cuentas.length < 2);
+    const tot = filas.reduce((t, c) => ({ correos: t.correos + c.correos, costo: t.costo + c.costo }), { correos: 0, costo: 0 });
+    $('tCampanas').innerHTML = filas.map(c => `<tr>
+        <td>${esc(c.nombre)}${c.correos <= 10 ? ' <span class="badge badge-secondary">prueba</span>' : ''}</td>
+        <td class="col-cuenta sub">${esc(c.cuenta)}</td><td class="sub">${esc(c.inicio)}</td><td class="num">${fmt(c.correos)}</td><td class="num">${pesos(c.costo)}</td>
+        <td class="num sub">${r.costo ? fmt(c.costo / r.costo * 100, 1) + ' %' : '—'}</td></tr>`).join('')
+      + (filas.length ? `<tr class="total"><td colspan="3">Total${q ? ' filtrado' : ''}</td><td class="num">${fmt(tot.correos)}</td>
+        <td class="num">${pesos(tot.costo)}</td><td></td></tr>`
+        : '<tr><td colspan="6" class="text-muted">Sin campañas enviadas en este mes.</td></tr>');
+  }
+
+  function pintarGraficos() {
+    if (!datos) return;
+    barras($('gDias'), datos.resumen.dias.map(x => ({
+      etq: String(Number(x.fecha.slice(8))), valor: x.costo, tenue: x.fecha > datos.hoy,
+      titulo: `${Number(x.fecha.slice(8))} ${nombreMes(datos.mes)}`,
+      tip: [['Gasto', pesos(x.costo)], ['Correos', fmt(x.correos)], ['Campañas', fmt(x.campanas)]],
+    })));
+    barras($('gMeses'), datos.historia.map(x => ({
+      etq: MESES[Number(x.mes.slice(5)) - 1], valor: x.costo, tenue: x.mes === datos.hoy.slice(0, 7),
+      titulo: nombreMes(x.mes) + (x.mes === datos.hoy.slice(0, 7) ? ' (en curso)' : ''),
+      tip: [['Gasto', pesos(x.costo)], ['Correos', fmt(x.correos)], ['Campañas', fmt(x.campanas)]],
+    })));
+  }
+
+  async function cargar(refrescar) {
+    $('geEstado').className = 'mt-2 small text-primary';
+    $('geEstado').textContent = refrescar ? '⏳ Leyendo EnvíaloSimple…' : 'Cargando…';
+    $('geRefrescar').disabled = true;
+    try {
+      const r = await fetch(`/api/gastos-email/resumen?mes=${encodeURIComponent($('geMes').value)}`
+        + `&cuenta=${encodeURIComponent($('geCuenta').value)}${refrescar ? '&refrescar=1' : ''}`);
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+      datos = d;
+      $('geTarifa').value = d.tarifa;
+      const sel = $('geCuenta');
+      sel.innerHTML = '<option value="">Todas</option>' + d.cuentas.map(c => `<option>${esc(c.nombre)}</option>`).join('');
+      sel.value = d.cuenta;
+      sel.closest('.form-group').style.display = d.cuentas.length > 1 ? '' : 'none';
+      pintarKpis(d);
+      pintarGraficos();
+      pintarCampanas();
+      const fallas = d.cuentas.filter(c => c.error);
+      $('geEstado').className = 'mt-2 small ' + (fallas.length ? 'text-danger' : 'text-muted');
+      $('geEstado').textContent = `Datos de EnvíaloSimple leídos a las ${d.leido_en} (se vuelven a leer solos cada 10 minutos).`
+        + fallas.map(c => ` No se pudo leer la cuenta ${c.nombre} (${c.error})`
+          + (c.leida_en ? `: se muestran sus datos de las ${c.leida_en}.` : '; vuelve a intentar.')).join('');
+    } catch (e) {
+      $('geEstado').className = 'mt-2 small text-danger';
+      $('geEstado').textContent = 'Error: ' + e.message;
+    } finally {
+      $('geRefrescar').disabled = false;
+    }
+  }
+
+  async function guardarTarifa() {
+    const r = await fetch('/api/gastos-email/tarifa', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ valor: $('geTarifa').value }),
+    });
+    const d = await r.json();
+    if (!d.success) { $('geEstado').className = 'mt-2 small text-danger'; $('geEstado').textContent = d.message; return; }
+    cargar(false);
+  }
+
+  let espera = null;
+  window.addEventListener('resize', () => { clearTimeout(espera); espera = setTimeout(pintarGraficos, 150); });
+  $('geMes').addEventListener('change', () => cargar(false));
+  $('geCuenta').addEventListener('change', () => cargar(false));
+  $('geRefrescar').addEventListener('click', () => cargar(true));
+  $('geGuardar').addEventListener('click', guardarTarifa);
+  $('geBuscar').addEventListener('input', pintarCampanas);
+  cargar(false);
+})();
+</script>
+{% endblock %}

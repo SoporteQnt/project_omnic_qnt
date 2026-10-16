@@ -504,6 +504,48 @@ class TarifaWolkvox(db.Model):
                 "cantidad": self.cantidad, "valor": self.valor}
 
 
+class TarifaEmail(db.Model):
+    """
+    Tarifa de la pestaña Gastos Email: valor de un correo enviado en
+    EnvíaloSimple (1 crédito). Una sola fila, clave 'correo'; se siembra con
+    gastos_email.TARIFA_DEFECTO y vale para todos los meses.
+    """
+    __tablename__ = 'tarifas_email'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(40), nullable=False, unique=True)
+    valor = db.Column(db.Float, default=0, nullable=False)
+    actualizado_en = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+
+
+class ConsumoTroncalDia(db.Model):
+    """
+    Consumo de un día en la troncal del IVR (pestaña Gastos IVR), copiado de
+    la hoja de Google Sheets que llena el área que tiene el reporte del
+    proveedor. La hoja manda: cada lectura reemplaza la tabla completa.
+    """
+    __tablename__ = 'consumo_troncal_dia'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    fecha = db.Column(db.String(10), nullable=False, unique=True, index=True)
+    costo = db.Column(db.Float, default=0, nullable=False)
+    segundos = db.Column(db.Integer, nullable=True)
+    saldo = db.Column(db.Float, nullable=True)
+    costo_celular = db.Column(db.Float, nullable=True)
+    seg_celular = db.Column(db.Integer, nullable=True)
+    costo_fijo = db.Column(db.Float, nullable=True)
+    seg_fijo = db.Column(db.Integer, nullable=True)
+    llamadas = db.Column(db.Integer, nullable=True)
+    fila = db.Column(db.Integer, nullable=True)
+    actualizado_en = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+
+    CAMPOS = ("fecha", "costo", "segundos", "saldo", "costo_celular", "seg_celular",
+              "costo_fijo", "seg_fijo", "llamadas", "fila")
+
+    def a_dict(self):
+        return {c: getattr(self, c) for c in self.CAMPOS}
+
+
 class ProgramacionSms(db.Model):
     __tablename__ = 'programaciones_sms'
 
