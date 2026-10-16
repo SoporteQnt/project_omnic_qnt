@@ -50,8 +50,7 @@
    (plantillas, saludos). Así cada canal se lee igual.
    Canales (Robot, Marcador, SMS, Email): mismas pestañas con el mismo nombre, solo las que
    apliquen: Resultados (Tablero, Positivos, Gastos) → Descargas (Reportes) → Operación
-   (En vivo, Enviar, Programaciones) → Ajustes (Comunicaciones). Faltantes: #52, #53 y Email en
-   bcrodriguez-lab#15 (Enviados/Clics/Aperturas se unen en "Reportes"). Íconos: los de siempre. "Flujos de proceso" (/config-flujos-proceso)
+   (En vivo, Enviar, Programaciones) → Ajustes (Comunicaciones). Faltantes: #52, #53. Cada pestaña lleva el ícono que tiene en Robot. "Flujos de proceso" (/config-flujos-proceso)
    queda fuera del menú hasta retomarlo en Robot. #}
 {% set menu = [
     {'id': 'contacto', 'titulo': 'Performance', 'icono': 'fa-chart-column', 'items': [
@@ -64,10 +63,10 @@
         {'sec': 'Contacto', 'url': '/contacto/seguimiento', 'texto': 'Seguimiento tareas', 'icono': 'fa-list-check', 'activo': ep == 'contacto_seguimiento_pagina'},
     ]},
     {'id': 'ivr', 'titulo': 'Marcador', 'icono': 'fa-voicemail', 'items': [
-        {'sec': 'Resultados', 'url': '/ivr/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-bar', 'activo': ep == 'ivr_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/ivr/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'ivr_dashboard_pagina'},
         {'sec': 'Resultados', 'url': '/gastos-ivr', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_ivr_pagina'},
-        {'sec': 'Operación', 'url': '/ivr/campanas-estaq', 'texto': 'En vivo', 'icono': 'fa-list-ul', 'activo': ep == 'ivr_campanas_estaq_pagina'},
-        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Enviar', 'icono': 'fa-phone-volume', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_campanas_estaq_pagina']},
+        {'sec': 'Operación', 'url': '/ivr/campanas-estaq', 'texto': 'En vivo', 'icono': 'fa-tower-broadcast', 'activo': ep == 'ivr_campanas_estaq_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_campanas_estaq_pagina']},
         {'sec': 'Operación', 'url': '/ivr/programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'ivr_programaciones_pagina'},
     ]},
     {'id': 'robot', 'titulo': 'Robot', 'icono': 'fa-robot', 'items': [
@@ -82,19 +81,19 @@
         {'sec': 'Ajustes', 'url': '/saludos-robot', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'saludos_robot_pagina'},
     ]},
     {'id': 'sms', 'titulo': 'SMS', 'icono': 'fa-sms', 'items': [
-        {'sec': 'Resultados', 'url': '/dashboards', 'texto': 'Tablero', 'icono': 'fa-chart-pie', 'activo': ep == 'dashboards_page'},
-        {'sec': 'Operación', 'url': '/config-sms', 'texto': 'Enviar', 'icono': 'fa-paper-plane', 'activo': ep == 'config_sms'},
+        {'sec': 'Resultados', 'url': '/dashboards', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'dashboards_page'},
+        {'sec': 'Operación', 'url': '/config-sms', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep == 'config_sms'},
         {'sec': 'Operación', 'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']},
-        {'sec': 'Ajustes', 'url': '/config-mensajes', 'texto': 'Comunicaciones', 'icono': 'fa-file-alt', 'activo': ep == 'config_mensajes'},
+        {'sec': 'Ajustes', 'url': '/config-mensajes', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'config_mensajes'},
     ]},
     {'id': 'email', 'titulo': 'Email', 'icono': 'fa-envelope', 'items': [
         {'sec': 'Resultados', 'url': '/email/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'email_dashboard_pagina'},
         {'sec': 'Resultados', 'url': '/email/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'email_positivos_pagina'},
         {'sec': 'Resultados', 'url': '/gastos-email', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_email_pagina'},
         {'sec': 'Descargas', 'url': '/email/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'email_reportes_pagina'},
-        {'sec': 'Operación', 'url': '/config-email', 'texto': 'Enviar', 'icono': 'fa-paper-plane', 'activo': ep == 'config_email'},
+        {'sec': 'Operación', 'url': '/config-email', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep == 'config_email'},
         {'sec': 'Operación', 'url': '/email/programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'email_programaciones_pagina'},
-        {'sec': 'Ajustes', 'url': '/email/plantillas', 'texto': 'Comunicaciones', 'icono': 'fa-file-alt', 'activo': ep == 'email_plantillas_pagina'},
+        {'sec': 'Ajustes', 'url': '/email/plantillas', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'email_plantillas_pagina'},
     ]},
     {'id': 'config', 'titulo': 'Administración', 'icono': 'fa-user-shield', 'items': [
         {'sec': 'Seguridad', 'url': '/usuarios', 'texto': 'Usuarios', 'icono': 'fa-users', 'activo': ep == 'usuarios_pagina'},
