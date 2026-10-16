@@ -808,10 +808,37 @@ def positivos(client, desde: date, hasta: date, buscar: str = "", operacion: str
                             _params(desde, hasta, "", "", op_grupos, op_operadores, op_sin))
         f_campanas = pool.submit(_ejecutar, client, CONSULTAS["lista_campanas"],
                                  _params(desde, hasta, "", "", op_grupos, op_operadores, op_sin))
-        leads = leads_calientes(f_leads.result())
+        filas = f_leads.result()
+        leads = leads_calientes(filas)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "buscar": buscar, "operacion": operacion,
             "campana": campana, "leads": leads, "operaciones": f_ops.result(), "campanas": f_campanas.result(),
-            "clases_positivas": CLASES_POSITIVAS, "max": MAX_LEADS}
+            "clases_positivas": CLASES_POSITIVAS, "max": MAX_LEADS, **positivos_por_grupo(filas)}
+
+
+def positivos_por_grupo(filas) -> dict:
+    """Conteos de las positivas por grupo de operación y campaña (sobre todas, no solo las que muestra la tabla),
+    para las tarjetas y tortas de la pestaña Positivos (misma estructura que Marcador › Positivos)."""
+    grupos = {g: {"grupo": g, "total": 0, "sin_seguimiento": 0, "acuerdo": 0, "campanas": {}}
+              for g in GRUPOS_OPERACION + [SIN_OPERACION]}
+    por_clase, ultima = {c: 0 for c in CLASES_POSITIVAS}, None
+    for f in filas:
+        if not f["positiva"]:
+            continue
+        g = grupos.setdefault(f["grupo"], {"grupo": f["grupo"], "total": 0, "sin_seguimiento": 0, "acuerdo": 0, "campanas": {}})
+        g["total"] += 1
+        g["sin_seguimiento"] += f["seguimiento"] == "Sin seguimiento"
+        g["acuerdo"] += f["seguimiento"] in ("Con acuerdo de pago", "Con acuerdo y pago")
+        nombre = f.get("campana") or "Campaña sin nombre"
+        g["campanas"][nombre] = g["campanas"].get(nombre, 0) + 1
+        por_clase[f["clase"]] = por_clase.get(f["clase"], 0) + 1
+        if f.get("fecha_respuesta") and (ultima is None or str(f["fecha_respuesta"]) > ultima):
+            ultima = str(f["fecha_respuesta"])
+    salida = []
+    for g in grupos.values():
+        campanas = sorted(g.pop("campanas").items(), key=lambda x: -x[1])
+        salida.append({**g, "por_campana": [{"campana": c, "total": n} for c, n in campanas]})
+    return {"grupos": salida, "sin_operacion": SIN_OPERACION, "por_clase": por_clase,
+            "ultima_respuesta": ultima[:16] if ultima else None}
 
 
 def excel_positivos(client, desde: date, hasta: date, campana: str = "", buscar: str = "", operacion: str = "") -> tuple:
