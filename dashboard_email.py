@@ -325,6 +325,15 @@ def _veces(a, b) -> str:
     return f"{a / b:.1f}".replace(".", ",") + " veces" if b else "—"
 
 
+def _x(a, b) -> str:
+    """Veces en corto para cifras destacadas (1,9×)."""
+    return f"{a / b:.1f}".replace(".", ",") + "×" if b else "—"
+
+
+def _cambio(relativa) -> str:
+    return f"{'+' if relativa > 0 else '−'}{_tp(abs(relativa))}"
+
+
 def _pct3(parte, total):
     """Porcentaje con 3 decimales: las respuestas y bajas son fracciones pequeñas de lo entregado."""
     return round(100.0 * parte / total, 3) if total else 0.0
@@ -403,7 +412,12 @@ def frase_principal(actual, var, campanas, nombre_previo="periodo anterior") -> 
     sube = v["relativa"] >= 0
     nivel = "bueno" if v["relativa"] >= 10 else "critico" if v["relativa"] <= -10 else "atencion"
     return {"nivel": nivel, "texto": f"{'Subió' if sube else 'Bajó'} la respuesta positiva: {_tp(v['previo'])} → "
-            f"{_tp(actual['tasa_positiva'])} ({'+' if sube else '−'}{_tp(abs(v['relativa']))} vs. {nombre_previo}).{camp}"}
+            f"{_tp(actual['tasa_positiva'])} ({'+' if sube else '−'}{_tp(abs(v['relativa']))} vs. {nombre_previo}).{camp}",
+            # Partes sueltas para la ventana de recomendaciones (antes → ahora).
+            "titulo": f"{'Subió' if sube else 'Bajó'} la respuesta positiva", "sube": sube,
+            "antes": _tp(v["previo"]), "ahora": _tp(actual["tasa_positiva"]),
+            "cambio": f"{_cambio(v['relativa'])} vs. {nombre_previo}",
+            "campana": {"nombre": top["nombre"], "positivas": top["positivas"]} if top and top["positivas"] else None}
 
 
 def embudo(t) -> dict:
@@ -603,42 +617,63 @@ def alertas(actual, previo, var, nombre_previo="periodo anterior") -> list:
         if (sube_es_malo and v["relativa"] >= 100 * ALERTA_SUBE) or (not sube_es_malo and v["relativa"] <= -100 * ALERTA_BAJA):
             salida.append({"nivel": "critico", "tasa": k,
                            "texto": f"{texto}: {_tp(v['previo'])} → {_tp(actual[k])} "
-                                    f"({'+' if v['relativa'] > 0 else '−'}{_tp(abs(v['relativa']))} vs. {nombre_previo})."})
+                                    f"({'+' if v['relativa'] > 0 else '−'}{_tp(abs(v['relativa']))} vs. {nombre_previo}).",
+                           "titulo": texto, "sube": v["relativa"] > 0, "antes": _tp(v["previo"]), "ahora": _tp(actual[k]),
+                           "cambio": f"{_cambio(v['relativa'])} vs. {nombre_previo}"})
     return salida
 
 
 def recomendaciones(t, segs, calor, campanas, tipologias, leads, salud) -> list:
-    """Acciones con reglas simples sobre los datos del filtro, la más accionable primero."""
+    """Acciones con reglas simples sobre los datos del filtro, la más accionable primero.
+    `texto` es la frase completa; `titulo`, `dato`, `dato_lbl` y `detalle` son sus partes para la ventana."""
     salida = []
     if leads["sin_seguimiento"]:
         salida.append({"tipo": "Llamar positivos", "texto":
                        f"{_num(leads['sin_seguimiento'])} personas respondieron con interés y nadie las ha contactado: "
-                       f"asignarlas hoy a un asesor."})
+                       f"asignarlas hoy a un asesor.",
+                       "titulo": "Llamar hoy a las personas interesadas", "dato": _num(leads["sin_seguimiento"]),
+                       "dato_lbl": "sin contactar",
+                       "detalle": "Respondieron con interés y nadie las ha contactado: asignarlas a un asesor."})
     escalar = [c for c in campanas if c["recomendacion"] == "Escalar"]
     if escalar:
         c = max(escalar, key=lambda x: x["tasa_positiva"])
         salida.append({"tipo": "Repetir campaña", "texto":
                        f"Repetir «{c['nombre']}»: tuvo {_veces(c['tasa_positiva'], t['tasa_positiva'])} más respuesta "
-                       f"positiva que el promedio ({_num(c['positivas'])} positivas)."})
+                       f"positiva que el promedio ({_num(c['positivas'])} positivas).",
+                       "titulo": "Repetir esta campaña", "dato": _x(c["tasa_positiva"], t["tasa_positiva"]),
+                       "dato_lbl": "respuesta positiva vs. el promedio",
+                       "detalle": f"«{c['nombre']}» · {_num(c['positivas'])} positivas"})
     confiables = [g for g in tipologias if g["confiable"] and g["tipologia"] != TIPOLOGIA_OTRA]
     if confiables and t["tasa_positiva"] and confiables[0]["tasa_positiva"] > t["tasa_positiva"]:
         a = confiables[0]
         salida.append({"tipo": "Tipo de mensaje", "texto":
                        f"Los mensajes de «{a['tipologia']}» funcionan mejor ({_veces(a['tasa_positiva'], t['tasa_positiva'])} "
-                       f"el promedio): usar más ese tipo de mensaje."})
+                       f"el promedio): usar más ese tipo de mensaje.",
+                       "titulo": f"Usar más mensajes de «{a['tipologia']}»",
+                       "dato": _x(a["tasa_positiva"], t["tasa_positiva"]), "dato_lbl": "respuesta positiva vs. el promedio",
+                       "detalle": "Es el tipo de mensaje que mejor funciona."})
     if calor["mejor"]:
         m = calor["mejor"]
         salida.append({"tipo": "Mejor momento", "texto":
-                       f"Enviar los {m['dia_txt'].lower()} a las {m['hora']:02d}:00: es la franja con más respuesta positiva."})
-    for n in segs["nichos"][:2]:
+                       f"Enviar los {m['dia_txt'].lower()} a las {m['hora']:02d}:00: es la franja con más respuesta positiva.",
+                       "titulo": f"Enviar los {m['dia_txt'].lower()} a las {m['hora']:02d}:00",
+                       "dato": f"{m['hora']:02d}:00", "dato_lbl": m["dia_txt"].lower(),
+                       "detalle": "Es la franja con más respuesta positiva."})
+    nichos_para_envios = [n for n in segs["nichos"] if n["dimension"] != "Dominio del correo"]
+    for n in nichos_para_envios[:2]:
         salida.append({"tipo": "Más envíos", "texto":
                        f"{n['dimension']} «{n['valor']}» responde {_veces(n['tasa_positiva'], segs['promedio'])} más que el "
-                       f"promedio ({_num(n['positivas'])} positivas): enviarle más correos."})
+                       f"promedio ({_num(n['positivas'])} positivas): enviarle más correos.",
+                       "titulo": f"Enviar más correos a «{n['valor']}»",
+                       "dato": _x(n["tasa_positiva"], segs["promedio"]), "dato_lbl": "respuesta vs. el promedio",
+                       "detalle": f"{n['dimension']} · {_num(n['positivas'])} positivas"})
     rebote = [f for f in salud.get("Grupo de operación", []) if f["alerta_rebote"]]
     for f in rebote[:2]:
         salida.append({"tipo": "Limpiar base", "texto":
                        f"{f['valor']} rebota {_tp(f['tasa_rebote_duro'])} (el doble del promedio): limpiar sus correos "
-                       f"antes del próximo envío."})
+                       f"antes del próximo envío.",
+                       "titulo": f"Limpiar los correos de {f['valor']}", "dato": _tp(f["tasa_rebote_duro"]),
+                       "dato_lbl": "de rebote (el doble del promedio)", "detalle": "Hacerlo antes del próximo envío."})
     return salida
 
 
@@ -760,19 +795,23 @@ def obtener_dashboard(client, desde: date, hasta: date, campana: str = "", busca
     return resultado
 
 
-def positivos(client, desde: date, hasta: date, buscar: str = "", operacion: str = "") -> dict:
+def positivos(client, desde: date, hasta: date, buscar: str = "", operacion: str = "", campana: str = "") -> dict:
     """
     Pestaña Positivos de email: solo la consulta de respuestas (no todo el
     tablero), con las mismas reglas que el tablero y el Excel.
     """
-    campana, buscar, (op_grupos, op_operadores, op_sin, operacion) = _limpiar_filtros("", buscar, operacion)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    campana, buscar, (op_grupos, op_operadores, op_sin, operacion) = _limpiar_filtros(campana, buscar, operacion)
+    with ThreadPoolExecutor(max_workers=3) as pool:
         f_leads = pool.submit(_ejecutar, client, CONSULTAS["leads"],
                               _params(desde, hasta, campana, buscar, op_grupos, op_operadores, op_sin))
-        f_ops = pool.submit(_ejecutar, client, CONSULTAS["operaciones"], _params(desde, hasta))
+        f_ops = pool.submit(_ejecutar, client, CONSULTAS["operaciones"],
+                            _params(desde, hasta, "", "", op_grupos, op_operadores, op_sin))
+        f_campanas = pool.submit(_ejecutar, client, CONSULTAS["lista_campanas"],
+                                 _params(desde, hasta, "", "", op_grupos, op_operadores, op_sin))
         leads = leads_calientes(f_leads.result())
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "buscar": buscar, "operacion": operacion,
-            "leads": leads, "operaciones": f_ops.result(), "clases_positivas": CLASES_POSITIVAS, "max": MAX_LEADS}
+            "campana": campana, "leads": leads, "operaciones": f_ops.result(), "campanas": f_campanas.result(),
+            "clases_positivas": CLASES_POSITIVAS, "max": MAX_LEADS}
 
 
 def excel_positivos(client, desde: date, hasta: date, campana: str = "", buscar: str = "", operacion: str = "") -> tuple:

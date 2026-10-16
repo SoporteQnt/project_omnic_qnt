@@ -7,18 +7,39 @@
 <style>
   .rp-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   .rp-filtros .form-group { margin: 0; }
-  .rp-filtros label { font-size: .8rem; margin-bottom: 2px; }
-  .rp-tabla-caja { max-height: 62vh; overflow: auto; border: 1px solid #e2e8f0; border-radius: 8px; }
-  .rp-tabla { font-size: .85rem; margin: 0; }
-  .rp-tabla thead th { position: sticky; top: 0; background: #f8fafc; z-index: 1; white-space: nowrap; }
-  .rp-tabla td { vertical-align: middle; }
-  .rp-nombre { min-width: 260px; }
-  .rp-num { text-align: right; white-space: nowrap; }
-  .rp-estado-fila { font-size: .78rem; white-space: nowrap; }
-  .rp-borrador td { opacity: .5; }
-  .rp-chip { font-size: .72rem; border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
-  .rp-chip-actual { background: #dbeafe; color: #1e40af; }
-  .rp-chip-anterior { background: #f1f5f9; color: #475569; }
+  .rp-filtros label { display: block; font-size: .76rem; font-weight: 700; color: var(--text-2); margin-bottom: 5px; }
+  .rp-filtros .form-control { border-radius: var(--r-md); }
+  .rp-tabla-caja { max-height: 66vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+  .rp-tabla { min-width: 1000px; font-size: var(--fs-sm); margin: 0; border-collapse: separate; border-spacing: 0; color: var(--text); }
+  .rp-tabla thead th { position: sticky; top: 0; background: var(--surface-2); z-index: 1; white-space: nowrap;
+    padding: 12px 14px; border-top: 0; border-bottom: 1px solid var(--border); color: var(--text-2);
+    font-size: var(--fs-xs); font-weight: var(--fw-bold); letter-spacing: .04em; text-transform: uppercase; }
+  .rp-tabla tbody td { vertical-align: middle; padding: 11px 14px; border-top: 0; border-bottom: 1px solid var(--border); }
+  .rp-tabla tbody tr { transition: background-color .15s ease; }
+  .rp-tabla tbody tr:hover { background: var(--surface-2); }
+  .rp-tabla tbody tr:last-child td { border-bottom: 0; }
+  .rp-nombre { min-width: 250px; max-width: 380px; font-weight: var(--fw-semibold); }
+  .rp-num { min-width: 100px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .rp-estado-fila { display: block; margin-top: 5px; font-size: var(--fs-xs); white-space: nowrap; }
+  .rp-borrador { color: var(--text-3); }
+  .rp-borrador td { background: var(--surface-2); }
+  .rp-chip { display: inline-flex; align-items: center; border-radius: var(--r-pill); padding: 4px 10px; font-size: var(--fs-xs); font-weight: var(--fw-bold); white-space: nowrap; }
+  .rp-chip-actual { background: var(--primary-50); color: var(--primary-700); }
+  .rp-chip-anterior { background: var(--n-100); color: var(--n-700); }
+  .rp-id { color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-xs); }
+  .rp-campana { display: block; font-weight: var(--fw-bold); line-height: 1.4; }
+  .rp-fecha { color: var(--text-2); white-space: nowrap; }
+  .rp-estado { display: inline-flex; align-items: center; border: 1px solid var(--success-border); border-radius: var(--r-pill);
+    padding: 3px 9px; background: var(--success-bg); color: var(--success-fg); font-size: var(--fs-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
+  .rp-borrador .rp-estado { border-color: var(--warning-border); background: var(--warning-bg); color: var(--warning-fg); }
+  .rp-metrica { display: inline-flex; min-width: 48px; justify-content: flex-end; padding: 4px 8px; border-radius: var(--r-sm);
+    background: var(--surface-2); color: var(--text); font-weight: var(--fw-bold); }
+  .rp-tabla .rp-celda-reporte { min-width: 180px; }
+  .rp-tabla [data-generar] { border-radius: var(--r-md); font-weight: var(--fw-semibold); }
+  .rp-tabla .rp-descargar { margin-left: 6px; }
+  @media (max-width: 700px) {
+    .rp-tabla-caja { max-height: 70vh; }
+  }
   .d-none { display: none !important; }
   .small { font-size: .82rem; }
   .ml-auto { margin-left: auto !important; }
@@ -73,7 +94,7 @@
     <div class="small text-muted mb-2" id="rpConteo">Cargando campañas de los dos aplicativos…</div>
 
     <div class="rp-tabla-caja">
-      <table class="table table-sm table-hover rp-tabla">
+      <table class="table rp-tabla">
         <thead>
           <tr>
             <th>Fecha envío</th><th>Aplicativo</th><th>ID</th><th class="rp-nombre">Campaña</th>
@@ -186,7 +207,7 @@
     }
     let extra = '';
     if (t && t.estado === 'listo') {
-      extra = `<a class="btn btn-success btn-xs btn-sm ml-1" href="/api/email/reportes/descargar/${t.trabajoId}" title="Descargar otra vez"><i class="fas fa-download"></i></a>
+      extra = `<a class="btn btn-success btn-xs btn-sm rp-descargar" href="/api/email/reportes/descargar/${t.trabajoId}" title="Descargar otra vez"><i class="fas fa-download"></i></a>
                <div class="rp-estado-fila text-success">${esc(t.texto)}</div>`;
     } else if (t) {
       extra = `<div class="rp-estado-fila text-${t.estado === 'vacio' ? 'warning' : 'danger'}">${esc(t.texto)}</div>`;
@@ -205,12 +226,12 @@
     }
     $('rpFilas').innerHTML = filas.map(c => `
       <tr class="${c.estado === 'Draft' ? 'rp-borrador' : ''}" data-fila="${esc(c.cuenta + ':' + c.id)}">
-        <td style="white-space:nowrap">${esc((c.fecha || '').slice(0, 16))}</td>
+        <td class="rp-fecha">${esc((c.fecha || '').slice(0, 16))}</td>
         <td><span class="rp-chip rp-chip-${esc(c.cuenta)}">${esc(NOMBRE_CUENTA[c.cuenta] || c.cuenta)}</span></td>
-        <td>${esc(c.id)}</td>
-        <td class="rp-nombre">${esc(c.nombre)}</td>
-        <td>${esc(c.estado)}</td>
-        <td class="rp-num">${Number(c.destinatarios || 0).toLocaleString('es-CO')}</td>
+        <td><span class="rp-id">#${esc(c.id)}</span></td>
+        <td class="rp-nombre"><span class="rp-campana" title="${esc(c.nombre)}">${esc(c.nombre)}</span></td>
+        <td><span class="rp-estado">${esc(c.estado)}</span></td>
+        <td class="rp-num"><span class="rp-metrica">${Number(c.destinatarios || 0).toLocaleString('es-CO')}</span></td>
         ${celdasConteo(c)}
         <td class="rp-celda-reporte">${celdaReporte(c)}</td>
       </tr>`).join('');
@@ -229,7 +250,7 @@
       const cargando = '<i class="fas fa-spinner fa-spin text-muted"></i>';
       return `<td class="rp-num rp-conteo">${cargando}</td><td class="rp-num rp-conteo">${cargando}</td>`;
     }
-    return `<td class="rp-num rp-conteo">${num(k.aperturas)}</td><td class="rp-num rp-conteo">${num(k.clics)}</td>`;
+    return `<td class="rp-num rp-conteo"><span class="rp-metrica">${num(k.aperturas)}</span></td><td class="rp-num rp-conteo"><span class="rp-metrica">${num(k.clics)}</span></td>`;
   }
 
   const observador = new IntersectionObserver(entradas => {

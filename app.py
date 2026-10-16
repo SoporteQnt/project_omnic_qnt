@@ -8489,7 +8489,7 @@ def email_positivos_datos():
     if desde is None:
         return filtros
     try:
-        return jsonify({"success": True, **positivos(bq_client, desde, hasta, filtros["buscar"], filtros["operacion"])})
+        return jsonify({"success": True, **positivos(bq_client, desde, hasta, **filtros)})
     except Exception as exc:
         logger.exception("Error leyendo los positivos de email")
         return jsonify({"success": False, "message": str(exc)}), 500

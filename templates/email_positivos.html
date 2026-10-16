@@ -8,15 +8,41 @@
 <style>
   .ep-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   .ep-filtros .form-group { margin-bottom: 0; }
+  .ep-filtros label { display: block; margin-bottom: 5px; font-size: .76rem; font-weight: 700; color: var(--text-2); }
+  .ep-filtros .form-control { min-height: 38px; border-radius: 9px; }
+  .ep-filtro-campana { width: min(340px, 80vw); }
   .ep-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
-  .ep-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; }
+  .ep-kpi { background: var(--surface); border: 1px solid rgba(11,11,11,.08); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; box-shadow: 0 3px 10px rgba(11,11,11,.04); }
   .ep-kpi .l { font-size: .8rem; font-weight: 600; color: var(--text-2); }
   .ep-kpi .v { font-size: 1.8rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
   .ep-kpi .s { font-size: .78rem; color: var(--text-3); }
-  .ep-tabla-caja { max-height: 62vh; overflow: auto; }
-  .ep-tabla { font-size: .85rem; }
-  .ep-tabla thead th { position: sticky; top: 0; background: var(--surface-2); z-index: 1; white-space: nowrap; }
+  .ep-tabla-caja { max-height: 66vh; overflow: auto; border-radius: 10px; }
+  .ep-tabla { font-size: .82rem; border-collapse: separate; border-spacing: 0; color: var(--text); }
+  .ep-tabla thead th { position: sticky; top: 0; background: var(--surface-2); z-index: 1; white-space: nowrap;
+    padding: 11px 12px; border-top: 0; border-bottom: 1px solid var(--border); color: var(--text-2); font-size: .7rem;
+    font-weight: 800; letter-spacing: .045em; text-transform: uppercase; }
+  .ep-tabla tbody td { padding: 10px 12px; vertical-align: middle; border-top: 0; border-bottom: 1px solid rgba(11,11,11,.06); }
+  .ep-tabla tbody tr { transition: background-color .15s ease; }
+  .ep-tabla tbody tr:hover { background: var(--surface-2); }
+  .ep-tabla tbody tr:last-child td { border-bottom: 0; }
   .ep-tabla td.num, .ep-tabla th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .ep-persona { display: flex; align-items: center; gap: 9px; min-width: 150px; }
+  .ep-avatar { display: grid; flex: 0 0 30px; width: 30px; height: 30px; place-items: center; border-radius: 50%;
+    background: var(--acento-50, #fff4ed); color: var(--acento-texto, #9a3412); font-size: .68rem; font-weight: 800; }
+  .ep-nombre { font-weight: 700; color: var(--text); }
+  .ep-correo { min-width: 180px; color: var(--text-2); }
+  .ep-campana { display: inline-block; max-width: 230px; overflow: hidden; padding: 4px 8px; border: 1px solid rgba(11,11,11,.08);
+    border-radius: 7px; background: var(--surface-2); color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+  .ep-clase { display: inline-block; padding: 4px 8px; border-radius: 20px; background: rgba(27,175,122,.11); color: #157f59; font-size: .74rem; font-weight: 700; white-space: nowrap; }
+  .ep-dias { display: inline-block; min-width: 32px; padding: 3px 7px; border-radius: 7px; background: var(--surface-2); font-weight: 700; }
+  .ep-pagado { color: #157f59; font-weight: 700; }
+  .ep-card-tabla { overflow: hidden; border: 1px solid rgba(11,11,11,.08); border-radius: 12px; box-shadow: 0 4px 14px rgba(11,11,11,.04); }
+  .ep-card-tabla .card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; background: var(--surface); }
+  .ep-card-tabla .card-title { font-weight: 800; }
+  @media (max-width: 700px) {
+    .ep-card-tabla .card-header { align-items: flex-start; flex-direction: column; }
+    .ep-card-tabla .card-tools, .ep-card-tabla .card-tools select { width: 100%; }
+  }
 </style>
 {% endblock %}
 
@@ -37,6 +63,10 @@
         <select id="epOperacion" class="form-control"><option value="">Todas</option></select>
       </div>
       <div class="form-group">
+        <label for="epCampana">Campaña</label>
+        <select id="epCampana" class="form-control ep-filtro-campana"><option value="">Todas las campañas</option></select>
+      </div>
+      <div class="form-group">
         <label for="epBuscar">Buscar</label>
         <input id="epBuscar" class="form-control" placeholder="Correo, nombre o Contacto__c">
       </div>
@@ -54,7 +84,7 @@
   <div class="ep-kpi"><div class="l">Contactadas después</div><div class="v" id="kContactado">—</div><div class="s">Sin acuerdo todavía</div></div>
 </div>
 
-<div class="card card-outline card-success">
+<div class="card card-outline card-success ep-card-tabla">
   <div class="card-header">
     <h3 class="card-title"><i class="fas fa-check-circle mr-1"></i> Positivos</h3>
     <div class="card-tools">
@@ -63,7 +93,7 @@
   </div>
   <div class="card-body">
     <div class="ep-tabla-caja table-responsive">
-      <table class="table table-sm table-hover ep-tabla mb-0">
+      <table class="table table-hover ep-tabla mb-0">
         <thead><tr><th>Entrega</th><th>Respuesta</th><th>Nombre</th><th>Correo</th><th>Teléfono</th><th>Clasificación</th>
           <th>Operador</th><th>Campaña</th><th class="num">Días</th><th class="num">Pagado</th><th>Seguimiento</th></tr></thead>
         <tbody id="tPositivos"><tr><td colspan="11" class="text-muted text-center py-4">Cargando…</td></tr></tbody>
@@ -88,7 +118,7 @@
   let lista = [];
 
   const parametros = () => new URLSearchParams({ desde: $('epDesde').value, hasta: $('epHasta').value,
-    operacion: $('epOperacion').value, buscar: $('epBuscar').value.trim() }).toString();
+    operacion: $('epOperacion').value, campana: $('epCampana').value, buscar: $('epBuscar').value.trim() }).toString();
 
   function pintarOperaciones(ops, actual) {
     const grupos = {};
@@ -100,14 +130,29 @@
     sel.value = actual || '';
   }
 
+  function pintarCampanas(campanas, actual) {
+    const sel = $('epCampana');
+    const seleccionado = actual || sel.value;
+    sel.innerHTML = '<option value="">Todas las campañas</option>' + campanas.map(c => {
+      const aplicativo = c.aplicativo === 'anterior' ? 'Anterior' : 'Actual';
+      const nombre = c.nombre || 'Campaña sin nombre';
+      return `<option value="${esc(c.clave)}">${esc(nombre)} · ${aplicativo} · ${esc(c.campaign_id)}</option>`;
+    }).join('');
+    sel.value = campanas.some(c => c.clave === seleccionado) ? seleccionado : '';
+  }
+
   function pintarTabla() {
     const seg = $('epSeguimiento').value;
     const filas = lista.filter(f => !seg || f.seguimiento === seg);
     $('tPositivos').innerHTML = filas.map(f => `<tr>
-        <td>${fecha(f.fecha_entrega)}</td><td>${fecha(f.fecha_respuesta)}</td><td>${esc(f.nombre || '—')}</td>
-        <td>${esc(f.correo_respuesta)}</td><td>${esc(f.telefono || '—')}</td><td>${esc(f.clase)}</td>
-        <td>${esc(f.operador || 'Sin operación')}</td><td>${esc(f.campana)}</td>
-        <td class="num">${num(f.dias_desde_respuesta)}</td><td class="num">${plata(f.valor_pagado)}</td>
+        <td class="text-nowrap">${fecha(f.fecha_entrega)}</td><td class="text-nowrap">${fecha(f.fecha_respuesta)}</td>
+        <td><div class="ep-persona"><span class="ep-avatar">${esc((f.nombre || '—').trim().split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase())}</span>
+          <span class="ep-nombre">${esc(f.nombre || '—')}</span></div></td>
+        <td class="ep-correo">${esc(f.correo_respuesta || '—')}</td><td class="text-nowrap">${esc(f.telefono || '—')}</td>
+        <td><span class="ep-clase">${esc(f.clase)}</span></td>
+        <td>${esc(f.operador || 'Sin operación')}</td><td><span class="ep-campana" title="${esc(f.campana)}">${esc(f.campana)}</span></td>
+        <td class="num"><span class="ep-dias">${num(f.dias_desde_respuesta)}</span></td>
+        <td class="num ep-pagado">${plata(f.valor_pagado)}</td>
         <td><span class="badge ${BADGE[f.seguimiento] || 'badge-secondary'}">${esc(f.seguimiento)}</span></td></tr>`).join('')
       || '<tr><td colspan="11" class="text-muted text-center py-4">No hay respuestas positivas con estos filtros.</td></tr>';
   }
@@ -128,6 +173,7 @@
       + Object.keys(seg).sort().map(s => `<option>${esc(s)}</option>`).join('');
     $('epSeguimiento').value = seg[elegido] ? elegido : '';
     pintarOperaciones(d.operaciones || [], d.operacion);
+    pintarCampanas(d.campanas || [], d.campana);
     pintarTabla();
   }
 
