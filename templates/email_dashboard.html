@@ -1,0 +1,1183 @@
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Dashboard email{% endblock %}
+{% block page_title %}Dashboard de email{% endblock %}
+{% block page_subtitle %}Qué respuestas trae el email, por qué y qué hacer: tasas sobre lo entregado, comparadas con el periodo anterior{% endblock %}
+
+{% block extra_css %}
+<style>
+  /* Mismo diseño base que el dashboard del marcador (clases dm-*). */
+  .dm, .dm-modal {
+    --surface-1: #fcfcfb;
+    --ink-1: #0b0b0b;
+    --ink-2: #52514e;
+    --ink-muted: #898781;
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --s-azul: #2a78d6;
+    --s-naranja: #eb6834;
+    --s-verde: #1baf7a;
+    --s-amarillo: #eda100;
+    --s-gris: #c3c2b7;
+    --s-critico: #e1352b;
+    color: var(--ink-1);
+  }
+  .dm-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 16px; }
+  .dm-filtros label { display: block; font-size: .75rem; color: var(--ink-2); margin-bottom: 2px; }
+  .dm-filtros .form-control { width: auto; }
+  .dm-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .dm-presets .btn.activo { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .dm-estado { font-size: .8rem; color: var(--ink-muted); margin-left: auto; text-align: right; }
+  .dm-ultima { font-size: .82rem; color: var(--ink-2); margin-bottom: 2px; }
+  .dm-ultima b { color: var(--ink-1); }
+  .dm-buscar { width: 190px !important; }
+  .em-select-campana { max-width: 260px; }
+
+  .content-wrapper { min-width: 0; }
+  .dm-hero { display: grid; grid-template-columns: minmax(260px, 1fr) 2.4fr; gap: 16px; margin-bottom: 16px; }
+  .dm-hero > *, .dm-grid2 > *, .dm-grid3 > * { min-width: 0; }
+  .dm-card { min-width: 0; background: var(--surface-1); border: 1px solid rgba(11,11,11,.10); border-radius: 12px; padding: 16px 18px; }
+  .dm-card h3, .dm-modal .modal-body h3 { font-size: .95rem; font-weight: 700; margin: 0 0 4px; color: var(--ink-1); }
+  .dm-card h4, .dm-modal h4 { font-size: .85rem; font-weight: 700; margin: 16px 0 6px; color: var(--ink-1); }
+  .dm-sub { font-size: .78rem; color: var(--ink-2); margin-bottom: 10px; }
+  .dm-seccion { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); margin: 22px 0 8px; }
+  .dm-hero-num { font-size: 52px; font-weight: 700; line-height: 1; }
+  .dm-hero-lbl { font-size: .85rem; color: var(--ink-2); margin-top: 6px; }
+  .em-frase { font-size: .92rem; line-height: 1.45; margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: #fff; border: 1px solid rgba(11,11,11,.08); }
+  .dm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .dm-tile { border: 1px solid rgba(11,11,11,.08); border-radius: 10px; padding: 10px 12px; background: #fff; text-align: left; color: inherit; font: inherit; width: 100%; }
+  .dm-tile .v { font-size: 1.45rem; font-weight: 700; line-height: 1.15; }
+  .dm-tile .l { font-size: .75rem; color: var(--ink-2); }
+  .dm-tile .s { font-size: .72rem; color: var(--ink-muted); }
+  .dm-tile.grande .v { font-size: 1.9rem; }
+  .em-var { font-size: .74rem; font-weight: 600; margin-top: 2px; }
+  .em-var.bien { color: #157f59; }
+  .em-var.mal { color: var(--s-critico); }
+  .em-var.igual { color: var(--ink-muted); font-weight: 400; }
+  .dm-clic { cursor: pointer; position: relative; transition: border-color .15s, box-shadow .15s; }
+  .dm-clic:hover, .dm-clic:focus-visible { border-color: var(--primary); box-shadow: 0 2px 8px rgba(11,11,11,.06); outline: none; }
+  .dm-clic::after { content: "\f05a"; font-family: "Font Awesome 6 Free"; font-weight: 900; position: absolute; top: 9px; right: 11px; font-size: .72rem; color: var(--ink-muted); opacity: 0; transition: opacity .15s; }
+  .dm-clic:hover::after, .dm-clic:focus-visible::after { opacity: 1; }
+  .dm-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: baseline; }
+  .dm-pista { font-size: .72rem; color: var(--ink-muted); margin-top: 8px; }
+  .dm-sem { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 7px; vertical-align: baseline; background: var(--s-gris); cursor: help; }
+  .dm-sem.bueno { background: var(--s-azul); }
+  .dm-sem.atencion { background: var(--s-naranja); }
+  .dm-sem.critico { background: var(--s-critico); }
+  .dm-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .dm-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .dm-chart { position: relative; height: 260px; }
+  .dm-leyenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .78rem; color: var(--ink-2); margin-bottom: 8px; }
+  .dm-tabla { width: 100%; font-size: .8rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .dm-tabla th { text-align: left; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--grid); padding: 6px 8px; white-space: nowrap; }
+  .dm-tabla th.ordenable { cursor: pointer; }
+  .dm-tabla th.ordenable:hover { color: var(--ink-1); }
+  .dm-tabla td { border-bottom: 1px solid #f0efec; padding: 5px 8px; white-space: nowrap; }
+  .dm-tabla td.n, .dm-tabla th.n { text-align: right; }
+  .dm-tabla td.nombre { white-space: normal; min-width: 220px; }
+  .dm-tabla tr.dm-fila-clic { cursor: pointer; }
+  .dm-tabla tr.dm-fila-clic:hover td { background: #f6f6f3; }
+  .dm-tabla tr.em-baja-confianza td { color: var(--ink-muted); }
+  .dm-barra { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; background: var(--s-azul); vertical-align: middle; margin-right: 6px; }
+  details.dm-ver-tabla { margin-top: 8px; font-size: .8rem; }
+  details.dm-ver-tabla summary { cursor: pointer; color: var(--ink-2); }
+  .dm-ver-tabla-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 0; border: 0; background: none; font-size: .8rem; color: var(--ink-2); cursor: pointer; }
+  .dm-ver-tabla-btn:hover, .dm-ver-tabla-btn:focus-visible { color: var(--primary); outline: none; }
+  .dm-scroll { overflow-x: auto; max-height: 520px; overflow-y: auto; }
+  .dm-vacio { text-align: center; color: var(--ink-muted); padding: 40px 10px; }
+  .dm-nota { font-size: .74rem; color: var(--ink-muted); margin-top: 6px; }
+  .dm-vinetas { margin: 8px 0 0; padding-left: 18px; font-size: .84rem; color: var(--ink-1); }
+  .dm-vinetas li { margin-bottom: 6px; }
+  .dm [hidden], .dm-modal [hidden] { display: none !important; }
+
+  /* Embudo: barras horizontales proporcionales (escala logarítmica: las respuestas son
+     una fracción mínima de lo enviado y en escala lineal no se verían). */
+  .em-embudo { display: flex; flex-direction: column; gap: 6px; }
+  .em-paso { display: grid; grid-template-columns: 150px 1fr 150px; gap: 10px; align-items: center; font-size: .8rem; }
+  .em-paso .barra { height: 18px; border-radius: 4px; background: var(--s-azul); min-width: 3px; }
+  .em-paso .cifra { text-align: right; font-variant-numeric: tabular-nums; }
+  .em-paso .cifra small { display: block; color: var(--ink-muted); }
+  .em-paso.perdida .barra { background: var(--s-naranja); }
+
+  /* Mapa de calor día × hora: ocupa todo el ancho de la tarjeta */
+  .em-calor { width: 100%; border-collapse: separate; border-spacing: 4px; font-size: .85rem; font-variant-numeric: tabular-nums; }
+  .em-calor th { font-weight: 600; color: var(--ink-2); padding: 4px 6px; text-align: center; }
+  .em-calor tbody th { text-align: left; width: 48px; }
+  .em-calor td { min-width: 44px; height: 46px; text-align: center; border-radius: 6px; background: #f3f2ee; color: var(--ink-1); cursor: default; }
+  .em-calor td.vacio { background: transparent; color: var(--ink-muted); }
+  .em-calor td.mejor { outline: 2px solid var(--ink-1); }
+
+  /* Filtro de operador con selección múltiple (mismo componente del dashboard del marcador) */
+  .dm-multi { position: relative; }
+  .dm-multi-btn { width: 210px !important; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; cursor: pointer; background: #fff; }
+  .dm-multi-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dm-multi-btn i { font-size: .7rem; color: var(--ink-muted); }
+  .dm-multi-panel { position: absolute; z-index: 50; top: calc(100% + 4px); left: 0; width: 300px; background: #fff; border: 1px solid rgba(11,11,11,.12); border-radius: 10px; box-shadow: 0 8px 24px rgba(11,11,11,.12); padding: 10px; }
+  .dm-multi-lista { max-height: 320px; overflow-y: auto; margin: 8px 0; font-size: .8rem; }
+  .dm-multi-lista label { display: flex; align-items: center; gap: 7px; margin: 0; padding: 3px 4px; border-radius: 6px; cursor: pointer; color: var(--ink-1); font-size: .8rem; }
+  .dm-multi-lista label:hover { background: #f6f6f3; }
+  .dm-multi-lista label.grupo { font-weight: 700; border-top: 1px solid #f0efec; margin-top: 4px; padding-top: 6px; }
+  .dm-multi-lista label.operador { padding-left: 22px; }
+  .dm-multi-pie { display: flex; align-items: center; gap: 6px; }
+  .dm-multi-pie span { margin-right: auto; font-size: .74rem; color: var(--ink-muted); }
+  #kPositiva { display: flex; flex-direction: column; }
+  .dm-accion-btn { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; margin-top: auto; white-space: normal; }
+  .dm-accion-btn .ir { margin-left: auto; flex-shrink: 0; }
+  #kPositiva .em-var { margin-bottom: 14px; }
+  .em-dos { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .em-reco { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid rgba(11,11,11,.08); border-radius: 10px; padding: 9px 12px; margin-bottom: 8px; font-size: .84rem; }
+  .em-reco .badge { flex-shrink: 0; font-size: .74rem; }
+  .em-alerta { border-left: 4px solid var(--s-critico); }
+  .em-proy { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 10px; }
+  .em-proy input { width: 140px; }
+
+  .dm-modal .modal-box { max-width: 1100px; width: 94%; background: var(--surface-1); }
+  .dm-modal .modal-header { align-items: flex-start; position: sticky; top: 0; z-index: 1; }
+  .dm-modal .modal-sub { font-size: .78rem; color: var(--ink-2); margin-top: 2px; }
+  .dm-modal .modal-body { padding: 16px 22px 22px; }
+  .dm-volver { margin-bottom: 10px; }
+
+  @media (max-width: 900px) {
+    .dm-hero, .dm-grid3 { grid-template-columns: 1fr; } .dm-grid2 { grid-template-columns: 1fr; }
+    .em-paso { grid-template-columns: 110px 1fr 110px; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="smsToastArea"></div>
+<div class="dm" id="dm">
+
+  <!-- FILTROS GLOBALES -->
+  <div class="dm-filtros">
+    <div>
+      <label>Periodo</label>
+      <div class="dm-presets" id="emPresets">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="hoy">Hoy</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="7d">Últimos 7 días</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm activo" data-preset="mes">Este mes</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="todo">Todo lo cargado</button>
+      </div>
+    </div>
+    <div><label for="emDesde">Desde</label><input type="date" id="emDesde" class="form-control form-control-sm"></div>
+    <div><label for="emHasta">Hasta</label><input type="date" id="emHasta" class="form-control form-control-sm"></div>
+    <div>
+      <label for="emCampana">Campaña</label>
+      <select id="emCampana" class="form-control form-control-sm em-select-campana"><option value="">Todas</option></select>
+    </div>
+    <div>
+      <label for="emOpBtn">Operador</label>
+      <div class="dm-multi" id="emOp">
+        <button type="button" class="form-control form-control-sm dm-multi-btn" id="emOpBtn" aria-haspopup="true" aria-expanded="false">
+          <span id="emOpTxt">Todos</span><i class="fas fa-chevron-down"></i>
+        </button>
+        <div class="dm-multi-panel" id="emOpPanel" hidden>
+          <input type="search" class="form-control form-control-sm" id="emOpBuscar" placeholder="Buscar operador…" autocomplete="off">
+          <div class="dm-multi-lista" id="emOpLista"></div>
+          <div class="dm-multi-pie">
+            <span id="emOpCuenta"></span>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="emOpLimpiar">Limpiar</button>
+            <button type="button" class="btn btn-primary btn-sm" id="emOpAplicar">Aplicar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <label for="emBuscar">Buscar campaña o ID</label>
+      <input type="search" id="emBuscar" class="form-control form-control-sm dm-buscar" placeholder="Ej.: 92 o ETAPA BLACK" maxlength="100">
+    </div>
+    <button type="button" class="btn btn-primary btn-sm" id="emActualizar"><i class="fas fa-sync-alt"></i> Actualizar</button>
+    <button type="button" class="btn btn-success btn-sm" id="emPositivosXlsx" title="Respuestas positivas y todas las respuestas del filtro, con su seguimiento"><i class="fas fa-file-excel"></i> Descargar positivos</button>
+    <div class="dm-estado">
+      <div class="dm-ultima" id="emUltima" hidden>Última hora registrada: <b id="emUltimaHora">—</b></div>
+      <div id="emEstado">—</div>
+    </div>
+  </div>
+
+  <div id="emContenido"><div class="dm-vacio"><i class="fas fa-spinner fa-spin"></i> Cargando datos de email…</div></div>
+</div>
+
+<div class="modal-overlay dm-modal" id="emModal" role="dialog" aria-modal="true" aria-labelledby="emModalTitulo">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div>
+        <h3 id="emModalTitulo">—</h3>
+        <div class="modal-sub" id="emModalSub"></div>
+      </div>
+      <button type="button" class="modal-close" id="emModalCerrar" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="modal-body" id="emModalCuerpo"></div>
+  </div>
+</div>
+
+<template id="emPlantilla">
+  <div class="alert alert-warning" id="emValidacion" hidden></div>
+
+  <!-- 1. RESUMEN EJECUTIVO -->
+  <div class="dm-seccion">1 · Resumen ejecutivo</div>
+  <div class="dm-hero">
+    <div class="dm-card dm-clic" id="kPositiva" role="button" tabindex="0" title="Ver las respuestas positivas">
+      <h3><span class="dm-sem" id="semPositiva"></span>Respuesta positiva</h3>
+      <div class="dm-sub">Tasa de respuesta positiva: quiere acuerdo de pago o pide información, sobre lo entregado</div>
+      <div class="dm-hero-num" id="kPositivaNum">—</div>
+      <div class="dm-hero-lbl" id="kPositivaSub">—</div>
+      <div class="em-var" id="kPositivaVar"></div>
+      <button type="button" class="btn btn-primary dm-accion-btn" id="btnRecomendaciones" title="Qué hacer según los datos del filtro">
+        <i class="fas fa-lightbulb"></i><span id="txtRecomendaciones">Recomendaciones</span><i class="fas fa-chevron-right ir"></i>
+      </button>
+    </div>
+    <div class="dm-card">
+      <h3>Envíos y respuestas</h3>
+      <div class="dm-sub" id="subResumen">—</div>
+      <div class="dm-tiles" id="kTiles"></div>
+      <div class="dm-pista" id="pistaResumen"></div>
+    </div>
+  </div>
+
+  <!-- 2. INFORMACIÓN: QUÉ ESTÁ PASANDO -->
+  <div class="dm-seccion">2 · Qué está pasando</div>
+  <div class="dm-grid2">
+    <div class="dm-card">
+      <h3>Embudo de conversión</h3>
+      <div class="dm-sub">Enviado → entregado → abierto → respondió → respuesta positiva → acuerdo de pago → pago</div>
+      <div class="em-embudo" id="gEmbudo"></div>
+      <div class="dm-nota" id="notaEmbudo"></div>
+    </div>
+    <div class="dm-card">
+      <h3>Clasificación de las respuestas</h3>
+      <div class="dm-sub">Respuestas por clasificación (clic en una barra para ver sus motivos)</div>
+      <div class="dm-chart" style="height:220px;"><canvas id="gClases" aria-label="Respuestas por clasificación"></canvas></div>
+      <div class="dm-tiles" id="kOtros" style="margin-top:10px;"></div>
+    </div>
+  </div>
+  <div class="dm-grid2">
+    <div class="dm-card">
+      <h3>Tendencia</h3>
+      <div class="dm-sub" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <span>Por fecha de envío, por</span>
+        <select id="selUnidad" class="form-control form-control-sm" style="width:auto;">
+          <option value="dia">día</option><option value="semana">semana</option>
+          <option value="mes">mes</option><option value="anio">año</option>
+        </select>
+        <select id="selSemana" class="form-control form-control-sm" style="width:auto;">
+          <option value="clases">Respuestas por clasificación (cantidad)</option>
+          <option value="tasa_positiva">Tasa de respuesta positiva</option>
+          <option value="tasa_respuesta">Tasa de respuesta</option>
+          <option value="tasa_apertura">Tasa de apertura</option>
+          <option value="tasa_rebote_duro">Rebote duro</option>
+          <option value="tasa_baja">Bajas</option>
+        </select>
+      </div>
+      <div class="dm-leyenda" id="leyendaSemanas"></div>
+      <div class="dm-chart" style="height:250px;"><canvas id="gSemanas" aria-label="Tendencia semanal"></canvas></div>
+    </div>
+    <div class="dm-card">
+      <h3>Tiempo de respuesta del cliente</h3>
+      <div class="dm-sub">Desde el envío hasta su primera respuesta</div>
+      <div class="dm-tiles" id="kTiempos"></div>
+      <div class="dm-chart" style="height:170px;margin-top:10px;"><canvas id="gTiempos" aria-label="Tiempo de respuesta"></canvas></div>
+      <div class="dm-nota"><i class="fas fa-info-circle"></i> Tiempo de respuesta del equipo: <b>sin datos</b>. Las respuestas del equipo a los correos no quedan registradas en ninguna tabla.</div>
+    </div>
+  </div>
+
+  <!-- 3. INTELIGENCIA: POR QUÉ PASA -->
+  <div class="dm-seccion">3 · Por qué pasa</div>
+  <div class="dm-grid2">
+    <div class="dm-card">
+      <h3>Mejor momento de envío</h3>
+      <div class="dm-sub" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <span>Día y hora del envío, coloreado por</span>
+        <select id="selCalor" class="form-control form-control-sm" style="width:auto;">
+          <option value="tasa_positiva">respuesta positiva</option>
+          <option value="tasa_respuesta">respuesta</option>
+          <option value="tasa_apertura">apertura</option>
+        </select>
+      </div>
+      <div class="dm-scroll" style="max-height:none;"><table class="em-calor" id="tCalor"></table></div>
+      <div class="dm-nota" id="notaCalor"></div>
+    </div>
+    <div class="dm-card">
+      <h3>Respuesta por tipo de mensaje</h3>
+      <div class="dm-sub">Respuesta positiva por tipo de mensaje (según el nombre de la campaña). Clic en una barra para ver sus campañas.</div>
+      <div class="dm-chart" style="height:320px;"><canvas id="gTipologias" aria-label="Respuesta positiva por tipo de mensaje"></canvas></div>
+      <button type="button" class="dm-ver-tabla-btn" id="btnCampanas"><i class="fas fa-table"></i> Ver todas las campañas con su recomendación</button>
+    </div>
+  </div>
+  <div class="dm-card" style="margin-bottom:16px;">
+    <h3>Motivos de rechazo y de baja</h3>
+    <div class="dm-sub">Motivos de las respuestas no positivas y de las bajas de la lista</div>
+    <div class="em-dos">
+      <div><h4 style="margin-top:4px;">Objeciones en las respuestas</h4><div id="lObjeciones"></div></div>
+      <div><h4 style="margin-top:4px;">Motivos de baja</h4><div id="lBajas"></div></div>
+    </div>
+  </div>
+
+  <!-- 4. ESTRATEGIA: QUÉ HACER -->
+  <div class="dm-seccion">4 · Qué hacer</div>
+  <div class="dm-grid2">
+    <div class="dm-card">
+      <h3>Positivos</h3>
+      <div class="dm-sub">Personas con respuesta positiva y su seguimiento desde la entrega del correo</div>
+      <div class="dm-tiles" id="kLeads"></div>
+      <h4>Sin seguimiento (más recientes primero)</h4>
+      <div class="dm-scroll" style="max-height:260px;"><table class="dm-tabla" id="tLeads"></table></div>
+      <button type="button" class="dm-ver-tabla-btn" id="btnLeads"><i class="fas fa-table"></i> Ver todos los positivos</button>
+    </div>
+    <div class="dm-card">
+    <h3>Proyección del próximo envío</h3>
+    <div class="dm-sub">Proyección lineal con las tasas del periodo filtrado (no es una garantía: las respuestas son pocas y varían por campaña)</div>
+    <div class="em-proy">
+      <div><label for="inpProy" class="small">Correos a enviar</label><input type="number" id="inpProy" class="form-control form-control-sm" min="0" step="100"></div>
+    </div>
+    <div class="dm-tiles" id="kProy"></div>
+    </div>
+  </div>
+</template>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+{% raw %}
+<script>
+(function () {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  document.body.appendChild($('emModal'));
+  const css = getComputedStyle($('dm'));
+  const color = v => css.getPropertyValue(v).trim();
+  const C = { azul: color('--s-azul'), naranja: color('--s-naranja'), verde: color('--s-verde'), amarillo: color('--s-amarillo'),
+              gris: color('--s-gris'), critico: color('--s-critico'), grid: color('--grid'), muted: color('--ink-muted') };
+  // Colores de las clasificaciones (positivas en azul/verde, el resto en tonos de alerta o gris).
+  const COLOR_CLASE = {
+    'Quiere acuerdo de pago': C.azul, 'Pide información': C.verde, 'Negativo a pagar': C.naranja,
+    'No es la persona': C.amarillo, 'Requiere gestión especial': C.critico, 'Otra respuesta': C.gris,
+  };
+  const CAMPO_CLASE = { c_acuerdo: 'Quiere acuerdo de pago', c_info: 'Pide información', c_renuente: 'Negativo a pagar',
+                        c_no_persona: 'No es la persona', c_especial: 'Requiere gestión especial' };
+  // Tasa → [nombre, mayor es mejor]
+  const TASAS = {
+    tasa_positiva: ['Respuesta positiva', true], tasa_respuesta: ['Respuesta', true], tasa_apertura: ['Apertura', true],
+    tasa_clic: ['Clic', true], tasa_entrega: ['Entrega', true], tasa_acuerdo: ['Acuerdo de pago', true],
+    tasa_pago: ['Pago', true],
+    tasa_rebote_duro: ['Rebote duro', false], tasa_baja: ['Bajas', false], tasa_queja: ['Quejas', false],
+  };
+  const BADGE_RECO = { Escalar: 'badge-success', Mantener: 'badge-secondary', Revisar: 'badge-warning' };
+  const BADGE_SEG = { 'Sin seguimiento': 'badge-danger', 'Contactado después': 'badge-info', 'Con acuerdo de pago': 'badge-primary',
+                       'Con acuerdo y pago': 'badge-success', 'Pagó un acuerdo anterior': 'badge-secondary' };
+
+  const nf = new Intl.NumberFormat('es-CO');
+  const num = v => nf.format(v || 0);
+  const plata = v => `$ ${nf.format(Math.round(v || 0))}`;
+  // Tasas pequeñas (respuestas, bajas) con 3 decimales; el resto con 1.
+  const pct = v => {
+    const x = v || 0;
+    const dec = Math.abs(x) > 0 && Math.abs(x) < 1 ? 3 : 1;
+    return `${x.toLocaleString('es-CO', { minimumFractionDigits: dec === 3 ? 2 : 1, maximumFractionDigits: dec })} %`;
+  };
+  const fechaCorta = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}${s.length > 10 ? ' ' + s.slice(11, 16) : ''}` : '—';
+  const duracion = m => m >= 1440 ? `${(m / 1440).toLocaleString('es-CO', { maximumFractionDigits: 1 })} días`
+    : m >= 60 ? `${(m / 60).toLocaleString('es-CO', { maximumFractionDigits: 1 })} h` : `${m} min`;
+  const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const UNIDAD_TXT = { campana: 'campaña', dia: 'día', semana: 'semana', mes: 'mes', anio: 'año' };
+  const aFecha = t => new Date(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10));
+  const ddmm = t => `${t.slice(8, 10)}/${t.slice(5, 7)}`;
+  // Cómo se desglosa el periodo filtrado: un día por campaña, una semana por día, un mes por semana, un año por mes.
+  function unidadDelPeriodo() {
+    const dias = Math.round((aFecha(datos.hasta) - aFecha(datos.desde)) / 86400000) + 1;
+    return dias <= 1 ? 'campana' : dias <= 14 ? 'dia' : dias <= 92 ? 'semana' : dias <= 730 ? 'mes' : 'anio';
+  }
+  const nombrePrevio = () => (datos.periodo_anterior && datos.periodo_anterior.nombre) || 'periodo anterior';
+  // Agrupa la serie diaria (conteos) por día, semana (lunes a domingo, recortada al filtro), mes o año, con sus tasas.
+  function agrupar(unidad) {
+    const grupos = new Map();
+    datos.dias.forEach(r => {
+      let clave = r.dia, etiqueta = ddmm(r.dia);
+      if (unidad === 'semana') {
+        const f = aFecha(r.dia);
+        const lunes = new Date(f); lunes.setDate(f.getDate() - ((f.getDay() + 6) % 7));
+        const domingo = new Date(lunes); domingo.setDate(lunes.getDate() + 6);
+        const ini = iso(lunes) < datos.desde ? datos.desde : iso(lunes);
+        const fin = iso(domingo) > datos.hasta ? datos.hasta : iso(domingo);
+        clave = ini; etiqueta = ini === fin ? ddmm(ini) : `${ddmm(ini)}–${ddmm(fin)}`;
+      } else if (unidad === 'mes') {
+        clave = r.dia.slice(0, 7); etiqueta = `${MESES[+r.dia.slice(5, 7) - 1]} ${r.dia.slice(0, 4)}`;
+      } else if (unidad === 'anio') {
+        clave = r.dia.slice(0, 4); etiqueta = clave;
+      }
+      const g = grupos.get(clave) || { clave, etiqueta };
+      Object.entries(r).forEach(([k, v]) => { if (typeof v === 'number') g[k] = (g[k] || 0) + v; });
+      grupos.set(clave, g);
+    });
+    const p100 = (a, b, d) => b ? Math.round(10 ** d * 100 * a / b) / 10 ** d : 0;
+    return [...grupos.values()].sort((a, b) => a.clave.localeCompare(b.clave)).map(g => Object.assign(g, {
+      tasa_entrega: p100(g.entregados, g.envios, 1), tasa_apertura: p100(g.abiertos, g.entregados, 1),
+      tasa_respuesta: p100(g.respuestas, g.entregados, 3), tasa_positiva: p100(g.positivas, g.entregados, 3),
+      tasa_acuerdo: p100(g.acuerdos, g.positivas, 1), tasa_rebote_duro: p100(g.rebote_duro, g.envios, 1),
+      tasa_baja: p100(g.bajas, g.entregados, 3),
+    }));
+  }
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  let datos = null;
+  let graficos = [];
+  let graficosModal = [];
+  let orden = { col: 'fecha', desc: true };
+  let opAplicada = new Set();   // operadores elegidos (G:grupo, O:operador, SIN)
+
+  // ---------- utilidades (mismas del dashboard del marcador) ----------
+  function showToast(message, type) {
+    const toast = document.createElement('div');
+    toast.className = 'sms-toast ' + (type || 'info');
+    toast.innerHTML = '<span class="icon"><i class="fas fa-info-circle"></i></span><div class="content"></div>' +
+      '<button class="close-btn" onclick="this.parentElement.remove()">&times;</button>';
+    toast.querySelector('.content').textContent = message;
+    $('smsToastArea').appendChild(toast);
+    setTimeout(() => toast.remove(), 6000);
+  }
+  function h(tag, clase, texto) {
+    const e = document.createElement(tag);
+    if (clase) e.className = clase;
+    if (texto !== undefined && texto !== null) e.textContent = texto;
+    return e;
+  }
+  function badge(clase, texto) { return h('span', `badge ${clase}`, texto); }
+  function clicable(el, accion, titulo) {
+    el.classList.add('dm-clic');
+    if (el.tagName !== 'BUTTON') { el.setAttribute('role', 'button'); el.tabIndex = 0; }
+    if (titulo) el.title = titulo;
+    el.addEventListener('click', accion);
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); accion(); } });
+    return el;
+  }
+  function semaforo(el, s) {
+    el.className = 'dm-sem ' + (s && s.nivel !== 'sin_dato' ? s.nivel : '');
+    el.title = s ? (s.motivo || '') : '';
+  }
+  // Variación corta contra el periodo anterior ("▼ 47 % vs. mes anterior"), en verde si es buena y en rojo si es mala.
+  function variacion(clave, sinNombre) {
+    const v = datos.variacion[clave];
+    const div = h('div', 'em-var');
+    const vs = sinNombre ? '' : ` vs. ${nombrePrevio()}`;
+    if (!v) { div.classList.add('igual'); div.textContent = `Sin datos del ${nombrePrevio()}`; return div; }
+    const esTasa = clave.startsWith('tasa_');
+    const mejorMayor = esTasa ? TASAS[clave][1] : true;
+    if (v.relativa === null) { div.classList.add('igual'); div.textContent = `Antes: ${esTasa ? pct(v.previo) : num(v.previo)}`; return div; }
+    const sube = v.relativa > 0;
+    div.classList.add(v.relativa === 0 ? 'igual' : (sube === mejorMayor ? 'bien' : 'mal'));
+    div.textContent = `${sube ? '▲' : v.relativa < 0 ? '▼' : '='} ${Math.abs(Math.round(v.relativa)).toLocaleString('es-CO')} %${vs}`;
+    div.title = `${nombrePrevio()[0].toUpperCase()}${nombrePrevio().slice(1)}: ${esTasa ? pct(v.previo) : num(v.previo)}`;
+    return div;
+  }
+  function tile(etiqueta, valor, sub, opciones) {
+    opciones = opciones || {};
+    const div = h('div', 'dm-tile' + (opciones.grande ? ' grande' : ''));
+    const l = h('div', 'l');
+    if (opciones.sem) { const q = h('span'); semaforo(q, opciones.sem); l.appendChild(q); }
+    l.appendChild(document.createTextNode(etiqueta));
+    div.append(l, h('div', 'v', valor), h('div', 's', sub));
+    if (opciones.var) div.appendChild(variacion(opciones.var));
+    if (opciones.clic) clicable(div, opciones.clic, opciones.titulo);
+    return div;
+  }
+  function tiles(cont, lista) {
+    cont.innerHTML = '';
+    lista.filter(Boolean).forEach(t => cont.appendChild(t));
+    return cont;
+  }
+  function tabla(el, columnas, filas, opciones) {
+    opciones = opciones || {};
+    el.innerHTML = '';
+    const thead = el.createTHead().insertRow();
+    columnas.forEach(([clave, titulo, , n]) => {
+      const th = document.createElement('th');
+      th.textContent = titulo;
+      if (n) th.className = 'n';
+      if (opciones.ordenar) {
+        th.classList.add('ordenable');
+        if (orden.col === clave) th.textContent += orden.desc ? ' ▼' : ' ▲';
+        th.addEventListener('click', () => opciones.ordenar(clave));
+      }
+      thead.appendChild(th);
+    });
+    const tbody = el.createTBody();
+    if (!filas.length) {
+      const td = tbody.insertRow().insertCell();
+      td.colSpan = columnas.length; td.className = 'dm-vacio'; td.textContent = opciones.vacio || 'Sin datos en el periodo.';
+      return el;
+    }
+    filas.forEach(f => {
+      const tr = tbody.insertRow();
+      if (opciones.fila) opciones.fila(tr, f);
+      columnas.forEach(([clave, , fmt, n]) => {
+        const td = tr.insertCell();
+        if (n) td.className = 'n';
+        if (clave === 'nombre' || clave === 'texto') td.className = 'nombre';
+        const valor = fmt ? fmt(f[clave], f) : (f[clave] ?? '—');
+        if (valor instanceof Node) td.appendChild(valor); else td.textContent = valor;
+      });
+    });
+    return el;
+  }
+  function barraPct(v, max) {
+    const span = h('span');
+    const b = h('span', 'dm-barra');
+    b.style.width = `${Math.max(2, max ? 70 * v / max : 0)}px`;
+    span.append(b, document.createTextNode(pct(v)));
+    return span;
+  }
+  function leyenda(el, items) {
+    el.innerHTML = '';
+    items.forEach(([col, texto]) => {
+      const s = h('span');
+      const d = h('span', 'dm-dot'); d.style.background = col;
+      s.append(d, document.createTextNode(texto));
+      el.appendChild(s);
+    });
+  }
+  function grafico(lista, id, config) {
+    const canvas = typeof id === 'string' ? $(id) : id;
+    const g = new Chart(canvas, config);
+    lista.push(g);
+    return g;
+  }
+  const ejes = (yFmt, xOpts) => ({
+    x: Object.assign({ grid: { display: false }, ticks: { color: C.muted, font: { size: 11 } } }, xOpts || {}),
+    y: { beginAtZero: true, grid: { color: C.grid }, ticks: { color: C.muted, font: { size: 11 }, callback: yFmt } },
+  });
+
+  // ---------- modal ----------
+  function abrirModal(titulo, sub, construir, alMostrar) {
+    graficosModal.forEach(g => g.destroy());
+    graficosModal = [];
+    $('emModalTitulo').textContent = titulo;
+    $('emModalSub').textContent = sub || '';
+    const cuerpo = $('emModalCuerpo');
+    cuerpo.innerHTML = '';
+    construir(cuerpo);
+    $('emModal').classList.add('active');
+    $('emModal').querySelector('.modal-box').scrollTop = 0;
+    document.body.style.overflow = 'hidden';
+    if (alMostrar) requestAnimationFrame(() => alMostrar());
+  }
+  function cerrarModal() {
+    $('emModal').classList.remove('active');
+    document.body.style.overflow = '';
+    graficosModal.forEach(g => g.destroy());
+    graficosModal = [];
+  }
+  $('emModalCerrar').addEventListener('click', cerrarModal);
+  $('emModal').addEventListener('click', e => { if (e.target === $('emModal')) cerrarModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('emModal').classList.contains('active')) cerrarModal(); });
+  function volver(c, accion) {
+    const b = h('button', 'btn btn-outline-secondary btn-sm dm-volver');
+    b.type = 'button';
+    b.innerHTML = '<i class="fas fa-arrow-left"></i> Volver';
+    b.addEventListener('click', accion);
+    c.appendChild(b);
+  }
+
+  // ---------- columnas comunes ----------
+  const COLS_CAMPANA = [
+    ['fecha', 'Fecha', fechaCorta], ['nombre', 'Campaña'], ['tipologia', 'Tipología'],
+    ['entregados', 'Entregados', num, true], ['tasa_apertura', 'Apertura', pct, true],
+    ['tasa_respuesta', 'Respuesta', pct, true], ['tasa_positiva', 'Resp. positiva', pct, true],
+    ['positivas', 'Positivas', num, true], ['acuerdos', 'Acuerdos', num, true], ['pagos', 'Pagos', num, true],
+    ['valor_pagado', 'Valor pagado', plata, true], ['tasa_rebote_duro', 'Rebote duro', pct, true], ['tasa_baja', 'Bajas', pct, true],
+    ['recomendacion', 'Recomendación', (v, f) => { const b = badge(BADGE_RECO[v] || 'badge-secondary', v); b.title = f.motivo; return b; }],
+  ];
+  const COLS_LEAD = [
+    ['fecha_entrega', 'Entrega del correo', fechaCorta], ['fecha_respuesta', 'Primera respuesta', fechaCorta], ['nombre', 'Nombre', v => v || '—'], ['correo_respuesta', 'Correo'],
+    ['telefono', 'Teléfono', v => v || '—'], ['clase', 'Clasificación'], ['operador', 'Operador', v => v || 'Sin operación'],
+    ['campana', 'Campaña'], ['dias_desde_respuesta', 'Días', num, true],
+    ['valor_pagado', 'Pagado', v => v ? plata(v) : '—', true],
+    ['seguimiento', 'Seguimiento', v => badge(BADGE_SEG[v] || 'badge-secondary', v)],
+  ];
+
+  // ---------- 1. Resumen ejecutivo ----------
+  function pintarResumen() {
+    const t = datos.total, s = datos.semaforos;
+    semaforo($('semPositiva'), s.tasa_positiva);
+    $('kPositivaNum').textContent = pct(t.tasa_positiva);
+    $('kPositivaSub').textContent = `${num(t.positivas)} personas con interés de ${num(t.entregados)} correos entregados · ` +
+      `${pct(t.positivas_de_respuestas)} de las respuestas`;
+    $('kPositivaVar').replaceWith(Object.assign(variacion('tasa_positiva'), { id: 'kPositivaVar' }));
+    $('txtRecomendaciones').textContent = `Recomendaciones (${num(datos.recomendaciones.length)})` +
+      (datos.alertas.length ? ` · ${num(datos.alertas.length)} alerta${datos.alertas.length > 1 ? 's' : ''}` : '');
+    $('btnRecomendaciones').addEventListener('click', e => { e.stopPropagation(); abrirRecomendaciones(); });
+    $('btnRecomendaciones').addEventListener('keydown', e => e.stopPropagation());
+    clicable($('kPositiva'), abrirPositivas);
+    const pa = datos.periodo_anterior;
+    $('subResumen').textContent = `${num(t.campanas)} campañas · comparado con el ${pa.nombre} (${fechaCorta(pa.desde)} a ${fechaCorta(pa.hasta)})`;
+    $('pistaResumen').innerHTML = '<i class="fas fa-hand-pointer"></i> ';
+    $('pistaResumen').appendChild(document.createTextNode(`Clic en un indicador para ver el detalle por ${UNIDAD_TXT[unidadDelPeriodo()]} y por campaña.`));
+    tiles($('kTiles'), [
+      tile('Emails enviados', num(t.envios), `${num(t.personas)} personas distintas`, { var: 'envios', clic: abrirEnvios }),
+      tile('Entregados', num(t.entregados), `${pct(t.tasa_entrega)} de lo enviado`, { var: 'entregados', sem: s.tasa_entrega, clic: abrirEnvios }),
+      tile('Abiertos', num(t.abiertos), `${pct(t.tasa_apertura)} de lo entregado`, { var: 'abiertos', sem: s.tasa_apertura, clic: abrirEnvios }),
+      tile('Respondieron', num(t.respuestas), `Respuestas atribuidas a un envío del periodo`, { var: 'respuestas', clic: abrirEnvios }),
+      tile('Tasa de respuesta', pct(t.tasa_respuesta), 'Respondieron / entregados', { var: 'tasa_respuesta', sem: s.tasa_respuesta, grande: true, clic: abrirEnvios }),
+      tile('Tasa de respuesta positiva', pct(t.tasa_positiva), 'Positivas / entregados', { var: 'tasa_positiva', sem: s.tasa_positiva, grande: true, clic: abrirPositivas }),
+    ]);
+  }
+
+  // Detalle del periodo por día, semana, mes o año (según el filtro).
+  function tablaDetalle(c, unidad) {
+    if (unidad === 'campana') return;
+    c.appendChild(h('h4', '', `Por ${UNIDAD_TXT[unidad]}`));
+    const caja = h('div', 'dm-scroll');
+    caja.appendChild(tabla(h('table', 'dm-tabla'), [['etiqueta', UNIDAD_TXT[unidad][0].toUpperCase() + UNIDAD_TXT[unidad].slice(1)],
+      ['envios', 'Enviados', num, true], ['entregados', 'Entregados', num, true], ['tasa_apertura', 'Apertura', pct, true],
+      ['respuestas', 'Respondieron', num, true], ['positivas', 'Positivas', num, true], ['tasa_positiva', 'Resp. positiva', pct, true],
+      ['acuerdos', 'Acuerdos', num, true], ['pagos', 'Pagos', num, true], ['tasa_rebote_duro', 'Rebote duro', pct, true]], agrupar(unidad)));
+    c.appendChild(caja);
+  }
+
+  function abrirEnvios() {
+    const t = datos.total, p = datos.previo, pa = datos.periodo_anterior;
+    const anterior = pa.nombre[0].toUpperCase() + pa.nombre.slice(1);
+    abrirModal('Envíos y respuestas', `${fechaCorta(datos.desde)} a ${fechaCorta(datos.hasta)} · ${anterior}: ${fechaCorta(pa.desde)} a ${fechaCorta(pa.hasta)}`, c => {
+      const filas = [
+        ['Emails enviados', 'envios', num], ['Entregados', 'entregados', num], ['Abiertos', 'abiertos', num],
+        ['Respondieron', 'respuestas', num], ['Respuestas positivas', 'positivas', num], ['Acuerdos de pago', 'acuerdos', num],
+        ['Pagos', 'pagos', num], ['Valor pagado', 'valor_pagado', plata],
+        ['Tasa de respuesta', 'tasa_respuesta', pct], ['Tasa de respuesta positiva', 'tasa_positiva', pct],
+        ['Rebote duro', 'tasa_rebote_duro', pct], ['Bajas', 'tasa_baja', pct],
+      ].map(([nombre, k, fmt]) => ({ nombre, actual: fmt(t[k]), anterior: p ? fmt(p[k]) : '—', clave: k }));
+      c.appendChild(h('h4', '', `Este periodo contra el ${pa.nombre}`));
+      c.appendChild(tabla(h('table', 'dm-tabla'), [['nombre', 'Indicador'], ['actual', 'Este periodo', null, true],
+        ['anterior', anterior, null, true], ['clave', 'Cambio', k => variacion(k, true)]], filas));
+      tablaDetalle(c, unidadDelPeriodo());
+      c.appendChild(h('h4', '', 'Por campaña (clic para ver su detalle)'));
+      const caja = h('div', 'dm-scroll');
+      caja.appendChild(tabla(h('table', 'dm-tabla'), COLS_CAMPANA, datos.campanas, { fila: filaCampana(abrirEnvios) }));
+      c.appendChild(caja);
+    });
+  }
+  const filaCampana = alVolver => (tr, f) => {
+    tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle de la campaña';
+    tr.addEventListener('click', () => abrirCampana(f.clave, alVolver));
+  };
+  function abrirCampana(clave, alVolver) {
+    const k = datos.campanas.find(x => x.clave === clave);
+    if (!k) return;
+    const respuestas = datos.leads.lista.filter(l => `${l.aplicativo}:${l.campaign_id}` === clave);
+    abrirModal(k.nombre, `ID ${k.campaign_id} · ${k.aplicativo === 'actual' ? 'Aplicativo actual' : 'Aplicativo anterior'} · ${k.tipologia} · desde ${fechaCorta(k.fecha)}`, c => {
+      if (alVolver) volver(c, alVolver);
+      const r = h('div', 'em-reco');
+      r.append(badge(BADGE_RECO[k.recomendacion] || 'badge-secondary', k.recomendacion), h('div', '', k.motivo));
+      c.appendChild(r);
+      tiles(c.appendChild(h('div', 'dm-tiles')), [
+        tile('Enviados', num(k.envios), `${num(k.personas)} personas`),
+        tile('Entregados', num(k.entregados), `${pct(k.tasa_entrega)} de lo enviado`),
+        tile('Abiertos', num(k.abiertos), `${pct(k.tasa_apertura)} de lo entregado`),
+        tile('Respondieron', num(k.respuestas), `${pct(k.tasa_respuesta)} de lo entregado`),
+        tile('Respuesta positiva', pct(k.tasa_positiva), `${num(k.positivas)} positivas · promedio ${pct(datos.total.tasa_positiva)}`),
+        tile('Acuerdos de pago', num(k.acuerdos), `${pct(k.tasa_acuerdo)} de las positivas`),
+        tile('Pagos', num(k.pagos), `${plata(k.valor_pagado)} · ${pct(k.tasa_pago)} de los acuerdos`),
+        tile('Rebote duro', pct(k.tasa_rebote_duro), `${num(k.rebote_duro)} correos · promedio ${pct(datos.total.tasa_rebote_duro)}`),
+        tile('Bajas', pct(k.tasa_baja), `${num(k.bajas)} personas`),
+      ]);
+      c.appendChild(h('h4', '', `Respuestas positivas de la campaña (${num(respuestas.length)})`));
+      const caja = h('div', 'dm-scroll');
+      caja.appendChild(tabla(h('table', 'dm-tabla'), COLS_LEAD.filter(x => x[0] !== 'campana'), respuestas, { vacio: 'La campaña no tiene respuestas positivas.' }));
+      c.appendChild(caja);
+    });
+  }
+
+  function abrirPositivas() {
+    const t = datos.total;
+    const porCampana = datos.campanas.filter(x => x.positivas).sort((a, b) => b.positivas - a.positivas).slice(0, 10);
+    abrirModal('Respuestas positivas', 'Quiere acuerdo de pago + pide información (consulta comercial)', c => {
+      tiles(c.appendChild(h('div', 'dm-tiles')), [
+        tile('Respuestas positivas', num(t.positivas), `${pct(t.tasa_positiva)} de lo entregado`, { var: 'positivas',
+             clic: () => abrirPersonas('Respuestas positivas', datos.leads.lista, abrirPositivas) }),
+        tile('Tasa positiva', pct(t.tasa_positiva), 'Positivas / entregados', { var: 'tasa_positiva', sem: datos.semaforos.tasa_positiva }),
+        tile('De las respuestas', pct(t.positivas_de_respuestas), `${num(t.respuestas)} respuestas en total`),
+        tile('Con acuerdo de pago', num(t.acuerdos), `${pct(t.tasa_acuerdo)} de las positivas`, { var: 'acuerdos' }),
+        tile('Con acuerdo y pago', num(t.pagos), `${plata(t.valor_pagado)} · ${pct(t.tasa_pago)} de los acuerdos`, { var: 'pagos' }),
+      ]);
+      c.appendChild(h('h4', '', 'Positivas por campaña'));
+      const g1 = h('div', 'dm-chart'); g1.style.height = '280px'; const cv1 = h('canvas'); g1.appendChild(cv1); c.appendChild(g1);
+      const uP = unidadDelPeriodo() === 'campana' ? 'dia' : unidadDelPeriodo();
+      c.appendChild(h('h4', '', `Positivas por ${UNIDAD_TXT[uP]}`));
+      const g2 = h('div', 'dm-chart'); g2.style.height = '220px'; const cv2 = h('canvas'); g2.appendChild(cv2); c.appendChild(g2);
+      c.appendChild(h('h4', '', `Personas con respuesta positiva (${num(datos.leads.lista.length)})`));
+      const caja = h('div', 'dm-scroll');
+      caja.appendChild(tabla(h('table', 'dm-tabla'), COLS_LEAD, datos.leads.lista));
+      c.appendChild(caja);
+      c._g = [cv1, cv2];
+    }, () => {
+      const [cv1, cv2] = $('emModalCuerpo')._g;
+      grafico(graficosModal, cv1, {
+        type: 'bar',
+        data: { labels: porCampana.map(x => x.nombre.length > 45 ? x.nombre.slice(0, 44) + '…' : x.nombre),
+                datasets: [{ label: 'Positivas', data: porCampana.map(x => x.positivas), backgroundColor: C.azul, borderRadius: 4 }] },
+        options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false },
+          tooltip: { callbacks: { afterLabel: i => `Tasa positiva: ${pct(porCampana[i.dataIndex].tasa_positiva)}` } } },
+          scales: { x: { beginAtZero: true, grid: { color: C.grid }, ticks: { color: C.muted, precision: 0 } }, y: { grid: { display: false }, ticks: { color: C.muted, font: { size: 11 } } } } },
+      });
+      const sem = agrupar(unidadDelPeriodo() === 'campana' ? 'dia' : unidadDelPeriodo());
+      grafico(graficosModal, cv2, {
+        type: 'bar',
+        data: { labels: sem.map(x => x.etiqueta),
+                datasets: [{ type: 'bar', label: 'Positivas', data: sem.map(x => x.positivas), backgroundColor: C.azul, borderRadius: 4, yAxisID: 'y' },
+                           { type: 'line', label: 'Tasa positiva', data: sem.map(x => x.tasa_positiva), borderColor: C.naranja, backgroundColor: C.naranja, yAxisID: 'y2', tension: .25 }] },
+        options: { maintainAspectRatio: false, plugins: { legend: { labels: { color: C.muted, boxWidth: 12 } } },
+          scales: { x: { grid: { display: false }, ticks: { color: C.muted } },
+                    y: { beginAtZero: true, grid: { color: C.grid }, ticks: { color: C.muted, precision: 0 } },
+                    y2: { beginAtZero: true, position: 'right', grid: { display: false }, ticks: { color: C.muted, callback: v => pct(v) } } } },
+      });
+    });
+  }
+
+  // ---------- 2. Qué está pasando ----------
+  function pintarEmbudo() {
+    const e = datos.embudo, cont = $('gEmbudo');
+    cont.innerHTML = '';
+    const max = Math.log10(Math.max(10, e.pasos[0].n));
+    e.pasos.forEach(p => {
+      const fila = h('div', 'em-paso' + (e.mayor_perdida && e.mayor_perdida.paso === p.paso ? ' perdida' : ''));
+      const barra = h('div', 'barra');
+      barra.style.width = `${Math.max(1, 100 * Math.log10(Math.max(1, p.n)) / max)}%`;
+      const caja = h('div'); caja.appendChild(barra);
+      const cifra = h('div', 'cifra', num(p.n));
+      cifra.appendChild(h('small', '', p.paso === 'Enviados' ? '100 %' : `${pct(p.pct_paso)} del paso anterior${p.paso === 'Respondieron' ? '*' : ''}`));
+      fila.append(h('div', '', p.paso), caja, cifra);
+      cont.appendChild(fila);
+    });
+    const m = e.mayor_perdida;
+    $('notaEmbudo').textContent = m ? `La mayor pérdida está en "${m.paso}": no avanza el ${m.pct.toLocaleString('es-CO')} % (${num(m.n)} correos).` : '';
+  }
+
+  function pintarClases() {
+    const cl = datos.clasificacion.respuestas;
+    grafico(graficos, 'gClases', {
+      type: 'bar',
+      data: { labels: cl.map(x => x.clase), datasets: [{ data: cl.map(x => x.n), backgroundColor: cl.map(x => COLOR_CLASE[x.clase] || C.gris), borderRadius: 4 }] },
+      options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false },
+        tooltip: { callbacks: { label: i => `${num(cl[i.dataIndex].n)} (${pct(cl[i.dataIndex].pct_respuestas)} de las respuestas)`,
+                                afterLabel: i => `${num(cl[i.dataIndex].acuerdos)} con acuerdo de pago` } } },
+        scales: { x: { beginAtZero: true, grid: { color: C.grid }, ticks: { color: C.muted, precision: 0 } }, y: { grid: { display: false }, ticks: { color: C.muted } } },
+        onClick: (ev, el) => { if (el.length) abrirClase(cl[el[0].index]); },
+        onHover: (ev, el) => { ev.native.target.style.cursor = el.length ? 'pointer' : 'default'; } },
+    });
+    tiles($('kOtros'), datos.clasificacion.otros.map(o => tile(o.clase, num(o.n), `${pct(o.pct)} de lo ${o.base}`)));
+  }
+  function abrirClase(x) {
+    const personas = datos.leads.respuestas.filter(r => r.clase === x.clase);
+    const conAcuerdo = personas.filter(r => r.seguimiento === 'Con acuerdo y pago' || r.seguimiento === 'Con acuerdo de pago');
+    const volverAqui = () => abrirClase(x);
+    abrirModal(x.clase, `${num(x.n)} respuestas · ${pct(x.pct_respuestas)} de las respuestas · ${x.positiva ? 'cuenta como positiva' : 'no cuenta como positiva'}`, c => {
+      tiles(c.appendChild(h('div', 'dm-tiles')), [
+        tile('Respuestas', num(x.n), `${pct(x.pct_entregados)} de lo entregado`,
+             { clic: () => abrirPersonas(`${x.clase} · respuestas`, personas, volverAqui), titulo: 'Ver las personas' }),
+        tile('Con acuerdo de pago', num(x.acuerdos), `${pct(x.tasa_acuerdo)} de esta clasificación`,
+             { clic: () => abrirPersonas(`${x.clase} · con acuerdo de pago`, conAcuerdo, volverAqui), titulo: 'Ver las personas' }),
+      ]);
+      c.appendChild(h('div', 'dm-pista', 'Clic en Respuestas o en Con acuerdo de pago para ver la lista de personas.'));
+      c.appendChild(h('h4', '', 'Motivos (subcategoría del Excel de respuestas)'));
+      const max = Math.max(...x.subcategorias.map(s => s.n), 1);
+      c.appendChild(tabla(h('table', 'dm-tabla'), [['subcategoria', 'Motivo'], ['n', 'Respuestas', num, true],
+        ['pct', '%', (v, f) => barraPct(100 * f.n / x.n, 100 * max / x.n), true]], x.subcategorias));
+    });
+  }
+  // Lista de personas (respuestas) con su seguimiento.
+  function abrirPersonas(titulo, filas, alVolver) {
+    abrirModal(titulo, `${num(filas.length)} personas · más recientes primero`, c => {
+      if (alVolver) volver(c, alVolver);
+      const caja = h('div', 'dm-scroll');
+      caja.appendChild(tabla(h('table', 'dm-tabla'), COLS_LEAD, filas, { vacio: 'No hay personas en este grupo.' }));
+      c.appendChild(caja);
+    });
+  }
+
+  function pintarSemanas() {
+    graficos = graficos.filter(g => { if (g.canvas.id === 'gSemanas') { g.destroy(); return false; } return true; });
+    const sem = agrupar($('selUnidad').value), modo = $('selSemana').value;
+    const labels = sem.map(x => x.etiqueta);
+    if (modo === 'clases') {
+      const series = Object.entries(CAMPO_CLASE);
+      leyenda($('leyendaSemanas'), series.map(([, n]) => [COLOR_CLASE[n], n]));
+      grafico(graficos, 'gSemanas', {
+        type: 'bar',
+        data: { labels, datasets: series.map(([k, n]) => ({ label: n, data: sem.map(x => x[k]), backgroundColor: COLOR_CLASE[n], stack: 'a' })) },
+        options: { maintainAspectRatio: false, plugins: { legend: { display: false } },
+          scales: { x: { stacked: true, grid: { display: false }, ticks: { color: C.muted } }, y: { stacked: true, beginAtZero: true, grid: { color: C.grid }, ticks: { color: C.muted, precision: 0 } } } },
+      });
+      return;
+    }
+    leyenda($('leyendaSemanas'), [[C.azul, `${TASAS[modo][0]} (%)`], [C.gris, 'Entregados (barras)']]);
+    grafico(graficos, 'gSemanas', {
+      type: 'bar',
+      data: { labels, datasets: [
+        { type: 'line', label: TASAS[modo][0], data: sem.map(x => x[modo]), borderColor: C.azul, backgroundColor: C.azul, yAxisID: 'y', tension: .25 },
+        { type: 'bar', label: 'Entregados', data: sem.map(x => x.entregados), backgroundColor: C.gris + '80', yAxisID: 'y2' }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { display: false },
+        tooltip: { callbacks: { label: i => i.dataset.yAxisID === 'y' ? `${TASAS[modo][0]}: ${pct(i.raw)}` : `Entregados: ${num(i.raw)}` } } },
+        scales: { x: { grid: { display: false }, ticks: { color: C.muted } },
+                  y: { beginAtZero: true, grid: { color: C.grid }, ticks: { color: C.muted, callback: v => pct(v) } },
+                  y2: { beginAtZero: true, position: 'right', grid: { display: false }, ticks: { color: C.muted, callback: v => num(v) } } } },
+    });
+  }
+
+  function pintarTiempos() {
+    const t = datos.tiempos;
+    if (!t.n) { tiles($('kTiempos'), [tile('Respuestas', '0', 'Sin respuestas en el periodo')]); return; }
+    tiles($('kTiempos'), [
+      tile('Mediana', duracion(t.mediana_min), `La mitad responde antes de ese tiempo (${num(t.n)} respuestas)`),
+      tile('En las primeras 24 h', pct(t.primeras_24h), 'De las respuestas'),
+      tile('El 50 % central', `${duracion(t.p25_min)} – ${duracion(t.p75_min)}`, 'Entre el cuartil 1 y el 3'),
+    ]);
+    grafico(graficos, 'gTiempos', {
+      type: 'bar',
+      data: { labels: t.tramos.map(x => x.tramo), datasets: [{ data: t.tramos.map(x => x.n), backgroundColor: C.azul, borderRadius: 4 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: i => `${num(i.raw)} (${pct(t.tramos[i.dataIndex].pct)})` } } },
+        scales: { x: { grid: { display: false }, ticks: { color: C.muted, font: { size: 10 } } }, y: { beginAtZero: true, grid: { color: C.grid }, ticks: { color: C.muted, precision: 0 } } } },
+    });
+  }
+
+  // ---------- 3. Por qué pasa ----------
+  function pintarCalor() {
+    const cal = datos.calor, metrica = $('selCalor').value;
+    const celdas = {};
+    cal.celdas.forEach(c => { celdas[`${c.dia}-${c.hora}`] = c; });
+    const horas = [...new Set(cal.celdas.map(c => c.hora))].sort((a, b) => a - b);
+    const dias = [[2, 'Lun'], [3, 'Mar'], [4, 'Mié'], [5, 'Jue'], [6, 'Vie'], [7, 'Sáb'], [1, 'Dom']]
+      .filter(([d]) => cal.celdas.some(c => c.dia === d));
+    const max = Math.max(...cal.celdas.filter(c => c.confiable).map(c => c[metrica]), 0);
+    const t = $('tCalor');
+    t.innerHTML = '';
+    const cab = t.createTHead().insertRow();
+    cab.appendChild(h('th', '', ''));
+    horas.forEach(hr => cab.appendChild(h('th', '', `${hr}h`)));
+    const cuerpo = t.createTBody();
+    dias.forEach(([d, nombre]) => {
+      const tr = cuerpo.insertRow();
+      tr.appendChild(h('th', '', nombre));
+      horas.forEach(hr => {
+        const c = celdas[`${d}-${hr}`];
+        const td = tr.insertCell();
+        if (!c) { td.className = 'vacio'; td.textContent = ''; return; }
+        td.title = `${c.dia_txt} ${hr}:00 · ${num(c.entregados)} entregados · ${num(c.respuestas)} respuestas · ${num(c.positivas)} positivas · ` +
+          `respuesta ${pct(c.tasa_respuesta)} · positiva ${pct(c.tasa_positiva)} · apertura ${pct(c.tasa_apertura)}`;
+        if (!c.confiable) { td.className = 'vacio'; td.textContent = '·'; td.title += ' (poco volumen)'; return; }
+        const v = c[metrica];
+        const a = max ? 0.12 + 0.88 * v / max : 0;
+        td.style.background = `rgba(42,120,214,${a.toFixed(2)})`;
+        td.style.color = a > 0.55 ? '#fff' : '';
+        td.textContent = metrica === 'tasa_apertura' ? v.toLocaleString('es-CO', { maximumFractionDigits: 1 }) : v.toLocaleString('es-CO', { maximumFractionDigits: 2 });
+        if (cal.mejor && cal.mejor.dia === d && cal.mejor.hora === hr && metrica === 'tasa_positiva') td.classList.add('mejor');
+      });
+    });
+    const m = cal.mejor;
+    $('notaCalor').textContent = `Valores en %. Celdas con menos de ${num(cal.min_entregados)} entregados quedan en blanco (·). ` +
+      (m ? `Mejor franja para respuesta positiva: ${m.dia_txt.toLowerCase()} ${m.hora}:00 (${pct(m.tasa_positiva)}, ${num(m.positivas)} positivas).` : 'Sin una franja con volumen suficiente y respuestas positivas.');
+  }
+
+  function pintarTipologias() {
+    const tp = datos.tipologias.filter(g => g.entregados);
+    grafico(graficos, 'gTipologias', {
+      type: 'bar',
+      data: { labels: tp.map(g => g.tipologia), datasets: [{ data: tp.map(g => g.tasa_positiva), borderRadius: 4,
+              backgroundColor: tp.map(g => g.confiable ? C.azul : C.gris) }] },
+      options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false },
+        tooltip: { callbacks: { label: i => { const g = tp[i.dataIndex];
+          return `${pct(g.tasa_positiva)} · ${num(g.positivas)} positivas de ${num(g.entregados)} entregados · ${num(g.campanas)} campaña(s)`; } } } },
+        scales: { x: { beginAtZero: true, grid: { color: C.grid }, ticks: { color: C.muted, callback: v => pct(v) } },
+                  y: { grid: { display: false }, ticks: { color: C.muted } } },
+        onClick: (ev, el) => { if (el.length) abrirTipologia(tp[el[0].index]); },
+        onHover: (ev, el) => { ev.native.target.style.cursor = el.length ? 'pointer' : 'default'; } },
+    });
+  }
+  function abrirTipologia(g) {
+    const camps = datos.campanas.filter(c => c.tipologia === g.tipologia).sort((a, b) => b.tasa_positiva - a.tasa_positiva);
+    abrirModal(`Mensajes de «${g.tipologia}»`, `${num(g.campanas)} campaña(s) · promedio general ${pct(datos.total.tasa_positiva)}` +
+      (g.confiable ? '' : ' · poco volumen: sin conclusión'), c => {
+      tiles(c.appendChild(h('div', 'dm-tiles')), [
+        tile('Entregados', num(g.entregados), `${pct(g.tasa_apertura)} de apertura`),
+        tile('Respuesta positiva', pct(g.tasa_positiva), `${num(g.positivas)} positivas`),
+        tile('Acuerdos de pago', num(g.acuerdos), `${pct(g.tasa_acuerdo)} de las positivas`),
+        tile('Pagos', num(g.pagos), plata(g.valor_pagado)),
+        tile('Bajas', pct(g.tasa_baja), `${num(g.bajas)} personas`),
+      ]);
+      c.appendChild(h('h4', '', 'Campañas de este tipo (clic para ver su detalle)'));
+      const caja = h('div', 'dm-scroll');
+      caja.appendChild(tabla(h('table', 'dm-tabla'), COLS_CAMPANA, camps, { fila: filaCampana(() => abrirTipologia(g)) }));
+      c.appendChild(caja);
+    });
+  }
+  function abrirTodasCampanas() {
+    const ordenar = col => { orden = { col, desc: orden.col === col ? !orden.desc : true }; abrirTodasCampanas(); };
+    const filas = [...datos.campanas].sort((a, b) => {
+      const x = a[orden.col], y = b[orden.col];
+      const r = typeof x === 'number' ? x - y : String(x || '').localeCompare(String(y || ''));
+      return orden.desc ? -r : r;
+    });
+    abrirModal('Todas las campañas', `${num(filas.length)} campañas · clic en una columna para ordenar y en una fila para ver su detalle`, c => {
+      c.appendChild(h('div', 'dm-sub', `Escalar: respuesta positiva ≥ ${String(datos.reglas.factor_escalar).replace('.', ',')} veces el promedio. ` +
+        `Revisar: rebote duro ≥ ${String(datos.reglas.factor_revisar_rebote).replace('.', ',')} veces el promedio o sin positivas. ` +
+        `Con menos de 2.000 entregados no hay conclusión.`));
+      const caja = h('div', 'dm-scroll');
+      caja.appendChild(tabla(h('table', 'dm-tabla'), COLS_CAMPANA, filas, { ordenar, fila: filaCampana(abrirTodasCampanas) }));
+      c.appendChild(caja);
+    });
+  }
+
+  function listaBarras(el, filas, etiqueta, colorBarra) {
+    el.innerHTML = '';
+    if (!filas.length) { el.appendChild(h('div', 'dm-nota', 'Sin datos en el periodo.')); return; }
+    const max = Math.max(...filas.map(f => f.n));
+    el.appendChild(tabla(h('table', 'dm-tabla'), [[etiqueta, 'Motivo', (v, f) => f.clase ? `${v} (${f.clase})` : v],
+      ['n', 'Cantidad', num, true], ['pct', '%', (v, f) => barraPct(v, 100 * max / filas.reduce((a, x) => a + x.n, 0)), true]], filas));
+  }
+  function pintarMotivos() {
+    listaBarras($('lObjeciones'), datos.motivos.objeciones, 'motivo');
+    listaBarras($('lBajas'), datos.motivos.bajas, 'motivo');
+  }
+
+  // ---------- 4. Qué hacer ----------
+  function abrirRecomendaciones() {
+    abrirModal('Recomendaciones', `Qué hacer según los datos de ${fechaCorta(datos.desde)} a ${fechaCorta(datos.hasta)}`, c => {
+      const fr = h('div', 'em-frase');
+      fr.style.margin = '0 0 12px';
+      const q = h('span'); semaforo(q, datos.frase);
+      fr.append(q, document.createTextNode(datos.frase.texto));
+      c.appendChild(fr);
+      if (!datos.recomendaciones.length) c.appendChild(h('div', 'dm-nota', 'Sin recomendaciones: no hay volumen suficiente para conclusiones con estos filtros.'));
+      datos.recomendaciones.forEach(x => {
+        const d = h('div', 'em-reco');
+        d.append(badge('badge-primary', x.tipo), h('div', '', x.texto));
+        c.appendChild(d);
+      });
+      c.appendChild(h('h4', '', `Alertas vs. ${nombrePrevio()}`));
+      if (!datos.alertas.length) c.appendChild(h('div', 'dm-nota', datos.previo ? `Sin alertas: nada cambió fuerte frente al ${nombrePrevio()}.` : `Sin datos del ${nombrePrevio()} para comparar.`));
+      datos.alertas.forEach(x => {
+        const d = h('div', 'em-reco em-alerta');
+        d.append(badge(x.nivel === 'critico' ? 'badge-danger' : 'badge-warning', x.nivel === 'critico' ? 'Alerta' : 'Atención'), h('div', '', x.texto));
+        c.appendChild(d);
+      });
+    });
+  }
+
+  function pintarEstrategia() {
+    const l = datos.leads, ps = l.por_seguimiento;
+    tiles($('kLeads'), [
+      tile('Positivos', num(l.total), 'En el periodo'),
+      tile('Sin seguimiento', num(ps['Sin seguimiento'] || 0), 'Sin contacto ni acuerdo después de responder'),
+      tile('Contactados después', num(ps['Contactado después'] || 0), 'Llamada, WhatsApp o marcador'),
+      tile('Con acuerdo de pago', num(ps['Con acuerdo de pago'] || 0), 'Acuerdo nuevo, sin pago todavía'),
+      tile('Con acuerdo y pago', num(ps['Con acuerdo y pago'] || 0), 'Acuerdo nuevo y ya pagó'),
+      ps['Pagó un acuerdo anterior'] && tile('Pagó un acuerdo anterior', num(ps['Pagó un acuerdo anterior']), 'Cuota de un acuerdo de antes del correo'),
+    ]);
+    tabla($('tLeads'), COLS_LEAD.filter(c => c[0] !== 'seguimiento' && c[0] !== 'campana'),
+      l.lista.filter(x => x.seguimiento === 'Sin seguimiento'), { vacio: 'Todas las respuestas positivas tienen seguimiento.' });
+
+    const p = datos.proyeccion;
+    if (!$('inpProy').value) $('inpProy').value = p.envios_sugeridos || 5000;
+    pintarProyeccion();
+  }
+  function pintarProyeccion() {
+    const p = datos.proyeccion, n = Math.max(0, parseInt($('inpProy').value, 10) || 0);
+    const entregados = n * p.tasa_entrega / 100, positivas = entregados * p.tasa_positiva / 100;
+    const r1 = v => v.toLocaleString('es-CO', { maximumFractionDigits: v < 10 ? 1 : 0 });
+    tiles($('kProy'), [
+      tile('Entregados', r1(entregados), `Con ${pct(p.tasa_entrega)} de entrega`),
+      tile('Respuestas', r1(entregados * p.tasa_respuesta / 100), `Con ${pct(p.tasa_respuesta)} de respuesta`),
+      tile('Respuestas positivas', r1(positivas), `Con ${pct(p.tasa_positiva)} de respuesta positiva`),
+      tile('Acuerdos de pago', r1(positivas * p.tasa_acuerdo / 100), `Con ${pct(p.tasa_acuerdo)} de las positivas`),
+      tile('Pagos', r1(positivas * p.tasa_acuerdo / 100 * p.tasa_pago / 100),
+           `Con ${pct(p.tasa_pago)} de los acuerdos · ${plata(p.pago_promedio)} por pago en promedio`),
+    ]);
+  }
+  function abrirLeads() {
+    abrirModal('Positivos y su seguimiento', `${num(datos.leads.lista.length)} personas · más recientes primero`, c => {
+      const b = h('button', 'btn btn-success btn-sm');
+      b.type = 'button'; b.style.marginBottom = '10px';
+      b.innerHTML = '<i class="fas fa-file-excel"></i> Descargar en Excel';
+      b.addEventListener('click', () => descargarPositivos(b));
+      c.appendChild(b);
+      const caja = h('div', 'dm-scroll');
+      caja.appendChild(tabla(h('table', 'dm-tabla'), COLS_LEAD, datos.leads.lista));
+      c.appendChild(caja);
+    });
+  }
+
+  // ---------- carga ----------
+  function pintar(d) {
+    graficos.forEach(g => g.destroy());
+    graficos = [];
+    datos = d;
+    const cont = $('emContenido');
+    cont.innerHTML = '';
+    cont.appendChild($('emPlantilla').content.cloneNode(true));
+    const val = [...d.validacion];
+    if (val.length) { $('emValidacion').hidden = false; $('emValidacion').textContent = val.join(' '); }
+    if (!d.total.envios) {
+      cont.innerHTML = '';
+      cont.appendChild(h('div', 'dm-vacio', 'No hay envíos con estos filtros.'));
+      return;
+    }
+    pintarResumen();
+    pintarEmbudo();
+    pintarClases();
+    $('selUnidad').value = unidadDelPeriodo() === 'campana' ? 'dia' : unidadDelPeriodo();
+    pintarSemanas();
+    pintarTiempos();
+    pintarCalor();
+    pintarTipologias();
+    pintarMotivos();
+    pintarEstrategia();
+    $('selSemana').addEventListener('change', pintarSemanas);
+    $('selUnidad').addEventListener('change', pintarSemanas);
+    $('selCalor').addEventListener('change', pintarCalor);
+    $('btnCampanas').addEventListener('click', abrirTodasCampanas);
+    $('btnLeads').addEventListener('click', abrirLeads);
+    $('inpProy').addEventListener('input', pintarProyeccion);
+  }
+
+  function pintarFiltros(d) {
+    const camp = $('emCampana'), actual = d.campana;
+    camp.innerHTML = '';
+    camp.appendChild(new Option('Todas', ''));
+    d.lista_campanas.forEach(c => camp.appendChild(new Option(`${fechaCorta(c.fecha).slice(0, 10)} · ${c.nombre} (${c.campaign_id})`, c.clave)));
+    camp.value = actual;
+    operaciones = d.operaciones;
+    opAplicada = new Set((d.operacion || '').split(',').filter(Boolean));
+    pintarBotonOperacion();
+    const f = d.frescura || {};
+    $('emUltima').hidden = !f.ultimo_envio;
+    $('emUltimaHora').textContent = fechaCorta(f.ultimo_envio);
+    $('emUltima').title = 'Hora del último envío cargado en Mensajeria.Email_Envios_Temporal.';
+  }
+
+  // ---------- filtro de operador (varios a la vez: G:grupo, O:operador, SIN) ----------
+  let operaciones = [];
+  let opTemporal = new Set();
+  const textoOperacion = v => v === 'SIN' ? 'Sin operación' : v.slice(2);
+  function pintarBotonOperacion() {
+    const sel = [...opAplicada];
+    $('emOpTxt').textContent = !sel.length ? 'Todos' : sel.length === 1 ? textoOperacion(sel[0]) : `${sel.length} seleccionados`;
+    $('emOpBtn').title = sel.map(textoOperacion).join(', ');
+  }
+  function pintarListaOperaciones() {
+    const lista = $('emOpLista'), buscar = $('emOpBuscar').value.trim().toLowerCase();
+    lista.innerHTML = '';
+    const grupos = {};
+    operaciones.forEach(o => { (grupos[o.grupo] = grupos[o.grupo] || []).push(o); });
+    const opcion = (valor, texto, clase, n) => {
+      const l = h('label', clase);
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = opTemporal.has(valor);
+      cb.addEventListener('change', () => { cb.checked ? opTemporal.add(valor) : opTemporal.delete(valor); cuenta(); });
+      l.append(cb, document.createTextNode(texto));
+      if (n !== undefined) l.appendChild(h('span', 'n', num(n)));
+      return l;
+    };
+    Object.keys(grupos).filter(g => g !== 'SIN').sort().forEach(g => {
+      const ops = grupos[g].filter(o => o.operador && (!buscar || o.operador.toLowerCase().includes(buscar)));
+      if (buscar && !ops.length && !g.toLowerCase().includes(buscar)) return;
+      lista.appendChild(opcion(`G:${g}`, g, 'grupo', grupos[g].reduce((a, o) => a + o.envios, 0)));
+      ops.sort((a, b) => a.operador.localeCompare(b.operador)).forEach(o => lista.appendChild(opcion(`O:${o.operador}`, o.operador, 'operador', o.envios)));
+    });
+    if (grupos.SIN && (!buscar || 'sin operación'.includes(buscar))) {
+      lista.appendChild(opcion('SIN', 'Sin operación (no cruza con el intradía)', 'grupo', grupos.SIN.reduce((a, o) => a + o.envios, 0)));
+    }
+    cuenta();
+  }
+  function cuenta() { $('emOpCuenta').textContent = opTemporal.size ? `${opTemporal.size} seleccionados` : 'Todos'; }
+  function abrirPanelOperacion(abrir) {
+    $('emOpPanel').hidden = !abrir;
+    $('emOpBtn').setAttribute('aria-expanded', String(abrir));
+    if (abrir) { opTemporal = new Set(opAplicada); $('emOpBuscar').value = ''; pintarListaOperaciones(); $('emOpBuscar').focus(); }
+  }
+  $('emOpBtn').addEventListener('click', () => abrirPanelOperacion($('emOpPanel').hidden));
+  $('emOpBuscar').addEventListener('input', pintarListaOperaciones);
+  $('emOpLimpiar').addEventListener('click', () => { opTemporal.clear(); pintarListaOperaciones(); });
+  $('emOpAplicar').addEventListener('click', () => { opAplicada = new Set(opTemporal); pintarBotonOperacion(); abrirPanelOperacion(false); cargar(); });
+  document.addEventListener('click', e => { if (!$('emOpPanel').hidden && !$('emOp').contains(e.target)) abrirPanelOperacion(false); });
+
+  function parametros() {
+    return new URLSearchParams({ desde: $('emDesde').value, hasta: $('emHasta').value, campana: $('emCampana').value,
+                                 operacion: [...opAplicada].join(','), buscar: $('emBuscar').value.trim() });
+  }
+  async function cargar() {
+    $('emEstado').textContent = 'Consultando BigQuery…';
+    $('emActualizar').disabled = true;
+    try {
+      const resp = await fetch('/api/email/dashboard?' + parametros());
+      const texto = await resp.text();
+      let d;
+      try { d = JSON.parse(texto); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}).`); }
+      if (!d.success) throw new Error(d.message || 'Error leyendo el dashboard');
+      pintarFiltros(d);
+      pintar(d);
+      $('emEstado').textContent = '';
+    } catch (err) {
+      $('emEstado').textContent = '';
+      showToast(err.message, 'danger');
+      $('emContenido').innerHTML = '';
+      $('emContenido').appendChild(h('div', 'dm-vacio', '❌ ' + err.message));
+    } finally {
+      $('emActualizar').disabled = false;
+    }
+  }
+
+  let descargando = false;
+  async function descargarPositivos(boton) {
+    if (descargando) return;
+    descargando = true;
+    const botones = [$('emPositivosXlsx'), boton].filter(Boolean);
+    const textos = botones.map(b => b.innerHTML);
+    botones.forEach(b => { b.disabled = true; b.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Generando Excel…'; });
+    try {
+      const resp = await fetch('/api/email/dashboard/positivos.xlsx?' + parametros());
+      if (!resp.ok || !(resp.headers.get('content-type') || '').includes('spreadsheet')) {
+        let msg = `Error del servidor (HTTP ${resp.status}).`;
+        try { msg = (await resp.json()).message || msg; } catch (e) { /* respuesta no JSON */ }
+        throw new Error(msg);
+      }
+      const nombre = ((resp.headers.get('content-disposition') || '').match(/filename="?([^";]+)"?/) || [])[1] || 'positivos_email.xlsx';
+      const url = URL.createObjectURL(await resp.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = nombre;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      showToast('Excel de positivos descargado.', 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      botones.forEach((b, i) => { b.disabled = false; b.innerHTML = textos[i]; });
+      descargando = false;
+    }
+  }
+
+  function preset(nombre) {
+    const hoy = new Date();
+    let desde = new Date(hoy), hasta = new Date(hoy);
+    if (nombre === '7d') desde.setDate(hoy.getDate() - 6);
+    if (nombre === 'mes') desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+    if (nombre === 'todo') {
+      const f = (datos && datos.frescura) || {};
+      desde = f.primer_envio ? new Date(f.primer_envio.slice(0, 10) + 'T00:00') : new Date(hoy.getFullYear(), hoy.getMonth() - 3, 1);
+    }
+    $('emDesde').value = iso(desde);
+    $('emHasta').value = iso(hasta);
+    document.querySelectorAll('#emPresets .btn').forEach(b => b.classList.toggle('activo', b.dataset.preset === nombre));
+  }
+
+  document.querySelectorAll('#emPresets .btn').forEach(b => b.addEventListener('click', () => { preset(b.dataset.preset); cargar(); }));
+  ['emDesde', 'emHasta'].forEach(id => $(id).addEventListener('change', () =>
+    document.querySelectorAll('#emPresets .btn').forEach(b => b.classList.remove('activo'))));
+  $('emCampana').addEventListener('change', cargar);
+  $('emActualizar').addEventListener('click', cargar);
+  $('emPositivosXlsx').addEventListener('click', () => descargarPositivos());
+  let espera = null;
+  $('emBuscar').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(cargar, 700); });
+  $('emBuscar').addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(espera); cargar(); } });
+  preset('mes');
+  cargar();
+})();
+</script>
+{% endraw %}
+{% endblock %}

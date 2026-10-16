@@ -7673,6 +7673,90 @@ def ivr_dashboard_datos():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+# ==================== DASHBOARD EMAIL ====================
+# Mensajeria.Email_Envios_Temporal (email_tabla_bigquery.py) + respuestas del Excel
+# consolidado. Cálculos y reglas de negocio en dashboard_email.py.
+
+def _email_dashboard_filtros():
+    """(desde, hasta, filtros) del request, o (None, None, respuesta de error)."""
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or hoy.replace(day=1).isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return None, None, (jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400)
+    if desde > hasta:
+        return None, None, (jsonify({"success": False, "message": "La fecha inicial es posterior a la final."}), 400)
+    if (hasta - desde).days > 366:
+        return None, None, (jsonify({"success": False, "message": "El rango máximo es de un año."}), 400)
+    if not _ivr_init_bq():
+        return None, None, (jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500)
+    return desde, hasta, {"campana": request.args.get("campana") or "", "buscar": request.args.get("buscar") or "",
+                          "operacion": request.args.get("operacion") or ""}
+
+
+@app.route("/email/dashboard", methods=["GET"])
+def email_dashboard_pagina():
+    return render_template("email_dashboard.html")
+
+
+@app.route("/api/email/dashboard", methods=["GET"])
+def email_dashboard_datos():
+    from dashboard_email import obtener_dashboard
+    desde, hasta, filtros = _email_dashboard_filtros()
+    if desde is None:
+        return filtros
+    try:
+        return jsonify({"success": True, **obtener_dashboard(bq_client, desde, hasta, **filtros)})
+    except Exception as exc:
+        logger.exception("Error en el dashboard de email")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/email/dashboard/positivos.xlsx", methods=["GET"])
+def email_dashboard_positivos_excel():
+    """Respuestas positivas (leads) y todas las respuestas del filtro, con su seguimiento."""
+    from dashboard_email import excel_positivos
+    desde, hasta, filtros = _email_dashboard_filtros()
+    if desde is None:
+        return filtros
+    try:
+        contenido, nombre = excel_positivos(bq_client, desde, hasta, **filtros)
+    except Exception as exc:
+        logger.exception("Error generando el Excel de positivos de email")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    log_activity(f"📥 Excel de positivos de email {desde} a {hasta} descargado")
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/ivr/dashboard/positivos.xlsx", methods=["GET"])
+def ivr_dashboard_positivos_excel():
+    """Excel de positivos IVR y transferidos con los mismos filtros del dashboard."""
+    from dashboard_marcador import excel_positivos
+    try:
+        desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or "", "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    if desde > hasta or (hasta - desde).days > 92:
+        return jsonify({"success": False, "message": "Rango de fechas inválido (máximo 3 meses)."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        contenido, nombre = excel_positivos(
+            bq_client, desde, hasta, request.args.get("tipo") or "", buscar=request.args.get("buscar") or "",
+            campana=request.args.get("campana") or "", operacion=request.args.get("operacion") or "")
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error generando el Excel de positivos del marcador")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    log_activity(f"📥 Excel de positivos del marcador {desde} a {hasta} descargado")
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @app.route("/api/ivr/dashboard/minuto", methods=["GET"])
 def ivr_dashboard_minuto():
     """Campañas y operaciones de un minuto de la gráfica minuto a minuto (mismos filtros)."""

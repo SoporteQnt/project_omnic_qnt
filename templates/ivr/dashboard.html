@@ -223,6 +223,7 @@
       <input type="search" id="dmBuscar" class="form-control form-control-sm dm-buscar" placeholder="Ej.: 172423 o JUD ANALITICA" maxlength="100">
     </div>
     <button type="button" class="btn btn-primary btn-sm" id="dmActualizar"><i class="fas fa-sync-alt"></i> Actualizar</button>
+    <button type="button" class="btn btn-success btn-sm" id="dmPositivosXlsx" title="Positivos IVR y transferidos a agente con los filtros actuales, con los datos del cliente"><i class="fas fa-file-excel"></i> Descargar positivos</button>
     <div class="dm-estado">
       <div class="dm-ultima" id="dmUltima" hidden>Última hora registrada: <b id="dmUltimaHora">—</b></div>
       <div id="dmEstado">—</div>
@@ -806,6 +807,7 @@
       }),
       positivos: () => abrirModal('Positivos IVR', '"Efectiva Audio 1" y "Contestada sin Procesar"', c => {
         const p = d.positivos;
+        if (p.total || t.transferidos) c.appendChild(botonPositivos(''));
         c.appendChild(tiles([
           tile('Positivos IVR', num(p.total), `${pct(t.pct_positivos)} de los contactados · ${pct(p.pct_marcados)} de lo marcado`, nv('positivos', t.pct_positivos_marcados)),
           // Cada tipo abre las campañas que lo tienen.
@@ -823,6 +825,7 @@
         c.appendChild(h('div', 'dm-pista', 'Clic en Efectiva Audio 1 o Contestada sin Procesar para ver sus campañas.'));
       }),
       transferidos: () => abrirModal('Transferidos a agente', 'Resultado "Predictivo - Contesto Agente"', c => {
+        if (t.positivos_ivr || t.transferidos) c.appendChild(botonPositivos(''));
         c.appendChild(tiles([
           tile('Transferidos', num(t.transferidos), `${pct(t.pct_transferidos)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
           tile('Con agente identificado', num(t.atendidas_agente), 'Registros con el campo Agente lleno', nv('contactabilidad', t.pct_contacto)),
@@ -1106,6 +1109,47 @@
     c.appendChild(b);
   }
 
+  // ---------- Excel de positivos (mismos filtros del dashboard cargado; campana: una sola) ----------
+  let descargandoPositivos = false;
+  async function descargarPositivos(campana, boton) {
+    if (!datos || descargandoPositivos) return;
+    descargandoPositivos = true;
+    const botones = [$('dmPositivosXlsx'), boton].filter(Boolean);
+    const textos = botones.map(b => b.innerHTML);
+    botones.forEach(b => { b.disabled = true; b.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Generando Excel…'; });
+    try {
+      const params = new URLSearchParams({ desde: datos.desde, hasta: datos.hasta, tipo: datos.tipo || '',
+                                           operacion: datos.operacion || '', buscar: campana ? '' : (datos.buscar || ''),
+                                           campana: campana || datos.campana || '' });
+      const resp = await fetch('/api/ivr/dashboard/positivos.xlsx?' + params);
+      if (!resp.ok || !(resp.headers.get('content-type') || '').includes('spreadsheet')) {
+        let msg = `Error del servidor (HTTP ${resp.status}).`;
+        try { msg = (await resp.json()).message || msg; } catch (e) { /* respuesta no JSON */ }
+        throw new Error(msg);
+      }
+      const nombre = ((resp.headers.get('content-disposition') || '').match(/filename="?([^";]+)"?/) || [])[1] || 'positivos_marcador.xlsx';
+      const url = URL.createObjectURL(await resp.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = nombre;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      showToast('Excel de positivos descargado.', 'success');
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      botones.forEach((b, i) => { b.disabled = false; b.innerHTML = textos[i]; });
+      descargandoPositivos = false;
+    }
+  }
+  function botonPositivos(campana) {
+    const b = h('button', 'btn btn-success btn-sm');
+    b.type = 'button';
+    b.style.marginBottom = '10px';
+    b.innerHTML = '<i class="fas fa-file-excel"></i> Descargar positivos en Excel';
+    b.addEventListener('click', () => descargarPositivos(campana, b));
+    return b;
+  }
+
   function pintarCampana(d, alVolver) {
     const c0 = d.campanas[0];
     if (!c0) { abrirModal('Campaña', '', c => c.appendChild(h('div', 'dm-vacio', 'La campaña no tiene registros en el periodo.'))); return; }
@@ -1113,6 +1157,7 @@
     let cvH = null, cvI = null;
     abrirModal(c0.nombre || '—', `ID ${c0.campana_id} · ${TIPO_TXT[c0.tipo] || c0.tipo || '—'} · ${d.desde} a ${d.hasta}`, c => {
       if (alVolver) agregarVolver(c, alVolver);
+      if (t.positivos_ivr || t.transferidos) c.appendChild(botonPositivos(c0.campana_id));
       const reco = c0.recomendacion;
       const r = h('div', 'dm-reco');
       r.append(badge(BADGE_RECO[reco.accion] || 'badge-secondary', reco.accion), h('div', '', reco.justificacion));
@@ -1639,6 +1684,7 @@
     document.querySelectorAll('#dmPresets .btn').forEach(b => b.classList.remove('activo'))));
   $('dmTipo').addEventListener('change', cargar);
   $('dmActualizar').addEventListener('click', cargar);
+  $('dmPositivosXlsx').addEventListener('click', () => descargarPositivos(''));
   // Búsqueda: actualiza todo el dashboard al dejar de escribir (o con Enter).
   let esperaBusqueda = null;
   $('dmBuscar').addEventListener('input', () => { clearTimeout(esperaBusqueda); esperaBusqueda = setTimeout(cargar, 700); });

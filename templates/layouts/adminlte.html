@@ -53,6 +53,7 @@
                 {'url': '/email/reportes/enviados', 'texto': 'Enviados', 'icono': 'fa-paper-plane', 'activo': request.path == '/email/reportes/enviados'},
                 {'url': '/email/reportes/clicks', 'texto': 'Clics', 'icono': 'fa-mouse-pointer', 'activo': request.path == '/email/reportes/clicks'},
                 {'url': '/email/reportes/rebote', 'texto': 'Aperturas', 'icono': 'fa-envelope-open', 'activo': request.path == '/email/reportes/rebote'},
+                {'url': '/email/dashboard', 'texto': 'Dashboard email', 'icono': 'fa-chart-line', 'activo': ep == 'email_dashboard_pagina'},
             ]},
             {'id': 'ivr', 'titulo': 'IVR', 'icono': 'fa-voicemail', 'items': [
                 {'url': '/ivr/campanas', 'texto': 'Campañas IVR', 'icono': 'fa-phone-volume', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina']},

@@ -40,6 +40,10 @@ from google.cloud import bigquery
 
 PROJECT_ID = "capable-arbor-209819"
 TABLA_MARCADOR = f"{PROJECT_ID}.SalesForce.Campanas_Marcador"
+# Campanas_Marcador trae algunas filas repetidas idénticas (misma llamada, mismo
+# id_audio: ~1,5 % de los positivos el 2026-10-14). Todas las consultas leen esta
+# subconsulta, que las deja una sola vez dentro del rango de fechas.
+MARCADOR_SIN_REPETIDOS = f"(SELECT DISTINCT * FROM `{TABLA_MARCADOR}` WHERE Fecha BETWEEN @desde AND @hasta)"
 
 TIPOS = ["Audio", "Cola", "ColaOpcion", "Predictivo"]
 CATEGORIAS = ["contestado", "maquina", "no_contesta", "desconectado", "pendiente", "otro"]
@@ -147,7 +151,7 @@ def _base(columnas=""):
     """Subconsulta con la categoría de cada fila (y columnas extra)."""
     return f"""
       SELECT *, {_CATEGORIA_SQL} AS categoria {columnas}
-      FROM `{TABLA_MARCADOR}`
+      FROM {MARCADOR_SIN_REPETIDOS}
       WHERE {_FILTRO}"""
 
 
@@ -771,7 +775,7 @@ _SQL_OPERACIONES = f"""
   SELECT IF(i.Contacto__c IS NULL, 'SIN', {_GRUPO_OPERACION_SQL.replace('Operado_Por__c', 'i.Operado_Por__c')}) AS grupo,
          IFNULL(i.Operado_Por__c, '') AS operador,
          COUNT(*) AS marcados
-  FROM `{TABLA_MARCADOR}` m
+  FROM {MARCADOR_SIN_REPETIDOS} m
   -- Un registro por contacto (el intradía trae algunos Contacto__c repetidos).
   LEFT JOIN (SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
              FROM `{TABLA_INTRADIA}` GROUP BY Contacto__c) i ON i.Contacto__c = m.Info1
@@ -919,6 +923,91 @@ def detalle_minuto(client, desde: date, hasta: date, minuto: str, ventana: int =
             x["pct_del_minuto"] = _pct(x["marcados"], total["marcados"])
     return {"minuto": minuto, "desde_minuto": min_desde, "ventana": ventana, "operacion": operacion,
             "total": total, "campanas": campanas, "grupos": grupos, "operadores": operadores}
+
+
+# ─── Excel de positivos (mismos filtros del dashboard) ───────────────────
+# Una fila por registro de Campanas_Marcador con resultado positivo: la hoja
+# "Positivos IVR" suma lo mismo que la tarjeta Positivos IVR y la hoja
+# "Transferidos a agente" lo mismo que Transferidos. Los datos del cliente son
+# los de Campanas_intradia (foto actual), como la operación del dashboard.
+# Un día completo trae unos 30.000 positivos y tarda ~90 s (bajar de BigQuery
+# sin BigQuery Storage + escribir el Excel); por encima de MAX_FILAS_EXCEL_POSITIVOS
+# se pide acotar el filtro.
+MAX_FILAS_EXCEL_POSITIVOS = 50_000
+
+_SQL_POSITIVOS = f"""
+  SELECT
+    b.Fecha, b.FechaMod AS Fecha_Ultimo_Intento, b.CodCampanna AS Campana_ID,
+    TRIM(REGEXP_REPLACE(IFNULL(b.Nombre, ''), r'\\s+', ' ')) AS Campana, b.Tipo,
+    b.resultado AS Resultado, b.Info1 AS Contacto__c, i.NombreCompleto AS Nombre_Cliente,
+    b.Telefono1 AS Telefono_Marcado, SAFE_CAST(b.conteo_llamadas AS INT64) AS Intentos,
+    b.user AS Asesor, b.ColaDestino AS Cola_Destino,
+    i.Operado_Por__c AS Operador,
+    IF(i.Contacto__c IS NULL, 'Sin operación', {_GRUPO_OPERACION_SQL.replace('Operado_Por__c', 'i.Operado_Por__c')}) AS Grupo_Operacion,
+    i.Entidad_principal, i.Saldo_Capital_cliente, i.Saldo_Total_cliente, i.Altura_mora, i.Dias_Mora,
+    i.Mejor_Oferta, i.Mejor_Descuento, i.Mejor_cuota, i.Acuerdos_vigentes,
+    i.Telefono_1, i.Telefono_2, i.Telefono_3, i.email_1, i.Ciudad,
+    i.Fecha_Ultimo_contacto, i.Canal_Ult_Contacto,
+    i.Fecha_ultima_gestion, i.Resultado_Principal__c_ultima_gestion AS Resultado_Ultima_Gestion,
+    i.URL_Cliente__c
+  FROM (SELECT * FROM {MARCADOR_SIN_REPETIDOS} WHERE {_FILTRO} AND resultado IN UNNEST(@positivos)) b
+  LEFT JOIN (SELECT * FROM `{TABLA_INTRADIA}` WHERE Contacto__c IS NOT NULL
+             QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c) = 1) i
+    ON i.Contacto__c = b.Info1
+  ORDER BY b.Fecha DESC, b.CodCampanna, b.FechaMod"""
+
+
+def excel_positivos(client, desde: date, hasta: date, tipo: str = "", buscar: str = "",
+                    campana: str = "", operacion: str = "") -> tuple:
+    """
+    Excel (bytes, nombre de archivo) con los positivos del filtro: hoja Resumen,
+    Positivos IVR (con la acción sugerida) y Transferidos a agente.
+    """
+    import io
+    import pandas as pd
+
+    op_grupos, op_operadores, op_sin, operacion = leer_operacion(operacion)
+    tipo = tipo if tipo in TIPOS else ""
+    buscar = normalizar_busqueda(buscar)
+    campana = str(campana or "").strip()
+    campana = campana if re.fullmatch(r"\d{1,20}", campana) else ""
+    params = _parametros_filtro(desde, hasta, tipo, buscar, campana, op_grupos, op_operadores, op_sin) + [
+        bigquery.ArrayQueryParameter("positivos", "STRING", RESULTADOS_POSITIVO_IVR + [RESULTADO_TRANSFERIDO])]
+    contar = f"SELECT COUNT(*) AS n FROM {MARCADOR_SIN_REPETIDOS} WHERE {_FILTRO} AND resultado IN UNNEST(@positivos)"
+    filas = _ejecutar(client, contar, params)[0]["n"]
+    if filas > MAX_FILAS_EXCEL_POSITIVOS:
+        miles = lambda n: f"{n:,}".replace(",", ".")
+        raise ValueError(f"Con estos filtros hay {miles(filas)} positivos y la descarga admite hasta "
+                         f"{miles(MAX_FILAS_EXCEL_POSITIVOS)}. Acorta las fechas o filtra por tipo, operación o campaña.")
+    job = client.query(_SQL_POSITIVOS, job_config=bigquery.QueryJobConfig(query_parameters=params))
+    df = job.result().to_dataframe()
+    for columna in df.columns:  # Excel no acepta fechas con zona horaria
+        if isinstance(df[columna].dtype, pd.DatetimeTZDtype):
+            df[columna] = df[columna].dt.tz_localize(None)
+
+    ivr = df[df["Resultado"].isin(RESULTADOS_POSITIVO_IVR)].copy()
+    ivr.insert(ivr.columns.get_loc("Resultado") + 1, "Accion_Sugerida", ivr["Resultado"].map(ACCION_POSITIVO))
+    transferidos = df[df["Resultado"] == RESULTADO_TRANSFERIDO]
+    filtros = [("Desde", desde.isoformat()), ("Hasta", hasta.isoformat()), ("Tipo", tipo or "Todos"),
+               ("Operación", operacion or "Todas"), ("Búsqueda", buscar or campana or "—")]
+    conteos = [("Positivos IVR", len(ivr))]
+    conteos += [(f"  {r}", int((ivr["Resultado"] == r).sum())) for r in RESULTADOS_POSITIVO_IVR]
+    conteos += [("Transferidos a agente", len(transferidos)),
+                ("Contactos distintos (las dos hojas)", int(df["Contacto__c"].nunique()))]
+    resumen = pd.DataFrame(filtros + [("", "")] + conteos, columns=["Dato", "Valor"])
+
+    bio = io.BytesIO()
+    with pd.ExcelWriter(bio, engine="openpyxl") as writer:
+        resumen.to_excel(writer, sheet_name="Resumen", index=False)
+        ivr.to_excel(writer, sheet_name="Positivos IVR", index=False)
+        transferidos.to_excel(writer, sheet_name="Transferidos a agente", index=False)
+        for hoja in writer.sheets.values():
+            hoja.freeze_panes = "A2"
+            for col in hoja.columns:
+                largo = max((len(str(c.value)) for c in col[:200] if c.value is not None), default=8)
+                hoja.column_dimensions[col[0].column_letter].width = min(max(largo + 2, 10), 45)
+    sufijo = f"_{campana}" if campana else ""
+    return bio.getvalue(), f"positivos_marcador_{desde.isoformat()}_a_{hasta.isoformat()}{sufijo}.xlsx"
 
 
 def obtener_dashboard(client, desde: date, hasta: date, tipo: str = "", buscar: str = "",
