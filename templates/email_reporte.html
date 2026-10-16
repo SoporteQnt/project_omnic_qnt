@@ -70,11 +70,13 @@
         <thead>
           <tr>
             <th>Fecha envío</th><th>Aplicativo</th><th>ID</th><th class="rp-nombre">Campaña</th>
-            <th>Estado</th><th class="rp-num">Destinatarios</th><th>Reporte</th>
+            <th>Estado</th><th class="rp-num">Destinatarios</th>
+            <th class="rp-num" title="Personas distintas que abrieron el correo">Aperturas</th>
+            <th class="rp-num" title="Total de clics registrados por la plataforma">Clics</th><th>Reporte</th>
           </tr>
         </thead>
         <tbody id="rpFilas">
-          <tr><td colspan="7" class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin"></i> Cargando…</td></tr>
+          <tr><td colspan="9" class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin"></i> Cargando…</td></tr>
         </tbody>
       </table>
     </div>
@@ -100,6 +102,10 @@
   let campanas = [];
   // Estado de cada reporte por campaña ("cuenta:id"): {trabajoId, estado, texto}.
   const trabajos = {};
+  // Aperturas y clics por campaña ("cuenta:id"): se piden solo para las filas que se ven en pantalla.
+  const conteos = {};
+  const porPedir = new Set();
+  let pidiendo = false;
 
   function showToast(message, type) {
     const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
@@ -180,11 +186,12 @@
   }
 
   function pintar() {
+    observador.disconnect();
     const filas = filtradas();
     const total = campanas.filter(c => $('rpBorradores').checked || c.estado !== 'Draft').length;
     $('rpConteo').textContent = `${filas.length.toLocaleString('es-CO')} de ${total.toLocaleString('es-CO')} campañas`;
     if (!filas.length) {
-      $('rpFilas').innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">Ninguna campaña coincide con los filtros.</td></tr>';
+      $('rpFilas').innerHTML = '<tr><td colspan="9" class="text-center text-muted py-4">Ninguna campaña coincide con los filtros.</td></tr>';
       return;
     }
     $('rpFilas').innerHTML = filas.map(c => `
@@ -195,8 +202,60 @@
         <td class="rp-nombre">${esc(c.nombre)}</td>
         <td>${esc(c.estado)}</td>
         <td class="rp-num">${Number(c.destinatarios || 0).toLocaleString('es-CO')}</td>
+        ${celdasConteo(c)}
         <td class="rp-celda-reporte">${celdaReporte(c)}</td>
       </tr>`).join('');
+    document.querySelectorAll('#rpFilas tr[data-fila]').forEach(tr => {
+      if (!conteos[tr.dataset.fila] && !tr.classList.contains('rp-borrador')) observador.observe(tr);
+    });
+  }
+
+  const num = v => v == null ? '<span class="text-muted" title="La plataforma no respondió">—</span>'
+                             : Number(v).toLocaleString('es-CO');
+
+  function celdasConteo(c) {
+    if (c.estado === 'Draft') return '<td class="rp-num text-muted">—</td><td class="rp-num text-muted">—</td>';
+    const k = conteos[c.cuenta + ':' + c.id];
+    if (!k) {
+      const cargando = '<i class="fas fa-spinner fa-spin text-muted"></i>';
+      return `<td class="rp-num rp-conteo">${cargando}</td><td class="rp-num rp-conteo">${cargando}</td>`;
+    }
+    return `<td class="rp-num rp-conteo">${num(k.aperturas)}</td><td class="rp-num rp-conteo">${num(k.clics)}</td>`;
+  }
+
+  const observador = new IntersectionObserver(entradas => {
+    entradas.forEach(e => {
+      if (!e.isIntersecting) return;
+      observador.unobserve(e.target);
+      porPedir.add(e.target.dataset.fila);
+    });
+    pedirConteos();
+  }, { root: document.querySelector('.rp-tabla-caja'), rootMargin: '200px' });
+
+  async function pedirConteos() {
+    if (pidiendo || !porPedir.size) return;
+    pidiendo = true;
+    const lote = Array.from(porPedir).slice(0, 12);
+    lote.forEach(k => porPedir.delete(k));
+    try {
+      const d = await api('/api/email/reportes/conteos', 'POST', { campanas: lote });
+      Object.entries(d.conteos || {}).forEach(([clave, k]) => {
+        conteos[clave] = k;
+        const c = campanas.find(x => x.cuenta + ':' + x.id === clave);
+        const tr = document.querySelector(`[data-fila="${CSS.escape(clave)}"]`);
+        if (c && tr) {
+          tr.querySelectorAll('.rp-conteo').forEach(td => td.remove());
+          tr.querySelector('.rp-celda-reporte').insertAdjacentHTML('beforebegin', celdasConteo(c));
+        }
+      });
+    } catch (e) {
+      lote.forEach(clave => {
+        const tr = document.querySelector(`[data-fila="${CSS.escape(clave)}"]`);
+        if (tr) tr.querySelectorAll('.rp-conteo').forEach(td => { td.innerHTML = num(null); });
+      });
+    }
+    pidiendo = false;
+    pedirConteos();
   }
 
   function repintarFila(clave) {
@@ -253,7 +312,7 @@
 
   ['rpDesde', 'rpHasta', 'rpCuenta', 'rpBorradores'].forEach(id => $(id).addEventListener('change', pintar));
   $('rpBuscar').addEventListener('input', pintar);
-  $('rpRefrescar').addEventListener('click', () => cargar(true));
+  $('rpRefrescar').addEventListener('click', () => { Object.keys(conteos).forEach(k => delete conteos[k]); cargar(true); });
 
   cargar(false);
 })();

@@ -2632,7 +2632,8 @@ MAX_TRABAJOS_EMAIL_REPORTES = 20
 
 
 def _api_key_email_cuenta(cuenta):
-    email = (CONFIG or load_config()).get("email", {})
+    # Tolera espacios en el nombre del campo (p. ej. "api_Campañas " escrito a mano en config.json).
+    email = {str(k).strip(): v for k, v in (CONFIG or load_config()).get("email", {}).items()}
     return (email.get(EMAIL_CUENTAS[cuenta]["campo"]) or "").strip()
 
 
@@ -2772,6 +2773,83 @@ def email_reportes_campanas():
     campanas = [c for cuenta in cuentas if cuenta in _email_campanas_cache for c in _email_campanas_cache[cuenta][1]]
     campanas.sort(key=lambda c: (c["fecha"], int(c["id"] or 0)), reverse=True)
     return jsonify({"success": True, "campanas": campanas, "avisos": avisos})
+
+
+CACHE_CONTEOS_EMAIL_SEGUNDOS = 900
+_email_conteos_cache = {}
+
+
+def _pagina_email_reporte(cuenta, campaign_id, endpoint, pagina, limite):
+    """Una página de reads/clicks. {} si la campaña no tiene registros; None si la plataforma no respondió."""
+    for intento in range(1, 4):
+        try:
+            resp = requests.post(f"https://api.esmsv.com/v1/report/campaign/{endpoint}",
+                                 headers={"Authorization": _api_key_email_cuenta(cuenta), "Accept": "application/json"},
+                                 data={"id": campaign_id, "limit": limite, "page": pagina, "order": "asc"},
+                                 timeout=(8, 60))
+            resultado = resp.json()
+            break
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, ValueError):
+            if intento == 3:
+                return None
+            time.sleep(2 * intento)
+    if resultado.get("status") != "ok":
+        return {} if "NotFound" in str(resultado.get("code", "")) else None
+    return resultado.get("data", {})
+
+
+def _conteos_email_campana(cuenta, campaign_id):
+    """
+    Aperturas = personas distintas que abrieron (recorre todas las páginas de reads, 100 por página, que
+    es el máximo de la API). Clics = total de clics (lo trae la paginación). None si la plataforma falló.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    clics = _pagina_email_reporte(cuenta, campaign_id, "clicks", 1, 1)
+    clics = None if clics is None else int(clics.get("total") or 0)
+    primera = _pagina_email_reporte(cuenta, campaign_id, "reads", 1, 100)
+    if primera is None:
+        return {"aperturas": None, "clics": clics}
+    paginas = [primera]
+    ultima = int(primera.get("last_page") or 1)
+    if ultima > 1:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            paginas += list(pool.map(lambda p: _pagina_email_reporte(cuenta, campaign_id, "reads", p, 100),
+                                     range(2, ultima + 1)))
+    if any(p is None for p in paginas):
+        return {"aperturas": None, "clics": clics}
+    correos = {str(r.get("email", "")).strip().lower() for p in paginas for r in p.get("data", []) if r.get("email")}
+    return {"aperturas": len(correos), "clics": clics}
+
+
+@app.route("/api/email/reportes/conteos", methods=["POST"])
+def email_reportes_conteos():
+    """
+    Aperturas (personas) y clics (total) de las campañas pedidas, ["actual:92", ...].
+    Se guardan 15 minutos: las aperturas de una campaña grande son decenas de páginas.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    claves = [str(c) for c in (request.get_json(silent=True) or {}).get("campanas", [])][:60]
+    ahora = time.time()
+    pendientes = []
+    for clave in claves:
+        cuenta, _, campaign_id = clave.partition(":")
+        if cuenta in EMAIL_CUENTAS and campaign_id.isdigit():
+            guardado = _email_conteos_cache.get(clave)
+            if not guardado or ahora - guardado[0] > CACHE_CONTEOS_EMAIL_SEGUNDOS:
+                pendientes.append((clave, cuenta, int(campaign_id)))
+
+    def contar(tarea):
+        clave, cuenta, campaign_id = tarea
+        return clave, _conteos_email_campana(cuenta, campaign_id)
+
+    conteos = {clave: _email_conteos_cache[clave][1] for clave in claves if clave in _email_conteos_cache}
+    if pendientes:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for clave, conteo in pool.map(contar, pendientes):
+                conteos[clave] = conteo  # None = la plataforma no respondió (no se guarda: se reintenta)
+                if None not in conteo.values():
+                    _email_conteos_cache[clave] = (ahora, conteo)
+    return jsonify({"success": True, "conteos": conteos})
 
 
 @app.route("/api/email/reportes/<tipo>/generar", methods=["POST"])
