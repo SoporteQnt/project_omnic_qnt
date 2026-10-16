@@ -2639,10 +2639,11 @@ EMAIL_REPORTES = {
                "descripcion": "Aperturas del correo (país, ciudad, dispositivo) con los campos personalizados de cada contacto.",
                "archivo": "reporte_aperturas_campana_{id}_{cuenta}.xlsx", "hoja": "Sheet1"},
 }
-# Cuenta -> campo de config.json["email"] con su token.
+# Cuenta -> campo de config.json["email"] con su token. El anterior va en
+# api_anterior; si no está, se usa api_key (la de Enviar Email), como antes.
 EMAIL_CUENTAS = {
     "actual": {"nombre": "Aplicativo actual", "campo": "api_Campañas"},
-    "anterior": {"nombre": "Aplicativo anterior", "campo": "api_key"},
+    "anterior": {"nombre": "Aplicativo anterior", "campo": "api_anterior", "respaldo": "api_key"},
 }
 CACHE_CAMPANAS_EMAIL_SEGUNDOS = 300
 _email_campanas_cache = {}
@@ -2655,7 +2656,8 @@ MAX_TRABAJOS_EMAIL_REPORTES = 20
 def _api_key_email_cuenta(cuenta):
     # Tolera espacios en el nombre del campo (p. ej. "api_Campañas " escrito a mano en config.json).
     email = {str(k).strip(): v for k, v in (CONFIG or load_config()).get("email", {}).items()}
-    return (email.get(EMAIL_CUENTAS[cuenta]["campo"]) or "").strip()
+    conf = EMAIL_CUENTAS[cuenta]
+    return (email.get(conf["campo"]) or email.get(conf.get("respaldo") or "") or "").strip()
 
 
 def _modulo_email_reporte(script, cuenta):
@@ -2754,12 +2756,20 @@ def _campanas_email_cuenta(cuenta):
     return campanas
 
 
+@app.route("/email/reportes", methods=["GET"])
+def email_reportes_pagina():
+    """Una sola pestaña para los tres reportes (Enviados, Clics, Aperturas): se elige con ?tipo=."""
+    tipo = request.args.get("tipo") or "enviados"
+    if tipo not in EMAIL_REPORTES:
+        tipo = "enviados"
+    return render_template("email_reporte.html", tipo=tipo, reportes=EMAIL_REPORTES,
+                           cuentas={k: v["nombre"] for k, v in EMAIL_CUENTAS.items()})
+
+
 @app.route("/email/reportes/<tipo>", methods=["GET"])
 def email_reporte_pagina(tipo):
-    if tipo not in EMAIL_REPORTES:
-        return redirect("/config-email")
-    return render_template("email_reporte.html", tipo=tipo, reporte=EMAIL_REPORTES[tipo],
-                           cuentas={k: v["nombre"] for k, v in EMAIL_CUENTAS.items()})
+    # Direcciones viejas (una pestaña por reporte): van a la pestaña única.
+    return redirect("/email/reportes" + (f"?tipo={tipo}" if tipo in EMAIL_REPORTES else ""))
 
 
 @app.route("/api/email/reportes/campanas", methods=["GET"])
@@ -8463,6 +8473,31 @@ def email_dashboard_datos():
     except Exception as exc:
         logger.exception("Error en el dashboard de email")
         return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/email/positivos", methods=["GET"])
+def email_positivos_pagina():
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return render_template("email_positivos.html", desde=hoy.replace(day=1).isoformat(), hasta=hoy.isoformat())
+
+
+@app.route("/api/email/positivos", methods=["GET"])
+def email_positivos_datos():
+    """Respuestas positivas de email y su seguimiento (mismas reglas que el tablero)."""
+    from dashboard_email import positivos
+    desde, hasta, filtros = _email_dashboard_filtros()
+    if desde is None:
+        return filtros
+    try:
+        return jsonify({"success": True, **positivos(bq_client, desde, hasta, filtros["buscar"], filtros["operacion"])})
+    except Exception as exc:
+        logger.exception("Error leyendo los positivos de email")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/email/programaciones", methods=["GET"])
+def email_programaciones_pagina():
+    return render_template("email_programaciones.html")
 
 
 @app.route("/api/email/dashboard/positivos.xlsx", methods=["GET"])

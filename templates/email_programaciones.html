@@ -1,0 +1,111 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Programaciones email{% endblock %}
+{% block page_title %}Programaciones de email{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Envíos programados desde "Enviar" (las últimas 100). Hora de Colombia.</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Programaciones</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .pr-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .pr-filtros .form-group { margin-bottom: 0; }
+  .pr-tabla { font-size: .88rem; }
+  .pr-tabla td { vertical-align: middle; }
+  .pr-tabla .sub { font-size: .8rem; color: var(--text-3); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-header d-flex align-items-center">
+    <h3 class="card-title"><i class="fas fa-calendar-alt mr-1"></i> Programaciones</h3>
+    <a href="/config-email" class="btn btn-primary btn-sm ml-auto"><i class="fas fa-plus mr-1"></i> Programar un envío</a>
+  </div>
+  <div class="card-body">
+    <div class="pr-filtros mb-3">
+      <div class="form-group">
+        <label for="prEstado">Estado</label>
+        <select id="prEstado" class="form-control form-control-sm">
+          <option value="">Todos</option><option value="pendiente">Pendientes</option><option value="enviando">Enviando</option>
+          <option value="enviado">Enviados</option><option value="cancelado">Cancelados</option><option value="error">Con error</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="prBuscar">Buscar</label>
+        <input id="prBuscar" class="form-control form-control-sm" placeholder="Campaña, asunto o usuario">
+      </div>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="prRefrescar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
+    </div>
+    <div id="prEstadoTxt" class="small text-muted mb-2"></div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover pr-tabla mb-0">
+        <thead><tr><th>Fecha programada</th><th>Campaña</th><th>Asunto</th><th>Usuario</th><th>Estado</th><th>Creada</th><th></th></tr></thead>
+        <tbody id="prFilas"><tr><td colspan="7" class="text-center text-muted py-4">Cargando…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const COLOR = { pendiente: 'warning', enviando: 'info', enviado: 'success', cancelado: 'secondary' };
+  const sinTildes = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  let items = [];
+
+  function pintar() {
+    const estado = $('prEstado').value, q = sinTildes($('prBuscar').value.trim());
+    const filas = items.filter(r => (!estado || (estado === 'error' ? !COLOR[r.estado] : r.estado === estado))
+      && (!q || sinTildes(`${r.campana} ${r.asunto} ${r.usuario}`).includes(q)));
+    const pendientes = items.filter(r => r.estado === 'pendiente').length;
+    $('prEstadoTxt').textContent = `${filas.length} de ${items.length} programaciones · ${pendientes} pendiente(s)`;
+    // La fecha programada es hora de Colombia: se muestra tal cual.
+    $('prFilas').innerHTML = filas.map(r => `<tr>
+        <td style="white-space:nowrap">${esc((r.fecha_programada || '—').slice(0, 16))}</td>
+        <td>${esc(r.campana || '—')}<div class="sub"><code>${esc(r.id)}</code></div></td>
+        <td>${esc(r.asunto || '—')}</td>
+        <td class="sub">${esc(r.usuario || '—')}</td>
+        <td><span class="badge badge-${COLOR[r.estado] || 'danger'}">${esc(r.estado || '?')}</span></td>
+        <td class="sub" style="white-space:nowrap">${esc((r.fecha_creacion || '').slice(0, 16))}</td>
+        <td class="acciones-fila">${r.estado === 'pendiente'
+          ? `<button class="btn btn-sm btn-outline-danger" data-cancelar="${esc(r.id)}"><i class="fas fa-times"></i> Cancelar</button>` : ''}</td>
+      </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">Sin programaciones con estos filtros.</td></tr>';
+  }
+
+  async function cargar() {
+    $('prEstadoTxt').textContent = 'Cargando…';
+    try {
+      const r = await fetch('/api/email/programaciones');
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+      items = d.items || [];
+      pintar();
+    } catch (e) {
+      $('prEstadoTxt').textContent = 'Error: ' + e.message;
+      $('prFilas').innerHTML = '';
+    }
+  }
+
+  $('prFilas').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-cancelar]');
+    if (!b || !confirm('¿Cancelar esta programación? El correo no se enviará.')) return;
+    b.disabled = true;
+    try {
+      const r = await fetch(`/api/email/cancelar/${encodeURIComponent(b.dataset.cancelar)}`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+    } catch (e) {
+      alert(e.message);
+    }
+    cargar();
+  });
+  $('prEstado').addEventListener('change', pintar);
+  $('prBuscar').addEventListener('input', pintar);
+  $('prRefrescar').addEventListener('click', cargar);
+  cargar();
+})();
+</script>
+{% endblock %}

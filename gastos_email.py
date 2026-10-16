@@ -11,7 +11,7 @@ Todo sale de la API, en vivo y solo lectura:
                                     recipients_count = correos enviados.
 
 Puede haber varias cuentas (cada una con su API key): email.api_Campañas,
-email.api_key y las de email.cuentas_gastos en config.json (cuentas()).
+email.api_anterior, email.api_key y email.cuentas_gastos (cuentas()).
 
 Costo = correos × tarifa por correo (4 pesos por defecto, se edita en la
 pestaña). Las campañas sin start_date (borradores) o con 0 destinatarios no
@@ -37,18 +37,17 @@ class ErrorEmail(Exception):
 
 def cuentas(email_config: dict) -> list:
     """
-    [{'nombre', 'api_key'}] de las cuentas con API key, sin repetir claves:
-    email.api_Campañas (la cuenta de campañas actual, la que usan los reportes
-    de email), email.api_key (la de Enviar Email; nombre email.nombre_cuenta o
-    'QNT') y las de email.cuentas_gastos ([{'nombre': 'Valoro', 'api_key': '...'}]).
+    [{'nombre', 'api_key'}] de las cuentas con API key, sin repetir claves y
+    con los nombres de los reportes de email: email.api_Campañas (Aplicativo
+    actual), email.api_anterior (Aplicativo anterior), email.api_key (la de
+    Enviar Email, si es otra) y email.cuentas_gastos ([{'nombre', 'api_key'}],
+    p. ej. Valoro). Tolera espacios en el nombre del campo ("api_Campañas ").
     """
-    candidatas = []
-    # Tolera espacios en el nombre del campo (p. ej. "api_Campañas "), como email_tabla_bigquery.
-    campanas = next((v for k, v in email_config.items() if k.strip() == "api_Campañas"), "")
-    candidatas.append(("Campañas", campanas))
-    candidatas.append((email_config.get("nombre_cuenta") or "QNT", email_config.get("api_key")))
-    for c in email_config.get("cuentas_gastos") or []:
-        candidatas.append((c.get("nombre"), c.get("api_key")))
+    email = {str(k).strip(): v for k, v in email_config.items()}
+    candidatas = [("Aplicativo actual", email.get("api_Campañas")),
+                  ("Aplicativo anterior", email.get("api_anterior")),
+                  (email.get("nombre_cuenta") or "Enviar Email", email.get("api_key"))]
+    candidatas += [(c.get("nombre"), c.get("api_key")) for c in email.get("cuentas_gastos") or []]
     salida, vistas = [], set()
     for nombre, clave in candidatas:
         clave = (clave or "").strip()

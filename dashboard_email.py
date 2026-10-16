@@ -757,6 +757,21 @@ def obtener_dashboard(client, desde: date, hasta: date, campana: str = "", busca
     return resultado
 
 
+def positivos(client, desde: date, hasta: date, buscar: str = "", operacion: str = "") -> dict:
+    """
+    Pestaña Positivos de email: solo la consulta de respuestas (no todo el
+    tablero), con las mismas reglas que el tablero y el Excel.
+    """
+    campana, buscar, (op_grupos, op_operadores, op_sin, operacion) = _limpiar_filtros("", buscar, operacion)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_leads = pool.submit(_ejecutar, client, CONSULTAS["leads"],
+                              _params(desde, hasta, campana, buscar, op_grupos, op_operadores, op_sin))
+        f_ops = pool.submit(_ejecutar, client, CONSULTAS["operaciones"], _params(desde, hasta))
+        leads = leads_calientes(f_leads.result())
+    return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "buscar": buscar, "operacion": operacion,
+            "leads": leads, "operaciones": f_ops.result(), "clases_positivas": CLASES_POSITIVAS, "max": MAX_LEADS}
+
+
 def excel_positivos(client, desde: date, hasta: date, campana: str = "", buscar: str = "", operacion: str = "") -> tuple:
     """Excel (bytes, nombre) con las respuestas del filtro: Resumen, Positivas (leads) y Todas las respuestas."""
     import io

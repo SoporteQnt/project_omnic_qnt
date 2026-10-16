@@ -89,11 +89,11 @@
     ]},
     {'id': 'email', 'titulo': 'Email', 'icono': 'fa-envelope', 'items': [
         {'sec': 'Resultados', 'url': '/email/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'email_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/email/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'email_positivos_pagina'},
         {'sec': 'Resultados', 'url': '/gastos-email', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_email_pagina'},
-        {'sec': 'Descargas', 'url': '/email/reportes/enviados', 'texto': 'Enviados', 'icono': 'fa-paper-plane', 'activo': request.path == '/email/reportes/enviados'},
-        {'sec': 'Descargas', 'url': '/email/reportes/clicks', 'texto': 'Clics', 'icono': 'fa-mouse-pointer', 'activo': request.path == '/email/reportes/clicks'},
-        {'sec': 'Descargas', 'url': '/email/reportes/rebote', 'texto': 'Aperturas', 'icono': 'fa-envelope-open', 'activo': request.path == '/email/reportes/rebote'},
+        {'sec': 'Descargas', 'url': '/email/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'email_reportes_pagina'},
         {'sec': 'Operación', 'url': '/config-email', 'texto': 'Enviar', 'icono': 'fa-paper-plane', 'activo': ep == 'config_email'},
+        {'sec': 'Operación', 'url': '/email/programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'email_programaciones_pagina'},
         {'sec': 'Ajustes', 'url': '/email/plantillas', 'texto': 'Comunicaciones', 'icono': 'fa-file-alt', 'activo': ep == 'email_plantillas_pagina'},
     ]},
     {'id': 'config', 'titulo': 'Administración', 'icono': 'fa-user-shield', 'items': [

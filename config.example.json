@@ -16,6 +16,7 @@
   "email": {
     "api_key": "",
     "api_Campañas": "",
+    "api_anterior": "",
     "from_email": "noreply@qnt.com.co",
     "from_alias": "QNT",
     "nombre_cuenta": "QNT",
