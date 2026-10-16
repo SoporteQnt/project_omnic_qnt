@@ -138,7 +138,7 @@
     }
     const tabla = document.createElement('table');
     tabla.className = 'table';
-    tabla.innerHTML = `<thead><tr><th>ID</th><th>Nombre</th><th>Tipo</th><th>Fecha programada</th><th>Estado</th>
+    tabla.innerHTML = `<thead><tr><th>ID</th><th>Nombre</th><th>Tipo</th><th>Cuándo</th><th>Estado</th>
       <th>Campaña</th><th>Registros</th><th>Responsable</th><th>Error</th><th>Acciones</th></tr></thead>`;
     const tbody = document.createElement('tbody');
     filas.forEach(p => {
@@ -146,7 +146,17 @@
       tr.appendChild(celda('#' + p.id));
       tr.appendChild(celda(p.nombre));
       tr.appendChild(celda(TIPO_TEXTO[p.tipo_marcado] || p.tipo_marcado));
-      tr.appendChild(celda(p.fecha_programada));
+      // Una vez: la fecha. Todos los días: la regla, la próxima carga y cuántos días lleva.
+      const tdCuando = celda(p.cuando || p.fecha_programada);
+      if (p.tipo_programacion === 'recurrente') {
+        const extra = [];
+        if (p.estado === 'pendiente') extra.push(`Próxima: ${p.fecha_programada}`);
+        if (p.ejecuciones) extra.push(`${p.ejecuciones} día(s) cargados · último ${p.ultima_ejecucion.slice(0, 10)}`
+          + (p.ultimo_resultado === 'fallido' ? ' (falló)' : ''));
+        extra.forEach(txt => tdCuando.appendChild(Object.assign(document.createElement('div'),
+          { className: 'text-muted small', textContent: txt })));
+      }
+      tr.appendChild(tdCuando);
       const tdEstado = document.createElement('td');
       const [clase, icono, texto] = ESTADOS[p.estado] || ['badge-secondary', 'fa-question', p.estado];
       tdEstado.innerHTML = `<span class="badge ${clase}"><i class="fas ${icono}"></i> </span>`;
@@ -165,7 +175,8 @@
         acciones.appendChild(boton('fa-search', 'Ver cargue', '', () => { location.href = `/ivr/campanas#cargue-${p.cargue_id}`; }));
       }
       if (p.estado === 'pendiente') {
-        acciones.appendChild(boton('fa-ban', 'Cancelar', 'peligro', () => cancelar(p)));
+        acciones.appendChild(boton('fa-ban', p.tipo_programacion === 'recurrente' ? 'Cancelar (todos los días)' : 'Cancelar',
+                                   'peligro', () => cancelar(p)));
       }
       tdAcc.appendChild(acciones);
       tr.appendChild(tdAcc);

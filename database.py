@@ -110,6 +110,28 @@ def _ensure_programacion_campana_columns():
     db.session.commit()
 
 
+def _ensure_programacion_ivr_columns():
+    """Agrega columnas nuevas a programaciones_ivr (EstaQ) si la tabla ya existía."""
+    inspector = inspect(db.engine)
+    if "programaciones_ivr" not in inspector.get_table_names():
+        return
+
+    existing = {col["name"] for col in inspector.get_columns("programaciones_ivr")}
+    migrations = {
+        "tipo_programacion": "ALTER TABLE programaciones_ivr ADD COLUMN tipo_programacion VARCHAR(20) DEFAULT 'simple'",
+        "hora_inicio": "ALTER TABLE programaciones_ivr ADD COLUMN hora_inicio VARCHAR(5)",
+        "fecha_inicio": "ALTER TABLE programaciones_ivr ADD COLUMN fecha_inicio VARCHAR(10)",
+        "fecha_fin": "ALTER TABLE programaciones_ivr ADD COLUMN fecha_fin VARCHAR(10)",
+        "ejecuciones": "ALTER TABLE programaciones_ivr ADD COLUMN ejecuciones INTEGER DEFAULT 0",
+        "ultima_ejecucion": "ALTER TABLE programaciones_ivr ADD COLUMN ultima_ejecucion DATETIME",
+        "ultimo_resultado": "ALTER TABLE programaciones_ivr ADD COLUMN ultimo_resultado VARCHAR(20)",
+    }
+    for column, ddl in migrations.items():
+        if column not in existing:
+            db.session.execute(text(ddl))
+    db.session.commit()
+
+
 def _ensure_programacion_sms_columns():
     """Agrega columnas nuevas a programaciones_sms si la tabla ya existía."""
     inspector = inspect(db.engine)
@@ -173,6 +195,7 @@ def init_db(app):
         _ensure_programacion_campana_columns()
         _ensure_ivr_cargue_columns()
         _ensure_programacion_sms_columns()
+        _ensure_programacion_ivr_columns()
         _ensure_usuarios_columns()
         _avisar_columnas_faltantes()
 
@@ -652,9 +675,12 @@ class IvrCargueRegistro(db.Model):
 
 class ProgramacionIvr(db.Model):
     """
-    Cargue IVR (EstaQ) programado para una fecha y hora (job ivr_programado_<id>).
-    Al ejecutarse vuelve a correr la consulta, crea la campaña con el nombre
-    armado ese día (HoraInicio = hora de ejecución, HoraFinal 19:00) y sube los registros.
+    Cargue IVR (EstaQ) programado (job ivr_programado_<id>). Al ejecutarse vuelve
+    a correr la consulta, crea la campaña con el nombre armado ese día
+    (HoraInicio = hora de ejecución, HoraFinal 19:00) y sube los registros.
+    'simple' corre una vez en fecha_programada; 'recurrente' corre todos los
+    días con horario a hora_inicio entre fecha_inicio y fecha_fin, y
+    fecha_programada es la próxima ejecución (ver ivr_programaciones.py).
     """
     __tablename__ = 'programaciones_ivr'
 
@@ -665,9 +691,16 @@ class ProgramacionIvr(db.Model):
     campos = db.Column(db.Text, nullable=False, default='{}')  # JSON: campos EstaQ + "_audios" (rutas .wav)
     mapeo = db.Column(db.Text, nullable=False, default='{}')   # JSON: destino EstaQ -> columna
     excluir_duplicados = db.Column(db.Boolean, default=True)
-    fecha_programada = db.Column(db.DateTime, nullable=False)  # naive, hora Colombia
+    fecha_programada = db.Column(db.DateTime, nullable=False)  # naive, hora Colombia (en recurrente, la próxima)
     estado = db.Column(db.String(20), default='pendiente')
     # pendiente / ejecutando / completado / fallido / cancelado / bloqueado_copia
+    tipo_programacion = db.Column(db.String(20), default='simple')  # simple / recurrente
+    hora_inicio = db.Column(db.String(5), nullable=True)   # recurrente: 'HH:MM'
+    fecha_inicio = db.Column(db.String(10), nullable=True)  # recurrente: 'AAAA-MM-DD'
+    fecha_fin = db.Column(db.String(10), nullable=True)     # recurrente: vacío = sin fin
+    ejecuciones = db.Column(db.Integer, default=0)          # días que ya corrió (recurrente)
+    ultima_ejecucion = db.Column(db.DateTime, nullable=True)
+    ultimo_resultado = db.Column(db.String(20), nullable=True)  # recurrente: completado / fallido del último día
     intentos = db.Column(db.Integer, default=0)
     ultimo_error = db.Column(db.Text, nullable=True)
     campana_id = db.Column(db.String(20), nullable=True)  # campaña creada (un reintento la reutiliza)
@@ -691,6 +724,13 @@ class ProgramacionIvr(db.Model):
             "cargue_id": self.cargue_id,
             "usuario": self.usuario or "",
             "fecha_creacion": fecha(self.fecha_creacion),
+            "tipo_programacion": self.tipo_programacion or "simple",
+            "hora_inicio": self.hora_inicio or "",
+            "fecha_inicio": self.fecha_inicio or "",
+            "fecha_fin": self.fecha_fin or "",
+            "ejecuciones": self.ejecuciones or 0,
+            "ultima_ejecucion": fecha(self.ultima_ejecucion),
+            "ultimo_resultado": self.ultimo_resultado or "",
         }
 
 
