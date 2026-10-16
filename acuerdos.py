@@ -11,6 +11,9 @@ página siempre lee de ellas (pocos MB):
   - Temporal.Omnic_Acuerdos_Flujos: por mes, clientes y acuerdos de cada
     combinación de canales del mes (más cortes por operador, Nivel_t, Nivel_p,
     barridos, intensidad y localizado_historico).
+  - Temporal.Omnic_Acuerdos_Operadores: operadores que hay hoy en la intradía.
+    Los que ya no están (p. ej. una base que pasó a otro satélite) van aparte y
+    no se comparan contra el mes anterior.
 
 Reglas (validadas en octubre de 2026):
   - Acuerdo: SalesForce.Acuerdo_Pago__c, última versión de cada Id
@@ -45,6 +48,7 @@ P = ct.P
 TZ = ct.TZ
 TABLA_ACUERDOS = f"{P}.Temporal.Omnic_Acuerdos"
 TABLA_FLUJOS = f"{P}.Temporal.Omnic_Acuerdos_Flujos"
+TABLA_OPERADORES = f"{P}.Temporal.Omnic_Acuerdos_Operadores"  # operadores de la intradía de hoy
 MINUTOS_ENTRE_ACTUALIZACIONES = 30
 MIN_CLIENTES = 300  # combinaciones con menos clientes se juntan en "otras"
 REBANCA = "REBANCARIZACION"
@@ -272,6 +276,15 @@ GROUP BY a.Contacto__c, a.fecha, a.mes, a.ts, a.valor, a.n_ids, a.canal_acuerdo,
   a.op_hoy, a.grupo_hoy"""
 
 
+def sql_tabla_operadores(T: dict) -> str:
+    """Operadores de la intradía de hoy (los activos), con su grupo y clientes."""
+    return f"""
+SELECT IFNULL(c.Operado_Por__c, '') operador, {ct.sql_grupo('c.Operado_Por__c')} grupo, COUNT(*) clientes
+FROM ({ct.sql_campanas_unicas(T['intradia'][T['meses'][-1]])}) c
+WHERE {ct.sql_permitido('c.Operado_Por__c')}
+GROUP BY 1, 2"""
+
+
 def sql_tabla_flujos(T: dict) -> str:
     """Por mes: clientes y acuerdos según los canales que recibieron (con cortes)."""
     meses = T["meses"]
@@ -333,7 +346,7 @@ GROUP BY GROUPING SETS (
 
 _estado = {"corriendo": False, "inicio": None, "fin": None, "error": None, "gb": None, "paso": ""}
 _candado = threading.Lock()
-_cache = {"modificada": None, "A": None, "F": None}
+_cache = {"modificada": None, "A": None, "F": None, "O": None, "datos": {}}
 
 
 def estado() -> dict:
@@ -365,7 +378,8 @@ def actualizar(client, hoy: date) -> dict:
     from google.cloud import bigquery
     T = tablas(client, hoy)
     total_gb, t0 = 0.0, time.time()
-    for paso, tabla, sql in (("acuerdos y canales", TABLA_ACUERDOS, sql_tabla_acuerdos(T)),
+    for paso, tabla, sql in (("operadores de hoy", TABLA_OPERADORES, sql_tabla_operadores(T)),
+                             ("acuerdos y canales", TABLA_ACUERDOS, sql_tabla_acuerdos(T)),
                              ("flujos por combinación", TABLA_FLUJOS, sql_tabla_flujos(T))):
         _estado["paso"] = paso
         job = client.query(f"CREATE OR REPLACE TABLE `{tabla}` AS\n{sql}",
@@ -402,20 +416,24 @@ def actualizar_en_segundo_plano(client, hoy: date, al_terminar=None) -> bool:
 
 
 def leer(client):
-    """(acuerdos, flujos, modificada) desde las tablas; se vuelven a leer solo si cambiaron
-    (la fecha de cambio se revisa como mucho una vez por minuto)."""
+    """(acuerdos, flujos, operadores_hoy, modificada) desde las tablas; se vuelven a leer solo
+    si cambiaron (la fecha de cambio se revisa como mucho una vez por minuto)."""
     if _cache["modificada"] is not None and time.time() - _cache.get("revisada", 0) < 60 and not _estado["corriendo"]:
-        return _cache["A"], _cache["F"], _cache["modificada"]
+        return _cache["A"], _cache["F"], _cache["O"], _cache["modificada"]
     modificada = ultima_actualizacion(client)
     _cache["revisada"] = time.time()
     if modificada is None:
-        return None, None, None
+        return None, None, None, None
     if _cache["modificada"] != modificada:
         A = client.query(f"SELECT * FROM `{TABLA_ACUERDOS}`").result().to_dataframe()
         F = client.query(f"SELECT * FROM `{TABLA_FLUJOS}`").result().to_dataframe()
+        try:
+            O = client.query(f"SELECT * FROM `{TABLA_OPERADORES}`").result().to_dataframe()
+        except Exception:  # tablas de antes de que existiera la de operadores
+            O = None
         A["fecha"] = [d if isinstance(d, date) else date.fromisoformat(str(d)[:10]) for d in A.fecha]
-        _cache.update(modificada=modificada, A=A, F=F)
-    return _cache["A"], _cache["F"], modificada
+        _cache.update(modificada=modificada, A=A, F=F, O=O, datos={})
+    return _cache["A"], _cache["F"], _cache["O"], modificada
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -448,8 +466,10 @@ def marcas(A):
     return M
 
 
-def totales(A, hoy: date, grupo="", operador="") -> dict:
-    """Totales por mes, mejor mes y mes actual vs anterior al mismo día hábil."""
+def totales(A, hoy: date, grupo="", operador="", activos=None) -> dict:
+    """Totales por mes, mejor mes y mes actual vs anterior al mismo día hábil.
+    activos = operadores que hay hoy en la intradía: los demás van aparte (su base
+    pasó a otro operador y no se pueden comparar contra el mes anterior)."""
     con_op = A[A.grupo != REBANCA]
     sel = A[A.grupo == REBANCA] if grupo == REBANCA else con_op
     if grupo and grupo != REBANCA:
@@ -465,29 +485,39 @@ def totales(A, hoy: date, grupo="", operador="") -> dict:
 
     por_mes = []
     for m, x in sel.groupby("mes"):
-        por_mes.append({"mes": m, "acuerdos": int(len(x)), "valor": float(x.valor.fillna(0).sum()),
-                        "rebanca": int(((A.mes == m) & (A.grupo == REBANCA)).sum()) if not (grupo or operador) else None})
+        por_mes.append({"mes": m, "acuerdos": int(len(x)), "valor": float(x.valor.fillna(0).sum())})
     cerrados = [p for p in por_mes if p["mes"] < mes]
     mejor = max(cerrados, key=lambda p: p["acuerdos"]) if cerrados else None
+    por_mes_grupo = [{"mes": m, "grupo": g, "acuerdos": int(len(x))}
+                     for (m, g), x in sel.groupby(["mes", "grupo"])]
 
     def comp(x):
         a = int(((x.fecha >= ct.inicio_mes(mes)) & (x.fecha <= ultimo)).sum())
         b = int(((x.fecha >= ct.inicio_mes(ant)) & (x.fecha <= mismo)).sum()) if mismo else 0
         d = int((x.fecha == ultimo).sum())
         e = int((x.fecha == mismo).sum()) if mismo else 0
-        return {"actual": a, "anterior": b, "var": _var(a, b), "dia": d, "dia_anterior": e, "var_dia": _var(d, e)}
+        return {"actual": a, "anterior": b, "var": _var(a, b), "dia": d, "dia_anterior": e, "var_dia": _var(d, e),
+                "mes_anterior_completo": int((x.mes == ant).sum())}
 
-    filas_grupo = [{"grupo": g, **comp(x)} for g, x in con_op.groupby("grupo")]
-    base_op = A[A.grupo == grupo] if grupo else con_op
-    filas_op = [{"grupo": x.grupo.iloc[0], "operador": o, **comp(x)} for o, x in base_op.groupby("operador")]
-    cambia = sel[sel.mes == mes]
+    base_grupos = sel if (grupo or operador) else con_op
+    filas_grupo = [{"grupo": g, **comp(x)} for g, x in base_grupos.groupby("grupo")]
+    base_op = sel
+    filas_op = []
+    for o, x in base_op.groupby("operador"):
+        f = {"grupo": x.grupo.iloc[0], "operador": o, **comp(x),
+             "activo": True if activos is None or x.grupo.iloc[0] == REBANCA else o in activos}
+        f["nuevo"] = f["activo"] and not f["anterior"] and not f["mes_anterior_completo"]
+        f["ultimo_mes"] = max(x.mes)
+        if f["actual"] or f["anterior"] or (not f["activo"] and f["ultimo_mes"] >= ct.mes_menos(mes, 2)):
+            filas_op.append(f)
+    filas_op.sort(key=lambda f: (-f["actual"], -f["anterior"]))
     return {
         "ultimo_dia": ultimo.isoformat(), "mes": mes, "mes_anterior": ant,
         "dia_habil": k, "dias_habiles": len(hab), "mismo_dia_anterior": mismo.isoformat() if mismo else None,
-        "por_mes": por_mes, "mejor_mes": mejor, "total": comp(sel),
+        "por_mes": por_mes, "por_mes_grupo": por_mes_grupo, "mejor_mes": mejor, "total": comp(sel),
         "grupos": sorted(filas_grupo, key=lambda f: -f["actual"]),
-        "operadores": sorted([f for f in filas_op if f["actual"] or f["anterior"]], key=lambda f: -f["actual"]),
-        "op_hoy_distinto": int((cambia.op_hoy.fillna("") != cambia.operador).sum()),
+        "operadores": [f for f in filas_op if f["activo"]],
+        "inactivos": [f for f in filas_op if not f["activo"]],
         "rebanca_mes": int(((A.mes == mes) & (A.grupo == REBANCA)).sum()),
     }
 
@@ -572,10 +602,13 @@ def flujos(F, meses, grupo="", operador="") -> dict:
               for k, v in ase.iterrows()}
     tot = op[["clientes", "acuerdos"]].sum()
 
-    # Cortes por característica (por grupo; el operador no se guarda en estos cortes).
+    # Cortes por característica dentro de la operación (el operador no se guarda en estos
+    # cortes). Los cuartiles de barridos se calculan con los clientes de la operación de
+    # cada mes, así Q4 es "lo más barrido de esa operación".
     G = F[F.grupo == grupo] if grupo else F
     bsc = G[G.corte == "barridos_sin_combo"]
     cortes = {m: cortes_cuartiles(x.groupby("barridos").clientes.sum().to_dict()) for m, x in bsc.groupby("mes")}
+    ult = max(cortes) if cortes else None
     dims = {}
     b = G[G.corte == "barridos"].copy()
     b["valor"] = [f"Q{1 + sum(v > c for c in cortes.get(m, []))}" for m, v in zip(b.mes, b.barridos)]
@@ -609,6 +642,7 @@ def flujos(F, meses, grupo="", operador="") -> dict:
         "por_1000": round(1000 * tot.acuerdos / tot.clientes, 2) if tot.clientes else None,
         "asesor": asesor, "combos": tabla.to_dict("records"), "top": top, "caracteristicas": caracteristicas,
         "operador_en_cortes": bool(operador),
+        "cortes_barridos": {"mes": ult, "cortes": [int(c) for c in cortes[ult]]} if ult else None,
     }
 
 
@@ -626,25 +660,40 @@ def _py(v):
     return v
 
 
-def datos(A, F, hoy: date, mes_sel="", grupo="", operador="") -> dict:
-    return _py(_datos(A, F, hoy, mes_sel, grupo, operador))
+def datos(A, F, O, hoy: date, mes_sel="", grupo="", operador="") -> dict:
+    """Lo que pinta la página (guardado en memoria hasta la próxima actualización)."""
+    clave = (hoy, mes_sel, grupo, operador)
+    if clave not in _cache["datos"] or _cache.get("A") is not A:
+        if _cache.get("A") is not A:
+            _cache["datos"] = {}
+        _cache["datos"][clave] = _py(_datos(A, F, O, hoy, mes_sel, grupo, operador))
+    return _cache["datos"][clave]
 
 
-def _datos(A, F, hoy: date, mes_sel="", grupo="", operador="") -> dict:
-    """Todo lo que pinta la página. mes_sel = "" (año, meses cerrados en flujos) o AAAA-MM."""
+def _datos(A, F, O, hoy: date, mes_sel="", grupo="", operador="") -> dict:
+    """mes_sel = "" (año; en flujos, meses cerrados) o AAAA-MM. Canales y flujos van por
+    operación: un bloque por grupo (o solo el grupo elegido)."""
     meses = sorted(A.mes.unique().tolist())
     mes_actual = ct.mes_de(max(A.fecha)) if len(A) else ct.mes_de(hoy)
     cerrados = [m for m in meses if m < mes_actual]
     m_canales = [mes_sel] if mes_sel else meses
     m_flujos = [mes_sel] if mes_sel else cerrados
-    grupos = sorted(g for g in A.grupo.dropna().unique() if g != REBANCA)
+    activos = set(O.operador) if O is not None else None
+    if operador and not grupo:
+        g = A.loc[A.operador == operador, "grupo"]
+        grupo = g.iloc[0] if len(g) else ""
+    con_op = A[A.grupo != REBANCA]
+    orden = con_op[con_op.mes.isin(m_canales)].grupo.value_counts().index.tolist()
+    grupos_bloque = [grupo] if grupo else orden + [REBANCA]
     ops = A[(A.grupo == grupo) if grupo else (A.grupo != REBANCA)]
+    lista_ops = sorted(o for o in ops.operador.dropna().unique() if o and (activos is None or o in activos))
     return {
         "meses": meses, "mes_actual": mes_actual, "cerrados": cerrados,
-        "grupos": grupos + [REBANCA],
-        "operadores": sorted(o for o in ops.operador.dropna().unique() if o),
-        "totales": totales(A, hoy, grupo, operador),
-        "canales": canales(A, m_canales, grupo, operador),
-        "flujos": flujos(F, m_flujos, grupo if grupo != REBANCA else "", operador) if grupo != REBANCA else {"clientes": 0},
-        "periodo_flujos": m_flujos,
+        "grupos": sorted(g for g in A.grupo.dropna().unique() if g != REBANCA) + [REBANCA],
+        "grupo": grupo, "operadores": lista_ops,
+        "totales": totales(A, hoy, grupo, operador, activos),
+        "canales": {g: canales(A, m_canales, g, operador) for g in grupos_bloque},
+        "canales_total": canales(A, m_canales, "", "") if not grupo else None,
+        "flujos": {g: flujos(F, m_flujos, g, operador) for g in grupos_bloque if g != REBANCA},
+        "orden_grupos": grupos_bloque, "periodo_flujos": m_flujos,
     }

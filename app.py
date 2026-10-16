@@ -7281,6 +7281,17 @@ def agentes_excel():
 # Omnic_Acuerdos_Flujos (pocos MB). "Actualizar datos" las recalcula (~26 GB,
 # ~30 s), como mucho cada 30 minutos; en la copia de prueba no se escribe.
 
+_acuerdos_bq = None
+
+
+def _acuerdos_cliente():
+    """Un solo cliente de BigQuery para Acuerdos (crearlo tarda ~2 s)."""
+    global _acuerdos_bq
+    if _acuerdos_bq is None:
+        _acuerdos_bq = get_bigquery_client()
+    return _acuerdos_bq
+
+
 @app.route("/acuerdos")
 def acuerdos_pagina():
     return render_template("contacto/acuerdos.html")
@@ -7294,19 +7305,19 @@ def acuerdos_datos():
     if mes and not re.fullmatch(r"\d{4}-\d{2}", mes):
         return jsonify({"error": "Mes con formato inválido (AAAA-MM)"}), 400
     try:
-        client = get_bigquery_client()
-        A, F, modificada = _ac.leer(client)
+        client = _acuerdos_cliente()
+        A, F, O, modificada = _ac.leer(client)
         if A is None:
             return jsonify({"sin_datos": True, "estado": _ac.estado(),
                             "mensaje": "Todavía no hay datos: pulsa «Actualizar datos»."})
         hoy = datetime.now(COLOMBIA_TZ).date()
-        datos = _ac.datos(A, F, hoy, mes, (request.args.get("grupo") or "").strip(),
+        datos = _ac.datos(A, F, O, hoy, mes, (request.args.get("grupo") or "").strip(),
                           (request.args.get("operador") or "").strip())
     except Exception as e:
         logger.exception("Error leyendo Acuerdos")
         return jsonify({"error": f"No se pudieron leer los acuerdos: {e}"}), 500
-    datos["actualizado"] = modificada.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M")
-    datos["estado"] = _ac.estado()
+    datos = {**datos, "actualizado": modificada.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M"),
+             "estado": _ac.estado()}
     datos["minutos_entre_actualizaciones"] = _ac.MINUTOS_ENTRE_ACTUALIZACIONES
     return jsonify(datos)
 
@@ -7325,7 +7336,7 @@ def acuerdos_actualizar():
     from modo_prueba import es_copia_prueba
     if es_copia_prueba():
         return jsonify({"success": False, "message": "Copia de prueba: no se escriben las tablas de BigQuery."}), 403
-    client = get_bigquery_client()
+    client = _acuerdos_cliente()
     motivo = _ac.motivo_no_actualizar(client, datetime.now(timezone.utc))
     if motivo:
         return jsonify({"success": False, "message": motivo, "estado": _ac.estado()}), 409

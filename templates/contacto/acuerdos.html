@@ -1,28 +1,60 @@
 {% extends "contacto/base.html" %}
-{# Acuerdos: totales, canales antes del acuerdo y qué flujo rinde más. Datos:
-   /api/acuerdos (acuerdos.py), que lee siempre las tablas Temporal.Omnic_Acuerdos y
-   Omnic_Acuerdos_Flujos. "Actualizar datos" las recalcula en BigQuery (cada 30 min
-   como mucho); mientras tanto la página sigue mostrando la versión anterior. #}
+{# Acuerdos, en pestañas: Resumen · Operaciones · Canales · Flujos · Perfil del cliente.
+   Datos: /api/acuerdos (acuerdos.py), que lee siempre las tablas Temporal.Omnic_Acuerdos*.
+   Canales, flujos y cuartiles van por operación (botones de color). Los operadores que ya
+   no están en la intradía de hoy van aparte y no se comparan con el mes anterior.
+   "Actualizar datos" recalcula las tablas en BigQuery (cada 30 min como mucho). #}
 {% block title %}Performance · Acuerdos{% endblock %}
 {% block page_title %}Acuerdos{% endblock %}
-{% block page_subtitle %}Acuerdos del año, canales que tocaron al cliente antes y qué combinación rinde más{% endblock %}
+{% block page_subtitle %}Cómo van los acuerdos, qué canales tocaron al cliente antes y qué flujo rinde más en cada operación{% endblock %}
 
 {% block contacto_css %}
 <style>
-.ct #btn-refrescar { display: none; }  /* aquí se actualiza con "Actualizar datos" */
-.ct .chk { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 7px 0; }
-.ct .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.ct #btn-refrescar { display: none; }
 .ct .fresco { font-size: 12px; color: var(--ink-2); display: flex; gap: 8px; align-items: center; }
 .ct .fresco .punto { width: 8px; height: 8px; border-radius: 50%; background: var(--good); display: inline-block; }
 .ct .fresco .punto.run { background: var(--warning); animation: pulso 1s infinite alternate; }
 @keyframes pulso { to { opacity: .3; } }
-.ct td.combo { white-space: normal; text-align: left; min-width: 220px; }
+
+/* Pestañas */
+.ct .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-top: 12px; overflow-x: auto; }
+.ct .tabs button { font: inherit; font-weight: var(--fw-semibold); font-size: var(--fs-md); background: none; border: 0;
+  padding: 10px 16px; color: var(--ink-2); border-bottom: 3px solid transparent; cursor: pointer; white-space: nowrap;
+  display: inline-flex; gap: 8px; align-items: center; }
+.ct .tabs button:hover { color: var(--ink); }
+.ct .tabs button[aria-selected="true"] { color: var(--primary-600); border-bottom-color: var(--primary-600); }
+.ct .tab-intro { color: var(--ink-2); font-size: var(--fs-sm); margin: 0; max-width: 900px; }
+
+/* Botones de operación con su color */
+.ct .ops-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.ct .ops-pills button { font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); cursor: pointer;
+  border: 1.5px solid var(--c); color: var(--c); background: var(--surface); border-radius: 999px; padding: 5px 14px;
+  display: inline-flex; gap: 8px; align-items: center; }
+.ct .ops-pills button small { font-weight: 400; opacity: .8; }
+.ct .ops-pills button[aria-pressed="true"] { background: var(--c); color: #fff; }
+
+/* Tarjetas por operación */
+.ct .op-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.ct .op-card { background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--c); border-radius: var(--r-md);
+  padding: 12px 14px; display: grid; gap: 4px; cursor: pointer; }
+.ct .op-card:hover { box-shadow: var(--shadow-md, 0 4px 12px rgba(0,0,0,.08)); }
+.ct .op-card .nom { font-weight: var(--fw-bold); color: var(--c); font-size: var(--fs-sm); letter-spacing: .02em; }
+.ct .op-card .v { font-size: 28px; line-height: 32px; font-weight: var(--fw-black); font-variant-numeric: tabular-nums; }
+.ct .op-card .n { font-size: 12px; color: var(--ink-3); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+.ct td.combo { white-space: normal; text-align: left; min-width: 200px; }
 .ct tr.otras td { color: var(--ink-3); font-style: italic; }
-.ct .h2 { font-size: var(--fs-xl); font-weight: var(--fw-bold); margin: 12px 0 0; display: flex; gap: 10px; align-items: baseline; }
-.ct .h2 small { font-size: var(--fs-sm); font-weight: 400; color: var(--ink-3); }
-.ct .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.ct .duo .t { font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-medium); margin-bottom: 4px; }
-@media (max-width: 700px) { .ct .duo { grid-template-columns: 1fr; } }
+.ct td.heat { text-align: center; font-weight: var(--fw-semibold); }
+.ct .pill.nuevo { color: var(--primary-700); background: var(--primary-50); }
+.ct .pill.gris { color: var(--ink-2); background: var(--surface-2); }
+.ct .inactivo td { color: var(--ink-2); }
+.ct .mix { display: flex; height: 22px; border-radius: 6px; overflow: hidden; background: var(--surface-2); }
+.ct .mix span { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; font-weight: 600; min-width: 0; overflow: hidden; white-space: nowrap; }
+.ct .ley { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--ink-2); }
+.ct .ley i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.ct details.notas { font-size: 12.5px; color: var(--ink-3); }
+.ct details.notas summary { cursor: pointer; color: var(--ink-2); font-weight: var(--fw-medium); }
+.ct .vacio { padding: 20px; color: var(--ink-3); text-align: center; }
 </style>
 {% endblock %}
 
@@ -44,7 +76,15 @@
 (() => {
 const { nf, pct, esc, moneyM, nombreMes, mesCorto, fecha, delta } = CT;
 const $ = id => document.getElementById(id);
-let D = null, mes = '', grupo = '', operador = '', vista = 'auto', grafica = null, sondeo = null;
+const TABS = [['resumen', 'fa-gauge-high', 'Resumen'], ['operaciones', 'fa-sitemap', 'Operaciones'],
+              ['canales', 'fa-route', 'Canales'], ['flujos', 'fa-ranking-star', 'Flujos'], ['perfil', 'fa-user-gear', 'Perfil del cliente']];
+const COLOR_CANAL = { SMS: CT.C.s1, Robot: CT.C.s7, IVR: CT.C.s2, Predictivo: CT.C.s3, Email: CT.C.s4, Asesor: CT.C.s5 };
+const leer = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+const guardar = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+let D = null, mes = '', grupo = '', operador = '', tab = leer('acuerdos_tab') || 'resumen', opSel = '', vista = 'auto';
+let graficas = [], sondeo = null, abiertos = new Set();
+const colorGrupo = g => CT.GRUPO[g] || (g === 'REBANCARIZACION' ? CT.C.tinta : CT.C.gris);
+const nomGrupo = g => g === 'REBANCARIZACION' ? 'Rebancarización' : g;
 
 async function cargar() {
   if (!D) $('app').innerHTML = '<p class="estado">Leyendo las tablas de acuerdos…</p>';
@@ -52,10 +92,9 @@ async function cargar() {
     const d = await CT.cargar('/api/acuerdos', { mes, grupo, operador });
     if (d.sin_datos) { $('app').innerHTML = `<p class="estado">${esc(d.mensaje)}</p>`; pintarFresco(d); seguirEstado(d.estado); return; }
     D = d;
-    llenarFiltros();
-    pintar();
-    pintarFresco(D);
-    seguirEstado(D.estado);
+    if (D.grupo && !grupo) grupo = D.grupo;  // eligió un operador: queda su operación
+    if (!D.orden_grupos.includes(opSel)) opSel = D.orden_grupos[0];
+    llenarFiltros(); pintar(); pintarFresco(D); seguirEstado(D.estado);
   } catch (e) { CT.error(e); }
 }
 
@@ -67,7 +106,6 @@ function pintarFresco(d) {
   $('btn-actualizar').disabled = !!run;
 }
 
-// Mientras se actualiza, revisa el estado cada 5 s y recarga al terminar.
 function seguirEstado(e) {
   clearInterval(sondeo);
   if (!e || !e.corriendo) return;
@@ -94,183 +132,278 @@ $('btn-actualizar').addEventListener('click', async () => {
 
 function llenarFiltros() {
   CT.opciones($('f-mes'), [['', 'Año ' + (D.meses[0] || '').slice(0, 4)], ...[...D.meses].reverse().map(m => [m, nombreMes(m)])], mes, null);
-  if (grupo && !D.grupos.includes(grupo)) grupo = '';
-  CT.opciones($('f-grupo'), D.grupos.map(g => [g, g === 'REBANCARIZACION' ? 'Rebancarización (sin operación)' : g]), grupo, 'Todas');
+  CT.opciones($('f-grupo'), D.grupos.map(g => [g, nomGrupo(g)]), grupo, 'Todas');
   if (operador && !D.operadores.includes(operador)) operador = '';
   CT.opciones($('f-operador'), D.operadores, operador, 'Todos');
 }
 
-/* ---------- 1. Totales ---------- */
+/* ---------- piezas comunes ---------- */
+function panel(icono, titulo, nota, cuerpo) {
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas ${icono}"></i> ${titulo}</h3>${nota ? `<span class="note">${nota}</span>` : ''}</div>${cuerpo}</div>`;
+}
+// Celda con color según el valor (escala azul de Omnic); el texto se aclara en los tonos oscuros.
+function heat(v, max, txt) {
+  if (v == null) return '<td class="heat note">–</td>';
+  const t = max ? Math.min(1, v / max) : 0;
+  return `<td class="heat" style="background:${CT.colorEscala(t)};color:${t > .55 ? '#fff' : 'var(--ink)'}">${txt}</td>`;
+}
+function pillsOps(extra = '') {
+  if (grupo) return `<p class="tab-intro">Operación: <b style="color:${colorGrupo(grupo)}">${esc(nomGrupo(grupo))}</b>${operador ? ' · ' + esc(operador) : ''}</p>`;
+  return `<div class="ops-pills" id="pills">${D.orden_grupos.filter(g => extra !== 'sin_rebanca' || g !== 'REBANCARIZACION').map(g => {
+    const n = (D.canales[g] || {}).acuerdos;
+    return `<button type="button" data-g="${esc(g)}" aria-pressed="${g === opSel}" style="--c:${colorGrupo(g)}">${esc(nomGrupo(g))}${n ? ` <small>${nf(n)}</small>` : ''}</button>`;
+  }).join('')}</div>`;
+}
+function activarPills() {
+  document.querySelectorAll('#pills button').forEach(b => b.addEventListener('click', () => { opSel = b.dataset.g; pintarTab(); }));
+}
+const opActual = () => grupo || opSel || D.orden_grupos[0];
+const periodoTxt = () => mes ? nombreMes(mes) : 'todo el año';
+
+/* ---------- Resumen ---------- */
 function kpis() {
   const T = D.totales, t = T.total, M = T.mejor_mes;
   return `<div class="kpis">
     <div class="panel kpi hero"><div class="lbl"><i class="fas fa-handshake ic"></i>${esc(nombreMes(T.mes))} al ${fecha(T.ultimo_dia)}</div>
       <div class="val num">${nf(t.actual)}</div>
-      <div class="foot">${delta(t.var)} vs ${nf(t.anterior)} de ${esc(nombreMes(T.mes_anterior))} al ${fecha(T.mismo_dia_anterior)} · día hábil ${nf(T.dia_habil)} de ${nf(T.dias_habiles)}</div></div>
-    <div class="panel kpi"><div class="lbl"><i class="fas fa-calendar-day ic"></i>Último día con datos (${fecha(T.ultimo_dia)})</div>
+      <div class="foot">${delta(t.var)} vs ${nf(t.anterior)} en ${esc(nombreMes(T.mes_anterior).split(' ')[0].toLowerCase())} al mismo día hábil (${nf(T.dia_habil)} de ${nf(T.dias_habiles)})</div></div>
+    <div class="panel kpi"><div class="lbl"><i class="fas fa-calendar-day ic"></i>Último día con datos · ${fecha(T.ultimo_dia)}</div>
       <div class="val num">${nf(t.dia)}</div>
-      <div class="foot">${delta(t.var_dia)} vs ${nf(t.dia_anterior)} el ${fecha(T.mismo_dia_anterior)} (mismo día hábil)</div></div>
+      <div class="foot">${delta(t.var_dia)} vs ${nf(t.dia_anterior)} el ${fecha(T.mismo_dia_anterior)}</div></div>
     <div class="panel kpi"><div class="lbl"><i class="fas fa-trophy ic"></i>Mejor mes del año</div>
       <div class="val num">${M ? esc(nombreMes(M.mes).split(' ')[0]) : '–'}</div>
       <div class="foot">${M ? nf(M.acuerdos) + ' acuerdos · ' + moneyM(M.valor) : 'sin meses cerrados'}</div></div>
     <div class="panel kpi"><div class="lbl"><i class="fas fa-random ic"></i>Rebancarización</div>
       <div class="val num">${nf(T.rebanca_mes)}</div>
-      <div class="foot">acuerdos de ${esc(nombreMes(T.mes))} sin operación (no están en la intradía); van aparte</div></div>
+      <div class="foot">en ${esc(nombreMes(T.mes).split(' ')[0].toLowerCase())}, sin operación en la intradía</div></div>
   </div>`;
 }
 
-function panelMeses() {
-  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-chart-column"></i> Acuerdos por mes</h3>
-    <span class="note">${grupo || operador ? esc([grupo, operador].filter(Boolean).join(' · ')) : 'Todas las operaciones'} · el mes en curso va hasta el ${fecha(D.totales.ultimo_dia)}</span></div>
-    <div class="chart"><canvas id="g-meses"></canvas></div></div>`;
-}
-
-function dibujarMeses() {
-  if (grafica) { grafica.destroy(); grafica = null; }
-  const P = D.totales.por_mes, M = D.totales.mejor_mes;
-  grafica = new Chart($('g-meses'), {
-    type: 'bar',
-    data: { labels: P.map(p => mesCorto(p.mes)), datasets: [{ label: 'Acuerdos', data: P.map(p => p.acuerdos), borderRadius: 4,
-      backgroundColor: P.map(p => M && p.mes === M.mes ? CT.C.s3 : p.mes === D.totales.mes ? CT.C.claro : CT.C.s1) }] },
-    options: { responsive: true, maintainAspectRatio: false, animation: false,
-      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => {
-        const p = P[c.dataIndex]; return [` ${nf(p.acuerdos)} acuerdos`, ` ${moneyM(p.valor)}`]; } } } },
-      scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { callback: v => nf(v) } } } },
-  });
-}
-
-function filaComp(nombre, f, sw) {
-  return `<tr><td class="izq">${sw ? `<span class="sw" style="background:${CT.GRUPO[nombre] || CT.C.gris}"></span>` : ''}${esc(nombre)}</td>
-    <td>${nf(f.actual)}</td><td>${nf(f.anterior)}</td><td>${delta(f.var)}</td><td>${nf(f.dia)}</td><td>${nf(f.dia_anterior)}</td></tr>`;
-}
-
-function tablaComparativo() {
+function tabResumen() {
   const T = D.totales;
-  const enc = `<thead><tr><th class="izq">%NOMBRE%</th><th>${esc(mesCorto(T.mes))} al ${fecha(T.ultimo_dia)}</th>
-    <th>${esc(mesCorto(T.mes_anterior))} al ${fecha(T.mismo_dia_anterior)}</th><th>Var.</th>
-    <th>Día ${fecha(T.ultimo_dia)}</th><th>Día ${fecha(T.mismo_dia_anterior)}</th></tr></thead>`;
-  const grupos = T.grupos.map(f => filaComp(f.grupo, f, true)).join('');
-  const ops = T.operadores.map(f => filaComp(f.operador, f, false)).join('');
-  return `<div class="grid">
-    <div class="c5"><div class="panel"><div class="panel-head"><h3><i class="fas fa-sitemap"></i> Por operación</h3>
-      <span class="note">Operación de antes del acuerdo</span></div>
-      <div class="tbl-wrap"><table>${enc.replace('%NOMBRE%', 'Operación')}<tbody>${grupos}
-      <tr class="total"><td>Total</td><td>${nf(T.total.actual)}</td><td>${nf(T.total.anterior)}</td><td>${delta(T.total.var)}</td>
-      <td>${nf(T.total.dia)}</td><td>${nf(T.total.dia_anterior)}</td></tr></tbody></table></div></div></div>
-    <div class="c7"><div class="panel"><div class="panel-head"><h3><i class="fas fa-user-tie"></i> Por operador${grupo ? ' · ' + esc(grupo) : ''}</h3>
-      <span class="note">Operado_Por__c (ej. QNT_RBK_1.1)</span></div>
-      <div class="tbl-wrap alto">${ops ? `<table>${enc.replace('%NOMBRE%', 'Operador')}<tbody>${ops}</tbody></table>` : '<p class="note">Sin acuerdos con este filtro.</p>'}</div></div></div>
-  </div>`;
-}
-
-/* ---------- 2. Canales antes del acuerdo ---------- */
-function barraPct(v, max = 1) {
-  return `<td ${CT.barra(v * 100, max * 100)}>${pct(v)}</td>`;
-}
-
-function panelCanales() {
-  const C = D.canales;
-  if (!C.acuerdos) return '<div class="panel"><p class="note">Sin acuerdos en este periodo.</p></div>';
-  const filas = C.canales.map(c => `<tr><td class="izq">${esc(c.canal)}</td>${barraPct(c.pct_7d)}${barraPct(c.pct_dia)}
-    ${barraPct(c.pct_positivo)}<td>${c.toques_prom != null ? nf(c.toques_prom, 1) : '–'}</td></tr>`).join('');
-  const x = C.cruce;
-  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-route"></i> Qué canales tocaron al cliente</h3>
-      <span class="note">${nf(C.acuerdos)} acuerdos · ${nf(C.sin_toque_7d)} sin ningún toque en 7 días (${pct(C.sin_toque_7d / C.acuerdos)})</span></div>
-    <div class="tbl-wrap"><table><thead><tr><th class="izq">Canal</th><th>7 días antes</th><th title="El día del acuerdo, antes de la hora (SMS y email solo traen el día)">Mismo día</th>
-      <th title="SMS: clic · Robot: COD 102 · IVR: Efectiva Audio 1 / Contestada sin Procesar · Predictivo: contestó agente · Email: abrió o clic · Asesor: contactado">Con positivo (7 días)</th>
-      <th>Toques promedio</th></tr></thead><tbody>${filas}</tbody></table></div>
-    <div class="duo">
-      <div><div class="t">Primer canal (7 días)</div>${C.primer.map(p => `<div class="note">${esc(p.canal)} <b>${pct(p.pct)}</b></div>`).join('')}</div>
-      <div><div class="t">Último canal antes del acuerdo</div>${C.ultimo.map(p => `<div class="note">${esc(p.canal)} <b>${pct(p.pct)}</b></div>`).join('')}</div>
-    </div>
-    <p class="note">Mediana del primer toque al acuerdo: <b>${nf(C.dias_mediana, 1)} días</b>.
-      Cruce de SMS por teléfono (Infobip, desde el 5/10/2026): ${nf(x.sms_telefono)} acuerdos; por cliente: ${nf(x.sms_cliente)}.
-      Email por correo: ${nf(x.email_correo)}; por cliente: ${nf(x.email_cliente)}.</p></div>`;
-}
-
-function panelCombos() {
-  const C = D.canales;
-  if (!C.acuerdos) return '';
-  const lista = { auto: C.top_7d_auto, todos: C.top_7d, dia: C.top_dia }[vista];
-  const max = Math.max(...lista.map(c => c.acuerdos), 1);
-  const filas = lista.map((c, i) => `<tr><td>${i + 1}</td><td class="combo">${esc(c.combo)}</td>
-    <td ${CT.barra(c.acuerdos, max)}>${nf(c.acuerdos)}</td><td>${pct(c.pct)}</td></tr>`).join('');
-  const b = (k, t) => `<button type="button" data-v="${k}" aria-pressed="${vista === k}">${t}</button>`;
-  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-layer-group"></i> Combinaciones más comunes</h3>
-      <div class="seg" id="seg-vista">${b('auto', '7 días · sin asesor')}${b('todos', '7 días · con asesor')}${b('dia', 'Mismo día')}</div></div>
-    <div class="tbl-wrap"><table><thead><tr><th class="izq">#</th><th class="izq">Combinación</th><th>Acuerdos</th><th>%</th></tr></thead>
-      <tbody>${filas}</tbody></table></div>
-    <p class="note">El asesor aparece en casi todos los acuerdos porque el acuerdo se cierra en una llamada: "sin asesor" muestra solo los canales automáticos.</p></div>`;
-}
-
-/* ---------- 3. Qué flujo rinde más ---------- */
-function panelFlujos() {
-  const F = D.flujos;
-  if (!F.clientes) return `<div class="panel"><p class="note">${grupo === 'REBANCARIZACION'
-    ? 'Los clientes de rebancarización no están en la intradía: no tienen población para calcular tasas.' : 'Sin datos de flujos en este periodo.'}</p></div>`;
-  const per = D.periodo_flujos;
-  const titulo = per.length > 1 ? `${mesCorto(per[0])} a ${mesCorto(per[per.length - 1])}` : nombreMes(per[0]);
-  const max = Math.max(...F.combos.map(c => c.por_1000), 1);
-  const filas = F.combos.map(c => `<tr class="${c.combo.startsWith('Otras') ? 'otras' : ''}"><td class="combo">${esc(c.combo)}</td>
-    <td>${nf(c.clientes)}</td><td>${nf(c.acuerdos)}</td><td ${CT.barra(c.por_1000, max)}><b>${nf(c.por_1000, 2)}</b></td></tr>`).join('');
-  const A = F.asesor;
-  const col = F.top;
-  const car = F.caracteristicas;
-  const cel = v => v == null ? '<td class="note">–</td>' : `<td>${nf(v, 2)}</td>`;
-  let previo = '';
-  const filasCar = car.map(r => {
-    const enc = r.caracteristica !== previo ? `<tr class="grupo"><td colspan="${4 + col.length}">${esc(r.caracteristica)}</td></tr>` : '';
-    previo = r.caracteristica;
-    return `${enc}<tr><td class="izq">${esc(r.valor)}</td><td>${nf(r.clientes)}</td><td><b>${nf(r.por_1000, 2)}</b></td>${cel(r.con_asesor)}${cel(r.sin_asesor)}
-      ${col.map(c => cel(r.combos[c])).join('')}</tr>`;
+  const series = {};
+  T.por_mes_grupo.forEach(r => { (series[r.grupo] = series[r.grupo] || {})[r.mes] = r.acuerdos; });
+  const meses = T.por_mes.map(p => p.mes);
+  const tarjetas = T.grupos.map(g => {
+    const vals = meses.map(m => (series[g.grupo] || {})[m] ?? 0);
+    return `<div class="op-card" data-g="${esc(g.grupo)}" style="--c:${colorGrupo(g.grupo)}" title="Ver ${esc(g.grupo)} en Operaciones">
+      <div class="nom">${esc(nomGrupo(g.grupo))}</div><div class="v">${nf(g.actual)}</div>
+      <div class="n">${delta(g.var)} vs ${nf(g.anterior)} · día ${fecha(T.ultimo_dia)}: ${nf(g.dia)}</div>
+      ${CT.spark(vals.slice(0, -1).concat([null]), colorGrupo(g.grupo))}</div>`;
   }).join('');
-  return `<div class="grid">
-    <div class="c6"><div class="panel"><div class="panel-head"><h3><i class="fas fa-ranking-star"></i> Acuerdos por cada 1.000 clientes</h3>
-        <span class="note">${esc(titulo)} · canales automáticos que recibió el cliente en el mes</span></div>
-      <div class="comp">
-        <div><span class="lbl">Todos los clientes</span><span class="v">${nf(F.por_1000, 2)}</span><span class="n">${nf(F.clientes)} clientes-mes · ${nf(F.acuerdos)} acuerdos</span></div>
-        <div><span class="lbl">Contactados por asesor</span><span class="v">${nf((A.con || {}).por_1000, 1)}</span><span class="n">${nf((A.con || {}).clientes)} clientes-mes</span></div>
-        <div><span class="lbl">Sin contacto de asesor</span><span class="v">${nf((A.sin || {}).por_1000, 2)}</span><span class="n">${nf((A.sin || {}).clientes)} clientes-mes</span></div>
-      </div>
-      <div class="tbl-wrap alto" style="max-height:520px"><table><thead><tr><th class="izq">Combinación</th><th>Clientes-mes</th><th>Acuerdos</th><th>Por 1.000</th></tr></thead>
-        <tbody>${filas}</tbody></table></div>
-      <p class="note">Combinaciones con menos de 300 clientes se juntan en "Otras". Con acuerdo, solo cuenta lo recibido antes del acuerdo.</p></div></div>
-    <div class="c6"><div class="panel"><div class="panel-head"><h3><i class="fas fa-user-gear"></i> Según el cliente al inicio del mes</h3>
-        <span class="note">Por 1.000 clientes${F.operador_en_cortes ? ' · de la operación (estos cortes no se separan por operador)' : ''}</span></div>
-      <div class="tbl-wrap alto" style="max-height:640px"><table><thead><tr><th class="izq">Valor</th><th>Clientes-mes</th><th>Todos</th>
-        <th>Con asesor</th><th>Sin asesor</th>${col.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${filasCar}</tbody></table></div>
-      <p class="note">Barridos e intensidad de la intradía del mes anterior (en vivo la intensidad llega en 0). Cuartiles de barridos calculados cada mes.</p></div></div>
-  </div>`;
+  return `${kpis()}
+    ${panel('fa-chart-column', 'Acuerdos por mes y operación', `${esc(meses.length ? mesCorto(meses[meses.length - 1]) : '')} va hasta el ${fecha(T.ultimo_dia)}`,
+      '<div class="chart"><canvas id="g-meses"></canvas></div>')}
+    ${panel('fa-layer-group', 'Cómo va cada operación', `${esc(nombreMes(T.mes))} al día hábil ${nf(T.dia_habil)} · la línea es la tendencia de los meses cerrados`,
+      `<div class="op-cards">${tarjetas}</div>`)}`;
 }
 
-function notas() {
-  return `<p class="note"><b>Cómo se calcula.</b> Acuerdos de SalesForce.Acuerdo_Pago__c (sin anulados, uno por cliente y día; llega con un día de atraso).
-    La operación es la de antes del acuerdo (foto del día anterior o intradía del mes anterior): con la de hoy, la mayoría saldría como PAZ_SALVO.
-    Comparaciones al mismo día hábil del mes anterior (lunes a sábado sin festivos).
-    <b>Cobertura:</b> robot desde el 10/04/2026; email sin datos en marzo, septiembre y octubre; SMS y email solo traen el día (en "Mismo día" pueden
-    contar envíos posteriores a la hora del acuerdo). Las tasas por combinación muestran asociación, no causa: cada flujo se le manda a clientes distintos.</p>`;
+function dibujarResumen() {
+  const T = D.totales, meses = T.por_mes.map(p => p.mes);
+  const grupos = [...new Set(T.por_mes_grupo.map(r => r.grupo))].sort((a, b) => CT.ordenGrupo(a) - CT.ordenGrupo(b));
+  const val = {};
+  T.por_mes_grupo.forEach(r => { val[r.grupo + r.mes] = r.acuerdos; });
+  graficas.push(new Chart($('g-meses'), {
+    type: 'bar',
+    data: { labels: meses.map(m => mesCorto(m) + (m === T.mes ? ' *' : '')),
+      datasets: grupos.map(g => ({ label: nomGrupo(g), data: meses.map(m => val[g + m] || 0), backgroundColor: colorGrupo(g), stack: 'a', borderRadius: 3 })) },
+    options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11.5 } } },
+        tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${nf(c.parsed.y)}`,
+          footer: items => 'Total: ' + nf(items.reduce((s, i) => s + i.parsed.y, 0)) } } },
+      scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { callback: v => nf(v) } } } },
+  }));
+  document.querySelectorAll('.op-card').forEach(c => c.addEventListener('click', () => {
+    opSel = c.dataset.g; abiertos.add(c.dataset.g); cambiarTab('operaciones'); }));
 }
 
-function pintar() {
-  $('app').innerHTML = `<div class="page">${kpis()}
-    <div class="grid"><div class="c12">${panelMeses()}</div></div>
-    ${tablaComparativo()}
-    <div class="h2">Canales antes del acuerdo <small>${mes ? esc(nombreMes(mes)) : 'Todo el año'}</small></div>
-    <div class="grid"><div class="c6">${panelCanales()}</div><div class="c6" id="sec-combos">${panelCombos()}</div></div>
-    <div class="h2">Qué flujo rinde más <small>${mes ? esc(nombreMes(mes)) : 'Meses cerrados del año'}</small></div>
-    ${panelFlujos()}${notas()}</div>`;
-  dibujarMeses();
-  activarVista();
+/* ---------- Operaciones ---------- */
+function tabOperaciones() {
+  const T = D.totales;
+  const enc = `<thead><tr><th class="izq">Operación / operador</th><th>${esc(mesCorto(T.mes))} al ${fecha(T.ultimo_dia)}</th>
+    <th>${esc(mesCorto(T.mes_anterior))} al ${fecha(T.mismo_dia_anterior)}</th><th>Var.</th>
+    <th>Día ${fecha(T.ultimo_dia)}</th><th>Día ${fecha(T.mismo_dia_anterior)}</th><th>${esc(mesCorto(T.mes_anterior))} completo</th></tr></thead>`;
+  const varCelda = f => f.nuevo ? '<td><span class="pill nuevo">Nuevo este mes</span></td>' : `<td>${delta(f.var)}</td>`;
+  const filas = T.grupos.map(g => {
+    const ops = T.operadores.filter(o => o.grupo === g.grupo);
+    const abierto = grupo || abiertos.has(g.grupo);
+    return `<tr class="grupo" data-g="${esc(g.grupo)}"><td><i class="fas fa-chevron-${abierto ? 'down' : 'right'}"></i>
+        <span class="sw" style="background:${colorGrupo(g.grupo)};display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 6px"></span>${esc(nomGrupo(g.grupo))}</td>
+      <td>${nf(g.actual)}</td><td>${nf(g.anterior)}</td><td>${delta(g.var)}</td><td>${nf(g.dia)}</td><td>${nf(g.dia_anterior)}</td><td>${nf(g.mes_anterior_completo)}</td></tr>
+      ${abierto ? ops.map(o => `<tr class="oper"><td>${esc(o.operador)}</td><td>${nf(o.actual)}</td><td>${nf(o.anterior)}</td>${varCelda(o)}
+        <td>${nf(o.dia)}</td><td>${nf(o.dia_anterior)}</td><td>${nf(o.mes_anterior_completo)}</td></tr>`).join('') : ''}`;
+  }).join('');
+  const t = T.total;
+  const inact = T.inactivos.map(o => `<tr class="inactivo"><td class="izq">${esc(o.operador)}</td><td class="izq">${esc(o.grupo)}</td>
+    <td>${nf(o.actual)}</td><td>${nf(o.mes_anterior_completo)}</td><td>${esc(nombreMes(o.ultimo_mes))}</td></tr>`).join('');
+  return `<p class="tab-intro">Operación de antes del acuerdo. Clic en una operación para ver sus operadores. Los operadores nuevos no se
+      comparan (no tenían base el mes pasado) y los que ya no están en la intradía de hoy van abajo, aparte.</p>
+    ${panel('fa-sitemap', 'Acuerdos por operación y operador', 'Comparación al mismo día hábil del mes anterior',
+      `<div class="tbl-wrap"><table>${enc}<tbody>${filas}<tr class="total"><td>Total</td><td>${nf(t.actual)}</td><td>${nf(t.anterior)}</td>
+        <td>${delta(t.var)}</td><td>${nf(t.dia)}</td><td>${nf(t.dia_anterior)}</td><td>${nf(t.mes_anterior_completo)}</td></tr></tbody></table></div>`)}
+    ${T.inactivos.length ? panel('fa-box-archive', 'Operadores que ya no están en la intradía', 'Su base pasó a otro operador: no se comparan',
+      `<div class="tbl-wrap"><table><thead><tr><th class="izq">Operador</th><th class="izq">Operación</th><th>${esc(mesCorto(T.mes))} al ${fecha(T.ultimo_dia)}</th>
+        <th>${esc(mesCorto(T.mes_anterior))} completo</th><th class="izq">Último mes con acuerdos</th></tr></thead><tbody>${inact}</tbody></table></div>`) : ''}`;
 }
 
-function activarVista() {
-  document.querySelectorAll('#seg-vista button').forEach(b => b.addEventListener('click', () => {
-    vista = b.dataset.v; $('sec-combos').innerHTML = panelCombos(); activarVista();
+function activarOperaciones() {
+  document.querySelectorAll('tr.grupo').forEach(tr => tr.addEventListener('click', () => {
+    const g = tr.dataset.g;
+    abiertos.has(g) ? abiertos.delete(g) : abiertos.add(g);
+    pintarTab();
   }));
 }
 
+/* ---------- Canales ---------- */
+function matrizCanales() {
+  const nombres = ['SMS', 'Robot', 'IVR', 'Predictivo', 'Email', 'Asesor'];
+  const fila = (nombre, C, color, cls = '') => {
+    if (!C || !C.acuerdos) return '';
+    const p = Object.fromEntries(C.canales.map(c => [c.canal, c.pct_7d]));
+    return `<tr class="${cls}"><td class="izq">${color ? `<i class="sw" style="background:${color};display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px"></i>` : ''}${esc(nombre)}</td>
+      <td>${nf(C.acuerdos)}</td>${nombres.map(n => heat(p[n], 1, pct(p[n], 0))).join('')}${heat(C.sin_toque_7d / C.acuerdos, .3, pct(C.sin_toque_7d / C.acuerdos, 1))}</tr>`;
+  };
+  const filas = D.orden_grupos.map(g => fila(nomGrupo(g), D.canales[g], colorGrupo(g))).join('') + (D.canales_total ? fila('Total', D.canales_total, null, 'total') : '');
+  return panel('fa-table-cells', 'Qué canales tocaron al cliente en los 7 días antes del acuerdo', `% de acuerdos · ${esc(periodoTxt())}`,
+    `<div class="tbl-wrap"><table><thead><tr><th class="izq">Operación</th><th>Acuerdos</th>${nombres.map(n => `<th>${n}</th>`).join('')}<th>Sin toque</th></tr></thead>
+      <tbody>${filas}</tbody></table></div>`);
+}
+
+function mezcla(lista) {
+  return `<div class="mix">${lista.map(p => `<span style="width:${(p.pct * 100).toFixed(1)}%;background:${COLOR_CANAL[p.canal] || CT.C.gris}" title="${esc(p.canal)} ${pct(p.pct)}">${p.pct > .08 ? esc(p.canal) + ' ' + pct(p.pct, 0) : ''}</span>`).join('')}</div>`;
+}
+
+function tabCanales() {
+  const g = opActual(), C = D.canales[g];
+  let detalle = '<div class="panel vacio">Sin acuerdos de esta operación en el periodo.</div>';
+  if (C && C.acuerdos) {
+    const filas = C.canales.map(c => `<tr><td class="izq"><i class="sw" style="background:${COLOR_CANAL[c.canal]};display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px"></i>${esc(c.canal)}</td>
+      ${heat(c.pct_7d, 1, pct(c.pct_7d, 0))}${heat(c.pct_dia, 1, pct(c.pct_dia, 0))}${heat(c.pct_positivo, 1, pct(c.pct_positivo, 0))}
+      <td>${c.toques_prom != null ? nf(c.toques_prom, 1) : '–'}</td></tr>`).join('');
+    const lista = { auto: C.top_7d_auto, todos: C.top_7d, dia: C.top_dia }[vista];
+    const max = Math.max(...lista.map(c => c.acuerdos), 1);
+    const combos = lista.map((c, i) => `<tr><td>${i + 1}</td><td class="combo">${esc(c.combo)}</td>
+      <td ${CT.barra(c.acuerdos, max, colorGrupo(g) + '33')}>${nf(c.acuerdos)}</td><td>${pct(c.pct)}</td></tr>`).join('');
+    const b = (k, t) => `<button type="button" data-v="${k}" aria-pressed="${vista === k}">${t}</button>`;
+    detalle = `<div class="grid">
+      <div class="c5">${panel('fa-tower-broadcast', 'Canales', `${nf(C.acuerdos)} acuerdos · ${nf(C.sin_toque_7d)} sin toque`,
+        `<div class="tbl-wrap"><table><thead><tr><th class="izq">Canal</th><th>7 días antes</th><th title="El día del acuerdo antes de la hora (SMS y email solo traen el día)">Mismo día</th>
+          <th title="SMS: clic · Robot: COD 102 · IVR: Efectiva Audio 1 / Contestada sin Procesar · Predictivo: contestó agente · Email: abrió o clic">Con positivo</th>
+          <th>Toques prom.</th></tr></thead><tbody>${filas}</tbody></table></div>
+        <div><div class="note" style="margin-bottom:4px">Primer canal que tocó al cliente</div>${mezcla(C.primer)}</div>
+        <div><div class="note" style="margin-bottom:4px">Último canal antes del acuerdo</div>${mezcla(C.ultimo)}</div>
+        <p class="note">Del primer toque al acuerdo pasan <b>${nf(C.dias_mediana, 1)} días</b> (mediana).</p>`)}</div>
+      <div class="c7">${panel('fa-layer-group', 'Combinaciones más comunes', '',
+        `<div class="seg" id="seg-vista">${b('auto', '7 días · sin asesor')}${b('todos', '7 días · con asesor')}${b('dia', 'Mismo día')}</div>
+         <div class="tbl-wrap"><table><thead><tr><th class="izq">#</th><th class="izq">Combinación</th><th>Acuerdos</th><th>%</th></tr></thead><tbody>${combos}</tbody></table></div>
+         <p class="note">El asesor sale en casi todos porque el acuerdo se cierra en una llamada; "sin asesor" deja solo los canales automáticos.</p>`)}</div>
+    </div>`;
+  }
+  return `${matrizCanales()}${pillsOps()}${detalle}`;
+}
+
+function activarCanales() {
+  activarPills();
+  document.querySelectorAll('#seg-vista button').forEach(b => b.addEventListener('click', () => { vista = b.dataset.v; pintarTab(); }));
+}
+
+/* ---------- Flujos ---------- */
+function rankingFlujos() {
+  const filas = D.orden_grupos.filter(g => D.flujos[g] && D.flujos[g].clientes).map(g => {
+    const F = D.flujos[g];
+    const validos = F.combos.filter(c => !c.combo.startsWith('Otras') && !c.combo.startsWith('Sin toque'));
+    const mejor = validos[0], peor = validos[validos.length - 1];
+    return `<tr><td class="izq"><i class="sw" style="background:${colorGrupo(g)};display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px"></i>${esc(g)}</td>
+      <td>${nf(F.por_1000, 2)}</td><td class="combo">${mejor ? `<b>${esc(mejor.combo)}</b> · ${nf(mejor.por_1000, 1)}` : '–'}</td>
+      <td class="combo note">${peor && peor !== mejor ? `${esc(peor.combo)} · ${nf(peor.por_1000, 2)}` : '–'}</td>
+      <td>${nf((F.asesor.con || {}).por_1000, 1)}</td></tr>`;
+  }).join('');
+  return panel('fa-ranking-star', 'El mejor flujo de cada operación', 'Acuerdos por cada 1.000 clientes · combinaciones con 300 clientes o más',
+    `<div class="tbl-wrap"><table><thead><tr><th class="izq">Operación</th><th>Todos</th><th class="izq">Mejor combinación</th>
+      <th class="izq">La que menos rinde</th><th>Contactados por asesor</th></tr></thead><tbody>${filas}</tbody></table></div>`);
+}
+
+function tabFlujos() {
+  const per = D.periodo_flujos;
+  const titulo = per.length > 1 ? `${mesCorto(per[0])} a ${mesCorto(per[per.length - 1])}` : nombreMes(per[0]);
+  const g = opActual(), F = D.flujos[g];
+  let detalle = `<div class="panel vacio">${g === 'REBANCARIZACION' ? 'Rebancarización no está en la intradía: no tiene población para calcular tasas.' : 'Sin datos en este periodo.'}</div>`;
+  if (F && F.clientes) {
+    const max = Math.max(...F.combos.map(c => c.por_1000), 1);
+    const filas = F.combos.map(c => `<tr class="${c.combo.startsWith('Otras') ? 'otras' : ''}"><td class="combo">${esc(c.combo)}</td>
+      <td>${nf(c.clientes)}</td><td>${nf(c.acuerdos)}</td>${heat(c.por_1000, max, nf(c.por_1000, 2))}</tr>`).join('');
+    const A = F.asesor;
+    detalle = panel('fa-diagram-project', `Flujos de ${esc(g)}`, `${esc(titulo)} · canales automáticos que recibió el cliente en el mes`,
+      `<div class="comp">
+        <div><span class="lbl">Todos los clientes</span><span class="v">${nf(F.por_1000, 2)}</span><span class="n">${nf(F.clientes)} clientes-mes · ${nf(F.acuerdos)} acuerdos</span></div>
+        <div><span class="lbl">Contactados por un asesor</span><span class="v">${nf((A.con || {}).por_1000, 1)}</span><span class="n">${nf((A.con || {}).clientes)} clientes-mes</span></div>
+        <div><span class="lbl">Sin contacto de asesor</span><span class="v">${nf((A.sin || {}).por_1000, 2)}</span><span class="n">${nf((A.sin || {}).clientes)} clientes-mes</span></div>
+      </div>
+      <div class="tbl-wrap alto" style="max-height:560px"><table><thead><tr><th class="izq">Combinación</th><th>Clientes-mes</th><th>Acuerdos</th><th>Por 1.000</th></tr></thead>
+        <tbody>${filas}</tbody></table></div>
+      <p class="note">Con acuerdo, solo cuenta lo recibido antes del acuerdo. Combinaciones con menos de 300 clientes se juntan en "Otras".</p>`);
+  }
+  return `<p class="tab-intro">Acuerdos por cada 1.000 clientes de la operación según los canales que recibieron en el mes (${esc(titulo)}).
+      Muestra asociación, no causa: cada flujo se le manda a clientes distintos.</p>
+    ${grupo ? '' : rankingFlujos()}${pillsOps('sin_rebanca')}${detalle}`;
+}
+
+/* ---------- Perfil del cliente ---------- */
+function tabPerfil() {
+  const g = opActual(), F = D.flujos[g];
+  if (!F || !F.clientes) return `${pillsOps('sin_rebanca')}<div class="panel vacio">Sin datos de esta operación.</div>`;
+  const col = F.top, car = F.caracteristicas;
+  const maxCol = Math.max(...car.map(r => r.por_1000), 1);
+  let previo = '';
+  const filas = car.map(r => {
+    const enc = r.caracteristica !== previo ? `<tr class="grupo"><td colspan="${5 + col.length}">${esc(r.caracteristica)}</td></tr>` : '';
+    previo = r.caracteristica;
+    return `${enc}<tr><td class="izq">${esc(r.valor)}</td><td>${nf(r.clientes)}</td>${heat(r.por_1000, maxCol, nf(r.por_1000, 2))}
+      <td>${r.con_asesor != null ? nf(r.con_asesor, 1) : '–'}</td><td>${r.sin_asesor != null ? nf(r.sin_asesor, 2) : '–'}</td>
+      ${col.map(c => `<td>${r.combos[c] != null ? nf(r.combos[c], 2) : '<span class="note">–</span>'}</td>`).join('')}</tr>`;
+  }).join('');
+  const cb = F.cortes_barridos;
+  const cortes = cb && cb.cortes.length === 3
+    ? `Cuartiles de barridos de ${esc(g)} (${esc(nombreMes(cb.mes))}): Q1 ≤ ${cb.cortes[0]} · Q2 ≤ ${cb.cortes[1]} · Q3 ≤ ${cb.cortes[2]} · Q4 &gt; ${cb.cortes[2]}` : '';
+  return `<p class="tab-intro">Acuerdos por cada 1.000 clientes según cómo estaba el cliente al iniciar el mes. Los cuartiles de barridos se
+      calculan dentro de cada operación y cada mes, así Q4 es lo más barrido de esa operación.</p>${pillsOps('sin_rebanca')}
+    ${panel('fa-user-gear', `Perfil del cliente · ${esc(g)}`, cortes,
+      `<div class="tbl-wrap alto" style="max-height:680px"><table><thead><tr><th class="izq">Valor</th><th>Clientes-mes</th><th>Todos</th>
+        <th>Con asesor</th><th>Sin asesor</th>${col.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${filas}</tbody></table></div>
+      <p class="note">Barridos e intensidad de la intradía del mes anterior (en vivo la intensidad llega en 0).${F.operador_en_cortes ? ' Estos cortes son de toda la operación, no del operador.' : ''}</p>`)}`;
+}
+
+/* ---------- pestañas ---------- */
+function notas() {
+  return `<details class="notas"><summary>Cómo se calcula y qué falta en los datos</summary><p>
+    Acuerdos de SalesForce.Acuerdo_Pago__c (sin anulados, uno por cliente y día; llega con un día de atraso). La operación es la de antes del
+    acuerdo (foto del día anterior o intradía del mes anterior): con la de hoy, la mayoría saldría como PAZ_SALVO. Comparaciones al mismo día
+    hábil del mes anterior (lunes a sábado sin festivos). Robot desde el 10/04/2026; email sin datos en marzo, septiembre y octubre; SMS y email
+    solo traen el día (en "Mismo día" pueden contar envíos posteriores a la hora del acuerdo).</p></details>`;
+}
+
+function cambiarTab(t) { tab = t; guardar('acuerdos_tab', t); pintar(); }
+
+function pintar() {
+  $('app').innerHTML = `<div class="tabs" role="tablist">${TABS.map(([k, ic, t]) =>
+      `<button type="button" role="tab" data-t="${k}" aria-selected="${k === tab}"><i class="fas ${ic}"></i>${t}</button>`).join('')}</div>
+    <div class="page" id="contenido"></div>`;
+  document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => cambiarTab(b.dataset.t)));
+  pintarTab();
+}
+
+function pintarTab() {
+  graficas.forEach(g => g.destroy()); graficas = [];
+  const html = { resumen: tabResumen, operaciones: tabOperaciones, canales: tabCanales, flujos: tabFlujos, perfil: tabPerfil }[tab] || tabResumen;
+  $('contenido').innerHTML = html() + notas();
+  if (tab === 'resumen') dibujarResumen();
+  if (tab === 'operaciones') activarOperaciones();
+  if (tab === 'canales') activarCanales();
+  if (tab === 'flujos' || tab === 'perfil') activarPills();
+}
+
 $('f-mes').addEventListener('change', e => { mes = e.target.value; cargar(); });
-$('f-grupo').addEventListener('change', e => { grupo = e.target.value; operador = ''; cargar(); });
+$('f-grupo').addEventListener('change', e => { grupo = e.target.value; operador = ''; if (grupo) opSel = grupo; cargar(); });
 $('f-operador').addEventListener('change', e => { operador = e.target.value; cargar(); });
 cargar();
 })();
