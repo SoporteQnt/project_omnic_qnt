@@ -631,7 +631,6 @@
       tile('Abiertos', num(t.abiertos), `${pct(t.tasa_apertura)} de lo entregado`, { var: 'abiertos', sem: s.tasa_apertura, clic: abrirEnvios }),
       tile('Respondieron', num(t.respuestas), `Respuestas atribuidas a un envío del periodo`, { var: 'respuestas', clic: abrirEnvios }),
       tile('Tasa de respuesta', pct(t.tasa_respuesta), 'Respondieron / entregados', { var: 'tasa_respuesta', sem: s.tasa_respuesta, grande: true, clic: abrirEnvios }),
-      tile('Tasa de respuesta positiva', pct(t.tasa_positiva), 'Positivas / entregados', { var: 'tasa_positiva', sem: s.tasa_positiva, grande: true, clic: abrirPositivas }),
     ]);
   }
 
