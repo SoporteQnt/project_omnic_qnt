@@ -8,38 +8,72 @@
 <style>
   .pr-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   .pr-filtros .form-group { margin-bottom: 0; }
-  .pr-tabla { font-size: .88rem; }
-  .pr-tabla td { vertical-align: middle; }
-  .pr-tabla .sub { font-size: .8rem; color: var(--text-3); }
+  .pr-filtros label { display: block; margin-bottom: 5px; color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-bold); }
+  .pr-filtros .form-control { border-radius: var(--r-md); }
+  .pr-filtros .pr-buscar { width: min(280px, 75vw); }
+  .pr-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
+  .pr-tabla-caja { max-height: 68vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+  .pr-tabla { min-width: 920px; margin: 0; border-collapse: separate; border-spacing: 0; color: var(--text); font-size: var(--fs-sm); }
+  .pr-tabla thead th { position: sticky; top: 0; z-index: 1; padding: 12px 14px; border-top: 0; border-bottom: 1px solid var(--border);
+    background: var(--surface-2); color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-bold); letter-spacing: .04em;
+    text-transform: uppercase; white-space: nowrap; }
+  .pr-tabla tbody td { padding: 11px 14px; border-top: 0; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .pr-tabla tbody tr { transition: background-color .15s ease; }
+  .pr-tabla tbody tr:hover { background: var(--surface-2); }
+  .pr-tabla tbody tr:last-child td { border-bottom: 0; }
+  .pr-tabla .sub { display: block; margin-top: 3px; color: var(--text-3); font-size: var(--fs-xs); }
+  .pr-fecha { min-width: 150px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pr-fecha strong { color: var(--text); font-weight: var(--fw-bold); }
+  .pr-campana { min-width: 180px; max-width: 280px; font-weight: var(--fw-bold); overflow-wrap: anywhere; }
+  .pr-asunto { min-width: 170px; max-width: 260px; color: var(--text-2); overflow-wrap: anywhere; }
+  .pr-usuario { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .pr-usuario-ico { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 50%;
+    background: var(--acento-50); color: var(--acento-texto); font-size: var(--fs-xs); font-weight: var(--fw-bold); }
+  .pr-estado { display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; border-radius: var(--r-pill);
+    padding: 4px 10px; font-size: var(--fs-xs); font-weight: var(--fw-bold); white-space: nowrap; }
+  .pr-estado-pendiente { border-color: var(--warning-border); background: var(--warning-bg); color: var(--warning-fg); }
+  .pr-estado-enviando { border-color: var(--info-border); background: var(--info-bg); color: var(--info-fg); }
+  .pr-estado-enviado { border-color: var(--success-border); background: var(--success-bg); color: var(--success-fg); }
+  .pr-estado-cancelado { border-color: var(--border); background: var(--surface-2); color: var(--text-2); }
+  .pr-estado-error { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger-fg); }
+  .pr-acciones { min-width: 112px; text-align: right; }
+  .pr-resumen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); }
+  .pr-resumen strong { color: var(--text); }
+  .pr-resumen-pendientes { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: var(--r-pill);
+    background: var(--warning-bg); color: var(--warning-fg); font-size: var(--fs-xs); font-weight: var(--fw-bold); }
+  @media (max-width: 700px) {
+    .pr-toolbar { align-items: stretch; flex-direction: column; }
+    .pr-toolbar > .btn { align-self: flex-start; }
+    .pr-filtros .pr-buscar { width: min(100%, 360px); }
+  }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="card card-outline card-primary">
-  <div class="card-header d-flex align-items-center">
-    <h3 class="card-title"><i class="fas fa-calendar-alt mr-1"></i> Programaciones</h3>
-    <a href="/config-email" class="btn btn-primary btn-sm ml-auto"><i class="fas fa-plus mr-1"></i> Programar un envío</a>
-  </div>
   <div class="card-body">
-    <div class="pr-filtros mb-3">
-      <div class="form-group">
-        <label for="prEstado">Estado</label>
-        <select id="prEstado" class="form-control form-control-sm">
-          <option value="">Todos</option><option value="pendiente">Pendientes</option><option value="enviando">Enviando</option>
-          <option value="enviado">Enviados</option><option value="cancelado">Cancelados</option><option value="error">Con error</option>
-        </select>
+    <div class="pr-toolbar">
+      <div class="pr-filtros">
+        <div class="form-group">
+          <label for="prEstado">Estado</label>
+          <select id="prEstado" class="form-control form-control-sm">
+            <option value="">Todos</option><option value="pendiente">Pendientes</option><option value="enviando">Enviando</option>
+            <option value="enviado">Enviados</option><option value="cancelado">Cancelados</option><option value="error">Con error</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="prBuscar">Buscar</label>
+          <input id="prBuscar" class="form-control form-control-sm pr-buscar" placeholder="Campaña, asunto o usuario">
+        </div>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="prRefrescar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
       </div>
-      <div class="form-group">
-        <label for="prBuscar">Buscar</label>
-        <input id="prBuscar" class="form-control form-control-sm" placeholder="Campaña, asunto o usuario">
-      </div>
-      <button type="button" class="btn btn-outline-secondary btn-sm" id="prRefrescar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
+      <a href="/config-email" class="btn btn-primary btn-sm"><i class="fas fa-plus mr-1"></i> Programar un envío</a>
     </div>
-    <div id="prEstadoTxt" class="small text-muted mb-2"></div>
-    <div class="table-responsive">
-      <table class="table table-sm table-hover pr-tabla mb-0">
-        <thead><tr><th>Fecha programada</th><th>Campaña</th><th>Asunto</th><th>Usuario</th><th>Estado</th><th>Creada</th><th></th></tr></thead>
-        <tbody id="prFilas"><tr><td colspan="7" class="text-center text-muted py-4">Cargando…</td></tr></tbody>
+    <div id="prEstadoTxt" class="pr-resumen mb-2"></div>
+    <div class="pr-tabla-caja table-responsive">
+      <table class="table table-hover pr-tabla">
+        <thead><tr><th>Fecha programada</th><th>Campaña</th><th>Asunto</th><th>Usuario</th><th>Estado</th><th>Creada</th><th class="pr-acciones">Acciones</th></tr></thead>
+        <tbody id="prFilas"><tr><td colspan="7" class="text-center text-muted py-5"><i class="fas fa-spinner fa-spin mr-2"></i>Cargando programaciones…</td></tr></tbody>
       </table>
     </div>
   </div>
@@ -52,25 +86,29 @@
   const $ = (id) => document.getElementById(id);
   const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const COLOR = { pendiente: 'warning', enviando: 'info', enviado: 'success', cancelado: 'secondary' };
+  const ESTADO = { pendiente: 'Pendiente', enviando: 'Enviando', enviado: 'Enviado', cancelado: 'Cancelado' };
   const sinTildes = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   let items = [];
+  const fecha = v => esc(v ? String(v).slice(0, 16) : '—');
+  const inicial = v => esc(String(v || '?').trim().slice(0, 1).toUpperCase());
 
   function pintar() {
     const estado = $('prEstado').value, q = sinTildes($('prBuscar').value.trim());
     const filas = items.filter(r => (!estado || (estado === 'error' ? !COLOR[r.estado] : r.estado === estado))
       && (!q || sinTildes(`${r.campana} ${r.asunto} ${r.usuario}`).includes(q)));
     const pendientes = items.filter(r => r.estado === 'pendiente').length;
-    $('prEstadoTxt').textContent = `${filas.length} de ${items.length} programaciones · ${pendientes} pendiente(s)`;
+    $('prEstadoTxt').innerHTML = `<span><strong>${filas.length.toLocaleString('es-CO')}</strong> de ${items.length.toLocaleString('es-CO')} programaciones</span>
+      <span class="pr-resumen-pendientes"><i class="fas fa-clock"></i>${pendientes.toLocaleString('es-CO')} pendiente(s)</span>`;
     // La fecha programada es hora de Colombia: se muestra tal cual.
     $('prFilas').innerHTML = filas.map(r => `<tr>
-        <td style="white-space:nowrap">${esc((r.fecha_programada || '—').slice(0, 16))}</td>
-        <td>${esc(r.campana || '—')}<div class="sub"><code>${esc(r.id)}</code></div></td>
-        <td>${esc(r.asunto || '—')}</td>
-        <td class="sub">${esc(r.usuario || '—')}</td>
-        <td><span class="badge badge-${COLOR[r.estado] || 'danger'}">${esc(r.estado || '?')}</span></td>
-        <td class="sub" style="white-space:nowrap">${esc((r.fecha_creacion || '').slice(0, 16))}</td>
-        <td class="acciones-fila">${r.estado === 'pendiente'
-          ? `<button class="btn btn-sm btn-outline-danger" data-cancelar="${esc(r.id)}"><i class="fas fa-times"></i> Cancelar</button>` : ''}</td>
+        <td class="pr-fecha"><strong>${fecha(r.fecha_programada).slice(0, 10)}</strong><span class="sub">${fecha(r.fecha_programada).slice(11)}</span></td>
+        <td class="pr-campana">${esc(r.campana || '—')}<span class="sub">ID · <code>${esc(r.id)}</code></span></td>
+        <td class="pr-asunto">${esc(r.asunto || '—')}</td>
+        <td><span class="pr-usuario"><span class="pr-usuario-ico">${inicial(r.usuario)}</span>${esc(r.usuario || '—')}</span></td>
+        <td><span class="pr-estado pr-estado-${esc(r.estado || 'error')}"><i class="fas ${r.estado === 'pendiente' ? 'fa-clock' : r.estado === 'enviando' ? 'fa-paper-plane' : r.estado === 'enviado' ? 'fa-check' : r.estado === 'cancelado' ? 'fa-ban' : 'fa-exclamation-circle'}"></i>${esc(ESTADO[r.estado] || 'Error')}</span></td>
+        <td class="pr-fecha">${fecha(r.fecha_creacion)}</td>
+        <td class="pr-acciones">${r.estado === 'pendiente'
+          ? `<button class="btn btn-sm btn-outline-danger" data-cancelar="${esc(r.id)}"><i class="fas fa-times mr-1"></i>Cancelar</button>` : '<span class="text-muted">—</span>'}</td>
       </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">Sin programaciones con estos filtros.</td></tr>';
   }
 
