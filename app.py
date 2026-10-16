@@ -6939,26 +6939,39 @@ def contacto_graficas_datos():
 
 
 def _inicio_mes(client, ahora):
-    """Los 4 cuadros del mes del Inicio, cada uno vs el mes anterior y el mejor mes
-    del año al mismo punto del mes. Contacto como Diario (Contactos_Dias_Habiles);
-    ventas (acuerdos) y recaudo como Gráficas; nuevos localizados del intradía."""
+    """Los cuadros del mes del Inicio (acuerdos, valor de los acuerdos, clientes
+    con recaudo y recaudo; abajo contacto y nuevos localizados), cada uno vs el mes anterior y el mejor mes del año al
+    mismo punto del mes, con lo que trajo cada día del mes para la minigráfica.
+    Acuerdos y recaudo salen de las mismas fuentes de Gráficas; los clientes con
+    recaudo, de los pagos detrás de Recaudo_Dias_Habiles (contacto.sql_clientes_recaudo)."""
     import contacto as _ct
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
     mes = _ct.mes_de(hoy)
     series = _contacto_series(client, hoy)
-    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
-    salida = {
-        "mes": mes, "restantes": comp["restantes"],
-        "contacto": {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
-                     "proyeccion": comp["proyeccion"]},
+    habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
+    fuentes = {
+        "acuerdos": series["ventas"],
+        "valor_acuerdos": (_ct.a_dia_habil_valor(_ct.ventas_anio(client, hoy)), habiles),
+        "clientes_recaudo": (_ct.a_dia_habil(_ct.clientes_recaudo_anio(client, hoy)), habiles),
+        "recaudo": series["recaudo"],
     }
-    for kpi in ("ventas", "recaudo"):
-        filas, largos = series[kpi]
+    hab_mes = _ct.dias_habiles(mes)
+    salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy)}
+    for kpi, (filas, largos) in fuentes.items():
         s = _ct.serie_grafica(filas, mes, largos)
-        salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], s["dia_actual"]), mes),
-                       "proyeccion": s["resumen"]["proyeccion_total"]}
-    # Nuevos localizados: un agregado por mes (los cerrados quedan en caché 6 h).
+        dia = s["dia_actual"]
+        salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
+                       "diario": _ct.diario_de_acumulado(s["series"].get(mes) or []),
+                       # El recaudo va por día igual al cierre; los demás, por día hábil.
+                       "fecha": hab_mes[dia - 1].isoformat() if kpi != "recaudo" and 1 <= dia <= len(hab_mes) else None}
+    # Contacto como Diario (Contactos_Dias_Habiles, cruce en el último día hábil con dato).
+    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
+    filas_c, largos_c = series["contactos"]
+    s_con = _ct.serie_grafica(filas_c, mes, largos_c)
+    salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
+                          "diario": _ct.diario_de_acumulado(s_con["series"].get(mes) or []), "fecha": comp["fecha"]}
+    # Nuevos localizados del intradía: un agregado por mes (los cerrados quedan en caché 6 h).
     meses = sorted(set(_ct.meses_del_anio(hoy)) | {_ct.mes_anterior(mes)})
     with ThreadPoolExecutor(max_workers=4) as pool:
         por_mes = dict(zip(meses, pool.map(lambda m: _ct.agregado_mes(client, m, hoy), meses)))
@@ -7627,6 +7640,82 @@ def agentes_excel():
     return send_file(bio, as_attachment=True,
                      download_name=f"Agentes_{datos['periodo']}_{ahora.strftime('%Y%m%d_%H%M')}.xlsx",
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+# ========== ACUERDOS ==========
+# Ver acuerdos.py: la página lee siempre Temporal.Omnic_Acuerdos y
+# Omnic_Acuerdos_Flujos (pocos MB). "Actualizar datos" las recalcula (~26 GB,
+# ~30 s), como mucho cada 30 minutos; en la copia de prueba no se escribe.
+
+_acuerdos_bq = None
+
+
+def _acuerdos_cliente():
+    """Un solo cliente de BigQuery para Acuerdos (crearlo tarda ~2 s)."""
+    global _acuerdos_bq
+    if _acuerdos_bq is None:
+        _acuerdos_bq = get_bigquery_client()
+    return _acuerdos_bq
+
+
+@app.route("/acuerdos")
+def acuerdos_pagina():
+    return render_template("contacto/acuerdos.html")
+
+
+@app.route("/api/acuerdos")
+def acuerdos_datos():
+    """?mes=AAAA-MM (vacío = año) &grupo= &operador="""
+    import acuerdos as _ac
+    mes = (request.args.get("mes") or "").strip()
+    if mes and not re.fullmatch(r"\d{4}-\d{2}", mes):
+        return jsonify({"error": "Mes con formato inválido (AAAA-MM)"}), 400
+    try:
+        client = _acuerdos_cliente()
+        A, F, O, modificada = _ac.leer(client)
+        if A is None:
+            return jsonify({"sin_datos": True, "estado": _ac.estado(),
+                            "mensaje": "Todavía no hay datos: pulsa «Actualizar datos»."})
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        datos = _ac.datos(A, F, O, hoy, mes, (request.args.get("grupo") or "").strip(),
+                          (request.args.get("operador") or "").strip())
+    except Exception as e:
+        logger.exception("Error leyendo Acuerdos")
+        return jsonify({"error": f"No se pudieron leer los acuerdos: {e}"}), 500
+    datos = {**datos, "actualizado": modificada.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M"),
+             "estado": _ac.estado()}
+    datos["minutos_entre_actualizaciones"] = _ac.MINUTOS_ENTRE_ACTUALIZACIONES
+    return jsonify(datos)
+
+
+@app.route("/api/acuerdos/estado")
+def acuerdos_estado():
+    import acuerdos as _ac
+    return jsonify(_ac.estado())
+
+
+@app.route("/api/acuerdos/actualizar", methods=["POST"])
+def acuerdos_actualizar():
+    """Recalcula las tablas de BigQuery en segundo plano (la página consulta /api/acuerdos/estado)."""
+    import acuerdos as _ac
+    from flask import g
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return jsonify({"success": False, "message": "Copia de prueba: no se escriben las tablas de BigQuery."}), 403
+    client = _acuerdos_cliente()
+    motivo = _ac.motivo_no_actualizar(client, datetime.now(timezone.utc))
+    if motivo:
+        return jsonify({"success": False, "message": motivo, "estado": _ac.estado()}), 409
+    quien = getattr(getattr(g, "usuario", None), "usuario", "") or "sin usuario"
+
+    def al_terminar(r, error):
+        if error:
+            log_task(f"❌ Acuerdos: no se pudieron actualizar las tablas ({quien}): {error}", "ERROR")
+        else:
+            log_task(f"🤝 Acuerdos: tablas actualizadas por {quien} en {r['segundos']} s ({r['gb']} GB leídos)")
+
+    _ac.actualizar_en_segundo_plano(client, datetime.now(COLOMBIA_TZ).date(), al_terminar)
+    return jsonify({"success": True, "message": "Actualizando… tarda cerca de medio minuto.", "estado": _ac.estado()})
 
 
 @app.route("/gastos-wolkvox")
@@ -9578,7 +9667,7 @@ def get_detalles_dashboard(bulk_id):
         
         logger.info(f"📋 Columnas disponibles: {columnas_existentes}")
         
-        # 🔥 Construir SELECT dinámico
+        #  Construir SELECT dinámico
         columnas_select = ["telefono", "campana", "usuario", "fecha_envio", "resultado"]
         
         if "message_id" in columnas_existentes:
