@@ -19,16 +19,16 @@
     background: linear-gradient(135deg, var(--n-950) 0%, color-mix(in srgb, var(--acento, #6941c6) 30%, var(--n-950)) 55%,
                 color-mix(in srgb, var(--acento, #6941c6) 70%, var(--n-950)) 100%); }
   @media (max-width: 1100px) { .eq .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .eq .kpi.lineas-kpi { grid-column: 1 / -1; } }
-  .eq .kpi { background: var(--surface); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); display: grid; gap: 6px;
-    align-content: start; box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45); position: relative; }
+  .eq .kpi { background: var(--surface); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: 4px;
+    justify-content: flex-start; box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45); position: relative; }
   .eq .kpi .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-semibold); display: flex; gap: 6px; align-items: center; }
   .eq .kpi .val { font-size: 30px; line-height: 34px; font-weight: 800; }
   .eq .kpi .val small { font-size: var(--fs-md); color: var(--text-3); font-weight: var(--fw-semibold); }
   .eq .kpi .pie { font-size: var(--fs-xs); color: var(--text-3); }
-  .eq .kpi.cal { cursor: pointer; box-shadow: inset 0 3px 0 var(--c), 0 6px 16px -6px rgba(0, 0, 0, .45); transition: transform var(--dur-fast, .12s); }
-  .eq .kpi.cal:hover { transform: translateY(-2px); }
-  .eq .kpi.cal .val { color: var(--c); }
-  .eq .kpi.cal.on { outline: 2px solid var(--c); outline-offset: 2px; }
+  .eq .kpi.kc { cursor: pointer; box-shadow: inset 0 3px 0 var(--c), 0 6px 16px -6px rgba(0, 0, 0, .45); transition: transform var(--dur-fast, .12s); }
+  .eq .kpi.kc:hover { transform: translateY(-2px); }
+  .eq .kpi.kc .val { color: var(--c); }
+  .eq .kpi.kc.on { outline: 2px solid var(--c); outline-offset: 2px; }
   .eq .medidor { height: 10px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; }
   .eq .medidor > div { height: 100%; border-radius: var(--r-pill); background: var(--success-fg); transition: width .4s var(--ease-out, ease); }
   .eq .medidor.warn > div { background: var(--warning-fg); }
@@ -42,6 +42,7 @@
   .eq .alerta.warn { border-color: var(--warning-border); background: var(--warning-bg); color: var(--warning-fg); }
   .eq .alerta i { font-size: 18px; }
   .eq .nota-cal { font-size: var(--fs-xs); color: var(--warning-fg); }
+  .eq .nota-cal:empty { display: none; }
 
   /* ---------- Panel principal ---------- */
   .eq .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sm); }
@@ -74,20 +75,29 @@
 
   /* Tabla */
   .eq .tabla-wrap { overflow: auto; max-height: calc(100vh - 220px); }
-  .eq table { width: 100%; min-width: 1100px; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
+  .eq table { width: 100%; min-width: 960px; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
   .eq thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold);
     text-transform: uppercase; letter-spacing: .04em; padding: 10px 12px; border-bottom: 1px solid var(--border-strong); text-align: left; white-space: nowrap; }
-  .eq tbody td { padding: 12px; border-bottom: 1px solid var(--border); vertical-align: middle; background: var(--surface); }
+  .eq tbody td { padding: 12px; border-bottom: 1px solid var(--border); vertical-align: middle; background: var(--surface); text-align: left; }
+  .eq thead th, .eq tbody td, .eq tbody td * { text-align: left !important; }
+  .eq .kpi, .eq .kpi * { text-align: left !important; }
+  .eq .kpi .val { margin: 2px 0; }
+  .eq .avance { display: grid; gap: 3px; min-width: 150px; }
+  .eq .avance .fila { display: flex; align-items: center; gap: 8px; }
+  .eq .avance .fila b { min-width: 38px; }
+  .eq .vig { white-space: nowrap; }
   .eq tbody tr td:first-child { box-shadow: inset 4px 0 0 var(--cal, transparent); padding-left: 16px; }
   .eq tbody tr:hover td { background: var(--n-50); }
   .eq tr.trabajando td { opacity: .45; pointer-events: none; }
   .eq .nombre { font-weight: 700; color: var(--text); line-height: 1.3; }
   .eq .sub { font-size: var(--fs-xs); color: var(--text-3); line-height: 1.4; }
+  .eq .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 6px; font-size: var(--fs-xs); color: var(--text-2); }
+  .eq .meta i { color: var(--text-3); margin-right: 3px; }
   .eq .etiquetas { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; }
   .eq .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: var(--r-pill);
     color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); white-space: nowrap; }
   .eq .chip .pt { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
-  .eq .estado { display: inline-flex; align-items: center; gap: 7px; font-weight: var(--fw-semibold); white-space: nowrap; }
+  .eq .estado { display: inline-flex; align-items: center; gap: 6px; font-weight: var(--fw-semibold); white-space: nowrap; color: var(--text); }
   .eq .estado .pt { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
   .eq .estado.vivo .pt { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 25%, transparent); }
   .eq .cal { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: var(--fs-xs); letter-spacing: .02em; text-transform: uppercase;
@@ -96,17 +106,18 @@
   .eq .metrica { margin-top: 5px; font-size: var(--fs-xs); color: var(--text-2); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; max-width: 240px; }
   .eq .metrica b { font-size: var(--fs-sm); color: var(--text); }
   .eq .metrica .vs { color: var(--text-3); }
-  .eq .metrica .dif { font-weight: 700; }
-  .eq .stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; height: 30px; }
-  .eq .stepper button { width: 30px; border: 0; background: var(--surface-2); color: var(--text-2); cursor: pointer; font-size: 11px; }
+  .eq .metrica .dif { font-weight: 700; font-size: 11px; padding: 0 6px; border-radius: var(--r-pill); }
+  .eq td.col-lin { width: 130px; }
+  .eq .stepper { display: inline-flex; width: max-content; align-items: stretch; border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; height: 30px; }
+  .eq .stepper button { width: 30px; flex: none; padding: 0; border: 0; background: var(--surface-2); color: var(--text-2); cursor: pointer; font-size: 11px; }
   .eq .stepper button:hover { background: var(--primary-50); color: var(--primary-600); }
-  .eq .stepper input { width: 40px; border: 0; border-left: 1px solid var(--border); border-right: 1px solid var(--border); text-align: center;
+  .eq .stepper input { width: 40px !important; min-width: 0 !important; height: 100% !important; padding: 0 !important; border-radius: 0 !important; border: 0; border-left: 1px solid var(--border); border-right: 1px solid var(--border); text-align: center;
     font: inherit; font-size: var(--fs-sm); color: var(--text); -moz-appearance: textfield; }
   .eq .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; }
   .eq .lin { display: grid; gap: 4px; justify-items: start; }
   .eq .lin .n { font-size: 20px; font-weight: 800; line-height: 1; }
   .eq .lin .n small { font-size: var(--fs-xs); color: var(--text-3); font-weight: var(--fw-semibold); margin-left: 3px; }
-  .eq .avance .barra { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; margin: 4px 0 3px; width: 130px; }
+  .eq .avance .barra { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; flex: 1; min-width: 90px; }
   .eq .avance .barra > div { height: 100%; border-radius: var(--r-pill); background: var(--primary-500); }
   .eq .herr { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
   .eq .herr button { width: 32px; height: 30px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-2); cursor: pointer; font-size: 13px; position: relative; }
@@ -192,6 +203,9 @@
   const nf = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : Number(n).toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d });
   const pct = v => v == null ? '–' : nf(v * 100, 1) + '%';
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const fechaCorta = f => f && f.length >= 10 ? `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}` + (f.slice(0, 4) !== String(new Date().getFullYear()) ? ' ' + f.slice(0, 4) : '') : '–';
+  const horaCorta = h => (h || '').replace(/(\d{2}:\d{2}):\d{2}/g, '$1').replace(/\s*-\s*/, '–');
   const calDe = c => c.calificacion ? (c.calificacion.activa ? c.calificacion.accion : 'Sin llamadas') : 'Sin datos';
 
   try { el('usuario').value = el('usuario').value || localStorage.getItem('ivr_responsable') || ''; } catch (e) {}
@@ -254,10 +268,10 @@
         <div class="medidor ${clase}"><div style="width:${Math.min(100, frac * 100).toFixed(1)}%"></div></div>
         <span class="pie">${nf(ejec)} campañas marcando · quedan ${nf(Math.max(0, lim - lin))} líneas antes del tope</span></div>` +
       ['Mover ya', 'Revisar', 'Mantener', 'Reforzar'].map(k => `
-      <div class="kpi cal ${calSel === k ? 'on' : ''}" data-k="${k}" style="--c:${CAL[k].c}" title="Clic para ver solo estas" role="button" tabindex="0">
+      <div class="kpi kc ${calSel === k ? 'on' : ''}" data-k="${k}" style="--c:${CAL[k].c}" title="Clic para ver solo estas" role="button" tabindex="0">
         <span class="lbl"><i class="fas ${CAL[k].i}" style="color:${CAL[k].c}"></i> ${k}</span>
         <span class="val num">${nf(conteo[k] || 0)}</span><span class="pie">en ejecución · ${sub[k]}</span></div>`).join('');
-    el('kpis').querySelectorAll('.kpi.cal').forEach(t => t.addEventListener('click', () => {
+    el('kpis').querySelectorAll('.kpi.kc').forEach(t => t.addEventListener('click', () => {
       calSel = calSel === t.dataset.k ? '' : t.dataset.k; el('fCal').value = calSel; pintar();
     }));
     const a = el('alertaLineas');
@@ -278,8 +292,8 @@
     if (q && q.valor != null && q.referencia) {
       const dif = q.valor - q.referencia;
       met = `<div class="metrica"><span>${q.mide === 'Contacto' ? 'Contacto' : 'Contesta'}</span><b class="num">${pct(q.valor)}</b>
-        <span class="vs">vs ${pct(q.referencia)} su tipo</span>
-        <span class="dif num" style="color:${dif >= 0 ? 'var(--success-fg)' : 'var(--danger-fg)'}">${dif >= 0 ? '▲' : '▼'} ${nf(Math.abs(dif) * 100, 1)} pts</span></div>`;
+        <span class="dif num" style="color:${dif >= 0 ? 'var(--success-fg)' : 'var(--danger-fg)'};background:${dif >= 0 ? 'var(--success-bg)' : 'var(--danger-bg)'}">${dif >= 0 ? '▲' : '▼'} ${nf(Math.abs(dif) * 100, 1)} pts</span></div>
+        <div class="sub">su tipo: ${pct(q.referencia)}</div>`;
     } else if (q) met = `<div class="metrica">${esc(q.que_hacer)}</div>`;
     else met = '<div class="metrica">Sin llamadas de hoy en BigQuery</div>';
     return `<td title="${esc(q ? q.que_hacer : 'La campaña no tiene llamadas de hoy en BigQuery (llegan ~30 min tarde).')}">
@@ -289,30 +303,30 @@
   function fila(c) {
     const k = calDe(c), q = c.calificacion || {};
     const colorOp = COLOR_OP[c.operacion] || '#98a2b3';
-    const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
-      return `<div class="avance"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div>
-        <div class="sub num">${nf(h)} de ${nf(t)} registros</div></div>`; })() : '<span class="sub">–</span>';
     const extra = [q.efectivos ? `${nf(q.efectivos)} contactos` : '', q.acuerdos ? `${nf(q.acuerdos)} acuerdos` : '',
                    q.positivos_ivr ? `${nf(q.positivos_ivr)} positivos` : ''].filter(Boolean).join(' · ');
+    const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
+      return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
+        <div class="sub num">${nf(h)} de ${nf(t)} registros</div>${extra ? `<div class="sub">${extra}</div>` : ''}</div>`; })()
+      : (extra ? `<div class="sub">${extra}</div>` : '<span class="sub">–</span>');
     const pausar = c.acciones.pausa_titulo === 'Pausar';
     const colorEst = EST[c.estado] || '#98a3af';
     return `<tr data-id="${esc(c.id)}" style="--cal:${CAL[k].c}">
-      <td style="min-width:270px">
+      <td style="min-width:300px">
         <div class="nombre" title="Creada por ${esc(c.creador || 'sin dato')}">${esc(c.nombre)}</div>
         <div class="sub">#${esc(c.id)} · ${esc([c.tipo, c.modo].filter(Boolean).join(' · '))}${c.destino ? ' · ' + esc(c.destino) : ''}</div>
+        <div class="meta"><span class="estado ${c.estado === 'En ejecución' ? 'vivo' : ''}" style="--c:${colorEst}"><span class="pt"></span>${esc(c.estado || '–')}${c.duracion ? ` <span class="sub">· ${esc(c.duracion)}</span>` : ''}</span>
+          <span class="num"><i class="far fa-calendar"></i>${c.inicio === c.fin ? fechaCorta(c.inicio) : fechaCorta(c.inicio) + ' → ' + fechaCorta(c.fin)} · ${esc(horaCorta(c.horario))}</span></div>
         <div class="etiquetas"><span class="chip" style="--c:${colorOp}"><span class="pt"></span>${esc(c.operacion)}</span>
           ${q.grupo ? `<span class="chip" style="--c:var(--text-3)">${esc(q.grupo)}</span>` : ''}
           ${c.aplicativo ? '<span class="chip" style="--c:var(--primary-600)"><i class="fas fa-bolt"></i>Aplicativo</span>' : ''}</div></td>
-      <td><span class="estado ${c.estado === 'En ejecución' ? 'vivo' : ''}" style="--c:${colorEst}"><span class="pt"></span>${esc(c.estado || '–')}</span>
-        ${c.duracion ? `<div class="sub">${esc(c.duracion)}</div>` : ''}</td>
       ${celdaCalificacion(c)}
-      <td><div class="lin"><span class="n num">${nf(c.lineas)}<small>líneas</small></span>
+      <td class="col-lin"><div class="lin"><span class="n num">${nf(c.lineas)}<small>líneas</small></span>
         ${c.acciones.subir || c.acciones.bajar ? `<div class="stepper">
           <button type="button" data-a="bajar" title="Bajar la cantidad indicada" ${c.acciones.bajar ? '' : 'disabled'}><i class="fas fa-minus"></i></button>
           <input type="number" min="1" max="${D.max_lineas_clic || 50}" value="1" class="cant num" title="Cuántas líneas subir o bajar">
           <button type="button" data-a="subir" title="Subir la cantidad indicada" ${c.acciones.subir ? '' : 'disabled'}><i class="fas fa-plus"></i></button></div>` : ''}</div></td>
-      <td>${avance}${extra ? `<div class="sub" style="margin-top:2px">${extra}</div>` : ''}</td>
-      <td><div class="num">${c.inicio === c.fin ? esc(c.inicio) : esc(c.inicio) + ' → ' + esc(c.fin)}</div><div class="sub num">${esc(c.horario)}</div></td>
+      <td>${avance}</td>
       <td><div class="herr">
         ${c.acciones.pausa ? `<button type="button" data-a="pausa" class="${pausar ? 'pausar' : 'reanudar'}" title="${esc(c.acciones.pausa_titulo)}"><i class="fas ${pausar ? 'fa-pause' : 'fa-play'}"></i></button><span class="div"></span>` : ''}
         <button type="button" data-a="positivos" title="Descargar positivos (Excel)"><i class="fas fa-file-arrow-down"></i></button>
@@ -328,8 +342,8 @@
       || ((a.estado === 'En ejecución' ? 0 : 1) - (b.estado === 'En ejecución' ? 0 : 1))
       || (CAL[calDe(a)].orden - CAL[calDe(b)].orden) || ((b.lineas || 0) - (a.lineas || 0)));
     if (!filas.length) { lista.innerHTML = '<div class="vacio"><i class="fas fa-phone-slash"></i>No hay campañas con esos filtros.</div>'; return; }
-    lista.innerHTML = `<table><thead><tr><th>Campaña</th><th>Estado</th><th>Cómo va vs su tipo</th><th>Líneas</th>
-      <th>Avance</th><th>Vigencia</th><th>Acciones</th></tr></thead><tbody>${filas.map(fila).join('')}</tbody></table>`;
+    lista.innerHTML = `<table><thead><tr><th>Campaña</th><th>Cómo va vs su tipo</th><th>Líneas</th>
+      <th>Avance</th><th>Acciones</th></tr></thead><tbody>${filas.map(fila).join('')}</tbody></table>`;
     lista.querySelectorAll('tbody tr').forEach(tr => {
       const c = D.campanas.find(x => x.id === tr.dataset.id);
       tr.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => ejecutar(c, b.dataset.a, tr)));
