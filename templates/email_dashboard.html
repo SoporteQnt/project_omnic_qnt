@@ -112,24 +112,33 @@
   .em-calor td.vacio { background: transparent; color: var(--ink-muted); }
   .em-calor td.mejor { outline: 2px solid var(--ink-1); }
 
-  .em-motivos { display: flex; flex-direction: column; gap: 8px; }
-  .em-motivo:nth-child(5n + 1) { --em-motivo-color: var(--s-azul); }
-  .em-motivo:nth-child(5n + 2) { --em-motivo-color: var(--s-verde); }
-  .em-motivo:nth-child(5n + 3) { --em-motivo-color: var(--s-naranja); }
-  .em-motivo:nth-child(5n + 4) { --em-motivo-color: var(--s-amarillo); }
-  .em-motivo:nth-child(5n + 5) { --em-motivo-color: var(--s-critico); }
-  .em-motivo { display: grid; grid-template-columns: minmax(0, 1fr) 46px; grid-template-rows: auto 7px;
-    align-items: center; gap: 7px 12px; padding: 9px 11px; border: 1px solid rgba(11,11,11,.08); border-radius: 10px; background: #fff; }
-  .em-motivo-info { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: 10px; }
-  .em-motivo-nombre { min-width: 0; font-size: .8rem; line-height: 1.35; overflow-wrap: anywhere; }
-  .em-motivo-cantidad { flex: 0 0 auto; color: var(--ink-2); font-size: .75rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .em-motivo-barra { height: 7px; overflow: hidden; border-radius: 99px; background: var(--grid); }
-  .em-motivo-barra span { display: block; height: 100%; border-radius: inherit; background: var(--em-motivo-color); }
-  .em-motivo-anillo { grid-column: 2; grid-row: 1 / 3; position: relative; display: grid; width: 46px; height: 46px;
-    place-items: center; border-radius: 50%; background: conic-gradient(var(--em-motivo-color) var(--em-motivo-pct), var(--grid) 0);
-    color: var(--ink-1); font-size: .68rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .em-motivo-anillo::before { position: absolute; inset: 4px; border-radius: 50%; background: var(--surface-1); content: ""; }
-  .em-motivo-anillo span { position: relative; z-index: 1; }
+  /* Ventana Motivos de rechazo y de baja: un panel por lista, motivos en ranking con barra */
+  .mt-panel { --mt-color: var(--s-naranja); background: #fff; border: 1px solid rgba(11,11,11,.08); border-radius: 14px;
+    overflow: hidden; box-shadow: 0 4px 12px rgba(11,11,11,.04); }
+  .mt-panel.bajas { --mt-color: var(--s-critico); }
+  .mt-cab { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid rgba(11,11,11,.06);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--mt-color) 12%, #fff), #fff); }
+  .mt-cab .ico { width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; display: grid; place-items: center; color: #fff;
+    background: var(--mt-color); box-shadow: 0 4px 10px color-mix(in srgb, var(--mt-color) 35%, transparent); }
+  .mt-cab .tit { font-size: .95rem; font-weight: 700; color: var(--ink-1); }
+  .mt-cab .sub { font-size: .75rem; color: var(--ink-2); }
+  .mt-cab .total { margin-left: auto; text-align: right; line-height: 1.1; }
+  .mt-cab .total b { display: block; font-size: 1.5rem; font-weight: 800; color: var(--mt-color); font-variant-numeric: tabular-nums; }
+  .mt-cab .total small { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-muted); }
+  .mt-lista { padding: 4px 16px 10px; }
+  .mt-fila { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; padding: 11px 0; border-top: 1px solid #f0efec; }
+  .mt-fila:first-child { border-top: 0; }
+  .mt-fila .rk { grid-row: 1 / 3; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: .72rem; font-weight: 700;
+    color: var(--mt-color); background: color-mix(in srgb, var(--mt-color) 12%, #fff); }
+  .mt-fila.top .rk { color: #fff; background: var(--mt-color); }
+  .mt-fila .nom { font-size: .84rem; line-height: 1.35; color: var(--ink-1); overflow-wrap: anywhere; }
+  .mt-fila.top .nom { font-weight: 700; }
+  .mt-fila .clase { display: inline-block; margin-left: 6px; font-size: .68rem; font-weight: 600; color: var(--ink-2); background: #f0efec; border-radius: 10px; padding: 1px 8px; vertical-align: 1px; }
+  .mt-fila .pct { font-size: 1.05rem; font-weight: 800; text-align: right; color: var(--ink-1); font-variant-numeric: tabular-nums; }
+  .mt-fila .barra { height: 8px; border-radius: 99px; background: var(--grid); overflow: hidden; }
+  .mt-fila .barra span { display: block; height: 100%; border-radius: inherit;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--mt-color) 55%, #fff), var(--mt-color)); }
+  .mt-fila .casos { font-size: .72rem; color: var(--ink-muted); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
   /* Filtro de operador con selección múltiple (mismo componente del dashboard del marcador) */
   .dm-multi { position: relative; }
@@ -147,6 +156,10 @@
   #kPositiva { display: flex; flex-direction: column; }
   .dm-accion-btn { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; margin-top: auto; white-space: normal; }
   .dm-accion-btn .ir { margin-left: auto; flex-shrink: 0; }
+  /* Botón Recomendaciones con el acento del grupo Email (naranja) */
+  .btn.em-reco-btn { border: 0; font-weight: 600; color: #fff;
+    background: linear-gradient(135deg, var(--acento-claro, #F08A4B), var(--acento, #C2410C)); }
+  .btn.em-reco-btn:hover, .btn.em-reco-btn:focus-visible { color: #fff; filter: brightness(1.07); }
   #kPositiva .em-var { margin-bottom: 14px; }
   .em-dos { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
   /* Pestañas de la ventana Envíos y respuestas */
@@ -216,18 +229,11 @@
   .rc-accion.momento { --rc-color: var(--s-amarillo); }
   .rc-accion.envios { --rc-color: var(--s-azul); }
   .rc-accion.limpiar { --rc-color: var(--s-critico); }
-  .rc-alertas { display: flex; flex-direction: column; gap: 8px; }
-  .rc-alerta { --rc-color: var(--s-critico); display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: center;
-    padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--rc-color) 6%, #fff); border: 1px solid color-mix(in srgb, var(--rc-color) 25%, #fff); }
-  .rc-alerta.atencion { --rc-color: var(--s-naranja); }
-  .rc-alerta .ico { color: var(--rc-color); font-size: 1rem; }
-  .rc-alerta .tit { font-size: .86rem; font-weight: 700; color: var(--ink-1); }
-  .rc-alerta .rc-antes-ahora .ahora { font-size: 1rem; }
   .rc-ok { display: flex; align-items: center; gap: 8px; font-size: .82rem; color: var(--ink-2); padding: 10px 14px; border-radius: 12px; background: #f6f6f3; }
   .rc-ok i { color: var(--s-verde); }
   @media (max-width: 576px) {
-    .rc-estado, .rc-alerta { grid-template-columns: auto 1fr; }
-    .rc-estado .rc-antes-ahora, .rc-alerta .rc-antes-ahora { grid-column: 1 / -1; }
+    .rc-estado { grid-template-columns: auto 1fr; }
+    .rc-estado .rc-antes-ahora { grid-column: 1 / -1; }
   }
   /* Proyección: flujo de pasos (correos → entregados → … → pagos) */
   .em-proy-cab { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 14px; padding: 12px 14px;
@@ -252,8 +258,8 @@
     background: linear-gradient(135deg, var(--s-azul), var(--s-verde)); box-shadow: 0 6px 14px rgba(42,120,214,.24); }
   .em-tiempo-btn:hover, .em-tiempo-btn:focus-visible { filter: brightness(1.05); outline: none; }
   .em-tiempo-btn .ir { margin-left: auto; }
-  .em-motivos-toggle[aria-expanded="true"] .ir { transform: rotate(90deg); }
-  .em-panel-motivos { padding-top: 12px; }
+  .em-tiempo-btn.naranja { background: linear-gradient(135deg, var(--acento-claro, #F08A4B), var(--acento, #C2410C));
+    box-shadow: 0 6px 14px color-mix(in srgb, var(--acento, #C2410C) 30%, transparent); }
   .em-curva { position: relative; height: 300px; padding: 18px 10px 4px; border-radius: 16px; background: linear-gradient(180deg, #fff, var(--acento-50, #fff4ed)); border: 1px solid rgba(11,11,11,.08); }
   .em-curva-tit { font-size: .8rem; font-weight: 800; letter-spacing: .08em; color: var(--ink-1); margin: 0 0 6px 6px; }
   .em-curva-ley { display: flex; gap: 14px; font-size: .78rem; color: var(--ink-2); margin: 8px 0 0 6px; }
@@ -354,7 +360,7 @@
       <div class="dm-hero-num" id="kPositivaNum">—</div>
       <div class="dm-hero-lbl" id="kPositivaSub">—</div>
       <div class="em-var" id="kPositivaVar"></div>
-      <button type="button" class="btn btn-primary dm-accion-btn" id="btnRecomendaciones" title="Qué hacer según los datos del filtro">
+      <button type="button" class="btn em-reco-btn dm-accion-btn" id="btnRecomendaciones" title="Qué hacer según los datos del filtro">
         <i class="fas fa-lightbulb"></i><span id="txtRecomendaciones">Recomendaciones</span><i class="fas fa-chevron-right ir"></i>
       </button>
     </div>
@@ -403,13 +409,6 @@
       <div class="dm-leyenda" id="leyendaSemanas"></div>
       <div class="dm-chart" style="height:250px;"><canvas id="gSemanas" aria-label="Tendencia semanal"></canvas></div>
     </div>
-    <div class="dm-card em-tiempo-card">
-      <div class="em-tiempo-info">
-        <h3>Tiempo de respuesta del cliente</h3>
-        <div class="dm-sub">Desde el envío hasta su primera respuesta</div>
-      </div>
-      <button type="button" class="em-tiempo-btn" id="btnTiempos"><i class="fas fa-chart-area"></i><span>Ver la gráfica del tiempo de respuesta</span><i class="fas fa-chevron-right ir"></i></button>
-    </div>
   </div>
 
   <!-- 3. INTELIGENCIA: POR QUÉ PASA -->
@@ -435,17 +434,20 @@
       <button type="button" class="dm-ver-tabla-btn" id="btnCampanas"><i class="fas fa-table"></i> Ver todas las campañas con su recomendación</button>
     </div>
   </div>
-  <div class="dm-card" style="margin-bottom:16px;">
-    <button type="button" class="em-tiempo-btn em-motivos-toggle" id="btnMotivos" aria-expanded="false" aria-controls="panelMotivos">
-      <i class="fas fa-list-alt"></i><span id="txtMotivos">Ver motivos de rechazo y de baja</span><i class="fas fa-chevron-right ir"></i>
-    </button>
-    <div id="panelMotivos" class="em-panel-motivos" hidden>
-      <h3>Motivos de rechazo y de baja</h3>
-      <div class="dm-sub">Motivos de las respuestas no positivas y de las bajas de la lista</div>
-      <div class="em-dos">
-        <div><h4 style="margin-top:4px;">Objeciones en las respuestas</h4><div id="lObjeciones"></div></div>
-        <div><h4 style="margin-top:4px;">Motivos de baja</h4><div id="lBajas"></div></div>
+  <div class="dm-grid2">
+    <div class="dm-card em-tiempo-card">
+      <div class="em-tiempo-info">
+        <h3>Tiempo de respuesta del cliente</h3>
+        <div class="dm-sub">Desde el envío hasta su primera respuesta</div>
       </div>
+      <button type="button" class="em-tiempo-btn" id="btnTiempos"><i class="fas fa-chart-area"></i><span>Ver la gráfica del tiempo de respuesta</span><i class="fas fa-chevron-right ir"></i></button>
+    </div>
+    <div class="dm-card em-tiempo-card">
+      <div class="em-tiempo-info">
+        <h3>Motivos de rechazo y de baja</h3>
+        <div class="dm-sub">De las respuestas no positivas y de las bajas de la lista</div>
+      </div>
+      <button type="button" class="em-tiempo-btn naranja" id="btnMotivos"><i class="fas fa-list-alt"></i><span>Ver motivos de rechazo y de baja</span><i class="fas fa-chevron-right ir"></i></button>
     </div>
   </div>
 
@@ -733,8 +735,7 @@
     $('kPositivaSub').textContent = `${num(t.positivas)} personas con interés de ${num(t.entregados)} correos entregados · ` +
       `${pct(t.positivas_de_respuestas)} de las respuestas`;
     $('kPositivaVar').replaceWith(Object.assign(variacion('tasa_positiva'), { id: 'kPositivaVar' }));
-    $('txtRecomendaciones').textContent = `Recomendaciones (${num(datos.recomendaciones.length)})` +
-      (datos.alertas.length ? ` · ${num(datos.alertas.length)} alerta${datos.alertas.length > 1 ? 's' : ''}` : '');
+    $('txtRecomendaciones').textContent = `Recomendaciones (${num(datos.recomendaciones.length)})`;
     $('btnRecomendaciones').addEventListener('click', e => { e.stopPropagation(); abrirRecomendaciones(); });
     $('btnRecomendaciones').addEventListener('keydown', e => e.stopPropagation());
     clicable($('kPositiva'), abrirPositivas);
@@ -743,12 +744,104 @@
     $('pistaResumen').innerHTML = '<i class="fas fa-hand-pointer"></i> ';
     $('pistaResumen').appendChild(document.createTextNode('Clic en un indicador para ver el detalle.'));
     tiles($('kTiles'), [
-      tile('Emails enviados', num(t.envios), `${num(t.personas)} personas distintas`, { var: 'envios', clic: abrirEnvios }),
-      tile('Entregados', num(t.entregados), `${pct(t.tasa_entrega)} de lo enviado`, { var: 'entregados', sem: s.tasa_entrega, clic: abrirEnvios }),
-      tile('Abiertos', num(t.abiertos), `${pct(t.tasa_apertura)} de lo entregado`, { var: 'abiertos', sem: s.tasa_apertura, clic: abrirEnvios }),
-      tile('Respondieron', num(t.respuestas), `Respuestas atribuidas a un envío del periodo`, { var: 'respuestas', clic: abrirEnvios }),
-      tile('Tasa de respuesta', pct(t.tasa_respuesta), 'Respondieron / entregados', { var: 'tasa_respuesta', sem: s.tasa_respuesta, grande: true, clic: abrirEnvios }),
+      tile('Emails enviados', num(t.envios), `${num(t.personas)} personas distintas`, { var: 'envios', clic: () => abrirIndicador('envios') }),
+      tile('Entregados', num(t.entregados), `${pct(t.tasa_entrega)} de lo enviado`, { var: 'entregados', sem: s.tasa_entrega, clic: () => abrirIndicador('entregados') }),
+      tile('Abiertos', num(t.abiertos), `${pct(t.tasa_apertura)} de lo entregado`, { var: 'abiertos', sem: s.tasa_apertura, clic: () => abrirIndicador('abiertos') }),
+      tile('Respondieron', num(t.respuestas), `Respuestas atribuidas a un envío del periodo`, { var: 'respuestas', clic: () => abrirIndicador('respuestas') }),
+      tile('Tasa de respuesta', pct(t.tasa_respuesta), 'Respondieron / entregados', { var: 'tasa_respuesta', sem: s.tasa_respuesta, grande: true, clic: () => abrirIndicador('tasa_respuesta') }),
     ]);
+  }
+
+  // Detalle de cada tarjeta del resumen: su cifra contra el periodo anterior, su evolución y las campañas que más aportan.
+  const INDICADORES = {
+    envios: { titulo: 'Emails enviados', conteo: 'envios', tasa: null, sub: 'Correos enviados en el periodo',
+              cols: [['envios', 'Enviados', num, true], ['personas', 'Personas', num, true], ['entregados', 'Entregados', num, true]] },
+    entregados: { titulo: 'Entregados', conteo: 'entregados', tasa: 'tasa_entrega', base: 'envios', baseTxt: 'enviados', sub: 'Correos que llegaron al buzón (enviados menos rebotes)',
+                  cols: [['envios', 'Enviados', num, true], ['entregados', 'Entregados', num, true], ['tasa_entrega', 'Entrega', pct, true],
+                         ['rebote_duro', 'Rebote duro', num, true], ['tasa_rebote_duro', '% rebote duro', pct, true]] },
+    abiertos: { titulo: 'Abiertos', conteo: 'abiertos', tasa: 'tasa_apertura', base: 'entregados', baseTxt: 'entregados', sub: 'Correos entregados que el cliente abrió',
+                cols: [['entregados', 'Entregados', num, true], ['abiertos', 'Abiertos', num, true], ['tasa_apertura', 'Apertura', pct, true]] },
+    respuestas: { titulo: 'Respondieron', conteo: 'respuestas', tasa: 'tasa_respuesta', base: 'entregados', baseTxt: 'entregados', sub: 'Personas que respondieron un correo del periodo',
+                  cols: [['entregados', 'Entregados', num, true], ['respuestas', 'Respondieron', num, true], ['tasa_respuesta', 'Respuesta', pct, true],
+                         ['positivas', 'Positivas', num, true]] },
+    tasa_respuesta: { titulo: 'Tasa de respuesta', conteo: 'respuestas', tasa: 'tasa_respuesta', base: 'entregados', baseTxt: 'entregados', porTasa: true,
+                      sub: 'Respondieron / entregados',
+                      cols: [['entregados', 'Entregados', num, true], ['respuestas', 'Respondieron', num, true], ['tasa_respuesta', 'Respuesta', pct, true],
+                             ['tasa_positiva', 'Resp. positiva', pct, true]] },
+  };
+  function abrirIndicador(id) {
+    const cfg = INDICADORES[id], t = datos.total, p = datos.previo;
+    const pa = datos.periodo_anterior;
+    const volverAqui = () => abrirIndicador(id);
+    const clave = cfg.porTasa ? cfg.tasa : cfg.conteo;
+    const fmt = cfg.porTasa ? pct : num;
+    abrirModal(cfg.titulo, `${cfg.sub} · ${fechaCorta(datos.desde)} a ${fechaCorta(datos.hasta)}`, c => {
+      // Tarjetas: la cifra, su tasa y el periodo anterior.
+      const lista = [tile(cfg.titulo, fmt(t[clave]), cfg.porTasa ? `${num(t.respuestas)} de ${num(t.entregados)} entregados` : (cfg.tasa ? `${pct(t[cfg.tasa])} de lo ${cfg.baseTxt === 'enviados' ? 'enviado' : 'entregado'}` : `${num(t.personas)} personas distintas`),
+                          { var: clave, sem: datos.semaforos[cfg.tasa] })];
+      if (cfg.tasa && !cfg.porTasa) lista.push(tile(TASAS[cfg.tasa][0], pct(t[cfg.tasa]), `${num(t[cfg.conteo])} de ${num(t[cfg.base])} ${cfg.baseTxt}`, { var: cfg.tasa }));
+      lista.push(tile(`En el ${pa.nombre}`, p ? fmt(p[clave]) : '—', `${fechaCorta(pa.desde)} a ${fechaCorta(pa.hasta)}`));
+      if (id === 'envios') lista.push(tile('Campañas', num(t.campanas), `${num(t.personas)} personas distintas`));
+      if (id === 'entregados') lista.push(tile('No entregados', num(t.envios - t.entregados), `${num(t.rebote_duro)} rebotes duros · ${num(t.rebote_blando)} blandos`));
+      if (id === 'abiertos') lista.push(tile('No abiertos', num(t.entregados - t.abiertos), 'Entregados que nadie abrió'));
+      if (id === 'respuestas' || id === 'tasa_respuesta') lista.push(tile('Respuestas positivas', num(t.positivas), `${pct(t.positivas_de_respuestas)} de las respuestas`));
+      tiles(c.appendChild(h('div', 'dm-tiles')), lista);
+
+      // Evolución por día/semana/mes (por campaña si el filtro es de un día).
+      const unidad = unidadDelPeriodo();
+      c.appendChild(h('h4', '', `${cfg.titulo} por ${UNIDAD_TXT[unidad]}`));
+      const caja = h('div', 'dm-chart'); caja.style.height = '220px';
+      const cv = h('canvas'); caja.appendChild(cv); c.appendChild(caja);
+      c._cv = cv; c._unidad = unidad;
+
+      // Respondieron: en qué clasificación cayeron y la lista de personas.
+      if (id === 'respuestas' || id === 'tasa_respuesta') {
+        c.appendChild(h('h4', '', 'Cómo respondieron'));
+        const cl = datos.clasificacion.respuestas;
+        const max = Math.max(...cl.map(x => x.pct_respuestas), 1);
+        c.appendChild(tabla(h('table', 'dm-tabla'), [['clase', 'Clasificación'], ['n', 'Respuestas', num, true],
+          ['pct_respuestas', '% de las respuestas', v => barraPct(v, max), true], ['acuerdos', 'Con acuerdo de pago', num, true]], cl,
+          { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver sus motivos'; tr.addEventListener('click', () => abrirClase(f)); } }));
+        const b = h('button', 'btn btn-outline-primary btn-sm');
+        b.type = 'button'; b.style.marginTop = '10px';
+        b.innerHTML = `<i class="fas fa-users"></i> Ver las personas que respondieron (${num(datos.leads.respuestas.length)})`;
+        b.addEventListener('click', () => abrirPersonas('Personas que respondieron', datos.leads.respuestas, volverAqui));
+        c.appendChild(b);
+      }
+
+      // Campañas ordenadas por este indicador.
+      const camp = [...datos.campanas].sort((a, b) => (b[clave] || 0) - (a[clave] || 0) || (b[cfg.conteo] || 0) - (a[cfg.conteo] || 0));
+      c.appendChild(h('h4', '', `Por campaña (${num(camp.length)}) · de mayor a menor ${cfg.porTasa ? 'tasa de respuesta' : cfg.titulo.toLowerCase()}`));
+      const sc = h('div', 'dm-scroll');
+      sc.appendChild(tabla(h('table', 'dm-tabla'), [['fecha', 'Fecha', fechaCorta], ['nombre', 'Campaña'], ...cfg.cols], camp,
+        { fila: filaCampana(volverAqui) }));
+      c.appendChild(sc);
+      c.appendChild(h('div', 'dm-pista', 'Clic en una campaña para ver su detalle.'));
+      const todo = h('button', 'btn btn-link btn-sm');
+      todo.type = 'button'; todo.style.paddingLeft = '0';
+      todo.innerHTML = '<i class="fas fa-layer-group"></i> Ver todos los indicadores juntos (envíos y respuestas)';
+      todo.addEventListener('click', () => abrirEnvios());
+      c.appendChild(todo);
+    }, () => {
+      const c = $('emModalCuerpo');
+      const filas = c._unidad === 'campana'
+        ? [...datos.campanas].sort((a, b) => (b[clave] || 0) - (a[clave] || 0)).slice(0, 15)
+            .map(x => Object.assign({}, x, { etiqueta: x.nombre.length > 30 ? x.nombre.slice(0, 29) + '…' : x.nombre }))
+        : agrupar(c._unidad);
+      grafico(graficosModal, c._cv, {
+        type: 'bar',
+        data: { labels: filas.map(f => f.en_curso ? `${f.etiqueta} (en curso)` : f.etiqueta),
+                datasets: [{ data: filas.map(f => f[clave]), borderRadius: 4, backgroundColor: filas.map(f => f.en_curso ? C.gris : C.azul) }] },
+        options: { maintainAspectRatio: false, plugins: { legend: { display: false },
+          tooltip: { callbacks: {
+            label: i => `${cfg.titulo}: ${fmt(filas[i.dataIndex][clave])}`,
+            afterLabel: i => { const f = filas[i.dataIndex];
+              return cfg.tasa && !cfg.porTasa ? `${pct(f[cfg.tasa])} de ${num(f[cfg.base])} ${cfg.baseTxt}`
+                : cfg.porTasa ? `${num(f.respuestas)} de ${num(f.entregados)} entregados` : `${num(f.entregados)} entregados`; } } } },
+          scales: { x: { grid: { display: false }, ticks: { color: C.muted } },
+                    y: { beginAtZero: true, grid: { color: C.grid }, ticks: { color: C.muted, callback: v => cfg.porTasa ? pct(v) : num(v) } } } },
+      });
+    });
   }
 
   // Métrica del resumen: valor, valor anterior y cambio (▲/▼).
@@ -1201,44 +1294,48 @@
     });
   }
 
-  function listaMotivos(el, filas, tipo) {
-    el.innerHTML = '';
-    if (!filas.length) { el.appendChild(h('div', 'dm-nota', 'Sin datos en el periodo.')); return; }
-    const lista = h('div', `em-motivos ${tipo}`);
-    filas.forEach(f => {
+  // Panel de una lista de motivos: cabecera con el total y los motivos en ranking (barra = % del total).
+  function panelMotivos(titulo, sub, icono, filas, tipo) {
+    const panel = h('div', `mt-panel ${tipo}`);
+    const cab = h('div', 'mt-cab');
+    const ic = h('div', 'ico'); ic.innerHTML = `<i class="fas ${icono}"></i>`;
+    const txt = h('div'); txt.append(h('div', 'tit', titulo), h('div', 'sub', sub));
+    const total = h('div', 'total');
+    total.append(h('b', '', num(filas.reduce((s, f) => s + (f.n || 0), 0))), h('small', '', 'casos'));
+    cab.append(ic, txt, total);
+    panel.appendChild(cab);
+    const lista = h('div', 'mt-lista');
+    if (!filas.length) lista.appendChild(h('div', 'dm-nota', 'Sin datos en el periodo.'));
+    filas.forEach((f, i) => {
       const porcentaje = Math.min(100, Math.max(0, Number(f.pct) || 0));
-      const motivo = f.clase ? `${f.motivo} (${f.clase})` : f.motivo;
-      const fila = h('div', 'em-motivo');
-      const info = h('div', 'em-motivo-info');
-      info.append(h('div', 'em-motivo-nombre', motivo), h('div', 'em-motivo-cantidad', `${num(f.n)} casos`));
-
-      const barra = h('div', 'em-motivo-barra');
+      const fila = h('div', 'mt-fila' + (i === 0 ? ' top' : ''));
+      const nom = h('div', 'nom', f.motivo);
+      if (f.clase) nom.appendChild(h('span', 'clase', f.clase));
+      const barra = h('div', 'barra');
       barra.setAttribute('role', 'progressbar');
-      barra.setAttribute('aria-label', `Participación de ${motivo}`);
+      barra.setAttribute('aria-label', `Participación de ${f.motivo}`);
       barra.setAttribute('aria-valuemin', '0');
       barra.setAttribute('aria-valuemax', '100');
       barra.setAttribute('aria-valuenow', String(porcentaje));
-      const relleno = h('span');
-      relleno.style.width = `${porcentaje}%`;
+      const relleno = h('span'); relleno.style.width = `${porcentaje}%`;
       barra.appendChild(relleno);
-
-      const anillo = h('div', 'em-motivo-anillo');
-      anillo.style.setProperty('--em-motivo-pct', `${porcentaje}%`);
-      anillo.setAttribute('aria-hidden', 'true');
-      anillo.appendChild(h('span', '', pct(f.pct)));
-      fila.append(info, barra, anillo);
+      fila.append(h('div', 'rk', String(i + 1)), nom, h('div', 'pct', pct(f.pct)), barra,
+                  h('div', 'casos', `${num(f.n)} caso${f.n === 1 ? '' : 's'}`));
       lista.appendChild(fila);
     });
-    el.appendChild(lista);
+    panel.appendChild(lista);
+    return panel;
   }
   function pintarMotivos() {
-    listaMotivos($('lObjeciones'), datos.motivos.objeciones, 'objeciones');
-    listaMotivos($('lBajas'), datos.motivos.bajas, 'bajas');
-    $('btnMotivos').addEventListener('click', () => {
-      const abierto = $('btnMotivos').getAttribute('aria-expanded') !== 'true';
-      $('btnMotivos').setAttribute('aria-expanded', String(abierto));
-      $('panelMotivos').hidden = !abierto;
-      $('txtMotivos').textContent = `${abierto ? 'Ocultar' : 'Ver'} motivos de rechazo y de baja`;
+    $('btnMotivos').addEventListener('click', abrirMotivos);
+  }
+  function abrirMotivos() {
+    abrirModal('Motivos de rechazo y de baja', 'Motivos de las respuestas no positivas y de las bajas de la lista', c => {
+      const dos = h('div', 'em-dos');
+      dos.append(
+        panelMotivos('Objeciones en las respuestas', 'Por qué no respondieron positivo', 'fa-comment-slash', datos.motivos.objeciones, 'objeciones'),
+        panelMotivos('Motivos de baja', 'Por qué se salieron de la lista', 'fa-user-minus', datos.motivos.bajas, 'bajas'));
+      c.appendChild(dos);
     });
   }
 
@@ -1255,22 +1352,6 @@
         const grid = h('div', 'rc-acciones');
         recos.forEach((x, i) => grid.appendChild(recoAccion(x, i)));
         c.appendChild(grid);
-      }
-
-      c.appendChild(recoSeccion('fa-triangle-exclamation', `Alertas vs. ${nombrePrevio()}`, datos.alertas.length));
-      if (!datos.alertas.length) {
-        c.appendChild(recoOk(datos.previo ? 'fa-circle-check' : 'fa-circle-info', datos.previo
-          ? `Sin alertas: nada cambió fuerte frente al ${nombrePrevio()}.` : `Sin datos del ${nombrePrevio()} para comparar.`));
-      } else {
-        const lista = h('div', 'rc-alertas');
-        datos.alertas.forEach(x => {
-          const d = h('div', 'rc-alerta' + (x.nivel === 'critico' ? '' : ' atencion'));
-          const ic = h('div', 'ico'); ic.innerHTML = '<i class="fas fa-triangle-exclamation"></i>';
-          if (x.titulo) d.append(ic, h('div', 'tit', x.titulo), antesAhora(x.antes, x.ahora, x.cambio));
-          else d.append(ic, h('div', 'tit', x.texto));
-          lista.appendChild(d);
-        });
-        c.appendChild(lista);
       }
     });
   }
