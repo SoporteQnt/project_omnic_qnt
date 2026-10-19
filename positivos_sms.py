@@ -90,9 +90,16 @@ def validar_fechas(desde: date, hasta: date) -> None:
         raise FiltroInvalido("La fecha 'desde' está en el futuro.")
 
 
+# Nombre del envío. Algunos meses traen muchos SMS sin Communication_Name (julio 2026: 2,7 de 11 millones):
+# esos toman la descripción y el Id de campaña, para no perderlos (un envío NULL no cruza con sus respuestas).
+_ENVIO_SQL = ("IFNULL(NULLIF(TRIM(Communication_Name), ''), CONCAT('(Sin nombre) ', "
+              "UPPER(TRIM(IFNULL(DESCRIPCION_CAMPANA, ''))), ' · ', IFNULL(Id_campana, '')))")
+
+
 def campana_sql(col: str) -> str:
-    """Nombre del envío sin la fecha ni el 'SMS' final."""
-    return f"TRIM(REGEXP_REPLACE(IFNULL({col}, ''), r'\\s*\\d{{1,2}}-\\d{{1,2}}-\\d{{4}}.*$', ''))"
+    """Nombre del envío sin la fecha ni el 'SMS' final ('… 16-10-2026 SMS' o '…_2026_07_01 SMS')."""
+    return (f"TRIM(REGEXP_REPLACE(IFNULL({col}, ''), "
+            f"r'(\\s*\\d{{1,2}}-\\d{{1,2}}-\\d{{4}}|[_\\s]*\\d{{4}}_\\d{{2}}_\\d{{2}}).*$', ''))")
 
 
 def _sql_base(intradia: str) -> str:
@@ -105,7 +112,7 @@ def _sql_base(intradia: str) -> str:
     grupo_i = _GRUPO_OPERACION_SQL.replace("Operado_Por__c", "i.Operado_Por__c")
     return f"""
 WITH sms_mes AS (
-  SELECT Contacto__c AS cli, Communication_Name AS envio, {campana_sql('Communication_Name')} AS campana,
+  SELECT Contacto__c AS cli, {_ENVIO_SQL} AS envio, {campana_sql(_ENVIO_SQL)} AS campana,
          IFNULL(Id_Mensaje_, '') AS id_mensaje, {_DESTINO_SQL} AS destino, CAST(`To` AS STRING) AS telefono, Done_At AS dia,
          IFNULL(SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', Communication_Start_Date), DATETIME(Done_At)) AS ts,
          IF({_DESTINO_SQL} IN ({_LANDING_SQL}), CAST(IFNULL(Clicks, 0) AS INT64), 0) AS clics
@@ -199,7 +206,7 @@ GROUP BY GROUPING SETS ((grupo, campana), ())"""
 
 _SQL_FRESCURA = f"SELECT MAX(Done_At) AS ultimo_dia FROM `{TABLA_SMS}` WHERE Done_At >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 10 DAY)"
 _SQL_LISTA_CAMPANAS = f"""
-SELECT {campana_sql('Communication_Name')} AS campana, COUNT(*) AS entregados
+SELECT {campana_sql(_ENVIO_SQL)} AS campana, COUNT(*) AS entregados
 FROM `{TABLA_SMS}` WHERE Done_At BETWEEN @desde AND @hasta AND Status = 'Delivered'
 GROUP BY campana ORDER BY entregados DESC"""
 
