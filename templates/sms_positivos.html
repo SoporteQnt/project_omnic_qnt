@@ -13,7 +13,8 @@
   .sp-filtros .form-group { margin-bottom: 0; }
   .sp-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
   .sp-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; }
-  .sp-kpi .l { font-size: .8rem; font-weight: 600; color: var(--text-2); }
+  .sp-kpi .l { font-size: .95rem; font-weight: 700; color: var(--text); }
+  .sp-kpi .m { font-size: .74rem; color: var(--text-3); margin-top: 1px; }
   .sp-kpi .v { font-size: 1.8rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
   .sp-kpi .s { font-size: .78rem; color: var(--text-3); }
 
@@ -83,11 +84,11 @@
 </div>
 
 <div class="sp-kpis franja-kpis">
-  <div class="sp-kpi"><div class="l">Clientes positivos</div><div class="v" id="kPos">—</div><div class="s" id="kPosSub"></div></div>
-  <div class="sp-kpi"><div class="l">Clic en el link · SMS landing</div><div class="v" id="kClic">—</div><div class="s" id="kClicSub"></div></div>
-  <div class="sp-kpi"><div class="l">Llamada inbound · SMS PBX/OPBX</div><div class="v" id="kInbound">—</div><div class="s" id="kInboundSub"></div></div>
-  <div class="sp-kpi"><div class="l">WhatsApp · SMS WS</div><div class="v" id="kWhatsapp">—</div><div class="s" id="kWhatsappSub"></div></div>
-  <div class="sp-kpi"><div class="l">Pagaron · SMS PAG</div><div class="v" id="kPago">—</div><div class="s" id="kPagoSub"></div></div>
+  <div class="sp-kpi"><div class="l">Total</div><div class="m">Clientes positivos</div><div class="v" id="kPos">—</div><div class="s" id="kPosSub"></div></div>
+  <div class="sp-kpi"><div class="l">Link pagos</div><div class="m">Clientes que pagaron · SMS PAG</div><div class="v" id="kPago">—</div><div class="s" id="kPagoSub"></div></div>
+  <div class="sp-kpi"><div class="l">Link landing</div><div class="m">Clientes con clic en el link · SMS LAN/LAND/DIAG</div><div class="v" id="kClic">—</div><div class="s" id="kClicSub"></div></div>
+  <div class="sp-kpi"><div class="l">WhatsApp</div><div class="m">Clientes que escribieron · SMS WS</div><div class="v" id="kWhatsapp">—</div><div class="s" id="kWhatsappSub"></div></div>
+  <div class="sp-kpi"><div class="l">Llamadas inbound</div><div class="m">Clientes que llamaron · SMS PBX/OPBX</div><div class="v" id="kInbound">—</div><div class="s" id="kInboundSub"></div></div>
 </div>
 
 <div class="card card-outline card-success">
@@ -195,7 +196,7 @@
     [['clic', 'kClic'], ['inbound', 'kInbound'], ['whatsapp', 'kWhatsapp'], ['pago', 'kPago']].forEach(([k, id]) => {
       $(id).textContent = fmt(t[`cli_${k}`]);
       const base = (t.base || {})[k] || 0;
-      $(id + 'Sub').textContent = `${pct(t[`cli_${k}`], base)} de ${fmt(base)} clientes con SMS ${DESTINO[k]}`;
+      $(id + 'Sub').textContent = `${pct(t[`cli_${k}`], base)} de ${fmt(base)} que recibieron ese SMS`;
     });
     $('kWhatsappSub').textContent += ' · canal apagado desde octubre';
     $('kPagoSub').textContent += ` · ${plata(t.valor_pagos)} pagados (Registro_Pago)`;
