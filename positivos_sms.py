@@ -15,8 +15,8 @@ Un SMS es positivo cuando, después de recibirlo, el cliente responde:
 Reglas (definidas por jcdelgadillo 19/10/2026):
   - La respuesta cuenta solo si cae en el mismo mes del SMS, después del SMS.
   - Solo cuenta en SMS que apuntaban a esa estrategia (destino = sufijo del
-    Id Mensaje): llamada → PBX, WhatsApp → WS, pago → PAG. El clic cuenta en
-    todos. LAN/LAND/DIAG (portal) y los SMS sin sufijo solo pueden tener clic.
+    Id Mensaje): llamada → PBX, WhatsApp → WS, pago → PAG, clic → LAN/LAND/
+    DIAG (landing). Los SMS sin sufijo no cuentan para nada.
   - Si el cliente recibió 2 o más de esos SMS antes de responder, la respuesta
     se le asigna al último (también si ese último quedó fuera de las fechas
     del filtro: entonces no cuenta en el filtro).
@@ -52,13 +52,15 @@ TABLA_SMS = f"{P}.Mensajeria.Mensajeria_SMS"
 TABLA_GESTIONES = f"{P}.SalesForce.Gestion_Oportunidad__c"
 
 SENALES = {  # clave → (nombre, descripción)
-    "clic": ("Clic en el link", "Hizo clic en el link del SMS (cualquier destino)"),
+    "clic": ("Clic en el link", "Hizo clic en el link de un SMS de landing (LAN/LAND/DIAG)"),
     "inbound": ("Llamada inbound", "Llamó después de un SMS PBX (gestión LLAMADA INBOUND)"),
     "whatsapp": ("WhatsApp", "Escribió por WhatsApp después de un SMS WS (gestión WHATSAPP INBOUND)"),
     "pago": ("Pago", "Pagó después de un SMS PAG (intradía: Fecha_Ultimo_Pago y Recaudo_Mes_Actual)"),
 }
 CANALES = {"inbound": "LLAMADA INBOUND", "whatsapp": "WHATSAPP INBOUND"}
 DESTINO_DE = {"inbound": "PBX", "whatsapp": "WS", "pago": "PAG"}  # respuesta → destino del SMS que la cuenta
+DESTINOS_LANDING = ("LAN", "LAND", "DIAG")  # el clic solo cuenta en estos (es el link de ese mismo SMS)
+_LANDING_SQL = ", ".join(f"'{d}'" for d in DESTINOS_LANDING)
 _DESTINO_SQL = "REGEXP_EXTRACT(UPPER(IFNULL(Id_Mensaje_, '')), r'-([A-Z]+)\\d*$')"
 MAX_PERSONAS = 2000
 CACHE_SEGUNDOS = 600
@@ -88,9 +90,16 @@ def validar_fechas(desde: date, hasta: date) -> None:
         raise FiltroInvalido("La fecha 'desde' está en el futuro.")
 
 
+# Nombre del envío. Algunos meses traen muchos SMS sin Communication_Name (julio 2026: 2,7 de 11 millones):
+# esos toman la descripción y el Id de campaña, para no perderlos (un envío NULL no cruza con sus respuestas).
+_ENVIO_SQL = ("IFNULL(NULLIF(TRIM(Communication_Name), ''), CONCAT('(Sin nombre) ', "
+              "UPPER(TRIM(IFNULL(DESCRIPCION_CAMPANA, ''))), ' · ', IFNULL(Id_campana, '')))")
+
+
 def campana_sql(col: str) -> str:
-    """Nombre del envío sin la fecha ni el 'SMS' final."""
-    return f"TRIM(REGEXP_REPLACE(IFNULL({col}, ''), r'\\s*\\d{{1,2}}-\\d{{1,2}}-\\d{{4}}.*$', ''))"
+    """Nombre del envío sin la fecha ni el 'SMS' final ('… 16-10-2026 SMS' o '…_2026_07_01 SMS')."""
+    return (f"TRIM(REGEXP_REPLACE(IFNULL({col}, ''), "
+            f"r'(\\s*\\d{{1,2}}-\\d{{1,2}}-\\d{{4}}|[_\\s]*\\d{{4}}_\\d{{2}}_\\d{{2}}).*$', ''))")
 
 
 def _sql_base(intradia: str) -> str:
@@ -103,10 +112,10 @@ def _sql_base(intradia: str) -> str:
     grupo_i = _GRUPO_OPERACION_SQL.replace("Operado_Por__c", "i.Operado_Por__c")
     return f"""
 WITH sms_mes AS (
-  SELECT Contacto__c AS cli, Communication_Name AS envio, {campana_sql('Communication_Name')} AS campana,
+  SELECT Contacto__c AS cli, {_ENVIO_SQL} AS envio, {campana_sql(_ENVIO_SQL)} AS campana,
          IFNULL(Id_Mensaje_, '') AS id_mensaje, {_DESTINO_SQL} AS destino, CAST(`To` AS STRING) AS telefono, Done_At AS dia,
          IFNULL(SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', Communication_Start_Date), DATETIME(Done_At)) AS ts,
-         CAST(IFNULL(Clicks, 0) AS INT64) AS clics
+         IF({_DESTINO_SQL} IN ({_LANDING_SQL}), CAST(IFNULL(Clicks, 0) AS INT64), 0) AS clics
   FROM `{TABLA_SMS}`
   WHERE Done_At >= @mes_ini AND Done_At < @mes_fin AND Status = 'Delivered' AND IFNULL(Contacto__c, '') != ''
 ),
@@ -189,6 +198,7 @@ SELECT grupo, campana, COUNT(DISTINCT envio) AS envios, COUNT(*) AS entregados, 
        COUNT(DISTINCT IF(n_whatsapp > 0, cli, NULL)) AS whatsapp, COUNT(DISTINCT IF(pago, cli, NULL)) AS pago,
        COUNT(DISTINCT IF(clics > 0 OR n_inbound > 0 OR n_whatsapp > 0 OR pago, cli, NULL)) AS positivos,
        {", ".join(f"COUNT(DISTINCT IF(destino = '{d}', cli, NULL)) AS clientes_{d.lower()}" for d in DESTINO_DE.values())},
+       COUNT(DISTINCT IF(destino IN ({_LANDING_SQL}), cli, NULL)) AS clientes_landing,
        STRING_AGG(DISTINCT destino, ', ') AS destinos
 FROM pos WHERE TRUE {_FILTRO_OP}
 GROUP BY GROUPING SETS ((grupo, campana), ())"""
@@ -196,7 +206,7 @@ GROUP BY GROUPING SETS ((grupo, campana), ())"""
 
 _SQL_FRESCURA = f"SELECT MAX(Done_At) AS ultimo_dia FROM `{TABLA_SMS}` WHERE Done_At >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 10 DAY)"
 _SQL_LISTA_CAMPANAS = f"""
-SELECT {campana_sql('Communication_Name')} AS campana, COUNT(*) AS entregados
+SELECT {campana_sql(_ENVIO_SQL)} AS campana, COUNT(*) AS entregados
 FROM `{TABLA_SMS}` WHERE Done_At BETWEEN @desde AND @hasta AND Status = 'Delivered'
 GROUP BY campana ORDER BY entregados DESC"""
 
@@ -267,7 +277,7 @@ def resumen(client, desde: date, hasta: date, operacion: str = "", campana: str 
     total = next((c for c in datos["campanas"] if c["grupo"] is None), {})
     tot = {k: total.get(k) or 0 for k in ("envios", "entregados", "clientes", "positivos")}
     # Base de cada señal: clientes que recibieron un SMS de ese destino (el clic, todos).
-    tot["base"] = {"clic": tot["clientes"],
+    tot["base"] = {"clic": total.get("clientes_landing") or 0,
                    **{s: total.get(f"clientes_{d.lower()}") or 0 for s, d in DESTINO_DE.items()}}
     clientes_pos = {f["Contacto__c"] for f in filas}
     por_senal = {k: len({f["Contacto__c"] for f in filas if k in senales_de(f)}) for k in SENALES}
@@ -336,8 +346,8 @@ def excel(client, desde: date, hasta: date, operacion: str = "", campana: str = 
         + [("Valor último pago (clientes que pagaron)", t["valor_pagos"]), ("", "")]
         + [(SENALES[k][0], SENALES[k][1]) for k in SENALES]
         + [("Regla", "La respuesta cuenta solo en el mismo mes del SMS y solo en SMS que apuntaban a esa estrategia "
-                     "(destino = sufijo del Id Mensaje: llamada → PBX, WhatsApp → WS, pago → PAG; el clic cuenta en "
-                     "todos). Se le asigna al último de esos SMS antes de responder. Solo SMS entregados. "
+                     "(destino = sufijo del Id Mensaje: llamada → PBX, WhatsApp → WS, pago → PAG, clic → LAN/LAND/DIAG "
+                     "landing). Se le asigna al último de esos SMS antes de responder. Solo SMS entregados. "
                      "Operación = intradía del cliente.")],
         columns=["Dato", "Valor"])
     cols_camp = {"grupo": "Grupo de operación", "campana": "Campaña", "envios": "Envíos", "entregados": "SMS entregados",
