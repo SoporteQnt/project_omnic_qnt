@@ -10,7 +10,10 @@
 {% block extra_css %}
 <style>
 .ini { display: grid; gap: var(--sp-6); }
-.ini-canales { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-4); }
+/* 4 canales: una fila de 4 si cabe; si no, 2 × 2 (nunca 3 + 1 suelto); en celular, 1. */
+.ini-canales { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-4); }
+@media (max-width: 1440px) { .ini-canales { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .ini-canales { grid-template-columns: 1fr; } }
 
 /* Tarjeta de canal: franja y chip del color del canal; la cifra en negro. */
 .ini-canal { --c: var(--primary-500); position: relative; display: flex; flex-direction: column; gap: var(--sp-2);
