@@ -11,14 +11,16 @@ Un SMS es positivo cuando, después de recibirlo, el cliente responde:
   - whatsapp: escribió por WhatsApp (Gestion_Oportunidad__c, Canal__c =
     'WHATSAPP INBOUND'; el canal está apagado desde octubre de 2026, por eso
     trae pocos).
-  - pago: pagó después del SMS (intradía: Recaudo_Mes_Actual > 0 y
-    Fecha_Ultimo_Pago desde el día del SMS; solo trae la fecha, sin hora, así
-    que un pago del mismo día cuenta).
+  - pago: pagó después del SMS (SalesForce.Registro_Pago__c, última versión de
+    cada Id, sin ANULADO, Valor_Pago__c > 0; Fecha_Pago__c solo trae la fecha,
+    sin hora, así que un pago del mismo día cuenta). Cada pago va a un SMS; el
+    valor es la suma de los pagos de ese SMS. Antes salía del intradía, que
+    trae muchos menos (1–19 oct 2026: 342 vs 1.233 clientes).
 
 Reglas (definidas por jcdelgadillo 19/10/2026):
   - La respuesta cuenta solo si cae en el mismo mes del SMS, después del SMS.
   - Solo cuenta en SMS que apuntaban a esa estrategia (destino = sufijo del
-    Id Mensaje): llamada → PBX, WhatsApp → WS, pago → PAG, clic → LAN/LAND/
+    Id Mensaje): llamada → PBX/OPBX, WhatsApp → WS, pago → PAG, clic → LAN/LAND/
     DIAG (landing). Los SMS sin sufijo no cuentan para nada.
   - Si el cliente recibió 2 o más de esos SMS antes de responder, la respuesta
     se le asigna al último (también si ese último quedó fuera de las fechas
@@ -27,8 +29,7 @@ Reglas (definidas por jcdelgadillo 19/10/2026):
 
 Mensajeria.Mensajeria_SMS se carga a mano a primera hora con el día anterior,
 así que el día de hoy (y a veces ayer) todavía no aparece. Las fechas del
-filtro deben estar dentro de un mismo mes. Meses cerrados: la operación y el
-pago salen de Tablas_Mensuales.Campanas_intradia_AAAA_MM (foto de fin de mes).
+filtro deben estar dentro de un mismo mes. Meses cerrados: la operación sale de Tablas_Mensuales.Campanas_intradia_AAAA_MM (foto de fin de mes).
 
 Operación = la del cliente en el intradía (el Segmento del SMS dice "COBRO
 DIRECTO" en los satélites, no sirve para agrupar). Campaña = nombre del envío
@@ -53,18 +54,20 @@ P = "capable-arbor-209819"
 COLOMBIA_TZ = pytz.timezone("America/Bogota")
 TABLA_SMS = f"{P}.Mensajeria.Mensajeria_SMS"
 TABLA_GESTIONES = f"{P}.SalesForce.Gestion_Oportunidad__c"
+TABLA_PAGOS = f"{P}.SalesForce.Registro_Pago__c"
 TABLA_INBOUND = f"{P}.QNT_Comercial.inbound_qnt"  # vista; fecha_llamada / hora_llamada en hora Colombia
 INBOUND_SKILL, INBOUND_OPCION = "9057", "1"  # línea de clientes (definido por jcdelgadillo 19/10/2026)
 
 SENALES = {  # clave → (nombre, descripción)
     "clic": ("Clic en el link", "Hizo clic en el link de un SMS de landing (LAN/LAND/DIAG)"),
-    "inbound": ("Llamada inbound", "Llamó a la línea después de un SMS PBX (inbound_qnt, skill 9057 opción 1)"),
+    "inbound": ("Llamada inbound", "Llamó a la línea después de un SMS PBX u OPBX (inbound_qnt, skill 9057 opción 1)"),
     "whatsapp": ("WhatsApp", "Escribió por WhatsApp después de un SMS WS (gestión WHATSAPP INBOUND)"),
-    "pago": ("Pago", "Pagó después de un SMS PAG (intradía: Fecha_Ultimo_Pago y Recaudo_Mes_Actual)"),
+    "pago": ("Pago", "Pagó después de un SMS PAG (Registro_Pago__c, sin anulados)"),
 }
 CANALES = {"whatsapp": "WHATSAPP INBOUND"}
-DESTINO_DE = {"inbound": "PBX", "whatsapp": "WS", "pago": "PAG"}  # respuesta → destino del SMS que la cuenta
+DESTINO_DE = {"inbound": ("PBX", "OPBX"), "whatsapp": ("WS",), "pago": ("PAG",)}  # respuesta → destinos del SMS que la cuentan
 DESTINOS_LANDING = ("LAN", "LAND", "DIAG")  # el clic solo cuenta en estos (es el link de ese mismo SMS)
+_COND_DESTINO = "(e.tipo = 'inbound' AND s.destino IN ('PBX', 'OPBX')) OR (e.tipo = 'whatsapp' AND s.destino IN ('WS')) OR (e.tipo = 'pago' AND s.destino IN ('PAG'))"  # cada respuesta solo cuenta en SMS de sus destinos
 _LANDING_SQL = ", ".join(f"'{d}'" for d in DESTINOS_LANDING)
 _DESTINO_SQL = "REGEXP_EXTRACT(UPPER(IFNULL(Id_Mensaje_, '')), r'-([A-Z]+)\\d*$')"
 MAX_PERSONAS = 2000
@@ -127,41 +130,46 @@ WITH sms_mes AS (
 sms AS (SELECT * FROM sms_mes WHERE dia BETWEEN @desde AND @hasta),
 intra AS (
   SELECT i.Contacto__c AS cli, i.NombreCompleto AS nombre, IFNULL(i.Operado_Por__c, '') AS operador, {grupo_i} AS grupo,
-         SAFE_CAST(SUBSTR(i.Fecha_Ultimo_Pago, 1, 10) AS DATE) AS fecha_pago, i.Valor_ultimo_pago AS valor_pago,
-         i.Recaudo_Mes_Actual AS recaudo_mes
   FROM `{intradia}` i
   WHERE i.Contacto__c IN (SELECT DISTINCT cli FROM sms)
 ),
 ev AS (
   SELECT contacto_c AS cli, 'inbound' AS tipo,
-         SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', CONCAT(fecha_llamada, ' ', hora_llamada)) AS ts
+         SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', CONCAT(fecha_llamada, ' ', hora_llamada)) AS ts, CAST(NULL AS FLOAT64) AS valor
   FROM (SELECT DISTINCT id_llamada, contacto_c, fecha_llamada, hora_llamada FROM `{TABLA_INBOUND}`
         WHERE fecha_llamada >= CAST(@desde AS STRING) AND fecha_llamada < CAST(@mes_fin AS STRING)
           AND skill = '{INBOUND_SKILL}' AND opcion = '{INBOUND_OPCION}'
           AND contacto_c IN (SELECT DISTINCT cli FROM sms))
   UNION ALL
-  SELECT Contacto__c, 'whatsapp', DATETIME(Fecha_Gestion__c, 'America/Bogota')
+  SELECT Contacto__c, 'whatsapp', DATETIME(Fecha_Gestion__c, 'America/Bogota'), NULL
   FROM `{TABLA_GESTIONES}`
   WHERE Fecha_Gestion__c >= TIMESTAMP(DATETIME(@desde), 'America/Bogota')
     AND Fecha_Gestion__c < LEAST(TIMESTAMP(DATETIME(@mes_fin), 'America/Bogota'), CURRENT_TIMESTAMP())
     AND UPPER(Canal__c) = '{CANALES["whatsapp"]}'
     AND Contacto__c IN (SELECT DISTINCT cli FROM sms)
   UNION ALL
-  SELECT cli, 'pago', DATETIME(fecha_pago, TIME '23:59:59')
-  FROM intra WHERE recaudo_mes > 0 AND fecha_pago >= @desde AND fecha_pago < @mes_fin
+  SELECT cli, 'pago', DATETIME(fecha, TIME '23:59:59'), valor
+  FROM (SELECT Contacto__c AS cli, SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) AS fecha, Valor_Pago__c AS valor,
+               Estado__c, IsDeleted
+        FROM `{TABLA_PAGOS}`
+        WHERE Fecha_Pago__c >= CAST(@desde AS STRING) AND Fecha_Pago__c < CAST(@mes_fin AS STRING)
+          AND Contacto__c IN (SELECT DISTINCT cli FROM sms)
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC) = 1)
+  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND valor > 0 AND fecha IS NOT NULL
 ),
 -- Cada respuesta va al último SMS del mes anterior a ella que apuntaba a esa estrategia.
 atrib AS (
-  SELECT e.cli, e.tipo, e.ts AS ts_ev, s.envio, s.ts AS ts_sms
+  SELECT e.cli, e.tipo, e.ts AS ts_ev, e.valor, s.envio, s.ts AS ts_sms
   FROM ev e JOIN sms_mes s ON s.cli = e.cli AND s.ts < e.ts
-    AND s.destino = CASE e.tipo {" ".join(f"WHEN '{t}' THEN '{d}'" for t, d in DESTINO_DE.items())} END
+    AND ({_COND_DESTINO})
   QUALIFY ROW_NUMBER() OVER (PARTITION BY e.cli, e.tipo, e.ts ORDER BY s.ts DESC, s.envio DESC) = 1
 ),
 resp AS (
   SELECT cli, envio, ts_sms,
          COUNTIF(tipo = 'inbound') AS n_inbound, MIN(IF(tipo = 'inbound', ts_ev, NULL)) AS primera_inbound,
          COUNTIF(tipo = 'whatsapp') AS n_whatsapp, MIN(IF(tipo = 'whatsapp', ts_ev, NULL)) AS primera_whatsapp,
-         COUNTIF(tipo = 'pago') > 0 AS pago
+         COUNTIF(tipo = 'pago') > 0 AS pago, COUNTIF(tipo = 'pago') AS n_pagos,
+         MIN(IF(tipo = 'pago', DATE(ts_ev), NULL)) AS fecha_pago, SUM(IF(tipo = 'pago', valor, 0)) AS valor_pago
   FROM atrib GROUP BY cli, envio, ts_sms
 ),
 -- Un renglón por cliente × SMS del filtro (un mismo envío puede repetir cliente: se deja uno).
@@ -174,7 +182,7 @@ pos AS (
          IFNULL(r.n_inbound, 0) AS n_inbound, r.primera_inbound,
          IFNULL(r.n_whatsapp, 0) AS n_whatsapp, r.primera_whatsapp, IFNULL(r.pago, FALSE) AS pago,
          IFNULL(i.grupo, '{SIN_OPERACION}') AS grupo, IFNULL(i.operador, '') AS operador, i.nombre,
-         i.fecha_pago, i.valor_pago
+         IFNULL(r.n_pagos, 0) AS n_pagos, r.fecha_pago, r.valor_pago
   FROM sms1 s
   LEFT JOIN resp r ON r.cli = s.cli AND r.envio = s.envio AND r.ts_sms = s.ts
   LEFT JOIN intra i ON i.cli = s.cli
@@ -194,7 +202,7 @@ SELECT cli AS Contacto__c, nombre, telefono, operador, grupo, campana, envio, id
        FORMAT_DATETIME('%Y-%m-%d %H:%M', ts_sms) AS fecha_sms, clics, n_inbound,
        FORMAT_DATETIME('%Y-%m-%d %H:%M', primera_inbound) AS primera_inbound, n_whatsapp,
        FORMAT_DATETIME('%Y-%m-%d %H:%M', primera_whatsapp) AS primera_whatsapp, pago,
-       IF(pago, CAST(fecha_pago AS STRING), NULL) AS fecha_pago, IF(pago, valor_pago, NULL) AS valor_pago
+       n_pagos, IF(pago, CAST(fecha_pago AS STRING), NULL) AS fecha_pago, IF(pago, valor_pago, NULL) AS valor_pago
 FROM pos
 WHERE (clics > 0 OR n_inbound > 0 OR n_whatsapp > 0 OR pago) {_FILTRO_OP}
 ORDER BY ts_sms DESC, cli"""
@@ -208,7 +216,7 @@ SELECT grupo, campana, COUNT(DISTINCT envio) AS envios, COUNT(*) AS entregados, 
        COUNT(DISTINCT IF(clics > 0, cli, NULL)) AS clic, COUNT(DISTINCT IF(n_inbound > 0, cli, NULL)) AS inbound,
        COUNT(DISTINCT IF(n_whatsapp > 0, cli, NULL)) AS whatsapp, COUNT(DISTINCT IF(pago, cli, NULL)) AS pago,
        COUNT(DISTINCT IF(clics > 0 OR n_inbound > 0 OR n_whatsapp > 0 OR pago, cli, NULL)) AS positivos,
-       {", ".join(f"COUNT(DISTINCT IF(destino = '{d}', cli, NULL)) AS clientes_{d.lower()}" for d in DESTINO_DE.values())},
+       {", ".join(f"COUNT(DISTINCT IF(destino IN ({', '.join(repr(x) for x in d)}), cli, NULL)) AS clientes_{t}" for t, d in DESTINO_DE.items())},
        COUNT(DISTINCT IF(destino IN ({_LANDING_SQL}), cli, NULL)) AS clientes_landing,
        STRING_AGG(DISTINCT destino, ', ') AS destinos
 FROM pos WHERE TRUE {_FILTRO_OP}
@@ -289,10 +297,10 @@ def resumen(client, desde: date, hasta: date, operacion: str = "", campana: str 
     tot = {k: total.get(k) or 0 for k in ("envios", "entregados", "clientes", "positivos")}
     # Base de cada señal: clientes que recibieron un SMS de ese destino (el clic, todos).
     tot["base"] = {"clic": total.get("clientes_landing") or 0,
-                   **{s: total.get(f"clientes_{d.lower()}") or 0 for s, d in DESTINO_DE.items()}}
+                   **{s: total.get(f"clientes_{s}") or 0 for s in DESTINO_DE}}
     clientes_pos = {f["Contacto__c"] for f in filas}
     por_senal = {k: len({f["Contacto__c"] for f in filas if k in senales_de(f)}) for k in SENALES}
-    valor_pagos = sum(f["valor_pago"] or 0 for f in {f["Contacto__c"]: f for f in filas if f["pago"]}.values())
+    valor_pagos = sum(f["valor_pago"] or 0 for f in filas if f["pago"])  # cada pago va a un solo SMS
 
     grupos = {g: {"grupo": g, "total": set(), "clic": set(), "inbound": set(), "whatsapp": set(), "pago": set(),
                   "campanas": defaultdict(set)} for g in GRUPOS_OPERACION + [SIN_OPERACION]}
@@ -335,7 +343,7 @@ COLUMNAS_EXCEL = {
     "destino": "Destino del link", "fecha_sms": "Fecha y hora del SMS", "senales_txt": "Señales",
     "clics": "Clics", "n_inbound": "Llamadas inbound", "primera_inbound": "Primera llamada inbound",
     "n_whatsapp": "WhatsApp recibidos", "primera_whatsapp": "Primer WhatsApp",
-    "fecha_pago": "Fecha último pago", "valor_pago": "Valor último pago",
+    "n_pagos": "Pagos", "fecha_pago": "Fecha primer pago", "valor_pago": "Valor pagado",
 }
 
 
@@ -354,10 +362,10 @@ def excel(client, desde: date, hasta: date, operacion: str = "", campana: str = 
          ("Campaña", campana or "Todas"), ("Datos de SMS hasta", d["ultimo_dia"] or "—"), ("", ""),
          ("SMS entregados", t["entregados"]), ("Clientes positivos", t["clientes_positivos"])]
         + [(f"  {SENALES[k][0]}", t[f"cli_{k}"]) for k in SENALES]
-        + [("Valor último pago (clientes que pagaron)", t["valor_pagos"]), ("", "")]
+        + [("Valor pagado (Registro_Pago__c)", t["valor_pagos"]), ("", "")]
         + [(SENALES[k][0], SENALES[k][1]) for k in SENALES]
         + [("Regla", "La respuesta cuenta solo en el mismo mes del SMS y solo en SMS que apuntaban a esa estrategia "
-                     "(destino = sufijo del Id Mensaje: llamada → PBX, WhatsApp → WS, pago → PAG, clic → LAN/LAND/DIAG "
+                     "(destino = sufijo del Id Mensaje: llamada → PBX/OPBX, WhatsApp → WS, pago → PAG, clic → LAN/LAND/DIAG "
                      "landing). Se le asigna al último de esos SMS antes de responder. Solo SMS entregados. "
                      "Operación = intradía del cliente.")],
         columns=["Dato", "Valor"])
