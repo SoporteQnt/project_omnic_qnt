@@ -85,7 +85,7 @@ const COLOR_CANAL = { SMS: CT.C.s1, Robot: CT.C.s7, IVR: CT.C.s2, Predictivo: CT
 const leer = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 let D = null, mes = '', grupo = '', operador = '', tab = leer('acuerdos_tab') || 'resumen', opSel = '', vista = 'auto';
-let dia = '', modoHora = leer('acuerdos_modo_hora') || 'dia_habil';
+let dia = '', modoHora = leer('acuerdos_modo_hora') || 'dia_habil', abiertosHora = new Set();
 let graficas = [], sondeo = null, abiertos = new Set();
 const colorGrupo = g => CT.GRUPO[g] || (g === 'REBANCARIZACION' ? CT.C.tinta : CT.C.gris);
 const nomGrupo = g => g === 'REBANCARIZACION' ? 'Rebancarización' : g;
@@ -292,17 +292,24 @@ function tabHora() {
       <td>${nf(s.dias)}</td>${horas.map(i => heat(valHora(s, i), maxT, fmtHora(valHora(s, i)))).join('')}
       <td><b>${fmtHora(modoHora === 'total' ? s.acuerdos - s.sin_hora : (s.dias ? (s.acuerdos - s.sin_hora) / s.dias : null))}</b></td></tr>`).join('')}
     </tbody></table></div>`;
-  const filasMapa = H.mapa.map(f => {
+  // Fila del mapa; el color va por fila (la hora más fuerte de cada operación u operador).
+  const filaMapa = (f, cls, nombre) => {
     const max = Math.max(...f.horas, 1);
-    return `<tr class="${H.mapa_por === 'grupo' ? 'fila-op' : ''}" data-g="${esc(f.nombre)}" ${H.mapa_por === 'grupo' ? 'style="cursor:pointer" title="Ver sus operadores"' : ''}>
-      <td class="izq"><i class="sw" style="background:${colorGrupo(f.grupo)};display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px"></i>${esc(H.mapa_por === 'grupo' ? nomGrupo(f.nombre) : f.nombre)}</td>
+    return `<tr class="${cls}" data-g="${esc(f.nombre)}"><td class="izq">${nombre}</td>
       ${horas.map(i => heat(f.horas[i] || null, max, f.horas[i] ? nf(f.horas[i]) : '')).join('')}
       <td><b>${nf(f.total)}</b></td><td>${nf(f.anterior)}</td><td>${delta(f.var)}</td><td>${hh(f.pico)}</td></tr>`;
+  };
+  const sw = g => `<i class="sw" style="background:${colorGrupo(g)};display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px"></i>`;
+  const filasMapa = H.mapa.map(f => {
+    if (H.mapa_por !== 'grupo') return filaMapa(f, '', sw(f.grupo) + esc(f.nombre));
+    const abierto = abiertosHora.has(f.nombre);
+    return filaMapa(f, 'grupo fila-op', `<i class="fas fa-chevron-${abierto ? 'down' : 'right'}"></i> ${sw(f.grupo)}${esc(nomGrupo(f.nombre))}`)
+      + (abierto ? (f.operadores || []).map(o => filaMapa(o, 'oper', esc(o.nombre))).join('') : '');
   }).join('');
   const sinHora = S.reduce((n, s) => n + s.sin_hora, 0);
   return `<p class="tab-intro">A qué hora se hacen los acuerdos (hora en que se creó el acuerdo en SalesForce, hora de Colombia). ${esc(nombreMes(H.mes))}
       contra ${H.mismo_dia_anterior ? `${esc(nombreMes(H.mes_anterior))} al mismo día hábil (${fecha(H.mismo_dia_anterior)}) y completo` : esc(nombreMes(H.mes_anterior))}${H.mejor_mes ? ` y el mejor mes del año (${esc(nombreMes(H.mejor_mes))})` : ''}.
-      ${grupo ? '' : 'Usa los filtros de Operación y Operador de arriba, o haz clic en una operación del mapa.'}${!mes ? ' Para ver otro mes, elígelo en Periodo.' : ''}</p>
+      ${grupo ? '' : 'Haz clic en una operación del mapa para ver sus operadores debajo, o usa los filtros de Operación y Operador de arriba.'}${!mes ? ' Para ver otro mes, elígelo en Periodo.' : ''}</p>
     ${controles}${kpisHora}
     ${panel('fa-chart-line', 'Acuerdos por hora', `${modoHora === 'total' ? 'Total del mes' : 'Promedio por día hábil'} · ${esc(DIAS_TXT[dia])}${grupo ? ' · ' + esc(nomGrupo(grupo)) : ''}${operador ? ' · ' + esc(operador) : ''}`,
       `<div class="chart"><canvas id="g-horas"></canvas></div>${tablaSeries}`)}
@@ -332,7 +339,9 @@ function dibujarHora() {
     modoHora = b.dataset.m; guardar('acuerdos_modo_hora', modoHora); pintarTab(); }));
   document.querySelectorAll('#seg-dia button').forEach(b => b.addEventListener('click', () => { dia = b.dataset.d; cargar(); }));
   document.querySelectorAll('tr.fila-op').forEach(tr => tr.addEventListener('click', () => {
-    grupo = tr.dataset.g; operador = ''; opSel = grupo; cargar(); }));
+    const g = tr.dataset.g;
+    abiertosHora.has(g) ? abiertosHora.delete(g) : abiertosHora.add(g);
+    pintarTab(); }));
 }
 
 /* ---------- Canales ---------- */

@@ -632,13 +632,21 @@ def por_hora(A, hoy: date, grupo="", operador="", mes_sel="", dia="") -> dict:
     x = sel[(sel.fecha >= ct.inicio_mes(mes)) & (sel.fecha <= hasta) & sel.hora.notna()]
     x_ant = sel[(sel.fecha >= ct.inicio_mes(ant)) & (sel.fecha <= (mismo or ct.fin_mes(ant))) & sel.hora.notna()]
     col = "operador" if grupo else "grupo"
-    filas = []
-    for v, y in x.groupby(col):
+
+    def fila_mapa(c, v, y):
         h = y.hora.astype(int).value_counts()
         horas = [int(h.get(i, 0)) for i in range(24)]
         f = {"nombre": v, "grupo": y.grupo.iloc[0], "horas": horas, "total": sum(horas),
-             "anterior": int((x_ant[col] == v).sum()), "pico": max(range(24), key=lambda i: horas[i])}
+             "anterior": int((x_ant[c] == v).sum()), "pico": max(range(24), key=lambda i: horas[i])}
         f["var"] = _var(f["total"], f["anterior"])
+        return f
+
+    filas = []
+    for v, y in x.groupby(col):
+        f = fila_mapa(col, v, y)
+        if col == "grupo":  # cada operación trae sus operadores (la página los despliega debajo)
+            f["operadores"] = sorted((fila_mapa("operador", o, z) for o, z in y.groupby("operador")),
+                                     key=lambda o: -o["total"])
         filas.append(f)
     filas.sort(key=lambda f: -f["total"])
     usadas = [i for i in range(24) if any(s["horas"][i] for s in series)]
