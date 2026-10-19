@@ -7768,7 +7768,13 @@ def acuerdos_datos():
     except Exception as e:
         logger.exception("Error leyendo Acuerdos")
         return jsonify({"error": f"No se pudieron leer los acuerdos: {e}"}), 500
-    datos = {**datos, "actualizado": modificada.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M"),
+    try:  # recaudo por día de la semana (pestaña Por hora y día); si falla, el resto sigue
+        recaudo = _ac._py(_ac.recaudo_por_dia(_ac.recaudo_anio(client, hoy), hoy, datos["grupo"],
+                                              (request.args.get("operador") or "").strip(), mes, dia))
+    except Exception as e:
+        logger.warning(f"Acuerdos: no se pudo leer el recaudo: {e}")
+        recaudo = {"sin_datos": f"No se pudo leer el recaudo: {e}"}
+    datos = {**datos, "recaudo_dia": recaudo, "actualizado": modificada.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M"),
              "estado": _ac.estado()}
     datos["minutos_entre_actualizaciones"] = _ac.MINUTOS_ENTRE_ACTUALIZACIONES
     return jsonify(datos)
