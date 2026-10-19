@@ -10017,6 +10017,61 @@ def sms_reportes_descargar():
                     headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
+# ── SMS › Positivos (#55): clic, inbound, WhatsApp y pago después del SMS (positivos_sms.py) ──
+@app.route("/sms/positivos", methods=["GET"])
+def sms_positivos_pagina():
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return render_template("sms_positivos.html", desde=hoy.replace(day=1).isoformat(), hasta=hoy.isoformat())
+
+
+def _sms_positivos_filtros():
+    desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
+    hasta = datetime.strptime(request.args.get("hasta") or "", "%Y-%m-%d").date()
+    return desde, hasta, (request.args.get("operacion") or "").strip(), (request.args.get("campana") or "").strip()
+
+
+@app.route("/api/sms/positivos", methods=["GET"])
+def sms_positivos_datos():
+    import positivos_sms
+    try:
+        desde, hasta, operacion, campana = _sms_positivos_filtros()
+        positivos_sms.validar_fechas(desde, hasta)
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e) if isinstance(e, positivos_sms.FiltroInvalido)
+                        else "Fechas inválidas."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        datos = positivos_sms.resumen(bq_client, desde, hasta, operacion, campana,
+                                      refrescar=request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Error leyendo los positivos de SMS")
+        return jsonify({"success": False, "message": str(e)}), 500
+    return jsonify({"success": True, **datos})
+
+
+@app.route("/api/sms/positivos/descargar", methods=["GET"])
+def sms_positivos_descargar():
+    """Excel de positivos SMS (todo el filtro o una operación)."""
+    import positivos_sms
+    try:
+        desde, hasta, operacion, campana = _sms_positivos_filtros()
+        positivos_sms.validar_fechas(desde, hasta)
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e) if isinstance(e, positivos_sms.FiltroInvalido)
+                        else "Fechas inválidas."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        contenido, nombre = positivos_sms.excel(bq_client, desde, hasta, operacion, campana)
+    except Exception as e:
+        logger.exception("Error generando el Excel de positivos SMS")
+        return jsonify({"success": False, "message": str(e)}), 500
+    log_activity(f"📥 Excel de positivos SMS {desde} a {hasta} descargado")
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 _sms_infobip_primera_sync = True
 
 

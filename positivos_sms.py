@@ -1,0 +1,344 @@
+"""
+positivos_sms.py — SMS › Positivos (issue #55).
+
+Un SMS es positivo cuando, después de recibirlo, el cliente responde:
+  - clic: hizo clic en el link del SMS (Clicks > 0 en Mensajeria.Mensajeria_SMS;
+    el clic es de ese mismo SMS).
+  - inbound: llamó (Gestion_Oportunidad__c, Canal__c = 'LLAMADA INBOUND').
+  - whatsapp: escribió por WhatsApp (Gestion_Oportunidad__c, Canal__c =
+    'WHATSAPP INBOUND'; el canal está apagado desde octubre de 2026, por eso
+    trae pocos).
+  - pago: pagó después del SMS (intradía: Recaudo_Mes_Actual > 0 y
+    Fecha_Ultimo_Pago desde el día del SMS; solo trae la fecha, sin hora, así
+    que un pago del mismo día cuenta).
+
+Reglas (definidas por jcdelgadillo 19/10/2026):
+  - La respuesta cuenta solo si cae en el mismo mes del SMS, después del SMS.
+  - Si el cliente recibió 2 o más SMS antes de responder, la respuesta se le
+    asigna al último (también si ese último quedó fuera de las fechas del
+    filtro: entonces no cuenta en el filtro).
+  - Solo SMS entregados (Status = 'Delivered') con Contacto__c.
+
+Mensajeria.Mensajeria_SMS se carga a mano a primera hora con el día anterior,
+así que el día de hoy (y a veces ayer) todavía no aparece. Las fechas del
+filtro deben estar dentro de un mismo mes. Meses cerrados: la operación y el
+pago salen de Tablas_Mensuales.Campanas_intradia_AAAA_MM (foto de fin de mes).
+
+Operación = la del cliente en el intradía (el Segmento del SMS dice "COBRO
+DIRECTO" en los satélites, no sirve para agrupar). Campaña = nombre del envío
+sin la fecha ("APOYO 1 DIG ESP 16-10-2026 SMS" → "APOYO 1 DIG ESP").
+
+Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
+"""
+
+import io
+import threading
+import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
+
+import pytz
+from google.cloud import bigquery
+
+from dashboard_marcador import _GRUPO_OPERACION_SQL, GRUPOS_OPERACION, SIN_OPERACION, leer_operacion, _ejecutar
+
+P = "capable-arbor-209819"
+COLOMBIA_TZ = pytz.timezone("America/Bogota")
+TABLA_SMS = f"{P}.Mensajeria.Mensajeria_SMS"
+TABLA_GESTIONES = f"{P}.SalesForce.Gestion_Oportunidad__c"
+
+SENALES = {  # clave → (nombre, descripción)
+    "clic": ("Clic en el link", "Hizo clic en el link del SMS"),
+    "inbound": ("Llamada inbound", "Llamó después del SMS (gestión LLAMADA INBOUND)"),
+    "whatsapp": ("WhatsApp", "Escribió por WhatsApp después del SMS (gestión WHATSAPP INBOUND)"),
+    "pago": ("Pago", "Pagó después del SMS (intradía: Fecha_Ultimo_Pago y Recaudo_Mes_Actual)"),
+}
+CANALES = {"inbound": "LLAMADA INBOUND", "whatsapp": "WHATSAPP INBOUND"}
+MAX_PERSONAS = 2000
+CACHE_SEGUNDOS = 600
+
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+class FiltroInvalido(ValueError):
+    """Fechas fuera de las reglas (otro mes, al revés o en el futuro)."""
+
+
+def _tabla_intradia(mes: date) -> str:
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    if (mes.year, mes.month) == (hoy.year, hoy.month):
+        return f"{P}.Campanas.Campanas_intradia"
+    return f"{P}.Tablas_Mensuales.Campanas_intradia_{mes:%Y_%m}"
+
+
+def validar_fechas(desde: date, hasta: date) -> None:
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    if desde > hasta:
+        raise FiltroInvalido("La fecha 'desde' es posterior a 'hasta'.")
+    if (desde.year, desde.month) != (hasta.year, hasta.month):
+        raise FiltroInvalido("Las fechas deben estar dentro del mismo mes (las respuestas cuentan en el mes del SMS).")
+    if desde > hoy:
+        raise FiltroInvalido("La fecha 'desde' está en el futuro.")
+
+
+def campana_sql(col: str) -> str:
+    """Nombre del envío sin la fecha ni el 'SMS' final."""
+    return f"TRIM(REGEXP_REPLACE(IFNULL({col}, ''), r'\\s*\\d{{1,2}}-\\d{{1,2}}-\\d{{4}}.*$', ''))"
+
+
+def _sql_base(intradia: str) -> str:
+    """
+    CTEs comunes. Parámetros: @desde, @hasta (fechas de SMS del filtro),
+    @mes_ini, @mes_fin (primer día del mes y del siguiente).
+    sms_mes = todos los SMS entregados del mes (para saber cuál fue el último
+    antes de cada respuesta); sms = los del filtro.
+    """
+    grupo_i = _GRUPO_OPERACION_SQL.replace("Operado_Por__c", "i.Operado_Por__c")
+    return f"""
+WITH sms_mes AS (
+  SELECT Contacto__c AS cli, Communication_Name AS envio, {campana_sql('Communication_Name')} AS campana,
+         IFNULL(Id_Mensaje_, '') AS id_mensaje, CAST(`To` AS STRING) AS telefono, Done_At AS dia,
+         IFNULL(SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', Communication_Start_Date), DATETIME(Done_At)) AS ts,
+         CAST(IFNULL(Clicks, 0) AS INT64) AS clics
+  FROM `{TABLA_SMS}`
+  WHERE Done_At >= @mes_ini AND Done_At < @mes_fin AND Status = 'Delivered' AND IFNULL(Contacto__c, '') != ''
+),
+sms AS (SELECT * FROM sms_mes WHERE dia BETWEEN @desde AND @hasta),
+intra AS (
+  SELECT i.Contacto__c AS cli, i.NombreCompleto AS nombre, IFNULL(i.Operado_Por__c, '') AS operador, {grupo_i} AS grupo,
+         SAFE_CAST(SUBSTR(i.Fecha_Ultimo_Pago, 1, 10) AS DATE) AS fecha_pago, i.Valor_ultimo_pago AS valor_pago,
+         i.Recaudo_Mes_Actual AS recaudo_mes
+  FROM `{intradia}` i
+  WHERE i.Contacto__c IN (SELECT DISTINCT cli FROM sms)
+),
+ev AS (
+  SELECT Contacto__c AS cli, IF(UPPER(Canal__c) = '{CANALES["inbound"]}', 'inbound', 'whatsapp') AS tipo,
+         DATETIME(Fecha_Gestion__c, 'America/Bogota') AS ts
+  FROM `{TABLA_GESTIONES}`
+  WHERE Fecha_Gestion__c >= TIMESTAMP(DATETIME(@desde), 'America/Bogota')
+    AND Fecha_Gestion__c < LEAST(TIMESTAMP(DATETIME(@mes_fin), 'America/Bogota'), CURRENT_TIMESTAMP())
+    AND UPPER(Canal__c) IN ('{CANALES["inbound"]}', '{CANALES["whatsapp"]}')
+    AND Contacto__c IN (SELECT DISTINCT cli FROM sms)
+  UNION ALL
+  SELECT cli, 'pago', DATETIME(fecha_pago, TIME '23:59:59')
+  FROM intra WHERE recaudo_mes > 0 AND fecha_pago >= @desde AND fecha_pago < @mes_fin
+),
+-- Cada respuesta va al último SMS del mes anterior a ella.
+atrib AS (
+  SELECT e.cli, e.tipo, e.ts AS ts_ev, s.envio, s.ts AS ts_sms
+  FROM ev e JOIN sms_mes s ON s.cli = e.cli AND s.ts < e.ts
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY e.cli, e.tipo, e.ts ORDER BY s.ts DESC, s.envio DESC) = 1
+),
+resp AS (
+  SELECT cli, envio, ts_sms,
+         COUNTIF(tipo = 'inbound') AS n_inbound, MIN(IF(tipo = 'inbound', ts_ev, NULL)) AS primera_inbound,
+         COUNTIF(tipo = 'whatsapp') AS n_whatsapp, MIN(IF(tipo = 'whatsapp', ts_ev, NULL)) AS primera_whatsapp,
+         COUNTIF(tipo = 'pago') > 0 AS pago
+  FROM atrib GROUP BY cli, envio, ts_sms
+),
+-- Un renglón por cliente × SMS del filtro (un mismo envío puede repetir cliente: se deja uno).
+sms1 AS (
+  SELECT * FROM sms
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY cli, envio, ts ORDER BY clics DESC, telefono) = 1
+),
+pos AS (
+  SELECT s.cli, s.envio, s.campana, s.id_mensaje, s.telefono, s.ts AS ts_sms, s.clics,
+         IFNULL(r.n_inbound, 0) AS n_inbound, r.primera_inbound,
+         IFNULL(r.n_whatsapp, 0) AS n_whatsapp, r.primera_whatsapp, IFNULL(r.pago, FALSE) AS pago,
+         IFNULL(i.grupo, '{SIN_OPERACION}') AS grupo, IFNULL(i.operador, '') AS operador, i.nombre,
+         i.fecha_pago, i.valor_pago
+  FROM sms1 s
+  LEFT JOIN resp r ON r.cli = s.cli AND r.envio = s.envio AND r.ts_sms = s.ts
+  LEFT JOIN intra i ON i.cli = s.cli
+)"""
+
+
+_FILTRO_OP = """
+  AND (@sin_filtro_op OR (grupo IN UNNEST(@op_grupos)) OR (operador IN UNNEST(@op_operadores))
+       OR (@op_sin AND grupo = '{sin}'))
+  AND (@campana = '' OR campana = @campana)""".replace("{sin}", SIN_OPERACION)
+
+
+def _sql_positivos(intradia):
+    return _sql_base(intradia) + f"""
+SELECT cli AS Contacto__c, nombre, telefono, operador, grupo, campana, envio, id_mensaje,
+       REGEXP_EXTRACT(UPPER(id_mensaje), r'-([A-Z]+)\\d*$') AS destino,
+       FORMAT_DATETIME('%Y-%m-%d %H:%M', ts_sms) AS fecha_sms, clics, n_inbound,
+       FORMAT_DATETIME('%Y-%m-%d %H:%M', primera_inbound) AS primera_inbound, n_whatsapp,
+       FORMAT_DATETIME('%Y-%m-%d %H:%M', primera_whatsapp) AS primera_whatsapp, pago,
+       IF(pago, CAST(fecha_pago AS STRING), NULL) AS fecha_pago, IF(pago, valor_pago, NULL) AS valor_pago
+FROM pos
+WHERE (clics > 0 OR n_inbound > 0 OR n_whatsapp > 0 OR pago) {_FILTRO_OP}
+ORDER BY ts_sms DESC, cli"""
+
+
+def _sql_campanas(intradia):
+    """Entregados, clientes y clientes con cada señal por grupo × campaña (para la tabla de performance),
+    más un renglón de total (grupo y campaña NULL) con los clientes sin repetir."""
+    return _sql_base(intradia) + f"""
+SELECT grupo, campana, COUNT(DISTINCT envio) AS envios, COUNT(*) AS entregados, COUNT(DISTINCT cli) AS clientes,
+       COUNT(DISTINCT IF(clics > 0, cli, NULL)) AS clic, COUNT(DISTINCT IF(n_inbound > 0, cli, NULL)) AS inbound,
+       COUNT(DISTINCT IF(n_whatsapp > 0, cli, NULL)) AS whatsapp, COUNT(DISTINCT IF(pago, cli, NULL)) AS pago,
+       COUNT(DISTINCT IF(clics > 0 OR n_inbound > 0 OR n_whatsapp > 0 OR pago, cli, NULL)) AS positivos,
+       STRING_AGG(DISTINCT REGEXP_EXTRACT(UPPER(id_mensaje), r'-([A-Z]+)\\d*$'), ', ') AS destinos
+FROM pos WHERE TRUE {_FILTRO_OP}
+GROUP BY GROUPING SETS ((grupo, campana), ())"""
+
+
+_SQL_FRESCURA = f"SELECT MAX(Done_At) AS ultimo_dia FROM `{TABLA_SMS}` WHERE Done_At >= DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL 10 DAY)"
+_SQL_LISTA_CAMPANAS = f"""
+SELECT {campana_sql('Communication_Name')} AS campana, COUNT(*) AS entregados
+FROM `{TABLA_SMS}` WHERE Done_At BETWEEN @desde AND @hasta AND Status = 'Delivered'
+GROUP BY campana ORDER BY entregados DESC"""
+
+
+def _params(desde, hasta, operacion="", campana=""):
+    grupos, operadores, sin, _ = leer_operacion(operacion)
+    mes_ini = desde.replace(day=1)
+    mes_fin = date(mes_ini.year + (mes_ini.month == 12), mes_ini.month % 12 + 1, 1)
+    return [
+        bigquery.ScalarQueryParameter("desde", "DATE", desde),
+        bigquery.ScalarQueryParameter("hasta", "DATE", hasta),
+        bigquery.ScalarQueryParameter("mes_ini", "DATE", mes_ini),
+        bigquery.ScalarQueryParameter("mes_fin", "DATE", mes_fin),
+        bigquery.ScalarQueryParameter("sin_filtro_op", "BOOL", not (grupos or operadores or sin)),
+        bigquery.ArrayQueryParameter("op_grupos", "STRING", sorted(grupos)),
+        bigquery.ArrayQueryParameter("op_operadores", "STRING", sorted(operadores)),
+        bigquery.ScalarQueryParameter("op_sin", "BOOL", sin),
+        bigquery.ScalarQueryParameter("campana", "STRING", (campana or "").strip()),
+    ]
+
+
+def _con_cache(clave, funcion, refrescar=False):
+    ahora = time.time()
+    with _cache_lock:
+        guardado = _cache.get(clave)
+        if guardado and not refrescar and ahora - guardado[0] < CACHE_SEGUNDOS:
+            return guardado[1]
+    valor = funcion()
+    with _cache_lock:
+        _cache[clave] = (ahora, valor)
+        for k in [k for k, (t, _) in _cache.items() if ahora - t > CACHE_SEGUNDOS]:
+            _cache.pop(k, None)
+    return valor
+
+
+def _consultar(client, desde, hasta, operacion, campana, refrescar=False):
+    validar_fechas(desde, hasta)
+    intradia = _tabla_intradia(desde)
+    params = _params(desde, hasta, operacion, campana)
+
+    def correr():
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_pos = pool.submit(_ejecutar, client, _sql_positivos(intradia), params)
+            f_camp = pool.submit(_ejecutar, client, _sql_campanas(intradia), params)
+            f_lista = pool.submit(_ejecutar, client, _SQL_LISTA_CAMPANAS, params[:2])
+            f_fresca = pool.submit(_ejecutar, client, _SQL_FRESCURA, [])
+            return {"positivos": f_pos.result(), "campanas": f_camp.result(),
+                    "lista_campanas": f_lista.result(), "ultimo_dia": (f_fresca.result() or [{}])[0].get("ultimo_dia")}
+
+    clave = (desde.isoformat(), hasta.isoformat(), operacion or "", campana or "")
+    return _con_cache(clave, correr, refrescar)
+
+
+def senales_de(fila) -> list:
+    return [k for k, ok in (("clic", fila.get("clics")), ("inbound", fila.get("n_inbound")),
+                            ("whatsapp", fila.get("n_whatsapp")), ("pago", fila.get("pago"))) if ok]
+
+
+def _tasa(parte, total):
+    return round(parte / total * 100, 2) if total else 0
+
+
+def resumen(client, desde: date, hasta: date, operacion: str = "", campana: str = "", refrescar: bool = False) -> dict:
+    """Datos de la pestaña: totales, tarjetas por operación, tortas por campaña, tabla por campaña y personas."""
+    datos = _consultar(client, desde, hasta, operacion, campana, refrescar)
+    filas = datos["positivos"]
+    camp = [c for c in datos["campanas"] if c["grupo"] is not None]
+    total = next((c for c in datos["campanas"] if c["grupo"] is None), {})
+    tot = {k: total.get(k) or 0 for k in ("envios", "entregados", "clientes", "positivos")}
+    clientes_pos = {f["Contacto__c"] for f in filas}
+    por_senal = {k: len({f["Contacto__c"] for f in filas if k in senales_de(f)}) for k in SENALES}
+    valor_pagos = sum(f["valor_pago"] or 0 for f in {f["Contacto__c"]: f for f in filas if f["pago"]}.values())
+
+    grupos = {g: {"grupo": g, "total": set(), "clic": set(), "inbound": set(), "whatsapp": set(), "pago": set(),
+                  "campanas": defaultdict(set)} for g in GRUPOS_OPERACION + [SIN_OPERACION]}
+    for f in filas:
+        g = grupos.setdefault(f["grupo"], {"grupo": f["grupo"], "total": set(), "clic": set(), "inbound": set(),
+                                            "whatsapp": set(), "pago": set(), "campanas": defaultdict(set)})
+        g["total"].add(f["Contacto__c"])
+        for s in senales_de(f):
+            g[s].add(f["Contacto__c"])
+        g["campanas"][f["campana"] or "Sin nombre"].add(f["Contacto__c"])
+    salida_grupos = []
+    for g in grupos.values():
+        campanas = sorted(((c, len(v)) for c, v in g["campanas"].items()), key=lambda x: -x[1])
+        salida_grupos.append({"grupo": g["grupo"], "total": len(g["total"]),
+                              **{s: len(g[s]) for s in SENALES},
+                              "por_campana": [{"campana": c, "total": n} for c, n in campanas]})
+
+    tabla_campanas = sorted(
+        [{**c, "tasa": _tasa(c["positivos"], c["clientes"])} for c in camp], key=lambda c: -(c["entregados"] or 0))
+
+    personas = _personas(filas)
+    return {
+        "desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion, "campana": campana,
+        "ultimo_dia": datos["ultimo_dia"], "senales": {k: v[0] for k, v in SENALES.items()},
+        "totales": {**tot, "clientes_positivos": len(clientes_pos), "valor_pagos": valor_pagos, **{f"cli_{k}": v for k, v in por_senal.items()}},
+        "grupos": salida_grupos, "sin_operacion": SIN_OPERACION, "campanas": tabla_campanas,
+        "lista_campanas": [c["campana"] for c in datos["lista_campanas"] if c["campana"]],
+        "personas": personas[:MAX_PERSONAS], "total_personas": len(personas), "max": MAX_PERSONAS,
+    }
+
+
+def _personas(filas) -> list:
+    """Un renglón por cliente × SMS positivo, con sus señales en texto."""
+    return [{**f, "senales": [SENALES[s][0] for s in senales_de(f)]} for f in filas]
+
+
+COLUMNAS_EXCEL = {
+    "Contacto__c": "Contacto__c", "nombre": "Nombre", "telefono": "Teléfono (SMS)", "operador": "Operador",
+    "grupo": "Grupo de operación", "campana": "Campaña", "envio": "Envío (Infobip)", "id_mensaje": "Id Mensaje",
+    "destino": "Destino del link", "fecha_sms": "Fecha y hora del SMS", "senales_txt": "Señales",
+    "clics": "Clics", "n_inbound": "Llamadas inbound", "primera_inbound": "Primera llamada inbound",
+    "n_whatsapp": "WhatsApp recibidos", "primera_whatsapp": "Primer WhatsApp",
+    "fecha_pago": "Fecha último pago", "valor_pago": "Valor último pago",
+}
+
+
+def excel(client, desde: date, hasta: date, operacion: str = "", campana: str = "") -> tuple:
+    """(bytes, nombre) del Excel: Resumen, Positivos (cliente × SMS) y Por campaña."""
+    import pandas as pd
+
+    d = resumen(client, desde, hasta, operacion, campana)
+    filas = _consultar(client, desde, hasta, operacion, campana)["positivos"]
+    df = pd.DataFrame([{**f, "senales_txt": ", ".join(SENALES[s][0] for s in senales_de(f))} for f in filas],
+                      columns=list(COLUMNAS_EXCEL)).rename(columns=COLUMNAS_EXCEL)
+    df["Grupo de operación"] = df["Grupo de operación"].replace(SIN_OPERACION, "Sin operación")
+    t = d["totales"]
+    resumen_df = pd.DataFrame(
+        [("SMS desde", d["desde"]), ("SMS hasta", d["hasta"]), ("Operación", operacion or "Todas"),
+         ("Campaña", campana or "Todas"), ("Datos de SMS hasta", d["ultimo_dia"] or "—"), ("", ""),
+         ("SMS entregados", t["entregados"]), ("Clientes positivos", t["clientes_positivos"])]
+        + [(f"  {SENALES[k][0]}", t[f"cli_{k}"]) for k in SENALES]
+        + [("Valor último pago (clientes que pagaron)", t["valor_pagos"]), ("", "")]
+        + [(SENALES[k][0], SENALES[k][1]) for k in SENALES]
+        + [("Regla", "La respuesta cuenta solo en el mismo mes del SMS y se le asigna al último SMS que el cliente "
+                     "recibió antes de responder. Solo SMS entregados. Operación = intradía del cliente.")],
+        columns=["Dato", "Valor"])
+    cols_camp = {"grupo": "Grupo de operación", "campana": "Campaña", "envios": "Envíos", "entregados": "SMS entregados",
+                 "clientes": "Clientes", "positivos": "Clientes positivos", "tasa": "% positivos",
+                 "clic": "Clic", "inbound": "Inbound", "whatsapp": "WhatsApp", "pago": "Pago", "destinos": "Destinos del link"}
+    camp_df = pd.DataFrame(d["campanas"], columns=list(cols_camp)).rename(columns=cols_camp)
+    camp_df["Grupo de operación"] = camp_df["Grupo de operación"].replace(SIN_OPERACION, "Sin operación")
+    bio = io.BytesIO()
+    with pd.ExcelWriter(bio, engine="openpyxl") as w:
+        resumen_df.to_excel(w, sheet_name="Resumen", index=False)
+        df.to_excel(w, sheet_name="Positivos", index=False)
+        camp_df.to_excel(w, sheet_name="Por campaña", index=False)
+    sufijo = ""
+    if operacion:
+        sufijo = "_" + operacion.replace("G:", "").replace("O:", "").replace(",", "-").lower()
+    return bio.getvalue(), f"positivos_sms_{desde:%Y%m%d}_{hasta:%Y%m%d}{sufijo}.xlsx"
