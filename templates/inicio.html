@@ -127,12 +127,10 @@
       <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
     </a>
     {% endif %}
-    {# Email: mapeada sin cifras hasta definir qué mostrar del tablero de email. #}
     {% if puede_ver('/email/dashboard') %}
     <a class="ini-canal email" id="c-email" href="/email/dashboard">
       <div class="cab"><span class="chip"><i class="fas fa-envelope"></i></span><span class="nombre">Email</span><span class="ir">Tablero →</span></div>
-      <div style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:var(--sp-1);color:var(--text-3);font-size:var(--fs-sm);text-align:center">
-        <i class="fas fa-person-digging" style="font-size:var(--fs-lg)"></i>En construcción<span style="font-size:var(--fs-xs)">El resumen de email llega aquí cuando esté listo</span></div>
+      <div class="cuerpo omnic-cargando" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--text-3);font-size:var(--fs-sm)">Consultando…</div>
     </a>
     {% endif %}
   </section>
@@ -229,6 +227,22 @@
       <div class="linea"><b>${nf(t.contestados)}</b> contestados de ${nf(t.marcados)} marcados</div>
       <div class="linea">Positivos IVR <b>${nf(t.positivos_ivr)}</b> · ${nf(t.campanas)} campañas</div>
       <div class="nota">Última llamada ${esc(String(d.ultima_llamada || '–').slice(11, 16) || '–')}</div>`;
+  });
+
+  // Email: respuestas positivas del mes (tablero de email con su filtro por defecto, "Este mes").
+  pintar('c-email', async () => {
+    const d = await json('/api/email/dashboard');
+    const t = d.total || {}, v = (d.variacion || {}).positivas, pa = d.periodo_anterior || {};
+    const tasa = +t.tasa_positiva || 0;
+    const ult = (d.frescura || {}).ultimo_envio || '';
+    if (!t.entregados) return `<div class="lbl">Respuestas positivas del mes</div><div class="val">–</div>
+      <div class="linea">Sin envíos cargados este mes</div>
+      <div class="nota">${ult ? `Último envío cargado ${esc(ult.slice(8, 10))}/${esc(ult.slice(5, 7))}` : ''}</div>`;
+    return `<div class="lbl">Respuestas positivas del mes</div><div class="val">${nf(t.positivas)}</div>
+      <div class="linea">${v && v.relativa != null ? delta(v.relativa / 100, `vs ${esc(pa.nombre || 'periodo anterior')}`) : ''}</div>
+      <div class="linea"><b>${nf(tasa, tasa > 0 && tasa < 1 ? 3 : 1)} %</b> de ${nf(t.entregados)} entregados</div>
+      <div class="linea">Acuerdos <b>${nf(t.acuerdos)}</b> · pagos <b>${nf(t.pagos)}</b></div>
+      <div class="nota">Último envío cargado ${ult ? esc(`${ult.slice(8, 10)}/${ult.slice(5, 7)} ${ult.slice(11, 16)}`) : '–'}</div>`;
   });
 
   // El mes: cada cuadro contra el mes anterior y el mejor mes del año al mismo punto del mes.
