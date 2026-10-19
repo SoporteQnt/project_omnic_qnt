@@ -4,7 +4,10 @@ positivos_sms.py — SMS › Positivos (issue #55).
 Un SMS es positivo cuando, después de recibirlo, el cliente responde:
   - clic: hizo clic en el link del SMS (Clicks > 0 en Mensajeria.Mensajeria_SMS;
     el clic es de ese mismo SMS).
-  - inbound: llamó (Gestion_Oportunidad__c, Canal__c = 'LLAMADA INBOUND').
+  - inbound: llamó a la línea (QNT_Comercial.inbound_qnt, skill 9057 opción 1:
+    llamadas entrantes reales, una fila por llamada, con contacto_c; ~1.000 al
+    mes). No se usa Gestion_Oportunidad__c 'LLAMADA INBOUND': ~60 mil al mes y
+    el 63 % son 'NO CONTESTA'/'BUZÓN', no son llamadas del cliente.
   - whatsapp: escribió por WhatsApp (Gestion_Oportunidad__c, Canal__c =
     'WHATSAPP INBOUND'; el canal está apagado desde octubre de 2026, por eso
     trae pocos).
@@ -50,14 +53,16 @@ P = "capable-arbor-209819"
 COLOMBIA_TZ = pytz.timezone("America/Bogota")
 TABLA_SMS = f"{P}.Mensajeria.Mensajeria_SMS"
 TABLA_GESTIONES = f"{P}.SalesForce.Gestion_Oportunidad__c"
+TABLA_INBOUND = f"{P}.QNT_Comercial.inbound_qnt"  # vista; fecha_llamada / hora_llamada en hora Colombia
+INBOUND_SKILL, INBOUND_OPCION = "9057", "1"  # línea de clientes (definido por jcdelgadillo 19/10/2026)
 
 SENALES = {  # clave → (nombre, descripción)
     "clic": ("Clic en el link", "Hizo clic en el link de un SMS de landing (LAN/LAND/DIAG)"),
-    "inbound": ("Llamada inbound", "Llamó después de un SMS PBX (gestión LLAMADA INBOUND)"),
+    "inbound": ("Llamada inbound", "Llamó a la línea después de un SMS PBX (inbound_qnt, skill 9057 opción 1)"),
     "whatsapp": ("WhatsApp", "Escribió por WhatsApp después de un SMS WS (gestión WHATSAPP INBOUND)"),
     "pago": ("Pago", "Pagó después de un SMS PAG (intradía: Fecha_Ultimo_Pago y Recaudo_Mes_Actual)"),
 }
-CANALES = {"inbound": "LLAMADA INBOUND", "whatsapp": "WHATSAPP INBOUND"}
+CANALES = {"whatsapp": "WHATSAPP INBOUND"}
 DESTINO_DE = {"inbound": "PBX", "whatsapp": "WS", "pago": "PAG"}  # respuesta → destino del SMS que la cuenta
 DESTINOS_LANDING = ("LAN", "LAND", "DIAG")  # el clic solo cuenta en estos (es el link de ese mismo SMS)
 _LANDING_SQL = ", ".join(f"'{d}'" for d in DESTINOS_LANDING)
@@ -128,12 +133,18 @@ intra AS (
   WHERE i.Contacto__c IN (SELECT DISTINCT cli FROM sms)
 ),
 ev AS (
-  SELECT Contacto__c AS cli, IF(UPPER(Canal__c) = '{CANALES["inbound"]}', 'inbound', 'whatsapp') AS tipo,
-         DATETIME(Fecha_Gestion__c, 'America/Bogota') AS ts
+  SELECT contacto_c AS cli, 'inbound' AS tipo,
+         SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', CONCAT(fecha_llamada, ' ', hora_llamada)) AS ts
+  FROM (SELECT DISTINCT id_llamada, contacto_c, fecha_llamada, hora_llamada FROM `{TABLA_INBOUND}`
+        WHERE fecha_llamada >= CAST(@desde AS STRING) AND fecha_llamada < CAST(@mes_fin AS STRING)
+          AND skill = '{INBOUND_SKILL}' AND opcion = '{INBOUND_OPCION}'
+          AND contacto_c IN (SELECT DISTINCT cli FROM sms))
+  UNION ALL
+  SELECT Contacto__c, 'whatsapp', DATETIME(Fecha_Gestion__c, 'America/Bogota')
   FROM `{TABLA_GESTIONES}`
   WHERE Fecha_Gestion__c >= TIMESTAMP(DATETIME(@desde), 'America/Bogota')
     AND Fecha_Gestion__c < LEAST(TIMESTAMP(DATETIME(@mes_fin), 'America/Bogota'), CURRENT_TIMESTAMP())
-    AND UPPER(Canal__c) IN ('{CANALES["inbound"]}', '{CANALES["whatsapp"]}')
+    AND UPPER(Canal__c) = '{CANALES["whatsapp"]}'
     AND Contacto__c IN (SELECT DISTINCT cli FROM sms)
   UNION ALL
   SELECT cli, 'pago', DATETIME(fecha_pago, TIME '23:59:59')
