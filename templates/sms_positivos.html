@@ -108,7 +108,8 @@
   <div class="card-body">
     <div class="pos-tortas" id="spTortas"><span class="text-muted small">Cargando…</span></div>
     <p class="text-muted small mt-3 mb-0">
-      Cada campaña es una tajada (nombre del envío sin la fecha). En cada torta, sus 8 campañas más grandes llevan color
+      Cada campaña es una tajada (nombre del envío sin la fecha). El centro son los clientes sin repetir; un cliente
+      que respondió a SMS de dos campañas cuenta en las dos tajadas. En cada torta, sus 8 campañas más grandes llevan color
       y las demás van en gris, también con su fila en la tabla.
     </p>
   </div>
@@ -161,7 +162,7 @@
   const COLORES = { DIGITAL: '#1570ef', SATELITES: '#6938ef', MANTENIMIENTO: '#039855', RBK: '#dc6803',
                     MONTOS_ALTOS: '#3e4784', OTRO: '#c11574', SIN: '#667085' };
   const BADGE = { 'Clic en el link': 'badge-info', 'Llamada inbound': 'badge-primary', 'WhatsApp': 'badge-success', 'Pago': 'badge-warning' };
-  let personas = [], sinOperacion = 'SIN', senales = {};
+  let personas = [], totalPersonas = 0, sinOperacion = 'SIN', senales = {};
   const nombreGrupo = g => g === sinOperacion ? 'Sin operación' : String(g || '').replace(/_/g, ' ');
   const filtroGrupo = g => g === sinOperacion ? 'SIN' : `G:${g}`;
 
@@ -223,7 +224,7 @@
     if (!conDatos.length) { cont.innerHTML = '<span class="text-muted small">Sin positivos con estos filtros.</span>'; return; }
     const R = 80, RI = 50;
     const pctTexto = (n, t) => { const p = n / t * 100; return p > 0 && p < 1 ? '<1%' : p.toFixed(0) + '%'; };
-    cont.innerHTML = conDatos.map(({ grupo, por_campana: filas }) => {
+    cont.innerHTML = conDatos.map(({ grupo, por_campana: filas, total: clientes }) => {
       const nombre = nombreGrupo(grupo);
       const total = filas.reduce((s, f) => s + f.total, 0);
       let a = 0;
@@ -237,8 +238,8 @@
         <td class="cifra">${fmt(f.total)} · ${escapar(pctTexto(f.total, total))}</td></tr>`).join('');
       return `<div class="pos-torta" style="--c:${COLORES[grupo] || '#667085'}"><h4>${escapar(nombre)}</h4>
         <svg width="${R * 2}" height="${R * 2}" viewBox="${-R} ${-R} ${R * 2} ${R * 2}" role="img" aria-label="Positivos de ${escapar(nombre)} por campaña">
-          ${tajadas}<text class="centro-num" text-anchor="middle" y="4">${fmt(total)}</text>
-          <text class="centro-txt" text-anchor="middle" y="20">positivos</text></svg>
+          ${tajadas}<text class="centro-num" text-anchor="middle" y="4">${fmt(clientes)}</text>
+          <text class="centro-txt" text-anchor="middle" y="20">clientes</text></svg>
         <div class="tabla-cargues"><table>${tabla}</table></div></div>`;
     }).join('');
   }
@@ -266,7 +267,8 @@
   function pintarPersonas() {
     const senal = $('spSenal').value;
     const filas = personas.filter(f => !senal || f.senales.includes(senal));
-    $('spPersonas').textContent = `${fmt(filas.length)} renglones`;
+    const deMas = !senal && totalPersonas > personas.length ? ` (de ${fmt(totalPersonas)}; el Excel trae todos)` : '';
+    $('spPersonas').textContent = `${fmt(filas.length)} renglones${deMas}`;
     $('tPersonas').innerHTML = filas.map(f => `<tr>
         <td class="text-nowrap">${escapar(f.fecha_sms || '—')}</td>
         <td><strong>${escapar(f.nombre || '—')}</strong><div class="small text-muted">${escapar(f.Contacto__c)}</div></td>
@@ -285,6 +287,7 @@
     sinOperacion = d.sin_operacion || 'SIN';
     senales = d.senales || {};
     personas = d.personas || [];
+    totalPersonas = d.total_personas || 0;
     $('spTotal').textContent = `${fmt(d.totales.clientes_positivos)} clientes`;
     $('spMax').textContent = fmt(d.max);
     const elegida = $('spSenal').value;
