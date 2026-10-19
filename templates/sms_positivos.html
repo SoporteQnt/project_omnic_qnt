@@ -73,9 +73,9 @@
       <button type="button" class="btn btn-primary" id="spConsultar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
     </div>
     <div class="mt-2 small text-muted">
-      Un positivo es un cliente que, después de recibir el SMS, hizo clic en el link o respondió por el canal al que
-      apuntaba el SMS (destino del Id Mensaje): llamó si era PBX, escribió por WhatsApp si era WS o pagó si era PAG.
-      El clic cuenta en cualquier SMS. La respuesta cuenta solo si es del mismo mes del SMS, y si recibió varios SMS de
+      Un positivo es un cliente que, después de recibir el SMS, respondió por el canal al que apuntaba (destino del
+      Id Mensaje): llamó si era PBX, escribió por WhatsApp si era WS, pagó si era PAG o hizo clic si era landing
+      (LAN/LAND/DIAG). La respuesta cuenta solo si es del mismo mes del SMS, y si recibió varios SMS de
       ese destino antes de responder se le asigna al último. Las fechas deben estar dentro de un mismo mes.
     </div>
     <div id="spEstado" class="text-muted mt-2 small"></div>
@@ -84,7 +84,7 @@
 
 <div class="sp-kpis franja-kpis">
   <div class="sp-kpi"><div class="l">Clientes positivos</div><div class="v" id="kPos">—</div><div class="s" id="kPosSub"></div></div>
-  <div class="sp-kpi"><div class="l">Clic en el link</div><div class="v" id="kClic">—</div><div class="s" id="kClicSub"></div></div>
+  <div class="sp-kpi"><div class="l">Clic en el link · SMS landing</div><div class="v" id="kClic">—</div><div class="s" id="kClicSub"></div></div>
   <div class="sp-kpi"><div class="l">Llamada inbound · SMS PBX</div><div class="v" id="kInbound">—</div><div class="s" id="kInboundSub"></div></div>
   <div class="sp-kpi"><div class="l">WhatsApp · SMS WS</div><div class="v" id="kWhatsapp">—</div><div class="s" id="kWhatsappSub"></div></div>
   <div class="sp-kpi"><div class="l">Pagaron · SMS PAG</div><div class="v" id="kPago">—</div><div class="s" id="kPagoSub"></div></div>
@@ -128,7 +128,7 @@
       </table>
     </div>
     <div class="small text-muted mt-2">% positivos = clientes positivos ÷ clientes que recibieron esa campaña. Destino = sufijo
-      del Id Mensaje (PBX llamada, WS WhatsApp, PAG pagos, LAN portal): solo cuenta la respuesta de su destino, más el clic.</div>
+      del Id Mensaje (PBX llamada, WS WhatsApp, PAG pagos, LAN portal): solo cuenta la respuesta de su destino (el clic, solo en landing).</div>
   </div>
 </div>
 
@@ -162,7 +162,7 @@
   // Mismos colores por operación que Marcador › Positivos y Email › Positivos.
   const COLORES = { DIGITAL: '#1570ef', SATELITES: '#6938ef', MANTENIMIENTO: '#039855', RBK: '#dc6803',
                     MONTOS_ALTOS: '#3e4784', OTRO: '#c11574', SIN: '#667085' };
-  const DESTINO = { inbound: 'PBX', whatsapp: 'WS', pago: 'PAG' };
+  const DESTINO = { clic: 'landing', inbound: 'PBX', whatsapp: 'WS', pago: 'PAG' };
   const BADGE = { 'Clic en el link': 'badge-info', 'Llamada inbound': 'badge-primary', 'WhatsApp': 'badge-success', 'Pago': 'badge-warning' };
   let personas = [], totalPersonas = 0, sinOperacion = 'SIN', senales = {};
   const nombreGrupo = g => g === sinOperacion ? 'Sin operación' : String(g || '').replace(/_/g, ' ');
@@ -195,7 +195,7 @@
     [['clic', 'kClic'], ['inbound', 'kInbound'], ['whatsapp', 'kWhatsapp'], ['pago', 'kPago']].forEach(([k, id]) => {
       $(id).textContent = fmt(t[`cli_${k}`]);
       const base = (t.base || {})[k] || 0;
-      $(id + 'Sub').textContent = `${pct(t[`cli_${k}`], base)} de ${fmt(base)} clientes con SMS ${k === 'clic' ? '' : DESTINO[k]}`;
+      $(id + 'Sub').textContent = `${pct(t[`cli_${k}`], base)} de ${fmt(base)} clientes con SMS ${DESTINO[k]}`;
     });
     $('kWhatsappSub').textContent += ' · canal apagado desde octubre';
     $('kPagoSub').textContent += ` · ${plata(t.valor_pagos)} en su último pago`;
