@@ -1,5 +1,5 @@
 {% extends "contacto/base.html" %}
-{# Acuerdos, en pestañas: Resumen · Operaciones · Canales · Flujos · Perfil del cliente.
+{# Acuerdos, en pestañas: Resumen · Operaciones · Por hora · Canales · Flujos · Perfil del cliente.
    Datos: /api/acuerdos (acuerdos.py), que lee siempre las tablas Temporal.Omnic_Acuerdos*.
    Canales, flujos y cuartiles van por operación (botones de color). Los operadores que ya
    no están en la intradía de hoy van aparte y no se comparan con el mes anterior.
@@ -55,6 +55,9 @@
 .ct details.notas { font-size: 12.5px; color: var(--ink-3); }
 .ct details.notas summary { cursor: pointer; color: var(--ink-2); font-weight: var(--fw-medium); }
 .ct .vacio { padding: 20px; color: var(--ink-3); text-align: center; }
+/* Tablas por hora: muchas columnas, celdas angostas */
+.ct table.horas th, .ct table.horas td { padding-left: 4px; padding-right: 4px; }
+.ct table.horas td.heat { min-width: 36px; }
 </style>
 {% endblock %}
 
@@ -76,12 +79,13 @@
 (() => {
 const { nf, pct, esc, moneyM, nombreMes, mesCorto, fecha, delta } = CT;
 const $ = id => document.getElementById(id);
-const TABS = [['resumen', 'fa-gauge-high', 'Resumen'], ['operaciones', 'fa-sitemap', 'Operaciones'],
+const TABS = [['resumen', 'fa-gauge-high', 'Resumen'], ['operaciones', 'fa-sitemap', 'Operaciones'], ['hora', 'fa-clock', 'Por hora'],
               ['canales', 'fa-route', 'Canales'], ['flujos', 'fa-ranking-star', 'Flujos'], ['perfil', 'fa-user-gear', 'Perfil del cliente']];
 const COLOR_CANAL = { SMS: CT.C.s1, Robot: CT.C.s7, IVR: CT.C.s2, Predictivo: CT.C.s3, Email: CT.C.s4, Asesor: CT.C.s5 };
 const leer = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 let D = null, mes = '', grupo = '', operador = '', tab = leer('acuerdos_tab') || 'resumen', opSel = '', vista = 'auto';
+let dia = '', modoHora = leer('acuerdos_modo_hora') || 'dia_habil';
 let graficas = [], sondeo = null, abiertos = new Set();
 const colorGrupo = g => CT.GRUPO[g] || (g === 'REBANCARIZACION' ? CT.C.tinta : CT.C.gris);
 const nomGrupo = g => g === 'REBANCARIZACION' ? 'Rebancarización' : g;
@@ -89,7 +93,7 @@ const nomGrupo = g => g === 'REBANCARIZACION' ? 'Rebancarización' : g;
 async function cargar() {
   if (!D) $('app').innerHTML = '<p class="estado">Leyendo las tablas de acuerdos…</p>';
   try {
-    const d = await CT.cargar('/api/acuerdos', { mes, grupo, operador });
+    const d = await CT.cargar('/api/acuerdos', { mes, grupo, operador, dia });
     if (d.sin_datos) { $('app').innerHTML = `<p class="estado">${esc(d.mensaje)}</p>`; pintarFresco(d); seguirEstado(d.estado); return; }
     D = d;
     if (D.grupo && !grupo) grupo = D.grupo;  // eligió un operador: queda su operación
@@ -254,6 +258,83 @@ function activarOperaciones() {
   }));
 }
 
+/* ---------- Por hora ---------- */
+const COLOR_SERIE = { actual: CT.C.s1, anterior_mismo: CT.C.tinta, anterior: CT.C.gris, mejor: CT.C.s4 };
+const DIAS_TXT = { '': 'Todos los días', semana: 'Lunes a viernes', sabado: 'Sábados' };
+const hh = h => String(h).padStart(2, '0') + '\u00a0h';
+const nomSerie = s => nombreMes(s.mes)
+  + ((s.clave === 'actual' && D.por_hora.mismo_dia_anterior) || s.clave === 'anterior_mismo' ? ' al ' + fecha(s.hasta) : '')
+  + (s.es_mejor || s.clave === 'mejor' ? ' (mejor mes)' : '');
+// Valor de una serie en una hora: total o promedio por día hábil (así se comparan meses de distinto largo).
+const valHora = (s, i) => modoHora === 'total' ? s.horas[i] : (s.dias ? s.horas[i] / s.dias : null);
+const fmtHora = v => v == null ? '–' : (modoHora === 'total' ? nf(v) : nf(v, 1));
+
+function tabHora() {
+  const H = D.por_hora, S = H.series, act = S[0];
+  const horas = []; for (let i = H.hora_min; i <= H.hora_max; i++) horas.push(i);
+  const comp = S.find(s => s.clave === 'anterior_mismo') || S.find(s => s.clave === 'anterior');
+  const b = (grupoSeg, k, t, sel) => `<button type="button" data-${grupoSeg}="${k}" aria-pressed="${sel === k}">${t}</button>`;
+  const controles = `<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+    <div class="seg" id="seg-modo">${b('m', 'dia_habil', 'Promedio por día hábil', modoHora)}${b('m', 'total', 'Total del mes', modoHora)}</div>
+    <div class="seg" id="seg-dia">${b('d', '', 'Todos los días', dia)}${b('d', 'semana', 'Lunes a viernes', dia)}${b('d', 'sabado', 'Sábados', dia)}</div></div>`;
+  const franja = (s, i) => s && s.franjas[i] ? s.franjas[i].pct : null;
+  const kpisHora = `<div class="kpis">
+    <div class="panel kpi hero"><div class="lbl"><i class="fas fa-clock ic"></i>Hora con más acuerdos · ${esc(nombreMes(act.mes))}</div>
+      <div class="val num">${act.pico != null ? hh(act.pico) : '–'}</div>
+      <div class="foot">${act.pico != null ? nf(act.horas[act.pico]) + ' acuerdos' : ''}${comp && comp.pico != null ? ` · en ${esc(nombreMes(comp.mes).split(' ')[0].toLowerCase())} fue a las ${hh(comp.pico)}` : ''}</div></div>
+    ${act.franjas.map((f, i) => `<div class="panel kpi"><div class="lbl"><i class="fas fa-${['sun', 'utensils', 'moon'][i]} ic"></i>${esc(f.franja)}</div>
+      <div class="val num">${pct(f.pct, 0)}</div>
+      <div class="foot">de los acuerdos${comp ? ` · ${pct(franja(comp, i), 0)} en ${esc(nombreMes(comp.mes).split(' ')[0].toLowerCase())}` : ''}</div></div>`).join('')}
+  </div>`;
+  const maxT = Math.max(...S.flatMap(s => horas.map(i => valHora(s, i) || 0)), 1);
+  const tablaSeries = `<div class="tbl-wrap"><table class="horas"><thead><tr><th class="izq">Mes</th><th>Días hábiles</th>${horas.map(i => `<th>${hh(i)}</th>`).join('')}<th>Total</th></tr></thead><tbody>
+    ${S.map(s => `<tr><td class="izq"><i class="sw" style="background:${COLOR_SERIE[s.clave]};display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px"></i>${esc(nomSerie(s))}</td>
+      <td>${nf(s.dias)}</td>${horas.map(i => heat(valHora(s, i), maxT, fmtHora(valHora(s, i)))).join('')}
+      <td><b>${fmtHora(modoHora === 'total' ? s.acuerdos - s.sin_hora : (s.dias ? (s.acuerdos - s.sin_hora) / s.dias : null))}</b></td></tr>`).join('')}
+    </tbody></table></div>`;
+  const filasMapa = H.mapa.map(f => {
+    const max = Math.max(...f.horas, 1);
+    return `<tr class="${H.mapa_por === 'grupo' ? 'fila-op' : ''}" data-g="${esc(f.nombre)}" ${H.mapa_por === 'grupo' ? 'style="cursor:pointer" title="Ver sus operadores"' : ''}>
+      <td class="izq"><i class="sw" style="background:${colorGrupo(f.grupo)};display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px"></i>${esc(H.mapa_por === 'grupo' ? nomGrupo(f.nombre) : f.nombre)}</td>
+      ${horas.map(i => heat(f.horas[i] || null, max, f.horas[i] ? nf(f.horas[i]) : '')).join('')}
+      <td><b>${nf(f.total)}</b></td><td>${nf(f.anterior)}</td><td>${delta(f.var)}</td><td>${hh(f.pico)}</td></tr>`;
+  }).join('');
+  const sinHora = S.reduce((n, s) => n + s.sin_hora, 0);
+  return `<p class="tab-intro">A qué hora se hacen los acuerdos (hora en que se creó el acuerdo en SalesForce, hora de Colombia). ${esc(nombreMes(H.mes))}
+      contra ${H.mismo_dia_anterior ? `${esc(nombreMes(H.mes_anterior))} al mismo día hábil (${fecha(H.mismo_dia_anterior)}) y completo` : esc(nombreMes(H.mes_anterior))}${H.mejor_mes ? ` y el mejor mes del año (${esc(nombreMes(H.mejor_mes))})` : ''}.
+      ${grupo ? '' : 'Usa los filtros de Operación y Operador de arriba, o haz clic en una operación del mapa.'}${!mes ? ' Para ver otro mes, elígelo en Periodo.' : ''}</p>
+    ${controles}${kpisHora}
+    ${panel('fa-chart-line', 'Acuerdos por hora', `${modoHora === 'total' ? 'Total del mes' : 'Promedio por día hábil'} · ${esc(DIAS_TXT[dia])}${grupo ? ' · ' + esc(nomGrupo(grupo)) : ''}${operador ? ' · ' + esc(operador) : ''}`,
+      `<div class="chart"><canvas id="g-horas"></canvas></div>${tablaSeries}`)}
+    ${panel('fa-table-cells', `${H.mapa_por === 'grupo' ? 'Operaciones' : 'Operadores'} por hora · ${esc(nombreMes(H.mes))}`,
+      `Acuerdos del mes; el color va por fila (la hora más fuerte de cada ${H.mapa_por === 'grupo' ? 'operación' : 'operador'}) · Var. contra ${esc(nombreMes(H.mes_anterior))}${H.mismo_dia_anterior ? ' al mismo día hábil' : ''}`,
+      H.mapa.length ? `<div class="tbl-wrap"><table class="horas"><thead><tr><th class="izq">${H.mapa_por === 'grupo' ? 'Operación' : 'Operador'}</th>${horas.map(i => `<th>${hh(i)}</th>`).join('')}
+        <th>Total</th><th>${esc(mesCorto(H.mes_anterior))}</th><th>Var.</th><th>Pico</th></tr></thead><tbody>${filasMapa}</tbody></table></div>` : '<div class="vacio">Sin acuerdos en este mes.</div>')}
+    ${sinHora ? `<p class="note">${nf(sinHora)} acuerdos no traen hora y no salen en las horas.</p>` : ''}`;
+}
+
+function dibujarHora() {
+  const H = D.por_hora, horas = [];
+  for (let i = H.hora_min; i <= H.hora_max; i++) horas.push(i);
+  // Barras = el mes elegido; líneas = los meses con que se compara (el anterior completo solo en la tabla si hay corte al mismo día).
+  const series = H.series.filter(s => !(s.clave === 'anterior' && H.series.some(x => x.clave === 'anterior_mismo')));
+  graficas.push(new Chart($('g-horas'), {
+    data: { labels: horas.map(hh), datasets: series.map(s => s.clave === 'actual'
+      ? { type: 'bar', label: nomSerie(s), data: horas.map(i => valHora(s, i)), backgroundColor: COLOR_SERIE.actual, borderRadius: 3, order: 2 }
+      : { type: 'line', label: nomSerie(s), data: horas.map(i => valHora(s, i)), borderColor: COLOR_SERIE[s.clave], backgroundColor: COLOR_SERIE[s.clave],
+          borderWidth: 2, pointRadius: 3, tension: .25, borderDash: s.clave === 'anterior' ? [5, 4] : [], order: 1 }) },
+    options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11.5 } } },
+        tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${fmtHora(c.parsed.y)}` } } },
+      scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { callback: v => nf(v) } } } },
+  }));
+  document.querySelectorAll('#seg-modo button').forEach(b => b.addEventListener('click', () => {
+    modoHora = b.dataset.m; guardar('acuerdos_modo_hora', modoHora); pintarTab(); }));
+  document.querySelectorAll('#seg-dia button').forEach(b => b.addEventListener('click', () => { dia = b.dataset.d; cargar(); }));
+  document.querySelectorAll('tr.fila-op').forEach(tr => tr.addEventListener('click', () => {
+    grupo = tr.dataset.g; operador = ''; opSel = grupo; cargar(); }));
+}
+
 /* ---------- Canales ---------- */
 function matrizCanales() {
   const nombres = ['SMS', 'Robot', 'IVR', 'Predictivo', 'Email', 'Asesor'];
@@ -394,10 +475,11 @@ function pintar() {
 
 function pintarTab() {
   graficas.forEach(g => g.destroy()); graficas = [];
-  const html = { resumen: tabResumen, operaciones: tabOperaciones, canales: tabCanales, flujos: tabFlujos, perfil: tabPerfil }[tab] || tabResumen;
+  const html = { resumen: tabResumen, operaciones: tabOperaciones, hora: tabHora, canales: tabCanales, flujos: tabFlujos, perfil: tabPerfil }[tab] || tabResumen;
   $('contenido').innerHTML = html() + notas();
   if (tab === 'resumen') dibujarResumen();
   if (tab === 'operaciones') activarOperaciones();
+  if (tab === 'hora') dibujarHora();
   if (tab === 'canales') activarCanales();
   if (tab === 'flujos' || tab === 'perfil') activarPills();
 }

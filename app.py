@@ -7748,11 +7748,14 @@ def acuerdos_pagina():
 
 @app.route("/api/acuerdos")
 def acuerdos_datos():
-    """?mes=AAAA-MM (vacío = año) &grupo= &operador="""
+    """?mes=AAAA-MM (vacío = año) &grupo= &operador= &dia= (vacío, semana o sabado: solo Por hora)"""
     import acuerdos as _ac
     mes = (request.args.get("mes") or "").strip()
     if mes and not re.fullmatch(r"\d{4}-\d{2}", mes):
         return jsonify({"error": "Mes con formato inválido (AAAA-MM)"}), 400
+    dia = (request.args.get("dia") or "").strip()
+    if dia not in _ac.DIAS_FILTRO:
+        return jsonify({"error": "Día inválido (semana o sabado)"}), 400
     try:
         client = _acuerdos_cliente()
         A, F, O, modificada = _ac.leer(client)
@@ -7761,7 +7764,7 @@ def acuerdos_datos():
                             "mensaje": "Todavía no hay datos: pulsa «Actualizar datos»."})
         hoy = datetime.now(COLOMBIA_TZ).date()
         datos = _ac.datos(A, F, O, hoy, mes, (request.args.get("grupo") or "").strip(),
-                          (request.args.get("operador") or "").strip())
+                          (request.args.get("operador") or "").strip(), dia)
     except Exception as e:
         logger.exception("Error leyendo Acuerdos")
         return jsonify({"error": f"No se pudieron leer los acuerdos: {e}"}), 500
