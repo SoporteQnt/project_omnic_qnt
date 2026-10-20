@@ -124,3 +124,65 @@ def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados
         "validos": len(rows) - invalidos - lista_negra,
         "a_enviar": len(a_cargar),
     }
+
+
+# ─── Cargue por operación ────────────────────────────────────────────────
+# Una sola consulta con clientes de varias operaciones se parte en una campaña
+# por operación, cada una con su skill. La operación sale de Operado_Por__c con
+# la misma regla del informe del marcador (informe_marcador.operacion, llega
+# como parámetro). Satélites y Otros se parten por operador: cada externo
+# (QNT_COBRO, VICBRA, HELLO_BPO...) tiene su propia skill.
+COLUMNA_OPERADOR = "Operado_Por__c"
+CODIGO_OPERACION = {"DIGITAL": "DIG", "RBK": "RBK", "RECAUDO": "REC", "JURIDICO": "JUD", "MANTENIMIENTO": "MAN"}
+POR_OPERADOR = {"SATELITES", "OTROS"}
+ORDEN_OPERACION = ["DIGITAL", "RBK", "JURIDICO", "RECAUDO", "MANTENIMIENTO", "SATELITES", "OTROS"]
+MARCA_OPERACION = "{OP}"
+
+
+def columna_operador(columnas):
+    """La columna Operado_Por__c, sin importar mayúsculas; None si no viene."""
+    return next((c for c in columnas if str(c).lower() == COLUMNA_OPERADOR.lower()), None)
+
+
+def separar_por_operacion(registros, operacion_de):
+    """
+    Grupos de registros para cargar una campaña por operación:
+    [{"clave", "etiqueta", "operacion", "registros": [...]}] en el orden de
+    ORDEN_OPERACION (y por operador dentro de Satélites/Otros).
+      clave: lo que identifica el grupo (la operación, o el operador en Satélites/Otros).
+      etiqueta: lo que va en el nombre de la campaña (DIG, RBK, QNT_COBRO...).
+    Lanza ValueError si los registros no traen Operado_Por__c.
+    """
+    if not registros:
+        return []
+    col = columna_operador(registros[0].keys())
+    if not col:
+        raise ValueError(f"Para separar por operación la base debe traer la columna {COLUMNA_OPERADOR}.")
+    grupos = {}
+    for row in registros:
+        operador = str(row.get(col) or "").strip().upper()
+        operacion = operacion_de(operador)
+        if operacion in POR_OPERADOR:
+            clave = etiqueta = operador or "SIN OPERADOR"
+        else:
+            clave, etiqueta = operacion, CODIGO_OPERACION.get(operacion, operacion)
+        grupo = grupos.setdefault(clave, {"clave": clave, "etiqueta": etiqueta, "operacion": operacion, "registros": []})
+        grupo["registros"].append(row)
+    orden = {o: i for i, o in enumerate(ORDEN_OPERACION)}
+    return sorted(grupos.values(), key=lambda g: (orden.get(g["operacion"], len(orden)), g["clave"]))
+
+
+def nombre_por_operacion(nombre, etiqueta, prefijos=()):
+    """
+    Nombre de la campaña de un grupo. Si el nombre trae {OP}, ahí va la
+    etiqueta; si no, va después del prefijo del tipo (PREDICTIVO, IVR DOBLE
+    VIA...) o al comienzo: "PREDICTIVO ANA V-C-L" + JUD -> "PREDICTIVO JUD ANA V-C-L".
+    """
+    base = " ".join(str(nombre or "").split())
+    if MARCA_OPERACION in base.upper():
+        i = base.upper().index(MARCA_OPERACION)
+        return " ".join((base[:i] + etiqueta + base[i + len(MARCA_OPERACION):]).split())
+    for prefijo in sorted(prefijos, key=len, reverse=True):
+        if base.upper() == prefijo.upper() or base.upper().startswith(prefijo.upper() + " "):
+            return " ".join(f"{base[:len(prefijo)]} {etiqueta} {base[len(prefijo):]}".split())
+    return " ".join(f"{etiqueta} {base}".split())
