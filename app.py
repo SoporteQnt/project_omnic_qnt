@@ -9568,7 +9568,8 @@ def _ivr_calificacion_estaq():
             "operacion": f["operacion"], "grupo": f["tipo"], "mide": f["mide"], "accion": f["accion"],
             "seccion": f["seccion"], "que_hacer": f["que_hacer"], "valor": valor, "referencia": ref,
             "marcados": f["marcados"], "efectivos": f["efectivos"], "acuerdos": f["acuerdos"],
-            "positivos_ivr": f["positivos_ivr"], "activa": f["activa"]}
+            "positivos_ivr": f["positivos_ivr"], "activa": f["activa"],
+            "llamadas": f.get("llamadas") or 0, "desde": f["desde"], "ultima": f["ultima"]}
     return salida, ""
 # EstaQ tarda ~15 s en dar el listado: la acción toma los enlaces del último
 # listado leído con esos filtros (5 min). Un enlace viejo no hace daño: Pausa=N
@@ -9613,7 +9614,7 @@ def ivr_campanas_estaq_pagina():
 def ivr_estaq_campanas():
     """Listado de EstaQ con detalle; marca las campañas creadas desde el aplicativo."""
     from database import IvrCargue
-    from services.estaq_service import EstaqClient, EstaqError
+    from services.estaq_service import EstaqClient, EstaqError, estimar_fin
     try:
         filtros = _ivr_filtros_estaq(request.args)
         campanas = _ivr_listado_estaq(EstaqClient(), filtros, usar_cache=False)
@@ -9630,10 +9631,12 @@ def ivr_estaq_campanas():
     calificacion, aviso = _ivr_calificacion_estaq()
     sin_cal = [c for c in campanas if c["id"] not in calificacion]
     operacion = _ivr_operacion_campanas(sin_cal) if sin_cal else {}
+    ahora = datetime.now(COLOMBIA_TZ)
     salida = []
     for c in campanas:
         cal = calificacion.get(c["id"])
-        salida.append({**c, "aplicativo": c["id"] in del_app, "calificacion": cal,
+        fin = estimar_fin(c, (cal or {}).get("marcados") or 0, (cal or {}).get("desde"), (cal or {}).get("ultima"), ahora)
+        salida.append({**c, "aplicativo": c["id"] in del_app, "calificacion": cal, "fin_estimado": fin,
                        "operacion": ((cal or {}).get("operacion") or operacion.get(c["id"])
                                      or _ivr_operacion_por_nombre(c) or "SIN DATOS")})
     lineas = sum(c["lineas"] or 0 for c in campanas if c["estado"] == "En ejecución")
