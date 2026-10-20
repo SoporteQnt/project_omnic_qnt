@@ -18,6 +18,7 @@ import html
 import io
 import json
 import logging
+import math
 import os
 import re
 from datetime import datetime
@@ -364,6 +365,65 @@ def leer_listado_campanas(pagina: str) -> list:
             },
         })
     return campanas
+
+
+# Fin estimado de una campaña del listado. Mínimos para confiar en el ritmo:
+# con menos marcados o minutos de llamadas, el ritmo de la primera media hora
+# engaña (arranque, cambios de líneas).
+FIN_MIN_MARCADOS = 30
+FIN_MIN_MINUTOS = 10
+HORA_FINAL_DEFECTO = "19:00"
+
+
+def _minuto_del_dia(hhmm: str):
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})(?::\d{2})?", (hhmm or "").strip())
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def estimar_fin(campana: dict, marcados: int, desde: str, ultima: str, ahora: datetime) -> dict:
+    """
+    Cuándo termina de marcar su base una campaña del listado, al ritmo de hoy.
+      campana: fila de leer_listado_campanas (progreso, lineas, estado, horario, fin).
+      marcados, desde, ultima: registros marcados hoy y la primera y última
+        llamada de hoy (HH:MM) según BigQuery (llega ~30 min tarde: por eso el
+        ritmo se mide entre la primera y la última llamada, no hasta ahora).
+      ahora: hora de Colombia (naive o con zona).
+    Faltan = total − marcados del progreso de EstaQ (en vivo). Ritmo = marcados
+    ÷ minutos entre la primera y la última llamada, con las líneas que tuvo.
+    Devuelve {"estado": completa | sin_progreso | sin_ritmo | pausada | hoy | no_alcanza,
+    "faltan", "ritmo" (registros/min), "minutos", "hora" (HH:MM), "hora_final",
+    "lineas_necesarias" (para terminar antes de la hora final; solo no_alcanza)}.
+    Es la primera pasada por la base: los reintentos de no contestados van aparte.
+    """
+    progreso = campana.get("progreso")
+    if not progreso or not progreso[1]:
+        return {"estado": "sin_progreso"}
+    hechos, total = progreso[0] or 0, progreso[1]
+    faltan = max(0, total - hechos)
+    horario = re.findall(r"\d{1,2}:\d{2}", campana.get("horario") or "")
+    hora_final = horario[-1] if len(horario) >= 2 else HORA_FINAL_DEFECTO
+    salida = {"faltan": faltan, "hora_final": hora_final}
+    if not faltan:
+        return {**salida, "estado": "completa"}
+    ini, fin = _minuto_del_dia(desde), _minuto_del_dia(ultima)
+    minutos_ritmo = (fin - ini) if ini is not None and fin is not None else 0
+    if (marcados or 0) < FIN_MIN_MARCADOS or minutos_ritmo < FIN_MIN_MINUTOS:
+        return {**salida, "estado": "sin_ritmo"}
+    ritmo = marcados / minutos_ritmo
+    minutos = faltan / ritmo
+    salida.update(ritmo=round(ritmo, 1), minutos=round(minutos))
+    if campana.get("estado") != "En ejecución":
+        return {**salida, "estado": "pausada"}
+    ahora_min = ahora.hour * 60 + ahora.minute
+    llega = ahora_min + minutos
+    salida["hora"] = f"{int(llega // 60) % 24:02d}:{int(llega % 60):02d}" if llega < 24 * 60 else ""
+    restantes = _minuto_del_dia(hora_final) - ahora_min
+    if restantes > 0 and minutos <= restantes:
+        return {**salida, "estado": "hoy"}
+    lineas = campana.get("lineas") or 0
+    if lineas and restantes > 0:
+        salida["lineas_necesarias"] = math.ceil(lineas * minutos / restantes)
+    return {**salida, "estado": "no_alcanza"}
 
 
 class EstaqClient:

@@ -51,6 +51,7 @@
             <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
               <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="nueva" checked> Crear campaña nueva</label>
               <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="existente"> Cargar a una campaña existente</label>
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="operacion"> <b>Varias campañas por operación</b> (una sola consulta)</label>
             </div>
             <div class="sms-help"><span id="ayudaModo"></span></div>
           </div>
@@ -428,8 +429,12 @@
     const conAudioIVR = tipo === 'doble_via' || tipo === 'triple_via';
     const predictivo = tipo === 'predictivo';
     document.getElementById('ayudaTipo').textContent = AYUDA_TIPO[tipo] || '';
-    document.getElementById('boxPorOperacion').style.display = conCola ? '' : 'none';
-    if (!conCola) document.getElementById('porOperacion').checked = false;
+    // "Varias campañas por operación" no aplica a Audio: si eligen Audio, vuelve a "Crear campaña nueva".
+    if (!conCola && modoOperacion()) {
+      document.querySelector('input[name="modo"][value="nueva"]').checked = true;
+      document.getElementById('porOperacion').checked = false;
+      setTimeout(aplicarModo, 0);
+    }
     document.getElementById('boxCola').style.display = conCola && !porOperacionMarcado() ? '' : 'none';
     document.getElementById('labelCola').textContent = predictivo ? 'Skill (asesores que reciben las llamadas)' : 'Cola destino';
     const colaDestino = document.getElementById('colaDestino');
@@ -535,6 +540,9 @@
 
   function modoExistente() {
     return document.querySelector('input[name="modo"]:checked').value === 'existente';
+  }
+  function modoOperacion() {
+    return document.querySelector('input[name="modo"]:checked').value === 'operacion';
   }
   // Origen de los registros: Excel/CSV o consulta SQL.
   function origenExcel() {
@@ -710,11 +718,19 @@
   const AYUDA_MODO = {
     nueva: 'Crea la campaña en EstaQ. Si subes un Excel (o pones una consulta), también le carga los registros; si no, queda vacía y le cargas datos después.',
     existente: 'Carga los registros del Excel (o de la consulta) a una campaña que ya está en EstaQ.',
+    operacion: 'Pega una sola consulta con Operado_Por__c (todas las operaciones). La app crea una campaña por operación (Digital, RBK, Jurídico, Recaudo, Mantenimiento y cada satélite) con esta misma configuración; solo cambian el nombre y la skill, que eliges en el paso 3. Funciona con Predictivo, Doble vía y Triple vía.',
   };
 
   function aplicarModo() {
     const existente = modoExistente();
-    document.getElementById('ayudaModo').textContent = AYUDA_MODO[existente ? 'existente' : 'nueva'];
+    const porOp = modoOperacion();
+    document.getElementById('ayudaModo').textContent = AYUDA_MODO[existente ? 'existente' : porOp ? 'operacion' : 'nueva'];
+    document.getElementById('porOperacion').checked = porOp;
+    // Audio no tiene skill ni cola: en este modo se pasa a Predictivo.
+    const optAudio = tipoMarcado.querySelector('option[value="audio"]');
+    if (optAudio) optAudio.disabled = porOp;
+    if (porOp && tipoMarcado.value === 'audio') { tipoMarcado.value = 'predictivo'; tipoMarcado.dispatchEvent(new Event('change')); }
+    document.getElementById('boxCola').style.display = tipoMarcado.value !== 'audio' && !porOp ? '' : 'none';
     document.getElementById('notaConsulta').textContent = existente ? '(obligatorio)' : '(opcional)';
     document.getElementById('ayudaSinConsulta').style.display = existente ? 'none' : '';
     document.getElementById('boxExistente').style.display = existente ? '' : 'none';
@@ -757,6 +773,11 @@
   // (al terminar de cargar el script, cuando ya existen todas sus variables).
   setTimeout(() => {
     const p = new URLSearchParams(location.search);
+    if (p.get('modo') === 'operacion') {   // /ivr/campanas?modo=operacion
+      document.querySelector('input[name="modo"][value="operacion"]').checked = true;
+      aplicarModo();
+      return;
+    }
     const id = (p.get('existente') || '').replace(/\D/g, '');
     if (!id) return;
     usarCampanaExistente(id);
