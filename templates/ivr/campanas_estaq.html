@@ -82,10 +82,14 @@
   .eq thead th, .eq tbody td, .eq tbody td * { text-align: left !important; }
   .eq .kpi, .eq .kpi * { text-align: left !important; }
   .eq .kpi .val { margin: 2px 0; }
-  .eq .avance { display: grid; gap: 3px; width: 210px; }
+  .eq .avance { display: grid; gap: 4px; width: 250px; }
+  .eq .avance .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .eq .avance .chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); padding: 1px 8px; border-radius: var(--r-pill);
+                      background: var(--n-100); color: var(--text-2); white-space: nowrap; }
+  .eq .avance .chip i { color: var(--acento, var(--primary-600)); }
   .eq .avance .fila { display: flex; align-items: center; gap: 8px; }
   .eq .avance .fila b { min-width: 38px; }
-  .eq .avance .fin { font-size: var(--fs-xs, 12px); font-weight: 600; color: var(--c, var(--text-2)); }
+  .eq .avance .fin { font-size: var(--fs-xs, 12px); font-weight: 600; color: var(--c, var(--text-2)); line-height: 1.35; }
   .eq .vig { white-space: nowrap; }
   .eq tbody tr td:first-child { box-shadow: inset 4px 0 0 var(--cal, transparent); padding-left: 16px; }
   .eq tbody tr:hover td { background: var(--n-50); }
@@ -336,13 +340,14 @@
     const plural = (n, uno, varios) => n ? `${nf(n)} ${n === 1 ? uno : varios}` : '';
     const extra = [plural(q.efectivos, 'contacto', 'contactos'), plural(q.acuerdos, 'acuerdo', 'acuerdos'),
                    plural(q.positivos_ivr, 'positivo', 'positivos')].filter(Boolean).join(' · ');
-    const marc = q.llamadas ? `<div class="sub num" title="Llamadas hechas hoy (con los reintentos) y registros distintos marcados hoy, según BigQuery (~30 min de retraso)">${nf(q.llamadas)} marcaciones hoy · ${nf(q.marcados)} registros</div>` : '';
+    const marc = q.llamadas ? `<span class="chip num" title="Llamadas hechas hoy (con los reintentos) y registros distintos marcados hoy, según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span>` : '';
     const ag = agentesDe(c);
-    const agTxt = ag ? `<div class="sub num" title="Asesores distintos que recibieron llamadas de esta campaña (BigQuery, aproximado)"><i class="fas fa-headset"></i> ${nf(ag.agentes_30)} agentes últimos 30 min · ${nf(ag.agentes)} hoy</div>` : '';
+    const agTxt = ag ? `<span class="chip num" title="Agentes que recibieron llamadas de esta campaña: últimos 30 min / en el día (BigQuery, aproximado)"><i class="fas fa-headset"></i>${nf(ag.agentes_30)} ${ag.agentes_30 === 1 ? 'agente' : 'agentes'} ahora · ${nf(ag.agentes)} hoy</span>` : '';
+    const chips = marc || agTxt ? `<div class="chips">${marc}${agTxt}</div>` : '';
     const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
       return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
-        <div class="sub num">${nf(h)} de ${nf(t)} registros</div>${marc}${agTxt}${finEstimado(c)}${extra ? `<div class="sub">${extra}</div>` : ''}</div>`; })()
-      : (marc || extra ? `${marc}${extra ? `<div class="sub">${extra}</div>` : ''}` : '<span class="sub">–</span>');
+        <div class="sub num">${nf(h)} de ${nf(t)} registros${q.marcados ? ` · ${nf(q.marcados)} marcados hoy` : ''}</div>${chips}${finEstimado(c)}${extra ? `<div class="sub">${extra}</div>` : ''}</div>`; })()
+      : (chips || extra ? `<div class="avance">${chips}${extra ? `<div class="sub">${extra}</div>` : ''}</div>` : '<span class="sub">–</span>');
     const pausar = c.acciones.pausa_titulo === 'Pausar';
     const colorEst = EST[c.estado] || '#98a3af';
     return `<tr data-id="${esc(c.id)}" style="--cal:${CAL[k].c}">
@@ -401,22 +406,16 @@
     }
   }
 
-  /* ---------- ritmo del día (agentes, llamadas por minuto, fin de la base) ---------- */
-  // Lo que falta sale del progreso en vivo de EstaQ (campañas en ejecución); el ritmo, de BigQuery.
-  function sinMarcarEnVivo() {
-    return D.campanas.filter(c => c.estado === 'En ejecución' && c.operacion !== 'LOGUEO' && c.progreso && c.progreso[1])
-      .reduce((s, c) => s + Math.max(0, c.progreso[1] - (c.progreso[0] || 0)), 0);
-  }
+  /* ---------- agentes (recuadro de arriba y agentes de cada campaña) ---------- */
   function agentesDe(c) {
     const r = window.ritmoMarcador && ritmoMarcador.datos();
     return r && (r.por_campana || []).find(x => String(x.campana_id) === String(c.id) && x.agentes);
   }
   let ritmoLeido = 0;
   async function leerRitmo() {
-    ritmoMarcador.usarSinMarcar(sinMarcarEnVivo());
     if (Date.now() - ritmoLeido < 170000) return;   // el servidor lo guarda 3 min
     ritmoLeido = Date.now();
-    const r = await ritmoMarcador.cargar({}, { sinMarcar: sinMarcarEnVivo() });
+    const r = await ritmoMarcador.cargar({});
     if (r && (r.por_campana || []).length) pintar();
   }
 

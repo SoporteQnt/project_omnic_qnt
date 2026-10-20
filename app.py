@@ -8984,9 +8984,10 @@ def ivr_dashboard_datos():
 
 @app.route("/api/ivr/ritmo", methods=["GET"])
 def ivr_ritmo_datos():
-    """Ritmo de un día (hoy por defecto) con los filtros del tablero: agentes con
-    llamadas, llamadas por minuto / 15 / 30 / 60 min, día estimado y fin de la base.
-    Lo usan el Tablero y En vivo (ver dashboard_marcador.calcular_ritmo)."""
+    """Agentes de un día (hoy por defecto) con los filtros del tablero: agentes con
+    llamadas, llamadas a agentes por minuto / 15 / 30 / 60 min y por hora, hoy
+    contra lo normal de cada hora. Lo usan el Tablero y En vivo (ver
+    dashboard_marcador.calcular_agentes)."""
     from dashboard_marcador import obtener_ritmo
     ahora = datetime.now(COLOMBIA_TZ)
     try:
