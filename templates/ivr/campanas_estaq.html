@@ -82,19 +82,41 @@
   .eq thead th, .eq tbody td, .eq tbody td * { text-align: left !important; }
   .eq .kpi, .eq .kpi * { text-align: left !important; }
   .eq .kpi .val { margin: 2px 0; }
-  .eq .avance { display: grid; gap: 4px; width: 250px; }
+  .eq .avance { display: grid; gap: 4px; width: 260px; }
   .eq .avance .chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .eq .avance .chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); padding: 1px 8px; border-radius: var(--r-pill);
                       background: var(--n-100); color: var(--text-2); white-space: nowrap; }
   .eq .avance .chip i { color: var(--acento, var(--primary-600)); }
   .eq .avance .fila { display: flex; align-items: center; gap: 8px; }
   .eq .avance .fila b { min-width: 38px; }
-  .eq .avance .fin { font-size: var(--fs-xs, 12px); font-weight: 600; color: var(--c, var(--text-2)); line-height: 1.35; }
+  .eq .res { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+  .eq .res span { display: inline-flex; align-items: baseline; gap: 3px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); padding: 2px 7px;
+    border-radius: var(--r-md); color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); white-space: nowrap; }
+  .eq .res span b { font-size: var(--fs-md); font-weight: 800; }
+  .eq th.orden { cursor: pointer; user-select: none; }
+  .eq th.orden:hover { color: var(--text); }
+  .eq th.orden i { margin-left: 4px; opacity: .45; }
+  .eq th.orden.on { color: var(--primary-600); }
+  .eq th.orden.on i { opacity: 1; }
+  .eq td.col-pron { width: 220px; }
+  .eq .pron { display: grid; gap: 6px; width: 210px; }
+  .eq .pron .fin { display: grid; gap: 2px; padding: 7px 10px; border-radius: var(--r-md); border-left: 3px solid var(--c, var(--border-strong));
+    background: color-mix(in srgb, var(--c, var(--n-400)) 8%, var(--surface)); }
+  .eq .pron .fin .t { font-size: var(--fs-sm); font-weight: 700; color: var(--c, var(--text-2)); line-height: 1.3; }
+  .eq .pron .fin .d { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.35; }
+  .eq .pron .ag { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--text-2); padding: 0 4px; border: 0; background: none; box-shadow: none; }
+  .eq .pron .ag i { color: var(--acento, var(--primary-600)); }
+  .eq .pron .ag b { font-size: var(--fs-md); color: var(--text); }
+  .eq .ocultas { display: flex; gap: var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-4); font-size: var(--fs-xs); color: var(--text-3);
+    border-top: 1px solid var(--border); background: var(--surface-2); }
+  .eq .ocultas:empty { display: none; }
+  .eq .ocultas button { font: inherit; border: 0; background: none; color: var(--primary-600); cursor: pointer; font-weight: var(--fw-semibold); padding: 0; }
   .eq .vig { white-space: nowrap; }
   .eq tbody tr td:first-child { box-shadow: inset 4px 0 0 var(--cal, transparent); padding-left: 16px; }
   .eq tbody tr:hover td { background: var(--n-50); }
   .eq tr.trabajando td { opacity: .45; pointer-events: none; }
-  .eq .nombre { font-weight: 700; color: var(--text); line-height: 1.3; }
+  .eq .nombre { font-weight: 800; font-size: var(--fs-lg); color: var(--text); line-height: 1.3; }
   .eq .sub { font-size: var(--fs-xs); color: var(--text-3); line-height: 1.4; }
   .eq .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 6px; font-size: var(--fs-xs); color: var(--text-2); }
   .eq .meta i { color: var(--text-3); margin-right: 3px; }
@@ -102,28 +124,43 @@
   .eq .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: var(--r-pill);
     color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); white-space: nowrap; }
   .eq .chip .pt { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
-  .eq .estado { display: inline-flex; align-items: center; gap: 6px; font-weight: var(--fw-semibold); white-space: nowrap; color: var(--text); }
-  .eq .estado .pt { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .eq .estado { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: var(--fs-sm); white-space: nowrap; color: var(--c);
+    padding: 3px 11px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--c) 11%, transparent); }
+  .eq .estado .pt { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+  .eq .estado .sub { color: var(--text-3); font-weight: var(--fw-semibold); }
   .eq .estado.vivo .pt { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 25%, transparent); }
-  .eq .cal { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: var(--fs-xs); letter-spacing: .02em; text-transform: uppercase;
-    padding: 3px 10px; border-radius: var(--r-pill); color: #fff; background: var(--c); white-space: nowrap; }
-  .eq .cal.suave { color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); }
-  .eq .metrica { margin-top: 5px; font-size: var(--fs-xs); color: var(--text-2); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; max-width: 240px; }
-  .eq .metrica b { font-size: var(--fs-sm); color: var(--text); }
-  .eq .metrica .vs { color: var(--text-3); }
-  .eq .metrica .dif { font-weight: 700; font-size: 11px; padding: 0 6px; border-radius: var(--r-pill); }
+  .eq .cal { display: flex; align-items: center; justify-content: center; gap: 8px; width: 180px; min-height: 36px; font-weight: 800; font-size: var(--fs-sm);
+    letter-spacing: .03em; text-transform: uppercase; padding: 6px 10px; border-radius: var(--r-md); color: #fff; background: var(--c); white-space: nowrap; }
+  .eq .cal.suave { color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); }
+  .eq .metrica { margin-top: 6px; width: 180px; display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; }
+  .eq .metrica > div { display: grid; justify-items: center; gap: 1px; padding: 5px 4px; }
+  .eq .metrica > div + div { border-left: 1px solid var(--border); background: var(--surface-2); }
+  .eq .metrica small { font-size: 11px; color: var(--text-3); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: .03em; }
+  .eq .metrica b { font-size: var(--fs-lg); color: var(--text); font-weight: 800; }
+  .eq .metrica, .eq .metrica *, .eq .cal, .eq .cal * { text-align: center !important; }
+  .eq .metrica .dif { grid-column: 1 / -1; justify-items: center; font-weight: 700; font-size: var(--fs-xs); padding: 3px; border-left: 0 !important; border-top: 1px solid var(--border); }
+  .eq .metrica .dif, .eq .metrica .dif * { text-align: center !important; }
+  .eq .que { margin-top: 6px; width: 180px; font-size: var(--fs-xs); color: var(--text-2); line-height: 1.35; }
   .eq td.col-lin { width: auto; }
-  .eq td.col-camp { width: 380px; max-width: 380px; }
-  .eq td.col-cal { width: 230px; }
-  .eq .stepper { display: inline-flex; width: max-content; align-items: stretch; border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; height: 30px; }
-  .eq .stepper button { width: 30px; flex: none; padding: 0; border: 0; background: var(--surface-2); color: var(--text-2); cursor: pointer; font-size: 11px; }
-  .eq .stepper button:hover { background: var(--primary-50); color: var(--primary-600); }
-  .eq .stepper input { width: 40px !important; min-width: 0 !important; height: 100% !important; padding: 0 !important; border-radius: 0 !important; border: 0; border-left: 1px solid var(--border); border-right: 1px solid var(--border); text-align: center;
-    font: inherit; font-size: var(--fs-sm); color: var(--text); -moz-appearance: textfield; }
+  .eq td.col-camp { width: 300px; max-width: 300px; }
+  .eq td.col-cal { width: 200px; }
+  /* Líneas: tarjeta con el número grande y debajo el control bajar / cantidad / subir */
+  .eq .lin { width: 128px; display: grid; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+  .eq .lin .n { display: flex; align-items: baseline; justify-content: center; gap: 5px; }
+  .eq .lin .n b { font-size: var(--fs-2xl); font-weight: 800; line-height: 1; color: var(--text); }
+  .eq .lin .n small { font-size: 11px; color: var(--text-3); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: .04em; }
+  .eq .lin.cero .n b { color: var(--text-3); }
+  .eq .stepper { display: grid; grid-template-columns: 34px 1fr 34px; height: 30px; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--border-strong); background: var(--surface); }
+  .eq .stepper button { padding: 0; border: 0; cursor: pointer; font-size: 12px; }
+  .eq .stepper button[data-a="bajar"] { background: var(--danger-bg); color: var(--danger-fg); }
+  .eq .stepper button[data-a="subir"] { background: var(--success-bg); color: var(--success-fg); }
+  .eq .stepper button:hover:not(:disabled) { filter: brightness(.94); }
+  .eq .stepper button:disabled { background: var(--n-100); color: var(--text-3); cursor: not-allowed; }
+  .eq .stepper input { width: 100% !important; min-width: 0 !important; height: 100% !important; padding: 0 !important; border-radius: 0 !important; border: 0;
+    border-left: 1px solid var(--border); border-right: 1px solid var(--border); text-align: center !important;
+    font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--text); -moz-appearance: textfield; }
   .eq .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; }
-  .eq .lin { display: flex; gap: 10px; align-items: center; }
-  .eq .lin .n { font-size: 20px; font-weight: 800; line-height: 1; min-width: 34px; display: grid; justify-items: center; }
-  .eq .lin .n small { font-size: 10px; color: var(--text-3); font-weight: var(--fw-semibold); margin: 2px 0 0; letter-spacing: .03em; text-transform: uppercase; }
+  .eq .lin, .eq .lin * { text-align: center !important; }
   .eq .avance .barra { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; flex: 1; min-width: 90px; }
   .eq .avance .barra > div { height: 100%; border-radius: var(--r-pill); background: var(--primary-500); }
   .eq .herr { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
@@ -166,13 +203,11 @@
         <div class="campo"><label for="fTipo">Tipo de campaña</label><select id="fTipo"><option value="">Todos</option></select></div>
         <div class="campo"><label for="fCal">Calificación</label><select id="fCal"></select></div>
         <div class="campo"><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
-        <div class="campo"><label for="usuario">Responsable</label>
-          <input id="usuario" placeholder="Tu nombre" value="{{ session.get('user', '') }}" style="width:140px;"></div>
-        <label class="interruptor"><input type="checkbox" id="verLogueo"> Logueos</label>
       </div>
     </div>
     <div class="ops" id="ops"></div>
     <div class="tabla-wrap" id="lista"><div class="vacio"><i class="fas fa-spinner fa-spin"></i>Leyendo campañas de EstaQ…</div></div>
+    <div class="ocultas" id="ocultas"></div>
   </div>
 
   <details class="leyenda"><summary>Cómo se califica cada campaña</summary>
@@ -181,8 +216,14 @@
     por <b>contacto</b> (contactos efectivos ÷ registros); el IVR Audio y Cola, por <b>contestación</b> (contestados ÷ marcados).
     <b>Reforzar</b>: rinde claramente más que su tipo · <b>Mantener</b>: como su tipo · <b>Revisar</b>: por debajo · <b>Mover ya</b>: menos de la
     mitad que su tipo · <b>Esperar</b>: muy poco tiempo o pocos marcados para calificar. La operación es la de la mayoría de sus clientes en la
-    intradía. Las llamadas tardan ~30 min en llegar a BigQuery. Sin fechas se ven las campañas que EstaQ muestra hoy. Las campañas de tipo
-    Agente son de logueo de asesores y se ocultan salvo que marques "Logueos".</p>
+    intradía. Las llamadas tardan ~30 min en llegar a BigQuery. Sin fechas se ven las campañas que EstaQ muestra hoy; las que no tienen
+    llamadas de hoy en BigQuery (programadas para otro día o que aún no marcan) se ocultan y se pueden ver con el enlace debajo de la tabla.
+    Las campañas de tipo Agente son de logueo de asesores y no se muestran.</p>
+    <p><b>Contactos</b>: clientes de la campaña (Info 1 = Contacto__c) con una gestión "Cliente contactado" en SalesForce. Si un cliente está en
+    varias campañas, la gestión cuenta solo para la que lo llamó por última vez antes de la gestión. <b>Acuerdos</b>: acuerdos de pago de esos
+    clientes desde el inicio de la campaña, para la campaña de su último contacto. <b>Positivos</b>: registros de la campaña que el marcador
+    dejó como "Efectiva Audio 1" o "Contestada sin Procesar" (son de la llamada de esa campaña, no se repiten). Las campañas cargadas sin
+    Contacto__c en Info 1 no tienen contactos ni acuerdos: se califican por contestación.</p>
   </details>
 </div>
 {% endblock %}
@@ -193,7 +234,8 @@
   'use strict';
   const el = id => document.getElementById(id);
   const lista = el('lista');
-  let D = { campanas: [] }, filtrosUsados = {}, ocupado = 0, opSel = '', calSel = '';
+  let D = { campanas: [] }, filtrosUsados = {}, ocupado = 0, opSel = '', calSel = '', verSinDatos = false;
+  let orden = { col: '', dir: -1 };   // clic en Líneas o Avance: mayor primero, menor primero, normal
 
   const COLOR_OP = { DIGITAL: '#1570ef', SATELITES: '#6938ef', MANTENIMIENTO: '#039855', RBK: '#dc6803',
                      JURIDICO: '#3e4784', RECAUDO: '#c11574', OTROS: '#667085', 'SIN DATOS': '#98a2b3', LOGUEO: '#98a2b3' };
@@ -218,9 +260,6 @@
   const horaCorta = h => (h || '').replace(/(\d{2}:\d{2}):\d{2}/g, '$1').replace(/\s*-\s*/, '–');
   const calDe = c => c.calificacion ? (c.calificacion.activa ? c.calificacion.accion : 'Sin llamadas') : 'Sin datos';
 
-  try { el('usuario').value = el('usuario').value || localStorage.getItem('ivr_responsable') || ''; } catch (e) {}
-  el('usuario').addEventListener('change', () => { try { localStorage.setItem('ivr_responsable', el('usuario').value.trim()); } catch (e) {} });
-
   function showToast(message, type) {
     const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
     const t = document.createElement('div');
@@ -238,7 +277,9 @@
   }
 
   /* ---------- filtros ---------- */
-  const visibles = () => D.campanas.filter(c => el('verLogueo').checked || opSel === 'LOGUEO' || c.operacion !== 'LOGUEO');
+  // Sin logueos de asesores y, salvo que se pidan, sin las campañas sin llamadas de hoy en BigQuery.
+  const sinDatos = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && calDe(c) === 'Sin datos');
+  const visibles = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && (verSinDatos || calDe(c) !== 'Sin datos'));
   function filtradas() {
     const creador = el('creador').value, tipo = el('fTipo').value, q = el('texto').value.trim().toUpperCase();
     return visibles().filter(c => (!opSel || c.operacion === opSel) && (!calSel || calDe(c) === calSel) && (!tipo || c.tipo === tipo)
@@ -305,11 +346,11 @@
     let met = '';
     if (q && q.valor != null && q.referencia) {
       const dif = q.valor - q.referencia;
-      met = `<div class="metrica"><span>${q.mide === 'Contacto' ? 'Contacto' : 'Contesta'}</span><b class="num">${pct(q.valor)}</b>
-        <span class="dif num" style="color:${dif >= 0 ? 'var(--success-fg)' : 'var(--danger-fg)'};background:${dif >= 0 ? 'var(--success-bg)' : 'var(--danger-bg)'}">${dif >= 0 ? '▲' : '▼'} ${nf(Math.abs(dif) * 100, 1)} pts</span></div>
-        <div class="sub">su tipo: ${pct(q.referencia)}</div>`;
-    } else if (q) met = `<div class="metrica">${esc(q.que_hacer)}</div>`;
-    else met = '<div class="metrica">Sin llamadas de hoy en BigQuery</div>';
+      met = `<div class="metrica"><div><small>${q.mide === 'Contacto' ? 'Contacto' : 'Contesta'}</small><b class="num">${pct(q.valor)}</b></div>
+        <div><small>Su tipo</small><b class="num">${pct(q.referencia)}</b></div>
+        <div class="dif num" style="color:${dif >= 0 ? 'var(--success-fg)' : 'var(--danger-fg)'};background:${dif >= 0 ? 'var(--success-bg)' : 'var(--danger-bg)'}">${dif >= 0 ? '▲' : '▼'} ${nf(Math.abs(dif) * 100, 1)} puntos ${dif >= 0 ? 'arriba' : 'abajo'}</div></div>`;
+    } else if (q) met = `<div class="que">${esc(q.que_hacer)}</div>`;
+    else met = '<div class="que">Sin llamadas de hoy en BigQuery</div>';
     return `<td class="col-cal" title="${esc(q ? q.que_hacer : 'La campaña no tiene llamadas de hoy en BigQuery (llegan ~30 min tarde).')}">
       <span class="cal ${conf.fuerte ? '' : 'suave'}" style="--c:${conf.c}"><i class="fas ${conf.i}"></i>${esc(k)}</span>${met}</td>`;
   }
@@ -322,14 +363,14 @@
   function finEstimado(c) {
     const f = c.fin_estimado || {};
     const ayuda = f.ritmo ? `Al ritmo de hoy: ${nf(f.ritmo, 1)} registros por minuto con las líneas que tuvo (primera a última llamada en BigQuery). Es la primera pasada por la base; los reintentos de no contestados van aparte.` : '';
-    const linea = (txt, color) => `<div class="fin" style="--c:${color}" title="${esc(ayuda)}">${txt}</div>`;
+    const linea = (t, d, color) => `<div class="fin" style="--c:${color}" title="${esc(ayuda)}"><span class="t">${t}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`;
     switch (f.estado) {
-      case 'completa': return linea('<i class="fas fa-check"></i> Base marcada completa', 'var(--success-fg)');
-      case 'sin_ritmo': return linea(`Faltan ${nf(f.faltan)} · fin: esperando llamadas de hoy`, 'var(--text-3)');
-      case 'pausada': return linea(`Faltan ${nf(f.faltan)} · ${duracion(f.minutos)} de marcación al reanudar`, 'var(--text-3)');
-      case 'hoy': return linea(`<i class="far fa-clock"></i> Termina ~${esc(f.hora)} · faltan ${nf(f.faltan)}`, 'var(--success-fg)');
-      case 'no_alcanza': return linea(`<i class="fas fa-triangle-exclamation"></i> No termina antes de las ${esc(f.hora_final)} · faltan ${nf(f.faltan)} (${duracion(f.minutos)})`
-        + (f.lineas_necesarias ? ` · necesita ~${nf(f.lineas_necesarias)} líneas` : ''), 'var(--warning-fg)');
+      case 'completa': return linea('<i class="fas fa-check"></i> Base marcada completa', '', 'var(--success-fg)');
+      case 'sin_ritmo': return linea('Esperando llamadas de hoy', `Faltan ${nf(f.faltan)} registros`, 'var(--text-3)');
+      case 'pausada': return linea('<i class="fas fa-pause"></i> Pausada', `Faltan ${nf(f.faltan)} · ${duracion(f.minutos)} de marcación al reanudar`, 'var(--text-3)');
+      case 'hoy': return linea(`<i class="far fa-clock"></i> Termina ~${esc(f.hora)}`, `Faltan ${nf(f.faltan)} registros`, 'var(--success-fg)');
+      case 'no_alcanza': return linea(`<i class="fas fa-triangle-exclamation"></i> No termina antes de las ${esc(f.hora_final)}`,
+        `Faltan ${nf(f.faltan)} (${duracion(f.minutos)})` + (f.lineas_necesarias ? ` · necesita ~${nf(f.lineas_necesarias)} líneas` : ''), 'var(--warning-fg)');
       default: return '';
     }
   }
@@ -337,17 +378,21 @@
   function fila(c) {
     const k = calDe(c), q = c.calificacion || {};
     const colorOp = COLOR_OP[c.operacion] || '#98a2b3';
-    const plural = (n, uno, varios) => n ? `${nf(n)} ${n === 1 ? uno : varios}` : '';
-    const extra = [plural(q.efectivos, 'contacto', 'contactos'), plural(q.acuerdos, 'acuerdo', 'acuerdos'),
-                   plural(q.positivos_ivr, 'positivo', 'positivos')].filter(Boolean).join(' · ');
-    const marc = q.llamadas ? `<span class="chip num" title="Llamadas hechas hoy (con los reintentos) y registros distintos marcados hoy, según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span>` : '';
-    const ag = agentesDe(c);
-    const agTxt = ag ? `<span class="chip num" title="Agentes que recibieron llamadas de esta campaña: últimos 30 min / en el día (BigQuery, aproximado)"><i class="fas fa-headset"></i>${nf(ag.agentes_30)} ${ag.agentes_30 === 1 ? 'agente' : 'agentes'} ahora · ${nf(ag.agentes)} hoy</span>` : '';
-    const chips = marc || agTxt ? `<div class="chips">${marc}${agTxt}</div>` : '';
+    // Resultados con su color: contactos verde, positivos violeta, acuerdos azul.
+    const res = [[q.efectivos, 'contacto', 'contactos', '#067647', 'Clientes con "Cliente contactado" que se le cuentan a esta campaña'],
+                 [q.positivos_ivr, 'positivo', 'positivos', '#6941c6', 'Efectiva Audio 1 o Contestada sin Procesar en esta campaña'],
+                 [q.acuerdos, 'acuerdo', 'acuerdos', '#175cd3', 'Acuerdos de pago del último contacto de esta campaña']]
+      .filter(r => r[0]).map(r => `<span style="--c:${r[3]}" title="${esc(r[4])}"><b class="num">${nf(r[0])}</b>${r[0] === 1 ? r[1] : r[2]}</span>`).join('');
+    const resultados = res ? `<div class="res">${res}</div>` : '';
+    const marc = q.llamadas ? `<div class="chips"><span class="chip num" title="Llamadas hechas hoy (con los reintentos), según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span></div>` : '';
     const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
       return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
-        <div class="sub num">${nf(h)} de ${nf(t)} registros${q.marcados ? ` · ${nf(q.marcados)} marcados hoy` : ''}</div>${chips}${finEstimado(c)}${extra ? `<div class="sub">${extra}</div>` : ''}</div>`; })()
-      : (chips || extra ? `<div class="avance">${chips}${extra ? `<div class="sub">${extra}</div>` : ''}</div>` : '<span class="sub">–</span>');
+        <div class="sub num">${nf(h)} de ${nf(t)} registros${q.marcados ? ` · ${nf(q.marcados)} marcados hoy` : ''}</div>${marc}${resultados}</div>`; })()
+      : (marc || resultados ? `<div class="avance">${marc}${resultados}</div>` : '<span class="sub">–</span>');
+    const ag = agentesDe(c);
+    const agTxt = ag ? `<div class="ag num" title="Agentes que recibieron llamadas de esta campaña: últimos 30 min / en el día (BigQuery, aproximado)"><i class="fas fa-headset"></i><span><b>${nf(ag.agentes_30)}</b> ${ag.agentes_30 === 1 ? 'agente' : 'agentes'} últimos 30 min · ${nf(ag.agentes)} hoy</span></div>` : '';
+    const fin = finEstimado(c);
+    const pronostico = fin || agTxt ? `<div class="pron">${fin}${agTxt}</div>` : '<span class="sub">–</span>';
     const pausar = c.acciones.pausa_titulo === 'Pausar';
     const colorEst = EST[c.estado] || '#98a3af';
     return `<tr data-id="${esc(c.id)}" style="--cal:${CAL[k].c}">
@@ -360,12 +405,13 @@
           ${q.grupo ? `<span class="chip" style="--c:var(--text-3)">${esc(q.grupo)}</span>` : ''}
           ${c.aplicativo ? '<span class="chip" style="--c:var(--primary-600)"><i class="fas fa-bolt"></i>Aplicativo</span>' : ''}</div></td>
       ${celdaCalificacion(c)}
-      <td class="col-lin"><div class="lin"><span class="n num">${nf(c.lineas)}<small>líneas</small></span>
+      <td class="col-lin"><div class="lin ${c.lineas ? '' : 'cero'}"><div class="n"><b class="num">${nf(c.lineas)}</b><small>${c.lineas === 1 ? 'línea' : 'líneas'}</small></div>
         ${c.acciones.subir || c.acciones.bajar ? `<div class="stepper">
           <button type="button" data-a="bajar" title="Bajar la cantidad indicada" ${c.acciones.bajar ? '' : 'disabled'}><i class="fas fa-minus"></i></button>
           <input type="number" min="1" max="${D.max_lineas_clic || 50}" value="1" class="cant num" title="Cuántas líneas subir o bajar">
           <button type="button" data-a="subir" title="Subir la cantidad indicada" ${c.acciones.subir ? '' : 'disabled'}><i class="fas fa-plus"></i></button></div>` : ''}</div></td>
       <td>${avance}</td>
+      <td class="col-pron">${pronostico}</td>
       <td><div class="herr">
         ${c.acciones.pausa ? `<button type="button" data-a="pausa" class="${pausar ? 'pausar' : 'reanudar'}" title="${esc(c.acciones.pausa_titulo)}"><i class="fas ${pausar ? 'fa-pause' : 'fa-play'}"></i></button><span class="div"></span>` : ''}
         <button type="button" data-a="positivos" title="Descargar positivos (Excel)"><i class="fas fa-file-arrow-down"></i></button>
@@ -377,12 +423,27 @@
 
   function pintar() {
     pintarKpis(); pintarOps();
-    const filas = filtradas().sort((a, b) => (ORDEN_OP.indexOf(a.operacion) - ORDEN_OP.indexOf(b.operacion))
+    const normal = (a, b) => (ORDEN_OP.indexOf(a.operacion) - ORDEN_OP.indexOf(b.operacion))
       || ((a.estado === 'En ejecución' ? 0 : 1) - (b.estado === 'En ejecución' ? 0 : 1))
-      || (CAL[calDe(a)].orden - CAL[calDe(b)].orden) || ((b.lineas || 0) - (a.lineas || 0)));
+      || (CAL[calDe(a)].orden - CAL[calDe(b)].orden) || ((b.lineas || 0) - (a.lineas || 0));
+    const valor = c => orden.col === 'lineas' ? (c.lineas || 0)
+      : (c.progreso && c.progreso[1] ? c.progreso[0] / c.progreso[1] : -1);
+    const filas = filtradas().sort((a, b) => orden.col ? (orden.dir * (valor(a) - valor(b)) || normal(a, b)) : normal(a, b));
+    const n = sinDatos().length;
+    el('ocultas').innerHTML = n ? `<i class="fas fa-eye-slash"></i>${verSinDatos ? `Se ven ${nf(n)} campañas sin llamadas de hoy en BigQuery.`
+      : `${nf(n)} ${n === 1 ? 'campaña oculta' : 'campañas ocultas'}: sin llamadas de hoy en BigQuery (programadas para otro día o que aún no marcan).`}
+      <button type="button" id="btnSinDatos">${verSinDatos ? 'Ocultarlas' : 'Verlas'}</button>` : '';
+    if (n) el('btnSinDatos').addEventListener('click', () => { verSinDatos = !verSinDatos; pintar(); });
     if (!filas.length) { lista.innerHTML = '<div class="vacio"><i class="fas fa-phone-slash"></i>No hay campañas con esos filtros.</div>'; return; }
-    lista.innerHTML = `<table><thead><tr><th>Campaña</th><th>Cómo va vs su tipo</th><th>Líneas</th>
-      <th>Avance</th><th>Acciones</th></tr></thead><tbody>${filas.map(fila).join('')}</tbody></table>`;
+    const th = (col, txt, ayuda) => `<th class="orden ${orden.col === col ? 'on' : ''}" data-orden="${col}" title="${ayuda}">${txt}<i class="fas ${orden.col !== col ? 'fa-sort' : orden.dir < 0 ? 'fa-sort-down' : 'fa-sort-up'}"></i></th>`;
+    lista.innerHTML = `<table><thead><tr><th>Campaña</th><th>Cómo va vs su tipo</th>${th('lineas', 'Líneas', 'Ordenar por líneas')}
+      ${th('avance', 'Avance', 'Ordenar por avance de la base')}<th>Pronóstico</th><th>Acciones</th></tr></thead><tbody>${filas.map(fila).join('')}</tbody></table>`;
+    lista.querySelectorAll('th[data-orden]').forEach(t => t.addEventListener('click', () => {
+      const col = t.dataset.orden;
+      // mayor primero → menor primero → orden normal
+      orden = orden.col !== col ? { col, dir: -1 } : orden.dir < 0 ? { col, dir: 1 } : { col: '', dir: -1 };
+      pintar();
+    }));
     lista.querySelectorAll('tbody tr').forEach(tr => {
       const c = D.campanas.find(x => x.id === tr.dataset.id);
       tr.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => ejecutar(c, b.dataset.a, tr)));
@@ -453,7 +514,7 @@
     try {
       const resp = await fetch(`/api/ivr/estaq/campanas/${c.id}/accion`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accion: tipo, campana: c.nombre, usuario: el('usuario').value.trim(), ...filtrosUsados, ...(extra || {}) }),
+        body: JSON.stringify({ accion: tipo, campana: c.nombre, ...filtrosUsados, ...(extra || {}) }),
       });
       const data = await leerJson(resp);
       const i = D.campanas.findIndex(x => x.id === c.id);
@@ -476,7 +537,6 @@
   }
 
   function borrar(c) {
-    if (!el('usuario').value.trim()) { showToast('Escribe tu nombre en Responsable antes de borrar.', 'warning'); el('usuario').focus(); return; }
     const escrito = prompt(`Se borrará en EstaQ la campaña #${c.id} "${c.nombre}" (creada por ${c.creador || 'sin dato'}) con TODOS sus teléfonos. No se puede deshacer.\n\nEscribe el ID ${c.id} para confirmar:`);
     if (escrito === null) return;
     if (escrito.trim() !== c.id) { showToast('El ID no coincide: no se borró nada.', 'warning'); return; }
@@ -486,7 +546,6 @@
   el('btnBuscar').addEventListener('click', () => cargar(false));
   el('creador').addEventListener('change', pintar);
   el('fTipo').addEventListener('change', pintar);
-  el('verLogueo').addEventListener('change', pintar);
   el('fCal').addEventListener('change', e => { calSel = e.target.value; pintar(); });
   el('texto').addEventListener('input', pintar);
   cargar(false);

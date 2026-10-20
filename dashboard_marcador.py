@@ -172,7 +172,10 @@ CONSULTAS = {
         COUNTIF(resultado = @transferido) AS transferidos,
         SUM(IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0)) AS llamadas,
         SUM(IFNULL(SAFE_CAST(Tiempo_Hablado AS INT64), 0)) AS segundos_hablados,
-        COUNTIF(Agente IS NOT NULL) AS atendidas_agente
+        COUNTIF(Agente IS NOT NULL) AS atendidas_agente,
+        COUNTIF(IFNULL(TRIM(Info1), '') != '') AS con_cliente,
+        FORMAT_DATETIME('%Y-%m-%d %H:%M', MIN(SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod))) AS primera,
+        FORMAT_DATETIME('%Y-%m-%d %H:%M', MAX(SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod))) AS ultima
       FROM ({_base()})
       GROUP BY CodCampanna""",
     "dias": f"""
