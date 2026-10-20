@@ -8982,6 +8982,30 @@ def ivr_dashboard_datos():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+@app.route("/api/ivr/ritmo", methods=["GET"])
+def ivr_ritmo_datos():
+    """Ritmo de un día (hoy por defecto) con los filtros del tablero: agentes con
+    llamadas, llamadas por minuto / 15 / 30 / 60 min, día estimado y fin de la base.
+    Lo usan el Tablero y En vivo (ver dashboard_marcador.calcular_ritmo)."""
+    from dashboard_marcador import obtener_ritmo
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        dia = datetime.strptime(request.args.get("dia") or ahora.date().isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fecha con formato inválido (AAAA-MM-DD)."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        return jsonify({"success": True, **obtener_ritmo(
+            bq_client, dia, ahora.hour * 60 + ahora.minute, dia == ahora.date(),
+            request.args.get("tipo") or "", buscar=request.args.get("buscar") or "",
+            campana=request.args.get("campana") or "", operacion=request.args.get("operacion") or "",
+        )})
+    except Exception as exc:
+        logger.exception("Error leyendo el ritmo del marcador")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
 # ==================== DASHBOARD EMAIL ====================
 # Mensajeria.Email_Envios_Temporal (email_tabla_bigquery.py) + respuestas del Excel
 # consolidado. Cálculos y reglas de negocio en dashboard_email.py.

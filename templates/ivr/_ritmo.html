@@ -1,0 +1,129 @@
+{# Ritmo del día del marcador (Tablero y En vivo): agentes, llamadas por minuto,
+   cada 15/30/60 min, llamadas estimadas del día y fin de la base.
+   Datos: /api/ivr/ritmo (dashboard_marcador.calcular_ritmo).
+   Uso: {% include "ivr/_ritmo.html" %} y luego ritmoMarcador.cargar(params, {sinMarcar}). #}
+<style>
+  .rt { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 14px 16px; margin-bottom: 16px; }
+  .rt-cab { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 10px; }
+  .rt-cab h3 { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--text); }
+  .rt-cab h3 i { color: var(--acento, var(--primary-600)); margin-right: 6px; }
+  .rt-nota { font-size: var(--fs-xs); color: var(--text-3); }
+  .rt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .rt-k { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; min-width: 0; }
+  .rt-k .l { display: block; font-size: var(--fs-xs); color: var(--text-3); text-transform: uppercase; letter-spacing: .03em; }
+  .rt-k .v { display: block; font-size: 26px; font-weight: var(--fw-bold); color: var(--text); line-height: 1.15; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .rt-k .v small { font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--text-2); }
+  .rt-k .p { display: block; font-size: var(--fs-xs); color: var(--text-2); }
+  .rt-k.ok .v { color: var(--success-fg); }
+  .rt-k.mal .v { color: var(--danger-fg); }
+  .rt-trio { display: flex; gap: 10px; margin: 4px 0 2px; }
+  .rt-trio div { flex: 1; }
+  .rt-trio b { display: block; font-size: 19px; color: var(--text); font-variant-numeric: tabular-nums; }
+  .rt-trio span { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
+  .rt-pie { margin-top: 8px; font-size: var(--fs-xs); color: var(--text-2); }
+  .rt-vacio { font-size: var(--fs-sm); color: var(--text-3); padding: 6px 0; }
+</style>
+<div class="rt" id="ritmoBox">
+  <div class="rt-cab">
+    <h3><i class="fas fa-gauge-high"></i><span id="ritmoTitulo">Ritmo de hoy</span></h3>
+    <span class="rt-nota" id="ritmoNota">Leyendo BigQuery…</span>
+  </div>
+  <div id="ritmoCuerpo"><div class="rt-vacio"><i class="fas fa-spinner fa-spin"></i> Calculando agentes y llamadas por minuto…</div></div>
+</div>
+<script>
+window.ritmoMarcador = (function () {
+  const nf = n => Number(n || 0).toLocaleString('es-CO');
+  const esc = t => { const d = document.createElement('div'); d.textContent = t ?? ''; return d.innerHTML; };
+  const duracion = min => { min = Math.round(min); const h = Math.floor(min / 60), m = min % 60; return h ? `${h} h ${m} min` : `${m} min`; };
+  const hhmm = min => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(Math.round(min % 60)).padStart(2, '0')}`;
+  let ultimo = null, extra = {}, leido = Date.now();
+
+  // Fin de la base: con sinMarcar (En vivo: pendientes en vivo de EstaQ) se recalcula aquí.
+  function finBase(r) {
+    if (!r.es_hoy || r.estado !== 'ok') return null;
+    if (extra.sinMarcar == null) return r.fin_base ? { ...r.fin_base, faltan: r.sin_marcar } : null;
+    const faltan = Math.max(0, extra.sinMarcar);
+    if (!faltan) return { minutos: 0, hora: '', alcanza: true, faltan };
+    if (!(r.registros_minuto > 0)) return null;
+    // Hora de Colombia que mandó el servidor, más lo que pasó desde que se leyó.
+    const [ha, ma] = (r.ahora || '00:00').split(':').map(Number);
+    const ahoraMin = ha * 60 + ma + (Date.now() - leido) / 60000;
+    const minutos = faltan / r.registros_minuto, llega = ahoraMin + minutos;
+    const [hf, mf] = (r.hora_fin_dia || '19:00').split(':').map(Number);
+    return { minutos: Math.round(minutos), hora: llega < 1440 ? hhmm(llega) : '', alcanza: llega <= hf * 60 + mf, faltan };
+  }
+
+  function pintar(r) {
+    const cuerpo = document.getElementById('ritmoCuerpo');
+    document.getElementById('ritmoTitulo').textContent = r.es_hoy ? 'Ritmo de hoy' : `Ritmo del ${r.dia}`;
+    document.getElementById('ritmoNota').textContent = r.ultima
+      ? `Llamadas de ${r.primera} a ${r.ultima} · ${nf(r.campanas)} campañas · BigQuery llega ~30 min tarde`
+      : 'Sin llamadas registradas en BigQuery para este filtro.';
+    if (r.estado !== 'ok') {
+      cuerpo.innerHTML = `<div class="rt-vacio">Todavía no hay suficientes llamadas para medir el ritmo (se necesitan al menos 10 minutos de llamadas).
+        ${r.llamadas ? `Llevan ${nf(r.llamadas)} llamadas.` : ''}</div>`;
+      return;
+    }
+    const fin = finBase(r);
+    let finHtml;
+    if (!r.es_hoy) {
+      finHtml = `<div class="rt-k"><span class="l">Fin de la base</span><span class="v">—</span><span class="p">Solo se estima para hoy.</span></div>`;
+    } else if (!fin) {
+      finHtml = `<div class="rt-k"><span class="l">Fin de la base</span><span class="v">—</span><span class="p">Sin datos de lo que falta.</span></div>`;
+    } else if (!fin.faltan) {
+      finHtml = `<div class="rt-k ok"><span class="l">Fin de la base</span><span class="v">Terminada</span><span class="p">No quedan registros sin marcar.</span></div>`;
+    } else {
+      finHtml = `<div class="rt-k ${fin.alcanza ? 'ok' : 'mal'}" title="Registros sin marcar ÷ registros marcados por minuto del día. Primera pasada: los reintentos van aparte.">
+        <span class="l">Fin de la base</span>
+        <span class="v">${fin.alcanza ? `${esc(fin.hora)} <small>aprox.</small>` : 'No alcanza hoy'}</span>
+        <span class="p">Faltan ${nf(fin.faltan)} registros · ${duracion(fin.minutos)} a ${nf(r.registros_minuto)} registros/min${fin.alcanza ? '' : ` · cierra a las ${esc(r.hora_fin_dia)}`}</span></div>`;
+    }
+    const recientes = (r.recientes || []).map(v => `últimos ${v.minutos} min: ${nf(v.marcados)} (${nf(v.por_minuto)}/min)`).join(' · ');
+    cuerpo.innerHTML = `<div class="rt-grid">
+      <div class="rt-k" title="Asesores distintos que recibieron llamadas del predictivo (columna Agente de BigQuery). EstaQ no publica los agentes logueados: es un aproximado.">
+        <span class="l">Agentes con llamadas</span>
+        <span class="v">${nf(r.agentes_30)} <small>últimos 30 min</small></span>
+        <span class="p">${nf(r.agentes_dia)} en el día${r.por_agente_hora ? ` · ~${nf(r.por_agente_hora)} llamadas por agente por hora` : ''}</span></div>
+      <div class="rt-k" title="Llamadas (con reintentos) ÷ minutos entre la primera y la última llamada">
+        <span class="l">Llamadas por minuto</span>
+        <span class="v">${nf(r.por_minuto)}</span>
+        <span class="p">promedio de ${duracion(r.minutos)} de llamadas</span></div>
+      <div class="rt-k" title="Promedio por minuto × 15, 30 y 60">
+        <span class="l">Llamadas en promedio</span>
+        <div class="rt-trio"><div><b>${nf(r.promedios['15'])}</b><span>15 min</span></div>
+          <div><b>${nf(r.promedios['30'])}</b><span>30 min</span></div>
+          <div><b>${nf(r.promedios['60'])}</b><span>por hora</span></div></div></div>
+      <div class="rt-k" title="${r.es_hoy ? `Llamadas hechas + promedio por minuto × minutos que faltan hasta las ${esc(r.hora_fin_dia)}` : 'Llamadas del día'}">
+        <span class="l">Llamadas del día</span>
+        <span class="v">${nf(r.es_hoy ? r.dia_estimado : r.llamadas)}</span>
+        <span class="p">${r.es_hoy ? `aprox. al cierre (${esc(r.hora_fin_dia)}) · llevan ${nf(r.llamadas)} · ${nf(r.marcados)} registros marcados` : `${nf(r.marcados)} registros marcados`}</span></div>
+      ${finHtml}
+    </div>
+    ${recientes ? `<div class="rt-pie"><b>Registros marcados</b> antes de la última llamada (${esc(r.ultima)}): ${recientes}</div>` : ''}`;
+  }
+
+  async function cargar(params, opciones) {
+    extra = opciones || {};
+    try {
+      const resp = await fetch('/api/ivr/ritmo?' + new URLSearchParams(params || {}));
+      const d = await resp.json();
+      if (!d.success) throw new Error(d.message || 'No se pudo leer el ritmo');
+      ultimo = d; leido = Date.now();
+      pintar(d);
+      return d;
+    } catch (err) {
+      document.getElementById('ritmoNota').textContent = '';
+      document.getElementById('ritmoCuerpo').innerHTML = `<div class="rt-vacio">❌ ${esc(err.message)}</div>`;
+      return null;
+    }
+  }
+
+  // En vivo: cambia lo que falta (pendientes en vivo de EstaQ) sin volver a leer BigQuery.
+  function usarSinMarcar(n) {
+    extra.sinMarcar = n;
+    if (ultimo) pintar(ultimo);
+  }
+
+  return { cargar, usarSinMarcar, datos: () => ultimo };
+})();
+</script>

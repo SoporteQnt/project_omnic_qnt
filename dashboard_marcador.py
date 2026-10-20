@@ -856,6 +856,126 @@ def _parametros_filtro(desde, hasta, tipo, buscar, campana, op_grupos, op_operad
     ]
 
 
+# ─── Ritmo del día: agentes, llamadas por minuto y fin de la base ─────────
+# BigQuery llega ~30 min tarde: el ritmo se mide entre la primera y la última
+# llamada del día (no hasta ahora) y las ventanas de 15/30/60 min terminan en la
+# última llamada. "Agentes" = asesores distintos que recibieron llamadas del
+# predictivo (columna Agente): no hay fuente de agentes logueados en EstaQ.
+
+HORA_FIN_DIA = 19 * 60      # las campañas de EstaQ terminan a las 19:00
+RITMO_MIN_MINUTOS = 10      # menos minutos de llamadas: no hay ritmo confiable
+VENTANAS_RITMO = (15, 30, 60)
+
+_SQL_RITMO = f"""
+  WITH b AS (
+    SELECT CodCampanna, categoria, momento,
+           IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0) AS llamadas,
+           NULLIF(TRIM(CAST(Agente AS STRING)), '') AS agente,
+           SAFE_CAST(TotalBase AS INT64) AS total_base
+    FROM ({_base(", SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS momento")})),
+  u AS (SELECT MAX(IF(categoria != 'pendiente', momento, NULL)) AS ultima FROM b),
+  c AS (
+    SELECT CodCampanna,
+      COUNTIF(categoria != 'pendiente') AS marcados, COUNT(*) AS filas, MAX(total_base) AS total_base,
+      COUNT(DISTINCT agente) AS agentes,
+      COUNT(DISTINCT IF(momento > DATETIME_SUB(u.ultima, INTERVAL 30 MINUTE), agente, NULL)) AS agentes_30
+    FROM b CROSS JOIN u GROUP BY CodCampanna)
+  SELECT
+    SUM(llamadas) AS llamadas,
+    COUNTIF(categoria != 'pendiente') AS marcados,
+    COUNTIF(agente IS NOT NULL) AS atendidas_agente,
+    FORMAT_DATETIME('%H:%M', MIN(IF(categoria != 'pendiente', momento, NULL))) AS primera,
+    FORMAT_DATETIME('%H:%M', ANY_VALUE(u.ultima)) AS ultima,
+    COUNT(DISTINCT agente) AS agentes_dia,
+    COUNT(DISTINCT IF(momento > DATETIME_SUB(u.ultima, INTERVAL 30 MINUTE), agente, NULL)) AS agentes_30,
+    COUNTIF(categoria != 'pendiente' AND momento > DATETIME_SUB(u.ultima, INTERVAL 15 MINUTE)) AS marcados_15,
+    COUNTIF(categoria != 'pendiente' AND momento > DATETIME_SUB(u.ultima, INTERVAL 30 MINUTE)) AS marcados_30,
+    COUNTIF(categoria != 'pendiente' AND momento > DATETIME_SUB(u.ultima, INTERVAL 60 MINUTE)) AS marcados_60,
+    (SELECT SUM(GREATEST(IFNULL(total_base, 0), filas) - marcados) FROM c) AS sin_marcar,
+    (SELECT COUNT(*) FROM c) AS campanas,
+    (SELECT ARRAY_AGG(STRUCT(CodCampanna AS campana_id, agentes, agentes_30)) FROM c WHERE agentes > 0) AS por_campana
+  FROM b CROSS JOIN u"""
+
+
+def _a_minutos(hhmm):
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", (hhmm or "").strip())
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def _hhmm(minutos):
+    return f"{int(minutos // 60) % 24:02d}:{int(minutos % 60):02d}"
+
+
+def calcular_ritmo(f: dict, es_hoy: bool, ahora_min: int) -> dict:
+    """
+    Ritmo del día a partir de la fila de _SQL_RITMO (pura, sin BigQuery).
+      es_hoy: el día es hoy (solo entonces hay proyección del día y fin de la base).
+      ahora_min: minuto del día en Colombia (hora × 60 + minuto).
+    Promedios = llamadas (conteo_llamadas, con reintentos) ÷ minutos entre la
+    primera y la última llamada; × 15, 30 y 60 para cada ventana. "Recientes" =
+    registros marcados en los últimos 15/30/60 min antes de la última llamada.
+    Día estimado = llamadas hechas + promedio × minutos que faltan hasta las 19:00.
+    Fin de la base = registros sin marcar ÷ registros marcados por minuto.
+    """
+    f = f or {}
+    llamadas, marcados = f.get("llamadas") or 0, f.get("marcados") or 0
+    ini, fin = _a_minutos(f.get("primera")), _a_minutos(f.get("ultima"))
+    minutos = (fin - ini) if ini is not None and fin is not None else 0
+    agentes = f.get("agentes_dia") or 0
+    salida = {
+        "llamadas": llamadas, "marcados": marcados, "primera": f.get("primera"), "ultima": f.get("ultima"),
+        "minutos": minutos, "agentes_dia": agentes, "agentes_30": f.get("agentes_30") or 0,
+        "atendidas_agente": f.get("atendidas_agente") or 0, "sin_marcar": max(0, f.get("sin_marcar") or 0),
+        "campanas": f.get("campanas") or 0, "por_campana": f.get("por_campana") or [],
+        "es_hoy": es_hoy, "hora_fin_dia": _hhmm(HORA_FIN_DIA), "ahora": _hhmm(ahora_min),
+    }
+    if minutos < RITMO_MIN_MINUTOS or not llamadas:
+        return {**salida, "estado": "sin_ritmo"}
+    por_minuto = llamadas / minutos
+    registros_minuto = marcados / minutos
+    salida.update(
+        estado="ok",
+        por_minuto=round(por_minuto, 1),
+        promedios={str(v): round(por_minuto * v) for v in VENTANAS_RITMO},
+        registros_minuto=round(registros_minuto, 1),
+        recientes=[{"minutos": v, "marcados": f.get(f"marcados_{v}") or 0,
+                    "por_minuto": round((f.get(f"marcados_{v}") or 0) / v, 1)}
+                   for v in VENTANAS_RITMO if minutos >= v],
+    )
+    if agentes:
+        # Llamadas que recibió cada asesor por hora (solo predictivo).
+        salida["por_agente_hora"] = round(salida["atendidas_agente"] / agentes / (minutos / 60), 1)
+    if es_hoy:
+        restantes = max(0, HORA_FIN_DIA - max(fin, ahora_min))
+        salida["dia_estimado"] = round(llamadas + por_minuto * restantes)
+        if salida["sin_marcar"] and registros_minuto > 0:
+            faltan = salida["sin_marcar"] / registros_minuto
+            llega = ahora_min + faltan
+            salida["fin_base"] = {"minutos": round(faltan), "hora": _hhmm(llega) if llega < 24 * 60 else "",
+                                  "alcanza": llega <= HORA_FIN_DIA}
+        elif not salida["sin_marcar"]:
+            salida["fin_base"] = {"minutos": 0, "hora": "", "alcanza": True}
+    return salida
+
+
+def obtener_ritmo(client, dia: date, ahora_min: int, es_hoy: bool, tipo: str = "", buscar: str = "",
+                  campana: str = "", operacion: str = "") -> dict:
+    """Ritmo de un día con los mismos filtros del tablero (caché 3 min)."""
+    op_grupos, op_operadores, op_sin, operacion = leer_operacion(operacion)
+    tipo = tipo if tipo in TIPOS else ""
+    buscar = normalizar_busqueda(buscar)
+    campana = str(campana or "").strip()
+    campana = campana if re.fullmatch(r"\d{1,20}", campana) else ""
+    clave = ("ritmo", dia.isoformat(), tipo, buscar, campana, operacion)
+    guardado = _cache.get(clave)
+    if not guardado or time.time() - guardado[0] >= 180:
+        params = _parametros_filtro(dia, dia, tipo, buscar, campana, op_grupos, op_operadores, op_sin)
+        filas = _ejecutar(client, _SQL_RITMO, params)
+        guardado = (time.time(), filas[0] if filas else {})
+        _cache[clave] = guardado
+    return {"dia": dia.isoformat(), **calcular_ritmo(guardado[1], es_hoy, ahora_min)}
+
+
 # ─── Detalle de un minuto (gráfica minuto a minuto) ──────────────────────
 
 _SQL_MINUTO = f"""
