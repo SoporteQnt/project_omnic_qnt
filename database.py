@@ -103,6 +103,7 @@ def _ensure_programacion_campana_columns():
         "esperar_servidor": "ALTER TABLE programaciones_campanas ADD COLUMN esperar_servidor VARCHAR(255)",
         "esperar_campana": "ALTER TABLE programaciones_campanas ADD COLUMN esperar_campana VARCHAR(100)",
         "fecha_inicio_al_terminar": "ALTER TABLE programaciones_campanas ADD COLUMN fecha_inicio_al_terminar DATETIME",
+        "usuario": "ALTER TABLE programaciones_campanas ADD COLUMN usuario VARCHAR(255)",
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -380,6 +381,8 @@ class ProgramacionCampana(db.Model):
     # True (por defecto): no carga teléfonos ya cargados hoy, como siempre.
     # False: los incluye (mismo interruptor que "Excluir duplicados" de Enviar).
     excluir_duplicados = db.Column(db.Boolean, default=True, nullable=False)
+    # Quien la creó (usuario de la sesión): sale en logs/ (registro_logs) cuando el scheduler la carga.
+    usuario = db.Column(db.String(255), nullable=True)
     # "Al terminar": se carga detenida (iniciar_al_cargar=False) y el escáner
     # le da play cuando la campaña esperar_campana de esperar_servidor termina
     # (en el tablero de Wolkvox, llamados = total). Vacío: no espera ninguna.

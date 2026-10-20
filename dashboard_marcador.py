@@ -172,7 +172,10 @@ CONSULTAS = {
         COUNTIF(resultado = @transferido) AS transferidos,
         SUM(IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0)) AS llamadas,
         SUM(IFNULL(SAFE_CAST(Tiempo_Hablado AS INT64), 0)) AS segundos_hablados,
-        COUNTIF(Agente IS NOT NULL) AS atendidas_agente
+        COUNTIF(Agente IS NOT NULL) AS atendidas_agente,
+        COUNTIF(IFNULL(TRIM(Info1), '') != '') AS con_cliente,
+        FORMAT_DATETIME('%Y-%m-%d %H:%M', MIN(SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod))) AS primera,
+        FORMAT_DATETIME('%Y-%m-%d %H:%M', MAX(SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod))) AS ultima
       FROM ({_base()})
       GROUP BY CodCampanna""",
     "dias": f"""
@@ -854,6 +857,174 @@ def _parametros_filtro(desde, hasta, tipo, buscar, campana, op_grupos, op_operad
         bigquery.ArrayQueryParameter("contestado", "STRING", RESULTADOS_CONTESTADO),
         bigquery.ArrayQueryParameter("positivo_ivr", "STRING", RESULTADOS_POSITIVO_IVR),
     ]
+
+
+# ─── Agentes: llamadas que reciben, hoy y lo normal por hora ──────────────
+# Solo el predictivo pasa llamadas a agentes (columna Agente de Campanas_Marcador;
+# EstaQ no publica los agentes logueados, así que "agentes" = asesores distintos
+# que recibieron llamadas). BigQuery llega ~30 min tarde: "ahora" es la última
+# hora antes de la última llamada registrada. "Normal" = promedio por hora de los
+# días con llamadas a agentes de las últimas semanas, del mismo tipo de día
+# (lunes a viernes, o sábado), con los mismos filtros.
+
+DIAS_HISTORIA_AGENTES = 35
+HORAS_JORNADA = range(7, 19)   # franjas de 7:00 a 18:59 (las campañas cierran a las 19:00)
+
+_AGENTE_SQL = "NULLIF(TRIM(CAST(Agente AS STRING)), '')"
+
+_SQL_RITMO = f"""
+  WITH b AS (
+    SELECT CodCampanna, momento, {_AGENTE_SQL} AS agente
+    FROM ({_base(", SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS momento")})
+    WHERE Fecha = @hasta AND categoria != 'pendiente' AND momento IS NOT NULL),
+  u AS (SELECT MAX(momento) AS ultima FROM b),
+  a AS (SELECT b.* FROM b WHERE agente IS NOT NULL)
+  SELECT
+    FORMAT_DATETIME('%H:%M', (SELECT ultima FROM u)) AS ultima,
+    FORMAT_DATETIME('%H:%M', (SELECT MIN(momento) FROM a)) AS primera_agente,
+    (SELECT COUNT(*) FROM a) AS llamadas_agente,
+    (SELECT COUNT(DISTINCT agente) FROM a) AS agentes_dia,
+    (SELECT COUNT(DISTINCT agente) FROM a, u WHERE momento > DATETIME_SUB(u.ultima, INTERVAL 30 MINUTE)) AS agentes_30,
+    (SELECT COUNT(DISTINCT agente) FROM a, u WHERE momento > DATETIME_SUB(u.ultima, INTERVAL 60 MINUTE)) AS agentes_60,
+    (SELECT COUNT(*) FROM a, u WHERE momento > DATETIME_SUB(u.ultima, INTERVAL 60 MINUTE)) AS llamadas_60,
+    (SELECT ARRAY_AGG(STRUCT(hora, llamadas, agentes) ORDER BY hora) FROM (
+       SELECT EXTRACT(HOUR FROM momento) AS hora, COUNT(*) AS llamadas, COUNT(DISTINCT agente) AS agentes
+       FROM a GROUP BY hora)) AS por_hora,
+    (SELECT ARRAY_AGG(STRUCT(campana_id, agentes, agentes_30)) FROM (
+       SELECT CodCampanna AS campana_id, COUNT(DISTINCT agente) AS agentes,
+              COUNT(DISTINCT IF(momento > DATETIME_SUB(u.ultima, INTERVAL 30 MINUTE), agente, NULL)) AS agentes_30
+       FROM a, u GROUP BY CodCampanna)) AS por_campana"""
+
+# Lo normal por hora: días anteriores (sin domingos) del mismo tipo que el día pedido.
+_SQL_AGENTES_HISTORIA = f"""
+  WITH d AS (
+    SELECT Fecha, EXTRACT(HOUR FROM momento) AS hora, COUNT(*) AS llamadas, COUNT(DISTINCT agente) AS agentes
+    FROM (
+      SELECT Fecha, momento, {_AGENTE_SQL} AS agente
+      FROM ({_base(", SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS momento")})
+      WHERE Fecha < @dia AND EXTRACT(DAYOFWEEK FROM Fecha) != 1
+        AND (EXTRACT(DAYOFWEEK FROM Fecha) = 7) = @sabado
+        AND categoria != 'pendiente' AND momento IS NOT NULL)
+    WHERE agente IS NOT NULL
+    GROUP BY Fecha, hora)
+  SELECT hora, SUM(llamadas) AS llamadas, SUM(agentes) AS agentes,
+         (SELECT COUNT(DISTINCT Fecha) FROM d) AS dias
+  FROM d GROUP BY hora ORDER BY hora"""
+
+
+def _a_minutos(hhmm):
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", (hhmm or "").strip())
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def _hhmm(minutos):
+    return f"{int(minutos // 60) % 24:02d}:{int(minutos % 60):02d}"
+
+
+def _variacion(hoy, normal):
+    """Diferencia de hoy contra lo normal, en % (None si no hay normal)."""
+    return round((hoy - normal) / normal * 100) if normal else None
+
+
+def calcular_agentes(f: dict, historia: list, es_hoy: bool) -> dict:
+    """
+    Agentes del día (pura, sin BigQuery).
+      f: fila de _SQL_RITMO; historia: filas de _SQL_AGENTES_HISTORIA.
+    Ahora = la última hora antes de la última llamada registrada:
+      llamadas a agentes por minuto = llamadas_60 ÷ 60 (o ÷ los minutos con
+      llamadas a agentes, si todavía no llevan una hora), × 15, 30 y 60;
+      por agente = llamadas por hora ÷ agentes de esa hora.
+    Por hora (7 a 18 h): hoy vs normal (promedio por día de la historia).
+    Esta hora: la hora de la última llamada; como va a medias, lo normal se
+    prorratea por los minutos que lleva (normal × minutos ÷ 60).
+    Próxima hora: lo normal de la hora siguiente (ahí se ve el bajón del break).
+    """
+    f = f or {}
+    dias = max((h.get("dias") or 0) for h in historia) if historia else 0
+    normal = {h["hora"]: {"llamadas": round((h.get("llamadas") or 0) / dias),
+                          "agentes": round((h.get("agentes") or 0) / dias)} for h in historia} if dias else {}
+    hoy = {h["hora"]: h for h in (f.get("por_hora") or [])}
+    ultima = _a_minutos(f.get("ultima"))
+    primera = _a_minutos(f.get("primera_agente"))
+    salida = {
+        "ultima": f.get("ultima"), "es_hoy": es_hoy, "dias_historia": dias,
+        "agentes_30": f.get("agentes_30") or 0, "agentes_dia": f.get("agentes_dia") or 0,
+        "llamadas_agente": f.get("llamadas_agente") or 0, "por_campana": f.get("por_campana") or [],
+    }
+    horas = []
+    for h in HORAS_JORNADA:
+        n = normal.get(h) or {}
+        d = hoy.get(h) or {}
+        horas.append({"hora": h, "etiqueta": f"{h}:00",
+                      "hoy": d.get("llamadas") or 0, "agentes_hoy": d.get("agentes") or 0,
+                      "normal": n.get("llamadas") or 0, "agentes_normal": n.get("agentes") or 0,
+                      "en_curso": ultima is not None and ultima // 60 == h,
+                      "futura": ultima is not None and h > ultima // 60})
+    salida["horas"] = horas
+    if not salida["llamadas_agente"] or ultima is None or primera is None:
+        return {**salida, "estado": "sin_llamadas"}
+
+    minutos = min(60, max(1, ultima - primera))
+    por_minuto = (f.get("llamadas_60") or 0) / minutos
+    agentes_hora = f.get("agentes_60") or salida["agentes_30"]
+    salida.update(
+        estado="ok",
+        por_minuto=round(por_minuto, 1),
+        cada={"15": round(por_minuto * 15), "30": round(por_minuto * 30), "60": round(por_minuto * 60)},
+        agentes_60=agentes_hora,
+        por_agente_hora=round(por_minuto * 60 / agentes_hora, 1) if agentes_hora else None,
+    )
+    h_actual = ultima // 60
+    transcurridos = ultima % 60 + 1
+    d, n = hoy.get(h_actual) or {}, normal.get(h_actual) or {}
+    normal_a_hoy = round((n.get("llamadas") or 0) * transcurridos / 60)
+    salida["esta_hora"] = {
+        "hora": h_actual, "desde": f"{h_actual}:00", "hasta": f.get("ultima"), "minutos": transcurridos,
+        "hoy": d.get("llamadas") or 0, "agentes": d.get("agentes") or 0,
+        "normal": normal_a_hoy, "normal_hora": n.get("llamadas") or 0, "agentes_normal": n.get("agentes") or 0,
+        "variacion": _variacion(d.get("llamadas") or 0, normal_a_hoy),
+    }
+    sig = normal.get(h_actual + 1)
+    if sig and h_actual + 1 in HORAS_JORNADA:
+        salida["proxima_hora"] = {"hora": h_actual + 1, "normal": sig["llamadas"], "agentes_normal": sig["agentes"],
+                                  "variacion": _variacion(sig["llamadas"], n.get("llamadas") or 0)}
+    # Lo que va del día contra lo normal hasta la misma hora.
+    normal_dia = sum(v["llamadas"] for hh, v in normal.items() if hh < h_actual) + normal_a_hoy
+    salida["dia"] = {"hoy": salida["llamadas_agente"], "normal": normal_dia,
+                     "variacion": _variacion(salida["llamadas_agente"], normal_dia),
+                     "normal_total": sum(v["llamadas"] for v in normal.values())}
+    return salida
+
+
+def obtener_ritmo(client, dia: date, ahora_min: int, es_hoy: bool, tipo: str = "", buscar: str = "",
+                  campana: str = "", operacion: str = "") -> dict:
+    """Agentes de un día con los mismos filtros del tablero (hoy: caché 3 min;
+    lo normal por hora: caché 1 hora)."""
+    from datetime import timedelta
+    op_grupos, op_operadores, op_sin, operacion = leer_operacion(operacion)
+    tipo = tipo if tipo in TIPOS else ""
+    buscar = normalizar_busqueda(buscar)
+    campana = str(campana or "").strip()
+    campana = campana if re.fullmatch(r"\d{1,20}", campana) else ""
+    filtros = (tipo, buscar, campana, operacion)
+
+    def leer(clave, segundos, sql, desde, extra=()):
+        guardado = _cache.get(clave)
+        if not guardado or time.time() - guardado[0] >= segundos:
+            params = _parametros_filtro(desde, dia, tipo, buscar, campana, op_grupos, op_operadores, op_sin) + list(extra)
+            guardado = (time.time(), _ejecutar(client, sql, params))
+            _cache[clave] = guardado
+        return guardado[1]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_hoy = pool.submit(leer, ("agentes_hoy", dia.isoformat()) + filtros, 180, _SQL_RITMO, dia)
+        f_hist = pool.submit(leer, ("agentes_historia", dia.isoformat()) + filtros, 3600, _SQL_AGENTES_HISTORIA,
+                             dia - timedelta(days=DIAS_HISTORIA_AGENTES),
+                             [bigquery.ScalarQueryParameter("dia", "DATE", dia),
+                              bigquery.ScalarQueryParameter("sabado", "BOOL", dia.weekday() == 5)])
+        filas_hoy, historia = f_hoy.result(), f_hist.result()
+    datos = calcular_agentes(filas_hoy[0] if filas_hoy else {}, historia, es_hoy)
+    return {"dia": dia.isoformat(), "ahora": _hhmm(ahora_min), "dia_sabado": dia.weekday() == 5, **datos}
 
 
 # ─── Detalle de un minuto (gráfica minuto a minuto) ──────────────────────

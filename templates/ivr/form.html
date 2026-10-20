@@ -19,6 +19,11 @@
   .ivr-map label { font-size:.8rem; margin-bottom:2px; }
   .ivr-disabled { opacity:.5; pointer-events:none; }
   .ivr-muestra { font-size:.75rem; color:var(--text-3); }
+  .ivr-ops { width:100%; font-size:.85rem; border-collapse:collapse; }
+  .ivr-ops th { font-size:.72rem; text-transform:uppercase; letter-spacing:.03em; color:var(--text-3); text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); }
+  .ivr-ops td { padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:middle; }
+  .ivr-ops select { min-width:220px; }
+  .ivr-ops .sug { font-size:.72rem; color:var(--text-3); }
 </style>
 {% endblock %}
 
@@ -46,6 +51,7 @@
             <div style="display:flex;flex-wrap:wrap;gap:6px 18px;">
               <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="nueva" checked> Crear campaña nueva</label>
               <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="existente"> Cargar a una campaña existente</label>
+              <label style="font-weight:normal;margin:0;"><input type="radio" name="modo" value="operacion"> <b>Varias campañas por operación</b> (una sola consulta)</label>
             </div>
             <div class="sms-help"><span id="ayudaModo"></span></div>
           </div>
@@ -115,6 +121,15 @@
                 <select class="form-control form-control-sm" data-campo="ColaDestino" id="colaDestino">
                   <option value="">Cargando colas de EstaQ...</option>
                 </select></div>
+            </div>
+            <!-- Una campaña por operación: la base se parte por Operado_Por__c y cada operación va a su skill -->
+            <div class="sms-field" id="boxPorOperacion" style="display:none;">
+              <label style="font-weight:normal;display:flex;gap:8px;align-items:flex-start;margin:0;">
+                <input type="checkbox" id="porOperacion" style="margin-top:3px;">
+                <span><b>Una campaña por operación</b> (Digital, RBK, Jurídico, Recaudo, Mantenimiento y cada satélite).
+                  <span class="text-muted">La consulta debe traer <code>Operado_Por__c</code>. Todas las campañas llevan esta misma configuración;
+                  solo cambian el nombre (la operación va donde escribas <code>{OP}</code>, o después de <code>PREDICTIVO</code>) y la skill, que eliges por operación en el paso 3.</span></span>
+              </label>
             </div>
             <!-- Triple vía: WhatsApp -->
             <div class="ivr-grid" id="boxWhatsapp" style="display:none;">
@@ -189,6 +204,11 @@
           <div class="section-title"><span class="ivr-step">3</span> Columnas para EstaQ</div>
           <div class="sms-help" style="margin-bottom:10px;"><span>El código del cliente es un consecutivo 1..N y los teléfonos van sin el 57.</span></div>
           <div class="sms-help" id="avisoSinContacto" style="display:none;margin-bottom:10px;color:var(--warning);"><span>⚠️ El archivo no trae <code>Contacto__c</code>: se carga igual, pero ese cargue no tendrá positivos.</span></div>
+          <div id="boxOperaciones" style="display:none;margin-bottom:14px;">
+            <label style="font-size:.85rem;">Campañas por operación</label>
+            <div id="tablaOperaciones"></div>
+            <div class="sms-help"><span>Las operaciones sin skill no se cargan. La skill que elijas queda guardada en este navegador para la próxima vez.</span></div>
+          </div>
           <div class="ivr-map" id="mapeo">
             {% for destino in destinos %}
             <div>
@@ -327,6 +347,7 @@
     predictivo: 'Sin audio: el marcador llama y quien contesta pasa directo a un asesor de la skill. Todo lo que cargues después a esta campaña va a esa skill.',
   };
   let opcionesCargadas = false;
+  let opcionesCola = [];  // [valor, etiqueta] de ColaDestino (skills y colas de EstaQ)
 
   function llenarOpciones(select, opciones, vacio) {
     select.innerHTML = '';
@@ -340,9 +361,11 @@
       const resp = await fetch('/api/ivr/opciones');
       const data = await leerJson(resp);
       if (!data.success) throw new Error(data.message || 'No se pudieron leer las colas de EstaQ');
-      llenarOpciones(document.getElementById('colaDestino'), data.ColaDestino || [], vacioCola());
+      opcionesCola = data.ColaDestino || [];
+      llenarOpciones(document.getElementById('colaDestino'), opcionesCola, vacioCola());
       llenarOpciones(document.getElementById('wpDesde'), data.WPDesde || [], '— Elige el celular —');
       opcionesCargadas = true;
+      pintarOperaciones();
     } catch (err) {
       showToast(err.message, 'danger');
     }
@@ -371,8 +394,8 @@
   const diaInicio = document.querySelector('[data-campo="DiaInicio"]');
 
   // Igual que armar_nombre_campana (el servidor además agrega " 2", " 3"... si ya existe).
-  function nombreFinal() {
-    let base = nombreInput.value.toUpperCase().replace(/\s+/g, ' ').trim();
+  function nombreFinal(texto) {
+    let base = (texto ?? nombreInput.value).toUpperCase().replace(/\s+/g, ' ').trim();
     const [a, m, d] = (diaInicio.value || '').split('-');
     if (!base || !d) return '—';
     const mes = MESES[Number(m) - 1];
@@ -381,7 +404,7 @@
     return nombre.length > 45 ? `${nombre} (muy largo: ${nombre.length} de 45)` : nombre;
   }
   function mostrarNombreFinal() { document.getElementById('nombreFinal').textContent = nombreFinal(); }
-  nombreInput.addEventListener('input', mostrarNombreFinal);
+  nombreInput.addEventListener('input', () => { mostrarNombreFinal(); pintarNombresOperacion(); });
   diaInicio.addEventListener('change', mostrarNombreFinal);
 
   // Cambia el prefijo del nombre (IVR / IVR DOBLE VIA / IVR TRIPLE VIA) sin borrar lo demás.
@@ -406,7 +429,13 @@
     const conAudioIVR = tipo === 'doble_via' || tipo === 'triple_via';
     const predictivo = tipo === 'predictivo';
     document.getElementById('ayudaTipo').textContent = AYUDA_TIPO[tipo] || '';
-    document.getElementById('boxCola').style.display = conCola ? '' : 'none';
+    // "Varias campañas por operación" no aplica a Audio: si eligen Audio, vuelve a "Crear campaña nueva".
+    if (!conCola && modoOperacion()) {
+      document.querySelector('input[name="modo"][value="nueva"]').checked = true;
+      document.getElementById('porOperacion').checked = false;
+      setTimeout(aplicarModo, 0);
+    }
+    document.getElementById('boxCola').style.display = conCola && !porOperacionMarcado() ? '' : 'none';
     document.getElementById('labelCola').textContent = predictivo ? 'Skill (asesores que reciben las llamadas)' : 'Cola destino';
     const colaDestino = document.getElementById('colaDestino');
     if (opcionesCargadas && colaDestino.options.length && !colaDestino.options[0].value) colaDestino.options[0].text = vacioCola();
@@ -421,13 +450,99 @@
       document.querySelector(`[data-campo="EstadoRemarcar${i}"]`).checked = remarcar.includes(String(i));
     }
     if (conCola) cargarOpcionesEstaq();
+    pintarOperaciones();
+    actualizarBotones();
   }
   tipoMarcado.addEventListener('change', aplicarTipoMarcado);
+
+  // ── Una campaña por operación ──────────────────────────────────────
+  // La base validada trae por_operacion ([{clave, etiqueta, operacion, registros}]):
+  // cada grupo es una campaña con la misma configuración, su nombre y su skill.
+  let operaciones;  // undefined = sin validar; null = la base no trae Operado_Por__c
+  const PALABRAS_SKILL = { DIGITAL: ['DIGITAL'], RBK: ['RBK'], JURIDICO: ['JUD', 'JURID'], RECAUDO: ['RECAUDO'], MANTENIMIENTO: ['MANT'] };
+  function porOperacionMarcado() { return document.getElementById('porOperacion').checked; }
+  function porOperacionActivo() { return porOperacionMarcado() && !modoExistente() && tipoMarcado.value !== 'audio' && !soloCrear(); }
+  const leerSkill = clave => { try { return localStorage.getItem('ivr_skill_' + clave) || ''; } catch (e) { return ''; } };
+  const guardarSkill = (clave, valor) => { try { localStorage.setItem('ivr_skill_' + clave, valor); } catch (e) {} };
+
+  // Igual que ivr_validacion.nombre_por_operacion.
+  function nombreOperacion(etiqueta) {
+    const base = nombreInput.value.replace(/\s+/g, ' ').trim();
+    const i = base.toUpperCase().indexOf('{OP}');
+    if (i >= 0) return (base.slice(0, i) + etiqueta + base.slice(i + 4)).replace(/\s+/g, ' ').trim();
+    const prefijo = Object.values(PREFIJOS).sort((x, y) => y.length - x.length)
+      .find(p => base.toUpperCase() === p || base.toUpperCase().startsWith(p + ' '));
+    if (prefijo) return `${base.slice(0, prefijo.length)} ${etiqueta} ${base.slice(prefijo.length)}`.replace(/\s+/g, ' ').trim();
+    return `${etiqueta} ${base}`.trim();
+  }
+
+  // Skill sugerida: la guardada en este navegador o, si no, la única cuyo nombre trae la operación/operador.
+  function skillSugerida(g) {
+    const guardada = leerSkill(g.clave);
+    if (guardada && opcionesCola.some(([v]) => v === guardada)) return [guardada, false];
+    const palabras = PALABRAS_SKILL[g.clave] || [g.clave, g.clave.replace(/_/g, ' ')];
+    const hay = opcionesCola.filter(([, et]) => palabras.some(p => et.toUpperCase().includes(p)));
+    return hay.length === 1 ? [hay[0][0], true] : ['', false];
+  }
+
+  function pintarNombresOperacion() {
+    document.querySelectorAll('#tablaOperaciones [data-nombre]').forEach(td => {
+      td.textContent = nombreFinal(nombreOperacion(td.dataset.nombre));
+    });
+  }
+
+  function pintarOperaciones() {
+    const box = document.getElementById('boxOperaciones');
+    const tabla = document.getElementById('tablaOperaciones');
+    const activo = porOperacionMarcado() && !modoExistente() && tipoMarcado.value !== 'audio';
+    box.style.display = activo ? '' : 'none';
+    if (!activo) return;
+    if (operaciones === undefined) { tabla.innerHTML = '<div class="text-muted small">Valida los registros para ver las operaciones que trae la base.</div>'; return; }
+    if (!operaciones) { tabla.innerHTML = '<div class="small" style="color:var(--warning);">⚠️ La base no trae <code>Operado_Por__c</code>: agrégala a la consulta para separar por operación.</div>'; return; }
+    if (!operaciones.length) { tabla.innerHTML = '<div class="text-muted small">La base no deja registros para cargar.</div>'; return; }
+    const skill = tipoMarcado.value === 'predictivo' ? 'Skill' : 'Cola destino';
+    tabla.innerHTML = `<table class="ivr-ops"><thead><tr><th>Operación</th><th>Registros</th><th>Nombre de la campaña</th><th>${skill}</th></tr></thead><tbody>
+      ${operaciones.map((g, i) => `<tr><td><b>${escaparHtml(g.clave)}</b>${g.clave !== g.operacion ? ` <span class="sug">${escaparHtml(g.operacion)}</span>` : ''}</td>
+        <td>${Number(g.registros).toLocaleString()}</td><td data-nombre="${escaparHtml(g.etiqueta)}"></td>
+        <td><select class="form-control form-control-sm" data-grupo="${i}"></select> <span class="sug" data-sug="${i}"></span></td></tr>`).join('')}
+      </tbody></table>`;
+    tabla.querySelectorAll('select[data-grupo]').forEach(sel => {
+      const g = operaciones[Number(sel.dataset.grupo)];
+      llenarOpciones(sel, opcionesCola, opcionesCargadas ? '— No cargar —' : 'Cargando de EstaQ...');
+      const [valor, adivinada] = skillSugerida(g);
+      sel.value = valor;
+      tabla.querySelector(`[data-sug="${sel.dataset.grupo}"]`).textContent = adivinada ? 'sugerida por el nombre' : '';
+      sel.addEventListener('change', () => {
+        guardarSkill(g.clave, sel.value);
+        tabla.querySelector(`[data-sug="${sel.dataset.grupo}"]`).textContent = '';
+        actualizarBotones();
+      });
+    });
+    pintarNombresOperacion();
+  }
+
+  // {clave: skill} de las operaciones con skill.
+  function skillsElegidas() {
+    const skills = {};
+    document.querySelectorAll('#tablaOperaciones select[data-grupo]').forEach(sel => {
+      if (sel.value) skills[operaciones[Number(sel.dataset.grupo)].clave] = sel.value;
+    });
+    return skills;
+  }
+
+  document.getElementById('porOperacion').addEventListener('change', () => {
+    document.getElementById('boxCola').style.display = tipoMarcado.value !== 'audio' && !porOperacionMarcado() ? '' : 'none';
+    pintarOperaciones();
+    actualizarBotones();
+  });
   aplicarTipoMarcado();
 
 
   function modoExistente() {
     return document.querySelector('input[name="modo"]:checked').value === 'existente';
+  }
+  function modoOperacion() {
+    return document.querySelector('input[name="modo"]:checked').value === 'operacion';
   }
   // Origen de los registros: Excel/CSV o consulta SQL.
   function origenExcel() {
@@ -515,11 +630,14 @@
     const existente = modoExistente();
     const sinRegistros = soloCrear();
     btnCargar.disabled = false;
+    const nOps = porOperacionActivo() && operaciones ? Object.keys(skillsElegidas()).length : 0;
     btnCargar.innerHTML = existente ? '<i class="fas fa-upload"></i> Cargar registros'
                         : sinRegistros ? '<i class="fas fa-plus"></i> Crear campaña sin registros'
+                        : porOperacionActivo() ? `<i class="fas fa-layer-group"></i> Crear ${nOps || ''} campaña${nOps === 1 ? '' : 's'} por operación y cargar`.replace('  ', ' ')
                         : '<i class="fas fa-upload"></i> Crear campaña y cargar';
-    // Programar vuelve a correr la consulta a esa hora: solo campaña nueva con consulta SQL validada.
-    document.getElementById('btnProgramar').disabled = !validado || origenExcel() || !queryEl.value.trim();
+    // Programar vuelve a correr la consulta a esa hora: solo campaña nueva con consulta SQL validada
+    // (no por operación: cada día crearía una sola campaña).
+    document.getElementById('btnProgramar').disabled = !validado || origenExcel() || !queryEl.value.trim() || porOperacionActivo();
   }
 
   // Por qué no se puede cargar todavía (sin registros en existente, sin validar o la base no deja registros).
@@ -536,6 +654,8 @@
   function invalidar() {
     validado = false;
     consultaSinFilas = false;
+    operaciones = undefined;
+    pintarOperaciones();
     if (!firmaBase()) {
       setStats({});
       document.getElementById('secMapeo').classList.add('ivr-disabled');
@@ -574,6 +694,8 @@
       if (!data.success) throw new Error(data.message || 'Error validando');
       setStats(data);
       prepararMapeo(data);
+      operaciones = data.por_operacion ?? null;
+      pintarOperaciones();
       document.getElementById('secMapeo').classList.remove('ivr-disabled');
       document.getElementById('avisoSinContacto').style.display = data.con_contacto ? 'none' : '';
       validado = data.a_enviar > 0;
@@ -596,17 +718,26 @@
   const AYUDA_MODO = {
     nueva: 'Crea la campaña en EstaQ. Si subes un Excel (o pones una consulta), también le carga los registros; si no, queda vacía y le cargas datos después.',
     existente: 'Carga los registros del Excel (o de la consulta) a una campaña que ya está en EstaQ.',
+    operacion: 'Pega una sola consulta con Operado_Por__c (todas las operaciones). La app crea una campaña por operación (Digital, RBK, Jurídico, Recaudo, Mantenimiento y cada satélite) con esta misma configuración; solo cambian el nombre y la skill, que eliges en el paso 3. Funciona con Predictivo, Doble vía y Triple vía.',
   };
 
   function aplicarModo() {
     const existente = modoExistente();
-    document.getElementById('ayudaModo').textContent = AYUDA_MODO[existente ? 'existente' : 'nueva'];
+    const porOp = modoOperacion();
+    document.getElementById('ayudaModo').textContent = AYUDA_MODO[existente ? 'existente' : porOp ? 'operacion' : 'nueva'];
+    document.getElementById('porOperacion').checked = porOp;
+    // Audio no tiene skill ni cola: en este modo se pasa a Predictivo.
+    const optAudio = tipoMarcado.querySelector('option[value="audio"]');
+    if (optAudio) optAudio.disabled = porOp;
+    if (porOp && tipoMarcado.value === 'audio') { tipoMarcado.value = 'predictivo'; tipoMarcado.dispatchEvent(new Event('change')); }
+    document.getElementById('boxCola').style.display = tipoMarcado.value !== 'audio' && !porOp ? '' : 'none';
     document.getElementById('notaConsulta').textContent = existente ? '(obligatorio)' : '(opcional)';
     document.getElementById('ayudaSinConsulta').style.display = existente ? 'none' : '';
     document.getElementById('boxExistente').style.display = existente ? '' : 'none';
     document.getElementById('boxNueva').style.display = existente ? 'none' : '';
     document.getElementById('boxProgramar').style.display = existente ? 'none' : '';
     document.getElementById('ayudaProgramar').style.display = existente ? 'none' : '';
+    pintarOperaciones();
     actualizarBotones();
   }
   document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', aplicarModo));
@@ -642,6 +773,11 @@
   // (al terminar de cargar el script, cuando ya existen todas sus variables).
   setTimeout(() => {
     const p = new URLSearchParams(location.search);
+    if (p.get('modo') === 'operacion') {   // /ivr/campanas?modo=operacion
+      document.querySelector('input[name="modo"][value="operacion"]').checked = true;
+      aplicarModo();
+      return;
+    }
     const id = (p.get('existente') || '').replace(/\D/g, '');
     if (!id) return;
     usarCampanaExistente(id);
@@ -698,7 +834,12 @@
       const audio = document.getElementById('AudioInicial').files[0];
       if (conAudio && !audio) { showToast('Selecciona el audio a reproducir', 'warning'); return null; }
       const audioIVR = document.getElementById('AudioIVR').files[0];
-      if (tipo !== 'audio' && !campos.ColaDestino) {
+      if (tipo !== 'audio' && porOperacionActivo() && !programar) {
+        delete campos.ColaDestino;  // cada operación lleva la suya (skills)
+        const skills = skillsElegidas();
+        if (!Object.keys(skills).length) { showToast('Elige la skill de al menos una operación (paso 3)', 'warning'); return null; }
+        fd.append('skills', JSON.stringify(skills));
+      } else if (tipo !== 'audio' && !campos.ColaDestino) {
         showToast(tipo === 'predictivo' ? 'Elige la skill' : 'Elige la cola destino', 'warning'); return null;
       }
       if (conAudioIVR && !audioIVR) { showToast('Selecciona el audio IVR', 'warning'); return null; }
@@ -722,6 +863,7 @@
 
     const fd = armarFormulario(false);
     if (!fd) return;
+    if (porOperacionActivo()) { await cargarPorOperacion(fd); return; }
 
     const total = document.getElementById('statAEnviar').textContent;
     const reemplazar = existente && document.getElementById('reemplazarBase').checked;
@@ -768,6 +910,40 @@
       cargarHistorial();
     }
   });
+
+  // Una campaña por operación: confirma la lista y muestra el resultado de cada una.
+  async function cargarPorOperacion(fd) {
+    if (!operaciones) { showToast('La base no trae Operado_Por__c: agrégala a la consulta para separar por operación.', 'warning'); return; }
+    const skills = skillsElegidas();
+    const elegidas = operaciones.filter(g => skills[g.clave]);
+    const etiquetaSkill = v => (opcionesCola.find(([x]) => x === v) || [v, v])[1];
+    const lista = elegidas.map(g => `• ${nombreFinal(nombreOperacion(g.etiqueta))}: ${Number(g.registros).toLocaleString()} registros → ${etiquetaSkill(skills[g.clave])}`).join('\n');
+    const sin = operaciones.filter(g => !skills[g.clave]).map(g => g.clave);
+    if (!confirm(`¿Crear ${elegidas.length} campaña${elegidas.length === 1 ? '' : 's'} en EstaQ y cargarlas?\n\n${lista}` +
+                 (sin.length ? `\n\nSin skill, no se cargan: ${sin.join(', ')}` : ''))) return;
+    setLoading(btnCargar, true);
+    bloquearModo(true);
+    try {
+      const resp = await fetch('/api/ivr/cargar-por-operacion', { method: 'POST', body: fd });
+      const data = await leerJson(resp);
+      if (!data.resultados) throw new Error(data.message || 'Error en el cargue');
+      const filas = data.resultados.map(r => `<tr><td><b>${escaparHtml(r.clave)}</b></td>
+        <td>${r.campana_id ? '#' + escaparHtml(r.campana_id) + ' · ' : ''}${escaparHtml(r.campana_nombre || '')}</td>
+        <td>${r.success ? '✅ ' + Number(r.enviados).toLocaleString() + ' enviados' + (r.total_en_campana != null ? ` (EstaQ: ${Number(r.total_en_campana).toLocaleString()})` : '')
+                        : '❌ ' + escaparHtml(r.message)}</td></tr>`).join('');
+      mostrarResultado(data.success, `<strong>${data.success ? '✅' : '❌'} ${escaparHtml(data.message)}</strong>
+        <table class="ivr-ops" style="margin-top:8px;"><thead><tr><th>Operación</th><th>Campaña</th><th>Resultado</th></tr></thead><tbody>${filas}</tbody></table>
+        <div style="margin-top:8px;">📋 Total base: ${data.records_fetched} · 🚫 Lista negra: ${data.records_blocked} · Inválidos: ${data.invalidos} · Duplicados: ${data.duplicados}</div>`);
+      showToast(data.message, data.success ? 'success' : 'danger');
+    } catch (err) {
+      mostrarResultado(false, '❌ ' + escaparHtml(err.message));
+      showToast(err.message, 'danger');
+    } finally {
+      setLoading(btnCargar, false);
+      bloquearModo(false);
+      cargarHistorial();
+    }
+  }
 
   // ══════════════════════════════════════════════════════════════════
   // PROGRAMAR: una vez o todos los días (como Robot, sin hora de terminar)

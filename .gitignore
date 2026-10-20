@@ -20,6 +20,7 @@ app_log.txt.*
 ofertas_especiales/
 
 # Logs: cada PC escribe los suyos; no van en git
+logs/
 *.log
 *.log.*
 execution_log.txt

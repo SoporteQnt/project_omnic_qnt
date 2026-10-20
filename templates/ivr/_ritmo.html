@@ -1,0 +1,144 @@
+{# Agentes del marcador (Tablero y En vivo): agentes con llamadas, llamadas que
+   reciben por minuto / 15 / 30 / 60 min, y cada hora de hoy contra lo normal.
+   Datos: /api/ivr/ritmo (dashboard_marcador.calcular_agentes).
+   Uso: {% include "ivr/_ritmo.html" %} y luego ritmoMarcador.cargar(params). #}
+<style>
+  .ag { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 16px 18px; margin-bottom: 16px; box-shadow: var(--shadow-sm); }
+  .ag-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin-bottom: 14px; }
+  .ag-cab h3 { margin: 0; font-size: var(--fs-lg); font-weight: var(--fw-semibold); color: var(--text); display: flex; align-items: center; gap: 8px; }
+  .ag-cab h3 i { color: var(--acento, var(--primary-600)); }
+  .ag-nota { font-size: var(--fs-xs); color: var(--text-3); }
+  .ag-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .ag-kpi { border-radius: var(--r-md); padding: 12px 14px; background: var(--surface-2); border-left: 4px solid var(--acento, var(--primary-600)); min-width: 0; }
+  .ag-kpi .l { display: block; font-size: var(--fs-xs); color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; font-weight: var(--fw-semibold); }
+  .ag-kpi .v { display: block; font-size: 34px; font-weight: var(--fw-bold); color: var(--text); line-height: 1.1; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+  .ag-kpi .v small { font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--text-2); margin-left: 4px; }
+  .ag-kpi .p { display: block; font-size: var(--fs-sm); color: var(--text-2); }
+  .ag-mini { display: flex; gap: 14px; margin-top: 6px; flex-wrap: wrap; }
+  .ag-mini span { font-size: var(--fs-xs); color: var(--text-3); }
+  .ag-mini b { display: block; font-size: var(--fs-md); color: var(--text); font-variant-numeric: tabular-nums; }
+  .ag-hoy { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .ag-c { border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px 14px; min-width: 0; }
+  .ag-c .t { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text); margin-bottom: 6px; }
+  .ag-c .t span { font-weight: var(--fw-regular); color: var(--text-3); }
+  .ag-c .n { font-size: 24px; font-weight: var(--fw-bold); color: var(--text); font-variant-numeric: tabular-nums; }
+  .ag-c .n small { font-size: var(--fs-sm); font-weight: var(--fw-regular); color: var(--text-2); }
+  .ag-c .d { font-size: var(--fs-sm); color: var(--text-2); margin-top: 4px; }
+  .ag-badge { display: inline-block; padding: 2px 8px; border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: var(--fw-semibold); margin-left: 6px; vertical-align: middle; }
+  .ag-badge.sube { background: var(--success-bg); color: var(--success-fg); }
+  .ag-badge.baja { background: var(--danger-bg); color: var(--danger-fg); }
+  .ag-badge.igual { background: var(--n-100); color: var(--text-2); }
+  .ag-graf-t { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .ag-graf-t b { font-size: var(--fs-sm); color: var(--text); }
+  .ag-ley { font-size: var(--fs-xs); color: var(--text-3); display: flex; gap: 14px; }
+  .ag-ley i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .ag-ley .hoy { background: var(--acento, var(--primary-600)); }
+  .ag-ley .nor { background: var(--n-200); }
+  .ag-graf { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; align-items: end; height: 150px; padding: 0 2px; border-bottom: 1px solid var(--border); }
+  .ag-col { position: relative; display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 100%; padding-top: 16px; border-radius: var(--r-sm) var(--r-sm) 0 0; }
+  .ag-col.ahora { background: var(--primary-50); }
+  .ag-bar { width: 42%; border-radius: 3px 3px 0 0; min-height: 2px; }
+  .ag-bar.nor { background: var(--n-200); }
+  .ag-bar.hoy { background: var(--acento, var(--primary-600)); }
+  .ag-col .val { position: absolute; top: 2px; left: 0; right: 0; text-align: center; font-size: 10px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .ag-horas { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; padding: 4px 2px 0; }
+  .ag-horas span { text-align: center; font-size: var(--fs-xs); color: var(--text-3); }
+  .ag-horas span.ahora { color: var(--text); font-weight: var(--fw-bold); }
+  .ag-vacio { font-size: var(--fs-sm); color: var(--text-2); background: var(--surface-2); border-radius: var(--r-md); padding: 12px 14px; margin-bottom: 12px; }
+  @media (max-width: 900px) { .ag-kpis, .ag-hoy { grid-template-columns: 1fr; } .ag-col .val { display: none; } }
+</style>
+<div class="ag" id="ritmoBox">
+  <div class="ag-cab">
+    <h3><i class="fas fa-headset"></i><span id="ritmoTitulo">Agentes hoy</span></h3>
+    <span class="ag-nota" id="ritmoNota">Leyendo BigQuery…</span>
+  </div>
+  <div id="ritmoCuerpo"><div class="ag-vacio"><i class="fas fa-spinner fa-spin"></i> Calculando cuántas llamadas reciben los agentes…</div></div>
+</div>
+<script>
+window.ritmoMarcador = (function () {
+  const nf = n => Number(n || 0).toLocaleString('es-CO');
+  const esc = t => { const d = document.createElement('div'); d.textContent = t ?? ''; return d.innerHTML; };
+  let ultimo = null;
+
+  // Etiqueta "+10 % vs normal": verde si sube, rojo si baja (±5 % cuenta como normal).
+  function badge(v, texto) {
+    if (v == null) return '';
+    const clase = v >= 5 ? 'sube' : v <= -5 ? 'baja' : 'igual';
+    return `<span class="ag-badge ${clase}">${clase === 'igual' ? 'normal' : `${v > 0 ? '+' : ''}${v} %${texto ? ' ' + texto : ''}`}</span>`;
+  }
+
+  function grafica(r) {
+    const max = Math.max(1, ...r.horas.map(h => Math.max(h.hoy, h.normal)));
+    const alto = v => `${Math.max(1, v / max * 100).toFixed(1)}%`;
+    const cols = r.horas.map(h => `
+      <div class="ag-col${h.en_curso ? ' ahora' : ''}" title="${h.etiqueta}: hoy ${nf(h.hoy)} llamadas con ${nf(h.agentes_hoy)} agentes · normal ${nf(h.normal)} con ${nf(h.agentes_normal)} agentes${h.en_curso ? ' (hora en curso)' : ''}">
+        ${h.hoy || h.normal ? `<span class="val">${h.futura ? nf(h.normal) : nf(h.hoy)}</span>` : ''}
+        <div class="ag-bar nor" style="height:${alto(h.normal)}"></div>
+        ${h.futura ? '' : `<div class="ag-bar hoy" style="height:${alto(h.hoy)}"></div>`}
+      </div>`).join('');
+    const horas = r.horas.map(h => `<span class="${h.en_curso ? 'ahora' : ''}">${h.hora}h</span>`).join('');
+    return `<div class="ag-graf-t"><b>Llamadas a agentes por hora: hoy contra lo normal</b>
+        <span class="ag-ley"><span><i class="hoy"></i>Hoy</span><span><i class="nor"></i>Normal${r.dias_historia ? ` (promedio de ${nf(r.dias_historia)} ${r.dia_sabado ? 'sábados' : 'días hábiles'})` : ''}</span></span></div>
+      <div class="ag-graf">${cols}</div><div class="ag-horas">${horas}</div>`;
+  }
+
+  function pintar(r) {
+    const cuerpo = document.getElementById('ritmoCuerpo');
+    document.getElementById('ritmoTitulo').textContent = r.es_hoy ? 'Agentes hoy' : `Agentes del ${r.dia}`;
+    document.getElementById('ritmoNota').textContent = r.ultima
+      ? `Llamadas hasta las ${r.ultima} · BigQuery llega ~30 min tarde · agentes = asesores que recibieron llamadas del predictivo`
+      : 'Sin llamadas registradas en BigQuery para este filtro.';
+    if (r.estado !== 'ok') {
+      cuerpo.innerHTML = `<div class="ag-vacio">Todavía no hay llamadas pasadas a agentes ${r.es_hoy ? 'hoy' : 'ese día'} con este filtro.
+        Solo el <b>predictivo</b> pasa llamadas a agentes.</div>${r.dias_historia ? grafica(r) : ''}`;
+      return;
+    }
+    const e = r.esta_hora, p = r.proxima_hora, d = r.dia;
+    const pTexto = !p ? '' : p.variacion <= -15 ? 'Suele bajar (break o cambio de turno).' : p.variacion >= 15 ? 'Suele subir.' : 'Suele mantenerse.';
+    cuerpo.innerHTML = `
+      <div class="ag-kpis">
+        <div class="ag-kpi"><span class="l">Agentes recibiendo llamadas</span>
+          <span class="v">${nf(r.agentes_30)}<small>últimos 30 min</small></span>
+          <span class="p">${nf(r.agentes_dia)} agentes distintos en el día</span></div>
+        <div class="ag-kpi"><span class="l">Llamadas que reciben</span>
+          <span class="v">${nf(r.cada['60'])}<small>por hora</small></span>
+          <div class="ag-mini"><span><b>${nf(r.por_minuto)}</b>por minuto</span><span><b>${nf(r.cada['15'])}</b>cada 15 min</span><span><b>${nf(r.cada['30'])}</b>cada 30 min</span></div></div>
+        <div class="ag-kpi"><span class="l">Cada agente recibe</span>
+          <span class="v">${r.por_agente_hora != null ? nf(r.por_agente_hora) : '—'}<small>llamadas por hora</small></span>
+          <span class="p">con ${nf(r.agentes_60)} agentes en la última hora</span></div>
+      </div>
+      <div class="ag-hoy">
+        <div class="ag-c"><div class="t">Esta hora <span>(${esc(e.desde)} a ${esc(e.hasta)})</span></div>
+          <div class="n">${nf(e.hoy)} <small>llamadas</small>${badge(e.variacion, 'vs normal')}</div>
+          <div class="d">Lo normal a esta altura: ${nf(e.normal)} (${nf(e.normal_hora)} en la hora completa) con ~${nf(e.agentes_normal)} agentes. Hoy van ${nf(e.agentes)} agentes.</div></div>
+        <div class="ag-c"><div class="t">Próxima hora ${p ? `<span>(${p.hora}:00 a ${p.hora}:59)</span>` : ''}</div>
+          ${p ? `<div class="n">~${nf(p.normal)} <small>llamadas normalmente</small>${badge(p.variacion)}</div>
+          <div class="d">${pTexto} Con ~${nf(p.agentes_normal)} agentes.</div>`
+              : '<div class="d">La jornada ya termina.</div>'}</div>
+        <div class="ag-c"><div class="t">El día hasta ahora</div>
+          <div class="n">${nf(d.hoy)} <small>llamadas a agentes</small>${badge(d.variacion, 'vs normal')}</div>
+          <div class="d">Lo normal a esta hora: ${nf(d.normal)} · un día normal completo: ${nf(d.normal_total)}.</div></div>
+      </div>
+      ${grafica(r)}`;
+  }
+
+  async function cargar(params) {
+    try {
+      const resp = await fetch('/api/ivr/ritmo?' + new URLSearchParams(params || {}));
+      if (resp.status === 404) throw new Error('La app todavía no tiene esta parte: reiníciala después de bajar los cambios.');
+      let d;
+      try { d = await resp.json(); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}).`); }
+      if (!d.success) throw new Error(d.message || 'No se pudo leer los agentes');
+      ultimo = d;
+      pintar(d);
+      return d;
+    } catch (err) {
+      document.getElementById('ritmoNota').textContent = '';
+      document.getElementById('ritmoCuerpo').innerHTML = `<div class="ag-vacio">❌ ${esc(err.message)}</div>`;
+      return null;
+    }
+  }
+
+  return { cargar, datos: () => ultimo };
+})();
+</script>
