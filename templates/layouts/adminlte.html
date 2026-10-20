@@ -100,6 +100,11 @@
         {'sec': 'Operación', 'url': '/email/programaciones', 'texto': 'Programaciones', 'icono': 'fa-envelope', 'activo': ep == 'email_programaciones_pagina'},
         {'sec': 'Ajustes', 'url': '/email/plantillas', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'email_plantillas_pagina'},
     ]},
+    {'id': 'inbound', 'titulo': 'Inbound', 'icono': 'fa-phone-volume', 'items': [
+        {'sec': 'Resultados', 'url': '/inbound/tablero', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'inbound_tablero_pagina'},
+        {'sec': 'Resultados', 'url': '/inbound/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'inbound_positivos_pagina'},
+        {'sec': 'Descargas', 'url': '/inbound/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'inbound_reportes_pagina'},
+    ]},
     {'id': 'config', 'titulo': 'Administración', 'icono': 'fa-user-shield', 'items': [
         {'sec': 'Seguridad', 'url': '/usuarios', 'texto': 'Usuarios', 'icono': 'fa-users', 'activo': ep == 'usuarios_pagina'},
         {'sec': 'Seguridad', 'url': '/registro', 'texto': 'Registro', 'icono': 'fa-list', 'activo': ep == 'registro_pagina'},

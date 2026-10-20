@@ -98,6 +98,20 @@
   /* Embudo: barras horizontales proporcionales (escala logarítmica: las respuestas son
      una fracción mínima de lo enviado y en escala lineal no se verían). */
   .em-embudo { display: flex; flex-direction: column; gap: 6px; }
+  /* Embudo en dona de anillos: la tarjeta ocupa toda su altura y la dona crece con ella */
+  .em-card-embudo { display: flex; flex-direction: column; }
+  .em-dona { flex: 1; display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 1fr); gap: 18px; align-items: center; }
+  .em-dona-graf { position: relative; height: 100%; min-height: 280px; max-height: 400px; }
+  .em-dona-centro { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+  .em-dona-centro b { font-size: 1.15rem; line-height: 1; font-variant-numeric: tabular-nums; }
+  .em-dona-centro span { font-size: .68rem; color: var(--ink-muted); }
+  .em-dona-ley { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-width: 360px; }
+  .em-dona-ley li { display: grid; grid-template-columns: 10px 1fr auto; gap: 8px; align-items: center; font-size: .82rem; padding: 4px 8px; border-radius: 6px; }
+  .em-dona-ley li i { width: 10px; height: 10px; border-radius: 3px; }
+  .em-dona-ley li b { font-variant-numeric: tabular-nums; text-align: right; }
+  .em-dona-ley li small { grid-column: 2 / 4; color: var(--ink-muted); font-size: .72rem; margin-top: -2px; }
+  .em-dona-ley li.perdida { background: color-mix(in srgb, var(--s-naranja) 12%, transparent); }
+  @media (max-width: 640px) { .em-dona { grid-template-columns: 1fr; } }
   .em-paso { display: grid; grid-template-columns: 150px 1fr 150px; gap: 10px; align-items: center; font-size: .8rem; }
   .em-paso .barra { height: 18px; border-radius: 4px; background: var(--s-azul); min-width: 3px; }
   .em-paso .cifra { text-align: right; font-variant-numeric: tabular-nums; }
@@ -375,10 +389,14 @@
   <!-- 2. INFORMACIÓN: QUÉ ESTÁ PASANDO -->
   <div class="dm-seccion">2 · Qué está pasando</div>
   <div class="dm-grid2">
-    <div class="dm-card">
+    <div class="dm-card em-card-embudo">
       <h3>Embudo de conversión</h3>
-      <div class="dm-sub">Enviado → entregado → abierto → respondió → respuesta positiva → acuerdo de pago → pago</div>
-      <div class="em-embudo" id="gEmbudo"></div>
+      <div class="dm-sub">Cada anillo es un paso, de afuera (Entregados) hacia adentro (Pago), y se llena con el % que pasó del paso anterior</div>
+      <div class="em-dona">
+        <div class="em-dona-graf"><canvas id="gEmbudoDona" aria-label="Embudo de conversión en anillos"></canvas>
+          <div class="em-dona-centro"><b id="gEmbudoTotal">—</b><span>enviados</span></div></div>
+        <ul class="em-dona-ley" id="gEmbudo"></ul>
+      </div>
       <div class="dm-nota" id="notaEmbudo"></div>
     </div>
     <div class="dm-card">
@@ -1030,22 +1048,31 @@
   }
 
   // ---------- 2. Qué está pasando ----------
+  // Embudo en anillos concéntricos: el de afuera es el primer paso después de Enviados; cada anillo se llena con el %
+  // que pasó del paso anterior (los muy pequeños se ven con un mínimo; el valor real va en la leyenda).
   function pintarEmbudo() {
     const e = datos.embudo, cont = $('gEmbudo');
-    cont.innerHTML = '';
-    const max = Math.log10(Math.max(10, e.pasos[0].n));
-    e.pasos.forEach(p => {
-      const fila = h('div', 'em-paso' + (e.mayor_perdida && e.mayor_perdida.paso === p.paso ? ' perdida' : ''));
-      const barra = h('div', 'barra');
-      barra.style.width = `${Math.max(1, 100 * Math.log10(Math.max(1, p.n)) / max)}%`;
-      const caja = h('div'); caja.appendChild(barra);
-      const cifra = h('div', 'cifra', num(p.n));
-      cifra.appendChild(h('small', '', p.paso === 'Enviados' ? '100 %' : `${pct(p.pct_paso)} del paso anterior${p.paso === 'Respondieron' ? '*' : ''}`));
-      fila.append(h('div', '', p.paso), caja, cifra);
-      cont.appendChild(fila);
-    });
+    const pasos = e.pasos.slice(1), mayor = e.mayor_perdida && e.mayor_perdida.paso;
+    // Un color distinto por paso (mismo orden en los anillos, de afuera hacia adentro, y en la lista).
+    const colores = [C.azul, C.amarillo, C.naranja, color('--ch-voice') || C.azul, color('--ch-sms') || C.critico, C.verde];
+    const pista = color('--grid') || 'rgba(0,0,0,.06)';
+    const MIN_ANILLO = 0.5;   // % mínimo dibujado para que un paso muy pequeño se vea como una rayita (puntas rectas: no se agranda)
+    $('gEmbudoTotal').textContent = num(e.pasos[0].n);
+    cont.innerHTML = e.pasos.map((p, i) => `<li class="${p.paso === mayor ? 'perdida' : ''}">
+        <i style="background:${i ? colores[(i - 1) % colores.length] : 'transparent'};${i ? '' : 'border:2px solid var(--ink-muted)'}"></i>
+        <span>${p.paso}</span><b>${num(p.n)}</b>
+        <small>${i ? `${pct(p.pct_paso)} del paso anterior${p.paso === 'Respondieron' ? '*' : ''}` : '100 % (centro)'}</small></li>`).join('');
+    grafico(graficos, 'gEmbudoDona', { type: 'doughnut',
+      data: { labels: ['Pasó', 'No pasó'],
+              datasets: pasos.map((p, i) => ({ label: p.paso, data: [Math.max(p.pct_paso, MIN_ANILLO), 100 - Math.max(p.pct_paso, MIN_ANILLO)],
+                real: p.pct_paso, n: p.n, backgroundColor: [colores[i % colores.length], pista], borderWidth: 0, borderRadius: 0,
+                weight: 1 })) },
+      options: { maintainAspectRatio: false, cutout: '34%', rotation: 0, spacing: 0,
+        plugins: { legend: { display: false },
+          tooltip: { enabled: false } } } });   // las cifras van en la leyenda de al lado
     const m = e.mayor_perdida;
-    $('notaEmbudo').textContent = m ? `La mayor pérdida está en "${m.paso}": no avanza el ${m.pct.toLocaleString('es-CO')} % (${num(m.n)} correos).` : '';
+    $('notaEmbudo').textContent = (m ? `La mayor pérdida está en "${m.paso}": no avanza el ${m.pct.toLocaleString('es-CO')} % (${num(m.n)} correos). ` : '')
+      + 'Los pasos de menos de 0,5 % se dibujan como una rayita para que se vean; el valor real está en la lista.';
   }
 
   function pintarClases() {
