@@ -22,6 +22,12 @@
   .rt-trio span { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
   .rt-pie { margin-top: 8px; font-size: var(--fs-xs); color: var(--text-2); }
   .rt-vacio { font-size: var(--fs-sm); color: var(--text-3); padding: 6px 0; }
+  .rt-frase { font-size: var(--fs-md); line-height: 1.6; color: var(--text); background: var(--info-bg); border: 1px solid var(--info-border);
+              border-radius: var(--r-md); padding: 10px 14px; margin-bottom: 12px; }
+  .rt-frase b { font-variant-numeric: tabular-nums; }
+  .rt-frase .mal { color: var(--danger-fg); }
+  .rt-frase .ok { color: var(--success-fg); }
+  .rt-k.gris .v { color: var(--text-3); }
 </style>
 <div class="rt" id="ritmoBox">
   <div class="rt-cab">
@@ -60,8 +66,8 @@ window.ritmoMarcador = (function () {
       ? `Llamadas de ${r.primera} a ${r.ultima} · ${nf(r.campanas)} campañas · BigQuery llega ~30 min tarde`
       : 'Sin llamadas registradas en BigQuery para este filtro.';
     if (r.estado !== 'ok') {
-      cuerpo.innerHTML = `<div class="rt-vacio">Todavía no hay suficientes llamadas para medir el ritmo (se necesitan al menos 10 minutos de llamadas).
-        ${r.llamadas ? `Llevan ${nf(r.llamadas)} llamadas.` : ''}</div>`;
+      cuerpo.innerHTML = `<div class="rt-frase">Todavía no hay suficientes llamadas para calcular los aproximados (se necesitan al menos 10 minutos de llamadas en BigQuery, que llega ~30 min tarde).
+        ${r.llamadas ? ` Van <b>${nf(r.llamadas)} llamadas</b>${r.agentes_dia ? ` y <b>${nf(r.agentes_dia)} agentes</b> con llamadas` : ''}.` : ''}</div>`;
       return;
     }
     const fin = finBase(r);
@@ -78,12 +84,23 @@ window.ritmoMarcador = (function () {
         <span class="v">${fin.alcanza ? `${esc(fin.hora)} <small>aprox.</small>` : 'No alcanza hoy'}</span>
         <span class="p">Faltan ${nf(fin.faltan)} registros · ${duracion(fin.minutos)} a ${nf(r.registros_minuto)} registros/min${fin.alcanza ? '' : ` · cierra a las ${esc(r.hora_fin_dia)}`}</span></div>`;
     }
+    const hayAgentes = r.agentes_dia > 0;
+    const frase = [
+      hayAgentes ? `Ahora hay <b>~${nf(r.agentes_30)} agentes</b> recibiendo llamadas (${nf(r.agentes_dia)} en el día${r.por_agente_hora ? `, cada uno recibe ~${nf(r.por_agente_hora)} por hora` : ''}).`
+                 : 'No hay agentes con llamadas en BigQuery (solo el <b>predictivo</b> pasa llamadas a agentes).',
+      `El marcador hace <b>${nf(r.por_minuto)} llamadas por minuto</b>: unas <b>${nf(r.promedios['15'])} cada 15 min</b>, <b>${nf(r.promedios['30'])} cada media hora</b> y <b>${nf(r.promedios['60'])} por hora</b>.`,
+      r.es_hoy ? `A este ritmo el día cierra con <b>~${nf(r.dia_estimado)} llamadas</b> (van ${nf(r.llamadas)}).` : `Ese día se hicieron <b>${nf(r.llamadas)} llamadas</b>.`,
+      fin && fin.faltan ? (fin.alcanza ? `La base se acaba hacia las <b class="ok">${esc(fin.hora)}</b>.`
+                                       : `<b class="mal">La base no alcanza a terminar hoy</b>: faltan ${nf(fin.faltan)} registros.`)
+        : (fin && !fin.faltan ? 'La base ya está terminada.' : ''),
+    ].filter(Boolean).join(' ');
     const recientes = (r.recientes || []).map(v => `últimos ${v.minutos} min: ${nf(v.marcados)} (${nf(v.por_minuto)}/min)`).join(' · ');
-    cuerpo.innerHTML = `<div class="rt-grid">
-      <div class="rt-k" title="Asesores distintos que recibieron llamadas del predictivo (columna Agente de BigQuery). EstaQ no publica los agentes logueados: es un aproximado.">
+    cuerpo.innerHTML = `<div class="rt-frase">${frase}</div><div class="rt-grid">
+      <div class="rt-k${hayAgentes ? '' : ' gris'}" title="Asesores distintos que recibieron llamadas del predictivo (columna Agente de BigQuery). EstaQ no publica los agentes logueados: es un aproximado.">
         <span class="l">Agentes con llamadas</span>
-        <span class="v">${nf(r.agentes_30)} <small>últimos 30 min</small></span>
-        <span class="p">${nf(r.agentes_dia)} en el día${r.por_agente_hora ? ` · ~${nf(r.por_agente_hora)} llamadas por agente por hora` : ''}</span></div>
+        <span class="v">${hayAgentes ? `${nf(r.agentes_30)} <small>últimos 30 min</small>` : '0'}</span>
+        <span class="p">${hayAgentes ? `${nf(r.agentes_dia)} en el día${r.por_agente_hora ? ` · ~${nf(r.por_agente_hora)} llamadas por agente por hora` : ''}`
+                                    : 'Sin predictivo marcando no hay agentes que contar.'}</span></div>
       <div class="rt-k" title="Llamadas (con reintentos) ÷ minutos entre la primera y la última llamada">
         <span class="l">Llamadas por minuto</span>
         <span class="v">${nf(r.por_minuto)}</span>
@@ -106,7 +123,9 @@ window.ritmoMarcador = (function () {
     extra = opciones || {};
     try {
       const resp = await fetch('/api/ivr/ritmo?' + new URLSearchParams(params || {}));
-      const d = await resp.json();
+      if (resp.status === 404) throw new Error('La app todavía no tiene esta parte: reiníciala después de bajar los cambios.');
+      let d;
+      try { d = await resp.json(); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}).`); }
       if (!d.success) throw new Error(d.message || 'No se pudo leer el ritmo');
       ultimo = d; leido = Date.now();
       pintar(d);
