@@ -94,7 +94,8 @@ LECTURAS_POST = {"/api/dashboard/refresh"}
 
 # GET que se registran igual (descargas de datos).
 DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx",
-             "/api/sms/reportes/descargar", "/api/sms/positivos/descargar"}
+             "/api/sms/reportes/descargar", "/api/sms/positivos/descargar", "/api/inbound/descargar",
+             "/api/inbound/reportes/descargar"}
 PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/",
                       "/api/ivr/estaq/campanas/")  # positivos de una campaña EstaQ (sus POST ya se guardan)
 
@@ -111,6 +112,7 @@ CANALES = [
     ("sms", ("/config-sms", "/config-mensajes", "/api/sms", "/sms")),
     ("email", ("/config-email", "/api/email", "/email")),
     ("ivr", ("/ivr", "/api/ivr")),
+    ("inbound", ("/inbound", "/api/inbound")),
     ("wolkvox", ("/auto-campaigns", "/api/wolkvox", "/api/campaigns", "/api/programaciones",
                  "/saludos-robot", "/api/saludos-robot", "/reportes", "/reports",
                  "/downloads", "/api/servers")),

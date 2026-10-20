@@ -10377,6 +10377,150 @@ def sms_positivos_descargar():
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+# ── Inbound: llamadas de la línea (inbound_qnt skill 9057 opción 1) × gestión (inbound.py) ──
+@app.route("/inbound/tablero", methods=["GET"])
+def inbound_tablero_pagina():
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return render_template("inbound_tablero.html", desde=hoy.replace(day=1).isoformat(), hasta=hoy.isoformat())
+
+
+@app.route("/inbound/positivos", methods=["GET"])
+def inbound_positivos_pagina():
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return render_template("inbound_positivos.html", desde=hoy.replace(day=1).isoformat(), hasta=hoy.isoformat())
+
+
+def _inbound_filtros():
+    """(desde, hasta, operacion, campana) validados, o una respuesta de error."""
+    import inbound
+    try:
+        desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or "", "%Y-%m-%d").date()
+        inbound.validar_fechas(desde, hasta)
+    except ValueError as e:
+        return None, (jsonify({"success": False, "message": str(e) if isinstance(e, inbound.FiltroInvalido)
+                               else "Fechas inválidas."}), 400)
+    if not _ivr_init_bq():
+        return None, (jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500)
+    return (desde, hasta, (request.args.get("operacion") or "").strip(),
+            (request.args.get("campana") or "").strip()[:200]), None
+
+
+@app.route("/api/inbound/tablero", methods=["GET"])
+def inbound_tablero_datos():
+    import inbound
+    filtros, error = _inbound_filtros()
+    if error:
+        return error
+    try:
+        datos = inbound.tablero(bq_client, *filtros, refrescar=request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Error leyendo el tablero inbound")
+        return jsonify({"success": False, "message": str(e)}), 500
+    return jsonify({"success": True, **datos})
+
+
+@app.route("/api/inbound/positivos", methods=["GET"])
+def inbound_positivos_datos():
+    import inbound
+    filtros, error = _inbound_filtros()
+    if error:
+        return error
+    try:
+        datos = inbound.positivos(bq_client, *filtros, refrescar=request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Error leyendo los positivos inbound")
+        return jsonify({"success": False, "message": str(e)}), 500
+    return jsonify({"success": True, **datos})
+
+
+@app.route("/api/inbound/descargar", methods=["GET"])
+def inbound_descargar():
+    """Excel de inbound: clientes (con segmento) y detalle de cada llamada."""
+    import inbound
+    filtros, error = _inbound_filtros()
+    if error:
+        return error
+    segmento = (request.args.get("segmento") or "").strip()
+    if segmento and segmento not in inbound.SEGMENTOS:
+        return jsonify({"success": False, "message": "Segmento inválido."}), 400
+    try:
+        contenido, nombre = inbound.excel(bq_client, *filtros, segmento=segmento,
+                                          lista=(request.args.get("lista") or "").strip(),
+                                          grupo=(request.args.get("grupo") or "").strip()[:200])
+    except inbound.FiltroInvalido as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    except Exception as e:
+        logger.exception("Error generando el Excel inbound")
+        return jsonify({"success": False, "message": str(e)}), 500
+    log_activity(f"📥 Excel inbound {filtros[0]} a {filtros[1]} descargado")
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ── Inbound › Reportes (reportes_inbound.py): misma estructura que SMS › Reportes ──
+def _reporte_inbound_filtros():
+    """(tipo, desde, hasta, operación) validados o ValueError."""
+    import reportes_inbound
+    a = request.args
+    tipo = a.get("tipo") or "resumen"
+    desde, hasta = reportes_inbound.validar_rango(tipo, a.get("desde") or "", a.get("hasta") or "",
+                                                  datetime.now(COLOMBIA_TZ).date())
+    return tipo, desde, hasta, (a.get("operacion") or "").strip()
+
+
+@app.route("/inbound/reportes", methods=["GET"])
+def inbound_reportes_pagina():
+    import reportes_inbound
+    tipo = request.args.get("tipo") or "resumen"
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return render_template("inbound_reportes.html", tipo=tipo if tipo in reportes_inbound.REPORTES else "resumen",
+                           reportes=reportes_inbound.REPORTES, hoy=hoy.isoformat(), inicio_mes=hoy.replace(day=1).isoformat())
+
+
+@app.route("/api/inbound/reportes/vista", methods=["GET"])
+def inbound_reportes_vista():
+    """Total de renglones del reporte y los primeros 200 (el resumen diario va completo)."""
+    import inbound
+    import reportes_inbound
+    try:
+        tipo, desde, hasta, operacion = _reporte_inbound_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        datos = reportes_inbound.vista(bq_client, tipo, desde, hasta, operacion)
+        catalogo = inbound.catalogo_operaciones(inbound.llamadas(bq_client, desde, hasta)["actual"])
+    except Exception as e:
+        logger.exception("Error en la vista de reportes inbound")
+        return jsonify({"success": False, "message": str(e)}), 500
+    return jsonify({"success": True, "operaciones": catalogo, "operacion": operacion, **datos})
+
+
+@app.route("/api/inbound/reportes/descargar", methods=["GET"])
+def inbound_reportes_descargar():
+    """CSV (; y BOM) del reporte."""
+    from itertools import chain
+    import reportes_inbound
+    try:
+        tipo, desde, hasta, operacion = _reporte_inbound_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    partes = reportes_inbound.csv_por_partes(bq_client, tipo, desde, hasta, operacion)
+    try:
+        primera = next(partes)  # corre la consulta: si falla, se responde el error y no un archivo roto
+    except Exception as e:
+        logger.exception("Error generando el reporte inbound")
+        return jsonify({"success": False, "message": str(e)}), 500
+    nombre = f"inbound_{tipo}_{desde:%Y%m%d}_{hasta:%Y%m%d}.csv"
+    log_activity(f"📥 Reporte inbound {reportes_inbound.REPORTES[tipo]['titulo']} {desde} a {hasta} descargado")
+    return Response((p.encode("utf-8") for p in chain([primera], partes)), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+
+
 _sms_infobip_primera_sync = True
 
 

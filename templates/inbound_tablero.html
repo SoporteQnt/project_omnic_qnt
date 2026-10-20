@@ -1,0 +1,954 @@
+{% extends "layouts/adminlte.html" %}
+{# Inbound › Tablero. Cada sección se titula con su respuesta: Demanda, Atención (pérdidas, día de la semana y
+   tarjeta roja del día de la semana), Resultado (operación clicable; Agentes y Perfil en ventanas),
+   Recuperación y Detalle por campaña (al final, clicable). La tarjeta Total llamadas y las demás cifras abren la
+   lista de clientes (datos de /api/inbound/positivos, misma consulta en caché); el botón Conclusión, los hallazgos.
+   Datos: /api/inbound/tablero (inbound.tablero); Excel: /api/inbound/descargar. #}
+{% block title %}Tablero Inbound{% endblock %}
+{% block page_title %}Tablero Inbound{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Cómo vamos con los clientes que llaman a la línea de negociación y qué mejorar</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Tablero Inbound</li>{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/filtro-operacion.css') }}">
+<style>
+  .content-wrapper { min-width: 0; }
+  .ib-filtros-card { overflow: visible; }   /* la lista de operaciones se sale de la tarjeta */
+  .ib-filtros { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end; }
+  .ib-filtros .form-group { margin-bottom: 0; }
+  .ib-filtros label { display: block; font-size: .75rem; color: var(--text-2); margin-bottom: 2px; }
+  .ib-filtros select.form-control { max-width: 320px; }
+  .ib-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ib-presets .btn.activo { background: var(--primary); color: var(--text-on-primary); border-color: var(--primary); }
+
+
+  .ib-seccion { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 24px 0 10px; }
+  .ib-seccion .n { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--acento-texto); }
+  .ib-seccion .r { font-size: .95rem; font-weight: 600; color: var(--text); }
+
+  .ib-hero { display: grid; grid-template-columns: minmax(260px, 1fr) 2fr; gap: 16px; }
+  .ib-hero > * { min-width: 0; }
+  .ib-card { background: var(--surface); border-radius: var(--r-md); padding: 16px 18px; min-width: 0; }
+  .ib-card h3 { font-size: .95rem; font-weight: 700; margin: 0 0 2px; color: var(--text); display: flex; align-items: center; gap: 8px; }
+  .ib-sub { font-size: .78rem; color: var(--text-2); }
+  #ibHero { display: flex; flex-direction: column; }
+  .ib-num { font-size: 56px; font-weight: 700; line-height: 1; margin: 14px 0 8px; font-variant-numeric: tabular-nums; }
+  .ib-lbl { font-size: .85rem; color: var(--text-2); margin-top: 4px; }
+  #ibHero .ib-lbl:last-of-type { margin-bottom: 14px; }
+  .ib-btn-conclusion { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; margin-top: auto; white-space: normal; }
+  .ib-btn-conclusion .ir { margin-left: auto; }
+  .ib-btn-conclusion { background: var(--acento); border-color: var(--acento); color: var(--text-on-primary); }
+  .ib-btn-conclusion:hover, .ib-btn-conclusion:focus { background: var(--acento-texto); border-color: var(--acento-texto); color: var(--text-on-primary); }
+  .ib-clic { cursor: pointer; transition: box-shadow .15s; }
+  .ib-clic:hover, .ib-clic:focus-visible { box-shadow: 0 0 0 2px var(--acento); outline: none; }
+  .ib-ver { font-size: .72rem; color: var(--primary); font-weight: 600; margin-top: 4px; }
+  .ib-sem { display: inline-block; width: 11px; height: 11px; border-radius: 3px; background: var(--text-3); flex-shrink: 0; }
+  .ib-sem.bien { background: var(--success-fg); } .ib-sem.atencion { background: var(--warning-fg); }
+  .ib-sem.critico { background: var(--danger-fg); } .ib-sem.info { background: var(--primary); }
+
+  .ib-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-content: stretch; }
+  @media (max-width: 640px) { .ib-tiles { grid-template-columns: 1fr; } }
+  .ib-tile { background: var(--surface); border-radius: var(--r-md); padding: 12px 14px; min-width: 0; border-top: 4px solid var(--tono); }
+  .ib-tile .l { font-size: .8rem; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+  .ib-tile.tono-rojo { --tono: var(--acento); } .ib-tile.tono-naranja { --tono: var(--ch-email); }
+  .ib-tile.tono-amarillo { --tono: var(--ch-social); } .ib-tile.tono-verde { --tono: var(--success-fg); }
+  .ib-ico { width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+            background: color-mix(in srgb, var(--tono) 14%, transparent); color: var(--tono); font-size: .8rem; }
+  .ib-tile .v { font-size: 1.6rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .ib-tile .s { font-size: .76rem; color: var(--text-3); }
+  .ib-var { font-size: .74rem; font-weight: 600; margin-top: 2px; }
+  .ib-var.bien { color: var(--success-fg); } .ib-var.mal { color: var(--danger-fg); } .ib-var.igual { color: var(--text-3); }
+
+  .ib-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .ib-grid > * { min-width: 0; }
+  .ib-grid .card { margin-bottom: 0; }
+  .ib-nota { font-size: .78rem; color: var(--text-3); }
+  .ib-chart { position: relative; height: 250px; }
+  .ib-tabla { font-size: .82rem; margin-bottom: 0; }
+  .ib-tabla thead th { white-space: nowrap; background: var(--surface-2); position: sticky; top: 0; z-index: 1; }
+  .ib-tabla td.num, .ib-tabla th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .ib-tabla tr.fila-clic { cursor: pointer; }
+  .ib-tabla tr.fila-clic:hover td { background: var(--surface-2); }
+  .ib-scroll { max-height: 440px; overflow: auto; }
+  .ib-barrita { display: inline-block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--ch-social), var(--ch-email));
+                vertical-align: middle; margin-right: 6px; }
+  /* Tarjetas de contenido más livianas: sin borde gris pesado, título con ícono de color cálido */
+  .card.card-outline.card-secondary { border: 1px solid var(--border); box-shadow: none; }
+  .card.card-outline.card-secondary .card-header { background: transparent; border-bottom: 1px solid var(--border); }
+  .card.card-outline.card-secondary .card-title i { color: var(--ch-email); }
+  /* Dona del motivo de la llamada */
+  /* La tarjeta del motivo ocupa toda su altura (la de al lado puede ser más alta): la dona crece con ella. */
+  .ib-card-motivo { display: flex; flex-direction: column; }
+  .ib-card-motivo > .card-body { flex: 1; display: flex; flex-direction: column; }
+  .ib-dona { flex: 1; display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 1fr); gap: 20px; align-items: center; }
+  .ib-dona-graf { position: relative; height: 100%; min-height: 260px; max-height: 380px; }
+  .ib-dona-centro { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+  .ib-dona-centro b { font-size: 2.2rem; line-height: 1; } .ib-dona-centro span { font-size: .8rem; color: var(--text-3); }
+  .ib-leyenda { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-width: 360px; }
+  .ib-leyenda li { display: flex; align-items: center; gap: 8px; font-size: .85rem; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+  .ib-leyenda li:hover { background: var(--surface-2); }
+  .ib-leyenda i { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+  .ib-leyenda .n { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
+  @media (max-width: 640px) { .ib-dona { grid-template-columns: 1fr; } }
+
+  .ib-embudo { display: flex; flex-direction: column; gap: 8px; }
+  .ib-paso { display: grid; grid-template-columns: 170px 1fr 120px; gap: 10px; align-items: center; font-size: .85rem; }
+  /* Embudo: cada paso con su color cálido (rojo → naranja → ámbar → amarillo → verde) en degradado */
+  .ib-paso .barra { height: 22px; border-radius: 6px; min-width: 2px;
+                    background: linear-gradient(90deg, var(--paso), color-mix(in srgb, var(--paso) 55%, var(--surface))); }
+  .ib-paso:nth-child(1) { --paso: var(--acento); }
+  .ib-paso:nth-child(2) { --paso: var(--ch-email); }
+  .ib-paso:nth-child(3) { --paso: var(--warning-fg); }
+  .ib-paso:nth-child(4) { --paso: var(--ch-social); }
+  .ib-paso:nth-child(5) { --paso: var(--success-fg); }
+  .ib-paso .cifra { text-align: right; font-variant-numeric: tabular-nums; }
+  .ib-paso .cifra small { display: block; color: var(--text-3); font-size: .72rem; }
+
+  .ib-cajas { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .ib-caja { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; }
+  .ib-caja .v { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ib-caja .l { font-size: .76rem; color: var(--text-2); }
+  .ib-caja .a { font-size: .72rem; color: var(--text-3); margin-top: 2px; }
+  .ib-caja.alerta { border-color: var(--danger-border); background: var(--danger-bg); }
+  .ib-caja.alerta .v { color: var(--danger-fg); }
+  .ib-botones { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 16px; }
+  .ib-boton { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; background: var(--surface); border: 1px solid var(--border);
+              border-radius: var(--r-md); padding: 14px 16px; color: inherit; font: inherit; }
+  .ib-boton:hover, .ib-boton:focus-visible { border-color: var(--acento); outline: none; }
+  .ib-boton > i:first-child { font-size: 1.3rem; color: var(--acento); }
+  .ib-boton b { display: block; font-size: .92rem; }
+  .ib-boton span { font-size: .78rem; color: var(--text-2); }
+  .ib-boton .ir { margin-left: auto; color: var(--text-3); }
+
+  /* Tarjeta roja del día de la semana (curva, hoy resaltado y ayer / hoy / esperado) */
+  .ib-flujo { background: linear-gradient(160deg, color-mix(in srgb, var(--acento) 88%, var(--n-0)) 0%, var(--acento) 45%,
+                color-mix(in srgb, var(--acento) 70%, var(--n-950)) 100%);
+              color: var(--text-on-primary); border-radius: 22px; padding: 18px 20px 0; display: flex; flex-direction: column;
+              overflow: hidden; box-shadow: 0 10px 24px color-mix(in srgb, var(--acento) 35%, transparent); min-width: 0; }
+  .ib-flujo-cab { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .ib-flujo-cab .t { font-size: 1.05rem; font-weight: 700; }
+  .ib-flujo-cab .st { font-size: .76rem; opacity: .8; }
+  .ib-flujo-sel { background: transparent; color: inherit; border: 1px solid color-mix(in srgb, var(--n-0) 45%, transparent);
+                  border-radius: 999px; padding: 4px 12px; font-size: .78rem; font: inherit; font-size: .78rem; }
+  .ib-flujo-sel option { color: var(--text); }
+  .ib-flujo-chart { position: relative; height: 210px; margin: 6px -6px 0; }
+  .ib-flujo-pie { display: grid; grid-template-columns: 1fr 1.15fr 1fr; align-items: end; margin: 6px -20px 0; text-align: center; }
+  .ib-flujo-pie > div { padding: 12px 8px 16px; display: flex; flex-direction: column; }
+  .ib-flujo-pie .centro { background: color-mix(in srgb, var(--n-0) 16%, transparent); border-radius: 18px 18px 0 0; padding-top: 16px; }
+  .ib-flujo-pie span { font-size: .74rem; opacity: .85; }
+  .ib-flujo-pie b { font-size: 1.6rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .ib-flujo-pie .centro b { font-size: 2rem; }
+  .ib-flujo-pie small { font-size: .72rem; opacity: .85; }
+
+  /* Detalle de un grupo (ventana) */
+  .ib-det-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .ib-det-tile { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; }
+  .ib-det-tile .v { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ib-det-tile .l { font-size: .78rem; color: var(--text-2); }
+  .ib-det-tile .c { font-size: .74rem; font-weight: 600; }
+  .ib-det-tile .c.bien { color: var(--success-fg); } .ib-det-tile .c.mal { color: var(--danger-fg); } .ib-det-tile .c.igual { color: var(--text-3); }
+  .ib-det-graf { position: relative; height: 260px; margin-bottom: 14px; }
+  .ib-modal h6 { font-size: 1rem; font-weight: 700; margin: 18px 0 8px; }
+  .ib-modal .ib-tabla { font-size: .9rem; }
+
+
+  /* Ventana (conclusión y listas) */
+  .ib-modal .modal-box { max-width: 1100px; width: 94%; }
+  .ib-modal .modal-sub { font-size: .78rem; color: var(--text-2); margin-top: 2px; }
+  .ib-modal .modal-body { max-height: 75vh; overflow: auto; }
+  .ib-hallazgos { list-style: none; padding: 0; margin: 0 0 6px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+  .ib-reco-grupo { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--acento-texto); margin: 12px 0 6px; }
+  .ib-hallazgo { display: flex; gap: 10px; border: 1px solid var(--border); border-left: 4px solid var(--text-3); border-radius: var(--r-md); padding: 10px 12px; }
+  .ib-hallazgo.bien { border-left-color: var(--success-fg); } .ib-hallazgo.atencion { border-left-color: var(--warning-fg); }
+  .ib-hallazgo.critico { border-left-color: var(--danger-fg); } .ib-hallazgo.info { border-left-color: var(--primary); }
+  .ib-hallazgo .tema { font-weight: 700; font-size: .85rem; }
+  .ib-hallazgo .texto { font-size: .85rem; color: var(--text); }
+  .ib-hallazgo .accion { font-size: .8rem; color: var(--text-2); margin-top: 3px; }
+  .ib-hallazgo .accion b { color: var(--text); }
+  @media (max-width: 900px) { .ib-hero { grid-template-columns: 1fr; } }
+  @media (max-width: 520px) { .ib-grid { grid-template-columns: 1fr; } .ib-paso { grid-template-columns: 100px 1fr 90px; } .ib-num { font-size: 44px; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary ib-filtros-card">
+  <div class="card-body">
+    <div class="ib-filtros">
+      <div><label>Periodo</label>
+        <div class="ib-presets" id="ibPresets">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="hoy">Hoy</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="ayer">Ayer</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="7d">Últimos 7 días</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="mes">Este mes</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-preset="mes_ant">Mes anterior</button>
+        </div></div>
+      <div class="form-group"><label for="ibDesde">Desde</label>
+        <input type="date" id="ibDesde" class="form-control form-control-sm" value="{{ desde }}"></div>
+      <div class="form-group"><label for="ibHasta">Hasta</label>
+        <input type="date" id="ibHasta" class="form-control form-control-sm" value="{{ hasta }}"></div>
+      <div class="form-group"><label>Operación</label><div id="ibOperacion"></div></div>
+      <div class="form-group"><label for="ibCampana">Campaña que hizo llamar</label>
+        <select id="ibCampana" class="form-control form-control-sm"><option value="">Todas</option></select></div>
+      <button type="button" class="btn btn-primary btn-sm" id="ibConsultar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
+      <button type="button" class="btn btn-success btn-sm" id="ibExcel"><i class="fas fa-file-excel mr-1"></i> Excel</button>
+    </div>
+    <div id="ibEstado" class="mt-2 small text-muted">Cargando…</div>
+  </div>
+</div>
+
+<div class="ib-seccion"><span class="n">Resumen ejecutivo</span></div>
+<div class="ib-hero franja-kpis">
+  <div class="ib-card ib-clic" id="ibHero" role="button" tabindex="0" title="Ver los clientes que llamaron">
+    <h3><span class="ib-sem" id="ibHeroSem"></span>Total llamadas</h3>
+    <div class="ib-sub">Llamadas que entraron a la línea · clic para ver los clientes</div>
+    <div class="ib-num" id="kTotal">—</div>
+    <div class="ib-lbl" id="kTotalSub">—</div>
+    <div class="ib-lbl" id="kTotalCien">—</div>
+    <button type="button" class="btn btn-primary ib-btn-conclusion" id="ibBtnConclusion" disabled>
+      <i class="fas fa-lightbulb"></i><span id="ibConclusionTxt">Conclusión</span><i class="fas fa-chevron-right ir"></i>
+    </button>
+  </div>
+  <div class="ib-tiles" id="ibTiles"></div>
+</div>
+
+<div class="ib-seccion"><span class="n">1 · Demanda</span></div>
+<div class="ib-grid">
+  <div class="ib-flujo" id="cardSemana">
+    <div class="ib-flujo-cab">
+      <div><div class="t">Día de la semana</div><div class="st" id="fSub">Promedio de las últimas semanas · hoy resaltado</div></div>
+      <select id="ibFlujoMetrica" class="ib-flujo-sel" aria-label="Qué mostrar">
+        <option value="llamadas">Llamadas</option><option value="perdidas">Perdidas</option>
+        <option value="pct_contestadas">% contestadas</option></select>
+    </div>
+    <div class="ib-flujo-chart"><canvas id="gFlujo" aria-label="Promedio por día de la semana con hoy resaltado"></canvas></div>
+    <div class="ib-flujo-pie">
+      <div><span>Ayer</span><b id="fAyer">—</b><small id="fAyerSub"></small></div>
+      <div class="centro"><span>Hoy (en curso)</span><b id="fHoy">—</b><small id="fHoySub"></small></div>
+      <div><span>Se espera hoy</span><b id="fEsp">—</b><small id="fEspSub"></small></div>
+    </div>
+  </div>
+  <div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-calendar-day mr-1"></i> <span id="tituloDias">Llamadas por día</span></h3></div>
+    <div class="card-body"><div class="ib-chart"><canvas id="gDias" aria-label="Llamadas contestadas y perdidas"></canvas></div></div>
+  </div>
+</div>
+<div class="ib-grid mt-3">
+  <div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-bullhorn mr-1"></i> Qué hizo llamar al cliente</h3></div>
+    <div class="card-body">
+      <table class="table table-sm ib-tabla"><thead><tr><th>Último toque en los 7 días antes</th><th class="num">Llamadas</th>
+        <th class="num">Clientes</th><th class="num">% acuerdo</th></tr></thead><tbody id="tDisparoCanal"></tbody></table>
+      <p class="ib-nota mt-2 mb-0">SMS entregado o IVR contestado. Los SMS llegan al día siguiente: las llamadas de hoy aún no tienen el suyo.
+        El detalle por campaña está al final.</p>
+    </div>
+  </div>
+  <div class="card card-outline card-secondary ib-card-motivo">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-comment-dots mr-1"></i> Motivo de la llamada</h3></div>
+    <div class="card-body"><div class="ib-dona">
+      <div class="ib-dona-graf"><canvas id="gMotivo" aria-label="Resultado de la gestión de las llamadas contestadas"></canvas>
+        <div class="ib-dona-centro"><b id="gMotivoTotal">—</b><span>contestadas</span></div></div>
+      <ul class="ib-leyenda" id="tResultados"></ul></div>
+      <p class="ib-nota mt-2 mb-0">Resultado de la gestión de las llamadas contestadas. Clic en un motivo para ver sus clientes.</p></div>
+  </div>
+</div>
+
+<div class="ib-seccion"><span class="n">2 · Resultado</span></div>
+<div class="ib-grid">
+  <div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-filter mr-1"></i> Embudo de clientes</h3></div>
+    <div class="card-body"><div class="ib-embudo" id="ibEmbudo"></div><p class="ib-nota mt-3 mb-0" id="ibVentana"></p></div>
+  </div>
+  <div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-sitemap mr-1"></i> Por operación</h3></div>
+    <div class="card-body">
+      <div class="ib-scroll"><table class="table table-sm ib-tabla">
+        <thead><tr><th>Operación</th><th class="num">Llamadas</th><th class="num">Clientes</th><th class="num">% contestadas</th>
+          <th class="num">% acuerdo</th></tr></thead><tbody id="tGrupos"></tbody></table></div>
+      <details class="mt-2"><summary class="small">Ver por operador</summary>
+        <div class="ib-scroll"><table class="table table-sm ib-tabla mt-2"><thead><tr><th>Operador (al llamar)</th><th class="num">Llamadas</th>
+          <th class="num">Clientes</th><th class="num">% contestadas</th><th class="num">% acuerdo</th></tr></thead>
+          <tbody id="tOperadores"></tbody></table></div></details>
+      <p class="ib-nota mt-2 mb-0">Clic en una operación u operador para filtrar todo el tablero.</p>
+    </div>
+  </div>
+</div>
+<div class="ib-botones">
+  <button type="button" class="ib-boton" id="btnAgentes"><i class="fas fa-headset"></i>
+    <div><b>Agentes</b><span id="btnAgentesTxt">Llamadas atendidas, acuerdos y encuesta de cada agente</span></div><i class="fas fa-chevron-right ir"></i></button>
+  <button type="button" class="ib-boton" id="btnPerfil"><i class="fas fa-magnifying-glass-chart"></i>
+    <div><b>Qué tienen los que cierran</b><span id="btnPerfilTxt">Barridos, localización y si ya habían llamado</span></div><i class="fas fa-chevron-right ir"></i></button>
+</div>
+
+<div class="ib-seccion"><span class="n">3 · Recuperación</span></div>
+<div class="card card-outline card-secondary">
+  <div class="card-body">
+    <div class="ib-cajas mb-3" id="ibRecupCajas"></div>
+    <table class="table table-sm ib-tabla"><thead><tr><th>Qué pasó con la llamada perdida</th><th class="num">Llamadas</th>
+      <th class="num">%</th><th class="num">Clientes</th><th class="num">% con acuerdo</th></tr></thead><tbody id="tRecuperacion"></tbody></table>
+    <p class="ib-nota mt-2 mb-0">Devolución = gestión nuestra después de la llamada y antes de que el cliente volviera a llamar.</p>
+  </div>
+</div>
+
+<div class="ib-seccion"><span class="n">4 · Detalle por campaña</span></div>
+<div class="card card-outline card-secondary">
+  <div class="card-body">
+    <div class="d-flex flex-wrap align-items-center mb-2" style="gap:10px">
+      <input type="search" id="ibBuscarCampana" class="form-control form-control-sm" style="max-width:340px"
+             placeholder="Buscar campaña, canal o motivo…" aria-label="Buscar campaña" autocomplete="off">
+      <span class="ib-nota" id="ibCampanasCuenta"></span>
+    </div>
+    <div class="ib-scroll" style="max-height:520px"><table class="table table-sm ib-tabla">
+      <thead><tr><th>Canal</th><th>Campaña que hizo llamar</th><th class="num">Llamadas</th><th class="num">Clientes</th>
+        <th class="num">% contestadas</th><th class="num">Con acuerdo</th><th class="num">% acuerdo</th><th class="num">Valor acuerdos</th>
+        <th>Motivo más común</th></tr></thead><tbody id="tCampanas"></tbody></table></div>
+    <p class="ib-nota mt-2 mb-0">Último SMS entregado o IVR contestado en los 7 días antes de la llamada. Clic en una campaña para filtrar todo el tablero.</p>
+  </div>
+</div>
+
+<details class="card card-outline card-secondary mt-3">
+  <summary class="card-header" style="cursor:pointer;"><h3 class="card-title"><i class="fas fa-shield-halved mr-1"></i> Calidad de los datos</h3></summary>
+  <div class="card-body"><div class="ib-cajas" id="ibCalidad"></div></div>
+</details>
+
+<div class="modal-overlay ib-modal" id="ibModal" role="dialog" aria-modal="true" aria-labelledby="ibModalTitulo">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div><h3 id="ibModalTitulo">—</h3><div class="modal-sub" id="ibModalSub"></div></div>
+      <button type="button" class="modal-close" id="ibModalCerrar" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="modal-body" id="ibModalCuerpo"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="{{ url_for('static', filename='omnic/graficas.js') }}"></script>
+<script src="{{ url_for('static', filename='omnic/filtro-operacion.js') }}"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const nf = new Intl.NumberFormat('es-CO');
+  const fmt = n => n === null || n === undefined ? '—' : nf.format(n);
+  const plata = v => `$ ${nf.format(Math.round(v || 0))}`;
+  const pct = v => `${(v || 0).toLocaleString('es-CO', { maximumFractionDigits: 1 })} %`;
+  const min = s => s === null || s === undefined ? '—' : `${(s / 60).toLocaleString('es-CO', { maximumFractionDigits: 1 })}`;
+  const fecha = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}${s.length > 10 ? ' ' + s.slice(11, 16) : ''}` : '—';
+  const escapar = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const nombreOp = v => escapar(String(v).replace(/_/g, ' '));
+  const css = getComputedStyle(document.body);
+  const color = (v, d) => (css.getPropertyValue(v) || '').trim() || d;
+  const C = { azul: color('--primary', '#007FBC'), rojo: color('--acento', '#D92D20'), verde: color('--success-fg', '#067647'),
+              texto: color('--text', '#14181D') };
+  const NIVEL_TXT = { bien: 'Bien', atencion: 'Atención', critico: 'Crítico', info: 'Contexto' };
+  const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+  let graficos = [], datos = null, personas = null;
+  const filtro = FiltroOperacion($('ibOperacion'), () => consultar(false));
+
+  // ---------- Periodo ----------
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  function rango(nombre) {
+    const h = new Date(), d = new Date(h);
+    if (nombre === 'ayer') { d.setDate(h.getDate() - 1); return [iso(d), iso(d)]; }
+    if (nombre === '7d') { d.setDate(h.getDate() - 6); return [iso(d), iso(h)]; }
+    if (nombre === 'mes') return [iso(new Date(h.getFullYear(), h.getMonth(), 1)), iso(h)];
+    if (nombre === 'mes_ant') return [iso(new Date(h.getFullYear(), h.getMonth() - 1, 1)), iso(new Date(h.getFullYear(), h.getMonth(), 0))];
+    return [iso(h), iso(h)];
+  }
+  function marcarPreset() {
+    document.querySelectorAll('#ibPresets .btn').forEach(b => {
+      const [d, h] = rango(b.dataset.preset);
+      b.classList.toggle('activo', d === $('ibDesde').value && h === $('ibHasta').value);
+    });
+  }
+  function usarPreset(nombre) {
+    [$('ibDesde').value, $('ibHasta').value] = rango(nombre);
+    marcarPreset();
+    consultar(false);
+  }
+
+  function parametros(extra) {
+    return new URLSearchParams(Object.assign({ desde: $('ibDesde').value, hasta: $('ibHasta').value,
+      operacion: filtro.valor(), campana: $('ibCampana').value }, extra || {})).toString();
+  }
+
+  // ---------- Resumen ----------
+  function variacion(clave, mejorMayor) {
+    const v = (datos.variacion || {})[clave];
+    if (!v || v.relativa === null) return v ? `<div class="ib-var igual">Mes anterior: ${fmt(v.anterior)}</div>` : '';
+    const sube = v.relativa > 0, clase = v.relativa === 0 ? 'igual' : (sube === mejorMayor ? 'bien' : 'mal');
+    return `<div class="ib-var ${clase}" title="Mismos días del mes anterior (${datos.anterior_desde} a ${datos.anterior_hasta})">`
+      + `${sube ? '▲' : '▼'} ${Math.abs(Math.round(v.relativa))} % vs. mes anterior</div>`;
+  }
+  function tile(id, etiqueta, valor, sub, clave, mejorMayor, nivel, tono, icono) {
+    return `<div class="ib-tile ib-clic tono-${tono || 'rojo'}" role="button" tabindex="0" data-lista="${id}" title="Ver los clientes">
+      <div class="l"><span class="ib-ico"><i class="fas ${icono || 'fa-phone'}"></i></span>${escapar(etiqueta)}${nivel ? `<span class="ib-sem ${nivel}" style="margin-left:auto"></span>` : ''}</div>
+      <div class="v">${valor}</div><div class="s">${sub}</div>${clave ? variacion(clave, mejorMayor) : ''}<div class="ib-ver">Ver clientes ›</div></div>`;
+  }
+  const nivelContestadas = p => p >= datos.meta_contestadas ? 'bien' : p >= datos.meta_contestadas - 10 ? 'atencion' : 'critico';
+
+  function pintarResumen() {
+    const k = datos.kpis, p = datos.perdidas;
+    $('ibHeroSem').className = `ib-sem ${nivelContestadas(k.pct_contestadas)}`;
+    $('kTotal').textContent = fmt(k.llamadas);
+    $('kTotalSub').textContent = `${fmt(k.clientes)} clientes · ${pct(k.pct_contestadas)} contestadas (meta ${datos.meta_contestadas} %)`;
+    $('kTotalCien').textContent = k.clientes ? `De cada 100 clientes que llaman, ${Math.round(k.pct_acuerdo)} cierran acuerdo en 7 días.` : '';
+    const n = datos.conclusiones.length;
+    $('ibConclusionTxt').textContent = `Conclusión · ${n} hallazgo${n === 1 ? '' : 's'}`;
+    $('ibBtnConclusion').disabled = !n;
+    $('ibTiles').innerHTML =
+      tile('contestadas', 'Contestadas', pct(k.pct_contestadas), `${fmt(k.contestadas)} de ${fmt(k.llamadas)} llamadas · meta ${datos.meta_contestadas} %`,
+           'pct_contestadas', true, nivelContestadas(k.pct_contestadas), 'naranja', 'fa-headset')
+      + tile('perdidas', 'Llamadas perdidas', fmt(k.no_contestadas), `${pct(100 - k.pct_contestadas)} de las llamadas · ${fmt(p.clientes)} clientes`,
+             'no_contestadas', false, null, 'rojo', 'fa-phone-slash')
+      + tile('acuerdo', 'Clientes con acuerdo', fmt(k.cli_acuerdo), `${pct(k.pct_acuerdo)} de los que llamaron`, 'cli_acuerdo', true, null, 'amarillo', 'fa-handshake')
+      + tile('pago', 'Ganancias', plata(k.valor_pagos), `pagos en 7 días de ${fmt(k.cli_pago)} clientes · ${plata(k.valor_acuerdos)} en acuerdos`,
+             'valor_pagos', true, null, 'verde', 'fa-sack-dollar');
+  }
+
+  // ---------- Tablas ----------
+  function filas(lista, columnas, vacio, alClic) {
+    return lista.map((x, i) => `<tr${alClic ? ` class="fila-clic" data-i="${i}" tabindex="0"` : ''}>${columnas.map(([k, f, num]) =>
+      `<td${num ? ' class="num"' : ''}>${f ? f(x[k], x) : escapar(x[k])}</td>`).join('')}</tr>`).join('')
+      || `<tr><td colspan="${columnas.length}" class="text-muted text-center py-3">${vacio || 'Sin datos.'}</td></tr>`;
+  }
+  function clicFilas(tbody, lista, accion) {
+    tbody.querySelectorAll('tr.fila-clic').forEach(tr => {
+      const ir = () => accion(lista[+tr.dataset.i]);
+      tr.addEventListener('click', ir);
+      tr.addEventListener('keydown', e => { if (e.key === 'Enter') ir(); });
+    });
+  }
+  const barraPct = max => v => `<span class="ib-barrita" style="width:${Math.max(2, 50 * (v || 0) / (max || 1))}px"></span>${pct(v)}`;
+  const maxDe = (lista, k) => Math.max(...lista.map(x => x[k] || 0), 1);
+  function caja(valor, texto, aclaracion, alerta) {
+    return `<div class="ib-caja${alerta ? ' alerta' : ''}"><div class="v">${valor}</div><div class="l">${escapar(texto)}</div>`
+      + `${aclaracion ? `<div class="a">${escapar(aclaracion)}</div>` : ''}</div>`;
+  }
+
+  // ---------- 1. Demanda ----------
+  function pintarDemanda() {
+    const k = datos.kpis, d = datos.disparadores;
+    $('tDisparoCanal').innerHTML = filas(d.por_canal, [['clave'], ['llamadas', fmt, 1], ['clientes', fmt, 1], ['pct_acuerdo', barraPct(maxDe(d.por_canal, 'pct_acuerdo')), 1]], '', true);
+    clicFilas($('tDisparoCanal'), d.por_canal, x => abrirDetalle({ titulo: x.clave, sub: 'Clientes cuya primera llamada del periodo llegó después de este toque',
+      lista: d.por_canal, clave: x.clave, grupo: `disparo_canal:${x.clave}`, filtro: c => (c.disparo_canal || 'Sin SMS ni IVR en 7 días') === x.clave }));
+    pintarMotivo();
+  }
+
+  // Dona del motivo: cada resultado de la gestión con su color; clic en la tajada o en la leyenda abre sus clientes.
+  let motivo = null;
+  function pintarMotivo() {
+    const res = datos.por_resultado, total = res.reduce((s, x) => s + x.llamadas, 0);
+    const paleta = ['--acento', '--ch-email', '--ch-social', '--warning-fg', '--primary', '--success-fg', '--ch-voice', '--ch-sms', '--text-3']
+      .map((v, i) => color(v, ['#D92D20', '#C2410C', '#A16207', '#B54708', '#007FBC', '#067647', '#5B4BDB', '#B42387', '#6B7682'][i]));
+    const col = i => paleta[Math.min(i, paleta.length - 1)];
+    const abrir = x => abrirDetalle({ titulo: x.clave, sub: 'Clientes con al menos una llamada atendida con este resultado',
+      lista: res, clave: x.clave, grupo: `resultados:${x.clave}`,
+      filtro: c => x.clave === 'Sin gestión' ? c.contestadas > 0 && !(c.resultados || []).length : (c.resultados || []).includes(x.clave) });
+    $('gMotivoTotal').textContent = fmt(total);
+    $('tResultados').innerHTML = res.map((x, i) => `<li data-i="${i}" tabindex="0" title="Ver los clientes"><i style="background:${col(i)}"></i>`
+      + `${escapar(x.clave)}<span class="n">${fmt(x.llamadas)} · ${pct(total ? 100 * x.llamadas / total : 0)}</span></li>`).join('')
+      || '<li class="text-muted">Sin llamadas contestadas.</li>';
+    $('tResultados').querySelectorAll('li[data-i]').forEach(li => {
+      const ir = () => abrir(res[+li.dataset.i]);
+      li.addEventListener('click', ir);
+      li.addEventListener('keydown', e => { if (e.key === 'Enter') ir(); });
+    });
+    if (motivo) motivo.destroy();
+    motivo = new Chart($('gMotivo'), { type: 'doughnut',
+      data: { labels: res.map(x => x.clave), datasets: [{ data: res.map(x => x.llamadas), backgroundColor: res.map((_, i) => col(i)),
+              borderColor: color('--surface', '#FFFFFF'), borderWidth: 2, hoverOffset: 6 }] },
+      options: { maintainAspectRatio: false, cutout: '62%', plugins: { legend: { display: false },
+          tooltip: { callbacks: { label: c => `${c.label}: ${fmt(c.raw)} (${pct(total ? 100 * c.raw / total : 0)})` } } },
+        onClick: (_, el) => { if (el.length) abrir(res[el[0].index]); },
+        onHover: (ev, el) => { ev.native.target.style.cursor = el.length ? 'pointer' : 'default'; } } });
+  }
+
+  function pintarGraficaDias() {
+    graficos.forEach(g => g.destroy());
+    graficos = [];
+    const porHora = datos.un_dia, serie = porHora ? datos.por_hora : datos.por_dia;
+    $('tituloDias').textContent = porHora ? `Llamadas por hora · ${fecha(datos.desde)}` : 'Llamadas por día';
+    graficos.push(new Chart($('gDias'), { type: 'bar', data: {
+        labels: serie.map(x => porHora ? `${x.clave}:00` : fecha(x.clave) + (x.clave === datos.hoy ? ' (en curso)' : '')),
+        datasets: [{ label: 'Contestadas', data: serie.map(x => x.contestadas), backgroundColor: C.azul, borderRadius: 3 },
+                   { label: 'Perdidas', data: serie.map(x => x.llamadas - x.contestadas), backgroundColor: C.rojo, borderRadius: 3 }] },
+      options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } },
+        scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } } } }));
+  }
+
+  // ---------- 2. Atención ----------
+  // Por qué se pierden las llamadas: va arriba de la ventana "Clientes con llamadas perdidas"; cada causa abre sus clientes.
+  function cajasPerdidas() {
+    const p = datos.perdidas;
+    return `<h6 style="margin-top:0">Por qué se pierden las llamadas</h6><div class="ib-cajas mb-3">`
+      + caja(fmt(p.llamadas), 'llamadas perdidas', `${fmt(p.clientes)} clientes`)
+      + p.por_tipo.map(x => caja(`${fmt(x.llamadas)} · ${pct(x.pct)}`, x.nombre, `Se arregla con: ${x.arregla}`, x.clave === 'time_out' && x.pct >= 50)
+        .replace('<div class="ib-caja', `<div data-tipo="${x.clave}" role="button" tabindex="0" title="Ver los clientes" class="ib-clic ib-caja`)).join('')
+      + '</div><h6>Clientes</h6>';
+  }
+  function enlazarCajasPerdidas() {
+    const p = datos.perdidas;
+    $('ibModalCuerpo').querySelectorAll('[data-tipo]').forEach(el => {
+      const x = p.por_tipo.find(t => t.clave === el.dataset.tipo);
+      const ir = () => abrirDetalle({ titulo: x.nombre, sub: 'Clientes con al menos una llamada perdida por esta causa',
+        lista: p.por_tipo.map(t => ({ ...t, clave: t.nombre })), clave: x.nombre, grupo: `tipos_perdida:${x.nombre}`, metrica: 'llamadas',
+        etiqueta: 'Llamadas perdidas', filtro: c => (c.tipos_perdida || []).includes(x.nombre), volver: () => abrirLista('perdidas'),
+        ...(x.clave === 'fuera_horario' ? {
+          nota: 'Fuera de horario = la llamada entró antes de las 7:00 a. m. o desde las 8:00 p. m. (la línea atiende de 7:00 a. m. a 7:59 p. m.,'
+            + ' todos los días). Así lo marca el IVR en la vista inbound_qnt.',
+          columna: ['Hora de la llamada perdida', ['horas_fuera', v => (v || []).map(h => {
+            const hh = +h.slice(11, 13);
+            return `<span class="text-nowrap">${fecha(h)} <span class="small text-muted">${hh < 7 ? 'antes de abrir' : 'después de cerrar'}</span></span>`;
+          }).join('<br>') || '—']] } : {}) });
+      el.addEventListener('click', ir);
+      el.addEventListener('keydown', e => { if (e.key === 'Enter') ir(); });
+    });
+  }
+
+  // Tarjeta roja: promedio por día de la semana (curva), hoy resaltado con su valor; abajo ayer, hoy y lo esperado.
+  let flujo = null;
+  const resaltar = {
+    id: 'resaltarHoy',
+    beforeDatasetsDraw(chart, _, o) {
+      const meta = chart.getDatasetMeta(0), pt = meta.data[o.indice];
+      if (!pt) return;
+      const { ctx, chartArea } = chart, ancho = Math.min(46, (chartArea.right - chartArea.left) / 8);
+      ctx.save();
+      ctx.fillStyle = o.banda;
+      ctx.beginPath();
+      ctx.roundRect(pt.x - ancho / 2, chartArea.top, ancho, chartArea.bottom - chartArea.top, 14);
+      ctx.fill();
+      ctx.restore();
+    },
+    afterDatasetsDraw(chart, _, o) {
+      const pt = chart.getDatasetMeta(0).data[o.indice];
+      if (!pt) return;
+      const { ctx } = chart;
+      ctx.save();
+      ctx.font = '600 12px ' + Chart.defaults.font.family;
+      const lineas = o.texto, w = Math.max(...lineas.map(t => ctx.measureText(t).width)) + 18, h = 16 * lineas.length + 10;
+      let x = pt.x + 12, y = pt.y - h - 6;
+      if (x + w > chart.chartArea.right) x = pt.x - w - 12;
+      if (y < chart.chartArea.top) y = pt.y + 10;
+      ctx.fillStyle = o.caja;
+      ctx.beginPath(); ctx.roundRect(x, y, w, h, 8); ctx.fill();
+      ctx.fillStyle = o.letra;
+      lineas.forEach((t, i) => ctx.fillText(t, x + 9, y + 18 + 16 * i));
+      // Etiqueta del día en una píldora
+      const etq = chart.data.labels[o.indice], ew = ctx.measureText(etq).width + 18, ey = chart.chartArea.bottom + 6;
+      ctx.fillStyle = o.letra;
+      ctx.beginPath(); ctx.roundRect(pt.x - ew / 2, ey, ew, 20, 10); ctx.fill();
+      ctx.fillStyle = o.pildora;
+      ctx.textAlign = 'center';
+      ctx.fillText(etq, pt.x, ey + 14);
+      ctx.restore();
+    },
+  };
+  function pintarFlujo() {
+    const sm = datos.semana, metrica = $('ibFlujoMetrica').value, esPct = metrica === 'pct_contestadas';
+    const blanco = color('--text-on-primary', '#FFFFFF'), acento = color('--acento', '#D92D20');
+    const hoyDow = new Date(sm.hoy.fecha + 'T12:00:00').getDay() || 7, i = hoyDow - 1;
+    const valor = v => esPct ? pct(v) : fmt(v);
+    const manana = sm.dias[hoyDow % 7];
+    const M = {
+      llamadas: { ayer: sm.ayer.llamadas, hoy: sm.hoy.llamadas, esp: Math.round(sm.esperado_dia), man: Math.round(manana.llamadas), nombre: 'llamadas' },
+      perdidas: { ayer: sm.ayer.perdidas, hoy: sm.hoy.perdidas, esp: Math.round(sm.esperado_perdidas), man: Math.round(manana.perdidas), nombre: 'perdidas' },
+      pct_contestadas: { ayer: sm.ayer.pct_contestadas, hoy: sm.hoy.pct_contestadas, esp: sm.esperado_pct, man: manana.pct_contestadas, nombre: 'contestadas' },
+    }[metrica];
+    $('fSub').textContent = `Promedio de las últimas ${sm.semanas} semanas · hoy resaltado${datos.operacion ? ' · operación filtrada' : ''}`;
+    $('fAyer').textContent = valor(M.ayer);
+    $('fAyerSub').textContent = `${sm.ayer.dia_semana.toLowerCase()} ${fecha(sm.ayer.fecha)} · ${fmt(sm.ayer.llamadas)} llamadas, ${fmt(sm.ayer.perdidas)} perdidas`;
+    $('fHoy').textContent = valor(M.hoy);
+    $('fHoySub').textContent = metrica === 'llamadas' ? `a las ${sm.hora}:00 se esperaban ${fmt(sm.esperado_a_esta_hora)} · ${fmt(sm.hoy.perdidas)} perdidas`
+      : `de ${fmt(sm.hoy.llamadas)} llamadas hasta ahora`;
+    $('fEsp').textContent = valor(M.esp);
+    $('fEspSub').textContent = `${M.nombre} al cierre · mañana (${manana.dia_semana.toLowerCase()}) ${valor(M.man)}`;
+    if (flujo) flujo.destroy();
+    const ctx = $('gFlujo').getContext('2d'), alto = $('gFlujo').parentElement.clientHeight || 210;
+    const relleno = ctx.createLinearGradient(0, 0, 0, alto);
+    relleno.addColorStop(0, 'rgba(255,255,255,.38)');
+    relleno.addColorStop(1, 'rgba(255,255,255,0)');
+    const datosLinea = sm.dias.map(d => d[metrica]);
+    flujo = new Chart($('gFlujo'), { type: 'line',
+      data: { labels: sm.dias.map(d => d.dia_semana.slice(0, 3)),
+              datasets: [{ data: datosLinea, tension: .45, borderColor: blanco, borderWidth: 3, fill: true, backgroundColor: relleno,
+                           pointRadius: datosLinea.map((_, j) => j === i ? 7 : 0), pointHoverRadius: 6,
+                           pointBackgroundColor: color('--acento-claro', '#F97066'), pointBorderColor: blanco, pointBorderWidth: 3 }] },
+      options: { maintainAspectRatio: false, layout: { padding: { top: 8, bottom: 22, left: 6, right: 6 } },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `Promedio: ${valor(c.raw)}` } },
+          resaltarHoy: { indice: i, banda: 'rgba(255,255,255,.14)', caja: 'rgba(20,24,29,.55)', letra: blanco, pildora: acento,
+                         texto: [`Hoy ${valor(M.hoy)}${esPct ? ' contestadas' : ` ${M.nombre}`}`,
+                                 `Promedio ${valor(datosLinea[i])}`] } },
+        scales: { x: { grid: { display: false }, border: { display: false },
+                       ticks: { color: 'rgba(255,255,255,.75)', callback: (v, j) => j === i ? '' : sm.dias[j].dia_semana.slice(0, 3) } },
+                  y: { display: false, beginAtZero: true, grace: '25%' } } },
+      plugins: [resaltar] });
+  }
+  $('ibFlujoMetrica').addEventListener('change', pintarFlujo);
+
+
+  // ---------- 3. Resultado ----------
+  function aplicarOperacion(valor) {
+    filtro.pintar(datos.operaciones, valor);
+    consultar(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function pintarResultado() {
+    const k = datos.kpis;
+    const max = datos.embudo[0][1] || 1;
+    $('ibEmbudo').innerHTML = datos.embudo.map(([paso, n], i) => {
+      const prev = i ? datos.embudo[i - 1][1] : n;
+      return `<div class="ib-paso"><div>${escapar(paso)}</div><div><div class="barra" style="width:${Math.max(1, 100 * n / max)}%"></div></div>
+        <div class="cifra">${fmt(n)}<small>${i ? `${pct(prev ? 100 * n / prev : 0)} del anterior` : 'clientes'}</small></div></div>`;
+    }).join('');
+    $('ibVentana').textContent = `Acuerdo y pago: del día de la llamada a 7 días después. Las llamadas desde el ${fecha(datos.ventana_abierta_desde)} aún pueden sumar.`;
+    const col = [['clave', nombreOp], ['llamadas', fmt, 1], ['clientes', fmt, 1], ['pct_contestadas', pct, 1], ['pct_acuerdo', pct, 1]];
+    $('tGrupos').innerHTML = filas(datos.por_grupo, col, '', true);
+    clicFilas($('tGrupos'), datos.por_grupo, g => aplicarOperacion(`G:${g.clave}`));
+    $('tOperadores').innerHTML = filas(datos.por_operador, col, '', true);
+    clicFilas($('tOperadores'), datos.por_operador, o => aplicarOperacion(o.clave === 'Sin operación' ? 'SIN' : `O:${o.clave}`));
+    const ag = datos.por_agente;
+    $('btnAgentesTxt').textContent = ag.length ? `${fmt(ag.length)} agentes · el que más cierra: ${[...ag].sort((a, b) => b.pct_acuerdo - a.pct_acuerdo)[0].clave}` : 'Sin llamadas contestadas';
+    const b = Object.fromEntries(datos.por_barridos.map(x => [x.clave, x]));
+    $('btnPerfilTxt').textContent = b['11+'] && b['1-3'] ? `11+ barridos cierran el ${pct(b['11+'].pct_acuerdo)}; 1 a 3, el ${pct(b['1-3'].pct_acuerdo)}`
+      : 'Barridos, localización y si ya habían llamado';
+  }
+
+  function abrirAgentes() {
+    abrirModal('Agentes', 'Llamadas atendidas por cada agente en el periodo', `<div class="ib-scroll" style="max-height:none"><table class="table table-sm table-hover ib-tabla">
+      <thead><tr><th>Agente</th><th class="num">Atendidas</th><th class="num">Clientes</th><th class="num">Min. por llamada</th><th class="num">% con gestión</th>
+        <th class="num">Contactadas</th><th class="num">Con acuerdo</th><th class="num">% acuerdo</th><th class="num">Valor acuerdos</th><th class="num">Encuesta</th></tr></thead>
+      <tbody>${filas(datos.por_agente, [['clave'], ['llamadas', fmt, 1], ['clientes', fmt, 1], ['hablado_mediana', min, 1], ['pct_gestionadas', pct, 1],
+        ['contactadas', fmt, 1], ['cli_acuerdo', fmt, 1], ['pct_acuerdo', barraPct(maxDe(datos.por_agente, 'pct_acuerdo')), 1],
+        ['valor_acuerdos', plata, 1], ['encuesta_prom', v => v ? v.toLocaleString('es-CO') : '—', 1]], 'Sin llamadas contestadas.', true)}</tbody></table></div>
+      <p class="ib-nota mt-2 mb-0">Minutos = mediana de la conversación. Encuesta de 1 a 5 al final de la llamada. Clic en un agente para ver sus clientes.</p>`);
+    clicFilas($('ibModalCuerpo').querySelector('tbody'), datos.por_agente, x => abrirDetalle({ titulo: x.clave, sub: 'Clientes que atendió',
+      lista: datos.por_agente, clave: x.clave, grupo: `agentes:${x.clave}`, filtro: c => (c.agentes || []).includes(x.clave), volver: abrirAgentes }));
+  }
+  const PERFILES = [
+    { id: 'barridos', titulo: 'Barridos del mes', lista: () => datos.por_barridos, campo: 'rango_barridos' },
+    { id: 'localizado', titulo: 'Localizado', lista: () => datos.por_localizado, campo: 'localizado', vacio: 'Sin dato' },
+    { id: 'repite', titulo: '¿Ya había llamado en los 30 días anteriores?', lista: () => datos.por_repite, campo: 'repite' },
+  ];
+  function abrirPerfil() {
+    abrirModal('Qué tienen los que cierran', 'Clientes que llamaron, según su perfil en el intradía del mes de la llamada · clic en una fila para ver los clientes',
+      PERFILES.map(pf => `<h6>${escapar(pf.titulo)}</h6><div class="ib-grid">
+        <div class="ib-det-graf"><canvas id="gPerfil_${pf.id}"></canvas></div>
+        <table class="table table-sm table-hover ib-tabla"><thead><tr><th></th><th class="num">Clientes</th><th class="num">% contestadas</th>
+          <th class="num">Con acuerdo</th><th class="num">% acuerdo</th></tr></thead>
+          <tbody id="tPerfil_${pf.id}">${filas(pf.lista(), [['clave'], ['clientes', fmt, 1], ['pct_contestadas', pct, 1], ['cli_acuerdo', fmt, 1],
+            ['pct_acuerdo', pct, 1]], '', true)}</tbody></table></div>`).join(''));
+    PERFILES.forEach(pf => {
+      const lista = pf.lista();
+      graficaComparativa(`gPerfil_${pf.id}`, lista, null, 'pct_acuerdo', '% con acuerdo');
+      clicFilas($(`tPerfil_${pf.id}`), lista, x => abrirDetalle({ titulo: `${pf.titulo}: ${x.clave}`, sub: 'Clientes con este perfil',
+        lista, clave: x.clave, grupo: `${pf.campo}:${x.clave}`, filtro: c => (c[pf.campo] || pf.vacio) === x.clave, volver: abrirPerfil }));
+    });
+  }
+  $('btnAgentes').addEventListener('click', abrirAgentes);
+  $('btnPerfil').addEventListener('click', abrirPerfil);
+
+  // ---------- 4. Recuperación ----------
+  function pintarRecuperacion() {
+    const p = datos.perdidas;
+    $('ibRecupCajas').innerHTML = caja(pct(p.pct_devueltas_2h), 'devueltas en menos de 2 horas', `${fmt(p.devueltas_2h)} llamadas`, p.pct_devueltas_2h < 25)
+      + caja(p.mediana_devolucion_min === null ? '—' : `${(p.mediana_devolucion_min / 60).toLocaleString('es-CO', { maximumFractionDigits: 1 })} h`, 'hasta la devolución (mediana)')
+      + caja(fmt(p.devueltas_contactadas), 'devoluciones que lograron contacto')
+      + caja(fmt(p.sin_buscar_clientes), 'clientes que nadie ha contactado', 'Positivos › Sin atender', p.sin_buscar_clientes > 0);
+    $('tRecuperacion').innerHTML = filas(p.por_recuperacion, [['nombre'], ['llamadas', fmt, 1], ['pct', pct, 1], ['clientes', fmt, 1],
+      ['pct_acuerdo', barraPct(maxDe(p.por_recuperacion, 'pct_acuerdo')), 1]], '', true);
+    clicFilas($('tRecuperacion'), p.por_recuperacion, x => abrirDetalle({ titulo: x.nombre, sub: 'Clientes con una llamada perdida que terminó así',
+      lista: p.por_recuperacion.map(r => ({ ...r, clave: r.nombre })), clave: x.nombre, grupo: `recuperaciones:${x.nombre}`, filtro: c => (c.recuperaciones || []).includes(x.nombre) }));
+    const q = datos.calidad, base = q.contestadas || 1;
+    $('ibCalidad').innerHTML = caja(fmt(q.contestadas), 'llamadas contestadas')
+      + caja(`${fmt(q.sin_gestion)} · ${pct(100 * q.sin_gestion / base)}`, 'contestadas sin gestión ese día', '', q.sin_gestion / base > .05)
+      + caja(fmt(q.otra_etiqueta), 'gestión con otra etiqueta', 'no LLAMADA INBOUND')
+      + caja(`${fmt(q.otro_gestor)} · ${pct(100 * q.otro_gestor / base)}`, 'registrada por otro agente', 'transferencia o nombre distinto')
+      + caja(fmt(q.sin_intradia), 'clientes fuera del intradía del mes');
+  }
+
+  // ---------- 5. Detalle por campaña ----------
+  const normalizar = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  function pintarCampanas() {
+    const todas = datos.disparadores.por_campana, q = normalizar($('ibBuscarCampana').value.trim());
+    const lista = q ? todas.filter(c => normalizar(`${c.canal} ${c.campana} ${c.resultado_top}`).includes(q)) : todas;
+    $('ibCampanasCuenta').textContent = q ? `${fmt(lista.length)} de ${fmt(todas.length)} campañas` : `${fmt(todas.length)} campañas`;
+    $('tCampanas').innerHTML = filas(lista, [['canal'], ['campana', v => escapar(v || '—')], ['llamadas', fmt, 1], ['clientes', fmt, 1],
+      ['pct_contestadas', pct, 1], ['cli_acuerdo', fmt, 1], ['pct_acuerdo', barraPct(maxDe(lista, 'pct_acuerdo')), 1],
+      ['valor_acuerdos', plata, 1], ['resultado_top', v => escapar(v || '—')]], 'Sin llamadas.', true);
+    clicFilas($('tCampanas'), lista, c => { $('ibCampana').value = c.clave; consultar(false); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+  }
+  function pintarSelectorCampanas() {
+    const sel = $('ibCampana'), actual = datos.campana || '';
+    sel.innerHTML = '<option value="">Todas</option>' + datos.campanas.map(c =>
+      `<option value="${escapar(c.clave)}">${escapar(c.clave)} (${fmt(c.llamadas)})</option>`).join('');
+    sel.value = datos.campanas.some(c => c.clave === actual) ? actual : '';
+  }
+
+  // ---------- Ventana ----------
+  let graficosModal = [];
+  function abrirModal(titulo, sub, html) {
+    graficosModal.forEach(g => g.destroy());
+    graficosModal = [];
+    $('ibModalTitulo').textContent = titulo;
+    $('ibModalSub').textContent = sub || '';
+    $('ibModalCuerpo').innerHTML = html;
+    $('ibModalCuerpo').scrollTop = 0;
+    $('ibModal').classList.add('active');
+    document.body.style.overflow = 'hidden';
+  }
+  function cerrarModal() {
+    graficosModal.forEach(g => g.destroy());
+    graficosModal = [];
+    $('ibModal').classList.remove('active');
+    document.body.style.overflow = '';
+  }
+  $('ibModalCerrar').addEventListener('click', cerrarModal);
+  $('ibModal').addEventListener('click', e => { if (e.target === $('ibModal')) cerrarModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('ibModal').classList.contains('active')) cerrarModal(); });
+
+  function destacado(etiqueta, valor, sub, nivel) {
+    return `<div class="ib-det-tile"><div class="l">${nivel ? `<span class="ib-sem ${nivel}" style="margin-right:6px"></span>` : ''}${escapar(etiqueta)}</div>`
+      + `<div class="v" style="font-size:1.05rem;line-height:1.3">${escapar(valor)}</div><div class="l">${sub}</div></div>`;
+  }
+  // Detalle de una campaña: sus cifras, comparada con las campañas de más volumen, sus clientes, filtrar el tablero
+  // por ella y, si es del Marcador, abrirla allá.
+  function abrirCampana(clave, volver) {
+    const todas = datos.disparadores.por_campana, x = todas.find(c => c.clave === clave);
+    if (!x) return;
+    const lista = todas.filter(c => c.campana && c.llamadas >= 20).sort((a, b) => b.llamadas - a.llamadas).slice(0, 10);
+    if (!lista.includes(x)) lista.push(x);
+    const id = (x.campana || '').replace(/^Campaña\s+/, '');
+    const acciones = `<div class="d-flex flex-wrap mb-2" style="gap:8px">
+      <button type="button" class="btn btn-primary btn-sm" data-filtrar-campana="${escapar(clave)}"><i class="fas fa-filter mr-1"></i> Filtrar el tablero por esta campaña</button>
+      ${x.canal && x.canal.startsWith('IVR') && /^\d+$/.test(id) ? `<a class="btn btn-outline-primary btn-sm" href="/ivr/dashboard?buscar=${encodeURIComponent(id)}">
+        <i class="fas fa-arrow-up-right-from-square mr-1"></i> Ver en Marcador</a>` : ''}</div>`;
+    abrirDetalle({ titulo: x.campana || x.clave, sub: `${x.canal} · campaña que hizo llamar (último toque en los 7 días antes)`,
+      lista: lista.map(c => ({ ...c, clave: c.clave })), clave, grupo: `campana:${clave}`, acciones, volver,
+      filtro: c => (c.disparo_canal ? `${c.disparo_canal} · ${c.disparo_campana}` : 'Sin SMS ni IVR en 7 días') === clave });
+  }
+
+  function abrirConclusion() {
+    const de = datos.destacados, k = datos.kpis;
+    const camp = (x, nivel, etiqueta) => x ? destacado(etiqueta, x.campana || x.clave,
+      `${escapar(x.canal || '')} · ${pct(x.pct_acuerdo)} con acuerdo (${fmt(x.cli_acuerdo)} de ${fmt(x.clientes)} clientes) · ${fmt(x.llamadas)} llamadas`
+      + '<div class="ib-ver">Ver la campaña ›</div>', nivel).replace('<div class="ib-det-tile">',
+        `<div class="ib-det-tile ib-clic" role="button" tabindex="0" data-abrir-campana="${escapar(x.clave)}">`)
+      : destacado(etiqueta, '—', 'Sin campañas con 20 llamadas o más', null);
+    const tiles = lista => `<div class="ib-det-tiles">${lista.filter(Boolean).join('')}</div>`;
+    const seccion = [
+      '<h6>Campañas</h6>' + tiles([
+        camp(de.campana_mas_rentable, 'bien', 'Más rentable'),
+        camp(de.campana_menos_rentable, 'critico', 'Menos rentable'),
+        camp(de.campana_mas_llamadas, 'info', 'Más llamadas generadas'),
+      ]),
+      '<h6>Lo que funciona</h6>' + tiles([
+        de.mejor_agente && destacado('Agente que más cierra', de.mejor_agente.clave, `${pct(de.mejor_agente.pct_acuerdo)} con acuerdo · ${fmt(de.mejor_agente.llamadas)} atendidas`, 'bien'),
+        de.mejor_perfil && destacado('Perfil que más cierra', `${de.mejor_perfil.clave} barridos`, `${pct(de.mejor_perfil.pct_acuerdo)} con acuerdo · ${fmt(de.mejor_perfil.clientes)} clientes`, 'bien'),
+      ]),
+      '<h6>Recomendaciones</h6>' + datos.grupos_recomendacion.map(g => {
+        const del = datos.conclusiones.filter(x => x.grupo === g);
+        return del.length ? `<div class="ib-reco-grupo">${escapar(g)}</div><ol class="ib-hallazgos">${del.map(x => `<li class="ib-hallazgo ${x.nivel}">
+          <span class="ib-sem ${x.nivel}" title="${NIVEL_TXT[x.nivel] || ''}" style="margin-top:4px"></span>
+          <div><div class="tema">${escapar(x.tema)}</div><div class="texto">${escapar(x.texto)}</div>
+          ${x.accion ? `<div class="accion"><b>Qué hacer:</b> ${escapar(x.accion)}</div>` : ''}</div></li>`).join('')}</ol>` : '';
+      }).join(''),
+    ];
+    setTimeout(() => $('ibModalCuerpo').querySelectorAll('[data-abrir-campana]').forEach(el => {
+      const ir = () => abrirCampana(el.dataset.abrirCampana, abrirConclusion);
+      el.addEventListener('click', ir);
+      el.addEventListener('keydown', e => { if (e.key === 'Enter') ir(); });
+    }));
+    abrirModal('Conclusión', `Con los datos del ${fecha(datos.desde)} al ${fecha(datos.hasta)}${datos.operacion || datos.campana ? ' · con filtros' : ''}`, seccion.join(''));
+  }
+  $('ibBtnConclusion').addEventListener('click', e => { e.stopPropagation(); abrirConclusion(); });
+
+  // Lista de clientes de cada cifra: solo lo necesario (operador, histórico, barridos y el detalle de esa cifra).
+  const BASE = [['ultima', fecha], ['nombre', (v, p) => `<strong>${escapar(v || '—')}</strong><div class="small text-muted">${escapar(p.cli)}</div>`],
+    ['operador', v => escapar(v || 'Sin operación')], ['llamadas', (v, p) => `${fmt(v)}${p.llamadas_previas ? ` <span class="small text-muted">+${fmt(p.llamadas_previas)} antes</span>` : ''}`, 1],
+    ['barridos', fmt, 1]];
+  const TITULOS_BASE = ['Última llamada', 'Cliente', 'Operador', 'Llamadas', 'Barridos'];
+  // Acuerdo nuevo (7 días después de la llamada) con su canal; si no hay, el acuerdo vigente que ya tenía.
+  const acuerdoCol = ['acuerdo_valor', (v, p) => p.acuerdo_dia
+    ? `${plata(v)}<div class="small text-muted">Nuevo ${fecha(p.acuerdo_dia)}${p.acuerdo_canal ? ` · ${escapar(p.acuerdo_canal.toLowerCase())}` : ''}</div>`
+    : p.vigente_fecha ? `<span class="text-muted">Vigente desde ${fecha(p.vigente_fecha)}/${p.vigente_fecha.slice(0, 4)}</span>`
+      + `<div class="small text-muted">${escapar((p.vigente_estado || '').toLowerCase())}${p.vigente_valor ? ` · ${plata(p.vigente_valor)}` : ''}</div>` : '—', 1];
+  const LISTAS = {
+    todos: { titulo: 'Clientes que llamaron', filtro: () => true,
+             cols: [['resultado', (v, p) => escapar(v || (p.contestadas ? 'Sin gestión' : 'No lo atendieron'))], acuerdoCol], tit: ['Resultado', 'Acuerdo'] },
+    contestadas: { titulo: 'Clientes atendidos', filtro: p => p.contestadas > 0,
+                   cols: [['agente'], ['resultado', v => escapar(v || 'Sin gestión')]], tit: ['Agente', 'Resultado'] },
+    acuerdo: { titulo: 'Clientes con acuerdo', filtro: p => p.segmento === 'acuerdo', cols: [['agente', v => escapar(v || '—')], acuerdoCol], tit: ['Agente', 'Acuerdo'] },
+    pago: { titulo: 'Clientes que pagaron', filtro: p => p.segmento === 'acuerdo' && p.pago_valor,
+            cols: [acuerdoCol, ['pago_valor', (v, p) => `${plata(v)}<div class="small text-muted">${fecha(p.pago_dia)}</div>`, 1]], tit: ['Acuerdo', 'Pago'] },
+    valor: { titulo: 'Clientes atendidos, de mayor a menor acuerdo', filtro: p => p.contestadas > 0, orden: (a, b) => (b.acuerdo_valor || 0) - (a.acuerdo_valor || 0),
+             cols: [['agente'], acuerdoCol], tit: ['Agente', 'Acuerdo'] },
+    repiten: { titulo: 'Atendidos que volvieron a llamar en 7 días', filtro: p => p.repite_7d,
+               cols: [['agente'], ['resultado', v => escapar(v || 'Sin gestión')]], tit: ['Agente', 'Último resultado'] },
+    perdidas: { titulo: 'Clientes con llamadas perdidas', filtro: p => p.perdidas > 0, orden: (a, b) => (a.contestadas - b.contestadas),
+                cols: [['recuperacion', v => escapar(v || '—')], ['devuelta_min', (v, p) => v === null || v === undefined ? (p.contestadas ? 'Lo atendieron después' : '—')
+                  : `${v < 60 ? `${v} min` : `${(v / 60).toLocaleString('es-CO', { maximumFractionDigits: 1 })} h`}${p.devuelta_2h ? ' ✓' : ''}`]],
+                tit: ['Qué pasó', 'Devolución'] },
+  };
+  // Barras horizontales: el grupo elegido en rojo y los demás en gris.
+  function graficaComparativa(id, lista, clave, metrica, etiqueta) {
+    const orden = lista.slice().sort((a, b) => (b[metrica] || 0) - (a[metrica] || 0));
+    const gris = color('--border-strong', '#C5CDD5'), esPct = metrica.startsWith('pct');
+    graficosModal.push(new Chart($(id), { type: 'bar',
+      data: { labels: orden.map(x => String(x.clave).length > 34 ? String(x.clave).slice(0, 33) + '…' : x.clave),
+              datasets: [{ label: etiqueta, data: orden.map(x => x[metrica] || 0), borderRadius: 4,
+                           backgroundColor: orden.map(x => clave === null || x.clave === clave ? C.rojo : gris) }] },
+      options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false },
+          tooltip: { callbacks: { label: i => `${etiqueta}: ${esPct ? pct(i.raw) : fmt(i.raw)}`,
+                                  afterLabel: i => orden[i.dataIndex].clientes !== undefined ? `${fmt(orden[i.dataIndex].clientes)} clientes` : '' } } },
+        scales: { x: { beginAtZero: true, ticks: { callback: v => esPct ? `${v} %` : fmt(v) } }, y: { grid: { display: false } } } } }));
+  }
+  function cifraDet(valor, etiqueta, actual, total, esPct) {
+    let comp = '';
+    if (total !== undefined && total !== null && actual !== undefined) {
+      const dif = actual - total, clase = Math.abs(dif) < 0.05 ? 'igual' : dif > 0 ? 'bien' : 'mal';
+      comp = `<div class="c ${clase}">${dif > 0 ? '▲' : dif < 0 ? '▼' : '='} ${esPct ? `${Math.abs(dif).toLocaleString('es-CO', { maximumFractionDigits: 1 })} pts` : ''} vs. el total (${esPct ? pct(total) : fmt(total)})</div>`;
+    }
+    return `<div class="ib-det-tile"><div class="v">${valor}</div><div class="l">${escapar(etiqueta)}</div>${comp}</div>`;
+  }
+  async function abrirDetalle(cfg) {
+    const x = cfg.lista.find(i => i.clave === cfg.clave) || {}, k = datos.kpis;
+    const metrica = cfg.metrica || 'pct_acuerdo', etiqueta = cfg.etiqueta || '% con acuerdo';
+    const cabecera = `${cfg.volver ? '<button type="button" class="btn btn-outline-secondary btn-sm mb-2" id="ibVolver"><i class="fas fa-arrow-left mr-1"></i> Volver</button>' : ''}
+      ${cfg.acciones || ''}
+      <div class="ib-det-tiles">
+        ${cifraDet(fmt(x.llamadas), 'llamadas')}
+        ${x.clientes !== undefined ? cifraDet(fmt(x.clientes), 'clientes') : ''}
+        ${x.pct_contestadas !== undefined ? cifraDet(pct(x.pct_contestadas), 'contestadas', x.pct_contestadas, k.pct_contestadas, true) : ''}
+        ${x.pct_acuerdo !== undefined ? cifraDet(pct(x.pct_acuerdo), 'clientes con acuerdo', x.pct_acuerdo, k.pct_acuerdo, true) : ''}
+      </div>
+      <h6>Comparado con los demás · ${escapar(etiqueta)}</h6>
+      <div class="ib-det-graf" style="height:${Math.max(160, 34 * cfg.lista.length + 40)}px"><canvas id="gDetalle"></canvas></div>
+      <h6>Clientes</h6><div id="ibDetClientes" class="text-muted">Cargando clientes…</div>`;
+    abrirModal(cfg.titulo, cfg.sub || '', cabecera);
+    if (cfg.volver) $('ibVolver').addEventListener('click', cfg.volver);
+    const filtrar = $('ibModalCuerpo').querySelector('[data-filtrar-campana]');
+    if (filtrar) filtrar.addEventListener('click', () => {
+      cerrarModal();
+      $('ibCampana').value = filtrar.dataset.filtrarCampana;
+      consultar(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    graficaComparativa('gDetalle', cfg.lista, cfg.clave, metrica, etiqueta);
+    try {
+      if (!personas) {
+        const d = await (await fetch('/api/inbound/positivos?' + parametros())).json();
+        if (!d.success) throw new Error(d.message);
+        personas = d;
+      }
+      const lista = personas.personas.filter(cfg.filtro);
+      const extraTit = cfg.columna ? [cfg.columna[0]] : [], extraCol = cfg.columna ? [cfg.columna[1]] : [];
+      $('ibDetClientes').innerHTML = `${cfg.nota ? `<div class="alert alert-light border small mb-2"><i class="fas fa-circle-info mr-1"></i>${escapar(cfg.nota)}</div>` : ''}
+        ${cfg.grupo ? botonExcel({ grupo: cfg.grupo }) : ''}<div class="ib-nota mb-1">${fmt(lista.length)} clientes</div>
+        <div class="ib-scroll" style="max-height:none"><table class="table table-sm table-hover ib-tabla"><thead><tr>
+        ${[...TITULOS_BASE, ...extraTit, 'Agente', 'Resultado', 'Acuerdo (7 días)'].map((t, i) => `<th${[3, 4].includes(i) ? ' class="num"' : ''}>${escapar(t)}</th>`).join('')}</tr></thead>
+        <tbody>${filas(lista, [...BASE, ...extraCol, ['agente', v => escapar(v || '—')], ['resultado', (v, p) => escapar(v || (p.contestadas ? 'Sin gestión' : 'No lo atendieron'))], acuerdoCol], 'No hay clientes.')}</tbody></table></div>`;
+    } catch (e) {
+      $('ibDetClientes').innerHTML = `<span class="text-danger">Error: ${escapar(e.message)}</span>`;
+    }
+  }
+
+  async function abrirLista(id) {
+    const cfg = LISTAS[id];
+    abrirModal(cfg.titulo, 'Consultando…', '<div class="text-muted text-center py-4">Cargando clientes…</div>');
+    try {
+      if (!personas) {
+        const d = await (await fetch('/api/inbound/positivos?' + parametros())).json();
+        if (!d.success) throw new Error(d.message);
+        personas = d;
+      }
+      let lista = personas.personas.filter(cfg.filtro);
+      if (cfg.orden) lista = lista.slice().sort(cfg.orden);
+      const deMas = personas.total_personas > personas.personas.length ? ` · la ventana trae los ${fmt(personas.personas.length)} más recientes; el Excel, todos` : '';
+      abrirModal(cfg.titulo, `${fmt(lista.length)} clientes · llamadas del ${fecha(datos.desde)} al ${fecha(datos.hasta)}${deMas}`,
+        `${id === 'perdidas' ? cajasPerdidas() : ''}${botonExcel({ lista: id })}<div class="ib-scroll" style="max-height:none"><table class="table table-sm table-hover ib-tabla"><thead><tr>
+          ${[...TITULOS_BASE, ...cfg.tit].map((t, i) => `<th${[3, 4].includes(i) ? ' class="num"' : ''}>${escapar(t)}</th>`).join('')}</tr></thead>
+          <tbody>${filas(lista, [...BASE, ...cfg.cols], 'No hay clientes.')}</tbody></table></div>
+        <p class="ib-nota mt-2 mb-0">Llamadas = en el periodo (+ las de los 30 días anteriores). Barridos del mes de la llamada.</p>`);
+      if (id === 'perdidas') enlazarCajasPerdidas();
+    } catch (e) {
+      abrirModal(cfg.titulo, '', `<div class="text-danger">Error: ${escapar(e.message)}</div>`);
+    }
+  }
+  const abrirDesde = el => abrirLista(el.dataset.lista || 'todos');
+  $('ibHero').addEventListener('click', () => abrirLista('todos'));
+  $('ibHero').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === $('ibHero')) abrirLista('todos'); });
+  $('ibTiles').addEventListener('click', e => { const t = e.target.closest('[data-lista]'); if (t) abrirDesde(t); });
+  $('ibTiles').addEventListener('keydown', e => { const t = e.target.closest('[data-lista]'); if (t && e.key === 'Enter') abrirDesde(t); });
+
+  // ---------- Consulta ----------
+  let consultaActual = 0;   // solo se pinta la respuesta de la última consulta
+  async function consultar(refrescar) {
+    const estado = $('ibEstado'), numero = ++consultaActual;
+    estado.className = 'mt-2 small text-muted';
+    estado.textContent = 'Consultando BigQuery (unos 20 segundos)…';
+    $('ibConsultar').disabled = true;
+    marcarPreset();
+    try {
+      const d = await (await fetch('/api/inbound/tablero?' + parametros(refrescar ? { refrescar: 1 } : {}))).json();
+      if (numero !== consultaActual) return;
+      if (!d.success) throw new Error(d.message);
+      datos = d;
+      personas = null;
+      filtro.pintar(d.operaciones, d.operacion);
+      pintarSelectorCampanas();
+      pintarResumen();
+      pintarDemanda();
+      pintarGraficaDias();
+      pintarFlujo();
+      pintarResultado();
+      pintarRecuperacion();
+      pintarCampanas();
+      estado.textContent = `Línea de negociación (skill 9057, opción 1) · ${fecha(d.desde)}${d.un_dia ? '' : ` al ${fecha(d.hasta)}`}`
+        + ` · llamadas hasta ${fecha(d.ultima_llamada)}${d.hasta >= d.hoy ? ' · hoy va en curso' : ''}`
+        + (d.campana ? '' : ' · comparado con los mismos días del mes anterior');
+    } catch (e) {
+      if (numero === consultaActual) estado.innerHTML = `<span class="text-danger">Error: ${escapar(e.message)}</span>`;
+    } finally {
+      if (numero === consultaActual) $('ibConsultar').disabled = false;
+    }
+  }
+
+  async function excel(boton, extra) {
+    const estado = $('ibEstado');
+    const original = boton.innerHTML;
+    boton.disabled = true;
+    boton.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Armando…';
+    try {
+      const r = await fetch('/api/inbound/descargar?' + parametros(extra));
+      if (!r.ok) { let m = `HTTP ${r.status}`; try { m = (await r.json()).message || m; } catch (_) {} throw new Error(m); }
+      const nombre = ((r.headers.get('content-disposition') || '').match(/filename="?([^";]+)"?/) || [])[1] || 'inbound.xlsx';
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (e) {
+      estado.innerHTML = `<span class="text-danger">Error: ${escapar(e.message)}</span>`;
+    } finally {
+      boton.disabled = false;
+      boton.innerHTML = original;
+    }
+  }
+  const botonExcel = extra => `<button type="button" class="btn btn-success btn-sm mb-2" data-excel="${encodeURIComponent(JSON.stringify(extra))}">`
+    + '<i class="fas fa-file-excel mr-1"></i> Descargar Excel</button>';
+  $('ibModalCuerpo').addEventListener('click', e => {
+    const b = e.target.closest('[data-excel]');
+    if (b) excel(b, JSON.parse(decodeURIComponent(b.dataset.excel)));
+  });
+
+  document.querySelectorAll('#ibPresets .btn').forEach(b => b.addEventListener('click', () => usarPreset(b.dataset.preset)));
+  $('ibConsultar').addEventListener('click', () => consultar(true));
+  $('ibBuscarCampana').addEventListener('input', () => { if (datos) pintarCampanas(); });
+  $('ibExcel').addEventListener('click', () => excel($('ibExcel')));
+  [$('ibDesde'), $('ibHasta'), $('ibCampana')].forEach(el => el.addEventListener('change', () => consultar(false)));
+  consultar(false);
+})();
+</script>
+{% endblock %}
