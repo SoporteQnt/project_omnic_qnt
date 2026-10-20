@@ -8541,6 +8541,7 @@ def ivr_validar():
         rows = v["rows"]
         muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()}
         return jsonify({
+            "por_operacion": _ivr_resumen_operaciones(v["registros"]),
             "success": True,
             "total_consulta": v["total_consulta"],
             "validos": v["validos"],
@@ -8752,6 +8753,134 @@ def ivr_cargar():
         "total_en_campana": total,
         "respuesta_estaq": cargue["mensaje"],
         "message": f"Campaña #{campana_id}: {cargue['enviados']} registros enviados a EstaQ.",
+    })
+
+
+def _ivr_resumen_operaciones(registros):
+    """[{clave, etiqueta, operacion, registros: n}] de la base validada para "Una campaña por
+    operación"; None si la base no trae Operado_Por__c."""
+    import informe_marcador as _im
+    from ivr_validacion import columna_operador, separar_por_operacion
+    if not registros or not columna_operador(registros[0].keys()):
+        return None
+    try:
+        return [{**{k: g[k] for k in ("clave", "etiqueta", "operacion")}, "registros": len(g["registros"])}
+                for g in separar_por_operacion(registros, _im.operacion)]
+    except Exception:
+        logger.exception("IVR: no se pudo separar la base por operación")
+        return None
+
+
+@app.route("/api/ivr/cargar-por-operacion", methods=["POST"])
+def ivr_cargar_por_operacion():
+    """
+    Una campaña nueva por operación con una sola consulta (o Excel): la base se valida
+    una vez, se parte por Operado_Por__c (ivr_validacion.separar_por_operacion) y a cada
+    grupo con skill se le crea su campaña con los mismos campos; cambian el nombre
+    (la operación en {OP} o después del prefijo) y la skill/cola destino.
+    multipart/form-data: lo mismo que /api/ivr/cargar (sin campana_existente ni solo_crear)
+    + skills (JSON {clave del grupo: valor de ColaDestino}; los grupos sin skill no se cargan).
+    Un grupo que falla no frena a los demás: la respuesta trae el resultado de cada uno.
+    """
+    import informe_marcador as _im
+    from ivr_validacion import leer_base_archivo, nombre_por_operacion, separar_por_operacion
+    from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, PREFIJO_NOMBRE, TIPOS_MARCADO,
+                                        construir_filas_estaq, preparar_campos_tipo)
+
+    form = request.form
+    archivo = _ivr_archivo_base()
+    query = (form.get("query") or "").strip().rstrip(";")
+    excluir = form.get("excluir_duplicados", "true").lower() == "true"
+    tipo_marcado = form.get("tipo_marcado") or ""
+    usuario = registro_logs.usuario_sesion() or (form.get("usuario") or "").strip()
+    tipo = TIPOS_MARCADO.get(tipo_marcado)
+    if not tipo or "ColaDestino" not in tipo["campos"]:
+        return jsonify({"success": False, "message": "Una campaña por operación es para Predictivo, doble vía o triple vía (tipos con skill o cola)."}), 400
+    try:
+        campos = json.loads(form.get("campos") or "{}")
+        mapeo = json.loads(form.get("mapeo") or "{}")
+        skills = {str(k): str(v).strip() for k, v in json.loads(form.get("skills") or "{}").items() if str(v).strip()}
+    except (ValueError, AttributeError):
+        return jsonify({"success": False, "message": "Campos, mapeo o skills con formato inválido."}), 400
+    if not skills:
+        return jsonify({"success": False, "message": "Elige la skill de al menos una operación."}), 400
+    if not archivo and (not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE)):
+        return jsonify({"success": False, "message": "Sube el Excel o escribe una consulta SELECT/WITH."}), 400
+
+    audios = {}
+    for campo in CAMPOS_AUDIO:
+        audio = request.files.get(campo)
+        if audio and audio.filename:
+            audios[campo] = (audio.filename, audio.read())
+    try:
+        # Revisa los campos comunes (audios, horario...) antes de leer la base.
+        preparar_campos_tipo(tipo_marcado, {**campos, "ColaDestino": next(iter(skills.values()))}, audios)
+    except EstaqError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        if archivo:
+            v = validar_registros_ivr(leer_base_archivo(*archivo), excluir_ya_cargados=excluir)
+            query = f"Excel: {archivo[0]}"
+        else:
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+        grupos = [g for g in separar_por_operacion(v["registros"], _im.operacion) if skills.get(g["clave"])]
+        if not grupos:
+            return jsonify({"success": False, "message": "Ninguna operación con skill tiene registros para cargar."}), 400
+        for g in grupos:
+            g["filas"], g["destinos"] = construir_filas_estaq(g["registros"], mapeo, exigir_contacto=not archivo)
+    except ErrorTutelas as exc:
+        return jsonify({"success": False, "message": f"Cargue cancelado: no se pudo cargar la lista negra de tutelas ({exc})."}), 500
+    except (EstaqError, ValueError) as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error validando cargue IVR por operación")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+    try:
+        cliente = EstaqClient()
+        cliente.login()
+    except Exception as exc:
+        logger.exception("EstaQ: login para cargue por operación")
+        return jsonify({"success": False, "message": f"No se pudo entrar a EstaQ: {exc}"}), 502
+
+    resultados = []
+    for g in grupos:
+        campos_g = {**campos, "ColaDestino": skills[g["clave"]],
+                    "Nombre": nombre_por_operacion(campos.get("Nombre"), g["etiqueta"], PREFIJO_NOMBRE.values())}
+        res = {"clave": g["clave"], "etiqueta": g["etiqueta"], "registros": len(g["filas"])}
+        campana_id = None
+        try:
+            campos_g = preparar_campos_tipo(tipo_marcado, campos_g, audios)
+            campana_id, campana_nombre = _ivr_crear_campana_estaq(cliente, campos_g, audios)
+            cargue = cliente.subir_registros(campana_id, g["filas"], g["destinos"])
+            total = cliente.total_registros(campana_id)
+            historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, g["filas"], g["destinos"],
+                                            "cargado", cargue["mensaje"], usuario=usuario)
+            res.update(success=True, campana_id=campana_id, campana_nombre=campana_nombre,
+                       enviados=cargue["enviados"], total_en_campana=total,
+                       cargue_id=historial.id if historial else None)
+        except Exception as exc:
+            if not isinstance(exc, EstaqError):
+                logger.exception(f"Error en cargue IVR por operación ({g['clave']})")
+            _ivr_guardar_cargue(campana_id, campos_g.get("Nombre"), tipo_marcado, query, g["filas"], g["destinos"],
+                                "error", str(exc), usuario=usuario)
+            res.update(success=False, campana_id=campana_id, campana_nombre=campos_g.get("Nombre"), message=str(exc))
+        resultados.append(res)
+
+    ok = [r for r in resultados if r["success"]]
+    log_task(f"📞 IVR EstaQ por operación: {len(ok)} de {len(resultados)} campañas cargadas "
+             f"({sum(r['enviados'] for r in ok)} registros; responsable: {usuario or 'sin nombre'})")
+    return jsonify({
+        "success": bool(ok),
+        "resultados": resultados,
+        "records_fetched": v["total_consulta"],
+        "records_blocked": v["lista_negra"],
+        "invalidos": v["invalidos"],
+        "duplicados": v["duplicados"],
+        "message": f"{len(ok)} de {len(resultados)} campañas creadas y cargadas.",
     })
 
 
