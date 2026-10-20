@@ -89,10 +89,41 @@ def es_predictivo(tipo: str) -> bool:
 POR_CONTACTO_IVR = {"ColaOpcion"}
 
 
+# Campañas cargadas sin Contacto__c en Info 1 (por fuera del aplicativo): sin
+# cliente no hay gestiones ni acuerdos que cruzar, así que se miden por
+# contestación aunque sean predictivo o doble vía, en un grupo aparte.
+SIN_CLIENTE = " · sin Contacto__c"
+
+
 def por_contacto(tipo: str) -> bool:
     """Si el tipo se mide por contactabilidad (si no, por contestación). En las
     filas y tipos del informe la clave "predictivo" guarda este valor."""
+    if (tipo or "").endswith(SIN_CLIENTE):
+        return False
     return es_predictivo(tipo) or tipo in POR_CONTACTO_IVR
+
+
+def tareas_sin_cliente(tareas: list, contestacion: dict, ahora: datetime) -> list:
+    """Tareas (forma de contacto.medir_marcador) de las campañas con llamadas del
+    día que no tienen ningún Contacto__c en Info 1: sin esto no salían en el
+    informe ni en En vivo ("Sin datos"). Audio y Cola quedan en su tipo (igual se
+    miden por contestación); el resto en "<tipo> · sin Contacto__c"."""
+    ya = {str(t["campana"]) for t in tareas}
+    hoy = ahora.date()
+    salida = []
+    for cid, c in contestacion.items():
+        if str(cid) in ya or not c.get("primera"):
+            continue
+        tipo = c.get("tipo") or "Marcador"
+        desde = datetime.strptime(c["primera"], "%Y-%m-%d %H:%M")
+        hasta = datetime.strptime(c["ultima"], "%Y-%m-%d %H:%M") if c.get("ultima") else desde
+        salida.append({"id": f"m{cid}", "nombre": c.get("nombre") or f"Campaña {cid}", "operador": "",
+                       "objetivo": tipo, "estrategia": f"Marcador · {tipo} · campaña {cid} · sin Contacto__c",
+                       "desde": desde, "hasta": None if desde.date() == hoy else hasta,
+                       "registros": dm._base_campana(c), "contactos": [], "origen": "marcador",
+                       "grupo": tipo if tipo in ("Audio", "Cola") else tipo + SIN_CLIENTE, "campana": cid,
+                       "ultima": c.get("ultima") or "", "sin_cliente": True})
+    return salida
 
 
 def _orden_tipo(tipo: str) -> int:
@@ -229,6 +260,7 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
     """Filas por campaña con su acción, totales y la estructura tipo → operación.
     tareas/medidas: de contacto.medir_marcador; contestacion: de leer_contestacion."""
     ahora = ahora.replace(tzinfo=None)
+    tareas = tareas + tareas_sin_cliente(tareas, contestacion, ahora)
     seg = ct.seguimiento_tareas(tareas, medidas, ahora)["tareas"]
     marc = [contestacion[t["campana"]] for t in seg if t["campana"] in contestacion]
     _, por_tipo = dm.armar_resumen(marc)
@@ -260,7 +292,7 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
             "transferidos": c.get("transferidos") or 0, "llamadas": c.get("llamadas") or 0,
             "registros": t["registros"], "gestionados": t["gestionados"], "efectivos": t["efectivos"],
             "acuerdos": t["acuerdos"], "contactabilidad": t["contactabilidad"], "referencia": t["referencia"],
-            "que_hacer": que_hacer, "minutos": t["minutos"],
+            "que_hacer": que_hacer, "minutos": t["minutos"], "sin_cliente": bool(t.get("sin_cliente")),
         })
     filas.sort(key=lambda f: (OPERACIONES.index(f["operacion"]), _orden_tipo(f["tipo"]), f["tipo"],
                               ACCIONES.index(f["seccion"]), -f["registros"]))

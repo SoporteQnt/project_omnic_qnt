@@ -8984,9 +8984,10 @@ def ivr_dashboard_datos():
 
 @app.route("/api/ivr/ritmo", methods=["GET"])
 def ivr_ritmo_datos():
-    """Ritmo de un día (hoy por defecto) con los filtros del tablero: agentes con
-    llamadas, llamadas por minuto / 15 / 30 / 60 min, día estimado y fin de la base.
-    Lo usan el Tablero y En vivo (ver dashboard_marcador.calcular_ritmo)."""
+    """Agentes de un día (hoy por defecto) con los filtros del tablero: agentes con
+    llamadas, llamadas a agentes por minuto / 15 / 30 / 60 min y por hora, hoy
+    contra lo normal de cada hora. Lo usan el Tablero y En vivo (ver
+    dashboard_marcador.calcular_agentes)."""
     from dashboard_marcador import obtener_ritmo
     ahora = datetime.now(COLOMBIA_TZ)
     try:
@@ -9593,7 +9594,8 @@ def _ivr_calificacion_estaq():
             "seccion": f["seccion"], "que_hacer": f["que_hacer"], "valor": valor, "referencia": ref,
             "marcados": f["marcados"], "efectivos": f["efectivos"], "acuerdos": f["acuerdos"],
             "positivos_ivr": f["positivos_ivr"], "activa": f["activa"],
-            "llamadas": f.get("llamadas") or 0, "desde": f["desde"], "ultima": f["ultima"]}
+            "llamadas": f.get("llamadas") or 0, "desde": f["desde"], "ultima": f["ultima"],
+            "sin_cliente": f.get("sin_cliente", False)}
     return salida, ""
 # EstaQ tarda ~15 s en dar el listado: la acción toma los enlaces del último
 # listado leído con esos filtros (5 min). Un enlace viejo no hace daño: Pausa=N
@@ -9653,7 +9655,9 @@ def ivr_estaq_campanas():
     del_app = {str(i) for (i,) in db.session.query(IvrCargue.campana_id)
                .filter(IvrCargue.campana_id.in_(ids)).distinct()} if ids else set()
     calificacion, aviso = _ivr_calificacion_estaq()
-    sin_cal = [c for c in campanas if c["id"] not in calificacion]
+    # Sin calificación o cargadas sin Contacto__c (su operación del informe es OTROS
+    # por defecto): la operación sale de los clientes marcados o del nombre.
+    sin_cal = [c for c in campanas if c["id"] not in calificacion or calificacion[c["id"]]["sin_cliente"]]
     operacion = _ivr_operacion_campanas(sin_cal) if sin_cal else {}
     ahora = datetime.now(COLOMBIA_TZ)
     salida = []
@@ -9661,8 +9665,9 @@ def ivr_estaq_campanas():
         cal = calificacion.get(c["id"])
         fin = estimar_fin(c, (cal or {}).get("marcados") or 0, (cal or {}).get("desde"), (cal or {}).get("ultima"), ahora)
         salida.append({**c, "aplicativo": c["id"] in del_app, "calificacion": cal, "fin_estimado": fin,
-                       "operacion": ((cal or {}).get("operacion") or operacion.get(c["id"])
-                                     or _ivr_operacion_por_nombre(c) or "SIN DATOS")})
+                       "operacion": (((cal or {}).get("operacion") if not (cal or {}).get("sin_cliente") else None)
+                                     or operacion.get(c["id"]) or _ivr_operacion_por_nombre(c)
+                                     or (cal or {}).get("operacion") or "SIN DATOS")})
     lineas = sum(c["lineas"] or 0 for c in campanas if c["estado"] == "En ejecución")
     return jsonify({"success": True, "campanas": salida, "total": len(salida), "aviso_calificacion": aviso,
                     "lineas_ejecucion": lineas, "limite_lineas": IVR_LIMITE_LINEAS,
@@ -9857,7 +9862,7 @@ def ivr_estaq_campana_accion(campana_id):
     from services.estaq_service import EstaqClient, EstaqError
     datos = request.get_json(silent=True) or {}
     accion = datos.get("accion") or ""
-    usuario = " ".join(str(datos.get("usuario") or "").split())[:80]
+    usuario = registro_logs.usuario_sesion() or " ".join(str(datos.get("usuario") or "").split())[:80]
     campana_id = re.sub(r"\D", "", campana_id or "")
     if accion not in IVR_ACCIONES_ESTAQ or not campana_id:
         return jsonify({"success": False, "message": "Acción o campaña no válida."}), 400
@@ -9872,7 +9877,7 @@ def ivr_estaq_campana_accion(campana_id):
         if re.sub(r"\D", "", str(datos.get("confirmar_id") or "")) != campana_id:
             return jsonify({"success": False, "message": "Para borrar escribe el ID de la campaña."}), 400
         if not usuario:
-            return jsonify({"success": False, "message": "Escribe tu nombre en Responsable para borrar."}), 400
+            return jsonify({"success": False, "message": "Inicia sesión para borrar."}), 400
     if es_copia_prueba():
         return jsonify({"success": False,
                         "message": "Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): no se cambian campañas de EstaQ."}), 403

@@ -1620,6 +1620,16 @@ def medir_tareas(client, tareas: list, ahora: datetime) -> dict:
 # FechaMod); hasta = ahora si es
 # hoy, si no la última llamada (FechaMod). Las medidas se cruzan en BigQuery
 # (son decenas de miles de clientes, no caben cómodos en un UNNEST).
+#
+# Un cliente puede estar en varias campañas el mismo día (un audio del
+# aplicativo y un predictivo cargado por fuera): cada gestión cuenta solo para
+# UNA campaña, la que llamó al cliente por última vez antes de la gestión
+# (FechaMod de su fila, con MARCADOR_TOLERANCIA_MIN de margen porque el
+# marcador guarda la fila al colgar, después de que el asesor tipifica). Una
+# gestión sin llamada antes no es de ninguna campaña. El acuerdo va a la
+# campaña de su último contacto efectivo; sin contacto efectivo de una campaña,
+# a ninguna.
+MARCADOR_TOLERANCIA_MIN = 10
 
 def sql_seguimiento_marcador() -> str:
     return f"""
@@ -1640,13 +1650,31 @@ camp_v AS (
   SELECT *, IF(@hoy, @ahora, GREATEST(IFNULL(ultima, desde), desde)) AS hasta FROM camp
 ),
 cli AS (SELECT DISTINCT id, c FROM filas),
+llamadas AS (
+  SELECT id, c, MAX(IFNULL(modif, ini)) AS t FROM filas GROUP BY 1, 2
+),
 ges AS (
-  SELECT Contacto__c AS c, DATETIME(Fecha_Gestion__c, '{TZ}') AS f, {sql_contactado('Estado_Contacto__c')} AS e
+  SELECT Contacto__c AS c, DATETIME(Fecha_Gestion__c, '{TZ}') AS f, {sql_contactado('Estado_Contacto__c')} AS e,
+         COUNT(*) AS n
   FROM `{P}.SalesForce.Gestion_Oportunidad__c`
   WHERE Fecha_Gestion__c >= TIMESTAMP(DATETIME(@dia), '{TZ}')
     AND Contacto__c IN (SELECT c FROM cli)
     AND NOT IFNULL(IsDeleted, FALSE)
     AND UPPER(TRIM(IFNULL(Canal__c, ''))) NOT IN ({_lista(SEG_CANALES_EXCLUIDOS)})
+  GROUP BY 1, 2, 3
+),
+-- Cada gestión, a la campaña que llamó al cliente por última vez antes de ella.
+asignada AS (
+  SELECT l.id, g.c, g.f, g.e, g.n
+  FROM ges g
+  JOIN llamadas l ON l.c = g.c AND l.t <= DATETIME_ADD(g.f, INTERVAL {MARCADOR_TOLERANCIA_MIN} MINUTE)
+  JOIN camp_v v ON v.id = l.id AND g.f >= v.desde AND g.f < v.hasta
+  WHERE l.t IS NOT NULL
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY g.c, g.f, g.e ORDER BY l.t DESC, l.id DESC) = 1
+),
+-- El acuerdo, a la campaña del último contacto efectivo del cliente.
+acuerdo_de AS (
+  SELECT c, ARRAY_AGG(id ORDER BY f DESC LIMIT 1)[OFFSET(0)] AS id FROM asignada WHERE e GROUP BY c
 ),
 intra AS (
   SELECT Contacto__c AS c, MAX(Fecha_ultima_gestion) AS ult, MAX(DATE(Fecha_Acuerdo_de_Pago__c_1)) AS acuerdo,
@@ -1656,9 +1684,8 @@ intra AS (
   GROUP BY 1
 ),
 por_cli AS (
-  SELECT cli.id, cli.c, COUNT(g.f) AS gestiones, IFNULL(LOGICAL_OR(g.e), FALSE) AS efectivo
-  FROM cli JOIN camp_v v USING (id)
-  LEFT JOIN ges g ON g.c = cli.c AND g.f >= v.desde AND g.f < v.hasta
+  SELECT cli.id, cli.c, IFNULL(SUM(a.n), 0) AS gestiones, IFNULL(LOGICAL_OR(a.e), FALSE) AS efectivo
+  FROM cli LEFT JOIN asignada a ON a.id = cli.id AND a.c = cli.c
   GROUP BY 1, 2
 )
 SELECT v.id, v.nombre, v.tipo, v.desde, v.hasta, v.ultima,
@@ -1666,11 +1693,12 @@ SELECT v.id, v.nombre, v.tipo, v.desde, v.hasta, v.ultima,
        SUM(p.gestiones) AS gestiones,
        COUNTIF(p.gestiones > 0 OR (i.ult >= v.desde AND i.ult < v.hasta)) AS gestionados,
        COUNTIF(p.efectivo) AS efectivos,
-       COUNTIF(i.acuerdo >= DATE(v.desde)) AS acuerdos,
+       COUNTIF(ad.id = p.id AND i.acuerdo >= DATE(v.desde)) AS acuerdos,
        APPROX_TOP_COUNT(i.operador, 1)[SAFE_OFFSET(0)].value AS operador,
        COUNTIF(i.loc = 'LOCALIZADO') AS localizados
 FROM por_cli p JOIN camp_v v USING (id)
 LEFT JOIN intra i ON i.c = p.c
+LEFT JOIN acuerdo_de ad ON ad.c = p.c
 GROUP BY 1, 2, 3, 4, 5, 6
 ORDER BY v.desde, v.id
 """
