@@ -257,7 +257,7 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
             "pct_maquina": c.get("pct_maquina"), "pct_no_contesta": c.get("pct_no_contesta"),
             "pct_desconectado": c.get("pct_desconectado"), "positivos_ivr": c.get("positivos_ivr") or 0,
             "pct_positivos": dm._pct(c.get("positivos_ivr") or 0, c.get("marcados") or 0),
-            "transferidos": c.get("transferidos") or 0,
+            "transferidos": c.get("transferidos") or 0, "llamadas": c.get("llamadas") or 0,
             "registros": t["registros"], "gestionados": t["gestionados"], "efectivos": t["efectivos"],
             "acuerdos": t["acuerdos"], "contactabilidad": t["contactabilidad"], "referencia": t["referencia"],
             "que_hacer": que_hacer, "minutos": t["minutos"],
