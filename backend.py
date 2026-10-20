@@ -27,6 +27,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from servers import get_server
+import registro_logs
 
 # - ScheduledCSV: Modelo para tareas CSV programadas
 # - APIEndpoint: Modelo para endpoints API configurables
@@ -132,6 +133,10 @@ class ActivityLogHandler(logging.Handler):
 def _configure_logging() -> None:
     formatter = logging.Formatter(LOG_FORMAT, datefmt=LOG_DATEFMT)
 
+    # logs/ (registro_logs.py): consola y errores en .txt. Antes del StreamHandler,
+    # para que la consola de logging también quede en logs/consola.
+    registro_logs.instalar()
+
     root = logging.getLogger()
     root.setLevel(logging.INFO)
 
@@ -177,6 +182,10 @@ def _configure_logging() -> None:
         app_file_handler.setFormatter(formatter)
         root.addHandler(app_file_handler)
 
+    # logs/errores: advertencias y errores de todo el código, con traceback.
+    if not any(isinstance(h, registro_logs._ManejadorErrores) for h in root.handlers):
+        root.addHandler(registro_logs.manejador_errores())
+
     # ==================================================
     # LOGGER EXECUTION
     # ==================================================
@@ -195,6 +204,9 @@ def _configure_logging() -> None:
 
         file_handler.setFormatter(formatter)
         execution_logger.addHandler(file_handler)
+
+    if not any(isinstance(h, registro_logs._ManejadorErrores) for h in execution_logger.handlers):
+        execution_logger.addHandler(registro_logs.manejador_errores())
 
     # ==================================================
     # LOGGERS RUIDOSOS

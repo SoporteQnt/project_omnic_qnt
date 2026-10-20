@@ -299,6 +299,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from sqlalchemy import func
 
 from database import db, Usuario, RegistroAccion, _ahora_colombia
+import registro_logs
 
 FILAS_POR_PAGINA = 100
 
@@ -375,8 +376,7 @@ def registrar(response):
             campana = extraer_campana({"campana": respuesta.get("campana_id") or respuesta.get("campana")})
         if not campana and request.view_args:  # p. ej. /api/sms/programaciones/<prog_id>
             campana = ", ".join(f"{k} {v}" for k, v in request.view_args.items())[:200]
-        _guardar_registro(
-            fecha=_ahora_colombia(),
+        campos = dict(
             usuario=usuario.usuario,
             perfil=usuario.perfil,
             metodo=metodo,
@@ -389,6 +389,8 @@ def registrar(response):
             resultado=g.get("registro_resultado") or resumir_resultado(
                 response.status_code, respuesta, _archivo_descargado(response)),
         )
+        registro_logs.registrar_accion(**campos)  # logs/acciones y logs/usuarios/<usuario>
+        _guardar_registro(fecha=_ahora_colombia(), **campos)
     except Exception as e:
         current_app.logger.error(f"❌ Registro de acciones: no se pudo guardar ({request.method} {request.path}): {e}")
     return response
