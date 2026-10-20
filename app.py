@@ -8512,6 +8512,16 @@ def ivr_plantillas_wp():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+def _ivr_consulta_lectura(query):
+    """Si la consulta es una sola SELECT/WITH (consulta_segura: acepta comentarios
+    -- o /* */ al comienzo, como las consultas que se guardan con encabezado)."""
+    try:
+        validar_consulta_lectura(query)
+        return True
+    except ConsultaNoPermitida:
+        return False
+
+
 @app.route("/api/ivr/validar", methods=["POST"])
 def ivr_validar():
     """
@@ -8527,7 +8537,7 @@ def ivr_validar():
     if not archivo:
         if not query:
             return jsonify({"success": False, "message": "Sube un Excel o escribe una consulta SQL."}), 400
-        if not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+        if not _ivr_consulta_lectura(query):
             return jsonify({"success": False, "message": "Solo se permiten consultas SELECT o WITH."}), 400
     # También con Excel: la lista negra de tutelas sale de BigQuery.
     if not _ivr_init_bq():
@@ -8662,7 +8672,7 @@ def ivr_cargar():
     except ValueError:
         return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
 
-    if not solo_crear and not archivo and (not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE)):
+    if not solo_crear and not archivo and (not query or not _ivr_consulta_lectura(query)):
         return jsonify({"success": False, "message": "Sube el Excel o escribe una consulta SELECT/WITH."}), 400
 
     audios = {}
@@ -8804,7 +8814,7 @@ def ivr_cargar_por_operacion():
         return jsonify({"success": False, "message": "Campos, mapeo o skills con formato inválido."}), 400
     if not skills:
         return jsonify({"success": False, "message": "Elige la skill de al menos una operación."}), 400
-    if not archivo and (not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE)):
+    if not archivo and (not query or not _ivr_consulta_lectura(query)):
         return jsonify({"success": False, "message": "Sube el Excel o escribe una consulta SELECT/WITH."}), 400
 
     audios = {}
@@ -9395,7 +9405,7 @@ def ivr_programar():
     form = request.form
     query = (form.get("query") or "").strip().rstrip(";")
     tipo_marcado = form.get("tipo_marcado") or "audio"
-    if not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+    if not query or not _ivr_consulta_lectura(query):
         return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
     if tipo_marcado not in TIPOS_MARCADO:
         return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
