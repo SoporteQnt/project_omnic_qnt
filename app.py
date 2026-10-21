@@ -6979,7 +6979,7 @@ def whatsapp_tablero_datos():
     with _whatsapp_tablero_lock:  # un solo cálculo a la vez (~10 GB)
         if cache["datos"] is None:
             guardado = _wt.leer_cache()
-            if guardado and guardado.get("_hora"):
+            if guardado and guardado.get("_hora") and guardado.get("version") == _wt.VERSION:
                 cache["datos"] = guardado
                 cache["hora"] = datetime.fromisoformat(guardado["_hora"])
                 cache["modificada"] = guardado.get("_modificada")
@@ -6991,7 +6991,7 @@ def whatsapp_tablero_datos():
             logger.warning(f"Tablero WhatsApp: no se pudo leer la fecha de Datos_TeleAmigo_WP ({e})")
             client, modificada = None, cache["modificada"]
         edad = ahora - cache["hora"] if cache["hora"] else None
-        if cache["datos"] is None:
+        if cache["datos"] is None or cache["datos"].get("version") != _wt.VERSION:
             rehacer = True
         elif request.args.get("refrescar") == "1":
             rehacer = edad >= _WHATSAPP_TABLERO_MIN_REFRESCO

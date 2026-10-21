@@ -31,6 +31,19 @@ Reglas (propuesta inicial, 21/10/2026):
   - Operación = Operado_Por__c de la intradía del mes, agrupado como
     informe_marcador.operacion.
 
+Tipificación (MySql.qnt_GestionOportunidad, hora Colombia, ges_canal con
+WHATSAPP): WHATSAPP INBOUND / OUTBOUND = gestiones de asesores (nombre en
+ges_creadoPor, celular en ges_ubicacionContactoName); BOT WHATSAPP = bot (hasta
+ago-2026); WHATSAPP y WHATSAPP DIGITAL = el envío automático de 2024-2025
+(Procesos Batch / Landing Digital), que se apagó en febrero de 2026. Una
+conversación está tipificada si el cliente tiene una gestión de WhatsApp ese
+día; contacto efectivo = esa gestión dice CLIENTE CONTACTADO. ges_observacion
+es texto libre con datos del cliente: no se lee.
+
+Antes y después (historia, desde 2024): por mes, gestiones de WhatsApp por
+canal y acuerdos con una gestión de WhatsApp del cliente en los 7 días antes
+de crearse, contra todos los acuerdos del mes.
+
 Sin Flask: el cliente de BigQuery llega como parámetro.
 """
 
@@ -43,12 +56,20 @@ from informe_marcador import operacion
 
 P = "capable-arbor-209819"
 TABLA_WP = f"{P}.SalesForce.Datos_TeleAmigo_WP"
+TABLA_GESTION = f"{P}.MySql.qnt_GestionOportunidad"
 DESDE = date(2026, 1, 1)
+DESDE_HISTORIA = date(2024, 1, 1)
+CANALES_AUTOMATICOS = ("WHATSAPP", "WHATSAPP DIGITAL")  # envío automático, apagado en feb-2026
+CANAL_BOT = "BOT WHATSAPP"
+CANALES_ASESOR = ("WHATSAPP INBOUND", "WHATSAPP OUTBOUND")
+CONTACTADO = "CLIENTE CONTACTADO"
 DIAS_ACUERDO = 7       # el cliente escribió en los N días antes del acuerdo
 DIAS_RECAUDO = 30      # pagos hasta N días después del acuerdo
 DIAS_SMS = 3           # SMS WS en los N días antes de la conversación
 SIN_OPERACION = "SIN OPERACIÓN"
 NO_ASESOR = ("Automatico", "Cliente")
+# Subir VERSION cuando cambien las consultas o los campos: la caché de otra versión se recalcula.
+VERSION = 2
 ARCHIVO_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache", "whatsapp_tablero.json")
 
 ORIGENES = ["IVR triple vía", "SMS WhatsApp", "Directo", "QNT escribió"]
@@ -59,8 +80,9 @@ ORIGENES = ["IVR triple vía", "SMS WhatsApp", "Directo", "QNT escribió"]
 #   ms mensajes, me de entrada, mb del bot, ma de asesores,
 #   a acuerdos, va valor acuerdos, cre clientes con pago, re valor recaudado,
 #   trs/trn suma y número de tiempos de primera respuesta del asesor (minutos),
-#   sc conversaciones sin cliente identificado.
-CAMPOS = ["cv", "ce", "ca", "cb", "sr", "ms", "me", "mb", "ma", "a", "va", "cre", "re", "trs", "trn", "sc"]
+#   sc conversaciones sin cliente identificado,
+#   tg tipificadas (gestión de WhatsApp del cliente ese día), tk con contacto efectivo.
+CAMPOS = ["cv", "ce", "ca", "cb", "sr", "ms", "me", "mb", "ma", "a", "va", "cre", "re", "trs", "trn", "sc", "tg", "tk"]
 
 
 def _intradias(client, desde: date, hoy: date) -> str:
@@ -166,6 +188,12 @@ rec AS (
 res AS (
   SELECT t.cli, t.f_conv AS f, COUNT(*) AS a, SUM(t.valor) AS va, COUNTIF(r.re > 0) AS cre, SUM(r.re) AS re
   FROM atrib t LEFT JOIN rec r ON r.cli = t.cli AND r.fa = t.fa
+  GROUP BY 1, 2),
+tip AS (  -- gestiones de WhatsApp del cliente ese día (hora Colombia)
+  SELECT ID_ContactoSalesforce AS cli, DATE(ges_fechaGestion) AS f, LOGICAL_OR(ges_estadoContacto = '{CONTACTADO}') AS tk
+  FROM `{TABLA_GESTION}`
+  WHERE REGEXP_CONTAINS(ges_canal, 'WHATSAPP') AND ges_fechaGestion >= DATETIME '{desde.isoformat()}'
+    AND ID_ContactoSalesforce IN (SELECT cli FROM conv WHERE cruza)
   GROUP BY 1, 2)
 SELECT c.cli, CAST(c.f AS STRING) AS f, c.op, c.cruza, c.ms, c.me, c.mb, c.ma, c.linea,
        (SELECT v.value FROM UNNEST(c.top_asesor) v WHERE v.value IS NOT NULL LIMIT 1) AS asesor,
@@ -175,10 +203,75 @@ SELECT c.cli, CAST(c.f AS STRING) AS f, c.op, c.cruza, c.ms, c.me, c.mb, c.ma, c
             WHEN EXISTS (SELECT 1 FROM ivr WHERE ivr.cli = c.cli AND ivr.f BETWEEN DATE_SUB(c.f, INTERVAL 1 DAY) AND c.f) THEN 'IVR triple vía'
             WHEN EXISTS (SELECT 1 FROM sms WHERE sms.cli = c.cli AND sms.f BETWEEN DATE_SUB(c.f, INTERVAL {DIAS_SMS} DAY) AND c.f) THEN 'SMS WhatsApp'
             ELSE 'Directo' END AS origen,
-       IFNULL(x.a, 0) AS a, IFNULL(x.va, 0) AS va, IFNULL(x.cre, 0) AS cre, IFNULL(x.re, 0) AS re
+       IFNULL(x.a, 0) AS a, IFNULL(x.va, 0) AS va, IFNULL(x.cre, 0) AS cre, IFNULL(x.re, 0) AS re,
+       tp.cli IS NOT NULL AS tg, IFNULL(tp.tk, FALSE) AS tk
 FROM conv c
 LEFT JOIN resp r ON r.cli = c.cli AND r.f = c.f
-LEFT JOIN res x ON x.cli = c.cli AND x.f = c.f"""
+LEFT JOIN res x ON x.cli = c.cli AND x.f = c.f
+LEFT JOIN tip tp ON tp.cli = c.cli AND tp.f = c.f"""
+
+
+def sql_gestiones(intra: str, desde: date, hoy: date) -> str:
+    """Gestiones de WhatsApp agrupadas por día, operador, canal, estado, resultado y quién la registró."""
+    return rf"""
+WITH intra AS ({intra})
+SELECT CAST(DATE(g.ges_fechaGestion) AS STRING) AS f, i.op, g.ges_canal AS canal,
+       IFNULL(g.ges_estadoContacto, '(vacío)') AS est, IFNULL(g.ges_resultadoPrincipal, '(vacío)') AS res,
+       STRPOS(UPPER(IFNULL(g.ges_resultadoDetalle, '')), 'VOLUNTAD DE PAGO') > 0 AS voluntad,
+       IFNULL(NULLIF(TRIM(g.ges_creadoPor), ''), '(sin nombre)') AS creador, COUNT(*) AS n
+FROM `{TABLA_GESTION}` g
+LEFT JOIN intra i ON i.cli = g.ID_ContactoSalesforce AND i.mes = FORMAT_DATETIME('%Y-%m', g.ges_fechaGestion)
+WHERE REGEXP_CONTAINS(g.ges_canal, 'WHATSAPP')
+  AND g.ges_fechaGestion >= DATETIME '{desde.isoformat()}' AND g.ges_fechaGestion < DATETIME '{date.fromordinal(hoy.toordinal() + 1).isoformat()}'
+GROUP BY 1, 2, 3, 4, 5, 6, 7"""
+
+
+def sql_historia(hoy: date) -> str:
+    """Por mes desde 2024: gestiones de WhatsApp por canal y acuerdos con una gestión de WhatsApp antes."""
+    manana = date.fromordinal(hoy.toordinal() + 1).isoformat()
+    auto = ", ".join(f"'{c}'" for c in CANALES_AUTOMATICOS)
+    asesor = ", ".join(f"'{c}'" for c in CANALES_ASESOR)
+    return rf"""
+WITH g AS (
+  SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS ts, ges_canal AS canal, ges_estadoContacto AS est
+  FROM `{TABLA_GESTION}`
+  WHERE REGEXP_CONTAINS(ges_canal, 'WHATSAPP')
+    AND ges_fechaGestion >= DATETIME '{DESDE_HISTORIA.isoformat()}' AND ges_fechaGestion < DATETIME '{manana}'),
+acu AS (  -- uno por cliente y día de creación (hora Colombia), como en el tablero
+  SELECT Contacto__c AS cli, MIN(ts) AS ts_acu, SUM(v) AS valor
+  FROM (SELECT Contacto__c, Estado__c, Vr_Total_Acuerdo__c AS v,
+               DATETIME(TIMESTAMP(CreatedDate), 'America/Bogota') AS ts,
+               ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC) AS rn
+        FROM `{P}.SalesForce.Acuerdo_Pago__c` WHERE Fecha_Acuerdo_de_Pago >= DATE_SUB(DATE '{DESDE_HISTORIA.isoformat()}', INTERVAL 1 MONTH))
+  WHERE rn = 1 AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO') AND Contacto__c IS NOT NULL
+    AND ts >= DATETIME '{DESDE_HISTORIA.isoformat()}' AND ts < DATETIME '{manana}'
+  GROUP BY Contacto__c, DATE(ts)),
+atr AS (
+  SELECT a.cli, a.ts_acu, ANY_VALUE(a.valor) AS valor,
+         LOGICAL_OR(g.canal IN ({auto}) OR g.canal = '{CANAL_BOT}') AS por_auto, LOGICAL_OR(g.canal IN ({asesor})) AS por_asesor
+  FROM acu a JOIN g ON g.cli = a.cli AND g.ts < a.ts_acu AND g.ts >= DATETIME_SUB(a.ts_acu, INTERVAL {DIAS_ACUERDO} DAY)
+  GROUP BY 1, 2),
+meses AS (SELECT FORMAT_DATE('%Y-%m', m) AS m FROM UNNEST(GENERATE_DATE_ARRAY(DATE '{DESDE_HISTORIA.isoformat()}', DATE '{hoy.isoformat()}', INTERVAL 1 MONTH)) m),
+gm AS (
+  SELECT FORMAT_DATETIME('%Y-%m', ts) AS m,
+         COUNTIF(canal IN ({auto})) AS ga, COUNTIF(canal = '{CANAL_BOT}') AS gb,
+         COUNTIF(canal = 'WHATSAPP INBOUND') AS gi, COUNTIF(canal = 'WHATSAPP OUTBOUND') AS gs,
+         COUNT(DISTINCT cli) AS cl, COUNT(DISTINCT IF(est = '{CONTACTADO}', cli, NULL)) AS ck
+  FROM g GROUP BY 1),
+acu_mes AS (
+  SELECT FORMAT_DATETIME('%Y-%m', a.ts_acu) AS m, COUNT(*) AS am, SUM(a.valor) AS vt,
+         COUNT(t.cli) AS aw, COUNTIF(t.por_auto) AS aa, COUNTIF(t.por_asesor) AS ae, SUM(t.valor) AS va
+  FROM acu a LEFT JOIN atr t ON t.cli = a.cli AND t.ts_acu = a.ts_acu
+  GROUP BY 1),
+lg AS (
+  SELECT SUBSTR(fecha, 1, 7) AS m, COUNT(*) AS lm, COUNTIF(direccion = 'ENTRADA') AS le
+  FROM `{TABLA_WP}` WHERE fecha BETWEEN '{DESDE_HISTORIA.isoformat()}' AND '{hoy.isoformat()}' GROUP BY 1)
+SELECT meses.m, IFNULL(ga, 0) AS ga, IFNULL(gb, 0) AS gb, IFNULL(gi, 0) AS gi, IFNULL(gs, 0) AS gs,
+       IFNULL(cl, 0) AS cl, IFNULL(ck, 0) AS ck, IFNULL(am, 0) AS am, IFNULL(vt, 0) AS vt,
+       IFNULL(aw, 0) AS aw, IFNULL(aa, 0) AS aa, IFNULL(ae, 0) AS ae, IFNULL(va, 0) AS va,
+       IFNULL(lm, 0) AS lm, IFNULL(le, 0) AS le
+FROM meses LEFT JOIN gm USING (m) LEFT JOIN acu_mes USING (m) LEFT JOIN lg USING (m)
+ORDER BY 1"""
 
 
 def sql_contexto(intra: str, desde: date, hoy: date) -> str:
@@ -233,7 +326,7 @@ def agregar(conversaciones, contexto) -> dict:
             "cv": 1, "ce": int(me > 0), "ca": int(ma > 0), "cb": int(me > 0 and ma == 0 and mb > 0),
             "sr": int(me > 0 and ma == 0 and mb == 0), "ms": _num(r["ms"]), "me": me, "mb": mb, "ma": ma,
             "a": _num(r["a"]), "va": _num(r["va"]), "cre": _num(r["cre"]), "re": _num(r["re"]),
-            "trs": 0, "trn": 0, "sc": int(not r["cruza"]),
+            "trs": 0, "trn": 0, "sc": int(not r["cruza"]), "tg": int(bool(r.get("tg"))), "tk": int(bool(r.get("tk"))),
         }
         if r.get("tr") is not None and 0 <= r["tr"] <= 24 * 60:
             fila["trs"], fila["trn"] = r["tr"], 1
@@ -256,7 +349,7 @@ def agregar(conversaciones, contexto) -> dict:
     # Los cortes grandes llevan solo los campos que usa su página.
     nombres = {"dia": ("f", "g"), "operador": ("f", "g", "o"), "origen": ("f", "g", "r"),
                "linea": ("f", "g", "l"), "asesor": ("f", "g", "n"), "hora": ("f", "g", "h")}
-    campos = {"linea": ["cv", "ce", "ms", "me", "a"], "asesor": ["cv", "ce", "ca", "ma", "a", "va", "trs", "trn"],
+    campos = {"linea": ["cv", "ce", "ms", "me", "a"], "asesor": ["cv", "ce", "ca", "ma", "a", "va", "trs", "trn", "tg", "tk"],
               "hora": ["cv", "ce", "a"]}
     datos = {}
     for corte, filas in cortes.items():
@@ -283,12 +376,41 @@ def agregar(conversaciones, contexto) -> dict:
     return datos
 
 
+def agregar_gestiones(gestiones) -> dict:
+    """Gestiones de WhatsApp en dos cortes: por canal/estado/resultado y por quién la registró.
+
+    n gestiones, nk con CLIENTE CONTACTADO, nv con voluntad de pago, ne enviadas (resultado ENVIADO).
+    """
+    por_res = defaultdict(lambda: {"n": 0, "nv": 0})
+    por_creador = defaultdict(lambda: {"n": 0, "nk": 0, "nv": 0, "ne": 0})
+    for r in gestiones:
+        g, n = _grupo(r.get("op")), _num(r["n"])
+        acc = por_res[(r["f"], g, r["canal"], r["est"], r["res"])]
+        acc["n"] += n
+        acc["nv"] += n if r["voluntad"] else 0
+        acc = por_creador[(r["f"], g, r["creador"])]
+        acc["n"] += n
+        acc["nk"] += n if r["est"] == CONTACTADO else 0
+        acc["nv"] += n if r["voluntad"] else 0
+        acc["ne"] += n if r["res"] == "ENVIADO" else 0
+    return {
+        "gestion": {"c": ["f", "g", "canal", "est", "res", "n", "nv"],
+                    "r": [list(k) + [v["n"], v["nv"]] for k, v in por_res.items()]},
+        "creador": {"c": ["f", "g", "p", "n", "nk", "nv", "ne"],
+                    "r": [list(k) + [v["n"], v["nk"], v["nv"], v["ne"]] for k, v in por_creador.items()]},
+    }
+
+
 def datos_tablero(client, ahora: datetime) -> dict:
     hoy = ahora.date()
     intra = _intradias(client, DESDE, hoy)
     conversaciones = [dict(r) for r in client.query(sql_conversaciones(intra, DESDE, hoy)).result()]
     contexto = [dict(r) for r in client.query(sql_contexto(intra, DESDE, hoy)).result()]
     datos = agregar(conversaciones, contexto)
+    datos.update(agregar_gestiones(dict(r) for r in client.query(sql_gestiones(intra, DESDE, hoy)).result()))
+    datos["historia"] = [{k: (round(v) if isinstance(v, float) else v) for k, v in dict(r).items()}
+                         for r in client.query(sql_historia(hoy)).result()]
+    datos["version"] = VERSION
     datos["calculado"] = ahora.strftime("%d/%m/%Y %H:%M")
     datos["reglas"] = {"dias_acuerdo": DIAS_ACUERDO, "dias_recaudo": DIAS_RECAUDO, "dias_sms": DIAS_SMS}
     return datos
