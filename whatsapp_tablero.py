@@ -16,14 +16,22 @@ clientes se toma el que está en la intradía de ese mes.
 Reglas (propuesta inicial, 21/10/2026):
   - Conversación = cliente × día con al menos un mensaje.
   - Acuerdo (SalesForce.Acuerdo_Pago__c, última versión por Id, sin ANULADO*,
-    uno por cliente y día de creación): cuenta para WhatsApp si el cliente
-    escribió en los 7 días antes de crear el acuerdo, y va a la última de esas
-    conversaciones. Canal_Acuerdo__c no tiene WhatsApp: casi todos se cierran
-    en una llamada, así que esto mide acuerdos en los que WhatsApp participó,
-    no que WhatsApp los cerró. Los WhatsApp que el asesor manda DESPUÉS del
-    acuerdo no cuentan.
+    uno por cliente y día de creación). Canal_Acuerdo__c no tiene WhatsApp, así
+    que se miden dos cifras (decidido con jcdelgadillo el 21/10/2026, porque
+    "el cliente escribió en los 7 días antes" daba 41-55 % de los acuerdos: el
+    69 % de esos mensajes llegaba en la última hora, con el asesor cerrando por
+    teléfono, y el 93 % también tenía contacto por voz):
+      * Originados por WhatsApp (cifra principal, campo a): en los 7 días antes
+        del acuerdo el primer mensaje fue del cliente y llegó antes de cualquier
+        "Cliente contactado" por otro canal. Va a la última conversación en que
+        el cliente escribió. ~9-13 % de los acuerdos.
+      * Con apoyo de WhatsApp (campo ap, en el contexto por día del acuerdo):
+        hubo una gestión "Cliente contactado" por WhatsApp en
+        qnt_GestionOportunidad en los 7 días antes (hasta 10 minutos después).
+        ~18-22 %.
   - Recaudo: pagos (Registro_Pago__c, última versión por Id, sin ANULADO) de
-    esos clientes desde el día del acuerdo hasta 30 días después.
+    los clientes con acuerdo originado, desde el día del acuerdo hasta 30 días
+    después.
   - Origen de la conversación: IVR triple vía (Envia WhatsApp ese día o el
     anterior), SMS WhatsApp (SMS WS entregado en los 3 días anteriores), Directo
     (el cliente escribió sin ninguno de los dos) o QNT escribió (el cliente no
@@ -41,8 +49,10 @@ día; contacto efectivo = esa gestión dice CLIENTE CONTACTADO. ges_observacion
 es texto libre con datos del cliente: no se lee.
 
 Antes y después (historia, desde 2024): por mes, gestiones de WhatsApp por
-canal y acuerdos con una gestión de WhatsApp del cliente en los 7 días antes
-de crearse, contra todos los acuerdos del mes.
+canal y acuerdos con apoyo de WhatsApp (misma regla: "Cliente contactado" por
+WhatsApp en los 7 días antes), contra todos los acuerdos del mes. Los
+originados no van aquí: el registro de mensajes empieza en septiembre de 2024
+y el envío automático lo iniciaba QNT.
 
 Sin Flask: el cliente de BigQuery llega como parámetro.
 """
@@ -63,13 +73,14 @@ CANALES_AUTOMATICOS = ("WHATSAPP", "WHATSAPP DIGITAL")  # envío automático, ap
 CANAL_BOT = "BOT WHATSAPP"
 CANALES_ASESOR = ("WHATSAPP INBOUND", "WHATSAPP OUTBOUND")
 CONTACTADO = "CLIENTE CONTACTADO"
-DIAS_ACUERDO = 7       # el cliente escribió en los N días antes del acuerdo
+DIAS_ACUERDO = 7       # ventana antes del acuerdo para originados y con apoyo
+MINUTOS_REGISTRO = 10  # una gestión registrada hasta N minutos después del acuerdo todavía cuenta como apoyo
 DIAS_RECAUDO = 30      # pagos hasta N días después del acuerdo
 DIAS_SMS = 3           # SMS WS en los N días antes de la conversación
 SIN_OPERACION = "SIN OPERACIÓN"
 NO_ASESOR = ("Automatico", "Cliente")
 # Subir VERSION cuando cambien las consultas o los campos: la caché de otra versión se recalcula.
-VERSION = 2
+VERSION = 3
 ARCHIVO_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache", "whatsapp_tablero.json")
 
 ORIGENES = ["IVR triple vía", "SMS WhatsApp", "Directo", "QNT escribió"]
@@ -78,7 +89,7 @@ ORIGENES = ["IVR triple vía", "SMS WhatsApp", "Directo", "QNT escribió"]
 #   cv conversaciones, ce el cliente escribió, ca atendidas por un asesor,
 #   cb solo bot (escribió y respondió solo el bot), sr sin respuesta,
 #   ms mensajes, me de entrada, mb del bot, ma de asesores,
-#   a acuerdos, va valor acuerdos, cre clientes con pago, re valor recaudado,
+#   a acuerdos originados, va su valor, cre clientes con pago, re valor recaudado,
 #   trs/trn suma y número de tiempos de primera respuesta del asesor (minutos),
 #   sc conversaciones sin cliente identificado,
 #   tg tipificadas (gestión de WhatsApp del cliente ese día), tk con contacto efectivo.
@@ -168,10 +179,31 @@ acu AS (
           AND Contacto__c IN (SELECT cli FROM conv WHERE cruza))
   WHERE rn = 1 AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO')
   GROUP BY Contacto__c, DATE(ts, 'America/Bogota')),
--- Cada acuerdo va a la última conversación en que el cliente escribió en los 7 días antes.
+-- Originado por WhatsApp: en los 7 días antes del acuerdo, el primer mensaje fue del
+-- cliente y llegó antes de cualquier contacto por otro canal ("Cliente contactado" que
+-- no es de WhatsApp en qnt_GestionOportunidad).
+ventana AS (
+  SELECT a.cli, a.fa, a.ts_acu,
+         ARRAY_AGG(m.direccion ORDER BY m.ts LIMIT 1)[OFFSET(0)] AS primera_dir,
+         MIN(IF(m.direccion = 'ENTRADA', m.ts, NULL)) AS pri_ent
+  FROM acu a JOIN m ON m.cli = a.cli AND m.ts < a.ts_acu AND m.ts >= DATETIME_SUB(a.ts_acu, INTERVAL {DIAS_ACUERDO} DAY)
+  GROUP BY 1, 2, 3),
+voz AS (
+  SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS ts
+  FROM `{TABLA_GESTION}`
+  WHERE ges_estadoContacto = '{CONTACTADO}' AND NOT REGEXP_CONTAINS(IFNULL(ges_canal, ''), 'WHATSAPP')
+    AND ges_fechaGestion >= DATETIME_SUB(DATETIME '{desde.isoformat()}', INTERVAL {DIAS_ACUERDO} DAY)
+    AND ID_ContactoSalesforce IN (SELECT cli FROM ventana)),
+originados AS (
+  SELECT v.cli, v.fa FROM ventana v
+  WHERE v.primera_dir = 'ENTRADA'
+    AND NOT EXISTS (SELECT 1 FROM voz WHERE voz.cli = v.cli AND voz.ts < v.pri_ent
+                    AND voz.ts >= DATETIME_SUB(v.ts_acu, INTERVAL {DIAS_ACUERDO} DAY))),
+-- Cada acuerdo originado va a la última conversación en que el cliente escribió en los 7 días antes.
 atrib AS (
   SELECT a.cli, a.fa, a.valor, MAX(c.f) AS f_conv
-  FROM acu a JOIN conv c ON c.cli = a.cli AND c.t_ent IS NOT NULL
+  FROM acu a JOIN originados o ON o.cli = a.cli AND o.fa = a.fa
+  JOIN conv c ON c.cli = a.cli AND c.t_ent IS NOT NULL
    AND c.t_ent < a.ts_acu AND c.t_ent >= DATETIME_SUB(a.ts_acu, INTERVAL {DIAS_ACUERDO} DAY)
   GROUP BY 1, 2, 3),
 pag AS (
@@ -249,7 +281,8 @@ acu AS (  -- uno por cliente y día de creación (hora Colombia), como en el tab
 atr AS (
   SELECT a.cli, a.ts_acu, ANY_VALUE(a.valor) AS valor,
          LOGICAL_OR(g.canal IN ({auto}) OR g.canal = '{CANAL_BOT}') AS por_auto, LOGICAL_OR(g.canal IN ({asesor})) AS por_asesor
-  FROM acu a JOIN g ON g.cli = a.cli AND g.ts < a.ts_acu AND g.ts >= DATETIME_SUB(a.ts_acu, INTERVAL {DIAS_ACUERDO} DAY)
+  FROM acu a JOIN g ON g.cli = a.cli AND g.est = '{CONTACTADO}'
+   AND g.ts <= DATETIME_ADD(a.ts_acu, INTERVAL {MINUTOS_REGISTRO} MINUTE) AND g.ts >= DATETIME_SUB(a.ts_acu, INTERVAL {DIAS_ACUERDO} DAY)
   GROUP BY 1, 2),
 meses AS (SELECT FORMAT_DATE('%Y-%m', m) AS m FROM UNNEST(GENERATE_DATE_ARRAY(DATE '{DESDE_HISTORIA.isoformat()}', DATE '{hoy.isoformat()}', INTERVAL 1 MONTH)) m),
 gm AS (
@@ -275,16 +308,31 @@ ORDER BY 1"""
 
 
 def sql_contexto(intra: str, desde: date, hoy: date) -> str:
-    """Por día y operador: acuerdos de la empresa (todos los canales) y alimentadores (SMS WS, IVR)."""
+    """Por día y operador: acuerdos de la empresa (todos los canales), acuerdos con apoyo de
+    WhatsApp y alimentadores (SMS WS, IVR).
+
+    Con apoyo = el cliente tuvo una gestión "Cliente contactado" por WhatsApp en los 7 días
+    antes del acuerdo (hasta 10 minutos después: el asesor a veces la registra justo después).
+    """
     return rf"""
 WITH intra AS ({intra}),
 acu AS (
-  SELECT Contacto__c AS cli, DATE(MIN(ts), 'America/Bogota') AS f
-  FROM (SELECT Id, Contacto__c, Estado__c, TIMESTAMP(CreatedDate) AS ts,
+  SELECT Contacto__c AS cli, DATE(MIN(ts), 'America/Bogota') AS f, DATETIME(MIN(ts), 'America/Bogota') AS ts_acu,
+         SUM(Vr_Total_Acuerdo__c) AS valor
+  FROM (SELECT Id, Contacto__c, Estado__c, Vr_Total_Acuerdo__c, TIMESTAMP(CreatedDate) AS ts,
                ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC) AS rn
         FROM `{P}.SalesForce.Acuerdo_Pago__c` WHERE Fecha_Acuerdo_de_Pago >= DATE '{desde.isoformat()}')
   WHERE rn = 1 AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO') AND Contacto__c IS NOT NULL
   GROUP BY Contacto__c, DATE(ts, 'America/Bogota')),
+gwa AS (
+  SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS ts
+  FROM `{TABLA_GESTION}`
+  WHERE ges_estadoContacto = '{CONTACTADO}' AND REGEXP_CONTAINS(IFNULL(ges_canal, ''), 'WHATSAPP')
+    AND ges_fechaGestion >= DATETIME_SUB(DATETIME '{desde.isoformat()}', INTERVAL {DIAS_ACUERDO} DAY)),
+apoyo AS (
+  SELECT DISTINCT a.cli, a.f
+  FROM acu a JOIN gwa g ON g.cli = a.cli AND g.ts <= DATETIME_ADD(a.ts_acu, INTERVAL {MINUTOS_REGISTRO} MINUTE)
+   AND g.ts >= DATETIME_SUB(a.ts_acu, INTERVAL {DIAS_ACUERDO} DAY)),
 sms AS (
   SELECT Done_At AS f, Contacto__c AS cli, COUNT(*) AS n
   FROM `{P}.Mensajeria.Mensajeria_SMS`
@@ -295,10 +343,12 @@ ivr AS (
   FROM `{P}.SalesForce.Campanas_Marcador`
   WHERE Fecha BETWEEN DATE '{desde.isoformat()}' AND DATE '{hoy.isoformat()}' AND Resultado = 'Envia WhatsApp'),
 todo AS (
-  SELECT f, cli, 1 AS ta, 0 AS sw, 0 AS swc, 0 AS iv FROM acu WHERE f BETWEEN DATE '{desde.isoformat()}' AND DATE '{hoy.isoformat()}'
-  UNION ALL SELECT f, cli, 0, n, 1, 0 FROM sms
-  UNION ALL SELECT f, cli, 0, 0, 0, 1 FROM ivr)
-SELECT CAST(t.f AS STRING) AS f, i.op, SUM(ta) AS ta, SUM(sw) AS sw, SUM(swc) AS swc, SUM(iv) AS iv
+  SELECT a.f, a.cli, 1 AS ta, IF(p.cli IS NULL, 0, 1) AS ap, IF(p.cli IS NULL, 0, a.valor) AS vap, 0 AS sw, 0 AS swc, 0 AS iv
+  FROM acu a LEFT JOIN apoyo p ON p.cli = a.cli AND p.f = a.f
+  WHERE a.f BETWEEN DATE '{desde.isoformat()}' AND DATE '{hoy.isoformat()}'
+  UNION ALL SELECT f, cli, 0, 0, 0, n, 1, 0 FROM sms
+  UNION ALL SELECT f, cli, 0, 0, 0, 0, 0, 1 FROM ivr)
+SELECT CAST(t.f AS STRING) AS f, i.op, SUM(ta) AS ta, SUM(ap) AS ap, SUM(vap) AS vap, SUM(sw) AS sw, SUM(swc) AS swc, SUM(iv) AS iv
 FROM todo t LEFT JOIN intra i ON i.cli = t.cli AND i.mes = FORMAT_DATE('%Y-%m', t.f)
 GROUP BY 1, 2"""
 
@@ -359,19 +409,19 @@ def agregar(conversaciones, contexto) -> dict:
                               for clave, v in filas.items()]}
 
     # Contexto: acuerdos de toda la empresa y alimentadores, por día y operación.
-    ctx = defaultdict(lambda: {"ta": 0, "sw": 0, "swc": 0, "iv": 0})
+    ctx = defaultdict(lambda: {"ta": 0, "ap": 0, "vap": 0, "sw": 0, "swc": 0, "iv": 0})
     for r in contexto:
         acc = ctx[(r["f"], _grupo(r.get("op")))]
         for k in acc:
             acc[k] += _num(r[k])
-    datos["contexto"] = {"c": ["f", "g", "ta", "sw", "swc", "iv"],
-                         "r": [[f, g, v["ta"], v["sw"], v["swc"], v["iv"]] for (f, g), v in ctx.items()]}
-    ctx_mes = defaultdict(lambda: {"ta": 0, "sw": 0, "swc": 0, "iv": 0})
+    datos["contexto"] = {"c": ["f", "g", "ta", "ap", "vap", "sw", "swc", "iv"],
+                         "r": [[f, g, v["ta"], v["ap"], round(v["vap"]), v["sw"], v["swc"], v["iv"]] for (f, g), v in ctx.items()]}
+    ctx_mes = defaultdict(lambda: {"ta": 0, "ap": 0, "vap": 0, "sw": 0, "swc": 0, "iv": 0})
     for (f, g), v in ctx.items():
         for k in v:
             ctx_mes[(f[:7], g)][k] += v[k]
     datos["mes"] = [{"m": m, "g": g, **{k: v[k] for k in CAMPOS}, "cl": len(v["cl"]), "dias": len(v["dias"]),
-                     **ctx_mes.get((m, g), {"ta": 0, "sw": 0, "swc": 0, "iv": 0})}
+                     **ctx_mes.get((m, g), {"ta": 0, "ap": 0, "vap": 0, "sw": 0, "swc": 0, "iv": 0})}
                     for (m, g), v in meses.items()]
     return datos
 
