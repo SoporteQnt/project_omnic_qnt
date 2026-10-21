@@ -222,7 +222,7 @@
     <p><b>Contactos</b>: clientes de la campaña (Info 1 = Contacto__c) con una gestión "Cliente contactado" en SalesForce. Si un cliente está en
     varias campañas, la gestión cuenta solo para la que lo llamó por última vez antes de la gestión. <b>Acuerdos</b>: acuerdos de pago de esos
     clientes desde el inicio de la campaña, para la campaña de su último contacto. <b>Positivos</b>: registros de la campaña que el marcador
-    dejó como "Efectiva Audio 1" o "Contestada sin Procesar" (son de la llamada de esa campaña, no se repiten). Las campañas cargadas sin
+    dejó como positivo IVR: Escuchó ("Efectiva Audio 1") o Interactuó (marcó 1, pidió WhatsApp o pasó a la cola o a un asesor) (son de la llamada de esa campaña, no se repiten). Las campañas cargadas sin
     Contacto__c en Info 1 no tienen contactos ni acuerdos: se califican por contestación.</p>
   </details>
 </div>
@@ -380,7 +380,7 @@
     const colorOp = COLOR_OP[c.operacion] || '#98a2b3';
     // Resultados con su color: contactos verde, positivos violeta, acuerdos azul.
     const res = [[q.efectivos, 'contacto', 'contactos', '#067647', 'Clientes con "Cliente contactado" que se le cuentan a esta campaña'],
-                 [q.positivos_ivr, 'positivo', 'positivos', '#6941c6', 'Efectiva Audio 1 o Contestada sin Procesar en esta campaña'],
+                 [q.positivos_ivr, 'positivo', 'positivos', '#6941c6', 'Escuchó el audio o interactuó (marcó 1, WhatsApp, cola o asesor) en esta campaña'],
                  [q.acuerdos, 'acuerdo', 'acuerdos', '#175cd3', 'Acuerdos de pago del último contacto de esta campaña']]
       .filter(r => r[0]).map(r => `<span style="--c:${r[3]}" title="${esc(r[4])}"><b class="num">${nf(r[0])}</b>${r[0] === 1 ? r[1] : r[2]}</span>`).join('');
     const resultados = res ? `<div class="res">${res}</div>` : '';

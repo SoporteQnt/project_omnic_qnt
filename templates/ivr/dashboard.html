@@ -795,39 +795,39 @@
       contactados: () => abrirModal('Contactados', `Quiénes contestaron, de ${num(t.marcados)} registros marcados`, c => {
         c.appendChild(tiles([
           tile('Contactados', num(t.contestados), `${pct(t.pct_contacto)} de los marcados`, nv('contactabilidad', t.pct_contacto)),
-          tile('Positivos IVR', num(t.positivos_ivr), `${pct(t.pct_positivos)} de los contactados`, nv('positivos', t.pct_positivos_marcados)),
+          tile('Positivos IVR', num(t.positivos_ivr), `${pct(t.pct_positivos_cargados)} de lo cargado IVR · ${pct(t.pct_positivos)} de los contactados`, nv('positivos', t.pct_positivos_cargados)),
           tile('Transferidos a agente', num(t.transferidos), `${pct(t.pct_transferidos)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
           tile('Otros contestados', num(t.otros_contestados), `${pct(t.pct_otros_contestados)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
         ]));
         c.appendChild(vinetas([
           ['De cada 100 marcados, ', [String(Math.round(t.pct_contacto))], ' contestan.'],
           ['De cada 100 que contestan, ', [String(Math.round(t.pct_positivos))], ' son positivos IVR, ', [String(Math.round(t.pct_transferidos))],
-            ' pasan a un agente y ', [String(Math.round(t.pct_otros_contestados))], ' tienen otro resultado (cola, opción o WhatsApp).'],
+            ' pasan a un agente del predictivo y ', [String(Math.round(t.pct_otros_contestados))], ' tienen otro resultado (colgaron antes de oír el audio o entraron a la cola del predictivo).'],
         ]));
         c.appendChild(h('h4', '', 'Campañas con más contactos'));
         c.appendChild(tabla(h('table', 'dm-tabla'), [...colsTop('contestados', 'Contactados'), ['pct_contacto', '% contacto', pct, true]],
           topCampanas('contestados'), { fila: filaCampana }));
       }),
-      positivos: () => abrirModal('Positivos IVR', '"Efectiva Audio 1" y "Contestada sin Procesar"', c => {
+      positivos: () => abrirModal('Positivos IVR', 'Interactuó (marcó 1, pidió WhatsApp o pasó a un asesor) y Escuchó ("Efectiva Audio 1"), en campañas IVR', c => {
         const p = d.positivos;
         if (p.total || t.transferidos) c.appendChild(botonPositivos(''));
         c.appendChild(tiles([
-          tile('Positivos IVR', num(p.total), `${pct(t.pct_positivos)} de los contactados · ${pct(p.pct_marcados)} de lo marcado`, nv('positivos', t.pct_positivos_marcados)),
-          // Cada tipo abre las campañas que lo tienen.
-          ...p.tipos.map(x => clicable(tile(x.tipo, num(x.cantidad), `${pct(x.pct)} de los positivos · ${x.accion}`,
-            x.tipo === 'Efectiva Audio 1' ? fijo('bueno', 'Alta prioridad comercial.') : fijo('atencion', 'Recontactar.')),
+          tile('Positivos IVR', num(p.total), `${pct(p.pct_cargados)} de lo cargado IVR · ${pct(t.pct_positivos)} de los contactados`, nv('positivos', t.pct_positivos_cargados)),
+          // Cada clase abre las campañas que la tienen.
+          ...p.tipos.map(x => clicable(tile(x.tipo, num(x.cantidad), `${pct(x.pct_cargados)} de lo cargado IVR · ${pct(x.pct)} de los positivos`,
+            x.campo === 'interactuo' ? fijo('bueno', 'Alta prioridad comercial.') : fijo('atencion', 'Recontactar.')),
             () => abrirPositivoTipo(x), `Ver las campañas con ${x.tipo}`)),
         ]));
         c.appendChild(vinetas([
-          [`${num(t.marcados)} registros marcados generaron `, [num(p.total)], ` positivos IVR (${pct(p.pct_marcados)}).`],
-          p.tipos[0] && p.tipos[0].cantidad && ['El ', [pct(p.tipos[0].pct)], ` es ${p.tipos[0].tipo}. Acción: ${p.tipos[0].accion.toLowerCase()}.`],
+          [`${num(p.filas_ivr)} registros cargados en campañas IVR generaron `, [num(p.total)], ` positivos IVR (${pct(p.pct_cargados)}).`],
+          ['Interactuó = marcó 1 (lo haya atendido un asesor o no), pidió WhatsApp o pasó a la cola. Escuchó = oyó el audio completo sin marcar.'],
         ]));
-        c.appendChild(h('h4', '', 'Qué hacer con cada tipo'));
-        c.appendChild(tabla(h('table', 'dm-tabla'), [['tipo', 'Tipo'], ['cantidad', 'Cantidad', num, true], ['pct', '%', pct, true],
-          ['accion', 'Acción recomendada']], p.tipos.filter(x => x.cantidad)));
-        c.appendChild(h('div', 'dm-pista', 'Clic en Efectiva Audio 1 o Contestada sin Procesar para ver sus campañas.'));
+        c.appendChild(h('h4', '', 'Qué hacer con cada clase'));
+        c.appendChild(tabla(h('table', 'dm-tabla'), [['tipo', 'Clase'], ['cantidad', 'Cantidad', num, true], ['pct_cargados', '% de lo cargado', pct, true],
+          ['pct', '% de los positivos', pct, true], ['accion', 'Acción recomendada']], p.tipos.filter(x => x.cantidad)));
+        c.appendChild(h('div', 'dm-pista', 'Clic en Interactuó o Escuchó para ver sus campañas.'));
       }),
-      transferidos: () => abrirModal('Transferidos a agente', 'Resultado "Predictivo - Contesto Agente"', c => {
+      transferidos: () => abrirModal('Transferidos a agente', 'Resultado "Predictivo - Contesto Agente" en campañas Predictivo (en el IVR cuenta como Interactuó)', c => {
         if (t.positivos_ivr || t.transferidos) c.appendChild(botonPositivos(''));
         c.appendChild(tiles([
           tile('Transferidos', num(t.transferidos), `${pct(t.pct_transferidos)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
@@ -841,13 +841,14 @@
         c.appendChild(tabla(h('table', 'dm-tabla'), colsTop('transferidos', 'Transferidos'), topCampanas('transferidos', 5, x => x.transferidos), { fila: filaCampana }));
       }),
       otros: () => abrirModal('Otros contestados', 'Contestaron pero no fueron positivo IVR ni pasaron a agente', c => {
-        const otros = ['Ingreso Cola', 'Cola Opcion (Marco 1)', 'Envia WhatsApp'].map(n => [n, res(n)]).filter(x => x[1]);
+        const resto = t.otros_contestados - t.sin_procesar;
         c.appendChild(tiles([
           tile('Otros contestados', num(t.otros_contestados), `${pct(t.pct_otros_contestados)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
-          ...otros.map(([n, v]) => tile(n, num(v), `${pct(p100(v, t.otros_contestados))} de este grupo`, nv('contactabilidad', t.pct_contacto))),
+          ...[['Contestada sin Procesar', t.sin_procesar], ['Cola del predictivo', resto]].filter(x => x[1])
+            .map(([n, v]) => tile(n, num(v), `${pct(p100(v, t.otros_contestados))} de este grupo`, nv('contactabilidad', t.pct_contacto))),
         ]));
         c.appendChild(vinetas([
-          ['Son ', [num(t.otros_contestados)], ` registros (${pct(t.pct_otros_contestados)} de los contactados) que entraron a cola, eligieron una opción o recibieron WhatsApp.`],
+          ['Son ', [num(t.otros_contestados)], ` registros (${pct(t.pct_otros_contestados)} de los contactados) que colgaron antes de oír el audio o entraron a la cola del predictivo.`],
         ]));
       }),
     };
@@ -876,12 +877,11 @@
   // ---------- campañas de un tipo de positivo (modal) ----------
   // x: fila de datos.positivos.tipos. Lista todas las campañas que tienen ese
   // positivo, de más a menos; la suma de la columna es el total de la tarjeta.
-  const CAMPO_POSITIVO = { 'Efectiva Audio 1': 'efectiva_audio', 'Contestada sin Procesar': 'sin_procesar' };
   function abrirPositivoTipo(x) {
-    const campo = CAMPO_POSITIVO[x.tipo];
+    const campo = x.campo;
     const volver = () => abrirPositivoTipo(x);
     const filas = datos.campanas.filter(c => c[campo])
-      .map(c => ({ ...c, cantidad: c[campo], pct_tipo: p100(c[campo], x.cantidad), pct_marcados_tipo: p100(c[campo], c.marcados) }))
+      .map(c => ({ ...c, cantidad: c[campo], pct_tipo: p100(c[campo], x.cantidad), pct_cargados_tipo: p100(c[campo], c.filas_ivr) }))
       .sort((a, b) => b.cantidad - a.cantidad);
     abrirModal(x.tipo, `${num(x.cantidad)} positivos en ${num(filas.length)} campaña(s) · ${x.accion}`, c => {
       const b = h('button', 'btn btn-outline-secondary btn-sm dm-volver');
@@ -892,7 +892,7 @@
       const sc = h('div', 'dm-scroll');
       sc.style.maxHeight = '460px';
       sc.appendChild(tabla(h('table', 'dm-tabla'), [['campana_id', 'ID'], ['nombre', 'Campaña'], ['tipo', 'Tipo', v => TIPO_TXT[v] || v],
-        ['marcados', 'Marcados', num, true], ['cantidad', x.tipo, num, true], ['pct_marcados_tipo', '% de sus marcados', pct, true],
+        ['filas_ivr', 'Cargados', num, true], ['cantidad', x.tipo, num, true], ['pct_cargados_tipo', '% de lo cargado', pct, true],
         ['pct_tipo', `% del total`, pct, true]], filas,
         { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle'; tr.addEventListener('click', () => abrirCampana(f.campana_id, volver)); } }));
       c.appendChild(sc);
@@ -911,7 +911,7 @@
       c.appendChild(tiles([
         tile('Contactabilidad', pct(v.pct_contacto), `${num(v.contestados)} de ${num(v.marcados)} marcados`, nv('contactabilidad', v.pct_contacto)),
         tile('Base gestionada', pct(v.pct_gestionado), `${num(v.marcados)} de ${num(v.base)}`, nv('gestion', v.pct_gestionado)),
-        tile('Positivos IVR', num(v.positivos_ivr), `${pct(v.pct_positivos_marcados)} de lo marcado`, nv('positivos', v.pct_positivos_marcados)),
+        tile('Positivos IVR', num(v.positivos_ivr), `${pct(v.pct_positivos_cargados)} de lo cargado IVR`, nv('positivos', v.pct_positivos_cargados)),
         tile('Sin contacto', pct(v.pct_sin_contacto), `${num(v.sin_contacto)} marcados`, nv('sin_contacto', v.pct_sin_contacto)),
       ]));
       c.appendChild(h('h4', '', `Campañas (${num(filas.length)})`));
@@ -1169,7 +1169,7 @@
         tile('Base total', num(t.base), `${num(t.sin_marcar)} sin marcar`, nv('gestion', t.pct_gestionado)),
         tile('Marcados', num(t.marcados), `${pct(t.pct_gestionado)} de la base`, nv('gestion', t.pct_gestionado)),
         tile('Contactados', num(t.contestados), `${pct(t.pct_contacto)} de los marcados`, nv('contactabilidad', t.pct_contacto)),
-        tile('Positivos IVR', num(t.positivos_ivr), `${pct(t.pct_positivos)} de los contactados`, nv('positivos', t.pct_positivos_marcados)),
+        tile('Positivos IVR', num(t.positivos_ivr), `${pct(t.pct_positivos_cargados)} de lo cargado IVR · ${pct(t.pct_positivos)} de los contactados`, nv('positivos', t.pct_positivos_cargados)),
         tile('Transferidos a agente', num(t.transferidos), `${pct(t.pct_transferidos)} de los contactados`, nv('contactabilidad', t.pct_contacto)),
       ]));
       // Distribución de resultados (sobre lo marcado)
@@ -1345,9 +1345,9 @@
     ramas.innerHTML = '';
     ramas.append(
       h('div', 'dm-ramas-lbl', 'De los contactados:'),
-      kpi('positivos', tile('Positivos IVR', num(t.positivos_ivr), `${pct(t.pct_positivos)} de los contactados`, nv('positivos', t.pct_positivos_marcados))),
+      kpi('positivos', tile('Positivos IVR', num(t.positivos_ivr), `${pct(t.pct_positivos_cargados)} de lo cargado IVR · ${pct(t.pct_positivos)} de los contactados`, nv('positivos', t.pct_positivos_cargados))),
       kpi('transferidos', tile('Transferidos a agente', num(t.transferidos), `${pct(t.pct_transferidos)} de los contactados`, nv('contactabilidad', t.pct_contacto))),
-      kpi('otros', tile('Otros contestados', num(t.otros_contestados), `${pct(t.pct_otros_contestados)} · cola, opción, WhatsApp`, nv('contactabilidad', t.pct_contacto))),
+      kpi('otros', tile('Otros contestados', num(t.otros_contestados), `${pct(t.pct_otros_contestados)} · sin procesar, cola del predictivo`, nv('contactabilidad', t.pct_contacto))),
     );
   }
 
@@ -1712,8 +1712,8 @@
     else if (abrir.startsWith('tipo_')) abrirTipo(abrir.slice(5));
     else if (abrir === 'tabla_minutos') $('btnTablaMinutos').click();
     else if (abrir.startsWith('minuto_')) abrirMinuto(abrir.slice(7, 12), abrir.endsWith('_15') ? 15 : 1);
-    else if (abrir === 'efectiva_audio' || abrir === 'sin_procesar') {
-      const x = datos.positivos.tipos.find(y => CAMPO_POSITIVO[y.tipo] === abrir);
+    else if (abrir === 'interactuo' || abrir === 'escucho') {
+      const x = datos.positivos.tipos.find(y => y.campo === abrir);
       if (x) abrirPositivoTipo(x);
     }
     else abrirKpi(abrir);
