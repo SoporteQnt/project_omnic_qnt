@@ -206,8 +206,8 @@ const linea = l => l && l.length === 12 ? `+${l.slice(0, 2)} ${l.slice(2, 5)} ${
 const R = DATOS.reglas || { dias_acuerdo: 7, dias_recaudo: 30, dias_sms: 3 };
 /* Las tablas llegan compactas: {c: columnas, r: filas como listas} */
 const expandir = t => t && t.c ? t.r.map(r => Object.fromEntries(t.c.map((k, i) => [k, r[i]]))) : (t || []);
-for (const k of ['dia', 'operador', 'origen', 'linea', 'asesor', 'hora', 'contexto']) DATOS[k] = expandir(DATOS[k]);
-const CAMPOS = ['cv', 'ce', 'ca', 'cb', 'sr', 'ms', 'me', 'mb', 'ma', 'a', 'va', 'cre', 're', 'trs', 'trn', 'sc', 'ta', 'sw', 'swc', 'iv', 'cl'];
+for (const k of ['dia', 'operador', 'origen', 'linea', 'asesor', 'hora', 'contexto', 'gestion', 'creador']) DATOS[k] = expandir(DATOS[k]);
+const CAMPOS = ['cv', 'ce', 'ca', 'cb', 'sr', 'ms', 'me', 'mb', 'ma', 'a', 'va', 'cre', 're', 'trs', 'trn', 'sc', 'tg', 'tk', 'ta', 'sw', 'swc', 'iv', 'cl'];
 function suma(rows) { const t = Object.fromEntries(CAMPOS.map(k => [k, 0])); for (const r of rows) for (const k of CAMPOS) t[k] += +r[k] || 0; return t; }
 /* ce − cb − sr = el cliente escribió y le respondió un asesor */
 function metr(t) {
@@ -313,10 +313,12 @@ function barrasMes(rows, campo, titulo, color, fmtTip, fmtEje = v => corto(v) ||
   for (let v = 0; v <= top + 1e-9; v += paso) g += `<line class="grid-line" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text class="lab" x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmtEje(v)}</text>`;
   rows.forEach((r, i) => {
     const v = r[campo] || 0; const w = Math.min(bw * 0.62, 64); const x0 = P.l + i * bw + (bw - w) / 2; const h = base - y(v);
-    if (h > 0) g += `<path d="M${x0},${base} v${-Math.max(h - 4, 0)} q0,-4 4,-4 h${Math.max(w - 8, 0)} q4,0 4,4 v${Math.max(h - 4, 0)} z" fill="${color}" fill-opacity="${r.enCurso ? .45 : 1}"/>`;
-    if (v > 0) g += `<text class="lab-val" x="${x0 + w / 2}" y="${base - h - 5}" text-anchor="middle">${esc(fmtTip(v, true))}</text>`;
-    g += `<text class="lab" x="${x0 + w / 2}" y="${H - 8}" text-anchor="middle">${MES_CORTO(r.m)}${r.enCurso ? '*' : ''}</text>`;
-    g += `<rect class="hit" x="${P.l + i * bw}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}" data-tip="<b>${esc(MES_LARGO(r.m))}${r.enCurso ? ' (en curso)' : ''}</b><br>${esc(titulo)}: ${esc(fmtTip(v))}<br>${nf(r.dias)} días con conversaciones"/>`;
+    if (h > 0) g += `<path d="M${x0},${base} v${-Math.max(h - 4, 0)} q0,-4 4,-4 h${Math.max(w - 8, 0)} q4,0 4,4 v${Math.max(h - 4, 0)} z" fill="${typeof color === 'function' ? color(r) : color}" fill-opacity="${r.enCurso ? .45 : 1}"/>`;
+    /* Con muchos meses: sin valores (quedan en el globo) y el mes cada trimestre */
+    const muchos = rows.length > 14;
+    if (v > 0 && !muchos) g += `<text class="lab-val" x="${x0 + w / 2}" y="${base - h - 5}" text-anchor="middle">${esc(fmtTip(v, true))}</text>`;
+    if (!muchos || +r.m.slice(5, 7) % 3 === 1) g += `<text class="lab" x="${x0 + w / 2}" y="${H - 8}" text-anchor="middle">${MES_CORTO(r.m)}${r.enCurso ? '*' : ''}</text>`;
+    g += `<rect class="hit" x="${P.l + i * bw}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}" data-tip="<b>${esc(MES_LARGO(r.m))}${r.enCurso ? ' (en curso)' : ''}</b><br>${esc(titulo)}: ${esc(fmtTip(v))}${r.dias != null ? `<br>${nf(r.dias)} días con conversaciones` : ''}"/>`;
   });
   g += `<line class="base-line" x1="${P.l}" x2="${W - P.r}" y1="${base}" y2="${base}"/>`;
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(titulo)} por mes">${g}</svg>`;
@@ -347,8 +349,8 @@ function porClave(rows, k, d = state.desde, h = state.hasta) {
 }
 
 /* ---------- páginas ---------- */
-const PAGES = [['resumen', 'Resumen'], ['meses', 'Mes a mes'], ['embudo', 'Embudo y origen'], ['operacion', 'Por operación'],
-  ['asesores', 'Asesores y líneas'], ['donde', '¿Cuándo funciona?'], ['alertas', 'Alertas']];
+const PAGES = [['resumen', 'Resumen'], ['meses', 'Mes a mes'], ['historia', 'Antes y después'], ['embudo', 'Embudo y origen'], ['operacion', 'Por operación'],
+  ['tipificacion', 'Tipificación'], ['asesores', 'Asesores y líneas'], ['donde', '¿Cuándo funciona?'], ['alertas', 'Alertas']];
 
 function pResumen() {
   const t = total(); if (!t) return '<div class="panel"><p>Sin conversaciones en este periodo.</p></div>';
@@ -587,8 +589,86 @@ function pAlertas() {
   <div class="alerts">${al.length ? al.map(([s, h, p, r]) => `<div class="alert ${s}"><span class="pill ${s === 'crit' ? 'crit' : s === 'warn' ? 'warn' : 'good'}">${etiqueta[s]}</span><div><h4>${esc(h)}</h4><p>${esc(p)}</p><p class="rule">Regla: ${esc(r)}</p></div></div>`).join('') : '<div class="panel"><p>Sin alertas en este periodo.</p></div>'}</div>`;
 }
 
+/* Gestiones de WhatsApp en Salesforce (qnt_GestionOportunidad): canal, estado y resultado */
+const CANAL_NOMBRE = { 'WHATSAPP INBOUND': 'Asesor · entrada', 'WHATSAPP OUTBOUND': 'Asesor · salida', 'BOT WHATSAPP': 'Bot', 'WHATSAPP': 'Automático (apagado feb-26)', 'WHATSAPP DIGITAL': 'Automático digital' };
+function pTipificacion() {
+  const t = total(); const gs = filtra(DATOS.gestion), cr = filtra(DATOS.creador);
+  if (!gs.length && !t) return '<div class="panel"><p>Sin gestiones de WhatsApp en este periodo.</p></div>';
+  const sumaG = rs => rs.reduce((a, r) => (a.n += r.n, a.nv += r.nv || 0, a.nk += r.est === 'CLIENTE CONTACTADO' ? r.n : 0, a.ne += r.res === 'ENVIADO' ? r.n : 0, a), { n: 0, nv: 0, nk: 0, ne: 0 });
+  const G = sumaG(gs);
+  const porCanal = {}; for (const r of gs) (porCanal[r.canal] ||= []).push(r);
+  const canales = Object.entries(porCanal).map(([n, rs]) => { const s = sumaG(rs); const res = {}; for (const r of rs) res[r.res] = (res[r.res] || 0) + r.n;
+    const top = Object.entries(res).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${esc(k)} ${pct(div(v, s.n), 0)}`).join(' · ');
+    return { ...s, nombre: CANAL_NOMBRE[n] || n, pk: div(s.nk, s.n), top }; }).sort((a, b) => b.n - a.n);
+  const res = {}; for (const r of gs) { const k = r.res + '|' + r.est; (res[k] ||= { res: r.res, est: r.est, n: 0, nv: 0 }); res[k].n += r.n; res[k].nv += r.nv || 0; }
+  const resultados = Object.values(res).sort((a, b) => b.n - a.n).slice(0, 15);
+  const maxR = Math.max(1, ...resultados.map(r => r.n));
+  const pers = {}; for (const r of cr) { const o = pers[r.p] ||= { n: 0, nk: 0, nv: 0, ne: 0 }; for (const k of ['n', 'nk', 'nv', 'ne']) o[k] += r[k]; }
+  const personas = Object.entries(pers).map(([p, o]) => ({ p, ...o, pk: div(o.nk, o.n), pv: div(o.nv, o.nk) })).filter(r => r.n >= 20);
+  const colsP = [['p', 'Registró (Salesforce)', r => esc(r.p)], ['n', 'Gestiones', r => nf(r.n)], ['pk', 'Contacto efectivo', r => pct(r.pk, 0)],
+    ['nv', 'Voluntad de pago', r => `${nf(r.nv)} <span class="note">${pct(r.pv, 0)} de los contactos</span>`], ['ne', 'Enviadas', r => nf(r.ne)]];
+  const promTg = t ? div(t.tg, t.cv) || 0 : 0;
+  const ases = filasOperacion(DATOS.asesor, 'n').filter(r => r.cv >= 20 && r.n !== '(solo bot / sin asesor)').map(r => ({ ...r, ptg: div(r.tg, r.cv), ptk: div(r.tk, r.cv) }));
+  const colsA = [['n', 'Asesor (TeleAmigo)', r => esc(r.n.replace('.', ' '))], ['cv', 'Conversaciones', r => nf(r.cv)],
+    ['ptg', 'Tipificadas', r => barra(r.ptg, 1, pct(r.ptg, 0), (r.ptg || 0) >= promTg ? 'var(--s1)' : 'var(--s2)')],
+    ['ptk', 'Con contacto efectivo', r => pct(r.ptk, 0)], ['a', 'Acuerdos', r => nf(r.a)]];
+  return `
+  <div class="page-head"><h2>Tipificación</h2><p>Qué registran los asesores en Salesforce de lo que pasa por WhatsApp (gestiones con canal WhatsApp), y qué parte de las conversaciones queda tipificada.</p></div>
+  <div class="grid franja-kpis">
+    <div class="panel kpi hero c3"><div class="lbl">Gestiones de WhatsApp</div><div class="val">${nf(G.n)}</div><div class="hero-sub"><span><b>${nf(Object.keys(pers).length)}</b> personas o procesos las registraron</span></div></div>
+    <div class="panel kpi hero c3"><div class="lbl">Conversaciones tipificadas</div><div class="val">${t ? pct(div(t.tg, t.cv), 0) : '–'}</div><div class="hero-sub"><span><b>${t ? nf(t.tg) : '–'}</b> de ${t ? nf(t.cv) : '–'} tienen una gestión ese día</span></div></div>
+    <div class="panel kpi hero recaudo c3"><div class="lbl">Contacto efectivo</div><div class="val">${pct(div(G.nk, G.n), 0)}</div><div class="hero-sub"><span><b>${nf(G.nk)}</b> gestiones dicen "Cliente contactado"</span></div></div>
+    <div class="panel kpi hero recaudo c3"><div class="lbl">Voluntad de pago</div><div class="val">${nf(G.nv)}</div><div class="hero-sub"><span><b>${pct(div(G.nv, G.nk), 0)}</b> de los contactos</span></div></div>
+  </div>
+  <div class="grid">
+    <div class="panel c12"><h3>Por canal de la gestión</h3><p class="sub">Entrada y salida son gestiones de asesores; Bot y Automático las registra un proceso.</p>
+      ${tablaSimple(canales, [['Canal', r => `<b>${esc(r.nombre)}</b>`, 'name'], ['Gestiones', r => nf(r.n)], ['Contacto efectivo', r => pct(r.pk, 0)], ['Voluntad de pago', r => nf(r.nv)], ['Enviadas', r => nf(r.ne)], ['Resultados más comunes', r => `<span class="note">${r.top}</span>`, 'name']])}</div>
+    <div class="panel c6"><h3>Resultados</h3><p class="sub">Resultado principal y estado del contacto (los 15 más comunes)</p>
+      ${tablaSimple(resultados, [['Resultado', r => `${esc(r.res)}<br><span class="note">${esc(r.est)}</span>`, 'name'], ['Gestiones', r => barra(r.n, maxR, nf(r.n))], ['%', r => pct(div(r.n, G.n), 1)]])}</div>
+    <div class="panel c6"><h3>Quién registra</h3><p class="sub">Nombre de quien creó la gestión en Salesforce, con 20 gestiones o más. Haz clic en un encabezado para ordenar.</p>
+      ${tablaOrden('pers', personas, colsP, { k: 'n', dir: -1 })}</div>
+    <div class="panel c12"><h3>Conversaciones tipificadas por asesor de TeleAmigo</h3><p class="sub">De las conversaciones que atendió cada asesor (usuario de TeleAmigo), cuántas tienen una gestión de WhatsApp del cliente ese día. Azul: igual o más que el promedio (${pct(promTg, 0)}). Los usuarios de TeleAmigo y los nombres de Salesforce no coinciden, por eso van en tablas separadas.</p>
+      ${tablaOrden('tipases', ases, colsA, { k: 'cv', dir: -1 })}</div>
+    <div class="panel c12"><p class="note" style="margin:0">Fuente: MySql.qnt_GestionOportunidad con canal WhatsApp (hora Colombia). La observación de la gestión es texto libre con datos del cliente y no se muestra. Voluntad de pago = resultado detallado "En negociación: con voluntad de pago".</p></div>
+  </div>`;
+}
+
+/* Antes y después del apagado del envío automático (canal WHATSAPP, feb-2026) */
+const APAGADO = '2026-02';
+function pHistoria() {
+  const H = DATOS.historia || []; if (!H.length) return '<div class="panel"><p>Sin historia.</p></div>';
+  const ult = H[H.length - 1].m;
+  const rows = H.map(r => ({ ...r, auto: r.ga + r.gb, ases: r.gi + r.gs, peso: div(r.aw, r.am), enCurso: r.m === ult, despues: r.m >= APAGADO }));
+  const colorA = r => r.despues ? 'var(--s2)' : 'var(--s1)';
+  const prom = (rs, f) => { const v = rs.map(f).filter(x => x != null); return v.length ? v.reduce((a, x) => a + x, 0) / v.length : null; };
+  /* Antes: los 12 meses anteriores al apagado. Después: desde el mes siguiente hasta el último mes cerrado. */
+  const antes = rows.filter(r => r.m >= '2025-02' && r.m < APAGADO), despues = rows.filter(r => r.m > APAGADO && !r.enCurso);
+  const comp = [['Gestiones automáticas (envío + bot)', r => r.auto, nf], ['Gestiones de asesores', r => r.ases, nf], ['Clientes contactados por WhatsApp', r => r.ck, nf],
+    ['Acuerdos con WhatsApp antes', r => r.aw, nf], ['… por el envío automático o el bot', r => r.aa, nf], ['… por un asesor', r => r.ae, nf],
+    ['Acuerdos de la empresa', r => r.am, nf], ['% de los acuerdos con WhatsApp', r => div(r.aw, r.am), v => pct(v, 0)], ['Valor de acuerdos con WhatsApp', r => r.va, moneyM]];
+  const filasComp = comp.map(([n, f, fmt]) => { const a = prom(antes, f), d = prom(despues, f); const esTasa = n.startsWith('%');
+    const cambio = esTasa ? ppHTML(d, a) : sinTexto(deltaHTML(d, a, true));
+    return `<tr><td class="name">${n}</td><td>${fmt(a)}</td><td><b>${fmt(d)}</b></td><td>${cambio}</td></tr>`; }).join('');
+  const fM = (v, ax) => ax ? corto(v) : nf(v);
+  const tabla = tablaSimple([...rows].reverse(), [['Mes', r => `${esc(MES_LARGO(r.m))}${r.enCurso ? ' <span class="pill warn">en curso</span>' : ''}${r.m === APAGADO ? ' <span class="pill crit">apagado</span>' : ''}`, 'name'],
+    ['Automático', r => nf(r.ga)], ['Bot', r => nf(r.gb)], ['Asesor entrada', r => nf(r.gi)], ['Asesor salida', r => nf(r.gs)], ['Contactados', r => nf(r.ck)],
+    ['Acuerdos con WhatsApp', r => `<b>${nf(r.aw)}</b>`], ['de la empresa', r => nf(r.am)], ['%', r => pct(r.peso, 0)], ['Valor con WhatsApp', r => moneyM(r.va)], ['Mensajes TeleAmigo', r => r.lm ? nf(r.lm) : '<span class="note">sin registro</span>']]);
+  return `
+  <div class="page-head"><h2>Antes y después del apagado</h2><p>Hasta enero de 2026 QNT mandaba WhatsApp automáticos (notificaciones y recordatorios, canal "WHATSAPP" en Salesforce). En febrero se apagó. Esta página compara los meses con y sin ese envío. No usa los filtros de arriba: muestra todos los meses desde 2024.</p></div>
+  <div class="grid">
+    <div class="panel c6"><h3>Gestiones automáticas por mes</h3><p class="sub">Envío automático + bot. Azul: con el envío prendido; naranja: desde el apagado.</p>${barrasMes(rows, 'auto', 'Gestiones automáticas', colorA, fM)}</div>
+    <div class="panel c6"><h3>Gestiones de asesores por mes</h3><p class="sub">WhatsApp de entrada y de salida registrados por asesores</p>${barrasMes(rows, 'ases', 'Gestiones de asesores', colorA, fM)}</div>
+    <div class="panel c6"><h3>Acuerdos con WhatsApp antes</h3><p class="sub">Acuerdos con una gestión de WhatsApp del cliente en los ${R.dias_acuerdo} días antes de crearse</p>${barrasMes(rows, 'aw', 'Acuerdos con WhatsApp', colorA, fM)}</div>
+    <div class="panel c6"><h3>% de los acuerdos de la empresa</h3><p class="sub">Acuerdos con WhatsApp antes ÷ todos los acuerdos del mes</p>${barrasMes(rows, 'peso', '% de los acuerdos', colorA, v => pct(v, 0), v => pct(v, 0))}</div>
+    <div class="panel c12"><h3>Promedio mensual: antes contra después</h3><p class="sub">Antes = febrero 2025 a enero 2026 (12 meses con el envío prendido). Después = marzo 2026 al último mes cerrado. Febrero 2026, mes del apagado, no entra.</p>
+      <div class="tbl-wrap"><table><thead><tr><th>Indicador</th><th>Antes</th><th>Después</th><th>Cambio</th></tr></thead><tbody>${filasComp}</tbody></table></div>
+      <p class="note" style="margin:0">Mide asociación, no causa: en esos meses también cambiaron la cartera, los operadores y otros canales. Este cálculo usa las gestiones de Salesforce (no el registro de mensajes de TeleAmigo), por eso da menos acuerdos que el Resumen: solo una parte de las conversaciones queda tipificada.</p></div>
+    <div class="panel c12"><h3>Todos los meses</h3>${tabla}</div>
+  </div>`;
+}
+
 /* ---------- render ---------- */
-const RENDER = { resumen: pResumen, meses: pMeses, embudo: pEmbudo, operacion: pOperacion, asesores: pAsesores, donde: pDonde, alertas: pAlertas };
+const RENDER = { resumen: pResumen, meses: pMeses, historia: pHistoria, embudo: pEmbudo, operacion: pOperacion, tipificacion: pTipificacion, asesores: pAsesores, donde: pDonde, alertas: pAlertas };
 function render() {
   document.getElementById('tabs').innerHTML = PAGES.map(([k, l]) => `<button class="tab" role="tab" id="tab-${k}" aria-selected="${state.page === k}" data-page="${k}">${l}</button>`).join('');
   const app = document.getElementById('app');
