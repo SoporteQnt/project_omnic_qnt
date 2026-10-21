@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 import requests
+from uuid import uuid4
 
 from datos_personales import enmascarar_email
 
@@ -120,7 +121,7 @@ class EmailClient:
     # 📋 LISTAS DE CONTACTOS
     # ==================================================
 
-    def crear_lista(self, nombre: str) -> Dict:
+    def crear_lista(self, nombre: str, _reintento: bool = False) -> Dict:
         """
         Crea una lista de contactos.
         POST /v1/listscontacts/create
@@ -135,9 +136,15 @@ class EmailClient:
             if result.get("status") == "ok":
                 return {"success": True, "data": result.get("data", {})}
             elif result.get("status") == "error":
-                if result.get("code", {}).get("name", [""])[0] == "is_used":
-                    logger.warning(f"⚠️ Lista ya existe: {nombre}")
-                    return {"success": True, "data": {"name": nombre}, "ya_existe": True}
+                codigo = result.get("code") or {}
+                nombre_err = codigo.get("name") if isinstance(codigo, dict) else None
+                if isinstance(nombre_err, list):
+                    nombre_err = nombre_err[0] if nombre_err else None
+                if nombre_err == "is_used" and not _reintento:
+                    # El nombre ya existe en la cuenta: otro intento con sufijo (la
+                    # lista existente no sirve, el envío necesita su id).
+                    logger.warning(f"⚠️ Lista ya existe: {nombre}; se crea con otro nombre")
+                    return self.crear_lista(f"{nombre}_{uuid4().hex[:6]}", _reintento=True)
                 raise EmailClientError(str(result.get("code", "Error")))
             return {"success": False, "error": result}
         

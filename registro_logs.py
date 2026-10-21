@@ -307,6 +307,44 @@ def registrar_accion(*, usuario, perfil="", metodo="", ruta="", canal="", accion
         pass
 
 
+def inicio_accion(usuario, metodo, ruta):
+    """Una acción empezó (antes de que el servidor la haga): si se corta a mitad de camino
+    (la app se cierra, EstaQ no responde) en la consola queda que empezó y nunca terminó."""
+    try:
+        logger.info(f"▶️ [ACCIÓN] {usuario or 'sin_usuario'} empezó {metodo} {ruta}")
+    except Exception:
+        pass
+
+
+def fin_accion(*, usuario, metodo, ruta, accion, estado_http, resultado, segundos=None):
+    """Cómo terminó la acción, en la consola: ✅ si salió bien, ❌ con el motivo si no."""
+    try:
+        malo = (estado_http or 0) >= 400 or str(resultado or "").lower().startswith("error")
+        duracion = f" en {segundos:.1f} s" if segundos is not None else ""
+        linea = (f"{'❌' if malo else '✅'} [ACCIÓN] {usuario or 'sin_usuario'} · {accion or f'{metodo} {ruta}'} · "
+                 f"HTTP {estado_http}{duracion}" + (f" · {resultado}" if resultado else ""))
+        (logger.warning if malo else logger.info)(linea)
+    except Exception:
+        pass
+
+
+def registrar_aviso_pantalla(*, usuario, pagina, mensaje, tipo):
+    """Aviso que la pantalla le mostró a la persona (falta un dato, el servidor respondió con
+    error...). Muchas veces la pantalla frena la acción sin llamar al servidor: sin esto no
+    quedaba rastro de por qué "le di y no hizo nada"."""
+    try:
+        ahora = _ahora()
+        texto = " ".join(str(mensaje or "").split())[:300]
+        pag = str(pagina or "")[:120]
+        linea = f"🖥️ [PANTALLA] {usuario or 'sin_usuario'} · {pag} · aviso {tipo}: {texto}"
+        (logger.error if tipo in ("danger", "error") else logger.warning)(linea)
+        fila = f"{ahora.strftime(FORMATO_FECHA)} | {usuario or 'sin_usuario'} | pantalla {pag} | aviso {tipo} | {texto}\n"
+        _escribir(_ruta("acciones", f"acciones_{ahora:%Y-%m-%d}.txt"), fila)
+        _escribir(_ruta(Path("usuarios") / _nombre_usuario(usuario), f"{ahora:%Y-%m}.txt"), "AVISO   " + fila)
+    except Exception:
+        pass
+
+
 class Cronometro:
     """Mide la duración de un envío: c = Cronometro(); ...; c.segundos()."""
 
