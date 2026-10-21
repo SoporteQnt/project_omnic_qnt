@@ -219,6 +219,23 @@
 <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js"></script>
 <script>
+// Avisos de advertencia o error que muestra una pantalla (showToast de cada página) →
+// logs/ del servidor con quién y en qué página (registro_logs.registrar_aviso_pantalla).
+// Muchas veces la pantalla frena la acción sin llamar al servidor; así queda el porqué.
+window.registrarAvisoPantalla = (function () {
+  const ultimos = {};
+  return function (mensaje, tipo) {
+    try {
+      if (!['warning', 'danger', 'error'].includes(tipo)) return;
+      const texto = String(mensaje || '').slice(0, 300);
+      const ahora = Date.now();
+      if (ultimos[texto] && ahora - ultimos[texto] < 5000) return;  // el mismo aviso repetido
+      ultimos[texto] = ahora;
+      const datos = JSON.stringify({ pagina: location.pathname, mensaje: texto, tipo: tipo });
+      navigator.sendBeacon('/api/registro/aviso-pantalla', new Blob([datos], { type: 'application/json' }));
+    } catch (e) { /* el registro nunca rompe la pantalla */ }
+  };
+})();
 // Logo del menú como indicador de carga (guía Omnic: .is-loading + .has-waves):
 // la O gira y salen las ondas mientras una consulta tarda más de 400 ms.
 // El log en vivo se consulta cada pocos segundos y no cuenta.

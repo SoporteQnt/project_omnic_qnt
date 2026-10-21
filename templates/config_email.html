@@ -483,6 +483,7 @@
   }
 
   function showToast(message, type = 'info', duration = 6000) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
     const area = document.getElementById('emToastArea');
     const icons = {
       success: 'fa-check-circle',

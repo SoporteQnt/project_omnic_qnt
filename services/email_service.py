@@ -432,7 +432,9 @@ def enviar_campana_email(client_bq, rows: List[Dict], plantilla: str, asunto: st
             f"Estas variables no tienen campo personalizado en la cuenta de email y saldrían "
             f"como texto: {', '.join(sin_campo)}. Créalas en la cuenta o quítalas de la plantilla.")
 
-    lista = client.crear_lista(f"API_Email_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+    # El nombre lleva un sufijo al azar: dos envíos en el mismo segundo (p. ej. dos
+    # programaciones del mismo turno) chocaban con 'is_used'.
+    lista = client.crear_lista(f"API_Email_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}")
     if not lista.get("success"):
         raise EmailServiceError("No se pudo crear la lista de contactos")
     lista_id = lista["data"]["id"]

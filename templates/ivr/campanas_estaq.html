@@ -261,6 +261,7 @@
   const calDe = c => c.calificacion ? (c.calificacion.activa ? c.calificacion.accion : 'Sin llamadas') : 'Sin datos';
 
   function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
     const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
     const t = document.createElement('div');
     t.className = 'sms-toast ' + (type || 'info');

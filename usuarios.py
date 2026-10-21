@@ -33,6 +33,7 @@ cambiarla. Si ya existe no se toca. De respaldo, por línea de comandos:
 """
 import json
 import re
+import time
 
 # ══════════════════════════════════════════════════════════════════════
 # Reglas puras
@@ -77,6 +78,7 @@ BLOQUEADAS_LECTORES = (
 # por POST y las acciones aprobadas el 15/10 (no cargan a Wolkvox, SMS, email ni IVR).
 ESCRITURAS_LECTORES = {
     "/api/dashboard/refresh",            # Campañas en vivo arma su tabla con este POST (solo lee)
+    "/api/registro/aviso-pantalla",      # Avisos que mostró la pantalla → logs/ (registro_logs)
     "/reports/download",                 # Reportes Wolkvox: descarga
     "/api/positivos/actualizar_embudo",  # Actualizar embudo robot del día
     "/api/gastos-wolkvox/actualizar",    # Gastos: completar días que faltan
@@ -90,7 +92,7 @@ ESCRITURAS_BLOQUEADAS_LECTORES = {"/api/contacto/seguimiento/informe/prueba",
                                   "/api/contacto/seguimiento/cierre/prueba"}
 
 # POST que solo leen: no se guardan en el registro de acciones.
-LECTURAS_POST = {"/api/dashboard/refresh"}
+LECTURAS_POST = {"/api/dashboard/refresh", "/api/registro/aviso-pantalla"}  # el aviso se guarda en logs/ aparte
 
 # GET que se registran igual (descargas de datos).
 DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx",
@@ -317,7 +319,7 @@ def _quiere_json():
 
 def guardia():
     """before_request: exige sesión y revisa el perfil."""
-    for clave in ("usuario", "registro_accion", "registro_campana", "registro_resultado"):
+    for clave in ("usuario", "registro_accion", "registro_campana", "registro_resultado", "registro_inicio"):
         g.pop(clave, None)  # por si el contexto de la app se reutiliza
     if es_ruta_libre(request.path):
         return None
@@ -338,6 +340,9 @@ def guardia():
         if _quiere_json():
             return jsonify({"success": False, "message": "No tienes permiso para esta acción."}), 403
         return render_template("sin_permiso.html"), 403
+    if request.method not in ("GET", "HEAD", "OPTIONS") and _ruta(request.path) not in LECTURAS_POST:
+        g.registro_inicio = time.monotonic()
+        registro_logs.inicio_accion(usuario.usuario, request.method, request.path)
     return None
 
 
@@ -392,6 +397,10 @@ def registrar(response):
                 response.status_code, respuesta, _archivo_descargado(response)),
         )
         registro_logs.registrar_accion(**campos)  # logs/acciones y logs/usuarios/<usuario>
+        inicio = g.get("registro_inicio")
+        registro_logs.fin_accion(usuario=campos["usuario"], metodo=metodo, ruta=campos["ruta"], accion=campos["accion"],
+                                 estado_http=campos["estado_http"], resultado=campos["resultado"],
+                                 segundos=(time.monotonic() - inicio) if inicio else None)
         _guardar_registro(fecha=_ahora_colombia(), **campos)
     except Exception as e:
         current_app.logger.error(f"❌ Registro de acciones: no se pudo guardar ({request.method} {request.path}): {e}")

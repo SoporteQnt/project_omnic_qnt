@@ -877,6 +877,66 @@ def _plata_corta(v):
     return _fmt_plata(v)
 
 
+def _dia_txt(d: date) -> str:
+    return f"{DIAS_SEMANA[d.weekday()].lower()} {d:%d/%m}"
+
+
+def _periodo_txt(desde: date, hasta: date) -> str:
+    return f"el {_dia_txt(desde)}" if desde == hasta else f"del {desde:%d/%m} al {hasta:%d/%m}"
+
+
+def _habiles(desde: date, hasta: date) -> int:
+    """Días de lunes a sábado sin festivos (los días en que la línea atiende)."""
+    from contacto import _es_festivo
+    n, d = 0, desde
+    while d <= hasta:
+        n += d.weekday() < 6 and not _es_festivo(d)
+        d += timedelta(days=1)
+    return n
+
+
+def _texto_demanda(t: dict) -> tuple:
+    """Demanda en palabras: cuántos clientes llamaron y, por día hábil, contra los mismos
+    días del mes anterior (comparar el total engaña cuando uno de los periodos cae en
+    domingo o festivo: un martes contra un domingo daba +4500 %)."""
+    k = t["kpis"]
+    desde, hasta = date.fromisoformat(t["desde"]), date.fromisoformat(t["hasta"])
+    texto = (f"{_periodo_txt(desde, hasta).capitalize()} llamaron {_fmt_num(k['clientes'])} clientes "
+             f"({_fmt_num(k['llamadas'])} llamadas).")
+    anterior = (t["variacion"].get("llamadas") or {}).get("anterior")
+    if anterior is None:
+        return texto, ""
+    a0, ah = date.fromisoformat(t["anterior_desde"]), date.fromisoformat(t["anterior_hasta"])
+    hab, hab_ant = _habiles(desde, hasta), _habiles(a0, ah)
+    periodo_ant = _periodo_txt(a0, ah)
+    ver_semana = "Para saber si es mucho o poco, mira la tarjeta «Día de la semana»."
+    if desde == hasta == date.fromisoformat(t["hoy"]):
+        return texto + " El día va en curso, por eso no se compara con el mes anterior.", ver_semana
+    if desde == hasta:
+        # Un día solo se compara con uno del mismo tipo: entre semana o sábado (medio día).
+        clase = lambda d: "no hábil" if not _habiles(d, d) else "sábado" if d.weekday() == 5 else "entre semana"
+        if clase(desde) != clase(a0):
+            motivo = {"no hábil": "no fue día hábil", "sábado": "solo se atendió medio día",
+                      "entre semana": "fue un día completo"}[clase(a0)]
+            return (texto + f" No se compara con el mismo día del mes anterior: el {_dia_txt(a0)} {motivo}.",
+                    ver_semana)
+    if not hab or not hab_ant:
+        return (texto + f" No se compara con el mes anterior: {periodo_ant} no tuvo días hábiles.",
+                ver_semana if desde == hasta else "")
+    por_dia, por_dia_ant = k["llamadas"] / hab, anterior / hab_ant
+    if hab > 1:
+        texto += f" Son {_fmt_num(por_dia)} llamadas por día hábil."
+    if por_dia_ant < 1:
+        return texto + f" El mes anterior, {periodo_ant}, casi no hubo llamadas ({_fmt_num(anterior)}).", ""
+    cambio = 100 * (por_dia - por_dia_ant) / por_dia_ant
+    if abs(cambio) < 5:
+        comp = "casi lo mismo que"
+    else:
+        comp = f"{abs(round(cambio))} % {'más' if cambio > 0 else 'menos'} que"
+    return (texto + f" Es {comp} el mes anterior, {periodo_ant}, cuando hubo "
+            f"{_fmt_num(por_dia_ant)} llamadas{'' if hab_ant == 1 else ' por día hábil'}."), ""
+
+
 def conclusiones(t: dict) -> list:
     """Recomendaciones cortas: una idea por hallazgo, con su nivel (bien/atencion/critico/info) y qué hacer."""
     k, var, per, dim = t["kpis"], t["variacion"], t["perdidas"], t["dimensionamiento"]
@@ -891,9 +951,8 @@ def conclusiones(t: dict) -> list:
         return salida
 
     # Demanda y qué hace llamar
-    v = var.get("llamadas", {}).get("relativa")
-    cambio = f" ({'▲' if v > 0 else '▼'} {abs(round(v))} % vs. mes anterior)" if v else ""
-    agregar("info", "Demanda", f"{_fmt_num(k['llamadas'])} llamadas de {_fmt_num(k['clientes'])} clientes{cambio}.")
+    texto, accion = _texto_demanda(t)
+    agregar("info", "Demanda", texto, accion)
     campanas = [c for c in t["disparadores"]["por_campana"] if c["llamadas"] >= MIN_VOLUMEN and c["clave"] != SIN_DISPARADOR]
     if campanas:
         mejor = max(campanas, key=lambda c: c["pct_acuerdo"])
