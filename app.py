@@ -7646,6 +7646,96 @@ scheduler.add_job(
 )
 
 
+# ─── Bitácora de campañas (bitacora.py) ──────────────────────────────────────
+# Una fila por campaña subida en el día (EstaQ + cargas de Omnic en logs/envios),
+# con la validación y los resultados del marcador. La consulta de cada carga solo
+# se ve aquí; la hoja de Google y el correo a los encargados no la llevan.
+
+@app.route("/bitacora")
+def bitacora_pagina():
+    return render_template("bitacora.html", hoy=datetime.now(COLOMBIA_TZ).date().isoformat())
+
+
+@app.route("/api/bitacora")
+def bitacora_datos():
+    """?dia=AAAA-MM-DD (por defecto hoy) &refrescar=1."""
+    import bitacora as _bi
+    from modo_prueba import es_copia_prueba
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        dia = datetime.strptime(request.args.get("dia") or ahora.date().isoformat(), "%Y-%m-%d").date()
+        filas = _bi.bitacora_del_dia(get_bigquery_client(), dia, ahora, request.args.get("refrescar") == "1",
+                                     estaq=None if es_copia_prueba() else True)
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Bitácora: no se pudo armar")
+        return jsonify({"error": f"No se pudo armar la bitácora: {e}"}), 500
+    return jsonify({"dia": dia.isoformat(), "filas": filas, "resumen": _bi.resumen(filas),
+                    "generado": ahora.strftime("%d/%m/%Y %H:%M")})
+
+
+@app.route("/api/bitacora/prueba", methods=["POST"])
+def bitacora_prueba():
+    """Arma la bitácora del día, la escribe en la hoja y envía UN correo con todas las
+    operaciones solo a bitacora.correo_prueba, con "(PRUEBA)" en el asunto."""
+    import backend as _be
+    import bitacora as _bi
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        dia = datetime.strptime(request.args.get("dia") or ahora.date().isoformat(), "%Y-%m-%d").date()
+        hecho = _bi.correr(get_bigquery_client(), _be.load_config(), dia, ahora, prueba=True)
+    except Exception as e:
+        logger.exception("Bitácora: no se pudo correr la prueba")
+        return jsonify({"error": f"No se pudo: {e}"}), 400
+    hecho.pop("bitacora", None)
+    log_activity(f"📒 Bitácora {hecho['dia']} (prueba): {hecho['filas']} campañas · hoja {hecho['hoja']} · "
+                 f"{len(hecho['correos'])} correo(s)" + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
+    return jsonify(hecho)
+
+
+def bitacora_programada():
+    """Cada hora (minuto 15), con bitacora.activo: a la hora_envio manda la bitácora de
+    hoy a los encargados y la escribe en la hoja; a la hora_resultados completa la del
+    día anterior (el lunes, la del sábado) con los resultados y la vuelve a enviar.
+    Días: los de la sección "gmail" (lunes a sábado por defecto)."""
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import bitacora as _bi
+    import informe_marcador as _im
+    if es_copia_prueba():
+        return
+    config = _be.load_config()
+    cfg = _bi.leer_config(config)
+    ahora = datetime.now(COLOMBIA_TZ)
+    if not cfg["activo"] or ahora.weekday() not in _im.leer_config_gmail(config)["dias"]:
+        return
+    if ahora.hour == int(cfg["hora_envio"]):
+        dia = ahora.date()
+    elif ahora.hour == int(cfg["hora_resultados"]):
+        dia = _bi.dia_resultados(ahora.date())
+    else:
+        return
+    try:
+        with app.app_context():
+            hecho = _bi.correr(get_bigquery_client(), config, dia, ahora, prueba=False)
+        log_task(f"📒 Bitácora del {dia}: {hecho['filas']} campañas · hoja {hecho['hoja']} · "
+                 f"{len(hecho['correos'])} correo(s)" + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
+    except Exception as e:
+        logger.exception(f"Bitácora: no se pudo correr: {e}")
+
+
+scheduler.add_job(
+    bitacora_programada,
+    trigger=CronTrigger(minute=15, timezone=COLOMBIA_TZ),
+    id="bitacora_campanas",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=1800,
+)
+
+
 @app.route("/api/contacto/seguimiento", methods=["POST"])
 def contacto_seguimiento_crear():
     """Nueva tarea: nombre, operador, estrategia, desde (AAAA-MM-DDTHH:MM, por

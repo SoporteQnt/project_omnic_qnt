@@ -35,6 +35,23 @@
     "horas": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
     "hora_cierre": 7
   },
+  "bitacora": {
+    "activo": false,
+    "hoja": "",
+    "pestana": "Bitácora",
+    "hora_envio": 18,
+    "hora_resultados": 7,
+    "correo_prueba": "",
+    "encargados": {
+      "DIGITAL": [],
+      "SATELITES": [],
+      "MANTENIMIENTO": [],
+      "RBK": [],
+      "JURIDICO": [],
+      "RECAUDO": [],
+      "OTROS": []
+    }
+  },
   "infobip": {
     "api_key": "",
     "base_url": "https://2knxjz.api.infobip.com",
