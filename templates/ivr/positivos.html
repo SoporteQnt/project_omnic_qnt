@@ -1,10 +1,10 @@
 {% extends "layouts/adminlte.html" %}
 {# Marcador › Positivos: como Robot › Positivos, pero con los positivos del IVR de todas las
-   campañas (Efectiva Audio 1 y Contestada sin Procesar), por operación. Datos:
+   campañas IVR (Interactuó y Escuchó, regla de dashboard_marcador), por operación. Datos:
    /api/ivr/positivos/* (ivr_positivos.consultar_positivos_dia). #}
 {% block title %}Positivos IVR{% endblock %}
 {% block page_title %}Positivos del IVR{% endblock %}
-{% block page_subtitle %}<small class="text-muted">Efectiva Audio 1 y Contestada sin Procesar de todas las campañas del marcador, un XLSX por operación</small>{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Interactuó (marcó 1, WhatsApp o asesor) y Escuchó (Efectiva Audio 1) de todas las campañas IVR del marcador, un XLSX por operación</small>{% endblock %}
 {% block breadcrumb %}<li class="breadcrumb-item active">Positivos</li>{% endblock %}
 
 {% block extra_css %}
@@ -95,7 +95,7 @@
   <div class="card-body">
     <div class="pos-ultima">
       <div class="bloque"><div class="detalle">Última llamada IVR en BigQuery</div><div class="hora" id="posUltimaHora">…</div></div>
-      <div class="bloque"><div class="detalle">Efectiva Audio 1 / Contestada sin Procesar</div><div class="hora" id="posMezcla">…</div></div>
+      <div class="bloque"><div class="detalle">Interactuó / Escuchó</div><div class="hora" id="posMezcla">…</div></div>
       <div class="detalle" id="posUltimaDetalle">Las llamadas del marcador tardan unos 30 minutos en llegar a BigQuery.</div>
       <div class="ml-auto text-right bloque">
         <div class="detalle">Última entrega</div>
@@ -212,13 +212,13 @@
       $('posTotal').textContent = fmt(d.total) + (soloNuevos.checked ? ' positivos sin entregar' : ' positivos') +
         (d.ocultos ? ` (${fmt(d.ocultos)} ya entregados no se muestran)` : '');
       $('posUltimaHora').textContent = d.ultima_llamada || '—';
-      $('posMezcla').textContent = `${fmt(d.efectiva)} / ${fmt(d.total - d.efectiva)}`;
+      $('posMezcla').textContent = `${fmt(d.interactuo)} / ${fmt(d.total - d.interactuo)}`;
       pintarEntrega(d.ultima_entrega);
       d.grupos.forEach(g => {
         const el = document.querySelector(`.pos-grupo[data-grupo="${g.grupo}"]`);
         if (!el) return;
         el.querySelector('.total').textContent = fmt(g.total);
-        el.querySelector('.detalle').textContent = g.total ? `${fmt(g.efectiva)} Efectiva Audio 1 · ${fmt(g.total - g.efectiva)} sin procesar` : '';
+        el.querySelector('.detalle').textContent = g.total ? `${fmt(g.interactuo)} interactuó · ${fmt(g.total - g.interactuo)} escuchó` : '';
         el.classList.toggle('vacio', g.total === 0);
       });
       pintarTortas(d.por_campana);

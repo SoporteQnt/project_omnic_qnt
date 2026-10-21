@@ -154,11 +154,11 @@ def accion_ivr(c: dict, promedio: float) -> tuple:
 
 def _resumir(filas: list, contestacion: dict) -> dict:
     tot = {k: sum(f[k] for f in filas) for k in ("marcados", "efectivos", "acuerdos", "registros", "positivos_ivr",
-                                                  "transferidos")}
+                                                  "transferidos", "filas_ivr")}
     contestados = sum((contestacion.get(f["campana"]) or {}).get("contestados") or 0 for f in filas)
     tot.update({"campanas": len(filas), "activas": sum(f["activa"] for f in filas),
                 "pct_contestacion": dm._pct(contestados, tot["marcados"]),
-                "pct_positivos": dm._pct(tot["positivos_ivr"], tot["marcados"]),
+                "pct_positivos": dm._pct(tot["positivos_ivr"], tot["filas_ivr"]),
                 "contactabilidad": ct._pct(tot["efectivos"], tot["registros"])})
     tot["cuenta"] = {s: sum(1 for f in filas if f["seccion"] == s) for s in ACCIONES}
     return tot
@@ -256,8 +256,9 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
             "pct_contestacion": c.get("pct_contacto"), "pct_contestacion_tipo": prom,
             "pct_maquina": c.get("pct_maquina"), "pct_no_contesta": c.get("pct_no_contesta"),
             "pct_desconectado": c.get("pct_desconectado"), "positivos_ivr": c.get("positivos_ivr") or 0,
-            "pct_positivos": dm._pct(c.get("positivos_ivr") or 0, c.get("marcados") or 0),
-            "transferidos": c.get("transferidos") or 0,
+            "escucho": c.get("escucho") or 0, "interactuo": c.get("interactuo") or 0, "filas_ivr": c.get("filas_ivr") or 0,
+            "pct_positivos": dm._pct(c.get("positivos_ivr") or 0, c.get("filas_ivr") or 0),
+            "transferidos": c.get("al_agente") or 0,
             "registros": t["registros"], "gestionados": t["gestionados"], "efectivos": t["efectivos"],
             "acuerdos": t["acuerdos"], "contactabilidad": t["contactabilidad"], "referencia": t["referencia"],
             "que_hacer": que_hacer, "minutos": t["minutos"],
@@ -446,8 +447,8 @@ def _tabla_ivr(filas: list, color: str) -> str:
             f"<span class='g'>({_pc(f['pct_contestacion_tipo'])})</span></td>"
             f"<td class='nw s'>máquina {_pc(f['pct_maquina'], 0)}<br>no contesta {_pc(f['pct_no_contesta'], 0)}"
             f"<br>desconectado {_pc(f['pct_desconectado'], 0)}</td>"
-            f"<td class='nw'><b>{_n(f['positivos_ivr'])}</b><br><span class='s'>{_pc(f['pct_positivos'])} de "
-            f"marcados</span></td>"
+            f"<td class='nw'><b>{_n(f['positivos_ivr'])}</b><br><span class='s'>{_pc(f['pct_positivos'])} de lo "
+            f"cargado<br>{_n(f['interactuo'])} interactuó · {_n(f['escucho'])} escuchó</span></td>"
             f"<td class='c'><b>{_n(f['acuerdos'])}</b></td><td class='q'>{escape(_que_hacer(f))}</td></tr>")
     h.append("</table>")
     return "".join(h)
@@ -502,7 +503,7 @@ def _funcionando(d: dict) -> str:
                 vol = f"{_n(f['efectivos'])} contactos de {_n(f['registros'])}"
             else:
                 res = _pc(f["pct_contestacion"])
-                vol = f"{_n(f['positivos_ivr'])} positivos de {_n(f['marcados'])} marcados"
+                vol = f"{_n(f['positivos_ivr'])} positivos de {_n(f['filas_ivr'])} cargados"
             estado = "marcando" if f["activa"] else f"terminó {f['ultima']}"
             veces = f"{f['veces']:.1f}".replace(".", ",")
             h.append(f"<tr><td class='n'><b>{escape(f['nombre'])}</b><br><span class='s'>"
@@ -616,7 +617,7 @@ def html_informe(d: dict) -> str:
              f"{round(ct.SEG_MALA * 100)}%; contestación en verde o rojo con {dm._num(dm.UMBRAL_PUNTOS)} puntos "
              "o más de diferencia). "
              "Predictivo · Contacto = la mayoría de sus clientes está LOCALIZADO en el intradía; Localización = "
-             "NO_LOCALIZADO o PERDIDO. Positivos IVR = \"Efectiva Audio 1\" y \"Contestada sin Procesar\". La "
+             "NO_LOCALIZADO o PERDIDO. Positivos IVR = interactuó (marcó 1, pidió WhatsApp o pasó a un asesor) o escuchó el audio completo (\"Efectiva Audio 1\"), sobre los registros cargados. La "
              "operación es la de la mayoría de los clientes de la campaña. El marcador tarda hasta 30 minutos en "
              "subir datos. Detalle de todas las campañas en el Excel adjunto. Generado por la app de QNT."
              "</td></tr></table></td></tr></table>")
@@ -707,7 +708,7 @@ def _tabla_cierre(filas: list, pred: bool, color: str) -> str:
         else:
             medida = (f"<td class='nw'><b class='{_comparar_puntos(f['pct_contestacion'], f['pct_contestacion_tipo'])}'>"
                       f"{_pc(f['pct_contestacion'])}</b> <span class='g'>({_pc(f['pct_contestacion_tipo'])})</span></td>"
-                      f"<td class='nw'><b>{_n(f['positivos_ivr'])}</b><span class='s'> de {_n(f['marcados'])}</span>"
+                      f"<td class='nw'><b>{_n(f['positivos_ivr'])}</b><span class='s'> de {_n(f['filas_ivr'])} cargados</span>"
                       f"</td>")
         h.append(f"<tr{' class=z' if i % 2 else ''}><td><span class='p {clase}'>{texto}</span></td>"
                  f"<td class='n'><b>{escape(f['nombre'])}</b><br><span class='s'>{escape(sub)}</span>{aviso}</td>"
@@ -753,6 +754,7 @@ def excel_cierre(d: dict) -> bytes:
             else None if pred else f["pct_contestacion_tipo"],
             "Contactos efectivos": f["efectivos"] if pred else None, "Registros": f["registros"] if pred else None,
             "Positivos IVR": None if pred else f["positivos_ivr"],
+            "Interactuó": None if pred else f["interactuo"], "Escuchó": None if pred else f["escucho"],
             "% Máquina": None if pred else f["pct_maquina"], "% No contesta": None if pred else f["pct_no_contesta"],
             "% Desconectado": None if pred else f["pct_desconectado"],
             "Acuerdos": f["acuerdos"], "Avisos Mover ya": f.get("avisos", 0)})
@@ -839,7 +841,8 @@ def excel_informe(d: dict) -> bytes:
             "ultima": "Última llamada", "base": "Base", "marcados": "Marcados", "avance": "% Avance",
             "pct_contestacion": "% Contestación", "pct_contestacion_tipo": "% Contestación tipo",
             "pct_maquina": "% Máquina", "pct_no_contesta": "% No contesta", "pct_desconectado": "% Desconectado",
-            "positivos_ivr": "Positivos IVR", "pct_positivos": "% Positivos", "transferidos": "Transferidos",
+            "positivos_ivr": "Positivos IVR", "interactuo": "Interactuó", "escucho": "Escuchó",
+            "pct_positivos": "% Positivos (de lo cargado)", "transferidos": "Transferidos",
             "registros": "Registros", "gestionados": "Gestionados", "efectivos": "Contactos efectivos",
             "contactabilidad": "% Contactabilidad", "referencia": "% Contactabilidad tipo",
             "acuerdos": "Acuerdos", "avisos": "Avisos Mover ya hoy", "que_hacer": "Qué hacer"}

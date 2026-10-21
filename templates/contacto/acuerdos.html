@@ -288,7 +288,7 @@ function tabCanales() {
     detalle = `<div class="grid">
       <div class="c5">${panel('fa-tower-broadcast', 'Canales', `${nf(C.acuerdos)} acuerdos · ${nf(C.sin_toque_7d)} sin toque`,
         `<div class="tbl-wrap"><table><thead><tr><th class="izq">Canal</th><th>7 días antes</th><th title="El día del acuerdo antes de la hora (SMS y email solo traen el día)">Mismo día</th>
-          <th title="SMS: clic · Robot: COD 102 · IVR: Efectiva Audio 1 / Contestada sin Procesar · Predictivo: contestó agente · Email: abrió o clic">Con positivo</th>
+          <th title="SMS: clic · Robot: COD 102 · IVR: escuchó el audio o interactuó (marcó 1, WhatsApp, asesor) · Predictivo: contestó agente · Email: abrió o clic">Con positivo</th>
           <th>Toques prom.</th></tr></thead><tbody>${filas}</tbody></table></div>
         <div><div class="note" style="margin-bottom:4px">Primer canal que tocó al cliente</div>${mezcla(C.primer)}</div>
         <div><div class="note" style="margin-bottom:4px">Último canal antes del acuerdo</div>${mezcla(C.ultimo)}</div>

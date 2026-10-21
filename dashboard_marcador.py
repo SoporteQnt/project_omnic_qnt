@@ -13,11 +13,14 @@ Clasificación de resultados:
   - no_contesta: marcado sin respuesta, ocupado o por remarcar
   - desconectado: número desconectado
   - pendiente:  sin marcar todavía (No Marcado, Pendiente Marcar Telefono N)
-Positivos IVR = "Efectiva Audio 1" y "Contestada sin Procesar" (la regla de IVR de
-ivr_positivos.py). Transferidos a agente = "Predictivo - Contesto Agente"
-(los positivos del Predictivo, van en atendidas_agente).
+Positivos IVR (solo campañas IVR: Audio, Cola, ColaOpcion), en dos clases:
+  - Escuchó: "Efectiva Audio 1" (oyó el audio completo).
+  - Interactuó: marcó 1 (lo haya atendido un asesor o no), pidió WhatsApp o
+    pasó a la cola / a un asesor.
+Transferidos a agente = "Predictivo - Contesto Agente" en el Predictivo.
 Los dos son ramas de los contestados (no un paso del otro): contestados =
-positivos IVR + transferidos + otros contestados.
+positivos IVR + transferidos + otros contestados. El % de positivos va sobre los
+registros cargados de las campañas IVR (filas_ivr), como el benchmark del área.
 
 Además de las cifras, el dashboard trae análisis con reglas fijas (sin IA
 externa): campañas para escalar / mantener / revisar, recomendación por
@@ -50,14 +53,29 @@ CATEGORIAS = ["contestado", "maquina", "no_contesta", "desconectado", "pendiente
 
 RESULTADOS_CONTESTADO = ["Predictivo - Contesto Agente", "Efectiva Audio 1", "Contestada sin Procesar",
                          "Ingreso Cola", "Cola Opcion (Marco 1)", "Envia WhatsApp"]
-RESULTADOS_POSITIVO_IVR = ["Efectiva Audio 1", "Contestada sin Procesar"]
-RESULTADO_TRANSFERIDO = "Predictivo - Contesto Agente"
+# Positivos IVR (decidido con jcdelgadillo el 2026-10-20). "Contestada sin
+# Procesar" ya no es positivo: colgó antes de oír el audio.
+TIPOS_IVR = ["Audio", "Cola", "ColaOpcion"]
+RESULTADOS_ESCUCHO = ["Efectiva Audio 1"]
+RESULTADOS_INTERACTUO = ["Cola Opcion (Marco 1)", "Envia WhatsApp", "Predictivo - Contesto Agente", "Ingreso Cola"]
+RESULTADOS_POSITIVO_IVR = RESULTADOS_ESCUCHO + RESULTADOS_INTERACTUO
+RESULTADO_TRANSFERIDO = "Predictivo - Contesto Agente"  # transferido solo fuera del IVR (Predictivo)
+ESCUCHO, INTERACTUO = "Escuchó", "Interactuó"
 
-# Acción comercial sugerida para cada tipo de positivo IVR.
+# Acción comercial sugerida para cada clase de positivo IVR.
 ACCION_POSITIVO = {
-    "Efectiva Audio 1": "Alta prioridad: gestionar con asesor",
-    "Contestada sin Procesar": "Recontactar",
+    INTERACTUO: "Alta prioridad: gestionar con asesor ya",
+    ESCUCHO: "Recontactar con asesor",
 }
+
+
+def clase_positivo(resultado, tipo) -> str | None:
+    """Escuchó / Interactuó para un resultado de una campaña IVR; None si no es positivo IVR."""
+    if tipo not in TIPOS_IVR:
+        return None
+    if resultado in RESULTADOS_INTERACTUO:
+        return INTERACTUO
+    return ESCUCHO if resultado in RESULTADOS_ESCUCHO else None
 
 # Clasificación de campañas (decidido con analítica el 2026-10-09): toda
 # campaña entra a un grupo (con menos de MIN_MARCADOS_DECISION marcados se
@@ -166,10 +184,13 @@ CONSULTAS = {
         MAX(SAFE_CAST(Pendientes AS INT64)) AS pendientes,
         COUNT(*) AS filas,
         {_CONTEOS},
-        COUNTIF(resultado IN UNNEST(@positivo_ivr)) AS positivos_ivr,
-        COUNTIF(resultado = 'Efectiva Audio 1') AS efectiva_audio,
+        COUNTIF(Tipo IN UNNEST(@tipos_ivr)) AS filas_ivr,
+        COUNTIF(Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@positivo_ivr)) AS positivos_ivr,
+        COUNTIF(Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@escucho)) AS escucho,
+        COUNTIF(Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@interactuo)) AS interactuo,
         COUNTIF(resultado = 'Contestada sin Procesar') AS sin_procesar,
-        COUNTIF(resultado = @transferido) AS transferidos,
+        COUNTIF(IFNULL(Tipo, '') NOT IN UNNEST(@tipos_ivr) AND resultado = @transferido) AS transferidos,
+        COUNTIF(resultado = @transferido) AS al_agente,
         SUM(IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0)) AS llamadas,
         SUM(IFNULL(SAFE_CAST(Tiempo_Hablado AS INT64), 0)) AS segundos_hablados,
         COUNTIF(Agente IS NOT NULL) AS atendidas_agente
@@ -215,6 +236,8 @@ def _con_porcentajes(fila):
     fila["pct_maquina"] = _pct(fila.get("maquina") or 0, marcados)
     fila["pct_no_contesta"] = _pct(fila.get("no_contesta") or 0, marcados)
     fila["pct_desconectado"] = _pct(fila.get("desconectado") or 0, marcados)
+    if "positivos_ivr" in fila:
+        fila["pct_positivos_cargados"] = _pct(fila.get("positivos_ivr") or 0, fila.get("filas_ivr") or 0)
     return fila
 
 
@@ -260,7 +283,7 @@ def _hora(h) -> str:
 # ─── Totales y validación ────────────────────────────────────────────────
 
 _SUMABLES = ("filas", "marcados", "contestados", "maquina", "no_contesta", "desconectado", "otro",
-             "positivos_ivr", "efectiva_audio", "sin_procesar", "transferidos",
+             "filas_ivr", "positivos_ivr", "escucho", "interactuo", "sin_procesar", "transferidos", "al_agente",
              "llamadas", "segundos_hablados", "atendidas_agente")
 
 
@@ -610,15 +633,18 @@ def analizar_minutos(minutos) -> list:
 
 
 def analizar_positivos(total) -> dict:
-    """Positivos IVR por tipo, con su % sobre los positivos y la acción comercial."""
+    """Positivos IVR por clase (Interactuó, Escuchó), con su % sobre los positivos, sobre los
+    registros cargados de las campañas IVR y la acción comercial."""
     positivos = total.get("positivos_ivr") or 0
     tipos = [
-        {"tipo": nombre, "cantidad": total.get(campo) or 0,
-         "pct": _pct(total.get(campo) or 0, positivos), "accion": ACCION_POSITIVO[nombre]}
-        for nombre, campo in (("Efectiva Audio 1", "efectiva_audio"), ("Contestada sin Procesar", "sin_procesar"))
+        {"tipo": nombre, "campo": campo, "cantidad": total.get(campo) or 0,
+         "pct": _pct(total.get(campo) or 0, positivos),
+         "pct_cargados": _pct(total.get(campo) or 0, total.get("filas_ivr") or 0), "accion": ACCION_POSITIVO[nombre]}
+        for nombre, campo in ((INTERACTUO, "interactuo"), (ESCUCHO, "escucho"))
     ]
-    tipos.sort(key=lambda t: t["cantidad"], reverse=True)
-    return {"total": positivos, "pct_marcados": total.get("pct_positivos_marcados") or 0.0, "tipos": tipos}
+    return {"total": positivos, "pct_marcados": total.get("pct_positivos_marcados") or 0.0,
+            "pct_cargados": total.get("pct_positivos_cargados") or 0.0, "filas_ivr": total.get("filas_ivr") or 0,
+            "tipos": tipos}
 
 
 def _ent(valor) -> str:
@@ -659,7 +685,7 @@ def generar_insights(total, clasificacion, horas, intentos, positivos) -> list:
             f"De cada 10 marcados, {de_cada_10} no contestan; la causa principal es "
             f"{causa['nombre'].lower()}."})
     if len(insights) < 5 and positivos["total"]:
-        t = positivos["tipos"][0]
+        t = max(positivos["tipos"], key=lambda x: x["cantidad"])
         insights.append({"tema": "Positivos", "texto":
             f"El {_ent(t['pct'])} de los positivos es {t['tipo']}: {t['accion'].lower()}."})
     return insights[:5]
@@ -674,8 +700,9 @@ SEMAFORO = {
     "contactabilidad": (35.0, 25.0),
     # base gestionada (marcados / base), %: bueno >= 70, atención >= 50
     "gestion": (70.0, 50.0),
-    # positivos IVR / marcados, %: bueno >= 15, atención >= 8
-    "positivos": (15.0, 8.0),
+    # positivos IVR / registros cargados de campañas IVR, %: bueno >= 10 (benchmark
+    # del área para perdidos y no localizados), atención >= 6 (propuesto el 2026-10-20)
+    "positivos": (10.0, 6.0),
     # sin contacto / marcados, % (menos es mejor): bueno <= 60, atención <= 70
     "sin_contacto": (60.0, 70.0),
     # diferencia mejor vs. peor franja, pts (menos es mejor): bueno <= 10, atención <= 20
@@ -717,8 +744,8 @@ def semaforos(total, por_tipo, dias, clasificacion, horas, intentos) -> dict:
     poner("embudo", _nivel(total["pct_gestionado"], u),
           f"Base gestionada {_p(total['pct_gestionado'])} ({_regla(u)}).")
     u = SEMAFORO["positivos"]
-    poner("positivos", _nivel(total["pct_positivos_marcados"], u),
-          f"Positivos IVR: {_p(total['pct_positivos_marcados'])} de lo marcado ({_regla(u)}).")
+    poner("positivos", _nivel(total["pct_positivos_cargados"], u),
+          f"Positivos IVR: {_p(total['pct_positivos_cargados'])} de lo cargado en campañas IVR ({_regla(u)}).")
     u = SEMAFORO["sin_contacto"]
     poner("calidad", _nivel(total["pct_sin_contacto"], u, False),
           f"Sin contacto: {_p(total['pct_sin_contacto'])} de lo marcado ({_regla(u, False)}).")
@@ -853,6 +880,9 @@ def _parametros_filtro(desde, hasta, tipo, buscar, campana, op_grupos, op_operad
         bigquery.ScalarQueryParameter("transferido", "STRING", RESULTADO_TRANSFERIDO),
         bigquery.ArrayQueryParameter("contestado", "STRING", RESULTADOS_CONTESTADO),
         bigquery.ArrayQueryParameter("positivo_ivr", "STRING", RESULTADOS_POSITIVO_IVR),
+        bigquery.ArrayQueryParameter("escucho", "STRING", RESULTADOS_ESCUCHO),
+        bigquery.ArrayQueryParameter("interactuo", "STRING", RESULTADOS_INTERACTUO),
+        bigquery.ArrayQueryParameter("tipos_ivr", "STRING", TIPOS_IVR),
     ]
 
 
@@ -927,13 +957,18 @@ def detalle_minuto(client, desde: date, hasta: date, minuto: str, ventana: int =
 
 # ─── Excel de positivos (mismos filtros del dashboard) ───────────────────
 # Una fila por registro de Campanas_Marcador con resultado positivo: la hoja
-# "Positivos IVR" suma lo mismo que la tarjeta Positivos IVR y la hoja
-# "Transferidos a agente" lo mismo que Transferidos. Los datos del cliente son
+# "Positivos IVR" (campañas IVR, con su clase Escuchó / Interactuó) suma lo mismo
+# que la tarjeta Positivos IVR y la hoja "Transferidos a agente" (Predictivo) lo
+# mismo que Transferidos. Los datos del cliente son
 # los de Campanas_intradia (foto actual), como la operación del dashboard.
 # Un día completo trae unos 30.000 positivos y tarda ~90 s (bajar de BigQuery
 # sin BigQuery Storage + escribir el Excel); por encima de MAX_FILAS_EXCEL_POSITIVOS
 # se pide acotar el filtro.
 MAX_FILAS_EXCEL_POSITIVOS = 50_000
+
+# Positivo IVR en una campaña IVR o transferido en el Predictivo.
+_ES_POSITIVO = """((Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@positivo_ivr))
+      OR (IFNULL(Tipo, '') NOT IN UNNEST(@tipos_ivr) AND resultado = @transferido))"""
 
 _SQL_POSITIVOS = f"""
   SELECT
@@ -950,7 +985,7 @@ _SQL_POSITIVOS = f"""
     i.Fecha_Ultimo_contacto, i.Canal_Ult_Contacto,
     i.Fecha_ultima_gestion, i.Resultado_Principal__c_ultima_gestion AS Resultado_Ultima_Gestion,
     i.URL_Cliente__c
-  FROM (SELECT * FROM {MARCADOR_SIN_REPETIDOS} WHERE {_FILTRO} AND resultado IN UNNEST(@positivos)) b
+  FROM (SELECT * FROM {MARCADOR_SIN_REPETIDOS} WHERE {_FILTRO} AND {_ES_POSITIVO}) b
   LEFT JOIN (SELECT * FROM `{TABLA_INTRADIA}` WHERE Contacto__c IS NOT NULL
              QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c) = 1) i
     ON i.Contacto__c = b.Info1
@@ -971,9 +1006,8 @@ def excel_positivos(client, desde: date, hasta: date, tipo: str = "", buscar: st
     buscar = normalizar_busqueda(buscar)
     campana = str(campana or "").strip()
     campana = campana if re.fullmatch(r"\d{1,20}", campana) else ""
-    params = _parametros_filtro(desde, hasta, tipo, buscar, campana, op_grupos, op_operadores, op_sin) + [
-        bigquery.ArrayQueryParameter("positivos", "STRING", RESULTADOS_POSITIVO_IVR + [RESULTADO_TRANSFERIDO])]
-    contar = f"SELECT COUNT(*) AS n FROM {MARCADOR_SIN_REPETIDOS} WHERE {_FILTRO} AND resultado IN UNNEST(@positivos)"
+    params = _parametros_filtro(desde, hasta, tipo, buscar, campana, op_grupos, op_operadores, op_sin)
+    contar = f"SELECT COUNT(*) AS n FROM {MARCADOR_SIN_REPETIDOS} WHERE {_FILTRO} AND {_ES_POSITIVO}"
     filas = _ejecutar(client, contar, params)[0]["n"]
     if filas > MAX_FILAS_EXCEL_POSITIVOS:
         miles = lambda n: f"{n:,}".replace(",", ".")
@@ -985,13 +1019,16 @@ def excel_positivos(client, desde: date, hasta: date, tipo: str = "", buscar: st
         if isinstance(df[columna].dtype, pd.DatetimeTZDtype):
             df[columna] = df[columna].dt.tz_localize(None)
 
-    ivr = df[df["Resultado"].isin(RESULTADOS_POSITIVO_IVR)].copy()
-    ivr.insert(ivr.columns.get_loc("Resultado") + 1, "Accion_Sugerida", ivr["Resultado"].map(ACCION_POSITIVO))
-    transferidos = df[df["Resultado"] == RESULTADO_TRANSFERIDO]
+    es_ivr = df["Tipo"].isin(TIPOS_IVR)
+    ivr = df[es_ivr].copy()
+    clase = [clase_positivo(r, t) for r, t in zip(ivr["Resultado"], ivr["Tipo"])]
+    ivr.insert(ivr.columns.get_loc("Resultado") + 1, "Positivo", clase)
+    ivr.insert(ivr.columns.get_loc("Positivo") + 1, "Accion_Sugerida", ivr["Positivo"].map(ACCION_POSITIVO))
+    transferidos = df[~es_ivr]
     filtros = [("Desde", desde.isoformat()), ("Hasta", hasta.isoformat()), ("Tipo", tipo or "Todos"),
                ("Operación", operacion or "Todas"), ("Búsqueda", buscar or campana or "—")]
     conteos = [("Positivos IVR", len(ivr))]
-    conteos += [(f"  {r}", int((ivr["Resultado"] == r).sum())) for r in RESULTADOS_POSITIVO_IVR]
+    conteos += [(f"  {c}", int((ivr["Positivo"] == c).sum())) for c in (INTERACTUO, ESCUCHO)]
     conteos += [("Transferidos a agente", len(transferidos)),
                 ("Contactos distintos (las dos hojas)", int(df["Contacto__c"].nunique()))]
     resumen = pd.DataFrame(filtros + [("", "")] + conteos, columns=["Dato", "Valor"])

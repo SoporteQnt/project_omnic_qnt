@@ -8656,7 +8656,7 @@ def ivr_cargue_resultados(cargue_id):
         columnas = ["consecutivo", "contacto_id", "telefono", "nombre"]
         bio = io.BytesIO()
         with pd.ExcelWriter(bio, engine="openpyxl") as writer:
-            pd.DataFrame(con_positivo, columns=columnas + ["telefono_1", "Operado_Por__c", "Nombre", "resultado"]
+            pd.DataFrame(con_positivo, columns=columnas + ["telefono_1", "Operado_Por__c", "Nombre", "positivo", "resultado"]
                          ).to_excel(writer, sheet_name="Positivos", index=False)
             pd.DataFrame(sin_positivo, columns=columnas).to_excel(writer, sheet_name="No positivos", index=False)
         bio.seek(0)
@@ -9469,7 +9469,7 @@ def ivr_positivos_resumen():
             df, ocultos = _ip.quitar_entregados_ivr(df, _ivr_pos_entregados(f["fecha_desde"], f["fecha_hasta"]))
         return jsonify({
             "success": True, "total": int(len(df)), "ocultos": ocultos,
-            "efectiva": int((df["Resultado"] == "Efectiva Audio 1").sum()) if len(df) else 0,
+            "interactuo": int((df["Positivo"] == _ip.dm.INTERACTUO).sum()) if len(df) else 0,
             "ultima_entrega": _ivr_pos_ultima_entrega(f["fecha_desde"], f["fecha_hasta"]),
             "grupos": _ip.resumen_por_grupo_ivr(df), "por_campana": _ip.resumen_por_campana(df),
             "operaciones": _ip.operaciones_de(todos), "sin_operacion": _ip.SIN_OPERACION,
@@ -9534,7 +9534,7 @@ def ivr_estaq_campana_positivos(campana_id):
     except Exception as exc:
         logger.exception("Error consultando positivos de una campaña EstaQ")
         return jsonify({"success": False, "message": str(exc)}), 500
-    columnas = ["Contacto__c", "telefono_1", "Nombre", "Operado_Por__c", "resultado"]
+    columnas = ["Contacto__c", "telefono_1", "Nombre", "Operado_Por__c", "positivo", "resultado"]
     bio = io.BytesIO()
     with pd.ExcelWriter(bio, engine="openpyxl") as writer:
         pd.DataFrame(positivos, columns=columnas).to_excel(writer, sheet_name="Positivos", index=False)
