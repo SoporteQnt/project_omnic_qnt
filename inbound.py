@@ -2,10 +2,25 @@
 inbound.py — canal Inbound (Tablero y Positivos).
 
 Inbound = el cliente llama a la línea. Reglas validadas por jtortiz (19-20/10/2026):
-  - Llamadas: QNT_Comercial.inbound_qnt (vista sobre la base del IVR; misma que usa
-    SMS › Positivos), skill 9057 opción 1 = línea de negociación de clientes. Una fila
-    por llamada (id_llamada único). Septiembre 2026: 1.202 llamadas, 925 clientes;
-    la vista y Operacion_Analitica.inbound_qnt dan lo mismo.
+  - Llamadas: QNT_Comercial.inbound_qnt (vista sobre la base del IVR), TODAS las opciones
+    del menú y todas las colas (desde 21/10/2026; antes solo skill 9057 opción 1). Una fila
+    por llamada (id_llamada único). La vista y Operacion_Analitica.inbound_qnt dan lo mismo.
+  - Cada llamada lleva su motivo (la opción: Negociación, Información, Pago, PQRS, Asesor
+    directo, Colgó en el menú), su cola (el skill, con nombre), el estado del cliente al
+    llamar y su TIPO DE ATENCIÓN, que decide cómo se mide (definido por jtortiz 21/10/2026):
+      · Cobro: cliente sin acuerdo que llegó a un agente (cualquier opción) → acuerdos.
+      · Seguimiento de acuerdo: con acuerdo vigente o pagado pendiente de paz y salvo.
+      · Servicio al cliente: paz y salvo o fuera de cartera (Canal_Directo_Personas) →
+        solo atención (los agentes de PQRS casi no registran gestión).
+      · Sin agente: Pago (audio de canales de pago), colgó en el menú u otra opción →
+        solo conteo.
+    Estado del cliente: operador de la llamada PAZ_SALVO / Canal_Directo_Personas; si no,
+    sus acuerdos anteriores al día de la llamada (Acuerdo_Pago__c, última versión): PAGADO
+    PTE PYS → pagado; VIGENTE o PENDIENTE APROBACION → vigente; si no, sin acuerdo. Ojo:
+    Salesforce guarda el estado ACTUAL del acuerdo, no el del día de la llamada (un acuerdo
+    vigente al llamar que hoy está pagado cae en "pagado"; los dos van a Seguimiento).
+    Tablero, Positivos y Excel muestran Cobro por defecto. Sep-oct 2026: unas 7.100
+    llamadas, ~2.600 de cobro (50 % de esos clientes hace acuerdo en 7 días).
   - Contestada: el campo agente trae el nombre del asesor ("no contestada" = nadie
     atendió). Dentro de la opción 1 no aparecen "cliente cuelga" ni "audio
     pregrabado" (la vista los escribe solo sin opción). Tipos de pérdida, por
@@ -66,8 +81,7 @@ TABLA_ACUERDOS = f"{P}.SalesForce.Acuerdo_Pago__c"
 TABLA_PAGOS = f"{P}.SalesForce.Registro_Pago__c"
 TABLA_SMS = f"{P}.Mensajeria.Mensajeria_SMS"
 TABLA_MARCADOR = f"{P}.SalesForce.Campanas_Marcador"
-SKILL, OPCION = "9057", "1"           # línea de negociación (definido por jtortiz 20/10/2026)
-SIN_AGENTE = ("no contestada", "cliente cuelga", "audio pregrabado")
+SIN_AGENTE = ("no contestada", "cliente cuelga", "audio pregrabado", "canales de pago")  # agente que no es una persona
 CONTACTADO = "CLIENTE CONTACTADO"
 IVR_CONTESTADO = ("Efectiva Audio 1", "Contestada sin Procesar", "Predictivo - Contesto Agente")
 VENTANA_DIAS = 7                      # devolución, acuerdo, pago, disparador y resolución
@@ -94,6 +108,29 @@ RECUPERACION = {  # qué pasó con una llamada perdida
     "volvio": "Volvió a llamar antes",
     "sin_buscar": "Nadie lo buscó (7 días)",
 }
+MOTIVOS = {  # opción del menú → motivo de la llamada
+    "1": "Negociación", "2": "Información", "2.1": "Información", "2.2": "Información", "3": "Pago",
+    "4": "PQRS", "4.2": "PQRS", "5": "Asesor directo", "": "Colgó en el menú",
+}
+ORDEN_MOTIVOS = ["Negociación", "Información", "Pago", "PQRS", "Asesor directo", "Colgó en el menú", "Otra opción"]
+COLAS = {  # skill → nombre de la cola (los que el área confirmó; los demás salen como "Skill N")
+    "9057": "Inbound", "9000": "Digital inbound", "9040": "RBK inbound", "9030": "JUD extra inbound",
+    "9004": "Mantenimiento inbound", "9026": "Mantenimiento general", "9041": "Cliente recaudo inbound",
+    "9031": "Servicio al cliente", "9064": "Relacionamiento", "9037": "Operaciones",
+    "9063": "Inbound programa de rebancarización", "0": "Sin cola",
+}
+ESTADOS = {  # estado del cliente al llamar (lo calcula la consulta)
+    "sin_acuerdo": "Sin acuerdo", "vigente": "Con acuerdo vigente", "pagado": "Pagado, pte. paz y salvo",
+    "paz_salvo": "Paz y salvo", "fuera_cartera": "Fuera de cartera",
+}
+TIPOS = {  # tipo de atención → (nombre, qué es, se mide por acuerdos)
+    "cobro": ("Cobro", "Clientes sin acuerdo que llegaron a un agente: se miden por acuerdos y pagos", True),
+    "seguimiento": ("Seguimiento de acuerdo", "Clientes con acuerdo vigente o pagado pendiente de paz y salvo", True),
+    "servicio": ("Servicio al cliente", "Clientes en paz y salvo o fuera de cartera: solo atención", False),
+    "sin_agente": ("Sin agente", "Pago (audio), colgó en el menú u otra opción: solo conteo", False),
+}
+TIPO_DEFECTO = "cobro"
+
 SEGMENTOS = {  # Positivos: un cliente queda en uno solo (el primero que cumple)
     "acuerdo": ("Con acuerdo", "Hizo acuerdo de pago en los 7 días siguientes a su llamada"),
     "atendido": ("Atendido sin acuerdo", "Lo atendieron pero no hizo acuerdo: seguimiento"),
@@ -158,11 +195,11 @@ def _sql(desde_q: date, hasta: date) -> str:
     return f"""
 WITH crudas AS (
   SELECT DISTINCT id_llamada, contacto_c, telefono, fecha_llamada, hora_llamada, agente, cuelgue, horario, time_out,
-         espera, hablado, operador, encuesta
+         espera, hablado, operador, encuesta, IFNULL(opcion, '') AS opcion, IFNULL(skill, '') AS skill
   FROM `{TABLA_INBOUND}`
   WHERE fecha_llamada >= CAST(DATE_SUB(@desde, INTERVAL {DIAS_REPITE} DAY) AS STRING)
     AND fecha_llamada <= CAST(DATE_ADD(@hasta, INTERVAL {VENTANA_DIAS} DAY) AS STRING)
-    AND skill = '{SKILL}' AND opcion = '{OPCION}' AND IFNULL(contacto_c, '') != ''
+    AND IFNULL(contacto_c, '') != ''
 ),
 todas AS (
   SELECT *, SAFE.PARSE_DATE('%Y-%m-%d', fecha_llamada) AS dia,
@@ -238,14 +275,23 @@ disparo AS (
   WHERE l.dia >= @desde_actual
   GROUP BY l.id_llamada
 ),
-acuerdos AS (   -- última versión de cada acuerdo y DESPUÉS el filtro de fecha (si se le cambió la fecha, manda la nueva)
-  SELECT cli, dia, valor, canal FROM (
-    SELECT Contacto__c AS cli, Fecha_Acuerdo_de_Pago AS dia, Vr_Total_Acuerdo__c AS valor, Canal_Acuerdo__c AS canal, Estado__c
-    FROM `{TABLA_ACUERDOS}`
-    WHERE Contacto__c IN (SELECT contacto_c FROM l)
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC) = 1)
-  WHERE dia BETWEEN @desde AND DATE_ADD(@hasta, INTERVAL {VENTANA_DIAS} DAY)
-    AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO')
+acu_todos AS (  -- última versión de cada acuerdo de los clientes que llamaron (estado ACTUAL en Salesforce)
+  SELECT Contacto__c AS cli, Fecha_Acuerdo_de_Pago AS dia, Vr_Total_Acuerdo__c AS valor, Canal_Acuerdo__c AS canal,
+         UPPER(IFNULL(Estado__c, '')) AS estado
+  FROM `{TABLA_ACUERDOS}`
+  WHERE Contacto__c IN (SELECT contacto_c FROM l)
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC, LastModifiedDate DESC) = 1   -- desempate: hay versiones con el mismo SystemModstamp y otro estado
+),
+acuerdos AS (   -- y DESPUÉS el filtro de fecha (si se le cambió la fecha, manda la nueva)
+  SELECT cli, dia, valor, canal FROM acu_todos
+  WHERE dia BETWEEN @desde AND DATE_ADD(@hasta, INTERVAL {VENTANA_DIAS} DAY) AND NOT STARTS_WITH(estado, 'ANULADO')
+),
+est AS (        -- estado del cliente al llamar: acuerdos de antes del día de la llamada
+  SELECT l.id_llamada,
+         LOGICAL_OR(a.estado = 'PAGADO PTE PYS') AS pagado,
+         LOGICAL_OR(a.estado IN ('VIGENTE', 'PENDIENTE APROBACION')) AS vigente
+  FROM l JOIN acu_todos a ON a.cli = l.contacto_c AND a.dia < l.dia
+  GROUP BY l.id_llamada
 ),
 a_llamada AS (
   SELECT l.id_llamada, MIN(a.dia) AS dia, SUM(a.valor) AS valor, ARRAY_AGG(a.canal ORDER BY a.dia LIMIT 1)[OFFSET(0)] AS canal
@@ -258,7 +304,7 @@ pagos AS (
            Estado__c, IsDeleted
     FROM `{TABLA_PAGOS}`
     WHERE Contacto__c IN (SELECT contacto_c FROM l)
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC) = 1)   -- última versión, luego la fecha
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)   -- última versión, luego la fecha
   WHERE fecha BETWEEN @desde AND DATE_ADD(@hasta, INTERVAL {VENTANA_DIAS} DAY)
     AND IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND valor > 0
 ),
@@ -279,6 +325,12 @@ SELECT
   l.contestada, l.agente, l.cuelgue, IFNULL(l.horario, '') AS horario, IFNULL(l.time_out, '') AS time_out,
   SAFE_CAST(l.espera AS INT64) AS espera, SAFE_CAST(l.hablado AS INT64) AS hablado,
   SAFE_CAST(l.encuesta AS INT64) AS encuesta, IFNULL(l.operador, '') AS operador, {grupo} AS grupo,
+  l.opcion, l.skill,
+  CASE WHEN l.operador = 'Canal_Directo_Personas' THEN 'fuera_cartera'
+       WHEN l.operador = 'PAZ_SALVO' THEN 'paz_salvo'
+       WHEN es.pagado THEN 'pagado'
+       WHEN es.vigente THEN 'vigente'
+       ELSE 'sin_acuerdo' END AS estado_cliente,
   FORMAT_DATETIME('%Y-%m-%d %H:%M', gl.g.ts) AS gestion_ts, DATETIME_DIFF(gl.g.ts, l.recibida, MINUTE) AS min_gestion,
   gl.g.canal AS gestion_etiqueta, gl.g.estado AS gestion_estado, gl.g.resultado, gl.g.accion, gl.g.explicacion,
   gl.g.observacion, gl.g.gestor,
@@ -305,6 +357,7 @@ LEFT JOIN g_antes ga USING (id_llamada)
 LEFT JOIN previas pv USING (id_llamada)
 LEFT JOIN a_llamada al USING (id_llamada)
 LEFT JOIN p_llamada pl USING (id_llamada)
+LEFT JOIN est es USING (id_llamada)
 LEFT JOIN intra i ON i.Contacto__c = l.contacto_c AND i.mes = FORMAT_DATE('%Y-%m', l.dia)
 ORDER BY l.recibida DESC"""
 
@@ -329,8 +382,8 @@ SELECT fecha_llamada AS dia, SAFE_CAST(SUBSTR(hora_llamada, 1, 2) AS INT64) AS h
        COUNT(DISTINCT IF(IFNULL(agente, '') NOT IN ('', {", ".join(repr(a) for a in SIN_AGENTE)}), id_llamada, NULL)) AS contestadas
 FROM `{TABLA_INBOUND}`
 WHERE fecha_llamada >= CAST(DATE_SUB(CURRENT_DATE('America/Bogota'), INTERVAL {SEMANAS_ESPERADO * 7} DAY) AS STRING)
-  AND skill = '{SKILL}' AND opcion = '{OPCION}' AND IFNULL(contacto_c, '') != ''
-GROUP BY 1, 2, 3, 4"""
+  AND IFNULL(contacto_c, '') != ''
+GROUP BY 1, 2, 3, 4"""   # toda la línea (todos los tipos): el volumen que atienden los agentes
 
 
 def semana(client, operacion: str = "", refrescar: bool = False) -> dict:
@@ -390,7 +443,7 @@ def llamadas(client, desde: date, hasta: date, refrescar: bool = False) -> dict:
         params = [bigquery.ScalarQueryParameter("desde", "DATE", ant_desde),
                   bigquery.ScalarQueryParameter("hasta", "DATE", hasta),
                   bigquery.ScalarQueryParameter("desde_actual", "DATE", desde)]
-        filas = _ejecutar(client, _sql(ant_desde, hasta), params)
+        filas = [clasificar(f) for f in _ejecutar(client, _sql(ant_desde, hasta), params)]
         fresca = (_ejecutar(client, _SQL_FRESCURA, []) or [{}])[0]
         return {"filas": filas, **fresca}
 
@@ -400,6 +453,43 @@ def llamadas(client, desde: date, hasta: date, refrescar: bool = False) -> dict:
             "anterior": [f for f in datos["filas"] if a0 <= f["dia"] <= ah],
             "anterior_desde": a0, "anterior_hasta": ah,
             "ultima_llamada": datos.get("ultima_llamada"), "ultima_gestion": datos.get("ultima_gestion")}
+
+
+def motivo_de(opcion) -> str:
+    return MOTIVOS.get(opcion or "", "Otra opción")
+
+
+def cola_de(skill) -> str:
+    skill = skill or ""
+    return f"{skill} · {COLAS[skill]}" if skill in COLAS else f"Skill {skill or 'sin dato'}"
+
+
+def tipo_atencion(f) -> str:
+    """Tipo de atención de una llamada: sin agente (pago, menú u otra), servicio, seguimiento o cobro."""
+    if f["motivo"] in ("Pago", "Colgó en el menú", "Otra opción"):
+        return "sin_agente"
+    if f["estado_cliente"] in ("paz_salvo", "fuera_cartera"):
+        return "servicio"
+    if f["estado_cliente"] in ("vigente", "pagado"):
+        return "seguimiento"
+    return "cobro"
+
+
+def clasificar(f) -> dict:
+    f["motivo"] = motivo_de(f.get("opcion"))
+    f["cola"] = cola_de(f.get("skill"))
+    f["estado_txt"] = ESTADOS.get(f.get("estado_cliente"), "Sin acuerdo")
+    f["tipo"] = tipo_atencion(f)
+    f["tipo_txt"] = TIPOS[f["tipo"]][0]
+    return f
+
+
+def tipo_valido(tipo: str) -> str:
+    """'' → Cobro; 'todos' = todos los tipos; un tipo desconocido es un error."""
+    tipo = (tipo or TIPO_DEFECTO).strip()
+    if tipo != "todos" and tipo not in TIPOS:
+        raise FiltroInvalido("Tipo de atención inválido.")
+    return tipo
 
 
 def filtrar_operacion(filas, operacion: str) -> list:
@@ -468,10 +558,12 @@ def campana_de(f) -> str:
     return f"{f['disparo_canal']} · {f['disparo_campana']}" if f["disparo_canal"] else SIN_DISPARADOR
 
 
-def filtrar(filas, operacion: str = "", campana: str = "") -> list:
-    """Filtro de operación (varias, separadas por coma) y de campaña que hizo llamar."""
+def filtrar(filas, operacion: str = "", campana: str = "", tipo: str = "todos") -> list:
+    """Filtro de operación (varias, separadas por coma), de campaña que hizo llamar y de tipo de atención."""
     filas = filtrar_operacion(filas, operacion)
-    return [f for f in filas if campana_de(f) == campana] if campana else filas
+    if campana:
+        filas = [f for f in filas if campana_de(f) == campana]
+    return filas if tipo in ("", "todos") else [f for f in filas if f["tipo"] == tipo]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -535,6 +627,8 @@ def clientes(filas) -> dict:
             "ult_canal_contacto": ls[0]["ult_canal_contacto"], "ult_fecha_contacto": ls[0]["ult_fecha_contacto"],
             "llamadas_previas": ls[0]["llamadas_previas"], "gestiones_antes": ls[0]["gestiones_antes"],
             "localizado": ult["localizado"], "barridos": ult["barridos"], "saldo": ult["saldo"],
+            "motivo": ult["motivo"], "cola": ult["cola"], "estado_txt": ult["estado_txt"], "tipo": ult["tipo"],
+            "tipo_txt": ult["tipo_txt"],
         }
     return salida
 
@@ -608,6 +702,29 @@ def _por(filas, clave_fn, orden=None):
             "cli_acuerdo": len(con_acuerdo), "pct_acuerdo": _pct(len(con_acuerdo), len(cli)),
             "valor_acuerdos": sum(c["acuerdo_valor"] or 0 for c in con_acuerdo),
             "encuesta_prom": round(statistics.mean(e), 2) if (e := [f["encuesta"] for f in cont if f["encuesta"]]) else None,
+        })
+    return sorted(salida, key=orden or (lambda x: -x["llamadas"]))
+
+
+def _atencion_por(filas, clave_fn, orden=None):
+    """Indicadores de atención (y acuerdos) por una clave: tipo de atención, motivo o cola."""
+    grupos = defaultdict(list)
+    for f in filas:
+        grupos[clave_fn(f)].append(f)
+    salida = []
+    for k, ls in grupos.items():
+        cont = [f for f in ls if f["contestada"]]
+        cerradas = _cerradas(cont, VENTANA_DIAS)
+        cli = clientes(ls)
+        salida.append({
+            "clave": k, "llamadas": len(ls), "clientes": len(cli), "contestadas": len(cont),
+            "pct_contestadas": _pct(len(cont), len(ls)), "perdidas": len(ls) - len(cont),
+            "espera_mediana": _mediana([f["espera"] for f in cont]),
+            "hablado_mediana": _mediana([f["hablado"] for f in cont]),
+            "pct_gestionadas": _pct(sum(1 for f in cont if f["gestion_ts"]), len(cont)),
+            "pct_vuelven": _pct(sum(1 for f in cerradas if f["min_siguiente"] is not None), len(cerradas)),
+            "cli_acuerdo": sum(1 for c in cli.values() if c["segmento"] == "acuerdo"),
+            "pct_acuerdo": _pct(sum(1 for c in cli.values() if c["segmento"] == "acuerdo"), len(cli)),
         })
     return sorted(salida, key=orden or (lambda x: -x["llamadas"]))
 
@@ -808,6 +925,12 @@ def conclusiones(t: dict) -> list:
         lista = ", ".join(f"{c['dia_semana'].lower()} {c['hora']}:00" for c in sorted(faltan, key=lambda c: -c["perdidas"])[:3])
         agregar("atencion", "Faltan agentes", f"Las horas que más pierden: {lista}.", "Mover turnos a esas horas.")
 
+    if t.get("tipo") == "sin_agente":   # pago, menú u otra opción: nunca pasan a un agente, solo se cuentan
+        return [x for x in salida if x["tema"] == "Demanda"]
+    if not t.get("mide_acuerdos", True):   # servicio: solo atención
+        return [x for x in salida if x["grupo"] != "Resultado" and x["tema"] != "Qué hace llamar"] + (
+            [_recomendacion_perdidas(per)] if per["llamadas"] else [])
+
     # Resultado
     agregar("bien" if k["pct_acuerdo"] >= 30 else "atencion", "Resultado",
             f"{round(k['pct_acuerdo'])} de cada 100 clientes cierran acuerdo. Cada llamada atendida deja "
@@ -832,13 +955,16 @@ def conclusiones(t: dict) -> list:
 
     # Recuperación
     if per["llamadas"]:
-        nivel = "bien" if per["pct_devueltas_2h"] >= 50 else "atencion" if per["pct_devueltas_2h"] >= 25 else "critico"
-        agregar(nivel, "Llamadas perdidas",
-                f"Solo el {p0(per['pct_devueltas_2h'])} se devuelve en menos de 2 horas; "
-                f"{_fmt_num(per['sin_buscar_clientes'])} clientes siguen sin contactar.",
-                "Devolverles hoy (Positivos › Sin atender)." if per["sin_buscar_clientes"] else "")
-
+        salida.append(_recomendacion_perdidas(per))
     return salida
+
+
+def _recomendacion_perdidas(per) -> dict:
+    nivel = "bien" if per["pct_devueltas_2h"] >= 50 else "atencion" if per["pct_devueltas_2h"] >= 25 else "critico"
+    return {"nivel": nivel, "tema": "Llamadas perdidas", "grupo": "Llamadas perdidas",
+            "texto": f"Solo el {round(per['pct_devueltas_2h'] or 0)} % se devuelve en menos de 2 horas; "
+                     f"{_fmt_num(per['sin_buscar_clientes'])} clientes siguen sin contactar.",
+            "accion": "Devolverles hoy (Positivos › Sin atender)." if per["sin_buscar_clientes"] else ""}
 
 
 def lista_campanas(filas) -> list:
@@ -867,12 +993,15 @@ def destacados(t: dict) -> dict:
     }
 
 
-def tablero(client, desde: date, hasta: date, operacion: str = "", campana: str = "", refrescar: bool = False) -> dict:
+def tablero(client, desde: date, hasta: date, operacion: str = "", campana: str = "", tipo: str = TIPO_DEFECTO,
+            refrescar: bool = False) -> dict:
+    tipo = tipo_valido(tipo)
     datos = llamadas(client, desde, hasta, refrescar)
-    por_operacion = filtrar_operacion(datos["actual"], operacion)
-    filas = filtrar(datos["actual"], operacion, campana)
+    por_operacion = filtrar(datos["actual"], operacion, "", tipo)
+    todas_tipos = filtrar(datos["actual"], operacion, campana)   # "Por qué llaman": todos los tipos
+    filas = filtrar(datos["actual"], operacion, campana, tipo)
     # El periodo anterior no trae la campaña que hizo llamar (costaría el doble): con campaña no se compara.
-    previas = [] if campana else filtrar_operacion(datos["anterior"], operacion)
+    previas = [] if campana else filtrar(datos["anterior"], operacion, "", tipo)
     k, k_ant = kpis(filas), kpis(previas)
     perdidas = _perdidas(filas)
     k["pct_devueltas_2h"], k_ant["pct_devueltas_2h"] = perdidas["pct_devueltas_2h"], _perdidas(previas)["pct_devueltas_2h"]
@@ -892,6 +1021,11 @@ def tablero(client, desde: date, hasta: date, operacion: str = "", campana: str 
                           orden=lambda x: DIAS_SEMANA.index(x["clave"]))
     t = {
         "desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion, "campana": campana,
+        "tipo": tipo, "mide_acuerdos": tipo == "todos" or TIPOS[tipo][2],
+        "tipos": [{"clave": k, "nombre": v[0], "detalle": v[1], "mide_acuerdos": v[2]} for k, v in TIPOS.items()],
+        "por_tipo_atencion": _atencion_por(todas_tipos, lambda f: f["tipo"], orden=lambda x: list(TIPOS).index(x["clave"])),
+        "por_motivo": _atencion_por(todas_tipos, lambda f: f["motivo"], orden=lambda x: ORDEN_MOTIVOS.index(x["clave"])),
+        "por_cola": _atencion_por(todas_tipos, lambda f: f["cola"]),
         "un_dia": desde == hasta,
         "anterior_desde": datos["anterior_desde"], "anterior_hasta": datos["anterior_hasta"],
         "ultima_llamada": datos["ultima_llamada"], "ultima_gestion": datos["ultima_gestion"],
@@ -914,14 +1048,18 @@ def tablero(client, desde: date, hasta: date, operacion: str = "", campana: str 
         "operaciones": catalogo_operaciones(datos["actual"]), "campanas": lista_campanas(por_operacion),
         "semana": semana(client, operacion, refrescar),
     }
+    for x in t["por_tipo_atencion"]:
+        x["nombre"], x["detalle"], x["mide_acuerdos"] = TIPOS[x["clave"]]
     t["conclusiones"] = conclusiones(t)
     t["destacados"] = destacados(t)
     return t
 
 
-def positivos(client, desde: date, hasta: date, operacion: str = "", campana: str = "", refrescar: bool = False) -> dict:
+def positivos(client, desde: date, hasta: date, operacion: str = "", campana: str = "", tipo: str = TIPO_DEFECTO,
+              refrescar: bool = False) -> dict:
+    tipo = tipo_valido(tipo)
     datos = llamadas(client, desde, hasta, refrescar)
-    filas = filtrar(datos["actual"], operacion, campana)
+    filas = filtrar(datos["actual"], operacion, campana, tipo)
     cli = sorted(clientes(filas).values(), key=lambda c: c["ultima"], reverse=True)
     nuevo = lambda g: {"grupo": g, **{s: 0 for s in SEGMENTOS}, "total": 0, "_camp": Counter()}
     grupos = {g: nuevo(g) for g in GRUPOS_OPERACION}
@@ -945,13 +1083,14 @@ def positivos(client, desde: date, hasta: date, operacion: str = "", campana: st
     return {
         "campanas_tabla": campanas_tabla,
         "desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion, "campana": campana,
+        "tipo": tipo, "tipo_txt": "Todos" if tipo == "todos" else TIPOS[tipo][0],
         "ultima_llamada": datos["ultima_llamada"], "ultima_gestion": datos["ultima_gestion"],
         "ventana_abierta_desde": (hoy() - timedelta(days=VENTANA_DIAS + 1)).isoformat(),
         "segmentos": {k: {"nombre": v[0], "detalle": v[1], "clientes": sum(c["segmento"] == k for c in cli)}
                       for k, v in SEGMENTOS.items()},
         "total": len(cli), "total_llamadas": len(filas), "grupos": list(grupos.values()), "sin_operacion": SIN_OPERACION,
         "operaciones": catalogo_operaciones(datos["actual"]),
-        "campanas": lista_campanas(filtrar_operacion(datos["actual"], operacion)),
+        "campanas": lista_campanas(filtrar(datos["actual"], operacion, "", tipo)),
         "personas": cli[:MAX_PERSONAS], "total_personas": len(cli), "max": MAX_PERSONAS,
     }
 
@@ -988,7 +1127,8 @@ def filtro_grupo(grupo: str):
 
 
 COLUMNAS_CLIENTE = {
-    "segmento_txt": "Segmento", "cli": "Contacto__c", "nombre": "Nombre", "telefono": "Teléfono", "operador": "Operador",
+    "segmento_txt": "Segmento", "tipo_txt": "Tipo de atención", "estado_txt": "Estado del cliente", "motivo": "Motivo",
+    "cola": "Cola", "cli": "Contacto__c", "nombre": "Nombre", "telefono": "Teléfono", "operador": "Operador",
     "grupo": "Grupo de operación", "llamadas": "Llamadas", "contestadas": "Contestadas", "primera": "Primera llamada",
     "ultima": "Última llamada", "agente": "Agente que atendió", "resultado": "Resultado de la gestión",
     "explicacion": "Explicación", "observacion": "Observación", "devuelta_min": "Minutos hasta la devolución",
@@ -1001,7 +1141,8 @@ COLUMNAS_CLIENTE = {
     "localizado": "Localizado", "barridos": "Barridos del mes", "saldo": "Saldo capital",
 }
 COLUMNAS_LLAMADA = {
-    "recibida": "Recibida", "id_llamada": "Id llamada", "cli": "Contacto__c", "nombre": "Nombre", "telefono": "Teléfono",
+    "recibida": "Recibida", "id_llamada": "Id llamada", "tipo_txt": "Tipo de atención", "motivo": "Motivo",
+    "opcion": "Opción", "cola": "Cola", "estado_txt": "Estado del cliente", "cli": "Contacto__c", "nombre": "Nombre", "telefono": "Teléfono",
     "operador": "Operador (al llamar)", "grupo": "Grupo de operación", "contestada": "Contestada",
     "perdida_txt": "Por qué se perdió", "recuperacion_txt": "Qué pasó después", "agente": "Agente",
     "cuelgue": "Cuelgue", "horario": "Horario", "espera": "Espera (s)", "hablado": "Hablado (s)", "encuesta": "Encuesta",
@@ -1019,13 +1160,14 @@ COLUMNAS_LLAMADA = {
 }
 
 
-def excel(client, desde: date, hasta: date, operacion: str = "", campana: str = "", segmento: str = "",
-          lista: str = "", grupo: str = "") -> tuple:
+def excel(client, desde: date, hasta: date, operacion: str = "", campana: str = "", tipo: str = TIPO_DEFECTO,
+          segmento: str = "", lista: str = "", grupo: str = "") -> tuple:
     """(bytes, nombre): Clientes (con su segmento), Llamadas (detalle) y Reglas."""
     import pandas as pd
 
+    tipo = tipo_valido(tipo)
     datos = llamadas(client, desde, hasta)
-    filas = filtrar(datos["actual"], operacion, campana)
+    filas = filtrar(datos["actual"], operacion, campana, tipo)
     if lista and lista not in LISTAS:
         raise FiltroInvalido("Lista inválida.")
     en_lista = LISTAS.get(lista) or LISTAS["todos"]
@@ -1041,10 +1183,14 @@ def excel(client, desde: date, hasta: date, operacion: str = "", campana: str = 
     reglas = pd.DataFrame([
         ("Llamadas desde", desde.isoformat()), ("Llamadas hasta", hasta.isoformat()),
         ("Operación", operacion or "Todas"), ("Campaña que hizo llamar", campana or "Todas"),
+        ("Tipo de atención", "Todos" if tipo == "todos" else TIPOS[tipo][0]),
         ("Tarjeta", lista or "—"), ("Grupo", grupo or "—"), ("Segmento", SEGMENTOS[segmento][0] if segmento else "Todos"),
         ("Datos de llamadas hasta", datos["ultima_llamada"] or "—"), ("Gestiones hasta", datos["ultima_gestion"] or "—"),
         ("", ""),
-        ("Llamadas", f"QNT_Comercial.inbound_qnt, skill {SKILL} opción {OPCION} (línea de negociación)."),
+        ("Llamadas", "QNT_Comercial.inbound_qnt, todas las opciones del menú y todas las colas."),
+        ("Tipo de atención", "Cobro = sin acuerdo con agente; Seguimiento = acuerdo vigente o pagado pte. paz y salvo; "
+                             "Servicio = paz y salvo o fuera de cartera; Sin agente = pago, colgó en el menú u otra."),
+        ("Estado del cliente", "Estado ACTUAL de sus acuerdos en Salesforce (no el del día de la llamada)."),
         ("Contestada", "Un agente atendió (agente distinto de 'no contestada')."),
         ("Gestión", "Primera gestión del cliente ese día desde 5 min antes de la llamada, con cualquier etiqueta "
                     "(MySql.qnt_GestionOportunidad)."),
@@ -1059,7 +1205,7 @@ def excel(client, desde: date, hasta: date, operacion: str = "", campana: str = 
         df_cli.to_excel(w, sheet_name="Clientes", index=False)
         df_ll.to_excel(w, sheet_name="Llamadas", index=False)
         reglas.to_excel(w, sheet_name="Reglas", index=False)
-    sufijo = f"_{segmento}" if segmento else f"_{lista}" if lista and lista != "todos" else ""
+    sufijo = f"_{tipo}" + (f"_{segmento}" if segmento else f"_{lista}" if lista and lista != "todos" else "")
     if grupo:
         sufijo += "_" + "".join(ch if ch.isalnum() else "_" for ch in grupo.partition(":")[2].lower())[:40]
     if operacion:

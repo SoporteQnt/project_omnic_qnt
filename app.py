@@ -10391,7 +10391,7 @@ def inbound_positivos_pagina():
 
 
 def _inbound_filtros():
-    """(desde, hasta, operacion, campana) validados, o una respuesta de error."""
+    """(desde, hasta, operacion, campana, tipo de atención) validados, o una respuesta de error."""
     import inbound
     try:
         desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
@@ -10402,8 +10402,12 @@ def _inbound_filtros():
                                else "Fechas inválidas."}), 400)
     if not _ivr_init_bq():
         return None, (jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500)
+    try:
+        tipo = inbound.tipo_valido(request.args.get("tipo") or "")
+    except ValueError as e:
+        return None, (jsonify({"success": False, "message": str(e)}), 400)
     return (desde, hasta, (request.args.get("operacion") or "").strip(),
-            (request.args.get("campana") or "").strip()[:200]), None
+            (request.args.get("campana") or "").strip()[:200], tipo), None
 
 
 @app.route("/api/inbound/tablero", methods=["GET"])
@@ -10460,13 +10464,14 @@ def inbound_descargar():
 
 # ── Inbound › Reportes (reportes_inbound.py): misma estructura que SMS › Reportes ──
 def _reporte_inbound_filtros():
-    """(tipo, desde, hasta, operación) validados o ValueError."""
+    """(tipo, desde, hasta, operación, tipo de atención) validados o ValueError."""
+    import inbound
     import reportes_inbound
     a = request.args
     tipo = a.get("tipo") or "resumen"
     desde, hasta = reportes_inbound.validar_rango(tipo, a.get("desde") or "", a.get("hasta") or "",
                                                   datetime.now(COLOMBIA_TZ).date())
-    return tipo, desde, hasta, (a.get("operacion") or "").strip()
+    return tipo, desde, hasta, (a.get("operacion") or "").strip(), inbound.tipo_valido(a.get("atencion") or "")
 
 
 @app.route("/inbound/reportes", methods=["GET"])
@@ -10484,18 +10489,20 @@ def inbound_reportes_vista():
     import inbound
     import reportes_inbound
     try:
-        tipo, desde, hasta, operacion = _reporte_inbound_filtros()
+        tipo, desde, hasta, operacion, atencion = _reporte_inbound_filtros()
     except ValueError as e:
         return jsonify({"success": False, "message": str(e)}), 400
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
     try:
-        datos = reportes_inbound.vista(bq_client, tipo, desde, hasta, operacion)
+        datos = reportes_inbound.vista(bq_client, tipo, desde, hasta, operacion, atencion)
         catalogo = inbound.catalogo_operaciones(inbound.llamadas(bq_client, desde, hasta)["actual"])
     except Exception as e:
         logger.exception("Error en la vista de reportes inbound")
         return jsonify({"success": False, "message": str(e)}), 500
-    return jsonify({"success": True, "operaciones": catalogo, "operacion": operacion, **datos})
+    tipos = [{"clave": k, "nombre": v[0]} for k, v in inbound.TIPOS.items()] + [{"clave": "todos", "nombre": "Todos los tipos"}]
+    return jsonify({"success": True, "operaciones": catalogo, "operacion": operacion, "atencion": atencion,
+                    "tipos_atencion": tipos, **datos})
 
 
 @app.route("/api/inbound/reportes/descargar", methods=["GET"])
@@ -10504,18 +10511,18 @@ def inbound_reportes_descargar():
     from itertools import chain
     import reportes_inbound
     try:
-        tipo, desde, hasta, operacion = _reporte_inbound_filtros()
+        tipo, desde, hasta, operacion, atencion = _reporte_inbound_filtros()
     except ValueError as e:
         return jsonify({"success": False, "message": str(e)}), 400
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
-    partes = reportes_inbound.csv_por_partes(bq_client, tipo, desde, hasta, operacion)
+    partes = reportes_inbound.csv_por_partes(bq_client, tipo, desde, hasta, operacion, atencion)
     try:
         primera = next(partes)  # corre la consulta: si falla, se responde el error y no un archivo roto
     except Exception as e:
         logger.exception("Error generando el reporte inbound")
         return jsonify({"success": False, "message": str(e)}), 500
-    nombre = f"inbound_{tipo}_{desde:%Y%m%d}_{hasta:%Y%m%d}.csv"
+    nombre = f"inbound_{tipo}_{atencion}_{desde:%Y%m%d}_{hasta:%Y%m%d}.csv"
     log_activity(f"📥 Reporte inbound {reportes_inbound.REPORTES[tipo]['titulo']} {desde} a {hasta} descargado")
     return Response((p.encode("utf-8") for p in chain([primera], partes)), mimetype="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
