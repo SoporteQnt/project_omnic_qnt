@@ -518,6 +518,7 @@
 
   // ========== TOAST ==========
   function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
     const area = document.getElementById('smsToastArea');
     const toast = document.createElement('div');
     toast.className = 'sms-toast ' + (type || 'info');

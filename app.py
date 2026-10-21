@@ -50,6 +50,17 @@ from backend import (
 # todas las rutas desde un solo lugar (ver usuarios.py).
 import usuarios
 usuarios.instalar(app)
+
+
+@app.route("/api/registro/aviso-pantalla", methods=["POST"])
+def registro_aviso_pantalla():
+    """Avisos de advertencia o error que una pantalla le mostró a la persona (showToast):
+    quedan en logs/ con quién y en qué página, aunque la pantalla no haya llamado al servidor."""
+    datos = request.get_json(silent=True) or {}
+    registro_logs.registrar_aviso_pantalla(
+        usuario=registro_logs.usuario_sesion(), pagina=str(datos.get("pagina") or ""),
+        mensaje=str(datos.get("mensaje") or ""), tipo=str(datos.get("tipo") or "warning")[:10])
+    return ("", 204)
 # Usuarios compartidos entre PC (tabla Temporal.Omnic_Usuarios): al arrancar y cada minuto.
 import usuarios_bq
 from apscheduler.triggers.date import DateTrigger as _DateTriggerUsuarios

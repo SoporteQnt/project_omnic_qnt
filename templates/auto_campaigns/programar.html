@@ -225,6 +225,7 @@
   // TOAST
   // ══════════════════════════════════════════════════════════════════
   function showToast(message, type = 'info') {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
     const area = $('smsToastArea');
     if (!area) return;
     const icons = {

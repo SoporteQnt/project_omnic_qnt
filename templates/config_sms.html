@@ -668,6 +668,7 @@
   }
 
   function showToast(message, type = 'info', duration = 6000) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
     const area = document.getElementById('smsToastArea');
     const iconMap = {
       success: 'fa-check-circle', danger: 'fa-exclamation-circle',

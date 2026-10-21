@@ -400,6 +400,7 @@
 
   // ---------- utilidades ----------
   function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
     const toast = document.createElement('div');
     toast.className = 'sms-toast ' + (type || 'info');
     toast.innerHTML = '<span class="icon"><i class="fas fa-info-circle"></i></span><div class="content"></div>' +

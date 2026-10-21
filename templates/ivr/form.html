@@ -561,6 +561,7 @@
   function soloCrear() { return !modoExistente() && !firmaBase(); }
 
   function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
     const area = document.getElementById('smsToastArea');
     const icons = { success: 'fa-check-circle', danger: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
     const toast = document.createElement('div');
@@ -823,7 +824,13 @@
       const invalido = Array.from(document.querySelectorAll('#boxNueva input[data-campo]'))
         .filter(el => !programar || !['DiaInicio', 'DiaFinal', 'HoraInicio'].includes(el.dataset.campo))
         .find(el => !el.checkValidity());
-      if (invalido) { invalido.reportValidity(); return null; }
+      if (invalido) {
+        // Si el campo está en un paso oculto el navegador no muestra nada: se avisa con su nombre.
+        const nombreCampo = invalido.closest('.form-group, .mb-3, div')?.querySelector('label')?.textContent?.trim() || invalido.dataset.campo;
+        showToast(`Revisa el campo "${nombreCampo}": ${invalido.validationMessage || 'falta o no es válido'}`, 'warning');
+        invalido.reportValidity();
+        return null;
+      }
       document.querySelectorAll('#boxNueva [data-campo]').forEach(el => {
         campos[el.dataset.campo] = el.type === 'checkbox' ? (el.checked ? 'on' : '') : el.value;
       });
