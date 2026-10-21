@@ -1,0 +1,639 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Tablero WhatsApp{% endblock %}
+{% block page_title %}Tablero WhatsApp{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Conversaciones, acuerdos y recaudo del canal WhatsApp (TeleAmigo) · <span id="actualizado">cargando datos…</span></small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Tablero WhatsApp</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+/* Tablero WhatsApp (copia del de robots): colores de la app (qntkubo.css) + paleta de gráficos validada. */
+/* Variables locales traducidas a los tokens de Omnic; series = paleta de gráficas de Omnic
+   (la misma de Performance: azul Omnic, naranja, aguamarina). */
+.tr {
+  --ink: var(--text); --ink-2: var(--text-2); --ink-3: var(--text-3); --line: var(--border);
+  --accent: var(--primary-600); --accent-ink: var(--primary-700);
+  --s1: #007FBC; --s2: #eb6834; --s3: #1baf7a;
+  --seq-0: #e6eef8; --seq-1: #b7d3f6; --seq-2: #86b6ef; --seq-3: #5598e7; --seq-4: #2a78d6; --seq-5: #1c5cab; --seq-6: #104281;
+  --good: var(--success-fg); --warning: var(--warning-fg); --serious: #C4320A; --critical: var(--danger-fg);
+  --good-bg: var(--success-bg); --critical-bg: var(--danger-bg); --rec-ink: var(--success-fg);
+  --font-display: inherit;
+  --font-body: inherit; --radius: var(--r-md);
+}
+.tr .tr-estado { padding: 24px 0; color: var(--ink-2); }
+.tr .tr-acciones { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.tr .tr-embudo-estado { font-size: 12px; color: var(--ink-3); padding-bottom: 8px; }
+.tr .tr-acciones button[disabled] { opacity: .7; cursor: progress; }
+.tr * { box-sizing: border-box; }
+.tr { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: var(--fs-md); line-height: 1.45; }
+.tr .wrap { margin: 0; padding-inline: 20px; padding-block: 0 40px; }
+.tr h1, .tr h2, .tr h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
+.tr .num { font-variant-numeric: tabular-nums; }
+.tr .top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+.tr .top-inner { margin: 0; padding: 14px 20px 0; display: grid; gap: 12px; }
+.tr .title-row { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; }
+.tr .brand { display: grid; gap: 2px; }
+.tr .brand h1 { font-size: 28px; font-weight: 700; letter-spacing: .2px; }
+.tr .brand p { margin: 0; color: var(--ink-3); font-size: 12.5px; }
+.tr .filters { display: flex; flex-wrap: wrap; gap: 10px; }
+.tr .filter { display: grid; gap: 3px; }
+.tr .filter label { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--ink-2); font-weight: var(--fw-medium); margin: 0; }
+.tr .filter select { font: inherit; height: var(--control-h); padding: 0 30px 0 var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); min-width: 170px; }
+.tr .filter select:focus-visible, .tr .tab:focus-visible, .tr th button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.tr .tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.tr .tab { font-family: var(--font-body); font-weight: var(--fw-semibold); font-size: var(--fs-md); color: var(--ink-2); background: none; border: 0; padding: var(--sp-2) var(--sp-3) 10px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+.tr .tab:hover { color: var(--ink); }
+.tr .tab[aria-selected="true"] { color: var(--acento-texto); border-bottom-color: var(--acento); }
+.tr .page { display: grid; gap: 16px; padding-top: 18px; }
+.tr .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; align-items: baseline; }
+.tr .page-head h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-bold); }
+.tr .page-head p { margin: 0; color: var(--ink-2); max-width: 70ch; }
+.tr .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.tr .c3 { grid-column: span 3; }
+.tr .c4 { grid-column: span 4; }
+.tr .c5 { grid-column: span 5; }
+.tr .c6 { grid-column: span 6; }
+.tr .c7 { grid-column: span 7; }
+.tr .c8 { grid-column: span 8; }
+.tr .c12 { grid-column: span 12; }
+@media (max-width: 1100px) {
+.tr .c3 { grid-column: span 6; }
+.tr .c4, .tr .c5, .tr .c7, .tr .c8 { grid-column: span 12; }
+.tr .c6 { grid-column: span 12; }
+}
+@media (max-width: 560px) {
+.tr .c3 { grid-column: span 12; }
+}
+.tr .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-4); display: grid; gap: var(--sp-3); min-width: 0; align-content: start; }
+.tr .panel h3 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-semibold); }
+.tr .panel .sub { color: var(--ink-2); font-size: var(--fs-sm); margin: calc(-1 * var(--sp-2)) 0 0; }
+.tr .kpi { display: grid; gap: 4px; }
+.tr .kpi .lbl { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--ink-2); font-weight: var(--fw-medium); }
+.tr .kpi .val { font-family: var(--font-display); font-size: var(--fs-kpi); line-height: var(--lh-kpi); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; }
+.tr .kpi .foot { display: flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-xs); color: var(--ink-3); flex-wrap: wrap; }
+.tr .delta { display: inline-flex; align-items: center; gap: 3px; font-weight: var(--fw-semibold); font-size: var(--fs-xs); padding: 1px 6px; border-radius: var(--r-sm); }
+.tr .delta.up { color: var(--good); background: var(--good-bg); }
+.tr .delta.down { color: var(--critical); background: var(--critical-bg); }
+.tr .delta.flat { color: var(--ink-2); background: var(--surface-2); }
+.tr .kpi.hero { box-shadow: inset 0 3px 0 var(--acento); }
+.tr .kpi.hero .val { font-size: 36px; line-height: 40px; color: var(--acento-texto); }
+.tr .kpi.hero.recaudo { box-shadow: inset 0 3px 0 var(--s3); }
+.tr .kpi.hero.recaudo .val { color: var(--rec-ink); }
+.tr .lab-val { fill: var(--ink-2); font-size: 10px; font-weight: 600; font-family: var(--font-body); font-variant-numeric: tabular-nums; }
+.tr .kpi.hero .lbl { font-size: var(--fs-sm); color: var(--ink-2); }
+.tr .kpi.hero .foot { font-size: var(--fs-sm); color: var(--ink-2); }
+.tr .hero-sub { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13.5px; color: var(--ink-2); }
+.tr .hero-sub b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tr .filter input[type=date] { font: inherit; height: var(--control-h); padding: 0 var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); }
+.tr .filter input:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.tr .peso { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: baseline; }
+.tr .peso .big { font-family: var(--font-display); font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tr svg { display: block; max-width: 100%; overflow: visible; }
+.tr .axis text, .tr .lab { fill: var(--ink-3); font-size: 11px; font-family: var(--font-body); }
+.tr .lab-strong { fill: var(--ink); font-size: 11.5px; font-weight: 600; font-family: var(--font-body); }
+.tr .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.tr .grid-line { stroke: var(--line); stroke-width: 1; }
+.tr .base-line { stroke: var(--ink-3); stroke-width: 1; }
+.tr .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--ink-2); }
+.tr .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.tr .chart-scroll { overflow-x: auto; }
+.tr .hit { fill: transparent; cursor: default; }
+.tr .tip { position: fixed; z-index: 20; pointer-events: none; background: var(--n-900); color: #FFFFFF; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.4; max-width: 280px; box-shadow: var(--shadow-md); }
+.tr .tip b { font-weight: 600; }
+.tr .tbl-wrap { overflow-x: auto; }
+.tr table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.tr th { text-align: right; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--ink-2); font-weight: var(--fw-semibold); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); background: var(--surface-2); white-space: nowrap; height: auto; }
+.tr th:first-child, .tr td:first-child { text-align: left; }
+.tr th button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-transform: inherit; letter-spacing: inherit; }
+.tr th button[aria-sort] { color: var(--accent-ink); }
+.tr td { text-align: right; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); white-space: nowrap; height: auto; }
+.tr tr:hover td { background: var(--surface-2); }
+.tr td.name { font-weight: 500; white-space: normal; min-width: 180px; }
+.tr .bar-cell { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.tr .bar-cell span.b { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; background: var(--s1); }
+.tr .pill { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 2px var(--sp-2); border-radius: var(--r-sm); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.tr .pill.good { color: var(--good); background: var(--good-bg); }
+.tr .pill.warn { color: var(--warning-fg); background: var(--warning-bg); }
+.tr .pill.crit { color: var(--critical); background: var(--critical-bg); }
+.tr .funnel { display: grid; gap: 8px; }
+.tr .f-row { display: grid; grid-template-columns: 170px minmax(0, 1fr) 118px 118px; gap: 12px; align-items: center; }
+.tr .f-head { font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-semibold); }
+.tr .f-cell { display: grid; gap: 2px; justify-items: end; text-align: right; }
+.tr .f-cell .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tr .pp { font-size: var(--fs-xs); font-weight: var(--fw-semibold); padding: 1px 6px; border-radius: var(--r-sm); white-space: nowrap; }
+.tr .pp.up { color: var(--good); background: var(--good-bg); }
+.tr .pp.down { color: var(--critical); background: var(--critical-bg); }
+.tr .pp.flat { color: var(--ink-2); background: var(--surface-2); }
+.tr .f-row .n { font-weight: 500; }
+.tr .f-bar { height: 30px; background: var(--surface-2); border-radius: 4px; position: relative; }
+.tr .f-bar span { position: absolute; inset: 0 auto 0 0; background: var(--s1); border-radius: 4px; min-width: 2px; }
+.tr .f-bar em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-style: normal; font-weight: 600; font-size: 13px; color: var(--ink); mix-blend-mode: normal; }
+.tr .f-rate { text-align: right; color: var(--ink-2); font-size: 12.5px; }
+@media (max-width: 760px) {
+.tr .f-row { grid-template-columns: 110px minmax(0, 1fr) 96px; }
+.tr .f-row > :nth-child(4) { display: none; }
+}
+.tr .alerts { display: grid; gap: 10px; }
+.tr .alert { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 14px; align-items: start; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); border-left-width: 4px; }
+.tr .alert.crit { border-left-color: var(--critical); }
+.tr .alert.warn { border-left-color: var(--warning); }
+.tr .alert.good { border-left-color: var(--good); }
+.tr .alert h4 { margin: 0 0 2px; font-size: 14px; }
+.tr .alert p { margin: 0; color: var(--ink-2); }
+.tr .rule { font-size: 12px; color: var(--ink-3); margin-top: 4px !important; }
+.tr .note { font-size: 12.5px; color: var(--ink-3); }
+.tr .heat { display: grid; gap: 2px; }
+.tr .footer { color: var(--ink-3); font-size: 12px; padding-top: 6px; }
+.tr tr.total td { border-top: 1px solid var(--border-strong); background: var(--surface-2); font-weight: var(--fw-bold); }
+.tr .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; }
+.tr .seg button { font-family: var(--font-body); font-weight: var(--fw-medium); font-size: var(--fs-sm); height: var(--control-h-sm); padding: 0 var(--sp-3); background: var(--surface); color: var(--ink-2); border: 0; border-right: 1px solid var(--line); cursor: pointer; }
+.tr .seg button:last-child { border-right: 0; }
+.tr .seg button[aria-pressed="true"] { background: var(--primary-50); color: var(--primary-600); font-weight: var(--fw-semibold); }
+.tr .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tr td .delta { margin-left: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+.tr .f-bar span, .tr .bar-cell span.b { transition: width .35s ease; }
+}
+/* Ajustes a la app: van al final para ganarle a las reglas del diseño original. */
+.tr .top { position: static; background: transparent; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.tr .top-inner { max-width: none; margin: 0; padding: 0; }
+.tr .wrap { max-width: none; margin: 0; padding-inline: 0; }
+.tr .panel { border-radius: var(--r-md); }
+.tr .panel:not(.kpi) { box-shadow: none; }
+.tr .panel.kpi:not(.hero) { box-shadow: inset 0 3px 0 var(--acento); }
+</style>
+{% endblock %}
+
+{% block content %}
+{# Propuesta inicial 21/10/2026, misma forma que el Tablero de Robot. Fuente:
+   /api/whatsapp/tablero/datos (whatsapp_tablero.py), cacheada en memoria y en disco. #}
+<div class="tr">
+  <div class="top">
+    <div class="top-inner">
+      <div class="title-row">
+        <div class="filters">
+        <div class="filter"><label for="f-mes">Periodo</label><select id="f-mes"></select></div>
+        <div class="filter"><label for="f-desde">Desde</label><input type="date" id="f-desde"></div>
+        <div class="filter"><label for="f-hasta">Hasta</label><input type="date" id="f-hasta"></div>
+        <div class="filter"><label for="f-op">Operación</label><select id="f-op"><option value="">Todas</option></select></div>
+        <div class="tr-acciones"><button type="button" class="btn btn-outline-secondary btn-sm" id="wa-refrescar" title="Vuelve a leer BigQuery (tarda cerca de 1 minuto)">Actualizar datos</button><span id="wa-estado" class="tr-embudo-estado"></span></div>
+        </div>
+      </div>
+      <div class="tabs" role="tablist" id="tabs"></div>
+    </div>
+  </div>
+  <main class="wrap" id="app"><p class="tr-estado">Cargando datos de BigQuery… la primera vez del día tarda cerca de 1 minuto.</p></main>
+  <div class="tip" id="tip" hidden></div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let DATOS = null;
+function iniciar() {
+/* ---------- utilidades ---------- */
+const NOMBRE_MES = ['', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const MES_LARGO = m => NOMBRE_MES[+m.slice(5, 7)] + ' ' + m.slice(0, 4);
+const MES_CORTO = m => ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'][+m.slice(5, 7)] + ' ' + m.slice(2, 4);
+const DIAS = ['', 'Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const nf = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : n.toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d });
+const money = n => (n == null || !isFinite(n)) ? '–' : '$' + nf(n);
+const moneyM = n => (n == null || !isFinite(n)) ? '–' : (Math.abs(n) >= 1e6 ? '$' + nf(n / 1e6, 1) + ' M' : money(n));
+const pct = (n, d = 1) => (n == null || !isFinite(n)) ? '–' : nf(n * 100, d) + '%';
+const minutos = n => (n == null || !isFinite(n)) ? '–' : n >= 60 ? nf(n / 60, 1) + ' h' : nf(n) + ' min';
+const div = (a, b) => b ? a / b : null;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const linea = l => l && l.length === 12 ? `+${l.slice(0, 2)} ${l.slice(2, 5)} ${l.slice(5, 8)} ${l.slice(8)}` : (l || '–');
+const R = DATOS.reglas || { dias_acuerdo: 7, dias_recaudo: 30, dias_sms: 3 };
+/* Las tablas llegan compactas: {c: columnas, r: filas como listas} */
+const expandir = t => t && t.c ? t.r.map(r => Object.fromEntries(t.c.map((k, i) => [k, r[i]]))) : (t || []);
+for (const k of ['dia', 'operador', 'origen', 'linea', 'asesor', 'hora', 'contexto']) DATOS[k] = expandir(DATOS[k]);
+const CAMPOS = ['cv', 'ce', 'ca', 'cb', 'sr', 'ms', 'me', 'mb', 'ma', 'a', 'va', 'cre', 're', 'trs', 'trn', 'sc', 'ta', 'sw', 'swc', 'iv', 'cl'];
+function suma(rows) { const t = Object.fromEntries(CAMPOS.map(k => [k, 0])); for (const r of rows) for (const k of CAMPOS) t[k] += +r[k] || 0; return t; }
+/* ce − cb − sr = el cliente escribió y le respondió un asesor */
+function metr(t) {
+  const cr = t.ce - t.cb - t.sr;
+  return { ...t, cr, pctEscribio: div(t.ce, t.cv), pctAsesor: div(cr, t.ce), pctBot: div(t.cb, t.ce), pctSinResp: div(t.sr, t.ce),
+    acu100: div(t.a * 100, t.ce), ticket: div(t.va, t.a), tr: div(t.trs, t.trn), peso: div(t.a, t.ta), recPct: div(t.re, t.va),
+    msgsConv: div(t.ms, t.cv), pctSinCliente: div(t.sc, t.cv), pctPago: div(t.cre, t.a) };
+}
+const mesDe = f => f.slice(0, 7);
+
+/* ---------- estado ---------- */
+const fechas = [...new Set(DATOS.dia.map(r => r.f))].sort();
+const MIN = fechas[0], MAX = fechas[fechas.length - 1];
+const meses = [...new Set(fechas.map(mesDe))].sort();
+const OPS = [...new Set(DATOS.dia.map(r => r.g))].sort((a, b) => a === 'SIN OPERACIÓN' ? 1 : b === 'SIN OPERACIÓN' ? -1 : a.localeCompare(b));
+const iso = d => d.toISOString().slice(0, 10);
+const sumaDias = (f, n) => { const d = new Date(f + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
+const finMes = m => { const [a, mm] = m.split('-').map(Number); return iso(new Date(Date.UTC(a, mm, 0, 12))); };
+const diaSemana = f => new Date(f + 'T12:00:00Z').getUTCDay() + 1;  /* 1 = domingo, como BigQuery */
+const PRESETS = [...meses.slice().reverse().map(m => [m, MES_LARGO(m), m + '-01', finMes(m)]), ['u7', 'Últimos 7 días', sumaDias(MAX, -6), MAX],
+  ['u30', 'Últimos 30 días', sumaDias(MAX, -29), MAX], ['todo', `${MES_LARGO(meses[0])} a hoy`, MIN, MAX]];
+/* Por defecto, el último mes completo */
+const mesDefecto = meses.length > 1 ? meses[meses.length - 2] : meses[0];
+const state = { preset: mesDefecto, desde: mesDefecto + '-01', hasta: finMes(mesDefecto), op: '', page: 'resumen' };
+try { Object.assign(state, JSON.parse(localStorage.getItem('tablero-whatsapp') || '{}')); } catch (e) {}
+const guardar = () => { try { localStorage.setItem('tablero-whatsapp', JSON.stringify(state)); } catch (e) {} };
+const enRango = (r, d, h) => r.f >= d && r.f <= h && (!state.op || r.g === state.op);
+const filtra = (rows, d = state.desde, h = state.hasta) => rows.filter(r => enRango(r, d, h));
+const rangoAnterior = () => { const n = Math.round((new Date(state.hasta) - new Date(state.desde)) / 864e5) + 1; return [sumaDias(state.desde, -n), sumaDias(state.desde, -1)]; };
+const diasCon = rows => new Set(rows.filter(r => r.cv > 0).map(r => r.f)).size;
+/* Totales del periodo: conversaciones + contexto (acuerdos de la empresa y alimentadores) */
+const total = (d = state.desde, h = state.hasta) => { const rs = filtra(DATOS.dia, d, h); return rs.length || filtra(DATOS.contexto, d, h).length ? metr(suma([...rs, ...filtra(DATOS.contexto, d, h)])) : null; };
+
+/* ---------- tooltip ---------- */
+const tip = document.getElementById('tip');
+function bindTips(root) {
+  root.querySelectorAll('[data-tip]').forEach(el => {
+    el.addEventListener('mousemove', e => { tip.innerHTML = el.dataset.tip; tip.hidden = false;
+      const w = tip.offsetWidth, h = tip.offsetHeight; let l = e.clientX + 14, t = e.clientY + 14;
+      if (l + w > innerWidth - 8) l = e.clientX - w - 14; if (t + h > innerHeight - 8) t = e.clientY - h - 14;
+      tip.style.left = l + 'px'; tip.style.top = t + 'px'; });
+    el.addEventListener('mouseleave', () => { tip.hidden = true; });
+  });
+}
+
+/* ---------- componentes ---------- */
+function deltaHTML(actual, previo, mejorSiSube = true, esTasa = false) {
+  if (actual == null || previo == null || !previo) return '<span class="delta flat">sin comparación</span>';
+  const d = actual / previo - 1;
+  if (Math.abs(d) < 0.005) return '<span class="delta flat">= vs periodo ant.</span>';
+  const bueno = (d > 0) === mejorSiSube;
+  return `<span class="delta ${bueno ? 'up' : 'down'}" title="${esTasa ? 'Cambio de la tasa' : 'Cambio del promedio por día con conversaciones'} frente al periodo anterior de igual duración">${d > 0 ? '▲' : '▼'} ${nf(Math.abs(d) * 100, 1)}%</span><span>vs periodo ant.</span>`;
+}
+const sinTexto = h => h.replace(/<span>vs periodo ant\.<\/span>/, '');
+function ppHTML(act, prev, mejorSiSube = true) {
+  if (act == null || prev == null) return '<span class="pp flat">sin comparación</span>';
+  const d = (act - prev) * 100;
+  if (Math.abs(d) < 0.005) return '<span class="pp flat">= vs ant.</span>';
+  const bueno = (d > 0) === mejorSiSube; const dec = Math.abs(d) < 0.1 ? 2 : 1;
+  return `<span class="pp ${bueno ? 'up' : 'down'}" title="Cambio de la tasa frente al periodo anterior, en puntos porcentuales">${d > 0 ? '▲' : '▼'} ${nf(Math.abs(d), dec)} pp</span>`;
+}
+function volHTML(act, dA, prev, dP) {
+  if (!prev || !dA || !dP) return '<span class="pp flat">sin comparación</span>';
+  const d = (act / dA) / (prev / dP) - 1;
+  if (Math.abs(d) < 0.005) return '<span class="pp flat">= vs ant.</span>';
+  return `<span class="pp ${d > 0 ? 'up' : 'down'}" title="Cambio del promedio diario frente al periodo anterior">${d > 0 ? '▲' : '▼'} ${nf(Math.abs(d) * 100, 1)}%</span>`;
+}
+function kpi(lbl, val, delta, extra = '') {
+  return `<div class="panel kpi c3"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="foot">${delta}${extra ? `<span>${extra}</span>` : ''}</div></div>`;
+}
+const corto = v => !v ? '' : v >= 1e6 ? nf(v / 1e6, v >= 1e7 ? 0 : 1) + ' M' : v >= 1e4 ? nf(v / 1e3) + ' mil' : nf(v);
+function niceStep(max) { if (!(max > 0) || !isFinite(max)) return 1; const raw = max / 4; const p = Math.pow(10, Math.floor(Math.log10(raw))); const n = raw / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p; }
+function fechaLarga(f) { const d = new Date(f + 'T12:00:00'); return d.toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short' }); }
+const axM = (v, ax) => ax ? (v >= 1e6 ? nf(v / 1e6, 1) + ' M' : v >= 1e3 ? nf(v / 1e3) + ' mil' : nf(v)) : money(v);
+
+/* Barras verticales por día (una serie) */
+function barrasDia(rows, campo, fmt, titulo, color = 'var(--s1)') {
+  const W = 620, H = 220, P = { l: 52, r: 10, t: 22, b: 26 };
+  if (!rows.length) return '<p class="note">Sin datos en el periodo.</p>';
+  const etiquetas = rows.length <= 31; const iMax = rows.reduce((m, r, i) => r[campo] > rows[m][campo] ? i : m, 0);
+  const max = Math.max(1, ...rows.map(r => r[campo] || 0));
+  const paso = niceStep(max); const top = Math.ceil(max / paso) * paso;
+  const bw = (W - P.l - P.r) / Math.max(rows.length, 1); const y = v => P.t + (H - P.t - P.b) * (1 - v / top);
+  let g = '';
+  for (let v = 0; v <= top + 1e-9; v += paso) g += `<line class="grid-line" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text class="lab" x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, true)}</text>`;
+  rows.forEach((r, i) => {
+    const v = r[campo] || 0; const x0 = P.l + i * bw + 1, w = Math.max(bw - 2, 1), h = (H - P.t - P.b) * (v / top);
+    if (h > 0) g += `<path d="M${x0},${P.t + (H - P.t - P.b)} v${-Math.max(h - 4, 0)} q0,-4 4,-4 h${Math.max(w - 8, 0)} q4,0 4,4 v${Math.max(h - 4, 0)} z" fill="${color}"/>`;
+    if (v > 0 && (etiquetas || i === iMax)) g += `<text class="lab-val" x="${x0 + w / 2}" y="${P.t + (H - P.t - P.b) - h - 4}" text-anchor="middle">${corto(v)}</text>`;
+    g += `<rect class="hit" x="${x0 - 1}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}" data-tip="<b>${esc(fechaLarga(r.f))}</b><br>${esc(titulo)}: ${esc(fmt(v))}<br>Conversaciones: ${nf(r.cv)}"/>`;
+    const d = +r.f.slice(8, 10);
+    if (rows.length <= 12 || d === 1 || d % 5 === 0) g += `<text class="lab" x="${x0 + w / 2}" y="${H - 8}" text-anchor="middle">${d}</text>`;
+  });
+  g += `<line class="base-line" x1="${P.l}" x2="${W - P.r}" y1="${P.t + (H - P.t - P.b)}" y2="${P.t + (H - P.t - P.b)}"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(titulo)} por día">${g}</svg>`;
+}
+/* Barras por mes (una serie). El mes en curso va más claro y marcado. */
+function barrasMes(rows, campo, titulo, color, fmtTip, fmtEje = v => corto(v) || 0) {
+  const W = 620, H = 220, P = { l: 52, r: 10, t: 22, b: 26 };
+  const max = Math.max(1e-9, ...rows.map(r => r[campo] || 0)); const paso = niceStep(max); const top = Math.ceil(max / paso) * paso;
+  const bw = (W - P.l - P.r) / Math.max(rows.length, 1); const y = v => P.t + (H - P.t - P.b) * (1 - v / top); const base = P.t + (H - P.t - P.b);
+  let g = '';
+  for (let v = 0; v <= top + 1e-9; v += paso) g += `<line class="grid-line" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text class="lab" x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmtEje(v)}</text>`;
+  rows.forEach((r, i) => {
+    const v = r[campo] || 0; const w = Math.min(bw * 0.62, 64); const x0 = P.l + i * bw + (bw - w) / 2; const h = base - y(v);
+    if (h > 0) g += `<path d="M${x0},${base} v${-Math.max(h - 4, 0)} q0,-4 4,-4 h${Math.max(w - 8, 0)} q4,0 4,4 v${Math.max(h - 4, 0)} z" fill="${color}" fill-opacity="${r.enCurso ? .45 : 1}"/>`;
+    if (v > 0) g += `<text class="lab-val" x="${x0 + w / 2}" y="${base - h - 5}" text-anchor="middle">${esc(fmtTip(v, true))}</text>`;
+    g += `<text class="lab" x="${x0 + w / 2}" y="${H - 8}" text-anchor="middle">${MES_CORTO(r.m)}${r.enCurso ? '*' : ''}</text>`;
+    g += `<rect class="hit" x="${P.l + i * bw}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}" data-tip="<b>${esc(MES_LARGO(r.m))}${r.enCurso ? ' (en curso)' : ''}</b><br>${esc(titulo)}: ${esc(fmtTip(v))}<br>${nf(r.dias)} días con conversaciones"/>`;
+  });
+  g += `<line class="base-line" x1="${P.l}" x2="${W - P.r}" y1="${base}" y2="${base}"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(titulo)} por mes">${g}</svg>`;
+}
+function tablaSimple(rows, cols) {
+  return `<div class="tbl-wrap"><table><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cols.map(c => `<td class="${c[2] || ''}">${c[1](r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+/* Tabla ordenable: cols = [clave, título, formato]; orden = {k, dir} guardado por tabla */
+const ORDEN = {};
+function tablaOrden(id, rows, cols, def) {
+  const o = ORDEN[id] ||= def;
+  const ord = [...rows].sort((a, b) => { const x = a[o.k], y = b[o.k]; return (x == null) - (y == null) || ((x > y ? 1 : x < y ? -1 : 0) * o.dir * (typeof x === 'string' ? -1 : 1)); });
+  return `<div class="tbl-wrap"><table><thead><tr>${cols.map(([k, l]) => `<th><button data-tabla="${id}" data-sort="${k}" ${o.k === k ? `aria-sort="${o.dir < 0 ? 'descending' : 'ascending'}"` : ''}>${l}${o.k === k ? (o.dir < 0 ? ' ↓' : ' ↑') : ''}</button></th>`).join('')}</tr></thead>
+    <tbody>${ord.map(r => `<tr>${cols.map(([k, , f], i) => `<td class="${i === 0 ? 'name' : ''}">${f(r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+const barra = (v, max, txt, color = 'var(--s1)') => `<span class="bar-cell"><span class="b" style="width:${max ? 60 * (v || 0) / max : 0}px;background:${color}"></span><b>${txt}</b></span>`;
+
+/* Serie por día (filtrada) sumando operaciones y el contexto del día */
+function serieDia() {
+  const por = {};
+  for (const r of [...filtra(DATOS.dia), ...filtra(DATOS.contexto)]) (por[r.f] ||= []).push(r);
+  return Object.keys(por).sort().map(f => ({ f, ...metr(suma(por[f])) }));
+}
+/* Agrupa un corte por una columna (k) en el periodo, con el periodo anterior al lado */
+function porClave(rows, k, d = state.desde, h = state.hasta) {
+  const g = {}; for (const r of filtra(rows, d, h)) (g[r[k]] ||= []).push(r);
+  return Object.fromEntries(Object.entries(g).map(([n, rs]) => [n, metr(suma(rs))]));
+}
+
+/* ---------- páginas ---------- */
+const PAGES = [['resumen', 'Resumen'], ['meses', 'Mes a mes'], ['embudo', 'Embudo y origen'], ['operacion', 'Por operación'],
+  ['asesores', 'Asesores y líneas'], ['donde', '¿Cuándo funciona?'], ['alertas', 'Alertas']];
+
+function pResumen() {
+  const t = total(); if (!t) return '<div class="panel"><p>Sin conversaciones en este periodo.</p></div>';
+  const [pd, ph] = rangoAnterior(); const p = total(pd, ph);
+  const dA = diasCon(filtra(DATOS.dia)), dP = diasCon(filtra(DATOS.dia, pd, ph));
+  const prom = (v, d) => d ? v / d : null;
+  const dl = (k, up = true) => p ? deltaHTML(prom(t[k], dA), prom(p[k], dP), up) : deltaHTML(null, null);
+  const dr = (k, up = true) => p ? deltaHTML(t[k], p[k], up, true) : deltaHTML(null, null);
+  const serie = serieDia();
+  const hero = (cls, lbl, val, delta, sub) => `<div class="panel kpi hero c3 ${cls}"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="foot">${delta}</div><div class="hero-sub">${sub}</div></div>`;
+  return `
+  <div class="page-head"><h2>Resumen del periodo</h2><p>Cuántos clientes hablaron con QNT por WhatsApp, cuántos terminaron en acuerdo y lo que ya pagaron. Una conversación es un cliente en un día. Los totales se comparan por promedio diario contra el periodo anterior de la misma duración.</p></div>
+  <div class="grid franja-kpis">
+    ${hero('', 'Conversaciones', nf(t.cv), dl('cv'), `<span><b>${pct(t.pctEscribio, 0)}</b> con mensaje del cliente</span><span><b>${nf(t.msgsConv, 1)}</b> mensajes c/u</span>`)}
+    ${hero('', 'Acuerdos con WhatsApp', nf(t.a), dl('a'), `<span><b>${nf(t.acu100, 1)}</b> por cada 100 conversaciones del cliente</span>`)}
+    ${hero('recaudo', 'Valor de los acuerdos', moneyM(t.va), dl('va'), `<span><b>${pct(t.peso, 0)}</b> de los acuerdos de la empresa</span>`)}
+    ${hero('recaudo', 'Valor recaudado', moneyM(t.re), dl('re'), `<span><b>${nf(t.cre)}</b> clientes pagaron · <b>${pct(t.recPct, 0)}</b> del valor</span>`)}
+  </div>
+  <div class="grid">
+    <div class="panel c6"><h3>Conversaciones por día</h3><p class="sub">Clientes distintos con al menos un mensaje ese día</p>${barrasDia(serie, 'cv', v => nf(v), 'Conversaciones')}</div>
+    <div class="panel c6"><h3>Acuerdos por día de la conversación</h3><p class="sub">Acuerdos creados hasta ${R.dias_acuerdo} días después de que el cliente escribió</p>${barrasDia(serie, 'a', v => nf(v), 'Acuerdos')}</div>
+    <div class="panel c6"><h3>Mensajes por día</h3><p class="sub">Del cliente, del bot y de los asesores</p>${barrasDia(serie, 'ms', v => nf(v), 'Mensajes', 'var(--s2)')}</div>
+    <div class="panel c6"><h3>Valor recaudado por día de la conversación</h3><p class="sub">Pagos de esos clientes hasta ${R.dias_recaudo} días después del acuerdo. Los días recientes todavía están madurando.</p>${barrasDia(serie, 're', axM, 'Valor recaudado', 'var(--s3)')}</div>
+  </div>
+  <div class="grid">
+    ${kpi('Respondidas por un asesor', pct(t.pctAsesor), dr('pctAsesor'), `de las ${nf(t.ce)} en que escribió el cliente`)}
+    ${kpi('Primera respuesta del asesor', minutos(t.tr), dr('tr', false), 'promedio desde el primer mensaje del cliente')}
+    ${kpi('Sin ninguna respuesta', pct(t.pctSinResp), dr('pctSinResp', false), `${nf(t.sr)} conversaciones: ni bot ni asesor`)}
+    ${kpi('Sin cliente identificado', pct(t.pctSinCliente), dr('pctSinCliente', false), 'el celular no está en Salesforce')}
+  </div>
+  <div class="panel"><p class="note" style="margin:0"><b>Cómo se cuenta un acuerdo.</b> Salesforce no marca WhatsApp como canal del acuerdo (casi todos se cierran en una llamada). Aquí cuenta si el cliente escribió por WhatsApp en los ${R.dias_acuerdo} días antes de crearse el acuerdo; va a la última de esas conversaciones. Los mensajes que el asesor manda <b>después</b> del acuerdo no cuentan. Mide los acuerdos en los que WhatsApp participó, no que WhatsApp los cerró solo. La rentabilidad (costo por acuerdo) queda para la pestaña Gastos, cuando estén las tarifas del proveedor.</p></div>`;
+}
+
+let modoMes = 'total';
+function pMeses() {
+  const ult = meses[meses.length - 1];
+  const rows = meses.map(m => {
+    const rs = DATOS.mes.filter(r => r.m === m && (!state.op || r.g === state.op));
+    const dias = Math.max(0, ...rs.map(r => r.dias)); const t = metr(suma(rs));
+    const k = modoMes === 'dia' && dias ? 1 / dias : 1;
+    return { m, dias, enCurso: m === ult, raw: t, cv: t.cv * k, cl: t.cl, a: t.a * k, va: t.va * k, re: t.re * k, ms: t.ms * k,
+      acu100: t.acu100, peso: t.peso, pctAsesor: t.pctAsesor, tr: t.tr, ticket: t.ticket };
+  }).filter(r => r.raw.cv > 0);
+  const T = metr(suma(rows.map(r => r.raw)));
+  const titDia = modoMes === 'dia' ? ' por día' : '';
+  const fN = v => modoMes === 'dia' ? nf(v, 1) : nf(v);
+  const dv = (r, i, k, up = true) => i ? sinTexto(deltaHTML(r[k], rows[i - 1][k], up)) : '';
+  const pp = (r, i, k) => i ? ppHTML(r[k], rows[i - 1][k]) : '';
+  const tabla = `<div class="tbl-wrap"><table><thead><tr><th>Mes</th><th>Días</th><th>Clientes</th><th>Conversaciones</th><th>Mensajes</th><th>Respondidas por asesor</th><th>Primera respuesta</th><th>Acuerdos</th><th>Por 100 conv.</th><th>% acuerdos empresa</th><th>Valor acuerdos</th><th>Valor recaudado</th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr><td class="name">${esc(MES_LARGO(r.m))}${r.enCurso ? ' <span class="pill warn">en curso</span>' : ''}</td><td>${nf(r.dias)}</td><td>${nf(r.cl)}</td>
+      <td><b>${fN(r.cv)}</b>${dv(r, i, 'cv')}</td><td>${fN(r.ms)}</td><td>${pct(r.pctAsesor, 0)} ${pp(r, i, 'pctAsesor')}</td><td>${minutos(r.tr)}</td>
+      <td><b>${fN(r.a)}</b>${dv(r, i, 'a')}</td><td>${nf(r.acu100, 1)}</td><td>${pct(r.peso, 0)} ${pp(r, i, 'peso')}</td><td>${moneyM(r.va)}</td><td><b>${moneyM(r.re)}</b>${dv(r, i, 're')}</td></tr>`).join('')}
+    <tr class="total"><td class="name"><b>TOTAL</b></td><td></td><td></td><td><b>${nf(T.cv)}</b></td><td><b>${nf(T.ms)}</b></td><td><b>${pct(T.pctAsesor, 0)}</b></td><td><b>${minutos(T.tr)}</b></td>
+      <td><b>${nf(T.a)}</b></td><td><b>${nf(T.acu100, 1)}</b></td><td><b>${pct(T.peso, 0)}</b></td><td><b>${moneyM(T.va)}</b></td><td><b>${moneyM(T.re)}</b></td></tr>
+    </tbody></table></div>`;
+  return `
+  <div class="page-head"><h2>Mes a mes</h2><p>El canal completo, mes contra mes. Esta página no usa el filtro de fechas: muestra todos los meses. El filtro de operación sí aplica.</p></div>
+  <div class="panel" style="grid-template-columns:minmax(0,1fr) auto;align-items:center">
+    <p style="margin:0;color:var(--ink-2)">Compara <b>totales</b> para ver el tamaño de cada mes, o el <b>promedio por día con conversaciones</b> para comparar meses con distinta cantidad de días (y el mes en curso).</p>
+    <div class="seg" role="group" aria-label="Forma de comparar"><button data-modo="total" aria-pressed="${modoMes === 'total'}">Total del mes</button><button data-modo="dia" aria-pressed="${modoMes === 'dia'}">Promedio por día</button></div>
+  </div>
+  <div class="grid">
+    <div class="panel c6"><h3>Conversaciones${titDia}</h3>${barrasMes(rows, 'cv', 'Conversaciones' + titDia, 'var(--s1)', fN)}</div>
+    <div class="panel c6"><h3>Acuerdos con WhatsApp${titDia}</h3>${barrasMes(rows, 'a', 'Acuerdos' + titDia, 'var(--s1)', fN)}</div>
+    <div class="panel c6"><h3>% de los acuerdos de la empresa</h3><p class="sub">Acuerdos con WhatsApp ÷ todos los acuerdos creados en el mes</p>${barrasMes(rows, 'peso', '% de los acuerdos', 'var(--s2)', v => pct(v, 0), v => pct(v, 0))}</div>
+    <div class="panel c6"><h3>Valor recaudado${titDia}</h3>${barrasMes(rows, 're', 'Valor recaudado' + titDia, 'var(--s3)', (v, ax) => ax ? corto(v) : money(v))}</div>
+    <div class="panel c12"><h3>Todos los meses</h3><p class="sub">Variaciones contra el mes anterior. * Mes en curso: compáralo con el promedio por día.</p>${tabla}
+      <p class="note" style="margin:0">Clientes = clientes distintos del mes (no se suman entre meses). Desde el 1 de octubre de 2026 el registro de TeleAmigo trae muchos menos mensajes (unos 600 al día frente a 4.400 en septiembre): revisa la pestaña Alertas.</p></div>
+  </div>`;
+}
+
+function pEmbudo() {
+  const t = total(); if (!t) return '<div class="panel"><p>Sin conversaciones en este periodo.</p></div>';
+  const [pd, ph] = rangoAnterior(); const p = total(pd, ph);
+  const dA = diasCon(filtra(DATOS.dia)), dP = diasCon(filtra(DATOS.dia, pd, ph));
+  const claves = [['Conversaciones', 'cv'], ['El cliente escribió', 'ce'], ['Le respondió un asesor', 'cr'], ['Acuerdo', 'a'], ['Pagó', 'cre']];
+  const pdec = (a, b) => { const r = div(a, b); return r == null ? '–' : pct(r, r < 0.01 ? 2 : 1); };
+  const filas = claves.map(([n, k], i) => {
+    const v = t[k], prevK = i ? claves[i - 1][1] : null; const w = Math.max(Math.sqrt(v / (t.cv || 1)) * 100, 0.6);
+    const tasa = i ? div(v, t[prevK]) : null, tasaP = i && p ? div(p[k], p[prevK]) : null;
+    return `<div class="f-row"><div class="n">${n}</div>
+      <div class="f-bar" data-tip="<b>${n}</b><br>${nf(v)}${p ? ` · antes ${nf(p[k])}` : ''}${i ? `<br>${pdec(v, t[prevK])} del paso anterior` : ''}"><span style="width:${w}%"></span><em class="num">${nf(v)}</em></div>
+      <div class="f-cell"><span class="v">${nf(v)}</span>${p ? volHTML(v, dA, p[k], dP) : ''}</div>
+      <div class="f-cell">${i ? `<span class="v">${pdec(v, t[prevK])}</span>${p ? ppHTML(tasa, tasaP) : ''}` : '<span class="note">—</span>'}</div></div>`;
+  }).join('');
+  const oa = porClave(DATOS.origen, 'r'), op = porClave(DATOS.origen, 'r', pd, ph);
+  const orig = ['IVR triple vía', 'SMS WhatsApp', 'Directo', 'QNT escribió'].filter(n => oa[n]).map(n => ({ n, ...oa[n], prev: op[n] }));
+  const maxA = Math.max(1, ...orig.map(r => r.a));
+  const desc = { 'IVR triple vía': 'pidió WhatsApp en el IVR ese día o el anterior', 'SMS WhatsApp': `recibió un SMS con link de WhatsApp en los ${R.dias_sms} días antes`,
+    'Directo': 'escribió sin SMS ni IVR reciente', 'QNT escribió': 'el cliente no escribió ese día: solo mensajes del bot o del asesor' };
+  const tabla = tablaSimple(orig, [['Origen', r => `<b>${esc(r.n)}</b><br><span class="note">${esc(desc[r.n])}</span>`, 'name'], ['Conversaciones', r => `${nf(r.cv)} ${r.prev ? volHTML(r.cv, dA, r.prev.cv, dP) : ''}`],
+    ['% del total', r => pct(div(r.cv, t.cv), 0)], ['Respondidas por asesor', r => pct(r.pctAsesor, 0)], ['Acuerdos', r => barra(r.a, maxA, nf(r.a))],
+    ['Por 100 conv.', r => `${nf(r.acu100, 1)} ${r.prev && r.prev.acu100 != null ? sinTexto(deltaHTML(r.acu100, r.prev.acu100, true, true)) : ''}`], ['Valor acuerdos', r => moneyM(r.va)], ['Recaudo', r => moneyM(r.re)]]);
+  const sms = oa['SMS WhatsApp'] || { cv: 0, ce: 0, a: 0 }, ivr = oa['IVR triple vía'] || { cv: 0, ce: 0, a: 0 };
+  return `
+  <div class="page-head"><h2>Embudo y origen</h2><p>Dónde se pierde el cliente entre el primer mensaje y el pago, y de dónde llegan las conversaciones. Hoy no se cargan campañas de WhatsApp: el tráfico lo traen los SMS con link WS y el IVR triple vía.</p></div>
+  <div class="grid">
+    <div class="panel c12"><h3>Del mensaje al pago</h3><p class="sub">Volumen: variación del promedio diario. Tasa del paso: variación en puntos porcentuales (pp). Largo de la barra en escala de raíz para que los pasos pequeños se vean.</p>
+      <div class="funnel"><div class="f-row f-head"><div>Paso</div><div></div><div style="text-align:right">Volumen</div><div style="text-align:right">Tasa del paso</div></div>${filas}</div></div>
+    <div class="panel kpi c6"><div class="lbl">SMS con link de WhatsApp</div><div class="val">${nf(t.sw)}</div><div class="foot"><span>entregados a <b>${nf(t.swc)}</b> clientes-día · trajeron <b>${nf(sms.ce)}</b> conversaciones del cliente (${pct(div(sms.ce, t.swc), 2)}) y <b>${nf(sms.a)}</b> acuerdos</span></div></div>
+    <div class="panel kpi c6"><div class="lbl">IVR triple vía: pidieron WhatsApp</div><div class="val">${nf(t.iv)}</div><div class="foot"><span>clientes-día · <b>${nf(ivr.ce)}</b> escribieron (${pct(div(ivr.ce, t.iv), 0)}) y <b>${nf(ivr.a)}</b> acuerdos</span></div></div>
+    <div class="panel c12"><h3>Por origen de la conversación</h3><p class="sub">Si cumple varias, va al IVR primero y luego al SMS. Variaciones frente al periodo anterior.</p>${tabla}</div>
+  </div>`;
+}
+
+function filasOperacion(rows, k, d, h) {
+  const a = porClave(rows, k, d, h); const [pd, ph] = rangoAnterior(); const p = porClave(rows, k, pd, ph);
+  return Object.entries(a).map(([n, m]) => ({ n, ...m, prev: p[n] || null })).filter(r => r.cv > 0);
+}
+function pOperacion() {
+  const t = total(); if (!t) return '<div class="panel"><p>Sin conversaciones en este periodo.</p></div>';
+  /* Peso de WhatsApp en los acuerdos de cada operación: contexto por g */
+  const ctx = porClave(DATOS.contexto, 'g');
+  const ops = filasOperacion(DATOS.dia, 'g').map(r => ({ ...r, ta: (ctx[r.n] || {}).ta || 0, peso: div(r.a, (ctx[r.n] || {}).ta) }));
+  const maxA = Math.max(1, ...ops.map(r => r.acu100 || 0));
+  const dA = diasCon(filtra(DATOS.dia)); const [pd, ph] = rangoAnterior(); const dP = diasCon(filtra(DATOS.dia, pd, ph));
+  const cols = [
+    ['n', 'Operación', r => esc(r.n)],
+    ['cv', 'Conversaciones', r => `${nf(r.cv)} ${r.prev ? volHTML(r.cv, dA, r.prev.cv, dP) : ''}`],
+    ['pctEscribio', 'Escribió el cliente', r => pct(r.pctEscribio, 0)],
+    ['pctAsesor', 'Respondidas por asesor', r => `${pct(r.pctAsesor, 0)} ${r.prev ? ppHTML(r.pctAsesor, r.prev.pctAsesor) : ''}`],
+    ['tr', 'Primera respuesta', r => minutos(r.tr)],
+    ['a', 'Acuerdos', r => `<b>${nf(r.a)}</b> ${r.prev ? volHTML(r.a, dA, r.prev.a, dP) : ''}`],
+    ['acu100', 'Por 100 conv.', r => barra(r.acu100, maxA, nf(r.acu100, 1), (r.acu100 || 0) >= (t.acu100 || 0) ? 'var(--s1)' : 'var(--s2)')],
+    ['peso', '% de sus acuerdos', r => `${pct(r.peso, 0)} <span class="note">de ${nf(r.ta)}</span>`],
+    ['va', 'Valor acuerdos', r => moneyM(r.va)],
+    ['re', 'Recaudo', r => moneyM(r.re)]];
+  const opers = filasOperacion(DATOS.operador, 'o').filter(r => r.cv >= 20);
+  const maxO = Math.max(1, ...opers.map(r => r.acu100 || 0));
+  const colsO = [['n', 'Operador (Operado_Por__c)', r => esc(r.n)], ['cv', 'Conversaciones', r => nf(r.cv)], ['pctEscribio', 'Escribió', r => pct(r.pctEscribio, 0)],
+    ['pctAsesor', 'Resp. asesor', r => pct(r.pctAsesor, 0)], ['tr', 'Primera respuesta', r => minutos(r.tr)], ['a', 'Acuerdos', r => `<b>${nf(r.a)}</b>`],
+    ['acu100', 'Por 100 conv.', r => barra(r.acu100, maxO, nf(r.acu100, 1), (r.acu100 || 0) >= (t.acu100 || 0) ? 'var(--s1)' : 'var(--s2)')],
+    ['va', 'Valor acuerdos', r => moneyM(r.va)], ['re', 'Recaudo', r => moneyM(r.re)]];
+  return `
+  <div class="page-head"><h2>Efectividad por operación</h2><p>Qué operación saca más acuerdos de cada conversación por WhatsApp y cuánto pesa WhatsApp en sus ventas. Operación = Operado_Por__c del cliente en la intradía de ese mes.</p></div>
+  <div class="grid">
+    <div class="panel c12"><h3>Por operación</h3><p class="sub">Azul: saca igual o más acuerdos por 100 conversaciones que el promedio (${nf(t.acu100, 1)}); naranja: menos. "% de sus acuerdos" = acuerdos con WhatsApp ÷ todos los acuerdos de esa operación en el periodo. Haz clic en un encabezado para ordenar.</p>
+      ${tablaOrden('ops', ops, cols, { k: 'a', dir: -1 })}</div>
+    <div class="panel c12"><h3>Por operador${state.op ? ' · ' + esc(state.op) : ''}</h3><p class="sub">Solo operadores con 20 conversaciones o más en el periodo. Usa el filtro de operación de arriba para ver solo una.</p>
+      ${tablaOrden('opers', opers, colsO, { k: 'a', dir: -1 })}</div>
+    <div class="panel c12"><p class="note" style="margin:0">SIN OPERACIÓN = el celular no se encontró en Salesforce o el cliente no está en la intradía de ese mes (por ejemplo, ya pagó y salió de la cartera).</p></div>
+  </div>`;
+}
+
+function pAsesores() {
+  const t = total(); if (!t) return '<div class="panel"><p>Sin conversaciones en este periodo.</p></div>';
+  const ases = filasOperacion(DATOS.asesor, 'n').filter(r => r.cv >= 10 && r.n !== '(solo bot / sin asesor)');
+  const sinAsesor = porClave(DATOS.asesor, 'n')['(solo bot / sin asesor)'];
+  const maxA = Math.max(1, ...ases.map(r => r.a));
+  const colsA = [['n', 'Asesor', r => esc(r.n.replace('.', ' '))], ['cv', 'Conversaciones', r => nf(r.cv)], ['ma', 'Mensajes enviados', r => nf(r.ma)],
+    ['tr', 'Primera respuesta', r => minutos(r.tr)], ['a', 'Acuerdos', r => barra(r.a, maxA, nf(r.a))], ['acu100', 'Por 100 conv.', r => nf(r.acu100, 1)], ['va', 'Valor acuerdos', r => moneyM(r.va)]];
+  /* Líneas: además del periodo, último día con mensajes en todos los datos */
+  const ultimo = {}; for (const r of DATOS.linea) if (r.ms > 0 && (!state.op || r.g === state.op)) ultimo[r.l] = ultimo[r.l] > r.f ? ultimo[r.l] : r.f;
+  const lins = filasOperacion(DATOS.linea, 'l').map(r => ({ ...r, ult: ultimo[r.n] }));
+  const maxL = Math.max(1, ...lins.map(r => r.ms));
+  const estado = f => !f ? '' : f >= sumaDias(MAX, -2) ? '<span class="pill good">activa</span>' : `<span class="pill warn">sin mensajes desde ${esc(fechaLarga(f))}</span>`;
+  const colsL = [['n', 'Línea de QNT', r => esc(linea(r.n))], ['ms', 'Mensajes', r => barra(r.ms, maxL, nf(r.ms), 'var(--s2)')], ['me', 'Del cliente', r => nf(r.me)],
+    ['cv', 'Conversaciones', r => nf(r.cv)], ['a', 'Acuerdos', r => nf(r.a)], ['acu100', 'Por 100 conv.', r => nf(r.acu100, 1)], ['ult', 'Estado', r => estado(r.ult)]];
+  return `
+  <div class="page-head"><h2>Asesores y líneas</h2><p>Quién atiende WhatsApp, qué tan rápido responde y qué acuerdos salen de sus conversaciones; y por cuáles líneas de QNT pasa el tráfico.</p></div>
+  <div class="grid">
+    ${kpi('Asesores con conversaciones', nf(ases.length), '', 'con 10 conversaciones o más en el periodo')}
+    ${kpi('Conversaciones sin asesor', nf(sinAsesor ? sinAsesor.cv : 0), '', `${pct(div(sinAsesor ? sinAsesor.cv : 0, t.cv), 0)} del total: solo bot o nadie`)}
+    ${kpi('Mensajes del bot', nf(t.mb), '', `${pct(div(t.mb, t.ms), 0)} de los mensajes`)}
+    ${kpi('Mensajes de asesores', nf(t.ma), '', `${nf(div(t.ma, ases.length), 0)} por asesor`)}
+    <div class="panel c12"><h3>Asesores</h3><p class="sub">Cada conversación va al asesor que más mensajes mandó ese día. Primera respuesta = minutos desde el primer mensaje del cliente hasta la primera respuesta de un asesor, el mismo día. Haz clic en un encabezado para ordenar.</p>
+      ${tablaOrden('ases', ases, colsA, { k: 'a', dir: -1 })}</div>
+    <div class="panel c12"><h3>Líneas de WhatsApp</h3><p class="sub">Cada conversación va a la línea por la que pasaron más mensajes. Estado: activa si tuvo mensajes en los últimos 3 días de datos (${esc(fechaLarga(MAX))}).</p>
+      ${tablaOrden('lins', lins, colsL, { k: 'ms', dir: -1 })}</div>
+  </div>`;
+}
+
+function pDonde() {
+  const rows = filtra(DATOS.hora); const horas = []; for (let h = 6; h <= 21; h++) horas.push(h); const dias = [2, 3, 4, 5, 6, 7, 1];
+  const cel = {}; for (const r of rows) { const k = diaSemana(r.f) + '-' + r.h; (cel[k] ||= []).push(r); }
+  const M = {}; let maxV = 0, maxC = 0; const MIN_CE = 30;
+  for (const d of dias) for (const h of horas) { const t = metr(suma(cel[d + '-' + h] || [])); M[d + '-' + h] = t; maxC = Math.max(maxC, t.cv); if (t.ce >= MIN_CE) maxV = Math.max(maxV, t.acu100 || 0); }
+  const stops = ['--seq-0', '--seq-1', '--seq-2', '--seq-3', '--seq-4', '--seq-5', '--seq-6'];
+  const color = (v, max) => `var(${stops[Math.min(6, Math.floor((v / (max || 1)) * 6.999))]})`;
+  const mapa = (valor, poco, tipFn) => {
+    const cw = 40, ch = 28, L = 40, T = 22, W = L + horas.length * cw, H = T + dias.length * ch + 6;
+    let g = horas.map((h, i) => `<text class="lab" x="${L + i * cw + cw / 2}" y="14" text-anchor="middle">${h}h</text>`).join('');
+    dias.forEach((d, j) => {
+      g += `<text class="lab" x="${L - 8}" y="${T + j * ch + ch / 2 + 4}" text-anchor="end">${DIAS[d]}</text>`;
+      horas.forEach((h, i) => {
+        const t = M[d + '-' + h]; const p = poco(t);
+        const fill = !t.cv || p ? 'var(--surface-2)' : valor(t);
+        g += `<rect x="${L + i * cw + 1}" y="${T + j * ch + 1}" width="${cw - 2}" height="${ch - 2}" rx="3" fill="${fill}" data-tip="${tipFn(DIAS[d], h, t, p)}"/>`;
+        if (p && t.cv) g += `<line x1="${L + i * cw + 8}" y1="${T + j * ch + ch - 8}" x2="${L + i * cw + cw - 8}" y2="${T + j * ch + 8}" stroke="var(--ink-3)" stroke-width="1"/>`;
+      });
+    });
+    return `<div class="chart-scroll"><svg viewBox="0 0 ${W} ${H}" width="${W}" role="img" aria-label="Mapa por día y hora">${g}</svg></div>`;
+  };
+  const tipT = (d, h, t, p) => `<b>${d} ${h}:00</b><br>${nf(t.cv)} conversaciones · ${nf(t.ce)} del cliente<br>${nf(t.a)} acuerdos · ${t.ce ? nf(t.acu100, 1) + ' por 100' : 'sin mensajes del cliente'}${p && t.cv ? '<br><i>Menos de ' + MIN_CE + ' conversaciones del cliente: poco volumen</i>' : ''}`;
+  const leg = stops.map(s => `<i style="background:var(${s});width:22px;margin:0"></i>`).join('');
+  return `
+  <div class="page-head"><h2>¿Cuándo funciona?</h2><p>Según el día y la hora del primer mensaje del cliente: cuándo escribe más la gente y cuándo esas conversaciones terminan en acuerdo. Úsalo para decidir los turnos de los asesores y la hora de los SMS con link WS.</p></div>
+  <div class="grid">
+    <div class="panel c6"><h3>Conversaciones por día y hora</h3><p class="sub">Más oscuro = más conversaciones.</p>
+      ${mapa(t => color(t.cv, maxC), () => false, tipT)}
+      <div class="legend"><span>0</span><span style="display:inline-flex;gap:2px">${leg}</span><span>${nf(maxC)} conversaciones</span></div></div>
+    <div class="panel c6"><h3>Acuerdos por 100 conversaciones del cliente</h3><p class="sub">Más oscuro = más efectivo. Tachadas: menos de ${MIN_CE} conversaciones del cliente, no son confiables.</p>
+      ${mapa(t => color(t.acu100 || 0, maxV), t => t.ce < MIN_CE, tipT)}
+      <div class="legend"><span>0</span><span style="display:inline-flex;gap:2px">${leg}</span><span>${nf(maxV, 1)} por 100</span></div></div>
+  </div>`;
+}
+
+function pAlertas() {
+  const serie = serieDia(); const t = total(); const al = [];
+  if (t) {
+    /* Volumen: últimos 7 días con datos contra los 28 anteriores */
+    const todo = (() => { const por = {}; for (const r of DATOS.dia) if (!state.op || r.g === state.op) (por[r.f] ||= []).push(r); return Object.keys(por).sort().map(f => ({ f, ...metr(suma(por[f])) })); })();
+    const u7 = todo.filter(r => r.f > sumaDias(MAX, -7)), p28 = todo.filter(r => r.f <= sumaDias(MAX, -7) && r.f > sumaDias(MAX, -35));
+    const avg = (rs, k) => rs.length ? rs.reduce((a, r) => a + r[k], 0) / rs.length : null;
+    const a7 = avg(u7, 'cv'), a28 = avg(p28, 'cv');
+    if (a7 != null && a28 && a7 < a28 * 0.5) al.push(['crit', 'Las conversaciones cayeron a menos de la mitad', `${nf(a7, 0)} por día en los últimos 7 días frente a ${nf(a28, 0)} en las 4 semanas anteriores. Revisa si TeleAmigo está cargando el registro completo o si se apagaron líneas.`, 'Promedio diario de 7 días menor al 50% de las 4 semanas anteriores']);
+    else if (a7 != null && a28 && a7 < a28 * 0.8) al.push(['warn', 'Bajaron las conversaciones', `${nf(a7, 0)} por día en los últimos 7 días frente a ${nf(a28, 0)} en las 4 semanas anteriores.`, 'Caída de más del 20%']);
+    /* Líneas que dejaron de tener mensajes */
+    const ms = {}; for (const r of DATOS.linea) if (r.f > sumaDias(MAX, -35)) { const o = ms[r.l] ||= { antes: 0, ult: '' }; if (r.f <= sumaDias(MAX, -3)) o.antes += r.ms; if (r.ms > 0 && r.f > o.ult) o.ult = r.f; }
+    for (const [l, o] of Object.entries(ms)) if (o.antes >= 500 && o.ult <= sumaDias(MAX, -3)) al.push(['warn', `La línea ${linea(l)} dejó de tener mensajes`, `Tuvo ${nf(o.antes)} mensajes en el último mes y ninguno desde ${fechaLarga(o.ult)}.`, 'Línea con 500 mensajes o más en el mes y 3 días sin mensajes']);
+    /* Operaciones */
+    for (const r of filasOperacion(DATOS.dia, 'g')) {
+      if (r.a >= 20 && r.acu100 >= 2 * t.acu100) al.push(['good', `${r.n} saca el doble de acuerdos por conversación`, `${nf(r.acu100, 1)} acuerdos por 100 conversaciones frente a ${nf(t.acu100, 1)} del canal, con ${nf(r.a)} acuerdos. Candidata a recibir más tráfico de WhatsApp (SMS WS o IVR triple vía).`, '2 veces el promedio y 20 acuerdos o más']);
+      else if (r.ce >= 300 && r.acu100 < t.acu100 / 3) al.push(['warn', `${r.n} casi no convierte por WhatsApp`, `${nf(r.acu100, 1)} acuerdos por 100 conversaciones frente a ${nf(t.acu100, 1)} del canal, con ${nf(r.ce)} conversaciones del cliente.`, 'Menos de un tercio del promedio con 300 conversaciones o más']);
+      if (r.ce >= 100 && r.pctSinResp > 0.2) al.push(['crit', `${r.n}: ${pct(r.pctSinResp, 0)} de los clientes no recibió respuesta`, `${nf(r.sr)} conversaciones en que el cliente escribió y nadie (ni bot ni asesor) le respondió ese día.`, 'Más del 20% sin respuesta con 100 conversaciones o más']);
+      if (r.trn >= 50 && r.tr > 60) al.push(['warn', `${r.n} tarda ${minutos(r.tr)} en responder`, `Promedio desde el primer mensaje del cliente hasta la primera respuesta de un asesor (${nf(r.trn)} conversaciones).`, 'Primera respuesta promedio mayor a 60 minutos']);
+    }
+    if (t.pctSinCliente > 0.15) al.push(['warn', `${pct(t.pctSinCliente, 0)} de las conversaciones no tiene cliente identificado`, 'El celular no está en ContactLocation__c: esas conversaciones no tienen operación ni pueden sumar acuerdos.', 'Más del 15% sin cliente']);
+  }
+  const huecos = serie.filter((r, i) => i && (new Date(r.f) - new Date(serie[i - 1].f)) / 864e5 > 2);
+  for (const r of huecos) al.push(['warn', `Hay días sin datos antes del ${fechaLarga(r.f)}`, 'Puede ser un día sin operación o una carga de TeleAmigo que falló.', 'Más de un día hábil seguido sin conversaciones']);
+  const orden = { crit: 0, warn: 1, good: 2 }; al.sort((a, b) => orden[a[0]] - orden[b[0]]);
+  const etiqueta = { crit: '● Crítico', warn: '▲ Atención', good: '✓ Oportunidad' };
+  return `
+  <div class="page-head"><h2>Alertas</h2><p>Reglas que se revisan solas con cada actualización. Volumen y líneas miran los últimos días con datos; las de operación usan el periodo elegido.</p></div>
+  <div class="alerts">${al.length ? al.map(([s, h, p, r]) => `<div class="alert ${s}"><span class="pill ${s === 'crit' ? 'crit' : s === 'warn' ? 'warn' : 'good'}">${etiqueta[s]}</span><div><h4>${esc(h)}</h4><p>${esc(p)}</p><p class="rule">Regla: ${esc(r)}</p></div></div>`).join('') : '<div class="panel"><p>Sin alertas en este periodo.</p></div>'}</div>`;
+}
+
+/* ---------- render ---------- */
+const RENDER = { resumen: pResumen, meses: pMeses, embudo: pEmbudo, operacion: pOperacion, asesores: pAsesores, donde: pDonde, alertas: pAlertas };
+function render() {
+  document.getElementById('tabs').innerHTML = PAGES.map(([k, l]) => `<button class="tab" role="tab" id="tab-${k}" aria-selected="${state.page === k}" data-page="${k}">${l}</button>`).join('');
+  const app = document.getElementById('app');
+  const [pd, ph] = rangoAnterior();
+  app.innerHTML = `<section class="page" role="tabpanel" aria-labelledby="tab-${state.page}">${RENDER[state.page]()}<p class="footer">Periodo: ${fechaLarga(state.desde)} a ${fechaLarga(state.hasta)} · comparado con ${fechaLarga(pd)} a ${fechaLarga(ph)} · Operación: ${esc(state.op || 'todas')} · Fuente: SalesForce.Datos_TeleAmigo_WP (mensajes), ContactLocation__c (celular → cliente), Acuerdo_Pago__c, Registro_Pago__c, Mensajeria_SMS y Campanas_Marcador · Calculado ${esc(DATOS.calculado || '')}.</p></section>`;
+  bindTips(app);
+  app.querySelectorAll('[data-modo]').forEach(b => b.addEventListener('click', () => { modoMes = b.dataset.modo; render(); }));
+  app.querySelectorAll('[data-sort]').forEach(b => b.addEventListener('click', () => { const id = b.dataset.tabla, k = b.dataset.sort; const o = ORDEN[id] || {}; ORDEN[id] = { k, dir: o.k === k ? -o.dir : -1 }; render(); }));
+  document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => { state.page = b.dataset.page; guardar(); render(); }));
+}
+const fm = document.getElementById('f-mes'), fd = document.getElementById('f-desde'), fh = document.getElementById('f-hasta'), fo = document.getElementById('f-op');
+fm.innerHTML = PRESETS.map(p => `<option value="${p[0]}">${p[1]}</option>`).join('') + '<option value="libre">Rango personalizado</option>';
+fo.innerHTML = '<option value="">Todas</option>' + OPS.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('');
+for (const el of [fd, fh]) { el.min = MIN; el.max = MAX; }
+const sincronizar = () => { fm.value = state.preset; fd.value = state.desde; fh.value = state.hasta; fo.value = state.op; };
+fm.addEventListener('change', e => { const p = PRESETS.find(q => q[0] === e.target.value); if (p) { state.preset = p[0]; state.desde = p[2]; state.hasta = p[3] > MAX ? MAX : p[3]; } else state.preset = 'libre'; sincronizar(); guardar(); render(); });
+const cambioFecha = () => { if (!fd.value || !fh.value) return; state.desde = fd.value <= fh.value ? fd.value : fh.value; state.hasta = fd.value <= fh.value ? fh.value : fd.value; state.preset = 'libre'; sincronizar(); guardar(); render(); };
+fd.addEventListener('change', cambioFecha); fh.addEventListener('change', cambioFecha);
+fo.addEventListener('change', e => { state.op = e.target.value; guardar(); render(); });
+/* Si el periodo guardado ya no existe en los datos, vuelve al último mes completo */
+if (state.preset !== 'libre' && !PRESETS.find(p => p[0] === state.preset)) Object.assign(state, { preset: mesDefecto, desde: mesDefecto + '-01', hasta: finMes(mesDefecto) });
+if (state.op && !OPS.includes(state.op)) state.op = '';
+if (state.hasta > MAX) state.hasta = MAX;
+sincronizar();
+document.getElementById('actualizado').textContent = 'mensajes al ' + (DATOS.actualizado || DATOS.calculado);
+if (location.hash && RENDER[location.hash.slice(1)]) state.page = location.hash.slice(1);
+if (!RENDER[state.page]) state.page = 'resumen';
+render();
+}
+function cargarTablero(refrescar) {
+  const app = document.getElementById('app'), btn = document.getElementById('wa-refrescar'), est = document.getElementById('wa-estado');
+  if (refrescar) { btn.disabled = true; est.textContent = 'leyendo BigQuery, tarda cerca de 1 minuto…'; }
+  else app.innerHTML = '<p class="tr-estado">Cargando datos de BigQuery… la primera vez del día tarda cerca de 1 minuto.</p>';
+  fetch('/api/whatsapp/tablero/datos' + (refrescar ? '?refrescar=1' : ''))
+    .then(r => r.json().then(j => ({ ok: r.ok, j })))
+    .then(({ ok, j }) => {
+      if (!ok || j.error) throw new Error(j.error || 'Respuesta inválida');
+      /* Al refrescar se recarga la página: los datos nuevos ya quedaron en la caché del servidor */
+      if (refrescar) { location.reload(); return; }
+      DATOS = j; iniciar();
+    })
+    .catch(e => { app.innerHTML = '<p class="tr-estado error">No se pudieron cargar los datos: ' + String(e.message).replace(/</g, '&lt;') + '. Revisa la conexión con BigQuery y recarga la página.</p>'; })
+    .finally(() => { btn.disabled = false; });
+}
+document.getElementById('wa-refrescar').addEventListener('click', () => cargarTablero(true));
+cargarTablero(false);
+</script>
+{% endblock %}

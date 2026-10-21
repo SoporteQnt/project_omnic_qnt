@@ -6951,6 +6951,75 @@ def tablero_robots_datos():
     return jsonify(cache["datos"])
 
 
+# ========== WHATSAPP › TABLERO ==========
+# Ver whatsapp_tablero.py: mensajes de Datos_TeleAmigo_WP por conversación
+# (cliente × día), con operación, origen (SMS WS / IVR triple vía) y acuerdos.
+# El cálculo lee ~10 GB y tarda ~1 minuto: se guarda en memoria y en
+# cache/whatsapp_tablero.json (sobrevive a reinicios) y se rehace solo si
+# Datos_TeleAmigo_WP cambió y el cálculo tiene más de 1 hora. ?refrescar=1
+# lo rehace si tiene más de 10 minutos. La respuesta va comprimida (~3,5 MB).
+_whatsapp_tablero_cache = {"datos": None, "hora": None, "modificada": None}
+_whatsapp_tablero_lock = _threading.Lock()
+_WHATSAPP_TABLERO_VIGENCIA = timedelta(hours=1)
+_WHATSAPP_TABLERO_MIN_REFRESCO = timedelta(minutes=10)
+
+
+@app.route("/whatsapp/tablero")
+def whatsapp_tablero_pagina():
+    return render_template("whatsapp/tablero.html")
+
+
+@app.route("/api/whatsapp/tablero/datos")
+def whatsapp_tablero_datos():
+    import gzip as _gzip
+    from flask import Response as _Response
+    import whatsapp_tablero as _wt
+    ahora = datetime.now(COLOMBIA_TZ)
+    cache = _whatsapp_tablero_cache
+    with _whatsapp_tablero_lock:  # un solo cálculo a la vez (~10 GB)
+        if cache["datos"] is None:
+            guardado = _wt.leer_cache()
+            if guardado and guardado.get("_hora"):
+                cache["datos"] = guardado
+                cache["hora"] = datetime.fromisoformat(guardado["_hora"])
+                cache["modificada"] = guardado.get("_modificada")
+        try:
+            client = get_bigquery_client()
+            m = _wt.ultima_modificacion(client)
+            modificada = m.isoformat() if m else None
+        except Exception as e:
+            logger.warning(f"Tablero WhatsApp: no se pudo leer la fecha de Datos_TeleAmigo_WP ({e})")
+            client, modificada = None, cache["modificada"]
+        edad = ahora - cache["hora"] if cache["hora"] else None
+        if cache["datos"] is None:
+            rehacer = True
+        elif request.args.get("refrescar") == "1":
+            rehacer = edad >= _WHATSAPP_TABLERO_MIN_REFRESCO
+        else:
+            rehacer = modificada != cache["modificada"] and edad >= _WHATSAPP_TABLERO_VIGENCIA
+        if rehacer:
+            try:
+                datos = _wt.datos_tablero(client or get_bigquery_client(), ahora)
+                datos["_hora"], datos["_modificada"] = ahora.isoformat(), modificada
+                if modificada:
+                    datos["actualizado"] = datetime.fromisoformat(modificada).astimezone(COLOMBIA_TZ).strftime("%d/%m/%Y %H:%M")
+                cache["datos"], cache["hora"], cache["modificada"] = datos, ahora, modificada
+                try:
+                    _wt.guardar_cache(datos)
+                except OSError as e:
+                    logger.warning(f"Tablero WhatsApp: no se pudo guardar la caché en disco ({e})")
+            except Exception as e:
+                logger.exception("Error leyendo datos del tablero de WhatsApp")
+                if cache["datos"] is None:
+                    return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+        cuerpo = json.dumps(cache["datos"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if "gzip" in (request.headers.get("Accept-Encoding") or ""):
+        resp = _Response(_gzip.compress(cuerpo, 5), mimetype="application/json")
+        resp.headers["Content-Encoding"] = "gzip"
+        return resp
+    return _Response(cuerpo, mimetype="application/json")
+
+
 # ========== CONTACTO ==========
 # Ver contacto.py: contacto único del mes por tipo (Nuevo_Localizado,
 # Contacto_Mes, Recontacto_Mes), gráficas de contacto/cierres/recaudo,
