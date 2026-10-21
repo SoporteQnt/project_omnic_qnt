@@ -91,6 +91,9 @@
         {'sec': 'Operación', 'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']},
         {'sec': 'Ajustes', 'url': '/config-mensajes', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'config_mensajes'},
     ]},
+    {'id': 'whatsapp', 'titulo': 'WhatsApp', 'familia': 'fa-brands', 'icono': 'fa-whatsapp', 'items': [
+        {'sec': 'Resultados', 'url': '/whatsapp/tablero', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'whatsapp_tablero_pagina'},
+    ]},
     {'id': 'email', 'titulo': 'Email', 'icono': 'fa-envelope', 'items': [
         {'sec': 'Resultados', 'url': '/email/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'email_dashboard_pagina'},
         {'sec': 'Resultados', 'url': '/email/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'email_positivos_pagina'},
@@ -138,7 +141,7 @@
             {% set abierto = ns.grupo and ns.grupo['id'] == g['id'] %}
             <div class="sidebar-group {% if abierto %}open{% endif %}" data-grupo="{{ g['id'] }}" {% if abierto %}data-actual="1"{% endif %}>
                 <button type="button" class="sidebar-group-toggle" aria-expanded="{{ 'true' if abierto else 'false' }}">
-                    <i class="fas {{ g['icono'] }} nav-icon"></i>
+                    <i class="{{ g.get('familia', 'fas') }} {{ g['icono'] }} nav-icon"></i>
                     <span>{{ g['titulo'] }}</span>
                     <i class="fas fa-chevron-down sidebar-group-chevron"></i>
                 </button>

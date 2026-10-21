@@ -107,7 +107,7 @@ CANALES = [
                     "/api/tablero-robots", "/gastos-wolkvox", "/api/gastos-wolkvox",
                     "/gastos-email", "/api/gastos-email", "/gastos-sms", "/api/gastos-sms",
                     "/gastos-ivr", "/api/gastos-ivr",
-                    "/acuerdos", "/api/acuerdos")),
+                    "/acuerdos", "/api/acuerdos", "/whatsapp/tablero", "/api/whatsapp/tablero")),
     ("sms", ("/config-sms", "/config-mensajes", "/api/sms", "/sms")),
     ("email", ("/config-email", "/api/email", "/email")),
     ("ivr", ("/ivr", "/api/ivr")),
