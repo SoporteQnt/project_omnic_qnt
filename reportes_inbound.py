@@ -16,7 +16,8 @@ Misma estructura que SMS › Reportes (un reporte por pestaña ?tipo=, vista pre
 
 Los cuatro primeros salen de inbound.llamadas (la misma consulta validada del tablero,
 con su caché), así que las cifras cuadran con Tablero y Positivos. Respetan el filtro
-de operación (varias, separadas por coma).
+de operación (varias, separadas por coma) y el de tipo de atención (Cobro por defecto,
+"todos" = todas las llamadas de la línea).
 
 Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 """
@@ -58,7 +59,8 @@ COLUMNAS = {
                 ("gestionadas", "Contestadas con gestión"), ("contactadas", "Contactadas"),
                 ("cli_acuerdo", "Clientes con acuerdo"), ("valor_acuerdos", "Valor acuerdos"),
                 ("cli_pago", "Clientes que pagaron"), ("valor_pagos", "Pagos 7 días")],
-    "llamadas": [("recibida", "Recibida"), ("id_llamada", "Id llamada"), ("cli", "Contacto__c"), ("nombre", "Nombre"),
+    "llamadas": [("recibida", "Recibida"), ("id_llamada", "Id llamada"), ("tipo_txt", "Tipo de atención"), ("motivo", "Motivo"),
+                 ("opcion", "Opción"), ("cola", "Cola"), ("estado_txt", "Estado del cliente"), ("cli", "Contacto__c"), ("nombre", "Nombre"),
                  ("telefono", "Teléfono"), ("operador", "Operador"), ("grupo", "Grupo de operación"),
                  ("contestada_txt", "Contestada"), ("perdida_txt", "Por qué se perdió"), ("recuperacion_txt", "Qué pasó después"),
                  ("agente", "Agente"), ("espera", "Espera (s)"), ("hablado", "Hablado (s)"), ("encuesta", "Encuesta"),
@@ -70,7 +72,8 @@ COLUMNAS = {
                  ("llamadas_previas", "Llamadas 30 días antes"), ("barridos", "Barridos del mes"), ("localizado", "Localizado"),
                  ("acuerdo_dia", "Acuerdo (fecha)"), ("acuerdo_valor", "Acuerdo (valor)"), ("acuerdo_canal", "Acuerdo (canal)"),
                  ("pago_dia", "Pago (fecha)"), ("pago_valor", "Pago (valor)")],
-    "clientes": [("segmento_txt", "Segmento"), ("cli", "Contacto__c"), ("nombre", "Nombre"), ("telefono", "Teléfono"),
+    "clientes": [("segmento_txt", "Segmento"), ("tipo_txt", "Tipo de atención"), ("estado_txt", "Estado del cliente"),
+                 ("motivo", "Motivo (última llamada)"), ("cola", "Cola (última llamada)"), ("cli", "Contacto__c"), ("nombre", "Nombre"), ("telefono", "Teléfono"),
                  ("operador", "Operador"), ("grupo", "Grupo de operación"), ("llamadas", "Llamadas"),
                  ("contestadas", "Contestadas"), ("primera", "Primera llamada"), ("ultima", "Última llamada"),
                  ("agente", "Agente"), ("resultado", "Resultado"), ("observacion", "Observación"),
@@ -218,13 +221,14 @@ def _gestiones(client, filas, hasta: date) -> list:
     return salida
 
 
-def _datos(client, desde: date, hasta: date, operacion: str) -> list:
-    return inbound.filtrar_operacion(inbound.llamadas(client, desde, hasta)["actual"], operacion)
+def _datos(client, desde: date, hasta: date, operacion: str, atencion: str = inbound.TIPO_DEFECTO) -> list:
+    """Llamadas del periodo con los filtros de operación y tipo de atención (Cobro por defecto, 'todos' = todas)."""
+    return inbound.filtrar(inbound.llamadas(client, desde, hasta)["actual"], operacion, "", inbound.tipo_valido(atencion))
 
 
-def filas(client, tipo: str, desde: date, hasta: date, operacion: str = "") -> list:
+def filas(client, tipo: str, desde: date, hasta: date, operacion: str = "", atencion: str = inbound.TIPO_DEFECTO) -> list:
     """Renglones del reporte (todos), ya ordenados."""
-    datos = _datos(client, desde, hasta, operacion)
+    datos = _datos(client, desde, hasta, operacion, atencion)
     if tipo == "resumen":
         return _resumen(datos)
     if tipo == "llamadas":
@@ -247,13 +251,13 @@ def _total(renglones, datos) -> dict:
     return t
 
 
-def vista(client, tipo: str, desde: date, hasta: date, operacion: str = "") -> dict:
+def vista(client, tipo: str, desde: date, hasta: date, operacion: str = "", atencion: str = inbound.TIPO_DEFECTO) -> dict:
     """Total de renglones y los primeros FILAS_VISTA (el resumen va completo, con su total)."""
-    renglones = filas(client, tipo, desde, hasta, operacion)
+    renglones = filas(client, tipo, desde, hasta, operacion, atencion)
     columnas = COLUMNAS[tipo]
     mostrar = renglones if tipo == "resumen" else renglones[:FILAS_VISTA]
     salida = [{c: r.get(c) for c, _ in columnas} for r in mostrar]
-    total = _total(renglones, _datos(client, desde, hasta, operacion)) if tipo == "resumen" and renglones else None
+    total = _total(renglones, _datos(client, desde, hasta, operacion, atencion)) if tipo == "resumen" and renglones else None
     return {"total": len(renglones), "filas": salida, "columnas": columnas, "fila_total": total,
             "numericas": sorted(NUMERICAS), "pesos": sorted(PESOS), "porcentajes": sorted(PORCENTAJES)}
 
@@ -271,12 +275,12 @@ def _celda(valor) -> str:
     return texto
 
 
-def csv_por_partes(client, tipo: str, desde: date, hasta: date, operacion: str = ""):
+def csv_por_partes(client, tipo: str, desde: date, hasta: date, operacion: str = "", atencion: str = inbound.TIPO_DEFECTO):
     """CSV (; y BOM, decimales con coma para Excel en español) de a bloques."""
-    renglones = filas(client, tipo, desde, hasta, operacion)
+    renglones = filas(client, tipo, desde, hasta, operacion, atencion)
     columnas = COLUMNAS[tipo]
     yield "﻿" + ";".join(t for _, t in columnas) + "\r\n"
     if tipo == "resumen" and renglones:
-        renglones = renglones + [_total(renglones, _datos(client, desde, hasta, operacion))]
+        renglones = renglones + [_total(renglones, _datos(client, desde, hasta, operacion, atencion))]
     for i in range(0, len(renglones), 5000):
         yield "\r\n".join(";".join(_celda(r.get(c)) for c, _ in columnas) for r in renglones[i:i + 5000]) + "\r\n"
