@@ -1,5 +1,7 @@
 {% extends "layouts/adminlte.html" %}
-{# Inbound › Tablero. Cada sección se titula con su respuesta: Demanda, Atención (pérdidas, día de la semana y
+{# Inbound › Tablero. Todas las opciones y colas; filtro "Tipo de atención" (Cobro por defecto, Seguimiento de acuerdo,
+   Servicio al cliente, Sin agente) y sección "Por qué llaman" con todos los tipos, motivos y colas. Si el tipo no se mide
+   por acuerdos (servicio, sin agente) se ocultan la sección Resultado y las tarjetas de acuerdos. Cada sección se titula con su respuesta: Demanda, Atención (pérdidas, día de la semana y
    tarjeta roja del día de la semana), Resultado (operación clicable; Agentes y Perfil en ventanas),
    Recuperación y Detalle por campaña (al final, clicable). La tarjeta Total llamadas y las demás cifras abren la
    lista de clientes (datos de /api/inbound/positivos, misma consulta en caché); el botón Conclusión, los hallazgos.
@@ -186,6 +188,12 @@
         <input type="date" id="ibDesde" class="form-control form-control-sm" value="{{ desde }}"></div>
       <div class="form-group"><label for="ibHasta">Hasta</label>
         <input type="date" id="ibHasta" class="form-control form-control-sm" value="{{ hasta }}"></div>
+      <div class="form-group"><label for="ibTipo">Tipo de atención</label>
+        <select id="ibTipo" class="form-control form-control-sm">
+          <option value="cobro">Cobro</option><option value="seguimiento">Seguimiento de acuerdo</option>
+          <option value="servicio">Servicio al cliente</option><option value="sin_agente">Sin agente</option>
+          <option value="todos">Todos los tipos</option>
+        </select></div>
       <div class="form-group"><label>Operación</label><div id="ibOperacion"></div></div>
       <div class="form-group"><label for="ibCampana">Campaña que hizo llamar</label>
         <select id="ibCampana" class="form-control form-control-sm"><option value="">Todas</option></select></div>
@@ -210,6 +218,32 @@
   </div>
   <div class="ib-tiles" id="ibTiles"></div>
 </div>
+
+<div class="ib-seccion"><span class="n">Por qué llaman · todas las llamadas de la línea</span></div>
+<div class="ib-grid">
+  <div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-layer-group mr-1"></i> Tipo de atención</h3></div>
+    <div class="card-body"><div class="ib-scroll"><table class="table table-sm ib-tabla">
+      <thead><tr><th>Tipo</th><th class="num">Llamadas</th><th class="num">Clientes</th><th class="num">% contestadas</th>
+        <th class="num">Espera</th><th class="num">Vuelven a llamar</th><th class="num">% acuerdo</th></tr></thead>
+      <tbody id="tTipos"></tbody></table></div>
+      <p class="ib-nota mt-2 mb-0">Según el estado del cliente al llamar (estado actual de sus acuerdos en Salesforce). Clic en un tipo
+        para ver el tablero de ese tipo. Cobro y Seguimiento se miden por acuerdos; Servicio solo por atención; Sin agente solo se cuenta.</p></div>
+  </div>
+  <div class="card card-outline card-secondary">
+    <div class="card-header d-flex align-items-center justify-content-between">
+      <h3 class="card-title"><i class="fas fa-list-ol mr-1"></i> <span id="ibPorTitulo">Por motivo (opción del menú)</span></h3>
+      <div class="ib-presets" id="ibPorSel">
+        <button type="button" class="btn btn-outline-secondary btn-sm activo" data-por="motivo">Motivo</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-por="cola">Cola</button></div>
+    </div>
+    <div class="card-body"><div class="ib-scroll"><table class="table table-sm ib-tabla">
+      <thead><tr><th id="ibPorCol">Motivo</th><th class="num">Llamadas</th><th class="num">Clientes</th><th class="num">% contestadas</th>
+        <th class="num">Espera</th><th class="num">% acuerdo</th></tr></thead>
+      <tbody id="tPor"></tbody></table></div></div>
+  </div>
+</div>
+<div class="alert alert-light border small mt-3 mb-0" id="ibAvisoTipo" hidden></div>
 
 <div class="ib-seccion"><span class="n">1 · Demanda</span></div>
 <div class="ib-grid">
@@ -252,6 +286,7 @@
   </div>
 </div>
 
+<div id="secResultado">
 <div class="ib-seccion"><span class="n">2 · Resultado</span></div>
 <div class="ib-grid">
   <div class="card card-outline card-secondary">
@@ -277,6 +312,8 @@
     <div><b>Agentes</b><span id="btnAgentesTxt">Llamadas atendidas, acuerdos y encuesta de cada agente</span></div><i class="fas fa-chevron-right ir"></i></button>
   <button type="button" class="ib-boton" id="btnPerfil"><i class="fas fa-magnifying-glass-chart"></i>
     <div><b>Qué tienen los que cierran</b><span id="btnPerfilTxt">Barridos, localización y si ya habían llamado</span></div><i class="fas fa-chevron-right ir"></i></button>
+</div>
+
 </div>
 
 <div class="ib-seccion"><span class="n">3 · Recuperación</span></div>
@@ -369,7 +406,7 @@
 
   function parametros(extra) {
     return new URLSearchParams(Object.assign({ desde: $('ibDesde').value, hasta: $('ibHasta').value,
-      operacion: filtro.valor(), campana: $('ibCampana').value }, extra || {})).toString();
+      operacion: filtro.valor(), campana: $('ibCampana').value, tipo: $('ibTipo').value }, extra || {})).toString();
   }
 
   // ---------- Resumen ----------
@@ -392,7 +429,8 @@
     $('ibHeroSem').className = `ib-sem ${nivelContestadas(k.pct_contestadas)}`;
     $('kTotal').textContent = fmt(k.llamadas);
     $('kTotalSub').textContent = `${fmt(k.clientes)} clientes · ${pct(k.pct_contestadas)} contestadas (meta ${datos.meta_contestadas} %)`;
-    $('kTotalCien').textContent = k.clientes ? `De cada 100 clientes que llaman, ${Math.round(k.pct_acuerdo)} cierran acuerdo en 7 días.` : '';
+    $('kTotalCien').textContent = !datos.mide_acuerdos ? `${tipoNombre()}: se mide solo por atención.`
+      : k.clientes ? `De cada 100 clientes que llaman, ${Math.round(k.pct_acuerdo)} cierran acuerdo en 7 días.` : '';
     const n = datos.conclusiones.length;
     $('ibConclusionTxt').textContent = `Conclusión · ${n} hallazgo${n === 1 ? '' : 's'}`;
     $('ibBtnConclusion').disabled = !n;
@@ -401,10 +439,44 @@
            'pct_contestadas', true, nivelContestadas(k.pct_contestadas), 'naranja', 'fa-headset')
       + tile('perdidas', 'Llamadas perdidas', fmt(k.no_contestadas), `${pct(100 - k.pct_contestadas)} de las llamadas · ${fmt(p.clientes)} clientes`,
              'no_contestadas', false, null, 'rojo', 'fa-phone-slash')
-      + tile('acuerdo', 'Clientes con acuerdo', fmt(k.cli_acuerdo), `${pct(k.pct_acuerdo)} de los que llamaron`, 'cli_acuerdo', true, null, 'amarillo', 'fa-handshake')
-      + tile('pago', 'Ganancias', plata(k.valor_pagos), `pagos en 7 días de ${fmt(k.cli_pago)} clientes · ${plata(k.valor_acuerdos)} en acuerdos`,
-             'valor_pagos', true, null, 'verde', 'fa-sack-dollar');
+      + (datos.mide_acuerdos
+        ? tile('acuerdo', 'Clientes con acuerdo', fmt(k.cli_acuerdo), `${pct(k.pct_acuerdo)} de los que llamaron`, 'cli_acuerdo', true, null, 'amarillo', 'fa-handshake')
+          + tile('pago', 'Ganancias', plata(k.valor_pagos), `pagos en 7 días de ${fmt(k.cli_pago)} clientes · ${plata(k.valor_acuerdos)} en acuerdos`,
+                 'valor_pagos', true, null, 'verde', 'fa-sack-dollar')
+        : tile('contestadas', 'Espera', `${fmt(k.espera_mediana)} s`, 'mediana de las contestadas', null, false, null, 'amarillo', 'fa-hourglass-half')
+          + tile('repiten', 'Vuelven a llamar', pct(100 - k.pct_resolucion), 'atendidas que llaman otra vez en 7 días', null, false, null, 'verde', 'fa-rotate'));
   }
+
+  const tipoNombre = () => datos.tipo === 'todos' ? 'Todos los tipos'
+    : ((datos.tipos || []).find(t => t.clave === datos.tipo) || {}).nombre || datos.tipo;
+  let porVista = 'motivo';
+  function pintarPorQue() {
+    const segs = s => s === null || s === undefined ? '—' : `${fmt(s)} s`;
+    $('tTipos').innerHTML = filas(datos.por_tipo_atencion, [
+      ['nombre', (v, x) => `<strong>${escapar(v)}</strong>${x.clave === datos.tipo ? ' <span class="badge badge-danger">viendo</span>' : ''}`
+        + `<div class="small text-muted">${escapar(x.detalle)}</div>`],
+      ['llamadas', fmt, 1], ['clientes', fmt, 1], ['pct_contestadas', pct, 1], ['espera_mediana', segs, 1],
+      ['pct_vuelven', pct, 1], ['pct_acuerdo', (v, x) => x.mide_acuerdos ? pct(v) : '<span class="text-muted">no aplica</span>', 1]], '', true);
+    clicFilas($('tTipos'), datos.por_tipo_atencion, x => { $('ibTipo').value = x.clave; consultar(false); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+    const lista = porVista === 'motivo' ? datos.por_motivo : datos.por_cola;
+    $('ibPorTitulo').textContent = porVista === 'motivo' ? 'Por motivo (opción del menú)' : 'Por cola (skill)';
+    $('ibPorCol').textContent = porVista === 'motivo' ? 'Motivo' : 'Cola';
+    $('tPor').innerHTML = filas(lista, [['clave'], ['llamadas', fmt, 1], ['clientes', fmt, 1], ['pct_contestadas', pct, 1],
+      ['espera_mediana', segs, 1], ['pct_acuerdo', pct, 1]]);
+    const aviso = $('ibAvisoTipo');
+    aviso.hidden = datos.mide_acuerdos && (datos.tipo === 'cobro' || datos.tipo === 'todos');
+    aviso.innerHTML = `<i class="fas fa-circle-info mr-1"></i> Estás viendo <strong>${escapar(tipoNombre())}</strong>: `
+      + escapar(((datos.tipos || []).find(t => t.clave === datos.tipo) || {}).detalle || '')
+      + (datos.mide_acuerdos ? '.' : '. Las secciones de acuerdos se ocultan.');
+    $('secResultado').hidden = !datos.mide_acuerdos;
+  }
+  $('ibPorSel').addEventListener('click', e => {
+    const b = e.target.closest('[data-por]');
+    if (!b || !datos) return;
+    porVista = b.dataset.por;
+    $('ibPorSel').querySelectorAll('.btn').forEach(x => x.classList.toggle('activo', x === b));
+    pintarPorQue();
+  });
 
   // ---------- Tablas ----------
   function filas(lista, columnas, vacio, alClic) {
@@ -557,7 +629,7 @@
       perdidas: { ayer: sm.ayer.perdidas, hoy: sm.hoy.perdidas, esp: Math.round(sm.esperado_perdidas), man: Math.round(manana.perdidas), nombre: 'perdidas' },
       pct_contestadas: { ayer: sm.ayer.pct_contestadas, hoy: sm.hoy.pct_contestadas, esp: sm.esperado_pct, man: manana.pct_contestadas, nombre: 'contestadas' },
     }[metrica];
-    $('fSub').textContent = `Promedio de las últimas ${sm.semanas} semanas · hoy resaltado${datos.operacion ? ' · operación filtrada' : ''}`;
+    $('fSub').textContent = `Toda la línea (todos los tipos) · promedio de ${sm.semanas} semanas${datos.operacion ? ' · operación filtrada' : ''}`;
     $('fAyer').textContent = valor(M.ayer);
     $('fAyerSub').textContent = `${sm.ayer.dia_semana.toLowerCase()} ${fecha(sm.ayer.fecha)} · ${fmt(sm.ayer.llamadas)} llamadas, ${fmt(sm.ayer.perdidas)} perdidas`;
     $('fHoy').textContent = valor(M.hoy);
@@ -739,12 +811,12 @@
       : destacado(etiqueta, '—', 'Sin campañas con 20 llamadas o más', null);
     const tiles = lista => `<div class="ib-det-tiles">${lista.filter(Boolean).join('')}</div>`;
     const seccion = [
-      '<h6>Campañas</h6>' + tiles([
+      !datos.mide_acuerdos ? '' : '<h6>Campañas</h6>' + tiles([
         camp(de.campana_mas_rentable, 'bien', 'Más rentable'),
         camp(de.campana_menos_rentable, 'critico', 'Menos rentable'),
         camp(de.campana_mas_llamadas, 'info', 'Más llamadas generadas'),
       ]),
-      '<h6>Lo que funciona</h6>' + tiles([
+      !datos.mide_acuerdos ? '' : '<h6>Lo que funciona</h6>' + tiles([
         de.mejor_agente && destacado('Agente que más cierra', de.mejor_agente.clave, `${pct(de.mejor_agente.pct_acuerdo)} con acuerdo · ${fmt(de.mejor_agente.llamadas)} atendidas`, 'bien'),
         de.mejor_perfil && destacado('Perfil que más cierra', `${de.mejor_perfil.clave} barridos`, `${pct(de.mejor_perfil.pct_acuerdo)} con acuerdo · ${fmt(de.mejor_perfil.clientes)} clientes`, 'bien'),
       ]),
@@ -899,14 +971,16 @@
       personas = null;
       filtro.pintar(d.operaciones, d.operacion);
       pintarSelectorCampanas();
+      $('ibTipo').value = d.tipo;
       pintarResumen();
+      pintarPorQue();
       pintarDemanda();
       pintarGraficaDias();
       pintarFlujo();
       pintarResultado();
       pintarRecuperacion();
       pintarCampanas();
-      estado.textContent = `Línea de negociación (skill 9057, opción 1) · ${fecha(d.desde)}${d.un_dia ? '' : ` al ${fecha(d.hasta)}`}`
+      estado.textContent = `${tipoNombre()} · todas las opciones y colas · ${fecha(d.desde)}${d.un_dia ? '' : ` al ${fecha(d.hasta)}`}`
         + ` · llamadas hasta ${fecha(d.ultima_llamada)}${d.hasta >= d.hoy ? ' · hoy va en curso' : ''}`
         + (d.campana ? '' : ' · comparado con los mismos días del mes anterior');
     } catch (e) {
@@ -947,7 +1021,7 @@
   $('ibConsultar').addEventListener('click', () => consultar(true));
   $('ibBuscarCampana').addEventListener('input', () => { if (datos) pintarCampanas(); });
   $('ibExcel').addEventListener('click', () => excel($('ibExcel')));
-  [$('ibDesde'), $('ibHasta'), $('ibCampana')].forEach(el => el.addEventListener('change', () => consultar(false)));
+  [$('ibDesde'), $('ibHasta'), $('ibCampana'), $('ibTipo')].forEach(el => el.addEventListener('change', () => consultar(false)));
   consultar(false);
 })();
 </script>
