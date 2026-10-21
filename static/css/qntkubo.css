@@ -2845,6 +2845,7 @@ body.grupo-ivr { --acento: #0F766E; --acento-texto: #0F766E; --acento-claro: #2D
 body.grupo-sms { --acento: var(--ch-sms); --acento-texto: var(--ch-sms); --acento-claro: #E05BB5; }
 body.grupo-email { --acento: var(--ch-email); --acento-texto: var(--ch-email); --acento-claro: #F08A4B; }
 body.grupo-whatsapp { --acento: var(--ch-whatsapp); --acento-texto: #047857; --acento-claro: #34C38F; }
+body.grupo-inbound { --acento: var(--ch-inbound); --acento-texto: #B42318; --acento-claro: #F97066; }
 body.grupo-seguridad, body.grupo-config { --acento: var(--n-600); --acento-texto: var(--n-700); --acento-claro: var(--n-400); }
 body { --acento-50: color-mix(in srgb, var(--acento) 10%, var(--surface)); }
 
@@ -2882,6 +2883,7 @@ body { --acento-50: color-mix(in srgb, var(--acento) 10%, var(--surface)); }
 .sidebar-group[data-grupo="ivr"] { --g: #2DD4BF; }
 .sidebar-group[data-grupo="sms"] { --g: #E05BB5; }
 .sidebar-group[data-grupo="email"] { --g: #F08A4B; }
+.sidebar-group[data-grupo="inbound"] { --g: #F97066; }
 .sidebar-group[data-grupo="seguridad"], .sidebar-group[data-grupo="config"] { --g: var(--n-400); }
 .sidebar-group > .sidebar-group-toggle .nav-icon { color: var(--g, var(--n-400)); }
 .sidebar-group .sidebar-link.active::before { background: var(--g, var(--brand-blue)); }

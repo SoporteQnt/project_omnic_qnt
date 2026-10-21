@@ -3,6 +3,11 @@ from flask import jsonify, render_template, request, send_from_directory, send_f
 from uuid import uuid4
 import io
 
+# Carpeta logs/ (registro_logs.py): copia la consola y los errores a .txt desde
+# la primera línea, para que el archivo muestre lo mismo que la consola.
+import registro_logs
+registro_logs.instalar()
+
 # Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): revisa carpeta y puerto ANTES de
 # importar backend, que arranca el scheduler, la base de datos y BigQuery. Si
 # la carpeta no es la de esta copia o el puerto es 5000, termina aquí.
@@ -1352,6 +1357,58 @@ def sms_preview():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+def _enviar_sms_con_log(rows, plantilla, config, programacion=None, **kwargs):
+    """enviar_sms_desde_filas + el envío en logs/envios y en la carpeta de quien lo envió."""
+    reloj = registro_logs.Cronometro()
+    comun = dict(usuario=kwargs.get("usuario"), campana=kwargs.get("campaign") or "",
+                 consulta=kwargs.get("query_sql") or "", programacion=programacion)
+    datos = {"Plantilla": " ".join(str(plantilla or "").split())[:500],
+             "Reenvío": "sí (confirmó reenviar a quienes ya recibieron hoy)" if kwargs.get("allow_resend") else None}
+    try:
+        r = enviar_sms_desde_filas(rows, plantilla, config, **kwargs)
+    except Exception as exc:
+        registro_logs.registrar_envio("SMS", "ERROR", clientes={"filas": len(rows or [])}, datos=datos,
+                                      error=f"{type(exc).__name__}: {exc}", duracion=reloj.segundos(), **comun)
+        exc.envio_registrado = True
+        raise
+    datos["Infobip"] = (f"{r.get('lotes_enviados', 0)} lotes enviados, {r.get('lotes_fallidos', 0)} fallidos · "
+                        f"bulk_ids: {', '.join(str(b) for b in r.get('bulk_ids') or []) or '-'}")
+    errores = r.get("errores") or []
+    registro_logs.registrar_envio(
+        "SMS", "ENVIADO" if not r.get("fallidos") else ("PARCIAL" if r.get("enviados") else "ERROR"),
+        clientes={"filas": len(rows or []), "preparados": r.get("total_preparados"),
+                  "enviados": r.get("enviados"), "fallidos": r.get("fallidos")},
+        datos=datos, error="; ".join(str(e) for e in errores[:5]) if errores else None,
+        duracion=reloj.segundos(), **comun)
+    return r
+
+
+def _enviar_email_con_log(client_bq, rows, plantilla, asunto, campana, usuario, reply_email, confirmar_reenvio,
+                          email_config, programacion=None, consulta=""):
+    """enviar_campana_email + el envío en logs/envios y en la carpeta de quien lo envió."""
+    reloj = registro_logs.Cronometro()
+    comun = dict(usuario=usuario, campana=campana or "", consulta=consulta, programacion=programacion)
+    datos = {"Asunto": asunto, "Reenvío": "sí" if confirmar_reenvio else None}
+    try:
+        r = enviar_campana_email(client_bq, rows, plantilla, asunto, campana, usuario, reply_email,
+                                 confirmar_reenvio, email_config)
+    except Exception as exc:
+        registro_logs.registrar_envio("EMAIL", "ERROR", clientes={"filas": len(rows or [])}, datos=datos,
+                                      error=f"{type(exc).__name__}: {exc}", duracion=reloj.segundos(), **comun)
+        exc.envio_registrado = True
+        raise
+    datos["EnvíaloSimple"] = f"campaña {r.get('campana_id')}"
+    errores = r.get("errores") or []
+    registro_logs.registrar_envio(
+        "EMAIL", "ENVIADO" if not r.get("fallidos") else ("PARCIAL" if r.get("enviados") else "ERROR"),
+        clientes={"filas": len(rows or []), "enviados": r.get("enviados"), "fallidos": r.get("fallidos"),
+                  "lista negra": r.get("blacklist_excluidos"), "duplicados": r.get("duplicados_excluidos"),
+                  "inválidos": r.get("invalidos")},
+        datos=datos, error="; ".join(str(e) for e in errores[:5]) if errores else None,
+        duracion=reloj.segundos(), **comun)
+    return r
+
+
 # ==================== SMS - ENVIAR ====================
 
 @app.route("/api/sms/enviar", methods=["POST"])
@@ -1360,7 +1417,8 @@ def sms_send():
     query = (data.get("query") or "").strip()
     plantilla = (data.get("plantilla") or "").strip()
     campaign = (data.get("campana") or "").strip()
-    usuario = (data.get("usuario") or "").strip()
+    # Quien envía/programa = el usuario con sesión (logs/ y registros); el campo del formulario queda de respaldo.
+    usuario = registro_logs.usuario_sesion() or (data.get("usuario") or "").strip()
     allow_resend = bool(data.get("confirmar_reenvio", False))
 
     if not (query or data.get("excel_id")) or not plantilla:
@@ -1371,7 +1429,7 @@ def sms_send():
         if error_response:
             return error_response
         infobip_config = (CONFIG or load_config()).get("infobip", {})
-        result = enviar_sms_desde_filas(
+        result = _enviar_sms_con_log(
             rows, plantilla, infobip_config,
             client=bq_client, campaign=campaign, usuario=usuario,
             query_sql=origen, allow_resend=allow_resend
@@ -1551,10 +1609,11 @@ def execute_sms_schedule(schedule_id: str):
 
             # Todo lo que lanza una excepción pasa antes de llamar a Infobip
             # (consulta, lista negra, base vacía): reintentar no repite SMS.
-            resultado = enviar_sms_desde_filas(
+            resultado = _enviar_sms_con_log(
                 filas,
                 prog.plantilla,
                 infobip_config,
+                programacion=prog.id,
                 client=bq_client,
                 campaign=prog.campana or "",
                 usuario=prog.usuario or "sistema",
@@ -1586,6 +1645,10 @@ def execute_sms_schedule(schedule_id: str):
 
         except Exception as exc:
             logger_sms.exception(f"❌ Error ejecutando SMS #{prog.id}")
+            if not getattr(exc, "envio_registrado", False):  # falló antes de llamar a Infobip
+                registro_logs.registrar_envio("SMS", "ERROR", usuario=prog.usuario, campana=prog.campana or "",
+                                              consulta=prog.consulta_sql or "", programacion=prog.id,
+                                              error=f"{type(exc).__name__}: {exc}")
             # Solo el mensaje de SmsServiceError es seguro de mostrar; los demás
             # pueden traer datos de la consulta.
             mensaje = str(exc) if isinstance(exc, SmsServiceError) else f"Error inesperado ({type(exc).__name__})"
@@ -1737,7 +1800,8 @@ def sms_programar_simple():
     query = (data.get("query") or "").strip()
     plantilla = (data.get("plantilla") or "").strip()
     campana = (data.get("campana") or "").strip()
-    usuario = (data.get("usuario") or "").strip()
+    # Quien envía/programa = el usuario con sesión (logs/ y registros); el campo del formulario queda de respaldo.
+    usuario = registro_logs.usuario_sesion() or (data.get("usuario") or "").strip()
     allow_resend = bool(data.get("confirmar_reenvio", False))
     fecha_programada = (data.get("fecha_programada") or "").strip()
 
@@ -1826,7 +1890,8 @@ def sms_programar_recurrente():
     query = (data.get("query") or "").strip()
     plantilla = (data.get("plantilla") or "").strip()
     campana = (data.get("campana") or "").strip()
-    usuario = (data.get("usuario") or "").strip()
+    # Quien envía/programa = el usuario con sesión (logs/ y registros); el campo del formulario queda de respaldo.
+    usuario = registro_logs.usuario_sesion() or (data.get("usuario") or "").strip()
     allow_resend = bool(data.get("confirmar_reenvio", False))
     hora_inicio = (data.get("hora_inicio") or "").strip()
     fecha_fin = (data.get("fecha_fin") or "").strip() or None
@@ -2223,7 +2288,8 @@ def email_send():
     plantilla = (data.get("plantilla") or "").strip()
     asunto = (data.get("asunto") or "").strip()
     campana_nombre = (data.get("campana") or "").strip()
-    usuario = (data.get("usuario") or "").strip()
+    # Quien envía/programa = el usuario con sesión (logs/ y registros); el campo del formulario queda de respaldo.
+    usuario = registro_logs.usuario_sesion() or (data.get("usuario") or "").strip()
     reply_email = (data.get("reply_email") or "").strip()
     confirmar_reenvio = data.get("confirmar_reenvio", False)
 
@@ -2235,9 +2301,10 @@ def email_send():
         if error_response:
             return error_response
         plantilla_guardada = _plantilla_email_del_envio(data)
-        resultado = enviar_campana_email(
+        resultado = _enviar_email_con_log(
             bq_client, rows, plantilla, asunto, _campana_con_plantilla(campana_nombre, plantilla_guardada),
             usuario, reply_email, confirmar_reenvio, (CONFIG or load_config()).get("email", {}),
+            consulta=query,
         )
         _registrar_uso_plantilla_email(plantilla_guardada)
         log_gui_action("Envio Email", campana_id=resultado["campana_id"], enviados=resultado["enviados"])
@@ -2301,7 +2368,8 @@ def email_schedule():
     plantilla = (data.get("plantilla") or "").strip()
     asunto = (data.get("asunto") or "").strip()
     campana_nombre = (data.get("campana") or "").strip()
-    usuario = (data.get("usuario") or "").strip()
+    # Quien envía/programa = el usuario con sesión (logs/ y registros); el campo del formulario queda de respaldo.
+    usuario = registro_logs.usuario_sesion() or (data.get("usuario") or "").strip()
     reply_email = (data.get("reply_email") or "").strip()
     fecha_programada = (data.get("fecha_programada") or "").strip()
 
@@ -2412,16 +2480,23 @@ def execute_email_schedule(schedule_id: str):
         fetched = fetch_sms_query_rows(client, prog["consulta_sql"])
         if not fetched.get("success"):
             raise EmailServiceError(fetched.get("message", "Error en la consulta"))
-        resultado = enviar_campana_email(
+        resultado = _enviar_email_con_log(
             client, fetched["rows"], prog["plantilla"], prog.get("asunto") or "",
             prog.get("campana") or "", prog.get("usuario") or "sistema", prog.get("reply_email") or "",
             False, (CONFIG or load_config()).get("email", {}),
+            programacion=schedule_id, consulta=prog["consulta_sql"],
         )
         _email_programacion_estado(client, schedule_id, "enviado")
         log_activity(f"📧 Email programado '{prog.get('campana') or schedule_id}': "
                      f"{resultado['enviados']} enviados (campaña {resultado['campana_id']}).")
     except Exception as exc:
         logger.exception(f"Error en programación Email {schedule_id}")
+        if not getattr(exc, "envio_registrado", False):  # falló antes de enviar (consulta, BigQuery...)
+            datos_prog = locals().get("prog") or {}
+            registro_logs.registrar_envio("EMAIL", "ERROR", usuario=datos_prog.get("usuario"),
+                                          campana=datos_prog.get("campana") or "",
+                                          consulta=datos_prog.get("consulta_sql") or "", programacion=schedule_id,
+                                          error=f"{type(exc).__name__}: {exc}")
         log_activity(f"❌ Email programado {schedule_id} falló: {exc}", "ERROR")
         try:
             _email_programacion_estado(client, schedule_id, "fallido")
@@ -3656,6 +3731,61 @@ def numero_a_letras_es(numero):
 def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
                    detener_antes_de_limpiar=False, prefijo=None, iniciar=True,
                    agregar=False, saludo=None):
+    """Carga a Wolkvox (_cargue_wolkvox_con_horario) y deja el envío en logs/envios
+    y en la carpeta de quien lo envió (registro_logs), salga bien o mal."""
+    reloj = registro_logs.Cronometro()
+    nombre = getattr(campaign, "name", "") or ""
+    datos = {
+        "Wolkvox": f"campaña {getattr(campaign, 'wolkvox_campaign_id', '')} · servidor "
+                   f"{getattr(campaign, 'server_name', '')} · tipo {getattr(campaign, 'campaign_type', '') or '-'}",
+        "Opciones": ", ".join(x for x in (
+            "agregar sin tocar" if agregar else "",
+            "sin iniciar" if not iniciar and not agregar else "",
+            "detener antes de limpiar" if detener_antes_de_limpiar else "",
+            "incluye duplicados" if not excluir_duplicados else "",
+            f"prefijo {prefijo}" if prefijo else "",
+            f"saludo {saludo['nombre']}" if saludo else "",
+            "base de Excel" if rows_override is not None else "",
+        ) if x),
+    }
+    comun = dict(usuario=getattr(campaign, "usuario", None) or getattr(campaign, "user_name", None),
+                 campana=nombre, consulta=getattr(campaign, "bigquery_query", "") if rows_override is None else "",
+                 programacion=getattr(campaign, "programacion_id", None), datos=datos)
+    try:
+        resultado = _cargue_wolkvox_con_horario(
+            campaign, token, excluir_duplicados=excluir_duplicados, rows_override=rows_override,
+            detener_antes_de_limpiar=detener_antes_de_limpiar, prefijo=prefijo, iniciar=iniciar,
+            agregar=agregar, saludo=saludo,
+        )
+    except Exception as exc:
+        registro_logs.registrar_envio("WOLKVOX", "ERROR", error=f"{type(exc).__name__}: {exc}",
+                                      duracion=reloj.segundos(), **comun)
+        raise
+    errores = resultado.get("errors") or []
+    datos["Wolkvox antes"] = resultado.get("estado_antes")
+    datos["Wolkvox después"] = resultado.get("estado_despues")
+    datos["Resultado"] = resultado.get("message")
+    comun["campana"] = getattr(campaign, "name", "") or nombre  # con "· Saludo ..." si lo lleva
+    registro_logs.registrar_envio(
+        "WOLKVOX", "ENVIADO" if not errores else ("PARCIAL" if resultado.get("records_sent") else "ERROR"),
+        clientes={
+            "consultados": resultado.get("records_fetched"),
+            "enviados": resultado.get("records_sent"),
+            "fallidos": resultado.get("records_failed"),
+            "lista negra": resultado.get("records_blocked"),
+            "duplicados": resultado.get("duplicados"),
+            "inválidos": resultado.get("invalidos"),
+            "sin dato del saludo": resultado.get("excluidos_saludo") or None,
+        },
+        error="; ".join(str(e) for e in errores[:5]) if errores else None,
+        duracion=reloj.segundos(), **comun,
+    )
+    return resultado
+
+
+def _cargue_wolkvox_con_horario(campaign, token, excluir_duplicados=True, rows_override=None,
+                                detener_antes_de_limpiar=False, prefijo=None, iniciar=True,
+                                agregar=False, saludo=None):
     """
     Antes de tocar Wolkvox:
       - Horario de contacto (horario_contacto.py): fuera de la ventana lanza
@@ -4421,6 +4551,7 @@ def campaigns_schedule_simple():
             excluir_duplicados=data.get("excluir_duplicados", True) is not False,
             esperar_servidor=esperar_servidor,
             esperar_campana=esperar_campana,
+            usuario=registro_logs.usuario_sesion(),
             fecha_programada=run_date,
             hora_inicio=run_date.strftime('%H:%M'),
             hora_fin=hora_fin,
@@ -4523,6 +4654,7 @@ def campaigns_schedule_recurrent():
             excluir_duplicados=data.get("excluir_duplicados", True) is not False,
             esperar_servidor=esperar_servidor,
             esperar_campana=esperar_campana,
+            usuario=registro_logs.usuario_sesion(),
             hora_inicio=hora_inicio,
             fecha_inicio=fecha_inicio,  #
             fecha_fin=fecha_fin,
@@ -4920,6 +5052,9 @@ def _cargar_programacion_hilo(prog_id, ahora):
                 campaign.server_name = prog.server_name
                 # Tipo guardado en la programación (antes siempre 'predictive').
                 campaign.campaign_type = getattr(prog, 'campaign_type', None) or 'predictive'
+                # Para logs/ (registro_logs): quién la programó y qué programación es.
+                campaign.usuario = getattr(prog, 'usuario', None)
+                campaign.programacion_id = prog.id
 
                 # 5. Ejecutar carga
                 logger.info(f"📤 Ejecutando campaña simple {prog.id}: {prog.nombre}")
@@ -8347,6 +8482,15 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
     """
     from database import IvrCargue, IvrCargueRegistro
     from services.estaq_service import DESTINO_CONTACTO
+    # logs/envios y la carpeta de quien lo envió (registro_logs).
+    registro_logs.registrar_envio(
+        "IVR", {"cargado": "ENVIADO", "error": "ERROR"}.get(estado, str(estado or "").upper()),
+        usuario=usuario, campana=f"{campana_nombre or ''} (EstaQ {campana_id or 'sin crear'})".strip(),
+        consulta=query or "", programacion=programacion_id,
+        clientes={"registros": len(filas or [])} if filas else None,
+        datos={"Tipo": tipo_marcado, "EstaQ": " ".join(str(mensaje or "").split())[:500] if estado != "error" else None},
+        error=" ".join(str(mensaje or "").split())[:1000] if estado == "error" else None,
+    )
     cargue = IvrCargue(
         campana_id=str(campana_id) if campana_id else None,
         campana_nombre=campana_nombre,
@@ -8466,6 +8610,7 @@ def ivr_validar():
         rows = v["rows"]
         muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()}
         return jsonify({
+            "por_operacion": _ivr_resumen_operaciones(v["registros"]),
             "success": True,
             "total_consulta": v["total_consulta"],
             "validos": v["validos"],
@@ -8575,7 +8720,7 @@ def ivr_cargar():
     reemplazar = form.get("reemplazar", "false").lower() == "true" and bool(campana_existente)
     # A una campaña existente el formulario no manda tipo: se toma del historial (más abajo).
     tipo_marcado = form.get("tipo_marcado") or (None if campana_existente else "audio")
-    usuario = (form.get("usuario") or "").strip()
+    usuario = registro_logs.usuario_sesion() or (form.get("usuario") or "").strip()
     if tipo_marcado is not None and tipo_marcado not in TIPOS_MARCADO:
         return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
     if solo_crear and campana_existente:
@@ -8680,6 +8825,134 @@ def ivr_cargar():
     })
 
 
+def _ivr_resumen_operaciones(registros):
+    """[{clave, etiqueta, operacion, registros: n}] de la base validada para "Una campaña por
+    operación"; None si la base no trae Operado_Por__c."""
+    import informe_marcador as _im
+    from ivr_validacion import columna_operador, separar_por_operacion
+    if not registros or not columna_operador(registros[0].keys()):
+        return None
+    try:
+        return [{**{k: g[k] for k in ("clave", "etiqueta", "operacion")}, "registros": len(g["registros"])}
+                for g in separar_por_operacion(registros, _im.operacion)]
+    except Exception:
+        logger.exception("IVR: no se pudo separar la base por operación")
+        return None
+
+
+@app.route("/api/ivr/cargar-por-operacion", methods=["POST"])
+def ivr_cargar_por_operacion():
+    """
+    Una campaña nueva por operación con una sola consulta (o Excel): la base se valida
+    una vez, se parte por Operado_Por__c (ivr_validacion.separar_por_operacion) y a cada
+    grupo con skill se le crea su campaña con los mismos campos; cambian el nombre
+    (la operación en {OP} o después del prefijo) y la skill/cola destino.
+    multipart/form-data: lo mismo que /api/ivr/cargar (sin campana_existente ni solo_crear)
+    + skills (JSON {clave del grupo: valor de ColaDestino}; los grupos sin skill no se cargan).
+    Un grupo que falla no frena a los demás: la respuesta trae el resultado de cada uno.
+    """
+    import informe_marcador as _im
+    from ivr_validacion import leer_base_archivo, nombre_por_operacion, separar_por_operacion
+    from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, PREFIJO_NOMBRE, TIPOS_MARCADO,
+                                        construir_filas_estaq, preparar_campos_tipo)
+
+    form = request.form
+    archivo = _ivr_archivo_base()
+    query = (form.get("query") or "").strip().rstrip(";")
+    excluir = form.get("excluir_duplicados", "true").lower() == "true"
+    tipo_marcado = form.get("tipo_marcado") or ""
+    usuario = registro_logs.usuario_sesion() or (form.get("usuario") or "").strip()
+    tipo = TIPOS_MARCADO.get(tipo_marcado)
+    if not tipo or "ColaDestino" not in tipo["campos"]:
+        return jsonify({"success": False, "message": "Una campaña por operación es para Predictivo, doble vía o triple vía (tipos con skill o cola)."}), 400
+    try:
+        campos = json.loads(form.get("campos") or "{}")
+        mapeo = json.loads(form.get("mapeo") or "{}")
+        skills = {str(k): str(v).strip() for k, v in json.loads(form.get("skills") or "{}").items() if str(v).strip()}
+    except (ValueError, AttributeError):
+        return jsonify({"success": False, "message": "Campos, mapeo o skills con formato inválido."}), 400
+    if not skills:
+        return jsonify({"success": False, "message": "Elige la skill de al menos una operación."}), 400
+    if not archivo and (not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE)):
+        return jsonify({"success": False, "message": "Sube el Excel o escribe una consulta SELECT/WITH."}), 400
+
+    audios = {}
+    for campo in CAMPOS_AUDIO:
+        audio = request.files.get(campo)
+        if audio and audio.filename:
+            audios[campo] = (audio.filename, audio.read())
+    try:
+        # Revisa los campos comunes (audios, horario...) antes de leer la base.
+        preparar_campos_tipo(tipo_marcado, {**campos, "ColaDestino": next(iter(skills.values()))}, audios)
+    except EstaqError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        if archivo:
+            v = validar_registros_ivr(leer_base_archivo(*archivo), excluir_ya_cargados=excluir)
+            query = f"Excel: {archivo[0]}"
+        else:
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+        grupos = [g for g in separar_por_operacion(v["registros"], _im.operacion) if skills.get(g["clave"])]
+        if not grupos:
+            return jsonify({"success": False, "message": "Ninguna operación con skill tiene registros para cargar."}), 400
+        for g in grupos:
+            g["filas"], g["destinos"] = construir_filas_estaq(g["registros"], mapeo, exigir_contacto=not archivo)
+    except ErrorTutelas as exc:
+        return jsonify({"success": False, "message": f"Cargue cancelado: no se pudo cargar la lista negra de tutelas ({exc})."}), 500
+    except (EstaqError, ValueError) as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error validando cargue IVR por operación")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+    try:
+        cliente = EstaqClient()
+        cliente.login()
+    except Exception as exc:
+        logger.exception("EstaQ: login para cargue por operación")
+        return jsonify({"success": False, "message": f"No se pudo entrar a EstaQ: {exc}"}), 502
+
+    resultados = []
+    for g in grupos:
+        campos_g = {**campos, "ColaDestino": skills[g["clave"]],
+                    "Nombre": nombre_por_operacion(campos.get("Nombre"), g["etiqueta"], PREFIJO_NOMBRE.values())}
+        res = {"clave": g["clave"], "etiqueta": g["etiqueta"], "registros": len(g["filas"])}
+        campana_id = None
+        try:
+            campos_g = preparar_campos_tipo(tipo_marcado, campos_g, audios)
+            campana_id, campana_nombre = _ivr_crear_campana_estaq(cliente, campos_g, audios)
+            cargue = cliente.subir_registros(campana_id, g["filas"], g["destinos"])
+            total = cliente.total_registros(campana_id)
+            historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, g["filas"], g["destinos"],
+                                            "cargado", cargue["mensaje"], usuario=usuario)
+            res.update(success=True, campana_id=campana_id, campana_nombre=campana_nombre,
+                       enviados=cargue["enviados"], total_en_campana=total,
+                       cargue_id=historial.id if historial else None)
+        except Exception as exc:
+            if not isinstance(exc, EstaqError):
+                logger.exception(f"Error en cargue IVR por operación ({g['clave']})")
+            _ivr_guardar_cargue(campana_id, campos_g.get("Nombre"), tipo_marcado, query, g["filas"], g["destinos"],
+                                "error", str(exc), usuario=usuario)
+            res.update(success=False, campana_id=campana_id, campana_nombre=campos_g.get("Nombre"), message=str(exc))
+        resultados.append(res)
+
+    ok = [r for r in resultados if r["success"]]
+    log_task(f"📞 IVR EstaQ por operación: {len(ok)} de {len(resultados)} campañas cargadas "
+             f"({sum(r['enviados'] for r in ok)} registros; responsable: {usuario or 'sin nombre'})")
+    return jsonify({
+        "success": bool(ok),
+        "resultados": resultados,
+        "records_fetched": v["total_consulta"],
+        "records_blocked": v["lista_negra"],
+        "invalidos": v["invalidos"],
+        "duplicados": v["duplicados"],
+        "message": f"{len(ok)} de {len(resultados)} campañas creadas y cargadas.",
+    })
+
+
 @app.route("/api/ivr/cargues", methods=["GET"])
 def ivr_cargues():
     """Últimos cargues IVR del historial."""
@@ -8775,6 +9048,31 @@ def ivr_dashboard_datos():
         )})
     except Exception as exc:
         logger.exception("Error en el dashboard del marcador")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/ivr/ritmo", methods=["GET"])
+def ivr_ritmo_datos():
+    """Agentes de un día (hoy por defecto) con los filtros del tablero: agentes con
+    llamadas, llamadas a agentes por minuto / 15 / 30 / 60 min y por hora, hoy
+    contra lo normal de cada hora. Lo usan el Tablero y En vivo (ver
+    dashboard_marcador.calcular_agentes)."""
+    from dashboard_marcador import obtener_ritmo
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        dia = datetime.strptime(request.args.get("dia") or ahora.date().isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fecha con formato inválido (AAAA-MM-DD)."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        return jsonify({"success": True, **obtener_ritmo(
+            bq_client, dia, ahora.hour * 60 + ahora.minute, dia == ahora.date(),
+            request.args.get("tipo") or "", buscar=request.args.get("buscar") or "",
+            campana=request.args.get("campana") or "", operacion=request.args.get("operacion") or "",
+        )})
+    except Exception as exc:
+        logger.exception("Error leyendo el ritmo del marcador")
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
@@ -9217,7 +9515,7 @@ def ivr_programar():
         mapeo=json.dumps(mapeo, ensure_ascii=False),
         excluir_duplicados=(form.get("excluir_duplicados", "true").lower() == "true"),
         fecha_programada=fecha,
-        usuario=(form.get("usuario") or "").strip() or None,
+        usuario=registro_logs.usuario_sesion() or (form.get("usuario") or "").strip() or None,
         tipo_programacion="recurrente" if recurrente else "simple",
         hora_inicio=hora_inicio if recurrente else None,
         fecha_inicio=(fecha_inicio or ahora.strftime("%Y-%m-%d")) if recurrente else None,
@@ -9364,7 +9662,9 @@ def _ivr_calificacion_estaq():
             "operacion": f["operacion"], "grupo": f["tipo"], "mide": f["mide"], "accion": f["accion"],
             "seccion": f["seccion"], "que_hacer": f["que_hacer"], "valor": valor, "referencia": ref,
             "marcados": f["marcados"], "efectivos": f["efectivos"], "acuerdos": f["acuerdos"],
-            "positivos_ivr": f["positivos_ivr"], "activa": f["activa"]}
+            "positivos_ivr": f["positivos_ivr"], "activa": f["activa"],
+            "llamadas": f.get("llamadas") or 0, "desde": f["desde"], "ultima": f["ultima"],
+            "sin_cliente": f.get("sin_cliente", False)}
     return salida, ""
 # EstaQ tarda ~15 s en dar el listado: la acción toma los enlaces del último
 # listado leído con esos filtros (5 min). Un enlace viejo no hace daño: Pausa=N
@@ -9409,7 +9709,7 @@ def ivr_campanas_estaq_pagina():
 def ivr_estaq_campanas():
     """Listado de EstaQ con detalle; marca las campañas creadas desde el aplicativo."""
     from database import IvrCargue
-    from services.estaq_service import EstaqClient, EstaqError
+    from services.estaq_service import EstaqClient, EstaqError, estimar_fin
     try:
         filtros = _ivr_filtros_estaq(request.args)
         campanas = _ivr_listado_estaq(EstaqClient(), filtros, usar_cache=False)
@@ -9424,14 +9724,19 @@ def ivr_estaq_campanas():
     del_app = {str(i) for (i,) in db.session.query(IvrCargue.campana_id)
                .filter(IvrCargue.campana_id.in_(ids)).distinct()} if ids else set()
     calificacion, aviso = _ivr_calificacion_estaq()
-    sin_cal = [c for c in campanas if c["id"] not in calificacion]
+    # Sin calificación o cargadas sin Contacto__c (su operación del informe es OTROS
+    # por defecto): la operación sale de los clientes marcados o del nombre.
+    sin_cal = [c for c in campanas if c["id"] not in calificacion or calificacion[c["id"]]["sin_cliente"]]
     operacion = _ivr_operacion_campanas(sin_cal) if sin_cal else {}
+    ahora = datetime.now(COLOMBIA_TZ)
     salida = []
     for c in campanas:
         cal = calificacion.get(c["id"])
-        salida.append({**c, "aplicativo": c["id"] in del_app, "calificacion": cal,
-                       "operacion": ((cal or {}).get("operacion") or operacion.get(c["id"])
-                                     or _ivr_operacion_por_nombre(c) or "SIN DATOS")})
+        fin = estimar_fin(c, (cal or {}).get("marcados") or 0, (cal or {}).get("desde"), (cal or {}).get("ultima"), ahora)
+        salida.append({**c, "aplicativo": c["id"] in del_app, "calificacion": cal, "fin_estimado": fin,
+                       "operacion": (((cal or {}).get("operacion") if not (cal or {}).get("sin_cliente") else None)
+                                     or operacion.get(c["id"]) or _ivr_operacion_por_nombre(c)
+                                     or (cal or {}).get("operacion") or "SIN DATOS")})
     lineas = sum(c["lineas"] or 0 for c in campanas if c["estado"] == "En ejecución")
     return jsonify({"success": True, "campanas": salida, "total": len(salida), "aviso_calificacion": aviso,
                     "lineas_ejecucion": lineas, "limite_lineas": IVR_LIMITE_LINEAS,
@@ -9626,7 +9931,7 @@ def ivr_estaq_campana_accion(campana_id):
     from services.estaq_service import EstaqClient, EstaqError
     datos = request.get_json(silent=True) or {}
     accion = datos.get("accion") or ""
-    usuario = " ".join(str(datos.get("usuario") or "").split())[:80]
+    usuario = registro_logs.usuario_sesion() or " ".join(str(datos.get("usuario") or "").split())[:80]
     campana_id = re.sub(r"\D", "", campana_id or "")
     if accion not in IVR_ACCIONES_ESTAQ or not campana_id:
         return jsonify({"success": False, "message": "Acción o campaña no válida."}), 400
@@ -9641,7 +9946,7 @@ def ivr_estaq_campana_accion(campana_id):
         if re.sub(r"\D", "", str(datos.get("confirmar_id") or "")) != campana_id:
             return jsonify({"success": False, "message": "Para borrar escribe el ID de la campaña."}), 400
         if not usuario:
-            return jsonify({"success": False, "message": "Escribe tu nombre en Responsable para borrar."}), 400
+            return jsonify({"success": False, "message": "Inicia sesión para borrar."}), 400
     if es_copia_prueba():
         return jsonify({"success": False,
                         "message": "Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): no se cambian campañas de EstaQ."}), 403
@@ -10139,6 +10444,150 @@ def sms_positivos_descargar():
     log_activity(f"📥 Excel de positivos SMS {desde} a {hasta} descargado")
     return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre,
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ── Inbound: llamadas de la línea (inbound_qnt skill 9057 opción 1) × gestión (inbound.py) ──
+@app.route("/inbound/tablero", methods=["GET"])
+def inbound_tablero_pagina():
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return render_template("inbound_tablero.html", desde=hoy.replace(day=1).isoformat(), hasta=hoy.isoformat())
+
+
+@app.route("/inbound/positivos", methods=["GET"])
+def inbound_positivos_pagina():
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return render_template("inbound_positivos.html", desde=hoy.replace(day=1).isoformat(), hasta=hoy.isoformat())
+
+
+def _inbound_filtros():
+    """(desde, hasta, operacion, campana) validados, o una respuesta de error."""
+    import inbound
+    try:
+        desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or "", "%Y-%m-%d").date()
+        inbound.validar_fechas(desde, hasta)
+    except ValueError as e:
+        return None, (jsonify({"success": False, "message": str(e) if isinstance(e, inbound.FiltroInvalido)
+                               else "Fechas inválidas."}), 400)
+    if not _ivr_init_bq():
+        return None, (jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500)
+    return (desde, hasta, (request.args.get("operacion") or "").strip(),
+            (request.args.get("campana") or "").strip()[:200]), None
+
+
+@app.route("/api/inbound/tablero", methods=["GET"])
+def inbound_tablero_datos():
+    import inbound
+    filtros, error = _inbound_filtros()
+    if error:
+        return error
+    try:
+        datos = inbound.tablero(bq_client, *filtros, refrescar=request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Error leyendo el tablero inbound")
+        return jsonify({"success": False, "message": str(e)}), 500
+    return jsonify({"success": True, **datos})
+
+
+@app.route("/api/inbound/positivos", methods=["GET"])
+def inbound_positivos_datos():
+    import inbound
+    filtros, error = _inbound_filtros()
+    if error:
+        return error
+    try:
+        datos = inbound.positivos(bq_client, *filtros, refrescar=request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Error leyendo los positivos inbound")
+        return jsonify({"success": False, "message": str(e)}), 500
+    return jsonify({"success": True, **datos})
+
+
+@app.route("/api/inbound/descargar", methods=["GET"])
+def inbound_descargar():
+    """Excel de inbound: clientes (con segmento) y detalle de cada llamada."""
+    import inbound
+    filtros, error = _inbound_filtros()
+    if error:
+        return error
+    segmento = (request.args.get("segmento") or "").strip()
+    if segmento and segmento not in inbound.SEGMENTOS:
+        return jsonify({"success": False, "message": "Segmento inválido."}), 400
+    try:
+        contenido, nombre = inbound.excel(bq_client, *filtros, segmento=segmento,
+                                          lista=(request.args.get("lista") or "").strip(),
+                                          grupo=(request.args.get("grupo") or "").strip()[:200])
+    except inbound.FiltroInvalido as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    except Exception as e:
+        logger.exception("Error generando el Excel inbound")
+        return jsonify({"success": False, "message": str(e)}), 500
+    log_activity(f"📥 Excel inbound {filtros[0]} a {filtros[1]} descargado")
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ── Inbound › Reportes (reportes_inbound.py): misma estructura que SMS › Reportes ──
+def _reporte_inbound_filtros():
+    """(tipo, desde, hasta, operación) validados o ValueError."""
+    import reportes_inbound
+    a = request.args
+    tipo = a.get("tipo") or "resumen"
+    desde, hasta = reportes_inbound.validar_rango(tipo, a.get("desde") or "", a.get("hasta") or "",
+                                                  datetime.now(COLOMBIA_TZ).date())
+    return tipo, desde, hasta, (a.get("operacion") or "").strip()
+
+
+@app.route("/inbound/reportes", methods=["GET"])
+def inbound_reportes_pagina():
+    import reportes_inbound
+    tipo = request.args.get("tipo") or "resumen"
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    return render_template("inbound_reportes.html", tipo=tipo if tipo in reportes_inbound.REPORTES else "resumen",
+                           reportes=reportes_inbound.REPORTES, hoy=hoy.isoformat(), inicio_mes=hoy.replace(day=1).isoformat())
+
+
+@app.route("/api/inbound/reportes/vista", methods=["GET"])
+def inbound_reportes_vista():
+    """Total de renglones del reporte y los primeros 200 (el resumen diario va completo)."""
+    import inbound
+    import reportes_inbound
+    try:
+        tipo, desde, hasta, operacion = _reporte_inbound_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        datos = reportes_inbound.vista(bq_client, tipo, desde, hasta, operacion)
+        catalogo = inbound.catalogo_operaciones(inbound.llamadas(bq_client, desde, hasta)["actual"])
+    except Exception as e:
+        logger.exception("Error en la vista de reportes inbound")
+        return jsonify({"success": False, "message": str(e)}), 500
+    return jsonify({"success": True, "operaciones": catalogo, "operacion": operacion, **datos})
+
+
+@app.route("/api/inbound/reportes/descargar", methods=["GET"])
+def inbound_reportes_descargar():
+    """CSV (; y BOM) del reporte."""
+    from itertools import chain
+    import reportes_inbound
+    try:
+        tipo, desde, hasta, operacion = _reporte_inbound_filtros()
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    partes = reportes_inbound.csv_por_partes(bq_client, tipo, desde, hasta, operacion)
+    try:
+        primera = next(partes)  # corre la consulta: si falla, se responde el error y no un archivo roto
+    except Exception as e:
+        logger.exception("Error generando el reporte inbound")
+        return jsonify({"success": False, "message": str(e)}), 500
+    nombre = f"inbound_{tipo}_{desde:%Y%m%d}_{hasta:%Y%m%d}.csv"
+    log_activity(f"📥 Reporte inbound {reportes_inbound.REPORTES[tipo]['titulo']} {desde} a {hasta} descargado")
+    return Response((p.encode("utf-8") for p in chain([primera], partes)), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
 _sms_infobip_primera_sync = True

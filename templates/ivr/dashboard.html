@@ -230,6 +230,8 @@
     </div>
   </div>
 
+  {% include "ivr/_ritmo.html" %}
+
   <div id="dmContenido"><div class="dm-vacio"><i class="fas fa-spinner fa-spin"></i> Cargando datos del marcador…</div></div>
 </div>
 
@@ -1665,6 +1667,8 @@
       let d;
       try { d = JSON.parse(texto); } catch (e) { throw new Error(`Error del servidor (HTTP ${resp.status}).`); }
       if (!d.success) throw new Error(d.message || 'Error leyendo el dashboard');
+      // Ritmo del último día del filtro (agentes, llamadas por minuto, fin de la base).
+      ritmoMarcador.cargar({ dia: d.hasta, tipo: d.tipo || '', operacion: d.operacion || '', buscar: d.buscar || '' });
       pintar(d);
       pintarOperaciones(d);
       pintarUltimaLlamada(d);
