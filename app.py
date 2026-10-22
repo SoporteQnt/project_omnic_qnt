@@ -7240,19 +7240,20 @@ def _inicio_mes(client, ahora):
     """Los cuadros del mes del Inicio (acuerdos, valor de los acuerdos, clientes
     con recaudo y recaudo; abajo contacto y nuevos localizados), cada uno vs el mes anterior y el mejor mes del año al
     mismo punto del mes, con lo que trajo cada día del mes para la minigráfica.
-    Acuerdos y recaudo salen de las mismas fuentes de Gráficas; los clientes con
-    recaudo, de los pagos detrás de Recaudo_Dias_Habiles (contacto.sql_clientes_recaudo)."""
+    Acuerdos, su valor (cuota 1), recaudo y contacto siguen las reglas del Looker
+    del comité (contacto.inicio_comite); los clientes con recaudo, los pagos detrás
+    de Recaudo_Dias_Habiles (contacto.sql_clientes_recaudo)."""
     import contacto as _ct
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
     mes = _ct.mes_de(hoy)
-    series = _contacto_series(client, hoy)
+    comite = _ct.inicio_comite(client, hoy)
     habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
     fuentes = {
-        "acuerdos": series["ventas"],
-        "valor_acuerdos": (_ct.a_dia_habil_valor(_ct.ventas_anio(client, hoy)), habiles),
+        "acuerdos": (_ct.a_dia_habil(comite["acuerdos"]), habiles),
+        "valor_acuerdos": (_ct.a_dia_habil_valor(comite["acuerdos"]), habiles),
         "clientes_recaudo": (_ct.a_dia_habil(_ct.clientes_recaudo_anio(client, hoy)), habiles),
-        "recaudo": series["recaudo"],
+        "recaudo": (_ct.a_dia_habil(comite["recaudo"]), habiles),
     }
     hab_mes = _ct.dias_habiles(mes)
     salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy)}
@@ -7261,12 +7262,11 @@ def _inicio_mes(client, ahora):
         dia = s["dia_actual"]
         salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
                        "diario": _ct.diario_de_acumulado(s["series"].get(mes) or []),
-                       # El recaudo va por día igual al cierre; los demás, por día hábil.
-                       "fecha": hab_mes[dia - 1].isoformat() if kpi != "recaudo" and 1 <= dia <= len(hab_mes) else None}
-    # Contacto como Diario (Contactos_Dias_Habiles, cruce en el último día hábil con dato).
-    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
-    filas_c, largos_c = series["contactos"]
-    s_con = _ct.serie_grafica(filas_c, mes, largos_c)
+                       "fecha": hab_mes[dia - 1].isoformat() if 1 <= dia <= len(hab_mes) else None}
+    # Contacto como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2,
+    # cruce en el último día hábil con dato).
+    comp = _ct.comparativo(comite["contactos"], mes, hoy)
+    s_con = _ct.serie_grafica(comite["contactos"], mes, habiles)
     salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
                           "diario": _ct.diario_de_acumulado(s_con["series"].get(mes) or []), "fecha": comp["fecha"]}
     # Nuevos localizados del intradía: un agregado por mes (los cerrados quedan en caché 6 h).
@@ -7954,6 +7954,35 @@ def _acuerdos_cliente():
     if _acuerdos_bq is None:
         _acuerdos_bq = get_bigquery_client()
     return _acuerdos_bq
+
+
+# ── Performance › Cumplimiento ──────────────────────────────────────────────
+# Meta de recaudo contra recaudo por día y operación, con las reglas del Looker
+# del comité (ver cumplimiento.py).
+
+@app.route("/cumplimiento")
+def cumplimiento_pagina():
+    return render_template("contacto/cumplimiento.html")
+
+
+@app.route("/api/cumplimiento")
+def cumplimiento_datos():
+    import cumplimiento as _cu
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    meses = _cu.meses_disponibles(hoy)
+    mes = request.args.get("mes") or meses[0]
+    if mes not in meses:
+        return jsonify({"error": f"Mes no disponible: {mes}"}), 400
+    try:
+        datos = _cu.leer(get_bigquery_client(), mes, hoy, request.args.get("refrescar") == "1")
+        salida = _cu.calcular(datos, mes, hoy)
+    except Exception as e:
+        logger.exception("Error leyendo Cumplimiento")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    salida["meses"] = meses
+    salida["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
+    return jsonify(salida)
 
 
 @app.route("/acuerdos")
