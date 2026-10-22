@@ -12,7 +12,9 @@ Fuentes (solo las de las consultas de negocio que entregó el equipo):
   - Tablas_Reporteria.Recaudo_Dias_Habiles_2, Cierres_Dias_Habiles y
     Contactos_Dias_Habiles: gráficas, día a día por día hábil. También dan
     "cómo iba" cada mes a los mismos días hábiles del cierre.
-  - Ventas: intradía de cada mes.
+  - Acuerdos (antes "ventas"): SalesForce.Acuerdo_Pago__c con las reglas del
+    comité (sql_acuerdos_comite), los mismos de Inicio pero sin los operadores
+    prohibidos (acuerdos_performance).
 
 Tipo de contacto (una fila por contacto × día: la última gestión contactada del día):
   - el primer día del mes en que se contactó al cliente es Nuevo_Localizado
@@ -21,10 +23,11 @@ Tipo de contacto (una fila por contacto × día: la última gestión contactada 
   El contacto del mes y su cruce con otros meses a los mismos días del cierre
   salen de Contactos_Dias_Habiles.
 
-Ventas = acuerdos: cada Fecha_Acuerdo_de_Pago__c_1 no nula cuenta 1 en su fecha
-(sin importar el pago). Cierres = pagos. Recaudo = valor de los pagos
-(Recaudo_Dias_Habiles_2). Embudo por Estado_Contacto_Inicio_Mes: contactados →
-ventas → cierres (ventas con pago en el mes: Recaudo_Mes_Actual > 0) → recaudo de
+Acuerdos = los del comité (cada acuerdo vigente / pendiente aprobación / generado /
+pagado pte PYS cuenta 1 en su fecha, valor = cuota 1). Cierres = pagos. Recaudo =
+valor de los pagos (Recaudo_Dias_Habiles_2). Embudo por Estado_Contacto_Inicio_Mes:
+contactados → con acuerdo (clientes con al menos un acuerdo del comité en el mes) →
+cierres (con acuerdo y pago en el mes: Recaudo_Mes_Actual > 0) → recaudo de
 esos pagos. Recaudo_Dias_Habiles_2 no trae el cliente, así que por estado el
 recaudo sale del intradía; el total del mes, de Recaudo_Dias_Habiles_2.
 
@@ -392,21 +395,6 @@ GROUP BY 1, 2, 3, 4""",
     }
 
 
-def sql_ventas(intradia: str, desde: date, hasta_excl: date) -> str:
-    """Ventas (acuerdos) del intradía: cada Fecha_Acuerdo_de_Pago__c_1 no nula
-    del mes cuenta 1 en su fecha → f, g, o, n, valor (Vr_Total_Acuerdo__c_1)."""
-    return f"""
-SELECT SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) f, {sql_grupo('c.Operado_Por__c')} g,
-       IFNULL(c.Operado_Por__c, '') o, COUNT(*) n, ROUND(SUM(IFNULL(c.Vr_Total_Acuerdo__c_1, 0))) valor
-FROM ({sql_campanas_unicas(intradia)}) c
-WHERE c.Fecha_Acuerdo_de_Pago__c_1 IS NOT NULL
-  AND SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) >= '{desde.isoformat()}'
-  AND SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) < '{hasta_excl.isoformat()}'
-  AND {sql_permitido('c.Operado_Por__c')}
-GROUP BY 1, 2, 3
-"""
-
-
 def sql_clientes_recaudo(anio: int) -> str:
     """Clientes (Contacto__c) detrás del recaudo: mismos filtros con que se arma
     Recaudo_Dias_Habiles (RegistroPagoProducto, sin los canales de
@@ -451,7 +439,7 @@ def clientes_recaudo_anio(client, hoy: date, refrescar=False) -> dict:
 
 def sql_kpis_por_fecha(desde: date, hasta_excl: date) -> dict:
     """Recaudo (Recaudo_Dias_Habiles_2) por fecha calendario → f, g, o, v. Los
-    contactos salen de agregado_mes y las ventas de sql_ventas."""
+    contactos salen de agregado_mes y los acuerdos de acuerdos_performance."""
     d, h = desde.isoformat(), hasta_excl.isoformat()
     return {
         "recaudo": f"""
@@ -466,8 +454,7 @@ def _sql_marcas(desde: date, hasta_excl: date) -> str:
     """Columnas con las marcas del embudo de cada cliente del intradía."""
     d, h = desde.isoformat(), hasta_excl.isoformat()
     contactado = f"({_rango_ts('c.Fecha_Ultimo_contacto', desde, hasta_excl)})"
-    venta = (f"(SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) >= '{d}' "
-             f"AND SUBSTR(c.Fecha_Acuerdo_de_Pago__c_1, 1, 10) < '{h}')")
+    venta = f"(c.Contacto__c IN ({sql_clientes_acuerdo_comite(desde, hasta_excl)}))"
     pagado = "(IFNULL(c.Recaudo_Mes_Actual, 0) > 0)"  # cierre = pago en el mes
     return f"""IFNULL({contactado}, FALSE) AS con,
         IFNULL({contactado} AND {venta}, FALSE) AS ven,
@@ -670,21 +657,6 @@ def _hasta_mes(mes: str, hoy: date) -> date:
     return min(hoy, fin_mes(mes)) + timedelta(days=1)
 
 
-def ventas_mes(client, mes: str, hoy: date, refrescar=False) -> list:
-    """Filas (f, g, o, n) de ventas del mes."""
-    intradia, _ = tablas_del_mes(client, mes, hoy)
-    vivo = mes == mes_de(hoy)
-    return _guardado(("ventas", mes, None if vivo else hoy), TTL_VIVO if vivo else TTL_CERRADO,
-                     lambda: _filas(client, sql_ventas(intradia, inicio_mes(mes), _hasta_mes(mes, hoy))),
-                     refrescar and vivo)
-
-
-def ventas_anio(client, hoy: date, refrescar=False) -> dict:
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        futuros = {m: ex.submit(ventas_mes, client, m, hoy, refrescar) for m in meses_del_anio(hoy)}
-        return {m: f.result() for m, f in futuros.items()}
-
-
 def kpis_por_fecha(client, hoy: date, refrescar=False) -> dict:
     """{kpi: filas (f, g, o, v)} de contactos, ventas y recaudo por fecha, desde
     7 días antes del inicio del mes (para comparar con el mismo día de la semana).
@@ -699,8 +671,8 @@ def kpis_por_fecha(client, hoy: date, refrescar=False) -> dict:
     datos = dict(_guardado(("kpis_fecha", hoy), TTL_VIVO, calcular, refrescar))
     contactos = agregado_mes(client, mes_anterior(mes), hoy) + agregado_mes(client, mes, hoy, refrescar)
     datos["contactos"] = [{"f": f["f"], "g": f["g"], "o": f["o"], "v": f["n"]} for f in contactos if f["f"] >= desde.isoformat()]
-    ventas = ventas_mes(client, mes_anterior(mes), hoy) + ventas_mes(client, mes, hoy, refrescar)
-    ventas = [f for f in ventas if f["f"] >= desde.isoformat()]
+    acuerdos = acuerdos_performance(client, hoy, refrescar)
+    ventas = [f for m in (mes_anterior(mes), mes) for f in acuerdos.get(m, []) if f["f"] >= desde.isoformat()]
     datos["ventas"] = [{"f": f["f"], "g": f["g"], "o": f["o"], "v": f["n"]} for f in ventas]
     datos["valor_acuerdos"] = [{"f": f["f"], "g": f["g"], "o": f["o"], "v": f.get("valor") or 0} for f in ventas]
     return datos
@@ -968,7 +940,7 @@ def diario_de_acumulado(acum: list) -> list:
 
 
 def a_dia_habil_valor(por_mes: dict, habiles_de=dias_habiles) -> list:
-    """Como a_dia_habil, pero sumando el valor de los acuerdos (columna 'valor' de ventas_mes)."""
+    """Como a_dia_habil, pero sumando el valor de los acuerdos (columna 'valor')."""
     return a_dia_habil({m: [{**f, "n": f.get("valor") or 0} for f in filas] for m, filas in por_mes.items()}, habiles_de)
 
 
@@ -981,6 +953,25 @@ def a_dia_habil_valor(por_mes: dict, habiles_de=dias_habiles) -> list:
 
 def _sql_con_meta(col: str) -> str:
     return f"UPPER({col}) IN (SELECT DISTINCT UPPER(Operado_Por__c) FROM `{P}.Tablas_Reporteria.Meta_embudo_historica`)"
+
+
+# Acuerdo válido para el comité (se aplica antes de elegir la última versión de cada Id).
+def _sql_acuerdo_valido(a: str, desde: date) -> str:
+    return f"""(LOWER({a}.Plan_Especial__c) IS NULL OR LOWER({a}.Plan_Especial__c) != 'tarjeta de credito')
+      AND LOWER({a}.Estado__c) IN ('vigente', 'pendiente aprobacion', 'generado', 'pagado pte pys')
+      AND SUBSTR(CAST({a}.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) >= '{desde.isoformat()}'"""
+
+
+def sql_clientes_acuerdo_comite(desde: date, hasta_excl: date) -> str:
+    """Clientes con al menos un acuerdo del comité entre desde y hasta_excl (sin
+    mirar el operador: lo pone quien lo usa). Para la marca 'con acuerdo' del embudo."""
+    return f"""
+SELECT DISTINCT Contacto__c FROM (
+  SELECT a.Contacto__c, SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) Fecha,
+         ROW_NUMBER() OVER (PARTITION BY a.Id, a.Contacto__c ORDER BY a.LastModifiedDate DESC) rw
+  FROM `{P}.SalesForce.Acuerdo_Pago__c` a
+  WHERE {_sql_acuerdo_valido('a', desde)})
+WHERE rw = 1 AND Fecha < '{hasta_excl.isoformat()}' AND Contacto__c IS NOT NULL"""
 
 
 def sql_acuerdos_comite(desde: date) -> str:
@@ -998,9 +989,7 @@ FROM (
            ROW_NUMBER() OVER (PARTITION BY a.Id, a.Contacto__c ORDER BY a.LastModifiedDate DESC) rw
     FROM `{P}.SalesForce.Acuerdo_Pago__c` a
     LEFT JOIN `{P}.Campanas.Campanas_intradia` b ON a.Contacto__c = b.Contacto__c
-    WHERE (LOWER(a.Plan_Especial__c) IS NULL OR LOWER(a.Plan_Especial__c) != 'tarjeta de credito')
-      AND LOWER(a.Estado__c) IN ('vigente', 'pendiente aprobacion', 'generado', 'pagado pte pys')
-      AND SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) >= '{desde.isoformat()}')
+    WHERE {_sql_acuerdo_valido('a', desde)})
   WHERE rw = 1)
 WHERE {_sql_con_meta('Operado_Por__c')}
 GROUP BY 1, 2, 3"""
@@ -1067,6 +1056,13 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
         recaudo[mes] = [f for f in datos["recaudo_mes"] if f["f"] and f["f"][:7] == mes and f["f"] <= hoy.isoformat()]
         return {"acuerdos": acuerdos, "recaudo": recaudo, "contactos": datos["contactos"]}
     return _guardado(("inicio_comite", hoy), TTL_VIVO, calcular, refrescar)
+
+
+def acuerdos_performance(client, hoy: date, refrescar=False) -> dict:
+    """Acuerdos de Performance: los de Inicio (reglas del comité, todo el año) sin
+    los operadores prohibidos, como el resto de Performance → {mes: filas f, g, o, n, valor}."""
+    return {m: [f for f in filas if (f["o"] or "") not in OPERADORES_PROHIBIDOS]
+            for m, filas in inicio_comite(client, hoy, refrescar)["acuerdos"].items()}
 
 
 def kpis_mes(filas) -> dict:
@@ -1458,7 +1454,7 @@ def _f_dif(v, dinero=False):
     return _f_dinero(v, signo=True) if dinero else ("+" if v > 0 else "") + _f_num(v)
 
 
-NOMBRES_KPI = {"contactos": "contacto", "cierres": "cierres", "ventas": "ventas", "recaudo": "recaudo"}
+NOMBRES_KPI = {"contactos": "contacto", "cierres": "cierres", "ventas": "acuerdos", "recaudo": "recaudo"}
 
 
 def _alerta(nivel_, seccion, titulo, detalle):

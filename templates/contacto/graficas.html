@@ -18,7 +18,7 @@ let D = null, graficos = [], mesDet = '', fechaDet = '', kpiOp = 'contactos', gr
 const KPIS_OP = [
   { k: 'contactos', titulo: 'Contacto', fmt: nf },
   { k: 'cierres', titulo: 'Cierres', fmt: nf },
-  { k: 'ventas', titulo: 'Ventas', fmt: nf },
+  { k: 'ventas', titulo: 'Acuerdos', fmt: nf },
   { k: 'recaudo', titulo: 'Recaudo', fmt: moneyM },
 ];
 const dif = (v, fmt = nf) => v == null ? '' : `<span class="dif ${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}</span>`;
@@ -75,7 +75,7 @@ function pintar() {
   }
   h += `<div class="panel"><div class="panel-head"><h3><i class="fas fa-user-tie"></i> Cómo va cada operador · ${esc(filtro)}</h3>
       <div class="seg" role="group" aria-label="Indicador">${KPIS_OP.map(K => `<button type="button" data-kop="${K.k}" aria-pressed="${K.k === kpiOp}">${K.titulo}</button>`).join('')}</div></div>
-    <p class="sub">Lo que va del mes contra el mes anterior al mismo día de cada gráfica · ventas = acuerdos con Fecha_Acuerdo_de_Pago__c_1 en el mes</p>
+    <p class="sub">Lo que va del mes contra el mes anterior al mismo día de cada gráfica · acuerdos con las reglas del comité, como Inicio (sin operadores prohibidos)</p>
     <div class="legend">
       <span><i class="sw" style="display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;background:${CT.C.s1}"></i>${nombreMes(D.mes_actual)}</span>
       <span><i class="sw" style="display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;background:${CT.C.mal}"></i>${nombreMes(D.mes_actual)} con caída crítica (−15% o más)</span>
@@ -84,7 +84,10 @@ function pintar() {
   h += embudo();
   h += perdidos();
   h += tablaOperadores();
-  h += `<div class="panel" id="detalle"></div>${tablaFechas()}</div>`;
+  h += `<div class="panel" id="detalle"></div>${tablaFechas()}
+    <p class="note"><i class="fas fa-circle-info"></i> Acuerdos con las mismas reglas de Inicio y del comité (Reporte Gerencial): vigentes,
+      pendientes de aprobación, generados o pagados pte PYS, sin tarjeta de crédito; valor = cuota 1. Performance no incluye los
+      operadores prohibidos (${esc((D.prohibidos || []).join(', '))}), por eso puede dar menos acuerdos que Inicio, que sí los incluye.</p></div>`;
   document.getElementById('app').innerHTML = h;
   KPIS.forEach(dibujar);
   dibujarOperadores();
@@ -192,7 +195,7 @@ function dibujarOperadores() {
   });
 }
 
-// Efectividad del contacto por estado al inicio del mes: contactados → ventas → cierres → recaudo.
+// Efectividad del contacto por estado al inicio del mes: contactados → con acuerdo → cierres → recaudo.
 function embudo() {
   const E = D.embudo, A = D.embudo_anterior;
   const NOMBRES = { LOCALIZADO: 'Localizados', NO_LOCALIZADO: 'No localizados', PERDIDO: 'Perdidos', TOTAL: 'Total' };
@@ -208,10 +211,10 @@ function embudo() {
       <div class="pe"><span class="t">Clientes al inicio del mes</span><span class="n">${nf(x.base)}</span></div>
       <div class="pe"><span class="t">Contactados</span><span class="n">${nf(x.con)}</span>
         <span class="r">${barra(x.p_con)} ${pct(x.p_con, 2)} de los clientes ${comp(x.p_con, a.p_con)}</span></div>
-      <div class="pe"><span class="t">Ventas</span><span class="n">${nf(x.ven)}</span>
+      <div class="pe"><span class="t" title="Clientes con al menos un acuerdo en el mes (un cliente con dos acuerdos cuenta una vez)">Clientes con acuerdo</span><span class="n">${nf(x.ven)}</span>
         <span class="r">${barra(x.p_ven)} ${pct(x.p_ven)} de los contactados ${comp(x.p_ven, a.p_ven)}</span></div>
       <div class="pe"><span class="t">Cierres</span><span class="n">${nf(x.cie)}</span>
-        <span class="r">${barra(x.p_cie)} ${pct(x.p_cie)} de las ventas ${comp(x.p_cie, a.p_cie)}</span></div>
+        <span class="r">${barra(x.p_cie)} ${pct(x.p_cie)} de los clientes con acuerdo ${comp(x.p_cie, a.p_cie)}</span></div>
       <div class="pe"><span class="t">Recaudo de los cierres</span><span class="n">${moneyM(x.rec_cie)}</span>
         <span class="r">${money(x.rec_por_cie)} por cierre · mes anterior ${money(a.rec_por_cie)}</span></div>
       ${e === 'TOTAL' ? recaudoMes() : ''}</div>`;
@@ -238,7 +241,7 @@ function perdidos() {
     <p class="sub">Clientes que empezaron el mes en PERDIDO y cuántos van contactados · próximos a perderse = último contacto en ${nombreMes(D.mes_proximos)}
       (hace 6 meses): si no se contactan este mes pasan a PERDIDO</p>
     <div class="tbl-wrap alto"><table><thead><tr><th>Operador</th><th class="izq">Grupo</th><th>Perdidos al inicio</th><th>Contactados</th><th>% recuperado</th>
-      <th>Ventas</th><th>Recaudo</th><th>Próximos a perderse</th></tr></thead><tbody>
+      <th>Con acuerdo</th><th>Recaudo</th><th>Próximos a perderse</th></tr></thead><tbody>
     ${P.map(o => fila(o)).join('')}${fila({ operador: 'Total', grupo: '', ...t }, 'total')}</tbody></table></div></div>`;
 }
 
@@ -251,7 +254,7 @@ function tablaOperadores() {
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-table"></i> Tabla por operador</h3>
       <p class="sub">Contra el mes anterior al mismo día de cada gráfica · Dif. = diferencia en valor · rojo: caída de 15% o más · ámbar: de 5% a 15% ·
         verde: sube 5% o más · clic en un encabezado para ordenar</p></div>
-    <div class="tbl-wrap alto"><table><thead><tr><th>Operador</th><th class="izq">Grupo</th>${cab('Contacto')}${cab('Cierres')}${cab('Ventas')}${cab('Recaudo')}
+    <div class="tbl-wrap alto"><table><thead><tr><th>Operador</th><th class="izq">Grupo</th>${cab('Contacto')}${cab('Cierres')}${cab('Acuerdos')}${cab('Recaudo')}
       <th>Var. prom.</th></tr></thead><tbody>
     ${ops.map(o => `<tr class="${o.peor ? 'peor' : ''}"><td>${o.peor ? '<i class="fas fa-arrow-down" style="color:var(--critical)"></i> ' : ''}${esc(o.operador)}</td>
       <td class="izq">${esc(o.grupo)}</td>${celda(o, 'contactos', nf)}${celda(o, 'cierres', nf)}${celda(o, 'ventas', nf)}${celda(o, 'recaudo', moneyM)}
@@ -269,14 +272,14 @@ function tablaFechas() {
   const fila = r => `<tr class="${r.habil ? '' : 'domingo'}">
     <td data-v="${r.fecha}">${DIA_SEM(r.fecha)} ${fecha(r.fecha)}${r.en_curso ? ' <span class="pill warn">en curso</span>' : ''}${r.habil ? '' : ' <span class="note">no hábil</span>'}</td>
     ${K.map(([k, , fmt]) => { const x = r[k];
-      const valor = k === 'ventas' ? `<br><small class="note" title="Valor de los acuerdos (Vr_Total_Acuerdo__c_1)">${moneyM(r.valor_acuerdos.v)}</small>` : '';
+      const valor = k === 'ventas' ? `<br><small class="note" title="Valor de los acuerdos (cuota 1, como el comité)">${moneyM(r.valor_acuerdos.v)}</small>` : '';
       return `<td data-v="${x.v}"><b>${fmt(x.v)}</b>${valor}</td>${comp(x.var_ant, x.ant, fmt, 'Día hábil anterior')}${comp(x.var_sem, x.sem, fmt, 'Mismo día de la semana anterior')}${comp(x.var_prom, x.prom, fmt, 'Promedio del mes')}`;
     }).join('')}</tr>`;
   const cab = K.map(([, t]) => `<th>${t}</th><th>vs día ant.</th><th>vs mismo día sem. ant.</th><th>vs prom. mes</th>`).join('');
   const prom = `<tr class="total"><td>Promedio día hábil (${T.dias_promedio} días)</td>${K.map(([k, , fmt]) => `<td>${fmt(T.promedio[k])}${k === 'ventas' ? `<br><small class="note">${moneyM(T.promedio.valor_acuerdos)}</small>` : ''}</td><td></td><td></td><td></td>`).join('')}</tr>`;
   const filtro = [$grupo.value, $op.value].filter(Boolean).join(' · ') || 'Todos los operadores';
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-day"></i> Indicadores por fecha · ${esc(filtro)} · ${nombreMes(D.mes_actual)}</h3></div>
-    <p class="sub">Contactos = todos los contactos del día: nuevo localizado + contacto mes + recontacto mes (como el detalle de operadores) · acuerdos = Fecha_Acuerdo_de_Pago__c_1 del día, debajo su valor (Vr_Total_Acuerdo__c_1) ·
+    <p class="sub">Contactos = todos los contactos del día: nuevo localizado + contacto mes + recontacto mes (como el detalle de operadores) · acuerdos del día con las reglas del comité, debajo su valor (cuota 1) ·
       recaudo = Valor_Pagos por Fecha_Pago__c (Recaudo_Dias_Habiles_2) · ▲ verde sube, ▼ rojo baja; debajo, el valor con el que se compara ·
       el promedio usa los días hábiles cerrados del mes (hoy no entra) · las tablas de BigQuery llegan con rezago, el día en curso queda incompleto</p>
     <div class="tbl-wrap alto"><table><thead><tr><th>Fecha</th>${cab}</tr></thead>
