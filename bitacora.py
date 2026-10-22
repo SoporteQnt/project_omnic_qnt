@@ -222,6 +222,20 @@ def completar(f: dict) -> dict:
 
 
 _cache, _cache_lock = {}, threading.Lock()
+# Canales cuya tabla llega con atraso: un día después del último cargado NO es cero, es "sin dato".
+# (Embudos_Robot_Advanced llegó solo hasta el 15/10/2026; el embudo de SMS llega al día siguiente.)
+FUENTES_CON_ATRASO = {"robot": "Robot", "sms": "SMS"}
+_hasta_fuente = {}   # corte → {"robot": "AAAA-MM-DD", "sms": "AAAA-MM-DD"}
+
+
+def _ultimo_dia_fuentes(client, desde: date, tabla_sms: str) -> dict:
+    sql = f"""SELECT
+      (SELECT MAX(SAFE.PARSE_DATE('%Y-%m-%d', SUBSTR(Fecha_dia, 1, 10)))
+       FROM `{P}.Operacion_Analitica.Embudos_Robot_Advanced` WHERE Fecha_dia >= '{desde.isoformat()}') AS robot,
+      (SELECT MAX(SAFE.PARSE_DATE('%Y-%m-%d', SUBSTR(fecha_, 1, 10)))
+       FROM {tabla_sms} WHERE fecha_ >= '{desde.isoformat()}') AS sms"""
+    r = list(client.query(sql).result())[0]
+    return {k: (r[k].isoformat() if r[k] else None) for k in FUENTES_CON_ATRASO}
 
 
 def _leer_estaq(desde: date, hasta: date) -> list:
@@ -286,22 +300,28 @@ def obtener(client, corte: date, ahora: datetime, refrescar: bool = False, usuar
         bigquery.ScalarQueryParameter("ahora", "DATETIME", ahora.replace(tzinfo=None, microsecond=0)),
         bigquery.ArrayQueryParameter("ids", "STRING", ids),
     ])
+    hasta = _ultimo_dia_fuentes(client, desde, tablas_sms[0])
     filas = []
     for r in client.query(sql_bitacora(intradia_ant, tablas_sms), job_config=cfg).result():
         f = dict(r.items())
         f["fecha_corte"] = f["fecha_corte"].isoformat()
         for k in SUMABLES:
             f[k] = float(f[k] or 0) if k in PESOS else int(f[k] or 0)
+        for k in FUENTES_CON_ATRASO:   # día que la fuente aún no trae: sin dato (None), no cero
+            if not hasta[k] or f["fecha_corte"] > hasta[k]:
+                f[k] = None
         filas.append(completar(f))
     with _cache_lock:
         _cache[clave] = (time.time(), filas)
+        _hasta_fuente[clave] = hasta
     return [dict(f) for f in filas]
 
 
 # ─── Totales ─────────────────────────────────────────────────────────────────
 
 def total(filas: list, **extra) -> dict:
-    t = {k: sum(f[k] for f in filas) for k in SUMABLES}
+    # Sin dato en todas las filas → sin dato; si no, la suma de las que tienen dato.
+    t = {k: (None if filas and all(f[k] is None for f in filas) else sum(f[k] or 0 for f in filas)) for k in SUMABLES}
     t.update(campanas=len({f["campana"] for f in filas}), **extra)
     return completar(t)
 
@@ -319,7 +339,15 @@ def resumen(filas: list, corte: date, ahora: datetime) -> dict:
             "mes": f"{MESES[corte.month - 1]} {corte.year}", "total": total(filas),
             "por_operacion": agrupar(filas, "operacion"), "por_dia": agrupar(filas, "fecha_corte"),
             "jornada": hoy, "total_jornada": total(hoy) if hoy else None,
-            "generado": ahora.strftime("%d/%m/%Y %H:%M")}
+            "generado": ahora.strftime("%d/%m/%Y %H:%M"), "datos_hasta": nota_fuentes(corte)}
+
+
+def nota_fuentes(corte: date) -> str:
+    """"Robot con datos hasta 15/10/2026 · SMS hasta 21/10/2026" (solo las que no llegan al corte)."""
+    hasta = _hasta_fuente.get(corte.isoformat()) or {}
+    partes = [f"{nombre} con datos hasta {date.fromisoformat(hasta[k]):%d/%m/%Y}" if hasta.get(k) else f"{nombre} sin datos"
+              for k, nombre in FUENTES_CON_ATRASO.items() if not hasta.get(k) or hasta[k] < corte.isoformat()]
+    return " · ".join(partes)
 
 
 # ─── Excel ───────────────────────────────────────────────────────────────────
@@ -347,13 +375,16 @@ FUENTE = "Calibri"
 BLOQUES = [("Campaña", "fecha_corte", "nombre"), ("Base", "base", "intentos"), ("Canales", "gestion_m", "wsp"),
            ("Resultado", "tipificacion", "recaudo_7d"), ("Efectividad", "pct_contacto_base", "pct_contacto_gestion")]
 COLOR_BLOQUE = {"Campaña": "D9E2EF", "Base": "DCEBF5", "Canales": "E4E9F7", "Resultado": "DDEFE7", "Efectividad": "F6ECD9"}
-FORMATO_NUM = "#,##0;-#,##0;\"–\""          # los ceros se ven como "–"
-FORMATO_PLATA = "\"$\" #,##0;-\"$\" #,##0;\"–\""
-FORMATO_PCT = "0.0%;-0.0%;\"–\""
+FORMATO_NUM = "#,##0"          # un cero real se ve como 0; sin dato se escribe "sin dato"
+FORMATO_PLATA = "\"$\" #,##0"
+FORMATO_PCT = "0.0%"
+SIN_DATO = "sin dato"
 PLATA = {"recaudo", "recaudo_7d", "valor_acuerdos"}
 
 
 def _valor_excel(k, v):
+    if v is None and k in SUMABLES:
+        return SIN_DATO
     if k in PORCENTAJES:
         return None if v is None else v / 100
     if k == "fecha_corte" and v and len(str(v)) == 10:
@@ -404,6 +435,9 @@ def _estilo_fila(ws, fila: int, claves: list, estilo: str):
             c.fill = PatternFill("solid", fgColor=fondo)
         if _formato_de(k):
             c.number_format = _formato_de(k)
+        if c.value == SIN_DATO:
+            c.font = Font(name=FUENTE, size=9, italic=True, color="FFFFFF" if estilo == "general" else "98A2B3")
+            c.alignment = Alignment(vertical="center", horizontal="right")
     ws.row_dimensions[fila].height = 20 if estilo in ("dia", "general") else 18
 
 
@@ -413,7 +447,8 @@ def _hoja_agrupada(ws, filas: list, r: dict):
     claves = [k for k, _, _ in COLUMNAS_EXCEL]
     _titulo(ws, f"Bitácora de Analítica · {r['mes'].capitalize()}",
             f"Del 1 al {date.fromisoformat(r['corte']):%d/%m/%Y} · {r['total']['campanas']} campañas · generada "
-            f"{r['generado']} · el + de cada día abre sus operadores y campañas", len(claves))
+            f"{r['generado']} · el + de cada día abre sus operadores y campañas"
+            + (f" · {r['datos_hasta']}" if r.get("datos_hasta") else ""), len(claves))
     # Fila 4: bloques de columnas; fila 5: títulos.
     for titulo, ini, fin in BLOQUES:
         a, b = claves.index(ini) + 1, claves.index(fin) + 1

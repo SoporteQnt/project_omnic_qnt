@@ -115,7 +115,9 @@
     ['contactos', 'Contactados', 'num'], ['localizacion', 'Nuevos localizados', 'num'], ['cierre', 'Acuerdos', 'num'],
     ['recaudo', 'Recaudo', 'plata'], ['cierre_7d', 'Acuerdos 7 días', 'num'], ['recaudo_7d', 'Recaudo 7 días', 'plata'],
     ['pct_contacto_base', '% contactados', 'pct'], ['pct_contacto_gestion', '% contacto por llamada', 'pct']];
-  const fmt = (tipo, v) => tipo === 'pct' ? p(v) : tipo === 'plata' ? plata(v) : tipo === 'num' ? n(v) : esc(v ?? '');
+  const SIN_DATO = '<span class="s" title="La fuente todavía no trae este día">sin dato</span>';
+  const fmt = (tipo, v) => (v === null && ['num', 'plata'].includes(tipo)) ? SIN_DATO
+    : tipo === 'pct' ? p(v) : tipo === 'plata' ? plata(v) : tipo === 'num' ? n(v) : esc(v ?? '');
   const RESUMEN = [['Campañas', 'campanas', n], ['Clientes', 'base', n], ['Marcados', 'toma', n], ['Llamadas', 'intentos', n],
     ['Con asesor', 'gestion_m', n], ['Gestiones', 'tipificacion', n], ['Contactados', 'contactos', n],
     ['% contactados', 'pct_contacto_base', p], ['% contacto por llamada', 'pct_contacto_gestion', p],
@@ -128,7 +130,8 @@
   // ---------- Totales (los mismos de bitacora.total) ----------
   function total(filas) {
     const t = {campanas: new Set(filas.map(f => f.campana)).size};
-    SUMABLES.forEach(k => { t[k] = filas.reduce((s, f) => s + (f[k] || 0), 0); });
+    // Sin dato en todas las filas → sin dato (null); si no, la suma de las que tienen dato.
+    SUMABLES.forEach(k => { t[k] = filas.length && filas.every(f => f[k] === null) ? null : filas.reduce((s, f) => s + (f[k] || 0), 0); });
     t.pct_contacto_base = t.base ? 100 * t.contactos / t.base : null;
     t.pct_contacto_gestion = t.intentos ? 100 * t.contactos / t.intentos : null;
     return t;
@@ -311,7 +314,7 @@
     tablaResumen($('biDia'), 'Día', agrupar(filas, 'fecha_corte').reverse(), t, g => g.clave === 'Total' ? 'Total' : esc(fechaCorta(g.clave).slice(0, 5)));
     pintarActivos();
     const filtrado = Object.keys(filtros).length ? ` · filtro: ${n(t.campanas)} de ${n(total(todas).campanas)} campañas` : '';
-    $('biEstado').textContent = `${resumen.mes[0].toUpperCase() + resumen.mes.slice(1)} · del 1 al ${fechaCorta(resumen.corte)} · ${n(total(todas).campanas)} campañas de Analítica${filtrado} · generada ${resumen.generado}`;
+    $('biEstado').textContent = `${resumen.mes[0].toUpperCase() + resumen.mes.slice(1)} · del 1 al ${fechaCorta(resumen.corte)} · ${n(total(todas).campanas)} campañas de Analítica${filtrado} · generada ${resumen.generado}${resumen.datos_hasta ? ' · ' + resumen.datos_hasta : ''}`;
   }
 
   async function cargar(refrescar) {
