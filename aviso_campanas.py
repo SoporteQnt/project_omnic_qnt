@@ -2,10 +2,12 @@
 aviso_campanas.py — Un correo por cada campaña de Analítica cargada en el marcador (EstaQ),
 con el Excel de los clientes que se subieron.
 
-Una campaña es de Analítica cuando su NOMBRE lo dice: ANALÍTICA o una abreviatura
-(ANALITICA, ANALITIC, ANALYTIC, ANAL, ANA). Sin eso no cuenta, aunque la haya creado un
-usuario de Analítica o se haya cargado desde Omnic (jtortiz, 22/10/2026). Quién la creó
-(bitacora.avisos.usuarios) y si vino de Omnic solo se informan en el correo.
+Una campaña es de Analítica cuando cumple LAS DOS condiciones (jtortiz, 22/10/2026):
+  1. su NOMBRE lo dice: ANALÍTICA o una abreviatura (ANALITICA, ANALITIC, ANALYTIC, ANAL, ANA);
+  2. la subió alguien de Analítica: creador en EstaQ dentro de bitacora.avisos.usuarios
+     (Alison.Gomez, Brayan.rodriguez, Juliana.Tique). Las cargas desde Omnic entran a EstaQ
+     con la cuenta Brayan.rodriguez, así que cuentan como de Analítica.
+Una campaña de RBK sin ANALÍTICA en el nombre, o con el nombre pero de otro usuario, no cuenta.
 
 De dónde salen los clientes del Excel:
   - Cargada desde Omnic: los registros exactos que se subieron a EstaQ (lo que generó la
@@ -75,14 +77,18 @@ def es_analitica(nombre: str) -> bool:
     return bool(PATRON_ANALITICA.search(nombre or ""))
 
 
+def es_de_analitica(creador: str, usuarios: list) -> bool:
+    return (creador or "").strip().lower() in {u.lower() for u in usuarios}
+
+
 def motivo_analitica(nombre: str, creador: str, usuarios: list, omnic: bool = False) -> str:
-    """Por qué la campaña es de Analítica ('' = no lo es). Manda el nombre; el creador
-    (si es del equipo) o la carga desde Omnic solo completan el texto."""
+    """Por qué la campaña es de Analítica ('' = no lo es): nombre de Analítica Y subida por
+    alguien del equipo (o desde Omnic, que entra a EstaQ con una cuenta del equipo)."""
     if not es_analitica(nombre):
         return ""
-    extra = ("cargada desde Omnic" if omnic else
-             f"creada por {creador}" if (creador or "").strip().lower() in {u.lower() for u in usuarios} else "")
-    return "Nombre de Analítica" + (f", {extra}" if extra else "")
+    if omnic:
+        return "Nombre de Analítica, cargada desde Omnic"
+    return f"Nombre de Analítica, subida por {creador}" if es_de_analitica(creador, usuarios) else ""
 
 
 def lista_para_avisar(campana: dict, filas_bq: int, ahora: datetime, hora_corte: int) -> bool:

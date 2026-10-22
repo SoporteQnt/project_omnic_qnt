@@ -7652,6 +7652,12 @@ scheduler.add_job(
 # → cierre → recaudo) y % contacto-base / contacto-gestión. Correo al inicio de la
 # jornada y otro "actualizado" con la jornada de hoy.
 
+def _bitacora_usuarios():
+    import backend as _be
+    import aviso_campanas as _av
+    return _av.leer_config(_be.load_config())["usuarios"]
+
+
 def _bitacora_corte(ahora):
     return datetime.strptime(request.args.get("corte") or ahora.date().isoformat(), "%Y-%m-%d").date()
 
@@ -7668,7 +7674,8 @@ def bitacora_datos():
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     try:
         corte = _bitacora_corte(ahora)
-        filas = _bi.obtener(get_bigquery_client(), corte, ahora, request.args.get("refrescar") == "1")
+        filas = _bi.obtener(get_bigquery_client(), corte, ahora, request.args.get("refrescar") == "1",
+                            usuarios=_bitacora_usuarios())
     except ValueError:
         return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
     except Exception as e:
@@ -7683,7 +7690,7 @@ def bitacora_excel():
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     try:
         corte = _bitacora_corte(ahora)
-        filas = _bi.obtener(get_bigquery_client(), corte, ahora)
+        filas = _bi.obtener(get_bigquery_client(), corte, ahora, usuarios=_bitacora_usuarios())
         contenido = _bi.excel_bitacora(filas, _bi.resumen(filas, corte, ahora))
     except ValueError:
         return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400

@@ -48,25 +48,17 @@ import time
 from datetime import date, datetime, timedelta
 from html import escape
 
+from pathlib import Path
+
 P = "capable-arbor-209819"
 TZ = "America/Bogota"
+ARCHIVO_CREADORES = Path(__file__).resolve().parent / "logs" / "bitacora" / "creadores_estaq.json"
 CACHE_SEG = 600
 TIPOS_IVR = ("Audio", "Cola", "ColaOpcion")
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
          "noviembre", "diciembre"]
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 
-# (clave, título) de la hoja Bitácora del Excel, en el orden del embudo.
-COLUMNAS = [
-    ("fecha_corte", "fecha_corte"), ("operacion", "operador_segmento"), ("operador", "Operador"),
-    ("campana", "CodCampanna"), ("nombre", "Campaña"), ("tipo", "Tipo"),
-    ("base", "Base (clientes)"), ("toma", "Toma (registros marcados)"), ("intentos", "Intentos marcador"),
-    ("gestion_m", "Gestión M (asesor)"), ("ivr", "IVR"), ("robot", "Robot"), ("sms", "SMS"), ("wsp", "WSP"),
-    ("tipificacion", "Tipificación"), ("contactos", "Contactos"), ("localizacion", "Localización"),
-    ("cierre", "Cierre (al corte)"), ("valor_acuerdos", "Valor acuerdos"), ("recaudo", "Recaudo (al corte)"),
-    ("cierre_7d", "Cierre 7 días"), ("recaudo_7d", "Recaudo 7 días"),
-    ("pct_contacto_base", "% contacto-base"), ("pct_contacto_gestion", "% contacto-gestión"),
-]
 SUMABLES = ["base", "toma", "intentos", "gestion_m", "ivr", "robot", "sms", "wsp", "tipificacion", "contactos",
             "localizacion", "cierre", "valor_acuerdos", "recaudo", "cierre_7d", "recaudo_7d"]
 PESOS = {"valor_acuerdos", "recaudo", "recaudo_7d"}
@@ -114,7 +106,9 @@ WITH crudo AS (   -- Campanas_Marcador a veces repite cada registro idéntico: D
   FROM `{P}.SalesForce.Campanas_Marcador`
   WHERE Fecha BETWEEN @desde AND @hasta AND IFNULL(TRIM(Info1), '') != ''
 ),
-m AS (SELECT * FROM crudo WHERE REGEXP_CONTAINS(UPPER(nombre), r'{PATRON_ANALITICA.pattern}')),
+m AS (   -- de Analítica: nombre de Analítica Y subida por el equipo (@ids, del listado de EstaQ)
+  SELECT * FROM crudo WHERE REGEXP_CONTAINS(UPPER(nombre), r'{PATRON_ANALITICA.pattern}') AND id IN UNNEST(@ids)
+),
 cli AS (SELECT DISTINCT dia, id, c FROM m),
 clientes AS (SELECT DISTINCT c FROM cli),
 llamadas AS (   -- de TODAS las campañas: la gestión va a la que llamó por última vez
@@ -255,16 +249,55 @@ def completar(f: dict) -> dict:
 _cache, _cache_lock = {}, threading.Lock()
 
 
-def obtener(client, corte: date, ahora: datetime, refrescar: bool = False) -> list:
-    """Filas del mes de `corte`, del día 1 al corte (caché 10 min)."""
+def _leer_estaq(desde: date, hasta: date) -> list:
+    from services.estaq_service import EstaqClient
+    return EstaqClient().campanas_detalle(desde.isoformat(), hasta.isoformat())
+
+
+def creadores(desde: date, hasta: date, leer=_leer_estaq) -> dict:
+    """
+    {campaña: creador} del listado de EstaQ. Leer un mes tarda ~90 s, así que se guarda en
+    ARCHIVO_CREADORES y solo se vuelve a pedir lo que falta: los días antes de lo ya leído
+    y del último día leído en adelante (ese día pudo tener campañas nuevas).
+    Arranca 7 días antes del mes: una campaña creada al final del mes anterior puede marcar en este.
+    """
+    import json
+    ini = desde - timedelta(days=7)
+    try:
+        d = json.loads(ARCHIVO_CREADORES.read_text(encoding="utf-8"))
+        leido = (date.fromisoformat(d["desde"]), date.fromisoformat(d["hasta"]))
+    except (OSError, ValueError, KeyError):
+        d, leido = {"campanas": {}}, None
+    rangos = [(ini, hasta)] if not leido else (
+        ([(ini, leido[0] - timedelta(days=1))] if ini < leido[0] else [])
+        + ([(max(leido[1], ini), hasta)] if hasta >= leido[1] else []))
+    for a, b in rangos:
+        for e in leer(a, b):
+            if e.get("id"):
+                d["campanas"][str(e["id"])] = e.get("creador") or ""
+    if rangos:
+        d["desde"] = min(ini, leido[0]).isoformat() if leido else ini.isoformat()
+        d["hasta"] = max(hasta, leido[1]).isoformat() if leido else hasta.isoformat()
+        ARCHIVO_CREADORES.parent.mkdir(parents=True, exist_ok=True)
+        ARCHIVO_CREADORES.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    return d["campanas"]
+
+
+def obtener(client, corte: date, ahora: datetime, refrescar: bool = False, usuarios: list = None,
+            leer=_leer_estaq) -> list:
+    """Filas del mes de `corte`, del día 1 al corte (caché 10 min). Solo campañas con nombre
+    de Analítica subidas por `usuarios` (creador en EstaQ)."""
     from google.cloud import bigquery
     import contacto as ct
+    import aviso_campanas as av
     desde = corte.replace(day=1)
     clave = corte.isoformat()
     with _cache_lock:
         hit = _cache.get(clave)
         if hit and not refrescar and time.time() - hit[0] < CACHE_SEG:
             return [dict(f) for f in hit[1]]
+    usuarios = usuarios or av.USUARIOS_DEFECTO
+    ids = [cid for cid, creador in creadores(desde, corte, leer).items() if av.es_de_analitica(creador, usuarios)]
     mes = ct.mes_de(corte)
     intradia_ant = ct.tablas_del_mes(client, ct.mes_anterior(mes), ahora.date())[0]
     tablas_sms = [f"`{P}.Mensajeria.Embudo_Diario_Sms_Mes`"]
@@ -276,6 +309,7 @@ def obtener(client, corte: date, ahora: datetime, refrescar: bool = False) -> li
         bigquery.ScalarQueryParameter("desde", "DATE", desde),
         bigquery.ScalarQueryParameter("hasta", "DATE", corte),
         bigquery.ScalarQueryParameter("ahora", "DATETIME", ahora.replace(tzinfo=None, microsecond=0)),
+        bigquery.ArrayQueryParameter("ids", "STRING", ids),
     ])
     filas = []
     for r in client.query(sql_bitacora(intradia_ant, tablas_sms), job_config=cfg).result():
@@ -315,33 +349,132 @@ def resumen(filas: list, corte: date, ahora: datetime) -> dict:
 
 # ─── Excel ───────────────────────────────────────────────────────────────────
 
+# Hoja Bitácora (diseño del reporte del equipo): agrupada por fecha_corte (la más reciente
+# arriba) → operador_segmento → campañas, con "Total <operador>" y "Total <fecha>", filas
+# plegables (+/−) y filtros en el encabezado. Los porcentajes van como fracción con formato %.
+COLUMNAS_EXCEL = [
+    ("fecha_corte", "fecha_corte", 12), ("operador", "operador_segmento", 30), ("campana", "CodCampanna", 12),
+    ("nombre", "campana", 44), ("base", "q_contactos", 11), ("toma", "Toma", 10), ("gestion_m", "Gestión M", 10),
+    ("ivr", "IVR", 9), ("robot", "Robot", 9), ("sms", "SMS", 9), ("wsp", "WSP", 8), ("tipificacion", "Tipificación", 11),
+    ("contactos", "Contactos", 10), ("localizacion", "Localización", 11), ("cierre", "Cierre", 8),
+    ("recaudo", "Recaudo", 13), ("pct_contacto_base", "%contacto-base", 12),
+    ("pct_contacto_gestion", "%contacto-gestión", 13), ("intentos", "Intentos marcador", 11),
+    ("valor_acuerdos", "Valor acuerdos", 14), ("cierre_7d", "Cierre 7 días", 9), ("recaudo_7d", "Recaudo 7 días", 13),
+    ("operacion", "Operación", 14), ("tipo", "Tipo", 12),
+]
+AZUL_OSCURO, AZUL_TOTAL, AZUL_SUAVE, GRIS_LINEA = "1F2D4D", "D5DEEC", "EEF2F8", "D0D5DD"
+
+
+def _valor_excel(k, v):
+    if k in PORCENTAJES:
+        return None if v is None else v / 100
+    if k == "fecha_corte" and v and len(str(v)) == 10:
+        return date.fromisoformat(v)
+    return v
+
+
+def _formato(ws, fila: int, estilo: str):
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    fill = {"total_op": PatternFill("solid", fgColor=AZUL_SUAVE), "total_dia": PatternFill("solid", fgColor=AZUL_TOTAL),
+            "cab": PatternFill("solid", fgColor=AZUL_OSCURO)}.get(estilo)
+    linea = Side(style="thin", color=GRIS_LINEA)
+    for i, (k, _, _) in enumerate(COLUMNAS_EXCEL, start=1):
+        c = ws.cell(fila, i)
+        if estilo == "cab":
+            c.font = Font(bold=True, color="FFFFFF", size=10)
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        else:
+            c.font = Font(size=10, bold=estilo != "dato")
+            c.border = Border(bottom=linea, top=Side(style="thin", color="98A2B3") if estilo == "total_dia" else None)
+            if k in PORCENTAJES:
+                c.number_format = "0.0%"
+            elif k == "fecha_corte":
+                c.number_format = "dd/mm/yyyy"
+            elif k in SUMABLES:
+                c.number_format = "#,##0"
+        if fill:
+            c.fill = fill
+
+
+def _hoja_agrupada(ws, filas: list):
+    from openpyxl.worksheet.properties import Outline
+    ws.append([t for _, t, _ in COLUMNAS_EXCEL])
+    _formato(ws, 1, "cab")
+    ws.row_dimensions[1].height = 32
+    for i, (_, _, ancho) in enumerate(COLUMNAS_EXCEL, start=1):
+        ws.column_dimensions[ws.cell(1, i).column_letter].width = ancho
+
+    def escribir(datos: dict, estilo: str, nivel: int):
+        ws.append([_valor_excel(k, datos.get(k)) for k, _, _ in COLUMNAS_EXCEL])
+        r = ws.max_row
+        _formato(ws, r, estilo)
+        if nivel:
+            ws.row_dimensions[r].outlineLevel = nivel
+
+    por_dia = {}
+    for f in filas:
+        por_dia.setdefault(f["fecha_corte"], {}).setdefault(f.get("operador") or "Sin operador", []).append(f)
+    for dia in sorted(por_dia, reverse=True):
+        primera = True
+        for operador in sorted(por_dia[dia]):
+            campanas = sorted(por_dia[dia][operador], key=lambda f: f["nombre"])
+            for f in campanas:
+                escribir(dict(f, fecha_corte=dia if primera else None, operador=operador), "dato", 2)
+                primera = False
+            escribir(dict(total(campanas), operador=f"Total {operador}"), "total_op", 1)
+        todas = [f for lista in por_dia[dia].values() for f in lista]
+        escribir(dict(total(todas), fecha_corte=f"Total {date.fromisoformat(dia):%d/%m/%Y}"), "total_dia", 0)
+    escribir(dict(total(filas), fecha_corte="Total general"), "total_dia", 0)
+    ws.sheet_properties.outlinePr = Outline(summaryBelow=True, summaryRight=False)
+    ws.freeze_panes = "E2"
+    ws.auto_filter.ref = ws.dimensions
+    ws.sheet_view.showGridLines = False
+
+
+def _hoja_simple(ws, encabezados: list, datos: list, anchos: dict = None, formatos: dict = None):
+    from openpyxl.styles import Alignment, Font, PatternFill
+    ws.append(encabezados)
+    for d in datos:
+        ws.append(d)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF", size=10)
+        c.fill = PatternFill("solid", fgColor=AZUL_OSCURO)
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.row_dimensions[1].height = 32
+    for i, t in enumerate(encabezados, start=1):
+        letra = ws.cell(1, i).column_letter
+        ws.column_dimensions[letra].width = (anchos or {}).get(t, max(11, min(30, len(str(t)) + 3)))
+        for celda in ws[letra][1:]:
+            celda.font = Font(size=10, bold=str(ws.cell(celda.row, 1).value).startswith("Total"))
+            if (formatos or {}).get(t):
+                celda.number_format = formatos[t]
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = ws.dimensions
+    ws.sheet_view.showGridLines = False
+
+
 def excel_bitacora(filas: list, r: dict) -> bytes:
     from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill
     wb = Workbook()
-
-    def hoja(ws, encabezados, datos, anchos=None):
-        ws.append(encabezados)
-        for d in datos:
-            ws.append(d)
-        for celda in ws[1]:
-            celda.font = Font(bold=True, color="FFFFFF")
-            celda.fill = PatternFill("solid", fgColor="007FBC")
-        for i, t in enumerate(encabezados, start=1):
-            ws.column_dimensions[ws.cell(1, i).column_letter].width = (anchos or {}).get(t, max(12, len(t) + 2))
-        ws.freeze_panes = "A2"
-        ws.auto_filter.ref = ws.dimensions
-
-    ws = wb.active
-    ws.title = "Bitácora"
-    hoja(ws, [t for _, t in COLUMNAS], [[f.get(k) for k, _ in COLUMNAS] for f in filas], {"Campaña": 46})
-    resumen_cols = [k for k, _ in COLUMNAS if k in SUMABLES or k in PORCENTAJES]
-    titulos = dict(COLUMNAS)
-    for nombre, lista, primera in (("Por operación", r["por_operacion"], "operador_segmento"),
+    _hoja_agrupada(wb.active, filas)
+    wb.active.title = "Bitácora"
+    # Detalle plano (una fila por día × campaña), cómodo para filtrar por CodCampanna o hacer tablas dinámicas.
+    claves = [k for k, _, _ in COLUMNAS_EXCEL]
+    titulos = {k: t for k, t, _ in COLUMNAS_EXCEL}
+    formatos = {titulos[k]: ("0.0%" if k in PORCENTAJES else "#,##0") for k in claves if k in PORCENTAJES or k in SUMABLES}
+    formatos["fecha_corte"] = "dd/mm/yyyy"
+    _hoja_simple(wb.create_sheet("Detalle"), [titulos[k] for k in claves],
+                 [[_valor_excel(k, f.get(k)) for k in claves] for f in sorted(filas, key=lambda f: (f["fecha_corte"], f["campana"]))],
+                 {titulos[k]: a for k, _, a in COLUMNAS_EXCEL}, formatos)
+    resumen_cols = [k for k in claves if k in SUMABLES or k in PORCENTAJES]
+    for nombre, lista, primera in (("Por operación", r["por_operacion"], "Operación"),
                                    ("Por día", r["por_dia"], "fecha_corte")):
-        hoja(wb.create_sheet(nombre), [primera, "Campañas"] + [titulos[k] for k in resumen_cols],
-             [[g["clave"], g["campanas"]] + [g[k] for k in resumen_cols] for g in lista + [dict(r["total"], clave="Total")]])
-    hoja(wb.create_sheet("Reglas"), ["Campo", "Cómo se calcula"], REGLAS, {"Campo": 26, "Cómo se calcula": 120})
+        _hoja_simple(wb.create_sheet(nombre), [primera, "Campañas"] + [titulos[k] for k in resumen_cols],
+                     [[_valor_excel("fecha_corte" if primera == "fecha_corte" else "", g["clave"]), g["campanas"]]
+                      + [_valor_excel(k, g[k]) for k in resumen_cols]
+                      for g in lista + [dict(r["total"], clave="Total")]],
+                     {primera: 16}, formatos)
+    _hoja_simple(wb.create_sheet("Reglas"), ["Campo", "Cómo se calcula"], REGLAS, {"Campo": 26, "Cómo se calcula": 120})
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -491,7 +624,8 @@ def correr(client, config: dict, momento: str, ahora: datetime, *, prueba: bool,
     import informe_marcador as im
     cfg = leer_config(config)
     corte = corte or corte_de(momento, ahora.date())
-    filas = obtener(client, corte, ahora, refrescar=True)
+    import aviso_campanas as av
+    filas = obtener(client, corte, ahora, refrescar=True, usuarios=av.leer_config(config)["usuarios"])
     r = resumen(filas, corte, ahora)
     para = [cfg["correo_prueba"]] if prueba else cfg["para"]
     hecho = {"momento": momento, "corte": r["corte"], "filas": len(filas), "campanas": r["total"]["campanas"],
@@ -532,7 +666,8 @@ if __name__ == "__main__":
                          ensure_ascii=False, indent=1))
         sys.exit(0)
     corte = corte or ahora.date()
-    filas = obtener(cliente, corte, ahora)
+    import aviso_campanas as av
+    filas = obtener(cliente, corte, ahora, usuarios=av.leer_config(config)["usuarios"])
     r = resumen(filas, corte, ahora)
     for g in r["por_operacion"] + [dict(r["total"], clave="Total")]:
         print(f"{g['clave']:<14} {g['campanas']:>4} camp · base {_n(g['base']):>8} · contactos {_n(g['contactos']):>6} "
