@@ -335,8 +335,8 @@ TITULO = {
     "recaudo_7d": "Recaudo 7 días", "pct_contacto_base": "% contactados", "pct_contacto_gestion": "% contacto por llamada",
 }
 COLUMNAS_EXCEL = [
-    ("fecha_corte", "fecha_corte", 12), ("operador", "operador_segmento", 30), ("campana", "CodCampanna", 12),
-    ("nombre", "campana", 44)] + [(k, TITULO[k], a) for k, a in [
+    ("fecha_corte", "Fecha", 12), ("operador", "Operador", 30), ("campana", "ID campaña", 12),
+    ("nombre", "Campaña", 44)] + [(k, TITULO[k], a) for k, a in [
         ("base", 11), ("toma", 10), ("intentos", 10), ("gestion_m", 10), ("ivr", 9), ("robot", 9), ("sms", 9),
         ("wsp", 10), ("tipificacion", 11), ("contactos", 12), ("localizacion", 12), ("cierre", 10), ("recaudo", 13),
         ("cierre_7d", 10), ("recaudo_7d", 13), ("pct_contacto_base", 12), ("pct_contacto_gestion", 13)]]
@@ -444,12 +444,12 @@ def excel_bitacora(filas: list, r: dict) -> bytes:
     claves = [k for k, _, _ in COLUMNAS_EXCEL]
     titulos = {k: t for k, t, _ in COLUMNAS_EXCEL}
     formatos = {titulos[k]: ("0.0%" if k in PORCENTAJES else "#,##0") for k in claves if k in PORCENTAJES or k in SUMABLES}
-    formatos["fecha_corte"] = "dd/mm/yyyy"
+    formatos["Fecha"] = "dd/mm/yyyy"
     resumen_cols = [k for k in claves if k in SUMABLES or k in PORCENTAJES]
     for nombre, lista, primera in (("Por operación", r["por_operacion"], "Operación"),
-                                   ("Por día", r["por_dia"], "fecha_corte")):
+                                   ("Por día", r["por_dia"], "Fecha")):
         _hoja_simple(wb.create_sheet(nombre), [primera, "Campañas"] + [titulos[k] for k in resumen_cols],
-                     [[_valor_excel("fecha_corte" if primera == "fecha_corte" else "", g["clave"]), g["campanas"]]
+                     [[_valor_excel("fecha_corte" if primera == "Fecha" else "", g["clave"]), g["campanas"]]
                       + [_valor_excel(k, g[k]) for k in resumen_cols]
                       for g in lista + [dict(r["total"], clave="Total")]],
                      {primera: 16}, formatos)
