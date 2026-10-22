@@ -6,7 +6,7 @@ en 3 líneas para pocas operaciones y por NOX (los asesores mandan medios de pag
 tipifica como WHATSAPP OUTBOUND). El informe estima cuánto contacto, nuevos localizados,
 ventas (acuerdos) y recaudo se dejó de lograr por eso.
 
-Datos: whatsapp_tablero.sql_diario (gestiones de qnt_GestionOportunidad, intradía,
+Datos: sql_diario de este archivo (reglas de la versión 6 del tablero; gestiones de qnt_GestionOportunidad, intradía,
 Acuerdo_Pago__c, Registro_Pago__c), por día hábil. Antes = los 31 días antes del corte;
 después = del corte a ayer. Dos estimaciones por indicador:
   - Máximo: todo lo que WhatsApp traía antes y ya no trae (lo con apoyo de WhatsApp,
@@ -25,6 +25,113 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 import whatsapp_tablero as wt
+
+# ---- Datos: reglas de la versión 6 del tablero (21/10/2026), copiadas aquí para que el
+# informe no cambie cuando cambia el tablero (el tablero ahora separa NOX y TeleAmigo).
+# ck / kwo contactados / solo por WhatsApp, nl / nlw nuevos localizados / con WhatsApp,
+# ta / va y ap / vap acuerdos / con apoyo de WhatsApp (contacto efectivo por WhatsApp en los
+# 7 días antes), cp / vp y cpw / vpw pagos / con apoyo (contacto en los 7 días antes del pago).
+P = wt.P
+TABLA_GESTION = wt.TABLA_GESTION
+CONTACTADO = wt.CONTACTADO
+DIAS_ACUERDO = 7
+MINUTOS_REGISTRO = 10
+CAMPOS_DIARIO = ["gw", "wi", "wo", "kw", "kwo", "wv", "ck", "nl", "nlw", "ta", "va", "ap", "vap", "cp", "vp", "cpw", "vpw"]
+
+
+def _intradias_v6(client, desde: date, hoy: date) -> str:
+    """UNION de la intradía de cada mes (cerrados en Tablas_Mensuales, el actual en vivo)."""
+    import contacto as ct
+    partes, m = [], date(desde.year, desde.month, 1)
+    while m <= hoy:
+        tabla = f"{P}.Tablas_Mensuales.Campanas_intradia_{m:%Y_%m}"
+        if (m.year, m.month) == (hoy.year, hoy.month):
+            tabla = f"{P}.Campanas.Campanas_intradia"
+        else:
+            try:
+                client.get_table(tabla)
+            except Exception:
+                tabla = f"{P}.Campanas.Campanas_intradia"  # el mes recién cerrado aún no tiene foto
+        partes.append(f"SELECT '{m:%Y-%m}' AS mes, Contacto__c AS cli, Operado_Por__c AS op, "
+                      f"DATE(Fecha_Primer_contacto, 'America/Bogota') AS fpc "
+                      f"FROM ({ct.sql_campanas_unicas(f'`{tabla}`')})")
+        m = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
+    return "\nUNION ALL\n".join(partes)
+
+
+def _ctes_resultados(d: str, hoy: date) -> str:
+    """CTEs comunes: g (gestiones desde 7 días antes), acuerdos y pagos, y los que tuvieron apoyo de WhatsApp."""
+    manana = date.fromordinal(hoy.toordinal() + 1).isoformat()
+    return rf"""
+g AS (
+  SELECT DATE(ges_fechaGestion) AS f, ges_fechaGestion AS ts, ID_ContactoSalesforce AS cli,
+         REGEXP_CONTAINS(IFNULL(ges_canal, ''), 'WHATSAPP') AS wa, ges_canal AS canal, ges_estadoContacto = '{CONTACTADO}' AS k,
+         STRPOS(UPPER(IFNULL(ges_resultadoDetalle, '')), 'VOLUNTAD DE PAGO') > 0 AS v,
+         IFNULL(NULLIF(TRIM(ges_creadoPor), ''), '(sin nombre)') AS p
+  FROM `{TABLA_GESTION}`
+  WHERE ges_fechaGestion >= DATETIME_SUB(DATETIME '{d}', INTERVAL {DIAS_ACUERDO} DAY) AND ges_fechaGestion < DATETIME '{manana}'
+    AND ID_ContactoSalesforce IS NOT NULL),
+kwa AS (SELECT f, cli, ts, p FROM g WHERE k AND wa),
+acu AS (
+  SELECT Contacto__c AS cli, DATE(MIN(ts), 'America/Bogota') AS f, DATETIME(MIN(ts), 'America/Bogota') AS ts_acu,
+         SUM(Vr_Total_Acuerdo__c) AS valor
+  FROM (SELECT Id, Contacto__c, Estado__c, Vr_Total_Acuerdo__c, TIMESTAMP(CreatedDate) AS ts,
+               ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC, LastModifiedDate DESC) AS rn
+        FROM `{P}.SalesForce.Acuerdo_Pago__c` WHERE Fecha_Acuerdo_de_Pago >= DATE_SUB(DATE '{d}', INTERVAL 1 MONTH))
+  WHERE rn = 1 AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO') AND Contacto__c IS NOT NULL
+  GROUP BY Contacto__c, DATE(ts, 'America/Bogota')
+  HAVING f BETWEEN DATE '{d}' AND DATE '{hoy.isoformat()}'),
+pag AS (
+  SELECT cli, fp AS f, SUM(v) AS v FROM (
+    SELECT Contacto__c AS cli, SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) AS fp, Valor_Pago__c AS v, Estado__c, IsDeleted,
+           ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) AS rn
+    FROM `{P}.SalesForce.Registro_Pago__c` WHERE Fecha_Pago__c >= '{d}')
+  WHERE rn = 1 AND IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND v > 0
+    AND fp BETWEEN DATE '{d}' AND DATE '{hoy.isoformat()}' AND cli IS NOT NULL
+  GROUP BY 1, 2),
+-- Acuerdo y pago con apoyo: van al asesor del último contacto efectivo por WhatsApp antes
+acu_wa AS (
+  SELECT a.f, a.cli, a.valor, ARRAY_AGG(w.p ORDER BY w.ts DESC LIMIT 1)[OFFSET(0)] AS p
+  FROM acu a JOIN kwa w ON w.cli = a.cli
+   AND w.ts <= DATETIME_ADD(a.ts_acu, INTERVAL {MINUTOS_REGISTRO} MINUTE) AND w.ts >= DATETIME_SUB(a.ts_acu, INTERVAL {DIAS_ACUERDO} DAY)
+  GROUP BY 1, 2, 3),
+pag_wa AS (
+  SELECT x.f, x.cli, x.v, ARRAY_AGG(w.p ORDER BY w.ts DESC LIMIT 1)[OFFSET(0)] AS p
+  FROM pag x JOIN kwa w ON w.cli = x.cli AND w.f BETWEEN DATE_SUB(x.f, INTERVAL {DIAS_ACUERDO} DAY) AND x.f
+  GROUP BY 1, 2, 3)"""
+
+
+def sql_diario(intra: str, desde: date, hoy: date) -> str:
+    """Por día y operador: WhatsApp contra la empresa en contacto, localizados, acuerdos y pagos."""
+    d = desde.isoformat()
+    return rf"""
+WITH intra AS ({intra}),{_ctes_resultados(d, hoy)},
+gd AS (
+  SELECT f, cli, LOGICAL_OR(wa) AS gw, LOGICAL_OR(canal = 'WHATSAPP INBOUND') AS wi, LOGICAL_OR(canal = 'WHATSAPP OUTBOUND') AS wo,
+         LOGICAL_OR(k AND wa) AS kw, LOGICAL_OR(k AND NOT wa) AS kv, LOGICAL_OR(v AND wa) AS wv, LOGICAL_OR(k) AS ck
+  FROM g WHERE f >= DATE '{d}' GROUP BY 1, 2),
+loc AS (SELECT cli, MIN(fpc) AS f FROM intra WHERE fpc BETWEEN DATE '{d}' AND DATE '{hoy.isoformat()}' GROUP BY 1),
+todo AS (
+  SELECT f, cli, IF(gw, 1, 0) AS gw, IF(wi, 1, 0) AS wi, IF(wo, 1, 0) AS wo, IF(kw, 1, 0) AS kw, IF(kw AND NOT kv, 1, 0) AS kwo,
+         IF(wv, 1, 0) AS wv, IF(ck, 1, 0) AS ck,
+         0 AS nl, 0 AS nlw, 0 AS ta, 0 AS va, 0 AS ap, 0 AS vap, 0 AS cp, 0 AS vp, 0 AS cpw, 0 AS vpw FROM gd
+  UNION ALL
+  SELECT l.f, l.cli, 0, 0, 0, 0, 0, 0, 0, 1, IF(x.kw, 1, 0), 0, 0, 0, 0, 0, 0, 0, 0
+  FROM loc l LEFT JOIN gd x ON x.cli = l.cli AND x.f = l.f
+  UNION ALL
+  SELECT a.f, a.cli, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, a.valor, IF(w.cli IS NULL, 0, 1), IF(w.cli IS NULL, 0, a.valor), 0, 0, 0, 0
+  FROM acu a LEFT JOIN acu_wa w ON w.cli = a.cli AND w.f = a.f
+  UNION ALL
+  SELECT x.f, x.cli, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, x.v, IF(w.cli IS NULL, 0, 1), IF(w.cli IS NULL, 0, x.v)
+  FROM pag x LEFT JOIN pag_wa w ON w.cli = x.cli AND w.f = x.f)
+SELECT CAST(t.f AS STRING) AS f, i.op, {", ".join(f"SUM({k}) AS {k}" for k in CAMPOS_DIARIO)}
+FROM todo t LEFT JOIN intra i ON i.cli = t.cli AND i.mes = FORMAT_DATE('%Y-%m', t.f)
+GROUP BY 1, 2"""
+
+
+def agregar_diario(filas) -> list:
+    return [dict(f=r["f"], g=wt._grupo(r.get("op")), o=r.get("op") or wt.SIN_OPERACION, **{k: round(wt._num(r[k])) for k in CAMPOS_DIARIO}) for r in filas]
+
 
 DIAS_ANTES = 31
 # clave, nombre, total de la empresa, parte con WhatsApp, es dinero
@@ -57,7 +164,7 @@ def _suma(filas, dias, campos):
 
 
 def calcular(filas, habiles, corte: date, hasta: date) -> dict:
-    campos = wt.CAMPOS_DIARIO
+    campos = CAMPOS_DIARIO
     antes, despues = ventanas(habiles, corte, hasta)
     na, nd = len(antes), len(despues)
     A, D = _suma(filas, antes, campos), _suma(filas, despues, campos)
@@ -105,10 +212,10 @@ def mensual(filas, habiles, meses):
     dias = defaultdict(set)
     for r in filas:
         if r["f"] in hs and r["f"][:7] in meses:
-            for k in wt.CAMPOS_DIARIO:
+            for k in CAMPOS_DIARIO:
                 m[r["f"][:7]][k] += r[k]
             dias[r["f"][:7]].add(r["f"])
-    return [{"m": k, "n": len(dias[k]), **{c: m[k][c] / len(dias[k]) for c in wt.CAMPOS_DIARIO}} for k in meses if dias[k]]
+    return [{"m": k, "n": len(dias[k]), **{c: m[k][c] / len(dias[k]) for c in CAMPOS_DIARIO}} for k in meses if dias[k]]
 
 
 # ---------------------------------------------------------------- formato
@@ -558,9 +665,8 @@ def main():
     hoy = ahora.date()
     hasta = hoy - timedelta(days=1)
     client = get_bigquery_client()
-    intra = wt._intradias(client, wt.DESDE, hoy)
-    filas = [dict(r) for r in client.query(wt.sql_diario(intra, wt.DESDE, hoy)).result()]
-    filas = [dict(zip(["f", "g", "o"] + wt.CAMPOS_DIARIO, r)) for r in wt.agregar_diario(filas)["r"]]
+    intra = _intradias_v6(client, wt.DESDE, hoy)
+    filas = agregar_diario([dict(r) for r in client.query(sql_diario(intra, wt.DESDE, hoy)).result()])
     habiles = wt.dias_habiles(wt.DESDE, hasta)
     res = calcular(filas, habiles, wt.CORTE, hasta)
     sem = semanal(filas, habiles, date(2026, 7, 6), hasta)
