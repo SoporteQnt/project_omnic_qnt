@@ -109,17 +109,17 @@
     'localizacion', 'cierre', 'valor_acuerdos', 'recaudo', 'cierre_7d', 'recaudo_7d'];
   // Columnas de la tabla Bitácora (mismo orden que el Excel). tipo: texto | fecha | num | pct
   const COLS = [['fecha_corte', 'fecha_corte', 'fecha'], ['operador', 'operador_segmento', 'texto'],
-    ['campana', 'CodCampanna', 'texto'], ['nombre', 'campana', 'texto'], ['base', 'q_contactos', 'num'],
-    ['toma', 'Toma', 'num'], ['intentos', 'Intentos', 'num'], ['gestion_m', 'Gestión M', 'num'], ['ivr', 'IVR', 'num'],
-    ['robot', 'Robot', 'num'], ['sms', 'SMS', 'num'], ['wsp', 'WSP', 'num'], ['tipificacion', 'Tipificación', 'num'],
-    ['contactos', 'Contactos', 'num'], ['localizacion', 'Localización', 'num'], ['cierre', 'Cierre', 'num'],
-    ['recaudo', 'Recaudo', 'plata'], ['cierre_7d', 'Cierre 7 días', 'num'], ['recaudo_7d', 'Recaudo 7 días', 'plata'],
-    ['pct_contacto_base', '%contacto-base', 'pct'], ['pct_contacto_gestion', '%contacto-gestión', 'pct']];
+    ['campana', 'CodCampanna', 'texto'], ['nombre', 'campana', 'texto'], ['base', 'Clientes', 'num'],
+    ['toma', 'Marcados', 'num'], ['intentos', 'Llamadas', 'num'], ['gestion_m', 'Con asesor', 'num'], ['ivr', 'IVR', 'num'],
+    ['robot', 'Robot', 'num'], ['sms', 'SMS', 'num'], ['wsp', 'WhatsApp', 'num'], ['tipificacion', 'Gestiones', 'num'],
+    ['contactos', 'Contactados', 'num'], ['localizacion', 'Nuevos localizados', 'num'], ['cierre', 'Acuerdos', 'num'],
+    ['recaudo', 'Recaudo', 'plata'], ['cierre_7d', 'Acuerdos 7 días', 'num'], ['recaudo_7d', 'Recaudo 7 días', 'plata'],
+    ['pct_contacto_base', '% contactados', 'pct'], ['pct_contacto_gestion', '% contacto por llamada', 'pct']];
   const fmt = (tipo, v) => tipo === 'pct' ? p(v) : tipo === 'plata' ? plata(v) : tipo === 'num' ? n(v) : esc(v ?? '');
-  const RESUMEN = [['Campañas', 'campanas', n], ['Base', 'base', n], ['Toma', 'toma', n], ['Intentos', 'intentos', n],
-    ['Asesor', 'gestion_m', n], ['Tipificación', 'tipificacion', n], ['Contactos', 'contactos', n],
-    ['% c-base', 'pct_contacto_base', p], ['% c-gestión', 'pct_contacto_gestion', p], ['Localiz.', 'localizacion', n],
-    ['Cierre', 'cierre', n], ['Recaudo', 'recaudo', plata]];
+  const RESUMEN = [['Campañas', 'campanas', n], ['Clientes', 'base', n], ['Marcados', 'toma', n], ['Llamadas', 'intentos', n],
+    ['Con asesor', 'gestion_m', n], ['Gestiones', 'tipificacion', n], ['Contactados', 'contactos', n],
+    ['% contactados', 'pct_contacto_base', p], ['% contacto por llamada', 'pct_contacto_gestion', p],
+    ['Nuevos localizados', 'localizacion', n], ['Acuerdos', 'cierre', n], ['Recaudo', 'recaudo', plata]];
 
   let todas = [], resumen = null;
   const filtros = {};          // col → {cond: {op, a, b}, valores: Set | null}
@@ -299,13 +299,13 @@
 
   function pintar() {
     const filas = visibles(), t = total(filas);
-    const pasos = [['Base', n(t.base), `${n(t.campanas)} campañas`], ['Toma', n(t.toma), `${n(t.intentos)} intentos`],
-      ['Tipificación', n(t.tipificacion), `${n(t.gestion_m)} con asesor`], ['Contactos', n(t.contactos), `${p(t.pct_contacto_base)} de la base`],
-      ['Localización', n(t.localizacion), 'nuevos titulares'], ['Cierre', n(t.cierre), `${n(t.cierre_7d)} en 7 días`],
+    const pasos = [['Clientes', n(t.base), `${n(t.campanas)} campañas`], ['Marcados', n(t.toma), `${n(t.intentos)} llamadas`],
+      ['Gestiones', n(t.tipificacion), `${n(t.gestion_m)} con asesor`], ['Contactados', n(t.contactos), `${p(t.pct_contacto_base)} de los clientes`],
+      ['Nuevos localizados', n(t.localizacion), 'no estaban localizados'], ['Acuerdos', n(t.cierre), `${n(t.cierre_7d)} en 7 días`],
       ['Recaudo', plata(t.recaudo), `${plata(t.recaudo_7d)} en 7 días`]];
     $('biEmbudo').innerHTML = pasos.map(([l, v, s]) => `<div class="bi-paso"><div class="l">${l}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join('');
-    $('biPcts').innerHTML = `<div class="bi-pct"><div class="v">${p(t.pct_contacto_base)}</div><div class="s">% contacto-base · contactos ÷ base</div></div>`
-      + `<div class="bi-pct"><div class="v">${p(t.pct_contacto_gestion)}</div><div class="s">% contacto-gestión · contactos por cada 100 intentos del marcador</div></div>`;
+    $('biPcts').innerHTML = `<div class="bi-pct"><div class="v">${p(t.pct_contacto_base)}</div><div class="s">% contactados · de los clientes de las campañas</div></div>`
+      + `<div class="bi-pct"><div class="v">${p(t.pct_contacto_gestion)}</div><div class="s">% contacto por llamada · contactados por cada 100 llamadas</div></div>`;
     tablaJerarquia(filas);
     tablaResumen($('biOperacion'), 'Operación', agrupar(filas, 'operacion'), t, g => esc(g.clave));
     tablaResumen($('biDia'), 'Día', agrupar(filas, 'fecha_corte').reverse(), t, g => g.clave === 'Total' ? 'Total' : esc(fechaCorta(g.clave).slice(0, 5)));

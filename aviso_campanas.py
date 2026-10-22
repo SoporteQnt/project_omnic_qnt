@@ -39,10 +39,8 @@ COBERTURA_MINIMA = 0.9   # parte de la base que debe estar en BigQuery para avis
 PATRON_ANALITICA = re.compile(r"ANAL[IÍ]TIC|ANALYTIC|\bANAL\b|\bANA\b", re.IGNORECASE)
 USUARIOS_DEFECTO = ["Alison.Gomez", "Brayan.rodriguez", "Juliana.Tique"]
 TABLA_MARCADOR = "`capable-arbor-209819.SalesForce.Campanas_Marcador`"
-# Nombre de Campanas_Marcador es el de la CAMPAÑA: el del cliente sale del intradía.
-COLUMNAS_MARCADOR = [("m.Info1", "Contacto (Info1)"), ("i.nombre", "Nombre del cliente"),
-                     ("i.operador", "Operador"), ("m.Telefono1", "Teléfono 1"), ("m.Telefono2", "Teléfono 2")] \
-    + [(f"m.Info{i}", f"Info{i}") for i in range(2, 11)]
+# El Excel lleva solo el contacto y sus teléfonos (jtortiz, 22/10/2026). Info1 = Contacto__c.
+COLUMNAS_MARCADOR = [("Info1", "Contacto__c"), ("Telefono1", "Teléfono 1"), ("Telefono2", "Teléfono 2")]
 
 
 # ─── Reglas ───────────────────────────────────────────────────────────────────
@@ -147,12 +145,18 @@ def excel_clientes(encabezados: list, filas: list, nombre: str) -> bytes:
     return buf.getvalue()
 
 
+def solo_con_datos(encabezados: list, filas: list) -> tuple:
+    """Quita las columnas que no tienen ningún dato (p. ej. Teléfono 2 cuando nadie lo tiene)."""
+    usadas = [i for i in range(len(encabezados)) if any(str(f[i] or "").strip() for f in filas)] or [0]
+    return [encabezados[i] for i in usadas], [[f[i] for i in usadas] for f in filas]
+
+
 def _n(v) -> str:
     return "—" if v in (None, "") else f"{int(v):,}".replace(",", ".")
 
 
 def asunto(c: dict) -> str:
-    return f"Analítica · Campaña cargada en el marcador: {c['nombre']} ({_n(c['registros'])} registros)"
+    return f"Analítica · Campaña cargada en el marcador: {c['nombre']}"
 
 
 CSS = """
@@ -164,7 +168,6 @@ h1{font-size:18px;margin:0 0 4px}
 .t{border-collapse:collapse;width:100%;margin-top:12px}
 .t td{padding:7px 0;border-bottom:1px solid #eaecf0;font-size:13px;vertical-align:top}
 .t td.l{color:#667085;width:42%}
-.nota{background:#f9fafb;border:1px solid #eaecf0;border-radius:8px;padding:10px 12px;font-size:12px;color:#344054;margin-top:14px}
 """
 
 
@@ -172,25 +175,24 @@ def html_aviso(c: dict) -> str:
     filas = [("Campaña", c["nombre"]), ("ID en EstaQ", c["campana_id"]), ("Operación", c["operacion"]),
              ("Tipo de marcado", c["tipo"]), ("Horario", c.get("horario")), ("Cola / destino", c.get("destino")),
              ("Cargada por", c.get("cargado_por")), ("Cómo se cargó", c["disparador"]),
-             ("Registros cargados", _n(c["registros"])), ("Clientes en el Excel", _n(c["clientes_excel"])),
-             ("Por qué es de Analítica", c["motivo"])]
+             ("Registros cargados", _n(c["registros"]))]
     trs = "".join(f"<tr><td class='l'>{escape(a)}</td><td><b>{escape(str(b))}</b></td></tr>" for a, b in filas if b)
     return (f"<!doctype html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body><div class='w'>"
             f"<table class='box'><tr><td><div class='s'>Omnic · Bitácora de campañas de Analítica</div>"
             f"<h1>{escape(c['nombre'])}</h1><div class='s'>Cargada el {escape(c['cuando'])}</div>"
-            f"<table class='t'>{trs}</table><div class='nota'>{escape(c['nota'])}</div>"
+            f"<table class='t'>{trs}</table>"
             "</td></tr></table></div></body></html>")
 
 
 def texto_aviso(c: dict) -> str:
     return (f"Campaña de Analítica cargada en el marcador\n\n{c['nombre']} (EstaQ {c['campana_id']})\n"
             f"Operación: {c['operacion']} · Tipo: {c['tipo']}\nCargada por: {c.get('cargado_por') or '—'} "
-            f"({c['disparador']})\nRegistros cargados: {_n(c['registros'])}\n\n{c['nota']}")
+            f"({c['disparador']})\nRegistros cargados: {_n(c['registros'])}\n")
 
 
 def enviar_aviso(gmail: dict, para: list, c: dict, encabezados: list, filas: list) -> None:
     import informe_marcador as im
-    c["clientes_excel"] = len(filas)
+    encabezados, filas = solo_con_datos(encabezados, filas)
     archivo = re.sub(r"[^\w-]+", "_", c["nombre"]).strip("_")[:60] or c["campana_id"]
     im._enviar(gmail, para, asunto(c), "", texto_aviso(c), html_aviso(c),
                excel_clientes(encabezados, filas, c["nombre"]), f"clientes_{archivo}_{c['campana_id']}.xlsx")
@@ -214,10 +216,13 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
     c = {"campana_id": cid, "nombre": nombre or cid, "operacion": operacion_por_nombre(nombre), "tipo": tipo or "",
          "cargado_por": usuario or "", "registros": len(filas or []),
          "disparador": f"Programación Omnic #{programacion_id}" if programacion_id else "Pantalla Omnic",
-         "motivo": motivo, "cuando": ahora.strftime("%d/%m/%Y %H:%M"),
-         "nota": "El Excel trae los registros exactos que se subieron a EstaQ (los que dejó la consulta "
-                 "después de quitar duplicados, inválidos y la lista negra de tutelas)."}
-    enviar_aviso(config.get("gmail") or {}, cfg["para"], c, ["Consecutivo"] + list(destinos), filas or [])
+         "motivo": motivo, "cuando": ahora.strftime("%d/%m/%Y %H:%M")}
+    # De lo que se subió a EstaQ solo van el contacto y los teléfonos (columna 0 = consecutivo).
+    from services.estaq_service import DESTINO_CONTACTO
+    cols = [(i + 1, "Contacto__c") for i, d in enumerate(destinos) if d == DESTINO_CONTACTO] \
+        + [(i + 1, d.replace("Telefono", "Teléfono")) for i, d in enumerate(destinos) if d.startswith("Telefono")]
+    enviar_aviso(config.get("gmail") or {}, cfg["para"], c, [t for _, t in cols],
+                 [[f[i] for i, _ in cols] for f in filas or []])
     marcar(dia, {cid: f"{ahora:%H:%M} Omnic"})
     return f"aviso de {c['nombre']} ({cid}) a {', '.join(cfg['para'])}"
 
@@ -239,33 +244,24 @@ def conteo_marcador(client, ids: list, dia: date) -> dict:
 
 
 def clientes_marcador(client, campana_id: str, dia: date) -> tuple:
-    """(encabezados, filas) de la campaña en Campanas_Marcador, sin registros repetidos;
-    quita las columnas Info vacías."""
+    """(encabezados, filas) de la campaña en Campanas_Marcador (contacto y teléfonos), sin
+    registros repetidos; las columnas vacías las quita enviar_aviso."""
     from google.cloud import bigquery
-    sql = (f"SELECT DISTINCT {', '.join(c for c, _ in COLUMNAS_MARCADOR)} FROM {TABLA_MARCADOR} m "
-           "LEFT JOIN (SELECT Contacto__c, ANY_VALUE(NombreCompleto) AS nombre, ANY_VALUE(Operado_Por__c) AS operador "
-           "           FROM `capable-arbor-209819.Campanas.Campanas_intradia` GROUP BY 1) i ON i.Contacto__c = m.Info1 "
-           "WHERE m.Fecha BETWEEN DATE_SUB(@dia, INTERVAL 3 DAY) AND @dia AND m.CodCampanna = @cid ORDER BY 1")
+    sql = (f"SELECT DISTINCT {', '.join(c for c, _ in COLUMNAS_MARCADOR)} FROM {TABLA_MARCADOR} "
+           "WHERE Fecha BETWEEN DATE_SUB(@dia, INTERVAL 3 DAY) AND @dia AND CodCampanna = @cid ORDER BY 1")
     cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("dia", "DATE", dia),
                                                     bigquery.ScalarQueryParameter("cid", "STRING", campana_id)])
     filas = [list(r.values()) for r in client.query(sql, job_config=cfg).result()]
-    usadas = [i for i, (c, _) in enumerate(COLUMNAS_MARCADOR)
-              if not c.startswith("m.Info") or c == "m.Info1" or any(f[i] not in (None, "") for f in filas)]
-    return [COLUMNAS_MARCADOR[i][1] for i in usadas], [[f[i] for i in usadas] for f in filas]
+    return [t for _, t in COLUMNAS_MARCADOR], filas
 
 
 def _campana_estaq(e: dict, motivo: str, ahora: datetime, filas_bq: int) -> dict:
     total = (e.get("progreso") or [0, 0])[1] or 0
-    completo = filas_bq >= total
     return {"campana_id": str(e["id"]), "nombre": e.get("nombre") or str(e["id"]),
             "operacion": operacion_por_nombre(e.get("nombre")), "tipo": e.get("tipo") or "",
             "horario": e.get("horario"), "destino": e.get("destino"), "cargado_por": e.get("creador") or "",
             "disparador": "Directo en EstaQ", "motivo": motivo, "registros": total,
-            "cuando": f"{ahora:%d/%m/%Y}",
-            "nota": ("Esta campaña se creó directo en EstaQ, que no deja descargar su base: los clientes salen del "
-                     "marcador en BigQuery (SalesForce.Campanas_Marcador)"
-                     + (", con la base completa." if completo else
-                        f", que a esta hora tiene {_n(filas_bq)} de los {_n(total)} registros cargados."))}
+            "cuando": f"{ahora:%d/%m/%Y}"}
 
 
 def revisar(client, config: dict, ahora: datetime, listado: list, solo: str = None) -> dict:

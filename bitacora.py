@@ -327,15 +327,19 @@ def resumen(filas: list, corte: date, ahora: datetime) -> dict:
 # Hoja Bitácora (diseño del reporte del equipo): agrupada por fecha_corte (la más reciente
 # arriba) → operador_segmento → campañas, con "Total <operador>" y "Total <fecha>", filas
 # plegables (+/−) y filtros en el encabezado. Los porcentajes van como fracción con formato %.
+# Títulos cortos para quien no conoce el proceso (jtortiz, 22/10/2026); los mismos en el correo y la página.
+TITULO = {
+    "base": "Clientes", "toma": "Marcados", "intentos": "Llamadas", "gestion_m": "Con asesor", "ivr": "IVR",
+    "robot": "Robot", "sms": "SMS", "wsp": "WhatsApp", "tipificacion": "Gestiones", "contactos": "Contactados",
+    "localizacion": "Nuevos localizados", "cierre": "Acuerdos", "recaudo": "Recaudo", "cierre_7d": "Acuerdos 7 días",
+    "recaudo_7d": "Recaudo 7 días", "pct_contacto_base": "% contactados", "pct_contacto_gestion": "% contacto por llamada",
+}
 COLUMNAS_EXCEL = [
     ("fecha_corte", "fecha_corte", 12), ("operador", "operador_segmento", 30), ("campana", "CodCampanna", 12),
-    ("nombre", "campana", 44), ("base", "q_contactos", 11), ("toma", "Toma", 10), ("intentos", "Intentos", 10),
-    ("gestion_m", "Gestión M", 10), ("ivr", "IVR", 9), ("robot", "Robot", 9), ("sms", "SMS", 9), ("wsp", "WSP", 8),
-    ("tipificacion", "Tipificación", 11), ("contactos", "Contactos", 10), ("localizacion", "Localización", 11),
-    ("cierre", "Cierre", 8), ("recaudo", "Recaudo", 13), ("cierre_7d", "Cierre 7 días", 9),
-    ("recaudo_7d", "Recaudo 7 días", 13), ("pct_contacto_base", "%contacto-base", 12),
-    ("pct_contacto_gestion", "%contacto-gestión", 13),
-]
+    ("nombre", "campana", 44)] + [(k, TITULO[k], a) for k, a in [
+        ("base", 11), ("toma", 10), ("intentos", 10), ("gestion_m", 10), ("ivr", 9), ("robot", 9), ("sms", 9),
+        ("wsp", 10), ("tipificacion", 11), ("contactos", 12), ("localizacion", 12), ("cierre", 10), ("recaudo", 13),
+        ("cierre_7d", 10), ("recaudo_7d", 13), ("pct_contacto_base", 12), ("pct_contacto_gestion", 13)]]
 AZUL_OSCURO, AZUL_TOTAL, AZUL_SUAVE, GRIS_LINEA = "1F2D4D", "D5DEEC", "EEF2F8", "D0D5DD"
 
 
@@ -493,22 +497,21 @@ def _fecha(iso: str) -> str:
 
 
 def _franja(t: dict) -> str:
-    celdas = [("Base", _n(t["base"]), f"{_n(t['campanas'])} campañas"),
-              ("Toma", _n(t["toma"]), f"{_n(t['intentos'])} intentos"),
-              ("Tipificación", _n(t["tipificacion"]), f"{_n(t['gestion_m'])} con asesor"),
-              ("Contactos", _n(t["contactos"]), f"{_p(t['pct_contacto_base'])} de la base"),
-              ("Localización", _n(t["localizacion"]), "nuevos titulares"),
-              ("Cierre", _n(t["cierre"]), f"{_n(t['cierre_7d'])} en 7 días"),
+    celdas = [("Clientes", _n(t["base"]), f"{_n(t['campanas'])} campañas"),
+              ("Marcados", _n(t["toma"]), f"{_n(t['intentos'])} llamadas"),
+              ("Gestiones", _n(t["tipificacion"]), f"{_n(t['gestion_m'])} con asesor"),
+              ("Contactados", _n(t["contactos"]), f"{_p(t['pct_contacto_base'])} de los clientes"),
+              ("Nuevos localizados", _n(t["localizacion"]), "no estaban localizados"),
+              ("Acuerdos", _n(t["cierre"]), f"{_n(t['cierre_7d'])} en 7 días"),
               ("Recaudo", _plata(t["recaudo"]), f"{_plata(t['recaudo_7d'])} en 7 días")]
     return "<table class='et'><tr>" + "".join(
         f"<td><div class='en'>{escape(a)}</div><div class='ev'>{escape(b)}</div><div class='s'>{escape(c)}</div></td>"
         for a, b, c in celdas) + "</tr></table>"
 
 
-TABLA = [("Campañas", "campanas", _n), ("Base", "base", _n), ("Intentos", "intentos", _n),
-         ("Tipificación", "tipificacion", _n), ("Contactos", "contactos", _n), ("% c-base", "pct_contacto_base", _p),
-         ("% c-gestión", "pct_contacto_gestion", _p), ("Localiz.", "localizacion", _n), ("Cierre", "cierre", _n),
-         ("Recaudo", "recaudo", _plata)]
+TABLA = [("Campañas", "campanas", _n)] + [(TITULO[k], k, fn) for k, fn in [
+    ("base", _n), ("intentos", _n), ("tipificacion", _n), ("contactos", _n), ("pct_contacto_base", _p),
+    ("pct_contacto_gestion", _p), ("localizacion", _n), ("cierre", _n), ("recaudo", _plata)]]
 
 
 def _tabla(primera: str, grupos: list, tot: dict, etiqueta=lambda g: g["clave"]) -> str:
@@ -519,9 +522,9 @@ def _tabla(primera: str, grupos: list, tot: dict, etiqueta=lambda g: g["clave"])
 
 
 def _tabla_jornada(filas: list, tot: dict) -> str:
-    cols = [("Base", "base", _n), ("Toma", "toma", _n), ("Intentos", "intentos", _n), ("Asesor", "gestion_m", _n),
-            ("Contactos", "contactos", _n), ("% c-base", "pct_contacto_base", _p),
-            ("% c-gestión", "pct_contacto_gestion", _p), ("Cierre", "cierre", _n)]
+    cols = [(TITULO[k], k, fn) for k, fn in [
+        ("base", _n), ("toma", _n), ("intentos", _n), ("gestion_m", _n), ("contactos", _n), ("pct_contacto_base", _p),
+        ("pct_contacto_gestion", _p), ("cierre", _n)]]
     cab = ("<tr><th class='l'>Campaña</th><th class='l'>Operación</th>"
            + "".join(f"<th>{escape(t)}</th>" for t, _, _ in cols) + "</tr>")
     trs = "".join(f"<tr><td class='l'>{escape(f['nombre'])}<div class='s'>{escape(str(f['campana']))} · "
@@ -547,17 +550,14 @@ def html_bitacora(r: dict, momento: str) -> str:
            + (" · incluye la jornada de hoy (BigQuery llega con ~30 min de atraso)" if momento == "actualizada" else ""))
     partes = [f"<table class='box'><tr><td><h1>{escape(titulo)} · {escape(r['mes'].capitalize())}</h1>"
               f"<div class='s'>{escape(sub)}</div><br>{_franja(t)}"
-              f"<div class='s' style='margin-top:8px'>% contacto-base {_p(t['pct_contacto_base'])} · "
-              f"% contacto-gestión {_p(t['pct_contacto_gestion'])} (contactos por cada 100 intentos del marcador)"
+              f"<div class='s' style='margin-top:8px'>% contactados {_p(t['pct_contacto_base'])} (de los clientes) · "
+              f"% contacto por llamada {_p(t['pct_contacto_gestion'])} (contactados por cada 100 llamadas)"
               "</div></td></tr></table>"]
     if momento == "actualizada" and r["jornada"]:
         partes.append(f"<table class='box'><tr><td><h2>Jornada de hoy · {escape(_fecha(r['corte']))}</h2>"
                       f"{_tabla_jornada(r['jornada'], r['total_jornada'])}</td></tr></table>")
     partes.append(f"<table class='box'><tr><td><h2>Por operación · acumulado del mes</h2>"
                   f"{_tabla('Operación', r['por_operacion'], t)}</td></tr></table>")
-    partes.append(f"<table class='box'><tr><td><h2>Por día</h2>"
-                  f"{_tabla('Día', r['por_dia'], t, lambda g: g['clave'] if g['clave'] == 'Total' else date.fromisoformat(g['clave']).strftime('%d/%m'))}"
-                  "</td></tr></table>")
     return (f"<!doctype html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body><div class='w'>"
             + "".join(partes)
             + "<div class='s'>Omnic · Solo campañas con nombre de Analítica subidas por el equipo de Analítica. El Excel adjunto trae la bitácora por "
@@ -566,10 +566,10 @@ def html_bitacora(r: dict, momento: str) -> str:
 
 def texto_bitacora(r: dict, momento: str) -> str:
     t = r["total"]
-    return (f"{asunto(r, momento)}\n\nBase {_n(t['base'])} · Toma {_n(t['toma'])} · Intentos {_n(t['intentos'])}\n"
-            f"Tipificación {_n(t['tipificacion'])} · Contactos {_n(t['contactos'])} · Localización "
-            f"{_n(t['localizacion'])}\nCierre {_n(t['cierre'])} · Recaudo {_plata(t['recaudo'])}\n"
-            f"% contacto-base {_p(t['pct_contacto_base'])} · % contacto-gestión {_p(t['pct_contacto_gestion'])}\n")
+    return (f"{asunto(r, momento)}\n\nClientes {_n(t['base'])} · Marcados {_n(t['toma'])} · "
+            f"Llamadas {_n(t['intentos'])}\nGestiones {_n(t['tipificacion'])} · Contactados {_n(t['contactos'])} · "
+            f"Nuevos localizados {_n(t['localizacion'])}\nAcuerdos {_n(t['cierre'])} · Recaudo {_plata(t['recaudo'])}\n"
+            f"% contactados {_p(t['pct_contacto_base'])} · % contacto por llamada {_p(t['pct_contacto_gestion'])}\n")
 
 
 # ─── Envío ───────────────────────────────────────────────────────────────────
