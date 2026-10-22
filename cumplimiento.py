@@ -225,9 +225,17 @@ def calcular(datos: dict, mes: str, hoy: date) -> dict:
         fo = [f for f in dias if f["o"] == o]
         meta_t, n = _suma(fo, "meta_trx", hasta=corte), _suma(fo, "trx", hasta=corte)
         meta_ta, na = (_suma(fo, "meta_trx", hasta=antier), _suma(fo, "trx", hasta=antier)) if antier else (0, 0)
-        rec = _suma(fo, "rec", hasta=corte)
+        # Ticket como el Looker: (Recaudo)/(TRX) de cada día, agregado con Media (los días sin TRX o sin recaudo no cuentan).
+        por_dia = {}
+        for f in fo:
+            if f["f"] <= corte:
+                x = por_dia.setdefault(f["f"], [0, 0])
+                x[0] += f["rec"] or 0
+                x[1] += f["trx"] or 0
+        tickets = [r / t for r, t in por_dia.values() if t and r]
         trx.append({"operador": o, "meta": meta_t, "trx": n, "pct": _div(n, meta_t),
-                    "pct_antier": _div(na, meta_ta) if antier else None, "ticket": _div(rec, n),
+                    "pct_antier": _div(na, meta_ta) if antier else None,
+                    "ticket": sum(tickets) / len(tickets) if tickets else None,
                     "meta_ticket": max((f["meta_ticket"] or 0 for f in fo), default=0) or None,
                     "trx_hoy": _suma([f for f in fo if f["f"] == hoy_iso], "trx")})
 

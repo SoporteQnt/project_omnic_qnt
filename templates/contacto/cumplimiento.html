@@ -108,7 +108,7 @@ function pintar() {
     ${dinero(d.meta)}${dinero(d.rec)}${pctCelda(d.pct)}${d.hoy ? '<td></td><td></td><td></td>' : dinero(d.mAc) + dinero(d.rAc) + pctCelda(d.mAc ? d.rAc / d.mAc : null)}</tr>`).join('');
 
   const trx = datos.trx.length && (!bid || bid === 'RBK') ? `<div class="panel">
-    <div class="panel-head"><h3><i class="fas fa-receipt"></i> Transacciones RBK</h3><p class="sub">TRX y meta de TRX hasta el ${corte}; ticket = recaudo ÷ TRX</p></div>
+    <div class="panel-head"><h3><i class="fas fa-receipt"></i> Transacciones RBK</h3><p class="sub">TRX y meta de TRX hasta el ${corte}; ticket = promedio de (recaudo ÷ TRX) de cada día, como el Looker</p></div>
     <div class="tbl-wrap"><table><thead><tr><th>Operador</th><th>Meta TRX</th><th>TRX</th><th>% cumplimiento</th><th>% hasta antier</th><th>Ticket</th><th>Meta ticket</th>${datos.en_curso ? '<th>TRX de hoy</th>' : ''}</tr></thead>
     <tbody>${datos.trx.map(x => `<tr><td>${esc(x.operador)}</td><td>${nf(x.meta)}</td><td>${nf(x.trx)}</td>${pctCelda(x.pct)}${pctCelda(x.pct_antier)}<td>${money(x.ticket && Math.round(x.ticket))}</td><td>${money(x.meta_ticket)}</td>${datos.en_curso ? `<td>${nf(x.trx_hoy)}</td>` : ''}</tr>`).join('')}</tbody></table></div></div>` : '';
 
