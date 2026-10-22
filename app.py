@@ -7691,6 +7691,10 @@ def bitacora_excel():
     try:
         corte = _bitacora_corte(ahora)
         filas = _bi.obtener(get_bigquery_client(), corte, ahora, usuarios=_bitacora_usuarios())
+        # Filtro de la página: solo las filas visibles ("fecha|campaña" separadas por coma).
+        if request.args.get("filas"):
+            visibles = set(request.args["filas"].split(","))
+            filas = [f for f in filas if f"{f['fecha_corte']}|{f['campana']}" in visibles]
         contenido = _bi.excel_bitacora(filas, _bi.resumen(filas, corte, ahora))
     except ValueError:
         return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400

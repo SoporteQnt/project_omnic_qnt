@@ -33,7 +33,7 @@ aviso_campanas.PATRON_ANALITICA). Una fila por fecha_corte (día del marcador) �
 Envíos (job bitacora_campanas, minuto 15, con bitacora.activo, días de la sección gmail):
   - hora_inicio (7): "inicio de jornada", el mes hasta ayer (el lunes, hasta el sábado).
   - hora_actualizada (18): "bitácora actualizada", el mes hasta hoy, con la jornada de hoy.
-Correo HTML + Excel (Bitácora, Por operación, Por día, Reglas) a bitacora.para.
+Correo HTML + Excel (Bitácora agrupada fecha → operador → campaña, Por operación, Por día) a bitacora.para.
 
 Sin Flask: el cliente de BigQuery llega como parámetro. Prueba desde la consola (solo a
 bitacora.correo_prueba):
@@ -63,31 +63,6 @@ SUMABLES = ["base", "toma", "intentos", "gestion_m", "ivr", "robot", "sms", "wsp
             "localizacion", "cierre", "valor_acuerdos", "recaudo", "cierre_7d", "recaudo_7d"]
 PESOS = {"valor_acuerdos", "recaudo", "recaudo_7d"}
 PORCENTAJES = {"pct_contacto_base", "pct_contacto_gestion"}
-
-REGLAS = [
-    ("Campañas", "Solo las del marcador cuyo nombre es de Analítica (ANALÍTICA o abreviatura: ANALITIC, ANAL, ANA)."),
-    ("fecha_corte", "Día del marcador. Una campaña que marca varios días tiene una fila por día."),
-    ("operador_segmento", "Operación de la mayoría de sus clientes según el operador de hoy en el intradía."),
-    ("Base", "Clientes únicos cargados en la campaña ese día."),
-    ("Toma", "Registros que el marcador tomó (todo menos 'No Marcado' y 'Pendiente Marcar')."),
-    ("Intentos marcador", "Marcaciones del marcador (conteo_llamadas)."),
-    ("Gestión M", "Registros que pasaron a un asesor ('Predictivo - Contesto Agente')."),
-    ("IVR", "Marcaciones de las campañas IVR (Audio, Cola, Cola con opción)."),
-    ("Robot / SMS / WSP", "Lo que recibieron los clientes de la campaña ese mismo día por cada canal."),
-    ("Tipificación", "Gestiones registradas por los asesores y asignadas a la campaña (cada gestión va a la campaña "
-                     "que llamó al cliente por última vez ese día)."),
-    ("Contactos", "Clientes con gestión CLIENTE CONTACTADO o CONTACTO CON TERCERO."),
-    ("Localización", "Clientes NO_LOCALIZADO al cierre del mes anterior (los PERDIDO no cuentan) que la campaña "
-                     "contactó como titulares."),
-    ("Cierre", "Clientes con acuerdo creado en el mes después de un contacto con el titular; va a la campaña del "
-               "último contacto antes del acuerdo. Uno por cliente."),
-    ("Recaudo", "Pagos de esos clientes desde el acuerdo hasta el corte (sin anulados)."),
-    ("Cierre / Recaudo 7 días", "Acuerdo a menos de 7 días del contacto y pagos hasta 7 días después del día de la "
-                                "campaña. Los últimos 7 días del mes todavía pueden subir."),
-    ("% contacto-base", "Contactos ÷ base."),
-    ("% contacto-gestión", "Contactos ÷ intentos del marcador."),
-]
-
 
 # ─── Consulta ────────────────────────────────────────────────────────────────
 
@@ -354,13 +329,12 @@ def resumen(filas: list, corte: date, ahora: datetime) -> dict:
 # plegables (+/−) y filtros en el encabezado. Los porcentajes van como fracción con formato %.
 COLUMNAS_EXCEL = [
     ("fecha_corte", "fecha_corte", 12), ("operador", "operador_segmento", 30), ("campana", "CodCampanna", 12),
-    ("nombre", "campana", 44), ("base", "q_contactos", 11), ("toma", "Toma", 10), ("gestion_m", "Gestión M", 10),
-    ("ivr", "IVR", 9), ("robot", "Robot", 9), ("sms", "SMS", 9), ("wsp", "WSP", 8), ("tipificacion", "Tipificación", 11),
-    ("contactos", "Contactos", 10), ("localizacion", "Localización", 11), ("cierre", "Cierre", 8),
-    ("recaudo", "Recaudo", 13), ("pct_contacto_base", "%contacto-base", 12),
-    ("pct_contacto_gestion", "%contacto-gestión", 13), ("intentos", "Intentos marcador", 11),
-    ("valor_acuerdos", "Valor acuerdos", 14), ("cierre_7d", "Cierre 7 días", 9), ("recaudo_7d", "Recaudo 7 días", 13),
-    ("operacion", "Operación", 14), ("tipo", "Tipo", 12),
+    ("nombre", "campana", 44), ("base", "q_contactos", 11), ("toma", "Toma", 10), ("intentos", "Intentos", 10),
+    ("gestion_m", "Gestión M", 10), ("ivr", "IVR", 9), ("robot", "Robot", 9), ("sms", "SMS", 9), ("wsp", "WSP", 8),
+    ("tipificacion", "Tipificación", 11), ("contactos", "Contactos", 10), ("localizacion", "Localización", 11),
+    ("cierre", "Cierre", 8), ("recaudo", "Recaudo", 13), ("cierre_7d", "Cierre 7 días", 9),
+    ("recaudo_7d", "Recaudo 7 días", 13), ("pct_contacto_base", "%contacto-base", 12),
+    ("pct_contacto_gestion", "%contacto-gestión", 13),
 ]
 AZUL_OSCURO, AZUL_TOTAL, AZUL_SUAVE, GRIS_LINEA = "1F2D4D", "D5DEEC", "EEF2F8", "D0D5DD"
 
@@ -414,14 +388,13 @@ def _hoja_agrupada(ws, filas: list):
     por_dia = {}
     for f in filas:
         por_dia.setdefault(f["fecha_corte"], {}).setdefault(f.get("operador") or "Sin operador", []).append(f)
+    # Fecha y operador en TODAS las filas de su grupo: al filtrar por fecha u operador no se pierden filas.
     for dia in sorted(por_dia, reverse=True):
-        primera = True
         for operador in sorted(por_dia[dia]):
             campanas = sorted(por_dia[dia][operador], key=lambda f: f["nombre"])
             for f in campanas:
-                escribir(dict(f, fecha_corte=dia if primera else None, operador=operador), "dato", 2)
-                primera = False
-            escribir(dict(total(campanas), operador=f"Total {operador}"), "total_op", 1)
+                escribir(dict(f, fecha_corte=dia, operador=operador), "dato", 2)
+            escribir(dict(total(campanas), fecha_corte=dia, operador=f"Total {operador}"), "total_op", 1)
         todas = [f for lista in por_dia[dia].values() for f in lista]
         escribir(dict(total(todas), fecha_corte=f"Total {date.fromisoformat(dia):%d/%m/%Y}"), "total_dia", 0)
     escribir(dict(total(filas), fecha_corte="Total general"), "total_dia", 0)
@@ -458,14 +431,10 @@ def excel_bitacora(filas: list, r: dict) -> bytes:
     wb = Workbook()
     _hoja_agrupada(wb.active, filas)
     wb.active.title = "Bitácora"
-    # Detalle plano (una fila por día × campaña), cómodo para filtrar por CodCampanna o hacer tablas dinámicas.
     claves = [k for k, _, _ in COLUMNAS_EXCEL]
     titulos = {k: t for k, t, _ in COLUMNAS_EXCEL}
     formatos = {titulos[k]: ("0.0%" if k in PORCENTAJES else "#,##0") for k in claves if k in PORCENTAJES or k in SUMABLES}
     formatos["fecha_corte"] = "dd/mm/yyyy"
-    _hoja_simple(wb.create_sheet("Detalle"), [titulos[k] for k in claves],
-                 [[_valor_excel(k, f.get(k)) for k in claves] for f in sorted(filas, key=lambda f: (f["fecha_corte"], f["campana"]))],
-                 {titulos[k]: a for k, _, a in COLUMNAS_EXCEL}, formatos)
     resumen_cols = [k for k in claves if k in SUMABLES or k in PORCENTAJES]
     for nombre, lista, primera in (("Por operación", r["por_operacion"], "Operación"),
                                    ("Por día", r["por_dia"], "fecha_corte")):
@@ -474,7 +443,6 @@ def excel_bitacora(filas: list, r: dict) -> bytes:
                       + [_valor_excel(k, g[k]) for k in resumen_cols]
                       for g in lista + [dict(r["total"], clave="Total")]],
                      {primera: 16}, formatos)
-    _hoja_simple(wb.create_sheet("Reglas"), ["Campo", "Cómo se calcula"], REGLAS, {"Campo": 26, "Cómo se calcula": 120})
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -586,8 +554,8 @@ def html_bitacora(r: dict, momento: str) -> str:
                   "</td></tr></table>")
     return (f"<!doctype html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body><div class='w'>"
             + "".join(partes)
-            + "<div class='s'>Omnic · Solo campañas cuyo nombre es de Analítica. El Excel adjunto trae una fila por "
-              "día × campaña y la hoja Reglas con cómo se calcula cada columna.</div></div></body></html>")
+            + "<div class='s'>Omnic · Solo campañas con nombre de Analítica subidas por el equipo de Analítica. El Excel adjunto trae la bitácora por "
+              "fecha → operador → campaña.</div></div></body></html>")
 
 
 def texto_bitacora(r: dict, momento: str) -> str:
