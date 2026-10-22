@@ -7736,6 +7736,41 @@ scheduler.add_job(
 )
 
 
+def avisos_campanas_programado():
+    """Cada 15 min, de 7 a. m. a 7 p. m., lunes a sábado, con bitacora.avisos.activo:
+    avisa por correo las campañas de Analítica creadas directo en EstaQ cuando sus
+    clientes ya están en BigQuery (las cargadas desde Omnic se avisan al cargarlas)."""
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import aviso_campanas as _av
+    from services.estaq_service import EstaqClient
+    if es_copia_prueba():
+        return
+    config = _be.load_config()
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    if not _av.leer_config(config)["activo"] or ahora.weekday() == 6 or not 7 <= ahora.hour < 20:
+        return
+    try:
+        dia = ahora.date().isoformat()
+        hecho = _av.revisar(get_bigquery_client(), config, ahora, EstaqClient().campanas_detalle(dia, dia))
+        if hecho["avisadas"] or hecho["errores"]:
+            log_task(f"📧 Analítica: {len(hecho['avisadas'])} campaña(s) avisada(s)"
+                     + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
+    except Exception as e:
+        logger.exception(f"Avisos de campañas de Analítica: no se pudo revisar: {e}")
+
+
+scheduler.add_job(
+    avisos_campanas_programado,
+    trigger=CronTrigger(minute="*/15", timezone=COLOMBIA_TZ),
+    id="avisos_campanas_analitica",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=600,
+)
+
+
 @app.route("/api/contacto/seguimiento", methods=["POST"])
 def contacto_seguimiento_crear():
     """Nueva tarea: nombre, operador, estrategia, desde (AAAA-MM-DDTHH:MM, por
@@ -8535,6 +8570,8 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
                 telefono=valor("Telefono 1"),
                 nombre=valor("Nombre del Cliente"),
             ))
+    if estado == "cargado":
+        _aviso_campana_omnic(campana_id, campana_nombre, tipo_marcado, usuario, destinos, filas, programacion_id)
     try:
         db.session.commit()
     except Exception:
@@ -8542,6 +8579,29 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
         logger.exception(f"No se pudo guardar el historial del cargue IVR (campaña {campana_id})")
         return None
     return cargue
+
+
+def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, filas, programacion_id):
+    """Correo de la campaña recién cargada desde Omnic (aviso_campanas), en otro hilo:
+    el cargue ya pasó y no debe esperar a Gmail ni fallar por él."""
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import backend as _be
+    import aviso_campanas as _av
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    filas, destinos = list(filas or []), list(destinos or [])
+
+    def enviar():
+        try:
+            hecho = _av.aviso_omnic(_be.load_config(), campana_id, nombre, tipo_marcado, usuario, destinos, filas,
+                                    ahora, programacion_id)
+            if hecho:
+                log_task(f"📧 Analítica: {hecho}")
+        except Exception as e:
+            logger.exception(f"Aviso de campaña de Analítica {campana_id}: no se pudo enviar: {e}")
+
+    _threading.Thread(target=enviar, daemon=True).start()
 
 
 def _ivr_archivo_base():

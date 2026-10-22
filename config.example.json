@@ -42,6 +42,12 @@
     "hora_envio": 18,
     "hora_resultados": 7,
     "correo_prueba": "",
+    "avisos": {
+      "activo": false,
+      "para": [],
+      "usuarios": ["Alison.Gomez", "Brayan.rodriguez", "Juliana.Tique"],
+      "hora_corte": 18
+    },
     "encargados": {
       "DIGITAL": [],
       "SATELITES": [],
