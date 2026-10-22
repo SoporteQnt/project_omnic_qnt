@@ -5,7 +5,7 @@
    Datos: /api/inbound/positivos (inbound.positivos); Excel: /api/inbound/descargar?segmento=&operacion=. #}
 {% block title %}Positivos Inbound{% endblock %}
 {% block page_title %}Positivos de Inbound{% endblock %}
-{% block page_subtitle %}<small class="text-muted">Clientes que llamaron a la línea, según lo que falta hacer con cada uno, por operación y campaña</small>{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Clientes de cobro (sin acuerdo) que llamaron a la línea, según lo que falta hacer con cada uno</small>{% endblock %}
 {% block breadcrumb %}<li class="breadcrumb-item active">Positivos Inbound</li>{% endblock %}
 
 {% block extra_css %}
@@ -81,7 +81,8 @@
       <button type="button" class="btn btn-primary" id="ipConsultar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
     </div>
     <div class="mt-2 small text-muted">
-      Clientes que llamaron a la línea de negociación (skill 9057, opción 1). Cada cliente queda en un solo segmento: con acuerdo
+      Solo clientes de cobro: sin acuerdo al llamar y atendidos por un agente (cualquier opción del menú y cola). Seguimiento de acuerdo,
+      servicio al cliente y llamadas sin agente se ven en el Tablero. Cada cliente queda en un solo segmento: con acuerdo
       en los 7 días siguientes, atendido sin acuerdo (seguimiento), devuelto sin acuerdo (nadie le contestó pero lo contactamos después)
       o sin atender (devolver ya). La campaña es el último SMS o IVR que recibió en los 7 días antes de llamar.
     </div>
@@ -326,7 +327,7 @@
       if (numero !== consultaActual) return;
       if (!d.success) throw new Error(d.message);
       pintar(d);
-      estado.textContent = `Llamadas del ${fecha(d.desde)} al ${fecha(d.hasta)}`
+      estado.textContent = `${d.tipo_txt || 'Cobro'} · llamadas del ${fecha(d.desde)} al ${fecha(d.hasta)}`
         + (d.campana ? ` · campaña ${d.campana}` : ' · todas las campañas')
         + ` · llamadas hasta ${fecha(d.ultima_llamada)} · las del ${fecha(d.ventana_abierta_desde)} en adelante aún pueden pasar a "Con acuerdo"`;
     } catch (e) {

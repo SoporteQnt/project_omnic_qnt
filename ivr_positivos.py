@@ -4,8 +4,10 @@ ivr_positivos.py — Positivos y no positivos de un cargue IVR (EstaQ).
 Los resultados del IVR no se leen de EstaQ sino de BigQuery:
   - SalesForce.Campanas_Marcador trae cada llamada (CodCampanna = ID de la
     campaña en EstaQ, Info1 = Contacto__c que se mandó en el cargue).
-  - Positivo = resultado "Efectiva Audio 1" o "Contestada sin Procesar" (IVR) o
-    "Predictivo - Contesto Agente" (Predictivo: la llamada la tomó un asesor de la skill).
+  - Positivo IVR (Audio, Cola, ColaOpcion) = Escuchó ("Efectiva Audio 1") o
+    Interactuó (marcó 1, pidió WhatsApp o pasó a la cola / a un asesor); las listas
+    están en dashboard_marcador. En el Predictivo, "Predictivo - Contesto Agente"
+    (la llamada la tomó un asesor de la skill).
   - Se cruza con Campanas.Campanas_intradia para traer operación y nombre.
   - Una llamada tarda unos 30 minutos en aparecer en Campanas_Marcador.
 
@@ -14,12 +16,12 @@ Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 
 from google.cloud import bigquery
 
+import dashboard_marcador as dm
+
 PROJECT_ID = "capable-arbor-209819"
 TABLA_MARCADOR = f"{PROJECT_ID}.SalesForce.Campanas_Marcador"
 TABLA_INTRADIA = f"{PROJECT_ID}.Campanas.Campanas_intradia"
 
-# Se filtra por campaña, así que cada tipo solo trae los suyos.
-RESULTADOS_POSITIVOS = ["Efectiva Audio 1", "Contestada sin Procesar", "Predictivo - Contesto Agente"]
 
 # Antes de este tiempo desde el cargue los resultados pueden estar incompletos.
 MINUTOS_RETRASO_MARCADOR = 30
@@ -28,7 +30,8 @@ MINUTOS_RETRASO_MARCADOR = 30
 def consultar_positivos_ivr(client, campana_id, fecha_desde):
     """
     Positivos de una campaña EstaQ desde fecha_desde (date): una fila por
-    Contacto__c con telefono_1, Operado_Por__c, Nombre y resultado.
+    Contacto__c con telefono_1, Operado_Por__c, Nombre, resultado (una interacción
+    antes que un audio escuchado) y positivo (Interactuó / Escuchó / Transferido).
     """
     query = f"""
         SELECT
@@ -36,22 +39,28 @@ def consultar_positivos_ivr(client, campana_id, fecha_desde):
             ANY_VALUE(cm.Telefono1) AS telefono_1,
             ANY_VALUE(ci.Operado_Por__c) AS Operado_Por__c,
             ANY_VALUE(LOWER(ci.Name)) AS Nombre,
+            ARRAY_AGG(cm.resultado ORDER BY IF(cm.resultado IN UNNEST(@interactuo), 0, 1) LIMIT 1)[OFFSET(0)]
+              AS resultado,
             CASE
-              WHEN LOGICAL_OR(cm.resultado = "Efectiva Audio 1") THEN "Efectiva Audio 1"
-              WHEN LOGICAL_OR(cm.resultado = "Predictivo - Contesto Agente") THEN "Predictivo - Contesto Agente"
-              ELSE "Contestada sin Procesar"
-            END AS resultado
+              WHEN LOGICAL_OR(IFNULL(cm.Tipo, '') NOT IN UNNEST(@tipos_ivr)) THEN "Transferido"
+              WHEN LOGICAL_OR(cm.resultado IN UNNEST(@interactuo)) THEN "{dm.INTERACTUO}"
+              ELSE "{dm.ESCUCHO}"
+            END AS positivo
         FROM `{TABLA_MARCADOR}` cm
         INNER JOIN `{TABLA_INTRADIA}` ci ON ci.Contacto__c = cm.Info1
         WHERE cm.Fecha >= @fecha_desde
           AND cm.CodCampanna = @campana_id
-          AND cm.resultado IN UNNEST(@resultados)
+          AND ((cm.Tipo IN UNNEST(@tipos_ivr) AND cm.resultado IN UNNEST(@resultados))
+               OR (IFNULL(cm.Tipo, '') NOT IN UNNEST(@tipos_ivr) AND cm.resultado = @transferido))
         GROUP BY cm.Info1
     """
     config = bigquery.QueryJobConfig(query_parameters=[
         bigquery.ScalarQueryParameter("fecha_desde", "DATE", fecha_desde),
         bigquery.ScalarQueryParameter("campana_id", "STRING", str(campana_id)),
-        bigquery.ArrayQueryParameter("resultados", "STRING", RESULTADOS_POSITIVOS),
+        bigquery.ArrayQueryParameter("resultados", "STRING", dm.RESULTADOS_POSITIVO_IVR),
+        bigquery.ArrayQueryParameter("interactuo", "STRING", dm.RESULTADOS_INTERACTUO),
+        bigquery.ArrayQueryParameter("tipos_ivr", "STRING", dm.TIPOS_IVR),
+        bigquery.ScalarQueryParameter("transferido", "STRING", dm.RESULTADO_TRANSFERIDO),
     ])
     return [dict(row.items()) for row in client.query(query, job_config=config).result()]
 
@@ -78,9 +87,10 @@ def separar_resultados(registros_cargue, positivos):
 # ══════════════════════════════════════════════════════════════════════
 # Marcador › Positivos: positivos del IVR de todas las campañas (no solo las
 # cargadas desde la app), por operación, como Robot › Positivos.
-#   - Positivo IVR = "Efectiva Audio 1" o "Contestada sin Procesar" (la regla de
-#     dashboard_marcador) en campañas Audio, ColaOpcion (doble/triple vía) y Cola.
-#   - Una fila por cliente y día: su llamada positiva más reciente (FechaMod).
+#   - Positivo IVR = Escuchó o Interactuó (la regla de dashboard_marcador) en
+#     campañas Audio, ColaOpcion (doble/triple vía) y Cola.
+#   - Una fila por cliente y día: su interacción más reciente o, si no tuvo, el
+#     último audio escuchado (FechaMod).
 #   - La operación es el Operado_Por__c del cliente en la intradía de hoy; el grupo
 #     sale de informe_marcador.operacion (DIGITAL, SATELITES, MANTENIMIENTO, RBK,
 #     JURIDICO, RECAUDO, OTROS), el mismo del informe y de Campañas EstaQ.
@@ -94,13 +104,13 @@ import zipfile as _zipfile
 import pandas as _pd
 
 TIPOS_IVR = {"Audio": "Audio", "ColaOpcion": "Doble/triple vía", "Cola": "Cola"}
-RESULTADOS_POSITIVO_IVR = ["Efectiva Audio 1", "Contestada sin Procesar"]
+RESULTADOS_POSITIVO_IVR = dm.RESULTADOS_POSITIVO_IVR
 SIN_OPERACION = "SIN_OPERACION"
 CACHE_SEGUNDOS = 120
 MAX_CAMPANAS_COLOR = 8
 _cache_dia = {}
 
-COLUMNAS_EXCEL_IVR = ["Fecha_dia", "Hora", "Contacto__c", "Celular", "Resultado", "Tipo", "CodCampanna",
+COLUMNAS_EXCEL_IVR = ["Fecha_dia", "Hora", "Contacto__c", "Celular", "Positivo", "Resultado", "Tipo", "CodCampanna",
                       "Campana", "Grupo_Operador", "Operado_Por__c", "Entidad_principal", "localizado_historico"]
 
 
@@ -139,11 +149,14 @@ def _sql_positivos_dia(campana: str, operacion: str) -> str:
       FROM ({ct.sql_campanas_unicas(f"`{TABLA_INTRADIA}`")})
     )
     SELECT m.Fecha_dia, FORMAT_DATETIME('%H:%M', m.fm) AS Hora, EXTRACT(HOUR FROM m.fm) AS h,
-           m.Contacto__c, {tel} AS Celular, m.Resultado, m.Tipo, m.CodCampanna, m.Campana,
+           m.Contacto__c, {tel} AS Celular,
+           IF(m.Resultado IN UNNEST(@interactuo), '{dm.INTERACTUO}', '{dm.ESCUCHO}') AS Positivo,
+           m.Resultado, m.Tipo, m.CodCampanna, m.Campana,
            ci.Operado_Por__c, ci.Entidad_principal, ci.localizado_historico
     FROM m LEFT JOIN ci ON ci.Contacto__c = m.Contacto__c
     WHERE EXTRACT(HOUR FROM m.fm) BETWEEN @hora_desde AND @hora_hasta {filtro_op}
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY m.Fecha_dia, COALESCE(m.Contacto__c, {tel}) ORDER BY m.fm DESC) = 1
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY m.Fecha_dia, COALESCE(m.Contacto__c, {tel})
+                               ORDER BY IF(m.Resultado IN UNNEST(@interactuo), 0, 1), m.fm DESC) = 1
     ORDER BY m.Fecha_dia, m.fm DESC
     """
 
@@ -165,6 +178,7 @@ def consultar_positivos_dia(client, fecha_desde, fecha_hasta="", hora_desde="", 
         bigquery.ScalarQueryParameter("hora_hasta", "INT64", h_hasta),
         bigquery.ArrayQueryParameter("tipos", "STRING", tipos),
         bigquery.ArrayQueryParameter("resultados", "STRING", RESULTADOS_POSITIVO_IVR),
+        bigquery.ArrayQueryParameter("interactuo", "STRING", dm.RESULTADOS_INTERACTUO),
     ]
     if campana:
         params.append(bigquery.ScalarQueryParameter("campana", "STRING", str(campana)))
@@ -243,9 +257,9 @@ def filas_entrega_ivr(df, grupo: str) -> list:
 
 def resumen_por_grupo_ivr(df) -> list:
     conteo = df["Grupo_Operador"].value_counts().to_dict() if not df.empty else {}
-    efectiva = (df[df["Resultado"] == "Efectiva Audio 1"]["Grupo_Operador"].value_counts().to_dict()
-                if not df.empty else {})
-    return [{"grupo": g, "total": int(conteo.get(g, 0)), "efectiva": int(efectiva.get(g, 0))} for g in grupos_ivr()]
+    interactuo = (df[df["Positivo"] == dm.INTERACTUO]["Grupo_Operador"].value_counts().to_dict()
+                  if not df.empty else {})
+    return [{"grupo": g, "total": int(conteo.get(g, 0)), "interactuo": int(interactuo.get(g, 0))} for g in grupos_ivr()]
 
 
 def resumen_por_campana(df) -> dict:

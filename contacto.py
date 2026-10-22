@@ -972,6 +972,103 @@ def a_dia_habil_valor(por_mes: dict, habiles_de=dias_habiles) -> list:
     return a_dia_habil({m: [{**f, "n": f.get("valor") or 0} for f in filas] for m, filas in por_mes.items()}, habiles_de)
 
 
+# ── Inicio con las reglas del comité ────────────────────────────────────────
+# El comité revisa cada mañana el Looker "Reporte Gerencial", que lee
+# Tablas_Reporteria.resumen_embudo_historico_Total (lo arma it@ cada hora). Aquí se
+# repiten sus reglas en vivo y para todo el año (esa tabla empieza en 08/2026 y su
+# recaudo solo trae el mes en curso). Sin filtro de operadores prohibidos, como el
+# comité, pero solo operadores que tienen meta (Meta_embudo_historica), como _Total.
+
+def _sql_con_meta(col: str) -> str:
+    return f"UPPER({col}) IN (SELECT DISTINCT UPPER(Operado_Por__c) FROM `{P}.Tablas_Reporteria.Meta_embudo_historica`)"
+
+
+def sql_acuerdos_comite(desde: date) -> str:
+    """Acuerdos como los Cierres del comité: Acuerdo_Pago__c por
+    Fecha_Acuerdo_de_Pago__c, última versión de cada Id, estados vigente /
+    pendiente aprobación / generado / pagado pte pys, sin tarjeta de crédito;
+    operador del intradía de hoy. valor = cuota 1 (Vr_Cuota_Mensual__c si la
+    cuota 1 es 0) → f, g, o, n, valor."""
+    return f"""
+SELECT Fecha f, {sql_grupo('Operado_Por__c')} g, Operado_Por__c o, COUNT(Contacto__c) n, ROUND(SUM(IFNULL(Vr_Cuota_1__c, 0))) valor
+FROM (
+  SELECT DISTINCT * EXCEPT(rw) FROM (
+    SELECT b.Operado_Por__c, a.Contacto__c, SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) Fecha,
+           IF(a.Vr_Cuota_1__c <= 0, a.Vr_Cuota_Mensual__c, a.Vr_Cuota_1__c) Vr_Cuota_1__c,
+           ROW_NUMBER() OVER (PARTITION BY a.Id, a.Contacto__c ORDER BY a.LastModifiedDate DESC) rw
+    FROM `{P}.SalesForce.Acuerdo_Pago__c` a
+    LEFT JOIN `{P}.Campanas.Campanas_intradia` b ON a.Contacto__c = b.Contacto__c
+    WHERE (LOWER(a.Plan_Especial__c) IS NULL OR LOWER(a.Plan_Especial__c) != 'tarjeta de credito')
+      AND LOWER(a.Estado__c) IN ('vigente', 'pendiente aprobacion', 'generado', 'pagado pte pys')
+      AND SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) >= '{desde.isoformat()}')
+  WHERE rw = 1)
+WHERE {_sql_con_meta('Operado_Por__c')}
+GROUP BY 1, 2, 3"""
+
+
+def sql_recaudo_comite_mes() -> str:
+    """Recaudo del mes en curso como el comité: reporteMes (entidades
+    habilitadas) por Fecha_Pago__c → f, g, o, n."""
+    return f"""
+SELECT SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 10) f, {sql_grupo('Operado_Por__c')} g, IFNULL(Operado_Por__c, '') o,
+       ROUND(SUM(Valor_Pago_Producto)) n
+FROM `{P}.Tablas_Reporteria.reporteMes`
+WHERE LOWER(entidades_habilitadas) = 'habilitado' AND Valor_Pago_Producto IS NOT NULL
+  AND {_sql_con_meta('Operado_Por__c')}
+GROUP BY 1, 2, 3"""
+
+
+def sql_recaudo_meses_cerrados(desde: date, hasta_excl: date) -> str:
+    """Recaudo de los meses cerrados (reporteMes solo trae el mes en curso):
+    Recaudo_Dias_Habiles_2 por fecha de pago, sin filtro de prohibidos → f, g, o, n."""
+    return f"""
+SELECT SUBSTR(Fecha_Pago__c, 1, 10) f, {sql_grupo('Operado_Por__c')} g, IFNULL(Operado_Por__c, '') o, ROUND(SUM(Valor_Pagos)) n
+FROM `{P}.Tablas_Reporteria.Recaudo_Dias_Habiles_2`
+WHERE SUBSTR(Fecha_Pago__c, 1, 10) >= '{desde.isoformat()}' AND SUBSTR(Fecha_Pago__c, 1, 10) < '{hasta_excl.isoformat()}'
+GROUP BY 1, 2, 3"""
+
+
+def sql_contactos_comite(anio: int) -> str:
+    """Contacto único del mes como "Primer contacto en el mes" del comité:
+    Contactos_Dias_Habiles_2, sin filtro de prohibidos → m, d, o, g, v."""
+    return f"""
+SELECT Mes m, Numero_Dia_Habil d, IFNULL(Operado_Por__c, '') o, {sql_grupo('Operado_Por__c')} g, SUM(Contactos) v
+FROM `{P}.Tablas_Reporteria.Contactos_Dias_Habiles_2`
+WHERE Mes >= '{anio}-01'
+GROUP BY 1, 2, 3, 4"""
+
+
+def _por_mes(filas) -> dict:
+    por_mes = {}
+    for f in filas:
+        if f.get("f"):
+            por_mes.setdefault(f["f"][:7], []).append(f)
+    return por_mes
+
+
+def inicio_comite(client, hoy: date, refrescar=False) -> dict:
+    """Datos del Inicio con las reglas del comité, para todo el año:
+    acuerdos {mes: filas f, g, o, n, valor}, recaudo {mes: filas f, g, o, n}
+    y contactos (filas m, d, o, g, v)."""
+    mes = mes_de(hoy)
+
+    def calcular():
+        sqls = {
+            "acuerdos": sql_acuerdos_comite(date(hoy.year, 1, 1)),
+            "recaudo_mes": sql_recaudo_comite_mes(),
+            "recaudo_cerrados": sql_recaudo_meses_cerrados(date(hoy.year, 1, 1), inicio_mes(mes)),
+            "contactos": sql_contactos_comite(hoy.year),
+        }
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futuros = {k: ex.submit(_filas, client, s) for k, s in sqls.items()}
+            datos = {k: f.result() for k, f in futuros.items()}
+        acuerdos = _por_mes(f for f in datos["acuerdos"] if f["f"] and f["f"][:4] == str(hoy.year) and f["f"] <= hoy.isoformat())
+        recaudo = _por_mes(datos["recaudo_cerrados"])
+        recaudo[mes] = [f for f in datos["recaudo_mes"] if f["f"] and f["f"][:7] == mes and f["f"] <= hoy.isoformat()]
+        return {"acuerdos": acuerdos, "recaudo": recaudo, "contactos": datos["contactos"]}
+    return _guardado(("inicio_comite", hoy), TTL_VIVO, calcular, refrescar)
+
+
 def kpis_mes(filas) -> dict:
     tot = {t: sum(f["n"] for f in filas if f["t"] == t) for t in TIPOS}
     total = sum(tot.values())

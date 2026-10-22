@@ -27,8 +27,8 @@ Reglas (validadas en octubre de 2026):
   - Canales: SMS (Embudo_Diario_Sms_Mes por cliente, solo día; positivo = clic;
     SmsInfobip por teléfono desde el 5/10/2026), robot (Embudos_Robot_Advanced
     sin duplicados por CONN_ID, positivo = COD_ACT 102), IVR y predictivo
-    (Campanas_Marcador; IVR positivo = Efectiva Audio 1 o Contestada sin
-    Procesar, predictivo = Contesto Agente), email (Mensajeria.Email, solo
+    (Campanas_Marcador; IVR positivo = escuchó o interactuó, la regla de
+    dashboard_marcador; predictivo = Contesto Agente), email (Mensajeria.Email, solo
     día, sin Undeliverable; positivo = abrió o clic; también por correo) y
     asesor (gestión de voz con Cliente contactado).
   - Flujos: población de cada mes = intradía del mes anterior; canales del mes,
@@ -43,6 +43,7 @@ import time
 from datetime import date, datetime, timedelta
 
 import contacto as ct
+import dashboard_marcador as dm
 
 P = ct.P
 TZ = ct.TZ
@@ -54,7 +55,7 @@ MIN_CLIENTES = 300  # combinaciones con menos clientes se juntan en "otras"
 REBANCA = "REBANCARIZACION"
 
 TIPOS_IVR = ("Audio", "ColaOpcion", "Cola")
-POSITIVO_IVR = ("Efectiva Audio 1", "Contestada sin Procesar")
+POSITIVO_IVR = tuple(dm.RESULTADOS_POSITIVO_IVR)
 CONTESTA_PREDICTIVO = "Predictivo - Contesto Agente"
 ROBOT_POSITIVO = "102"
 VOZ_ASESOR = ("LLAMADA INBOUND", "LLAMADA OUTBOUND", "MARCADOR AUTOMATICO")

@@ -2834,16 +2834,17 @@ label {
 /* ══════════════════════════════════════════════════════
    OMNIC · COLOR POR GRUPO DEL MENÚ
    Cada grupo tiene un acento (colores de canal de la guía): Performance azul Omnic,
-   Robot voz (violeta), IVR/marcador verde azulado, SMS magenta, Email naranja. Se usa en pocos lugares:
+   Robot voz (violeta), Marcador cian, SMS magenta, Email naranja, WhatsApp verde, Inbound rojo. Se usa en pocos lugares:
    ícono del título, ruta de la barra superior, íconos de tarjetas, franja de KPIs,
    pestaña activa y menú lateral. Los botones principales siguen en azul.
    ══════════════════════════════════════════════════════ */
 body { --acento: var(--primary-500); --acento-texto: var(--primary-600); --acento-claro: #3AA0E8; }
 body.grupo-contacto { --acento: #007FBC; --acento-texto: #006BA0; --acento-claro: #3AA0E8; }
 body.grupo-robot { --acento: var(--ch-voice); --acento-texto: var(--ch-voice); --acento-claro: #8B7FF0; }
-body.grupo-ivr { --acento: #0F766E; --acento-texto: #0F766E; --acento-claro: #2DD4BF; }
+body.grupo-ivr { --acento: #0E7490; --acento-texto: #0E7490; --acento-claro: #22D3EE; }
 body.grupo-sms { --acento: var(--ch-sms); --acento-texto: var(--ch-sms); --acento-claro: #E05BB5; }
 body.grupo-email { --acento: var(--ch-email); --acento-texto: var(--ch-email); --acento-claro: #F08A4B; }
+body.grupo-whatsapp { --acento: var(--ch-whatsapp); --acento-texto: #047857; --acento-claro: #34C38F; }
 body.grupo-inbound { --acento: var(--ch-inbound); --acento-texto: #B42318; --acento-claro: #F97066; }
 body.grupo-seguridad, body.grupo-config { --acento: var(--n-600); --acento-texto: var(--n-700); --acento-claro: var(--n-400); }
 body { --acento-50: color-mix(in srgb, var(--acento) 10%, var(--surface)); }
@@ -2879,7 +2880,8 @@ body { --acento-50: color-mix(in srgb, var(--acento) 10%, var(--surface)); }
 /* Menú lateral: cada grupo con su color en el ícono y en la barra de la opción activa */
 .sidebar-group[data-grupo="contacto"] { --g: #3AA0E8; }
 .sidebar-group[data-grupo="robot"] { --g: #8B7FF0; }
-.sidebar-group[data-grupo="ivr"] { --g: #2DD4BF; }
+.sidebar-group[data-grupo="ivr"] { --g: #22D3EE; }
+.sidebar-group[data-grupo="whatsapp"] { --g: #34C38F; }
 .sidebar-group[data-grupo="sms"] { --g: #E05BB5; }
 .sidebar-group[data-grupo="email"] { --g: #F08A4B; }
 .sidebar-group[data-grupo="inbound"] { --g: #F97066; }

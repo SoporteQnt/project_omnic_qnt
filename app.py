@@ -50,6 +50,17 @@ from backend import (
 # todas las rutas desde un solo lugar (ver usuarios.py).
 import usuarios
 usuarios.instalar(app)
+
+
+@app.route("/api/registro/aviso-pantalla", methods=["POST"])
+def registro_aviso_pantalla():
+    """Avisos de advertencia o error que una pantalla le mostró a la persona (showToast):
+    quedan en logs/ con quién y en qué página, aunque la pantalla no haya llamado al servidor."""
+    datos = request.get_json(silent=True) or {}
+    registro_logs.registrar_aviso_pantalla(
+        usuario=registro_logs.usuario_sesion(), pagina=str(datos.get("pagina") or ""),
+        mensaje=str(datos.get("mensaje") or ""), tipo=str(datos.get("tipo") or "warning")[:10])
+    return ("", 204)
 # Usuarios compartidos entre PC (tabla Temporal.Omnic_Usuarios): al arrancar y cada minuto.
 import usuarios_bq
 from apscheduler.triggers.date import DateTrigger as _DateTriggerUsuarios
@@ -6951,6 +6962,75 @@ def tablero_robots_datos():
     return jsonify(cache["datos"])
 
 
+# ========== WHATSAPP › TABLERO ==========
+# Ver whatsapp_tablero.py: WhatsApp en dos frentes (NOX y TeleAmigo) y el global,
+# por día, operador, frente y asesor, más las conversaciones de TeleAmigo.
+# El cálculo lee ~8 GB y tarda ~30 s: se guarda en memoria y en
+# cache/whatsapp_tablero.json (sobrevive a reinicios) y se rehace solo si
+# qnt_GestionOportunidad cambió y el cálculo tiene más de 15 minutos.
+# ?refrescar=1 lo rehace si tiene más de 2 minutos. La respuesta va comprimida.
+_whatsapp_tablero_cache = {"datos": None, "hora": None, "modificada": None}
+_whatsapp_tablero_lock = _threading.Lock()
+_WHATSAPP_TABLERO_VIGENCIA = timedelta(minutes=15)
+_WHATSAPP_TABLERO_MIN_REFRESCO = timedelta(minutes=2)
+
+
+@app.route("/whatsapp/tablero")
+def whatsapp_tablero_pagina():
+    return render_template("whatsapp/tablero.html")
+
+
+@app.route("/api/whatsapp/tablero/datos")
+def whatsapp_tablero_datos():
+    import gzip as _gzip
+    from flask import Response as _Response
+    import whatsapp_tablero as _wt
+    ahora = datetime.now(COLOMBIA_TZ)
+    cache = _whatsapp_tablero_cache
+    with _whatsapp_tablero_lock:  # un solo cálculo a la vez (~8 GB)
+        if cache["datos"] is None:
+            guardado = _wt.leer_cache()
+            if guardado and guardado.get("_hora") and guardado.get("version") == _wt.VERSION:
+                cache["datos"] = guardado
+                cache["hora"] = datetime.fromisoformat(guardado["_hora"])
+                cache["modificada"] = guardado.get("_modificada")
+        try:
+            client = get_bigquery_client()
+            m = _wt.ultima_modificacion(client)
+            modificada = m.isoformat() if m else None
+        except Exception as e:
+            logger.warning(f"Tablero WhatsApp: no se pudo leer la fecha de qnt_GestionOportunidad ({e})")
+            client, modificada = None, cache["modificada"]
+        edad = ahora - cache["hora"] if cache["hora"] else None
+        if cache["datos"] is None or cache["datos"].get("version") != _wt.VERSION:
+            rehacer = True
+        elif request.args.get("refrescar") == "1":
+            rehacer = edad >= _WHATSAPP_TABLERO_MIN_REFRESCO
+        else:
+            rehacer = modificada != cache["modificada"] and edad >= _WHATSAPP_TABLERO_VIGENCIA
+        if rehacer:
+            try:
+                datos = _wt.datos_tablero(client or get_bigquery_client(), ahora)
+                datos["_hora"], datos["_modificada"] = ahora.isoformat(), modificada
+                if modificada:
+                    datos["actualizado"] = datetime.fromisoformat(modificada).astimezone(COLOMBIA_TZ).strftime("%d/%m/%Y %H:%M")
+                cache["datos"], cache["hora"], cache["modificada"] = datos, ahora, modificada
+                try:
+                    _wt.guardar_cache(datos)
+                except OSError as e:
+                    logger.warning(f"Tablero WhatsApp: no se pudo guardar la caché en disco ({e})")
+            except Exception as e:
+                logger.exception("Error leyendo datos del tablero de WhatsApp")
+                if cache["datos"] is None:
+                    return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+        cuerpo = json.dumps(cache["datos"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if "gzip" in (request.headers.get("Accept-Encoding") or ""):
+        resp = _Response(_gzip.compress(cuerpo, 5), mimetype="application/json")
+        resp.headers["Content-Encoding"] = "gzip"
+        return resp
+    return _Response(cuerpo, mimetype="application/json")
+
+
 # ========== CONTACTO ==========
 # Ver contacto.py: contacto único del mes por tipo (Nuevo_Localizado,
 # Contacto_Mes, Recontacto_Mes), gráficas de contacto/cierres/recaudo,
@@ -7160,19 +7240,20 @@ def _inicio_mes(client, ahora):
     """Los cuadros del mes del Inicio (acuerdos, valor de los acuerdos, clientes
     con recaudo y recaudo; abajo contacto y nuevos localizados), cada uno vs el mes anterior y el mejor mes del año al
     mismo punto del mes, con lo que trajo cada día del mes para la minigráfica.
-    Acuerdos y recaudo salen de las mismas fuentes de Gráficas; los clientes con
-    recaudo, de los pagos detrás de Recaudo_Dias_Habiles (contacto.sql_clientes_recaudo)."""
+    Acuerdos, su valor (cuota 1), recaudo y contacto siguen las reglas del Looker
+    del comité (contacto.inicio_comite); los clientes con recaudo, los pagos detrás
+    de Recaudo_Dias_Habiles (contacto.sql_clientes_recaudo)."""
     import contacto as _ct
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
     mes = _ct.mes_de(hoy)
-    series = _contacto_series(client, hoy)
+    comite = _ct.inicio_comite(client, hoy)
     habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
     fuentes = {
-        "acuerdos": series["ventas"],
-        "valor_acuerdos": (_ct.a_dia_habil_valor(_ct.ventas_anio(client, hoy)), habiles),
+        "acuerdos": (_ct.a_dia_habil(comite["acuerdos"]), habiles),
+        "valor_acuerdos": (_ct.a_dia_habil_valor(comite["acuerdos"]), habiles),
         "clientes_recaudo": (_ct.a_dia_habil(_ct.clientes_recaudo_anio(client, hoy)), habiles),
-        "recaudo": series["recaudo"],
+        "recaudo": (_ct.a_dia_habil(comite["recaudo"]), habiles),
     }
     hab_mes = _ct.dias_habiles(mes)
     salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy)}
@@ -7181,12 +7262,11 @@ def _inicio_mes(client, ahora):
         dia = s["dia_actual"]
         salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
                        "diario": _ct.diario_de_acumulado(s["series"].get(mes) or []),
-                       # El recaudo va por día igual al cierre; los demás, por día hábil.
-                       "fecha": hab_mes[dia - 1].isoformat() if kpi != "recaudo" and 1 <= dia <= len(hab_mes) else None}
-    # Contacto como Diario (Contactos_Dias_Habiles, cruce en el último día hábil con dato).
-    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
-    filas_c, largos_c = series["contactos"]
-    s_con = _ct.serie_grafica(filas_c, mes, largos_c)
+                       "fecha": hab_mes[dia - 1].isoformat() if 1 <= dia <= len(hab_mes) else None}
+    # Contacto como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2,
+    # cruce en el último día hábil con dato).
+    comp = _ct.comparativo(comite["contactos"], mes, hoy)
+    s_con = _ct.serie_grafica(comite["contactos"], mes, habiles)
     salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
                           "diario": _ct.diario_de_acumulado(s_con["series"].get(mes) or []), "fecha": comp["fecha"]}
     # Nuevos localizados del intradía: un agregado por mes (los cerrados quedan en caché 6 h).
@@ -8024,6 +8104,35 @@ def _acuerdos_cliente():
     if _acuerdos_bq is None:
         _acuerdos_bq = get_bigquery_client()
     return _acuerdos_bq
+
+
+# ── Performance › Cumplimiento ──────────────────────────────────────────────
+# Meta de recaudo contra recaudo por día y operación, con las reglas del Looker
+# del comité (ver cumplimiento.py).
+
+@app.route("/cumplimiento")
+def cumplimiento_pagina():
+    return render_template("contacto/cumplimiento.html")
+
+
+@app.route("/api/cumplimiento")
+def cumplimiento_datos():
+    import cumplimiento as _cu
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    meses = _cu.meses_disponibles(hoy)
+    mes = request.args.get("mes") or meses[0]
+    if mes not in meses:
+        return jsonify({"error": f"Mes no disponible: {mes}"}), 400
+    try:
+        datos = _cu.leer(get_bigquery_client(), mes, hoy, request.args.get("refrescar") == "1")
+        salida = _cu.calcular(datos, mes, hoy)
+    except Exception as e:
+        logger.exception("Error leyendo Cumplimiento")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    salida["meses"] = meses
+    salida["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
+    return jsonify(salida)
 
 
 @app.route("/acuerdos")
@@ -9104,7 +9213,7 @@ def ivr_cargue_resultados(cargue_id):
         columnas = ["consecutivo", "contacto_id", "telefono", "nombre"]
         bio = io.BytesIO()
         with pd.ExcelWriter(bio, engine="openpyxl") as writer:
-            pd.DataFrame(con_positivo, columns=columnas + ["telefono_1", "Operado_Por__c", "Nombre", "resultado"]
+            pd.DataFrame(con_positivo, columns=columnas + ["telefono_1", "Operado_Por__c", "Nombre", "positivo", "resultado"]
                          ).to_excel(writer, sheet_name="Positivos", index=False)
             pd.DataFrame(sin_positivo, columns=columnas).to_excel(writer, sheet_name="No positivos", index=False)
         bio.seek(0)
@@ -9949,7 +10058,7 @@ def ivr_positivos_resumen():
             df, ocultos = _ip.quitar_entregados_ivr(df, _ivr_pos_entregados(f["fecha_desde"], f["fecha_hasta"]))
         return jsonify({
             "success": True, "total": int(len(df)), "ocultos": ocultos,
-            "efectiva": int((df["Resultado"] == "Efectiva Audio 1").sum()) if len(df) else 0,
+            "interactuo": int((df["Positivo"] == _ip.dm.INTERACTUO).sum()) if len(df) else 0,
             "ultima_entrega": _ivr_pos_ultima_entrega(f["fecha_desde"], f["fecha_hasta"]),
             "grupos": _ip.resumen_por_grupo_ivr(df), "por_campana": _ip.resumen_por_campana(df),
             "operaciones": _ip.operaciones_de(todos), "sin_operacion": _ip.SIN_OPERACION,
@@ -10014,7 +10123,7 @@ def ivr_estaq_campana_positivos(campana_id):
     except Exception as exc:
         logger.exception("Error consultando positivos de una campaña EstaQ")
         return jsonify({"success": False, "message": str(exc)}), 500
-    columnas = ["Contacto__c", "telefono_1", "Nombre", "Operado_Por__c", "resultado"]
+    columnas = ["Contacto__c", "telefono_1", "Nombre", "Operado_Por__c", "positivo", "resultado"]
     bio = io.BytesIO()
     with pd.ExcelWriter(bio, engine="openpyxl") as writer:
         pd.DataFrame(positivos, columns=columnas).to_excel(writer, sheet_name="Positivos", index=False)
@@ -10566,7 +10675,7 @@ def inbound_positivos_pagina():
 
 
 def _inbound_filtros():
-    """(desde, hasta, operacion, campana) validados, o una respuesta de error."""
+    """(desde, hasta, operacion, campana, tipo de atención) validados, o una respuesta de error."""
     import inbound
     try:
         desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
@@ -10577,8 +10686,12 @@ def _inbound_filtros():
                                else "Fechas inválidas."}), 400)
     if not _ivr_init_bq():
         return None, (jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500)
+    try:
+        tipo = inbound.tipo_valido(request.args.get("tipo") or "")
+    except ValueError as e:
+        return None, (jsonify({"success": False, "message": str(e)}), 400)
     return (desde, hasta, (request.args.get("operacion") or "").strip(),
-            (request.args.get("campana") or "").strip()[:200]), None
+            (request.args.get("campana") or "").strip()[:200], tipo), None
 
 
 @app.route("/api/inbound/tablero", methods=["GET"])
@@ -10635,13 +10748,14 @@ def inbound_descargar():
 
 # ── Inbound › Reportes (reportes_inbound.py): misma estructura que SMS › Reportes ──
 def _reporte_inbound_filtros():
-    """(tipo, desde, hasta, operación) validados o ValueError."""
+    """(tipo, desde, hasta, operación, tipo de atención) validados o ValueError."""
+    import inbound
     import reportes_inbound
     a = request.args
     tipo = a.get("tipo") or "resumen"
     desde, hasta = reportes_inbound.validar_rango(tipo, a.get("desde") or "", a.get("hasta") or "",
                                                   datetime.now(COLOMBIA_TZ).date())
-    return tipo, desde, hasta, (a.get("operacion") or "").strip()
+    return tipo, desde, hasta, (a.get("operacion") or "").strip(), inbound.tipo_valido(a.get("atencion") or "")
 
 
 @app.route("/inbound/reportes", methods=["GET"])
@@ -10659,18 +10773,20 @@ def inbound_reportes_vista():
     import inbound
     import reportes_inbound
     try:
-        tipo, desde, hasta, operacion = _reporte_inbound_filtros()
+        tipo, desde, hasta, operacion, atencion = _reporte_inbound_filtros()
     except ValueError as e:
         return jsonify({"success": False, "message": str(e)}), 400
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
     try:
-        datos = reportes_inbound.vista(bq_client, tipo, desde, hasta, operacion)
+        datos = reportes_inbound.vista(bq_client, tipo, desde, hasta, operacion, atencion)
         catalogo = inbound.catalogo_operaciones(inbound.llamadas(bq_client, desde, hasta)["actual"])
     except Exception as e:
         logger.exception("Error en la vista de reportes inbound")
         return jsonify({"success": False, "message": str(e)}), 500
-    return jsonify({"success": True, "operaciones": catalogo, "operacion": operacion, **datos})
+    tipos = [{"clave": k, "nombre": v[0]} for k, v in inbound.TIPOS.items()] + [{"clave": "todos", "nombre": "Todos los tipos"}]
+    return jsonify({"success": True, "operaciones": catalogo, "operacion": operacion, "atencion": atencion,
+                    "tipos_atencion": tipos, **datos})
 
 
 @app.route("/api/inbound/reportes/descargar", methods=["GET"])
@@ -10679,18 +10795,18 @@ def inbound_reportes_descargar():
     from itertools import chain
     import reportes_inbound
     try:
-        tipo, desde, hasta, operacion = _reporte_inbound_filtros()
+        tipo, desde, hasta, operacion, atencion = _reporte_inbound_filtros()
     except ValueError as e:
         return jsonify({"success": False, "message": str(e)}), 400
     if not _ivr_init_bq():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
-    partes = reportes_inbound.csv_por_partes(bq_client, tipo, desde, hasta, operacion)
+    partes = reportes_inbound.csv_por_partes(bq_client, tipo, desde, hasta, operacion, atencion)
     try:
         primera = next(partes)  # corre la consulta: si falla, se responde el error y no un archivo roto
     except Exception as e:
         logger.exception("Error generando el reporte inbound")
         return jsonify({"success": False, "message": str(e)}), 500
-    nombre = f"inbound_{tipo}_{desde:%Y%m%d}_{hasta:%Y%m%d}.csv"
+    nombre = f"inbound_{tipo}_{atencion}_{desde:%Y%m%d}_{hasta:%Y%m%d}.csv"
     log_activity(f"📥 Reporte inbound {reportes_inbound.REPORTES[tipo]['titulo']} {desde} a {hasta} descargado")
     return Response((p.encode("utf-8") for p in chain([primera], partes)), mimetype="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{nombre}"'})

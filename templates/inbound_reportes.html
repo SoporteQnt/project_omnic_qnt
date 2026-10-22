@@ -42,6 +42,12 @@
         <label for="rsHasta">Hasta</label>
         <input id="rsHasta" type="date" class="form-control form-control-sm" value="{{ hoy }}" max="{{ hoy }}">
       </div>
+      <div class="form-group"><label for="rsAtencion">Tipo de atención</label>
+        <select id="rsAtencion" class="form-control form-control-sm">
+          <option value="cobro">Cobro</option><option value="seguimiento">Seguimiento de acuerdo</option>
+          <option value="servicio">Servicio al cliente</option><option value="sin_agente">Sin agente</option>
+          <option value="todos">Todos los tipos</option>
+        </select></div>
       <div class="form-group"><label>Operación</label><div id="rsOperacion"></div></div>
       <button type="button" class="btn btn-outline-secondary btn-sm" id="rsVer"><i class="fas fa-eye mr-1"></i> Ver</button>
       <button type="button" class="btn btn-primary btn-sm" id="rsDescargar"><i class="fas fa-download mr-1"></i> Descargar CSV</button>
@@ -91,6 +97,7 @@
   function filtros() {
     const p = new URLSearchParams({ tipo: $('rsTipo').value, desde: $('rsDesde').value, hasta: $('rsHasta').value });
     if (filtro.valor()) p.set('operacion', filtro.valor());
+    p.set('atencion', $('rsAtencion').value);
     return p;
   }
 
@@ -174,6 +181,7 @@
   }
 
   $('rsTipo').addEventListener('change', () => alCambiarTipo(false));
+  $('rsAtencion').addEventListener('change', ver);
   $('rsVer').addEventListener('click', ver);
   $('rsDescargar').addEventListener('click', descargar);
   $('rsDesde').addEventListener('change', () => { if ($('rsHasta').value < $('rsDesde').value) $('rsHasta').value = $('rsDesde').value; });

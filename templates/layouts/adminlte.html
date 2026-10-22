@@ -57,6 +57,7 @@
         {'sec': '', 'url': '/agentes', 'texto': 'Agentes', 'icono': 'fa-headset', 'activo': ep == 'agentes_pagina'},
         {'sec': '', 'url': '/contacto/clientes', 'texto': 'Cartera', 'icono': 'fa-users', 'activo': ep == 'contacto_clientes_pagina'},
         {'sec': '', 'url': '/acuerdos', 'texto': 'Acuerdos', 'icono': 'fa-handshake', 'activo': ep == 'acuerdos_pagina'},
+        {'sec': '', 'url': '/cumplimiento', 'texto': 'Cumplimiento', 'icono': 'fa-bullseye', 'activo': ep == 'cumplimiento_pagina'},
         {'sec': 'Planeación', 'url': '/estrategias', 'texto': 'Estrategias', 'icono': 'fa-chess', 'activo': ep == 'estrategias_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/diario', 'texto': 'Diario', 'icono': 'fa-sun', 'activo': ep == 'contacto_diario_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/graficas', 'texto': 'Gráficas', 'icono': 'fa-chart-line', 'activo': ep == 'contacto_graficas_pagina'},
@@ -91,6 +92,9 @@
         {'sec': 'Operación', 'url': '/config-sms', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep == 'config_sms'},
         {'sec': 'Operación', 'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']},
         {'sec': 'Ajustes', 'url': '/config-mensajes', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'config_mensajes'},
+    ]},
+    {'id': 'whatsapp', 'titulo': 'WhatsApp', 'familia': 'fa-brands', 'icono': 'fa-whatsapp', 'items': [
+        {'sec': 'Resultados', 'url': '/whatsapp/tablero', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'whatsapp_tablero_pagina'},
     ]},
     {'id': 'email', 'titulo': 'Email', 'icono': 'fa-envelope', 'items': [
         {'sec': 'Resultados', 'url': '/email/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'email_dashboard_pagina'},
@@ -144,7 +148,7 @@
             {% set abierto = ns.grupo and ns.grupo['id'] == g['id'] %}
             <div class="sidebar-group {% if abierto %}open{% endif %}" data-grupo="{{ g['id'] }}" {% if abierto %}data-actual="1"{% endif %}>
                 <button type="button" class="sidebar-group-toggle" aria-expanded="{{ 'true' if abierto else 'false' }}">
-                    <i class="fas {{ g['icono'] }} nav-icon"></i>
+                    <i class="{{ g.get('familia', 'fas') }} {{ g['icono'] }} nav-icon"></i>
                     <span>{{ g['titulo'] }}</span>
                     <i class="fas fa-chevron-down sidebar-group-chevron"></i>
                 </button>
@@ -217,6 +221,23 @@
 <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js"></script>
 <script>
+// Avisos de advertencia o error que muestra una pantalla (showToast de cada página) →
+// logs/ del servidor con quién y en qué página (registro_logs.registrar_aviso_pantalla).
+// Muchas veces la pantalla frena la acción sin llamar al servidor; así queda el porqué.
+window.registrarAvisoPantalla = (function () {
+  const ultimos = {};
+  return function (mensaje, tipo) {
+    try {
+      if (!['warning', 'danger', 'error'].includes(tipo)) return;
+      const texto = String(mensaje || '').slice(0, 300);
+      const ahora = Date.now();
+      if (ultimos[texto] && ahora - ultimos[texto] < 5000) return;  // el mismo aviso repetido
+      ultimos[texto] = ahora;
+      const datos = JSON.stringify({ pagina: location.pathname, mensaje: texto, tipo: tipo });
+      navigator.sendBeacon('/api/registro/aviso-pantalla', new Blob([datos], { type: 'application/json' }));
+    } catch (e) { /* el registro nunca rompe la pantalla */ }
+  };
+})();
 // Logo del menú como indicador de carga (guía Omnic: .is-loading + .has-waves):
 // la O gira y salen las ondas mientras una consulta tarda más de 400 ms.
 // El log en vivo se consulta cada pocos segundos y no cuenta.
