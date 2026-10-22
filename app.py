@@ -6963,16 +6963,16 @@ def tablero_robots_datos():
 
 
 # ========== WHATSAPP › TABLERO ==========
-# Ver whatsapp_tablero.py: mensajes de Datos_TeleAmigo_WP por conversación
-# (cliente × día), con operación, origen (SMS WS / IVR triple vía) y acuerdos.
-# El cálculo lee ~10 GB y tarda ~1 minuto: se guarda en memoria y en
+# Ver whatsapp_tablero.py: evaluación de la gestión de WhatsApp desde las
+# gestiones de qnt_GestionOportunidad (incluye NOX), por día, operador y asesor.
+# El cálculo lee ~6 GB y tarda ~20 s: se guarda en memoria y en
 # cache/whatsapp_tablero.json (sobrevive a reinicios) y se rehace solo si
-# Datos_TeleAmigo_WP cambió y el cálculo tiene más de 1 hora. ?refrescar=1
-# lo rehace si tiene más de 10 minutos. La respuesta va comprimida (~3,5 MB).
+# qnt_GestionOportunidad cambió y el cálculo tiene más de 15 minutos.
+# ?refrescar=1 lo rehace si tiene más de 2 minutos. La respuesta va comprimida.
 _whatsapp_tablero_cache = {"datos": None, "hora": None, "modificada": None}
 _whatsapp_tablero_lock = _threading.Lock()
-_WHATSAPP_TABLERO_VIGENCIA = timedelta(hours=1)
-_WHATSAPP_TABLERO_MIN_REFRESCO = timedelta(minutes=10)
+_WHATSAPP_TABLERO_VIGENCIA = timedelta(minutes=15)
+_WHATSAPP_TABLERO_MIN_REFRESCO = timedelta(minutes=2)
 
 
 @app.route("/whatsapp/tablero")
@@ -6987,7 +6987,7 @@ def whatsapp_tablero_datos():
     import whatsapp_tablero as _wt
     ahora = datetime.now(COLOMBIA_TZ)
     cache = _whatsapp_tablero_cache
-    with _whatsapp_tablero_lock:  # un solo cálculo a la vez (~10 GB)
+    with _whatsapp_tablero_lock:  # un solo cálculo a la vez (~6 GB)
         if cache["datos"] is None:
             guardado = _wt.leer_cache()
             if guardado and guardado.get("_hora") and guardado.get("version") == _wt.VERSION:
@@ -6999,7 +6999,7 @@ def whatsapp_tablero_datos():
             m = _wt.ultima_modificacion(client)
             modificada = m.isoformat() if m else None
         except Exception as e:
-            logger.warning(f"Tablero WhatsApp: no se pudo leer la fecha de Datos_TeleAmigo_WP ({e})")
+            logger.warning(f"Tablero WhatsApp: no se pudo leer la fecha de qnt_GestionOportunidad ({e})")
             client, modificada = None, cache["modificada"]
         edad = ahora - cache["hora"] if cache["hora"] else None
         if cache["datos"] is None or cache["datos"].get("version") != _wt.VERSION:
