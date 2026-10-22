@@ -25,6 +25,7 @@
   .ivr-ops select { min-width:220px; }
   .ivr-ops .sug { font-size:.72rem; color:var(--text-3); }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/intervalo-programacion.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -261,6 +262,8 @@
               <input type="date" id="progFechaFin" class="form-control form-control-sm">
             </div>
           </div>
+          <!-- Cada N minutos: la primera vuelta del día crea la campaña; las siguientes le suben los clientes nuevos -->
+          <div class="prog-diaria" id="intervaloIvr" style="display:none;margin-top:10px;"></div>
           <div class="sms-actions" style="margin-top:8px;">
             <button class="btn btn-outline-secondary" type="button" id="btnProgramar" disabled>
               <i class="fas fa-clock"></i> Programar
@@ -308,6 +311,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
 <script>
 (function() {
   'use strict';
@@ -959,13 +963,16 @@
   const hoyIso = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const fechaCorta = iso => { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; };
   const esDiaria = () => $p('progRepetir').value === 'diaria';
+  // Cada N minutos (vueltas) en "Todos los días".
+  const intervalo = IntervaloProgramacion($p('intervaloIvr'), $p('progHoraRecurrente'), { accion: 'carga' });
 
   // Texto de cuándo va a cargar (también se usa en la confirmación).
   function textoCuando() {
     if (esDiaria()) {
       const hora = $p('progHoraRecurrente').value;
       if (!hora) return '';
-      let txt = `Todos los días a las ${hora}`;
+      const vueltas = intervalo.valores();
+      let txt = vueltas.cada_minutos ? `Cada ${vueltas.cada_minutos} min de ${hora} a ${vueltas.hora_fin}` : `Todos los días a las ${hora}`;
       txt += ` desde ${fechaCorta($p('progFechaInicio').value || hoyIso())}`;
       txt += $p('progFechaFin').value ? ` hasta ${fechaCorta($p('progFechaFin').value)}` : ' sin fecha final';
       return txt + ' (se saltan domingos y festivos)';
@@ -983,6 +990,8 @@
     $p(id).addEventListener('change', mostrarRepetir);
     $p(id).addEventListener('input', mostrarRepetir);
   });
+  $p('intervaloIvr').addEventListener('change', mostrarRepetir);
+  $p('intervaloIvr').addEventListener('input', mostrarRepetir);
   mostrarRepetir();
 
   const btnProgramar = document.getElementById('btnProgramar');
@@ -995,6 +1004,7 @@
     if (esDiaria() && $p('progFechaFin').value && $p('progFechaFin').value < ($p('progFechaInicio').value || hoyIso())) {
       showToast("La fecha 'Hasta' es anterior a 'Desde'", 'warning'); return;
     }
+    if (esDiaria() && intervalo.error()) { showToast(intervalo.error(), 'warning'); return; }
     const fd = armarFormulario(true);
     if (!fd) return;
     if (esDiaria()) {
@@ -1002,6 +1012,7 @@
       fd.append('hora_inicio', $p('progHoraRecurrente').value);
       fd.append('fecha_inicio', $p('progFechaInicio').value || hoyIso());
       if ($p('progFechaFin').value) fd.append('fecha_fin', $p('progFechaFin').value);
+      Object.entries(intervalo.valores()).forEach(([k, v]) => { if (v !== null && v !== '') fd.append(k, v); });
     } else {
       fd.append('repetir', 'una');
       fd.append('fecha_programada', `${$p('progFecha').value}T${$p('progHora').value}`);

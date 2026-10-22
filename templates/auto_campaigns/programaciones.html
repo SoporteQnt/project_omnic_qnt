@@ -455,6 +455,12 @@
           </select>
         </div>
       </div>
+      <!-- Recurrente cada N minutos (la hora de inicio es la de la recurrente) -->
+      <div class="sms-field" id="editIntervaloCampo">
+        <label>Recurrente: cada cuánto <small class="text-muted" id="editHoraInicioTxt"></small></label>
+        <input type="hidden" id="editHoraInicioRec">
+        <div id="editIntervalo"></div>
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-secondary" id="cancelEdit">Cancelar</button>
@@ -512,6 +518,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
 <script>
 (function() {
   'use strict';
@@ -557,6 +564,15 @@
   }
   document.getElementById('editIniciar').addEventListener('change', mostrarEditEsperar);
 
+  // Cada N minutos: solo para las recurrentes.
+  const editIntervalo = IntervaloProgramacion(document.getElementById('editIntervalo'),
+    document.getElementById('editHoraInicioRec'), { accion: 'carga' });
+  const mostrarEditIntervalo = () => {
+    document.getElementById('editIntervaloCampo').style.display =
+      document.getElementById('editTipo').value === 'recurrente' ? '' : 'none';
+  };
+  document.getElementById('editTipo').addEventListener('change', mostrarEditIntervalo);
+
   function openModal(data) {
     document.getElementById('editId').value = data.id;
     document.getElementById('editNombre').value = data.nombre || '';
@@ -593,6 +609,10 @@
     }
     
     document.getElementById('editHoraFin').value = data.hora_fin || '';
+    document.getElementById('editHoraInicioRec').value = data.hora_inicio || '';
+    document.getElementById('editHoraInicioTxt').textContent = data.hora_inicio ? `(inicio ${data.hora_inicio})` : '';
+    editIntervalo.poner(data);
+    mostrarEditIntervalo();
 
     modal.classList.add('active');
   }
@@ -632,6 +652,14 @@
       fecha_programada: fechaProgramada || null,
       hora_fin: document.getElementById('editHoraFin').value || null
     };
+    if (data.tipo_programacion === 'recurrente') {
+      const errorIntervalo = editIntervalo.error();
+      if (errorIntervalo) { showToast('⚠️ ' + errorIntervalo, 'warning'); return; }
+      // Con vueltas, "Hasta las" es la hora fin de la recurrente.
+      Object.assign(data, { cada_minutos: null }, editIntervalo.valores());
+    } else {
+      data.cada_minutos = null;
+    }
 
     if (document.getElementById('editIniciar').value === 'terminar' && !/^\d+$/.test(data.esperar_campana)) {
       showToast('⚠️ Escribe el ID de la campaña a esperar', 'warning');
@@ -764,12 +792,15 @@
 
       data.data.forEach(prog => {
         const tipoBadge = prog.tipo_programacion === 'recurrente'
-          ? '<span class="badge badge-primary"><i class="fas fa-sync-alt"></i> Recurrente</span>'
+          ? `<span class="badge badge-primary"><i class="fas fa-sync-alt"></i> Recurrente${prog.cada_minutos ? ' · vueltas' : ''}</span>`
           : '<span class="badge badge-secondary"><i class="fas fa-clock"></i> Simple</span>';
 
-        const fechaProg = prog.fecha_programada 
-          ? new Date(prog.fecha_programada).toLocaleString('es-CO')
-          : (prog.hora_inicio || '—');
+        // Cada N minutos: horario de las vueltas y cómo va hoy.
+        const fechaProg = prog.intervalo
+          ? `<small>${escHtml(prog.intervalo)}</small>${prog.hoy ? `<br><small class="text-muted">${escHtml(prog.hoy)}</small>` : ''}`
+          : prog.fecha_programada
+            ? new Date(prog.fecha_programada).toLocaleString('es-CO')
+            : (prog.hora_inicio || '—');
 
         const horaFin = prog.hora_fin || '—';
         const fechaEjec = prog.fecha_ejecucion 

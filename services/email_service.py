@@ -273,6 +273,11 @@ class ErrorListaNegraEmail(EmailServiceError):
     """No se pudo consultar la lista negra de emails: el envío se cancela."""
 
 
+class SinDestinatariosEmail(EmailServiceError):
+    """Lista negra, duplicados del día o correos inválidos quitaron a todos: no se envió nada.
+    En una vuelta de una recurrente cada N minutos es una vuelta sin envío, no un error."""
+
+
 def hoy_colombia() -> str:
     """Fecha de hoy en Colombia (AAAA-MM-DD). En UTC, después de las 7 p. m. ya es mañana."""
     import pytz
@@ -413,7 +418,7 @@ def enviar_campana_email(client_bq, rows: List[Dict], plantilla: str, asunto: st
     filtro = filtrar_destinatarios(client_bq, rows, confirmar_reenvio)
     destinatarios, email_column = filtro["rows"], filtro["email_column"]
     if not destinatarios:
-        raise EmailServiceError(
+        raise SinDestinatariosEmail(
             f"No hay destinatarios después de los filtros (lista negra: {filtro['blacklist']}, "
             f"duplicados de hoy: {filtro['duplicados']}, inválidos: {filtro['invalidos']}).")
 
