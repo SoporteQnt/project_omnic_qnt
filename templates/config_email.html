@@ -936,8 +936,12 @@
   // Event listeners
   document.getElementById('histFiltrarBtn').addEventListener('click', loadHistory);
   plantillaEl.addEventListener('input', updateCharCounter);
-  cargarPlantillas();
-  
+  // /config-email?plantilla=<id> (botón "Usar" de la galería de plantillas): la deja elegida y cargada.
+  const plantillaPedida = new URLSearchParams(location.search).get('plantilla');
+  cargarPlantillas(plantillaPedida).then(() => {
+    if (plantillaPedida && plantillaSelEl.value === String(plantillaPedida)) plantillaSelEl.dispatchEvent(new Event('change'));
+  });
+
   // Inicialización
   updateCharCounter();
   loadHistory();

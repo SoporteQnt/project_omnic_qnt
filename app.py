@@ -3197,6 +3197,256 @@ def email_plantillas_activa(plantilla_id):
     return jsonify({"success": True, "plantilla": plantilla.a_dict()})
 
 
+@app.route("/api/email/plantillas/<int:plantilla_id>", methods=["DELETE"])
+def email_plantillas_eliminar(plantilla_id):
+    """Elimina una plantilla que nunca se usó; una usada solo se desactiva (su nombre queda en los envíos)."""
+    from database import PlantillaEmail
+    plantilla = db.session.get(PlantillaEmail, plantilla_id)
+    if not plantilla:
+        return jsonify({"success": False, "message": "Plantilla no encontrada."}), 404
+    if plantilla.usos:
+        return jsonify({"success": False, "message": f"La plantilla '{plantilla.nombre}' ya se usó en {plantilla.usos} "
+                        "envío(s): no se puede eliminar, desactívela."}), 409
+    nombre = plantilla.nombre
+    db.session.delete(plantilla)
+    db.session.commit()
+    log_activity(f"🗑️ Plantilla de email eliminada: {nombre}")
+    return jsonify({"success": True})
+
+
+@app.route("/plantillas")
+def plantillas_galeria():
+    """Galería de plantillas de email y SMS (traída de Valoro): vista como le llega al cliente y CRUD."""
+    return render_template("plantillas.html")
+
+
+@app.route("/programaciones")
+def programaciones_historial():
+    """
+    Historial de programaciones SMS y email en una sola tabla (traído de Valoro):
+    ver el mensaje, si se ejecutó, cancelar y, en SMS, reintentar y eliminar.
+    Usa las APIs de cada canal.
+    """
+    return render_template("programaciones_historial.html")
+
+
+# ==================== HISTORIAL DE ENVÍOS (traído de Valoro) ====================
+# Todo lo que salió por SMS (SmsLog + estado de Infobip en SmsInfobip) y email
+# (EmailLog, un envío por campaña de la plataforma). Consultas en historial_envios.py.
+
+@app.route("/envios")
+def envios_pagina():
+    """Historial de envíos: qué salió, cuándo, a cuántos, entregados/fallidos, costo y destinatarios."""
+    return render_template("envios.html")
+
+
+def _rango_envios():
+    """(desde, hasta) en UTC de ?desde=&hasta= (días de Colombia, por defecto los últimos 7). ValueError si no sirven."""
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    desde = datetime.strptime(request.args.get("desde") or (hoy - timedelta(days=6)).isoformat(), "%Y-%m-%d")
+    hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d")
+    if hasta < desde:
+        raise ValueError("La fecha 'hasta' es anterior a 'desde'.")
+    if (hasta - desde).days > 92:
+        raise ValueError("El rango máximo es de 93 días.")
+    return (COLOMBIA_TZ.localize(desde).astimezone(timezone.utc),
+            COLOMBIA_TZ.localize(hasta + timedelta(days=1)).astimezone(timezone.utc))
+
+
+def _a_colombia(fecha):
+    """Timestamp de BigQuery (UTC) → 'AAAA-MM-DD HH:MM:SS' en hora de Colombia."""
+    return fecha.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M:%S") if fecha else ""
+
+
+def _programaciones_para_origen(desde, hasta):
+    """
+    [(canal, id, campaña en minúsculas, fecha o None, ['HH:MM', ...])] de las
+    programaciones, para saber qué envío salió de una: SMS (app.db, con sus
+    vueltas), emails recurrentes (app.db) y emails de una vez (BigQuery).
+    """
+    from database import ProgramacionSms, ProgramacionEmailRecurrente
+    from programaciones_intervalo import vueltas_de_la_jornada
+
+    def horas(prog):
+        return (vueltas_de_la_jornada(prog.cada_minutos, prog.hora_inicio, prog.hora_fin,
+                                      prog.descanso_inicio, prog.descanso_fin)
+                if prog.cada_minutos else [(prog.hora_inicio or "08:00")[:5]])
+
+    progs = []
+    for p in ProgramacionSms.query.all():
+        if (p.tipo_programacion or "simple").lower() == "recurrente":
+            progs.append(("sms", str(p.id), (p.campana or "").strip().lower(), None, horas(p)))
+        elif p.fecha_programada:
+            progs.append(("sms", str(p.id), (p.campana or "").strip().lower(), p.fecha_programada.date(),
+                          [p.fecha_programada.strftime("%H:%M")]))
+    for p in ProgramacionEmailRecurrente.query.all():
+        progs.append(("email", f"R{p.id}", (p.campana or "").strip().lower(), None, horas(p)))
+    try:  # una vez: guardada en hora de Colombia como si fuera UTC
+        from google.cloud import bigquery
+        filas = bq_client.query(
+            f"SELECT id, campana, fecha_programada FROM `{PROGRAMACION_EMAIL_TABLE}` "
+            "WHERE estado = 'enviado' AND fecha_programada BETWEEN @desde AND @hasta",
+            job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("desde", "TIMESTAMP", (desde - timedelta(days=1)).replace(tzinfo=None)),
+                bigquery.ScalarQueryParameter("hasta", "TIMESTAMP", (hasta + timedelta(days=1)).replace(tzinfo=None))])).result()
+        for f in filas:
+            fecha = f["fecha_programada"].replace(tzinfo=None)
+            progs.append(("email", f["id"], (f["campana"] or "").strip().lower(), fecha.date(), [fecha.strftime("%H:%M")]))
+    except Exception as exc:
+        logger.warning(f"Historial de envíos: no se leyeron las programaciones de email de BigQuery ({exc})")
+    return progs
+
+
+def _origen_envio(canal, campana, inicio, progs):
+    """
+    {"tipo": "programacion"/"manual", "id"}: programación si hay una con esa
+    campaña y una hora (o vuelta) a menos de 15 min del envío. inicio: hora de
+    Colombia sin zona.
+    """
+    nombre = (campana or "").strip().lower()
+    minuto = inicio.hour * 60 + inicio.minute
+    for c, pid, camp, fecha, horas in progs:
+        if c != canal or camp != nombre or (fecha and fecha != inicio.date()):
+            continue
+        if any(abs(int(h[:2]) * 60 + int(h[3:5]) - minuto) <= 15 for h in horas):
+            return {"tipo": "programacion", "id": pid}
+    return {"tipo": "manual", "id": None}
+
+
+@app.route("/api/envios")
+def api_envios():
+    """
+    Envíos entre ?desde y ?hasta (días de Colombia) de ?canal=sms|email (los dos
+    si no va). ?destino= solo los envíos que incluyen ese teléfono o email. Si
+    un canal falla, el otro responde igual y el error va en 'avisos'.
+    """
+    import historial_envios
+    try:
+        desde, hasta = _rango_envios()
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    if bq_client is None:
+        init_bigquery()
+    if bq_client is None:
+        return jsonify({"success": False, "message": "No se pudo conectar a BigQuery."}), 500
+    canal = request.args.get("canal") or ""
+    destino = (request.args.get("destino") or "").strip()
+    progs = _programaciones_para_origen(desde, hasta)
+    items, avisos = [], []
+
+    if canal in ("", "sms"):
+        try:
+            for e in historial_envios.envios_sms(bq_client, desde, hasta, destino):
+                inicio = e["inicio"].astimezone(COLOMBIA_TZ).replace(tzinfo=None)
+                items.append({
+                    "canal": "sms", "campana": e["campana"], "usuario": e["usuario"],
+                    "inicio": _a_colombia(e["inicio"]), "fin": _a_colombia(e["fin"]),
+                    "inicio_utc": e["inicio"].isoformat(), "fin_utc": e["fin"].isoformat(),
+                    "mensaje": e["plantilla"], "ejemplo": e["ejemplo"], "consulta": e["consulta"],
+                    "mensajes": e["mensajes"], "entregados": e["entregados"], "fallidos": e["fallidos"],
+                    "pendientes": e["pendientes"], "sin_reporte": e["sin_reporte"], "costo": round(e["costo"]),
+                    "bulk_ids": e["bulk_ids"], "origen": _origen_envio("sms", e["campana"], inicio, progs),
+                })
+        except Exception as exc:
+            logger.exception("❌ Error leyendo el historial de envíos SMS")
+            avisos.append(f"SMS: {str(exc)[:300]}")
+
+    if canal in ("", "email"):
+        try:
+            for e in historial_envios.envios_email(bq_client, desde, hasta, destino):
+                inicio = e["inicio"].astimezone(COLOMBIA_TZ).replace(tzinfo=None)
+                items.append({
+                    "canal": "email", "campana": e["campana"] or "", "usuario": e["usuario"],
+                    "inicio": _a_colombia(e["inicio"]), "fin": _a_colombia(e["fin"]),
+                    "mensaje": e["asunto"] or "", "ejemplo": e["contenido"] or "", "consulta": "",
+                    "mensajes": e["mensajes"], "entregados": None, "fallidos": e["fallidos"],
+                    "pendientes": None, "sin_reporte": None, "costo": None,
+                    "bulk_ids": [e["bulk_id"]] if e["bulk_id"] else [], "campana_id": e["bulk_id"],
+                    "origen": _origen_envio("email", e["campana"], inicio, progs),
+                })
+        except Exception as exc:
+            logger.exception("❌ Error leyendo el historial de envíos de email")
+            avisos.append(f"Email: {str(exc)[:300]}")
+
+    items.sort(key=lambda i: i["inicio"], reverse=True)
+    return jsonify({"success": True, "items": items, "avisos": avisos,
+                    "desde": desde.astimezone(COLOMBIA_TZ).date().isoformat(),
+                    "hasta": (hasta.astimezone(COLOMBIA_TZ) - timedelta(days=1)).date().isoformat()})
+
+
+def _detalle_envio():
+    """Filas del detalle de un envío según ?canal (sms: campana, inicio_utc, fin_utc; email: campana_id)."""
+    import historial_envios
+    if request.args.get("canal") == "email":
+        filas = historial_envios.detalle_email(bq_client, request.args.get("campana_id") or "")
+        return [{"destino": f["email"], "fecha": _a_colombia(f["fecha_envio"]), "estado": f["resultado"] or "",
+                 "error": f["error"] or "", "mensaje": f["asunto"] or ""} for f in filas]
+    inicio = datetime.fromisoformat(request.args["inicio_utc"])
+    fin = datetime.fromisoformat(request.args["fin_utc"])
+    filas = historial_envios.detalle_sms(bq_client, request.args.get("campana") or "", inicio, fin)
+    return [{"destino": f["telefono"], "fecha": _a_colombia(f["fecha_envio"]), "estado": f["categoria"],
+             "estado_infobip": f["estado_infobip"] or f["resultado"] or "", "error": f["error"] or "",
+             "mensaje": f["mensaje"] or "", "costo": round(f["costo"] or 0, 1), "bulk_id": f["bulk_id"] or "",
+             "message_id": f["message_id"] or ""} for f in filas]
+
+
+@app.route("/api/envios/detalle")
+def api_envios_detalle():
+    """Cada mensaje de un envío (máximo 5.000), con su estado."""
+    if bq_client is None:
+        init_bigquery()
+    if bq_client is None:
+        return jsonify({"success": False, "message": "No se pudo conectar a BigQuery."}), 500
+    try:
+        return jsonify({"success": True, "filas": _detalle_envio()})
+    except (KeyError, ValueError):
+        return jsonify({"success": False, "message": "Faltan los datos del envío."}), 400
+    except Exception as exc:
+        logger.exception("Error leyendo el detalle del envío")
+        return jsonify({"success": False, "message": str(exc)[:300]}), 500
+
+
+@app.route("/api/envios/exportar")
+def api_envios_exportar():
+    """CSV (;) con cada mensaje de un envío (queda en el registro como descarga)."""
+    import csv
+    if bq_client is None:
+        init_bigquery()
+    if bq_client is None:
+        return jsonify({"success": False, "message": "No se pudo conectar a BigQuery."}), 500
+    try:
+        filas = _detalle_envio()
+    except (KeyError, ValueError):
+        return jsonify({"success": False, "message": "Faltan los datos del envío."}), 400
+    salida = io.StringIO()
+    salida.write("﻿")
+    columnas = ["destino", "fecha", "estado", "estado_infobip", "error", "costo", "mensaje", "bulk_id", "message_id"]
+    escritor = csv.DictWriter(salida, fieldnames=columnas, delimiter=";", extrasaction="ignore")
+    escritor.writeheader()
+    escritor.writerows(filas)
+    nombre = re.sub(r"[^\w\-]+", "_", request.args.get("campana") or request.args.get("campana_id") or "envio")[:60]
+    return send_file(io.BytesIO(salida.getvalue().encode("utf-8")), as_attachment=True,
+                     download_name=f"envio_{request.args.get('canal') or 'sms'}_{nombre}.csv", mimetype="text/csv")
+
+
+@app.route("/api/envios/email/<campana_id>/estado")
+def api_envios_email_estado(campana_id):
+    """Estado de la campaña en la plataforma de email (si salió, a cuántos, cuándo empezó y terminó)."""
+    email_config = (CONFIG or load_config()).get("email", {})
+    if not email_config.get("api_key"):
+        return jsonify({"success": False, "message": "Falta email.api_key en config.json."}), 400
+    try:
+        datos = EmailClient(email_config["api_key"]).detalle_campana(campana_id).get("data", {})
+    except EmailClientError as exc:
+        if "NotFound" in str(exc):
+            return jsonify({"success": True, "existe": False, "message":
+                            "Esta campaña no existe en la cuenta de email configurada: no salió por esta cuenta."})
+        return jsonify({"success": False, "message": f"La plataforma de email no respondió: {exc}"}), 502
+    return jsonify({"success": True, "existe": True, "status": datos.get("status"),
+                    "destinatarios": datos.get("recipients_count"), "inicio": datos.get("start_date"),
+                    "fin": datos.get("finish_date"), "remitente": datos.get("fromEmail")})
+
+
 def _plantilla_email_del_envio(data):
     """PlantillaEmail elegida en /config-email (o None)."""
     from database import PlantillaEmail
