@@ -1394,6 +1394,22 @@ def _enviar_sms_con_log(rows, plantilla, config, programacion=None, **kwargs):
     return r
 
 
+def _progreso_email(campana):
+    """Avance de la carga de contactos en la actividad en vivo (cada 100 contactos)."""
+    def progreso(hechos, total, con_error):
+        log_activity(f"📧 '{campana}': {hechos}/{total} contactos cargados"
+                     + (f", {con_error} con error" if con_error else ""))
+    return progreso
+
+
+def _aviso_fallidos_email(resultado):
+    """Texto para el resultado cuando algunos contactos no se pudieron cargar (no les llegó)."""
+    if not resultado.get("fallidos"):
+        return ""
+    return (f". {resultado['fallidos']} no se pudieron cargar en la plataforma de email y no les llegó: "
+            "vuelve a enviar y saldrá solo a ellos (los que ya recibieron hoy se excluyen solos).")
+
+
 def _enviar_email_con_log(client_bq, rows, plantilla, asunto, campana, usuario, reply_email, confirmar_reenvio,
                           email_config, programacion=None, consulta=""):
     """enviar_campana_email + el envío en logs/envios y en la carpeta de quien lo envió."""
@@ -1401,20 +1417,22 @@ def _enviar_email_con_log(client_bq, rows, plantilla, asunto, campana, usuario, 
     comun = dict(usuario=usuario, campana=campana or "", consulta=consulta, programacion=programacion)
     datos = {"Asunto": asunto, "Reenvío": "sí" if confirmar_reenvio else None}
     try:
+        log_activity(f"📧 Email '{campana}': {len(rows or [])} filas, cargando contactos...")
         r = enviar_campana_email(client_bq, rows, plantilla, asunto, campana, usuario, reply_email,
-                                 confirmar_reenvio, email_config)
+                                 confirmar_reenvio, email_config, progreso=_progreso_email(campana))
     except Exception as exc:
         registro_logs.registrar_envio("EMAIL", "ERROR", clientes={"filas": len(rows or [])}, datos=datos,
                                       error=f"{type(exc).__name__}: {exc}", duracion=reloj.segundos(), **comun)
         exc.envio_registrado = True
         raise
-    datos["EnvíaloSimple"] = f"campaña {r.get('campana_id')}"
+    datos["EnvíaloSimple"] = (f"campaña {r.get('campana_id')} · {r.get('estado_campana')} · "
+                              f"{r.get('destinatarios_campana')} destinatarios")
     errores = r.get("errores") or []
     registro_logs.registrar_envio(
         "EMAIL", "ENVIADO" if not r.get("fallidos") else ("PARCIAL" if r.get("enviados") else "ERROR"),
         clientes={"filas": len(rows or []), "enviados": r.get("enviados"), "fallidos": r.get("fallidos"),
                   "lista negra": r.get("blacklist_excluidos"), "duplicados": r.get("duplicados_excluidos"),
-                  "inválidos": r.get("invalidos")},
+                  "inválidos": r.get("invalidos"), "señuelos": r.get("senuelos") or None},
         datos=datos, error="; ".join(str(e) for e in errores[:5]) if errores else None,
         duracion=reloj.segundos(), **comun)
     return r
@@ -2448,7 +2466,9 @@ def email_validar():
             return error_response
 
         try:
-            filtro = filtrar_destinatarios(bq_client, rows, confirmar_reenvio)
+            from services.email_service import senuelos_email
+            filtro = filtrar_destinatarios(bq_client, rows, confirmar_reenvio,
+                                           senuelos_email((CONFIG or load_config()).get("email", {})))
         except EmailServiceError as exc:
             return jsonify({"success": False, "message": str(exc)}), 400
         validacion = {k: v for k, v in filtro.items() if k != "rows"}
@@ -2502,7 +2522,10 @@ def email_send():
         )
         _registrar_uso_plantilla_email(plantilla_guardada)
         log_gui_action("Envio Email", campana_id=resultado["campana_id"], enviados=resultado["enviados"])
-        return jsonify({"success": True, **resultado, "message": f"{resultado['enviados']} emails enviados"})
+        mensaje = (f"{resultado['enviados']} emails enviados (campaña {resultado['campana_id']}: "
+                   f"{resultado['estado_campana']} en la plataforma de email)") + _aviso_fallidos_email(resultado)
+        log_activity(f"📧 Envío de email '{campana_nombre}': {mensaje}")
+        return jsonify({"success": True, **resultado, "message": mensaje})
     except (EmailServiceError, EmailClientError) as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
     except Exception as exc:

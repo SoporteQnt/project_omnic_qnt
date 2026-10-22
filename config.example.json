@@ -20,7 +20,9 @@
     "from_email": "noreply@qnt.com.co",
     "from_alias": "QNT",
     "nombre_cuenta": "QNT",
-    "cuentas_gastos": [{"nombre": "Valoro", "api_key": ""}]
+    "cuentas_gastos": [{"nombre": "Valoro", "api_key": ""}],
+    "max_workers": 5,
+    "senuelos": []
   },
   "ivr_gastos": {
     "hoja": "",
