@@ -40,7 +40,8 @@ sin PAGINA WEB / FACEBOOK / INSTAGRAM):
 Frentes en las filas (fr): N = NOX, T = TeleAmigo (asesores + bot), B = solo el bot,
 W = todo WhatsApp (un cliente con NOX y TeleAmigo el mismo día cuenta una vez), E = la
 empresa (todos los canales). Consultas: sql_diario, sql_asesores, sql_gestiones y
-sql_teleamigo (conversaciones del registro de TeleAmigo).
+sql_teleamigo (conversaciones del registro de TeleAmigo) y sql_originacion (embudo hasta el
+WhatsApp de originación digital, Digital.Control_Canales).
 Sin Flask: el cliente de BigQuery llega como parámetro.
 """
 
@@ -66,7 +67,7 @@ SIN_CONTACTO = ("PAGINA WEB", "FACEBOOK", "INSTAGRAM")  # cargues web: no son co
 # Mensajes del sistema que TeleAmigo registra como 'Automatico' (no son el bot)
 EVENTOS_TELEAMIGO = r"ASIGNADO A|REASIGNADO|CERRADO POR|CAMBIO PRIORIDAD|ESTE CHAT HA SIDO"
 # Subir VERSION cuando cambien las consultas o los campos: la caché de otra versión se recalcula.
-VERSION = 7
+VERSION = 8
 ARCHIVO_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache", "whatsapp_tablero.json")
 
 # Día × operador × frente. Filas de un frente (N/T/B/W):
@@ -273,6 +274,59 @@ FROM c LEFT JOIN gt ON gt.f = c.f AND gt.tel = c.tel
 GROUP BY 1, 2"""
 
 
+def sql_originacion(desde: date) -> str:
+    """Embudo por mes hasta el WhatsApp de originación digital (Digital.Control_Canales, canal I WHATSAPP).
+
+    Misma lógica de Control_Canales: los mensajes de cada celular (y cédula) de TODA la
+    historia en un solo texto; cuenta el celular cuyo primer mensaje de la historia cae en
+    el mes, si ese primer mensaje es del cliente y nunca dijo "NO SOY" / "NO ME LLAMO";
+    el cliente sale de la cédula del registro, de un número de 6 a 10 dígitos que escribió
+    o del teléfono único, y cada cliente se queda con un solo celular. Al final, el cliente
+    tiene que estar en la intradía de HOY con operador (los meses viejos dan menos de lo
+    que Control_Canales mostró ese mes). Pasos: conv / esc celulares con mensajes / que
+    escribieron en el mes, nuevos primer mensaje de la historia en el mes, abre ese primer
+    mensaje fue del cliente, es_el sin "no soy", ident celulares con cliente, orig clientes
+    en la cartera de hoy (= originación digital)."""
+    mes = f"{desde:%Y-%m}"
+    return rf"""
+WITH m AS (
+  SELECT celular_destino AS tel, cedula, fecha_mensaje, direccion, mensaje
+  FROM `{TABLA_TELEAMIGO}` WHERE celular_destino > 0),
+conv AS (
+  SELECT SUBSTR(fecha_mensaje, 1, 7) AS mes, COUNT(DISTINCT tel) AS conv, COUNT(DISTINCT IF(direccion = 'ENTRADA', tel, NULL)) AS esc
+  FROM m WHERE fecha_mensaje >= '{mes}' GROUP BY 1),
+grupos AS (
+  SELECT tel, cedula, MIN(fecha_mensaje) AS ini, STRING_AGG(CONCAT(direccion, ': ', mensaje, '\n') ORDER BY fecha_mensaje) AS todo
+  FROM m GROUP BY 1, 2),
+g AS (
+  SELECT tel, cedula, todo, SUBSTR(ini, 1, 7) AS mes, STARTS_WITH(todo, 'ENTRADA') AS abre,
+         NOT (UPPER(todo) LIKE '%NO SOY%' OR UPPER(todo) LIKE '%NO ME LLAMO%') AS es_el
+  FROM grupos),
+wa AS (SELECT * FROM g WHERE abre AND es_el),
+numeros AS (
+  SELECT tel, n FROM wa, UNNEST(REGEXP_EXTRACT_ALL(REPLACE(REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(
+    REPLACE(UPPER(todo), 'LEY 1581 DE 2012', ''), r'[^0-9$ ]', ''), r'\s+', ' '), '111401', ''), '11614', ''), r'\d+')) AS n
+  WHERE LENGTH(n) BETWEEN 6 AND 10),
+cand AS (
+  SELECT DISTINCT w.tel, b.Contacto__c, 1 AS prioridad FROM wa w JOIN `{P}.Tablas_Reporteria.maestra_clientes` b ON w.cedula = b.ID_Cliente__c
+  UNION ALL SELECT DISTINCT x.tel, b.Contacto__c, 2 FROM numeros x JOIN `{P}.Tablas_Reporteria.maestra_clientes` b ON x.n = b.ID_Cliente__c
+  UNION ALL SELECT DISTINCT w.tel, t.Contacto__c, 3 FROM wa w JOIN `{P}.Motor_Localizacion.telefono_unico` t ON CAST(w.tel AS STRING) = t.Name),
+uno AS (SELECT * FROM cand WHERE Contacto__c IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY prioridad, tel) = 1),
+base AS (SELECT w.mes, w.tel, u.Contacto__c FROM wa w LEFT JOIN uno u ON u.tel = w.tel WHERE w.mes >= '{mes}'),
+intra AS (SELECT DISTINCT Contacto__c FROM `{P}.Campanas.Campanas_intradia` WHERE Operado_Por__c IS NOT NULL AND Contacto__c NOT LIKE '%-%'),
+pasos AS (
+  SELECT mes, COUNT(DISTINCT tel) AS nuevos, COUNT(DISTINCT IF(abre, tel, NULL)) AS abre,
+         COUNT(DISTINCT IF(abre AND es_el, tel, NULL)) AS es_el
+  FROM g WHERE mes >= '{mes}' GROUP BY 1),
+fin AS (
+  SELECT b.mes, COUNT(DISTINCT IF(b.Contacto__c IS NOT NULL, b.tel, NULL)) AS ident, COUNT(DISTINCT i.Contacto__c) AS orig
+  FROM base b LEFT JOIN intra i ON i.Contacto__c = b.Contacto__c GROUP BY 1)
+SELECT c.mes, c.conv, c.esc, IFNULL(p.nuevos, 0) AS nuevos, IFNULL(p.abre, 0) AS abre, IFNULL(p.es_el, 0) AS es_el,
+       IFNULL(f.ident, 0) AS ident, IFNULL(f.orig, 0) AS orig
+FROM conv c LEFT JOIN pasos p USING (mes) LEFT JOIN fin f USING (mes)
+ORDER BY 1"""
+
+
 def _grupo(op) -> str:
     return operacion(op) if op else SIN_OPERACION
 
@@ -337,6 +391,8 @@ def datos_tablero(client, ahora: datetime) -> dict:
         "asesores": agregar_asesores(consultar(sql_asesores(intra, DESDE, hoy))),
         "gestion": agregar_gestiones(consultar(sql_gestiones(intra, DESDE, hoy))),
         "teleamigo": agregar_teleamigo(consultar(sql_teleamigo(DESDE, hoy))),
+        "originacion": [{k: (v if k == "mes" else round(_num(v))) for k, v in r.items()}
+                        for r in consultar(sql_originacion(DESDE)) if r["mes"] <= f"{hoy:%Y-%m}"],
         "habiles": dias_habiles(DESDE, hoy),
         "version": VERSION,
         "calculado": ahora.strftime("%d/%m/%Y %H:%M"),

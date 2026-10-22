@@ -213,6 +213,7 @@ const R = DATOS.reglas || { horas_venta: 24, meses_localizado: 6 };
 /* Las tablas llegan compactas: {c: columnas, r: filas como listas} */
 const expandir = t => t && t.c ? t.r.map(r => Object.fromEntries(t.c.map((k, i) => [k, r[i]]))) : (t || []);
 for (const k of ['diario', 'asesores', 'gestion', 'teleamigo']) DATOS[k] = expandir(DATOS[k]);
+DATOS.originacion = DATOS.originacion || [];
 const CD = ['gw', 'wi', 'wo', 'kw', 'wv', 'cm', 'lz', 'ap', 'vap', 'cpw', 'vpw', 'ck', 'cme', 'nl', 'ta', 'va', 'cp', 'vp'];
 const CA = ['n', 'cl', 'ck', 'cv', 'cm', 'lz', 'ap', 'vap', 'cp', 'vp'];
 const CT = ['conv', 'esc', 'abr', 'ase', 'bot', 'sbot', 'sres', 'tip', 'mi', 'mo'];
@@ -481,7 +482,30 @@ function pConversaciones() {
     <div class="panel c12"><h3>Conversaciones por día</h3><p class="sub">Con asesor, solo con el bot y el resto (solo mensajes nuestros sin asesor ni bot, o solo del cliente).</p>
       ${barrasApiladas(serie, [['ase', 'Con asesor', 'var(--s1)'], ['sbot', 'Solo bot', 'var(--s2)'], ['otras', 'Otras', 'var(--seq-2)']], v => nf(v), 'Conversaciones')}</div>
     <div class="panel c12"><h3>Por línea</h3><p class="sub">Tipificadas = el celular tiene una gestión de WhatsApp registrada ese día. Haz clic en un encabezado para ordenar.</p>${tablaOrden('lineas', lineas, colsL, { k: 'conv', dir: -1 })}</div>
+    ${embudoOriginacion()}
   </div>`;
+}
+
+/* Embudo hasta el WhatsApp de originación digital (Control_Canales), por mes */
+function embudoOriginacion() {
+  const O = DATOS.originacion || []; if (!O.length) return '';
+  const mes = state.hasta.slice(0, 7); const t = O.find(r => r.mes === mes) || O[O.length - 1];
+  const pasos = [['Conversaciones del mes', 'conv', 'celulares con mensajes en TeleAmigo'],
+    ['Celular nuevo', 'nuevos', 'su primer mensaje de toda la historia es de este mes'],
+    ['El cliente escribió primero', 'abre', 'el primer mensaje no fue nuestro (plantilla o asesor)'],
+    ['No dijo "no soy"', 'es_el', 'nunca escribió "no soy" ni "no me llamo"'],
+    ['Se identificó al cliente', 'ident', 'por la cédula, un número que escribió o el teléfono'],
+    ['Originación digital', 'orig', 'clientes que hoy están en la cartera con operador']];
+  const filas = pasos.map(([n, k, d], i) => { const v = t[k]; const w = Math.max(Math.sqrt(v / (t.conv || 1)) * 100, 0.6); const prev = i ? t[pasos[i - 1][1]] : null;
+    return `<div class="f-row"><div class="n">${n}<br><span class="note">${d}</span></div><div class="f-bar"><span style="width:${w}%${k === 'orig' ? ';background:var(--s2)' : ''}"></span><em class="num">${nf(v)}</em></div>
+      <div class="f-cell">${i ? `<span class="v">${pct(div(v, prev), 0)}</span><span class="note">del paso anterior</span>` : '<span class="note">—</span>'}</div>
+      <div class="f-cell"><span class="v">${pct(div(v, t.conv), 1)}</span><span class="note">de las conversaciones</span></div></div>`; }).join('');
+  const cols = [['Mes', r => `<b>${esc(MES_LARGO(r.mes))}</b>`, 'name'], ['Conversaciones', r => nf(r.conv)], ['El cliente escribió', r => nf(r.esc)], ['Celular nuevo', r => nf(r.nuevos)],
+    ['Escribió primero', r => nf(r.abre)], ['Sin "no soy"', r => nf(r.es_el)], ['Identificados', r => nf(r.ident)], ['Originación digital', r => `<b>${nf(r.orig)}</b>`], ['% de las conversaciones', r => pct(div(r.orig, r.conv), 1)]];
+  return `<div class="panel c12"><h3>Embudo hasta originación digital · ${esc(MES_LARGO(t.mes))}</h3>
+    <p class="sub">Así se llega a la cifra de WhatsApp de originación digital: solo cuenta clientes cuyo celular escribe por primera vez y que escribieron antes que nosotros. Por eso da tan poco frente a las conversaciones: la mayoría empieza con nuestro mensaje (plantilla o asesor) o es de celulares que ya habían escrito antes. Mes = el del final del periodo.</p>
+    <div class="funnel"><div class="f-row f-head"><div>Paso</div><div></div><div style="text-align:right">Del paso anterior</div><div style="text-align:right">De las conversaciones</div></div>${filas}</div></div>
+  <div class="panel c12"><h3>Embudo por mes</h3><p class="sub">La cartera es la de hoy: en los meses pasados la originación da menos de lo que se vio ese mes, porque algunos clientes ya salieron.</p>${tablaSimple([...O].reverse(), cols)}</div>`;
 }
 
 /* Asesores: gestión de cada persona y lo que logró */
