@@ -18,7 +18,8 @@ Reglas del comité:
   - % antier = lo mismo hasta hoy − 2 días (el "% C - Ayer" del Looker).
   - Meta cierre = meta del día de ayer. Meta del mes = Meta_embudo_historica.
   - Bloques como en el Looker: Recaudo externo, Mantenimiento, Digital, Jurídica y
-    JUD (por Categoria_Operador), QNT Recaudo, RBK (transacciones) y Otros.
+    JUD (por Categoria_Operador), QNT Recaudo, RBK (transacciones) y Otros (lista
+    OTROS_LOOKER); lo que no cae en ninguno va aparte en FUERA.
 
 Sin Flask: el cliente de BigQuery llega como parámetro.
 """
@@ -43,7 +44,12 @@ BLOQUES = (
     ("RECAUDO", "QNT Recaudo"),
     ("RBK", "RBK"),
     ("OTROS", "Otros operadores"),
+    ("FUERA", "Fuera de los bloques del comité"),
 )
+# Los únicos operadores del bloque "Otros operadores" del Looker. Los demás que no caen en
+# ningún bloque (p. ej. PAZ_SALVO) van en FUERA: el Looker no los muestra en ningún bloque,
+# pero sí suman en su total.
+OTROS_LOOKER = ("QNT_OPERADOR_ESPECIAL", "QNT_INSOLVENCIA", "CANAL_DIRECTO_PERSONAS", "VENTAS_TERCEROSJUD")
 _POR_CATEGORIA = {"ORIGINACION_EXTERNA": "EXTERNO", "MANTENIMIENTO": "MANTENIMIENTO",
                   "DIGITAL": "DIGITAL", "SATELITE_JUDICIAL": "JURIDICA"}
 
@@ -55,7 +61,9 @@ def bloque(operador: str, categoria: str) -> str:
         return "RBK"
     if "RECAUDO" in o:
         return "RECAUDO"
-    return _POR_CATEGORIA.get((categoria or "").upper(), "OTROS")
+    if o in OTROS_LOOKER:
+        return "OTROS"
+    return _POR_CATEGORIA.get((categoria or "").upper(), "FUERA")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
