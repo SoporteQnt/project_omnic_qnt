@@ -375,8 +375,10 @@ def _hoja_agrupada(ws, filas: list):
     ws.append([t for _, t, _ in COLUMNAS_EXCEL])
     _formato(ws, 1, "cab")
     ws.row_dimensions[1].height = 32
-    for i, (_, _, ancho) in enumerate(COLUMNAS_EXCEL, start=1):
-        ws.column_dimensions[ws.cell(1, i).column_letter].width = ancho
+    for i, (_, titulo, ancho) in enumerate(COLUMNAS_EXCEL, start=1):
+        # Que ninguna palabra del encabezado se parta (el texto se ajusta solo entre palabras).
+        palabra = max(len(w) for w in titulo.replace("-", "- ").split())
+        ws.column_dimensions[ws.cell(1, i).column_letter].width = max(ancho, palabra + 4)
 
     def escribir(datos: dict, estilo: str, nivel: int):
         ws.append([_valor_excel(k, datos.get(k)) for k, _, _ in COLUMNAS_EXCEL])
