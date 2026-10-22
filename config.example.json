@@ -37,25 +37,15 @@
   },
   "bitacora": {
     "activo": false,
-    "hoja": "",
-    "pestana": "Bitácora",
-    "hora_envio": 18,
-    "hora_resultados": 7,
+    "para": [],
+    "hora_inicio": 7,
+    "hora_actualizada": 18,
     "correo_prueba": "",
     "avisos": {
       "activo": false,
       "para": [],
       "usuarios": ["Alison.Gomez", "Brayan.rodriguez", "Juliana.Tique"],
       "hora_corte": 18
-    },
-    "encargados": {
-      "DIGITAL": [],
-      "SATELITES": [],
-      "MANTENIMIENTO": [],
-      "RBK": [],
-      "JURIDICO": [],
-      "RECAUDO": [],
-      "OTROS": []
     }
   },
   "infobip": {

@@ -2,10 +2,10 @@
 aviso_campanas.py — Un correo por cada campaña de Analítica cargada en el marcador (EstaQ),
 con el Excel de los clientes que se subieron.
 
-Una campaña es de Analítica si cumple cualquiera de estas reglas:
-  1. se cargó desde Omnic (Marcador › Enviar, por operación o una programación IVR);
-  2. su nombre dice ANALÍTICA o una abreviatura (ANALITICA, ANALITIC, ANALYTIC, ANAL, ANA);
-  3. la creó en EstaQ un usuario de Analítica (bitacora.avisos.usuarios en config.json).
+Una campaña es de Analítica cuando su NOMBRE lo dice: ANALÍTICA o una abreviatura
+(ANALITICA, ANALITIC, ANALYTIC, ANAL, ANA). Sin eso no cuenta, aunque la haya creado un
+usuario de Analítica o se haya cargado desde Omnic (jtortiz, 22/10/2026). Quién la creó
+(bitacora.avisos.usuarios) y si vino de Omnic solo se informan en el correo.
 
 De dónde salen los clientes del Excel:
   - Cargada desde Omnic: los registros exactos que se subieron a EstaQ (lo que generó la
@@ -37,11 +37,29 @@ COBERTURA_MINIMA = 0.9   # parte de la base que debe estar en BigQuery para avis
 PATRON_ANALITICA = re.compile(r"ANAL[IÍ]TIC|ANALYTIC|\bANAL\b|\bANA\b", re.IGNORECASE)
 USUARIOS_DEFECTO = ["Alison.Gomez", "Brayan.rodriguez", "Juliana.Tique"]
 TABLA_MARCADOR = "`capable-arbor-209819.SalesForce.Campanas_Marcador`"
-COLUMNAS_MARCADOR = [("Nombre", "Nombre del cliente"), ("Telefono1", "Teléfono 1"), ("Telefono2", "Teléfono 2"),
-                     ("Info1", "Contacto (Info1)")] + [(f"Info{i}", f"Info{i}") for i in range(2, 11)]
+# Nombre de Campanas_Marcador es el de la CAMPAÑA: el del cliente sale del intradía.
+COLUMNAS_MARCADOR = [("m.Info1", "Contacto (Info1)"), ("i.nombre", "Nombre del cliente"),
+                     ("i.operador", "Operador"), ("m.Telefono1", "Teléfono 1"), ("m.Telefono2", "Teléfono 2")] \
+    + [(f"m.Info{i}", f"Info{i}") for i in range(2, 11)]
 
 
 # ─── Reglas ───────────────────────────────────────────────────────────────────
+
+# Código en el nombre de la campaña → operación (al cargar todavía no hay datos del marcador).
+CODIGOS_OPERACION = [
+    (r"\bDIG(ITAL)?\b", "DIGITAL"), (r"\bRBK\b", "RBK"), (r"\bREC(AUDO)?\b", "RECAUDO"),
+    (r"\bJUD(ICIAL|IRICO)?\b|\bJURIDICO\b", "JURIDICO"), (r"\bMAN(TO|TENIMIENTO)?\b", "MANTENIMIENTO"),
+    (r"\bSAT[EÉ]LITES?\b|\bMORACERO\b|\bAVALOGIC\b|\bVICBRA\b|\bALVIA ?TECH\b", "SATELITES"),
+]
+
+
+def operacion_por_nombre(nombre: str) -> str:
+    n = (nombre or "").upper()
+    for patron, op in CODIGOS_OPERACION:
+        if re.search(patron, n):
+            return op
+    return "OTROS"
+
 
 def leer_config(config: dict) -> dict:
     """Sección bitacora.avisos de config.json: activo, para, usuarios, hora_corte."""
@@ -53,15 +71,18 @@ def leer_config(config: dict) -> dict:
     return a
 
 
+def es_analitica(nombre: str) -> bool:
+    return bool(PATRON_ANALITICA.search(nombre or ""))
+
+
 def motivo_analitica(nombre: str, creador: str, usuarios: list, omnic: bool = False) -> str:
-    """Por qué la campaña es de Analítica ('' = no lo es)."""
-    if omnic:
-        return "Cargada desde Omnic"
-    if PATRON_ANALITICA.search(nombre or ""):
-        return "Nombre de Analítica"
-    if (creador or "").strip().lower() in {u.lower() for u in usuarios}:
-        return f"Creada por {creador}"
-    return ""
+    """Por qué la campaña es de Analítica ('' = no lo es). Manda el nombre; el creador
+    (si es del equipo) o la carga desde Omnic solo completan el texto."""
+    if not es_analitica(nombre):
+        return ""
+    extra = ("cargada desde Omnic" if omnic else
+             f"creada por {creador}" if (creador or "").strip().lower() in {u.lower() for u in usuarios} else "")
+    return "Nombre de Analítica" + (f", {extra}" if extra else "")
 
 
 def lista_para_avisar(campana: dict, filas_bq: int, ahora: datetime, hora_corte: int) -> bool:
@@ -177,17 +198,17 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
     Se llama al terminar una carga buena desde Omnic. filas = lo que se subió a EstaQ
     ([consecutivo, valor por destino...]). Devuelve qué hizo (para el log).
     """
-    from bitacora import operacion_por_nombre
     cfg = leer_config(config)
     if not cfg["activo"] or not cfg["para"] or not campana_id:
         return ""
     cid, dia = str(campana_id), ahora.date()
-    if cid in leer_enviados(dia)["ids"]:
+    motivo = motivo_analitica(nombre, "", cfg["usuarios"], omnic=True)
+    if not motivo or cid in leer_enviados(dia)["ids"]:
         return ""
     c = {"campana_id": cid, "nombre": nombre or cid, "operacion": operacion_por_nombre(nombre), "tipo": tipo or "",
          "cargado_por": usuario or "", "registros": len(filas or []),
          "disparador": f"Programación Omnic #{programacion_id}" if programacion_id else "Pantalla Omnic",
-         "motivo": "Cargada desde Omnic", "cuando": ahora.strftime("%d/%m/%Y %H:%M"),
+         "motivo": motivo, "cuando": ahora.strftime("%d/%m/%Y %H:%M"),
          "nota": "El Excel trae los registros exactos que se subieron a EstaQ (los que dejó la consulta "
                  "después de quitar duplicados, inválidos y la lista negra de tutelas)."}
     enviar_aviso(config.get("gmail") or {}, cfg["para"], c, ["Consecutivo"] + list(destinos), filas or [])
@@ -215,18 +236,19 @@ def clientes_marcador(client, campana_id: str, dia: date) -> tuple:
     """(encabezados, filas) de la campaña en Campanas_Marcador, sin registros repetidos;
     quita las columnas Info vacías."""
     from google.cloud import bigquery
-    sql = (f"SELECT DISTINCT {', '.join(c for c, _ in COLUMNAS_MARCADOR)} FROM {TABLA_MARCADOR} "
-           "WHERE Fecha BETWEEN DATE_SUB(@dia, INTERVAL 3 DAY) AND @dia AND CodCampanna = @cid ORDER BY Info1")
+    sql = (f"SELECT DISTINCT {', '.join(c for c, _ in COLUMNAS_MARCADOR)} FROM {TABLA_MARCADOR} m "
+           "LEFT JOIN (SELECT Contacto__c, ANY_VALUE(NombreCompleto) AS nombre, ANY_VALUE(Operado_Por__c) AS operador "
+           "           FROM `capable-arbor-209819.Campanas.Campanas_intradia` GROUP BY 1) i ON i.Contacto__c = m.Info1 "
+           "WHERE m.Fecha BETWEEN DATE_SUB(@dia, INTERVAL 3 DAY) AND @dia AND m.CodCampanna = @cid ORDER BY 1")
     cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("dia", "DATE", dia),
                                                     bigquery.ScalarQueryParameter("cid", "STRING", campana_id)])
     filas = [list(r.values()) for r in client.query(sql, job_config=cfg).result()]
     usadas = [i for i, (c, _) in enumerate(COLUMNAS_MARCADOR)
-              if not c.startswith("Info") or c == "Info1" or any(f[i] not in (None, "") for f in filas)]
+              if not c.startswith("m.Info") or c == "m.Info1" or any(f[i] not in (None, "") for f in filas)]
     return [COLUMNAS_MARCADOR[i][1] for i in usadas], [[f[i] for i in usadas] for f in filas]
 
 
 def _campana_estaq(e: dict, motivo: str, ahora: datetime, filas_bq: int) -> dict:
-    from bitacora import operacion_por_nombre
     total = (e.get("progreso") or [0, 0])[1] or 0
     completo = filas_bq >= total
     return {"campana_id": str(e["id"]), "nombre": e.get("nombre") or str(e["id"]),

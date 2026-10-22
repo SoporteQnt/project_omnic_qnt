@@ -1,29 +1,29 @@
 {% extends "layouts/adminlte.html" %}
+{# Marcador › Bitácora: efectividad del mes de las campañas de Analítica (bitacora.py).
+   Datos: /api/bitacora?corte= ; Excel: /api/bitacora/excel?corte= ; prueba del correo: POST /api/bitacora/prueba. #}
 {% block title %}Bitácora{% endblock %}
-{% block page_title %}Bitácora de campañas{% endblock %}
-{% block page_subtitle %}<small class="text-muted">Campañas subidas en el día: carga, disparador, validación, registro en la bitácora y envío a los encargados</small>{% endblock %}
+{% block page_title %}Bitácora de Analítica{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Efectividad del mes de las campañas del marcador de Analítica, del día 1 a la fecha de corte</small>{% endblock %}
 {% block breadcrumb %}<li class="breadcrumb-item active">Bitácora</li>{% endblock %}
 
 {% block extra_css %}
 <style>
   .bi-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   .bi-filtros .form-group { margin-bottom: 0; }
-  .bi-etapas { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 16px 0; }
-  .bi-etapa { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; }
-  .bi-etapa .l { font-size: .75rem; font-weight: 700; color: var(--acento); text-transform: uppercase; letter-spacing: .3px; }
-  .bi-etapa .v { font-size: 1.6rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
-  .bi-etapa .s { font-size: .78rem; color: var(--text-3); }
-  .bi-tabla td, .bi-tabla th { font-size: .82rem; vertical-align: top; }
-  .bi-tabla .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .bi-tabla .s { font-size: .75rem; color: var(--text-3); }
-  .bi-op td { background: var(--surface-2, var(--surface)); font-weight: 700; }
-  .bi-consulta { white-space: pre-wrap; font-size: .75rem; max-height: 280px; overflow: auto; background: var(--surface);
-                 border-radius: var(--r-sm, 6px); padding: 8px; margin: 6px 0 0; }
-  .bi-error { color: var(--danger-fg); font-size: .75rem; }
-  .bi-pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: .72rem; font-weight: 700; white-space: nowrap; }
-  .bi-ok { background: var(--success-bg, #d1fadf); color: var(--success-fg); }
-  .bi-er { background: var(--danger-bg, #fee4e2); color: var(--danger-fg); }
-  .bi-fu { background: var(--surface); color: var(--text-2); }
+  .bi-embudo { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; padding: 16px;
+               border-radius: var(--r-md); margin-bottom: 16px; }
+  .bi-paso .l { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; opacity: .85; }
+  .bi-paso .v { font-size: 1.45rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .bi-paso .s { font-size: .75rem; opacity: .85; }
+  .bi-pcts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .bi-pct { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; }
+  .bi-pct .v { font-size: 1.6rem; font-weight: 700; color: var(--acento); }
+  .bi-pct .s { font-size: .78rem; color: var(--text-3); }
+  .bi-tabla td, .bi-tabla th { font-size: .82rem; white-space: nowrap; }
+  .bi-tabla .r { text-align: right; font-variant-numeric: tabular-nums; }
+  .bi-tabla tr.tot td { font-weight: 700; border-top: 2px solid var(--border-strong); }
+  .bi-tabla .s { font-size: .74rem; color: var(--text-3); }
+  .bi-caja { max-height: 60vh; overflow: auto; }
 </style>
 {% endblock %}
 
@@ -32,34 +32,40 @@
   <div class="card-body">
     <div class="bi-filtros">
       <div class="form-group">
-        <label for="biDia">Día</label>
-        <input type="date" id="biDia" class="form-control" value="{{ hoy }}">
+        <label for="biCorte">Fecha de corte</label>
+        <input type="date" id="biCorte" class="form-control form-control-sm" value="{{ hoy }}" max="{{ hoy }}">
       </div>
-      <button type="button" class="btn btn-outline-secondary" id="biRefrescar">
-        <i class="fas fa-sync-alt mr-1"></i> Actualizar
-      </button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="biRefrescar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
+      <button type="button" class="btn btn-success btn-sm" id="biExcel"><i class="fas fa-file-excel mr-1"></i> Excel</button>
       {% if usuario_actual and usuario_actual.perfil == 'admin' %}
-      <button type="button" class="btn btn-primary" id="biPrueba">
-        <i class="fas fa-paper-plane mr-1"></i> Enviarme una prueba
-      </button>
+      <div class="btn-group">
+        <button type="button" class="btn btn-primary btn-sm" data-prueba="inicio"><i class="fas fa-paper-plane mr-1"></i> Prueba inicio de jornada</button>
+        <button type="button" class="btn btn-primary btn-sm" data-prueba="actualizada">Prueba actualizada</button>
+      </div>
       {% endif %}
     </div>
     <div id="biEstado" class="mt-2 small text-muted">Cargando…</div>
-    <div class="bi-etapas" id="biEtapas"></div>
-    <div class="table-responsive">
-      <table class="table table-sm bi-tabla">
-        <thead><tr>
-          <th>Hora</th><th>Campaña</th><th>Carga</th><th>Disparador</th>
-          <th class="r">Consultados</th><th class="r">Filtrados</th><th class="r">Cargados</th>
-          <th class="r">Contactos</th><th class="r">Positivos</th><th class="r">Acuerdos</th>
-        </tr></thead>
-        <tbody id="biFilas"></tbody>
-      </table>
-    </div>
-    <div class="small text-muted">La consulta de cada carga hecha desde Omnic solo se ve aquí (no va en el correo, el Excel ni la hoja).
-      Las campañas creadas directo en EstaQ no tienen consulta ni validación. Resultados del marcador en BigQuery (~30 min de atraso).</div>
   </div>
 </div>
+
+<div class="bi-embudo franja-kpis" id="biEmbudo"></div>
+<div class="bi-pcts" id="biPcts"></div>
+
+<div class="card card-outline card-secondary" id="biJornadaCard" hidden>
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-calendar-day mr-1"></i> <span id="biJornadaTit">Jornada</span></h3></div>
+  <div class="card-body"><div class="table-responsive bi-caja"><table class="table table-sm bi-tabla" id="biJornada"></table></div></div>
+</div>
+<div class="card card-outline card-secondary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-layer-group mr-1"></i> Por operación · acumulado del mes</h3></div>
+  <div class="card-body"><div class="table-responsive"><table class="table table-sm bi-tabla" id="biOperacion"></table></div></div>
+</div>
+<div class="card card-outline card-secondary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-calendar-alt mr-1"></i> Por día</h3></div>
+  <div class="card-body"><div class="table-responsive bi-caja"><table class="table table-sm bi-tabla" id="biDia"></table></div></div>
+</div>
+<div class="small text-muted mb-3">Solo campañas cuyo nombre es de Analítica (ANALÍTICA o abreviatura). El Excel trae una fila por día × campaña
+  con todas las columnas (base, toma, intentos por canal, tipificación, contactos, localización, cierre y recaudo) y la hoja Reglas.
+  BigQuery llega con ~30 min de atraso.</div>
 {% endblock %}
 
 {% block extra_js %}
@@ -67,77 +73,70 @@
 (function () {
   const $ = id => document.getElementById(id);
   const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-  const n = v => (v === null || v === undefined || v === '') ? '—' : Number(v).toLocaleString('es-CO');
+  const n = v => (v === null || v === undefined) ? '—' : Math.round(v).toLocaleString('es-CO');
+  const p = v => (v === null || v === undefined) ? '—' : `${v.toLocaleString('es-CO', {minimumFractionDigits: 1, maximumFractionDigits: 1})} %`;
+  const plata = v => '$ ' + n(v);
+  const COLS = [['Campañas', 'campanas', n], ['Base', 'base', n], ['Toma', 'toma', n], ['Intentos', 'intentos', n],
+    ['Asesor', 'gestion_m', n], ['IVR', 'ivr', n], ['Robot', 'robot', n], ['SMS', 'sms', n], ['WSP', 'wsp', n],
+    ['Tipificación', 'tipificacion', n], ['Contactos', 'contactos', n], ['% c-base', 'pct_contacto_base', p],
+    ['% c-gestión', 'pct_contacto_gestion', p], ['Localiz.', 'localizacion', n], ['Cierre', 'cierre', n],
+    ['Recaudo', 'recaudo', plata], ['Cierre 7d', 'cierre_7d', n], ['Recaudo 7d', 'recaudo_7d', plata]];
 
-  function pill(f) {
-    if (f.estado !== 'Cargada') return `<span class="bi-pill bi-er">${esc(f.estado)}</span>`;
-    return `<span class="bi-pill ${f.omnic ? 'bi-ok' : 'bi-fu'}">Cargada</span>`;
+  function tabla(el, primera, filas, tot, etiqueta, cols = COLS) {
+    const cab = `<thead><tr><th>${esc(primera)}</th>${cols.map(([t]) => `<th class="r">${esc(t)}</th>`).join('')}</tr></thead>`;
+    const fila = (g, cls = '') => `<tr class="${cls}"><td>${etiqueta(g)}</td>${cols.map(([, k, fn]) => `<td class="r">${fn(g[k])}</td>`).join('')}</tr>`;
+    el.innerHTML = cab + '<tbody>' + filas.map(g => fila(g)).join('') + (tot ? fila(Object.assign({}, tot, {clave: 'Total'}), 'tot') : '') + '</tbody>';
   }
 
-  function etapas(r) {
-    const c = [
-      ['1 · Carga', r.cargadas, `campañas cargadas${r.con_error ? ` · ${r.con_error} con error` : ''}`],
-      ['2 · Disparador', r.omnic, `desde Omnic (${r.programadas} programadas) · ${r.fuera} directo en EstaQ`],
-      ['3 · Validación', r.registros, `registros cargados · ${n(r.filtrados)} filtrados`],
-      ['4 · Bitácora', r.campanas, 'filas para la hoja y el Excel'],
-      ['5 · Resultados', r.contactos, `contactos · ${n(r.positivos)} positivos · ${n(r.acuerdos)} acuerdos`],
-    ];
-    $('biEtapas').innerHTML = c.map(([l, v, s]) =>
-      `<div class="bi-etapa"><div class="l">${l}</div><div class="v">${n(v)}</div><div class="s">${esc(s)}</div></div>`).join('');
-  }
-
-  function filas(lista) {
-    let op = null, html = '';
-    lista.forEach((f, i) => {
-      if (f.operacion !== op) {
-        op = f.operacion;
-        const k = lista.filter(x => x.operacion === op).length;
-        html += `<tr class="bi-op"><td colspan="10">${esc(op)} · ${k} campaña(s)</td></tr>`;
-      }
-      const sub = [f.canal, f.campana_id, f.tipo, f.horario, f.estado_estaq].filter(Boolean).map(esc).join(' · ');
-      html += `<tr><td class="r">${esc(f.hora)}</td><td>${esc(f.nombre)}<div class="s">${sub}</div>`
-        + (f.detalle_filtro ? `<div class="s">Filtros: ${esc(f.detalle_filtro)}</div>` : '')
-        + (f.error ? `<div class="bi-error">${esc(f.error)}</div>` : '')
-        + (f.consulta ? `<details><summary class="s">Ver consulta</summary><pre class="bi-consulta">${esc(f.consulta)}</pre></details>` : '')
-        + `</td><td>${pill(f)}</td><td>${esc(f.disparador)}<div class="s">${esc(f.cargado_por)}</div></td>`
-        + `<td class="r">${n(f.consultados)}</td><td class="r">${n(f.filtrados)}</td><td class="r"><b>${n(f.cargados)}</b></td>`
-        + `<td class="r">${n(f.contactos)}</td><td class="r">${n(f.positivos)}</td><td class="r">${n(f.acuerdos)}</td></tr>`;
-    });
-    $('biFilas').innerHTML = html || '<tr><td colspan="10" class="text-muted">No hay campañas subidas ese día.</td></tr>';
+  function pintar(d) {
+    const r = d.resumen, t = r.total;
+    const pasos = [['Base', n(t.base), `${n(t.campanas)} campañas`], ['Toma', n(t.toma), `${n(t.intentos)} intentos`],
+      ['Tipificación', n(t.tipificacion), `${n(t.gestion_m)} con asesor`], ['Contactos', n(t.contactos), `${p(t.pct_contacto_base)} de la base`],
+      ['Localización', n(t.localizacion), 'nuevos titulares'], ['Cierre', n(t.cierre), `${n(t.cierre_7d)} en 7 días`],
+      ['Recaudo', plata(t.recaudo), `${plata(t.recaudo_7d)} en 7 días`]];
+    $('biEmbudo').innerHTML = pasos.map(([l, v, s]) => `<div class="bi-paso"><div class="l">${l}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join('');
+    $('biPcts').innerHTML = `<div class="bi-pct"><div class="v">${p(t.pct_contacto_base)}</div><div class="s">% contacto-base · contactos ÷ base</div></div>`
+      + `<div class="bi-pct"><div class="v">${p(t.pct_contacto_gestion)}</div><div class="s">% contacto-gestión · contactos por cada 100 intentos del marcador</div></div>`;
+    $('biJornadaCard').hidden = !r.jornada.length;
+    if (r.jornada.length) {
+      $('biJornadaTit').textContent = `Jornada del ${r.corte.split('-').reverse().join('/')} · ${r.jornada.length} campaña(s)`;
+      tabla($('biJornada'), 'Campaña', r.jornada.slice().sort((a, b) => (a.operacion + a.nombre).localeCompare(b.operacion + b.nombre)),
+        r.total_jornada, g => g.clave === 'Total' ? 'Total' : `${esc(g.nombre)}<div class="s">${esc(g.campana)} · ${esc(g.operacion)} · ${esc(g.tipo || '')}</div>`,
+        COLS.filter(([, k]) => k !== 'campanas'));
+    }
+    tabla($('biOperacion'), 'Operación', r.por_operacion, t, g => esc(g.clave));
+    tabla($('biDia'), 'Día', r.por_dia, t, g => g.clave === 'Total' ? 'Total' : esc(g.clave.split('-').reverse().slice(0, 2).join('/')));
+    $('biEstado').textContent = `${r.mes[0].toUpperCase() + r.mes.slice(1)} · del 1 al ${r.corte.split('-').reverse().join('/')} · ${n(t.campanas)} campañas de Analítica · generada ${r.generado}`;
   }
 
   async function cargar(refrescar) {
-    $('biEstado').textContent = 'Leyendo EstaQ y BigQuery… (~30 s)';
+    $('biEstado').textContent = 'Consultando BigQuery… (~20 s)';
     try {
-      const r = await fetch(`/api/bitacora?dia=${$('biDia').value}${refrescar ? '&refrescar=1' : ''}`);
+      const r = await fetch(`/api/bitacora?corte=${$('biCorte').value}${refrescar ? '&refrescar=1' : ''}`);
       const d = await r.json();
       if (d.error) throw new Error(d.error);
-      etapas(d.resumen);
-      filas(d.filas);
-      $('biEstado').textContent = `${d.filas.length} campañas · generada ${d.generado}`;
+      pintar(d);
     } catch (e) {
       $('biEstado').textContent = e.message;
     }
   }
 
-  $('biDia').addEventListener('change', () => cargar(false));
+  $('biCorte').addEventListener('change', () => cargar(false));
   $('biRefrescar').addEventListener('click', () => cargar(true));
-  const prueba = $('biPrueba');
-  if (prueba) prueba.addEventListener('click', async () => {
-    prueba.disabled = true;
-    $('biEstado').textContent = 'Armando, escribiendo la hoja y enviando la prueba…';
+  $('biExcel').addEventListener('click', () => { location.href = `/api/bitacora/excel?corte=${$('biCorte').value}`; });
+  document.querySelectorAll('[data-prueba]').forEach(b => b.addEventListener('click', async () => {
+    b.disabled = true;
+    $('biEstado').textContent = 'Armando y enviando la prueba…';
     try {
-      const r = await fetch(`/api/bitacora/prueba?dia=${$('biDia').value}`, {method: 'POST'});
+      const r = await fetch(`/api/bitacora/prueba?momento=${b.dataset.prueba}`, {method: 'POST'});
       const d = await r.json();
       if (d.error) throw new Error(d.error);
-      const para = d.correos.map(c => c.para.join(', ')).join('; ') || 'nadie';
-      $('biEstado').textContent = `Prueba: ${d.filas} campañas · hoja ${d.hoja ?? 'sin escribir'} filas · correo a ${para}`
-        + (d.errores.length ? ` · ${d.errores.join(' · ')}` : '');
+      $('biEstado').textContent = `Prueba (${d.momento}) al ${d.corte}: ${d.campanas} campañas · enviada a ${d.para.join(', ')}`;
     } catch (e) {
       $('biEstado').textContent = e.message;
     }
-    prueba.disabled = false;
-  });
+    b.disabled = false;
+  }));
   cargar(false);
 })();
 </script>

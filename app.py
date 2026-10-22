@@ -7646,10 +7646,15 @@ scheduler.add_job(
 )
 
 
-# ─── Bitácora de campañas (bitacora.py) ──────────────────────────────────────
-# Una fila por campaña subida en el día (EstaQ + cargas de Omnic en logs/envios),
-# con la validación y los resultados del marcador. La consulta de cada carga solo
-# se ve aquí; la hoja de Google y el correo a los encargados no la llevan.
+# ─── Bitácora de Analítica (bitacora.py) ─────────────────────────────────────
+# Efectividad del mes (día 1 → corte) de las campañas del marcador cuyo nombre es de
+# Analítica: base, intentos por canal, embudo (tipificación → contactos → localización
+# → cierre → recaudo) y % contacto-base / contacto-gestión. Correo al inicio de la
+# jornada y otro "actualizado" con la jornada de hoy.
+
+def _bitacora_corte(ahora):
+    return datetime.strptime(request.args.get("corte") or ahora.date().isoformat(), "%Y-%m-%d").date()
+
 
 @app.route("/bitacora")
 def bitacora_pagina():
@@ -7658,47 +7663,60 @@ def bitacora_pagina():
 
 @app.route("/api/bitacora")
 def bitacora_datos():
-    """?dia=AAAA-MM-DD (por defecto hoy) &refrescar=1."""
+    """?corte=AAAA-MM-DD (por defecto hoy) &refrescar=1: el mes del corte, del día 1 al corte."""
     import bitacora as _bi
-    from modo_prueba import es_copia_prueba
-    ahora = datetime.now(COLOMBIA_TZ)
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     try:
-        dia = datetime.strptime(request.args.get("dia") or ahora.date().isoformat(), "%Y-%m-%d").date()
-        filas = _bi.bitacora_del_dia(get_bigquery_client(), dia, ahora, request.args.get("refrescar") == "1",
-                                     estaq=None if es_copia_prueba() else True)
+        corte = _bitacora_corte(ahora)
+        filas = _bi.obtener(get_bigquery_client(), corte, ahora, request.args.get("refrescar") == "1")
     except ValueError:
         return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
     except Exception as e:
         logger.exception("Bitácora: no se pudo armar")
         return jsonify({"error": f"No se pudo armar la bitácora: {e}"}), 500
-    return jsonify({"dia": dia.isoformat(), "filas": filas, "resumen": _bi.resumen(filas),
-                    "generado": ahora.strftime("%d/%m/%Y %H:%M")})
+    return jsonify({"filas": filas, "resumen": _bi.resumen(filas, corte, ahora)})
+
+
+@app.route("/api/bitacora/excel")
+def bitacora_excel():
+    import bitacora as _bi
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    try:
+        corte = _bitacora_corte(ahora)
+        filas = _bi.obtener(get_bigquery_client(), corte, ahora)
+        contenido = _bi.excel_bitacora(filas, _bi.resumen(filas, corte, ahora))
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Bitácora: no se pudo armar el Excel")
+        return jsonify({"error": f"No se pudo armar el Excel: {e}"}), 500
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=f"bitacora_analitica_{corte}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/api/bitacora/prueba", methods=["POST"])
 def bitacora_prueba():
-    """Arma la bitácora del día, la escribe en la hoja y envía UN correo con todas las
-    operaciones solo a bitacora.correo_prueba, con "(PRUEBA)" en el asunto."""
+    """?momento=inicio|actualizada: envía la bitácora solo a bitacora.correo_prueba, con "(PRUEBA)"."""
     import backend as _be
     import bitacora as _bi
-    ahora = datetime.now(COLOMBIA_TZ)
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    momento = request.args.get("momento") or "actualizada"
+    if momento not in ("inicio", "actualizada"):
+        return jsonify({"error": "momento debe ser inicio o actualizada"}), 400
     try:
-        dia = datetime.strptime(request.args.get("dia") or ahora.date().isoformat(), "%Y-%m-%d").date()
-        hecho = _bi.correr(get_bigquery_client(), _be.load_config(), dia, ahora, prueba=True)
+        hecho = _bi.correr(get_bigquery_client(), _be.load_config(), momento, ahora, prueba=True)
     except Exception as e:
         logger.exception("Bitácora: no se pudo correr la prueba")
         return jsonify({"error": f"No se pudo: {e}"}), 400
-    hecho.pop("bitacora", None)
-    log_activity(f"📒 Bitácora {hecho['dia']} (prueba): {hecho['filas']} campañas · hoja {hecho['hoja']} · "
-                 f"{len(hecho['correos'])} correo(s)" + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
+    log_activity(f"📒 Bitácora de Analítica ({momento}, prueba) al {hecho['corte']}: {hecho['campanas']} campañas"
+                 + (f" · {hecho['error']}" if hecho["error"] else f" · enviada a {', '.join(hecho['para'])}"))
     return jsonify(hecho)
 
 
 def bitacora_programada():
-    """Cada hora (minuto 15), con bitacora.activo: a la hora_envio manda la bitácora de
-    hoy a los encargados y la escribe en la hoja; a la hora_resultados completa la del
-    día anterior (el lunes, la del sábado) con los resultados y la vuelve a enviar.
-    Días: los de la sección "gmail" (lunes a sábado por defecto)."""
+    """Cada hora (minuto 15), con bitacora.activo y en los días de la sección "gmail":
+    a la hora_inicio envía el mes hasta ayer (el lunes, hasta el sábado); a la
+    hora_actualizada, el mes hasta hoy con la jornada de hoy."""
     from modo_prueba import es_copia_prueba
     import backend as _be
     import bitacora as _bi
@@ -7707,20 +7725,16 @@ def bitacora_programada():
         return
     config = _be.load_config()
     cfg = _bi.leer_config(config)
-    ahora = datetime.now(COLOMBIA_TZ)
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     if not cfg["activo"] or ahora.weekday() not in _im.leer_config_gmail(config)["dias"]:
         return
-    if ahora.hour == int(cfg["hora_envio"]):
-        dia = ahora.date()
-    elif ahora.hour == int(cfg["hora_resultados"]):
-        dia = _bi.dia_resultados(ahora.date())
-    else:
+    momento = {cfg["hora_inicio"]: "inicio", cfg["hora_actualizada"]: "actualizada"}.get(ahora.hour)
+    if not momento:
         return
     try:
-        with app.app_context():
-            hecho = _bi.correr(get_bigquery_client(), config, dia, ahora, prueba=False)
-        log_task(f"📒 Bitácora del {dia}: {hecho['filas']} campañas · hoja {hecho['hoja']} · "
-                 f"{len(hecho['correos'])} correo(s)" + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
+        hecho = _bi.correr(get_bigquery_client(), config, momento, ahora, prueba=False)
+        log_task(f"📒 Bitácora de Analítica ({momento}) al {hecho['corte']}: {hecho['campanas']} campañas"
+                 + (f" · {hecho['error']}" if hecho["error"] else f" · enviada a {len(hecho['para'])} correo(s)"))
     except Exception as e:
         logger.exception(f"Bitácora: no se pudo correr: {e}")
 
