@@ -380,29 +380,31 @@ def _hoja_agrupada(ws, filas: list):
         palabra = max(len(w) for w in titulo.replace("-", "- ").split())
         ws.column_dimensions[ws.cell(1, i).column_letter].width = max(ancho, palabra + 4)
 
-    def escribir(datos: dict, estilo: str, nivel: int):
+    def escribir(datos: dict, estilo: str, nivel: int, oculta: bool = False, plegada: bool = False):
         ws.append([_valor_excel(k, datos.get(k)) for k, _, _ in COLUMNAS_EXCEL])
         r = ws.max_row
         _formato(ws, r, estilo)
+        dim = ws.row_dimensions[r]
         if nivel:
-            ws.row_dimensions[r].outlineLevel = nivel
+            dim.outlineLevel = nivel
+        dim.hidden = oculta
+        dim.collapsed = plegada   # el grupo de abajo empieza cerrado (botón +)
 
     por_dia = {}
     for f in filas:
         por_dia.setdefault(f["fecha_corte"], {}).setdefault(f.get("operador") or "Sin operador", []).append(f)
-    # La fecha solo en la primera fila de cada día (se ve más ordenado); el operador en cada campaña.
+    # El total va ARRIBA de su grupo (día → operadores → campañas) y el archivo llega comprimido:
+    # solo se ven los totales por día; el + abre los operadores del día y luego sus campañas.
+    escribir(dict(total(filas), fecha_corte="Total general"), "total_dia", 0)
     for dia in sorted(por_dia, reverse=True):
-        primera = True
+        todas = [f for lista in por_dia[dia].values() for f in lista]
+        escribir(dict(total(todas), fecha_corte=f"Total {date.fromisoformat(dia):%d/%m/%Y}"), "total_dia", 0, plegada=True)
         for operador in sorted(por_dia[dia]):
             campanas = sorted(por_dia[dia][operador], key=lambda f: f["nombre"])
+            escribir(dict(total(campanas), operador=f"Total {operador}"), "total_op", 1, oculta=True, plegada=True)
             for f in campanas:
-                escribir(dict(f, fecha_corte=dia if primera else None, operador=operador), "dato", 2)
-                primera = False
-            escribir(dict(total(campanas), operador=f"Total {operador}"), "total_op", 1)
-        todas = [f for lista in por_dia[dia].values() for f in lista]
-        escribir(dict(total(todas), fecha_corte=f"Total {date.fromisoformat(dia):%d/%m/%Y}"), "total_dia", 0)
-    escribir(dict(total(filas), fecha_corte="Total general"), "total_dia", 0)
-    ws.sheet_properties.outlinePr = Outline(summaryBelow=True, summaryRight=False)
+                escribir(dict(f, fecha_corte=None, operador=operador), "dato", 2, oculta=True)
+    ws.sheet_properties.outlinePr = Outline(summaryBelow=False, summaryRight=False)
     ws.freeze_panes = "E2"
     ws.auto_filter.ref = ws.dimensions
     ws.sheet_view.showGridLines = False

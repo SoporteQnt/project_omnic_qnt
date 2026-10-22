@@ -80,10 +80,7 @@
 <div class="card card-outline card-secondary">
   <div class="card-header d-flex align-items-center justify-content-between">
     <h3 class="card-title"><i class="fas fa-sitemap mr-1"></i> Bitácora · fecha → operador → campaña</h3>
-    <div class="btn-group btn-group-sm">
-      <button type="button" class="btn btn-outline-secondary" id="biExpandir">Expandir todo</button>
-      <button type="button" class="btn btn-outline-secondary" id="biContraer">Contraer todo</button>
-    </div>
+    <button type="button" class="btn btn-outline-secondary btn-sm" id="biJerarquias"><i class="fas fa-sitemap mr-1"></i> Expandir jerarquías</button>
   </div>
   <div class="card-body p-0"><div class="table-responsive bi-caja"><table class="table table-sm bi-tabla bi-jer mb-0" id="biJer"></table></div></div>
 </div>
@@ -126,7 +123,7 @@
 
   let todas = [], resumen = null;
   const filtros = {};          // col → {cond: {op, a, b}, valores: Set | null}
-  const cerrados = new Set();  // grupos plegados: "d|fecha" o "o|fecha|operador"
+  const abiertos = new Set();  // grupos abiertos: "d|fecha" o "o|fecha|operador" (arranca comprimida: solo totales por día)
 
   // ---------- Totales (los mismos de bitacora.total) ----------
   function total(filas) {
@@ -266,31 +263,38 @@
     }).join('');
     const porDia = {};
     filas.forEach(f => { ((porDia[f.fecha_corte] = porDia[f.fecha_corte] || {})[f.operador || 'Sin operador'] = (porDia[f.fecha_corte][f.operador || 'Sin operador'] || [])).push(f); });
-    let html = '';
+    // El total va ARRIBA de su grupo: día → operadores → campañas (igual que el Excel).
+    let html = filas.length ? `<tr class="gen">${celdas(total(filas), {fecha_corte: 'Total general', operador: '', campana: '', nombre: ''})}</tr>` : '';
     Object.keys(porDia).sort().reverse().forEach(dia => {
-      const kd = `d|${dia}`, cd = cerrados.has(kd);
-      Object.keys(porDia[dia]).sort().forEach(op => {
-        const ko = `o|${dia}|${op}`, co = cerrados.has(ko);
-        const camps = porDia[dia][op].slice().sort((a, b) => a.nombre.localeCompare(b.nombre));
-        if (!cd && !co) camps.forEach(f => { html += `<tr>${celdas(f, {fecha_corte: fechaCorta(dia), operador: esc(op)})}</tr>`; });
-        if (!cd) html += `<tr class="op">${celdas(total(camps), {fecha_corte: fechaCorta(dia), operador: `<span class="plegar" data-plegar="${esc(ko)}"><i class="fas fa-${co ? 'plus' : 'minus'}-square"></i> Total ${esc(op)}</span>`, campana: `<span class="s">${camps.length} camp.</span>`, nombre: ''})}</tr>`;
-      });
+      const kd = `d|${dia}`, ad = abiertos.has(kd);
       const todasDia = Object.values(porDia[dia]).flat();
-      html += `<tr class="dia">${celdas(total(todasDia), {fecha_corte: `<span class="plegar" data-plegar="${esc(kd)}"><i class="fas fa-${cd ? 'plus' : 'minus'}-square"></i> Total ${fechaCorta(dia)}</span>`, operador: '', campana: `<span class="s">${new Set(todasDia.map(f => f.campana)).size} camp.</span>`, nombre: ''})}</tr>`;
+      html += `<tr class="dia">${celdas(total(todasDia), {fecha_corte: `<span class="plegar" data-plegar="${esc(kd)}"><i class="fas fa-${ad ? 'minus' : 'plus'}-square"></i> Total ${fechaCorta(dia)}</span>`, operador: '', campana: `<span class="s">${new Set(todasDia.map(f => f.campana)).size} camp.</span>`, nombre: ''})}</tr>`;
+      if (!ad) return;
+      Object.keys(porDia[dia]).sort().forEach(op => {
+        const ko = `o|${dia}|${op}`, ao = abiertos.has(ko);
+        const camps = porDia[dia][op].slice().sort((a, b) => a.nombre.localeCompare(b.nombre));
+        html += `<tr class="op">${celdas(total(camps), {fecha_corte: '', operador: `<span class="plegar" data-plegar="${esc(ko)}"><i class="fas fa-${ao ? 'minus' : 'plus'}-square"></i> Total ${esc(op)}</span>`, campana: `<span class="s">${camps.length} camp.</span>`, nombre: ''})}</tr>`;
+        if (ao) camps.forEach(f => { html += `<tr>${celdas(f, {fecha_corte: '', operador: esc(op)})}</tr>`; });
+      });
     });
-    if (filas.length) html += `<tr class="gen">${celdas(total(filas), {fecha_corte: 'Total general', operador: '', campana: '', nombre: ''})}</tr>`;
     $('biJer').innerHTML = cab + '<tbody>' + (html || `<tr><td colspan="${COLS.length}" class="text-muted">No hay campañas con estos filtros.</td></tr>`) + '</tbody>';
   }
   $('biJer').addEventListener('click', e => {
     const f = e.target.closest('[data-filtro]');
     if (f) { e.stopPropagation(); const c = COLS.find(x => x[0] === f.dataset.filtro); abrirFiltro(f, c[0], c[1], c[2]); return; }
     const pl = e.target.closest('[data-plegar]');
-    if (pl) { cerrados.has(pl.dataset.plegar) ? cerrados.delete(pl.dataset.plegar) : cerrados.add(pl.dataset.plegar); tablaJerarquia(visibles()); }
+    if (pl) { abiertos.has(pl.dataset.plegar) ? abiertos.delete(pl.dataset.plegar) : abiertos.add(pl.dataset.plegar); tablaJerarquia(visibles()); botonJerarquias(); }
   });
-  $('biExpandir').addEventListener('click', () => { cerrados.clear(); tablaJerarquia(visibles()); });
-  $('biContraer').addEventListener('click', () => {
-    visibles().forEach(f => cerrados.add(`o|${f.fecha_corte}|${f.operador || 'Sin operador'}`));
+  // Jerarquías: abre todos los días con sus operadores y campañas, o vuelve a los totales por día.
+  function botonJerarquias() {
+    $('biJerarquias').innerHTML = abiertos.size
+      ? '<i class="fas fa-compress-alt mr-1"></i> Comprimir jerarquías' : '<i class="fas fa-sitemap mr-1"></i> Expandir jerarquías';
+  }
+  $('biJerarquias').addEventListener('click', () => {
+    if (abiertos.size) abiertos.clear();
+    else visibles().forEach(f => { abiertos.add(`d|${f.fecha_corte}`); abiertos.add(`o|${f.fecha_corte}|${f.operador || 'Sin operador'}`); });
     tablaJerarquia(visibles());
+    botonJerarquias();
   });
 
   function pintar() {
