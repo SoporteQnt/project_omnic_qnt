@@ -7866,9 +7866,9 @@ def tablero_robots_datos():
 
 
 # ========== WHATSAPP › TABLERO ==========
-# Ver whatsapp_tablero.py: evaluación de la gestión de WhatsApp desde las
-# gestiones de qnt_GestionOportunidad (incluye NOX), por día, operador y asesor.
-# El cálculo lee ~6 GB y tarda ~20 s: se guarda en memoria y en
+# Ver whatsapp_tablero.py: WhatsApp en dos frentes (NOX y TeleAmigo) y el global,
+# por día, operador, frente y asesor, más las conversaciones de TeleAmigo.
+# El cálculo lee ~8 GB y tarda ~30 s: se guarda en memoria y en
 # cache/whatsapp_tablero.json (sobrevive a reinicios) y se rehace solo si
 # qnt_GestionOportunidad cambió y el cálculo tiene más de 15 minutos.
 # ?refrescar=1 lo rehace si tiene más de 2 minutos. La respuesta va comprimida.
@@ -7890,7 +7890,7 @@ def whatsapp_tablero_datos():
     import whatsapp_tablero as _wt
     ahora = datetime.now(COLOMBIA_TZ)
     cache = _whatsapp_tablero_cache
-    with _whatsapp_tablero_lock:  # un solo cálculo a la vez (~6 GB)
+    with _whatsapp_tablero_lock:  # un solo cálculo a la vez (~8 GB)
         if cache["datos"] is None:
             guardado = _wt.leer_cache()
             if guardado and guardado.get("_hora") and guardado.get("version") == _wt.VERSION:
