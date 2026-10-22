@@ -340,7 +340,17 @@ COLUMNAS_EXCEL = [
         ("base", 11), ("toma", 10), ("intentos", 10), ("gestion_m", 10), ("ivr", 9), ("robot", 9), ("sms", 9),
         ("wsp", 10), ("tipificacion", 11), ("contactos", 12), ("localizacion", 12), ("cierre", 10), ("recaudo", 13),
         ("cierre_7d", 10), ("recaudo_7d", 13), ("pct_contacto_base", 12), ("pct_contacto_gestion", 13)]]
-AZUL_OSCURO, AZUL_TOTAL, AZUL_SUAVE, GRIS_LINEA = "1F2D4D", "D5DEEC", "EEF2F8", "D0D5DD"
+AZUL_OSCURO, AZUL_OMNIC, AZUL_DIA, GRIS_OPERADOR = "1F2D4D", "007FBC", "E3EEF7", "F4F6F9"
+GRIS_LINEA, GRIS_TEXTO, TEXTO = "E4E7EC", "667085", "101828"
+FUENTE = "Calibri"
+# Bloques de columnas (franja sobre los títulos): (título, primera clave, última clave).
+BLOQUES = [("Campaña", "fecha_corte", "nombre"), ("Base", "base", "intentos"), ("Canales", "gestion_m", "wsp"),
+           ("Resultado", "tipificacion", "recaudo_7d"), ("Efectividad", "pct_contacto_base", "pct_contacto_gestion")]
+COLOR_BLOQUE = {"Campaña": "D9E2EF", "Base": "DCEBF5", "Canales": "E4E9F7", "Resultado": "DDEFE7", "Efectividad": "F6ECD9"}
+FORMATO_NUM = "#,##0;-#,##0;\"–\""          # los ceros se ven como "–"
+FORMATO_PLATA = "\"$\" #,##0;-\"$\" #,##0;\"–\""
+FORMATO_PCT = "0.0%;-0.0%;\"–\""
+PLATA = {"recaudo", "recaudo_7d", "valor_acuerdos"}
 
 
 def _valor_excel(k, v):
@@ -351,44 +361,80 @@ def _valor_excel(k, v):
     return v
 
 
-def _formato(ws, fila: int, estilo: str):
+def _formato_de(k: str) -> str:
+    return (FORMATO_PCT if k in PORCENTAJES else FORMATO_PLATA if k in PLATA else "dd/mm/yyyy" if k == "fecha_corte"
+            else FORMATO_NUM if k in SUMABLES else None)
+
+
+def _titulo(ws, titulo: str, subtitulo: str, columnas: int):
+    """Filas 1-2: título y subtítulo; fila 3 en blanco."""
+    from openpyxl.styles import Font
+    ws.cell(1, 1, titulo).font = Font(name=FUENTE, size=16, bold=True, color=AZUL_OSCURO)
+    ws.cell(2, 1, subtitulo).font = Font(name=FUENTE, size=10, color=GRIS_TEXTO)
+    ws.row_dimensions[1].height = 26
+    ws.row_dimensions[3].height = 8
+
+
+def _encabezado(ws, fila: int, titulos: list):
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-    fill = {"total_op": PatternFill("solid", fgColor=AZUL_SUAVE), "total_dia": PatternFill("solid", fgColor=AZUL_TOTAL),
-            "cab": PatternFill("solid", fgColor=AZUL_OSCURO)}.get(estilo)
-    linea = Side(style="thin", color=GRIS_LINEA)
-    for i, (k, _, _) in enumerate(COLUMNAS_EXCEL, start=1):
+    for i, t in enumerate(titulos, start=1):
+        c = ws.cell(fila, i, t)
+        c.font = Font(name=FUENTE, size=10, bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor=AZUL_OSCURO)
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = Border(left=Side(style="thin", color="2E3E63"), right=Side(style="thin", color="2E3E63"))
+    ws.row_dimensions[fila].height = 34
+
+
+def _estilo_fila(ws, fila: int, claves: list, estilo: str):
+    """dato | operador | dia | general: colores suaves, sin cuadrícula, solo línea inferior fina."""
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    fondo = {"operador": GRIS_OPERADOR, "dia": AZUL_DIA, "general": AZUL_OSCURO}.get(estilo)
+    color = "FFFFFF" if estilo == "general" else TEXTO
+    linea = Side(style="thin", color=AZUL_OMNIC if estilo == "dia" else GRIS_LINEA)
+    sangria = {"dato": {"operador": 2, "campana": 2, "nombre": 1}, "operador": {"operador": 1}}.get(estilo, {})
+    for i, k in enumerate(claves, start=1):
         c = ws.cell(fila, i)
-        if estilo == "cab":
-            c.font = Font(bold=True, color="FFFFFF", size=10)
-            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        else:
-            c.font = Font(size=10, bold=estilo != "dato")
-            c.border = Border(bottom=linea, top=Side(style="thin", color="98A2B3") if estilo == "total_dia" else None)
-            if k in PORCENTAJES:
-                c.number_format = "0.0%"
-            elif k == "fecha_corte":
-                c.number_format = "dd/mm/yyyy"
-            elif k in SUMABLES:
-                c.number_format = "#,##0"
-        if fill:
-            c.fill = fill
+        c.font = Font(name=FUENTE, size=10, bold=estilo != "dato",
+                      color=GRIS_TEXTO if estilo == "dato" and k == "operador" else color)
+        c.border = Border(bottom=linea)
+        c.alignment = Alignment(vertical="center", indent=sangria.get(k, 0),
+                                horizontal="left" if k in ("fecha_corte", "operador", "campana", "nombre", "etiqueta") else None)
+        if fondo:
+            c.fill = PatternFill("solid", fgColor=fondo)
+        if _formato_de(k):
+            c.number_format = _formato_de(k)
+    ws.row_dimensions[fila].height = 20 if estilo in ("dia", "general") else 18
 
 
-def _hoja_agrupada(ws, filas: list):
+def _hoja_agrupada(ws, filas: list, r: dict):
+    from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.worksheet.properties import Outline
-    ws.append([t for _, t, _ in COLUMNAS_EXCEL])
-    _formato(ws, 1, "cab")
-    ws.row_dimensions[1].height = 32
+    claves = [k for k, _, _ in COLUMNAS_EXCEL]
+    _titulo(ws, f"Bitácora de Analítica · {r['mes'].capitalize()}",
+            f"Del 1 al {date.fromisoformat(r['corte']):%d/%m/%Y} · {r['total']['campanas']} campañas · generada "
+            f"{r['generado']} · el + de cada día abre sus operadores y campañas", len(claves))
+    # Fila 4: bloques de columnas; fila 5: títulos.
+    for titulo, ini, fin in BLOQUES:
+        a, b = claves.index(ini) + 1, claves.index(fin) + 1
+        ws.merge_cells(start_row=4, start_column=a, end_row=4, end_column=b)
+        c = ws.cell(4, a, titulo)
+        c.font = Font(name=FUENTE, size=9, bold=True, color=AZUL_OSCURO)
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        for col in range(a, b + 1):
+            ws.cell(4, col).fill = PatternFill("solid", fgColor=COLOR_BLOQUE[titulo])
+    ws.row_dimensions[4].height = 18
+    _encabezado(ws, 5, [t for _, t, _ in COLUMNAS_EXCEL])
     for i, (_, titulo, ancho) in enumerate(COLUMNAS_EXCEL, start=1):
         # Que ninguna palabra del encabezado se parta (el texto se ajusta solo entre palabras).
         palabra = max(len(w) for w in titulo.replace("-", "- ").split())
-        ws.column_dimensions[ws.cell(1, i).column_letter].width = max(ancho, palabra + 4)
+        ws.column_dimensions[ws.cell(5, i).column_letter].width = max(ancho, palabra + 4)
 
     def escribir(datos: dict, estilo: str, nivel: int, oculta: bool = False, plegada: bool = False):
-        ws.append([_valor_excel(k, datos.get(k)) for k, _, _ in COLUMNAS_EXCEL])
-        r = ws.max_row
-        _formato(ws, r, estilo)
-        dim = ws.row_dimensions[r]
+        ws.append([_valor_excel(k, datos.get(k)) for k in claves])
+        fila = ws.max_row
+        _estilo_fila(ws, fila, claves, estilo)
+        dim = ws.row_dimensions[fila]
         if nivel:
             dim.outlineLevel = nivel
         dim.hidden = oculta
@@ -399,60 +445,56 @@ def _hoja_agrupada(ws, filas: list):
         por_dia.setdefault(f["fecha_corte"], {}).setdefault(f.get("operador") or "Sin operador", []).append(f)
     # El total va ARRIBA de su grupo (día → operadores → campañas) y el archivo llega comprimido:
     # solo se ven los totales por día; el + abre los operadores del día y luego sus campañas.
-    escribir(dict(total(filas), fecha_corte="Total general"), "total_dia", 0)
+    escribir(dict(total(filas), fecha_corte="Total general"), "general", 0)
     for dia in sorted(por_dia, reverse=True):
         todas = [f for lista in por_dia[dia].values() for f in lista]
-        escribir(dict(total(todas), fecha_corte=f"Total {date.fromisoformat(dia):%d/%m/%Y}"), "total_dia", 0, plegada=True)
+        n = len({f["campana"] for f in todas})
+        escribir(dict(total(todas), fecha_corte=f"Total {date.fromisoformat(dia):%d/%m/%Y}",
+                      campana=f"{n} campaña{'s' if n != 1 else ''}"), "dia", 0, plegada=True)
         for operador in sorted(por_dia[dia]):
             campanas = sorted(por_dia[dia][operador], key=lambda f: f["nombre"])
-            escribir(dict(total(campanas), operador=f"Total {operador}"), "total_op", 1, oculta=True, plegada=True)
+            escribir(dict(total(campanas), operador=f"Total {operador}"), "operador", 1, oculta=True, plegada=True)
             for f in campanas:
                 escribir(dict(f, fecha_corte=None, operador=operador), "dato", 2, oculta=True)
     ws.sheet_properties.outlinePr = Outline(summaryBelow=False, summaryRight=False)
-    ws.freeze_panes = "E2"
-    ws.auto_filter.ref = ws.dimensions
+    ws.sheet_properties.tabColor = AZUL_OMNIC
+    ws.freeze_panes = "E6"
+    ws.auto_filter.ref = f"A5:{ws.cell(5, len(claves)).column_letter}{ws.max_row}"
     ws.sheet_view.showGridLines = False
+    ws.sheet_view.zoomScale = 90
 
 
-def _hoja_simple(ws, encabezados: list, datos: list, anchos: dict = None, formatos: dict = None):
-    from openpyxl.styles import Alignment, Font, PatternFill
-    ws.append(encabezados)
-    for d in datos:
+def _hoja_simple(ws, titulo: str, subtitulo: str, encabezados: list, claves: list, datos: list, anchos: dict = None):
+    """Hoja de resumen con el mismo estilo; la última fila de datos es el Total."""
+    _titulo(ws, titulo, subtitulo, len(encabezados))
+    _encabezado(ws, 4, encabezados)
+    for i, d in enumerate(datos):
         ws.append(d)
-    for c in ws[1]:
-        c.font = Font(bold=True, color="FFFFFF", size=10)
-        c.fill = PatternFill("solid", fgColor=AZUL_OSCURO)
-        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    ws.row_dimensions[1].height = 32
+        _estilo_fila(ws, ws.max_row, claves, "general" if i == len(datos) - 1 else "dato")
     for i, t in enumerate(encabezados, start=1):
-        letra = ws.cell(1, i).column_letter
-        ws.column_dimensions[letra].width = (anchos or {}).get(t, max(11, min(30, len(str(t)) + 3)))
-        for celda in ws[letra][1:]:
-            celda.font = Font(size=10, bold=str(ws.cell(celda.row, 1).value).startswith("Total"))
-            if (formatos or {}).get(t):
-                celda.number_format = formatos[t]
-    ws.freeze_panes = "B2"
-    ws.auto_filter.ref = ws.dimensions
+        palabra = max(len(w) for w in str(t).replace("-", "- ").split())
+        ws.column_dimensions[ws.cell(4, i).column_letter].width = max((anchos or {}).get(t, 12), palabra + 4)
+    ws.sheet_properties.tabColor = "98A2B3"
+    ws.freeze_panes = "B5"
     ws.sheet_view.showGridLines = False
+    ws.sheet_view.zoomScale = 90
 
 
 def excel_bitacora(filas: list, r: dict) -> bytes:
     from openpyxl import Workbook
     wb = Workbook()
-    _hoja_agrupada(wb.active, filas)
-    wb.active.title = "Bitácora"
-    claves = [k for k, _, _ in COLUMNAS_EXCEL]
+    ws = wb.active
+    ws.title = "Bitácora"
+    _hoja_agrupada(ws, filas, r)
+    claves = [k for k, _, _ in COLUMNAS_EXCEL if k in SUMABLES or k in PORCENTAJES]
     titulos = {k: t for k, t, _ in COLUMNAS_EXCEL}
-    formatos = {titulos[k]: ("0.0%" if k in PORCENTAJES else "#,##0") for k in claves if k in PORCENTAJES or k in SUMABLES}
-    formatos["Fecha"] = "dd/mm/yyyy"
-    resumen_cols = [k for k in claves if k in SUMABLES or k in PORCENTAJES]
-    for nombre, lista, primera in (("Por operación", r["por_operacion"], "Operación"),
-                                   ("Por día", r["por_dia"], "Fecha")):
-        _hoja_simple(wb.create_sheet(nombre), [primera, "Campañas"] + [titulos[k] for k in resumen_cols],
-                     [[_valor_excel("fecha_corte" if primera == "Fecha" else "", g["clave"]), g["campanas"]]
-                      + [_valor_excel(k, g[k]) for k in resumen_cols]
-                      for g in lista + [dict(r["total"], clave="Total")]],
-                     {primera: 16}, formatos)
+    periodo = f"Del 1 al {date.fromisoformat(r['corte']):%d/%m/%Y} · acumulado del mes"
+    for nombre, lista, primera, clave in (("Por operación", r["por_operacion"], "Operación", "etiqueta"),
+                                          ("Por día", r["por_dia"], "Fecha", "fecha_corte")):
+        _hoja_simple(wb.create_sheet(nombre), f"{nombre} · {r['mes'].capitalize()}", periodo,
+                     [primera, "Campañas"] + [titulos[k] for k in claves], [clave, "campanas_n"] + claves,
+                     [[_valor_excel(clave, g["clave"]), g["campanas"]] + [_valor_excel(k, g[k]) for k in claves]
+                      for g in lista + [dict(r["total"], clave="Total")]], {primera: 18})
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
