@@ -7073,11 +7073,12 @@ def _contacto_operadores(filas):
 
 def _contacto_series(client, hoy, refrescar=False):
     """Filas (m, d, o, g, v) y eje de cada KPI de las gráficas del año:
-    contacto, cierres (Contactos/Cierres_Dias_Habiles), ventas y recaudo (día igual)."""
+    contacto, cierres (Contactos/Cierres_Dias_Habiles), ventas = acuerdos del comité sin
+    prohibidos (contacto.acuerdos_performance) y recaudo (día igual)."""
     import contacto as _ct
     meses = _ct.meses_del_anio(hoy)
     datos = dict(_ct.series_graficas(client, hoy, refrescar))
-    datos["ventas"] = _ct.a_dia_habil(_ct.ventas_anio(client, hoy, refrescar))
+    datos["ventas"] = _ct.a_dia_habil(_ct.acuerdos_performance(client, hoy, refrescar))
     habiles = {m: len(_ct.dias_habiles(m)) for m in meses}
     salida = {}
     for kpi in ("contactos", "cierres", "ventas", "recaudo"):
@@ -7179,6 +7180,7 @@ def _contacto_graficas(client, mes_det, grupo, operador, ahora, refrescar=False)
         "detalle": [{"f": k[0], "g": k[1], "o": k[2], "t": k[3], "n": n} for k, n in sorted(detalle.items())],
         "embudo": emb, "embudo_anterior": emb_ant, "perdidos": perdidos, "mes_proximos": mes_prox,
         "mes_anterior": _ct.mes_anterior(mes_actual), "por_fecha": por_fecha,
+        "prohibidos": list(_ct.OPERADORES_PROHIBIDOS),
         "alertas": _ct.alertas_graficas(resumenes, operadores,
                                         {e: (emb[e], emb_ant[e]) for e in _ct.ESTADOS_INICIO},
                                         perdidos, mes_prox),
@@ -7336,7 +7338,7 @@ def contacto_excel():
             filas = _ct._filtrar(_contacto_series(client, hoy)[tipo][0], grupo, operador)
             eje = "dia_igual" if tipo == "recaudo" else "Numero_Dia_Habil"
             valor = {"recaudo": "Valor_Pagos", "cierres": "Cierres", "contactos": "Contactos",
-                     "ventas": "Ventas"}[tipo]
+                     "ventas": "Acuerdos"}[tipo]
             df = pd.DataFrame(filas).rename(columns={"m": "Mes", "d": eje, "o": "Operado_Por__c",
                                                     "g": "Grupo", "v": valor})
             if not df.empty:
