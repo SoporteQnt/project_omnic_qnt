@@ -19,6 +19,7 @@
 .ct td.neg { color: var(--critical); } .ct td.pos { color: var(--good); }
 .ct details.notas { font-size: 12.5px; color: var(--ink-2); }
 .ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
+.ct #alertas-pie[hidden] { display: none; }
 .ct details.notas ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 </style>
 {% endblock %}
@@ -42,7 +43,9 @@ const pctCelda = p => p == null ? '<td>–</td>' :
   `<td data-v="${p}"><div class="pct-cell"><span class="pill ${nivel(p)}">${pct(p)}</span>
     <span class="barra"><span class="${nivel(p)}" style="width:${Math.min(100, Math.max(0, p * 100)).toFixed(0)}%"></span></span></div></td>`;
 const dinero = v => `<td data-v="${v ?? ''}">${moneyM(v)}</td>`;
-const difCelda = v => `<td data-v="${v ?? ''}" class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${moneyM(v)}</td>`;
+// Con signo delante del peso: −$1.200,7 M / +$17,3 M.
+const conSigno = v => v == null || !isFinite(v) ? '–' : (v < 0 ? '−' : v > 0 ? '+' : '') + moneyM(Math.abs(v));
+const difCelda = v => `<td data-v="${v ?? ''}" class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${conSigno(v)}</td>`;
 
 async function iniciar(refrescar = false) {
   $('app').innerHTML = '<p class="estado">Cargando datos de BigQuery…</p>';
@@ -73,7 +76,7 @@ function pintar() {
       <div class="val">${moneyM(k.meta_mes)}</div>
       <div class="foot">van ${pct(k.pct_mes)} del mes${datos.en_curso ? ' (con hoy)' : ''}</div></div>
     <div class="panel kpi"><span class="lbl"><i class="fas fa-scale-unbalanced ic"></i>Cumplimiento ($) hasta el ${corte}</span>
-      <div class="val" style="color:${k.cumplimiento < 0 ? 'var(--critical)' : 'var(--good)'}">${k.cumplimiento > 0 ? '+' : ''}${moneyM(k.cumplimiento)}</div>
+      <div class="val" style="color:${k.cumplimiento < 0 ? 'var(--critical)' : 'var(--good)'}">${conSigno(k.cumplimiento)}</div>
       <div class="foot">recaudo − meta a la fecha</div></div>
     ${datos.en_curso ? `<div class="panel kpi"><span class="lbl"><i class="fas fa-clock ic"></i>Hoy (en curso)</span>
       <div class="val">${moneyM(k.rec_hoy)}</div>
@@ -137,7 +140,7 @@ function pintar() {
   grafica = new Chart($('g-dias'), {
     data: { labels: dias.map(d => fecha(d.fecha)), datasets: [
       { type: 'bar', label: 'Recaudo', data: dias.map(d => d.rec), backgroundColor: dias.map(d => d.hoy ? C.claro : C.s1), borderRadius: 3, order: 2 },
-      { type: 'line', label: 'Meta', data: dias.map(d => d.meta), borderColor: C.s2, backgroundColor: C.s2, borderWidth: 2, pointRadius: 2, tension: 0, order: 1 },
+      { type: 'line', label: 'Meta', data: dias.map(d => d.meta || null), spanGaps: true, borderColor: C.s2, backgroundColor: C.s2, borderWidth: 2, pointRadius: 2, tension: 0, order: 1 },
     ] },
     options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
       plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${moneyM(c.parsed.y)}` } } },
