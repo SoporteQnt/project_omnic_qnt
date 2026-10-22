@@ -163,14 +163,18 @@ sms AS (   -- el embudo de SMS repite filas algunos días: uno por cliente × d�
   WHERE Contacto__c IN (SELECT c FROM clientes) GROUP BY 1, 2
 ),
 wsp AS (SELECT DATE(f) AS dia, c, COUNT(*) AS n FROM ges WHERE STARTS_WITH(canal, 'WHATSAPP') GROUP BY 1, 2),
+registro AS (   -- un registro (cliente × teléfono) por día y campaña; si viene con datos distintos, la versión más reciente
+  SELECT dia, id, c, IFNULL(tel, '') AS tel, ANY_VALUE(nombre) AS nombre, ANY_VALUE(tipo) AS tipo,
+         ARRAY_AGG(resultado ORDER BY modif DESC LIMIT 1)[OFFSET(0)] AS resultado, MAX(intentos) AS intentos
+  FROM m GROUP BY 1, 2, 3, 4
+),
 camp AS (
   SELECT dia, id, ANY_VALUE(nombre) AS nombre, ANY_VALUE(tipo) AS tipo, COUNT(DISTINCT c) AS base,
-         COUNT(DISTINCT IF(NOT REGEXP_CONTAINS(resultado, r'^(No Marcado|Pendiente Marcar)'),
-                           CONCAT(c, '|', IFNULL(tel, '')), NULL)) AS toma,
+         COUNTIF(NOT REGEXP_CONTAINS(resultado, r'^(No Marcado|Pendiente Marcar)')) AS toma,
          SUM(intentos) AS intentos,
          COUNTIF(resultado = 'Predictivo - Contesto Agente') AS gestion_m,
          SUM(IF(tipo IN ('Audio', 'Cola', 'ColaOpcion'), intentos, 0)) AS ivr
-  FROM m GROUP BY 1, 2
+  FROM registro GROUP BY 1, 2
 ),
 por_cli AS (
   SELECT cli.dia, cli.id, cli.c, COUNT(a.f) AS tip,
