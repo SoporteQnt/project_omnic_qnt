@@ -46,10 +46,11 @@ BLOQUES = (
     ("OTROS", "Otros operadores"),
     ("FUERA", "Fuera de los bloques del comité"),
 )
-# Los únicos operadores del bloque "Otros operadores" del Looker. Los demás que no caen en
-# ningún bloque (p. ej. PAZ_SALVO) van en FUERA: el Looker no los muestra en ningún bloque,
-# pero sí suman en su total.
-OTROS_LOOKER = ("QNT_OPERADOR_ESPECIAL", "QNT_INSOLVENCIA", "CANAL_DIRECTO_PERSONAS", "VENTAS_TERCEROSJUD")
+# Los operadores del filtro "OTROS OPERADORES" del Looker (7 cláusulas, revisado 22/10/2026).
+# Los demás que no caen en ningún bloque (PAZ_SALVO, MORACERO_CD…) van en FUERA: el Looker
+# no los muestra en ningún bloque, pero sí suman en su total.
+OTROS_LOOKER = ("QNT_OPERADOR_ESPECIAL", "OPERACIONES_INTERNO", "VENTAS_TERCEROSJUD", "QNT_INSOLVENCIA",
+                "CANAL_DIRECTO_PERSONAS", "QNT_BB5", "CANAL_WHATSAPP_PERSONAS")
 _POR_CATEGORIA = {"ORIGINACION_EXTERNA": "EXTERNO", "MANTENIMIENTO": "MANTENIMIENTO",
                   "DIGITAL": "DIGITAL", "SATELITE_JUDICIAL": "JURIDICA"}
 

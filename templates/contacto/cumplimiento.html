@@ -127,7 +127,7 @@ function pintar() {
       <li>"Hasta el ${corte}" = del 1 del mes hasta ayer, como el Looker. % cumplimiento = recaudo ÷ meta del mismo periodo; % hasta antier es lo mismo un día antes (el "% C - Ayer" del Looker).</li>
       <li>Meta del mes = <code>Meta_embudo_historica</code> (incluye los días que faltan). Falta para la meta = meta del mes − recaudo del mes con hoy.</li>
       <li>Semáforo: verde desde 100 % (va al día), amarillo desde 90 %, rojo por debajo.</li>
-      <li>Operaciones como en el Looker: Recaudo externo, Mantenimiento, Digital y Jurídica y JUD por <code>Categoria_Operador</code>; QNT Recaudo, RBK y Otros por operador (Otros = QNT_OPERADOR_ESPECIAL, QNT_INSOLVENCIA, Canal_Directo_Personas y VENTAS_TERCEROSJUD, como el Looker). Lo que no está en ningún bloque del Looker (p. ej. PAZ_SALVO) va en "Fuera de los bloques del comité": suma en el total, como en el Looker.</li>
+      <li>Operaciones como en el Looker: Recaudo externo, Mantenimiento, Digital y Jurídica y JUD por <code>Categoria_Operador</code>; QNT Recaudo, RBK y Otros por operador (Otros = el filtro "OTROS OPERADORES" del Looker: QNT_OPERADOR_ESPECIAL, OPERACIONES_INTERNO, VENTAS_TERCEROSJUD, QNT_INSOLVENCIA, Canal_Directo_Personas, QNT_BB5 y Canal_WhatsApp_Personas). Lo que no está en ningún bloque del Looker (p. ej. PAZ_SALVO o MORACERO_CD) va en "Fuera de los bloques del comité": suma en el total, como en el Looker.</li>
     </ul></details></div>`;
 
   $('t-bloques').addEventListener('click', e => {
