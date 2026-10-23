@@ -667,6 +667,22 @@ def _saludo_para_carga(saludo_id):
 # servidores y lo procesa (download_auto → bigquery_processor, que borra y vuelve
 # a subir el día en Embudos_Robot_Advanced). Corre en un hilo; una a la vez.
 import threading as _threading
+import functools as _functools
+
+# Una sola sesión de EstaQ a la vez: EstaQ deja una sesión por usuario y Omnic entra
+# siempre con el mismo (estaq.usuario). Si la revisión de avisos de Analítica inicia
+# sesión mientras se carga una campaña, EstaQ corta la carga ("Remote end closed
+# connection", 23/10/2026). Cargas, programaciones y acciones de En vivo esperan a que
+# termine la revisión; la revisión se salta el minuto si hay una de ellas en curso.
+from services.estaq_service import SESION_UNICA as _ESTAQ_EN_USO
+
+
+def _con_estaq_exclusivo(funcion):
+    @_functools.wraps(funcion)
+    def envoltura(*args, **kwargs):
+        with _ESTAQ_EN_USO:
+            return funcion(*args, **kwargs)
+    return envoltura
 
 _embudo_lock = _threading.Lock()
 _embudo_estado = {"corriendo": False, "inicio": None, "fin": None, "ok": None, "mensaje": ""}
@@ -7976,11 +7992,12 @@ def _contacto_operadores(filas):
 
 def _contacto_series(client, hoy, refrescar=False):
     """Filas (m, d, o, g, v) y eje de cada KPI de las gráficas del año:
-    contacto, cierres (Contactos/Cierres_Dias_Habiles), ventas y recaudo (día igual)."""
+    contacto, cierres (Contactos/Cierres_Dias_Habiles), ventas = acuerdos del comité sin
+    prohibidos (contacto.acuerdos_performance) y recaudo (día igual)."""
     import contacto as _ct
     meses = _ct.meses_del_anio(hoy)
     datos = dict(_ct.series_graficas(client, hoy, refrescar))
-    datos["ventas"] = _ct.a_dia_habil(_ct.ventas_anio(client, hoy, refrescar))
+    datos["ventas"] = _ct.a_dia_habil(_ct.acuerdos_performance(client, hoy, refrescar))
     habiles = {m: len(_ct.dias_habiles(m)) for m in meses}
     salida = {}
     for kpi in ("contactos", "cierres", "ventas", "recaudo"):
@@ -8082,6 +8099,7 @@ def _contacto_graficas(client, mes_det, grupo, operador, ahora, refrescar=False)
         "detalle": [{"f": k[0], "g": k[1], "o": k[2], "t": k[3], "n": n} for k, n in sorted(detalle.items())],
         "embudo": emb, "embudo_anterior": emb_ant, "perdidos": perdidos, "mes_proximos": mes_prox,
         "mes_anterior": _ct.mes_anterior(mes_actual), "por_fecha": por_fecha,
+        "prohibidos": list(_ct.OPERADORES_PROHIBIDOS),
         "alertas": _ct.alertas_graficas(resumenes, operadores,
                                         {e: (emb[e], emb_ant[e]) for e in _ct.ESTADOS_INICIO},
                                         perdidos, mes_prox),
@@ -8143,19 +8161,20 @@ def _inicio_mes(client, ahora):
     """Los cuadros del mes del Inicio (acuerdos, valor de los acuerdos, clientes
     con recaudo y recaudo; abajo contacto y nuevos localizados), cada uno vs el mes anterior y el mejor mes del año al
     mismo punto del mes, con lo que trajo cada día del mes para la minigráfica.
-    Acuerdos y recaudo salen de las mismas fuentes de Gráficas; los clientes con
-    recaudo, de los pagos detrás de Recaudo_Dias_Habiles (contacto.sql_clientes_recaudo)."""
+    Acuerdos, su valor (cuota 1), recaudo y contacto siguen las reglas del Looker
+    del comité (contacto.inicio_comite); los clientes con recaudo, los pagos detrás
+    de Recaudo_Dias_Habiles (contacto.sql_clientes_recaudo)."""
     import contacto as _ct
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
     mes = _ct.mes_de(hoy)
-    series = _contacto_series(client, hoy)
+    comite = _ct.inicio_comite(client, hoy)
     habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
     fuentes = {
-        "acuerdos": series["ventas"],
-        "valor_acuerdos": (_ct.a_dia_habil_valor(_ct.ventas_anio(client, hoy)), habiles),
+        "acuerdos": (_ct.a_dia_habil(comite["acuerdos"]), habiles),
+        "valor_acuerdos": (_ct.a_dia_habil_valor(comite["acuerdos"]), habiles),
         "clientes_recaudo": (_ct.a_dia_habil(_ct.clientes_recaudo_anio(client, hoy)), habiles),
-        "recaudo": series["recaudo"],
+        "recaudo": (_ct.a_dia_habil(comite["recaudo"]), habiles),
     }
     hab_mes = _ct.dias_habiles(mes)
     salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy)}
@@ -8164,12 +8183,11 @@ def _inicio_mes(client, ahora):
         dia = s["dia_actual"]
         salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
                        "diario": _ct.diario_de_acumulado(s["series"].get(mes) or []),
-                       # El recaudo va por día igual al cierre; los demás, por día hábil.
-                       "fecha": hab_mes[dia - 1].isoformat() if kpi != "recaudo" and 1 <= dia <= len(hab_mes) else None}
-    # Contacto como Diario (Contactos_Dias_Habiles, cruce en el último día hábil con dato).
-    comp = _ct.comparativo(series["contactos"][0], mes, hoy)
-    filas_c, largos_c = series["contactos"]
-    s_con = _ct.serie_grafica(filas_c, mes, largos_c)
+                       "fecha": hab_mes[dia - 1].isoformat() if 1 <= dia <= len(hab_mes) else None}
+    # Contacto como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2,
+    # cruce en el último día hábil con dato).
+    comp = _ct.comparativo(comite["contactos"], mes, hoy)
+    s_con = _ct.serie_grafica(comite["contactos"], mes, habiles)
     salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
                           "diario": _ct.diario_de_acumulado(s_con["series"].get(mes) or []), "fecha": comp["fecha"]}
     # Nuevos localizados del intradía: un agregado por mes (los cerrados quedan en caché 6 h).
@@ -8239,7 +8257,7 @@ def contacto_excel():
             filas = _ct._filtrar(_contacto_series(client, hoy)[tipo][0], grupo, operador)
             eje = "dia_igual" if tipo == "recaudo" else "Numero_Dia_Habil"
             valor = {"recaudo": "Valor_Pagos", "cierres": "Cierres", "contactos": "Contactos",
-                     "ventas": "Ventas"}[tipo]
+                     "ventas": "Acuerdos"}[tipo]
             df = pd.DataFrame(filas).rename(columns={"m": "Mes", "d": eje, "o": "Operado_Por__c",
                                                     "g": "Grupo", "v": valor})
             if not df.empty:
@@ -8629,6 +8647,166 @@ scheduler.add_job(
 )
 
 
+# ─── Bitácora de Analítica (bitacora.py) ─────────────────────────────────────
+# Efectividad del mes (día 1 → corte) de las campañas del marcador cuyo nombre es de
+# Analítica: base, intentos por canal, embudo (tipificación → contactos → localización
+# → cierre → recaudo) y % contacto-base / contacto-gestión. Correo al inicio de la
+# jornada y otro "actualizado" con la jornada de hoy.
+
+def _bitacora_usuarios():
+    import backend as _be
+    import aviso_campanas as _av
+    return _av.leer_config(_be.load_config())["usuarios"]
+
+
+def _bitacora_corte(ahora):
+    return datetime.strptime(request.args.get("corte") or ahora.date().isoformat(), "%Y-%m-%d").date()
+
+
+@app.route("/bitacora")
+def bitacora_pagina():
+    return render_template("bitacora.html", hoy=datetime.now(COLOMBIA_TZ).date().isoformat())
+
+
+@app.route("/api/bitacora")
+def bitacora_datos():
+    """?corte=AAAA-MM-DD (por defecto hoy) &refrescar=1: el mes del corte, del día 1 al corte."""
+    import bitacora as _bi
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    try:
+        corte = _bitacora_corte(ahora)
+        filas = _bi.obtener(get_bigquery_client(), corte, ahora, request.args.get("refrescar") == "1",
+                            usuarios=_bitacora_usuarios())
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Bitácora: no se pudo armar")
+        return jsonify({"error": f"No se pudo armar la bitácora: {e}"}), 500
+    return jsonify({"filas": filas, "resumen": _bi.resumen(filas, corte, ahora)})
+
+
+@app.route("/api/bitacora/excel")
+def bitacora_excel():
+    import bitacora as _bi
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    try:
+        corte = _bitacora_corte(ahora)
+        filas = _bi.obtener(get_bigquery_client(), corte, ahora, usuarios=_bitacora_usuarios())
+        # Filtro de la página: solo las filas visibles ("fecha|campaña" separadas por coma).
+        if request.args.get("filas"):
+            visibles = set(request.args["filas"].split(","))
+            filas = [f for f in filas if f"{f['fecha_corte']}|{f['campana']}" in visibles]
+        contenido = _bi.excel_bitacora(filas, _bi.resumen(filas, corte, ahora))
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Bitácora: no se pudo armar el Excel")
+        return jsonify({"error": f"No se pudo armar el Excel: {e}"}), 500
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=f"bitacora_analitica_{corte}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/bitacora/prueba", methods=["POST"])
+def bitacora_prueba():
+    """?momento=inicio|actualizada: envía la bitácora solo a bitacora.correo_prueba, con "(PRUEBA)"."""
+    import backend as _be
+    import bitacora as _bi
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    momento = request.args.get("momento") or "actualizada"
+    if momento not in ("inicio", "actualizada"):
+        return jsonify({"error": "momento debe ser inicio o actualizada"}), 400
+    try:
+        hecho = _bi.correr(get_bigquery_client(), _be.load_config(), momento, ahora, prueba=True)
+    except Exception as e:
+        logger.exception("Bitácora: no se pudo correr la prueba")
+        return jsonify({"error": f"No se pudo: {e}"}), 400
+    log_activity(f"📒 Bitácora de Analítica ({momento}, prueba) al {hecho['corte']}: {hecho['campanas']} campañas"
+                 + (f" · {hecho['error']}" if hecho["error"] else f" · enviada a {', '.join(hecho['para'])}"))
+    return jsonify(hecho)
+
+
+def bitacora_programada():
+    """Cada hora (minuto 15), con bitacora.activo y en los días de la sección "gmail":
+    a la hora_inicio envía el mes hasta ayer (el lunes, hasta el sábado); a la
+    hora_actualizada, el mes hasta hoy con la jornada de hoy."""
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import bitacora as _bi
+    import informe_marcador as _im
+    if es_copia_prueba():
+        return
+    config = _be.load_config()
+    cfg = _bi.leer_config(config)
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    if not cfg["activo"] or ahora.weekday() not in _im.leer_config_gmail(config)["dias"]:
+        return
+    momento = "inicio" if ahora.hour == cfg["hora_inicio"] else (
+        "actualizada" if ahora.hour == cfg["hora_actualizada"] else None)
+    if not momento:
+        return
+    try:
+        hecho = _bi.correr(get_bigquery_client(), config, momento, ahora, prueba=False)
+        log_task(f"📒 Bitácora de Analítica ({momento}) al {hecho['corte']}: {hecho['campanas']} campañas"
+                 + (" · hoja de Google actualizada" if hecho["hoja"] else "")
+                 + (f" · enviada a {len(hecho['para'])} correo(s)" if hecho["para"] else "")
+                 + (f" · {hecho['error']}" if hecho["error"] else ""))
+    except Exception as e:
+        logger.exception(f"Bitácora: no se pudo correr: {e}")
+
+
+scheduler.add_job(
+    bitacora_programada,
+    trigger=CronTrigger(minute=15, timezone=COLOMBIA_TZ),
+    id="bitacora_campanas",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=1800,
+)
+
+
+def avisos_campanas_programado():
+    """Cada minuto, a toda hora y todos los días, con bitacora.avisos.activo: avisa por correo
+    las campañas de Analítica creadas directo en EstaQ con su base leída de EstaQ apenas
+    termina de subir (~1-2 min; las cargadas desde Omnic se avisan al cargarlas). Cada minuto
+    lee el listado de hoy (GET, ~9 s); cada 10 min, el de ayer y hoy (subidas tarde)."""
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import aviso_campanas as _av
+    from services.estaq_service import EstaqClient
+    if es_copia_prueba():
+        return
+    config = _be.load_config()
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    if not _av.leer_config(config)["activo"]:
+        return
+    if not _ESTAQ_EN_USO.acquire(blocking=False):
+        return   # hay una carga o acción en EstaQ: no se le quita la sesión; se revisa el próximo minuto
+    try:
+        ayer, hoy = (ahora.date() - timedelta(days=1)).isoformat(), ahora.date().isoformat()
+        estaq = EstaqClient()
+        listado = estaq.campanas_detalle(ayer, hoy) if ahora.minute % 10 == 0 else estaq.campanas_detalle()
+        hecho = _av.revisar(get_bigquery_client(), config, ahora, listado, estaq.registros_campana)
+        if hecho["avisadas"] or hecho["errores"]:
+            log_task(f"📧 Analítica: {len(hecho['avisadas'])} campaña(s) avisada(s)"
+                     + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
+    except Exception as e:
+        logger.exception(f"Avisos de campañas de Analítica: no se pudo revisar: {e}")
+    finally:
+        _ESTAQ_EN_USO.release()
+
+
+scheduler.add_job(
+    avisos_campanas_programado,
+    trigger=CronTrigger(minute="*", timezone=COLOMBIA_TZ),
+    id="avisos_campanas_analitica",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=50,
+)
+
+
 @app.route("/api/contacto/seguimiento", methods=["POST"])
 def contacto_seguimiento_crear():
     """Nueva tarea: nombre, operador, estrategia, desde (AAAA-MM-DDTHH:MM, por
@@ -8857,6 +9035,35 @@ def _acuerdos_cliente():
     if _acuerdos_bq is None:
         _acuerdos_bq = get_bigquery_client()
     return _acuerdos_bq
+
+
+# ── Performance › Cumplimiento ──────────────────────────────────────────────
+# Meta de recaudo contra recaudo por día y operación, con las reglas del Looker
+# del comité (ver cumplimiento.py).
+
+@app.route("/cumplimiento")
+def cumplimiento_pagina():
+    return render_template("contacto/cumplimiento.html")
+
+
+@app.route("/api/cumplimiento")
+def cumplimiento_datos():
+    import cumplimiento as _cu
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    meses = _cu.meses_disponibles(hoy)
+    mes = request.args.get("mes") or meses[0]
+    if mes not in meses:
+        return jsonify({"error": f"Mes no disponible: {mes}"}), 400
+    try:
+        datos = _cu.leer(get_bigquery_client(), mes, hoy, request.args.get("refrescar") == "1")
+        salida = _cu.calcular(datos, mes, hoy)
+    except Exception as e:
+        logger.exception("Error leyendo Cumplimiento")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    salida["meses"] = meses
+    salida["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
+    return jsonify(salida)
 
 
 @app.route("/acuerdos")
@@ -9388,7 +9595,7 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True):
 
 
 def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, estado, mensaje,
-                        usuario=None, programacion_id=None):
+                        usuario=None, programacion_id=None, avisar_a=None):
     """
     Guarda el cargue y, si quedó cargado, sus registros (para sacar positivos).
     Si no se puede guardar lo deja en el log y devuelve None: el cargue en EstaQ ya pasó
@@ -9428,6 +9635,9 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
                 telefono=valor("Telefono 1"),
                 nombre=valor("Nombre del Cliente"),
             ))
+    if estado == "cargado":
+        _aviso_campana_omnic(campana_id, campana_nombre, tipo_marcado, usuario, destinos, filas, programacion_id,
+                             avisar_a)
     try:
         db.session.commit()
     except Exception:
@@ -9437,12 +9647,51 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
     return cargue
 
 
+def _ivr_avisar_a(form) -> list:
+    """Correos marcados en "Correo con los clientes" de Marcador › Enviar (campo avisar_a)."""
+    import aviso_campanas as _av
+    return _av.correos_validos(form.get("avisar_a") or "")[:20]
+
+
+def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, filas, programacion_id, avisar_a=None):
+    """Correo de la campaña recién cargada desde Omnic (aviso_campanas), en otro hilo:
+    el cargue ya pasó y no debe esperar a Gmail ni fallar por él. avisar_a = correos marcados
+    en Marcador › Enviar (si no hay, el líder de la operación)."""
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import backend as _be
+    import aviso_campanas as _av
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    filas, destinos = list(filas or []), list(destinos or [])
+
+    def enviar():
+        try:
+            hecho = _av.aviso_omnic(_be.load_config(), campana_id, nombre, tipo_marcado, usuario, destinos, filas,
+                                    ahora, programacion_id, avisar_a)
+            if hecho:
+                log_task(f"📧 Analítica: {hecho}")
+        except Exception as e:
+            logger.exception(f"Aviso de campaña de Analítica {campana_id}: no se pudo enviar: {e}")
+
+    _threading.Thread(target=enviar, daemon=True).start()
+
+
 def _ivr_archivo_base():
-    """(nombre, contenido) del Excel/CSV de registros que llegó en el form ("archivo"), o None."""
-    archivo = request.files.get("archivo")
-    if not archivo or not archivo.filename:
+    """[(nombre, contenido), ...] de los Excel/CSV de registros que llegaron en el form
+    ("archivo", uno o varios), o None."""
+    archivos = [(a.filename, a.read()) for a in request.files.getlist("archivo") if a and a.filename]
+    return archivos or None
+
+
+def _ivr_operaciones_archivo():
+    """Operación de cada Excel ("operacion_archivo", lista JSON en el orden de los archivos) en
+    "Varias campañas por operación"; None si no vino."""
+    try:
+        ops = json.loads(request.form.get("operacion_archivo") or "null")
+    except ValueError:
         return None
-    return archivo.filename, archivo.read()
+    return [str(o or "") for o in ops] if isinstance(ops, list) else None
 
 
 def _ivr_init_bq():
@@ -9457,7 +9706,10 @@ def ivr_campanas():
     from services.estaq_service import (CAMPOS_CAMPANA_DEFAULT, CAMPOS_FIJOS_IVR, DESTINOS_CSV,
                                         DESTINO_CONTACTO, TIPOS_MARCADO, PREFIJO_NOMBRE,
                                         SUGERENCIAS_NOMBRE_AUDIO)
+    import backend as _be
+    import aviso_campanas as _av
     hoy = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d")
+    avisos = _av.leer_config(_be.load_config())
     return render_template(
         "ivr/form.html",
         defaults={**CAMPOS_CAMPANA_DEFAULT, **CAMPOS_FIJOS_IVR, "DiaInicio": hoy, "DiaFinal": hoy},
@@ -9466,6 +9718,11 @@ def ivr_campanas():
         tipos_marcado=TIPOS_MARCADO,
         prefijo_nombre=PREFIJO_NOMBRE,
         sugerencias_nombre=SUGERENCIAS_NOMBRE_AUDIO,
+        # "Correo con los clientes": líderes por operación y a quién va si no se marca a nadie.
+        aviso_analitica={"activo": avisos["activo"], "lideres": avisos["lideres"], "por_defecto": avisos["para"],
+                         "enviar_a_lideres": avisos["enviar_a_lideres"], "cco": avisos["cco"],
+                         "patron": _av.PATRON_ANALITICA.pattern,
+                         "codigos": [[p, op] for p, op in _av.CODIGOS_OPERACION]},
     )
 
 
@@ -9501,7 +9758,7 @@ def ivr_validar():
     Valida la base y devuelve estadísticas, columnas y una fila de muestra.
     La base es un Excel/CSV (multipart, campo "archivo") o una consulta (JSON o form, "query").
     """
-    from ivr_validacion import leer_base_archivo
+    from ivr_validacion import COLUMNA_OPERACION_ARCHIVO, leer_bases_archivos
     from services.estaq_service import COLUMNA_CONTACTO
     archivo = _ivr_archivo_base()
     data = request.form if archivo or request.form else (request.get_json(silent=True) or {})
@@ -9518,11 +9775,12 @@ def ivr_validar():
 
     try:
         if archivo:
-            v = validar_registros_ivr(leer_base_archivo(*archivo), excluir_ya_cargados=excluir)
+            v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir)
         else:
             v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
         rows = v["rows"]
-        muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()}
+        muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()
+                   if k != COLUMNA_OPERACION_ARCHIVO}
         return jsonify({
             "por_operacion": _ivr_resumen_operaciones(v["registros"]),
             "success": True,
@@ -9535,7 +9793,7 @@ def ivr_validar():
             "lista_negra": v["lista_negra"],
             "a_enviar": v["a_enviar"],
             "telefono_col": v["telefono_col"],
-            "columnas": list(rows[0].keys()),
+            "columnas": [c for c in rows[0].keys() if c != COLUMNA_OPERACION_ARCHIVO],
             "muestra": muestra,
             "con_contacto": COLUMNA_CONTACTO in rows[0],
         })
@@ -9608,6 +9866,7 @@ def _ivr_crear_sin_registros(tipo_marcado, campos, audios, usuario):
 
 
 @app.route("/api/ivr/cargar", methods=["POST"])
+@_con_estaq_exclusivo
 def ivr_cargar():
     """
     Crea la campaña en EstaQ (o usa una existente), carga los registros del
@@ -9620,7 +9879,7 @@ def ivr_cargar():
       mapeo (JSON destino EstaQ -> columna de la base),
       AudioInicial / AudioIVR / AudioFinal (archivos .wav; Predictivo no lleva)
     """
-    from ivr_validacion import leer_base_archivo
+    from ivr_validacion import leer_bases_archivos
     from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO,
                                         construir_filas_estaq, preparar_campos_tipo)
 
@@ -9669,8 +9928,8 @@ def ivr_cargar():
     try:
         # 1. Base (Excel o consulta) + validación propia del IVR
         if archivo:
-            v = validar_registros_ivr(leer_base_archivo(*archivo), excluir_ya_cargados=excluir)
-            query = f"Excel: {archivo[0]}"  # el historial guarda de dónde salió la base
+            v = validar_registros_ivr(leer_bases_archivos(archivo), excluir_ya_cargados=excluir)
+            query = "Excel: " + ", ".join(n for n, _ in archivo)  # el historial guarda de dónde salió la base
         else:
             v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
         registros = v["registros"]
@@ -9716,7 +9975,8 @@ def ivr_cargar():
         return jsonify({"success": False, "message": str(exc)}), 500
 
     historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos,
-                                    "cargado", cargue["mensaje"], usuario=usuario)
+                                    "cargado", cargue["mensaje"], usuario=usuario,
+                                    avisar_a=_ivr_avisar_a(form))
     logger_programacion.info(
         f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
         f"{cargue['enviados']} registros enviados, total en campaña={total}, "
@@ -9743,8 +10003,8 @@ def _ivr_resumen_operaciones(registros):
     """[{clave, etiqueta, operacion, registros: n}] de la base validada para "Una campaña por
     operación"; None si la base no trae Operado_Por__c."""
     import informe_marcador as _im
-    from ivr_validacion import columna_operador, separar_por_operacion
-    if not registros or not columna_operador(registros[0].keys()):
+    from ivr_validacion import COLUMNA_OPERACION_ARCHIVO, columna_operador, separar_por_operacion
+    if not registros or not (columna_operador(registros[0].keys()) or COLUMNA_OPERACION_ARCHIVO in registros[0]):
         return None
     try:
         return [{**{k: g[k] for k in ("clave", "etiqueta", "operacion")}, "registros": len(g["registros"])}
@@ -9755,6 +10015,7 @@ def _ivr_resumen_operaciones(registros):
 
 
 @app.route("/api/ivr/cargar-por-operacion", methods=["POST"])
+@_con_estaq_exclusivo
 def ivr_cargar_por_operacion():
     """
     Una campaña nueva por operación con una sola consulta (o Excel): la base se valida
@@ -9766,7 +10027,7 @@ def ivr_cargar_por_operacion():
     Un grupo que falla no frena a los demás: la respuesta trae el resultado de cada uno.
     """
     import informe_marcador as _im
-    from ivr_validacion import leer_base_archivo, nombre_por_operacion, separar_por_operacion
+    from ivr_validacion import leer_bases_archivos, nombre_por_operacion, separar_por_operacion
     from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, PREFIJO_NOMBRE, TIPOS_MARCADO,
                                         construir_filas_estaq, preparar_campos_tipo)
 
@@ -9805,8 +10066,8 @@ def ivr_cargar_por_operacion():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
     try:
         if archivo:
-            v = validar_registros_ivr(leer_base_archivo(*archivo), excluir_ya_cargados=excluir)
-            query = f"Excel: {archivo[0]}"
+            v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir)
+            query = "Excel: " + ", ".join(n for n, _ in archivo)
         else:
             v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
         grupos = [g for g in separar_por_operacion(v["registros"], _im.operacion) if skills.get(g["clave"])]
@@ -9841,7 +10102,8 @@ def ivr_cargar_por_operacion():
             cargue = cliente.subir_registros(campana_id, g["filas"], g["destinos"])
             total = cliente.total_registros(campana_id)
             historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, g["filas"], g["destinos"],
-                                            "cargado", cargue["mensaje"], usuario=usuario)
+                                            "cargado", cargue["mensaje"], usuario=usuario,
+                                            avisar_a=_ivr_avisar_a(form))
             res.update(success=True, campana_id=campana_id, campana_nombre=campana_nombre,
                        enviados=cargue["enviados"], total_en_campana=total,
                        cargue_id=historial.id if historial else None)
@@ -10238,6 +10500,7 @@ def _ivr_audios_de_programacion(campos):
     return audios
 
 
+@_con_estaq_exclusivo
 def ejecutar_programacion_ivr(prog_id):
     """Ejecuta una programación IVR (lo llama el job ivr_programado_<id>)."""
     from database import ProgramacionIvr
@@ -10725,6 +10988,7 @@ def ivr_campanas_estaq_pagina():
 
 
 @app.route("/api/ivr/estaq/campanas", methods=["GET"])
+@_con_estaq_exclusivo
 def ivr_estaq_campanas():
     """Listado de EstaQ con detalle; marca las campañas creadas desde el aplicativo."""
     from database import IvrCargue
@@ -10940,6 +11204,7 @@ def ivr_estaq_campana_positivos(campana_id):
 
 
 @app.route("/api/ivr/estaq/campanas/<campana_id>/accion", methods=["POST"])
+@_con_estaq_exclusivo
 def ivr_estaq_campana_accion(campana_id):
     """
     JSON: accion (subir / bajar / pausa / borrar), cantidad (líneas a subir o bajar,

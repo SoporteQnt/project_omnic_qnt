@@ -925,7 +925,7 @@ def enviar_cierre(d: dict, cfg: dict, destinatarios: list, sufijo_asunto: str = 
 
 
 def _enviar(cfg: dict, destinatarios: list, asunto: str, sufijo_asunto: str, texto: str, html: str,
-            excel: bytes, nombre_excel: str) -> None:
+            excel: bytes, nombre_excel: str, cco: list = None) -> None:
     if not cfg.get("usuario") or not cfg.get("clave_app"):
         raise ValueError('Falta la sección "gmail" (usuario y clave_app) en config.json')
     if not destinatarios:
@@ -934,6 +934,8 @@ def _enviar(cfg: dict, destinatarios: list, asunto: str, sufijo_asunto: str, tex
     msg["Subject"] = asunto + (f" {sufijo_asunto}" if sufijo_asunto else "")
     msg["From"] = cfg.get("remitente") or cfg["usuario"]
     msg["To"] = ", ".join(destinatarios)
+    if cco:
+        msg["Bcc"] = ", ".join(cco)   # send_message lo envía y lo quita del encabezado
     msg.set_content(texto)
     msg.add_alternative(html, subtype="html")
     msg.add_attachment(excel, maintype="application",

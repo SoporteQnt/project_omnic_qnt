@@ -165,10 +165,11 @@
             <div class="sms-help" id="ayudaSinConsulta"><span>Sin Excel ni consulta, la campaña se crea sin registros y le cargas datos después.</span></div>
           </div>
           <div class="sms-field" id="boxExcel">
-            <label for="archivoBase">Archivo (.xlsx, .xls o .csv)</label>
-            <input type="file" id="archivoBase" accept=".xlsx,.xls,.csv" class="form-control form-control-sm" style="max-width:460px;">
+            <label for="archivoBase">Archivos (.xlsx, .xls o .csv)</label>
+            <input type="file" id="archivoBase" accept=".xlsx,.xls,.csv" multiple class="form-control form-control-sm" style="max-width:460px;">
+            <div id="listaArchivos" style="margin-top:6px;"></div>
             <div class="sms-help">
-              <span>Primera hoja, con los nombres de columna en la primera fila. Debe traer una columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>Telefono 1</code>, <code>celular</code>, <code>movil</code>, <code>phone</code> o <code>Telefono_A_Marcar</code> (sin importar mayúsculas). Si trae <code>Contacto__c</code>, el cargue tendrá positivos.</span>
+              <span>Puedes subir varios archivos: elígelos juntos (Ctrl o Shift) o uno tras otro, cada vez se agregan a la lista. Se juntan en una sola base y un teléfono repetido entre archivos queda una vez. En "Varias campañas por operación" cada archivo lleva su operación (se adivina por el nombre: DIG, RBK, REC, JUD, MAN, VICBRA...) y crea la campaña de esa operación. Primera hoja, con los nombres de columna en la primera fila. Debe traer una columna de teléfono: <code>tel1</code>, <code>telefono</code>, <code>Telefono 1</code>, <code>celular</code>, <code>movil</code>, <code>phone</code> o <code>Telefono_A_Marcar</code> (sin importar mayúsculas). Si trae <code>Contacto__c</code>, el cargue tendrá positivos.</span>
             </div>
           </div>
           <div class="sms-field" id="boxSql" style="display:none;">
@@ -289,6 +290,14 @@
         <span class="value primary" id="statAEnviar" style="font-size:1.1rem;color:var(--primary);">—</span>
       </div>
     </div>
+    <!-- Correo con los clientes de una campaña de Analítica (aviso_campanas): a quién se envía. -->
+    <div class="sms-stats" id="avisoAnaliticaCard" style="margin-top:12px;" hidden>
+      <div class="sms-stats-title"><i class="fas fa-envelope"></i> Correo con los clientes</div>
+      <div class="sms-help" style="margin:0 0 6px;"><span id="avisoAnaliticaEstado"></span></div>
+      <div id="avisoAnaliticaLista" style="font-size:.85rem;"></div>
+      <input class="form-control form-control-sm mt-2" id="avisoAnaliticaOtros" placeholder="Otro correo (separa con comas)">
+      <div class="sms-help" style="margin-top:6px;"><span id="avisoAnaliticaNota"></span></div>
+    </div>
   </div>
 </div>
 
@@ -319,6 +328,10 @@
   const form = document.getElementById('ivrForm');
   const queryEl = document.getElementById('query');
   const archivoEl = document.getElementById('archivoBase');
+  // Archivos elegidos: se van sumando (cada vez que se eligen se agregan a la lista) y cada uno
+  // se puede quitar. En "Varias campañas por operación" cada archivo lleva su operación.
+  let archivos = [];   // [{file, op}]
+  const OPERACIONES_ARCHIVO = ['DIGITAL', 'RBK', 'JURIDICO', 'RECAUDO', 'MANTENIMIENTO', 'SATELITES', 'OTROS'];
   const switchDup = document.getElementById('switchDuplicados');
   const statusEl = document.getElementById('validateStatus');
   const btnCargar = document.getElementById('btnCargar');
@@ -502,7 +515,9 @@
     box.style.display = activo ? '' : 'none';
     if (!activo) return;
     if (operaciones === undefined) { tabla.innerHTML = '<div class="text-muted small">Valida los registros para ver las operaciones que trae la base.</div>'; return; }
-    if (!operaciones) { tabla.innerHTML = '<div class="small" style="color:var(--warning);">⚠️ La base no trae <code>Operado_Por__c</code>: agrégala a la consulta para separar por operación.</div>'; return; }
+    if (!operaciones) { tabla.innerHTML = origenExcel()
+      ? '<div class="small" style="color:var(--warning);">⚠️ Elige la operación de cada archivo (paso 2, junto al nombre del archivo).</div>'
+      : '<div class="small" style="color:var(--warning);">⚠️ La base no trae <code>Operado_Por__c</code>: agrégala a la consulta para separar por operación.</div>'; return; }
     if (!operaciones.length) { tabla.innerHTML = '<div class="text-muted small">La base no deja registros para cargar.</div>'; return; }
     const skill = tipoMarcado.value === 'predictivo' ? 'Skill' : 'Cola destino';
     tabla.innerHTML = `<table class="ivr-ops"><thead><tr><th>Operación</th><th>Registros</th><th>Nombre de la campaña</th><th>${skill}</th></tr></thead><tbody>
@@ -555,8 +570,8 @@
   // Identifica la base actual: si cambia mientras se valida, esa respuesta ya no aplica. '' = sin registros.
   function firmaBase() {
     if (origenExcel()) {
-      const f = archivoEl.files[0];
-      return f ? `excel:${f.name}:${f.size}:${f.lastModified}` : '';
+      const porOp = porOperacionMarcado();
+      return archivos.length ? 'excel:' + archivos.map(a => `${a.file.name}:${a.file.size}:${a.file.lastModified}:${porOp ? a.op : ''}`).join('|') : '';
     }
     const q = queryEl.value.trim();
     return q ? 'sql:' + q : '';
@@ -671,7 +686,41 @@
   }
   queryEl.addEventListener('input', invalidar);
   // Con Excel se valida apenas se elige el archivo.
-  archivoEl.addEventListener('change', () => { invalidar(); if (archivoEl.files[0]) validar(); });
+  // Operación adivinada por el nombre del archivo (los mismos códigos que el nombre de la campaña).
+  const opAdivinada = nombre => {
+    const n = nombre.replace(/\.[^.]+$/, '').replace(/[_.]+/g, ' ');
+    const hit = codigosOperacion.find(([r]) => r.test(n));
+    return hit ? hit[1] : '';
+  };
+  function pintarArchivos() {
+    const caja = document.getElementById('listaArchivos');
+    const porOp = porOperacionMarcado();
+    caja.innerHTML = archivos.map((a, i) => `<div style="display:flex;gap:8px;align-items:center;margin:3px 0;font-size:.85rem;">
+        <i class="fas fa-file-excel" style="color:var(--text-3);"></i>
+        <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px;" title="${escaparHtml(a.file.name)}">${escaparHtml(a.file.name)}</span>
+        ${porOp ? `<select class="form-control form-control-sm" data-op="${i}" style="width:auto;">
+          <option value="">— Operación —</option>${OPERACIONES_ARCHIVO.map(o => `<option value="${o}" ${a.op === o ? 'selected' : ''}>${o}</option>`).join('')}
+        </select>` : ''}
+        <button type="button" class="btn btn-sm btn-link" data-quitar="${i}" title="Quitar este archivo" style="padding:0 4px;">✕</button></div>`).join('');
+    caja.querySelectorAll('select[data-op]').forEach(sel => sel.addEventListener('change', () => {
+      archivos[Number(sel.dataset.op)].op = sel.value;
+      invalidar(); validar();
+    }));
+    caja.querySelectorAll('button[data-quitar]').forEach(b => b.addEventListener('click', () => {
+      archivos.splice(Number(b.dataset.quitar), 1);
+      pintarArchivos(); invalidar(); if (archivos.length) validar();
+    }));
+  }
+  function agregarArchivos(fd) {
+    archivos.forEach(a => fd.append('archivo', a.file));
+    if (porOperacionMarcado()) fd.append('operacion_archivo', JSON.stringify(archivos.map(a => a.op)));
+  }
+  archivoEl.addEventListener('change', () => {
+    const nuevos = [...archivoEl.files].filter(f => !archivos.some(a => a.file.name === f.name && a.file.size === f.size));
+    archivos.push(...nuevos.map(f => ({ file: f, op: opAdivinada(f.name) })));
+    archivoEl.value = '';   // así se puede volver a elegir y sumar más archivos
+    pintarArchivos(); invalidar(); if (archivos.length) validar();
+  });
 
   function aplicarOrigen() {
     const excel = origenExcel();
@@ -689,7 +738,7 @@
     setStatus('loading', 'Validando...');
     try {
       const fd = new FormData();
-      if (origenExcel()) fd.append('archivo', archivoEl.files[0]);
+      if (origenExcel()) agregarArchivos(fd);
       else fd.append('query', queryEl.value.trim());
       fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
       const resp = await fetch('/api/ivr/validar', { method: 'POST', body: fd });
@@ -723,7 +772,7 @@
   const AYUDA_MODO = {
     nueva: 'Crea la campaña en EstaQ. Si subes un Excel (o pones una consulta), también le carga los registros; si no, queda vacía y le cargas datos después.',
     existente: 'Carga los registros del Excel (o de la consulta) a una campaña que ya está en EstaQ.',
-    operacion: 'Pega una sola consulta con Operado_Por__c (todas las operaciones). La app crea una campaña por operación (Digital, RBK, Jurídico, Recaudo, Mantenimiento y cada satélite) con esta misma configuración; solo cambian el nombre y la skill, que eliges en el paso 3. Funciona con Predictivo, Doble vía y Triple vía.',
+    operacion: 'Pega una sola consulta con Operado_Por__c (todas las operaciones). La app crea una campaña por operación (Digital, RBK, Jurídico, Recaudo, Mantenimiento y cada satélite) con esta misma configuración; solo cambian el nombre y la skill, que eliges en el paso 3. Funciona con Predictivo, Doble vía y Triple vía. Con Excel: sube un archivo por operación (los que quieras) y elige a qué operación pertenece cada uno.',
   };
 
   function aplicarModo() {
@@ -742,8 +791,10 @@
     document.getElementById('boxNueva').style.display = existente ? 'none' : '';
     document.getElementById('boxProgramar').style.display = existente ? 'none' : '';
     document.getElementById('ayudaProgramar').style.display = existente ? 'none' : '';
+    pintarArchivos();   // muestra u oculta la operación de cada archivo
     pintarOperaciones();
     actualizarBotones();
+    if (origenExcel() && archivos.length) { invalidar(); validar(); }   // la operación de cada archivo cambia la base
   }
   document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', aplicarModo));
 
@@ -757,6 +808,7 @@
     enviando = bloquear;
     document.querySelectorAll('input[name="modo"], input[name="origen"]').forEach(r => { r.disabled = bloquear; });
     archivoEl.disabled = bloquear;
+    document.querySelectorAll('#listaArchivos select, #listaArchivos button').forEach(e => { e.disabled = bloquear; });
     if (bloquear) {
       btnCargar.disabled = true;
       document.getElementById('btnProgramar').disabled = true;
@@ -801,13 +853,14 @@
     const sinRegistros = !programar && soloCrear();
     const fd = new FormData();
     fd.append('usuario', document.getElementById('usuario').value.trim());
+    fd.append('avisar_a', avisarA());
 
     if (sinRegistros) {
       // Solo la campaña: sin registros ni columnas.
       fd.append('solo_crear', 'true');
     } else {
       // Programar siempre es con consulta (vuelve a correrla a esa hora).
-      if (!programar && origenExcel()) fd.append('archivo', archivoEl.files[0]);
+      if (!programar && origenExcel()) agregarArchivos(fd);
       else fd.append('query', queryEl.value.trim());
       fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
       const mapeo = {};
@@ -924,7 +977,7 @@
 
   // Una campaña por operación: confirma la lista y muestra el resultado de cada una.
   async function cargarPorOperacion(fd) {
-    if (!operaciones) { showToast('La base no trae Operado_Por__c: agrégala a la consulta para separar por operación.', 'warning'); return; }
+    if (!operaciones) { showToast(origenExcel() ? 'Elige la operación de cada archivo.' : 'La base no trae Operado_Por__c: agrégala a la consulta para separar por operación.', 'warning'); return; }
     const skills = skillsElegidas();
     const elegidas = operaciones.filter(g => skills[g.clave]);
     const etiquetaSkill = v => (opcionesCola.find(([x]) => x === v) || [v, v])[1];
@@ -1146,6 +1199,58 @@
       setLoading(btn, false);
     }
   }
+
+  // ---------- Correo con los clientes (aviso de campañas de Analítica) ----------
+  // Va solo a los correos marcados; se marca solo el líder de la operación del nombre
+  // (bitacora.avisos.lideres). Si no queda nadie marcado, el servidor usa el líder de la
+  // operación y, si no tiene, bitacora.avisos.para.
+  const AVISO = {{ aviso_analitica | tojson }};
+  const patronAnalitica = new RegExp(AVISO.patron, 'i');
+  const codigosOperacion = AVISO.codigos.map(([p, op]) => [new RegExp(p, 'i'), op]);
+  const operacionDe = n => (codigosOperacion.find(([r]) => r.test(n || '')) || [null, 'OTROS'])[1];
+  const escAviso = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  let avisoTocado = false;   // si la persona marca o desmarca, la selección ya no cambia sola
+  function pintarAviso() {
+    const card = document.getElementById('avisoAnaliticaCard');
+    card.hidden = !AVISO.activo;
+    if (!AVISO.activo) return;
+    const nombre = nombreInput.value, op = operacionDe(nombre), porOp = porOperacionActivo();
+    const lista = document.getElementById('avisoAnaliticaLista');
+    const marcados = new Set([...lista.querySelectorAll('input:checked')].map(i => i.value));
+    if (!avisoTocado) { marcados.clear(); if (!porOp) (AVISO.lideres[op] || []).forEach(c => marcados.add(c)); }
+    document.getElementById('avisoAnaliticaEstado').innerHTML = modoExistente()
+      ? 'Se envía si la campaña es de Analítica (una palabra del nombre empieza por ANAL).'
+      : patronAnalitica.test(nombre)
+        ? `Campaña de Analítica · operación <b>${escAviso(op)}</b>. El Excel con Contacto__c y teléfonos va solo a los marcados.`
+        : 'El nombre no es de Analítica (ninguna palabra empieza por ANAL): no se envía correo.';
+    // Un renglón por correo: un líder de varias operaciones (p. ej. RBK y RECAUDO) sale una vez.
+    const porCorreo = {};
+    Object.entries(AVISO.lideres).forEach(([o, cs]) => cs.forEach(c => (porCorreo[c] = porCorreo[c] || []).push(o)));
+    const ccoDe = ops => ops.filter(o => (AVISO.cco[o] || []).length).map(o => `Cco ${AVISO.cco[o].join(', ')} (${o})`).join(' · ');
+    lista.innerHTML = Object.entries(porCorreo).map(([c, ops]) => `<label style="display:flex;gap:6px;align-items:center;margin:2px 0;font-weight:400;">
+        <input type="checkbox" value="${escAviso(c)}" ${marcados.has(c) ? 'checked' : ''}> ${escAviso(c)}
+        <span style="color:var(--text-3);">· ${escAviso(ops.join(', '))}${ccoDe(ops) ? ' · ' + escAviso(ccoDe(ops)) : ''}</span></label>`).join('')
+      || '<span style="color:var(--text-3);">Aún no hay líderes en config.json (bitacora.avisos.lideres).</span>';
+    const defecto = AVISO.por_defecto.join(', ') || 'nadie';
+    document.getElementById('avisoAnaliticaNota').textContent = porOp
+      ? `Varias campañas por operación: si no marcas a nadie, cada campaña va al líder de su operación (sin líder: ${defecto}).`
+      : `Si no marcas a nadie, va al líder de la operación; si no tiene líder: ${defecto}.`;
+    if (!AVISO.enviar_a_lideres) {
+      document.getElementById('avisoAnaliticaNota').textContent =
+        `En prueba: a quien marques o escribas aquí le llega, con copia a ${defecto}. Si no marcas a nadie, llega solo a ${defecto} y dice quién sería el encargado.`;
+    }
+  }
+  function avisarA() {
+    const marcados = [...document.querySelectorAll('#avisoAnaliticaLista input:checked')].map(i => i.value);
+    const otros = document.getElementById('avisoAnaliticaOtros').value.split(/[,;\s]+/).filter(Boolean);
+    return marcados.concat(otros).join(',');
+  }
+  document.getElementById('avisoAnaliticaLista').addEventListener('change', () => { avisoTocado = true; });
+  nombreInput.addEventListener('input', pintarAviso);
+  document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', pintarAviso));
+  document.getElementById('porOperacion').addEventListener('change', pintarAviso);
+  tipoMarcado.addEventListener('change', pintarAviso);
+  pintarAviso();
 
   document.getElementById('btnRefrescarHistorial').addEventListener('click', cargarHistorial);
   aplicarModo();

@@ -37,6 +37,22 @@
     "horas": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
     "hora_cierre": 7
   },
+  "bitacora": {
+    "activo": false,
+    "para": [],
+    "hora_inicio": 7,
+    "hora_actualizada": 18,
+    "hoja": "",
+    "correo_prueba": "",
+    "avisos": {
+      "activo": false,
+      "para": [],
+      "usuarios": ["Alison.Gomez", "Brayan.rodriguez", "Juliana.Tique"],
+      "enviar_a_lideres": false,
+      "lideres": {"DIGITAL": [], "SATELITES": [], "MANTENIMIENTO": [], "RBK": [], "JURIDICO": [], "RECAUDO": [], "OTROS": []},
+      "cco": {}
+    }
+  },
   "infobip": {
     "api_key": "",
     "base_url": "https://2knxjz.api.infobip.com",

@@ -293,13 +293,16 @@
     json('/api/inicio/mes').then(d => {
       document.getElementById('mes-cierre').textContent = `${nf(d.restantes)} días hábiles para el cierre`;
       document.getElementById('mes-estado').textContent = `comparado al mismo punto del mes · ${d.actualizado || ''}`;
-      cuadros.innerHTML = familia('venta', 'Ventas · acuerdos') + cuadro(d.acuerdos, 'Acuerdos', '/contacto/graficas', nf, d.mes, 'venta')
-        + cuadro(d.valor_acuerdos, 'Valor de los acuerdos', '/contacto/graficas', moneyM, d.mes, 'venta')
+      cuadros.innerHTML = familia('venta', 'Ventas · acuerdos') + cuadro(d.acuerdos, 'Acuerdos', '/contacto/graficas', nf, d.mes, 'venta',
+                 'Acuerdos del día como el comité (Reporte Gerencial): vigentes, pendientes de aprobación, generados o pagados pte PYS, sin tarjeta de crédito.')
+        + cuadro(d.valor_acuerdos, 'Valor de los acuerdos', '/contacto/graficas', moneyM, d.mes, 'venta',
+                 'Valor de la cuota 1 de cada acuerdo, como el comité.')
         + familia('recaudo', 'Recaudo') + cuadro(d.clientes_recaudo, 'Clientes con recaudo', '/contacto/graficas', nf, d.mes, 'recaudo',
                  'Clientes detrás del recaudo. Los meses anteriores se reconstruyen con la base de hoy (reporteMes).')
-        + cuadro(d.recaudo, 'Recaudo', '/contacto/graficas', moneyM, d.mes, 'recaudo');
+        + cuadro(d.recaudo, 'Recaudo', '/cumplimiento', moneyM, d.mes, 'recaudo',
+                 'Recaudo como el comité (reporteMes, entidades habilitadas), con hoy. Los meses cerrados salen de Recaudo_Dias_Habiles_2.');
       document.getElementById('mes-largos').innerHTML =
-        familia('contacto', 'Contacto') + cuadro(d.contacto, 'Contacto', '/contacto/diario', nf, d.mes, 'contacto', 'Contacto único del mes (Contactos_Dias_Habiles), como Diario.', true)
+        familia('contacto', 'Contacto') + cuadro(d.contacto, 'Contacto', '/contacto/diario', nf, d.mes, 'contacto', 'Contacto único del mes, como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2).', true)
         + familia('localizados', 'Localización') + cuadro(d.nuevos, 'Nuevos localizados', '/contacto/diario', nf, d.mes, 'localizados', 'Clientes contactados por primera vez (intradía), como Diario.', true);
     }).catch(e => {
       document.getElementById('mes-estado').textContent = '';
