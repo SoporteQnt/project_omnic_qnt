@@ -8805,7 +8805,7 @@ def ivr_campanas():
         sugerencias_nombre=SUGERENCIAS_NOMBRE_AUDIO,
         # "Correo con los clientes": líderes por operación y a quién va si no se marca a nadie.
         aviso_analitica={"activo": avisos["activo"], "lideres": avisos["lideres"], "por_defecto": avisos["para"],
-                         "enviar_a_lideres": avisos["enviar_a_lideres"],
+                         "enviar_a_lideres": avisos["enviar_a_lideres"], "cco": avisos["cco"],
                          "patron": _av.PATRON_ANALITICA.pattern,
                          "codigos": [[p, op] for p, op in _av.CODIGOS_OPERACION]},
     )

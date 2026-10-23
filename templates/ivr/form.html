@@ -1171,7 +1171,7 @@
     const lideres = Object.entries(AVISO.lideres).flatMap(([o, cs]) => cs.map(c => [o, c]));
     lista.innerHTML = lideres.map(([o, c]) => `<label style="display:flex;gap:6px;align-items:center;margin:2px 0;font-weight:400;">
         <input type="checkbox" value="${escAviso(c)}" ${marcados.has(c) ? 'checked' : ''}> ${escAviso(c)}
-        <span style="color:var(--text-3);">· ${escAviso(o)}</span></label>`).join('')
+        <span style="color:var(--text-3);">· ${escAviso(o)}${(AVISO.cco[o] || []).length ? ' · Cco ' + escAviso(AVISO.cco[o].join(', ')) : ''}</span></label>`).join('')
       || '<span style="color:var(--text-3);">Aún no hay líderes en config.json (bitacora.avisos.lideres).</span>';
     const defecto = AVISO.por_defecto.join(', ') || 'nadie';
     document.getElementById('avisoAnaliticaNota').textContent = porOp
