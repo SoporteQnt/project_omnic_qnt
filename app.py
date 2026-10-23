@@ -7837,13 +7837,16 @@ def bitacora_programada():
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     if not cfg["activo"] or ahora.weekday() not in _im.leer_config_gmail(config)["dias"]:
         return
-    momento = {cfg["hora_inicio"]: "inicio", cfg["hora_actualizada"]: "actualizada"}.get(ahora.hour)
+    momento = "inicio" if ahora.hour == cfg["hora_inicio"] else (
+        "actualizada" if ahora.hour == cfg["hora_actualizada"] else None)
     if not momento:
         return
     try:
         hecho = _bi.correr(get_bigquery_client(), config, momento, ahora, prueba=False)
         log_task(f"📒 Bitácora de Analítica ({momento}) al {hecho['corte']}: {hecho['campanas']} campañas"
-                 + (f" · {hecho['error']}" if hecho["error"] else f" · enviada a {len(hecho['para'])} correo(s)"))
+                 + (" · hoja de Google actualizada" if hecho["hoja"] else "")
+                 + (f" · enviada a {len(hecho['para'])} correo(s)" if hecho["para"] else "")
+                 + (f" · {hecho['error']}" if hecho["error"] else ""))
     except Exception as e:
         logger.exception(f"Bitácora: no se pudo correr: {e}")
 
@@ -8772,11 +8775,20 @@ def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, fi
 
 
 def _ivr_archivo_base():
-    """(nombre, contenido) del Excel/CSV de registros que llegó en el form ("archivo"), o None."""
-    archivo = request.files.get("archivo")
-    if not archivo or not archivo.filename:
+    """[(nombre, contenido), ...] de los Excel/CSV de registros que llegaron en el form
+    ("archivo", uno o varios), o None."""
+    archivos = [(a.filename, a.read()) for a in request.files.getlist("archivo") if a and a.filename]
+    return archivos or None
+
+
+def _ivr_operaciones_archivo():
+    """Operación de cada Excel ("operacion_archivo", lista JSON en el orden de los archivos) en
+    "Varias campañas por operación"; None si no vino."""
+    try:
+        ops = json.loads(request.form.get("operacion_archivo") or "null")
+    except ValueError:
         return None
-    return archivo.filename, archivo.read()
+    return [str(o or "") for o in ops] if isinstance(ops, list) else None
 
 
 def _ivr_init_bq():
@@ -8843,7 +8855,7 @@ def ivr_validar():
     Valida la base y devuelve estadísticas, columnas y una fila de muestra.
     La base es un Excel/CSV (multipart, campo "archivo") o una consulta (JSON o form, "query").
     """
-    from ivr_validacion import leer_base_archivo
+    from ivr_validacion import COLUMNA_OPERACION_ARCHIVO, leer_bases_archivos
     from services.estaq_service import COLUMNA_CONTACTO
     archivo = _ivr_archivo_base()
     data = request.form if archivo or request.form else (request.get_json(silent=True) or {})
@@ -8860,11 +8872,12 @@ def ivr_validar():
 
     try:
         if archivo:
-            v = validar_registros_ivr(leer_base_archivo(*archivo), excluir_ya_cargados=excluir)
+            v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir)
         else:
             v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
         rows = v["rows"]
-        muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()}
+        muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()
+                   if k != COLUMNA_OPERACION_ARCHIVO}
         return jsonify({
             "por_operacion": _ivr_resumen_operaciones(v["registros"]),
             "success": True,
@@ -8877,7 +8890,7 @@ def ivr_validar():
             "lista_negra": v["lista_negra"],
             "a_enviar": v["a_enviar"],
             "telefono_col": v["telefono_col"],
-            "columnas": list(rows[0].keys()),
+            "columnas": [c for c in rows[0].keys() if c != COLUMNA_OPERACION_ARCHIVO],
             "muestra": muestra,
             "con_contacto": COLUMNA_CONTACTO in rows[0],
         })
@@ -8963,7 +8976,7 @@ def ivr_cargar():
       mapeo (JSON destino EstaQ -> columna de la base),
       AudioInicial / AudioIVR / AudioFinal (archivos .wav; Predictivo no lleva)
     """
-    from ivr_validacion import leer_base_archivo
+    from ivr_validacion import leer_bases_archivos
     from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO,
                                         construir_filas_estaq, preparar_campos_tipo)
 
@@ -9012,8 +9025,8 @@ def ivr_cargar():
     try:
         # 1. Base (Excel o consulta) + validación propia del IVR
         if archivo:
-            v = validar_registros_ivr(leer_base_archivo(*archivo), excluir_ya_cargados=excluir)
-            query = f"Excel: {archivo[0]}"  # el historial guarda de dónde salió la base
+            v = validar_registros_ivr(leer_bases_archivos(archivo), excluir_ya_cargados=excluir)
+            query = "Excel: " + ", ".join(n for n, _ in archivo)  # el historial guarda de dónde salió la base
         else:
             v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
         registros = v["registros"]
@@ -9087,8 +9100,8 @@ def _ivr_resumen_operaciones(registros):
     """[{clave, etiqueta, operacion, registros: n}] de la base validada para "Una campaña por
     operación"; None si la base no trae Operado_Por__c."""
     import informe_marcador as _im
-    from ivr_validacion import columna_operador, separar_por_operacion
-    if not registros or not columna_operador(registros[0].keys()):
+    from ivr_validacion import COLUMNA_OPERACION_ARCHIVO, columna_operador, separar_por_operacion
+    if not registros or not (columna_operador(registros[0].keys()) or COLUMNA_OPERACION_ARCHIVO in registros[0]):
         return None
     try:
         return [{**{k: g[k] for k in ("clave", "etiqueta", "operacion")}, "registros": len(g["registros"])}
@@ -9111,7 +9124,7 @@ def ivr_cargar_por_operacion():
     Un grupo que falla no frena a los demás: la respuesta trae el resultado de cada uno.
     """
     import informe_marcador as _im
-    from ivr_validacion import leer_base_archivo, nombre_por_operacion, separar_por_operacion
+    from ivr_validacion import leer_bases_archivos, nombre_por_operacion, separar_por_operacion
     from services.estaq_service import (EstaqClient, EstaqError, CAMPOS_AUDIO, PREFIJO_NOMBRE, TIPOS_MARCADO,
                                         construir_filas_estaq, preparar_campos_tipo)
 
@@ -9150,8 +9163,8 @@ def ivr_cargar_por_operacion():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
     try:
         if archivo:
-            v = validar_registros_ivr(leer_base_archivo(*archivo), excluir_ya_cargados=excluir)
-            query = f"Excel: {archivo[0]}"
+            v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir)
+            query = "Excel: " + ", ".join(n for n, _ in archivo)
         else:
             v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
         grupos = [g for g in separar_por_operacion(v["registros"], _im.operacion) if skills.get(g["clave"])]

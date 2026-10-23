@@ -118,14 +118,14 @@ def destinatarios(cfg: dict, operacion: str, elegidos: list = None) -> tuple:
     return ((encargado or cfg["para"]) if cfg["enviar_a_lideres"] else cfg["para"]), encargado
 
 
-def cco(cfg: dict, para: list) -> list:
-    """Copia oculta: los de bitacora.avisos.cco de cada operación cuyo líder está en para."""
+def cco(cfg: dict, para: list, operacion: str) -> list:
+    """Copia oculta: bitacora.avisos.cco de la operación de la campaña, si su líder está en para
+    (un líder de varias operaciones, p. ej. RBK y RECAUDO, solo lleva el Cco de la de la campaña)."""
+    op = (operacion or "").upper()
     en_para = {c.lower() for c in para or []}
-    salida = []
-    for op, lideres in cfg["lideres"].items():
-        if any(l.lower() in en_para for l in lideres):
-            salida += [c for c in cfg["cco"].get(op, []) if c.lower() not in en_para and c not in salida]
-    return salida
+    if not any(l.lower() in en_para for l in cfg["lideres"].get(op, [])):
+        return []
+    return [c for c in cfg["cco"].get(op, []) if c.lower() not in en_para]
 
 
 def texto_encargado(cfg: dict, operacion: str, encargado: list) -> str:
@@ -292,8 +292,8 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
     cols = [(i + 1, "Contacto__c") for i, d in enumerate(destinos) if d == DESTINO_CONTACTO] \
         + [(i + 1, d.replace("Telefono", "Teléfono")) for i, d in enumerate(destinos) if d.startswith("Telefono")]
     enviar_aviso(config.get("gmail") or {}, para, c, [t for _, t in cols],
-                 [[f[i] for i, _ in cols] for f in filas or []], cco(cfg, para))
-    n = len(para) + len(cco(cfg, para))
+                 [[f[i] for i, _ in cols] for f in filas or []], cco(cfg, para, c["operacion"]))
+    n = len(para) + len(cco(cfg, para, c["operacion"]))
     marcar(dia, {cid: f"{ahora:%H:%M} Omnic → {n} correo(s)"})
     return f"aviso de {c['nombre']} ({cid}) a {n} correo(s)"
 
@@ -372,8 +372,8 @@ def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros
             c = _campana_estaq(e, motivo, total)
             para, encargado = destinatarios(cfg, c["operacion"])
             c["encargado"] = texto_encargado(cfg, c["operacion"], encargado)
-            enviar_aviso(config.get("gmail") or {}, para, c, encabezados, filas, cco(cfg, para))
-            n = len(para) + len(cco(cfg, para))
+            enviar_aviso(config.get("gmail") or {}, para, c, encabezados, filas, cco(cfg, para, c["operacion"]))
+            n = len(para) + len(cco(cfg, para, c["operacion"]))
             marcar(dia, {cid: f"{ahora:%H:%M} EstaQ ({len(filas)} clientes) → {n} correo(s)"})
             hecho["avisadas"].append(f"{e.get('nombre')} ({cid}, {len(filas)} clientes → {n} correo(s))")
         except Exception as exc:

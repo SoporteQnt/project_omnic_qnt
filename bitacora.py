@@ -7,7 +7,10 @@ aviso_campanas.PATRON_ANALITICA). Una fila por fecha_corte (día del marcador) �
 
   Identificación   fecha_corte, operación y operador (mayoría de Operado_Por__c de sus
                    clientes en el intradía de hoy), CodCampanna, nombre y tipo.
-  Base e intentos  Base = clientes únicos cargados; Toma = registros que el marcador tomó
+  Base e intentos  Base = total de registros de la campaña en EstaQ (progreso "x / total"
+                   del listado; BigQuery solo trae los registros ya marcados, así que si EstaQ
+                   no la tiene se usan los clientes únicos de Campanas_Marcador). En los
+                   totales cada campaña cuenta una vez aunque marque varios días. Toma = registros que el marcador tomó
                    (todo menos "No Marcado"/"Pendiente Marcar"); Intentos = marcaciones
                    (conteo_llamadas); Gestión M = registros que pasaron a un asesor
                    ("Predictivo - Contesto Agente"); IVR = marcaciones de campañas IVR (Audio,
@@ -32,8 +35,11 @@ aviso_campanas.PATRON_ANALITICA). Una fila por fecha_corte (día del marcador) �
 
 Envíos (job bitacora_campanas, minuto 15, con bitacora.activo, días de la sección gmail):
   - hora_inicio (7): "inicio de jornada", el mes hasta ayer (el lunes, hasta el sábado).
-  - hora_actualizada (18): "bitácora actualizada", el mes hasta hoy, con la jornada de hoy.
-Correo HTML + Excel (Bitácora agrupada fecha → operador → campaña, Por operación, Por día) a bitacora.para.
+  - hora_actualizada (18; null = no se envía): el mes hasta hoy, con la jornada de hoy.
+Excel (Bitácora agrupada fecha → operador → campaña, Por operación, Por día). Con
+bitacora.hoja (enlace de una hoja de Google compartida como Editor con la cuenta de servicio)
+se reemplaza el contenido de esa hoja: siempre el mismo archivo y el mismo enlace (jtortiz,
+23/10/2026). Correo HTML + Excel a bitacora.para solo si bitacora.correo (por defecto: sin hoja).
 
 Sin Flask: el cliente de BigQuery llega como parámetro. Prueba desde la consola (solo a
 bitacora.correo_prueba):
@@ -59,10 +65,25 @@ MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto
          "noviembre", "diciembre"]
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 
-SUMABLES = ["base", "toma", "intentos", "gestion_m", "ivr", "robot", "sms", "wsp", "tipificacion", "contactos",
+SUMABLES = ["base", "toma", "contestado", "intentos", "gestion_m", "ivr", "robot", "sms", "wsp", "tipificacion", "contactos",
             "localizacion", "cierre", "valor_acuerdos", "recaudo", "cierre_7d", "recaudo_7d"]
 PESOS = {"valor_acuerdos", "recaudo", "recaudo_7d"}
-PORCENTAJES = {"pct_contacto_base", "pct_contacto_gestion"}
+PORCENTAJES = {"pct_contestado", "pct_contacto_base", "pct_contacto_gestion"}
+# Como el "Resumen de la marcación" de EstaQ (jtortiz, 23/10/2026): Procesado = registros con
+# al menos una llamada que quedan "Pendiente Marcar Telefono 2/3" (ya se marcaron); los que el
+# marcador vuelve a "No Marcado" para otra vuelta siguen pendientes, aunque ya tengan llamadas;
+# No contestado = último resultado máquina, no contestó, desconectado, ocupado o remarcar;
+# Contestado = procesado − no contestado (EstaQ cuenta ahí todo lo demás: campaña 174931,
+# 323 = 316 agente + 4 cola + 3 sin procesar; 174936 suma 4 "Pendiente Marcar Telefono N");
+# No marcado = total registros − procesado; Contactabilidad = contestado ÷ procesado.
+NO_CONTESTA = ["Maquina Contestadora", "Marcado, no contestado", "Desconectado", "Ocupado", "Remarcar"]
+DERIVADAS = {"no_contestado", "no_marcado"}
+_PROCESADO = ("(NOT STARTS_WITH(resultado, 'No Marcado') AND (intentos > 0 "
+              "OR NOT STARTS_WITH(resultado, 'Pendiente Marcar')))")
+
+
+def _no_contesta_sql() -> str:
+    return ", ".join(f"'{r}'" for r in NO_CONTESTA)
 
 # ─── Consulta ────────────────────────────────────────────────────────────────
 
@@ -170,7 +191,8 @@ registro AS (   -- un registro (cliente × teléfono) por día y campaña; si vi
 ),
 camp AS (
   SELECT dia, id, ANY_VALUE(nombre) AS nombre, ANY_VALUE(tipo) AS tipo, COUNT(DISTINCT c) AS base,
-         COUNTIF(NOT REGEXP_CONTAINS(resultado, r'^(No Marcado|Pendiente Marcar)')) AS toma,
+         COUNTIF({_PROCESADO}) AS toma,
+         COUNTIF({_PROCESADO} AND resultado NOT IN ({_no_contesta_sql()})) AS contestado,
          SUM(intentos) AS intentos,
          COUNTIF(resultado = 'Predictivo - Contesto Agente') AS gestion_m,
          SUM(IF(tipo IN ('Audio', 'Cola', 'ColaOpcion'), intentos, 0)) AS ivr
@@ -191,7 +213,7 @@ k AS (
 )
 SELECT c.dia AS fecha_corte, c.id AS campana, c.nombre, c.tipo,
        APPROX_TOP_COUNT(h.operador, 1)[SAFE_OFFSET(0)].value AS operador,
-       c.base, c.toma, c.intentos, c.gestion_m, c.ivr,
+       c.base, c.toma, c.contestado, c.intentos, c.gestion_m, c.ivr,
        IFNULL(SUM(r.n), 0) AS robot, IFNULL(SUM(s.n), 0) AS sms, IFNULL(SUM(w.n), 0) AS wsp,
        SUM(p.tip) AS tipificacion, COUNTIF(p.contacto) AS contactos,
        COUNTIF(p.es_titular AND an.loc = 'NO_LOCALIZADO') AS localizacion,
@@ -206,7 +228,7 @@ LEFT JOIN robot r ON r.c = p.c AND r.dia = p.dia
 LEFT JOIN sms s ON s.c = p.c AND s.dia = p.dia
 LEFT JOIN wsp w ON w.c = p.c AND w.dia = p.dia
 LEFT JOIN k ON k.dia = c.dia AND k.id = c.id
-GROUP BY c.dia, c.id, c.nombre, c.tipo, c.base, c.toma, c.intentos, c.gestion_m, c.ivr
+GROUP BY c.dia, c.id, c.nombre, c.tipo, c.base, c.toma, c.contestado, c.intentos, c.gestion_m, c.ivr
 ORDER BY c.dia, c.id
 """
 
@@ -220,6 +242,10 @@ def completar(f: dict) -> dict:
     import informe_marcador as im
     if "operador" in f and "operacion" not in f:
         f["operacion"] = im.operacion(f.get("operador") or "") if f.get("operador") else "OTROS"
+    toma, base, contestado = f.get("toma"), f.get("base"), f.get("contestado")
+    f["no_contestado"] = None if toma is None or contestado is None else max(toma - contestado, 0)
+    f["no_marcado"] = None if base is None or toma is None else max(base - toma, 0)
+    f["pct_contestado"] = _pct(contestado or 0, toma)
     f["pct_contacto_base"] = _pct(f["contactos"], f["base"])
     f["pct_contacto_gestion"] = _pct(f["contactos"], f["intentos"])
     return f
@@ -259,9 +285,11 @@ def creadores(desde: date, hasta: date, leer=_leer_estaq) -> dict:
     ini = desde - timedelta(days=7)
     try:
         d = json.loads(ARCHIVO_CREADORES.read_text(encoding="utf-8"))
-        leido = (date.fromisoformat(d["desde"]), date.fromisoformat(d["hasta"]))
+        # Sin "totales" (caché de antes del 23/10/2026): se vuelve a leer todo una vez.
+        leido = (date.fromisoformat(d["desde"]), date.fromisoformat(d["hasta"])) if "totales" in d else None
     except (OSError, ValueError, KeyError):
         d, leido = {"campanas": {}}, None
+    d.setdefault("totales", {})
     rangos = [(ini, hasta)] if not leido else (
         ([(ini, leido[0] - timedelta(days=1))] if ini < leido[0] else [])
         + ([(max(leido[1], ini), hasta)] if hasta >= leido[1] else []))
@@ -269,12 +297,23 @@ def creadores(desde: date, hasta: date, leer=_leer_estaq) -> dict:
         for e in leer(a, b):
             if e.get("id"):
                 d["campanas"][str(e["id"])] = e.get("creador") or ""
+                if e.get("progreso") and e["progreso"][1]:
+                    d["totales"][str(e["id"])] = e["progreso"][1]
     if rangos:
         d["desde"] = min(ini, leido[0]).isoformat() if leido else ini.isoformat()
         d["hasta"] = max(hasta, leido[1]).isoformat() if leido else hasta.isoformat()
         ARCHIVO_CREADORES.parent.mkdir(parents=True, exist_ok=True)
         ARCHIVO_CREADORES.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     return d["campanas"]
+
+
+def totales_estaq() -> dict:
+    """{campaña: total de registros en EstaQ} de la caché que llena creadores()."""
+    import json
+    try:
+        return json.loads(ARCHIVO_CREADORES.read_text(encoding="utf-8")).get("totales") or {}
+    except (OSError, ValueError):
+        return {}
 
 
 def obtener(client, corte: date, ahora: datetime, refrescar: bool = False, usuarios: list = None,
@@ -306,12 +345,15 @@ def obtener(client, corte: date, ahora: datetime, refrescar: bool = False, usuar
         bigquery.ArrayQueryParameter("ids", "STRING", ids),
     ])
     hasta = _ultimo_dia_fuentes(client, desde, tablas_sms[0])
+    registros = totales_estaq()
     filas = []
     for r in client.query(sql_bitacora(intradia_ant, tablas_sms), job_config=cfg).result():
         f = dict(r.items())
         f["fecha_corte"] = f["fecha_corte"].isoformat()
         for k in SUMABLES:
             f[k] = float(f[k] or 0) if k in PESOS else int(f[k] or 0)
+        if registros.get(str(f["campana"])):   # base = toda la campaña en EstaQ, no solo lo ya marcado
+            f["base"] = int(registros[str(f["campana"])])
         for k in FUENTES_CON_ATRASO:   # día que la fuente aún no trae: sin dato (None), no cero
             if not hasta[k] or f["fecha_corte"] > hasta[k]:
                 f[k] = None
@@ -327,6 +369,12 @@ def obtener(client, corte: date, ahora: datetime, refrescar: bool = False, usuar
 def total(filas: list, **extra) -> dict:
     # Sin dato en todas las filas → sin dato; si no, la suma de las que tienen dato.
     t = {k: (None if filas and all(f[k] is None for f in filas) else sum(f[k] or 0 for f in filas)) for k in SUMABLES}
+    # La base es de la campaña: si marca varios días, cuenta una sola vez (la mayor).
+    bases = {}
+    for f in filas:
+        bases[f["campana"]] = max(bases.get(f["campana"], 0), f["base"] or 0)
+    if t["base"] is not None:
+        t["base"] = sum(bases.values())
     t.update(campanas=len({f["campana"] for f in filas}), **extra)
     return completar(t)
 
@@ -344,7 +392,7 @@ def resumen(filas: list, corte: date, ahora: datetime) -> dict:
             "mes": f"{MESES[corte.month - 1]} {corte.year}", "total": total(filas),
             "por_operacion": agrupar(filas, "operacion"), "por_dia": agrupar(filas, "fecha_corte"),
             "jornada": hoy, "total_jornada": total(hoy) if hoy else None,
-            "generado": ahora.strftime("%d/%m/%Y %H:%M"), "datos_hasta": nota_fuentes(corte)}
+            "generado": ahora.strftime("%d/%m/%Y %H:%M")}   # sin columnas Robot/SMS ya no va la nota de atraso
 
 
 def nota_fuentes(corte: date) -> str:
@@ -362,7 +410,8 @@ def nota_fuentes(corte: date) -> str:
 # plegables (+/−) y filtros en el encabezado. Los porcentajes van como fracción con formato %.
 # Títulos cortos para quien no conoce el proceso (jtortiz, 22/10/2026); los mismos en el correo y la página.
 TITULO = {
-    "base": "Clientes", "toma": "Marcados", "intentos": "Llamadas", "gestion_m": "Con asesor", "ivr": "IVR",
+    "base": "Total registros", "toma": "Procesado", "contestado": "Contestado", "no_contestado": "No contestado",
+    "no_marcado": "No marcado", "pct_contestado": "Contactabilidad", "intentos": "Llamadas", "gestion_m": "Con asesor", "ivr": "IVR",
     "robot": "Robot", "sms": "SMS", "wsp": "WhatsApp", "tipificacion": "Gestiones", "contactos": "Contactados",
     "localizacion": "Nuevos localizados", "cierre": "Acuerdos", "recaudo": "Recaudo", "cierre_7d": "Acuerdos 7 días",
     "recaudo_7d": "Recaudo 7 días", "pct_contacto_base": "% contactados", "pct_contacto_gestion": "% contacto por llamada",
@@ -370,16 +419,17 @@ TITULO = {
 COLUMNAS_EXCEL = [
     ("fecha_corte", "Fecha", 12), ("operador", "Operador", 30), ("campana", "ID campaña", 12),
     ("nombre", "Campaña", 44)] + [(k, TITULO[k], a) for k, a in [
-        ("base", 11), ("toma", 10), ("intentos", 10), ("gestion_m", 10), ("ivr", 9), ("robot", 9), ("sms", 9),
-        ("wsp", 10), ("tipificacion", 11), ("contactos", 12), ("localizacion", 12), ("cierre", 10), ("recaudo", 13),
+        ("base", 11), ("toma", 10), ("contestado", 11), ("no_contestado", 11), ("no_marcado", 10),
+        ("pct_contestado", 13), ("intentos", 10), ("gestion_m", 10), ("tipificacion", 11), ("contactos", 12), ("localizacion", 12), ("cierre", 10), ("recaudo", 13),
         ("cierre_7d", 10), ("recaudo_7d", 13), ("pct_contacto_base", 12), ("pct_contacto_gestion", 13)]]
 AZUL_OSCURO, AZUL_OMNIC, AZUL_DIA, GRIS_OPERADOR = "1F2D4D", "007FBC", "E3EEF7", "F4F6F9"
 GRIS_LINEA, GRIS_TEXTO, TEXTO = "E4E7EC", "667085", "101828"
 FUENTE = "Calibri"
 # Bloques de columnas (franja sobre los títulos): (título, primera clave, última clave).
-BLOQUES = [("Campaña", "fecha_corte", "nombre"), ("Base", "base", "intentos"), ("Canales", "gestion_m", "wsp"),
+# IVR, Robot, SMS y WhatsApp ya no se muestran (jtortiz, 23/10/2026): la consulta aún los trae.
+BLOQUES = [("Campaña", "fecha_corte", "nombre"), ("Marcación", "base", "gestion_m"),
            ("Resultado", "tipificacion", "recaudo_7d"), ("Efectividad", "pct_contacto_base", "pct_contacto_gestion")]
-COLOR_BLOQUE = {"Campaña": "D9E2EF", "Base": "DCEBF5", "Canales": "E4E9F7", "Resultado": "DDEFE7", "Efectividad": "F6ECD9"}
+COLOR_BLOQUE = {"Campaña": "D9E2EF", "Marcación": "DCEBF5", "Canales": "E4E9F7", "Resultado": "DDEFE7", "Efectividad": "F6ECD9"}
 FORMATO_NUM = "#,##0"          # un cero real se ve como 0; sin dato se escribe "sin dato"
 FORMATO_PLATA = "\"$\" #,##0"
 FORMATO_PCT = "0.0%"
@@ -399,7 +449,7 @@ def _valor_excel(k, v):
 
 def _formato_de(k: str) -> str:
     return (FORMATO_PCT if k in PORCENTAJES else FORMATO_PLATA if k in PLATA else "dd/mm/yyyy" if k == "fecha_corte"
-            else FORMATO_NUM if k in SUMABLES else None)
+            else FORMATO_NUM if k in SUMABLES or k in DERIVADAS else None)
 
 
 def _titulo(ws, titulo: str, subtitulo: str, columnas: int):
@@ -526,7 +576,7 @@ def excel_bitacora(filas: list, r: dict) -> bytes:
     ws = wb.active
     ws.title = "Bitácora"
     _hoja_agrupada(ws, filas, r)
-    claves = [k for k, _, _ in COLUMNAS_EXCEL if k in SUMABLES or k in PORCENTAJES]
+    claves = [k for k, _, _ in COLUMNAS_EXCEL if k in SUMABLES or k in PORCENTAJES or k in DERIVADAS]
     titulos = {k: t for k, t, _ in COLUMNAS_EXCEL}
     periodo = f"Del 1 al {date.fromisoformat(r['corte']):%d/%m/%Y} · acumulado del mes"
     for nombre, lista, primera, clave in (("Por operación", r["por_operacion"], "Operación", "etiqueta"),
@@ -579,10 +629,11 @@ def _fecha(iso: str) -> str:
 
 
 def _franja(t: dict) -> str:
-    celdas = [("Clientes", _n(t["base"]), f"{_n(t['campanas'])} campañas"),
-              ("Marcados", _n(t["toma"]), f"{_n(t['intentos'])} llamadas"),
+    celdas = [("Total registros", _n(t["base"]), f"{_n(t['campanas'])} campañas"),
+              ("Procesado", _n(t["toma"]), f"{_n(t['no_marcado'])} sin marcar"),
+              ("Contestado", _n(t["contestado"]), f"{_p(t['pct_contestado'])} contactabilidad"),
               ("Gestiones", _n(t["tipificacion"]), f"{_n(t['gestion_m'])} con asesor"),
-              ("Contactados", _n(t["contactos"]), f"{_p(t['pct_contacto_base'])} de los clientes"),
+              ("Contactados", _n(t["contactos"]), f"{_p(t['pct_contacto_base'])} de los registros"),
               ("Nuevos localizados", _n(t["localizacion"]), "no estaban localizados"),
               ("Acuerdos", _n(t["cierre"]), f"{_n(t['cierre_7d'])} en 7 días"),
               ("Recaudo", _plata(t["recaudo"]), f"{_plata(t['recaudo_7d'])} en 7 días")]
@@ -592,7 +643,7 @@ def _franja(t: dict) -> str:
 
 
 TABLA = [("Campañas", "campanas", _n)] + [(TITULO[k], k, fn) for k, fn in [
-    ("base", _n), ("intentos", _n), ("tipificacion", _n), ("contactos", _n), ("pct_contacto_base", _p),
+    ("base", _n), ("toma", _n), ("contestado", _n), ("pct_contestado", _p), ("tipificacion", _n), ("contactos", _n), ("pct_contacto_base", _p),
     ("pct_contacto_gestion", _p), ("localizacion", _n), ("cierre", _n), ("recaudo", _plata)]]
 
 
@@ -605,7 +656,7 @@ def _tabla(primera: str, grupos: list, tot: dict, etiqueta=lambda g: g["clave"])
 
 def _tabla_jornada(filas: list, tot: dict) -> str:
     cols = [(TITULO[k], k, fn) for k, fn in [
-        ("base", _n), ("toma", _n), ("intentos", _n), ("gestion_m", _n), ("contactos", _n), ("pct_contacto_base", _p),
+        ("base", _n), ("toma", _n), ("contestado", _n), ("pct_contestado", _p), ("gestion_m", _n), ("contactos", _n), ("pct_contacto_base", _p),
         ("pct_contacto_gestion", _p), ("cierre", _n)]]
     cab = ("<tr><th class='l'>Campaña</th><th class='l'>Operación</th>"
            + "".join(f"<th>{escape(t)}</th>" for t, _, _ in cols) + "</tr>")
@@ -657,14 +708,46 @@ def texto_bitacora(r: dict, momento: str) -> str:
 # ─── Envío ───────────────────────────────────────────────────────────────────
 
 def leer_config(config: dict) -> dict:
-    """Sección "bitacora" de config.json: activo, para, correo_prueba, hora_inicio, hora_actualizada."""
+    """Sección "bitacora" de config.json: activo, para, correo_prueba, hora_inicio, hora_actualizada
+    (null = no se envía), hoja (enlace de la hoja de Google que se reemplaza) y correo."""
     b = dict((config or {}).get("bitacora") or {})
     b["activo"] = bool(b.get("activo"))
     b["para"] = [c.strip() for c in b.get("para") or [] if str(c).strip()]
     b["correo_prueba"] = (b.get("correo_prueba") or "").strip()
     b["hora_inicio"] = int(b.get("hora_inicio", 7))
-    b["hora_actualizada"] = int(b.get("hora_actualizada", 18))
+    b["hora_actualizada"] = None if b.get("hora_actualizada", 18) is None else int(b.get("hora_actualizada", 18))
+    b["hoja"] = (b.get("hoja") or "").strip()
+    b["correo"] = bool(b.get("correo", not b["hoja"]))
     return b
+
+
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
+
+
+def id_archivo(enlace: str) -> str:
+    """ID del enlace de Google Sheets/Drive (…/d/<id>/…) o el ID solo."""
+    m = re.search(r"/d/([\w-]+)", enlace or "")
+    return m.group(1) if m else (enlace or "").strip()
+
+
+def publicar_hoja(enlace: str, contenido: bytes) -> str:
+    """Reemplaza el contenido de la hoja de Google con el Excel (Drive convierte el .xlsx y
+    conserva el ID, el enlace y a quién está compartida). Devuelve el enlace."""
+    from pathlib import Path
+    from google.oauth2 import service_account
+    from google.auth.transport.requests import AuthorizedSession
+    clave = Path(__file__).resolve().parent / "config" / "google_key.json"
+    sesion = AuthorizedSession(service_account.Credentials.from_service_account_file(str(clave), scopes=[DRIVE_SCOPE]))
+    fid = id_archivo(enlace)
+    r = sesion.patch(f"https://www.googleapis.com/upload/drive/v3/files/{fid}",
+                     params={"uploadType": "media", "supportsAllDrives": "true", "fields": "id,name,webViewLink"},
+                     headers={"Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+                     data=contenido, timeout=180)
+    if r.status_code == 404:
+        raise ValueError("No se encontró la hoja: compártela como Editor con la cuenta de servicio de config/google_key.json")
+    if r.status_code != 200:
+        raise ValueError(f"Drive respondió {r.status_code}: {r.text[:300]}")
+    return r.json().get("webViewLink") or enlace
 
 
 def corte_de(momento: str, hoy: date) -> date:
@@ -683,18 +766,26 @@ def correr(client, config: dict, momento: str, ahora: datetime, *, prueba: bool,
     import aviso_campanas as av
     filas = obtener(client, corte, ahora, refrescar=True, usuarios=av.leer_config(config)["usuarios"])
     r = resumen(filas, corte, ahora)
-    para = [cfg["correo_prueba"]] if prueba else cfg["para"]
+    para = [c for c in ([cfg["correo_prueba"]] if prueba else (cfg["para"] if cfg["correo"] else [])) if c]
     hecho = {"momento": momento, "corte": r["corte"], "filas": len(filas), "campanas": r["total"]["campanas"],
-             "para": para, "error": None}
-    if not [p for p in para if p]:
-        hecho["error"] = "No hay destinatarios: falta bitacora.para (o bitacora.correo_prueba en la prueba)"
-        return hecho
-    try:
-        im._enviar(config.get("gmail") or {}, para, asunto(r, momento), "(PRUEBA)" if prueba else "",
-                   texto_bitacora(r, momento), html_bitacora(r, momento), excel_bitacora(filas, r),
-                   f"bitacora_analitica_{r['corte']}.xlsx")
-    except Exception as e:
-        hecho["error"] = f"Correo: {e}"
+             "para": para, "hoja": None, "error": None}
+    excel = excel_bitacora(filas, r)
+    errores = []
+    if cfg["hoja"] and not prueba:   # siempre el mismo archivo: se reemplaza su contenido
+        try:
+            hecho["hoja"] = publicar_hoja(cfg["hoja"], excel)
+        except Exception as e:
+            errores.append(f"Hoja: {e}")
+    if not para and not (cfg["hoja"] and not prueba):
+        errores.append("No hay destinatarios: falta bitacora.hoja o bitacora.para (o bitacora.correo_prueba en la prueba)")
+    if para:
+        try:
+            im._enviar(config.get("gmail") or {}, para, asunto(r, momento), "(PRUEBA)" if prueba else "",
+                       texto_bitacora(r, momento), html_bitacora(r, momento), excel,
+                       f"bitacora_analitica_{r['corte']}.xlsx")
+        except Exception as e:
+            errores.append(f"Correo: {e}")
+    hecho["error"] = " · ".join(errores) or None
     return hecho
 
 
@@ -710,6 +801,7 @@ if __name__ == "__main__":
     p.add_argument("--excel", help="guarda el Excel en esta ruta")
     p.add_argument("--html", help="guarda el correo HTML en esta ruta")
     p.add_argument("--enviar-prueba", choices=["inicio", "actualizada"], help="envía solo a bitacora.correo_prueba")
+    p.add_argument("--publicar", choices=["inicio", "actualizada"], help="como el job: hoja de Google y/o correo")
     a = p.parse_args()
     import pytz
     from conexion_bigquery import get_bigquery_client
@@ -717,6 +809,10 @@ if __name__ == "__main__":
     config = json.loads((Path(__file__).resolve().parent / "config.json").read_text(encoding="utf-8"))
     cliente = get_bigquery_client()
     corte = datetime.strptime(a.corte, "%Y-%m-%d").date() if a.corte else None
+    if a.publicar:
+        print(json.dumps(correr(cliente, config, a.publicar, ahora, prueba=False, corte=corte),
+                         ensure_ascii=False, indent=1))
+        sys.exit(0)
     if a.enviar_prueba:
         print(json.dumps(correr(cliente, config, a.enviar_prueba, ahora, prueba=True, corte=corte),
                          ensure_ascii=False, indent=1))
