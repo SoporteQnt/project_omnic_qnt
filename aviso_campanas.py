@@ -13,10 +13,12 @@ Una campaña de RBK sin ANALÍTICA en el nombre, o con el nombre pero de otro us
 De dónde salen los clientes del Excel:
   - Cargada desde Omnic: los registros exactos que se subieron a EstaQ (lo que generó la
     consulta, ya filtrado). El correo sale apenas termina la carga (aviso_omnic).
-  - Creada directo en EstaQ: EstaQ no deja descargar su base, así que se toman de
-    SalesForce.Campanas_Marcador (BigQuery, ~30 min de atraso). Ahí la base llega a medida
-    que el marcador la reporta, por eso el correo espera a tener al menos COBERTURA_MINIMA
-    de la base o a que la campaña termine, y nunca sale vacío (revisar, cada 15 min).
+  - Creada directo en EstaQ: la base completa sale de la ventana "Ver Teléfonos" de EstaQ
+    (EstaqClient.registros_campana: Info 1 = Contacto__c y el teléfono principal; también los
+    registros aún no marcados). La revisión corre cada 5 min y envía cuando el total de
+    registros es el mismo en dos revisiones seguidas (la base terminó de subir): llega unos
+    5-10 min después de subirla. El Teléfono 2 sale de BigQuery (Campanas_Marcador) cuando ya
+    lo tiene; si ningún cliente lo tiene, la columna no va. Nunca sale vacío.
 
 A quién va (destinatarios): los correos marcados en Marcador › Enviar al cargarla; si no se
 marcó ninguno (o la campaña se creó directo en EstaQ), el líder de su operación
@@ -24,7 +26,7 @@ marcó ninguno (o la campaña se creó directo en EstaQ), el líder de su operac
 tiene líder, bitacora.avisos.para. El correo no dice cuándo se cargó.
 
 Cada campaña se avisa una sola vez (logs/avisos_campanas/enviados_<día>.json), sin importar la
-hora en que se suba: la revisión corre cada 15 min todos los días y mira las campañas de ayer
+hora en que se suba: la revisión corre cada 5 min todos los días y mira las campañas de ayer
 y de hoy. La consulta SQL nunca va en el correo ni en el Excel.
 
 Sin Flask: el cliente de BigQuery, el listado de EstaQ y la configuración llegan como
@@ -41,7 +43,6 @@ from html import escape
 from pathlib import Path
 
 CARPETA = Path(__file__).resolve().parent / "logs" / "avisos_campanas"
-COBERTURA_MINIMA = 0.9   # parte de la base que debe estar en BigQuery para avisar una campaña de EstaQ
 # Cualquier palabra que empiece por ANAL (ANAL, ANALI, ANALÍTICA, y errores como ANALITIA o
 # ANALOTICA, que sí aparecen en EstaQ) o la palabra ANA. El creador del equipo evita falsos positivos.
 PATRON_ANALITICA = re.compile(r"\bANAL|\bANA\b", re.IGNORECASE)
@@ -122,16 +123,6 @@ def motivo_analitica(nombre: str, creador: str, usuarios: list, omnic: bool = Fa
     return f"Nombre de Analítica, subida por {creador}" if es_de_analitica(creador, usuarios) else ""
 
 
-def lista_para_avisar(campana: dict, filas_bq: int) -> bool:
-    """Campaña de EstaQ: ¿ya hay suficientes clientes en BigQuery para avisarla?"""
-    total = (campana.get("progreso") or [0, 0])[1] or 0
-    if not total or not filas_bq:
-        return False   # sin base, o BigQuery aún no trae la campaña: nunca se avisa con el Excel vacío
-    # Sin envío por hora de cierre: salía tarde y con la base incompleta (jtortiz, 23/10/2026).
-    # EstaQ dice "Terminada" o "Terminada por fecha".
-    return filas_bq >= COBERTURA_MINIMA * total or str(campana.get("estado") or "").startswith("Terminada")
-
-
 # ─── Registro de lo avisado ──────────────────────────────────────────────────
 
 def _archivo(dia: date) -> Path:
@@ -144,6 +135,17 @@ def leer_enviados(dia: date) -> dict:
         return json.loads(_archivo(dia).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"sembrado": False, "ids": {}}
+
+
+def anotar_total(dia: date, campana_id: str, total: int) -> int:
+    """Guarda el total de registros visto en esta revisión y devuelve el de la anterior."""
+    datos = leer_enviados(dia)
+    vistos = datos.setdefault("vistos", {})
+    antes = vistos.get(campana_id)
+    vistos[campana_id] = total
+    CARPETA.mkdir(parents=True, exist_ok=True)
+    _archivo(dia).write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
+    return antes
 
 
 def marcar(dia: date, ids: dict, sembrado: bool = None) -> None:
@@ -264,25 +266,11 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
     return f"aviso de {c['nombre']} ({cid}) a {len(para)} correo(s)"
 
 
-# ─── 2. Campañas creadas directo en EstaQ: revisión periódica ────────────────
-
-def conteo_marcador(client, ids: list, dia: date) -> dict:
-    """{campana_id: filas en Campanas_Marcador} (partición del día y los 3 anteriores, ~0,04 GB)."""
-    from google.cloud import bigquery
-    if not ids:
-        return {}
-    # La tabla a veces trae cada registro repetido (idéntico): se cuenta sin repetir.
-    sql = (f"SELECT CodCampanna AS cid, COUNT(DISTINCT CONCAT(IFNULL(Info1, ''), '|', IFNULL(Telefono1, ''))) AS n "
-           f"FROM {TABLA_MARCADOR} "
-           "WHERE Fecha BETWEEN DATE_SUB(@dia, INTERVAL 3 DAY) AND @dia AND CodCampanna IN UNNEST(@ids) GROUP BY 1")
-    cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("dia", "DATE", dia),
-                                                    bigquery.ArrayQueryParameter("ids", "STRING", ids)])
-    return {r["cid"]: r["n"] for r in client.query(sql, job_config=cfg).result()}
-
+# ─── 2. Campañas creadas directo en EstaQ: revisión cada 5 min ───────────────
 
 def clientes_marcador(client, campana_id: str, dia: date) -> tuple:
     """(encabezados, filas) de la campaña en Campanas_Marcador (contacto y teléfonos), sin
-    registros repetidos; las columnas vacías las quita enviar_aviso."""
+    registros repetidos. Solo se usa para el Teléfono 2: la lista de EstaQ trae el principal."""
     from google.cloud import bigquery
     sql = (f"SELECT DISTINCT {', '.join(c for c, _ in COLUMNAS_MARCADOR)} FROM {TABLA_MARCADOR} "
            "WHERE Fecha BETWEEN DATE_SUB(@dia, INTERVAL 3 DAY) AND @dia AND CodCampanna = @cid ORDER BY 1")
@@ -292,22 +280,35 @@ def clientes_marcador(client, campana_id: str, dia: date) -> tuple:
     return [t for _, t in COLUMNAS_MARCADOR], filas
 
 
-def _campana_estaq(e: dict, motivo: str, ahora: datetime, filas_bq: int) -> dict:
-    total = (e.get("progreso") or [0, 0])[1] or 0
+def clientes_estaq(registros: list, telefono2: dict = None) -> tuple:
+    """Excel de una campaña con la base de EstaQ: Contacto__c (Info 1) y Teléfono 1, más el
+    Teléfono 2 que BigQuery ya tenga de ese cliente (telefono2 {contacto: teléfono})."""
+    telefono2 = telefono2 or {}
+    filas, vistos = [], set()
+    for r in registros:
+        cli, tel = (r.get("Info 1") or "").strip(), (r.get("Teléfono") or "").strip()
+        if not cli or (cli, tel) in vistos:
+            continue
+        vistos.add((cli, tel))
+        tel2 = telefono2.get(cli, "")
+        filas.append([cli, tel, tel2 if tel2 != tel else ""])
+    return ["Contacto__c", "Teléfono 1", "Teléfono 2"], filas
+
+
+def _campana_estaq(e: dict, motivo: str, total: int) -> dict:
     return {"campana_id": str(e["id"]), "nombre": e.get("nombre") or str(e["id"]),
             "operacion": operacion_por_nombre(e.get("nombre")), "tipo": e.get("tipo") or "",
             "horario": e.get("horario"), "destino": e.get("destino"), "cargado_por": e.get("creador") or "",
-            "disparador": "Directo en EstaQ", "motivo": motivo, "registros": total,
-            "cuando": f"{ahora:%d/%m/%Y}"}
+            "disparador": "Directo en EstaQ", "motivo": motivo, "registros": total}
 
 
-def revisar(client, config: dict, ahora: datetime, listado: list, solo: str = None) -> dict:
+def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros, solo: str = None) -> dict:
     """
-    Una revisión (cada 15 min, a toda hora y todos los días): del listado de EstaQ de ayer y
-    hoy (campanas_detalle), avisa las campañas de Analítica que todavía no se avisaron y ya
-    tienen sus clientes en BigQuery. Mira también ayer para no perder una campaña subida tarde
-    que BigQuery trae al día siguiente. solo = un ID para avisarlo ya (prueba), aunque ya se
-    haya avisado.
+    Una revisión (cada 5 min, a toda hora y todos los días): del listado de EstaQ de ayer y hoy
+    (campanas_detalle), avisa las campañas de Analítica que aún no se avisaron, con su base
+    leída de EstaQ (leer_registros(id) = EstaqClient.registros_campana). Para no enviar una
+    base a medio subir, espera a que el total de registros sea el mismo en dos revisiones
+    seguidas (unos 5 min). solo = un ID para avisarlo ya (prueba), aunque ya se haya avisado.
     """
     cfg = leer_config(config)
     dia = ahora.date()
@@ -317,23 +318,26 @@ def revisar(client, config: dict, ahora: datetime, listado: list, solo: str = No
         hecho["errores"].append("Falta bitacora.avisos.para (a quién enviar)")
         return hecho
     avisadas = set(leer_enviados(dia)["ids"]) | set(leer_enviados(dia - timedelta(days=1))["ids"])
-    candidatas = {}
     for e in listado or []:
-        if e.get("inicio") not in dias or e.get("tipo") == "Agente":
-            continue
         cid = str(e.get("id") or "")
+        if not cid or e.get("inicio") not in dias or e.get("tipo") == "Agente":
+            continue
         motivo = motivo_analitica(e.get("nombre"), e.get("creador"), cfg["usuarios"])
-        if cid and motivo and (cid == solo if solo else cid not in avisadas):
-            candidatas[cid] = (e, motivo)
-    conteos = conteo_marcador(client, list(candidatas), dia)
-    for cid, (e, motivo) in candidatas.items():
-        n = conteos.get(cid, 0)
-        if not solo and not lista_para_avisar(e, n):
-            hecho["esperando"].append(f"{e.get('nombre')} ({_n(n)} de {_n((e.get('progreso') or [0, 0])[1])})")
+        if not motivo or (cid != solo if solo else cid in avisadas):
+            continue
+        total = (e.get("progreso") or [0, 0])[1] or 0
+        antes = anotar_total(dia, cid, total)
+        if not total or (not solo and antes != total):
+            hecho["esperando"].append(f"{e.get('nombre')} ({'sin registros' if not total else f'base subiendo: {_n(total)}'})")
             continue
         try:
-            encabezados, filas = clientes_marcador(client, cid, dia)
-            c = _campana_estaq(e, motivo, ahora, n)
+            encabezados, filas_bq = clientes_marcador(client, cid, dia)
+            telefono2 = {f[0]: str(f[2] or "").strip() for f in filas_bq if f[0] and str(f[2] or "").strip()}
+            encabezados, filas = clientes_estaq(leer_registros(cid), telefono2)
+            if not filas:
+                hecho["esperando"].append(f"{e.get('nombre')} (EstaQ no devolvió registros)")
+                continue
+            c = _campana_estaq(e, motivo, total)
             para, encargado = destinatarios(cfg, c["operacion"])
             c["encargado"] = "" if cfg["enviar_a_lideres"] else ", ".join(encargado)
             enviar_aviso(config.get("gmail") or {}, para, c, encabezados, filas)
@@ -367,4 +371,6 @@ if __name__ == "__main__":
             if m and e.get("inicio") == ahora.date().isoformat() and e.get("tipo") != "Agente":
                 print(f"{e['id']}  {e.get('estado', ''):<13} {e.get('creador', ''):<18} {m:<22} {e.get('nombre')}")
         sys.exit(0)
-    print(json.dumps(revisar(get_bigquery_client(), config, ahora, listado, solo=a.campana), ensure_ascii=False, indent=1))
+    cliente_estaq = EstaqClient()
+    print(json.dumps(revisar(get_bigquery_client(), config, ahora, listado, cliente_estaq.registros_campana,
+                             solo=a.campana), ensure_ascii=False, indent=1))

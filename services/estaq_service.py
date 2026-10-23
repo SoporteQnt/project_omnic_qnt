@@ -608,6 +608,31 @@ class EstaqClient:
         m = re.search(r"Total registros\s*(\d[\d.,]*)", _texto_plano(r.text))
         return int(re.sub(r"\D", "", m.group(1))) if m else None
 
+    def registros_campana(self, campana_id: str, por_pagina: int = 1000) -> list:
+        """
+        Registros cargados en la campaña, de la ventana "Ver Teléfonos" de EstaQ (solo lectura):
+        [{"CodCliente", "NombreCliente", "Teléfono", "Estado", "# Llamadas", "Agente",
+        "Últ. Modific.", "Info 1", ...}]. Trae todos, también los que aún no se marcan
+        (4.565 en ~9 s). El teléfono es el principal (Teléfono 1).
+        """
+        self._asegurar_login()
+        registros, encabezados = [], None
+        for pagina in range(1, 500):
+            r = self.session.get(self._url(f"Campanna_Telefonos_Modal.php?Campanna={campana_id}&Registro=1&Modal=1"
+                                           f"&perPage={por_pagina}&page={pagina}"), timeout=300)
+            tabla = next((t for t in re.findall(r"<table[^>]*>(.*?)</table>", decodificar_pagina(r.content), re.S | re.I)
+                          if "CodCliente" in t), None)
+            if not tabla:
+                break
+            filas = re.findall(r"<tr[^>]*>(.*?)</tr>", tabla, re.S | re.I)
+            encabezados = encabezados or [_texto_plano(x) for x in re.findall(r"<th[^>]*>(.*?)</th>", filas[0], re.S | re.I)]
+            nuevas = [[_texto_plano(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", f, re.S | re.I)] for f in filas[1:]]
+            nuevas = [dict(zip(encabezados, f)) for f in nuevas if f]
+            registros += nuevas
+            if len(nuevas) < por_pagina:
+                break
+        return registros
+
     # ------------------------------------------- listado completo y acciones
     def campanas_detalle(self, desde: str = None, hasta: str = None, estado: str = "") -> list:
         """
