@@ -7844,9 +7844,10 @@ scheduler.add_job(
 
 
 def avisos_campanas_programado():
-    """Cada 5 min, a toda hora y todos los días, con bitacora.avisos.activo: avisa por correo
-    las campañas de Analítica de ayer y hoy creadas directo en EstaQ, con su base leída de
-    EstaQ apenas termina de subir (las cargadas desde Omnic se avisan al cargarlas)."""
+    """Cada minuto, a toda hora y todos los días, con bitacora.avisos.activo: avisa por correo
+    las campañas de Analítica creadas directo en EstaQ con su base leída de EstaQ apenas
+    termina de subir (~1-2 min; las cargadas desde Omnic se avisan al cargarlas). Cada minuto
+    lee el listado de hoy (GET, ~9 s); cada 10 min, el de ayer y hoy (subidas tarde)."""
     from modo_prueba import es_copia_prueba
     import backend as _be
     import aviso_campanas as _av
@@ -7860,8 +7861,8 @@ def avisos_campanas_programado():
     try:
         ayer, hoy = (ahora.date() - timedelta(days=1)).isoformat(), ahora.date().isoformat()
         estaq = EstaqClient()
-        hecho = _av.revisar(get_bigquery_client(), config, ahora, estaq.campanas_detalle(ayer, hoy),
-                            estaq.registros_campana)
+        listado = estaq.campanas_detalle(ayer, hoy) if ahora.minute % 10 == 0 else estaq.campanas_detalle()
+        hecho = _av.revisar(get_bigquery_client(), config, ahora, listado, estaq.registros_campana)
         if hecho["avisadas"] or hecho["errores"]:
             log_task(f"📧 Analítica: {len(hecho['avisadas'])} campaña(s) avisada(s)"
                      + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
@@ -7871,12 +7872,12 @@ def avisos_campanas_programado():
 
 scheduler.add_job(
     avisos_campanas_programado,
-    trigger=CronTrigger(minute="*/5", timezone=COLOMBIA_TZ),
+    trigger=CronTrigger(minute="*", timezone=COLOMBIA_TZ),
     id="avisos_campanas_analitica",
     replace_existing=True,
     max_instances=1,
     coalesce=True,
-    misfire_grace_time=600,
+    misfire_grace_time=50,
 )
 
 

@@ -15,9 +15,10 @@ De dónde salen los clientes del Excel:
     consulta, ya filtrado). El correo sale apenas termina la carga (aviso_omnic).
   - Creada directo en EstaQ: la base completa sale de la ventana "Ver Teléfonos" de EstaQ
     (EstaqClient.registros_campana: Info 1 = Contacto__c y el teléfono principal; también los
-    registros aún no marcados). La revisión corre cada 5 min y envía cuando el total de
-    registros es el mismo en dos revisiones seguidas (la base terminó de subir): llega unos
-    5-10 min después de subirla. El Teléfono 2 sale de BigQuery (Campanas_Marcador) cuando ya
+    registros aún no marcados; EstaQ no guarda el archivo subido). La revisión corre cada
+    minuto y envía cuando el total de registros es el mismo en dos revisiones seguidas (la
+    base terminó de subir): llega 1-2 min después de subirla. EstaQ no avisa cuando se sube
+    una campaña, por eso no puede ser al mismo segundo. El Teléfono 2 sale de BigQuery (Campanas_Marcador) cuando ya
     lo tiene; si ningún cliente lo tiene, la columna no va. Nunca sale vacío.
 
 A quién va (destinatarios): los correos marcados en Marcador › Enviar al cargarla; si no se
@@ -26,7 +27,7 @@ marcó ninguno (o la campaña se creó directo en EstaQ), el líder de su operac
 tiene líder, bitacora.avisos.para. El correo no dice cuándo se cargó.
 
 Cada campaña se avisa una sola vez (logs/avisos_campanas/enviados_<día>.json), sin importar la
-hora en que se suba: la revisión corre cada 5 min todos los días y mira las campañas de ayer
+hora en que se suba: la revisión corre cada minuto todos los días y mira las campañas de ayer
 y de hoy. La consulta SQL nunca va en el correo ni en el Excel.
 
 Sin Flask: el cliente de BigQuery, el listado de EstaQ y la configuración llegan como
@@ -273,7 +274,7 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
     return f"aviso de {c['nombre']} ({cid}) a {len(para)} correo(s)"
 
 
-# ─── 2. Campañas creadas directo en EstaQ: revisión cada 5 min ───────────────
+# ─── 2. Campañas creadas directo en EstaQ: revisión cada minuto ───────────────
 
 def clientes_marcador(client, campana_id: str, dia: date) -> tuple:
     """(encabezados, filas) de la campaña en Campanas_Marcador (contacto y teléfonos), sin
@@ -311,11 +312,11 @@ def _campana_estaq(e: dict, motivo: str, total: int) -> dict:
 
 def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros, solo: str = None) -> dict:
     """
-    Una revisión (cada 5 min, a toda hora y todos los días): del listado de EstaQ de ayer y hoy
+    Una revisión (cada minuto, a toda hora y todos los días): del listado de EstaQ de ayer y hoy
     (campanas_detalle), avisa las campañas de Analítica que aún no se avisaron, con su base
     leída de EstaQ (leer_registros(id) = EstaqClient.registros_campana). Para no enviar una
     base a medio subir, espera a que el total de registros sea el mismo en dos revisiones
-    seguidas (unos 5 min). solo = un ID para avisarlo ya (prueba), aunque ya se haya avisado.
+    seguidas (~1 min). solo = un ID para avisarlo ya (prueba), aunque ya se haya avisado.
     """
     cfg = leer_config(config)
     dia = ahora.date()
