@@ -21,9 +21,16 @@ import logging
 import math
 import os
 import re
+import threading
 from datetime import datetime
 
 import requests
+
+# EstaQ deja una sesión por usuario y Omnic entra siempre con el mismo (estaq.usuario): dos
+# logins a la vez se cortan entre sí ("Remote end closed connection", 23/10/2026). Todo lo que
+# entra a EstaQ desde Omnic (cargas, programaciones, En vivo, avisos y bitácora de Analítica)
+# toma este candado; las revisiones automáticas lo intentan sin esperar y se saltan el turno.
+SESION_UNICA = threading.Lock()
 
 logger = logging.getLogger(__name__)
 

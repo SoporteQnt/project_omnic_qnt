@@ -243,8 +243,9 @@ def _ultimo_dia_fuentes(client, desde: date, tabla_sms: str) -> dict:
 
 
 def _leer_estaq(desde: date, hasta: date) -> list:
-    from services.estaq_service import EstaqClient
-    return EstaqClient().campanas_detalle(desde.isoformat(), hasta.isoformat())
+    from services.estaq_service import EstaqClient, SESION_UNICA
+    with SESION_UNICA:   # no cortar una carga en curso (una sesión de EstaQ a la vez)
+        return EstaqClient().campanas_detalle(desde.isoformat(), hasta.isoformat())
 
 
 def creadores(desde: date, hasta: date, leer=_leer_estaq) -> dict:

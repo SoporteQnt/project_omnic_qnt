@@ -667,6 +667,22 @@ def _saludo_para_carga(saludo_id):
 # servidores y lo procesa (download_auto → bigquery_processor, que borra y vuelve
 # a subir el día en Embudos_Robot_Advanced). Corre en un hilo; una a la vez.
 import threading as _threading
+import functools as _functools
+
+# Una sola sesión de EstaQ a la vez: EstaQ deja una sesión por usuario y Omnic entra
+# siempre con el mismo (estaq.usuario). Si la revisión de avisos de Analítica inicia
+# sesión mientras se carga una campaña, EstaQ corta la carga ("Remote end closed
+# connection", 23/10/2026). Cargas, programaciones y acciones de En vivo esperan a que
+# termine la revisión; la revisión se salta el minuto si hay una de ellas en curso.
+from services.estaq_service import SESION_UNICA as _ESTAQ_EN_USO
+
+
+def _con_estaq_exclusivo(funcion):
+    @_functools.wraps(funcion)
+    def envoltura(*args, **kwargs):
+        with _ESTAQ_EN_USO:
+            return funcion(*args, **kwargs)
+    return envoltura
 
 _embudo_lock = _threading.Lock()
 _embudo_estado = {"corriendo": False, "inicio": None, "fin": None, "ok": None, "mensaje": ""}
@@ -7858,6 +7874,8 @@ def avisos_campanas_programado():
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     if not _av.leer_config(config)["activo"]:
         return
+    if not _ESTAQ_EN_USO.acquire(blocking=False):
+        return   # hay una carga o acción en EstaQ: no se le quita la sesión; se revisa el próximo minuto
     try:
         ayer, hoy = (ahora.date() - timedelta(days=1)).isoformat(), ahora.date().isoformat()
         estaq = EstaqClient()
@@ -7868,6 +7886,8 @@ def avisos_campanas_programado():
                      + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
     except Exception as e:
         logger.exception(f"Avisos de campañas de Analítica: no se pudo revisar: {e}")
+    finally:
+        _ESTAQ_EN_USO.release()
 
 
 scheduler.add_job(
@@ -8930,6 +8950,7 @@ def _ivr_crear_sin_registros(tipo_marcado, campos, audios, usuario):
 
 
 @app.route("/api/ivr/cargar", methods=["POST"])
+@_con_estaq_exclusivo
 def ivr_cargar():
     """
     Crea la campaña en EstaQ (o usa una existente), carga los registros del
@@ -9078,6 +9099,7 @@ def _ivr_resumen_operaciones(registros):
 
 
 @app.route("/api/ivr/cargar-por-operacion", methods=["POST"])
+@_con_estaq_exclusivo
 def ivr_cargar_por_operacion():
     """
     Una campaña nueva por operación con una sola consulta (o Excel): la base se valida
@@ -9535,6 +9557,7 @@ def _ivr_audios_de_programacion(campos):
     return audios
 
 
+@_con_estaq_exclusivo
 def ejecutar_programacion_ivr(prog_id):
     """Ejecuta una programación IVR (lo llama el job ivr_programado_<id>)."""
     from database import ProgramacionIvr
@@ -9944,6 +9967,7 @@ def ivr_campanas_estaq_pagina():
 
 
 @app.route("/api/ivr/estaq/campanas", methods=["GET"])
+@_con_estaq_exclusivo
 def ivr_estaq_campanas():
     """Listado de EstaQ con detalle; marca las campañas creadas desde el aplicativo."""
     from database import IvrCargue
@@ -10159,6 +10183,7 @@ def ivr_estaq_campana_positivos(campana_id):
 
 
 @app.route("/api/ivr/estaq/campanas/<campana_id>/accion", methods=["POST"])
+@_con_estaq_exclusivo
 def ivr_estaq_campana_accion(campana_id):
     """
     JSON: accion (subir / bajar / pausa / borrar), cantidad (líneas a subir o bajar,
