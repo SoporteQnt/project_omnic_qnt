@@ -128,7 +128,8 @@ def lista_para_avisar(campana: dict, filas_bq: int) -> bool:
     if not total or not filas_bq:
         return False   # sin base, o BigQuery aún no trae la campaña: nunca se avisa con el Excel vacío
     # Sin envío por hora de cierre: salía tarde y con la base incompleta (jtortiz, 23/10/2026).
-    return filas_bq >= COBERTURA_MINIMA * total or campana.get("estado") == "Terminada"
+    # EstaQ dice "Terminada" o "Terminada por fecha".
+    return filas_bq >= COBERTURA_MINIMA * total or str(campana.get("estado") or "").startswith("Terminada")
 
 
 # ─── Registro de lo avisado ──────────────────────────────────────────────────
