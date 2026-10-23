@@ -101,8 +101,15 @@ def destinatarios(cfg: dict, operacion: str, elegidos: list = None) -> tuple:
     """(a quién se envía, encargado). Encargado = los elegidos en Marcador › Enviar; si no hay,
     el líder de su operación (bitacora.avisos.lideres); si la operación no tiene, avisos.para.
     Con enviar_a_lideres = false todo va a avisos.para y el correo nombra al encargado."""
-    encargado = elegidos or cfg["lideres"].get((operacion or "").upper()) or cfg["para"]
-    return (encargado if cfg["enviar_a_lideres"] else cfg["para"]), encargado
+    encargado = elegidos or cfg["lideres"].get((operacion or "").upper()) or []
+    return (encargado or cfg["para"]) if cfg["enviar_a_lideres"] else cfg["para"], encargado
+
+
+def texto_encargado(cfg: dict, operacion: str, encargado: list) -> str:
+    """Fila "Encargado" del correo en prueba (enviar_a_lideres = false): a quién le llegaría."""
+    if cfg["enviar_a_lideres"]:
+        return ""
+    return ", ".join(encargado) if encargado else f"Sin encargado para {operacion} (falta en bitacora.avisos.lideres)"
 
 
 def es_analitica(nombre: str) -> bool:
@@ -255,7 +262,7 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
          "cargado_por": usuario or "", "registros": len(filas or []),
          "disparador": f"Programación Omnic #{programacion_id}" if programacion_id else "Pantalla Omnic",
          "motivo": motivo, "cuando": ahora.strftime("%d/%m/%Y %H:%M"),
-         "encargado": "" if cfg["enviar_a_lideres"] else ", ".join(encargado)}
+         "encargado": texto_encargado(cfg, operacion_por_nombre(nombre), encargado)}
     # De lo que se subió a EstaQ solo van el contacto y los teléfonos (columna 0 = consecutivo).
     from services.estaq_service import DESTINO_CONTACTO
     cols = [(i + 1, "Contacto__c") for i, d in enumerate(destinos) if d == DESTINO_CONTACTO] \
@@ -339,7 +346,7 @@ def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros
                 continue
             c = _campana_estaq(e, motivo, total)
             para, encargado = destinatarios(cfg, c["operacion"])
-            c["encargado"] = "" if cfg["enviar_a_lideres"] else ", ".join(encargado)
+            c["encargado"] = texto_encargado(cfg, c["operacion"], encargado)
             enviar_aviso(config.get("gmail") or {}, para, c, encabezados, filas)
             marcar(dia, {cid: f"{ahora:%H:%M} EstaQ ({len(filas)} clientes) → {len(para)} correo(s)"})
             hecho["avisadas"].append(f"{e.get('nombre')} ({cid}, {len(filas)} clientes → {len(para)} correo(s))")
