@@ -16,14 +16,19 @@ De dónde salen los clientes del Excel:
   - Creada directo en EstaQ: EstaQ no deja descargar su base, así que se toman de
     SalesForce.Campanas_Marcador (BigQuery, ~30 min de atraso). Ahí la base llega a medida
     que el marcador la reporta, por eso el correo espera a tener al menos COBERTURA_MINIMA
-    de la base, a que la campaña termine o a la hora de corte (revisar, cada 15 min).
+    de la base o a que la campaña termine, y nunca sale vacío (revisar, cada 15 min).
+
+A quién va (destinatarios): los correos marcados en Marcador › Enviar al cargarla; si no se
+marcó ninguno (o la campaña se creó directo en EstaQ), el líder de su operación
+(bitacora.avisos.lideres, p. ej. MANTENIMIENTO → egrivera@qnt.com.co); si la operación no
+tiene líder, bitacora.avisos.para. El correo no dice cuándo se cargó.
 
 Cada campaña se avisa una sola vez (logs/avisos_campanas/enviados_<día>.json). La primera
 revisión del día solo anota las campañas que ya existían: activar el aviso a media jornada
 no manda de golpe todas las del día. La consulta SQL nunca va en el correo ni en el Excel.
 
 Sin Flask: el cliente de BigQuery, el listado de EstaQ y la configuración llegan como
-parámetros. Prueba desde la consola (solo a bitacora.avisos.para):
+parámetros. Prueba desde la consola (va a los destinatarios de cada campaña):
     python aviso_campanas.py --campana 174734      # avisa esa campaña ahora
     python aviso_campanas.py --revisar             # una revisión como la del job
 """
@@ -64,14 +69,35 @@ def operacion_por_nombre(nombre: str) -> str:
     return "OTROS"
 
 
+CORREO_VALIDO = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$", re.IGNORECASE)
+
+
 def leer_config(config: dict) -> dict:
-    """Sección bitacora.avisos de config.json: activo, para, usuarios, hora_corte."""
+    """Sección bitacora.avisos de config.json: activo, para (si la operación no tiene líder),
+    usuarios (equipo de Analítica en EstaQ) y lideres {OPERACION: [correos]}."""
     a = dict(((config or {}).get("bitacora") or {}).get("avisos") or {})
     a["activo"] = bool(a.get("activo"))
     a["para"] = [c.strip() for c in a.get("para") or [] if str(c).strip()]
     a["usuarios"] = [u.strip() for u in a.get("usuarios") or USUARIOS_DEFECTO if str(u).strip()]
-    a["hora_corte"] = int(a.get("hora_corte", 18))
+    a["lideres"] = {str(op).upper(): [c.strip() for c in v if str(c).strip()]
+                    for op, v in (a.get("lideres") or {}).items()}
     return a
+
+
+def correos_validos(texto) -> list:
+    """Correos de una lista o de un texto separado por comas / punto y coma (sin repetir)."""
+    partes = texto if isinstance(texto, (list, tuple)) else re.split(r"[,;\s]+", str(texto or ""))
+    vistos = []
+    for c in (str(x).strip().lower() for x in partes):
+        if c and CORREO_VALIDO.match(c) and c not in vistos:
+            vistos.append(c)
+    return vistos
+
+
+def destinatarios(cfg: dict, operacion: str, elegidos: list = None) -> list:
+    """A quién va el Excel de una campaña: los elegidos en Marcador › Enviar; si no hay, el
+    líder de su operación (bitacora.avisos.lideres); si la operación no tiene, avisos.para."""
+    return elegidos or cfg["lideres"].get((operacion or "").upper()) or cfg["para"]
 
 
 def es_analitica(nombre: str) -> bool:
@@ -92,13 +118,13 @@ def motivo_analitica(nombre: str, creador: str, usuarios: list, omnic: bool = Fa
     return f"Nombre de Analítica, subida por {creador}" if es_de_analitica(creador, usuarios) else ""
 
 
-def lista_para_avisar(campana: dict, filas_bq: int, ahora: datetime, hora_corte: int) -> bool:
+def lista_para_avisar(campana: dict, filas_bq: int) -> bool:
     """Campaña de EstaQ: ¿ya hay suficientes clientes en BigQuery para avisarla?"""
     total = (campana.get("progreso") or [0, 0])[1] or 0
     if not total or not filas_bq:
         return False   # sin base, o BigQuery aún no trae la campaña: nunca se avisa con el Excel vacío
-    return (filas_bq >= COBERTURA_MINIMA * total or campana.get("estado") == "Terminada"
-            or ahora.hour >= hora_corte)
+    # Sin envío por hora de cierre: salía tarde y con la base incompleta (jtortiz, 23/10/2026).
+    return filas_bq >= COBERTURA_MINIMA * total or campana.get("estado") == "Terminada"
 
 
 # ─── Registro de lo avisado ──────────────────────────────────────────────────
@@ -182,7 +208,7 @@ def html_aviso(c: dict) -> str:
     trs = "".join(f"<tr><td class='l'>{escape(a)}</td><td><b>{escape(str(b))}</b></td></tr>" for a, b in filas if b)
     return (f"<!doctype html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body><div class='w'>"
             f"<table class='box'><tr><td><div class='s'>Omnic · Bitácora de campañas de Analítica</div>"
-            f"<h1>{escape(c['nombre'])}</h1><div class='s'>Cargada el {escape(c['cuando'])}</div>"
+            f"<h1>{escape(c['nombre'])}</h1>"
             f"<table class='t'>{trs}</table>"
             "</td></tr></table></div></body></html>")
 
@@ -204,13 +230,15 @@ def enviar_aviso(gmail: dict, para: list, c: dict, encabezados: list, filas: lis
 # ─── 1. Cargas desde Omnic: aviso inmediato ──────────────────────────────────
 
 def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, destinos: list, filas: list,
-                ahora: datetime, programacion_id=None) -> str:
+                ahora: datetime, programacion_id=None, elegidos: list = None) -> str:
     """
     Se llama al terminar una carga buena desde Omnic. filas = lo que se subió a EstaQ
-    ([consecutivo, valor por destino...]). Devuelve qué hizo (para el log).
+    ([consecutivo, valor por destino...]); elegidos = correos marcados en Marcador › Enviar
+    (si no hay, el líder de la operación). Devuelve qué hizo (para el log).
     """
     cfg = leer_config(config)
-    if not cfg["activo"] or not cfg["para"] or not campana_id:
+    para = destinatarios(cfg, operacion_por_nombre(nombre), correos_validos(elegidos or []))
+    if not cfg["activo"] or not para or not campana_id:
         return ""
     cid, dia = str(campana_id), ahora.date()
     motivo = motivo_analitica(nombre, "", cfg["usuarios"], omnic=True)
@@ -224,10 +252,10 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
     from services.estaq_service import DESTINO_CONTACTO
     cols = [(i + 1, "Contacto__c") for i, d in enumerate(destinos) if d == DESTINO_CONTACTO] \
         + [(i + 1, d.replace("Telefono", "Teléfono")) for i, d in enumerate(destinos) if d.startswith("Telefono")]
-    enviar_aviso(config.get("gmail") or {}, cfg["para"], c, [t for _, t in cols],
+    enviar_aviso(config.get("gmail") or {}, para, c, [t for _, t in cols],
                  [[f[i] for i, _ in cols] for f in filas or []])
-    marcar(dia, {cid: f"{ahora:%H:%M} Omnic"})
-    return f"aviso de {c['nombre']} ({cid}) a {', '.join(cfg['para'])}"
+    marcar(dia, {cid: f"{ahora:%H:%M} Omnic → {len(para)} correo(s)"})
+    return f"aviso de {c['nombre']} ({cid}) a {len(para)} correo(s)"
 
 
 # ─── 2. Campañas creadas directo en EstaQ: revisión periódica ────────────────
@@ -276,7 +304,7 @@ def revisar(client, config: dict, ahora: datetime, listado: list, solo: str = No
     cfg = leer_config(config)
     dia = ahora.date()
     hecho = {"avisadas": [], "esperando": [], "errores": [], "sembradas": 0}
-    if not cfg["para"]:
+    if not cfg["para"] and not any(cfg["lideres"].values()):
         hecho["errores"].append("Falta bitacora.avisos.para (a quién enviar)")
         return hecho
     registro = leer_enviados(dia)
@@ -296,14 +324,16 @@ def revisar(client, config: dict, ahora: datetime, listado: list, solo: str = No
     conteos = conteo_marcador(client, list(candidatas), dia)
     for cid, (e, motivo) in candidatas.items():
         n = conteos.get(cid, 0)
-        if not solo and not lista_para_avisar(e, n, ahora, cfg["hora_corte"]):
+        if not solo and not lista_para_avisar(e, n):
             hecho["esperando"].append(f"{e.get('nombre')} ({_n(n)} de {_n((e.get('progreso') or [0, 0])[1])})")
             continue
         try:
             encabezados, filas = clientes_marcador(client, cid, dia)
-            enviar_aviso(config.get("gmail") or {}, cfg["para"], _campana_estaq(e, motivo, ahora, n), encabezados, filas)
-            marcar(dia, {cid: f"{ahora:%H:%M} EstaQ ({len(filas)} clientes)"})
-            hecho["avisadas"].append(f"{e.get('nombre')} ({cid}, {len(filas)} clientes)")
+            c = _campana_estaq(e, motivo, ahora, n)
+            para = destinatarios(cfg, c["operacion"])
+            enviar_aviso(config.get("gmail") or {}, para, c, encabezados, filas)
+            marcar(dia, {cid: f"{ahora:%H:%M} EstaQ ({len(filas)} clientes) → {len(para)} correo(s)"})
+            hecho["avisadas"].append(f"{e.get('nombre')} ({cid}, {len(filas)} clientes → {len(para)} correo(s))")
         except Exception as exc:
             hecho["errores"].append(f"{e.get('nombre')} ({cid}): {exc}")
     return hecho

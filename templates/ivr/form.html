@@ -286,6 +286,14 @@
         <span class="value primary" id="statAEnviar" style="font-size:1.1rem;color:var(--primary);">—</span>
       </div>
     </div>
+    <!-- Correo con los clientes de una campaña de Analítica (aviso_campanas): a quién se envía. -->
+    <div class="sms-stats" id="avisoAnaliticaCard" style="margin-top:12px;" hidden>
+      <div class="sms-stats-title"><i class="fas fa-envelope"></i> Correo con los clientes</div>
+      <div class="sms-help" style="margin:0 0 6px;"><span id="avisoAnaliticaEstado"></span></div>
+      <div id="avisoAnaliticaLista" style="font-size:.85rem;"></div>
+      <input class="form-control form-control-sm mt-2" id="avisoAnaliticaOtros" placeholder="Otro correo (separa con comas)">
+      <div class="sms-help" style="margin-top:6px;"><span id="avisoAnaliticaNota"></span></div>
+    </div>
   </div>
 </div>
 
@@ -797,6 +805,7 @@
     const sinRegistros = !programar && soloCrear();
     const fd = new FormData();
     fd.append('usuario', document.getElementById('usuario').value.trim());
+    fd.append('avisar_a', avisarA());
 
     if (sinRegistros) {
       // Solo la campaña: sin registros ni columnas.
@@ -1135,6 +1144,51 @@
       setLoading(btn, false);
     }
   }
+
+  // ---------- Correo con los clientes (aviso de campañas de Analítica) ----------
+  // Va solo a los correos marcados; se marca solo el líder de la operación del nombre
+  // (bitacora.avisos.lideres). Si no queda nadie marcado, el servidor usa el líder de la
+  // operación y, si no tiene, bitacora.avisos.para.
+  const AVISO = {{ aviso_analitica | tojson }};
+  const patronAnalitica = new RegExp(AVISO.patron, 'i');
+  const codigosOperacion = AVISO.codigos.map(([p, op]) => [new RegExp(p, 'i'), op]);
+  const operacionDe = n => (codigosOperacion.find(([r]) => r.test(n || '')) || [null, 'OTROS'])[1];
+  const escAviso = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  let avisoTocado = false;   // si la persona marca o desmarca, la selección ya no cambia sola
+  function pintarAviso() {
+    const card = document.getElementById('avisoAnaliticaCard');
+    card.hidden = !AVISO.activo;
+    if (!AVISO.activo) return;
+    const nombre = nombreInput.value, op = operacionDe(nombre), porOp = porOperacionActivo();
+    const lista = document.getElementById('avisoAnaliticaLista');
+    const marcados = new Set([...lista.querySelectorAll('input:checked')].map(i => i.value));
+    if (!avisoTocado) { marcados.clear(); if (!porOp) (AVISO.lideres[op] || []).forEach(c => marcados.add(c)); }
+    document.getElementById('avisoAnaliticaEstado').innerHTML = modoExistente()
+      ? 'Se envía si la campaña es de Analítica (una palabra del nombre empieza por ANAL).'
+      : patronAnalitica.test(nombre)
+        ? `Campaña de Analítica · operación <b>${escAviso(op)}</b>. El Excel con Contacto__c y teléfonos va solo a los marcados.`
+        : 'El nombre no es de Analítica (ninguna palabra empieza por ANAL): no se envía correo.';
+    const lideres = Object.entries(AVISO.lideres).flatMap(([o, cs]) => cs.map(c => [o, c]));
+    lista.innerHTML = lideres.map(([o, c]) => `<label style="display:flex;gap:6px;align-items:center;margin:2px 0;font-weight:400;">
+        <input type="checkbox" value="${escAviso(c)}" ${marcados.has(c) ? 'checked' : ''}> ${escAviso(c)}
+        <span style="color:var(--text-3);">· ${escAviso(o)}</span></label>`).join('')
+      || '<span style="color:var(--text-3);">Aún no hay líderes en config.json (bitacora.avisos.lideres).</span>';
+    const defecto = AVISO.por_defecto.join(', ') || 'nadie';
+    document.getElementById('avisoAnaliticaNota').textContent = porOp
+      ? `Varias campañas por operación: si no marcas a nadie, cada campaña va al líder de su operación (sin líder: ${defecto}).`
+      : `Si no marcas a nadie, va al líder de la operación; si no tiene líder: ${defecto}.`;
+  }
+  function avisarA() {
+    const marcados = [...document.querySelectorAll('#avisoAnaliticaLista input:checked')].map(i => i.value);
+    const otros = document.getElementById('avisoAnaliticaOtros').value.split(/[,;\s]+/).filter(Boolean);
+    return marcados.concat(otros).join(',');
+  }
+  document.getElementById('avisoAnaliticaLista').addEventListener('change', () => { avisoTocado = true; });
+  nombreInput.addEventListener('input', pintarAviso);
+  document.querySelectorAll('input[name="modo"]').forEach(r => r.addEventListener('change', pintarAviso));
+  document.getElementById('porOperacion').addEventListener('change', pintarAviso);
+  tipoMarcado.addEventListener('change', pintarAviso);
+  pintarAviso();
 
   document.getElementById('btnRefrescarHistorial').addEventListener('click', cargarHistorial);
   aplicarModo();

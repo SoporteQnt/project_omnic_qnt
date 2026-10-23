@@ -45,7 +45,7 @@
       "activo": false,
       "para": [],
       "usuarios": ["Alison.Gomez", "Brayan.rodriguez", "Juliana.Tique"],
-      "hora_corte": 18
+      "lideres": {"DIGITAL": [], "SATELITES": [], "MANTENIMIENTO": [], "RBK": [], "JURIDICO": [], "RECAUDO": [], "OTROS": []}
     }
   },
   "infobip": {
