@@ -7844,8 +7844,8 @@ scheduler.add_job(
 
 
 def avisos_campanas_programado():
-    """Cada 15 min, de 7 a. m. a 7 p. m., lunes a sábado, con bitacora.avisos.activo:
-    avisa por correo las campañas de Analítica creadas directo en EstaQ cuando sus
+    """Cada 15 min, a toda hora y todos los días, con bitacora.avisos.activo: avisa por
+    correo las campañas de Analítica de ayer y hoy creadas directo en EstaQ cuando sus
     clientes ya están en BigQuery (las cargadas desde Omnic se avisan al cargarlas)."""
     from modo_prueba import es_copia_prueba
     import backend as _be
@@ -7855,11 +7855,11 @@ def avisos_campanas_programado():
         return
     config = _be.load_config()
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
-    if not _av.leer_config(config)["activo"] or ahora.weekday() == 6 or not 7 <= ahora.hour < 20:
+    if not _av.leer_config(config)["activo"]:
         return
     try:
-        dia = ahora.date().isoformat()
-        hecho = _av.revisar(get_bigquery_client(), config, ahora, EstaqClient().campanas_detalle(dia, dia))
+        ayer, hoy = (ahora.date() - timedelta(days=1)).isoformat(), ahora.date().isoformat()
+        hecho = _av.revisar(get_bigquery_client(), config, ahora, EstaqClient().campanas_detalle(ayer, hoy))
         if hecho["avisadas"] or hecho["errores"]:
             log_task(f"📧 Analítica: {len(hecho['avisadas'])} campaña(s) avisada(s)"
                      + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
@@ -8666,7 +8666,7 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True):
 
 
 def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, estado, mensaje,
-                        usuario=None, programacion_id=None):
+                        usuario=None, programacion_id=None, avisar_a=None):
     """
     Guarda el cargue y, si quedó cargado, sus registros (para sacar positivos).
     Si no se puede guardar lo deja en el log y devuelve None: el cargue en EstaQ ya pasó
@@ -8707,7 +8707,8 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
                 nombre=valor("Nombre del Cliente"),
             ))
     if estado == "cargado":
-        _aviso_campana_omnic(campana_id, campana_nombre, tipo_marcado, usuario, destinos, filas, programacion_id)
+        _aviso_campana_omnic(campana_id, campana_nombre, tipo_marcado, usuario, destinos, filas, programacion_id,
+                             avisar_a)
     try:
         db.session.commit()
     except Exception:
@@ -8717,9 +8718,16 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
     return cargue
 
 
-def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, filas, programacion_id):
+def _ivr_avisar_a(form) -> list:
+    """Correos marcados en "Correo con los clientes" de Marcador › Enviar (campo avisar_a)."""
+    import aviso_campanas as _av
+    return _av.correos_validos(form.get("avisar_a") or "")[:20]
+
+
+def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, filas, programacion_id, avisar_a=None):
     """Correo de la campaña recién cargada desde Omnic (aviso_campanas), en otro hilo:
-    el cargue ya pasó y no debe esperar a Gmail ni fallar por él."""
+    el cargue ya pasó y no debe esperar a Gmail ni fallar por él. avisar_a = correos marcados
+    en Marcador › Enviar (si no hay, el líder de la operación)."""
     from modo_prueba import es_copia_prueba
     if es_copia_prueba():
         return
@@ -8731,7 +8739,7 @@ def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, fi
     def enviar():
         try:
             hecho = _av.aviso_omnic(_be.load_config(), campana_id, nombre, tipo_marcado, usuario, destinos, filas,
-                                    ahora, programacion_id)
+                                    ahora, programacion_id, avisar_a)
             if hecho:
                 log_task(f"📧 Analítica: {hecho}")
         except Exception as e:
@@ -8760,7 +8768,10 @@ def ivr_campanas():
     from services.estaq_service import (CAMPOS_CAMPANA_DEFAULT, CAMPOS_FIJOS_IVR, DESTINOS_CSV,
                                         DESTINO_CONTACTO, TIPOS_MARCADO, PREFIJO_NOMBRE,
                                         SUGERENCIAS_NOMBRE_AUDIO)
+    import backend as _be
+    import aviso_campanas as _av
     hoy = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d")
+    avisos = _av.leer_config(_be.load_config())
     return render_template(
         "ivr/form.html",
         defaults={**CAMPOS_CAMPANA_DEFAULT, **CAMPOS_FIJOS_IVR, "DiaInicio": hoy, "DiaFinal": hoy},
@@ -8769,6 +8780,11 @@ def ivr_campanas():
         tipos_marcado=TIPOS_MARCADO,
         prefijo_nombre=PREFIJO_NOMBRE,
         sugerencias_nombre=SUGERENCIAS_NOMBRE_AUDIO,
+        # "Correo con los clientes": líderes por operación y a quién va si no se marca a nadie.
+        aviso_analitica={"activo": avisos["activo"], "lideres": avisos["lideres"], "por_defecto": avisos["para"],
+                         "enviar_a_lideres": avisos["enviar_a_lideres"],
+                         "patron": _av.PATRON_ANALITICA.pattern,
+                         "codigos": [[p, op] for p, op in _av.CODIGOS_OPERACION]},
     )
 
 
@@ -9019,7 +9035,8 @@ def ivr_cargar():
         return jsonify({"success": False, "message": str(exc)}), 500
 
     historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos,
-                                    "cargado", cargue["mensaje"], usuario=usuario)
+                                    "cargado", cargue["mensaje"], usuario=usuario,
+                                    avisar_a=_ivr_avisar_a(form))
     logger_programacion.info(
         f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
         f"{cargue['enviados']} registros enviados, total en campaña={total}, "
@@ -9144,7 +9161,8 @@ def ivr_cargar_por_operacion():
             cargue = cliente.subir_registros(campana_id, g["filas"], g["destinos"])
             total = cliente.total_registros(campana_id)
             historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, g["filas"], g["destinos"],
-                                            "cargado", cargue["mensaje"], usuario=usuario)
+                                            "cargado", cargue["mensaje"], usuario=usuario,
+                                            avisar_a=_ivr_avisar_a(form))
             res.update(success=True, campana_id=campana_id, campana_nombre=campana_nombre,
                        enviados=cargue["enviados"], total_en_campana=total,
                        cargue_id=historial.id if historial else None)
