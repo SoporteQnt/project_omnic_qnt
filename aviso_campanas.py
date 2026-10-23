@@ -3,7 +3,8 @@ aviso_campanas.py — Un correo por cada campaña de Analítica cargada en el ma
 con el Excel de los clientes que se subieron.
 
 Una campaña es de Analítica cuando cumple LAS DOS condiciones (jtortiz, 22/10/2026):
-  1. su NOMBRE lo dice: ANALÍTICA o una abreviatura (ANALITICA, ANALITIC, ANALYTIC, ANAL, ANA);
+  1. su NOMBRE lo dice: una palabra que empieza por ANAL (ANAL, ANALI, ANALÍTICA, ANALITIA,
+     ANALOTICA…) o la palabra ANA;
   2. la subió alguien de Analítica: creador en EstaQ dentro de bitacora.avisos.usuarios
      (Alison.Gomez, Brayan.rodriguez, Juliana.Tique). Las cargas desde Omnic entran a EstaQ
      con la cuenta Brayan.rodriguez, así que cuentan como de Analítica.
@@ -36,7 +37,9 @@ from pathlib import Path
 
 CARPETA = Path(__file__).resolve().parent / "logs" / "avisos_campanas"
 COBERTURA_MINIMA = 0.9   # parte de la base que debe estar en BigQuery para avisar una campaña de EstaQ
-PATRON_ANALITICA = re.compile(r"ANAL[IÍ]TIC|ANALYTIC|\bANAL\b|\bANA\b", re.IGNORECASE)
+# Cualquier palabra que empiece por ANAL (ANAL, ANALI, ANALÍTICA, y errores como ANALITIA o
+# ANALOTICA, que sí aparecen en EstaQ) o la palabra ANA. El creador del equipo evita falsos positivos.
+PATRON_ANALITICA = re.compile(r"\bANAL|\bANA\b", re.IGNORECASE)
 USUARIOS_DEFECTO = ["Alison.Gomez", "Brayan.rodriguez", "Juliana.Tique"]
 TABLA_MARCADOR = "`capable-arbor-209819.SalesForce.Campanas_Marcador`"
 # El Excel lleva solo el contacto y sus teléfonos (jtortiz, 22/10/2026). Info1 = Contacto__c.
@@ -92,8 +95,8 @@ def motivo_analitica(nombre: str, creador: str, usuarios: list, omnic: bool = Fa
 def lista_para_avisar(campana: dict, filas_bq: int, ahora: datetime, hora_corte: int) -> bool:
     """Campaña de EstaQ: ¿ya hay suficientes clientes en BigQuery para avisarla?"""
     total = (campana.get("progreso") or [0, 0])[1] or 0
-    if not total:
-        return False   # campaña creada sin base: no hay clientes que enviar
+    if not total or not filas_bq:
+        return False   # sin base, o BigQuery aún no trae la campaña: nunca se avisa con el Excel vacío
     return (filas_bq >= COBERTURA_MINIMA * total or campana.get("estado") == "Terminada"
             or ahora.hour >= hora_corte)
 
