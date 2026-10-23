@@ -7728,6 +7728,156 @@ scheduler.add_job(
 )
 
 
+# ─── Bitácora de Analítica (bitacora.py) ─────────────────────────────────────
+# Efectividad del mes (día 1 → corte) de las campañas del marcador cuyo nombre es de
+# Analítica: base, intentos por canal, embudo (tipificación → contactos → localización
+# → cierre → recaudo) y % contacto-base / contacto-gestión. Correo al inicio de la
+# jornada y otro "actualizado" con la jornada de hoy.
+
+def _bitacora_usuarios():
+    import backend as _be
+    import aviso_campanas as _av
+    return _av.leer_config(_be.load_config())["usuarios"]
+
+
+def _bitacora_corte(ahora):
+    return datetime.strptime(request.args.get("corte") or ahora.date().isoformat(), "%Y-%m-%d").date()
+
+
+@app.route("/bitacora")
+def bitacora_pagina():
+    return render_template("bitacora.html", hoy=datetime.now(COLOMBIA_TZ).date().isoformat())
+
+
+@app.route("/api/bitacora")
+def bitacora_datos():
+    """?corte=AAAA-MM-DD (por defecto hoy) &refrescar=1: el mes del corte, del día 1 al corte."""
+    import bitacora as _bi
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    try:
+        corte = _bitacora_corte(ahora)
+        filas = _bi.obtener(get_bigquery_client(), corte, ahora, request.args.get("refrescar") == "1",
+                            usuarios=_bitacora_usuarios())
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Bitácora: no se pudo armar")
+        return jsonify({"error": f"No se pudo armar la bitácora: {e}"}), 500
+    return jsonify({"filas": filas, "resumen": _bi.resumen(filas, corte, ahora)})
+
+
+@app.route("/api/bitacora/excel")
+def bitacora_excel():
+    import bitacora as _bi
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    try:
+        corte = _bitacora_corte(ahora)
+        filas = _bi.obtener(get_bigquery_client(), corte, ahora, usuarios=_bitacora_usuarios())
+        # Filtro de la página: solo las filas visibles ("fecha|campaña" separadas por coma).
+        if request.args.get("filas"):
+            visibles = set(request.args["filas"].split(","))
+            filas = [f for f in filas if f"{f['fecha_corte']}|{f['campana']}" in visibles]
+        contenido = _bi.excel_bitacora(filas, _bi.resumen(filas, corte, ahora))
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Bitácora: no se pudo armar el Excel")
+        return jsonify({"error": f"No se pudo armar el Excel: {e}"}), 500
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=f"bitacora_analitica_{corte}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/bitacora/prueba", methods=["POST"])
+def bitacora_prueba():
+    """?momento=inicio|actualizada: envía la bitácora solo a bitacora.correo_prueba, con "(PRUEBA)"."""
+    import backend as _be
+    import bitacora as _bi
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    momento = request.args.get("momento") or "actualizada"
+    if momento not in ("inicio", "actualizada"):
+        return jsonify({"error": "momento debe ser inicio o actualizada"}), 400
+    try:
+        hecho = _bi.correr(get_bigquery_client(), _be.load_config(), momento, ahora, prueba=True)
+    except Exception as e:
+        logger.exception("Bitácora: no se pudo correr la prueba")
+        return jsonify({"error": f"No se pudo: {e}"}), 400
+    log_activity(f"📒 Bitácora de Analítica ({momento}, prueba) al {hecho['corte']}: {hecho['campanas']} campañas"
+                 + (f" · {hecho['error']}" if hecho["error"] else f" · enviada a {', '.join(hecho['para'])}"))
+    return jsonify(hecho)
+
+
+def bitacora_programada():
+    """Cada hora (minuto 15), con bitacora.activo y en los días de la sección "gmail":
+    a la hora_inicio envía el mes hasta ayer (el lunes, hasta el sábado); a la
+    hora_actualizada, el mes hasta hoy con la jornada de hoy."""
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import bitacora as _bi
+    import informe_marcador as _im
+    if es_copia_prueba():
+        return
+    config = _be.load_config()
+    cfg = _bi.leer_config(config)
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    if not cfg["activo"] or ahora.weekday() not in _im.leer_config_gmail(config)["dias"]:
+        return
+    momento = {cfg["hora_inicio"]: "inicio", cfg["hora_actualizada"]: "actualizada"}.get(ahora.hour)
+    if not momento:
+        return
+    try:
+        hecho = _bi.correr(get_bigquery_client(), config, momento, ahora, prueba=False)
+        log_task(f"📒 Bitácora de Analítica ({momento}) al {hecho['corte']}: {hecho['campanas']} campañas"
+                 + (f" · {hecho['error']}" if hecho["error"] else f" · enviada a {len(hecho['para'])} correo(s)"))
+    except Exception as e:
+        logger.exception(f"Bitácora: no se pudo correr: {e}")
+
+
+scheduler.add_job(
+    bitacora_programada,
+    trigger=CronTrigger(minute=15, timezone=COLOMBIA_TZ),
+    id="bitacora_campanas",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=1800,
+)
+
+
+def avisos_campanas_programado():
+    """Cada 15 min, de 7 a. m. a 7 p. m., lunes a sábado, con bitacora.avisos.activo:
+    avisa por correo las campañas de Analítica creadas directo en EstaQ cuando sus
+    clientes ya están en BigQuery (las cargadas desde Omnic se avisan al cargarlas)."""
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import aviso_campanas as _av
+    from services.estaq_service import EstaqClient
+    if es_copia_prueba():
+        return
+    config = _be.load_config()
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    if not _av.leer_config(config)["activo"] or ahora.weekday() == 6 or not 7 <= ahora.hour < 20:
+        return
+    try:
+        dia = ahora.date().isoformat()
+        hecho = _av.revisar(get_bigquery_client(), config, ahora, EstaqClient().campanas_detalle(dia, dia))
+        if hecho["avisadas"] or hecho["errores"]:
+            log_task(f"📧 Analítica: {len(hecho['avisadas'])} campaña(s) avisada(s)"
+                     + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
+    except Exception as e:
+        logger.exception(f"Avisos de campañas de Analítica: no se pudo revisar: {e}")
+
+
+scheduler.add_job(
+    avisos_campanas_programado,
+    trigger=CronTrigger(minute="*/15", timezone=COLOMBIA_TZ),
+    id="avisos_campanas_analitica",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=600,
+)
+
+
 @app.route("/api/contacto/seguimiento", methods=["POST"])
 def contacto_seguimiento_crear():
     """Nueva tarea: nombre, operador, estrategia, desde (AAAA-MM-DDTHH:MM, por
@@ -8556,6 +8706,8 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
                 telefono=valor("Telefono 1"),
                 nombre=valor("Nombre del Cliente"),
             ))
+    if estado == "cargado":
+        _aviso_campana_omnic(campana_id, campana_nombre, tipo_marcado, usuario, destinos, filas, programacion_id)
     try:
         db.session.commit()
     except Exception:
@@ -8563,6 +8715,29 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
         logger.exception(f"No se pudo guardar el historial del cargue IVR (campaña {campana_id})")
         return None
     return cargue
+
+
+def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, filas, programacion_id):
+    """Correo de la campaña recién cargada desde Omnic (aviso_campanas), en otro hilo:
+    el cargue ya pasó y no debe esperar a Gmail ni fallar por él."""
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import backend as _be
+    import aviso_campanas as _av
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    filas, destinos = list(filas or []), list(destinos or [])
+
+    def enviar():
+        try:
+            hecho = _av.aviso_omnic(_be.load_config(), campana_id, nombre, tipo_marcado, usuario, destinos, filas,
+                                    ahora, programacion_id)
+            if hecho:
+                log_task(f"📧 Analítica: {hecho}")
+        except Exception as e:
+            logger.exception(f"Aviso de campaña de Analítica {campana_id}: no se pudo enviar: {e}")
+
+    _threading.Thread(target=enviar, daemon=True).start()
 
 
 def _ivr_archivo_base():
