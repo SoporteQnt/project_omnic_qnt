@@ -99,11 +99,18 @@ def correos_validos(texto) -> list:
 
 
 def destinatarios(cfg: dict, operacion: str, elegidos: list = None) -> tuple:
-    """(a quién se envía, encargado). Encargado = los elegidos en Marcador › Enviar; si no hay,
-    el líder de su operación (bitacora.avisos.lideres); si la operación no tiene, avisos.para.
-    Con enviar_a_lideres = false todo va a avisos.para y el correo nombra al encargado."""
+    """(a quién se envía, encargado).
+    - Correos marcados o escritos en Marcador › Enviar (elegidos): les llega SIEMPRE; en
+      prueba (enviar_a_lideres = false) con copia a avisos.para.
+    - Sin elegidos: el encargado es el líder de la operación (bitacora.avisos.lideres). Con
+      enviar_a_lideres = true se le envía a él (si la operación no tiene, a avisos.para); en
+      prueba va solo a avisos.para y el correo dice quién sería el encargado."""
+    elegidos = list(elegidos or [])
     encargado = elegidos or cfg["lideres"].get((operacion or "").upper()) or []
-    return (encargado or cfg["para"]) if cfg["enviar_a_lideres"] else cfg["para"], encargado
+    if elegidos:
+        copia = [] if cfg["enviar_a_lideres"] else [c for c in cfg["para"] if c.lower() not in {e.lower() for e in elegidos}]
+        return elegidos + copia, encargado
+    return ((encargado or cfg["para"]) if cfg["enviar_a_lideres"] else cfg["para"]), encargado
 
 
 def texto_encargado(cfg: dict, operacion: str, encargado: list) -> str:
