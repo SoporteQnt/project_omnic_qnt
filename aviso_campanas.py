@@ -23,9 +23,9 @@ marcó ninguno (o la campaña se creó directo en EstaQ), el líder de su operac
 (bitacora.avisos.lideres, p. ej. MANTENIMIENTO → egrivera@qnt.com.co); si la operación no
 tiene líder, bitacora.avisos.para. El correo no dice cuándo se cargó.
 
-Cada campaña se avisa una sola vez (logs/avisos_campanas/enviados_<día>.json). La primera
-revisión del día solo anota las campañas que ya existían: activar el aviso a media jornada
-no manda de golpe todas las del día. La consulta SQL nunca va en el correo ni en el Excel.
+Cada campaña se avisa una sola vez (logs/avisos_campanas/enviados_<día>.json), sin importar la
+hora en que se suba: la revisión corre cada 15 min todos los días y mira las campañas de ayer
+y de hoy. La consulta SQL nunca va en el correo ni en el Excel.
 
 Sin Flask: el cliente de BigQuery, el listado de EstaQ y la configuración llegan como
 parámetros. Prueba desde la consola (va a los destinatarios de cada campaña):
@@ -36,7 +36,7 @@ parámetros. Prueba desde la consola (va a los destinatarios de cada campaña):
 import io
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html import escape
 from pathlib import Path
 
@@ -81,6 +81,8 @@ def leer_config(config: dict) -> dict:
     a["usuarios"] = [u.strip() for u in a.get("usuarios") or USUARIOS_DEFECTO if str(u).strip()]
     a["lideres"] = {str(op).upper(): [c.strip() for c in v if str(c).strip()]
                     for op, v in (a.get("lideres") or {}).items()}
+    # false = todo va a "para" (prueba): el correo solo dice quién sería el encargado.
+    a["enviar_a_lideres"] = bool(a.get("enviar_a_lideres", True))
     return a
 
 
@@ -94,10 +96,12 @@ def correos_validos(texto) -> list:
     return vistos
 
 
-def destinatarios(cfg: dict, operacion: str, elegidos: list = None) -> list:
-    """A quién va el Excel de una campaña: los elegidos en Marcador › Enviar; si no hay, el
-    líder de su operación (bitacora.avisos.lideres); si la operación no tiene, avisos.para."""
-    return elegidos or cfg["lideres"].get((operacion or "").upper()) or cfg["para"]
+def destinatarios(cfg: dict, operacion: str, elegidos: list = None) -> tuple:
+    """(a quién se envía, encargado). Encargado = los elegidos en Marcador › Enviar; si no hay,
+    el líder de su operación (bitacora.avisos.lideres); si la operación no tiene, avisos.para.
+    Con enviar_a_lideres = false todo va a avisos.para y el correo nombra al encargado."""
+    encargado = elegidos or cfg["lideres"].get((operacion or "").upper()) or cfg["para"]
+    return (encargado if cfg["enviar_a_lideres"] else cfg["para"]), encargado
 
 
 def es_analitica(nombre: str) -> bool:
@@ -204,7 +208,7 @@ def html_aviso(c: dict) -> str:
     filas = [("Campaña", c["nombre"]), ("ID en EstaQ", c["campana_id"]), ("Operación", c["operacion"]),
              ("Tipo de marcado", c["tipo"]), ("Horario", c.get("horario")), ("Cola / destino", c.get("destino")),
              ("Cargada por", c.get("cargado_por")), ("Cómo se cargó", c["disparador"]),
-             ("Registros cargados", _n(c["registros"]))]
+             ("Registros cargados", _n(c["registros"])), ("Encargado", c.get("encargado"))]
     trs = "".join(f"<tr><td class='l'>{escape(a)}</td><td><b>{escape(str(b))}</b></td></tr>" for a, b in filas if b)
     return (f"<!doctype html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body><div class='w'>"
             f"<table class='box'><tr><td><div class='s'>Omnic · Bitácora de campañas de Analítica</div>"
@@ -237,7 +241,7 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
     (si no hay, el líder de la operación). Devuelve qué hizo (para el log).
     """
     cfg = leer_config(config)
-    para = destinatarios(cfg, operacion_por_nombre(nombre), correos_validos(elegidos or []))
+    para, encargado = destinatarios(cfg, operacion_por_nombre(nombre), correos_validos(elegidos or []))
     if not cfg["activo"] or not para or not campana_id:
         return ""
     cid, dia = str(campana_id), ahora.date()
@@ -247,7 +251,8 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
     c = {"campana_id": cid, "nombre": nombre or cid, "operacion": operacion_por_nombre(nombre), "tipo": tipo or "",
          "cargado_por": usuario or "", "registros": len(filas or []),
          "disparador": f"Programación Omnic #{programacion_id}" if programacion_id else "Pantalla Omnic",
-         "motivo": motivo, "cuando": ahora.strftime("%d/%m/%Y %H:%M")}
+         "motivo": motivo, "cuando": ahora.strftime("%d/%m/%Y %H:%M"),
+         "encargado": "" if cfg["enviar_a_lideres"] else ", ".join(encargado)}
     # De lo que se subió a EstaQ solo van el contacto y los teléfonos (columna 0 = consecutivo).
     from services.estaq_service import DESTINO_CONTACTO
     cols = [(i + 1, "Contacto__c") for i, d in enumerate(destinos) if d == DESTINO_CONTACTO] \
@@ -297,30 +302,28 @@ def _campana_estaq(e: dict, motivo: str, ahora: datetime, filas_bq: int) -> dict
 
 def revisar(client, config: dict, ahora: datetime, listado: list, solo: str = None) -> dict:
     """
-    Una revisión: del listado de EstaQ del día (campanas_detalle), avisa las campañas de
-    Analítica que todavía no se avisaron y ya tienen sus clientes en BigQuery.
-    solo = un ID para avisarlo ya (prueba desde la consola), aunque se haya avisado.
+    Una revisión (cada 15 min, a toda hora y todos los días): del listado de EstaQ de ayer y
+    hoy (campanas_detalle), avisa las campañas de Analítica que todavía no se avisaron y ya
+    tienen sus clientes en BigQuery. Mira también ayer para no perder una campaña subida tarde
+    que BigQuery trae al día siguiente. solo = un ID para avisarlo ya (prueba), aunque ya se
+    haya avisado.
     """
     cfg = leer_config(config)
     dia = ahora.date()
-    hecho = {"avisadas": [], "esperando": [], "errores": [], "sembradas": 0}
+    dias = {(dia - timedelta(days=1)).isoformat(), dia.isoformat()}
+    hecho = {"avisadas": [], "esperando": [], "errores": []}
     if not cfg["para"] and not any(cfg["lideres"].values()):
         hecho["errores"].append("Falta bitacora.avisos.para (a quién enviar)")
         return hecho
-    registro = leer_enviados(dia)
+    avisadas = set(leer_enviados(dia)["ids"]) | set(leer_enviados(dia - timedelta(days=1))["ids"])
     candidatas = {}
     for e in listado or []:
-        if e.get("inicio") != dia.isoformat() or e.get("tipo") == "Agente":
+        if e.get("inicio") not in dias or e.get("tipo") == "Agente":
             continue
         cid = str(e.get("id") or "")
         motivo = motivo_analitica(e.get("nombre"), e.get("creador"), cfg["usuarios"])
-        if cid and motivo and (cid == solo if solo else cid not in registro["ids"]):
+        if cid and motivo and (cid == solo if solo else cid not in avisadas):
             candidatas[cid] = (e, motivo)
-    if not solo and not registro["sembrado"]:
-        # Primera revisión del día: las que ya estaban no se avisan de golpe.
-        marcar(dia, {cid: f"{ahora:%H:%M} ya existía al activar" for cid in candidatas}, sembrado=True)
-        hecho["sembradas"] = len(candidatas)
-        return hecho
     conteos = conteo_marcador(client, list(candidatas), dia)
     for cid, (e, motivo) in candidatas.items():
         n = conteos.get(cid, 0)
@@ -330,7 +333,8 @@ def revisar(client, config: dict, ahora: datetime, listado: list, solo: str = No
         try:
             encabezados, filas = clientes_marcador(client, cid, dia)
             c = _campana_estaq(e, motivo, ahora, n)
-            para = destinatarios(cfg, c["operacion"])
+            para, encargado = destinatarios(cfg, c["operacion"])
+            c["encargado"] = "" if cfg["enviar_a_lideres"] else ", ".join(encargado)
             enviar_aviso(config.get("gmail") or {}, para, c, encabezados, filas)
             marcar(dia, {cid: f"{ahora:%H:%M} EstaQ ({len(filas)} clientes) → {len(para)} correo(s)"})
             hecho["avisadas"].append(f"{e.get('nombre')} ({cid}, {len(filas)} clientes → {len(para)} correo(s))")
@@ -353,7 +357,8 @@ if __name__ == "__main__":
     from services.estaq_service import EstaqClient
     ahora = datetime.now(pytz.timezone("America/Bogota")).replace(tzinfo=None)
     config = json.loads((Path(__file__).resolve().parent / "config.json").read_text(encoding="utf-8"))
-    listado = EstaqClient().campanas_detalle(ahora.date().isoformat(), ahora.date().isoformat())
+    from datetime import timedelta as _td
+    listado = EstaqClient().campanas_detalle((ahora.date() - _td(days=1)).isoformat(), ahora.date().isoformat())
     if not (a.campana or a.revisar):
         cfg = leer_config(config)
         for e in listado:

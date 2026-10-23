@@ -7844,8 +7844,8 @@ scheduler.add_job(
 
 
 def avisos_campanas_programado():
-    """Cada 15 min, de 7 a. m. a 7 p. m., lunes a sábado, con bitacora.avisos.activo:
-    avisa por correo las campañas de Analítica creadas directo en EstaQ cuando sus
+    """Cada 15 min, a toda hora y todos los días, con bitacora.avisos.activo: avisa por
+    correo las campañas de Analítica de ayer y hoy creadas directo en EstaQ cuando sus
     clientes ya están en BigQuery (las cargadas desde Omnic se avisan al cargarlas)."""
     from modo_prueba import es_copia_prueba
     import backend as _be
@@ -7855,11 +7855,11 @@ def avisos_campanas_programado():
         return
     config = _be.load_config()
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
-    if not _av.leer_config(config)["activo"] or ahora.weekday() == 6 or not 7 <= ahora.hour < 20:
+    if not _av.leer_config(config)["activo"]:
         return
     try:
-        dia = ahora.date().isoformat()
-        hecho = _av.revisar(get_bigquery_client(), config, ahora, EstaqClient().campanas_detalle(dia, dia))
+        ayer, hoy = (ahora.date() - timedelta(days=1)).isoformat(), ahora.date().isoformat()
+        hecho = _av.revisar(get_bigquery_client(), config, ahora, EstaqClient().campanas_detalle(ayer, hoy))
         if hecho["avisadas"] or hecho["errores"]:
             log_task(f"📧 Analítica: {len(hecho['avisadas'])} campaña(s) avisada(s)"
                      + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
@@ -8782,6 +8782,7 @@ def ivr_campanas():
         sugerencias_nombre=SUGERENCIAS_NOMBRE_AUDIO,
         # "Correo con los clientes": líderes por operación y a quién va si no se marca a nadie.
         aviso_analitica={"activo": avisos["activo"], "lideres": avisos["lideres"], "por_defecto": avisos["para"],
+                         "enviar_a_lideres": avisos["enviar_a_lideres"],
                          "patron": _av.PATRON_ANALITICA.pattern,
                          "codigos": [[p, op] for p, op in _av.CODIGOS_OPERACION]},
     )

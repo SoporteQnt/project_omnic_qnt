@@ -1177,6 +1177,10 @@
     document.getElementById('avisoAnaliticaNota').textContent = porOp
       ? `Varias campañas por operación: si no marcas a nadie, cada campaña va al líder de su operación (sin líder: ${defecto}).`
       : `Si no marcas a nadie, va al líder de la operación; si no tiene líder: ${defecto}.`;
+    if (!AVISO.enviar_a_lideres) {
+      document.getElementById('avisoAnaliticaNota').textContent =
+        `En prueba: por ahora el correo llega solo a ${defecto}; dice quién es el encargado según lo que marques aquí.`;
+    }
   }
   function avisarA() {
     const marcados = [...document.querySelectorAll('#avisoAnaliticaLista input:checked')].map(i => i.value);
