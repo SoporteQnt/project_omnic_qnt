@@ -9708,6 +9708,7 @@ def ivr_campanas():
                                         SUGERENCIAS_NOMBRE_AUDIO)
     import backend as _be
     import aviso_campanas as _av
+    from voz_ivr import VOCES, VOZ_POR_DEFECTO, MAX_GRUPOS
     hoy = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d")
     avisos = _av.leer_config(_be.load_config())
     return render_template(
@@ -9723,7 +9724,73 @@ def ivr_campanas():
                          "enviar_a_lideres": avisos["enviar_a_lideres"], "cco": avisos["cco"],
                          "patron": _av.PATRON_ANALITICA.pattern,
                          "codigos": [[p, op] for p, op in _av.CODIGOS_OPERACION]},
+        voces=VOCES, voz_por_defecto=VOZ_POR_DEFECTO, max_grupos_voz=MAX_GRUPOS,
     )
+
+
+# ---------------------------------------------------------------------------
+# Audio generado con voz (voz_ivr.py): en vez de subir el .wav se escribe el
+# texto con {{variables}}, la voz y la velocidad. Sin variables es un audio y
+# una campaña; con variables, una campaña por mensaje distinto (máx. 30).
+# El formulario manda "voces" = JSON {campo de audio: {texto, voz, velocidad}}.
+# ---------------------------------------------------------------------------
+
+@app.route("/api/ivr/voz/escuchar", methods=["POST"])
+def ivr_voz_escuchar():
+    """WAV (telefonía, 8 kHz) del texto con la voz elegida; con 'fila' llena las {{variables}} con esos datos."""
+    import voz_ivr
+    datos = request.get_json(silent=True) or {}
+    try:
+        config = voz_ivr.leer_config(datos)
+        # Sin fila (base sin validar) las variables quedan vacías: nunca se leen las llaves.
+        texto = voz_ivr.llenar(config["texto"], datos.get("fila") or {})
+        wav = voz_ivr.generar_wav(texto, config["voz"], config["velocidad"])
+    except voz_ivr.ErrorVoz as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    respuesta = send_file(io.BytesIO(wav), mimetype="audio/wav", download_name="vista_previa.wav")
+    respuesta.headers["X-Texto"] = re.sub(r"[^\x20-\x7e]", "?", texto)[:300]
+    return respuesta
+
+
+def _ivr_voces_formulario(form):
+    """{campo de audio: config} de form["voces"] (solo campos de audio válidos). Lanza ErrorVoz."""
+    import voz_ivr
+    from services.estaq_service import CAMPOS_AUDIO
+    valor = form.get("voces")
+    try:
+        crudo = valor if isinstance(valor, dict) else json.loads(valor or "{}")
+    except (TypeError, ValueError):
+        raise voz_ivr.ErrorVoz("Los audios con voz llegaron con formato inválido.")
+    return {campo: voz_ivr.leer_config(cfg) for campo, cfg in (crudo or {}).items() if campo in CAMPOS_AUDIO}
+
+
+def _ivr_audios_con_voz(voces, textos=None):
+    """{campo: (nombre, wav)} generados con voz; textos: {campo: texto ya llenado} (si no, el texto tal cual)."""
+    import voz_ivr
+    return {campo: (voz_ivr.nombre_archivo(campo),
+                    voz_ivr.generar_wav((textos or {}).get(campo) or cfg["texto"], cfg["voz"], cfg["velocidad"]))
+            for campo, cfg in voces.items()}
+
+
+def _ivr_voces_con_variables(voces):
+    import voz_ivr
+    return any(voz_ivr.variables(cfg["texto"]) for cfg in voces.values())
+
+
+def _ivr_con_senuelos(filas, destinos):
+    """
+    (filas, cuántos señuelos): agrega a la base de una campaña que se monta los
+    señuelos de mensajería (estaq_service.senuelos_estaq; config.json se lee en
+    cada cargue, así un cambio de señuelos no necesita reiniciar).
+    """
+    from services.estaq_service import agregar_senuelos, senuelos_estaq
+    return agregar_senuelos(filas, destinos, senuelos_estaq(load_config()))
+
+
+def _ivr_campana_sin_cargues(campana_id):
+    """True si la campaña se creó desde la app sin registros y todavía no se le ha cargado ninguno."""
+    from database import IvrCargue
+    return IvrCargue.query.filter_by(campana_id=str(campana_id), estado="cargado").first() is None
 
 
 @app.route("/api/ivr/opciones", methods=["GET"])
@@ -9781,7 +9848,20 @@ def ivr_validar():
         rows = v["rows"]
         muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()
                    if k != COLUMNA_OPERACION_ARCHIVO}
+        # Audio con voz y variables: cuántos mensajes distintos (= campañas) salen.
+        grupos_voz, error_voz = None, None
+        if data.get("voces"):
+            import voz_ivr
+            try:
+                voces = _ivr_voces_formulario(data)
+                if voces and _ivr_voces_con_variables(voces):
+                    grupos_voz = [{"etiqueta": g["etiqueta"], "registros": len(g["registros"]), "textos": g["textos"]}
+                                  for g in voz_ivr.agrupar(v["registros"], voces)]
+            except voz_ivr.ErrorVoz as exc:
+                error_voz = str(exc)
         return jsonify({
+            "grupos_voz": grupos_voz,
+            "error_voz": error_voz,
             "por_operacion": _ivr_resumen_operaciones(v["registros"]),
             "success": True,
             "total_consulta": v["total_consulta"],
@@ -9912,9 +9992,22 @@ def ivr_cargar():
         audio = request.files.get(campo)
         if audio and audio.filename:
             audios[campo] = (audio.filename, audio.read())
+    # Audios con voz (voz_ivr.py): sin variables se generan ya; con variables, por grupo (más abajo).
+    import voz_ivr
+    try:
+        voces = {} if campana_existente else _ivr_voces_formulario(form)
+        voz_variables = bool(voces) and _ivr_voces_con_variables(voces)
+        if voz_variables and solo_crear:
+            raise voz_ivr.ErrorVoz("Con variables en el audio la campaña necesita los registros: el audio sale de sus datos.")
+        if voces and not voz_variables:
+            audios.update(_ivr_audios_con_voz(voces))
+    except voz_ivr.ErrorVoz as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     if not campana_existente:
         try:
-            campos = preparar_campos_tipo(tipo_marcado, campos, audios)
+            # Con variables cada grupo genera su audio después: para revisar los campos basta un marcador.
+            marcadores = {campo: ("voz.wav", b"-") for campo in voces} if voz_variables else {}
+            campos = preparar_campos_tipo(tipo_marcado, campos, {**audios, **marcadores})
         except EstaqError as exc:
             return jsonify({"success": False, "message": str(exc)}), 400
 
@@ -9938,9 +10031,20 @@ def ivr_cargar():
 
         # 2. Formato EstaQ (el Excel puede no traer Contacto__c: ese cargue queda sin positivos)
         filas, destinos = construir_filas_estaq(registros, mapeo, exigir_contacto=not archivo)
+
+        # 2.1 Audio con variables: un mensaje = una campaña con su audio.
+        if voz_variables:
+            grupos = voz_ivr.agrupar(registros, voces)
+            if len(grupos) == 1:
+                audios.update(_ivr_audios_con_voz(voces, grupos[0]["textos"]))
+            else:
+                for g in grupos:
+                    g["filas"], g["destinos"] = construir_filas_estaq(g["registros"], mapeo, exigir_contacto=not archivo)
+                    g["filas"], g["senuelos"] = _ivr_con_senuelos(g["filas"], g["destinos"])  # cada campaña nueva
+                return _ivr_cargar_grupos_voz(grupos, tipo_marcado, campos, audios, voces, query, v, usuario)
     except ErrorTutelas as exc:
         return jsonify({"success": False, "message": f"Cargue cancelado: no se pudo cargar la lista negra de tutelas ({exc})."}), 500
-    except (EstaqError, ValueError) as exc:
+    except (EstaqError, ValueError) as exc:  # incluye voz_ivr.ErrorVoz
         return jsonify({"success": False, "message": str(exc)}), 400
     except Exception as exc:
         logger.exception("Error validando cargue IVR")
@@ -9951,6 +10055,11 @@ def ivr_cargar():
     campana_nombre = None if campana_existente else campos.get("Nombre")
     if campana_existente:
         tipo_marcado, campana_nombre = _ivr_datos_campana(campana_existente)
+    # Señuelos cuando se monta la campaña: nueva, base reemplazada o la primera carga de
+    # una creada sin registros. Sumar registros a una campaña ya cargada no los repite.
+    senuelos = 0
+    if creada or reemplazar or _ivr_campana_sin_cargues(campana_existente):
+        filas, senuelos = _ivr_con_senuelos(filas, destinos)
     try:
         # 3. Campaña
         cliente = EstaqClient()
@@ -9977,9 +10086,10 @@ def ivr_cargar():
     historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos,
                                     "cargado", cargue["mensaje"], usuario=usuario,
                                     avisar_a=_ivr_avisar_a(form))
+    enviados = cargue["enviados"] - senuelos  # los señuelos no cuentan como clientes
     logger_programacion.info(
         f"IVR EstaQ campaña {campana_id} ({'nueva' if creada else 'existente'}): "
-        f"{cargue['enviados']} registros enviados, total en campaña={total}, "
+        f"{enviados} registros enviados (+{senuelos} señuelos), total en campaña={total}, "
         f"cargue #{historial.id if historial else 'sin historial'}"
     )
     return jsonify({
@@ -9989,13 +10099,69 @@ def ivr_cargar():
         "campana_creada": creada,
         "tipo_marcado": tipo_marcado,
         "records_fetched": v["total_consulta"],
-        "records_sent": cargue["enviados"],
+        "records_sent": enviados,
+        "senuelos": senuelos,
         "records_blocked": v["lista_negra"],
         "invalidos": v["invalidos"],
         "duplicados": v["duplicados"],
         "total_en_campana": total,
         "respuesta_estaq": cargue["mensaje"],
-        "message": f"Campaña #{campana_id}: {cargue['enviados']} registros enviados a EstaQ.",
+        "message": f"Campaña #{campana_id}: {enviados} registros enviados a EstaQ"
+                   + (f" (+{senuelos} señuelo{'s' if senuelos != 1 else ''})." if senuelos else "."),
+    })
+
+
+def _ivr_cargar_grupos_voz(grupos, tipo_marcado, campos, audios, voces, query, v, usuario):
+    """
+    Audio con variables: una campaña nueva por mensaje distinto (voz_ivr.agrupar),
+    con los mismos campos; cambian el nombre (con los valores de sus variables) y
+    el audio. Un grupo que falla no frena a los demás.
+    """
+    import voz_ivr
+    from services.estaq_service import EstaqClient, EstaqError
+    try:
+        cliente = EstaqClient()
+        cliente.login()
+    except Exception as exc:
+        logger.exception("EstaQ: login para cargue con audio por mensaje")
+        return jsonify({"success": False, "message": f"No se pudo entrar a EstaQ: {exc}"}), 502
+
+    resultados = []
+    for g in grupos:
+        campos_g = {**campos, "Nombre": voz_ivr.nombre_grupo(campos.get("Nombre"), g["etiqueta"])}
+        res = {"clave": g["etiqueta"], "etiqueta": g["etiqueta"], "registros": len(g["filas"]) - g["senuelos"],
+               "senuelos": g["senuelos"], "texto": next(iter(g["textos"].values()), "")}
+        campana_id = None
+        try:
+            audios_g = {**audios, **_ivr_audios_con_voz(voces, g["textos"])}
+            campana_id, campana_nombre = _ivr_crear_campana_estaq(cliente, campos_g, audios_g)
+            cargue = cliente.subir_registros(campana_id, g["filas"], g["destinos"])
+            total = cliente.total_registros(campana_id)
+            historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, g["filas"], g["destinos"],
+                                            "cargado", cargue["mensaje"], usuario=usuario)
+            res.update(success=True, campana_id=campana_id, campana_nombre=campana_nombre,
+                       enviados=cargue["enviados"] - g["senuelos"], total_en_campana=total,
+                       cargue_id=historial.id if historial else None)
+        except Exception as exc:
+            if not isinstance(exc, (EstaqError, voz_ivr.ErrorVoz)):
+                logger.exception(f"Error en cargue IVR con audio por mensaje ({g['etiqueta']})")
+            _ivr_guardar_cargue(campana_id, campos_g.get("Nombre"), tipo_marcado, query, g["filas"], g["destinos"],
+                                "error", str(exc), usuario=usuario)
+            res.update(success=False, campana_id=campana_id, campana_nombre=campos_g.get("Nombre"), message=str(exc))
+        resultados.append(res)
+
+    ok = [r for r in resultados if r["success"]]
+    log_task(f"🗣️ IVR EstaQ con audio por mensaje: {len(ok)} de {len(resultados)} campañas cargadas "
+             f"({sum(r['enviados'] for r in ok)} registros; responsable: {usuario or 'sin nombre'})")
+    return jsonify({
+        "success": bool(ok),
+        "por_mensaje": True,
+        "resultados": resultados,
+        "records_fetched": v["total_consulta"],
+        "records_blocked": v["lista_negra"],
+        "invalidos": v["invalidos"],
+        "duplicados": v["duplicados"],
+        "message": f"{len(ok)} de {len(resultados)} campañas creadas y cargadas (una por mensaje).",
     })
 
 
@@ -10057,9 +10223,15 @@ def ivr_cargar_por_operacion():
         if audio and audio.filename:
             audios[campo] = (audio.filename, audio.read())
     try:
+        # Audio con voz: aquí solo texto fijo (cada operación ya es su propia campaña).
+        voces = _ivr_voces_formulario(form)
+        if voces and _ivr_voces_con_variables(voces):
+            return jsonify({"success": False, "message": "Una campaña por operación todavía no admite variables en el "
+                            "audio: usa un texto fijo o carga en una sola campaña."}), 400
+        audios.update(_ivr_audios_con_voz(voces))
         # Revisa los campos comunes (audios, horario...) antes de leer la base.
         preparar_campos_tipo(tipo_marcado, {**campos, "ColaDestino": next(iter(skills.values()))}, audios)
-    except EstaqError as exc:
+    except (EstaqError, ValueError) as exc:  # incluye voz_ivr.ErrorVoz
         return jsonify({"success": False, "message": str(exc)}), 400
 
     if not _ivr_init_bq():
@@ -10075,6 +10247,7 @@ def ivr_cargar_por_operacion():
             return jsonify({"success": False, "message": "Ninguna operación con skill tiene registros para cargar."}), 400
         for g in grupos:
             g["filas"], g["destinos"] = construir_filas_estaq(g["registros"], mapeo, exigir_contacto=not archivo)
+            g["filas"], g["senuelos"] = _ivr_con_senuelos(g["filas"], g["destinos"])  # cada campaña nueva
     except ErrorTutelas as exc:
         return jsonify({"success": False, "message": f"Cargue cancelado: no se pudo cargar la lista negra de tutelas ({exc})."}), 500
     except (EstaqError, ValueError) as exc:
@@ -10094,7 +10267,8 @@ def ivr_cargar_por_operacion():
     for g in grupos:
         campos_g = {**campos, "ColaDestino": skills[g["clave"]],
                     "Nombre": nombre_por_operacion(campos.get("Nombre"), g["etiqueta"], PREFIJO_NOMBRE.values())}
-        res = {"clave": g["clave"], "etiqueta": g["etiqueta"], "registros": len(g["filas"])}
+        res = {"clave": g["clave"], "etiqueta": g["etiqueta"], "registros": len(g["filas"]) - g["senuelos"],
+               "senuelos": g["senuelos"]}
         campana_id = None
         try:
             campos_g = preparar_campos_tipo(tipo_marcado, campos_g, audios)
@@ -10105,7 +10279,7 @@ def ivr_cargar_por_operacion():
                                             "cargado", cargue["mensaje"], usuario=usuario,
                                             avisar_a=_ivr_avisar_a(form))
             res.update(success=True, campana_id=campana_id, campana_nombre=campana_nombre,
-                       enviados=cargue["enviados"], total_en_campana=total,
+                       enviados=cargue["enviados"] - g["senuelos"], total_en_campana=total,
                        cargue_id=historial.id if historial else None)
         except Exception as exc:
             if not isinstance(exc, EstaqError):
@@ -10249,6 +10423,37 @@ def ivr_ritmo_datos():
         )})
     except Exception as exc:
         logger.exception("Error leyendo el ritmo del marcador")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/ivr/resultados", methods=["GET"])
+def ivr_resultados_datos():
+    """Resultado de negocio de las campañas del marcador (contactos, nuevos localizados,
+    acuerdos, clientes con recaudo y recaudo) junto al total de la empresa con las fuentes
+    del Inicio, con los filtros del tablero. Lo usan el Tablero y En vivo (ver
+    resultados_marcador.py)."""
+    from resultados_marcador import MAX_DIAS, obtener_resultados
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or hoy.replace(day=1).isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    hasta = min(hasta, hoy)  # lo que no ha pasado no tiene resultados
+    if desde > hasta:
+        return jsonify({"success": False, "message": "Ese periodo todavía no tiene resultados."}), 400
+    if (hasta - desde).days > MAX_DIAS:
+        return jsonify({"success": False, "message": "El rango máximo es de 3 meses."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        return jsonify({"success": True, **obtener_resultados(
+            bq_client, desde, hasta, hoy, request.args.get("tipo") or "",
+            buscar=request.args.get("buscar") or "", campana=request.args.get("campana") or "",
+            operacion=request.args.get("operacion") or "",
+        )})
+    except Exception as exc:
+        logger.exception("Error leyendo el resultado de negocio del marcador")
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
@@ -10541,7 +10746,7 @@ def ejecutar_programacion_ivr(prog_id):
         db.session.commit()
         log_activity(f"📞 {etiqueta}: " + ("en curso" if vuelta else f"intento {prog.intentos} de {IVR_MAX_INTENTOS}"))
 
-        claves, nuevos, repetidos = set(), 0, 0
+        claves, nuevos, repetidos, senuelos_prog = set(), 0, 0, 0
         try:
             # 1. Horario de contacto
             motivo = motivo_fuera_de_horario(ahora)
@@ -10577,7 +10782,11 @@ def ejecutar_programacion_ivr(prog_id):
             except EstaqError as exc:
                 raise _IvrSinReintento(str(exc))
 
-            # 3. Campaña (si un intento anterior ya la creó, se reutiliza) y cargue
+            # 3. Campaña (si un intento anterior ya la creó, se reutiliza) y cargue.
+            # Señuelos cuando se monta la campaña: en cada ejecución normal (campaña nueva o
+            # una que un intento anterior creó sin cargar); en vueltas, solo en la que la crea.
+            if not vuelta or not prog.campana_id:
+                filas, senuelos_prog = _ivr_con_senuelos(filas, destinos)
             cliente = EstaqClient()
             cliente.login()
             nombre = prog.nombre
@@ -10648,15 +10857,17 @@ def ejecutar_programacion_ivr(prog_id):
         prog.ultimo_error = None
         prog.cargue_id = historial.id if historial else None
         siguiente = None
+        enviados = cargue.get("enviados", 0) - senuelos_prog  # los señuelos no cuentan como clientes
         if vuelta:
-            terminar_vuelta(prog, vuelta, cargue.get("enviados", 0), nuevos, repetidos)
+            terminar_vuelta(prog, vuelta, enviados, nuevos, repetidos)
             siguiente = _ivr_siguiente_vuelta(prog, "completado")
         elif prog.tipo_programacion == "recurrente":
             siguiente = _ivr_pasar_al_siguiente_dia(prog, "completado")
         else:
             prog.estado = "completado"
             db.session.commit()
-        log_activity(f"✅ {etiqueta}: campaña #{campana_id} '{nombre}' con {cargue['enviados']} registros."
+        log_activity(f"✅ {etiqueta}: campaña #{campana_id} '{nombre}' con {enviados} registros"
+                     + (f" (+{senuelos_prog} señuelos)." if senuelos_prog else ".")
                      + (f" Siguiente: {siguiente:%Y-%m-%d %H:%M}." if siguiente else ""))
 
 
@@ -10774,6 +10985,15 @@ def ivr_programar():
         archivo = request.files.get(campo)
         if archivo and archivo.filename:
             audios[campo] = (archivo.filename, archivo.read())
+    # Audio con voz: al programar solo texto fijo (se genera ahora y se guarda como los subidos).
+    try:
+        voces = _ivr_voces_formulario(form)
+        if voces and _ivr_voces_con_variables(voces):
+            return jsonify({"success": False, "message": "Programar todavía no admite variables en el audio: "
+                            "usa un texto fijo o carga ahora."}), 400
+        audios.update(_ivr_audios_con_voz(voces))
+    except ValueError as exc:  # voz_ivr.ErrorVoz
+        return jsonify({"success": False, "message": str(exc)}), 400
     # Misma revisión que al cargar, con la fecha y hora de la programación.
     dia = fecha.strftime("%Y-%m-%d")
     try:
@@ -10922,16 +11142,25 @@ def _ivr_operacion_por_nombre(c):
     return None
 
 
-def _ivr_calificacion_estaq():
+def _ivr_dia_estaq(filtros):
+    """Día que califica En vivo: el último día del filtro si ya pasó (con "ayer" se
+    califica ayer, no hoy); sin fechas, o con un día que no ha llegado, hoy."""
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    desde, hasta, _ = filtros
+    fecha = hasta or desde
+    return min(datetime.strptime(fecha, "%Y-%m-%d").date(), hoy) if fecha else hoy
+
+
+def _ivr_calificacion_estaq(dia=None):
     """{ID de campaña: calificación del día} con las reglas del informe del marcador
     (informe_marcador: cada campaña contra las de su tipo; operación = la de la mayoría
-    de sus clientes). Si BigQuery falla devuelve ({}, mensaje)."""
+    de sus clientes). dia: hoy si no se pasa. Si BigQuery falla devuelve ({}, mensaje)."""
     import informe_marcador as _im
     if not _ivr_init_bq():
         return {}, "No se pudo conectar a BigQuery: sin calificación ni operación."
     ahora = datetime.now(COLOMBIA_TZ)
     try:
-        d = _im.obtener_informe(bq_client, ahora.date(), ahora)
+        d = _im.obtener_informe(bq_client, dia or ahora.date(), ahora)
     except Exception as exc:
         logger.exception("Campañas EstaQ: no se pudo leer la calificación del marcador")
         return {}, f"Sin calificación del marcador: {exc}"
@@ -11006,22 +11235,27 @@ def ivr_estaq_campanas():
     ids = [c["id"] for c in campanas]
     del_app = {str(i) for (i,) in db.session.query(IvrCargue.campana_id)
                .filter(IvrCargue.campana_id.in_(ids)).distinct()} if ids else set()
-    calificacion, aviso = _ivr_calificacion_estaq()
+    ahora = datetime.now(COLOMBIA_TZ)
+    dia = _ivr_dia_estaq(filtros)
+    es_hoy = dia == ahora.date()
+    calificacion, aviso = _ivr_calificacion_estaq(dia)
     # Sin calificación o cargadas sin Contacto__c (su operación del informe es OTROS
     # por defecto): la operación sale de los clientes marcados o del nombre.
     sin_cal = [c for c in campanas if c["id"] not in calificacion or calificacion[c["id"]]["sin_cliente"]]
     operacion = _ivr_operacion_campanas(sin_cal) if sin_cal else {}
-    ahora = datetime.now(COLOMBIA_TZ)
     salida = []
     for c in campanas:
         cal = calificacion.get(c["id"])
-        fin = estimar_fin(c, (cal or {}).get("marcados") or 0, (cal or {}).get("desde"), (cal or {}).get("ultima"), ahora)
+        # El pronóstico de fin es del ritmo de hoy: un día pasado no lo lleva.
+        fin = estimar_fin(c, (cal or {}).get("marcados") or 0, (cal or {}).get("desde"), (cal or {}).get("ultima"),
+                          ahora) if es_hoy else None
         salida.append({**c, "aplicativo": c["id"] in del_app, "calificacion": cal, "fin_estimado": fin,
                        "operacion": (((cal or {}).get("operacion") if not (cal or {}).get("sin_cliente") else None)
                                      or operacion.get(c["id"]) or _ivr_operacion_por_nombre(c)
                                      or (cal or {}).get("operacion") or "SIN DATOS")})
     lineas = sum(c["lineas"] or 0 for c in campanas if c["estado"] == "En ejecución")
     return jsonify({"success": True, "campanas": salida, "total": len(salida), "aviso_calificacion": aviso,
+                    "dia": dia.isoformat(), "es_hoy": es_hoy,
                     "lineas_ejecucion": lineas, "limite_lineas": IVR_LIMITE_LINEAS,
                     "max_lineas_clic": IVR_MAX_LINEAS_POR_CLIC, "estaq_url": EstaqClient().base})
 

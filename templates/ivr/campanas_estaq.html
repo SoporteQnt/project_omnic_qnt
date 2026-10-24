@@ -172,6 +172,24 @@
   .eq .herr .div { width: 1px; background: var(--border); margin: 4px 2px; }
   .eq .vacio { text-align: center; padding: 56px 20px; color: var(--text-3); }
   .eq .vacio i { font-size: 34px; display: block; margin-bottom: 12px; opacity: .35; }
+  /* ---------- Resultado de negocio (mismos colores que el Inicio) ---------- */
+  .eq { --k-venta: #007FBC; --k-recaudo: #4a3aa7; --k-contacto: #1baf7a; --k-localizados: #eda100; }
+  .eq .negocio { display: grid; gap: var(--sp-2); }
+  .eq .negocio .cab { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: var(--fs-xs); color: var(--text-3); }
+  .eq .negocio .cab b { font-size: var(--fs-sm); color: var(--text); font-weight: var(--fw-semibold); }
+  .eq .negocio .tarjetas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); }
+  @media (max-width: 1100px) { .eq .negocio .tarjetas { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .eq .neg { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4);
+    box-shadow: inset 0 3px 0 var(--k); display: grid; gap: 4px; align-content: start; }
+  .eq .neg .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-semibold); display: flex; align-items: center; gap: 6px; }
+  .eq .neg .lbl::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--k); }
+  .eq .neg .val { font-size: 26px; line-height: 30px; font-weight: 800; color: var(--text); }
+  .eq .neg .val small { font-size: var(--fs-sm); color: var(--text-3); font-weight: var(--fw-semibold); }
+  .eq .neg .riel { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; }
+  .eq .neg .riel > div { height: 100%; background: var(--k); border-radius: var(--r-pill); }
+  .eq .neg .pie { font-size: var(--fs-xs); color: var(--text-3); }
+  .eq .neg.cargando .val { color: var(--text-3); }
+  .eq .neg, .eq .neg * { text-align: left !important; }
   .eq details.leyenda { font-size: var(--fs-xs); color: var(--text-3); }
   .eq details.leyenda summary { cursor: pointer; color: var(--text-2); font-weight: var(--fw-semibold); }
   .eq details.leyenda p { margin: 6px 0 0; max-width: 1000px; line-height: 1.5; }
@@ -185,6 +203,10 @@
   <div class="kpis" id="kpis"></div>
   <div class="alerta" id="alertaLineas"><i class="fas fa-triangle-exclamation"></i><span id="alertaTexto"></span></div>
   <div class="nota-cal" id="avisoCal"></div>
+  <div class="negocio" id="negocio" hidden>
+    <div class="cab"><b id="negocioTitulo">Resultado del marcador</b><span id="negocioNota"></span></div>
+    <div class="tarjetas" id="negocioTarjetas"></div>
+  </div>
   {% include "ivr/_ritmo.html" %}
 
   <div class="panel">
@@ -219,11 +241,14 @@
     intradía. Las llamadas tardan ~30 min en llegar a BigQuery. Sin fechas se ven las campañas que EstaQ muestra hoy; las que no tienen
     llamadas de hoy en BigQuery (programadas para otro día o que aún no marcan) se ocultan y se pueden ver con el enlace debajo de la tabla.
     Las campañas de tipo Agente son de logueo de asesores y no se muestran.</p>
-    <p><b>Contactos</b>: clientes de la campaña (Info 1 = Contacto__c) con una gestión "Cliente contactado" en SalesForce. Si un cliente está en
-    varias campañas, la gestión cuenta solo para la que lo llamó por última vez antes de la gestión. <b>Acuerdos</b>: acuerdos de pago de esos
-    clientes desde el inicio de la campaña, para la campaña de su último contacto. <b>Positivos</b>: registros de la campaña que el marcador
-    dejó como positivo IVR: Escuchó ("Efectiva Audio 1") o Interactuó (marcó 1, pidió WhatsApp o pasó a la cola o a un asesor) (son de la llamada de esa campaña, no se repiten). Las campañas cargadas sin
-    Contacto__c en Info 1 no tienen contactos ni acuerdos: se califican por contestación.</p>
+    <p><b>Resultado del marcador</b> (franja de arriba y cifras de cada campaña, iguales al Tablero): cada día-cliente con "Cliente contactado"
+    (el mismo de Performance › Diario) va a la campaña que lo llamó por última vez ese día antes de la gestión; <b>contacto del mes</b> es el
+    primer contacto del mes de cada cliente y los demás son recontactos; <b>nuevos localizados</b>, el primer contacto de su vida. Cada
+    <b>acuerdo</b> (reglas del comité, valor = cuota 1) va a la campaña del último contacto del marcador de los 7 días anteriores, y cada
+    <b>pago</b> a la del último contacto de los 30 días anteriores. El total de la empresa sale de las mismas fuentes del Inicio (con "Este
+    mes" da lo mismo). <b>Positivos</b>: registros de la campaña que el marcador dejó como positivo IVR: Escuchó ("Efectiva Audio 1") o
+    Interactuó (marcó 1, pidió WhatsApp o pasó a la cola o a un asesor). La calificación sigue con las reglas del informe del marcador. Las
+    campañas cargadas sin Contacto__c en Info 1 no tienen contactos ni acuerdos: se califican por contestación.</p>
   </details>
 </div>
 {% endblock %}
@@ -235,6 +260,7 @@
   const el = id => document.getElementById(id);
   const lista = el('lista');
   let D = { campanas: [] }, filtrosUsados = {}, ocupado = 0, opSel = '', calSel = '', verSinDatos = false;
+  let R = null;   // resultado de negocio del marcador (/api/ivr/resultados), el mismo del Tablero
   let orden = { col: '', dir: -1 };   // clic en Líneas o Avance: mayor primero, menor primero, normal
 
   const COLOR_OP = { DIGITAL: '#1570ef', SATELITES: '#6938ef', MANTENIMIENTO: '#039855', RBK: '#dc6803',
@@ -259,6 +285,11 @@
   const fechaCorta = f => f && f.length >= 10 ? `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}` + (f.slice(0, 4) !== String(new Date().getFullYear()) ? ' ' + f.slice(0, 4) : '') : '–';
   const horaCorta = h => (h || '').replace(/(\d{2}:\d{2}):\d{2}/g, '$1').replace(/\s*-\s*/, '–');
   const calDe = c => c.calificacion ? (c.calificacion.activa ? c.calificacion.accion : 'Sin llamadas') : 'Sin datos';
+  const moneyM = n => (n == null || !isFinite(n)) ? '–' : (Math.abs(n) >= 1e6 ? '$' + nf(n / 1e6, 1) + ' M' : '$' + nf(n));
+  // El día que se califica: hoy, o el último día del filtro si ya pasó (ayer, por ejemplo).
+  const diaTxt = () => D.es_hoy === false && D.dia ? `del ${fechaCorta(D.dia)}` : 'de hoy';
+  // Con un día que no ha llegado (campañas programadas) no hay llamadas que esperar: se ven todas.
+  const diaFuturo = () => !!(filtrosUsados.desde && D.dia && filtrosUsados.desde > D.dia);
 
   function showToast(message, type) {
     if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
@@ -278,9 +309,9 @@
   }
 
   /* ---------- filtros ---------- */
-  // Sin logueos de asesores y, salvo que se pidan, sin las campañas sin llamadas de hoy en BigQuery.
+  // Sin logueos de asesores y, salvo que se pidan, sin las campañas sin llamadas del día en BigQuery.
   const sinDatos = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && calDe(c) === 'Sin datos');
-  const visibles = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && (verSinDatos || calDe(c) !== 'Sin datos'));
+  const visibles = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && (verSinDatos || diaFuturo() || calDe(c) !== 'Sin datos'));
   function filtradas() {
     const creador = el('creador').value, tipo = el('fTipo').value, q = el('texto').value.trim().toUpperCase();
     return visibles().filter(c => (!opSel || c.operacion === opSel) && (!calSel || calDe(c) === calSel) && (!tipo || c.tipo === tipo)
@@ -351,8 +382,8 @@
         <div><small>Su tipo</small><b class="num">${pct(q.referencia)}</b></div>
         <div class="dif num" style="color:${dif >= 0 ? 'var(--success-fg)' : 'var(--danger-fg)'};background:${dif >= 0 ? 'var(--success-bg)' : 'var(--danger-bg)'}">${dif >= 0 ? '▲' : '▼'} ${nf(Math.abs(dif) * 100, 1)} puntos ${dif >= 0 ? 'arriba' : 'abajo'}</div></div>`;
     } else if (q) met = `<div class="que">${esc(q.que_hacer)}</div>`;
-    else met = '<div class="que">Sin llamadas de hoy en BigQuery</div>';
-    return `<td class="col-cal" title="${esc(q ? q.que_hacer : 'La campaña no tiene llamadas de hoy en BigQuery (llegan ~30 min tarde).')}">
+    else met = `<div class="que">Sin llamadas ${diaTxt()} en BigQuery</div>`;
+    return `<td class="col-cal" title="${esc(q ? q.que_hacer : `La campaña no tiene llamadas ${diaTxt()} en BigQuery (llegan ~30 min tarde).`)}">
       <span class="cal ${conf.fuerte ? '' : 'suave'}" style="--c:${conf.c}"><i class="fas ${conf.i}"></i>${esc(k)}</span>${met}</td>`;
   }
 
@@ -379,16 +410,24 @@
   function fila(c) {
     const k = calDe(c), q = c.calificacion || {};
     const colorOp = COLOR_OP[c.operacion] || '#98a2b3';
-    // Resultados con su color: contactos verde, positivos violeta, acuerdos azul.
-    const res = [[q.efectivos, 'contacto', 'contactos', '#067647', 'Clientes con "Cliente contactado" que se le cuentan a esta campaña'],
-                 [q.positivos_ivr, 'positivo', 'positivos', '#6941c6', 'Escuchó el audio o interactuó (marcó 1, WhatsApp, cola o asesor) en esta campaña'],
-                 [q.acuerdos, 'acuerdo', 'acuerdos', '#175cd3', 'Acuerdos de pago del último contacto de esta campaña']]
-      .filter(r => r[0]).map(r => `<span style="--c:${r[3]}" title="${esc(r[4])}"><b class="num">${nf(r[0])}</b>${r[0] === 1 ? r[1] : r[2]}</span>`).join('');
+    // Resultados con su color (los del Inicio): contactos verde, nuevos localizados ámbar,
+    // positivos violeta, acuerdos azul y recaudo morado. Contactos, nuevos, acuerdos y recaudo
+    // salen de /api/ivr/resultados (las mismas cifras del Tablero); positivos, del informe.
+    const r = R && R.por_campana ? R.por_campana[c.id] : null;
+    const chip = (v, uno, varios, color, ayuda, fmt) => v ? `<span style="--c:${color}" title="${esc(ayuda)}"><b class="num">${fmt ? fmt(v) : nf(v)}</b>${v === 1 ? uno : varios}</span>` : '';
+    const res = [
+      r && chip(r.contactos + r.recontactos, 'contacto', 'contactos', '#067647',
+        `Clientes con "Cliente contactado" que se le cuentan a esta campaña: ${nf(r.contactos)} primer contacto del mes + ${nf(r.recontactos)} recontactos`),
+      r && chip(r.nuevos, 'nuevo localizado', 'nuevos localizados', '#b54708', 'Clientes contactados por primera vez (como Performance › Diario)'),
+      chip(q.positivos_ivr, 'positivo', 'positivos', '#6941c6', 'Escuchó el audio o interactuó (marcó 1, WhatsApp, cola o asesor) en esta campaña'),
+      r && chip(r.acuerdos, 'acuerdo', 'acuerdos', '#175cd3', `Acuerdos del comité (cuota 1: ${moneyM(r.valor_acuerdos)}) cuyo último contacto del marcador en los 7 días antes fue esta campaña`),
+      r && chip(r.recaudo, ' recaudo', ' recaudo', '#4a3aa7', `Pagos de clientes cuyo último contacto del marcador en los 30 días antes fue esta campaña (${nf(r.clientes_recaudo)} clientes con su primer pago del mes)`, moneyM),
+    ].filter(Boolean).join('');
     const resultados = res ? `<div class="res">${res}</div>` : '';
-    const marc = q.llamadas ? `<div class="chips"><span class="chip num" title="Llamadas hechas hoy (con los reintentos), según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span></div>` : '';
+    const marc = q.llamadas ? `<div class="chips"><span class="chip num" title="Llamadas hechas ${diaTxt()} (con los reintentos), según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span></div>` : '';
     const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
       return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
-        <div class="sub num">${nf(h)} de ${nf(t)} registros${q.marcados ? ` · ${nf(q.marcados)} marcados hoy` : ''}</div>${marc}${resultados}</div>`; })()
+        <div class="sub num">${nf(h)} de ${nf(t)} registros${q.marcados ? ` · ${nf(q.marcados)} marcados ${diaTxt()}` : ''}</div>${marc}${resultados}</div>`; })()
       : (marc || resultados ? `<div class="avance">${marc}${resultados}</div>` : '<span class="sub">–</span>');
     const ag = agentesDe(c);
     const agTxt = ag ? `<div class="ag num" title="Agentes que recibieron llamadas de esta campaña: últimos 30 min / en el día (BigQuery, aproximado)"><i class="fas fa-headset"></i><span><b>${nf(ag.agentes_30)}</b> ${ag.agentes_30 === 1 ? 'agente' : 'agentes'} últimos 30 min · ${nf(ag.agentes)} hoy</span></div>` : '';
@@ -430,9 +469,9 @@
     const valor = c => orden.col === 'lineas' ? (c.lineas || 0)
       : (c.progreso && c.progreso[1] ? c.progreso[0] / c.progreso[1] : -1);
     const filas = filtradas().sort((a, b) => orden.col ? (orden.dir * (valor(a) - valor(b)) || normal(a, b)) : normal(a, b));
-    const n = sinDatos().length;
-    el('ocultas').innerHTML = n ? `<i class="fas fa-eye-slash"></i>${verSinDatos ? `Se ven ${nf(n)} campañas sin llamadas de hoy en BigQuery.`
-      : `${nf(n)} ${n === 1 ? 'campaña oculta' : 'campañas ocultas'}: sin llamadas de hoy en BigQuery (programadas para otro día o que aún no marcan).`}
+    const n = diaFuturo() ? 0 : sinDatos().length;
+    el('ocultas').innerHTML = n ? `<i class="fas fa-eye-slash"></i>${verSinDatos ? `Se ven ${nf(n)} campañas sin llamadas ${diaTxt()} en BigQuery.`
+      : `${nf(n)} ${n === 1 ? 'campaña oculta' : 'campañas ocultas'}: sin llamadas ${diaTxt()} en BigQuery (programadas para otro día o que ${D.es_hoy === false ? 'no marcaron' : 'aún no marcan'}).`}
       <button type="button" id="btnSinDatos">${verSinDatos ? 'Ocultarlas' : 'Verlas'}</button>` : '';
     if (n) el('btnSinDatos').addEventListener('click', () => { verSinDatos = !verSinDatos; pintar(); });
     if (!filas.length) { lista.innerHTML = '<div class="vacio"><i class="fas fa-phone-slash"></i>No hay campañas con esos filtros.</div>'; return; }
@@ -462,6 +501,7 @@
       D = data; filtrosUsados = filtros;
       llenarSelects(); pintar();
       leerRitmo();
+      leerResultados();
     } catch (err) {
       if (silencioso) { showToast(err.message, 'danger'); return; }
       lista.innerHTML = `<div class="vacio"><i class="fas fa-plug-circle-xmark"></i>${esc(err.message)}</div>`;
@@ -473,12 +513,58 @@
     const r = window.ritmoMarcador && ritmoMarcador.datos();
     return r && (r.por_campana || []).find(x => String(x.campana_id) === String(c.id) && x.agentes);
   }
-  let ritmoLeido = 0;
+  let ritmoLeido = 0, ritmoDia = '';
   async function leerRitmo() {
-    if (Date.now() - ritmoLeido < 170000) return;   // el servidor lo guarda 3 min
-    ritmoLeido = Date.now();
-    const r = await ritmoMarcador.cargar({});
+    // El servidor lo guarda 3 min; si cambia el día del filtro se lee ya.
+    if (ritmoDia === D.dia && Date.now() - ritmoLeido < 170000) return;
+    ritmoLeido = Date.now(); ritmoDia = D.dia;
+    const r = await ritmoMarcador.cargar(D.es_hoy === false ? { dia: D.dia } : {});
     if (r && (r.por_campana || []).length) pintar();
+  }
+
+  /* ---------- resultado de negocio del marcador (el mismo del Tablero) ---------- */
+  // Periodo: el del filtro hasta el día calificado (sin fechas, hoy). Lo que no ha pasado no tiene resultados.
+  let resultadosClave = '', resultadosLeidos = 0;
+  async function leerResultados() {
+    const desde = filtrosUsados.desde && filtrosUsados.desde <= D.dia ? filtrosUsados.desde : D.dia;
+    const clave = `${desde}|${D.dia}`;
+    if (diaFuturo()) { R = null; el('negocio').hidden = true; return; }
+    if (clave === resultadosClave && Date.now() - resultadosLeidos < 170000) return;   // el servidor lo guarda 5 min
+    resultadosClave = clave; resultadosLeidos = Date.now();
+    pintarNegocio(null, desde);
+    try {
+      const data = await leerJson(await fetch('/api/ivr/resultados?' + new URLSearchParams({ desde, hasta: D.dia })));
+      if (!data.success) throw new Error(data.message || 'No se pudo leer el resultado del marcador');
+      if (clave !== resultadosClave) return;   // llegó tarde: ya se pidió otro periodo
+      R = data;
+      pintarNegocio(R, desde);
+      pintar();
+    } catch (err) {
+      resultadosClave = '';
+      el('negocioNota').textContent = err.message;
+    }
+  }
+
+  // Cuatro tarjetas como el Inicio: lo del marcador, su parte del total de la empresa y el total.
+  function pintarNegocio(r, desde) {
+    el('negocio').hidden = false;
+    const periodo = desde === D.dia ? (D.es_hoy === false ? `del ${fechaCorta(D.dia)}` : 'de hoy') : `del ${fechaCorta(desde)} al ${fechaCorta(D.dia)}`;
+    el('negocioTitulo').textContent = `Resultado del marcador ${periodo}`;
+    el('negocioNota').textContent = r ? 'Contra el total de la empresa con las fuentes del Inicio (con "Este mes" da lo mismo). Las llamadas llegan ~30 min tarde.'
+      : 'Calculando…';
+    const m = (r && r.marcador) || {}, e = (r && r.empresa) || {}, p = (r && r.parte) || {};
+    const tarjeta = (k, titulo, valor, parte, pie) => `<div class="neg ${r ? '' : 'cargando'}" style="--k:var(--k-${k})">
+      <span class="lbl">${titulo}</span><span class="val num">${r ? valor : '…'}</span>
+      <div class="riel"><div style="width:${Math.min(100, parte || 0)}%"></div></div><span class="pie">${r ? pie : '&nbsp;'}</span></div>`;
+    const deEmpresa = (c, fmt) => p[c] == null ? 'la empresa no tiene en el periodo' : `${nf(p[c], 1)} % de ${(fmt || nf)(e[c])} de la empresa`;
+    el('negocioTarjetas').innerHTML =
+      tarjeta('contacto', 'Contacto del mes', nf(m.contactos), p.contactos,
+        `${deEmpresa('contactos')} · ${nf((m.contactos || 0) + (m.recontactos || 0))} clientes contactados con recontactos`)
+      + tarjeta('localizados', 'Nuevos localizados', nf(m.nuevos), p.nuevos, deEmpresa('nuevos'))
+      + tarjeta('venta', 'Acuerdos', `${nf(m.acuerdos)} <small>${moneyM(m.valor_acuerdos)}</small>`, p.acuerdos,
+        `${deEmpresa('acuerdos')} · cuota 1: ${nf(p.valor_acuerdos, 1)} % de ${moneyM(e.valor_acuerdos)}`)
+      + tarjeta('recaudo', 'Recaudo', moneyM(m.recaudo), p.recaudo,
+        `${deEmpresa('recaudo', moneyM)} · ${nf(m.clientes_recaudo)} clientes con recaudo (${nf(p.clientes_recaudo, 1)} %)`);
   }
 
   /* ---------- acciones ---------- */

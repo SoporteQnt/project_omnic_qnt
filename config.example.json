@@ -306,6 +306,7 @@
     "base_url": "https://estaqueue.udpsa.com",
     "usuario": "",
     "clave": "",
-    "codigo_2fa": ""
+    "codigo_2fa": "",
+    "senuelos": []
   }
 }
