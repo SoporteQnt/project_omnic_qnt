@@ -78,6 +78,19 @@
     </div>
   </div>
 </div>
+
+<div class="card card-outline card-primary">
+  <div class="card-body">
+    <h3 class="h6 mb-1"><i class="fas fa-sync-alt mr-1"></i> Recurrentes</h3>
+    <p class="small text-muted mb-3">Una vez al día o cada N minutos (cada vuelta vuelve a correr la consulta). Solo en horario de contacto.</p>
+    <div class="pr-tabla-caja table-responsive">
+      <table class="table table-hover pr-tabla">
+        <thead><tr><th>Cuándo</th><th>Campaña</th><th>Asunto</th><th>Usuario</th><th>Estado</th><th>Hoy</th><th class="pr-acciones">Acciones</th></tr></thead>
+        <tbody id="recFilas"><tr><td colspan="7" class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin mr-2"></i>Cargando…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
 {% endblock %}
 
 {% block extra_js %}
@@ -126,6 +139,51 @@
     }
   }
 
+  // Recurrentes (app.db): una vez al día o en vueltas cada N minutos.
+  const ESTADO_REC = { pendiente: 'Activa', completado: 'Terminada', cancelado: 'Cancelada' };
+  async function cargarRecurrentes() {
+    try {
+      const r = await fetch('/api/email/programaciones-recurrentes');
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+      $('recFilas').innerHTML = (d.items || []).map(p => {
+        const cuando = p.intervalo || `Todos los días ${p.hora_inicio}`;
+        const rango = [p.fecha_inicio && `desde ${p.fecha_inicio}`, p.fecha_fin && `hasta ${p.fecha_fin}`].filter(Boolean).join(' ');
+        const clase = p.estado === 'pendiente' ? 'pendiente' : p.estado === 'completado' ? 'enviado' : 'cancelado';
+        const hoy = p.hoy || (p.fecha_ejecucion && p.fecha_ejecucion.slice(0, 10) === new Date().toLocaleDateString('sv')
+          ? `Salió ${p.fecha_ejecucion.slice(11)} · ${p.total_destinatarios} correos` : '—');
+        return `<tr>
+          <td class="pr-fecha" style="white-space:normal;max-width:260px;">${esc(cuando)}${rango ? `<span class="sub">${esc(rango)}</span>` : ''}</td>
+          <td class="pr-campana">${esc(p.campana || '—')}<span class="sub">ID · <code>${esc(p.id)}</code></span></td>
+          <td class="pr-asunto">${esc(p.asunto || '—')}</td>
+          <td><span class="pr-usuario"><span class="pr-usuario-ico">${inicial(p.usuario)}</span>${esc(p.usuario || '—')}</span></td>
+          <td><span class="pr-estado pr-estado-${clase}">${esc(ESTADO_REC[p.estado] || p.estado)}</span>
+            ${p.ultimo_error ? `<span class="sub text-danger" title="${esc(p.ultimo_error)}"><i class="fas fa-exclamation-triangle"></i> ${esc(p.ultimo_error).slice(0, 90)}</span>` : ''}</td>
+          <td class="small" style="max-width:260px;">${esc(hoy)}</td>
+          <td class="pr-acciones">${p.estado === 'pendiente'
+            ? `<button class="btn btn-sm btn-outline-danger acciones-fila" data-cancelar-rec="${esc(p.id)}"><i class="fas fa-times mr-1"></i>Cancelar</button>` : '<span class="text-muted">—</span>'}</td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">Sin recurrentes. Se crean en Enviar › Repetir.</td></tr>';
+    } catch (e) {
+      $('recFilas').innerHTML = `<tr><td colspan="7" class="text-danger">Error: ${esc(e.message)}</td></tr>`;
+    }
+  }
+  $('recFilas').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-cancelar-rec]');
+    if (!b || !confirm('¿Cancelar esta recurrente? No se enviará más.')) return;
+    b.disabled = true;
+    try {
+      const r = await fetch(`/api/email/programaciones-recurrentes/${encodeURIComponent(b.dataset.cancelarRec)}/cancelar`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+    } catch (e) {
+      alert(e.message);
+    }
+    cargarRecurrentes();
+  });
+  cargarRecurrentes();
+
   $('prFilas').addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-cancelar]');
     if (!b || !confirm('¿Cancelar esta programación? El correo no se enviará.')) return;
@@ -142,7 +200,7 @@
   });
   $('prEstado').addEventListener('change', pintar);
   $('prBuscar').addEventListener('input', pintar);
-  $('prRefrescar').addEventListener('click', cargar);
+  $('prRefrescar').addEventListener('click', () => { cargar(); cargarRecurrentes(); });
   cargar();
 })();
 </script>

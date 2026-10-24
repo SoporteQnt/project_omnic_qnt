@@ -84,7 +84,7 @@ window.ritmoMarcador = (function () {
 
   function pintar(r) {
     const cuerpo = document.getElementById('ritmoCuerpo');
-    document.getElementById('ritmoTitulo').textContent = r.es_hoy ? 'Agentes hoy' : `Agentes del ${r.dia}`;
+    document.getElementById('ritmoTitulo').textContent = r.es_hoy ? 'Agentes hoy' : `Agentes del ${r.fecha || r.dia}`;
     document.getElementById('ritmoNota').textContent = r.ultima
       ? `Llamadas hasta las ${r.ultima} · BigQuery llega ~30 min tarde · agentes = asesores que recibieron llamadas del predictivo`
       : 'Sin llamadas registradas en BigQuery para este filtro.';

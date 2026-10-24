@@ -152,6 +152,7 @@
       if (p.tipo_programacion === 'recurrente') {
         const extra = [];
         if (p.estado === 'pendiente') extra.push(`Próxima: ${p.fecha_programada}`);
+        if (p.hoy) extra.push(p.hoy);  // cada N minutos: vueltas y cargados de hoy
         if (p.ejecuciones) extra.push(`${p.ejecuciones} día(s) cargados · último ${p.ultima_ejecucion.slice(0, 10)}`
           + (p.ultimo_resultado === 'fallido' ? ' (falló)' : ''));
         extra.forEach(txt => tdCuando.appendChild(Object.assign(document.createElement('div'),
