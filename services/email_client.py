@@ -24,6 +24,11 @@ TIMEOUT_CAMPANA = 120
 TIMEOUT_CONEXION = 6
 TIMEOUT_RESPUESTA = 30
 REINTENTOS_CONEXION = 4
+# Las consultas que solo leen (getall de campos, campañas y contactos) a veces no
+# responden en 30 s ("Read timed out", customfields/getall 23/10/2026): esperan
+# más y, si se vence, se repiten. Repetir una lectura no cambia nada en la cuenta.
+TIMEOUT_LECTURA = 60
+INTENTOS_LECTURA = 2
 
 
 class EmailClientError(Exception):
@@ -82,6 +87,20 @@ class EmailClient:
             self._hilo.sesion = sesion
         return sesion
 
+    def _post_lectura(self, url: str, data: dict) -> requests.Response:
+        """POST de una consulta que no cambia nada: si la respuesta no llega a
+        tiempo se repite (INTENTOS_LECTURA veces en total, TIMEOUT_LECTURA cada una)."""
+        for intento in range(1, INTENTOS_LECTURA + 1):
+            try:
+                return self.session.post(url, data=data, timeout=(TIMEOUT_CONEXION, TIMEOUT_LECTURA))
+            # Con el adaptador de reintentos, un "Read timed out" llega como ConnectionError
+            # ("Max retries exceeded ... Caused by ReadTimeoutError").
+            except (requests.exceptions.ReadTimeout, requests.exceptions.ConnectionError):
+                if intento == INTENTOS_LECTURA:
+                    raise
+                logger.warning(f"⚠️ La API de email no respondió a tiempo ({url.rsplit('/v1/', 1)[-1]}): reintento {intento + 1}")
+                time.sleep(2)
+
     # ==================================================
     # 📋 CONTACTOS
     # ==================================================
@@ -129,9 +148,9 @@ class EmailClient:
             data["email"] = email
         if list_id:
             data["listId"] = list_id
-        
+
         try:
-            resp = self.session.post(url, data=data, timeout=(TIMEOUT_CONEXION, TIMEOUT_RESPUESTA))
+            resp = self._post_lectura(url, data)
             result = resp.json()
             
             if result.get("status") == "ok":
@@ -311,9 +330,9 @@ class EmailClient:
             data["filter"] = filtro
         if status:
             data["status"] = status
-        
+
         try:
-            resp = self.session.post(url, data=data, timeout=(TIMEOUT_CONEXION, TIMEOUT_RESPUESTA))
+            resp = self._post_lectura(url, data)
             result = resp.json()
             
             if result.get("status") == "ok":
@@ -386,9 +405,9 @@ class EmailClient:
         """
         url = f"{BASE_URL}/customfields/getall"
         data = {"limit": "100"}
-        
+
         try:
-            resp = self.session.post(url, data=data, timeout=(TIMEOUT_CONEXION, TIMEOUT_RESPUESTA))
+            resp = self._post_lectura(url, data)
             result = resp.json()
             
             if result.get("status") == "ok":
