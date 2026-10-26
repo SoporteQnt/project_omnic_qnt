@@ -746,6 +746,7 @@
       prepararMapeo(data);
       operaciones = data.por_operacion ?? null;
       pintarOperaciones();
+      pintarAviso();   // marca los líderes de las operaciones que trae la base
       document.getElementById('secMapeo').classList.remove('ivr-disabled');
       document.getElementById('avisoSinContacto').style.display = data.con_contacto ? 'none' : '';
       validado = data.a_enviar > 0;
@@ -1206,7 +1207,10 @@
     const nombre = nombreInput.value, op = operacionDe(nombre), porOp = porOperacionActivo();
     const lista = document.getElementById('avisoAnaliticaLista');
     const marcados = new Set([...lista.querySelectorAll('input:checked')].map(i => i.value));
-    if (!avisoTocado) { marcados.clear(); if (!porOp) (AVISO.lideres[op] || []).forEach(c => marcados.add(c)); }
+    // Se marcan solos los líderes: el de la operación del nombre o, con varias campañas por
+    // operación, los de las operaciones que trae la base validada.
+    const opsAviso = porOp ? (operaciones || []).map(g => g.operacion) : [op];
+    if (!avisoTocado) { marcados.clear(); opsAviso.forEach(o => (AVISO.lideres[o] || []).forEach(c => marcados.add(c))); }
     document.getElementById('avisoAnaliticaEstado').innerHTML = modoExistente()
       ? 'Se envía si la campaña es de Analítica (una palabra del nombre empieza por ANAL).'
       : patronAnalitica.test(nombre)
@@ -1222,7 +1226,7 @@
       || '<span style="color:var(--text-3);">Aún no hay líderes en config.json (bitacora.avisos.lideres).</span>';
     const defecto = AVISO.por_defecto.join(', ') || 'nadie';
     document.getElementById('avisoAnaliticaNota').textContent = porOp
-      ? `Varias campañas por operación: si no marcas a nadie, cada campaña va al líder de su operación (sin líder: ${defecto}).`
+      ? `Varias campañas por operación: cada campaña le llega solo al líder marcado de su operación; un correo escrito a mano recibe todas. Operación sin líder: ${defecto}.`
       : `Si no marcas a nadie, va al líder de la operación; si no tiene líder: ${defecto}.`;
     if (!AVISO.enviar_a_lideres) {
       document.getElementById('avisoAnaliticaNota').textContent =

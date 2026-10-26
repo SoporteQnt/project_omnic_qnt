@@ -8750,6 +8750,18 @@ def _ivr_avisar_a(form) -> list:
     return _av.correos_validos(form.get("avisar_a") or "")[:20]
 
 
+def _ivr_avisar_a_operacion(form, operacion) -> list:
+    """Marcados para la campaña de una operación en "Varias campañas por operación": un líder
+    marcado solo recibe las campañas de sus operaciones; un correo que no es de ningún líder
+    (escrito a mano) recibe todas. Vacío = va al líder de esa operación."""
+    import aviso_campanas as _av
+    import backend as _be
+    lideres = _av.leer_config(_be.load_config())["lideres"]
+    de_lider = {c.lower() for cs in lideres.values() for c in cs}
+    propios = {c.lower() for c in lideres.get((operacion or "").upper(), [])}
+    return [c for c in _ivr_avisar_a(form) if c.lower() not in de_lider or c.lower() in propios]
+
+
 def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, filas, programacion_id, avisar_a=None):
     """Correo de la campaña recién cargada desde Omnic (aviso_campanas), en otro hilo:
     el cargue ya pasó y no debe esperar a Gmail ni fallar por él. avisar_a = correos marcados
@@ -9200,7 +9212,7 @@ def ivr_cargar_por_operacion():
             total = cliente.total_registros(campana_id)
             historial = _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, g["filas"], g["destinos"],
                                             "cargado", cargue["mensaje"], usuario=usuario,
-                                            avisar_a=_ivr_avisar_a(form))
+                                            avisar_a=_ivr_avisar_a_operacion(form, g["operacion"]))
             res.update(success=True, campana_id=campana_id, campana_nombre=campana_nombre,
                        enviados=cargue["enviados"], total_en_campana=total,
                        cargue_id=historial.id if historial else None)
