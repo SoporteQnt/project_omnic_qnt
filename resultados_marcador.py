@@ -87,7 +87,7 @@ def _acuerdos_sql(desde: date) -> str:
         LEFT JOIN `{ct.P}.Campanas.Campanas_intradia` b ON a.Contacto__c = b.Contacto__c
         WHERE {ct._sql_acuerdo_valido('a', date(desde.year, 1, 1))})
       WHERE rw = 1)
-    WHERE {ct._sql_con_meta('Operado_Por__c')} AND SAFE_CAST(Fecha AS DATE) BETWEEN @desde AND @hasta"""
+    WHERE {ct._sql_con_meta_dia('Fecha', 'Operado_Por__c')} AND SAFE_CAST(Fecha AS DATE) BETWEEN @desde AND @hasta"""
 
 
 def _recaudo_sql(desde: date, hasta: date, hoy: date) -> str:

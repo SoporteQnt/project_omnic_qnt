@@ -8157,7 +8157,7 @@ def contacto_graficas_datos():
         client, _contacto_mes_pedido(ahora.date()), grupo, operador, ahora, refrescar))
 
 
-def _inicio_mes(client, ahora):
+def _inicio_mes(client, ahora, refrescar=False):
     """Los cuadros del mes del Inicio (acuerdos, valor de los acuerdos, clientes
     con recaudo y recaudo; abajo contacto y nuevos localizados), cada uno vs el mes anterior y el mejor mes del año al
     mismo punto del mes, con lo que trajo cada día del mes para la minigráfica.
@@ -8168,7 +8168,7 @@ def _inicio_mes(client, ahora):
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
     mes = _ct.mes_de(hoy)
-    comite = _ct.inicio_comite(client, hoy)
+    comite = _ct.inicio_comite(client, hoy, refrescar)
     habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
     fuentes = {
         "acuerdos": (_ct.a_dia_habil(comite["acuerdos"]), habiles),
@@ -8177,7 +8177,7 @@ def _inicio_mes(client, ahora):
         "recaudo": (_ct.a_dia_habil(comite["recaudo"]), habiles),
     }
     hab_mes = _ct.dias_habiles(mes)
-    salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy)}
+    salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy), "corte": comite.get("corte")}
     for kpi, (filas, largos) in fuentes.items():
         s = _ct.serie_grafica(filas, mes, largos)
         dia = s["dia_actual"]
@@ -8200,7 +8200,8 @@ def _inicio_mes(client, ahora):
 
 @app.route("/api/inicio/mes")
 def inicio_mes_datos():
-    return _contacto_responder(_inicio_mes)
+    refrescar = request.args.get("refrescar") == "1"
+    return _contacto_responder(lambda client, ahora: _inicio_mes(client, ahora, refrescar))
 
 
 @app.route("/api/contacto/clientes")
