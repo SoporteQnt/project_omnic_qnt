@@ -1003,6 +1003,7 @@
   // (al terminar de cargar el script, cuando ya existen todas sus variables).
   setTimeout(() => {
     const p = new URLSearchParams(location.search);
+    if (p.get('ciclo')) { cargarDesdeCiclo(p.get('ciclo'), Number(p.get('parte') || 1)); return; }
     if (p.get('modo') === 'operacion') {   // /ivr/campanas?modo=operacion
       document.querySelector('input[name="modo"][value="operacion"]').checked = true;
       aplicarModo();
@@ -1013,6 +1014,45 @@
     usarCampanaExistente(id);
     if (p.get('reemplazar') === '1') document.getElementById('reemplazarBase').checked = true;
   }, 0);
+
+  // Desde Performance › Ciclo de clientes («Cargar»): /ivr/campanas?ciclo=<tarea>&parte=<k>.
+  // Pone la base de la tarea (el Excel del Ciclo, solo esa parte), el tipo, el nombre, el día y
+  // "Excluir ya cargados hoy" (apagado en la tarde); falta elegir skill o audio y cargar.
+  async function cargarDesdeCiclo(id, parte) {
+    try {
+      const r = await fetch(`/api/ciclo/tarea/${encodeURIComponent(id)}/carga`);
+      const plan = await r.json();
+      if (!r.ok || plan.error) throw new Error(plan.error || ('HTTP ' + r.status));
+      const pt = plan.partes.find(x => x.parte === parte) || plan.partes[0];
+      const rx = await fetch(`/api/ciclo/tarea/${encodeURIComponent(id)}/excel?parte=${pt.parte}`);
+      if (!rx.ok) throw new Error('no se pudo bajar la base de la tarea');
+      const blob = await rx.blob();
+      const archivo = new File([blob], `Ciclo_${pt.nombre.replace(/\s+/g, '_')}.xlsx`, { type: blob.type });
+      document.querySelector('input[name="origen"][value="excel"]').checked = true;
+      aplicarOrigen();
+      tipoMarcado.value = plan.tipo_marcado;
+      aplicarTipoMarcado();
+      if (plan.fecha_envio) {   // la campaña es del día de envío de la tarea (inicio y fin)
+        diaInicio.value = plan.fecha_envio;
+        diaInicio.dispatchEvent(new Event('change'));
+        const diaFinal = document.querySelector('[data-campo="DiaFinal"]');
+        diaFinal.value = plan.fecha_envio;
+        diaFinal.dispatchEvent(new Event('change'));
+      }
+      nombreInput.value = `${PREFIJOS[plan.tipo_marcado]} ${pt.nombre}`;
+      nombreInput.dispatchEvent(new Event('input'));
+      switchDup.checked = plan.excluir_ya_cargados;
+      archivos.splice(0, archivos.length, { file: archivo, op: plan.operacion });
+      pintarArchivos();
+      invalidar();
+      if (typeof pintarAviso === 'function') pintarAviso();
+      await validar();
+      showToast(`Tarea del Ciclo «${plan.tarea}»${plan.partes.length > 1 ? ` · parte ${pt.parte} de ${plan.partes.length}` : ''}: `
+        + `${pt.registros} registros. Elige ${plan.tipo_marcado === 'predictivo' ? 'la skill' : 'el audio'}, revisa el horario y carga.`, 'info', 10000);
+    } catch (e) {
+      showToast(`No se pudo traer la tarea del Ciclo: ${e.message}`, 'danger');
+    }
+  }
 
   function escaparHtml(texto) {
     const div = document.createElement('div');

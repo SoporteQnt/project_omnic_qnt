@@ -49,6 +49,7 @@ Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 """
 
 import io
+import re
 from datetime import date, time, timedelta
 
 import pandas as pd
@@ -594,3 +595,54 @@ def nombre_tarea(p: dict) -> str:
     k = "".join(ch for ch in p["tipo"] if ch.isdigit())
     numero = f" {k}" if p["tipo"].startswith(("pred", "tarde")) and k != "1" else ""
     return f"{p['archivo']} · {franja}{etapas} · {p['canal']}{numero}"
+
+
+# ─── Carga desde Omnic (botón «Cargar») ──────────────────────────────────────
+
+CODIGO_NOMBRE = {"DIGITAL": "DIGITAL", "RBK": "RBK", "MANTENIMIENTO": "MANTO", "JURIDICO": "JUD", "RECAUDO": "RECAUDO"}
+ETIQUETA_NOMBRE = {"calentar": "CALENTAR", "perdidos": "PERD", "localizacion": "LOCALIZ",
+                   "recaudo": "RECAUDO", "recuperacion": "RECUP"}
+PREFIJO_MARCADOR = {"audio": "IVR", "predictivo": "PREDICTIVO"}   # = estaq_service.PREFIJO_NOMBRE
+LARGO_NOMBRE = 45 - len(" - 27 OCT")                              # EstaQ guarda 45; Enviar agrega el día
+
+
+def _codigo_nombre(archivo: str) -> str:
+    """Código de la operación en el nombre, para que aviso_campanas.operacion_por_nombre la
+    reconozca (el correo con los clientes va al líder). Externos: SATELITE + operador corto."""
+    if archivo in CODIGO_NOMBRE:
+        return CODIGO_NOMBRE[archivo]
+    corto = re.sub(r"^QNT_", "", archivo).replace("_BPO", "").replace("_TECH", "").replace("_", "")
+    return f"SATELITE {corto[:9]}"
+
+
+def plan_carga(t: dict) -> dict:
+    """Cómo cargar una tarea aprobada (dict de ciclo_bq) desde Omnic: pantalla de Enviar, tipo de
+    marcado, partes (audio en campañas de hasta AUDIO_CAMPANA), nombre de cada parte (con
+    ANALITICA y el código de la operación: entra a la Bitácora y el correo va al líder) y si se
+    excluyen los ya cargados hoy (en la tarde NO: sus no contactados ya se cargaron en la mañana)."""
+    tipo = t["propuesta_id"].split("|")[-1]
+    sms = t["canal"] == "SMS"
+    marcado = "audio" if t["canal"] == "Audio" else "predictivo"
+    etiqueta = t["franja"] if tipo.startswith(("pred", "tarde")) else ETIQUETA_NOMBRE.get(tipo, tipo.upper())
+    tam = AUDIO_CAMPANA if t["canal"] == "Audio" else max(1, t["registros"])
+    n = max(1, -(-t["registros"] // tam))
+    codigo = _codigo_nombre(t["archivo"])
+    partes = []
+    for k in range(1, n + 1):
+        sufijo = f" P{k}" if n > 1 else ""
+        if sms:
+            nombre = f"CICLO {codigo} {etiqueta} ANALITICA{sufijo}"
+        else:
+            largo = LARGO_NOMBRE - len(PREFIJO_MARCADOR[marcado]) - 1
+            nombre = f"{codigo} ANALITICA {etiqueta}{sufijo}"
+            if len(nombre) > largo:
+                nombre = f"{codigo} ANA {etiqueta}{sufijo}"
+            if len(nombre) > largo:
+                nombre = f"{codigo[:largo - len(etiqueta + sufijo) - 5].strip()} ANA {etiqueta}{sufijo}"
+        desde = (k - 1) * tam
+        partes.append({"parte": k, "desde": desde, "hasta": min(t["registros"], desde + tam),
+                       "registros": min(t["registros"], desde + tam) - desde, "nombre": nombre})
+    return {"tarea_id": t["id"], "tarea": t["nombre"], "canal": t["canal"], "franja": t["franja"],
+            "pantalla": "/config-sms" if sms else "/ivr/campanas", "tipo_marcado": None if sms else marcado,
+            "operacion": t["grupo"] if t["grupo"] in GRUPOS else "SATELITES",
+            "excluir_ya_cargados": t["franja"] != "PM", "fecha_envio": t["fecha_envio"], "partes": partes}
