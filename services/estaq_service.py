@@ -25,6 +25,8 @@ import threading
 from datetime import datetime
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 # EstaQ deja una sesión por usuario y Omnic entra siempre con el mismo (estaq.usuario): dos
 # logins a la vez se cortan entre sí ("Remote end closed connection", 23/10/2026). Todo lo que
@@ -439,6 +441,15 @@ class EstaqClient:
         self.base = self.config["base_url"]
         self.session = requests.Session()
         self.session.headers["User-Agent"] = "Mozilla/5.0"
+        # EstaQ a veces cierra una conexión que la sesión iba a reutilizar ("Remote end
+        # closed connection without response", 22/10/2026 leyendo el listado antes de
+        # crear la campaña). Solo las lecturas (GET) se reintentan: un POST repetido
+        # podría crear la campaña o cargar los registros dos veces. Las acciones del
+        # listado también son GET y cambian algo: accion_campana usa una sesión sin reintentos.
+        reintentos = Retry(total=3, connect=3, read=2, status=0, other=0, backoff_factor=1,
+                           allowed_methods=frozenset({"GET"}), raise_on_status=False)
+        self.session.mount("https://", HTTPAdapter(max_retries=reintentos))
+        self.session.mount("http://", HTTPAdapter(max_retries=reintentos))
         self.logged_in = False
 
     def _url(self, pagina: str) -> str:
@@ -678,8 +689,13 @@ class EstaqClient:
         self._asegurar_login()
         veces = max(1, int(veces)) if accion in ("subir", "bajar") else 1
         mensaje = ""
+        # Estos GET cambian algo (líneas, pausa, borrar): van sin los reintentos de la
+        # sesión, para que un corte después de procesarse no los repita.
+        sesion = requests.Session()
+        sesion.headers.update(self.session.headers)
+        sesion.cookies = self.session.cookies
         for _ in range(veces):
-            r = self.session.get(self._url(enlace), headers={"Referer": self._url("Campanna_Listado.php")}, timeout=90)
+            r = sesion.get(self._url(enlace), headers={"Referer": self._url("Campanna_Listado.php")}, timeout=90)
             if r.status_code != 200:
                 raise EstaqError(f"EstaQ respondió {r.status_code} a '{accion}' en la campaña #{campana.get('id')}.")
             mensaje = self._mensaje_respuesta(decodificar_pagina(r.content))
@@ -711,6 +727,57 @@ def telefono_estaq(valor) -> str:
     if t.startswith("57") and len(t) == 12:
         t = t[2:]
     return t
+
+
+# Señuelos: personas del equipo que reciben la llamada de cada campaña nueva para
+# oírla como el cliente. Van con este valor en Info 1 (en vez de un Contacto__c):
+# no se cruzan con clientes en los positivos y los reportes pueden quitarlos.
+CONTACTO_SENUELO = "SENUELO"
+
+
+def senuelos_estaq(config: dict) -> list:
+    """
+    Señuelos de las campañas del Marcador: [{"telefono", "nombre"}]. Los mismos de
+    mensajería (infobip.numeros_control de config.json; en copias que vienen de
+    Valoro, infobip.senuelos), salvo que estaq.senuelos traiga otros. Sin repetir
+    teléfono y solo los de 10 dígitos (EstaQ marca sin el 57).
+    """
+    config = config or {}
+    lista = ((config.get("estaq") or {}).get("senuelos")
+             or (config.get("infobip") or {}).get("numeros_control")
+             or (config.get("infobip") or {}).get("senuelos") or [])
+    salida, vistos = [], set()
+    for item in lista:
+        if not isinstance(item, dict):
+            continue
+        telefono = telefono_estaq(item.get("telefono"))
+        if len(telefono) == 10 and telefono not in vistos:
+            vistos.add(telefono)
+            salida.append({"telefono": telefono, "nombre": str(item.get("nombre") or "").strip() or "SEÑUELO"})
+    return salida
+
+
+def agregar_senuelos(filas: list, destinos: list, senuelos: list) -> tuple:
+    """
+    (filas, cuántos señuelos se agregaron): una fila al final por señuelo, con el
+    consecutivo siguiente, su teléfono en "Telefono 1", su nombre en "Nombre del
+    Cliente", CONTACTO_SENUELO en Info 1 y lo demás vacío. Sin registros no se
+    agrega ninguno (como en SMS) y un teléfono que ya viene en la base no se repite.
+    """
+    if not filas or not senuelos or "Telefono 1" not in destinos:
+        return filas, 0
+    pos_tel = destinos.index("Telefono 1") + 1
+    en_base = {str(f[pos_tel]) for f in filas}
+    nuevas = []
+    for s in senuelos:
+        if s["telefono"] in en_base:
+            continue
+        fila = [str(len(filas) + len(nuevas) + 1)]
+        for destino in destinos:
+            fila.append(s["telefono"] if destino == "Telefono 1" else s["nombre"] if destino == "Nombre del Cliente"
+                        else CONTACTO_SENUELO if destino == DESTINO_CONTACTO else "")
+        nuevas.append(fila)
+    return filas + nuevas, len(nuevas)
 
 
 def construir_filas_estaq(registros: list, mapeo: dict, exigir_contacto: bool = True) -> tuple:

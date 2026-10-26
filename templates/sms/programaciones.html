@@ -396,6 +396,7 @@
     .modal-body .form-row { grid-template-columns: 1fr; }
   }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/intervalo-programacion.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -474,6 +475,11 @@
         </div>
       </div>
 
+      <div class="sms-field" id="editIntervaloCampo">
+        <label>Recurrente: cada cuánto (la hora de inicio es "Hora Inicio")</label>
+        <div id="editIntervalo"></div>
+      </div>
+
       <div class="form-row">
         <div class="sms-field">
           <label>Total destinatarios</label>
@@ -542,6 +548,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
 <script>
 (function() {
   'use strict';
@@ -572,6 +579,13 @@
   const modal = document.getElementById('editModal');
   const closeModalBtn = document.getElementById('closeModal');
   const cancelEditBtn = document.getElementById('cancelEdit');
+  // Cada N minutos: solo para las recurrentes.
+  const editIntervalo = IntervaloProgramacion(document.getElementById('editIntervalo'), document.getElementById('editHoraInicio'));
+  const editTipoEl = document.getElementById('editTipo');
+  const mostrarIntervalo = () => {
+    document.getElementById('editIntervaloCampo').style.display = editTipoEl.value === 'recurrente' ? '' : 'none';
+  };
+  editTipoEl.addEventListener('change', mostrarIntervalo);
 
   function openModal(data) {
     document.getElementById('editId').value            = data.id;
@@ -586,6 +600,8 @@
     document.getElementById('editFechaFin').value      = data.fecha_fin || '';
     document.getElementById('editTotalDestinatarios').value = data.total_destinatarios || 0;
     document.getElementById('editConfirmarReenvio').value   = data.confirmar_reenvio ? 'true' : 'false';
+    editIntervalo.poner(data);
+    mostrarIntervalo();
 
     if (data.fecha_programada) {
       const fecha = new Date(data.fecha_programada);
@@ -629,6 +645,13 @@
       confirmar_reenvio: document.getElementById('editConfirmarReenvio').value === 'true',
       fecha_programada: fechaProgramada || null
     };
+    if (data.tipo_programacion === 'recurrente') {
+      const errorIntervalo = editIntervalo.error();
+      if (errorIntervalo) { showToast('⚠️ ' + esc(errorIntervalo), 'warning'); return; }
+      Object.assign(data, { cada_minutos: null }, editIntervalo.valores());
+    } else {
+      data.cada_minutos = null;
+    }
 
     if (!data.campana) {
       showToast('⚠️ La campaña es obligatoria', 'warning');
@@ -754,7 +777,7 @@
 
       rows.forEach(prog => {
         const tipoBadge = prog.tipo_programacion === 'recurrente'
-          ? '<span class="badge badge-info"><i class="fas fa-sync-alt"></i> Recurrente</span>'
+          ? `<span class="badge badge-info"><i class="fas fa-sync-alt"></i> Recurrente${prog.cada_minutos ? ' · vueltas' : ''}</span>`
           : '<span class="badge badge-success"><i class="fas fa-clock"></i> Simple</span>';
 
         const estadoMap = {
@@ -782,11 +805,11 @@
             <td>${esc(prog.usuario) || '—'}</td>
             <td>${tipoBadge}</td>
             <td>${fmtFecha(prog.fecha_programada)}</td>
-            <td>${esc(prog.hora_inicio) || '—'}</td>
+            <td>${prog.intervalo ? `<span class="small">${esc(prog.intervalo)}</span>` : (esc(prog.hora_inicio) || '—')}</td>
             <td>${esc(prog.fecha_fin) || '—'}</td>
             <td>${fmtFecha(prog.fecha_ejecucion)}</td>
             <td>${prog.total_destinatarios || 0}</td>
-            <td>${estadoHtml}${errorHtml}</td>
+            <td>${estadoHtml}${prog.hoy ? `<div class="small text-muted mt-1">${esc(prog.hoy)}</div>` : ''}${errorHtml}</td>
             <td style="text-align:center;">
               <div class="btn-group" role="group" style="display:inline-flex;gap:4px;flex-wrap:wrap;justify-content:center;">
                 <button class="btn btn-outline-primary btn-sm editar-prog" data-id="${prog.id}" title="Editar">

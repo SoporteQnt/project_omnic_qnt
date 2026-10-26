@@ -24,7 +24,26 @@
   .ivr-ops td { padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:middle; }
   .ivr-ops select { min-width:220px; }
   .ivr-ops .sug { font-size:.72rem; color:var(--text-3); }
+  /* Audio con voz */
+  .ivr-audios { display:flex; flex-direction:column; gap:12px; }
+  .ivr-fuente { display:flex; flex-wrap:wrap; gap:4px 18px; margin-bottom:6px; }
+  .ivr-fuente label { font-weight:normal; margin:0; font-size:var(--fs-sm); text-transform:none; letter-spacing:0; color:var(--text); }
+  .ivr-voz { border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface-2); padding:12px; display:flex; flex-direction:column; gap:8px; }
+  .ivr-voz-fila { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:10px; }
+  .ivr-voz textarea { font-size:var(--fs-sm); }
+  .ivr-voz-vars { display:flex; flex-wrap:wrap; gap:4px; align-items:center; font-size:var(--fs-xs); color:var(--text-3); }
+  .ivr-voz-vars button { border:1px solid var(--border); background:var(--surface); color:var(--primary-700); border-radius:var(--r-pill);
+                         padding:1px 9px; font-size:var(--fs-xs); cursor:pointer; }
+  .ivr-voz-vars button:hover { background:var(--primary-50); }
+  .ivr-voz-oir { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .ivr-voz-oir audio { height:32px; max-width:100%; }
+  .ivr-voz-dice { font-size:var(--fs-xs); color:var(--text-2); font-style:italic; }
+  .ivr-voz-ayuda, .ivr-voz-grupos { font-size:var(--fs-xs); color:var(--text-2); }
+  .ivr-voz-grupos ul { margin:4px 0 0; padding-left:18px; max-height:140px; overflow:auto; }
+  .ivr-voz-grupos .error { color:var(--danger-fg); }
+  @media (max-width:560px) { .ivr-voz-fila { grid-template-columns:1fr; } }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/intervalo-programacion.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -143,11 +162,26 @@
                 </select></div>
             </div>
 
-            <div class="ivr-grid">
-              <div class="sms-field" id="boxAudioInicial"><label>Audio a reproducir (.wav) <span class="text-danger">*</span></label>
-                <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioInicial"></div>
-              <div class="sms-field" id="boxAudioIVR" style="display:none;"><label><span id="labelAudioIVR">Audio IVR</span> (.wav) <span class="text-danger">*</span></label>
-                <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" id="AudioIVR"></div>
+            <!-- Audios: subir el .wav o generarlo con voz desde un texto con {{variables}} (voz_ivr.py) -->
+            <div class="ivr-audios">
+              <div class="sms-field ivr-audio" id="boxAudioInicial" data-audio="AudioInicial">
+                <label>Audio a reproducir <span class="text-danger">*</span></label>
+                <div class="ivr-fuente">
+                  <label><input type="radio" name="fuente_AudioInicial" value="archivo" checked> Subir .wav</label>
+                  <label><input type="radio" name="fuente_AudioInicial" value="voz"> Generar con voz</label>
+                </div>
+                <input type="file" accept=".wav,audio/*" class="form-control form-control-sm ivr-archivo" id="AudioInicial">
+                <div class="ivr-voz" hidden></div>
+              </div>
+              <div class="sms-field ivr-audio" id="boxAudioIVR" data-audio="AudioIVR" style="display:none;">
+                <label><span id="labelAudioIVR">Audio IVR</span> <span class="text-danger">*</span></label>
+                <div class="ivr-fuente">
+                  <label><input type="radio" name="fuente_AudioIVR" value="archivo" checked> Subir .wav</label>
+                  <label><input type="radio" name="fuente_AudioIVR" value="voz"> Generar con voz</label>
+                </div>
+                <input type="file" accept=".wav,audio/*" class="form-control form-control-sm ivr-archivo" id="AudioIVR">
+                <div class="ivr-voz" hidden></div>
+              </div>
             </div>
           </div>
         </div>
@@ -262,6 +296,8 @@
               <input type="date" id="progFechaFin" class="form-control form-control-sm">
             </div>
           </div>
+          <!-- Cada N minutos: la primera vuelta del día crea la campaña; las siguientes le suben los clientes nuevos -->
+          <div class="prog-diaria" id="intervaloIvr" style="display:none;margin-top:10px;"></div>
           <div class="sms-actions" style="margin-top:8px;">
             <button class="btn btn-outline-secondary" type="button" id="btnProgramar" disabled>
               <i class="fas fa-clock"></i> Programar
@@ -317,6 +353,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
 <script>
 (function() {
   'use strict';
@@ -618,6 +655,134 @@
     document.getElementById('statAEnviar').textContent = fmt(d.a_enviar);
   }
 
+  // ══════════════════════════════════════════════════════════════════
+  // AUDIO CON VOZ (voz_ivr.py): texto con {{variables}} + voz + velocidad.
+  // Sin variables: un audio. Con variables: una campaña por mensaje distinto.
+  // ══════════════════════════════════════════════════════════════════
+  const VOCES = {{ voces | tojson }};
+  const VOZ_DEFECTO = {{ voz_por_defecto | tojson }};
+  const MAX_GRUPOS_VOZ = {{ max_grupos_voz | tojson }};
+  const CAMPOS_VOZ = ['AudioInicial', 'AudioIVR'];
+  let muestraBase = null, columnasBase = [], gruposVoz = null, errorVoz = null;
+  const cajaAudio = campo => document.querySelector(`.ivr-audio[data-audio="${campo}"]`);
+  const usaVoz = campo => cajaAudio(campo).querySelector(`input[name="fuente_${campo}"]:checked`).value === 'voz';
+  const conVariables = texto => /\{\{\s*[^{}]+?\s*\}\}/.test(texto || '');
+  function configVoz(campo) {
+    const caja = cajaAudio(campo);
+    return { texto: caja.querySelector('.voz-texto').value.trim(), voz: caja.querySelector('.voz-voz').value,
+             velocidad: caja.querySelector('.voz-velocidad').value };
+  }
+  // Audios con voz de los campos que usa el tipo de marcado: {campo: config}.
+  function vocesActivas() {
+    const tipo = tipoMarcado.value, campos = [];
+    if (tipo !== 'predictivo') campos.push('AudioInicial');
+    if (tipo === 'doble_via' || tipo === 'triple_via') campos.push('AudioIVR');
+    const voces = {};
+    campos.filter(usaVoz).forEach(c => { voces[c] = configVoz(c); });
+    return voces;
+  }
+  const vocesConVariables = voces => Object.values(voces).some(c => conVariables(c.texto));
+  // Igual que services/variables.clave: sin mayúsculas, tildes, espacios ni guiones bajos.
+  const claveVar = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  function llenarTexto(texto, fila) {
+    const porClave = {};
+    Object.entries(fila || {}).forEach(([k, v]) => { porClave[claveVar(k)] = v; });
+    return texto.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_, v) => {
+      const valor = porClave[claveVar(v)];
+      return valor == null ? '' : String(valor).replace(/^(-?\d+)\.0+$/, '$1');
+    }).replace(/\s{2,}/g, ' ').trim();
+  }
+
+  function montarVoz(campo) {
+    const caja = cajaAudio(campo), panel = caja.querySelector('.ivr-voz');
+    panel.innerHTML = `
+      <div class="ivr-voz-fila">
+        <div><label class="small">Voz</label><select class="form-control form-control-sm voz-voz">
+          ${Object.entries(VOCES).map(([v, t]) => `<option value="${v}"${v === VOZ_DEFECTO ? ' selected' : ''}>${escaparHtml(t)}</option>`).join('')}
+        </select></div>
+        <div><label class="small">Velocidad</label><select class="form-control form-control-sm voz-velocidad">
+          <option value="lento">Más despacio</option><option value="normal" selected>Normal</option><option value="rapido">Más rápido</option>
+        </select></div>
+      </div>
+      <div><label class="small">Texto que dice la voz</label>
+        <textarea class="form-control voz-texto" rows="3" maxlength="1000"
+          placeholder="Estimado cliente, tiene un descuento del {{ '{{' }}descuento{{ '}}' }} por ciento si paga antes del {{ '{{' }}fecha_limite{{ '}}' }}. Para hablar con un asesor marque uno."></textarea></div>
+      <div class="ivr-voz-vars"></div>
+      <div class="ivr-voz-oir">
+        <button type="button" class="btn btn-outline-primary btn-sm voz-escuchar"><i class="fas fa-play"></i> Escuchar</button>
+        <audio controls hidden></audio>
+        <span class="ivr-voz-dice"></span>
+      </div>
+      <div class="ivr-voz-grupos"></div>
+      <div class="ivr-voz-ayuda"><i class="fas fa-info-circle"></i> Sin variables: un audio para toda la campaña.
+        Con variables (columnas de la base): una campaña por cada mensaje distinto, máximo ${MAX_GRUPOS_VOZ}; sirve para pocos
+        valores (descuento, fecha límite, banco). Los números se leen en palabras. Voz de prueba (gratis, sin clave).</div>`;
+    const texto = panel.querySelector('.voz-texto');
+    caja.querySelectorAll(`input[name="fuente_${campo}"]`).forEach(r => r.addEventListener('change', () => {
+      const voz = usaVoz(campo);
+      panel.hidden = !voz;
+      caja.querySelector('.ivr-archivo').style.display = voz ? 'none' : '';
+      pintarGruposVoz(null);
+    }));
+    texto.addEventListener('input', () => pintarGruposVoz(null));  // la cuenta de mensajes queda vencida
+    panel.querySelector('.voz-escuchar').addEventListener('click', async function () {
+      const cfg = configVoz(campo);
+      if (!cfg.texto) { showToast('Escribe el texto que dice la voz', 'warning'); return; }
+      if (conVariables(cfg.texto) && !muestraBase) {
+        showToast('Valida los registros para oírlo con los datos del primer registro; mientras, las variables salen vacías.', 'info');
+      }
+      setLoading(this, true);
+      try {
+        const resp = await fetch('/api/ivr/voz/escuchar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                             body: JSON.stringify({ ...cfg, fila: muestraBase }) });
+        if (!resp.ok) { const d = await leerJson(resp); throw new Error(d.message || 'No se pudo generar el audio'); }
+        const reproductor = panel.querySelector('audio');
+        if (reproductor.src) URL.revokeObjectURL(reproductor.src);
+        reproductor.src = URL.createObjectURL(await resp.blob());
+        reproductor.hidden = false;
+        reproductor.play().catch(() => {});
+        panel.querySelector('.ivr-voz-dice').textContent = '«' + llenarTexto(cfg.texto, muestraBase) + '»'
+          + (muestraBase && conVariables(cfg.texto) ? ' (con los datos del primer registro)' : '');
+      } catch (err) {
+        showToast(err.message, 'danger');
+      } finally {
+        setLoading(this, false);
+      }
+    });
+  }
+
+  // Chips con las columnas de la base validada: un clic pone {{columna}} donde está el cursor.
+  function pintarVariablesVoz() {
+    CAMPOS_VOZ.forEach(campo => {
+      const panel = cajaAudio(campo).querySelector('.ivr-voz'), texto = panel.querySelector('.voz-texto');
+      const caja = panel.querySelector('.ivr-voz-vars');
+      caja.innerHTML = columnasBase.length
+        ? 'Variables de la base: ' + columnasBase.map(c => `<button type="button" data-col="${escaparHtml(c)}">${escaparHtml(c)}</button>`).join('')
+        : 'Valida los registros para ver sus columnas como variables.';
+      caja.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+        const marca = '{' + '{' + b.dataset.col + '}' + '}', ini = texto.selectionStart ?? texto.value.length;
+        texto.value = texto.value.slice(0, ini) + marca + texto.value.slice(texto.selectionEnd ?? ini);
+        texto.focus();
+        texto.selectionStart = texto.selectionEnd = ini + marca.length;
+        pintarGruposVoz(null);
+      }));
+    });
+  }
+
+  // Mensajes distintos que salen (la validación los cuenta si hay variables): uno por campaña.
+  function pintarGruposVoz(data) {
+    gruposVoz = data && data.grupos_voz ? data.grupos_voz : null;
+    errorVoz = data && data.error_voz ? data.error_voz : null;
+    const html = !data ? '' : data.error_voz ? `<span class="error"><i class="fas fa-exclamation-triangle"></i> ${escaparHtml(data.error_voz)}</span>`
+      : gruposVoz ? `<b>${gruposVoz.length} mensaje${gruposVoz.length === 1 ? '' : 's'} distinto${gruposVoz.length === 1 ? '' : 's'}</b>`
+                    + (gruposVoz.length > 1 ? ` → ${gruposVoz.length} campañas (cada una usa sus propias líneas):` : ':')
+                    + `<ul>${gruposVoz.map(g => `<li>${escaparHtml(g.etiqueta)}: ${Number(g.registros).toLocaleString()} registros</li>`).join('')}</ul>`
+      : '';
+    CAMPOS_VOZ.forEach(campo => { cajaAudio(campo).querySelector('.ivr-voz-grupos').innerHTML = usaVoz(campo) ? html : ''; });
+  }
+  CAMPOS_VOZ.forEach(montarVoz);
+  pintarVariablesVoz();
+
   function llenarSelect(select, columnas, seleccion, conVacio) {
     select.innerHTML = '';
     if (conVacio) select.add(new Option('— No cargar —', ''));
@@ -671,6 +836,10 @@
     validado = false;
     consultaSinFilas = false;
     operaciones = undefined;
+    muestraBase = null;
+    columnasBase = [];
+    pintarVariablesVoz();
+    pintarGruposVoz(null);
     pintarOperaciones();
     if (!firmaBase()) {
       setStats({});
@@ -737,6 +906,9 @@
       if (origenExcel()) agregarArchivos(fd);
       else fd.append('query', queryEl.value.trim());
       fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
+      // Audio con voz y variables: la validación cuenta cuántos mensajes (campañas) salen.
+      const voces = vocesActivas();
+      if (vocesConVariables(voces)) fd.append('voces', JSON.stringify(voces));
       const resp = await fetch('/api/ivr/validar', { method: 'POST', body: fd });
       const data = await leerJson(resp);
       // Si la base cambió (o se quitó) mientras se validaba, esta respuesta ya no aplica.
@@ -744,6 +916,10 @@
       if (!data.success) throw new Error(data.message || 'Error validando');
       setStats(data);
       prepararMapeo(data);
+      muestraBase = data.muestra || null;
+      columnasBase = data.columnas || [];
+      pintarVariablesVoz();
+      pintarGruposVoz(data);
       operaciones = data.por_operacion ?? null;
       pintarOperaciones();
       pintarAviso();   // marca los líderes de las operaciones que trae la base
@@ -892,8 +1068,17 @@
       if (!programar && !campos.HoraInicio) { showToast('Define la hora de inicio', 'warning'); return null; }
       const conAudio = tipo !== 'predictivo';  // Predictivo pasa directo a la skill, sin audio
       const conAudioIVR = tipo === 'doble_via' || tipo === 'triple_via';
+      // Cada audio sale de un .wav subido o de un texto con voz (voces).
+      const voces = vocesActivas();
+      const sinTexto = Object.entries(voces).find(([, c]) => !c.texto);
+      if (sinTexto) { showToast(`Escribe el texto que dice la voz (${sinTexto[0] === 'AudioIVR' ? 'audio IVR' : 'audio a reproducir'})`, 'warning'); return null; }
+      if (vocesConVariables(voces) && (programar || porOperacionActivo())) {
+        showToast(programar ? 'Programar todavía no admite variables en el audio: usa un texto fijo o carga ahora.'
+                            : 'Una campaña por operación todavía no admite variables en el audio: usa un texto fijo.', 'warning');
+        return null;
+      }
       const audio = document.getElementById('AudioInicial').files[0];
-      if (conAudio && !audio) { showToast('Selecciona el audio a reproducir', 'warning'); return null; }
+      if (conAudio && !voces.AudioInicial && !audio) { showToast('Selecciona el audio a reproducir o genéralo con voz', 'warning'); return null; }
       const audioIVR = document.getElementById('AudioIVR').files[0];
       if (tipo !== 'audio' && porOperacionActivo() && !programar) {
         delete campos.ColaDestino;  // cada operación lleva la suya (skills)
@@ -903,14 +1088,15 @@
       } else if (tipo !== 'audio' && !campos.ColaDestino) {
         showToast(tipo === 'predictivo' ? 'Elige la skill' : 'Elige la cola destino', 'warning'); return null;
       }
-      if (conAudioIVR && !audioIVR) { showToast('Selecciona el audio IVR', 'warning'); return null; }
+      if (conAudioIVR && !voces.AudioIVR && !audioIVR) { showToast('Selecciona el audio IVR o genéralo con voz', 'warning'); return null; }
       if (tipo === 'triple_via' && (!campos.WPDesde || !campos.WPDestino)) {
         showToast('Elige el celular y la plantilla de WhatsApp', 'warning'); return null;
       }
       fd.append('tipo_marcado', tipo);
       fd.append('campos', JSON.stringify(campos));
-      if (conAudio) fd.append('AudioInicial', audio);
-      if (conAudioIVR) fd.append('AudioIVR', audioIVR);
+      if (conAudio && !voces.AudioInicial) fd.append('AudioInicial', audio);
+      if (conAudioIVR && !voces.AudioIVR) fd.append('AudioIVR', audioIVR);
+      if (Object.keys(voces).length) fd.append('voces', JSON.stringify(voces));
     }
     return fd;
   }
@@ -929,8 +1115,18 @@
     const total = document.getElementById('statAEnviar').textContent;
     const reemplazar = existente && document.getElementById('reemplazarBase').checked;
     const idExistente = document.getElementById('campanaExistente').value.trim();
+    // Audio con variables: una campaña por mensaje distinto (la validación ya los contó).
+    const porMensaje = !existente && vocesConVariables(vocesActivas());
+    if (porMensaje && errorVoz) { showToast(errorVoz, 'warning'); return; }
+    // Si el texto cambió después de validar no hay cuenta: se avisa y el servidor la hace al cargar.
     const pregunta = sinRegistros ? `¿Crear la campaña ${nombreFinal()} en EstaQ sin registros?`
                    : reemplazar ? `¿Borrar TODOS los registros de la campaña #${idExistente} en EstaQ y cargar ${total} registros nuevos? No se puede deshacer.`
+                   : porMensaje && !gruposVoz
+                     ? `¿Crear la campaña y cargar ${total} registros en EstaQ?\n\nEl audio lleva variables: si salen mensajes distintos se crea una campaña por mensaje (máximo ${MAX_GRUPOS_VOZ}).`
+                   : porMensaje && gruposVoz.length > 1
+                     ? `¿Crear ${gruposVoz.length} campañas en EstaQ (una por mensaje) y cargar ${total} registros?\n\n`
+                       + gruposVoz.map(g => `• ${g.etiqueta}: ${Number(g.registros).toLocaleString()} registros`).join('\n')
+                       + '\n\nCada campaña usa sus propias líneas.'
                    : `¿${existente ? 'Cargar' : 'Crear la campaña y cargar'} ${total} registros en EstaQ?`;
     if (!confirm(pregunta)) return;
 
@@ -939,6 +1135,17 @@
     try {
       const resp = await fetch('/api/ivr/cargar', { method: 'POST', body: fd });
       const data = await leerJson(resp);
+      if (data.por_mensaje) {  // audio con variables: el resultado de cada campaña
+        const filas = data.resultados.map(r => `<tr><td><b>${escaparHtml(r.etiqueta)}</b><div class="sug">${escaparHtml(r.texto || '')}</div></td>
+          <td>${r.campana_id ? '#' + escaparHtml(r.campana_id) + ' · ' : ''}${escaparHtml(r.campana_nombre || '')}</td>
+          <td>${r.success ? '✅ ' + Number(r.enviados).toLocaleString() + ' enviados' + (r.total_en_campana != null ? ` (EstaQ: ${Number(r.total_en_campana).toLocaleString()})` : '')
+                          : '❌ ' + escaparHtml(r.message)}</td></tr>`).join('');
+        mostrarResultado(data.success, `<strong>${data.success ? '✅' : '❌'} ${escaparHtml(data.message)}</strong>
+          <table class="ivr-ops" style="margin-top:8px;"><thead><tr><th>Mensaje</th><th>Campaña</th><th>Resultado</th></tr></thead><tbody>${filas}</tbody></table>
+          <div style="margin-top:8px;">📋 Total base: ${data.records_fetched} · 🚫 Lista negra: ${data.records_blocked} · Inválidos: ${data.invalidos} · Duplicados: ${data.duplicados}</div>`);
+        showToast(data.message, data.success ? 'success' : 'danger');
+        return;
+      }
       if (!data.success) throw new Error(data.message || 'Error en el cargue');
       const div = document.createElement('div');
       div.textContent = data.message;
@@ -1013,13 +1220,16 @@
   const hoyIso = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const fechaCorta = iso => { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; };
   const esDiaria = () => $p('progRepetir').value === 'diaria';
+  // Cada N minutos (vueltas) en "Todos los días".
+  const intervalo = IntervaloProgramacion($p('intervaloIvr'), $p('progHoraRecurrente'), { accion: 'carga' });
 
   // Texto de cuándo va a cargar (también se usa en la confirmación).
   function textoCuando() {
     if (esDiaria()) {
       const hora = $p('progHoraRecurrente').value;
       if (!hora) return '';
-      let txt = `Todos los días a las ${hora}`;
+      const vueltas = intervalo.valores();
+      let txt = vueltas.cada_minutos ? `Cada ${vueltas.cada_minutos} min de ${hora} a ${vueltas.hora_fin}` : `Todos los días a las ${hora}`;
       txt += ` desde ${fechaCorta($p('progFechaInicio').value || hoyIso())}`;
       txt += $p('progFechaFin').value ? ` hasta ${fechaCorta($p('progFechaFin').value)}` : ' sin fecha final';
       return txt + ' (se saltan domingos y festivos)';
@@ -1037,6 +1247,8 @@
     $p(id).addEventListener('change', mostrarRepetir);
     $p(id).addEventListener('input', mostrarRepetir);
   });
+  $p('intervaloIvr').addEventListener('change', mostrarRepetir);
+  $p('intervaloIvr').addEventListener('input', mostrarRepetir);
   mostrarRepetir();
 
   const btnProgramar = document.getElementById('btnProgramar');
@@ -1049,6 +1261,7 @@
     if (esDiaria() && $p('progFechaFin').value && $p('progFechaFin').value < ($p('progFechaInicio').value || hoyIso())) {
       showToast("La fecha 'Hasta' es anterior a 'Desde'", 'warning'); return;
     }
+    if (esDiaria() && intervalo.error()) { showToast(intervalo.error(), 'warning'); return; }
     const fd = armarFormulario(true);
     if (!fd) return;
     if (esDiaria()) {
@@ -1056,6 +1269,7 @@
       fd.append('hora_inicio', $p('progHoraRecurrente').value);
       fd.append('fecha_inicio', $p('progFechaInicio').value || hoyIso());
       if ($p('progFechaFin').value) fd.append('fecha_fin', $p('progFechaFin').value);
+      Object.entries(intervalo.valores()).forEach(([k, v]) => { if (v !== null && v !== '') fd.append(k, v); });
     } else {
       fd.append('repetir', 'una');
       fd.append('fecha_programada', `${$p('progFecha').value}T${$p('progHora').value}`);

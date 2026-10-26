@@ -146,6 +146,8 @@
           <input type="date" id="progFechaFin" class="form-control form-control-sm">
         </div>
       </div>
+      <!-- Cada N minutos: la primera vuelta del día detiene, limpia y carga; las demás solo agregan clientes nuevos -->
+      <div class="prog-diaria" id="intervaloRobot" style="display:none;margin-bottom:12px;"></div>
       <div class="fila-campos">
         <div class="sms-field">
           <label for="progIniciar">Al cargar</label>
@@ -214,12 +216,19 @@
 
 {% endblock %}
 
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/intervalo-programacion.css') }}">
+{% endblock %}
+
 {% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
 <script>
 (function() {
   'use strict';
 
   const $ = (id) => document.getElementById(id);
+  // Recurrente cada N minutos (vueltas).
+  const intervalo = IntervaloProgramacion($('intervaloRobot'), $('progHoraRecurrente'), { accion: 'carga' });
 
   // ══════════════════════════════════════════════════════════════════
   // TOAST
@@ -320,8 +329,9 @@
     let cuando = '—';
     if ($('progRepetir').value === 'diaria') {
       const hora = $('progHoraRecurrente').value;
+      const vueltas = intervalo.valores();
       if (hora) {
-        cuando = `Todos los días ${hora}`;
+        cuando = vueltas.cada_minutos ? `Cada ${vueltas.cada_minutos} min de ${hora} a ${vueltas.hora_fin}` : `Todos los días ${hora}`;
         if ($('progFechaInicio').value) cuando += ` desde ${fechaCorta($('progFechaInicio').value)}`;
         if ($('progFechaFin').value) cuando += ` hasta ${fechaCorta($('progFechaFin').value)}`;
       }
@@ -515,6 +525,8 @@
       showToast('⚠️ La fecha de inicio no puede ser posterior a la fecha fin', 'warning');
       return;
     }
+    const errorIntervalo = intervalo.error();
+    if (errorIntervalo) { showToast('⚠️ ' + errorIntervalo, 'warning'); return; }
 
     const btn = $('btnProgramar');
 
@@ -535,18 +547,20 @@
           saludo_id: $('progSaludo').value || null,
           hora_inicio: hora,
           fecha_inicio: fechaInicio || null,
-          fecha_fin: fechaFin || null
+          fecha_fin: fechaFin || null,
+          ...intervalo.valores()
         })
       });
       const data = await resp.json();
 
       if (data.success) {
         showToast(`✅ Recurrente creada (ID: ${data.id})`, 'success');
+        const cuandoTxt = data.intervalo ? data.intervalo.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])) : `Hora: ${hora}`;
         showResult(true,
           `✅ Programación recurrente creada<br>
            <strong>ID:</strong> ${data.id}<br>
            <strong>Inicio:</strong> ${fechaInicio || 'hoy'}<br>
-           <strong>Hora:</strong> ${hora}`);
+           ${cuandoTxt}`);
         limpiarFormulario();
       } else {
         showToast('❌ ' + data.message, 'danger');
@@ -578,6 +592,7 @@
     $('progHoraRecurrente').value = '08:00';
     $('progFechaInicio').value = '';
     $('progFechaFin').value = '';
+    intervalo.limpiar();
 
     $('progRepetir').value = 'una';
     $('columnsInfoProg').style.display = 'none';
@@ -604,6 +619,8 @@
       $(id).addEventListener('input', actualizarDestino);
       $(id).addEventListener('change', actualizarDestino);
     });
+    $('intervaloRobot').addEventListener('input', actualizarDestino);
+    $('intervaloRobot').addEventListener('change', actualizarDestino);
 
     mostrarEsperar();
     mostrarRepetir();
