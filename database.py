@@ -168,6 +168,23 @@ def _ensure_programacion_ivr_columns():
     db.session.commit()
 
 
+def _ensure_ciclo_tareas_columns():
+    """Agrega columnas nuevas a ciclo_tareas si la tabla ya existía."""
+    inspector = inspect(db.engine)
+    if "ciclo_tareas" not in inspector.get_table_names():
+        return
+
+    existing = {col["name"] for col in inspector.get_columns("ciclo_tareas")}
+    migrations = {
+        "franja": "ALTER TABLE ciclo_tareas ADD COLUMN franja VARCHAR(4) DEFAULT 'AM'",
+        "telefono": "ALTER TABLE ciclo_tareas ADD COLUMN telefono VARCHAR(20) DEFAULT 'recomendado'",
+    }
+    for column, ddl in migrations.items():
+        if column not in existing:
+            db.session.execute(text(ddl))
+    db.session.commit()
+
+
 def _ensure_programacion_sms_columns():
     """Agrega columnas nuevas a programaciones_sms si la tabla ya existía."""
     inspector = inspect(db.engine)
@@ -237,6 +254,7 @@ def init_db(app):
         _ensure_programacion_sms_columns()
         _ensure_programacion_ivr_columns()
         _ensure_usuarios_columns()
+        _ensure_ciclo_tareas_columns()
         _quitar_columnas_retiradas()
         _avisar_columnas_faltantes()
 
@@ -984,6 +1002,52 @@ class TareaSeguimiento(db.Model):
             "creada": fecha(self.creada), "desde": fecha(self.desde), "hasta": fecha(self.hasta),
             "registros": self.registros or 0, "p_esperado": self.p_esperado,
         }
+
+
+class CicloTarea(db.Model):
+    """
+    Performance › Ciclo de clientes: propuesta aprobada (ciclo.py). Guarda la base que se
+    armó al aprobar (Contacto__c, teléfono, operador y etapa) para descargarla y, más
+    adelante, medirla. Un cliente de una tarea aprobada no entra a otra en 7 días.
+    """
+    __tablename__ = 'ciclo_tareas'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    propuesta_id = db.Column(db.String(120), nullable=False, index=True)
+    fecha_envio = db.Column(db.Date, nullable=False)
+    creada = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+    usuario = db.Column(db.String(100), nullable=True)
+    nombre = db.Column(db.String(200), nullable=False)
+    archivo = db.Column(db.String(100), nullable=False)
+    grupo = db.Column(db.String(40), nullable=True)
+    etapas = db.Column(db.String(120), nullable=False)   # separadas por coma
+    estrategia = db.Column(db.String(300), nullable=True)
+    canal = db.Column(db.String(40), nullable=False)
+    registros = db.Column(db.Integer, default=0)
+    filas = db.Column(db.Text, nullable=False)           # JSON [[...]] con las columnas de ciclo.COLUMNAS
+    estado = db.Column(db.String(20), default='aprobada', nullable=False)  # aprobada | cancelada
+    franja = db.Column(db.String(4), default='AM', nullable=True)          # AM | PM
+    telefono = db.Column(db.String(20), default='recomendado', nullable=True)  # opción de ciclo.TELEFONOS
+
+    def to_dict(self):
+        return {
+            "id": self.id, "propuesta_id": self.propuesta_id, "fecha_envio": self.fecha_envio.isoformat(),
+            "creada": self.creada.strftime("%Y-%m-%d %H:%M") if self.creada else "", "usuario": self.usuario or "",
+            "nombre": self.nombre, "archivo": self.archivo, "grupo": self.grupo or "", "etapas": self.etapas.split(","),
+            "estrategia": self.estrategia or "", "canal": self.canal, "registros": self.registros or 0, "estado": self.estado,
+            "franja": self.franja or "AM", "telefono": self.telefono or "recomendado",
+        }
+
+
+class CicloAjuste(db.Model):
+    """Ajustes del Ciclo de clientes que el Admin cambia en la pantalla (meta de Venta, regla
+    CALENTAR, capacidad del predictivo). Una fila por clave; el valor va en JSON."""
+    __tablename__ = 'ciclo_ajustes'
+
+    clave = db.Column(db.String(60), primary_key=True)
+    valor = db.Column(db.Text, nullable=False)
+    actualizado = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+    usuario = db.Column(db.String(100), nullable=True)
 
 
 class AvisoInformeMarcador(db.Model):

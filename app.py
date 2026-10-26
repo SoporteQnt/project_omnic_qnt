@@ -8157,7 +8157,7 @@ def contacto_graficas_datos():
         client, _contacto_mes_pedido(ahora.date()), grupo, operador, ahora, refrescar))
 
 
-def _inicio_mes(client, ahora):
+def _inicio_mes(client, ahora, refrescar=False):
     """Los cuadros del mes del Inicio (acuerdos, valor de los acuerdos, clientes
     con recaudo y recaudo; abajo contacto y nuevos localizados), cada uno vs el mes anterior y el mejor mes del año al
     mismo punto del mes, con lo que trajo cada día del mes para la minigráfica.
@@ -8168,7 +8168,7 @@ def _inicio_mes(client, ahora):
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
     mes = _ct.mes_de(hoy)
-    comite = _ct.inicio_comite(client, hoy)
+    comite = _ct.inicio_comite(client, hoy, refrescar)
     habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
     fuentes = {
         "acuerdos": (_ct.a_dia_habil(comite["acuerdos"]), habiles),
@@ -8177,7 +8177,7 @@ def _inicio_mes(client, ahora):
         "recaudo": (_ct.a_dia_habil(comite["recaudo"]), habiles),
     }
     hab_mes = _ct.dias_habiles(mes)
-    salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy)}
+    salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy), "corte": comite.get("corte")}
     for kpi, (filas, largos) in fuentes.items():
         s = _ct.serie_grafica(filas, mes, largos)
         dia = s["dia_actual"]
@@ -8200,7 +8200,8 @@ def _inicio_mes(client, ahora):
 
 @app.route("/api/inicio/mes")
 def inicio_mes_datos():
-    return _contacto_responder(_inicio_mes)
+    refrescar = request.args.get("refrescar") == "1"
+    return _contacto_responder(lambda client, ahora: _inicio_mes(client, ahora, refrescar))
 
 
 @app.route("/api/contacto/clientes")
@@ -9064,6 +9065,220 @@ def cumplimiento_datos():
     salida["meses"] = meses
     salida["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
     return jsonify(salida)
+
+
+# ── Performance › Ciclo de clientes ─────────────────────────────────────────
+# Parte 1: propuestas del día siguiente por grupo × etapa con las reglas de ciclo.py,
+# aprobación (arma la base real en BigQuery y la guarda en CicloTarea) y descarga en Excel.
+# Aprobar, cancelar y los ajustes son solo Admin (como toda ruta que no es GET). Solo lee BigQuery.
+
+def _ciclo_ajustes() -> dict:
+    import ciclo as _ci
+    from database import CicloAjuste
+    ajustes = dict(_ci.AJUSTES_DEFECTO)
+    for fila in CicloAjuste.query.all():
+        try:
+            ajustes[fila.clave] = json.loads(fila.valor)
+        except ValueError:
+            pass
+    return ajustes
+
+
+def _ciclo_abiertas(hoy):
+    """Tareas aprobadas cuyo envío fue hace menos de 7 días (o es a futuro)."""
+    import ciclo as _ci
+    from database import CicloTarea
+    return (CicloTarea.query.filter(CicloTarea.estado == "aprobada",
+                                    CicloTarea.fecha_envio >= hoy - timedelta(days=_ci.DIAS_TAREA_ABIERTA))
+            .order_by(CicloTarea.fecha_envio.desc(), CicloTarea.id).all())
+
+
+def _ciclo_no_contactados(hoy, refrescar=False):
+    """{archivo: [{cli, operador, etapa, tels}]}: clientes del predictivo de la mañana de hoy
+    (tareas aprobadas en el Ciclo) sin contacto efectivo ni acuerdo hoy."""
+    import ciclo as _ci
+    import contacto as _ct
+    from database import CicloTarea
+    manana = CicloTarea.query.filter(CicloTarea.estado == "aprobada", CicloTarea.fecha_envio == hoy,
+                                     CicloTarea.franja == "AM", CicloTarea.canal == "Predictivo").all()
+    if not manana:
+        return {}
+    salen = _ct._guardado(("ciclo_salen", hoy.isoformat()), 600,
+                          lambda: _ci.salen_hoy(get_bigquery_client(), hoy), refrescar)
+    etapa_de = {v: k for k, v in _ci.ETAPAS.items()}
+    out = {}
+    for t in manana:
+        for f in json.loads(t.filas or "[]"):
+            fila = dict(zip(_ci.COLUMNAS, f))
+            if fila["Contacto__c"] in salen:
+                continue
+            out.setdefault(t.archivo, []).append({
+                "cli": fila["Contacto__c"], "operador": fila.get("Operado_Por__c", ""),
+                "etapa": etapa_de.get(fila.get("Etapa"), "venta"),
+                "tels": _ci.telefonos_de(fila.get("Telefonos")) or {"t1": fila["Telefono"]}})
+    return out
+
+
+def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
+    """(envío, propuestas de mañana, tarde de hoy, tareas en medición, filas de conteo). La tarde
+    de hoy solo existe en la ventana de ciclo.ventana_tarde (11:30–17:00 de un día hábil)."""
+    import ciclo as _ci
+    import contacto as _ct
+    filas = _ct._guardado(("ciclo_conteos", hoy.isoformat()), 600,
+                          lambda: _ci.conteos(get_bigquery_client(), hoy), refrescar)
+    envio = _ci.fecha_envio(hoy)
+    ajustes = _ciclo_ajustes()
+    abiertas = _ciclo_abiertas(hoy)
+    previas = [t for t in abiertas if t.fecha_envio < envio]
+
+    def por_archivo(tareas):
+        n = {}
+        for t in tareas:
+            n[t.archivo] = n.get(t.archivo, 0) + (t.registros or 0)
+        return n
+
+    props = _ci.proponer(filas, envio, ajustes, por_archivo(previas))
+    tarde = []
+    if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
+        nc = _ciclo_no_contactados(hoy, refrescar)
+        tarde = _ci.proponer_tarde(filas, hoy, ajustes, por_archivo([t for t in abiertas if t.fecha_envio <= hoy]),
+                                   {a: len(v) for a, v in nc.items()})
+    aprobadas = {t.propuesta_id: t for t in abiertas if t.fecha_envio in (envio, hoy)}
+    for p in props + tarde:
+        t = aprobadas.get(p["id"])
+        p["nombre"] = _ci.nombre_tarea(p)
+        p["estado"] = "Aprobada" if t else ("Por aprobar" if p["aprobable"] else "Plan")
+        if t:
+            p.update(tarea_id=t.id, registros=t.registros, aprobada_por=t.usuario or "", telefono=t.telefono)
+    return envio, props, tarde, previas, filas
+
+
+@app.route("/ciclo")
+def ciclo_pagina():
+    return render_template("contacto/ciclo.html")
+
+
+@app.route("/api/ciclo")
+def ciclo_datos():
+    import ciclo as _ci
+    ahora = datetime.now(COLOMBIA_TZ)
+    try:
+        envio, props, tarde, previas, filas = _ciclo_propuestas(ahora.date(), request.args.get("refrescar") == "1", ahora)
+    except Exception as e:
+        logger.exception("Ciclo de clientes: error leyendo BigQuery")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    return jsonify({
+        "envio": envio.isoformat(), "hoy": ahora.date().isoformat(), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
+        "etapas": list(_ci.ETAPAS.items()), "orden_pred": list(_ci.ORDEN_PRED), "propuestas": props,
+        "tarde": tarde, "ventana_tarde": _ci.ventana_tarde(ahora), "bloques": _ci.BLOQUES,
+        "hora_tarde": _ci.HORA_TARDE.strftime("%H:%M"), "fin_tarde": _ci.FIN_TARDE.strftime("%H:%M"),
+        "telefonos": list(_ci.TELEFONOS.items()),
+        "en_medicion": [t.to_dict() for t in previas], "resumen": _ci.resumen_etapas(filas),
+        "ajustes": _ciclo_ajustes(),
+        "tamanos": {"pred_min": _ci.PRED_MIN, "pred_ideal": _ci.PRED_IDEAL, "pred_max": _ci.PRED_MAX,
+                    "sms_max": _ci.SMS_MAX, "audio_campana": _ci.AUDIO_CAMPANA},
+    })
+
+
+@app.route("/api/ciclo/aprobar", methods=["POST"])
+def ciclo_aprobar():
+    """{ids: [propuesta_id, ...], telefonos: {propuesta_id: opción de ciclo.TELEFONOS}}: arma las
+    bases en BigQuery y las guarda como tareas aprobadas."""
+    import ciclo as _ci
+    from database import CicloTarea
+    datos = request.get_json(silent=True) or {}
+    ids = [str(i) for i in datos.get("ids") or []]
+    if not ids:
+        return jsonify({"error": "No llegó ninguna propuesta para aprobar."}), 400
+    opciones = {str(k): str(v) for k, v in (datos.get("telefonos") or {}).items() if str(v) in _ci.TELEFONOS}
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    try:
+        envio, props, tarde, _, _ = _ciclo_propuestas(hoy, ahora=ahora)
+        # Lo de hoy (tarde) se arma primero: un cliente va a una sola tarea y gana la primera.
+        pedidas = sorted((p for p in props + tarde if p["id"] in ids and p["estado"] == "Por aprobar"),
+                         key=lambda p: p["fecha"])
+        if not pedidas:
+            if any(p["id"] in ids and p["estado"] == "Plan" for p in props):
+                return jsonify({"error": f"La tarde se arma el mismo día desde las {_ci.HORA_TARDE:%H:%M}, "
+                                         "con lo que pasó en la mañana."}), 409
+            return jsonify({"error": "Esas propuestas ya están aprobadas o cambiaron; recarga la página."}), 409
+        excluir = set()
+        for t in _ciclo_abiertas(hoy):
+            excluir.update(f[0] for f in json.loads(t.filas or "[]"))
+        nc = _ciclo_no_contactados(hoy) if any(p["franja"] == "PM" for p in pedidas) else {}
+        bases = _ci.armar(get_bigquery_client(), hoy, pedidas, excluir, opciones, nc)
+    except Exception as e:
+        logger.exception("Ciclo de clientes: error armando bases")
+        return jsonify({"error": f"No se pudieron armar las bases en BigQuery: {e}"}), 500
+    usuario = registro_logs.usuario_sesion()
+    hechas, vacias = [], []
+    for p in pedidas:
+        df = bases.get(p["id"])
+        if df is None or df.empty:
+            vacias.append(p["nombre"])
+            continue
+        t = CicloTarea(propuesta_id=p["id"], fecha_envio=datetime.strptime(p["fecha"], "%Y-%m-%d").date(), usuario=usuario,
+                       nombre=p["nombre"][:200], archivo=p["archivo"], grupo=p["grupo"], etapas=",".join(p["etapas"]),
+                       estrategia=p["estrategia"][:300], canal=p["canal"], registros=len(df),
+                       filas=json.dumps(df.astype(str).values.tolist()), franja=p["franja"],
+                       telefono=opciones.get(p["id"], "recomendado"))
+        db.session.add(t)
+        hechas.append(t)
+    db.session.commit()
+    cuando = ", ".join(sorted({f"{t.franja} {t.fecha_envio:%d/%m}" for t in hechas}))
+    log_task(f"🔁 Ciclo de clientes: {len(hechas)} tarea(s) aprobada(s) ({cuando}) por {usuario or 'sin sesión'}")
+    return jsonify({"aprobadas": [t.to_dict() for t in hechas], "vacias": vacias})
+
+
+@app.route("/api/ciclo/tarea/<int:tarea_id>/excel")
+def ciclo_tarea_excel(tarea_id):
+    import ciclo as _ci
+    from database import CicloTarea
+    t = db.session.get(CicloTarea, tarea_id)
+    if t is None:
+        return jsonify({"error": "La tarea no existe."}), 404
+    contenido = _ci.excel(t.to_dict() | {"nombre": t.nombre, "fecha_envio": t.fecha_envio.strftime("%d/%m/%Y")},
+                          json.loads(t.filas or "[]"))
+    nombre = f"Ciclo_{t.fecha_envio:%d-%m}_{t.nombre}".replace(" · ", "_").replace(" + ", "-").replace(" ", "_")
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=f"{nombre}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/ciclo/tarea/<int:tarea_id>/cancelar", methods=["POST"])
+def ciclo_tarea_cancelar(tarea_id):
+    from database import CicloTarea
+    t = db.session.get(CicloTarea, tarea_id)
+    if t is None:
+        return jsonify({"error": "La tarea no existe."}), 404
+    t.estado = "cancelada"
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/ciclo/ajustes", methods=["POST"])
+def ciclo_guardar_ajustes():
+    """Meta de Venta (acuerdos por cada 100 contactados), regla CALENTAR y capacidad del predictivo."""
+    from database import CicloAjuste
+    datos = request.get_json(silent=True) or {}
+    reglas = {"meta_venta": (float, 0, 100), "calentar_impactos": (int, 1, 20),
+              "calentar_dias": (int, 1, 90), "capacidad_pred": (int, 1, 10),
+              "capacidad_tarde": (int, 0, 10)}
+    usuario = registro_logs.usuario_sesion()
+    for clave, (tipo, minimo, maximo) in reglas.items():
+        if clave not in datos:
+            continue
+        try:
+            valor = tipo(datos[clave])
+        except (TypeError, ValueError):
+            return jsonify({"error": f"{clave} no es un número válido."}), 400
+        if not minimo <= valor <= maximo:
+            return jsonify({"error": f"{clave} debe estar entre {minimo} y {maximo}."}), 400
+        fila = db.session.get(CicloAjuste, clave) or CicloAjuste(clave=clave)
+        fila.valor, fila.usuario = json.dumps(valor), usuario
+        db.session.add(fila)
+    db.session.commit()
+    return jsonify({"ajustes": _ciclo_ajustes()})
 
 
 @app.route("/acuerdos")
