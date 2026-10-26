@@ -39,10 +39,13 @@ Datos verificados el 26/10/2026 (para dimensionar, vuelve a medirlos):
 
 | Canal | Tamaño de cada base | Por qué |
 |---|---|---|
-| **Predictivo** (tarea con asesores) | **entre 1.500 y 3.000 registros** (tope 3.000) | Menos de 1.500 no vale la carga operativa de montar la tarea. Si un grupo tiene más de 3.000, pártelo en partes parejas dentro del rango (5.000 → 2 × 2.500; 7.000 → 3 × ~2.330), no 3.000 + un resto chico. Si tiene menos de 1.500, júntalo con la siguiente prioridad del mismo grupo (otra etapa o el siguiente segmento) o espera a que se llene; no montes una tarea chica. |
-| **SMS** | **alrededor de 30.000** por envío | |
-| **IVR Audio** | sin límite | Pero sus positivos alimentan después tareas predictivas: dimensiona el audio para que, con la tasa de positivos histórica del grupo (`ivr_positivos`, ~10 % en perdidos/no localizados), salgan positivos suficientes para armar bases de 1.500–3.000 por grupo. Ejemplo: 20.000 en audio × 10 % ≈ 2.000 positivos = una tarea predictiva. |
-| Robot, IVR doble/triple vía, email | según capacidad | Pregunta la capacidad si no la dan. |
+| **Predictivo** (tarea con asesores) | **entre 1.500 y 3.000 registros**; ideal **2.000–3.000** | Validado con 10.000 campañas de 2026: con menos de 1.500 cada asesor recibe 21–42 contestados (poco trabajo); con 2.000–3.000, 78 por asesor y 2,4 intentos por registro; con más de 3.000 la intensidad cae a 2,0 y luego 1,8 intentos. Si un grupo tiene más de 3.000, pártelo en partes parejas dentro del rango (5.000 → 2 × 2.500; 7.000 → 3 × ~2.330), no 3.000 + un resto chico. Si tiene menos de 1.500, júntalo con la siguiente prioridad del mismo grupo; no montes una tarea chica. |
+| **SMS** | **20.000 a 30.000** por envío; **nunca más de 30.000** | La entrega es 98–99 % a cualquier tamaño, pero el clic en landing cae: ~1 % hasta 10.000, 0,9 % de 10–20 mil, 0,7 % de 20–30 mil y 0,3–0,5 % por encima de 30.000. En SMS PBX el límite real es cuántas llamadas recibe la línea. |
+| **IVR Audio** | sin límite total, pero **campañas de hasta 10.000** | En 2026 dio 9,7 % de positivos. Por encima de 10.000 por campaña solo se marca el 74 % en el día: parte el audio en campañas de ≤ 10.000. Sus positivos alimentan el predictivo: para una tarea de 1.500–3.000 hacen falta 15.000–30.000 registros de audio. |
+| **IVR doble / triple vía** (ColaOpcion) | **hasta 1.500** por campaña (máximo 2.000) | Los positivos caen con el tamaño: 10–11 % hasta 1.500, 7 % de 1.500 a 5.000 y 5–6 % por encima; desde 2.000 se marca solo ~74 %. |
+| Robot, email | según capacidad | Pregunta la capacidad si no la dan. |
+
+**El predictivo siempre tiene trabajo** (jcdelgadillo 26/10/2026): el call siempre tiene que trabajar, así que cada grupo de operación debe tener al menos una tarea predictiva propuesta para el día siguiente; los demás canales son opcionales. Orden para elegirla: Venta → Sin contacto este mes → Recuperación → Perdidos → Localización. Si la etapa prioritaria no llega a 1.500, júntala con la siguiente hasta 1.500–3.000; nunca dejes un grupo sin predictivo por "esperar".
 
 Piensa la estrategia como **cadena**: audio/SMS masivos generan positivos → los positivos de cada grupo se juntan (con `bases_positivos.py`) → tarea predictiva de 1.500–3.000 por grupo. Cuando propongas audio o SMS, di cuántos positivos esperas por grupo y cuándo alcanzarán para la tarea predictiva.
 
@@ -66,6 +69,7 @@ Piensa la estrategia como **cadena**: audio/SMS masivos generan positivos → lo
 ## Reglas que no se rompen
 
 - **Exclusiones de siempre:** clientes que no están en el intradía de hoy, operadores prohibidos (`contacto.OPERADORES_PROHIBIDOS`), `Altura_mora = -99`, rebancarización, recaudo del mes (`Recaudo_Mes_Actual` o `Registro_Pago__c` sin ANULADO) y acuerdo del mes (`Fecha_Acuerdo_de_Pago__c_1` o `Acuerdo_Pago__c` sin ANULADO*) — excepto en Recaudo, donde el acuerdo activo es justamente el universo.
+- **Renuente y No interesado** (última o mejor gestión) siguen en Venta, pero **nunca en predictivo**: van a SMS, mail o IVR para acumular impactos antes de volver a llamarlos con asesor (jcdelgadillo 26/10/2026). En 2026 contestan mucho pero firman poco (1,9 % vs 7 % de los contactados).
 - **Un renglón por cliente** (el intradía puede repetirlo); teléfono a 10 dígitos. Si un teléfono está en dos operaciones con clientes distintos, avísalo (issue #78).
 - **Contacto efectivo** = "Cliente contactado"; las gestiones PAGINA WEB/FACEBOOK/INSTAGRAM nunca cuentan. Nunca cuentes `LLAMADA INBOUND` de gestiones ni `Canal_Ult_Contacto` como llamadas del cliente.
 - **Acuerdos y recaudo** con las reglas del comité (sección *Comité / Looker* de `CLAUDE.md`).
