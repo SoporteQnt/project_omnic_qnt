@@ -140,7 +140,8 @@
   <div class="card">
     <div class="card-header"><div class="ini-mes-head"><h3><i class="fas fa-chart-column"></i> El mes</h3>
       <span class="chip-cierre" id="mes-cierre"></span></div>
-      <span class="actualizado" id="mes-estado">cargando…</span></div>
+      <span class="actualizado"><span id="mes-estado">cargando…</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-2" id="mes-refrescar" title="Volver a leer BigQuery ahora"><i class="fas fa-rotate"></i> Actualizar</button></span></div>
     <div class="ini-mes" id="mes-cuadros"><p class="ini-mes-msg omnic-cargando">Consultando BigQuery…</p></div>
     <div class="ini-mes-largos" id="mes-largos"></div>
   </div>
@@ -290,24 +291,41 @@
         <div class="bloque der">${barras(k, mes, fmt)}${spark(k.diario, k.fecha, fmt)}</div></a>`;
     };
     const familia = (clase, titulo) => `<div class="ini-familia k-${clase}">${titulo}</div>`;
-    json('/api/inicio/mes').then(d => {
-      document.getElementById('mes-cierre').textContent = `${nf(d.restantes)} días hábiles para el cierre`;
-      document.getElementById('mes-estado').textContent = `comparado al mismo punto del mes · ${d.actualizado || ''}`;
-      cuadros.innerHTML = familia('venta', 'Ventas · acuerdos') + cuadro(d.acuerdos, 'Acuerdos', '/contacto/graficas', nf, d.mes, 'venta',
-                 'Acuerdos del día como el comité (Reporte Gerencial): vigentes, pendientes de aprobación, generados o pagados pte PYS, sin tarjeta de crédito.')
-        + cuadro(d.valor_acuerdos, 'Valor de los acuerdos', '/contacto/graficas', moneyM, d.mes, 'venta',
-                 'Valor de la cuota 1 de cada acuerdo, como el comité.')
-        + familia('recaudo', 'Recaudo') + cuadro(d.clientes_recaudo, 'Clientes con recaudo', '/contacto/graficas', nf, d.mes, 'recaudo',
-                 'Clientes detrás del recaudo. Los meses anteriores se reconstruyen con la base de hoy (reporteMes).')
-        + cuadro(d.recaudo, 'Recaudo', '/cumplimiento', moneyM, d.mes, 'recaudo',
-                 'Recaudo como el comité (reporteMes, entidades habilitadas), con hoy. Los meses cerrados salen de Recaudo_Dias_Habiles_2.');
-      document.getElementById('mes-largos').innerHTML =
-        familia('contacto', 'Contacto') + cuadro(d.contacto, 'Contacto', '/contacto/diario', nf, d.mes, 'contacto', 'Contacto único del mes, como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2).', true)
-        + familia('localizados', 'Localización') + cuadro(d.nuevos, 'Nuevos localizados', '/contacto/diario', nf, d.mes, 'localizados', 'Clientes contactados por primera vez (intradía), como Diario.', true);
-    }).catch(e => {
-      document.getElementById('mes-estado').textContent = '';
-      cuadros.innerHTML = `<p class="ini-mes-msg"><i class="fas fa-circle-exclamation"></i> ${esc(e.message)}</p>`;
-    });
+    // Hora de lo último que trae cada fuente: "26 oct 2:30 p. m." (hoy solo la hora).
+    const horaFuente = v => {
+      if (!v) return '–';
+      const [f, t] = v.split(' '), [hh, mm] = t.split(':').map(Number);
+      const hora = `${(hh % 12) || 12}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'a. m.' : 'p. m.'}`;
+      return f === hoy ? hora : `${fechaCorta(f)} ${hora}`;
+    };
+    const boton = document.getElementById('mes-refrescar');
+    const cargarMes = refrescar => {
+      if (boton) boton.disabled = true;
+      return json('/api/inicio/mes' + (refrescar ? '?refrescar=1' : '')).then(d => {
+        document.getElementById('mes-cierre').textContent = `${nf(d.restantes)} días hábiles para el cierre`;
+        const c = d.corte || {};
+        document.getElementById('mes-estado').textContent = `comparado al mismo punto del mes · acuerdos al ${horaFuente(c.acuerdos)}`
+          + ` · recaudo al ${horaFuente(c.recaudo)} · consultado ${horaFuente(c.consulta)}`;
+        cuadros.innerHTML = familia('venta', 'Ventas · acuerdos') + cuadro(d.acuerdos, 'Acuerdos', '/contacto/graficas', nf, d.mes, 'venta',
+                   'Acuerdos del día como el comité (Reporte Gerencial): vigentes, pendientes de aprobación, generados o pagados pte PYS, sin tarjeta de crédito.')
+          + cuadro(d.valor_acuerdos, 'Valor de los acuerdos', '/contacto/graficas', moneyM, d.mes, 'venta',
+                   'Valor de la cuota 1 de cada acuerdo, como el comité.')
+          + familia('recaudo', 'Recaudo') + cuadro(d.clientes_recaudo, 'Clientes con recaudo', '/contacto/graficas', nf, d.mes, 'recaudo',
+                   'Clientes detrás del recaudo. Los meses anteriores se reconstruyen con la base de hoy (reporteMes).')
+          + cuadro(d.recaudo, 'Recaudo', '/cumplimiento', moneyM, d.mes, 'recaudo',
+                   'Recaudo como el comité (reporteMes, entidades habilitadas), con hoy. Los meses cerrados salen de Recaudo_Dias_Habiles_2.');
+        document.getElementById('mes-largos').innerHTML =
+          familia('contacto', 'Contacto') + cuadro(d.contacto, 'Contacto', '/contacto/diario', nf, d.mes, 'contacto', 'Contacto único del mes, como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2).', true)
+          + familia('localizados', 'Localización') + cuadro(d.nuevos, 'Nuevos localizados', '/contacto/diario', nf, d.mes, 'localizados', 'Clientes contactados por primera vez (intradía), como Diario.', true);
+      }).catch(e => {
+        document.getElementById('mes-estado').textContent = '';
+        cuadros.innerHTML = `<p class="ini-mes-msg"><i class="fas fa-circle-exclamation"></i> ${esc(e.message)}</p>`;
+      }).finally(() => { if (boton) boton.disabled = false; });
+    };
+    cargarMes(false);
+    if (boton) boton.addEventListener('click', () => cargarMes(true));
+    // Con la página abierta se vuelve a pedir cada 5 minutos (el servidor guarda 3).
+    setInterval(() => { if (!document.hidden) cargarMes(false); }, 5 * 60 * 1000);
   }
 
   // Actividad en vivo: solo se consulta con el panel abierto.
