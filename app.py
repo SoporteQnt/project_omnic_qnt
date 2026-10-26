@@ -8980,23 +8980,19 @@ def agentes_pagina():
 
 def _agentes_datos(refrescar=False):
     import agentes as _ag
-    periodo = (request.args.get("periodo") or "hoy").strip()
-    if periodo not in _ag.PERIODOS:
-        periodo = "hoy"
+    periodo = (request.args.get("periodo") or "hoy").strip()   # hoy|ayer|mes|AAAA-MM (mes cerrado)
     ahora = datetime.now(COLOMBIA_TZ)
     return _ag.datos(get_bigquery_client(), periodo, ahora, refrescar), ahora
 
 
 @app.route("/api/agentes")
 def agentes_datos():
-    """?periodo=hoy|ayer|mes&refrescar=1"""
-    import agentes as _ag
+    """?periodo=hoy|ayer|mes|AAAA-MM&refrescar=1"""
     try:
         datos, ahora = _agentes_datos(request.args.get("refrescar") == "1")
     except Exception as e:
         logger.exception("Error leyendo datos de Agentes")
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
-    datos["periodos"] = [[k, v] for k, v in _ag.PERIODOS.items()]
     datos["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
     return jsonify(datos)
 

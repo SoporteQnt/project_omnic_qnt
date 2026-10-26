@@ -2,10 +2,12 @@
 {# Análisis por agente. Datos: /api/agentes (agentes.py). Operación = la del
    cliente gestionado; cada agente se evalúa en su operación principal contra
    el mejor de esa operación (ventas por contacto y contactos por hora). Hoy se
-   refresca solo cada 5 minutos (el servidor guarda caché de 5 minutos). #}
+   refresca solo cada 5 minutos (el servidor guarda caché de 5 minutos).
+   Tiempos de EstaQ (turno, pausas, chat, tiempo muerto, ocupación): días
+   guardados por estaq_agentes.py; hoy solo septiembre 2026 (periodo 2026-09). #}
 {% block title %}Performance · Agentes{% endblock %}
 {% block page_title %}Agentes{% endblock %}
-{% block page_subtitle %}Tiempo hablado, contactos, ventas y recaudo por agente, comparados con el mejor de su operación{% endblock %}
+{% block page_subtitle %}Tiempo en EstaQ, contactos, ventas y recaudo por agente, comparados con el mejor de su operación{% endblock %}
 
 {% block contacto_css %}
 <style>
@@ -25,6 +27,21 @@
 .ct .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .ct .mejor-txt { font-size: 12px; color: var(--ink-2); white-space: normal; text-align: left; min-width: 150px; }
 .ct .chk { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 7px 0; }
+.ct .sub-kpis { margin-top: var(--sp-3); }
+.ct .sub-kpis-tit { grid-column: 1 / -1; color: var(--n-0); opacity: .85; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; margin-bottom: calc(-1 * var(--sp-2)); }
+.ct .hallazgo { padding: 9px 12px; border: 1px solid var(--line); border-left-width: 4px; border-radius: var(--radius); margin-bottom: 8px; background: var(--surface); }
+.ct .hallazgo.bien { border-left-color: var(--good); }
+.ct .hallazgo.mal { border-left-color: var(--warning); }
+.ct .hallazgo b { font-weight: 600; }
+.ct .hallazgo p { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; }
+.ct .que-hacer { margin: 4px 0 0; font-size: 12.5px; color: var(--ink); }
+.ct .que-hacer i { color: var(--accent); margin-right: 4px; }
+.ct .barra-turno { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--n-100); min-width: 90px; margin-top: 4px; }
+.ct .barra-turno span { display: block; height: 100%; }
+.ct .ley { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; font-size: 12px; color: var(--ink-2); }
+.ct .ley i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.ct table.dias td, .ct table.dias th { font-size: 12px; padding: 3px 6px; }
+.ct .aviso-estaq { padding: 10px 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius); color: var(--ink-2); font-size: 13px; background: var(--surface); }
 </style>
 {% endblock %}
 
@@ -50,6 +67,13 @@ const $ = id => document.getElementById(id);
 const COLORES_GRUPO = CT.GRUPO;
 const NIVEL_TXT = { good: 'Bien', warn: 'Atención', crit: 'Crítico' };
 let D = null, periodo = 'hoy', grupo = '', abiertos = new Set(), grafica = null, reloj = null;
+// Partes del turno (EstaQ): hablando, chat, pausas y tiempo muerto.
+const PARTES = [['hablado_seg', 'Hablando', CT.C.s1], ['chat_seg', 'Chat', CT.C.s3], ['pausas_seg', 'Pausas', CT.C.s4],
+                ['muerto_seg', 'Tiempo muerto', CT.C.gris]];
+// Segundos → h:mm:ss, como los muestra EstaQ.
+const hms = s => s == null ? '–' : `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const horas = s => s == null ? '–' : nf(s / 3600, 1) + ' h';
+const esMes = () => periodo === 'mes' || /^\d{4}-\d{2}$/.test(periodo);
 
 async function cargar(refrescar = false) {
   const btn = $('btn-refrescar');
@@ -88,6 +112,56 @@ function estadoActividad(a) {
   return `<span title="Última actividad ${esc(a.ultima || '')}"><span class="punto ${on ? 'on' : 'off'}"></span>${on ? 'Activo' : 'Hace ' + nf(a.min_sin_actividad) + ' min'}</span>`;
 }
 
+function barraTurno(e) {
+  if (!e || !e.turno_seg) return '';
+  const total = PARTES.reduce((s, [k]) => s + (e[k] || 0), 0) || 1;
+  return `<div class="barra-turno" title="${PARTES.map(([k, t]) => `${t}: ${hms(e[k])}`).join(' · ')}">${
+    PARTES.map(([k, , c]) => `<span style="width:${(e[k] || 0) / total * 100}%;background:${c}"></span>`).join('')}</div>`;
+}
+
+function kpisEstaq() {
+  const E = D.estaq || {}, K = E.kpi;
+  if (!K) {
+    const meses = D.periodos.filter(([k]) => /^\d{4}-\d{2}$/.test(k));
+    return `<div class="aviso-estaq" style="margin-top:12px"><i class="fas fa-info-circle"></i> Los tiempos de EstaQ (chat, tiempo muerto,
+      ocupación) no están cargados para este periodo.${meses.length ? ' Ver ' + meses.map(([k, v]) =>
+      `<a href="#" data-ir="${esc(k)}">${esc(v)}</a>`).join(', ') + '.' : ''}</div>`;
+  }
+  const dias = E.dias_con_datos.length;
+  return `<div class="kpis sub-kpis"><div class="sub-kpis-tit">Tiempos en EstaQ · ${nf(dias)} día${dias === 1 ? '' : 's'} con turnos</div>
+    <div class="panel kpi"><div class="lbl"><i class="fas fa-user-clock ic"></i>Agentes en EstaQ</div>
+      <div class="val num">${nf(K.agentes)}</div>
+      <div class="foot">${dias > 1 ? nf(K.agentes_dia) + ' por día en promedio' : 'conectados en el día'}</div></div>
+    <div class="panel kpi"><div class="lbl"><i class="fas fa-phone ic"></i>Llamadas de salida</div>
+      <div class="val num">${nf(K.llamadas_salida_n)}</div>
+      <div class="foot">${nf(K.ans_n)} contestadas · ${nf(K.llamadas_cola_n)} de cola de entrada</div></div>
+    <div class="panel kpi"><div class="lbl"><i class="fas fa-comments ic"></i>Chats</div>
+      <div class="val num">${nf(K.chats_n)}</div>
+      <div class="foot">${horas(K.tiempo_chat_seg)} en chat</div></div>
+    <div class="panel kpi"><div class="lbl"><i class="fas fa-tachometer-alt ic"></i>Ocupación promedio</div>
+      <div class="val num">${pct(K.ocupacion_promedio, 2)}</div>
+      <div class="foot">hablando o en chat, promedio de cada agente por día (como EstaQ)</div></div>
+    <div class="panel kpi"><div class="lbl"><i class="fas fa-hourglass-half ic"></i>Tiempo muerto</div>
+      <div class="val num">${horas(K.tiempo_muerto_seg)}</div>
+      <div class="foot">${pct(K.pct_muerto, 0)} del turno conectado sin hablar, chatear ni pausa · pausas ${pct(K.pct_pausas, 0)}</div></div>
+  </div>`;
+}
+
+function hallazgosHtml(lista, cls) {
+  if (!lista || !lista.length) return '<p class="note">Sin datos suficientes en este periodo.</p>';
+  return lista.map(h => `<div class="hallazgo ${cls}"><b>${esc(h.titulo)}</b><p>${esc(h.detalle)}</p>${
+    h.que_hacer ? `<p class="que-hacer"><i class="fas fa-arrow-right"></i>${esc(h.que_hacer)}</p>` : ''}</div>`).join('');
+}
+
+function panelHallazgos() {
+  const H = D.hallazgos || {};
+  const cuando = periodo === 'hoy' ? 'hasta el momento' : 'en el periodo';
+  return `<div class="grid"><div class="c6"><div class="panel"><div class="panel-head"><h3><i class="fas fa-trophy"></i> Lo mejor ${cuando}</h3></div>
+      ${hallazgosHtml(H.mejor, 'bien')}</div></div>
+    <div class="c6"><div class="panel"><div class="panel-head"><h3><i class="fas fa-tools"></i> Qué mejorar</h3></div>
+      ${hallazgosHtml(H.mejorar, 'mal')}</div></div></div>`;
+}
+
 function kpis() {
   const T = D.total, R = D.reglas;
   const prom = (v, n) => n ? v / n : null;
@@ -109,10 +183,11 @@ function kpis() {
     <div class="panel kpi"><div class="lbl"><i class="fas fa-coins ic"></i>Recaudo</div>
       <div class="val num">${moneyM(T.recaudo)}</div>
       <div class="foot">${nf(T.pagos)} clientes pagaron${D.automaticos.recaudo ? ' · + ' + moneyM(D.automaticos.recaudo) + ' por portal' : ''}</div></div>
-  </div>`;
+  </div>${kpisEstaq()}`;
 }
 
 function tablaOperaciones() {
+  const conEstaq = !!(D.estaq && D.estaq.kpi);
   const filas = D.operaciones.map(o => {
     const m = o.mejor || {};
     const mejor = k => m[k] ? `${esc(m[k].nombre)} <b>${k === 'ventas_contacto' ? pct(m[k].valor) : nf(m[k].valor, 1)}</b>` : '<span class="note">sin volumen</span>';
@@ -123,6 +198,7 @@ function tablaOperaciones() {
       <td>${nf(o.atendidas)}</td><td>${nf(o.min_hablados)}</td><td>${nf(o.contactos)}</td>
       <td>${o.contactos_hora != null ? nf(o.contactos_hora, 1) : '–'}</td>
       <td>${nf(o.ventas)}</td><td>${pct(o.ventas_contacto) || '–'}</td><td>${moneyM(o.recaudo)}</td>
+      ${conEstaq ? `<td>${o.estaq ? pct(o.estaq.ocupacion, 0) + barraTurno(o.estaq) : '–'}</td><td>${o.estaq ? horas(o.estaq.muerto_seg) : '–'}</td>` : ''}
       <td class="mejor-txt">${mejor('ventas_contacto')}</td><td class="mejor-txt">${mejor('contactos_hora')}</td>
       <td>${o.alertas_crit ? `<span class="pill crit">${o.alertas_crit}</span>` : '<span class="pill good">0</span>'}</td></tr>`;
   }).join('');
@@ -132,16 +208,18 @@ function tablaOperaciones() {
     <div class="tbl-wrap"><table><thead><tr><th>Operación</th><th title="Agentes con esta operación como principal">Agentes</th>
       ${periodo === 'hoy' ? '<th>Activos ahora</th>' : ''}<th>Atendidas marcador</th><th>Min hablados</th><th>Contactos</th>
       <th title="Contactos ÷ horas activas de los agentes de la operación">Contactos / hora</th><th>Ventas</th><th>Ventas / contacto</th><th>Recaudo</th>
+      ${conEstaq ? '<th title="Hablando o en chat ÷ turno, de los agentes con esta operación como principal (EstaQ)">Ocupación</th><th title="Conectado sin hablar, chatear ni pausa (EstaQ)">Tiempo muerto</th>' : ''}
       <th class="izq">Mejor en ventas / contacto</th><th class="izq">Mejor en contactos / hora</th><th>Alertas críticas</th></tr></thead>
     <tbody>${filas}<tr class="total"><td>Total</td><td>${nf(T.agentes)}</td>${periodo === 'hoy' ? `<td>${nf(T.activos_ahora)}</td>` : ''}
       <td>${nf(T.atendidas)}</td><td>${nf(T.min_hablados)}</td><td>${nf(T.contactos)}</td><td>${T.contactos_hora != null ? nf(T.contactos_hora, 1) : '–'}</td>
-      <td>${nf(T.ventas)}</td><td>${pct(T.ventas_contacto) || '–'}</td><td>${moneyM(T.recaudo)}</td><td></td><td></td>
+      <td>${nf(T.ventas)}</td><td>${pct(T.ventas_contacto) || '–'}</td><td>${moneyM(T.recaudo)}</td>
+      ${conEstaq ? `<td>${T.estaq ? pct(T.estaq.ocupacion, 0) : '–'}</td><td>${T.estaq ? horas(T.estaq.muerto_seg) : '–'}</td>` : ''}<td></td><td></td>
       <td>${nf(D.alertas.filter(a => a.nivel === 'crit').length)}</td></tr></tbody></table></div></div>`;
 }
 
 function panelHoras() {
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-chart-bar"></i> Contactos por hora</h3>
-    <span class="note">${periodo === 'mes' ? 'Suma del mes por hora del día' : 'Hora Colombia'} · la línea es el número de agentes con actividad</span></div>
+    <span class="note">${esMes() ? 'Suma del mes por hora del día' : 'Hora Colombia'} · la línea es el número de agentes con actividad</span></div>
     <div class="chart"><canvas id="g-horas"></canvas></div></div>`;
 }
 
@@ -173,11 +251,37 @@ function agentesVisibles() {
   const q = $('f-buscar').value.trim().toLowerCase();
   const conAlerta = new Set(D.alertas.filter(a => a.nivel !== 'good').map(a => a.agente));
   return D.agentes.filter(a => (!grupo || a.grupo === grupo)
-    && (!q || a.nombre.toLowerCase().includes(q) || (a.satelite || '').toLowerCase().includes(q))
+    && (!q || a.nombre.toLowerCase().includes(q) || (a.satelite || '').toLowerCase().includes(q)
+        || (a.estaq && a.estaq.usuarios.some(u => u.toLowerCase().includes(q))))
     && (!$('f-alertas').checked || conAlerta.has(a.nombre)));
 }
 
+// Filas de EstaQ día por día, con los mismos títulos y textos que EstaQ.
+function tablaDias(dias) {
+  if (!dias || !dias.length) return '';
+  const cols = [['fecha', 'Fecha'], ['agente', 'Agente'], ['extension', 'Extension'], ['hora_entrada', 'Hora Entrada'],
+    ['hora_salida', 'Hora Salida'], ['duracion_turno', 'Duracion Turno'], ['duracion_pausas', 'Duracion Pausas'],
+    ['llamadas_salida', '# Llamada Salida'], ['ans', '# Ans'], ['tiempo_salida', 'Tiempo Llamadas Salida'],
+    ['hablado_salida', 'Hablado Salida'], ['llamadas_cola', '# Llamadas Cola de Entrada'], ['hablado_cola', 'Hablado Cola Entada'],
+    ['hablado_total', 'Tiempo Total Hablado'], ['chats', '# Chat'], ['tiempo_chat', 'Tiempo en chats'],
+    ['tiempo_muerto', 'Tiempo Muerto'], ['ocupacion', '% Ocupacion']];
+  return `<div class="tbl-wrap" style="max-height:320px;margin-top:8px"><table class="dias"><thead><tr>${cols.map(([, t]) => `<th>${t}</th>`).join('')}</tr></thead>
+    <tbody>${dias.map(f => `<tr>${cols.map(([k]) => `<td>${esc(f[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+function tiemposAgente(e) {
+  if (!e) return '<div class="note" style="margin-top:6px">Sin turnos en EstaQ en este periodo (o el usuario de EstaQ no cruzó con SalesForce).</div>';
+  return `<div style="margin-top:8px"><b>EstaQ (${e.usuarios.map(esc).join(', ')}, ${nf(e.dias)} día${e.dias === 1 ? '' : 's'}):</b>
+    turno ${hms(e.turno_seg)} · pausas ${hms(e.pausas_seg)} · hablado ${hms(e.hablado_seg)} (salida ${hms(e.salida_seg)}, cola ${hms(e.cola_seg)})
+    · chat ${hms(e.chat_seg)} (${nf(e.chats)} chats) · tiempo muerto ${hms(e.muerto_seg)} · ocupación ${pct(e.ocupacion, 1)}
+    · ${nf(e.llamadas_salida)} llamadas de salida, ${nf(e.ans)} contestadas
+    <div style="margin-top:4px">${PARTES.map(([, t, c]) => `<span class="ley"><i style="background:${c}"></i>${t}</span>`).join('')}</div>
+    ${tablaDias(e.dias_estaq)}</div>`;
+}
+
 function tablaAgentes() {
+  const conEstaq = !!(D.estaq && D.estaq.kpi);
+  const nCols = 14 + (conEstaq ? 5 : 0);
   const lista = agentesVisibles();
   const alertasDe = {};
   D.alertas.filter(a => a.nivel !== 'good').forEach(a => (alertasDe[a.agente] = alertasDe[a.agente] || []).push(a));
@@ -187,15 +291,22 @@ function tablaAgentes() {
     const nivel = a.nivel_general;
     const peor = al.some(x => x.nivel === 'crit') ? 'crit' : al.length ? 'warn' : '';
     const abierto = abiertos.has(a.nombre);
-    const det = abierto ? `<tr class="ops oper"><td colspan="14">
+    const det = abierto ? `<tr class="ops oper"><td colspan="${nCols}">
         <b>Por operación del cliente:</b> ${a.ops.map(o => `${esc(o.g)}${o.o ? ' · ' + esc(o.o) : ''}: ${nf(o.gestiones)} gest., ${nf(o.contactos)} cont., ${nf(o.atendidas)} llamadas, ${nf(o.ventas)} ventas, ${moneyM(o.recaudo)}`).join(' &nbsp;|&nbsp; ')}
-        ${al.length ? '<div class="alerts" style="margin-top:8px">' + CT.alertas(al, true) + '</div>' : ''}
+        ${conEstaq ? tiemposAgente(a.estaq) : ''}
+        ${al.length ? '<div class="alerts" style="margin-top:8px">' + alertasHtml(al) + '</div>' : ''}
         <div class="note" style="margin-top:6px">Id: ${a.ids.map(esc).join(', ')}</div></td></tr>` : '';
     return `<tr class="fila-agente ${a.automatico ? 'auto' : ''}" data-a="${esc(a.nombre)}">
       <td class="agente"><i class="fas fa-chevron-${abierto ? 'down' : 'right'} note"></i> ${esc(a.nombre)}
         <span class="emp">${esc(a.satelite || '')}${a.automatico ? ' · automático, no se evalúa' : ''}</span></td>
       <td class="izq"><span class="sw" style="background:${COLORES_GRUPO[a.grupo] || CT.C.gris}"></span>${esc(a.grupo)}</td>
       <td class="izq">${estadoActividad(a)}</td>
+      ${conEstaq ? (a.estaq ? `<td data-v="${a.estaq.turno_seg}">${hms(a.estaq.turno_seg)}${barraTurno(a.estaq)}</td>
+        <td data-v="${a.estaq.ocupacion ?? ''}" class="${a.estaq.ocupacion != null && a.estaq.ocupacion < D.estaq.umbrales.ocupacion_baja ? 't-crit' : ''}">${pct(a.estaq.ocupacion, 0)}</td>
+        <td data-v="${a.estaq.muerto_seg}" class="${(a.estaq.pct_muerto || 0) > D.estaq.umbrales.muerto_alto ? 't-warn' : ''}">${hms(a.estaq.muerto_seg)}<span class="emp">${pct(a.estaq.pct_muerto, 0)} del turno</span></td>
+        <td data-v="${a.estaq.chat_seg}">${hms(a.estaq.chat_seg)}<span class="emp">${nf(a.estaq.chats)} chats</span></td>
+        <td data-v="${a.contactos_hora_conectada ?? ''}">${a.contactos_hora_conectada != null ? nf(a.contactos_hora_conectada, 1) : '–'}</td>`
+        : '<td class="note">–</td><td></td><td></td><td></td><td></td>') : ''}
       <td>${nf(a.horas, 1)}</td><td>${nf(a.atendidas)}</td>
       <td title="${a.min_hora != null ? nf(a.min_hora, 1) + ' min hablados por hora activa' : ''}">${nf(a.min_hablados)}</td>
       <td>${nf(a.gestiones)}</td><td ${CT.barra(a.contactos, maxC)}>${nf(a.contactos)}</td>
@@ -209,17 +320,51 @@ function tablaAgentes() {
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users"></i> Agentes${grupo ? ' · ' + esc(grupo) : ''} (${nf(lista.length)})</h3>
       <span class="note">Clic en un agente para ver su detalle por operación y sus alertas</span></div>
     <div class="tbl-wrap alto" style="max-height:640px"><table id="t-agentes"><thead><tr>
-      <th>Agente</th><th class="izq">Operación principal</th><th class="izq">Actividad</th><th>Horas activas</th><th>Atendidas marcador</th>
+      <th>Agente</th><th class="izq">Operación principal</th><th class="izq">Actividad</th>
+      ${conEstaq ? `<th title="Duración del turno en EstaQ (suma de los días). Barra: hablando, chat, pausas y tiempo muerto">Turno EstaQ</th>
+        <th title="(Tiempo total hablado + tiempo en chats) ÷ turno, como EstaQ">Ocupación</th>
+        <th title="Conectado sin hablar, sin chatear y sin pausa (EstaQ)">Tiempo muerto</th><th>Chat</th>
+        <th title="Contactos ÷ horas de turno sin pausas (EstaQ)">Contactos / hora conectada</th>` : ''}
+      <th>Horas activas</th><th>Atendidas marcador</th>
       <th>Min hablados</th><th>Gestiones</th><th>Contactos</th><th>Contactos / hora</th><th>Ventas</th><th>Ventas / contacto</th>
       <th>Recaudo</th><th title="Promedio de las dos comparaciones con el mejor de la operación">Índice vs mejor</th><th>Alertas</th>
-    </tr></thead><tbody>${filas || '<tr><td colspan="14" class="izq note">Sin agentes con este filtro.</td></tr>'}</tbody></table></div></div>`;
+    </tr></thead><tbody>${filas || `<tr><td colspan="${nCols}" class="izq note">Sin agentes con este filtro.</td></tr>`}</tbody></table></div></div>`;
+}
+
+// Usuarios de EstaQ que no se pudieron unir a un agente de SalesForce.
+function tablaSinCruce() {
+  const E = D.estaq || {};
+  const q = $('f-buscar').value.trim().toLowerCase();
+  const lista = (E.sin_cruce || []).filter(x => !q || x.usuario.toLowerCase().includes(q) || (x.nombre_sf || '').toLowerCase().includes(q));
+  if (!lista.length) return '';
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-unlink"></i> En EstaQ sin cruzar con SalesForce (${nf(lista.length)})</h3>
+      <span class="note">Sus tiempos cuentan en los totales de EstaQ, pero no se pueden unir a gestiones, ventas ni recaudo. Clic para ver sus días.</span></div>
+    <div class="tbl-wrap" style="max-height:420px"><table><thead><tr><th>Usuario EstaQ</th><th class="izq">Por qué no cruzó</th><th>Turno</th>
+      <th>Ocupación</th><th>Tiempo muerto</th><th>Chat</th><th>Llamadas salida</th></tr></thead><tbody>${lista.map(x => {
+        const ab = abiertos.has('estaq:' + x.usuario);
+        return `<tr class="fila-agente" data-a="estaq:${esc(x.usuario)}"><td class="agente"><i class="fas fa-chevron-${ab ? 'down' : 'right'} note"></i> ${esc(x.usuario)}
+          ${x.nombre_sf ? `<span class="emp">${esc(x.nombre_sf)}</span>` : ''}</td><td class="izq mejor-txt">${esc(x.motivo)}</td>
+          <td>${hms(x.turno_seg)}${barraTurno(x)}</td><td>${pct(x.ocupacion, 0)}</td><td>${hms(x.muerto_seg)}</td><td>${hms(x.chat_seg)}</td><td>${nf(x.llamadas_salida)}</td></tr>
+          ${ab ? `<tr class="ops"><td colspan="7">${tablaDias(x.dias_estaq)}</td></tr>` : ''}`;
+      }).join('')}</tbody></table></div></div>`;
+}
+
+// Alerta = qué pasa (título), con qué cifras (detalle) y qué hacer.
+function alertasHtml(lista) {
+  if (!lista || !lista.length) return '<p class="note">Sin alertas por ahora.</p>';
+  const ORDEN = { crit: 0, warn: 1, good: 2 }, ICONO = { crit: 'fa-exclamation-circle', warn: 'fa-exclamation-triangle', good: 'fa-check-circle' };
+  return [...lista].sort((a, b) => ORDEN[a.nivel] - ORDEN[b.nivel]).map(a => `
+    <div class="alert ${a.nivel}"><i class="fas ${ICONO[a.nivel] || 'fa-info-circle'}"></i><div>
+      <b>${esc(a.titulo)}</b><span class="sec">${esc(a.seccion)}</span><p>${esc(a.detalle)}</p>
+      ${a.que_hacer ? `<p class="que-hacer"><i class="fas fa-arrow-right"></i>${esc(a.que_hacer)}</p>` : ''}
+    </div></div>`).join('');
 }
 
 function panelAlertas() {
   const lista = D.alertas.filter(a => !grupo || a.seccion === grupo);
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-bell"></i> Alertas${grupo ? ' · ' + esc(grupo) : ''}</h3>
     <span class="note">${nf(lista.filter(a => a.nivel === 'crit').length)} críticas · ${nf(lista.filter(a => a.nivel === 'warn').length)} de atención</span></div>
-    <div class="alerts" style="max-height:460px;overflow:auto">${CT.alertas(lista, true)}</div></div>`;
+    <div class="alerts" style="max-height:460px;overflow:auto">${alertasHtml(lista)}</div></div>`;
 }
 
 function notas() {
@@ -231,14 +376,23 @@ function notas() {
     recaudo = pagos del cliente asignados al agente de su última gestión hasta el día del pago. Horas activas = de la primera a la última
     actividad de cada día. Cada agente se compara con el mejor de su operación principal: verde desde ${nf(R.nivel_bueno * 100)}% del mejor,
     rojo por debajo de ${nf(R.nivel_critico * 100)}%. Para comparar ventas por contacto se piden ${nf(m.ventas_contacto.valor)} contactos
-    y para contactos por hora ${nf(m.contactos_hora.valor)} horas activas en el periodo. Tiempo hablado solo existe para Predictivo y Cola del marcador.</p>`;
+    y para contactos por hora ${nf(m.contactos_hora.valor)} horas activas en el periodo. Tiempo hablado solo existe para Predictivo y Cola del marcador.
+    ${D.estaq && D.estaq.kpi ? `<br><b>EstaQ</b> (Agentes › Hora de Conexion y Desconexion, días ${esc(CT.fecha(D.estaq.dias[0]))} a ${esc(CT.fecha(D.estaq.dias[D.estaq.dias.length - 1]))}):
+    tiempo total hablado = llamadas de salida + cola de entrada; tiempo muerto = turno − pausas − hablado − chat (0 si da negativo);
+    ocupación = (hablado + chat) ÷ turno, con tope 100 %; para un periodo se suman los segundos de cada día. El usuario de EstaQ
+    (Nombre.Apellido) se une al agente de SalesForce por nombre; si hay dudas no se une y queda en "sin cruzar". Lo mejor y las alertas
+    de tiempo piden ${nf(D.estaq.min_turno_horas)} h de turno; alertas: ocupación menor a ${pct(D.estaq.umbrales.ocupacion_baja, 0)},
+    tiempo muerto mayor a ${pct(D.estaq.umbrales.muerto_alto, 0)} o pausas mayores a ${pct(D.estaq.umbrales.pausas_altas, 0)} del turno.` : ''}</p>`;
 }
 
 function pintar() {
-  $('app').innerHTML = `<div class="page">${kpis()}${tablaOperaciones()}
+  $('app').innerHTML = `<div class="page">${kpis()}${panelHallazgos()}${tablaOperaciones()}
     <div class="grid"><div class="c7">${panelHoras()}</div><div class="c5">${panelAlertas()}</div></div>
-    <div id="sec-agentes">${tablaAgentes()}</div>${notas()}</div>`;
+    <div id="sec-agentes">${tablaAgentes()}${tablaSinCruce()}</div>${notas()}</div>`;
   dibujarHoras();
+  document.querySelectorAll('[data-ir]').forEach(el => el.addEventListener('click', ev => {
+    ev.preventDefault(); periodo = el.dataset.ir; abiertos.clear(); D = null; cargar();
+  }));
   document.querySelectorAll('tr.op-fila').forEach(tr => tr.addEventListener('click', () => {
     grupo = grupo === tr.dataset.g ? '' : tr.dataset.g;
     $('f-grupo').value = grupo;
@@ -248,7 +402,7 @@ function pintar() {
 }
 
 function pintarAgentes() {
-  $('sec-agentes').innerHTML = tablaAgentes();
+  $('sec-agentes').innerHTML = tablaAgentes() + tablaSinCruce();
   activarAgentes();
 }
 
