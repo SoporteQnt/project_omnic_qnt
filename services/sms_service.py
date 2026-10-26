@@ -51,6 +51,11 @@ class SmsServiceError(Exception):
     pass
 
 
+class SinDestinatariosSms(SmsServiceError):
+    """Lista negra y duplicados del día quitaron a todos: no se llamó a Infobip.
+    En una vuelta de una recurrente cada N minutos es una vuelta sin envío, no un error."""
+
+
 # ==================================================
 # 📡 CLIENTE INFOBIP V2 (CON ACORTAMIENTO)
 # ==================================================
@@ -427,7 +432,7 @@ def enviar_sms_desde_filas(
         
         prepared = allowed
     if not prepared:
-        raise SmsServiceError("No hay destinatarios válidos después de aplicar las validaciones.")
+        raise SinDestinatariosSms("No hay destinatarios válidos después de aplicar las validaciones.")
 
     # Números de control (#46): solo si hay clientes a quienes enviar, y sin
     # contar en los totales.
@@ -1067,8 +1072,10 @@ def guardar_programacion(
     hora_inicio: str = None,
     fecha_fin: str = None,
     filas_excel: str = None,
-    link_whatsapp: str = None
+    link_whatsapp: str = None,
+    intervalo: Dict = None
 ) -> int:
+    """intervalo: campos de programaciones_intervalo.leer_formulario (recurrente cada N minutos)."""
 
     try:
 
@@ -1092,7 +1099,8 @@ def guardar_programacion(
             hora_inicio=hora_inicio,
             fecha_fin=fecha_fin,
             filas_excel=filas_excel,
-            link_whatsapp=link_whatsapp
+            link_whatsapp=link_whatsapp,
+            **(intervalo or {})
         )
 
         db.session.add(nueva_programacion)

@@ -65,7 +65,7 @@ BLOQUEADAS_LECTORES = (
     "/auto-campaigns/excel", "/saludos-robot",
     # SMS, email e IVR: enviar, plantillas y campañas
     "/config-sms", "/config-mensajes", "/api/sms/editar",
-    "/config-email", "/email/plantillas",
+    "/config-email", "/email/plantillas", "/plantillas",
     "/ivr/campanas",
     "/ivr/campanas-estaq", "/api/ivr/estaq",  # líneas, pausar y borrar campañas de EstaQ
     # Configuración y seguridad
@@ -97,7 +97,7 @@ LECTURAS_POST = {"/api/dashboard/refresh", "/api/registro/aviso-pantalla"}  # el
 # GET que se registran igual (descargas de datos).
 DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx",
              "/api/sms/reportes/descargar", "/api/sms/positivos/descargar", "/api/inbound/descargar",
-             "/api/inbound/reportes/descargar"}
+             "/api/inbound/reportes/descargar", "/api/envios/exportar"}
 PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/",
                       "/api/ivr/estaq/campanas/")  # positivos de una campaña EstaQ (sus POST ya se guardan)
 

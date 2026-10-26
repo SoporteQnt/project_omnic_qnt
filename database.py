@@ -83,6 +83,39 @@ def _ensure_ivr_cargue_columns():
     db.session.commit()
 
 
+# Recurrentes "cada N minutos" (programaciones_intervalo.py): mismas columnas en
+# SMS, Robot e IVR (_ColumnasIntervalo). hora_fin ya existía en Robot.
+_COLUMNAS_INTERVALO = {
+    "cada_minutos": "INTEGER",
+    "hora_fin": "VARCHAR(5)",
+    "descanso_inicio": "VARCHAR(5)",
+    "descanso_fin": "VARCHAR(5)",
+    "ultima_vuelta": "DATETIME",
+    "vueltas_hoy": "INTEGER DEFAULT 0",
+    "enviados_hoy": "INTEGER DEFAULT 0",
+    "resumen_vuelta": "TEXT",
+}
+
+
+def _migraciones_intervalo(tabla):
+    return {columna: f"ALTER TABLE {tabla} ADD COLUMN {columna} {tipo}" for columna, tipo in _COLUMNAS_INTERVALO.items()}
+
+
+def _quitar_columnas_retiradas():
+    """
+    excluir_enviados la alcanzó a crear una versión de prueba de las vueltas
+    (22/10/2026, solo en el PC donde se probó) y ya no está en los modelos. En
+    programaciones_email_recurrentes es NOT NULL sin valor por defecto y haría
+    fallar cada alta, así que se borra donde exista (DROP COLUMN, SQLite 3.35+).
+    """
+    inspector = inspect(db.engine)
+    tablas = ("programaciones_email_recurrentes", "programaciones_sms", "programaciones_campanas", "programaciones_ivr")
+    for tabla in tablas:
+        if tabla in inspector.get_table_names() and "excluir_enviados" in {c["name"] for c in inspector.get_columns(tabla)}:
+            db.session.execute(text(f"ALTER TABLE {tabla} DROP COLUMN excluir_enviados"))
+    db.session.commit()
+
+
 def _ensure_programacion_campana_columns():
     """Agrega columnas nuevas a programaciones_campanas (Wolkvox) si la tabla ya existía."""
     inspector = inspect(db.engine)
@@ -104,6 +137,7 @@ def _ensure_programacion_campana_columns():
         "esperar_campana": "ALTER TABLE programaciones_campanas ADD COLUMN esperar_campana VARCHAR(100)",
         "fecha_inicio_al_terminar": "ALTER TABLE programaciones_campanas ADD COLUMN fecha_inicio_al_terminar DATETIME",
         "usuario": "ALTER TABLE programaciones_campanas ADD COLUMN usuario VARCHAR(255)",
+        **_migraciones_intervalo("programaciones_campanas"),
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -126,6 +160,7 @@ def _ensure_programacion_ivr_columns():
         "ejecuciones": "ALTER TABLE programaciones_ivr ADD COLUMN ejecuciones INTEGER DEFAULT 0",
         "ultima_ejecucion": "ALTER TABLE programaciones_ivr ADD COLUMN ultima_ejecucion DATETIME",
         "ultimo_resultado": "ALTER TABLE programaciones_ivr ADD COLUMN ultimo_resultado VARCHAR(20)",
+        **_migraciones_intervalo("programaciones_ivr"),
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -146,6 +181,7 @@ def _ensure_programacion_sms_columns():
         "ultimo_error": "ALTER TABLE programaciones_sms ADD COLUMN ultimo_error TEXT",
         "intentos_hoy": "ALTER TABLE programaciones_sms ADD COLUMN intentos_hoy INTEGER DEFAULT 0",
         "fecha_ultimo_intento": "ALTER TABLE programaciones_sms ADD COLUMN fecha_ultimo_intento DATETIME",
+        **_migraciones_intervalo("programaciones_sms"),
     }
     for column, ddl in migrations.items():
         if column not in existing:
@@ -201,6 +237,7 @@ def init_db(app):
         _ensure_programacion_sms_columns()
         _ensure_programacion_ivr_columns()
         _ensure_usuarios_columns()
+        _quitar_columnas_retiradas()
         _avisar_columnas_faltantes()
 
 
@@ -342,8 +379,40 @@ class SmsLog(db.Model):
     fecha_creacion = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     fecha_envio = db.Column(db.DateTime, nullable=True)
 
-    
-class ProgramacionCampana(db.Model):
+
+class _ColumnasIntervalo:
+    """
+    Recurrente "cada N minutos" (programaciones_intervalo.py), igual en SMS,
+    Robot, IVR y Email. cada_minutos vacío = una vez al día, como siempre.
+    Las vueltas van de hora_inicio a hora_fin sin el descanso y cada una va
+    solo a los clientes nuevos del día (ClienteEnviadoVuelta). ultima_vuelta
+    (hora de Colombia, sin zona) es la última hecha y vueltas_hoy/enviados_hoy
+    se reinician con la primera vuelta de cada día.
+    """
+    cada_minutos = db.Column(db.Integer, nullable=True)
+    hora_fin = db.Column(db.String(5), nullable=True)
+    descanso_inicio = db.Column(db.String(5), nullable=True)
+    descanso_fin = db.Column(db.String(5), nullable=True)
+    ultima_vuelta = db.Column(db.DateTime, nullable=True)
+    vueltas_hoy = db.Column(db.Integer, default=0)
+    enviados_hoy = db.Column(db.Integer, default=0)
+    resumen_vuelta = db.Column(db.Text, nullable=True)
+
+    def intervalo_dict(self):
+        """Campos del intervalo para las APIs de Programaciones."""
+        import programaciones_intervalo as _pi
+        return {
+            "cada_minutos": self.cada_minutos,
+            "hora_fin": self.hora_fin or "",
+            "descanso_inicio": self.descanso_inicio or "",
+            "descanso_fin": self.descanso_fin or "",
+            "ultima_vuelta":self.ultima_vuelta.strftime("%Y-%m-%d %H:%M") if self.ultima_vuelta else "",
+            "intervalo": _pi.descripcion(self),
+            "hoy": _pi.resumen_hoy(self, _ahora_colombia()),
+        }
+
+
+class ProgramacionCampana(_ColumnasIntervalo, db.Model):
     __tablename__ = 'programaciones_campanas'
     
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
@@ -595,7 +664,7 @@ class ConsumoTroncalDia(db.Model):
         return {c: getattr(self, c) for c in self.CAMPOS}
 
 
-class ProgramacionSms(db.Model):
+class ProgramacionSms(_ColumnasIntervalo, db.Model):
     __tablename__ = 'programaciones_sms'
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
@@ -704,7 +773,7 @@ class IvrCargueRegistro(db.Model):
 
 
 
-class ProgramacionIvr(db.Model):
+class ProgramacionIvr(_ColumnasIntervalo, db.Model):
     """
     Cargue IVR (EstaQ) programado (job ivr_programado_<id>). Al ejecutarse vuelve
     a correr la consulta, crea la campaña con el nombre armado ese día
@@ -762,7 +831,82 @@ class ProgramacionIvr(db.Model):
             "ejecuciones": self.ejecuciones or 0,
             "ultima_ejecucion": fecha(self.ultima_ejecucion),
             "ultimo_resultado": self.ultimo_resultado or "",
+            **self.intervalo_dict(),
         }
+
+
+class ProgramacionEmailRecurrente(_ColumnasIntervalo, db.Model):
+    """
+    Email recurrente (job email_recurrente_<id>). Las de una sola vez siguen en
+    BigQuery (Temporal.ProgramacionEmail); estas viven en app.db, como las de
+    SMS. Sin cada_minutos corre una vez al día a hora_inicio (máx. 2 intentos,
+    10 min entre ellos, como SMS); con cada_minutos, en vueltas
+    (programaciones_intervalo.py). Siempre dentro del horario de contacto.
+    """
+    __tablename__ = 'programaciones_email_recurrentes'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    campana = db.Column(db.String(255), nullable=False, default='')
+    consulta_sql = db.Column(db.Text, nullable=False)
+    plantilla = db.Column(db.Text, nullable=False)
+    asunto = db.Column(db.String(255), nullable=False, default='')
+    reply_email = db.Column(db.String(255), nullable=True)
+    confirmar_reenvio = db.Column(db.Boolean, default=False, nullable=False)
+    usuario = db.Column(db.String(255), nullable=True)
+    estado = db.Column(db.String(20), default='pendiente')  # pendiente / completado / cancelado
+    hora_inicio = db.Column(db.String(5), nullable=False, default='08:00')
+    fecha_inicio = db.Column(db.String(10), nullable=True)
+    fecha_fin = db.Column(db.String(10), nullable=True)
+    total_destinatarios = db.Column(db.Integer, default=0)
+    fecha_ejecucion = db.Column(db.DateTime, nullable=True)  # último envío, hora de Colombia
+    ultimo_error = db.Column(db.Text, nullable=True)
+    intentos_hoy = db.Column(db.Integer, default=0)
+    fecha_ultimo_intento = db.Column(db.DateTime, nullable=True)
+    fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
+    fecha_actualizacion = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+
+    def to_dict(self):
+        def fecha(valor):
+            return valor.strftime("%Y-%m-%d %H:%M") if valor else ""
+        return {
+            "id": self.id,
+            "campana": self.campana or "",
+            "consulta_sql": self.consulta_sql,
+            "asunto": self.asunto or "",
+            "usuario": self.usuario or "",
+            "estado": self.estado,
+            "hora_inicio": self.hora_inicio or "",
+            "fecha_inicio": self.fecha_inicio or "",
+            "fecha_fin": self.fecha_fin or "",
+            "confirmar_reenvio": bool(self.confirmar_reenvio),
+            "total_destinatarios": self.total_destinatarios or 0,
+            "fecha_ejecucion": fecha(self.fecha_ejecucion),
+            "ultimo_error": self.ultimo_error or "",
+            "intentos_hoy": self.intentos_hoy or 0,
+            "fecha_creacion": fecha(self.fecha_creacion),
+            **self.intervalo_dict(),
+        }
+
+
+class ClienteEnviadoVuelta(db.Model):
+    """
+    Cliente que ya recibió hoy en una vuelta de una recurrente "cada N minutos":
+    las siguientes vueltas no se lo repiten. clave = hash del teléfono/correo/ID
+    (programaciones_intervalo.clave_cliente): nunca el dato. canal: sms / email
+    / robot / ivr. Se borra lo de más de DIAS_GUARDAR_ENVIADOS días al arrancar.
+    """
+    __tablename__ = 'clientes_enviados_vuelta'
+    __table_args__ = (
+        db.UniqueConstraint('canal', 'programacion_id', 'fecha', 'clave', name='uq_cliente_enviado_vuelta'),
+        db.Index('ix_cliente_enviado_vuelta_prog', 'canal', 'programacion_id', 'fecha'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    canal = db.Column(db.String(10), nullable=False)
+    programacion_id = db.Column(db.String(40), nullable=False)
+    fecha = db.Column(db.String(10), nullable=False)
+    clave = db.Column(db.String(64), nullable=False)
+    creado_en = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
 
 
 class Usuario(db.Model):

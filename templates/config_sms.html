@@ -261,6 +261,7 @@
     .sms-container { grid-template-columns: 1fr; }
   }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/intervalo-programacion.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -416,7 +417,7 @@
           <div id="recurrenciaOpciones" style="display:none;">
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px;">
               <div class="sms-field" style="margin-bottom:0;">
-                <label style="font-size:0.72rem;">⏰ Hora de envío</label>
+                <label style="font-size:0.72rem;">⏰ Hora de envío (o de inicio)</label>
                 <input type="time" id="horaRecurrente" class="form-control form-control-sm" value="08:00">
               </div>
               <div class="sms-field" style="margin-bottom:0;">
@@ -424,8 +425,11 @@
                 <input type="date" id="fechaLimite" class="form-control form-control-sm">
               </div>
             </div>
+            <div id="intervaloSms" style="margin-top:12px;"></div>
             <div style="font-size:0.7rem;color:var(--text-secondary);margin-top:8px;">
-              <i class="fas fa-info-circle"></i> Se ejecutará todos los días a la hora indicada hasta la fecha fin.
+              <i class="fas fa-info-circle"></i> Una vez al día: sale todos los días a la hora indicada hasta la fecha fin.
+              Cada N minutos: cada vuelta vuelve a correr la consulta y envía solo a quien hoy no ha recibido esta
+              programación. "Confirmo el reenvío" decide si entran los que recibieron otro SMS hoy.
             </div>
           </div>
         </div>
@@ -497,6 +501,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
 <script>
 (function() {
   'use strict';
@@ -513,6 +518,8 @@
   const recurrenciaOpciones = document.getElementById('recurrenciaOpciones');
   const horaRecurrenteEl = document.getElementById('horaRecurrente');
   const fechaLimiteEl = document.getElementById('fechaLimite');
+  // Cada N minutos (vueltas): frecuencia, hasta las y descanso.
+  const intervalo = IntervaloProgramacion(document.getElementById('intervaloSms'), horaRecurrenteEl);
   const previewBtn = document.getElementById('previewBtn');
   const sendBtn = document.getElementById('sendBtn');
   const scheduleBtn = document.getElementById('scheduleBtn');
@@ -638,6 +645,7 @@
     if (esRecurrente) {
       payload.hora_inicio = horaRecurrenteEl.value || null;
       payload.fecha_fin = fechaLimiteEl.value || null;
+      Object.assign(payload, intervalo.valores());
     } else {
       payload.fecha_programada = fechaProgramadaEl.value 
         ? `${fechaProgramadaEl.value}T${horaProgramadaEl.value || '08:00'}`
@@ -1060,18 +1068,22 @@
     if (!hora) { showToast('⚠️ Selecciona la hora', 'warning'); return; }
     if (!tieneBase()) { avisarSinBase(); return; }
     if (!plantillaEl.value.trim()) { showToast('⚠️ Escribe una plantilla', 'warning'); return; }
+    const errorIntervalo = intervalo.error();
+    if (errorIntervalo) { showToast(`⚠️ ${escapeHtml(errorIntervalo)}`, 'warning'); return; }
     try {
       setLoading(scheduleRecurrentBtn, true);
       const payload = getPayload();
       const data = await callAPI('/api/sms/programar-recurrente', payload);
       showToast(`✅ Programación recurrente creada (ID: ${data.id})`, 'success', 5000);
-      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programación recurrente</strong><br>ID: <code>${data.id}</code><br>Hora: ${hora}<br>${fechaFin ? 'Fecha fin: ' + fechaFin + '<br>' : ''}Destinatarios: ${data.total_destinatarios || '—'}<br>${LINK_PROGRAMACIONES}</div>`);
+      const cuando = data.intervalo ? escapeHtml(data.intervalo) : `Hora: ${hora}`;
+      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programación recurrente</strong><br>ID: <code>${data.id}</code><br>${cuando}<br>${fechaFin ? 'Fecha fin: ' + fechaFin + '<br>' : ''}Destinatarios hoy: ${data.total_destinatarios || '—'}<br>${LINK_PROGRAMACIONES}</div>`);
       esRecurrenteEl.checked = false;
       recurrenciaOpciones.style.display = 'none';
       scheduleRecurrentBtn.style.display = 'none';
       scheduleBtn.style.display = 'inline-flex';
       horaRecurrenteEl.value = '08:00';
       fechaLimiteEl.value = '';
+      intervalo.limpiar();
     } catch (error) { showToast(`❌ ${escapeHtml(error.message)}`, 'danger'); }
     finally { setLoading(scheduleRecurrentBtn, false); }
   });
@@ -1085,7 +1097,7 @@
     fechaProgramadaEl.value = ''; horaProgramadaEl.value = '08:00';
     esRecurrenteEl.checked = false; recurrenciaOpciones.style.display = 'none';
     scheduleRecurrentBtn.style.display = 'none'; scheduleBtn.style.display = 'inline-flex';
-    horaRecurrenteEl.value = '08:00'; fechaLimiteEl.value = '';
+    horaRecurrenteEl.value = '08:00'; fechaLimiteEl.value = ''; intervalo.limpiar();
     document.getElementById('idMensajeHidden').value = '';
     if (msOperador) msOperador.limpiar();
     document.getElementById('maFiltroCategoria').innerHTML = '<option value="">-- Categoría --</option>';

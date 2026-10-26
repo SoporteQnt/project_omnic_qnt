@@ -1054,7 +1054,9 @@ def obtener_ritmo(client, dia: date, ahora_min: int, es_hoy: bool, tipo: str = "
                               bigquery.ScalarQueryParameter("sabado", "BOOL", dia.weekday() == 5)])
         filas_hoy, historia = f_hoy.result(), f_hist.result()
     datos = calcular_agentes(filas_hoy[0] if filas_hoy else {}, historia, es_hoy)
-    return {"dia": dia.isoformat(), "ahora": _hhmm(ahora_min), "dia_sabado": dia.weekday() == 5, **datos}
+    # "dia" lo pisa el resumen del día de calcular_agentes cuando hay llamadas: la fecha va en "fecha".
+    return {"dia": dia.isoformat(), "fecha": dia.isoformat(), "ahora": _hhmm(ahora_min),
+            "dia_sabado": dia.weekday() == 5, **datos}
 
 
 # ─── Detalle de un minuto (gráfica minuto a minuto) ──────────────────────

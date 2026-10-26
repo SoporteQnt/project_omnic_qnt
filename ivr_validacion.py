@@ -9,7 +9,7 @@ Propia del IVR (no usa validar_consulta_wolkvox, que es del robot):
   - Opcional: quienes ya se cargaron hoy al IVR (historial ivr_cargues), por
     Contacto__c o por teléfono.
 
-La base llega de una consulta de BigQuery o de un Excel/CSV (leer_base_archivo).
+La base llega de una consulta de BigQuery o de uno o varios Excel/CSV (leer_bases_archivos).
 
 Sin Flask, BigQuery ni base local: todo llega como parámetro.
 """
@@ -19,8 +19,8 @@ import io
 from services.estaq_service import COLUMNA_CONTACTO, telefono_estaq
 from wolkvox_filtros import telefono_bloqueado
 
-COLUMNAS_TELEFONO = ["tel1", "telefono", "celular", "movil", "phone", "telefono_a_marcar", "telefono_1",
-                     "telefono 1"]
+COLUMNAS_TELEFONO = ["tel1", "telefono", "teléfono", "celular", "móvil", "movil", "phone", "telefono_a_marcar",
+                     "telefono_1", "telefono 1", "teléfono 1"]
 
 
 def detectar_columna_telefono(columnas):
@@ -75,6 +75,33 @@ def leer_base_archivo(nombre, contenido):
         raise ValueError("El archivo no tiene registros.")
     df = df.apply(lambda col: col.str.strip())
     return df.astype(object).where(df.notna() & (df != ""), None).to_dict("records")
+
+
+def leer_bases_archivos(archivos, operaciones=None):
+    """
+    Junta varios Excel/CSV [(nombre, contenido), ...] en una sola base, en el orden en que
+    llegan. Si cada archivo llama distinto la columna de teléfono (tel1, Telefono...), todas
+    quedan con el nombre del primero; las columnas que un archivo no trae quedan en None.
+    Los teléfonos repetidos entre archivos los quita después filtrar_registros_ivr.
+    operaciones: la operación de cada archivo (misma posición), para "Varias campañas por
+    operación" con Excel: cada registro la lleva en COLUMNA_OPERACION_ARCHIVO.
+    """
+    filas, columnas, tel_comun = [], [], None
+    for i, (nombre, contenido) in enumerate(archivos):
+        try:
+            propias = leer_base_archivo(nombre, contenido)
+            tel = detectar_columna_telefono(propias[0].keys())
+        except ValueError as e:
+            raise ValueError(f"{nombre}: {e}") if len(archivos) > 1 else e
+        tel_comun = tel_comun or tel
+        for f in propias:
+            if tel != tel_comun:
+                f[tel_comun] = f.pop(tel)
+            if operaciones is not None:
+                f[COLUMNA_OPERACION_ARCHIVO] = str(operaciones[i] if i < len(operaciones) else "").strip().upper()
+            filas.append(f)
+        columnas += [c for c in (filas[-1].keys() if filas else []) if c not in columnas]
+    return [{c: f.get(c) for c in columnas} for f in filas]
 
 
 def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados=True):
@@ -133,6 +160,9 @@ def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados
 # como parámetro). Satélites y Otros se parten por operador: cada externo
 # (QNT_COBRO, VICBRA, HELLO_BPO...) tiene su propia skill.
 COLUMNA_OPERADOR = "Operado_Por__c"
+# Con Excel, cada archivo es de una operación (la elige quien carga): va en esta columna
+# interna, que no se muestra ni se sube a EstaQ.
+COLUMNA_OPERACION_ARCHIVO = "__operacion_archivo"
 CODIGO_OPERACION = {"DIGITAL": "DIG", "RBK": "RBK", "RECAUDO": "REC", "JURIDICO": "JUD", "MANTENIMIENTO": "MAN"}
 POR_OPERADOR = {"SATELITES", "OTROS"}
 ORDEN_OPERACION = ["DIGITAL", "RBK", "JURIDICO", "RECAUDO", "MANTENIMIENTO", "SATELITES", "OTROS"]
@@ -155,6 +185,17 @@ def separar_por_operacion(registros, operacion_de):
     """
     if not registros:
         return []
+    if COLUMNA_OPERACION_ARCHIVO in registros[0]:   # Excel: la operación que se eligió para cada archivo
+        grupos = {}
+        for row in registros:
+            op = row.get(COLUMNA_OPERACION_ARCHIVO) or ""
+            if not op:
+                raise ValueError("Elige la operación de cada archivo.")
+            grupo = grupos.setdefault(op, {"clave": op, "etiqueta": CODIGO_OPERACION.get(op, op), "operacion": op,
+                                          "registros": []})
+            grupo["registros"].append(row)
+        orden = {o: i for i, o in enumerate(ORDEN_OPERACION)}
+        return sorted(grupos.values(), key=lambda g: (orden.get(g["operacion"], len(orden)), g["clave"]))
     col = columna_operador(registros[0].keys())
     if not col:
         raise ValueError(f"Para separar por operación la base debe traer la columna {COLUMNA_OPERADOR}.")
