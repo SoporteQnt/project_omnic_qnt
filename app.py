@@ -9209,10 +9209,31 @@ def ciclo_tarea_excel(tarea_id):
     if t is None:
         return jsonify({"error": "La tarea no existe."}), 404
     f = datetime.strptime(t["fecha_envio"], "%Y-%m-%d")
-    contenido = _ci.excel({**t, "fecha_envio": f.strftime("%d/%m/%Y")}, _cb.filas(client, t))
+    filas = _cb.filas(client, t)
     nombre = f"Ciclo_{f:%d-%m}_{t['nombre']}".replace(" · ", "_").replace(" + ", "-").replace(" ", "_")
+    parte = request.args.get("parte", type=int)
+    if parte:   # una parte de la carga (audio en campañas de hasta 10.000): mismo orden que plan_carga
+        partes = {x["parte"]: x for x in _ci.plan_carga(t)["partes"]}
+        if parte not in partes:
+            return jsonify({"error": "Esa parte no existe."}), 404
+        filas = filas[partes[parte]["desde"]:partes[parte]["hasta"]]
+        nombre += f"_P{parte}" if len(partes) > 1 else ""
+    contenido = _ci.excel({**t, "fecha_envio": f.strftime("%d/%m/%Y")}, filas)
     return send_file(io.BytesIO(contenido), as_attachment=True, download_name=f"{nombre}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/api/ciclo/tarea/<tarea_id>/carga")
+def ciclo_tarea_carga(tarea_id):
+    """Plan para cargar la tarea desde Marcador › Enviar o SMS › Enviar (?ciclo=<id>&parte=<k>)."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    t = _cb.tarea(get_bigquery_client(), tarea_id)
+    if t is None:
+        return jsonify({"error": "La tarea no existe."}), 404
+    if t["estado"] != "aprobada":
+        return jsonify({"error": "La tarea está cancelada: no se carga."}), 409
+    return jsonify(_ci.plan_carga(t))
 
 
 @app.route("/api/ciclo/tarea/<tarea_id>/cancelar", methods=["POST"])

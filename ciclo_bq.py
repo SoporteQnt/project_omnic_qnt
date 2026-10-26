@@ -43,6 +43,7 @@ ESQUEMA_TAREAS = [
 ESQUEMA_CLIENTES = [
     T("tarea_id", "STRING", "REQUIRED"), T("fecha_envio", "DATE", "REQUIRED"), T("franja", "STRING"),
     T("archivo", "STRING"), *[T(c, "STRING") for c in ci.COLUMNAS],
+    T("orden", "INT64"),   # puesto del cliente en la base (prioridad): las partes del audio salen en este orden
 ]
 ESQUEMA_AJUSTES = [T("clave", "STRING", "REQUIRED"), T("valor", "STRING"), T("actualizado", "DATETIME"),
                    T("usuario", "STRING")]
@@ -81,7 +82,11 @@ def asegurar(client):
             obj.time_partitioning = bigquery.TimePartitioning(field="fecha_envio")
             obj.clustering_fields = ["tarea_id", "Contacto__c"]
         obj.description = f"Ciclo de clientes de Omnic (ciclo_bq.py): {nombre.lower()}."
-        client.create_table(obj, exists_ok=True)
+        actual = client.create_table(obj, exists_ok=True)
+        faltan = [f for f in esquema if f.name not in {c.name for c in actual.schema}]
+        if faltan:   # columnas nuevas de este archivo (se agregan, nunca se quitan)
+            actual.schema = [*actual.schema, *[bigquery.SchemaField(f.name, f.field_type) for f in faltan]]
+            client.update_table(actual, ["schema"])
         _listas.add(t)
 
 
@@ -145,7 +150,7 @@ def filas(client, t: dict) -> list:
     """Base de una tarea como lista de listas en el orden de ciclo.COLUMNAS."""
     cols = ", ".join(f"IFNULL({c}, '') AS {c}" for c in ci.COLUMNAS)
     sql = f"""SELECT {cols} FROM `{tabla('Clientes')}`
-WHERE fecha_envio = @f AND tarea_id = @id ORDER BY Bloque, Contacto__c"""
+WHERE fecha_envio = @f AND tarea_id = @id ORDER BY orden, Contacto__c"""
     res = _consulta(client, sql, [bigquery.ScalarQueryParameter("f", "DATE", date.fromisoformat(t["fecha_envio"])),
                                   bigquery.ScalarQueryParameter("id", "STRING", t["id"])])
     return [list(r.values()) for r in res]
@@ -220,7 +225,7 @@ def guardar(client, nuevas: list, bases: dict) -> list:
         filas_t.append({**n, "id": tid, "creada": ahora, "etapas": ",".join(n["etapas"]), "registros": len(df),
                         "estado": "aprobada", "cancelada": None, "cancelada_por": None})
         partes.append(df.astype(str).assign(tarea_id=tid, fecha_envio=n["fecha_envio"], franja=n["franja"],
-                                            archivo=n["archivo"]))
+                                            archivo=n["archivo"], orden=range(1, len(df) + 1)))
     if not filas_t:
         return []
     # Primero los clientes: si falla, no queda una tarea sin base (al revés, la base sola no se ve).

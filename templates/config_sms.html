@@ -1113,9 +1113,39 @@
   plantillaEl.addEventListener('input', actualizarMockup);
   actualizarMockup();
   
-  setTimeout(() => {
-    showToast('💬 Listo · Usa "Probar consulta" para validar', 'info', 4000);
-  }, 500);
+  // Desde Performance › Ciclo de clientes («Cargar»): /config-sms?ciclo=<tarea>&parte=<k>.
+  // Pone el Excel de la tarea (Contacto__c → Id Cliente, Telefono → Celular; lo demás se completa
+  // desde el intradía) y el nombre de la campaña; falta elegir la plantilla y enviar o programar.
+  async function cargarDesdeCiclo(id, parte) {
+    try {
+      const r = await fetch(`/api/ciclo/tarea/${encodeURIComponent(id)}/carga`);
+      const plan = await r.json();
+      if (!r.ok || plan.error) throw new Error(plan.error || ('HTTP ' + r.status));
+      const pt = plan.partes.find(x => x.parte === parte) || plan.partes[0];
+      const rx = await fetch(`/api/ciclo/tarea/${encodeURIComponent(id)}/excel?parte=${pt.parte}`);
+      if (!rx.ok) throw new Error('no se pudo bajar la base de la tarea');
+      const blob = await rx.blob();
+      document.querySelector('#smsOrigen button[data-origen="excel"]').click();
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], `Ciclo_${pt.nombre.replace(/\s+/g, '_')}.xlsx`, { type: blob.type }));
+      excelFileEl.files = dt.files;
+      excelFileEl.dispatchEvent(new Event('change'));
+      campanaEl.value = pt.nombre;
+      campanaEl.dispatchEvent(new Event('input'));
+      showToast(`Tarea del Ciclo «${plan.tarea}»: ${pt.registros} registros. Elige la plantilla y envía o programa para el ${plan.fecha_envio}.`, 'info', 10000);
+    } catch (e) {
+      showToast(`No se pudo traer la tarea del Ciclo: ${escapeHtml(e.message)}`, 'danger');
+    }
+  }
+
+  const paramsCiclo = new URLSearchParams(location.search);
+  if (paramsCiclo.get('ciclo')) {
+    cargarDesdeCiclo(paramsCiclo.get('ciclo'), Number(paramsCiclo.get('parte') || 1));
+  } else {
+    setTimeout(() => {
+      showToast('💬 Listo · Usa "Probar consulta" para validar', 'info', 4000);
+    }, 500);
+  }
 
 })();
 </script>
