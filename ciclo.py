@@ -484,13 +484,14 @@ def telefonos_de(texto: str) -> dict:
     return dict(x.split("=", 1) for x in (texto or "").split(";") if "=" in x)
 
 
-def armar(client, hoy: date, props: list, excluir: set = frozenset(), telefonos: dict = None,
+def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dict = None,
           nc: dict = None) -> dict:
     """{id de propuesta: DataFrame(COLUMNAS)} para las propuestas pedidas. telefonos = {id: opción
     de TELEFONOS} (por defecto recomendado); nc = {archivo: [{cli, operador, etapa, tels}]} =
-    no contactados de la mañana (vienen de las bases guardadas, no de BigQuery). Sin los clientes
-    de 'excluir' (tareas abiertas), salvo positivos y no contactados de la mañana; un cliente va a
-    una sola propuesta (gana la primera de la lista) y sin el teléfono pedido no entra."""
+    no contactados de la mañana (vienen de las bases guardadas). abiertos_sql = SELECT cli, pm_hoy
+    de los clientes en tareas abiertas (ciclo_bq.sql_abiertos): no entran, salvo los positivos de
+    la mañana que no estén en una tarea PM de hoy; un cliente va a una sola propuesta (gana la
+    primera de la lista) y sin el teléfono pedido no entra."""
     telefonos, nc = telefonos or {}, nc or {}
     # Varias propuestas pueden tomar de la misma etapa: cada una lee lo de todas (no se repite un cliente).
     juntas = {}
@@ -505,15 +506,17 @@ def armar(client, hoy: date, props: list, excluir: set = frozenset(), telefonos:
             if e == "nc_manana":
                 continue
             pedidos.append({"id": p["id"], "orden": orden, "archivo": p["archivo"], "etapa": e, "pos": j,
-                            "calentar": cal, "limite": juntas[(p["archivo"], e, cal)] + len(excluir) + 50,
+                            "calentar": cal, "limite": juntas[(p["archivo"], e, cal)] + 50,
                             "tel": telefonos.get(p["id"], "recomendado"), "cel": p["canal"] == "SMS",
                             "tarde": p["tipo"].startswith("tarde")})
     cols = ["id", "orden", "pos", "libre", "bloque", "cli", "operador", "etapa", *ORDEN_TEL, "rk"]
     df = pd.DataFrame(columns=cols)
     if pedidos:
         elegido = _sql_tel_elegido()
+        abiertos = abiertos_sql or "SELECT * FROM UNNEST(ARRAY<STRUCT<cli STRING, pm_hoy BOOL>>[])"
         sql = _sql_base() + f""",
-pedidos AS (SELECT * FROM UNNEST(@pedidos))
+pedidos AS (SELECT * FROM UNNEST(@pedidos)),
+abiertos AS ({abiertos})
 SELECT p.id, p.orden, p.pos, p.etapa = 'pos_manana' AS libre, p.etapa AS bloque, b.cli, b.operador, b.etapa,
   {", ".join("b." + t for t in ORDEN_TEL)},
   ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa ORDER BY b.k1, b.k2, b.cli) AS rk
@@ -521,7 +524,9 @@ FROM base b JOIN pedidos p ON p.archivo = b.archivo
   AND IF(p.etapa = 'pos_manana',
          b.pos_hoy AND NOT b.contacto_hoy AND NOT b.calentar AND b.etapa IN UNNEST(@orden_pred),
          p.etapa = b.etapa AND (b.etapa != 'venta' OR b.calentar = p.calentar))
+LEFT JOIN abiertos a ON a.cli = b.cli
 WHERE NOT (p.tarde AND b.contacto_hoy)
+  AND (a.cli IS NULL OR (p.etapa = 'pos_manana' AND NOT a.pm_hoy))
   AND {elegido} IS NOT NULL AND (NOT p.cel OR STARTS_WITH({elegido}, '3'))
 QUALIFY rk <= p.limite"""
         tipos = (("id", "STRING"), ("orden", "INT64"), ("archivo", "STRING"), ("etapa", "STRING"), ("pos", "INT64"),
@@ -531,7 +536,6 @@ QUALIFY rk <= p.limite"""
         params = _params(hoy) + [bigquery.ArrayQueryParameter("pedidos", "STRUCT", valores),
                                  bigquery.ArrayQueryParameter("orden_pred", "STRING", list(ORDEN_PRED))]
         df = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result().to_dataframe()
-        df = df[df["libre"] | ~df["cli"].isin(excluir)]
     extra = []
     for orden, p in enumerate(props):
         if "nc_manana" in p["etapas"]:
