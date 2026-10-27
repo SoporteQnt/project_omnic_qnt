@@ -83,8 +83,8 @@ SMS_MAX = 30000
 AUDIO_CAMPANA = 10000
 AUDIO_PROPUESTA = 30000      # audio propuesto por grupo y etapa (3 campañas de 10.000)
 TASA_POSITIVOS_AUDIO = 0.097
-DIAS_TAREA_ABIERTA = 7       # un cliente CONTACTADO (o con acuerdo) en una tarea no se repite en 7 días;
-                             # sin contacto vuelve a la fila al día siguiente del envío (27/10/2026)
+DIAS_TAREA_ABIERTA = 7       # días que una tarea queda en medición. Ya no bloquea clientes: solo el día de
+                             # su envío; quien contestó sin acuerdo vuelve al día siguiente (27/10/2026)
 
 AJUSTES_DEFECTO = {"meta_venta": 7.0, "calentar_impactos": 3, "calentar_dias": 15, "capacidad_pred": 1,
                    "capacidad_tarde": 1}

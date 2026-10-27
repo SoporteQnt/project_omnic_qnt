@@ -158,27 +158,17 @@ WHERE fecha_envio = @f AND tarea_id = @id ORDER BY orden, Contacto__c"""
 
 
 def sql_abiertos() -> str:
-    """CTEs para ciclo.conteos / ciclo.armar (van tras las de ciclo._sql_base: usan g y acu; parámetro
-    @hoy) que terminan en 'abiertos' (cli, pm_hoy, hasta) = clientes en tareas aprobadas de los
-    últimos 7 días. hasta = último día en que una tarea lo bloquea: el envío + 7 días si desde el
-    envío tuvo contacto efectivo (sin web) o acuerdo; si no, el mismo día del envío (al día
-    siguiente vuelve a la fila). pm_hoy = está en una tarea PM de hoy."""
-    return f"""ab_t AS (
-  SELECT DISTINCT c.Contacto__c AS cli, t.fecha_envio AS fe, t.franja
+    """CTEs para ciclo.conteos / ciclo.armar (van tras las de ciclo._sql_base; parámetro @hoy) que
+    terminan en 'abiertos' (cli, pm_hoy, hasta) = clientes en tareas aprobadas de hoy o de días
+    siguientes. Una tarea solo bloquea a sus clientes el día de su envío (hasta = ese día), para
+    que dos tareas del mismo día no se repitan; al día siguiente vuelven a la fila, contestaran o no
+    (jcdelgadillo 27/10/2026). Quien firma acuerdo o paga sale por las reglas de etapa, no por esto.
+    pm_hoy = está en una tarea PM de hoy."""
+    return f"""abiertos AS (
+  SELECT c.Contacto__c AS cli, LOGICAL_OR(t.fecha_envio = @hoy AND t.franja = 'PM') AS pm_hoy,
+    MAX(t.fecha_envio) AS hasta
   FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
-  WHERE t.estado = 'aprobada' AND t.fecha_envio >= DATE_SUB(@hoy, INTERVAL {ci.DIAS_TAREA_ABIERTA} DAY)
-    AND c.fecha_envio >= DATE_SUB(@hoy, INTERVAL {ci.DIAS_TAREA_ABIERTA} DAY)
-),
-ab_ef AS (
-  SELECT DISTINCT ab_t.cli, ab_t.fe FROM ab_t JOIN g ON g.cli = ab_t.cli AND g.efectivo AND DATE(g.f) >= ab_t.fe
-  UNION DISTINCT
-  SELECT DISTINCT ab_t.cli, ab_t.fe FROM ab_t JOIN acu ON acu.Contacto__c = ab_t.cli
-    AND NOT STARTS_WITH(acu.est, 'ANULADO') AND acu.f >= ab_t.fe
-),
-abiertos AS (
-  SELECT ab_t.cli, LOGICAL_OR(ab_t.fe = @hoy AND ab_t.franja = 'PM') AS pm_hoy,
-    MAX(IF(ab_ef.cli IS NULL, ab_t.fe, DATE_ADD(ab_t.fe, INTERVAL {ci.DIAS_TAREA_ABIERTA} DAY))) AS hasta
-  FROM ab_t LEFT JOIN ab_ef ON ab_ef.cli = ab_t.cli AND ab_ef.fe = ab_t.fe
+  WHERE t.estado = 'aprobada' AND t.fecha_envio >= @hoy AND c.fecha_envio >= @hoy
   GROUP BY 1
 )"""
 
@@ -232,7 +222,8 @@ WITH tc AS (
 clis AS (SELECT DISTINCT cli FROM tc),
 mar AS (   -- Campanas_Marcador a veces repite cada registro: DISTINCT
   SELECT DISTINCT Fecha AS dia, CAST(CodCampanna AS STRING) AS camp, TRIM(Nombre) AS nombre, TRIM(Info1) AS cli,
-    IFNULL(resultado, 'No Marcado') AS resultado, IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0) AS intentos
+    IFNULL(resultado, 'No Marcado') AS resultado, IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0) AS intentos,
+    SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion) AS ini
   FROM `{ci.TABLA_MARCADOR}` WHERE Fecha BETWEEN @desde AND @hoy AND IFNULL(TRIM(Info1), '') != ''
 ),
 sms AS (
@@ -241,8 +232,8 @@ sms AS (
   FROM `{TABLA_SMS}` WHERE Done_At BETWEEN @desde AND @hoy AND Status = 'Delivered' AND IFNULL(Contacto__c, '') != ''
 ),
 envios AS (
-  SELECT dia, camp, nombre, cli, {_MARCADO} AS marcado FROM mar
-  UNION ALL SELECT dia, camp, nombre, cli, TRUE FROM sms
+  SELECT dia, camp, nombre, cli, {_MARCADO} AS marcado, ini FROM mar
+  UNION ALL SELECT dia, camp, nombre, cli, TRUE, DATETIME(dia) FROM sms
 ),
 tam AS (SELECT dia, camp, COUNT(DISTINCT cli) AS n FROM envios GROUP BY 1, 2),
 cruce AS (
@@ -255,13 +246,14 @@ suya AS (   -- cada campaña a la tarea con la que más comparte, si es más de 
   QUALIFY ROW_NUMBER() OVER (PARTITION BY x.dia, x.camp ORDER BY x.comun DESC, x.tarea_id) = 1
 ),
 carga AS (
-  SELECT s.tarea_id, e.cli, LOGICAL_OR(e.marcado) AS marcado
+  SELECT s.tarea_id, e.cli, LOGICAL_OR(e.marcado) AS marcado,
+    MIN(MIN(e.ini)) OVER (PARTITION BY s.tarea_id) AS desde   -- la campaña de la tarea empezó a marcar
   FROM suya s JOIN envios e USING (dia, camp) JOIN tc ON tc.tarea_id = s.tarea_id AND tc.cli = e.cli
   GROUP BY 1, 2
 ),
 camps AS (SELECT tarea_id, STRING_AGG(DISTINCT nombre, ' · ') AS campanas FROM suya GROUP BY 1),
 g AS (
-  SELECT DISTINCT ID_ContactoSalesforce AS cli, DATE(ges_fechaGestion) AS dia
+  SELECT DISTINCT ID_ContactoSalesforce AS cli, DATE(ges_fechaGestion) AS dia, ges_fechaGestion AS f
   FROM `{ci.TABLA_GESTIONES}`
   WHERE ges_fechaGestion >= DATETIME(@desde) AND ID_ContactoSalesforce IN (SELECT cli FROM clis)
     AND UPPER(IFNULL(ges_estadoContacto, '')) = 'CLIENTE CONTACTADO' AND UPPER(IFNULL(ges_canal, '')) NOT IN ({web})
@@ -296,12 +288,24 @@ por_cli AS (   -- resultados por cliente y tarea, en el día de envío (d1) y en
   ) x ON x.cli = tc.cli AND x.dia >= tc.fe
   GROUP BY 1, 2
 )
-SELECT r.tarea_id, COUNT(*) AS clientes, COUNTIF(k.cli IS NOT NULL) AS cargados, COUNTIF(IFNULL(k.marcado, FALSE)) AS marcados,
+SELECT r.tarea_id, COUNT(*) AS clientes, COUNTIF(k_cli IS NOT NULL) AS cargados, COUNTIF(IFNULL(k_marcado, FALSE)) AS marcados,
   COUNTIF(IFNULL(con_d1, FALSE)) AS contactados_d1, COUNTIF(IFNULL(con_d7, FALSE)) AS contactados_d7,
   COUNTIF(IFNULL(acu_d1, FALSE)) AS acuerdos_d1, COUNTIF(IFNULL(acu_d7, FALSE)) AS acuerdos_d7,
-  COUNTIF(rec_d7 > 0) AS pagaron_d7, IFNULL(SUM(rec_d7), 0) AS recaudo_d7, ANY_VALUE(c.campanas) AS campanas
-FROM por_cli r
-LEFT JOIN carga k ON k.tarea_id = r.tarea_id AND k.cli = r.cli
+  COUNTIF(rec_d7 > 0) AS pagaron_d7, IFNULL(SUM(rec_d7), 0) AS recaudo_d7, ANY_VALUE(c.campanas) AS campanas,
+  -- De la tarea: el cliente estuvo en una campaña de la tarea y lo contactaron ese mismo día;
+  -- su acuerdo y su pago cuentan si llegan en los 7 días. Lo demás pasó por otro lado.
+  COUNTIF(con_tarea) AS contactados_tarea,
+  COUNTIF(con_tarea AND acu_d7) AS acuerdos_tarea,
+  COUNTIF(con_tarea AND rec_d7 > 0) AS pagaron_tarea,
+  IFNULL(SUM(IF(con_tarea, rec_d7, 0)), 0) AS recaudo_tarea
+FROM (
+  -- contacto de la tarea: el cliente estuvo en su campaña y contestó ese día después de que la
+  -- campaña empezó a marcar (10 min de margen); así lo que contestó en la mañana no va a la PM
+  SELECT r.*, k.cli AS k_cli, k.marcado AS k_marcado,
+    k.cli IS NOT NULL AND EXISTS(SELECT 1 FROM g JOIN tc ON tc.tarea_id = r.tarea_id AND tc.cli = g.cli
+      WHERE g.cli = r.cli AND g.dia = tc.fe AND g.f >= DATETIME_SUB(IFNULL(k.desde, DATETIME(tc.fe)), INTERVAL 10 MINUTE)) AS con_tarea
+  FROM por_cli r LEFT JOIN carga k ON k.tarea_id = r.tarea_id AND k.cli = r.cli
+) r
 LEFT JOIN camps c ON c.tarea_id = r.tarea_id
 GROUP BY 1"""
 
@@ -316,7 +320,7 @@ def evaluacion(client, hoy: date) -> dict:
     for f in _consulta(client, sql_evaluacion(), params):
         d = dict(f)
         tid = d.pop("tarea_id")
-        out[tid] = {k: v if isinstance(v, str) or v is None else (float(v) if k == "recaudo_d7" else int(v))
+        out[tid] = {k: v if isinstance(v, str) or v is None else (float(v) if k.startswith("recaudo") else int(v))
                     for k, v in d.items()}
     return out
 
