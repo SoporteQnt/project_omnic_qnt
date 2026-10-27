@@ -1,0 +1,648 @@
+"""
+ciclo.py — Performance › Ciclo de clientes (parte 1: tareas y propuestas).
+
+Cada cliente del intradía de hoy cae en UNA etapa del flujo (jcdelgadillo 26/10/2026):
+  - recaudo:      último acuerdo VIGENTE / PENDIENTE APROBACION / GENERADO y sin pago este mes.
+  - recuperacion: último acuerdo de Acuerdo_Pago__c en Anulado_Vencimiento (caído).
+  - venta:        contacto efectivo este mes o positivo del mes (SMS, IVR o robot).
+                  Los Renuente / No interesado ("calentar") siguen en Venta pero nunca van a
+                  predictivo: SMS, mail o IVR hasta acumular impactos.
+  - sin_contacto: LOCALIZADO sin contacto efectivo este mes (subgrupo de Contacto).
+  - perdidos:     PERDIDO (último contacto hace más de 6 meses; subgrupo de Contacto).
+  - localizacion: NO_LOCALIZADO (nunca contactado).
+Fuera de todo: operadores prohibidos, PAZ_SALVO, Altura_mora -99, acuerdo PAGADO PTE PYS y,
+salvo en Recaudo, los que ya pagaron o firmaron acuerdo este mes.
+
+Grupos: DIGITAL, RBK, MANTENIMIENTO, JURIDICO y RECAUDO como grupo; los externos (SATELITES
+de informe_marcador.operacion) uno por operador. OTROS no se propone.
+
+Propuestas por grupo (proponer): el predictivo SIEMPRE tiene trabajo (el call siempre tiene que
+trabajar): se arma en el orden Venta → Sin contacto → Recuperación → Perdidos → Localización
+hasta el ideal de 2.000–3.000 (tope 3.000; con menos de 1.500 igual se propone con aviso).
+Además, sin predictivo: calentar (SMS), Perdidos y Localización por audio (campañas de hasta
+10.000; ~9,7 % de positivos alimentan el predictivo) y Recaudo por SMS (20.000–30.000).
+Tamaños validados con las campañas de 2026 (ver .claude/agents/estratega.md).
+
+Orden dentro de cada etapa (lo que rindió en 2026, ver el análisis de tipologías):
+  venta        recién localizado/recontactado (inició el mes NO_LOCALIZADO o PERDIDO) →
+               Otras prioridades → positivo del mes → resto; luego contacto más reciente.
+  sin_contacto voluntad de pago → contacto más reciente (M-1 primero).
+  perdidos     perdido más reciente (7–9 meses primero) → intensidad del teléfono 1.
+  localizacion saldo > 4 M y 3 o más productos primero → saldo.
+  recuperacion caída más reciente.  recaudo: contacto más reciente.
+
+Franjas (jcdelgadillo 26/10/2026): cada grupo tiene predictivo de la MAÑANA (se aprueba el día
+anterior) y de la TARDE. La tarde de mañana sale como plan (no se aprueba); el mismo día, desde
+las 11:30, se arma con lo que pasó en la mañana: positivos de audio de hoy sin contacto hoy →
+clientes del predictivo de la mañana (tareas aprobadas aquí) sin contacto hoy → sigue la fila.
+Los positivos de SMS llegan al día siguiente y el robot está apagado, así que no entran.
+
+Teléfono a marcar (se elige por tarea al aprobar): recomendado (último contacto efectivo → 1 →
+2 → 3 → 4 → 5 → observación), primer celular, último contacto, el escrito en la observación de
+una gestión o Teléfono 1–5. SMS solo celulares. Teléfono 1–3 y prioridad 4–5 vienen del
+intradía; el último contacto (ges_ubicacionContactoName de la última gestión CLIENTE CONTACTADO,
+sin web) y el de la observación (último 3XXXXXXXXX / 60XXXXXXXX escrito en ges_observacion) de
+MySql.qnt_GestionOportunidad de los últimos 24 meses. Del texto de la observación solo se toma
+el número; el texto nunca se muestra. Válido = 10 dígitos, celular 3… o fijo 60….
+
+Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
+"""
+
+import io
+import re
+from datetime import date, time, timedelta
+
+import pandas as pd
+from google.cloud import bigquery
+
+import contacto as ct
+import dashboard_marcador as dm
+import horario_contacto as hc
+import informe_marcador as im
+import positivos_sms as ps
+
+P = "capable-arbor-209819"
+TZ = "America/Bogota"
+TABLA_INTRADIA = f"{P}.Campanas.Campanas_intradia"
+TABLA_ACUERDOS = f"{P}.SalesForce.Acuerdo_Pago__c"
+TABLA_PAGOS = f"{P}.SalesForce.Registro_Pago__c"
+TABLA_MARCADOR = f"{P}.SalesForce.Campanas_Marcador"
+TABLA_ROBOT = f"{P}.Operacion_Analitica.Embudos_Robot_Advanced"
+TABLA_GESTIONES = f"{P}.MySql.qnt_GestionOportunidad"
+
+ETAPAS = {  # id → nombre corto (orden del recorrido)
+    "localizacion": "Localización", "perdidos": "Perdidos", "sin_contacto": "Sin contacto",
+    "venta": "Venta", "recaudo": "Recaudo", "recuperacion": "Recuperación",
+}
+ORDEN_PRED = ("venta", "sin_contacto", "recuperacion", "perdidos", "localizacion")
+GRUPOS = ("DIGITAL", "RBK", "MANTENIMIENTO", "JURIDICO", "RECAUDO")  # los externos van por operador
+
+# Tamaños (aprobados 26/10/2026 con las campañas de 2026).
+PRED_MIN, PRED_IDEAL, PRED_MAX = 1500, 2000, 3000
+SMS_MAX = 30000
+AUDIO_CAMPANA = 10000
+AUDIO_PROPUESTA = 30000      # audio propuesto por grupo y etapa (3 campañas de 10.000)
+TASA_POSITIVOS_AUDIO = 0.097
+DIAS_TAREA_ABIERTA = 7       # un cliente de una tarea aprobada no se repite en 7 días
+
+AJUSTES_DEFECTO = {"meta_venta": 7.0, "calentar_impactos": 3, "calentar_dias": 15, "capacidad_pred": 1,
+                   "capacidad_tarde": 1}
+HORA_TARDE, FIN_TARDE = time(11, 30), time(17, 0)   # ventana para armar la tarde del mismo día
+MESES_GESTIONES = 24
+
+BLOQUES = {"pos_manana": "Positivos de la mañana", "nc_manana": "No contactados de la mañana"}
+TELEFONOS = {  # opción → nombre (Teléfono a marcar)
+    "recomendado": "Recomendado (último contacto → 1 → 2 → 3 → 4 → 5 → observación)",
+    "celular": "Primer celular (mismo orden)",
+    "ultimo": "Último contacto efectivo",
+    "obs": "Escrito en la observación de una gestión",
+    "t1": "Teléfono 1", "t2": "Teléfono 2", "t3": "Teléfono 3",
+    "t4": "Teléfono 4 (prioridad 4)", "t5": "Teléfono 5 (prioridad 5)",
+}
+ORDEN_TEL = ("uc", "t1", "t2", "t3", "t4", "t5", "obs")
+COL_TEL = {"ultimo": "uc", "obs": "obs", "t1": "t1", "t2": "t2", "t3": "t3", "t4": "t4", "t5": "t5"}
+ORIGEN_TEL = {"uc": "Último contacto", "obs": "Observación", "t1": "Teléfono 1", "t2": "Teléfono 2",
+              "t3": "Teléfono 3", "t4": "Teléfono 4", "t5": "Teléfono 5"}
+WEB = ("PAGINA WEB", "FACEBOOK", "INSTAGRAM")
+ESTADOS_ACTIVO = ("VIGENTE", "PENDIENTE APROBACION", "GENERADO")
+
+ESTRATEGIA = {
+    "venta": "Recién localizados → Otras prioridades → Positivos del mes",
+    "calentar": "Renuente / No interesado (calentar)",
+    "sin_contacto": "Voluntad de pago → contactados M-1",
+    "perdidos": "Perdidos más recientes (7–9 meses) → intensidad",
+    "localizacion": "Saldo > 4 M y 3 o más productos",
+    "recuperacion": "Caídos más recientes",
+    "recaudo": "Seguimiento de acuerdo · cuota del mes",
+    "pos_manana": "Escucharon o marcaron 1 en un audio de hoy",
+    "nc_manana": "Sin contacto en el predictivo de la mañana: otra hora",
+}
+
+
+def _lista(valores) -> str:
+    return ", ".join("'" + str(v).replace("'", "\\'") + "'" for v in valores)
+
+
+def _sql_grupo(col: str) -> str:
+    """informe_marcador.operacion en SQL."""
+    u = f"UPPER(TRIM(IFNULL({col}, '')))"
+    return f"""CASE
+      WHEN STARTS_WITH({u}, 'DIGITAL') THEN 'DIGITAL'
+      WHEN {u} IN ({_lista(sorted(im.SATELITES))}) OR STARTS_WITH({u}, 'MORACERO') THEN 'SATELITES'
+      WHEN STRPOS({u}, 'MANT') > 0 THEN 'MANTENIMIENTO'
+      WHEN STARTS_WITH({u}, 'QNT_RBK') THEN 'RBK'
+      WHEN {u} IN ({_lista(sorted(im.JURIDICO))}) THEN 'JURIDICO'
+      WHEN {u} = 'QNT_RECAUDO' THEN 'RECAUDO'
+      ELSE 'OTROS' END"""
+
+
+def fecha_envio(hoy: date) -> date:
+    """Mañana; nunca domingo ni festivo."""
+    d = hoy + timedelta(days=1)
+    while d.weekday() == 6 or hc.es_festivo(d):
+        d += timedelta(days=1)
+    return d
+
+
+def _tel(col: str) -> str:
+    """Teléfono normalizado (últimos 10 dígitos) o NULL si no es celular 3… ni fijo 60…."""
+    x = f"RIGHT(REGEXP_REPLACE(IFNULL({col}, ''), r'\\D', ''), 10)"
+    return f"IF(REGEXP_CONTAINS({x}, r'^(3\\d{{9}}|60\\d{{8}})$'), {x}, NULL)"
+
+
+def _sql_base() -> str:
+    """CTE 'base': un renglón por cliente con grupo, archivo, etapa, calentar, su puesto (k1, k2)
+    dentro de archivo × etapa × calentar, sus teléfonos (uc, t1–t5, obs; telefono = el primero,
+    cel = el primer celular) y si fue positivo de audio hoy o contactado hoy. Parámetros: @ini
+    (primer día del mes), @hoy y los de positivos_sms._params; @tipos_ivr, @positivos_ivr."""
+    grupo = _sql_grupo("i.Operado_Por__c")
+    tels = ", ".join(ORDEN_TEL)
+    cel = "COALESCE(" + ", ".join(f"IF(STARTS_WITH({t}, '3'), {t}, NULL)" for t in ORDEN_TEL) + ")"
+    sms = ps._sql_positivos(TABLA_INTRADIA)
+    return f"""
+WITH i AS (
+  SELECT * FROM `{TABLA_INTRADIA}`
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1
+),
+acu AS (
+  SELECT Contacto__c, UPPER(IFNULL(Estado__c, '')) AS est, DATE(Fecha_Acuerdo_de_Pago__c) AS f, CreatedDate
+  FROM `{TABLA_ACUERDOS}`
+  WHERE NOT IFNULL(IsDeleted, FALSE)
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC, LastModifiedDate DESC) = 1
+),
+acu_mes AS (SELECT DISTINCT Contacto__c FROM acu WHERE NOT STARTS_WITH(est, 'ANULADO') AND f >= @ini),
+ult_acu AS (
+  SELECT Contacto__c, est, f FROM acu WHERE est != 'CANCELACION TDC'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY f DESC, CreatedDate DESC) = 1
+),
+pag_mes AS (
+  SELECT DISTINCT Contacto__c FROM (
+    SELECT Contacto__c, Estado__c, Fecha_Pago__c, Valor_Pago__c, IsDeleted FROM `{TABLA_PAGOS}`
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)
+  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND Valor_Pago__c > 0
+    AND SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) >= @ini
+),
+pos AS (
+  SELECT DISTINCT TRIM(Info1) AS cli FROM `{TABLA_MARCADOR}`
+  WHERE Fecha >= @ini AND Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@positivos_ivr) AND IFNULL(TRIM(Info1), '') != ''
+  UNION DISTINCT
+  SELECT DISTINCT Contacto__c FROM `{TABLA_ROBOT}`
+  WHERE Fecha_dia >= CAST(@ini AS STRING) AND COD_ACT = '102' AND IFNULL(Contacto__c, '') != ''
+  UNION DISTINCT
+  SELECT DISTINCT Contacto__c FROM ({sms})
+),
+pos_hoy AS (
+  SELECT DISTINCT TRIM(Info1) AS cli FROM `{TABLA_MARCADOR}`
+  WHERE Fecha = @hoy AND Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@positivos_ivr) AND IFNULL(TRIM(Info1), '') != ''
+),
+g AS (
+  SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS f,
+    (UPPER(IFNULL(ges_estadoContacto, '')) = 'CLIENTE CONTACTADO' AND UPPER(IFNULL(ges_canal, '')) NOT IN ({_lista(WEB)})) AS efectivo,
+    {_tel('ges_ubicacionContactoName')} AS tel,
+    REGEXP_EXTRACT(REGEXP_REPLACE(IFNULL(ges_observacion, ''), r'[ .()-]', ''), r'(?:^|\\D)(3\\d{{9}}|60\\d{{8}})(?:\\D|$)') AS tobs
+  FROM `{TABLA_GESTIONES}`
+  WHERE ges_fechaGestion >= DATETIME(DATE_SUB(@ini, INTERVAL {MESES_GESTIONES} MONTH)) AND IFNULL(ID_ContactoSalesforce, '') != ''
+),
+uc AS (SELECT cli, tel FROM g WHERE efectivo AND tel IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY cli ORDER BY f DESC) = 1),
+ob AS (SELECT cli, tobs FROM g WHERE tobs IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY cli ORDER BY f DESC) = 1),
+c AS (
+  SELECT i.Contacto__c AS cli, i.Operado_Por__c AS operador, {grupo} AS grupo,
+    uc.tel AS uc, {_tel('i.Telefono_1')} AS t1, {_tel('i.Telefono_2')} AS t2, {_tel('i.Telefono_3')} AS t3,
+    {_tel('i.Tel_Prioridad_4')} AS t4, {_tel('i.Tel_Prioridad_5')} AS t5, ob.tobs AS obs,
+    i.localizado_historico AS loc, i.Estado_Contacto_Inicio_Mes AS inicio_mes,
+    i.Fecha_Ultimo_contacto AS fuc, IFNULL(i.Saldo_Capital_cliente, 0) AS saldo, IFNULL(i.Productos_cliente, 0) AS productos,
+    IFNULL(i.intensidad_Telefono_1, 0) AS intensidad,
+    UPPER(IFNULL(i.Resultado_Detalle__c_mejor_gestion_mes, '')) AS mejor_det,
+    IFNULL(i.Explicacion__c_mejor_gestion_mes, '') AS mejor_expl,
+    UPPER(IFNULL(i.Resultado_Detalle__c_ultima_gestion, '')) AS ult_det,
+    UPPER(IFNULL(i.Estado_Acuerdo_Pago_1, '')) AS est1, ua.est AS ult_est, ua.f AS ult_f,
+    (DATE(i.Fecha_Ultimo_contacto, '{TZ}') >= @ini AND UPPER(IFNULL(i.Canal_Ult_Contacto, '')) NOT IN ({_lista(WEB)})) AS contacto_mes,
+    (IFNULL(i.Recaudo_Mes_Actual, 0) > 0 OR pm.Contacto__c IS NOT NULL) AS pago_mes,
+    (am.Contacto__c IS NOT NULL OR SAFE_CAST(SUBSTR(i.Fecha_Acuerdo_de_Pago__c_1, 1, 10) AS DATE) >= @ini) AS acuerdo_mes,
+    (DATE(i.Fecha_Ultimo_contacto, '{TZ}') = @hoy AND UPPER(IFNULL(i.Canal_Ult_Contacto, '')) NOT IN ({_lista(WEB)})) AS contacto_hoy,
+    p.cli IS NOT NULL AS positivo, ph.cli IS NOT NULL AS pos_hoy
+  FROM i
+  LEFT JOIN ult_acu ua ON ua.Contacto__c = i.Contacto__c
+  LEFT JOIN acu_mes am ON am.Contacto__c = i.Contacto__c
+  LEFT JOIN pag_mes pm ON pm.Contacto__c = i.Contacto__c
+  LEFT JOIN pos p ON p.cli = i.Contacto__c
+  LEFT JOIN pos_hoy ph ON ph.cli = i.Contacto__c
+  LEFT JOIN uc ON uc.cli = i.Contacto__c
+  LEFT JOIN ob ON ob.cli = i.Contacto__c
+  WHERE {ct.sql_permitido('i.Operado_Por__c')} AND UPPER(IFNULL(i.Operado_Por__c, '')) != 'PAZ_SALVO'
+    AND IFNULL(i.Altura_mora, 0) != -99
+),
+e AS (
+  SELECT *,
+    CASE
+      WHEN est1 = 'PAGADO PTE PYS' OR ult_est = 'PAGADO PTE PYS' THEN NULL
+      WHEN est1 IN ({_lista(ESTADOS_ACTIVO)}) THEN IF(pago_mes, NULL, 'recaudo')
+      WHEN pago_mes OR acuerdo_mes THEN NULL
+      WHEN ult_est = 'ANULADO_VENCIMIENTO' THEN 'recuperacion'
+      WHEN contacto_mes OR positivo THEN 'venta'
+      WHEN loc = 'LOCALIZADO' THEN 'sin_contacto'
+      WHEN loc = 'PERDIDO' THEN 'perdidos'
+      WHEN loc = 'NO_LOCALIZADO' THEN 'localizacion'
+    END AS etapa
+  FROM c
+),
+base AS (
+  SELECT cli, operador, grupo, IF(grupo = 'SATELITES', UPPER(TRIM(operador)), grupo) AS archivo, etapa, {tels},
+    COALESCE({tels}) AS telefono, {cel} AS cel, contacto_hoy, pos_hoy,
+    (etapa = 'venta' AND (mejor_det LIKE '%RENUENTE%' OR ult_det LIKE '%RENUENTE%'
+       OR LOWER(mejor_expl) = 'no interesado')) AS calentar,
+    CASE etapa
+      WHEN 'venta' THEN CASE WHEN contacto_mes AND inicio_mes IN ('NO_LOCALIZADO', 'PERDIDO') THEN 0
+                             WHEN STARTS_WITH(mejor_expl, 'Otras Prioridades') THEN 1 WHEN positivo THEN 2 ELSE 3 END
+      WHEN 'sin_contacto' THEN IF(mejor_det LIKE '%VOLUNTAD DE PAGO%' OR ult_det LIKE '%VOLUNTAD DE PAGO%', 0, 1)
+      WHEN 'localizacion' THEN IF(saldo > 4000000 AND productos >= 3, 0, IF(saldo > 4000000, 1, 2))
+      ELSE 0 END AS k1,
+    CASE etapa
+      WHEN 'localizacion' THEN -saldo
+      WHEN 'recuperacion' THEN -UNIX_DATE(ult_f)
+      WHEN 'perdidos' THEN -IFNULL(UNIX_SECONDS(fuc), 0) - intensidad
+      ELSE -IFNULL(UNIX_SECONDS(fuc), 0) END AS k2
+  FROM e
+  WHERE etapa IS NOT NULL AND COALESCE({tels}) IS NOT NULL AND grupo != 'OTROS'
+)"""
+
+
+def _params(hoy: date) -> list:
+    ini = hoy.replace(day=1)
+    return [bigquery.ScalarQueryParameter("ini", "DATE", ini), bigquery.ScalarQueryParameter("hoy", "DATE", hoy),
+            bigquery.ArrayQueryParameter("tipos_ivr", "STRING", dm.TIPOS_IVR),
+            bigquery.ArrayQueryParameter("positivos_ivr", "STRING", dm.RESULTADOS_POSITIVO_IVR),
+            *ps._params(ini, hoy)]
+
+
+def conteos(client, hoy: date) -> list:
+    """[{archivo, grupo, etapa, calentar, pos_manana, n, n_cel, n_uc, n_t1…n_t5, n_obs}] de hoy.
+    pos_manana = positivo de audio hoy y sin contacto hoy (alimenta la tarde)."""
+    tels = ", ".join(f"COUNT({t}) AS n_{t}" for t in ORDEN_TEL)
+    sql = _sql_base() + f"""
+SELECT archivo, grupo, etapa, calentar, (pos_hoy AND NOT contacto_hoy) AS pos_manana, COUNT(*) AS n,
+  COUNT(cel) AS n_cel, {tels}
+FROM base GROUP BY 1, 2, 3, 4, 5"""
+    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=_params(hoy)))
+    return [dict(f) for f in job.result()]
+
+
+def salen_hoy(client, hoy: date) -> set:
+    """Clientes con contacto efectivo hoy (sin web) o acuerdo de hoy: no vuelven en la tarde."""
+    sql = f"""SELECT DISTINCT Contacto__c FROM `{TABLA_INTRADIA}`
+WHERE (DATE(Fecha_Ultimo_contacto, '{TZ}') = @hoy AND UPPER(IFNULL(Canal_Ult_Contacto, '')) NOT IN ({_lista(WEB)}))
+   OR SAFE_CAST(SUBSTR(Fecha_Acuerdo_de_Pago__c_1, 1, 10) AS DATE) = @hoy"""
+    job = client.query(sql, job_config=bigquery.QueryJobConfig(
+        query_parameters=[bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]))
+    return {f[0] for f in job.result()}
+
+
+def ventana_tarde(ahora) -> bool:
+    """¿Se puede armar ya la tarde de hoy? Día hábil (no domingo ni festivo), 11:30–17:00."""
+    hoy = ahora.date()
+    return hoy.weekday() != 6 and not hc.es_festivo(hoy) and HORA_TARDE <= ahora.time() < FIN_TARDE
+
+
+# ─── Teléfono a marcar (sin BigQuery) ────────────────────────────────────────
+
+def elegir_telefono(tels: dict, opcion: str, solo_cel: bool = False) -> tuple:
+    """(teléfono, origen, [hasta 2 alternos]) de un cliente según la opción de TELEFONOS.
+    tels = {uc, t1…t5, obs}; solo_cel (SMS) = solo celulares. Sin ese teléfono → (None, '', [])."""
+    cel = solo_cel or opcion == "celular"
+    cols = (COL_TEL[opcion],) if opcion in COL_TEL else ORDEN_TEL
+    col = next((c for c in cols if tels.get(c) and (not cel or tels[c].startswith("3"))), None)
+    if col is None:
+        return None, "", []
+    tel, alternos = tels[col], []
+    for c in ORDEN_TEL:
+        t = tels.get(c)
+        if t and t != tel and t not in alternos and (not solo_cel or t.startswith("3")):
+            alternos.append(t)
+    return tel, ORIGEN_TEL[col], alternos[:2]
+
+
+def _sql_tel_elegido() -> str:
+    """El mismo criterio de elegir_telefono en SQL (b = base, p = pedido con tel y cel)."""
+    casos = " ".join(f"WHEN '{o}' THEN b.{c}" for o, c in COL_TEL.items())
+    return f"CASE p.tel {casos} WHEN 'celular' THEN b.cel ELSE IF(p.cel, b.cel, b.telefono) END"
+
+
+# ─── Propuestas (sin BigQuery) ───────────────────────────────────────────────
+
+DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+NOMBRES = {**ETAPAS, **BLOQUES}
+
+
+def _orden_archivo(a: str) -> tuple:
+    return (GRUPOS.index(a) if a in GRUPOS else len(GRUPOS), a)
+
+
+def _conteo(filas: list) -> tuple:
+    """({(archivo, clave): n}, {(archivo, clave): {n, cel, uc, t1…}}, {archivo: positivos de hoy})
+    con clave = etapa o 'calentar'."""
+    n, tel, pos = {}, {}, {}
+    for f in filas:
+        clave = (f["archivo"], "calentar" if f["calentar"] else f["etapa"])
+        k = int(f["n"])
+        n[clave] = n.get(clave, 0) + k
+        d = tel.setdefault(clave, {})
+        d["n"] = d.get("n", 0) + k
+        for c in ("cel", *ORDEN_TEL):
+            d[c] = d.get(c, 0) + int(f.get(f"n_{c}") or 0)
+        if f.get("pos_manana") and not f["calentar"] and f["etapa"] in ORDEN_PRED:
+            pos[f["archivo"]] = pos.get(f["archivo"], 0) + k
+    return n, tel, pos
+
+
+def _disponibles(tel: dict, archivo: str, toma: dict, canal: str) -> dict:
+    """{opción de teléfono: clientes de la propuesta que lo tienen} (aprox.: proporción de la etapa)."""
+    out = {}
+    for opcion in TELEFONOS:
+        col = "cel" if opcion == "celular" or (opcion == "recomendado" and canal == "SMS") else COL_TEL.get(opcion, "n")
+        total = 0.0
+        for e, t in toma.items():
+            d = tel.get((archivo, e))
+            total += t * d[col] / d["n"] if d and d["n"] and e not in BLOQUES else t
+        out[opcion] = int(round(total))
+    return out
+
+
+def _llenar(resto: dict, orden) -> tuple:
+    """Toma de 'resto' en ese orden hasta el ideal (sin pasar el tope) → ({bloque: toma}, total)."""
+    toma, total = {}, 0
+    for e in orden:
+        if total >= PRED_IDEAL or not resto.get(e):
+            continue
+        t = min(resto[e], PRED_MAX - total)
+        toma[e] = t
+        total += t
+        resto[e] -= t
+    return toma, total
+
+
+def _propuesta(fecha: date, archivo, grupo, tipo, toma: dict, canal, registros, disponible, tel: dict,
+               nota="", franja="AM", aprobable=True) -> dict:
+    etapas = list(toma)
+    pred = tipo.startswith(("pred", "tarde"))
+    return {"id": f"{fecha.isoformat()}|{archivo}|{tipo}", "fecha": fecha.isoformat(), "franja": franja,
+            "aprobable": aprobable, "archivo": archivo, "grupo": grupo, "tipo": tipo, "etapas": etapas,
+            "canal": canal, "registros": int(registros), "disponible": int(disponible),
+            "estrategia": " + ".join(ESTRATEGIA[e] for e in etapas) if pred else ESTRATEGIA[tipo],
+            "nota": nota, "telefonos": _disponibles(tel, archivo, toma, canal)}
+
+
+def _nota_minimo(total: int) -> str:
+    return "" if total >= PRED_MIN else f"Solo hay {total:,} clientes: menos de 1.500.".replace(",", ".")
+
+
+def proponer(filas: list, envio: date, ajustes: dict, abiertos: dict = None) -> list:
+    """Propuestas del día de envío por archivo. filas = conteos(); abiertos = {archivo: clientes en
+    tareas abiertas} (se descuentan, aproximado: no se sabe de qué etapa son). La tarde sale como
+    plan (no se aprueba): se arma el mismo día con proponer_tarde."""
+    abiertos = abiertos or {}
+    n, tel, _ = _conteo(filas)
+    archivos = sorted({f["archivo"] for f in filas}, key=_orden_archivo)
+    grupo_de = {f["archivo"]: f["grupo"] for f in filas}
+    dia = f"{DIAS[envio.weekday()]} {envio:%d/%m}"
+    props = []
+    for a in archivos:
+        def nueva(*args, **kw):
+            props.append(_propuesta(envio, a, grupo_de[a], *args, tel=tel, **kw))
+        resto = {e: n.get((a, e), 0) for e in (*ORDEN_PRED, "recaudo", "calentar")}
+        resto["venta"] = max(0, resto["venta"] - abiertos.get(a, 0))
+        # Predictivo de la mañana: siempre, tantas tareas como la capacidad del grupo.
+        for k in range(max(1, int(ajustes.get("capacidad_pred") or 1))):
+            toma, total = _llenar(resto, ORDEN_PRED)
+            if not toma:
+                break
+            nueva(f"pred{k + 1}", toma, "Predictivo", total, total, nota=_nota_minimo(total))
+        # Tarde: plan con lo que sigue en la fila (sin gastarlo: el audio de hoy usa los mismos).
+        fila = dict(resto)
+        for k in range(int(ajustes.get("capacidad_tarde") or 0)):
+            toma, total = _llenar(fila, ORDEN_PRED)
+            nueva(f"tarde{k + 1}", {"pos_manana": 0, "nc_manana": 0, **toma}, "Predictivo", total, total,
+                  nota=f"Se arma el {dia} desde las 11:30 con los positivos y los no contactados de la mañana; "
+                       f"después sigue la fila (hoy ≈ {total:,}).".replace(",", "."),
+                  franja="PM", aprobable=False)
+        if resto["calentar"]:
+            nueva("calentar", {"venta": min(resto["calentar"], SMS_MAX)}, "SMS", min(resto["calentar"], SMS_MAX),
+                  resto["calentar"], nota=f"Sin predictivo hasta {ajustes['calentar_impactos']} impactos "
+                                          f"o {ajustes['calentar_dias']} días.")
+        for e in ("perdidos", "localizacion"):
+            if resto[e]:
+                r = min(resto[e], AUDIO_PROPUESTA)
+                camp = -(-r // AUDIO_CAMPANA)
+                nueva(e, {e: r}, "Audio", r, resto[e],
+                      nota=f"{camp} campaña(s) de hasta 10.000 en la mañana · ≈ {round(r * TASA_POSITIVOS_AUDIO):,} "
+                           f"positivos para el predictivo de la tarde".replace(",", "."))
+        if resto["recaudo"]:
+            nueva("recaudo", {"recaudo": min(resto["recaudo"], SMS_MAX)}, "SMS", min(resto["recaudo"], SMS_MAX),
+                  resto["recaudo"])
+        if resto["recuperacion"] >= PRED_MIN:
+            r = min(resto["recuperacion"], PRED_MAX)
+            nueva("recuperacion", {"recuperacion": r}, "Predictivo", r, resto["recuperacion"])
+    return props
+
+
+def proponer_tarde(filas: list, hoy: date, ajustes: dict, abiertos: dict = None, nc: dict = None) -> list:
+    """Predictivo de la TARDE de hoy por archivo: positivos de audio de hoy sin contacto hoy →
+    no contactados del predictivo de la mañana (nc = {archivo: n}) → sigue la fila."""
+    abiertos, nc = abiertos or {}, nc or {}
+    n, tel, pos = _conteo(filas)
+    archivos = sorted({f["archivo"] for f in filas}, key=_orden_archivo)
+    grupo_de = {f["archivo"]: f["grupo"] for f in filas}
+    props = []
+    for a in archivos:
+        resto = {e: n.get((a, e), 0) for e in ORDEN_PRED}
+        resto["venta"] = max(0, resto["venta"] - abiertos.get(a, 0) - pos.get(a, 0))
+        resto.update(pos_manana=pos.get(a, 0), nc_manana=nc.get(a, 0))
+        for k in range(int(ajustes.get("capacidad_tarde") or 0)):
+            toma, total = _llenar(resto, ("pos_manana", "nc_manana", *ORDEN_PRED))
+            if not toma:
+                break
+            props.append(_propuesta(hoy, a, grupo_de[a], f"tarde{k + 1}", toma, "Predictivo", total, total, tel,
+                                    nota=_nota_minimo(total), franja="PM"))
+    return props
+
+
+def resumen_etapas(filas: list) -> dict:
+    """{archivo: {etapa: n}} con calentar dentro de venta."""
+    out = {}
+    for f in filas:
+        d = out.setdefault(f["archivo"], {e: 0 for e in ETAPAS})
+        d[f["etapa"]] += int(f["n"])
+    return out
+
+
+# ─── Bases ───────────────────────────────────────────────────────────────────
+
+COLUMNAS = ["Contacto__c", "Telefono", "Operado_Por__c", "Etapa", "Bloque", "Origen", "Alterno_1", "Alterno_2",
+            "Telefonos"]   # lo que se guarda por cliente en CicloTarea.filas
+
+
+def telefonos_de(texto: str) -> dict:
+    """'uc=300…;t1=310…' (columna Telefonos) → {uc: 300…, t1: 310…}."""
+    return dict(x.split("=", 1) for x in (texto or "").split(";") if "=" in x)
+
+
+def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dict = None,
+          nc: dict = None) -> dict:
+    """{id de propuesta: DataFrame(COLUMNAS)} para las propuestas pedidas. telefonos = {id: opción
+    de TELEFONOS} (por defecto recomendado); nc = {archivo: [{cli, operador, etapa, tels}]} =
+    no contactados de la mañana (vienen de las bases guardadas). abiertos_sql = SELECT cli, pm_hoy
+    de los clientes en tareas abiertas (ciclo_bq.sql_abiertos): no entran, salvo los positivos de
+    la mañana que no estén en una tarea PM de hoy; un cliente va a una sola propuesta (gana la
+    primera de la lista) y sin el teléfono pedido no entra."""
+    telefonos, nc = telefonos or {}, nc or {}
+    # Varias propuestas pueden tomar de la misma etapa: cada una lee lo de todas (no se repite un cliente).
+    juntas = {}
+    for p in props:
+        for e in p["etapas"]:
+            clave = (p["archivo"], e, p["tipo"] == "calentar")
+            juntas[clave] = juntas.get(clave, 0) + p["registros"]
+    pedidos = []
+    for orden, p in enumerate(props):
+        cal = p["tipo"] == "calentar"
+        for j, e in enumerate(p["etapas"]):
+            if e == "nc_manana":
+                continue
+            pedidos.append({"id": p["id"], "orden": orden, "archivo": p["archivo"], "etapa": e, "pos": j,
+                            "calentar": cal, "limite": juntas[(p["archivo"], e, cal)] + 50,
+                            "tel": telefonos.get(p["id"], "recomendado"), "cel": p["canal"] == "SMS",
+                            "tarde": p["tipo"].startswith("tarde")})
+    cols = ["id", "orden", "pos", "libre", "bloque", "cli", "operador", "etapa", *ORDEN_TEL, "rk"]
+    df = pd.DataFrame(columns=cols)
+    if pedidos:
+        elegido = _sql_tel_elegido()
+        abiertos = abiertos_sql or "SELECT * FROM UNNEST(ARRAY<STRUCT<cli STRING, pm_hoy BOOL>>[])"
+        sql = _sql_base() + f""",
+pedidos AS (SELECT * FROM UNNEST(@pedidos)),
+abiertos AS ({abiertos})
+SELECT p.id, p.orden, p.pos, p.etapa = 'pos_manana' AS libre, p.etapa AS bloque, b.cli, b.operador, b.etapa,
+  {", ".join("b." + t for t in ORDEN_TEL)},
+  ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa ORDER BY b.k1, b.k2, b.cli) AS rk
+FROM base b JOIN pedidos p ON p.archivo = b.archivo
+  AND IF(p.etapa = 'pos_manana',
+         b.pos_hoy AND NOT b.contacto_hoy AND NOT b.calentar AND b.etapa IN UNNEST(@orden_pred),
+         p.etapa = b.etapa AND (b.etapa != 'venta' OR b.calentar = p.calentar))
+LEFT JOIN abiertos a ON a.cli = b.cli
+WHERE NOT (p.tarde AND b.contacto_hoy)
+  AND (a.cli IS NULL OR (p.etapa = 'pos_manana' AND NOT a.pm_hoy))
+  AND {elegido} IS NOT NULL AND (NOT p.cel OR STARTS_WITH({elegido}, '3'))
+QUALIFY rk <= p.limite"""
+        tipos = (("id", "STRING"), ("orden", "INT64"), ("archivo", "STRING"), ("etapa", "STRING"), ("pos", "INT64"),
+                 ("calentar", "BOOL"), ("limite", "INT64"), ("tel", "STRING"), ("cel", "BOOL"), ("tarde", "BOOL"))
+        valores = [bigquery.StructQueryParameter(None, *[bigquery.ScalarQueryParameter(k, t, d[k]) for k, t in tipos])
+                   for d in pedidos]
+        params = _params(hoy) + [bigquery.ArrayQueryParameter("pedidos", "STRUCT", valores),
+                                 bigquery.ArrayQueryParameter("orden_pred", "STRING", list(ORDEN_PRED))]
+        df = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result().to_dataframe()
+    extra = []
+    for orden, p in enumerate(props):
+        if "nc_manana" in p["etapas"]:
+            j = p["etapas"].index("nc_manana")
+            extra += [{"id": p["id"], "orden": orden, "pos": j, "libre": True, "bloque": "nc_manana", "cli": f["cli"],
+                       "operador": f["operador"], "etapa": f["etapa"], **f["tels"], "rk": rk}
+                      for rk, f in enumerate(nc.get(p["archivo"], []), 1)]
+    if extra:
+        df = pd.concat([df, pd.DataFrame(extra, columns=cols)], ignore_index=True)
+    if df.empty:
+        return {}
+    df = df.sort_values(["orden", "pos", "rk"]).drop_duplicates("cli")
+    por_id = {p["id"]: p for p in props}
+    salida = {}
+    for pid, g in df.groupby("id", sort=False):
+        p = por_id[pid]
+        opcion = telefonos.get(pid, "recomendado")
+        filas = []
+        for r in g.to_dict("records"):
+            tels = {c: str(r[c]) for c in ORDEN_TEL if isinstance(r.get(c), str) and r[c]}
+            tel, origen, alternos = elegir_telefono(tels, opcion, p["canal"] == "SMS")
+            if tel:
+                filas.append([r["cli"], tel, r["operador"], ETAPAS.get(r["etapa"], r["etapa"]),
+                              NOMBRES.get(r["bloque"], r["bloque"]), origen, *(alternos + ["", ""])[:2],
+                              ";".join(f"{c}={t}" for c, t in tels.items())])
+            if len(filas) >= p["registros"]:
+                break
+        salida[pid] = pd.DataFrame(filas, columns=COLUMNAS)
+    return salida
+
+
+def excel(tarea: dict, filas: list) -> bytes:
+    """Excel de una tarea: hoja Base (Contacto__c, Telefono), Detalle y Tarea."""
+    df = pd.DataFrame(filas)
+    df.columns = COLUMNAS[:df.shape[1]] if not df.empty else []
+    df = df.reindex(columns=COLUMNAS).fillna("")
+    salida = io.BytesIO()
+    with pd.ExcelWriter(salida) as w:
+        df[["Contacto__c", "Telefono"]].to_excel(w, sheet_name="Base", index=False)
+        df.drop(columns=["Telefonos"]).to_excel(w, sheet_name="Detalle", index=False)
+        pd.DataFrame([{"Tarea": tarea["nombre"], "Canal": tarea["canal"],
+                       "Franja": {"AM": "Mañana", "PM": "Tarde"}.get(tarea.get("franja"), ""),
+                       "Teléfono a marcar": TELEFONOS.get(tarea.get("telefono") or "recomendado", ""),
+                       "Estrategia": tarea["estrategia"], "Envío": tarea["fecha_envio"],
+                       "Aprobada por": tarea["usuario"], "Registros": len(df)}]).to_excel(w, sheet_name="Tarea", index=False)
+    return salida.getvalue()
+
+
+def nombre_tarea(p: dict) -> str:
+    etapas = " + ".join(NOMBRES[e] for e in p["etapas"])
+    if p["tipo"] == "calentar":
+        etapas = "Calentar"
+    franja = ""
+    if p["tipo"].startswith(("pred", "tarde")):
+        franja = "Mañana · " if p["tipo"].startswith("pred") else "Tarde · "
+    k = "".join(ch for ch in p["tipo"] if ch.isdigit())
+    numero = f" {k}" if p["tipo"].startswith(("pred", "tarde")) and k != "1" else ""
+    return f"{p['archivo']} · {franja}{etapas} · {p['canal']}{numero}"
+
+
+# ─── Carga desde Omnic (botón «Cargar») ──────────────────────────────────────
+
+CODIGO_NOMBRE = {"DIGITAL": "DIGITAL", "RBK": "RBK", "MANTENIMIENTO": "MANTO", "JURIDICO": "JUD", "RECAUDO": "RECAUDO"}
+ETIQUETA_NOMBRE = {"calentar": "CALENTAR", "perdidos": "PERD", "localizacion": "LOCALIZ",
+                   "recaudo": "RECAUDO", "recuperacion": "RECUP"}
+PREFIJO_MARCADOR = {"audio": "IVR", "predictivo": "PREDICTIVO"}   # = estaq_service.PREFIJO_NOMBRE
+LARGO_NOMBRE = 45 - len(" - 27 OCT")                              # EstaQ guarda 45; Enviar agrega el día
+
+
+def _codigo_nombre(archivo: str) -> str:
+    """Código de la operación en el nombre, para que aviso_campanas.operacion_por_nombre la
+    reconozca (el correo con los clientes va al líder). Externos: SATELITE + operador corto."""
+    if archivo in CODIGO_NOMBRE:
+        return CODIGO_NOMBRE[archivo]
+    corto = re.sub(r"^QNT_", "", archivo).replace("_BPO", "").replace("_TECH", "").replace("_", "")
+    return f"SATELITE {corto[:9]}"
+
+
+def plan_carga(t: dict) -> dict:
+    """Cómo cargar una tarea aprobada (dict de ciclo_bq) desde Omnic: pantalla de Enviar, tipo de
+    marcado, partes (audio en campañas de hasta AUDIO_CAMPANA), nombre de cada parte (con
+    ANALITICA y el código de la operación: entra a la Bitácora y el correo va al líder) y si se
+    excluyen los ya cargados hoy (en la tarde NO: sus no contactados ya se cargaron en la mañana)."""
+    tipo = t["propuesta_id"].split("|")[-1]
+    sms = t["canal"] == "SMS"
+    marcado = "audio" if t["canal"] == "Audio" else "predictivo"
+    etiqueta = t["franja"] if tipo.startswith(("pred", "tarde")) else ETIQUETA_NOMBRE.get(tipo, tipo.upper())
+    tam = AUDIO_CAMPANA if t["canal"] == "Audio" else max(1, t["registros"])
+    n = max(1, -(-t["registros"] // tam))
+    codigo = _codigo_nombre(t["archivo"])
+    partes = []
+    for k in range(1, n + 1):
+        sufijo = f" P{k}" if n > 1 else ""
+        if sms:
+            nombre = f"CICLO {codigo} {etiqueta} ANALITICA{sufijo}"
+        else:
+            largo = LARGO_NOMBRE - len(PREFIJO_MARCADOR[marcado]) - 1
+            nombre = f"{codigo} ANALITICA {etiqueta}{sufijo}"
+            if len(nombre) > largo:
+                nombre = f"{codigo} ANA {etiqueta}{sufijo}"
+            if len(nombre) > largo:
+                nombre = f"{codigo[:largo - len(etiqueta + sufijo) - 5].strip()} ANA {etiqueta}{sufijo}"
+        desde = (k - 1) * tam
+        partes.append({"parte": k, "desde": desde, "hasta": min(t["registros"], desde + tam),
+                       "registros": min(t["registros"], desde + tam) - desde, "nombre": nombre})
+    return {"tarea_id": t["id"], "tarea": t["nombre"], "canal": t["canal"], "franja": t["franja"],
+            "pantalla": "/config-sms" if sms else "/ivr/campanas", "tipo_marcado": None if sms else marcado,
+            "operacion": t["grupo"] if t["grupo"] in GRUPOS else "SATELITES",
+            "excluir_ya_cargados": t["franja"] != "PM", "fecha_envio": t["fecha_envio"], "partes": partes}

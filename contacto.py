@@ -46,6 +46,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
+import pytz
+
 P = "capable-arbor-209819"
 TZ = "America/Bogota"
 TABLA_FOTO = f"{P}.Temporal.Contacto_Foto_Diaria"
@@ -541,6 +543,7 @@ _cache = {}
 _candado = threading.Lock()
 TTL_VIVO = 600        # mes en curso y gráficas: 10 minutos
 TTL_CERRADO = 6 * 3600  # meses cerrados: cambian poco
+TTL_INICIO = 180      # Inicio con las reglas del comité: lo más fresco posible (3 minutos)
 
 
 def _guardado(clave, ttl, calcular, refrescar=False):
@@ -955,6 +958,23 @@ def _sql_con_meta(col: str) -> str:
     return f"UPPER({col}) IN (SELECT DISTINCT UPPER(Operado_Por__c) FROM `{P}.Tablas_Reporteria.Meta_embudo_historica`)"
 
 
+# _Total solo trae un operador desde el día en que tiene meta (p. ej. ALVIA_TECH,
+# MORACERO_CD3 y VENTA FREE entraron el 05/10/2026: sus acuerdos del 1 al 3 de octubre
+# no suman en el comité). Desde que existe la tabla se cuenta igual, día × operador;
+# los días que aún no tiene (hoy antes de su primera corrida) van con los operadores
+# de su último día; antes de la tabla, con cualquier meta.
+INICIO_TOTAL = "2026-08-01"
+
+
+def _sql_con_meta_dia(col_fecha: str, col_op: str) -> str:
+    tot = f"`{P}.Tablas_Reporteria.resumen_embudo_historico_Total`"
+    return f"""(({col_fecha} < '{INICIO_TOTAL}' AND {_sql_con_meta(col_op)})
+      OR ({col_fecha} <= (SELECT CAST(MAX(Fecha) AS STRING) FROM {tot})
+          AND ({col_fecha}, UPPER({col_op})) IN (SELECT AS STRUCT CAST(Fecha AS STRING), UPPER(operado_por__c) FROM {tot}))
+      OR ({col_fecha} > (SELECT CAST(MAX(Fecha) AS STRING) FROM {tot})
+          AND UPPER({col_op}) IN (SELECT UPPER(operado_por__c) FROM {tot} WHERE Fecha = (SELECT MAX(Fecha) FROM {tot}))))"""
+
+
 # Acuerdo válido para el comité (se aplica antes de elegir la última versión de cada Id).
 def _sql_acuerdo_valido(a: str, desde: date) -> str:
     return f"""(LOWER({a}.Plan_Especial__c) IS NULL OR LOWER({a}.Plan_Especial__c) != 'tarjeta de credito')
@@ -978,8 +998,9 @@ def sql_acuerdos_comite(desde: date) -> str:
     """Acuerdos como los Cierres del comité: Acuerdo_Pago__c por
     Fecha_Acuerdo_de_Pago__c, última versión de cada Id, estados vigente /
     pendiente aprobación / generado / pagado pte pys, sin tarjeta de crédito;
-    operador del intradía de hoy. valor = cuota 1 (Vr_Cuota_Mensual__c si la
-    cuota 1 es 0) → f, g, o, n, valor."""
+    operador del intradía de hoy, solo los días que ese operador tiene meta
+    (_sql_con_meta_dia). valor = cuota 1 (Vr_Cuota_Mensual__c si la cuota 1 es 0)
+    → f, g, o, n, valor."""
     return f"""
 SELECT Fecha f, {sql_grupo('Operado_Por__c')} g, Operado_Por__c o, COUNT(Contacto__c) n, ROUND(SUM(IFNULL(Vr_Cuota_1__c, 0))) valor
 FROM (
@@ -991,7 +1012,7 @@ FROM (
     LEFT JOIN `{P}.Campanas.Campanas_intradia` b ON a.Contacto__c = b.Contacto__c
     WHERE {_sql_acuerdo_valido('a', desde)})
   WHERE rw = 1)
-WHERE {_sql_con_meta('Operado_Por__c')}
+WHERE {_sql_con_meta_dia('Fecha', 'Operado_Por__c')}
 GROUP BY 1, 2, 3"""
 
 
@@ -1027,6 +1048,17 @@ WHERE Mes >= '{anio}-01'
 GROUP BY 1, 2, 3, 4"""
 
 
+def sql_corte_comite(hoy: date) -> str:
+    """Hora (Colombia) de lo último que traen las fuentes del Inicio: la última
+    actualización de reporteMes (fecha_act ya viene en hora Colombia) y el último
+    acuerdo modificado en Acuerdo_Pago__c (texto en UTC) → recaudo, acuerdos."""
+    return f"""
+SELECT (SELECT SUBSTR(CAST(MAX(fecha_act) AS STRING), 1, 16) FROM `{P}.Tablas_Reporteria.reporteMes`) recaudo,
+       (SELECT FORMAT_TIMESTAMP('%Y-%m-%d %H:%M', SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%E*S%z', MAX(LastModifiedDate)), 'America/Bogota')
+        FROM `{P}.SalesForce.Acuerdo_Pago__c`
+        WHERE SUBSTR(CAST(Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) >= '{hoy.isoformat()}') acuerdos"""
+
+
 def _por_mes(filas) -> dict:
     por_mes = {}
     for f in filas:
@@ -1047,15 +1079,19 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
             "recaudo_mes": sql_recaudo_comite_mes(),
             "recaudo_cerrados": sql_recaudo_meses_cerrados(date(hoy.year, 1, 1), inicio_mes(mes)),
             "contactos": sql_contactos_comite(hoy.year),
+            "corte": sql_corte_comite(hoy),
         }
-        with ThreadPoolExecutor(max_workers=4) as ex:
+        with ThreadPoolExecutor(max_workers=5) as ex:
             futuros = {k: ex.submit(_filas, client, s) for k, s in sqls.items()}
             datos = {k: f.result() for k, f in futuros.items()}
         acuerdos = _por_mes(f for f in datos["acuerdos"] if f["f"] and f["f"][:4] == str(hoy.year) and f["f"] <= hoy.isoformat())
         recaudo = _por_mes(datos["recaudo_cerrados"])
         recaudo[mes] = [f for f in datos["recaudo_mes"] if f["f"] and f["f"][:7] == mes and f["f"] <= hoy.isoformat()]
-        return {"acuerdos": acuerdos, "recaudo": recaudo, "contactos": datos["contactos"]}
-    return _guardado(("inicio_comite", hoy), TTL_VIVO, calcular, refrescar)
+        corte = (datos["corte"] or [{}])[0]
+        return {"acuerdos": acuerdos, "recaudo": recaudo, "contactos": datos["contactos"],
+                "corte": {"recaudo": corte.get("recaudo"), "acuerdos": corte.get("acuerdos"),
+                          "consulta": datetime.now(pytz.timezone(TZ)).strftime("%Y-%m-%d %H:%M")}}
+    return _guardado(("inicio_comite", hoy), TTL_INICIO, calcular, refrescar)
 
 
 def acuerdos_performance(client, hoy: date, refrescar=False) -> dict:
