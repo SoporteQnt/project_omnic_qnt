@@ -48,6 +48,10 @@ ESQUEMA_CLIENTES = [
 ]
 ESQUEMA_AJUSTES = [T("clave", "STRING", "REQUIRED"), T("valor", "STRING"), T("actualizado", "DATETIME"),
                    T("usuario", "STRING")]
+# Una fila por campaña de EstaQ que se reconoció como de una tarea (registrar_carga).
+ESQUEMA_CARGAS = [T("tarea_id", "STRING", "REQUIRED"), T("campana_id", "STRING", "REQUIRED"), T("nombre", "STRING"),
+                  T("cargado_por", "STRING"), T("origen", "STRING"), T("cuando", "DATETIME"),
+                  T("clientes", "INT64"), T("total", "INT64")]
 
 _lock = threading.Lock()
 _memoria = {}
@@ -73,8 +77,9 @@ def _ahora() -> datetime:
 
 
 def asegurar(client):
-    """Crea las tres tablas si no existen (una vez por arranque)."""
-    for nombre, esquema in (("Tareas", ESQUEMA_TAREAS), ("Clientes", ESQUEMA_CLIENTES), ("Ajustes", ESQUEMA_AJUSTES)):
+    """Crea las tablas si no existen (una vez por arranque)."""
+    for nombre, esquema in (("Tareas", ESQUEMA_TAREAS), ("Clientes", ESQUEMA_CLIENTES), ("Ajustes", ESQUEMA_AJUSTES),
+                            ("Cargas", ESQUEMA_CARGAS)):
         t = tabla(nombre)
         if t in _listas:
             continue
@@ -397,6 +402,85 @@ WHERE id = @id AND estado = 'aprobada'"""
     job.result()
     _olvidar()
     return bool(job.num_dml_affected_rows)
+
+
+# ─── Cargas: qué campaña de EstaQ es de qué tarea ────────────────────────────
+
+DIAS_CARGA = 3     # una campaña se compara con las tareas con envío de hoy a 3 días
+
+
+def _clientes_por_cargar(client, hoy: date) -> dict:
+    """{(fecha_envio ISO, tarea_id): set(Contacto__c)} de las tareas aprobadas con envío de hoy a
+    DIAS_CARGA días (memoria 5 min: el job lo llama cada vez que lee una campaña)."""
+    def leer():
+        asegurar(client)
+        sql = f"""SELECT c.tarea_id, CAST(t.fecha_envio AS STRING) AS fe, c.Contacto__c
+FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
+WHERE t.estado = 'aprobada' AND t.fecha_envio BETWEEN @hoy AND DATE_ADD(@hoy, INTERVAL {DIAS_CARGA} DAY)
+  AND c.fecha_envio BETWEEN @hoy AND DATE_ADD(@hoy, INTERVAL {DIAS_CARGA} DAY)"""
+        out = {}
+        for r in _consulta(client, sql, [bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]):
+            out.setdefault((r["fe"], r["tarea_id"]), set()).add(r["Contacto__c"])
+        return out
+    with _lock:
+        hit = _memoria.get(("por_cargar", hoy.isoformat()))
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    valor = leer()
+    with _lock:
+        _memoria[("por_cargar", hoy.isoformat())] = (time.time(), valor)
+    return valor
+
+
+def tarea_de_campana(por_tarea: dict, clientes) -> tuple:
+    """(tarea_id, clientes en común) de la tarea con la que la campaña comparte más clientes, si
+    son más de la mitad de la campaña; si no, (None, 0). Sin BigQuery."""
+    base = {str(c).strip() for c in clientes if str(c or "").strip()}
+    if not base:
+        return None, 0
+    mejor, n = None, 0
+    for tid, clis in por_tarea.items():
+        k = len(base & clis)
+        if k > n:
+            mejor, n = tid, k
+    return (mejor, n) if n * 2 > len(base) else (None, 0)
+
+
+def registrar_carga(client, hoy: date, campana_id, nombre: str, cargado_por: str, origen: str, clientes,
+                    dia: date = None) -> str:
+    """Si la campaña (lista de Contacto__c que se subió a EstaQ, que empieza a marcar el 'dia') es de
+    una tarea aprobada con envío ese día, la anota en Omnic_Ciclo_Cargas (una vez por tarea ×
+    campaña). Solo se compara con las tareas de ese día: sin el bloqueo de 7 días, la tarea de
+    mañana comparte clientes con lo que se cargó hoy. Devuelve el id de la tarea o ''."""
+    clientes = list(clientes or [])
+    dia = (dia or hoy).isoformat()
+    por_tarea = {tid: clis for (fe, tid), clis in _clientes_por_cargar(client, hoy).items() if fe == dia}
+    tid, n = tarea_de_campana(por_tarea, clientes)
+    if not tid or str(campana_id) in {c["campana_id"] for c in cargas(client, hoy).get(tid, [])}:
+        return tid or ""
+    df = pd.DataFrame([{"tarea_id": tid, "campana_id": str(campana_id), "nombre": (nombre or "")[:200],
+                        "cargado_por": cargado_por or "", "origen": origen, "cuando": _ahora(),
+                        "clientes": n, "total": len({c for c in clientes if c})}])
+    asegurar(client)
+    _cargar(client, "Cargas", df, ESQUEMA_CARGAS)
+    with _lock:
+        _memoria.pop(("cargas", hoy.isoformat()), None)
+    return tid
+
+
+def cargas(client, hoy: date, refrescar=False) -> dict:
+    """{tarea_id: [{campana_id, nombre, cargado_por, origen, cuando, clientes, total}]} de las
+    campañas reconocidas en los últimos 14 días (memoria 30 s)."""
+    def leer():
+        asegurar(client)
+        sql = f"""SELECT * FROM `{tabla('Cargas')}` WHERE DATE(cuando) >= @desde ORDER BY cuando"""
+        out = {}
+        for r in _consulta(client, sql, [bigquery.ScalarQueryParameter("desde", "DATE", hoy - timedelta(days=DIAS_EVALUACION))]):
+            d = dict(r)
+            d["cuando"] = d["cuando"].strftime("%Y-%m-%d %H:%M") if d.get("cuando") else ""
+            out.setdefault(d.pop("tarea_id"), []).append(d)
+        return out
+    return _memo(("cargas", hoy.isoformat()), leer, refrescar)
 
 
 def guardar_ajustes(client, cambios: dict, usuario: str):

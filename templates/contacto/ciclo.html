@@ -130,6 +130,20 @@ const visibles = () => todasProps().map((p, i) => [p, i]).sort(([a, i], [b, j]) 
   && (!f.canal || p.canal === f.canal) && (!f.franja || p.franja === f.franja) && (!f.estado || p.estado === f.estado));
 const telDe = p => telSel[p.id] || telTodas;
 const TEL = () => Object.fromEntries(datos.telefonos);
+// Estado de carga de una tarea aprobada: Cargada (campaña reconocida en EstaQ al subirla, ~1–2 min,
+// desde Omnic o directo en EstaQ) → Marcando (aparece en el marcador) → Por cargar.
+const cargaHTML = (tid, canal) => {
+  const cs = (datos.cargas || {})[tid] || [];
+  if (cs.length) {
+    const c = cs[cs.length - 1];
+    return `<span class="pill good" title="${esc(cs.map(x => `${x.nombre} (${x.campana_id}) · ${x.cuando} · ${x.cargado_por} · ${nf(x.clientes)} clientes de la tarea`).join('\n'))}">
+      ✓ Cargada ${esc(c.cuando.slice(11))}${c.cargado_por ? ' · ' + esc(c.cargado_por.split('@')[0]) : ''}${cs.length > 1 ? ` · ${cs.length} campañas` : ''}</span>`;
+  }
+  const v = evaluacion && evaluacion[tid];
+  if (v && v.cargados) return `<span class="pill good" title="${esc(v.campanas || '')}">✓ En el marcador</span>`;
+  if (canal === 'SMS') return '<span class="pill" title="Los SMS se ven al día siguiente">SMS · se ve mañana</span>';
+  return '<span class="pill warn">Por cargar</span>';
+};
 // «Cargar»: abre Marcador › Enviar o SMS › Enviar con la base de la tarea ya puesta (audio en partes de 10.000).
 const cargarHTML = (id, canal, registros) => {
   if (!ADMIN) return '';
@@ -223,6 +237,7 @@ function pintar() {
       <td data-v="${p.registros}">${p.estado === 'Plan' ? '≈ ' : ''}${nf(p.registros)}${p.disponible > p.registros ? `<div class="note">de ${nf(p.disponible)}</div>` : ''}</td>
       <td class="acc">${p.estado === 'Aprobada'
         ? `<span class="pill good">✓ Aprobada${p.aprobada_por ? ' · ' + esc(p.aprobada_por.split('@')[0]) : ''}</span>
+           ${cargaHTML(p.tarea_id, p.canal)}
            ${cargarHTML(p.tarea_id, p.canal, p.registros)}
            <a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${p.tarea_id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
            ${ADMIN ? `<button class="btn btn-link btn-sm text-danger" data-cancelar="${p.tarea_id}">Cancelar</button>` : ''}`
@@ -246,9 +261,10 @@ function pintar() {
   // Alertas: las del servidor (Venta que se acaba, predictivo corto) + tareas de hoy que no aparecen en el marcador.
   const ahoraHM = new Date().toTimeString().slice(0, 5);
   const sinCargar = evaluacion ? datos.en_medicion.filter(t => t.fecha_envio === datos.hoy && t.canal !== 'SMS'
-      && ahoraHM >= (t.franja === 'PM' ? '13:30' : '09:00') && evaluacion[t.id] && !evaluacion[t.id].cargados)
-    .map(t => ({ nivel: 'crit', archivo: t.archivo, titulo: `${t.archivo}: la tarea ${t.franja} de hoy no aparece en el marcador`,
-                 texto: `${t.nombre}: ninguna campaña de hoy tiene sus clientes. ¿Se cargó? (el marcador pasa a BigQuery lo que va marcando, ≈ 30 min de atraso)` })) : [];
+      && ahoraHM >= (t.franja === 'PM' ? '13:30' : '09:00') && !((datos.cargas || {})[t.id] || []).length
+      && !(evaluacion[t.id] && evaluacion[t.id].cargados))
+    .map(t => ({ nivel: 'crit', archivo: t.archivo, titulo: `${t.archivo}: la tarea ${t.franja} de hoy está por cargar`,
+                 texto: `${t.nombre}: ninguna campaña de EstaQ ni del marcador tiene sus clientes.` })) : [];
   const alertaHTML = x => `<div class="alerta ${x.nivel}"><b>${esc(x.titulo)}</b><span>${esc(x.texto)}</span></div>`;
   const listaAlertas = [...sinCargar, ...datos.alertas].filter(x => !f.op || x.archivo === f.op);
   const alertasHTML = listaAlertas.length ? `<div class="panel"><div class="panel-head"><h3><i class="fas fa-bell"></i> Alertas</h3>
@@ -287,7 +303,7 @@ function pintar() {
     ${med.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th>Envío</th><th>Registros</th><th>En el marcador</th><th>Marcados</th>
         <th>Contactados<div class="note">de la tarea</div></th><th>Acuerdos<div class="note">de la tarea · 7 días</div></th><th>Pagaron<div class="note">de la tarea · 7 días</div></th>
         <th class="izq">Base</th></tr></thead>
-      <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}<div class="note">${esc((t.usuario || '').split('@')[0])}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
+      <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}<div class="note">${esc((t.usuario || '').split('@')[0])}</div><div>${cargaHTML(t.id, t.canal)}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
         ${evalHTML(t)}
         <td class="izq acc">${t.fecha_envio === datos.hoy ? cargarHTML(t.id, t.canal, t.registros) + ' ' : ''}<a href="/api/ciclo/tarea/${t.id}/excel"><i class="fas fa-file-excel"></i> Excel</a></td></tr>`).join('')}</tbody></table></div>`
       : '<p class="note">Todavía no hay tareas aprobadas.</p>'}</div>`;

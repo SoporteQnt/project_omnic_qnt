@@ -8787,7 +8787,10 @@ def avisos_campanas_programado():
         ayer, hoy = (ahora.date() - timedelta(days=1)).isoformat(), ahora.date().isoformat()
         estaq = EstaqClient()
         listado = estaq.campanas_detalle(ayer, hoy) if ahora.minute % 10 == 0 else estaq.campanas_detalle()
-        hecho = _av.revisar(get_bigquery_client(), config, ahora, listado, estaq.registros_campana)
+        hecho = _av.revisar(get_bigquery_client(), config, ahora, listado, estaq.registros_campana,
+                            al_leer=lambda e, filas: _ciclo_registrar_carga(
+                                e.get("id"), e.get("nombre"), e.get("creador"), "EstaQ", [f[0] for f in filas],
+                                e.get("inicio")))
         if hecho["avisadas"] or hecho["errores"]:
             log_task(f"📧 Analítica: {len(hecho['avisadas'])} campaña(s) avisada(s)"
                      + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
@@ -9120,6 +9123,24 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     return envio, props, tarde, previas, filas
 
 
+def _ciclo_registrar_carga(campana_id, nombre, cargado_por, origen, clientes, dia=None):
+    """Si la campaña recién cargada a EstaQ es de una tarea del Ciclo, la anota (ciclo_bq.registrar_carga):
+    así el equipo ve en el Ciclo qué tareas ya se cargaron. dia = día en que empieza a marcar (texto
+    AAAA-MM-DD o date; por defecto hoy). Nunca hace fallar la carga ni el aviso."""
+    try:
+        import ciclo_bq as _cb
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        try:
+            dia = datetime.strptime(str(dia)[:10], "%Y-%m-%d").date()   # str(date) también es AAAA-MM-DD
+        except (TypeError, ValueError):
+            dia = hoy
+        tid = _cb.registrar_carga(get_bigquery_client(), hoy, campana_id, nombre, cargado_por, origen, clientes, dia)
+        if tid:
+            log_task(f"🔁 Ciclo de clientes: campaña {nombre} ({campana_id}) = tarea {tid} ({origen}, {cargado_por})")
+    except Exception:
+        logger.exception(f"Ciclo de clientes: no se pudo anotar la carga de la campaña {campana_id}")
+
+
 _CICLO_APROBAR = _threading.Lock()   # una aprobación a la vez: dos armados juntos podrían repetir clientes
 
 
@@ -9156,7 +9177,14 @@ def ciclo_datos():
         logger.exception("Ciclo de clientes: error leyendo BigQuery")
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
     alertas = _ci.priorizar(props + tarde, filas, _ciclo_ajustes())
+    try:
+        import ciclo_bq as _cb
+        cargas = _cb.cargas(get_bigquery_client(), ahora.date(), request.args.get("refrescar") == "1")
+    except Exception:
+        logger.exception("Ciclo de clientes: error leyendo las cargas")
+        cargas = {}
     return jsonify({
+        "cargas": cargas,
         "alertas": alertas, "dias_venta": {a: round(d, 1) for a, (_, d) in _ci.dias_venta(filas, _ciclo_ajustes()).items()},
         "envio": envio.isoformat(), "hoy": ahora.date().isoformat(), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
         "etapas": list(_ci.ETAPAS.items()), "orden_pred": list(_ci.ORDEN_PRED), "propuestas": props,
@@ -9919,10 +9947,16 @@ def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, fi
         return
     import backend as _be
     import aviso_campanas as _av
+    from flask import has_request_context
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     filas, destinos = list(filas or []), list(destinos or [])
+    dia_inicio = request.form.get("DiaInicio") if has_request_context() else None
 
     def enviar():
+        from services.estaq_service import DESTINO_CONTACTO
+        if DESTINO_CONTACTO in destinos:
+            i = destinos.index(DESTINO_CONTACTO) + 1   # columna 0 = consecutivo
+            _ciclo_registrar_carga(campana_id, nombre, usuario, "Omnic", [f[i] for f in filas if len(f) > i], dia_inicio)
         try:
             hecho = _av.aviso_omnic(_be.load_config(), campana_id, nombre, tipo_marcado, usuario, destinos, filas,
                                     ahora, programacion_id, avisar_a)

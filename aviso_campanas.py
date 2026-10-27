@@ -334,13 +334,16 @@ def _campana_estaq(e: dict, motivo: str, total: int) -> dict:
             "disparador": "Directo en EstaQ", "motivo": motivo, "registros": total}
 
 
-def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros, solo: str = None) -> dict:
+def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros, solo: str = None,
+            al_leer=None) -> dict:
     """
     Una revisión (cada minuto, a toda hora y todos los días): del listado de EstaQ de ayer y hoy
     (campanas_detalle), avisa las campañas de Analítica que aún no se avisaron, con su base
     leída de EstaQ (leer_registros(id) = EstaqClient.registros_campana). Para no enviar una
     base a medio subir, espera a que el total de registros sea el mismo en dos revisiones
     seguidas (~1 min). solo = un ID para avisarlo ya (prueba), aunque ya se haya avisado.
+    al_leer(campaña del listado, filas) = se llama con la base leída (el Ciclo de clientes la usa
+    para saber qué tarea se cargó); si falla, el aviso sigue.
     """
     cfg = leer_config(config)
     dia = ahora.date()
@@ -369,6 +372,11 @@ def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros
             if not filas:
                 hecho["esperando"].append(f"{e.get('nombre')} (EstaQ no devolvió registros)")
                 continue
+            if al_leer:
+                try:
+                    al_leer(e, filas)
+                except Exception as exc:
+                    hecho["errores"].append(f"{e.get('nombre')} ({cid}): Ciclo: {exc}")
             c = _campana_estaq(e, motivo, total)
             para, encargado = destinatarios(cfg, c["operacion"])
             c["encargado"] = texto_encargado(cfg, c["operacion"], encargado)
