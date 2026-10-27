@@ -4,7 +4,7 @@
    el mejor de esa operación (ventas por contacto y contactos por hora).
    Tiempos de EstaQ (conectados, turno, pausas, chat, tiempo muerto, ocupación):
    días guardados por estaq_agentes.py; hoy se relee cada 2 min (job
-   estaq_agentes_hoy) o con el botón "Leer EstaQ" (/api/agentes/leer-estaq).
+   estaq_agentes_hoy). El botón "Conclusión" abre agentes.conclusiones.
    Franja de KPI con la distribución de Inbound; lo mejor / qué mejorar con el
    diseño de los motivos de Email. #}
 {% block title %}Performance · Agentes{% endblock %}
@@ -125,6 +125,12 @@
 .ct tr.fila-agente { cursor: pointer; }
 .ct tr.auto td { color: var(--text-3); font-style: italic; }
 .ct tr.ops > td { background: var(--n-50); white-space: normal; text-align: left; padding: 14px 16px; }
+/* Detalle de un agente abierto: sin fondo gris, con aire y una línea del acento que lo une a su fila. */
+.ct #t-agentes tr.fila-agente.abierto > td { background: color-mix(in srgb, var(--acento) 7%, var(--surface)); font-weight: 600; }
+.ct #t-agentes tr.fila-agente.abierto > td:first-child { box-shadow: inset 3px 0 0 var(--acento); }
+.ct #t-agentes tr.ops > td { background: transparent; padding: 12px 16px 14px; box-shadow: inset 3px 0 0 var(--acento); }
+.ct #t-agentes tr.ops .det-grid { gap: 12px; }
+.ct #t-agentes tr.ops .det-box { padding: 12px 14px; border-radius: 12px; box-shadow: 0 1px 2px rgba(11, 11, 11, .04); }
 .ct .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .ct .chk { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 7px 0; }
 .ct .barra-turno { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--n-100); min-width: 90px; margin-top: 4px; }
@@ -153,6 +159,70 @@
 .ct .page > * { min-width: 0; }
 .ct .ag-chart { position: relative; width: 100%; height: 300px; min-width: 0; }
 @media (max-width: 600px) { .ct .ag-chart { height: 240px; } }
+.ag-modal { position: fixed; inset: 0; z-index: 2000; background: color-mix(in srgb, var(--n-950, black) 45%, transparent);
+  display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; overflow: auto; }
+.ag-ventana { background: var(--surface-2, var(--surface)); border-radius: 16px; width: 100%; max-width: 920px; box-shadow: var(--shadow-md); }
+.cc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; padding: 4px 0 6px; }
+.cc-tarjeta { --cc: var(--acento); background: var(--surface); border: 1px solid var(--n-100); border-top: 4px solid var(--cc);
+  border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cc-tarjeta.cc-bien { --cc: var(--success-fg); } .cc-tarjeta.cc-mal { --cc: var(--ch-email); }
+.cc-cab { display: flex; align-items: center; gap: 8px; }
+.cc-ico { width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; font-size: .8rem;
+  color: var(--cc); background: color-mix(in srgb, var(--cc) 14%, transparent); }
+.cc-grupo { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.cc-cifra { font-size: 1.9rem; font-weight: 800; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 6px; }
+.cc-etiqueta { font-size: .82rem; font-weight: 600; color: var(--text-2); }
+.cc-texto { font-size: .8rem; color: var(--text-2); margin: 4px 0 0; line-height: 1.45; }
+.cc-hacer { margin-top: auto; padding-top: 8px; font-size: .78rem; color: var(--text); border-top: 1px dashed var(--n-100); }
+.cc-hacer i { color: var(--cc); margin-right: 6px; }
+.cc-barra { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--n-100); margin: 8px 0 6px; }
+.cc-barra span { display: block; height: 100%; }
+.cc-hablado { background: var(--acento); } .cc-pausa { background: var(--ch-social); } .cc-muerto { background: var(--text-3); }
+.cc-ley { display: grid; gap: 3px; font-size: .78rem; color: var(--text-2); }
+.cc-ley i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+.cc-ley b { color: var(--text); font-variant-numeric: tabular-nums; }
+.cc-cifras { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.cc-cifras div { background: var(--n-50); border-radius: 8px; padding: 6px 8px; }
+.cc-cifras b { display: block; font-size: .95rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.cc-cifras span { font-size: .7rem; color: var(--text-3); }
+.ag-vcab { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--n-100); }
+.ag-vcab .ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: var(--text-on-primary); background: var(--acento); flex-shrink: 0; }
+.ag-vcab .tit { font-size: .95rem; font-weight: 700; color: var(--text); }
+.ag-vcab .sub { font-size: .75rem; color: var(--text-2); }
+.ag-vcab .ag-cerrar { margin-left: auto; }
+.ag-vcuerpo { padding: 6px 16px 14px; }
+.ag-vcuerpo h4 { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); margin: 14px 0 2px; }
+.ag-vcuerpo .al-item { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 4px 10px; padding: 9px 0; border-top: 1px solid var(--n-100); }
+.ag-vcuerpo .al-item .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; background: var(--primary, var(--acento)); }
+.ag-vcuerpo .al-item.warn .dot { background: var(--warning-fg); } .ag-vcuerpo .al-item.good .dot { background: var(--success-fg); }
+.ag-vcuerpo .al-item .q { font-size: .85rem; color: var(--text); }
+.ag-vcuerpo .al-item .h { grid-column: 2; font-size: .78rem; color: var(--text); }
+.ag-vcuerpo .al-item .h i { color: var(--acento); margin-right: 4px; }
+.ct .mini-desp { margin-top: 16px; }
+.ct .desp.vivo { --mt: var(--success-fg); margin-top: 16px; }
+.ct .vivo-cuerpo { padding: 12px 16px 14px; }
+.ct .vivo-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.ct .vivo-chip { border: 1px solid var(--n-100); border-radius: 99px; padding: 4px 12px; font-size: 12.5px; background: var(--surface); cursor: pointer; }
+.ct .vivo-chip b { font-variant-numeric: tabular-nums; margin-left: 4px; }
+.ct .vivo-chip.activo { border-color: var(--acento); box-shadow: inset 0 0 0 1px var(--acento); }
+.ct .vivo-chip i, .ct .est i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--tono, var(--text-3)); }
+.ct .est { white-space: nowrap; font-size: 12.5px; }
+.ct .t-pausa-exc { --tono: var(--danger-fg); } .ct .t-sin-uso-crit { --tono: var(--danger-fg); } .ct .t-turno-exc { --tono: var(--warning-fg); }
+.ct .t-pausa { --tono: var(--warning-fg); } .ct .t-sin-uso { --tono: var(--ch-social); } .ct .t-ring { --tono: var(--acento); }
+.ct .t-linea { --tono: var(--success-fg); } .ct .t-off { --tono: var(--text-3); }
+.ct .vivo-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.ct .vivo-dato { background: var(--n-50); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--text-2); }
+.ct .vivo-dato b { display: block; font-size: 1.1rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.ct .trabajo { font-size: 11px; font-weight: 600; color: var(--success-fg); margin-left: 6px; }
+.ct tr.ir-agente { cursor: pointer; }
+.ct .al-item[data-agente] { cursor: pointer; }
+.ct .al-item[data-agente]:hover .q { text-decoration: underline; }
+.ct tr.resaltado td { background: color-mix(in srgb, var(--acento) 12%, var(--surface)) !important; transition: background .6s; }
+.ct .mini-desp > summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px; font-weight: 600;
+  color: var(--acento-texto); padding: 5px 12px; border: 1px solid var(--n-100); border-radius: 99px; background: var(--surface); list-style: none; }
+.ct .mini-desp > summary::-webkit-details-marker { display: none; }
+.ct .mini-desp[open] > summary { margin-bottom: 10px; }
+.ct .mini-desp table td, .ct .mini-desp table th { font-size: 12.5px; padding: 4px 8px; }
 .ct .aviso-estaq { padding: 10px 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius); color: var(--text-2); font-size: 13px; background: var(--surface); }
 </style>
 {% endblock %}
@@ -226,25 +296,6 @@ async function cargar(refrescar = false) {
   btn.disabled = false;
 }
 
-// Botón "Leer EstaQ": relee ya el informe de hoy y vuelve a pintar.
-async function leerEstaq() {
-  const b = $('btn-leer-estaq'), txt = $('ag-leido');
-  b.disabled = true;
-  b.querySelector('span').textContent = 'Leyendo EstaQ…';
-  try {
-    const r = await fetch('/api/agentes/leer-estaq', { method: 'POST' });
-    const d = await r.json().catch(() => ({ error: 'Respuesta no válida' }));
-    if (!r.ok || d.error) throw new Error(d.error || 'HTTP ' + r.status);
-    await cargar();
-    if (d.mensaje && $('ag-leido')) $('ag-leido').textContent = d.mensaje;
-  } catch (e) {
-    if (window.registrarAvisoPantalla) window.registrarAvisoPantalla(e.message, 'warning');
-    if (txt) txt.textContent = e.message;
-    b.disabled = false;
-    b.querySelector('span').textContent = 'Leer EstaQ';
-  }
-}
-
 function llenarFiltros() {
   const grupos = D.operaciones.map(o => o.grupo);
   if (grupo && !grupos.includes(grupo)) grupo = '';
@@ -290,17 +341,22 @@ function tarjetaAgentes(K) {
   const T = D.total, R = D.reglas, hoy = periodo === 'hoy';
   const E = K && K.kpi_estaq_dia;   // un solo día: los números tal cual los pinta EstaQ
   const total = E ? E.agentes : K && K.agentes;
+  // Conectados ahora: la foto en vivo de EstaQ si la hay (el informe de conexión deja como
+  // desconectado a quien salió y volvió a entrar: 27/10/2026 15:02, 84 en el informe y 90 en vivo).
+  const V = hoy && D.en_vivo;
+  const ahora = V ? V.agentes.filter(a => a.estado !== 'offline').length : (K && K.en_linea);
   const enEstaq = K ? `<div><div class="t">Conectados en EstaQ</div>
-      <div class="n">${nf(hoy ? K.en_linea : total)}</div>
-      <div class="s">${hoy ? `conectados ahora<br>${nf(total)} se conectaron hoy`
+      <div class="n">${nf(hoy ? ahora : total)}</div>
+      <div class="s">${hoy ? `conectados ahora${V ? ` (de ${nf((V.resumen || {}).total)} usuarios de EstaQ)` : ''}<br>${nf(total)} se conectaron hoy`
         : (K.dias_con_datos > 1 ? `se conectaron en el periodo<br>${nf(K.agentes_dia)} por día en promedio` : 'se conectaron ese día')}</div></div>` : '';
   const gestionando = `<div><div class="t">Gestionando</div>${hoy
       ? `<div class="n">${nf(T.activos_ahora)}</div>
          <div class="s" title="Con una gestión en SalesForce o una llamada del marcador en los últimos ${R.minutos_inactivo} min">gestionando ahora<br>${nf(T.agentes)} gestionaron hoy</div>`
       : `<div class="n">${nf(T.agentes)}</div><div class="s">con gestiones o llamadas<br>en el periodo</div>`}</div>`;
-  const boton = hoy ? `<button type="button" class="btn ag-leer" id="btn-leer-estaq"><i class="fas fa-sync-alt"></i><span>Leer EstaQ</span>
-      <span class="ir">se relee solo cada 2 min</span></button>
-      <div class="ag-leido" id="ag-leido">${K && K.leido ? 'Último dato de EstaQ: ' + horaDe(K.leido) : 'Aún sin leer EstaQ hoy'}</div>` : '';
+  const nC = (D.conclusiones || []).length;
+  const boton = `<button type="button" class="btn ag-leer" id="btn-conclusion" ${nC ? '' : 'disabled'}><i class="fas fa-lightbulb"></i>
+      <span>Conclusión · ${nf(nC)} hallazgo${nC === 1 ? '' : 's'}</span><i class="fas fa-chevron-right ir"></i></button>
+      ${hoy ? `<div class="ag-leido">${K && K.leido ? 'EstaQ leído a las ' + horaDe(K.leido) + ' · se actualiza solo cada 2 min' : 'EstaQ aún sin leer hoy'}</div>` : ''}`;
   return `<div class="ag-card"><h3><i class="fas fa-headset"></i> Agentes</h3>
     <div class="ag-dos" style="${K ? '' : 'grid-template-columns:1fr'}">${enEstaq}${gestionando}</div>${boton}</div>`;
 }
@@ -326,7 +382,8 @@ function kpis() {
                   K ? `en EstaQ · marcador ${nf(T.min_hablados / 60, 1)} h (${nf(T.atendidas)} llamadas)` : `${nf(T.atendidas)} llamadas del marcador`));
   tiles.push(tile('verde', 'fa-user-check', 'Contactos', nf(T.contactos),
                   `${T.contactos_hora != null ? nf(T.contactos_hora, 1) + ' por hora activa · ' : ''}${nf(T.gestiones)} gestiones`));
-  tiles.push(tile('ambar', 'fa-handshake', 'Ventas (acuerdos)', nf(T.ventas), `${pct(T.ventas_contacto) || '0%'} de los contactos · ${moneyM(T.vr)}`));
+  tiles.push(tile('ambar', 'fa-handshake', 'Ventas (acuerdos)', nf(T.ventas), periodo === 'hoy' && !T.ventas
+    ? 'los acuerdos de hoy aún no llegan al intradía (llegan con atraso)' : `${pct(T.ventas_contacto) || '0%'} de los contactos · ${moneyM(T.vr)}`));
   tiles.push(tile('magenta', 'fa-coins', 'Recaudo', moneyM(T.recaudo), `${nf(T.pagos)} clientes pagaron`));
   return `<div class="ag-hero franja-kpis">${tarjetaAgentes(K)}<div class="ag-tiles">${tiles.join('')}</div></div>${avisoSinEstaq()}`;
 }
@@ -389,25 +446,39 @@ function tablaOperaciones() {
 // --------------------------------------------------------- contactos por hora
 
 function panelHoras() {
-  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-chart-bar"></i> Contactos por hora</h3>
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-chart-area"></i> Contactos por hora</h3>
     <span class="note">${esMes() ? 'Suma del periodo por hora del día' : 'Hora Colombia'} · pasa el mouse para ver cada operación</span></div>
     <div class="ag-chart"><canvas id="g-horas"></canvas></div></div>`;
 }
 
-// Escribe el total encima de cada barra.
-const totalesArriba = {
-  id: 'totalesArriba',
-  afterDatasetsDraw(chart) {
+// Globo con el total sobre cada punto de la curva y un punto sobre el eje (como Email › Respuestas por tiempo).
+// Si los globos no caben (pantalla angosta) queda solo el número.
+const globosHoras = {
+  id: 'globosHoras',
+  afterDatasetsDraw(chart, args, opciones) {
     const meta = chart.getDatasetMeta(1);
     if (!meta || meta.hidden) return;
-    const { ctx } = chart;
+    const { ctx, chartArea } = chart;
+    const color = opciones.color;
+    const datos = chart.data.datasets[1].data;
     ctx.save();
-    ctx.font = '600 11px ' + Chart.defaults.font.family;
-    ctx.fillStyle = CT.C.texto2;
-    ctx.textAlign = 'center';
-    meta.data.forEach((barra, i) => {
-      const v = chart.data.datasets[1].data[i];
-      if (v) ctx.fillText(nf(v), barra.x, barra.y - 6);
+    ctx.font = '700 11px ' + Chart.defaults.font.family;
+    const paso = meta.data.length > 1 ? meta.data[1].x - meta.data[0].x : 999;
+    const radio = Math.max(14, ...datos.map(v => ctx.measureText(nf(v)).width / 2 + 7));
+    const globos = paso >= radio * 2 + 2;
+    meta.data.forEach((pt, i) => {
+      ctx.beginPath(); ctx.fillStyle = color; ctx.arc(pt.x, chartArea.bottom, 3.5, 0, Math.PI * 2); ctx.fill();
+      const v = datos[i];
+      if (!v) return;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      if (!globos) { ctx.fillStyle = CT.C.texto2; ctx.fillText(nf(v), pt.x, pt.y - 10); return; }
+      const y = pt.y - radio - 10;
+      ctx.beginPath(); ctx.strokeStyle = color; ctx.globalAlpha = .5; ctx.setLineDash([2, 3]);
+      ctx.moveTo(pt.x, y + radio); ctx.lineTo(pt.x, pt.y); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.fillStyle = color; ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 8;
+      ctx.arc(pt.x, y, radio, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.fillStyle = '#fff';
+      ctx.fillText(nf(v), pt.x, y);
     });
     ctx.restore();
   },
@@ -423,15 +494,15 @@ function dibujarHoras() {
   const total = hs.map(h => grupos.reduce((s, g) => s + ((D.horas[g][h] || {}).contactos || 0), 0));
   const agentes = hs.map(h => grupos.reduce((s, g) => s + ((D.horas[g][h] || {}).agentes || 0), 0));
   const color = grupo ? (COLORES_GRUPO[grupo] || CT.C.s1) : CT.C.s1;
-  // Barras del color de la operación (o azul Omnic), más claras abajo.
+  // Área del color de la operación (o azul Omnic), más clara abajo.
   const alfa = (hex, x) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${x})`; };
   // El degradado se arma con el área real de la gráfica en cada dibujo (cambia al cambiar el ancho).
   const relleno = c => {
     const a = c.chart.chartArea;
-    if (!a) return alfa(color, .8);
+    if (!a) return alfa(color, .5);
     const g = c.chart.ctx.createLinearGradient(0, a.top, 0, a.bottom);
-    g.addColorStop(0, alfa(color, .95));
-    g.addColorStop(1, alfa(color, .45));
+    g.addColorStop(0, alfa(color, .6));
+    g.addColorStop(1, alfa(color, .08));
     return g;
   };
   const fondo = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || 'white';
@@ -440,13 +511,15 @@ function dibujarHoras() {
       { type: 'line', label: 'Agentes con actividad', data: agentes, borderColor: CT.C.s2, backgroundColor: CT.C.s2,
         borderWidth: 2, pointRadius: 3, pointHoverRadius: 5, pointBackgroundColor: fondo, pointBorderColor: CT.C.s2, pointBorderWidth: 2,
         cubicInterpolationMode: 'monotone', yAxisID: 'y2', order: 0 },
-      { type: 'bar', label: 'Contactos', data: total, backgroundColor: relleno, hoverBackgroundColor: color,
-        borderRadius: 8, borderSkipped: false, maxBarThickness: 46, yAxisID: 'y', order: 1 },
+      { type: 'line', label: 'Contactos', data: total, backgroundColor: relleno, borderColor: alfa(color, .9), borderWidth: 1.5,
+        fill: 'origin', tension: .45, pointRadius: 0, pointHoverRadius: 4, pointHoverBackgroundColor: color,
+        yAxisID: 'y', order: 1 },
     ] },
-    plugins: [totalesArriba],
+    plugins: [globosHoras],
     options: { responsive: true, maintainAspectRatio: false, animation: { duration: 500 },
-      interaction: { mode: 'index', intersect: false }, layout: { padding: { top: 18 } },
+      interaction: { mode: 'index', intersect: false }, layout: { padding: { top: 40, left: 8 } },
       plugins: {
+        globosHoras: { color },
         legend: { position: 'top', align: 'end', labels: { usePointStyle: true, pointStyle: 'circle', boxWidth: 7, boxHeight: 7, padding: 16, font: { size: 11.5 } } },
         tooltip: { padding: 12, cornerRadius: 10, boxPadding: 5, usePointStyle: true, titleFont: { weight: '700' },
           callbacks: {
@@ -456,9 +529,9 @@ function dibujarHoras() {
               return grupo ? [] : ['', ...grupos.map(g => [g, (D.horas[g][hs[i]] || {}).contactos || 0])
                 .filter(([, v]) => v).sort((a, b) => b[1] - a[1]).map(([g, v]) => `  ${g}: ${nf(v)}`)];
             } } } },
-      scales: { x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11 }, color: CT.C.texto2 } },
-        y: { beginAtZero: true, grace: '10%', border: { display: false }, grid: { color: CT.C.rejilla, drawTicks: false },
-             ticks: { callback: v => nf(v), font: { size: 11 }, color: CT.C.gris, padding: 8, maxTicksLimit: 5 } },
+      // Sin eje de contactos: el valor va en cada globo; queda el de agentes a la derecha.
+      scales: { x: { grid: { display: false }, border: { display: true, color: CT.C.rejilla }, ticks: { font: { size: 11, weight: '600' }, color: CT.C.texto2, padding: 8 } },
+        y: { display: false, beginAtZero: true, grace: '25%' },
         y2: { position: 'right', beginAtZero: true, grace: '10%', grid: { display: false }, border: { display: false },
               ticks: { font: { size: 11 }, color: CT.C.s2, padding: 8, maxTicksLimit: 5 } } } },
   });
@@ -468,7 +541,7 @@ function dibujarHoras() {
 
 const ORDEN_ALERTA = { crit: 0, warn: 1, good: 2 };
 function alertaItem(a, conAgente = true) {
-  return `<div class="al-item ${a.nivel}"><span class="dot"></span>
+  return `<div class="al-item ${a.nivel}"${conAgente ? ` data-agente="${esc(a.agente)}" title="Ver a ${esc(a.agente)} en la tabla de agentes"` : ''}><span class="dot"></span>
     <div class="q">${esc(conAgente ? a.titulo : sinNombre(a.agente, a.titulo))}<span>${esc(a.seccion)}</span></div>
     <div class="d">${esc(a.detalle)}</div>
     ${a.que_hacer ? `<div class="h"><i class="fas fa-arrow-right"></i>${esc(a.que_hacer)}</div>` : ''}</div>`;
@@ -548,7 +621,7 @@ function tablaAgentes() {
     const peor = al.some(x => x.nivel === 'crit') ? 'crit' : al.length ? 'warn' : '';
     const abierto = abiertos.has(a.nombre);
     const det = abierto ? `<tr class="ops"><td colspan="${nCols}">${detalleAgente(a, [...al], conEstaq)}</td></tr>` : '';
-    return `<tr class="fila-agente ${a.automatico ? 'auto' : ''}" data-a="${esc(a.nombre)}">
+    return `<tr class="fila-agente ${a.automatico ? 'auto' : ''} ${abierto ? 'abierto' : ''}" data-a="${esc(a.nombre)}">
       <td class="agente"><i class="fas fa-chevron-${abierto ? 'down' : 'right'} note"></i> ${esc(a.nombre)}
         <span class="emp">${esc(a.satelite || '')}${a.automatico ? ' · automático, no se evalúa' : ''}</span></td>
       <td class="izq"><span class="sw" style="background:${COLORES_GRUPO[a.grupo] || CT.C.gris}"></span>${esc(a.grupo)}</td>
@@ -573,7 +646,7 @@ function tablaAgentes() {
   const autos = lista.filter(a => a.automatico).length;
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users"></i> Agentes${grupo ? ' · ' + esc(grupo) : ''} (${nf(lista.length - autos)})</h3>
       <span class="note">${autos ? `+ ${nf(autos)} automático (Portal Clientes, no es una persona) · ` : ''}Clic en un agente para ver su turno, su resultado y sus alertas</span></div>
-    <div class="tbl-wrap alto" style="max-height:640px"><table id="t-agentes"><thead><tr>
+    <div class="tbl-wrap alto" style="max-height:720px"><table id="t-agentes"><thead><tr>
       <th>Agente</th><th class="izq">Operación principal</th><th class="izq">Actividad</th>
       ${conEstaq ? `<th title="Duración del turno en EstaQ (suma de los días). Barra: hablando, chat, pausas y sin actividad">Turno EstaQ</th>
         <th title="(Tiempo total hablado + tiempo en chats) ÷ turno, como EstaQ">Ocupación</th>
@@ -643,30 +716,158 @@ function tablaSinCruce() {
     (x, ab) => `${celdaUsuario(x, ab)}<td class="izq op-mejor">${esc(x.motivo)}</td>${celdasTiempo(x)}<td>${nf(x.llamadas_salida)}</td>`);
 }
 
-const tablasEstaq = () => tablaExcluidos() + tablaSinGestion() + tablaSinCruce();
+// Botón pequeño: cómo cuadran los conectados de EstaQ con la tabla de agentes (sin filtros de
+// operación ni búsqueda).
+function cuadreEstaq() {
+  const E = D.estaq || {}, K = E.kpi;
+  if (!K) return '';
+  const personas = D.agentes.filter(a => !a.automatico);
+  const conEstaq = personas.filter(a => a.estaq).length;
+  const unidos = personas.filter(a => a.estaq).reduce((t, a) => t + a.estaq.usuarios.length, 0);
+  const total = K.kpi_estaq_dia ? K.kpi_estaq_dia.agentes : K.agentes;
+  const n = k => nf((E[k] || []).length);
+  const prueba = total - K.agentes;
+  return `<details class="mini-desp" data-k="cuadre"><summary><i class="fas fa-info-circle"></i> Cómo cuadran los números</summary>
+    <div class="aviso-estaq" style="border-style:solid">
+      De los <b>${nf(total)}</b> que se conectaron a EstaQ, <b>${nf(unidos)}</b> están en la tabla de agentes y los otros
+      <b>${nf(total - unidos)}</b> están en los botones de abajo (${n('con_excluidos')} con operadores excluidos, ${n('sin_gestion')} sin gestión,
+      ${n('sin_cruce')} sin cruzar${prueba > 0 ? `, ${nf(prueba)} de prueba` : ''}).<br>
+      La tabla tiene <b>${nf(personas.length)}</b> agentes: ${nf(conEstaq)} también tienen turno en EstaQ y
+      ${nf(personas.length - conEstaq)} solo tienen gestiones en SalesForce.</div></details>`;
+}
+
+const tablasEstaq = () => cuadreEstaq() + tablaExcluidos() + tablaSinGestion() + tablaSinCruce();
 
 // Recuerda qué desplegables están abiertos para que no se cierren al volver a pintar.
 const desplegados = new Set();
 function recordarDesplegables(raiz) {
-  raiz.querySelectorAll('details.desp[data-k]').forEach(d => {
+  raiz.querySelectorAll('details[data-k]').forEach(d => {
     if (desplegados.has(d.dataset.k)) d.open = true;
     d.addEventListener('toggle', () => { d.open ? desplegados.add(d.dataset.k) : desplegados.delete(d.dataset.k); });
   });
 }
 
+// Ventana "Conclusión": una tarjeta por hallazgo con su cifra grande, el detalle y qué hacer.
+function abrirConclusion() {
+  const L = D.conclusiones || [];
+  const tarjeta = c => `<div class="cc-tarjeta cc-${c.tipo}">
+      <div class="cc-cab"><span class="cc-ico"><i class="fas ${c.icono || 'fa-info-circle'}"></i></span><span class="cc-grupo">${esc(c.grupo)}</span></div>
+      <div class="cc-cifra">${esc(c.cifra)}</div><div class="cc-etiqueta">${esc(c.etiqueta)}</div>
+      ${c.partes ? `<div class="cc-barra">${c.partes.map(p => `<span class="cc-${p.c}" style="width:${Math.max(0, p.v) * 100}%" title="${esc(p.t)}"></span>`).join('')}</div>
+        <div class="cc-ley">${c.partes.map(p => `<span><i class="cc-${p.c}"></i>${esc(p.t)} <b>${nf(p.v * 10, 1)} h</b></span>`).join('')}</div>` : ''}
+      ${c.cifras ? `<div class="cc-cifras">${c.cifras.map(x => `<div><b>${esc(x.v)}</b><span>${esc(x.t)}</span></div>`).join('')}</div>` : ''}
+      ${c.partes ? '' : `<p class="cc-texto">${esc(c.texto)}</p>`}
+      ${c.que_hacer ? `<div class="cc-hacer"><i class="fas fa-arrow-right"></i>${esc(c.que_hacer)}</div>` : ''}</div>`;
+  const v = document.createElement('div');
+  v.className = 'ag-modal';
+  v.innerHTML = `<div class="ag-ventana" role="dialog" aria-modal="true" aria-label="Conclusión">
+      <div class="ag-vcab"><div class="ico"><i class="fas fa-lightbulb"></i></div>
+        <div><div class="tit">Conclusión · ${nf(L.length)} hallazgo${L.length === 1 ? '' : 's'}</div>
+        <div class="sub">${esc(D.desde === D.hasta ? CT.fecha(D.desde) : CT.fecha(D.desde) + ' a ' + CT.fecha(D.hasta))} · ${grupo ? esc(grupo) : 'todas las operaciones'}</div></div>
+        <button type="button" class="btn btn-sm btn-outline-secondary ag-cerrar" aria-label="Cerrar"><i class="fas fa-times"></i></button></div>
+      <div class="ag-vcuerpo"><div class="cc-grid">${L.map(tarjeta).join('')}</div></div></div>`;
+  const cerrar = () => { v.remove(); document.removeEventListener('keydown', esc_); };
+  const esc_ = e => { if (e.key === 'Escape') cerrar(); };
+  v.addEventListener('click', e => { if (e.target === v || e.target.closest('.ag-cerrar')) cerrar(); });
+  document.addEventListener('keydown', esc_);
+  document.body.appendChild(v);
+  v.querySelector('.ag-cerrar').focus();
+}
+
+// Lleva a la fila de un agente en la tabla (alertas y En vivo): quita filtros que lo escondan,
+// abre su detalle y lo resalta.
+function irAgente(nombre) {
+  if (!nombre || !D.agentes.some(a => a.nombre === nombre)) return;
+  const ag = D.agentes.find(a => a.nombre === nombre);
+  if (grupo && ag.grupo !== grupo) { grupo = ''; $('f-grupo').value = ''; }
+  $('f-buscar').value = ''; $('f-alertas').checked = false;
+  abiertos.add(nombre);
+  pintarAgentes();
+  const fila = [...document.querySelectorAll('tr.fila-agente')].find(tr => tr.dataset.a === nombre);
+  if (!fila) return;
+  fila.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  fila.classList.add('resaltado');
+  setTimeout(() => fila.classList.remove('resaltado'), 2500);
+}
+
+// ---------------------------------------------------------------- en vivo
+
+// Estado de cada agente en este momento (EstaQ › Información de Agentes, foto cada 2 min).
+const TONO_ESTADO = { EnPausaExcedido: 't-pausa-exc', EnLineaSinUso2: 't-sin-uso-crit', TurnoExcedido: 't-turno-exc',
+  EnPausa: 't-pausa', EnLineaSinUso: 't-sin-uso', EnLineaRing: 't-ring', EnLinea: 't-linea', offline: 't-off' };
+let filtroVivo = '';
+
+function enVivo() {
+  const V = D.en_vivo;
+  if (periodo !== 'hoy') return '';
+  if (!V) return `<details class="desp vivo" data-k="vivo"><summary><div class="ico"><i class="fas fa-broadcast-tower"></i></div>
+      <div><div class="tit">Ver en vivo</div><div class="sub">Aún no hay foto en vivo de EstaQ (se toma cada 2 min con el aplicativo encendido)</div></div>
+      <i class="fas fa-chevron-down flecha"></i></summary></details>`;
+  const R_ = V.resumen || {}, U = (D.estaq || {}).usuario_agente || {};
+  const conectados = V.agentes.filter(a => a.estado !== 'offline');
+  const estados = [...new Map(V.agentes.map(a => [a.estado, a])).values()].sort((a, b) => a.orden - b.orden);
+  const cuenta = e => V.agentes.filter(a => a.estado === e).length;
+  const pausas = conectados.filter(a => a.pausa);
+  const tipos = {};
+  pausas.forEach(a => { tipos[a.pausa] = tipos[a.pausa] || { n: 0, trabajo: a.pausa_trabajo }; tipos[a.pausa].n++; });
+  const lista = conectados.filter(a => !filtroVivo || a.estado === filtroVivo);
+  const chip = (e, txt, n) => `<button type="button" class="vivo-chip ${TONO_ESTADO[e] || ''} ${filtroVivo === e ? 'activo' : ''}" data-vivo="${e}"><i></i>${esc(txt)}<b>${nf(n)}</b></button>`;
+  const fila = a => {
+    const ag = U[a.usuario];
+    const que = a.pausa ? `${esc(a.pausa)}${a.pausa_trabajo ? '<span class="trabajo">trabajo</span>' : ''}` : esc(a.campana || '–');
+    const tiempo = a.pausa ? `${esc(a.pausa_duracion)} en pausa` : (a.ultima_llamada ? `última llamada hace ${esc(a.ultima_llamada)}` : '–');
+    return `<tr class="${ag ? 'ir-agente' : ''}" ${ag ? `data-ir="${esc(ag)}" title="Ver en la tabla de agentes"` : ''}>
+      <td class="agente">${esc(a.usuario)}<span class="emp">${esc(ag || 'sin cruzar con SalesForce')}</span></td>
+      <td class="izq"><span class="est ${TONO_ESTADO[a.estado] || ''}"><i></i>${esc(a.estado_txt)}</span></td>
+      <td class="izq">${que}</td><td class="izq">${tiempo}</td><td>${esc(a.conectado_desde || '–')}</td><td>${esc(a.hablado_salida || '–')}</td></tr>`;
+  };
+  return `<details class="desp vivo" data-k="vivo"><summary><div class="ico"><i class="fas fa-broadcast-tower"></i></div>
+      <div><div class="tit">Ver en vivo</div><div class="sub">Estado de cada agente en EstaQ · foto de las ${esc(horaDe(V.leido))} (cada 2 min) · clic para ver</div></div>
+      <div class="total"><b>${nf(conectados.length)}</b><small>conectados</small></div><i class="fas fa-chevron-down flecha"></i></summary>
+    <div class="vivo-cuerpo">
+      <div class="vivo-datos">
+        <div class="vivo-dato"><b>${nf(R_.pct_activos)}%</b>activos (${nf(R_.activos)} de ${nf(R_.total)} agentes)</div>
+        <div class="vivo-dato"><b>${nf(R_.pct_pausa)}%</b>en pausa · ${nf(pausas.filter(a => a.pausa_trabajo).length)} de ellas son trabajo (WhatsApp, cargar acuerdo…)</div>
+        ${R_.mayor_pausa ? `<div class="vivo-dato"><b>${esc(R_.mayor_pausa.tiempo)}</b>mayor pausa · ${esc(R_.mayor_pausa.agente)}</div>` : ''}
+        ${R_.mayor_inactividad ? `<div class="vivo-dato"><b>${esc(R_.mayor_inactividad.tiempo)}</b>sin llamadas · ${esc(R_.mayor_inactividad.agente)}</div>` : ''}
+      </div>
+      <div class="vivo-chips">${chip('', 'Todos los conectados', conectados.length)}${estados.filter(e => e.estado !== 'offline')
+        .map(e => chip(e.estado, e.estado_txt, cuenta(e.estado))).join('')}<span class="note" style="align-self:center">${nf(cuenta('offline'))} desconectados</span></div>
+      ${pausas.length ? `<div class="note" style="margin-bottom:10px"><b>Pausas ahora:</b> ${Object.entries(tipos).sort((a, b) => b[1].n - a[1].n)
+        .map(([t, x]) => `${esc(t)} ${nf(x.n)}${x.trabajo ? ' (trabajo)' : ''}`).join(' · ')}</div>` : ''}
+      <div class="tbl-wrap" style="max-height:440px"><table><thead><tr><th>Agente</th><th class="izq">Estado</th>
+        <th class="izq">Campaña o pausa</th><th class="izq">Tiempo</th><th>Conectado hace</th><th>Hablado salida</th></tr></thead>
+        <tbody>${lista.map(fila).join('') || '<tr><td colspan="6" class="izq note">Nadie en este estado.</td></tr>'}</tbody></table></div>
+    </div></details>`;
+}
+
+function activarEnVivo(raiz) {
+  raiz.querySelectorAll('[data-vivo]').forEach(b => b.addEventListener('click', ev => {
+    ev.preventDefault();
+    filtroVivo = b.dataset.vivo;
+    const d = raiz.querySelector('details.vivo');
+    d.outerHTML = enVivo();
+    recordarDesplegables(raiz);
+    activarEnVivo(raiz);
+  }));
+  raiz.querySelectorAll('tr[data-ir]').forEach(tr => tr.addEventListener('click', () => irAgente(tr.dataset.ir)));
+}
+
 // ------------------------------------------------------------------ pintar
 
 function pintar() {
-  $('app').innerHTML = `<div class="page">${kpis()}${panelHallazgos()}${tablaOperaciones()}${panelHoras()}
+  $('app').innerHTML = `<div class="page">${kpis()}<div id="sec-vivo">${enVivo()}</div>${panelHallazgos()}${tablaOperaciones()}${panelHoras()}
     <div id="sec-agentes">${tablaAgentes()}${tablasEstaq()}</div></div>`;
   recordarDesplegables($('app'));
+  activarEnVivo($('sec-vivo'));
+  document.querySelectorAll('.al-item[data-agente]').forEach(el => el.addEventListener('click', () => irAgente(el.dataset.agente)));
   dibujarHoras();
   document.querySelectorAll('tr.op-fila').forEach(tr => tr.addEventListener('click', () => {
     grupo = grupo === tr.dataset.g ? '' : tr.dataset.g;
     $('f-grupo').value = grupo;
     pintar();
   }));
-  if ($('btn-leer-estaq')) $('btn-leer-estaq').addEventListener('click', leerEstaq);
+  if ($('btn-conclusion')) $('btn-conclusion').addEventListener('click', abrirConclusion);
   activarAgentes();
 }
 

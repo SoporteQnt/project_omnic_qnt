@@ -9079,30 +9079,6 @@ def agentes_excel():
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
-@app.route("/api/agentes/leer-estaq", methods=["POST"])
-def agentes_leer_estaq():
-    """Botón "Leer EstaQ": relee ya el informe de agentes de hoy (lo mismo que
-    el job estaq_agentes_hoy). Como mucho una vez por minuto; si EstaQ está en
-    uso (carga, avisos, En vivo) no espera y lo dice."""
-    from modo_prueba import es_copia_prueba
-    import estaq_agentes as _ea
-    if es_copia_prueba():
-        return jsonify({"error": "La copia de prueba no entra a EstaQ."}), 409
-    hoy = datetime.now(COLOMBIA_TZ).date()
-    g = _ea.guardado(hoy.isoformat())
-    if g and g.get("leido"):
-        hace = (datetime.now() - datetime.strptime(g["leido"], "%Y-%m-%d %H:%M:%S")).total_seconds()
-        if hace < 60:
-            return jsonify({"ok": True, "leido": g["leido"], "mensaje": f"Se leyó hace {int(hace)} s; ya está al día."})
-    try:
-        if not _ea.actualizar_hoy(hoy, log=logger.info):
-            return jsonify({"error": "EstaQ está en uso (una carga o revisión en curso). Intenta en un minuto."}), 409
-    except Exception as e:
-        logger.warning(f"Agentes: no se pudo leer EstaQ: {e}")
-        return jsonify({"error": f"No se pudo leer EstaQ: {e}"}), 502
-    return jsonify({"ok": True, "leido": (_ea.guardado(hoy.isoformat()) or {}).get("leido")})
-
-
 # ========== ACUERDOS ==========
 # Ver acuerdos.py: la página lee siempre Temporal.Omnic_Acuerdos y
 # Omnic_Acuerdos_Flujos (pocos MB). "Actualizar datos" las recalcula (~26 GB,

@@ -215,17 +215,117 @@ def descargar(desde: date, hasta: date, hoy: date = None, cliente=None, log=prin
 
 
 def actualizar_hoy(hoy: date, log=print) -> bool:
-    """Relee el informe de hoy (job del aplicativo cada 10 min en horario). Si
-    otra parte del aplicativo está usando EstaQ (carga, avisos, En vivo) se
-    salta el turno: EstaQ deja una sola sesión por usuario."""
-    from services.estaq_service import SESION_UNICA
+    """Relee el informe de hoy y la foto en vivo (job del aplicativo cada 2 min
+    en horario), con la misma sesión. Si otra parte del aplicativo está usando
+    EstaQ (carga, avisos, En vivo) se salta el turno: EstaQ deja una sola sesión
+    por usuario."""
+    from services.estaq_service import EstaqClient, SESION_UNICA
     if not SESION_UNICA.acquire(blocking=False):
         return False
     try:
-        descargar(hoy, hoy, hoy, log=log, candado=False)
+        cliente = EstaqClient()
+        descargar(hoy, hoy, hoy, cliente=cliente, log=log, candado=False)
+        try:
+            datos = leer_en_vivo(cliente)
+            with open(os.path.join(CARPETA, ARCHIVO_EN_VIVO), "w", encoding="utf-8") as fh:
+                json.dump(datos, fh, ensure_ascii=False)
+        except Exception as e:   # la foto en vivo es un extra: no tumba el informe del día
+            log(f"EstaQ en vivo: no se pudo leer ({e})")
         return True
     finally:
         SESION_UNICA.release()
+
+
+# ------------------------------------------------------------- en vivo
+
+# EstaQ › Agentes › Información de Agentes (AgentesInfo.php): la página carga cada
+# 10 s ConfiguracionAgentesAjax.php, que trae el estado de cada agente EN ESTE
+# MOMENTO (solo lectura). Cada fila del "Resumen operativo" lleva, escondida en
+# su onclick VerDetalle(estado, filas), la lista de agentes de ese estado.
+PAGINA_EN_VIVO = "ConfiguracionAgentesAjax.php?user=&detalleAg=2&Area=0&minutos=3"
+ARCHIVO_EN_VIVO = "en_vivo.json"
+ESTADOS_EN_VIVO = {   # clave de EstaQ → (texto, orden, es pausa)
+    "EnPausaExcedido": ("Pausa excedida", 0, True), "EnLineaSinUso2": ("Sin uso crítico", 1, False),
+    "TurnoExcedido": ("Turno excedido", 2, False), "EnPausa": ("En pausa", 3, True),
+    "EnLineaSinUso": ("Sin uso", 4, False), "EnLineaRing": ("Timbrando", 5, False),
+    "EnLinea": ("En línea", 6, False), "offline": ("Desconectado", 9, False),
+}
+# Pausas que son trabajo (no descanso): atender WhatsApp, cargar acuerdos, etc.
+PAUSAS_TRABAJO = ("WHATSAPP", "CARGANDO ACUERDO", "ACTIVIDAD OPERATIVA", "CORPORATIVO", "BACKOFFICE")
+
+
+def es_pausa_trabajo(nombre: str) -> bool:
+    return any(p in _norm(nombre) for p in (_norm(x) for x in PAUSAS_TRABAJO))
+
+
+def parsear_en_vivo(pagina: str) -> dict:
+    """Agentes por estado y el resumen de EstaQ (% activos, mayor pausa…)."""
+    import html as _html
+    # La lista escondida trae solo el número de la campaña; la tabla visible, "número : nombre".
+    nombres_campana = {n: " ".join(t.split()) for n, t in re.findall(r"(?i)>(\d{3,8})</a>\s*:\s*([^<]+)", _html.unescape(pagina))}
+    unicode_ = lambda t: re.sub(r"\\u([0-9a-fA-F]{4})", lambda x: chr(int(x.group(1), 16)), t)
+    agentes = []
+    for m in re.finditer(r'VerDetalle\(&quot;(\w+)&quot;,\s*&quot;(.*?)&quot;,\s*&quot;', pagina, re.S):
+        clave = m.group(1)
+        filas = _html.unescape(m.group(2)).replace('\\"', '"').replace("\\/", "/")
+        texto, orden, pausa = ESTADOS_EN_VIVO.get(clave, (clave, 8, False))
+        for tr in re.split(r"(?i)<tr[^>]*>", filas)[1:]:
+            celdas = [_html.unescape(re.sub(r"<[^>]+>", " ", c)).split() for c in re.split(r"(?i)<td[^>]*>", tr)[1:]]
+            celdas = [unicode_(" ".join(c)) for c in celdas]
+            if not celdas or not celdas[0]:
+                continue
+            celdas += [""] * (7 - len(celdas))
+            a = {"usuario": celdas[0], "extension": celdas[1], "estado": clave, "estado_txt": texto, "orden": orden,
+                 "conectado_desde": celdas[2]}
+            if pausa:
+                a.update({"pausa": celdas[4], "pausa_duracion": celdas[3], "pausa_trabajo": es_pausa_trabajo(celdas[4])})
+            else:
+                camp = celdas[4]
+                num = camp.split(":", 1)[0].strip()
+                a.update({"campana": camp.split(":", 1)[1].strip() if ":" in camp else nombres_campana.get(num, camp),
+                          "ultima_llamada": celdas[5], "hablado_salida": celdas[6]})
+            agentes.append(a)
+    texto = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", pagina[:pagina.find("Listado de agentes")]))
+    resumen = {}
+    for clave, patron in (("pct_activos", r"% activos (\d+)%"), ("activos", r"(\d+) de \d+ agentes"),
+                          ("total", r"\d+ de (\d+) agentes"), ("pct_pausa", r"% en pausa (\d+)%"),
+                          ("alertas", r"Alertas criticas (\d+)"), ("disponibles_sin_uso", r"Disponibles sin uso (\d+)")):
+        x = re.search(patron, texto)
+        if x:
+            resumen[clave] = int(x.group(1))
+    for clave, patron in (("mayor_pausa", r"Mayor pausa ([\d:]+) Agente (\S+)"),
+                          ("mayor_inactividad", r"Mayor inactividad ([\d:]+) Agente (\S+)")):
+        x = re.search(patron, texto)
+        if x:
+            resumen[clave] = {"tiempo": x.group(1), "agente": x.group(2)}
+    agentes = [a for a in agentes if not es_prueba(a["usuario"])]
+    agentes.sort(key=lambda a: (a["orden"], a["usuario"]))
+    return {"agentes": agentes, "resumen": resumen}
+
+
+def leer_en_vivo(cliente) -> dict:
+    """La foto en vivo de EstaQ (cliente ya con sesión: la toma actualizar_hoy)."""
+    from services.estaq_service import decodificar_pagina
+    if not cliente.logged_in:
+        cliente.login()
+    cliente.session.get(cliente._url("AgentesInfo.php"), timeout=60)
+    r = cliente.session.get(cliente._url(f"{PAGINA_EN_VIVO}&t={int(time.time() * 1000)}"), timeout=90,
+                            headers={"Referer": cliente._url("AgentesInfo.php"), "X-Requested-With": "XMLHttpRequest"})
+    datos = parsear_en_vivo(decodificar_pagina(r.content))
+    if not datos["agentes"]:
+        raise ValueError("la página en vivo no trajo agentes (¿sesión cortada?)")
+    datos["leido"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return datos
+
+
+def en_vivo(hoy: date):
+    """Última foto en vivo guardada, si es de hoy."""
+    try:
+        with open(os.path.join(CARPETA, ARCHIVO_EN_VIVO), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return d if str(d.get("leido", "")).startswith(hoy.isoformat()) else None
 
 
 def faltantes(desde: date, hasta: date) -> list:
@@ -367,10 +467,13 @@ METODOS_CRUCE = {
 
 
 def _palabra_igual(x: str, y: str) -> bool:
-    """Misma palabra, o a una le falta solo la última letra (5 letras o más):
+    """Misma palabra, termina en I o en Y, o a una le falta solo la última letra (5 letras o más):
     SalesForce tiene apellidos cortados ("Gutierre" por Gutierrez, "Ramire"
     por Ramirez; validado 27/10/2026 con sus fechas de gestión)."""
     if x == y:
+        return True
+    # Final en I o en Y: "Yuli" (EstaQ) = "Yuly" (SalesForce), Leidi/Leidy (27/10/2026).
+    if len(x) == len(y) >= 4 and x[:-1] == y[:-1] and {x[-1], y[-1]} == {"I", "Y"}:
         return True
     corta, larga = (x, y) if len(x) < len(y) else (y, x)
     return len(corta) >= 5 and len(larga) == len(corta) + 1 and larga.startswith(corta)
@@ -459,7 +562,8 @@ def cruzar(usuarios_estaq, nombres: dict, con_actividad=frozenset(), persona=Non
         nombre, apellido = (partes[0], partes[-1]) if len(partes) >= 2 else ("", "")
 
         def por_usuario(i):
-            return bool(nombre) and any(ps and ps[0] == nombre and apellido in ps[1:] for ps in palabras.get(i, []))
+            return bool(nombre) and any(ps and _palabra_igual(ps[0], nombre) and any(_palabra_igual(apellido, p) for p in ps[1:])
+                                        for ps in palabras.get(i, []))
 
         # 1. Id que guarda EstaQ, validado con el nombre.
         ids = [i for i in reg.get("ids") or [] if i in nombres]
