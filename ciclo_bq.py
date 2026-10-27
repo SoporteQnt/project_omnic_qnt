@@ -360,9 +360,24 @@ def guardar(client, nuevas: list, bases: dict) -> list:
                                             archivo=n["archivo"], orden=range(1, len(df) + 1)))
     if not filas_t:
         return []
-    # Primero los clientes: si falla, no queda una tarea sin base (al revés, la base sola no se ve).
-    _cargar(client, "Clientes", pd.concat(partes, ignore_index=True)[[f.name for f in ESQUEMA_CLIENTES]], ESQUEMA_CLIENTES)
-    _cargar(client, "Tareas", pd.DataFrame(filas_t)[[f.name for f in ESQUEMA_TAREAS]], ESQUEMA_TAREAS)
+    # Las dos cargas van juntas (cada una tarda 3–7 s). Si la de clientes falla y la de tareas no,
+    # se borran esas tareas: no puede quedar una tarea sin base (la base sola no se ve).
+    def cargar(nombre, df, esquema):
+        cfg = bigquery.LoadJobConfig(schema=esquema, write_disposition="WRITE_APPEND")
+        return client.load_table_from_dataframe(df, tabla(nombre), job_config=cfg)
+    j_cli = cargar("Clientes", pd.concat(partes, ignore_index=True)[[f.name for f in ESQUEMA_CLIENTES]], ESQUEMA_CLIENTES)
+    j_tar = cargar("Tareas", pd.DataFrame(filas_t)[[f.name for f in ESQUEMA_TAREAS]], ESQUEMA_TAREAS)
+    try:
+        j_cli.result()
+    except Exception:
+        try:
+            j_tar.result()
+            _consulta(client, f"DELETE FROM `{tabla('Tareas')}` WHERE id IN UNNEST(@ids)",
+                      [bigquery.ArrayQueryParameter("ids", "STRING", [f["id"] for f in filas_t])])
+        except Exception:
+            pass
+        raise
+    j_tar.result()
     _olvidar()
     return [_fila_tarea(f) for f in filas_t]
 

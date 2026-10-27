@@ -206,6 +206,8 @@ g AS (
 ),
 uc AS (SELECT cli, tel FROM g WHERE efectivo AND tel IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY cli ORDER BY f DESC) = 1),
 ob AS (SELECT cli, tobs FROM g WHERE tobs IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY cli ORDER BY f DESC) = 1),
+-- contacto de hoy desde las gestiones (~5 min de atraso): el intradía se actualiza horas después
+gh AS (SELECT DISTINCT cli FROM g WHERE efectivo AND DATE(f) = @hoy),
 c AS (
   SELECT i.Contacto__c AS cli, i.Operado_Por__c AS operador, {grupo} AS grupo,
     uc.tel AS uc, {_tel('i.Telefono_1')} AS t1, {_tel('i.Telefono_2')} AS t2, {_tel('i.Telefono_3')} AS t3,
@@ -220,7 +222,8 @@ c AS (
     (DATE(i.Fecha_Ultimo_contacto, '{TZ}') >= @ini AND UPPER(IFNULL(i.Canal_Ult_Contacto, '')) NOT IN ({_lista(WEB)})) AS contacto_mes,
     (IFNULL(i.Recaudo_Mes_Actual, 0) > 0 OR pm.Contacto__c IS NOT NULL) AS pago_mes,
     (am.Contacto__c IS NOT NULL OR SAFE_CAST(SUBSTR(i.Fecha_Acuerdo_de_Pago__c_1, 1, 10) AS DATE) >= @ini) AS acuerdo_mes,
-    (DATE(i.Fecha_Ultimo_contacto, '{TZ}') = @hoy AND UPPER(IFNULL(i.Canal_Ult_Contacto, '')) NOT IN ({_lista(WEB)})) AS contacto_hoy,
+    (gh.cli IS NOT NULL OR (DATE(i.Fecha_Ultimo_contacto, '{TZ}') = @hoy
+      AND UPPER(IFNULL(i.Canal_Ult_Contacto, '')) NOT IN ({_lista(WEB)}))) AS contacto_hoy,
     p.cli IS NOT NULL AS positivo, ph.cli IS NOT NULL AS pos_hoy
   FROM i
   LEFT JOIN ult_acu ua ON ua.Contacto__c = i.Contacto__c
@@ -230,6 +233,7 @@ c AS (
   LEFT JOIN pos_hoy ph ON ph.cli = i.Contacto__c
   LEFT JOIN uc ON uc.cli = i.Contacto__c
   LEFT JOIN ob ON ob.cli = i.Contacto__c
+  LEFT JOIN gh ON gh.cli = i.Contacto__c
   WHERE {ct.sql_permitido('i.Operado_Por__c')} AND UPPER(IFNULL(i.Operado_Por__c, '')) != 'PAZ_SALVO'
     AND IFNULL(i.Altura_mora, 0) != -99
 ),
@@ -301,10 +305,18 @@ FROM base b LEFT JOIN abiertos a ON a.cli = b.cli GROUP BY 1, 2, 3, 4, 5"""
 
 
 def salen_hoy(client, hoy: date) -> set:
-    """Clientes con contacto efectivo hoy (sin web) o acuerdo de hoy: no vuelven en la tarde."""
+    """Clientes con contacto efectivo hoy (sin web) o acuerdo de hoy: no vuelven en la tarde. Lee
+    también las gestiones (~5 min de atraso) y los acuerdos (~30 min): el intradía va horas atrás."""
     sql = f"""SELECT DISTINCT Contacto__c FROM `{TABLA_INTRADIA}`
 WHERE (DATE(Fecha_Ultimo_contacto, '{TZ}') = @hoy AND UPPER(IFNULL(Canal_Ult_Contacto, '')) NOT IN ({_lista(WEB)}))
-   OR SAFE_CAST(SUBSTR(Fecha_Acuerdo_de_Pago__c_1, 1, 10) AS DATE) = @hoy"""
+   OR SAFE_CAST(SUBSTR(Fecha_Acuerdo_de_Pago__c_1, 1, 10) AS DATE) = @hoy
+UNION DISTINCT
+SELECT DISTINCT ID_ContactoSalesforce FROM `{TABLA_GESTIONES}`
+WHERE ges_fechaGestion >= DATETIME(@hoy) AND IFNULL(ID_ContactoSalesforce, '') != ''
+  AND UPPER(IFNULL(ges_estadoContacto, '')) = 'CLIENTE CONTACTADO' AND UPPER(IFNULL(ges_canal, '')) NOT IN ({_lista(WEB)})
+UNION DISTINCT
+SELECT DISTINCT Contacto__c FROM `{TABLA_ACUERDOS}`
+WHERE DATE(SAFE_CAST(CreatedDate AS TIMESTAMP), '{TZ}') = @hoy AND IFNULL(Contacto__c, '') != ''"""
     job = client.query(sql, job_config=bigquery.QueryJobConfig(
         query_parameters=[bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]))
     return {f[0] for f in job.result()}
@@ -476,6 +488,59 @@ def proponer_tarde(filas: list, hoy: date, ajustes: dict, nc: dict = None) -> li
             props.append(_propuesta(hoy, a, grupo_de[a], f"tarde{k + 1}", toma, "Predictivo", total, total, tel,
                                     nota=_nota_minimo(total), franja="PM"))
     return props
+
+
+# ─── Alertas y prioridad (sin BigQuery) ──────────────────────────────────────
+
+DIAS_VENTA_CRITICO, DIAS_VENTA_AVISO = 1, 3   # días de predictivo que alcanza la base de Venta
+
+
+def dias_venta(filas: list, ajustes: dict) -> dict:
+    """{archivo: (clientes de Venta libres sin calentar, días de predictivo que alcanzan)}: cada
+    día el grupo gasta (AM + PM) × PRED_MAX clientes."""
+    n, _, _ = _conteo(filas, "libre_envio")
+    diario = max(1, int(ajustes.get("capacidad_pred") or 1) + int(ajustes.get("capacidad_tarde") or 0)) * PRED_MAX
+    return {a: (n.get((a, "venta"), 0), n.get((a, "venta"), 0) / diario)
+            for a in sorted({f["archivo"] for f in filas}, key=_orden_archivo)}
+
+
+def priorizar(props: list, filas: list, ajustes: dict) -> list:
+    """Pone prioridad (1 alta · 2 media · 3 baja) y por_que a cada propuesta y devuelve las alertas
+    [{nivel: crit|warn, archivo, titulo, texto}]."""
+    n, _, _ = _conteo(filas, "libre_envio")
+    venta = dias_venta(filas, ajustes)
+    alertas = []
+    for a, (clientes, dias) in venta.items():
+        if dias >= DIAS_VENTA_AVISO:
+            continue
+        fuentes = [(NOMBRES[e], n.get((a, e), 0)) for e in ("sin_contacto", "perdidos", "localizacion") if n.get((a, e))]
+        alertas.append({
+            "nivel": "crit" if dias < DIAS_VENTA_CRITICO else "warn", "archivo": a,
+            "titulo": f"{a}: Venta alcanza para {dias:.1f} día(s) de predictivo".replace(".", ","),
+            "texto": f"{clientes:,} clientes contactados este mes sin acuerdo. Para tener más base de Venta hay que "
+                     f"generar contacto: ".replace(",", ".")
+                     + (", ".join(f"{e} {k:,}".replace(",", ".") for e, k in fuentes) or "no queda base para contactar")
+                     + ". Prioriza el audio de Perdidos/Localización y el predictivo de Sin contacto."})
+    for p in props:
+        a, tipo = p["archivo"], p["tipo"]
+        corta = venta.get(a, (0, 99))[1] < DIAS_VENTA_AVISO
+        if tipo.startswith(("pred", "tarde")):
+            p["prioridad"], p["por_que"] = 1, "El predictivo cuesta aunque no tenga base cargada."
+            if p.get("estado", "Por aprobar") == "Por aprobar" and p["registros"] < PRED_MIN:
+                alertas.append({"nivel": "warn", "archivo": a,
+                                "titulo": f"{a}: predictivo {p['franja']} con {p['registros']:,} clientes".replace(",", "."),
+                                "texto": "Menos de 1.500: el brazo queda con poca carga. Revisa si hay base en otra etapa "
+                                         "o junta el grupo con otro."})
+        elif tipo in ("perdidos", "localizacion"):
+            p["prioridad"], p["por_que"] = ((1, "Genera contacto: la base de Venta de este grupo se está acabando.") if corta
+                                            else (2, "Sus positivos alimentan el predictivo de la tarde."))
+        elif tipo in ("recaudo", "recuperacion"):
+            p["prioridad"], p["por_que"] = 2, ("Acuerdos vigentes sin pago este mes." if tipo == "recaudo"
+                                               else "Acuerdos caídos por vencimiento: nuevo acuerdo.")
+        else:
+            p["prioridad"], p["por_que"] = 3, "Renuentes / no interesados: SMS para calentar, sin predictivo."
+    alertas.sort(key=lambda x: (x["nivel"] != "crit", _orden_archivo(x["archivo"])))
+    return alertas
 
 
 def resumen_etapas(filas: list) -> dict:

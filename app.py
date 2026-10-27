@@ -9120,11 +9120,25 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     return envio, props, tarde, previas, filas
 
 
+_CICLO_APROBAR = _threading.Lock()   # una aprobación a la vez: dos armados juntos podrían repetir clientes
+
+
 def _ciclo_olvidar_conteos(hoy):
+    """Tras aprobar o cancelar: vuelve a contar los clientes libres y a medir en segundo plano
+    (~10 s cada uno); mientras tanto la página sigue con lo que tenía y no espera."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
     import contacto as _ct
-    with _ct._candado:
-        _ct._cache.pop(("ciclo_conteos", hoy.isoformat()), None)
-        _ct._cache.pop(("ciclo_evaluacion", hoy.isoformat()), None)
+
+    def recalcular():
+        try:
+            client = get_bigquery_client()
+            _ct._guardado(("ciclo_conteos", hoy.isoformat()), 600,
+                          lambda: _ci.conteos(client, hoy, _cb.sql_abiertos()), True)
+            _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600, lambda: _cb.evaluacion(client, hoy), True)
+        except Exception:
+            logger.exception("Ciclo de clientes: error recalculando conteos")
+    _threading.Thread(target=recalcular, daemon=True, name="ciclo_recalcular").start()
 
 
 @app.route("/ciclo")
@@ -9141,7 +9155,9 @@ def ciclo_datos():
     except Exception as e:
         logger.exception("Ciclo de clientes: error leyendo BigQuery")
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    alertas = _ci.priorizar(props + tarde, filas, _ciclo_ajustes())
     return jsonify({
+        "alertas": alertas, "dias_venta": {a: round(d, 1) for a, (_, d) in _ci.dias_venta(filas, _ciclo_ajustes()).items()},
         "envio": envio.isoformat(), "hoy": ahora.date().isoformat(), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
         "etapas": list(_ci.ETAPAS.items()), "orden_pred": list(_ci.ORDEN_PRED), "propuestas": props,
         "tarde": tarde, "ventana_tarde": _ci.ventana_tarde(ahora), "bloques": _ci.BLOQUES,
@@ -9184,39 +9200,44 @@ def ciclo_aprobar():
     ahora = datetime.now(COLOMBIA_TZ)
     hoy = ahora.date()
     usuario = registro_logs.usuario_sesion()
-    try:
-        client = get_bigquery_client()
-        # refrescar: otra copia de Omnic pudo aprobar lo mismo hace segundos.
-        _cb.abiertas(client, hoy, refrescar=True)
-        envio, props, tarde, _, _ = _ciclo_propuestas(hoy, ahora=ahora)
-        # Lo de hoy (tarde) se arma primero: un cliente va a una sola tarea y gana la primera.
-        pedidas = sorted((p for p in props + tarde if p["id"] in ids and p["estado"] == "Por aprobar"),
-                         key=lambda p: p["fecha"])
-        if not pedidas:
-            if any(p["id"] in ids and p["estado"] == "Plan" for p in props):
-                return jsonify({"error": f"La tarde se arma el mismo día desde las {_ci.HORA_TARDE:%H:%M}, "
-                                         "con lo que pasó en la mañana."}), 409
-            # Qué pasó con cada una, para que se vea en el aviso y en el log.
-            por_id = {p["id"]: p for p in props + tarde}
-            motivos = [f"{por_id[i]['nombre']} ({por_id[i]['estado'].lower()})" if i in por_id
-                       else f"{i} (ya no está entre las propuestas de hoy)" for i in ids]
-            return jsonify({"error": "No se aprobó: " + "; ".join(motivos)[:600] + ". La página se actualiza."}), 409
-        nc = _ciclo_no_contactados(hoy) if any(p["franja"] == "PM" for p in pedidas) else {}
-        bases = _ci.armar(client, hoy, pedidas, _cb.sql_abiertos(), opciones, nc)
-        llenas = {pid for pid, df in bases.items() if not df.empty}
-        vacias = [p["nombre"] for p in pedidas if p["id"] not in llenas]
-        nuevas = [{"propuesta_id": p["id"], "fecha_envio": datetime.strptime(p["fecha"], "%Y-%m-%d").date(),
-                   "franja": p["franja"], "usuario": usuario, "nombre": p["nombre"][:200], "archivo": p["archivo"],
-                   "grupo": p["grupo"], "etapas": p["etapas"], "estrategia": p["estrategia"][:300], "canal": p["canal"],
-                   "telefono": opciones.get(p["id"], "recomendado")}
-                  for p in pedidas if p["id"] in llenas]
-        hechas = _cb.guardar(client, nuevas, bases)
-        _ciclo_olvidar_conteos(hoy)   # los conteos cuentan los clientes libres: cambiaron
-    except Exception as e:
-        logger.exception("Ciclo de clientes: error armando o guardando bases")
-        return jsonify({"error": f"No se pudieron armar o guardar las bases en BigQuery: {e}"}), 500
+    t0 = time.time()
+    with _CICLO_APROBAR:
+        try:
+            client = get_bigquery_client()
+            # refrescar: otra copia de Omnic pudo aprobar lo mismo hace segundos.
+            _cb.abiertas(client, hoy, refrescar=True)
+            envio, props, tarde, _, _ = _ciclo_propuestas(hoy, ahora=ahora)
+            # Lo de hoy (tarde) se arma primero: un cliente va a una sola tarea y gana la primera.
+            pedidas = sorted((p for p in props + tarde if p["id"] in ids and p["estado"] == "Por aprobar"),
+                             key=lambda p: p["fecha"])
+            if not pedidas:
+                if any(p["id"] in ids and p["estado"] == "Plan" for p in props):
+                    return jsonify({"error": f"La tarde se arma el mismo día desde las {_ci.HORA_TARDE:%H:%M}, "
+                                             "con lo que pasó en la mañana."}), 409
+                # Qué pasó con cada una, para que se vea en el aviso y en el log.
+                por_id = {p["id"]: p for p in props + tarde}
+                motivos = [f"{por_id[i]['nombre']} ({por_id[i]['estado'].lower()})" if i in por_id
+                           else f"{i} (ya no está entre las propuestas de hoy)" for i in ids]
+                return jsonify({"error": "No se aprobó: " + "; ".join(motivos)[:600] + ". La página se actualiza."}), 409
+            nc = _ciclo_no_contactados(hoy) if any(p["franja"] == "PM" for p in pedidas) else {}
+            t1 = time.time()
+            bases = _ci.armar(client, hoy, pedidas, _cb.sql_abiertos(), opciones, nc)
+            t2 = time.time()
+            llenas = {pid for pid, df in bases.items() if not df.empty}
+            vacias = [p["nombre"] for p in pedidas if p["id"] not in llenas]
+            nuevas = [{"propuesta_id": p["id"], "fecha_envio": datetime.strptime(p["fecha"], "%Y-%m-%d").date(),
+                       "franja": p["franja"], "usuario": usuario, "nombre": p["nombre"][:200], "archivo": p["archivo"],
+                       "grupo": p["grupo"], "etapas": p["etapas"], "estrategia": p["estrategia"][:300], "canal": p["canal"],
+                       "telefono": opciones.get(p["id"], "recomendado")}
+                      for p in pedidas if p["id"] in llenas]
+            hechas = _cb.guardar(client, nuevas, bases)
+            tiempos = f"propuestas {t1 - t0:.0f} s, armar {t2 - t1:.0f} s, guardar {time.time() - t2:.0f} s"
+            _ciclo_olvidar_conteos(hoy)   # los conteos cuentan los clientes libres: cambiaron
+        except Exception as e:
+            logger.exception("Ciclo de clientes: error armando o guardando bases")
+            return jsonify({"error": f"No se pudieron armar o guardar las bases en BigQuery: {e}"}), 500
     cuando = ", ".join(sorted({f"{t['franja']} {t['fecha_envio']}" for t in hechas}))
-    log_task(f"🔁 Ciclo de clientes: {len(hechas)} tarea(s) aprobada(s) ({cuando}) por {usuario or 'sin sesión'}")
+    log_task(f"🔁 Ciclo de clientes: {len(hechas)} tarea(s) aprobada(s) ({cuando}) por {usuario or 'sin sesión'} · {tiempos}")
     return jsonify({"aprobadas": hechas, "vacias": vacias})
 
 
