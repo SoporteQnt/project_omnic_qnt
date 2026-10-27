@@ -157,13 +157,29 @@ WHERE fecha_envio = @f AND tarea_id = @id ORDER BY orden, Contacto__c"""
 
 
 def sql_abiertos() -> str:
-    """SELECT de los clientes en tareas abiertas (parámetro @hoy) para ciclo.armar: cli y si está
-    en una tarea PM de hoy (esos no se repiten ni como positivos de la mañana)."""
-    return f"""SELECT c.Contacto__c AS cli, LOGICAL_OR(t.fecha_envio = @hoy AND t.franja = 'PM') AS pm_hoy
+    """CTEs para ciclo.conteos / ciclo.armar (van tras las de ciclo._sql_base: usan g y acu; parámetro
+    @hoy) que terminan en 'abiertos' (cli, pm_hoy, hasta) = clientes en tareas aprobadas de los
+    últimos 7 días. hasta = último día en que una tarea lo bloquea: el envío + 7 días si desde el
+    envío tuvo contacto efectivo (sin web) o acuerdo; si no, el mismo día del envío (al día
+    siguiente vuelve a la fila). pm_hoy = está en una tarea PM de hoy."""
+    return f"""ab_t AS (
+  SELECT DISTINCT c.Contacto__c AS cli, t.fecha_envio AS fe, t.franja
   FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
   WHERE t.estado = 'aprobada' AND t.fecha_envio >= DATE_SUB(@hoy, INTERVAL {ci.DIAS_TAREA_ABIERTA} DAY)
     AND c.fecha_envio >= DATE_SUB(@hoy, INTERVAL {ci.DIAS_TAREA_ABIERTA} DAY)
-  GROUP BY 1"""
+),
+ab_ef AS (
+  SELECT DISTINCT ab_t.cli, ab_t.fe FROM ab_t JOIN g ON g.cli = ab_t.cli AND g.efectivo AND DATE(g.f) >= ab_t.fe
+  UNION DISTINCT
+  SELECT DISTINCT ab_t.cli, ab_t.fe FROM ab_t JOIN acu ON acu.Contacto__c = ab_t.cli
+    AND NOT STARTS_WITH(acu.est, 'ANULADO') AND acu.f >= ab_t.fe
+),
+abiertos AS (
+  SELECT ab_t.cli, LOGICAL_OR(ab_t.fe = @hoy AND ab_t.franja = 'PM') AS pm_hoy,
+    MAX(IF(ab_ef.cli IS NULL, ab_t.fe, DATE_ADD(ab_t.fe, INTERVAL {ci.DIAS_TAREA_ABIERTA} DAY))) AS hasta
+  FROM ab_t LEFT JOIN ab_ef ON ab_ef.cli = ab_t.cli AND ab_ef.fe = ab_t.fe
+  GROUP BY 1
+)"""
 
 
 def no_contactados(client, hoy: date, salen: set) -> dict:
