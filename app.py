@@ -9176,7 +9176,10 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
         p["nombre"] = _ci.nombre_tarea(p)
         p["estado"] = "Aprobada" if t else ("Por aprobar" if p["aprobable"] else "Plan")
         if t:
-            p.update(tarea_id=t["id"], registros=t["registros"], aprobada_por=t["usuario"] or "", telefono=t["telefono"])
+            # Lo que se guardó al aprobar, no la propuesta recalculada (que ya solo ve lo que quedó libre).
+            p.update(tarea_id=t["id"], registros=t["registros"], aprobada_por=t["usuario"] or "", telefono=t["telefono"],
+                     nombre=t["nombre"], etapas=[e for e in t["etapas"] if e], estrategia=t["estrategia"] or "",
+                     nota="", disponible=t["registros"])
     return envio, props, tarde, previas, filas
 
 
