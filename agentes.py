@@ -5,15 +5,25 @@ Fuentes (solo lectura de BigQuery):
   - SalesForce.User_RBK__c: agentes. Guarda historia (varias filas por Id): se
     toma la última por LastModifiedDate. backup_maestras.User_RBK__c es una
     copia de 2021 y no se usa.
-  - SalesForce.Gestion_Oportunidad__c: gestiones y contactos por User_RBK__c
-    (llegan con ~10 min de atraso).
+  - MySql.qnt_GestionOportunidad (copia de SalesForce.Gestion_Oportunidad__c,
+    iguales en un día cerrado pero casi en vivo; la de SalesForce llega con
+    horas de atraso): gestiones y contactos por ges_userRbk. El recaudo sigue
+    buscando la última gestión en Gestion_Oportunidad__c (180 días atrás).
   - SalesForce.Campanas_Marcador: llamadas que el marcador (EstaQ) pasó a un
     agente (user_RBK), con Tiempo_Hablado en segundos y quién colgó. Solo trae
     agente en Predictivo y Cola; los agentes de marcación manual no tienen
     tiempo hablado. Tarda ~30 min en aparecer.
   - Campanas.Campanas_intradia: operación del cliente (Operado_Por__c), ventas
     (acuerdos: Fecha_Acuerdo_de_Pago__c_1 en el periodo, agente =
-    Agente_Call__c_1) y recaudo. Los pagos llegan hasta el día anterior.
+    Agente_Call__c_1) y recaudo. Los pagos llegan hasta el día anterior. El
+    rango Desde–Hasta se parte por mes: un mes cerrado se lee de su foto de
+    cierre Tablas_Mensuales.Campanas_intradia_AAAA_MM y el mes actual del
+    intradía de hoy (segmentos()).
+  - EstaQ "Hora de Conexion y Desconexion" (estaq_agentes.py, días guardados en
+    cache/estaq_agentes; aquí no se entra a EstaQ): turno, pausas, hablado,
+    chats, tiempo muerto y % de ocupación por usuario EstaQ, cruzado con
+    User_RBK__c por nombre (Name, Nombres__c + Apellidos__c y Agente de
+    Campanas_Marcador). Se guarda todo 2026 (job estaq_agentes_historia).
 
 Reglas (decididas con el usuario el 2026-10-14):
   - Operación = la del cliente gestionado (Operado_Por__c del intradía,
@@ -34,6 +44,8 @@ Sin Flask: el cliente de BigQuery llega como parámetro; analizar() no usa
 BigQuery (recibe las filas) para poder probarlo.
 """
 
+import os
+import re
 import threading
 import time
 import unicodedata
@@ -41,11 +53,13 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
 import contacto as ct
+import estaq_agentes as ea
 
 P = ct.P
 TZ = ct.TZ
 
-PERIODOS = {"hoy": "Hoy", "ayer": "Ayer", "mes": "Mes en curso"}
+# Rango Desde–Hasta: como mucho estos días (las consultas crecen con el rango).
+MAX_DIAS = 92
 
 # Usuarios que no son personas (nombre normalizado): no se evalúan ni se
 # comparan, pero su recaudo y sus contactos se muestran aparte.
@@ -55,8 +69,8 @@ USUARIOS_AUTOMATICOS = ("PORTAL CLIENTES",)
 # en el periodo: ventas por contacto pide contactos; contactos por hora, horas
 # activas. Con pocos contactos 0 ventas es ruido, no mal desempeño.
 MINIMOS = {
-    "ventas_contacto": ("contactos", {"hoy": 20, "ayer": 20, "mes": 60}),
-    "contactos_hora": ("horas", {"hoy": 1, "ayer": 3, "mes": 15}),
+    "ventas_contacto": ("contactos", {"hoy": 20, "ayer": 20, "semana": 40, "mes": 60}),
+    "contactos_hora": ("horas", {"hoy": 1, "ayer": 3, "semana": 8, "mes": 15}),
 }
 MIN_HORAS = 1.0  # por debajo no se calculan tasas por hora
 # Semáforo contra el mejor de la operación (fracción del valor del mejor).
@@ -77,6 +91,10 @@ FRACCION_GESTIONES = 0.5
 MINUTOS_INACTIVO = 40
 HORARIO = (8, 18)  # horas en las que se espera actividad
 
+# Tiempos de EstaQ: para entrar en "lo mejor" y en las alertas de tiempo el
+# agente necesita este turno (horas) en el periodo.
+MIN_TURNO_HORAS = {"hoy": 1, "ayer": 3, "semana": 10, "mes": 20}
+
 DIAS_GESTION_RECAUDO = 180
 CACHE_SEGUNDOS = 300
 CACHE_USUARIOS_SEGUNDOS = 6 * 3600
@@ -87,13 +105,41 @@ _candado = threading.Lock()
 
 # ---------------------------------------------------------------- utilidades
 
-def rango(periodo: str, hoy: date) -> tuple:
-    """(desde, hasta_excl) del periodo."""
-    if periodo == "ayer":
-        return hoy - timedelta(days=1), hoy
-    if periodo == "mes":
-        return hoy.replace(day=1), hoy + timedelta(days=1)
-    return hoy, hoy + timedelta(days=1)
+def clase_rango(desde: date, hasta_excl: date, hoy: date) -> str:
+    """Tipo de rango para los mínimos de volumen: hoy, ayer (un día pasado),
+    semana (hasta 10 días) o mes."""
+    dias = (hasta_excl - desde).days
+    if dias <= 1:
+        return "hoy" if desde == hoy else "ayer"
+    return "semana" if dias <= 10 else "mes"
+
+
+def validar_rango(desde: date, hasta: date, hoy: date) -> tuple:
+    """(desde, hasta_excl) con hasta ≤ hoy y como mucho MAX_DIAS días."""
+    hasta = min(hasta, hoy)
+    if desde > hasta:
+        raise ValueError("La fecha Desde es posterior a Hasta.")
+    if (hasta - desde).days + 1 > MAX_DIAS:
+        raise ValueError(f"El rango puede tener como mucho {MAX_DIAS} días.")
+    return desde, hasta + timedelta(days=1)
+
+
+def segmentos(desde: date, hasta_excl: date, hoy: date) -> list:
+    """El rango partido por mes: tabla del intradía de ese mes (foto de cierre
+    o la de hoy), sus fechas y si cubre el mes entero hasta hoy (entonces el
+    recaudo es Recaudo_Mes_Actual; si no, Valor_ultimo_pago del rango)."""
+    out, d = [], desde
+    while d < hasta_excl:
+        primero = d.replace(day=1)
+        siguiente = date(primero.year + primero.month // 12, primero.month % 12 + 1, 1)
+        h = min(siguiente, hasta_excl)
+        actual = (primero.year, primero.month) == (hoy.year, hoy.month)
+        tabla = (f"{P}.Campanas.Campanas_intradia" if actual
+                 else f"{P}.Tablas_Mensuales.Campanas_intradia_{primero:%Y_%m}")
+        out.append({"tabla": tabla, "d": d, "h": h,
+                    "mes_completo": d == primero and h == min(siguiente, hoy + timedelta(days=1))})
+        d = h
+    return out
 
 
 def normalizar_nombre(nombre) -> str:
@@ -118,25 +164,68 @@ def _nivel(fraccion) -> str:
 # ---------------------------------------------------------------------- SQL
 
 def sql_usuarios() -> str:
+    """Última versión de cada Id; "nombres" junta los nombres de TODAS sus
+    versiones (para el cruce con EstaQ: Johana Lorena Ordonez se llamó antes
+    Johana Lorena Palacios Ordonez y EstaQ la tiene como Lorena.Palacios)."""
     return f"""
-SELECT Id, Name, Satelite__c, EstaActivo__c
-FROM `{P}.SalesForce.User_RBK__c`
-WHERE Id IS NOT NULL
-QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC) = 1"""
+WITH historia AS (
+  SELECT Id, STRING_AGG(DISTINCT TRIM(n), ' | ') AS nombres
+  FROM `{P}.SalesForce.User_RBK__c`,
+       UNNEST([Name, CONCAT(IFNULL(Nombres__c, ''), ' ', IFNULL(Apellidos__c, ''))]) AS n
+  WHERE Id IS NOT NULL AND TRIM(IFNULL(n, '')) != ''
+  GROUP BY Id
+)
+SELECT u.Id, u.Name, u.Satelite__c, u.EstaActivo__c, h.nombres
+FROM `{P}.SalesForce.User_RBK__c` u
+LEFT JOIN historia h USING (Id)
+WHERE u.Id IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (PARTITION BY u.Id ORDER BY u.LastModifiedDate DESC) = 1"""
 
 
-def _sql_eventos(desde: date, hasta_excl: date) -> str:
+def sql_nombres_marcador(desde: date, hasta_excl: date) -> str:
+    """Nombre completo con que el marcador muestra a cada agente (para el cruce con EstaQ)."""
+    return f"""
+SELECT DISTINCT user_RBK AS id, Agente AS nombre
+FROM `{P}.SalesForce.Campanas_Marcador`
+WHERE Fecha >= DATE '{desde.isoformat()}' AND Fecha < DATE '{hasta_excl.isoformat()}'
+  AND IFNULL(user_RBK, '') != '' AND IFNULL(Agente, '') != ''"""
+
+
+def sql_registro_estaq(desde: date, hasta_excl: date) -> str:
+    """Nombre completo e Id de SalesForce que EstaQ guarda de cada usuario (sus
+    eventos de pausas, llamadas y chats llegan a BigQuery con esos datos): los
+    del rango y los de los 90 días anteriores (para cuando el rango aún no
+    tiene eventos, como hoy temprano)."""
+    d, h = desde.isoformat(), hasta_excl.isoformat()
+    antes = (desde - timedelta(days=90)).isoformat()
+    return f"""
+SELECT agente,
+       ARRAY_AGG(DISTINCT IF(fecha_reporte >= '{d}', TRIM(nombre_agente), NULL) IGNORE NULLS) AS nombres,
+       ARRAY_AGG(DISTINCT IF(fecha_reporte >= '{d}', NULLIF(TRIM(user_rbk__c), ''), NULL) IGNORE NULLS) AS ids,
+       ARRAY_AGG(DISTINCT TRIM(nombre_agente) IGNORE NULLS) AS nombres_90,
+       ARRAY_AGG(DISTINCT NULLIF(TRIM(user_rbk__c), '') IGNORE NULLS) AS ids_90
+FROM `{P}.Tablas_Reporteria.Agentes_pausas`
+WHERE fecha_reporte >= '{antes}' AND fecha_reporte < '{h}'
+  AND IFNULL(agente, '') != ''
+GROUP BY 1"""
+
+
+def _sql_eventos(desde: date, hasta_excl: date, intradia: str) -> str:
     """Gestiones y llamadas del marcador del periodo, una fila por evento."""
     d, h = desde.isoformat(), hasta_excl.isoformat()
     return f"""
 eventos AS (
-  SELECT 'g' AS f, g.User_RBK__c AS id, g.Contacto__c, DATE(g.Fecha_Gestion__c, '{TZ}') AS dia,
-         DATETIME(g.Fecha_Gestion__c, '{TZ}') AS t, {ct.sql_contactado('g.Estado_Contacto__c')} AS contactado,
+  -- Gestiones de la copia MySQL de Gestion_Oportunidad__c: mismos datos (26/10/2026: 83 agentes,
+  -- 16.159 gestiones y 1.422 contactos iguales agente por agente) pero casi en vivo; la de
+  -- SalesForce llega con horas de atraso (27/10 a las 8:30 traía 6 agentes contra 34).
+  -- ges_fechaGestion ya está en hora Colombia.
+  SELECT 'g' AS f, g.ges_userRbk AS id, g.ID_ContactoSalesforce AS Contacto__c, DATE(g.ges_fechaGestion) AS dia,
+         g.ges_fechaGestion AS t, {ct.sql_contactado('g.ges_estadoContacto')} AS contactado,
          CAST(NULL AS INT64) AS seg, CAST(NULL AS STRING) AS cuelgue
-  FROM `{P}.SalesForce.Gestion_Oportunidad__c` g
-  WHERE g.Fecha_Gestion__c >= TIMESTAMP('{d}', '{TZ}') AND g.Fecha_Gestion__c < TIMESTAMP('{h}', '{TZ}')
-    AND g.Fecha_Gestion__c <= CURRENT_TIMESTAMP()
-    AND g.User_RBK__c IS NOT NULL
+  FROM `{P}.MySql.qnt_GestionOportunidad` g
+  WHERE g.ges_fechaGestion >= DATETIME '{d} 00:00:00' AND g.ges_fechaGestion < DATETIME '{h} 00:00:00'
+    AND g.ges_fechaGestion <= CURRENT_DATETIME('{TZ}')
+    AND IFNULL(g.ges_userRbk, '') != ''
   UNION ALL
   SELECT 'm', m.user_RBK, m.Info1, m.Fecha,
          SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', m.Fecha_Llamada), FALSE,
@@ -146,45 +235,51 @@ eventos AS (
 ),
 clientes AS (
   SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
-  FROM `{P}.Campanas.Campanas_intradia` WHERE Contacto__c IS NOT NULL GROUP BY 1
+  FROM `{intradia}` WHERE Contacto__c IS NOT NULL GROUP BY 1
 )"""
 
 
-def sql_metricas(periodo: str, desde: date, hasta_excl: date) -> str:
-    """Una fila por agente (Id) × operación del cliente con todas las cifras."""
-    d, h = desde.isoformat(), hasta_excl.isoformat()
-    if periodo == "mes":
-        pago = "Recaudo_Mes_Actual"
-        filtro_pago = (f"IFNULL(Recaudo_Mes_Actual, 0) > 0 AND SUBSTR(Fecha_Ultimo_Pago, 1, 10) >= '{d}'")
-    else:
-        pago = "Valor_ultimo_pago"
-        filtro_pago = (f"IFNULL(Valor_ultimo_pago, 0) > 0 AND SUBSTR(Fecha_Ultimo_Pago, 1, 10) >= '{d}' "
-                       f"AND SUBSTR(Fecha_Ultimo_Pago, 1, 10) < '{h}'")
-    return f"""
-WITH {_sql_eventos(desde, hasta_excl)},
-ventas AS (
+def sql_metricas(segs: list, desde: date, hasta_excl: date) -> str:
+    """Una fila por agente (Id) × operación del cliente con todas las cifras.
+    Ventas y pagos salen del intradía de cada mes del rango (segmentos)."""
+    intradia = segs[-1]["tabla"]   # operación del cliente: la del mes más reciente del rango
+    ventas, pagos = [], []
+    for i, g in enumerate(segs):
+        d, h = g["d"].isoformat(), g["h"].isoformat()
+        ventas.append(f"""
   SELECT Agente_Call__c_1 AS id, Contacto__c, MAX(IFNULL(Vr_Total_Acuerdo__c_1, 0)) AS vr
-  FROM `{P}.Campanas.Campanas_intradia`
+  FROM `{g['tabla']}`
   WHERE Agente_Call__c_1 IS NOT NULL
     AND SUBSTR(Fecha_Acuerdo_de_Pago__c_1, 1, 10) >= '{d}' AND SUBSTR(Fecha_Acuerdo_de_Pago__c_1, 1, 10) < '{h}'
-  GROUP BY 1, 2
+  GROUP BY 1, 2""")
+        if g["mes_completo"]:
+            pago = "Recaudo_Mes_Actual"
+            filtro = f"IFNULL(Recaudo_Mes_Actual, 0) > 0 AND SUBSTR(Fecha_Ultimo_Pago, 1, 10) >= '{d}'"
+        else:
+            pago = "Valor_ultimo_pago"
+            filtro = (f"IFNULL(Valor_ultimo_pago, 0) > 0 AND SUBSTR(Fecha_Ultimo_Pago, 1, 10) >= '{d}' "
+                      f"AND SUBSTR(Fecha_Ultimo_Pago, 1, 10) < '{h}'")
+        pagos.append(f"""
+  SELECT {i} AS s, Contacto__c, MAX({pago}) AS valor, MAX(SAFE.PARSE_DATE('%Y-%m-%d', SUBSTR(Fecha_Ultimo_Pago, 1, 10))) AS fp
+  FROM `{g['tabla']}`
+  WHERE {filtro}
+  GROUP BY 1, 2""")
+    return f"""
+WITH {_sql_eventos(desde, hasta_excl, intradia)},
+ventas AS ({' UNION ALL '.join(ventas)}
 ),
-pagos AS (
-  SELECT Contacto__c, MAX({pago}) AS valor, MAX(SAFE.PARSE_DATE('%Y-%m-%d', SUBSTR(Fecha_Ultimo_Pago, 1, 10))) AS fp
-  FROM `{P}.Campanas.Campanas_intradia`
-  WHERE {filtro_pago}
-  GROUP BY 1
+pagos AS ({' UNION ALL '.join(pagos)}
 ),
 -- Recaudo: al agente de la última gestión del cliente hasta el día del pago.
 recaudo AS (
-  SELECT p.Contacto__c, ANY_VALUE(p.valor) AS valor,
+  SELECT p.s, p.Contacto__c, ANY_VALUE(p.valor) AS valor,
          ARRAY_AGG(g.User_RBK__c IGNORE NULLS ORDER BY g.Fecha_Gestion__c DESC LIMIT 1)[SAFE_OFFSET(0)] AS id
   FROM pagos p
   LEFT JOIN `{P}.SalesForce.Gestion_Oportunidad__c` g
     ON g.Contacto__c = p.Contacto__c AND g.User_RBK__c IS NOT NULL
    AND g.Fecha_Gestion__c < TIMESTAMP(DATE_ADD(p.fp, INTERVAL 1 DAY), '{TZ}')
    AND g.Fecha_Gestion__c >= TIMESTAMP(DATE_SUB(p.fp, INTERVAL {DIAS_GESTION_RECAUDO} DAY), '{TZ}')
-  GROUP BY 1
+  GROUP BY 1, 2
 ),
 filas AS (
   SELECT id, Contacto__c,
@@ -210,20 +305,35 @@ WHERE {ct.sql_permitido('c.Operado_Por__c')}
 GROUP BY 1, 2, 3"""
 
 
-def sql_jornadas(desde: date, hasta_excl: date) -> str:
+def sql_jornadas(desde: date, hasta_excl: date, intradia: str) -> str:
     """Primera y última actividad de cada agente por día y fuente (g = gestión,
     m = marcador)."""
     return f"""
-WITH {_sql_eventos(desde, hasta_excl)}
+WITH {_sql_eventos(desde, hasta_excl, intradia)}
 SELECT id, CAST(dia AS STRING) AS dia, f, CAST(MIN(t) AS STRING) AS ini, CAST(MAX(t) AS STRING) AS fin
 FROM eventos WHERE t IS NOT NULL
 GROUP BY 1, 2, 3"""
 
 
-def sql_horas(desde: date, hasta_excl: date) -> str:
+def sql_excluidos(desde: date, hasta_excl: date, intradia: str) -> str:
+    """Por agente: gestiones y llamadas del rango con clientes de operadores
+    excluidos (contacto.sql_permitido) y los operadores más frecuentes. Sirve
+    para separar a quien solo trabaja esos operadores (p. ej. MORACERO) de quien
+    de verdad no tiene usuario o actividad en SalesForce."""
+    return f"""
+WITH {_sql_eventos(desde, hasta_excl, intradia)}
+SELECT e.id, COUNTIF(e.f = 'g') AS gestiones, COUNTIF(e.f = 'm') AS llamadas,
+       APPROX_TOP_COUNT(IFNULL(c.Operado_Por__c, ''), 3) AS operadores
+FROM eventos e
+LEFT JOIN clientes c ON c.Contacto__c = e.Contacto__c
+WHERE NOT ({ct.sql_permitido('c.Operado_Por__c')})
+GROUP BY 1"""
+
+
+def sql_horas(desde: date, hasta_excl: date, intradia: str) -> str:
     """Por operación y hora del día: contactos, atendidas y agentes con actividad."""
     return f"""
-WITH {_sql_eventos(desde, hasta_excl)}
+WITH {_sql_eventos(desde, hasta_excl, intradia)}
 SELECT {ct.sql_grupo('c.Operado_Por__c')} AS g, EXTRACT(HOUR FROM e.t) AS h,
        COUNT(DISTINCT IF(e.f = 'g' AND e.contactado, CONCAT(e.Contacto__c, '|', e.id, '|', CAST(e.dia AS STRING)), NULL)) AS contactos,
        COUNTIF(e.f = 'm') AS atendidas, COUNT(DISTINCT e.id) AS agentes
@@ -239,6 +349,10 @@ def _filas(client, sql: str) -> list:
     return [dict(r.items()) for r in client.query(sql).result()]
 
 
+def fn_registro(filas: list) -> list:
+    return [r for r in filas if r.get("agente")]
+
+
 def _guardado(clave, ttl, calcular, refrescar=False):
     with _candado:
         hit = _cache.get(clave)
@@ -251,26 +365,57 @@ def _guardado(clave, ttl, calcular, refrescar=False):
 
 
 def usuarios(client, refrescar=False) -> dict:
-    """Id → {nombre, satelite, activo}."""
+    """Id → {nombre, satelite, activo, nombres (de todas sus versiones, separados por " | ")}."""
     def calcular():
         return {r["Id"]: {"nombre": " ".join(str(r["Name"] or r["Id"]).split()),
-                          "satelite": r["Satelite__c"] or "", "activo": bool(r["EstaActivo__c"])}
+                          "satelite": r["Satelite__c"] or "", "activo": bool(r["EstaActivo__c"]),
+                          "nombres": str(r["nombres"] or "")}
                 for r in _filas(client, sql_usuarios())}
     return _guardado("usuarios", CACHE_USUARIOS_SEGUNDOS, calcular, refrescar)
 
 
-def leer(client, periodo: str, hoy: date, refrescar=False) -> dict:
-    """Las tres consultas del periodo (en paralelo) y los usuarios."""
-    desde, hasta = rango(periodo, hoy)
+def ultimas_gestiones(client, hoy: date, refrescar=False) -> dict:
+    """Id → fecha de su última gestión del año (para la tabla "Sin gestión")."""
+    def calcular():
+        sql = f"""
+SELECT ges_userRbk AS id, CAST(MAX(DATE(ges_fechaGestion)) AS STRING) AS ultima
+FROM `{P}.MySql.qnt_GestionOportunidad`
+WHERE ges_fechaGestion >= DATETIME '{hoy.year}-01-01 00:00:00' AND IFNULL(ges_userRbk, '') != ''
+GROUP BY 1"""
+        return {r["id"]: r["ultima"] for r in _filas(client, sql)}
+    return _guardado(("ultimas", hoy.year), CACHE_USUARIOS_SEGUNDOS, calcular, refrescar)
+
+
+def leer(client, desde: date, hasta_excl: date, hoy: date, refrescar=False) -> dict:
+    """Las consultas del rango (en paralelo), los usuarios y los días de EstaQ
+    guardados (estos se leen del disco en cada llamada: no van a BigQuery)."""
+    segs = segmentos(desde, hasta_excl, hoy)
+    intradia = segs[-1]["tabla"]
+    # Un rango que termina antes de ayer ya no cambia (los pagos llegan hasta ayer): 6 h.
+    ttl = CACHE_USUARIOS_SEGUNDOS if hasta_excl < hoy else CACHE_SEGUNDOS
 
     def calcular():
-        with ThreadPoolExecutor(max_workers=4) as ex:
+        with ThreadPoolExecutor(max_workers=7) as ex:
             fu = ex.submit(usuarios, client, refrescar)
-            fm = ex.submit(_filas, client, sql_metricas(periodo, desde, hasta))
-            fj = ex.submit(_filas, client, sql_jornadas(desde, hasta))
-            fh = ex.submit(_filas, client, sql_horas(desde, hasta))
-            return {"usuarios": fu.result(), "metricas": fm.result(), "jornadas": fj.result(), "horas": fh.result()}
-    return _guardado(("periodo", periodo, hoy.isoformat()), CACHE_SEGUNDOS, calcular, refrescar)
+            fm = ex.submit(_filas, client, sql_metricas(segs, desde, hasta_excl))
+            fj = ex.submit(_filas, client, sql_jornadas(desde, hasta_excl, intradia))
+            fh = ex.submit(_filas, client, sql_horas(desde, hasta_excl, intradia))
+            fn = ex.submit(_filas, client, sql_nombres_marcador(desde, hasta_excl))
+            fr = ex.submit(_filas, client, sql_registro_estaq(desde, hasta_excl))
+            fx = ex.submit(_filas, client, sql_excluidos(desde, hasta_excl, intradia))
+            return {"usuarios": fu.result(), "metricas": fm.result(), "jornadas": fj.result(), "horas": fh.result(),
+                    "nombres_marcador": fn.result(),
+                    "excluidos": {r["id"]: {"gestiones": r["gestiones"], "llamadas": r["llamadas"],
+                                            "operadores": [o["value"] for o in r["operadores"] if o["value"]]}
+                                  for r in fx.result() if r["id"]},
+                    "registro_estaq": {r["agente"]: {"nombres": list(r["nombres"] or []), "ids": list(r["ids"] or []),
+                                                     "nombres_90": list(r["nombres_90"] or []),
+                                                     "ids_90": list(r["ids_90"] or [])}
+                                       for r in fn_registro(fr.result())}}
+    d = dict(_guardado(("rango", desde.isoformat(), hasta_excl.isoformat(), hoy.isoformat()), ttl, calcular, refrescar))
+    d["estaq"] = ea.dias_guardados(desde, hasta_excl)
+    d["ultimas_gestiones"] = ultimas_gestiones(client, hoy, refrescar)
+    return d
 
 
 # ------------------------------------------------------------------ análisis
@@ -334,11 +479,213 @@ def minutos_sin_actividad(por_fuente: dict, fresca: dict, ahora: datetime):
     return min(mins) if mins else None
 
 
+_SUMAS_ESTAQ = tuple(k + "_seg" for k in ea.TIEMPOS) + tuple(k + "_n" for k in ea.CONTEOS) + ("ocupado_seg",)
+
+
+def estaq_salida(e: dict) -> dict:
+    """Tiempos de EstaQ de un agente (o grupo) con nombres cortos para la página."""
+    conectado = max(0, e["duracion_turno_seg"] - e["duracion_pausas_seg"])
+    t = ea.tasas(e)
+    return {
+        "usuarios": sorted(e.get("usuarios", [])), "dias": e["dias"],
+        "turno_seg": e["duracion_turno_seg"], "pausas_seg": e["duracion_pausas_seg"], "conectado_seg": conectado,
+        "hablado_seg": e["hablado_total_seg"], "salida_seg": e["tiempo_salida_seg"], "cola_seg": e["hablado_cola_seg"],
+        "chat_seg": e["tiempo_chat_seg"], "muerto_seg": e["tiempo_muerto_seg"], "ocupado_seg": e["ocupado_seg"],
+        "llamadas_salida": e["llamadas_salida_n"], "ans": e["ans_n"], "llamadas_cola": e["llamadas_cola_n"],
+        "chats": e["chats_n"], "ocupacion": t["ocupacion"], "pct_muerto": t["pct_muerto"],
+        "pct_pausas": t["pct_pausas"],
+    }
+
+
+def _hms(seg) -> str:
+    seg = int(seg or 0)
+    return f"{seg // 3600} h {seg % 3600 // 60:02d} min"
+
+
+def _pct(v, d=0) -> str:
+    return f"{v * 100:.{d}f}%".replace(".", ",") if v is not None else "–"
+
+
+def _miles(v) -> str:
+    return f"{v:,.0f}".replace(",", ".")
+
+
+def _plata(v) -> str:
+    return f"${v / 1e6:,.1f} M".replace(",", "#").replace(".", ",").replace("#", ".") if v >= 1e6 else f"${_miles(v)}"
+
+
+def hallazgos(lista: list, resumen: list, kpi_estaq, sin_cruce: list, periodo: str) -> dict:
+    """Lo mejor del periodo y qué mejorar, con las cifras de la página (nada
+    estimado salvo lo que se dice como cálculo). Cada uno: que (qué mide),
+    nombre (agente u operación), clase (operación), valor (cifra grande),
+    detalle y que_hacer."""
+    clase = periodo
+    personas = [a for a in lista if not a["automatico"]]
+    min_turno = MIN_TURNO_HORAS[clase] * 3600
+    con_t = [a for a in personas if a["estaq"] and a["estaq"]["turno_seg"] >= min_turno]
+    mejor, mejorar = [], []
+
+    def top(xs, clave_):
+        xs = [a for a in xs if clave_(a) is not None]
+        return max(xs, key=clave_) if xs else None
+
+    def item(que, nombre, valor, detalle, clase_="", que_hacer=""):
+        return {"que": que, "nombre": nombre, "clase": clase_, "valor": valor, "detalle": detalle,
+                "que_hacer": que_hacer, "agente": nombre}
+
+    a = top([a for a in personas if a["ventas"]], lambda a: (a["ventas"], a["vr"]))
+    if a:
+        mejor.append(item("Más ventas", a["nombre"], f"{a['ventas']} acuerdos",
+                          f"{_plata(a['vr'])} en acuerdos.", a["grupo"]))
+    a = top([a for a in personas if a["elegible"]["ventas_contacto"] and a["ventas"]], lambda a: a["ventas_contacto"])
+    if a:
+        mejor.append(item("Mejor cierre", a["nombre"], _pct(a["ventas_contacto"], 1),
+                          f"{a['ventas']} ventas de {a['contactos']} clientes contactados.", a["grupo"],
+                          "Usar sus llamadas como ejemplo de cierre para el resto del equipo."))
+    a = top(con_t, lambda a: a["contactos_hora_conectada"])
+    if a:
+        mejor.append(item("Más contactos por hora", a["nombre"], f"{a['contactos_hora_conectada']:.1f} / h".replace(".", ","),
+                          f"{a['contactos']} contactos en {_hms(a['estaq']['conectado_seg'])} conectado (sin pausas).",
+                          a["grupo"]))
+    a = top(con_t, lambda a: a["estaq"]["ocupacion"])
+    if a:
+        e = a["estaq"]
+        mejor.append(item("Mayor ocupación", a["nombre"], _pct(e["ocupacion"]),
+                          f"{_hms(e['hablado_seg'] + e['chat_seg'])} hablando o en chat de {_hms(e['turno_seg'])} de turno.",
+                          a["grupo"]))
+    a = top([a for a in personas if a["recaudo"]], lambda a: a["recaudo"])
+    if a:
+        mejor.append(item("Más recaudo", a["nombre"], _plata(a["recaudo"]),
+                          f"{a['pagos']} clientes pagaron.", a["grupo"]))
+    ops = [o for o in resumen if o.get("estaq") and o["estaq"]["turno_seg"] >= min_turno]
+    o = top(ops, lambda o: o["estaq"]["ocupacion"])
+    if o and len(ops) > 1:
+        mejor.append(item("Operación con más ocupación", o["grupo"], _pct(o["estaq"]["ocupacion"]),
+                          "Del turno de sus agentes, hablando o en chat."))
+
+    def corto(nombre):
+        """"Sara Dayana Ricaurte Vega" → "Sara Ricaurte" (nombre + primer apellido)."""
+        ps = str(nombre).split()
+        return " ".join(ps[:1] + ps[2:3] if len(ps) >= 4 else ps[:2]).title()
+
+    def lista(xs, valor):
+        return " · ".join(f"{corto(a['nombre'])} {valor(a)}" for a in xs[:3]) + (f" y {len(xs) - 3} más" if len(xs) > 3 else "")
+
+    if kpi_estaq and kpi_estaq.get("duracion_turno_seg"):
+        k = kpi_estaq
+        mejorar.append(item("Tiempo sin actividad", "Conectados sin hablar, chatear ni estar en pausa",
+                            f"{k['tiempo_muerto_seg'] / 3600:.0f} h".replace(".", ","),
+                            f"Es el {_pct(k['pct_muerto'])} del turno de todos los agentes.", "",
+                            "Dar más campaña o cola a los de ocupación baja."))
+    bajos = sorted([a for a in con_t if a["estaq"]["ocupacion"] < ea.OCUPACION_BAJA],
+                   key=lambda a: a["estaq"]["ocupacion"])
+    if bajos:
+        mejorar.append(item("Ocupación baja", f"Hablan o chatean menos del {_pct(ea.OCUPACION_BAJA)} de su turno",
+                            f"{len(bajos)} agente{'' if len(bajos) == 1 else 's'}", lista(bajos, lambda a: _pct(a["estaq"]["ocupacion"])), "",
+                            "Revisar si les llegan llamadas o si esperan sin marcar."))
+    pausas = sorted([a for a in con_t if (a["estaq"]["pct_pausas"] or 0) > ea.PAUSAS_ALTAS],
+                    key=lambda a: -a["estaq"]["pct_pausas"])
+    if pausas:
+        mejorar.append(item("Pausas largas", f"Más del {_pct(ea.PAUSAS_ALTAS)} de su turno en pausa", f"{len(pausas)} agente{'' if len(pausas) == 1 else 's'}",
+                            lista(pausas, lambda a: _pct(a["estaq"]["pct_pausas"])), "",
+                            "Revisar sus pausas en EstaQ (Informe de Pausas)."))
+    minimo = MINIMOS["ventas_contacto"][1][clase]
+    sin_venta = sorted([a for a in personas if a["contactos"] >= minimo and not a["ventas"]], key=lambda a: -a["contactos"])
+    if sin_venta:
+        mejorar.append(item("Contactan y no venden", f"{minimo} o más contactos y ninguna venta", f"{len(sin_venta)} agente{'' if len(sin_venta) == 1 else 's'}",
+                            lista(sin_venta, lambda a: f"({a['contactos']})"), "",
+                            "Escuchar sus llamadas con las del mejor cierre de su operación."))
+    if sin_cruce:
+        horas = sum(x["turno_seg"] for x in sin_cruce)
+        mejorar.append(item("Sin datos de gestión", "Conectados en EstaQ que no aparecen en SalesForce",
+                            f"{len(sin_cruce)} usuario{'' if len(sin_cruce) == 1 else 's'}",
+                            f"{horas / 3600:.0f} h de turno que no se pueden medir.", "",
+                            "Revisar su nombre en SalesForce (tabla \"En EstaQ sin cruzar\")."))
+    return {"mejor": mejor, "mejorar": mejorar}
+
+
+def conclusiones(total: dict, resumen: list, kpi_estaq, fuera: dict, alertas: list, hall: dict, periodo: str) -> list:
+    """Conclusiones de la sección (botón "Conclusión"), solo con las cifras de la
+    página. fuera = usuarios de EstaQ que no dejan resultado en SalesForce:
+    {"Con operadores excluidos": [...], "Sin gestión": [...], "Sin cruzar": [...]}.
+    Cada una: grupo, tipo (bien / mal / info), icono, cifra y etiqueta (el dato
+    grande de la tarjeta), texto, que_hacer y, si aplica, partes (barra) o
+    cifras (varios números)."""
+    out = []
+
+    def c(grupo, tipo, icono, cifra, etiqueta, texto, que_hacer="", **extra):
+        out.append({"grupo": grupo, "tipo": tipo, "icono": icono, "cifra": cifra, "etiqueta": etiqueta,
+                    "texto": texto, "que_hacer": que_hacer, **extra})
+
+    # Conexión y gestión.
+    if kpi_estaq:
+        conectados = (kpi_estaq.get("kpi_estaq_dia") or {}).get("agentes") or kpi_estaq["agentes"]
+        sin_resultado = [x for xs in fuera.values() for x in xs]
+        if sin_resultado:
+            llam = sum(x["llamadas_salida"] + x["llamadas_cola"] for x in sin_resultado)
+            horas = sum(x["turno_seg"] for x in sin_resultado) / 3600
+            c("Conexión", "mal", "fa-plug", _miles(len(sin_resultado)), "conectados sin resultado medible",
+              f"De los {conectados} conectados a EstaQ, {len(sin_resultado)} hicieron {_miles(llam)} llamadas en "
+              f"{horas:.0f} h de turno que no quedan en ningún resultado de SalesForce ("
+              + ", ".join(f"{len(xs)} {k.lower()}" for k, xs in fuera.items() if xs) + ").",
+              "Revisar los botones Con operadores excluidos, Sin gestión y Sin cruzar.")
+        else:
+            c("Conexión", "bien", "fa-plug", _miles(conectados), "conectados a EstaQ",
+              f"Todos los conectados tienen gestiones en SalesForce ({total['agentes']} agentes).")
+        if kpi_estaq.get("duracion_turno_seg"):
+            k = kpi_estaq
+            partes = [{"t": "Hablando o en chat", "v": k["ocupacion"] or 0, "c": "hablado"},
+                      {"t": "En pausas", "v": k["pct_pausas"] or 0, "c": "pausa"},
+                      {"t": "Sin actividad", "v": k["pct_muerto"] or 0, "c": "muerto"}]
+            malo = (k["pct_muerto"] or 0) > 0.4
+            c("Uso del turno", "mal" if malo else "info", "fa-clock", f"{(k['ocupacion'] or 0) * 10:.1f} h".replace(".", ","),
+              "de cada 10 h de turno se habla o se chatea",
+              "Por cada 10 horas conectados: " + ", ".join(f"{p['v'] * 10:.1f} h {p['t'].lower()}".replace(".", ",")
+                                                           for p in partes) + ".",
+              "Dar más campaña o cola a los de ocupación baja." if malo else "", partes=partes)
+    # Resultado.
+    texto = (f"{_pct(total['ventas_contacto'], 1)} de los contactos terminaron en acuerdo."
+             if total["ventas"] else "Aún no hay acuerdos en el intradía para estas fechas (llegan con atraso).")
+    c("Resultado", "info", "fa-chart-line", _plata(total["recaudo"]), f"de recaudo de {_miles(total['pagos'])} clientes", texto,
+      cifras=[{"v": _miles(total["contactos"]), "t": "contactos"}, {"v": _miles(total["ventas"]), "t": "ventas"},
+              {"v": _plata(total["vr"]), "t": "en acuerdos"}])
+    # Operaciones: la que más cierra y la de menor ocupación.
+    ops = [o for o in resumen if o["contactos"] >= 20]
+    if len(ops) > 1:
+        mejor = max(ops, key=lambda o: o["ventas_contacto"] or 0)
+        if mejor["ventas_contacto"]:
+            c("Operaciones", "bien", "fa-medal", _pct(mejor["ventas_contacto"], 1), f"{mejor['grupo']} es la que más cierra",
+              f"De cada 100 clientes que contacta {mejor['grupo']}, {mejor['ventas_contacto'] * 100:.0f} terminan en acuerdo.")
+    con_ocup = [o for o in resumen if o.get("estaq") and o["estaq"]["turno_seg"] >= 3600]
+    if len(con_ocup) > 1:
+        baja = min(con_ocup, key=lambda o: o["estaq"]["ocupacion"] or 0)
+        c("Operaciones", "mal", "fa-battery-quarter", _pct(baja["estaq"]["ocupacion"]),
+          f"{baja['grupo']} tiene la ocupación más baja", "Es el tiempo del turno de sus agentes hablando o en chat.",
+          "Revisar si a esa operación le falta campaña o cola.")
+    # Alertas.
+    crit = [a for a in alertas if a["nivel"] == "crit"]
+    if crit:
+        por_agente = {}
+        for a in crit:
+            por_agente[a["agente"]] = por_agente.get(a["agente"], 0) + 1
+        quien, n = max(por_agente.items(), key=lambda kv: kv[1])
+        c("Alertas", "mal", "fa-bell", _miles(len(crit)), f"alertas críticas en {len(por_agente)} agentes",
+          f"Quien más acumula: {quien} ({n}).", "Abrir el botón Alertas y empezar por las críticas.")
+    # Lo mejor y lo primero a mejorar.
+    if hall.get("mejor"):
+        h = hall["mejor"][0]
+        c("Lo mejor", "bien", "fa-trophy", h["valor"], h["que"].lower(), f"{h['nombre']}. {h['detalle']}", h.get("que_hacer", ""))
+    if hall.get("mejorar"):
+        h = hall["mejorar"][0]
+        c("Qué mejorar", "mal", "fa-tools", h["valor"], h["que"].lower(), h["detalle"], h.get("que_hacer", ""))
+    return out
+
+
 def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
     """Agentes con sus indicadores, comparación con el mejor de su operación,
     resumen por operación, alertas y curva por hora. No usa BigQuery."""
     usu = datos["usuarios"]
-    minimos = {ind: (campo, por.get(periodo, por["hoy"])) for ind, (campo, por) in MINIMOS.items()}
+    minimos = {ind: (campo, por[periodo]) for ind, (campo, por) in MINIMOS.items()}
 
     def clave(id_):
         u = usu.get(id_)
@@ -384,6 +731,65 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
                          for ind, (campo, minimo) in minimos.items()}
         lista.append(a)
 
+    # 1b. Tiempos de EstaQ, cruzados con User_RBK__c (Id o nombre que guarda
+    # EstaQ, validados contra SalesForce; ver ea.cruzar). Lo que no cruza (o
+    # cruza con alguien sin gestiones ni llamadas) va aparte.
+    estaq_ag = ea.por_agente(datos.get("estaq") or {})
+    nombres = {}
+    for i, u in usu.items():
+        nombres.setdefault(i, []).extend([u["nombre"], *u.get("nombres", "").split(" | ")])
+    for r in datos.get("nombres_marcador") or []:
+        nombres.setdefault(r["id"], []).append(r["nombre"])
+    con_actividad = {r["id"] for r in datos["metricas"] if r["id"]} | {j["id"] for j in datos["jornadas"] if j["id"]}
+    cruce = ea.cruzar(estaq_ag, nombres, con_actividad, {i: clave(i) for i in nombres},
+                      datos.get("registro_estaq") or {})
+    filas_estaq = ea.filas_por_agente(datos.get("estaq") or {})
+    por_clave = {a["clave"]: a for a in lista}
+    sin_cruce, con_excluidos, sin_gestion = [], [], []
+    usuario_agente = {}   # usuario EstaQ → nombre del agente en la tabla (para el En vivo)
+    ultimas = datos.get("ultimas_gestiones") or {}
+    excluidos = datos.get("excluidos") or {}
+    for ue, t in sorted(estaq_ag.items()):
+        id_ = cruce[ue]["id"]
+        a = por_clave.get(clave(id_)) if id_ else None
+        if a is None and id_ and id_ in excluidos:
+            # Sí es de SalesForce y trabajó, pero solo con clientes de operadores excluidos.
+            x = excluidos[id_]
+            con_excluidos.append({"usuario": ue, "id_sf": id_, "nombre_sf": usu.get(id_, {}).get("nombre", ""),
+                                  "nombre_estaq": cruce[ue]["nombre_estaq"], "gestiones_excluidas": x["gestiones"],
+                                  "llamadas_excluidas": x["llamadas"], "operadores": x["operadores"],
+                                  **estaq_salida({**t, "usuarios": [ue]}), "dias_estaq": filas_estaq.get(ue, [])})
+            continue
+        if a is None and id_:
+            # Tiene usuario en SalesForce pero no gestionó en estas fechas.
+            u = usu.get(id_, {})
+            sin_gestion.append({"usuario": ue, "id_sf": id_, "nombre_sf": u.get("nombre", ""),
+                                "nombre_estaq": cruce[ue]["nombre_estaq"], "activo_sf": u.get("activo"),
+                                "ultima_gestion": ultimas.get(id_),
+                                **estaq_salida({**t, "usuarios": [ue]}), "dias_estaq": filas_estaq.get(ue, [])})
+            continue
+        if a is None:
+            sin_cruce.append({"usuario": ue, "id_sf": "", "nombre_sf": "", "nombre_estaq": cruce[ue]["nombre_estaq"],
+                              "motivo": cruce[ue]["motivo"],
+                              **estaq_salida({**t, "usuarios": [ue]}), "dias_estaq": filas_estaq.get(ue, [])})
+            continue
+        usuario_agente[ue] = a["nombre"]
+        e = a.setdefault("_estaq", {"usuarios": [], **{k: 0 for k in _SUMAS_ESTAQ}, "dias": 0})
+        e["usuarios"].append(ue)
+        a.setdefault("_cruces", []).append({"usuario": ue, "metodo": ea.METODOS_CRUCE[cruce[ue]["metodo"]],
+                                            "nombre_estaq": cruce[ue]["nombre_estaq"]})
+        for k in _SUMAS_ESTAQ:
+            e[k] += t[k]
+        e["dias"] = max(e["dias"], t["dias"])
+    for a in lista:
+        a["estaq"] = estaq_salida(a.pop("_estaq")) if "_estaq" in a else None
+        if a["estaq"]:
+            a["estaq"]["cruces"] = a.pop("_cruces")
+            a["estaq"]["dias_estaq"] = sorted((x for u in a["estaq"]["usuarios"] for x in filas_estaq.get(u, [])),
+                                              key=lambda x: (x["fecha"], x["agente"]))
+        conectado_h = a["estaq"]["conectado_seg"] / 3600 if a["estaq"] else 0
+        a["contactos_hora_conectada"] = a["contactos"] / conectado_h if conectado_h >= MIN_HORAS else None
+
     # 2. Mejor de cada operación (entre elegibles) y comparación.
     indicadores = tuple(MINIMOS)
     mejores = {}
@@ -417,43 +823,89 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
     # 3. Alertas por agente.
     alertas = []
 
-    def alerta(a, nivel, titulo, detalle):
-        alertas.append({"nivel": nivel, "titulo": titulo, "detalle": detalle, "seccion": a["grupo"],
-                        "agente": a["nombre"]})
+    def alerta(a, nivel, titulo, detalle, que_hacer=""):
+        alertas.append({"nivel": nivel, "titulo": f"{a['nombre']}: {titulo}", "detalle": detalle,
+                        "que_hacer": que_hacer, "seccion": a["grupo"], "agente": a["nombre"]})
+
+    def num(v, d=1):
+        return f"{v:.{d}f}".replace(".", ",")
+
+    # Ocupación de cada operación (agentes con esa operación como principal).
+    ocup_op = {}
+    for a in lista:
+        if a["estaq"] and not a["automatico"]:
+            o = ocup_op.setdefault(a["grupo"], [0, 0])
+            o[0] += a["estaq"]["ocupado_seg"]
+            o[1] += a["estaq"]["turno_seg"]
+    ocup_op = {g: x / t for g, (x, t) in ocup_op.items() if t}
+    min_turno = MIN_TURNO_HORAS[periodo] * 3600
 
     for a in lista:
         if a["automatico"]:
             continue
         m = mejores.get(a["grupo"], {})
-        for ind, txt, fmt in (("ventas_contacto", "ventas por contacto", lambda v: f"{v * 100:.1f}%"),
-                              ("contactos_hora", "contactos por hora", lambda v: f"{v:.1f}")):
-            f = a["vs_mejor"][ind]
-            if f is not None and f < NIVEL_CRITICO:
-                alerta(a, "crit", f"{a['nombre']}: {txt} en {f * 100:.0f}% del mejor de {a['grupo']}",
-                       f"{fmt(a[ind])} contra {fmt(m[ind]['valor'])} de {m[ind]['nombre']}.")
+        e = a["estaq"]
+        f = a["vs_mejor"]["ventas_contacto"]
+        if f is not None and f < NIVEL_CRITICO:
+            mv = m["ventas_contacto"]
+            alerta(a, "crit", "cierra pocas ventas",
+                   f"De cada 100 clientes que contacta, {num(a['ventas_contacto'] * 100)} terminan en acuerdo; "
+                   f"{mv['nombre']} logra {num(mv['valor'] * 100)} en {a['grupo']}.",
+                   f"Escuchar llamadas de {mv['nombre']} y repasar con el agente el ofrecimiento y el cierre.")
+        f = a["vs_mejor"]["contactos_hora"]
+        if f is not None and f < NIVEL_CRITICO:
+            mc = m["contactos_hora"]
+            reparto_ok = (e and e["turno_seg"] >= min_turno and (e["pct_pausas"] or 0) <= 1
+                          and (e["pct_muerto"] or 0) <= 1)
+            qh = (f"Ver en qué se va el turno: {_pct(e['pct_muerto'])} sin actividad y {_pct(e['pct_pausas'])} en pausa."
+                  if reparto_ok else "Revisar pausas y tiempos entre llamadas.")
+            alerta(a, "crit", "contacta pocos clientes por hora",
+                   f"{num(a['contactos_hora'])} contactos por hora activa; {mc['nombre']} hace {num(mc['valor'])} "
+                   f"en {a['grupo']}.", qh)
         if a["atendidas"] >= MIN_ATENDIDAS and (a["pct_cortas"] or 0) > FRACCION_CORTAS:
-            alerta(a, "warn", f"{a['nombre']}: {a['pct_cortas'] * 100:.0f}% de llamadas cortas colgadas por el agente",
-                   f"{a['cortas']} de {a['atendidas']} llamadas del marcador duraron menos de {SEG_LLAMADA_CORTA} s "
-                   f"y las colgó el agente.")
+            alerta(a, "warn", "cuelga muchas llamadas muy cortas",
+                   f"{a['cortas']} de {a['atendidas']} llamadas del marcador duraron menos de {SEG_LLAMADA_CORTA} "
+                   f"segundos y las colgó el agente.",
+                   "Revisar si cuelga buzones o ruido (está bien) o si corta a clientes (retroalimentar).")
         med = medianas.get(a["grupo"])
         if a["atendidas"] >= MIN_ATENDIDAS and med and a["registro"] < med * NIVEL_CRITICO:
-            alerta(a, "crit", f"{a['nombre']}: pocas llamadas atendidas terminan en contacto",
-                   f"{a['contactos']} contactos en {a['atendidas']} llamadas del marcador "
-                   f"({a['registro'] * 100:.1f}%); la mediana de {a['grupo']} es {med * 100:.1f}%. "
-                   f"Revisar si tipifica como NO CONTESTA llamadas con titular.")
+            alerta(a, "crit", "casi no deja clientes como contactados",
+                   f"De {a['atendidas']} llamadas atendidas solo {a['contactos']} quedaron como \"Cliente "
+                   f"contactado\" ({num(a['registro'] * 100)}%); en {a['grupo']} la mitad de los agentes registra "
+                   f"{num(med * 100)}% o más.",
+                   "Revisar si marca NO CONTESTA cuando sí habló con el titular.")
         if a["atendidas"] >= MIN_ATENDIDAS and a["gestiones"] < a["atendidas"] * FRACCION_GESTIONES:
-            alerta(a, "warn", f"{a['nombre']}: registra menos gestiones que llamadas atendidas",
-                   f"{a['gestiones']} gestiones en SalesForce para {a['atendidas']} llamadas del marcador.")
+            alerta(a, "warn", "no registra todas sus llamadas",
+                   f"Atendió {a['atendidas']} llamadas del marcador y dejó {a['gestiones']} gestiones en SalesForce.",
+                   "Recordar registrar una gestión por cada llamada atendida.")
         if hoy_en_curso and a["min_sin_actividad"] is not None and a["min_sin_actividad"] > MINUTOS_INACTIVO \
                 and a["gestiones"] + a["atendidas"] >= 10:
-            alerta(a, "warn", f"{a['nombre']}: sin actividad hace {a['min_sin_actividad']} min",
-                   f"Última gestión o llamada a las {a['ultima'][11:]}.")
+            alerta(a, "warn", f"sin actividad hace {a['min_sin_actividad']} min",
+                   f"Última gestión o llamada a las {a['ultima'][11:]}.",
+                   "Confirmar si está en pausa, en capacitación o desconectado.")
+        if e and e["turno_seg"] >= min_turno:
+            if e["ocupacion"] is not None and e["ocupacion"] < ea.OCUPACION_BAJA:
+                po = ocup_op.get(a["grupo"])
+                alerta(a, "crit", "pasa poco tiempo hablando o en chat",
+                       f"Solo {_pct(e['ocupacion'])} del turno ({_hms(e['hablado_seg'] + e['chat_seg'])} de "
+                       f"{_hms(e['turno_seg'])})" + (f"; en {a['grupo']} el promedio es {_pct(po)}." if po else "."),
+                       "Revisar si le llegan llamadas (campaña o cola) o si espera sin marcar.")
+            if (e["pct_muerto"] or 0) > ea.MUERTO_ALTO:
+                alerta(a, "warn", "mucho tiempo conectado sin actividad",
+                       f"{_hms(e['muerto_seg'])} de {_hms(e['turno_seg'])} ({_pct(e['pct_muerto'])}) conectado sin "
+                       f"hablar, sin chatear y sin pausa.",
+                       "Asignarle más campaña o cola, o revisar si deja la extensión abierta sin trabajar.")
+            if (e["pct_pausas"] or 0) > ea.PAUSAS_ALTAS:
+                alerta(a, "warn", "pausas largas",
+                       f"{_hms(e['pausas_seg'])} en pausa ({_pct(e['pct_pausas'])} del turno).",
+                       "Revisar los tipos de pausa en EstaQ › Informe de Pausas.")
     for g, m in mejores.items():
         if "ventas_contacto" in m:
-            alertas.append({"nivel": "good", "seccion": g, "agente": m["ventas_contacto"]["nombre"],
-                            "titulo": f"{m['ventas_contacto']['nombre']}: mejor de {g} en ventas por contacto "
-                                      f"({m['ventas_contacto']['valor'] * 100:.1f}%)",
-                            "detalle": "Referencia para comparar al resto de la operación."})
+            mv = m["ventas_contacto"]
+            alertas.append({"nivel": "good", "seccion": g, "agente": mv["nombre"],
+                            "titulo": f"{mv['nombre']}: el que más cierra en {g}",
+                            "detalle": f"{num(mv['valor'] * 100)} ventas por cada 100 clientes contactados.",
+                            "que_hacer": "Usar sus llamadas como ejemplo para el resto de la operación."})
 
     # 4. Resumen por operación (por la operación del cliente; un agente cuenta
     # en cada operación que trabajó) y total general.
@@ -461,7 +913,8 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
     # horas no se pueden repartir por cliente); "trabajaron" cuenta a todos los
     # que tocaron clientes de la operación. Los automáticos van aparte.
     def nueva(g):
-        return {"grupo": g, "agentes": 0, "trabajaron": 0, "activos_ahora": 0, **_vacio(), "horas": 0.0}
+        return {"grupo": g, "agentes": 0, "trabajaron": 0, "activos_ahora": 0, **_vacio(), "horas": 0.0,
+                "_estaq": {"usuarios": [], **{k: 0 for k in _SUMAS_ESTAQ}, "dias": 0}}
     ops, total, automaticos = {}, nueva("TOTAL"), nueva("AUTOMATICOS")
     for a in lista:
         if a["automatico"]:
@@ -476,8 +929,24 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
             o["agentes"] += 1
             o["activos_ahora"] += 1 if a["activo_ahora"] else 0
             o["horas"] += a["horas"]
+            if a["estaq"]:
+                o["_estaq"]["usuarios"].extend(a["estaq"]["usuarios"])
+                o["_estaq"]["dias"] = max(o["_estaq"]["dias"], a["estaq"]["dias"])
+                for k, k2 in (("duracion_turno_seg", "turno_seg"), ("duracion_pausas_seg", "pausas_seg"),
+                              ("hablado_total_seg", "hablado_seg"), ("tiempo_salida_seg", "salida_seg"),
+                              ("hablado_cola_seg", "cola_seg"), ("tiempo_chat_seg", "chat_seg"),
+                              ("tiempo_muerto_seg", "muerto_seg"), ("ocupado_seg", "ocupado_seg"),
+                              ("llamadas_salida_n", "llamadas_salida"), ("ans_n", "ans"),
+                              ("llamadas_cola_n", "llamadas_cola"), ("chats_n", "chats")):
+                    o["_estaq"][k] += a["estaq"][k2]
         _sumar(total, a)
     resumen = []
+    for o in list(ops.values()) + [total]:
+        e = o.pop("_estaq")
+        o["estaq"] = estaq_salida(e) if e["usuarios"] else None
+        if o["estaq"]:
+            o["estaq"]["agentes"] = len(e["usuarios"])
+    automaticos.pop("_estaq", None)
     for o in list(ops.values()):
         o.update(_tasas(o))
         o["mejor"] = mejores.get(o["grupo"], {})
@@ -504,10 +973,25 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
             **{k: a[k] for k in ("ventas_contacto", "contactos_hora", "min_hablados", "min_hora", "pct_cortas",
                                  "registro")},
             "vs_mejor": a["vs_mejor"], "nivel": a["nivel"], "indice": a["indice"], "nivel_general": a["nivel_general"],
+            "estaq": a["estaq"], "contactos_hora_conectada": a["contactos_hora_conectada"],
             "ops": [{"g": g, "o": o, **c} for (g, o), c in sorted(a["ops"].items(), key=lambda kv: -kv[1]["gestiones"])],
         })
+    kpi_estaq = ea.kpis(datos["estaq"]) if datos.get("estaq") else None
+    hall = hallazgos(lista, resumen, kpi_estaq, sin_cruce, periodo)
     return {
         "periodo": periodo, "agentes": salida, "operaciones": resumen, "total": total,
+        "estaq": {"kpi": kpi_estaq, "sin_cruce": sin_cruce, "con_excluidos": con_excluidos, "sin_gestion": sin_gestion,
+                  "usuario_agente": usuario_agente,
+                  "operadores_excluidos": list(ct.OPERADORES_PROHIBIDOS),
+                  "dias": sorted(datos.get("estaq") or {}),
+                  "dias_con_datos": sorted(f for f, d in (datos.get("estaq") or {}).items() if d["filas"]),
+                  "min_turno_horas": MIN_TURNO_HORAS[periodo],
+                  "umbrales": {"ocupacion_baja": ea.OCUPACION_BAJA, "muerto_alto": ea.MUERTO_ALTO,
+                               "pausas_altas": ea.PAUSAS_ALTAS}},
+        "hallazgos": hall,
+        "conclusiones": conclusiones(total, resumen, kpi_estaq,
+                                     {"Con operadores excluidos": con_excluidos, "Sin gestión": sin_gestion,
+                                      "Sin cruzar": sin_cruce}, alertas, hall, periodo),
         "automaticos": automaticos,
         "frescura": {{"g": "gestiones", "m": "marcador"}[f]: t.strftime("%Y-%m-%d %H:%M") for f, t in fresca.items()}, "sin_asignar": sin_asignar, "medianas_registro": medianas, "alertas": alertas, "horas": horas,
         "reglas": {"minimos": {ind: {"campo": c, "valor": v} for ind, (c, v) in minimos.items()}, "nivel_bueno": NIVEL_BUENO,
@@ -517,19 +1001,47 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
     }
 
 
-def datos(client, periodo: str, ahora: datetime, refrescar=False) -> dict:
-    if periodo not in PERIODOS:
-        periodo = "hoy"
-    return analizar(leer(client, periodo, ahora.date(), refrescar), periodo, ahora)
+def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) -> dict:
+    """Desde y Hasta incluidos (Hasta ≤ hoy, como mucho MAX_DIAS días)."""
+    hoy = ahora.date()
+    desde, hasta_excl = validar_rango(desde, hasta, hoy)
+    clase = clase_rango(desde, hasta_excl, hoy)
+    leidos = leer(client, desde, hasta_excl, hoy, refrescar)
+    d = analizar(leidos, clase, ahora)
+    d["desde"], d["hasta"] = desde.isoformat(), (hasta_excl - timedelta(days=1)).isoformat()
+    # Foto en vivo de EstaQ (estado de cada agente ahora; job estaq_agentes_hoy cada 2 min): solo Hoy.
+    d["en_vivo"] = ea.en_vivo(hoy) if clase == "hoy" else None
+    # Días del rango que EstaQ aún no tiene guardados (se bajan solos, job estaq_agentes_historia).
+    d["estaq"]["faltan"] = sum(1 for i in range((hasta_excl - desde).days)
+                               if (desde + timedelta(days=i)).isoformat() not in leidos["estaq"])
+    return d
 
 
 def hojas_excel(d: dict) -> dict:
-    """Hojas del Excel: agentes, agentes × operación del cliente y alertas."""
+    """Hojas del Excel: agentes, agentes × operación del cliente, alertas y,
+    si hay días de EstaQ, sus filas día a día y los usuarios sin cruzar."""
     def pct(v):
         return round(v * 100, 1) if v is not None else None
 
     def num(v, n=2):
         return round(v, n) if v is not None else None
+
+    def tiempos(e):
+        """Columnas de EstaQ (tiempos en h:mm:ss como EstaQ)."""
+        e = e or {}
+        hms = lambda k: ea.a_hms(e[k]) if e else None
+        return {
+            "EstaQ_Usuario": ", ".join(e.get("usuarios", [])), "EstaQ_Dias": e.get("dias"),
+            "EstaQ_Cruce": "; ".join(f"{c['usuario']}: {c['metodo']}" for c in e.get("cruces", [])),
+            "Nombre_en_EstaQ": "; ".join(c["nombre_estaq"] for c in e.get("cruces", []) if c["nombre_estaq"])
+                               or e.get("nombre_estaq", ""),
+            "Duracion_Turno": hms("turno_seg"), "Duracion_Pausas": hms("pausas_seg"),
+            "Tiempo_Total_Hablado": hms("hablado_seg"), "Tiempo_en_Chats": hms("chat_seg"),
+            "Tiempo_Muerto": hms("muerto_seg"), "Ocupacion_%": pct(e.get("ocupacion")),
+            "Pausas_%_Turno": pct(e.get("pct_pausas")), "Muerto_%_Turno": pct(e.get("pct_muerto")),
+            "Llamadas_Salida_EstaQ": e.get("llamadas_salida"), "Ans_EstaQ": e.get("ans"),
+            "Llamadas_Cola_EstaQ": e.get("llamadas_cola"), "Chats_EstaQ": e.get("chats"),
+        }
 
     agentes = [{
         "Agente": a["nombre"], "Empresa (Satelite__c)": a["satelite"], "Operacion_Principal": a["grupo"],
@@ -542,6 +1054,7 @@ def hojas_excel(d: dict) -> dict:
         "Vs_Mejor_Ventas_Contacto_%": pct(a["vs_mejor"]["ventas_contacto"]),
         "Vs_Mejor_Contactos_Hora_%": pct(a["vs_mejor"]["contactos_hora"]),
         "Indice_vs_Mejor_%": pct(a["indice"]), "Ultima_Actividad": a["ultima"], "Ids_User_RBK": ", ".join(a["ids"]),
+        **tiempos(a.get("estaq")), "Contactos_por_Hora_Conectada": num(a.get("contactos_hora_conectada")),
     } for a in d["agentes"]]
     por_operacion = [{
         "Agente": a["nombre"], "Grupo": o["g"], "Operado_Por__c": o["o"], "Gestiones": o["gestiones"],
@@ -550,6 +1063,25 @@ def hojas_excel(d: dict) -> dict:
         "Recaudo": o["recaudo"], "Clientes_Pagaron": o["pagos"],
     } for a in d["agentes"] for o in a["ops"]]
     alertas = [{"Nivel": {"crit": "Crítica", "warn": "Atención", "good": "Buena"}.get(x["nivel"], x["nivel"]),
-                "Operacion": x["seccion"], "Agente": x["agente"], "Alerta": x["titulo"], "Detalle": x["detalle"]}
+                "Operacion": x["seccion"], "Agente": x["agente"], "Alerta": x["titulo"], "Detalle": x["detalle"],
+                "Que_Hacer": x.get("que_hacer", "")}
                for x in d["alertas"]]
-    return {"Agentes": agentes, "Agente x operacion": por_operacion, "Alertas": alertas}
+    hojas = {"Agentes": agentes, "Agente x operacion": por_operacion, "Alertas": alertas}
+    e = d.get("estaq") or {}
+    if e.get("dias"):
+        hojas["EstaQ por dia"] = [{"Agente_SalesForce": a["nombre"], **dict(zip(ea.TITULOS, (f[c] for c in ea.COLUMNAS)))}
+                                  for a in d["agentes"] if a.get("estaq") for f in a["estaq"]["dias_estaq"]] + \
+                                 [{"Agente_SalesForce": "(sin cruzar)", **dict(zip(ea.TITULOS, (f[c] for c in ea.COLUMNAS)))}
+                                  for x in e["sin_cruce"] for f in x["dias_estaq"]]
+        hojas["EstaQ sin cruzar"] = [{"Usuario_EstaQ": x["usuario"], "Motivo": x["motivo"],
+                                      "Nombre_SalesForce": x["nombre_sf"], **tiempos(x)} for x in e["sin_cruce"]]
+        hojas["EstaQ sin gestion"] = [{"Usuario_EstaQ": x["usuario"], "Nombre_SalesForce": x["nombre_sf"],
+                                       "Activo_SalesForce": "SI" if x["activo_sf"] else "NO",
+                                       "Ultima_Gestion_Anio": x["ultima_gestion"] or "ninguna", **tiempos(x)}
+                                      for x in e.get("sin_gestion", [])]
+        hojas["EstaQ op. excluidos"] = [{"Usuario_EstaQ": x["usuario"], "Nombre_SalesForce": x["nombre_sf"],
+                                         "Gestiones_Excluidas": x["gestiones_excluidas"],
+                                         "Llamadas_Excluidas": x["llamadas_excluidas"],
+                                         "Operadores": ", ".join(x["operadores"]), **tiempos(x)}
+                                        for x in e.get("con_excluidos", [])]
+    return hojas
