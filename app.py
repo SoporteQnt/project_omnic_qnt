@@ -9124,6 +9124,7 @@ def _ciclo_olvidar_conteos(hoy):
     import contacto as _ct
     with _ct._candado:
         _ct._cache.pop(("ciclo_conteos", hoy.isoformat()), None)
+        _ct._cache.pop(("ciclo_evaluacion", hoy.isoformat()), None)
 
 
 @app.route("/ciclo")
@@ -9151,6 +9152,22 @@ def ciclo_datos():
         "tamanos": {"pred_min": _ci.PRED_MIN, "pred_ideal": _ci.PRED_IDEAL, "pred_max": _ci.PRED_MAX,
                     "sms_max": _ci.SMS_MAX, "audio_campana": _ci.AUDIO_CAMPANA},
     })
+
+
+@app.route("/api/ciclo/evaluacion")
+def ciclo_evaluacion():
+    """Parte 3: por tarea aprobada de los últimos 14 días, lo que se cargó, marcó, contactó, cerró
+    y pagó (ciclo_bq.evaluacion, ~7 GB, ~10 s), en caché 10 min."""
+    import ciclo_bq as _cb
+    import contacto as _ct
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        tareas = _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600,
+                               lambda: _cb.evaluacion(get_bigquery_client(), hoy), request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Ciclo de clientes: error midiendo tareas")
+        return jsonify({"error": f"No se pudo medir en BigQuery: {e}"}), 500
+    return jsonify({"tareas": tareas})
 
 
 @app.route("/api/ciclo/aprobar", methods=["POST"])

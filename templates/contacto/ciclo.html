@@ -81,6 +81,15 @@ async function iniciar(refrescar = false, silencioso = false) {
   actualizado(datos.actualizado);
   pintar();
   programarVentana();
+  medir(refrescar);
+}
+
+// Evaluación de las tareas en medición (consulta aparte, ~10 s): se pinta cuando llega.
+let evaluacion = null;
+async function medir(refrescar = false) {
+  try { evaluacion = (await cargar('/api/ciclo/evaluacion', {}, refrescar)).tareas; }
+  catch (e) { evaluacion = {}; window.showToast?.('No se pudo medir las tareas: ' + e.message, 'warning'); }
+  pintar();
 }
 
 // Con la página abierta, vuelve a leer al abrir (11:30) y al cerrar (17:00) la tarde de hoy.
@@ -232,12 +241,35 @@ function pintar() {
     : `<p class="note">La tarde de hoy (PM) se arma entre las ${datos.hora_tarde} y las ${datos.fin_tarde} de un día hábil, con los positivos y los no contactados de la mañana.</p>`;
 
   const med = datos.en_medicion.filter(t => !f.op || t.archivo === f.op);
+  const meta = Number(datos.ajustes.meta_venta) || 0;
+  // Esperado vs real: acuerdos por cada 100 contactados en 7 días contra la meta de Venta.
+  const evalHTML = t => {
+    if (evaluacion === null) return '<td colspan="6" class="izq note">Midiendo…</td>';
+    const v = evaluacion[t.id];
+    if (!v) return '<td colspan="6" class="izq note">Sin datos todavía</td>';
+    const dias = Math.round((new Date(datos.hoy) - new Date(t.fecha_envio)) / 864e5) + 1;
+    const esperado = v.contactados_d7 * meta / 100;
+    const veredicto = !v.contactados_d7 ? '' : dias < 7 ? `<div class="note">en curso · día ${dias} de 7</div>`
+      : `<div><span class="pill ${v.acuerdos_d7 >= esperado ? 'good' : 'crit'}">${v.acuerdos_d7 >= esperado ? 'Cumple' : 'Bajo la meta'}</span></div>`;
+    return `<td title="${esc(v.campanas || 'Ninguna campaña del día tiene mayoría de clientes de esta tarea')}">${nf(v.cargados)}
+        <div class="note">${v.cargados ? esc((v.campanas || '').slice(0, 40)) : 'no aparece'}</div></td>
+      <td>${nf(v.marcados)}</td>
+      <td>${nf(v.contactados_d1)} / ${nf(v.contactados_d7)}<div class="note">${v.marcados ? nf(100 * v.contactados_d7 / v.marcados, 1) + ' % de marcados' : ''}</div></td>
+      <td>${nf(v.acuerdos_d1)} / ${nf(v.acuerdos_d7)}<div class="note">esperado ≈ ${nf(esperado, 1)}</div>${veredicto}</td>
+      <td>${nf(v.pagaron_d7)}<div class="note">${v.recaudo_d7 ? CT.moneyM(v.recaudo_d7) : ''}</div></td>`;
+  };
   const medicion = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-hourglass-half"></i> En medición</h3>
-      <p class="sub">Tareas aprobadas de días anteriores (sus clientes no se repiten durante 7 días). La evaluación esperado vs real llega en la parte 3.</p></div>
-    ${med.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th>Envío</th><th>Registros</th><th class="izq">Aprobada por</th><th class="izq">Base</th></tr></thead>
-      <tbody>${med.map(t => `<tr><td>${esc(t.nombre)}</td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td><td class="izq">${esc(t.usuario)}</td>
+      <p class="sub">Tareas aprobadas hasta hoy. <b>En el marcador</b> = clientes de la tarea en campañas del día de envío donde la mayoría
+        son de la tarea (aunque se hayan cargado a mano); el marcador los pasa a BigQuery a medida que los marca (≈ 30 min de atraso) y el SMS llega al día siguiente.
+        Contactados, acuerdos y pagos son de todos los clientes de la tarea, por cualquier canal: el día del envío / los 7 días desde el envío.
+        Esperado = contactados en 7 días × meta de Venta (${nf(meta, 1)} por 100).</p></div>
+    ${med.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th>Envío</th><th>Registros</th><th>En el marcador</th><th>Marcados</th>
+        <th>Contactados<div class="note">día / 7 días</div></th><th>Acuerdos<div class="note">día / 7 días</div></th><th>Pagaron<div class="note">7 días</div></th>
+        <th class="izq">Base</th></tr></thead>
+      <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}<div class="note">${esc((t.usuario || '').split('@')[0])}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
+        ${evalHTML(t)}
         <td class="izq acc">${t.fecha_envio === datos.hoy ? cargarHTML(t.id, t.canal, t.registros) + ' ' : ''}<a href="/api/ciclo/tarea/${t.id}/excel"><i class="fas fa-file-excel"></i> Excel</a></td></tr>`).join('')}</tbody></table></div>`
-      : '<p class="note">Todavía no hay tareas aprobadas de días anteriores.</p>'}</div>`;
+      : '<p class="note">Todavía no hay tareas aprobadas.</p>'}</div>`;
 
   const a = datos.ajustes, tm = datos.tamanos;
   const ajustes = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-sliders"></i> Reglas y ajustes</h3>
