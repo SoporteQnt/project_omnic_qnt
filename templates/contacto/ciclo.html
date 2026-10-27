@@ -80,6 +80,20 @@ async function iniciar(refrescar = false, silencioso = false) {
   try { datos = await cargar('/api/ciclo', {}, refrescar); } catch (e) { return error(e); }
   actualizado(datos.actualizado);
   pintar();
+  programarVentana();
+}
+
+// Con la página abierta, vuelve a leer al abrir (11:30) y al cerrar (17:00) la tarde de hoy.
+let relojVentana = null;
+function programarVentana() {
+  clearTimeout(relojVentana);
+  const ahora = new Date();
+  const proxima = [datos.hora_tarde, datos.fin_tarde].map(h => {
+    const [hh, mm] = h.split(':').map(Number), d = new Date(ahora);
+    d.setHours(hh, mm, 5, 0);
+    return d;
+  }).find(d => d > ahora);
+  if (proxima) relojVentana = setTimeout(() => iniciar(false, true), proxima - ahora);
 }
 
 const archivos = () => [...new Set(datos.propuestas.map(p => p.archivo))];
