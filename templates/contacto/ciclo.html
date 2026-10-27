@@ -265,23 +265,27 @@ function pintar() {
     const v = evaluacion[t.id];
     if (!v) return '<td colspan="6" class="izq note">Sin datos todavía</td>';
     const dias = Math.round((new Date(datos.hoy) - new Date(t.fecha_envio)) / 864e5) + 1;
-    const esperado = v.contactados_d7 * meta / 100;
-    const veredicto = !v.contactados_d7 ? '' : dias < 7 ? `<div class="note">en curso · día ${dias} de 7</div>`
-      : `<div><span class="pill ${v.acuerdos_d7 >= esperado ? 'good' : 'crit'}">${v.acuerdos_d7 >= esperado ? 'Cumple' : 'Bajo la meta'}</span></div>`;
+    // Esperado y veredicto sobre lo de la tarea (contactados en su campaña ese día).
+    const esperado = v.contactados_tarea * meta / 100;
+    const veredicto = !v.contactados_tarea ? '' : dias < 7 ? `<div class="note">en curso · día ${dias} de 7</div>`
+      : `<div><span class="pill ${v.acuerdos_tarea >= esperado ? 'good' : 'crit'}">${v.acuerdos_tarea >= esperado ? 'Cumple' : 'Bajo la meta'}</span></div>`;
+    const otro = (n, t) => n > t ? `<div class="note">+ ${nf(n - t)} por otro lado</div>` : '';
     return `<td title="${esc(v.campanas || 'Ninguna campaña del día tiene mayoría de clientes de esta tarea')}">${nf(v.cargados)}
         <div class="note">${v.cargados ? esc((v.campanas || '').slice(0, 40)) : 'no aparece'}</div></td>
       <td>${nf(v.marcados)}</td>
-      <td>${nf(v.contactados_d1)} / ${nf(v.contactados_d7)}<div class="note">${v.marcados ? nf(100 * v.contactados_d7 / v.marcados, 1) + ' % de marcados' : ''}</div></td>
-      <td>${nf(v.acuerdos_d1)} / ${nf(v.acuerdos_d7)}<div class="note">esperado ≈ ${nf(esperado, 1)}</div>${veredicto}</td>
-      <td>${nf(v.pagaron_d7)}<div class="note">${v.recaudo_d7 ? CT.moneyM(v.recaudo_d7) : ''}</div></td>`;
+      <td><b>${nf(v.contactados_tarea)}</b><div class="note">${v.marcados ? nf(100 * v.contactados_tarea / v.marcados, 1) + ' % de marcados' : ''}</div>${otro(v.contactados_d7, v.contactados_tarea)}</td>
+      <td><b>${nf(v.acuerdos_tarea)}</b><div class="note">esperado ≈ ${nf(esperado, 1)}</div>${veredicto}${otro(v.acuerdos_d7, v.acuerdos_tarea)}</td>
+      <td><b>${nf(v.pagaron_tarea)}</b><div class="note">${v.recaudo_tarea ? CT.moneyM(v.recaudo_tarea) : ''}</div>${otro(v.pagaron_d7, v.pagaron_tarea)}</td>`;
   };
   const medicion = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-hourglass-half"></i> En medición</h3>
       <p class="sub">Tareas aprobadas hasta hoy. <b>En el marcador</b> = clientes de la tarea en campañas del día de envío donde la mayoría
         son de la tarea (aunque se hayan cargado a mano); el marcador los pasa a BigQuery a medida que los marca (≈ 30 min de atraso) y el SMS llega al día siguiente.
-        Contactados, acuerdos y pagos son de todos los clientes de la tarea, por cualquier canal: el día del envío / los 7 días desde el envío.
-        Esperado = contactados en 7 días × meta de Venta (${nf(meta, 1)} por 100).</p></div>
+        <b>De la tarea</b> = clientes que estuvieron en su campaña y contestaron ese día; su acuerdo y su pago cuentan si llegan en los 7 días.
+        "Por otro lado" = clientes de la tarea que contestaron, cerraron o pagaron sin pasar por su campaña (otro día, otra campaña u otro canal):
+        si la tarea no corrió y luego cargaron a esos clientes en otra base, eso no se le cuenta a la tarea.
+        Esperado = contactados de la tarea × meta de Venta (${nf(meta, 1)} por 100).</p></div>
     ${med.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th>Envío</th><th>Registros</th><th>En el marcador</th><th>Marcados</th>
-        <th>Contactados<div class="note">día / 7 días</div></th><th>Acuerdos<div class="note">día / 7 días</div></th><th>Pagaron<div class="note">7 días</div></th>
+        <th>Contactados<div class="note">de la tarea</div></th><th>Acuerdos<div class="note">de la tarea · 7 días</div></th><th>Pagaron<div class="note">de la tarea · 7 días</div></th>
         <th class="izq">Base</th></tr></thead>
       <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}<div class="note">${esc((t.usuario || '').split('@')[0])}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
         ${evalHTML(t)}
@@ -327,7 +331,7 @@ function pintar() {
       <li>Franjas: el predictivo AM se aprueba el día anterior; el PM sale como plan y se arma el mismo día entre las ${datos.hora_tarde} y las ${datos.fin_tarde} con los positivos de audio de la mañana, los no contactados del predictivo AM y luego la fila. Los audios van en la mañana para alimentar la tarde. Los positivos de SMS llegan al día siguiente.</li>
       <li>Teléfono a marcar: recomendado = último contacto efectivo → Teléfono 1 → 2 → 3 → 4 → 5 → el escrito en la observación de una gestión. También se puede elegir solo uno de ellos o el primer celular. El número entre paréntesis es cuántos clientes de la propuesta lo tienen (aprox.). El Excel trae en Detalle de dónde salió cada teléfono y hasta 2 alternos.</li>
       <li>Cargar (solo Admin) abre Marcador › Enviar o SMS › Enviar en otra pestaña con la base de la tarea ya puesta, el nombre con ANALITICA y el código de la operación (entra a la Bitácora y el correo va al líder) y "Excluir ya cargados hoy" apagado en las tareas PM (sus no contactados ya se cargaron en la mañana). El audio va en partes de hasta 10.000 (P1, P2…, las mejores primero). Falta elegir skill, horario y audio o texto, y confirmar allá.</li>
-      <li>Aprobar arma la base real en ese momento y la guarda para descargarla. Un cliente contactado (o con acuerdo) en una tarea no vuelve en 7 días; si no lo contactaron, vuelve a la fila al día siguiente. "Contactado hoy" se lee de las gestiones (≈ 5 min de atraso), no solo del intradía.</li>
+      <li>Aprobar arma la base real en ese momento y la guarda para descargarla. Una tarea solo aparta a sus clientes el día de su envío: al día siguiente vuelven a la fila aunque hayan contestado. Quien firma acuerdo o paga sale por las reglas de etapa (y si el acuerdo se cae, vuelve como Recuperación). "Contactado hoy" se lee de las gestiones (≈ 5 min de atraso), no solo del intradía.</li>
       <li>Prioridad: Alta = predictivo (el brazo cuesta aunque no tenga base) y el audio de Perdidos/Localización cuando la Venta del grupo alcanza para menos de 3 días; Media = audio que alimenta la tarde, Recaudo y Recuperación; Baja = calentar. No carga nada a EstaQ, Wolkvox ni Infobip: la carga sigue siendo un clic en la pantalla Enviar de cada canal.</li>
     </ul></details></div>`;
 
