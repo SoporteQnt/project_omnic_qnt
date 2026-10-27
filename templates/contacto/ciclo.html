@@ -335,7 +335,11 @@ async function aprobar(ids) {
     window.showToast?.(`${d.aprobadas.length} tarea(s) aprobada(s)${d.vacias.length ? ` · sin clientes: ${d.vacias.join(', ')}` : ''}`, d.vacias.length ? 'warning' : 'success');
     ids.forEach(id => marcadas.delete(id));
     await iniciar(false, true);
-  } catch (e) { window.showToast?.(e.message, 'error'); } finally { $('app').classList.remove('ocupado'); }
+  } catch (e) {
+    window.showToast?.(e.message, 'error');
+    ids.forEach(id => marcadas.delete(id));
+    await iniciar(false, true);   // lo que se ve puede estar viejo (otra pestaña u otra persona aprobó)
+  } finally { $('app').classList.remove('ocupado'); }
 }
 
 async function cancelar(id) {
