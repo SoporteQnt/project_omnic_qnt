@@ -9262,7 +9262,11 @@ def ciclo_aprobar():
             if any(p["id"] in ids and p["estado"] == "Plan" for p in props):
                 return jsonify({"error": f"La tarde se arma el mismo día desde las {_ci.HORA_TARDE:%H:%M}, "
                                          "con lo que pasó en la mañana."}), 409
-            return jsonify({"error": "Esas propuestas ya están aprobadas o cambiaron; recarga la página."}), 409
+            # Qué pasó con cada una, para que se vea en el aviso y en el log.
+            por_id = {p["id"]: p for p in props + tarde}
+            motivos = [f"{por_id[i]['nombre']} ({por_id[i]['estado'].lower()})" if i in por_id
+                       else f"{i} (ya no está entre las propuestas de hoy)" for i in ids]
+            return jsonify({"error": "No se aprobó: " + "; ".join(motivos)[:600] + ". La página se actualiza."}), 409
         nc = _ciclo_no_contactados(hoy) if any(p["franja"] == "PM" for p in pedidas) else {}
         bases = _ci.armar(client, hoy, pedidas, _cb.sql_abiertos(), opciones, nc)
         llenas = {pid for pid, df in bases.items() if not df.empty}

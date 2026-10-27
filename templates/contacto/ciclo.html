@@ -80,13 +80,30 @@ async function iniciar(refrescar = false, silencioso = false) {
   try { datos = await cargar('/api/ciclo', {}, refrescar); } catch (e) { return error(e); }
   actualizado(datos.actualizado);
   pintar();
+  programarVentana();
+}
+
+// Con la página abierta, vuelve a leer al abrir (11:30) y al cerrar (17:00) la tarde de hoy.
+let relojVentana = null;
+function programarVentana() {
+  clearTimeout(relojVentana);
+  const ahora = new Date();
+  const proxima = [datos.hora_tarde, datos.fin_tarde].map(h => {
+    const [hh, mm] = h.split(':').map(Number), d = new Date(ahora);
+    d.setHours(hh, mm, 5, 0);
+    return d;
+  }).find(d => d > ahora);
+  if (proxima) relojVentana = setTimeout(() => iniciar(false, true), proxima - ahora);
 }
 
 const archivos = () => [...new Set(datos.propuestas.map(p => p.archivo))];
 const canales = () => [...new Set(datos.propuestas.map(p => p.canal))];
 const predDe = a => datos.propuestas.filter(p => p.archivo === a && p.tipo.startsWith('pred'));
 const tardeDe = (a, lista) => lista.filter(p => p.archivo === a && p.tipo.startsWith('tarde'));
-const visibles = () => datos.propuestas.filter(p => (!f.op || p.archivo === f.op) && (!f.etapa || p.etapas.includes(f.etapa))
+// La tarde de hoy (si la ventana está abierta) va primero en la lista y en la matriz.
+// El filtro de etapa no la esconde: casi siempre son los positivos y no contactados de la mañana.
+const todasProps = () => [...datos.tarde, ...datos.propuestas];
+const visibles = () => todasProps().filter(p => (!f.op || p.archivo === f.op) && (!f.etapa || p.etapas.includes(f.etapa) || p.fecha === datos.hoy)
   && (!f.canal || p.canal === f.canal) && (!f.franja || p.franja === f.franja) && (!f.estado || p.estado === f.estado));
 const telDe = p => telSel[p.id] || telTodas;
 const TEL = () => Object.fromEntries(datos.telefonos);
@@ -141,6 +158,12 @@ function pintar() {
       <b>${ok ? '✓ ' : ''}${nf(p.registros)} · ${p.etapas.map(e => E[e]).join(' + ')}</b><span>${ok ? 'aprobado' : 'por aprobar'}</span></button>`;
   };
   const celdaTarde = a => {
+    const hoyPM = tardeDe(a, datos.tarde), h = hoyPM.find(x => x.estado === 'Aprobada') || hoyPM[0];
+    if (h) {
+      const ok = h.estado === 'Aprobada';
+      return `<button class="celda ${ok ? 'ok' : 'por'} ${f.op === a && !f.etapa && f.franja === 'PM' ? 'sel' : ''}" data-op="${esc(a)}" data-fr="PM">
+        <b>${ok ? '✓ ' : ''}hoy · ${nf(h.registros)}</b><span>${ok ? 'aprobado' : 'por aprobar hasta las ' + datos.fin_tarde}</span></button>`;
+    }
     const p = tardeDe(a, datos.propuestas)[0];
     if (!p) return `<button class="celda sin" data-op="${esc(a)}" data-fr="PM"><b>—</b><span>sin tarde (ajustes)</span></button>`;
     return `<button class="celda sin ${f.op === a && !f.etapa && f.franja === 'PM' ? 'sel' : ''}" data-op="${esc(a)}" data-fr="PM">
@@ -154,7 +177,7 @@ function pintar() {
     const txt = { por: 'por aprobar', ok: 'aprobada', plan: 'solo en el plan PM', sin: n ? 'sin propuesta' : '—' }[est];
     return `<button class="celda ${est} ${f.op === a && f.etapa === e ? 'sel' : ''}" data-op="${esc(a)}" data-et="${e}"><b>${nf(n)}</b><span>${txt}</span></button>`;
   };
-  const matriz = `<div class="tbl-wrap"><table class="matriz"><thead><tr><th>Operación</th><th>Predictivo AM</th><th>Predictivo PM</th>
+  const matriz = `<div class="tbl-wrap"><table class="matriz"><thead><tr><th>Operación</th><th>Predictivo AM</th><th>Predictivo PM${datos.ventana_tarde && datos.tarde.length ? ' · hoy' : ''}</th>
       ${Object.values(E).map(v => `<th class="izq">${v}</th>`).join('')}</tr></thead>
     <tbody>${archivos().map(a => `<tr><td>${esc(a)}</td><td style="width:230px">${celdaPred(a)}</td><td style="width:170px">${celdaTarde(a)}</td>${Object.keys(E).map(e => `<td>${celda(a, e)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 
@@ -171,7 +194,7 @@ function pintar() {
       <td class="sel-col">${ADMIN && p.estado === 'Por aprobar' ? `<input type="checkbox" class="marca" data-marca="${esc(p.id)}" ${marcadas.has(p.id) ? 'checked' : ''} aria-label="Seleccionar para aprobar">` : ''}</td>
       <td class="txt"><b>${esc(p.nombre)}</b><div class="note">${esc(p.estrategia)}</div>${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}</td>
       <td class="izq">${p.etapas.map(e => NOMBRE[e]).join(' + ')}</td><td class="izq">${esc(p.canal)}</td>
-      <td class="izq"><span class="franja ${p.franja === 'PM' ? 'pm' : ''}">${p.franja}</span></td>
+      <td class="izq"><span class="franja ${p.franja === 'PM' ? 'pm' : ''}">${p.franja}${p.fecha === datos.hoy ? ' hoy' : ''}</span></td>
       <td class="izq">${selTel(p)}</td>
       <td data-v="${p.registros}">${p.estado === 'Plan' ? '≈ ' : ''}${nf(p.registros)}${p.disponible > p.registros ? `<div class="note">de ${nf(p.disponible)}</div>` : ''}</td>
       <td class="acc">${p.estado === 'Aprobada'
@@ -195,7 +218,6 @@ function pintar() {
   const vis = visibles(), porAprobar = vis.filter(p => p.estado === 'Por aprobar');
   const tabla = telTodasHTML + tablaDe(vis);
 
-  const tardeVis = datos.tarde.filter(p => !f.op || p.archivo === f.op);
   const sinTarde = [...new Set(datos.tarde.map(p => p.archivo))].filter(a => !tardeDe(a, datos.tarde).some(p => p.estado === 'Aprobada'));
   const panelTarde = !Number(datos.ajustes.capacidad_tarde)
     ? '<p class="note">Sin predictivo PM: en Reglas y ajustes el predictivo PM por grupo está en 0.</p>'
@@ -206,7 +228,7 @@ function pintar() {
         <div class="aviso-pred ${sinTarde.length ? 'falta' : 'ok'}" style="margin-bottom:12px"><span>${sinTarde.length
           ? `${sinTarde.length} grupo(s) sin predictivo PM aprobado.` : 'Todos los grupos tienen predictivo PM aprobado.'}</span>
           ${sinTarde.length && ADMIN ? '<button class="btn btn-primary btn-sm" id="b-tarde">Aprobar la tarde de cada grupo</button>' : ''}</div>
-        ${tablaDe(tardeVis)}</div>`
+        <p class="note">Están también en la matriz (columna Predictivo PM · hoy) y en la lista de abajo con franja «PM hoy».</p></div>`
     : `<p class="note">La tarde de hoy (PM) se arma entre las ${datos.hora_tarde} y las ${datos.fin_tarde} de un día hábil, con los positivos y los no contactados de la mañana.</p>`;
 
   const med = datos.en_medicion.filter(t => !f.op || t.archivo === f.op);
@@ -237,7 +259,7 @@ function pintar() {
     ${panelTarde}
     ${aviso}
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-list-check"></i> Tareas y propuestas · envío ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}</h3>
-      <p class="sub">Mostrando ${nf(vis.length)} de ${nf(datos.propuestas.length)}
+      <p class="sub">Mostrando ${nf(vis.length)} de ${nf(todasProps().length)}${datos.tarde.length ? ` (incluye ${datos.tarde.length} de la tarde de hoy)` : ''}
       ${ADMIN && porAprobar.length ? ` · <button class="btn btn-outline-primary btn-sm" id="b-visibles">Aprobar las ${porAprobar.length} visibles por aprobar</button>` : ''}</p></div>
       <div style="display:grid;gap:8px;margin-bottom:12px">${filtros}</div>
       <h4 style="font-size:14px;margin:8px 0">Cobertura · operación × etapa <span class="note">(clientes de cada etapa; toca una celda para filtrar)</span></h4>
@@ -313,7 +335,11 @@ async function aprobar(ids) {
     window.showToast?.(`${d.aprobadas.length} tarea(s) aprobada(s)${d.vacias.length ? ` · sin clientes: ${d.vacias.join(', ')}` : ''}`, d.vacias.length ? 'warning' : 'success');
     ids.forEach(id => marcadas.delete(id));
     await iniciar(false, true);
-  } catch (e) { window.showToast?.(e.message, 'error'); } finally { $('app').classList.remove('ocupado'); }
+  } catch (e) {
+    window.showToast?.(e.message, 'error');
+    ids.forEach(id => marcadas.delete(id));
+    await iniciar(false, true);   // lo que se ve puede estar viejo (otra pestaña u otra persona aprobó)
+  } finally { $('app').classList.remove('ocupado'); }
 }
 
 async function cancelar(id) {
