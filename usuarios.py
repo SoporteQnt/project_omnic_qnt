@@ -85,6 +85,7 @@ ESCRITURAS_LECTORES = {
     "/api/gastos-ivr/leer",              # Gastos IVR: volver a leer la hoja de Google Sheets (solo lee)
     "/api/dashboards/actualizar-estados",  # Dashboard SMS: refrescar estados de entrega
     "/api/acuerdos/actualizar",          # Acuerdos: recalcular sus tablas de BigQuery (cada 30 min como mucho)
+    "/api/agentes/leer-estaq",           # Agentes: releer ya el informe de hoy de EstaQ (solo lee; 1 vez por minuto)
 }
 # Seguimiento tareas: subir y manejar sus bases (no el correo de prueba del informe).
 PREFIJOS_ESCRITURAS_LECTORES = ("/api/contacto/seguimiento",)

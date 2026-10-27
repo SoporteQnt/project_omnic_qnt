@@ -29,11 +29,11 @@ las filas agente × día.
 Cada día leído se guarda en cache/estaq_agentes/AAAA-MM-DD.json (un día
 cerrado no cambia; hoy se vuelve a leer). Nada se escribe en BigQuery.
 
-Cruce con SalesForce (User_RBK__c): EstaQ solo da "Nombre.Apellido"; se busca
-el usuario cuyo nombre empieza por ese Nombre y contiene ese Apellido. Si hay
-varios, se prefiere el que tuvo gestiones o llamadas en el periodo; si sigue
-habiendo más de uno, NO se cruza (se muestra aparte) para no inventar.
-CRUCES_MANUALES fija los casos que el nombre no resuelve.
+Cruce con SalesForce (User_RBK__c), ver cruzar(): primero el Id y el nombre
+completo que EstaQ guarda de cada usuario (Tablas_Reporteria.Agentes_pausas),
+siempre que coincidan con SalesForce; si no, el usuario "Nombre.Apellido". Si
+hay dudas NO se cruza (se muestra aparte) para no inventar. CRUCES_MANUALES
+fija los casos que no se resuelven solos.
 
 Sin Flask: lo de EstaQ va en leer_dia/descargar; lo demás recibe datos.
 CLI: python estaq_agentes.py descargar 2026-09   |   python estaq_agentes.py ver 2026-09-01 Bertha.Daza
@@ -188,14 +188,16 @@ def guardado(fecha: str):
         return None
 
 
-def descargar(desde: date, hasta: date, hoy: date = None, cliente=None, log=print) -> list:
+def descargar(desde: date, hasta: date, hoy: date = None, cliente=None, log=print, candado=True, intentos=5) -> list:
     """Lee de EstaQ los días [desde, hasta] que no estén guardados (hoy siempre
-    se relee) y los guarda. Devuelve las fechas leídas."""
+    se relee) y los guarda. Devuelve las fechas leídas. candado=False cuando
+    quien llama ya tiene SESION_UNICA (actualizar_hoy)."""
+    from contextlib import nullcontext
     from services.estaq_service import EstaqClient, SESION_UNICA
     hoy = hoy or date.today()
     os.makedirs(CARPETA, exist_ok=True)
     leidos = []
-    with SESION_UNICA:   # no cortar una carga del aplicativo en este proceso
+    with (SESION_UNICA if candado else nullcontext()):   # no cortar una carga del aplicativo en este proceso
         cliente = cliente or EstaqClient()
         d = desde
         while d <= hasta:
@@ -203,13 +205,59 @@ def descargar(desde: date, hasta: date, hoy: date = None, cliente=None, log=prin
             if d < hoy and guardado(f) is not None:
                 d += timedelta(days=1)
                 continue
-            datos = leer_dia(cliente, f)
+            datos = leer_dia(cliente, f, intentos)
             with open(_archivo(f), "w", encoding="utf-8") as fh:
                 json.dump(datos, fh, ensure_ascii=False)
             leidos.append(f)
             log(f"EstaQ agentes {f}: {len(datos['filas'])} filas · {datos['kpi']}")
             d += timedelta(days=1)
     return leidos
+
+
+def actualizar_hoy(hoy: date, log=print) -> bool:
+    """Relee el informe de hoy (job del aplicativo cada 10 min en horario). Si
+    otra parte del aplicativo está usando EstaQ (carga, avisos, En vivo) se
+    salta el turno: EstaQ deja una sola sesión por usuario."""
+    from services.estaq_service import SESION_UNICA
+    if not SESION_UNICA.acquire(blocking=False):
+        return False
+    try:
+        descargar(hoy, hoy, hoy, log=log, candado=False)
+        return True
+    finally:
+        SESION_UNICA.release()
+
+
+def faltantes(desde: date, hasta: date) -> list:
+    """Días de [desde, hasta] sin archivo guardado, del más reciente al más antiguo."""
+    out, d = [], hasta
+    while d >= desde:
+        if guardado(d.isoformat()) is None:
+            out.append(d)
+        d -= timedelta(days=1)
+    return out
+
+
+def completar_anio(hoy: date, maximo: int = 2, log=print) -> list:
+    """Baja hasta `maximo` días del año (1 de enero → ayer) que falten (job del
+    aplicativo cada 2 min). Toma SESION_UNICA sin esperar: si EstaQ está en uso
+    se salta el turno. Pocos intentos por día para no tener la sesión ocupada."""
+    from services.estaq_service import EstaqClient, SESION_UNICA
+    pendientes = faltantes(date(hoy.year, 1, 1), hoy - timedelta(days=1))[:maximo]
+    if not pendientes or not SESION_UNICA.acquire(blocking=False):
+        return []
+    try:
+        cliente, leidos = EstaqClient(), []
+        for d in pendientes:
+            leidos += descargar(d, d, hoy, cliente=cliente, log=log, candado=False, intentos=2)
+        return leidos
+    finally:
+        SESION_UNICA.release()
+
+
+def en_linea(fila: dict) -> bool:
+    """El agente sigue conectado (EstaQ pone "En Linea" en Hora Salida)."""
+    return _norm(fila.get("hora_salida")) == "EN LINEA"
 
 
 def dias_guardados(desde: date, hasta_excl: date) -> dict:
@@ -296,40 +344,165 @@ def kpis(dias: dict) -> dict:
     tot["dias"] = len(dias)
     pcts = [pct_estaq(f) for d in dias.values() for f in d["filas"] if not es_prueba(f["agente"])]
     con_turno = [d for d in dias.values() if d["filas"]]
+    ultimo = dias[max(dias)] if dias else {}
     return {
         **tot, **tasas(tot), "agentes": len(ag), "dias_con_datos": len(con_turno),
+        # Último día leído: conectados en ese momento ("En Linea") y los KPI tal
+        # cual los pinta EstaQ (incluyen usuarios de prueba) para un solo día.
+        "ultimo_dia": max(dias) if dias else None, "leido": ultimo.get("leido"),
+        "en_linea": sum(1 for f in ultimo.get("filas", []) if en_linea(f) and not es_prueba(f["agente"])),
+        "kpi_estaq_dia": ultimo.get("kpi") if len(dias) == 1 else None,
         "agentes_dia": sum(len(d["filas"]) for d in con_turno) / len(con_turno) if con_turno else None,
         # Como el KPI de EstaQ, pero sobre todas las filas agente × día del periodo.
         "ocupacion_promedio": sum(pcts) / len(pcts) / 100 if pcts else None,
     }
 
 
-def cruzar(usuarios_estaq, nombres: dict, con_actividad=frozenset()) -> dict:
-    """Usuario EstaQ → {"id": Id | None, "motivo": texto}. nombres = Id →
-    nombres conocidos de ese usuario (Name, Nombres__c + Apellidos__c de
-    User_RBK__c y Agente de Campanas_Marcador: a veces solo uno trae el apellido
-    que usa EstaQ); con_actividad = Ids con gestiones o llamadas en el periodo."""
+METODOS_CRUCE = {
+    "id": "Id de SalesForce guardado en EstaQ",
+    "completo": "nombre completo guardado en EstaQ",
+    "parcial": "nombre del usuario de EstaQ",
+    "manual": "cruce manual",
+}
+
+
+def _palabra_igual(x: str, y: str) -> bool:
+    """Misma palabra, o a una le falta solo la última letra (5 letras o más):
+    SalesForce tiene apellidos cortados ("Gutierre" por Gutierrez, "Ramire"
+    por Ramirez; validado 27/10/2026 con sus fechas de gestión)."""
+    if x == y:
+        return True
+    corta, larga = (x, y) if len(x) < len(y) else (y, x)
+    return len(corta) >= 5 and len(larga) == len(corta) + 1 and larga.startswith(corta)
+
+
+def coincide_nombre(a: str, b: str) -> bool:
+    """Dos nombres de la misma persona: iguales sin tildes ni mayúsculas, o uno
+    contiene todas las palabras del otro (mínimo 2) y empiezan igual
+    ("Johana Lorena Ordonez" ⊂ "Johana Lorena Palacios Ordoñez"). Cada palabra
+    compara con _palabra_igual."""
+    pa, pb = _norm(a).split(), _norm(b).split()
+    if not pa or not pb:
+        return False
+    corto, largo = (pa, pb) if len(pa) <= len(pb) else (pb, pa)
+    if len(corto) < 2 and corto != largo:
+        return False
+    return _palabra_igual(corto[0], largo[0]) and all(any(_palabra_igual(x, y) for y in largo) for x in corto)
+
+
+def personas_distintas(nombres_completos) -> list:
+    """Agrupa los nombres completos que EstaQ guardó para un usuario: más de un
+    grupo = el usuario lo usaron personas distintas en el periodo."""
+    grupos = []
+    for n in sorted({x for x in nombres_completos if _norm(x)}, key=lambda x: -len(_norm(x).split())):
+        if not any(coincide_nombre(n, g[0]) for g in grupos):
+            grupos.append([n])
+    return [g[0] for g in grupos]
+
+
+def cruzar(usuarios_estaq, nombres: dict, con_actividad=frozenset(), persona=None, registro=None) -> dict:
+    """Usuario EstaQ → {"id", "metodo", "nombre_estaq", "motivo"}.
+
+    nombres = Id → nombres conocidos en SalesForce (Name y Nombres__c +
+    Apellidos__c de todas las versiones del Id, y Agente de Campanas_Marcador);
+    con_actividad = Ids con gestiones o llamadas en el periodo; persona = Id →
+    clave de la persona (varias Id con el mismo nombre son la misma persona);
+    registro = usuario EstaQ → {"nombres": nombres completos, "ids": Ids de
+    SalesForce} que EstaQ guarda (Tablas_Reporteria.Agentes_pausas).
+
+    Orden (se cruza solo si los datos coinciden):
+      1. el Id que guarda EstaQ, si su nombre en SalesForce coincide con el
+         nombre completo de EstaQ (o con el usuario, si no hay nombre);
+      2. el nombre completo de EstaQ igual a un nombre de SalesForce;
+      3. el usuario Nombre.Apellido: primero el PRIMER nombre; si nadie, otro
+         nombre de pila antes del apellido entre los que tienen actividad
+         (Carolina.Huertas = Nidia Carolina Huertas Moreno). Si EstaQ tiene el
+         nombre completo y no coincide con el elegido, no se cruza.
+    Un usuario que EstaQ asignó a dos personas distintas en el periodo no se
+    cruza (septiembre 2026: Laura.Garcia = Laura Marcela Garcia Manzano y
+    Laura Valentina Garcia Rodriguez)."""
     palabras = {i: [_norm(n).split() for n in ns if n] for i, ns in nombres.items()}
+    persona = persona or {}
+    registro = registro or {}
+
+    def una_por_persona(ids):
+        vistas, out = set(), []
+        for i in sorted(ids, key=lambda i: (i not in con_actividad, i)):
+            p = persona.get(i, i)
+            if p not in vistas:
+                vistas.add(p)
+                out.append(i)
+        return out
+
+    def nombre_de(i, completo):
+        return any(coincide_nombre(completo, n) for n in nombres.get(i, []) if n)
+
     out = {}
     for ue in usuarios_estaq:
+        reg = dict(registro.get(ue) or {})
+        if not reg.get("nombres") and reg.get("nombres_90"):
+            # EstaQ aún no mandó eventos de este usuario en las fechas elegidas (hoy llega
+            # con atraso): se usan los nombres e Ids de los 90 días anteriores (si fueron
+            # dos personas, no se cruza).
+            reg = {"nombres": reg["nombres_90"], "ids": reg.get("ids_90") or []}
+        completos = personas_distintas(reg.get("nombres") or [])
+        completo = completos[0] if len(completos) == 1 else ""
+        base = {"nombre_estaq": " / ".join(completos)}
         if ue in CRUCES_MANUALES:
-            out[ue] = {"id": CRUCES_MANUALES[ue], "motivo": "manual"}
+            out[ue] = {**base, "id": CRUCES_MANUALES[ue], "metodo": "manual", "motivo": ""}
+            continue
+        if len(completos) > 1:
+            out[ue] = {**base, "id": None, "metodo": "",
+                       "motivo": f"EstaQ asignó este usuario a {len(completos)} personas en el periodo"}
             continue
         partes = _norm(ue.replace(".", " ")).split()
-        if len(partes) < 2:
-            out[ue] = {"id": None, "motivo": "usuario sin apellido"}
+        nombre, apellido = (partes[0], partes[-1]) if len(partes) >= 2 else ("", "")
+
+        def por_usuario(i):
+            return bool(nombre) and any(ps and ps[0] == nombre and apellido in ps[1:] for ps in palabras.get(i, []))
+
+        # 1. Id que guarda EstaQ, validado con el nombre.
+        ids = [i for i in reg.get("ids") or [] if i in nombres]
+        if ids:
+            validos = una_por_persona(i for i in ids if (nombre_de(i, completo) if completo else por_usuario(i)))
+            if len(validos) == 1:
+                out[ue] = {**base, "id": validos[0], "metodo": "id", "motivo": ""}
+                continue
+            if not validos:
+                sf = "; ".join(sorted({n for i in ids for n in nombres[i][:1]}))
+                out[ue] = {**base, "id": None, "metodo": "",
+                           "motivo": f"EstaQ guarda el Id de \"{sf}\", que no coincide con su nombre en EstaQ"}
+                continue
+        # 2. Nombre completo de EstaQ.
+        if completo:
+            cand = una_por_persona(i for i in nombres if any(_norm(n) == _norm(completo) for n in nombres[i] if n))
+            if not cand:
+                cand = una_por_persona(i for i in nombres if nombre_de(i, completo))
+            activos = [i for i in cand if i in con_actividad]
+            elegidos = activos or cand
+            if len(elegidos) == 1:
+                out[ue] = {**base, "id": elegidos[0], "metodo": "completo", "motivo": ""}
+                continue
+        # 3. Usuario Nombre.Apellido.
+        if not nombre:
+            out[ue] = {**base, "id": None, "metodo": "", "motivo": "usuario sin apellido"}
             continue
-        nombre, apellido = partes[0], partes[-1]
-        cand = [i for i, lista in palabras.items()
-                if any(ps and ps[0] == nombre and apellido in ps[1:] for ps in lista)]
-        activos = [i for i in cand if i in con_actividad]
-        elegidos = activos or cand
+        cand = [i for i in palabras if por_usuario(i)]
+        if not cand:   # otro nombre de pila antes del apellido: solo con actividad en el periodo
+            cand = [i for i, lista in palabras.items() if i in con_actividad
+                    and any(nombre in ps and apellido in ps[ps.index(nombre) + 1:] for ps in lista)]
+        if completo:   # lo que diga EstaQ manda: el elegido debe coincidir con su nombre completo
+            cand = [i for i in cand if nombre_de(i, completo)]
+        activos = una_por_persona(i for i in cand if i in con_actividad)
+        elegidos = activos or una_por_persona(cand)
         if len(elegidos) == 1:
-            out[ue] = {"id": elegidos[0], "motivo": "nombre"}
+            out[ue] = {**base, "id": elegidos[0], "metodo": "parcial", "motivo": ""}
         elif not elegidos:
-            out[ue] = {"id": None, "motivo": "no hay usuario de SalesForce con ese nombre"}
+            out[ue] = {**base, "id": None, "metodo": "",
+                       "motivo": "no hay usuario de SalesForce con ese nombre" + (" completo" if completo else "")}
         else:
-            out[ue] = {"id": None, "motivo": f"{len(elegidos)} usuarios de SalesForce con ese nombre"}
+            out[ue] = {**base, "id": None, "metodo": "",
+                       "motivo": f"{len(elegidos)} usuarios de SalesForce con ese nombre"}
     return out
 
 
