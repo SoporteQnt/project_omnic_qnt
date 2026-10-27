@@ -30,6 +30,7 @@ from google.cloud import bigquery
 import ciclo as ci
 
 DATASET = "capable-arbor-209819.Temporal"
+TABLA_SMS = "capable-arbor-209819.Mensajeria.Mensajeria_SMS"   # = positivos_sms.TABLA_SMS
 SEG_MEMORIA = 30
 
 T = bigquery.SchemaField
@@ -202,6 +203,121 @@ WHERE t.estado = 'aprobada' AND t.fecha_envio = @hoy AND t.franja = 'AM' AND t.c
         out.setdefault(r["archivo"], []).append({
             "cli": r["Contacto__c"], "operador": r["Operado_Por__c"] or "", "etapa": etapa_de.get(r["Etapa"], "venta"),
             "tels": ci.telefonos_de(r["Telefonos"]) or {"t1": r["Telefono"]}})
+    return out
+
+
+# ─── Evaluación (parte 3) ────────────────────────────────────────────────────
+
+DIAS_EVALUACION = 14          # tareas con envío en los últimos 14 días
+# = bitacora._PROCESADO: el marcador tomó el registro (no "No Marcado" ni "Pendiente Marcar" sin llamadas)
+_MARCADO = ("(NOT STARTS_WITH(resultado, 'No Marcado') AND (intentos > 0 "
+            "OR NOT STARTS_WITH(resultado, 'Pendiente Marcar')))")
+
+
+def sql_evaluacion() -> str:
+    """Una fila por tarea aprobada con envío entre @desde y @hoy. Campañas de la tarea = las del
+    marcador (Campanas_Marcador, Info1) o de SMS (Mensajeria_SMS, entregados; llega al día
+    siguiente) del día de envío cuya mayoría de clientes es de la tarea; cada campaña va a la tarea
+    con la que más clientes comparte (sirve aunque la hayan cargado a mano y con otro nombre).
+    Resultados de TODOS los clientes de la tarea, por cualquier canal, en el día de envío (d1) y en
+    los 7 días desde el envío (d7): contacto efectivo (sin web), acuerdo (última versión, sin
+    ANULADO), pago (sin ANULADO, valor > 0)."""
+    web = ", ".join(f"'{w}'" for w in ci.WEB)
+    return f"""
+WITH tc AS (
+  SELECT DISTINCT c.tarea_id, c.Contacto__c AS cli, t.fecha_envio AS fe
+  FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
+  WHERE t.estado = 'aprobada' AND t.fecha_envio BETWEEN @desde AND @hoy AND c.fecha_envio BETWEEN @desde AND @hoy
+),
+clis AS (SELECT DISTINCT cli FROM tc),
+mar AS (   -- Campanas_Marcador a veces repite cada registro: DISTINCT
+  SELECT DISTINCT Fecha AS dia, CAST(CodCampanna AS STRING) AS camp, TRIM(Nombre) AS nombre, TRIM(Info1) AS cli,
+    IFNULL(resultado, 'No Marcado') AS resultado, IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0) AS intentos
+  FROM `{ci.TABLA_MARCADOR}` WHERE Fecha BETWEEN @desde AND @hoy AND IFNULL(TRIM(Info1), '') != ''
+),
+sms AS (
+  SELECT DISTINCT Done_At AS dia, CONCAT('SMS ', IFNULL(Communication_Name, '(sin nombre)')) AS camp,
+    IFNULL(Communication_Name, '(sin nombre)') AS nombre, Contacto__c AS cli
+  FROM `{TABLA_SMS}` WHERE Done_At BETWEEN @desde AND @hoy AND Status = 'Delivered' AND IFNULL(Contacto__c, '') != ''
+),
+envios AS (
+  SELECT dia, camp, nombre, cli, {_MARCADO} AS marcado FROM mar
+  UNION ALL SELECT dia, camp, nombre, cli, TRUE FROM sms
+),
+tam AS (SELECT dia, camp, COUNT(DISTINCT cli) AS n FROM envios GROUP BY 1, 2),
+cruce AS (
+  SELECT tc.tarea_id, e.dia, e.camp, ANY_VALUE(e.nombre) AS nombre, COUNT(DISTINCT e.cli) AS comun
+  FROM envios e JOIN tc ON tc.cli = e.cli AND tc.fe = e.dia GROUP BY 1, 2, 3
+),
+suya AS (   -- cada campaña a la tarea con la que más comparte, si es más de la mitad de la campaña
+  SELECT x.tarea_id, x.dia, x.camp, x.nombre FROM cruce x JOIN tam USING (dia, camp)
+  WHERE x.comun * 2 > tam.n
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY x.dia, x.camp ORDER BY x.comun DESC, x.tarea_id) = 1
+),
+carga AS (
+  SELECT s.tarea_id, e.cli, LOGICAL_OR(e.marcado) AS marcado
+  FROM suya s JOIN envios e USING (dia, camp) JOIN tc ON tc.tarea_id = s.tarea_id AND tc.cli = e.cli
+  GROUP BY 1, 2
+),
+camps AS (SELECT tarea_id, STRING_AGG(DISTINCT nombre, ' · ') AS campanas FROM suya GROUP BY 1),
+g AS (
+  SELECT DISTINCT ID_ContactoSalesforce AS cli, DATE(ges_fechaGestion) AS dia
+  FROM `{ci.TABLA_GESTIONES}`
+  WHERE ges_fechaGestion >= DATETIME(@desde) AND ID_ContactoSalesforce IN (SELECT cli FROM clis)
+    AND UPPER(IFNULL(ges_estadoContacto, '')) = 'CLIENTE CONTACTADO' AND UPPER(IFNULL(ges_canal, '')) NOT IN ({web})
+),
+acu AS (
+  SELECT DISTINCT Contacto__c AS cli, DATE(Fecha_Acuerdo_de_Pago__c) AS dia FROM (
+    SELECT Contacto__c, Estado__c, Fecha_Acuerdo_de_Pago__c, IsDeleted FROM `{ci.TABLA_ACUERDOS}`
+    WHERE Contacto__c IN (SELECT cli FROM clis)
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC, LastModifiedDate DESC) = 1)
+  WHERE NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO') AND NOT IFNULL(IsDeleted, FALSE)
+    AND DATE(Fecha_Acuerdo_de_Pago__c) >= @desde
+),
+pag AS (
+  SELECT Contacto__c AS cli, SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) AS dia, Valor_Pago__c AS valor FROM (
+    SELECT Contacto__c, Estado__c, Fecha_Pago__c, Valor_Pago__c, IsDeleted FROM `{ci.TABLA_PAGOS}`
+    WHERE Contacto__c IN (SELECT cli FROM clis)
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY LastModifiedDate DESC, SystemModstamp DESC) = 1)
+  WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND Valor_Pago__c > 0
+    AND SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) >= @desde
+),
+por_cli AS (   -- resultados por cliente y tarea, en el día de envío (d1) y en 7 días (d7)
+  SELECT tc.tarea_id, tc.cli,
+    LOGICAL_OR(x.tipo = 'g' AND x.dia = tc.fe) AS con_d1,
+    LOGICAL_OR(x.tipo = 'g' AND x.dia BETWEEN tc.fe AND DATE_ADD(tc.fe, INTERVAL 6 DAY)) AS con_d7,
+    LOGICAL_OR(x.tipo = 'a' AND x.dia = tc.fe) AS acu_d1,
+    LOGICAL_OR(x.tipo = 'a' AND x.dia BETWEEN tc.fe AND DATE_ADD(tc.fe, INTERVAL 6 DAY)) AS acu_d7,
+    SUM(IF(x.tipo = 'p' AND x.dia BETWEEN tc.fe AND DATE_ADD(tc.fe, INTERVAL 6 DAY), x.valor, 0)) AS rec_d7
+  FROM tc LEFT JOIN (
+    SELECT cli, dia, 'g' AS tipo, 0.0 AS valor FROM g
+    UNION ALL SELECT cli, dia, 'a', 0.0 FROM acu
+    UNION ALL SELECT cli, dia, 'p', valor FROM pag
+  ) x ON x.cli = tc.cli AND x.dia >= tc.fe
+  GROUP BY 1, 2
+)
+SELECT r.tarea_id, COUNT(*) AS clientes, COUNTIF(k.cli IS NOT NULL) AS cargados, COUNTIF(IFNULL(k.marcado, FALSE)) AS marcados,
+  COUNTIF(IFNULL(con_d1, FALSE)) AS contactados_d1, COUNTIF(IFNULL(con_d7, FALSE)) AS contactados_d7,
+  COUNTIF(IFNULL(acu_d1, FALSE)) AS acuerdos_d1, COUNTIF(IFNULL(acu_d7, FALSE)) AS acuerdos_d7,
+  COUNTIF(rec_d7 > 0) AS pagaron_d7, IFNULL(SUM(rec_d7), 0) AS recaudo_d7, ANY_VALUE(c.campanas) AS campanas
+FROM por_cli r
+LEFT JOIN carga k ON k.tarea_id = r.tarea_id AND k.cli = r.cli
+LEFT JOIN camps c ON c.tarea_id = r.tarea_id
+GROUP BY 1"""
+
+
+def evaluacion(client, hoy: date) -> dict:
+    """{tarea_id: {clientes, cargados, marcados, contactados_d1/_d7, acuerdos_d1/_d7, pagaron_d7,
+    recaudo_d7, campanas}} (ver sql_evaluacion)."""
+    asegurar(client)
+    params = [bigquery.ScalarQueryParameter("desde", "DATE", hoy - timedelta(days=DIAS_EVALUACION)),
+              bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]
+    out = {}
+    for f in _consulta(client, sql_evaluacion(), params):
+        d = dict(f)
+        tid = d.pop("tarea_id")
+        out[tid] = {k: v if isinstance(v, str) or v is None else (float(v) if k == "recaudo_d7" else int(v))
+                    for k, v in d.items()}
     return out
 
 
