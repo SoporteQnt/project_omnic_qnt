@@ -8808,6 +8808,59 @@ scheduler.add_job(
 )
 
 
+def estaq_agentes_hoy_programado():
+    """Cada 2 min (lun-sáb, 6-20 h) relee el informe "Hora de Conexion y
+    Desconexion" de hoy en EstaQ (solo lectura, ~10 s) para Performance ›
+    Agentes: conectados, llamadas de salida, chats, ocupación y tiempos. En el
+    segundo 25 para no chocar con los avisos (segundo 0); si EstaQ está en uso
+    se salta el turno (estaq_agentes.actualizar_hoy)."""
+    from modo_prueba import es_copia_prueba
+    import estaq_agentes as _ea
+    if es_copia_prueba():
+        return
+    try:
+        _ea.actualizar_hoy(datetime.now(COLOMBIA_TZ).date(), log=logger.info)
+    except Exception as e:
+        logger.warning(f"Agentes: no se pudo leer el informe de hoy de EstaQ: {e}")
+
+
+def estaq_agentes_historia_programado():
+    """Cada 2 min (segundo 45, a toda hora) baja de EstaQ hasta 2 días del año
+    que aún no estén guardados, del más reciente al más antiguo, para que
+    Performance › Agentes tenga los tiempos de cualquier fecha. Si EstaQ está en
+    uso se salta el turno; cuando ya están todos no hace nada."""
+    from modo_prueba import es_copia_prueba
+    import estaq_agentes as _ea
+    if es_copia_prueba():
+        return
+    try:
+        _ea.completar_anio(datetime.now(COLOMBIA_TZ).date(), maximo=2, log=logger.info)
+    except Exception as e:
+        logger.warning(f"Agentes: no se pudo completar el año de EstaQ: {e}")
+
+
+scheduler.add_job(
+    estaq_agentes_historia_programado,
+    trigger=CronTrigger(minute="*/2", second=45, timezone=COLOMBIA_TZ),
+    id="estaq_agentes_historia",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=60,
+)
+
+
+scheduler.add_job(
+    estaq_agentes_hoy_programado,
+    trigger=CronTrigger(day_of_week="mon-sat", hour="6-20", minute="*/2", second=25, timezone=COLOMBIA_TZ),
+    id="estaq_agentes_hoy",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=300,
+)
+
+
 @app.route("/api/contacto/seguimiento", methods=["POST"])
 def contacto_seguimiento_crear():
     """Nueva tarea: nombre, operador, estrategia, desde (AAAA-MM-DDTHH:MM, por
@@ -8980,24 +9033,28 @@ def agentes_pagina():
 
 
 def _agentes_datos(refrescar=False):
+    """?desde=AAAA-MM-DD&hasta=AAAA-MM-DD (incluidos; por defecto hoy)."""
     import agentes as _ag
-    periodo = (request.args.get("periodo") or "hoy").strip()
-    if periodo not in _ag.PERIODOS:
-        periodo = "hoy"
     ahora = datetime.now(COLOMBIA_TZ)
-    return _ag.datos(get_bigquery_client(), periodo, ahora, refrescar), ahora
+
+    def fecha(nombre):
+        try:
+            return datetime.strptime((request.args.get(nombre) or "").strip(), "%Y-%m-%d").date()
+        except ValueError:
+            return ahora.date()
+    return _ag.datos(get_bigquery_client(), fecha("desde"), fecha("hasta"), ahora, refrescar), ahora
 
 
 @app.route("/api/agentes")
 def agentes_datos():
-    """?periodo=hoy|ayer|mes&refrescar=1"""
-    import agentes as _ag
+    """?desde=&hasta=&refrescar=1"""
     try:
         datos, ahora = _agentes_datos(request.args.get("refrescar") == "1")
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     except Exception as e:
         logger.exception("Error leyendo datos de Agentes")
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
-    datos["periodos"] = [[k, v] for k, v in _ag.PERIODOS.items()]
     datos["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
     return jsonify(datos)
 
@@ -9018,7 +9075,7 @@ def agentes_excel():
             pd.DataFrame(filas).to_excel(xw, index=False, sheet_name=nombre)
     bio.seek(0)
     return send_file(bio, as_attachment=True,
-                     download_name=f"Agentes_{datos['periodo']}_{ahora.strftime('%Y%m%d_%H%M')}.xlsx",
+                     download_name=f"Agentes_{datos['desde']}_a_{datos['hasta']}_{ahora.strftime('%Y%m%d_%H%M')}.xlsx",
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
