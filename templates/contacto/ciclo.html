@@ -101,8 +101,9 @@ const canales = () => [...new Set(datos.propuestas.map(p => p.canal))];
 const predDe = a => datos.propuestas.filter(p => p.archivo === a && p.tipo.startsWith('pred'));
 const tardeDe = (a, lista) => lista.filter(p => p.archivo === a && p.tipo.startsWith('tarde'));
 // La tarde de hoy (si la ventana está abierta) va primero en la lista y en la matriz.
+// El filtro de etapa no la esconde: casi siempre son los positivos y no contactados de la mañana.
 const todasProps = () => [...datos.tarde, ...datos.propuestas];
-const visibles = () => todasProps().filter(p => (!f.op || p.archivo === f.op) && (!f.etapa || p.etapas.includes(f.etapa))
+const visibles = () => todasProps().filter(p => (!f.op || p.archivo === f.op) && (!f.etapa || p.etapas.includes(f.etapa) || p.fecha === datos.hoy)
   && (!f.canal || p.canal === f.canal) && (!f.franja || p.franja === f.franja) && (!f.estado || p.estado === f.estado));
 const telDe = p => telSel[p.id] || telTodas;
 const TEL = () => Object.fromEntries(datos.telefonos);
