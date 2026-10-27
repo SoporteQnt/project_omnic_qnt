@@ -9099,25 +9099,17 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     import ciclo_bq as _cb
     import contacto as _ct
     client = get_bigquery_client()
-    filas = _ct._guardado(("ciclo_conteos", hoy.isoformat()), 600, lambda: _ci.conteos(client, hoy), refrescar)
+    filas = _ct._guardado(("ciclo_conteos", hoy.isoformat()), 600,
+                          lambda: _ci.conteos(client, hoy, _cb.sql_abiertos()), refrescar)
     envio = _ci.fecha_envio(hoy)
     ajustes = _ciclo_ajustes(refrescar)
     abiertas = _cb.abiertas(client, hoy, refrescar)
     previas = [t for t in abiertas if t["fecha_envio"] < envio.isoformat()]
-
-    def por_archivo(tareas):
-        n = {}
-        for t in tareas:
-            n[t["archivo"]] = n.get(t["archivo"], 0) + t["registros"]
-        return n
-
-    props = _ci.proponer(filas, envio, ajustes, por_archivo(previas))
+    props = _ci.proponer(filas, envio, ajustes)
     tarde = []
     if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
         nc = _ciclo_no_contactados(hoy, refrescar)
-        tarde = _ci.proponer_tarde(filas, hoy, ajustes,
-                                   por_archivo([t for t in abiertas if t["fecha_envio"] <= hoy.isoformat()]),
-                                   {a: len(v) for a, v in nc.items()})
+        tarde = _ci.proponer_tarde(filas, hoy, ajustes, {a: len(v) for a, v in nc.items()})
     aprobadas = {t["propuesta_id"]: t for t in abiertas if t["fecha_envio"] in (envio.isoformat(), hoy.isoformat())}
     for p in props + tarde:
         t = aprobadas.get(p["id"])
@@ -9126,6 +9118,12 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
         if t:
             p.update(tarea_id=t["id"], registros=t["registros"], aprobada_por=t["usuario"] or "", telefono=t["telefono"])
     return envio, props, tarde, previas, filas
+
+
+def _ciclo_olvidar_conteos(hoy):
+    import contacto as _ct
+    with _ct._candado:
+        _ct._cache.pop(("ciclo_conteos", hoy.isoformat()), None)
 
 
 @app.route("/ciclo")
@@ -9196,6 +9194,7 @@ def ciclo_aprobar():
                    "telefono": opciones.get(p["id"], "recomendado")}
                   for p in pedidas if p["id"] in llenas]
         hechas = _cb.guardar(client, nuevas, bases)
+        _ciclo_olvidar_conteos(hoy)   # los conteos cuentan los clientes libres: cambiaron
     except Exception as e:
         logger.exception("Ciclo de clientes: error armando o guardando bases")
         return jsonify({"error": f"No se pudieron armar o guardar las bases en BigQuery: {e}"}), 500
@@ -9245,6 +9244,7 @@ def ciclo_tarea_cancelar(tarea_id):
     import ciclo_bq as _cb
     if not _cb.cancelar(get_bigquery_client(), tarea_id, registro_logs.usuario_sesion()):
         return jsonify({"error": "La tarea no existe o ya estaba cancelada."}), 404
+    _ciclo_olvidar_conteos(datetime.now(COLOMBIA_TZ).date())
     return jsonify({"ok": True})
 
 

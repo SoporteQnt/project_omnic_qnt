@@ -83,7 +83,8 @@ SMS_MAX = 30000
 AUDIO_CAMPANA = 10000
 AUDIO_PROPUESTA = 30000      # audio propuesto por grupo y etapa (3 campañas de 10.000)
 TASA_POSITIVOS_AUDIO = 0.097
-DIAS_TAREA_ABIERTA = 7       # un cliente de una tarea aprobada no se repite en 7 días
+DIAS_TAREA_ABIERTA = 7       # un cliente CONTACTADO (o con acuerdo) en una tarea no se repite en 7 días;
+                             # sin contacto vuelve a la fila al día siguiente del envío (27/10/2026)
 
 AJUSTES_DEFECTO = {"meta_venta": 7.0, "calentar_impactos": 3, "calentar_dias": 15, "capacidad_pred": 1,
                    "capacidad_tarde": 1}
@@ -275,15 +276,27 @@ def _params(hoy: date) -> list:
             *ps._params(ini, hoy)]
 
 
-def conteos(client, hoy: date) -> list:
-    """[{archivo, grupo, etapa, calentar, pos_manana, n, n_cel, n_uc, n_t1…n_t5, n_obs}] de hoy.
-    pos_manana = positivo de audio hoy y sin contacto hoy (alimenta la tarde)."""
+def _sql_abiertos(abiertos_sql: str) -> str:
+    """CTEs (tras las de _sql_base) que terminan en 'abiertos' (cli, pm_hoy, hasta): ver
+    ciclo_bq.sql_abiertos. Sin tareas = vacía."""
+    return abiertos_sql or ("abiertos AS (SELECT * FROM UNNEST("
+                            "ARRAY<STRUCT<cli STRING, pm_hoy BOOL, hasta DATE>>[]))")
+
+
+def conteos(client, hoy: date, abiertos_sql: str = "") -> list:
+    """[{archivo, grupo, etapa, calentar, pos_manana, n, libre_hoy, libre_envio, n_cel, n_uc, n_t1…n_t5,
+    n_obs}] de hoy. pos_manana = positivo de audio hoy y sin contacto hoy (alimenta la tarde);
+    libre_hoy / libre_envio = los que no están bloqueados por una tarea (ver ciclo_bq.sql_abiertos)
+    para la tarde de hoy / para el día de envío."""
     tels = ", ".join(f"COUNT({t}) AS n_{t}" for t in ORDEN_TEL)
-    sql = _sql_base() + f"""
+    sql = _sql_base() + f""",
+{_sql_abiertos(abiertos_sql)}
 SELECT archivo, grupo, etapa, calentar, (pos_hoy AND NOT contacto_hoy) AS pos_manana, COUNT(*) AS n,
+  COUNTIF(a.cli IS NULL OR a.hasta < @hoy) AS libre_hoy, COUNTIF(a.cli IS NULL OR a.hasta < @envio) AS libre_envio,
   COUNT(cel) AS n_cel, {tels}
-FROM base GROUP BY 1, 2, 3, 4, 5"""
-    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=_params(hoy)))
+FROM base b LEFT JOIN abiertos a ON a.cli = b.cli GROUP BY 1, 2, 3, 4, 5"""
+    params = _params(hoy) + [bigquery.ScalarQueryParameter("envio", "DATE", fecha_envio(hoy))]
+    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
     return [dict(f) for f in job.result()]
 
 
@@ -337,14 +350,17 @@ def _orden_archivo(a: str) -> tuple:
     return (GRUPOS.index(a) if a in GRUPOS else len(GRUPOS), a)
 
 
-def _conteo(filas: list) -> tuple:
-    """({(archivo, clave): n}, {(archivo, clave): {n, cel, uc, t1…}}, {archivo: positivos de hoy})
-    con clave = etapa o 'calentar'."""
+def _conteo(filas: list, col: str = "n", sin_pos: bool = False) -> tuple:
+    """({(archivo, clave): clientes libres (columna col)}, {(archivo, clave): {n, cel, uc, t1…}},
+    {archivo: positivos de hoy}) con clave = etapa o 'calentar'. sin_pos = los positivos de hoy
+    no se cuentan en su etapa (la tarde los toma en su propio bloque)."""
     n, tel, pos = {}, {}, {}
     for f in filas:
         clave = (f["archivo"], "calentar" if f["calentar"] else f["etapa"])
         k = int(f["n"])
-        n[clave] = n.get(clave, 0) + k
+        if not (sin_pos and f.get("pos_manana") and not f["calentar"] and f["etapa"] in ORDEN_PRED):
+            libres = f.get(col)
+            n[clave] = n.get(clave, 0) + int(k if libres is None else libres)
         d = tel.setdefault(clave, {})
         d["n"] = d.get("n", 0) + k
         for c in ("cel", *ORDEN_TEL):
@@ -395,12 +411,11 @@ def _nota_minimo(total: int) -> str:
     return "" if total >= PRED_MIN else f"Solo hay {total:,} clientes: menos de 1.500.".replace(",", ".")
 
 
-def proponer(filas: list, envio: date, ajustes: dict, abiertos: dict = None) -> list:
-    """Propuestas del día de envío por archivo. filas = conteos(); abiertos = {archivo: clientes en
-    tareas abiertas} (se descuentan, aproximado: no se sabe de qué etapa son). La tarde sale como
-    plan (no se aprueba): se arma el mismo día con proponer_tarde."""
-    abiertos = abiertos or {}
-    n, tel, _ = _conteo(filas)
+def proponer(filas: list, envio: date, ajustes: dict) -> list:
+    """Propuestas del día de envío por archivo. filas = conteos() (cuenta solo los clientes que una
+    tarea no bloquea ese día). La tarde sale como plan (no se aprueba): se arma el mismo día con
+    proponer_tarde."""
+    n, tel, _ = _conteo(filas, "libre_envio")
     archivos = sorted({f["archivo"] for f in filas}, key=_orden_archivo)
     grupo_de = {f["archivo"]: f["grupo"] for f in filas}
     dia = f"{DIAS[envio.weekday()]} {envio:%d/%m}"
@@ -409,7 +424,6 @@ def proponer(filas: list, envio: date, ajustes: dict, abiertos: dict = None) -> 
         def nueva(*args, **kw):
             props.append(_propuesta(envio, a, grupo_de[a], *args, tel=tel, **kw))
         resto = {e: n.get((a, e), 0) for e in (*ORDEN_PRED, "recaudo", "calentar")}
-        resto["venta"] = max(0, resto["venta"] - abiertos.get(a, 0))
         # Predictivo de la mañana: siempre, tantas tareas como la capacidad del grupo.
         for k in range(max(1, int(ajustes.get("capacidad_pred") or 1))):
             toma, total = _llenar(resto, ORDEN_PRED)
@@ -444,17 +458,16 @@ def proponer(filas: list, envio: date, ajustes: dict, abiertos: dict = None) -> 
     return props
 
 
-def proponer_tarde(filas: list, hoy: date, ajustes: dict, abiertos: dict = None, nc: dict = None) -> list:
+def proponer_tarde(filas: list, hoy: date, ajustes: dict, nc: dict = None) -> list:
     """Predictivo de la TARDE de hoy por archivo: positivos de audio de hoy sin contacto hoy →
-    no contactados del predictivo de la mañana (nc = {archivo: n}) → sigue la fila."""
-    abiertos, nc = abiertos or {}, nc or {}
-    n, tel, pos = _conteo(filas)
+    no contactados del predictivo de la mañana (nc = {archivo: n}) → sigue la fila (libres hoy)."""
+    nc = nc or {}
+    n, tel, pos = _conteo(filas, "libre_hoy", sin_pos=True)
     archivos = sorted({f["archivo"] for f in filas}, key=_orden_archivo)
     grupo_de = {f["archivo"]: f["grupo"] for f in filas}
     props = []
     for a in archivos:
         resto = {e: n.get((a, e), 0) for e in ORDEN_PRED}
-        resto["venta"] = max(0, resto["venta"] - abiertos.get(a, 0) - pos.get(a, 0))
         resto.update(pos_manana=pos.get(a, 0), nc_manana=nc.get(a, 0))
         for k in range(int(ajustes.get("capacidad_tarde") or 0)):
             toma, total = _llenar(resto, ("pos_manana", "nc_manana", *ORDEN_PRED))
@@ -489,9 +502,9 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
           nc: dict = None) -> dict:
     """{id de propuesta: DataFrame(COLUMNAS)} para las propuestas pedidas. telefonos = {id: opción
     de TELEFONOS} (por defecto recomendado); nc = {archivo: [{cli, operador, etapa, tels}]} =
-    no contactados de la mañana (vienen de las bases guardadas). abiertos_sql = SELECT cli, pm_hoy
-    de los clientes en tareas abiertas (ciclo_bq.sql_abiertos): no entran, salvo los positivos de
-    la mañana que no estén en una tarea PM de hoy; un cliente va a una sola propuesta (gana la
+    no contactados de la mañana (vienen de las bases guardadas). abiertos_sql = CTEs de los clientes
+    en tareas (ciclo_bq.sql_abiertos): no entran mientras su tarea los bloquee (hasta >= fecha de la
+    propuesta), salvo los positivos de la mañana que no estén en una tarea PM de hoy; un cliente va a una sola propuesta (gana la
     primera de la lista) y sin el teléfono pedido no entra."""
     telefonos, nc = telefonos or {}, nc or {}
     # Varias propuestas pueden tomar de la misma etapa: cada una lee lo de todas (no se repite un cliente).
@@ -506,7 +519,8 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
         for j, e in enumerate(p["etapas"]):
             if e == "nc_manana":
                 continue
-            pedidos.append({"id": p["id"], "orden": orden, "archivo": p["archivo"], "etapa": e, "pos": j,
+            pedidos.append({"id": p["id"], "orden": orden, "fecha": date.fromisoformat(p["fecha"]),
+                            "archivo": p["archivo"], "etapa": e, "pos": j,
                             "calentar": cal, "limite": juntas[(p["archivo"], e, cal)] + 50,
                             "tel": telefonos.get(p["id"], "recomendado"), "cel": p["canal"] == "SMS",
                             "tarde": p["tipo"].startswith("tarde")})
@@ -514,10 +528,9 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
     df = pd.DataFrame(columns=cols)
     if pedidos:
         elegido = _sql_tel_elegido()
-        abiertos = abiertos_sql or "SELECT * FROM UNNEST(ARRAY<STRUCT<cli STRING, pm_hoy BOOL>>[])"
         sql = _sql_base() + f""",
 pedidos AS (SELECT * FROM UNNEST(@pedidos)),
-abiertos AS ({abiertos})
+{_sql_abiertos(abiertos_sql)}
 SELECT p.id, p.orden, p.pos, p.etapa = 'pos_manana' AS libre, p.etapa AS bloque, b.cli, b.operador, b.etapa,
   {", ".join("b." + t for t in ORDEN_TEL)},
   ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa ORDER BY b.k1, b.k2, b.cli) AS rk
@@ -527,10 +540,10 @@ FROM base b JOIN pedidos p ON p.archivo = b.archivo
          p.etapa = b.etapa AND (b.etapa != 'venta' OR b.calentar = p.calentar))
 LEFT JOIN abiertos a ON a.cli = b.cli
 WHERE NOT (p.tarde AND b.contacto_hoy)
-  AND (a.cli IS NULL OR (p.etapa = 'pos_manana' AND NOT a.pm_hoy))
+  AND (a.cli IS NULL OR a.hasta < p.fecha OR (p.etapa = 'pos_manana' AND NOT a.pm_hoy))
   AND {elegido} IS NOT NULL AND (NOT p.cel OR STARTS_WITH({elegido}, '3'))
 QUALIFY rk <= p.limite"""
-        tipos = (("id", "STRING"), ("orden", "INT64"), ("archivo", "STRING"), ("etapa", "STRING"), ("pos", "INT64"),
+        tipos = (("id", "STRING"), ("orden", "INT64"), ("fecha", "DATE"), ("archivo", "STRING"), ("etapa", "STRING"), ("pos", "INT64"),
                  ("calentar", "BOOL"), ("limite", "INT64"), ("tel", "STRING"), ("cel", "BOOL"), ("tarde", "BOOL"))
         valores = [bigquery.StructQueryParameter(None, *[bigquery.ScalarQueryParameter(k, t, d[k]) for k, t in tipos])
                    for d in pedidos]
