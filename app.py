@@ -9520,6 +9520,45 @@ def ciclo_crear():
     return jsonify({"tarea": hecha, "pedidos": p["registros"]})
 
 
+@app.route("/api/ciclo/resumen")
+def ciclo_resumen():
+    """?desde=&hasta=&operacion= (filtro de dashboard_marcador: G:grupo, O:operador, SIN): lo que
+    trajeron las campañas del Ciclo (todas las de Omnic_Ciclo_Cargas) en el periodo, con las reglas
+    de la cifra QNT (resultados_marcador, como el Inicio), y el total de QNT del mismo periodo y
+    operación para la participación (Qué funciona, jcdelgadillo 28/10/2026)."""
+    import ciclo_bq as _cb
+    import resultados_marcador as _rm
+    from concurrent.futures import ThreadPoolExecutor
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or hoy.isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"error": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    hasta = min(hasta, hoy)
+    if desde > hasta:
+        return jsonify({"error": "La fecha inicial es posterior a la final."}), 400
+    if (hasta - desde).days > _rm.MAX_DIAS:
+        return jsonify({"error": "El rango máximo es de 3 meses."}), 400
+    operacion = request.args.get("operacion") or ""
+    client = get_bigquery_client()
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_res = pool.submit(_rm.obtener_resultados, client, desde, hasta, hoy, operacion=operacion)
+            f_emp = pool.submit(_rm.total_empresa_operacion, client, desde, hasta, hoy, operacion)
+            f_ids = pool.submit(_cb.campanas_ciclo, client)
+            por_campana, empresa, ids = f_res.result().get("por_campana") or {}, f_emp.result(), f_ids.result()
+    except Exception as e:
+        logger.exception("Ciclo de clientes: error leyendo el resumen")
+        return jsonify({"error": f"No se pudo leer BigQuery: {e}"}), 500
+    campos = ("contactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")
+    suyas = [c for i, c in por_campana.items() if i in ids]
+    ciclo = {k: sum(c.get(k) or 0 for c in suyas) for k in campos}
+    return jsonify({"desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": empresa.get("operacion", ""),
+                    "ciclo": ciclo, "empresa": {k: empresa.get(k) or 0 for k in campos}, "campanas": len(suyas),
+                    "catalogo": empresa.get("catalogo") or []})
+
+
 @app.route("/api/ciclo/estados")
 def ciclo_estados():
     """?desde=&hasta= (AAAA-MM-DD): estado en EstaQ de las campañas de esos días (En ejecución,

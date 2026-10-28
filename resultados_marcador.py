@@ -271,6 +271,74 @@ def total_empresa(client, desde: date, hasta: date, hoy: date) -> dict:
     }
 
 
+def grupo_operador(operador: str) -> str:
+    """Grupo de dashboard_marcador (_GRUPO_OPERACION_SQL) de un operador, en Python."""
+    o = (operador or "").strip()
+    if o in ("DIGITAL_2", "DIGITAL_MONTOS_BAJOS", "DIGITAL_1", "DIGITAL_ESPECIAL"):
+        return "DIGITAL"
+    if o in ("QNT_RBK_2", "QNT_RBK_1.2", "QNT_RBK_1.1"):
+        return "RBK"
+    if o in ("QNT_RECAUDO", "QNT_PERSONA_JURIDICA", "QNT_JUD"):
+        return "MONTOS_ALTOS"
+    if o in ("GENNIALS_BPO_2", "GENNIALS_BPO", "HELLO_BPO", "MAPNOVA", "ESTA_BIEN_GROUP", "QNT_COBRO"):
+        return "SATELITES"
+    if "MANT" in o.upper():
+        return "MANTENIMIENTO"
+    return "OTRO"
+
+
+def total_empresa_operacion(client, desde: date, hasta: date, hoy: date, operacion: str = "") -> dict:
+    """Totales de la empresa en el periodo con las fuentes del Inicio, filtrados por operación
+    (valor de dashboard_marcador.leer_operacion: G:grupo, O:operador, SIN) por el operador de cada
+    fila del Inicio. Sin filtro = total_empresa. Con filtro, el contacto (primer contacto del mes)
+    sale de las filas del Inicio por operador (Contacto_Mes + Nuevo_Localizado), porque
+    Contactos_Dias_Habiles_2 no trae el operador. También devuelve el catálogo de operaciones del
+    periodo para el filtro (grupos con sus operadores y su contacto)."""
+    grupos, operadores, sin, operacion = dm.leer_operacion(operacion)
+    d, h = desde.isoformat(), hasta.isoformat()
+    dentro = lambda filas: [f for f in filas if d <= (f.get("f") or "") <= h]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_comite = [pool.submit(_comite_anio, client, a, hoy) for a in range(desde.year, hasta.year + 1)]
+        f_agregado = [pool.submit(ct.agregado_mes, client, m, hoy) for m in _meses(desde, hasta)]
+        f_clientes = [pool.submit(_clientes_recaudo, client, a, hoy) for a in range(desde.year, hasta.year + 1)]
+        f_total = pool.submit(total_empresa, client, desde, hasta, hoy) if not operacion else None
+        comite = [x.result() for x in f_comite]
+        agregado = dentro([f for x in f_agregado for f in x.result()])
+        clientes = dentro([f for x in f_clientes for f in x.result()])
+        acuerdos = dentro([f for c in comite for f in c["acuerdos"]])
+        recaudo = dentro([f for c in comite for f in c["recaudo"]])
+        total = f_total.result() if f_total else None
+    # Catálogo para el filtro: operadores del periodo por grupo, con su primer contacto del mes.
+    por_op = {}
+    for f in agregado:
+        if f.get("t") in ("Contacto_Mes", "Nuevo_Localizado"):
+            por_op[f.get("o") or ""] = por_op.get(f.get("o") or "", 0) + int(f.get("n") or 0)
+    catalogo = {}
+    for o, n in por_op.items():
+        g = grupo_operador(o) if o else dm.SIN_OPERACION
+        x = catalogo.setdefault(g, {"grupo": g, "llamadas": 0, "operadores": []})
+        x["llamadas"] += n
+        if o:
+            x["operadores"].append({"operador": o, "llamadas": n})
+    orden = dm.GRUPOS_OPERACION + [dm.SIN_OPERACION]
+    catalogo = sorted(catalogo.values(), key=lambda x: orden.index(x["grupo"]) if x["grupo"] in orden else 99)
+    for x in catalogo:
+        x["operadores"].sort(key=lambda y: -y["llamadas"])
+    if total is not None:
+        return {**total, "catalogo": catalogo, "operacion": operacion}
+    pasa = lambda f: ((not f.get("o")) and sin) or (f.get("o") and (f["o"] in operadores or grupo_operador(f["o"]) in grupos))
+    ag = [f for f in agregado if pasa(f)]
+    return {
+        "contactos": int(sum(f["n"] for f in ag if f["t"] in ("Contacto_Mes", "Nuevo_Localizado"))),
+        "nuevos": int(sum(f["n"] for f in ag if f["t"] == "Nuevo_Localizado")),
+        "acuerdos": int(sum(f["n"] for f in acuerdos if pasa(f))),
+        "valor_acuerdos": round(sum(f.get("valor") or 0 for f in acuerdos if pasa(f))),
+        "clientes_recaudo": int(sum(f["n"] for f in clientes if pasa(f))),
+        "recaudo": round(sum(f["n"] or 0 for f in recaudo if pasa(f))),
+        "catalogo": catalogo, "operacion": operacion,
+    }
+
+
 def _vacio() -> dict:
     return {c: 0 for c in CAMPOS}
 
