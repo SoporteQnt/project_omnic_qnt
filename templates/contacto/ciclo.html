@@ -164,6 +164,7 @@ const TEL = () => Object.fromEntries(datos.telefonos);
 // cargó: Omnic lee esa campaña completa en EstaQ y la compara con la tarea (completa / parcial /
 // mezclada con otra base). Sin ID: lo que se ve en el marcador (Campanas_Marcador se reescribe cada
 // cierto tiempo y no siempre trae la base entera: no dice si se cargó completa).
+const otroId = new Set();   // tareas con campaña donde se pidió agregar otro ID
 const cargaHTML = (tid, canal, registros) => {
   const cs = (datos.cargas || {})[tid] || [];
   const v = evaluacion && evaluacion[tid];
@@ -175,7 +176,7 @@ const cargaHTML = (tid, canal, registros) => {
       const completa = suyos >= registros * 0.98;
       h += `<span class="pill ${completa && !otros ? 'good' : 'warn'}">${completa ? '✓ Cargada completa' : 'Cargada parcial'} · ${nf(suyos)} de ${nf(registros)}${otros ? ` · + ${nf(otros)} de otra base` : ''}</span>`;
     }
-    h += `<div class="ids">${cs.map(c => `<span class="id-camp" title="${esc(`${c.origen === 'ID' ? 'Vinculada' : 'Reconocida al cargar'} ${c.cuando}${c.cargado_por ? ' por ' + c.cargado_por : ''}${c.clientes != null ? ` · ${nf(c.clientes)} de la tarea de ${nf(c.total)} en la campaña` : ' · sin leer en EstaQ'}`)}">
+    h += `<div class="ids">${cs.map(c => `<span class="id-camp" title="${esc(`${c.origen === 'ID' ? 'Vinculada con su ID' : c.origen === 'Omnic' ? 'Cargada desde Omnic' : 'Reconocida en EstaQ'} ${c.cuando}${c.cargado_por ? ' por ' + c.cargado_por : ''}${c.clientes != null ? ` · ${nf(c.clientes)} de la tarea de ${nf(c.total)} en la campaña` : ' · sin leer en EstaQ'}`)}">
         ID ${esc(c.campana_id)}${c.clientes == null ? ' · <b>sin leer</b>' : ''}
         ${VINCULA && c.origen === 'ID' ? `<button class="btn btn-link btn-sm p-0" data-releer="${esc(tid)}" data-camp="${esc(c.campana_id)}" title="Leer otra vez la campaña en EstaQ"><i class="fas fa-rotate"></i></button>
           <button class="btn btn-link btn-sm p-0 text-danger" data-desvincular="${esc(tid)}" data-camp="${esc(c.campana_id)}" aria-label="Quitar este ID">✕</button>` : ''}</span>`).join('')}</div>`;
@@ -187,8 +188,11 @@ const cargaHTML = (tid, canal, registros) => {
     h += '<span class="pill warn">Por cargar</span>';
   }
   if (v && v.cargados && canal !== 'SMS') h += `<div class="note">Marcados ${nf(v.marcados)} de ${nf(registros)}</div>`;
-  if (VINCULA && canal !== 'SMS') h += `<div class="vincular"><input class="form-control form-control-sm" data-id-camp="${esc(tid)}" inputmode="numeric"
+  // El campo solo sale si la tarea no tiene campaña; si ya tiene, "+ otro ID" lo abre (audio en partes, segunda campaña).
+  const campo = `<div class="vincular"><input class="form-control form-control-sm" data-id-camp="${esc(tid)}" inputmode="numeric"
       placeholder="ID campaña EstaQ" aria-label="ID de la campaña de EstaQ"><button class="btn btn-outline-primary btn-sm" data-vincular="${esc(tid)}">Vincular</button></div>`;
+  if (VINCULA && canal !== 'SMS') h += cs.length && !otroId.has(tid)
+    ? `<button class="btn btn-link btn-sm p-0" data-otro-id="${esc(tid)}">+ otro ID</button>` : campo;
   return h;
 };
 // «Cargar»: abre Marcador › Enviar o SMS › Enviar con la base de la tarea ya puesta (audio en partes de 10.000).
@@ -473,6 +477,7 @@ function pintar() {
   document.querySelectorAll('[data-id-camp]').forEach(i => i.addEventListener('keydown', e => {
     if (e.key === 'Enter') document.querySelector(`[data-vincular="${CSS.escape(i.dataset.idCamp)}"]`)?.click();
   }));
+  document.querySelectorAll('[data-otro-id]').forEach(b => b.addEventListener('click', () => { otroId.add(b.dataset.otroId); pintar(); }));
   document.querySelectorAll('[data-releer]').forEach(b => b.addEventListener('click', () => vincular(b.dataset.releer, b.dataset.camp, b)));
   document.querySelectorAll('[data-desvincular]').forEach(b => b.addEventListener('click', () => desvincular(b.dataset.desvincular, b.dataset.camp)));
   pintarNueva();
