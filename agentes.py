@@ -913,7 +913,8 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
     # horas no se pueden repartir por cliente); "trabajaron" cuenta a todos los
     # que tocaron clientes de la operación. Los automáticos van aparte.
     def nueva(g):
-        return {"grupo": g, "agentes": 0, "trabajaron": 0, "activos_ahora": 0, **_vacio(), "horas": 0.0,
+        return {"grupo": g, "agentes": 0, "trabajaron": 0, "activos_ahora": 0, "gestionando": 0, "gestionando_sin_estaq": 0,
+                **_vacio(), "horas": 0.0,
                 "_estaq": {"usuarios": [], **{k: 0 for k in _SUMAS_ESTAQ}, "dias": 0}}
     ops, total, automaticos = {}, nueva("TOTAL"), nueva("AUTOMATICOS")
     for a in lista:
@@ -928,6 +929,12 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
         for o in (ops.setdefault(a["grupo"], nueva(a["grupo"])), total):
             o["agentes"] += 1
             o["activos_ahora"] += 1 if a["activo_ahora"] else 0
+            # "Gestionando" (tarjeta Agentes): con gestiones o llamadas del marcador; quien solo
+            # tiene un pago o un acuerdo asignado no cuenta. Los sin turno de EstaQ unido se dicen
+            # aparte para que cuadre con "Conectados en EstaQ" (27/10/2026 EXTERNOS: 23 + 4 = 27).
+            if a["gestiones"] + a["atendidas"] > 0:
+                o["gestionando"] += 1
+                o["gestionando_sin_estaq"] += 0 if a["estaq"] else 1
             o["horas"] += a["horas"]
             if a["estaq"]:
                 o["_estaq"]["usuarios"].extend(a["estaq"]["usuarios"])
