@@ -193,27 +193,6 @@ WHERE Fecha >= DATE '{desde.isoformat()}' AND Fecha < DATE '{hasta_excl.isoforma
   AND IFNULL(user_RBK, '') != '' AND IFNULL(Agente, '') != ''"""
 
 
-def sql_skills(desde: date, hasta_excl: date) -> str:
-    """De qué skill y campaña le llegan las llamadas a cada agente: las de entrada
-    (inbound_qnt, skill de la cola; el agente viene por su nombre completo) y las que
-    le pasa el marcador (Campanas_Marcador: campaña y su ColaDestino; viene con el Id
-    de SalesForce). Una fila por agente × origen × skill × campaña, con cuántas."""
-    d, h = desde.isoformat(), hasta_excl.isoformat()
-    return f"""
-SELECT 'entrada' AS origen, '' AS id, TRIM(agente) AS nombre, TRIM(skill) AS skill, '' AS cod, '' AS campana,
-       COUNT(DISTINCT id_llamada) AS n
-FROM `{P}.QNT_Comercial.inbound_qnt`
-WHERE fecha_llamada >= '{d}' AND fecha_llamada < '{h}' AND IFNULL(agente, '') != ''
-  AND LOWER(TRIM(agente)) NOT IN ('no contestada', 'cliente cuelga', 'audio pregrabado', 'canales de pago')
-GROUP BY 1, 2, 3, 4, 5, 6
-UNION ALL
-SELECT 'marcador', user_RBK, TRIM(Agente), TRIM(CAST(ColaDestino AS STRING)), CAST(CodCampanna AS STRING), TRIM(Nombre),
-       COUNT(*)
-FROM (SELECT DISTINCT * FROM `{P}.SalesForce.Campanas_Marcador`
-      WHERE Fecha >= DATE '{d}' AND Fecha < DATE '{h}' AND IFNULL(Agente, '') != '')
-GROUP BY 1, 2, 3, 4, 5, 6"""
-
-
 def sql_registro_estaq(desde: date, hasta_excl: date) -> str:
     """Nombre completo e Id de SalesForce que EstaQ guarda de cada usuario (sus
     eventos de pausas, llamadas y chats llegan a BigQuery con esos datos): los
@@ -471,8 +450,7 @@ def leer(client, desde: date, hasta_excl: date, hoy: date, refrescar=False) -> d
             fn = ex.submit(_filas, client, sql_nombres_marcador(desde, hasta_excl))
             fr = ex.submit(_filas, client, sql_registro_estaq(desde, hasta_excl))
             fx = ex.submit(_filas, client, sql_excluidos(desde, hasta_excl, intradia))
-            fs = ex.submit(_filas, client, sql_skills(desde, hasta_excl))
-            return {"leido": time.time(), "skills": fs.result(), "usuarios": fu.result(), "metricas": fm.result(), "jornadas": fj.result(), "horas": fh.result(),
+            return {"leido": time.time(), "usuarios": fu.result(), "metricas": fm.result(), "jornadas": fj.result(), "horas": fh.result(),
                     "nombres_marcador": fn.result(),
                     "excluidos": {r["id"]: {"gestiones": r["gestiones"], "llamadas": r["llamadas"],
                                             "operadores": operadores_juntos(o["value"] for o in r["operadores"] if o["value"])}
@@ -1111,7 +1089,7 @@ def nombre_campana(campana):
     return (limpio or c).upper()
 
 
-def logueados_sin_gestion(d: dict, campanas: dict, pausas: dict = None) -> None:
+def logueados_sin_gestion(d: dict, campanas: dict, pausas: dict = None, colas: dict = None) -> None:
     """Usuarios de EstaQ fuera de la tabla (sin usuario de SalesForce o sin
     gestiones) con la operación de su campaña de logueo: la de la mayoría de los
     agentes de la tabla logueados en esa campaña (28/10/2026: RBKS LOGUEOS → RBK,
@@ -1123,7 +1101,7 @@ def logueados_sin_gestion(d: dict, campanas: dict, pausas: dict = None) -> None:
     None) para mostrarlo en su propia tabla en vez de Sin gestión / Sin cruzar.
     Días sin foto en vivo (antes del 28/10/2026): la campaña del día guardado más
     cercano (ea.campanas_rango) y las pausas de Agentes_pausas."""
-    pausas = pausas or {}
+    pausas, colas = pausas or {}, colas or {}
     E = d["estaq"]
     grupo_agente = {a["nombre"]: a["grupo"] for a in d["agentes"] if not a["automatico"]}
     votos = {}
@@ -1168,7 +1146,10 @@ def logueados_sin_gestion(d: dict, campanas: dict, pausas: dict = None) -> None:
         c = campanas.get(x["usuario"])
         x["campana"] = c
         x["pausas"] = pausas.get(x["usuario"], [])
-        if es_valoro(c):
+        cs = colas.get(x["usuario"]) or []
+        if es_valoro(c) or (cs and all(es_valoro(q["nombre"]) for q in cs)):
+            # Campaña VALORO LOGUEOS, o todas sus colas de EstaQ son de Valoro (8101 Ventas_valoro…:
+            # Eder.Alarcon, Leidy.Echeverria se loguean en PRBKM pero solo atienden colas de Valoro).
             x["grupo"] = x["seccion"] = "VALORO"
             d["total"]["valoro"] += 1
             continue
@@ -1203,30 +1184,11 @@ def logueados_sin_gestion(d: dict, campanas: dict, pausas: dict = None) -> None:
             d["total"]["sin_operacion"] += 1
 
 
-def origen_agentes(d: dict, filas: list, campanas: dict) -> None:
+def origen_agentes(d: dict, campanas: dict, colas: dict) -> None:
     """A cada persona (agentes de la tabla y usuarios de EstaQ de las tablas de abajo)
-    le pone "campana_logueo" (campaña de EstaQ en que se loguea) y "skills": de qué
-    skill y campaña le llegaron las llamadas (sql_skills), las de más llamadas
-    primero. El marcador se une por Id de SalesForce; la entrada por nombre completo."""
-    from inbound import COLAS
-    por_id, por_nombre = {}, {}
-    for r in filas or []:
-        k = (r["origen"], r["skill"] or "", r["cod"] or "", r["campana"] or "")
-        if r["id"]:
-            por_id.setdefault(r["id"], Counter())[k] += r["n"]
-        por_nombre.setdefault(ea._norm(r["nombre"]), Counter())[k] += r["n"]
-
-    def skills(ids, nombres):
-        cont = Counter()
-        for i in ids:
-            cont.update(por_id.get(i, {}))
-        con_id = any(k[0] == "marcador" for k in cont)
-        for n in {ea._norm(n) for n in nombres if n}:
-            # El marcador ya vino por Id: por nombre solo la entrada (no contar dos veces).
-            cont.update({k: v for k, v in por_nombre.get(n, {}).items() if k[0] == "entrada" or not con_id})
-        return [{"origen": o, "skill": s, "nombre_skill": COLAS.get(s, f"Skill {s}") if s else "", "cod": c,
-                 "campana": nombre, "n": n} for (o, s, c, nombre), n in cont.most_common(6)]
-
+    le pone "campana_logueo" (campaña de EstaQ en que se loguea) y "colas": los
+    skills (colas) de EstaQ a los que está asignada en Configuración de colas
+    de los días del rango (ea.colas_rango), la de más días y mejor prioridad primero."""
     E = d["estaq"]
     usuarios_de = {}
     for u, ag in E["usuario_agente"].items():
@@ -1234,12 +1196,10 @@ def origen_agentes(d: dict, filas: list, campanas: dict) -> None:
     for a in d["agentes"]:
         us = usuarios_de.get(a["nombre"], [])
         a["campana_logueo"] = next((campanas[u] for u in us if campanas.get(u)), None)
-        nombres = [a["nombre"], *(c["nombre_estaq"] for c in (a.get("estaq") or {}).get("cruces", []))]
-        a["skills"] = skills(a["ids"], nombres)
+        a["colas"] = [c for u in us for c in colas.get(u, [])]
     for x in E["sin_cruce"] + E["sin_gestion"] + E["con_excluidos"]:
         x["campana_logueo"] = campanas.get(x["usuario"])
-        x["skills"] = skills([x["id_sf"]] if x.get("id_sf") else [],
-                             [x.get("nombre_sf"), *str(x.get("nombre_estaq") or "").split(" / ")])
+        x["colas"] = colas.get(x["usuario"], [])
 
 
 def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) -> dict:
@@ -1265,8 +1225,13 @@ def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) ->
         for a in d["en_vivo"]["agentes"]:
             if a.get("pausa") and a["pausa"] not in pausas.setdefault(a["usuario"], []):
                 pausas[a["usuario"]].append(a["pausa"])
-    logueados_sin_gestion(d, campanas, pausas)
-    origen_agentes(d, leidos.get("skills"), campanas)
+    # Skills (colas) de EstaQ de cada usuario: los relee el job estaq_agentes_hoy cada 30 min.
+    # Skills de los días del rango (foto diaria; un día sin foto no se rellena con otro).
+    fotos = ea.colas_rango(desde, hasta_excl)
+    colas = fotos["usuarios"]
+    logueados_sin_gestion(d, campanas, pausas, colas)
+    origen_agentes(d, campanas, colas)
+    d["estaq"]["colas"] = {"dias_con_foto": len(fotos["dias"]), "dias": (hasta_excl - desde).days, "leido": fotos["leido"]}
     # Hora de la lectura de BigQuery (puede ser de hace unos minutos: se actualiza por detrás).
     d["leido_bigquery"] = datetime.fromtimestamp(leidos.get("leido") or time.time()).strftime("%d/%m/%Y %H:%M")
     # Días del rango que EstaQ aún no tiene guardados (se bajan solos, job estaq_agentes_historia).
@@ -1275,11 +1240,9 @@ def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) ->
     return d
 
 
-def texto_skills(skills) -> str:
-    """Skills de una persona en una línea (Excel): "Marcador 9020 · 175442 Contacto… (269); Entrada 9057 Inbound (21)"."""
-    return "; ".join(
-        f"Marcador {x['skill']} · {x['cod']} {x['campana']} ({x['n']})" if x["origen"] == "marcador"
-        else f"Entrada {x['skill']} {x['nombre_skill']} ({x['n']})" for x in skills or [])
+def texto_colas(colas) -> str:
+    """Colas de una persona en una línea (Excel): "9070 PISCINA OLIMPICA 1 (P:0); 9057 InboundQnt (P:0)"."""
+    return "; ".join(f"{c['cola']} {c['nombre']} (P:{c['prioridad']})" for c in colas or [])
 
 
 def hojas_excel(d: dict) -> dict:
@@ -1310,7 +1273,7 @@ def hojas_excel(d: dict) -> dict:
 
     agentes = [{
         "Agente": a["nombre"], "Empresa (Satelite__c)": a["satelite"], "Operacion_Principal": a["grupo"],
-        "Campana_Logueo_EstaQ": a.get("campana_logueo") or "", "Skills_y_Campanas": texto_skills(a.get("skills")),
+        "Campana_Logueo_EstaQ": a.get("campana_logueo") or "", "Skills_EstaQ": texto_colas(a.get("colas")),
         "Automatico": "SI" if a["automatico"] else "", "Gestiones": a["gestiones"], "Contactos": a["contactos"],
         "Llamadas_Atendidas_Marcador": a["atendidas"], "Minutos_Hablados": num(a["min_hablados"], 1),
         "Horas_Activas": a["horas"], "Ventas": a["ventas"], "Valor_Acuerdos": a["vr"], "Recaudo": a["recaudo"],
@@ -1341,7 +1304,7 @@ def hojas_excel(d: dict) -> dict:
                                   for x in e["sin_cruce"] for f in x["dias_estaq"]]
         def donde(x):
             return {"Seccion": seccion_titulo(x.get("seccion")), "Campana_Logueo": x.get("campana") or "",
-                    "Skills_y_Campanas": texto_skills(x.get("skills")),
+                    "Skills_EstaQ": texto_colas(x.get("colas")),
                     "Pausas_Vistas": ", ".join(x.get("pausas") or [])}
 
         hojas["EstaQ sin cruzar"] = [{"Usuario_EstaQ": x["usuario"], **donde(x), "Motivo": x["motivo"],
