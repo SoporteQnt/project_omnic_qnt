@@ -8338,6 +8338,50 @@ scheduler.add_job(
 )
 
 
+# ========== ESTADO DE CADA TELÉFONO (telefonos_estado.py) ==========
+# Una fila por cliente × teléfono (familia + marcados) con su estado: contacto, contesta, buzón,
+# no contesta, sin probar, desconectado (3 seguidos, vence a los 6 meses), equivocado, lista negra.
+# Se rehace cada día a las 05:30 (la familia se actualiza a la 01:00) y al arrancar si hoy no se hizo.
+
+def telefonos_estado_programado(solo_si_falta=False):
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import telefonos_estado as _te
+    client = get_bigquery_client()
+    try:
+        if solo_si_falta:
+            try:
+                t = client.get_table(_te.tabla())
+                if t.modified.astimezone(COLOMBIA_TZ).date() == datetime.now(COLOMBIA_TZ).date():
+                    return
+            except Exception:
+                pass   # no existe todavía: se crea
+        r = _te.actualizar(client)
+        log_task(f"📞 Estado de teléfonos actualizado en {r['segundos']} s ({r['gb']} GB): "
+                 + ", ".join(f"{e} {d['telefonos']:,}".replace(",", ".") for e, d in sorted(r["estados"].items())))
+    except Exception as e:
+        logger.exception(f"Estado de teléfonos: no se pudo actualizar: {e}")
+
+
+scheduler.add_job(
+    telefonos_estado_programado,
+    trigger=CronTrigger(hour=5, minute=30, timezone=COLOMBIA_TZ),
+    id="telefonos_estado_diario",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+scheduler.add_job(
+    telefonos_estado_programado,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=2)),
+    kwargs={"solo_si_falta": True},
+    id="telefonos_estado_arranque",
+    replace_existing=True,
+)
+
+
 # ========== SEGUIMIENTO DE TAREAS (Performance) ==========
 # Bases cargadas (TareaSeguimiento en app.db) medidas en BigQuery desde la
 # hora de carga: gestionados, efectivos, acuerdos, % contactabilidad y %
