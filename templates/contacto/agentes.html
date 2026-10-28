@@ -355,39 +355,46 @@ function cifrasFranja() {
 // Operación principal de cada agente de SalesForce (para filtrar la foto en vivo).
 const grupoDeAgente = () => new Map(D.agentes.map(a => [a.nombre, a.grupo]));
 // Conectados de la foto en vivo, solo los de la operación elegida si hay filtro.
+// Los logueados sin gestiones van con la operación de su campaña de logueo (la da el servidor).
 function vivoDelGrupo(V) {
   if (!grupo) return V.agentes;
-  const U = (D.estaq || {}).usuario_agente || {}, G = grupoDeAgente();
-  return V.agentes.filter(a => G.get(U[a.usuario]) === grupo);
+  const E = D.estaq || {}, U = E.usuario_agente || {}, G = grupoDeAgente();
+  const sinGestion = new Map([...(E.sin_cruce || []), ...(E.sin_gestion || [])].map(x => [x.usuario, x.grupo]));
+  return V.agentes.filter(a => (U[a.usuario] ? G.get(U[a.usuario]) : sinGestion.get(a.usuario)) === grupo);
 }
 
 // Tarjeta grande: a la izquierda los de EstaQ (conectados), a la derecha los que están
 // gestionando (gestiones o llamadas del marcador en BigQuery); abajo "Leer EstaQ" (solo hoy).
 function tarjetaAgentes(K, T) {
   const R = D.reglas, hoy = periodo === 'hoy';
-  const E = K && K.kpi_estaq_dia;   // un solo día: los números tal cual los pinta EstaQ
-  const total = E ? E.agentes : K && K.agentes;
   // Conectados ahora: la foto en vivo de EstaQ si la hay (el informe de conexión deja como
   // desconectado a quien salió y volvió a entrar: 27/10/2026 15:02, 84 en el informe y 90 en vivo).
   const V = hoy && D.en_vivo;
-  const ahora = V ? vivoDelGrupo(V).filter(a => a.estado !== 'offline').length : (K && K.en_linea);
-  const enEstaq = K ? `<div><div class="t">Conectados en EstaQ</div>
-      <div class="n">${nf(hoy ? ahora : total)}</div>
-      <div class="s">${hoy ? `conectados ahora${V ? ` (de ${nf((V.resumen || {}).total)} usuarios de EstaQ)` : ''}<br>${nf(total)} se conectaron hoy`
-        : (K.dias_con_datos > 1 && K.agentes_dia != null ? `se conectaron en el periodo<br>${nf(K.agentes_dia)} por día en promedio`
-          : K.dias_con_datos > 1 ? 'se conectaron en el periodo' : 'se conectaron ese día')}${K.operacion ? '<br>con esta operación como principal' : ''}</div></div>` : '';
-  // Los que gestionaron sin turno de EstaQ unido (usuario compartido, sin login o nombre distinto).
-  const sinEstaq = K && T.gestionando_sin_estaq ? `<br><span title="Gestionaron o llamaron pero no tienen turno de EstaQ unido a su usuario de SalesForce: usuario compartido por dos personas, sin login o con otro nombre en EstaQ">${nf(T.gestionando_sin_estaq)} sin turno en EstaQ</span>` : '';
-  const gestionando = `<div><div class="t">Gestionando</div>${hoy
-      ? `<div class="n">${nf(T.activos_ahora)}</div>
-         <div class="s" title="Con una gestión en SalesForce o una llamada del marcador en los últimos ${R.minutos_inactivo} min">gestionando ahora<br>${nf(T.gestionando)} gestionaron hoy${sinEstaq}</div>`
-      : `<div class="n">${nf(T.gestionando)}</div><div class="s">con gestiones o llamadas<br>en el periodo${sinEstaq}</div>`}</div>`;
+  const ahora = V ? vivoDelGrupo(V).filter(a => a.estado !== 'offline').length : null;
+  // Izquierda: todos los agentes de la operación = los de la tabla (gestionaron) + los logueados en
+  // EstaQ sin gestiones, con la operación de su campaña de logueo (RBKS LOGUEOS → RBK…). Derecha: los
+  // que gestionaron. VALORO LOGUEOS (cartera de Valoro, sin gestiones en QNT) no cuenta, se dice aparte.
+  const sinGestion = T.logueados_sin_gestion || 0;
+  const total = T.agentes_total + sinGestion;
+  const sinTurno = T.agentes_total - T.con_estaq;
+  const tot = D.total, linea = (txt, tit) => `<br><span${tit ? ` title="${tit}"` : ''}>${txt}</span>`;
+  const izq = `<div><div class="t">Agentes${grupo ? ' de ' + esc(grupo) : ''}</div>
+      <div class="n">${nf(total)}</div>
+      <div class="s">${K ? `${nf(T.con_estaq + sinGestion)} con turno en EstaQ` : 'con gestiones o llamadas'}${ahora != null ? ` · ${nf(ahora)} conectados ahora` : ''}
+        ${sinGestion ? linea(`${nf(sinGestion)} logueados sin gestiones`, 'Conectados en EstaQ sin gestiones en SalesForce (o sin usuario de SalesForce); la operación sale de su campaña de logueo') : ''}
+        ${!grupo && tot.sin_operacion ? linea(`${nf(tot.sin_operacion)} sin campaña para saber su operación`, 'Sin foto en vivo de EstaQ ese día o campaña sin agentes de la tabla') : ''}
+        ${!grupo && tot.valoro ? linea(`+ ${nf(tot.valoro)} de VALORO LOGUEOS, no cuentan`, 'Logueados en VALORO LOGUEOS: trabajan la cartera de Valoro, no tienen gestiones en QNT') : ''}</div></div>`;
+  const der = `<div><div class="t">Con gestiones</div>
+      <div class="n">${nf(T.gestionando)}</div>
+      <div class="s">${pct(total ? T.gestionando / total : null, 0)} de los agentes${hoy
+        ? linea(`${nf(T.activos_ahora)} gestionando ahora`, `Con una gestión en SalesForce o una llamada del marcador en los últimos ${R.minutos_inactivo} min`) : ''}
+        ${K && sinTurno ? linea(`${nf(sinTurno)} sin turno en EstaQ`, 'Gestionaron pero no tienen turno de EstaQ unido a su usuario de SalesForce: usuario compartido por dos personas, sin login o con otro nombre en EstaQ') : ''}</div></div>`;
   const nC = (D.conclusiones || []).length;
   const boton = `<button type="button" class="btn ag-leer" id="btn-conclusion" ${nC ? '' : 'disabled'}><i class="fas fa-lightbulb"></i>
       <span>Conclusión · ${nf(nC)} hallazgo${nC === 1 ? '' : 's'}</span><i class="fas fa-chevron-right ir"></i></button>
       ${hoy ? `<div class="ag-leido">${K && K.leido ? 'EstaQ leído a las ' + horaDe(K.leido) + ' · se actualiza solo cada 2 min' : 'EstaQ aún sin leer hoy'}</div>` : ''}`;
   return `<div class="ag-card"><h3><i class="fas fa-headset"></i> Agentes</h3>
-    <div class="ag-dos" style="${K ? '' : 'grid-template-columns:1fr'}">${enEstaq}${gestionando}</div>${boton}</div>`;
+    <div class="ag-dos">${izq}${der}</div>${boton}</div>`;
 }
 
 function tile(tono, icono, titulo, valor, sub) {

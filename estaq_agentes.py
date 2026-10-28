@@ -237,6 +237,7 @@ def actualizar_hoy(hoy: date, log=print) -> bool:
             datos = leer_en_vivo(cliente)
             with open(os.path.join(CARPETA, ARCHIVO_EN_VIVO), "w", encoding="utf-8") as fh:
                 json.dump(datos, fh, ensure_ascii=False)
+            guardar_campanas(hoy, datos)
         except Exception as e:   # la foto en vivo es un extra: no tumba el informe del día
             log(f"EstaQ en vivo: no se pudo leer ({e})")
         return True
@@ -324,6 +325,39 @@ def leer_en_vivo(cliente) -> dict:
         raise ValueError("la página en vivo no trajo agentes (¿sesión cortada?)")
     datos["leido"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     return datos
+
+
+def _archivo_campanas(fecha: str) -> str:
+    return os.path.join(CARPETA, f"campanas_{fecha}.json")
+
+
+def guardar_campanas(hoy: date, datos: dict) -> None:
+    """Campaña de logueo de cada usuario en el día (la última que tuvo): el
+    informe de conexión no la trae y sirve para darle operación a quien se
+    conectó sin gestionar (RBKS LOGUEOS → RBK…) y separar VALORO LOGUEOS."""
+    f = hoy.isoformat()
+    mapa = campanas_dia(f)
+    mapa.update({a["usuario"]: a["campana"] for a in datos.get("agentes", []) if a.get("campana")})
+    with open(_archivo_campanas(f), "w", encoding="utf-8") as fh:
+        json.dump(mapa, fh, ensure_ascii=False)
+
+
+def campanas_dia(fecha: str) -> dict:
+    """Usuario EstaQ → campaña de logueo del día (vacío si no se tomó foto en vivo)."""
+    try:
+        with open(_archivo_campanas(fecha), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def campanas_rango(desde: date, hasta_excl: date) -> dict:
+    """Usuario EstaQ → su campaña del día más reciente del rango que la tenga."""
+    out, d = {}, desde
+    while d < hasta_excl:
+        out.update(campanas_dia(d.isoformat()))
+        d += timedelta(days=1)
+    return out
 
 
 def en_vivo(hoy: date):
