@@ -9550,6 +9550,14 @@ def ciclo_vincular():
     t = _cb.tarea(client, str(datos.get("tarea_id") or ""))
     if t is None or t["estado"] != "aprobada":
         return jsonify({"error": "La tarea no existe o está cancelada."}), 404
+    # Una campaña es de UNA tarea (28/10/2026: la 175791 del 29 quedó también en la Satélite 1 AM del 28).
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    otra = next((tid for tid, cs in _cb.cargas(client, hoy, refrescar=True).items()
+                 if tid != t["id"] and any(str(c["campana_id"]) == campana_id for c in cs)), None)
+    if otra:
+        o = _cb.tarea(client, otra)
+        return jsonify({"error": f"La campaña {campana_id} ya está vinculada a «{(o or {}).get('nombre', otra)}» "
+                                 f"({(o or {}).get('fecha_envio', '')} {(o or {}).get('franja', '')}). Quítala de esa tarea primero (✕)."}), 409
     registros, aviso = None, ""
     if es_copia_prueba():
         aviso = "Copia de prueba: no se lee EstaQ; el ID quedó guardado sin leer."
