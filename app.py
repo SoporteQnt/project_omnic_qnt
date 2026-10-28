@@ -9152,6 +9152,15 @@ def _ciclo_no_contactados(hoy, refrescar=False):
     return _cb.no_contactados(client, hoy, salen)
 
 
+def _ciclo_tablero(hoy) -> dict:
+    """Banco que itera: veredicto de cada estrategia (ciclo_bq.tablero_estrategias) con la
+    evaluación que ya esté en memoria; la página no espera a medir (la mide aparte)."""
+    import ciclo_bq as _cb
+    import contacto as _ct
+    g = _ct._cache.get(("ciclo_evaluacion", hoy.isoformat()))
+    return _cb.tablero_estrategias(g[1] if g else {})
+
+
 def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     """(envío, propuestas de mañana, tarde de hoy, tareas en medición, filas de conteo). La tarde
     de hoy solo existe en la ventana de ciclo.ventana_tarde (11:30–17:00 de un día hábil)."""
@@ -9165,11 +9174,12 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     ajustes = _ciclo_ajustes(refrescar)
     abiertas = _cb.abiertas(client, hoy, refrescar)
     previas = [t for t in abiertas if t["fecha_envio"] < envio.isoformat()]
-    props = _ci.proponer(filas, envio, ajustes)
+    tablero = _ciclo_tablero(hoy)
+    props = _ci.proponer(filas, envio, ajustes, tablero)
     tarde = []
     if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
         nc = _ciclo_no_contactados(hoy, refrescar)
-        tarde = _ci.proponer_tarde(filas, hoy, ajustes, {a: len(v) for a, v in nc.items()})
+        tarde = _ci.proponer_tarde(filas, hoy, ajustes, {a: len(v) for a, v in nc.items()}, tablero)
     aprobadas = {t["propuesta_id"]: t for t in abiertas if t["fecha_envio"] in (envio.isoformat(), hoy.isoformat())}
     for p in props + tarde:
         t = aprobadas.get(p["id"])
@@ -9283,7 +9293,9 @@ def ciclo_evaluacion():
     except Exception as e:
         logger.exception("Ciclo de clientes: error midiendo tareas")
         return jsonify({"error": f"No se pudo medir en BigQuery: {e}"}), 500
-    return jsonify({"tareas": tareas})
+    import ciclo as _ci
+    return jsonify({"tareas": tareas, "tablero": _cb.tablero_estrategias(tareas),
+                    "min_marcados": _ci.MIN_MARCADOS_PRUEBA})
 
 
 @app.route("/api/ciclo/aprobar", methods=["POST"])
@@ -9516,7 +9528,7 @@ def ciclo_guardar_ajustes():
     datos = request.get_json(silent=True) or {}
     reglas = {"meta_venta": (float, 0, 100), "calentar_impactos": (int, 1, 20),
               "calentar_dias": (int, 1, 90), "capacidad_pred": (int, 1, 10),
-              "capacidad_tarde": (int, 0, 10)}
+              "capacidad_tarde": (int, 0, 10), "prueba_pct": (int, 0, 50), "pruebas_por_tarea": (int, 0, 3)}
     actuales = _ciclo_ajustes(refrescar=True)
     cambios = {}
     for clave, (tipo, minimo, maximo) in reglas.items():

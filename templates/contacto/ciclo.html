@@ -120,10 +120,12 @@ async function iniciar(refrescar = false, silencioso = false) {
 }
 
 // Evaluación de las tareas en medición (consulta aparte, ~10 s): se pinta cuando llega.
-let evaluacion = null;
+let evaluacion = null, tablero = null, minMarcados = 300;
 async function medir(refrescar = false) {
-  try { evaluacion = (await cargar('/api/ciclo/evaluacion', {}, refrescar)).tareas; }
-  catch (e) { evaluacion = {}; window.showToast?.('No se pudo medir las tareas: ' + e.message, 'warning'); }
+  try {
+    const d = await cargar('/api/ciclo/evaluacion', {}, refrescar);
+    evaluacion = d.tareas; tablero = d.tablero || {}; minMarcados = d.min_marcados || minMarcados;
+  } catch (e) { evaluacion = {}; tablero = {}; window.showToast?.('No se pudo medir las tareas: ' + e.message, 'warning'); }
   pintar();
 }
 
@@ -349,6 +351,29 @@ function pintar() {
         <td class="izq acc">${t.fecha_envio === datos.hoy ? cargarHTML(t.id, t.canal, t.registros) + ' ' : ''}<a href="/api/ciclo/tarea/${t.id}/excel"><i class="fas fa-file-excel"></i> Excel</a></td></tr>`).join('')}</tbody></table></div>`
       : '<p class="note">Todavía no hay tareas aprobadas.</p>'}</div>`;
 
+  // Banco que itera: cada estrategia probada dentro de las bases contra la principal de su etapa.
+  const NOMBRE_ESTR = { principal: 'Principal (orden del ciclo)' };
+  Object.values(datos.banco).forEach(l => l.forEach(e => { NOMBRE_ESTR[e.id] = e.nombre; }));
+  const VEREDICTO = { control: ['', 'Control'], gana: ['good', 'Gana · va primero en la principal'], pierde: ['crit', 'Pierde · no se prueba más'],
+                      igual: ['', 'Igual · no se prueba más'], faltan: ['warn', 'En prueba'] };
+  const pctTxt = x => x === null || x === undefined ? '—' : nf(x, 2) + ' %';
+  const etapasTab = tablero ? datos.etapas.map(([e]) => e).filter(e => (tablero[e] || []).length) : [];
+  const bancoHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-flask"></i> Qué está funcionando · banco de estrategias</h3>
+      <p class="sub">Cada predictivo AM lleva el ${nf(datos.ajustes.prueba_pct)} % de su base repartido entre estrategias del banco que aún no tienen evidencia, intercaladas
+        con la principal (así el marcador las alcanza aunque no termine). Cada cliente va etiquetado en la columna Estrategia del Excel. Contacto = de la tarea
+        (en su campaña y ese día) sobre marcados, contra la principal de la misma etapa; el veredicto pide al menos ${nf(minMarcados)} marcados y
+        una diferencia que no sea azar (95 %). Últimos 14 días.</p></div>
+    ${tablero === null ? '<p class="note">Midiendo…</p>' : !etapasTab.length ? '<p class="note">Todavía no hay tareas con clientes etiquetados: empiezan con las próximas que se aprueben.</p>'
+    : etapasTab.map(e => `<h4 style="font-size:14px;margin:12px 0 6px">${esc(Object.fromEntries(datos.etapas)[e])}</h4>
+      <div class="tbl-wrap"><table><thead><tr><th class="izq">Estrategia</th><th>Tareas</th><th>Marcados</th><th>Contactados</th><th>% contacto</th>
+        <th>× principal</th><th>Acuerdos<div class="note">por 100 contactados</div></th><th class="izq">Veredicto</th></tr></thead>
+      <tbody>${tablero[e].map(x => { const [c, t] = VEREDICTO[x.veredicto] || ['', x.veredicto];
+        return `<tr><td class="izq">${esc(NOMBRE_ESTR[x.estrategia] || x.estrategia)}</td><td>${nf(x.tareas)}</td><td>${nf(x.marcados)}</td><td>${nf(x.contactados)}</td>
+          <td>${pctTxt(x.pct)}</td><td>${x.lift === null || x.lift === undefined ? '—' : nf(x.lift, 2) + ' ×'}</td>
+          <td>${nf(x.acuerdos)}${x.acuerdos_100 !== null && x.acuerdos_100 !== undefined ? ` <span class="note">(${nf(x.acuerdos_100, 1)})</span>` : ''}</td>
+          <td class="izq">${t ? `<span class="pill ${c}">${t}</span>` : ''}${x.veredicto === 'faltan' && x.faltan ? `<div class="note">faltan ${nf(x.faltan)} marcados</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`).join('')}
+  </div>`;
+
   const a = datos.ajustes, tm = datos.tamanos;
   const ajustes = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-sliders"></i> Reglas y ajustes</h3>
       <p class="sub">Tamaños validados con las campañas de 2026. ${ADMIN ? 'Los valores de abajo los puedes cambiar.' : 'Solo el Admin los cambia.'}</p></div>
@@ -360,6 +385,8 @@ function pintar() {
       <label>CALENTAR: días<input type="number" name="calentar_dias" value="${a.calentar_dias}" ${ADMIN ? '' : 'disabled'}></label>
       <label>Predictivo AM por grupo al día<input type="number" name="capacidad_pred" value="${a.capacidad_pred}" ${ADMIN ? '' : 'disabled'}></label>
       <label>Predictivo PM por grupo al día (0 = sin tarde)<input type="number" name="capacidad_tarde" value="${a.capacidad_tarde}" ${ADMIN ? '' : 'disabled'}></label>
+      <label>% de la base para probar estrategias (0 = sin pruebas)<input type="number" name="prueba_pct" value="${a.prueba_pct}" ${ADMIN ? '' : 'disabled'}></label>
+      <label>Estrategias en prueba por tarea<input type="number" name="pruebas_por_tarea" value="${a.pruebas_por_tarea}" ${ADMIN ? '' : 'disabled'}></label>
       ${ADMIN ? '<button class="btn btn-outline-primary btn-sm" id="b-ajustes">Guardar ajustes</button>' : ''}
     </div></div>`;
 
@@ -378,6 +405,7 @@ function pintar() {
       ${matriz}
       <h4 style="font-size:14px;margin:16px 0 8px">Propuestas</h4>${tabla}</div>
     ${medicion}
+    ${bancoHTML}
     ${ajustes}
     <div class="barra-sel" id="barra-sel" hidden><span id="barra-txt"></span>
       <button class="btn btn-primary btn-sm" id="b-marcadas">Aprobar seleccionadas</button>

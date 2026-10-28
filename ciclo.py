@@ -87,7 +87,7 @@ DIAS_TAREA_ABIERTA = 7       # días que una tarea queda en medición. Ya no blo
                              # su envío; quien contestó sin acuerdo vuelve al día siguiente (27/10/2026)
 
 AJUSTES_DEFECTO = {"meta_venta": 7.0, "calentar_impactos": 3, "calentar_dias": 15, "capacidad_pred": 1,
-                   "capacidad_tarde": 1}
+                   "capacidad_tarde": 1, "prueba_pct": 30, "pruebas_por_tarea": 2}
 HORA_TARDE, FIN_TARDE = time(11, 30), time(17, 0)   # ventana para armar la tarde del mismo día
 MESES_GESTIONES = 24
 
@@ -424,6 +424,7 @@ def _propuesta(fecha: date, archivo, grupo, tipo, toma: dict, canal, registros, 
     return {"id": f"{fecha.isoformat()}|{archivo}|{tipo}", "fecha": fecha.isoformat(), "franja": franja,
             "aprobable": aprobable, "archivo": archivo, "grupo": grupo, "tipo": tipo, "etapas": etapas,
             "canal": canal, "registros": int(registros), "disponible": int(disponible),
+            "toma": {e: int(t) for e, t in toma.items()},
             "estrategia": " + ".join(ESTRATEGIA[e] for e in etapas) if pred else ESTRATEGIA[tipo],
             "nota": nota, "telefonos": _disponibles(tel, archivo, toma, canal)}
 
@@ -432,7 +433,7 @@ def _nota_minimo(total: int) -> str:
     return "" if total >= PRED_MIN else f"Solo hay {total:,} clientes: menos de 1.500.".replace(",", ".")
 
 
-def proponer(filas: list, envio: date, ajustes: dict) -> list:
+def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> list:
     """Propuestas del día de envío por archivo. filas = conteos() (cuenta solo los clientes que una
     tarea no bloquea ese día). La tarde sale como plan (no se aprueba): se arma el mismo día con
     proponer_tarde."""
@@ -451,6 +452,7 @@ def proponer(filas: list, envio: date, ajustes: dict) -> list:
             if not toma:
                 break
             nueva(f"pred{k + 1}", toma, "Predictivo", total, total, nota=_nota_minimo(total))
+            _con_pruebas(props[-1], tablero, ajustes)
         # Tarde: plan con lo que sigue en la fila (sin gastarlo: el audio de hoy usa los mismos).
         fila = dict(resto)
         for k in range(int(ajustes.get("capacidad_tarde") or 0)):
@@ -479,7 +481,7 @@ def proponer(filas: list, envio: date, ajustes: dict) -> list:
     return props
 
 
-def proponer_tarde(filas: list, hoy: date, ajustes: dict, nc: dict = None) -> list:
+def proponer_tarde(filas: list, hoy: date, ajustes: dict, nc: dict = None, tablero: dict = None) -> list:
     """Predictivo de la TARDE de hoy por archivo: positivos de audio de hoy sin contacto hoy →
     no contactados del predictivo de la mañana (nc = {archivo: n}) → sigue la fila (libres hoy)."""
     nc = nc or {}
@@ -494,8 +496,8 @@ def proponer_tarde(filas: list, hoy: date, ajustes: dict, nc: dict = None) -> li
             toma, total = _llenar(resto, ("pos_manana", "nc_manana", *ORDEN_PRED))
             if not toma:
                 break
-            props.append(_propuesta(hoy, a, grupo_de[a], f"tarde{k + 1}", toma, "Predictivo", total, total, tel,
-                                    nota=_nota_minimo(total), franja="PM"))
+            props.append(_con_pruebas(_propuesta(hoy, a, grupo_de[a], f"tarde{k + 1}", toma, "Predictivo", total, total,
+                                                 tel, nota=_nota_minimo(total), franja="PM"), tablero, ajustes, pruebas=False))
     return props
 
 
@@ -700,10 +702,119 @@ def tarea_manual(d: dict, hoy: date, grupo_de: dict, clave: str) -> dict:
             "telefonos": {}, "estr": estr, "ents": "|".join(ents), "motivo": motivo}
 
 
+# ─── Banco que itera: pruebas dentro de la misma base (sin BigQuery) ──────────
+# Con una sola carga por operación y franja no caben varias tareas distintas, así que cada predictivo
+# AM lleva dentro, además de la principal (el orden del ciclo, que sirve de control), una parte de la
+# base (prueba_pct) repartida entre estrategias del banco que aún no tienen evidencia. Cada cliente
+# queda etiquetado (columna Estrategia) y se mide contra la principal de su etapa. Una estrategia que
+# le gana a la principal con significancia pasa a ir primero en la principal; si pierde o da igual,
+# deja de probarse y entra la siguiente.
+PRINCIPAL = "principal"
+NO_PROBAR = ("toda", "entidad", "calentar")   # no son una hipótesis: toda la etapa, a elección, sin predictivo
+# Lo que la principal ya pone primero (ver el orden de _sql_base): no es una hipótesis nueva.
+EN_LA_PRINCIPAL = {"venta": ("recien", "otras", "positivos"), "sin_contacto": ("voluntad", "m1"),
+                   "perdidos": ("perdido_reciente",), "localizacion": ("alto_saldo",), "recuperacion": ("caido_3m",)}
+MIN_MARCADOS_PRUEBA = 300                     # con menos, el veredicto es "faltan datos"
+Z_SIGNIFICATIVO = 1.96                        # ≈ 95 %: con contacto de ~1,5 % un "20 % más" a ojo es ruido
+
+
+def _z(c1: int, n1: int, c2: int, n2: int) -> float:
+    """Prueba de dos proporciones (c1/n1 contra c2/n2)."""
+    if not n1 or not n2:
+        return 0.0
+    p = (c1 + c2) / (n1 + n2)
+    if p in (0, 1):
+        return 0.0
+    return (c1 / n1 - c2 / n2) / (p * (1 - p) * (1 / n1 + 1 / n2)) ** 0.5
+
+
+def veredictos(filas: list) -> dict:
+    """filas = [{etapa, estrategia, tareas, clientes, marcados, contactados, acuerdos}] →
+    {etapa: [fila + pct, lift (× la principal), z, veredicto gana | pierde | igual | faltan, faltan]},
+    la principal primero. El contacto es el de la tarea (en su campaña, ese día) sobre marcados."""
+    out = {}
+    for f in filas:
+        out.setdefault(f["etapa"], []).append(dict(f))
+    for etapa, lista in out.items():
+        ctl = next((f for f in lista if f["estrategia"] == PRINCIPAL), None)
+        for f in lista:
+            f["pct"] = 100 * f["contactados"] / f["marcados"] if f["marcados"] else None
+            f["acuerdos_100"] = 100 * f["acuerdos"] / f["contactados"] if f["contactados"] else None
+            f["faltan"] = max(0, MIN_MARCADOS_PRUEBA - int(f["marcados"]))
+            if f["estrategia"] == PRINCIPAL:
+                f.update(lift=1.0, z=0.0, veredicto="control")
+                continue
+            if not ctl or not ctl["marcados"] or f["pct"] is None:
+                f.update(lift=None, z=0.0, veredicto="faltan")
+                continue
+            base = ctl["contactados"] / ctl["marcados"]
+            f["lift"] = (f["contactados"] / f["marcados"]) / base if base else None
+            f["z"] = _z(f["contactados"], f["marcados"], ctl["contactados"], ctl["marcados"])
+            if f["faltan"] or ctl["marcados"] < MIN_MARCADOS_PRUEBA:
+                f["veredicto"] = "faltan"
+            elif f["z"] >= Z_SIGNIFICATIVO:
+                f["veredicto"] = "gana"
+            elif f["z"] <= -Z_SIGNIFICATIVO:
+                f["veredicto"] = "pierde"
+            else:
+                f["veredicto"] = "igual" if f["marcados"] >= 3 * MIN_MARCADOS_PRUEBA else "faltan"
+        lista.sort(key=lambda f: (f["estrategia"] != PRINCIPAL, -(f["marcados"] or 0)))
+    return out
+
+
+def plan_pruebas(etapa: str, tablero: dict, n: int) -> tuple:
+    """([estrategias a probar en esa etapa], estrategia que va primero en la principal o '').
+    Se prueban las que aún no tienen veredicto, las de menos marcados primero (en el orden del
+    banco); la que ganó con más ventaja va primero en la principal."""
+    filas = {f["estrategia"]: f for f in (tablero or {}).get(etapa, [])}
+    ganadoras = sorted((f for f in filas.values() if f.get("veredicto") == "gana"), key=lambda f: -(f["lift"] or 0))
+    pref = ganadoras[0]["estrategia"] if ganadoras else ""
+    cands = [i for i, _, _, _ in BANCO.get(etapa, []) if i not in NO_PROBAR and i not in EN_LA_PRINCIPAL.get(etapa, ())
+             and filas.get(i, {}).get("veredicto", "faltan") == "faltan"]
+    cands.sort(key=lambda i: filas.get(i, {}).get("marcados", 0))   # sort estable: empate = orden del banco
+    return cands[:max(0, n)], pref
+
+
+def _con_pruebas(p: dict, tablero: dict, ajustes: dict, pruebas: bool = True) -> dict:
+    """Agrega a una propuesta de predictivo la estrategia que va primero en cada etapa y, si
+    pruebas, las pruebas de su etapa principal (la que más aporta), con su cupo."""
+    nombre = {i: n for lista in BANCO.values() for i, n, _, _ in lista}
+    p["pref"] = {}
+    for e in p["etapas"]:
+        if e in BANCO:
+            pref = plan_pruebas(e, tablero, 0)[1]
+            if pref:
+                p["pref"][e] = pref
+    pct = float(ajustes.get("prueba_pct") or 0)
+    etapas = [e for e in p["etapas"] if e in BANCO and p["toma"].get(e)]
+    if pruebas and pct > 0 and etapas:
+        e = max(etapas, key=lambda x: p["toma"][x])
+        estrs = plan_pruebas(e, tablero, int(ajustes.get("pruebas_por_tarea") or 0))[0]
+        cupo = int(p["toma"][e] * pct / 100 / len(estrs)) if estrs else 0
+        if cupo >= 50:
+            p["pruebas"] = {"etapa": e, "estrs": estrs, "cupo": cupo}
+            p["estrategia"] += " · prueba: " + ", ".join(nombre[s] for s in estrs) + f" ({nf_entero(cupo)} c/u)"
+    if p["pref"]:
+        p["estrategia"] += " · primero: " + ", ".join(nombre[s] for s in p["pref"].values())
+    return p
+
+
+def nf_entero(n: int) -> str:
+    return f"{int(n):,}".replace(",", ".")
+
+
+def _intercalar(listas: list) -> list:
+    """Une varias listas repartiendo cada una parejo a lo largo del resultado (el predictivo marca de
+    arriba hacia abajo y muchas veces no termina: así cada estrategia se marca en la misma
+    proporción, a cualquier hora que se corte)."""
+    marcadas = [((i + 0.5) / len(l), k, x) for k, l in enumerate(listas) if l for i, x in enumerate(l)]
+    return [x for _, _, x in sorted(marcadas, key=lambda t: (t[0], t[1]))]
+
+
 # ─── Bases ───────────────────────────────────────────────────────────────────
 
 COLUMNAS = ["Contacto__c", "Telefono", "Operado_Por__c", "Etapa", "Bloque", "Origen", "Alterno_1", "Alterno_2",
-            "Telefonos"]   # lo que se guarda por cliente en CicloTarea.filas
+            "Telefonos", "Estrategia"]   # lo que se guarda por cliente; Estrategia = la del banco que lo trajo
 
 
 def telefonos_de(texto: str) -> dict:
@@ -734,12 +845,22 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                 continue
             pedidos.append({"id": p["id"], "orden": orden, "fecha": date.fromisoformat(p["fecha"]),
                             "archivo": p["archivo"], "etapa": e, "pos": j,
-                            "calentar": cal, "limite": juntas[(p["archivo"], e, cal)] + 50,
+                            "calentar": cal, "limite": juntas[(p["archivo"], e, cal)] + 50 + 2 * sum(
+                                (p.get("pruebas") or {}).get("cupo", 0) for _ in (p.get("pruebas") or {}).get("estrs", [])),
                             "tel": telefonos.get(p["id"], "recomendado"), "cel": p["canal"] == "SMS",
                             # la tarde y las tareas manuales de hoy no toman a quien ya contestó hoy
                             "tarde": p["tipo"].startswith("tarde") or (p["tipo"] == "manual" and p["fecha"] == hoy.isoformat()),
-                            "estr": p.get("estr", ""), "ents": p.get("ents", "")})
-    cols = ["id", "orden", "pos", "libre", "bloque", "cli", "operador", "etapa", *ORDEN_TEL, "rk"]
+                            "estr": p.get("estr", ""), "ents": p.get("ents", ""),
+                            "tag": p.get("estr") or PRINCIPAL, "pref": (p.get("pref") or {}).get(e, "")})
+        # Pruebas del banco: piden su cupo en la etapa principal; van antes (pos -1) para que el
+        # cliente que cumple la estrategia quede etiquetado con ella y no en la principal.
+        pr = p.get("pruebas") or {}
+        for estr in pr.get("estrs", []):
+            pedidos.append({"id": p["id"], "orden": orden, "fecha": date.fromisoformat(p["fecha"]),
+                            "archivo": p["archivo"], "etapa": pr["etapa"], "pos": -1, "calentar": False,
+                            "limite": pr["cupo"] + 50, "tel": telefonos.get(p["id"], "recomendado"),
+                            "cel": p["canal"] == "SMS", "tarde": False, "estr": estr, "ents": "", "tag": estr, "pref": ""})
+    cols = ["id", "orden", "pos", "libre", "bloque", "cli", "operador", "etapa", *ORDEN_TEL, "rk", "tag"]
     df = pd.DataFrame(columns=cols)
     if pedidos:
         elegido = _sql_tel_elegido()
@@ -748,7 +869,8 @@ pedidos AS (SELECT * FROM UNNEST(@pedidos)),
 {_sql_abiertos(abiertos_sql)}
 SELECT p.id, p.orden, p.pos, p.etapa = 'pos_manana' AS libre, p.etapa AS bloque, b.cli, b.operador, b.etapa,
   {", ".join("b." + t for t in ORDEN_TEL)},
-  ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa ORDER BY b.k1, b.k2, b.cli) AS rk
+  ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa, p.tag
+    ORDER BY IF(p.pref != '' AND {_sql_estrategia(estr="p.pref")}, 0, 1), b.k1, b.k2, b.cli) AS rk, p.tag
 FROM base b JOIN pedidos p ON p.archivo = b.archivo
   AND IF(p.etapa = 'pos_manana',
          b.pos_hoy AND NOT b.contacto_hoy AND NOT b.calentar AND b.etapa IN UNNEST(@orden_pred),
@@ -761,7 +883,7 @@ WHERE NOT (p.tarde AND b.contacto_hoy)
 QUALIFY rk <= p.limite"""
         tipos = (("id", "STRING"), ("orden", "INT64"), ("fecha", "DATE"), ("archivo", "STRING"), ("etapa", "STRING"), ("pos", "INT64"),
                  ("calentar", "BOOL"), ("limite", "INT64"), ("tel", "STRING"), ("cel", "BOOL"), ("tarde", "BOOL"),
-                 ("estr", "STRING"), ("ents", "STRING"))
+                 ("estr", "STRING"), ("ents", "STRING"), ("tag", "STRING"), ("pref", "STRING"))
         valores = [bigquery.StructQueryParameter(None, *[bigquery.ScalarQueryParameter(k, t, d[k]) for k, t in tipos])
                    for d in pedidos]
         params = _params(hoy) + [bigquery.ArrayQueryParameter("pedidos", "STRUCT", valores),
@@ -772,7 +894,7 @@ QUALIFY rk <= p.limite"""
         if "nc_manana" in p["etapas"]:
             j = p["etapas"].index("nc_manana")
             extra += [{"id": p["id"], "orden": orden, "pos": j, "libre": True, "bloque": "nc_manana", "cli": f["cli"],
-                       "operador": f["operador"], "etapa": f["etapa"], **f["tels"], "rk": rk}
+                       "operador": f["operador"], "etapa": f["etapa"], **f["tels"], "rk": rk, "tag": PRINCIPAL}
                       for rk, f in enumerate(nc.get(p["archivo"], []), 1)]
     if extra:
         df = pd.concat([df, pd.DataFrame(extra, columns=cols)], ignore_index=True)
@@ -784,17 +906,26 @@ QUALIFY rk <= p.limite"""
     for pid, g in df.groupby("id", sort=False):
         p = por_id[pid]
         opcion = telefonos.get(pid, "recomendado")
-        filas = []
+        cupo = (p.get("pruebas") or {}).get("cupo", 0)
+        pruebas, principal, sobran = {}, [], []
         for r in g.to_dict("records"):
             tels = {c: str(r[c]) for c in ORDEN_TEL if isinstance(r.get(c), str) and r[c]}
             tel, origen, alternos = elegir_telefono(tels, opcion, p["canal"] == "SMS")
-            if tel:
-                filas.append([r["cli"], tel, r["operador"], ETAPAS.get(r["etapa"], r["etapa"]),
-                              NOMBRES.get(r["bloque"], r["bloque"]), origen, *(alternos + ["", ""])[:2],
-                              ";".join(f"{c}={t}" for c, t in tels.items())])
-            if len(filas) >= p["registros"]:
-                break
-        salida[pid] = pd.DataFrame(filas, columns=COLUMNAS)
+            if not tel:
+                continue
+            tag = r.get("tag") or PRINCIPAL
+            fila = [r["cli"], tel, r["operador"], ETAPAS.get(r["etapa"], r["etapa"]),
+                    NOMBRES.get(r["bloque"], r["bloque"]), origen, *(alternos + ["", ""])[:2],
+                    ";".join(f"{c}={t}" for c, t in tels.items()), tag]
+            if r["pos"] == -1:   # prueba: hasta su cupo; lo que sobra queda para completar al final
+                (pruebas.setdefault(tag, []) if len(pruebas.get(tag, [])) < cupo else sobran).append(fila)
+            else:
+                principal.append(fila)
+        n_pruebas = sum(len(x) for x in pruebas.values())
+        principal = principal[:max(0, p["registros"] - n_pruebas)]
+        principal += [f[:-1] + [PRINCIPAL] for f in sobran][:max(0, p["registros"] - n_pruebas - len(principal))]
+        filas = _intercalar([principal, *pruebas.values()]) if pruebas else principal
+        salida[pid] = pd.DataFrame(filas[:p["registros"]], columns=COLUMNAS)
     return salida
 
 

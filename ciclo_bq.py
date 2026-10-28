@@ -223,7 +223,8 @@ def sql_evaluacion() -> str:
     web = ", ".join(f"'{w}'" for w in ci.WEB)
     return f"""
 WITH tc AS (
-  SELECT DISTINCT c.tarea_id, c.Contacto__c AS cli, t.fecha_envio AS fe, t.franja AS fr
+  SELECT DISTINCT c.tarea_id, c.Contacto__c AS cli, t.fecha_envio AS fe, t.franja AS fr,
+    IFNULL(c.Etapa, '') AS et, IFNULL(c.Estrategia, '') AS es
   FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
   WHERE t.estado = 'aprobada' AND t.fecha_envio BETWEEN @desde AND @hoy AND c.fecha_envio BETWEEN @desde AND @hoy
 ),
@@ -296,7 +297,7 @@ pag AS (
     AND SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) >= @desde
 ),
 por_cli AS (   -- resultados por cliente y tarea, en el día de envío (d1) y en 7 días (d7)
-  SELECT tc.tarea_id, tc.cli,
+  SELECT tc.tarea_id, tc.cli, ANY_VALUE(tc.et) AS et, ANY_VALUE(tc.es) AS es,
     LOGICAL_OR(x.tipo = 'g' AND x.dia = tc.fe) AS con_d1,
     LOGICAL_OR(x.tipo = 'g' AND x.dia BETWEEN tc.fe AND DATE_ADD(tc.fe, INTERVAL 6 DAY)) AS con_d7,
     LOGICAL_OR(x.tipo = 'a' AND x.dia = tc.fe) AS acu_d1,
@@ -309,7 +310,7 @@ por_cli AS (   -- resultados por cliente y tarea, en el día de envío (d1) y en
   ) x ON x.cli = tc.cli AND x.dia >= tc.fe
   GROUP BY 1, 2
 )
-SELECT r.tarea_id, COUNT(*) AS clientes, COUNTIF(k_cli IS NOT NULL) AS cargados, COUNTIF(IFNULL(k_marcado, FALSE)) AS marcados,
+SELECT r.tarea_id, r.et, r.es, COUNT(*) AS clientes, COUNTIF(k_cli IS NOT NULL) AS cargados, COUNTIF(IFNULL(k_marcado, FALSE)) AS marcados,
   COUNTIF(IFNULL(con_d1, FALSE)) AS contactados_d1, COUNTIF(IFNULL(con_d7, FALSE)) AS contactados_d7,
   COUNTIF(IFNULL(acu_d1, FALSE)) AS acuerdos_d1, COUNTIF(IFNULL(acu_d7, FALSE)) AS acuerdos_d7,
   COUNTIF(rec_d7 > 0) AS pagaron_d7, IFNULL(SUM(rec_d7), 0) AS recaudo_d7, ANY_VALUE(c.campanas) AS campanas,
@@ -328,22 +329,46 @@ FROM (
   FROM por_cli r LEFT JOIN carga k ON k.tarea_id = r.tarea_id AND k.cli = r.cli
 ) r
 LEFT JOIN camps c ON c.tarea_id = r.tarea_id
-GROUP BY 1"""
+GROUP BY 1, 2, 3"""
 
 
 def evaluacion(client, hoy: date) -> dict:
     """{tarea_id: {clientes, cargados, marcados, contactados_d1/_d7, acuerdos_d1/_d7, pagaron_d7,
-    recaudo_d7, campanas}} (ver sql_evaluacion)."""
+    recaudo_d7, campanas, por_estrategia: [{etapa, estrategia, clientes, marcados, contactados,
+    acuerdos}]}} (ver sql_evaluacion; por_estrategia sale de la columna Estrategia de cada cliente)."""
     asegurar(client)
     params = [bigquery.ScalarQueryParameter("desde", "DATE", hoy - timedelta(days=DIAS_EVALUACION)),
               bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]
+    etapa_de = {v: k for k, v in ci.ETAPAS.items()}
     out = {}
     for f in _consulta(client, sql_evaluacion(), params):
         d = dict(f)
-        tid = d.pop("tarea_id")
-        out[tid] = {k: v if isinstance(v, str) or v is None else (float(v) if k.startswith("recaudo") else int(v))
-                    for k, v in d.items()}
+        tid, et, es = d.pop("tarea_id"), d.pop("et"), d.pop("es")
+        d = {k: v if isinstance(v, str) or v is None else (float(v) if k.startswith("recaudo") else int(v)) for k, v in d.items()}
+        t = out.setdefault(tid, {"por_estrategia": []})
+        for k, v in d.items():
+            t[k] = v if isinstance(v, str) or v is None else t.get(k, 0) + v
+        if es:
+            t["por_estrategia"].append({"etapa": etapa_de.get(et, et), "estrategia": es, "clientes": d["clientes"],
+                                        "marcados": d["marcados"], "contactados": d["contactados_tarea"],
+                                        "acuerdos": d["acuerdos_tarea"]})
     return out
+
+
+def tablero_estrategias(ev: dict) -> dict:
+    """Banco que itera: suma la evaluación por etapa × estrategia (tareas de los últimos
+    DIAS_EVALUACION días con clientes etiquetados) y le pone su veredicto contra la principal
+    (ciclo.veredictos)."""
+    suma = {}
+    for tid, t in (ev or {}).items():
+        for f in t.get("por_estrategia", []):
+            k = (f["etapa"], f["estrategia"])
+            x = suma.setdefault(k, {"etapa": k[0], "estrategia": k[1], "tareas": set(), "clientes": 0,
+                                    "marcados": 0, "contactados": 0, "acuerdos": 0})
+            x["tareas"].add(tid)
+            for c in ("clientes", "marcados", "contactados", "acuerdos"):
+                x[c] += f[c]
+    return ci.veredictos([{**x, "tareas": len(x["tareas"])} for x in suma.values()])
 
 
 def ajustes(client, refrescar=False) -> dict:
