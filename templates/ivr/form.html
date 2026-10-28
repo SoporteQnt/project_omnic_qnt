@@ -1048,7 +1048,7 @@
       if (typeof pintarAviso === 'function') pintarAviso();
       await validar();
       showToast(`Tarea del Ciclo «${plan.tarea}»${plan.partes.length > 1 ? ` · parte ${pt.parte} de ${plan.partes.length}` : ''}: `
-        + `${pt.registros} registros. Elige ${{ predictivo: 'la skill', doble_via: 'los dos audios y la cola de la operación (a donde pasa quien marca 1)' }[plan.tipo_marcado] || 'el audio'}, revisa el horario y carga.`, 'info', 10000);
+        + `${pt.registros} registros. Elige ${ ({ predictivo: 'la skill', doble_via: 'los dos audios y la cola de la operación (a donde pasa quien marca 1)' })[plan.tipo_marcado] || 'el audio' }, revisa el horario y carga.`, 'info', 10000);
     } catch (e) {
       showToast(`No se pudo traer la tarea del Ciclo: ${e.message}`, 'danger');
     }

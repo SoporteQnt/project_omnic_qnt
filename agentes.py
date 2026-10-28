@@ -232,11 +232,14 @@ eventos AS (
     AND g.ges_fechaGestion <= CURRENT_DATETIME('{TZ}')
     AND IFNULL(g.ges_userRbk, '') != ''
   UNION ALL
+  -- Campanas_Marcador repite filas enteras de las llamadas con agente (validado 28/10/2026:
+  -- 27/10 11.324 filas = 10.861 llamadas, octubre +4 %): sin el DISTINCT las atendidas y los
+  -- minutos hablados salían inflados.
   SELECT 'm', m.user_RBK, m.Info1, m.Fecha,
          SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', m.Fecha_Llamada), FALSE,
          SAFE_CAST(m.Tiempo_Hablado AS INT64), m.Cuelgue
-  FROM `{P}.SalesForce.Campanas_Marcador` m
-  WHERE m.Fecha >= DATE '{d}' AND m.Fecha < DATE '{h}' AND IFNULL(m.user_RBK, '') != ''
+  FROM (SELECT DISTINCT * FROM `{P}.SalesForce.Campanas_Marcador`
+        WHERE Fecha >= DATE '{d}' AND Fecha < DATE '{h}' AND IFNULL(user_RBK, '') != '') m
 ),
 clientes AS (
   SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
