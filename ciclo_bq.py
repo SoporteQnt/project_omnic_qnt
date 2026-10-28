@@ -315,12 +315,15 @@ g AS (
     AND UPPER(IFNULL(ges_estadoContacto, '')) = 'CLIENTE CONTACTADO' AND UPPER(IFNULL(ges_canal, '')) NOT IN ({web})
 ),
 acu AS (
-  SELECT DISTINCT Contacto__c AS cli, DATE(Fecha_Acuerdo_de_Pago__c) AS dia FROM (
-    SELECT Contacto__c, Estado__c, Fecha_Acuerdo_de_Pago__c, IsDeleted FROM `{ci.TABLA_ACUERDOS}`
+  -- valor = cuota 1 (la cuota mensual si la cuota 1 es 0), como el comité
+  SELECT Contacto__c AS cli, DATE(Fecha_Acuerdo_de_Pago__c) AS dia,
+    MAX(IF(IFNULL(Vr_Cuota_1__c, 0) <= 0, IFNULL(Vr_Cuota_Mensual__c, 0), Vr_Cuota_1__c)) AS valor FROM (
+    SELECT Contacto__c, Estado__c, Fecha_Acuerdo_de_Pago__c, IsDeleted, Vr_Cuota_1__c, Vr_Cuota_Mensual__c FROM `{ci.TABLA_ACUERDOS}`
     WHERE Contacto__c IN (SELECT cli FROM clis)
     QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC, LastModifiedDate DESC) = 1)
   WHERE NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO') AND NOT IFNULL(IsDeleted, FALSE)
     AND DATE(Fecha_Acuerdo_de_Pago__c) >= @desde
+  GROUP BY 1, 2
 ),
 pag AS (
   SELECT Contacto__c AS cli, SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) AS dia, Valor_Pago__c AS valor FROM (
@@ -336,10 +339,11 @@ por_cli AS (   -- resultados por cliente y tarea, en el día de envío (d1) y en
     LOGICAL_OR(x.tipo = 'g' AND x.dia BETWEEN tc.fe AND DATE_ADD(tc.fe, INTERVAL 6 DAY)) AS con_d7,
     LOGICAL_OR(x.tipo = 'a' AND x.dia = tc.fe) AS acu_d1,
     LOGICAL_OR(x.tipo = 'a' AND x.dia BETWEEN tc.fe AND DATE_ADD(tc.fe, INTERVAL 6 DAY)) AS acu_d7,
-    SUM(IF(x.tipo = 'p' AND x.dia BETWEEN tc.fe AND DATE_ADD(tc.fe, INTERVAL 6 DAY), x.valor, 0)) AS rec_d7
+    SUM(IF(x.tipo = 'p' AND x.dia BETWEEN tc.fe AND DATE_ADD(tc.fe, INTERVAL 6 DAY), x.valor, 0)) AS rec_d7,
+    MAX(IF(x.tipo = 'a' AND x.dia BETWEEN tc.fe AND DATE_ADD(tc.fe, INTERVAL 6 DAY), x.valor, 0)) AS vacu_d7
   FROM tc LEFT JOIN (
     SELECT cli, dia, 'g' AS tipo, 0.0 AS valor FROM g
-    UNION ALL SELECT cli, dia, 'a', 0.0 FROM acu
+    UNION ALL SELECT cli, dia, 'a', CAST(valor AS FLOAT64) FROM acu
     UNION ALL SELECT cli, dia, 'p', valor FROM pag
   ) x ON x.cli = tc.cli AND x.dia >= tc.fe
   GROUP BY 1, 2
@@ -353,6 +357,9 @@ SELECT r.tarea_id, r.et, r.es, COUNT(*) AS clientes, COUNTIF(k_cli IS NOT NULL) 
   -- su acuerdo y su pago cuentan si llegan en los 7 días. Lo demás pasó por otro lado.
   COUNTIF(con_tarea) AS contactados_tarea,
   COUNTIF(con_tarea AND acu_d7) AS acuerdos_tarea,
+  IFNULL(SUM(IF(con_tarea AND acu_d7, vacu_d7, 0)), 0) AS valor_acuerdos_tarea,
+  -- localizados: contactados de la tarea que venían de Localización o Perdidos (no localizados)
+  COUNTIF(con_tarea AND r.et IN UNNEST(@etapas_loc)) AS localizados_tarea,
   COUNTIF(con_tarea AND rec_d7 > 0) AS pagaron_tarea,
   IFNULL(SUM(IF(con_tarea, rec_d7, 0)), 0) AS recaudo_tarea
 FROM (
@@ -376,13 +383,14 @@ def evaluacion(client, hoy: date) -> dict:
     params = [bigquery.ScalarQueryParameter("desde", "DATE", hoy - timedelta(days=DIAS_EVALUACION)),
               bigquery.ScalarQueryParameter("hoy", "DATE", hoy),
               bigquery.ArrayQueryParameter("tipos_ivr", "STRING", dm.TIPOS_IVR),
-              bigquery.ArrayQueryParameter("positivos_ivr", "STRING", dm.RESULTADOS_POSITIVO_IVR)]
+              bigquery.ArrayQueryParameter("positivos_ivr", "STRING", dm.RESULTADOS_POSITIVO_IVR),
+              bigquery.ArrayQueryParameter("etapas_loc", "STRING", [ci.ETAPAS["localizacion"], ci.ETAPAS["perdidos"]])]
     etapa_de = {v: k for k, v in ci.ETAPAS.items()}
     out = {}
     for f in _consulta(client, sql_evaluacion(), params):
         d = dict(f)
         tid, et, es = d.pop("tarea_id"), d.pop("et"), d.pop("es")
-        d = {k: v if isinstance(v, str) or v is None else (float(v) if k.startswith("recaudo") else int(v)) for k, v in d.items()}
+        d = {k: v if isinstance(v, str) or v is None else (float(v) if k.startswith(("recaudo", "valor")) else int(v)) for k, v in d.items()}
         t = out.setdefault(tid, {"por_estrategia": []})
         for k, v in d.items():
             t[k] = v if isinstance(v, str) or v is None else t.get(k, 0) + v
