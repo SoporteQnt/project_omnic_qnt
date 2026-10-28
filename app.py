@@ -9095,6 +9095,7 @@ def _agentes_datos(refrescar=False):
 @app.route("/api/agentes")
 def agentes_datos():
     """?desde=&hasta=&refrescar=1"""
+    inicio = time.time()
     try:
         datos, ahora = _agentes_datos(request.args.get("refrescar") == "1")
     except ValueError as e:
@@ -9102,7 +9103,9 @@ def agentes_datos():
     except Exception as e:
         logger.exception("Error leyendo datos de Agentes")
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
-    datos["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
+    # Hora de los datos (la lectura de BigQuery, que puede venir de la caché), no la del pedido.
+    datos["actualizado"] = datos.get("leido_bigquery") or ahora.strftime("%d/%m/%Y %H:%M")
+    logger.info(f"[AGENTES] datos {datos.get('desde')} → {datos.get('hasta')} en {time.time() - inicio:.1f} s")
     return jsonify(datos)
 
 
