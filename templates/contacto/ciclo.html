@@ -158,7 +158,8 @@ const PRIO = { 1: 'Alta', 2: 'Media', 3: 'Baja' };
 const visibles = () => todasProps().map((p, i) => [p, i]).sort(([a, i], [b, j]) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0)
     || (a.prioridad || 3) - (b.prioridad || 3) || i - j).map(([p]) => p).filter(p => (!f.op || p.archivo === f.op) && (!f.etapa || p.etapas.includes(f.etapa) || p.fecha === datos.hoy)
   && (!f.canal || p.canal === f.canal) && (!f.franja || p.franja === f.franja) && (!f.estado || p.estado === f.estado));
-const telDe = p => telSel[p.id] || telTodas;
+// Teléfono de cada propuesta: el que se eligió en su fila, o el suyo (barrido / el que contestó), o el de "en todas".
+const telDe = p => telSel[p.id] || p.tel_def || telTodas;
 const TEL = () => Object.fromEntries(datos.telefonos);
 // Estado de carga de una tarea aprobada. Lo seguro es el ID de la campaña de EstaQ que pone quien la
 // cargó: Omnic lee esa campaña completa en EstaQ y la compara con la tarea (completa / parcial /

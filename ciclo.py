@@ -87,6 +87,7 @@ AUDIO_PROPUESTA = 30000      # audio propuesto por grupo y etapa (3 campañas de
 TASA_POSITIVOS_AUDIO = 0.097
 MIN_AUDIO_VENTA = 1000       # lo que el predictivo AM no alcanza: con menos no se propone audio
 MIN_AUDIO_ETAPA = {"recuperacion": 100}   # Recuperación va por todos los canales aunque sean pocos
+MIN_LOC_FINAL = 300          # predictivo final de Localización: con menos no se propone
 DOBLE_VIA_CAMPANA = 1500     # IVR doble vía: hasta 1.500 por campaña (máximo 2.000)
 
 # Reglas del journey (jcdelgadillo 28/10/2026): qué canal recibe cada etapa. El predictivo del grupo
@@ -99,7 +100,8 @@ JOURNEY = {
               "SMS": "solo Renuente / No interesado (calentar, nunca predictivo)"},
     "sin_contacto": {"Predictivo": "después de Venta", "Audio": "lo que el predictivo no alcanza", "SMS": "toda la etapa"},
     "perdidos": {"Predictivo": "de relleno", "Audio": "hasta 30.000 al día", "SMS": "toda la etapa"},
-    "localizacion": {"Predictivo": "de relleno", "Audio": "hasta 30.000 al día"},
+    "localizacion": {"Predictivo": "final: clientes con un teléfono que contestó, a ese teléfono (y de relleno)",
+                     "Audio": "IVR mudo de barrido: un teléfono por registro, el siguiente sin probar de la familia"},
     "recaudo": {"Predictivo": "tarea aparte si hay 1.500 o más (compite con Venta por el brazo)",
                 "Doble vía": "recordatorio de cuota; marca 1 → asesor de la operación", "SMS": "toda la etapa"},
     "recuperacion": {"Predictivo": "tarea aparte si hay 1.500 o más; si no, de relleno",
@@ -123,6 +125,8 @@ BLOQUES = {"pos_manana": "Positivos de la mañana", "nc_manana": "No contactados
 TELEFONOS = {  # opción → nombre (Teléfono a marcar)
     "recomendado": "Recomendado (historia: contacto → contestó → buzón → sin probar, rotando; luego último contacto → 1 → 5 → observación)",
     "historia": "Solo el mejor según la historia del teléfono",
+    "barrido": "Barrido: el siguiente teléfono sin probar de la familia (luego buzón, no contesta)",
+    "contesto": "El teléfono que contestó (IVR o predictivo), el más reciente",
     "celular": "Primer celular (mismo orden)",
     "ultimo": "Último contacto efectivo",
     "obs": "Escrito en la observación de una gestión",
@@ -134,9 +138,10 @@ TELEFONOS = {  # opción → nombre (Teléfono a marcar)
 # del contacto más reciente al más viejo, luego tercero, contestó, buzón, sin probar y no contesta;
 # dentro de cada uno, el que no se marcó ayer va primero, así una tarea diaria rota entre ellos.
 # Desconectados, equivocados y lista negra no se usan, ni en h ni en los del intradía.
-ORDEN_TEL = ("h1", "uc", "t1", "t2", "t3", "t4", "t5", "obs", "h2", "h3")
-COL_TEL = {"historia": "h1", "ultimo": "uc", "obs": "obs", "t1": "t1", "t2": "t2", "t3": "t3", "t4": "t4", "t5": "t5"}
-ORIGEN_TEL = {"h1": "Historia del teléfono", "h2": "Historia (2.º)", "h3": "Historia (3.º)", "uc": "Último contacto",
+# lc = el que contestó (contesta / tercero) más reciente; bar = el siguiente del barrido de Localización.
+ORDEN_TEL = ("h1", "uc", "t1", "t2", "t3", "t4", "t5", "obs", "h2", "h3", "lc", "bar")
+COL_TEL = {"historia": "h1", "contesto": "lc", "barrido": "bar", "ultimo": "uc", "obs": "obs", "t1": "t1", "t2": "t2", "t3": "t3", "t4": "t4", "t5": "t5"}
+ORIGEN_TEL = {"lc": "Contestó (historia)", "bar": "Barrido (sin probar)", "h1": "Historia del teléfono", "h2": "Historia (2.º)", "h3": "Historia (3.º)", "uc": "Último contacto",
               "obs": "Observación", "t1": "Teléfono 1", "t2": "Teléfono 2", "t3": "Teléfono 3", "t4": "Teléfono 4",
               "t5": "Teléfono 5"}
 WEB = ("PAGINA WEB", "FACEBOOK", "INSTAGRAM")
@@ -147,7 +152,8 @@ ESTRATEGIA = {
     "calentar": "Renuente / No interesado (calentar)",
     "sin_contacto": "Voluntad de pago → contactados M-1",
     "perdidos": "Perdidos más recientes (7–9 meses) → intensidad",
-    "localizacion": "Saldo > 4 M y 3 o más productos",
+    "localizacion": "IVR mudo de barrido: el siguiente teléfono sin probar de cada cliente (saldo > 4 M primero)",
+    "localizacion_final": "Contestó un teléfono: el que contestó más reciente primero, marcando a ese teléfono",
     "recuperacion": "Caídos más recientes",
     "recaudo": "Seguimiento de acuerdo · cuota del mes",
     "venta_audio": "Venta que el predictivo no alcanza (mismo orden de la etapa)",
@@ -263,9 +269,23 @@ hi AS (SELECT cli, MAX(IF(rn = 1, tel, NULL)) AS h1, MAX(IF(rn = 2, tel, NULL)) 
        FROM th WHERE rn <= 3 GROUP BY 1),
 malos AS (SELECT Contacto__c AS cli, ARRAY_AGG(telefono) AS tels FROM `{TABLA_TEL_ESTADO}`
           WHERE estado IN ({_lista(te.NO_MARCAR)}) GROUP BY 1),
+-- Journey de Localización: el siguiente teléfono del barrido (sin probar → por confirmar → buzón → no
+-- contesta; el que se marcó ayer va después) y el que contestó más reciente (predictivo final).
+bar AS (
+  SELECT Contacto__c AS cli, telefono AS tel FROM `{TABLA_TEL_ESTADO}`
+  WHERE estado IN ('sin_probar', 'por_confirmar', 'buzon', 'no_contesta')
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY
+    CASE estado WHEN 'sin_probar' THEN 0 WHEN 'por_confirmar' THEN 1 WHEN 'buzon' THEN 2 ELSE 3 END,
+    IF(ult_intento >= DATETIME(DATE_SUB(@hoy, INTERVAL 1 DAY)), 1, 0), IFNULL(prioridad_familia, 0) DESC, telefono) = 1
+),
+lcx AS (
+  SELECT Contacto__c AS cli, telefono AS tel, COALESCE(ult_contesta, ult_intento) AS f FROM `{TABLA_TEL_ESTADO}`
+  WHERE estado IN ('contesta', 'tercero')
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY COALESCE(ult_contesta, ult_intento) DESC, telefono) = 1
+),
 c AS (
   SELECT i.Contacto__c AS cli, i.Operado_Por__c AS operador, {grupo} AS grupo,
-    hi.h1, hi.h2, hi.h3, {bueno('uc.tel')} AS uc, {bueno(_tel('i.Telefono_1'))} AS t1, {bueno(_tel('i.Telefono_2'))} AS t2,
+    hi.h1, hi.h2, hi.h3, lcx.tel AS lc, lcx.f AS f_lc, bar.tel AS bar, {bueno('uc.tel')} AS uc, {bueno(_tel('i.Telefono_1'))} AS t1, {bueno(_tel('i.Telefono_2'))} AS t2,
     {bueno(_tel('i.Telefono_3'))} AS t3, {bueno(_tel('i.Tel_Prioridad_4'))} AS t4, {bueno(_tel('i.Tel_Prioridad_5'))} AS t5,
     {bueno('ob.tobs')} AS obs,
     i.localizado_historico AS loc, i.Estado_Contacto_Inicio_Mes AS inicio_mes,
@@ -294,6 +314,8 @@ c AS (
   LEFT JOIN gh ON gh.cli = i.Contacto__c
   LEFT JOIN hi ON hi.cli = i.Contacto__c
   LEFT JOIN malos ON malos.cli = i.Contacto__c
+  LEFT JOIN lcx ON lcx.cli = i.Contacto__c
+  LEFT JOIN bar ON bar.cli = i.Contacto__c
   WHERE {ct.sql_permitido('i.Operado_Por__c')} AND UPPER(IFNULL(i.Operado_Por__c, '')) != 'PAZ_SALVO'
     AND IFNULL(i.Altura_mora, 0) != -99
 ),
@@ -321,6 +343,7 @@ base AS (
     IF(fuc IS NULL, -1, LEAST(13, GREATEST(0, DATE_DIFF(@ini, DATE_TRUNC(DATE(fuc, '{TZ}'), MONTH), MONTH)))) AS mc,
     sin_gest AS f_sing, (saldo > 4000000 AND productos >= 3) AS f_alto,
     IFNULL(ult_f >= DATE_SUB(@ini, INTERVAL 2 MONTH), FALSE) AS f_caido,
+    lc IS NOT NULL AS f_contesto, f_lc,
     (etapa = 'venta' AND (mejor_det LIKE '%RENUENTE%' OR ult_det LIKE '%RENUENTE%'
        OR LOWER(mejor_expl) = 'no interesado')) AS calentar,
     CASE etapa
@@ -364,6 +387,7 @@ def conteos(client, hoy: date, abiertos_sql: str = "") -> list:
 {_sql_abiertos(abiertos_sql)}
 SELECT archivo, grupo, etapa, calentar, (pos_hoy AND NOT contacto_hoy) AS pos_manana, COUNT(*) AS n,
   COUNTIF(a.cli IS NULL OR a.hasta < @hoy) AS libre_hoy, COUNTIF(a.cli IS NULL OR a.hasta < @envio) AS libre_envio,
+  COUNTIF((a.cli IS NULL OR a.hasta < @envio) AND b.lc IS NOT NULL) AS libre_lc,
   COUNT(cel) AS n_cel, {tels}
 FROM base b LEFT JOIN abiertos a ON a.cli = b.cli GROUP BY 1, 2, 3, 4, 5"""
     params = _params(hoy) + [bigquery.ScalarQueryParameter("envio", "DATE", fecha_envio(hoy))]
@@ -532,14 +556,26 @@ def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> l
                 r = min(resto[e], PRED_MAX)
                 nueva(tipo, {e: r}, "Predictivo", r, resto[e], nota="Predictivo aparte del del grupo: necesita capacidad del call.")
                 resto[e] -= r
+        # Journey de Localización: predictivo final con los que tienen un teléfono que contestó.
+        lc = sum(int(f.get("libre_lc") or 0) for f in filas if f["archivo"] == a and f["etapa"] == "localizacion" and not f["calentar"])
+        if JOURNEY["localizacion"].get("Predictivo") and lc >= MIN_LOC_FINAL:
+            r = min(lc, PRED_MAX)
+            nueva("localizacion_final", {"localizacion": r}, "Predictivo", r, lc,
+                  nota="Clientes sin localizar con un teléfono que ya contestó (IVR o predictivo): se marca a ese teléfono.")
+            props[-1].update(estr="contesto", tel_def="contesto")
+            resto["localizacion"] -= r
         for e, tipo in (("venta", "venta_audio"), ("sin_contacto", "sin_contacto_audio"), ("perdidos", "perdidos"),
                         ("localizacion", "localizacion"), ("recuperacion", "recuperacion_audio")):
             if JOURNEY[e].get("Audio") and resto[e] >= MIN_AUDIO_ETAPA.get(e, MIN_AUDIO_VENTA if e in ("venta", "sin_contacto") else 1):
                 r = min(resto[e], AUDIO_PROPUESTA)
                 camp = -(-r // AUDIO_CAMPANA)
                 nueva(tipo, {e: r}, "Audio", r, resto[e],
-                      nota=f"{camp} campaña(s) de hasta 10.000 en la mañana · ≈ {round(r * TASA_POSITIVOS_AUDIO):,} "
-                           f"positivos para el predictivo de la tarde".replace(",", "."))
+                      nota=(f"IVR mudo: {camp} campaña(s) de hasta 10.000, un teléfono por registro (el siguiente sin probar). "
+                            "Los que contestan pasan mañana al predictivo final." if e == "localizacion" else
+                            f"{camp} campaña(s) de hasta 10.000 en la mañana · ≈ {round(r * TASA_POSITIVOS_AUDIO):,} "
+                            f"positivos para el predictivo de la tarde").replace(",", "."))
+                if e == "localizacion":
+                    props[-1]["tel_def"] = "barrido"
                 resto[e] -= r
         # SMS (JOURNEY): a toda la etapa, aunque ese día tengan una llamada (cuenta con todos los clientes).
         if resto["calentar"]:
@@ -616,6 +652,8 @@ def priorizar(props: list, filas: list, ajustes: dict) -> list:
                                 "titulo": f"{a}: predictivo {p['franja']} con {p['registros']:,} clientes".replace(",", "."),
                                 "texto": "Menos de 1.500: el brazo queda con poca carga. Revisa si hay base en otra etapa "
                                          "o junta el grupo con otro."})
+        elif tipo == "localizacion_final":
+            p["prioridad"], p["por_que"] = 1, "Un teléfono suyo ya contestó: el predictivo lo puede localizar."
         elif tipo == "venta_audio":
             p["prioridad"], p["por_que"] = 1, "Venta que el predictivo no alcanza: sus positivos van al predictivo de la tarde."
         elif tipo in ("perdidos", "localizacion", "sin_contacto_audio"):
@@ -710,6 +748,7 @@ BANCO = {
     "localizacion": [_TODA,
                      ("alto_saldo", "Saldo > 4 M y 3 o más productos", "Lo que más rindió en primer contacto en 2026.", "alto"),
                      ("sin_gestion", "Sin gestión este mes", "Nadie lo ha tocado este mes (ni barridos).", "sing"),
+                     ("contesto", "Un teléfono contestó", "Contestó una persona en un IVR o predictivo y sigue sin localizar.", "contesto"),
                      _ENTIDAD],
     "recaudo": [_TODA, _ENTIDAD],
     "recuperacion": [_TODA,
@@ -717,7 +756,7 @@ BANCO = {
                      _ENTIDAD],
 }
 CAMPO_BANCO = {"recien": "f_recien", "otras": "f_otras", "pos": "f_pos", "vol": "f_vol", "p1": "f_p1",
-               "cal": "calentar", "sing": "f_sing", "alto": "f_alto", "caido": "f_caido"}
+               "cal": "calentar", "sing": "f_sing", "alto": "f_alto", "caido": "f_caido", "contesto": "f_contesto"}
 TOPE_MANUAL = {"Predictivo": 5000, "Audio": 100000, "SMS": SMS_MAX}   # más que eso no se arma
 MIN_MOTIVO = 5
 
@@ -751,12 +790,12 @@ def base_manual(client, hoy: date, archivo: str, etapa: str, abiertos_sql: str =
     sql = _sql_base() + f""",
 {_sql_abiertos(abiertos_sql)}
 SELECT b.entidad AS ent, b.calentar AS cal, b.f_recien AS recien, b.f_otras AS otras, b.f_pos AS pos,
-  b.f_vol AS vol, b.f_p1 AS p1, b.mc, b.f_sing AS sing, b.f_alto AS alto, b.f_caido AS caido, COUNT(*) AS n,
+  b.f_vol AS vol, b.f_p1 AS p1, b.mc, b.f_sing AS sing, b.f_alto AS alto, b.f_caido AS caido, b.f_contesto AS contesto, COUNT(*) AS n,
   COUNTIF({libre_h}) AS libre_hoy, COUNTIF({libre_e}) AS libre_envio,
   COUNTIF({libre_h} AND b.cel IS NOT NULL) AS cel_hoy, COUNTIF({libre_e} AND b.cel IS NOT NULL) AS cel_envio
 FROM base b LEFT JOIN abiertos a ON a.cli = b.cli
 WHERE b.archivo = @archivo AND b.etapa = @etapa
-GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11"""
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12"""
     params = _params(hoy) + [bigquery.ScalarQueryParameter("envio", "DATE", fecha_envio(hoy)),
                              bigquery.ScalarQueryParameter("archivo", "STRING", archivo),
                              bigquery.ScalarQueryParameter("etapa", "STRING", etapa)]
@@ -823,7 +862,7 @@ def tarea_manual(d: dict, hoy: date, grupo_de: dict, clave: str) -> dict:
 # le gana a la principal con significancia pasa a ir primero en la principal; si pierde o da igual,
 # deja de probarse y entra la siguiente.
 PRINCIPAL = "principal"
-NO_PROBAR = ("toda", "entidad", "calentar")   # no son una hipótesis: toda la etapa, a elección, sin predictivo
+NO_PROBAR = ("toda", "entidad", "calentar", "contesto")   # no son una hipótesis: toda la etapa, a elección, sin predictivo
 # Lo que la principal ya pone primero (ver el orden de _sql_base): no es una hipótesis nueva.
 EN_LA_PRINCIPAL = {"venta": ("recien", "otras", "positivos"), "sin_contacto": ("voluntad", "m1"),
                    "perdidos": ("perdido_reciente",), "localizacion": ("alto_saldo",), "recuperacion": ("caido_3m",)}
@@ -960,7 +999,7 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                             "archivo": p["archivo"], "etapa": e, "pos": j,
                             "calentar": cal, "limite": juntas[(p["archivo"], e, cal)] + 50 + 2 * sum(
                                 (p.get("pruebas") or {}).get("cupo", 0) for _ in (p.get("pruebas") or {}).get("estrs", [])),
-                            "tel": telefonos.get(p["id"], "recomendado"), "cel": p["canal"] == "SMS",
+                            "tel": telefonos.get(p["id"], p.get("tel_def", "recomendado")), "cel": p["canal"] == "SMS",
                             # la tarde y las tareas manuales de hoy no toman a quien ya contestó hoy
                             "tarde": p["tipo"].startswith("tarde") or (p["tipo"] == "manual" and p["fecha"] == hoy.isoformat()),
                             "estr": p.get("estr", ""), "ents": p.get("ents", ""),
@@ -983,7 +1022,9 @@ pedidos AS (SELECT * FROM UNNEST(@pedidos)),
 SELECT p.id, p.orden, p.pos, p.cel AS sms, p.etapa = 'pos_manana' AS libre, p.etapa AS bloque, b.cli, b.operador, b.etapa,
   {", ".join("b." + t for t in ORDEN_TEL)},
   ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa, p.tag
-    ORDER BY IF(p.pref != '' AND {_sql_estrategia(estr="p.pref")}, 0, 1), b.k1, b.k2, b.cli) AS rk, p.tag
+    ORDER BY IF(p.pref != '' AND {_sql_estrategia(estr="p.pref")}, 0, 1),
+      IF(p.estr = 'contesto', DATETIME_DIFF(DATETIME '2100-01-01', IFNULL(b.f_lc, DATETIME '2000-01-01'), SECOND), 0),
+      b.k1, b.k2, b.cli) AS rk, p.tag
 FROM base b JOIN pedidos p ON p.archivo = b.archivo
   AND IF(p.etapa = 'pos_manana',
          b.pos_hoy AND NOT b.contacto_hoy AND NOT b.calentar AND b.etapa IN UNNEST(@orden_pred),
@@ -1019,7 +1060,7 @@ QUALIFY rk <= p.limite"""
     salida = {}
     for pid, g in df.groupby("id", sort=False):
         p = por_id[pid]
-        opcion = telefonos.get(pid, "recomendado")
+        opcion = telefonos.get(pid, p.get("tel_def", "recomendado"))
         cupo = (p.get("pruebas") or {}).get("cupo", 0)
         pruebas, principal, sobran = {}, [], []
         for r in g.to_dict("records"):
@@ -1063,6 +1104,10 @@ def excel(tarea: dict, filas: list) -> bytes:
 def nombre_tarea(p: dict) -> str:
     if p["tipo"] == "manual":
         return f"{p['archivo']} · {'Mañana' if p['franja'] == 'AM' else 'Tarde'} · {p['estrategia']} · {p['canal']} (manual)"[:200]
+    if p["tipo"] == "localizacion":
+        return f"{p['archivo']} · Localización · IVR mudo (barrido)"
+    if p["tipo"] == "localizacion_final":
+        return f"{p['archivo']} · Localización final · Predictivo"
     etapas = " + ".join(NOMBRES[e] for e in p["etapas"])
     if p["tipo"] == "calentar":
         etapas = "Calentar"
@@ -1077,7 +1122,7 @@ def nombre_tarea(p: dict) -> str:
 # ─── Carga desde Omnic (botón «Cargar») ──────────────────────────────────────
 
 CODIGO_NOMBRE = {"DIGITAL": "DIGITAL", "RBK": "RBK", "MANTENIMIENTO": "MANTO", "JURIDICO": "JUD", "RECAUDO": "RECAUDO"}
-ETIQUETA_NOMBRE = {"calentar": "CALENTAR", "perdidos": "PERD", "localizacion": "LOCALIZ", "venta_audio": "VENTA",
+ETIQUETA_NOMBRE = {"calentar": "CALENTAR", "perdidos": "PERD", "localizacion": "MUDO", "localizacion_final": "LOCFINAL", "venta_audio": "VENTA",
                    "sin_contacto_audio": "SINCONT", "sin_contacto_sms": "SINCONT", "perdidos_sms": "PERD",
                    "recaudo_doble": "RECORDATORIO", "recaudo_pred": "RECAUDO", "recuperacion_audio": "RECUP",
                    "recuperacion_sms": "RECUP",
