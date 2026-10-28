@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Ingresar | Omnic</title>
-    <link rel="icon" href="{{ url_for('static', filename='omnic/logos/favicon.svg') }}" type="image/svg+xml">
+    <link rel="icon" href="{{ url_for('static', filename='omnic/logos/favicon-halloween.svg' if tema_temporada == 'halloween' else 'omnic/logos/favicon.svg') }}" type="image/svg+xml">
     <link rel="icon" href="{{ url_for('static', filename='omnic/logos/omnic-app-icon-32.png') }}" sizes="32x32" type="image/png">
     <link rel="stylesheet" href="{{ url_for('static', filename='omnic/tokens.css') }}">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.2/css/all.min.css">
@@ -80,7 +80,7 @@
     <section class="marca" aria-label="Omnic">
         {% include '_omnic_intro.svg' %}
         <div class="intro-tag" id="introTag">omnicanalidad · by <b>QNT</b></div>
-        <img class="logo-fijo" src="{{ url_for('static', filename='omnic/logos/omnic-color.svg') }}" alt="Omnic">
+        <img class="logo-fijo" src="{{ url_for('static', filename='omnic/logos/omnic-color-halloween.svg' if tema_temporada == 'halloween' else 'omnic/logos/omnic-color.svg') }}" alt="Omnic">
         <div class="lema">
             <h1>Plataforma omnicanal de QNT</h1>
             <p>Performance, marcador, robot, SMS y email en un solo lugar.</p>
@@ -153,7 +153,8 @@
 (function () {
     const raiz = document.getElementById('login');
     const listo = () => raiz.classList.add('listo');
-    if (!window.gsap) { raiz.classList.add('sin-animacion'); listo(); return; }
+    // En Halloween se muestra fijo el logo calabaza (la intro dibuja el logo normal).
+    if (!window.gsap || {{ 'true' if tema_temporada == 'halloween' else 'false' }}) { raiz.classList.add('sin-animacion'); listo(); return; }
     const q = s => document.querySelector('#introLogo ' + s);
     const c = q('#c'), cL = c.getTotalLength();
     c.style.strokeDasharray = cL; c.style.strokeDashoffset = cL;

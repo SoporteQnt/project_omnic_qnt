@@ -235,6 +235,15 @@ def _endpoint_actual():
     return {"current_endpoint": (request.endpoint or "") if has_request_context() else ""}
 
 
+@app.context_processor
+def _tema_temporada():
+    """Tema de temporada (Halloween) para los logos; ver temporada.py."""
+    import backend
+    import temporada
+    hoy = datetime.now(pytz.timezone("America/Bogota")).date()
+    return {"tema_temporada": temporada.tema_activo(hoy, backend.CONFIG.get("tema_temporada"))}
+
+
 @app.route("/")
 def index():
     """Inicio: resumen del día por canal. Los datos los trae la página desde las
