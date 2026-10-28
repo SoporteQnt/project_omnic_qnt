@@ -192,6 +192,7 @@ def sql_abiertos() -> str:
     MAX(t.fecha_envio) AS hasta
   FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
   WHERE t.estado = 'aprobada' AND t.fecha_envio >= @hoy AND c.fecha_envio >= @hoy
+    AND IFNULL(t.canal, '') != 'SMS'   -- el SMS no aparta clientes: puede acompañar a una llamada
   GROUP BY 1
 )"""
 
@@ -238,7 +239,7 @@ def sql_evaluacion() -> str:
     web = ", ".join(f"'{w}'" for w in ci.WEB)
     return f"""
 WITH tc AS (
-  SELECT DISTINCT c.tarea_id, c.Contacto__c AS cli, t.fecha_envio AS fe, t.franja AS fr,
+  SELECT DISTINCT c.tarea_id, c.Contacto__c AS cli, t.fecha_envio AS fe, t.franja AS fr, t.canal = 'SMS' AS es_sms,
     IFNULL(c.Etapa, '') AS et, IFNULL(c.Estrategia, '') AS es
   FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
   WHERE t.estado = 'aprobada' AND t.fecha_envio BETWEEN @desde AND @hoy AND c.fecha_envio BETWEEN @desde AND @hoy
@@ -265,7 +266,7 @@ tam AS (SELECT dia, camp, COUNT(DISTINCT cli) AS n, MIN(ini) AS ini FROM envios 
 vin AS (SELECT DISTINCT tarea_id, campana_id AS camp FROM `{tabla('Cargas')}` WHERE tarea_id IN (SELECT tarea_id FROM tc)),
 cruce AS (
   SELECT tc.tarea_id, ANY_VALUE(tc.fr) AS fr, e.dia, e.camp, ANY_VALUE(e.nombre) AS nombre, COUNT(DISTINCT e.cli) AS comun
-  FROM envios e JOIN tc ON tc.cli = e.cli AND tc.fe = e.dia GROUP BY 1, 3, 4
+  FROM envios e JOIN tc ON tc.cli = e.cli AND tc.fe = e.dia AND STARTS_WITH(e.camp, 'SMS ') = tc.es_sms GROUP BY 1, 3, 4
 ),
 suya AS (
   -- 1) por ID: la campaña es de la tarea, sin importar cuántos clientes comparta
@@ -287,6 +288,7 @@ carga AS (
   SELECT s.tarea_id, e.cli, LOGICAL_OR(e.marcado) AS marcado, LOGICAL_OR(e.positivo) AS positivo,
     MIN(MIN(e.ini)) OVER (PARTITION BY s.tarea_id) AS desde   -- la campaña de la tarea empezó a marcar
   FROM suya s JOIN envios e USING (dia, camp) JOIN tc ON tc.tarea_id = s.tarea_id AND tc.cli = e.cli
+    AND STARTS_WITH(e.camp, 'SMS ') = tc.es_sms
   GROUP BY 1, 2
 ),
 camps AS (SELECT tarea_id, STRING_AGG(DISTINCT nombre, ' · ') AS campanas FROM suya GROUP BY 1),
@@ -478,7 +480,7 @@ def _clientes_por_cargar(client, hoy: date) -> dict:
         sql = f"""SELECT c.tarea_id, CAST(t.fecha_envio AS STRING) AS fe, IFNULL(t.franja, 'AM') AS fr, c.Contacto__c
 FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
 WHERE t.estado = 'aprobada' AND t.fecha_envio BETWEEN @hoy AND DATE_ADD(@hoy, INTERVAL {DIAS_CARGA} DAY)
-  AND c.fecha_envio BETWEEN @hoy AND DATE_ADD(@hoy, INTERVAL {DIAS_CARGA} DAY)"""
+  AND c.fecha_envio BETWEEN @hoy AND DATE_ADD(@hoy, INTERVAL {DIAS_CARGA} DAY) AND IFNULL(t.canal, '') != 'SMS'"""
         out = {}
         for r in _consulta(client, sql, [bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]):
             out.setdefault((r["fe"], r["tarea_id"], r["fr"]), set()).add(r["Contacto__c"])

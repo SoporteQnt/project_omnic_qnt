@@ -87,6 +87,8 @@
 .ct .chequeo.crit { background: var(--critical-bg); color: var(--critical); }
 .ct .vincular { display: flex; gap: 4px; margin-top: 4px; }
 .ct .sin-tarea { color: var(--critical); font-weight: 600; }
+.ct .reglas td { white-space: normal; min-width: 150px; vertical-align: top; font-size: 12.5px; }
+.ct .reglas .si { color: var(--good); font-weight: 700; } .ct .reglas .no { color: var(--critical); font-weight: 700; }
 .ct .journey td, .ct .journey th { white-space: nowrap; }
 .ct .vincular input { width: 140px; height: 30px; }
 .ct .ids { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; font-size: 12px; color: var(--ink-2); }
@@ -192,7 +194,8 @@ const cargaHTML = (tid, canal, registros) => {
 // «Cargar»: abre Marcador › Enviar o SMS › Enviar con la base de la tarea ya puesta (audio en partes de 10.000).
 const cargarHTML = (id, canal, registros) => {
   if (!ADMIN) return '';
-  const n = canal === 'Audio' ? Math.max(1, Math.ceil(registros / datos.tamanos.audio_campana)) : 1;
+  const n = canal === 'Audio' ? Math.max(1, Math.ceil(registros / datos.tamanos.audio_campana))
+    : canal === 'Doble vía' ? Math.max(1, Math.ceil(registros / 1500)) : 1;
   const url = canal === 'SMS' ? '/config-sms' : '/ivr/campanas';
   return Array.from({ length: n }, (_, i) => `<a class="btn btn-outline-primary btn-sm" target="_blank" rel="noopener"
     href="${url}?ciclo=${encodeURIComponent(id)}&parte=${i + 1}" title="Abre ${canal === 'SMS' ? 'SMS' : 'Marcador'} › Enviar con la base puesta">
@@ -267,15 +270,27 @@ function pintar() {
   // Primer insight: cuánto de cada etapa recibe algo mañana (todas las propuestas AM) y cuánto solo el predictivo.
   const insight = (() => {
     const E2 = Object.fromEntries(datos.etapas), filas = Object.entries(datos.journey || {}).filter(([a]) => !f.op || a === f.op);
-    return `<div class="tbl-wrap"><table class="journey"><thead><tr><th class="izq">Etapa</th><th>Clientes</th><th>Con alguna tarea AM</th>
-        <th>Solo con el predictivo</th><th class="izq">Por canal</th><th>Sin tarea</th></tr></thead><tbody>${datos.etapas.map(([e]) => {
-      let tot = 0, cub = 0, pred = 0, sin = 0; const canal = {};
-      filas.forEach(([, x]) => { const c = x[e]; if (!c) return; tot += c.total; cub += c.cubiertos; sin += c.sin_tarea;
+    return `<div class="tbl-wrap"><table class="journey"><thead><tr><th class="izq">Etapa</th><th>Clientes</th><th>Con una llamada</th>
+        <th>Solo con el predictivo</th><th>Con SMS</th><th class="izq">Por canal</th><th>Sin ninguna tarea</th></tr></thead><tbody>${datos.etapas.map(([e]) => {
+      let tot = 0, ll = 0, sms = 0, pred = 0, sin = 0; const canal = {};
+      filas.forEach(([, x]) => { const c = x[e]; if (!c) return; tot += c.total; ll += c.llamada || 0; sms += c.sms || 0; sin += c.sin_tarea;
         c.tareas.forEach(t => { canal[t.canal] = (canal[t.canal] || 0) + t.n; if (t.canal === 'Predictivo') pred += t.n; }); });
       const pc = x => tot ? ` <span class="note">${nf(100 * x / tot)} %</span>` : '';
-      return `<tr><td class="izq">${esc(E2[e])}</td><td>${nf(tot)}</td><td>${nf(cub)}${pc(cub)}</td><td>${nf(pred)}${pc(pred)}</td>
+      return `<tr><td class="izq">${esc(E2[e])}</td><td>${nf(tot)}</td><td>${nf(ll)}${pc(ll)}</td><td>${nf(pred)}${pc(pred)}</td><td>${nf(sms)}${pc(sms)}</td>
         <td class="izq">${Object.entries(canal).map(([k, v]) => `${esc(k)} ${nf(v)}`).join(' · ') || '—'}</td>
         <td>${sin ? `<b class="sin-tarea">${nf(sin)}</b>` : '0'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  })();
+  // Reglas del journey (ciclo.JOURNEY / NO_VA): qué canal recibe cada etapa y qué no.
+  const reglas = (() => {
+    const R = datos.journey_reglas, E2 = Object.fromEntries(datos.etapas);
+    if (!R) return '';
+    return `<details class="notas" style="margin-top:10px"><summary>Reglas del journey · qué canal recibe cada etapa (y qué no)</summary>
+      <div class="tbl-wrap" style="margin-top:8px"><table class="reglas"><thead><tr><th class="izq">Etapa</th>${R.canales.map(c => `<th class="izq">${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${datos.etapas.map(([e]) => `<tr><td class="izq"><b>${esc(E2[e])}</b></td>${R.canales.map(c => {
+        const si = (R.si[e] || {})[c], no = (R.no[e] || {})[c];
+        return `<td class="izq">${si ? `<span class="si">✓</span> ${esc(si)}` : no ? `<span class="no">✗</span> <span class="note">${esc(no)}</span>` : '<span class="note">—</span>'}</td>`;
+      }).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="note">El SMS puede ir a clientes que ese día ya tienen una llamada; las llamadas (predictivo, audio, doble vía) nunca se cruzan: un cliente recibe una sola el mismo día.</p></details>`;
   })();
   const matriz = `<div class="tbl-wrap"><table class="matriz"><thead><tr><th>Operación</th><th>Predictivo AM</th><th>Predictivo PM${datos.ventana_tarde && datos.tarde.length ? ' · hoy' : ''}</th>
       ${Object.values(E).map(v => `<th class="izq">${v}</th>`).join('')}</tr></thead>
@@ -423,6 +438,7 @@ function pintar() {
       <div style="display:grid;gap:8px;margin-bottom:12px">${filtros}</div>
       <h4 style="font-size:14px;margin:8px 0">Journey de mañana · qué recibe cada etapa <span class="note">(si se aprueban todas las propuestas AM; la PM se arma ese día)</span></h4>
       ${insight}
+      ${reglas}
       <h4 style="font-size:14px;margin:16px 0 8px">Cobertura · operación × etapa <span class="note">(clientes de la etapa, canal y cuántos toma, y los que quedan sin tarea; toca una celda para filtrar)</span></h4>
       ${matriz}
       <h4 style="font-size:14px;margin:16px 0 8px">Propuestas</h4>${tabla}</div>

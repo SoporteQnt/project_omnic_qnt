@@ -9276,6 +9276,7 @@ def ciclo_datos():
                       for i, n, d, c in lista] for e, lista in _ci.BANCO.items()},
         "tope_manual": _ci.TOPE_MANUAL, "hoy_habil": _ci.dia_habil(ahora.date()),
         "en_medicion": previas, "resumen": _ci.resumen_etapas(filas), "journey": _ci.journey(props, filas),
+        "journey_reglas": {"canales": list(_ci.CANALES), "si": _ci.JOURNEY, "no": _ci.NO_VA},
         "ajustes": _ciclo_ajustes(),
         "tamanos": {"pred_min": _ci.PRED_MIN, "pred_ideal": _ci.PRED_IDEAL, "pred_max": _ci.PRED_MAX,
                     "sms_max": _ci.SMS_MAX, "audio_campana": _ci.AUDIO_CAMPANA},
