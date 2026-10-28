@@ -265,6 +265,7 @@ mar AS (   -- Campanas_Marcador a veces repite cada registro: DISTINCT
   SELECT DISTINCT Fecha AS dia, CAST(CodCampanna AS STRING) AS camp, TRIM(Nombre) AS nombre, TRIM(Info1) AS cli,
     IFNULL(resultado, 'No Marcado') AS resultado, IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0) AS intentos,
     SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion) AS ini,
+    SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS fm,
     (Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@positivos_ivr)) AS positivo   -- = dashboard_marcador
   FROM `{ci.TABLA_MARCADOR}` WHERE Fecha BETWEEN @desde AND @hoy AND IFNULL(TRIM(Info1), '') != ''
 ),
@@ -274,8 +275,8 @@ sms AS (
   FROM `{TABLA_SMS}` WHERE Done_At BETWEEN @desde AND @hoy AND Status = 'Delivered' AND IFNULL(Contacto__c, '') != ''
 ),
 envios AS (
-  SELECT dia, camp, nombre, cli, {_MARCADO} AS marcado, ini, IFNULL(positivo, FALSE) AS positivo FROM mar
-  UNION ALL SELECT dia, camp, nombre, cli, TRUE, DATETIME(dia), FALSE FROM sms
+  SELECT dia, camp, nombre, cli, {_MARCADO} AS marcado, ini, IFNULL(positivo, FALSE) AS positivo, fm FROM mar
+  UNION ALL SELECT dia, camp, nombre, cli, TRUE, DATETIME(dia), FALSE, DATETIME(dia) FROM sms
 ),
 tam AS (SELECT dia, camp, COUNT(DISTINCT cli) AS n, MIN(ini) AS ini FROM envios GROUP BY 1, 2),
 -- campañas que Analítica vinculó a la tarea con su ID de EstaQ (o que Omnic reconoció al cargarlas)
@@ -384,7 +385,9 @@ def sql_campanas_evaluacion() -> str:
     return sql_evaluacion().split("por_cli AS (")[0] + f"""
 cc AS (   -- los registros de las campañas de cada tarea, el día de envío de la tarea
   SELECT v.tarea_id, e.cli, ANY_VALUE(t.fe) AS fe, LOGICAL_OR(e.marcado) AS marcado, LOGICAL_OR(e.positivo) AS positivo,
-    MIN(MIN(e.ini)) OVER (PARTITION BY v.tarea_id) AS desde
+    MIN(MIN(e.ini)) OVER (PARTITION BY v.tarea_id) AS desde,
+    -- inicio y fin = primera y última llamada (FechaMod de los marcados): FechaInicioMarcacion cambia si la campaña se reanuda
+    MIN(IF(e.marcado, e.fm, NULL)) AS primera, MAX(IF(e.marcado, e.fm, NULL)) AS fin
   FROM vin v JOIN (SELECT DISTINCT tarea_id, fe FROM tc WHERE NOT es_sms) t USING (tarea_id)
   JOIN envios e ON e.camp = v.camp AND e.dia = t.fe
   GROUP BY 1, 2
@@ -404,7 +407,7 @@ cl AS (SELECT cg.tarea_id, cg.cli FROM cg JOIN cc USING (tarea_id, cli)
        LEFT JOIN prev p ON p.cli = cg.cli AND p.dia < cc.fe AND p.dia >= DATE_SUB(cc.fe, INTERVAL 6 MONTH)
        GROUP BY 1, 2 HAVING COUNT(p.cli) = 0),
 dt AS (SELECT DISTINCT tarea_id, cli FROM tc)
-SELECT cc.tarea_id, COUNT(*) AS c_registros, COUNTIF(dt.cli IS NULL) AS c_otra_base, COUNTIF(cc.marcado) AS c_marcados,
+SELECT cc.tarea_id, FORMAT_DATETIME('%H:%M', MIN(cc.primera)) AS c_inicio, FORMAT_DATETIME('%H:%M', MAX(cc.fin)) AS c_fin, COUNT(*) AS c_registros, COUNTIF(dt.cli IS NULL) AS c_otra_base, COUNTIF(cc.marcado) AS c_marcados,
   COUNTIF(cc.positivo) AS c_positivos, COUNTIF(cg.cli IS NOT NULL) AS c_contactados, COUNTIF(cl.cli IS NOT NULL) AS c_localizados,
   COUNTIF(cg.cli IS NOT NULL AND ca.cli IS NOT NULL) AS c_acuerdos, IFNULL(SUM(IF(cg.cli IS NOT NULL, ca.valor, 0)), 0) AS c_valor_acuerdos,
   COUNTIF(cg.cli IS NOT NULL AND cp.valor > 0) AS c_pagaron, IFNULL(SUM(IF(cg.cli IS NOT NULL, cp.valor, 0)), 0) AS c_recaudo
@@ -445,8 +448,26 @@ def evaluacion(client, hoy: date) -> dict:
     for f in job_campana.result():
         d = dict(f)
         t = out.setdefault(d.pop("tarea_id"), {"por_estrategia": []})
-        t.update({k: float(v or 0) if k in ("c_valor_acuerdos", "c_recaudo") else int(v or 0) for k, v in d.items()})
+        t.update({k: v if isinstance(v, str) or v is None else float(v or 0) if k in ("c_valor_acuerdos", "c_recaudo") else int(v or 0)
+                  for k, v in d.items()})
     return out
+
+
+def cifras_qnt(client, hoy: date, ev: dict, por_campana: dict) -> dict:
+    """Agrega a cada tarea con campaña vinculada (q_*) lo que esas campañas dieron con las reglas de la
+    cifra global de QNT (resultados_marcador, validado contra el Inicio: contacto = cada contacto del día a
+    la campaña que llamó al cliente por última vez antes de la gestión; nuevos localizados; acuerdos del
+    comité con su valor = cuota 1; clientes con recaudo = primer pago del mes; recaudo de reporteMes).
+    por_campana = resultados_marcador.obtener_resultados(...)["por_campana"] de los mismos 14 días."""
+    for tid, cs in cargas(client, hoy).items():
+        ids = {str(c["campana_id"]) for c in cs}
+        filas = [por_campana[i] for i in ids if i in por_campana]
+        if not filas and not (ev.get(tid) or {}).get("c_registros"):
+            continue   # sin resultados ni registros en el marcador todavía
+        t = ev.setdefault(tid, {"por_estrategia": []})
+        for k in ("contactos", "recontactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo"):
+            t["q_" + k] = sum(f.get(k) or 0 for f in filas)
+    return ev
 
 
 def tablero_estrategias(ev: dict) -> dict:

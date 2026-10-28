@@ -521,9 +521,15 @@ function pintar() {
   const medDe = id => {
     const v = (evaluacion && evaluacion[id]) || null;
     if (!v) return null;
+    // Con campaña: localizados, contactos, acuerdos y recaudo con las reglas de la cifra QNT (q_*, las del Inicio y
+    // el comité, resultados_marcador); marcados y positivos de la campaña completa (c_*).
+    if (v.c_registros && v.q_contactos !== undefined) return { campana: true, qnt: true, marcados: v.c_marcados, positivos: v.c_positivos,
+      contactados: v.q_contactos + v.q_recontactos, primeros: v.q_contactos, recontactos: v.q_recontactos, localizados: v.q_nuevos,
+      acuerdos: v.q_acuerdos, valor: v.q_valor_acuerdos, pagaron: v.q_clientes_recaudo, recaudo: v.q_recaudo,
+      otra_base: v.c_otra_base, inicio: v.c_inicio, fin: v.c_fin, tarea: v };
     if (v.c_registros) return { campana: true, marcados: v.c_marcados, positivos: v.c_positivos, contactados: v.c_contactados,
       localizados: v.c_localizados, acuerdos: v.c_acuerdos, valor: v.c_valor_acuerdos, pagaron: v.c_pagaron, recaudo: v.c_recaudo,
-      otra_base: v.c_otra_base, tarea: v };
+      otra_base: v.c_otra_base, inicio: v.c_inicio, fin: v.c_fin, tarea: v };
     return { campana: false, marcados: v.marcados, positivos: v.positivos, contactados: v.contactados_tarea, localizados: v.localizados_tarea,
       acuerdos: v.acuerdos_tarea, valor: v.valor_acuerdos_tarea, pagaron: v.pagaron_tarea, recaudo: v.recaudo_tarea, otra_base: 0, tarea: v };
   };
@@ -681,15 +687,18 @@ function pintar() {
       ${x.canal !== 'SMS' ? cifra(m.marcados !== undefined ? nf(m.marcados) : '—', m.campana ? 'marcados por la campaña' : 'marcados',
           m.campana ? `de la tarea ${nf(v.marcados || 0)}` : '') : ''}
       ${m.positivos ? cifra(nf(m.positivos), 'positivos IVR') : ''}</div>
+      ${m.inicio ? `<p class="note"><i class="fas fa-clock"></i> Marcó de las <b>${esc(m.inicio)}</b> a las <b>${esc(m.fin || m.inicio)}</b></p>` : ''}
       ${m.otra_base ? `<p class="note">La campaña quedó mezclada: ${nf(m.otra_base)} de sus registros no son de la tarea. Los resultados son de la campaña completa.</p>` : ''}</div>`;
     const dias = diasDe(x);
     const resultados = x.fecha_envio > datos.hoy ? '<div class="bloque"><h5>3 · Resultados</h5><p class="note">Se mide desde su día de envío.</p></div>'
       : `<div class="bloque"><h5>3 · Resultados ${dias < 7 ? `<span class="note">· en curso, día ${dias} de 7</span>` : '<span class="note">· 7 días</span>'}</h5><div class="cifras">
-        ${cifra(nf(m.localizados || 0), 'localizados', m.campana ? 'sin contacto en los 6 meses anteriores' : 'venían sin localizar o perdidos')}
-        ${cifra(nf(m.contactados || 0), 'contactos', pct !== null ? `${nf(pct, 2)} % de marcados${pr !== null ? ` · su tipo ${nf(pr, 2)} %` : ''}` : '')}
+        ${cifra(nf(m.localizados || 0), m.qnt ? 'nuevos localizados' : 'localizados', m.qnt ? 'como el Inicio' : m.campana ? 'sin contacto en los 6 meses anteriores' : 'venían sin localizar o perdidos')}
+        ${cifra(nf(m.contactados || 0), 'contactos', (m.qnt ? `${nf(m.primeros)} primer contacto del mes · ${nf(m.recontactos)} recontactos<br>` : '')
+          + (pct !== null ? `${nf(pct, 2)} % de marcados${pr !== null ? ` · su tipo ${nf(pr, 2)} %` : ''}` : ''))}
         ${cifra(nf(m.acuerdos || 0), 'acuerdos', CT.moneyM(m.valor || 0) + ` · meta ≈ ${nf((m.contactados || 0) * meta / 100, 1)}`)}
-        ${cifra(nf(m.pagaron || 0), 'pagaron', CT.moneyM(m.recaudo || 0) + ' de recaudo')}</div>
-        <p class="note">${m.campana ? 'Lo que hizo la campaña vinculada, con todos sus registros.' : 'Sin campaña vinculada: clientes de la tarea encontrados en el marcador. Vincula el ID para medir la campaña completa.'}</p></div>`;
+        ${cifra(nf(m.pagaron || 0), m.qnt ? 'clientes con recaudo' : 'pagaron', CT.moneyM(m.recaudo || 0) + ' de recaudo')}</div>
+        <p class="note">${m.qnt ? 'Lo que hizo la campaña vinculada, con todos sus registros y las reglas de la cifra QNT (Inicio y comité): cada contacto va a la campaña que llamó al cliente por última vez antes de la gestión; acuerdos del comité (valor = cuota 1) en los 7 días siguientes; recaudo de reporteMes en los 30 días.'
+          : m.campana ? 'Lo que hizo la campaña vinculada, con todos sus registros.' : 'Sin campaña vinculada: clientes de la tarea encontrados en el marcador. Vincula el ID para medir la campaña completa.'}</p></div>`;
     const av = avanceEstaq(x), est = estadoEstaq(x);
     const carga = modal.vista === 'carga' ? `<div class="bloque"><h5>Campaña de EstaQ</h5>
         ${av || est ? `<p>${est ? `<b>${esc(est)}</b> · ` : ''}${av ? `${nf(av[0])} de ${nf(av[1])} registros marcados en EstaQ` : ''}</p>` : ''}
