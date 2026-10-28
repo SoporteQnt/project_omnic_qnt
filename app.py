@@ -9547,16 +9547,27 @@ def ciclo_resumen():
             f_res = pool.submit(_rm.obtener_resultados, client, desde, hasta, hoy, operacion=operacion)
             f_emp = pool.submit(_rm.total_empresa_operacion, client, desde, hasta, hoy, operacion)
             f_ids = pool.submit(_cb.campanas_ciclo, client)
-            por_campana, empresa, ids = f_res.result().get("por_campana") or {}, f_emp.result(), f_ids.result()
+            res = f_res.result()
+            por_campana, por_campana_dia = res.get("por_campana") or {}, res.get("por_campana_dia") or []
+            empresa, ids = f_emp.result(), f_ids.result()
     except Exception as e:
         logger.exception("Ciclo de clientes: error leyendo el resumen")
         return jsonify({"error": f"No se pudo leer BigQuery: {e}"}), 500
     campos = ("contactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")
     suyas = [c for i, c in por_campana.items() if i in ids]
     ciclo = {k: sum(c.get(k) or 0 for c in suyas) for k in campos}
+    # Día por día (las tareas viven en un día): lo del Ciclo ese día contra todo QNT ese día.
+    ciclo_dia = {}
+    for f in por_campana_dia:
+        if f["campana_id"] in ids:
+            x = ciclo_dia.setdefault(str(f["fecha"])[:10], {k: 0 for k in campos})
+            for k in campos:
+                x[k] += f.get(k) or 0
+    dias = [{"fecha": e["fecha"], "empresa": {k: e.get(k) or 0 for k in campos},
+             "ciclo": ciclo_dia.get(e["fecha"], {k: 0 for k in campos})} for e in empresa.get("por_dia") or []]
     return jsonify({"desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": empresa.get("operacion", ""),
                     "ciclo": ciclo, "empresa": {k: empresa.get(k) or 0 for k in campos}, "campanas": len(suyas),
-                    "catalogo": empresa.get("catalogo") or []})
+                    "dias": dias, "catalogo": empresa.get("catalogo") or []})
 
 
 @app.route("/api/ciclo/estados")
