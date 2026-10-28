@@ -9350,9 +9350,23 @@ def ciclo_evaluacion():
     import ciclo_bq as _cb
     import contacto as _ct
     hoy = datetime.now(COLOMBIA_TZ).date()
+    def medir():
+        # La medición de las tareas y la cifra QNT de sus campañas (resultados_marcador, mismas reglas del
+        # Inicio) corren a la vez; la segunda no debe tumbar la primera.
+        import resultados_marcador as _rm
+        from concurrent.futures import ThreadPoolExecutor
+        client = get_bigquery_client()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_ev = pool.submit(_cb.evaluacion, client, hoy)
+            f_qnt = pool.submit(_rm.obtener_resultados, client, hoy - timedelta(days=_cb.DIAS_EVALUACION), hoy, hoy)
+            ev = f_ev.result()
+            try:
+                return _cb.cifras_qnt(client, hoy, ev, f_qnt.result().get("por_campana") or {})
+            except Exception:
+                logger.exception("Ciclo de clientes: no se pudo leer la cifra QNT de las campañas")
+                return ev
     try:
-        tareas = _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600,
-                               lambda: _cb.evaluacion(get_bigquery_client(), hoy), request.args.get("refrescar") == "1")
+        tareas = _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600, medir, request.args.get("refrescar") == "1")
     except Exception as e:
         logger.exception("Ciclo de clientes: error midiendo tareas")
         return jsonify({"error": f"No se pudo medir en BigQuery: {e}"}), 500
