@@ -221,12 +221,20 @@ function pintar() {
     ${tarjeta('recuperacion', '5 · RECUPERACIÓN', `<span class="v">${nf(t.recuperacion)}</span><span class="note">Acuerdo caído por vencimiento</span>`, SALE.recuperacion)}
   </div>`;
 
-  const sinPred = archivos().filter(a => !predDe(a).some(p => p.estado === 'Aprobada'));
-  const aviso = `<div class="aviso-pred ${sinPred.length ? 'falta' : 'ok'}">
-    <span><b>Predictivo AM del ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}:</b> ${sinPred.length
-      ? `${sinPred.length} de ${archivos().length} grupos aún no tienen tarea predictiva aprobada. El call no puede quedar sin trabajo.`
-      : `los ${archivos().length} grupos tienen tarea predictiva aprobada.`} La PM se arma ese día desde las ${datos.hora_tarde}.</span>
-    ${sinPred.length && ADMIN ? '<button class="btn btn-primary btn-sm" id="b-pred">Aprobar el predictivo de cada grupo</button>' : ''}</div>`;
+  // La única alerta (jcdelgadillo 28/10/2026): operaciones sin ningún predictivo programado (aprobado,
+  // de cualquier origen) para la mañana del día de envío y, con la ventana de la tarde abierta, para la PM de hoy.
+  const conPred = (lista, franja) => new Set(lista.filter(p => p.canal === 'Predictivo' && p.franja === franja && p.estado === 'Aprobada').map(p => p.archivo));
+  const amOk = conPred(datos.propuestas, 'AM'), pmOk = conPred([...datos.tarde, ...datos.en_medicion.filter(t => t.fecha_envio === datos.hoy)
+    .map(t => ({ ...t, estado: 'Aprobada' }))], 'PM');
+  const sinPred = archivos().filter(a => !amOk.has(a));
+  const sinPM = datos.ventana_tarde ? archivos().filter(a => !pmOk.has(a)) : [];
+  const listaOps = l => l.map(a => `<button class="chip" data-op-alerta="${esc(a)}">${esc(a)}</button>`).join(' ');
+  const aviso = `<div class="aviso-pred ${sinPred.length || sinPM.length ? 'falta' : 'ok'}" style="display:grid;gap:8px">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><b>Sin predictivo AM el ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}:</b>
+      ${sinPred.length ? listaOps(sinPred) : `ninguna · las ${archivos().length} operaciones tienen predictivo programado`}
+      ${sinPred.length && ADMIN ? '<button class="btn btn-primary btn-sm" id="b-pred">Aprobar el predictivo sugerido de estas</button>' : ''}</div>
+    ${datos.ventana_tarde ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><b>Sin predictivo PM hoy (hasta las ${datos.fin_tarde}):</b>
+      ${sinPM.length ? listaOps(sinPM) : 'ninguna'}</div>` : ''}</div>`;
 
   const chip = (campo, val, txt) => `<button class="chip" data-f="${campo}" data-v="${esc(val)}" aria-pressed="${f[campo] === val}">${esc(txt)}</button>`;
   const filtros = `<div class="chips"><span class="t">OPERACIÓN</span>${chip('op', '', 'Todas')}${archivos().map(a => chip('op', a, a)).join('')}</div>
@@ -336,20 +344,6 @@ function pintar() {
   const vis = visibles(), porAprobar = vis.filter(p => p.estado === 'Por aprobar');
   const tabla = telTodasHTML + tablaDe(vis);
 
-  // Alertas: las del servidor (Venta que se acaba, predictivo corto) + tareas de hoy que no aparecen en el marcador.
-  const ahoraHM = new Date().toTimeString().slice(0, 5);
-  const sinCargar = evaluacion ? datos.en_medicion.filter(t => t.fecha_envio === datos.hoy && t.canal !== 'SMS'
-      && ahoraHM >= (t.franja === 'PM' ? '13:30' : '09:00') && !((datos.cargas || {})[t.id] || []).length
-      && !(evaluacion[t.id] && evaluacion[t.id].cargados))
-    .map(t => ({ nivel: 'crit', archivo: t.archivo, titulo: `${t.archivo}: la tarea ${t.franja} de hoy está por cargar`,
-                 texto: `${t.nombre}: ninguna campaña de EstaQ ni del marcador tiene sus clientes.` })) : [];
-  const alertaHTML = x => `<div class="alerta ${x.nivel}"><b>${esc(x.titulo)}</b><span>${esc(x.texto)}</span></div>`;
-  const listaAlertas = [...sinCargar, ...datos.alertas].filter(x => !f.op || x.archivo === f.op);
-  const alertasHTML = listaAlertas.length ? `<div class="panel"><div class="panel-head"><h3><i class="fas fa-bell"></i> Alertas</h3>
-      <p class="sub">Venta = días de predictivo (AM + PM) que alcanza la base de contactados sin acuerdo de cada grupo.</p></div>
-    <div class="alertas">${listaAlertas.slice(0, 3).map(alertaHTML).join('')}</div>
-    ${listaAlertas.length > 3 ? `<details class="mas-alertas"><summary>Ver ${listaAlertas.length - 3} alerta(s) más</summary>
-      <div class="alertas">${listaAlertas.slice(3).map(alertaHTML).join('')}</div></details>` : ''}</div>` : '';
 
   const med = datos.en_medicion.filter(t => !f.op || t.archivo === f.op);
   const meta = Number(datos.ajustes.meta_venta) || 0;
@@ -428,7 +422,6 @@ function pintar() {
   $('app').innerHTML = `<div class="page">
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-route"></i> Recorrido del cliente</h3>
       <p class="sub">Intradía de hoy${f.op ? ' · ' + esc(f.op) : ''}: cada cliente en una sola etapa, sin acuerdo ni pago de este mes (salvo Recaudo)</p></div>${recorrido}</div>
-    ${alertasHTML}
     ${aviso}
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-list-check"></i> Tareas y propuestas · envío ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}</h3>
       <p class="sub">Mostrando ${nf(vis.length)} de ${nf(todasProps().length)}${datos.tarde.length ? ` (incluye ${datos.tarde.length} de la tarde de hoy)` : ''}
@@ -467,7 +460,10 @@ function pintar() {
   document.querySelectorAll('[data-aprobar]').forEach(b => b.addEventListener('click', () => aprobar([b.dataset.aprobar])));
   document.querySelectorAll('[data-cancelar]').forEach(b => b.addEventListener('click', () => cancelar(b.dataset.cancelar)));
   $('b-visibles')?.addEventListener('click', () => aprobar(porAprobar.map(p => p.id)));
-  $('b-pred')?.addEventListener('click', () => aprobar(sinPred.map(a => predDe(a)[0]).filter(Boolean).map(p => p.id)));
+  $('b-pred')?.addEventListener('click', () => aprobar(sinPred.map(a => predDe(a).find(p => p.estado === 'Por aprobar')).filter(Boolean).map(p => p.id)));
+  document.querySelectorAll('[data-op-alerta]').forEach(b => b.addEventListener('click', () => {
+    f.op = b.dataset.opAlerta; f.etapa = ''; f.canal = 'Predictivo'; f.franja = ''; f.estado = ''; pintar();
+  }));
   $('b-ajustes')?.addEventListener('click', guardarAjustes);
   $('b-nueva')?.addEventListener('click', abrirNueva);
   document.querySelectorAll('[data-vincular]').forEach(b => b.addEventListener('click', () => {
