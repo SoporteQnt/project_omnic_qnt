@@ -376,10 +376,12 @@ function tarjetaAgentes(K, T) {
       <div class="s">${hoy ? `conectados ahora${V ? ` (de ${nf((V.resumen || {}).total)} usuarios de EstaQ)` : ''}<br>${nf(total)} se conectaron hoy`
         : (K.dias_con_datos > 1 && K.agentes_dia != null ? `se conectaron en el periodo<br>${nf(K.agentes_dia)} por día en promedio`
           : K.dias_con_datos > 1 ? 'se conectaron en el periodo' : 'se conectaron ese día')}${K.operacion ? '<br>con esta operación como principal' : ''}</div></div>` : '';
+  // Los que gestionaron sin turno de EstaQ unido (usuario compartido, sin login o nombre distinto).
+  const sinEstaq = K && T.gestionando_sin_estaq ? `<br><span title="Gestionaron o llamaron pero no tienen turno de EstaQ unido a su usuario de SalesForce: usuario compartido por dos personas, sin login o con otro nombre en EstaQ">${nf(T.gestionando_sin_estaq)} sin turno en EstaQ</span>` : '';
   const gestionando = `<div><div class="t">Gestionando</div>${hoy
       ? `<div class="n">${nf(T.activos_ahora)}</div>
-         <div class="s" title="Con una gestión en SalesForce o una llamada del marcador en los últimos ${R.minutos_inactivo} min">gestionando ahora<br>${nf(T.agentes)} gestionaron hoy</div>`
-      : `<div class="n">${nf(T.agentes)}</div><div class="s">con gestiones o llamadas<br>en el periodo</div>`}</div>`;
+         <div class="s" title="Con una gestión en SalesForce o una llamada del marcador en los últimos ${R.minutos_inactivo} min">gestionando ahora<br>${nf(T.gestionando)} gestionaron hoy${sinEstaq}</div>`
+      : `<div class="n">${nf(T.gestionando)}</div><div class="s">con gestiones o llamadas<br>en el periodo${sinEstaq}</div>`}</div>`;
   const nC = (D.conclusiones || []).length;
   const boton = `<button type="button" class="btn ag-leer" id="btn-conclusion" ${nC ? '' : 'disabled'}><i class="fas fa-lightbulb"></i>
       <span>Conclusión · ${nf(nC)} hallazgo${nC === 1 ? '' : 's'}</span><i class="fas fa-chevron-right ir"></i></button>
