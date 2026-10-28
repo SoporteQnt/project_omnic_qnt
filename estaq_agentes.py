@@ -46,6 +46,7 @@ import sys
 import time
 import unicodedata
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 
 PAGINA = "informeLoginConexion.php"
 CARPETA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache", "estaq_agentes")
@@ -97,7 +98,14 @@ def _entero(texto) -> int:
 
 
 def _norm(texto) -> str:
-    s = unicodedata.normalize("NFD", str(texto or "").upper())
+    return _norm_texto(str(texto or ""))
+
+
+# El cruce compara los mismos nombres cientos de miles de veces (hoy 28/10/2026: 1,36 M
+# llamadas, 70 s de la página): cada texto se normaliza una sola vez.
+@lru_cache(maxsize=200_000)
+def _norm_texto(texto: str) -> str:
+    s = unicodedata.normalize("NFD", texto.upper())
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
     return " ".join(re.sub(r"[^A-Z ]", " ", s).split())
 
@@ -340,6 +348,44 @@ def guardar_campanas(hoy: date, datos: dict) -> None:
     mapa.update({a["usuario"]: a["campana"] for a in datos.get("agentes", []) if a.get("campana")})
     with open(_archivo_campanas(f), "w", encoding="utf-8") as fh:
         json.dump(mapa, fh, ensure_ascii=False)
+    # Pausas vistas en el día (quien está en pausa no trae campaña): sirven para saber
+    # quién estuvo en Capacitación aunque no gestionara.
+    pausas = pausas_dia(f)
+    for a in datos.get("agentes", []):
+        if a.get("pausa") and a["pausa"] not in pausas.setdefault(a["usuario"], []):
+            pausas[a["usuario"]].append(a["pausa"])
+    with open(_archivo_pausas(f), "w", encoding="utf-8") as fh:
+        json.dump(pausas, fh, ensure_ascii=False)
+
+
+def _archivo_pausas(fecha: str) -> str:
+    return os.path.join(CARPETA, f"pausas_{fecha}.json")
+
+
+def pausas_dia(fecha: str) -> dict:
+    """Usuario EstaQ → pausas en que se le vio ese día (vacío si no hubo foto en vivo)."""
+    try:
+        with open(_archivo_pausas(fecha), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def pausas_rango(desde: date, hasta_excl: date) -> dict:
+    out, d = {}, desde
+    while d < hasta_excl:
+        for u, ps in pausas_dia(d.isoformat()).items():
+            out.setdefault(u, []).extend(p for p in ps if p not in out[u])
+        d += timedelta(days=1)
+    return out
+
+
+# Campaña o pausa de EstaQ que dice que la persona está en capacitación (no gestiona).
+CAPACITACION = ("CAPACITACION", "FORMACION", "INDUCCION")
+
+
+def es_capacitacion(texto) -> bool:
+    return any(p in _norm(texto or "") for p in CAPACITACION)
 
 
 def campanas_dia(fecha: str) -> dict:
@@ -352,12 +398,28 @@ def campanas_dia(fecha: str) -> dict:
 
 
 def campanas_rango(desde: date, hasta_excl: date) -> dict:
-    """Usuario EstaQ → su campaña del día más reciente del rango que la tenga."""
+    """Usuario EstaQ → su campaña del día más reciente del rango que la tenga; si
+    en el rango no hay foto de esa persona (días antes del 28/10/2026 o
+    desconectada en todas las fotos), la del día guardado más cercano, antes o
+    después: cada persona casi siempre se loguea en la misma campaña."""
     out, d = {}, desde
     while d < hasta_excl:
         out.update(campanas_dia(d.isoformat()))
         d += timedelta(days=1)
-    return out
+    try:
+        dias = sorted(f[len("campanas_"):-len(".json")] for f in os.listdir(CARPETA)
+                      if f.startswith("campanas_") and f.endswith(".json"))
+    except OSError:
+        dias = []
+
+    def distancia(f):
+        dia = date.fromisoformat(f)
+        return (desde - dia).days if dia < desde else (dia - hasta_excl).days + 1 if dia >= hasta_excl else 0
+    # Del más lejano al más cercano: el más cercano queda encima; los del rango no se tocan.
+    otros = {}
+    for f in sorted(dias, key=distancia, reverse=True):
+        otros.update(campanas_dia(f))
+    return {**otros, **out}
 
 
 def en_vivo(hoy: date):

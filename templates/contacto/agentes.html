@@ -55,6 +55,8 @@
 .ct .desp { --mt: var(--success-fg); background: var(--surface); border: 1px solid var(--n-100); border-radius: 14px; overflow: hidden; }
 .ct .desp.mal { --mt: var(--ch-email); }
 .ct .desp.alerta { --mt: var(--danger-fg); }
+.ct .desp.info { --mt: var(--info-fg); }
+.ct .desp.oper { --mt: var(--acento); }
 .ct .desp .al-lista { max-height: 520px; }
 .ct .desp > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
 .ct .desp > summary::-webkit-details-marker { display: none; }
@@ -378,12 +380,21 @@ function tarjetaAgentes(K, T) {
   const total = T.agentes_total + sinGestion;
   const sinTurno = T.agentes_total - T.con_estaq;
   const tot = D.total, linea = (txt, tit) => `<br><span${tit ? ` title="${tit}"` : ''}>${txt}</span>`;
-  const izq = `<div><div class="t">Agentes${grupo ? ' de ' + esc(grupo) : ''}</div>
-      <div class="n">${nf(total)}</div>
-      <div class="s">${K ? `${nf(T.con_estaq + sinGestion)} con turno en EstaQ` : 'con gestiones o llamadas'}${ahora != null ? ` · ${nf(ahora)} conectados ahora` : ''}
-        ${sinGestion ? linea(`${nf(sinGestion)} logueados sin gestiones`, 'Conectados en EstaQ sin gestiones en SalesForce (o sin usuario de SalesForce); la operación sale de su campaña de logueo') : ''}
-        ${!grupo && tot.sin_operacion ? linea(`${nf(tot.sin_operacion)} sin campaña para saber su operación`, 'Sin foto en vivo de EstaQ ese día o campaña sin agentes de la tabla') : ''}
-        ${!grupo && tot.valoro ? linea(`+ ${nf(tot.valoro)} de VALORO LOGUEOS, no cuentan`, 'Logueados en VALORO LOGUEOS: trabajan la cartera de Valoro, no tienen gestiones en QNT') : ''}</div></div>`;
+  // El número grande son los que tienen turno en EstaQ; el total (con los que solo gestionaron
+  // en SalesForce sin turno unido) va pequeño debajo.
+  const conTurno = T.con_estaq + sinGestion;
+  // Sin filtro: cuántos ingresaron a EstaQ y cuántos faltan en el número grande (otra cartera,
+  // capacitación u operadores excluidos). Faltan = ingresados − número grande, para que siempre cuadre.
+  const E = D.estaq || {};
+  const ingresados = K ? K.agentes : null;
+  const faltan = K ? ingresados - conTurno : 0;
+  const exclOtros = (E.con_excluidos || []).filter(x => !x.seccion).length;
+  const partes = [tot.valoro && `${nf(tot.valoro)} de Valoro`, tot.moracero && `${nf(tot.moracero)} de MORACERO`,
+    tot.capacitacion && `${nf(tot.capacitacion)} en capacitación`, exclOtros && `${nf(exclOtros)} con operadores excluidos`].filter(Boolean);
+  const izq = `<div><div class="t">Agentes${grupo ? ' de ' + esc(nombreOperacion(grupo)) : ''}${K ? ' con turno en EstaQ' : ''}</div>
+      <div class="n">${nf(K ? conTurno : total)}</div>
+      <div class="s">${!K ? 'con gestiones o llamadas' : grupo ? '' : `${nf(ingresados)} ingresaron a EstaQ`}
+        ${K && !grupo && faltan > 0 ? linea(`Faltan ${nf(faltan)}${partes.length ? ': ' + partes.join(' · ') : ''}`, 'No cuentan como agentes de QNT: trabajan otra cartera, están en capacitación o solo trabajaron operadores excluidos. Cada grupo tiene su tabla debajo de Agentes') : ''}</div></div>`;
   const der = `<div><div class="t">Con gestiones</div>
       <div class="n">${nf(T.gestionando)}</div>
       <div class="s">${pct(total ? T.gestionando / total : null, 0)} de los agentes${hoy
@@ -644,9 +655,25 @@ function detalleAgente(a, al, conEstaq) {
       ${cruces ? `<span><i class="fas fa-link"></i> ${cruces}</span>` : ''}<span>Id SalesForce: ${a.ids.map(esc).join(', ')}</span></div>`;
 }
 
+// Campaña de logueo en EstaQ y de qué skill / campaña le llegan las llamadas (las 2 de más
+// llamadas; el resto en el globo).
+function textoSkill(x) {
+  return x.origen === 'marcador'
+    ? `Skill ${esc(x.skill || '–')} · ${esc(x.cod)} ${esc(x.campana)}`
+    : `Skill ${esc(x.skill)} ${esc(x.nombre_skill)} (entrada)`;
+}
+function celdaOrigen(x) {
+  const S = x.skills || [];
+  const globo = S.map(s => `${textoSkill(s)}: ${nf(s.n)} llamadas`).join('
+');
+  return `<td class="izq" title="${globo}">${x.campana_logueo ? `<b>${esc(x.campana_logueo)}</b>` : '<span class="note">Sin campaña guardada</span>'}
+    ${S.slice(0, 2).map(s => `<span class="emp">${textoSkill(s)}</span>`).join('')}${S.length > 2 ? `<span class="emp note">+ ${nf(S.length - 2)} más</span>` : ''}
+    ${!S.length && x.estaq && x.estaq.llamadas_salida ? `<span class="emp">Marcación manual (${nf(x.estaq.llamadas_salida)} llamadas de salida)</span>` : ''}</td>`;
+}
+
 function tablaAgentes() {
   const conEstaq = !!(D.estaq && D.estaq.kpi);
-  const nCols = 14 + (conEstaq ? 5 : 0);
+  const nCols = 15 + (conEstaq ? 5 : 0);
   const lista = agentesVisibles();
   const alertasDe = {};
   D.alertas.filter(a => a.nivel !== 'good').forEach(a => (alertasDe[a.agente] = alertasDe[a.agente] || []).push(a));
@@ -661,6 +688,7 @@ function tablaAgentes() {
       <td class="agente"><i class="fas fa-chevron-${abierto ? 'down' : 'right'} note"></i> ${esc(a.nombre)}
         <span class="emp">${esc(a.satelite || '')}${a.automatico ? ' · automático, no se evalúa' : ''}</span></td>
       <td class="izq"><span class="sw" style="background:${COLORES_GRUPO[a.grupo] || CT.C.gris}"></span>${esc(a.grupo)}</td>
+      ${celdaOrigen(a)}
       <td class="izq">${estadoActividad(a)}</td>
       ${conEstaq ? (a.estaq ? `<td data-v="${a.estaq.turno_seg}">${hms(a.estaq.turno_seg)}${barraTurno(a.estaq)}</td>
         <td data-v="${a.estaq.ocupacion ?? ''}" class="${a.estaq.ocupacion != null && a.estaq.ocupacion < D.estaq.umbrales.ocupacion_baja ? 't-crit' : ''}">${pct(a.estaq.ocupacion, 0)}</td>
@@ -683,7 +711,9 @@ function tablaAgentes() {
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users"></i> Agentes${grupo ? ' · ' + esc(grupo) : ''} (${nf(lista.length - autos)})</h3>
       <span class="note">${autos ? `+ ${nf(autos)} automático (Portal Clientes, no es una persona) · ` : ''}Clic en un agente para ver su turno, su resultado y sus alertas</span></div>
     <div class="tbl-wrap alto" style="max-height:720px"><table id="t-agentes"><thead><tr>
-      <th>Agente</th><th class="izq">Operación principal</th><th class="izq">Actividad</th>
+      <th>Agente</th><th class="izq">Operación principal</th>
+      <th class="izq" title="Campaña de EstaQ en que se loguea y de qué skill y campaña le llegaron las llamadas (marcador: campaña y su cola destino; entrada: cola de inbound), la de más llamadas primero">Campaña y skill</th>
+      <th class="izq">Actividad</th>
       ${conEstaq ? `<th title="Duración del turno en EstaQ (suma de los días). Barra: hablando, chat, pausas y sin actividad">Turno EstaQ</th>
         <th title="(Tiempo total hablado + tiempo en chats) ÷ turno, como EstaQ">Ocupación</th>
         <th title="Conectado sin hablar, sin chatear y sin pausa (EstaQ)">Tiempo muerto</th><th>Chat</th>
@@ -728,7 +758,7 @@ function tablaExcluidos() {
   const E = D.estaq || {};
   return tablaDesplegable('excl', 'mal', 'fa-ban', 'Con operadores excluidos',
     'Trabajaron solo clientes que Performance no cuenta (MORACERO, GRADUADOS…) · clic para ver',
-    filtroBuscar(E.con_excluidos), `<th>Usuario EstaQ</th><th class="izq">Operadores que trabajó</th><th>Gestiones</th><th>Llamadas marcador</th>${CABEZA_TIEMPO}`,
+    filtroBuscar(sinSeccion(E.con_excluidos)), `<th>Usuario EstaQ</th><th class="izq">Operadores que trabajó</th><th>Gestiones</th><th>Llamadas marcador</th>${CABEZA_TIEMPO}`,
     (x, ab) => `${celdaUsuario(x, ab)}<td class="izq op-mejor">${x.operadores.map(esc).join(', ') || '–'}</td>
       <td>${nf(x.gestiones_excluidas)}</td><td>${nf(x.llamadas_excluidas)}</td>${celdasTiempo(x)}`);
 }
@@ -738,7 +768,7 @@ function tablaSinGestion() {
   const E = D.estaq || {};
   return tablaDesplegable('sing', 'mal', 'fa-user-clock', 'Sin gestión',
     'Tienen usuario en SalesForce y se conectaron a EstaQ, pero no registraron gestiones en estas fechas · clic para ver',
-    filtroBuscar(E.sin_gestion), `<th>Usuario EstaQ</th><th class="izq">Última gestión en el año</th><th>Usuario SalesForce</th>${CABEZA_TIEMPO}`,
+    filtroBuscar(sinSeccion(E.sin_gestion)), `<th>Usuario EstaQ</th><th class="izq">Última gestión en el año</th><th>Usuario SalesForce</th>${CABEZA_TIEMPO}`,
     (x, ab) => `${celdaUsuario(x, ab)}<td class="izq">${x.ultima_gestion ? esc(CT.fecha(x.ultima_gestion)) + '/' + x.ultima_gestion.slice(0, 4) : '<b>Ninguna en el año</b>'}</td>
       <td>${x.activo_sf ? 'Activo' : '<span class="nivel bajo">Inactivo</span>'}</td>${celdasTiempo(x)}`);
 }
@@ -748,8 +778,48 @@ function tablaSinCruce() {
   const E = D.estaq || {};
   return tablaDesplegable('estaq', 'alerta', 'fa-unlink', 'Sin cruzar con SalesForce',
     'No tienen usuario en SalesForce o EstaQ los comparte entre dos personas · clic para ver',
-    filtroBuscar(E.sin_cruce), `<th>Usuario EstaQ</th><th class="izq">Por qué no cruzó</th>${CABEZA_TIEMPO}<th>Llamadas salida</th>`,
+    filtroBuscar(sinSeccion(E.sin_cruce)), `<th>Usuario EstaQ</th><th class="izq">Por qué no cruzó</th>${CABEZA_TIEMPO}<th>Llamadas salida</th>`,
     (x, ab) => `${celdaUsuario(x, ab)}<td class="izq op-mejor">${esc(x.motivo)}</td>${celdasTiempo(x)}<td>${nf(x.llamadas_salida)}</td>`);
+}
+
+// Los logueados sin gestiones (sin usuario de SalesForce o sin gestiones) que se sabe dónde
+// están por su campaña de logueo o su pausa en EstaQ van en su propia tabla: De Valoro,
+// Capacitación o la operación de la campaña. Sin gestión / Sin cruzar quedan con el resto.
+const sinSeccion = lista => (lista || []).filter(x => !x.seccion);
+const SECCIONES_FIJAS = {
+  VALORO: ['De Valoro', 'info', 'fa-building', 'Logueados en VALORO LOGUEOS: trabajan la cartera de Valoro, sus gestiones no quedan en QNT · no cuentan en Agentes · clic para ver'],
+  CAPACITACION: ['Capacitación', 'info', 'fa-chalkboard-teacher', 'En campaña de formación o en pausa Capacitación en EstaQ, por eso no gestionan · no cuentan en Agentes · clic para ver'],
+  MORACERO: ['MORACERO', 'mal', 'fa-ban', 'Logueados en la campaña de MORACERO o que solo trabajaron clientes de MORACERO (MORACERO_CD, CD2, CD3), que Performance no cuenta · no cuentan en Agentes · clic para ver'],
+  OTRO_LOGUEO: ['OTROS','mal', 'fa-headset', 'Sin una operación clara: logueados en una campaña que no es de una operación (SAC, TDC, PRBKM…), sin campaña guardada o sin usuario de SalesForce (o usuario compartido por dos personas) · no se suman a ninguna operación del filtro · clic para ver'],
+};
+// Nombre de la operación para el título de su tabla.
+const NOMBRE_OPERACION = { EXTERNOS: 'Satélites' };
+const nombreOperacion = g => NOMBRE_OPERACION[g] || g;
+// Todos los usuarios de EstaQ que van en una tabla propia (operación, Valoro, MORACERO…).
+const conSeccionEstaq = E => [...(E.sin_cruce || []), ...(E.sin_gestion || []), ...(E.con_excluidos || [])].filter(x => x.seccion);
+function tablasSeccion() {
+  const E = D.estaq || {};
+  const todos = conSeccionEstaq(E);
+  const secciones = [...new Set(todos.map(x => x.seccion))]
+    .sort((a, b) => (SECCIONES_FIJAS[b] ? 1 : 0) - (SECCIONES_FIJAS[a] ? 1 : 0) || a.localeCompare(b));
+  const porque = x => x.operadores
+    ? `Trabajó solo clientes de ${esc(x.operadores.join(', '))}: ${nf(x.gestiones_excluidas)} gestiones, ${nf(x.llamadas_excluidas)} llamadas`
+    : x.id_sf
+    ? `Sin gestiones en estas fechas · última ${x.ultima_gestion ? esc(CT.fecha(x.ultima_gestion)) + '/' + x.ultima_gestion.slice(0, 4) : '<b>ninguna en el año</b>'}`
+    : esc(x.motivo || 'Sin usuario en SalesForce');
+  const operaciones = new Set((D.operaciones || []).map(o => o.grupo));
+  return secciones.map(s => {
+    const [titulo, cls, icono, sub] = SECCIONES_FIJAS[s]
+      || (operaciones.has(s)
+        ? [nombreOperacion(s), 'oper', 'fa-user-clock', `Logueados en una campaña de ${nombreOperacion(s)} en EstaQ${s === 'EXTERNOS' ? ' (AVALOGIC, VICBRA, QNT COBRO…)' : ''}, sin gestiones en SalesForce en estas fechas · sí cuentan en Agentes de ${nombreOperacion(s)} · clic para ver`]
+        : [s, 'mal', 'fa-headset', `Logueados en la campaña ${s} de EstaQ, que no es de ninguna operación, sin gestiones en SalesForce en estas fechas · clic para ver`]);
+    return tablaDesplegable('sec:' + s, cls, icono, titulo, sub, filtroBuscar(todos.filter(x => x.seccion === s)),
+      `<th>Usuario EstaQ</th><th class="izq">Campaña / pausa y skill</th><th class="izq">Por qué no está en la tabla</th>${CABEZA_TIEMPO}<th>Llamadas salida</th>`,
+      (x, ab) => `${celdaUsuario(x, ab)}<td class="izq" title="${(x.skills || []).map(s => `${textoSkill(s)}: ${nf(s.n)} llamadas`).join('
+')}">${esc(x.campana || (x.pausas || []).join(', ') || '–')}
+        ${(x.skills || []).slice(0, 2).map(s => `<span class="emp">${textoSkill(s)}</span>`).join('')}</td>
+        <td class="izq op-mejor">${porque(x)}</td>${celdasTiempo(x)}<td>${nf(x.llamadas_salida)}</td>`);
+  }).join('');
 }
 
 // Botón pequeño: cómo cuadran los conectados de EstaQ con la tabla de agentes (sin filtros de
@@ -761,18 +831,26 @@ function cuadreEstaq() {
   const conEstaq = personas.filter(a => a.estaq).length;
   const unidos = personas.filter(a => a.estaq).reduce((t, a) => t + a.estaq.usuarios.length, 0);
   const total = K.kpi_estaq_dia ? K.kpi_estaq_dia.agentes : K.agentes;
-  const n = k => nf((E[k] || []).length);
+  const n = k => nf(sinSeccion(E[k]).length);
   const prueba = total - K.agentes;
+  const conSeccion = conSeccionEstaq(E);
+  const cuenta = s => conSeccion.filter(x => x.seccion === s).length;
+  const enOperacion = conSeccion.length - cuenta('VALORO') - cuenta('CAPACITACION') - cuenta('MORACERO');
+  const partes = [cuenta('VALORO') && `${nf(cuenta('VALORO'))} de Valoro`,
+    cuenta('MORACERO') && `${nf(cuenta('MORACERO'))} de MORACERO`,
+    cuenta('CAPACITACION') && `${nf(cuenta('CAPACITACION'))} en capacitación`,
+    enOperacion && `${nf(enOperacion)} logueados en una operación sin gestiones`,
+    `${n('con_excluidos')} con operadores excluidos`, `${n('sin_gestion')} sin gestión`, `${n('sin_cruce')} sin cruzar`,
+    prueba > 0 && `${nf(prueba)} de prueba`].filter(Boolean);
   return `<details class="mini-desp" data-k="cuadre"><summary><i class="fas fa-info-circle"></i> Cómo cuadran los números</summary>
     <div class="aviso-estaq" style="border-style:solid">
       De los <b>${nf(total)}</b> que se conectaron a EstaQ, <b>${nf(unidos)}</b> están en la tabla de agentes y los otros
-      <b>${nf(total - unidos)}</b> están en los botones de abajo (${n('con_excluidos')} con operadores excluidos, ${n('sin_gestion')} sin gestión,
-      ${n('sin_cruce')} sin cruzar${prueba > 0 ? `, ${nf(prueba)} de prueba` : ''}).<br>
+      <b>${nf(total - unidos)}</b> están en los botones de abajo (${partes.join(', ')}).<br>
       La tabla tiene <b>${nf(personas.length)}</b> agentes: ${nf(conEstaq)} también tienen turno en EstaQ y
       ${nf(personas.length - conEstaq)} solo tienen gestiones en SalesForce.</div></details>`;
 }
 
-const tablasEstaq = () => cuadreEstaq() + tablaExcluidos() + tablaSinGestion() + tablaSinCruce();
+const tablasEstaq = () => cuadreEstaq() + tablasSeccion() + tablaExcluidos() + tablaSinGestion() + tablaSinCruce();
 
 // Recuerda qué desplegables están abiertos para que no se cierren al volver a pintar.
 const desplegados = new Set();
