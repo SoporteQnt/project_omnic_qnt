@@ -40,6 +40,7 @@ ESQUEMA_TAREAS = [
     T("archivo", "STRING"), T("grupo", "STRING"), T("etapas", "STRING"), T("estrategia", "STRING"),
     T("canal", "STRING"), T("telefono", "STRING"), T("registros", "INT64"), T("estado", "STRING"),
     T("cancelada", "DATETIME"), T("cancelada_por", "STRING"),
+    T("origen", "STRING"), T("motivo", "STRING"),   # origen: propuesta | manual (Nueva tarea, con su motivo)
 ]
 ESQUEMA_CLIENTES = [
     T("tarea_id", "STRING", "REQUIRED"), T("fecha_envio", "DATE", "REQUIRED"), T("franja", "STRING"),
@@ -127,6 +128,8 @@ def _fila_tarea(r) -> dict:
     d["registros"] = int(d.get("registros") or 0)
     d["franja"] = d.get("franja") or "AM"
     d["telefono"] = d.get("telefono") or "recomendado"
+    d["origen"] = d.get("origen") or "propuesta"
+    d["motivo"] = d.get("motivo") or ""
     return d
 
 
@@ -162,6 +165,21 @@ WHERE fecha_envio = @f AND tarea_id = @id ORDER BY orden, Contacto__c"""
     return [list(r.values()) for r in res]
 
 
+def etapas_de_tareas(client, envio: date, refrescar=False) -> dict:
+    """{tarea_id: {etapa: clientes}} de las tareas aprobadas con envío 'envio' (columna Etapa de la
+    base guardada; memoria 30 s)."""
+    def leer():
+        asegurar(client)
+        etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+        sql = f"""SELECT c.tarea_id, c.Etapa, COUNT(*) AS n FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
+WHERE t.estado = 'aprobada' AND t.fecha_envio = @f AND c.fecha_envio = @f GROUP BY 1, 2"""
+        out = {}
+        for r in _consulta(client, sql, [bigquery.ScalarQueryParameter("f", "DATE", envio)]):
+            out.setdefault(r["tarea_id"], {})[etapa_de.get(r["Etapa"], r["Etapa"])] = int(r["n"])
+        return out
+    return _memo(("etapas_tareas", envio.isoformat()), leer, refrescar)
+
+
 def sql_abiertos() -> str:
     """CTEs para ciclo.conteos / ciclo.armar (van tras las de ciclo._sql_base; parámetro @hoy) que
     terminan en 'abiertos' (cli, pm_hoy, hasta) = clientes en tareas aprobadas de hoy o de días
@@ -174,6 +192,7 @@ def sql_abiertos() -> str:
     MAX(t.fecha_envio) AS hasta
   FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
   WHERE t.estado = 'aprobada' AND t.fecha_envio >= @hoy AND c.fecha_envio >= @hoy
+    AND IFNULL(t.canal, '') != 'SMS'   -- el SMS no aparta clientes: puede acompañar a una llamada
   GROUP BY 1
 )"""
 
@@ -220,7 +239,8 @@ def sql_evaluacion() -> str:
     web = ", ".join(f"'{w}'" for w in ci.WEB)
     return f"""
 WITH tc AS (
-  SELECT DISTINCT c.tarea_id, c.Contacto__c AS cli, t.fecha_envio AS fe
+  SELECT DISTINCT c.tarea_id, c.Contacto__c AS cli, t.fecha_envio AS fe, t.franja AS fr, t.canal = 'SMS' AS es_sms,
+    IFNULL(c.Etapa, '') AS et, IFNULL(c.Estrategia, '') AS es
   FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
   WHERE t.estado = 'aprobada' AND t.fecha_envio BETWEEN @desde AND @hoy AND c.fecha_envio BETWEEN @desde AND @hoy
 ),
@@ -228,7 +248,8 @@ clis AS (SELECT DISTINCT cli FROM tc),
 mar AS (   -- Campanas_Marcador a veces repite cada registro: DISTINCT
   SELECT DISTINCT Fecha AS dia, CAST(CodCampanna AS STRING) AS camp, TRIM(Nombre) AS nombre, TRIM(Info1) AS cli,
     IFNULL(resultado, 'No Marcado') AS resultado, IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0) AS intentos,
-    SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion) AS ini
+    SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion) AS ini,
+    (Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@positivos_ivr)) AS positivo   -- = dashboard_marcador
   FROM `{ci.TABLA_MARCADOR}` WHERE Fecha BETWEEN @desde AND @hoy AND IFNULL(TRIM(Info1), '') != ''
 ),
 sms AS (
@@ -237,23 +258,37 @@ sms AS (
   FROM `{TABLA_SMS}` WHERE Done_At BETWEEN @desde AND @hoy AND Status = 'Delivered' AND IFNULL(Contacto__c, '') != ''
 ),
 envios AS (
-  SELECT dia, camp, nombre, cli, {_MARCADO} AS marcado, ini FROM mar
-  UNION ALL SELECT dia, camp, nombre, cli, TRUE, DATETIME(dia) FROM sms
+  SELECT dia, camp, nombre, cli, {_MARCADO} AS marcado, ini, IFNULL(positivo, FALSE) AS positivo FROM mar
+  UNION ALL SELECT dia, camp, nombre, cli, TRUE, DATETIME(dia), FALSE FROM sms
 ),
-tam AS (SELECT dia, camp, COUNT(DISTINCT cli) AS n FROM envios GROUP BY 1, 2),
+tam AS (SELECT dia, camp, COUNT(DISTINCT cli) AS n, MIN(ini) AS ini FROM envios GROUP BY 1, 2),
+-- campañas que Analítica vinculó a la tarea con su ID de EstaQ (o que Omnic reconoció al cargarlas)
+vin AS (SELECT DISTINCT tarea_id, campana_id AS camp FROM `{tabla('Cargas')}` WHERE tarea_id IN (SELECT tarea_id FROM tc)),
 cruce AS (
-  SELECT tc.tarea_id, e.dia, e.camp, ANY_VALUE(e.nombre) AS nombre, COUNT(DISTINCT e.cli) AS comun
-  FROM envios e JOIN tc ON tc.cli = e.cli AND tc.fe = e.dia GROUP BY 1, 2, 3
+  SELECT tc.tarea_id, ANY_VALUE(tc.fr) AS fr, e.dia, e.camp, ANY_VALUE(e.nombre) AS nombre, COUNT(DISTINCT e.cli) AS comun
+  FROM envios e JOIN tc ON tc.cli = e.cli AND tc.fe = e.dia AND STARTS_WITH(e.camp, 'SMS ') = tc.es_sms GROUP BY 1, 3, 4
 ),
-suya AS (   -- cada campaña a la tarea con la que más comparte, si es más de la mitad de la campaña
-  SELECT x.tarea_id, x.dia, x.camp, x.nombre FROM cruce x JOIN tam USING (dia, camp)
-  WHERE x.comun * 2 > tam.n
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY x.dia, x.camp ORDER BY x.comun DESC, x.tarea_id) = 1
+suya AS (
+  -- 1) por ID: la campaña es de la tarea, sin importar cuántos clientes comparta
+  SELECT v.tarea_id, e.dia, e.camp, ANY_VALUE(e.nombre) AS nombre FROM vin v JOIN envios e ON e.camp = v.camp GROUP BY 1, 2, 3
+  UNION DISTINCT
+  -- 2) sin ID: la tarea con la que más comparte, si es más de la mitad de la campaña o si es una
+  --    campaña de Analítica (base mezclada) con 100 o más clientes de la tarea. Empate entre la AM
+  --    y la PM del día (la PM sale de los no contactados de la AM): gana la franja de la hora en
+  --    que la campaña empezó a marcar.
+  SELECT tarea_id, dia, camp, nombre FROM (
+    SELECT x.tarea_id, x.dia, x.camp, x.nombre FROM cruce x JOIN tam USING (dia, camp)
+    WHERE x.camp NOT IN (SELECT camp FROM vin)
+      AND (x.comun * 2 > tam.n OR (REGEXP_CONTAINS(UPPER(x.nombre), r'ANAL|\\bANA\\b') AND x.comun >= 100))
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY x.dia, x.camp ORDER BY
+      IF(x.fr = IF(TIME(IFNULL(tam.ini, DATETIME(x.dia))) >= TIME '11:30:00', 'PM', 'AM'), 0, 1),
+      x.comun DESC, x.tarea_id) = 1)
 ),
 carga AS (
-  SELECT s.tarea_id, e.cli, LOGICAL_OR(e.marcado) AS marcado,
+  SELECT s.tarea_id, e.cli, LOGICAL_OR(e.marcado) AS marcado, LOGICAL_OR(e.positivo) AS positivo,
     MIN(MIN(e.ini)) OVER (PARTITION BY s.tarea_id) AS desde   -- la campaña de la tarea empezó a marcar
   FROM suya s JOIN envios e USING (dia, camp) JOIN tc ON tc.tarea_id = s.tarea_id AND tc.cli = e.cli
+    AND STARTS_WITH(e.camp, 'SMS ') = tc.es_sms
   GROUP BY 1, 2
 ),
 camps AS (SELECT tarea_id, STRING_AGG(DISTINCT nombre, ' · ') AS campanas FROM suya GROUP BY 1),
@@ -280,7 +315,7 @@ pag AS (
     AND SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) >= @desde
 ),
 por_cli AS (   -- resultados por cliente y tarea, en el día de envío (d1) y en 7 días (d7)
-  SELECT tc.tarea_id, tc.cli,
+  SELECT tc.tarea_id, tc.cli, ANY_VALUE(tc.et) AS et, ANY_VALUE(tc.es) AS es,
     LOGICAL_OR(x.tipo = 'g' AND x.dia = tc.fe) AS con_d1,
     LOGICAL_OR(x.tipo = 'g' AND x.dia BETWEEN tc.fe AND DATE_ADD(tc.fe, INTERVAL 6 DAY)) AS con_d7,
     LOGICAL_OR(x.tipo = 'a' AND x.dia = tc.fe) AS acu_d1,
@@ -293,7 +328,8 @@ por_cli AS (   -- resultados por cliente y tarea, en el día de envío (d1) y en
   ) x ON x.cli = tc.cli AND x.dia >= tc.fe
   GROUP BY 1, 2
 )
-SELECT r.tarea_id, COUNT(*) AS clientes, COUNTIF(k_cli IS NOT NULL) AS cargados, COUNTIF(IFNULL(k_marcado, FALSE)) AS marcados,
+SELECT r.tarea_id, r.et, r.es, COUNT(*) AS clientes, COUNTIF(k_cli IS NOT NULL) AS cargados, COUNTIF(IFNULL(k_marcado, FALSE)) AS marcados,
+  COUNTIF(IFNULL(k_positivo, FALSE)) AS positivos,
   COUNTIF(IFNULL(con_d1, FALSE)) AS contactados_d1, COUNTIF(IFNULL(con_d7, FALSE)) AS contactados_d7,
   COUNTIF(IFNULL(acu_d1, FALSE)) AS acuerdos_d1, COUNTIF(IFNULL(acu_d7, FALSE)) AS acuerdos_d7,
   COUNTIF(rec_d7 > 0) AS pagaron_d7, IFNULL(SUM(rec_d7), 0) AS recaudo_d7, ANY_VALUE(c.campanas) AS campanas,
@@ -306,28 +342,55 @@ SELECT r.tarea_id, COUNT(*) AS clientes, COUNTIF(k_cli IS NOT NULL) AS cargados,
 FROM (
   -- contacto de la tarea: el cliente estuvo en su campaña y contestó ese día después de que la
   -- campaña empezó a marcar (10 min de margen); así lo que contestó en la mañana no va a la PM
-  SELECT r.*, k.cli AS k_cli, k.marcado AS k_marcado,
+  SELECT r.*, k.cli AS k_cli, k.marcado AS k_marcado, k.positivo AS k_positivo,
     k.cli IS NOT NULL AND EXISTS(SELECT 1 FROM g JOIN tc ON tc.tarea_id = r.tarea_id AND tc.cli = g.cli
       WHERE g.cli = r.cli AND g.dia = tc.fe AND g.f >= DATETIME_SUB(IFNULL(k.desde, DATETIME(tc.fe)), INTERVAL 10 MINUTE)) AS con_tarea
   FROM por_cli r LEFT JOIN carga k ON k.tarea_id = r.tarea_id AND k.cli = r.cli
 ) r
 LEFT JOIN camps c ON c.tarea_id = r.tarea_id
-GROUP BY 1"""
+GROUP BY 1, 2, 3"""
 
 
 def evaluacion(client, hoy: date) -> dict:
     """{tarea_id: {clientes, cargados, marcados, contactados_d1/_d7, acuerdos_d1/_d7, pagaron_d7,
-    recaudo_d7, campanas}} (ver sql_evaluacion)."""
+    recaudo_d7, campanas, por_estrategia: [{etapa, estrategia, clientes, marcados, contactados,
+    acuerdos}]}} (ver sql_evaluacion; por_estrategia sale de la columna Estrategia de cada cliente)."""
     asegurar(client)
+    import dashboard_marcador as dm
     params = [bigquery.ScalarQueryParameter("desde", "DATE", hoy - timedelta(days=DIAS_EVALUACION)),
-              bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]
+              bigquery.ScalarQueryParameter("hoy", "DATE", hoy),
+              bigquery.ArrayQueryParameter("tipos_ivr", "STRING", dm.TIPOS_IVR),
+              bigquery.ArrayQueryParameter("positivos_ivr", "STRING", dm.RESULTADOS_POSITIVO_IVR)]
+    etapa_de = {v: k for k, v in ci.ETAPAS.items()}
     out = {}
     for f in _consulta(client, sql_evaluacion(), params):
         d = dict(f)
-        tid = d.pop("tarea_id")
-        out[tid] = {k: v if isinstance(v, str) or v is None else (float(v) if k.startswith("recaudo") else int(v))
-                    for k, v in d.items()}
+        tid, et, es = d.pop("tarea_id"), d.pop("et"), d.pop("es")
+        d = {k: v if isinstance(v, str) or v is None else (float(v) if k.startswith("recaudo") else int(v)) for k, v in d.items()}
+        t = out.setdefault(tid, {"por_estrategia": []})
+        for k, v in d.items():
+            t[k] = v if isinstance(v, str) or v is None else t.get(k, 0) + v
+        if es:
+            t["por_estrategia"].append({"etapa": etapa_de.get(et, et), "estrategia": es, "clientes": d["clientes"],
+                                        "marcados": d["marcados"], "contactados": d["contactados_tarea"],
+                                        "acuerdos": d["acuerdos_tarea"]})
     return out
+
+
+def tablero_estrategias(ev: dict) -> dict:
+    """Banco que itera: suma la evaluación por etapa × estrategia (tareas de los últimos
+    DIAS_EVALUACION días con clientes etiquetados) y le pone su veredicto contra la principal
+    (ciclo.veredictos)."""
+    suma = {}
+    for tid, t in (ev or {}).items():
+        for f in t.get("por_estrategia", []):
+            k = (f["etapa"], f["estrategia"])
+            x = suma.setdefault(k, {"etapa": k[0], "estrategia": k[1], "tareas": set(), "clientes": 0,
+                                    "marcados": 0, "contactados": 0, "acuerdos": 0})
+            x["tareas"].add(tid)
+            for c in ("clientes", "marcados", "contactados", "acuerdos"):
+                x[c] += f[c]
+    return ci.veredictos([{**x, "tareas": len(x["tareas"])} for x in suma.values()])
 
 
 def ajustes(client, refrescar=False) -> dict:
@@ -363,7 +426,7 @@ def guardar(client, nuevas: list, bases: dict) -> list:
     for n in nuevas:
         df = bases[n["propuesta_id"]]
         tid = uuid.uuid4().hex
-        filas_t.append({**n, "id": tid, "creada": ahora, "etapas": ",".join(n["etapas"]), "registros": len(df),
+        filas_t.append({"origen": "propuesta", "motivo": "", **n, "id": tid, "creada": ahora, "etapas": ",".join(n["etapas"]), "registros": len(df),
                         "estado": "aprobada", "cancelada": None, "cancelada_por": None})
         partes.append(df.astype(str).assign(tarea_id=tid, fecha_envio=n["fecha_envio"], franja=n["franja"],
                                             archivo=n["archivo"], orden=range(1, len(df) + 1)))
@@ -414,13 +477,13 @@ def _clientes_por_cargar(client, hoy: date) -> dict:
     DIAS_CARGA días (memoria 5 min: el job lo llama cada vez que lee una campaña)."""
     def leer():
         asegurar(client)
-        sql = f"""SELECT c.tarea_id, CAST(t.fecha_envio AS STRING) AS fe, c.Contacto__c
+        sql = f"""SELECT c.tarea_id, CAST(t.fecha_envio AS STRING) AS fe, IFNULL(t.franja, 'AM') AS fr, c.Contacto__c
 FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
 WHERE t.estado = 'aprobada' AND t.fecha_envio BETWEEN @hoy AND DATE_ADD(@hoy, INTERVAL {DIAS_CARGA} DAY)
-  AND c.fecha_envio BETWEEN @hoy AND DATE_ADD(@hoy, INTERVAL {DIAS_CARGA} DAY)"""
+  AND c.fecha_envio BETWEEN @hoy AND DATE_ADD(@hoy, INTERVAL {DIAS_CARGA} DAY) AND IFNULL(t.canal, '') != 'SMS'"""
         out = {}
         for r in _consulta(client, sql, [bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]):
-            out.setdefault((r["fe"], r["tarea_id"]), set()).add(r["Contacto__c"])
+            out.setdefault((r["fe"], r["tarea_id"], r["fr"]), set()).add(r["Contacto__c"])
         return out
     with _lock:
         hit = _memoria.get(("por_cargar", hoy.isoformat()))
@@ -432,16 +495,17 @@ WHERE t.estado = 'aprobada' AND t.fecha_envio BETWEEN @hoy AND DATE_ADD(@hoy, IN
     return valor
 
 
-def tarea_de_campana(por_tarea: dict, clientes) -> tuple:
+def tarea_de_campana(por_tarea: dict, clientes, preferidas=()) -> tuple:
     """(tarea_id, clientes en común) de la tarea con la que la campaña comparte más clientes, si
-    son más de la mitad de la campaña; si no, (None, 0). Sin BigQuery."""
+    son más de la mitad de la campaña; si no, (None, 0). En empate gana una de 'preferidas' (la
+    franja de la hora de carga). Sin BigQuery."""
     base = {str(c).strip() for c in clientes if str(c or "").strip()}
     if not base:
         return None, 0
     mejor, n = None, 0
     for tid, clis in por_tarea.items():
         k = len(base & clis)
-        if k > n:
+        if k > n or (k == n and k and tid in preferidas and mejor not in preferidas):
             mejor, n = tid, k
     return (mejor, n) if n * 2 > len(base) else (None, 0)
 
@@ -454,10 +518,16 @@ def registrar_carga(client, hoy: date, campana_id, nombre: str, cargado_por: str
     mañana comparte clientes con lo que se cargó hoy. Devuelve el id de la tarea o ''."""
     clientes = list(clientes or [])
     dia = (dia or hoy).isoformat()
-    por_tarea = {tid: clis for (fe, tid), clis in _clientes_por_cargar(client, hoy).items() if fe == dia}
-    tid, n = tarea_de_campana(por_tarea, clientes)
-    if not tid or str(campana_id) in {c["campana_id"] for c in cargas(client, hoy).get(tid, [])}:
-        return tid or ""
+    franja = "PM" if dia == hoy.isoformat() and _ahora().time() >= ci.HORA_TARDE else "AM"
+    del_dia = {(tid, fr): clis for (fe, tid, fr), clis in _clientes_por_cargar(client, hoy).items() if fe == dia}
+    tid, n = tarea_de_campana({t: c for (t, _), c in del_dia.items()}, clientes,
+                              {t for (t, fr) in del_dia if fr == franja})
+    if not tid:
+        return ""
+    # Una campaña es de UNA sola tarea: si ya quedó registrada (al cargarla desde Omnic, por su ID o
+    # por otra copia de Omnic), no se le pega a otra (la PM sale de la AM y comparte sus clientes).
+    if str(campana_id) in {c["campana_id"] for cs in cargas(client, hoy, refrescar=True).values() for c in cs}:
+        return tid
     df = pd.DataFrame([{"tarea_id": tid, "campana_id": str(campana_id), "nombre": (nombre or "")[:200],
                         "cargado_por": cargado_por or "", "origen": origen, "cuando": _ahora(),
                         "clientes": n, "total": len({c for c in clientes if c})}])
@@ -466,6 +536,41 @@ def registrar_carga(client, hoy: date, campana_id, nombre: str, cargado_por: str
     with _lock:
         _memoria.pop(("cargas", hoy.isoformat()), None)
     return tid
+
+
+def vincular(client, hoy: date, t: dict, campana_id: str, usuario: str, registros=None) -> dict:
+    """Analítica dice en qué campaña de EstaQ cargó la tarea t. registros = la base completa de esa
+    campaña leída de EstaQ (EstaqClient.registros_campana; None si no se pudo leer): se guarda
+    cuántos de sus clientes son de la tarea (clientes) y cuántos tiene en total (total). Reemplaza
+    el vínculo anterior de la misma tarea × campaña. Desde ahí la evaluación sigue esa campaña por
+    su ID en Campanas_Marcador."""
+    campana_id = str(campana_id)
+    clientes = total = None
+    if registros is not None:
+        clis = {(r.get("Info 1") or "").strip() for r in registros} - {""}
+        de_tarea = {str(f[0]).strip() for f in filas(client, t)}
+        total, clientes = len(clis), len(clis & de_tarea)
+    asegurar(client)
+    desvincular(client, hoy, t["id"], campana_id, olvidar=False)
+    fila = {"tarea_id": t["id"], "campana_id": campana_id, "nombre": "", "cargado_por": usuario or "",
+            "origen": "ID", "cuando": _ahora(), "clientes": clientes, "total": total}
+    _cargar(client, "Cargas", pd.DataFrame([fila]).astype({"clientes": "Int64", "total": "Int64"}), ESQUEMA_CARGAS)
+    _olvidar_cargas(hoy)
+    return {**fila, "cuando": fila["cuando"].strftime("%Y-%m-%d %H:%M")}
+
+
+def desvincular(client, hoy: date, tarea_id: str, campana_id: str, olvidar: bool = True):
+    asegurar(client)
+    _consulta(client, f"DELETE FROM `{tabla('Cargas')}` WHERE tarea_id = @t AND campana_id = @c",
+              [bigquery.ScalarQueryParameter("t", "STRING", tarea_id),
+               bigquery.ScalarQueryParameter("c", "STRING", str(campana_id))])
+    if olvidar:
+        _olvidar_cargas(hoy)
+
+
+def _olvidar_cargas(hoy: date):
+    with _lock:
+        _memoria.pop(("cargas", hoy.isoformat()), None)
 
 
 def cargas(client, hoy: date, refrescar=False) -> dict:

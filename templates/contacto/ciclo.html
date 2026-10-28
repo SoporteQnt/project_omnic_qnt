@@ -67,6 +67,32 @@
 .ct details.notas { font-size: 12.5px; color: var(--ink-2); }
 .ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
 .ct details.notas ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.ct .nueva { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin: 0 0 16px; display: grid; gap: 14px; background: var(--surface); }
+.ct .nueva h4 { margin: 0; font-size: 15px; }
+.ct .nueva .paso { display: grid; gap: 6px; }
+.ct .nueva .paso > .t { font-size: 12px; font-weight: 700; color: var(--ink-3); letter-spacing: .03em; }
+.ct .estrs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.ct .estr { font: inherit; text-align: left; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 8px 12px; cursor: pointer; display: grid; gap: 2px; min-height: 44px; }
+.ct .estr[aria-pressed="true"] { border-color: #007FBC; background: var(--primary-50); color: #00527A; }
+.ct .estr[disabled] { color: var(--ink-3); cursor: default; background: var(--surface-2, #F2F4F7); }
+.ct .estr b { font-size: 13px; } .ct .estr .n { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ct .ents { display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow: auto; padding: 2px; }
+.ct .nueva .campos { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; }
+.ct .nueva label.c { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.ct .nueva input[type=number] { width: 130px; height: 36px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 10px; font: inherit; }
+.ct .nueva textarea { width: 100%; min-height: 60px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 8px 10px; font: inherit; }
+.ct .chequeo { padding: 10px 14px; border-radius: var(--radius); font-size: 13px; }
+.ct .chequeo.ok { background: var(--good-bg); color: var(--good); }
+.ct .chequeo.warn { background: var(--warning-bg); color: var(--warning-fg); }
+.ct .chequeo.crit { background: var(--critical-bg); color: var(--critical); }
+.ct .vincular { display: flex; gap: 4px; margin-top: 4px; }
+.ct .sin-tarea { color: var(--critical); font-weight: 600; }
+.ct .reglas td { white-space: normal; min-width: 150px; vertical-align: top; font-size: 12.5px; }
+.ct .reglas .si { color: var(--good); font-weight: 700; } .ct .reglas .no { color: var(--critical); font-weight: 700; }
+.ct .journey td, .ct .journey th { white-space: nowrap; }
+.ct .vincular input { width: 140px; height: 30px; }
+.ct .ids { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; font-size: 12px; color: var(--ink-2); }
+.ct .origen-manual { font-size: 11px; font-weight: 700; border-radius: var(--r-sm); padding: 1px 6px; background: var(--warning-bg); color: var(--warning-fg); margin-left: 6px; }
 </style>
 {% endblock %}
 
@@ -76,6 +102,8 @@
 const { nf, esc, fecha, DIA_SEM, cargar, error, actualizado } = CT;
 const $ = id => document.getElementById(id);
 const ADMIN = {{ 'true' if usuario_actual and usuario_actual.perfil == 'admin' else 'false' }};
+// Poner el ID de la campaña de EstaQ: Admin y Analítica (quien carga las tareas).
+const VINCULA = {{ 'true' if usuario_actual and usuario_actual.perfil in ('admin', 'analitica') else 'false' }};
 const COLOR_ETAPA = { localizacion: 'var(--warning)', perdidos: 'var(--critical)', sin_contacto: '#0E7490', venta: '#007FBC', recaudo: 'var(--good)', recuperacion: '#6941C6' };
 const SALE = { localizacion: 'primer contacto → Venta', contacto: 'contacto efectivo → Venta', venta: 'acuerdo → Recaudo',
                recaudo: 'paga · vence → Recuperación', recuperacion: 'nuevo acuerdo → Recaudo' };
@@ -96,10 +124,12 @@ async function iniciar(refrescar = false, silencioso = false) {
 }
 
 // Evaluación de las tareas en medición (consulta aparte, ~10 s): se pinta cuando llega.
-let evaluacion = null;
+let evaluacion = null, tablero = null, minMarcados = 300;
 async function medir(refrescar = false) {
-  try { evaluacion = (await cargar('/api/ciclo/evaluacion', {}, refrescar)).tareas; }
-  catch (e) { evaluacion = {}; window.showToast?.('No se pudo medir las tareas: ' + e.message, 'warning'); }
+  try {
+    const d = await cargar('/api/ciclo/evaluacion', {}, refrescar);
+    evaluacion = d.tareas; tablero = d.tablero || {}; minMarcados = d.min_marcados || minMarcados;
+  } catch (e) { evaluacion = {}; tablero = {}; window.showToast?.('No se pudo medir las tareas: ' + e.message, 'warning'); }
   pintar();
 }
 
@@ -128,26 +158,49 @@ const PRIO = { 1: 'Alta', 2: 'Media', 3: 'Baja' };
 const visibles = () => todasProps().map((p, i) => [p, i]).sort(([a, i], [b, j]) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0)
     || (a.prioridad || 3) - (b.prioridad || 3) || i - j).map(([p]) => p).filter(p => (!f.op || p.archivo === f.op) && (!f.etapa || p.etapas.includes(f.etapa) || p.fecha === datos.hoy)
   && (!f.canal || p.canal === f.canal) && (!f.franja || p.franja === f.franja) && (!f.estado || p.estado === f.estado));
-const telDe = p => telSel[p.id] || telTodas;
+// Teléfono de cada propuesta: el que se eligió en su fila, o el suyo (barrido / el que contestó), o el de "en todas".
+const telDe = p => telSel[p.id] || p.tel_def || telTodas;
 const TEL = () => Object.fromEntries(datos.telefonos);
-// Estado de carga de una tarea aprobada: Cargada (campaña reconocida en EstaQ al subirla, ~1–2 min,
-// desde Omnic o directo en EstaQ) → Marcando (aparece en el marcador) → Por cargar.
-const cargaHTML = (tid, canal) => {
+// Estado de carga de una tarea aprobada. Lo seguro es el ID de la campaña de EstaQ que pone quien la
+// cargó: Omnic lee esa campaña completa en EstaQ y la compara con la tarea (completa / parcial /
+// mezclada con otra base). Sin ID: lo que se ve en el marcador (Campanas_Marcador se reescribe cada
+// cierto tiempo y no siempre trae la base entera: no dice si se cargó completa).
+const otroId = new Set();   // tareas con campaña donde se pidió agregar otro ID
+const cargaHTML = (tid, canal, registros) => {
   const cs = (datos.cargas || {})[tid] || [];
-  if (cs.length) {
-    const c = cs[cs.length - 1];
-    return `<span class="pill good" title="${esc(cs.map(x => `${x.nombre} (${x.campana_id}) · ${x.cuando} · ${x.cargado_por} · ${nf(x.clientes)} clientes de la tarea`).join('\n'))}">
-      ✓ Cargada ${esc(c.cuando.slice(11))}${c.cargado_por ? ' · ' + esc(c.cargado_por.split('@')[0]) : ''}${cs.length > 1 ? ` · ${cs.length} campañas` : ''}</span>`;
-  }
   const v = evaluacion && evaluacion[tid];
-  if (v && v.cargados) return `<span class="pill good" title="${esc(v.campanas || '')}">✓ En el marcador</span>`;
-  if (canal === 'SMS') return '<span class="pill" title="Los SMS se ven al día siguiente">SMS · se ve mañana</span>';
-  return '<span class="pill warn">Por cargar</span>';
+  let h = '';
+  if (cs.length) {
+    const leidas = cs.filter(c => c.clientes !== null && c.clientes !== undefined);
+    const suyos = leidas.reduce((t, c) => t + c.clientes, 0), otros = leidas.reduce((t, c) => t + (c.total - c.clientes), 0);
+    if (leidas.length) {
+      const completa = suyos >= registros * 0.98;
+      h += `<span class="pill ${completa && !otros ? 'good' : 'warn'}">${completa ? '✓ Cargada completa' : 'Cargada parcial'} · ${nf(suyos)} de ${nf(registros)}${otros ? ` · + ${nf(otros)} de otra base` : ''}</span>`;
+    }
+    h += `<div class="ids">${cs.map(c => `<span class="id-camp" title="${esc(`${c.origen === 'ID' ? 'Vinculada con su ID' : c.origen === 'Omnic' ? 'Cargada desde Omnic' : 'Reconocida en EstaQ'} ${c.cuando}${c.cargado_por ? ' por ' + c.cargado_por : ''}${c.clientes != null ? ` · ${nf(c.clientes)} de la tarea de ${nf(c.total)} en la campaña` : ' · sin leer en EstaQ'}`)}">
+        ID ${esc(c.campana_id)}${c.clientes == null ? ' · <b>sin leer</b>' : ''}
+        ${VINCULA && c.origen === 'ID' ? `<button class="btn btn-link btn-sm p-0" data-releer="${esc(tid)}" data-camp="${esc(c.campana_id)}" title="Leer otra vez la campaña en EstaQ"><i class="fas fa-rotate"></i></button>
+          <button class="btn btn-link btn-sm p-0 text-danger" data-desvincular="${esc(tid)}" data-camp="${esc(c.campana_id)}" aria-label="Quitar este ID">✕</button>` : ''}</span>`).join('')}</div>`;
+  } else if (v && v.cargados) {
+    h += `<span class="pill" title="${esc(v.campanas || '')}">En el marcador · sin ID</span>`;
+  } else if (canal === 'SMS') {
+    h += '<span class="pill" title="Los SMS se ven al día siguiente">SMS · se ve mañana</span>';
+  } else {
+    h += '<span class="pill warn">Por cargar</span>';
+  }
+  if (v && v.cargados && canal !== 'SMS') h += `<div class="note">Marcados ${nf(v.marcados)} de ${nf(registros)}</div>`;
+  // El campo solo sale si la tarea no tiene campaña; si ya tiene, "+ otro ID" lo abre (audio en partes, segunda campaña).
+  const campo = `<div class="vincular"><input class="form-control form-control-sm" data-id-camp="${esc(tid)}" inputmode="numeric"
+      placeholder="ID campaña EstaQ" aria-label="ID de la campaña de EstaQ"><button class="btn btn-outline-primary btn-sm" data-vincular="${esc(tid)}">Vincular</button></div>`;
+  if (VINCULA && canal !== 'SMS') h += cs.length && !otroId.has(tid)
+    ? `<button class="btn btn-link btn-sm p-0" data-otro-id="${esc(tid)}">+ otro ID</button>` : campo;
+  return h;
 };
 // «Cargar»: abre Marcador › Enviar o SMS › Enviar con la base de la tarea ya puesta (audio en partes de 10.000).
 const cargarHTML = (id, canal, registros) => {
   if (!ADMIN) return '';
-  const n = canal === 'Audio' ? Math.max(1, Math.ceil(registros / datos.tamanos.audio_campana)) : 1;
+  const n = canal === 'Audio' ? Math.max(1, Math.ceil(registros / datos.tamanos.audio_campana))
+    : canal === 'Doble vía' ? Math.max(1, Math.ceil(registros / 1500)) : 1;
   const url = canal === 'SMS' ? '/config-sms' : '/ivr/campanas';
   return Array.from({ length: n }, (_, i) => `<a class="btn btn-outline-primary btn-sm" target="_blank" rel="noopener"
     href="${url}?ciclo=${encodeURIComponent(id)}&parte=${i + 1}" title="Abre ${canal === 'SMS' ? 'SMS' : 'Marcador'} › Enviar con la base puesta">
@@ -173,12 +226,20 @@ function pintar() {
     ${tarjeta('recuperacion', '5 · RECUPERACIÓN', `<span class="v">${nf(t.recuperacion)}</span><span class="note">Acuerdo caído por vencimiento</span>`, SALE.recuperacion)}
   </div>`;
 
-  const sinPred = archivos().filter(a => !predDe(a).some(p => p.estado === 'Aprobada'));
-  const aviso = `<div class="aviso-pred ${sinPred.length ? 'falta' : 'ok'}">
-    <span><b>Predictivo AM del ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}:</b> ${sinPred.length
-      ? `${sinPred.length} de ${archivos().length} grupos aún no tienen tarea predictiva aprobada. El call no puede quedar sin trabajo.`
-      : `los ${archivos().length} grupos tienen tarea predictiva aprobada.`} La PM se arma ese día desde las ${datos.hora_tarde}.</span>
-    ${sinPred.length && ADMIN ? '<button class="btn btn-primary btn-sm" id="b-pred">Aprobar el predictivo de cada grupo</button>' : ''}</div>`;
+  // La única alerta (jcdelgadillo 28/10/2026): operaciones sin ningún predictivo programado (aprobado,
+  // de cualquier origen) para la mañana del día de envío y, con la ventana de la tarde abierta, para la PM de hoy.
+  const conPred = (lista, franja) => new Set(lista.filter(p => p.canal === 'Predictivo' && p.franja === franja && p.estado === 'Aprobada').map(p => p.archivo));
+  const amOk = conPred(datos.propuestas, 'AM'), pmOk = conPred([...datos.tarde, ...datos.en_medicion.filter(t => t.fecha_envio === datos.hoy)
+    .map(t => ({ ...t, estado: 'Aprobada' }))], 'PM');
+  const sinPred = archivos().filter(a => !amOk.has(a));
+  const sinPM = datos.ventana_tarde ? archivos().filter(a => !pmOk.has(a)) : [];
+  const listaOps = l => l.map(a => `<button class="chip" data-op-alerta="${esc(a)}">${esc(a)}</button>`).join(' ');
+  const aviso = `<div class="aviso-pred ${sinPred.length || sinPM.length ? 'falta' : 'ok'}" style="display:grid;gap:8px">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><b>Sin predictivo AM el ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}:</b>
+      ${sinPred.length ? listaOps(sinPred) : `ninguna · las ${archivos().length} operaciones tienen predictivo programado`}
+      ${sinPred.length && ADMIN ? '<button class="btn btn-primary btn-sm" id="b-pred">Aprobar el predictivo sugerido de estas</button>' : ''}</div>
+    ${datos.ventana_tarde ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><b>Sin predictivo PM hoy (hasta las ${datos.fin_tarde}):</b>
+      ${sinPM.length ? listaOps(sinPM) : 'ninguna'}</div>` : ''}</div>`;
 
   const chip = (campo, val, txt) => `<button class="chip" data-f="${campo}" data-v="${esc(val)}" aria-pressed="${f[campo] === val}">${esc(txt)}</button>`;
   const filtros = `<div class="chips"><span class="t">OPERACIÓN</span>${chip('op', '', 'Todas')}${archivos().map(a => chip('op', a, a)).join('')}</div>
@@ -206,14 +267,44 @@ function pintar() {
     return `<button class="celda sin ${f.op === a && !f.etapa && f.franja === 'PM' ? 'sel' : ''}" data-op="${esc(a)}" data-fr="PM">
       <b>plan · fila ≈ ${nf(p.registros)}</b><span>se arma desde las ${datos.hora_tarde}</span></button>`;
   };
+  // Journey del día de envío (ciclo.journey): qué canal toma a cuántos clientes de la etapa y cuántos
+  // quedan sin ninguna tarea AM, con el motivo según las reglas. ✓ = aprobada.
+  const CANAL_CORTO = { Predictivo: 'Pred', Audio: 'Audio', SMS: 'SMS' };
   const celda = (a, e) => {
-    const n = (datos.resumen[a] || {})[e] || 0;
+    const j = ((datos.journey || {})[a] || {})[e] || { total: (datos.resumen[a] || {})[e] || 0, tareas: [], sin_tarea: 0 };
     const ps = datos.propuestas.filter(p => p.archivo === a && p.etapas.includes(e));
     const est = ps.some(p => p.estado === 'Por aprobar') ? 'por' : ps.some(p => p.estado === 'Aprobada') ? 'ok'
       : ps.length ? 'plan' : 'sin';
-    const txt = { por: 'por aprobar', ok: 'aprobada', plan: 'solo en el plan PM', sin: n ? 'sin propuesta' : '—' }[est];
-    return `<button class="celda ${est} ${f.op === a && f.etapa === e ? 'sel' : ''}" data-op="${esc(a)}" data-et="${e}"><b>${nf(n)}</b><span>${txt}</span></button>`;
+    const canales = j.tareas.map(t => `<span>${t.estado === 'Aprobada' ? '✓ ' : ''}${CANAL_CORTO[t.canal] || t.canal} ${nf(t.n)}</span>`).join('');
+    const sin = j.sin_tarea ? `<span class="sin-tarea" title="${esc(j.motivo || '')}">${nf(j.sin_tarea)} sin tarea</span>` : '';
+    return `<button class="celda ${j.total ? est : 'sin'} ${f.op === a && f.etapa === e ? 'sel' : ''}" data-op="${esc(a)}" data-et="${e}"
+      title="${esc(j.motivo ? 'Sin tarea: ' + j.motivo : '')}"><b>${nf(j.total)}</b>${canales || (j.total ? '<span>sin propuesta</span>' : '<span>—</span>')}${sin}</button>`;
   };
+  // Primer insight: cuánto de cada etapa recibe algo mañana (todas las propuestas AM) y cuánto solo el predictivo.
+  const insight = (() => {
+    const E2 = Object.fromEntries(datos.etapas), filas = Object.entries(datos.journey || {}).filter(([a]) => !f.op || a === f.op);
+    return `<div class="tbl-wrap"><table class="journey"><thead><tr><th class="izq">Etapa</th><th>Clientes</th><th>Con una llamada</th>
+        <th>Solo con el predictivo</th><th>Con SMS</th><th class="izq">Por canal</th><th>Sin ninguna tarea</th></tr></thead><tbody>${datos.etapas.map(([e]) => {
+      let tot = 0, ll = 0, sms = 0, pred = 0, sin = 0; const canal = {};
+      filas.forEach(([, x]) => { const c = x[e]; if (!c) return; tot += c.total; ll += c.llamada || 0; sms += c.sms || 0; sin += c.sin_tarea;
+        c.tareas.forEach(t => { canal[t.canal] = (canal[t.canal] || 0) + t.n; if (t.canal === 'Predictivo') pred += t.n; }); });
+      const pc = x => tot ? ` <span class="note">${nf(100 * x / tot)} %</span>` : '';
+      return `<tr><td class="izq">${esc(E2[e])}</td><td>${nf(tot)}</td><td>${nf(ll)}${pc(ll)}</td><td>${nf(pred)}${pc(pred)}</td><td>${nf(sms)}${pc(sms)}</td>
+        <td class="izq">${Object.entries(canal).map(([k, v]) => `${esc(k)} ${nf(v)}`).join(' · ') || '—'}</td>
+        <td>${sin ? `<b class="sin-tarea">${nf(sin)}</b>` : '0'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  })();
+  // Reglas del journey (ciclo.JOURNEY / NO_VA): qué canal recibe cada etapa y qué no.
+  const reglas = (() => {
+    const R = datos.journey_reglas, E2 = Object.fromEntries(datos.etapas);
+    if (!R) return '';
+    return `<details class="notas" style="margin-top:10px"><summary>Reglas del journey · qué canal recibe cada etapa (y qué no)</summary>
+      <div class="tbl-wrap" style="margin-top:8px"><table class="reglas"><thead><tr><th class="izq">Etapa</th>${R.canales.map(c => `<th class="izq">${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${datos.etapas.map(([e]) => `<tr><td class="izq"><b>${esc(E2[e])}</b></td>${R.canales.map(c => {
+        const si = (R.si[e] || {})[c], no = (R.no[e] || {})[c];
+        return `<td class="izq">${si ? `<span class="si">✓</span> ${esc(si)}` : no ? `<span class="no">✗</span> <span class="note">${esc(no)}</span>` : '<span class="note">—</span>'}</td>`;
+      }).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="note">El SMS puede ir a clientes que ese día ya tienen una llamada; las llamadas (predictivo, audio, doble vía) nunca se cruzan: un cliente recibe una sola el mismo día.</p></details>`;
+  })();
   const matriz = `<div class="tbl-wrap"><table class="matriz"><thead><tr><th>Operación</th><th>Predictivo AM</th><th>Predictivo PM${datos.ventana_tarde && datos.tarde.length ? ' · hoy' : ''}</th>
       ${Object.values(E).map(v => `<th class="izq">${v}</th>`).join('')}</tr></thead>
     <tbody>${archivos().map(a => `<tr><td>${esc(a)}</td><td style="width:230px">${celdaPred(a)}</td><td style="width:170px">${celdaTarde(a)}</td>${Object.keys(E).map(e => `<td>${celda(a, e)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -230,14 +321,14 @@ function pintar() {
   const filaHTML = p => `<tr>
       <td class="sel-col">${ADMIN && p.estado === 'Por aprobar' && !armando.has(p.id) ? `<input type="checkbox" class="marca" data-marca="${esc(p.id)}" ${marcadas.has(p.id) ? 'checked' : ''} aria-label="Seleccionar para aprobar">` : ''}</td>
       <td class="izq" title="${esc(p.por_que || '')}"><span class="prio p${p.prioridad || 3}">${PRIO[p.prioridad] || 'Baja'}</span></td>
-      <td class="txt"><b>${esc(p.nombre)}</b><div class="note">${esc(p.estrategia)}</div>${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}${p.por_que && p.prioridad === 1 && p.canal !== 'Predictivo' ? `<div class="nota">${esc(p.por_que)}</div>` : ''}</td>
+      <td class="txt"><b>${esc(p.nombre)}</b>${p.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}<div class="note">${esc(p.estrategia)}</div>${p.motivo ? `<div class="note">Motivo: ${esc(p.motivo)}</div>` : ''}${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}${p.por_que && p.prioridad === 1 && p.canal !== 'Predictivo' ? `<div class="nota">${esc(p.por_que)}</div>` : ''}</td>
       <td class="izq etapas">${p.etapas.map(e => NOMBRE[e]).join(' + ')}</td><td class="izq">${esc(p.canal)}</td>
       <td class="izq"><span class="franja ${p.franja === 'PM' ? 'pm' : ''}">${p.franja}${p.fecha === datos.hoy ? ' hoy' : ''}</span></td>
       <td class="izq">${selTel(p)}</td>
       <td data-v="${p.registros}">${p.estado === 'Plan' ? '≈ ' : ''}${nf(p.registros)}${p.disponible > p.registros ? `<div class="note">de ${nf(p.disponible)}</div>` : ''}</td>
       <td class="acc">${p.estado === 'Aprobada'
         ? `<span class="pill good">✓ Aprobada${p.aprobada_por ? ' · ' + esc(p.aprobada_por.split('@')[0]) : ''}</span>
-           ${cargaHTML(p.tarea_id, p.canal)}
+           ${cargaHTML(p.tarea_id, p.canal, p.registros)}
            ${cargarHTML(p.tarea_id, p.canal, p.registros)}
            <a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${p.tarea_id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
            ${ADMIN ? `<button class="btn btn-link btn-sm text-danger" data-cancelar="${p.tarea_id}">Cancelar</button>` : ''}`
@@ -258,20 +349,6 @@ function pintar() {
   const vis = visibles(), porAprobar = vis.filter(p => p.estado === 'Por aprobar');
   const tabla = telTodasHTML + tablaDe(vis);
 
-  // Alertas: las del servidor (Venta que se acaba, predictivo corto) + tareas de hoy que no aparecen en el marcador.
-  const ahoraHM = new Date().toTimeString().slice(0, 5);
-  const sinCargar = evaluacion ? datos.en_medicion.filter(t => t.fecha_envio === datos.hoy && t.canal !== 'SMS'
-      && ahoraHM >= (t.franja === 'PM' ? '13:30' : '09:00') && !((datos.cargas || {})[t.id] || []).length
-      && !(evaluacion[t.id] && evaluacion[t.id].cargados))
-    .map(t => ({ nivel: 'crit', archivo: t.archivo, titulo: `${t.archivo}: la tarea ${t.franja} de hoy está por cargar`,
-                 texto: `${t.nombre}: ninguna campaña de EstaQ ni del marcador tiene sus clientes.` })) : [];
-  const alertaHTML = x => `<div class="alerta ${x.nivel}"><b>${esc(x.titulo)}</b><span>${esc(x.texto)}</span></div>`;
-  const listaAlertas = [...sinCargar, ...datos.alertas].filter(x => !f.op || x.archivo === f.op);
-  const alertasHTML = listaAlertas.length ? `<div class="panel"><div class="panel-head"><h3><i class="fas fa-bell"></i> Alertas</h3>
-      <p class="sub">Venta = días de predictivo (AM + PM) que alcanza la base de contactados sin acuerdo de cada grupo.</p></div>
-    <div class="alertas">${listaAlertas.slice(0, 3).map(alertaHTML).join('')}</div>
-    ${listaAlertas.length > 3 ? `<details class="mas-alertas"><summary>Ver ${listaAlertas.length - 3} alerta(s) más</summary>
-      <div class="alertas">${listaAlertas.slice(3).map(alertaHTML).join('')}</div></details>` : ''}</div>` : '';
 
   const med = datos.en_medicion.filter(t => !f.op || t.archivo === f.op);
   const meta = Number(datos.ajustes.meta_venta) || 0;
@@ -288,7 +365,7 @@ function pintar() {
     const otro = (n, t) => n > t ? `<div class="note">+ ${nf(n - t)} por otro lado</div>` : '';
     return `<td title="${esc(v.campanas || 'Ninguna campaña del día tiene mayoría de clientes de esta tarea')}">${nf(v.cargados)}
         <div class="note">${v.cargados ? esc((v.campanas || '').slice(0, 40)) : 'no aparece'}</div></td>
-      <td>${nf(v.marcados)}</td>
+      <td>${nf(v.marcados)}${v.positivos ? `<div class="note">${nf(v.positivos)} positivos IVR</div>` : ''}</td>
       <td><b>${nf(v.contactados_tarea)}</b><div class="note">${v.marcados ? nf(100 * v.contactados_tarea / v.marcados, 1) + ' % de marcados' : ''}</div>${otro(v.contactados_d7, v.contactados_tarea)}</td>
       <td><b>${nf(v.acuerdos_tarea)}</b><div class="note">esperado ≈ ${nf(esperado, 1)}</div>${veredicto}${otro(v.acuerdos_d7, v.acuerdos_tarea)}</td>
       <td><b>${nf(v.pagaron_tarea)}</b><div class="note">${v.recaudo_tarea ? CT.moneyM(v.recaudo_tarea) : ''}</div>${otro(v.pagaron_d7, v.pagaron_tarea)}</td>`;
@@ -303,10 +380,33 @@ function pintar() {
     ${med.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th>Envío</th><th>Registros</th><th>En el marcador</th><th>Marcados</th>
         <th>Contactados<div class="note">de la tarea</div></th><th>Acuerdos<div class="note">de la tarea · 7 días</div></th><th>Pagaron<div class="note">de la tarea · 7 días</div></th>
         <th class="izq">Base</th></tr></thead>
-      <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}<div class="note">${esc((t.usuario || '').split('@')[0])}</div><div>${cargaHTML(t.id, t.canal)}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
+      <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}${t.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}<div class="note">${esc((t.usuario || '').split('@')[0])}${t.motivo ? ' · ' + esc(t.motivo) : ''}</div><div>${cargaHTML(t.id, t.canal, t.registros)}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
         ${evalHTML(t)}
         <td class="izq acc">${t.fecha_envio === datos.hoy ? cargarHTML(t.id, t.canal, t.registros) + ' ' : ''}<a href="/api/ciclo/tarea/${t.id}/excel"><i class="fas fa-file-excel"></i> Excel</a></td></tr>`).join('')}</tbody></table></div>`
       : '<p class="note">Todavía no hay tareas aprobadas.</p>'}</div>`;
+
+  // Banco que itera: cada estrategia probada dentro de las bases contra la principal de su etapa.
+  const NOMBRE_ESTR = { principal: 'Principal (orden del ciclo)' };
+  Object.values(datos.banco).forEach(l => l.forEach(e => { NOMBRE_ESTR[e.id] = e.nombre; }));
+  const VEREDICTO = { control: ['', 'Control'], gana: ['good', 'Gana · va primero en la principal'], pierde: ['crit', 'Pierde · no se prueba más'],
+                      igual: ['', 'Igual · no se prueba más'], faltan: ['warn', 'En prueba'] };
+  const pctTxt = x => x === null || x === undefined ? '—' : nf(x, 2) + ' %';
+  const etapasTab = tablero ? datos.etapas.map(([e]) => e).filter(e => (tablero[e] || []).length) : [];
+  const bancoHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-flask"></i> Qué está funcionando · banco de estrategias</h3>
+      <p class="sub">Cada predictivo AM lleva el ${nf(datos.ajustes.prueba_pct)} % de su base repartido entre estrategias del banco que aún no tienen evidencia, intercaladas
+        con la principal (así el marcador las alcanza aunque no termine). Cada cliente va etiquetado en la columna Estrategia del Excel. Contacto = de la tarea
+        (en su campaña y ese día) sobre marcados, contra la principal de la misma etapa; el veredicto pide al menos ${nf(minMarcados)} marcados y
+        una diferencia que no sea azar (95 %). Últimos 14 días.</p></div>
+    ${tablero === null ? '<p class="note">Midiendo…</p>' : !etapasTab.length ? '<p class="note">Todavía no hay tareas con clientes etiquetados: empiezan con las próximas que se aprueben.</p>'
+    : etapasTab.map(e => `<h4 style="font-size:14px;margin:12px 0 6px">${esc(Object.fromEntries(datos.etapas)[e])}</h4>
+      <div class="tbl-wrap"><table><thead><tr><th class="izq">Estrategia</th><th>Tareas</th><th>Marcados</th><th>Contactados</th><th>% contacto</th>
+        <th>× principal</th><th>Acuerdos<div class="note">por 100 contactados</div></th><th class="izq">Veredicto</th></tr></thead>
+      <tbody>${tablero[e].map(x => { const [c, t] = VEREDICTO[x.veredicto] || ['', x.veredicto];
+        return `<tr><td class="izq">${esc(NOMBRE_ESTR[x.estrategia] || x.estrategia)}</td><td>${nf(x.tareas)}</td><td>${nf(x.marcados)}</td><td>${nf(x.contactados)}</td>
+          <td>${pctTxt(x.pct)}</td><td>${x.lift === null || x.lift === undefined ? '—' : nf(x.lift, 2) + ' ×'}</td>
+          <td>${nf(x.acuerdos)}${x.acuerdos_100 !== null && x.acuerdos_100 !== undefined ? ` <span class="note">(${nf(x.acuerdos_100, 1)})</span>` : ''}</td>
+          <td class="izq">${t ? `<span class="pill ${c}">${t}</span>` : ''}${x.veredicto === 'faltan' && x.faltan ? `<div class="note">faltan ${nf(x.faltan)} marcados</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`).join('')}
+  </div>`;
 
   const a = datos.ajustes, tm = datos.tamanos;
   const ajustes = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-sliders"></i> Reglas y ajustes</h3>
@@ -319,22 +419,29 @@ function pintar() {
       <label>CALENTAR: días<input type="number" name="calentar_dias" value="${a.calentar_dias}" ${ADMIN ? '' : 'disabled'}></label>
       <label>Predictivo AM por grupo al día<input type="number" name="capacidad_pred" value="${a.capacidad_pred}" ${ADMIN ? '' : 'disabled'}></label>
       <label>Predictivo PM por grupo al día (0 = sin tarde)<input type="number" name="capacidad_tarde" value="${a.capacidad_tarde}" ${ADMIN ? '' : 'disabled'}></label>
+      <label>% de la base para probar estrategias (0 = sin pruebas)<input type="number" name="prueba_pct" value="${a.prueba_pct}" ${ADMIN ? '' : 'disabled'}></label>
+      <label>Estrategias en prueba por tarea<input type="number" name="pruebas_por_tarea" value="${a.pruebas_por_tarea}" ${ADMIN ? '' : 'disabled'}></label>
       ${ADMIN ? '<button class="btn btn-outline-primary btn-sm" id="b-ajustes">Guardar ajustes</button>' : ''}
     </div></div>`;
 
   $('app').innerHTML = `<div class="page">
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-route"></i> Recorrido del cliente</h3>
       <p class="sub">Intradía de hoy${f.op ? ' · ' + esc(f.op) : ''}: cada cliente en una sola etapa, sin acuerdo ni pago de este mes (salvo Recaudo)</p></div>${recorrido}</div>
-    ${alertasHTML}
     ${aviso}
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-list-check"></i> Tareas y propuestas · envío ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}</h3>
       <p class="sub">Mostrando ${nf(vis.length)} de ${nf(todasProps().length)}${datos.tarde.length ? ` (incluye ${datos.tarde.length} de la tarde de hoy)` : ''}
-      ${ADMIN && porAprobar.length ? ` · <button class="btn btn-outline-primary btn-sm" id="b-visibles">Aprobar las ${porAprobar.length} visibles por aprobar</button>` : ''}</p></div>
+      ${ADMIN && porAprobar.length ? ` · <button class="btn btn-outline-primary btn-sm" id="b-visibles">Aprobar las ${porAprobar.length} visibles por aprobar</button>` : ''}
+      ${ADMIN && !nueva.abierta ? ' · <button class="btn btn-primary btn-sm" id="b-nueva"><i class="fas fa-plus"></i> Nueva tarea</button>' : ''}</p></div>
+      <div id="nueva-box"></div>
       <div style="display:grid;gap:8px;margin-bottom:12px">${filtros}</div>
-      <h4 style="font-size:14px;margin:8px 0">Cobertura · operación × etapa <span class="note">(clientes de cada etapa; toca una celda para filtrar)</span></h4>
+      <h4 style="font-size:14px;margin:8px 0">Journey de mañana · qué recibe cada etapa <span class="note">(si se aprueban todas las propuestas AM; la PM se arma ese día)</span></h4>
+      ${insight}
+      ${reglas}
+      <h4 style="font-size:14px;margin:16px 0 8px">Cobertura · operación × etapa <span class="note">(clientes de la etapa, canal y cuántos toma, y los que quedan sin tarea; toca una celda para filtrar)</span></h4>
       ${matriz}
       <h4 style="font-size:14px;margin:16px 0 8px">Propuestas</h4>${tabla}</div>
     ${medicion}
+    ${bancoHTML}
     ${ajustes}
     <div class="barra-sel" id="barra-sel" hidden><span id="barra-txt"></span>
       <button class="btn btn-primary btn-sm" id="b-marcadas">Aprobar seleccionadas</button>
@@ -358,8 +465,23 @@ function pintar() {
   document.querySelectorAll('[data-aprobar]').forEach(b => b.addEventListener('click', () => aprobar([b.dataset.aprobar])));
   document.querySelectorAll('[data-cancelar]').forEach(b => b.addEventListener('click', () => cancelar(b.dataset.cancelar)));
   $('b-visibles')?.addEventListener('click', () => aprobar(porAprobar.map(p => p.id)));
-  $('b-pred')?.addEventListener('click', () => aprobar(sinPred.map(a => predDe(a)[0]).filter(Boolean).map(p => p.id)));
+  $('b-pred')?.addEventListener('click', () => aprobar(sinPred.map(a => predDe(a).find(p => p.estado === 'Por aprobar')).filter(Boolean).map(p => p.id)));
+  document.querySelectorAll('[data-op-alerta]').forEach(b => b.addEventListener('click', () => {
+    f.op = b.dataset.opAlerta; f.etapa = ''; f.canal = 'Predictivo'; f.franja = ''; f.estado = ''; pintar();
+  }));
   $('b-ajustes')?.addEventListener('click', guardarAjustes);
+  $('b-nueva')?.addEventListener('click', abrirNueva);
+  document.querySelectorAll('[data-vincular]').forEach(b => b.addEventListener('click', () => {
+    const tid = b.dataset.vincular, input = document.querySelector(`[data-id-camp="${CSS.escape(tid)}"]`);
+    vincular(tid, (input?.value || '').trim(), b);
+  }));
+  document.querySelectorAll('[data-id-camp]').forEach(i => i.addEventListener('keydown', e => {
+    if (e.key === 'Enter') document.querySelector(`[data-vincular="${CSS.escape(i.dataset.idCamp)}"]`)?.click();
+  }));
+  document.querySelectorAll('[data-otro-id]').forEach(b => b.addEventListener('click', () => { otroId.add(b.dataset.otroId); pintar(); }));
+  document.querySelectorAll('[data-releer]').forEach(b => b.addEventListener('click', () => vincular(b.dataset.releer, b.dataset.camp, b)));
+  document.querySelectorAll('[data-desvincular]').forEach(b => b.addEventListener('click', () => desvincular(b.dataset.desvincular, b.dataset.camp)));
+  pintarNueva();
   document.querySelectorAll('input.marca').forEach(c => c.addEventListener('change', () => {
     c.checked ? marcadas.add(c.dataset.marca) : marcadas.delete(c.dataset.marca);
     pintarBarra();
@@ -420,9 +542,201 @@ async function aprobarYa(ids) {
   }
 }
 
-async function cancelar(id) {
-  try { await enviar(`/api/ciclo/tarea/${id}/cancelar`); window.showToast?.('Tarea cancelada: vuelve a quedar por aprobar.', 'success'); await iniciar(false, true); }
+// Vincular: Omnic lee la campaña completa en EstaQ (~10 s) y la compara con la tarea.
+async function vincular(tid, campana, boton) {
+  if (!/^\d+$/.test(campana)) { window.showToast?.('Escribe el ID de la campaña de EstaQ (solo números).', 'warning'); return; }
+  if (boton) { boton.disabled = true; boton.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Leyendo EstaQ…'; }
+  try {
+    const d = await enviar('/api/ciclo/vincular', { tarea_id: tid, campana_id: campana });
+    const c = d.carga;
+    if (d.aviso) window.showToast?.(d.aviso, 'warning');
+    else window.showToast?.(`Campaña ${c.campana_id}: ${nf(c.clientes)} de ${nf(d.registros_tarea)} clientes de la tarea` +
+      (c.total > c.clientes ? ` · ${nf(c.total - c.clientes)} de otra base` : '') + '. La medición se actualiza en unos segundos.',
+      c.clientes >= d.registros_tarea * 0.98 ? 'success' : 'warning');
+    await iniciar(false, true);
+    setTimeout(() => medir(true), 25000);   // la evaluación se recalcula en el servidor (~20 s)
+  } catch (e) {
+    window.showToast?.(e.message, 'error');
+    if (boton) { boton.disabled = false; boton.textContent = 'Vincular'; }
+  }
+}
+
+async function desvincular(tid, campana) {
+  try { await enviar('/api/ciclo/desvincular', { tarea_id: tid, campana_id: campana }); window.showToast?.(`ID ${campana} quitado de la tarea.`, 'success'); await iniciar(false, true); }
   catch (e) { window.showToast?.(e.message, 'error'); }
+}
+
+async function cancelar(id) {
+  try { await enviar(`/api/ciclo/tarea/${id}/cancelar`); window.showToast?.('Tarea cancelada: sus clientes vuelven a quedar libres.', 'success'); await iniciar(false, true); }
+  catch (e) { window.showToast?.(e.message, 'error'); }
+}
+
+// ─── Nueva tarea (parte 2): etapa → operación → estrategia del banco → canal → día, franja y
+// registros → motivo. La base de la operación × etapa se lee una vez (/api/ciclo/nueva/base, ~10 s)
+// y lo que deja cada estrategia se suma aquí; al crear, el servidor arma la base real con las mismas
+// reglas y el mismo bloqueo del día que las propuestas.
+let nueva = { abierta: false };
+const CANALES_NUEVA = ['Predictivo', 'Audio', 'SMS'];
+
+function abrirNueva() {
+  nueva = { abierta: true, etapa: '', archivo: '', estr: '', ents: new Set(), canal: 'Predictivo',
+            fecha: datos.envio, franja: 'AM', registros: 2500, telefono: 'recomendado', motivo: '',
+            base: null, cargando: false, error: '', creando: false };
+  pintar();
+}
+
+async function leerBaseNueva() {
+  if (!nueva.etapa || !nueva.archivo) return;
+  const clave = nueva.etapa + '|' + nueva.archivo;
+  nueva.base = null; nueva.cargando = clave; nueva.error = '';
+  pintarNueva();
+  try {
+    const d = await cargar('/api/ciclo/nueva/base', { archivo: nueva.archivo, etapa: nueva.etapa });
+    if (nueva.cargando !== clave) return;   // cambió la elección mientras leía
+    nueva.base = d.filas;
+  } catch (e) { if (nueva.cargando === clave) nueva.error = e.message; }
+  if (nueva.cargando === clave) nueva.cargando = false;
+  pintarNueva();
+}
+
+// Cuántos clientes libres deja una estrategia (para la fecha y el canal elegidos).
+const cumple = (r, cond, ents) => cond === 'todos' ? true : cond === 'entidad' ? ents.has(r.ent)
+  : Array.isArray(cond) ? r.mc >= cond[1] && r.mc <= cond[2] : !!r[cond];
+function libresDe(estrId, ents = nueva.ents) {
+  if (!nueva.base) return null;
+  const e = (datos.banco[nueva.etapa] || []).find(x => x.id === estrId);
+  if (!e) return 0;
+  const col = (nueva.canal === 'SMS' ? 'cel_' : 'libre_') + (nueva.fecha === datos.hoy ? 'hoy' : 'envio');
+  return nueva.base.reduce((t, r) => t + ((nueva.etapa !== 'venta' || !!r.cal === (estrId === 'calentar'))
+    && cumple(r, e.cond, ents) ? Number(r[col]) || 0 : 0), 0);
+}
+function entidadesNueva() {
+  const col = (nueva.canal === 'SMS' ? 'cel_' : 'libre_') + (nueva.fecha === datos.hoy ? 'hoy' : 'envio');
+  const t = {};
+  (nueva.base || []).forEach(r => { if (nueva.etapa !== 'venta' || !r.cal) t[r.ent || '(sin entidad)'] = (t[r.ent || '(sin entidad)'] || 0) + (Number(r[col]) || 0); });
+  return Object.entries(t).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+}
+
+// Las reglas de tamaño (validadas con las campañas de 2026), como en el diseño.
+function chequeoNueva() {
+  const pedidos = Number(nueva.registros) || 0, tm = datos.tamanos, libres = nueva.estr ? libresDe(nueva.estr) : null;
+  const tope = datos.tope_manual[nueva.canal];
+  if (!pedidos) return { c: 'crit', t: 'Escribe cuántos registros.' };
+  if (pedidos > tope) return { c: 'crit', t: `${nueva.canal} no pasa de ${nf(tope)} registros.` };
+  if (libres === 0) return { c: 'crit', t: 'Con esa estrategia no queda ningún cliente libre.' };
+  // La regla de tamaño se mira sobre lo que de verdad saldría (si hay menos libres que los pedidos).
+  const n = libres !== null ? Math.min(pedidos, libres) : pedidos;
+  const corto = n < pedidos ? `Solo hay ${nf(libres)} clientes libres con esa estrategia: la tarea saldría con ${nf(n)}. ` : '';
+  let r;
+  if (nueva.canal === 'Predictivo') {
+    r = n < tm.pred_min || n > tm.pred_max ? { c: 'warn', t: `Fuera de la regla: el predictivo va entre ${nf(tm.pred_min)} y ${nf(tm.pred_max)}.` }
+      : n < tm.pred_ideal ? { c: 'warn', t: `Dentro de la regla, pero el ideal es ${nf(tm.pred_ideal)}–${nf(tm.pred_max)}.` }
+      : { c: 'ok', t: `${nf(n)} registros: tamaño ideal para predictivo.` };
+  } else if (nueva.canal === 'SMS') {
+    r = n < 20000 ? { c: 'warn', t: 'Dentro de la regla, aunque el ideal es 20.000–30.000 por envío.' } : { c: 'ok', t: `${nf(n)} SMS en un envío.` };
+  } else {
+    const partes = Math.ceil(n / tm.audio_campana), pos = Math.round(n * 0.097);
+    r = { c: 'ok', t: `${partes > 1 ? `Se carga en ${partes} campañas de hasta ${nf(tm.audio_campana)}. ` : ''}≈ ${nf(pos)} positivos esperados (9,7 %).` };
+  }
+  return corto ? { c: 'warn', t: corto + (r.c === 'ok' ? '' : r.t) } : r;
+}
+
+function pintarNueva() {
+  const box = $('nueva-box');
+  if (!box) return;
+  if (!nueva.abierta) { box.innerHTML = ''; return; }
+  const E = Object.fromEntries(datos.etapas);
+  const chipN = (campo, val, txt, extra = '') => `<button type="button" class="chip" data-n="${campo}" data-v="${esc(val)}" aria-pressed="${nueva[campo] === val}" ${extra}>${esc(txt)}</button>`;
+  const banco = datos.banco[nueva.etapa] || [];
+  const estrs = !nueva.etapa || !nueva.archivo ? '<p class="note">Elige la etapa y la operación.</p>'
+    : nueva.error ? `<p class="nota">${esc(nueva.error)}</p>`
+    : !nueva.base ? '<p class="note"><i class="fas fa-spinner fa-spin"></i> Contando los clientes libres de esa operación y etapa (≈ 10 s)…</p>'
+    : `<div class="estrs">${banco.map(e => {
+        const n = e.id === 'entidad' ? null : libresDe(e.id);
+        return `<button type="button" class="estr" data-estr="${e.id}" aria-pressed="${nueva.estr === e.id}" ${n === 0 ? 'disabled' : ''}>
+          <b>${esc(e.nombre)}</b><span class="note">${esc(e.detalle)}</span>
+          <span class="n">${n === null ? 'elige las entidades' : nf(n) + ' libres'}</span></button>`; }).join('')}</div>`;
+  const ents = nueva.estr === 'entidad' && nueva.base ? `<div class="paso"><span class="t">ENTIDADES · clientes libres de cada una</span>
+      <div class="ents">${entidadesNueva().map(([e, n]) => `<button type="button" class="chip" data-ent="${esc(e)}" aria-pressed="${nueva.ents.has(e)}">${esc(e)} · ${nf(n)}</button>`).join('')}</div>
+      <span class="note">${nueva.ents.size ? `${nueva.ents.size} elegida(s) · ${nf(libresDe('entidad'))} clientes libres` : 'Elige una o varias.'}</span></div>` : '';
+  const sinPred = nueva.estr === 'calentar';
+  const canales = CANALES_NUEVA.map(c => chipN('canal', c, c === 'Predictivo' && sinPred ? 'Predictivo · no aplica' : c, c === 'Predictivo' && sinPred ? 'disabled' : '')).join('');
+  const fechas = [...(datos.hoy_habil ? [[datos.hoy, `Hoy ${fecha(datos.hoy)}`]] : []), [datos.envio, `${DIA_SEM(datos.envio)} ${fecha(datos.envio)}`]];
+  const ch = chequeoNueva();
+  const listo = nueva.etapa && nueva.archivo && nueva.estr && (nueva.estr !== 'entidad' || nueva.ents.size) && ch.c !== 'crit'
+    && nueva.motivo.trim().length >= 5 && !nueva.creando;
+  box.innerHTML = `<div class="nueva">
+    <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><h4><i class="fas fa-plus"></i> Nueva tarea</h4>
+      <span class="note">Queda aprobada, con las mismas reglas que las propuestas: se mide, se carga y avisa igual.</span></div>
+    <div class="paso"><span class="t">1 · ETAPA</span><div class="chips">${datos.etapas.map(([e]) => e).filter(e => datos.banco[e]).map(e => chipN('etapa', e, E[e])).join('')}</div></div>
+    <div class="paso"><span class="t">2 · OPERACIÓN</span><div class="chips">${archivos().map(a => chipN('archivo', a, a)).join('')}</div></div>
+    <div class="paso"><span class="t">3 · ESTRATEGIA · banco del equipo para esta etapa</span>${estrs}</div>
+    ${ents}
+    <div class="paso"><span class="t">4 · CANAL</span><div class="chips">${canales}</div></div>
+    <div class="paso"><span class="t">5 · DÍA, FRANJA Y TAMAÑO</span><div class="campos">
+      <div class="chips">${fechas.map(([v, t]) => chipN('fecha', v, t)).join('')}</div>
+      <div class="chips">${chipN('franja', 'AM', FRANJA.AM)}${chipN('franja', 'PM', FRANJA.PM)}</div>
+      <label class="c">Registros<input type="number" min="1" id="n-registros" value="${esc(nueva.registros)}"></label>
+      <label class="c">Teléfono a marcar<select class="tel" id="n-tel">${datos.telefonos.map(([k, v]) => `<option value="${k}" ${nueva.telefono === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+    </div></div>
+    <div class="chequeo ${ch.c}" id="n-chequeo">${esc(ch.t)}</div>
+    <label class="c">Motivo (obligatorio: queda guardado con la tarea)<textarea id="n-motivo" maxlength="300" placeholder="Ej.: Comercial pidió apoyo en Banco de Bogotá esta tarde">${esc(nueva.motivo)}</textarea></label>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button type="button" class="btn btn-link btn-sm" id="n-cancelar">Cancelar</button>
+      <button type="button" class="btn btn-primary btn-sm" id="n-crear" ${listo ? '' : 'disabled'}>${nueva.creando ? '<i class="fas fa-spinner fa-spin"></i> Armando la base…' : 'Crear tarea'}</button>
+    </div></div>`;
+
+  box.querySelectorAll('[data-n]').forEach(b => b.addEventListener('click', () => {
+    const campo = b.dataset.n, antes = nueva[campo];
+    nueva[campo] = b.dataset.v;
+    if (campo === 'etapa' || campo === 'archivo') {
+      if (campo === 'etapa') { nueva.estr = ''; nueva.ents = new Set(); }
+      if (antes !== b.dataset.v) leerBaseNueva();
+    }
+    if (campo === 'fecha') nueva.franja = nueva.fecha === datos.hoy ? 'PM' : 'AM';
+    if (campo === 'canal') nueva.registros = { Predictivo: 2500, SMS: 25000, Audio: 10000 }[nueva.canal];
+    pintarNueva();
+  }));
+  box.querySelectorAll('[data-estr]').forEach(b => b.addEventListener('click', () => {
+    nueva.estr = b.dataset.estr;
+    if (nueva.estr === 'calentar' && nueva.canal === 'Predictivo') { nueva.canal = 'SMS'; nueva.registros = 25000; }
+    if (nueva.etapa === 'recaudo' && nueva.canal === 'Predictivo') { nueva.canal = 'SMS'; nueva.registros = 25000; }
+    pintarNueva();
+  }));
+  box.querySelectorAll('[data-ent]').forEach(b => b.addEventListener('click', () => {
+    nueva.ents.has(b.dataset.ent) ? nueva.ents.delete(b.dataset.ent) : nueva.ents.add(b.dataset.ent);
+    pintarNueva();
+  }));
+  // Registros y motivo no repintan todo (se perdería el cursor): solo el chequeo y el botón.
+  const refrescarChequeo = () => {
+    const c = chequeoNueva(), boton = $('n-crear');
+    $('n-chequeo').className = 'chequeo ' + c.c; $('n-chequeo').textContent = c.t;
+    boton.disabled = !(nueva.etapa && nueva.archivo && nueva.estr && (nueva.estr !== 'entidad' || nueva.ents.size)
+      && c.c !== 'crit' && nueva.motivo.trim().length >= 5 && !nueva.creando);
+  };
+  $('n-registros').addEventListener('input', e => { nueva.registros = e.target.value; refrescarChequeo(); });
+  $('n-motivo').addEventListener('input', e => { nueva.motivo = e.target.value; refrescarChequeo(); });
+  $('n-tel').addEventListener('change', e => { nueva.telefono = e.target.value; });
+  $('n-cancelar').addEventListener('click', () => { nueva = { abierta: false }; pintar(); });
+  $('n-crear').addEventListener('click', crearTarea);
+}
+
+async function crearTarea() {
+  nueva.creando = true;
+  pintarNueva();
+  try {
+    const d = await enviar('/api/ciclo/crear', { archivo: nueva.archivo, etapa: nueva.etapa, estrategia: nueva.estr,
+      entidades: [...nueva.ents], canal: nueva.canal, fecha: nueva.fecha, franja: nueva.franja,
+      registros: Number(nueva.registros), telefono: nueva.telefono, motivo: nueva.motivo });
+    const t = d.tarea;
+    window.showToast?.(`Tarea creada: ${t.nombre} · ${nf(t.registros)} registros${t.registros < d.pedidos ? ` (pediste ${nf(d.pedidos)}: no había más libres)` : ''}`, 'success');
+    nueva = { abierta: false };
+    await iniciar(false, true);
+  } catch (e) {
+    window.showToast?.(e.message, 'error');
+    nueva.creando = false;
+    pintarNueva();
+  }
 }
 
 async function guardarAjustes() {

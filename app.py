@@ -8338,6 +8338,50 @@ scheduler.add_job(
 )
 
 
+# ========== ESTADO DE CADA TELÉFONO (telefonos_estado.py) ==========
+# Una fila por cliente × teléfono (familia + marcados) con su estado: contacto, contesta, buzón,
+# no contesta, sin probar, desconectado (3 seguidos, vence a los 6 meses), equivocado, lista negra.
+# Se rehace cada día a las 05:30 (la familia se actualiza a la 01:00) y al arrancar si hoy no se hizo.
+
+def telefonos_estado_programado(solo_si_falta=False):
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import telefonos_estado as _te
+    client = get_bigquery_client()
+    try:
+        if solo_si_falta:
+            try:
+                t = client.get_table(_te.tabla())
+                if t.modified.astimezone(COLOMBIA_TZ).date() == datetime.now(COLOMBIA_TZ).date():
+                    return
+            except Exception:
+                pass   # no existe todavía: se crea
+        r = _te.actualizar(client)
+        log_task(f"📞 Estado de teléfonos actualizado en {r['segundos']} s ({r['gb']} GB): "
+                 + ", ".join(f"{e} {d['telefonos']:,}".replace(",", ".") for e, d in sorted(r["estados"].items())))
+    except Exception as e:
+        logger.exception(f"Estado de teléfonos: no se pudo actualizar: {e}")
+
+
+scheduler.add_job(
+    telefonos_estado_programado,
+    trigger=CronTrigger(hour=5, minute=30, timezone=COLOMBIA_TZ),
+    id="telefonos_estado_diario",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+scheduler.add_job(
+    telefonos_estado_programado,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=2)),
+    kwargs={"solo_si_falta": True},
+    id="telefonos_estado_arranque",
+    replace_existing=True,
+)
+
+
 # ========== SEGUIMIENTO DE TAREAS (Performance) ==========
 # Bases cargadas (TareaSeguimiento en app.db) medidas en BigQuery desde la
 # hora de carga: gestionados, efectivos, acuerdos, % contactabilidad y %
@@ -9152,6 +9196,15 @@ def _ciclo_no_contactados(hoy, refrescar=False):
     return _cb.no_contactados(client, hoy, salen)
 
 
+def _ciclo_tablero(hoy) -> dict:
+    """Banco que itera: veredicto de cada estrategia (ciclo_bq.tablero_estrategias) con la
+    evaluación que ya esté en memoria; la página no espera a medir (la mide aparte)."""
+    import ciclo_bq as _cb
+    import contacto as _ct
+    g = _ct._cache.get(("ciclo_evaluacion", hoy.isoformat()))
+    return _cb.tablero_estrategias(g[1] if g else {})
+
+
 def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     """(envío, propuestas de mañana, tarde de hoy, tareas en medición, filas de conteo). La tarde
     de hoy solo existe en la ventana de ciclo.ventana_tarde (11:30–17:00 de un día hábil)."""
@@ -9165,11 +9218,12 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     ajustes = _ciclo_ajustes(refrescar)
     abiertas = _cb.abiertas(client, hoy, refrescar)
     previas = [t for t in abiertas if t["fecha_envio"] < envio.isoformat()]
-    props = _ci.proponer(filas, envio, ajustes)
+    tablero = _ciclo_tablero(hoy)
+    props = _ci.proponer(filas, envio, ajustes, tablero)
     tarde = []
     if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
         nc = _ciclo_no_contactados(hoy, refrescar)
-        tarde = _ci.proponer_tarde(filas, hoy, ajustes, {a: len(v) for a, v in nc.items()})
+        tarde = _ci.proponer_tarde(filas, hoy, ajustes, {a: len(v) for a, v in nc.items()}, tablero)
     aprobadas = {t["propuesta_id"]: t for t in abiertas if t["fecha_envio"] in (envio.isoformat(), hoy.isoformat())}
     for p in props + tarde:
         t = aprobadas.get(p["id"])
@@ -9179,7 +9233,18 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
             # Lo que se guardó al aprobar, no la propuesta recalculada (que ya solo ve lo que quedó libre).
             p.update(tarea_id=t["id"], registros=t["registros"], aprobada_por=t["usuario"] or "", telefono=t["telefono"],
                      nombre=t["nombre"], etapas=[e for e in t["etapas"] if e], estrategia=t["estrategia"] or "",
-                     nota="", disponible=t["registros"])
+                     nota="", disponible=t["registros"],
+                     toma=_cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {}) if t["fecha_envio"] == envio.isoformat() else {})
+    # Nueva tarea (manual) del día de envío: no sale de proponer, se agrega tal como se guardó.
+    for t in abiertas:
+        if t["origen"] == "manual" and t["fecha_envio"] == envio.isoformat():
+            props.append({"id": t["propuesta_id"], "fecha": t["fecha_envio"], "franja": t["franja"], "aprobable": False,
+                          "archivo": t["archivo"], "grupo": t["grupo"], "tipo": "manual", "etapas": [e for e in t["etapas"] if e],
+                          "canal": t["canal"], "registros": t["registros"], "disponible": t["registros"],
+                          "estrategia": t["estrategia"] or "", "nota": "", "motivo": t["motivo"], "telefonos": {},
+                          "nombre": t["nombre"], "estado": "Aprobada", "tarea_id": t["id"], "aprobada_por": t["usuario"] or "",
+                          "telefono": t["telefono"], "origen": "manual",
+                          "toma": _cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {})})
     return envio, props, tarde, previas, filas
 
 
@@ -9251,7 +9316,11 @@ def ciclo_datos():
         "tarde": tarde, "ventana_tarde": _ci.ventana_tarde(ahora), "bloques": _ci.BLOQUES,
         "hora_tarde": _ci.HORA_TARDE.strftime("%H:%M"), "fin_tarde": _ci.FIN_TARDE.strftime("%H:%M"),
         "telefonos": list(_ci.TELEFONOS.items()),
-        "en_medicion": previas, "resumen": _ci.resumen_etapas(filas),
+        "banco": {e: [{"id": i, "nombre": n, "detalle": d, "cond": list(c) if isinstance(c, tuple) else c}
+                      for i, n, d, c in lista] for e, lista in _ci.BANCO.items()},
+        "tope_manual": _ci.TOPE_MANUAL, "hoy_habil": _ci.dia_habil(ahora.date()),
+        "en_medicion": previas, "resumen": _ci.resumen_etapas(filas), "journey": _ci.journey(props, filas),
+        "journey_reglas": {"canales": list(_ci.CANALES), "si": _ci.JOURNEY, "no": _ci.NO_VA},
         "ajustes": _ciclo_ajustes(),
         "tamanos": {"pred_min": _ci.PRED_MIN, "pred_ideal": _ci.PRED_IDEAL, "pred_max": _ci.PRED_MAX,
                     "sms_max": _ci.SMS_MAX, "audio_campana": _ci.AUDIO_CAMPANA},
@@ -9271,7 +9340,9 @@ def ciclo_evaluacion():
     except Exception as e:
         logger.exception("Ciclo de clientes: error midiendo tareas")
         return jsonify({"error": f"No se pudo medir en BigQuery: {e}"}), 500
-    return jsonify({"tareas": tareas})
+    import ciclo as _ci
+    return jsonify({"tareas": tareas, "tablero": _cb.tablero_estrategias(tareas),
+                    "min_marcados": _ci.MIN_MARCADOS_PRUEBA})
 
 
 @app.route("/api/ciclo/aprobar", methods=["POST"])
@@ -9329,6 +9400,129 @@ def ciclo_aprobar():
     return jsonify({"aprobadas": hechas, "vacias": vacias})
 
 
+@app.route("/api/ciclo/nueva/base")
+def ciclo_nueva_base():
+    """Nueva tarea: clientes de una operación × etapa agrupados por lo que mira el banco
+    (ciclo.base_manual, ~8 GB, ~10 s), en caché 5 min. La página suma lo de cada estrategia."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    import contacto as _ct
+    archivo, etapa = request.args.get("archivo", ""), request.args.get("etapa", "")
+    if etapa not in _ci.BANCO or not archivo:
+        return jsonify({"error": "Falta la operación o la etapa."}), 400
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    client = get_bigquery_client()
+    try:
+        filas = _ct._guardado(("ciclo_nueva", hoy.isoformat(), archivo, etapa), 300,
+                              lambda: _ci.base_manual(client, hoy, archivo, etapa, _cb.sql_abiertos()),
+                              request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Ciclo de clientes: error leyendo la base de Nueva tarea")
+        return jsonify({"error": f"No se pudo leer BigQuery: {e}"}), 500
+    return jsonify({"filas": filas, "hoy": hoy.isoformat(), "envio": _ci.fecha_envio(hoy).isoformat()})
+
+
+@app.route("/api/ciclo/crear", methods=["POST"])
+def ciclo_crear():
+    """Nueva tarea (parte 2): {archivo, etapa, estrategia, entidades, canal, fecha, franja, registros,
+    telefono, motivo}. Arma la base con la estrategia del banco (mismas reglas y mismo bloqueo del
+    día que las propuestas) y la guarda como tarea aprobada con origen manual y su motivo."""
+    import uuid as _uuid
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    datos = request.get_json(silent=True) or {}
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    usuario = registro_logs.usuario_sesion()
+    telefono = str(datos.get("telefono") or "recomendado")
+    if telefono not in _ci.TELEFONOS:
+        telefono = "recomendado"
+    t0 = time.time()
+    with _CICLO_APROBAR:
+        try:
+            client = get_bigquery_client()
+            _cb.abiertas(client, hoy, refrescar=True)
+            _, _, _, _, filas = _ciclo_propuestas(hoy, ahora=ahora)
+            grupo_de = {f["archivo"]: f["grupo"] for f in filas}
+            try:
+                p = _ci.tarea_manual(datos, hoy, grupo_de, _uuid.uuid4().hex[:8])
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
+            p["nombre"] = _ci.nombre_tarea(p)
+            bases = _ci.armar(client, hoy, [p], _cb.sql_abiertos(), {p["id"]: telefono})
+            df = bases.get(p["id"])
+            if df is None or df.empty:
+                return jsonify({"error": "Con esa estrategia no quedan clientes libres con ese teléfono."}), 409
+            nueva = {"propuesta_id": p["id"], "fecha_envio": datetime.strptime(p["fecha"], "%Y-%m-%d").date(),
+                     "franja": p["franja"], "usuario": usuario, "nombre": p["nombre"], "archivo": p["archivo"],
+                     "grupo": p["grupo"], "etapas": p["etapas"], "estrategia": p["estrategia"], "canal": p["canal"],
+                     "telefono": telefono, "origen": "manual", "motivo": p["motivo"]}
+            hecha = _cb.guardar(client, [nueva], {p["id"]: df})[0]
+            _ciclo_olvidar_conteos(hoy)
+        except Exception as e:
+            logger.exception("Ciclo de clientes: error creando una tarea")
+            return jsonify({"error": f"No se pudo armar o guardar la base en BigQuery: {e}"}), 500
+    log_task(f"🔁 Ciclo de clientes: tarea manual {hecha['nombre']} ({hecha['registros']} registros, "
+             f"pedidos {p['registros']}) por {usuario or 'sin sesión'} · {time.time() - t0:.0f} s")
+    return jsonify({"tarea": hecha, "pedidos": p["registros"]})
+
+
+@app.route("/api/ciclo/vincular", methods=["POST"])
+def ciclo_vincular():
+    """{tarea_id, campana_id}: quien cargó la tarea en EstaQ pone el ID de la campaña. Omnic lee una
+    vez la base completa de esa campaña en EstaQ (solo lectura, "Ver Teléfonos", ~10 s) y la compara
+    con la tarea: cuántos clientes de la tarea quedaron cargados y cuántos son de otra base. Desde
+    ahí la evaluación sigue la campaña por su ID. Lo pueden hacer Admin y Analítica."""
+    import ciclo_bq as _cb
+    from modo_prueba import es_copia_prueba
+    from services.estaq_service import EstaqClient
+    datos = request.get_json(silent=True) or {}
+    campana_id = re.sub(r"\D", "", str(datos.get("campana_id") or ""))
+    if not campana_id or len(campana_id) > 12:
+        return jsonify({"error": "Escribe el ID de la campaña de EstaQ (solo números)."}), 400
+    client = get_bigquery_client()
+    t = _cb.tarea(client, str(datos.get("tarea_id") or ""))
+    if t is None or t["estado"] != "aprobada":
+        return jsonify({"error": "La tarea no existe o está cancelada."}), 404
+    registros, aviso = None, ""
+    if es_copia_prueba():
+        aviso = "Copia de prueba: no se lee EstaQ; el ID quedó guardado sin leer."
+    elif not _ESTAQ_EN_USO.acquire(timeout=90):
+        aviso = "EstaQ está ocupado con una carga: el ID quedó guardado; usa «Leer otra vez» en un momento."
+    else:
+        try:
+            registros = EstaqClient().registros_campana(campana_id)
+        except Exception as e:
+            logger.exception(f"Ciclo de clientes: no se pudo leer la campaña {campana_id} en EstaQ")
+            aviso = f"No se pudo leer la campaña en EstaQ ({e}): el ID quedó guardado sin leer."
+        finally:
+            _ESTAQ_EN_USO.release()
+        if registros == []:
+            registros, aviso = None, ("EstaQ no muestra registros en esa campaña (¿el ID es correcto o la base "
+                                      "todavía está subiendo?). Quedó guardado sin leer.")
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    usuario = registro_logs.usuario_sesion()
+    carga = _cb.vincular(client, hoy, t, campana_id, usuario, registros)
+    _ciclo_olvidar_conteos(hoy)   # la evaluación cambia: la campaña ya es de la tarea
+    log_task(f"🔁 Ciclo de clientes: campaña {campana_id} vinculada a {t['nombre']} por {usuario or 'sin sesión'}"
+             + (f" · {carga['clientes']} de {t['registros']} clientes de la tarea, {carga['total']} en la campaña"
+                if carga["clientes"] is not None else " · sin leer EstaQ"))
+    return jsonify({"carga": carga, "aviso": aviso, "registros_tarea": t["registros"]})
+
+
+@app.route("/api/ciclo/desvincular", methods=["POST"])
+def ciclo_desvincular():
+    import ciclo_bq as _cb
+    datos = request.get_json(silent=True) or {}
+    tarea_id, campana_id = str(datos.get("tarea_id") or ""), str(datos.get("campana_id") or "")
+    if not tarea_id or not campana_id:
+        return jsonify({"error": "Falta la tarea o la campaña."}), 400
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    _cb.desvincular(get_bigquery_client(), hoy, tarea_id, campana_id)
+    _ciclo_olvidar_conteos(hoy)
+    return jsonify({"ok": True})
+
+
 @app.route("/api/ciclo/tarea/<tarea_id>/excel")
 def ciclo_tarea_excel(tarea_id):
     import ciclo as _ci
@@ -9381,7 +9575,7 @@ def ciclo_guardar_ajustes():
     datos = request.get_json(silent=True) or {}
     reglas = {"meta_venta": (float, 0, 100), "calentar_impactos": (int, 1, 20),
               "calentar_dias": (int, 1, 90), "capacidad_pred": (int, 1, 10),
-              "capacidad_tarde": (int, 0, 10)}
+              "capacidad_tarde": (int, 0, 10), "prueba_pct": (int, 0, 50), "pruebas_por_tarea": (int, 0, 3)}
     actuales = _ciclo_ajustes(refrescar=True)
     cambios = {}
     for clave, (tipo, minimo, maximo) in reglas.items():
