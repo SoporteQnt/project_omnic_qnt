@@ -522,8 +522,12 @@ def registrar_carga(client, hoy: date, campana_id, nombre: str, cargado_por: str
     del_dia = {(tid, fr): clis for (fe, tid, fr), clis in _clientes_por_cargar(client, hoy).items() if fe == dia}
     tid, n = tarea_de_campana({t: c for (t, _), c in del_dia.items()}, clientes,
                               {t for (t, fr) in del_dia if fr == franja})
-    if not tid or str(campana_id) in {c["campana_id"] for c in cargas(client, hoy).get(tid, [])}:
-        return tid or ""
+    if not tid:
+        return ""
+    # Una campaña es de UNA sola tarea: si ya quedó registrada (al cargarla desde Omnic, por su ID o
+    # por otra copia de Omnic), no se le pega a otra (la PM sale de la AM y comparte sus clientes).
+    if str(campana_id) in {c["campana_id"] for cs in cargas(client, hoy, refrescar=True).values() for c in cs}:
+        return tid
     df = pd.DataFrame([{"tarea_id": tid, "campana_id": str(campana_id), "nombre": (nombre or "")[:200],
                         "cargado_por": cargado_por or "", "origen": origen, "cuando": _ahora(),
                         "clientes": n, "total": len({c for c in clientes if c})}])
