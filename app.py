@@ -9353,8 +9353,13 @@ def ciclo_evaluacion():
         logger.exception("Ciclo de clientes: error midiendo tareas")
         return jsonify({"error": f"No se pudo medir en BigQuery: {e}"}), 500
     import ciclo as _ci
-    return jsonify({"tareas": tareas, "tablero": _cb.tablero_estrategias(tareas),
-                    "min_marcados": _ci.MIN_MARCADOS_PRUEBA})
+    try:   # qué se está probando en las tareas de hoy y del día de envío (aún sin resultados)
+        en_curso = _cb.estrategias_en_curso(get_bigquery_client(), hoy)
+    except Exception:
+        logger.exception("Ciclo de clientes: no se pudo leer las estrategias en curso")
+        en_curso = []
+    return jsonify({"tareas": tareas, "tablero": _cb.tablero_estrategias(tareas), "en_curso": en_curso,
+                    "min_marcados": _ci.MIN_MARCADOS_PRUEBA, "z": _ci.Z_SIGNIFICATIVO})
 
 
 @app.route("/api/ciclo/aprobar", methods=["POST"])

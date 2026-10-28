@@ -106,6 +106,18 @@
 .ct .filtros label { display: grid; gap: 3px; font-size: 11.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .03em; }
 .ct .filtros select { height: 34px; min-width: 150px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 8px; font: inherit; font-size: 13px; font-weight: 500; color: var(--ink); }
 .ct td.carga { min-width: 220px; white-space: normal; }
+/* Qué funciona: una tarjeta por prueba. */
+.ct .banco-resumen { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13.5px; color: var(--ink-2); margin: 0 0 8px; }
+.ct .banco-resumen b { font-size: 20px; color: var(--ink); margin-right: 4px; }
+.ct .banco-etapa { margin: 16px 0 0; }
+.ct .banco-etapa h4 { margin: 0 0 2px; font-size: 15px; }
+.ct .pruebas { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin-top: 8px; }
+.ct .prueba { border: 1px solid var(--line); border-left: 4px solid var(--warning-fg); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 6px; align-content: start; background: var(--surface); }
+.ct .prueba.gana { border-left-color: var(--good); } .ct .prueba.pierde { border-left-color: var(--critical); } .ct .prueba.igual { border-left-color: var(--line); }
+.ct .prueba-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.ct .prueba-frase { font-size: 13.5px; color: var(--ink); }
+.ct .avance { height: 8px; border-radius: 999px; background: var(--surface-2, #F2F4F7); overflow: hidden; }
+.ct .avance span { display: block; height: 100%; background: var(--warning-fg); }
 /* Lista de propuestas por operación: una tarjeta plegable por operación, adentro por día y franja. */
 .ct .ops-barra { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 8px; font-size: 12.5px; color: var(--ink-2); }
 .ct details.op { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 8px; background: var(--surface); }
@@ -161,11 +173,11 @@ async function iniciar(refrescar = false, silencioso = false) {
 }
 
 // Evaluación de las tareas en medición (consulta aparte, ~10 s): se pinta cuando llega.
-let evaluacion = null, tablero = null, minMarcados = 300;
+let evaluacion = null, tablero = null, minMarcados = 300, enCurso = [];
 async function medir(refrescar = false) {
   try {
     const d = await cargar('/api/ciclo/evaluacion', {}, refrescar);
-    evaluacion = d.tareas; tablero = d.tablero || {}; minMarcados = d.min_marcados || minMarcados;
+    evaluacion = d.tareas; tablero = d.tablero || {}; minMarcados = d.min_marcados || minMarcados; enCurso = d.en_curso || [];
   } catch (e) { evaluacion = {}; tablero = {}; window.showToast?.('No se pudo medir las tareas: ' + e.message, 'warning'); }
   pintar();
 }
@@ -484,24 +496,55 @@ function pintar() {
   // Banco que itera: cada estrategia probada dentro de las bases contra la principal de su etapa.
   const NOMBRE_ESTR = { principal: 'Principal (orden del ciclo)' };
   Object.values(datos.banco).forEach(l => l.forEach(e => { NOMBRE_ESTR[e.id] = e.nombre; }));
-  const VEREDICTO = { control: ['', 'Control'], gana: ['good', 'Gana · va primero en la principal'], pierde: ['crit', 'Pierde · no se prueba más'],
-                      igual: ['', 'Igual · no se prueba más'], faltan: ['warn', 'En prueba'] };
+  // Se lee solo (jcdelgadillo 28/10/2026: «no entiendo la pestaña»): una tarjeta por prueba con dónde va,
+  // cuánto le falta para decidir y el resultado en una frase contra el orden normal; sin z ni «× principal».
+  const DETALLE_ESTR = {};
+  Object.values(datos.banco).forEach(l => l.forEach(e => { DETALLE_ESTR[e.id] = e.detalle; }));
   const pctTxt = x => x === null || x === undefined ? '—' : nf(x, 2) + ' %';
-  const etapasTab = tablero ? datos.etapas.map(([e]) => e).filter(e => (tablero[e] || []).length) : [];
-  const bancoHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-flask"></i> Qué está funcionando · banco de estrategias</h3>
-      <p class="sub">Cada predictivo AM lleva el ${nf(datos.ajustes.prueba_pct)} % de su base repartido entre estrategias del banco que aún no tienen evidencia, intercaladas
-        con la principal (así el marcador las alcanza aunque no termine). Cada cliente va etiquetado en la columna Estrategia del Excel. Contacto = de la tarea
-        (en su campaña y ese día) sobre marcados, contra la principal de la misma etapa; el veredicto pide al menos ${nf(minMarcados)} marcados y
-        una diferencia que no sea azar (95 %). Últimos 14 días.</p></div>
-    ${tablero === null ? '<p class="note">Midiendo…</p>' : !etapasTab.length ? '<p class="note">Todavía no hay tareas con clientes etiquetados: empiezan con las próximas que se aprueben.</p>'
-    : etapasTab.map(e => `<h4 style="font-size:14px;margin:12px 0 6px">${esc(Object.fromEntries(datos.etapas)[e])}</h4>
-      <div class="tbl-wrap"><table><thead><tr><th class="izq">Estrategia</th><th>Tareas</th><th>Marcados</th><th>Contactados</th><th>% contacto</th>
-        <th>× principal</th><th>Acuerdos<div class="note">por 100 contactados</div></th><th class="izq">Veredicto</th></tr></thead>
-      <tbody>${tablero[e].map(x => { const [c, t] = VEREDICTO[x.veredicto] || ['', x.veredicto];
-        return `<tr><td class="izq">${esc(NOMBRE_ESTR[x.estrategia] || x.estrategia)}</td><td>${nf(x.tareas)}</td><td>${nf(x.marcados)}</td><td>${nf(x.contactados)}</td>
-          <td>${pctTxt(x.pct)}</td><td>${x.lift === null || x.lift === undefined ? '—' : nf(x.lift, 2) + ' ×'}</td>
-          <td>${nf(x.acuerdos)}${x.acuerdos_100 !== null && x.acuerdos_100 !== undefined ? ` <span class="note">(${nf(x.acuerdos_100, 1)})</span>` : ''}</td>
-          <td class="izq">${t ? `<span class="pill ${c}">${t}</span>` : ''}${x.veredicto === 'faltan' && x.faltan ? `<div class="note">faltan ${nf(x.faltan)} marcados</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`).join('')}
+  const ESTADO_PRUEBA = { gana: ['good', 'Ganó'], pierde: ['crit', 'Perdió'], igual: ['', 'Igual'], faltan: ['warn', 'En prueba'] };
+  const diaDe = d => d === datos.hoy ? 'hoy' : `el ${DIA_SEM(d)} ${fecha(d)}`;
+  const resultado = (x, ctl, etapaTxt, desde) => {
+    const vs = ctl && ctl.marcados ? ` contra ${pctTxt(ctl.pct)} del orden normal` : '';
+    if (!x || !x.marcados) return desde ? `Empieza a medirse ${diaDe(desde)}, cuando el marcador llame a esos clientes.` : 'Todavía sin marcados.';
+    if (x.veredicto === 'gana') return `Contacta ${nf(x.lift, 1)} veces lo del orden normal (${pctTxt(x.pct)}${vs}). Desde ya va primero en las bases de ${etapaTxt}.`;
+    if (x.veredicto === 'pierde') return `Contacta menos que el orden normal (${pctTxt(x.pct)}${vs}). Se deja de probar.`;
+    if (x.veredicto === 'igual') return `Con ${nf(x.marcados)} marcados contacta igual que el orden normal (${pctTxt(x.pct)}${vs}). Se deja de probar.`;
+    const falta = x.faltan ? `faltan ${nf(x.faltan)} marcados para decidir` : ctl && ctl.marcados < minMarcados ? 'falta medir más el orden normal'
+      : 'la diferencia todavía puede ser azar';
+    return `Lleva ${nf(x.marcados)} marcados: ${falta}. Por ahora ${pctTxt(x.pct)} de contacto${vs}.`;
+  };
+  const etapasBanco = datos.etapas.map(([e, txt]) => {
+    const filas = (tablero || {})[e] || [], ctl = filas.find(x => x.estrategia === 'principal');
+    const curso = enCurso.filter(r => r.etapa === e && r.estrategia && r.estrategia !== 'principal');
+    const ids = [...new Set([...filas.filter(x => x.estrategia !== 'principal').map(x => x.estrategia), ...curso.map(r => r.estrategia)])];
+    return { e, txt, ctl, pruebas: ids.map(id => {
+      const x = filas.find(y => y.estrategia === id), donde = curso.filter(r => r.estrategia === id);
+      const porOp = Object.entries(donde.reduce((t, r) => ({ ...t, [r.archivo]: (t[r.archivo] || 0) + r.clientes }), {}));
+      const desde = donde.map(r => r.fecha).sort()[0];
+      return { id, x, porOp, desde, estado: (x && x.marcados ? x.veredicto : 'faltan') };
+    }).sort((p, q) => ['gana', 'faltan', 'igual', 'pierde'].indexOf(p.estado) - ['gana', 'faltan', 'igual', 'pierde'].indexOf(q.estado)) };
+  }).filter(g => g.pruebas.length);
+  const cuenta = k => etapasBanco.reduce((t, g) => t + g.pruebas.filter(p => p.estado === k).length, 0);
+  const tarjetaPrueba = (p, g) => {
+    const [c, t] = ESTADO_PRUEBA[p.estado] || ['', p.estado], m = p.x ? p.x.marcados : 0;
+    return `<div class="prueba ${p.estado}"><div class="prueba-head"><b>${esc(NOMBRE_ESTR[p.id] || p.id)}</b><span class="pill ${c}">${t}</span></div>
+      ${DETALLE_ESTR[p.id] ? `<div class="note">${esc(DETALLE_ESTR[p.id])}</div>` : ''}
+      <div class="prueba-frase">${resultado(p.x, g.ctl, g.txt, p.desde)}</div>
+      ${p.estado === 'faltan' ? `<div class="avance" title="${nf(m)} de ${nf(minMarcados)} marcados"><span style="width:${Math.min(100, 100 * m / minMarcados)}%"></span></div>` : ''}
+      ${p.x && p.x.contactados ? `<div class="note">${nf(p.x.contactados)} contactados · ${nf(p.x.acuerdos)} acuerdos (${nf(p.x.acuerdos_100 || 0, 1)} por 100 contactados)</div>` : ''}
+      ${p.porOp.length ? `<div class="note">Va ${diaDe(p.desde)} en: ${p.porOp.map(([a, n]) => `${esc(a)} ${nf(n)}`).join(' · ')}</div>` : ''}</div>`;
+  };
+  const bancoHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-flask"></i> Qué funciona · pruebas dentro de las bases</h3>
+      <p class="sub">Cada predictivo AM separa el ${nf(datos.ajustes.prueba_pct)} % de su base para probar otra forma de elegir a quién llamar primero;
+        el resto va con el <b>orden normal</b> del Ciclo. Se compara el contacto de las dos. Con ${nf(minMarcados)} marcados o más y una diferencia que no sea azar,
+        la que gana pasa a ir primero en todas las bases de esa etapa y la que pierde se deja de probar. Cuenta lo de los últimos 14 días.</p></div>
+    ${tablero === null ? '<p class="note">Midiendo…</p>' : !etapasBanco.length
+      ? '<p class="note">Todavía no hay pruebas: empiezan con los próximos predictivos AM que se aprueben (el % se cambia en Ajustes).</p>'
+      : `<div class="banco-resumen"><span><b>${nf(cuenta('faltan'))}</b> en prueba</span><span><b>${nf(cuenta('gana'))}</b> ganaron</span>
+          <span><b>${nf(cuenta('pierde') + cuenta('igual'))}</b> descartadas</span></div>
+        ${etapasBanco.map(g => `<div class="banco-etapa"><h4>${esc(g.txt)}</h4>
+          <p class="note">Orden normal: ${g.ctl && g.ctl.marcados ? `${pctTxt(g.ctl.pct)} de contacto (${nf(g.ctl.contactados)} de ${nf(g.ctl.marcados)} marcados)` : 'sin medir todavía'}</p>
+          <div class="pruebas">${g.pruebas.map(p => tarjetaPrueba(p, g)).join('')}</div></div>`).join('')}`}
   </div>`;
 
   const a = datos.ajustes, tm = datos.tamanos;

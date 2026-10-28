@@ -180,6 +180,22 @@ WHERE t.estado = 'aprobada' AND t.fecha_envio = @f AND c.fecha_envio = @f GROUP 
     return _memo(("etapas_tareas", envio.isoformat()), leer, refrescar)
 
 
+def estrategias_en_curso(client, hoy: date, refrescar=False) -> list:
+    """Banco que itera: qué estrategias llevan las tareas aprobadas de hoy en adelante (columna
+    Estrategia de su base), para mostrar qué se está probando antes de que haya resultados.
+    [{fecha, archivo, etapa, estrategia, clientes}] (memoria 30 s)."""
+    def leer():
+        asegurar(client)
+        etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+        sql = f"""SELECT CAST(c.fecha_envio AS STRING) AS fecha, t.archivo, c.Etapa, IFNULL(c.Estrategia, '') AS estrategia, COUNT(*) AS n
+FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
+WHERE t.estado = 'aprobada' AND c.fecha_envio >= @hoy AND t.fecha_envio >= @hoy GROUP BY 1, 2, 3, 4"""
+        return [{"fecha": r["fecha"], "archivo": r["archivo"], "etapa": etapa_de.get(r["Etapa"], r["Etapa"]),
+                 "estrategia": r["estrategia"], "clientes": int(r["n"])}
+                for r in _consulta(client, sql, [bigquery.ScalarQueryParameter("hoy", "DATE", hoy)])]
+    return _memo(("estrategias_en_curso", hoy.isoformat()), leer, refrescar)
+
+
 def sql_abiertos() -> str:
     """CTEs para ciclo.conteos / ciclo.armar (van tras las de ciclo._sql_base; parámetro @hoy) que
     terminan en 'abiertos' (cli, pm_hoy, hasta) = clientes en tareas aprobadas de hoy o de días
