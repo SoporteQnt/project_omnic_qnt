@@ -514,21 +514,33 @@ function pintar() {
   // ── Qué funciona: el mismo calendario en gris; verde claro = contactó más que el promedio de su canal
   // y etapa (14 días), verde fuerte = además cumplió la meta de acuerdos a los 7 días (jcdelgadillo 28/10/2026).
   const tipoDe = x => `${x.canal}|${(x.etapas || [])[0] || ''}`, prom = {};
-  aprobadas.forEach(x => { const v = evaluacion && evaluacion[x.id]; if (!v || !v.marcados) return;
-    const k = tipoDe(x); prom[k] = prom[k] || { c: 0, m: 0 }; prom[k].c += v.contactados_tarea; prom[k].m += v.marcados; });
-  const pctDe = v => v && v.marcados ? 100 * v.contactados_tarea / v.marcados : null;
+  // Números de cada tarea (jcdelgadillo 28/10/2026: «lo que hizo 175721 es lo que debería ver»): si tiene campaña
+  // vinculada, lo que hizo la campaña completa con todos sus registros (c_*, aunque la base haya quedado mezclada);
+  // si no, lo de los clientes de la tarea que se encontraron en el marcador.
+  const medDe = id => {
+    const v = (evaluacion && evaluacion[id]) || null;
+    if (!v) return null;
+    if (v.c_registros) return { campana: true, marcados: v.c_marcados, positivos: v.c_positivos, contactados: v.c_contactados,
+      localizados: v.c_localizados, acuerdos: v.c_acuerdos, valor: v.c_valor_acuerdos, pagaron: v.c_pagaron, recaudo: v.c_recaudo,
+      otra_base: v.c_otra_base, tarea: v };
+    return { campana: false, marcados: v.marcados, positivos: v.positivos, contactados: v.contactados_tarea, localizados: v.localizados_tarea,
+      acuerdos: v.acuerdos_tarea, valor: v.valor_acuerdos_tarea, pagaron: v.pagaron_tarea, recaudo: v.recaudo_tarea, otra_base: 0, tarea: v };
+  };
+  aprobadas.forEach(x => { const v = medDe(x.id); if (!v || !v.marcados) return;
+    const k = tipoDe(x); prom[k] = prom[k] || { c: 0, m: 0 }; prom[k].c += v.contactados; prom[k].m += v.marcados; });
+  const pctDe = v => v && v.marcados ? 100 * v.contactados / v.marcados : null;
   const promDe = x => { const p = prom[tipoDe(x)]; return p && p.m ? 100 * p.c / p.m : null; };
   const diasDe = x => Math.round((new Date(datos.hoy) - new Date(x.fecha_envio)) / 864e5) + 1;
   const resultadoDe = x => {
-    const v = evaluacion && evaluacion[x.id], pct = pctDe(v), pr = promDe(x);
+    const v = medDe(x.id), pct = pctDe(v), pr = promDe(x);
     if (!v || !v.marcados || v.marcados < MIN_MARCADOS_FICHA || pct === null || pr === null) return 'gris';
     if (pct <= pr) return 'gris';
-    return diasDe(x) >= 7 && v.acuerdos_tarea > 0 && v.acuerdos_tarea >= v.contactados_tarea * meta / 100 ? 'fuerte' : 'claro';
+    return diasDe(x) >= 7 && v.acuerdos > 0 && v.acuerdos >= v.contactados * meta / 100 ? 'fuerte' : 'claro';
   };
   const fichaFunciona = x => {
-    const v = evaluacion && evaluacion[x.id], pct = pctDe(v), r = x.fecha_envio > datos.hoy ? 'futura' : resultadoDe(x);
+    const v = medDe(x.id), pct = pctDe(v), r = x.fecha_envio > datos.hoy ? 'futura' : resultadoDe(x);
     const sub = x.fecha_envio > datos.hoy ? 'se mide ese día' : evaluacion === null ? 'midiendo…' : pct === null ? 'sin marcados'
-      : `${nf(pct, 2)} % contacto · ${nf(v.acuerdos_tarea)} acuerdo(s)`;
+      : `${nf(pct, 2)} % contacto · ${nf(v.acuerdos)} acuerdo(s)`;
     return `<button class="ev ${r}" data-tarea="${esc(x.id)}" data-vista="funciona" title="${esc(x.nombre)}">
       <span class="ev-t">${esc(x.archivo)} · ${esc(x.canal)}</span><span class="ev-s">${sub}</span></button>`;
   };
@@ -653,7 +665,7 @@ function pintar() {
   const modalHTML = (() => {
     const x = modal && tareaDe(modal.tid);
     if (!x) return '';
-    const v = (evaluacion && evaluacion[x.id]) || {}, pct = pctDe(v), pr = promDe(x), le = leidasDe(x.id);
+    const v = (evaluacion && evaluacion[x.id]) || {}, m = medDe(x.id) || {}, pct = pctDe(m), pr = promDe(x), le = leidasDe(x.id);
     const cifra = (n, txt, sub = '') => `<div class="cifra"><b>${n}</b><span>${txt}</span>${sub ? `<small>${sub}</small>` : ''}</div>`;
     const estrs = (v.por_estrategia || []).filter(y => y.clientes);
     const estrategia = `<div class="bloque"><h5>1 · Estrategia</h5>
@@ -663,20 +675,23 @@ function pintar() {
       ${estrs.length === 1 && DETALLE_ESTR[estrs[0].estrategia] ? `<p class="note">${esc(DETALLE_ESTR[estrs[0].estrategia])}</p>` : ''}</div>`;
     const volumen = `<div class="bloque"><h5>2 · Base</h5><div class="cifras">
       ${cifra(nf(x.registros), 'registros de la tarea')}
-      ${cifra(le.length ? nf(le.reduce((s, c) => s + c.clientes, 0)) : v.cargados ? nf(v.cargados) : '—', le.length ? 'cargados en EstaQ' : 'en el marcador')}
-      ${x.canal !== 'SMS' ? cifra(v.marcados !== undefined ? nf(v.marcados) : '—', 'marcados de la tarea') : ''}
-      ${v.positivos ? cifra(nf(v.positivos), 'positivos IVR') : ''}</div></div>`;
+      ${le.length ? cifra(nf(le.reduce((s, c) => s + (c.total || 0), 0)), 'cargados en EstaQ', `de la tarea ${nf(le.reduce((s, c) => s + c.clientes, 0))}`)
+        : cifra(v.cargados ? nf(v.cargados) : '—', 'en el marcador')}
+      ${x.canal !== 'SMS' ? cifra(m.marcados !== undefined ? nf(m.marcados) : '—', m.campana ? 'marcados por la campaña' : 'marcados',
+          m.campana ? `de la tarea ${nf(v.marcados || 0)}` : '') : ''}
+      ${m.positivos ? cifra(nf(m.positivos), 'positivos IVR') : ''}</div>
+      ${m.otra_base ? `<p class="note">La campaña quedó mezclada: ${nf(m.otra_base)} de sus registros no son de la tarea. Los resultados son de la campaña completa.</p>` : ''}</div>`;
     const dias = diasDe(x);
     const resultados = x.fecha_envio > datos.hoy ? '<div class="bloque"><h5>3 · Resultados</h5><p class="note">Se mide desde su día de envío.</p></div>'
       : `<div class="bloque"><h5>3 · Resultados ${dias < 7 ? `<span class="note">· en curso, día ${dias} de 7</span>` : '<span class="note">· 7 días</span>'}</h5><div class="cifras">
-        ${cifra(nf(v.localizados_tarea || 0), 'localizados', 'venían sin localizar o perdidos')}
-        ${cifra(nf(v.contactados_tarea || 0), 'contactos', pct !== null ? `${nf(pct, 2)} % de marcados${pr !== null ? ` · su tipo ${nf(pr, 2)} %` : ''}` : '')}
-        ${cifra(nf(v.acuerdos_tarea || 0), 'acuerdos', CT.moneyM(v.valor_acuerdos_tarea || 0) + ` · meta ≈ ${nf((v.contactados_tarea || 0) * meta / 100, 1)}`)}
-        ${cifra(nf(v.pagaron_tarea || 0), 'pagaron', CT.moneyM(v.recaudo_tarea || 0) + ' de recaudo')}</div>
-        ${(v.contactados_d7 || 0) > (v.contactados_tarea || 0) ? `<p class="note">Además ${nf(v.contactados_d7 - v.contactados_tarea)} clientes de la base contestaron por otro lado (otro día, campaña o canal): no se le cuentan.</p>` : ''}</div>`;
+        ${cifra(nf(m.localizados || 0), 'localizados', m.campana ? 'sin contacto en los 6 meses anteriores' : 'venían sin localizar o perdidos')}
+        ${cifra(nf(m.contactados || 0), 'contactos', pct !== null ? `${nf(pct, 2)} % de marcados${pr !== null ? ` · su tipo ${nf(pr, 2)} %` : ''}` : '')}
+        ${cifra(nf(m.acuerdos || 0), 'acuerdos', CT.moneyM(m.valor || 0) + ` · meta ≈ ${nf((m.contactados || 0) * meta / 100, 1)}`)}
+        ${cifra(nf(m.pagaron || 0), 'pagaron', CT.moneyM(m.recaudo || 0) + ' de recaudo')}</div>
+        <p class="note">${m.campana ? 'Lo que hizo la campaña vinculada, con todos sus registros.' : 'Sin campaña vinculada: clientes de la tarea encontrados en el marcador. Vincula el ID para medir la campaña completa.'}</p></div>`;
     const av = avanceEstaq(x), est = estadoEstaq(x);
     const carga = modal.vista === 'carga' ? `<div class="bloque"><h5>Campaña de EstaQ</h5>
-        ${av || est ? `<p>${est ? `<b>${esc(est)}</b> · ` : ''}${av ? `${nf(av[0])} de ${nf(av[1])} registros marcados en EstaQ${v.marcados !== undefined ? ` · de la tarea ${nf(v.marcados)}` : ''}` : ''}</p>` : ''}
+        ${av || est ? `<p>${est ? `<b>${esc(est)}</b> · ` : ''}${av ? `${nf(av[0])} de ${nf(av[1])} registros marcados en EstaQ` : ''}</p>` : ''}
         ${cargaHTML(x.id, x.canal, x.registros)}
         <div style="margin-top:8px">${x.fecha_envio >= datos.hoy ? cargarHTML(x.id, x.canal, x.registros) : ''}
         <a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${x.id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
