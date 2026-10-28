@@ -45,6 +45,7 @@ BigQuery (recibe las filas) para poder probarlo.
 """
 
 from collections import Counter
+import logging
 import os
 import re
 import threading
@@ -388,15 +389,47 @@ def fn_registro(filas: list) -> list:
     return [r for r in filas if r.get("agente")]
 
 
-def _guardado(clave, ttl, calcular, refrescar=False):
+_en_curso = set()        # claves que se recalculan por detrás
+_candados_clave = {}     # una consulta a la vez por clave (dos pedidos a la vez no corren BigQuery dos veces)
+
+
+def _guardado(clave, ttl, calcular, refrescar=False, vencido_max=0):
+    """Valor guardado ttl segundos. vencido_max: si venció hace menos de eso, se
+    devuelve lo guardado al instante y se recalcula por detrás, una sola vez
+    (28/10/2026: la página de hoy se recarga cada 2 min y cada vez que vencía la
+    caché esperaba ~8 s de BigQuery)."""
     with _candado:
         hit = _cache.get(clave)
-        if hit and not refrescar and time.time() - hit[0] < ttl:
+        edad = time.time() - hit[0] if hit else None
+        if hit and not refrescar and edad < ttl:
             return hit[1]
-    valor = calcular()
-    with _candado:
-        _cache[clave] = (time.time(), valor)
+        if hit and not refrescar and edad < ttl + vencido_max:
+            if clave not in _en_curso:
+                _en_curso.add(clave)
+                threading.Thread(target=_recalcular, args=(clave, calcular), daemon=True).start()
+            return hit[1]
+        candado = _candados_clave.setdefault(clave, threading.Lock())
+    with candado:
+        with _candado:
+            hit = _cache.get(clave)
+            if hit and not refrescar and time.time() - hit[0] < ttl:
+                return hit[1]   # otro pedido lo acaba de calcular
+        valor = calcular()
+        with _candado:
+            _cache[clave] = (time.time(), valor)
     return valor
+
+
+def _recalcular(clave, calcular):
+    try:
+        valor = calcular()
+        with _candado:
+            _cache[clave] = (time.time(), valor)
+    except Exception:
+        logging.getLogger(__name__).exception("Agentes: no se pudo actualizar %s por detrás", clave)
+    finally:
+        with _candado:
+            _en_curso.discard(clave)
 
 
 def usuarios(client, refrescar=False) -> dict:
@@ -439,7 +472,7 @@ def leer(client, desde: date, hasta_excl: date, hoy: date, refrescar=False) -> d
             fr = ex.submit(_filas, client, sql_registro_estaq(desde, hasta_excl))
             fx = ex.submit(_filas, client, sql_excluidos(desde, hasta_excl, intradia))
             fs = ex.submit(_filas, client, sql_skills(desde, hasta_excl))
-            return {"skills": fs.result(),"usuarios": fu.result(), "metricas": fm.result(), "jornadas": fj.result(), "horas": fh.result(),
+            return {"leido": time.time(), "skills": fs.result(), "usuarios": fu.result(), "metricas": fm.result(), "jornadas": fj.result(), "horas": fh.result(),
                     "nombres_marcador": fn.result(),
                     "excluidos": {r["id"]: {"gestiones": r["gestiones"], "llamadas": r["llamadas"],
                                             "operadores": operadores_juntos(o["value"] for o in r["operadores"] if o["value"])}
@@ -449,7 +482,9 @@ def leer(client, desde: date, hasta_excl: date, hoy: date, refrescar=False) -> d
                                                      "ids_90": list(r["ids_90"] or []),
                                                      "pausas": list(r.get("pausas") or [])}
                                        for r in fn_registro(fr.result())}}
-    d = dict(_guardado(("rango", desde.isoformat(), hasta_excl.isoformat(), hoy.isoformat()), ttl, calcular, refrescar))
+    # Vencido hace menos de 30 min: se muestra lo guardado y se actualiza por detrás.
+    d = dict(_guardado(("rango", desde.isoformat(), hasta_excl.isoformat(), hoy.isoformat()), ttl, calcular, refrescar,
+                       vencido_max=30 * 60))
     d["estaq"] = ea.dias_guardados(desde, hasta_excl)
     d["ultimas_gestiones"] = ultimas_gestiones(client, hoy, refrescar)
     return d
@@ -1232,6 +1267,8 @@ def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) ->
                 pausas[a["usuario"]].append(a["pausa"])
     logueados_sin_gestion(d, campanas, pausas)
     origen_agentes(d, leidos.get("skills"), campanas)
+    # Hora de la lectura de BigQuery (puede ser de hace unos minutos: se actualiza por detrás).
+    d["leido_bigquery"] = datetime.fromtimestamp(leidos.get("leido") or time.time()).strftime("%d/%m/%Y %H:%M")
     # Días del rango que EstaQ aún no tiene guardados (se bajan solos, job estaq_agentes_historia).
     d["estaq"]["faltan"] = sum(1 for i in range((hasta_excl - desde).days)
                                if (desde + timedelta(days=i)).isoformat() not in leidos["estaq"])
