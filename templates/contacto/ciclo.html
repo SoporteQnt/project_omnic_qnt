@@ -693,7 +693,7 @@ function pintar() {
     const resultados = x.fecha_envio > datos.hoy ? '<div class="bloque"><h5>3 · Resultados</h5><p class="note">Se mide desde su día de envío.</p></div>'
       : `<div class="bloque"><h5>3 · Resultados ${dias < 7 ? `<span class="note">· en curso, día ${dias} de 7</span>` : '<span class="note">· 7 días</span>'}</h5><div class="cifras">
         ${cifra(nf(m.localizados || 0), m.qnt ? 'nuevos localizados' : 'localizados', m.qnt ? 'como el Inicio' : m.campana ? 'sin contacto en los 6 meses anteriores' : 'venían sin localizar o perdidos')}
-        ${cifra(nf(m.contactados || 0), 'contactos', (m.qnt ? `${nf(m.primeros)} primer contacto del mes · ${nf(m.recontactos)} recontactos<br>` : '')
+        ${cifra(nf(m.contactados || 0), 'contactos', (m.qnt ? `<b>Primer contacto: ${nf(m.primeros)}</b> (primera vez en el mes, como la cifra QNT)<br>Recontactos: ${nf(m.recontactos)}<br>` : '')
           + (pct !== null ? `${nf(pct, 2)} % de marcados${pr !== null ? ` · su tipo ${nf(pr, 2)} %` : ''}` : ''))}
         ${cifra(nf(m.acuerdos || 0), 'acuerdos', CT.moneyM(m.valor || 0) + ` · meta ≈ ${nf((m.contactados || 0) * meta / 100, 1)}`)}
         ${cifra(nf(m.pagaron || 0), m.qnt ? 'clientes con recaudo' : 'pagaron', CT.moneyM(m.recaudo || 0) + ' de recaudo')}</div>
