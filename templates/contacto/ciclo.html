@@ -85,6 +85,9 @@
 .ct .chequeo.ok { background: var(--good-bg); color: var(--good); }
 .ct .chequeo.warn { background: var(--warning-bg); color: var(--warning-fg); }
 .ct .chequeo.crit { background: var(--critical-bg); color: var(--critical); }
+.ct .vincular { display: flex; gap: 4px; margin-top: 4px; }
+.ct .vincular input { width: 140px; height: 30px; }
+.ct .ids { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; font-size: 12px; color: var(--ink-2); }
 .ct .origen-manual { font-size: 11px; font-weight: 700; border-radius: var(--r-sm); padding: 1px 6px; background: var(--warning-bg); color: var(--warning-fg); margin-left: 6px; }
 </style>
 {% endblock %}
@@ -95,6 +98,8 @@
 const { nf, esc, fecha, DIA_SEM, cargar, error, actualizado } = CT;
 const $ = id => document.getElementById(id);
 const ADMIN = {{ 'true' if usuario_actual and usuario_actual.perfil == 'admin' else 'false' }};
+// Poner el ID de la campaña de EstaQ: Admin y Analítica (quien carga las tareas).
+const VINCULA = {{ 'true' if usuario_actual and usuario_actual.perfil in ('admin', 'analitica') else 'false' }};
 const COLOR_ETAPA = { localizacion: 'var(--warning)', perdidos: 'var(--critical)', sin_contacto: '#0E7490', venta: '#007FBC', recaudo: 'var(--good)', recuperacion: '#6941C6' };
 const SALE = { localizacion: 'primer contacto → Venta', contacto: 'contacto efectivo → Venta', venta: 'acuerdo → Recaudo',
                recaudo: 'paga · vence → Recuperación', recuperacion: 'nuevo acuerdo → Recaudo' };
@@ -149,19 +154,36 @@ const visibles = () => todasProps().map((p, i) => [p, i]).sort(([a, i], [b, j]) 
   && (!f.canal || p.canal === f.canal) && (!f.franja || p.franja === f.franja) && (!f.estado || p.estado === f.estado));
 const telDe = p => telSel[p.id] || telTodas;
 const TEL = () => Object.fromEntries(datos.telefonos);
-// Estado de carga de una tarea aprobada: Cargada (campaña reconocida en EstaQ al subirla, ~1–2 min,
-// desde Omnic o directo en EstaQ) → Marcando (aparece en el marcador) → Por cargar.
-const cargaHTML = (tid, canal) => {
+// Estado de carga de una tarea aprobada. Lo seguro es el ID de la campaña de EstaQ que pone quien la
+// cargó: Omnic lee esa campaña completa en EstaQ y la compara con la tarea (completa / parcial /
+// mezclada con otra base). Sin ID: lo que se ve en el marcador (Campanas_Marcador se reescribe cada
+// cierto tiempo y no siempre trae la base entera: no dice si se cargó completa).
+const cargaHTML = (tid, canal, registros) => {
   const cs = (datos.cargas || {})[tid] || [];
-  if (cs.length) {
-    const c = cs[cs.length - 1];
-    return `<span class="pill good" title="${esc(cs.map(x => `${x.nombre} (${x.campana_id}) · ${x.cuando} · ${x.cargado_por} · ${nf(x.clientes)} clientes de la tarea`).join('\n'))}">
-      ✓ Cargada ${esc(c.cuando.slice(11))}${c.cargado_por ? ' · ' + esc(c.cargado_por.split('@')[0]) : ''}${cs.length > 1 ? ` · ${cs.length} campañas` : ''}</span>`;
-  }
   const v = evaluacion && evaluacion[tid];
-  if (v && v.cargados) return `<span class="pill good" title="${esc(v.campanas || '')}">✓ En el marcador</span>`;
-  if (canal === 'SMS') return '<span class="pill" title="Los SMS se ven al día siguiente">SMS · se ve mañana</span>';
-  return '<span class="pill warn">Por cargar</span>';
+  let h = '';
+  if (cs.length) {
+    const leidas = cs.filter(c => c.clientes !== null && c.clientes !== undefined);
+    const suyos = leidas.reduce((t, c) => t + c.clientes, 0), otros = leidas.reduce((t, c) => t + (c.total - c.clientes), 0);
+    if (leidas.length) {
+      const completa = suyos >= registros * 0.98;
+      h += `<span class="pill ${completa && !otros ? 'good' : 'warn'}">${completa ? '✓ Cargada completa' : 'Cargada parcial'} · ${nf(suyos)} de ${nf(registros)}${otros ? ` · + ${nf(otros)} de otra base` : ''}</span>`;
+    }
+    h += `<div class="ids">${cs.map(c => `<span class="id-camp" title="${esc(`${c.origen === 'ID' ? 'Vinculada' : 'Reconocida al cargar'} ${c.cuando}${c.cargado_por ? ' por ' + c.cargado_por : ''}${c.clientes != null ? ` · ${nf(c.clientes)} de la tarea de ${nf(c.total)} en la campaña` : ' · sin leer en EstaQ'}`)}">
+        ID ${esc(c.campana_id)}${c.clientes == null ? ' · <b>sin leer</b>' : ''}
+        ${VINCULA && c.origen === 'ID' ? `<button class="btn btn-link btn-sm p-0" data-releer="${esc(tid)}" data-camp="${esc(c.campana_id)}" title="Leer otra vez la campaña en EstaQ"><i class="fas fa-rotate"></i></button>
+          <button class="btn btn-link btn-sm p-0 text-danger" data-desvincular="${esc(tid)}" data-camp="${esc(c.campana_id)}" aria-label="Quitar este ID">✕</button>` : ''}</span>`).join('')}</div>`;
+  } else if (v && v.cargados) {
+    h += `<span class="pill" title="${esc(v.campanas || '')}">En el marcador · sin ID</span>`;
+  } else if (canal === 'SMS') {
+    h += '<span class="pill" title="Los SMS se ven al día siguiente">SMS · se ve mañana</span>';
+  } else {
+    h += '<span class="pill warn">Por cargar</span>';
+  }
+  if (v && v.cargados && canal !== 'SMS') h += `<div class="note">Marcados ${nf(v.marcados)} de ${nf(registros)}</div>`;
+  if (VINCULA && canal !== 'SMS') h += `<div class="vincular"><input class="form-control form-control-sm" data-id-camp="${esc(tid)}" inputmode="numeric"
+      placeholder="ID campaña EstaQ" aria-label="ID de la campaña de EstaQ"><button class="btn btn-outline-primary btn-sm" data-vincular="${esc(tid)}">Vincular</button></div>`;
+  return h;
 };
 // «Cargar»: abre Marcador › Enviar o SMS › Enviar con la base de la tarea ya puesta (audio en partes de 10.000).
 const cargarHTML = (id, canal, registros) => {
@@ -256,7 +278,7 @@ function pintar() {
       <td data-v="${p.registros}">${p.estado === 'Plan' ? '≈ ' : ''}${nf(p.registros)}${p.disponible > p.registros ? `<div class="note">de ${nf(p.disponible)}</div>` : ''}</td>
       <td class="acc">${p.estado === 'Aprobada'
         ? `<span class="pill good">✓ Aprobada${p.aprobada_por ? ' · ' + esc(p.aprobada_por.split('@')[0]) : ''}</span>
-           ${cargaHTML(p.tarea_id, p.canal)}
+           ${cargaHTML(p.tarea_id, p.canal, p.registros)}
            ${cargarHTML(p.tarea_id, p.canal, p.registros)}
            <a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${p.tarea_id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
            ${ADMIN ? `<button class="btn btn-link btn-sm text-danger" data-cancelar="${p.tarea_id}">Cancelar</button>` : ''}`
@@ -322,7 +344,7 @@ function pintar() {
     ${med.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th>Envío</th><th>Registros</th><th>En el marcador</th><th>Marcados</th>
         <th>Contactados<div class="note">de la tarea</div></th><th>Acuerdos<div class="note">de la tarea · 7 días</div></th><th>Pagaron<div class="note">de la tarea · 7 días</div></th>
         <th class="izq">Base</th></tr></thead>
-      <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}${t.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}<div class="note">${esc((t.usuario || '').split('@')[0])}${t.motivo ? ' · ' + esc(t.motivo) : ''}</div><div>${cargaHTML(t.id, t.canal)}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
+      <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}${t.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}<div class="note">${esc((t.usuario || '').split('@')[0])}${t.motivo ? ' · ' + esc(t.motivo) : ''}</div><div>${cargaHTML(t.id, t.canal, t.registros)}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
         ${evalHTML(t)}
         <td class="izq acc">${t.fecha_envio === datos.hoy ? cargarHTML(t.id, t.canal, t.registros) + ' ' : ''}<a href="/api/ciclo/tarea/${t.id}/excel"><i class="fas fa-file-excel"></i> Excel</a></td></tr>`).join('')}</tbody></table></div>`
       : '<p class="note">Todavía no hay tareas aprobadas.</p>'}</div>`;
@@ -382,6 +404,15 @@ function pintar() {
   $('b-pred')?.addEventListener('click', () => aprobar(sinPred.map(a => predDe(a)[0]).filter(Boolean).map(p => p.id)));
   $('b-ajustes')?.addEventListener('click', guardarAjustes);
   $('b-nueva')?.addEventListener('click', abrirNueva);
+  document.querySelectorAll('[data-vincular]').forEach(b => b.addEventListener('click', () => {
+    const tid = b.dataset.vincular, input = document.querySelector(`[data-id-camp="${CSS.escape(tid)}"]`);
+    vincular(tid, (input?.value || '').trim(), b);
+  }));
+  document.querySelectorAll('[data-id-camp]').forEach(i => i.addEventListener('keydown', e => {
+    if (e.key === 'Enter') document.querySelector(`[data-vincular="${CSS.escape(i.dataset.idCamp)}"]`)?.click();
+  }));
+  document.querySelectorAll('[data-releer]').forEach(b => b.addEventListener('click', () => vincular(b.dataset.releer, b.dataset.camp, b)));
+  document.querySelectorAll('[data-desvincular]').forEach(b => b.addEventListener('click', () => desvincular(b.dataset.desvincular, b.dataset.camp)));
   pintarNueva();
   document.querySelectorAll('input.marca').forEach(c => c.addEventListener('change', () => {
     c.checked ? marcadas.add(c.dataset.marca) : marcadas.delete(c.dataset.marca);
@@ -441,6 +472,30 @@ async function aprobarYa(ids) {
     ids.forEach(id => armando.delete(id));
     await iniciar(false, true);
   }
+}
+
+// Vincular: Omnic lee la campaña completa en EstaQ (~10 s) y la compara con la tarea.
+async function vincular(tid, campana, boton) {
+  if (!/^\d+$/.test(campana)) { window.showToast?.('Escribe el ID de la campaña de EstaQ (solo números).', 'warning'); return; }
+  if (boton) { boton.disabled = true; boton.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Leyendo EstaQ…'; }
+  try {
+    const d = await enviar('/api/ciclo/vincular', { tarea_id: tid, campana_id: campana });
+    const c = d.carga;
+    if (d.aviso) window.showToast?.(d.aviso, 'warning');
+    else window.showToast?.(`Campaña ${c.campana_id}: ${nf(c.clientes)} de ${nf(d.registros_tarea)} clientes de la tarea` +
+      (c.total > c.clientes ? ` · ${nf(c.total - c.clientes)} de otra base` : '') + '. La medición se actualiza en unos segundos.',
+      c.clientes >= d.registros_tarea * 0.98 ? 'success' : 'warning');
+    await iniciar(false, true);
+    setTimeout(() => medir(true), 25000);   // la evaluación se recalcula en el servidor (~20 s)
+  } catch (e) {
+    window.showToast?.(e.message, 'error');
+    if (boton) { boton.disabled = false; boton.textContent = 'Vincular'; }
+  }
+}
+
+async function desvincular(tid, campana) {
+  try { await enviar('/api/ciclo/desvincular', { tarea_id: tid, campana_id: campana }); window.showToast?.(`ID ${campana} quitado de la tarea.`, 'success'); await iniciar(false, true); }
+  catch (e) { window.showToast?.(e.message, 'error'); }
 }
 
 async function cancelar(id) {

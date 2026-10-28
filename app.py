@@ -9408,6 +9408,62 @@ def ciclo_crear():
     return jsonify({"tarea": hecha, "pedidos": p["registros"]})
 
 
+@app.route("/api/ciclo/vincular", methods=["POST"])
+def ciclo_vincular():
+    """{tarea_id, campana_id}: quien cargó la tarea en EstaQ pone el ID de la campaña. Omnic lee una
+    vez la base completa de esa campaña en EstaQ (solo lectura, "Ver Teléfonos", ~10 s) y la compara
+    con la tarea: cuántos clientes de la tarea quedaron cargados y cuántos son de otra base. Desde
+    ahí la evaluación sigue la campaña por su ID. Lo pueden hacer Admin y Analítica."""
+    import ciclo_bq as _cb
+    from modo_prueba import es_copia_prueba
+    from services.estaq_service import EstaqClient
+    datos = request.get_json(silent=True) or {}
+    campana_id = re.sub(r"\D", "", str(datos.get("campana_id") or ""))
+    if not campana_id or len(campana_id) > 12:
+        return jsonify({"error": "Escribe el ID de la campaña de EstaQ (solo números)."}), 400
+    client = get_bigquery_client()
+    t = _cb.tarea(client, str(datos.get("tarea_id") or ""))
+    if t is None or t["estado"] != "aprobada":
+        return jsonify({"error": "La tarea no existe o está cancelada."}), 404
+    registros, aviso = None, ""
+    if es_copia_prueba():
+        aviso = "Copia de prueba: no se lee EstaQ; el ID quedó guardado sin leer."
+    elif not _ESTAQ_EN_USO.acquire(timeout=90):
+        aviso = "EstaQ está ocupado con una carga: el ID quedó guardado; usa «Leer otra vez» en un momento."
+    else:
+        try:
+            registros = EstaqClient().registros_campana(campana_id)
+        except Exception as e:
+            logger.exception(f"Ciclo de clientes: no se pudo leer la campaña {campana_id} en EstaQ")
+            aviso = f"No se pudo leer la campaña en EstaQ ({e}): el ID quedó guardado sin leer."
+        finally:
+            _ESTAQ_EN_USO.release()
+        if registros == []:
+            registros, aviso = None, ("EstaQ no muestra registros en esa campaña (¿el ID es correcto o la base "
+                                      "todavía está subiendo?). Quedó guardado sin leer.")
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    usuario = registro_logs.usuario_sesion()
+    carga = _cb.vincular(client, hoy, t, campana_id, usuario, registros)
+    _ciclo_olvidar_conteos(hoy)   # la evaluación cambia: la campaña ya es de la tarea
+    log_task(f"🔁 Ciclo de clientes: campaña {campana_id} vinculada a {t['nombre']} por {usuario or 'sin sesión'}"
+             + (f" · {carga['clientes']} de {t['registros']} clientes de la tarea, {carga['total']} en la campaña"
+                if carga["clientes"] is not None else " · sin leer EstaQ"))
+    return jsonify({"carga": carga, "aviso": aviso, "registros_tarea": t["registros"]})
+
+
+@app.route("/api/ciclo/desvincular", methods=["POST"])
+def ciclo_desvincular():
+    import ciclo_bq as _cb
+    datos = request.get_json(silent=True) or {}
+    tarea_id, campana_id = str(datos.get("tarea_id") or ""), str(datos.get("campana_id") or "")
+    if not tarea_id or not campana_id:
+        return jsonify({"error": "Falta la tarea o la campaña."}), 400
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    _cb.desvincular(get_bigquery_client(), hoy, tarea_id, campana_id)
+    _ciclo_olvidar_conteos(hoy)
+    return jsonify({"ok": True})
+
+
 @app.route("/api/ciclo/tarea/<tarea_id>/excel")
 def ciclo_tarea_excel(tarea_id):
     import ciclo as _ci
