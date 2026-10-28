@@ -12,7 +12,41 @@
 {% block page_subtitle %}Tiempo en EstaQ, contactos, ventas y recaudo por agente, comparados con el mejor de su operación{% endblock %}
 
 {% block contacto_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/filtro-operacion.css') }}">
 <style>
+/* ---- Tabla de agentes (diseño de jtortiz 28/10/2026): agente, estado, turno, contactos/h, resultado, cumplimiento, alertas ---- */
+.ct table.ag2 td { vertical-align: middle; padding-top: 12px; padding-bottom: 12px; }
+.ct table.ag2 th { font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+.ct .ag2-agente { display: flex; align-items: center; gap: 12px; }
+.ct .ag2-avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: .75rem; font-weight: 700; }
+.ct .ag2-agente b { font-weight: 600; color: var(--text); }
+.ct .ag2-sub { display: block; font-size: 12px; color: var(--text-3); margin-top: 2px; }
+.ct .ag2-col-turno { min-width: 220px; }
+.ct .ag2-turno { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 4px; }
+.ct .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.ct .ag2-num { font-size: 1.15rem; font-weight: 600; margin-right: 6px; color: var(--text); }
+.ct .ag2-dos { display: block; font-size: 13px; color: var(--text-2); line-height: 1.45; }
+.ct .ag2-dos b { color: var(--text); }
+.ct .ag2-barra { height: 6px; border-radius: 99px; background: var(--n-100); overflow: hidden; margin-top: 6px; min-width: 120px; }
+.ct .ag2-barra i { display: block; height: 100%; border-radius: 99px; }
+.ct .ag2-alerta { display: inline-grid; place-items: center; min-width: 24px; height: 24px; border-radius: 50%; font-size: 12px; background: var(--n-100); color: var(--text-2); }
+.ct .ag2-alerta.warn, .ct .ag2-alerta.crit { background: color-mix(in srgb, var(--danger-fg) 14%, var(--surface)); color: var(--danger-fg); }
+.ct .ag2-flecha { color: var(--text-3); width: 28px; }
+.ct .ag2-grande { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 1.6rem; font-weight: 600; margin-bottom: 8px; }
+.ct .ag2-partes { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin-top: 12px; }
+.ct .ag2-partes b { display: block; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.ct .ag2-partes span { font-size: 12px; color: var(--text-2); }
+.ct .ag2-partes i, .ct .ag2-leyenda i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: 0; }
+.ct .ag2-cifras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ct .ag2-cifras > div { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+.ct .ag2-cifras b { display: block; font-size: 1.1rem; }
+.ct .ag2-cifras span { font-size: 12px; color: var(--text-2); }
+.ct .ag2-pie { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: flex-start; }
+.ct .ag2-pie details > summary { color: var(--acento); text-decoration: underline; cursor: pointer; }
+.ct .ag2-alertas { flex-basis: 100%; }
+.ct .ag2-tecnico { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin-top: 8px; font-size: 13px; }
+.ct .ag2-tecnico span { color: var(--text-2); }
+.ct .ag2-leyenda { margin: 10px 4px 0; }
 /* Aquí los filtros no se quedan fijos al bajar: solo queda la barra de arriba (Performance · Agentes). */
 .ct .top { position: static; }
 .ct .ag-presets { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -55,6 +89,8 @@
 .ct .desp { --mt: var(--success-fg); background: var(--surface); border: 1px solid var(--n-100); border-radius: 14px; overflow: hidden; }
 .ct .desp.mal { --mt: var(--ch-email); }
 .ct .desp.alerta { --mt: var(--danger-fg); }
+.ct .desp.info { --mt: var(--info-fg); }
+.ct .desp.oper { --mt: var(--acento); }
 .ct .desp .al-lista { max-height: 520px; }
 .ct .desp > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
 .ct .desp > summary::-webkit-details-marker { display: none; }
@@ -237,6 +273,7 @@
 <div class="filter"><label for="f-desde">Desde</label><input type="date" id="f-desde" class="ag-fecha"></div>
 <div class="filter"><label for="f-hasta">Hasta</label><input type="date" id="f-hasta" class="ag-fecha"></div>
 <div class="filter"><label for="f-grupo">Operación</label><select id="f-grupo"></select></div>
+<div class="filter"><label>Skill</label><div id="f-skill"></div></div>
 <div class="filter"><label for="f-buscar">Agente</label>
   <input type="search" id="f-buscar" placeholder="Buscar por nombre" style="font:inherit;height:var(--control-h);padding:0 var(--sp-3);border-radius:var(--r-md);border:1px solid var(--border-strong);min-width:180px"></div>
 <div class="filter"><label>&nbsp;</label><label class="chk" style="text-transform:none;letter-spacing:0;font-weight:400;color:var(--text)">
@@ -249,6 +286,7 @@
 {% endblock %}
 
 {% block contacto_js %}
+<script src="{{ url_for('static', filename='omnic/filtro-operacion.js') }}"></script>
 <script>
 (() => {
 const { nf, pct, esc, moneyM } = CT;
@@ -290,6 +328,7 @@ async function cargar(refrescar = false) {
     D = await CT.cargar('/api/agentes', { desde: $('f-desde').value, hasta: $('f-hasta').value }, refrescar);
     periodo = D.periodo;   // hoy, ayer, semana o mes según el rango
     llenarFiltros();
+    filtroSkill.pintar(catalogoSkills(), filtroSkill.valor());
     pintar();
     CT.actualizado(D.actualizado);
   } catch (e) { CT.error(e); }
@@ -378,12 +417,21 @@ function tarjetaAgentes(K, T) {
   const total = T.agentes_total + sinGestion;
   const sinTurno = T.agentes_total - T.con_estaq;
   const tot = D.total, linea = (txt, tit) => `<br><span${tit ? ` title="${tit}"` : ''}>${txt}</span>`;
-  const izq = `<div><div class="t">Agentes${grupo ? ' de ' + esc(grupo) : ''}</div>
-      <div class="n">${nf(total)}</div>
-      <div class="s">${K ? `${nf(T.con_estaq + sinGestion)} con turno en EstaQ` : 'con gestiones o llamadas'}${ahora != null ? ` · ${nf(ahora)} conectados ahora` : ''}
-        ${sinGestion ? linea(`${nf(sinGestion)} logueados sin gestiones`, 'Conectados en EstaQ sin gestiones en SalesForce (o sin usuario de SalesForce); la operación sale de su campaña de logueo') : ''}
-        ${!grupo && tot.sin_operacion ? linea(`${nf(tot.sin_operacion)} sin campaña para saber su operación`, 'Sin foto en vivo de EstaQ ese día o campaña sin agentes de la tabla') : ''}
-        ${!grupo && tot.valoro ? linea(`+ ${nf(tot.valoro)} de VALORO LOGUEOS, no cuentan`, 'Logueados en VALORO LOGUEOS: trabajan la cartera de Valoro, no tienen gestiones en QNT') : ''}</div></div>`;
+  // El número grande son los que tienen turno en EstaQ; el total (con los que solo gestionaron
+  // en SalesForce sin turno unido) va pequeño debajo.
+  const conTurno = T.con_estaq + sinGestion;
+  // Sin filtro: cuántos ingresaron a EstaQ y cuántos faltan en el número grande (otra cartera,
+  // capacitación u operadores excluidos). Faltan = ingresados − número grande, para que siempre cuadre.
+  const E = D.estaq || {};
+  const ingresados = K ? K.agentes : null;
+  const faltan = K ? ingresados - conTurno : 0;
+  const exclOtros = (E.con_excluidos || []).filter(x => !x.seccion).length;
+  const partes = [tot.valoro && `${nf(tot.valoro)} de Valoro`, tot.moracero && `${nf(tot.moracero)} de MORACERO`,
+    tot.capacitacion && `${nf(tot.capacitacion)} en capacitación`, exclOtros && `${nf(exclOtros)} con operadores excluidos`].filter(Boolean);
+  const izq = `<div><div class="t">Agentes${grupo ? ' de ' + esc(nombreOperacion(grupo)) : ''}${K ? ' con turno en EstaQ' : ''}</div>
+      <div class="n">${nf(K ? conTurno : total)}</div>
+      <div class="s">${!K ? 'con gestiones o llamadas' : grupo ? '' : `${nf(ingresados)} ingresaron a EstaQ`}
+        ${K && !grupo && faltan > 0 ? linea(`Faltan ${nf(faltan)}${partes.length ? ': ' + partes.join(' · ') : ''}`, 'No cuentan como agentes de QNT: trabajan otra cartera, están en capacitación o solo trabajaron operadores excluidos. Cada grupo tiene su tabla debajo de Agentes') : ''}</div></div>`;
   const der = `<div><div class="t">Con gestiones</div>
       <div class="n">${nf(T.gestionando)}</div>
       <div class="s">${pct(total ? T.gestionando / total : null, 0)} de los agentes${hoy
@@ -603,7 +651,7 @@ function agentesVisibles() {
   return D.agentes.filter(a => (!grupo || a.grupo === grupo)
     && (!q || a.nombre.toLowerCase().includes(q) || (a.satelite || '').toLowerCase().includes(q)
         || (a.estaq && a.estaq.usuarios.some(u => u.toLowerCase().includes(q))))
-    && (!$('f-alertas').checked || conAlerta.has(a.nombre)));
+    && (!$('f-alertas').checked || conAlerta.has(a.nombre)) && tieneSkill(a));
 }
 
 // Filas de EstaQ día por día, con los mismos títulos y textos que EstaQ.
@@ -619,79 +667,136 @@ function tablaDias(dias) {
     <tbody>${dias.map(f => `<tr>${cols.map(([k]) => `<td>${esc(f[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
-// Detalle de un agente en tres bloques: su turno (EstaQ), su resultado y sus alertas.
+// Detalle de un agente (al abrir su fila): tiempo del turno, actividad y resultado, top
+// operaciones; debajo sus alertas, sus días en EstaQ y el detalle técnico.
 function detalleAgente(a, al, conEstaq) {
   const e = a.estaq;
-  const turno = !conEstaq ? '' : e ? `<div class="det-box"><h4>Turno en EstaQ</h4>
-      <div class="grande">${hms(e.turno_seg)}<small>ocupación ${pct(e.ocupacion, 0)}</small></div>
-      ${barraTurno(e, true)}
-      <div class="partes">${PARTES.map(([k, t, c]) => `<div><i style="background:${c}"></i>${t} <b>${hms(e[k])}</b></div>`).join('')}</div>
-      <div class="ops-lista"><div><span>Llamadas de salida</span><b>${nf(e.llamadas_salida)} · ${nf(e.ans)} contestadas</b></div>
-        <div><span>Llamadas de cola</span><b>${nf(e.llamadas_cola)}</b></div><div><span>Chats</span><b>${nf(e.chats)}</b></div></div></div>`
-    : `<div class="det-box"><h4>Turno en EstaQ</h4><p class="note">Sin turno en EstaQ en este periodo (o su usuario de EstaQ no se pudo unir).</p></div>`;
+  const turno = !conEstaq ? '' : e ? `<div class="det-box"><h4>Tiempo del turno</h4>
+      <div class="ag2-grande">${hms(e.turno_seg)}</div>${barraTurno(e, true)}
+      <div class="ag2-partes">${PARTES.map(([k, t, c]) => `<div><b>${hms(e[k])}</b><span><i style="background:${c}"></i>${t}</span></div>`).join('')}</div></div>`
+    : `<div class="det-box"><h4>Tiempo del turno</h4><p class="note">Sin turno en EstaQ en este periodo (o su usuario de EstaQ no se pudo unir).</p></div>`;
+  const cifra = (v, t) => `<div><b>${v}</b><span>${t}</span></div>`;
+  const actividad = `<div class="det-box"><h4>Actividad y resultado</h4><div class="ag2-cifras">
+      ${cifra(e ? nf(e.llamadas_salida) : '–', `llamadas de salida${e && e.ans ? ` · ${nf(e.ans)} contestadas` : ''}`)}
+      ${cifra(e ? nf(e.llamadas_cola) : '–', 'llamadas de cola')}
+      ${cifra(nf(a.atendidas), 'atendidas del marcador')}
+      ${cifra(nf(a.ventas), `ventas${a.ventas_contacto != null ? ` · ${pct(a.ventas_contacto)} de los contactos` : ''}`)}
+      ${cifra(a.recaudo ? moneyM(a.recaudo) : '–', 'recaudo')}
+      ${cifra(e ? nf(e.chats) : '–', 'chats')}</div></div>`;
   const ops = [...a.ops].sort((x, y) => y.gestiones - x.gestiones);
-  const resultado = `<div class="det-box"><h4>Resultado</h4>
-      <div class="cifras"><div><b>${nf(a.gestiones)}</b><span>gestiones</span></div><div><b>${nf(a.contactos)}</b><span>contactos</span></div>
-        <div><b>${nf(a.ventas)}</b><span>ventas</span></div><div><b>${moneyM(a.recaudo)}</b><span>recaudo</span></div></div>
-      <div class="ops-lista">${ops.slice(0, 4).map(o => `<div><span>${esc(o.o || o.g)}</span><b>${nf(o.gestiones)} gest. · ${nf(o.contactos)} cont.${o.ventas ? ' · ' + nf(o.ventas) + ' ventas' : ''}</b></div>`).join('')}
-        ${ops.length > 4 ? `<div><span class="note">y ${nf(ops.length - 4)} operaciones más</span><span></span></div>` : ''}</div></div>`;
-  const alertas = `<div class="det-box"><h4>Alertas</h4>${al.length
-      ? al.sort((x, y) => ORDEN_ALERTA[x.nivel] - ORDEN_ALERTA[y.nivel]).map(x => alertaItem(x, false)).join('')
-      : '<p class="note">Sin alertas.</p>'}</div>`;
-  const cruces = e ? (e.cruces || []).map(c => `${esc(c.usuario)} · unido por ${esc(c.metodo)}`).join('; ') : '';
-  return `<div class="det-grid">${turno}${resultado}${alertas}</div>
-    <div class="det-pie">${e && e.dias_estaq && e.dias_estaq.length ? `<details><summary>Ver sus días en EstaQ (${nf(e.dias_estaq.length)})</summary>${tablaDias(e.dias_estaq)}</details>` : ''}
-      ${cruces ? `<span><i class="fas fa-link"></i> ${cruces}</span>` : ''}<span>Id SalesForce: ${a.ids.map(esc).join(', ')}</span></div>`;
+  const top = `<div class="det-box"><h4>Top operaciones</h4>${ops.length ? `<div class="ops-lista">${ops.slice(0, 5).map(o => `<div><span>${esc(o.o || o.g)}</span><b>${nf(o.gestiones)} gest. · ${nf(o.contactos)} cont.${o.ventas ? ' · ' + nf(o.ventas) + ' ventas' : ''}</b></div>`).join('')}
+        ${ops.length > 5 ? `<div><span class="note">y ${nf(ops.length - 5)} operaciones más</span><span></span></div>` : ''}</div>` : '<p class="note">Sin gestiones por operación en estas fechas.</p>'}</div>`;
+  const alertas = al.length
+    ? `<div class="ag2-alertas">${al.sort((x, y) => ORDEN_ALERTA[x.nivel] - ORDEN_ALERTA[y.nivel]).map(x => alertaItem(x, false)).join('')}</div>`
+    : '<span class="note">Sin alertas</span>';
+  const ext = e ? [...new Set((e.dias_estaq || []).map(f => f.extension).filter(Boolean))] : [];
+  const C = a.colas || [];
+  const tecnico = `<details><summary>Ver detalle técnico (extensión, ID Salesforce, skills)</summary><div class="ag2-tecnico">
+      <div><span>Usuario EstaQ</span><b>${e ? e.usuarios.map(esc).join(', ') : '–'}</b></div>
+      <div><span>Extensión</span><b>${ext.map(esc).join(', ') || '–'}</b></div>
+      <div><span>ID Salesforce</span><b>${a.ids.map(esc).join(', ')}</b></div>
+      <div><span>Empresa en Salesforce</span><b>${esc(a.satelite || '–')}</b></div>
+      <div><span>Campaña de logueo</span><b>${esc(a.campana_logueo || '–')}</b></div>
+      <div><span>Skills (${nf(C.length)})</span><b>${C.length ? C.map(c => `${textoCola(c)} · P:${c.prioridad}`).join('<br>') : lineasColas(C)}</b></div></div></details>`;
+  return `<div class="det-grid">${turno}${actividad}${top}</div>
+    <div class="det-pie ag2-pie">${alertas}
+      ${e && e.dias_estaq && e.dias_estaq.length ? `<details><summary>Ver sus días en EstaQ (${nf(e.dias_estaq.length)})</summary>${tablaDias(e.dias_estaq)}</details>` : ''}
+      ${tecnico}</div>`;
 }
+
+// Campaña de logueo en EstaQ y sus skills (colas de EstaQ › Configuración de colas) de los
+// días del filtro (una foto por día; EstaQ no guarda historia): con varios días se dice en
+// cuántos tuvo cada uno.
+const fotosColas = () => (D.estaq || {}).colas || {};
+const diasCola = c => { const F = fotosColas(); return F.dias_con_foto > 1 && c.dias < F.dias_con_foto ? ` (${nf(c.dias)} de ${nf(F.dias_con_foto)} días)` : ''; };
+const textoCola = c => `${esc(c.cola)} - ${esc(c.nombre)}${diasCola(c)}`;
+function lineasColas(C) {
+  if (!fotosColas().dias_con_foto) return '<span class="emp note">Sin foto de skills ese día</span>';
+  if (!C.length) return '<span class="emp note">Sin skill en EstaQ</span>';
+  return C.slice(0, 3).map(c => `<span class="emp">${textoCola(c)}</span>`).join('')
+    + (C.length > 3 ? `<span class="emp note">+ ${nf(C.length - 3)} skills más</span>` : '');
+}
+const globoColas = C => C.map(c => `${textoCola(c)} | Prioridad: ${c.prioridad}`).join('\n');
+
+// ---- Filtro de skills (varias opciones, como el de operación de Inbound) ----
+// Cada skill va al grupo que dice su nombre; los que no dicen operación van a "Otros skills".
+const GRUPOS_SKILL = [['VALORO', 'Valoro'], ['MORACERO', 'MORACERO'],
+  ['SATELITE|SATÉLITE|AVALOGIC|VICBRA|QNT.?COBRO|ALVIA|HELLO|GENNIALS|EXTERNO', 'Satélites'],
+  ['RBK', 'RBK'], ['JUD|JURID|EXTRAMONTO|ABOGAD', 'Jurídico'], ['MANT', 'Mantenimiento'],
+  ['RECAUD', 'Recaudo'], ['DIGITAL|DIGI', 'Digital']];
+const grupoSkill = nombre => { const g = GRUPOS_SKILL.find(([p]) => new RegExp(p, 'i').test(nombre)); return g ? g[1] : 'Otros skills'; };
+const etiquetaSkill = c => `${c.cola} - ${c.nombre}`;
+let filtroSkill = null;
+function catalogoSkills() {
+  const skills = new Map();
+  D.agentes.forEach(a => (a.colas || []).forEach(c => {
+    const k = etiquetaSkill(c);
+    skills.set(k, (skills.get(k) || 0) + 1);
+  }));
+  const grupos = new Map();
+  [...skills].sort((x, y) => x[0].localeCompare(y[0], 'es', { numeric: true })).forEach(([k, n]) => {
+    const g = grupoSkill(k);
+    if (!grupos.has(g)) grupos.set(g, { grupo: g, llamadas: 0, operadores: [] });
+    grupos.get(g).operadores.push({ operador: k, llamadas: n });
+  });
+  // El número del grupo = agentes con algún skill del grupo (no la suma: un agente tiene varios).
+  grupos.forEach(G => { G.llamadas = D.agentes.filter(a => (a.colas || []).some(c => grupoSkill(etiquetaSkill(c)) === G.grupo)).length; });
+  const orden = GRUPOS_SKILL.map(([, g]) => g).concat('Otros skills');
+  return [...grupos.values()].sort((x, y) => orden.indexOf(x.grupo) - orden.indexOf(y.grupo));
+}
+// ¿La persona tiene alguno de los skills elegidos? (sin filtro = todas)
+function tieneSkill(x) {
+  const v = filtroSkill ? filtroSkill.valor() : '';
+  if (!v) return true;
+  const elegidos = v.split(',');
+  return (x.colas || []).some(c => elegidos.includes('O:' + etiquetaSkill(c)) || elegidos.includes('G:' + grupoSkill(etiquetaSkill(c))));
+}
+
+// Iniciales para el círculo del agente.
+const iniciales = n => String(n || '').split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]).join('').toUpperCase();
+const NIVEL_COLOR = { good: 'var(--success-fg)', warn: 'var(--warning-fg)', crit: 'var(--danger-fg)' };
 
 function tablaAgentes() {
   const conEstaq = !!(D.estaq && D.estaq.kpi);
-  const nCols = 14 + (conEstaq ? 5 : 0);
+  const nCols = conEstaq ? 8 : 7;
   const lista = agentesVisibles();
   const alertasDe = {};
   D.alertas.filter(a => a.nivel !== 'good').forEach(a => (alertasDe[a.agente] = alertasDe[a.agente] || []).push(a));
-  const maxC = Math.max(1, ...lista.map(a => a.contactos)), maxR = Math.max(1, ...lista.map(a => a.recaudo));
   const filas = lista.map(a => {
     const al = alertasDe[a.nombre] || [];
-    const nivel = a.nivel_general;
     const peor = al.some(x => x.nivel === 'crit') ? 'crit' : al.length ? 'warn' : '';
     const abierto = abiertos.has(a.nombre);
     const det = abierto ? `<tr class="ops"><td colspan="${nCols}">${detalleAgente(a, [...al], conEstaq)}</td></tr>` : '';
+    const color = COLORES_GRUPO[a.grupo] || CT.C.gris;
+    const C = a.colas || [];
+    const skills = !fotosColas().dias_con_foto ? 'sin foto de skills' : C.length ? `${nf(C.length)} skill${C.length === 1 ? '' : 's'}` : 'sin skill';
+    const e = a.estaq;
+    const turno = e ? `<div class="ag2-turno"><span class="mono">${hms(e.turno_seg)}</span><span class="note">${pct(e.ocupacion, 0)} ocupado</span></div>${barraTurno(e)}`
+      : '<span class="note">Sin turno en EstaQ</span>';
+    const ind = a.indice;
     return `<tr class="fila-agente ${a.automatico ? 'auto' : ''} ${abierto ? 'abierto' : ''}" data-a="${esc(a.nombre)}">
-      <td class="agente"><i class="fas fa-chevron-${abierto ? 'down' : 'right'} note"></i> ${esc(a.nombre)}
-        <span class="emp">${esc(a.satelite || '')}${a.automatico ? ' · automático, no se evalúa' : ''}</span></td>
-      <td class="izq"><span class="sw" style="background:${COLORES_GRUPO[a.grupo] || CT.C.gris}"></span>${esc(a.grupo)}</td>
+      <td class="izq"><div class="ag2-agente"><span class="ag2-avatar" style="background:color-mix(in srgb, ${color} 16%, var(--surface));color:${color}">${esc(iniciales(a.nombre))}</span>
+        <div><b>${esc(a.nombre)}</b><span class="ag2-sub"><b style="color:${color}">${esc(nombreOperacion(a.grupo))}</b>${a.campana_logueo ? ' · ' + esc(a.campana_logueo) : ''} · <span title="${globoColas(C)}">${skills}</span>${a.automatico ? ' · automático, no se evalúa' : ''}</span></div></div></td>
       <td class="izq">${estadoActividad(a)}</td>
-      ${conEstaq ? (a.estaq ? `<td data-v="${a.estaq.turno_seg}">${hms(a.estaq.turno_seg)}${barraTurno(a.estaq)}</td>
-        <td data-v="${a.estaq.ocupacion ?? ''}" class="${a.estaq.ocupacion != null && a.estaq.ocupacion < D.estaq.umbrales.ocupacion_baja ? 't-crit' : ''}">${pct(a.estaq.ocupacion, 0)}</td>
-        <td data-v="${a.estaq.muerto_seg}" class="${(a.estaq.pct_muerto || 0) > D.estaq.umbrales.muerto_alto ? 't-warn' : ''}">${hms(a.estaq.muerto_seg)}<span class="emp">${pct(a.estaq.pct_muerto, 0)} del turno</span></td>
-        <td data-v="${a.estaq.chat_seg}">${hms(a.estaq.chat_seg)}<span class="emp">${nf(a.estaq.chats)} chats</span></td>
-        <td data-v="${a.contactos_hora_conectada ?? ''}">${a.contactos_hora_conectada != null ? nf(a.contactos_hora_conectada, 1) : '–'}</td>`
-        : '<td class="note">–</td><td></td><td></td><td></td><td></td>') : ''}
-      <td>${nf(a.horas, 1)}</td><td>${nf(a.atendidas)}</td>
-      <td title="${a.min_hora != null ? nf(a.min_hora, 1) + ' min hablados por hora activa' : ''}">${nf(a.min_hablados)}</td>
-      <td>${nf(a.gestiones)}</td><td ${CT.barra(a.contactos, maxC)}>${nf(a.contactos)}</td>
-      <td data-v="${a.contactos_hora ?? ''}">${a.contactos_hora != null ? nf(a.contactos_hora, 1) : '–'}${a.automatico ? '' : vsMejor(a.vs_mejor.contactos_hora, a.nivel.contactos_hora)}</td>
-      <td>${nf(a.ventas)}</td>
-      <td data-v="${a.ventas_contacto ?? ''}">${a.ventas_contacto != null ? pct(a.ventas_contacto) : '–'}${a.automatico ? '' : vsMejor(a.vs_mejor.ventas_contacto, a.nivel.ventas_contacto)}</td>
-      <td ${CT.barra(a.recaudo, maxR, '#cdeedd')}>${a.recaudo ? moneyM(a.recaudo) : '–'}</td>
-      <td data-v="${a.indice ?? ''}" class="${nivel ? 't-' + nivel : ''}">${a.indice != null ? nf(a.indice * 100) + '%' : '–'}</td>
-      <td data-v="${al.length}">${peor ? `<span class="pill ${peor}">${al.length}</span>` : ''}</td></tr>${det}`;
+      ${conEstaq ? `<td class="izq ag2-col-turno">${turno}</td>` : ''}
+      <td class="izq"><span class="ag2-num">${a.contactos_hora != null ? nf(a.contactos_hora, 1) : '–'}</span>${a.automatico ? '' : vsMejor(a.vs_mejor.contactos_hora, a.nivel.contactos_hora)}</td>
+      <td class="izq"><span class="ag2-dos"><b>${nf(a.gestiones)}</b> gestiones</span><span class="ag2-dos"><b>${nf(a.contactos)}</b> contactos</span></td>
+      <td class="izq" title="Promedio de las dos comparaciones con el mejor de su operación (contactos por hora y ventas por contacto)">
+        <b>${ind != null ? nf(ind * 100) + '%' : '–'}</b><div class="ag2-barra"><i style="width:${Math.min(100, (ind || 0) * 100)}%;background:${NIVEL_COLOR[a.nivel_general] || 'var(--n-300)'}"></i></div></td>
+      <td><span class="ag2-alerta ${peor}">${nf(al.length)}</span></td>
+      <td class="ag2-flecha"><i class="fas fa-chevron-${abierto ? 'up' : 'down'}"></i></td></tr>${det}`;
   }).join('');
   // El total cuenta personas, como el KPI "Gestionando"; los usuarios automáticos (Portal Clientes) van aparte.
   const autos = lista.filter(a => a.automatico).length;
-  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users"></i> Agentes${grupo ? ' · ' + esc(grupo) : ''} (${nf(lista.length - autos)})</h3>
-      <span class="note">${autos ? `+ ${nf(autos)} automático (Portal Clientes, no es una persona) · ` : ''}Clic en un agente para ver su turno, su resultado y sus alertas</span></div>
-    <div class="tbl-wrap alto" style="max-height:720px"><table id="t-agentes"><thead><tr>
-      <th>Agente</th><th class="izq">Operación principal</th><th class="izq">Actividad</th>
-      ${conEstaq ? `<th title="Duración del turno en EstaQ (suma de los días). Barra: hablando, chat, pausas y sin actividad">Turno EstaQ</th>
-        <th title="(Tiempo total hablado + tiempo en chats) ÷ turno, como EstaQ">Ocupación</th>
-        <th title="Conectado sin hablar, sin chatear y sin pausa (EstaQ)">Tiempo muerto</th><th>Chat</th>
-        <th title="Contactos ÷ horas de turno sin pausas (EstaQ)">Contactos / hora conectada</th>` : ''}
-      <th>Horas activas</th><th>Atendidas marcador</th>
-      <th>Min hablados</th><th>Gestiones</th><th>Contactos</th><th>Contactos / hora</th><th>Ventas</th><th>Ventas / contacto</th>
-      <th>Recaudo</th><th title="Promedio de las dos comparaciones con el mejor de la operación">Índice vs mejor</th><th>Alertas</th>
-    </tr></thead><tbody>${filas || `<tr><td colspan="${nCols}" class="izq note">Sin agentes con este filtro.</td></tr>`}</tbody></table></div></div>`;
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users"></i> Agentes${grupo ? ' · ' + esc(nombreOperacion(grupo)) : ''} (${nf(lista.length - autos)})</h3>
+      <span class="note">${autos ? `+ ${nf(autos)} automático (Portal Clientes, no es una persona) · ` : ''}Clic en un agente para ver su turno, su resultado y sus alertas · el Excel trae todas las columnas</span></div>
+    <div class="tbl-wrap alto" style="max-height:720px"><table id="t-agentes" class="ag2"><thead><tr>
+      <th class="izq">Agente</th><th class="izq">Estado</th>
+      ${conEstaq ? `<th class="izq" title="Duración del turno en EstaQ (suma de los días) y (hablado + chat) ÷ turno, como EstaQ">Turno · uso del tiempo</th>` : ''}
+      <th class="izq" title="Contactos por hora activa, frente al mejor de su operación">Contactos / h</th><th class="izq">Resultado</th>
+      <th class="izq" title="Promedio de las dos comparaciones con el mejor de su operación">Cumplimiento</th><th>Alertas</th><th></th>
+    </tr></thead><tbody>${filas || `<tr><td colspan="${nCols}" class="izq note">Sin agentes con este filtro.</td></tr>`}</tbody></table></div>
+    ${conEstaq ? `<p class="note ag2-leyenda">Barra de turno: ${PARTES.map(([, t, c]) => `<i style="background:${c}"></i>${t.toLowerCase()}`).join(' · ')}</p>` : ''}</div>`;
 }
 
 // Tabla de usuarios de EstaQ dentro de un botón desplegable (mismo estilo que Lo mejor / Qué mejorar).
@@ -714,8 +819,8 @@ function tablaDesplegable(k, cls, icono, titulo, sub, lista, cabeza, fila) {
 
 function filtroBuscar(lista) {
   const q = $('f-buscar').value.trim().toLowerCase();
-  return (lista || []).filter(x => !q || x.usuario.toLowerCase().includes(q) || (x.nombre_sf || '').toLowerCase().includes(q)
-    || (x.nombre_estaq || '').toLowerCase().includes(q));
+  return (lista || []).filter(x => (!q || x.usuario.toLowerCase().includes(q) || (x.nombre_sf || '').toLowerCase().includes(q)
+    || (x.nombre_estaq || '').toLowerCase().includes(q)) && tieneSkill(x));
 }
 
 const celdaUsuario = (x, ab, extra = '') => `<td class="agente"><i class="fas fa-chevron-${ab ? 'down' : 'right'} note"></i> ${esc(x.usuario)}
@@ -728,7 +833,7 @@ function tablaExcluidos() {
   const E = D.estaq || {};
   return tablaDesplegable('excl', 'mal', 'fa-ban', 'Con operadores excluidos',
     'Trabajaron solo clientes que Performance no cuenta (MORACERO, GRADUADOS…) · clic para ver',
-    filtroBuscar(E.con_excluidos), `<th>Usuario EstaQ</th><th class="izq">Operadores que trabajó</th><th>Gestiones</th><th>Llamadas marcador</th>${CABEZA_TIEMPO}`,
+    filtroBuscar(sinSeccion(E.con_excluidos)), `<th>Usuario EstaQ</th><th class="izq">Operadores que trabajó</th><th>Gestiones</th><th>Llamadas marcador</th>${CABEZA_TIEMPO}`,
     (x, ab) => `${celdaUsuario(x, ab)}<td class="izq op-mejor">${x.operadores.map(esc).join(', ') || '–'}</td>
       <td>${nf(x.gestiones_excluidas)}</td><td>${nf(x.llamadas_excluidas)}</td>${celdasTiempo(x)}`);
 }
@@ -738,7 +843,7 @@ function tablaSinGestion() {
   const E = D.estaq || {};
   return tablaDesplegable('sing', 'mal', 'fa-user-clock', 'Sin gestión',
     'Tienen usuario en SalesForce y se conectaron a EstaQ, pero no registraron gestiones en estas fechas · clic para ver',
-    filtroBuscar(E.sin_gestion), `<th>Usuario EstaQ</th><th class="izq">Última gestión en el año</th><th>Usuario SalesForce</th>${CABEZA_TIEMPO}`,
+    filtroBuscar(sinSeccion(E.sin_gestion)), `<th>Usuario EstaQ</th><th class="izq">Última gestión en el año</th><th>Usuario SalesForce</th>${CABEZA_TIEMPO}`,
     (x, ab) => `${celdaUsuario(x, ab)}<td class="izq">${x.ultima_gestion ? esc(CT.fecha(x.ultima_gestion)) + '/' + x.ultima_gestion.slice(0, 4) : '<b>Ninguna en el año</b>'}</td>
       <td>${x.activo_sf ? 'Activo' : '<span class="nivel bajo">Inactivo</span>'}</td>${celdasTiempo(x)}`);
 }
@@ -748,8 +853,47 @@ function tablaSinCruce() {
   const E = D.estaq || {};
   return tablaDesplegable('estaq', 'alerta', 'fa-unlink', 'Sin cruzar con SalesForce',
     'No tienen usuario en SalesForce o EstaQ los comparte entre dos personas · clic para ver',
-    filtroBuscar(E.sin_cruce), `<th>Usuario EstaQ</th><th class="izq">Por qué no cruzó</th>${CABEZA_TIEMPO}<th>Llamadas salida</th>`,
+    filtroBuscar(sinSeccion(E.sin_cruce)), `<th>Usuario EstaQ</th><th class="izq">Por qué no cruzó</th>${CABEZA_TIEMPO}<th>Llamadas salida</th>`,
     (x, ab) => `${celdaUsuario(x, ab)}<td class="izq op-mejor">${esc(x.motivo)}</td>${celdasTiempo(x)}<td>${nf(x.llamadas_salida)}</td>`);
+}
+
+// Los logueados sin gestiones (sin usuario de SalesForce o sin gestiones) que se sabe dónde
+// están por su campaña de logueo o su pausa en EstaQ van en su propia tabla: De Valoro,
+// Capacitación o la operación de la campaña. Sin gestión / Sin cruzar quedan con el resto.
+const sinSeccion = lista => (lista || []).filter(x => !x.seccion);
+const SECCIONES_FIJAS = {
+  VALORO: ['De Valoro', 'info', 'fa-building', 'Logueados en VALORO LOGUEOS: trabajan la cartera de Valoro, sus gestiones no quedan en QNT · no cuentan en Agentes · clic para ver'],
+  CAPACITACION: ['Capacitación', 'info', 'fa-chalkboard-teacher', 'En campaña de formación o en pausa Capacitación en EstaQ, por eso no gestionan · no cuentan en Agentes · clic para ver'],
+  MORACERO: ['MORACERO', 'mal', 'fa-ban', 'Logueados en la campaña de MORACERO o que solo trabajaron clientes de MORACERO (MORACERO_CD, CD2, CD3), que Performance no cuenta · no cuentan en Agentes · clic para ver'],
+  OTRO_LOGUEO: ['OTROS','mal', 'fa-headset', 'Sin una operación clara: logueados en una campaña que no es de una operación (SAC, TDC, PRBKM…), sin campaña guardada o sin usuario de SalesForce (o usuario compartido por dos personas) · no se suman a ninguna operación del filtro · clic para ver'],
+};
+// Nombre de la operación para el título de su tabla.
+const NOMBRE_OPERACION = { EXTERNOS: 'Satélites' };
+const nombreOperacion = g => NOMBRE_OPERACION[g] || g;
+// Todos los usuarios de EstaQ que van en una tabla propia (operación, Valoro, MORACERO…).
+const conSeccionEstaq = E => [...(E.sin_cruce || []), ...(E.sin_gestion || []), ...(E.con_excluidos || [])].filter(x => x.seccion);
+function tablasSeccion() {
+  const E = D.estaq || {};
+  const todos = conSeccionEstaq(E);
+  const secciones = [...new Set(todos.map(x => x.seccion))]
+    .sort((a, b) => (SECCIONES_FIJAS[b] ? 1 : 0) - (SECCIONES_FIJAS[a] ? 1 : 0) || a.localeCompare(b));
+  const porque = x => x.operadores
+    ? `Trabajó solo clientes de ${esc(x.operadores.join(', '))}: ${nf(x.gestiones_excluidas)} gestiones, ${nf(x.llamadas_excluidas)} llamadas`
+    : x.id_sf
+    ? `Sin gestiones en estas fechas · última ${x.ultima_gestion ? esc(CT.fecha(x.ultima_gestion)) + '/' + x.ultima_gestion.slice(0, 4) : '<b>ninguna en el año</b>'}`
+    : esc(x.motivo || 'Sin usuario en SalesForce');
+  const operaciones = new Set((D.operaciones || []).map(o => o.grupo));
+  return secciones.map(s => {
+    const [titulo, cls, icono, sub] = SECCIONES_FIJAS[s]
+      || (operaciones.has(s)
+        ? [nombreOperacion(s), 'oper', 'fa-user-clock', `Logueados en una campaña de ${nombreOperacion(s)} en EstaQ${s === 'EXTERNOS' ? ' (AVALOGIC, VICBRA, QNT COBRO…)' : ''}, sin gestiones en SalesForce en estas fechas · sí cuentan en Agentes de ${nombreOperacion(s)} · clic para ver`]
+        : [s, 'mal', 'fa-headset', `Logueados en la campaña ${s} de EstaQ, que no es de ninguna operación, sin gestiones en SalesForce en estas fechas · clic para ver`]);
+    return tablaDesplegable('sec:' + s, cls, icono, titulo, sub, filtroBuscar(todos.filter(x => x.seccion === s)),
+      `<th>Usuario EstaQ</th><th class="izq">Campaña / pausa y skill</th><th class="izq">Por qué no está en la tabla</th>${CABEZA_TIEMPO}<th>Llamadas salida</th>`,
+      (x, ab) => `${celdaUsuario(x, ab)}<td class="izq" title="${globoColas(x.colas || [])}">${esc(x.campana || (x.pausas || []).join(', ') || '–')}
+        ${lineasColas(x.colas || [])}</td>
+        <td class="izq op-mejor">${porque(x)}</td>${celdasTiempo(x)}<td>${nf(x.llamadas_salida)}</td>`);
+  }).join('');
 }
 
 // Botón pequeño: cómo cuadran los conectados de EstaQ con la tabla de agentes (sin filtros de
@@ -761,18 +905,26 @@ function cuadreEstaq() {
   const conEstaq = personas.filter(a => a.estaq).length;
   const unidos = personas.filter(a => a.estaq).reduce((t, a) => t + a.estaq.usuarios.length, 0);
   const total = K.kpi_estaq_dia ? K.kpi_estaq_dia.agentes : K.agentes;
-  const n = k => nf((E[k] || []).length);
+  const n = k => nf(sinSeccion(E[k]).length);
   const prueba = total - K.agentes;
+  const conSeccion = conSeccionEstaq(E);
+  const cuenta = s => conSeccion.filter(x => x.seccion === s).length;
+  const enOperacion = conSeccion.length - cuenta('VALORO') - cuenta('CAPACITACION') - cuenta('MORACERO');
+  const partes = [cuenta('VALORO') && `${nf(cuenta('VALORO'))} de Valoro`,
+    cuenta('MORACERO') && `${nf(cuenta('MORACERO'))} de MORACERO`,
+    cuenta('CAPACITACION') && `${nf(cuenta('CAPACITACION'))} en capacitación`,
+    enOperacion && `${nf(enOperacion)} logueados en una operación sin gestiones`,
+    `${n('con_excluidos')} con operadores excluidos`, `${n('sin_gestion')} sin gestión`, `${n('sin_cruce')} sin cruzar`,
+    prueba > 0 && `${nf(prueba)} de prueba`].filter(Boolean);
   return `<details class="mini-desp" data-k="cuadre"><summary><i class="fas fa-info-circle"></i> Cómo cuadran los números</summary>
     <div class="aviso-estaq" style="border-style:solid">
       De los <b>${nf(total)}</b> que se conectaron a EstaQ, <b>${nf(unidos)}</b> están en la tabla de agentes y los otros
-      <b>${nf(total - unidos)}</b> están en los botones de abajo (${n('con_excluidos')} con operadores excluidos, ${n('sin_gestion')} sin gestión,
-      ${n('sin_cruce')} sin cruzar${prueba > 0 ? `, ${nf(prueba)} de prueba` : ''}).<br>
+      <b>${nf(total - unidos)}</b> están en los botones de abajo (${partes.join(', ')}).<br>
       La tabla tiene <b>${nf(personas.length)}</b> agentes: ${nf(conEstaq)} también tienen turno en EstaQ y
       ${nf(personas.length - conEstaq)} solo tienen gestiones en SalesForce.</div></details>`;
 }
 
-const tablasEstaq = () => cuadreEstaq() + tablaExcluidos() + tablaSinGestion() + tablaSinCruce();
+const tablasEstaq = () => cuadreEstaq() + tablasSeccion() + tablaExcluidos() + tablaSinGestion() + tablaSinCruce();
 
 // Recuerda qué desplegables están abiertos para que no se cierren al volver a pintar.
 const desplegados = new Set();
@@ -937,6 +1089,8 @@ function programarAuto() {
 
 $('f-grupo').addEventListener('change', e => { grupo = e.target.value; pintar(); });
 $('f-buscar').addEventListener('input', () => D && pintarAgentes());
+filtroSkill = FiltroOperacion($('f-skill'), () => D && pintarAgentes(),
+  { buscar: 'Buscar skill…', todas: 'Todos', titulo: 'Todos los skills (colas de EstaQ › Configuración de colas)', vacio: 'Ningún skill coincide.' });
 $('f-alertas').addEventListener('change', () => D && pintarAgentes());
 $('btn-refrescar').addEventListener('click', () => cargar(true));
 $('btn-excel').addEventListener('click', () => {
