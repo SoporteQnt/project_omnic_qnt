@@ -9189,7 +9189,8 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
             # Lo que se guardó al aprobar, no la propuesta recalculada (que ya solo ve lo que quedó libre).
             p.update(tarea_id=t["id"], registros=t["registros"], aprobada_por=t["usuario"] or "", telefono=t["telefono"],
                      nombre=t["nombre"], etapas=[e for e in t["etapas"] if e], estrategia=t["estrategia"] or "",
-                     nota="", disponible=t["registros"])
+                     nota="", disponible=t["registros"],
+                     toma=_cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {}) if t["fecha_envio"] == envio.isoformat() else {})
     # Nueva tarea (manual) del día de envío: no sale de proponer, se agrega tal como se guardó.
     for t in abiertas:
         if t["origen"] == "manual" and t["fecha_envio"] == envio.isoformat():
@@ -9198,7 +9199,8 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
                           "canal": t["canal"], "registros": t["registros"], "disponible": t["registros"],
                           "estrategia": t["estrategia"] or "", "nota": "", "motivo": t["motivo"], "telefonos": {},
                           "nombre": t["nombre"], "estado": "Aprobada", "tarea_id": t["id"], "aprobada_por": t["usuario"] or "",
-                          "telefono": t["telefono"], "origen": "manual"})
+                          "telefono": t["telefono"], "origen": "manual",
+                          "toma": _cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {})})
     return envio, props, tarde, previas, filas
 
 
@@ -9273,7 +9275,7 @@ def ciclo_datos():
         "banco": {e: [{"id": i, "nombre": n, "detalle": d, "cond": list(c) if isinstance(c, tuple) else c}
                       for i, n, d, c in lista] for e, lista in _ci.BANCO.items()},
         "tope_manual": _ci.TOPE_MANUAL, "hoy_habil": _ci.dia_habil(ahora.date()),
-        "en_medicion": previas, "resumen": _ci.resumen_etapas(filas),
+        "en_medicion": previas, "resumen": _ci.resumen_etapas(filas), "journey": _ci.journey(props, filas),
         "ajustes": _ciclo_ajustes(),
         "tamanos": {"pred_min": _ci.PRED_MIN, "pred_ideal": _ci.PRED_IDEAL, "pred_max": _ci.PRED_MAX,
                     "sms_max": _ci.SMS_MAX, "audio_campana": _ci.AUDIO_CAMPANA},

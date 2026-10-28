@@ -83,6 +83,7 @@ SMS_MAX = 30000
 AUDIO_CAMPANA = 10000
 AUDIO_PROPUESTA = 30000      # audio propuesto por grupo y etapa (3 campañas de 10.000)
 TASA_POSITIVOS_AUDIO = 0.097
+MIN_AUDIO_VENTA = 1000       # Venta que el predictivo AM no alcanza: con menos no se propone audio
 DIAS_TAREA_ABIERTA = 7       # días que una tarea queda en medición. Ya no bloquea clientes: solo el día de
                              # su envío; quien contestó sin acuerdo vuelve al día siguiente (27/10/2026)
 
@@ -115,6 +116,7 @@ ESTRATEGIA = {
     "localizacion": "Saldo > 4 M y 3 o más productos",
     "recuperacion": "Caídos más recientes",
     "recaudo": "Seguimiento de acuerdo · cuota del mes",
+    "venta_audio": "Venta que el predictivo no alcanza (mismo orden de la etapa)",
     "pos_manana": "Escucharon o marcaron 1 en un audio de hoy",
     "nc_manana": "Sin contacto en el predictivo de la mañana: otra hora",
 }
@@ -461,6 +463,12 @@ def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> l
                   nota=f"Se arma el {dia} desde las 11:30 con los positivos y los no contactados de la mañana; "
                        f"después sigue la fila (hoy ≈ {total:,}).".replace(",", "."),
                   franja="PM", aprobable=False)
+        if resto["venta"] >= MIN_AUDIO_VENTA:
+            r = min(resto["venta"], AUDIO_PROPUESTA)
+            camp = -(-r // AUDIO_CAMPANA)
+            nueva("venta_audio", {"venta": r}, "Audio", r, resto["venta"],
+                  nota=f"{camp} campaña(s) de hasta 10.000 en la mañana con la Venta que el predictivo no alcanza · "
+                       f"≈ {round(r * TASA_POSITIVOS_AUDIO):,} positivos para el predictivo de la tarde".replace(",", "."))
         if resto["calentar"]:
             nueva("calentar", {"venta": min(resto["calentar"], SMS_MAX)}, "SMS", min(resto["calentar"], SMS_MAX),
                   resto["calentar"], nota=f"Sin predictivo hasta {ajustes['calentar_impactos']} impactos "
@@ -542,6 +550,8 @@ def priorizar(props: list, filas: list, ajustes: dict) -> list:
                                 "titulo": f"{a}: predictivo {p['franja']} con {p['registros']:,} clientes".replace(",", "."),
                                 "texto": "Menos de 1.500: el brazo queda con poca carga. Revisa si hay base en otra etapa "
                                          "o junta el grupo con otro."})
+        elif tipo == "venta_audio":
+            p["prioridad"], p["por_que"] = 1, "Venta que el predictivo no alcanza: sus positivos van al predictivo de la tarde."
         elif tipo in ("perdidos", "localizacion"):
             p["prioridad"], p["por_que"] = ((1, "Genera contacto: la base de Venta de este grupo se está acabando.") if corta
                                             else (2, "Sus positivos alimentan el predictivo de la tarde."))
@@ -555,6 +565,41 @@ def priorizar(props: list, filas: list, ajustes: dict) -> list:
             p["prioridad"], p["por_que"] = 3, "Renuentes / no interesados: SMS para calentar, sin predictivo."
     alertas.sort(key=lambda x: (x["nivel"] != "crit", _orden_archivo(x["archivo"])))
     return alertas
+
+
+def journey(props: list, filas: list) -> dict:
+    """Primer insight de los journeys: {archivo: {etapa: {total, tareas: [{canal, franja, tipo, n,
+    estado}], cubiertos, sin_tarea, motivo}}} del día de envío. total = clientes de la etapa (calentar
+    dentro de Venta); cubiertos = los que toma alguna tarea AM (aprobada o por aprobar; la PM se arma
+    ese día y no se cuenta); motivo = por qué quedan clientes sin tarea, con las reglas de proponer."""
+    n, _, _ = _conteo(filas, "n")
+    out = {}
+    for a in sorted({f["archivo"] for f in filas}, key=_orden_archivo):
+        fila = {}
+        mias = [p for p in props if p["archivo"] == a and p.get("franja") == "AM"]
+        for e in ETAPAS:
+            total = n.get((a, e), 0) + (n.get((a, "calentar"), 0) if e == "venta" else 0)
+            tareas = [{"canal": p["canal"], "franja": p["franja"], "tipo": p["tipo"], "estado": p.get("estado", ""),
+                       "n": int((p.get("toma") or {}).get(e, 0))} for p in mias]
+            tareas = [t for t in tareas if t["n"]]
+            cubiertos = min(total, sum(t["n"] for t in tareas))
+            sin = total - cubiertos
+            motivo = ""
+            if sin:
+                canales = {t["canal"] for t in tareas}
+                if e in ("perdidos", "localizacion", "venta") and "Audio" in canales:
+                    motivo = "el audio propone hasta 30.000 por día"
+                elif e == "recaudo":
+                    motivo = "el SMS va hasta 30.000 por envío"
+                elif e == "recuperacion" and total < PRED_MIN and not tareas:
+                    motivo = "menos de 1.500 para su propio predictivo y el predictivo del grupo se llenó antes"
+                elif e in ORDEN_PRED:
+                    antes = ORDEN_PRED[:ORDEN_PRED.index(e)]
+                    motivo = ("solo entra al predictivo y se llenó antes con " + ", ".join(NOMBRES[x] for x in antes)
+                              if antes else "el predictivo llega hasta 3.000") + ": no tiene otro canal propuesto"
+            fila[e] = {"total": total, "tareas": tareas, "cubiertos": cubiertos, "sin_tarea": sin, "motivo": motivo}
+        out[a] = fila
+    return out
 
 
 def resumen_etapas(filas: list) -> dict:
@@ -963,7 +1008,7 @@ def nombre_tarea(p: dict) -> str:
 # ─── Carga desde Omnic (botón «Cargar») ──────────────────────────────────────
 
 CODIGO_NOMBRE = {"DIGITAL": "DIGITAL", "RBK": "RBK", "MANTENIMIENTO": "MANTO", "JURIDICO": "JUD", "RECAUDO": "RECAUDO"}
-ETIQUETA_NOMBRE = {"calentar": "CALENTAR", "perdidos": "PERD", "localizacion": "LOCALIZ",
+ETIQUETA_NOMBRE = {"calentar": "CALENTAR", "perdidos": "PERD", "localizacion": "LOCALIZ", "venta_audio": "VENTA",
                    "recaudo": "RECAUDO", "recuperacion": "RECUP"}
 PREFIJO_MARCADOR = {"audio": "IVR", "predictivo": "PREDICTIVO"}   # = estaq_service.PREFIJO_NOMBRE
 LARGO_NOMBRE = 45 - len(" - 27 OCT")                              # EstaQ guarda 45; Enviar agrega el día

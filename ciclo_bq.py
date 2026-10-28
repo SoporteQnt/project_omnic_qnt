@@ -165,6 +165,21 @@ WHERE fecha_envio = @f AND tarea_id = @id ORDER BY orden, Contacto__c"""
     return [list(r.values()) for r in res]
 
 
+def etapas_de_tareas(client, envio: date, refrescar=False) -> dict:
+    """{tarea_id: {etapa: clientes}} de las tareas aprobadas con envío 'envio' (columna Etapa de la
+    base guardada; memoria 30 s)."""
+    def leer():
+        asegurar(client)
+        etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+        sql = f"""SELECT c.tarea_id, c.Etapa, COUNT(*) AS n FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
+WHERE t.estado = 'aprobada' AND t.fecha_envio = @f AND c.fecha_envio = @f GROUP BY 1, 2"""
+        out = {}
+        for r in _consulta(client, sql, [bigquery.ScalarQueryParameter("f", "DATE", envio)]):
+            out.setdefault(r["tarea_id"], {})[etapa_de.get(r["Etapa"], r["Etapa"])] = int(r["n"])
+        return out
+    return _memo(("etapas_tareas", envio.isoformat()), leer, refrescar)
+
+
 def sql_abiertos() -> str:
     """CTEs para ciclo.conteos / ciclo.armar (van tras las de ciclo._sql_base; parámetro @hoy) que
     terminan en 'abiertos' (cli, pm_hoy, hasta) = clientes en tareas aprobadas de hoy o de días
@@ -232,7 +247,8 @@ clis AS (SELECT DISTINCT cli FROM tc),
 mar AS (   -- Campanas_Marcador a veces repite cada registro: DISTINCT
   SELECT DISTINCT Fecha AS dia, CAST(CodCampanna AS STRING) AS camp, TRIM(Nombre) AS nombre, TRIM(Info1) AS cli,
     IFNULL(resultado, 'No Marcado') AS resultado, IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0) AS intentos,
-    SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion) AS ini
+    SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion) AS ini,
+    (Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@positivos_ivr)) AS positivo   -- = dashboard_marcador
   FROM `{ci.TABLA_MARCADOR}` WHERE Fecha BETWEEN @desde AND @hoy AND IFNULL(TRIM(Info1), '') != ''
 ),
 sms AS (
@@ -241,8 +257,8 @@ sms AS (
   FROM `{TABLA_SMS}` WHERE Done_At BETWEEN @desde AND @hoy AND Status = 'Delivered' AND IFNULL(Contacto__c, '') != ''
 ),
 envios AS (
-  SELECT dia, camp, nombre, cli, {_MARCADO} AS marcado, ini FROM mar
-  UNION ALL SELECT dia, camp, nombre, cli, TRUE, DATETIME(dia) FROM sms
+  SELECT dia, camp, nombre, cli, {_MARCADO} AS marcado, ini, IFNULL(positivo, FALSE) AS positivo FROM mar
+  UNION ALL SELECT dia, camp, nombre, cli, TRUE, DATETIME(dia), FALSE FROM sms
 ),
 tam AS (SELECT dia, camp, COUNT(DISTINCT cli) AS n, MIN(ini) AS ini FROM envios GROUP BY 1, 2),
 -- campañas que Analítica vinculó a la tarea con su ID de EstaQ (o que Omnic reconoció al cargarlas)
@@ -268,7 +284,7 @@ suya AS (
       x.comun DESC, x.tarea_id) = 1)
 ),
 carga AS (
-  SELECT s.tarea_id, e.cli, LOGICAL_OR(e.marcado) AS marcado,
+  SELECT s.tarea_id, e.cli, LOGICAL_OR(e.marcado) AS marcado, LOGICAL_OR(e.positivo) AS positivo,
     MIN(MIN(e.ini)) OVER (PARTITION BY s.tarea_id) AS desde   -- la campaña de la tarea empezó a marcar
   FROM suya s JOIN envios e USING (dia, camp) JOIN tc ON tc.tarea_id = s.tarea_id AND tc.cli = e.cli
   GROUP BY 1, 2
@@ -311,6 +327,7 @@ por_cli AS (   -- resultados por cliente y tarea, en el día de envío (d1) y en
   GROUP BY 1, 2
 )
 SELECT r.tarea_id, r.et, r.es, COUNT(*) AS clientes, COUNTIF(k_cli IS NOT NULL) AS cargados, COUNTIF(IFNULL(k_marcado, FALSE)) AS marcados,
+  COUNTIF(IFNULL(k_positivo, FALSE)) AS positivos,
   COUNTIF(IFNULL(con_d1, FALSE)) AS contactados_d1, COUNTIF(IFNULL(con_d7, FALSE)) AS contactados_d7,
   COUNTIF(IFNULL(acu_d1, FALSE)) AS acuerdos_d1, COUNTIF(IFNULL(acu_d7, FALSE)) AS acuerdos_d7,
   COUNTIF(rec_d7 > 0) AS pagaron_d7, IFNULL(SUM(rec_d7), 0) AS recaudo_d7, ANY_VALUE(c.campanas) AS campanas,
@@ -323,7 +340,7 @@ SELECT r.tarea_id, r.et, r.es, COUNT(*) AS clientes, COUNTIF(k_cli IS NOT NULL) 
 FROM (
   -- contacto de la tarea: el cliente estuvo en su campaña y contestó ese día después de que la
   -- campaña empezó a marcar (10 min de margen); así lo que contestó en la mañana no va a la PM
-  SELECT r.*, k.cli AS k_cli, k.marcado AS k_marcado,
+  SELECT r.*, k.cli AS k_cli, k.marcado AS k_marcado, k.positivo AS k_positivo,
     k.cli IS NOT NULL AND EXISTS(SELECT 1 FROM g JOIN tc ON tc.tarea_id = r.tarea_id AND tc.cli = g.cli
       WHERE g.cli = r.cli AND g.dia = tc.fe AND g.f >= DATETIME_SUB(IFNULL(k.desde, DATETIME(tc.fe)), INTERVAL 10 MINUTE)) AS con_tarea
   FROM por_cli r LEFT JOIN carga k ON k.tarea_id = r.tarea_id AND k.cli = r.cli
@@ -337,8 +354,11 @@ def evaluacion(client, hoy: date) -> dict:
     recaudo_d7, campanas, por_estrategia: [{etapa, estrategia, clientes, marcados, contactados,
     acuerdos}]}} (ver sql_evaluacion; por_estrategia sale de la columna Estrategia de cada cliente)."""
     asegurar(client)
+    import dashboard_marcador as dm
     params = [bigquery.ScalarQueryParameter("desde", "DATE", hoy - timedelta(days=DIAS_EVALUACION)),
-              bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]
+              bigquery.ScalarQueryParameter("hoy", "DATE", hoy),
+              bigquery.ArrayQueryParameter("tipos_ivr", "STRING", dm.TIPOS_IVR),
+              bigquery.ArrayQueryParameter("positivos_ivr", "STRING", dm.RESULTADOS_POSITIVO_IVR)]
     etapa_de = {v: k for k, v in ci.ETAPAS.items()}
     out = {}
     for f in _consulta(client, sql_evaluacion(), params):
