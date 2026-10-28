@@ -335,20 +335,47 @@ function avisoSinEstaq() {
     El aplicativo los baja solo, 2 días cada 2 minutos.</div>`;
 }
 
+// Cifras de la franja según el filtro de operación: sin filtro, el total y los KPI de EstaQ;
+// con una operación, su fila de "Por operación" (resultado de sus clientes; tiempos de EstaQ de
+// los agentes que la tienen como principal). Los KPI propios de EstaQ son de todos: no se usan.
+function cifrasFranja() {
+  const K0 = D.estaq && D.estaq.kpi;
+  if (!grupo) return { T: D.total, K: K0 };
+  const O = D.operaciones.find(o => o.grupo === grupo);
+  if (!O) return { T: D.total, K: K0 };
+  const e = O.estaq || {};
+  const K = K0 ? { agentes: e.agentes || 0, llamadas_salida_n: e.llamadas_salida || 0, ans_n: e.ans || 0,
+    llamadas_cola_n: e.llamadas_cola || 0, chats_n: e.chats || 0, tiempo_chat_seg: e.chat_seg || 0,
+    ocupacion_promedio: e.ocupacion, tiempo_muerto_seg: e.muerto_seg || 0, pct_muerto: e.pct_muerto,
+    hablado_total_seg: e.hablado_seg || 0, leido: K0.leido, dias_con_datos: K0.dias_con_datos, en_linea: null,
+    agentes_dia: null, operacion: true } : null;
+  return { T: O, K };
+}
+
+// Operación principal de cada agente de SalesForce (para filtrar la foto en vivo).
+const grupoDeAgente = () => new Map(D.agentes.map(a => [a.nombre, a.grupo]));
+// Conectados de la foto en vivo, solo los de la operación elegida si hay filtro.
+function vivoDelGrupo(V) {
+  if (!grupo) return V.agentes;
+  const U = (D.estaq || {}).usuario_agente || {}, G = grupoDeAgente();
+  return V.agentes.filter(a => G.get(U[a.usuario]) === grupo);
+}
+
 // Tarjeta grande: a la izquierda los de EstaQ (conectados), a la derecha los que están
 // gestionando (gestiones o llamadas del marcador en BigQuery); abajo "Leer EstaQ" (solo hoy).
-function tarjetaAgentes(K) {
-  const T = D.total, R = D.reglas, hoy = periodo === 'hoy';
+function tarjetaAgentes(K, T) {
+  const R = D.reglas, hoy = periodo === 'hoy';
   const E = K && K.kpi_estaq_dia;   // un solo día: los números tal cual los pinta EstaQ
   const total = E ? E.agentes : K && K.agentes;
   // Conectados ahora: la foto en vivo de EstaQ si la hay (el informe de conexión deja como
   // desconectado a quien salió y volvió a entrar: 27/10/2026 15:02, 84 en el informe y 90 en vivo).
   const V = hoy && D.en_vivo;
-  const ahora = V ? V.agentes.filter(a => a.estado !== 'offline').length : (K && K.en_linea);
+  const ahora = V ? vivoDelGrupo(V).filter(a => a.estado !== 'offline').length : (K && K.en_linea);
   const enEstaq = K ? `<div><div class="t">Conectados en EstaQ</div>
       <div class="n">${nf(hoy ? ahora : total)}</div>
       <div class="s">${hoy ? `conectados ahora${V ? ` (de ${nf((V.resumen || {}).total)} usuarios de EstaQ)` : ''}<br>${nf(total)} se conectaron hoy`
-        : (K.dias_con_datos > 1 ? `se conectaron en el periodo<br>${nf(K.agentes_dia)} por día en promedio` : 'se conectaron ese día')}</div></div>` : '';
+        : (K.dias_con_datos > 1 && K.agentes_dia != null ? `se conectaron en el periodo<br>${nf(K.agentes_dia)} por día en promedio`
+          : K.dias_con_datos > 1 ? 'se conectaron en el periodo' : 'se conectaron ese día')}${K.operacion ? '<br>con esta operación como principal' : ''}</div></div>` : '';
   const gestionando = `<div><div class="t">Gestionando</div>${hoy
       ? `<div class="n">${nf(T.activos_ahora)}</div>
          <div class="s" title="Con una gestión en SalesForce o una llamada del marcador en los últimos ${R.minutos_inactivo} min">gestionando ahora<br>${nf(T.agentes)} gestionaron hoy</div>`
@@ -367,14 +394,14 @@ function tile(tono, icono, titulo, valor, sub) {
 }
 
 function kpis() {
-  const T = D.total, K = D.estaq && D.estaq.kpi, E = K && K.kpi_estaq_dia;
+  const { T, K } = cifrasFranja(), E = K && K.kpi_estaq_dia;
   const tiles = [];
   if (K) {
     tiles.push(tile('acento', 'fa-phone', 'Llamadas de salida', nf(E ? E.llamadas_salida : K.llamadas_salida_n),
                     `${nf(K.ans_n)} contestadas · ${nf(K.llamadas_cola_n)} de cola de entrada`));
     tiles.push(tile('wa', 'fa-comments', 'Chats', nf(E ? E.chats : K.chats_n), `${horas(K.tiempo_chat_seg)} en chat`));
     tiles.push(tile('violeta', 'fa-tachometer-alt', 'Ocupación promedio', E ? nf(E.ocupacion, 2) + '%' : pct(K.ocupacion_promedio, 2),
-                    'del turno hablando o en chat (como EstaQ)'));
+                    K.operacion ? 'del turno de sus agentes hablando o en chat' : 'del turno hablando o en chat (como EstaQ)'));
     tiles.push(tile('rojo', 'fa-hourglass-half', 'Tiempo muerto', horas(K.tiempo_muerto_seg),
                     `${pct(K.pct_muerto, 0)} del turno sin hablar, chatear ni pausa`));
   }
@@ -385,7 +412,7 @@ function kpis() {
   tiles.push(tile('ambar', 'fa-handshake', 'Ventas (acuerdos)', nf(T.ventas), periodo === 'hoy' && !T.ventas
     ? 'los acuerdos de hoy aún no llegan al intradía (llegan con atraso)' : `${pct(T.ventas_contacto) || '0%'} de los contactos · ${moneyM(T.vr)}`));
   tiles.push(tile('magenta', 'fa-coins', 'Recaudo', moneyM(T.recaudo), `${nf(T.pagos)} clientes pagaron`));
-  return `<div class="ag-hero franja-kpis">${tarjetaAgentes(K)}<div class="ag-tiles">${tiles.join('')}</div></div>${avisoSinEstaq()}`;
+  return `<div class="ag-hero franja-kpis">${tarjetaAgentes(K, T)}<div class="ag-tiles">${tiles.join('')}</div></div>${avisoSinEstaq()}`;
 }
 
 // ------------------------------------------------- lo mejor / qué mejorar
@@ -804,9 +831,10 @@ function enVivo() {
       <div><div class="tit">Ver en vivo</div><div class="sub">Aún no hay foto en vivo de EstaQ (se toma cada 2 min con el aplicativo encendido)</div></div>
       <i class="fas fa-chevron-down flecha"></i></summary></details>`;
   const R_ = V.resumen || {}, U = (D.estaq || {}).usuario_agente || {};
-  const conectados = V.agentes.filter(a => a.estado !== 'offline');
-  const estados = [...new Map(V.agentes.map(a => [a.estado, a])).values()].sort((a, b) => a.orden - b.orden);
-  const cuenta = e => V.agentes.filter(a => a.estado === e).length;
+  const todos = vivoDelGrupo(V);
+  const conectados = todos.filter(a => a.estado !== 'offline');
+  const estados = [...new Map(todos.map(a => [a.estado, a])).values()].sort((a, b) => a.orden - b.orden);
+  const cuenta = e => todos.filter(a => a.estado === e).length;
   const pausas = conectados.filter(a => a.pausa);
   const tipos = {};
   pausas.forEach(a => { tipos[a.pausa] = tipos[a.pausa] || { n: 0, trabajo: a.pausa_trabajo }; tipos[a.pausa].n++; });
@@ -826,10 +854,12 @@ function enVivo() {
       <div class="total"><b>${nf(conectados.length)}</b><small>conectados</small></div><i class="fas fa-chevron-down flecha"></i></summary>
     <div class="vivo-cuerpo">
       <div class="vivo-datos">
-        <div class="vivo-dato"><b>${nf(R_.pct_activos)}%</b>activos (${nf(R_.activos)} de ${nf(R_.total)} agentes)</div>
-        <div class="vivo-dato"><b>${nf(R_.pct_pausa)}%</b>en pausa · ${nf(pausas.filter(a => a.pausa_trabajo).length)} de ellas son trabajo (WhatsApp, cargar acuerdo…)</div>
-        ${R_.mayor_pausa ? `<div class="vivo-dato"><b>${esc(R_.mayor_pausa.tiempo)}</b>mayor pausa · ${esc(R_.mayor_pausa.agente)}</div>` : ''}
-        ${R_.mayor_inactividad ? `<div class="vivo-dato"><b>${esc(R_.mayor_inactividad.tiempo)}</b>sin llamadas · ${esc(R_.mayor_inactividad.agente)}</div>` : ''}
+        ${grupo ? `<div class="vivo-dato"><b>${nf(conectados.length ? (conectados.length - pausas.length) / conectados.length * 100 : 0)}%</b>sin pausa (${nf(conectados.length - pausas.length)} de ${nf(conectados.length)} conectados de ${esc(grupo)})</div>
+        <div class="vivo-dato"><b>${nf(conectados.length ? pausas.length / conectados.length * 100 : 0)}%</b>en pausa · ${nf(pausas.filter(a => a.pausa_trabajo).length)} de ellas son trabajo (WhatsApp, cargar acuerdo…)</div>`
+        : `<div class="vivo-dato"><b>${nf(R_.pct_activos)}%</b>activos (${nf(R_.activos)} de ${nf(R_.total)} agentes)</div>
+        <div class="vivo-dato"><b>${nf(R_.pct_pausa)}%</b>en pausa · ${nf(pausas.filter(a => a.pausa_trabajo).length)} de ellas son trabajo (WhatsApp, cargar acuerdo…)</div>`}
+        ${!grupo && R_.mayor_pausa ? `<div class="vivo-dato"><b>${esc(R_.mayor_pausa.tiempo)}</b>mayor pausa · ${esc(R_.mayor_pausa.agente)}</div>` : ''}
+        ${!grupo && R_.mayor_inactividad ? `<div class="vivo-dato"><b>${esc(R_.mayor_inactividad.tiempo)}</b>sin llamadas · ${esc(R_.mayor_inactividad.agente)}</div>` : ''}
       </div>
       <div class="vivo-chips">${chip('', 'Todos los conectados', conectados.length)}${estados.filter(e => e.estado !== 'offline')
         .map(e => chip(e.estado, e.estado_txt, cuenta(e.estado))).join('')}<span class="note" style="align-self:center">${nf(cuenta('offline'))} desconectados</span></div>

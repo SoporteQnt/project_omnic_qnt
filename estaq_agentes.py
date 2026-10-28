@@ -188,6 +188,14 @@ def guardado(fecha: str):
         return None
 
 
+def completo(fecha: str) -> bool:
+    """El día está guardado y se leyó después de terminar. Si el aplicativo se
+    apagó a media jornada (27/10/2026: última lectura 16:56, 8.152 llamadas
+    contra 9.040 de EstaQ al cierre), el día queda a medias y se vuelve a leer."""
+    g = guardado(fecha)
+    return g is not None and str(g.get("leido", ""))[:10] > fecha
+
+
 def descargar(desde: date, hasta: date, hoy: date = None, cliente=None, log=print, candado=True, intentos=5) -> list:
     """Lee de EstaQ los días [desde, hasta] que no estén guardados (hoy siempre
     se relee) y los guarda. Devuelve las fechas leídas. candado=False cuando
@@ -202,7 +210,7 @@ def descargar(desde: date, hasta: date, hoy: date = None, cliente=None, log=prin
         d = desde
         while d <= hasta:
             f = d.isoformat()
-            if d < hoy and guardado(f) is not None:
+            if d < hoy and completo(f):
                 d += timedelta(days=1)
                 continue
             datos = leer_dia(cliente, f, intentos)
@@ -329,10 +337,11 @@ def en_vivo(hoy: date):
 
 
 def faltantes(desde: date, hasta: date) -> list:
-    """Días de [desde, hasta] sin archivo guardado, del más reciente al más antiguo."""
+    """Días de [desde, hasta] sin archivo guardado o leído a medias (antes de
+    terminar el día), del más reciente al más antiguo."""
     out, d = [], hasta
     while d >= desde:
-        if guardado(d.isoformat()) is None:
+        if not completo(d.isoformat()):
             out.append(d)
         d -= timedelta(days=1)
     return out
