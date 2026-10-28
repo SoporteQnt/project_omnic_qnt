@@ -249,6 +249,11 @@ window.registrarAvisoPantalla = (function () {
 // Logo del menú como indicador de carga (guía Omnic: .is-loading + .has-waves):
 // la O gira y salen las ondas mientras una consulta tarda más de 400 ms.
 // El log en vivo se consulta cada pocos segundos y no cuenta.
+// Halloween: con "reducir movimiento" el murciélago no vuela (se queda en la i).
+(function () {
+    const svg = document.querySelector('#omnicLogo .omnic-logo');
+    if (svg && svg.pauseAnimations && matchMedia('(prefers-reduced-motion: reduce)').matches) svg.pauseAnimations();
+})();
 (function () {
     const logo = document.getElementById('omnicLogo');
     if (!logo || !window.fetch) return;
