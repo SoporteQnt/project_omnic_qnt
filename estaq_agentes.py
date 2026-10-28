@@ -248,9 +248,104 @@ def actualizar_hoy(hoy: date, log=print) -> bool:
             guardar_campanas(hoy, datos)
         except Exception as e:   # la foto en vivo es un extra: no tumba el informe del día
             log(f"EstaQ en vivo: no se pudo leer ({e})")
+        if not _colas_al_dia(hoy):
+            try:   # colas (skills) de cada agente: foto del día, cada 30 min con la misma sesión
+                colas = leer_colas(cliente)
+                with open(_archivo_colas(hoy.isoformat()), "w", encoding="utf-8") as fh:
+                    json.dump(colas, fh, ensure_ascii=False)
+            except Exception as e:
+                log(f"EstaQ colas: no se pudieron leer ({e})")
         return True
     finally:
         SESION_UNICA.release()
+
+
+# ------------------------------------------------------------- colas (skills)
+
+# EstaQ › Configuración de colas (ConfiguracionColas.php): cada cola (skill) con su
+# prioridad y los usuarios de EstaQ asignados, cada uno con su prioridad (P:n). La
+# página también tiene formularios para ELIMINAR colas y agentes: aquí solo se lee
+# con GET, nunca se envía nada. EstaQ solo muestra la configuración de AHORA (no
+# guarda historia), así que se guarda una foto por día (colas_<día>.json, la última
+# lectura del día): un día pasado muestra los skills que tenía ese día. Antes del
+# 28/10/2026 no hay fotos.
+PAGINA_COLAS = "ConfiguracionColas.php"
+LEER_COLAS_CADA = 30 * 60   # la configuración cambia poco: se relee cada 30 min
+
+
+def parsear_colas(pagina: str) -> list:
+    """[{"cola": "9042", "nombre": "QNT COBRO 2", "prioridad": 0, "agentes": [{"usuario", "prioridad"}]}]."""
+    import html as _html
+    colas = []
+    for bloque in re.split(r'(?i)<div class="accordion-item">', pagina)[1:]:
+        m = re.search(r"(\d{3,6})\s*-\s*([^|<]+?)\s*\|\s*Prioridad:\s*(-?\d+)", _html.unescape(bloque))
+        if not m:
+            continue
+        agentes = [{"usuario": u, "prioridad": int(p)} for u, p in re.findall(
+            r'name="agentesEliminar\[\]"\s+value="([^"]+)".*?\(P:\s*(-?\d+)\)', bloque, re.S)]
+        colas.append({"cola": m.group(1), "nombre": " ".join(m.group(2).split()), "prioridad": int(m.group(3)),
+                      "agentes": agentes})
+    return colas
+
+
+def leer_colas(cliente) -> dict:
+    colas = parsear_colas(_decodificar(cliente.session.get(cliente._url(PAGINA_COLAS), timeout=90).content))
+    if not colas:
+        raise ValueError("la página de colas no trajo colas (¿sesión cortada?)")
+    return {"colas": colas, "leido": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+
+
+def _decodificar(contenido: bytes) -> str:
+    from services.estaq_service import decodificar_pagina
+    return decodificar_pagina(contenido)
+
+
+def _archivo_colas(fecha: str) -> str:
+    return os.path.join(CARPETA, f"colas_{fecha}.json")
+
+
+def colas_dia(fecha: str) -> dict:
+    """Foto de las colas de un día ({} si ese día no se tomó)."""
+    try:
+        with open(_archivo_colas(fecha), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def colas_rango(desde: date, hasta_excl: date) -> dict:
+    """Skills de los días del rango que tienen foto: {"usuarios": usuario EstaQ →
+    [{"cola", "nombre", "prioridad", "dias"}] (dias = en cuántos días del rango la
+    tuvo; la de más días y mejor prioridad primero), "dias": días con foto,
+    "leido": la última lectura}. Un día sin foto no se rellena con otro."""
+    usuarios, dias, leido, d = {}, [], None, desde
+    while d < hasta_excl:
+        foto = colas_dia(d.isoformat())
+        if foto.get("colas"):
+            dias.append(d.isoformat())
+            leido = foto.get("leido") or leido
+            vistos = set()
+            for c in foto["colas"]:
+                for a in c["agentes"]:
+                    k = (a["usuario"], c["cola"])
+                    if k in vistos:
+                        continue
+                    vistos.add(k)
+                    xs = usuarios.setdefault(a["usuario"], {})
+                    x = xs.setdefault(c["cola"], {"cola": c["cola"], "nombre": c["nombre"], "prioridad": a["prioridad"], "dias": 0})
+                    x["dias"] += 1
+                    x["prioridad"] = a["prioridad"]   # la del día más reciente
+        d += timedelta(days=1)
+    return {"usuarios": {u: sorted(xs.values(), key=lambda x: (-x["dias"], x["prioridad"], x["cola"]))
+                         for u, xs in usuarios.items()},
+            "dias": dias, "leido": leido}
+
+
+def _colas_al_dia(hoy: date) -> bool:
+    try:
+        return time.time() - os.path.getmtime(_archivo_colas(hoy.isoformat())) < LEER_COLAS_CADA
+    except OSError:
+        return False
 
 
 # ------------------------------------------------------------- en vivo
