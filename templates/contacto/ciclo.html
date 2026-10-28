@@ -92,6 +92,20 @@
 .ct .journey td, .ct .journey th { white-space: nowrap; }
 .ct .vincular input { width: 140px; height: 30px; }
 .ct .ids { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; font-size: 12px; color: var(--ink-2); }
+/* Pestañas (mismo estilo que Performance › Acuerdos) y filtros en una fila. */
+.ct .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 0 4px; overflow-x: auto; }
+.ct .tabs button { font: inherit; font-weight: var(--fw-semibold); font-size: var(--fs-md); background: none; border: 0;
+  padding: 10px 16px; color: var(--ink-2); border-bottom: 3px solid transparent; cursor: pointer; white-space: nowrap;
+  display: inline-flex; gap: 8px; align-items: center; min-height: 44px; }
+.ct .tabs button:hover { color: var(--ink); }
+.ct .tabs button[aria-selected="true"] { color: var(--primary-600); border-bottom-color: var(--primary-600); }
+.ct .tabs .cuenta { font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 8px; background: var(--primary-50); color: #00527A; }
+.ct .tabs .cuenta.crit { background: var(--critical-bg); color: var(--critical); }
+.ct .tab-intro { color: var(--ink-2); font-size: var(--fs-sm); margin: 0 0 12px; max-width: 1000px; }
+.ct .filtros { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; margin: 0 0 12px; }
+.ct .filtros label { display: grid; gap: 3px; font-size: 11.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .03em; }
+.ct .filtros select { height: 34px; min-width: 150px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 8px; font: inherit; font-size: 13px; font-weight: 500; color: var(--ink); }
+.ct td.carga { min-width: 220px; white-space: normal; }
 /* Lista de propuestas por operación: una tarjeta plegable por operación, adentro por día y franja. */
 .ct .ops-barra { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 8px; font-size: 12.5px; color: var(--ink-2); }
 .ct details.op { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 8px; background: var(--surface); }
@@ -126,6 +140,15 @@ const telSel = {};            // propuesta → teléfono a marcar elegido en su 
 let telTodas = 'recomendado'; // el de "Teléfono a marcar en todas"
 const marcadas = new Set();   // propuestas marcadas para aprobar juntas
 const opAbiertas = new Set(); // tarjetas de operación abiertas en la lista de propuestas
+// Pestaña abierta (se recuerda en este navegador; sin almacenamiento abre en Aprobar).
+const TABS_CICLO = ['aprobar', 'carga', 'journey', 'banco', 'ajustes'];
+let tab = (() => { try { const t = localStorage.getItem('ciclo_tab'); return TABS_CICLO.includes(t) ? t : 'aprobar'; } catch (e) { return 'aprobar'; } })();
+function cambiarTab(t) {
+  tab = TABS_CICLO.includes(t) ? t : 'aprobar';
+  try { localStorage.setItem('ciclo_tab', tab); } catch (e) { /* sin almacenamiento */ }
+  pintar();
+  window.scrollTo({ top: 0 });
+}
 const FRANJA = { AM: 'AM · mañana', PM: 'PM · tarde' };
 
 async function iniciar(refrescar = false, silencioso = false) {
@@ -255,12 +278,14 @@ function pintar() {
     ${datos.ventana_tarde ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><b>Sin predictivo PM hoy (hasta las ${datos.fin_tarde}):</b>
       ${sinPM.length ? listaOps(sinPM) : 'ninguna'}</div>` : ''}</div>`;
 
-  const chip = (campo, val, txt) => `<button class="chip" data-f="${campo}" data-v="${esc(val)}" aria-pressed="${f[campo] === val}">${esc(txt)}</button>`;
-  const filtros = `<div class="chips"><span class="t">OPERACIÓN</span>${chip('op', '', 'Todas')}${archivos().map(a => chip('op', a, a)).join('')}</div>
-    <div class="chips"><span class="t">ETAPA</span>${chip('etapa', '', 'Todas')}${Object.entries(E).map(([k, v]) => chip('etapa', k, v)).join('')}</div>
-    <div class="chips"><span class="t">FRANJA</span>${chip('franja', '', 'Todas')}${chip('franja', 'AM', FRANJA.AM)}${chip('franja', 'PM', FRANJA.PM)}</div>
-    <div class="chips"><span class="t">CANAL</span>${chip('canal', '', 'Todos')}${canales().map(c => chip('canal', c, c)).join('')}</div>
-    <div class="chips"><span class="t">ESTADO</span>${chip('estado', '', 'Todos')}${chip('estado', 'Por aprobar', 'Por aprobar')}${chip('estado', 'Aprobada', 'Aprobada')}${chip('estado', 'Plan', 'Plan (PM)')}</div>`;
+  // Filtros en una sola fila (antes 5 filas de chips). Operación sirve en Aprobar y en Carga y medición.
+  const selF = (campo, etiqueta, ops) => `<label>${etiqueta}<select data-filtro="${campo}">${ops.map(([v, t]) =>
+    `<option value="${esc(v)}" ${f[campo] === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+  const hayFiltro = f.op || f.etapa || f.franja || f.canal;
+  const filtros = (todos = true) => `<div class="filtros">${selF('op', 'Operación', [['', 'Todas'], ...archivos().map(a => [a, a])])}
+    ${todos ? selF('etapa', 'Etapa', [['', 'Todas'], ...Object.entries(E)]) + selF('franja', 'Franja', [['', 'Todas'], ['AM', FRANJA.AM], ['PM', FRANJA.PM]])
+      + selF('canal', 'Canal', [['', 'Todos'], ...canales().map(c => [c, c])]) : ''}
+    ${hayFiltro ? '<button class="btn btn-link btn-sm" id="b-sin-filtros">Quitar filtros</button>' : ''}</div>`;
 
   const celdaPred = a => {
     const ps = predDe(a), p = ps.find(x => x.estado === 'Aprobada') || ps[0];
@@ -365,7 +390,7 @@ function pintar() {
     : `${DIA_SEM(p.fecha)} ${fecha(p.fecha)} · ${FRANJA[p.franja]}${p.estado === 'Plan' ? ' · plan (se arma ese día desde las ' + datos.hora_tarde + ')' : ''}`;
   const tarjetaOp = a => {
     const ps = vis.filter(p => p.archivo === a), por = ps.filter(p => p.estado === 'Por aprobar' && !armando.has(p.id));
-    const apr = ps.filter(p => p.estado === 'Aprobada').length, regs = por.reduce((t, p) => t + p.registros, 0);
+    const apr = todasProps().filter(p => p.archivo === a && p.estado === 'Aprobada').length, regs = por.reduce((t, p) => t + p.registros, 0);
     const porCanal = Object.entries(por.reduce((t, p) => ({ ...t, [p.canal]: (t[p.canal] || 0) + 1 }), {})).map(([c, n]) => `${n} ${esc(c)}`).join(' · ');
     const falta = sinPred.includes(a) || sinPM.includes(a);
     const secciones = [];
@@ -376,14 +401,17 @@ function pintar() {
         ${datos.ventana_tarde ? (pmOk.has(a) ? '<span class="pill good">✓ PM hoy</span>' : '<span class="pill crit">Sin PM hoy</span>') : ''}
         <span class="op-cifras">${por.length ? `<b>${nf(por.length)} por aprobar</b> · ${nf(regs)} registros · ${porCanal}` : 'nada por aprobar'}${apr ? ` · ${nf(apr)} aprobada(s)` : ''}</span>
         ${ADMIN && por.length ? `<span class="op-accion"><button class="btn btn-outline-primary btn-sm" data-aprobar-op="${esc(a)}">Aprobar las ${nf(por.length)}</button></span>` : ''}</summary>
-      <div class="op-cuerpo">${secciones.map(([s, l]) => `<div class="secc">${esc(s)}</div>${tablaDe(l)}`).join('')}</div></details>`;
+      <div class="op-cuerpo">${secciones.map(([s, l]) => `<div class="secc">${esc(s)}</div>${tablaDe(l)}`).join('')
+        || `<p class="note" style="margin-top:10px">No queda nada por aprobar${hayFiltro ? ' con estos filtros' : ''}. Lo aprobado está en <a href="#" data-ir-tab="carga">Carga y medición</a>.</p>`}</div></details>`;
   };
   const telTodasHTML = ADMIN ? `<label class="tel-todas">Teléfono a marcar en todas las visibles
       <select class="tel" id="tel-todas">${datos.telefonos.map(([k, v]) => `<option value="${k}" ${telTodas === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
       <span class="note">Marca las casillas y apruébalas juntas en una sola espera. Cada fila se puede cambiar. Sin ese teléfono el cliente no entra; en SMS solo celulares.</span></label>` : '';
-  const vis = visibles(), porAprobar = vis.filter(p => p.estado === 'Por aprobar');
+  // Aprobar muestra solo lo que falta decidir (por aprobar y el plan de la PM); lo aprobado pasa a Carga y medición.
+  const vis = visibles().filter(p => p.estado !== 'Aprobada'), porAprobar = vis.filter(p => p.estado === 'Por aprobar');
   // Las que no tienen predictivo van primero. Todas cerradas (el título dice lo que falta); se abre la que se toca o la filtrada.
-  const opsVis = archivos().filter(a => vis.some(p => p.archivo === a));
+  // Sin filtros de etapa/franja/canal sale cada operación, aunque ya no tenga nada por aprobar (su título dice si tiene predictivo).
+  const opsVis = archivos().filter(a => (!f.op || a === f.op) && (vis.some(p => p.archivo === a) || !(f.etapa || f.franja || f.canal)));
   const faltaOp = a => sinPred.includes(a) || sinPM.includes(a);
   opsVis.sort((x, y) => faltaOp(y) - faltaOp(x));
   if (f.op) opAbiertas.add(f.op);
@@ -392,13 +420,32 @@ function pintar() {
     ${opsVis.map(tarjetaOp).join('')}` : '<p class="note">No hay propuestas con estos filtros.</p>');
 
 
-  const med = datos.en_medicion.filter(t => !f.op || t.archivo === f.op);
+  // Carga y medición: TODAS las tareas aprobadas en un solo lugar (las del día de envío vienen en las
+  // propuestas como Aprobada; las de hoy y anteriores en en_medicion), una sola vez cada una.
+  const vistas = new Set(), aprobadas = [];
+  [...datos.tarde, ...datos.propuestas].filter(p => p.estado === 'Aprobada' && p.tarea_id).forEach(p => {
+    if (vistas.has(p.tarea_id)) return;
+    vistas.add(p.tarea_id);
+    aprobadas.push({ id: p.tarea_id, nombre: p.nombre, archivo: p.archivo, fecha_envio: p.fecha, franja: p.franja, canal: p.canal,
+                     registros: p.registros, usuario: p.aprobada_por, origen: p.origen, motivo: p.motivo });
+  });
+  datos.en_medicion.forEach(t => { if (!vistas.has(t.id)) { vistas.add(t.id); aprobadas.push(t); } });
+  aprobadas.sort((x, y) => (y.fecha_envio > x.fecha_envio ? 1 : y.fecha_envio < x.fecha_envio ? -1 : 0)
+    || (y.franja === 'PM') - (x.franja === 'PM') || (x.archivo < y.archivo ? -1 : 1));
+  const med = aprobadas.filter(t => !f.op || t.archivo === f.op);
+  // Por cargar = del día de envío u hoy, de llamada, sin campaña registrada ni clientes en el marcador.
+  const sinCarga = t => t.canal !== 'SMS' && t.fecha_envio >= datos.hoy && !((datos.cargas || {})[t.id] || []).length
+    && !(evaluacion && evaluacion[t.id] && evaluacion[t.id].cargados);
+  // Lo de hoy sin cargar es urgente; lo del día de envío es normal que todavía no esté cargado.
+  const porCargar = aprobadas.filter(sinCarga);
+  const hoySinCargar = porCargar.filter(t => t.fecha_envio === datos.hoy), envioPorCargar = porCargar.filter(t => t.fecha_envio > datos.hoy);
   const meta = Number(datos.ajustes.meta_venta) || 0;
   // Esperado vs real: acuerdos por cada 100 contactados en 7 días contra la meta de Venta.
   const evalHTML = t => {
-    if (evaluacion === null) return '<td colspan="6" class="izq note">Midiendo…</td>';
+    if (t.fecha_envio > datos.hoy) return '<td colspan="5" class="izq note">Se mide desde su día de envío</td>';
+    if (evaluacion === null) return '<td colspan="5" class="izq note">Midiendo…</td>';
     const v = evaluacion[t.id];
-    if (!v) return '<td colspan="6" class="izq note">Sin datos todavía</td>';
+    if (!v) return '<td colspan="5" class="izq note">Sin datos todavía</td>';
     const dias = Math.round((new Date(datos.hoy) - new Date(t.fecha_envio)) / 864e5) + 1;
     // Esperado y veredicto sobre lo de la tarea (contactados en su campaña ese día).
     const esperado = v.contactados_tarea * meta / 100;
@@ -412,20 +459,27 @@ function pintar() {
       <td><b>${nf(v.acuerdos_tarea)}</b><div class="note">esperado ≈ ${nf(esperado, 1)}</div>${veredicto}${otro(v.acuerdos_d7, v.acuerdos_tarea)}</td>
       <td><b>${nf(v.pagaron_tarea)}</b><div class="note">${v.recaudo_tarea ? CT.moneyM(v.recaudo_tarea) : ''}</div>${otro(v.pagaron_d7, v.pagaron_tarea)}</td>`;
   };
-  const medicion = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-hourglass-half"></i> En medición</h3>
-      <p class="sub">Tareas aprobadas hasta hoy. <b>En el marcador</b> = clientes de la tarea en campañas del día de envío donde la mayoría
-        son de la tarea (aunque se hayan cargado a mano); el marcador los pasa a BigQuery a medida que los marca (≈ 30 min de atraso) y el SMS llega al día siguiente.
-        <b>De la tarea</b> = clientes que estuvieron en su campaña y contestaron ese día; su acuerdo y su pago cuentan si llegan en los 7 días.
-        "Por otro lado" = clientes de la tarea que contestaron, cerraron o pagaron sin pasar por su campaña (otro día, otra campaña u otro canal):
-        si la tarea no corrió y luego cargaron a esos clientes en otra base, eso no se le cuenta a la tarea.
-        Esperado = contactados de la tarea × meta de Venta (${nf(meta, 1)} por 100).</p></div>
-    ${med.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th>Envío</th><th>Registros</th><th>En el marcador</th><th>Marcados</th>
-        <th>Contactados<div class="note">de la tarea</div></th><th>Acuerdos<div class="note">de la tarea · 7 días</div></th><th>Pagaron<div class="note">de la tarea · 7 días</div></th>
-        <th class="izq">Base</th></tr></thead>
-      <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}${t.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}<div class="note">${esc((t.usuario || '').split('@')[0])}${t.motivo ? ' · ' + esc(t.motivo) : ''}</div><div>${cargaHTML(t.id, t.canal, t.registros)}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
-        ${evalHTML(t)}
-        <td class="izq acc">${t.fecha_envio === datos.hoy ? cargarHTML(t.id, t.canal, t.registros) + ' ' : ''}<a href="/api/ciclo/tarea/${t.id}/excel"><i class="fas fa-file-excel"></i> Excel</a></td></tr>`).join('')}</tbody></table></div>`
-      : '<p class="note">Todavía no hay tareas aprobadas.</p>'}</div>`;
+  // Una tabla por día × franja, la más nueva arriba (el día de envío, hoy, los anteriores).
+  const diaTxt = t => t.fecha_envio === datos.hoy ? 'Hoy' : `${DIA_SEM(t.fecha_envio)} ${fecha(t.fecha_envio)}`;
+  const grupos = [];
+  med.forEach(t => { const k = `${diaTxt(t)} · ${FRANJA[t.franja] || t.franja}`, g = grupos.find(x => x[0] === k); g ? g[1].push(t) : grupos.push([k, [t]]); });
+  const filaMed = t => `<tr><td class="txt"><b>${esc(t.nombre)}</b>${t.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}
+        <div class="note">${esc(t.canal)} · ${nf(t.registros)} registros · ${esc((t.usuario || '').split('@')[0])}${t.motivo ? ' · ' + esc(t.motivo) : ''}</div></td>
+      <td class="izq carga">${cargaHTML(t.id, t.canal, t.registros)}</td>
+      ${evalHTML(t)}
+      <td class="izq acc">${t.fecha_envio >= datos.hoy ? cargarHTML(t.id, t.canal, t.registros) + ' ' : ''}<a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${t.id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
+        ${ADMIN && t.fecha_envio >= datos.hoy ? `<button class="btn btn-link btn-sm text-danger" data-cancelar="${t.id}">Cancelar</button>` : ''}</td></tr>`;
+  const medicion = `<p class="tab-intro">Cada tarea aprobada: si se cargó (con el ID de la campaña de EstaQ Omnic lee la base y dice si quedó completa), cuánto se marcó y qué dio.
+      <b>De la tarea</b> = clientes que estuvieron en su campaña y contestaron ese día; su acuerdo y su pago cuentan si llegan en los 7 días.
+      «Por otro lado» = contestaron, cerraron o pagaron sin pasar por su campaña. Esperado = contactados de la tarea × meta de Venta (${nf(meta, 1)} por 100).
+      El marcador pasa a BigQuery lo que marca con ≈ 30 min de atraso; el SMS se ve al día siguiente.</p>
+    ${filtros(false)}
+    ${hoySinCargar.length ? `<div class="aviso-pred falta" style="margin-bottom:8px"><span><b>Hoy sin cargar (${nf(hoySinCargar.length)}):</b> ${hoySinCargar.map(t => esc(`${t.archivo} ${t.franja}`)).join(' · ')}</span></div>` : ''}
+    ${envioPorCargar.length ? `<p class="note" style="margin:0 0 8px"><b>Por cargar para el ${DIA_SEM(datos.envio)} ${fecha(datos.envio)} (${nf(envioPorCargar.length)}):</b> ${envioPorCargar.map(t => esc(`${t.archivo} ${t.franja}`)).join(' · ')}</p>` : ''}
+    ${grupos.length ? grupos.map(([k, l]) => `<div class="secc">${esc(k)}</div><div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th class="izq">Carga</th>
+        <th>En el marcador</th><th>Marcados</th><th>Contactados<div class="note">de la tarea</div></th><th>Acuerdos<div class="note">7 días</div></th>
+        <th>Pagaron<div class="note">7 días</div></th><th class="izq">Base</th></tr></thead><tbody>${l.map(filaMed).join('')}</tbody></table></div>`).join('')
+      : '<p class="note">Todavía no hay tareas aprobadas.</p>'}`;
 
   // Banco que itera: cada estrategia probada dentro de las bases contra la principal de su etapa.
   const NOMBRE_ESTR = { principal: 'Principal (orden del ciclo)' };
@@ -466,29 +520,39 @@ function pintar() {
       ${ADMIN ? '<button class="btn btn-outline-primary btn-sm" id="b-ajustes">Guardar ajustes</button>' : ''}
     </div></div>`;
 
-  $('app').innerHTML = `<div class="page">
-    <div class="panel"><div class="panel-head"><h3><i class="fas fa-route"></i> Recorrido del cliente</h3>
-      <p class="sub">Intradía de hoy${f.op ? ' · ' + esc(f.op) : ''}: cada cliente en una sola etapa, sin acuerdo ni pago de este mes (salvo Recaudo)</p></div>${recorrido}</div>
-    ${aviso}
-    <div class="panel"><div class="panel-head"><h3><i class="fas fa-list-check"></i> Tareas y propuestas · envío ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}</h3>
-      <p class="sub">Mostrando ${nf(vis.length)} de ${nf(todasProps().length)}${datos.tarde.length ? ` (incluye ${datos.tarde.length} de la tarde de hoy)` : ''}
-      ${ADMIN && porAprobar.length ? ` · <button class="btn btn-outline-primary btn-sm" id="b-visibles">Aprobar las ${porAprobar.length} visibles por aprobar</button>` : ''}
+  // Pestañas por momento de uso (jcdelgadillo 28/10/2026): Aprobar (tú, 3 p. m. y 11:30), Carga y medición
+  // (Juliana carga y vincula; tú revisas), Journey (cobertura), Qué funciona (banco) y Ajustes.
+  const totPorAprobar = todasProps().filter(p => p.estado === 'Por aprobar').length;
+  const TABS = [['aprobar', 'fa-list-check', 'Aprobar', totPorAprobar ? `<span class="cuenta">${nf(totPorAprobar)}</span>` : ''],
+    ['carga', 'fa-upload', 'Carga y medición', hoySinCargar.length ? `<span class="cuenta crit" title="Tareas de hoy aprobadas y sin cargar">${nf(hoySinCargar.length)} de hoy sin cargar</span>`
+      : envioPorCargar.length ? `<span class="cuenta" title="Tareas del día de envío por cargar">${nf(envioPorCargar.length)} por cargar</span>` : ''],
+    ['journey', 'fa-route', 'Journey', ''], ['banco', 'fa-flask', 'Qué funciona', ''], ['ajustes', 'fa-sliders', 'Ajustes', '']];
+  const aprobarHTML = `${aviso}
+    <div class="panel"><div class="panel-head"><h3><i class="fas fa-list-check"></i> Propuestas · envío ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}${datos.ventana_tarde ? ' y la tarde de hoy' : ''}</h3>
+      <p class="sub">${nf(porAprobar.length)} por aprobar${hayFiltro ? ' con estos filtros' : ''}${datos.tarde.length ? ` (incluye la tarde de hoy hasta las ${datos.fin_tarde})` : ''} · lo aprobado pasa a <a href="#" data-ir-tab="carga">Carga y medición</a>
+      ${ADMIN && porAprobar.length ? ` · <button class="btn btn-outline-primary btn-sm" id="b-visibles">Aprobar las ${porAprobar.length} visibles</button>` : ''}
       ${ADMIN && !nueva.abierta ? ' · <button class="btn btn-primary btn-sm" id="b-nueva"><i class="fas fa-plus"></i> Nueva tarea</button>' : ''}</p></div>
       <div id="nueva-box"></div>
-      <div style="display:grid;gap:8px;margin-bottom:12px">${filtros}</div>
-      <h4 style="font-size:14px;margin:8px 0">Journey de mañana · qué recibe cada etapa <span class="note">(si se aprueban todas las propuestas AM; la PM se arma ese día)</span></h4>
-      ${insight}
-      ${reglas}
-      <h4 style="font-size:14px;margin:16px 0 8px">Cobertura · operación × etapa <span class="note">(clientes de la etapa, canal y cuántos toma, y los que quedan sin tarea; toca una celda para filtrar)</span></h4>
-      ${matriz}
-      <h4 style="font-size:14px;margin:16px 0 8px">Propuestas</h4>${tabla}</div>
-    ${medicion}
-    ${bancoHTML}
-    ${ajustes}
+      ${filtros()}
+      ${tabla}</div>`;
+  const journeyHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-route"></i> Recorrido del cliente</h3>
+      <p class="sub">Intradía de hoy${f.op ? ' · ' + esc(f.op) : ''}: cada cliente en una sola etapa, sin acuerdo ni pago de este mes (salvo Recaudo)</p></div>${recorrido}</div>
+    <div class="panel"><div class="panel-head"><h3><i class="fas fa-shoe-prints"></i> Journey de mañana · qué recibe cada etapa</h3>
+      <p class="sub">Si se aprueban todas las propuestas AM (la PM se arma ese día).</p></div>${filtros(false)}${insight}${reglas}</div>
+    <div class="panel"><div class="panel-head"><h3><i class="fas fa-table-cells"></i> Cobertura · operación × etapa</h3>
+      <p class="sub">Clientes de la etapa, canal y cuántos toma, y los que quedan sin tarea. Toca una celda para ver sus propuestas en Aprobar.</p></div>${matriz}</div>`;
+  $('app').innerHTML = `<div class="page">
+    <div class="tabs" role="tablist">${TABS.map(([k, ic, t, extra]) =>
+      `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}"><i class="fas ${ic}"></i>${t}${extra}</button>`).join('')}</div>
+    ${tab === 'aprobar' ? aprobarHTML : ''}
+    ${tab === 'carga' ? `<div class="panel"><div class="panel-head"><h3><i class="fas fa-upload"></i> Carga y medición</h3></div>${medicion}</div>` : ''}
+    ${tab === 'journey' ? journeyHTML : ''}
+    ${tab === 'banco' ? bancoHTML : ''}
+    ${tab === 'ajustes' ? ajustes : ''}
     <div class="barra-sel" id="barra-sel" hidden><span id="barra-txt"></span>
       <button class="btn btn-primary btn-sm" id="b-marcadas">Aprobar seleccionadas</button>
       <button class="btn btn-link btn-sm" id="b-limpiar">Quitar selección</button></div>
-    <details class="notas"><summary>Cómo se arma</summary><ul>
+    <details class="notas" ${tab === 'ajustes' ? 'open' : 'hidden'}><summary>Cómo se arma</summary><ul>
       <li>Etapas con el intradía de hoy: Recaudo = último acuerdo vigente, pendiente de aprobación o generado y sin pago este mes; Recuperación = último acuerdo anulado por vencimiento; Venta = contacto efectivo este mes (sin página web, Facebook ni Instagram) o positivo del mes (SMS, IVR o robot); Contacto = localizados sin contacto este mes y perdidos; Localización = nunca contactados.</li>
       <li>Fuera de todo: operadores prohibidos, PAZ_SALVO, Altura_mora -99, acuerdos pagados pendientes de paz y salvo y, salvo en Recaudo, quien ya pagó o firmó acuerdo este mes. Sin teléfono no entra.</li>
       <li>Predictivo de cada grupo: se llena en el orden ${datos.orden_pred.map(e => E[e]).join(' → ')} hasta 2.000–3.000. Con menos de 1.500 igual se propone, con aviso.</li>
@@ -500,8 +564,15 @@ function pintar() {
       <li>Prioridad: Alta = predictivo (el brazo cuesta aunque no tenga base) y el audio de Perdidos/Localización cuando la Venta del grupo alcanza para menos de 3 días; Media = audio que alimenta la tarde, Recaudo y Recuperación; Baja = calentar. No carga nada a EstaQ, Wolkvox ni Infobip: la carga sigue siendo un clic en la pantalla Enviar de cada canal.</li>
     </ul></details></div>`;
 
-  document.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => { f[b.dataset.f] = b.dataset.v; pintar(); }));
-  document.querySelectorAll('.celda').forEach(b => b.addEventListener('click', () => { f.op = b.dataset.op; f.etapa = b.dataset.et || ''; f.franja = b.dataset.fr || ''; f.canal = ''; f.estado = ''; pintar(); }));
+  document.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => cambiarTab(b.dataset.tab)));
+  document.querySelectorAll('[data-ir-tab]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); cambiarTab(b.dataset.irTab); }));
+  document.querySelectorAll('select[data-filtro]').forEach(s => s.addEventListener('change', () => { f[s.dataset.filtro] = s.value; pintar(); }));
+  $('b-sin-filtros')?.addEventListener('click', () => { f.op = f.etapa = f.franja = f.canal = ''; pintar(); });
+  // Una celda de la cobertura lleva a sus propuestas en Aprobar.
+  document.querySelectorAll('.celda').forEach(b => b.addEventListener('click', () => {
+    f.op = b.dataset.op; f.etapa = b.dataset.et || ''; f.franja = b.dataset.fr || ''; f.canal = ''; f.estado = '';
+    cambiarTab('aprobar');
+  }));
   document.querySelectorAll('select[data-tel]').forEach(s => s.addEventListener('change', () => { telSel[s.dataset.tel] = s.value; }));
   $('tel-todas')?.addEventListener('change', e => { telTodas = e.target.value; vis.forEach(p => delete telSel[p.id]); pintar(); });
   document.querySelectorAll('[data-aprobar]').forEach(b => b.addEventListener('click', () => aprobar([b.dataset.aprobar])));
