@@ -349,8 +349,9 @@ function pintar() {
     const suyos = le.reduce((s, c) => s + c.clientes, 0), otros = le.reduce((s, c) => s + (c.total - c.clientes), 0);
     return suyos >= x.registros * 0.98 && otros <= otraBaseTolerada(x.registros) ? 'ok' : 'parcial';
   };
-  const QUE_FALTA = { por_cargar: ['crit', 'Por cargar'], sin_id: ['warn', 'En el marcador · falta el ID'], sin_leer: ['warn', 'ID sin leer en EstaQ'],
-                      parcial: ['warn', 'Cargada parcial'] };
+  // Pendiente = sin campaña: por cargar, o en el marcador sin su ID. Con el ID vinculado ya está cargada,
+  // aunque haya quedado parcial o mezclada (jcdelgadillo 28/10/2026: «si ya la cargué no debería salirme»).
+  const QUE_FALTA = { por_cargar: ['crit', 'Por cargar'], sin_id: ['warn', 'En el marcador · falta el ID'] };
 
   // ── Recorrido (Journey)
   const tarjeta = (id, titulo, cuerpo, sale) => `<div class="etapa" style="border-top-color:${COLOR_ETAPA[id] || COLOR_ETAPA.sin_contacto}">
