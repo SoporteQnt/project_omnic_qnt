@@ -164,7 +164,7 @@
 .ct .modal-ciclo .bloque p { margin: 0 0 4px; }
 .ct .cifras { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
 .ct .cifra { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 2px; }
-.ct .cifra b { font-size: 20px; font-variant-numeric: tabular-nums; } .ct .cifra span { font-size: 12.5px; color: var(--ink-2); } .ct .cifra small { font-size: 11.5px; color: var(--ink-3); }
+.ct .cifra b { font-size: 20px; font-variant-numeric: tabular-nums; } .ct .cifra small .primer { font-weight: 600; color: var(--ink-2); } .ct .cifra span { font-size: 12.5px; color: var(--ink-2); } .ct .cifra small { font-size: 11.5px; color: var(--ink-3); }
 .ct .origen-manual { font-size: 11px; font-weight: 700; border-radius: var(--r-sm); padding: 1px 6px; background: var(--warning-bg); color: var(--warning-fg); margin-left: 6px; }
 </style>
 {% endblock %}
@@ -693,7 +693,7 @@ function pintar() {
     const resultados = x.fecha_envio > datos.hoy ? '<div class="bloque"><h5>3 · Resultados</h5><p class="note">Se mide desde su día de envío.</p></div>'
       : `<div class="bloque"><h5>3 · Resultados ${dias < 7 ? `<span class="note">· en curso, día ${dias} de 7</span>` : '<span class="note">· 7 días</span>'}</h5><div class="cifras">
         ${cifra(nf(m.localizados || 0), m.qnt ? 'nuevos localizados' : 'localizados', m.qnt ? 'como el Inicio' : m.campana ? 'sin contacto en los 6 meses anteriores' : 'venían sin localizar o perdidos')}
-        ${cifra(nf(m.contactados || 0), 'contactos', (m.qnt ? `<b>Primer contacto: ${nf(m.primeros)}</b> (primera vez en el mes, como la cifra QNT)<br>` : '')
+        ${cifra(nf(m.contactados || 0), 'contactos', (m.qnt ? `<span class="primer">Primer contacto: ${nf(m.primeros)}</span><br>` : '')
           + (pct !== null ? `${nf(pct, 2)} % de marcados${pr !== null ? ` · su tipo ${nf(pr, 2)} %` : ''}` : ''))}
         ${cifra(nf(m.acuerdos || 0), 'acuerdos', CT.moneyM(m.valor || 0) + ` · meta ≈ ${nf((m.contactados || 0) * meta / 100, 1)}`)}
         ${cifra(nf(m.pagaron || 0), m.qnt ? 'clientes con recaudo' : 'pagaron', CT.moneyM(m.recaudo || 0) + ' de recaudo')}</div>
