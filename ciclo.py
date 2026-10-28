@@ -60,6 +60,7 @@ import dashboard_marcador as dm
 import horario_contacto as hc
 import informe_marcador as im
 import positivos_sms as ps
+import telefonos_estado as te
 
 P = "capable-arbor-209819"
 TZ = "America/Bogota"
@@ -69,6 +70,7 @@ TABLA_PAGOS = f"{P}.SalesForce.Registro_Pago__c"
 TABLA_MARCADOR = f"{P}.SalesForce.Campanas_Marcador"
 TABLA_ROBOT = f"{P}.Operacion_Analitica.Embudos_Robot_Advanced"
 TABLA_GESTIONES = f"{P}.MySql.qnt_GestionOportunidad"
+TABLA_TEL_ESTADO = te.tabla_lectura()
 
 ETAPAS = {  # id → nombre corto (orden del recorrido)
     "localizacion": "Localización", "perdidos": "Perdidos", "sin_contacto": "Sin contacto",
@@ -119,17 +121,24 @@ MESES_GESTIONES = 24
 
 BLOQUES = {"pos_manana": "Positivos de la mañana", "nc_manana": "No contactados de la mañana"}
 TELEFONOS = {  # opción → nombre (Teléfono a marcar)
-    "recomendado": "Recomendado (último contacto → 1 → 2 → 3 → 4 → 5 → observación)",
+    "recomendado": "Recomendado (historia: contacto → contestó → buzón → sin probar, rotando; luego último contacto → 1 → 5 → observación)",
+    "historia": "Solo el mejor según la historia del teléfono",
     "celular": "Primer celular (mismo orden)",
     "ultimo": "Último contacto efectivo",
     "obs": "Escrito en la observación de una gestión",
     "t1": "Teléfono 1", "t2": "Teléfono 2", "t3": "Teléfono 3",
     "t4": "Teléfono 4 (prioridad 4)", "t5": "Teléfono 5 (prioridad 5)",
 }
-ORDEN_TEL = ("uc", "t1", "t2", "t3", "t4", "t5", "obs")
-COL_TEL = {"ultimo": "uc", "obs": "obs", "t1": "t1", "t2": "t2", "t3": "t3", "t4": "t4", "t5": "t5"}
-ORIGEN_TEL = {"uc": "Último contacto", "obs": "Observación", "t1": "Teléfono 1", "t2": "Teléfono 2",
-              "t3": "Teléfono 3", "t4": "Teléfono 4", "t5": "Teléfono 5"}
+# h1–h3 = los 3 mejores según la historia de cada teléfono (telefonos_estado, jcdelgadillo 28/10/2026):
+# primero los que tuvieron contacto con el titular (todos, sin vencimiento: son los más importantes)
+# del contacto más reciente al más viejo, luego tercero, contestó, buzón, sin probar y no contesta;
+# dentro de cada uno, el que no se marcó ayer va primero, así una tarea diaria rota entre ellos.
+# Desconectados, equivocados y lista negra no se usan, ni en h ni en los del intradía.
+ORDEN_TEL = ("h1", "uc", "t1", "t2", "t3", "t4", "t5", "obs", "h2", "h3")
+COL_TEL = {"historia": "h1", "ultimo": "uc", "obs": "obs", "t1": "t1", "t2": "t2", "t3": "t3", "t4": "t4", "t5": "t5"}
+ORIGEN_TEL = {"h1": "Historia del teléfono", "h2": "Historia (2.º)", "h3": "Historia (3.º)", "uc": "Último contacto",
+              "obs": "Observación", "t1": "Teléfono 1", "t2": "Teléfono 2", "t3": "Teléfono 3", "t4": "Teléfono 4",
+              "t5": "Teléfono 5"}
 WEB = ("PAGINA WEB", "FACEBOOK", "INSTAGRAM")
 ESTADOS_ACTIVO = ("VIGENTE", "PENDIENTE APROBACION", "GENERADO")
 
@@ -191,6 +200,7 @@ def _sql_base() -> str:
     cel = el primer celular) y si fue positivo de audio hoy o contactado hoy. Parámetros: @ini
     (primer día del mes), @hoy y los de positivos_sms._params; @tipos_ivr, @positivos_ivr."""
     grupo = _sql_grupo("i.Operado_Por__c")
+    bueno = lambda x: f"IF({x} IN UNNEST(IFNULL(malos.tels, [])), NULL, {x})"   # sin desconectados/equivocados/lista negra
     tels = ", ".join(ORDEN_TEL)
     cel = "COALESCE(" + ", ".join(f"IF(STARTS_WITH({t}, '3'), {t}, NULL)" for t in ORDEN_TEL) + ")"
     sms = ps._sql_positivos(TABLA_INTRADIA)
@@ -242,10 +252,22 @@ uc AS (SELECT cli, tel FROM g WHERE efectivo AND tel IS NOT NULL QUALIFY ROW_NUM
 ob AS (SELECT cli, tobs FROM g WHERE tobs IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY cli ORDER BY f DESC) = 1),
 -- contacto de hoy desde las gestiones (~5 min de atraso): el intradía se actualiza horas después
 gh AS (SELECT DISTINCT cli FROM g WHERE efectivo AND DATE(f) = @hoy),
+-- historia de cada teléfono (telefonos_estado): los 3 mejores y los que no se marcan
+th AS (
+  SELECT Contacto__c AS cli, telefono AS tel, ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY orden_estado,
+    IF(ult_intento >= DATETIME(DATE_SUB(@hoy, INTERVAL 1 DAY)), 1, 0), ult_contacto DESC, ult_contesta DESC,
+    IFNULL(prioridad_familia, 0) DESC, telefono) AS rn
+  FROM `{TABLA_TEL_ESTADO}` WHERE estado NOT IN ({_lista(te.NO_MARCAR)})
+),
+hi AS (SELECT cli, MAX(IF(rn = 1, tel, NULL)) AS h1, MAX(IF(rn = 2, tel, NULL)) AS h2, MAX(IF(rn = 3, tel, NULL)) AS h3
+       FROM th WHERE rn <= 3 GROUP BY 1),
+malos AS (SELECT Contacto__c AS cli, ARRAY_AGG(telefono) AS tels FROM `{TABLA_TEL_ESTADO}`
+          WHERE estado IN ({_lista(te.NO_MARCAR)}) GROUP BY 1),
 c AS (
   SELECT i.Contacto__c AS cli, i.Operado_Por__c AS operador, {grupo} AS grupo,
-    uc.tel AS uc, {_tel('i.Telefono_1')} AS t1, {_tel('i.Telefono_2')} AS t2, {_tel('i.Telefono_3')} AS t3,
-    {_tel('i.Tel_Prioridad_4')} AS t4, {_tel('i.Tel_Prioridad_5')} AS t5, ob.tobs AS obs,
+    hi.h1, hi.h2, hi.h3, {bueno('uc.tel')} AS uc, {bueno(_tel('i.Telefono_1'))} AS t1, {bueno(_tel('i.Telefono_2'))} AS t2,
+    {bueno(_tel('i.Telefono_3'))} AS t3, {bueno(_tel('i.Tel_Prioridad_4'))} AS t4, {bueno(_tel('i.Tel_Prioridad_5'))} AS t5,
+    {bueno('ob.tobs')} AS obs,
     i.localizado_historico AS loc, i.Estado_Contacto_Inicio_Mes AS inicio_mes,
     IFNULL(CAST(i.Entidad_principal AS STRING), '') AS entidad, IFNULL(i.Nivel_p = 'P1', FALSE) AS p1,
     IFNULL(DATE(i.Fecha_ultima_gestion) < @ini, TRUE) AS sin_gest,
@@ -270,6 +292,8 @@ c AS (
   LEFT JOIN uc ON uc.cli = i.Contacto__c
   LEFT JOIN ob ON ob.cli = i.Contacto__c
   LEFT JOIN gh ON gh.cli = i.Contacto__c
+  LEFT JOIN hi ON hi.cli = i.Contacto__c
+  LEFT JOIN malos ON malos.cli = i.Contacto__c
   WHERE {ct.sql_permitido('i.Operado_Por__c')} AND UPPER(IFNULL(i.Operado_Por__c, '')) != 'PAZ_SALVO'
     AND IFNULL(i.Altura_mora, 0) != -99
 ),

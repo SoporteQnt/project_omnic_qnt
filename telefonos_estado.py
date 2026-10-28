@@ -30,9 +30,9 @@ Estado (orden = cuál marcar primero; 7–9 no se marcan):
   2 tercero       contestó un tercero relacionado
   3 contesta      contestó una persona (IVR o predictivo) y no hay gestión de contacto
   4 buzon         cae a buzón (la línea existe)
-  5 no_contesta   timbra y nadie contesta
-  6 sin_probar    nunca se marcó con un solo teléfono en el registro ni lo gestionó un asesor
-  6 por_confirmar desconectado 1 o 2 veces seguidas, o un desconectado ya vencido
+  5 sin_probar    nunca se marcó con un solo teléfono en el registro ni lo gestionó un asesor
+  5 por_confirmar desconectado 1 o 2 veces seguidas, o un desconectado ya vencido
+  6 no_contesta   timbra y nadie contesta (vale más un número nuevo)
   7 desconectado  sus últimos DESCONECTADO_SEGUIDOS (3) resultados fueron desconectado y el último
                   hace menos de VENCE_DESCONECTADO_MESES (6) meses (los números se reasignan)
   8 equivocado    equivocado / no pertenece / tercero no relacionado, sin contacto con el titular después
@@ -59,11 +59,16 @@ CONTESTA = ("Efectiva Audio 1", "Predictivo - Contesto Agente", "Cola Opcion (Ma
 CONTESTA_SIN_PROCESAR = "Contestada sin Procesar"   # colgó antes del audio; puede ser una máquina
 ESTADOS = {   # estado → (orden, nombre)
     "contacto": (1, "Contacto con el titular"), "tercero": (2, "Tercero relacionado"),
-    "contesta": (3, "Contestó una persona"), "buzon": (4, "Buzón"), "no_contesta": (5, "No contesta"),
-    "sin_probar": (6, "Sin probar"), "por_confirmar": (6, "Desconectado por confirmar"),
+    "contesta": (3, "Contestó una persona"), "buzon": (4, "Buzón"), "sin_probar": (5, "Sin probar"),
+    "por_confirmar": (5, "Desconectado por confirmar"), "no_contesta": (6, "No contesta"),
     "desconectado": (7, "Desconectado"), "equivocado": (8, "Equivocado"), "lista_negra": (9, "Lista negra"),
 }
 NO_MARCAR = ("desconectado", "equivocado", "lista_negra")
+
+
+def tabla_lectura() -> str:
+    """La tabla real, también desde la copia de prueba (solo se lee)."""
+    return f"{P}.Temporal.Omnic_Telefonos_Estado"
 
 
 def tabla() -> str:
