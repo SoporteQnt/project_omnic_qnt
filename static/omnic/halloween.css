@@ -51,3 +51,22 @@
 @media (prefers-reduced-motion: reduce) {
   .omnic-logo .o-hw-cara, .omnic-logo .o-hw-bat path { animation: none; }
 }
+
+/* ---------- Íconos de carga: la calabaza en vez de la O ----------
+   Mismos selectores de "LA O GIRANDO EN TODAS LAS CARGAS" (qntkubo.css), con
+   .tema-halloween delante para ganarles. La calabaza va igual en botones de color. */
+.tema-halloween .spinner, .tema-halloween .spinner-sm, .tema-halloween .wkv-spinner,
+.tema-halloween .spinner-border, .tema-halloween .spinner-grow,
+.tema-halloween .wkv-spinner.dark,
+.tema-halloween .spinner-white, .tema-halloween .btn .spinner-sm, .tema-halloween .btn .spinner-border,
+.tema-halloween .btn .wkv-spinner, .tema-halloween .wkv-spinner:not(.dark) {
+  background-image: url("calabaza-o.svg") !important;
+}
+.tema-halloween i.fa-spin::before,
+.tema-halloween .btn i.fa-spin::before,
+.tema-halloween .omnic-cargando-mini::before,
+.tema-halloween .btn .omnic-cargando-mini::before,
+.tema-halloween .btn.omnic-cargando-mini::before { background-image: url("calabaza-o.svg"); }
+.tema-halloween .omnic-cargando::before,
+.tema-halloween .ct .estado:not(.error)::before,
+.tema-halloween .tr .tr-estado:not(.error)::before { background-image: url("calabaza-loader.svg"); }
