@@ -213,6 +213,8 @@ c AS (
     uc.tel AS uc, {_tel('i.Telefono_1')} AS t1, {_tel('i.Telefono_2')} AS t2, {_tel('i.Telefono_3')} AS t3,
     {_tel('i.Tel_Prioridad_4')} AS t4, {_tel('i.Tel_Prioridad_5')} AS t5, ob.tobs AS obs,
     i.localizado_historico AS loc, i.Estado_Contacto_Inicio_Mes AS inicio_mes,
+    IFNULL(CAST(i.Entidad_principal AS STRING), '') AS entidad, IFNULL(i.Nivel_p = 'P1', FALSE) AS p1,
+    IFNULL(DATE(i.Fecha_ultima_gestion) < @ini, TRUE) AS sin_gest,
     i.Fecha_Ultimo_contacto AS fuc, IFNULL(i.Saldo_Capital_cliente, 0) AS saldo, IFNULL(i.Productos_cliente, 0) AS productos,
     IFNULL(i.intensidad_Telefono_1, 0) AS intensidad,
     UPPER(IFNULL(i.Resultado_Detalle__c_mejor_gestion_mes, '')) AS mejor_det,
@@ -254,6 +256,13 @@ e AS (
 base AS (
   SELECT cli, operador, grupo, IF(grupo = 'SATELITES', UPPER(TRIM(operador)), grupo) AS archivo, etapa, {tels},
     COALESCE({tels}) AS telefono, {cel} AS cel, contacto_hoy, pos_hoy,
+    -- lo que mira el banco de Nueva tarea (BANCO)
+    entidad, (contacto_mes AND inicio_mes IN ('NO_LOCALIZADO', 'PERDIDO')) AS f_recien,
+    STARTS_WITH(mejor_expl, 'Otras Prioridades') AS f_otras, positivo AS f_pos,
+    (mejor_det LIKE '%VOLUNTAD DE PAGO%' OR ult_det LIKE '%VOLUNTAD DE PAGO%') AS f_vol, p1 AS f_p1,
+    IF(fuc IS NULL, -1, LEAST(13, GREATEST(0, DATE_DIFF(@ini, DATE_TRUNC(DATE(fuc, '{TZ}'), MONTH), MONTH)))) AS mc,
+    sin_gest AS f_sing, (saldo > 4000000 AND productos >= 3) AS f_alto,
+    IFNULL(ult_f >= DATE_SUB(@ini, INTERVAL 2 MONTH), FALSE) AS f_caido,
     (etapa = 'venta' AND (mejor_det LIKE '%RENUENTE%' OR ult_det LIKE '%RENUENTE%'
        OR LOWER(mejor_expl) = 'no interesado')) AS calentar,
     CASE etapa
@@ -534,6 +543,9 @@ def priorizar(props: list, filas: list, ajustes: dict) -> list:
         elif tipo in ("perdidos", "localizacion"):
             p["prioridad"], p["por_que"] = ((1, "Genera contacto: la base de Venta de este grupo se está acabando.") if corta
                                             else (2, "Sus positivos alimentan el predictivo de la tarde."))
+        elif tipo == "manual":
+            p["prioridad"] = 1 if p["canal"] == "Predictivo" else 2
+            p["por_que"] = "Tarea creada a mano" + (f": {p['motivo']}" if p.get("motivo") else ".")
         elif tipo in ("recaudo", "recuperacion"):
             p["prioridad"], p["por_que"] = 2, ("Acuerdos vigentes sin pago este mes." if tipo == "recaudo"
                                                else "Acuerdos caídos por vencimiento: nuevo acuerdo.")
@@ -550,6 +562,142 @@ def resumen_etapas(filas: list) -> dict:
         d = out.setdefault(f["archivo"], {e: 0 for e in ETAPAS})
         d[f["etapa"]] += int(f["n"])
     return out
+
+
+# ─── Nueva tarea (parte 2; sin BigQuery salvo base_manual) ────────────────────
+
+# Banco de estrategias por etapa: (id, nombre, detalle, condición). La condición es un campo de la
+# base (verdadero / falso), un rango de meses desde el último contacto ("mc", desde, hasta), "todos"
+# (toda la etapa, en el orden del ciclo) o "entidad" (las que se elijan). La misma condición se usa
+# en SQL (armar) y en la página (cuántos clientes libres deja cada una, con base_manual).
+_TODA = ("toda", "Toda la etapa", "Sin filtro, en el orden del ciclo (lo que más rindió en 2026 primero).", "todos")
+_ENTIDAD = ("entidad", "Por entidad", "Una o varias entidades principales del cliente.", "entidad")
+BANCO = {
+    "venta": [_TODA,
+              ("recien", "Recién localizados o recontactados", "Empezaron el mes sin localizar o perdidos y ya contestaron.", "recien"),
+              ("otras", "Otras prioridades", "Su mejor gestión del mes dice «Otras prioridades».", "otras"),
+              ("positivos", "Positivos del mes", "Respondió a SMS, IVR o robot este mes.", "pos"),
+              ("voluntad", "Voluntad de pago", "Su mejor o su última gestión dice voluntad de pago.", "vol"),
+              ("p1", "Nivel P1", "Nivel_p = P1.", "p1"),
+              ("calentar", "Renuente / No interesado (calentar)", "Nunca va a predictivo: SMS o audio.", "cal"),
+              _ENTIDAD],
+    "sin_contacto": [_TODA,
+                     ("voluntad", "Voluntad de pago", "Su mejor o su última gestión dice voluntad de pago.", "vol"),
+                     *[(f"m{k}", f"Contacto hace {k} {'mes' if k == 1 else 'meses'} (M-{k})",
+                        f"Último contacto efectivo en el mes {'anterior' if k == 1 else f'de hace {k} meses'}.", ("mc", k, k))
+                       for k in range(1, 7)],
+                     _ENTIDAD],
+    "perdidos": [_TODA,
+                 ("perdido_reciente", "Perdidos recientes", "Último contacto hace 7 meses: entraron a perdido este mes.", ("mc", 7, 7)),
+                 ("perdido_3m", "Perdidos de los últimos 3 meses", "Último contacto hace 7 a 9 meses.", ("mc", 7, 9)),
+                 ("perdido_viejo", "Perdidos de hace más de 9 meses", "Último contacto hace 10 meses o más.", ("mc", 10, 13)),
+                 _ENTIDAD],
+    "localizacion": [_TODA,
+                     ("alto_saldo", "Saldo > 4 M y 3 o más productos", "Lo que más rindió en primer contacto en 2026.", "alto"),
+                     ("sin_gestion", "Sin gestión este mes", "Nadie lo ha tocado este mes (ni barridos).", "sing"),
+                     _ENTIDAD],
+    "recaudo": [_TODA, _ENTIDAD],
+    "recuperacion": [_TODA,
+                     ("caido_3m", "Acuerdo de los últimos 3 meses", "El acuerdo que se cayó era de este mes o de los 2 anteriores.", "caido"),
+                     _ENTIDAD],
+}
+CAMPO_BANCO = {"recien": "f_recien", "otras": "f_otras", "pos": "f_pos", "vol": "f_vol", "p1": "f_p1",
+               "cal": "calentar", "sing": "f_sing", "alto": "f_alto", "caido": "f_caido"}
+TOPE_MANUAL = {"Predictivo": 5000, "Audio": 100000, "SMS": SMS_MAX}   # más que eso no se arma
+MIN_MOTIVO = 5
+
+
+def _cond_sql(cond, b: str = "b", ents: str = "p.ents") -> str:
+    if cond == "todos":
+        return "TRUE"
+    if cond == "entidad":
+        return f"{b}.entidad IN UNNEST(SPLIT({ents}, '|'))"
+    if isinstance(cond, tuple):
+        return f"{b}.mc BETWEEN {cond[1]} AND {cond[2]}"
+    return f"{b}.{CAMPO_BANCO[cond]}"
+
+
+def _sql_estrategia(b: str = "b", estr: str = "p.estr", ents: str = "p.ents") -> str:
+    """Condición SQL de la estrategia del banco del pedido ('' = sin filtro: las propuestas)."""
+    conds = {}
+    for lista in BANCO.values():
+        for i, _, _, c in lista:
+            conds.setdefault(i, c)
+    casos = " ".join(f"WHEN '{i}' THEN {_cond_sql(c, b, ents)}" for i, c in conds.items())
+    return f"(CASE IFNULL({estr}, '') WHEN '' THEN TRUE {casos} ELSE FALSE END)"
+
+
+def base_manual(client, hoy: date, archivo: str, etapa: str, abiertos_sql: str = "") -> list:
+    """Clientes de un archivo × etapa agrupados por lo que mira el banco, con los libres para hoy
+    (sin los contactados hoy) y para el día de envío, y cuántos de esos tienen celular. La página
+    suma con esto lo que deja cada estrategia sin volver a BigQuery (~8 GB, ~10 s)."""
+    libre_h = "(a.cli IS NULL OR a.hasta < @hoy) AND NOT b.contacto_hoy"
+    libre_e = "(a.cli IS NULL OR a.hasta < @envio)"
+    sql = _sql_base() + f""",
+{_sql_abiertos(abiertos_sql)}
+SELECT b.entidad AS ent, b.calentar AS cal, b.f_recien AS recien, b.f_otras AS otras, b.f_pos AS pos,
+  b.f_vol AS vol, b.f_p1 AS p1, b.mc, b.f_sing AS sing, b.f_alto AS alto, b.f_caido AS caido, COUNT(*) AS n,
+  COUNTIF({libre_h}) AS libre_hoy, COUNTIF({libre_e}) AS libre_envio,
+  COUNTIF({libre_h} AND b.cel IS NOT NULL) AS cel_hoy, COUNTIF({libre_e} AND b.cel IS NOT NULL) AS cel_envio
+FROM base b LEFT JOIN abiertos a ON a.cli = b.cli
+WHERE b.archivo = @archivo AND b.etapa = @etapa
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11"""
+    params = _params(hoy) + [bigquery.ScalarQueryParameter("envio", "DATE", fecha_envio(hoy)),
+                             bigquery.ScalarQueryParameter("archivo", "STRING", archivo),
+                             bigquery.ScalarQueryParameter("etapa", "STRING", etapa)]
+    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
+    return [dict(f) for f in job.result()]
+
+
+def dia_habil(d: date) -> bool:
+    return d.weekday() != 6 and not hc.es_festivo(d)
+
+
+def tarea_manual(d: dict, hoy: date, grupo_de: dict, clave: str) -> dict:
+    """Propuesta (como las de proponer) de una Nueva tarea: d = {archivo, etapa, estrategia,
+    entidades, canal, fecha, franja, registros, motivo}; grupo_de = {archivo: grupo}; clave = un id
+    único. Lanza ValueError con el motivo si algo no cumple."""
+    archivo, etapa, estr = str(d.get("archivo") or ""), str(d.get("etapa") or ""), str(d.get("estrategia") or "")
+    if archivo not in grupo_de:
+        raise ValueError("Elige una operación que tenga clientes hoy.")
+    if etapa not in BANCO:
+        raise ValueError("Elige la etapa.")
+    banco = {i: nombre for i, nombre, _, _ in BANCO[etapa]}
+    if estr not in banco:
+        raise ValueError("Elige una estrategia del banco de esa etapa.")
+    ents = [str(e).strip().replace("|", "") for e in d.get("entidades") or [] if str(e).strip()]
+    if estr == "entidad" and not ents:
+        raise ValueError("Elige al menos una entidad.")
+    canal = str(d.get("canal") or "")
+    if canal not in TOPE_MANUAL:
+        raise ValueError("El canal debe ser Predictivo, Audio o SMS.")
+    if canal == "Predictivo" and estr == "calentar":
+        raise ValueError("Renuente / No interesado nunca va a predictivo: usa SMS o audio.")
+    envio = fecha_envio(hoy)
+    try:
+        fecha = date.fromisoformat(str(d.get("fecha") or ""))
+    except ValueError:
+        raise ValueError("La fecha no es válida.")
+    if fecha not in (hoy, envio) or (fecha == hoy and not dia_habil(hoy)):
+        raise ValueError(f"La tarea es para hoy (día hábil) o para el {envio:%d/%m}.")
+    franja = str(d.get("franja") or "")
+    if franja not in ("AM", "PM"):
+        raise ValueError("Elige la franja AM o PM.")
+    try:
+        registros = int(d.get("registros") or 0)
+    except (TypeError, ValueError):
+        registros = 0
+    if not 1 <= registros <= TOPE_MANUAL[canal]:
+        raise ValueError(f"Registros entre 1 y {TOPE_MANUAL[canal]:,} para {canal}.".replace(",", "."))
+    motivo = " ".join(str(d.get("motivo") or "").split())[:300]
+    if len(motivo) < MIN_MOTIVO:
+        raise ValueError("Escribe el motivo: queda guardado con la tarea.")
+    nombre_estr = banco[estr] if estr != "entidad" else "Entidad " + " + ".join(ents)
+    estrategia = f"{ETAPAS[etapa]} · {nombre_estr}"[:300]
+    return {"id": f"{fecha.isoformat()}|{archivo}|manual-{clave}", "fecha": fecha.isoformat(), "franja": franja,
+            "aprobable": True, "archivo": archivo, "grupo": grupo_de[archivo], "tipo": "manual", "etapas": [etapa],
+            "canal": canal, "registros": registros, "disponible": registros, "estrategia": estrategia, "nota": "",
+            "telefonos": {}, "estr": estr, "ents": "|".join(ents), "motivo": motivo}
 
 
 # ─── Bases ───────────────────────────────────────────────────────────────────
@@ -576,11 +724,11 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
     juntas = {}
     for p in props:
         for e in p["etapas"]:
-            clave = (p["archivo"], e, p["tipo"] == "calentar")
+            clave = (p["archivo"], e, p["tipo"] == "calentar" or p.get("estr") == "calentar")
             juntas[clave] = juntas.get(clave, 0) + p["registros"]
     pedidos = []
     for orden, p in enumerate(props):
-        cal = p["tipo"] == "calentar"
+        cal = p["tipo"] == "calentar" or p.get("estr") == "calentar"
         for j, e in enumerate(p["etapas"]):
             if e == "nc_manana":
                 continue
@@ -588,7 +736,9 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                             "archivo": p["archivo"], "etapa": e, "pos": j,
                             "calentar": cal, "limite": juntas[(p["archivo"], e, cal)] + 50,
                             "tel": telefonos.get(p["id"], "recomendado"), "cel": p["canal"] == "SMS",
-                            "tarde": p["tipo"].startswith("tarde")})
+                            # la tarde y las tareas manuales de hoy no toman a quien ya contestó hoy
+                            "tarde": p["tipo"].startswith("tarde") or (p["tipo"] == "manual" and p["fecha"] == hoy.isoformat()),
+                            "estr": p.get("estr", ""), "ents": p.get("ents", "")})
     cols = ["id", "orden", "pos", "libre", "bloque", "cli", "operador", "etapa", *ORDEN_TEL, "rk"]
     df = pd.DataFrame(columns=cols)
     if pedidos:
@@ -603,13 +753,15 @@ FROM base b JOIN pedidos p ON p.archivo = b.archivo
   AND IF(p.etapa = 'pos_manana',
          b.pos_hoy AND NOT b.contacto_hoy AND NOT b.calentar AND b.etapa IN UNNEST(@orden_pred),
          p.etapa = b.etapa AND (b.etapa != 'venta' OR b.calentar = p.calentar))
+  AND {_sql_estrategia()}
 LEFT JOIN abiertos a ON a.cli = b.cli
 WHERE NOT (p.tarde AND b.contacto_hoy)
   AND (a.cli IS NULL OR a.hasta < p.fecha OR (p.etapa = 'pos_manana' AND NOT a.pm_hoy))
   AND {elegido} IS NOT NULL AND (NOT p.cel OR STARTS_WITH({elegido}, '3'))
 QUALIFY rk <= p.limite"""
         tipos = (("id", "STRING"), ("orden", "INT64"), ("fecha", "DATE"), ("archivo", "STRING"), ("etapa", "STRING"), ("pos", "INT64"),
-                 ("calentar", "BOOL"), ("limite", "INT64"), ("tel", "STRING"), ("cel", "BOOL"), ("tarde", "BOOL"))
+                 ("calentar", "BOOL"), ("limite", "INT64"), ("tel", "STRING"), ("cel", "BOOL"), ("tarde", "BOOL"),
+                 ("estr", "STRING"), ("ents", "STRING"))
         valores = [bigquery.StructQueryParameter(None, *[bigquery.ScalarQueryParameter(k, t, d[k]) for k, t in tipos])
                    for d in pedidos]
         params = _params(hoy) + [bigquery.ArrayQueryParameter("pedidos", "STRUCT", valores),
@@ -664,6 +816,8 @@ def excel(tarea: dict, filas: list) -> bytes:
 
 
 def nombre_tarea(p: dict) -> str:
+    if p["tipo"] == "manual":
+        return f"{p['archivo']} · {'Mañana' if p['franja'] == 'AM' else 'Tarde'} · {p['estrategia']} · {p['canal']} (manual)"[:200]
     etapas = " + ".join(NOMBRES[e] for e in p["etapas"])
     if p["tipo"] == "calentar":
         etapas = "Calentar"
@@ -701,6 +855,9 @@ def plan_carga(t: dict) -> dict:
     tipo = t["propuesta_id"].split("|")[-1]
     sms = t["canal"] == "SMS"
     marcado = "audio" if t["canal"] == "Audio" else "predictivo"
+    if tipo.startswith("manual"):   # Nueva tarea: la etiqueta sale de su etapa
+        etapa = (t["etapas"] or [""])[0]
+        tipo = "pred" if t["canal"] == "Predictivo" else ("calentar" if "Renuente" in (t["estrategia"] or "") else etapa)
     etiqueta = t["franja"] if tipo.startswith(("pred", "tarde")) else ETIQUETA_NOMBRE.get(tipo, tipo.upper())
     tam = AUDIO_CAMPANA if t["canal"] == "Audio" else max(1, t["registros"])
     n = max(1, -(-t["registros"] // tam))

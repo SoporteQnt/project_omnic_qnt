@@ -9180,6 +9180,15 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
             p.update(tarea_id=t["id"], registros=t["registros"], aprobada_por=t["usuario"] or "", telefono=t["telefono"],
                      nombre=t["nombre"], etapas=[e for e in t["etapas"] if e], estrategia=t["estrategia"] or "",
                      nota="", disponible=t["registros"])
+    # Nueva tarea (manual) del día de envío: no sale de proponer, se agrega tal como se guardó.
+    for t in abiertas:
+        if t["origen"] == "manual" and t["fecha_envio"] == envio.isoformat():
+            props.append({"id": t["propuesta_id"], "fecha": t["fecha_envio"], "franja": t["franja"], "aprobable": False,
+                          "archivo": t["archivo"], "grupo": t["grupo"], "tipo": "manual", "etapas": [e for e in t["etapas"] if e],
+                          "canal": t["canal"], "registros": t["registros"], "disponible": t["registros"],
+                          "estrategia": t["estrategia"] or "", "nota": "", "motivo": t["motivo"], "telefonos": {},
+                          "nombre": t["nombre"], "estado": "Aprobada", "tarea_id": t["id"], "aprobada_por": t["usuario"] or "",
+                          "telefono": t["telefono"], "origen": "manual"})
     return envio, props, tarde, previas, filas
 
 
@@ -9251,6 +9260,9 @@ def ciclo_datos():
         "tarde": tarde, "ventana_tarde": _ci.ventana_tarde(ahora), "bloques": _ci.BLOQUES,
         "hora_tarde": _ci.HORA_TARDE.strftime("%H:%M"), "fin_tarde": _ci.FIN_TARDE.strftime("%H:%M"),
         "telefonos": list(_ci.TELEFONOS.items()),
+        "banco": {e: [{"id": i, "nombre": n, "detalle": d, "cond": list(c) if isinstance(c, tuple) else c}
+                      for i, n, d, c in lista] for e, lista in _ci.BANCO.items()},
+        "tope_manual": _ci.TOPE_MANUAL, "hoy_habil": _ci.dia_habil(ahora.date()),
         "en_medicion": previas, "resumen": _ci.resumen_etapas(filas),
         "ajustes": _ciclo_ajustes(),
         "tamanos": {"pred_min": _ci.PRED_MIN, "pred_ideal": _ci.PRED_IDEAL, "pred_max": _ci.PRED_MAX,
@@ -9327,6 +9339,73 @@ def ciclo_aprobar():
     cuando = ", ".join(sorted({f"{t['franja']} {t['fecha_envio']}" for t in hechas}))
     log_task(f"🔁 Ciclo de clientes: {len(hechas)} tarea(s) aprobada(s) ({cuando}) por {usuario or 'sin sesión'} · {tiempos}")
     return jsonify({"aprobadas": hechas, "vacias": vacias})
+
+
+@app.route("/api/ciclo/nueva/base")
+def ciclo_nueva_base():
+    """Nueva tarea: clientes de una operación × etapa agrupados por lo que mira el banco
+    (ciclo.base_manual, ~8 GB, ~10 s), en caché 5 min. La página suma lo de cada estrategia."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    import contacto as _ct
+    archivo, etapa = request.args.get("archivo", ""), request.args.get("etapa", "")
+    if etapa not in _ci.BANCO or not archivo:
+        return jsonify({"error": "Falta la operación o la etapa."}), 400
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    client = get_bigquery_client()
+    try:
+        filas = _ct._guardado(("ciclo_nueva", hoy.isoformat(), archivo, etapa), 300,
+                              lambda: _ci.base_manual(client, hoy, archivo, etapa, _cb.sql_abiertos()),
+                              request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Ciclo de clientes: error leyendo la base de Nueva tarea")
+        return jsonify({"error": f"No se pudo leer BigQuery: {e}"}), 500
+    return jsonify({"filas": filas, "hoy": hoy.isoformat(), "envio": _ci.fecha_envio(hoy).isoformat()})
+
+
+@app.route("/api/ciclo/crear", methods=["POST"])
+def ciclo_crear():
+    """Nueva tarea (parte 2): {archivo, etapa, estrategia, entidades, canal, fecha, franja, registros,
+    telefono, motivo}. Arma la base con la estrategia del banco (mismas reglas y mismo bloqueo del
+    día que las propuestas) y la guarda como tarea aprobada con origen manual y su motivo."""
+    import uuid as _uuid
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    datos = request.get_json(silent=True) or {}
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    usuario = registro_logs.usuario_sesion()
+    telefono = str(datos.get("telefono") or "recomendado")
+    if telefono not in _ci.TELEFONOS:
+        telefono = "recomendado"
+    t0 = time.time()
+    with _CICLO_APROBAR:
+        try:
+            client = get_bigquery_client()
+            _cb.abiertas(client, hoy, refrescar=True)
+            _, _, _, _, filas = _ciclo_propuestas(hoy, ahora=ahora)
+            grupo_de = {f["archivo"]: f["grupo"] for f in filas}
+            try:
+                p = _ci.tarea_manual(datos, hoy, grupo_de, _uuid.uuid4().hex[:8])
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
+            p["nombre"] = _ci.nombre_tarea(p)
+            bases = _ci.armar(client, hoy, [p], _cb.sql_abiertos(), {p["id"]: telefono})
+            df = bases.get(p["id"])
+            if df is None or df.empty:
+                return jsonify({"error": "Con esa estrategia no quedan clientes libres con ese teléfono."}), 409
+            nueva = {"propuesta_id": p["id"], "fecha_envio": datetime.strptime(p["fecha"], "%Y-%m-%d").date(),
+                     "franja": p["franja"], "usuario": usuario, "nombre": p["nombre"], "archivo": p["archivo"],
+                     "grupo": p["grupo"], "etapas": p["etapas"], "estrategia": p["estrategia"], "canal": p["canal"],
+                     "telefono": telefono, "origen": "manual", "motivo": p["motivo"]}
+            hecha = _cb.guardar(client, [nueva], {p["id"]: df})[0]
+            _ciclo_olvidar_conteos(hoy)
+        except Exception as e:
+            logger.exception("Ciclo de clientes: error creando una tarea")
+            return jsonify({"error": f"No se pudo armar o guardar la base en BigQuery: {e}"}), 500
+    log_task(f"🔁 Ciclo de clientes: tarea manual {hecha['nombre']} ({hecha['registros']} registros, "
+             f"pedidos {p['registros']}) por {usuario or 'sin sesión'} · {time.time() - t0:.0f} s")
+    return jsonify({"tarea": hecha, "pedidos": p["registros"]})
 
 
 @app.route("/api/ciclo/tarea/<tarea_id>/excel")
