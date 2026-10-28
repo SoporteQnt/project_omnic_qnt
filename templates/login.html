@@ -27,6 +27,8 @@
                       width: min(80%, 460px); height: auto; overflow: visible; position: relative; }
         .intro-logo .ink { stroke: #000; fill: none; stroke-width: 19; stroke-linecap: butt; }
         .logo-fijo { width: min(70%, 380px); height: auto; display: none; }
+        /* Halloween: la calabaza entra al final de la intro, del mismo ancho que el Omnic de la intro (580 de 635). */
+        .logo-fijo.calabaza { width: min(73%, 420px); }
         .intro-tag { position: relative; margin-top: calc(-1 * var(--sp-4)); font-size: var(--fs-md); color: var(--text-2);
                      letter-spacing: .32em; text-transform: uppercase; font-weight: var(--fw-semibold); }
         .intro-tag b { color: #000; font-weight: var(--fw-black); }
@@ -71,6 +73,7 @@
             .marca { border-right: 0; border-bottom: 1px solid var(--border); padding: var(--sp-8) var(--sp-4); gap: var(--sp-4); }
             .marca .lema, .canales { display: none; }
             .intro-logo { width: min(70%, 300px); }
+            .logo-fijo.calabaza { width: min(64%, 274px); }
             .acceso { padding: var(--sp-8) var(--sp-4); justify-content: flex-start; }
         }
     </style>
@@ -80,7 +83,7 @@
     <section class="marca" aria-label="Omnic">
         {% include '_omnic_intro.svg' %}
         <div class="intro-tag" id="introTag">omnicanalidad · by <b>QNT</b></div>
-        <img class="logo-fijo" src="{{ url_for('static', filename='omnic/logos/omnic-color-halloween.svg' if tema_temporada == 'halloween' else 'omnic/logos/omnic-color.svg') }}" alt="Omnic">
+        <img class="logo-fijo{{ ' calabaza' if tema_temporada == 'halloween' else '' }}" src="{{ url_for('static', filename='omnic/logos/omnic-color-halloween.svg' if tema_temporada == 'halloween' else 'omnic/logos/omnic-color.svg') }}" alt="Omnic">
         <div class="lema">
             <h1>Plataforma omnicanal de QNT</h1>
             <p>Performance, marcador, robot, SMS y email en un solo lugar.</p>
@@ -153,8 +156,10 @@
 (function () {
     const raiz = document.getElementById('login');
     const listo = () => raiz.classList.add('listo');
-    // En Halloween se muestra fijo el logo calabaza (la intro dibuja el logo normal).
-    if (!window.gsap || {{ 'true' if tema_temporada == 'halloween' else 'false' }}) { raiz.classList.add('sin-animacion'); listo(); return; }
+    // Halloween: la intro QNT → Omnic corre una vez y al final entra el logo calabaza
+    // (con el murciélago volando); no vuelve a QNT.
+    const HALLOWEEN = {{ 'true' if tema_temporada == 'halloween' else 'false' }};
+    if (!window.gsap) { raiz.classList.add('sin-animacion'); listo(); return; }
     const q = s => document.querySelector('#introLogo ' + s);
     const c = q('#c'), cL = c.getTotalLength();
     c.style.strokeDasharray = cL; c.style.strokeDashoffset = cL;
@@ -181,10 +186,24 @@
               { attr: { r: 175 }, opacity: 0, immediateRender: false, duration: 1.2, stagger: .18, ease: 'power1.out' }, 2.55)
       .to('#introTag', { opacity: 1, y: 0, duration: .6, ease: 'power2.out' }, 2.7)
       .to({}, { duration: .3 });
-    // Bucle: Omnic se queda 1,6 s, vuelve a QNT, espera y otra vez.
-    tl.eventCallback('onComplete', () => { listo(); gsap.delayedCall(1.6, () => tl.reverse()); });
+    function entraCalabaza() {
+        const intro = document.getElementById('introLogo'), fijo = document.querySelector('.logo-fijo');
+        gsap.to(intro, { opacity: 0, scale: .96, transformOrigin: '50% 50%', duration: .35, ease: 'power2.in', onComplete: () => {
+            intro.style.display = 'none';
+            intro.after(fijo);   // en el lugar de la intro, con el lema debajo
+            // Se vuelve a cargar el SVG para que el vuelo del murciélago empiece ahora.
+            fijo.src = fijo.src.split('?')[0] + '?v=' + Date.now();
+            fijo.style.display = 'block';
+            gsap.fromTo(fijo, { opacity: 0, scale: .8, rotation: -6 }, { opacity: 1, scale: 1, rotation: 0, duration: .7, ease: 'back.out(1.8)' });
+        } });
+    }
+    // Bucle: Omnic se queda 1,6 s, vuelve a QNT, espera y otra vez (en Halloween entra la calabaza).
+    tl.eventCallback('onComplete', () => { listo(); gsap.delayedCall(HALLOWEEN ? .6 : 1.6, () => HALLOWEEN ? entraCalabaza() : tl.reverse()); });
     tl.eventCallback('onReverseComplete', () => gsap.delayedCall(1.6, () => tl.play()));
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { tl.progress(1).pause(); listo(); }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        if (HALLOWEEN) { raiz.classList.add('sin-animacion'); listo(); return; }
+        tl.progress(1).pause(); listo();
+    }
     else gsap.delayedCall(.4, () => tl.play());
 })();
 </script>
