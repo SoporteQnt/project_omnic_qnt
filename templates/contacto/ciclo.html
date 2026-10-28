@@ -187,6 +187,8 @@ const pasa = (campo, v) => !fs[campo].size || (Array.isArray(v) ? v.some(x => fs
 // Colores de canal (los de Omnic: Marcador cian para el predictivo, voz para el audio, SMS magenta).
 const COLOR_CANAL = { Predictivo: '#0E7490', Audio: 'var(--ch-voice)', 'Doble vía': 'var(--ch-webchat)', SMS: 'var(--ch-sms)' };
 const MIN_MARCADOS_FICHA = 50;   // con menos marcados una tarea no se compara con su tipo (queda gris)
+// Operación del calendario (Carga y Qué funciona): aparte de los filtros de Aprobar, que solo filtran Aprobar.
+let calOp = '';
 let semana = 0;               // calendario: 0 = los 6 días hábiles que terminan en el día de envío; 1 = los 6 anteriores…
 let modal = null;             // ventana de detalle abierta: {tid, vista: carga | funciona}
 let bancoAbierto = false;
@@ -301,7 +303,7 @@ const cargarHTML = (id, canal, registros) => {
 
 function sumaEtapas() {
   const t = Object.fromEntries(datos.etapas.map(([e]) => [e, 0]));
-  Object.entries(datos.resumen).forEach(([a, d]) => { if (pasa('op', a)) Object.entries(d).forEach(([e, n]) => t[e] += n); });
+  Object.values(datos.resumen).forEach(d => Object.entries(d).forEach(([e, n]) => t[e] += n));
   return t;
 }
 
@@ -444,13 +446,13 @@ function pintar() {
 
   // ── Calendario (Carga y Qué funciona): AM y PM por día; adentro, una ficha por tarea.
   const diasCal = diasCalendario();
-  const enDia = (d, fr) => aprobadas.filter(x => x.fecha_envio === d && x.franja === fr && pasa('op', x.archivo));
+  const enDia = (d, fr) => aprobadas.filter(x => x.fecha_envio === d && x.franja === fr && (!calOp || x.archivo === calOp));
   const calendario = (ficha, pie = '') => `<div class="cal-nav">
       <button class="btn btn-outline-secondary btn-sm" data-semana="1" aria-label="Días anteriores">‹</button>
       <b>${DIA_SEM(diasCal[0])} ${fecha(diasCal[0])} – ${DIA_SEM(diasCal[5])} ${fecha(diasCal[5])}</b>
       <button class="btn btn-outline-secondary btn-sm" data-semana="-1" ${semana ? '' : 'disabled'} aria-label="Días siguientes">›</button>
       ${semana ? '<button class="btn btn-link btn-sm" data-semana="0">Volver a hoy</button>' : ''}
-      ${archivos().length ? `<label class="cal-op">Operación <select data-cal-op><option value="">Todas</option>${archivos().map(a => `<option ${fs.op.size === 1 && fs.op.has(a) ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>` : ''}
+      ${archivos().length ? `<label class="cal-op">Operación <select data-cal-op><option value="">Todas</option>${archivos().map(a => `<option ${calOp === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>` : ''}
     </div>
     <div class="cal-wrap"><div class="cal">
       <div class="cab"></div>${diasCal.map(d => `<div class="cab ${d === datos.hoy ? 'hoy' : ''}">${d === datos.hoy ? 'Hoy' : DIA_SEM(d)} <span>${fecha(d)}</span></div>`).join('')}
@@ -461,8 +463,9 @@ function pintar() {
     </div></div>${pie}`;
 
   // ── Carga: primero lo pendiente (hoy y el día de envío), después el calendario.
-  const pendientes = aprobadas.filter(x => x.fecha_envio >= datos.hoy && pasa('op', x.archivo) && QUE_FALTA[estadoCarga(x)])
+  const pendientes = aprobadas.filter(x => x.fecha_envio >= datos.hoy && QUE_FALTA[estadoCarga(x)])
     .sort((a, b) => (a.fecha_envio < b.fecha_envio ? -1 : a.fecha_envio > b.fecha_envio ? 1 : 0) || (a.franja < b.franja ? -1 : 1));
+  const pendientesVis = pendientes.filter(x => !calOp || x.archivo === calOp);
   const filaPendiente = x => {
     const [c, txt] = QUE_FALTA[estadoCarga(x)];
     return `<tr><td class="txt"><b>${esc(x.archivo)}</b> · ${esc(cuandoTxt(x.fecha_envio, x.franja))}<div class="note">${esc(nombreCorto(x))}</div></td>
@@ -495,9 +498,9 @@ function pintar() {
   const cargaTab = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-circle-exclamation"></i> Pendiente por cargar o vincular</h3>
       <p class="sub">Tareas aprobadas de hoy y del ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}. Con el ID de la campaña de EstaQ, Omnic lee la base y dice si quedó completa;
         cuando queda completa sale de esta lista.</p></div>
-    ${pendientes.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th class="izq">Canal</th><th>Registros</th><th class="izq">Qué falta</th>
-        <th class="izq">Campaña de EstaQ</th><th class="izq"></th></tr></thead><tbody>${pendientes.map(filaPendiente).join('')}</tbody></table></div>`
-      : '<p class="note"><i class="fas fa-check"></i> No hay nada pendiente: todo lo aprobado está cargado y vinculado.</p>'}</div>
+    ${pendientesVis.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th class="izq">Canal</th><th>Registros</th><th class="izq">Qué falta</th>
+        <th class="izq">Campaña de EstaQ</th><th class="izq"></th></tr></thead><tbody>${pendientesVis.map(filaPendiente).join('')}</tbody></table></div>`
+      : `<p class="note"><i class="fas fa-check"></i> No hay nada pendiente${calOp ? ' en ' + esc(calOp) : ''}: todo lo aprobado está cargado y vinculado.</p>`}</div>
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-days"></i> Lo cargado</h3>
       <p class="sub">Cada ficha es una tarea con el color de su canal, los registros cargados y cómo está su campaña en EstaQ. Toca una para ver su detalle.</p></div>
       ${leyendaCarga}${calendario(fichaCarga)}</div>`;
@@ -600,7 +603,7 @@ function pintar() {
       title="${esc(j.motivo ? 'Sin tarea: ' + j.motivo : '')}"><b>${nf(j.total)}</b>${cs || (j.total ? '<span>sin propuesta</span>' : '<span>—</span>')}${sin}</button>`;
   };
   const insight = (() => {
-    const filas = Object.entries(datos.journey || {}).filter(([a]) => pasa('op', a));
+    const filas = Object.entries(datos.journey || {});
     return `<div class="tbl-wrap"><table class="journey"><thead><tr><th class="izq">Etapa</th><th>Clientes</th><th>Con una llamada</th>
         <th>Solo con el predictivo</th><th>Con SMS</th><th class="izq">Por canal</th><th>Sin ninguna tarea</th></tr></thead><tbody>${datos.etapas.map(([e]) => {
       let tot = 0, ll = 0, sms = 0, pred = 0, sin = 0; const canal = {};
@@ -704,7 +707,7 @@ function pintar() {
     pintar();
   }));
   $('b-sin-filtros')?.addEventListener('click', () => { Object.values(fs).forEach(s => s.clear()); pintar(); });
-  document.querySelectorAll('[data-cal-op]').forEach(s => s.addEventListener('change', () => { fs.op.clear(); if (s.value) fs.op.add(s.value); pintar(); }));
+  document.querySelectorAll('[data-cal-op]').forEach(s => s.addEventListener('change', () => { calOp = s.value; pintar(); }));
   document.querySelectorAll('[data-semana]').forEach(b => b.addEventListener('click', () => {
     semana = b.dataset.semana === '0' ? 0 : Math.max(0, semana + Number(b.dataset.semana)); estadosLeidos = ''; pintar();
   }));
