@@ -92,6 +92,19 @@
 .ct .journey td, .ct .journey th { white-space: nowrap; }
 .ct .vincular input { width: 140px; height: 30px; }
 .ct .ids { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; font-size: 12px; color: var(--ink-2); }
+/* Lista de propuestas por operación: una tarjeta plegable por operación, adentro por día y franja. */
+.ct .ops-barra { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 8px; font-size: 12.5px; color: var(--ink-2); }
+.ct details.op { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 8px; background: var(--surface); }
+.ct details.op.falta { border-left: 4px solid var(--critical); }
+.ct details.op > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-height: 48px; }
+.ct details.op > summary::-webkit-details-marker { display: none; }
+.ct details.op > summary::before { content: '▸'; color: var(--ink-3); width: 12px; }
+.ct details.op[open] > summary::before { content: '▾'; }
+.ct details.op > summary .op-nombre { font-size: 14.5px; font-weight: 700; min-width: 140px; }
+.ct details.op > summary .op-cifras { font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ct details.op > summary .op-accion { margin-left: auto; }
+.ct details.op .op-cuerpo { padding: 0 14px 12px; border-top: 1px solid var(--line); }
+.ct .secc { font-size: 11.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .04em; text-transform: uppercase; margin: 12px 0 4px; }
 .ct .origen-manual { font-size: 11px; font-weight: 700; border-radius: var(--r-sm); padding: 1px 6px; background: var(--warning-bg); color: var(--warning-fg); margin-left: 6px; }
 </style>
 {% endblock %}
@@ -112,6 +125,7 @@ const f = { op: '', etapa: '', canal: '', franja: '', estado: '' };
 const telSel = {};            // propuesta → teléfono a marcar elegido en su fila
 let telTodas = 'recomendado'; // el de "Teléfono a marcar en todas"
 const marcadas = new Set();   // propuestas marcadas para aprobar juntas
+const opAbiertas = new Set(); // tarjetas de operación abiertas en la lista de propuestas
 const FRANJA = { AM: 'AM · mañana', PM: 'PM · tarde' };
 
 async function iniciar(refrescar = false, silencioso = false) {
@@ -318,12 +332,13 @@ function pintar() {
       `<option value="${k}" ${telDe(p) === k ? 'selected' : ''}>${esc(v)}${p.telefonos && k !== 'recomendado' ? ` · ≈ ${nf(p.telefonos[k])}` : ''}</option>`).join('')}</select>
       ${p.canal === 'SMS' ? '<div class="note">SMS: solo celulares</div>' : ''}`;
   };
+  // Dentro de la tarjeta de su operación el nombre va sin la operación delante (ya está en el título).
+  const nombreCorto = p => (p.nombre || '').startsWith(p.archivo + ' · ') ? p.nombre.slice(p.archivo.length + 3) : p.nombre;
   const filaHTML = p => `<tr>
       <td class="sel-col">${ADMIN && p.estado === 'Por aprobar' && !armando.has(p.id) ? `<input type="checkbox" class="marca" data-marca="${esc(p.id)}" ${marcadas.has(p.id) ? 'checked' : ''} aria-label="Seleccionar para aprobar">` : ''}</td>
       <td class="izq" title="${esc(p.por_que || '')}"><span class="prio p${p.prioridad || 3}">${PRIO[p.prioridad] || 'Baja'}</span></td>
-      <td class="txt"><b>${esc(p.nombre)}</b>${p.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}<div class="note">${esc(p.estrategia)}</div>${p.motivo ? `<div class="note">Motivo: ${esc(p.motivo)}</div>` : ''}${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}${p.por_que && p.prioridad === 1 && p.canal !== 'Predictivo' ? `<div class="nota">${esc(p.por_que)}</div>` : ''}</td>
+      <td class="txt"><b>${esc(nombreCorto(p))}</b>${p.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}<div class="note">${esc(p.estrategia)}</div>${p.motivo ? `<div class="note">Motivo: ${esc(p.motivo)}</div>` : ''}${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}${p.por_que && p.prioridad === 1 && p.canal !== 'Predictivo' ? `<div class="nota">${esc(p.por_que)}</div>` : ''}</td>
       <td class="izq etapas">${p.etapas.map(e => NOMBRE[e]).join(' + ')}</td><td class="izq">${esc(p.canal)}</td>
-      <td class="izq"><span class="franja ${p.franja === 'PM' ? 'pm' : ''}">${p.franja}${p.fecha === datos.hoy ? ' hoy' : ''}</span></td>
       <td class="izq">${selTel(p)}</td>
       <td data-v="${p.registros}">${p.estado === 'Plan' ? '≈ ' : ''}${nf(p.registros)}${p.disponible > p.registros ? `<div class="note">de ${nf(p.disponible)}</div>` : ''}</td>
       <td class="acc">${p.estado === 'Aprobada'
@@ -339,15 +354,42 @@ function pintar() {
     const ids = lista.filter(p => p.estado === 'Por aprobar').map(p => p.id);
     const todas = ids.length && ids.every(id => marcadas.has(id));
     return `<div class="tbl-wrap"><table><thead><tr><th class="sel-col">${ADMIN && ids.length
-      ? `<input type="checkbox" class="marca-todas" data-ids="${esc(JSON.stringify(ids))}" ${todas ? 'checked' : ''} aria-label="Seleccionar todas las por aprobar">` : ''}</th><th class="izq">Prioridad</th><th>Tarea</th><th class="izq">Etapas</th><th class="izq">Canal</th><th class="izq">Franja</th>
+      ? `<input type="checkbox" class="marca-todas" data-ids="${esc(JSON.stringify(ids))}" ${todas ? 'checked' : ''} aria-label="Seleccionar todas las por aprobar">` : ''}</th><th class="izq">Prioridad</th><th>Tarea</th><th class="izq">Etapas</th><th class="izq">Canal</th>
       <th class="izq">Teléfono a marcar</th><th>Registros</th><th class="izq">Decisión</th></tr></thead>
-    <tbody>${lista.map(filaHTML).join('') || '<tr><td colspan="9" class="izq note">No hay propuestas con estos filtros.</td></tr>'}</tbody></table></div>`;
+    <tbody>${lista.map(filaHTML).join('')}</tbody></table></div>`;
+  };
+  // Una tarjeta por operación (jcdelgadillo 28/10/2026: con ~140 propuestas la tabla plana no se leía).
+  // Arriba: si tiene predictivo AM (y PM de hoy con la ventana abierta), cuántas por aprobar y con cuántos
+  // registros, por canal, y aprobar todas las visibles de esa operación. Adentro: por día y franja.
+  const seccion = p => p.fecha === datos.hoy ? `Hoy · ${FRANJA[p.franja]}`
+    : `${DIA_SEM(p.fecha)} ${fecha(p.fecha)} · ${FRANJA[p.franja]}${p.estado === 'Plan' ? ' · plan (se arma ese día desde las ' + datos.hora_tarde + ')' : ''}`;
+  const tarjetaOp = a => {
+    const ps = vis.filter(p => p.archivo === a), por = ps.filter(p => p.estado === 'Por aprobar' && !armando.has(p.id));
+    const apr = ps.filter(p => p.estado === 'Aprobada').length, regs = por.reduce((t, p) => t + p.registros, 0);
+    const porCanal = Object.entries(por.reduce((t, p) => ({ ...t, [p.canal]: (t[p.canal] || 0) + 1 }), {})).map(([c, n]) => `${n} ${esc(c)}`).join(' · ');
+    const falta = sinPred.includes(a) || sinPM.includes(a);
+    const secciones = [];
+    ps.forEach(p => { const s = seccion(p), x = secciones.find(y => y[0] === s); x ? x[1].push(p) : secciones.push([s, [p]]); });
+    return `<details class="op ${falta ? 'falta' : ''}" data-op-tarjeta="${esc(a)}" ${opAbiertas.has(a) ? 'open' : ''}>
+      <summary><span class="op-nombre">${esc(a)}</span>
+        ${amOk.has(a) ? '<span class="pill good">✓ Predictivo AM</span>' : '<span class="pill crit">Sin predictivo AM</span>'}
+        ${datos.ventana_tarde ? (pmOk.has(a) ? '<span class="pill good">✓ PM hoy</span>' : '<span class="pill crit">Sin PM hoy</span>') : ''}
+        <span class="op-cifras">${por.length ? `<b>${nf(por.length)} por aprobar</b> · ${nf(regs)} registros · ${porCanal}` : 'nada por aprobar'}${apr ? ` · ${nf(apr)} aprobada(s)` : ''}</span>
+        ${ADMIN && por.length ? `<span class="op-accion"><button class="btn btn-outline-primary btn-sm" data-aprobar-op="${esc(a)}">Aprobar las ${nf(por.length)}</button></span>` : ''}</summary>
+      <div class="op-cuerpo">${secciones.map(([s, l]) => `<div class="secc">${esc(s)}</div>${tablaDe(l)}`).join('')}</div></details>`;
   };
   const telTodasHTML = ADMIN ? `<label class="tel-todas">Teléfono a marcar en todas las visibles
       <select class="tel" id="tel-todas">${datos.telefonos.map(([k, v]) => `<option value="${k}" ${telTodas === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
       <span class="note">Marca las casillas y apruébalas juntas en una sola espera. Cada fila se puede cambiar. Sin ese teléfono el cliente no entra; en SMS solo celulares.</span></label>` : '';
   const vis = visibles(), porAprobar = vis.filter(p => p.estado === 'Por aprobar');
-  const tabla = telTodasHTML + tablaDe(vis);
+  // Las que no tienen predictivo van primero. Todas cerradas (el título dice lo que falta); se abre la que se toca o la filtrada.
+  const opsVis = archivos().filter(a => vis.some(p => p.archivo === a));
+  const faltaOp = a => sinPred.includes(a) || sinPM.includes(a);
+  opsVis.sort((x, y) => faltaOp(y) - faltaOp(x));
+  if (f.op) opAbiertas.add(f.op);
+  const tabla = telTodasHTML + (opsVis.length ? `<div class="ops-barra"><span>${nf(opsVis.length)} operaciones · toca una para ver sus tareas</span>
+      <button class="btn btn-link btn-sm p-0" id="b-abrir-ops">Abrir todas</button><button class="btn btn-link btn-sm p-0" id="b-cerrar-ops">Cerrar todas</button></div>
+    ${opsVis.map(tarjetaOp).join('')}` : '<p class="note">No hay propuestas con estos filtros.</p>');
 
 
   const med = datos.en_medicion.filter(t => !f.op || t.archivo === f.op);
@@ -465,6 +507,15 @@ function pintar() {
   document.querySelectorAll('[data-aprobar]').forEach(b => b.addEventListener('click', () => aprobar([b.dataset.aprobar])));
   document.querySelectorAll('[data-cancelar]').forEach(b => b.addEventListener('click', () => cancelar(b.dataset.cancelar)));
   $('b-visibles')?.addEventListener('click', () => aprobar(porAprobar.map(p => p.id)));
+  document.querySelectorAll('details[data-op-tarjeta]').forEach(d => d.addEventListener('toggle', () => {
+    d.open ? opAbiertas.add(d.dataset.opTarjeta) : opAbiertas.delete(d.dataset.opTarjeta);
+  }));
+  document.querySelectorAll('[data-aprobar-op]').forEach(b => b.addEventListener('click', e => {
+    e.preventDefault(); e.stopPropagation();   // está dentro del summary: no abrir/cerrar la tarjeta
+    aprobar(porAprobar.filter(p => p.archivo === b.dataset.aprobarOp && !armando.has(p.id)).map(p => p.id));
+  }));
+  $('b-abrir-ops')?.addEventListener('click', () => { opsVis.forEach(a => opAbiertas.add(a)); pintar(); });
+  $('b-cerrar-ops')?.addEventListener('click', () => { opAbiertas.clear(); pintar(); });
   $('b-pred')?.addEventListener('click', () => aprobar(sinPred.map(a => predDe(a).find(p => p.estado === 'Por aprobar')).filter(Boolean).map(p => p.id)));
   document.querySelectorAll('[data-op-alerta]').forEach(b => b.addEventListener('click', () => {
     f.op = b.dataset.opAlerta; f.etapa = ''; f.canal = 'Predictivo'; f.franja = ''; f.estado = ''; pintar();
