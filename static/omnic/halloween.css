@@ -23,7 +23,7 @@
 .omnic-logo .o-hw-tallo { fill: var(--hw-verde); }
 .omnic-logo .o-hw-cara { fill: var(--hw-vela); animation: hw-vela 2.4s ease-in-out infinite; }
 .omnic-logo .o-hw-bat { fill: var(--hw-morado); }
-.omnic-logo .o-hw-bat path { transform-box: fill-box; transform-origin: center; animation: hw-aleteo 1.1s ease-in-out infinite; }
+/* El vuelo y el aleteo van en el SVG (animateMotion): sale de la i, rodea el logo y aterriza. */
 
 /* Con el tallo la caja de la O crece: gira sobre el centro real de la O. */
 .omnic-logo .o-mark { transform-box: view-box; transform-origin: 67.75px 69px; }
@@ -43,13 +43,9 @@
   45% { opacity: .95; }
   70% { opacity: .78; }
 }
-@keyframes hw-aleteo {
-  0%, 100% { transform: scaleY(1); }
-  50% { transform: scaleY(.55); }
-}
 
 @media (prefers-reduced-motion: reduce) {
-  .omnic-logo .o-hw-cara, .omnic-logo .o-hw-bat path { animation: none; }
+  .omnic-logo .o-hw-cara { animation: none; }
 }
 
 /* ---------- Íconos de carga: la calabaza en vez de la O ----------
