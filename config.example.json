@@ -1,6 +1,7 @@
 {
   "secret_key": "",
   "usuario_admin_clave": "",
+  "tema_temporada": "auto",
   "general_parameters": {
     "campaign_check_interval_seconds": 60,
     "console_message_interval_seconds": 60,
