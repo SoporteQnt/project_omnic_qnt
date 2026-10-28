@@ -664,8 +664,7 @@ function textoSkill(x) {
 }
 function celdaOrigen(x) {
   const S = x.skills || [];
-  const globo = S.map(s => `${textoSkill(s)}: ${nf(s.n)} llamadas`).join('
-');
+  const globo = S.map(s => `${textoSkill(s)}: ${nf(s.n)} llamadas`).join('\n');
   return `<td class="izq" title="${globo}">${x.campana_logueo ? `<b>${esc(x.campana_logueo)}</b>` : '<span class="note">Sin campaña guardada</span>'}
     ${S.slice(0, 2).map(s => `<span class="emp">${textoSkill(s)}</span>`).join('')}${S.length > 2 ? `<span class="emp note">+ ${nf(S.length - 2)} más</span>` : ''}
     ${!S.length && x.estaq && x.estaq.llamadas_salida ? `<span class="emp">Marcación manual (${nf(x.estaq.llamadas_salida)} llamadas de salida)</span>` : ''}</td>`;
@@ -815,8 +814,7 @@ function tablasSeccion() {
         : [s, 'mal', 'fa-headset', `Logueados en la campaña ${s} de EstaQ, que no es de ninguna operación, sin gestiones en SalesForce en estas fechas · clic para ver`]);
     return tablaDesplegable('sec:' + s, cls, icono, titulo, sub, filtroBuscar(todos.filter(x => x.seccion === s)),
       `<th>Usuario EstaQ</th><th class="izq">Campaña / pausa y skill</th><th class="izq">Por qué no está en la tabla</th>${CABEZA_TIEMPO}<th>Llamadas salida</th>`,
-      (x, ab) => `${celdaUsuario(x, ab)}<td class="izq" title="${(x.skills || []).map(s => `${textoSkill(s)}: ${nf(s.n)} llamadas`).join('
-')}">${esc(x.campana || (x.pausas || []).join(', ') || '–')}
+      (x, ab) => `${celdaUsuario(x, ab)}<td class="izq" title="${(x.skills || []).map(s => `${textoSkill(s)}: ${nf(s.n)} llamadas`).join('\n')}">${esc(x.campana || (x.pausas || []).join(', ') || '–')}
         ${(x.skills || []).slice(0, 2).map(s => `<span class="emp">${textoSkill(s)}</span>`).join('')}</td>
         <td class="izq op-mejor">${porque(x)}</td>${celdasTiempo(x)}<td>${nf(x.llamadas_salida)}</td>`);
   }).join('');
