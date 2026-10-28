@@ -453,6 +453,15 @@ def evaluacion(client, hoy: date) -> dict:
     return out
 
 
+def campanas_ciclo(client, refrescar=False) -> set:
+    """Todos los ID de campaña de EstaQ que quedaron como de una tarea del Ciclo (Omnic_Ciclo_Cargas,
+    sin límite de fechas; memoria 30 s). Para el resumen de Qué funciona."""
+    def leer():
+        asegurar(client)
+        return {str(r["campana_id"]) for r in _consulta(client, f"SELECT DISTINCT campana_id FROM `{tabla('Cargas')}`")}
+    return _memo(("campanas_ciclo",), leer, refrescar)
+
+
 def cifras_qnt(client, hoy: date, ev: dict, por_campana: dict) -> dict:
     """Agrega a cada tarea con campaña vinculada (q_*) lo que esas campañas dieron con las reglas de la
     cifra global de QNT (resultados_marcador, validado contra el Inicio: contacto = cada contacto del día a
