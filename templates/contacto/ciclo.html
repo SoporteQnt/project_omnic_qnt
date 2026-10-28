@@ -481,14 +481,20 @@ function pintar() {
     const ids = ((datos.cargas || {})[x.id] || []).map(c => String(c.campana_id)), es = ids.map(i => (estados[i] || {}).estado).filter(Boolean);
     return es.find(e => e === 'En ejecución') || es.find(e => e === 'Pausada') || es.find(e => e === 'Programada') || es[0] || '';
   };
+  // Avance que muestra EstaQ de las campañas de la tarea (hechos / total, como «173 / 2698»): incluye registros
+  // de otra base si la campaña quedó mezclada, por eso va aparte de lo marcado de la tarea.
+  const avanceEstaq = x => {
+    const ps = ((datos.cargas || {})[x.id] || []).map(c => (estados[String(c.campana_id)] || {}).progreso).filter(v => Array.isArray(v) && v.length === 2);
+    return ps.length ? ps.reduce((s, [h, t]) => [s[0] + h, s[1] + t], [0, 0]) : null;
+  };
   const fichaCarga = x => {
     const est = estadoCarga(x), le = leidasDe(x.id), v = evaluacion && evaluacion[x.id];
     const sub = x.canal === 'SMS' ? `${nf(x.registros)} SMS · se ve al día siguiente`
       : le.length ? `${nf(le.reduce((s, c) => s + c.clientes, 0))} de ${nf(x.registros)} cargados`
       : est === 'sin_id' ? `${nf(v.cargados)} en el marcador` : 'por cargar';
-    const e = estadoEstaq(x), [ic, cls, tit] = ESTADO_ICONO[e] || (QUE_FALTA[est] && x.fecha_envio >= datos.hoy ? ['fa-circle-exclamation', 'falta', QUE_FALTA[est][1]] : ['', '', e]);
+    const av = avanceEstaq(x), e = estadoEstaq(x), [ic, cls, tit] = ESTADO_ICONO[e] || (QUE_FALTA[est] && x.fecha_envio >= datos.hoy ? ['fa-circle-exclamation', 'falta', QUE_FALTA[est][1]] : ['', '', e]);
     return `<button class="ev" style="--c:${COLOR_CANAL[x.canal] || 'var(--ch-other)'}" data-tarea="${esc(x.id)}" data-vista="carga" title="${esc(x.nombre)}">
-      <span class="ev-t">${esc(x.archivo)}</span><span class="ev-s">${esc(x.canal)} · ${sub}</span>
+      <span class="ev-t">${esc(x.archivo)}</span><span class="ev-s">${esc(x.canal)} · ${sub}</span>${av ? `<span class="ev-s">EstaQ: ${nf(av[0])} de ${nf(av[1])} marcados</span>` : ''}
       ${ic ? `<span class="ev-i ${cls}" title="${esc(tit)}"><i class="fas ${ic}"></i></span>` : ''}</button>`;
   };
   const leyendaCarga = `<div class="leyenda">${Object.entries(COLOR_CANAL).map(([c, col]) => `<span><i class="punto" style="background:${col}"></i>${esc(c)}</span>`).join('')}
@@ -658,7 +664,7 @@ function pintar() {
     const volumen = `<div class="bloque"><h5>2 · Base</h5><div class="cifras">
       ${cifra(nf(x.registros), 'registros de la tarea')}
       ${cifra(le.length ? nf(le.reduce((s, c) => s + c.clientes, 0)) : v.cargados ? nf(v.cargados) : '—', le.length ? 'cargados en EstaQ' : 'en el marcador')}
-      ${x.canal !== 'SMS' ? cifra(v.marcados !== undefined ? nf(v.marcados) : '—', 'marcados') : ''}
+      ${x.canal !== 'SMS' ? cifra(v.marcados !== undefined ? nf(v.marcados) : '—', 'marcados de la tarea') : ''}
       ${v.positivos ? cifra(nf(v.positivos), 'positivos IVR') : ''}</div></div>`;
     const dias = diasDe(x);
     const resultados = x.fecha_envio > datos.hoy ? '<div class="bloque"><h5>3 · Resultados</h5><p class="note">Se mide desde su día de envío.</p></div>'
@@ -668,7 +674,10 @@ function pintar() {
         ${cifra(nf(v.acuerdos_tarea || 0), 'acuerdos', CT.moneyM(v.valor_acuerdos_tarea || 0) + ` · meta ≈ ${nf((v.contactados_tarea || 0) * meta / 100, 1)}`)}
         ${cifra(nf(v.pagaron_tarea || 0), 'pagaron', CT.moneyM(v.recaudo_tarea || 0) + ' de recaudo')}</div>
         ${(v.contactados_d7 || 0) > (v.contactados_tarea || 0) ? `<p class="note">Además ${nf(v.contactados_d7 - v.contactados_tarea)} clientes de la base contestaron por otro lado (otro día, campaña o canal): no se le cuentan.</p>` : ''}</div>`;
-    const carga = modal.vista === 'carga' ? `<div class="bloque"><h5>Campaña de EstaQ</h5>${cargaHTML(x.id, x.canal, x.registros)}
+    const av = avanceEstaq(x), est = estadoEstaq(x);
+    const carga = modal.vista === 'carga' ? `<div class="bloque"><h5>Campaña de EstaQ</h5>
+        ${av || est ? `<p>${est ? `<b>${esc(est)}</b> · ` : ''}${av ? `${nf(av[0])} de ${nf(av[1])} registros marcados en EstaQ${v.marcados !== undefined ? ` · de la tarea ${nf(v.marcados)}` : ''}` : ''}</p>` : ''}
+        ${cargaHTML(x.id, x.canal, x.registros)}
         <div style="margin-top:8px">${x.fecha_envio >= datos.hoy ? cargarHTML(x.id, x.canal, x.registros) : ''}
         <a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${x.id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
         ${ADMIN && x.fecha_envio >= datos.hoy ? `<button class="btn btn-link btn-sm text-danger" data-cancelar="${x.id}">Cancelar</button>` : ''}</div></div>` : '';
