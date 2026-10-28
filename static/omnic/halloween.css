@@ -66,3 +66,13 @@
 .tema-halloween .omnic-cargando::before,
 .tema-halloween .ct .estado:not(.error)::before,
 .tema-halloween .tr .tr-estado:not(.error)::before { background-image: url("calabaza-loader.svg"); }
+
+/* ---------- Telarañas en las esquinas del menú ----------
+   Van de fondo del menú: quedan fijas en las esquinas aunque el menú haga scroll,
+   detrás del texto y sin tapar clics. Arriba a la derecha cuelga una araña. */
+.tema-halloween .sidebar {
+  background-image: url("telarana-arriba.svg"), url("telarana-abajo.svg");
+  background-position: top right, bottom left;
+  background-size: 110px 110px, 130px 130px;
+  background-repeat: no-repeat;
+}
