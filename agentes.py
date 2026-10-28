@@ -44,6 +44,7 @@ Sin Flask: el cliente de BigQuery llega como parámetro; analizar() no usa
 BigQuery (recibe las filas) para poder probarlo.
 """
 
+from collections import Counter
 import os
 import re
 import threading
@@ -914,6 +915,7 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
     # que tocaron clientes de la operación. Los automáticos van aparte.
     def nueva(g):
         return {"grupo": g, "agentes": 0, "trabajaron": 0, "activos_ahora": 0, "gestionando": 0, "gestionando_sin_estaq": 0,
+                "agentes_total": 0, "con_estaq": 0,
                 **_vacio(), "horas": 0.0,
                 "_estaq": {"usuarios": [], **{k: 0 for k in _SUMAS_ESTAQ}, "dias": 0}}
     ops, total, automaticos = {}, nueva("TOTAL"), nueva("AUTOMATICOS")
@@ -932,9 +934,15 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
             # "Gestionando" (tarjeta Agentes): con gestiones o llamadas del marcador; quien solo
             # tiene un pago o un acuerdo asignado no cuenta. Los sin turno de EstaQ unido se dicen
             # aparte para que cuadre con "Conectados en EstaQ" (27/10/2026 EXTERNOS: 23 + 4 = 27).
-            if a["gestiones"] + a["atendidas"] > 0:
+            # Tarjeta Agentes: total = turno de EstaQ unido o gestiones/llamadas (tabla de agentes
+            # sin quien solo tiene un pago asignado); a la derecha, los que gestionaron.
+            con_actividad = a["gestiones"] + a["atendidas"] > 0
+            if con_actividad:
                 o["gestionando"] += 1
                 o["gestionando_sin_estaq"] += 0 if a["estaq"] else 1
+            if con_actividad or a["estaq"]:
+                o["agentes_total"] += 1
+                o["con_estaq"] += 1 if a["estaq"] else 0
             o["horas"] += a["horas"]
             if a["estaq"]:
                 o["_estaq"]["usuarios"].extend(a["estaq"]["usuarios"])
@@ -1008,6 +1016,49 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
     }
 
 
+def es_valoro(campana) -> bool:
+    """Campaña de logueo de los agentes de la cartera de Valoro (no tienen gestiones en QNT)."""
+    return "VALORO" in str(campana or "").upper()
+
+
+def logueados_sin_gestion(d: dict, campanas: dict) -> None:
+    """Usuarios de EstaQ fuera de la tabla (sin usuario de SalesForce o sin
+    gestiones) con la operación de su campaña de logueo: la de la mayoría de los
+    agentes de la tabla logueados en esa campaña (28/10/2026: RBKS LOGUEOS → RBK,
+    VICBRA BPO LOGUEO → EXTERNOS…). VALORO LOGUEOS va aparte. Así la tarjeta
+    Agentes dice cuántos agentes tiene cada operación y cuántos gestionaron.
+    Sin foto en vivo ese día (antes del 28/10/2026) no hay campaña: quedan sin operación."""
+    E = d["estaq"]
+    grupo_agente = {a["nombre"]: a["grupo"] for a in d["agentes"] if not a["automatico"]}
+    votos = {}
+    for u, ag in E["usuario_agente"].items():
+        if campanas.get(u) and ag in grupo_agente:
+            votos.setdefault(campanas[u], Counter())[grupo_agente[ag]] += 1
+    grupo_campana = {c: v.most_common(1)[0][0] for c, v in votos.items()}
+    ops = {o["grupo"]: o for o in d["operaciones"]}
+    for o in d["operaciones"] + [d["total"]]:
+        o["logueados_sin_gestion"] = 0
+    d["total"]["valoro"], d["total"]["sin_operacion"] = 0, 0
+    for x in E["sin_cruce"] + E["sin_gestion"]:
+        c = campanas.get(x["usuario"])
+        x["campana"] = c
+        if es_valoro(c):
+            x["grupo"] = "VALORO"
+            d["total"]["valoro"] += 1
+            continue
+        g = grupo_campana.get(c)
+        if g is None and c:
+            # Campaña sin agentes de la tabla: la operación que diga su nombre (JURIDICO LOGUEO, PRBKM).
+            nombre = str(c).upper()
+            g = next((o for o in ops if o not in ("OTROS", "EXTERNOS") and o in nombre), None)
+        x["grupo"] = g
+        d["total"]["logueados_sin_gestion"] += 1
+        if g in ops:
+            ops[g]["logueados_sin_gestion"] += 1
+        else:
+            d["total"]["sin_operacion"] += 1
+
+
 def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) -> dict:
     """Desde y Hasta incluidos (Hasta ≤ hoy, como mucho MAX_DIAS días)."""
     hoy = ahora.date()
@@ -1018,6 +1069,10 @@ def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) ->
     d["desde"], d["hasta"] = desde.isoformat(), (hasta_excl - timedelta(days=1)).isoformat()
     # Foto en vivo de EstaQ (estado de cada agente ahora; job estaq_agentes_hoy cada 2 min): solo Hoy.
     d["en_vivo"] = ea.en_vivo(hoy) if clase == "hoy" else None
+    campanas = ea.campanas_rango(desde, hasta_excl)
+    if d["en_vivo"]:
+        campanas.update({a["usuario"]: a["campana"] for a in d["en_vivo"]["agentes"] if a.get("campana")})
+    logueados_sin_gestion(d, campanas)
     # Días del rango que EstaQ aún no tiene guardados (se bajan solos, job estaq_agentes_historia).
     d["estaq"]["faltan"] = sum(1 for i in range((hasta_excl - desde).days)
                                if (desde + timedelta(days=i)).isoformat() not in leidos["estaq"])
