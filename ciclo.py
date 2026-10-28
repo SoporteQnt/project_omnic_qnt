@@ -1101,6 +1101,24 @@ def excel(tarea: dict, filas: list) -> bytes:
     return salida.getvalue()
 
 
+_MESES_NOMBRE = {"ENE": 1, "FEB": 2, "MAR": 3, "ABR": 4, "MAY": 5, "JUN": 6, "JUL": 7, "AGO": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DIC": 12}
+
+
+def dia_del_nombre(nombre: str, hoy: date):
+    """El día que trae el nombre de una campaña («… - 29 OCT», como lo pone Cargar), o None. Sirve
+    para no pegarle a las tareas de hoy una campaña de mañana cargada hoy (28/10/2026: las AM del 29
+    quedaron en las tareas del 28 porque el formulario llevaba Día inicio = hoy)."""
+    m = re.search(r"\b(\d{1,2})\s*(ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|OCT|NOV|DIC)\b", (nombre or "").upper())
+    if not m:
+        return None
+    mes, dia = _MESES_NOMBRE[m.group(2)], int(m.group(1))
+    anio = hoy.year + (1 if mes < hoy.month - 6 else -1 if mes > hoy.month + 6 else 0)
+    try:
+        return date(anio, mes, dia)
+    except ValueError:
+        return None
+
+
 def nombre_tarea(p: dict) -> str:
     if p["tipo"] == "manual":
         return f"{p['archivo']} · {'Mañana' if p['franja'] == 'AM' else 'Tarde'} · {p['estrategia']} · {p['canal']} (manual)"[:200]

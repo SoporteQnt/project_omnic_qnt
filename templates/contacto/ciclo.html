@@ -118,19 +118,53 @@
 .ct .prueba-frase { font-size: 13.5px; color: var(--ink); }
 .ct .avance { height: 8px; border-radius: 999px; background: var(--surface-2, #F2F4F7); overflow: hidden; }
 .ct .avance span { display: block; height: 100%; background: var(--warning-fg); }
-/* Lista de propuestas por operación: una tarjeta plegable por operación, adentro por día y franja. */
-.ct .ops-barra { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 8px; font-size: 12.5px; color: var(--ink-2); }
-.ct details.op { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 8px; background: var(--surface); }
-.ct details.op.falta { border-left: 4px solid var(--critical); }
-.ct details.op > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-height: 48px; }
-.ct details.op > summary::-webkit-details-marker { display: none; }
-.ct details.op > summary::before { content: '▸'; color: var(--ink-3); width: 12px; }
-.ct details.op[open] > summary::before { content: '▾'; }
-.ct details.op > summary .op-nombre { font-size: 14.5px; font-weight: 700; min-width: 140px; }
-.ct details.op > summary .op-cifras { font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.ct details.op > summary .op-accion { margin-left: auto; }
-.ct details.op .op-cuerpo { padding: 0 14px 12px; border-top: 1px solid var(--line); }
-.ct .secc { font-size: 11.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .04em; text-transform: uppercase; margin: 12px 0 4px; }
+/* Aprobar: alerta, filtros de varias opciones y la tabla agrupada por operación. */
+.ct .alerta-pred { border: 1px solid var(--critical); border-left: 6px solid var(--critical); background: var(--critical-bg); border-radius: var(--radius); padding: 12px 16px; display: grid; gap: 8px; }
+.ct .alerta-pred .alerta-t { font-weight: 700; color: var(--critical); font-size: 14.5px; }
+.ct .alerta-pred .alerta-f { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 13px; }
+.ct .filtros-chips { display: grid; gap: 6px; margin: 0 0 12px; }
+.ct table.aprobar tr.op-fila td { background: var(--surface-2, #F2F4F7); border-top: 2px solid var(--line); padding-top: 8px; padding-bottom: 8px; }
+.ct .canal { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.ct .canal::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.ct input.tam { width: 96px; height: 32px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 8px; font: inherit; text-align: right; }
+/* Calendario de Carga y Qué funciona: AM y PM por día. */
+.ct .cal-nav { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 8px 0; }
+.ct .cal-nav .cal-op { margin-left: auto; display: flex; gap: 6px; align-items: center; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.ct .cal-nav select { height: 32px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 6px; font: inherit; font-size: 13px; }
+.ct .cal-wrap { overflow-x: auto; }
+.ct .cal { display: grid; grid-template-columns: 64px repeat(6, minmax(150px, 1fr)); border: 1px solid var(--line); border-radius: var(--radius); min-width: 900px; background: var(--surface); }
+.ct .cal .cab { padding: 8px 10px; font-weight: 700; font-size: 13px; border-bottom: 1px solid var(--line); background: var(--surface-2, #F2F4F7); }
+.ct .cal .cab span { font-weight: 500; color: var(--ink-3); margin-left: 4px; }
+.ct .cal .cab.hoy { color: #00527A; background: var(--primary-50); }
+.ct .cal .fr { padding: 8px; font-size: 11.5px; font-weight: 700; color: var(--ink-3); border-top: 1px solid var(--line); }
+.ct .cal .celda-cal { border-top: 1px solid var(--line); border-left: 1px solid var(--line); padding: 6px; display: grid; gap: 4px; align-content: start; min-height: 96px; }
+.ct .cal .celda-cal.hoy { background: color-mix(in srgb, var(--primary-50) 45%, transparent); }
+.ct .cal .vacio { color: var(--ink-3); font-size: 12px; }
+.ct .ev { font: inherit; text-align: left; border: 0; border-left: 4px solid var(--c); border-radius: 6px; padding: 4px 6px; cursor: pointer;
+  background: color-mix(in srgb, var(--c) 10%, var(--surface)); display: grid; grid-template-columns: 1fr auto; gap: 0 6px; font-size: 12px; color: var(--ink); min-height: 40px; }
+.ct .ev:hover { outline: 2px solid var(--c); }
+.ct .ev-t { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct .ev-s { grid-column: 1; color: var(--ink-2); font-size: 11.5px; }
+.ct .ev-i { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-size: 12px; }
+.ct .ev-i.corre { color: var(--good); } .ct .ev-i.pausa { color: var(--warning-fg); } .ct .ev-i.fin { color: var(--ink-3); }
+.ct .ev-i.prog { color: #00527A; } .ct .ev-i.falta { color: var(--critical); }
+.ct .ev.gris, .ct .ev.futura { --c: var(--line); background: var(--surface-2, #F2F4F7); color: var(--ink-3); }
+.ct .ev.gris .ev-s, .ct .ev.futura .ev-s { color: var(--ink-3); }
+.ct .ev.claro { --c: var(--good); background: var(--good-bg); }
+.ct .ev.fuerte { --c: var(--good); background: var(--good); color: #fff; } .ct .ev.fuerte .ev-s { color: #fff; }
+.ct .leyenda { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 12.5px; color: var(--ink-2); margin: 4px 0; }
+.ct .leyenda .punto { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.ct .leyenda .sep { width: 1px; height: 16px; background: var(--line); }
+.ct details.banco { margin-top: 16px; }
+/* Ventana de detalle de una tarea. */
+.ct .modal-ciclo { position: fixed; inset: 0; background: rgba(16, 24, 40, .45); z-index: 1060; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.ct .modal-ciclo .caja { background: var(--surface); border-radius: var(--radius); width: 100%; max-width: 680px; max-height: 90vh; overflow: auto; padding: 18px 20px; display: grid; gap: 14px; box-shadow: 0 12px 32px rgba(0,0,0,.25); }
+.ct .modal-ciclo .caja-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; font-size: 15px; }
+.ct .modal-ciclo .bloque h5 { font-size: 11.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .04em; text-transform: uppercase; margin: 0 0 6px; }
+.ct .modal-ciclo .bloque p { margin: 0 0 4px; }
+.ct .cifras { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.ct .cifra { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 2px; }
+.ct .cifra b { font-size: 20px; font-variant-numeric: tabular-nums; } .ct .cifra span { font-size: 12.5px; color: var(--ink-2); } .ct .cifra small { font-size: 11.5px; color: var(--ink-3); }
 .ct .origen-manual { font-size: 11px; font-weight: 700; border-radius: var(--r-sm); padding: 1px 6px; background: var(--warning-bg); color: var(--warning-fg); margin-left: 6px; }
 </style>
 {% endblock %}
@@ -147,13 +181,23 @@ const COLOR_ETAPA = { localizacion: 'var(--warning)', perdidos: 'var(--critical)
 const SALE = { localizacion: 'primer contacto → Venta', contacto: 'contacto efectivo → Venta', venta: 'acuerdo → Recaudo',
                recaudo: 'paga · vence → Recuperación', recuperacion: 'nuevo acuerdo → Recaudo' };
 let datos = null;
-const f = { op: '', etapa: '', canal: '', franja: '', estado: '' };
+// Filtros de Aprobar (y operación en Carga / Qué funciona): cada uno admite varias opciones; vacío = todas.
+const fs = { op: new Set(), dia: new Set(), franja: new Set(), canal: new Set(), etapa: new Set(), prio: new Set() };
+const pasa = (campo, v) => !fs[campo].size || (Array.isArray(v) ? v.some(x => fs[campo].has(x)) : fs[campo].has(v));
+// Colores de canal (los de Omnic: Marcador cian para el predictivo, voz para el audio, SMS magenta).
+const COLOR_CANAL = { Predictivo: '#0E7490', Audio: 'var(--ch-voice)', 'Doble vía': 'var(--ch-webchat)', SMS: 'var(--ch-sms)' };
+const MIN_MARCADOS_FICHA = 50;   // con menos marcados una tarea no se compara con su tipo (queda gris)
+let semana = 0;               // calendario: 0 = los 6 días hábiles que terminan en el día de envío; 1 = los 6 anteriores…
+let modal = null;             // ventana de detalle abierta: {tid, vista: carga | funciona}
+let bancoAbierto = false;
+const tamSel = {};            // propuesta → registros elegidos en su fila (antes Ajustes: depende de la base y del operador)
+const topeDe = p => p.canal === 'SMS' ? Math.min(Math.max(p.registros, p.disponible || 0), datos.tamanos.sms_max) : Math.max(p.registros, p.disponible || 0);
+const tamDe = p => tamSel[p.id] || p.registros;
 const telSel = {};            // propuesta → teléfono a marcar elegido en su fila
 let telTodas = 'recomendado'; // el de "Teléfono a marcar en todas"
 const marcadas = new Set();   // propuestas marcadas para aprobar juntas
-const opAbiertas = new Set(); // tarjetas de operación abiertas en la lista de propuestas
 // Pestaña abierta (se recuerda en este navegador; sin almacenamiento abre en Aprobar).
-const TABS_CICLO = ['aprobar', 'carga', 'journey', 'banco', 'ajustes'];
+const TABS_CICLO = ['aprobar', 'carga', 'journey', 'banco'];
 let tab = (() => { try { const t = localStorage.getItem('ciclo_tab'); return TABS_CICLO.includes(t) ? t : 'aprobar'; } catch (e) { return 'aprobar'; } })();
 function cambiarTab(t) {
   tab = TABS_CICLO.includes(t) ? t : 'aprobar';
@@ -163,6 +207,7 @@ function cambiarTab(t) {
 }
 const FRANJA = { AM: 'AM · mañana', PM: 'PM · tarde' };
 
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && modal) { modal = null; pintar(); } });
 async function iniciar(refrescar = false, silencioso = false) {
   if (!silencioso) $('app').innerHTML = '<p class="estado">Clasificando a los clientes del intradía por etapa…</p>';
   try { datos = await cargar('/api/ciclo', {}, refrescar); } catch (e) { return error(e); }
@@ -199,14 +244,9 @@ const archivos = () => [...new Set(datos.propuestas.map(p => p.archivo))];
 const canales = () => [...new Set(datos.propuestas.map(p => p.canal))];
 const predDe = a => datos.propuestas.filter(p => p.archivo === a && p.tipo.startsWith('pred'));
 const tardeDe = (a, lista) => lista.filter(p => p.archivo === a && p.tipo.startsWith('tarde'));
-// La tarde de hoy (si la ventana está abierta) va primero en la lista y en la matriz.
-// El filtro de etapa no la esconde: casi siempre son los positivos y no contactados de la mañana.
+// La tarde de hoy (si la ventana está abierta) y las propuestas del día de envío.
 const todasProps = () => [...datos.tarde, ...datos.propuestas];
 const PRIO = { 1: 'Alta', 2: 'Media', 3: 'Baja' };
-// Lo de hoy primero; dentro de cada día, por prioridad (el orden de grupos se mantiene).
-const visibles = () => todasProps().map((p, i) => [p, i]).sort(([a, i], [b, j]) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0)
-    || (a.prioridad || 3) - (b.prioridad || 3) || i - j).map(([p]) => p).filter(p => (!f.op || p.archivo === f.op) && (!f.etapa || p.etapas.includes(f.etapa) || p.fecha === datos.hoy)
-  && (!f.canal || p.canal === f.canal) && (!f.franja || p.franja === f.franja) && (!f.estado || p.estado === f.estado));
 // Teléfono de cada propuesta: el que se eligió en su fila, o el suyo (barrido / el que contestó), o el de "en todas".
 const telDe = p => telSel[p.id] || p.tel_def || telTodas;
 const TEL = () => Object.fromEntries(datos.telefonos);
@@ -215,6 +255,9 @@ const TEL = () => Object.fromEntries(datos.telefonos);
 // mezclada con otra base). Sin ID: lo que se ve en el marcador (Campanas_Marcador se reescribe cada
 // cierto tiempo y no siempre trae la base entera: no dice si se cargó completa).
 const otroId = new Set();   // tareas con campaña donde se pidió agregar otro ID
+// Cada carga lleva los señuelos de control (Info 1 = SENUELO) y a veces algún registro suelto: hasta
+// 1 % (mínimo 5) de registros que no son de la tarea no la vuelven «mezclada con otra base».
+const otraBaseTolerada = registros => Math.max(5, Math.round(registros * 0.01));
 const cargaHTML = (tid, canal, registros) => {
   const cs = (datos.cargas || {})[tid] || [];
   const v = evaluacion && evaluacion[tid];
@@ -223,8 +266,8 @@ const cargaHTML = (tid, canal, registros) => {
     const leidas = cs.filter(c => c.clientes !== null && c.clientes !== undefined);
     const suyos = leidas.reduce((t, c) => t + c.clientes, 0), otros = leidas.reduce((t, c) => t + (c.total - c.clientes), 0);
     if (leidas.length) {
-      const completa = suyos >= registros * 0.98;
-      h += `<span class="pill ${completa && !otros ? 'good' : 'warn'}">${completa ? '✓ Cargada completa' : 'Cargada parcial'} · ${nf(suyos)} de ${nf(registros)}${otros ? ` · + ${nf(otros)} de otra base` : ''}</span>`;
+      const completa = suyos >= registros * 0.98, mezcla = otros > otraBaseTolerada(registros);
+      h += `<span class="pill ${completa && !mezcla ? 'good' : 'warn'}">${completa ? '✓ Cargada completa' : 'Cargada parcial'} · ${nf(suyos)} de ${nf(registros)}${mezcla ? ` · + ${nf(otros)} de otra base` : ''}</span>`;
     }
     h += `<div class="ids">${cs.map(c => `<span class="id-camp" title="${esc(`${c.origen === 'ID' ? 'Vinculada con su ID' : c.origen === 'Omnic' ? 'Cargada desde Omnic' : 'Reconocida en EstaQ'} ${c.cuando}${c.cargado_por ? ' por ' + c.cargado_por : ''}${c.clientes != null ? ` · ${nf(c.clientes)} de la tarea de ${nf(c.total)} en la campaña` : ' · sin leer en EstaQ'}`)}">
         ID ${esc(c.campana_id)}${c.clientes == null ? ' · <b>sin leer</b>' : ''}
@@ -258,12 +301,56 @@ const cargarHTML = (id, canal, registros) => {
 
 function sumaEtapas() {
   const t = Object.fromEntries(datos.etapas.map(([e]) => [e, 0]));
-  Object.entries(datos.resumen).forEach(([a, d]) => { if (!f.op || a === f.op) Object.entries(d).forEach(([e, n]) => t[e] += n); });
+  Object.entries(datos.resumen).forEach(([a, d]) => { if (pasa('op', a)) Object.entries(d).forEach(([e, n]) => t[e] += n); });
   return t;
+}
+
+// Días del calendario: 6 días hábiles (lunes a sábado) que terminan en el día de envío, movidos de a 6 con ‹ ›.
+const isoDe = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function diasCalendario() {
+  const d = new Date(datos.envio + 'T12:00:00'), out = [];
+  let saltar = 6 * semana;
+  while (out.length < 6) {
+    if (d.getDay() !== 0) { if (saltar > 0) saltar--; else out.unshift(isoDe(d)); }
+    d.setDate(d.getDate() - 1);
+  }
+  return out;
 }
 
 function pintar() {
   const E = Object.fromEntries(datos.etapas), t = sumaEtapas();
+  const NOMBRE = { ...E, ...datos.bloques }, T = TEL(), meta = Number(datos.ajustes.meta_venta) || 0;
+  const NOMBRE_ESTR = { principal: 'Orden normal del Ciclo' }, DETALLE_ESTR = {};
+  Object.values(datos.banco).forEach(l => l.forEach(e => { NOMBRE_ESTR[e.id] = e.nombre; DETALLE_ESTR[e.id] = e.detalle; }));
+  const nombreCorto = p => (p.nombre || '').startsWith(p.archivo + ' · ') ? p.nombre.slice(p.archivo.length + 3) : p.nombre;
+  const cuandoTxt = (fe, fr) => `${fe === datos.hoy ? 'Hoy' : `${DIA_SEM(fe)} ${fecha(fe)}`} · ${fr === 'PM' ? 'Tarde' : 'Mañana'}`;
+  const canalHTML = c => `<span class="canal" style="--c:${COLOR_CANAL[c] || 'var(--ch-other)'}">${esc(c)}</span>`;
+
+  // ── Tareas aprobadas (Carga y Qué funciona): las del día de envío vienen en las propuestas como
+  // Aprobada, las de hoy y anteriores en en_medicion; una sola vez cada una.
+  const vistas = new Set(), aprobadas = [];
+  [...datos.tarde, ...datos.propuestas].filter(p => p.estado === 'Aprobada' && p.tarea_id).forEach(p => {
+    if (vistas.has(p.tarea_id)) return;
+    vistas.add(p.tarea_id);
+    aprobadas.push({ id: p.tarea_id, nombre: p.nombre, archivo: p.archivo, fecha_envio: p.fecha, franja: p.franja, canal: p.canal,
+                     registros: p.registros, usuario: p.aprobada_por, origen: p.origen, motivo: p.motivo, etapas: p.etapas, estrategia: p.estrategia });
+  });
+  datos.en_medicion.forEach(x => { if (!vistas.has(x.id)) { vistas.add(x.id); aprobadas.push(x); } });
+  const tareaDe = id => aprobadas.find(x => x.id === id);
+  // Estado de carga: lo seguro es el ID de EstaQ leído (completa / parcial); sin ID, lo que ya se ve en el marcador.
+  const leidasDe = id => ((datos.cargas || {})[id] || []).filter(c => c.clientes !== null && c.clientes !== undefined);
+  const estadoCarga = x => {
+    if (x.canal === 'SMS') return 'sms';
+    const cs = (datos.cargas || {})[x.id] || [], le = leidasDe(x.id), v = evaluacion && evaluacion[x.id];
+    if (!cs.length) return v && v.cargados ? 'sin_id' : 'por_cargar';
+    if (!le.length) return 'sin_leer';
+    const suyos = le.reduce((s, c) => s + c.clientes, 0), otros = le.reduce((s, c) => s + (c.total - c.clientes), 0);
+    return suyos >= x.registros * 0.98 && otros <= otraBaseTolerada(x.registros) ? 'ok' : 'parcial';
+  };
+  const QUE_FALTA = { por_cargar: ['crit', 'Por cargar'], sin_id: ['warn', 'En el marcador · falta el ID'], sin_leer: ['warn', 'ID sin leer en EstaQ'],
+                      parcial: ['warn', 'Cargada parcial'] };
+
+  // ── Recorrido (Journey)
   const tarjeta = (id, titulo, cuerpo, sale) => `<div class="etapa" style="border-top-color:${COLOR_ETAPA[id] || COLOR_ETAPA.sin_contacto}">
     <h4>${titulo}</h4>${cuerpo}<span class="sale">Sale cuando: ${sale}</span></div>`;
   const recorrido = `<div class="recorrido">
@@ -275,235 +362,176 @@ function pintar() {
     ${tarjeta('recuperacion', '5 · RECUPERACIÓN', `<span class="v">${nf(t.recuperacion)}</span><span class="note">Acuerdo caído por vencimiento</span>`, SALE.recuperacion)}
   </div>`;
 
-  // La única alerta (jcdelgadillo 28/10/2026): operaciones sin ningún predictivo programado (aprobado,
-  // de cualquier origen) para la mañana del día de envío y, con la ventana de la tarde abierta, para la PM de hoy.
+  // ── Alerta (jcdelgadillo 28/10/2026, la única): operaciones sin ningún predictivo aprobado (de cualquier
+  // origen) para la mañana del día de envío y, con la ventana de la tarde abierta, para la PM de hoy.
   const conPred = (lista, franja) => new Set(lista.filter(p => p.canal === 'Predictivo' && p.franja === franja && p.estado === 'Aprobada').map(p => p.archivo));
-  const amOk = conPred(datos.propuestas, 'AM'), pmOk = conPred([...datos.tarde, ...datos.en_medicion.filter(t => t.fecha_envio === datos.hoy)
-    .map(t => ({ ...t, estado: 'Aprobada' }))], 'PM');
+  const amOk = conPred(datos.propuestas, 'AM'), pmOk = conPred([...datos.tarde, ...datos.en_medicion.filter(x => x.fecha_envio === datos.hoy)
+    .map(x => ({ ...x, estado: 'Aprobada' }))], 'PM');
   const sinPred = archivos().filter(a => !amOk.has(a));
   const sinPM = datos.ventana_tarde ? archivos().filter(a => !pmOk.has(a)) : [];
-  const listaOps = l => l.map(a => `<button class="chip" data-op-alerta="${esc(a)}">${esc(a)}</button>`).join(' ');
-  const aviso = `<div class="aviso-pred ${sinPred.length || sinPM.length ? 'falta' : 'ok'}" style="display:grid;gap:8px">
-    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><b>Sin predictivo AM el ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}:</b>
-      ${sinPred.length ? listaOps(sinPred) : `ninguna · las ${archivos().length} operaciones tienen predictivo programado`}
-      ${sinPred.length && ADMIN ? '<button class="btn btn-primary btn-sm" id="b-pred">Aprobar el predictivo sugerido de estas</button>' : ''}</div>
-    ${datos.ventana_tarde ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><b>Sin predictivo PM hoy (hasta las ${datos.fin_tarde}):</b>
-      ${sinPM.length ? listaOps(sinPM) : 'ninguna'}</div>` : ''}</div>`;
+  const listaOps = (l, fr) => l.map(a => `<button class="chip" data-op-alerta="${esc(a)}" data-fr="${fr}">${esc(a)}</button>`).join(' ');
+  const aviso = sinPred.length || sinPM.length ? `<div class="alerta-pred">
+      <div class="alerta-t"><i class="fas fa-triangle-exclamation"></i> Operaciones sin predictivo programado</div>
+      ${sinPred.length ? `<div class="alerta-f"><b>${DIA_SEM(datos.envio)} ${fecha(datos.envio)} · mañana:</b> ${listaOps(sinPred, 'AM')}
+        ${ADMIN ? '<button class="btn btn-primary btn-sm" id="b-pred">Aprobar el predictivo sugerido de estas</button>' : ''}</div>` : ''}
+      ${sinPM.length ? `<div class="alerta-f"><b>Hoy · tarde (hasta las ${datos.fin_tarde}):</b> ${listaOps(sinPM, 'PM')}</div>` : ''}</div>`
+    : `<div class="aviso-pred ok"><span><i class="fas fa-check"></i> Las ${archivos().length} operaciones tienen predictivo programado${datos.ventana_tarde ? ' para mañana y para la tarde de hoy' : ' para mañana'}.</span></div>`;
 
-  // Filtros en una sola fila (antes 5 filas de chips). Operación sirve en Aprobar y en Carga y medición.
-  const selF = (campo, etiqueta, ops) => `<label>${etiqueta}<select data-filtro="${campo}">${ops.map(([v, t]) =>
-    `<option value="${esc(v)}" ${f[campo] === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
-  const hayFiltro = f.op || f.etapa || f.franja || f.canal;
-  const filtros = (todos = true) => `<div class="filtros">${selF('op', 'Operación', [['', 'Todas'], ...archivos().map(a => [a, a])])}
-    ${todos ? selF('etapa', 'Etapa', [['', 'Todas'], ...Object.entries(E)]) + selF('franja', 'Franja', [['', 'Todas'], ['AM', FRANJA.AM], ['PM', FRANJA.PM]])
-      + selF('canal', 'Canal', [['', 'Todos'], ...canales().map(c => [c, c])]) : ''}
-    ${hayFiltro ? '<button class="btn btn-link btn-sm" id="b-sin-filtros">Quitar filtros</button>' : ''}</div>`;
-
-  const celdaPred = a => {
-    const ps = predDe(a), p = ps.find(x => x.estado === 'Aprobada') || ps[0];
-    if (!p) return `<button class="celda falta" data-op="${esc(a)}"><b>Sin predictivo</b><span>no hay clientes</span></button>`;
-    const ok = p.estado === 'Aprobada';
-    return `<button class="celda ${ok ? 'ok' : 'por'} ${f.op === a && !f.etapa && f.franja === 'AM' ? 'sel' : ''}" data-op="${esc(a)}" data-fr="AM">
-      <b>${ok ? '✓ ' : ''}${nf(p.registros)} · ${p.etapas.map(e => E[e]).join(' + ')}</b><span>${ok ? 'aprobado' : 'por aprobar'}</span></button>`;
-  };
-  const celdaTarde = a => {
-    const hoyPM = tardeDe(a, datos.tarde), h = hoyPM.find(x => x.estado === 'Aprobada') || hoyPM[0];
-    if (h) {
-      const ok = h.estado === 'Aprobada';
-      return `<button class="celda ${ok ? 'ok' : 'por'} ${f.op === a && !f.etapa && f.franja === 'PM' ? 'sel' : ''}" data-op="${esc(a)}" data-fr="PM">
-        <b>${ok ? '✓ ' : ''}hoy · ${nf(h.registros)}</b><span>${ok ? 'aprobado' : 'por aprobar hasta las ' + datos.fin_tarde}</span></button>`;
-    }
-    const p = tardeDe(a, datos.propuestas)[0];
-    if (!p) return `<button class="celda sin" data-op="${esc(a)}" data-fr="PM"><b>—</b><span>sin tarde (ajustes)</span></button>`;
-    return `<button class="celda sin ${f.op === a && !f.etapa && f.franja === 'PM' ? 'sel' : ''}" data-op="${esc(a)}" data-fr="PM">
-      <b>plan · fila ≈ ${nf(p.registros)}</b><span>se arma desde las ${datos.hora_tarde}</span></button>`;
-  };
-  // Journey del día de envío (ciclo.journey): qué canal toma a cuántos clientes de la etapa y cuántos
-  // quedan sin ninguna tarea AM, con el motivo según las reglas. ✓ = aprobada.
-  const CANAL_CORTO = { Predictivo: 'Pred', Audio: 'Audio', SMS: 'SMS' };
-  const celda = (a, e) => {
-    const j = ((datos.journey || {})[a] || {})[e] || { total: (datos.resumen[a] || {})[e] || 0, tareas: [], sin_tarea: 0 };
-    const ps = datos.propuestas.filter(p => p.archivo === a && p.etapas.includes(e));
-    const est = ps.some(p => p.estado === 'Por aprobar') ? 'por' : ps.some(p => p.estado === 'Aprobada') ? 'ok'
-      : ps.length ? 'plan' : 'sin';
-    const canales = j.tareas.map(t => `<span>${t.estado === 'Aprobada' ? '✓ ' : ''}${CANAL_CORTO[t.canal] || t.canal} ${nf(t.n)}</span>`).join('');
-    const sin = j.sin_tarea ? `<span class="sin-tarea" title="${esc(j.motivo || '')}">${nf(j.sin_tarea)} sin tarea</span>` : '';
-    return `<button class="celda ${j.total ? est : 'sin'} ${f.op === a && f.etapa === e ? 'sel' : ''}" data-op="${esc(a)}" data-et="${e}"
-      title="${esc(j.motivo ? 'Sin tarea: ' + j.motivo : '')}"><b>${nf(j.total)}</b>${canales || (j.total ? '<span>sin propuesta</span>' : '<span>—</span>')}${sin}</button>`;
-  };
-  // Primer insight: cuánto de cada etapa recibe algo mañana (todas las propuestas AM) y cuánto solo el predictivo.
-  const insight = (() => {
-    const E2 = Object.fromEntries(datos.etapas), filas = Object.entries(datos.journey || {}).filter(([a]) => !f.op || a === f.op);
-    return `<div class="tbl-wrap"><table class="journey"><thead><tr><th class="izq">Etapa</th><th>Clientes</th><th>Con una llamada</th>
-        <th>Solo con el predictivo</th><th>Con SMS</th><th class="izq">Por canal</th><th>Sin ninguna tarea</th></tr></thead><tbody>${datos.etapas.map(([e]) => {
-      let tot = 0, ll = 0, sms = 0, pred = 0, sin = 0; const canal = {};
-      filas.forEach(([, x]) => { const c = x[e]; if (!c) return; tot += c.total; ll += c.llamada || 0; sms += c.sms || 0; sin += c.sin_tarea;
-        c.tareas.forEach(t => { canal[t.canal] = (canal[t.canal] || 0) + t.n; if (t.canal === 'Predictivo') pred += t.n; }); });
-      const pc = x => tot ? ` <span class="note">${nf(100 * x / tot)} %</span>` : '';
-      return `<tr><td class="izq">${esc(E2[e])}</td><td>${nf(tot)}</td><td>${nf(ll)}${pc(ll)}</td><td>${nf(pred)}${pc(pred)}</td><td>${nf(sms)}${pc(sms)}</td>
-        <td class="izq">${Object.entries(canal).map(([k, v]) => `${esc(k)} ${nf(v)}`).join(' · ') || '—'}</td>
-        <td>${sin ? `<b class="sin-tarea">${nf(sin)}</b>` : '0'}</td></tr>`; }).join('')}</tbody></table></div>`;
-  })();
-  // Reglas del journey (ciclo.JOURNEY / NO_VA): qué canal recibe cada etapa y qué no.
-  const reglas = (() => {
-    const R = datos.journey_reglas, E2 = Object.fromEntries(datos.etapas);
-    if (!R) return '';
-    return `<details class="notas" style="margin-top:10px"><summary>Reglas del journey · qué canal recibe cada etapa (y qué no)</summary>
-      <div class="tbl-wrap" style="margin-top:8px"><table class="reglas"><thead><tr><th class="izq">Etapa</th>${R.canales.map(c => `<th class="izq">${esc(c)}</th>`).join('')}</tr></thead>
-      <tbody>${datos.etapas.map(([e]) => `<tr><td class="izq"><b>${esc(E2[e])}</b></td>${R.canales.map(c => {
-        const si = (R.si[e] || {})[c], no = (R.no[e] || {})[c];
-        return `<td class="izq">${si ? `<span class="si">✓</span> ${esc(si)}` : no ? `<span class="no">✗</span> <span class="note">${esc(no)}</span>` : '<span class="note">—</span>'}</td>`;
-      }).join('')}</tr>`).join('')}</tbody></table></div>
-      <p class="note">El SMS puede ir a clientes que ese día ya tienen una llamada; las llamadas (predictivo, audio, doble vía) nunca se cruzan: un cliente recibe una sola el mismo día.</p></details>`;
-  })();
-  const matriz = `<div class="tbl-wrap"><table class="matriz"><thead><tr><th>Operación</th><th>Predictivo AM</th><th>Predictivo PM${datos.ventana_tarde && datos.tarde.length ? ' · hoy' : ''}</th>
-      ${Object.values(E).map(v => `<th class="izq">${v}</th>`).join('')}</tr></thead>
-    <tbody>${archivos().map(a => `<tr><td>${esc(a)}</td><td style="width:230px">${celdaPred(a)}</td><td style="width:170px">${celdaTarde(a)}</td>${Object.keys(E).map(e => `<td>${celda(a, e)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-
-  const NOMBRE = { ...E, ...datos.bloques }, T = TEL();
+  // ── Aprobar: solo lo que está por aprobar, con filtros de varias opciones.
+  const porDecidir = todasProps().filter(p => p.estado === 'Por aprobar');
+  const lista = porDecidir.filter(p => pasa('op', p.archivo) && pasa('dia', p.fecha) && pasa('franja', p.franja) && pasa('canal', p.canal)
+    && pasa('etapa', p.etapas) && pasa('prio', String(p.prioridad || 3)))
+    .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0) || (a.prioridad || 3) - (b.prioridad || 3));
+  const chipF = (campo, v, txt) => `<button class="chip" data-fc="${campo}" data-v="${esc(v)}" aria-pressed="${fs[campo].has(v)}">${esc(txt)}</button>`;
+  const filaF = (campo, titulo, ops) => `<div class="chips"><span class="t">${titulo}</span><button class="chip" data-fc="${campo}" data-v="" aria-pressed="${!fs[campo].size}">Todas</button>${ops.map(([v, x]) => chipF(campo, v, x)).join('')}</div>`;
+  const dias = [...new Set(porDecidir.map(p => p.fecha))].sort();
+  const hayFiltro = Object.values(fs).some(s => s.size);
+  const filtrosAprobar = `<div class="filtros-chips">
+    ${filaF('op', 'OPERACIÓN', archivos().map(a => [a, a]))}
+    ${filaF('dia', 'DÍA', dias.map(d => [d, d === datos.hoy ? 'Hoy' : `${DIA_SEM(d)} ${fecha(d)}`]))}
+    ${filaF('franja', 'FRANJA', [['AM', 'Mañana'], ['PM', 'Tarde']])}
+    ${filaF('canal', 'CANAL', [...new Set(porDecidir.map(p => p.canal))].map(c => [c, c]))}
+    ${filaF('etapa', 'ETAPA', Object.entries(E))}
+    ${filaF('prio', 'PRIORIDAD', [['1', 'Alta'], ['2', 'Media'], ['3', 'Baja']])}
+    ${hayFiltro ? '<div><button class="btn btn-link btn-sm p-0" id="b-sin-filtros">Quitar filtros</button></div>' : ''}</div>`;
   const selTel = p => {
-    if (p.estado === 'Aprobada') return esc(T[p.telefono] || T.recomendado);
-    if (p.estado === 'Plan') return '<span class="note">se elige al armarla</span>';
     if (!ADMIN) return esc(T[telDe(p)]);
     return `<select class="tel" data-tel="${esc(p.id)}" aria-label="Teléfono a marcar">${datos.telefonos.map(([k, v]) =>
       `<option value="${k}" ${telDe(p) === k ? 'selected' : ''}>${esc(v)}${p.telefonos && k !== 'recomendado' ? ` · ≈ ${nf(p.telefonos[k])}` : ''}</option>`).join('')}</select>
       ${p.canal === 'SMS' ? '<div class="note">SMS: solo celulares</div>' : ''}`;
   };
-  // Dentro de la tarjeta de su operación el nombre va sin la operación delante (ya está en el título).
-  const nombreCorto = p => (p.nombre || '').startsWith(p.archivo + ' · ') ? p.nombre.slice(p.archivo.length + 3) : p.nombre;
-  const filaHTML = p => `<tr>
-      <td class="sel-col">${ADMIN && p.estado === 'Por aprobar' && !armando.has(p.id) ? `<input type="checkbox" class="marca" data-marca="${esc(p.id)}" ${marcadas.has(p.id) ? 'checked' : ''} aria-label="Seleccionar para aprobar">` : ''}</td>
+  const filaHTML = p => {
+    const tope = topeDe(p);
+    return `<tr>
+      <td class="sel-col">${ADMIN && !armando.has(p.id) ? `<input type="checkbox" class="marca" data-marca="${esc(p.id)}" ${marcadas.has(p.id) ? 'checked' : ''} aria-label="Seleccionar para aprobar">` : ''}</td>
       <td class="izq" title="${esc(p.por_que || '')}"><span class="prio p${p.prioridad || 3}">${PRIO[p.prioridad] || 'Baja'}</span></td>
-      <td class="txt"><b>${esc(nombreCorto(p))}</b>${p.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}<div class="note">${esc(p.estrategia)}</div>${p.motivo ? `<div class="note">Motivo: ${esc(p.motivo)}</div>` : ''}${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}${p.por_que && p.prioridad === 1 && p.canal !== 'Predictivo' ? `<div class="nota">${esc(p.por_que)}</div>` : ''}</td>
-      <td class="izq etapas">${p.etapas.map(e => NOMBRE[e]).join(' + ')}</td><td class="izq">${esc(p.canal)}</td>
+      <td class="txt"><b>${esc(nombreCorto(p))}</b><div class="note">${p.etapas.map(e => NOMBRE[e]).join(' + ')} · ${esc(p.estrategia)}</div>${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}</td>
+      <td class="izq">${canalHTML(p.canal)}</td>
+      <td class="izq">${cuandoTxt(p.fecha, p.franja)}</td>
       <td class="izq">${selTel(p)}</td>
-      <td data-v="${p.registros}">${p.estado === 'Plan' ? '≈ ' : ''}${nf(p.registros)}${p.disponible > p.registros ? `<div class="note">de ${nf(p.disponible)}</div>` : ''}</td>
-      <td class="acc">${p.estado === 'Aprobada'
-        ? `<span class="pill good">✓ Aprobada${p.aprobada_por ? ' · ' + esc(p.aprobada_por.split('@')[0]) : ''}</span>
-           ${cargaHTML(p.tarea_id, p.canal, p.registros)}
-           ${cargarHTML(p.tarea_id, p.canal, p.registros)}
-           <a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${p.tarea_id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
-           ${ADMIN ? `<button class="btn btn-link btn-sm text-danger" data-cancelar="${p.tarea_id}">Cancelar</button>` : ''}`
-        : p.estado === 'Plan' ? `<span class="pill">Plan · se arma el ${DIA_SEM(p.fecha)} desde las ${datos.hora_tarde}</span>`
-        : armando.has(p.id) ? '<span class="pill warn"><i class="fas fa-spinner fa-spin"></i> Armando…</span>'
+      <td>${ADMIN ? `<input type="number" class="tam" data-tam="${esc(p.id)}" min="1" max="${tope}" value="${tamDe(p)}" aria-label="Registros">` : nf(p.registros)}
+        <div class="note">${p.disponible > p.registros ? `de ${nf(p.disponible)} disponibles` : 'todos los disponibles'}</div></td>
+      <td class="acc">${armando.has(p.id) ? '<span class="pill warn"><i class="fas fa-spinner fa-spin"></i> Armando…</span>'
         : ADMIN ? `<button class="btn btn-primary btn-sm" data-aprobar="${esc(p.id)}">Aprobar</button>` : '<span class="pill">Por aprobar</span>'}</td></tr>`;
-  const tablaDe = lista => {
-    const ids = lista.filter(p => p.estado === 'Por aprobar').map(p => p.id);
-    const todas = ids.length && ids.every(id => marcadas.has(id));
-    return `<div class="tbl-wrap"><table><thead><tr><th class="sel-col">${ADMIN && ids.length
-      ? `<input type="checkbox" class="marca-todas" data-ids="${esc(JSON.stringify(ids))}" ${todas ? 'checked' : ''} aria-label="Seleccionar todas las por aprobar">` : ''}</th><th class="izq">Prioridad</th><th>Tarea</th><th class="izq">Etapas</th><th class="izq">Canal</th>
-      <th class="izq">Teléfono a marcar</th><th>Registros</th><th class="izq">Decisión</th></tr></thead>
-    <tbody>${lista.map(filaHTML).join('')}</tbody></table></div>`;
   };
-  // Una tarjeta por operación (jcdelgadillo 28/10/2026: con ~140 propuestas la tabla plana no se leía).
-  // Arriba: si tiene predictivo AM (y PM de hoy con la ventana abierta), cuántas por aprobar y con cuántos
-  // registros, por canal, y aprobar todas las visibles de esa operación. Adentro: por día y franja.
-  const seccion = p => p.fecha === datos.hoy ? `Hoy · ${FRANJA[p.franja]}`
-    : `${DIA_SEM(p.fecha)} ${fecha(p.fecha)} · ${FRANJA[p.franja]}${p.estado === 'Plan' ? ' · plan (se arma ese día desde las ' + datos.hora_tarde + ')' : ''}`;
-  const tarjetaOp = a => {
-    const ps = vis.filter(p => p.archivo === a), por = ps.filter(p => p.estado === 'Por aprobar' && !armando.has(p.id));
-    const apr = todasProps().filter(p => p.archivo === a && p.estado === 'Aprobada').length, regs = por.reduce((t, p) => t + p.registros, 0);
-    const porCanal = Object.entries(por.reduce((t, p) => ({ ...t, [p.canal]: (t[p.canal] || 0) + 1 }), {})).map(([c, n]) => `${n} ${esc(c)}`).join(' · ');
-    const falta = sinPred.includes(a) || sinPM.includes(a);
-    const secciones = [];
-    ps.forEach(p => { const s = seccion(p), x = secciones.find(y => y[0] === s); x ? x[1].push(p) : secciones.push([s, [p]]); });
-    return `<details class="op ${falta ? 'falta' : ''}" data-op-tarjeta="${esc(a)}" ${opAbiertas.has(a) ? 'open' : ''}>
-      <summary><span class="op-nombre">${esc(a)}</span>
-        ${amOk.has(a) ? '<span class="pill good">✓ Predictivo AM</span>' : '<span class="pill crit">Sin predictivo AM</span>'}
-        ${datos.ventana_tarde ? (pmOk.has(a) ? '<span class="pill good">✓ PM hoy</span>' : '<span class="pill crit">Sin PM hoy</span>') : ''}
-        <span class="op-cifras">${por.length ? `<b>${nf(por.length)} por aprobar</b> · ${nf(regs)} registros · ${porCanal}` : 'nada por aprobar'}${apr ? ` · ${nf(apr)} aprobada(s)` : ''}</span>
-        ${ADMIN && por.length ? `<span class="op-accion"><button class="btn btn-outline-primary btn-sm" data-aprobar-op="${esc(a)}">Aprobar las ${nf(por.length)}</button></span>` : ''}</summary>
-      <div class="op-cuerpo">${secciones.map(([s, l]) => `<div class="secc">${esc(s)}</div>${tablaDe(l)}`).join('')
-        || `<p class="note" style="margin-top:10px">No queda nada por aprobar${hayFiltro ? ' con estos filtros' : ''}. Lo aprobado está en <a href="#" data-ir-tab="carga">Carga y medición</a>.</p>`}</div></details>`;
+  const opsLista = archivos().filter(a => lista.some(p => p.archivo === a));
+  const libres = l => l.filter(p => !armando.has(p.id)).map(p => p.id);
+  const todasMarcadas = ids => ids.length && ids.every(id => marcadas.has(id));
+  const idsLista = libres(lista), regsLista = lista.reduce((s, p) => s + tamDe(p), 0);
+  const tablaAprobar = lista.length ? `<div class="tbl-wrap"><table class="aprobar"><thead><tr>
+      <th class="sel-col">${ADMIN && idsLista.length ? `<input type="checkbox" class="marca-grupo" data-ids="${esc(JSON.stringify(idsLista))}" ${todasMarcadas(idsLista) ? 'checked' : ''} aria-label="Seleccionar todas">` : ''}</th>
+      <th class="izq">Prioridad</th><th>Tarea</th><th class="izq">Canal</th><th class="izq">Cuándo</th><th class="izq">Teléfono a marcar</th><th>Registros</th><th></th></tr></thead>
+    <tbody>${opsLista.map(a => {
+      const ps = lista.filter(p => p.archivo === a), ids = libres(ps);
+      return `<tr class="op-fila"><td class="sel-col">${ADMIN && ids.length ? `<input type="checkbox" class="marca-grupo" data-ids="${esc(JSON.stringify(ids))}" ${todasMarcadas(ids) ? 'checked' : ''} aria-label="Seleccionar las de ${esc(a)}">` : ''}</td>
+        <td colspan="6" class="izq"><b>${esc(a)}</b> <span class="note">${nf(ps.length)} por aprobar · ${nf(ps.reduce((s, p) => s + tamDe(p), 0))} registros</span></td>
+        <td class="acc">${ADMIN && ids.length ? `<button class="btn btn-outline-primary btn-sm" data-aprobar-ids="${esc(JSON.stringify(ids))}">Aprobar las ${nf(ids.length)}</button>` : ''}</td></tr>
+        ${ps.map(filaHTML).join('')}`;
+    }).join('')}</tbody></table></div>`
+    : `<p class="note">${porDecidir.length ? 'No hay propuestas por aprobar con estos filtros.' : 'No queda nada por aprobar.'} Lo aprobado está en <a href="#" data-ir-tab="carga">Carga</a>.</p>`;
+  const planes = todasProps().filter(p => p.estado === 'Plan').length;
+  const telTodasHTML = ADMIN && lista.length ? `<label class="tel-todas">Teléfono a marcar en todas las visibles
+      <select class="tel" id="tel-todas">${datos.telefonos.map(([k, v]) => `<option value="${k}" ${telTodas === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>` : '';
+  const aprobarHTML = `${aviso}
+    <div class="panel"><div class="panel-head"><h3><i class="fas fa-list-check"></i> Por aprobar</h3>
+      <p class="sub">${nf(lista.length)} propuesta(s)${hayFiltro ? ' con estos filtros' : ''} · ${nf(regsLista)} registros${planes ? ` · la tarde del ${DIA_SEM(datos.envio)} se arma ese día desde las ${datos.hora_tarde}` : ''}
+      ${ADMIN && idsLista.length ? ` · <button class="btn btn-outline-primary btn-sm" data-aprobar-ids="${esc(JSON.stringify(idsLista))}">Aprobar las ${nf(idsLista.length)} visibles</button>` : ''}
+      ${ADMIN && !nueva.abierta ? ' · <button class="btn btn-primary btn-sm" id="b-nueva"><i class="fas fa-plus"></i> Nueva tarea</button>' : ''}</p></div>
+      <div id="nueva-box"></div>
+      ${filtrosAprobar}
+      ${telTodasHTML}
+      ${tablaAprobar}</div>`;
+
+  // ── Calendario (Carga y Qué funciona): AM y PM por día; adentro, una ficha por tarea.
+  const diasCal = diasCalendario();
+  const enDia = (d, fr) => aprobadas.filter(x => x.fecha_envio === d && x.franja === fr && pasa('op', x.archivo));
+  const calendario = (ficha, pie = '') => `<div class="cal-nav">
+      <button class="btn btn-outline-secondary btn-sm" data-semana="1" aria-label="Días anteriores">‹</button>
+      <b>${DIA_SEM(diasCal[0])} ${fecha(diasCal[0])} – ${DIA_SEM(diasCal[5])} ${fecha(diasCal[5])}</b>
+      <button class="btn btn-outline-secondary btn-sm" data-semana="-1" ${semana ? '' : 'disabled'} aria-label="Días siguientes">›</button>
+      ${semana ? '<button class="btn btn-link btn-sm" data-semana="0">Volver a hoy</button>' : ''}
+      ${archivos().length ? `<label class="cal-op">Operación <select data-cal-op><option value="">Todas</option>${archivos().map(a => `<option ${fs.op.size === 1 && fs.op.has(a) ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>` : ''}
+    </div>
+    <div class="cal-wrap"><div class="cal">
+      <div class="cab"></div>${diasCal.map(d => `<div class="cab ${d === datos.hoy ? 'hoy' : ''}">${d === datos.hoy ? 'Hoy' : DIA_SEM(d)} <span>${fecha(d)}</span></div>`).join('')}
+      ${['AM', 'PM'].map(fr => `<div class="fr">${fr === 'AM' ? 'Mañana' : 'Tarde'}</div>${diasCal.map(d => {
+        const l = enDia(d, fr);
+        return `<div class="celda-cal ${d === datos.hoy ? 'hoy' : ''}">${l.map(ficha).join('') || '<span class="vacio">—</span>'}</div>`;
+      }).join('')}`).join('')}
+    </div></div>${pie}`;
+
+  // ── Carga: primero lo pendiente (hoy y el día de envío), después el calendario.
+  const pendientes = aprobadas.filter(x => x.fecha_envio >= datos.hoy && pasa('op', x.archivo) && QUE_FALTA[estadoCarga(x)])
+    .sort((a, b) => (a.fecha_envio < b.fecha_envio ? -1 : a.fecha_envio > b.fecha_envio ? 1 : 0) || (a.franja < b.franja ? -1 : 1));
+  const filaPendiente = x => {
+    const [c, txt] = QUE_FALTA[estadoCarga(x)];
+    return `<tr><td class="txt"><b>${esc(x.archivo)}</b> · ${esc(cuandoTxt(x.fecha_envio, x.franja))}<div class="note">${esc(nombreCorto(x))}</div></td>
+      <td class="izq">${canalHTML(x.canal)}</td><td>${nf(x.registros)}</td>
+      <td class="izq"><span class="pill ${c}">${txt}</span></td>
+      <td class="izq carga">${cargaHTML(x.id, x.canal, x.registros)}</td>
+      <td class="izq acc">${cargarHTML(x.id, x.canal, x.registros)} <a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${x.id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
+        ${ADMIN ? `<button class="btn btn-link btn-sm text-danger" data-cancelar="${x.id}">Cancelar</button>` : ''}</td></tr>`;
   };
-  const telTodasHTML = ADMIN ? `<label class="tel-todas">Teléfono a marcar en todas las visibles
-      <select class="tel" id="tel-todas">${datos.telefonos.map(([k, v]) => `<option value="${k}" ${telTodas === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
-      <span class="note">Marca las casillas y apruébalas juntas en una sola espera. Cada fila se puede cambiar. Sin ese teléfono el cliente no entra; en SMS solo celulares.</span></label>` : '';
-  // Aprobar muestra solo lo que falta decidir (por aprobar y el plan de la PM); lo aprobado pasa a Carga y medición.
-  const vis = visibles().filter(p => p.estado !== 'Aprobada'), porAprobar = vis.filter(p => p.estado === 'Por aprobar');
-  // Las que no tienen predictivo van primero. Todas cerradas (el título dice lo que falta); se abre la que se toca o la filtrada.
-  // Sin filtros de etapa/franja/canal sale cada operación, aunque ya no tenga nada por aprobar (su título dice si tiene predictivo).
-  const opsVis = archivos().filter(a => (!f.op || a === f.op) && (vis.some(p => p.archivo === a) || !(f.etapa || f.franja || f.canal)));
-  const faltaOp = a => sinPred.includes(a) || sinPM.includes(a);
-  opsVis.sort((x, y) => faltaOp(y) - faltaOp(x));
-  if (f.op) opAbiertas.add(f.op);
-  const tabla = telTodasHTML + (opsVis.length ? `<div class="ops-barra"><span>${nf(opsVis.length)} operaciones · toca una para ver sus tareas</span>
-      <button class="btn btn-link btn-sm p-0" id="b-abrir-ops">Abrir todas</button><button class="btn btn-link btn-sm p-0" id="b-cerrar-ops">Cerrar todas</button></div>
-    ${opsVis.map(tarjetaOp).join('')}` : '<p class="note">No hay propuestas con estos filtros.</p>');
-
-
-  // Carga y medición: TODAS las tareas aprobadas en un solo lugar (las del día de envío vienen en las
-  // propuestas como Aprobada; las de hoy y anteriores en en_medicion), una sola vez cada una.
-  const vistas = new Set(), aprobadas = [];
-  [...datos.tarde, ...datos.propuestas].filter(p => p.estado === 'Aprobada' && p.tarea_id).forEach(p => {
-    if (vistas.has(p.tarea_id)) return;
-    vistas.add(p.tarea_id);
-    aprobadas.push({ id: p.tarea_id, nombre: p.nombre, archivo: p.archivo, fecha_envio: p.fecha, franja: p.franja, canal: p.canal,
-                     registros: p.registros, usuario: p.aprobada_por, origen: p.origen, motivo: p.motivo });
-  });
-  datos.en_medicion.forEach(t => { if (!vistas.has(t.id)) { vistas.add(t.id); aprobadas.push(t); } });
-  aprobadas.sort((x, y) => (y.fecha_envio > x.fecha_envio ? 1 : y.fecha_envio < x.fecha_envio ? -1 : 0)
-    || (y.franja === 'PM') - (x.franja === 'PM') || (x.archivo < y.archivo ? -1 : 1));
-  const med = aprobadas.filter(t => !f.op || t.archivo === f.op);
-  // Por cargar = del día de envío u hoy, de llamada, sin campaña registrada ni clientes en el marcador.
-  const sinCarga = t => t.canal !== 'SMS' && t.fecha_envio >= datos.hoy && !((datos.cargas || {})[t.id] || []).length
-    && !(evaluacion && evaluacion[t.id] && evaluacion[t.id].cargados);
-  // Lo de hoy sin cargar es urgente; lo del día de envío es normal que todavía no esté cargado.
-  const porCargar = aprobadas.filter(sinCarga);
-  const hoySinCargar = porCargar.filter(t => t.fecha_envio === datos.hoy), envioPorCargar = porCargar.filter(t => t.fecha_envio > datos.hoy);
-  const meta = Number(datos.ajustes.meta_venta) || 0;
-  // Esperado vs real: acuerdos por cada 100 contactados en 7 días contra la meta de Venta.
-  const evalHTML = t => {
-    if (t.fecha_envio > datos.hoy) return '<td colspan="5" class="izq note">Se mide desde su día de envío</td>';
-    if (evaluacion === null) return '<td colspan="5" class="izq note">Midiendo…</td>';
-    const v = evaluacion[t.id];
-    if (!v) return '<td colspan="5" class="izq note">Sin datos todavía</td>';
-    const dias = Math.round((new Date(datos.hoy) - new Date(t.fecha_envio)) / 864e5) + 1;
-    // Esperado y veredicto sobre lo de la tarea (contactados en su campaña ese día).
-    const esperado = v.contactados_tarea * meta / 100;
-    const veredicto = !v.contactados_tarea ? '' : dias < 7 ? `<div class="note">en curso · día ${dias} de 7</div>`
-      : `<div><span class="pill ${v.acuerdos_tarea >= esperado ? 'good' : 'crit'}">${v.acuerdos_tarea >= esperado ? 'Cumple' : 'Bajo la meta'}</span></div>`;
-    const otro = (n, t) => n > t ? `<div class="note">+ ${nf(n - t)} por otro lado</div>` : '';
-    return `<td title="${esc(v.campanas || 'Ninguna campaña del día tiene mayoría de clientes de esta tarea')}">${nf(v.cargados)}
-        <div class="note">${v.cargados ? esc((v.campanas || '').slice(0, 40)) : 'no aparece'}</div></td>
-      <td>${nf(v.marcados)}${v.positivos ? `<div class="note">${nf(v.positivos)} positivos IVR</div>` : ''}</td>
-      <td><b>${nf(v.contactados_tarea)}</b><div class="note">${v.marcados ? nf(100 * v.contactados_tarea / v.marcados, 1) + ' % de marcados' : ''}</div>${otro(v.contactados_d7, v.contactados_tarea)}</td>
-      <td><b>${nf(v.acuerdos_tarea)}</b><div class="note">esperado ≈ ${nf(esperado, 1)}</div>${veredicto}${otro(v.acuerdos_d7, v.acuerdos_tarea)}</td>
-      <td><b>${nf(v.pagaron_tarea)}</b><div class="note">${v.recaudo_tarea ? CT.moneyM(v.recaudo_tarea) : ''}</div>${otro(v.pagaron_d7, v.pagaron_tarea)}</td>`;
+  const ESTADO_ICONO = { 'En ejecución': ['fa-play', 'corre', 'Corriendo'], 'Pausada': ['fa-pause', 'pausa', 'Pausada'],
+                         'Terminada': ['fa-flag-checkered', 'fin', 'Terminó'], 'Programada': ['fa-clock', 'prog', 'Programada'] };
+  const estadoEstaq = x => {
+    const ids = ((datos.cargas || {})[x.id] || []).map(c => String(c.campana_id)), es = ids.map(i => (estados[i] || {}).estado).filter(Boolean);
+    return es.find(e => e === 'En ejecución') || es.find(e => e === 'Pausada') || es.find(e => e === 'Programada') || es[0] || '';
   };
-  // Una tabla por día × franja, la más nueva arriba (el día de envío, hoy, los anteriores).
-  const diaTxt = t => t.fecha_envio === datos.hoy ? 'Hoy' : `${DIA_SEM(t.fecha_envio)} ${fecha(t.fecha_envio)}`;
-  const grupos = [];
-  med.forEach(t => { const k = `${diaTxt(t)} · ${FRANJA[t.franja] || t.franja}`, g = grupos.find(x => x[0] === k); g ? g[1].push(t) : grupos.push([k, [t]]); });
-  const filaMed = t => `<tr><td class="txt"><b>${esc(t.nombre)}</b>${t.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}
-        <div class="note">${esc(t.canal)} · ${nf(t.registros)} registros · ${esc((t.usuario || '').split('@')[0])}${t.motivo ? ' · ' + esc(t.motivo) : ''}</div></td>
-      <td class="izq carga">${cargaHTML(t.id, t.canal, t.registros)}</td>
-      ${evalHTML(t)}
-      <td class="izq acc">${t.fecha_envio >= datos.hoy ? cargarHTML(t.id, t.canal, t.registros) + ' ' : ''}<a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${t.id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
-        ${ADMIN && t.fecha_envio >= datos.hoy ? `<button class="btn btn-link btn-sm text-danger" data-cancelar="${t.id}">Cancelar</button>` : ''}</td></tr>`;
-  const medicion = `<p class="tab-intro">Cada tarea aprobada: si se cargó (con el ID de la campaña de EstaQ Omnic lee la base y dice si quedó completa), cuánto se marcó y qué dio.
-      <b>De la tarea</b> = clientes que estuvieron en su campaña y contestaron ese día; su acuerdo y su pago cuentan si llegan en los 7 días.
-      «Por otro lado» = contestaron, cerraron o pagaron sin pasar por su campaña. Esperado = contactados de la tarea × meta de Venta (${nf(meta, 1)} por 100).
-      El marcador pasa a BigQuery lo que marca con ≈ 30 min de atraso; el SMS se ve al día siguiente.</p>
-    ${filtros(false)}
-    ${hoySinCargar.length ? `<div class="aviso-pred falta" style="margin-bottom:8px"><span><b>Hoy sin cargar (${nf(hoySinCargar.length)}):</b> ${hoySinCargar.map(t => esc(`${t.archivo} ${t.franja}`)).join(' · ')}</span></div>` : ''}
-    ${envioPorCargar.length ? `<p class="note" style="margin:0 0 8px"><b>Por cargar para el ${DIA_SEM(datos.envio)} ${fecha(datos.envio)} (${nf(envioPorCargar.length)}):</b> ${envioPorCargar.map(t => esc(`${t.archivo} ${t.franja}`)).join(' · ')}</p>` : ''}
-    ${grupos.length ? grupos.map(([k, l]) => `<div class="secc">${esc(k)}</div><div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th class="izq">Carga</th>
-        <th>En el marcador</th><th>Marcados</th><th>Contactados<div class="note">de la tarea</div></th><th>Acuerdos<div class="note">7 días</div></th>
-        <th>Pagaron<div class="note">7 días</div></th><th class="izq">Base</th></tr></thead><tbody>${l.map(filaMed).join('')}</tbody></table></div>`).join('')
-      : '<p class="note">Todavía no hay tareas aprobadas.</p>'}`;
+  const fichaCarga = x => {
+    const est = estadoCarga(x), le = leidasDe(x.id), v = evaluacion && evaluacion[x.id];
+    const sub = x.canal === 'SMS' ? `${nf(x.registros)} SMS · se ve al día siguiente`
+      : le.length ? `${nf(le.reduce((s, c) => s + c.clientes, 0))} de ${nf(x.registros)} cargados`
+      : est === 'sin_id' ? `${nf(v.cargados)} en el marcador` : 'por cargar';
+    const e = estadoEstaq(x), [ic, cls, tit] = ESTADO_ICONO[e] || (QUE_FALTA[est] && x.fecha_envio >= datos.hoy ? ['fa-circle-exclamation', 'falta', QUE_FALTA[est][1]] : ['', '', e]);
+    return `<button class="ev" style="--c:${COLOR_CANAL[x.canal] || 'var(--ch-other)'}" data-tarea="${esc(x.id)}" data-vista="carga" title="${esc(x.nombre)}">
+      <span class="ev-t">${esc(x.archivo)}</span><span class="ev-s">${esc(x.canal)} · ${sub}</span>
+      ${ic ? `<span class="ev-i ${cls}" title="${esc(tit)}"><i class="fas ${ic}"></i></span>` : ''}</button>`;
+  };
+  const leyendaCarga = `<div class="leyenda">${Object.entries(COLOR_CANAL).map(([c, col]) => `<span><i class="punto" style="background:${col}"></i>${esc(c)}</span>`).join('')}
+      <span class="sep"></span>${Object.values(ESTADO_ICONO).map(([ic, cls, tit]) => `<span><i class="fas ${ic} ev-i ${cls}"></i> ${tit}</span>`).join('')}
+      <span><i class="fas fa-circle-exclamation ev-i falta"></i> Falta cargar o vincular</span>
+      ${estadosAviso ? `<span class="note">${esc(estadosAviso)}</span>` : estadosCargando ? '<span class="note"><i class="fas fa-spinner fa-spin"></i> Leyendo el estado en EstaQ…</span>' : ''}</div>`;
+  const cargaTab = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-circle-exclamation"></i> Pendiente por cargar o vincular</h3>
+      <p class="sub">Tareas aprobadas de hoy y del ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}. Con el ID de la campaña de EstaQ, Omnic lee la base y dice si quedó completa;
+        cuando queda completa sale de esta lista.</p></div>
+    ${pendientes.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th class="izq">Canal</th><th>Registros</th><th class="izq">Qué falta</th>
+        <th class="izq">Campaña de EstaQ</th><th class="izq"></th></tr></thead><tbody>${pendientes.map(filaPendiente).join('')}</tbody></table></div>`
+      : '<p class="note"><i class="fas fa-check"></i> No hay nada pendiente: todo lo aprobado está cargado y vinculado.</p>'}</div>
+    <div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-days"></i> Lo cargado</h3>
+      <p class="sub">Cada ficha es una tarea con el color de su canal, los registros cargados y cómo está su campaña en EstaQ. Toca una para ver su detalle.</p></div>
+      ${leyendaCarga}${calendario(fichaCarga)}</div>`;
 
-  // Banco que itera: cada estrategia probada dentro de las bases contra la principal de su etapa.
-  const NOMBRE_ESTR = { principal: 'Principal (orden del ciclo)' };
-  Object.values(datos.banco).forEach(l => l.forEach(e => { NOMBRE_ESTR[e.id] = e.nombre; }));
-  // Se lee solo (jcdelgadillo 28/10/2026: «no entiendo la pestaña»): una tarjeta por prueba con dónde va,
-  // cuánto le falta para decidir y el resultado en una frase contra el orden normal; sin z ni «× principal».
-  const DETALLE_ESTR = {};
-  Object.values(datos.banco).forEach(l => l.forEach(e => { DETALLE_ESTR[e.id] = e.detalle; }));
-  const pctTxt = x => x === null || x === undefined ? '—' : nf(x, 2) + ' %';
+  // ── Qué funciona: el mismo calendario en gris; verde claro = contactó más que el promedio de su canal
+  // y etapa (14 días), verde fuerte = además cumplió la meta de acuerdos a los 7 días (jcdelgadillo 28/10/2026).
+  const tipoDe = x => `${x.canal}|${(x.etapas || [])[0] || ''}`, prom = {};
+  aprobadas.forEach(x => { const v = evaluacion && evaluacion[x.id]; if (!v || !v.marcados) return;
+    const k = tipoDe(x); prom[k] = prom[k] || { c: 0, m: 0 }; prom[k].c += v.contactados_tarea; prom[k].m += v.marcados; });
+  const pctDe = v => v && v.marcados ? 100 * v.contactados_tarea / v.marcados : null;
+  const promDe = x => { const p = prom[tipoDe(x)]; return p && p.m ? 100 * p.c / p.m : null; };
+  const diasDe = x => Math.round((new Date(datos.hoy) - new Date(x.fecha_envio)) / 864e5) + 1;
+  const resultadoDe = x => {
+    const v = evaluacion && evaluacion[x.id], pct = pctDe(v), pr = promDe(x);
+    if (!v || !v.marcados || v.marcados < MIN_MARCADOS_FICHA || pct === null || pr === null) return 'gris';
+    if (pct <= pr) return 'gris';
+    return diasDe(x) >= 7 && v.acuerdos_tarea > 0 && v.acuerdos_tarea >= v.contactados_tarea * meta / 100 ? 'fuerte' : 'claro';
+  };
+  const fichaFunciona = x => {
+    const v = evaluacion && evaluacion[x.id], pct = pctDe(v), r = x.fecha_envio > datos.hoy ? 'futura' : resultadoDe(x);
+    const sub = x.fecha_envio > datos.hoy ? 'se mide ese día' : evaluacion === null ? 'midiendo…' : pct === null ? 'sin marcados'
+      : `${nf(pct, 2)} % contacto · ${nf(v.acuerdos_tarea)} acuerdo(s)`;
+    return `<button class="ev ${r}" data-tarea="${esc(x.id)}" data-vista="funciona" title="${esc(x.nombre)}">
+      <span class="ev-t">${esc(x.archivo)} · ${esc(x.canal)}</span><span class="ev-s">${sub}</span></button>`;
+  };
+  const leyendaFunciona = `<div class="leyenda"><span><i class="punto" style="background:var(--good)"></i> Funcionó: contactó más que el promedio de su canal y etapa y cumplió la meta de acuerdos a los 7 días</span>
+      <span><i class="punto" style="background:var(--good-bg);border:1px solid var(--good)"></i> Contactó más que su tipo (los acuerdos se ven a los 7 días)</span>
+      <span><i class="punto" style="background:var(--surface-2, #F2F4F7);border:1px solid var(--line)"></i> No superó a su tipo, o sin datos todavía</span></div>`;
+
+  // Banco: pruebas de estrategias dentro de las bases (debajo del calendario).
   const ESTADO_PRUEBA = { gana: ['good', 'Ganó'], pierde: ['crit', 'Perdió'], igual: ['', 'Igual'], faltan: ['warn', 'En prueba'] };
+  const pctTxt = x => x === null || x === undefined ? '—' : nf(x, 2) + ' %';
   const diaDe = d => d === datos.hoy ? 'hoy' : `el ${DIA_SEM(d)} ${fecha(d)}`;
-  const resultado = (x, ctl, etapaTxt, desde) => {
+  const resultadoPrueba = (x, ctl, etapaTxt, desde) => {
     const vs = ctl && ctl.marcados ? ` contra ${pctTxt(ctl.pct)} del orden normal` : '';
     if (!x || !x.marcados) return desde ? `Empieza a medirse ${diaDe(desde)}, cuando el marcador llame a esos clientes.` : 'Todavía sin marcados.';
     if (x.veredicto === 'gana') return `Contacta ${nf(x.lift, 1)} veces lo del orden normal (${pctTxt(x.pct)}${vs}). Desde ya va primero en las bases de ${etapaTxt}.`;
@@ -519,123 +547,196 @@ function pintar() {
     const ids = [...new Set([...filas.filter(x => x.estrategia !== 'principal').map(x => x.estrategia), ...curso.map(r => r.estrategia)])];
     return { e, txt, ctl, pruebas: ids.map(id => {
       const x = filas.find(y => y.estrategia === id), donde = curso.filter(r => r.estrategia === id);
-      const porOp = Object.entries(donde.reduce((t, r) => ({ ...t, [r.archivo]: (t[r.archivo] || 0) + r.clientes }), {}));
-      const desde = donde.map(r => r.fecha).sort()[0];
-      return { id, x, porOp, desde, estado: (x && x.marcados ? x.veredicto : 'faltan') };
+      const porOp = Object.entries(donde.reduce((s, r) => ({ ...s, [r.archivo]: (s[r.archivo] || 0) + r.clientes }), {}));
+      return { id, x, porOp, desde: donde.map(r => r.fecha).sort()[0], estado: (x && x.marcados ? x.veredicto : 'faltan') };
     }).sort((p, q) => ['gana', 'faltan', 'igual', 'pierde'].indexOf(p.estado) - ['gana', 'faltan', 'igual', 'pierde'].indexOf(q.estado)) };
   }).filter(g => g.pruebas.length);
-  const cuenta = k => etapasBanco.reduce((t, g) => t + g.pruebas.filter(p => p.estado === k).length, 0);
   const tarjetaPrueba = (p, g) => {
-    const [c, t] = ESTADO_PRUEBA[p.estado] || ['', p.estado], m = p.x ? p.x.marcados : 0;
-    return `<div class="prueba ${p.estado}"><div class="prueba-head"><b>${esc(NOMBRE_ESTR[p.id] || p.id)}</b><span class="pill ${c}">${t}</span></div>
+    const [c, txt] = ESTADO_PRUEBA[p.estado] || ['', p.estado], m = p.x ? p.x.marcados : 0;
+    return `<div class="prueba ${p.estado}"><div class="prueba-head"><b>${esc(NOMBRE_ESTR[p.id] || p.id)}</b><span class="pill ${c}">${txt}</span></div>
       ${DETALLE_ESTR[p.id] ? `<div class="note">${esc(DETALLE_ESTR[p.id])}</div>` : ''}
-      <div class="prueba-frase">${resultado(p.x, g.ctl, g.txt, p.desde)}</div>
+      <div class="prueba-frase">${resultadoPrueba(p.x, g.ctl, g.txt, p.desde)}</div>
       ${p.estado === 'faltan' ? `<div class="avance" title="${nf(m)} de ${nf(minMarcados)} marcados"><span style="width:${Math.min(100, 100 * m / minMarcados)}%"></span></div>` : ''}
-      ${p.x && p.x.contactados ? `<div class="note">${nf(p.x.contactados)} contactados · ${nf(p.x.acuerdos)} acuerdos (${nf(p.x.acuerdos_100 || 0, 1)} por 100 contactados)</div>` : ''}
       ${p.porOp.length ? `<div class="note">Va ${diaDe(p.desde)} en: ${p.porOp.map(([a, n]) => `${esc(a)} ${nf(n)}`).join(' · ')}</div>` : ''}</div>`;
   };
-  const bancoHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-flask"></i> Qué funciona · pruebas dentro de las bases</h3>
-      <p class="sub">Cada predictivo AM separa el ${nf(datos.ajustes.prueba_pct)} % de su base para probar otra forma de elegir a quién llamar primero;
-        el resto va con el <b>orden normal</b> del Ciclo. Se compara el contacto de las dos. Con ${nf(minMarcados)} marcados o más y una diferencia que no sea azar,
-        la que gana pasa a ir primero en todas las bases de esa etapa y la que pierde se deja de probar. Cuenta lo de los últimos 14 días.</p></div>
-    ${tablero === null ? '<p class="note">Midiendo…</p>' : !etapasBanco.length
-      ? '<p class="note">Todavía no hay pruebas: empiezan con los próximos predictivos AM que se aprueben (el % se cambia en Ajustes).</p>'
-      : `<div class="banco-resumen"><span><b>${nf(cuenta('faltan'))}</b> en prueba</span><span><b>${nf(cuenta('gana'))}</b> ganaron</span>
-          <span><b>${nf(cuenta('pierde') + cuenta('igual'))}</b> descartadas</span></div>
-        ${etapasBanco.map(g => `<div class="banco-etapa"><h4>${esc(g.txt)}</h4>
-          <p class="note">Orden normal: ${g.ctl && g.ctl.marcados ? `${pctTxt(g.ctl.pct)} de contacto (${nf(g.ctl.contactados)} de ${nf(g.ctl.marcados)} marcados)` : 'sin medir todavía'}</p>
-          <div class="pruebas">${g.pruebas.map(p => tarjetaPrueba(p, g)).join('')}</div></div>`).join('')}`}
-  </div>`;
+  const bancoHTML = `<details class="notas banco" ${bancoAbierto ? 'open' : ''}><summary>Pruebas de estrategias dentro de las bases
+      · ${nf(etapasBanco.reduce((s, g) => s + g.pruebas.filter(p => p.estado === 'faltan').length, 0))} en prueba</summary>
+      <p class="note" style="margin:8px 0">Cada predictivo AM separa el ${nf(datos.ajustes.prueba_pct)} % de su base para probar otra forma de elegir a quién llamar primero;
+        el resto va con el orden normal. Con ${nf(minMarcados)} marcados o más y una diferencia que no sea azar, la que gana va primero en todas las bases de esa etapa.</p>
+      ${!etapasBanco.length ? '<p class="note">Todavía no hay pruebas.</p>' : etapasBanco.map(g => `<div class="banco-etapa"><h4>${esc(g.txt)}</h4>
+        <p class="note">Orden normal: ${g.ctl && g.ctl.marcados ? `${pctTxt(g.ctl.pct)} de contacto (${nf(g.ctl.contactados)} de ${nf(g.ctl.marcados)} marcados)` : 'sin medir todavía'}</p>
+        <div class="pruebas">${g.pruebas.map(p => tarjetaPrueba(p, g)).join('')}</div></div>`).join('')}</details>`;
+  const funcionaTab = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-check"></i> Qué funcionó</h3>
+      <p class="sub">Contacto de la tarea = clientes que estuvieron en su campaña y contestaron ese día, sobre los marcados. Toca una ficha para ver la estrategia, la base y los resultados.</p></div>
+      ${leyendaFunciona}${calendario(fichaFunciona)}${bancoHTML}</div>`;
 
-  const a = datos.ajustes, tm = datos.tamanos;
-  const ajustes = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-sliders"></i> Reglas y ajustes</h3>
-      <p class="sub">Tamaños validados con las campañas de 2026. ${ADMIN ? 'Los valores de abajo los puedes cambiar.' : 'Solo el Admin los cambia.'}</p></div>
-    <p class="note">Predictivo ${nf(tm.pred_min)}–${nf(tm.pred_max)} (ideal ${nf(tm.pred_ideal)}–${nf(tm.pred_max)}) · SMS hasta ${nf(tm.sms_max)} · Audio en campañas de hasta ${nf(tm.audio_campana)} ·
-      orden del predictivo: ${datos.orden_pred.map(e => E[e]).join(' → ')}. Renuente / No interesado nunca van a predictivo.</p>
-    <div class="ajustes" id="ajustes">
-      <label>Meta de Venta (acuerdos por 100 contactados)<input type="number" step="0.1" name="meta_venta" value="${a.meta_venta}" ${ADMIN ? '' : 'disabled'}></label>
-      <label>CALENTAR: impactos<input type="number" name="calentar_impactos" value="${a.calentar_impactos}" ${ADMIN ? '' : 'disabled'}></label>
-      <label>CALENTAR: días<input type="number" name="calentar_dias" value="${a.calentar_dias}" ${ADMIN ? '' : 'disabled'}></label>
-      <label>Predictivo AM por grupo al día<input type="number" name="capacidad_pred" value="${a.capacidad_pred}" ${ADMIN ? '' : 'disabled'}></label>
-      <label>Predictivo PM por grupo al día (0 = sin tarde)<input type="number" name="capacidad_tarde" value="${a.capacidad_tarde}" ${ADMIN ? '' : 'disabled'}></label>
-      <label>% de la base para probar estrategias (0 = sin pruebas)<input type="number" name="prueba_pct" value="${a.prueba_pct}" ${ADMIN ? '' : 'disabled'}></label>
-      <label>Estrategias en prueba por tarea<input type="number" name="pruebas_por_tarea" value="${a.pruebas_por_tarea}" ${ADMIN ? '' : 'disabled'}></label>
-      ${ADMIN ? '<button class="btn btn-outline-primary btn-sm" id="b-ajustes">Guardar ajustes</button>' : ''}
-    </div></div>`;
-
-  // Pestañas por momento de uso (jcdelgadillo 28/10/2026): Aprobar (tú, 3 p. m. y 11:30), Carga y medición
-  // (Juliana carga y vincula; tú revisas), Journey (cobertura), Qué funciona (banco) y Ajustes.
-  const totPorAprobar = todasProps().filter(p => p.estado === 'Por aprobar').length;
-  const TABS = [['aprobar', 'fa-list-check', 'Aprobar', totPorAprobar ? `<span class="cuenta">${nf(totPorAprobar)}</span>` : ''],
-    ['carga', 'fa-upload', 'Carga y medición', hoySinCargar.length ? `<span class="cuenta crit" title="Tareas de hoy aprobadas y sin cargar">${nf(hoySinCargar.length)} de hoy sin cargar</span>`
-      : envioPorCargar.length ? `<span class="cuenta" title="Tareas del día de envío por cargar">${nf(envioPorCargar.length)} por cargar</span>` : ''],
-    ['journey', 'fa-route', 'Journey', ''], ['banco', 'fa-flask', 'Qué funciona', ''], ['ajustes', 'fa-sliders', 'Ajustes', '']];
-  const aprobarHTML = `${aviso}
-    <div class="panel"><div class="panel-head"><h3><i class="fas fa-list-check"></i> Propuestas · envío ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}${datos.ventana_tarde ? ' y la tarde de hoy' : ''}</h3>
-      <p class="sub">${nf(porAprobar.length)} por aprobar${hayFiltro ? ' con estos filtros' : ''}${datos.tarde.length ? ` (incluye la tarde de hoy hasta las ${datos.fin_tarde})` : ''} · lo aprobado pasa a <a href="#" data-ir-tab="carga">Carga y medición</a>
-      ${ADMIN && porAprobar.length ? ` · <button class="btn btn-outline-primary btn-sm" id="b-visibles">Aprobar las ${porAprobar.length} visibles</button>` : ''}
-      ${ADMIN && !nueva.abierta ? ' · <button class="btn btn-primary btn-sm" id="b-nueva"><i class="fas fa-plus"></i> Nueva tarea</button>' : ''}</p></div>
-      <div id="nueva-box"></div>
-      ${filtros()}
-      ${tabla}</div>`;
+  // ── Journey: como estaba (jcdelgadillo 28/10/2026: todavía no hay herramientas para dejarlo listo).
+  const celdaPred = a => {
+    const ps = predDe(a), p = ps.find(x => x.estado === 'Aprobada') || ps[0];
+    if (!p) return `<button class="celda falta" data-op="${esc(a)}"><b>Sin predictivo</b><span>no hay clientes</span></button>`;
+    const ok = p.estado === 'Aprobada';
+    return `<button class="celda ${ok ? 'ok' : 'por'}" data-op="${esc(a)}" data-fr="AM">
+      <b>${ok ? '✓ ' : ''}${nf(p.registros)} · ${p.etapas.map(e => E[e]).join(' + ')}</b><span>${ok ? 'aprobado' : 'por aprobar'}</span></button>`;
+  };
+  const celdaTarde = a => {
+    const hoyPM = tardeDe(a, datos.tarde), h = hoyPM.find(x => x.estado === 'Aprobada') || hoyPM[0];
+    if (h) {
+      const ok = h.estado === 'Aprobada';
+      return `<button class="celda ${ok ? 'ok' : 'por'}" data-op="${esc(a)}" data-fr="PM">
+        <b>${ok ? '✓ ' : ''}hoy · ${nf(h.registros)}</b><span>${ok ? 'aprobado' : 'por aprobar hasta las ' + datos.fin_tarde}</span></button>`;
+    }
+    const p = tardeDe(a, datos.propuestas)[0];
+    if (!p) return `<button class="celda sin" data-op="${esc(a)}" data-fr="PM"><b>—</b><span>sin tarde</span></button>`;
+    return `<button class="celda sin" data-op="${esc(a)}" data-fr="PM"><b>plan · fila ≈ ${nf(p.registros)}</b><span>se arma desde las ${datos.hora_tarde}</span></button>`;
+  };
+  const CANAL_CORTO = { Predictivo: 'Pred', Audio: 'Audio', SMS: 'SMS' };
+  const celda = (a, e) => {
+    const j = ((datos.journey || {})[a] || {})[e] || { total: (datos.resumen[a] || {})[e] || 0, tareas: [], sin_tarea: 0 };
+    const ps = datos.propuestas.filter(p => p.archivo === a && p.etapas.includes(e));
+    const est = ps.some(p => p.estado === 'Por aprobar') ? 'por' : ps.some(p => p.estado === 'Aprobada') ? 'ok' : ps.length ? 'plan' : 'sin';
+    const cs = j.tareas.map(x => `<span>${x.estado === 'Aprobada' ? '✓ ' : ''}${CANAL_CORTO[x.canal] || x.canal} ${nf(x.n)}</span>`).join('');
+    const sin = j.sin_tarea ? `<span class="sin-tarea" title="${esc(j.motivo || '')}">${nf(j.sin_tarea)} sin tarea</span>` : '';
+    return `<button class="celda ${j.total ? est : 'sin'}" data-op="${esc(a)}" data-et="${e}"
+      title="${esc(j.motivo ? 'Sin tarea: ' + j.motivo : '')}"><b>${nf(j.total)}</b>${cs || (j.total ? '<span>sin propuesta</span>' : '<span>—</span>')}${sin}</button>`;
+  };
+  const insight = (() => {
+    const filas = Object.entries(datos.journey || {}).filter(([a]) => pasa('op', a));
+    return `<div class="tbl-wrap"><table class="journey"><thead><tr><th class="izq">Etapa</th><th>Clientes</th><th>Con una llamada</th>
+        <th>Solo con el predictivo</th><th>Con SMS</th><th class="izq">Por canal</th><th>Sin ninguna tarea</th></tr></thead><tbody>${datos.etapas.map(([e]) => {
+      let tot = 0, ll = 0, sms = 0, pred = 0, sin = 0; const canal = {};
+      filas.forEach(([, x]) => { const c = x[e]; if (!c) return; tot += c.total; ll += c.llamada || 0; sms += c.sms || 0; sin += c.sin_tarea;
+        c.tareas.forEach(y => { canal[y.canal] = (canal[y.canal] || 0) + y.n; if (y.canal === 'Predictivo') pred += y.n; }); });
+      const pc = x => tot ? ` <span class="note">${nf(100 * x / tot)} %</span>` : '';
+      return `<tr><td class="izq">${esc(E[e])}</td><td>${nf(tot)}</td><td>${nf(ll)}${pc(ll)}</td><td>${nf(pred)}${pc(pred)}</td><td>${nf(sms)}${pc(sms)}</td>
+        <td class="izq">${Object.entries(canal).map(([k, v]) => `${esc(k)} ${nf(v)}`).join(' · ') || '—'}</td>
+        <td>${sin ? `<b class="sin-tarea">${nf(sin)}</b>` : '0'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  })();
+  const reglas = (() => {
+    const R = datos.journey_reglas;
+    if (!R) return '';
+    return `<details class="notas" style="margin-top:10px"><summary>Reglas del journey · qué canal recibe cada etapa (y qué no)</summary>
+      <div class="tbl-wrap" style="margin-top:8px"><table class="reglas"><thead><tr><th class="izq">Etapa</th>${R.canales.map(c => `<th class="izq">${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${datos.etapas.map(([e]) => `<tr><td class="izq"><b>${esc(E[e])}</b></td>${R.canales.map(c => {
+        const si = (R.si[e] || {})[c], no = (R.no[e] || {})[c];
+        return `<td class="izq">${si ? `<span class="si">✓</span> ${esc(si)}` : no ? `<span class="no">✗</span> <span class="note">${esc(no)}</span>` : '<span class="note">—</span>'}</td>`;
+      }).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="note">El SMS puede ir a clientes que ese día ya tienen una llamada; las llamadas (predictivo, audio, doble vía) nunca se cruzan: un cliente recibe una sola el mismo día.</p></details>`;
+  })();
+  const matriz = `<div class="tbl-wrap"><table class="matriz"><thead><tr><th>Operación</th><th>Predictivo AM</th><th>Predictivo PM${datos.ventana_tarde && datos.tarde.length ? ' · hoy' : ''}</th>
+      ${Object.values(E).map(v => `<th class="izq">${v}</th>`).join('')}</tr></thead>
+    <tbody>${archivos().map(a => `<tr><td>${esc(a)}</td><td style="width:230px">${celdaPred(a)}</td><td style="width:170px">${celdaTarde(a)}</td>${Object.keys(E).map(e => `<td>${celda(a, e)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const notas = `<details class="notas"><summary>Cómo se arma</summary><ul>
+      <li>Etapas con el intradía de hoy: Recaudo = último acuerdo vigente, pendiente de aprobación o generado y sin pago este mes; Recuperación = último acuerdo anulado por vencimiento; Venta = contacto efectivo este mes (sin página web, Facebook ni Instagram) o positivo del mes (SMS, IVR o robot); Contacto = localizados sin contacto este mes y perdidos; Localización = nunca contactados.</li>
+      <li>Fuera de todo: operadores prohibidos, PAZ_SALVO, Altura_mora -99, acuerdos pagados pendientes de paz y salvo y, salvo en Recaudo, quien ya pagó o firmó acuerdo este mes. Sin teléfono no entra.</li>
+      <li>Predictivo de cada grupo: se llena en el orden ${datos.orden_pred.map(e => E[e]).join(' → ')} hasta ${nf(datos.tamanos.pred_ideal)}–${nf(datos.tamanos.pred_max)}; el tamaño de cada propuesta se cambia en su fila antes de aprobar.</li>
+      <li>Franjas: el predictivo AM se aprueba el día anterior; el PM se arma el mismo día entre las ${datos.hora_tarde} y las ${datos.fin_tarde} con los positivos de audio de la mañana, los no contactados del predictivo AM y luego la fila.</li>
+      <li>Teléfono a marcar: recomendado = el mejor según la historia de cada teléfono (primero los que tuvieron contacto), luego último contacto efectivo → Teléfono 1 → 5 → observación; desconectados, equivocados y lista negra no se marcan.</li>
+      <li>Aprobar arma la base real en ese momento. Una tarea solo aparta a sus clientes el día de su envío. Nada se carga solo a EstaQ ni a Infobip: Cargar abre la pantalla Enviar con la base puesta.</li>
+    </ul></details>`;
   const journeyHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-route"></i> Recorrido del cliente</h3>
-      <p class="sub">Intradía de hoy${f.op ? ' · ' + esc(f.op) : ''}: cada cliente en una sola etapa, sin acuerdo ni pago de este mes (salvo Recaudo)</p></div>${recorrido}</div>
+      <p class="sub">Intradía de hoy: cada cliente en una sola etapa, sin acuerdo ni pago de este mes (salvo Recaudo)</p></div>${recorrido}</div>
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-shoe-prints"></i> Journey de mañana · qué recibe cada etapa</h3>
-      <p class="sub">Si se aprueban todas las propuestas AM (la PM se arma ese día).</p></div>${filtros(false)}${insight}${reglas}</div>
+      <p class="sub">Si se aprueban todas las propuestas AM (la PM se arma ese día).</p></div>${insight}${reglas}</div>
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-table-cells"></i> Cobertura · operación × etapa</h3>
-      <p class="sub">Clientes de la etapa, canal y cuántos toma, y los que quedan sin tarea. Toca una celda para ver sus propuestas en Aprobar.</p></div>${matriz}</div>`;
+      <p class="sub">Clientes de la etapa, canal y cuántos toma, y los que quedan sin tarea. Toca una celda para ver sus propuestas en Aprobar.</p></div>${matriz}${notas}</div>`;
+
+  // ── Ventana de detalle de una tarea (Carga y Qué funciona).
+  const modalHTML = (() => {
+    const x = modal && tareaDe(modal.tid);
+    if (!x) return '';
+    const v = (evaluacion && evaluacion[x.id]) || {}, pct = pctDe(v), pr = promDe(x), le = leidasDe(x.id);
+    const cifra = (n, txt, sub = '') => `<div class="cifra"><b>${n}</b><span>${txt}</span>${sub ? `<small>${sub}</small>` : ''}</div>`;
+    const estrs = (v.por_estrategia || []).filter(y => y.clientes);
+    const estrategia = `<div class="bloque"><h5>1 · Estrategia</h5>
+      <p><b>${(x.etapas || []).map(e => NOMBRE[e]).join(' + ')}</b>${x.estrategia ? ` · ${esc(x.estrategia)}` : ''}</p>
+      ${x.motivo ? `<p class="note">Motivo: ${esc(x.motivo)}</p>` : ''}
+      ${estrs.length > 1 ? `<p class="note">Dentro de la base: ${estrs.map(y => `${esc(NOMBRE_ESTR[y.estrategia] || y.estrategia)} ${nf(y.clientes)}`).join(' · ')}</p>` : ''}
+      ${estrs.length === 1 && DETALLE_ESTR[estrs[0].estrategia] ? `<p class="note">${esc(DETALLE_ESTR[estrs[0].estrategia])}</p>` : ''}</div>`;
+    const volumen = `<div class="bloque"><h5>2 · Base</h5><div class="cifras">
+      ${cifra(nf(x.registros), 'registros de la tarea')}
+      ${cifra(le.length ? nf(le.reduce((s, c) => s + c.clientes, 0)) : v.cargados ? nf(v.cargados) : '—', le.length ? 'cargados en EstaQ' : 'en el marcador')}
+      ${x.canal !== 'SMS' ? cifra(v.marcados !== undefined ? nf(v.marcados) : '—', 'marcados') : ''}
+      ${v.positivos ? cifra(nf(v.positivos), 'positivos IVR') : ''}</div></div>`;
+    const dias = diasDe(x);
+    const resultados = x.fecha_envio > datos.hoy ? '<div class="bloque"><h5>3 · Resultados</h5><p class="note">Se mide desde su día de envío.</p></div>'
+      : `<div class="bloque"><h5>3 · Resultados ${dias < 7 ? `<span class="note">· en curso, día ${dias} de 7</span>` : '<span class="note">· 7 días</span>'}</h5><div class="cifras">
+        ${cifra(nf(v.localizados_tarea || 0), 'localizados', 'venían sin localizar o perdidos')}
+        ${cifra(nf(v.contactados_tarea || 0), 'contactos', pct !== null ? `${nf(pct, 2)} % de marcados${pr !== null ? ` · su tipo ${nf(pr, 2)} %` : ''}` : '')}
+        ${cifra(nf(v.acuerdos_tarea || 0), 'acuerdos', CT.moneyM(v.valor_acuerdos_tarea || 0) + ` · meta ≈ ${nf((v.contactados_tarea || 0) * meta / 100, 1)}`)}
+        ${cifra(nf(v.pagaron_tarea || 0), 'pagaron', CT.moneyM(v.recaudo_tarea || 0) + ' de recaudo')}</div>
+        ${(v.contactados_d7 || 0) > (v.contactados_tarea || 0) ? `<p class="note">Además ${nf(v.contactados_d7 - v.contactados_tarea)} clientes de la base contestaron por otro lado (otro día, campaña o canal): no se le cuentan.</p>` : ''}</div>`;
+    const carga = modal.vista === 'carga' ? `<div class="bloque"><h5>Campaña de EstaQ</h5>${cargaHTML(x.id, x.canal, x.registros)}
+        <div style="margin-top:8px">${x.fecha_envio >= datos.hoy ? cargarHTML(x.id, x.canal, x.registros) : ''}
+        <a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${x.id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
+        ${ADMIN && x.fecha_envio >= datos.hoy ? `<button class="btn btn-link btn-sm text-danger" data-cancelar="${x.id}">Cancelar</button>` : ''}</div></div>` : '';
+    return `<div class="modal-ciclo" data-cerrar-modal><div class="caja" role="dialog" aria-modal="true" aria-label="${esc(x.nombre)}">
+      <div class="caja-head"><div><b>${esc(x.archivo)}</b> · ${canalHTML(x.canal)} · ${esc(cuandoTxt(x.fecha_envio, x.franja))}
+        <div class="note">${esc(nombreCorto(x))}${x.usuario ? ' · aprobó ' + esc(String(x.usuario).split('@')[0]) : ''}</div></div>
+        <button class="btn btn-link" data-cerrar-modal aria-label="Cerrar"><i class="fas fa-xmark"></i></button></div>
+      ${modal.vista === 'carga' ? carga + volumen : estrategia + volumen + resultados}</div></div>`;
+  })();
+
+  // ── Pestañas (jcdelgadillo 28/10/2026): Aprobar, Carga, Journey, Qué funciona. Ajustes salió: el tamaño
+  // depende de la base y del operador, así que se cambia en cada propuesta antes de aprobar.
+  const hoySinCargar = pendientes.filter(x => x.fecha_envio === datos.hoy).length;
+  const TABS = [['aprobar', 'fa-list-check', 'Aprobar', porDecidir.length ? `<span class="cuenta">${nf(porDecidir.length)}</span>` : ''],
+    ['carga', 'fa-upload', 'Carga', hoySinCargar ? `<span class="cuenta crit" title="Tareas de hoy sin cargar o sin vincular">${nf(hoySinCargar)} de hoy</span>`
+      : pendientes.length ? `<span class="cuenta">${nf(pendientes.length)}</span>` : ''],
+    ['journey', 'fa-route', 'Journey', ''], ['banco', 'fa-calendar-check', 'Qué funciona', '']];
   $('app').innerHTML = `<div class="page">
-    <div class="tabs" role="tablist">${TABS.map(([k, ic, t, extra]) =>
-      `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}"><i class="fas ${ic}"></i>${t}${extra}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${TABS.map(([k, ic, x, extra]) =>
+      `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}"><i class="fas ${ic}"></i>${x}${extra}</button>`).join('')}</div>
     ${tab === 'aprobar' ? aprobarHTML : ''}
-    ${tab === 'carga' ? `<div class="panel"><div class="panel-head"><h3><i class="fas fa-upload"></i> Carga y medición</h3></div>${medicion}</div>` : ''}
+    ${tab === 'carga' ? cargaTab : ''}
     ${tab === 'journey' ? journeyHTML : ''}
-    ${tab === 'banco' ? bancoHTML : ''}
-    ${tab === 'ajustes' ? ajustes : ''}
+    ${tab === 'banco' ? funcionaTab : ''}
     <div class="barra-sel" id="barra-sel" hidden><span id="barra-txt"></span>
       <button class="btn btn-primary btn-sm" id="b-marcadas">Aprobar seleccionadas</button>
       <button class="btn btn-link btn-sm" id="b-limpiar">Quitar selección</button></div>
-    <details class="notas" ${tab === 'ajustes' ? 'open' : 'hidden'}><summary>Cómo se arma</summary><ul>
-      <li>Etapas con el intradía de hoy: Recaudo = último acuerdo vigente, pendiente de aprobación o generado y sin pago este mes; Recuperación = último acuerdo anulado por vencimiento; Venta = contacto efectivo este mes (sin página web, Facebook ni Instagram) o positivo del mes (SMS, IVR o robot); Contacto = localizados sin contacto este mes y perdidos; Localización = nunca contactados.</li>
-      <li>Fuera de todo: operadores prohibidos, PAZ_SALVO, Altura_mora -99, acuerdos pagados pendientes de paz y salvo y, salvo en Recaudo, quien ya pagó o firmó acuerdo este mes. Sin teléfono no entra.</li>
-      <li>Predictivo de cada grupo: se llena en el orden ${datos.orden_pred.map(e => E[e]).join(' → ')} hasta 2.000–3.000. Con menos de 1.500 igual se propone, con aviso.</li>
-      <li>Orden dentro de cada etapa (lo que rindió en 2026): Venta = recién localizados o recontactados, luego Otras prioridades y positivos; Sin contacto = voluntad de pago y M-1; Perdidos = los más recientes; Localización = saldo &gt; 4 M y 3 o más productos.</li>
-      <li>Franjas: el predictivo AM se aprueba el día anterior; el PM sale como plan y se arma el mismo día entre las ${datos.hora_tarde} y las ${datos.fin_tarde} con los positivos de audio de la mañana, los no contactados del predictivo AM y luego la fila. Los audios van en la mañana para alimentar la tarde. Los positivos de SMS llegan al día siguiente.</li>
-      <li>Teléfono a marcar: recomendado = último contacto efectivo → Teléfono 1 → 2 → 3 → 4 → 5 → el escrito en la observación de una gestión. También se puede elegir solo uno de ellos o el primer celular. El número entre paréntesis es cuántos clientes de la propuesta lo tienen (aprox.). El Excel trae en Detalle de dónde salió cada teléfono y hasta 2 alternos.</li>
-      <li>Cargar (solo Admin) abre Marcador › Enviar o SMS › Enviar en otra pestaña con la base de la tarea ya puesta, el nombre con ANALITICA y el código de la operación (entra a la Bitácora y el correo va al líder) y "Excluir ya cargados hoy" apagado en las tareas PM (sus no contactados ya se cargaron en la mañana). El audio va en partes de hasta 10.000 (P1, P2…, las mejores primero). Falta elegir skill, horario y audio o texto, y confirmar allá.</li>
-      <li>Aprobar arma la base real en ese momento y la guarda para descargarla. Una tarea solo aparta a sus clientes el día de su envío: al día siguiente vuelven a la fila aunque hayan contestado. Quien firma acuerdo o paga sale por las reglas de etapa (y si el acuerdo se cae, vuelve como Recuperación). "Contactado hoy" se lee de las gestiones (≈ 5 min de atraso), no solo del intradía.</li>
-      <li>Prioridad: Alta = predictivo (el brazo cuesta aunque no tenga base) y el audio de Perdidos/Localización cuando la Venta del grupo alcanza para menos de 3 días; Media = audio que alimenta la tarde, Recaudo y Recuperación; Baja = calentar. No carga nada a EstaQ, Wolkvox ni Infobip: la carga sigue siendo un clic en la pantalla Enviar de cada canal.</li>
-    </ul></details></div>`;
+    ${modalHTML}</div>`;
 
   document.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => cambiarTab(b.dataset.tab)));
   document.querySelectorAll('[data-ir-tab]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); cambiarTab(b.dataset.irTab); }));
-  document.querySelectorAll('select[data-filtro]').forEach(s => s.addEventListener('change', () => { f[s.dataset.filtro] = s.value; pintar(); }));
-  $('b-sin-filtros')?.addEventListener('click', () => { f.op = f.etapa = f.franja = f.canal = ''; pintar(); });
+  // Filtros de varias opciones: «Todas» limpia; cada chip se prende o se apaga.
+  document.querySelectorAll('[data-fc]').forEach(b => b.addEventListener('click', () => {
+    const s = fs[b.dataset.fc], v = b.dataset.v;
+    if (!v) s.clear(); else s.has(v) ? s.delete(v) : s.add(v);
+    pintar();
+  }));
+  $('b-sin-filtros')?.addEventListener('click', () => { Object.values(fs).forEach(s => s.clear()); pintar(); });
+  document.querySelectorAll('[data-cal-op]').forEach(s => s.addEventListener('change', () => { fs.op.clear(); if (s.value) fs.op.add(s.value); pintar(); }));
+  document.querySelectorAll('[data-semana]').forEach(b => b.addEventListener('click', () => {
+    semana = b.dataset.semana === '0' ? 0 : Math.max(0, semana + Number(b.dataset.semana)); estadosLeidos = ''; pintar();
+  }));
   // Una celda de la cobertura lleva a sus propuestas en Aprobar.
   document.querySelectorAll('.celda').forEach(b => b.addEventListener('click', () => {
-    f.op = b.dataset.op; f.etapa = b.dataset.et || ''; f.franja = b.dataset.fr || ''; f.canal = ''; f.estado = '';
+    Object.values(fs).forEach(s => s.clear());
+    fs.op.add(b.dataset.op); if (b.dataset.et) fs.etapa.add(b.dataset.et); if (b.dataset.fr) fs.franja.add(b.dataset.fr);
     cambiarTab('aprobar');
   }));
-  document.querySelectorAll('select[data-tel]').forEach(s => s.addEventListener('change', () => { telSel[s.dataset.tel] = s.value; }));
-  $('tel-todas')?.addEventListener('change', e => { telTodas = e.target.value; vis.forEach(p => delete telSel[p.id]); pintar(); });
-  document.querySelectorAll('[data-aprobar]').forEach(b => b.addEventListener('click', () => aprobar([b.dataset.aprobar])));
-  document.querySelectorAll('[data-cancelar]').forEach(b => b.addEventListener('click', () => cancelar(b.dataset.cancelar)));
-  $('b-visibles')?.addEventListener('click', () => aprobar(porAprobar.map(p => p.id)));
-  document.querySelectorAll('details[data-op-tarjeta]').forEach(d => d.addEventListener('toggle', () => {
-    d.open ? opAbiertas.add(d.dataset.opTarjeta) : opAbiertas.delete(d.dataset.opTarjeta);
-  }));
-  document.querySelectorAll('[data-aprobar-op]').forEach(b => b.addEventListener('click', e => {
-    e.preventDefault(); e.stopPropagation();   // está dentro del summary: no abrir/cerrar la tarjeta
-    aprobar(porAprobar.filter(p => p.archivo === b.dataset.aprobarOp && !armando.has(p.id)).map(p => p.id));
-  }));
-  $('b-abrir-ops')?.addEventListener('click', () => { opsVis.forEach(a => opAbiertas.add(a)); pintar(); });
-  $('b-cerrar-ops')?.addEventListener('click', () => { opAbiertas.clear(); pintar(); });
-  $('b-pred')?.addEventListener('click', () => aprobar(sinPred.map(a => predDe(a).find(p => p.estado === 'Por aprobar')).filter(Boolean).map(p => p.id)));
   document.querySelectorAll('[data-op-alerta]').forEach(b => b.addEventListener('click', () => {
-    f.op = b.dataset.opAlerta; f.etapa = ''; f.canal = 'Predictivo'; f.franja = ''; f.estado = ''; pintar();
+    Object.values(fs).forEach(s => s.clear());
+    fs.op.add(b.dataset.opAlerta); fs.canal.add('Predictivo'); fs.franja.add(b.dataset.fr);
+    pintar();
   }));
-  $('b-ajustes')?.addEventListener('click', guardarAjustes);
+  document.querySelectorAll('select[data-tel]').forEach(s => s.addEventListener('change', () => { telSel[s.dataset.tel] = s.value; }));
+  $('tel-todas')?.addEventListener('change', e => { telTodas = e.target.value; lista.forEach(p => delete telSel[p.id]); pintar(); });
+  document.querySelectorAll('input[data-tam]').forEach(i => i.addEventListener('change', () => {
+    const p = todasProps().find(x => x.id === i.dataset.tam), n = Math.round(Number(i.value));
+    if (!p) return;
+    if (!n || n < 1) { delete tamSel[p.id]; } else { tamSel[p.id] = Math.min(n, topeDe(p)); }
+    pintar();
+  }));
+  document.querySelectorAll('[data-aprobar]').forEach(b => b.addEventListener('click', () => aprobar([b.dataset.aprobar])));
+  document.querySelectorAll('[data-aprobar-ids]').forEach(b => b.addEventListener('click', () => aprobar(JSON.parse(b.dataset.aprobarIds))));
+  document.querySelectorAll('[data-cancelar]').forEach(b => b.addEventListener('click', () => { modal = null; cancelar(b.dataset.cancelar); }));
+  $('b-pred')?.addEventListener('click', () => aprobar(sinPred.map(a => predDe(a).find(p => p.estado === 'Por aprobar')).filter(Boolean).map(p => p.id)));
   $('b-nueva')?.addEventListener('click', abrirNueva);
+  document.querySelectorAll('[data-tarea]').forEach(b => b.addEventListener('click', () => { modal = { tid: b.dataset.tarea, vista: b.dataset.vista }; pintar(); }));
+  document.querySelectorAll('[data-cerrar-modal]').forEach(b => b.addEventListener('click', e => {
+    if (e.target === b || b.tagName === 'BUTTON') { modal = null; pintar(); }
+  }));
+  document.querySelector('details.banco')?.addEventListener('toggle', e => { bancoAbierto = e.target.open; });
   document.querySelectorAll('[data-vincular]').forEach(b => b.addEventListener('click', () => {
     const tid = b.dataset.vincular, input = document.querySelector(`[data-id-camp="${CSS.escape(tid)}"]`);
     vincular(tid, (input?.value || '').trim(), b);
@@ -649,24 +750,38 @@ function pintar() {
   pintarNueva();
   document.querySelectorAll('input.marca').forEach(c => c.addEventListener('change', () => {
     c.checked ? marcadas.add(c.dataset.marca) : marcadas.delete(c.dataset.marca);
-    pintarBarra();
+    pintar();
   }));
-  document.querySelectorAll('input.marca-todas').forEach(c => c.addEventListener('change', () => {
-    const ids = JSON.parse(c.dataset.ids);
-    ids.forEach(id => c.checked ? marcadas.add(id) : marcadas.delete(id));
-    c.closest('table').querySelectorAll('input.marca').forEach(x => { x.checked = c.checked; });
-    pintarBarra();
+  document.querySelectorAll('input.marca-grupo').forEach(c => c.addEventListener('change', () => {
+    JSON.parse(c.dataset.ids).forEach(id => c.checked ? marcadas.add(id) : marcadas.delete(id));
+    pintar();
   }));
   $('b-marcadas')?.addEventListener('click', () => aprobar([...marcadas]));
   $('b-limpiar')?.addEventListener('click', () => { marcadas.clear(); pintar(); });
   pintarBarra();
+  if (tab === 'carga') leerEstados(diasCal);
+}
+
+// Estado de cada campaña en EstaQ para el calendario de Carga (se lee al abrir la pestaña y cada 3 min).
+let estados = {}, estadosLeidos = '', estadosCargando = false, estadosAviso = '', estadosHora = 0;
+async function leerEstados(diasCal) {
+  const clave = diasCal[0] + '|' + diasCal[5];
+  if (estadosCargando || (estadosLeidos === clave && Date.now() - estadosHora < 180000)) return;
+  estadosCargando = true; estadosLeidos = clave;
+  try {
+    const r = await fetch(`/api/ciclo/estados?desde=${diasCal[0]}&hasta=${diasCal[5]}`);
+    const d = await r.json();
+    estados = { ...estados, ...(d.estados || {}) }; estadosAviso = d.aviso || d.error || '';
+  } catch (e) { estadosAviso = 'No se pudo leer el estado en EstaQ.'; }
+  estadosCargando = false; estadosHora = Date.now();
+  if (tab === 'carga') pintar();
 }
 
 function pintarBarra() {
   const vigentes = new Set([...datos.propuestas, ...datos.tarde].filter(p => p.estado === 'Por aprobar').map(p => p.id));
   [...marcadas].forEach(id => { if (!vigentes.has(id)) marcadas.delete(id); });
   const todas = [...datos.propuestas, ...datos.tarde].filter(p => marcadas.has(p.id));
-  const registros = todas.reduce((t, p) => t + p.registros, 0);
+  const registros = todas.reduce((t, p) => t + tamDe(p), 0);
   if (!$('barra-sel')) return;
   $('barra-sel').hidden = !marcadas.size;
   $('barra-txt').textContent = `${nf(marcadas.size)} tarea(s) seleccionada(s) · ${nf(registros)} registros`;
@@ -697,7 +812,8 @@ async function aprobarYa(ids) {
   try {
     const todas = [...datos.propuestas, ...datos.tarde];
     const telefonos = Object.fromEntries(ids.map(id => { const p = todas.find(x => x.id === id); return [id, p ? telDe(p) : 'recomendado']; }));
-    const d = await enviar('/api/ciclo/aprobar', { ids, telefonos });
+    const tamanos = Object.fromEntries(ids.filter(id => tamSel[id]).map(id => [id, tamSel[id]]));
+    const d = await enviar('/api/ciclo/aprobar', { ids, telefonos, tamanos });
     window.showToast?.(`${d.aprobadas.length} tarea(s) aprobada(s)${d.vacias.length ? ` · sin clientes: ${d.vacias.join(', ')}` : ''}`, d.vacias.length ? 'warning' : 'success');
   } catch (e) {
     window.showToast?.(e.message, 'error');   // lo que se ve puede estar viejo (otra pestaña u otra persona aprobó)
@@ -902,12 +1018,6 @@ async function crearTarea() {
     nueva.creando = false;
     pintarNueva();
   }
-}
-
-async function guardarAjustes() {
-  const cuerpo = Object.fromEntries([...document.querySelectorAll('#ajustes input')].map(i => [i.name, i.value]));
-  try { await enviar('/api/ciclo/ajustes', cuerpo); window.showToast?.('Ajustes guardados.', 'success'); await iniciar(); }
-  catch (e) { window.showToast?.(e.message, 'error'); }
 }
 
 $('btn-refrescar').addEventListener('click', () => iniciar(true));

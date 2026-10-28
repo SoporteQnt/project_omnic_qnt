@@ -9267,10 +9267,14 @@ def _ciclo_registrar_carga(campana_id, nombre, cargado_por, origen, clientes, di
     try:
         import ciclo_bq as _cb
         hoy = datetime.now(COLOMBIA_TZ).date()
+        import ciclo as _ci
         try:
             dia = datetime.strptime(str(dia)[:10], "%Y-%m-%d").date()   # str(date) también es AAAA-MM-DD
         except (TypeError, ValueError):
             dia = hoy
+        # El día del nombre («… - 29 OCT») manda sobre el del formulario: una campaña de mañana cargada
+        # hoy con Día inicio = hoy se pegaba a las tareas de hoy (28/10/2026).
+        dia = _ci.dia_del_nombre(nombre, hoy) or dia
         tid = _cb.registrar_carga(get_bigquery_client(), hoy, campana_id, nombre, cargado_por, origen, clientes, dia)
         if tid:
             log_task(f"🔁 Ciclo de clientes: campaña {nombre} ({campana_id}) = tarea {tid} ({origen}, {cargado_por})")
@@ -9395,6 +9399,24 @@ def ciclo_aprobar():
                 motivos = [f"{por_id[i]['nombre']} ({por_id[i]['estado'].lower()})" if i in por_id
                            else f"{i} (ya no está entre las propuestas de hoy)" for i in ids]
                 return jsonify({"error": "No se aprobó: " + "; ".join(motivos)[:600] + ". La página se actualiza."}), 409
+            # Tamaño elegido en la fila (reemplaza la pestaña Ajustes, jcdelgadillo 28/10/2026: el tamaño
+            # depende de la base y del operador): de 1 a lo que la propuesta tiene disponible (SMS hasta
+            # SMS_MAX); las pruebas del banco se achican en la misma proporción.
+            tamanos = datos.get("tamanos") or {}
+            for p in pedidas:
+                try:
+                    n = int(tamanos.get(p["id"]) or 0)
+                except (TypeError, ValueError):
+                    n = 0
+                tope = max(p["registros"], int(p.get("disponible") or 0))
+                if p["canal"] == "SMS":
+                    tope = min(tope, _ci.SMS_MAX)
+                if 0 < n != p["registros"]:
+                    n = min(n, tope)
+                    pr = p.get("pruebas") or {}
+                    if pr.get("cupo"):
+                        p["pruebas"] = {**pr, "cupo": max(0, round(pr["cupo"] * n / p["registros"]))}
+                    p["registros"] = n
             nc = _ciclo_no_contactados(hoy) if any(p["franja"] == "PM" for p in pedidas) else {}
             t1 = time.time()
             bases = _ci.armar(client, hoy, pedidas, _cb.sql_abiertos(), opciones, nc)
@@ -9482,6 +9504,33 @@ def ciclo_crear():
     log_task(f"🔁 Ciclo de clientes: tarea manual {hecha['nombre']} ({hecha['registros']} registros, "
              f"pedidos {p['registros']}) por {usuario or 'sin sesión'} · {time.time() - t0:.0f} s")
     return jsonify({"tarea": hecha, "pedidos": p["registros"]})
+
+
+@app.route("/api/ciclo/estados")
+def ciclo_estados():
+    """?desde=&hasta= (AAAA-MM-DD): estado en EstaQ de las campañas de esos días (En ejecución,
+    Pausada, Terminada, Programada…) y su avance, para el calendario de Carga y medición. Lee el
+    listado de EstaQ (solo lectura, ~15 s, el mismo caché de 5 min de Campañas EstaQ) esperando su
+    turno en la sesión única hasta 20 s; si EstaQ está ocupado responde vacío con aviso."""
+    from modo_prueba import es_copia_prueba
+    from services.estaq_service import EstaqClient
+    try:
+        desde, hasta, _ = _ivr_filtros_estaq(request.args)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if es_copia_prueba():
+        return jsonify({"estados": {}, "aviso": "Copia de prueba: no se lee EstaQ."})
+    if not _ESTAQ_EN_USO.acquire(timeout=20):
+        return jsonify({"estados": {}, "aviso": "EstaQ está ocupado con una carga: el estado de las campañas se lee en un momento."})
+    try:
+        campanas = _ivr_listado_estaq(EstaqClient(), (desde, hasta, ""))
+    except Exception as e:
+        logger.exception("Ciclo de clientes: no se pudo leer el listado de EstaQ")
+        return jsonify({"estados": {}, "aviso": f"No se pudo leer EstaQ: {e}"})
+    finally:
+        _ESTAQ_EN_USO.release()
+    return jsonify({"estados": {str(c["id"]): {"estado": c.get("estado") or "", "progreso": c.get("progreso")}
+                                for c in campanas}, "aviso": ""})
 
 
 @app.route("/api/ciclo/vincular", methods=["POST"])
