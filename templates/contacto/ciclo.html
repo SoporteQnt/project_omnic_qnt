@@ -67,6 +67,25 @@
 .ct details.notas { font-size: 12.5px; color: var(--ink-2); }
 .ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
 .ct details.notas ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.ct .nueva { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin: 0 0 16px; display: grid; gap: 14px; background: var(--surface); }
+.ct .nueva h4 { margin: 0; font-size: 15px; }
+.ct .nueva .paso { display: grid; gap: 6px; }
+.ct .nueva .paso > .t { font-size: 12px; font-weight: 700; color: var(--ink-3); letter-spacing: .03em; }
+.ct .estrs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.ct .estr { font: inherit; text-align: left; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 8px 12px; cursor: pointer; display: grid; gap: 2px; min-height: 44px; }
+.ct .estr[aria-pressed="true"] { border-color: #007FBC; background: var(--primary-50); color: #00527A; }
+.ct .estr[disabled] { color: var(--ink-3); cursor: default; background: var(--surface-2, #F2F4F7); }
+.ct .estr b { font-size: 13px; } .ct .estr .n { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ct .ents { display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow: auto; padding: 2px; }
+.ct .nueva .campos { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; }
+.ct .nueva label.c { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.ct .nueva input[type=number] { width: 130px; height: 36px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 10px; font: inherit; }
+.ct .nueva textarea { width: 100%; min-height: 60px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 8px 10px; font: inherit; }
+.ct .chequeo { padding: 10px 14px; border-radius: var(--radius); font-size: 13px; }
+.ct .chequeo.ok { background: var(--good-bg); color: var(--good); }
+.ct .chequeo.warn { background: var(--warning-bg); color: var(--warning-fg); }
+.ct .chequeo.crit { background: var(--critical-bg); color: var(--critical); }
+.ct .origen-manual { font-size: 11px; font-weight: 700; border-radius: var(--r-sm); padding: 1px 6px; background: var(--warning-bg); color: var(--warning-fg); margin-left: 6px; }
 </style>
 {% endblock %}
 
@@ -230,7 +249,7 @@ function pintar() {
   const filaHTML = p => `<tr>
       <td class="sel-col">${ADMIN && p.estado === 'Por aprobar' && !armando.has(p.id) ? `<input type="checkbox" class="marca" data-marca="${esc(p.id)}" ${marcadas.has(p.id) ? 'checked' : ''} aria-label="Seleccionar para aprobar">` : ''}</td>
       <td class="izq" title="${esc(p.por_que || '')}"><span class="prio p${p.prioridad || 3}">${PRIO[p.prioridad] || 'Baja'}</span></td>
-      <td class="txt"><b>${esc(p.nombre)}</b><div class="note">${esc(p.estrategia)}</div>${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}${p.por_que && p.prioridad === 1 && p.canal !== 'Predictivo' ? `<div class="nota">${esc(p.por_que)}</div>` : ''}</td>
+      <td class="txt"><b>${esc(p.nombre)}</b>${p.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}<div class="note">${esc(p.estrategia)}</div>${p.motivo ? `<div class="note">Motivo: ${esc(p.motivo)}</div>` : ''}${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}${p.por_que && p.prioridad === 1 && p.canal !== 'Predictivo' ? `<div class="nota">${esc(p.por_que)}</div>` : ''}</td>
       <td class="izq etapas">${p.etapas.map(e => NOMBRE[e]).join(' + ')}</td><td class="izq">${esc(p.canal)}</td>
       <td class="izq"><span class="franja ${p.franja === 'PM' ? 'pm' : ''}">${p.franja}${p.fecha === datos.hoy ? ' hoy' : ''}</span></td>
       <td class="izq">${selTel(p)}</td>
@@ -303,7 +322,7 @@ function pintar() {
     ${med.length ? `<div class="tbl-wrap"><table><thead><tr><th>Tarea</th><th>Envío</th><th>Registros</th><th>En el marcador</th><th>Marcados</th>
         <th>Contactados<div class="note">de la tarea</div></th><th>Acuerdos<div class="note">de la tarea · 7 días</div></th><th>Pagaron<div class="note">de la tarea · 7 días</div></th>
         <th class="izq">Base</th></tr></thead>
-      <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}<div class="note">${esc((t.usuario || '').split('@')[0])}</div><div>${cargaHTML(t.id, t.canal)}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
+      <tbody>${med.map(t => `<tr><td class="txt">${esc(t.nombre)}${t.origen === 'manual' ? '<span class="origen-manual">Manual</span>' : ''}<div class="note">${esc((t.usuario || '').split('@')[0])}${t.motivo ? ' · ' + esc(t.motivo) : ''}</div><div>${cargaHTML(t.id, t.canal)}</div></td><td>${fecha(t.fecha_envio)} · ${t.franja}</td><td>${nf(t.registros)}</td>
         ${evalHTML(t)}
         <td class="izq acc">${t.fecha_envio === datos.hoy ? cargarHTML(t.id, t.canal, t.registros) + ' ' : ''}<a href="/api/ciclo/tarea/${t.id}/excel"><i class="fas fa-file-excel"></i> Excel</a></td></tr>`).join('')}</tbody></table></div>`
       : '<p class="note">Todavía no hay tareas aprobadas.</p>'}</div>`;
@@ -329,7 +348,9 @@ function pintar() {
     ${aviso}
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-list-check"></i> Tareas y propuestas · envío ${DIA_SEM(datos.envio)} ${fecha(datos.envio)}</h3>
       <p class="sub">Mostrando ${nf(vis.length)} de ${nf(todasProps().length)}${datos.tarde.length ? ` (incluye ${datos.tarde.length} de la tarde de hoy)` : ''}
-      ${ADMIN && porAprobar.length ? ` · <button class="btn btn-outline-primary btn-sm" id="b-visibles">Aprobar las ${porAprobar.length} visibles por aprobar</button>` : ''}</p></div>
+      ${ADMIN && porAprobar.length ? ` · <button class="btn btn-outline-primary btn-sm" id="b-visibles">Aprobar las ${porAprobar.length} visibles por aprobar</button>` : ''}
+      ${ADMIN && !nueva.abierta ? ' · <button class="btn btn-primary btn-sm" id="b-nueva"><i class="fas fa-plus"></i> Nueva tarea</button>' : ''}</p></div>
+      <div id="nueva-box"></div>
       <div style="display:grid;gap:8px;margin-bottom:12px">${filtros}</div>
       <h4 style="font-size:14px;margin:8px 0">Cobertura · operación × etapa <span class="note">(clientes de cada etapa; toca una celda para filtrar)</span></h4>
       ${matriz}
@@ -360,6 +381,8 @@ function pintar() {
   $('b-visibles')?.addEventListener('click', () => aprobar(porAprobar.map(p => p.id)));
   $('b-pred')?.addEventListener('click', () => aprobar(sinPred.map(a => predDe(a)[0]).filter(Boolean).map(p => p.id)));
   $('b-ajustes')?.addEventListener('click', guardarAjustes);
+  $('b-nueva')?.addEventListener('click', abrirNueva);
+  pintarNueva();
   document.querySelectorAll('input.marca').forEach(c => c.addEventListener('change', () => {
     c.checked ? marcadas.add(c.dataset.marca) : marcadas.delete(c.dataset.marca);
     pintarBarra();
@@ -421,8 +444,176 @@ async function aprobarYa(ids) {
 }
 
 async function cancelar(id) {
-  try { await enviar(`/api/ciclo/tarea/${id}/cancelar`); window.showToast?.('Tarea cancelada: vuelve a quedar por aprobar.', 'success'); await iniciar(false, true); }
+  try { await enviar(`/api/ciclo/tarea/${id}/cancelar`); window.showToast?.('Tarea cancelada: sus clientes vuelven a quedar libres.', 'success'); await iniciar(false, true); }
   catch (e) { window.showToast?.(e.message, 'error'); }
+}
+
+// ─── Nueva tarea (parte 2): etapa → operación → estrategia del banco → canal → día, franja y
+// registros → motivo. La base de la operación × etapa se lee una vez (/api/ciclo/nueva/base, ~10 s)
+// y lo que deja cada estrategia se suma aquí; al crear, el servidor arma la base real con las mismas
+// reglas y el mismo bloqueo del día que las propuestas.
+let nueva = { abierta: false };
+const CANALES_NUEVA = ['Predictivo', 'Audio', 'SMS'];
+
+function abrirNueva() {
+  nueva = { abierta: true, etapa: '', archivo: '', estr: '', ents: new Set(), canal: 'Predictivo',
+            fecha: datos.envio, franja: 'AM', registros: 2500, telefono: 'recomendado', motivo: '',
+            base: null, cargando: false, error: '', creando: false };
+  pintar();
+}
+
+async function leerBaseNueva() {
+  if (!nueva.etapa || !nueva.archivo) return;
+  const clave = nueva.etapa + '|' + nueva.archivo;
+  nueva.base = null; nueva.cargando = clave; nueva.error = '';
+  pintarNueva();
+  try {
+    const d = await cargar('/api/ciclo/nueva/base', { archivo: nueva.archivo, etapa: nueva.etapa });
+    if (nueva.cargando !== clave) return;   // cambió la elección mientras leía
+    nueva.base = d.filas;
+  } catch (e) { if (nueva.cargando === clave) nueva.error = e.message; }
+  if (nueva.cargando === clave) nueva.cargando = false;
+  pintarNueva();
+}
+
+// Cuántos clientes libres deja una estrategia (para la fecha y el canal elegidos).
+const cumple = (r, cond, ents) => cond === 'todos' ? true : cond === 'entidad' ? ents.has(r.ent)
+  : Array.isArray(cond) ? r.mc >= cond[1] && r.mc <= cond[2] : !!r[cond];
+function libresDe(estrId, ents = nueva.ents) {
+  if (!nueva.base) return null;
+  const e = (datos.banco[nueva.etapa] || []).find(x => x.id === estrId);
+  if (!e) return 0;
+  const col = (nueva.canal === 'SMS' ? 'cel_' : 'libre_') + (nueva.fecha === datos.hoy ? 'hoy' : 'envio');
+  return nueva.base.reduce((t, r) => t + ((nueva.etapa !== 'venta' || !!r.cal === (estrId === 'calentar'))
+    && cumple(r, e.cond, ents) ? Number(r[col]) || 0 : 0), 0);
+}
+function entidadesNueva() {
+  const col = (nueva.canal === 'SMS' ? 'cel_' : 'libre_') + (nueva.fecha === datos.hoy ? 'hoy' : 'envio');
+  const t = {};
+  (nueva.base || []).forEach(r => { if (nueva.etapa !== 'venta' || !r.cal) t[r.ent || '(sin entidad)'] = (t[r.ent || '(sin entidad)'] || 0) + (Number(r[col]) || 0); });
+  return Object.entries(t).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+}
+
+// Las reglas de tamaño (validadas con las campañas de 2026), como en el diseño.
+function chequeoNueva() {
+  const pedidos = Number(nueva.registros) || 0, tm = datos.tamanos, libres = nueva.estr ? libresDe(nueva.estr) : null;
+  const tope = datos.tope_manual[nueva.canal];
+  if (!pedidos) return { c: 'crit', t: 'Escribe cuántos registros.' };
+  if (pedidos > tope) return { c: 'crit', t: `${nueva.canal} no pasa de ${nf(tope)} registros.` };
+  if (libres === 0) return { c: 'crit', t: 'Con esa estrategia no queda ningún cliente libre.' };
+  // La regla de tamaño se mira sobre lo que de verdad saldría (si hay menos libres que los pedidos).
+  const n = libres !== null ? Math.min(pedidos, libres) : pedidos;
+  const corto = n < pedidos ? `Solo hay ${nf(libres)} clientes libres con esa estrategia: la tarea saldría con ${nf(n)}. ` : '';
+  let r;
+  if (nueva.canal === 'Predictivo') {
+    r = n < tm.pred_min || n > tm.pred_max ? { c: 'warn', t: `Fuera de la regla: el predictivo va entre ${nf(tm.pred_min)} y ${nf(tm.pred_max)}.` }
+      : n < tm.pred_ideal ? { c: 'warn', t: `Dentro de la regla, pero el ideal es ${nf(tm.pred_ideal)}–${nf(tm.pred_max)}.` }
+      : { c: 'ok', t: `${nf(n)} registros: tamaño ideal para predictivo.` };
+  } else if (nueva.canal === 'SMS') {
+    r = n < 20000 ? { c: 'warn', t: 'Dentro de la regla, aunque el ideal es 20.000–30.000 por envío.' } : { c: 'ok', t: `${nf(n)} SMS en un envío.` };
+  } else {
+    const partes = Math.ceil(n / tm.audio_campana), pos = Math.round(n * 0.097);
+    r = { c: 'ok', t: `${partes > 1 ? `Se carga en ${partes} campañas de hasta ${nf(tm.audio_campana)}. ` : ''}≈ ${nf(pos)} positivos esperados (9,7 %).` };
+  }
+  return corto ? { c: 'warn', t: corto + (r.c === 'ok' ? '' : r.t) } : r;
+}
+
+function pintarNueva() {
+  const box = $('nueva-box');
+  if (!box) return;
+  if (!nueva.abierta) { box.innerHTML = ''; return; }
+  const E = Object.fromEntries(datos.etapas);
+  const chipN = (campo, val, txt, extra = '') => `<button type="button" class="chip" data-n="${campo}" data-v="${esc(val)}" aria-pressed="${nueva[campo] === val}" ${extra}>${esc(txt)}</button>`;
+  const banco = datos.banco[nueva.etapa] || [];
+  const estrs = !nueva.etapa || !nueva.archivo ? '<p class="note">Elige la etapa y la operación.</p>'
+    : nueva.error ? `<p class="nota">${esc(nueva.error)}</p>`
+    : !nueva.base ? '<p class="note"><i class="fas fa-spinner fa-spin"></i> Contando los clientes libres de esa operación y etapa (≈ 10 s)…</p>'
+    : `<div class="estrs">${banco.map(e => {
+        const n = e.id === 'entidad' ? null : libresDe(e.id);
+        return `<button type="button" class="estr" data-estr="${e.id}" aria-pressed="${nueva.estr === e.id}" ${n === 0 ? 'disabled' : ''}>
+          <b>${esc(e.nombre)}</b><span class="note">${esc(e.detalle)}</span>
+          <span class="n">${n === null ? 'elige las entidades' : nf(n) + ' libres'}</span></button>`; }).join('')}</div>`;
+  const ents = nueva.estr === 'entidad' && nueva.base ? `<div class="paso"><span class="t">ENTIDADES · clientes libres de cada una</span>
+      <div class="ents">${entidadesNueva().map(([e, n]) => `<button type="button" class="chip" data-ent="${esc(e)}" aria-pressed="${nueva.ents.has(e)}">${esc(e)} · ${nf(n)}</button>`).join('')}</div>
+      <span class="note">${nueva.ents.size ? `${nueva.ents.size} elegida(s) · ${nf(libresDe('entidad'))} clientes libres` : 'Elige una o varias.'}</span></div>` : '';
+  const sinPred = nueva.estr === 'calentar';
+  const canales = CANALES_NUEVA.map(c => chipN('canal', c, c === 'Predictivo' && sinPred ? 'Predictivo · no aplica' : c, c === 'Predictivo' && sinPred ? 'disabled' : '')).join('');
+  const fechas = [...(datos.hoy_habil ? [[datos.hoy, `Hoy ${fecha(datos.hoy)}`]] : []), [datos.envio, `${DIA_SEM(datos.envio)} ${fecha(datos.envio)}`]];
+  const ch = chequeoNueva();
+  const listo = nueva.etapa && nueva.archivo && nueva.estr && (nueva.estr !== 'entidad' || nueva.ents.size) && ch.c !== 'crit'
+    && nueva.motivo.trim().length >= 5 && !nueva.creando;
+  box.innerHTML = `<div class="nueva">
+    <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><h4><i class="fas fa-plus"></i> Nueva tarea</h4>
+      <span class="note">Queda aprobada, con las mismas reglas que las propuestas: se mide, se carga y avisa igual.</span></div>
+    <div class="paso"><span class="t">1 · ETAPA</span><div class="chips">${datos.etapas.map(([e]) => e).filter(e => datos.banco[e]).map(e => chipN('etapa', e, E[e])).join('')}</div></div>
+    <div class="paso"><span class="t">2 · OPERACIÓN</span><div class="chips">${archivos().map(a => chipN('archivo', a, a)).join('')}</div></div>
+    <div class="paso"><span class="t">3 · ESTRATEGIA · banco del equipo para esta etapa</span>${estrs}</div>
+    ${ents}
+    <div class="paso"><span class="t">4 · CANAL</span><div class="chips">${canales}</div></div>
+    <div class="paso"><span class="t">5 · DÍA, FRANJA Y TAMAÑO</span><div class="campos">
+      <div class="chips">${fechas.map(([v, t]) => chipN('fecha', v, t)).join('')}</div>
+      <div class="chips">${chipN('franja', 'AM', FRANJA.AM)}${chipN('franja', 'PM', FRANJA.PM)}</div>
+      <label class="c">Registros<input type="number" min="1" id="n-registros" value="${esc(nueva.registros)}"></label>
+      <label class="c">Teléfono a marcar<select class="tel" id="n-tel">${datos.telefonos.map(([k, v]) => `<option value="${k}" ${nueva.telefono === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+    </div></div>
+    <div class="chequeo ${ch.c}" id="n-chequeo">${esc(ch.t)}</div>
+    <label class="c">Motivo (obligatorio: queda guardado con la tarea)<textarea id="n-motivo" maxlength="300" placeholder="Ej.: Comercial pidió apoyo en Banco de Bogotá esta tarde">${esc(nueva.motivo)}</textarea></label>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button type="button" class="btn btn-link btn-sm" id="n-cancelar">Cancelar</button>
+      <button type="button" class="btn btn-primary btn-sm" id="n-crear" ${listo ? '' : 'disabled'}>${nueva.creando ? '<i class="fas fa-spinner fa-spin"></i> Armando la base…' : 'Crear tarea'}</button>
+    </div></div>`;
+
+  box.querySelectorAll('[data-n]').forEach(b => b.addEventListener('click', () => {
+    const campo = b.dataset.n, antes = nueva[campo];
+    nueva[campo] = b.dataset.v;
+    if (campo === 'etapa' || campo === 'archivo') {
+      if (campo === 'etapa') { nueva.estr = ''; nueva.ents = new Set(); }
+      if (antes !== b.dataset.v) leerBaseNueva();
+    }
+    if (campo === 'fecha') nueva.franja = nueva.fecha === datos.hoy ? 'PM' : 'AM';
+    if (campo === 'canal') nueva.registros = { Predictivo: 2500, SMS: 25000, Audio: 10000 }[nueva.canal];
+    pintarNueva();
+  }));
+  box.querySelectorAll('[data-estr]').forEach(b => b.addEventListener('click', () => {
+    nueva.estr = b.dataset.estr;
+    if (nueva.estr === 'calentar' && nueva.canal === 'Predictivo') { nueva.canal = 'SMS'; nueva.registros = 25000; }
+    if (nueva.etapa === 'recaudo' && nueva.canal === 'Predictivo') { nueva.canal = 'SMS'; nueva.registros = 25000; }
+    pintarNueva();
+  }));
+  box.querySelectorAll('[data-ent]').forEach(b => b.addEventListener('click', () => {
+    nueva.ents.has(b.dataset.ent) ? nueva.ents.delete(b.dataset.ent) : nueva.ents.add(b.dataset.ent);
+    pintarNueva();
+  }));
+  // Registros y motivo no repintan todo (se perdería el cursor): solo el chequeo y el botón.
+  const refrescarChequeo = () => {
+    const c = chequeoNueva(), boton = $('n-crear');
+    $('n-chequeo').className = 'chequeo ' + c.c; $('n-chequeo').textContent = c.t;
+    boton.disabled = !(nueva.etapa && nueva.archivo && nueva.estr && (nueva.estr !== 'entidad' || nueva.ents.size)
+      && c.c !== 'crit' && nueva.motivo.trim().length >= 5 && !nueva.creando);
+  };
+  $('n-registros').addEventListener('input', e => { nueva.registros = e.target.value; refrescarChequeo(); });
+  $('n-motivo').addEventListener('input', e => { nueva.motivo = e.target.value; refrescarChequeo(); });
+  $('n-tel').addEventListener('change', e => { nueva.telefono = e.target.value; });
+  $('n-cancelar').addEventListener('click', () => { nueva = { abierta: false }; pintar(); });
+  $('n-crear').addEventListener('click', crearTarea);
+}
+
+async function crearTarea() {
+  nueva.creando = true;
+  pintarNueva();
+  try {
+    const d = await enviar('/api/ciclo/crear', { archivo: nueva.archivo, etapa: nueva.etapa, estrategia: nueva.estr,
+      entidades: [...nueva.ents], canal: nueva.canal, fecha: nueva.fecha, franja: nueva.franja,
+      registros: Number(nueva.registros), telefono: nueva.telefono, motivo: nueva.motivo });
+    const t = d.tarea;
+    window.showToast?.(`Tarea creada: ${t.nombre} · ${nf(t.registros)} registros${t.registros < d.pedidos ? ` (pediste ${nf(d.pedidos)}: no había más libres)` : ''}`, 'success');
+    nueva = { abierta: false };
+    await iniciar(false, true);
+  } catch (e) {
+    window.showToast?.(e.message, 'error');
+    nueva.creando = false;
+    pintarNueva();
+  }
 }
 
 async function guardarAjustes() {

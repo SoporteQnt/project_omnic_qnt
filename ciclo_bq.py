@@ -40,6 +40,7 @@ ESQUEMA_TAREAS = [
     T("archivo", "STRING"), T("grupo", "STRING"), T("etapas", "STRING"), T("estrategia", "STRING"),
     T("canal", "STRING"), T("telefono", "STRING"), T("registros", "INT64"), T("estado", "STRING"),
     T("cancelada", "DATETIME"), T("cancelada_por", "STRING"),
+    T("origen", "STRING"), T("motivo", "STRING"),   # origen: propuesta | manual (Nueva tarea, con su motivo)
 ]
 ESQUEMA_CLIENTES = [
     T("tarea_id", "STRING", "REQUIRED"), T("fecha_envio", "DATE", "REQUIRED"), T("franja", "STRING"),
@@ -127,6 +128,8 @@ def _fila_tarea(r) -> dict:
     d["registros"] = int(d.get("registros") or 0)
     d["franja"] = d.get("franja") or "AM"
     d["telefono"] = d.get("telefono") or "recomendado"
+    d["origen"] = d.get("origen") or "propuesta"
+    d["motivo"] = d.get("motivo") or ""
     return d
 
 
@@ -363,7 +366,7 @@ def guardar(client, nuevas: list, bases: dict) -> list:
     for n in nuevas:
         df = bases[n["propuesta_id"]]
         tid = uuid.uuid4().hex
-        filas_t.append({**n, "id": tid, "creada": ahora, "etapas": ",".join(n["etapas"]), "registros": len(df),
+        filas_t.append({"origen": "propuesta", "motivo": "", **n, "id": tid, "creada": ahora, "etapas": ",".join(n["etapas"]), "registros": len(df),
                         "estado": "aprobada", "cancelada": None, "cancelada_por": None})
         partes.append(df.astype(str).assign(tarea_id=tid, fecha_envio=n["fecha_envio"], franja=n["franja"],
                                             archivo=n["archivo"], orden=range(1, len(df) + 1)))
