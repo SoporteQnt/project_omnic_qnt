@@ -410,11 +410,20 @@
   }
 
   // ---------- Resumen ----------
+  // Se compara con los mismos días del mes anterior (así coinciden los cierres de mes, cuando se concentran
+  // los pagos). Sus acuerdos y pagos se cuentan con el mismo plazo para cerrar que ha tenido este periodo
+  // (inbound.igualar_plazo). Con un solo día, acuerdos y pagos no se comparan: un día cerca del cierre de
+  // mes y con pagos que aún no llegan (hasta 2 días de atraso) engaña (jtortiz 29/10/2026).
+  const CON_PLAZO = ['cli_acuerdo', 'pct_acuerdo', 'valor_acuerdos', 'cli_pago', 'valor_pagos'];
   function variacion(clave, mejorMayor) {
     const v = (datos.variacion || {})[clave];
+    const plazo = CON_PLAZO.includes(clave) && datos.kpis.llamadas_en_curso;
+    if (CON_PLAZO.includes(clave) && datos.un_dia)
+      return `<div class="ib-var igual" title="Los pagos se concentran a fin de mes y llegan a SalesForce hasta 2 días después: un solo día contra otro no dice si va bien o mal">Un solo día no se compara · mira varios días</div>`;
     if (!v || v.relativa === null) return v ? `<div class="ib-var igual">Mes anterior: ${fmt(v.anterior)}</div>` : '';
     const sube = v.relativa > 0, clase = v.relativa === 0 ? 'igual' : (sube === mejorMayor ? 'bien' : 'mal');
-    return `<div class="ib-var ${clase}" title="Mismos días del mes anterior (${datos.anterior_desde} a ${datos.anterior_hasta})">`
+    return `<div class="ib-var ${clase}" title="Mismos días del mes anterior (${fecha(datos.anterior_desde)} a ${fecha(datos.anterior_hasta)})${plazo
+        ? '; sus acuerdos y pagos se cuentan con el mismo plazo para cerrar que ha tenido este periodo' : ''}">`
       + `${sube ? '▲' : '▼'} ${Math.abs(Math.round(v.relativa))} % vs. mes anterior</div>`;
   }
   function tile(id, etiqueta, valor, sub, clave, mejorMayor, nivel, tono, icono) {
