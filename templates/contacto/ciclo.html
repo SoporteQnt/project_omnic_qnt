@@ -235,9 +235,13 @@ async function iniciar(refrescar = false, silencioso = false) {
   medir(refrescar);
 }
 
-// Evaluación de las tareas en medición (consulta aparte, ~10 s): se pinta cuando llega.
-let evaluacion = null, tablero = null, minMarcados = 300, enCurso = [];
+// Evaluación de las tareas en medición (consulta aparte, ~10 s): se pinta cuando llega y, con la página
+// abierta, se vuelve a leer cada 5 min (antes se leía una sola vez: una campaña que arrancó a las 7:00 seguía
+// en 0 marcados toda la mañana porque BigQuery aún no la traía cuando se abrió la página).
+let evaluacion = null, tablero = null, minMarcados = 300, enCurso = [], relojMedir = null;
 async function medir(refrescar = false) {
+  clearTimeout(relojMedir);
+  relojMedir = setTimeout(() => medir(), 300000);
   try {
     const d = await cargar('/api/ciclo/evaluacion', {}, refrescar);
     evaluacion = d.tareas; tablero = d.tablero || {}; minMarcados = d.min_marcados || minMarcados; enCurso = d.en_curso || [];
@@ -750,7 +754,9 @@ function pintar() {
         ${cifra(nf(m.acuerdos || 0), 'acuerdos', CT.moneyM(m.valor || 0) + ` · meta ≈ ${nf((m.contactados || 0) * meta / 100, 1)}`)}
         ${cifra(nf(m.pagaron || 0), m.qnt ? 'clientes con recaudo' : 'pagaron', CT.moneyM(m.recaudo || 0) + ' de recaudo')}</div>
         <p class="note">${m.qnt ? 'Lo que hizo la campaña vinculada, con todos sus registros y las reglas de la cifra QNT (Inicio y comité): cada contacto va a la campaña que llamó al cliente por última vez antes de la gestión; acuerdos del comité (valor = cuota 1) en los 7 días siguientes; recaudo de reporteMes en los 30 días.'
-          : m.campana ? 'Lo que hizo la campaña vinculada, con todos sus registros.' : 'Sin campaña vinculada: clientes de la tarea encontrados en el marcador. Vincula el ID para medir la campaña completa.'}</p></div>`;
+          : m.campana ? 'Lo que hizo la campaña vinculada, con todos sus registros.'
+          : le.length ? `Campaña vinculada (ID ${le.map(c => esc(c.campana_id)).join(', ')}), pero BigQuery todavía no trae sus llamadas: llegan con 15–30 min de atraso y la página se actualiza cada 5 min.${avanceEstaq(x) ? ` En EstaQ ya va en ${nf(avanceEstaq(x)[0])} de ${nf(avanceEstaq(x)[1])} marcados.` : ''}`
+          : 'Sin campaña vinculada: clientes de la tarea encontrados en el marcador. Vincula el ID para medir la campaña completa.'}</p></div>`;
     const av = avanceEstaq(x), est = estadoEstaq(x);
     const carga = modal.vista === 'carga' ? `<div class="bloque"><h5>Campaña de EstaQ</h5>
         ${av || est ? `<p>${est ? `<b>${esc(est)}</b> · ` : ''}${av ? `${nf(av[0])} de ${nf(av[1])} registros marcados en EstaQ` : ''}</p>` : ''}
@@ -848,7 +854,7 @@ function pintar() {
   $('b-marcadas')?.addEventListener('click', () => aprobar([...marcadas]));
   $('b-limpiar')?.addEventListener('click', () => { marcadas.clear(); pintar(); });
   pintarBarra();
-  if (tab === 'carga') leerEstados(diasCal);
+  if (tab === 'carga' || tab === 'banco') leerEstados(diasCal);
   if (tab === 'banco') {
     const caja = $('res-op');
     if (caja && window.FiltroOperacion) {
@@ -896,7 +902,7 @@ async function leerEstados(diasCal) {
     estados = { ...estados, ...(d.estados || {}) }; estadosAviso = d.aviso || d.error || '';
   } catch (e) { estadosAviso = 'No se pudo leer el estado en EstaQ.'; }
   estadosCargando = false; estadosHora = Date.now();
-  if (tab === 'carga') pintar();
+  if (tab === 'carga' || tab === 'banco') pintar();
 }
 
 function pintarBarra() {
