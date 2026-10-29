@@ -467,16 +467,22 @@ def marcas(A):
     return M
 
 
+def _seleccion(A, grupo="", operador=""):
+    """Acuerdos de la operación / operador elegidos (sin filtro = todos menos rebancarización)."""
+    sel = A[A.grupo == REBANCA] if grupo == REBANCA else A[A.grupo != REBANCA]
+    if grupo and grupo != REBANCA:
+        sel = sel[sel.grupo == grupo]
+    if operador:
+        sel = sel[sel.operador == operador]
+    return sel
+
+
 def totales(A, hoy: date, grupo="", operador="", activos=None) -> dict:
     """Totales por mes, mejor mes y mes actual vs anterior al mismo día hábil.
     activos = operadores que hay hoy en la intradía: los demás van aparte (su base
     pasó a otro operador y no se pueden comparar contra el mes anterior)."""
     con_op = A[A.grupo != REBANCA]
-    sel = A[A.grupo == REBANCA] if grupo == REBANCA else con_op
-    if grupo and grupo != REBANCA:
-        sel = sel[sel.grupo == grupo]
-    if operador:
-        sel = sel[sel.operador == operador]
+    sel = _seleccion(A, grupo, operador)
     ultimo = max(A.fecha) if len(A) else hoy
     mes = ct.mes_de(ultimo)
     ant = ct.mes_anterior(mes)
@@ -563,6 +569,195 @@ def canales(A, meses=None, grupo="", operador="") -> dict:
         "cruce": {"sms_telefono": int((x.sms_tel_n7 > 0).sum()), "sms_cliente": int((x.sms_n7 > 0).sum()),
                   "email_correo": int((x.email_correo_n7 > 0).sum()), "email_cliente": int((x.email_n7 > 0).sum())},
     }
+
+
+# Días de la semana del filtro de "Por hora" (weekday de Python: lunes = 0).
+DIAS_FILTRO = {"": None, "semana": (0, 1, 2, 3, 4), "sabado": (5,)}
+# Franjas de la página (las mismas de Estrategias, con las horas de los extremos).
+FRANJAS_HORA = (("AM (antes de 12 h)", 0, 11), ("Almuerzo (12 a 13 h)", 12, 13), ("PM (desde 14 h)", 14, 23))
+
+
+def horas_locales(ts):
+    """Hora de Colombia (0-23) de cada acuerdo; NaN si no trae hora."""
+    import pandas as pd
+    return pd.to_datetime(ts, utc=True, errors="coerce").dt.tz_convert(TZ).dt.hour
+
+
+def _periodos(ultimo: date, mes_sel: str):
+    """(mes, hasta, mes anterior, mismo día hábil del anterior o None si el mes ya cerró)."""
+    mes_vivo = ct.mes_de(ultimo)
+    mes = mes_sel if mes_sel and mes_sel <= mes_vivo else mes_vivo
+    hasta = min(ct.fin_mes(mes), ultimo)
+    ant = ct.mes_anterior(mes)
+    mismo = None
+    if hasta < ct.fin_mes(mes):  # mes en curso: el anterior se corta al mismo día hábil
+        hab_ant = ct.dias_habiles(ant)
+        k = ct.posicion_habil(ct.dias_habiles(mes), hasta)
+        mismo = hab_ant[min(k, len(hab_ant)) - 1] if k else None
+    return mes, hasta, ant, mismo
+
+
+def _semana(fechas, pesos=None) -> list:
+    """Suma (o cuenta) por día de la semana, lunes = 0 … domingo = 6."""
+    salida = [0] * 7
+    for i, f in enumerate(fechas):
+        salida[f.weekday()] += pesos[i] if pesos is not None else 1
+    return salida
+
+
+def _dias_semana(m: str, fin: date, dias) -> list:
+    """Días hábiles del mes hasta 'fin' por día de la semana (para promediar)."""
+    return _semana([d for d in ct.dias_habiles(m) if d <= fin and (not dias or d.weekday() in dias)])
+
+
+def _cortes(mes, hasta, ant, mismo, mejor) -> list:
+    """(clave, mes, hasta) de las series que se comparan."""
+    c = [("actual", mes, hasta)]
+    if mismo:
+        c.append(("anterior_mismo", ant, mismo))
+    c.append(("anterior", ant, ct.fin_mes(ant)))
+    if mejor and mejor not in (mes, ant):
+        c.append(("mejor", mejor, ct.fin_mes(mejor)))
+    return c
+
+
+def por_hora(A, hoy: date, grupo="", operador="", mes_sel="", dia="") -> dict:
+    """Acuerdos por hora del día (hora de CreatedDate en Colombia) y por día de la
+    semana: el mes elegido (o el actual) contra el mes anterior (al mismo día hábil
+    y completo) y el mejor mes cerrado del año, más el mapa operación (u operador)
+    × hora y × día de la semana del mes. dia = "" (todos), "semana" (lunes a
+    viernes) o "sabado"."""
+    sel = _seleccion(A, grupo, operador).copy()
+    sel["hora"] = horas_locales(sel.ts)
+    ultimo = max(A.fecha) if len(A) else hoy
+    # El mejor mes es el de la operación / operador con todos los días (como en Resumen).
+    cerrados = sel[sel.mes < ct.mes_de(ultimo)].groupby("mes").size()
+    mejor = cerrados.idxmax() if len(cerrados) else None
+    dias = DIAS_FILTRO.get(dia)
+    if dias:
+        sel = sel[sel.fecha.map(lambda f: f.weekday() in dias)]
+    mes, hasta, ant, mismo = _periodos(ultimo, mes_sel)
+
+    def serie(clave, m, fin):
+        x = sel[(sel.fecha >= ct.inicio_mes(m)) & (sel.fecha <= fin)]
+        h = x.hora.dropna().astype(int).value_counts()
+        horas = [int(h.get(i, 0)) for i in range(24)]
+        con_hora = sum(horas)
+        dia_hora = [[0] * 24 for _ in range(7)]
+        for f, hr in zip(x.fecha, x.hora):
+            if hr == hr:  # sin NaN
+                dia_hora[f.weekday()][int(hr)] += 1
+        dsem = _dias_semana(m, fin, dias)
+        return {"clave": clave, "mes": m, "hasta": fin.isoformat(),
+                "dias": sum(dsem), "dias_semana": dsem, "acuerdos": int(len(x)), "sin_hora": int(len(x)) - con_hora,
+                "horas": horas, "pico": max(range(24), key=lambda i: horas[i]) if con_hora else None,
+                "por_dia": _semana(list(x.fecha)), "dia_hora": dia_hora,
+                "franjas": [{"franja": f, "pct": round(sum(horas[a:b + 1]) / con_hora, 4) if con_hora else None}
+                            for f, a, b in FRANJAS_HORA]}
+
+    series = [serie(*c) for c in _cortes(mes, hasta, ant, mismo, mejor)]
+    for x in series:  # el mes elegido o el anterior pueden ser el mejor
+        x["es_mejor"] = x["mes"] == mejor and x["clave"] != "anterior_mismo"
+
+    # Mapa del mes: filas = operaciones (u operadores si se eligió una operación)
+    x = sel[(sel.fecha >= ct.inicio_mes(mes)) & (sel.fecha <= hasta)]
+    x_ant = sel[(sel.fecha >= ct.inicio_mes(ant)) & (sel.fecha <= (mismo or ct.fin_mes(ant)))]
+    col = "operador" if grupo else "grupo"
+
+    def fila_mapa(c, v, y):
+        con_hora = y[y.hora.notna()]
+        h = con_hora.hora.astype(int).value_counts()
+        horas = [int(h.get(i, 0)) for i in range(24)]
+        f = {"nombre": v, "grupo": y.grupo.iloc[0], "horas": horas, "dias": _semana(list(y.fecha)),
+             "total": int(len(y)), "anterior": int((x_ant[c] == v).sum()),
+             "pico": max(range(24), key=lambda i: horas[i]) if len(con_hora) else None}
+        f["var"] = _var(f["total"], f["anterior"])
+        return f
+
+    filas = []
+    for v, y in x.groupby(col):
+        f = fila_mapa(col, v, y)
+        if col == "grupo":  # cada operación trae sus operadores (la página los despliega debajo)
+            f["operadores"] = sorted((fila_mapa("operador", o, z) for o, z in y.groupby("operador")),
+                                     key=lambda o: -o["total"])
+        filas.append(f)
+    filas.sort(key=lambda f: -f["total"])
+    usadas = [i for i in range(24) if any(s["horas"][i] for s in series)]
+    return {"mes": mes, "mes_anterior": ant, "mejor_mes": mejor, "hasta": hasta.isoformat(),
+            "mismo_dia_anterior": mismo.isoformat() if mismo else None, "dia": dia,
+            "series": series, "mapa": filas, "mapa_por": col,
+            "hora_min": min(usadas) if usadas else 7, "hora_max": max(usadas) if usadas else 19}
+
+
+# Recaudo por día de la semana: Recaudo_Dias_Habiles_2 (el mismo de Performance) solo
+# trae el día del pago, no la hora.
+def recaudo_anio(client, hoy: date):
+    """Filas (f, g, o, v) del recaudo del año (10 minutos en memoria)."""
+    sql = ct.sql_kpis_por_fecha(date(hoy.year, 1, 1), date(hoy.year + 1, 1, 1))["recaudo"]
+    return ct._guardado(("acuerdos_recaudo", hoy), ct.TTL_VIVO, lambda: ct._filas(client, sql))
+
+
+def recaudo_por_dia(R, hoy: date, grupo="", operador="", mes_sel="", dia="") -> dict:
+    """Recaudo por día de la semana del mes elegido (o el actual) contra el mes
+    anterior (al mismo día hábil y completo) y el mejor mes cerrado del año, más
+    operación (u operador) × día de la semana. R = filas de recaudo_anio."""
+    if grupo == REBANCA:
+        return {"sin_datos": "Rebancarización no tiene recaudo por operación."}
+    filas_r = []
+    for r in R or []:
+        try:
+            f = date.fromisoformat(str(r["f"])[:10])
+        except ValueError:
+            continue
+        filas_r.append({"fecha": f, "mes": ct.mes_de(f), "grupo": r["g"], "operador": r["o"] or "", "v": float(r["v"] or 0)})
+    sel = [r for r in filas_r if (not grupo or r["grupo"] == grupo) and (not operador or r["operador"] == operador)]
+    if not filas_r:
+        return {"sin_datos": "Sin datos de recaudo."}
+    ultimo = max(r["fecha"] for r in filas_r)
+    por_mes = {}
+    for r in sel:
+        if r["mes"] < ct.mes_de(ultimo):
+            por_mes[r["mes"]] = por_mes.get(r["mes"], 0) + r["v"]
+    mejor = max(por_mes, key=por_mes.get) if por_mes else None
+    dias = DIAS_FILTRO.get(dia)
+    if dias:
+        sel = [r for r in sel if r["fecha"].weekday() in dias]
+    mes, hasta, ant, mismo = _periodos(ultimo, mes_sel)
+    en = lambda m, fin: [r for r in sel if ct.inicio_mes(m) <= r["fecha"] <= fin]
+
+    series = []
+    for clave, m, fin in _cortes(mes, hasta, ant, mismo, mejor):
+        x = en(m, fin)
+        dsem = _dias_semana(m, fin, dias)
+        series.append({"clave": clave, "mes": m, "hasta": fin.isoformat(), "dias": sum(dsem), "dias_semana": dsem,
+                       "recaudo": round(sum(r["v"] for r in x)), "es_mejor": m == mejor and clave != "anterior_mismo",
+                       "por_dia": [round(v) for v in _semana([r["fecha"] for r in x], [r["v"] for r in x])]})
+    x, x_ant = en(mes, hasta), en(ant, mismo or ct.fin_mes(ant))
+    col = "operador" if grupo else "grupo"
+
+    def fila(c, v, y):
+        f = {"nombre": v, "grupo": y[0]["grupo"], "dias": [round(d) for d in _semana([r["fecha"] for r in y], [r["v"] for r in y])],
+             "total": round(sum(r["v"] for r in y)), "anterior": round(sum(r["v"] for r in x_ant if r[c] == v))}
+        f["var"] = _var(f["total"], f["anterior"])
+        return f
+
+    def agrupar(filas, c):
+        g = {}
+        for r in filas:
+            g.setdefault(r[c], []).append(r)
+        return g
+
+    mapa = []
+    for v, y in agrupar(x, col).items():
+        f = fila(col, v, y)
+        if col == "grupo":
+            f["operadores"] = sorted((fila("operador", o, z) for o, z in agrupar(y, "operador").items()),
+                                     key=lambda o: -o["total"])
+        mapa.append(f)
+    mapa.sort(key=lambda f: -f["total"])
+    return {"mes": mes, "mes_anterior": ant, "mejor_mes": mejor, "hasta": hasta.isoformat(),
+            "mismo_dia_anterior": mismo.isoformat() if mismo else None, "ultimo_dia": ultimo.isoformat(),
+            "series": series, "mapa": mapa, "mapa_por": col}
 
 
 def _sin_asesor(F):
@@ -661,17 +856,17 @@ def _py(v):
     return v
 
 
-def datos(A, F, O, hoy: date, mes_sel="", grupo="", operador="") -> dict:
+def datos(A, F, O, hoy: date, mes_sel="", grupo="", operador="", dia="") -> dict:
     """Lo que pinta la página (guardado en memoria hasta la próxima actualización)."""
-    clave = (hoy, mes_sel, grupo, operador)
+    clave = (hoy, mes_sel, grupo, operador, dia)
     if clave not in _cache["datos"] or _cache.get("A") is not A:
         if _cache.get("A") is not A:
             _cache["datos"] = {}
-        _cache["datos"][clave] = _py(_datos(A, F, O, hoy, mes_sel, grupo, operador))
+        _cache["datos"][clave] = _py(_datos(A, F, O, hoy, mes_sel, grupo, operador, dia))
     return _cache["datos"][clave]
 
 
-def _datos(A, F, O, hoy: date, mes_sel="", grupo="", operador="") -> dict:
+def _datos(A, F, O, hoy: date, mes_sel="", grupo="", operador="", dia="") -> dict:
     """mes_sel = "" (año; en flujos, meses cerrados) o AAAA-MM. Canales y flujos van por
     operación: un bloque por grupo (o solo el grupo elegido)."""
     meses = sorted(A.mes.unique().tolist())
@@ -697,4 +892,5 @@ def _datos(A, F, O, hoy: date, mes_sel="", grupo="", operador="") -> dict:
         "canales_total": canales(A, m_canales, "", "") if not grupo else None,
         "flujos": {g: flujos(F, m_flujos, g, operador) for g in grupos_bloque if g != REBANCA},
         "orden_grupos": grupos_bloque, "periodo_flujos": m_flujos,
+        "por_hora": por_hora(A, hoy, grupo, operador, mes_sel, dia),
     }
