@@ -1228,6 +1228,37 @@ def logueados_sin_gestion(d: dict, campanas: dict, pausas: dict = None, colas: d
             d["total"]["sin_operacion"] += 1
 
 
+def a_la_tabla(d: dict) -> None:
+    """Quien tiene usuario de SalesForce y está logueado en una campaña de una operación
+    (JURIDICO, RBK…) pero aún no tiene gestiones en estas fechas va a la tabla de agentes
+    con 0 gestiones ("En EstaQ, sin gestiones aún"; jtortiz 29/10/2026: a primera hora del
+    día salían en tablas aparte aunque tienen operación). Sus cifras de la tarjeta Agentes
+    ya contaban (logueados_sin_gestion): aquí solo cambia dónde se muestran. Abajo quedan
+    De Valoro, MORACERO, Capacitación, OTROS y los que no se pudieron ubicar."""
+    E = d["estaq"]
+    ops = {o["grupo"] for o in d["operaciones"]}
+    quedan, movidos = [], []
+    for x in E["sin_gestion"]:
+        (movidos if x.get("id_sf") and x.get("seccion") in ops else quedan).append(x)
+    E["sin_gestion"], E["en_tabla_sin_gestion"] = quedan, [x["usuario"] for x in movidos]
+    for x in movidos:
+        estaq = {k: v for k, v in x.items() if k not in (
+            "id_sf", "nombre_sf", "nombre_estaq", "activo_sf", "ultima_gestion", "campana", "pausas", "grupo", "seccion",
+            "campana_logueo", "colas")}
+        nombre = x.get("nombre_sf") or x["usuario"]
+        E["usuario_agente"][x["usuario"]] = nombre
+        d["agentes"].append({
+            "nombre": nombre, "ids": [x["id_sf"]], "satelite": "", "grupo": x["seccion"], "automatico": False,
+            "elegible": {}, **{k: 0 for k in _CIFRAS}, "horas": 0, "ultima": x.get("ultima_gestion"),
+            "min_sin_actividad": None, "activo_ahora": False, "sin_gestion_aun": True,
+            "ventas_contacto": None, "contactos_hora": None, "min_hablados": 0, "min_hora": None, "pct_cortas": None,
+            "registro": None, "vs_mejor": {"contactos_hora": None, "ventas_contacto": None},
+            "nivel": {"contactos_hora": "", "ventas_contacto": ""}, "indice": None, "nivel_general": None,
+            "estaq": estaq, "contactos_hora_conectada": None, "ops": [],
+            "campana_logueo": x.get("campana_logueo"), "colas": x.get("colas") or [],
+        })
+
+
 def texto_conexion(d: dict) -> None:
     """La tarjeta "Conexión" de la Conclusión se arma antes de saber la sección de cada
     usuario (logueados_sin_gestion): aquí se reescribe su detalle con los nombres de las
@@ -1238,6 +1269,8 @@ def texto_conexion(d: dict) -> None:
         return
     E = d["estaq"]
     cuenta = Counter()
+    if E.get("en_tabla_sin_gestion"):
+        cuenta["en la tabla, sin gestiones aún"] = len(E["en_tabla_sin_gestion"])
     for k, xs in (("Con operadores excluidos", E["con_excluidos"]), ("Sin gestión", E["sin_gestion"]),
                   ("Sin cruzar", E["sin_cruce"])):
         for x in xs:
@@ -1247,7 +1280,9 @@ def texto_conexion(d: dict) -> None:
     orden = ["De Valoro", "MORACERO", "Capacitación", "OTROS"]
     partes = sorted(cuenta.items(), key=lambda kv: (orden.index(kv[0]) if kv[0] in orden else len(orden), kv[0]))
     card["texto"] = card["texto"].split(" que no quedan en ningún resultado de SalesForce")[0] +         " que no quedan en ningún resultado de SalesForce (" + ", ".join(f"{n} {k}" for k, n in partes) + ")."
-    card["que_hacer"] = "Revisar las tablas debajo de la tabla Agentes: " + ", ".join(k for k, _ in partes) + "."
+    abajo = [k for k, _ in partes if k != "en la tabla, sin gestiones aún"]
+    card["que_hacer"] = ("Revisar las tablas debajo de la tabla Agentes: " + ", ".join(abajo) + "." if abajo
+                         else "Revisar en la tabla a quienes dicen «En EstaQ, sin gestiones aún».")
 
 
 def origen_agentes(d: dict, campanas: dict, colas: dict) -> None:
@@ -1297,6 +1332,7 @@ def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) ->
     colas = fotos["usuarios"]
     logueados_sin_gestion(d, campanas, pausas, colas)
     origen_agentes(d, campanas, colas)
+    a_la_tabla(d)
     texto_conexion(d)
     d["estaq"]["colas"] = {"dias_con_foto": len(fotos["dias"]), "dias": (hasta_excl - desde).days, "leido": fotos["leido"]}
     # Hora de la lectura de BigQuery (puede ser de hace unos minutos: se actualiza por detrás).

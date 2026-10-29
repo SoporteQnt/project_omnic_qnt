@@ -350,6 +350,8 @@ function vsMejor(f, nivel) {
 }
 
 function estadoActividad(a) {
+  // Logueado en EstaQ en una campaña de su operación, sin gestiones todavía en estas fechas.
+  if (a.sin_gestion_aun) return `<span title="Tiene usuario de SalesForce y turno en EstaQ, pero aún no registra gestiones en estas fechas${a.ultima ? '; última gestión del año: ' + esc(a.ultima) : ''}"><span class="punto off"></span>En EstaQ, sin gestiones aún</span>`;
   if (periodo !== 'hoy' || a.min_sin_actividad == null) return a.ultima ? `<span class="note">${esc(a.ultima.slice(5).replace('-', '/'))}</span>` : '–';
   const on = a.activo_ahora;
   return `<span title="Última actividad ${esc(a.ultima || '')}"><span class="punto ${on ? 'on' : 'off'}"></span>${on ? 'Activo' : 'Hace ' + nf(a.min_sin_actividad) + ' min'}</span>`;
