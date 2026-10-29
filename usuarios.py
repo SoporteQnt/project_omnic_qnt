@@ -87,6 +87,7 @@ ESCRITURAS_LECTORES = {
     "/api/acuerdos/actualizar",          # Acuerdos: recalcular sus tablas de BigQuery (cada 30 min como mucho)
     "/api/ciclo/vincular",               # Ciclo: quien cargó la tarea en EstaQ pone el ID de la campaña (solo lee EstaQ)
     "/api/ciclo/desvincular",
+    "/api/agentes/leer-estaq",           # Agentes: botón "Actualizar EstaQ" (solo lee EstaQ, espera la sesión única)
 }
 # Seguimiento tareas: subir y manejar sus bases (no el correo de prueba del informe).
 PREFIJOS_ESCRITURAS_LECTORES = ("/api/contacto/seguimiento",)

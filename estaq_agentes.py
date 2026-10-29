@@ -247,13 +247,15 @@ def descargar(desde: date, hasta: date, hoy: date = None, cliente=None, log=prin
     return leidos
 
 
-def actualizar_hoy(hoy: date, log=print) -> bool:
+def actualizar_hoy(hoy: date, log=print, espera: float = 0) -> bool:
     """Relee el informe de hoy y la foto en vivo (job del aplicativo cada 2 min
     en horario), con la misma sesión. Si otra parte del aplicativo está usando
     EstaQ (carga, avisos, En vivo) se salta el turno: EstaQ deja una sola sesión
     por usuario."""
     from services.estaq_service import EstaqClient, SESION_UNICA
-    if not SESION_UNICA.acquire(blocking=False):
+    # espera > 0 (botón "Actualizar EstaQ"): espera esos segundos a que se desocupe la sesión
+    # única en vez de saltar el turno; nunca corta una carga, la espera.
+    if not (SESION_UNICA.acquire(timeout=espera) if espera else SESION_UNICA.acquire(blocking=False)):
         return False
     try:
         cliente = EstaqClient()
