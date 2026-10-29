@@ -10,6 +10,9 @@ mida ahí mismo contra el intradía y las gestiones:
                                  ciclo.COLUMNAS); partición por fecha_envio.
   Temporal.Omnic_Ciclo_Ajustes   historial de ajustes: cada cambio es una fila nueva (quién y
                                  cuándo); vale la última por clave.
+  Temporal.Omnic_Ciclo_Listas    clientes de los Excel subidos en Nueva tarea (Base propia), una
+                                 fila por lista × cliente; partición por día con vencimiento de
+                                 LISTAS_DIAS días (la tarea guarda su base en Clientes).
 
 Las filas se suben con load jobs (no streaming) para poder cancelar con UPDATE enseguida.
 La copia de prueba (WOLKVOX_COPIA_PRUEBA=1) usa las mismas tablas con sufijo _Prueba, nunca
@@ -54,6 +57,12 @@ ESQUEMA_CARGAS = [T("tarea_id", "STRING", "REQUIRED"), T("campana_id", "STRING",
                   T("cargado_por", "STRING"), T("origen", "STRING"), T("cuando", "DATETIME"),
                   T("clientes", "INT64"), T("total", "INT64")]
 
+# Base propia de Nueva tarea: los clientes de cada Excel subido (subir_lista). Los ids nunca van como
+# parámetro (40k tardaban 44 s): se suben con un load job y la consulta los lee por lista_id.
+ESQUEMA_LISTAS = [T("lista_id", "STRING", "REQUIRED"), T("Contacto__c", "STRING"), T("subida", "DATETIME"),
+                  T("usuario", "STRING"), T("archivo", "STRING")]
+LISTAS_DIAS = 30
+
 _lock = threading.Lock()
 _memoria = {}
 _listas = set()
@@ -80,7 +89,7 @@ def _ahora() -> datetime:
 def asegurar(client):
     """Crea las tablas si no existen (una vez por arranque)."""
     for nombre, esquema in (("Tareas", ESQUEMA_TAREAS), ("Clientes", ESQUEMA_CLIENTES), ("Ajustes", ESQUEMA_AJUSTES),
-                            ("Cargas", ESQUEMA_CARGAS)):
+                            ("Cargas", ESQUEMA_CARGAS), ("Listas", ESQUEMA_LISTAS)):
         t = tabla(nombre)
         if t in _listas:
             continue
@@ -88,6 +97,9 @@ def asegurar(client):
         if nombre == "Clientes":
             obj.time_partitioning = bigquery.TimePartitioning(field="fecha_envio")
             obj.clustering_fields = ["tarea_id", "Contacto__c"]
+        if nombre == "Listas":
+            obj.time_partitioning = bigquery.TimePartitioning(field="subida", expiration_ms=LISTAS_DIAS * 86400000)
+            obj.clustering_fields = ["lista_id"]
         obj.description = f"Ciclo de clientes de Omnic (ciclo_bq.py): {nombre.lower()}."
         actual = client.create_table(obj, exists_ok=True)
         faltan = [f for f in esquema if f.name not in {c.name for c in actual.schema}]
@@ -699,3 +711,14 @@ def guardar_ajustes(client, cambios: dict, usuario: str):
                        for k, v in cambios.items()])
     _cargar(client, "Ajustes", df, ESQUEMA_AJUSTES)
     _olvidar()
+
+
+def subir_lista(client, ids: list, usuario: str, archivo: str) -> str:
+    """Sube los clientes de un Excel de Nueva tarea a Omnic_Ciclo_Listas y devuelve su lista_id."""
+    asegurar(client)
+    lista = uuid.uuid4().hex
+    ahora = _ahora()
+    df = pd.DataFrame({"lista_id": lista, "Contacto__c": list(ids), "subida": ahora,
+                       "usuario": usuario or "", "archivo": (archivo or "")[:200]})
+    _cargar(client, "Listas", df, ESQUEMA_LISTAS)
+    return lista

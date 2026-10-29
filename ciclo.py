@@ -301,8 +301,8 @@ c AS (
     (DATE(i.Fecha_Ultimo_contacto, '{TZ}') >= @ini AND UPPER(IFNULL(i.Canal_Ult_Contacto, '')) NOT IN ({_lista(WEB)})) AS contacto_mes,
     (IFNULL(i.Recaudo_Mes_Actual, 0) > 0 OR pm.Contacto__c IS NOT NULL) AS pago_mes,
     (am.Contacto__c IS NOT NULL OR SAFE_CAST(SUBSTR(i.Fecha_Acuerdo_de_Pago__c_1, 1, 10) AS DATE) >= @ini) AS acuerdo_mes,
-    (gh.cli IS NOT NULL OR (DATE(i.Fecha_Ultimo_contacto, '{TZ}') = @hoy
-      AND UPPER(IFNULL(i.Canal_Ult_Contacto, '')) NOT IN ({_lista(WEB)}))) AS contacto_hoy,
+    (gh.cli IS NOT NULL OR IFNULL(DATE(i.Fecha_Ultimo_contacto, '{TZ}') = @hoy
+      AND UPPER(IFNULL(i.Canal_Ult_Contacto, '')) NOT IN ({_lista(WEB)}), FALSE)) AS contacto_hoy,
     p.cli IS NOT NULL AS positivo, ph.cli IS NOT NULL AS pos_hoy
   FROM i
   LEFT JOIN ult_acu ua ON ua.Contacto__c = i.Contacto__c
@@ -345,6 +345,8 @@ base AS (
     sin_gest AS f_sing, (saldo > 4000000 AND productos >= 3) AS f_alto,
     IFNULL(ult_f >= DATE_SUB(@ini, INTERVAL 2 MONTH), FALSE) AS f_caido,
     lc IS NOT NULL AS f_contesto, f_lc,
+    -- Filtro propio y Base propia (Excel) los excluyen siempre, también en Recaudo
+    IFNULL(acuerdo_mes, FALSE) AS f_acu_mes, IFNULL(pago_mes, FALSE) AS f_pago_mes,
     (etapa = 'venta' AND (mejor_det LIKE '%RENUENTE%' OR ult_det LIKE '%RENUENTE%'
        OR LOWER(mejor_expl) = 'no interesado')) AS calentar,
     CASE etapa
@@ -761,6 +763,306 @@ CAMPO_BANCO = {"recien": "f_recien", "otras": "f_otras", "pos": "f_pos", "vol": 
 TOPE_MANUAL = {"Predictivo": 5000, "Audio": 100000, "SMS": SMS_MAX}   # más que eso no se arma
 MIN_MOTIVO = 5
 
+# Filtro propio y Base propia (Excel) (jcdelgadillo 29/10/2026): además del banco, una Nueva tarea
+# puede filtrar por cualquier campo del intradía (con los operadores de su tipo) o tomar la lista de
+# clientes de un Excel, de una etapa o de todas (TODAS). Solo 3 filtros fijos (jcdelgadillo
+# 29/10/2026): sin contacto efectivo hoy (si la tarea es de hoy), sin acuerdo del mes y sin pago del
+# mes (también en Recaudo); Renuente / No interesado sí va. La base no se agota: solo sale quien tuvo
+# contacto; a quien se llamó y no contestó se le insiste (un cliente en otra tarea también entra). El
+# teléfono es solo preferencia: en una llamada va primero uno que no se haya marcado ese día (marcador,
+# gestión u otra tarea de llamada de ese día, sql_telefonos_usados); si ya se marcaron todos, se insiste
+# al mejor. El SMS no mira teléfonos usados. Ese cambio de teléfono vale también para las propuestas
+# con Teléfono a marcar = Recomendado o Historia (CAMBIO_TEL): la tarde llama a los no contactados de
+# la mañana a otro número cuando lo tienen.
+CAMBIO_TEL = ("recomendado", "historia")   # opciones que cambian de teléfono si el elegido ya se marcó ese día
+# Los valores del filtro van como parámetros; el campo se valida contra el esquema.
+PROPIAS = {"filtro": ("Filtro propio del intradía", "Cualquier campo del intradía: números con =, >, <…; textos con sus valores."),
+           "excel": ("Base propia (Excel)", "Sube un Excel o CSV con la columna Contacto__c.")}
+TODAS, NOMBRE_TODAS = "todas", "Todas las etapas"
+OPERADORES = {
+    "numero": {"eq": "=", "ne": "≠", "gt": ">", "ge": "≥", "lt": "<", "le": "≤", "entre": "entre", "vacio": "vacío", "no_vacio": "con dato"},
+    "fecha": {"eq": "=", "gt": "después del", "ge": "desde el", "lt": "antes del", "le": "hasta el", "entre": "entre",
+              "vacio": "vacío", "no_vacio": "con dato"},
+    "texto": {"en": "es", "no_en": "no es", "contiene": "contiene", "no_contiene": "no contiene", "empieza": "empieza por",
+              "vacio": "vacío", "no_vacio": "con dato"},
+    "bool": {"si": "sí", "no": "no"},
+}
+TIPO_CAMPO = {"INTEGER": "numero", "INT64": "numero", "FLOAT": "numero", "FLOAT64": "numero", "NUMERIC": "numero",
+              "BIGNUMERIC": "numero", "STRING": "texto", "DATE": "fecha", "DATETIME": "fecha", "TIMESTAMP": "fecha",
+              "BOOLEAN": "bool", "BOOL": "bool"}
+_SQL_OP = {"eq": "=", "ne": "!=", "gt": ">", "ge": ">=", "lt": "<", "le": "<="}
+MAX_CONDICIONES, MAX_VALORES, MAX_EXCEL = 10, 300, 300000
+ORDEN_TODAS = ("venta", "sin_contacto", "recuperacion", "recaudo", "perdidos", "localizacion")   # etapa «todas»: orden de la base
+
+
+def campos_intradia(client) -> list:
+    """[{campo, tipo (numero | fecha | texto | bool), bq}] de las columnas del intradía que se pueden
+    filtrar (sin RECORD ni REPEATED)."""
+    out = []
+    for f in client.get_table(TABLA_INTRADIA).schema:
+        tipo = TIPO_CAMPO.get(f.field_type)
+        if tipo and f.mode != "REPEATED":
+            out.append({"campo": f.name, "tipo": tipo, "bq": f.field_type})
+    return sorted(out, key=lambda c: c["campo"].lower())
+
+
+def _numero(v) -> float:
+    """'4.000.000', '4000000', '2,5' o 2.5 → float (puntos de miles y coma decimal, como se escribe aquí)."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    t = str(v or "").strip().replace(" ", "").replace("$", "")
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"-?\d{1,3}(\.\d{3})+", t):
+        t = t.replace(".", "")
+    try:
+        return float(t)
+    except ValueError:
+        raise ValueError(f"«{v}» no es un número.")
+
+
+def validar_filtros(filtros, campos: list) -> list:
+    """Condiciones del Filtro propio → [{campo, tipo, bq, op, valores}] limpias (todas con Y).
+    Lanza ValueError con el motivo."""
+    por_campo = {c["campo"]: c for c in campos}
+    if not isinstance(filtros, list) or not filtros:
+        raise ValueError("Agrega al menos una condición al filtro.")
+    if len(filtros) > MAX_CONDICIONES:
+        raise ValueError(f"Máximo {MAX_CONDICIONES} condiciones.")
+    out = []
+    for f in filtros:
+        f = f if isinstance(f, dict) else {}
+        c = por_campo.get(str(f.get("campo") or ""))
+        if not c:
+            raise ValueError(f"El campo «{f.get('campo') or ''}» no está en el intradía.")
+        op = str(f.get("op") or "")
+        if op not in OPERADORES[c["tipo"]]:
+            raise ValueError(f"Elige qué condición cumple {c['campo']}.")
+        crudos = f.get("valores")
+        crudos = crudos if isinstance(crudos, list) else [crudos]
+        crudos = [x for x in crudos if x is not None and str(x).strip() != ""]
+        if op in ("vacio", "no_vacio", "si", "no"):
+            valores = []
+        elif c["tipo"] == "numero":
+            valores = [_numero(x) for x in crudos[:2]]
+        elif c["tipo"] == "fecha":
+            try:
+                valores = [date.fromisoformat(str(x).strip()[:10]) for x in crudos[:2]]
+            except ValueError:
+                raise ValueError(f"Fecha no válida en {c['campo']}.")
+        elif op in ("en", "no_en"):
+            valores = list(dict.fromkeys(str(x).strip() for x in crudos))[:MAX_VALORES]
+        else:
+            valores = [str(crudos[0]).strip()[:200]] if crudos else []
+        if op not in ("vacio", "no_vacio", "si", "no") and not valores:
+            raise ValueError(f"Falta el valor de {c['campo']}.")
+        if op == "entre":
+            if len(valores) < 2:
+                raise ValueError(f"Escribe los dos extremos de {c['campo']}.")
+            valores = sorted(valores)
+        out.append({**c, "op": op, "valores": valores})
+    return out
+
+
+def _expr(c: dict, alias: str = "i") -> str:
+    col = f"{alias}.`{c['campo']}`"
+    if c["tipo"] == "numero":
+        return f"SAFE_CAST({col} AS FLOAT64)"
+    if c["tipo"] == "fecha":
+        return {"TIMESTAMP": f"DATE({col}, '{TZ}')", "DATETIME": f"DATE({col})"}.get(c["bq"], col)
+    if c["tipo"] == "texto":
+        return f"UPPER(TRIM({col}))"
+    return col
+
+
+def sql_filtros(filtros: list, pref: str, alias: str = "i") -> tuple:
+    """(condición SQL, parámetros) de unas condiciones ya validadas (todas con Y); los valores van
+    como parámetros @{pref}_{k}_…. En texto, vacío = NULL o ''; «no es» y «no contiene» incluyen
+    los vacíos."""
+    conds, params = [], []
+    for k, f in enumerate(filtros):
+        x, op, nombre = _expr(f, alias), f["op"], f"{pref}_{k}"
+        tipo_bq = {"numero": "FLOAT64", "fecha": "DATE"}.get(f["tipo"], "STRING")
+
+        def par(j, v, nombre=nombre, tipo_bq=tipo_bq):
+            params.append(bigquery.ScalarQueryParameter(f"{nombre}_{j}", tipo_bq, v))
+            return f"@{nombre}_{j}"
+        vacio = f"IFNULL({x}, '') = ''" if f["tipo"] == "texto" else f"{x} IS NULL"
+        if op == "vacio":
+            conds.append(vacio)
+        elif op == "no_vacio":
+            conds.append(f"NOT ({vacio})")
+        elif op in ("si", "no"):
+            conds.append(f"IFNULL({x}, FALSE) = {'TRUE' if op == 'si' else 'FALSE'}")
+        elif op == "entre":
+            conds.append(f"{x} BETWEEN {par(0, f['valores'][0])} AND {par(1, f['valores'][1])}")
+        elif op in _SQL_OP:
+            conds.append(f"{x} {_SQL_OP[op]} {par(0, f['valores'][0])}")
+        elif op in ("en", "no_en"):
+            params.append(bigquery.ArrayQueryParameter(f"{nombre}_v", "STRING", [v.upper() for v in f["valores"]]))
+            conds.append(f"{x} IN UNNEST(@{nombre}_v)" if op == "en" else f"IFNULL({x} NOT IN UNNEST(@{nombre}_v), TRUE)")
+        elif op in ("contiene", "no_contiene"):
+            c = f"STRPOS({x}, UPPER({par(0, f['valores'][0])})) > 0"
+            conds.append(c if op == "contiene" else f"NOT IFNULL({c}, FALSE)")
+        elif op == "empieza":
+            conds.append(f"IFNULL(STARTS_WITH({x}, UPPER({par(0, f['valores'][0])})), FALSE)")
+    return "(" + " AND ".join(conds or ["TRUE"]) + ")", params
+
+
+def _valor_texto(f: dict, v) -> str:
+    if f["tipo"] == "numero":
+        t = f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        return t[:-3] if t.endswith(",00") else t
+    if f["tipo"] == "fecha":
+        return v.strftime("%d/%m/%Y")
+    return str(v)
+
+
+def describir_filtros(filtros: list) -> str:
+    """'Saldo_Capital_cliente > 4.000.000 · Entidad_principal es A o B' (va en la estrategia)."""
+    partes = []
+    for f in filtros:
+        op, vs = f["op"], [_valor_texto(f, v) for v in f["valores"]]
+        nombre = OPERADORES[f["tipo"]][op]
+        if op == "entre":
+            partes.append(f"{f['campo']} entre {vs[0]} y {vs[1]}")
+        elif op in ("vacio", "no_vacio", "si", "no"):
+            partes.append(f"{f['campo']} {nombre}")
+        elif op in ("en", "no_en"):
+            partes.append(f"{f['campo']} {nombre} " + " o ".join(vs[:4]) + (f" (+{len(vs) - 4})" if len(vs) > 4 else ""))
+        else:
+            partes.append(f"{f['campo']} {nombre} {vs[0]}")
+    return " · ".join(partes)
+
+
+def valores_campo(client, campo: dict, archivo: str = "") -> dict:
+    """Valores más frecuentes de un campo de texto (o sí/no) en la operación (archivo, como en la base;
+    '' = todas), para elegirlos en el filtro: {valores: [[v, n]], muchos: hay más de MAX_VALORES}."""
+    x = _expr(campo, "i")
+    grupo = _sql_grupo("i.Operado_Por__c")
+    sql = f"""SELECT {x} AS v, COUNT(*) AS n FROM `{TABLA_INTRADIA}` i
+WHERE @archivo = '' OR IF({grupo} = 'SATELITES', UPPER(TRIM(i.Operado_Por__c)), {grupo}) = @archivo
+GROUP BY 1 ORDER BY 2 DESC LIMIT {MAX_VALORES + 1}"""
+    job = client.query(sql, job_config=bigquery.QueryJobConfig(
+        query_parameters=[bigquery.ScalarQueryParameter("archivo", "STRING", archivo or "")]))
+    filas = [[("" if r["v"] is None else str(r["v"])), int(r["n"])] for r in job.result()]
+    return {"valores": filas[:MAX_VALORES], "muchos": len(filas) > MAX_VALORES}
+
+
+_ID_SF = r"^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$"
+
+
+def leer_excel(nombre: str, contenido: bytes) -> tuple:
+    """(ids sin repetir en el orden del archivo, columna usada, filas con dato que no es un id) de un
+    Excel o CSV. Toma la columna Contacto__c (o una que se llame parecido: contacto, info1, id
+    cliente) o, si no la hay, la primera con ids de Salesforce. Lanza ValueError con el motivo."""
+    nombre = (nombre or "").lower()
+    try:
+        if nombre.endswith((".csv", ".txt")):
+            try:
+                texto = contenido.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                texto = contenido.decode("latin-1")
+            df = pd.read_csv(io.StringIO(texto), sep=None, engine="python", dtype=str)
+        else:
+            df = pd.read_excel(io.BytesIO(contenido), dtype=str)
+    except Exception as e:
+        raise ValueError(f"No se pudo leer el archivo: {e}")
+    if df.empty:
+        raise ValueError("El archivo no tiene filas.")
+    norm = {c: re.sub(r"[^a-z0-9]", "", str(c).lower()) for c in df.columns}
+    col = next((c for c, n in norm.items() if n == "contactoc"), None) \
+        or next((c for c, n in norm.items() if n in ("contacto", "idcontacto", "contactoid", "info1", "idcliente", "idsalesforce")), None)
+    if col is None:
+        for c in df.columns:
+            v = df[c].dropna().astype(str).str.strip()
+            if len(v) and v.str.match(_ID_SF).mean() > 0.8:
+                col = c
+                break
+    if col is None:
+        raise ValueError("No encontré la columna Contacto__c (los ids de Salesforce de los clientes).")
+    v = df[col].fillna("").astype(str).str.strip()
+    buenos = v[v.str.match(_ID_SF)]
+    ids = list(dict.fromkeys(buenos))
+    if not ids:
+        raise ValueError(f"La columna {col} no trae ids de Salesforce válidos.")
+    if len(ids) > MAX_EXCEL:
+        raise ValueError(f"Máximo {nf_entero(MAX_EXCEL)} clientes por archivo.")
+    return ids, str(col), int((v != "").sum() - len(buenos))
+
+
+def _sql_lista(tabla_listas: str, listas: list) -> str:
+    """CTE xl (lista, cli): los clientes de las listas subidas (@listas)."""
+    if not listas:
+        return "xl AS (SELECT '' AS lista, '' AS cli FROM UNNEST([1]) WHERE FALSE)"
+    return (f"xl AS (SELECT DISTINCT lista_id AS lista, TRIM(Contacto__c) AS cli FROM `{tabla_listas}` "
+            f"WHERE lista_id IN UNNEST(@listas))")
+
+
+def telefonos_usados(client, usados_sql: str, hoy: date, fechas) -> dict:
+    """{(cliente, 'AAAA-MM-DD'): {teléfonos con llamada ese día}} de sql_telefonos_usados."""
+    sql = f"WITH {usados_sql} SELECT cli, CAST(fecha AS STRING) AS fecha, tels FROM tu WHERE fecha IN UNNEST(@fechas)"
+    params = [bigquery.ScalarQueryParameter("hoy", "DATE", hoy),
+              bigquery.ArrayQueryParameter("fechas", "DATE", sorted({date.fromisoformat(str(f)) for f in fechas}))]
+    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
+    return {(r["cli"], r["fecha"]): set(r["tels"]) for r in job.result()}
+
+
+def sql_telefonos_usados(tabla_clientes: str = "", tabla_tareas: str = "") -> str:
+    """CTE tu (cli, fecha, tels) = teléfonos que ya tienen una llamada ese día: los de las tareas de
+    llamada aprobadas del Ciclo (de hoy en adelante, el que se eligió en su base) y, para hoy, los que
+    ya marcó el marcador (Telefono1 y Telefono2 de Campanas_Marcador, ~30 min de atraso) o un asesor
+    (ges_ubicacionContactoName de las gestiones). Parámetro @hoy."""
+    tareas = (f"""SELECT c.Contacto__c AS cli, t.fecha_envio AS fecha, c.Telefono AS tel
+    FROM `{tabla_clientes}` c JOIN `{tabla_tareas}` t ON t.id = c.tarea_id
+    WHERE t.estado = 'aprobada' AND t.fecha_envio >= @hoy AND c.fecha_envio >= @hoy AND IFNULL(t.canal, '') != 'SMS'
+    UNION ALL""" if tabla_clientes else "")
+    return f"""tu AS (
+  SELECT cli, fecha, ARRAY_AGG(DISTINCT tel) AS tels FROM (
+    {tareas}
+    SELECT TRIM(Info1), @hoy, {_tel('Telefono1')} FROM `{TABLA_MARCADOR}` WHERE Fecha = @hoy
+    UNION ALL
+    SELECT TRIM(Info1), @hoy, {_tel('Telefono2')} FROM `{TABLA_MARCADOR}` WHERE Fecha = @hoy
+    UNION ALL
+    SELECT ID_ContactoSalesforce, @hoy, {_tel('ges_ubicacionContactoName')} FROM `{TABLA_GESTIONES}`
+    WHERE ges_fechaGestion >= DATETIME(@hoy)
+  ) WHERE tel IS NOT NULL AND IFNULL(cli, '') != '' GROUP BY 1, 2
+)"""
+
+
+def _sql_hay_tel_libre(usados: str, cel: bool = False) -> str:
+    """¿Le queda al cliente algún teléfono (celular si cel) que no esté en usados (ARRAY o NULL)?"""
+    tels = ", ".join(f"b.{t}" for t in ORDEN_TEL)
+    return (f"EXISTS(SELECT 1 FROM UNNEST([{tels}]) t WHERE t IS NOT NULL "
+            f"{'AND STARTS_WITH(t, ' + chr(39) + '3' + chr(39) + ')' if cel else ''} AND t NOT IN UNNEST(IFNULL({usados}, [])))")
+
+
+def contar_propia(client, hoy: date, filtros: list = None, lista: str = "", tabla_listas: str = "",
+                  usados_sql: str = "") -> list:
+    """Filtro propio o Base propia: [{archivo, etapa, n, libre_hoy, libre_envio, cel_hoy, cel_envio,
+    marcado_hoy}] de TODAS las operaciones y etapas (la página suma la elegida y muestra en qué otras
+    hay), ya sin acuerdos ni pagos del mes. libre_hoy = sin contacto efectivo hoy; cel = con celular
+    (SMS); marcado_hoy = sin contacto hoy pero ya marcados hoy en todos sus teléfonos (se les insiste
+    al mismo número) (~8 GB, ~15 s)."""
+    cond, params = sql_filtros(filtros or [], "f0")
+    sql = _sql_base() + f""",
+{usados_sql or sql_telefonos_usados()},
+{_sql_lista(tabla_listas, [lista] if lista else [])}
+SELECT b.archivo, b.etapa, COUNT(*) AS n,
+  COUNTIF(NOT b.contacto_hoy) AS libre_hoy, COUNT(*) AS libre_envio,
+  COUNTIF(NOT b.contacto_hoy AND b.cel IS NOT NULL) AS cel_hoy, COUNTIF(b.cel IS NOT NULL) AS cel_envio,
+  COUNTIF(NOT b.contacto_hoy AND NOT {_sql_hay_tel_libre('th.tels')}) AS marcado_hoy
+FROM base b JOIN i ON i.Contacto__c = b.cli
+LEFT JOIN tu th ON th.cli = b.cli AND th.fecha = @hoy
+{"JOIN xl ON xl.cli = b.cli" if lista else ""}
+WHERE NOT b.f_acu_mes AND NOT b.f_pago_mes AND {cond}
+GROUP BY 1, 2"""
+    params = _params(hoy) + params + [bigquery.ScalarQueryParameter("envio", "DATE", fecha_envio(hoy))]
+    if lista:
+        params.append(bigquery.ArrayQueryParameter("listas", "STRING", [lista]))
+    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
+    return [dict(f) for f in job.result()]
+
 
 def _cond_sql(cond, b: str = "b", ents: str = "p.ents") -> str:
     if cond == "todos":
@@ -779,7 +1081,8 @@ def _sql_estrategia(b: str = "b", estr: str = "p.estr", ents: str = "p.ents") ->
         for i, _, _, c in lista:
             conds.setdefault(i, c)
     casos = " ".join(f"WHEN '{i}' THEN {_cond_sql(c, b, ents)}" for i, c in conds.items())
-    return f"(CASE IFNULL({estr}, '') WHEN '' THEN TRUE {casos} ELSE FALSE END)"
+    propias = " ".join(f"WHEN '{i}' THEN TRUE" for i in PROPIAS)   # su condición va aparte (filtro / lista)
+    return f"(CASE IFNULL({estr}, '') WHEN '' THEN TRUE {casos} {propias} ELSE FALSE END)"
 
 
 def base_manual(client, hoy: date, archivo: str, etapa: str, abiertos_sql: str = "") -> list:
@@ -808,18 +1111,27 @@ def dia_habil(d: date) -> bool:
     return d.weekday() != 6 and not hc.es_festivo(d)
 
 
-def tarea_manual(d: dict, hoy: date, grupo_de: dict, clave: str) -> dict:
+def tarea_manual(d: dict, hoy: date, grupo_de: dict, clave: str, campos: list = None) -> dict:
     """Propuesta (como las de proponer) de una Nueva tarea: d = {archivo, etapa, estrategia,
-    entidades, canal, fecha, franja, registros, motivo}; grupo_de = {archivo: grupo}; clave = un id
-    único. Lanza ValueError con el motivo si algo no cumple."""
+    entidades, filtros, lista, lista_nombre, canal, fecha, franja, registros, motivo}; grupo_de =
+    {archivo: grupo}; clave = un id único; campos = campos_intradia (para el Filtro propio). Lanza
+    ValueError con el motivo si algo no cumple."""
     archivo, etapa, estr = str(d.get("archivo") or ""), str(d.get("etapa") or ""), str(d.get("estrategia") or "")
     if archivo not in grupo_de:
         raise ValueError("Elige una operación que tenga clientes hoy.")
-    if etapa not in BANCO:
+    if etapa not in BANCO and not (etapa == TODAS and estr in PROPIAS):
         raise ValueError("Elige la etapa.")
-    banco = {i: nombre for i, nombre, _, _ in BANCO[etapa]}
+    banco = {i: nombre for i, nombre, _, _ in BANCO.get(etapa, [])}
+    banco.update({i: n for i, (n, _) in PROPIAS.items()})
     if estr not in banco:
         raise ValueError("Elige una estrategia del banco de esa etapa.")
+    filtros, lista = [], ""
+    if estr == "filtro":
+        filtros = validar_filtros(d.get("filtros"), campos or [])
+    if estr == "excel":
+        lista = str(d.get("lista") or "")
+        if not re.fullmatch(r"[0-9a-f]{32}", lista):
+            raise ValueError("Sube el Excel con los clientes.")
     ents = [str(e).strip().replace("|", "") for e in d.get("entidades") or [] if str(e).strip()]
     if estr == "entidad" and not ents:
         raise ValueError("Elige al menos una entidad.")
@@ -847,12 +1159,16 @@ def tarea_manual(d: dict, hoy: date, grupo_de: dict, clave: str) -> dict:
     motivo = " ".join(str(d.get("motivo") or "").split())[:300]
     if len(motivo) < MIN_MOTIVO:
         raise ValueError("Escribe el motivo: queda guardado con la tarea.")
-    nombre_estr = banco[estr] if estr != "entidad" else "Entidad " + " + ".join(ents)
-    estrategia = f"{ETAPAS[etapa]} · {nombre_estr}"[:300]
+    nombre_estr = ("Entidad " + " + ".join(ents) if estr == "entidad"
+                   else "Filtro: " + describir_filtros(filtros) if estr == "filtro"
+                   else "Excel " + (" ".join(str(d.get("lista_nombre") or "").split())[:80] or "propio") if estr == "excel"
+                   else banco[estr])
+    estrategia = f"{ETAPAS.get(etapa, NOMBRE_TODAS)} · {nombre_estr}"[:300]
     return {"id": f"{fecha.isoformat()}|{archivo}|manual-{clave}", "fecha": fecha.isoformat(), "franja": franja,
             "aprobable": True, "archivo": archivo, "grupo": grupo_de[archivo], "tipo": "manual", "etapas": [etapa],
             "canal": canal, "registros": registros, "disponible": registros, "estrategia": estrategia, "nota": "",
-            "telefonos": {}, "estr": estr, "ents": "|".join(ents), "motivo": motivo}
+            "telefonos": {}, "estr": estr, "ents": "|".join(ents), "motivo": motivo,
+            "propia": estr in PROPIAS, "filtros": filtros, "lista": lista}
 
 
 # ─── Banco que itera: pruebas dentro de la misma base (sin BigQuery) ──────────
@@ -976,23 +1292,35 @@ def telefonos_de(texto: str) -> dict:
 
 
 def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dict = None,
-          nc: dict = None) -> dict:
+          nc: dict = None, tabla_listas: str = "", usados_sql: str = "") -> dict:
     """{id de propuesta: DataFrame(COLUMNAS)} para las propuestas pedidas. telefonos = {id: opción
     de TELEFONOS} (por defecto recomendado); nc = {archivo: [{cli, operador, etapa, tels}]} =
     no contactados de la mañana (vienen de las bases guardadas). abiertos_sql = CTEs de los clientes
     en tareas (ciclo_bq.sql_abiertos): no entran mientras su tarea los bloquee (hasta >= fecha de la
     propuesta), salvo los positivos de la mañana que no estén en una tarea PM de hoy; un cliente va a una sola propuesta (gana la
-    primera de la lista) y sin el teléfono pedido no entra."""
+    primera de la lista) y sin el teléfono pedido no entra. Filtro propio y Base propia (propia):
+    de su etapa o de todas, sin acuerdos ni pagos del mes, Renuente / No interesado incluidos, sin
+    apartar al cliente por otras tareas ni por haberlo marcado; tabla_listas = las listas de los
+    Excel (ciclo_bq). Con usados_sql (sql_telefonos_usados), en las llamadas propias y en las de
+    opción CAMBIO_TEL va primero un teléfono sin llamada ese día y, si no le queda, el de siempre
+    (Origen dice «cambio» cuando se cambió)."""
     telefonos, nc = telefonos or {}, nc or {}
+    cal_de = lambda p: bool(p.get("propia")) or p["tipo"] == "calentar" or p.get("estr") == "calentar"
     # Varias propuestas pueden tomar de la misma etapa: cada una lee lo de todas (no se repite un cliente).
     juntas = {}
     for p in props:
         for e in p["etapas"]:
-            clave = (p["archivo"], e, p["tipo"] == "calentar" or p.get("estr") == "calentar")
+            clave = (p["archivo"], e, cal_de(p))
             juntas[clave] = juntas.get(clave, 0) + p["registros"]
-    pedidos = []
+    pedidos, filtros_sql, filtros_par = [], [], []
     for orden, p in enumerate(props):
-        cal = p["tipo"] == "calentar" or p.get("estr") == "calentar"
+        cal = cal_de(p)
+        filtro = ""
+        if p.get("filtros"):
+            filtro = f"f{len(filtros_sql)}"
+            cond, par = sql_filtros(p["filtros"], filtro)
+            filtros_sql.append(f"WHEN '{filtro}' THEN {cond}")
+            filtros_par += par
         for j, e in enumerate(p["etapas"]):
             if e == "nc_manana":
                 continue
@@ -1004,7 +1332,8 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                             # la tarde y las tareas manuales de hoy no toman a quien ya contestó hoy
                             "tarde": p["tipo"].startswith("tarde") or (p["tipo"] == "manual" and p["fecha"] == hoy.isoformat()),
                             "estr": p.get("estr", ""), "ents": p.get("ents", ""),
-                            "tag": p.get("estr") or PRINCIPAL, "pref": (p.get("pref") or {}).get(e, "")})
+                            "tag": p.get("estr") or PRINCIPAL, "pref": (p.get("pref") or {}).get(e, ""),
+                            "propia": bool(p.get("propia")), "filtro": filtro, "lista": p.get("lista", "")})
         # Pruebas del banco: piden su cupo en la etapa principal; van antes (pos -1) para que el
         # cliente que cumple la estrategia quede etiquetado con ella y no en la principal.
         pr = p.get("pruebas") or {}
@@ -1012,37 +1341,51 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
             pedidos.append({"id": p["id"], "orden": orden, "fecha": date.fromisoformat(p["fecha"]),
                             "archivo": p["archivo"], "etapa": pr["etapa"], "pos": -1, "calentar": False,
                             "limite": pr["cupo"] + 50, "tel": telefonos.get(p["id"], "recomendado"),
-                            "cel": p["canal"] == "SMS", "tarde": False, "estr": estr, "ents": "", "tag": estr, "pref": ""})
+                            "cel": p["canal"] == "SMS", "tarde": False, "estr": estr, "ents": "", "tag": estr, "pref": "",
+                            "propia": False, "filtro": "", "lista": ""})
     cols = ["id", "orden", "pos", "sms", "libre", "bloque", "cli", "operador", "etapa", *ORDEN_TEL, "rk", "tag"]
     df = pd.DataFrame(columns=cols)
     if pedidos:
         elegido = _sql_tel_elegido()
+        listas = sorted({d["lista"] for d in pedidos if d["lista"]})
+        orden_todas = "CASE b.etapa " + " ".join(f"WHEN '{e}' THEN {k}" for k, e in enumerate(ORDEN_TODAS)) + " ELSE 9 END"
         sql = _sql_base() + f""",
 pedidos AS (SELECT * FROM UNNEST(@pedidos)),
-{_sql_abiertos(abiertos_sql)}
+{_sql_abiertos(abiertos_sql)},
+{_sql_lista(tabla_listas, listas)}
 SELECT p.id, p.orden, p.pos, p.cel AS sms, p.etapa = 'pos_manana' AS libre, p.etapa AS bloque, b.cli, b.operador, b.etapa,
   {", ".join("b." + t for t in ORDEN_TEL)},
   ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa, p.tag
-    ORDER BY IF(p.pref != '' AND {_sql_estrategia(estr="p.pref")}, 0, 1),
+    ORDER BY IF(p.etapa = '{TODAS}', {orden_todas}, 0), IF(p.pref != '' AND {_sql_estrategia(estr="p.pref")}, 0, 1),
       IF(p.estr = 'contesto', DATETIME_DIFF(DATETIME '2100-01-01', IFNULL(b.f_lc, DATETIME '2000-01-01'), SECOND), 0),
       b.k1, b.k2, b.cli) AS rk, p.tag
 FROM base b JOIN pedidos p ON p.archivo = b.archivo
   AND IF(p.etapa = 'pos_manana',
          b.pos_hoy AND NOT b.contacto_hoy AND NOT b.calentar AND b.etapa IN UNNEST(@orden_pred),
-         p.etapa = b.etapa AND (b.etapa != 'venta' OR b.calentar = p.calentar))
+         IF(p.propia, (p.etapa = '{TODAS}' OR p.etapa = b.etapa) AND (p.calentar OR NOT b.calentar),
+            p.etapa = b.etapa AND (b.etapa != 'venta' OR b.calentar = p.calentar)))
   AND {_sql_estrategia()}
+{"JOIN i ON i.Contacto__c = b.cli" if filtros_sql else ""}
 LEFT JOIN abiertos a ON a.cli = b.cli
+LEFT JOIN xl ON xl.lista = p.lista AND xl.cli = b.cli
 WHERE NOT (p.tarde AND b.contacto_hoy)
-  AND (p.cel OR a.cli IS NULL OR a.hasta < p.fecha OR (p.etapa = 'pos_manana' AND NOT a.pm_hoy))
-  AND {elegido} IS NOT NULL AND (NOT p.cel OR STARTS_WITH({elegido}, '3'))
+  AND (NOT p.propia OR (NOT b.f_acu_mes AND NOT b.f_pago_mes))
+  AND (p.lista = '' OR xl.cli IS NOT NULL)
+  AND {"(CASE p.filtro " + " ".join(filtros_sql) + " ELSE TRUE END)" if filtros_sql else "TRUE"}
+  AND (p.cel OR p.propia OR a.cli IS NULL OR a.hasta < p.fecha OR (p.etapa = 'pos_manana' AND NOT a.pm_hoy))
+  AND IF(p.propia, IF(p.cel, b.cel, b.telefono) IS NOT NULL,
+         {elegido} IS NOT NULL AND (NOT p.cel OR STARTS_WITH({elegido}, '3')))
 QUALIFY rk <= p.limite"""
         tipos = (("id", "STRING"), ("orden", "INT64"), ("fecha", "DATE"), ("archivo", "STRING"), ("etapa", "STRING"), ("pos", "INT64"),
                  ("calentar", "BOOL"), ("limite", "INT64"), ("tel", "STRING"), ("cel", "BOOL"), ("tarde", "BOOL"),
-                 ("estr", "STRING"), ("ents", "STRING"), ("tag", "STRING"), ("pref", "STRING"))
+                 ("estr", "STRING"), ("ents", "STRING"), ("tag", "STRING"), ("pref", "STRING"),
+                 ("propia", "BOOL"), ("filtro", "STRING"), ("lista", "STRING"))
         valores = [bigquery.StructQueryParameter(None, *[bigquery.ScalarQueryParameter(k, t, d[k]) for k, t in tipos])
                    for d in pedidos]
         params = _params(hoy) + [bigquery.ArrayQueryParameter("pedidos", "STRUCT", valores),
-                                 bigquery.ArrayQueryParameter("orden_pred", "STRING", list(ORDEN_PRED))]
+                                 bigquery.ArrayQueryParameter("orden_pred", "STRING", list(ORDEN_PRED)), *filtros_par]
+        if listas:
+            params.append(bigquery.ArrayQueryParameter("listas", "STRING", listas))
         df = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result().to_dataframe()
     extra = []
     for orden, p in enumerate(props):
@@ -1058,6 +1401,10 @@ QUALIFY rk <= p.limite"""
     # Un cliente va a una sola llamada y a un solo SMS (el SMS puede acompañar a la llamada).
     df = df.sort_values(["orden", "pos", "rk"]).drop_duplicates(["sms", "cli"])
     por_id = {p["id"]: p for p in props}
+    cambian = [p for p in props if p["canal"] != "SMS"
+               and (p.get("propia") or telefonos.get(p["id"], p.get("tel_def", "recomendado")) in CAMBIO_TEL)]
+    ids_cambian = {p["id"] for p in cambian}
+    usados_de = telefonos_usados(client, usados_sql, hoy, [p["fecha"] for p in cambian]) if usados_sql and cambian else {}
     salida = {}
     for pid, g in df.groupby("id", sort=False):
         p = por_id[pid]
@@ -1067,6 +1414,17 @@ QUALIFY rk <= p.limite"""
         for r in g.to_dict("records"):
             tels = {c: str(r[c]) for c in ORDEN_TEL if isinstance(r.get(c), str) and r[c]}
             tel, origen, alternos = elegir_telefono(tels, opcion, p["canal"] == "SMS")
+            usados = usados_de.get((r["cli"], p["fecha"])) if pid in ids_cambian else None
+            if tel and usados and tel in usados:
+                # ese número ya tiene una llamada ese día: otro del cliente, si lo hay
+                sin_usar = {c: t for c, t in tels.items() if t not in usados}
+                for op in ((opcion, "recomendado") if p.get("propia") else (opcion,)):
+                    otro, o2, a2 = elegir_telefono(sin_usar, op)
+                    if otro:
+                        tel, origen, alternos = otro, f"{o2} · cambio: el otro ya se marcó hoy", a2
+                        break
+            if not tel and p.get("propia"):   # la propia no deja a nadie por fuera por el teléfono pedido
+                tel, origen, alternos = elegir_telefono(tels, "recomendado", p["canal"] == "SMS")
             if not tel:
                 continue
             tag = r.get("tag") or PRINCIPAL
