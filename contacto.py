@@ -41,6 +41,7 @@ meses se hacen con los mismos días hábiles que faltan para el cierre.
 Sin Flask: el cliente de BigQuery llega como parámetro.
 """
 
+import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -436,7 +437,7 @@ def clientes_recaudo_anio(client, hoy: date, refrescar=False) -> dict:
         for f in _filas(client, sql_clientes_recaudo(hoy.year)):
             por_mes.setdefault(f["f"][:7], []).append(f)
         return por_mes
-    return _guardado(("clientes_recaudo", hoy), TTL_VIVO, calcular, refrescar)
+    return _guardado(("clientes_recaudo", hoy), TTL_INICIO, calcular, refrescar, VENCIDO_INICIO)
 
 
 def sql_kpis_por_fecha(desde: date, hasta_excl: date) -> dict:
@@ -541,20 +542,56 @@ WHERE Fecha_Gestion = DATE '{dia.isoformat()}';
 
 _cache = {}
 _candado = threading.Lock()
+_en_curso = set()
+_candados_clave = {}
 TTL_VIVO = 600        # mes en curso y gráficas: 10 minutos
 TTL_CERRADO = 6 * 3600  # meses cerrados: cambian poco
 TTL_INICIO = 180      # Inicio con las reglas del comité: lo más fresco posible (3 minutos)
+VENCIDO_INICIO = 1800  # vencido hace menos de 30 min: se muestra al instante y se recalcula por detrás
 
 
-def _guardado(clave, ttl, calcular, refrescar=False):
+def _guardado(clave, ttl, calcular, refrescar=False, vencido_max=0):
+    """Valor guardado ttl segundos. vencido_max (como agentes._guardado): si venció
+    hace menos de eso, se devuelve lo guardado al instante y se recalcula por
+    detrás, una sola vez; los pedidos que llegan juntos sin nada guardado esperan
+    un mismo cálculo (29/10/2026: Inicio esperaba ~15 s cada vez que vencía)."""
     with _candado:
         g = _cache.get(clave)
-    if g and not refrescar and time.time() - g[0] < ttl:
-        return g[1]
-    valor = calcular()
-    with _candado:
-        _cache[clave] = (time.time(), valor)
+        edad = time.time() - g[0] if g else None
+        if g and not refrescar and edad < ttl:
+            return g[1]
+        if g and not refrescar and edad < ttl + vencido_max:
+            if clave not in _en_curso:
+                _en_curso.add(clave)
+                threading.Thread(target=_recalcular, args=(clave, calcular), daemon=True).start()
+            return g[1]
+        candado = _candados_clave.setdefault(clave, threading.Lock()) if vencido_max else None
+    if candado is None:
+        valor = calcular()
+        with _candado:
+            _cache[clave] = (time.time(), valor)
+        return valor
+    with candado:
+        with _candado:
+            g = _cache.get(clave)
+            if g and not refrescar and time.time() - g[0] < ttl:
+                return g[1]   # otro pedido lo acaba de calcular
+        valor = calcular()
+        with _candado:
+            _cache[clave] = (time.time(), valor)
     return valor
+
+
+def _recalcular(clave, calcular):
+    try:
+        valor = calcular()
+        with _candado:
+            _cache[clave] = (time.time(), valor)
+    except Exception:
+        logging.getLogger(__name__).exception("Contacto: no se pudo actualizar %s por detrás", clave)
+    finally:
+        with _candado:
+            _en_curso.discard(clave)
 
 
 def limpiar_cache():
@@ -976,10 +1013,13 @@ def _sql_con_meta_dia(col_fecha: str, col_op: str) -> str:
 
 
 # Acuerdo válido para el comité (se aplica antes de elegir la última versión de cada Id).
+# Filtra por Fecha_Acuerdo_de_Pago (DATE, la partición de la tabla): es el mismo día que
+# Fecha_Acuerdo_de_Pago__c en las 48 M filas (29/10/2026) y BigQuery lee solo esas
+# particiones (antes 6 GB y ~15 s aunque se pidiera un mes).
 def _sql_acuerdo_valido(a: str, desde: date) -> str:
     return f"""(LOWER({a}.Plan_Especial__c) IS NULL OR LOWER({a}.Plan_Especial__c) != 'tarjeta de credito')
       AND LOWER({a}.Estado__c) IN ('vigente', 'pendiente aprobacion', 'generado', 'pagado pte pys')
-      AND SUBSTR(CAST({a}.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) >= '{desde.isoformat()}'"""
+      AND {a}.Fecha_Acuerdo_de_Pago >= '{desde.isoformat()}'"""
 
 
 def sql_clientes_acuerdo_comite(desde: date, hasta_excl: date) -> str:
@@ -1012,7 +1052,7 @@ def sql_filas_acuerdo_comite(desde: date) -> str:
     MySql no sirve solo: guarda el estado actual y el comité sigue contando los
     acuerdos que estuvieron vigentes y luego quedaron en ANULADO PROPUESTA EXCEPCION
     (29 del 1 al 28/10/2026; fuera de esos, cada acuerdo coincide). Issue #86."""
-    sf_desde = f"SUBSTR(CAST(Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) >= '{desde.isoformat()}'"
+    sf_desde = f"Fecha_Acuerdo_de_Pago >= '{desde.isoformat()}'"
     return f"""
   SELECT DISTINCT * FROM (
     SELECT * EXCEPT(rw) FROM (
@@ -1202,7 +1242,7 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
         return {"acuerdos": acuerdos, "recaudo": recaudo, "contactos": datos["contactos"],
                 "corte": {"recaudo": corte.get("recaudo"), "acuerdos": corte.get("acuerdos"),
                           "consulta": datetime.now(pytz.timezone(TZ)).strftime("%Y-%m-%d %H:%M")}}
-    return _guardado(("inicio_comite", hoy), TTL_INICIO, calcular, refrescar)
+    return _guardado(("inicio_comite", hoy), TTL_INICIO, calcular, refrescar, VENCIDO_INICIO)
 
 
 def acuerdos_performance(client, hoy: date, refrescar=False) -> dict:
