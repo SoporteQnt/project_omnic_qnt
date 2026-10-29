@@ -75,18 +75,11 @@ def _contactos_sql(client, desde: date, hasta: date, hoy: date) -> str:
 
 def _acuerdos_sql(desde: date) -> str:
     """Acuerdos del comité cliente por cliente: las mismas filas que cuenta
-    contacto.sql_acuerdos_comite (una por acuerdo; valor = cuota 1). La última
-    versión de cada Id se elige desde el 1 de enero, como el Inicio."""
+    contacto.sql_acuerdos_comite (una por acuerdo; valor = cuota 1; los que
+    Salesforce aún no trae, de MySql). La última versión de cada Id se elige
+    desde el 1 de enero, como el Inicio."""
     return f"""SELECT Contacto__c, SAFE_CAST(Fecha AS DATE) AS fecha, IFNULL(Vr_Cuota_1__c, 0) AS valor
-    FROM (
-      SELECT DISTINCT * EXCEPT(rw) FROM (
-        SELECT b.Operado_Por__c, a.Contacto__c, SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) Fecha,
-               IF(a.Vr_Cuota_1__c <= 0, a.Vr_Cuota_Mensual__c, a.Vr_Cuota_1__c) Vr_Cuota_1__c,
-               ROW_NUMBER() OVER (PARTITION BY a.Id, a.Contacto__c ORDER BY a.LastModifiedDate DESC) rw
-        FROM `{ct.P}.SalesForce.Acuerdo_Pago__c` a
-        LEFT JOIN `{ct.P}.Campanas.Campanas_intradia` b ON a.Contacto__c = b.Contacto__c
-        WHERE {ct._sql_acuerdo_valido('a', date(desde.year, 1, 1))})
-      WHERE rw = 1)
+    FROM ({ct.sql_filas_acuerdo_comite(date(desde.year, 1, 1))})
     WHERE {ct._sql_con_meta_dia('Fecha', 'Operado_Por__c')} AND SAFE_CAST(Fecha AS DATE) BETWEEN @desde AND @hasta"""
 
 

@@ -994,24 +994,54 @@ SELECT DISTINCT Contacto__c FROM (
 WHERE rw = 1 AND Fecha < '{hasta_excl.isoformat()}' AND Contacto__c IS NOT NULL"""
 
 
+# Lo mismo sobre MySql.qnt_AcuerdoPago (una fila por acuerdo, estado actual, fechas en hora Colombia).
+def _sql_acuerdo_valido_mysql(m: str, desde: date) -> str:
+    return f"""(LOWER({m}.acu_PlanEspecial) IS NULL OR LOWER({m}.acu_PlanEspecial) != 'tarjeta de credito')
+      AND LOWER({m}.acu_Estado) IN ('vigente', 'pendiente aprobacion', 'generado', 'pagado pte pys')
+      AND SUBSTR(CAST({m}.acu_FechaAcuerdoDePago AS STRING), 1, 10) >= '{desde.isoformat()}'"""
+
+
+def sql_filas_acuerdo_comite(desde: date) -> str:
+    """Una fila por acuerdo del comité, antes del filtro de meta → Operado_Por__c,
+    Contacto__c, Fecha, Vr_Cuota_1__c (cuota 1; Vr_Cuota_Mensual__c si la cuota 1 es 0).
+
+    Salesforce (Acuerdo_Pago__c) llega en cargas de cada hora; MySql.qnt_AcuerdoPago
+    trae los acuerdos a los pocos minutos. Se toma Salesforce con las reglas del
+    comité y se suman solo los acuerdos de MySql cuyo Id Salesforce aún no tiene:
+    cuando llega a Salesforce sale de la parte de MySql y la cifra es la del comité.
+    MySql no sirve solo: guarda el estado actual y el comité sigue contando los
+    acuerdos que estuvieron vigentes y luego quedaron en ANULADO PROPUESTA EXCEPCION
+    (29 del 1 al 28/10/2026; fuera de esos, cada acuerdo coincide). Issue #86."""
+    sf_desde = f"SUBSTR(CAST(Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) >= '{desde.isoformat()}'"
+    return f"""
+  SELECT DISTINCT * FROM (
+    SELECT * EXCEPT(rw) FROM (
+      SELECT b.Operado_Por__c, a.Contacto__c, SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) Fecha,
+             IF(a.Vr_Cuota_1__c <= 0, a.Vr_Cuota_Mensual__c, a.Vr_Cuota_1__c) Vr_Cuota_1__c,
+             ROW_NUMBER() OVER (PARTITION BY a.Id, a.Contacto__c ORDER BY a.LastModifiedDate DESC) rw
+      FROM `{P}.SalesForce.Acuerdo_Pago__c` a
+      LEFT JOIN `{P}.Campanas.Campanas_intradia` b ON a.Contacto__c = b.Contacto__c
+      WHERE {_sql_acuerdo_valido('a', desde)})
+    WHERE rw = 1
+    UNION ALL
+    SELECT b.Operado_Por__c, m.ID_ContactoSalesforce, SUBSTR(CAST(m.acu_FechaAcuerdoDePago AS STRING), 1, 10),
+           CAST(IF(m.acu_VrCuota1 <= 0, m.acu_VrCuotaMensual, m.acu_VrCuota1) AS FLOAT64)
+    FROM `{P}.MySql.qnt_AcuerdoPago` m
+    LEFT JOIN `{P}.Campanas.Campanas_intradia` b ON m.ID_ContactoSalesforce = b.Contacto__c
+    WHERE {_sql_acuerdo_valido_mysql('m', desde)}
+      AND m.ID_AcuerdoSalesforce NOT IN (SELECT Id FROM `{P}.SalesForce.Acuerdo_Pago__c` WHERE {sf_desde}))"""
+
+
 def sql_acuerdos_comite(desde: date) -> str:
     """Acuerdos como los Cierres del comité: Acuerdo_Pago__c por
     Fecha_Acuerdo_de_Pago__c, última versión de cada Id, estados vigente /
     pendiente aprobación / generado / pagado pte pys, sin tarjeta de crédito;
     operador del intradía de hoy, solo los días que ese operador tiene meta
-    (_sql_con_meta_dia). valor = cuota 1 (Vr_Cuota_Mensual__c si la cuota 1 es 0)
-    → f, g, o, n, valor."""
+    (_sql_con_meta_dia); los que Salesforce aún no trae, de MySql
+    (sql_filas_acuerdo_comite). valor = cuota 1 → f, g, o, n, valor."""
     return f"""
 SELECT Fecha f, {sql_grupo('Operado_Por__c')} g, Operado_Por__c o, COUNT(Contacto__c) n, ROUND(SUM(IFNULL(Vr_Cuota_1__c, 0))) valor
-FROM (
-  SELECT DISTINCT * EXCEPT(rw) FROM (
-    SELECT b.Operado_Por__c, a.Contacto__c, SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) Fecha,
-           IF(a.Vr_Cuota_1__c <= 0, a.Vr_Cuota_Mensual__c, a.Vr_Cuota_1__c) Vr_Cuota_1__c,
-           ROW_NUMBER() OVER (PARTITION BY a.Id, a.Contacto__c ORDER BY a.LastModifiedDate DESC) rw
-    FROM `{P}.SalesForce.Acuerdo_Pago__c` a
-    LEFT JOIN `{P}.Campanas.Campanas_intradia` b ON a.Contacto__c = b.Contacto__c
-    WHERE {_sql_acuerdo_valido('a', desde)})
-  WHERE rw = 1)
+FROM ({sql_filas_acuerdo_comite(desde)})
 WHERE {_sql_con_meta_dia('Fecha', 'Operado_Por__c')}
 GROUP BY 1, 2, 3"""
 
@@ -1051,12 +1081,13 @@ GROUP BY 1, 2, 3, 4"""
 def sql_corte_comite(hoy: date) -> str:
     """Hora (Colombia) de lo último que traen las fuentes del Inicio: la última
     actualización de reporteMes (fecha_act ya viene en hora Colombia) y el último
-    acuerdo modificado en Acuerdo_Pago__c (texto en UTC) → recaudo, acuerdos."""
+    acuerdo de hoy modificado en MySql.qnt_AcuerdoPago (también hora Colombia; va
+    adelante de Acuerdo_Pago__c, ver sql_filas_acuerdo_comite) → recaudo, acuerdos."""
     return f"""
 SELECT (SELECT SUBSTR(CAST(MAX(fecha_act) AS STRING), 1, 16) FROM `{P}.Tablas_Reporteria.reporteMes`) recaudo,
-       (SELECT FORMAT_TIMESTAMP('%Y-%m-%d %H:%M', SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%E*S%z', MAX(LastModifiedDate)), 'America/Bogota')
-        FROM `{P}.SalesForce.Acuerdo_Pago__c`
-        WHERE SUBSTR(CAST(Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) >= '{hoy.isoformat()}') acuerdos"""
+       (SELECT SUBSTR(CAST(MAX(acu_FechaActualiza) AS STRING), 1, 16)
+        FROM `{P}.MySql.qnt_AcuerdoPago`
+        WHERE SUBSTR(CAST(acu_FechaAcuerdoDePago AS STRING), 1, 10) >= '{hoy.isoformat()}') acuerdos"""
 
 
 def _por_mes(filas) -> dict:
