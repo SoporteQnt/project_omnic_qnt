@@ -1672,7 +1672,7 @@ def hojas_excel(d: dict) -> dict:
         "Contacto_por_Llamada_%": pct(a["registro"]), "Llamadas_Cortas_Colgadas_%": pct(a["pct_cortas"]),
         "Vs_Mejor_Ventas_Contacto_%": pct(a["vs_mejor"]["ventas_contacto"]),
         "Vs_Mejor_Contactos_Hora_%": pct(a["vs_mejor"]["contactos_hora"]),
-        "Indice_vs_Mejor_%": pct(a["indice"]), "Ultima_Actividad": a["ultima"], "Ids_User_RBK": ", ".join(a["ids"]),
+        "Ultima_Actividad": a["ultima"], "Ids_User_RBK": ", ".join(a["ids"]),
         **tiempos(a.get("estaq")), "Contactos_por_Hora_Conectada": num(a.get("contactos_hora_conectada")),
     } for a in d["agentes"]]
     por_operacion = [{

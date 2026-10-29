@@ -902,11 +902,10 @@ function tieneSkill(x) {
 
 // Iniciales para el círculo del agente.
 const iniciales = n => String(n || '').split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]).join('').toUpperCase();
-const NIVEL_COLOR = { good: 'var(--success-fg)', warn: 'var(--warning-fg)', crit: 'var(--danger-fg)' };
 
 function tablaAgentes() {
   const conEstaq = !!(D.estaq && D.estaq.kpi);
-  const nCols = conEstaq ? 8 : 7;
+  const nCols = conEstaq ? 7 : 6;
   // Del % efectividad (acuerdos ÷ contactos) más bajo al más alto, como "Por equipo": arriba donde
   // concentrarse. Sin contactos primero; a igual efectividad, el de más contactos; los que no venden
   // (Servicio al cliente, TDR) y el automático al final.
@@ -930,7 +929,6 @@ function tablaAgentes() {
     const turno = e ? `<div class="ag2-turno"><span class="mono" title="Tiempo conectado en EstaQ (turno)">${hms(e.turno_seg)}</span><span class="note" title="Del turno, hablando o en chat (ocupación de EstaQ)">${pct(e.ocupacion, 0)} hablando o en chat</span></div>${barraTurno(e)}`
       : '<span class="note">Sin turno en EstaQ</span>';
     const efe = a.contactos ? a.ventas / a.contactos : null;
-    const ind = a.indice;
     return `<tr class="fila-agente ${a.automatico ? 'auto' : ''} ${abierto ? 'abierto' : ''}" data-a="${esc(a.nombre)}">
       <td class="izq"><div class="ag2-agente"><span class="ag2-avatar" style="background:color-mix(in srgb, ${color} 16%, var(--surface));color:${color}">${esc(iniciales(a.nombre))}</span>
         <div><b>${esc(a.nombre)}</b><span class="ag2-sub"><b style="color:${color}">${esc(a.equipo || nombreOperacion(a.grupo))}</b>${a.campana_logueo ? ' · ' + esc(a.campana_logueo) : ''} · <span title="${globoColas(C)}">${skills}</span>${a.automatico ? ' · automático, no se evalúa' : ''}${a.ocasional ? ' · no cuenta como agente: sin turno en EstaQ y menos de 10 gestiones' : ''}${textoApoyos(a)}</span></div></div></td>
@@ -938,8 +936,6 @@ function tablaAgentes() {
       <td class="izq ag2-efect"><span class="ag2-num">${efe != null ? pct(efe, 1) : '–'}</span><span class="ag2-dos">${nf(a.ventas)} acuerdo${a.ventas === 1 ? '' : 's'} de ${nf(a.contactos)} contacto${a.contactos === 1 ? '' : 's'}</span>${a.automatico ? '' : vsMejor(a.vs_mejor.ventas_contacto, a.nivel.ventas_contacto)}</td>
       <td class="izq"><span class="ag2-num">${a.contactos_hora != null ? nf(a.contactos_hora, 1) : '–'}</span><span class="ag2-dos">${nf(a.gestiones)} gestiones</span>${a.automatico ? '' : vsMejor(a.vs_mejor.contactos_hora, a.nivel.contactos_hora)}</td>
       ${conEstaq ? `<td class="izq ag2-col-turno">${turno}</td>` : ''}
-      <td class="izq" title="Promedio de las dos comparaciones con el mejor de su operación (% efectividad y contactos por hora)">
-        <b>${ind != null ? nf(ind * 100) + '%' : '–'}</b><div class="ag2-barra"><i style="width:${Math.min(100, (ind || 0) * 100)}%;background:${NIVEL_COLOR[a.nivel_general] || 'var(--n-300)'}"></i></div></td>
       <td><span class="ag2-alerta ${peor}">${nf(al.length)}</span></td>
       <td class="ag2-flecha"><i class="fas fa-chevron-${abierto ? 'up' : 'down'}"></i></td></tr>${det}`;
   }).join('');
@@ -957,7 +953,7 @@ function tablaAgentes() {
       <th class="izq ag2-efect" title="Acuerdos ÷ contactos: cuánto del contacto que entrega Analítica convierte el asesor en acuerdo">% efectividad</th>
       <th class="izq" title="Clientes contactados por hora activa">Contactos / h</th>
       ${conEstaq ? `<th class="izq" title="Turno en EstaQ y en qué se fue: hablando, chat, pausas y sin actividad">Tiempo en EstaQ</th>` : ''}
-      <th class="izq" title="Promedio de % efectividad y contactos por hora, cada uno frente al mejor de su operación">Cumplimiento</th><th>Alertas</th><th></th>
+      <th>Alertas</th><th></th>
     </tr></thead><tbody>${filas || `<tr><td colspan="${nCols}" class="izq note">Sin agentes con este filtro.</td></tr>`}</tbody></table></div>
     ${convenciones(conEstaq)}</div>`;
 }
@@ -970,7 +966,7 @@ function convenciones(conEstaq) {
     <div><b>Contactos / h</b> = clientes contactados («Cliente contactado» en SalesForce) por hora con actividad.</div>
     ${conEstaq ? `<div><b>Tiempo en EstaQ</b> = horas conectado (turno) y el % que estuvo hablando o en chat. La barra reparte el turno: ${PARTES.map(([, t, c]) => `<i style="background:${c}"></i>${t.toLowerCase()}`).join(' · ')}.</div>` : ''}
     <div><b>Bajo / Medio / Alto</b> frente al mejor de su operación: ${nivel('alto', 'Alto', '80 % o más del mejor')} · ${nivel('medio', 'Medio', '50 a 80 %')} · ${nivel('bajo', 'Bajo', 'menos del 50 %')} · «aún sin volumen» = muy pocos contactos u horas para comparar.</div>
-    <div><b>Cumplimiento</b> = promedio de las dos comparaciones (% efectividad y contactos / h) frente al mejor de su operación. <b>Alertas</b> = puntos a revisar del agente (clic en la fila).</div>
+    <div><b>Alertas</b> = puntos a revisar del agente (clic en la fila).</div>
     <div><b>Estado</b> (hoy) = activo si tuvo una gestión o llamada en los últimos ${nf(D.reglas.minutos_inactivo)} min.</div></div>`;
 }
 
