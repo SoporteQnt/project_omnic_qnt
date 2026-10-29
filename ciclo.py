@@ -1085,21 +1085,22 @@ def _sql_estrategia(b: str = "b", estr: str = "p.estr", ents: str = "p.ents") ->
     return f"(CASE IFNULL({estr}, '') WHEN '' THEN TRUE {casos} {propias} ELSE FALSE END)"
 
 
-def base_manual(client, hoy: date, archivo: str, etapa: str, abiertos_sql: str = "") -> list:
-    """Clientes de un archivo × etapa agrupados por lo que mira el banco, con los libres para hoy
-    (sin los contactados hoy) y para el día de envío, y cuántos de esos tienen celular. La página
-    suma con esto lo que deja cada estrategia sin volver a BigQuery (~8 GB, ~10 s)."""
+def base_manual(client, hoy: date, archivo: str, etapa: str = "", abiertos_sql: str = "") -> list:
+    """Clientes de un archivo × etapa (etapa '' = todas, para la tabla de estrategias) agrupados
+    por etapa y por lo que mira el banco, con los libres para hoy (sin los contactados hoy) y para
+    el día de envío, y cuántos de esos tienen celular. La página suma con esto lo que deja cada
+    estrategia sin volver a BigQuery (~8 GB, ~10 s)."""
     libre_h = "(a.cli IS NULL OR a.hasta < @hoy) AND NOT b.contacto_hoy"
     libre_e = "(a.cli IS NULL OR a.hasta < @envio)"
     sql = _sql_base() + f""",
 {_sql_abiertos(abiertos_sql)}
-SELECT b.entidad AS ent, b.calentar AS cal, b.f_recien AS recien, b.f_otras AS otras, b.f_pos AS pos,
+SELECT b.etapa, b.entidad AS ent, b.calentar AS cal, b.f_recien AS recien, b.f_otras AS otras, b.f_pos AS pos,
   b.f_vol AS vol, b.f_p1 AS p1, b.mc, b.f_sing AS sing, b.f_alto AS alto, b.f_caido AS caido, b.f_contesto AS contesto, COUNT(*) AS n,
   COUNTIF({libre_h}) AS libre_hoy, COUNTIF({libre_e}) AS libre_envio,
   COUNTIF({libre_h} AND b.cel IS NOT NULL) AS cel_hoy, COUNTIF({libre_e} AND b.cel IS NOT NULL) AS cel_envio
 FROM base b LEFT JOIN abiertos a ON a.cli = b.cli
-WHERE b.archivo = @archivo AND b.etapa = @etapa
-GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12"""
+WHERE b.archivo = @archivo AND (@etapa = '' OR b.etapa = @etapa)
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"""
     params = _params(hoy) + [bigquery.ScalarQueryParameter("envio", "DATE", fecha_envio(hoy)),
                              bigquery.ScalarQueryParameter("archivo", "STRING", archivo),
                              bigquery.ScalarQueryParameter("etapa", "STRING", etapa)]

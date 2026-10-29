@@ -9524,14 +9524,15 @@ def ciclo_aprobar():
 
 @app.route("/api/ciclo/nueva/base")
 def ciclo_nueva_base():
-    """Nueva tarea: clientes de una operación × etapa agrupados por lo que mira el banco
-    (ciclo.base_manual, ~8 GB, ~10 s), en caché 5 min. La página suma lo de cada estrategia."""
+    """Nueva tarea: clientes de una operación (y etapa; sin etapa, todas: la tabla de estrategias)
+    agrupados por lo que mira el banco (ciclo.base_manual, ~8 GB, ~10 s), en caché 5 min. La página
+    suma lo de cada estrategia."""
     import ciclo as _ci
     import ciclo_bq as _cb
     import contacto as _ct
     archivo, etapa = request.args.get("archivo", ""), request.args.get("etapa", "")
-    if etapa not in _ci.BANCO or not archivo:
-        return jsonify({"error": "Falta la operación o la etapa."}), 400
+    if (etapa and etapa not in _ci.BANCO) or not archivo:
+        return jsonify({"error": "Falta la operación o la etapa no existe."}), 400
     hoy = datetime.now(COLOMBIA_TZ).date()
     client = get_bigquery_client()
     try:
