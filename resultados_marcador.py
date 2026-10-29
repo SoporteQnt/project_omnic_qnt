@@ -271,6 +271,96 @@ def total_empresa(client, desde: date, hasta: date, hoy: date) -> dict:
     }
 
 
+def grupo_operador(operador: str) -> str:
+    """Grupo de dashboard_marcador (_GRUPO_OPERACION_SQL) de un operador, en Python."""
+    o = (operador or "").strip()
+    if o in ("DIGITAL_2", "DIGITAL_MONTOS_BAJOS", "DIGITAL_1", "DIGITAL_ESPECIAL"):
+        return "DIGITAL"
+    if o in ("QNT_RBK_2", "QNT_RBK_1.2", "QNT_RBK_1.1"):
+        return "RBK"
+    if o in ("QNT_RECAUDO", "QNT_PERSONA_JURIDICA", "QNT_JUD"):
+        return "MONTOS_ALTOS"
+    if o in ("GENNIALS_BPO_2", "GENNIALS_BPO", "HELLO_BPO", "MAPNOVA", "ESTA_BIEN_GROUP", "QNT_COBRO"):
+        return "SATELITES"
+    if "MANT" in o.upper():
+        return "MANTENIMIENTO"
+    return "OTRO"
+
+
+def total_empresa_operacion(client, desde: date, hasta: date, hoy: date, operacion: str = "") -> dict:
+    """Totales de la empresa en el periodo con las fuentes del Inicio, filtrados por operación
+    (valor de dashboard_marcador.leer_operacion: G:grupo, O:operador, SIN) por el operador de cada
+    fila del Inicio. El contacto (primer contacto del mes) sale siempre de las filas de contacto del
+    Inicio (Contacto_Mes + Nuevo_Localizado, las mismas de las que sale lo del marcador): la tabla
+    Contactos_Dias_Habiles_2 de la tarjeta del Inicio no trae el operador, incluye los operadores
+    prohibidos y hoy llega atrasada (28/10/2026 a las 17 h: 291 contra 491), así que contra ella la
+    parte del marcador saldría inflada. Lo demás da igual que total_empresa. También devuelve por día
+    y el catálogo de operaciones del periodo para el filtro (grupos con sus operadores y su contacto)."""
+    grupos, operadores, sin, operacion = dm.leer_operacion(operacion)
+    d, h = desde.isoformat(), hasta.isoformat()
+    dentro = lambda filas: [f for f in filas if d <= (f.get("f") or "") <= h]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_comite = [pool.submit(_comite_anio, client, a, hoy) for a in range(desde.year, hasta.year + 1)]
+        f_agregado = [pool.submit(ct.agregado_mes, client, m, hoy) for m in _meses(desde, hasta)]
+        f_clientes = [pool.submit(_clientes_recaudo, client, a, hoy) for a in range(desde.year, hasta.year + 1)]
+
+        comite = [x.result() for x in f_comite]
+        agregado = dentro([f for x in f_agregado for f in x.result()])
+        clientes = dentro([f for x in f_clientes for f in x.result()])
+        acuerdos = dentro([f for c in comite for f in c["acuerdos"]])
+        recaudo = dentro([f for c in comite for f in c["recaudo"]])
+
+    # Catálogo para el filtro: operadores del periodo por grupo, con su primer contacto del mes.
+    por_op = {}
+    for f in agregado:
+        if f.get("t") in ("Contacto_Mes", "Nuevo_Localizado"):
+            por_op[f.get("o") or ""] = por_op.get(f.get("o") or "", 0) + int(f.get("n") or 0)
+    catalogo = {}
+    for o, n in por_op.items():
+        g = grupo_operador(o) if o else dm.SIN_OPERACION
+        x = catalogo.setdefault(g, {"grupo": g, "llamadas": 0, "operadores": []})
+        x["llamadas"] += n
+        if o:
+            x["operadores"].append({"operador": o, "llamadas": n})
+    orden = dm.GRUPOS_OPERACION + [dm.SIN_OPERACION]
+    catalogo = sorted(catalogo.values(), key=lambda x: orden.index(x["grupo"]) if x["grupo"] in orden else 99)
+    for x in catalogo:
+        x["operadores"].sort(key=lambda y: -y["llamadas"])
+    pasa = (lambda f: True) if not operacion else (
+        lambda f: ((not f.get("o")) and sin) or (f.get("o") and (f["o"] in operadores or grupo_operador(f["o"]) in grupos)))
+    # Por día (las tareas viven en un día): mismas fuentes; el contacto sin filtro, de Contactos_Dias_Habiles_2.
+    por_dia = {}
+    def dia(f):
+        return por_dia.setdefault((f.get("f") or "")[:10], {"fecha": (f.get("f") or "")[:10], **{c: 0 for c in
+                                   ("contactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")}})
+    for f in agregado:
+        if pasa(f) and f.get("t") in ("Contacto_Mes", "Nuevo_Localizado"):
+            x = dia(f)
+            x["nuevos"] += int(f["n"]) if f["t"] == "Nuevo_Localizado" else 0
+            x["contactos"] += int(f["n"])
+    for f in acuerdos:
+        if pasa(f):
+            x = dia(f); x["acuerdos"] += int(f["n"]); x["valor_acuerdos"] += f.get("valor") or 0
+    for f in clientes:
+        if pasa(f):
+            dia(f)["clientes_recaudo"] += int(f["n"])
+    for f in recaudo:
+        if pasa(f):
+            dia(f)["recaudo"] += f["n"] or 0
+    por_dia = sorted(({**x, "valor_acuerdos": round(x["valor_acuerdos"]), "recaudo": round(x["recaudo"])}
+                      for k, x in por_dia.items() if d <= k <= h), key=lambda x: x["fecha"])
+    ag = [f for f in agregado if pasa(f)]
+    return {"por_dia": por_dia,
+        "contactos": int(sum(f["n"] for f in ag if f["t"] in ("Contacto_Mes", "Nuevo_Localizado"))),
+        "nuevos": int(sum(f["n"] for f in ag if f["t"] == "Nuevo_Localizado")),
+        "acuerdos": int(sum(f["n"] for f in acuerdos if pasa(f))),
+        "valor_acuerdos": round(sum(f.get("valor") or 0 for f in acuerdos if pasa(f))),
+        "clientes_recaudo": int(sum(f["n"] for f in clientes if pasa(f))),
+        "recaudo": round(sum(f["n"] or 0 for f in recaudo if pasa(f))),
+        "catalogo": catalogo, "operacion": operacion,
+    }
+
+
 def _vacio() -> dict:
     return {c: 0 for c in CAMPOS}
 
@@ -305,6 +395,9 @@ def armar(filas: list, empresa: dict) -> dict:
     return {
         "marcador": total, "empresa": empresa, "parte": parte,
         "por_campana": por_campana,
+        # campaña × día, para comparar un grupo de campañas con la empresa día por día (Ciclo de clientes)
+        "por_campana_dia": [{"campana_id": str(f.get("campana_id") or ""), "fecha": f["fecha"], **{c: f.get(c) or 0 for c in CAMPOS}}
+                            for f in filas],
         "por_dia": sorted(por_dia.values(), key=lambda x: x["fecha"]),
         "por_grupo": sorted(por_grupo.values(), key=lambda x: orden_grupos.index(x["grupo"]) if x["grupo"] in orden_grupos else 99),
     }

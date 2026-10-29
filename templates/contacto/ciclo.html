@@ -8,6 +8,7 @@
 {% block page_subtitle %}Propuestas por grupo, etapa y franja (AM / PM): el predictivo siempre tiene trabajo; tú apruebas{% endblock %}
 
 {% block contacto_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/filtro-operacion.css') }}">
 <style>
 .ct .recorrido { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1100px) { .ct .recorrido { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -106,6 +107,20 @@
 .ct .filtros label { display: grid; gap: 3px; font-size: 11.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .03em; }
 .ct .filtros select { height: 34px; min-width: 150px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 8px; font: inherit; font-size: 13px; font-weight: 500; color: var(--ink); }
 .ct td.carga { min-width: 220px; white-space: normal; }
+/* Qué funciona: resumen arriba (lo que trajo el Ciclo y su parte de QNT), con fechas y operación. */
+.ct .res-filtros { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; margin: 0 0 12px; }
+.ct .res-filtros label { display: grid; gap: 3px; font-size: 11.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .03em; }
+.ct .res-filtros input[type=date] { height: 34px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 8px; font: inherit; font-size: 13px; }
+.ct .res-filtros .fo { min-width: 220px; }
+.ct .res-filtros .campo { display: grid; gap: 3px; } .ct .res-filtros .campo > span { font-size: 11.5px; font-weight: 700; color: var(--ink-3); letter-spacing: .03em; }
+.ct .res-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.ct .res-kpi { border: 1px solid var(--line); border-top: 4px solid var(--good); border-radius: var(--radius); padding: 10px 12px; display: grid; gap: 2px; background: var(--surface); }
+.ct .res-kpi .t { font-size: 12px; font-weight: 700; color: var(--ink-3); letter-spacing: .03em; text-transform: uppercase; }
+.ct .res-kpi .v { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ct .res-kpi .s { font-size: 12px; color: var(--ink-2); }
+.ct .res-kpi .barra { height: 6px; border-radius: 999px; background: var(--surface-2, #F2F4F7); overflow: hidden; margin-top: 4px; }
+.ct .res-kpi .barra span { display: block; height: 100%; background: var(--good); }
+.ct table.res-dias td { white-space: nowrap; }
 /* Qué funciona: una tarjeta por prueba. */
 .ct .banco-resumen { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13.5px; color: var(--ink-2); margin: 0 0 8px; }
 .ct .banco-resumen b { font-size: 20px; color: var(--ink); margin-right: 4px; }
@@ -164,12 +179,13 @@
 .ct .modal-ciclo .bloque p { margin: 0 0 4px; }
 .ct .cifras { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
 .ct .cifra { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 2px; }
-.ct .cifra b { font-size: 20px; font-variant-numeric: tabular-nums; } .ct .cifra span { font-size: 12.5px; color: var(--ink-2); } .ct .cifra small { font-size: 11.5px; color: var(--ink-3); }
+.ct .cifra b { font-size: 20px; font-variant-numeric: tabular-nums; } .ct .cifra small .primer { font-weight: 600; color: var(--ink-2); } .ct .cifra span { font-size: 12.5px; color: var(--ink-2); } .ct .cifra small { font-size: 11.5px; color: var(--ink-3); }
 .ct .origen-manual { font-size: 11px; font-weight: 700; border-radius: var(--r-sm); padding: 1px 6px; background: var(--warning-bg); color: var(--warning-fg); margin-left: 6px; }
 </style>
 {% endblock %}
 
 {% block contacto_js %}
+<script src="{{ url_for('static', filename='omnic/filtro-operacion.js') }}"></script>
 <script>
 (() => {
 const { nf, esc, fecha, DIA_SEM, cargar, error, actualizado } = CT;
@@ -349,8 +365,9 @@ function pintar() {
     const suyos = le.reduce((s, c) => s + c.clientes, 0), otros = le.reduce((s, c) => s + (c.total - c.clientes), 0);
     return suyos >= x.registros * 0.98 && otros <= otraBaseTolerada(x.registros) ? 'ok' : 'parcial';
   };
-  const QUE_FALTA = { por_cargar: ['crit', 'Por cargar'], sin_id: ['warn', 'En el marcador · falta el ID'], sin_leer: ['warn', 'ID sin leer en EstaQ'],
-                      parcial: ['warn', 'Cargada parcial'] };
+  // Pendiente = sin campaña: por cargar, o en el marcador sin su ID. Con el ID vinculado ya está cargada,
+  // aunque haya quedado parcial o mezclada (jcdelgadillo 28/10/2026: «si ya la cargué no debería salirme»).
+  const QUE_FALTA = { por_cargar: ['crit', 'Por cargar'], sin_id: ['warn', 'En el marcador · falta el ID'] };
 
   // ── Recorrido (Journey)
   const tarjeta = (id, titulo, cuerpo, sale) => `<div class="etapa" style="border-top-color:${COLOR_ETAPA[id] || COLOR_ETAPA.sin_contacto}">
@@ -481,14 +498,20 @@ function pintar() {
     const ids = ((datos.cargas || {})[x.id] || []).map(c => String(c.campana_id)), es = ids.map(i => (estados[i] || {}).estado).filter(Boolean);
     return es.find(e => e === 'En ejecución') || es.find(e => e === 'Pausada') || es.find(e => e === 'Programada') || es[0] || '';
   };
+  // Avance que muestra EstaQ de las campañas de la tarea (hechos / total, como «173 / 2698»): incluye registros
+  // de otra base si la campaña quedó mezclada, por eso va aparte de lo marcado de la tarea.
+  const avanceEstaq = x => {
+    const ps = ((datos.cargas || {})[x.id] || []).map(c => (estados[String(c.campana_id)] || {}).progreso).filter(v => Array.isArray(v) && v.length === 2);
+    return ps.length ? ps.reduce((s, [h, t]) => [s[0] + h, s[1] + t], [0, 0]) : null;
+  };
   const fichaCarga = x => {
     const est = estadoCarga(x), le = leidasDe(x.id), v = evaluacion && evaluacion[x.id];
     const sub = x.canal === 'SMS' ? `${nf(x.registros)} SMS · se ve al día siguiente`
       : le.length ? `${nf(le.reduce((s, c) => s + c.clientes, 0))} de ${nf(x.registros)} cargados`
       : est === 'sin_id' ? `${nf(v.cargados)} en el marcador` : 'por cargar';
-    const e = estadoEstaq(x), [ic, cls, tit] = ESTADO_ICONO[e] || (QUE_FALTA[est] && x.fecha_envio >= datos.hoy ? ['fa-circle-exclamation', 'falta', QUE_FALTA[est][1]] : ['', '', e]);
+    const av = avanceEstaq(x), e = estadoEstaq(x), [ic, cls, tit] = ESTADO_ICONO[e] || (QUE_FALTA[est] && x.fecha_envio >= datos.hoy ? ['fa-circle-exclamation', 'falta', QUE_FALTA[est][1]] : ['', '', e]);
     return `<button class="ev" style="--c:${COLOR_CANAL[x.canal] || 'var(--ch-other)'}" data-tarea="${esc(x.id)}" data-vista="carga" title="${esc(x.nombre)}">
-      <span class="ev-t">${esc(x.archivo)}</span><span class="ev-s">${esc(x.canal)} · ${sub}</span>
+      <span class="ev-t">${esc(x.archivo)}</span><span class="ev-s">${esc(x.canal)} · ${sub}</span>${av ? `<span class="ev-s">EstaQ: ${nf(av[0])} de ${nf(av[1])} marcados</span>` : ''}
       ${ic ? `<span class="ev-i ${cls}" title="${esc(tit)}"><i class="fas ${ic}"></i></span>` : ''}</button>`;
   };
   const leyendaCarga = `<div class="leyenda">${Object.entries(COLOR_CANAL).map(([c, col]) => `<span><i class="punto" style="background:${col}"></i>${esc(c)}</span>`).join('')}
@@ -508,21 +531,39 @@ function pintar() {
   // ── Qué funciona: el mismo calendario en gris; verde claro = contactó más que el promedio de su canal
   // y etapa (14 días), verde fuerte = además cumplió la meta de acuerdos a los 7 días (jcdelgadillo 28/10/2026).
   const tipoDe = x => `${x.canal}|${(x.etapas || [])[0] || ''}`, prom = {};
-  aprobadas.forEach(x => { const v = evaluacion && evaluacion[x.id]; if (!v || !v.marcados) return;
-    const k = tipoDe(x); prom[k] = prom[k] || { c: 0, m: 0 }; prom[k].c += v.contactados_tarea; prom[k].m += v.marcados; });
-  const pctDe = v => v && v.marcados ? 100 * v.contactados_tarea / v.marcados : null;
+  // Números de cada tarea (jcdelgadillo 28/10/2026: «lo que hizo 175721 es lo que debería ver»): si tiene campaña
+  // vinculada, lo que hizo la campaña completa con todos sus registros (c_*, aunque la base haya quedado mezclada);
+  // si no, lo de los clientes de la tarea que se encontraron en el marcador.
+  const medDe = id => {
+    const v = (evaluacion && evaluacion[id]) || null;
+    if (!v) return null;
+    // Con campaña: localizados, contactos, acuerdos y recaudo con las reglas de la cifra QNT (q_*, las del Inicio y
+    // el comité, resultados_marcador); marcados y positivos de la campaña completa (c_*).
+    if (v.c_registros && v.q_contactos !== undefined) return { campana: true, qnt: true, marcados: v.c_marcados, positivos: v.c_positivos,
+      contactados: v.q_contactos + v.q_recontactos, primeros: v.q_contactos, recontactos: v.q_recontactos, localizados: v.q_nuevos,
+      acuerdos: v.q_acuerdos, valor: v.q_valor_acuerdos, pagaron: v.q_clientes_recaudo, recaudo: v.q_recaudo,
+      otra_base: v.c_otra_base, inicio: v.c_inicio, fin: v.c_fin, tarea: v };
+    if (v.c_registros) return { campana: true, marcados: v.c_marcados, positivos: v.c_positivos, contactados: v.c_contactados,
+      localizados: v.c_localizados, acuerdos: v.c_acuerdos, valor: v.c_valor_acuerdos, pagaron: v.c_pagaron, recaudo: v.c_recaudo,
+      otra_base: v.c_otra_base, inicio: v.c_inicio, fin: v.c_fin, tarea: v };
+    return { campana: false, marcados: v.marcados, positivos: v.positivos, contactados: v.contactados_tarea, localizados: v.localizados_tarea,
+      acuerdos: v.acuerdos_tarea, valor: v.valor_acuerdos_tarea, pagaron: v.pagaron_tarea, recaudo: v.recaudo_tarea, otra_base: 0, tarea: v };
+  };
+  aprobadas.forEach(x => { const v = medDe(x.id); if (!v || !v.marcados) return;
+    const k = tipoDe(x); prom[k] = prom[k] || { c: 0, m: 0 }; prom[k].c += v.contactados; prom[k].m += v.marcados; });
+  const pctDe = v => v && v.marcados ? 100 * v.contactados / v.marcados : null;
   const promDe = x => { const p = prom[tipoDe(x)]; return p && p.m ? 100 * p.c / p.m : null; };
   const diasDe = x => Math.round((new Date(datos.hoy) - new Date(x.fecha_envio)) / 864e5) + 1;
   const resultadoDe = x => {
-    const v = evaluacion && evaluacion[x.id], pct = pctDe(v), pr = promDe(x);
+    const v = medDe(x.id), pct = pctDe(v), pr = promDe(x);
     if (!v || !v.marcados || v.marcados < MIN_MARCADOS_FICHA || pct === null || pr === null) return 'gris';
     if (pct <= pr) return 'gris';
-    return diasDe(x) >= 7 && v.acuerdos_tarea > 0 && v.acuerdos_tarea >= v.contactados_tarea * meta / 100 ? 'fuerte' : 'claro';
+    return diasDe(x) >= 7 && v.acuerdos > 0 && v.acuerdos >= v.contactados * meta / 100 ? 'fuerte' : 'claro';
   };
   const fichaFunciona = x => {
-    const v = evaluacion && evaluacion[x.id], pct = pctDe(v), r = x.fecha_envio > datos.hoy ? 'futura' : resultadoDe(x);
+    const v = medDe(x.id), pct = pctDe(v), r = x.fecha_envio > datos.hoy ? 'futura' : resultadoDe(x);
     const sub = x.fecha_envio > datos.hoy ? 'se mide ese día' : evaluacion === null ? 'midiendo…' : pct === null ? 'sin marcados'
-      : `${nf(pct, 2)} % contacto · ${nf(v.acuerdos_tarea)} acuerdo(s)`;
+      : `${nf(pct, 2)} % contacto · ${nf(v.acuerdos)} acuerdo(s)`;
     return `<button class="ev ${r}" data-tarea="${esc(x.id)}" data-vista="funciona" title="${esc(x.nombre)}">
       <span class="ev-t">${esc(x.archivo)} · ${esc(x.canal)}</span><span class="ev-s">${sub}</span></button>`;
   };
@@ -569,7 +610,43 @@ function pintar() {
       ${!etapasBanco.length ? '<p class="note">Todavía no hay pruebas.</p>' : etapasBanco.map(g => `<div class="banco-etapa"><h4>${esc(g.txt)}</h4>
         <p class="note">Orden normal: ${g.ctl && g.ctl.marcados ? `${pctTxt(g.ctl.pct)} de contacto (${nf(g.ctl.contactados)} de ${nf(g.ctl.marcados)} marcados)` : 'sin medir todavía'}</p>
         <div class="pruebas">${g.pruebas.map(p => tarjetaPrueba(p, g)).join('')}</div></div>`).join('')}</details>`;
-  const funcionaTab = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-check"></i> Qué funcionó</h3>
+  // Resumen (jcdelgadillo 28/10/2026): cuánto trajo el Ciclo en total por métrica y su parte de todo QNT, con
+  // fechas y operación (grupos). Mismas reglas del Inicio (resultados_marcador) para las dos cifras.
+  const hoyISO = datos.hoy, diaMenos = n => { const d = new Date(hoyISO + 'T12:00:00'); d.setDate(d.getDate() - n); return isoDe(d); };
+  const PRESETS = [['hoy', 'Hoy', hoyISO, hoyISO], ['ayer', 'Ayer', diaMenos(1), diaMenos(1)], ['7', '7 días', diaMenos(6), hoyISO],
+                   ['mes', 'Este mes', hoyISO.slice(0, 8) + '01', hoyISO]];
+  const rd = resumen.datos, kpi = (t, k, dinero) => {
+    if (!rd) return '';
+    const c = rd.ciclo[k] || 0, e = rd.empresa[k] || 0, p = e ? 100 * c / e : null, fmt = x => dinero ? CT.moneyM(x) : nf(x);
+    return `<div class="res-kpi"><span class="t">${t}</span><span class="v">${fmt(c)}</span>
+      <span class="s">de ${fmt(e)} de QNT${p !== null ? ` · <b>${nf(p, 1)} %</b>` : ''}</span>
+      <div class="barra"><span style="width:${Math.min(100, p || 0)}%"></span></div></div>`;
+  };
+  const COLS_RES = [['Nuevos localizados', 'nuevos'], ['Primer contacto', 'contactos'], ['Acuerdos', 'acuerdos'], ['Valor acuerdos', 'valor_acuerdos', true],
+                    ['Clientes con recaudo', 'clientes_recaudo'], ['Recaudo', 'recaudo', true]];
+  const celdaRes = (c, e, dinero) => { const fmt = x => dinero ? CT.moneyM(x) : nf(x);
+    return `<td><b>${fmt(c)}</b> <span class="note">de ${fmt(e)}${e ? ` · ${nf(100 * c / e, 1)} %` : ''}</span></td>`; };
+  const resumenHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-chart-pie"></i> Lo que trajo el Ciclo</h3>
+      <p class="sub">Campañas del Ciclo (las vinculadas o cargadas desde una tarea) contra todo QNT en el mismo periodo y operación, con las reglas del Inicio.
+        La operación es la del cliente hoy.</p></div>
+    <div class="res-filtros">
+      <div class="chips">${PRESETS.map(([k, x, d, h]) => `<button class="chip" data-res-preset="${k}" aria-pressed="${resumen.desde === d && resumen.hasta === h}">${x}</button>`).join('')}</div>
+      <label>Desde<input type="date" id="res-desde" value="${resumen.desde}" max="${hoyISO}"></label>
+      <label>Hasta<input type="date" id="res-hasta" value="${resumen.hasta}" max="${hoyISO}"></label>
+      <div class="campo"><span>Operación</span><div id="res-op"></div></div>
+      ${resumen.cargando ? '<span class="note"><i class="fas fa-spinner fa-spin"></i> Leyendo…</span>' : ''}
+    </div>
+    ${resumen.error ? `<p class="note">${esc(resumen.error)}</p>` : !rd ? '<p class="note">Leyendo…</p>' : `<div class="res-kpis">
+      ${kpi('Nuevos localizados', 'nuevos')}${kpi('Primer contacto', 'contactos')}${kpi('Acuerdos', 'acuerdos')}
+      ${kpi('Valor acuerdos', 'valor_acuerdos', true)}${kpi('Clientes con recaudo', 'clientes_recaudo')}${kpi('Recaudo', 'recaudo', true)}</div>
+      ${(rd.dias || []).length > 1 ? `<h4 style="font-size:14px;margin:14px 0 6px">Día por día</h4>
+      <div class="tbl-wrap"><table class="res-dias"><thead><tr><th class="izq">Día</th>${COLS_RES.map(([t]) => `<th>${t}</th>`).join('')}</tr></thead>
+        <tbody>${[...rd.dias].reverse().map(x => `<tr><td class="izq"><b>${x.fecha === datos.hoy ? 'Hoy' : DIA_SEM(x.fecha)}</b> ${fecha(x.fecha)}</td>
+          ${COLS_RES.map(([, k, dinero]) => celdaRes(x.ciclo[k] || 0, x.empresa[k] || 0, dinero)).join('')}</tr>`).join('')}</tbody></table></div>` : ''}
+      <p class="note" style="margin-top:6px">${nf(rd.campanas)} campaña(s) del Ciclo con resultados en el periodo. Cada día se compara con todo QNT ese mismo día.
+        El contacto de QNT sale de las filas de contacto del Inicio (las mismas del Ciclo; la tarjeta del Inicio usa otra tabla que hoy llega atrasada).
+        Hoy los datos llegan con atraso (gestiones ≈ 5 min, acuerdos y pagos ≈ 30 min).</p>`}</div>`;
+  const funcionaTab = resumenHTML + `<div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-check"></i> Qué funcionó</h3>
       <p class="sub">Contacto de la tarea = clientes que estuvieron en su campaña y contestaron ese día, sobre los marcados. Toca una ficha para ver la estrategia, la base y los resultados.</p></div>
       ${leyendaFunciona}${calendario(fichaFunciona)}${bancoHTML}</div>`;
 
@@ -647,7 +724,7 @@ function pintar() {
   const modalHTML = (() => {
     const x = modal && tareaDe(modal.tid);
     if (!x) return '';
-    const v = (evaluacion && evaluacion[x.id]) || {}, pct = pctDe(v), pr = promDe(x), le = leidasDe(x.id);
+    const v = (evaluacion && evaluacion[x.id]) || {}, m = medDe(x.id) || {}, pct = pctDe(m), pr = promDe(x), le = leidasDe(x.id);
     const cifra = (n, txt, sub = '') => `<div class="cifra"><b>${n}</b><span>${txt}</span>${sub ? `<small>${sub}</small>` : ''}</div>`;
     const estrs = (v.por_estrategia || []).filter(y => y.clientes);
     const estrategia = `<div class="bloque"><h5>1 · Estrategia</h5>
@@ -657,18 +734,27 @@ function pintar() {
       ${estrs.length === 1 && DETALLE_ESTR[estrs[0].estrategia] ? `<p class="note">${esc(DETALLE_ESTR[estrs[0].estrategia])}</p>` : ''}</div>`;
     const volumen = `<div class="bloque"><h5>2 · Base</h5><div class="cifras">
       ${cifra(nf(x.registros), 'registros de la tarea')}
-      ${cifra(le.length ? nf(le.reduce((s, c) => s + c.clientes, 0)) : v.cargados ? nf(v.cargados) : '—', le.length ? 'cargados en EstaQ' : 'en el marcador')}
-      ${x.canal !== 'SMS' ? cifra(v.marcados !== undefined ? nf(v.marcados) : '—', 'marcados') : ''}
-      ${v.positivos ? cifra(nf(v.positivos), 'positivos IVR') : ''}</div></div>`;
+      ${le.length ? cifra(nf(le.reduce((s, c) => s + (c.total || 0), 0)), 'cargados en EstaQ', `de la tarea ${nf(le.reduce((s, c) => s + c.clientes, 0))}`)
+        : cifra(v.cargados ? nf(v.cargados) : '—', 'en el marcador')}
+      ${x.canal !== 'SMS' ? cifra(m.marcados !== undefined ? nf(m.marcados) : '—', m.campana ? 'marcados por la campaña' : 'marcados',
+          m.campana ? `de la tarea ${nf(v.marcados || 0)}` : '') : ''}
+      ${m.positivos ? cifra(nf(m.positivos), 'positivos IVR') : ''}</div>
+      ${m.inicio ? `<p class="note"><i class="fas fa-clock"></i> Marcó de las <b>${esc(m.inicio)}</b> a las <b>${esc(m.fin || m.inicio)}</b></p>` : ''}
+      ${m.otra_base ? `<p class="note">La campaña quedó mezclada: ${nf(m.otra_base)} de sus registros no son de la tarea. Los resultados son de la campaña completa.</p>` : ''}</div>`;
     const dias = diasDe(x);
     const resultados = x.fecha_envio > datos.hoy ? '<div class="bloque"><h5>3 · Resultados</h5><p class="note">Se mide desde su día de envío.</p></div>'
       : `<div class="bloque"><h5>3 · Resultados ${dias < 7 ? `<span class="note">· en curso, día ${dias} de 7</span>` : '<span class="note">· 7 días</span>'}</h5><div class="cifras">
-        ${cifra(nf(v.localizados_tarea || 0), 'localizados', 'venían sin localizar o perdidos')}
-        ${cifra(nf(v.contactados_tarea || 0), 'contactos', pct !== null ? `${nf(pct, 2)} % de marcados${pr !== null ? ` · su tipo ${nf(pr, 2)} %` : ''}` : '')}
-        ${cifra(nf(v.acuerdos_tarea || 0), 'acuerdos', CT.moneyM(v.valor_acuerdos_tarea || 0) + ` · meta ≈ ${nf((v.contactados_tarea || 0) * meta / 100, 1)}`)}
-        ${cifra(nf(v.pagaron_tarea || 0), 'pagaron', CT.moneyM(v.recaudo_tarea || 0) + ' de recaudo')}</div>
-        ${(v.contactados_d7 || 0) > (v.contactados_tarea || 0) ? `<p class="note">Además ${nf(v.contactados_d7 - v.contactados_tarea)} clientes de la base contestaron por otro lado (otro día, campaña o canal): no se le cuentan.</p>` : ''}</div>`;
-    const carga = modal.vista === 'carga' ? `<div class="bloque"><h5>Campaña de EstaQ</h5>${cargaHTML(x.id, x.canal, x.registros)}
+        ${cifra(nf(m.localizados || 0), m.qnt ? 'nuevos localizados' : 'localizados', m.qnt ? 'como el Inicio' : m.campana ? 'sin contacto en los 6 meses anteriores' : 'venían sin localizar o perdidos')}
+        ${cifra(nf(m.contactados || 0), 'contactos', (m.qnt ? `<span class="primer">Primer contacto: ${nf(m.primeros)}</span><br>` : '')
+          + (pct !== null ? `${nf(pct, 2)} % de marcados${pr !== null ? ` · su tipo ${nf(pr, 2)} %` : ''}` : ''))}
+        ${cifra(nf(m.acuerdos || 0), 'acuerdos', CT.moneyM(m.valor || 0) + ` · meta ≈ ${nf((m.contactados || 0) * meta / 100, 1)}`)}
+        ${cifra(nf(m.pagaron || 0), m.qnt ? 'clientes con recaudo' : 'pagaron', CT.moneyM(m.recaudo || 0) + ' de recaudo')}</div>
+        <p class="note">${m.qnt ? 'Lo que hizo la campaña vinculada, con todos sus registros y las reglas de la cifra QNT (Inicio y comité): cada contacto va a la campaña que llamó al cliente por última vez antes de la gestión; acuerdos del comité (valor = cuota 1) en los 7 días siguientes; recaudo de reporteMes en los 30 días.'
+          : m.campana ? 'Lo que hizo la campaña vinculada, con todos sus registros.' : 'Sin campaña vinculada: clientes de la tarea encontrados en el marcador. Vincula el ID para medir la campaña completa.'}</p></div>`;
+    const av = avanceEstaq(x), est = estadoEstaq(x);
+    const carga = modal.vista === 'carga' ? `<div class="bloque"><h5>Campaña de EstaQ</h5>
+        ${av || est ? `<p>${est ? `<b>${esc(est)}</b> · ` : ''}${av ? `${nf(av[0])} de ${nf(av[1])} registros marcados en EstaQ` : ''}</p>` : ''}
+        ${cargaHTML(x.id, x.canal, x.registros)}
         <div style="margin-top:8px">${x.fecha_envio >= datos.hoy ? cargarHTML(x.id, x.canal, x.registros) : ''}
         <a class="btn btn-link btn-sm" href="/api/ciclo/tarea/${x.id}/excel"><i class="fas fa-file-excel"></i> Excel</a>
         ${ADMIN && x.fecha_envio >= datos.hoy ? `<button class="btn btn-link btn-sm text-danger" data-cancelar="${x.id}">Cancelar</button>` : ''}</div></div>` : '';
@@ -763,6 +849,39 @@ function pintar() {
   $('b-limpiar')?.addEventListener('click', () => { marcadas.clear(); pintar(); });
   pintarBarra();
   if (tab === 'carga') leerEstados(diasCal);
+  if (tab === 'banco') {
+    const caja = $('res-op');
+    if (caja && window.FiltroOperacion) {
+      filtroRes = FiltroOperacion(caja, () => { resumen.operacion = filtroRes.valor(); leerResumen(); });
+      filtroRes.pintar(resumen.catalogo, resumen.operacion);
+    }
+    document.querySelectorAll('[data-res-preset]').forEach(b => b.addEventListener('click', () => {
+      const p = PRESETS.find(x => x[0] === b.dataset.resPreset); resumen.desde = p[2]; resumen.hasta = p[3]; leerResumen();
+    }));
+    ['res-desde', 'res-hasta'].forEach(id => $(id)?.addEventListener('change', () => {
+      resumen.desde = $('res-desde').value || resumen.desde; resumen.hasta = $('res-hasta').value || resumen.hasta; leerResumen();
+    }));
+    if (!resumen.leido && !resumen.cargando) leerResumen();
+  }
+}
+
+// Resumen de Qué funciona: /api/ciclo/resumen con las fechas y la operación elegidas (por defecto hoy).
+let filtroRes = null;
+const resumen = { desde: '', hasta: '', operacion: '', datos: null, catalogo: [], cargando: false, leido: false, error: '' };
+async function leerResumen() {
+  if (!resumen.desde) resumen.desde = resumen.hasta = datos.hoy;
+  resumen.cargando = true; resumen.leido = true; resumen.error = '';
+  const pedido = `desde=${resumen.desde}&hasta=${resumen.hasta}&operacion=${encodeURIComponent(resumen.operacion)}`;
+  resumen.pedido = pedido;
+  if (tab === 'banco') pintar();
+  try {
+    const r = await fetch('/api/ciclo/resumen?' + pedido), d = await r.json();
+    if (resumen.pedido !== pedido) return;   // llegó otra consulta después
+    if (!r.ok || d.error) throw new Error(d.error || 'HTTP ' + r.status);
+    resumen.datos = d; resumen.catalogo = d.catalogo || resumen.catalogo;
+  } catch (e) { resumen.error = 'No se pudo leer el resumen: ' + e.message; }
+  resumen.cargando = false;
+  if (tab === 'banco') pintar();
 }
 
 // Estado de cada campaña en EstaQ para el calendario de Carga (se lee al abrir la pestaña y cada 3 min).

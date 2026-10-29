@@ -9350,9 +9350,23 @@ def ciclo_evaluacion():
     import ciclo_bq as _cb
     import contacto as _ct
     hoy = datetime.now(COLOMBIA_TZ).date()
+    def medir():
+        # La medición de las tareas y la cifra QNT de sus campañas (resultados_marcador, mismas reglas del
+        # Inicio) corren a la vez; la segunda no debe tumbar la primera.
+        import resultados_marcador as _rm
+        from concurrent.futures import ThreadPoolExecutor
+        client = get_bigquery_client()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_ev = pool.submit(_cb.evaluacion, client, hoy)
+            f_qnt = pool.submit(_rm.obtener_resultados, client, hoy - timedelta(days=_cb.DIAS_EVALUACION), hoy, hoy)
+            ev = f_ev.result()
+            try:
+                return _cb.cifras_qnt(client, hoy, ev, f_qnt.result().get("por_campana") or {})
+            except Exception:
+                logger.exception("Ciclo de clientes: no se pudo leer la cifra QNT de las campañas")
+                return ev
     try:
-        tareas = _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600,
-                               lambda: _cb.evaluacion(get_bigquery_client(), hoy), request.args.get("refrescar") == "1")
+        tareas = _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600, medir, request.args.get("refrescar") == "1")
     except Exception as e:
         logger.exception("Ciclo de clientes: error midiendo tareas")
         return jsonify({"error": f"No se pudo medir en BigQuery: {e}"}), 500
@@ -9506,6 +9520,56 @@ def ciclo_crear():
     return jsonify({"tarea": hecha, "pedidos": p["registros"]})
 
 
+@app.route("/api/ciclo/resumen")
+def ciclo_resumen():
+    """?desde=&hasta=&operacion= (filtro de dashboard_marcador: G:grupo, O:operador, SIN): lo que
+    trajeron las campañas del Ciclo (todas las de Omnic_Ciclo_Cargas) en el periodo, con las reglas
+    de la cifra QNT (resultados_marcador, como el Inicio), y el total de QNT del mismo periodo y
+    operación para la participación (Qué funciona, jcdelgadillo 28/10/2026)."""
+    import ciclo_bq as _cb
+    import resultados_marcador as _rm
+    from concurrent.futures import ThreadPoolExecutor
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or hoy.isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"error": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    hasta = min(hasta, hoy)
+    if desde > hasta:
+        return jsonify({"error": "La fecha inicial es posterior a la final."}), 400
+    if (hasta - desde).days > _rm.MAX_DIAS:
+        return jsonify({"error": "El rango máximo es de 3 meses."}), 400
+    operacion = request.args.get("operacion") or ""
+    client = get_bigquery_client()
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_res = pool.submit(_rm.obtener_resultados, client, desde, hasta, hoy, operacion=operacion)
+            f_emp = pool.submit(_rm.total_empresa_operacion, client, desde, hasta, hoy, operacion)
+            f_ids = pool.submit(_cb.campanas_ciclo, client)
+            res = f_res.result()
+            por_campana, por_campana_dia = res.get("por_campana") or {}, res.get("por_campana_dia") or []
+            empresa, ids = f_emp.result(), f_ids.result()
+    except Exception as e:
+        logger.exception("Ciclo de clientes: error leyendo el resumen")
+        return jsonify({"error": f"No se pudo leer BigQuery: {e}"}), 500
+    campos = ("contactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")
+    suyas = [c for i, c in por_campana.items() if i in ids]
+    ciclo = {k: sum(c.get(k) or 0 for c in suyas) for k in campos}
+    # Día por día (las tareas viven en un día): lo del Ciclo ese día contra todo QNT ese día.
+    ciclo_dia = {}
+    for f in por_campana_dia:
+        if f["campana_id"] in ids:
+            x = ciclo_dia.setdefault(str(f["fecha"])[:10], {k: 0 for k in campos})
+            for k in campos:
+                x[k] += f.get(k) or 0
+    dias = [{"fecha": e["fecha"], "empresa": {k: e.get(k) or 0 for k in campos},
+             "ciclo": ciclo_dia.get(e["fecha"], {k: 0 for k in campos})} for e in empresa.get("por_dia") or []]
+    return jsonify({"desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": empresa.get("operacion", ""),
+                    "ciclo": ciclo, "empresa": {k: empresa.get(k) or 0 for k in campos}, "campanas": len(suyas),
+                    "dias": dias, "catalogo": empresa.get("catalogo") or []})
+
+
 @app.route("/api/ciclo/estados")
 def ciclo_estados():
     """?desde=&hasta= (AAAA-MM-DD): estado en EstaQ de las campañas de esos días (En ejecución,
@@ -9550,6 +9614,14 @@ def ciclo_vincular():
     t = _cb.tarea(client, str(datos.get("tarea_id") or ""))
     if t is None or t["estado"] != "aprobada":
         return jsonify({"error": "La tarea no existe o está cancelada."}), 404
+    # Una campaña es de UNA tarea (28/10/2026: la 175791 del 29 quedó también en la Satélite 1 AM del 28).
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    otra = next((tid for tid, cs in _cb.cargas(client, hoy, refrescar=True).items()
+                 if tid != t["id"] and any(str(c["campana_id"]) == campana_id for c in cs)), None)
+    if otra:
+        o = _cb.tarea(client, otra)
+        return jsonify({"error": f"La campaña {campana_id} ya está vinculada a «{(o or {}).get('nombre', otra)}» "
+                                 f"({(o or {}).get('fecha_envio', '')} {(o or {}).get('franja', '')}). Quítala de esa tarea primero (✕)."}), 409
     registros, aviso = None, ""
     if es_copia_prueba():
         aviso = "Copia de prueba: no se lee EstaQ; el ID quedó guardado sin leer."
