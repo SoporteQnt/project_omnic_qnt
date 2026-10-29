@@ -128,6 +128,20 @@ def fila_desde_celdas(celdas: list):
         f[k + "_n"] = _entero(f[k])
     # Ocupado con el tope de EstaQ (nunca más que el turno).
     f["ocupado_seg"] = min(f["hablado_total_seg"] + f["tiempo_chat_seg"], f["duracion_turno_seg"])
+    return corregir_tiempos(f)
+
+
+def corregir_tiempos(f: dict) -> dict:
+    """EstaQ a veces trae una fila imposible: turno negativo y pausas de cientos
+    de miles de horas (02/10/2026 Alejandro.Bejarano: turno "-3:50:31", pausas
+    "497492:07:28"; 16/06 angela.rabe 4,4 M de horas), que en un mes daban
+    "323,9 h en pausas por cada 10 h de turno". Las pausas y el tiempo muerto
+    nunca pasan del turno (el turno negativo queda en 0). Los textos de EstaQ y
+    su % de ocupación no se tocan."""
+    turno = max(0, f.get("duracion_turno_seg") or 0)
+    for k in ("duracion_pausas_seg", "tiempo_muerto_seg"):
+        if (f.get(k) or 0) > turno:
+            f[k] = turno
     return f
 
 
@@ -191,9 +205,12 @@ def _archivo(fecha: str) -> str:
 def guardado(fecha: str):
     try:
         with open(_archivo(fecha), encoding="utf-8") as f:
-            return json.load(f)
+            d = json.load(f)
     except (OSError, ValueError):
         return None
+    for fila in d.get("filas", []):   # los días guardados antes del arreglo traen los segundos sin corregir
+        corregir_tiempos(fila)
+    return d
 
 
 def completo(fecha: str) -> bool:

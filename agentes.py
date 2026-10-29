@@ -247,19 +247,40 @@ clientes AS (
 )"""
 
 
+def sql_ventas_comite(desde: date, hasta_excl: date) -> str:
+    """Ventas por agente con las reglas de los Cierres del comité (contacto.sql_acuerdos_comite):
+    Acuerdo_Pago__c válido (vigente / pendiente aprobación / generado / pagado pte pys, sin
+    tarjeta de crédito), última versión de cada Id, uno por cliente × día × valor de la cuota 1
+    (como el DISTINCT del comité: dos acuerdos del mismo cliente el mismo día con otra cuota
+    cuentan dos), solo operadores con meta ese día (operador = intradía de hoy). El agente es el User_RBK__c
+    del acuerdo. Antes salían del intradía (Agente_Call__c_1), que guarda solo el ÚLTIMO
+    acuerdo del cliente: octubre 2026 daba 1.084 contra 1.129 (20 clientes con dos
+    acuerdos; jtortiz 29/10/2026). vr = Vr_Total_Acuerdo__c → id, Contacto__c, vr."""
+    return f"""
+  SELECT v.id, v.Contacto__c, v.vr FROM (
+    SELECT User_RBK__c AS id, Contacto__c, f, cuota, MAX(IFNULL(Vr_Total_Acuerdo__c, 0)) AS vr FROM (
+      SELECT a.User_RBK__c, a.Contacto__c, a.Vr_Total_Acuerdo__c,
+             IF(a.Vr_Cuota_1__c <= 0, a.Vr_Cuota_Mensual__c, a.Vr_Cuota_1__c) AS cuota,
+             SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) AS f,
+             ROW_NUMBER() OVER (PARTITION BY a.Id, a.Contacto__c ORDER BY a.LastModifiedDate DESC) AS rw
+      FROM `{P}.SalesForce.Acuerdo_Pago__c` a
+      WHERE {ct._sql_acuerdo_valido('a', desde)})
+    WHERE rw = 1 AND f < '{hasta_excl.isoformat()}' AND IFNULL(User_RBK__c, '') != '' AND Contacto__c IS NOT NULL
+    GROUP BY 1, 2, 3, 4) v
+  LEFT JOIN (SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
+             FROM `{P}.Campanas.Campanas_intradia` WHERE Contacto__c IS NOT NULL GROUP BY 1) b
+    ON b.Contacto__c = v.Contacto__c
+  WHERE {ct._sql_con_meta_dia('v.f', 'b.Operado_Por__c')}"""
+
+
 def sql_metricas(segs: list, desde: date, hasta_excl: date) -> str:
     """Una fila por agente (Id) × operación del cliente con todas las cifras.
-    Ventas y pagos salen del intradía de cada mes del rango (segmentos)."""
+    Ventas: SalesForce Acuerdo_Pago__c con las reglas del comité (sql_ventas_comite).
+    Pagos: del intradía de cada mes del rango (segmentos)."""
     intradia = segs[-1]["tabla"]   # operación del cliente: la del mes más reciente del rango
-    ventas, pagos = [], []
+    pagos = []
     for i, g in enumerate(segs):
         d, h = g["d"].isoformat(), g["h"].isoformat()
-        ventas.append(f"""
-  SELECT Agente_Call__c_1 AS id, Contacto__c, MAX(IFNULL(Vr_Total_Acuerdo__c_1, 0)) AS vr
-  FROM `{g['tabla']}`
-  WHERE Agente_Call__c_1 IS NOT NULL
-    AND SUBSTR(Fecha_Acuerdo_de_Pago__c_1, 1, 10) >= '{d}' AND SUBSTR(Fecha_Acuerdo_de_Pago__c_1, 1, 10) < '{h}'
-  GROUP BY 1, 2""")
         if g["mes_completo"]:
             pago = "Recaudo_Mes_Actual"
             filtro = f"IFNULL(Recaudo_Mes_Actual, 0) > 0 AND SUBSTR(Fecha_Ultimo_Pago, 1, 10) >= '{d}'"
@@ -274,7 +295,7 @@ def sql_metricas(segs: list, desde: date, hasta_excl: date) -> str:
   GROUP BY 1, 2""")
     return f"""
 WITH {_sql_eventos(desde, hasta_excl, intradia)},
-ventas AS ({' UNION ALL '.join(ventas)}
+ventas AS ({sql_ventas_comite(desde, hasta_excl)}
 ),
 pagos AS ({' UNION ALL '.join(pagos)}
 ),
@@ -339,16 +360,28 @@ GROUP BY 1"""
 
 
 def sql_horas(desde: date, hasta_excl: date, intradia: str) -> str:
-    """Por operación y hora del día: contactos, atendidas y agentes con actividad."""
+    """Por operación, hora del día y agente: contactos, atendidas y actividad.
+    Cada contacto (agente × cliente × día) cuenta UNA vez, en la hora del primer
+    contacto de ese día, así la suma de las horas = los contactos de la tabla
+    (28/10/2026: contado en cada hora en que se le habló, la gráfica daba 1.881
+    contra 1.533). Va por agente para dejar fuera al automático en Python."""
     return f"""
-WITH {_sql_eventos(desde, hasta_excl, intradia)}
-SELECT {ct.sql_grupo('c.Operado_Por__c')} AS g, EXTRACT(HOUR FROM e.t) AS h,
-       COUNT(DISTINCT IF(e.f = 'g' AND e.contactado, CONCAT(e.Contacto__c, '|', e.id, '|', CAST(e.dia AS STRING)), NULL)) AS contactos,
-       COUNTIF(e.f = 'm') AS atendidas, COUNT(DISTINCT e.id) AS agentes
-FROM eventos e
+WITH {_sql_eventos(desde, hasta_excl, intradia)},
+primer_contacto AS (
+  SELECT id, Contacto__c, dia, MIN(t) AS t FROM eventos
+  WHERE f = 'g' AND contactado AND t IS NOT NULL GROUP BY 1, 2, 3
+),
+filas AS (
+  SELECT id, Contacto__c, t, 1 AS contactos, 0 AS atendidas FROM primer_contacto
+  UNION ALL
+  SELECT id, Contacto__c, t, 0, IF(f = 'm', 1, 0) FROM eventos WHERE t IS NOT NULL
+)
+SELECT {ct.sql_grupo('c.Operado_Por__c')} AS g, EXTRACT(HOUR FROM e.t) AS h, e.id,
+       SUM(e.contactos) AS contactos, SUM(e.atendidas) AS atendidas
+FROM filas e
 LEFT JOIN clientes c ON c.Contacto__c = e.Contacto__c
-WHERE e.t IS NOT NULL AND {ct.sql_permitido('c.Operado_Por__c')}
-GROUP BY 1, 2"""
+WHERE {ct.sql_permitido('c.Operado_Por__c')}
+GROUP BY 1, 2, 3"""
 
 
 # ------------------------------------------------------------------- lectura
@@ -1024,11 +1057,19 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
     total.update(_tasas(total))
     automaticos.update(_tasas(automaticos))
 
-    # 5. Curva por hora (hoy/ayer) por operación.
-    horas = {}
+    # 5. Curva por hora (hoy/ayer) por operación, sin el usuario automático (como el total);
+    # agentes = personas con actividad en esa hora.
+    horas, en_hora = {}, {}
+    automaticos_ids = {i for a in lista if a["automatico"] for i in a["ids"]}
     for r in datos["horas"]:
-        horas.setdefault(r["g"], {})[int(r["h"])] = {"contactos": r["contactos"], "atendidas": r["atendidas"],
-                                                     "agentes": r["agentes"]}
+        if r["id"] in automaticos_ids:
+            continue
+        h = horas.setdefault(r["g"], {}).setdefault(int(r["h"]), {"contactos": 0, "atendidas": 0, "agentes": 0})
+        h["contactos"] += r["contactos"]
+        h["atendidas"] += r["atendidas"]
+        en_hora.setdefault((r["g"], int(r["h"])), set()).add(clave(r["id"]))
+    for (g, hh), personas in en_hora.items():
+        horas[g][hh]["agentes"] = len(personas)
 
     salida = []
     for a in sorted(lista, key=lambda a: (a["automatico"], a["grupo"], -(a["indice"] or -1), -a["contactos"])):
@@ -1187,6 +1228,28 @@ def logueados_sin_gestion(d: dict, campanas: dict, pausas: dict = None, colas: d
             d["total"]["sin_operacion"] += 1
 
 
+def texto_conexion(d: dict) -> None:
+    """La tarjeta "Conexión" de la Conclusión se arma antes de saber la sección de cada
+    usuario (logueados_sin_gestion): aquí se reescribe su detalle con los nombres de las
+    tablas que ve la página (De Valoro, MORACERO, Capacitación, OTROS, cada operación,
+    Con operadores excluidos, Sin gestión, Sin cruzar)."""
+    card = next((x for x in d.get("conclusiones", []) if x["grupo"] == "Conexión" and x["tipo"] == "mal"), None)
+    if not card:
+        return
+    E = d["estaq"]
+    cuenta = Counter()
+    for k, xs in (("Con operadores excluidos", E["con_excluidos"]), ("Sin gestión", E["sin_gestion"]),
+                  ("Sin cruzar", E["sin_cruce"])):
+        for x in xs:
+            s = x.get("seccion")
+            cuenta[seccion_titulo(s) if s in ("VALORO", "MORACERO", "CAPACITACION", "OTRO_LOGUEO")
+                   else f"logueados en {seccion_titulo(s)}" if s else k] += 1
+    orden = ["De Valoro", "MORACERO", "Capacitación", "OTROS"]
+    partes = sorted(cuenta.items(), key=lambda kv: (orden.index(kv[0]) if kv[0] in orden else len(orden), kv[0]))
+    card["texto"] = card["texto"].split(" que no quedan en ningún resultado de SalesForce")[0] +         " que no quedan en ningún resultado de SalesForce (" + ", ".join(f"{n} {k}" for k, n in partes) + ")."
+    card["que_hacer"] = "Revisar las tablas debajo de la tabla Agentes: " + ", ".join(k for k, _ in partes) + "."
+
+
 def origen_agentes(d: dict, campanas: dict, colas: dict) -> None:
     """A cada persona (agentes de la tabla y usuarios de EstaQ de las tablas de abajo)
     le pone "campana_logueo" (campaña de EstaQ en que se loguea) y "colas": los
@@ -1234,6 +1297,7 @@ def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) ->
     colas = fotos["usuarios"]
     logueados_sin_gestion(d, campanas, pausas, colas)
     origen_agentes(d, campanas, colas)
+    texto_conexion(d)
     d["estaq"]["colas"] = {"dias_con_foto": len(fotos["dias"]), "dias": (hasta_excl - desde).days, "leido": fotos["leido"]}
     # Hora de la lectura de BigQuery (puede ser de hace unos minutos: se actualiza por detrás).
     d["leido_bigquery"] = datetime.fromtimestamp(leidos.get("leido") or time.time()).strftime("%d/%m/%Y %H:%M")
