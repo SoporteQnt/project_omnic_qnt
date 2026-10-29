@@ -21,6 +21,14 @@
 .ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
 .ct #alertas-pie[hidden] { display: none; }
 .ct tr.grupo[data-b="FUERA"] td, .ct tr.grupo[data-b="FUERA"] ~ tr.oper td { color: var(--ink-3); }
+/* Barra de cumplimiento debajo de la cifra principal (en lugar del anillo). */
+.ct .kpi .avance { display: flex; align-items: center; gap: 8px; }
+.ct .kpi .avance .barra { flex: 1; height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.ct .kpi .avance .barra span { display: block; height: 100%; border-radius: 5px; }
+.ct .kpi .avance .barra span.good { background: var(--good); } .ct .kpi .avance .barra span.warn { background: var(--warning); }
+.ct .kpi .avance .barra span.crit { background: var(--critical); }
+.ct .kpi .avance b { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.ct .kpi .avance b.good { color: var(--good); } .ct .kpi .avance b.warn { color: var(--warning); } .ct .kpi .avance b.crit { color: var(--critical); }
 .ct details.notas ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 </style>
 {% endblock %}
@@ -67,11 +75,12 @@ function pintar() {
   const nombre = sel ? sel.nombre : 'toda la compañía';
   const corte = fecha(datos.corte);
   const kpis = `<section class="kpis">
-    <div class="panel kpi anillo hero">
+    <div class="panel kpi hero">
       <span class="lbl"><i class="fas fa-bullseye ic"></i>Cumplimiento hasta el ${corte}</span>
-      ${anillo(k.pct, pct(k.pct, 1), 'cumplimiento', k.pct >= 1 ? C.bien : k.pct >= 0.9 ? C.alerta : C.mal)}
-      <div><div class="val">${moneyM(k.recaudo)}</div>
-        <div class="foot">de ${moneyM(k.meta_acum)} de meta · ${datos.antier ? deltaPts(k.pct != null && k.pct_antier != null ? k.pct - k.pct_antier : null) + ' vs antier' : ''}</div></div>
+      <div class="val">${moneyM(k.recaudo)}</div>
+      <div class="avance"><span class="barra"><span class="${nivel(k.pct)}" style="width:${Math.min(100, Math.max(0, (k.pct || 0) * 100)).toFixed(1)}%"></span></span>
+        <b class="${nivel(k.pct)}">${pct(k.pct, 1)}</b></div>
+      <div class="foot">de ${moneyM(k.meta_acum)} de meta${datos.antier ? ' · ' + deltaPts(k.pct != null && k.pct_antier != null ? k.pct - k.pct_antier : null) + ' vs antier' : ''}</div>
     </div>
     <div class="panel kpi"><span class="lbl"><i class="fas fa-flag-checkered ic"></i>Meta del mes</span>
       <div class="val">${moneyM(k.meta_mes)}</div>
