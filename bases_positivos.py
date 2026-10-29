@@ -90,8 +90,7 @@ def marcar_exclusiones(client, base: pd.DataFrame, mes_ini: date) -> pd.DataFram
     acuerdos = q(f"""
       SELECT DISTINCT Contacto__c FROM (
         SELECT Contacto__c, Estado__c, Fecha_Acuerdo_de_Pago__c, IsDeleted
-        FROM `{P}.SalesForce.Acuerdo_Pago__c`
-        QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC, LastModifiedDate DESC) = 1)
+        FROM `{P}.Temporal.Omnic_Acuerdos_Ultima`)   -- ya es la última versión (acuerdos_ultima.py)
       WHERE NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO') AND NOT IFNULL(IsDeleted, FALSE)
         AND DATE(Fecha_Acuerdo_de_Pago__c) >= @ini""")
     pagos = q(f"""

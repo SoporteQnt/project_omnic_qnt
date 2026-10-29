@@ -77,7 +77,9 @@ P = "capable-arbor-209819"
 COLOMBIA_TZ = pytz.timezone("America/Bogota")
 TABLA_INBOUND = f"{P}.QNT_Comercial.inbound_qnt"
 TABLA_GESTION = f"{P}.MySql.qnt_GestionOportunidad"
-TABLA_ACUERDOS = f"{P}.SalesForce.Acuerdo_Pago__c"
+# Última versión de cada acuerdo, ya elegida (acuerdos_ultima.py, issue #88): antes cada
+# consulta leía las 48 M versiones de SalesForce.Acuerdo_Pago__c (6–7 GB).
+TABLA_ACUERDOS = f"{P}.Temporal.Omnic_Acuerdos_Ultima"
 TABLA_PAGOS = f"{P}.SalesForce.Registro_Pago__c"
 TABLA_SMS = f"{P}.Mensajeria.Mensajeria_SMS"
 TABLA_MARCADOR = f"{P}.SalesForce.Campanas_Marcador"
@@ -314,8 +316,7 @@ acu_todos AS (  -- última versión de cada acuerdo de los clientes que llamaron
   SELECT Contacto__c AS cli, Fecha_Acuerdo_de_Pago AS dia, Vr_Total_Acuerdo__c AS valor, Canal_Acuerdo__c AS canal,
          UPPER(IFNULL(Estado__c, '')) AS estado
   FROM `{TABLA_ACUERDOS}`
-  WHERE Contacto__c IN (SELECT contacto_c FROM l)
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC, LastModifiedDate DESC) = 1   -- desempate: hay versiones con el mismo SystemModstamp y otro estado
+  WHERE Contacto__c IN (SELECT contacto_c FROM l)   -- ya es la última versión (acuerdos_ultima.py, mismo desempate)
 ),
 acuerdos AS (   -- y DESPUÉS el filtro de fecha (si se le cambió la fecha, manda la nueva)
   SELECT cli, dia, valor, canal FROM acu_todos

@@ -65,7 +65,9 @@ import telefonos_estado as te
 P = "capable-arbor-209819"
 TZ = "America/Bogota"
 TABLA_INTRADIA = f"{P}.Campanas.Campanas_intradia"
-TABLA_ACUERDOS = f"{P}.SalesForce.Acuerdo_Pago__c"
+# Última versión de cada acuerdo, ya elegida (acuerdos_ultima.py, issue #88): antes cada
+# consulta leía las 48 M versiones de SalesForce.Acuerdo_Pago__c (6–7 GB).
+TABLA_ACUERDOS = f"{P}.Temporal.Omnic_Acuerdos_Ultima"
 TABLA_PAGOS = f"{P}.SalesForce.Registro_Pago__c"
 TABLA_MARCADOR = f"{P}.SalesForce.Campanas_Marcador"
 TABLA_ROBOT = f"{P}.Operacion_Analitica.Embudos_Robot_Advanced"
@@ -219,7 +221,6 @@ acu AS (
   SELECT Contacto__c, UPPER(IFNULL(Estado__c, '')) AS est, DATE(Fecha_Acuerdo_de_Pago__c) AS f, CreatedDate
   FROM `{TABLA_ACUERDOS}`
   WHERE NOT IFNULL(IsDeleted, FALSE)
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC, LastModifiedDate DESC) = 1
 ),
 acu_mes AS (SELECT DISTINCT Contacto__c FROM acu WHERE NOT STARTS_WITH(est, 'ANULADO') AND f >= @ini),
 ult_acu AS (

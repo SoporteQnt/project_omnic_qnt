@@ -8395,6 +8395,37 @@ scheduler.add_job(
 )
 
 
+# ========== ÚLTIMA VERSIÓN DE CADA ACUERDO (issue #88) ==========
+# Temporal.Omnic_Acuerdos_Ultima: una fila por acuerdo (su última versión) para Ciclo, Inbound,
+# Bitácora y bases_positivos, que antes leían las 48 M versiones de Acuerdo_Pago__c cada vez
+# (6–7 GB). Cada 5 minutos se mira si Salesforce cargó algo (solo metadatos, no cuesta) y solo
+# entonces se rehace (~9 GB, ~15 s; Salesforce carga más o menos una vez por hora).
+
+def acuerdos_ultima_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import acuerdos_ultima as _au
+    try:
+        r = _au.actualizar(get_bigquery_client())
+        if r:
+            log_task(f"🤝 Última versión de los acuerdos rehecha en {r['segundos']} s ({r['gb']} GB): "
+                     f"{r['filas']:,} acuerdos".replace(",", "."))
+    except Exception as e:
+        logger.exception(f"Última versión de los acuerdos: no se pudo actualizar: {e}")
+
+
+scheduler.add_job(
+    acuerdos_ultima_programado,
+    trigger=IntervalTrigger(minutes=5, timezone=COLOMBIA_TZ),
+    next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=40),
+    id="acuerdos_ultima",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+)
+
+
 # ========== SEGUIMIENTO DE TAREAS (Performance) ==========
 # Bases cargadas (TareaSeguimiento en app.db) medidas en BigQuery desde la
 # hora de carga: gestionados, efectivos, acuerdos, % contactabilidad y %
