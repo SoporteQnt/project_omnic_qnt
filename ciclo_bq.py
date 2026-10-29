@@ -320,8 +320,7 @@ acu AS (
   SELECT Contacto__c AS cli, DATE(Fecha_Acuerdo_de_Pago__c) AS dia,
     MAX(IF(IFNULL(Vr_Cuota_1__c, 0) <= 0, IFNULL(Vr_Cuota_Mensual__c, 0), Vr_Cuota_1__c)) AS valor FROM (
     SELECT Contacto__c, Estado__c, Fecha_Acuerdo_de_Pago__c, IsDeleted, Vr_Cuota_1__c, Vr_Cuota_Mensual__c FROM `{ci.TABLA_ACUERDOS}`
-    WHERE Contacto__c IN (SELECT cli FROM clis)
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC, LastModifiedDate DESC) = 1)
+    WHERE Contacto__c IN (SELECT cli FROM clis))   -- ya es la última versión (acuerdos_ultima.py)
   WHERE NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO') AND NOT IFNULL(IsDeleted, FALSE)
     AND DATE(Fecha_Acuerdo_de_Pago__c) >= @desde
   GROUP BY 1, 2

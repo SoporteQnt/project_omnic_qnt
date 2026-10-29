@@ -134,11 +134,10 @@ hoy AS (
   SELECT Contacto__c AS c, ANY_VALUE(Operado_Por__c) AS operador
   FROM `{P}.Campanas.Campanas_intradia` WHERE Contacto__c IN (SELECT c FROM clientes) GROUP BY 1
 ),
-acuerdos AS (   -- última versión (desempate: hay versiones con el mismo SystemModstamp y otro estado)
+acuerdos AS (   -- última versión, ya elegida en acuerdos_ultima.py (desempate SystemModstamp, LastModifiedDate)
   SELECT Id, Contacto__c AS c, DATETIME(TIMESTAMP(CreatedDate), '{TZ}') AS f, Vr_Total_Acuerdo__c AS valor
-  FROM `{P}.SalesForce.Acuerdo_Pago__c`
+  FROM `{P}.Temporal.Omnic_Acuerdos_Ultima`
   WHERE Contacto__c IN (SELECT c FROM clientes)
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY Id ORDER BY SystemModstamp DESC, LastModifiedDate DESC) = 1
       AND NOT STARTS_WITH(UPPER(IFNULL(Estado__c, '')), 'ANULADO')
       AND DATETIME(TIMESTAMP(CreatedDate), '{TZ}') >= DATETIME(@desde)
       AND DATETIME(TIMESTAMP(CreatedDate), '{TZ}') <= @ahora
