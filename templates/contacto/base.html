@@ -159,8 +159,13 @@
 .ct .cierre-tot .lbl { font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-medium); }
 .ct .cierre-tot b { font-size: var(--fs-xl); color: var(--ink); font-variant-numeric: tabular-nums; }
 .ct .kpi .lbl i.ic { width: 16px; text-align: center; margin-right: var(--sp-1); color: var(--acento); font-size: var(--fs-xs); }
-.ct .kpi.anillo { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; }
+/* minmax(0, 1fr): la columna del texto no se estira con la cifra y no se sale de la tarjeta. */
+.ct .kpi.anillo { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; align-items: center; }
 .ct .kpi.anillo .lbl { grid-column: 1 / -1; }
+/* Las cifras no se parten en dos renglones ("$933,9" arriba y "M" abajo). */
+.ct .kpis .kpi .val { white-space: nowrap; }
+/* Cifras grandes (36 px) solo cuando hay ancho; en portátiles bajan al tamaño normal de KPI. */
+.ct .kpis .kpi.hero .val, .ct .kpis .kpi.cierre .val { font-size: clamp(var(--fs-kpi), 1.9vw, 36px); line-height: 1.12; }
 /* 100 px: el hueco (74 px) alcanza para "cumplimiento" sin salirse del anillo. */
 .ct .ring { position: relative; width: 100px; height: 100px; flex: none; }
 .ct .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
@@ -173,7 +178,9 @@
   .ct .kpi.anillo .ring { width: 84px; height: 84px; }
   .ct .kpi.anillo .ring .c b { font-size: 18px; }
   .ct .kpi.anillo .ring .c small { font-size: 9px; }
-  .ct .kpi.anillo .val { font-size: var(--fs-kpi) !important; line-height: var(--lh-kpi) !important; }
+  /* Angosta (portátil): la cifra va debajo del anillo, a todo el ancho de la tarjeta. */
+  .ct .kpi.anillo > div:not(.ring):not(.pop) { grid-column: 1 / -1; }
+  .ct .kpi.anillo .val { font-size: min(var(--fs-kpi), calc(100cqi / 5.6)) !important; line-height: var(--lh-kpi) !important; }
 }
 .ct .ring.mini { width: 64px; height: 64px; } .ct .ring.mini .c b { font-size: 15px; }
 /* Celdas con barra de datos, flechas de estado y semáforo. */

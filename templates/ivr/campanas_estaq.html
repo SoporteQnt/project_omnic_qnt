@@ -75,7 +75,7 @@
 
   /* Tabla */
   .eq .tabla-wrap { overflow: auto; max-height: calc(100vh - 220px); }
-  .eq table { width: max-content; min-width: 0; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
+  .eq table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
   .eq thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold);
     text-transform: uppercase; letter-spacing: .04em; padding: 10px 12px; border-bottom: 1px solid var(--border-strong); text-align: left; white-space: nowrap; }
   .eq tbody td { padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; background: var(--surface); text-align: left; }
@@ -142,7 +142,7 @@
   .eq .metrica .dif, .eq .metrica .dif * { text-align: center !important; }
   .eq .que { margin-top: 6px; width: 180px; font-size: var(--fs-xs); color: var(--text-2); line-height: 1.35; }
   .eq td.col-lin { width: auto; }
-  .eq td.col-camp { width: 300px; max-width: 300px; }
+  .eq td.col-camp { min-width: 300px; }
   .eq td.col-cal { width: 200px; }
   /* Líneas: tarjeta con el número grande y debajo el control bajar / cantidad / subir */
   .eq .lin { width: 128px; display: grid; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }

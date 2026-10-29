@@ -9738,11 +9738,14 @@ def acuerdos_pagina():
 
 @app.route("/api/acuerdos")
 def acuerdos_datos():
-    """?mes=AAAA-MM (vacío = año) &grupo= &operador="""
+    """?mes=AAAA-MM (vacío = año) &grupo= &operador= &dia= (vacío, semana o sabado: solo Por hora)"""
     import acuerdos as _ac
     mes = (request.args.get("mes") or "").strip()
     if mes and not re.fullmatch(r"\d{4}-\d{2}", mes):
         return jsonify({"error": "Mes con formato inválido (AAAA-MM)"}), 400
+    dia = (request.args.get("dia") or "").strip()
+    if dia not in _ac.DIAS_FILTRO:
+        return jsonify({"error": "Día inválido (semana o sabado)"}), 400
     try:
         client = _acuerdos_cliente()
         A, F, O, modificada = _ac.leer(client)
@@ -9751,11 +9754,17 @@ def acuerdos_datos():
                             "mensaje": "Todavía no hay datos: pulsa «Actualizar datos»."})
         hoy = datetime.now(COLOMBIA_TZ).date()
         datos = _ac.datos(A, F, O, hoy, mes, (request.args.get("grupo") or "").strip(),
-                          (request.args.get("operador") or "").strip())
+                          (request.args.get("operador") or "").strip(), dia)
     except Exception as e:
         logger.exception("Error leyendo Acuerdos")
         return jsonify({"error": f"No se pudieron leer los acuerdos: {e}"}), 500
-    datos = {**datos, "actualizado": modificada.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M"),
+    try:  # recaudo por día de la semana (pestaña Por hora y día); si falla, el resto sigue
+        recaudo = _ac._py(_ac.recaudo_por_dia(_ac.recaudo_anio(client, hoy), hoy, datos["grupo"],
+                                              (request.args.get("operador") or "").strip(), mes, dia))
+    except Exception as e:
+        logger.warning(f"Acuerdos: no se pudo leer el recaudo: {e}")
+        recaudo = {"sin_datos": f"No se pudo leer el recaudo: {e}"}
+    datos = {**datos, "recaudo_dia": recaudo, "actualizado": modificada.astimezone(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M"),
              "estado": _ac.estado()}
     datos["minutos_entre_actualizaciones"] = _ac.MINUTOS_ENTRE_ACTUALIZACIONES
     return jsonify(datos)
@@ -10232,11 +10241,32 @@ def _ivr_ya_cargados_hoy():
     return {"contactos": {c for c, _ in filas if c}, "telefonos": {t for _, t in filas if t}}
 
 
+def _ivr_en_marcador_hoy():
+    """
+    Contactos (Info1) y teléfonos (Telefono1) que ya están hoy en alguna campaña del
+    marcador (SalesForce.Campanas_Marcador, de cualquier usuario, no solo de la app).
+    BigQuery va ~30 min atrasado: lo más reciente lo cubre el historial ivr_cargues.
+    Si no se puede leer, el cargue se cancela (no se cargan duplicados a ciegas).
+    """
+    sql = """
+        SELECT DISTINCT NULLIF(TRIM(Info1), '') AS contacto,
+               RIGHT(REGEXP_REPLACE(IFNULL(Telefono1, ''), r'\\D', ''), 10) AS telefono
+        FROM `capable-arbor-209819.SalesForce.Campanas_Marcador`
+        WHERE Fecha = CURRENT_DATE('America/Bogota')
+    """
+    try:
+        filas = list(bq_client.query(sql).result())
+    except Exception as exc:
+        raise RuntimeError(f"No se pudo leer Campanas_Marcador para quitar los duplicados del marcador: {exc}")
+    return {"contactos": {f["contacto"] for f in filas if f["contacto"]},
+            "telefonos": {f["telefono"] for f in filas if f["telefono"] and len(f["telefono"]) == 10}}
+
+
 def validar_consulta_ivr(query, excluir_ya_cargados=True):
     """
     Corre la consulta y la filtra para el IVR: lista negra de tutelas (si no
     carga, lanza ErrorTutelas y el cargue se cancela), teléfonos de menos de 10
-    dígitos, duplicados en la consulta y, si aplica, ya cargados hoy al IVR.
+    dígitos, duplicados en la consulta y, si aplica, ya cargados hoy al IVR o ya en el marcador.
     """
     rows = fetch_data_from_bigquery(query)
     if not rows:
@@ -10248,7 +10278,13 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True):
     """Filtros del IVR sobre una base ya leída (consulta o Excel); ver validar_consulta_ivr."""
     from ivr_validacion import filtrar_registros_ivr
     blacklist = get_blacklist_phones()
-    ya_cargados = _ivr_ya_cargados_hoy() if excluir_ya_cargados else None
+    ya_cargados = None
+    if excluir_ya_cargados:
+        # Lo cargado hoy desde la app (al instante) + lo que ya está en el marcador (todo usuario)
+        ya_cargados = _ivr_ya_cargados_hoy()
+        marcador = _ivr_en_marcador_hoy()
+        ya_cargados["contactos"] |= marcador["contactos"]
+        ya_cargados["telefonos"] |= marcador["telefonos"]
     resultado = filtrar_registros_ivr(rows, blacklist, ya_cargados, excluir_ya_cargados)
     resultado["duplicados"] = resultado["duplicados_consulta"] + resultado["ya_cargados_hoy"]
     logger.info(
@@ -10502,6 +10538,16 @@ def ivr_plantillas_wp():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+def _ivr_consulta_lectura(query):
+    """Si la consulta es una sola SELECT/WITH (consulta_segura: acepta comentarios
+    -- o /* */ al comienzo, como las consultas que se guardan con encabezado)."""
+    try:
+        validar_consulta_lectura(query)
+        return True
+    except ConsultaNoPermitida:
+        return False
+
+
 @app.route("/api/ivr/validar", methods=["POST"])
 def ivr_validar():
     """
@@ -10517,7 +10563,7 @@ def ivr_validar():
     if not archivo:
         if not query:
             return jsonify({"success": False, "message": "Sube un Excel o escribe una consulta SQL."}), 400
-        if not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+        if not _ivr_consulta_lectura(query):
             return jsonify({"success": False, "message": "Solo se permiten consultas SELECT o WITH."}), 400
     # También con Excel: la lista negra de tutelas sale de BigQuery.
     if not _ivr_init_bq():
@@ -10667,7 +10713,7 @@ def ivr_cargar():
     except ValueError:
         return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
 
-    if not solo_crear and not archivo and (not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE)):
+    if not solo_crear and not archivo and (not query or not _ivr_consulta_lectura(query)):
         return jsonify({"success": False, "message": "Sube el Excel o escribe una consulta SELECT/WITH."}), 400
 
     audios = {}
@@ -10897,7 +10943,7 @@ def ivr_cargar_por_operacion():
         return jsonify({"success": False, "message": "Campos, mapeo o skills con formato inválido."}), 400
     if not skills:
         return jsonify({"success": False, "message": "Elige la skill de al menos una operación."}), 400
-    if not archivo and (not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE)):
+    if not archivo and (not query or not _ivr_consulta_lectura(query)):
         return jsonify({"success": False, "message": "Sube el Excel o escribe una consulta SELECT/WITH."}), 400
 
     audios = {}
@@ -11618,7 +11664,7 @@ def ivr_programar():
     form = request.form
     query = (form.get("query") or "").strip().rstrip(";")
     tipo_marcado = form.get("tipo_marcado") or "audio"
-    if not query or not re.match(r"^(SELECT|WITH)\b", query, re.IGNORECASE):
+    if not query or not _ivr_consulta_lectura(query):
         return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
     if tipo_marcado not in TIPOS_MARCADO:
         return jsonify({"success": False, "message": f"Tipo de marcado no válido: {tipo_marcado}"}), 400
