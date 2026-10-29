@@ -8177,12 +8177,20 @@ def _inicio_mes(client, ahora, refrescar=False):
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
     mes = _ct.mes_de(hoy)
-    comite = _ct.inicio_comite(client, hoy, refrescar)
+    meses = sorted(set(_ct.meses_del_anio(hoy)) | {_ct.mes_anterior(mes)})
+    # Las tres fuentes van en paralelo (antes una tras otra: ~24 s en frío).
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_comite = pool.submit(_ct.inicio_comite, client, hoy, refrescar)
+        f_clientes = pool.submit(_ct.clientes_recaudo_anio, client, hoy, refrescar)
+        # Nuevos localizados del intradía: un agregado por mes (los cerrados quedan en caché 6 h).
+        f_nuevos = {m: pool.submit(_ct.agregado_mes, client, m, hoy) for m in meses}
+        comite, clientes = f_comite.result(), f_clientes.result()
+        por_mes = {m: f.result() for m, f in f_nuevos.items()}
     habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
     fuentes = {
         "acuerdos": (_ct.a_dia_habil(comite["acuerdos"]), habiles),
         "valor_acuerdos": (_ct.a_dia_habil_valor(comite["acuerdos"]), habiles),
-        "clientes_recaudo": (_ct.a_dia_habil(_ct.clientes_recaudo_anio(client, hoy)), habiles),
+        "clientes_recaudo": (_ct.a_dia_habil(clientes), habiles),
         "recaudo": (_ct.a_dia_habil(comite["recaudo"]), habiles),
     }
     hab_mes = _ct.dias_habiles(mes)
@@ -8199,10 +8207,6 @@ def _inicio_mes(client, ahora, refrescar=False):
     s_con = _ct.serie_grafica(comite["contactos"], mes, habiles)
     salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
                           "diario": _ct.diario_de_acumulado(s_con["series"].get(mes) or []), "fecha": comp["fecha"]}
-    # Nuevos localizados del intradía: un agregado por mes (los cerrados quedan en caché 6 h).
-    meses = sorted(set(_ct.meses_del_anio(hoy)) | {_ct.mes_anterior(mes)})
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        por_mes = dict(zip(meses, pool.map(lambda m: _ct.agregado_mes(client, m, hoy), meses)))
     salida["nuevos"] = _ct.nuevos_comparados(por_mes, mes, hoy)
     return salida
 
