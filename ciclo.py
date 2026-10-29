@@ -202,13 +202,16 @@ def _tel(col: str) -> str:
     return f"IF(REGEXP_CONTAINS({x}, r'^(3\\d{{9}}|60\\d{{8}})$'), {x}, NULL)"
 
 
-def _sql_base() -> str:
+def _sql_base(tel_cte: str = "") -> str:
     """CTE 'base': un renglón por cliente con grupo, archivo, etapa, calentar, su puesto (k1, k2)
     dentro de archivo × etapa × calentar, sus teléfonos (uc, t1–t5, obs; telefono = el primero,
     cel = el primer celular) y si fue positivo de audio hoy o contactado hoy. Parámetros: @ini
-    (primer día del mes), @hoy y los de positivos_sms._params; @tipos_ivr, @positivos_ivr."""
+    (primer día del mes), @hoy y los de positivos_sms._params; @tipos_ivr, @positivos_ivr.
+    tel_cte = te.sql_cte_cliente(client, hoy) (la tabla por cliente ya hecha, ~0,1 GB en vez de
+    ~1 GB); vacío = la cuenta en vivo, que da lo mismo."""
+    tel_cte = tel_cte or te.sql_por_cliente(TABLA_TEL_ESTADO, "@hoy")
     grupo = _sql_grupo("i.Operado_Por__c")
-    bueno = lambda x: f"IF({x} IN UNNEST(IFNULL(malos.tels, [])), NULL, {x})"   # sin desconectados/equivocados/lista negra
+    bueno = lambda x: f"IF({x} IN UNNEST(IFNULL(tcli.malos, [])), NULL, {x})"   # sin desconectados/equivocados/lista negra
     tels = ", ".join(ORDEN_TEL)
     cel = "COALESCE(" + ", ".join(f"IF(STARTS_WITH({t}, '3'), {t}, NULL)" for t in ORDEN_TEL) + ")"
     sms = ps._sql_positivos(TABLA_INTRADIA)
@@ -259,34 +262,13 @@ uc AS (SELECT cli, tel FROM g WHERE efectivo AND tel IS NOT NULL QUALIFY ROW_NUM
 ob AS (SELECT cli, tobs FROM g WHERE tobs IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY cli ORDER BY f DESC) = 1),
 -- contacto de hoy desde las gestiones (~5 min de atraso): el intradía se actualiza horas después
 gh AS (SELECT DISTINCT cli FROM g WHERE efectivo AND DATE(f) = @hoy),
--- historia de cada teléfono (telefonos_estado): los 3 mejores y los que no se marcan
-th AS (
-  SELECT Contacto__c AS cli, telefono AS tel, ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY orden_estado,
-    IF(ult_intento >= DATETIME(DATE_SUB(@hoy, INTERVAL 1 DAY)), 1, 0), ult_contacto DESC, ult_contesta DESC,
-    IFNULL(prioridad_familia, 0) DESC, telefono) AS rn
-  FROM `{TABLA_TEL_ESTADO}` WHERE estado NOT IN ({_lista(te.NO_MARCAR)})
-),
-hi AS (SELECT cli, MAX(IF(rn = 1, tel, NULL)) AS h1, MAX(IF(rn = 2, tel, NULL)) AS h2, MAX(IF(rn = 3, tel, NULL)) AS h3
-       FROM th WHERE rn <= 3 GROUP BY 1),
-malos AS (SELECT Contacto__c AS cli, ARRAY_AGG(telefono) AS tels FROM `{TABLA_TEL_ESTADO}`
-          WHERE estado IN ({_lista(te.NO_MARCAR)}) GROUP BY 1),
--- Journey de Localización: el siguiente teléfono del barrido (sin probar → por confirmar → buzón → no
--- contesta; el que se marcó ayer va después) y el que contestó más reciente (predictivo final).
-bar AS (
-  SELECT Contacto__c AS cli, telefono AS tel FROM `{TABLA_TEL_ESTADO}`
-  WHERE estado IN ('sin_probar', 'por_confirmar', 'buzon', 'no_contesta')
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY
-    CASE estado WHEN 'sin_probar' THEN 0 WHEN 'por_confirmar' THEN 1 WHEN 'buzon' THEN 2 ELSE 3 END,
-    IF(ult_intento >= DATETIME(DATE_SUB(@hoy, INTERVAL 1 DAY)), 1, 0), IFNULL(prioridad_familia, 0) DESC, telefono) = 1
-),
-lcx AS (
-  SELECT Contacto__c AS cli, telefono AS tel, COALESCE(ult_contesta, ult_intento) AS f FROM `{TABLA_TEL_ESTADO}`
-  WHERE estado IN ('contesta', 'tercero')
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY COALESCE(ult_contesta, ult_intento) DESC, telefono) = 1
-),
+-- historia de cada teléfono (telefonos_estado): los 3 mejores, los que no se marcan y, para el journey
+-- de Localización, el siguiente del barrido y el que contestó más reciente (predictivo final). Una
+-- fila por cliente: Omnic_Telefonos_Cliente si ya está hecha para hoy, si no la misma cuenta en vivo.
+tcli AS ({tel_cte}),
 c AS (
   SELECT i.Contacto__c AS cli, i.Operado_Por__c AS operador, {grupo} AS grupo,
-    hi.h1, hi.h2, hi.h3, lcx.tel AS lc, lcx.f AS f_lc, bar.tel AS bar, {bueno('uc.tel')} AS uc, {bueno(_tel('i.Telefono_1'))} AS t1, {bueno(_tel('i.Telefono_2'))} AS t2,
+    tcli.h1, tcli.h2, tcli.h3, tcli.lc, tcli.f_lc, tcli.bar, {bueno('uc.tel')} AS uc, {bueno(_tel('i.Telefono_1'))} AS t1, {bueno(_tel('i.Telefono_2'))} AS t2,
     {bueno(_tel('i.Telefono_3'))} AS t3, {bueno(_tel('i.Tel_Prioridad_4'))} AS t4, {bueno(_tel('i.Tel_Prioridad_5'))} AS t5,
     {bueno('ob.tobs')} AS obs,
     i.localizado_historico AS loc, i.Estado_Contacto_Inicio_Mes AS inicio_mes,
@@ -313,10 +295,7 @@ c AS (
   LEFT JOIN uc ON uc.cli = i.Contacto__c
   LEFT JOIN ob ON ob.cli = i.Contacto__c
   LEFT JOIN gh ON gh.cli = i.Contacto__c
-  LEFT JOIN hi ON hi.cli = i.Contacto__c
-  LEFT JOIN malos ON malos.cli = i.Contacto__c
-  LEFT JOIN lcx ON lcx.cli = i.Contacto__c
-  LEFT JOIN bar ON bar.cli = i.Contacto__c
+  LEFT JOIN tcli ON tcli.cli = i.Contacto__c
   WHERE {ct.sql_permitido('i.Operado_Por__c')} AND UPPER(IFNULL(i.Operado_Por__c, '')) != 'PAZ_SALVO'
     AND IFNULL(i.Altura_mora, 0) != -99
 ),
@@ -384,7 +363,7 @@ def conteos(client, hoy: date, abiertos_sql: str = "") -> list:
     libre_hoy / libre_envio = los que no están bloqueados por una tarea (ver ciclo_bq.sql_abiertos)
     para la tarde de hoy / para el día de envío."""
     tels = ", ".join(f"COUNT({t}) AS n_{t}" for t in ORDEN_TEL)
-    sql = _sql_base() + f""",
+    sql = _sql_base(te.sql_cte_cliente(client, hoy)) + f""",
 {_sql_abiertos(abiertos_sql)}
 SELECT archivo, grupo, etapa, calentar, (pos_hoy AND NOT contacto_hoy) AS pos_manana, COUNT(*) AS n,
   COUNTIF(a.cli IS NULL OR a.hasta < @hoy) AS libre_hoy, COUNTIF(a.cli IS NULL OR a.hasta < @envio) AS libre_envio,
@@ -788,7 +767,7 @@ def base_manual(client, hoy: date, archivo: str, etapa: str, abiertos_sql: str =
     suma con esto lo que deja cada estrategia sin volver a BigQuery (~8 GB, ~10 s)."""
     libre_h = "(a.cli IS NULL OR a.hasta < @hoy) AND NOT b.contacto_hoy"
     libre_e = "(a.cli IS NULL OR a.hasta < @envio)"
-    sql = _sql_base() + f""",
+    sql = _sql_base(te.sql_cte_cliente(client, hoy)) + f""",
 {_sql_abiertos(abiertos_sql)}
 SELECT b.entidad AS ent, b.calentar AS cal, b.f_recien AS recien, b.f_otras AS otras, b.f_pos AS pos,
   b.f_vol AS vol, b.f_p1 AS p1, b.mc, b.f_sing AS sing, b.f_alto AS alto, b.f_caido AS caido, b.f_contesto AS contesto, COUNT(*) AS n,
@@ -1017,7 +996,7 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
     df = pd.DataFrame(columns=cols)
     if pedidos:
         elegido = _sql_tel_elegido()
-        sql = _sql_base() + f""",
+        sql = _sql_base(te.sql_cte_cliente(client, hoy)) + f""",
 pedidos AS (SELECT * FROM UNNEST(@pedidos)),
 {_sql_abiertos(abiertos_sql)}
 SELECT p.id, p.orden, p.pos, p.cel AS sms, p.etapa = 'pos_manana' AS libre, p.etapa AS bloque, b.cli, b.operador, b.etapa,

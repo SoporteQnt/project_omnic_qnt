@@ -8363,13 +8363,18 @@ def telefonos_estado_programado(solo_si_falta=False):
     import telefonos_estado as _te
     client = get_bigquery_client()
     try:
-        if solo_si_falta:
-            try:
-                t = client.get_table(_te.tabla())
-                if t.modified.astimezone(COLOMBIA_TZ).date() == datetime.now(COLOMBIA_TZ).date():
-                    return
-            except Exception:
-                pass   # no existe todavía: se crea
+        ahora = datetime.now(COLOMBIA_TZ)
+        try:
+            hecha = client.get_table(_te.tabla()).modified.astimezone(COLOMBIA_TZ)
+        except Exception:
+            hecha = None   # no existe todavía: se crea
+        # Al arrancar: si ya se hizo hoy, no se repite. A las 05:30: si otra copia de Omnic ya la
+        # rehízo hoy después de las 05:00 (la familia se actualiza a la 01:00), tampoco (~12 GB).
+        if hecha and hecha.date() == ahora.date() and (solo_si_falta or hecha.hour >= 5):
+            if not _te.cliente_listo(client, ahora.date()):
+                _te.actualizar_cliente(client, ahora.date())   # el resumen por cliente del Ciclo (~1 GB)
+                log_task("📞 Estado de teléfonos: resumen por cliente del Ciclo rehecho")
+            return
         r = _te.actualizar(client)
         log_task(f"📞 Estado de teléfonos actualizado en {r['segundos']} s ({r['gb']} GB): "
                  + ", ".join(f"{e} {d['telefonos']:,}".replace(",", ".") for e, d in sorted(r["estados"].items())))
@@ -9351,9 +9356,38 @@ def _ciclo_registrar_carga(campana_id, nombre, cargado_por, origen, clientes, di
 _CICLO_APROBAR = _threading.Lock()   # una aprobación a la vez: dos armados juntos podrían repetir clientes
 
 
+def _ciclo_medir(hoy):
+    """Evaluación de las tareas (ciclo_bq.evaluacion) con la cifra QNT de sus campañas
+    (resultados_marcador, mismas reglas del Inicio): la guardan la ruta y el recálculo tras
+    aprobar. Las dos corren a la vez; la segunda no debe tumbar la primera."""
+    import ciclo_bq as _cb
+    import resultados_marcador as _rm
+    from concurrent.futures import ThreadPoolExecutor
+    client = get_bigquery_client()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_ev = pool.submit(_cb.evaluacion, client, hoy)
+        f_qnt = pool.submit(_rm.obtener_resultados, client, hoy - timedelta(days=_cb.DIAS_EVALUACION), hoy, hoy)
+        ev = f_ev.result()
+        try:
+            return _cb.cifras_qnt(client, hoy, ev, f_qnt.result().get("por_campana") or {})
+        except Exception:
+            logger.exception("Ciclo de clientes: no se pudo leer la cifra QNT de las campañas")
+            return ev
+
+
+# Recálculo tras aprobar o cancelar, agrupado: aprobar 15 tareas una tras otra lanzaba 15 veces
+# conteos + evaluación (~9 GB cada vez; 29/10/2026 16:04–16:08, ~30 lecturas de la base en 4 min).
+# Ahora se espera CICLO_ESPERA_RECALCULO s sin aprobaciones y se recalcula una sola vez.
+CICLO_ESPERA_RECALCULO = 15
+_ciclo_recalculo = {"reloj": None}
+_ciclo_recalculo_candado = _threading.Lock()
+
+
 def _ciclo_olvidar_conteos(hoy):
     """Tras aprobar o cancelar: vuelve a contar los clientes libres y a medir en segundo plano
-    (~10 s cada uno); mientras tanto la página sigue con lo que tenía y no espera."""
+    (~10 s cada uno) cuando pasan CICLO_ESPERA_RECALCULO s sin otra aprobación; mientras tanto la
+    página sigue con lo que tenía y no espera. Aprobar no depende de esto: armar excluye en la
+    misma consulta a los clientes de las tareas abiertas (ciclo_bq.sql_abiertos)."""
     import ciclo as _ci
     import ciclo_bq as _cb
     import contacto as _ct
@@ -9363,10 +9397,17 @@ def _ciclo_olvidar_conteos(hoy):
             client = get_bigquery_client()
             _ct._guardado(("ciclo_conteos", hoy.isoformat()), 600,
                           lambda: _ci.conteos(client, hoy, _cb.sql_abiertos()), True)
-            _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600, lambda: _cb.evaluacion(client, hoy), True)
+            _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600, lambda: _ciclo_medir(hoy), True)
         except Exception:
             logger.exception("Ciclo de clientes: error recalculando conteos")
-    _threading.Thread(target=recalcular, daemon=True, name="ciclo_recalcular").start()
+    with _ciclo_recalculo_candado:
+        if _ciclo_recalculo["reloj"]:
+            _ciclo_recalculo["reloj"].cancel()
+        reloj = _threading.Timer(CICLO_ESPERA_RECALCULO, recalcular)
+        reloj.daemon = True
+        reloj.name = "ciclo_recalcular"
+        _ciclo_recalculo["reloj"] = reloj
+        reloj.start()
 
 
 @app.route("/ciclo")
@@ -9416,23 +9457,9 @@ def ciclo_evaluacion():
     import ciclo_bq as _cb
     import contacto as _ct
     hoy = datetime.now(COLOMBIA_TZ).date()
-    def medir():
-        # La medición de las tareas y la cifra QNT de sus campañas (resultados_marcador, mismas reglas del
-        # Inicio) corren a la vez; la segunda no debe tumbar la primera.
-        import resultados_marcador as _rm
-        from concurrent.futures import ThreadPoolExecutor
-        client = get_bigquery_client()
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            f_ev = pool.submit(_cb.evaluacion, client, hoy)
-            f_qnt = pool.submit(_rm.obtener_resultados, client, hoy - timedelta(days=_cb.DIAS_EVALUACION), hoy, hoy)
-            ev = f_ev.result()
-            try:
-                return _cb.cifras_qnt(client, hoy, ev, f_qnt.result().get("por_campana") or {})
-            except Exception:
-                logger.exception("Ciclo de clientes: no se pudo leer la cifra QNT de las campañas")
-                return ev
     try:
-        tareas = _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600, medir, request.args.get("refrescar") == "1")
+        tareas = _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600, lambda: _ciclo_medir(hoy),
+                               request.args.get("refrescar") == "1")
     except Exception as e:
         logger.exception("Ciclo de clientes: error midiendo tareas")
         return jsonify({"error": f"No se pudo medir en BigQuery: {e}"}), 500
@@ -11897,8 +11924,11 @@ def _ivr_operacion_campanas(campanas):
     import informe_marcador as _im
     from google.cloud import bigquery
     ahora = _time.monotonic()
-    faltan = [c for c in campanas if not (c["id"] in _ivr_operacion_cache
-                                          and ahora - _ivr_operacion_cache[c["id"]][0] < 1800)]
+    # Las de tipo Agente (logueo de asesores) no marcan: no tienen filas en Campanas_Marcador y su
+    # operación es LOGUEO (_ivr_operacion_por_nombre). Se dejan fuera: su inicio, de hace meses,
+    # ensanchaba @desde y la consulta leía 4,9 GB en vez de ~0,1 GB cada 30 min (29/10/2026).
+    faltan = [c for c in campanas if c.get("tipo") != "Agente" and not (
+        c["id"] in _ivr_operacion_cache and ahora - _ivr_operacion_cache[c["id"]][0] < 1800)]
     if faltan and _ivr_init_bq():
         desde = min((c["inicio"] for c in faltan if c.get("inicio")), default=None) or datetime.now(COLOMBIA_TZ).date().isoformat()
         sql = f"""WITH x AS (
