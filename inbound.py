@@ -160,11 +160,46 @@ def validar_fechas(desde: date, hasta: date) -> None:
 
 
 def periodo_anterior(desde: date, hasta: date) -> tuple:
-    """Los mismos días del mes anterior (recortados al largo del mes), para comparar."""
+    """Los mismos días del mes anterior (recortados al largo del mes), para comparar. Se probó
+    comparar un día o una semana contra hace 4 semanas (mismo día de la semana) y fue peor: los
+    pagos se concentran a fin de mes (30/09/2026: 1.050 pagos y $583 M, casi 5 veces un día
+    normal), y con el mismo día del mes coinciden los cierres (jtortiz 29/10/2026)."""
     def atras(d):
         mes = d.replace(day=1) - timedelta(days=1)
         return mes.replace(day=min(d.day, mes.day))
     return atras(desde), atras(hasta)
+
+
+def _adelante(d: date) -> date:
+    """El mismo día del mes siguiente (recortado al largo del mes): el día del periodo actual
+    que se compara con d del mes anterior."""
+    sig = (d.replace(day=28) + timedelta(days=4)).replace(day=1)
+    ultimo = ((sig.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)).day
+    return sig.replace(day=min(d.day, ultimo))
+
+
+def igualar_plazo(previas: list) -> list:
+    """El mes anterior, con el mismo plazo que ha tenido el periodo actual para cerrar.
+    Una llamada de ayer solo ha tenido 1 día para llegar al acuerdo o al pago; su par del mes
+    anterior ya tuvo los 7 días completos y por eso la comparación salía en contra (29/10/2026,
+    jtortiz: 68 % de los acuerdos y 41 % de los pagos son del mismo día de la llamada, el resto
+    llega en los días siguientes). Aquí al par del mes anterior solo se le cuentan el acuerdo y
+    el pago que llegaron dentro de esos mismos días. Copia las filas (no toca la caché)."""
+    salida, h = [], hoy()
+    for f in previas:
+        d = date.fromisoformat(f["dia"])
+        edad = (h - _adelante(d)).days   # días que ha tenido el día equivalente del periodo actual
+        if edad >= VENTANA_DIAS:
+            salida.append(f)
+            continue
+        limite = (d + timedelta(days=max(edad, 0))).isoformat()
+        g = dict(f)
+        if g.get("acuerdo_dia") and g["acuerdo_dia"] > limite:
+            g["acuerdo_dia"] = g["acuerdo_valor"] = g["acuerdo_canal"] = None
+        if g.get("pago_dia") and g["pago_dia"] > limite:
+            g["pago_dia"] = g["pago_valor"] = None
+        salida.append(g)
+    return salida
 
 
 def _meses(desde: date, hasta: date) -> list:
@@ -997,8 +1032,8 @@ def conclusiones(t: dict) -> list:
     sin_atender = per["clientes_nunca_atendidos"]
     if sin_atender and k["cli_atendidos"] and k["valor_pagos"]:
         agregar("atencion", "Lo que se pierde",
-                f"{_fmt_num(sin_atender)} clientes nunca fueron atendidos: unos "
-                f"{_plata_corta(sin_atender * k['valor_pagos'] / k['cli_atendidos'])} en pagos (estimado).",
+                f"{_fmt_num(sin_atender)} clientes nunca fueron atendidos. Atenderlos podría dejar unos "
+                f"{_plata_corta(sin_atender * k['valor_pagos'] / k['cli_atendidos'])}, si pagan como los que sí se atendieron.",
                 "Atenderlos justifica más agentes.")
     barr = {b["clave"]: b for b in t["por_barridos"]}
     if barr.get("11+", {}).get("clientes", 0) >= MIN_VOLUMEN and barr.get("1-3", {}).get("clientes", 0) >= MIN_VOLUMEN:
@@ -1061,7 +1096,12 @@ def tablero(client, desde: date, hasta: date, operacion: str = "", campana: str 
     filas = filtrar(datos["actual"], operacion, campana, tipo)
     # El periodo anterior no trae la campaña que hizo llamar (costaría el doble): con campaña no se compara.
     previas = [] if campana else filtrar(datos["anterior"], operacion, "", tipo)
+    # Comparación justa: el mes anterior con el mismo plazo para cerrar que ha tenido este periodo.
+    previas = igualar_plazo(previas)
     k, k_ant = kpis(filas), kpis(previas)
+    # Llamadas cuyo plazo de 7 días aún no termina (la página dice "al mismo plazo" si hay alguna).
+    abierta = (hoy() - timedelta(days=VENTANA_DIAS + 1)).isoformat()
+    k["llamadas_en_curso"] = sum(1 for f in filas if f["dia"] >= abierta)
     perdidas = _perdidas(filas)
     k["pct_devueltas_2h"], k_ant["pct_devueltas_2h"] = perdidas["pct_devueltas_2h"], _perdidas(previas)["pct_devueltas_2h"]
     cont = [f for f in filas if f["contestada"]]
