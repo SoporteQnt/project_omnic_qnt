@@ -4,7 +4,10 @@ embudo_omnicanal.py — Embudo omnicanal por cliente (tabla Temporal.Omnic_Embud
 Una fila por cliente de la intradía de hoy (TODA la cartera, también los que no
 tuvieron ningún toque) con lo que pasó en cada canal en el MES EN CURSO
 (bcrodriguez 28/10/2026). Por canal: resultado (el mejor del mes), si contestó,
-teléfono, franja, fecha y hora del mejor resultado, toques y respuestas.
+teléfono, franja, fecha y hora del mejor resultado, toques (veces que se le
+intentó por ese canal: SMS enviados, llamadas) y respuestas (cuántas de esas
+veces respondió). Orden: SMS, Inbound, Predictivo, Robot, IVR Audio, IVR Doble
+vía, IVR Triple vía. Cada columna lleva su descripción en el esquema de BigQuery.
 
 Canales y reglas:
   - SMS (Mensajeria.Mensajeria_SMS, llega con un día de atraso): Hizo clic /
@@ -14,8 +17,8 @@ Canales y reglas:
     opciones y colas como inbound.py): llamar ya es responder. Lo atendimos /
     Se perdió y le devolvimos (una gestión en los 7 días siguientes y antes de
     que volviera a llamar, la regla de inbound.py) / Se perdió.
-  - Marcador (SalesForce.Campanas_Marcador): Audio, Doble vía, Triple vía y
-    Predictivo. ColaOpcion (doble y triple vía) se parte por el nombre de la
+  - Marcador (SalesForce.Campanas_Marcador): Predictivo, IVR Audio, IVR Doble vía
+    e IVR Triple vía. ColaOpcion (doble y triple vía) se parte por el nombre de la
     campaña (TRIPLE, DOBLE o DOLE); sin pista es triple si algún cliente pidió
     WhatsApp. Cola va con doble vía (también pasa al cliente a un asesor). La
     tabla trae una foto por registro y día (repite el estado) y conteo_llamadas
@@ -34,9 +37,13 @@ Canales y reglas:
     correo del cliente. WhatsApp: pendiente.
 
 Contestó (resumen, franja y teléfono preferente): SMS = clic; inbound = siempre;
-Audio, doble y triple vía = positivo IVR (escuchó o interactuó, reglas de
-dashboard_marcador); predictivo = contestó y pasó a asesor o a la cola (o
-contestó un tercero); robot = 102, 103 o validó identidad.
+IVR Audio, doble y triple vía = positivo IVR (escuchó o interactuó, reglas de
+dashboard_marcador); predictivo = habló con el titular: el asesor dejó la
+gestión "Cliente contactado" (sin web) de 5 min antes a 30 min después de la
+llamada (Fecha_Llamada; si no viene, FechaMod del registro). Pasar a un asesor
+no basta (octubre 2026: de 361 mil "Contesto Agente", el 71 % quedó "No
+contactado", el 23 % sin gestión y solo el 3 % habló con el titular); va aparte
+en predictivo_paso_asesor. Robot = 102, 103 o validó identidad.
 Franja: AM antes de las 12:00, PM desde las 12:00. La del canal es la más
 repetida entre sus respuestas; si nunca respondió, entre sus toques. En el
 marcador la hora de quien no contestó es la del ÚLTIMO intento (EstaQ no deja
@@ -59,7 +66,7 @@ from datetime import date, datetime
 import contacto as ct
 import dashboard_marcador as dm
 import inbound as ib
-from ciclo import _sql_grupo, _tel
+from ciclo import WEB, _sql_grupo, _tel
 
 P = ct.P
 TZ = ct.TZ
@@ -71,12 +78,47 @@ TABLA_ROBOT = f"{P}.Operacion_Analitica.Embudos_Robot_Advanced"
 TABLA_GESTION = f"{P}.MySql.qnt_GestionOportunidad"
 
 HORA_PM = 12  # desde esta hora la franja es PM
-# Teléfono del predictivo con dos números: gestión del asesor de -5 a +30 min de la llamada.
+# Gestión del asesor de una llamada del predictivo (si habló con el titular; teléfono con dos
+# números): de -5 a +30 min de la llamada.
 MIN_ANTES_LLAMADA, MIN_DESPUES_LLAMADA = 5, 30
 
-# (clave, nombre) en el orden de las columnas y del resumen.
-CANALES = [("sms", "SMS"), ("inbound", "Inbound"), ("audio", "Audio"), ("doble", "Doble vía"),
-           ("triple", "Triple vía"), ("predictivo", "Predictivo"), ("robot", "Robot")]
+# (clave, nombre, qué es un toque, qué es responder) en el orden de las columnas y del resumen.
+CANALES = [
+    ("sms", "SMS", "SMS enviados", "hizo clic"),
+    ("inbound", "Inbound", "llamadas que hizo el cliente", "llamó (llamar ya es responder)"),
+    ("predictivo", "Predictivo", "llamadas del predictivo",
+     "habló con el titular (el asesor dejó 'Cliente contactado' de 5 min antes a 30 min después de la llamada)"),
+    ("robot", "Robot", "llamadas del robot", "respondió 102, 103 o validó identidad"),
+    ("ivr_audio", "IVR Audio", "llamadas del IVR de audio", "escuchó el audio"),
+    ("ivr_doble_via", "IVR Doble vía", "llamadas del IVR doble vía", "escuchó, marcó 1 o pasó a la cola o al asesor"),
+    ("ivr_triple_via", "IVR Triple vía", "llamadas del IVR triple vía",
+     "escuchó, marcó 1, pidió WhatsApp o pasó al asesor"),
+]
+
+# Descripción de cada columna en el esquema de BigQuery (las de cada canal salen de CANALES).
+DESCRIPCIONES = {
+    "Contacto__c": "Cliente de la intradía de hoy (toda la cartera).",
+    "operador": "Operado_Por__c de la intradía de hoy.",
+    "operacion": "Grupo de la operación: DIGITAL, SATELITES, MANTENIMIENTO, RBK, JURIDICO, RECAUDO, OTROS.",
+    "localizado_historico": "Localización del cliente en la intradía de hoy.",
+    "correo": "Primer correo de la intradía (email_1, 2 o 3).",
+    "tel_preferente": "Teléfono con más respuestas en todos los canales; si nunca respondió, el más intentado.",
+    "tel_preferente_respuestas": "Veces que respondió en el teléfono preferente.",
+    "tel_preferente_toques": "Intentos (SMS y llamadas) al teléfono preferente.",
+    "estado_acuerdo": "Estado del último acuerdo (intradía).",
+    "fecha_acuerdo": "Fecha del último acuerdo (intradía).",
+    "valor_acuerdo": "Valor total del último acuerdo (intradía).",
+    "canal_acuerdo": "Canal del último acuerdo (intradía).",
+    "acuerdos_vigentes": "Acuerdos vigentes (intradía).",
+    "recaudo_mes": "Recaudo del mes (intradía).",
+    "canales_tocados": "Canales en los que se le intentó en el mes.",
+    "canales_contesto": "Canales en los que respondió al menos una vez.",
+    "resumen": "En qué canales contestó y en cuáles no.",
+    "predictivo_paso_asesor": "Predictivo: Sí si al menos una vez el marcador lo pasó a un asesor (Contesto Agente), "
+                              "aunque el asesor no haya hablado con el titular.",
+    "mes": "Mes medido (AAAA-MM).",
+    "actualizado": "Hora (Colombia) en que se armó la tabla.",
+}
 
 # Resultado de EstaQ → (texto, rango). El rango elige el mejor resultado del mes (mayor = mejor).
 RESULTADOS_MARCADOR = {
@@ -99,7 +141,17 @@ RESULTADOS_MARCADOR = {
 }
 # "Pendiente Marcar Telefono N": el teléfono anterior no contestó y sigue el N.
 PENDIENTE_OTRO_TELEFONO = ("No contestó, pasó al siguiente teléfono", 3)
-CONTESTA_PREDICTIVO = ("Predictivo - Contesto Agente", "Ingreso Cola", "Equivocado", "No Efectiva")
+# Predictivo: resultados en los que un asesor pudo hablar con el cliente (se busca su gestión) y el
+# que cuenta como "pasó a asesor". Con "Cliente contactado" el resultado es HABLO_TITULAR; si no,
+# "Contesto Agente" sale como PASO_ASESOR_SIN_TITULAR según lo que dejó el asesor.
+LLEGA_ASESOR = ("Predictivo - Contesto Agente", "Ingreso Cola")
+PASO_ASESOR = "Predictivo - Contesto Agente"
+HABLO_TITULAR = ("Habló con el titular", 10)
+PASO_ASESOR_SIN_TITULAR = {
+    "tercero": "Pasó a asesor: contestó un tercero",
+    "otro": "Pasó a asesor: no contactado",
+    "sin": "Pasó a asesor, sin gestión",
+}
 
 # Robot: COD_ACT → (texto, rango, contestó).
 RESULTADOS_ROBOT = {
@@ -131,36 +183,72 @@ def _case(col: str, mapa: dict, i: int, otro: str, extra: str = "") -> str:
     return f"CASE {whens} {extra} ELSE {otro} END"
 
 
+def descripciones() -> dict:
+    """Columna → descripción para el esquema de BigQuery."""
+    d = dict(DESCRIPCIONES)
+    for k, n, toque, responder in CANALES:
+        dos = " ('A o B' cuando no se sabe cuál de los dos contestó)" if k == "predictivo" or k.startswith("ivr_") else ""
+        d.update({
+            f"{k}_resultado": f"{n}: mejor resultado del mes.",
+            f"{k}_contesto": f"{n}: Sí si al menos una vez {responder}.",
+            f"{k}_telefono": f"{n}: teléfono del mejor resultado{dos}.",
+            f"{k}_franja": f"{n}: AM/PM (12:00) más repetida entre sus respuestas; si no respondió, entre sus toques.",
+            f"{k}_fecha_hora": f"{n}: fecha y hora del mejor resultado.",
+            f"{k}_toques": f"{n}: {toque} en el mes.",
+            f"{k}_respuestas": f"{n}: veces que {responder} en el mes.",
+        })
+    return d
+
+
+def poner_descripciones(client) -> None:
+    """Escribe la descripción de la tabla y de cada columna en el esquema de BigQuery."""
+    from google.cloud import bigquery
+    tabla, desc = client.get_table(TABLA), descripciones()
+    tabla.schema = [bigquery.SchemaField.from_api_repr({**c.to_api_repr(), "description": desc.get(c.name, "")})
+                    for c in tabla.schema]
+    tabla.description = "Embudo omnicanal por cliente del mes en curso (embudo_omnicanal.py)."
+    client.update_table(tabla, ["schema", "description"])
+
+
 def _sql_marcador_resultado() -> tuple:
-    """(texto, rango, contestó) de una fila del marcador (alias m, columnas resultado y canal).
-    Un resultado que no está en RESULTADOS_MARCADOR sale con su texto de EstaQ y rango 3."""
+    """(texto, rango, contestó, pasó a asesor) de una fila del marcador (alias m, columnas resultado y
+    canal; alias gx = lo que dejó el asesor del predictivo, mc_ges). Un resultado que no está en
+    RESULTADOS_MARCADOR sale con su texto de EstaQ y rango 3."""
     pend = "WHEN STARTS_WITH(m.resultado, 'Pendiente Marcar') THEN {}"
     texto = _case("m.resultado", RESULTADOS_MARCADOR, 0, "m.resultado", pend.format(_v(PENDIENTE_OTRO_TELEFONO[0])))
     rango = _case("m.resultado", RESULTADOS_MARCADOR, 1, "3", pend.format(_v(PENDIENTE_OTRO_TELEFONO[1])))
-    contesto = (f"IF(m.canal = 'predictivo', m.resultado IN ({_l(CONTESTA_PREDICTIVO)}), "
-                f"m.resultado IN ({_l(dm.RESULTADOS_POSITIVO_IVR)}))")
-    return texto, rango, contesto
+    pred, titular = "m.canal = 'predictivo'", "IFNULL(gx.titular, FALSE)"
+    asesor = f"({pred} AND m.resultado = {_v(PASO_ASESOR)})"
+    sin = PASO_ASESOR_SIN_TITULAR
+    texto = (f"CASE WHEN {pred} AND {titular} THEN {_v(HABLO_TITULAR[0])} "
+             f"WHEN {asesor} THEN CASE WHEN gx.tercero THEN {_v(sin['tercero'])} "
+             f"WHEN gx.cli IS NOT NULL THEN {_v(sin['otro'])} ELSE {_v(sin['sin'])} END ELSE {texto} END")
+    rango = f"CASE WHEN {pred} AND {titular} THEN {HABLO_TITULAR[1]} ELSE {rango} END"
+    contesto = f"IF({pred}, {titular}, m.resultado IN ({_l(dm.RESULTADOS_POSITIVO_IVR)}))"
+    return texto, rango, contesto, asesor
 
 
 def sql_tabla(ini: date, hoy: date) -> str:
     """SELECT de la tabla: una fila por cliente de la intradía de hoy, toques de ini a hoy."""
     d_ini, d_hoy = f"DATE '{ini.isoformat()}'", f"DATE '{hoy.isoformat()}'"
     sin_agente = ", ".join(f"'{a}'" for a in ib.SIN_AGENTE)
-    m_texto, m_rango, m_contesto = _sql_marcador_resultado()
+    m_texto, m_rango, m_contesto, m_asesor = _sql_marcador_resultado()
     r_texto, r_rango, r_contesto = (_case("r.cod", RESULTADOS_ROBOT, i, _v(ROBOT_SIN_CODIGO[i])) for i in range(3))
-    orden = " ".join(f"WHEN '{k}' THEN {i}" for i, (k, _) in enumerate(CANALES))
-    nombre = " ".join(f"WHEN '{k}' THEN '{n}'" for k, n in CANALES)
+    orden = " ".join(f"WHEN '{k}' THEN {i}" for i, (k, *_) in enumerate(CANALES))
+    nombre = " ".join(f"WHEN '{k}' THEN '{n}'" for k, n, *_ in CANALES)
+    paso = {"predictivo": "MAX(IF(p.canal = 'predictivo', IF(p.asesor, 'Sí', 'No'), NULL)) AS predictivo_paso_asesor, "}
     columnas = ",\n    ".join(
         f"MAX(IF(p.canal = '{k}', p.mejor.resultado, NULL)) AS {k}_resultado, "
-        f"MAX(IF(p.canal = '{k}', IF(p.contesto, 'Sí', 'No'), NULL)) AS {k}_contesto, "
+        f"MAX(IF(p.canal = '{k}', IF(p.contesto, 'Sí', 'No'), NULL)) AS {k}_contesto, {paso.get(k, '')}"
         f"MAX(IF(p.canal = '{k}', COALESCE(p.mejor.tel, p.mejor.tel_opciones), NULL)) AS {k}_telefono, "
         f"MAX(IF(p.canal = '{k}', f.franja, NULL)) AS {k}_franja, "
         f"MAX(IF(p.canal = '{k}', p.mejor.ts, NULL)) AS {k}_fecha_hora, "
         f"SUM(IF(p.canal = '{k}', p.toques, 0)) AS {k}_toques, "
-        f"SUM(IF(p.canal = '{k}', p.respuestas, 0)) AS {k}_respuestas" for k, _ in CANALES)
+        f"SUM(IF(p.canal = '{k}', p.respuestas, 0)) AS {k}_respuestas" for k, *_ in CANALES)
     salida = ",\n  ".join(
-        f"v.{k}_resultado, v.{k}_contesto, v.{k}_telefono, v.{k}_franja, v.{k}_fecha_hora, "
-        f"IFNULL(v.{k}_toques, 0) AS {k}_toques, IFNULL(v.{k}_respuestas, 0) AS {k}_respuestas" for k, _ in CANALES)
+        f"v.{k}_resultado, v.{k}_contesto, {'v.predictivo_paso_asesor, ' if k in paso else ''}"
+        f"v.{k}_telefono, v.{k}_franja, v.{k}_fecha_hora, "
+        f"IFNULL(v.{k}_toques, 0) AS {k}_toques, IFNULL(v.{k}_respuestas, 0) AS {k}_respuestas" for k, *_ in CANALES)
     return f"""
 WITH base AS (   -- toda la cartera de la intradía de hoy
   SELECT i.Contacto__c AS cli, IFNULL(i.Operado_Por__c, '') AS operador, {_sql_grupo('i.Operado_Por__c')} AS operacion,
@@ -172,8 +260,9 @@ WITH base AS (   -- toda la cartera de la intradía de hoy
   FROM ({ct.sql_campanas_unicas(TABLA_INTRADIA)}) i
   WHERE IFNULL(i.Contacto__c, '') != ''
 ),
-gest AS (        -- gestiones del mes: teléfono del predictivo y devoluciones del inbound
-  SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS ts, {_tel('ges_ubicacionContactoName')} AS tel
+gest AS (        -- gestiones del mes: teléfono y resultado del predictivo, devoluciones del inbound
+  SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS ts, {_tel('ges_ubicacionContactoName')} AS tel,
+         UPPER(IFNULL(ges_estadoContacto, '')) AS est, UPPER(IFNULL(ges_canal, '')) NOT IN ({_l(WEB)}) AS no_web
   FROM `{TABLA_GESTION}`
   WHERE ges_fechaGestion >= DATETIME({d_ini}) AND ges_fechaGestion <= CURRENT_DATETIME('{TZ}')
     AND IFNULL(ID_ContactoSalesforce, '') != ''
@@ -191,7 +280,7 @@ ev_sms AS (
   SELECT cli, 'sms' AS canal, ts, tel, CAST(NULL AS STRING) AS tel_opciones,
          CASE WHEN clics > 0 THEN 'Hizo clic' WHEN entregado THEN 'Entregado sin clic' ELSE 'No entregado' END AS resultado,
          CASE WHEN clics > 0 THEN 3 WHEN entregado THEN 2 ELSE 1 END AS rango,
-         clics > 0 AS contesto, 1 AS toques
+         clics > 0 AS contesto, 1 AS toques, FALSE AS asesor
   FROM sms
 ),
 -- ── Inbound ──
@@ -216,7 +305,7 @@ ev_inb AS (
          CASE WHEN i.atendida THEN 'Llamó y lo atendimos' WHEN d.id_llamada IS NOT NULL THEN 'Llamó, se perdió y le devolvimos'
               ELSE 'Llamó y se perdió' END,
          CASE WHEN i.atendida THEN 3 WHEN d.id_llamada IS NOT NULL THEN 2 ELSE 1 END,
-         TRUE, 1
+         TRUE, 1, FALSE
   FROM inb i LEFT JOIN inb_dev d USING (id_llamada)
 ),
 -- ── Marcador ──
@@ -237,12 +326,12 @@ mc1 AS (         -- cada estado del registro una vez (la foto de cada día lo re
 via AS (
   SELECT CodCampanna, CASE
     WHEN ANY_VALUE(Tipo) = 'Predictivo' THEN 'predictivo'
-    WHEN ANY_VALUE(Tipo) = 'Audio' THEN 'audio'
-    WHEN ANY_VALUE(Tipo) = 'Cola' THEN 'doble'
-    WHEN LOGICAL_OR(REGEXP_CONTAINS(UPPER(IFNULL(Nombre, '')), r'TRIPLE')) THEN 'triple'
-    WHEN LOGICAL_OR(REGEXP_CONTAINS(UPPER(IFNULL(Nombre, '')), r'DOBLE|DOLE')) THEN 'doble'
-    WHEN LOGICAL_OR(resultado = 'Envia WhatsApp') THEN 'triple'
-    ELSE 'doble' END AS canal
+    WHEN ANY_VALUE(Tipo) = 'Audio' THEN 'ivr_audio'
+    WHEN ANY_VALUE(Tipo) = 'Cola' THEN 'ivr_doble_via'
+    WHEN LOGICAL_OR(REGEXP_CONTAINS(UPPER(IFNULL(Nombre, '')), r'TRIPLE')) THEN 'ivr_triple_via'
+    WHEN LOGICAL_OR(REGEXP_CONTAINS(UPPER(IFNULL(Nombre, '')), r'DOBLE|DOLE')) THEN 'ivr_doble_via'
+    WHEN LOGICAL_OR(resultado = 'Envia WhatsApp') THEN 'ivr_triple_via'
+    ELSE 'ivr_doble_via' END AS canal
   FROM mc1 GROUP BY CodCampanna
 ),
 mc2 AS (         -- conteo_llamadas es acumulado: llamadas nuevas = lo que supera el máximo anterior
@@ -260,19 +349,33 @@ mc_tel AS (      -- con dos números: el que quedó en la gestión del asesor
   WHERE m.t2 IS NOT NULL AND m.resultado = 'Predictivo - Contesto Agente'
   GROUP BY 1, 2, 3, 4
 ),
+mc_ges AS (      -- predictivo: qué dejó el asesor en cualquier foto del estado (sin Fecha_Llamada, la hora
+                 -- del registro; un registro de varios días puede repetir el estado con otra llamada)
+  SELECT m.CodCampanna, m.cli, m.t1_crudo, m.n, m.resultado,
+         LOGICAL_OR(g.est = 'CLIENTE CONTACTADO') AS titular, LOGICAL_OR(g.est = 'CONTACTO CON TERCERO') AS tercero
+  FROM mc0 m JOIN via v USING (CodCampanna)
+  JOIN gest g ON g.cli = m.cli AND g.no_web
+       AND g.ts BETWEEN DATETIME_SUB(COALESCE(m.fll, m.fmod), INTERVAL {MIN_ANTES_LLAMADA} MINUTE)
+                    AND DATETIME_ADD(COALESCE(m.fll, m.fmod), INTERVAL {MIN_DESPUES_LLAMADA} MINUTE)
+  WHERE v.canal = 'predictivo' AND m.resultado IN ({_l(LLEGA_ASESOR)})
+  GROUP BY 1, 2, 3, 4, 5
+),
 ev_mc AS (       -- hora: la de la llamada con asesor; si no, la del último intento si hubo llamadas nuevas
   SELECT m.cli, m.canal,
          COALESCE(IF(m.resultado = 'Predictivo - Contesto Agente', m.fll, NULL), IF(m.nuevas > 0, m.fmod, NULL)),
          IF(m.t2 IS NULL, m.t1, t.tel),
          IF(m.t2 IS NOT NULL AND t.tel IS NULL, CONCAT(COALESCE(m.t1, NULLIF(m.t1_crudo, ''), '?'), ' o ', m.t2), NULL),
-         {m_texto}, {m_rango}, {m_contesto}, m.nuevas
+         {m_texto}, {m_rango}, {m_contesto}, m.nuevas, {m_asesor}
   FROM mc2 m LEFT JOIN mc_tel t
        ON t.CodCampanna = m.CodCampanna AND t.cli = m.cli AND t.t1_crudo = m.t1_crudo AND t.fll = m.fll
+  LEFT JOIN mc_ges gx
+       ON gx.CodCampanna = m.CodCampanna AND gx.cli = m.cli AND gx.t1_crudo = m.t1_crudo AND gx.n = m.n
+      AND gx.resultado = m.resultado
 ),
 -- ── Robot ──
 ev_rob AS (
   SELECT r.cli, 'robot', DATETIME(r.dia, TIME(r.Hora, 0, 0)), {_tel('CAST(r.TELEPHONE AS STRING)')}, CAST(NULL AS STRING),
-         {r_texto}, {r_rango}, {r_contesto}, 1
+         {r_texto}, {r_rango}, {r_contesto}, 1, FALSE
   FROM (SELECT Contacto__c AS cli, SAFE.PARSE_DATE('%Y-%m-%d', SUBSTR(Fecha_dia, 1, 10)) AS dia, Hora, TELEPHONE,
                IFNULL(COD_ACT, '') AS cod
         FROM `{TABLA_ROBOT}`
@@ -290,7 +393,8 @@ ev AS (
 pc AS (
   SELECT cli, canal,
          ARRAY_AGG(STRUCT(resultado, tel, tel_opciones, ts) ORDER BY rango DESC, ts DESC, resultado, tel LIMIT 1)[OFFSET(0)] AS mejor,
-         LOGICAL_OR(contesto) AS contesto, SUM(toques) AS toques, COUNTIF(contesto) AS respuestas
+         LOGICAL_OR(contesto) AS contesto, SUM(toques) AS toques, COUNTIF(contesto) AS respuestas,
+         LOGICAL_OR(asesor) AS asesor
   FROM ev GROUP BY cli, canal
 ),
 fr AS (          -- franja: la más repetida entre las respuestas; si no respondió, entre los toques
@@ -345,6 +449,7 @@ def actualizar(client, hoy: date, seco: bool = False) -> dict:
     t0 = time.time()
     job = client.query(sql, job_config=bigquery.QueryJobConfig(use_query_cache=False))
     job.result()
+    poner_descripciones(client)
     return {"segundos": round(time.time() - t0, 1), "gb": round((job.total_bytes_processed or 0) / 1e9, 1),
             "filas": client.get_table(TABLA).num_rows}
 
