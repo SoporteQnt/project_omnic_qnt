@@ -462,6 +462,25 @@ def guardar_campanas(hoy: date, datos: dict) -> None:
     mapa.update({a["usuario"]: a["campana"] for a in datos.get("agentes", []) if a.get("campana")})
     with open(_archivo_campanas(f), "w", encoding="utf-8") as fh:
         json.dump(mapa, fh, ensure_ascii=False)
+    # Minutos de cada usuario en cada campaña (la operación del asesor es la campaña donde
+    # más estuvo en la mañana, campanas_principales): cada foto suma el tiempo desde la
+    # anterior del día (el job pasa cada 2 min), como mucho MAX_MIN_FOTO.
+    mins = minutos_dia(f)
+    leido = datos.get("leido") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ahora = datetime.strptime(leido, "%Y-%m-%d %H:%M:%S")
+    previa = mins.pop("_ultima", None)
+    paso = MIN_FOTO
+    if previa:
+        paso = min(MAX_MIN_FOTO, max(0.0, (ahora - datetime.strptime(previa, "%Y-%m-%d %H:%M:%S")).total_seconds() / 60))
+    for a in datos.get("agentes", []):
+        if a.get("campana"):
+            c = mins.setdefault(a["usuario"], {}).setdefault(a["campana"], {"m": 0, "am": 0})
+            c["m"] = round(c["m"] + paso, 1)
+            if ahora.hour < HORA_FIN_MANANA:
+                c["am"] = round(c["am"] + paso, 1)
+    mins["_ultima"] = leido
+    with open(_archivo_minutos(f), "w", encoding="utf-8") as fh:
+        json.dump(mins, fh, ensure_ascii=False)
     # Pausas vistas en el día (quien está en pausa no trae campaña): sirven para saber
     # quién estuvo en Capacitación aunque no gestionara.
     pausas = pausas_dia(f)
@@ -522,7 +541,7 @@ def campanas_rango(desde: date, hasta_excl: date) -> dict:
         d += timedelta(days=1)
     try:
         dias = sorted(f[len("campanas_"):-len(".json")] for f in os.listdir(CARPETA)
-                      if f.startswith("campanas_") and f.endswith(".json"))
+                      if re.fullmatch(r"campanas_\d{4}-\d{2}-\d{2}\.json", f))
     except OSError:
         dias = []
 
@@ -534,6 +553,89 @@ def campanas_rango(desde: date, hasta_excl: date) -> dict:
     for f in sorted(dias, key=distancia, reverse=True):
         otros.update(campanas_dia(f))
     return {**otros, **out}
+
+
+# ------------------------------------------------------- operación por campaña
+
+# La operación (equipo) de cada asesor sale de la campaña de EstaQ en que se loguea, no de
+# los clientes que gestionó: los apoyos (un asesor de QNT_COBRO que atiende clientes de
+# SATELITE_1) no lo cambian de operación, y los nuevos quedan ubicados desde su primer día
+# sin mantener una lista a mano (decidido con jcdelgadillo 29/10/2026; la PLANTA del
+# equipo tenía 24 asesores activos por fuera). Campaña donde más estuvo en la mañana:
+# a esa hora casi todos están en su campaña y los apoyos de la tarde no pesan.
+MIN_FOTO = 2            # minutos que cuenta la primera foto del día (el job pasa cada 2 min)
+MAX_MIN_FOTO = 5        # si se saltaron fotos (EstaQ ocupado, app apagada) no se inventa más
+HORA_FIN_MANANA = 12
+
+# (palabras del nombre de la campaña o pausa, grupo de Omnic, equipo como lo nombra la
+# operación). En orden: PBX DIGITAL antes que DIGITAL; PRBKM = Programa de
+# rebancarización, lo trabajan los agentes de Valoro; DIGITAL 1 y DIGITAL 2 entran por
+# la misma campaña (DIGITAL LOGUEO) y se muestran juntos.
+EQUIPOS_CAMPANA = (
+    (("VALORO", "PRBKM"), "VALORO", "VALORO"),
+    (("MORACERO",), "MORACERO", "MORACERO"),
+    (CAPACITACION, "CAPACITACION", "CAPACITACIÓN"),
+    (("SAC",), "SAC", "SERVICIO AL CLIENTE"),
+    (("TDC", "TDR", "RELACIONAMIENTO"), "TDR", "TDR / RELACIONAMIENTO"),
+    (("QNT COBRO",), "EXTERNOS", "QNT_COBRO"),
+    (("AVALOGIC",), "EXTERNOS", "AVALOGIC"),
+    (("VICBRA",), "EXTERNOS", "VICBRA"),
+    (("ALVIA TECH", "ALVIA"), "EXTERNOS", "ALVIA_TECH"),
+    (("HELLO BPO", "HELLO"), "EXTERNOS", "HELLO_BPO"),
+    (("GENNIALS",), "EXTERNOS", "GENNIALS_BPO"),
+    (("SATELITE",), "EXTERNOS", "SATELITE_1"),
+    (("PBX DIGITAL",), "DIGITAL", "DIGITAL INBOUND"),
+    (("RBK",), "RBK", "RBK"),
+    (("JUD", "JURIDICO"), "JURIDICO", "JURIDICO"),
+    (("MANTENIMIENTO",), "MANTENIMIENTO", "MANTENIMIENTO"),
+    (("RECAUDO",), "RECAUDO", "RECAUDOS"),
+    (("DIGITAL",), "DIGITAL", "DIGITAL"),
+)
+
+
+@lru_cache(maxsize=2_000)
+def equipo_de_campana(texto) -> tuple:
+    """Campaña de logueo (o pausa) → (grupo, equipo), o None si el nombre no dice la
+    operación (campañas que son solo un número, como 174952). RBKS LOGUEOS → (RBK, RBK),
+    QNT COBRO LOGUEOS → (EXTERNOS, QNT_COBRO), break sac → (SAC, SERVICIO AL CLIENTE)."""
+    nombre = _norm(texto)
+    for palabras, grupo, equipo in EQUIPOS_CAMPANA:
+        if any(re.search(rf"\b{p}S?\b", nombre) for p in palabras):
+            return grupo, equipo
+    return None
+
+
+def minutos_dia(fecha: str) -> dict:
+    """Usuario → {campaña: {"m": minutos del día, "am": minutos antes de las 12}} (+ "_ultima")."""
+    try:
+        with open(_archivo_minutos(fecha), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def _archivo_minutos(fecha: str) -> str:
+    # No empieza por "campanas_": campanas_rango toma esos archivos como días de campañas.
+    return os.path.join(CARPETA, f"minutos_campanas_{fecha}.json")
+
+
+def campanas_principales(desde: date, hasta_excl: date) -> tuple:
+    """(usuario → campaña principal del rango, usuario → {campaña: minutos}). Principal =
+    la de más minutos en la mañana; si no estuvo en la mañana, la de más minutos del día.
+    Solo días con fotos contadas (desde el 29/10/2026); los demás usan campanas_rango."""
+    tot, d = {}, desde
+    while d < hasta_excl:
+        for u, cs in minutos_dia(d.isoformat()).items():
+            if u.startswith("_"):
+                continue
+            for c, x in cs.items():
+                t = tot.setdefault(u, {}).setdefault(c, [0.0, 0.0])
+                t[0] += x.get("am", 0)
+                t[1] += x.get("m", 0)
+        d += timedelta(days=1)
+    principal = {u: max(cs.items(), key=lambda kv: (kv[1][0], kv[1][1]))[0] for u, cs in tot.items()}
+    minutos = {u: {c: round(v[1]) for c, v in sorted(cs.items(), key=lambda kv: -kv[1][1])} for u, cs in tot.items()}
+    return principal, minutos
 
 
 def en_vivo(hoy: date):
