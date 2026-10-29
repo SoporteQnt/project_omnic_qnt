@@ -44,6 +44,9 @@ ESQUEMA_TAREAS = [
     T("canal", "STRING"), T("telefono", "STRING"), T("registros", "INT64"), T("estado", "STRING"),
     T("cancelada", "DATETIME"), T("cancelada_por", "STRING"),
     T("origen", "STRING"), T("motivo", "STRING"),   # origen: propuesta | manual (Nueva tarea, con su motivo)
+    # Nueva tarea guardada sin aprobar (estado guardada): el formulario en JSON; al aprobarla se arma
+    # su base y queda una fila aprobada nueva (esta pasa a usada).
+    T("pedido", "STRING"),
 ]
 ESQUEMA_CLIENTES = [
     T("tarea_id", "STRING", "REQUIRED"), T("fecha_envio", "DATE", "REQUIRED"), T("franja", "STRING"),
@@ -539,7 +542,7 @@ def guardar(client, nuevas: list, bases: dict) -> list:
     for n in nuevas:
         df = bases[n["propuesta_id"]]
         tid = uuid.uuid4().hex
-        filas_t.append({"origen": "propuesta", "motivo": "", **n, "id": tid, "creada": ahora, "etapas": ",".join(n["etapas"]), "registros": len(df),
+        filas_t.append({"origen": "propuesta", "motivo": "", "pedido": "", **n, "id": tid, "creada": ahora, "etapas": ",".join(n["etapas"]), "registros": len(df),
                         "estado": "aprobada", "cancelada": None, "cancelada_por": None})
         partes.append(df.astype(str).assign(tarea_id=tid, fecha_envio=n["fecha_envio"], franja=n["franja"],
                                             archivo=n["archivo"], orden=range(1, len(df) + 1)))
@@ -567,10 +570,49 @@ def guardar(client, nuevas: list, bases: dict) -> list:
     return [_fila_tarea(f) for f in filas_t]
 
 
+def guardar_sin_aprobar(client, filas: list) -> list:
+    """Nueva tarea guardada sin aprobar: una fila por operación con estado guardada y el formulario
+    en pedido (JSON); no se arma base. filas = [dict con propuesta_id, fecha_envio (date), franja,
+    usuario, nombre, archivo, grupo, etapas (lista), estrategia, canal, telefono, registros, motivo,
+    pedido (dict)]."""
+    asegurar(client)
+    ahora = _ahora()
+    filas_t = [{**f, "id": uuid.uuid4().hex, "creada": ahora, "etapas": ",".join(f["etapas"]), "origen": "manual",
+                "pedido": json.dumps(f["pedido"], ensure_ascii=False), "estado": "guardada",
+                "cancelada": None, "cancelada_por": None} for f in filas]
+    if filas_t:
+        _cargar(client, "Tareas", pd.DataFrame(filas_t)[[f.name for f in ESQUEMA_TAREAS]], ESQUEMA_TAREAS)
+        _olvidar()
+    return [_fila_tarea(f) for f in filas_t]
+
+
+def guardadas(client, hoy: date, refrescar=False) -> list:
+    """Nuevas tareas guardadas sin aprobar con envío de hoy en adelante (pedido ya como dict)."""
+    out = []
+    for t in tareas(client, hoy - timedelta(days=ci.DIAS_TAREA_ABIERTA), refrescar):   # la misma lectura de abiertas
+        if t["estado"] == "guardada" and t["fecha_envio"] >= hoy.isoformat():
+            try:
+                t = {**t, "pedido": json.loads(t.get("pedido") or "{}")}
+            except (TypeError, ValueError):
+                continue
+            out.append(t)
+    return out
+
+
+def marcar_usadas(client, ids: list):
+    """Las guardadas que ya se aprobaron (su tarea aprobada es otra fila) dejan de salir."""
+    if not ids:
+        return
+    _consulta(client, f"UPDATE `{tabla('Tareas')}` SET estado = 'usada' WHERE id IN UNNEST(@ids) AND estado = 'guardada'",
+              [bigquery.ArrayQueryParameter("ids", "STRING", list(ids))])
+    _olvidar()
+
+
 def cancelar(client, tarea_id: str, usuario: str) -> bool:
+    """Cancela una tarea aprobada o descarta una guardada sin aprobar."""
     asegurar(client)
     sql = f"""UPDATE `{tabla('Tareas')}` SET estado = 'cancelada', cancelada = @ahora, cancelada_por = @usuario
-WHERE id = @id AND estado = 'aprobada'"""
+WHERE id = @id AND estado IN ('aprobada', 'guardada')"""
     job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=[
         bigquery.ScalarQueryParameter("id", "STRING", tarea_id),
         bigquery.ScalarQueryParameter("ahora", "DATETIME", _ahora()),

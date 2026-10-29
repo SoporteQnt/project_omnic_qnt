@@ -80,6 +80,10 @@
 .ct table.tabla-estr tr.recomendada td { background: var(--primary-50); }
 .ct table.tabla-estr tr.sin-libres td { color: var(--ink-3); }
 .ct table.tabla-estr .estrella { color: #00527A; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.ct .modal-ciclo .caja.caja-nueva { max-width: 1100px; padding: 0; gap: 0; }
+.ct .caja-nueva .nueva { border: 0; margin: 0; }
+.ct .caja-nueva .nueva-pie { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+.ct table.tabla-estr td.sel-col { width: 28px; }
 .ct .elegida { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; border: 1px solid #007FBC; background: var(--primary-50); border-radius: var(--radius); padding: 8px 12px; font-size: 13px; }
 .ct .estrs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
 .ct .estr { font: inherit; text-align: left; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 8px 12px; cursor: pointer; display: grid; gap: 2px; min-height: 44px; }
@@ -451,7 +455,9 @@ function pintar() {
       <td>${ADMIN ? `<input type="number" class="tam" data-tam="${esc(p.id)}" min="1" max="${tope}" value="${tamDe(p)}" aria-label="Registros">` : nf(p.registros)}
         <div class="note">${p.disponible > p.registros ? `de ${nf(p.disponible)} disponibles` : 'todos los disponibles'}</div></td>
       <td class="acc">${armando.has(p.id) ? '<span class="pill warn"><i class="fas fa-spinner fa-spin"></i> Armando…</span>'
-        : ADMIN ? `<button class="btn btn-primary btn-sm" data-aprobar="${esc(p.id)}">Aprobar</button>` : '<span class="pill">Por aprobar</span>'}</td></tr>`;
+        : ADMIN ? `<button class="btn btn-primary btn-sm" data-aprobar="${esc(p.id)}">Aprobar</button>${p.guardada
+          ? `<button class="btn btn-link btn-sm" data-cancelar="${esc(p.tarea_id)}" title="Borrar esta tarea guardada">Descartar</button>` : ''}`
+        : '<span class="pill">Por aprobar</span>'}</td></tr>`;
   };
   const opsLista = archivos().filter(a => lista.some(p => p.archivo === a));
   const libres = l => l.filter(p => !armando.has(p.id)).map(p => p.id);
@@ -996,8 +1002,10 @@ async function cancelar(id) {
   catch (e) { window.showToast?.(e.message, 'error'); }
 }
 
-// ─── Nueva tarea (parte 2): operación y día → tabla de estrategias → canal, franja y registros →
-// motivo. La tabla (jcdelgadillo 29/10/2026) muestra todas las estrategias del banco de todas las
+// ─── Nueva tarea (parte 2), en una ventana: operaciones y día → tabla de estrategias → canal,
+// franja y registros → motivo → Guardar (sale en Aprobar) o Guardar y aprobar (arma la base ya).
+// Operaciones, etapas y estrategias admiten varias (jcdelgadillo 29/10/2026): una tarea por
+// operación; varias estrategias del banco van en la misma base, repartidas parejo. La tabla (jcdelgadillo 29/10/2026) muestra todas las estrategias del banco de todas las
 // etapas de esa operación, con sus clientes libres y lo que dieron en las tareas de los últimos 14
 // días (contacto de la tarea ÷ marcados y acuerdos; de la operación si tiene MIN_MARCADOS_OP
 // marcados, si no de todas), la mejor primero y la recomendada marcada; «Usar» deja la tarea armada
@@ -1021,38 +1029,47 @@ let camposIntradia = null;
 const valoresCampo = {};   // campo|operación → {valores, muchos} | 'cargando' | {error}
 
 function abrirNueva() {
-  nueva = { abierta: true, etapa: '', archivo: '', estr: '', ents: new Set(), canal: 'Predictivo', verEtapa: '',
+  nueva = { abierta: true, etapa: '', archivo: '', estr: '', ents: new Set(), canal: 'Predictivo',
+            ops: new Set(), bases: {}, leyendo: new Set(), elegidas: [], marcadas: new Set(), verEtapas: new Set(),
             fecha: datos.envio, franja: 'AM', registros: 2500, telefono: 'recomendado', motivo: '',
             base: null, cargando: false, error: '', creando: false,
             filtros: [], lista: null, prop: null, contando: false, subiendo: false, errProp: '' };
   pintar();
 }
 
+// La base de cada operación (todas sus etapas) se lee una vez y se guarda; nueva.base = las elegidas.
+function juntarBases() {
+  const ops = [...nueva.ops];
+  nueva.archivo = ops[0] || '';   // la primera: valores del Filtro propio
+  nueva.base = ops.length && ops.every(a => nueva.bases[a]) ? ops.flatMap(a => nueva.bases[a]) : null;
+}
 async function leerBaseNueva() {
-  if (!nueva.archivo) return;
-  const clave = nueva.archivo;
-  nueva.base = null; nueva.cargando = clave; nueva.error = '';
+  const faltan = [...nueva.ops].filter(a => !nueva.bases[a] && !nueva.leyendo.has(a));
+  juntarBases();
+  if (!faltan.length) return pintarNueva();
+  faltan.forEach(a => nueva.leyendo.add(a));
+  nueva.error = '';
   pintarNueva();
-  try {
-    const d = await cargar('/api/ciclo/nueva/base', { archivo: nueva.archivo });   // todas las etapas
-    if (nueva.cargando !== clave) return;   // cambió la elección mientras leía
-    nueva.base = d.filas;
-    if (nueva.estr && !esPropia(nueva.estr)) sugerirTamano();
-  } catch (e) { if (nueva.cargando === clave) nueva.error = e.message; }
-  if (nueva.cargando === clave) nueva.cargando = false;
+  await Promise.all(faltan.map(async a => {
+    try { nueva.bases[a] = (await cargar('/api/ciclo/nueva/base', { archivo: a })).filas.map(r => ({ ...r, archivo: a })); }
+    catch (e) { nueva.error = `${a}: ${e.message}`; }
+    nueva.leyendo.delete(a);
+  }));
+  juntarBases();
+  if (nueva.base && nueva.elegidas.length && !esPropia(nueva.estr)) sugerirTamano();
   pintarNueva();
 }
 
 // Cuántos clientes libres deja una estrategia (para la fecha y el canal elegidos).
 const cumple = (r, cond, ents) => cond === 'todos' ? true : cond === 'entidad' ? ents.has(r.ent)
   : Array.isArray(cond) ? r.mc >= cond[1] && r.mc <= cond[2] : !!r[cond];
-function libresDe(estrId, ents = nueva.ents, etapa = nueva.etapa, canal = nueva.canal) {
+function libresDe(estrId, ents = nueva.ents, etapa = nueva.etapa, canal = nueva.canal, archivo = '') {
   if (esPropia(estrId)) return estrId === nueva.estr ? libresPropia() : null;
   if (!nueva.base) return null;
   const e = (datos.banco[etapa] || []).find(x => x.id === estrId);
   if (!e) return 0;
   const col = (canal === 'SMS' ? 'cel_' : 'libre_') + (nueva.fecha === datos.hoy ? 'hoy' : 'envio');
-  return nueva.base.reduce((t, r) => t + (r.etapa === etapa && (etapa !== 'venta' || !!r.cal === (estrId === 'calentar'))
+  return nueva.base.reduce((t, r) => t + (r.etapa === etapa && (!archivo || r.archivo === archivo) && (etapa !== 'venta' || !!r.cal === (estrId === 'calentar'))
     && cumple(r, e.cond, ents) ? Number(r[col]) || 0 : 0), 0);
 }
 function entidadesNueva() {
@@ -1062,22 +1079,33 @@ function entidadesNueva() {
   return Object.entries(t).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
 }
 
-// Filtro propio / Base propia: lo que deja en una operación (la elegida por defecto), por etapa.
+// Lo que dejan las estrategias elegidas (en una operación o en todas las elegidas). Con varias se
+// suman: un cliente que cumple dos cuenta dos veces aquí (en la base va una sola vez).
+function libresSel(archivo = '', canal = nueva.canal) {
+  if (!nueva.elegidas.length) return null;
+  if (esPropia(nueva.estr)) return libresPropia(archivo || undefined);
+  if (!nueva.base) return null;
+  return nueva.elegidas.reduce((t, x) => t + (x.id === 'entidad' && !nueva.ents.size ? 0
+    : libresDe(x.id, nueva.ents, x.etapa, canal, archivo) || 0), 0);
+}
+const maxPorOp = (canal = nueva.canal) => Math.max(0, ...[...nueva.ops].map(a => libresSel(a, canal) || 0));
+
+// Filtro propio / Base propia: lo que deja en las operaciones elegidas, por etapa.
 const colLibre = () => (nueva.canal === 'SMS' ? 'cel_' : 'libre_') + (nueva.fecha === datos.hoy ? 'hoy' : 'envio');
 const cuentaProp = r => esTodas() || r.etapa === nueva.etapa;
-function libresPropia(archivo = nueva.archivo) {
+function libresPropia(archivo) {
   if (!nueva.prop) return null;
-  const col = colLibre();
-  return nueva.prop.reduce((t, r) => t + (r.archivo === archivo && cuentaProp(r) ? Number(r[col]) || 0 : 0), 0);
+  const col = colLibre(), es = a => archivo ? a === archivo : nueva.ops.has(a);
+  return nueva.prop.reduce((t, r) => t + (es(r.archivo) && cuentaProp(r) ? Number(r[col]) || 0 : 0), 0);
 }
 function porEtapaPropia() {
   const col = colLibre(), t = {};
-  (nueva.prop || []).forEach(r => { if (r.archivo === nueva.archivo && cuentaProp(r)) t[r.etapa] = (t[r.etapa] || 0) + (Number(r[col]) || 0); });
+  (nueva.prop || []).forEach(r => { if (nueva.ops.has(r.archivo) && cuentaProp(r)) t[r.etapa] = (t[r.etapa] || 0) + (Number(r[col]) || 0); });
   return datos.etapas.filter(([e]) => t[e]).map(([e, txt]) => [txt, t[e]]);
 }
 function otrasPropia() {
   const t = {}, col = colLibre();
-  (nueva.prop || []).forEach(r => { if (r.archivo !== nueva.archivo && cuentaProp(r)) t[r.archivo] = (t[r.archivo] || 0) + (Number(r[col]) || 0); });
+  (nueva.prop || []).forEach(r => { if (!nueva.ops.has(r.archivo) && cuentaProp(r)) t[r.archivo] = (t[r.archivo] || 0) + (Number(r[col]) || 0); });
   return Object.entries(t).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
 }
 
@@ -1162,12 +1190,12 @@ function htmlResProp() {
   }
   const n = libresPropia(), etapas = porEtapaPropia(), otras = otrasPropia();
   const marcados = nueva.fecha === datos.hoy && nueva.canal !== 'SMS'
-    ? nueva.prop.reduce((t, r) => t + (r.archivo === nueva.archivo && cuentaProp(r) ? Number(r.marcado_hoy) || 0 : 0), 0) : 0;
+    ? nueva.prop.reduce((t, r) => t + (nueva.ops.has(r.archivo) && cuentaProp(r) ? Number(r.marcado_hoy) || 0 : 0), 0) : 0;
   const total = nueva.prop.reduce((t, r) => t + (Number(r.n) || 0), 0);
-  return `<div><b>${nf(n)} clientes libres en ${esc(nueva.archivo)}</b>${etapas.length ? ' · ' + etapas.map(([e, x]) => `${esc(e)} ${nf(x)}`).join(' · ') : ''}</div>
+  return `<div><b>${nf(n)} clientes libres en ${esc([...nueva.ops].join(', '))}</b>${etapas.length ? ' · ' + etapas.map(([e, x]) => `${esc(e)} ${nf(x)}`).join(' · ') : ''}</div>
     ${marcados ? `<span class="note">${nf(marcados)} ya se marcaron hoy en todos sus teléfonos sin contacto: se les insiste al mejor número.</span>` : ''}
     ${nueva.estr === 'excel' && nueva.lista ? `<span class="note">De los ${nf(nueva.lista.clientes)} del Excel, ${nf(total)} están hoy en el Ciclo sin acuerdo ni pago del mes (los demás: sin teléfono, con acuerdo o pago del mes, paz y salvo u operador prohibido).</span>` : ''}
-    ${otras.length ? `<div class="chips"><span class="note">También hay en:</span>${otras.slice(0, 12).map(([a, x]) => `<button type="button" class="chip" data-n="archivo" data-v="${esc(a)}">${esc(a)} · ${nf(x)}</button>`).join('')}</div>` : ''}`;
+    ${otras.length ? `<div class="chips"><span class="note">También hay en:</span>${otras.slice(0, 12).map(([a, x]) => `<button type="button" class="chip" data-op="${esc(a)}" title="Agregar esta operación">+ ${esc(a)} · ${nf(x)}</button>`).join('')}</div>` : ''}`;
 }
 function htmlPropia() {
   let h = '';
@@ -1186,16 +1214,22 @@ function htmlPropia() {
       La base no se agota: al que se llamó y no contestó se le insiste, aunque esté en otra tarea. En llamadas va primero un teléfono que no se haya marcado ese día; si ya se marcaron todos, se vuelve al mejor.</span></div>`;
 }
 
-// Las reglas de tamaño (validadas con las campañas de 2026), como en el diseño.
+// Las reglas de tamaño (validadas con las campañas de 2026), como en el diseño. Con varias
+// operaciones los registros son por operación: se mira la que menos clientes libres tiene.
 function chequeoNueva() {
-  const pedidos = Number(nueva.registros) || 0, tm = datos.tamanos, libres = nueva.estr ? libresDe(nueva.estr) : null;
+  const pedidos = Number(nueva.registros) || 0, tm = datos.tamanos;
+  const ops = [...nueva.ops], libresOp = ops.map(a => [a, libresSel(a)]);
   const tope = datos.tope_manual[nueva.canal];
   if (!pedidos) return { c: 'crit', t: 'Escribe cuántos registros.' };
   if (pedidos > tope) return { c: 'crit', t: `${nueva.canal} no pasa de ${nf(tope)} registros.` };
-  if (libres === 0) return { c: 'crit', t: 'Con esa estrategia no queda ningún cliente libre.' };
+  if (libresOp.length && libresOp.every(([, n]) => n === 0)) return { c: 'crit', t: 'Con esa estrategia no queda ningún cliente libre.' };
   // La regla de tamaño se mira sobre lo que de verdad saldría (si hay menos libres que los pedidos).
-  const n = libres !== null ? Math.min(pedidos, libres) : pedidos;
-  const corto = n < pedidos ? `Solo hay ${nf(libres)} clientes libres con esa estrategia: la tarea saldría con ${nf(n)}. ` : '';
+  const conDato = libresOp.filter(([, n]) => n !== null), menor = conDato.length ? Math.min(...conDato.map(([, n]) => n)) : null;
+  const n = menor !== null ? Math.min(pedidos, Math.max(menor, 1)) : pedidos;
+  const cortos = conDato.filter(([, x]) => x < pedidos);
+  const corto = cortos.length ? (ops.length > 1 ? `Con menos libres que los pedidos: ${cortos.map(([a, x]) => `${a} ${nf(x)}`).join(' · ')}. `
+    : `Solo hay ${nf(cortos[0][1])} clientes libres: la tarea saldría con ${nf(cortos[0][1])}. `) : '';
+  const varias = ops.length > 1 ? `Sale una tarea por operación (${ops.length}). ` : '';
   let r;
   if (nueva.canal === 'Predictivo') {
     r = n < tm.pred_min || n > tm.pred_max ? { c: 'warn', t: `Fuera de la regla: el predictivo va entre ${nf(tm.pred_min)} y ${nf(tm.pred_max)}.` }
@@ -1207,17 +1241,17 @@ function chequeoNueva() {
     const partes = Math.ceil(n / tm.audio_campana), pos = Math.round(n * 0.097);
     r = { c: 'ok', t: `${partes > 1 ? `Se carga en ${partes} campañas de hasta ${nf(tm.audio_campana)}. ` : ''}≈ ${nf(pos)} positivos esperados (9,7 %).` };
   }
-  return corto ? { c: 'warn', t: corto + (r.c === 'ok' ? '' : r.t) } : r;
+  return corto ? { c: 'warn', t: varias + corto + (r.c === 'ok' ? '' : r.t) } : { ...r, t: varias + r.t };
 }
 
 // Lo que dio cada estrategia en las tareas de los últimos 14 días (contacto de la tarea ÷ marcados,
-// acuerdos): de la operación si tiene MIN_MARCADOS_OP marcados, si no de todas (el tablero del banco,
-// que además trae el veredicto contra el orden normal). «Toda la etapa» es el orden normal (principal).
-function resultadosOp(archivo) {
+// acuerdos): de las operaciones elegidas si suman MIN_MARCADOS_OP marcados, si no de todas (el tablero
+// del banco, que además trae el veredicto contra el orden normal). «Toda la etapa» es el orden normal.
+function resultadosOp(ops) {
   const out = {};
   if (!evaluacion) return out;
   (datos.en_medicion || []).forEach(t => {
-    if (t.archivo !== archivo) return;
+    if (!ops.has(t.archivo)) return;
     ((evaluacion[t.id] || {}).por_estrategia || []).forEach(f => {
       const x = ((out[f.etapa] ||= {})[f.estrategia] ||= { marcados: 0, contactados: 0, acuerdos: 0 });
       x.marcados += Number(f.marcados) || 0; x.contactados += Number(f.contactados) || 0; x.acuerdos += Number(f.acuerdos) || 0;
@@ -1234,16 +1268,17 @@ function medidaEstr(op, etapa, id) {
            veredicto: k === 'principal' ? '' : g ? g.veredicto : '' };
 }
 const VEREDICTO_ESTR = { gana: ['good', 'Le gana al orden normal'], pierde: ['crit', 'Contacta menos'], igual: ['', 'Igual al normal'] };
+const claveEstr = (etapa, id) => etapa + '|' + id;
 
 function htmlTablaEstr() {
-  const E = Object.fromEntries(datos.etapas), op = resultadosOp(nueva.archivo);
+  const E = Object.fromEntries(datos.etapas), op = resultadosOp(nueva.ops);
   const etapas = datos.etapas.map(([e]) => e).filter(e => datos.banco[e]);
-  const filtro = `<div class="chips"><button type="button" class="chip" data-vetapa="" aria-pressed="${!nueva.verEtapa}">Todas las etapas</button>
-    ${etapas.map(e => `<button type="button" class="chip" data-vetapa="${e}" aria-pressed="${nueva.verEtapa === e}">${esc(E[e])}</button>`).join('')}</div>`;
+  const filtro = `<div class="chips"><span class="note">Etapas:</span><button type="button" class="chip" data-vetapa="" aria-pressed="${!nueva.verEtapas.size}">Todas</button>
+    ${etapas.map(e => `<button type="button" class="chip" data-vetapa="${e}" aria-pressed="${nueva.verEtapas.has(e)}">${esc(E[e])}</button>`).join('')}</div>`;
   const aviso = nueva.error ? `<p class="nota">${esc(nueva.error)}</p>`
-    : !nueva.base ? '<p class="note"><i class="fas fa-spinner fa-spin"></i> Contando los clientes libres de cada estrategia (≈ 10 s)…</p>'
+    : !nueva.base ? `<p class="note"><i class="fas fa-spinner fa-spin"></i> Contando los clientes libres de cada estrategia${nueva.ops.size > 1 ? ` en ${nueva.ops.size} operaciones` : ''} (≈ 10 s)…</p>`
     : !evaluacion ? '<p class="note"><i class="fas fa-spinner fa-spin"></i> Midiendo lo que dio cada estrategia en los últimos 14 días…</p>' : '';
-  const filas = etapas.filter(e => !nueva.verEtapa || nueva.verEtapa === e).map(e => {
+  const filas = etapas.filter(e => !nueva.verEtapas.size || nueva.verEtapas.has(e)).map(e => {
     const items = datos.banco[e].map(x => {
       const n = !nueva.base ? null : x.id === 'entidad' ? libresDe('toda', nueva.ents, e) : libresDe(x.id, nueva.ents, e);
       return { ...x, n, m: medidaEstr(op, e, x.id) };
@@ -1253,44 +1288,69 @@ function htmlTablaEstr() {
     items.sort((a, b) => (a.n === 0) - (b.n === 0) || medida(b) - medida(a));
     const conDatos = items.filter(x => x.n && x.m && x.m.marcados >= minMarcados && x.id !== 'entidad');
     const rec = conDatos.find(x => x.m.veredicto === 'gana') || conDatos[0];
-    return `<tr class="etapa-fila"><td colspan="5">${esc(E[e])}</td></tr>` + items.map(x => {
-      const m = x.m, v = m && VEREDICTO_ESTR[m.veredicto];
+    return `<tr class="etapa-fila"><td colspan="6">${esc(E[e])}</td></tr>` + items.map(x => {
+      const m = x.m, v = m && VEREDICTO_ESTR[m.veredicto], k = claveEstr(e, x.id);
       const contacto = !m ? '<span class="note">sin datos aún</span>'
         : `<b>${nf(m.pct, 1)} %</b> <span class="note">de ${nf(m.marcados)} marcados${m.donde === 'todas' ? ' · todas las op.' : ''}</span>
            ${v ? `<br><span class="pill ${v[0]}">${v[1]}</span>` : ''}`;
       const acuerdos = !m ? '—' : `<b>${nf(m.acuerdos)}</b>${m.contactados ? ` <span class="note">${nf(100 * m.acuerdos / m.contactados, 1)} por 100 contactos</span>` : ''}`;
       const libres = x.n === null ? '…' : x.id === 'entidad' ? `<span class="note">hasta</span> ${nf(x.n)}` : nf(x.n);
+      const off = x.n === 0 || x.n === null;
       return `<tr class="${x === rec ? 'recomendada' : ''} ${x.n === 0 ? 'sin-libres' : ''}">
+        <td class="sel-col"><input type="checkbox" data-marcar="${esc(k)}" ${nueva.marcadas.has(k) ? 'checked' : ''} ${off ? 'disabled' : ''} aria-label="Marcar ${esc(x.nombre)}"></td>
         <td><b>${esc(x.nombre)}</b>${x === rec ? ' <span class="estrella">★ Recomendada</span>' : ''}<br><span class="note">${esc(x.detalle)}</span></td>
         <td class="num">${libres}</td><td>${contacto}</td><td>${acuerdos}</td>
-        <td><button type="button" class="btn btn-${x === rec ? 'primary' : 'outline-primary'} btn-sm" data-usar="${e}|${x.id}" ${x.n === 0 || x.n === null ? 'disabled' : ''}>Usar</button></td></tr>`;
+        <td><button type="button" class="btn btn-${x === rec ? 'primary' : 'outline-primary'} btn-sm" data-usar="${esc(k)}" ${off ? 'disabled' : ''}>Usar</button></td></tr>`;
     }).join('');
   }).join('');
-  const propias = (datos.propias || []).map(p => `<tr><td><b>${esc(p.nombre)}</b><br><span class="note">${esc(p.detalle)}</span></td>
+  const propias = (datos.propias || []).map(p => `<tr><td></td><td><b>${esc(p.nombre)}</b><br><span class="note">${esc(p.detalle)} Va sola, sin otras estrategias.</span></td>
       <td class="num note">${p.id === 'filtro' ? 'según el filtro' : 'según el archivo'}</td><td><span class="note">—</span></td><td>—</td>
-      <td><button type="button" class="btn btn-outline-primary btn-sm" data-usar="${datos.todas[0]}|${p.id}">Usar</button></td></tr>`).join('');
-  return `${filtro}${aviso}<div class="table-responsive"><table class="tabla-estr">
-    <thead><tr><th>Estrategia</th><th style="text-align:right">Clientes libres</th><th>Contacto (14 días)</th><th>Acuerdos (14 días)</th><th></th></tr></thead>
-    <tbody>${filas}<tr class="etapa-fila"><td colspan="5">Propias</td></tr>${propias}</tbody></table></div>
-    <span class="note">Clientes libres: para el día elegido, sin contacto hoy y sin otra tarea de llamada ese día. Contacto = contactados en la campaña de la tarea ÷ marcados.
-      «Toda la etapa» es el orden normal del Ciclo. La recomendada es la que le ganó al orden normal o, si ninguna, la de más contacto con ${nf(minMarcados)} marcados o más.</span>`;
+      <td><button type="button" class="btn btn-outline-primary btn-sm" data-usar="${esc(claveEstr(datos.todas[0], p.id))}">Usar</button></td></tr>`).join('');
+  const nm = nueva.marcadas.size;
+  return `${filtro}${aviso}
+    ${nm ? `<div class="elegida"><span><b>${nf(nm)}</b> estrategia(s) marcada(s): van en la misma base, repartidas parejo.</span>
+      <button type="button" class="btn btn-primary btn-sm" id="n-usar-marcadas">Usar las ${nf(nm)} marcadas</button>
+      <button type="button" class="btn btn-link btn-sm" id="n-desmarcar">Desmarcar</button></div>` : ''}
+    <div class="table-responsive"><table class="tabla-estr">
+    <thead><tr><th></th><th>Estrategia</th><th style="text-align:right">Clientes libres</th><th>Contacto (14 días)</th><th>Acuerdos (14 días)</th><th></th></tr></thead>
+    <tbody>${filas}<tr class="etapa-fila"><td colspan="6">Propias</td></tr>${propias}</tbody></table></div>
+    <span class="note">Clientes libres: ${nueva.ops.size > 1 ? 'suma de las operaciones elegidas, ' : ''}para el día elegido, sin contacto hoy y sin otra tarea de llamada ese día.
+      Contacto = contactados en la campaña de la tarea ÷ marcados. «Toda la etapa» es el orden normal del Ciclo.
+      La recomendada es la que le ganó al orden normal o, si ninguna, la de más contacto con ${nf(minMarcados)} marcados o más.
+      Marca varias para juntarlas en una base, o «Usar» para una sola.</span>`;
 }
 
-// Canal y registros sugeridos para la estrategia elegida: predictivo si alcanza para uno, si no audio;
-// Renuente / No interesado y Recaudo por SMS; registros = todos los libres hasta el tope del canal.
+// Canal y registros sugeridos: predictivo si alcanza para uno, si no audio; Renuente / No interesado
+// y Recaudo por SMS; registros = los libres de la operación que más tiene, hasta el tope del canal.
 function sugerirCanal() {
-  const tm = datos.tamanos;
+  const tm = datos.tamanos, ids = nueva.elegidas.map(x => x.id);
   if (esPropia(nueva.estr)) return;
-  if (nueva.estr === 'calentar' || nueva.etapa === 'recaudo') { nueva.canal = 'SMS'; return; }
-  const n = libresDe(nueva.estr === 'entidad' ? 'toda' : nueva.estr, nueva.ents, nueva.etapa, 'Predictivo');
+  if (ids.includes('calentar') || nueva.elegidas.every(x => x.etapa === 'recaudo')) { nueva.canal = 'SMS'; return; }
+  const n = nueva.base ? maxPorOp('Predictivo') : null;
   nueva.canal = n === null || n >= tm.pred_min ? 'Predictivo' : 'Audio';
 }
 function sugerirTamano() {
   const tm = datos.tamanos, tope = { Predictivo: tm.pred_max, Audio: datos.tope_manual.Audio, SMS: tm.sms_max }[nueva.canal];
   const defecto = { Predictivo: 2500, SMS: 25000, Audio: 10000 }[nueva.canal];
-  const n = nueva.estr && !esPropia(nueva.estr) && nueva.estr !== 'entidad' ? libresDe(nueva.estr) : null;
+  const n = nueva.elegidas.length && !esPropia(nueva.estr) && nueva.base ? maxPorOp() : 0;
   nueva.registros = n ? Math.min(n, tope) : defecto;
 }
+function elegir(claves) {
+  nueva.elegidas = claves.map(k => { const [etapa, id] = k.split('|'); return { etapa, id }; });
+  const uno = nueva.elegidas.length === 1 ? nueva.elegidas[0] : null;
+  nueva.etapa = (nueva.elegidas.find(x => x.id === 'entidad') || nueva.elegidas[0] || {}).etapa || '';   // la de las entidades
+  nueva.estr = uno ? uno.id : nueva.elegidas.length ? 'varias' : '';
+  nueva.ents = new Set();
+  if (nueva.estr === 'filtro') { leerCampos(); if (!nueva.filtros.length) nueva.filtros.push({ campo: '', op: '', valores: [] }); }
+  if (esPropia(nueva.estr)) {
+    nueva.prop = null; nueva.errProp = ''; nueva.contando = false;
+    if (nueva.estr === 'excel' && nueva.lista) contarPropia();
+  }
+  if (nueva.elegidas.length) { sugerirCanal(); sugerirTamano(); }
+}
+const listoEstr = () => nueva.elegidas.length && (!nueva.elegidas.some(x => x.id === 'entidad') || nueva.ents.size)
+  && (!esPropia(nueva.estr) || nueva.prop);
+const listoNueva = c => nueva.ops.size && listoEstr() && c.c !== 'crit' && nueva.motivo.trim().length >= 5 && !nueva.creando;
 
 function pintarNueva() {
   const box = $('nueva-box');
@@ -1298,97 +1358,84 @@ function pintarNueva() {
   if (!nueva.abierta) { box.innerHTML = ''; return; }
   const E = Object.fromEntries(datos.etapas);
   const chipN = (campo, val, txt, extra = '') => `<button type="button" class="chip" data-n="${campo}" data-v="${esc(val)}" aria-pressed="${nueva[campo] === val}" ${extra}>${esc(txt)}</button>`;
-  const banco = esTodas() ? [] : datos.banco[nueva.etapa] || [];
-  const propias = (datos.propias || []).map(e => {
-    const n = nueva.estr === e.id ? libresPropia() : null;
-    return `<button type="button" class="estr" data-estr="${e.id}" aria-pressed="${nueva.estr === e.id}">
-      <b>${esc(e.nombre)}</b><span class="note">${esc(e.detalle)}</span>
-      <span class="n">${n !== null ? nf(n) + ' libres' : e.id === 'filtro' ? 'arma tu filtro' : 'sube tu archivo'}</span></button>`; }).join('');
+  const NOMBRE_DE = Object.fromEntries([...Object.entries(datos.banco).flatMap(([e, l]) => l.map(x => [claveEstr(e, x.id), x.nombre])),
+                                        ...(datos.propias || []).map(x => [claveEstr(datos.todas[0], x.id), x.nombre])]);
+  const ops = archivos().map(a => `<button type="button" class="chip" data-op="${esc(a)}" aria-pressed="${nueva.ops.has(a)}">${esc(a)}</button>`).join('');
   // Con la estrategia elegida la tabla se pliega en una línea («Cambiar» la vuelve a abrir).
-  const nombreEstr = nueva.estr && (esPropia(nueva.estr) ? (datos.propias.find(x => x.id === nueva.estr) || {}).nombre
-    : (banco.find(x => x.id === nueva.estr) || {}).nombre);
-  const nElegida = nueva.estr && !esPropia(nueva.estr) && nueva.estr !== 'entidad' ? libresDe(nueva.estr) : null;
+  const nSel = libresSel();
   const etapasPropia = esPropia(nueva.estr) ? `<div class="chips"><span class="note">Etapa:</span>
       ${chipN('etapa', datos.todas[0], datos.todas[1])}${datos.etapas.map(([e]) => e).filter(e => datos.banco[e]).map(e => chipN('etapa', e, E[e])).join('')}</div>` : '';
-  const estrs = !nueva.archivo ? '<p class="note">Elige la operación.</p>'
-    : !nueva.estr ? htmlTablaEstr()
-    : `<div class="elegida"><span>${esPropia(nueva.estr) ? '' : esc(E[nueva.etapa] || '') + ' · '}<b>${esc(nombreEstr || nueva.estr)}</b>
-        ${nElegida !== null ? ` · ${nf(nElegida)} clientes libres` : ''}</span>
+  const estrs = !nueva.ops.size ? '<p class="note">Elige una o varias operaciones.</p>'
+    : !nueva.elegidas.length ? htmlTablaEstr()
+    : `<div class="elegida"><span>${nueva.elegidas.map(x => `${esPropia(x.id) ? '' : esc(E[x.etapa] || '') + ' · '}<b>${esc(NOMBRE_DE[claveEstr(x.etapa, x.id)] || x.id)}</b>`).join(' + ')}
+        ${nSel !== null ? ` · ${nueva.elegidas.length > 1 ? 'hasta ' : ''}${nf(nSel)} clientes libres${nueva.ops.size > 1 ? ` en ${nueva.ops.size} operaciones` : ''}` : ''}</span>
         <button type="button" class="btn btn-link btn-sm" id="n-cambiar-estr">Cambiar estrategia</button></div>${etapasPropia}`;
-  const ents = nueva.estr === 'entidad' && nueva.base ? `<div class="paso"><span class="t">ENTIDADES · clientes libres de cada una</span>
+  const ents = nueva.elegidas.some(x => x.id === 'entidad') && nueva.base ? `<div class="paso"><span class="t">ENTIDADES · clientes libres de cada una</span>
       <div class="ents">${entidadesNueva().map(([e, n]) => `<button type="button" class="chip" data-ent="${esc(e)}" aria-pressed="${nueva.ents.has(e)}">${esc(e)} · ${nf(n)}</button>`).join('')}</div>
       <span class="note">${nueva.ents.size ? `${nueva.ents.size} elegida(s) · ${nf(libresDe('entidad'))} clientes libres` : 'Elige una o varias.'}</span></div>` : '';
-  const sinPred = nueva.estr === 'calentar';
+  const sinPred = nueva.elegidas.some(x => x.id === 'calentar');
   const canales = CANALES_NUEVA.map(c => chipN('canal', c, c === 'Predictivo' && sinPred ? 'Predictivo · no aplica' : c, c === 'Predictivo' && sinPred ? 'disabled' : '')).join('');
   const fechas = [...(datos.hoy_habil ? [[datos.hoy, `Hoy ${fecha(datos.hoy)}`]] : []), [datos.envio, `${DIA_SEM(datos.envio)} ${fecha(datos.envio)}`]];
-  const ch = chequeoNueva();
-  const listoEstr = () => nueva.estr && (nueva.estr !== 'entidad' || nueva.ents.size) && (!esPropia(nueva.estr) || nueva.prop);
-  const listo = nueva.etapa && nueva.archivo && listoEstr() && ch.c !== 'crit' && nueva.motivo.trim().length >= 5 && !nueva.creando;
-  const resto = nueva.estr ? `${ents}
+  const ch = chequeoNueva(), listo = listoNueva(ch);
+  const resto = nueva.elegidas.length ? `${ents}
     ${esPropia(nueva.estr) ? htmlPropia() : ''}
     <div class="paso"><span class="t">3 · CANAL, FRANJA Y TAMAÑO</span><div class="chips">${canales}</div><div class="campos">
       <div class="chips">${chipN('franja', 'AM', FRANJA.AM)}${chipN('franja', 'PM', FRANJA.PM)}</div>
-      <label class="c">Registros<input type="number" min="1" id="n-registros" value="${esc(nueva.registros)}"></label>
+      <label class="c">Registros${nueva.ops.size > 1 ? ' por operación' : ''}<input type="number" min="1" id="n-registros" value="${esc(nueva.registros)}"></label>
       <label class="c">Teléfono a marcar<select class="tel" id="n-tel">${datos.telefonos.map(([k, v]) => `<option value="${k}" ${nueva.telefono === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
     </div></div>
     <div class="chequeo ${ch.c}" id="n-chequeo">${esc(ch.t)}</div>
     <label class="c">Motivo (obligatorio: queda guardado con la tarea)<textarea id="n-motivo" maxlength="300" placeholder="Ej.: Comercial pidió apoyo en Banco de Bogotá esta tarde">${esc(nueva.motivo)}</textarea></label>` : '';
-  box.innerHTML = `<div class="nueva">
-    <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><h4><i class="fas fa-plus"></i> Nueva tarea</h4>
-      <span class="note">Queda aprobada, con las mismas reglas que las propuestas: se mide, se carga y avisa igual.</span></div>
-    <div class="paso"><span class="t">1 · OPERACIÓN Y DÍA</span><div class="chips">${archivos().map(a => chipN('archivo', a, a)).join('')}</div>
+  const boton = (id, cls, txt, enCurso) => `<button type="button" class="btn ${cls} btn-sm" id="${id}" ${listo ? '' : 'disabled'}>${nueva.creando === enCurso ? '<i class="fas fa-spinner fa-spin"></i> ' + (enCurso === 'aprobar' ? 'Armando la base…' : 'Guardando…') : txt}</button>`;
+  box.innerHTML = `<div class="modal-ciclo"><div class="caja caja-nueva" role="dialog" aria-modal="true" aria-label="Nueva tarea"><div class="nueva">
+    <div class="caja-head"><div><h4><i class="fas fa-plus"></i> Nueva tarea</h4>
+      <span class="note">Con las mismas reglas que las propuestas: se mide, se carga y avisa igual.</span></div>
+      <button type="button" class="btn btn-link" id="n-cerrar" aria-label="Cerrar"><i class="fas fa-xmark"></i></button></div>
+    <div class="paso"><span class="t">1 · OPERACIONES Y DÍA · puedes elegir varias (una tarea por operación)</span><div class="chips">${ops}</div>
       <div class="chips">${fechas.map(([v, t]) => chipN('fecha', v, t)).join('')}</div></div>
     <div class="paso"><span class="t">2 · ESTRATEGIA · la que mejor ha funcionado primero</span>${estrs}</div>
-    ${resto}
-    <div style="display:flex;gap:8px;justify-content:flex-end">
+    ${resto}</div>
+    <div class="nueva-pie"><span class="note" style="margin-right:auto">«Guardar» la deja en Aprobar; «Guardar y aprobar» arma la base ya.</span>
       <button type="button" class="btn btn-link btn-sm" id="n-cancelar">Cancelar</button>
-      <button type="button" class="btn btn-primary btn-sm" id="n-crear" ${listo ? '' : 'disabled'}>${nueva.creando ? '<i class="fas fa-spinner fa-spin"></i> Armando la base…' : 'Crear tarea'}</button>
-    </div></div>`;
+      ${boton('n-guardar', 'btn-outline-primary', 'Guardar', 'guardar')}
+      ${boton('n-crear', 'btn-primary', 'Guardar y aprobar', 'aprobar')}</div></div></div>`;
 
   box.querySelectorAll('[data-n]').forEach(b => b.addEventListener('click', () => {
-    const campo = b.dataset.n, antes = nueva[campo];
+    const campo = b.dataset.n;
     nueva[campo] = b.dataset.v;
-    if (campo === 'archivo' && antes !== b.dataset.v) { nueva.ents = new Set(); leerBaseNueva(); }
     if (campo === 'fecha') { nueva.franja = nueva.fecha === datos.hoy ? 'PM' : 'AM'; sugerirTamano(); }
     if (campo === 'canal') sugerirTamano();
     pintarNueva();
   }));
-  box.querySelectorAll('[data-vetapa]').forEach(b => b.addEventListener('click', () => { nueva.verEtapa = b.dataset.vetapa; pintarNueva(); }));
-  box.querySelectorAll('[data-usar]').forEach(b => b.addEventListener('click', () => {
-    const [etapa, id] = b.dataset.usar.split('|');
-    nueva.etapa = etapa; nueva.estr = id; nueva.ents = new Set();
-    if (id === 'filtro') { leerCampos(); if (!nueva.filtros.length) nueva.filtros.push({ campo: '', op: '', valores: [] }); }
-    if (esPropia(id)) {
-      nueva.prop = null; nueva.errProp = ''; nueva.contando = false;
-      if (id === 'excel' && nueva.lista) contarPropia();
-    }
-    sugerirCanal(); sugerirTamano();
+  box.querySelectorAll('[data-op]').forEach(b => b.addEventListener('click', () => {
+    const a = b.dataset.op;
+    nueva.ops.has(a) ? nueva.ops.delete(a) : nueva.ops.add(a);
+    nueva.ents = new Set();
+    leerBaseNueva();
+  }));
+  box.querySelectorAll('[data-vetapa]').forEach(b => b.addEventListener('click', () => {
+    const e = b.dataset.vetapa;
+    if (!e) nueva.verEtapas.clear(); else nueva.verEtapas.has(e) ? nueva.verEtapas.delete(e) : nueva.verEtapas.add(e);
     pintarNueva();
   }));
-  $('n-cambiar-estr')?.addEventListener('click', () => { nueva.estr = ''; nueva.ents = new Set(); pintarNueva(); });
-  box.querySelectorAll('[data-estr]').forEach(b => b.addEventListener('click', () => {
-    const antes = nueva.estr;
-    nueva.estr = b.dataset.estr;
-    if (nueva.estr === 'filtro') { leerCampos(); if (!nueva.filtros.length) nueva.filtros.push({ campo: '', op: '', valores: [] }); }
-    if (esPropia(nueva.estr) && antes !== nueva.estr) {
-      nueva.prop = null; nueva.errProp = ''; nueva.contando = false;
-      if (nueva.estr === 'excel' && nueva.lista) contarPropia();
-    }
-    if (nueva.estr === 'calentar' && nueva.canal === 'Predictivo') { nueva.canal = 'SMS'; nueva.registros = 25000; }
-    if (nueva.etapa === 'recaudo' && nueva.canal === 'Predictivo' && !esPropia(nueva.estr)) { nueva.canal = 'SMS'; nueva.registros = 25000; }
+  box.querySelectorAll('[data-marcar]').forEach(c => c.addEventListener('change', () => {
+    c.checked ? nueva.marcadas.add(c.dataset.marcar) : nueva.marcadas.delete(c.dataset.marcar);
     pintarNueva();
   }));
+  box.querySelectorAll('[data-usar]').forEach(b => b.addEventListener('click', () => { elegir([b.dataset.usar]); pintarNueva(); }));
+  $('n-usar-marcadas')?.addEventListener('click', () => { elegir([...nueva.marcadas]); pintarNueva(); });
+  $('n-desmarcar')?.addEventListener('click', () => { nueva.marcadas.clear(); pintarNueva(); });
+  $('n-cambiar-estr')?.addEventListener('click', () => { elegir([]); pintarNueva(); });
   box.querySelectorAll('[data-ent]').forEach(b => b.addEventListener('click', () => {
     nueva.ents.has(b.dataset.ent) ? nueva.ents.delete(b.dataset.ent) : nueva.ents.add(b.dataset.ent);
-    const n = libresDe('entidad');
-    if (n) nueva.registros = Math.min(n, { Predictivo: datos.tamanos.pred_max, Audio: datos.tope_manual.Audio, SMS: datos.tamanos.sms_max }[nueva.canal]);
+    sugerirTamano();
     pintarNueva();
   }));
-  // Registros y motivo no repintan todo (se perdería el cursor): solo el chequeo y el botón.
+  // Registros y motivo no repintan todo (se perdería el cursor): solo el chequeo y los botones.
   const refrescarChequeo = () => {
-    const c = chequeoNueva(), boton = $('n-crear');
+    const c = chequeoNueva(), ok = listoNueva(c);
     $('n-chequeo').className = 'chequeo ' + c.c; $('n-chequeo').textContent = c.t;
-    boton.disabled = !(nueva.etapa && nueva.archivo && listoEstr() && c.c !== 'crit' && nueva.motivo.trim().length >= 5 && !nueva.creando);
+    $('n-crear').disabled = !ok; $('n-guardar').disabled = !ok;
   };
   // Filtro propio: cambiar una condición borra el conteo (hay que volver a contar).
   const sinConteo = (repintar = true) => {
@@ -1432,28 +1479,36 @@ function pintarNueva() {
   $('n-fagregar')?.addEventListener('click', () => { nueva.filtros.push({ campo: '', op: '', valores: [] }); pintarNueva(); });
   $('n-contar')?.addEventListener('click', contarPropia);
   $('n-excel')?.addEventListener('change', e => { if (e.target.files[0]) subirExcel(e.target.files[0]); });
-  // Los valores de un campo de texto se leen por operación, cuando hacen falta.
+  // Los valores de un campo de texto se leen por operación (la primera elegida), cuando hacen falta.
   if (nueva.estr === 'filtro') nueva.filtros.forEach(f => {
     if (tipoCampo(f.campo) === 'texto' && EN_LISTA.includes(f.op) && !valoresCampo[f.campo + '|' + nueva.archivo]) leerValores(f.campo);
   });
   $('n-registros')?.addEventListener('input', e => { nueva.registros = e.target.value; refrescarChequeo(); });
   $('n-motivo')?.addEventListener('input', e => { nueva.motivo = e.target.value; refrescarChequeo(); });
   $('n-tel')?.addEventListener('change', e => { nueva.telefono = e.target.value; });
-  $('n-cancelar').addEventListener('click', () => { nueva = { abierta: false }; pintar(); });
-  $('n-crear').addEventListener('click', crearTarea);
+  const cerrar = () => { nueva = { abierta: false }; pintar(); };
+  $('n-cancelar').addEventListener('click', cerrar);
+  $('n-cerrar').addEventListener('click', cerrar);
+  $('n-guardar').addEventListener('click', () => crearTarea(false));
+  $('n-crear').addEventListener('click', () => crearTarea(true));
 }
 
-async function crearTarea() {
-  nueva.creando = true;
+// Guardar = queda en Aprobar (sin base); Guardar y aprobar = arma la base ya. Una tarea por operación.
+async function crearTarea(aprobar) {
+  nueva.creando = aprobar ? 'aprobar' : 'guardar';
   pintarNueva();
   try {
-    const d = await enviar('/api/ciclo/crear', { archivo: nueva.archivo, etapa: nueva.etapa, estrategia: nueva.estr,
-      entidades: [...nueva.ents], canal: nueva.canal, fecha: nueva.fecha, franja: nueva.franja,
+    const d = await enviar('/api/ciclo/crear', { archivos: [...nueva.ops], aprobar,
+      estrategias: nueva.elegidas.map(x => ({ etapa: esPropia(x.id) ? nueva.etapa : x.etapa, estrategia: x.id,
+                                              entidades: x.id === 'entidad' ? [...nueva.ents] : [] })),
+      canal: nueva.canal, fecha: nueva.fecha, franja: nueva.franja,
       filtros: nueva.estr === 'filtro' ? nueva.filtros.filter(f => f.campo) : [],
       lista: nueva.estr === 'excel' ? nueva.lista?.lista : '', lista_nombre: nueva.lista?.nombre || '',
       registros: Number(nueva.registros), telefono: nueva.telefono, motivo: nueva.motivo });
-    const t = d.tarea;
-    window.showToast?.(`Tarea creada: ${t.nombre} · ${nf(t.registros)} registros${t.registros < d.pedidos ? ` (pediste ${nf(d.pedidos)}: no había más libres)` : ''}`, 'success');
+    const vacias = (d.vacias || []).length ? ` · sin clientes libres en ${d.vacias.join(', ')}` : '';
+    if (!aprobar) window.showToast?.(`${nf(d.guardadas.length)} tarea(s) guardada(s): quedan en Aprobar.`, 'success');
+    else window.showToast?.(`${nf(d.tareas.length)} tarea(s) aprobada(s): ${d.tareas.map(t => `${t.archivo} ${nf(t.registros)}`).join(' · ')}${vacias}`,
+                            vacias ? 'warning' : 'success');
     nueva = { abierta: false };
     await iniciar(false, true);
   } catch (e) {

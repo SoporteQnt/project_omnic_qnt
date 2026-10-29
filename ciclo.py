@@ -1112,34 +1112,59 @@ def dia_habil(d: date) -> bool:
     return d.weekday() != 6 and not hc.es_festivo(d)
 
 
+MAX_COMBINADAS = 8   # estrategias del banco en una misma Nueva tarea
+
+
 def tarea_manual(d: dict, hoy: date, grupo_de: dict, clave: str, campos: list = None) -> dict:
-    """Propuesta (como las de proponer) de una Nueva tarea: d = {archivo, etapa, estrategia,
-    entidades, filtros, lista, lista_nombre, canal, fecha, franja, registros, motivo}; grupo_de =
-    {archivo: grupo}; clave = un id único; campos = campos_intradia (para el Filtro propio). Lanza
-    ValueError con el motivo si algo no cumple."""
-    archivo, etapa, estr = str(d.get("archivo") or ""), str(d.get("etapa") or ""), str(d.get("estrategia") or "")
+    """Propuesta (como las de proponer) de una Nueva tarea: d = {archivo, estrategias: [{etapa,
+    estrategia, entidades}], filtros, lista, lista_nombre, canal, fecha, franja, registros,
+    telefono, motivo} (o etapa / estrategia / entidades sueltas, como antes); grupo_de = {archivo:
+    grupo}; clave = un id único; campos = campos_intradia (para el Filtro propio). Varias
+    estrategias del banco (de una o varias etapas) van en la misma base, repartidas parejo
+    (combinadas); el Filtro propio y la Base propia van solos. Lanza ValueError con el motivo si
+    algo no cumple."""
+    archivo = str(d.get("archivo") or "")
     if archivo not in grupo_de:
         raise ValueError("Elige una operación que tenga clientes hoy.")
-    if etapa not in BANCO and not (etapa == TODAS and estr in PROPIAS):
-        raise ValueError("Elige la etapa.")
-    banco = {i: nombre for i, nombre, _, _ in BANCO.get(etapa, [])}
-    banco.update({i: n for i, (n, _) in PROPIAS.items()})
-    if estr not in banco:
-        raise ValueError("Elige una estrategia del banco de esa etapa.")
-    filtros, lista = [], ""
-    if estr == "filtro":
-        filtros = validar_filtros(d.get("filtros"), campos or [])
-    if estr == "excel":
-        lista = str(d.get("lista") or "")
-        if not re.fullmatch(r"[0-9a-f]{32}", lista):
-            raise ValueError("Sube el Excel con los clientes.")
-    ents = [str(e).strip().replace("|", "") for e in d.get("entidades") or [] if str(e).strip()]
-    if estr == "entidad" and not ents:
-        raise ValueError("Elige al menos una entidad.")
+    elegidas = d.get("estrategias") or [{"etapa": d.get("etapa"), "estrategia": d.get("estrategia"),
+                                         "entidades": d.get("entidades")}]
+    if not isinstance(elegidas, list) or not elegidas:
+        raise ValueError("Elige la estrategia.")
+    if len(elegidas) > MAX_COMBINADAS:
+        raise ValueError(f"Máximo {MAX_COMBINADAS} estrategias en una tarea.")
+    combinadas, vistas, filtros, lista = [], set(), [], ""
+    for c in elegidas:
+        c = c if isinstance(c, dict) else {}
+        etapa, estr = str(c.get("etapa") or ""), str(c.get("estrategia") or "")
+        if estr in PROPIAS and len(elegidas) > 1:
+            raise ValueError("El Filtro propio y la Base propia van solos, sin otras estrategias.")
+        if etapa not in BANCO and not (etapa == TODAS and estr in PROPIAS):
+            raise ValueError("Elige la etapa.")
+        banco = {i: nombre for i, nombre, _, _ in BANCO.get(etapa, [])}
+        banco.update({i: n for i, (n, _) in PROPIAS.items()})
+        if estr not in banco:
+            raise ValueError("Elige una estrategia del banco de esa etapa.")
+        ents = [str(e).strip().replace("|", "") for e in c.get("entidades") or [] if str(e).strip()]
+        if estr == "entidad" and not ents:
+            raise ValueError("Elige al menos una entidad.")
+        if (etapa, estr) in vistas:
+            continue
+        vistas.add((etapa, estr))
+        if estr == "filtro":
+            filtros = validar_filtros(d.get("filtros"), campos or [])
+        if estr == "excel":
+            lista = str(d.get("lista") or "")
+            if not re.fullmatch(r"[0-9a-f]{32}", lista):
+                raise ValueError("Sube el Excel con los clientes.")
+        nombre = ("Entidad " + " + ".join(ents) if estr == "entidad"
+                  else "Filtro: " + describir_filtros(filtros) if estr == "filtro"
+                  else "Excel " + (" ".join(str(d.get("lista_nombre") or "").split())[:80] or "propio") if estr == "excel"
+                  else banco[estr])
+        combinadas.append({"etapa": etapa, "estr": estr, "ents": "|".join(ents), "nombre": nombre})
     canal = str(d.get("canal") or "")
     if canal not in TOPE_MANUAL:
         raise ValueError("El canal debe ser Predictivo, Audio o SMS.")
-    if canal == "Predictivo" and estr == "calentar":
+    if canal == "Predictivo" and any(c["estr"] == "calentar" for c in combinadas):
         raise ValueError("Renuente / No interesado nunca va a predictivo: usa SMS o audio.")
     envio = fecha_envio(hoy)
     try:
@@ -1160,16 +1185,16 @@ def tarea_manual(d: dict, hoy: date, grupo_de: dict, clave: str, campos: list = 
     motivo = " ".join(str(d.get("motivo") or "").split())[:300]
     if len(motivo) < MIN_MOTIVO:
         raise ValueError("Escribe el motivo: queda guardado con la tarea.")
-    nombre_estr = ("Entidad " + " + ".join(ents) if estr == "entidad"
-                   else "Filtro: " + describir_filtros(filtros) if estr == "filtro"
-                   else "Excel " + (" ".join(str(d.get("lista_nombre") or "").split())[:80] or "propio") if estr == "excel"
-                   else banco[estr])
-    estrategia = f"{ETAPAS.get(etapa, NOMBRE_TODAS)} · {nombre_estr}"[:300]
+    etapas = list(dict.fromkeys(c["etapa"] for c in combinadas))
+    estrategia = " · ".join(f"{ETAPAS.get(e, NOMBRE_TODAS)} · " + " + ".join(c["nombre"] for c in combinadas if c["etapa"] == e)
+                            for e in etapas)[:300]
+    uno = combinadas[0] if len(combinadas) == 1 else {"estr": "", "ents": ""}
     return {"id": f"{fecha.isoformat()}|{archivo}|manual-{clave}", "fecha": fecha.isoformat(), "franja": franja,
-            "aprobable": True, "archivo": archivo, "grupo": grupo_de[archivo], "tipo": "manual", "etapas": [etapa],
+            "aprobable": True, "archivo": archivo, "grupo": grupo_de[archivo], "tipo": "manual", "etapas": etapas,
             "canal": canal, "registros": registros, "disponible": registros, "estrategia": estrategia, "nota": "",
-            "telefonos": {}, "estr": estr, "ents": "|".join(ents), "motivo": motivo,
-            "propia": estr in PROPIAS, "filtros": filtros, "lista": lista}
+            "telefonos": {}, "estr": uno["estr"], "ents": uno["ents"], "motivo": motivo,
+            "combinadas": combinadas if len(combinadas) > 1 else [],
+            "propia": uno["estr"] in PROPIAS, "filtros": filtros, "lista": lista}
 
 
 # ─── Banco que itera: pruebas dentro de la misma base (sin BigQuery) ──────────
@@ -1322,7 +1347,15 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
             cond, par = sql_filtros(p["filtros"], filtro)
             filtros_sql.append(f"WHEN '{filtro}' THEN {cond}")
             filtros_par += par
-        for j, e in enumerate(p["etapas"]):
+        # Nueva tarea con varias estrategias: un pedido por cada una (su etapa y su condición).
+        for j, c in enumerate(p.get("combinadas") or []):
+            pedidos.append({"id": p["id"], "orden": orden, "fecha": date.fromisoformat(p["fecha"]),
+                            "archivo": p["archivo"], "etapa": c["etapa"], "pos": j, "calentar": c["estr"] == "calentar",
+                            "limite": p["registros"] + 50, "tel": telefonos.get(p["id"], p.get("tel_def", "recomendado")),
+                            "cel": p["canal"] == "SMS", "tarde": p["fecha"] == hoy.isoformat(),
+                            "estr": c["estr"], "ents": c["ents"], "tag": c["estr"], "pref": "",
+                            "propia": False, "filtro": "", "lista": ""})
+        for j, e in enumerate([] if p.get("combinadas") else p["etapas"]):
             if e == "nc_manana":
                 continue
             pedidos.append({"id": p["id"], "orden": orden, "fecha": date.fromisoformat(p["fecha"]),
@@ -1411,7 +1444,7 @@ QUALIFY rk <= p.limite"""
         p = por_id[pid]
         opcion = telefonos.get(pid, p.get("tel_def", "recomendado"))
         cupo = (p.get("pruebas") or {}).get("cupo", 0)
-        pruebas, principal, sobran = {}, [], []
+        pruebas, principal, sobran, por_estr = {}, [], [], {}
         for r in g.to_dict("records"):
             tels = {c: str(r[c]) for c in ORDEN_TEL if isinstance(r.get(c), str) and r[c]}
             tel, origen, alternos = elegir_telefono(tels, opcion, p["canal"] == "SMS")
@@ -1436,6 +1469,9 @@ QUALIFY rk <= p.limite"""
                 (pruebas.setdefault(tag, []) if len(pruebas.get(tag, [])) < cupo else sobran).append(fila)
             else:
                 principal.append(fila)
+                por_estr.setdefault(r["pos"], []).append(fila)
+        if p.get("combinadas"):   # varias estrategias: repartidas parejo a lo largo de la base
+            principal = _intercalar([por_estr[k] for k in sorted(por_estr)])
         n_pruebas = sum(len(x) for x in pruebas.values())
         principal = principal[:max(0, p["registros"] - n_pruebas)]
         principal += [f[:-1] + [PRINCIPAL] for f in sobran][:max(0, p["registros"] - n_pruebas - len(principal))]
