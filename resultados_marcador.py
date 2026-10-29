@@ -90,12 +90,10 @@ def _recaudo_sql(desde: date, hasta: date, hoy: date) -> str:
     ini_mes = ct.inicio_mes(ct.mes_de(hoy))
     partes = []
     if hasta >= ini_mes:
-        partes.append(f"""SELECT Contacto__c AS c, SAFE_CAST(SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 10) AS DATE) AS fecha,
-           Valor_Pago_Producto AS v
-    FROM `{ct.P}.Tablas_Reporteria.reporteMes`
-    WHERE LOWER(entidades_habilitadas) = 'habilitado' AND Valor_Pago_Producto IS NOT NULL
-      AND {ct._sql_con_meta('Operado_Por__c')}
-      AND SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 10) BETWEEN '{max(desde, ini_mes).isoformat()}' AND '{min(hasta, hoy).isoformat()}'""")
+        partes.append(f"""SELECT Contacto__c AS c, SAFE_CAST(Fecha AS DATE) AS fecha, Valor AS v
+    FROM ({ct.sql_filas_recaudo_mes()})
+    WHERE {ct._sql_con_meta('Operado_Por__c')}
+      AND Fecha BETWEEN '{max(desde, ini_mes).isoformat()}' AND '{min(hasta, hoy).isoformat()}'""")
     if desde < ini_mes:
         partes.append(f"""SELECT a.Contacto__c AS c, SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE) AS fecha,
            IFNULL(a.Valor_Pago_Producto, 0) AS v
