@@ -1046,15 +1046,65 @@ WHERE {_sql_con_meta_dia('Fecha', 'Operado_Por__c')}
 GROUP BY 1, 2, 3"""
 
 
+def sql_filas_recaudo_mes() -> str:
+    """Pagos del mes en curso como el comité, antes del filtro de meta →
+    Contacto__c, Operado_Por__c, Fecha, Valor (entidades habilitadas).
+
+    reporteMes (una fila por producto: lo pagado en el mes, con la fecha del último
+    pago) va ~1,5 h atrás: incluye los pagos hasta su LastModifiedDate_pago (hora
+    Colombia). Se suman los pagos de MySql registrados después de ese corte, solo
+    de productos que reporteMes tiene (su cliente, operador y entidad), con la misma
+    regla de Tablas_Reporteria.RegistroPagoProducto: el pago se reparte entre los
+    productos del acuerdo por su participación, valor aplicado sin GACS ni su IVA,
+    sin AMR, programa de rebancarización, acuerdos anulados ni borrados; más los
+    pagos sin acuerdo. Validado 29/10/2026: del 1 al 28/10 la réplica da el mismo
+    valor y fecha en 3.796 de 3.799 pago × producto. En el siguiente refresco de
+    reporteMes el corte avanza y la cifra es la del comité. Issue #87."""
+    hab = "LOWER(entidades_habilitadas) = 'habilitado'"
+    mes = "SUBSTR(CAST(DATE_TRUNC(CURRENT_DATE('America/Bogota'), MONTH) AS STRING), 1, 10)"
+    corte = f"(SELECT MAX(LastModifiedDate_pago) FROM `{P}.Tablas_Reporteria.reporteMes`)"
+    return f"""
+  SELECT Contacto__c, Operado_Por__c, SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 10) Fecha, Valor_Pago_Producto Valor
+  FROM `{P}.Tablas_Reporteria.reporteMes`
+  WHERE {hab} AND Valor_Pago_Producto IS NOT NULL
+  UNION ALL
+  SELECT rm.Contacto__c, rm.Operado_Por__c, n.Fecha, n.Valor
+  FROM (
+    SELECT ap.ID_oportunidadProductoSalesforce p, SUBSTR(CAST(r.reg_fechaRecaudo AS STRING), 1, 10) Fecha,
+           ap.acp_participacionProductoOportunidad / 100 * (IFNULL(r.reg_valorAplicado, r.reg_valorPago)
+             - IF(r.reg_valorGacs IS NOT NULL, r.reg_valorGacs + IFNULL(r.reg_valorGacsIva, 0), 0)) Valor
+    FROM (SELECT * FROM `{P}.MySql.qnt_RegistroPago` WHERE SUBSTR(CAST(reg_fechaRecaudo AS STRING), 1, 10) >= {mes}
+          QUALIFY ROW_NUMBER() OVER (PARTITION BY ID_RegistroPago ORDER BY reg_fechaActualiza DESC) = 1) r
+    JOIN (SELECT * FROM `{P}.MySql.qnt_AcuerdoProductos`
+          QUALIFY ROW_NUMBER() OVER (PARTITION BY ID_AcuerdoProductos ORDER BY acp_FechaActualiza DESC) = 1) ap
+      ON ap.ID_AcuerdoPagoSalesforce = r.ID_AcuerdoPagoSalesforce
+    WHERE r.reg_fechaRegistro > {corte}
+      AND LOWER(IFNULL(r.reg_nombreDeRegistroDePago, '')) NOT LIKE '%programa de rebancarizacion%'
+      AND UPPER(IFNULL(r.reg_nombreDeRegistroDePago, '')) NOT LIKE '%AMR%'
+      AND LOWER(IFNULL(r.reg_identificadorUnico, '')) NOT LIKE '%programa de rebancarizacion%'
+      AND r.ID_AcuerdoPagoSalesforce NOT IN (SELECT ID_AcuerdoSalesforce FROM `{P}.MySql.qnt_AcuerdoPago` WHERE LOWER(acu_Estado) = 'anulado')
+      AND r.ID_RegistroPagoSalesforce NOT IN (SELECT Id FROM `{P}.Tablas_Mensuales.Borrados_Registro_Pago__c`)
+    UNION ALL
+    SELECT b.Oportunidad_Producto__c, SUBSTR(CAST(a.pag_fechaPago AS STRING), 1, 10), CAST(a.pag_valorPagado AS FLOAT64)
+    FROM (SELECT * FROM `{P}.MySql.qnt_PagosSinAcuerdo` WHERE SUBSTR(CAST(pag_fechaPago AS STRING), 1, 10) >= {mes}
+          QUALIFY ROW_NUMBER() OVER (PARTITION BY ID_PagosSinAcuerdo ORDER BY pag_fechaActualiza DESC) = 1) a
+    JOIN (SELECT DISTINCT Id, Oportunidad_Producto__c FROM `{P}.Tablas_Reporteria.maestra_producto`) b ON b.Id = a.ID_ProductoContactoSalesforce
+    WHERE a.pag_fechaRegistro > {corte}
+      AND a.pag_nombreDePagosSinAcuerdo NOT LIKE '%GACS%' AND a.pag_nombreDePagosSinAcuerdo NOT LIKE '%IVA%'
+      AND UPPER(IFNULL(a.pag_Estado, '')) NOT LIKE '%ANULADO%'
+      AND a.ID_PagosSinAcuSalesforce NOT IN (SELECT Id FROM `{P}.Tablas_Mensuales.Borrados_Registro_Pago__c`)) n
+  JOIN (SELECT Oportunidad_Producto__c, ANY_VALUE(Contacto__c) Contacto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
+        FROM `{P}.Tablas_Reporteria.reporteMes` WHERE {hab} GROUP BY 1) rm ON rm.Oportunidad_Producto__c = n.p"""
+
+
 def sql_recaudo_comite_mes() -> str:
     """Recaudo del mes en curso como el comité: reporteMes (entidades
-    habilitadas) por Fecha_Pago__c → f, g, o, n."""
+    habilitadas) por Fecha_Pago__c, más los pagos que aún no trae, de MySql
+    (sql_filas_recaudo_mes) → f, g, o, n."""
     return f"""
-SELECT SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 10) f, {sql_grupo('Operado_Por__c')} g, IFNULL(Operado_Por__c, '') o,
-       ROUND(SUM(Valor_Pago_Producto)) n
-FROM `{P}.Tablas_Reporteria.reporteMes`
-WHERE LOWER(entidades_habilitadas) = 'habilitado' AND Valor_Pago_Producto IS NOT NULL
-  AND {_sql_con_meta('Operado_Por__c')}
+SELECT Fecha f, {sql_grupo('Operado_Por__c')} g, IFNULL(Operado_Por__c, '') o, ROUND(SUM(Valor)) n
+FROM ({sql_filas_recaudo_mes()})
+WHERE {_sql_con_meta('Operado_Por__c')}
 GROUP BY 1, 2, 3"""
 
 
@@ -1079,12 +1129,13 @@ GROUP BY 1, 2, 3, 4"""
 
 
 def sql_corte_comite(hoy: date) -> str:
-    """Hora (Colombia) de lo último que traen las fuentes del Inicio: la última
-    actualización de reporteMes (fecha_act ya viene en hora Colombia) y el último
-    acuerdo de hoy modificado en MySql.qnt_AcuerdoPago (también hora Colombia; va
-    adelante de Acuerdo_Pago__c, ver sql_filas_acuerdo_comite) → recaudo, acuerdos."""
+    """Hora (Colombia) de lo último que traen las fuentes del Inicio: el último
+    pago registrado en MySql.qnt_RegistroPago y el último acuerdo de hoy modificado
+    en MySql.qnt_AcuerdoPago (ambos en hora Colombia; van adelante de reporteMes y
+    Acuerdo_Pago__c, ver sql_filas_recaudo_mes y sql_filas_acuerdo_comite) → recaudo, acuerdos."""
     return f"""
-SELECT (SELECT SUBSTR(CAST(MAX(fecha_act) AS STRING), 1, 16) FROM `{P}.Tablas_Reporteria.reporteMes`) recaudo,
+SELECT (SELECT SUBSTR(CAST(MAX(reg_fechaRegistro) AS STRING), 1, 16) FROM `{P}.MySql.qnt_RegistroPago`
+        WHERE SUBSTR(CAST(reg_fechaRecaudo AS STRING), 1, 10) <= '{hoy.isoformat()}') recaudo,
        (SELECT SUBSTR(CAST(MAX(acu_FechaActualiza) AS STRING), 1, 16)
         FROM `{P}.MySql.qnt_AcuerdoPago`
         WHERE SUBSTR(CAST(acu_FechaAcuerdoDePago AS STRING), 1, 10) >= '{hoy.isoformat()}') acuerdos"""
