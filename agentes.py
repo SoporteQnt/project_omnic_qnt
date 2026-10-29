@@ -268,7 +268,12 @@ def sql_ventas_comite(desde: date, hasta_excl: date) -> str:
     cuentan dos), solo operadores con meta ese día (operador = intradía de hoy). El agente es el User_RBK__c
     del acuerdo. Antes salían del intradía (Agente_Call__c_1), que guarda solo el ÚLTIMO
     acuerdo del cliente: octubre 2026 daba 1.084 contra 1.129 (20 clientes con dos
-    acuerdos; jtortiz 29/10/2026). vr = Vr_Total_Acuerdo__c → id, Contacto__c, vr."""
+    acuerdos; jtortiz 29/10/2026). vr = Vr_Total_Acuerdo__c → id, Contacto__c, vr.
+
+    Casi en vivo (jcdelgadillo 29/10/2026, como Inicio, contacto.sql_filas_acuerdo_comite):
+    Salesforce llega en cargas (~35 min a 1 h de atraso); se suman los acuerdos de
+    MySql.qnt_AcuerdoPago (minutos) cuyo Id Salesforce aún no tiene, con las mismas reglas y
+    el agente ID_UsrRbkSalesforce. Cuando Salesforce los carga salen de la parte de MySql."""
     return f"""
   SELECT v.id, v.Contacto__c, v.vr FROM (
     SELECT User_RBK__c AS id, Contacto__c, f, cuota, MAX(IFNULL(Vr_Total_Acuerdo__c, 0)) AS vr FROM (
@@ -277,10 +282,18 @@ def sql_ventas_comite(desde: date, hasta_excl: date) -> str:
              SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) AS f,
              ROW_NUMBER() OVER (PARTITION BY a.Id, a.Contacto__c ORDER BY a.LastModifiedDate DESC) AS rw
       FROM `{P}.SalesForce.Acuerdo_Pago__c` a
-      WHERE {ct._sql_acuerdo_valido('a', desde)})
+      WHERE {ct._sql_acuerdo_valido('a', desde)}
+      UNION ALL
+      SELECT m.ID_UsrRbkSalesforce, m.ID_ContactoSalesforce, CAST(m.acu_VrTotalAcuerdo AS FLOAT64),
+             CAST(IF(m.acu_VrCuota1 <= 0, m.acu_VrCuotaMensual, m.acu_VrCuota1) AS FLOAT64),
+             SUBSTR(CAST(m.acu_FechaAcuerdoDePago AS STRING), 1, 10), 1
+      FROM `{P}.MySql.qnt_AcuerdoPago` m
+      WHERE {ct._sql_acuerdo_valido_mysql('m', desde)}
+        AND m.ID_AcuerdoSalesforce NOT IN (SELECT Id FROM `{P}.SalesForce.Acuerdo_Pago__c`
+                                           WHERE Fecha_Acuerdo_de_Pago >= '{desde.isoformat()}'))
     WHERE rw = 1 AND f < '{hasta_excl.isoformat()}' AND IFNULL(User_RBK__c, '') != '' AND Contacto__c IS NOT NULL
     GROUP BY 1, 2, 3, 4) v
-  LEFT JOIN (SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
+  LEFT JOIN (SELECT Contacto__c, MAX(Operado_Por__c) AS Operado_Por__c
              FROM `{P}.Campanas.Campanas_intradia` WHERE Contacto__c IS NOT NULL GROUP BY 1) b
     ON b.Contacto__c = v.Contacto__c
   WHERE {ct._sql_con_meta_dia('v.f', 'b.Operado_Por__c')}"""
@@ -1672,7 +1685,7 @@ def hojas_excel(d: dict) -> dict:
         "Contacto_por_Llamada_%": pct(a["registro"]), "Llamadas_Cortas_Colgadas_%": pct(a["pct_cortas"]),
         "Vs_Mejor_Ventas_Contacto_%": pct(a["vs_mejor"]["ventas_contacto"]),
         "Vs_Mejor_Contactos_Hora_%": pct(a["vs_mejor"]["contactos_hora"]),
-        "Indice_vs_Mejor_%": pct(a["indice"]), "Ultima_Actividad": a["ultima"], "Ids_User_RBK": ", ".join(a["ids"]),
+        "Ultima_Actividad": a["ultima"], "Ids_User_RBK": ", ".join(a["ids"]),
         **tiempos(a.get("estaq")), "Contactos_por_Hora_Conectada": num(a.get("contactos_hora_conectada")),
     } for a in d["agentes"]]
     por_operacion = [{
