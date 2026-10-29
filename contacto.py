@@ -401,10 +401,11 @@ def sql_clientes_recaudo(anio: int) -> str:
     """Clientes (Contacto__c) detrás del recaudo: mismos filtros con que se arma
     Recaudo_Dias_Habiles (RegistroPagoProducto, sin los canales de
     Produccion.Canal_Pagos_Excluir_Tableros, solo productos con Catalogo_Entidad > 0
-    en reporteMes, domingo → lunes) y sin operadores prohibidos. Cada cliente cuenta
-    una vez por mes, en la fecha de su primer pago → f, g, o, n. reporteMes es la
-    foto de hoy: el mes en curso cuadra con el recaudo; los cerrados son una
-    reconstrucción."""
+    en reporteMes, domingo → lunes) y sin operadores prohibidos; los pagos que
+    RegistroPagoProducto aún no trae, de MySql (sql_registro_pago_producto). Cada
+    cliente cuenta una vez por mes, en la fecha de su primer pago → f, g, o, n.
+    reporteMes es la foto de hoy: el mes en curso cuadra con el recaudo; los
+    cerrados son una reconstrucción."""
     return f"""
 WITH prod AS (
   SELECT Oportunidad_Producto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
@@ -412,11 +413,10 @@ WITH prod AS (
 pagos AS (
   SELECT a.Contacto__c, IFNULL(prod.Operado_Por__c, 'SIN ASIGNACION') Operado_Por__c,
          SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE) fecha
-  FROM `{P}.Tablas_Reporteria.RegistroPagoProducto` a
+  FROM ({sql_registro_pago_producto(f'{anio}-01-01')}) a
   JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c
   WHERE (LOWER(a.Canal__c) NOT IN (SELECT LOWER(Canal_Pago) FROM `{P}.Produccion.Canal_Pagos_Excluir_Tableros`)
-         OR a.Canal__c IS NULL)
-    AND a.Fecha_Pago__c >= '{anio}-01'),
+         OR a.Canal__c IS NULL)),
 habil AS (
   SELECT Contacto__c, Operado_Por__c,
          IF(EXTRACT(DAYOFWEEK FROM fecha) = 1, DATE_ADD(fecha, INTERVAL 1 DAY), fecha) fecha
@@ -1068,12 +1068,27 @@ def sql_filas_recaudo_mes() -> str:
   FROM `{P}.Tablas_Reporteria.reporteMes`
   WHERE {hab} AND Valor_Pago_Producto IS NOT NULL
   UNION ALL
-  SELECT rm.Contacto__c, rm.Operado_Por__c, n.Fecha, n.Valor
-  FROM (
-    SELECT ap.ID_oportunidadProductoSalesforce p, SUBSTR(CAST(r.reg_fechaRecaudo AS STRING), 1, 10) Fecha,
+  SELECT rm.Contacto__c, rm.Operado_Por__c, n.Fecha_Pago__c, n.Valor_Pago_Producto
+  FROM ({_sql_pagos_mysql(mes, corte)}) n
+  JOIN (SELECT Oportunidad_Producto__c, ANY_VALUE(Contacto__c) Contacto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
+        FROM `{P}.Tablas_Reporteria.reporteMes` WHERE {hab} GROUP BY 1) rm ON rm.Oportunidad_Producto__c = n.Oportunidad_Producto__c"""
+
+
+def _sql_pagos_mysql(desde: str, corte: str) -> str:
+    """Réplica en MySql de Tablas_Reporteria.RegistroPagoProducto (la arma it@ cada
+    hora desde Salesforce) para los pagos registrados después de `corte` (DATETIME
+    hora Colombia) con fecha de pago desde `desde` (expresiones SQL) → Contacto__c,
+    Oportunidad_Producto__c, Fecha_Pago__c, Canal__c, Valor_Pago_Producto. El pago
+    se reparte entre los productos del acuerdo por su participación, valor aplicado
+    sin GACS ni su IVA, sin AMR, programa de rebancarización, acuerdos anulados ni
+    borrados; más los pagos sin acuerdo. Las tablas de MySql guardan varias
+    versiones de cada fila: se toma la última."""
+    return f"""
+    SELECT r.ID_ContactoSalesforce Contacto__c, ap.ID_oportunidadProductoSalesforce Oportunidad_Producto__c,
+           SUBSTR(CAST(r.reg_fechaRecaudo AS STRING), 1, 10) Fecha_Pago__c, r.reg_canal Canal__c,
            ap.acp_participacionProductoOportunidad / 100 * (IFNULL(r.reg_valorAplicado, r.reg_valorPago)
-             - IF(r.reg_valorGacs IS NOT NULL, r.reg_valorGacs + IFNULL(r.reg_valorGacsIva, 0), 0)) Valor
-    FROM (SELECT * FROM `{P}.MySql.qnt_RegistroPago` WHERE SUBSTR(CAST(reg_fechaRecaudo AS STRING), 1, 10) >= {mes}
+             - IF(r.reg_valorGacs IS NOT NULL, r.reg_valorGacs + IFNULL(r.reg_valorGacsIva, 0), 0)) Valor_Pago_Producto
+    FROM (SELECT * FROM `{P}.MySql.qnt_RegistroPago` WHERE SUBSTR(CAST(reg_fechaRecaudo AS STRING), 1, 10) >= {desde}
           QUALIFY ROW_NUMBER() OVER (PARTITION BY ID_RegistroPago ORDER BY reg_fechaActualiza DESC) = 1) r
     JOIN (SELECT * FROM `{P}.MySql.qnt_AcuerdoProductos`
           QUALIFY ROW_NUMBER() OVER (PARTITION BY ID_AcuerdoProductos ORDER BY acp_FechaActualiza DESC) = 1) ap
@@ -1085,16 +1100,30 @@ def sql_filas_recaudo_mes() -> str:
       AND r.ID_AcuerdoPagoSalesforce NOT IN (SELECT ID_AcuerdoSalesforce FROM `{P}.MySql.qnt_AcuerdoPago` WHERE LOWER(acu_Estado) = 'anulado')
       AND r.ID_RegistroPagoSalesforce NOT IN (SELECT Id FROM `{P}.Tablas_Mensuales.Borrados_Registro_Pago__c`)
     UNION ALL
-    SELECT b.Oportunidad_Producto__c, SUBSTR(CAST(a.pag_fechaPago AS STRING), 1, 10), CAST(a.pag_valorPagado AS FLOAT64)
-    FROM (SELECT * FROM `{P}.MySql.qnt_PagosSinAcuerdo` WHERE SUBSTR(CAST(pag_fechaPago AS STRING), 1, 10) >= {mes}
+    SELECT a.ID_ContactoSalesforce, b.Oportunidad_Producto__c, SUBSTR(CAST(a.pag_fechaPago AS STRING), 1, 10), a.pag_canalPago,
+           CAST(a.pag_valorPagado AS FLOAT64)
+    FROM (SELECT * FROM `{P}.MySql.qnt_PagosSinAcuerdo` WHERE SUBSTR(CAST(pag_fechaPago AS STRING), 1, 10) >= {desde}
           QUALIFY ROW_NUMBER() OVER (PARTITION BY ID_PagosSinAcuerdo ORDER BY pag_fechaActualiza DESC) = 1) a
     JOIN (SELECT DISTINCT Id, Oportunidad_Producto__c FROM `{P}.Tablas_Reporteria.maestra_producto`) b ON b.Id = a.ID_ProductoContactoSalesforce
     WHERE a.pag_fechaRegistro > {corte}
       AND a.pag_nombreDePagosSinAcuerdo NOT LIKE '%GACS%' AND a.pag_nombreDePagosSinAcuerdo NOT LIKE '%IVA%'
       AND UPPER(IFNULL(a.pag_Estado, '')) NOT LIKE '%ANULADO%'
-      AND a.ID_PagosSinAcuSalesforce NOT IN (SELECT Id FROM `{P}.Tablas_Mensuales.Borrados_Registro_Pago__c`)) n
-  JOIN (SELECT Oportunidad_Producto__c, ANY_VALUE(Contacto__c) Contacto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
-        FROM `{P}.Tablas_Reporteria.reporteMes` WHERE {hab} GROUP BY 1) rm ON rm.Oportunidad_Producto__c = n.p"""
+      AND a.ID_PagosSinAcuSalesforce NOT IN (SELECT Id FROM `{P}.Tablas_Mensuales.Borrados_Registro_Pago__c`)"""
+
+
+def sql_registro_pago_producto(desde: str) -> str:
+    """Tablas_Reporteria.RegistroPagoProducto (se rehace cada hora: 29/10/2026 a
+    las 11:00 traía pagos hasta las 09:57) con fecha de pago desde `desde`
+    ('AAAA-MM-DD'), más los pagos de MySql registrados después de su último pago
+    (_sql_pagos_mysql) → Contacto__c, Oportunidad_Producto__c, Fecha_Pago__c,
+    Canal__c, Valor_Pago_Producto. Issue #87."""
+    corte = f"""(SELECT DATETIME(SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%E*S%z', MAX(LastModifiedDate)), 'America/Bogota')
+                 FROM `{P}.Tablas_Reporteria.RegistroPagoProducto`)"""
+    return f"""
+  SELECT Contacto__c, Oportunidad_Producto__c, Fecha_Pago__c, Canal__c, Valor_Pago_Producto
+  FROM `{P}.Tablas_Reporteria.RegistroPagoProducto` WHERE Fecha_Pago__c >= '{desde}'
+  UNION ALL
+  SELECT * FROM ({_sql_pagos_mysql(f"'{desde}'", corte)})"""
 
 
 def sql_recaudo_comite_mes() -> str:
