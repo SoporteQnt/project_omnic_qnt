@@ -153,11 +153,10 @@ prod AS (
 pagos_crudos AS (
   SELECT a.Contacto__c AS c, IFNULL(prod.Operado_Por__c, 'SIN ASIGNACION') AS Operado_Por__c,
          SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE) AS f0
-  FROM `{ct.P}.Tablas_Reporteria.RegistroPagoProducto` a
+  FROM ({ct.sql_registro_pago_producto(ct.inicio_mes(ct.mes_de(desde)).isoformat())}) a
   JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c
   WHERE (LOWER(a.Canal__c) NOT IN (SELECT LOWER(Canal_Pago) FROM `{ct.P}.Produccion.Canal_Pagos_Excluir_Tableros`)
          OR a.Canal__c IS NULL)
-    AND a.Fecha_Pago__c >= '{ct.inicio_mes(ct.mes_de(desde)).isoformat()}'
     AND a.Fecha_Pago__c < '{(hasta + timedelta(days=1)).isoformat()}'
 ),
 primeros AS (
