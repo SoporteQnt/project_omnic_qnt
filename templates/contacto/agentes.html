@@ -147,6 +147,19 @@
 .ct .al-item .d { grid-column: 2; font-size: .76rem; color: var(--text-2); }
 .ct .al-item .h { grid-column: 2; font-size: .76rem; color: var(--text); }
 .ct .al-item .h i { color: var(--acento); margin-right: 4px; }
+/* Alertas agrupadas por persona: el nombre una vez y debajo sus alertas. */
+.ct .al-persona { border-top: 1px solid var(--n-100); padding: 10px 0 4px; }
+.ct .al-persona:first-child { border-top: 0; }
+.ct .al-persona-cab { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; cursor: pointer; }
+.ct .al-persona-cab .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warning-fg); }
+.ct .al-persona-cab.crit .dot { background: var(--danger-fg); }
+.ct .al-persona-cab b { font-size: .86rem; color: var(--text); }
+.ct .al-persona-cab b span { font-weight: 400; color: var(--text-3); font-size: .74rem; margin-left: 6px; }
+.ct .al-persona-cab .n { font-size: .74rem; color: var(--text-2); white-space: nowrap; }
+.ct .al-persona-cab:hover b { text-decoration: underline; }
+.ct .al-persona .al-item { border-top: 0; padding: 5px 0 5px 20px; }
+.ct .al-persona .al-item .q { font-weight: 500; }
+.ct .al-persona .al-item .q::first-letter { text-transform: uppercase; }
 .ct .nivel { display: inline-block; margin-top: 3px; font-size: 11px; font-weight: 700; border-radius: 99px; padding: 1px 9px; }
 .ct .nivel.alto { color: var(--success-fg); background: color-mix(in srgb, var(--success-fg) 14%, transparent); }
 .ct .nivel.medio { color: var(--warning-fg); background: color-mix(in srgb, var(--warning-fg) 14%, transparent); }
@@ -283,6 +296,9 @@
 {% block acciones %}
 <label class="chk" title="Solo en Hoy: vuelve a leer cada 2 minutos (EstaQ se relee cada 2 min)"><input type="checkbox" id="f-auto" checked> Auto 2 min</label>
 <button type="button" class="btn btn-outline-success btn-sm" id="btn-excel"><i class="fas fa-file-excel"></i> Excel</button>
+<button type="button" class="btn btn-outline-primary btn-sm" id="btn-estaq" hidden
+        title="Lee EstaQ en este momento (turnos, conectados, llamadas, chats) y vuelve a pintar la página. Si EstaQ está ocupado con una carga, espera hasta 25 s; nunca la interrumpe.">
+  <i class="fas fa-headset"></i> <span>Actualizar EstaQ</span></button>
 {% endblock %}
 
 {% block contacto_js %}
@@ -327,6 +343,7 @@ async function cargar(refrescar = false) {
   try {
     D = await CT.cargar('/api/agentes', { desde: $('f-desde').value, hasta: $('f-hasta').value }, refrescar);
     periodo = D.periodo;   // hoy, ayer, semana o mes según el rango
+    $('btn-estaq').hidden = periodo !== 'hoy';   // EstaQ solo cambia hoy
     llenarFiltros();
     filtroSkill.pintar(catalogoSkills(), filtroSkill.valor());
     pintar();
@@ -476,7 +493,23 @@ function kpis() {
 
 // ------------------------------------------------- lo mejor / qué mejorar
 
+// Con el buscador o el filtro de Skill, Lo mejor, Alertas y Qué mejorar muestran solo a esas
+// personas (jtortiz 29/10/2026); sin filtro, todo.
+const hayFiltroPersonas = () => !!($('f-buscar').value.trim() || (filtroSkill && filtroSkill.valor()));
+const personasVisibles = () => new Set(agentesVisibles().map(a => a.nombre));
+function filtrarHallazgos(cls, lista) {
+  if (!hayFiltroPersonas()) return lista || [];
+  const ver = personasVisibles();
+  if (cls === 'bien') return (lista || []).filter(h => ver.has(h.agente));
+  // Qué mejorar: solo los puntos con alguna de esas personas, y con solo ellas en el detalle.
+  return (lista || []).filter(h => (h.personas || []).some(x => ver.has(x.nombre))).map(h => {
+    const xs = h.personas.filter(x => ver.has(x.nombre));
+    return { ...h, valor: `${nf(xs.length)} agente${xs.length === 1 ? '' : 's'}`, detalle: xs.map(x => `${x.corto} ${x.valor}`).join(' · ') };
+  });
+}
+
 function desplegable(cls, icono, titulo, sub, lista) {
+  lista = filtrarHallazgos(cls, lista);
   const filas = (lista || []).map((h, i) => `<div class="mt-fila${i === 0 ? ' top' : ''}">
       <div class="rk">${i + 1}</div>
       <div><div class="que">${esc(h.que)}</div><div class="nom">${esc(h.nombre)}${h.clase ? `<span class="clase">${esc(h.clase)}</span>` : ''}</div></div>
@@ -487,7 +520,7 @@ function desplegable(cls, icono, titulo, sub, lista) {
       <div><div class="tit">${titulo}</div><div class="sub">${sub}</div></div>
       <div class="total"><b>${nf((lista || []).length)}</b><small>${cls === 'mal' ? 'puntos' : 'logros'}</small></div>
       <i class="fas fa-chevron-down flecha"></i></summary>
-    <div class="mt-lista">${filas || '<p class="note" style="margin:10px 0">Aún sin datos suficientes en este periodo.</p>'}</div></details>`;
+    <div class="mt-lista">${filas || `<p class="note" style="margin:10px 0">${hayFiltroPersonas() ? 'Nada para las personas del filtro.' : 'Aún sin datos suficientes en este periodo.'}</p>`}</div></details>`;
 }
 
 function panelHallazgos() {
@@ -633,16 +666,35 @@ function alertaItem(a, conAgente = true) {
     ${a.que_hacer ? `<div class="h"><i class="fas fa-arrow-right"></i>${esc(a.que_hacer)}</div>` : ''}</div>`;
 }
 
+// Alertas agrupadas por persona (jtortiz 29/10/2026: una tras otra con el nombre repetido se
+// veía mal): el nombre una vez, cuántas tiene y debajo cada alerta sin el nombre; el mismo "qué
+// hacer" de una persona sale una sola vez. Primero quien tiene más críticas.
+function alertasDePersona(nombre, ls) {
+  const crit = ls.filter(a => a.nivel === 'crit').length, vistos = new Set();
+  const items = ls.map(a => {
+    const h = a.que_hacer && !vistos.has(a.que_hacer) ? a.que_hacer : '';
+    if (a.que_hacer) vistos.add(a.que_hacer);
+    return alertaItem({ ...a, que_hacer: h }, false).replace(`<span>${esc(a.seccion)}</span>`, '');
+  }).join('');
+  return `<div class="al-persona"><div class="al-persona-cab ${crit ? 'crit' : 'warn'}" data-agente="${esc(nombre)}" title="Ver a ${esc(nombre)} en la tabla de agentes">
+      <span class="dot"></span><b>${esc(nombre)}<span>${esc(ls[0].seccion)}</span></b>
+      <span class="n">${nf(ls.length)} alerta${ls.length === 1 ? '' : 's'}${crit ? ` · ${nf(crit)} crítica${crit === 1 ? '' : 's'}` : ''}</span></div>${items}</div>`;
+}
 function desplegableAlertas() {
-  const lista = D.alertas.filter(a => (!grupo || a.seccion === grupo) && a.nivel !== 'good')
+  const ver = hayFiltroPersonas() ? personasVisibles() : null;
+  const lista = D.alertas.filter(a => (!grupo || a.seccion === grupo) && a.nivel !== 'good' && (!ver || ver.has(a.agente)))
     .sort((a, b) => ORDEN_ALERTA[a.nivel] - ORDEN_ALERTA[b.nivel]);
   const crit = lista.filter(a => a.nivel === 'crit').length;
+  const porPersona = new Map();
+  lista.forEach(a => { if (!porPersona.has(a.agente)) porPersona.set(a.agente, []); porPersona.get(a.agente).push(a); });
+  const personas = [...porPersona].sort(([, x], [, y]) =>
+    y.filter(a => a.nivel === 'crit').length - x.filter(a => a.nivel === 'crit').length || y.length - x.length);
   return `<details class="desp alerta" data-k="h-alertas"><summary><div class="ico"><i class="fas fa-bell"></i></div>
       <div><div class="tit">Alertas${grupo ? ' · ' + esc(grupo) : ''}</div>
-      <div class="sub">${nf(crit)} críticas · ${nf(lista.length - crit)} de atención · clic para ver</div></div>
-      <div class="total"><b>${nf(lista.length)}</b><small>por revisar</small></div>
+      <div class="sub">${nf(lista.length)} alertas (${nf(crit)} críticas · ${nf(lista.length - crit)} de atención) · clic para ver</div></div>
+      <div class="total"><b>${nf(personas.length)}</b><small>personas</small></div>
       <i class="fas fa-chevron-down flecha"></i></summary>
-    <div class="al-lista">${lista.map(a => alertaItem(a)).join('') || '<p class="note" style="margin:10px 0">Sin alertas por ahora.</p>'}</div></details>`;
+    <div class="al-lista">${personas.map(([n, ls]) => alertasDePersona(n, ls)).join('') || `<p class="note" style="margin:10px 0">${ver ? 'Sin alertas para las personas del filtro.' : 'Sin alertas por ahora.'}</p>`}</div></details>`;
 }
 
 // ------------------------------------------------------------------ agentes
@@ -1049,11 +1101,11 @@ function activarEnVivo(raiz) {
 // ------------------------------------------------------------------ pintar
 
 function pintar() {
-  $('app').innerHTML = `<div class="page">${kpis()}<div id="sec-vivo">${enVivo()}</div>${panelHallazgos()}${tablaOperaciones()}${panelHoras()}
+  $('app').innerHTML = `<div class="page">${kpis()}<div id="sec-vivo">${enVivo()}</div><div id="sec-hallazgos">${panelHallazgos()}</div>${tablaOperaciones()}${panelHoras()}
     <div id="sec-agentes">${tablaAgentes()}${tablasEstaq()}</div></div>`;
   recordarDesplegables($('app'));
   activarEnVivo($('sec-vivo'));
-  document.querySelectorAll('.al-item[data-agente]').forEach(el => el.addEventListener('click', () => irAgente(el.dataset.agente)));
+  document.querySelectorAll('.al-item[data-agente], .al-persona-cab[data-agente]').forEach(el => el.addEventListener('click', () => irAgente(el.dataset.agente)));
   dibujarHoras();
   document.querySelectorAll('tr.op-fila').forEach(tr => tr.addEventListener('click', () => {
     grupo = grupo === tr.dataset.g ? '' : tr.dataset.g;
@@ -1062,6 +1114,15 @@ function pintar() {
   }));
   if ($('btn-conclusion')) $('btn-conclusion').addEventListener('click', abrirConclusion);
   activarAgentes();
+}
+
+// Vuelve a pintar Lo mejor / Alertas / Qué mejorar (al cambiar el buscador o el filtro de Skill).
+function pintarHallazgos() {
+  const sec = $('sec-hallazgos');
+  if (!sec) return;
+  sec.innerHTML = panelHallazgos();
+  recordarDesplegables(sec);
+  sec.querySelectorAll('.al-item[data-agente], .al-persona-cab[data-agente]').forEach(el => el.addEventListener('click', () => irAgente(el.dataset.agente)));
 }
 
 function pintarAgentes() {
@@ -1090,11 +1151,31 @@ function programarAuto() {
 }
 
 $('f-grupo').addEventListener('change', e => { grupo = e.target.value; pintar(); });
-$('f-buscar').addEventListener('input', () => D && pintarAgentes());
-filtroSkill = FiltroOperacion($('f-skill'), () => D && pintarAgentes(),
+$('f-buscar').addEventListener('input', () => D && (pintarAgentes(), pintarHallazgos()));
+filtroSkill = FiltroOperacion($('f-skill'), () => D && (pintarAgentes(), pintarHallazgos()),
   { buscar: 'Buscar skill…', todas: 'Todos', titulo: 'Todos los skills (colas de EstaQ › Configuración de colas)', vacio: 'Ningún skill coincide.' });
 $('f-alertas').addEventListener('change', () => D && pintarAgentes());
 $('btn-refrescar').addEventListener('click', () => cargar(true));
+// "Actualizar EstaQ": la app lee EstaQ ya (POST /api/agentes/leer-estaq) y vuelve a pintar con lo nuevo.
+$('btn-estaq').addEventListener('click', async () => {
+  const b = $('btn-estaq'), txt = b.querySelector('span');
+  b.disabled = true;
+  txt.textContent = 'Leyendo EstaQ…';
+  let msg = '';
+  try {
+    const r = await fetch('/api/agentes/leer-estaq', { method: 'POST' });
+    const d = await r.json().catch(() => ({ error: 'Respuesta no válida del servidor' }));
+    if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
+    await cargar();
+    msg = `EstaQ al día · leído ${horaDe(d.leido)}`;
+  } catch (e) {
+    msg = e.message;
+    if (window.registrarAvisoPantalla) window.registrarAvisoPantalla(`Actualizar EstaQ: ${e.message}`, 'warning');
+  }
+  txt.textContent = msg;
+  b.title = msg;
+  setTimeout(() => { txt.textContent = 'Actualizar EstaQ'; b.disabled = false; }, 4000);
+});
 $('btn-excel').addEventListener('click', () => {
   window.location.href = '/api/agentes/excel?' + new URLSearchParams({ desde: $('f-desde').value, hasta: $('f-hasta').value });
 });

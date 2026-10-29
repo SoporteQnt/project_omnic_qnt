@@ -615,9 +615,11 @@ def hallazgos(lista: list, resumen: list, kpi_estaq, sin_cruce: list, periodo: s
         xs = [a for a in xs if clave_(a) is not None]
         return max(xs, key=clave_) if xs else None
 
-    def item(que, nombre, valor, detalle, clase_="", que_hacer=""):
+    def item(que, nombre, valor, detalle, clase_="", que_hacer="", personas=None):
+        """personas = [{nombre, valor}] de quienes entran en un punto de "Qué mejorar" (todas, no solo
+        las 3 del detalle): con el buscador la página muestra solo las que coinciden."""
         return {"que": que, "nombre": nombre, "clase": clase_, "valor": valor, "detalle": detalle,
-                "que_hacer": que_hacer, "agente": nombre}
+                "que_hacer": que_hacer, "agente": nombre, "personas": personas}
 
     a = top([a for a in personas if a["ventas"]], lambda a: (a["ventas"], a["vr"]))
     if a:
@@ -657,6 +659,9 @@ def hallazgos(lista: list, resumen: list, kpi_estaq, sin_cruce: list, periodo: s
     def lista(xs, valor):
         return " · ".join(f"{corto(a['nombre'])} {valor(a)}" for a in xs[:3]) + (f" y {len(xs) - 3} más" if len(xs) > 3 else "")
 
+    def quienes(xs, valor):
+        return [{"nombre": a["nombre"], "corto": corto(a["nombre"]), "valor": valor(a)} for a in xs]
+
     if kpi_estaq and kpi_estaq.get("duracion_turno_seg"):
         k = kpi_estaq
         mejorar.append(item("Tiempo sin actividad", "Conectados sin hablar, chatear ni estar en pausa",
@@ -668,19 +673,22 @@ def hallazgos(lista: list, resumen: list, kpi_estaq, sin_cruce: list, periodo: s
     if bajos:
         mejorar.append(item("Ocupación baja", f"Hablan o chatean menos del {_pct(ea.OCUPACION_BAJA)} de su turno",
                             f"{len(bajos)} agente{'' if len(bajos) == 1 else 's'}", lista(bajos, lambda a: _pct(a["estaq"]["ocupacion"])), "",
-                            "Revisar si les llegan llamadas o si esperan sin marcar."))
+                            "Revisar si les llegan llamadas o si esperan sin marcar.",
+                            quienes(bajos, lambda a: _pct(a["estaq"]["ocupacion"]))))
     pausas = sorted([a for a in con_t if (a["estaq"]["pct_pausas"] or 0) > ea.PAUSAS_ALTAS],
                     key=lambda a: -a["estaq"]["pct_pausas"])
     if pausas:
         mejorar.append(item("Pausas largas", f"Más del {_pct(ea.PAUSAS_ALTAS)} de su turno en pausa", f"{len(pausas)} agente{'' if len(pausas) == 1 else 's'}",
                             lista(pausas, lambda a: _pct(a["estaq"]["pct_pausas"])), "",
-                            "Revisar sus pausas en EstaQ (Informe de Pausas)."))
+                            "Revisar sus pausas en EstaQ (Informe de Pausas).",
+                            quienes(pausas, lambda a: _pct(a["estaq"]["pct_pausas"]))))
     minimo = MINIMOS["ventas_contacto"][1][clase]
     sin_venta = sorted([a for a in personas if a["contactos"] >= minimo and not a["ventas"]], key=lambda a: -a["contactos"])
     if sin_venta:
         mejorar.append(item("Contactan y no venden", f"{minimo} o más contactos y ninguna venta", f"{len(sin_venta)} agente{'' if len(sin_venta) == 1 else 's'}",
                             lista(sin_venta, lambda a: f"({a['contactos']})"), "",
-                            "Escuchar sus llamadas con las del mejor cierre de su operación."))
+                            "Escuchar sus llamadas con las del mejor cierre de su operación.",
+                            quienes(sin_venta, lambda a: f"({a['contactos']})")))
     if sin_cruce:
         horas = sum(x["turno_seg"] for x in sin_cruce)
         mejorar.append(item("Sin datos de gestión", "Conectados en EstaQ que no aparecen en SalesForce",

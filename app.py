@@ -9118,6 +9118,37 @@ def agentes_datos():
     return jsonify(datos)
 
 
+@app.route("/api/agentes/leer-estaq", methods=["POST"])
+def agentes_leer_estaq():
+    """Botón "Actualizar EstaQ" (jtortiz 29/10/2026): relee ya el informe de hoy, la foto en
+    vivo y (si toca) los skills, lo mismo que el job estaq_agentes_hoy. Espera hasta 25 s a que
+    EstaQ se desocupe (una carga o los avisos tienen la sesión única) y nunca la corta; si la
+    última lectura tiene menos de 30 s no vuelve a entrar. Solo lee EstaQ."""
+    from modo_prueba import es_copia_prueba
+    import estaq_agentes as _ea
+    if es_copia_prueba():
+        return jsonify({"error": "La copia de prueba no entra a EstaQ."}), 409
+    hoy = datetime.now(COLOMBIA_TZ).date()
+
+    def leido():
+        return (_ea.guardado(hoy.isoformat()) or {}).get("leido")
+
+    antes = leido()
+    if antes:
+        hace = (datetime.now() - datetime.strptime(antes, "%Y-%m-%d %H:%M:%S")).total_seconds()
+        if hace < 30:
+            return jsonify({"ok": True, "leido": antes, "mensaje": f"EstaQ se leyó hace {int(hace)} s: ya está al día."})
+    inicio = time.time()
+    try:
+        if not _ea.actualizar_hoy(hoy, log=logger.info, espera=25):
+            return jsonify({"error": "EstaQ sigue ocupado (una carga de campañas o una revisión). Intenta en un minuto."}), 409
+    except Exception as e:
+        logger.warning(f"Agentes: no se pudo leer EstaQ: {e}")
+        return jsonify({"error": f"No se pudo leer EstaQ: {e}"}), 502
+    logger.info(f"[AGENTES] EstaQ leído con el botón en {time.time() - inicio:.1f} s")
+    return jsonify({"ok": True, "leido": leido()})
+
+
 @app.route("/api/agentes/excel")
 def agentes_excel():
     """Excel con tres hojas: agentes, agentes por operación y alertas."""
