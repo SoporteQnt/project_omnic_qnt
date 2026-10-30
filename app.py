@@ -8217,6 +8217,75 @@ def inicio_mes_datos():
     return _contacto_responder(lambda client, ahora: _inicio_mes(client, ahora, refrescar))
 
 
+_INICIO_KPIS = ("acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo", "contacto", "nuevos")
+
+
+def _inicio_desglose(client, ahora, kpi, desde, hasta, operacion, refrescar=False):
+    """Desglose de un cuadro de "El mes" (al hacer clic en él): por hora, por día y
+    share por operación entre desde y hasta, filtrado por operación. Por día y por
+    operación usan las mismas filas del cuadro (cuadran con él); la hora sale de
+    contacto.horas_comite (acuerdos, recaudo, clientes) o de las filas de Contacto
+    (contacto, nuevos localizados)."""
+    import contacto as _ct
+    hoy = ahora.date()
+    meses = sorted({(desde + timedelta(days=i)).strftime("%Y-%m") for i in range((hasta - desde).days + 1)})
+    solo_mes_actual = meses == [_ct.mes_de(hoy)]
+    todos = lambda por_mes: [f for mes in meses for f in por_mes.get(mes, [])]
+    agregado = lambda: [f for mes in meses for f in _ct.agregado_mes(client, mes, hoy)]
+    campo, notas = "n", []
+    if kpi in ("acuerdos", "valor_acuerdos", "recaudo"):
+        comite = _ct.inicio_comite(client, hoy)
+    if kpi in ("acuerdos", "valor_acuerdos"):
+        dia = todos(comite["acuerdos"])
+        hora = _ct.horas_comite(client, hoy, refrescar)["acuerdos"]
+        campo = "valor" if kpi == "valor_acuerdos" else "n"
+        notas.append("Por hora: hora en que se creó el acuerdo.")
+    elif kpi == "recaudo":
+        dia = todos(comite["recaudo"])
+        hora = _ct.horas_comite(client, hoy, refrescar)["recaudo"] if solo_mes_actual else None
+        notas.append("Por hora: hora del pago en MySql (puede diferir un poco del total del día)."
+                     if solo_mes_actual else "La hora del pago solo está para el mes en curso.")
+    elif kpi == "clientes_recaudo":
+        dia = todos(_ct.clientes_recaudo_anio(client, hoy))
+        hora = _ct.horas_comite(client, hoy, refrescar)["clientes"] if solo_mes_actual else None
+        notas.append("Por hora: hora del primer pago del cliente en el mes (MySql)."
+                     if solo_mes_actual else "La hora del pago solo está para el mes en curso.")
+    elif kpi == "contacto":
+        dia = [{"f": f["f"], "g": f["g"], "o": f["o"], "n": f["v"]}
+               for f in _ct.inicio_comite(client, hoy)["contactos"] if f["m"] in meses and f.get("f")]
+        hora = [f for f in agregado() if f["t"] in ("Contacto_Mes", "Nuevo_Localizado")]
+        notas.append("Por hora: hora de la gestión de primer contacto del mes (sin operadores prohibidos); "
+                     "puede diferir un poco del total del comité.")
+    else:  # nuevos
+        dia = hora = [f for f in agregado() if f["t"] == "Nuevo_Localizado"]
+    datos = _ct.desglose(dia, hora, desde, hasta, operacion, campo)
+    en_rango = [f for f in dia if f.get("f") and desde.isoformat() <= f["f"][:10] <= hasta.isoformat()]
+    return {**datos, "kpi": kpi, "desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion,
+            "catalogo": _ct.catalogo_operaciones(en_rango, campo), "notas": notas,
+            "minimo": f"{hoy.year}-01-01", "hoy": hoy.isoformat()}
+
+
+@app.route("/api/inicio/desglose")
+def inicio_desglose_datos():
+    import contacto as _ct
+    kpi = request.args.get("kpi") or ""
+    if kpi not in _INICIO_KPIS:
+        return jsonify({"error": "Cuadro desconocido."}), 400
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or _ct.inicio_mes(_ct.mes_de(hoy)).isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"error": "Fecha inválida (AAAA-MM-DD)."}), 400
+    hasta = min(hasta, hoy)
+    desde = max(desde, hoy.replace(month=1, day=1))
+    if desde > hasta:
+        return jsonify({"error": "La fecha desde es posterior a la fecha hasta."}), 400
+    operacion = (request.args.get("operacion") or "").strip()
+    refrescar = request.args.get("refrescar") == "1"
+    return _contacto_responder(lambda client, ahora: _inicio_desglose(client, ahora, kpi, desde, hasta, operacion, refrescar))
+
+
 @app.route("/api/contacto/clientes")
 def contacto_clientes_datos():
     _, _, refrescar = _contacto_filtros()
