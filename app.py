@@ -8220,49 +8220,75 @@ def inicio_mes_datos():
 _INICIO_KPIS = ("acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo", "contacto", "nuevos")
 
 
-def _inicio_desglose(client, ahora, kpi, desde, hasta, operacion, refrescar=False):
+def _inicio_desglose(client, ahora, kpi, desde, hasta, operacion, parte="", refrescar=False):
     """Desglose de un cuadro de "El mes" (al hacer clic en él): por hora, por día y
     share por operación entre desde y hasta, filtrado por operación. Por día y por
-    operación usan las mismas filas del cuadro (cuadran con él); la hora sale de
-    contacto.horas_comite (acuerdos, recaudo, clientes) o de las filas de Contacto
-    (contacto, nuevos localizados)."""
+    operación usan las mismas filas del cuadro (cuadran con él; ya están en memoria
+    por el Inicio); la hora sale de contacto.horas_mes (acuerdos, recaudo, clientes)
+    o de las filas de Contacto (contacto, nuevos localizados).
+    parte: "dia" (día y share, al instante), "hora" (solo por_hora: puede ir a
+    BigQuery) o "" (las dos). La página pide las dos partes por separado para pintar
+    primero lo que ya está y no esperar la hora."""
     import contacto as _ct
+    from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
     meses = sorted({(desde + timedelta(days=i)).strftime("%Y-%m") for i in range((hasta - desde).days + 1)})
     solo_mes_actual = meses == [_ct.mes_de(hoy)]
-    todos = lambda por_mes: [f for mes in meses for f in por_mes.get(mes, [])]
-    agregado = lambda: [f for mes in meses for f in _ct.agregado_mes(client, mes, hoy)]
-    campo, notas = "n", []
-    if kpi in ("acuerdos", "valor_acuerdos", "recaudo"):
-        comite = _ct.inicio_comite(client, hoy)
-    if kpi in ("acuerdos", "valor_acuerdos"):
-        dia = todos(comite["acuerdos"])
-        hora = _ct.horas_comite(client, hoy, refrescar)["acuerdos"]
-        campo = "valor" if kpi == "valor_acuerdos" else "n"
-        notas.append("Por hora: hora en que se creó el acuerdo.")
-    elif kpi == "recaudo":
-        dia = todos(comite["recaudo"])
-        hora = _ct.horas_comite(client, hoy, refrescar)["recaudo"] if solo_mes_actual else None
-        notas.append("Por hora: hora del pago en MySql (puede diferir un poco del total del día)."
-                     if solo_mes_actual else "La hora del pago solo está para el mes en curso.")
-    elif kpi == "clientes_recaudo":
-        dia = todos(_ct.clientes_recaudo_anio(client, hoy))
-        hora = _ct.horas_comite(client, hoy, refrescar)["clientes"] if solo_mes_actual else None
-        notas.append("Por hora: hora del primer pago del cliente en el mes (MySql)."
-                     if solo_mes_actual else "La hora del pago solo está para el mes en curso.")
-    elif kpi == "contacto":
-        dia = [{"f": f["f"], "g": f["g"], "o": f["o"], "n": f["v"]}
-               for f in _ct.inicio_comite(client, hoy)["contactos"] if f["m"] in meses and f.get("f")]
-        hora = [f for f in agregado() if f["t"] in ("Contacto_Mes", "Nuevo_Localizado")]
-        notas.append("Por hora: hora de la gestión de primer contacto del mes (sin operadores prohibidos); "
-                     "puede diferir un poco del total del comité.")
-    else:  # nuevos
-        dia = hora = [f for f in agregado() if f["t"] == "Nuevo_Localizado"]
+    campo = "valor" if kpi == "valor_acuerdos" else "n"
+
+    def por_mes(fn):
+        # Un mes por hilo (cada uno con su caché): un rango de 3 meses no espera 3 veces.
+        with ThreadPoolExecutor(max_workers=max(1, min(len(meses), 4))) as ex:
+            return list(ex.map(fn, meses))
+
+    def filas_dia():
+        if kpi in ("acuerdos", "valor_acuerdos", "recaudo"):
+            datos = _ct.inicio_comite(client, hoy)["acuerdos" if kpi != "recaudo" else "recaudo"]
+            return [f for mes in meses for f in datos.get(mes, [])]
+        if kpi == "clientes_recaudo":
+            datos = _ct.clientes_recaudo_anio(client, hoy)
+            return [f for mes in meses for f in datos.get(mes, [])]
+        if kpi == "contacto":
+            return [{"f": f["f"], "g": f["g"], "o": f["o"], "n": f["v"]}
+                    for f in _ct.inicio_comite(client, hoy)["contactos"] if f["m"] in meses and f.get("f")]
+        return [f for filas in por_mes(lambda m: _ct.agregado_mes(client, m, hoy)) for f in filas
+                if f["t"] == "Nuevo_Localizado"]
+
+    def filas_hora():
+        if kpi in ("acuerdos", "valor_acuerdos"):
+            return [f for h in por_mes(lambda m: _ct.horas_mes(client, m, hoy, refrescar)) for f in h["acuerdos"]]
+        if kpi in ("recaudo", "clientes_recaudo"):
+            if not solo_mes_actual:
+                return None
+            return _ct.horas_mes(client, meses[0], hoy, refrescar)["recaudo" if kpi == "recaudo" else "clientes"]
+        tipos = ("Contacto_Mes", "Nuevo_Localizado") if kpi == "contacto" else ("Nuevo_Localizado",)
+        return [f for filas in por_mes(lambda m: _ct.agregado_mes(client, m, hoy)) for f in filas if f["t"] in tipos]
+
+    notas = {
+        "acuerdos": "Por hora: hora en que se creó el acuerdo.",
+        "valor_acuerdos": "Por hora: hora en que se creó el acuerdo.",
+        "recaudo": ("Por hora: hora del pago en MySql (puede diferir un poco del total del día)." if solo_mes_actual
+                    else "La hora del pago solo está para el mes en curso."),
+        "clientes_recaudo": ("Por hora: hora del primer pago del cliente en el mes (MySql)." if solo_mes_actual
+                             else "La hora del pago solo está para el mes en curso."),
+        "contacto": "Por hora: hora de la gestión de primer contacto del mes (sin operadores prohibidos); "
+                    "puede diferir un poco del total del comité.",
+    }.get(kpi)
+    base = {"kpi": kpi, "desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion,
+            "notas": [notas] if notas else [], "minimo": f"{hoy.year}-01-01", "hoy": hoy.isoformat()}
+    if parte == "hora":
+        return {**base, "por_hora": _ct.desglose([], filas_hora(), desde, hasta, operacion, campo)["por_hora"]}
+    if parte == "dia":
+        dia, hora = filas_dia(), None
+    else:
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_dia, f_hora = ex.submit(filas_dia), ex.submit(filas_hora)
+            dia, hora = f_dia.result(), f_hora.result()
     datos = _ct.desglose(dia, hora, desde, hasta, operacion, campo)
+    if parte == "dia":
+        datos.pop("por_hora")
     en_rango = [f for f in dia if f.get("f") and desde.isoformat() <= f["f"][:10] <= hasta.isoformat()]
-    return {**datos, "kpi": kpi, "desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion,
-            "catalogo": _ct.catalogo_operaciones(en_rango, campo), "notas": notas,
-            "minimo": f"{hoy.year}-01-01", "hoy": hoy.isoformat()}
+    return {**base, **datos, "catalogo": _ct.catalogo_operaciones(en_rango, campo)}
 
 
 @app.route("/api/inicio/desglose")
@@ -8282,8 +8308,12 @@ def inicio_desglose_datos():
     if desde > hasta:
         return jsonify({"error": "La fecha desde es posterior a la fecha hasta."}), 400
     operacion = (request.args.get("operacion") or "").strip()
+    parte = request.args.get("parte") or ""
+    if parte not in ("", "dia", "hora"):
+        return jsonify({"error": "parte debe ser dia u hora."}), 400
     refrescar = request.args.get("refrescar") == "1"
-    return _contacto_responder(lambda client, ahora: _inicio_desglose(client, ahora, kpi, desde, hasta, operacion, refrescar))
+    return _contacto_responder(lambda client, ahora: _inicio_desglose(
+        client, ahora, kpi, desde, hasta, operacion, parte, refrescar))
 
 
 @app.route("/api/contacto/clientes")

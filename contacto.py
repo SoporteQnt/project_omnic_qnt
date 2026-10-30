@@ -1269,13 +1269,15 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
 # solo el mes en curso: los productos salen de reporteMes) y contacto / nuevos
 # localizados con la hora de la gestión (filas de Contacto, sin operadores prohibidos).
 
-def sql_acuerdos_hora(desde: date) -> str:
-    """Acuerdos del comité por fecha, hora de creación y operador → f, h, g, o, n, valor."""
+def sql_acuerdos_hora(desde: date, hasta_excl: date) -> str:
+    """Acuerdos del comité entre desde y hasta_excl por fecha, hora de creación y
+    operador → f, h, g, o, n, valor. Por mes: el filtro de meta por día (_sql_con_meta_dia)
+    es lo caro, sobre todo el año gastaba ~2.200 s de slot (un mes ~50 s)."""
     return f"""
 SELECT Fecha f, Hora h, {sql_grupo('Operado_Por__c')} g, Operado_Por__c o, COUNT(Contacto__c) n,
        ROUND(SUM(IFNULL(Vr_Cuota_1__c, 0))) valor
 FROM ({sql_filas_acuerdo_comite(desde, con_hora=True)})
-WHERE {_sql_con_meta_dia('Fecha', 'Operado_Por__c')}
+WHERE Fecha < '{hasta_excl.isoformat()}' AND {_sql_con_meta_dia('Fecha', 'Operado_Por__c')}
 GROUP BY 1, 2, 3, 4"""
 
 
@@ -1322,16 +1324,25 @@ SELECT CAST(p.fecha AS STRING) f, p.Hora h, {sql_grupo('p.Operado_Por__c')} g, p
 FROM primero GROUP BY 1, 2, 3, 4"""
 
 
-def horas_comite(client, hoy: date, refrescar=False) -> dict:
-    """Filas por hora del desglose del Inicio: acuerdos del año (f, h, g, o, n, valor),
-    recaudo y clientes con recaudo del mes en curso (f, h, g, o, n)."""
+def horas_mes(client, mes: str, hoy: date, refrescar=False) -> dict:
+    """Filas por hora del desglose del Inicio para un mes: acuerdos (f, h, g, o, n, valor)
+    y, solo en el mes en curso, recaudo y clientes con recaudo (f, h, g, o, n; None en
+    los meses cerrados: los productos salen de reporteMes, que es el mes de hoy). El mes
+    en curso se guarda 3 min y se rehace por detrás hasta 30 min (como Inicio); los
+    cerrados, 6 h."""
+    vivo = mes == mes_de(hoy)
+
     def calcular():
-        sqls = {"acuerdos": sql_acuerdos_hora(date(hoy.year, 1, 1)),
-                "recaudo": sql_recaudo_hora(), "clientes": sql_clientes_recaudo_hora()}
+        sqls = {"acuerdos": sql_acuerdos_hora(inicio_mes(mes), fin_mes(mes) + timedelta(days=1))}
+        if vivo:
+            sqls.update(recaudo=sql_recaudo_hora(), clientes=sql_clientes_recaudo_hora())
         with ThreadPoolExecutor(max_workers=3) as ex:
             futuros = {k: ex.submit(_filas, client, s) for k, s in sqls.items()}
-            return {k: f.result() for k, f in futuros.items()}
-    return _guardado(("horas_comite", hoy), TTL_INICIO, calcular, refrescar, VENCIDO_INICIO)
+            datos = {k: f.result() for k, f in futuros.items()}
+        return {"acuerdos": datos["acuerdos"], "recaudo": datos.get("recaudo"), "clientes": datos.get("clientes")}
+    if vivo:
+        return _guardado(("horas_mes", mes, hoy), TTL_INICIO, calcular, refrescar, VENCIDO_INICIO)
+    return _guardado(("horas_mes", mes), TTL_CERRADO, calcular)
 
 
 def leer_operaciones(texto: str) -> tuple:

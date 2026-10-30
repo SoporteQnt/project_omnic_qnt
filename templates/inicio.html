@@ -481,6 +481,7 @@ button.dg-fila:hover { background: var(--surface-2); }
       if (boton) boton.disabled = true;
       return json('/api/inicio/mes' + (refrescar ? '?refrescar=1' : '')).then(d => {
         document.getElementById('mes-cierre').textContent = `${nf(d.restantes)} ${d.restantes === 1 ? 'día hábil' : 'días hábiles'} para el cierre`;
+        setTimeout(precalentar, 0);
         const c = d.corte || {};
         document.getElementById('mes-estado').textContent = `comparado al mismo punto del mes · acuerdos al ${horaFuente(c.acuerdos)}`
           + ` · recaudo al ${horaFuente(c.recaudo)} · consultado ${horaFuente(c.consulta)}`;
@@ -547,13 +548,9 @@ button.dg-fila:hover { background: var(--surface-2); }
                 y: { beginAtZero: true, border: { display: false }, ticks: { callback: v => fmtCorto(fmt, v), maxTicksLimit: 6 } } },
     });
 
-    function pintarDesglose(d) {
+    // La hora llega aparte (puede ir a BigQuery); el día y el share ya están en memoria.
+    function pintarHora(d) {
       const info = INFO[dg.kpi], fmt = info.fmt, k = color('--k'), gris = color('--n-400') || '#98A3AF';
-      $d('dg-total').textContent = fmt(d.total);
-      const op = filtro && filtro.valor() ? ' · ' + $d('dg-operacion').querySelector('.fo-btn span').textContent : '';
-      $d('dg-rango').textContent = (d.desde === d.hasta ? fechaCorta(d.desde) : `${fechaCorta(d.desde)} – ${fechaCorta(d.hasta)}`) + op;
-      if (filtro) filtro.pintar(d.catalogo || [], d.operacion || '');
-
       // Hora a hora: el último día del rango contra el promedio por día del rango.
       const ph = d.por_hora;
       if (!ph || !ph.horas.length || !ph.dias) {
@@ -572,7 +569,19 @@ button.dg-fila:hover { background: var(--surface-2); }
         $d('dg-hora-ley').innerHTML = varios ? `<span><i></i>${esc(fechaCorta(ph.dia))} (último día)</span><span><i class="prom"></i>Promedio por día de ${nf(ph.dias)} días</span>` : '';
         $d('dg-hora-sub').textContent = `suma ${fmt(ph.total.reduce((a, b) => a + b, 0))}` + (ph.sin_hora ? ` · ${fmt(ph.sin_hora)} sin hora` : '');
       }
+    }
+    function cargandoHora() {
+      grafica('dg-hora', null);
+      $d('dg-hora').parentElement.insertAdjacentHTML('beforeend', '<div class="dg-vacio omnic-cargando">Cargando hora a hora…</div>');
+      $d('dg-hora-ley').innerHTML = ''; $d('dg-hora-sub').textContent = '';
+    }
 
+    function pintarDia(d) {
+      const info = INFO[dg.kpi], fmt = info.fmt, k = color('--k');
+      $d('dg-total').textContent = fmt(d.total);
+      const op = filtro && filtro.valor() ? ' · ' + $d('dg-operacion').querySelector('.fo-btn span').textContent : '';
+      $d('dg-rango').textContent = (d.desde === d.hasta ? fechaCorta(d.desde) : `${fechaCorta(d.desde)} – ${fechaCorta(d.hasta)}`) + op;
+      if (filtro) filtro.pintar(d.catalogo || [], d.operacion || '');
       // Día a día.
       const pd = d.por_dia || [];
       if (!pd.length) { vacio('dg-dia', 'Sin días en este rango.'); $d('dg-dia-sub').textContent = ''; }
@@ -604,12 +613,40 @@ button.dg-fila:hover { background: var(--surface-2); }
       ops.hidden = !abierta; b.classList.toggle('abierta', abierta); b.setAttribute('aria-expanded', String(abierta));
     });
 
+    // Dos pedidos a la vez: el día y el share (de memoria, al instante) se pintan apenas
+    // llegan; la hora (puede ir a BigQuery) después, en su panel. Lo ya traído se guarda
+    // 2 min en el navegador: volver a un cuadro o a un filtro ya visto no espera.
+    const memoria = new Map();
+    const pedir = url => {
+      const g = memoria.get(url);
+      if (g && Date.now() - g.t < 120000) return g.p;
+      const p = json(url);
+      memoria.set(url, { t: Date.now(), p });
+      p.catch(() => memoria.delete(url));
+      return p;
+    };
+    // Al cargar el Inicio se piden en silencio las horas del mes (lo que abre la ventana por
+    // defecto): el servidor deja listas las de acuerdos, recaudo y clientes en un solo viaje.
+    let precalentado = false;
+    function precalentar() {
+      if (precalentado) return;
+      precalentado = true;
+      const [d0, d1] = PRESETS.mes();
+      pedir('/api/inicio/desglose?parte=hora&' + new URLSearchParams({ kpi: 'acuerdos', desde: d0, hasta: d1, operacion: '' })).catch(() => {});
+    }
     function consultar() {
       const n = ++dg.pedido;
       $d('dg-estado').textContent = 'Consultando…';
       const q = new URLSearchParams({ kpi: dg.kpi, desde: $d('dg-desde').value, hasta: $d('dg-hasta').value, operacion: filtro ? filtro.valor() : '' });
-      json('/api/inicio/desglose?' + q).then(d => { if (n === dg.pedido) pintarDesglose(d); })
-        .catch(e => { if (n === dg.pedido) $d('dg-estado').textContent = e.message; });
+      const hora = pedir('/api/inicio/desglose?parte=hora&' + q);
+      let horaLista = false;
+      hora.then(d => { horaLista = true; if (n === dg.pedido) pintarHora(d); })
+        .catch(e => { horaLista = true; if (n === dg.pedido) vacio('dg-hora', 'No se pudo cargar la hora: ' + e.message); });
+      pedir('/api/inicio/desglose?parte=dia&' + q).then(d => {
+        if (n !== dg.pedido) return;
+        pintarDia(d);
+        if (!horaLista) cargandoHora();
+      }).catch(e => { if (n === dg.pedido) $d('dg-estado').textContent = e.message; });
     }
     function abrir(kpi) {
       const info = INFO[kpi];
@@ -619,6 +656,7 @@ button.dg-fila:hover { background: var(--surface-2); }
       $d('dg-titulo').textContent = info.titulo;
       $d('dg-total').textContent = '–'; $d('dg-rango').textContent = ''; $d('dg-notas').textContent = '';
       $d('dg-share').innerHTML = '';
+      cargandoHora(); vacio('dg-dia', 'Cargando…');
       $d('dg-ir').href = info.url;
       if (filtro) filtro.pintar([], '');
       ponerFechas(PRESETS.mes());
