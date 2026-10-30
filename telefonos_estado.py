@@ -6,6 +6,9 @@ se actualiza cada madrugada; hasta 103 teléfonos por cliente), más los número
 gestionaron y no están en ella (en_familia = FALSE), con lo que pasó cada vez que se marcó, para no gastar marcación en números que no sirven y saber cuál contesta:
 
   Temporal.Omnic_Telefonos_Estado   (CREATE OR REPLACE cada día; _Prueba en la copia de prueba)
+  Temporal.Omnic_Telefonos_Cliente  (una fila por cliente con lo que el Ciclo saca de la anterior:
+                                     los 3 mejores, los que no se marcan, el siguiente del barrido y
+                                     el que contestó; se rehace justo después, ver sql_por_cliente)
 
 Fuentes (solo lectura):
   - Gestiones de los asesores (MySql.qnt_GestionOportunidad, 24 meses): el teléfono es
@@ -78,6 +81,98 @@ def tabla() -> str:
     except Exception:
         sufijo = ""
     return f"{P}.Temporal.Omnic_Telefonos_Estado{sufijo}"
+
+
+def tabla_cliente_lectura() -> str:
+    return f"{P}.Temporal.Omnic_Telefonos_Cliente"
+
+
+def tabla_cliente() -> str:
+    return tabla().replace("Omnic_Telefonos_Estado", "Omnic_Telefonos_Cliente")
+
+
+def sql_por_cliente(tabla_estado: str, hoy: str) -> str:
+    """SELECT con una fila por cliente: h1–h3 (los 3 mejores teléfonos que se pueden marcar, por su
+    historia), malos (los que no se marcan: NO_MARCAR), bar (el siguiente del barrido de Localización:
+    sin probar → por confirmar → buzón → no contesta; el que se marcó ayer va después) y lc / f_lc (el
+    que contestó más reciente, para el predictivo final). hoy = expresión SQL del día (@hoy o DATE
+    '…'): el que se marcó ayer depende de él. La misma consulta sirve para el Ciclo en vivo y para
+    Omnic_Telefonos_Cliente, así que las dos dan lo mismo."""
+    ayer = f"DATETIME(DATE_SUB({hoy}, INTERVAL 1 DAY))"
+    return f"""
+WITH th AS (
+  SELECT Contacto__c AS cli, telefono AS tel, ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY orden_estado,
+    IF(ult_intento >= {ayer}, 1, 0), ult_contacto DESC, ult_contesta DESC,
+    IFNULL(prioridad_familia, 0) DESC, telefono) AS rn
+  FROM `{tabla_estado}` WHERE estado NOT IN ({_lista(NO_MARCAR)})
+),
+hi AS (SELECT cli, MAX(IF(rn = 1, tel, NULL)) AS h1, MAX(IF(rn = 2, tel, NULL)) AS h2, MAX(IF(rn = 3, tel, NULL)) AS h3
+       FROM th WHERE rn <= 3 GROUP BY 1),
+malos AS (SELECT Contacto__c AS cli, ARRAY_AGG(telefono) AS tels FROM `{tabla_estado}`
+          WHERE estado IN ({_lista(NO_MARCAR)}) GROUP BY 1),
+bar AS (
+  SELECT Contacto__c AS cli, telefono AS tel FROM `{tabla_estado}`
+  WHERE estado IN ('sin_probar', 'por_confirmar', 'buzon', 'no_contesta')
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY
+    CASE estado WHEN 'sin_probar' THEN 0 WHEN 'por_confirmar' THEN 1 WHEN 'buzon' THEN 2 ELSE 3 END,
+    IF(ult_intento >= {ayer}, 1, 0), IFNULL(prioridad_familia, 0) DESC, telefono) = 1
+),
+lcx AS (
+  SELECT Contacto__c AS cli, telefono AS tel, COALESCE(ult_contesta, ult_intento) AS f FROM `{tabla_estado}`
+  WHERE estado IN ('contesta', 'tercero')
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY COALESCE(ult_contesta, ult_intento) DESC, telefono) = 1
+),
+ids AS (SELECT cli FROM hi UNION DISTINCT SELECT cli FROM malos UNION DISTINCT SELECT cli FROM bar
+        UNION DISTINCT SELECT cli FROM lcx)
+SELECT ids.cli, hi.h1, hi.h2, hi.h3, malos.tels AS malos, bar.tel AS bar, lcx.tel AS lc, lcx.f AS f_lc
+FROM ids
+LEFT JOIN hi ON hi.cli = ids.cli
+LEFT JOIN malos ON malos.cli = ids.cli
+LEFT JOIN bar ON bar.cli = ids.cli
+LEFT JOIN lcx ON lcx.cli = ids.cli"""
+
+
+def _marca_cliente(dia, modificada) -> str:
+    """Descripción de Omnic_Telefonos_Cliente: el día con que se calculó y de qué versión de
+    Omnic_Telefonos_Estado salió (su hora de modificación)."""
+    return f"dia={dia.isoformat()} estado={modificada.isoformat()}"
+
+
+def actualizar_cliente(client, dia) -> None:
+    """Rehace Omnic_Telefonos_Cliente desde la tabla de estado recién hecha (~1 GB, ~10 s)."""
+    estado = client.get_table(tabla())
+    sql = (f"CREATE OR REPLACE TABLE `{tabla_cliente()}` CLUSTER BY cli "
+           f"OPTIONS (description = '{_marca_cliente(dia, estado.modified)}') AS "
+           f"{sql_por_cliente(tabla(), f'DATE {chr(39)}{dia.isoformat()}{chr(39)}')}")
+    client.query(sql).result()
+
+
+_listo = {}   # día → (time.time(), bool)
+
+
+def cliente_listo(client, hoy) -> bool:
+    """Si Omnic_Telefonos_Cliente se calculó para hoy desde la tabla de estado vigente: entonces
+    leerla da lo mismo que sql_por_cliente en vivo (~0,1 GB en vez de ~1 GB). Solo metadatos
+    (gratis), guardado 60 s. Ante cualquier duda, False (se calcula en vivo)."""
+    g = _listo.get(hoy)
+    if g and time.time() - g[0] < 60:
+        return g[1]
+    try:
+        estado = client.get_table(tabla_lectura())
+        resumen_t = client.get_table(tabla_cliente_lectura())
+        ok = (resumen_t.description or "") == _marca_cliente(hoy, estado.modified)
+    except Exception:
+        ok = False
+    _listo[hoy] = (time.time(), ok)
+    return ok
+
+
+def sql_cte_cliente(client, hoy) -> str:
+    """Cuerpo de la CTE por cliente para el Ciclo: la tabla guardada si está lista para hoy, si no
+    el cálculo en vivo con @hoy (mismas columnas: cli, h1, h2, h3, malos, bar, lc, f_lc)."""
+    if client is not None and cliente_listo(client, hoy):
+        return f"SELECT * FROM `{tabla_cliente_lectura()}`"
+    return sql_por_cliente(tabla_lectura(), "@hoy")
 
 
 def _lista(valores) -> str:
@@ -188,6 +283,14 @@ def actualizar(client) -> dict:
     job = client.query(sql)
     job.result()
     out = {"segundos": round(time.time() - t0), "gb": round((job.total_bytes_processed or 0) / 1e9, 1)}
+    try:
+        from datetime import datetime
+        import pytz
+        actualizar_cliente(client, datetime.now(pytz.timezone("America/Bogota")).date())
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Estado de teléfonos: no se pudo rehacer el resumen por cliente "
+                                              "(el Ciclo lo calcula en vivo)")
     out["estados"] = resumen(client)
     return out
 

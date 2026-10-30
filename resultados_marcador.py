@@ -38,7 +38,6 @@ Sin Flask: el cliente de BigQuery llega como parámetro.
 """
 
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
@@ -54,8 +53,7 @@ MAX_DIAS = 92
 CAMPOS = ("contactos", "recontactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")
 
 CACHE_HOY = 300       # periodos que incluyen hoy
-CACHE_CERRADO = 3600  # periodos ya cerrados
-_cache = {}
+CACHE_CERRADO = 3600  # periodos ya cerrados (en contacto._guardado)
 
 
 def _meses(desde: date, hasta: date) -> list:
@@ -404,18 +402,18 @@ def obtener_resultados(client, desde: date, hasta: date, hoy: date, tipo: str = 
     campana = str(campana or "").strip()
     campana = campana if re.fullmatch(r"\d{1,20}", campana) else ""
     clave = ("resultados", desde.isoformat(), hasta.isoformat(), tipo, buscar, campana, operacion)
-    guardado = _cache.get(clave)
     ttl = CACHE_HOY if hasta >= hoy else CACHE_CERRADO
-    if guardado and time.time() - guardado[0] < ttl:
-        filas, empresa = guardado[1]
-    else:
+
+    def calcular():
         params = dm._parametros_filtro(desde, hasta, tipo, buscar, campana, op_grupos, op_operadores, op_sin) + [
             bigquery.ScalarQueryParameter("ini", "DATE", desde - timedelta(days=VENTANA_PAGO))]
         with ThreadPoolExecutor(max_workers=2) as pool:
             f_filas = pool.submit(dm._ejecutar, client, sql_marcador(client, desde, hasta, hoy), params)
             f_empresa = pool.submit(total_empresa, client, desde, hasta, hoy)
-            filas, empresa = f_filas.result(), f_empresa.result()
-        _cache[clave] = (time.time(), (filas, empresa))
+            return f_filas.result(), f_empresa.result()
+    # contacto._guardado: los pedidos iguales que llegan juntos (En vivo, Tablero y la evaluación del
+    # Ciclo piden los mismos días) esperan una sola consulta en vez de correr una cada uno.
+    filas, empresa = ct._guardado(clave, ttl, calcular)
     datos = armar(filas, empresa)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion, **datos,
             "reglas": {"ventana_acuerdo": VENTANA_ACUERDO, "ventana_pago": VENTANA_PAGO,

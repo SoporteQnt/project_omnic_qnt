@@ -554,10 +554,14 @@ def _guardado(clave, ttl, calcular, refrescar=False, vencido_max=0):
     """Valor guardado ttl segundos. vencido_max (como agentes._guardado): si venció
     hace menos de eso, se devuelve lo guardado al instante y se recalcula por
     detrás, una sola vez; los pedidos que llegan juntos sin nada guardado esperan
-    un mismo cálculo (29/10/2026: Inicio esperaba ~15 s cada vez que vencía)."""
+    un mismo cálculo (29/10/2026: Inicio esperaba ~15 s cada vez que vencía). Desde
+    29/10/2026 eso vale para toda clave, también sin vencido_max: dos pedidos juntos
+    (la página y el recálculo del Ciclo, dos pestañas) corrían la misma consulta dos
+    veces. Con refrescar, lo que otro pedido terminó después de llegar este ya sirve."""
+    pedido = time.time()
     with _candado:
         g = _cache.get(clave)
-        edad = time.time() - g[0] if g else None
+        edad = pedido - g[0] if g else None
         if g and not refrescar and edad < ttl:
             return g[1]
         if g and not refrescar and edad < ttl + vencido_max:
@@ -565,16 +569,11 @@ def _guardado(clave, ttl, calcular, refrescar=False, vencido_max=0):
                 _en_curso.add(clave)
                 threading.Thread(target=_recalcular, args=(clave, calcular), daemon=True).start()
             return g[1]
-        candado = _candados_clave.setdefault(clave, threading.Lock()) if vencido_max else None
-    if candado is None:
-        valor = calcular()
-        with _candado:
-            _cache[clave] = (time.time(), valor)
-        return valor
+        candado = _candados_clave.setdefault(clave, threading.Lock())
     with candado:
         with _candado:
             g = _cache.get(clave)
-            if g and not refrescar and time.time() - g[0] < ttl:
+            if g and ((not refrescar and time.time() - g[0] < ttl) or (refrescar and g[0] >= pedido)):
                 return g[1]   # otro pedido lo acaba de calcular
         valor = calcular()
         with _candado:
