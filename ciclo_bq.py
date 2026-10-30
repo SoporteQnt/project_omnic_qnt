@@ -10,6 +10,9 @@ mida ahí mismo contra el intradía y las gestiones:
                                  ciclo.COLUMNAS); partición por fecha_envio.
   Temporal.Omnic_Ciclo_Ajustes   historial de ajustes: cada cambio es una fila nueva (quién y
                                  cuándo); vale la última por clave.
+  Temporal.Omnic_Ciclo_Listas    clientes de los Excel subidos en Nueva tarea (Base propia), una
+                                 fila por lista × cliente; partición por día con vencimiento de
+                                 LISTAS_DIAS días (la tarea guarda su base en Clientes).
 
 Las filas se suben con load jobs (no streaming) para poder cancelar con UPDATE enseguida.
 La copia de prueba (WOLKVOX_COPIA_PRUEBA=1) usa las mismas tablas con sufijo _Prueba, nunca
@@ -41,6 +44,9 @@ ESQUEMA_TAREAS = [
     T("canal", "STRING"), T("telefono", "STRING"), T("registros", "INT64"), T("estado", "STRING"),
     T("cancelada", "DATETIME"), T("cancelada_por", "STRING"),
     T("origen", "STRING"), T("motivo", "STRING"),   # origen: propuesta | manual (Nueva tarea, con su motivo)
+    # Nueva tarea guardada sin aprobar (estado guardada): el formulario en JSON; al aprobarla se arma
+    # su base y queda una fila aprobada nueva (esta pasa a usada).
+    T("pedido", "STRING"),
 ]
 ESQUEMA_CLIENTES = [
     T("tarea_id", "STRING", "REQUIRED"), T("fecha_envio", "DATE", "REQUIRED"), T("franja", "STRING"),
@@ -53,6 +59,12 @@ ESQUEMA_AJUSTES = [T("clave", "STRING", "REQUIRED"), T("valor", "STRING"), T("ac
 ESQUEMA_CARGAS = [T("tarea_id", "STRING", "REQUIRED"), T("campana_id", "STRING", "REQUIRED"), T("nombre", "STRING"),
                   T("cargado_por", "STRING"), T("origen", "STRING"), T("cuando", "DATETIME"),
                   T("clientes", "INT64"), T("total", "INT64")]
+
+# Base propia de Nueva tarea: los clientes de cada Excel subido (subir_lista). Los ids nunca van como
+# parámetro (40k tardaban 44 s): se suben con un load job y la consulta los lee por lista_id.
+ESQUEMA_LISTAS = [T("lista_id", "STRING", "REQUIRED"), T("Contacto__c", "STRING"), T("subida", "DATETIME"),
+                  T("usuario", "STRING"), T("archivo", "STRING")]
+LISTAS_DIAS = 30
 
 _lock = threading.Lock()
 _memoria = {}
@@ -80,7 +92,7 @@ def _ahora() -> datetime:
 def asegurar(client):
     """Crea las tablas si no existen (una vez por arranque)."""
     for nombre, esquema in (("Tareas", ESQUEMA_TAREAS), ("Clientes", ESQUEMA_CLIENTES), ("Ajustes", ESQUEMA_AJUSTES),
-                            ("Cargas", ESQUEMA_CARGAS)):
+                            ("Cargas", ESQUEMA_CARGAS), ("Listas", ESQUEMA_LISTAS)):
         t = tabla(nombre)
         if t in _listas:
             continue
@@ -88,6 +100,9 @@ def asegurar(client):
         if nombre == "Clientes":
             obj.time_partitioning = bigquery.TimePartitioning(field="fecha_envio")
             obj.clustering_fields = ["tarea_id", "Contacto__c"]
+        if nombre == "Listas":
+            obj.time_partitioning = bigquery.TimePartitioning(field="subida", expiration_ms=LISTAS_DIAS * 86400000)
+            obj.clustering_fields = ["lista_id"]
         obj.description = f"Ciclo de clientes de Omnic (ciclo_bq.py): {nombre.lower()}."
         actual = client.create_table(obj, exists_ok=True)
         faltan = [f for f in esquema if f.name not in {c.name for c in actual.schema}]
@@ -527,7 +542,7 @@ def guardar(client, nuevas: list, bases: dict) -> list:
     for n in nuevas:
         df = bases[n["propuesta_id"]]
         tid = uuid.uuid4().hex
-        filas_t.append({"origen": "propuesta", "motivo": "", **n, "id": tid, "creada": ahora, "etapas": ",".join(n["etapas"]), "registros": len(df),
+        filas_t.append({"origen": "propuesta", "motivo": "", "pedido": "", **n, "id": tid, "creada": ahora, "etapas": ",".join(n["etapas"]), "registros": len(df),
                         "estado": "aprobada", "cancelada": None, "cancelada_por": None})
         partes.append(df.astype(str).assign(tarea_id=tid, fecha_envio=n["fecha_envio"], franja=n["franja"],
                                             archivo=n["archivo"], orden=range(1, len(df) + 1)))
@@ -555,10 +570,49 @@ def guardar(client, nuevas: list, bases: dict) -> list:
     return [_fila_tarea(f) for f in filas_t]
 
 
+def guardar_sin_aprobar(client, filas: list) -> list:
+    """Nueva tarea guardada sin aprobar: una fila por operación con estado guardada y el formulario
+    en pedido (JSON); no se arma base. filas = [dict con propuesta_id, fecha_envio (date), franja,
+    usuario, nombre, archivo, grupo, etapas (lista), estrategia, canal, telefono, registros, motivo,
+    pedido (dict)]."""
+    asegurar(client)
+    ahora = _ahora()
+    filas_t = [{**f, "id": uuid.uuid4().hex, "creada": ahora, "etapas": ",".join(f["etapas"]), "origen": "manual",
+                "pedido": json.dumps(f["pedido"], ensure_ascii=False), "estado": "guardada",
+                "cancelada": None, "cancelada_por": None} for f in filas]
+    if filas_t:
+        _cargar(client, "Tareas", pd.DataFrame(filas_t)[[f.name for f in ESQUEMA_TAREAS]], ESQUEMA_TAREAS)
+        _olvidar()
+    return [_fila_tarea(f) for f in filas_t]
+
+
+def guardadas(client, hoy: date, refrescar=False) -> list:
+    """Nuevas tareas guardadas sin aprobar con envío de hoy en adelante (pedido ya como dict)."""
+    out = []
+    for t in tareas(client, hoy - timedelta(days=ci.DIAS_TAREA_ABIERTA), refrescar):   # la misma lectura de abiertas
+        if t["estado"] == "guardada" and t["fecha_envio"] >= hoy.isoformat():
+            try:
+                t = {**t, "pedido": json.loads(t.get("pedido") or "{}")}
+            except (TypeError, ValueError):
+                continue
+            out.append(t)
+    return out
+
+
+def marcar_usadas(client, ids: list):
+    """Las guardadas que ya se aprobaron (su tarea aprobada es otra fila) dejan de salir."""
+    if not ids:
+        return
+    _consulta(client, f"UPDATE `{tabla('Tareas')}` SET estado = 'usada' WHERE id IN UNNEST(@ids) AND estado = 'guardada'",
+              [bigquery.ArrayQueryParameter("ids", "STRING", list(ids))])
+    _olvidar()
+
+
 def cancelar(client, tarea_id: str, usuario: str) -> bool:
+    """Cancela una tarea aprobada o descarta una guardada sin aprobar."""
     asegurar(client)
     sql = f"""UPDATE `{tabla('Tareas')}` SET estado = 'cancelada', cancelada = @ahora, cancelada_por = @usuario
-WHERE id = @id AND estado = 'aprobada'"""
+WHERE id = @id AND estado IN ('aprobada', 'guardada')"""
     job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=[
         bigquery.ScalarQueryParameter("id", "STRING", tarea_id),
         bigquery.ScalarQueryParameter("ahora", "DATETIME", _ahora()),
@@ -699,3 +753,14 @@ def guardar_ajustes(client, cambios: dict, usuario: str):
                        for k, v in cambios.items()])
     _cargar(client, "Ajustes", df, ESQUEMA_AJUSTES)
     _olvidar()
+
+
+def subir_lista(client, ids: list, usuario: str, archivo: str) -> str:
+    """Sube los clientes de un Excel de Nueva tarea a Omnic_Ciclo_Listas y devuelve su lista_id."""
+    asegurar(client)
+    lista = uuid.uuid4().hex
+    ahora = _ahora()
+    df = pd.DataFrame({"lista_id": lista, "Contacto__c": list(ids), "subida": ahora,
+                       "usuario": usuario or "", "archivo": (archivo or "")[:200]})
+    _cargar(client, "Listas", df, ESQUEMA_LISTAS)
+    return lista
