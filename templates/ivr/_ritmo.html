@@ -77,8 +77,8 @@ window.ritmoMarcador = (function () {
         ${h.futura ? '' : `<div class="ag-bar hoy" style="height:${alto(h.hoy)}"></div>`}
       </div>`).join('');
     const horas = r.horas.map(h => `<span class="${h.en_curso ? 'ahora' : ''}">${h.hora}h</span>`).join('');
-    return `<div class="ag-graf-t"><b>Llamadas a agentes por hora: hoy contra lo normal</b>
-        <span class="ag-ley"><span><i class="hoy"></i>Hoy</span><span><i class="nor"></i>Normal${r.dias_historia ? ` (promedio de ${nf(r.dias_historia)} ${r.dia_sabado ? 'sábados' : 'días hábiles'})` : ''}</span></span></div>
+    return `<div class="ag-graf-t"><b>Llamadas a agentes por hora: ${r.es_hoy ? 'hoy' : 'ese día'} contra lo normal</b>
+        <span class="ag-ley"><span><i class="hoy"></i>${r.es_hoy ? 'Hoy' : 'Ese día'}</span><span><i class="nor"></i>Normal${r.dias_historia ? ` (promedio de ${nf(r.dias_historia)} ${r.dia_sabado ? 'sábados' : 'días hábiles'})` : ''}</span></span></div>
       <div class="ag-graf">${cols}</div><div class="ag-horas">${horas}</div>`;
   }
 
@@ -94,6 +94,24 @@ window.ritmoMarcador = (function () {
       return;
     }
     const e = r.esta_hora, p = r.proxima_hora, d = r.dia;
+    // Un día que ya pasó no tiene "últimos 30 min", "esta hora" ni "próxima hora": se ve el día completo.
+    if (!r.es_hoy) {
+      const porAgente = r.agentes_dia ? Math.round(d.hoy / r.agentes_dia) : null;
+      cuerpo.innerHTML = `
+        <div class="ag-kpis">
+          <div class="ag-kpi"><span class="l">Agentes que recibieron llamadas</span>
+            <span class="v">${nf(r.agentes_dia)}<small>en el día</small></span>
+            <span class="p">Asesores distintos con llamadas del predictivo</span></div>
+          <div class="ag-kpi"><span class="l">Llamadas a agentes</span>
+            <span class="v">${nf(d.hoy)}<small>en el día</small>${badge(d.variacion, 'vs normal')}</span>
+            <span class="p">Un día normal: ${nf(d.normal_total)}</span></div>
+          <div class="ag-kpi"><span class="l">Cada agente recibió</span>
+            <span class="v">${porAgente != null ? nf(porAgente) : '—'}<small>llamadas en el día</small></span>
+            <span class="p">Llamadas a agentes ÷ agentes del día</span></div>
+        </div>
+        ${grafica(r)}`;
+      return;
+    }
     const pTexto = !p ? '' : p.variacion <= -15 ? 'Suele bajar (break o cambio de turno).' : p.variacion >= 15 ? 'Suele subir.' : 'Suele mantenerse.';
     cuerpo.innerHTML = `
       <div class="ag-kpis">

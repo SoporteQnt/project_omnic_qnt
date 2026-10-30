@@ -57,11 +57,37 @@
   .dm-tabla-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 8px; }
   .dm-tabla-filtros label { display: block; font-size: .72rem; color: var(--ink-2); margin-bottom: 2px; }
   .dm-tabla-filtros .chk { display: inline-flex; gap: 6px; align-items: center; font-size: .8rem; color: var(--ink-2); height: 31px; margin: 0; }
-  .dm-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 16px; }
-  .dm-filtros label { display: block; font-size: .75rem; color: var(--ink-2); margin-bottom: 2px; }
-  .dm-filtros .form-control { width: auto; }
-  .dm-presets { display: flex; gap: 6px; flex-wrap: wrap; }
-  .dm-presets .btn.activo { background: var(--primary); color: #fff; border-color: var(--primary); }
+  /* Controles con las medidas de En vivo: etiqueta pequeña, campo de 32 px, periodo como botones unidos. */
+  .dm-filtros { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; margin-bottom: 16px; }
+  .dm-filtros label { display: block; font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-medium, 500); margin: 0 0 3px; }
+  .dm-filtros .form-control { width: auto; height: var(--control-h-sm, 32px); font-size: var(--fs-sm); border: 1px solid var(--border-strong);
+    border-radius: var(--r-md); background: var(--surface); color: var(--text); }
+  .dm-filtros .btn { height: var(--control-h-sm, 32px); display: inline-flex; align-items: center; gap: 6px; font-weight: var(--fw-semibold); border-radius: var(--r-md); }
+  .dm-presets { display: inline-flex; height: var(--control-h-sm, 32px); border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; }
+  .dm-filtros .dm-presets .btn { height: 100%; border: 0; border-radius: 0; background: var(--surface); color: var(--text-2); font-size: var(--fs-sm); padding: 0 var(--sp-3); box-shadow: none; }
+  .dm-filtros .dm-presets .btn + .btn { border-left: 1px solid var(--border); }
+  .dm-filtros .dm-presets .btn:hover { color: var(--text); background: var(--n-50); }
+  .dm-filtros .dm-presets .btn.activo { background: var(--primary-600); color: var(--text-on-primary, #fff); }
+
+  /* Franja de indicadores (como En vivo): fondo oscuro con el acento del grupo y tarjetas blancas. */
+  .dm-kpis { display: grid; grid-template-columns: minmax(280px, 1.6fr) repeat(4, minmax(140px, 1fr)); gap: var(--sp-3); margin-bottom: 16px;
+    padding: var(--sp-4); border-radius: var(--r-lg);
+    background: linear-gradient(135deg, var(--n-950) 0%, color-mix(in srgb, var(--acento, #0E7490) 30%, var(--n-950)) 55%,
+                color-mix(in srgb, var(--acento, #0E7490) 70%, var(--n-950)) 100%); }
+  @media (max-width: 1100px) { .dm-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dm-kpi.principal { grid-column: 1 / -1; } }
+  .dm-kpi { background: var(--surface); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: 4px;
+    box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45); position: relative; min-width: 0; }
+  .dm-kpi .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-semibold); display: flex; gap: 6px; align-items: center; }
+  .dm-kpi .val { font-size: 30px; line-height: 34px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; margin: 2px 0; }
+  .dm-kpi .pie { font-size: var(--fs-xs); color: var(--text-3); }
+  .dm-kpi.principal .val { font-size: 40px; line-height: 44px; }
+  .dm-kpi.kc { box-shadow: inset 0 3px 0 var(--c), 0 6px 16px -6px rgba(0, 0, 0, .45); transition: transform var(--dur-fast, .12s); }
+  .dm-kpi.kc:hover { transform: translateY(-2px); }
+  .dm-kpi.kc .val, .dm-kpi.kc .lbl i { color: var(--c); }
+  .dm-kpi-btn { margin-top: auto; align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: var(--r-md);
+    background: var(--primary-600); color: var(--text-on-primary, #fff); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold);
+    padding: 6px 12px; cursor: pointer; }
+  .dm-kpi-btn:hover { background: var(--primary-700); }
   .dm-estado { font-size: .8rem; color: var(--ink-muted); margin-left: auto; text-align: right; }
   .dm-ultima { font-size: .82rem; color: var(--ink-2); margin-bottom: 2px; }
   .dm-ultima b { color: var(--ink-1); }
@@ -83,23 +109,18 @@
   .dm-multi-pie { display: flex; align-items: center; gap: 6px; }
   .dm-multi-pie span { margin-right: auto; font-size: .74rem; color: var(--ink-muted); }
 
-  .dm-hero { display: grid; grid-template-columns: minmax(240px, 1fr) 3fr; gap: 16px; margin-bottom: 16px; }
   /* .content-wrapper es un elemento flex: sin min-width 0 crece al ancho de la tabla más ancha
      y la página se sale por la derecha. Solo en esta página (el CSS común es de Diseño). */
   .content-wrapper { min-width: 0; }
-  .dm-hero > *, .dm-grid2 > *, .dm-grid3 > * { min-width: 0; }  /* que las tablas anchas no empujen la página */
-  .dm-card { min-width: 0; background: var(--surface-1); border: 1px solid rgba(11,11,11,.10); border-radius: var(--r-md); padding: 16px 18px; }
-  .dm-card h3, .dm-modal .modal-body h3 { font-size: .95rem; font-weight: 700; margin: 0 0 4px; color: var(--ink-1); }
-  .dm-card h4, .dm-modal h4 { font-size: .85rem; font-weight: 700; margin: 16px 0 6px; color: var(--ink-1); }
-  .dm-sub { font-size: .78rem; color: var(--ink-2); margin-bottom: 10px; }
-  .dm-seccion { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); margin: 22px 0 8px; }
-  .dm-hero-num { font-size: 56px; font-weight: 700; line-height: 1; }
-  .dm-hero-lbl { font-size: .85rem; color: var(--ink-2); margin-top: 6px; }
-  #kHero { display: flex; flex-direction: column; }
-  .dm-hero-btn { margin-top: auto; }  /* al pie de la tarjeta, en el espacio libre */
-  #kHero .dm-hero-lbl:last-of-type { margin-bottom: 14px; }
+  .dm-grid2 > * { min-width: 0; }  /* que las tablas anchas no empujen la página */
+  /* Tarjetas y títulos como los paneles de En vivo. */
+  .dm-card { min-width: 0; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 16px 18px; box-shadow: var(--shadow-sm); }
+  .dm-card h3, .dm-modal .modal-body h3 { font-size: var(--fs-md); font-weight: 700; margin: 0 0 4px; color: var(--ink-1); }
+  .dm-card h4, .dm-modal h4 { font-size: var(--fs-sm); font-weight: 700; margin: 16px 0 6px; color: var(--ink-1); }
+  .dm-sub { font-size: var(--fs-xs); color: var(--text-3); margin-bottom: 10px; line-height: 1.45; }
+  .dm-seccion { font-size: var(--fs-md); font-weight: 700; color: var(--text); margin: 22px 0 10px; }
   .dm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-  .dm-tile { border: 1px solid rgba(11,11,11,.08); border-radius: var(--r-md); padding: 10px 12px; background: var(--surface); text-align: left; color: inherit; font: inherit; width: 100%; }
+  .dm-tile { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; background: var(--surface); text-align: left; color: inherit; font: inherit; width: 100%; }
   .dm-tile .v { font-size: 1.45rem; font-weight: 700; line-height: 1.15; }
   .dm-tile .v.txt { font-size: 1.05rem; }
   .dm-tile .l { font-size: .75rem; color: var(--ink-2); }
@@ -124,8 +145,7 @@
   .dm-ramas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--grid); }
   .dm-ramas-lbl { grid-column: 1 / -1; font-size: .72rem; color: var(--ink-muted); margin-bottom: -4px; }
 
-  /* Botones de grupo (Escalar / Mantener / Revisar) */
-  .dm-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+  /* Campañas más rentables + botones de Horarios e Intentos */
   .dm-fila-dia { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(260px, 1fr); gap: 16px; margin-bottom: 16px; }
   .dm-fila-dia > * { min-width: 0; }
   .dm-fila-dia .dm-botones { display: grid; grid-template-rows: 1fr 1fr; gap: 16px; }
@@ -133,8 +153,6 @@
   .dm-grupo-btn .dm-grupo-tit i { color: var(--primary); margin-right: 6px; }
   @media (max-width: 900px) { .dm-fila-dia { grid-template-columns: 1fr; } }
   .dm-grupo-btn { display: flex; flex-direction: column; gap: 6px; text-align: left; width: 100%; font: inherit; color: inherit; }
-  .dm-grupo-cab { display: flex; align-items: center; gap: 8px; }
-  .dm-grupo-cab .badge { font-size: .85rem; padding: .35em .7em; }
   .dm-grupo-num { font-size: 1.6rem; font-weight: 700; line-height: 1.1; }
   .dm-grupo-res { font-size: .82rem; color: var(--ink-2); }
   .dm-grupo-ver { font-size: .76rem; color: var(--primary); font-weight: 600; margin-top: 2px; }
@@ -168,12 +186,13 @@
   .dm-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
   .dm-chart { position: relative; height: 260px; }
   .dm-leyenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .78rem; color: var(--ink-2); margin-bottom: 8px; }
-  .dm-linea { display: inline-block; width: 16px; height: 2px; margin-right: 5px; vertical-align: middle; }
-  .dm-tabla { width: 100%; font-size: .8rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  .dm-tabla th { text-align: left; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--grid); padding: 6px 8px; white-space: nowrap; cursor: default; }
+  /* Tablas como la de En vivo: encabezado en mayúsculas pequeñas, filas con aire. */
+  .dm-tabla { width: 100%; font-size: var(--fs-sm); border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+  .dm-tabla th { position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; font-size: var(--fs-xs); font-weight: var(--fw-semibold);
+    text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); border-bottom: 1px solid var(--border-strong); padding: 9px 10px; white-space: nowrap; cursor: default; }
   .dm-tabla th.ordenable { cursor: pointer; }
-  .dm-tabla th.ordenable:hover { color: var(--ink-1); }
-  .dm-tabla td { border-bottom: 1px solid var(--surface-2); padding: 5px 8px; white-space: nowrap; }
+  .dm-tabla th.ordenable:hover { color: var(--text); }
+  .dm-tabla td { border-bottom: 1px solid var(--border); padding: 8px 10px; white-space: nowrap; background: var(--surface); }
   .dm-tabla td.n, .dm-tabla th.n { text-align: right; }
   .dm-tabla td.nombre { white-space: normal; min-width: 220px; }
   .dm-tabla tr.dm-fila-clic { cursor: pointer; }
@@ -199,9 +218,14 @@
   .dm-modal .modal-body { padding: 16px 22px 22px; }
   .dm-volver { margin-bottom: 10px; }
 
-  @media (max-width: 900px) { .dm-grid3 { grid-template-columns: 1fr; } }
+  /* Recomendación (Escalar / Mantener / Revisar) como etiqueta de color, igual que la calificación de En vivo. */
+  .dm .badge, .dm-modal .badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; padding: 2px 9px;
+    border-radius: var(--r-pill); background: color-mix(in srgb, var(--c, var(--n-500)) 12%, transparent); color: var(--c, var(--text-2)); }
+  .dm .badge-success, .dm-modal .badge-success { --c: var(--success-fg); }
+  .dm .badge-secondary, .dm-modal .badge-secondary { --c: var(--primary-600); }
+  .dm .badge-warning, .dm-modal .badge-warning { --c: var(--warning-fg); }
   @media (max-width: 900px) {
-    .dm-hero { grid-template-columns: 1fr; } .dm-grid2 { grid-template-columns: 1fr; }
+    .dm-grid2 { grid-template-columns: 1fr; }
     .dm-embudo, .dm-ramas { grid-template-columns: 1fr; }
   }
 </style>
@@ -267,6 +291,9 @@
   <div class="dm-ops" id="dmOps"></div>
   </div>
 
+  <!-- FRANJA DE INDICADORES (como En vivo): contactabilidad, campañas por decisión y positivos -->
+  <div class="dm-kpis" id="dmKpis" hidden></div>
+
   <!-- RESULTADO DE NEGOCIO (mismas fuentes del Inicio) -->
   <div class="dm-seccion" id="dmNegocioTit" style="margin-top:0;">Resultado del marcador</div>
   <div class="dm-negocio" id="dmNegocio"></div>
@@ -295,30 +322,24 @@
 <template id="dmPlantilla">
   <div class="alert alert-warning" id="dmValidacion" hidden></div>
 
-  <!-- CAMPAÑAS QUE REQUIEREN ACCIÓN -->
-  <div class="dm-seccion">Campañas que requieren una decisión</div>
-  <div class="dm-grid3" id="dmGrupos"></div>
-
-  <!-- RESUMEN EJECUTIVO -->
-  <div class="dm-seccion">Resumen ejecutivo</div>
-  <div class="dm-hero franja-kpis">
-    <div class="dm-card dm-clic" id="kHero" role="button" tabindex="0" title="Ver detalle de la contactabilidad">
-      <h3><span class="dm-sem" data-sem="contactabilidad"></span>Contactabilidad</h3>
-      <div class="dm-sub">Contestados sobre lo marcado</div>
-      <div class="dm-hero-num" id="kContacto">—</div>
-      <div class="dm-hero-lbl" id="kContactoSub">—</div>
-      <div class="dm-hero-lbl" id="kContactoCien">—</div>
-      <!-- Conclusión (insights automáticos): al pie de la tarjeta -->
-      <button type="button" class="btn btn-primary dm-accion-btn dm-hero-btn" id="dmBtnConclusion" title="Insights automáticos con los datos del filtro actual">
-        <i class="fas fa-lightbulb"></i><span id="dmConclusionTxt">Conclusión</span><i class="fas fa-chevron-right ir"></i>
-      </button>
-    </div>
+  <!-- QUÉ PASÓ CON LA BASE: embudo y por qué no se logra el contacto -->
+  <div class="dm-seccion">Qué pasó con la base</div>
+  <div class="dm-grid2">
     <div class="dm-card">
-      <h3>Embudo principal</h3>
+      <h3>Embudo de la base</h3>
       <div class="dm-sub">De la base cargada, cuántos se marcaron y cuántos contestaron. Los que contestaron se dividen en tres grupos.</div>
       <div class="dm-embudo" id="kEmbudo"></div>
       <div class="dm-ramas" id="kRamas"></div>
       <div class="dm-pista"><i class="fas fa-hand-pointer"></i> Clic en cualquier indicador para ver su detalle.</div>
+    </div>
+    <div class="dm-card">
+      <h3>Calidad de contacto</h3>
+      <div class="dm-sub">Por qué no se logra el contacto</div>
+      <div class="dm-conclusion" id="cConclusion"></div>
+      <div class="dm-tiles" id="cTiles" style="margin-top:8px;"></div>
+      <div class="dm-sub" id="cAccion" style="margin:10px 0 0;"></div>
+      <h4>Cómo terminan los marcados</h4>
+      <div id="cDistribucion"></div>
     </div>
   </div>
 
@@ -338,51 +359,14 @@
     </div>
   </div>
 
-  <!-- DETALLE OPERATIVO -->
-  <div class="dm-seccion">Detalle operativo</div>
-  <div class="dm-grid2">
+  <!-- CAMPAÑAS MÁS RENTABLES + BOTONES DE HORARIOS E INTENTOS -->
+  <div class="dm-seccion">Campañas, horarios e intentos</div>
+  <div class="dm-fila-dia">
     <div class="dm-card">
       <h3>Campañas más rentables</h3>
       <div class="dm-sub" id="subRanking">—</div>
       <div class="dm-chart" style="height:320px;"><canvas id="gRanking" aria-label="Campañas más rentables"></canvas></div>
       <button type="button" class="dm-ver-tabla-btn" id="btnTablaRanking"><i class="fas fa-table"></i> Ver tabla</button>
-    </div>
-    <div class="dm-card">
-      <h3>Contactabilidad minuto a minuto</h3>
-      <div class="dm-sub" id="subMinutos">—</div>
-      <div class="dm-leyenda" id="leyendaMinutos"></div>
-      <div class="dm-chart" style="height:296px;"><canvas id="gMinutos" aria-label="Contactabilidad minuto a minuto"></canvas></div>
-      <button type="button" class="dm-ver-tabla-btn" id="btnTablaMinutos"><i class="fas fa-table"></i> Ver tabla</button>
-    </div>
-  </div>
-  <!-- RESULTADO POR DÍA Y RESULTADOS DEL MARCADOR -->
-  <div class="dm-grid2">
-    <div class="dm-card">
-      <h3>Resultado por día</h3>
-      <div class="dm-sub">Registros marcados cada día, por resultado</div>
-      <div class="dm-leyenda" id="leyendaDias"></div>
-      <div class="dm-chart" style="height:280px;"><canvas id="gDias" aria-label="Resultado por día"></canvas></div>
-      <details class="dm-ver-tabla"><summary>Ver tabla</summary><div class="dm-scroll"><table class="dm-tabla" id="tDias"></table></div></details>
-    </div>
-    <div class="dm-card">
-      <h3>Resultados del marcador</h3>
-      <div class="dm-sub">Registros por resultado (el color es su grupo)</div>
-      <div class="dm-leyenda" id="leyendaResultados"></div>
-      <div class="dm-chart" style="height:280px;"><canvas id="gResultados" aria-label="Resultados del marcador"></canvas></div>
-      <details class="dm-ver-tabla"><summary>Ver tabla</summary><div class="dm-scroll"><table class="dm-tabla" id="tResultados"></table></div></details>
-    </div>
-  </div>
-
-  <!-- CALIDAD DE CONTACTO + BOTONES DE HORARIOS E INTENTOS -->
-  <div class="dm-fila-dia">
-    <div class="dm-card">
-      <h3>Calidad de contacto</h3>
-      <div class="dm-sub">Por qué no se logra el contacto</div>
-      <div class="dm-conclusion" id="cConclusion"></div>
-      <div class="dm-tiles" id="cTiles" style="margin-top:8px;"></div>
-      <div class="dm-sub" id="cAccion" style="margin:10px 0 0;"></div>
-      <h4>Cómo terminan los marcados</h4>
-      <div id="cDistribucion"></div>
     </div>
     <!-- Horarios e intentos: botones; el detalle se abre en la ventana emergente -->
     <div class="dm-botones">
@@ -433,12 +417,6 @@
     superficie: color('--surface-1'), grid: color('--grid'), eje: color('--axis'), muted: color('--ink-muted'),
     ink2: color('--ink-2'),
   };
-  const CATS = [
-    ['contestado', 'Contestado'], ['maquina', 'Máquina contestadora'],
-    ['no_contesta', 'No contesta'], ['desconectado', 'Desconectado'],
-  ];
-  // Nombre del conteo de cada categoría en los datos del servidor.
-  const CAMPO = { contestado: 'contestados', maquina: 'maquina', no_contesta: 'no_contesta', desconectado: 'desconectado' };
   const CAUSA_TXT = { maquina: 'Máquina contestadora', no_contesta: 'No contesta', desconectado: 'Desconectado' };
   const CAUSA_ACCION = {
     maquina: 'Probar otras franjas horarias y ajustar la detección de máquina.',
@@ -584,16 +562,6 @@
     return span;
   }
 
-  function leyenda(el, cats) {
-    el.innerHTML = '';
-    cats.forEach(([clave, texto]) => {
-      const s = document.createElement('span');
-      s.innerHTML = `<span class="dm-dot" style="background:${C[clave]}"></span>`;
-      s.appendChild(document.createTextNode(texto));
-      el.appendChild(s);
-    });
-  }
-
   // nivel: {nivel: 'bueno'|'atencion'|'critico', motivo} (ver nv, fijo, sec, porRango).
   function tile(etiqueta, valor, sub, nivel, textoLargo) {
     const div = h('div', 'dm-tile');
@@ -737,7 +705,8 @@
     return det;
   }
 
-  // Gráficos de la sección operativa (siempre visibles).
+  // Gráfico de la página: campañas más rentables (los de minuto a minuto, resultado por día y
+  // resultados del marcador se quitaron: repetían lo que ya dicen la calidad de contacto y los botones).
   function pintarGraficosPagina(d) {
     // Campañas más rentables: contactabilidad, de mayor a menor.
     const rk = d.destacadas ? d.destacadas.ranking : [];
@@ -752,58 +721,6 @@
                   ` ${TIPO_TXT[x.tipo] || x.tipo} · promedio del tipo ${pct(x.promedio_tipo)}`];
         },
       },
-    });
-
-    // Minuto a minuto: el minuto (gris, fino) y el promedio de 15 min (azul).
-    const m = d.minutos;
-    nuevo($('gMinutos'), {
-      type: 'line',
-      data: { labels: m.map(x => x.minuto), datasets: [
-        { label: 'Minuto', data: m.map(x => x.pct_contacto), borderColor: C.pendiente, backgroundColor: C.pendiente,
-          borderWidth: 1, pointRadius: 0, pointHoverRadius: 3, tension: 0, spanGaps: false },
-        { label: 'Promedio 15 min', data: m.map(x => x.pct_ventana), borderColor: C.contestado, backgroundColor: C.contestado,
-          borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, pointHoverBorderColor: C.superficie, pointHoverBorderWidth: 2,
-          tension: 0, spanGaps: false },
-      ] },
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { display: false }, tooltip: { ...tooltipBase, callbacks: {
-          label: c => c.raw === null ? ` ${c.dataset.label}: volumen bajo` : ` ${c.dataset.label}: ${pct(c.raw)}`,
-          footer: items => {
-            const x = m[items[0].dataIndex];
-            return [`${num(x.contestados)} de ${num(x.marcados)} marcados en el minuto · ${num(x.marcados_ventana)} en 15 min`,
-                    'Clic: ver campañas y operaciones de este minuto'];
-          },
-        } } },
-        scales: ejes({ pct: true, max: 100, ticksX: { maxTicksLimit: 13, maxRotation: 0 } }),
-        onHover: (e, el) => { e.native.target.style.cursor = el.length ? 'pointer' : 'default'; },
-        onClick: (e, el, chart) => {
-          const pts = chart.getElementsAtEventForMode(e, 'index', { intersect: false }, false);
-          if (pts.length) abrirMinuto(m[pts[0].index].minuto, 1);
-        },
-      },
-    });
-
-    const dias = d.dias.map(x => x.fecha.slice(5));
-    nuevo($('gDias'), {
-      type: 'bar',
-      data: { labels: dias, datasets: CATS.map(([clave, texto], i) => ({
-        label: texto, data: d.dias.map(x => x[CAMPO[clave]]), backgroundColor: C[clave],
-        borderColor: C.superficie, borderWidth: { top: 2, bottom: 0, left: 0, right: 0 }, borderSkipped: false,
-        borderRadius: i === CATS.length - 1 ? { topLeft: 4, topRight: 4 } : 0, maxBarThickness: 24,
-      })) },
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { display: false }, tooltip: { ...tooltipBase, callbacks: {
-          label: c => ` ${c.dataset.label}: ${num(c.raw)} (${pct(p100(c.raw, d.dias[c.dataIndex].marcados))})`,
-          footer: items => `Marcados: ${num(d.dias[items[0].dataIndex].marcados)}`,
-        } } },
-        scales: ejes({ stacked: true }),
-      },
-    });
-    barras($('gResultados'), d.resultados.map(r => r.resultado), d.resultados.map(r => r.registros), {
-      titulo: 'Registros', horizontal: true, colores: d.resultados.map(r => C[r.categoria] || C.pendiente),
-      tooltip: { label: c => ` ${num(c.raw)} registros` },
     });
   }
 
@@ -998,75 +915,6 @@
         ['recomendacion', 'Recomendación', x => x ? badge(BADGE_RECO[x.accion] || 'badge-secondary', x.accion) : '—']], filas,
         { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle'; tr.addEventListener('click', () => abrirCampana(f.campana_id, volver)); } }));
       c.appendChild(sc);
-    });
-  }
-
-  // ---------- detalle de un minuto (gráfica minuto a minuto) ----------
-  // ventana 1 = solo ese minuto; 15 = los 15 minutos que terminan en él (línea azul).
-  async function abrirMinuto(minuto, ventana) {
-    const volver = () => abrirMinuto(minuto, ventana);
-    const titulo = ventana > 1 ? `Minuto ${minuto} · últimos 15 minutos` : `Minuto ${minuto}`;
-    abrirModal(titulo, 'Consultando…', c => c.appendChild(h('div', 'dm-vacio', 'Consultando campañas y operaciones…')));
-    let r;
-    try {
-      const params = new URLSearchParams({ desde: datos.desde, hasta: datos.hasta, tipo: datos.tipo || '',
-        operacion: datos.operacion || '', buscar: datos.buscar || '', campana: datos.campana || '',
-        minuto, ventana: String(ventana) });
-      const resp = await fetch('/api/ivr/dashboard/minuto?' + params);
-      r = await resp.json();
-      if (!r.success) throw new Error(r.message || 'Error leyendo el minuto');
-    } catch (err) {
-      abrirModal(titulo, '', c => c.appendChild(h('div', 'dm-vacio', '❌ ' + err.message)));
-      return;
-    }
-    const t = r.total;
-    const rango = r.ventana > 1 ? `de ${r.desde_minuto} a ${r.minuto}` : `a las ${r.minuto}`;
-    abrirModal(titulo, `Registros cuyo último intento fue ${rango}, sumando los días de ${datos.desde} a ${datos.hasta} (con los filtros actuales)`, c => {
-      // Este minuto / 15 minutos
-      const sw = h('div', 'dm-presets');
-      sw.style.marginBottom = '12px';
-      [[1, 'Este minuto'], [15, 'Últimos 15 minutos']].forEach(([v, txt]) => {
-        const b = h('button', 'btn btn-outline-secondary btn-sm' + (r.ventana === v ? ' activo' : ''), txt);
-        b.type = 'button';
-        b.addEventListener('click', () => { if (r.ventana !== v) abrirMinuto(minuto, v); });
-        sw.appendChild(b);
-      });
-      c.appendChild(sw);
-      c.appendChild(tiles([
-        tile('Marcados', num(t.marcados), rango, null),
-        tile('Contactabilidad', pct(t.pct_contacto), `${num(t.contestados)} de ${num(t.marcados)} marcados`, nv('contactabilidad', t.pct_contacto)),
-        tile('Máquina contestadora', pct(t.pct_maquina), `${num(t.maquina)} registros`, nv('sin_contacto', t.pct_maquina + t.pct_no_contesta)),
-        tile('No contesta', pct(t.pct_no_contesta), `${num(t.no_contesta)} registros`, nv('sin_contacto', t.pct_maquina + t.pct_no_contesta)),
-      ]));
-      if (!t.marcados) { c.appendChild(h('div', 'dm-vacio', 'Sin registros en este minuto.')); return; }
-      const colsCont = [['marcados', 'Marcados', num, true], ['pct_del_minuto', '% del minuto', pct, true],
-                        ['contestados', 'Contestados', num, true], ['pct_contacto', '% contacto', barraPct, true]];
-      // Una tabla debajo de la otra, a todo el ancho (así se ven todas las columnas).
-      const g2 = h('div');
-      g2.style.marginTop = '6px';
-      const colOp = h('div');
-      colOp.appendChild(h('h4', '', 'Por operación'));
-      const filasOp = [];
-      r.grupos.forEach(g => {
-        filasOp.push({ ...g, nombre_op: g.grupo === 'SIN' ? 'Sin operación' : `Todo ${GRUPO_TXT[g.grupo] || g.grupo}`, es_grupo: true });
-        r.operadores.filter(o => o.grupo === g.grupo && o.operador)
-          .forEach(o => filasOp.push({ ...o, nombre_op: `   ${o.operador}`, es_grupo: false }));
-      });
-      const scOp = h('div', 'dm-scroll');
-      scOp.style.maxHeight = '260px';
-      scOp.appendChild(tabla(h('table', 'dm-tabla'), [['nombre_op', 'Operación', (v, f) => f.es_grupo ? h('b', '', v) : v], ...colsCont], filasOp));
-      colOp.appendChild(scOp);
-      const colCa = h('div');
-      colCa.appendChild(h('h4', '', `Por campaña (${num(r.campanas.length)})`));
-      const scCa = h('div', 'dm-scroll');
-      scCa.style.maxHeight = '300px';
-      scCa.appendChild(tabla(h('table', 'dm-tabla'), [['campana_id', 'ID'], ['nombre', 'Campaña'], ['marcados', 'Marcados', num, true],
-        ['pct_del_minuto', '% del minuto', pct, true], ['pct_contacto', '% contacto', pct, true]], r.campanas,
-        { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle de la campaña'; tr.addEventListener('click', () => abrirCampana(f.campana_id, volver)); } }));
-      colCa.appendChild(scCa);
-      g2.append(colOp, colCa);
-      c.appendChild(g2);
-      c.appendChild(h('div', 'dm-nota', 'La operación es la actual del cliente (Campanas_intradia). Clic en una campaña para ver su detalle.'));
     });
   }
 
@@ -1396,10 +1244,6 @@
       : v === max ? fijo('critico', `${etiqueta}: la mayor, atacar primero.`)
       : v === min ? fijo('bueno', `${etiqueta}: la menor.`) : fijo('atencion', etiqueta));
   }
-  function pintarSemaforos(d) {
-    document.querySelectorAll('#dmContenido [data-sem]').forEach(el => aplicarSemaforo(el, (d.semaforos || {})[el.dataset.sem]));
-  }
-
   // ---------- secciones de la página ----------
   function pintarValidacion(d) {
     const el = $('dmValidacion');
@@ -1413,12 +1257,48 @@
     el.appendChild(ul);
   }
 
-  function pintarResumen(t, d) {
-    $('kContacto').textContent = pct(t.pct_contacto);
-    $('kContactoSub').textContent = `${num(t.contestados)} contestados de ${num(t.marcados)} marcados`;
-    $('kContactoCien').textContent = `De cada 100 registros marcados, ${Math.round(t.pct_contacto)} generan contacto.`;
-    clicable($('kHero'), () => abrirKpi('contactabilidad'));
+  // Franja de indicadores (como En vivo): contactabilidad con la conclusión, las campañas
+  // para escalar, mantener o revisar y los positivos IVR. Cada tarjeta abre su detalle.
+  const COLOR_KPI = { escalar: 'var(--success-fg)', mantener: 'var(--primary-600)', revisar: 'var(--warning-fg)', positivos: 'var(--ch-voice)' };
+  function tarjetaKpi(clase, ico, titulo, valor, pie, color) {
+    const k = h('div', 'dm-kpi ' + clase);
+    if (color) k.style.setProperty('--c', color);
+    const l = h('span', 'lbl');
+    if (ico) l.appendChild(icono(ico));
+    l.appendChild(document.createTextNode(titulo));
+    k.append(l, h('span', 'val', valor), h('span', 'pie', pie));
+    return k;
+  }
+  function pintarKpis(d) {
+    const t = d.total, cont = $('dmKpis');
+    cont.innerHTML = '';
+    cont.hidden = false;
+    const prin = tarjetaKpi('principal', null, 'Contactabilidad', pct(t.pct_contacto),
+      `${num(t.contestados)} contestados de ${num(t.marcados)} marcados · de cada 100 marcados, ${Math.round(t.pct_contacto)} contestan`);
+    const sem = h('span', 'dm-sem');
+    aplicarSemaforo(sem, (d.semaforos || {}).contactabilidad);
+    prin.querySelector('.lbl').prepend(sem);
+    const btn = h('button', 'dm-kpi-btn');
+    btn.type = 'button';
+    btn.title = 'Insights automáticos con los datos del filtro actual';
+    btn.append(icono('fa-lightbulb'), h('span', '', `Conclusión · ${d.insights.length} hallazgo(s)`), icono('fa-chevron-right'));
+    btn.addEventListener('click', e => { e.stopPropagation(); abrirConclusion(); });
+    btn.addEventListener('keydown', e => e.stopPropagation());
+    prin.appendChild(btn);
+    cont.appendChild(clicable(prin, () => abrirKpi('contactabilidad'), 'Ver detalle de la contactabilidad'));
+    Object.entries(GRUPOS).forEach(([clave, g]) => {
+      const info = d.clasificacion[clave];
+      const k = tarjetaKpi('kc', g.icono, g.titulo, num(info.total),
+        `${info.total === 1 ? 'campaña' : 'campañas'} · ${resumenGrupo(clave, info)}`, COLOR_KPI[clave]);
+      cont.appendChild(clicable(k, () => abrirGrupo(clave), `Ver las campañas para ${g.titulo.toLowerCase()}`));
+    });
+    const pos = tarjetaKpi('kc', 'fa-star', 'Positivos IVR', num(t.positivos_ivr),
+      `${pct(t.pct_positivos_cargados)} de lo cargado IVR · ${num(t.transferidos)} transferidos a agente`, COLOR_KPI.positivos);
+    cont.appendChild(clicable(pos, () => abrirKpi('positivos'), 'Ver los positivos IVR'));
+  }
 
+  // Embudo de la base: base → marcados → contactados y sus tres ramas.
+  function pintarResumen(t, d) {
     const kpi = (clave, el) => clicable(el, () => abrirKpi(clave), 'Ver detalle');
     const emb = $('kEmbudo');
     emb.innerHTML = '';
@@ -1435,24 +1315,6 @@
       kpi('transferidos', tile('Transferidos a agente', num(t.transferidos), `${pct(t.pct_transferidos)} de los contactados`, nv('contactabilidad', t.pct_contacto))),
       kpi('otros', tile('Otros contestados', num(t.otros_contestados), `${pct(t.pct_otros_contestados)} · sin procesar, cola del predictivo`, nv('contactabilidad', t.pct_contacto))),
     );
-  }
-
-  function pintarClasificacion(d) {
-    const cont = $('dmGrupos');
-    cont.innerHTML = '';
-    Object.entries(GRUPOS).forEach(([clave, g]) => {
-      const info = d.clasificacion[clave];
-      const btn = h('button', 'dm-card dm-grupo-btn');
-      btn.type = 'button';
-      const cab = h('div', 'dm-grupo-cab');
-      cab.append(badge(g.badge, g.titulo, g.icono));
-      btn.append(cab, h('div', 'dm-grupo-num', `${num(info.total)} campaña(s)`), h('div', 'dm-grupo-res', resumenGrupo(clave, info)));
-      const ver = h('div', 'dm-grupo-ver', info.total ? 'Ver campañas ' : 'Ninguna campaña cumple el criterio');
-      if (info.total) ver.appendChild(icono('fa-chevron-right'));
-      btn.appendChild(ver);
-      clicable(btn, () => abrirGrupo(clave), `Ver las campañas para ${g.titulo.toLowerCase()}`);
-      cont.appendChild(btn);
-    });
   }
 
   function pintarCalidad(d) {
@@ -1631,27 +1493,6 @@
         { fila: (tr, f) => { tr.className = 'dm-fila-clic'; tr.title = 'Ver detalle'; tr.addEventListener('click', () => abrirCampana(f.campana_id, verRanking)); } }));
     });
     $('btnTablaRanking').addEventListener('click', verRanking);
-    $('subMinutos').textContent = 'Contactabilidad por minuto del día, sumando todos los días del periodo. Clic en la gráfica para ver de qué campañas y operaciones viene cada minuto.';
-    const ley = $('leyendaMinutos');
-    ley.innerHTML = '';
-    [['pendiente', 'Minuto'], ['contestado', 'Promedio de 15 minutos']].forEach(([k, txt]) => {
-      const s = h('span');
-      s.innerHTML = `<span class="dm-linea" style="background:${C[k]}"></span>`;
-      s.appendChild(document.createTextNode(txt));
-      ley.appendChild(s);
-    });
-    $('btnTablaMinutos').addEventListener('click', () => abrirModal('Contactabilidad minuto a minuto', $('subMinutos').textContent, c => {
-      const sc = h('div', 'dm-scroll');
-      sc.style.maxHeight = '520px';
-      sc.appendChild(tabla(h('table', 'dm-tabla'), [['minuto', 'Minuto'], ['marcados', 'Marcados', num, true], ['contestados', 'Contestados', num, true],
-        ['pct_contacto', '% minuto', v => v === null ? '—' : pct(v), true], ['pct_ventana', '% 15 min', v => v === null ? '—' : pct(v), true]], d.minutos));
-      c.appendChild(sc);
-      c.appendChild(h('div', 'dm-nota', 'Minutos con menos de 10 marcados quedan sin valor (—).'));
-    }));
-    leyenda($('leyendaDias'), CATS);
-    leyenda($('leyendaResultados'), [...CATS, ['pendiente', 'Pendiente / otro']]);
-    tabla($('tDias'), [['fecha', 'Fecha'], ['campanas', 'Campañas', num, true], ...colsPct], d.dias);
-    tabla($('tResultados'), [['resultado', 'Resultado'], ['registros', 'Registros', num, true]], d.resultados);
     unirNegocio();
     llenarFiltrosTabla();
     pintarCampanas();
@@ -1666,21 +1507,18 @@
     graficos = [];
     $('dmContenido').innerHTML = '';
     if (!d.campanas.length) {
+      $('dmKpis').hidden = true;
       const msg = d.buscar ? `Ninguna campaña coincide con "${d.buscar}" en este periodo.` : 'No hay registros del marcador en este periodo.';
       $('dmContenido').appendChild(h('div', 'dm-vacio', msg));
       return;
     }
     $('dmContenido').appendChild($('dmPlantilla').content.cloneNode(true));
+    pintarKpis(d);
     pintarValidacion(d);
-    pintarSemaforos(d);
     pintarResumen(d.total, d);
-    pintarClasificacion(d);
     pintarCalidad(d);
     pintarHorarios(d);
     pintarIntentos(d);
-    $('dmConclusionTxt').textContent = `Conclusión · ${d.insights.length} hallazgo(s)`;
-    $('dmBtnConclusion').addEventListener('click', e => { e.stopPropagation(); abrirConclusion(); });
-    $('dmBtnConclusion').addEventListener('keydown', e => e.stopPropagation());
     pintarOperativo(d);
     pintarGraficosPagina(d);
     // Con una búsqueda de una sola campaña, su detalle se abre solo.
@@ -1965,6 +1803,7 @@
     } catch (err) {
       $('dmEstado').textContent = '';
       showToast(err.message, 'danger');
+      $('dmKpis').hidden = true;
       $('dmContenido').innerHTML = '';
       $('dmContenido').appendChild(h('div', 'dm-vacio', '❌ ' + err.message));
     } finally {
@@ -1998,8 +1837,6 @@
     else if (abrir === 'conclusion') abrirConclusion();
     else if (abrir === 'tabla_ranking') $('btnTablaRanking').click();
     else if (abrir.startsWith('tipo_')) abrirTipo(abrir.slice(5));
-    else if (abrir === 'tabla_minutos') $('btnTablaMinutos').click();
-    else if (abrir.startsWith('minuto_')) abrirMinuto(abrir.slice(7, 12), abrir.endsWith('_15') ? 15 : 1);
     else if (abrir === 'interactuo' || abrir === 'escucho') {
       const x = datos.positivos.tipos.find(y => y.campo === abrir);
       if (x) abrirPositivoTipo(x);

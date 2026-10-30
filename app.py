@@ -11388,33 +11388,6 @@ def ivr_dashboard_positivos_excel():
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
-@app.route("/api/ivr/dashboard/minuto", methods=["GET"])
-def ivr_dashboard_minuto():
-    """Campañas y operaciones de un minuto de la gráfica minuto a minuto (mismos filtros)."""
-    from dashboard_marcador import detalle_minuto
-    try:
-        desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
-        hasta = datetime.strptime(request.args.get("hasta") or "", "%Y-%m-%d").date()
-    except ValueError:
-        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
-    if desde > hasta or (hasta - desde).days > 92:
-        return jsonify({"success": False, "message": "Rango de fechas inválido (máximo 3 meses)."}), 400
-    if not _ivr_init_bq():
-        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
-    try:
-        return jsonify({"success": True, **detalle_minuto(
-            bq_client, desde, hasta, request.args.get("minuto") or "",
-            ventana=15 if request.args.get("ventana") == "15" else 1,
-            tipo=request.args.get("tipo") or "", buscar=request.args.get("buscar") or "",
-            campana=request.args.get("campana") or "", operacion=request.args.get("operacion") or "",
-        )})
-    except ValueError as exc:
-        return jsonify({"success": False, "message": str(exc)}), 400
-    except Exception as exc:
-        logger.exception("Error en el detalle por minuto del marcador")
-        return jsonify({"success": False, "message": str(exc)}), 500
-
-
 # ==================== PROGRAMACIONES IVR (ESTAQ) ====================
 # Mismo patrón que las programaciones de SMS y los correos programados:
 # un job por programación (ivr_programado_<id>, DateTrigger). Al ejecutarse se

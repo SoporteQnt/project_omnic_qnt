@@ -426,7 +426,7 @@ van a `/login` y las APIs responden 401 `{"success": false, "message": "Inicia s
 `/positivos/descargar`, `/api/positivos/cargues|operaciones|resumen|estado_embudo`),
 Tablero robots (`/tablero-robots`, `/api/tablero-robots/datos`), Gastos Wolkvox en lectura
 (`/gastos-wolkvox`, `/api/gastos-wolkvox/resumen|estado`), Dashboard marcador
-(`/ivr/dashboard`, `/api/ivr/dashboard`, `/api/ivr/dashboard/minuto`) y Dashboard SMS
+(`/ivr/dashboard`, `/api/ivr/dashboard`) y Dashboard SMS
 (`/dashboards`, `/api/dashboards`, `/api/dashboards/mensajes|exportar|detalles/...`). Único
 POST permitido: `/api/dashboard/refresh`, que solo lee las campañas en tiempo real para la
 tabla del Tablero. En esas páginas no ve los botones de acción (iniciar/detener/limpiar

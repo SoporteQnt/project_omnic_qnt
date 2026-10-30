@@ -61,6 +61,15 @@
     color: var(--text-on-primary, #fff); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); padding: 0 var(--sp-3); cursor: pointer;
     display: inline-flex; gap: 6px; align-items: center; }
   .eq .btn-buscar:hover { background: var(--primary-700); }
+  .eq .presets { display: inline-flex; height: var(--control-h-sm, 32px); border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; }
+  .eq .presets button { font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); border: 0; background: var(--surface); color: var(--text-2);
+    padding: 0 var(--sp-3); cursor: pointer; }
+  .eq .presets button + button { border-left: 1px solid var(--border); }
+  .eq .presets button:hover { color: var(--text); background: var(--n-50); }
+  .eq .presets button.on { background: var(--primary-600); color: var(--text-on-primary, #fff); }
+  .eq .mostrando { align-self: flex-end; height: var(--control-h-sm, 32px); font-size: var(--fs-sm); color: var(--text-2); display: inline-flex; gap: 6px; align-items: center; }
+  .eq .mostrando b { color: var(--text); }
+  .eq .mostrando.cargando { color: var(--text-3); }
   .eq .interruptor { display: inline-flex; gap: 6px; align-items: center; font-size: var(--fs-sm); color: var(--text-2); height: var(--control-h-sm, 32px); cursor: pointer; }
 
   /* Operaciones como pestañas de color */
@@ -212,13 +221,18 @@
   <div class="panel">
     <div class="toolbar">
       <div class="grupo-f" title="Estos filtros se buscan en EstaQ">
-        <div class="campo"><label for="desde">Desde</label><input type="date" id="desde"></div>
-        <div class="campo"><label for="hasta">Hasta</label><input type="date" id="hasta"></div>
+        <div class="campo"><label>Día</label><div class="presets" id="presets">
+          <button type="button" data-p="hoy" title="Las campañas que EstaQ muestra hoy, en vivo">Hoy</button>
+          <button type="button" data-p="ayer" title="Las campañas de ayer y cómo terminó cada una">Ayer</button></div></div>
+        {# autocomplete="off": que el navegador no devuelva al recargar unas fechas distintas de las que se buscaron #}
+        <div class="campo"><label for="desde">Desde</label><input type="date" id="desde" autocomplete="off"></div>
+        <div class="campo"><label for="hasta">Hasta</label><input type="date" id="hasta" autocomplete="off"></div>
         <div class="campo"><label for="estado">Estado</label>
-          <select id="estado"><option value="">Todos</option>
+          <select id="estado" autocomplete="off"><option value="">Todos</option>
             {% for valor, texto in estados.items() %}<option value="{{ valor }}">{{ texto }}</option>{% endfor %}
           </select></div>
         <button type="button" class="btn-buscar" id="btnBuscar"><i class="fas fa-rotate"></i> Buscar en EstaQ</button>
+        <span class="mostrando" id="mostrando" aria-live="polite"></span>
       </div>
       <div class="grupo-f">
         <div class="campo buscar"><label for="texto">Campaña</label><i class="fas fa-search"></i><input type="search" id="texto" placeholder="Nombre o ID"></div>
@@ -238,8 +252,10 @@
     por <b>contacto</b> (contactos efectivos ÷ registros); el IVR Audio y Cola, por <b>contestación</b> (contestados ÷ marcados).
     <b>Reforzar</b>: rinde claramente más que su tipo · <b>Mantener</b>: como su tipo · <b>Revisar</b>: por debajo · <b>Mover ya</b>: menos de la
     mitad que su tipo · <b>Esperar</b>: muy poco tiempo o pocos marcados para calificar. La operación es la de la mayoría de sus clientes en la
-    intradía. Las llamadas tardan ~30 min en llegar a BigQuery. Sin fechas se ven las campañas que EstaQ muestra hoy; las que no tienen
-    llamadas de hoy en BigQuery (programadas para otro día o que aún no marcan) se ocultan y se pueden ver con el enlace debajo de la tabla.
+    intradía. Las llamadas tardan ~30 min en llegar a BigQuery. Sin fechas (Hoy) se ven las campañas que EstaQ muestra hoy; las que no tienen
+    llamadas de hoy en BigQuery (programadas para otro día o que aún no marcan) se ocultan y se pueden ver con el enlace debajo de la tabla,
+    salvo las que están en ejecución, que salen como "Esperando datos" con el avance en vivo de EstaQ. Con un día que ya pasó (Ayer) cada
+    campaña muestra cómo terminó ese día, de qué hora a qué hora marcó y los contadores de arriba cuentan todas las que marcaron.
     Las campañas de tipo Agente son de logueo de asesores y no se muestran.</p>
     <p><b>Resultado del marcador</b> (franja de arriba y cifras de cada campaña, iguales al Tablero): cada día-cliente con "Cliente contactado"
     (el mismo de Performance › Diario) va a la campaña que lo llamó por última vez ese día antes de la gestión; <b>contacto del mes</b> es el
@@ -272,8 +288,9 @@
     'Mantener': { c: '#1570ef', i: 'fa-circle-check', orden: 2 },
     'Reforzar': { c: '#039855', i: 'fa-arrow-trend-up', orden: 3, fuerte: true },
     'Esperar': { c: '#667085', i: 'fa-hourglass-half', orden: 4 },
-    'Sin llamadas': { c: '#98a2b3', i: 'fa-phone-slash', orden: 5 },
-    'Sin datos': { c: '#98a2b3', i: 'fa-circle-question', orden: 6 },
+    'Esperando datos': { c: '#0e9384', i: 'fa-tower-broadcast', orden: 5 },
+    'Sin llamadas': { c: '#98a2b3', i: 'fa-phone-slash', orden: 6 },
+    'Sin datos': { c: '#98a2b3', i: 'fa-circle-question', orden: 7 },
   };
   const NOMBRE_TIPO = { Predictivo: 'Predictivo', Audio: 'IVR Audio', ColaOpcion: 'IVR doble/triple vía', Cola: 'Cola', Agente: 'Agente (logueo)' };
   const EST = { 'En ejecución': '#067647', 'Pausada': '#b54708', 'Programada': '#6938ef', 'Terminada': '#98a3af', 'Terminada por fecha': '#98a3af' };
@@ -284,7 +301,13 @@
   const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   const fechaCorta = f => f && f.length >= 10 ? `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}` + (f.slice(0, 4) !== String(new Date().getFullYear()) ? ' ' + f.slice(0, 4) : '') : '–';
   const horaCorta = h => (h || '').replace(/(\d{2}:\d{2}):\d{2}/g, '$1').replace(/\s*-\s*/, '–');
-  const calDe = c => c.calificacion ? (c.calificacion.activa ? c.calificacion.accion : 'Sin llamadas') : 'Sin datos';
+  // Un día que ya pasó (Ayer): cada campaña sale con cómo terminó ese día (la acción del
+  // informe, como el cierre del día); "activa" (llamadas en los últimos 30 min) es solo de hoy.
+  const diaPasado = () => D.es_hoy === false;
+  // En ejecución hoy y sin llamadas en BigQuery (recién cargada: llegan ~30 min tarde) no se
+  // esconde: el avance de la base es el de EstaQ, en vivo.
+  const calDe = c => c.calificacion ? (c.calificacion.activa || diaPasado() ? c.calificacion.accion : 'Sin llamadas')
+    : (!diaPasado() && c.estado === 'En ejecución' ? 'Esperando datos' : 'Sin datos');
   const moneyM = n => (n == null || !isFinite(n)) ? '–' : (Math.abs(n) >= 1e6 ? '$' + nf(n / 1e6, 1) + ' M' : '$' + nf(n));
   // El día que se califica: hoy, o el último día del filtro si ya pasó (ayer, por ejemplo).
   const diaTxt = () => D.es_hoy === false && D.dia ? `del ${fechaCorta(D.dia)}` : 'de hoy';
@@ -345,24 +368,33 @@
   function pintarKpis() {
     const lim = D.limite_lineas || 300, lin = D.lineas_ejecucion || 0;
     const ejec = D.campanas.filter(c => c.estado === 'En ejecución' && c.operacion !== 'LOGUEO').length;
-    const frac = lin / lim, clase = frac > 1 ? 'crit' : frac >= 0.9 ? 'warn' : '';
+    const frac = lin / lim, clase = diaPasado() ? '' : frac > 1 ? 'crit' : frac >= 0.9 ? 'warn' : '';
+    // Hoy se cuentan las que siguen marcando; un día pasado, todas las que marcaron ese día.
+    const contadas = D.campanas.filter(c => c.operacion !== 'LOGUEO' && (diaPasado() ? c.calificacion : c.estado === 'En ejecución'));
     const conteo = {};
-    D.campanas.filter(c => c.estado === 'En ejecución').forEach(c => { const k = calDe(c); conteo[k] = (conteo[k] || 0) + 1; });
+    contadas.forEach(c => { const k = calDe(c); conteo[k] = (conteo[k] || 0) + 1; });
     const sub = { 'Mover ya': 'menos de la mitad que su tipo', 'Revisar': 'por debajo de su tipo', 'Mantener': 'como su tipo', 'Reforzar': 'por encima de su tipo' };
-    el('kpis').innerHTML = `
-      <div class="kpi lineas-kpi ${clase}"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas simultáneas en ejecución</span>
+    const llamadas = contadas.reduce((s, c) => s + ((c.calificacion || {}).llamadas || 0), 0);
+    const marcados = contadas.reduce((s, c) => s + ((c.calificacion || {}).marcados || 0), 0);
+    const primera = diaPasado()
+      ? `<div class="kpi lineas-kpi"><span class="lbl"><i class="fas fa-phone-volume"></i> Campañas que marcaron el ${fechaCorta(D.dia)}</span>
+        <span class="val num">${nf(contadas.length)}</span>
+        <span class="pie">${nf(llamadas)} marcaciones · ${nf(marcados)} registros marcados · así terminaron ese día</span></div>`
+      : `<div class="kpi lineas-kpi ${clase}"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas simultáneas en ejecución</span>
         <span class="val num">${nf(lin)} <small>/ ${nf(lim)}</small></span>
         <div class="medidor ${clase}"><div style="width:${Math.min(100, frac * 100).toFixed(1)}%"></div></div>
-        <span class="pie">${nf(ejec)} campañas marcando · quedan ${nf(Math.max(0, lim - lin))} líneas antes del tope</span></div>` +
+        <span class="pie">${nf(ejec)} campañas marcando · quedan ${nf(Math.max(0, lim - lin))} líneas antes del tope</span></div>`;
+    el('kpis').innerHTML = primera +
       ['Mover ya', 'Revisar', 'Mantener', 'Reforzar'].map(k => `
       <div class="kpi kc ${calSel === k ? 'on' : ''}" data-k="${k}" style="--c:${CAL[k].c}" title="Clic para ver solo estas" role="button" tabindex="0">
         <span class="lbl"><i class="fas ${CAL[k].i}" style="color:${CAL[k].c}"></i> ${k}</span>
-        <span class="val num">${nf(conteo[k] || 0)}</span><span class="pie">en ejecución · ${sub[k]}</span></div>`).join('');
+        <span class="val num">${nf(conteo[k] || 0)}</span><span class="pie">${diaPasado() ? 'terminaron' : 'en ejecución'} · ${sub[k]}</span></div>`).join('');
     el('kpis').querySelectorAll('.kpi.kc').forEach(t => t.addEventListener('click', () => {
       calSel = calSel === t.dataset.k ? '' : t.dataset.k; el('fCal').value = calSel; pintar();
     }));
     const a = el('alertaLineas');
-    if (frac > 1) {
+    if (diaPasado()) a.style.display = 'none';
+    else if (frac > 1) {
       a.className = 'alerta'; a.style.display = 'flex';
       el('alertaTexto').textContent = `Hay ${nf(lin)} líneas simultáneas en ejecución: se pasó del tope de ${nf(lim)}. Baja líneas o pausa las campañas en "Mover ya".`;
     } else if (frac >= 0.9) {
@@ -382,6 +414,7 @@
         <div><small>Su tipo</small><b class="num">${pct(q.referencia)}</b></div>
         <div class="dif num" style="color:${dif >= 0 ? 'var(--success-fg)' : 'var(--danger-fg)'};background:${dif >= 0 ? 'var(--success-bg)' : 'var(--danger-bg)'}">${dif >= 0 ? '▲' : '▼'} ${nf(Math.abs(dif) * 100, 1)} puntos ${dif >= 0 ? 'arriba' : 'abajo'}</div></div>`;
     } else if (q) met = `<div class="que">${esc(q.que_hacer)}</div>`;
+    else if (k === 'Esperando datos') met = `<div class="que">Marcando en EstaQ: el avance es en vivo. Contestación y positivos llegan con las llamadas a BigQuery (~30 min).</div>`;
     else met = `<div class="que">Sin llamadas ${diaTxt()} en BigQuery</div>`;
     return `<td class="col-cal" title="${esc(q ? q.que_hacer : `La campaña no tiene llamadas ${diaTxt()} en BigQuery (llegan ~30 min tarde).`)}">
       <span class="cal ${conf.fuerte ? '' : 'suave'}" style="--c:${conf.c}"><i class="fas ${conf.i}"></i>${esc(k)}</span>${met}</td>`;
@@ -405,6 +438,14 @@
         `Faltan ${nf(f.faltan)} (${duracion(f.minutos)})` + (f.lineas_necesarias ? ` · necesita ~${nf(f.lineas_necesarias)} líneas` : ''), 'var(--warning-fg)');
       default: return '';
     }
+  }
+  // Un día pasado no tiene pronóstico: se muestra de qué hora a qué hora marcó.
+  function horarioDia(c) {
+    const q = c.calificacion;
+    if (!q || !q.desde) return '';
+    return `<div class="fin" style="--c:var(--text-2)" title="Primera y última llamada del ${esc(fechaCorta(D.dia))} en BigQuery">
+      <span class="t"><i class="far fa-clock"></i> Marcó de ${esc(q.desde)} a ${esc(q.ultima || q.desde)}</span>
+      <span class="d">${nf(q.marcados)} registros marcados</span></div>`;
   }
 
   function fila(c) {
@@ -430,8 +471,10 @@
         <div class="sub num">${nf(h)} de ${nf(t)} registros${q.marcados ? ` · ${nf(q.marcados)} marcados ${diaTxt()}` : ''}</div>${marc}${resultados}</div>`; })()
       : (marc || resultados ? `<div class="avance">${marc}${resultados}</div>` : '<span class="sub">–</span>');
     const ag = agentesDe(c);
-    const agTxt = ag ? `<div class="ag num" title="Agentes que recibieron llamadas de esta campaña: últimos 30 min / en el día (BigQuery, aproximado)"><i class="fas fa-headset"></i><span><b>${nf(ag.agentes_30)}</b> ${ag.agentes_30 === 1 ? 'agente' : 'agentes'} últimos 30 min · ${nf(ag.agentes)} hoy</span></div>` : '';
-    const fin = finEstimado(c);
+    const agTxt = !ag ? '' : diaPasado()
+      ? `<div class="ag num" title="Agentes que recibieron llamadas de esta campaña ese día (BigQuery, aproximado)"><i class="fas fa-headset"></i><span><b>${nf(ag.agentes)}</b> ${ag.agentes === 1 ? 'agente' : 'agentes'} en el día</span></div>`
+      : `<div class="ag num" title="Agentes que recibieron llamadas de esta campaña: últimos 30 min / en el día (BigQuery, aproximado)"><i class="fas fa-headset"></i><span><b>${nf(ag.agentes_30)}</b> ${ag.agentes_30 === 1 ? 'agente' : 'agentes'} últimos 30 min · ${nf(ag.agentes)} hoy</span></div>`;
+    const fin = diaPasado() ? horarioDia(c) : finEstimado(c);
     const pronostico = fin || agTxt ? `<div class="pron">${fin}${agTxt}</div>` : '<span class="sub">–</span>';
     const pausar = c.acciones.pausa_titulo === 'Pausar';
     const colorEst = EST[c.estado] || '#98a3af';
@@ -446,7 +489,7 @@
           ${c.aplicativo ? '<span class="chip" style="--c:var(--primary-600)"><i class="fas fa-bolt"></i>Aplicativo</span>' : ''}</div></td>
       ${celdaCalificacion(c)}
       <td class="col-lin"><div class="lin ${c.lineas ? '' : 'cero'}"><div class="n"><b class="num">${nf(c.lineas)}</b><small>${c.lineas === 1 ? 'línea' : 'líneas'}</small></div>
-        ${c.acciones.subir || c.acciones.bajar ? `<div class="stepper">
+        ${!diaPasado() && (c.acciones.subir || c.acciones.bajar) ? `<div class="stepper">
           <button type="button" data-a="bajar" title="Bajar la cantidad indicada" ${c.acciones.bajar ? '' : 'disabled'}><i class="fas fa-minus"></i></button>
           <input type="number" min="1" max="${D.max_lineas_clic || 50}" value="1" class="cant num" title="Cuántas líneas subir o bajar">
           <button type="button" data-a="subir" title="Subir la cantidad indicada" ${c.acciones.subir ? '' : 'disabled'}><i class="fas fa-plus"></i></button></div>` : ''}</div></td>
@@ -477,7 +520,7 @@
     if (!filas.length) { lista.innerHTML = '<div class="vacio"><i class="fas fa-phone-slash"></i>No hay campañas con esos filtros.</div>'; return; }
     const th = (col, txt, ayuda) => `<th class="orden ${orden.col === col ? 'on' : ''}" data-orden="${col}" title="${ayuda}">${txt}<i class="fas ${orden.col !== col ? 'fa-sort' : orden.dir < 0 ? 'fa-sort-down' : 'fa-sort-up'}"></i></th>`;
     lista.innerHTML = `<table><thead><tr><th>Campaña</th><th>Cómo va vs su tipo</th>${th('lineas', 'Líneas', 'Ordenar por líneas')}
-      ${th('avance', 'Avance', 'Ordenar por avance de la base')}<th>Pronóstico</th><th>Acciones</th></tr></thead><tbody>${filas.map(fila).join('')}</tbody></table>`;
+      ${th('avance', 'Avance', 'Ordenar por avance de la base')}<th>${diaPasado() ? 'Cómo marcó' : 'Pronóstico'}</th><th>Acciones</th></tr></thead><tbody>${filas.map(fila).join('')}</tbody></table>`;
     lista.querySelectorAll('th[data-orden]').forEach(t => t.addEventListener('click', () => {
       const col = t.dataset.orden;
       // mayor primero → menor primero → orden normal
@@ -490,21 +533,43 @@
     });
   }
 
+  // Qué día(s) se están viendo, al lado de los filtros: lo que dicen las fechas y lo que muestra
+  // la tabla no se pueden confundir.
+  function textoFiltros(f) {
+    const d = f.desde, h = f.hasta || f.desde;
+    if (!d) return 'hoy (en vivo)';
+    return d === h ? `el ${fechaCorta(d)}` : `del ${fechaCorta(d)} al ${fechaCorta(h)}`;
+  }
+  let pedido = 0;   // solo se pinta la respuesta de la última búsqueda (EstaQ tarda; una vieja puede llegar después)
+  let enVuelo = 0;  // búsquedas sin respuesta: mientras haya una, el refresco de cada minuto no pide otra
   async function cargar(silencioso) {
     if (ocupado) return;
     const filtros = { desde: el('desde').value, hasta: el('hasta').value, estado: el('estado').value };
-    if (!silencioso) lista.innerHTML = '<div class="vacio"><i class="fas fa-spinner fa-spin"></i>Leyendo campañas de EstaQ y su calificación…</div>';
+    const mio = ++pedido, m = el('mostrando');
+    if (!silencioso) {
+      lista.innerHTML = `<div class="vacio"><i class="fas fa-spinner fa-spin"></i>Leyendo en EstaQ las campañas de ${esc(textoFiltros(filtros))} y su calificación…</div>`;
+      m.className = 'mostrando cargando';
+      m.innerHTML = `<i class="fas fa-spinner fa-spin"></i>Buscando ${esc(textoFiltros(filtros))}…`;
+    }
+    enVuelo++;
     try {
       const data = await leerJson(await fetch('/api/ivr/estaq/campanas?' + new URLSearchParams(filtros)));
       if (!data.success) throw new Error(data.message || 'No se pudo leer el listado de EstaQ');
-      if (ocupado) return;
+      if (ocupado || mio !== pedido) return;
       D = data; filtrosUsados = filtros;
+      m.className = 'mostrando';
+      m.innerHTML = `<i class="fas fa-eye"></i>Mostrando <b>${esc(textoFiltros(filtros))}</b>`;
       llenarSelects(); pintar();
       leerRitmo();
       leerResultados();
     } catch (err) {
+      if (mio !== pedido) return;
       if (silencioso) { showToast(err.message, 'danger'); return; }
+      m.className = 'mostrando';
+      m.innerHTML = `<i class="fas fa-triangle-exclamation"></i>No se pudo buscar ${esc(textoFiltros(filtros))}`;
       lista.innerHTML = `<div class="vacio"><i class="fas fa-plug-circle-xmark"></i>${esc(err.message)}</div>`;
+    } finally {
+      enVuelo--;
     }
   }
 
@@ -630,13 +695,40 @@
     accion(c, 'borrar', { confirmar_id: escrito.trim() });
   }
 
-  el('btnBuscar').addEventListener('click', () => cargar(false));
+  /* ---------- Hoy / Ayer ---------- */
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const ayerIso = () => { const d = new Date(); d.setDate(d.getDate() - 1); return iso(d); };
+  function marcarPreset() {
+    const d = el('desde').value, h = el('hasta').value || d, hoy = iso(new Date()), ayer = ayerIso();
+    el('presets').querySelectorAll('button').forEach(b => b.classList.toggle('on',
+      b.dataset.p === 'hoy' ? (!d || (d === hoy && h === hoy)) : (d === ayer && h === ayer)));
+  }
+  let esperaFiltros = null;
+  el('presets').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    // Hoy = sin fechas (lo que EstaQ muestra hoy, también las vigentes de varios días).
+    const f = b.dataset.p === 'ayer' ? ayerIso() : '';
+    el('desde').value = f; el('hasta').value = f;
+    clearTimeout(esperaFiltros);
+    marcarPreset(); cargar(false);
+  }));
+  // Cambiar una fecha o el estado busca solo (con una pausa, por si se cambian las dos fechas).
+  ['desde', 'hasta', 'estado'].forEach(id => el(id).addEventListener('change', () => {
+    const d = el('desde').value, h = el('hasta').value;
+    if (id === 'desde' && d && (!h || h < d)) el('hasta').value = d;
+    marcarPreset();
+    clearTimeout(esperaFiltros);
+    esperaFiltros = setTimeout(() => cargar(false), 1200);
+  }));
+
+  el('btnBuscar').addEventListener('click', () => { clearTimeout(esperaFiltros); cargar(false); });
   el('creador').addEventListener('change', pintar);
   el('fTipo').addEventListener('change', pintar);
   el('fCal').addEventListener('change', e => { calSel = e.target.value; pintar(); });
   el('texto').addEventListener('input', pintar);
+  marcarPreset();
   cargar(false);
-  setInterval(() => { if (!document.hidden) cargar(true); }, 60000);
+  // Un día pasado no cambia: solo hoy se relee EstaQ cada minuto.
+  setInterval(() => { if (!document.hidden && !diaPasado() && !enVuelo) cargar(true); }, 60000);
 })();
 </script>
 {% endblock %}
