@@ -1108,11 +1108,19 @@ def sql_filas_recaudo_mes() -> str:
     sin AMR, programa de rebancarización, acuerdos anulados ni borrados; más los
     pagos sin acuerdo. Validado 29/10/2026: del 1 al 28/10 la réplica da el mismo
     valor y fecha en 3.796 de 3.799 pago × producto. En el siguiente refresco de
-    reporteMes el corte avanza y la cifra es la del comité. Issue #87."""
+    reporteMes el corte avanza y la cifra es la del comité. Issue #87.
+    La fecha es la de aplicación cuando el pago está en Aplicaciones (30/10/2026)."""
     hab = "LOWER(entidades_habilitadas) = 'habilitado'"
     mes = "SUBSTR(CAST(DATE_TRUNC(CURRENT_DATE('America/Bogota'), MONTH) AS STRING), 1, 10)"
     corte = f"(SELECT MAX(LastModifiedDate_pago) FROM `{P}.Tablas_Reporteria.reporteMes`)"
+    # Fecha de aplicación: el equipo pasa a mano algunos pagos a otro día en
+    # ML_conjunto_datos.Aplicaciones (p. ej. pagado el 29/10, registrado el 30/10 → cuenta
+    # el 30). Es la regla de la foto diaria del Looker (resumen_embudo_historico). Solo
+    # dentro del mismo mes, para que un pago del 31 aplicado el 1 no salga del mes.
     return f"""
+  SELECT p.Contacto__c, p.Operado_Por__c,
+         IF(SUBSTR(a.Fecha_Aplicacion, 1, 7) = SUBSTR(p.Fecha, 1, 7), a.Fecha_Aplicacion, p.Fecha) Fecha, p.Valor
+  FROM (
   SELECT Contacto__c, Operado_Por__c, SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 10) Fecha, Valor_Pago_Producto Valor
   FROM `{P}.Tablas_Reporteria.reporteMes`
   WHERE {hab} AND Valor_Pago_Producto IS NOT NULL
@@ -1120,7 +1128,11 @@ def sql_filas_recaudo_mes() -> str:
   SELECT rm.Contacto__c, rm.Operado_Por__c, n.Fecha_Pago__c, n.Valor_Pago_Producto
   FROM ({_sql_pagos_mysql(mes, corte)}) n
   JOIN (SELECT Oportunidad_Producto__c, ANY_VALUE(Contacto__c) Contacto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
-        FROM `{P}.Tablas_Reporteria.reporteMes` WHERE {hab} GROUP BY 1) rm ON rm.Oportunidad_Producto__c = n.Oportunidad_Producto__c"""
+        FROM `{P}.Tablas_Reporteria.reporteMes` WHERE {hab} GROUP BY 1) rm ON rm.Oportunidad_Producto__c = n.Oportunidad_Producto__c
+  ) p
+  LEFT JOIN (SELECT CONTACTO, CAST(Fecha_Recaudo AS STRING) Fecha_Recaudo, CAST(MAX(Fecha_Aplicacion) AS STRING) Fecha_Aplicacion
+             FROM `{P}.ML_conjunto_datos.Aplicaciones` GROUP BY 1, 2) a
+    ON a.CONTACTO = p.Contacto__c AND a.Fecha_Recaudo = p.Fecha"""
 
 
 def _sql_pagos_mysql(desde: str, corte: str, con_hora=False) -> str:
