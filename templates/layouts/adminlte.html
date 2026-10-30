@@ -31,6 +31,16 @@
     </style>
     {% endif %}
     {% block extra_css %}{% endblock %}
+    <script src="{{ url_for('static', filename='omnic/pausa-refresco.js') }}"></script>
+    <style>
+        .pausa-refresco { position: fixed; right: 16px; bottom: 16px; z-index: 1080; display: flex; align-items: center; gap: 10px;
+                          max-width: calc(100vw - 32px); padding: 8px 10px 8px 14px; border-radius: var(--r-pill);
+                          background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-md);
+                          color: var(--text-2); font-size: var(--fs-sm); }
+        .pausa-refresco[hidden] { display: none; }
+        .pausa-refresco button { border: 0; border-radius: var(--r-pill); padding: 4px 12px; cursor: pointer;
+                                 background: var(--primary-600); color: var(--text-on-primary); font-size: var(--fs-sm); }
+    </style>
     <style>
         .sidebar-usuario { padding: 14px 20px; border-top: 1px solid rgba(255, 255, 255, 0.06);
                            display: flex; align-items: center; gap: 10px; color: #fff; font-size: .82rem; }
