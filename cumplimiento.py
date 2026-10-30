@@ -123,6 +123,37 @@ def leer(client, mes: str, hoy: date, refrescar=False) -> dict:
     return datos
 
 
+def recaudo_hoy(client, hoy: date, refrescar=False) -> dict:
+    """Recaudo de hoy por operador con la misma fuente del Inicio
+    (contacto.inicio_comite: reporteMes + pagos de MySql que aún no trae, casi en
+    vivo) → {OPERADOR en mayúsculas: [operador, valor]}. _Total solo se recalcula
+    cada hora y no se hablaba con el Inicio; solo se cambia el recaudo de HOY."""
+    from contacto import inicio_comite
+    salida = {}
+    for f in inicio_comite(client, hoy, refrescar)["recaudo"].get(hoy.strftime("%Y-%m"), []):
+        if f["f"] == hoy.isoformat() and f["n"]:
+            x = salida.setdefault((f["o"] or "").upper(), [f["o"] or "", 0])
+            x[1] += f["n"]
+    return salida
+
+
+def _con_recaudo_hoy(dias: list, rec_hoy: dict, hoy_iso: str, cat: dict) -> list:
+    """Filas de sql_dias con el recaudo de hoy reemplazado por el del Inicio; un
+    operador que _Total aún no trae hoy entra con meta 0 y su categoría de otros días."""
+    salida, puestos = [], set()
+    for f in dias:
+        if f["f"] == hoy_iso:
+            o = (f["o"] or "").upper()
+            f = {**f, "rec": rec_hoy[o][1] if o in rec_hoy and o not in puestos else 0}
+            puestos.add(o)
+        salida.append(f)
+    for o, (nombre, n) in rec_hoy.items():
+        if o not in puestos:
+            salida.append({"f": hoy_iso, "cat": cat.get(o, ""), "o": nombre, "meta": 0, "rec": n,
+                           "meta_trx": 0, "trx": 0, "meta_ticket": None})
+    return salida
+
+
 def meses_disponibles(hoy: date) -> list:
     meses, m = [], hoy.strftime("%Y-%m")
     while m >= PRIMER_MES:
@@ -169,9 +200,10 @@ def _indicadores(filas, metas, corte, antier, hoy_iso, ayer_iso):
     }
 
 
-def calcular(datos: dict, mes: str, hoy: date) -> dict:
+def calcular(datos: dict, mes: str, hoy: date, rec_hoy: dict | None = None) -> dict:
     """Todo lo que muestra la página para el mes: total, bloques con sus
-    operadores, día a día (total y por bloque) y transacciones de RBK."""
+    operadores, día a día (total y por bloque) y transacciones de RBK.
+    rec_hoy (recaudo_hoy) reemplaza el recaudo de hoy del mes en curso."""
     from contacto import dias_habiles, fin_mes
     en_curso = mes == hoy.strftime("%Y-%m")
     fin = fin_mes(mes)
@@ -184,7 +216,10 @@ def calcular(datos: dict, mes: str, hoy: date) -> dict:
     for f in datos["dias"]:
         if f["cat"]:
             cat[(f["o"] or "").upper()] = f["cat"]
-    dias = [{**f, "b": bloque(f["o"], f["cat"])} for f in datos["dias"]]
+    filas_dias = datos["dias"]
+    if en_curso and rec_hoy is not None:
+        filas_dias = _con_recaudo_hoy(filas_dias, rec_hoy, hoy_iso, cat)
+    dias = [{**f, "b": bloque(f["o"], f["cat"])} for f in filas_dias]
     metas = [{**m, "b": bloque(m["o"], cat.get((m["o"] or "").upper(), ""))} for m in datos["metas"]]
 
     def ind(pred_d, pred_m):

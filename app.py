@@ -9313,8 +9313,16 @@ def cumplimiento_datos():
     if mes not in meses:
         return jsonify({"error": f"Mes no disponible: {mes}"}), 400
     try:
-        datos = _cu.leer(get_bigquery_client(), mes, hoy, request.args.get("refrescar") == "1")
-        salida = _cu.calcular(datos, mes, hoy)
+        client, refrescar = get_bigquery_client(), request.args.get("refrescar") == "1"
+        datos = _cu.leer(client, mes, hoy, refrescar)
+        # Recaudo de hoy = el del Inicio (casi en vivo); el resto sigue siendo el del comité.
+        rec_hoy = None
+        if mes == hoy.strftime("%Y-%m"):
+            try:
+                rec_hoy = _cu.recaudo_hoy(client, hoy, refrescar)
+            except Exception:
+                logger.exception("Cumplimiento: no se pudo leer el recaudo de hoy del Inicio")
+        salida = _cu.calcular(datos, mes, hoy, rec_hoy)
     except Exception as e:
         logger.exception("Error leyendo Cumplimiento")
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
