@@ -9307,6 +9307,15 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
         nc = _ciclo_no_contactados(hoy, refrescar)
         tarde = _ci.proponer_tarde(filas, hoy, ajustes, {a: len(v) for a, v in nc.items()}, tablero)
+        # Para el filtro de Etapa: los bloques de la mañana (positivos, no contactados) con las etapas
+        # reales de sus clientes; si no, una tarde hecha solo de ellos no sale al filtrar «Venta».
+        for p in tarde:
+            reales = {e for e in p["etapas"] if e not in _ci.BLOQUES}
+            if "nc_manana" in p["etapas"]:
+                reales |= {c["etapa"] for c in nc.get(p["archivo"], [])}
+            if "pos_manana" in p["etapas"]:
+                reales |= {f["etapa"] for f in filas if f["archivo"] == p["archivo"] and f.get("pos_manana")}
+            p["etapas_filtro"] = sorted(reales)
     aprobadas = {t["propuesta_id"]: t for t in abiertas if t["fecha_envio"] in (envio.isoformat(), hoy.isoformat())}
     for p in props + tarde:
         t = aprobadas.get(p["id"])

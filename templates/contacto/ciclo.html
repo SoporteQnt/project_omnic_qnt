@@ -423,7 +423,7 @@ function pintar() {
   // ── Aprobar: solo lo que está por aprobar, con filtros de varias opciones.
   const porDecidir = todasProps().filter(p => p.estado === 'Por aprobar');
   const lista = porDecidir.filter(p => pasa('op', p.archivo) && pasa('dia', p.fecha) && pasa('franja', p.franja) && pasa('canal', p.canal)
-    && pasa('etapa', p.etapas) && pasa('prio', String(p.prioridad || 3)))
+    && pasa('etapa', p.etapas_filtro || p.etapas) && pasa('prio', String(p.prioridad || 3)))
     .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0) || (a.prioridad || 3) - (b.prioridad || 3));
   const chipF = (campo, v, txt) => `<button class="chip" data-fc="${campo}" data-v="${esc(v)}" aria-pressed="${fs[campo].has(v)}">${esc(txt)}</button>`;
   const filaF = (campo, titulo, ops) => `<div class="chips"><span class="t">${titulo}</span><button class="chip" data-fc="${campo}" data-v="" aria-pressed="${!fs[campo].size}">Todas</button>${ops.map(([v, x]) => chipF(campo, v, x)).join('')}</div>`;
