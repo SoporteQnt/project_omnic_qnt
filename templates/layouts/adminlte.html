@@ -65,12 +65,12 @@
    queda fuera del menú hasta retomarlo en Robot. #}
 {% set menu = [
     {'id': 'contacto', 'titulo': 'Performance', 'icono': 'fa-chart-column', 'items': [
-        {'sec': '', 'url': '/agentes', 'texto': 'Agentes', 'icono': 'fa-headset', 'activo': ep == 'agentes_pagina'},
         {'sec': '', 'url': '/contacto/clientes', 'texto': 'Cartera', 'icono': 'fa-users', 'activo': ep == 'contacto_clientes_pagina'},
-        {'sec': '', 'url': '/acuerdos', 'texto': 'Acuerdos', 'icono': 'fa-handshake', 'activo': ep == 'acuerdos_pagina'},
         {'sec': '', 'url': '/cumplimiento', 'texto': 'Cumplimiento', 'icono': 'fa-bullseye', 'activo': ep == 'cumplimiento_pagina'},
+        {'sec': '', 'url': '/agentes', 'texto': 'Agentes', 'icono': 'fa-headset', 'activo': ep == 'agentes_pagina'},
         {'sec': 'Planeación', 'url': '/ciclo', 'texto': 'Ciclo de clientes', 'icono': 'fa-arrows-spin', 'activo': ep == 'ciclo_pagina'},
         {'sec': 'Planeación', 'url': '/estrategias', 'texto': 'Estrategias', 'icono': 'fa-chess', 'activo': ep == 'estrategias_pagina'},
+        {'sec': 'Planeación', 'url': '/acuerdos', 'texto': 'Acuerdos', 'icono': 'fa-handshake', 'activo': ep == 'acuerdos_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/diario', 'texto': 'Diario', 'icono': 'fa-sun', 'activo': ep == 'contacto_diario_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/graficas', 'texto': 'Gráficas', 'icono': 'fa-chart-line', 'activo': ep == 'contacto_graficas_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/alertas', 'texto': 'Alertas', 'icono': 'fa-bell', 'activo': ep == 'contacto_alertas_pagina'},
