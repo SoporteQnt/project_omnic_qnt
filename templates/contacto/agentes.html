@@ -141,7 +141,10 @@
 .ct .eq-tabla td.sem-crit { background: color-mix(in srgb, var(--danger-fg) 14%, transparent); }
 .ct .eq-tabla tr.fuera td { color: var(--text-3); }
 .ct .ag2-apoyo { color: var(--text-3); }
-.ct .eq-tabla thead th { z-index: 2; box-shadow: inset 0 -1px 0 var(--line); }
+/* Títulos de "Por equipo" pegados arriba de la pantalla (bajo la barra superior) al bajar con la
+   página: sin contenedor con desplazamiento propio, que anulaba el sticky (29/10/2026). */
+.ct .eq-wrap { overflow: visible; }
+.ct .eq-tabla thead th { position: sticky; top: var(--topbar-h); z-index: 5; box-shadow: inset 0 -1px 0 var(--line); }
 .ct .eq-tabla tr.eq-fila { cursor: pointer; }
 .ct .eq-tabla tr.eq-fila.abierto td { background: var(--primary-50); font-weight: 600; }
 .ct .eq-tabla .eq-flecha { width: 14px; margin-right: 6px; color: var(--text-3); font-size: 11px; }
@@ -644,7 +647,7 @@ function tablaEquipos() {
   }).join('');
   return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-users-cog"></i> Por equipo</h3>
       <span class="note">Analítica entrega el contacto; el asesor lo convierte en acuerdo y recaudo. Tiempos = promedio por asesor${periodo === 'hoy' ? '' : ' y día'}, como la tabla que envía la operación. Equipo = campaña de EstaQ donde más estuvo en la mañana. Del % efectividad más bajo (arriba, donde concentrarse) al más alto. Clic en un equipo para ver sus asesores (comparados con su equipo).</span></div>
-    <div class="tbl-wrap alto" id="eq-wrap" style="max-height:70vh"><table class="op-tabla eq-tabla"><thead><tr><th class="izq">Equipo</th><th title="Trabajaron en el periodo; hoy, cuántos están conectados ahora en EstaQ">Asesores</th>
+    <div class="eq-wrap"><table class="op-tabla eq-tabla"><thead><tr><th class="izq">Equipo</th><th title="Trabajaron en el periodo; hoy, cuántos están conectados ahora en EstaQ">Asesores</th>
       <th class="eq-efect" title="Acuerdos ÷ contactos: cuánto del contacto que entrega Analítica convierte el equipo en acuerdo">% efectividad</th>
       <th title="Clientes contactados (agente × cliente × día)">Contactos</th>
       <th title="Acuerdos con las reglas del comité">Acuerdos</th>
@@ -1219,15 +1222,12 @@ function activarEnVivo(raiz) {
 // ------------------------------------------------------------------ pintar
 
 function pintar() {
-  // "Por equipo" tiene su propio desplazamiento (títulos fijos): se conserva al repintar cada 2 min.
-  const eqY = $('eq-wrap') ? $('eq-wrap').scrollTop : 0;
   $('app').innerHTML = `<div class="page">${kpis()}<div id="sec-vivo">${enVivo()}</div><div id="sec-hallazgos">${panelHallazgos()}</div>${tablaEquipos()}${panelHoras()}
     <div id="sec-agentes">${tablaAgentes()}${tablasEstaq()}</div></div>`;
   recordarDesplegables($('app'));
   activarEnVivo($('sec-vivo'));
   document.querySelectorAll('.al-item[data-agente], .al-persona-cab[data-agente]').forEach(el => el.addEventListener('click', () => irAgente(el.dataset.agente)));
   dibujarHoras();
-  if ($('eq-wrap')) $('eq-wrap').scrollTop = eqY;
   document.querySelectorAll('tr.eq-fila').forEach(tr => tr.addEventListener('click', () => {
     const eq = tr.dataset.eq;
     if (eqAbiertos.has(eq)) eqAbiertos.delete(eq); else eqAbiertos.add(eq);
