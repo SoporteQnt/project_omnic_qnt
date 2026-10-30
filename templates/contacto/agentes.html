@@ -179,6 +179,9 @@
 .ct .al-persona-cab .n { font-size: .74rem; color: var(--text-2); white-space: nowrap; }
 .ct .al-persona-cab:hover b { text-decoration: underline; }
 .ct .al-persona .al-item { border-top: 0; padding: 5px 0 5px 20px; }
+.ct .al-nota { margin: 8px 0 4px; }
+.ct .al-buenos { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--n-200); }
+.ct .al-buenos-tit { font-size: .8rem; font-weight: 600; color: var(--success-fg); margin-bottom: 2px; }
 .ct .al-persona .al-item .q { font-weight: 500; }
 .ct .al-persona .al-item .q::first-letter { text-transform: uppercase; }
 .ct .nivel { display: inline-block; margin-top: 3px; font-size: 11px; font-weight: 700; border-radius: 99px; padding: 1px 9px; }
@@ -783,12 +786,24 @@ function desplegableAlertas() {
   lista.forEach(a => { if (!porPersona.has(a.agente)) porPersona.set(a.agente, []); porPersona.get(a.agente).push(a); });
   const personas = [...porPersona].sort(([, x], [, y]) =>
     y.filter(a => a.nivel === 'crit').length - x.filter(a => a.nivel === 'crit').length || y.length - x.length);
+  // Quien rinde por encima de lo que su base daba (agentes_esperado: significativo y constante).
+  const buenos = D.alertas.filter(a => a.nivel === 'good' && (!grupo || a.seccion === grupo) && (!ver || ver.has(a.agente)));
   return `<details class="desp alerta" data-k="h-alertas"><summary><div class="ico"><i class="fas fa-bell"></i></div>
       <div><div class="tit">Alertas${grupo ? ' · ' + esc(grupo) : ''}</div>
       <div class="sub">${nf(lista.length)} alertas (${nf(crit)} críticas · ${nf(lista.length - crit)} de atención) · clic para ver</div></div>
       <div class="total"><b>${nf(personas.length)}</b><small>personas</small></div>
       <i class="fas fa-chevron-down flecha"></i></summary>
-    <div class="al-lista">${personas.map(([n, ls]) => alertasDePersona(n, ls)).join('') || `<p class="note" style="margin:10px 0">${ver ? 'Sin alertas para las personas del filtro.' : 'Sin alertas por ahora.'}</p>`}</div></details>`;
+    <div class="al-lista">${notaEsperado()}${personas.map(([n, ls]) => alertasDePersona(n, ls)).join('') || `<p class="note" style="margin:10px 0">${ver ? 'Sin alertas para las personas del filtro.' : 'Sin alertas por ahora.'}</p>`}
+    ${buenos.length ? `<div class="al-buenos"><div class="al-buenos-tit">Por encima de lo que su base daba (${nf(buenos.length)})</div>${buenos.map(a => alertaItem(a)).join('')}</div>` : ''}</div></details>`;
+}
+
+// Las alertas del embudo comparan a cada agente con lo que sus clientes daban (los demás agentes con
+// clientes iguales) en una ventana fija: no cambian con el filtro de fechas.
+function notaEsperado() {
+  const e = D.esperado, f = s => s.split('-').reverse().slice(0, 2).join('/');
+  if (!e) return '<p class="note al-nota">Calculando la comparación de cada agente frente a su base (tarda un par de minutos; recargue después).</p>';
+  return `<p class="note al-nota">Llamadas, contactos y registro: predictivo del ${f(e.corta[0])} al ${f(e.corta[1])}; acuerdos del ${f(e.larga[0])} al ${f(e.larga[1])}.
+    Cada agente frente a lo que logran los demás con clientes como los suyos (localización, teléfono, franja, saldo, intentos); solo sale cuando la diferencia es segura y se repite semana a semana. No cambia con el filtro de fechas.${e.anterior ? ` Calculado el ${esc(e.calculado)}; el de hoy se está calculando.` : ''}</p>`;
 }
 
 // ------------------------------------------------------------------ agentes

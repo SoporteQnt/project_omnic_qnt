@@ -54,6 +54,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
+import agentes_esperado as esp
 import contacto as ct
 import estaq_agentes as ea
 
@@ -1079,44 +1080,23 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
     ocup_op = {g: x / t for g, (x, t) in ocup_op.items() if t}
     min_turno = MIN_TURNO_HORAS[periodo] * 3600
 
+    # Embudo frente a lo que su base daba (agentes_esperado, jtortiz 30/10/2026): reemplaza a "cierra
+    # pocas ventas" y "contacta pocos clientes por hora" (contra el mejor en bruto), "casi no deja
+    # clientes como contactados" (contra la mediana) y "no registra todas sus llamadas". Ventana fija
+    # (4 semanas; acuerdos 3 meses), no la del filtro: un día no alcanza para separar mérito de suerte.
+    esperado = datos.get("esperado")
+    evaluados = esp.evaluar(esperado["filas"]) if esperado else {}
     for a in lista:
         if a["automatico"]:
             continue
-        m = mejores.get(a["grupo"], {})
         e = a["estaq"]
-        f = a["vs_mejor"]["ventas_contacto"]
-        if f is not None and f < NIVEL_CRITICO:
-            mv = m["ventas_contacto"]
-            alerta(a, "crit", "cierra pocas ventas",
-                   f"De cada 100 clientes que contacta, {num(a['ventas_contacto'] * 100)} terminan en acuerdo; "
-                   f"{mv['nombre']} logra {num(mv['valor'] * 100)} en {a['grupo']}.",
-                   f"Escuchar llamadas de {mv['nombre']} y repasar con el agente el ofrecimiento y el cierre.")
-        f = a["vs_mejor"]["contactos_hora"]
-        if f is not None and f < NIVEL_CRITICO:
-            mc = m["contactos_hora"]
-            reparto_ok = (e and e["turno_seg"] >= min_turno and (e["pct_pausas"] or 0) <= 1
-                          and (e["pct_muerto"] or 0) <= 1)
-            qh = (f"Ver en qué se va el turno: {_pct(e['pct_muerto'])} sin actividad y {_pct(e['pct_pausas'])} en pausa."
-                  if reparto_ok else "Revisar pausas y tiempos entre llamadas.")
-            alerta(a, "crit", "contacta pocos clientes por hora",
-                   f"{num(a['contactos_hora'])} contactos por hora activa; {mc['nombre']} hace {num(mc['valor'])} "
-                   f"en {a['grupo']}.", qh)
+        for x in esp.alertas(evaluados.get(a["clave"]) or {}):
+            alerta(a, x["nivel"], x["titulo"], x["detalle"], x["que_hacer"])
         if a["atendidas"] >= MIN_ATENDIDAS and (a["pct_cortas"] or 0) > FRACCION_CORTAS:
             alerta(a, "warn", "cuelga muchas llamadas muy cortas",
                    f"{a['cortas']} de {a['atendidas']} llamadas del marcador duraron menos de {SEG_LLAMADA_CORTA} "
                    f"segundos y las colgó el agente.",
                    "Revisar si cuelga buzones o ruido (está bien) o si corta a clientes (retroalimentar).")
-        med = medianas.get(a["grupo"])
-        if a["atendidas"] >= MIN_ATENDIDAS and med and a["registro"] < med * NIVEL_CRITICO:
-            alerta(a, "crit", "casi no deja clientes como contactados",
-                   f"De {a['atendidas']} llamadas atendidas solo {a['contactos']} quedaron como \"Cliente "
-                   f"contactado\" ({num(a['registro'] * 100)}%); en {a['grupo']} la mitad de los agentes registra "
-                   f"{num(med * 100)}% o más.",
-                   "Revisar si marca NO CONTESTA cuando sí habló con el titular.")
-        if a["atendidas"] >= MIN_ATENDIDAS and a["gestiones"] < a["atendidas"] * FRACCION_GESTIONES:
-            alerta(a, "warn", "no registra todas sus llamadas",
-                   f"Atendió {a['atendidas']} llamadas del marcador y dejó {a['gestiones']} gestiones en SalesForce.",
-                   "Recordar registrar una gestión por cada llamada atendida.")
         if hoy_en_curso and a["min_sin_actividad"] is not None and a["min_sin_actividad"] > MINUTOS_INACTIVO \
                 and a["gestiones"] + a["atendidas"] >= 10:
             alerta(a, "warn", f"sin actividad hace {a['min_sin_actividad']} min",
@@ -1138,13 +1118,6 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
                 alerta(a, "warn", "pausas largas",
                        f"{_hms(e['pausas_seg'])} en pausa ({_pct(e['pct_pausas'])} del turno).",
                        "Revisar los tipos de pausa en EstaQ › Informe de Pausas.")
-    for g, m in mejores.items():
-        if "ventas_contacto" in m:
-            mv = m["ventas_contacto"]
-            alertas.append({"nivel": "good", "seccion": g, "agente": mv["nombre"],
-                            "titulo": f"{mv['nombre']}: el que más cierra en {g}",
-                            "detalle": f"{num(mv['valor'] * 100)} ventas por cada 100 clientes contactados.",
-                            "que_hacer": "Usar sus llamadas como ejemplo para el resto de la operación."})
 
     # 4. Resumen por operación (por la operación del cliente; un agente cuenta
     # en cada operación que trabajó) y total general.
@@ -1259,6 +1232,7 @@ def analizar(datos: dict, periodo: str, ahora: datetime) -> dict:
                                       "Sin cruzar": sin_cruce}, alertas, hall, periodo),
         "automaticos": automaticos,
         "frescura": {{"g": "gestiones", "m": "marcador"}[f]: t.strftime("%Y-%m-%d %H:%M") for f, t in fresca.items()}, "sin_asignar": sin_asignar, "medianas_registro": medianas, "alertas": alertas, "horas": horas,
+        "esperado": ({k: esperado.get(k) for k in ("calculado", "corta", "larga", "anterior")} if esperado else None),
         "reglas": {"minimos": {ind: {"campo": c, "valor": v} for ind, (c, v) in minimos.items()}, "nivel_bueno": NIVEL_BUENO,
                    "nivel_critico": NIVEL_CRITICO, "seg_corta": SEG_LLAMADA_CORTA, "fraccion_cortas": FRACCION_CORTAS,
                    "fraccion_gestiones": FRACCION_GESTIONES,
@@ -1482,7 +1456,9 @@ def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) ->
         campanas.update({a["usuario"]: a["campana"] for a in en_vivo["agentes"] if a.get("campana")})
     principal, minutos = ea.campanas_principales(desde, hasta_excl)
     campanas.update(principal)
-    d = analizar({**leidos, "campanas": campanas, "campanas_minutos": minutos}, clase, ahora)
+    # Embudo frente a su base: se calcula una vez al día por detrás (agentes_esperado.obtener no espera).
+    d = analizar({**leidos, "campanas": campanas, "campanas_minutos": minutos,
+                  "esperado": esp.obtener(client, hoy)}, clase, ahora)
     d["desde"], d["hasta"] = desde.isoformat(), (hasta_excl - timedelta(days=1)).isoformat()
     d["en_vivo"] = en_vivo
     pausas = ea.pausas_rango(desde, hasta_excl)
