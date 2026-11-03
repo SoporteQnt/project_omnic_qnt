@@ -65,6 +65,7 @@
       <div class="form-group"><label for="amHoraComite">Comité (tu correo)</label><input type="time" id="amHoraComite" class="form-control"></div>
       <div class="form-group"><label for="amMaxAjustes">Ajustes por hora</label><input type="number" min="0" max="100" id="amMaxAjustes" class="form-control" style="width:90px"></div>
       <div class="form-group"><label for="amMaxRellenos">Rellenos por operación al día</label><input type="number" min="0" max="5" id="amMaxRellenos" class="form-control" style="width:90px"></div>
+      <div class="form-group"><label for="amMeta">Meta de contacto del mes</label><input type="number" min="0" step="100" id="amMeta" class="form-control" style="width:120px"></div>
     </div>
     <div class="am-fila mt-3">
       <div class="form-group">
@@ -196,6 +197,7 @@
     $('amHoraComite').value = c.hora_comite;
     $('amMaxAjustes').value = c.max_ajustes_hora;
     $('amMaxRellenos').value = c.max_rellenos_dia;
+    $('amMeta').value = c.meta_contacto;
     $('amModelo').checked = c.modelo_contacto;
     const m = datos.modelo;
     $('amModeloEstado').textContent = !m.entrenado ? 'Sin modelo entrenado: corre «python modelo_contacto.py entrenar …» en esta copia.'
@@ -255,6 +257,7 @@
     return {activo: $('amActivo').checked, modo: $('amModo').value, hora_plan: $('amHoraPlan').value,
             hora_tarde: $('amHoraTarde').value, hora_comite: $('amHoraComite').value,
             max_ajustes_hora: Number($('amMaxAjustes').value), max_rellenos_dia: Number($('amMaxRellenos').value),
+            meta_contacto: Number($('amMeta').value),
             modelo_contacto: $('amModelo').checked,
             correo_equipo: lista($('amCorreoEquipo').value), correo_comite: lista($('amCorreoComite').value), operaciones};
   }
@@ -343,7 +346,7 @@
   const MIN_DIAS_PROYECCION = 6;   // con menos días hábiles con dato, la proyección de Diario no sirve
   const NOMBRE_MES = m => new Date(m + '-15').toLocaleDateString('es-CO', {month: 'long'});
   function pintarSuma(d, actual, anterior) {
-    const s = d.suma, p = d.punto;
+    const s = d.suma, p = d.punto, meta = d.meta;
     if (!s) { $('amSuma').innerHTML = '<span class="am-nota">Aún no hay punto de partida fijado: abre el detalle y usa «Volver a fijar el punto de partida».</span>'; return; }
     const ca = actual && actual.cierre, cp = anterior && anterior.cierre;
     const dias = ca ? ca.dias.filter(x => !x.proyectado).length : 0;
@@ -367,6 +370,15 @@
           y ordenar con el modelo (+${num(Math.round(s.ordenar_mes))})</span></div>
       <div class="t fin"><span class="l">Contacto estimado con el agente</span><b>${base != null ? num(base + suma) : '—'}</b>
         <span class="l">${base ? `+${pc(suma / base, 1)}` : ''}</span></div>
+      ${meta && base != null ? (() => {
+        const falta = meta - base - suma;
+        if (falta <= 0) return `<div class="t fin"><span class="l">Meta del mes</span><b>${num(meta)}</b><span class="l">con el agente se alcanza</span></div>`;
+        const rinde = p.total.marcados ? p.total.primer_contacto_mes / p.total.marcados : 0;
+        const marc = rinde ? Math.round(falta / rinde) : null;
+        return `<div class="t" style="border-left:4px solid var(--danger-fg)"><span class="l">Meta del mes ${num(meta)} · aún faltan</span><b>${num(Math.round(falta))}</b>
+          <span class="l">el agente cubre el ${pc(suma / (meta - base), 0)} de lo que falta${marc ? `. Con lo que rinde hoy cada cliente marcado de Analítica
+          (${pc(rinde, 1)} es primer contacto del mes) harían falta ~${num(marc)} marcados más en el mes (~${num(Math.round(marc / s.habiles_mes))} por día hábil)` : ''}</span></div>`;
+      })() : ''}
       <div class="am-nota" style="grid-column:1/-1">Hoy los predictivos de Analítica traen ${parte != null ? `el <b>${pc(parte, 0)}</b> del` : 'parte del'} contacto del mes.
         La suma es una estimación con lo que pasó del ${esc(p.desde)} al ${esc(p.hasta)}, si el agente corre todo el mes (${s.habiles_mes} días hábiles); la real se ve al compararlo.</div>`;
   }

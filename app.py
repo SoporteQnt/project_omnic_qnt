@@ -10690,7 +10690,7 @@ def agente_marcador_guardar():
     actual = dict(config.get("agente_marcador") or {})
     for clave in ("activo", "modo", "hora_plan", "hora_tarde", "hora_comite", "horas_vigia", "minuto_vigia",
                   "max_ajustes_hora", "max_rellenos_dia", "correo_equipo", "correo_comite", "operaciones",
-                  "modelo_contacto"):
+                  "modelo_contacto", "meta_contacto"):
         if clave in datos:
             actual[clave] = datos[clave]
     limpio = _am.leer_config({**config, "agente_marcador": actual})
@@ -10746,7 +10746,7 @@ def _agente_linea_base_json():
         habiles = sum(1 for i in range((fin - uno).days) if _ci.dia_habil(uno + timedelta(days=i)))
         suma = {**suma, "habiles_mes": habiles, "mes": uno.strftime("%Y-%m"),
                 **{f"{k}_mes": suma[f"{k}_dia"] * habiles for k in ("total", "min", "max", "rellenos", "ordenar")}}
-    return {"punto": punto, "reciente": reciente, "suma": suma,
+    return {"punto": punto, "reciente": reciente, "suma": suma, "meta": _agente_cfg()["meta_contacto"],
             "comparacion": _lb.comparar(reciente, punto) if punto and reciente else None}
 
 
