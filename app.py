@@ -10750,6 +10750,28 @@ def _agente_linea_base_json():
             "comparacion": _lb.comparar(reciente, punto) if punto and reciente else None}
 
 
+@app.route("/api/agente-marcador/contacto-mes")
+def agente_marcador_contacto_mes():
+    """Contacto del mes como Performance › Diario (_contacto_diario → cierre, la misma función y su caché):
+    lo que lleva el mes, su proyección y los días hábiles con dato, y cómo cerró el mes anterior. Lo arma
+    el servidor (antes eran dos consultas del navegador a /api/contacto/diario y, si una fallaba, la página
+    quedaba en «—»)."""
+    import contacto as _ct
+    ahora = datetime.now(COLOMBIA_TZ)
+    mes = _ct.mes_de(ahora.date())
+    try:
+        client = get_bigquery_client()
+        actual = _contacto_diario(client, mes, "", "", ahora)["cierre"]
+        previo = _ct.mes_anterior(mes)
+        anterior = _contacto_diario(client, previo, "", "", ahora)["cierre"]
+    except Exception as e:
+        logger.exception("Agente del marcador: no se pudo leer el contacto del mes")
+        return jsonify({"error": f"No se pudo leer el contacto del mes de Diario: {e}"}), 500
+    return jsonify({"mes": mes, "lleva": actual["contactos_actual"], "proyeccion": actual["contactos_proyeccion"],
+                    "dias": sum(1 for d in actual["dias"] if not d.get("proyectado")),
+                    "mes_anterior": previo, "cierre_anterior": anterior["contactos_actual"]})
+
+
 @app.route("/api/agente-marcador/linea-base", methods=["GET", "POST"])
 def agente_marcador_linea_base():
     """Punto de partida (paso 2 del recorrido): contactados por día de los predictivos de Analítica
