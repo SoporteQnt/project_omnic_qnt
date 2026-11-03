@@ -62,6 +62,15 @@
       <div class="form-group"><label for="amMaxRellenos">Rellenos por operación al día</label><input type="number" min="0" max="5" id="amMaxRellenos" class="form-control" style="width:90px"></div>
     </div>
     <div class="am-fila mt-3">
+      <div class="form-group">
+        <div class="custom-control custom-switch">
+          <input type="checkbox" class="custom-control-input" id="amModelo">
+          <label class="custom-control-label" for="amModelo">Usar el modelo de contacto (ordena cada base y da los contactos esperados del comité)</label>
+        </div>
+        <div class="am-nota" id="amModeloEstado"></div>
+      </div>
+    </div>
+    <div class="am-fila mt-3">
       <div class="form-group" style="flex:1;min-width:260px">
         <label for="amCorreoEquipo">Correo del equipo (bases ajustadas). Vacío = líderes de cada operación</label>
         <input type="text" id="amCorreoEquipo" class="form-control" placeholder="correo1@qnt.com.co, correo2@qnt.com.co">
@@ -162,6 +171,13 @@
     $('amHoraComite').value = c.hora_comite;
     $('amMaxAjustes').value = c.max_ajustes_hora;
     $('amMaxRellenos').value = c.max_rellenos_dia;
+    $('amModelo').checked = c.modelo_contacto;
+    const m = datos.modelo;
+    $('amModeloEstado').textContent = !m.entrenado ? 'Sin modelo entrenado: corre «python modelo_contacto.py entrenar …» en esta copia.'
+      : `Entrenado ${m.generado} con ${m.desde} a ${m.hasta} (${m.elegido}). En la prueba: AUC ${(m.auc || 0).toFixed(3)} vs regla del Ciclo `
+        + `${(m.auc_regla || 0).toFixed(3)}; el 10 % mejor contacta ${(m.lift || 0).toFixed(2)} × el promedio. `
+        + (m.gana ? 'Ganó: se puede encender.' : 'No ganó claramente: mejor dejarlo apagado.');
+    $('amModelo').disabled = !m.entrenado;
     $('amCorreoEquipo').value = c.correo_equipo.join(', ');
     $('amCorreoComite').value = c.correo_comite.join(', ');
     pintarOps();
@@ -214,12 +230,15 @@
     return {activo: $('amActivo').checked, modo: $('amModo').value, hora_plan: $('amHoraPlan').value,
             hora_tarde: $('amHoraTarde').value, hora_comite: $('amHoraComite').value,
             max_ajustes_hora: Number($('amMaxAjustes').value), max_rellenos_dia: Number($('amMaxRellenos').value),
+            modelo_contacto: $('amModelo').checked,
             correo_equipo: lista($('amCorreoEquipo').value), correo_comite: lista($('amCorreoComite').value), operaciones};
   }
 
   $('amGuardar').addEventListener('click', async () => {
     const cuerpo = leerFormulario();
     if (cuerpo.modo === 'cargar' && cuerpo.activo && !confirm('El agente va a cargar y mover líneas en EstaQ por su cuenta. ¿Seguro?')) return;
+    if (cuerpo.modelo_contacto && !datos.config.modelo_contacto && !datos.modelo.gana
+        && !confirm('El modelo no ganó claramente en la prueba. ¿Encenderlo de todas formas?')) return;
     const r = await fetch('/api/agente-marcador/config', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(cuerpo)});
     const d = await r.json();
     if (!r.ok) return aviso(d.error || 'No se pudo guardar.', true);

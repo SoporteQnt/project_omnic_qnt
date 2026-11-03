@@ -1,4 +1,7 @@
 venv/
+
+# Modelo de contacto entrenado y su reporte (modelo_contacto.py): se entrenan en cada copia
+modelos/
 __pycache__/
 *.pyc
 
