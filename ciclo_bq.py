@@ -279,7 +279,10 @@ clis AS (SELECT DISTINCT cli FROM tc),
 mar AS (   -- Campanas_Marcador a veces repite cada registro: DISTINCT
   SELECT DISTINCT Fecha AS dia, CAST(CodCampanna AS STRING) AS camp, TRIM(Nombre) AS nombre, TRIM(Info1) AS cli,
     IFNULL(resultado, 'No Marcado') AS resultado, IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0) AS intentos,
-    SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion) AS ini,
+    -- inicio = la llamada del registro (MIN por campaña = su primera llamada); FechaInicioMarcacion solo si
+    -- no tiene: se reescribe cuando la campaña se reanuda (21/10/2026: decía 17:53 y llamó desde las 07:00)
+    COALESCE(SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', Fecha_Llamada),
+             SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion)) AS ini,
     SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS fm,
     (Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@positivos_ivr)) AS positivo   -- = dashboard_marcador
   FROM `{ci.TABLA_MARCADOR}` WHERE Fecha BETWEEN @desde AND @hoy AND IFNULL(TRIM(Info1), '') != ''
