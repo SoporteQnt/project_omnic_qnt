@@ -10149,6 +10149,38 @@ def _agente_clientes_comercial(estaq, hoy) -> tuple:
     return total, len(fuera)
 
 
+def _agente_puntajes(client, hoy, tareas_ids=(), refrescar=False) -> dict:
+    """{tarea_id: {Contacto__c: probabilidad de contacto}} de las tareas predictivas aprobadas de hoy
+    (modelo_contacto.sql_puntuar_dia, una consulta para todas, guardada 1 h). {} si el modelo no está
+    encendido en la configuración o no hay modelo entrenado. Una tarea que no estaba se relee."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    import contacto as _ct
+    import modelo_contacto as _mc
+    if not _agente_cfg()["modelo_contacto"]:
+        return {}
+    guardado = _mc.cargar()
+    if guardado is None:
+        return {}
+
+    def calcular():
+        sql = _mc.sql_puntuar_dia(_ci._sql_grupo("i.Operado_Por__c"), _cb.tabla("Clientes"), _cb.tabla("Tareas"))
+        df = _mc.leer(client, sql, {"hoy": hoy})
+        if df.empty:
+            return {}
+        df["p"] = _mc.puntuar(guardado, df)
+        out = {}
+        for clave, p in zip(df["clave"], df["p"]):
+            tid, cli = clave.split("|", 1)
+            out.setdefault(tid, {})[cli] = float(p)
+        return out
+    clave = ("modelo_contacto", hoy.isoformat())
+    puntajes = _ct._guardado(clave, 3600, calcular, refrescar)
+    if any(t not in puntajes for t in tareas_ids) and not refrescar:
+        puntajes = _ct._guardado(clave, 3600, calcular, True)
+    return puntajes
+
+
 def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
     """Carga en EstaQ cada tarea predictiva del Ciclo con la skill, el horario y las líneas de su
     operación. Antes quita lo que Comercial ya tiene hoy, la lista negra de tutelas y (salvo en la
@@ -10179,6 +10211,11 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
             estaq.login()
             comercial, n_comercial = _agente_clientes_comercial(estaq, hoy)
         blacklist = get_blacklist_phones()
+        try:   # modelo de contacto (si está encendido): solo las tareas guardadas en el Ciclo tienen puntaje
+            puntajes = _agente_puntajes(client, hoy, [t["id"] for t in tareas if not t.get("_filas")])
+        except Exception:
+            logger.exception("Agente del marcador: no se pudo puntuar con el modelo de contacto; se carga en el orden del Ciclo")
+            puntajes = {}
         ya = _ivr_ya_cargados_hoy()
         marcador = _ivr_en_marcador_hoy()
         ya = {k: ya[k] | marcador[k] for k in ya}
@@ -10191,6 +10228,10 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
             excluir = plan["excluir_ya_cargados"]
             v = filtrar_registros_ivr(filas, blacklist, ya if excluir else None, excluir) if filas else {"registros": []}
             registros = v["registros"]
+            prob = puntajes.get(t["id"]) or {}
+            if prob and registros:
+                import modelo_contacto as _mc
+                registros = _mc.reordenar(registros, prob)
             if not registros:
                 _agente_evento("decision", "error", f"{t['archivo']}: la tarea {t['nombre']} quedó sin registros después de quitar "
                                f"{quitados} de Comercial y los ya cargados hoy.", archivo=t["archivo"], simulada=sim)
@@ -10219,6 +10260,9 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
                      f"{nombre}{f' (#{campana_id})' if campana_id else ''}, skill {op['skill']}, {op['hora_inicio']}–{op['hora_fin']}, "
                      f"{lineas} línea(s). Quitados por estar en campañas de Comercial: {_am._n(quitados)} "
                      f"({n_comercial} campañas de Comercial revisadas).")
+            if prob:
+                esperado = sum(prob.get(str(r.get("Contacto__c") or "").strip(), 0.0) for r in registros)
+                texto += f" Ordenada por el modelo de contacto: si se marca toda, se esperan {_am._n(esperado)} contactos."
             _agente_evento("decision", motivo, texto + (f" Motivo: {razon}" if razon else ""), archivo=t["archivo"],
                            campana_id=campana_id or None, simulada=sim)
             bases.append({"archivo": t["archivo"], "campana_id": campana_id, "nombre": nombre, "registros": len(registros),
@@ -10510,8 +10554,13 @@ def _agente_comite(enviar=True) -> dict:
     agente = {}
     for c in AgenteCampana.query.filter(AgenteCampana.dia >= ayer, AgenteCampana.simulada.is_(False)).all():
         agente.setdefault(c.tarea_id, []).append(c.campana_id)
+    try:
+        suma_prob = {tid: sum(p.values()) for tid, p in _agente_puntajes(client, hoy).items()}
+    except Exception:
+        logger.exception("Agente del marcador: el comité sigue sin el modelo de contacto")
+        suma_prob = {}
     d = _am.datos_comite(hoy, ayer, tareas, ev, float(_ciclo_ajustes().get("meta_venta") or 7), bancos, agente,
-                         set(_cb.cargas(client, hoy)))
+                         set(_cb.cargas(client, hoy)), suma_prob)
     d["html"] = _am.html_comite(d)
     if enviar:
         H = d["hoy_total"]
@@ -10596,8 +10645,18 @@ def agente_marcador_datos():
     campanas = AgenteCampana.query.filter_by(dia=hoy).order_by(AgenteCampana.creada).all()
     jobs = {j.id: j.next_run_time.strftime("%d/%m %H:%M") if j.next_run_time else "" for j in scheduler.get_jobs()
             if j.id.startswith("agente_")}
+    import modelo_contacto as _mc
+    try:
+        rep = (_mc.cargar() or {}).get("reporte") or {}
+    except Exception:
+        logger.exception("Agente del marcador: no se pudo leer el modelo de contacto")
+        rep = {}
+    modelo = {"entrenado": bool(rep), "gana": bool(rep.get("gana")), "generado": rep.get("generado"),
+              "desde": rep.get("desde"), "hasta": rep.get("hasta"), "elegido": rep.get("elegido"),
+              "auc": (rep.get("prueba") or {}).get("auc_modelo"), "auc_regla": (rep.get("prueba") or {}).get("auc_regla"),
+              "lift": ((rep.get("prueba") or {}).get("deciles_modelo") or [{}])[0].get("lift")}
     return jsonify({
-        "config": cfg, "copia_prueba": es_copia_prueba(), "simula": _am.simula(cfg, es_copia_prueba()),
+        "config": cfg, "copia_prueba": es_copia_prueba(), "simula": _am.simula(cfg, es_copia_prueba()), "modelo": modelo,
         "archivos": archivos, "operacion_defecto": _am.OPERACION_DEFECTO, "proximas": jobs,
         "campanas": [{"campana_id": c.campana_id, "nombre": c.nombre, "archivo": c.archivo, "motivo": c.motivo,
                       "registros": c.registros, "quitados_comercial": c.quitados_comercial, "lineas": c.lineas,
@@ -10622,12 +10681,16 @@ def agente_marcador_guardar():
         config = {}
     actual = dict(config.get("agente_marcador") or {})
     for clave in ("activo", "modo", "hora_plan", "hora_tarde", "hora_comite", "horas_vigia", "minuto_vigia",
-                  "max_ajustes_hora", "max_rellenos_dia", "correo_equipo", "correo_comite", "operaciones"):
+                  "max_ajustes_hora", "max_rellenos_dia", "correo_equipo", "correo_comite", "operaciones",
+                  "modelo_contacto"):
         if clave in datos:
             actual[clave] = datos[clave]
     limpio = _am.leer_config({**config, "agente_marcador": actual})
     if limpio["modo"] == "cargar" and not _am.operaciones_listas(limpio):
         return jsonify({"error": "Para cargar de verdad activa al menos una operación con su skill."}), 400
+    import modelo_contacto as _mc
+    if limpio["modelo_contacto"] and not _mc.ARCHIVO_MODELO.exists():
+        return jsonify({"error": "No hay modelo de contacto entrenado en esta copia (python modelo_contacto.py entrenar …)."}), 400
     config["agente_marcador"] = {**actual, "operaciones": limpio["operaciones"], "modo": limpio["modo"]}
     with ruta.open("w", encoding="utf-8") as f:
         json.dump(config, f, indent=2, ensure_ascii=False)

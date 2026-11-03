@@ -90,6 +90,9 @@ def leer_config(config: dict) -> dict:
         "minuto_vigia": _entero(a.get("minuto_vigia"), 10, 0, 59),
         "max_ajustes_hora": _entero(a.get("max_ajustes_hora"), 6, 0, 100),
         "max_rellenos_dia": _entero(a.get("max_rellenos_dia"), 1, 0, 5),
+        # Modelo de probabilidad de contacto (modelo_contacto.py): ordena cada base antes de cargarla
+        # y da los contactos esperados del comité. Apagado hasta que gane en la prueba y se encienda.
+        "modelo_contacto": bool(a.get("modelo_contacto")),
         "correo_equipo": correos(a.get("correo_equipo")),
         "correo_comite": correos(a.get("correo_comite")) or correos([gmail.get("usuario")]),
         "operaciones": {str(k).upper(): leer_operacion(v) for k, v in (a.get("operaciones") or {}).items()},
@@ -372,6 +375,7 @@ def tasas_historicas(tareas: list, evaluacion: dict, hasta: date) -> dict:
             s["tareas"] += 1
     return {k: {"por_marcado": s["contactos"] / s["marcados"] if s["marcados"] else 0.0,
                 "por_registro": s["contactos"] / s["registros"] if s["registros"] else 0.0,
+                "marcado_por_registro": min(1.0, s["marcados"] / s["registros"]) if s["registros"] else 0.0,
                 "tareas": s["tareas"]} for k, s in suma.items()}
 
 
@@ -391,7 +395,7 @@ def veredicto(tasa: float, referencia: float) -> str:
 
 
 def datos_comite(hoy: date, ayer: date, tareas: list, evaluacion: dict, meta_venta: float,
-                 bancos: list, campanas_agente: dict, cargadas: set = frozenset()) -> dict:
+                 bancos: list, campanas_agente: dict, cargadas: set = frozenset(), suma_prob: dict = None) -> dict:
     """Las tres respuestas del comité de las 8:30 (jcdelgadillo 03/11/2026):
       1. qué se cargó ayer y qué funcionó, por contacto (contacto ÷ marcados vs la referencia de
          la operación en los 14 días anteriores);
@@ -400,7 +404,10 @@ def datos_comite(hoy: date, ayer: date, tareas: list, evaluacion: dict, meta_ven
          contactos × meta de Venta / 100).
     tareas: ciclo_bq.tareas desde hace 15 días; evaluacion: _ciclo_medir; bancos:
     las filas de ciclo_bq.tablero_estrategias en una sola lista; campanas_agente: {tarea_id:
-    [campana_id]} de lo que cargó el agente; cargadas: tareas con campaña en EstaQ (Omnic_Ciclo_Cargas)."""
+    [campana_id]} de lo que cargó el agente; cargadas: tareas con campaña en EstaQ (Omnic_Ciclo_Cargas);
+    suma_prob: {tarea_id: suma de la probabilidad de contacto de sus clientes si se marcan} del modelo
+    (modelo_contacto); con ella el esperado = suma × la parte de la base que la operación suele
+    alcanzar a marcar, en vez de registros × contacto por registro."""
     pred = [t for t in tareas if t.get("canal") == "Predictivo" and t.get("estado") == "aprobada"]
     ref = tasas_historicas(tareas, evaluacion, ayer)
     filas_ayer = []
@@ -421,6 +428,10 @@ def datos_comite(hoy: date, ayer: date, tareas: list, evaluacion: dict, meta_ven
         tasa, fuente = _tasa(ref_hoy, t["archivo"], "por_registro")
         reg = int(t.get("registros") or 0)
         contactos = round(reg * tasa)
+        if suma_prob and t["id"] in suma_prob and reg:
+            marcado, _ = _tasa(ref_hoy, t["archivo"], "marcado_por_registro")
+            contactos = round(suma_prob[t["id"]] * (marcado or 1.0))
+            tasa, fuente = contactos / reg, "modelo de contacto"
         filas_hoy.append({"archivo": t["archivo"], "franja": t["franja"], "tarea": t["nombre"],
                           "estrategia": t.get("estrategia") or "", "registros": reg, "tasa": tasa, "fuente": fuente,
                           "esperado_contactos": contactos, "esperado_acuerdos": round(contactos * meta_venta / 100, 1),

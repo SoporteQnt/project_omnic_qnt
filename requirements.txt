@@ -10,3 +10,5 @@ holidays>=0.50
 aiohttp>=3.9
 edge-tts>=7.0
 miniaudio>=1.59
+scikit-learn>=1.4
+joblib>=1.3
