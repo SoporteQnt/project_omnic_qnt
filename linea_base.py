@@ -28,7 +28,7 @@ sábado, por operación, Ciclo vs otras cargas) sin BigQuery.
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 P = "capable-arbor-209819"
@@ -38,6 +38,12 @@ ARCHIVO_PUNTO = CARPETA / "punto_partida.json"        # el punto de partida fija
 ARCHIVO_RECIENTE = CARPETA / "linea_base_reciente.json"  # la última medición para comparar contra él
 SEMANAS_PUNTO = 4
 DIAS_PARA_CONCLUIR = 10   # con menos días hábiles, una diferencia es un indicio, no una conclusión
+# Estimación de lo que suma el agente (estimar_suma): un relleno marca hasta la hora de cierre de los
+# asesores y rinde RENDIMIENTO_RELLENO de lo que rendía la base que se acabó (es de menor prioridad);
+# el rango va de la cuarta parte a todo ese rendimiento.
+CIERRE_SEMANA, CIERRE_SABADO = 17.0, 13.0
+RENDIMIENTO_RELLENO = 0.5
+MARCADA_TODA = 0.95       # una base con el 95 % marcado se acabó
 # = ciclo_bq._MARCADO (sobre las columnas de `crudo`)
 _MARCADO = ("(NOT STARTS_WITH(resultado, 'No Marcado') AND (intentos > 0 "
             "OR NOT STARTS_WITH(resultado, 'Pendiente Marcar')))")
@@ -71,7 +77,7 @@ m AS (   -- predictivas de Analítica: nombre de Analítica o cargada por el Cic
 ),
 -- la campaña empezó a marcar = su primera llamada (Fecha_Llamada). FechaInicioMarcacion NO sirve: se reescribe
 -- cuando la campaña se reinicia o edita (21/10/2026: dice 17:53 y llamó desde las 07:00).
-inicio AS (SELECT dia, id, COALESCE(MIN(llamada), MIN(modif), MIN(ini)) AS ini FROM m GROUP BY 1, 2),
+inicio AS (SELECT dia, id, COALESCE(MIN(llamada), MIN(modif), MIN(ini)) AS ini, MAX(llamada) AS fin FROM m GROUP BY 1, 2),
 clientes AS (SELECT DISTINCT c FROM m),
 llamadas AS (   -- de TODAS las campañas: la gestión va a la que llamó por última vez
   SELECT dia, id, c, MAX(IFNULL(modif, ini)) AS t FROM crudo WHERE c IN (SELECT c FROM clientes) GROUP BY 1, 2, 3
@@ -124,6 +130,7 @@ SELECT cli.dia, cli.id, ANY_VALUE(cli.nombre) AS nombre, COUNT(*) AS clientes, C
        COUNTIF(cli.marcado AND (l.c IS NOT NULL OR IFNULL(k.titular, FALSE))) AS contactados_cualquier_canal,   -- incluye lo de la campaña
        COUNTIF(cli.marcado AND IFNULL(k.titular, FALSE) AND p.dia = cli.dia) AS primer_contacto_mes,   -- lo de la campaña que fue el primero del mes
        SUM(cli.intentos) AS intentos, EXTRACT(HOUR FROM ANY_VALUE(ii.ini)) AS hora_inicio,
+       ANY_VALUE(ii.ini) AS ini, ANY_VALUE(ii.fin) AS fin,   -- primera y última llamada
        APPROX_TOP_COUNT(IFNULL(op.grupo, 'OTROS'), 1)[OFFSET(0)].value AS grupo,
        LOGICAL_OR(cli.del_ciclo) AS del_ciclo, ANY_VALUE(d.incompleto) AS dia_incompleto
 FROM cli
@@ -135,7 +142,7 @@ LEFT JOIN op ON op.c = cli.c
 JOIN dias d ON d.dia = cli.dia
 GROUP BY cli.dia, cli.id
 UNION ALL   -- los días incompletos sin ninguna campaña reconocida también se marcan
-SELECT d.dia, NULL, NULL, 0, 0, 0, 0, 0, 0, 0, NULL, NULL, FALSE, TRUE
+SELECT d.dia, NULL, NULL, 0, 0, 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL, FALSE, TRUE
 FROM dias d WHERE d.incompleto AND d.dia NOT IN (SELECT dia FROM cli)"""
 
 
@@ -182,7 +189,7 @@ def _por_dia(filas: list, dias: list) -> dict:
     return s
 
 
-def resumir(filas: list, desde: date, hasta: date, dia_habil, empresa: dict = None) -> dict:
+def resumir(filas: list, desde: date, hasta: date, dia_habil, empresa: dict = None, reporte_modelo: dict = None) -> dict:
     """Punto de partida de `filas` (las de sql_linea_base). dia_habil(d) = ciclo.dia_habil. Los días
     hábiles sin ninguna campaña cuentan (con cero): así un día flojo baja el promedio. Los días que
     Campanas_Marcador trae incompletos (sin Nombre/Tipo) NO cuentan: no se sabe qué era de Analítica.
@@ -233,7 +240,63 @@ def resumir(filas: list, desde: date, hasta: date, dia_habil, empresa: dict = No
                                  "parte_analitica": out[k]["primer_contacto_mes"] / v if v else None}
         for d in out["por_dia"]:
             d["empresa"] = int(empresa.get(date.fromisoformat(d["dia"])) or 0)
+    out["suma_agente"] = estimar_suma(filas, habiles, reporte_modelo)
     return out
+
+
+def _curva(deciles: list):
+    """Parte acumulada de los contactos al marcar la fracción x de la base, en ese orden (deciles del
+    reporte del modelo de contacto: deciles_modelo o deciles_regla)."""
+    xs, ys, f, c = [0.0], [0.0], 0.0, 0.0
+    tf, tc = sum(d["filas"] for d in deciles) or 1, sum(d["contactos"] for d in deciles) or 1
+    for d in deciles:
+        f, c = f + d["filas"], c + d["contactos"]
+        xs.append(f / tf)
+        ys.append(c / tc)
+    def en(x):
+        for i in range(1, len(xs)):
+            if x <= xs[i]:
+                return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / ((xs[i] - xs[i - 1]) or 1)
+        return 1.0
+    return en
+
+
+def _hora(v) -> float | None:
+    if v is None:
+        return None
+    if isinstance(v, str):
+        v = datetime.fromisoformat(v)
+    return v.hour + v.minute / 60
+
+
+def estimar_suma(filas: list, dias: list, reporte_modelo: dict = None) -> dict:
+    """Primeros contactos del mes por día hábil que el agente puede sumar (sin BigQuery):
+      rellenos  las campañas que marcaron toda su base (MARCADA_TODA) y terminaron con al menos una hora
+                antes del cierre de los asesores: en ese tiempo un relleno sigue marcando, a
+                RENDIMIENTO_RELLENO de lo que rendía la campaña por hora;
+      ordenar   en las que quedaron a medias, el modelo de contacto pone primero a quienes más contestan:
+                lo que se alcanza a marcar trae curva_modelo(x) / curva_regla(x) − 1 más (x = parte marcada).
+    `filas` = las de sql_linea_base de `dias`; reporte_modelo = el reporte guardado del modelo (sin él, ordenar = 0)."""
+    cm = cr = None
+    if reporte_modelo and reporte_modelo.get("prueba"):
+        cm, cr = _curva(reporte_modelo["prueba"]["deciles_modelo"]), _curva(reporte_modelo["prueba"]["deciles_regla"])
+    dset, rellenos, ordenar, campanas_relleno = set(dias), 0.0, 0.0, 0
+    for f in filas:
+        if f["dia"] not in dset or not f.get("id") or not f["clientes"]:
+            continue
+        x, nuevos = f["marcados"] / f["clientes"], f.get("primer_contacto_mes") or 0
+        ini, fin = _hora(f.get("ini")), _hora(f.get("fin"))
+        if x >= MARCADA_TODA and ini is not None and fin is not None:
+            libres = (CIERRE_SABADO if f["dia"].weekday() == 5 else CIERRE_SEMANA) - fin
+            if fin - ini >= 0.5 and libres >= 1:
+                rellenos += nuevos / (fin - ini) * libres * RENDIMIENTO_RELLENO
+                campanas_relleno += 1
+        elif 0 < x < MARCADA_TODA and cm:
+            ordenar += nuevos * (cm(x) / max(cr(x), 1e-9) - 1)
+    n = len(dias) or 1
+    return {"rellenos_dia": rellenos / n, "ordenar_dia": ordenar / n, "total_dia": (rellenos + ordenar) / n,
+            "min_dia": (rellenos / 2 + ordenar) / n, "max_dia": (rellenos * 2 + ordenar) / n,
+            "campanas_relleno": campanas_relleno, "dias": len(dias)}
 
 
 def comparar(actual: dict, base: dict) -> dict:
@@ -285,7 +348,13 @@ def medir(client, desde: date, hasta: date) -> tuple:
     params = {"desde": desde, "hasta": hasta}
     filas = leer(client, sql_linea_base(ci._sql_grupo("Operado_Por__c"), cb.tabla("Cargas")), params)
     empresa = {f["dia"]: f["contactos"] for f in leer(client, sql_empresa(), params)}
-    return resumir(filas, desde, hasta, ci.dia_habil, empresa), filas
+    try:   # el reporte del modelo de contacto, para lo que suma ordenar (sin él solo cuentan los rellenos)
+        import modelo_contacto as mc
+        g = mc.cargar()
+        reporte = g["reporte"] if g else None
+    except Exception:
+        reporte = None
+    return resumir(filas, desde, hasta, ci.dia_habil, empresa, reporte), filas
 
 
 # ─── Consola ────────────────────────────────────────────────────────────────────
@@ -320,6 +389,10 @@ def _imprimir(r: dict) -> None:
             if e["dias"]:
                 print(f"    {nombre:16} empresa {_n(e['primer_contacto_dia']):>5}/día · predictivos de Analítica "
                       f"{_n(r[k]['primer_mes_dia']):>4}/día ({_pc(e['parte_analitica'])})")
+    if r.get("suma_agente"):
+        s = r["suma_agente"]
+        print(f"  Lo que puede sumar el agente: {s['total_dia']:.1f} primeros contactos por día hábil "
+              f"(rellenos {s['rellenos_dia']:.1f}, ordenar {s['ordenar_dia']:.1f}; rango {s['min_dia']:.1f}–{s['max_dia']:.1f})")
     print("  Contando el contacto por cualquier canal (como la evaluación del Ciclo):")
     for nombre, k in (("Lunes a viernes", "entre_semana"), ("Antes del Ciclo", "antes_ciclo"), ("Con el Ciclo", "con_ciclo")):
         if r.get(k):

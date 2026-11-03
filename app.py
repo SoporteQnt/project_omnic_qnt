@@ -10736,8 +10736,17 @@ def agente_marcador_comite():
 
 def _agente_linea_base_json():
     import linea_base as _lb
+    import ciclo as _ci
     punto, reciente = _lb.leer_guardado(_lb.ARCHIVO_PUNTO), _lb.leer_guardado(_lb.ARCHIVO_RECIENTE)
-    return {"punto": punto, "reciente": reciente,
+    suma = (punto or {}).get("suma_agente")
+    if suma:   # lo que puede sumar el agente en el mes en curso = por día hábil × sus días hábiles
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        uno = hoy.replace(day=1)
+        fin = (uno + timedelta(days=32)).replace(day=1)
+        habiles = sum(1 for i in range((fin - uno).days) if _ci.dia_habil(uno + timedelta(days=i)))
+        suma = {**suma, "habiles_mes": habiles, "mes": uno.strftime("%Y-%m"),
+                **{f"{k}_mes": suma[f"{k}_dia"] * habiles for k in ("total", "min", "max", "rellenos", "ordenar")}}
+    return {"punto": punto, "reciente": reciente, "suma": suma,
             "comparacion": _lb.comparar(reciente, punto) if punto and reciente else None}
 
 

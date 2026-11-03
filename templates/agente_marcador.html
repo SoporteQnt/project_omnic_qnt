@@ -31,6 +31,11 @@
   .am-pill.dec { background: var(--surface-2, #eaecf0); color: var(--text); }
   .am-pill.sim { background: transparent; border: 1px dashed var(--text-3); color: var(--text-3); }
   .am-nota { font-size: .8rem; color: var(--text-3); }
+  .am-suma { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+  .am-suma .t { border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px 14px; background: var(--surface); }
+  .am-suma .t b { display: block; font-size: 1.7rem; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
+  .am-suma .t.fin { border-left: 4px solid var(--success-fg); }
+  .am-suma .l { font-size: .8rem; color: var(--text-3); }
   #amComite { border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px; background: #fff; overflow-x: auto; }
 </style>
 {% endblock %}
@@ -87,17 +92,22 @@
 </div>
 
 <div class="card card-outline card-primary">
-  <div class="card-header"><h3 class="card-title">Punto de partida: contacto de los predictivos de Analítica antes del agente</h3>
-    <div class="card-tools">
-      <button class="btn btn-sm btn-outline-secondary" id="amLbComparar">Comparar los últimos 7 días</button>
-      <button class="btn btn-sm btn-outline-secondary" id="amLbFijar">Volver a fijar</button>
-    </div></div>
+  <div class="card-header"><h3 class="card-title">Cuánto contacto suma el agente</h3></div>
   <div class="card-body">
-    <div id="amLb" class="am-nota">Cargando…</div>
-    <p class="am-nota mt-2 mb-0">Misma regla que la Bitácora de Analítica: campañas predictivas con nombre de Analítica o cargadas por el Ciclo;
-      contactado = el titular (CLIENTE CONTACTADO) ese día, contado a la campaña que lo llamó por última vez.
-      «Por cualquier canal» cuenta además lo que llegó ese día por otra campaña o un asesor, como la evaluación del Ciclo (por eso es mayor). Solo días hábiles; los días que la
-      tabla del marcador llega incompleta no cuentan. Cada medición lee ~0,5 GB y tarda unos 30 s.</p>
+    <div id="amSuma" class="am-suma">Cargando…</div>
+    <details class="mt-3">
+      <summary class="am-nota">Ver el detalle (punto de partida antes del agente y comparación)</summary>
+      <div class="d-flex flex-wrap my-2" style="gap:8px">
+        <button class="btn btn-sm btn-outline-secondary" id="amLbComparar">Comparar los últimos 7 días</button>
+        <button class="btn btn-sm btn-outline-secondary" id="amLbFijar">Volver a fijar el punto de partida</button>
+      </div>
+      <div id="amLb" class="am-nota">Cargando…</div>
+      <p class="am-nota mt-2 mb-0">Campañas predictivas con nombre de Analítica o cargadas por el Ciclo; contactado = el titular (CLIENTE CONTACTADO)
+        ese día, contado a la campaña que lo llamó por última vez. «Primer contacto del mes» = lo que suma al contacto del mes (el de Diario).
+        Lo que suma el agente: las campañas que se quedaron sin base con al menos una hora de jornada por delante (ahí un relleno sigue marcando,
+        a la mitad de lo que rendía la campaña; el rango va de la cuarta parte a todo) más ordenar con el modelo las bases que no se terminan.
+        Solo días hábiles; los días con la tabla del marcador incompleta no cuentan. Cada medición lee ~0,5 GB y tarda unos 30 s.</p>
+    </details>
   </div>
 </div>
 
@@ -329,9 +339,49 @@
     }
     $('amLb').innerHTML = html;
   }
+  // ── Lo que suma el agente: tres cifras ──
+  const MIN_DIAS_PROYECCION = 6;   // con menos días hábiles con dato, la proyección de Diario no sirve
+  const NOMBRE_MES = m => new Date(m + '-15').toLocaleDateString('es-CO', {month: 'long'});
+  function pintarSuma(d, actual, anterior) {
+    const s = d.suma, p = d.punto;
+    if (!s) { $('amSuma').innerHTML = '<span class="am-nota">Aún no hay punto de partida fijado: abre el detalle y usa «Volver a fijar el punto de partida».</span>'; return; }
+    const ca = actual && actual.cierre, cp = anterior && anterior.cierre;
+    const dias = ca ? ca.dias.filter(x => !x.proyectado).length : 0;
+    // base: la proyección del mes si ya es confiable; si no, cómo cerró el mes anterior
+    let base = null, etiqueta = '', nota = 'no se pudo leer Diario';
+    if (ca && dias >= MIN_DIAS_PROYECCION) {
+      base = Math.round(ca.contactos_proyeccion);
+      etiqueta = `Contacto de ${NOMBRE_MES(s.mes)} · cierre proyectado`;
+      nota = `lleva ${num(Math.round(ca.contactos_actual))} en ${dias} días hábiles · sin el agente`;
+    } else if (cp) {
+      base = Math.round(cp.contactos_actual);
+      etiqueta = `Contacto de ${NOMBRE_MES(anterior.mes)} (como cerró)`;
+      nota = ca ? `${NOMBRE_MES(s.mes)} lleva ${num(Math.round(ca.contactos_actual))} en ${dias} día(s) hábil(es): su proyección sirve desde el día ${MIN_DIAS_PROYECCION}` : '';
+    }
+    const suma = Math.round(s.total_mes);
+    const parte = p && p.empresa ? p.empresa.entre_semana.parte_analitica : null;
+    $('amSuma').innerHTML = `
+      <div class="t"><span class="l">${esc(etiqueta || 'Contacto del mes')}</span><b>${base != null ? num(base) : '—'}</b><span class="l">${esc(nota)}</span></div>
+      <div class="t"><span class="l">Lo que puede sumar el agente en un mes</span><b>+${num(suma)}</b>
+        <span class="l">entre +${num(Math.round(s.min_mes))} y +${num(Math.round(s.max_mes))} · rellenar las campañas que se acaban (+${num(Math.round(s.rellenos_mes))})
+          y ordenar con el modelo (+${num(Math.round(s.ordenar_mes))})</span></div>
+      <div class="t fin"><span class="l">Contacto estimado con el agente</span><b>${base != null ? num(base + suma) : '—'}</b>
+        <span class="l">${base ? `+${pc(suma / base, 1)}` : ''}</span></div>
+      <div class="am-nota" style="grid-column:1/-1">Hoy los predictivos de Analítica traen ${parte != null ? `el <b>${pc(parte, 0)}</b> del` : 'parte del'} contacto del mes.
+        La suma es una estimación con lo que pasó del ${esc(p.desde)} al ${esc(p.hasta)}, si el agente corre todo el mes (${s.habiles_mes} días hábiles); la real se ve al compararlo.</div>`;
+  }
   async function leerLb() {
     const r = await fetch('/api/agente-marcador/linea-base');
-    pintarLb(await r.json());
+    const d = await r.json();
+    const leerDiario = async q => { try { const x = await fetch('/api/contacto/diario' + q); return x.ok ? await x.json() : null; } catch (e) { return null; } };
+    let actual = null, anterior = null;
+    if (d.suma) {
+      const [a, m] = d.suma.mes.split('-').map(Number);
+      const previo = m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`;
+      [actual, anterior] = await Promise.all([leerDiario(''), leerDiario('?mes=' + previo)]);
+    }
+    pintarSuma(d, actual, anterior);
+    pintarLb(d);
   }
   async function medirLb(que) {
     if (que === 'fijar' && !confirm('Esto reemplaza el punto de partida por las 4 semanas completas antes de esta semana. Si el agente ya estaba cargando, '
@@ -340,7 +390,7 @@
     const r = await fetch('/api/agente-marcador/linea-base', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({que})});
     const d = await r.json();
     if (!r.ok) { aviso(d.error || 'No se pudo medir.', true); return leerLb(); }
-    pintarLb(d);
+    if (que === 'fijar') leerLb(); else pintarLb(d);
   }
   $('amLbComparar').addEventListener('click', () => medirLb('comparar'));
   $('amLbFijar').addEventListener('click', () => medirLb('fijar'));
