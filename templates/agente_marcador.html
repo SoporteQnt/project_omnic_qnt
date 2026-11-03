@@ -345,21 +345,19 @@
   // ── Lo que suma el agente: tres cifras ──
   const MIN_DIAS_PROYECCION = 6;   // con menos días hábiles con dato, la proyección de Diario no sirve
   const NOMBRE_MES = m => new Date(m + '-15').toLocaleDateString('es-CO', {month: 'long'});
-  function pintarSuma(d, actual, anterior) {
+  function pintarSuma(d, cm) {
     const s = d.suma, p = d.punto, meta = d.meta;
     if (!s) { $('amSuma').innerHTML = '<span class="am-nota">Aún no hay punto de partida fijado: abre el detalle y usa «Volver a fijar el punto de partida».</span>'; return; }
-    const ca = actual && actual.cierre, cp = anterior && anterior.cierre;
-    const dias = ca ? ca.dias.filter(x => !x.proyectado).length : 0;
     // base: la proyección del mes si ya es confiable; si no, cómo cerró el mes anterior
-    let base = null, etiqueta = '', nota = 'no se pudo leer Diario';
-    if (ca && dias >= MIN_DIAS_PROYECCION) {
-      base = Math.round(ca.contactos_proyeccion);
-      etiqueta = `Contacto de ${NOMBRE_MES(s.mes)} · cierre proyectado`;
-      nota = `lleva ${num(Math.round(ca.contactos_actual))} en ${dias} días hábiles · sin el agente`;
-    } else if (cp) {
-      base = Math.round(cp.contactos_actual);
-      etiqueta = `Contacto de ${NOMBRE_MES(anterior.mes)} (como cerró)`;
-      nota = ca ? `${NOMBRE_MES(s.mes)} lleva ${num(Math.round(ca.contactos_actual))} en ${dias} día(s) hábil(es): su proyección sirve desde el día ${MIN_DIAS_PROYECCION}` : '';
+    let base = null, etiqueta = 'Contacto del mes', nota = (cm && cm.error) || 'no se pudo leer el contacto de Diario';
+    if (cm && !cm.error && cm.dias >= MIN_DIAS_PROYECCION) {
+      base = Math.round(cm.proyeccion);
+      etiqueta = `Contacto de ${NOMBRE_MES(cm.mes)} · cierre proyectado`;
+      nota = `lleva ${num(Math.round(cm.lleva))} en ${cm.dias} días hábiles · sin el agente`;
+    } else if (cm && !cm.error) {
+      base = Math.round(cm.cierre_anterior);
+      etiqueta = `Contacto de ${NOMBRE_MES(cm.mes_anterior)} (como cerró)`;
+      nota = `${NOMBRE_MES(cm.mes)} lleva ${num(Math.round(cm.lleva))} en ${cm.dias} día(s) hábil(es): su proyección sirve desde el día ${MIN_DIAS_PROYECCION}`;
     }
     const suma = Math.round(s.total_mes);
     const parte = p && p.empresa ? p.empresa.entre_semana.parte_analitica : null;
@@ -385,15 +383,16 @@
   async function leerLb() {
     const r = await fetch('/api/agente-marcador/linea-base');
     const d = await r.json();
-    const leerDiario = async q => { try { const x = await fetch('/api/contacto/diario' + q); return x.ok ? await x.json() : null; } catch (e) { return null; } };
-    let actual = null, anterior = null;
-    if (d.suma) {
-      const [a, m] = d.suma.mes.split('-').map(Number);
-      const previo = m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`;
-      [actual, anterior] = await Promise.all([leerDiario(''), leerDiario('?mes=' + previo)]);
-    }
-    pintarSuma(d, actual, anterior);
     pintarLb(d);
+    if (!d.suma) return pintarSuma(d, null);
+    $('amSuma').innerHTML = '<span class="am-nota">Leyendo el contacto del mes de Diario… (la primera vez del día tarda unos segundos)</span>';
+    let cm;
+    try {
+      const x = await fetch('/api/agente-marcador/contacto-mes');
+      cm = await x.json();
+      if (!x.ok && !cm.error) cm = {error: `Diario respondió ${x.status}`};
+    } catch (e) { cm = {error: 'No se pudo leer el contacto de Diario (sin respuesta del servidor).'}; }
+    pintarSuma(d, cm);
   }
   async function medirLb(que) {
     if (que === 'fijar' && !confirm('Esto reemplaza el punto de partida por las 4 semanas completas antes de esta semana. Si el agente ya estaba cargando, '
