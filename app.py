@@ -9608,6 +9608,36 @@ def ciclo_evaluacion():
                     "min_marcados": _ci.MIN_MARCADOS_PRUEBA, "z": _ci.Z_SIGNIFICATIVO})
 
 
+def _ciclo_aprobar_pedidas(client, hoy, pedidas, opciones, usuario, t0=None):
+    """Arma y guarda como tareas aprobadas las propuestas pedidas (ya con su tamaño). La usan
+    Aprobar y el agente del marcador; quien llama tiene _CICLO_APROBAR. Devuelve (tareas guardadas,
+    nombres de las que quedaron vacías, tiempos para el log)."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    t0 = t0 or time.time()
+    nc = _ciclo_no_contactados(hoy) if any(p["franja"] == "PM" for p in pedidas) else {}
+    t1 = time.time()
+    bases = _ci.armar(client, hoy, pedidas, _cb.sql_abiertos(), opciones, nc, tabla_listas=_cb.tabla("Listas"),
+                      usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")))
+    t2 = time.time()
+    llenas = {pid for pid, df in bases.items() if not df.empty}
+    for p in pedidas:   # Nueva tarea guardada de «todas las etapas»: con las etapas reales de sus clientes
+        if p.get("guardada") and p["id"] in llenas:
+            p["etapas"] = _ciclo_etapas_reales(p["etapas"], bases[p["id"]])
+    vacias = [p["nombre"] for p in pedidas if p["id"] not in llenas]
+    nuevas = [{"propuesta_id": p["id"], "fecha_envio": datetime.strptime(p["fecha"], "%Y-%m-%d").date(),
+               "franja": p["franja"], "usuario": usuario, "nombre": p["nombre"][:200], "archivo": p["archivo"],
+               "grupo": p["grupo"], "etapas": p["etapas"], "estrategia": p["estrategia"][:300], "canal": p["canal"],
+               "telefono": opciones.get(p["id"], p.get("tel_def") or "recomendado"),
+               **({"origen": "manual", "motivo": p.get("motivo", "")} if p.get("guardada") else {})}
+              for p in pedidas if p["id"] in llenas]
+    hechas = _cb.guardar(client, nuevas, bases)
+    _cb.marcar_usadas(client, [p["tarea_id"] for p in pedidas if p.get("guardada") and p["id"] in llenas])
+    tiempos = f"propuestas {t1 - t0:.0f} s, armar {t2 - t1:.0f} s, guardar {time.time() - t2:.0f} s"
+    _ciclo_olvidar_conteos(hoy)   # los conteos cuentan los clientes libres: cambiaron
+    return hechas, vacias, tiempos
+
+
 @app.route("/api/ciclo/aprobar", methods=["POST"])
 def ciclo_aprobar():
     """{ids: [propuesta_id, ...], telefonos: {propuesta_id: opción de ciclo.TELEFONOS}}: arma las
@@ -9659,26 +9689,7 @@ def ciclo_aprobar():
                     if pr.get("cupo"):
                         p["pruebas"] = {**pr, "cupo": max(0, round(pr["cupo"] * n / p["registros"]))}
                     p["registros"] = n
-            nc = _ciclo_no_contactados(hoy) if any(p["franja"] == "PM" for p in pedidas) else {}
-            t1 = time.time()
-            bases = _ci.armar(client, hoy, pedidas, _cb.sql_abiertos(), opciones, nc, tabla_listas=_cb.tabla("Listas"),
-                              usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")))
-            t2 = time.time()
-            llenas = {pid for pid, df in bases.items() if not df.empty}
-            for p in pedidas:   # Nueva tarea guardada de «todas las etapas»: con las etapas reales de sus clientes
-                if p.get("guardada") and p["id"] in llenas:
-                    p["etapas"] = _ciclo_etapas_reales(p["etapas"], bases[p["id"]])
-            vacias = [p["nombre"] for p in pedidas if p["id"] not in llenas]
-            nuevas = [{"propuesta_id": p["id"], "fecha_envio": datetime.strptime(p["fecha"], "%Y-%m-%d").date(),
-                       "franja": p["franja"], "usuario": usuario, "nombre": p["nombre"][:200], "archivo": p["archivo"],
-                       "grupo": p["grupo"], "etapas": p["etapas"], "estrategia": p["estrategia"][:300], "canal": p["canal"],
-                       "telefono": opciones.get(p["id"], p.get("tel_def") or "recomendado"),
-                       **({"origen": "manual", "motivo": p.get("motivo", "")} if p.get("guardada") else {})}
-                      for p in pedidas if p["id"] in llenas]
-            hechas = _cb.guardar(client, nuevas, bases)
-            _cb.marcar_usadas(client, [p["tarea_id"] for p in pedidas if p.get("guardada") and p["id"] in llenas])
-            tiempos = f"propuestas {t1 - t0:.0f} s, armar {t2 - t1:.0f} s, guardar {time.time() - t2:.0f} s"
-            _ciclo_olvidar_conteos(hoy)   # los conteos cuentan los clientes libres: cambiaron
+            hechas, vacias, tiempos = _ciclo_aprobar_pedidas(client, hoy, pedidas, opciones, usuario, t0)
         except Exception as e:
             logger.exception("Ciclo de clientes: error armando o guardando bases")
             return jsonify({"error": f"No se pudieron armar o guardar las bases en BigQuery: {e}"}), 500
@@ -10091,6 +10102,557 @@ def ciclo_guardar_ajustes():
             cambios[clave] = valor
     _cb.guardar_ajustes(get_bigquery_client(), cambios, registro_logs.usuario_sesion())
     return jsonify({"ajustes": _ciclo_ajustes()})
+
+
+# ─── Agentes del marcador (agente_marcador.py, jcdelgadillo 03/11/2026) ──────────────────────────
+# Estratega (7:00 y tarde): aprueba en el Ciclo el predictivo de hoy de cada operación configurada que
+# no lo tenga y lo carga en EstaQ con su skill, horario y líneas, sin los clientes que Comercial ya
+# cargó hoy. Vigía (cada hora): alertas de las campañas del agente; el Estratega sube/baja líneas o
+# monta un relleno. Comité (7:45): qué funcionó ayer y qué se espera hoy, solo para jcdelgadillo.
+
+_AGENTE_CANDADO = _threading.Lock()          # plan, vigía y comité nunca corren a la vez
+_AGENTE_BASES_COMERCIAL = {}                 # (día, campaña, total) → clientes: la base no se relee
+
+
+def _agente_cfg() -> dict:
+    import agente_marcador as _am
+    return _am.leer_config(load_config())
+
+
+def _agente_evento(clase, tipo, texto, **campos):
+    from database import AgenteEvento
+    ev = AgenteEvento(clase=clase, tipo=tipo, texto=(texto or "")[:4000], **campos)
+    db.session.add(ev)
+    db.session.commit()
+    log_task(f"🤖 Agente del marcador · {tipo}: {(texto or '')[:300]}")
+    return ev
+
+
+def _agente_clientes_comercial(estaq, hoy) -> tuple:
+    """({contactos, telefonos} de las campañas de hoy que NO son de Analítica, cuántas campañas): lo
+    que Comercial ya cargó no lo vuelve a cargar el agente (jcdelgadillo 03/11/2026). La base de cada
+    campaña se lee una vez en EstaQ (Ver Teléfonos) y se guarda mientras su total no cambie."""
+    import agente_marcador as _am
+    import aviso_campanas as _av
+    usuarios = _av.leer_config(load_config())["usuarios"]
+    fuera = _am.campanas_de_comercial(
+        estaq.campanas_detalle(), lambda c: bool(_av.motivo_analitica(c.get("nombre"), c.get("creador"), usuarios)), hoy)
+    total = {"contactos": set(), "telefonos": set()}
+    for c in fuera:
+        clave = (hoy, c["id"], tuple(c.get("progreso") or ()))
+        if clave not in _AGENTE_BASES_COMERCIAL:
+            _AGENTE_BASES_COMERCIAL[clave] = _am.clientes_de_registros(estaq.registros_campana(c["id"]))
+        for k in total:
+            total[k] |= _AGENTE_BASES_COMERCIAL[clave][k]
+    for clave in [k for k in _AGENTE_BASES_COMERCIAL if k[0] != hoy]:
+        _AGENTE_BASES_COMERCIAL.pop(clave, None)
+    return total, len(fuera)
+
+
+def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
+    """Carga en EstaQ cada tarea predictiva del Ciclo con la skill, el horario y las líneas de su
+    operación. Antes quita lo que Comercial ya tiene hoy, la lista negra de tutelas y (salvo en la
+    tarde, cuyos no contactados ya se cargaron en la mañana) lo ya cargado hoy o en el marcador. En
+    simulación arma todo pero no toca EstaQ. Devuelve las bases para el correo del equipo."""
+    import agente_marcador as _am
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    from database import AgenteCampana
+    from ivr_validacion import filtrar_registros_ivr
+    from services.estaq_service import EstaqClient, construir_filas_estaq, preparar_campos_tipo
+    bases = []
+    if not tareas:
+        return bases
+    if not _ESTAQ_EN_USO.acquire(timeout=180):
+        _agente_evento("decision", "error", "EstaQ estuvo ocupado 3 minutos: no se cargó. Se reintenta en la próxima revisión.",
+                       simulada=sim)
+        return bases
+    try:
+        estaq = EstaqClient()
+        estaq.login()
+        comercial, n_comercial = _agente_clientes_comercial(estaq, hoy)
+        blacklist = get_blacklist_phones()
+        ya = _ivr_ya_cargados_hoy()
+        marcador = _ivr_en_marcador_hoy()
+        ya = {k: ya[k] | marcador[k] for k in ya}
+        for t in tareas:
+            op = cfg["operaciones"][t["archivo"]]
+            plan = _ci.plan_carga(t)
+            # Simulación sin aprobar: la base viene armada de la propuesta (_filas), no guardada en el Ciclo.
+            filas = t.get("_filas") or [dict(zip(_ci.COLUMNAS, f)) for f in _cb.filas(client, t)]
+            filas, quitados = _am.quitar_de_comercial(filas, comercial)
+            excluir = plan["excluir_ya_cargados"]
+            v = filtrar_registros_ivr(filas, blacklist, ya if excluir else None, excluir) if filas else {"registros": []}
+            registros = v["registros"]
+            if not registros:
+                _agente_evento("decision", "error", f"{t['archivo']}: la tarea {t['nombre']} quedó sin registros después de quitar "
+                               f"{quitados} de Comercial y los ya cargados hoy.", archivo=t["archivo"], simulada=sim)
+                continue
+            filas_e, destinos = construir_filas_estaq(registros, {"Telefono 1": "Telefono"})
+            nombre, campana_id, lineas = plan["partes"][0]["nombre"], "", op["lineas_inicio"]
+            if not sim:
+                campos = _am.horario_operacion(preparar_campos_tipo("predictivo", _am.campos_predictivo(nombre, hoy, op), {}), op)
+                filas_e, senuelos = _ivr_con_senuelos(filas_e, destinos)
+                try:
+                    campana_id, nombre = _ivr_crear_campana_estaq(estaq, campos, {})
+                    cargue = estaq.subir_registros(campana_id, filas_e, destinos)
+                except Exception as exc:
+                    _ivr_guardar_cargue(campana_id or None, campos.get("Nombre"), "predictivo", f"Ciclo: tarea {t['id']}",
+                                        filas_e, destinos, "error", str(exc), usuario=_am.USUARIO_AGENTE, avisar=False)
+                    _agente_evento("decision", "error", f"{t['archivo']}: no se pudo cargar en EstaQ: {exc}",
+                                   archivo=t["archivo"], campana_id=campana_id or None)
+                    continue
+                _ivr_guardar_cargue(campana_id, nombre, "predictivo", f"Ciclo: tarea {t['id']}", filas_e, destinos,
+                                    "cargado", cargue["mensaje"], usuario=_am.USUARIO_AGENTE, avisar=False)
+            db.session.add(AgenteCampana(dia=hoy, campana_id=campana_id or None, nombre=nombre, archivo=t["archivo"],
+                                         tarea_id=t["id"], motivo=motivo, registros=len(registros),
+                                         quitados_comercial=quitados, lineas=lineas, simulada=sim))
+            db.session.commit()
+            texto = (f"{t['archivo']}: {'simulado, cargaría' if sim else 'cargado'} {_am._n(len(registros))} registros en "
+                     f"{nombre}{f' (#{campana_id})' if campana_id else ''}, skill {op['skill']}, {op['hora_inicio']}–{op['hora_fin']}, "
+                     f"{lineas} línea(s). Quitados por estar en campañas de Comercial: {_am._n(quitados)} "
+                     f"({n_comercial} campañas de Comercial revisadas).")
+            _agente_evento("decision", motivo, texto + (f" Motivo: {razon}" if razon else ""), archivo=t["archivo"],
+                           campana_id=campana_id or None, simulada=sim)
+            bases.append({"archivo": t["archivo"], "campana_id": campana_id, "nombre": nombre, "registros": len(registros),
+                          "quitados_comercial": quitados, "estrategia": t.get("estrategia") or "",
+                          "motivo": razon or "Predictivo del día del Ciclo de clientes.", "filas": registros})
+    finally:
+        _ESTAQ_EN_USO.release()
+    return bases
+
+
+def _agente_correo_equipo(bases, cfg, sim):
+    """«Equipo, se ajustaron las siguientes bases» con un Excel por operación. En simulación o en la
+    copia de prueba va solo a correo_comite, para revisarlo antes de encenderlo."""
+    if not bases:
+        return
+    import agente_marcador as _am
+    import aviso_campanas as _av
+    import informe_marcador as _im
+    config = load_config()
+    gmail = config.get("gmail") or {}
+    if sim:
+        para, sufijo = cfg["correo_comite"], " (SIMULACIÓN: no se cargó nada)"
+    else:
+        grupos = {b["archivo"]: _ci_grupo(b["archivo"]) for b in bases}
+        para = _am.destinatarios_equipo(cfg, _av.leer_config(config), list(grupos), lambda a: grupos[a])
+        sufijo = ""
+    ahora = datetime.now(COLOMBIA_TZ)
+    por_op = {}
+    for b in bases:
+        por_op.setdefault(b["archivo"], []).extend(b["filas"])
+    adjuntos = [(f"Bases_{a}_{ahora:%d-%m_%H%M}.xlsx", _am.excel_operacion(f)) for a, f in por_op.items()]
+    try:
+        _am.enviar_correo(gmail, para, f"Bases ajustadas en el marcador · {', '.join(por_op)} · {ahora:%H:%M}{sufijo}",
+                          _am.texto_equipo(bases), _am.html_equipo(bases, ahora.strftime("%d/%m/%Y %H:%M")), adjuntos)
+        log_task(f"📧 Agente del marcador: bases ajustadas enviadas a {len(para)} correo(s){sufijo}")
+    except Exception as exc:
+        logger.exception("Agente del marcador: no se pudo enviar el correo del equipo")
+        _agente_evento("decision", "error", f"No se pudo enviar el correo de bases ajustadas: {exc}", simulada=sim)
+
+
+def _ci_grupo(archivo) -> str:
+    """Grupo de bitacora.avisos.lideres de una operación del Ciclo (los externos van a SATELITES)."""
+    import ciclo as _ci
+    return archivo if archivo in _ci.GRUPOS else "SATELITES"
+
+
+def _agente_plan(franja="AM", forzar=False) -> dict:
+    """Estratega: predictivo de hoy (AM a las hora_plan, PM a las hora_tarde) de cada operación
+    configurada. Si nadie lo aprobó en el Ciclo lo aprueba (la propuesta del Ciclo, con sus pruebas
+    del banco); después carga lo que falte por cargar."""
+    import agente_marcador as _am
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    from database import AgenteCampana
+    from modo_prueba import es_copia_prueba
+    cfg = _agente_cfg()
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    if not (cfg["activo"] or forzar):
+        return {"omitido": "El agente está apagado."}
+    if not _ci.dia_habil(hoy):
+        return {"omitido": "Hoy no es día hábil."}
+    ops = _am.operaciones_listas(cfg)
+    if not ops:
+        return {"omitido": "No hay operaciones activas con skill en la tabla del agente."}
+    sim = _am.simula(cfg, es_copia_prueba())
+    with _AGENTE_CANDADO:
+        client = get_bigquery_client()
+        es_hoy = lambda t: (t["fecha_envio"] == hoy.isoformat() and t["canal"] == "Predictivo" and t["franja"] == franja
+                            and t["archivo"] in ops)
+        with _CICLO_APROBAR:
+            abiertas = _cb.abiertas(client, hoy, refrescar=True)
+            tienen = {t["archivo"] for t in abiertas if es_hoy(t)}
+            faltan = [a for a in ops if a not in tienen]
+            aprobadas, cand = [], []
+            if faltan:
+                _, _, tarde, _, filas = _ciclo_propuestas(hoy, refrescar=True, ahora=ahora)
+                if franja == "AM":
+                    cand = [p for p in _ci.proponer(filas, hoy, _ciclo_ajustes(), _ciclo_tablero(hoy))
+                            if p["canal"] == "Predictivo" and p["franja"] == "AM" and p["archivo"] in faltan]
+                    for p in cand:
+                        p["nombre"] = _ci.nombre_tarea(p)
+                else:
+                    cand = [p for p in tarde if p["canal"] == "Predictivo" and p["archivo"] in faltan and p["estado"] == "Por aprobar"]
+                if cand and not sim:
+                    aprobadas, vacias, tiempos = _ciclo_aprobar_pedidas(client, hoy, cand, {}, _am.USUARIO_AGENTE)
+                    log_task(f"🔁 Ciclo de clientes: {len(aprobadas)} predictivo(s) {franja} de hoy aprobados por el agente · {tiempos}")
+                for p in cand:
+                    _agente_evento("decision", "aprobar", f"{p['archivo']}: {'simulado, aprobaría' if sim else 'aprobado'} en el Ciclo "
+                                   f"«{p['nombre']}» ({_am._n(p['registros'])} registros).", archivo=p["archivo"], simulada=sim)
+                sin = sorted(set(faltan) - {p["archivo"] for p in cand})
+                if sin:
+                    _agente_evento("decision", "error", f"Sin propuesta predictiva {franja} en el Ciclo para: {', '.join(sin)} "
+                                   "(no quedan clientes libres o la tarde aún no se arma).", simulada=sim)
+            abiertas = _cb.abiertas(client, hoy, refrescar=True)
+        ya = set(_cb.cargas(client, hoy, refrescar=True)) | {c.tarea_id for c in AgenteCampana.query.filter_by(dia=hoy).all()}
+        a_cargar = [t for t in abiertas if es_hoy(t) and t["id"] not in ya]
+        if sim and faltan and cand:
+            # En simulación no se aprueba: la base se arma igual (solo lectura) para saber cuánto cargaría.
+            armadas = _ci.armar(client, hoy, cand, _cb.sql_abiertos(), {}, _ciclo_no_contactados(hoy) if franja == "PM" else {},
+                                tabla_listas=_cb.tabla("Listas"),
+                                usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")))
+            a_cargar += [{"id": p["id"], "propuesta_id": p["id"], "archivo": p["archivo"], "grupo": p["grupo"],
+                          "nombre": p["nombre"], "canal": p["canal"], "franja": p["franja"], "registros": len(armadas[p["id"]]),
+                          "estrategia": p["estrategia"], "etapas": p["etapas"], "fecha_envio": hoy.isoformat(),
+                          "_filas": armadas[p["id"]].astype(str).to_dict("records")}
+                         for p in cand if armadas.get(p["id"]) is not None and not armadas[p["id"]].empty]
+        bases = _agente_cargar(client, hoy, a_cargar, cfg, sim, "plan" if franja == "AM" else "tarde")
+    _agente_correo_equipo(bases, cfg, sim)
+    return {"aprobadas": len(aprobadas), "cargadas": len(bases), "simulado": sim}
+
+
+def _agente_relleno(client, hoy, ahora, archivo, cfg, sim, razon):
+    """Base de relleno para una operación cuya campaña se agota: Nueva tarea del Ciclo para hoy con la
+    primera etapa del orden del predictivo que tenga clientes libres (toda la etapa), y se carga."""
+    import uuid as _uuid
+    import agente_marcador as _am
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    with _CICLO_APROBAR:
+        _cb.abiertas(client, hoy, refrescar=True)
+        _, _, _, _, filas = _ciclo_propuestas(hoy, refrescar=True, ahora=ahora)
+        etapa, libres = _am.etapa_relleno(filas, archivo)
+        if not etapa:
+            return [], f"{archivo}: no quedan {_am.MIN_RELLENO} clientes libres en ninguna etapa para el relleno."
+        clave = _uuid.uuid4().hex[:8]
+        pedido = {"archivo": archivo, "estrategias": [{"etapa": etapa, "estrategia": "toda"}], "canal": "Predictivo",
+                  "fecha": hoy.isoformat(), "franja": "PM" if ahora.time() >= _ci.HORA_TARDE else "AM",
+                  "registros": min(_ci.PRED_IDEAL, libres), "telefono": "recomendado",
+                  "motivo": f"Agente del marcador: relleno ({razon})"[:300], "clave": clave}
+        p = _ci.tarea_manual(pedido, hoy, {f["archivo"]: f["grupo"] for f in filas}, clave)
+        p["nombre"] = _ci.nombre_tarea(p)
+        if sim:
+            return [], f"{archivo}: simulado, montaría relleno «{p['nombre']}» ({_am._n(p['registros'])} registros de {_ci.ETAPAS[etapa]})."
+        bases = _ci.armar(client, hoy, [p], _cb.sql_abiertos(), {p["id"]: "recomendado"}, tabla_listas=_cb.tabla("Listas"),
+                          usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")))
+        if bases.get(p["id"]) is None or bases[p["id"]].empty:
+            return [], f"{archivo}: el relleno de {_ci.ETAPAS[etapa]} quedó vacío al armarlo."
+        hechas = _cb.guardar(client, [{"propuesta_id": p["id"], "fecha_envio": hoy, "franja": p["franja"],
+                                       "usuario": _am.USUARIO_AGENTE, "nombre": p["nombre"], "archivo": archivo,
+                                       "grupo": p["grupo"], "etapas": p["etapas"], "estrategia": p["estrategia"],
+                                       "canal": "Predictivo", "telefono": "recomendado", "origen": "manual",
+                                       "motivo": p["motivo"]}], bases)
+        _ciclo_olvidar_conteos(hoy)
+    return _agente_cargar(client, hoy, hechas, cfg, sim, "relleno", razon), ""
+
+
+def _agente_perimetro(client, hoy, sim) -> list:
+    """Campañas que mira el Vigía: las que el agente cargó hoy. En simulación (sombra) también las
+    campañas de los predictivos de hoy del Ciclo de las operaciones configuradas que cargó el equipo:
+    el agente decide sobre ellas como si fueran suyas, pero nunca las toca."""
+    import agente_marcador as _am
+    import ciclo_bq as _cb
+    from database import AgenteCampana
+    cfg = _agente_cfg()
+    out = [{"clave": c.campana_id or f"sim-{c.id}", "campana_id": c.campana_id, "archivo": c.archivo, "nombre": c.nombre,
+            "lineas": c.lineas, "sombra": bool(c.simulada), "fila": c}
+           for c in AgenteCampana.query.filter_by(dia=hoy).all() if c.campana_id]
+    if sim:
+        ops = _am.operaciones_listas(cfg)
+        pred = {t["id"]: t for t in _cb.abiertas(client, hoy) if t["fecha_envio"] == hoy.isoformat()
+                and t["canal"] == "Predictivo" and t["archivo"] in ops}
+        vistas = {c["campana_id"] for c in out}
+        for tid, cs in _cb.cargas(client, hoy).items():
+            for c in cs if tid in pred else []:
+                cid = str(c["campana_id"])
+                if cid not in vistas:
+                    vistas.add(cid)
+                    out.append({"clave": cid, "campana_id": cid, "archivo": pred[tid]["archivo"], "nombre": c.get("nombre") or "",
+                                "lineas": None, "sombra": True, "fila": None})
+    return out
+
+
+def _agente_vigia(forzar=False) -> dict:
+    """Vigía + Estratega de la hora: alertas de las campañas del perímetro y lo que se hace con ellas."""
+    import agente_marcador as _am
+    import informe_marcador as _im
+    import ciclo as _ci
+    from database import AgenteCampana, AgenteEvento
+    from modo_prueba import es_copia_prueba
+    from services.estaq_service import EstaqClient
+    cfg = _agente_cfg()
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    if not (cfg["activo"] or forzar):
+        return {"omitido": "El agente está apagado."}
+    if not _ci.dia_habil(hoy):
+        return {"omitido": "Hoy no es día hábil."}
+    sim = _am.simula(cfg, es_copia_prueba())
+    with _AGENTE_CANDADO:
+        client = get_bigquery_client()
+        perimetro = _agente_perimetro(client, hoy, sim)
+        if not perimetro:
+            return {"campanas": 0}
+        informe = _im.obtener_informe(client, hoy, ahora.replace(tzinfo=None))
+        por_id = {str(f["campana"]): f for f in informe["filas"]}
+        detalle, estaq = {}, None
+        if _ESTAQ_EN_USO.acquire(timeout=60):
+            try:
+                estaq = EstaqClient()
+                estaq.login()
+                detalle = {c["id"]: c for c in estaq.campanas_detalle()}
+            except Exception:
+                logger.exception("Agente del marcador: no se pudo leer el listado de EstaQ")
+            finally:
+                _ESTAQ_EN_USO.release()
+        desde = ahora.replace(tzinfo=None) - timedelta(minutes=70)
+        previas = {}
+        for ev in AgenteEvento.query.filter(AgenteEvento.clase == "alerta", AgenteEvento.momento >= desde).all():
+            previas.setdefault(ev.campana_id, []).append(ev.tipo)
+        nuevas, campanas = [], {}
+        for c in perimetro:
+            op = cfg["operaciones"].get(c["archivo"]) or _am.leer_operacion({})
+            det = detalle.get(str(c["campana_id"]))
+            lineas = det.get("lineas") if det else None
+            if c["fila"] is not None and lineas is not None:
+                c["fila"].lineas = lineas
+            campanas[c["clave"]] = {"archivo": c["archivo"], "lineas": lineas}
+            for a in _am.alertas_campana(c, por_id.get(str(c["campana_id"])), det, previas.get(c["clave"], []), ahora, op):
+                ev = _agente_evento("alerta", a["tipo"], f"{c['archivo']} · {c['nombre']}: {a['texto']}", severidad=a["severidad"],
+                                    estado="nueva", archivo=c["archivo"], campana_id=c["clave"], simulada=c["sombra"])
+                nuevas.append({"id": ev.id, "campana_id": c["clave"], "tipo": a["tipo"], "severidad": a["severidad"]})
+        db.session.commit()
+        if not nuevas:
+            return {"campanas": len(perimetro), "alertas": 0}
+        hoy0 = datetime.combine(hoy, datetime.min.time())
+        ultimos = {}
+        for ev in AgenteEvento.query.filter(AgenteEvento.clase == "decision", AgenteEvento.tipo.in_(("subir", "bajar")),
+                                            AgenteEvento.momento >= hoy0).all():
+            ultimos[ev.campana_id] = max(ultimos.get(ev.campana_id, ev.momento), ev.momento)
+        rellenos = {}
+        for ev in AgenteEvento.query.filter(AgenteEvento.clase == "decision", AgenteEvento.tipo == "relleno",
+                                            AgenteEvento.momento >= hoy0).all():
+            rellenos[ev.archivo] = rellenos.get(ev.archivo, 0) + 1
+        sombra = {c["clave"]: c["sombra"] for c in perimetro}
+        bases = []
+        for d in _am.decidir(nuevas, campanas, ahora.replace(tzinfo=None), cfg, ultimos, rellenos):
+            alerta = db.session.get(AgenteEvento, d["alerta_id"])
+            simulada = sim or sombra.get(d["campana_id"], True)
+            if d["accion"] == "ninguna":
+                alerta.estado = "descartada"
+                alerta.texto = f"{alerta.texto} → {d['motivo']}"
+                db.session.commit()
+                continue
+            alerta.estado = "atendida"
+            texto = d["motivo"]
+            if d["accion"] in ("subir", "bajar") and not simulada:
+                det = detalle.get(str(d["campana_id"]))
+                try:
+                    with _ESTAQ_EN_USO:
+                        estaq.accion_campana(det, d["accion"], d["veces"])
+                    fila = next((c["fila"] for c in perimetro if c["clave"] == d["campana_id"]), None)
+                    if fila is not None and fila.lineas is not None:
+                        fila.lineas += d["veces"] if d["accion"] == "subir" else -d["veces"]
+                except Exception as exc:
+                    texto = f"No se pudo {d['accion']} líneas en EstaQ: {exc}"
+            elif d["accion"] == "relleno":
+                if simulada and not sim:
+                    texto = "Es una campaña del equipo (sombra): el agente no monta relleno sobre ella."
+                else:
+                    cargadas, motivo = _agente_relleno(client, hoy, ahora, d["archivo"], cfg, sim, alerta.texto[:150])
+                    bases += cargadas
+                    texto = motivo or f"Relleno cargado: {', '.join(b['nombre'] for b in cargadas)}."
+            _agente_evento("decision", d["accion"], f"{('Simulado: ' if simulada else '')}{texto}", archivo=d["archivo"],
+                           campana_id=d["campana_id"], alerta_id=d["alerta_id"], simulada=simulada)
+    _agente_correo_equipo(bases, cfg, sim)
+    return {"campanas": len(perimetro), "alertas": len(nuevas)}
+
+
+def _agente_comite(enviar=True) -> dict:
+    """Comité de las 8:30 (solo para jcdelgadillo): qué cargué ayer y qué funcionó por contacto, qué
+    cargo hoy y cuánto espero (agente_marcador.datos_comite)."""
+    import agente_marcador as _am
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    import contacto as _ct
+    import informe_marcador as _im
+    from database import AgenteCampana
+    cfg = _agente_cfg()
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    ayer = _im.dia_cierre(hoy)
+    client = get_bigquery_client()
+    tareas = _cb.tareas(client, hoy - timedelta(days=_cb.DIAS_EVALUACION + 1))
+    ev = _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600, lambda: _ciclo_medir(hoy))
+    nombres = {(e, i): n for e, lista in _ci.BANCO.items() for i, n, _, _ in lista}
+    bancos = [{**f, "etapa": _ci.ETAPAS.get(e, e), "estrategia": nombres.get((e, f["estrategia"]), f["estrategia"])}
+              for e, lista in _cb.tablero_estrategias(ev).items() for f in lista]
+    agente = {}
+    for c in AgenteCampana.query.filter(AgenteCampana.dia >= ayer, AgenteCampana.simulada.is_(False)).all():
+        agente.setdefault(c.tarea_id, []).append(c.campana_id)
+    d = _am.datos_comite(hoy, ayer, tareas, ev, float(_ciclo_ajustes().get("meta_venta") or 7), bancos, agente,
+                         set(_cb.cargas(client, hoy)))
+    d["html"] = _am.html_comite(d)
+    if enviar:
+        H = d["hoy_total"]
+        _am.enviar_correo((load_config().get("gmail") or {}), cfg["correo_comite"],
+                          f"Comité {hoy:%d/%m} · ayer {d['ayer_total']['funciono']} funcionaron · hoy se esperan "
+                          f"{_am._n(H['esperado_contactos'])} contactos",
+                          "Comité 8:30: abre la versión HTML de este correo.", d["html"])
+        log_task(f"📧 Agente del marcador: comité enviado a {', '.join(cfg['correo_comite'])}")
+    return d
+
+
+def _agente_job(funcion, *args):
+    """Envoltura de los jobs: contexto de la app y ningún error tumba el scheduler."""
+    with app.app_context():
+        try:
+            resultado = funcion(*args)
+            if resultado and resultado.get("omitido") is None:
+                logger.info(f"Agente del marcador · {funcion.__name__}: {resultado}")
+        except Exception as exc:
+            logger.exception(f"Agente del marcador · {funcion.__name__}: {exc}")
+            try:
+                _agente_evento("decision", "error", f"{funcion.__name__} falló: {exc}")
+            except Exception:
+                db.session.rollback()
+
+
+def _agente_comite_job():
+    if _agente_cfg()["activo"]:
+        import ciclo as _ci
+        if _ci.dia_habil(datetime.now(COLOMBIA_TZ).date()):
+            _agente_comite(enviar=True)
+    return {"omitido": ""}
+
+
+def _agente_programar_jobs():
+    """(Re)programa los jobs con las horas de la configuración. Lunes a sábado; festivos se saltan adentro."""
+    cfg = _agente_cfg()
+    hm = lambda t: (int(t[:2]), int(t[3:5]))
+    trabajos = [("agente_plan_am", hm(cfg["hora_plan"]), (_agente_plan, "AM")),
+                ("agente_comite", hm(cfg["hora_comite"]), (_agente_comite_job,))]
+    if cfg["hora_tarde"]:
+        trabajos.append(("agente_plan_pm", hm(cfg["hora_tarde"]), (_agente_plan, "PM")))
+    elif scheduler.get_job("agente_plan_pm"):
+        scheduler.remove_job("agente_plan_pm")
+    for job_id, (h, m), args in trabajos:
+        scheduler.add_job(_agente_job, trigger=CronTrigger(day_of_week="mon-sat", hour=h, minute=m, timezone=COLOMBIA_TZ),
+                          args=list(args), id=job_id, replace_existing=True, max_instances=1, coalesce=True,
+                          misfire_grace_time=900)
+    if cfg["horas_vigia"]:
+        scheduler.add_job(_agente_job, trigger=CronTrigger(day_of_week="mon-sat", hour=",".join(map(str, cfg["horas_vigia"])),
+                                                           minute=cfg["minuto_vigia"], timezone=COLOMBIA_TZ),
+                          args=[_agente_vigia], id="agente_vigia", replace_existing=True, max_instances=1, coalesce=True,
+                          misfire_grace_time=600)
+
+
+_agente_programar_jobs()
+
+
+@app.route("/agente-marcador")
+def agente_marcador_pagina():
+    return render_template("agente_marcador.html")
+
+
+@app.route("/api/agente-marcador")
+def agente_marcador_datos():
+    """Configuración, operaciones posibles, campañas y conversación de hoy de los dos agentes."""
+    import agente_marcador as _am
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    from database import AgenteCampana, AgenteEvento
+    from modo_prueba import es_copia_prueba
+    cfg = _agente_cfg()
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        recientes = {t["archivo"] for t in _cb.tareas(get_bigquery_client(), hoy - timedelta(days=15))}
+    except Exception:
+        logger.exception("Agente del marcador: no se pudieron leer las tareas del Ciclo")
+        recientes = set()
+    archivos = list(_ci.GRUPOS) + sorted((recientes | set(cfg["operaciones"])) - set(_ci.GRUPOS))
+    hoy0 = datetime.combine(hoy, datetime.min.time())
+    eventos = AgenteEvento.query.filter(AgenteEvento.momento >= hoy0).order_by(AgenteEvento.momento.desc()).limit(300).all()
+    campanas = AgenteCampana.query.filter_by(dia=hoy).order_by(AgenteCampana.creada).all()
+    jobs = {j.id: j.next_run_time.strftime("%d/%m %H:%M") if j.next_run_time else "" for j in scheduler.get_jobs()
+            if j.id.startswith("agente_")}
+    return jsonify({
+        "config": cfg, "copia_prueba": es_copia_prueba(), "simula": _am.simula(cfg, es_copia_prueba()),
+        "archivos": archivos, "operacion_defecto": _am.OPERACION_DEFECTO, "proximas": jobs,
+        "campanas": [{"campana_id": c.campana_id, "nombre": c.nombre, "archivo": c.archivo, "motivo": c.motivo,
+                      "registros": c.registros, "quitados_comercial": c.quitados_comercial, "lineas": c.lineas,
+                      "simulada": c.simulada, "creada": c.creada.strftime("%H:%M")} for c in campanas],
+        "eventos": [{"momento": e.momento.strftime("%H:%M"), "clase": e.clase, "tipo": e.tipo, "severidad": e.severidad,
+                     "estado": e.estado, "archivo": e.archivo, "campana_id": e.campana_id, "texto": e.texto,
+                     "simulada": e.simulada} for e in eventos],
+    })
+
+
+@app.route("/api/agente-marcador/config", methods=["POST"])
+def agente_marcador_guardar():
+    """Guarda la sección agente_marcador de config.json (con los límites de leer_config) y
+    reprograma los jobs con las horas nuevas."""
+    import agente_marcador as _am
+    datos = request.get_json(silent=True) or {}
+    from backend import CONFIG_FILE as ruta
+    try:
+        with ruta.open("r", encoding="utf-8") as f:
+            config = json.load(f)
+    except FileNotFoundError:
+        config = {}
+    actual = dict(config.get("agente_marcador") or {})
+    for clave in ("activo", "modo", "hora_plan", "hora_tarde", "hora_comite", "horas_vigia", "minuto_vigia",
+                  "max_ajustes_hora", "max_rellenos_dia", "correo_equipo", "correo_comite", "operaciones"):
+        if clave in datos:
+            actual[clave] = datos[clave]
+    limpio = _am.leer_config({**config, "agente_marcador": actual})
+    if limpio["modo"] == "cargar" and not _am.operaciones_listas(limpio):
+        return jsonify({"error": "Para cargar de verdad activa al menos una operación con su skill."}), 400
+    config["agente_marcador"] = {**actual, "operaciones": limpio["operaciones"], "modo": limpio["modo"]}
+    with ruta.open("w", encoding="utf-8") as f:
+        json.dump(config, f, indent=2, ensure_ascii=False)
+    load_config()
+    _agente_programar_jobs()
+    log_task(f"🤖 Agente del marcador: configuración guardada por {registro_logs.usuario_sesion() or 'sin sesión'} "
+             f"(activo={limpio['activo']}, modo={limpio['modo']}, {len(_am.operaciones_listas(limpio))} operación(es) listas)")
+    return jsonify({"config": _agente_cfg()})
+
+
+@app.route("/api/agente-marcador/correr", methods=["POST"])
+def agente_marcador_correr():
+    """Corre ya, en segundo plano, el plan de la mañana, la tarde o el Vigía (aunque el agente esté apagado)."""
+    que = (request.get_json(silent=True) or {}).get("que")
+    tareas = {"plan": (_agente_plan, "AM", True), "tarde": (_agente_plan, "PM", True), "vigia": (_agente_vigia, True)}
+    if que not in tareas:
+        return jsonify({"error": "Elige plan, tarde o vigía."}), 400
+    if _AGENTE_CANDADO.locked():
+        return jsonify({"error": "El agente ya está corriendo: espera a que termine."}), 409
+    funcion, *args = tareas[que]
+    _threading.Thread(target=_agente_job, args=(funcion, *args), daemon=True, name=f"agente_{que}").start()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/agente-marcador/comite")
+def agente_marcador_comite():
+    """Vista previa del comité (no envía nada); ?enviar=1 lo manda a correo_comite."""
+    try:
+        d = _agente_comite(enviar=request.args.get("enviar") == "1")
+    except Exception as e:
+        logger.exception("Agente del marcador: error armando el comité")
+        return jsonify({"error": f"No se pudo armar el comité: {e}"}), 500
+    return jsonify({"html": d["html"], "ayer_total": d["ayer_total"], "hoy_total": d["hoy_total"]})
 
 
 @app.route("/acuerdos")
@@ -10658,11 +11220,13 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True):
 
 
 def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, estado, mensaje,
-                        usuario=None, programacion_id=None, avisar_a=None):
+                        usuario=None, programacion_id=None, avisar_a=None, avisar=True):
     """
     Guarda el cargue y, si quedó cargado, sus registros (para sacar positivos).
     Si no se puede guardar lo deja en el log y devuelve None: el cargue en EstaQ ya pasó
-    y su resultado no debe perderse por un error del historial.
+    y su resultado no debe perderse por un error del historial. avisar=False: sin el correo de
+    la campaña (el agente del marcador manda uno solo con todas sus bases); la carga se anota
+    igual en el Ciclo.
     """
     from database import IvrCargue, IvrCargueRegistro
     from services.estaq_service import DESTINO_CONTACTO
@@ -10700,7 +11264,7 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
             ))
     if estado == "cargado":
         _aviso_campana_omnic(campana_id, campana_nombre, tipo_marcado, usuario, destinos, filas, programacion_id,
-                             avisar_a)
+                             avisar_a, avisar)
     try:
         db.session.commit()
     except Exception:
@@ -10728,10 +11292,12 @@ def _ivr_avisar_a_operacion(form, operacion) -> list:
     return [c for c in _ivr_avisar_a(form) if c.lower() not in de_lider or c.lower() in propios]
 
 
-def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, filas, programacion_id, avisar_a=None):
+def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, filas, programacion_id, avisar_a=None,
+                         avisar=True):
     """Correo de la campaña recién cargada desde Omnic (aviso_campanas), en otro hilo:
     el cargue ya pasó y no debe esperar a Gmail ni fallar por él. avisar_a = correos marcados
-    en Marcador › Enviar (si no hay, el líder de la operación)."""
+    en Marcador › Enviar (si no hay, el líder de la operación). avisar=False: solo la anota en
+    el Ciclo, sin correo."""
     from modo_prueba import es_copia_prueba
     if es_copia_prueba():
         return
@@ -10747,6 +11313,8 @@ def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, fi
         if DESTINO_CONTACTO in destinos:
             i = destinos.index(DESTINO_CONTACTO) + 1   # columna 0 = consecutivo
             _ciclo_registrar_carga(campana_id, nombre, usuario, "Omnic", [f[i] for f in filas if len(f) > i], dia_inicio)
+        if not avisar:
+            return
         try:
             hecho = _av.aviso_omnic(_be.load_config(), campana_id, nombre, tipo_marcado, usuario, destinos, filas,
                                     ahora, programacion_id, avisar_a)

@@ -54,6 +54,22 @@
       "cco": {}
     }
   },
+  "agente_marcador": {
+    "activo": false,
+    "modo": "simular",
+    "hora_plan": "07:00",
+    "hora_tarde": "12:30",
+    "hora_comite": "07:45",
+    "horas_vigia": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+    "minuto_vigia": 10,
+    "max_ajustes_hora": 6,
+    "max_rellenos_dia": 1,
+    "correo_equipo": [],
+    "correo_comite": [],
+    "operaciones": {
+      "DIGITAL": {"activa": false, "skill": "", "hora_inicio": "07:30", "hora_fin": "19:00", "lineas_inicio": 1, "lineas_min": 1, "lineas_max": 6}
+    }
+  },
   "infobip": {
     "api_key": "",
     "base_url": "https://2knxjz.api.infobip.com",
