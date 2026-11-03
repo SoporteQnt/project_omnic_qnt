@@ -87,6 +87,21 @@
 </div>
 
 <div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title">Punto de partida: contacto de los predictivos de Analítica antes del agente</h3>
+    <div class="card-tools">
+      <button class="btn btn-sm btn-outline-secondary" id="amLbComparar">Comparar los últimos 7 días</button>
+      <button class="btn btn-sm btn-outline-secondary" id="amLbFijar">Volver a fijar</button>
+    </div></div>
+  <div class="card-body">
+    <div id="amLb" class="am-nota">Cargando…</div>
+    <p class="am-nota mt-2 mb-0">Misma regla que la Bitácora de Analítica: campañas predictivas con nombre de Analítica o cargadas por el Ciclo;
+      contactado = el titular (CLIENTE CONTACTADO) ese día, contado a la campaña que lo llamó por última vez.
+      «Por cualquier canal» cuenta además lo que llegó ese día por otra campaña o un asesor, como la evaluación del Ciclo (por eso es mayor). Solo días hábiles; los días que la
+      tabla del marcador llega incompleta no cuentan. Cada medición lee ~0,5 GB y tarda unos 30 s.</p>
+  </div>
+</div>
+
+<div class="card card-outline card-primary">
   <div class="card-header"><h3 class="card-title">Operaciones</h3>
     <div class="card-tools"><span class="am-nota" id="amSkillsEstado"></span></div></div>
   <div class="card-body am-tabla-wrap">
@@ -266,6 +281,62 @@
   }
   $('amVerComite').addEventListener('click', () => comite(false));
   $('amEnviarComite').addEventListener('click', () => comite(true));
+
+  // ── Punto de partida ──
+  const pc = (v, d = 2) => (Number(v || 0) * 100).toLocaleString('es-CO', {minimumFractionDigits: d, maximumFractionDigits: d}) + ' %';
+  const cambio = v => v == null ? '—' : `<b style="color:var(${v >= 0 ? '--success-fg' : '--danger-fg'})">${v >= 0 ? '+' : ''}${pc(v, 0)}</b>`;
+  function pintarLb(d) {
+    const p = d.punto;
+    if (!p) { $('amLb').innerHTML = 'Aún no hay punto de partida fijado: usa «Volver a fijar» (mide las 4 semanas completas antes de esta semana).'; return; }
+    const fila = (nombre, s) => s ? `<tr><td>${nombre}</td><td class="text-right"><b>${num(Math.round(s.contactados_dia))}</b></td>
+      <td class="text-right">${num(Math.round(s.cualquier_canal_dia || 0))}</td>
+      <td class="text-right">${num(Math.round(s.marcados_dia))}</td><td class="text-right">${pc(s.tasa)}</td><td class="text-right">${s.dias}</td></tr>` : '';
+    const r = p.rango_semanal;
+    let html = `<div style="font-size:1rem;color:var(--text)">Antes del agente se contactaban <b>${num(Math.round(p.entre_semana.contactados_dia))} clientes por día de lunes a viernes</b>
+      (tasa ${pc(p.entre_semana.tasa)} de los marcados) y ${num(Math.round(p.sabado.contactados_dia))} los sábados, del ${esc(p.desde)} al ${esc(p.hasta)}.</div>
+      ${r ? `<div class="mb-2">De una semana a otra (lunes a viernes) se mueve entre ${num(Math.round(r.min))} y ${num(Math.round(r.max))} por día: una semana dentro de ese rango puede ser solo variación normal.</div>` : ''}
+      ${p.dias_incompletos.length ? `<div class="mb-2">Sin contar (tabla del marcador incompleta): ${p.dias_incompletos.map(esc).join(', ')}.</div>` : ''}
+      <table class="table table-sm am-tabla mb-2"><thead><tr><th></th><th class="text-right">Contactados por día</th>
+      <th class="text-right" title="Como la evaluación del Ciclo: contactado ese día por cualquier canal desde que la campaña empezó">Por cualquier canal</th><th class="text-right">Marcados por día</th>
+      <th class="text-right">Tasa</th><th class="text-right">Días</th></tr></thead><tbody>
+      ${fila('Todos los días hábiles', p.total)}${fila('Lunes a viernes', p.entre_semana)}${fila('Sábados', p.sabado)}
+      ${p.inicio_ciclo ? fila(`Antes del Ciclo (antes del ${esc(p.inicio_ciclo)})`, p.antes_ciclo)
+        + fila(p.ciclo_provisional ? `Con el Ciclo (solo ${p.con_ciclo.dias} días: es un indicio, no una conclusión)` : 'Con el Ciclo', p.con_ciclo) : ''}
+      ${p.por_operacion.map(o => fila(esc(o.grupo), o)).join('')}</tbody></table>`;
+    const c = d.comparacion, a = d.reciente;
+    if (c && a) {
+      const fuera = {arriba: 'por encima de todas las semanas antes del agente', abajo: 'por debajo de todas las semanas antes del agente',
+                     '': 'dentro de la variación normal'}[c.fuera_de_rango || ''];
+      const es = c.entre_semana;
+      const filaC = (nombre, s) => s ? `<tr><td>${nombre}</td><td class="text-right"><b>${num(Math.round(s.contactados_dia))}</b> vs ${num(Math.round(s.base_contactados_dia))}</td>
+        <td class="text-right">${cambio(s.cambio_contactados)}</td><td class="text-right">${pc(s.tasa)} vs ${pc(s.base_tasa)}</td><td class="text-right">${s.dias}</td></tr>` : '';
+      html += `<div style="font-size:1rem;color:var(--text)">Del ${esc(a.desde)} al ${esc(a.hasta)}: ${es
+          ? `<b>${num(Math.round(es.contactados_dia))} contactados por día de lunes a viernes</b> (${cambio(es.cambio_contactados)} frente al punto de partida), ${esc(fuera)}.`
+            + (c.provisional ? ` Solo ${es.dias} días de lunes a viernes: es un indicio, no una conclusión.` : '')
+          : 'sin días de lunes a viernes con datos completos.'} <span class="am-nota">Medido ${esc(a.medido || '')}.</span></div>
+        <table class="table table-sm am-tabla mb-0"><thead><tr><th></th><th class="text-right">Contactados por día (ahora vs antes)</th><th class="text-right">Cambio</th>
+        <th class="text-right">Tasa (ahora vs antes)</th><th class="text-right">Días</th></tr></thead><tbody>
+        ${filaC('Todos los días hábiles', c.total)}${filaC('Lunes a viernes', c.entre_semana)}${filaC('Sábados', c.sabado)}
+        ${c.por_operacion.filter(o => o.base_contactados_dia != null).map(o => filaC(esc(o.grupo), o)).join('')}</tbody></table>`;
+    }
+    $('amLb').innerHTML = html;
+  }
+  async function leerLb() {
+    const r = await fetch('/api/agente-marcador/linea-base');
+    pintarLb(await r.json());
+  }
+  async function medirLb(que) {
+    if (que === 'fijar' && !confirm('Esto reemplaza el punto de partida por las 4 semanas completas antes de esta semana. Si el agente ya estaba cargando, '
+                                     + 'el punto de partida dejaría de ser «antes del agente». ¿Seguro?')) return;
+    $('amLb').textContent = 'Midiendo… (unos 30 s)';
+    const r = await fetch('/api/agente-marcador/linea-base', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({que})});
+    const d = await r.json();
+    if (!r.ok) { aviso(d.error || 'No se pudo medir.', true); return leerLb(); }
+    pintarLb(d);
+  }
+  $('amLbComparar').addEventListener('click', () => medirLb('comparar'));
+  $('amLbFijar').addEventListener('click', () => medirLb('fijar'));
+  leerLb();
 
   leer().then(leerSkills);
   setInterval(() => { if (!document.hidden) leer(); }, 120000);

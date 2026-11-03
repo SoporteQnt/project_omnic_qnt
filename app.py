@@ -10734,6 +10734,42 @@ def agente_marcador_comite():
     return jsonify({"html": d["html"], "ayer_total": d["ayer_total"], "hoy_total": d["hoy_total"]})
 
 
+def _agente_linea_base_json():
+    import linea_base as _lb
+    punto, reciente = _lb.leer_guardado(_lb.ARCHIVO_PUNTO), _lb.leer_guardado(_lb.ARCHIVO_RECIENTE)
+    return {"punto": punto, "reciente": reciente,
+            "comparacion": _lb.comparar(reciente, punto) if punto and reciente else None}
+
+
+@app.route("/api/agente-marcador/linea-base", methods=["GET", "POST"])
+def agente_marcador_linea_base():
+    """Punto de partida (paso 2 del recorrido): contactados por día de los predictivos de Analítica
+    antes del agente, y la última medición comparada contra él (linea_base.py, ~0,5 GB por 4 semanas).
+    POST {que: "comparar"} mide los últimos 7 días hasta ayer; {que: "fijar"} vuelve a fijar el punto
+    de partida con las 4 semanas completas (lunes a sábado) antes de esta semana."""
+    import linea_base as _lb
+    if request.method == "GET":
+        return jsonify(_agente_linea_base_json())
+    que = (request.get_json(silent=True) or {}).get("que")
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    if que == "comparar":
+        hasta = hoy - timedelta(days=1)
+        desde, ruta = hasta - timedelta(days=6), _lb.ARCHIVO_RECIENTE
+    elif que == "fijar":
+        hasta = hoy - timedelta(days=hoy.weekday() + 2)   # el sábado de la semana pasada
+        desde, ruta = hasta - timedelta(days=7 * _lb.SEMANAS_PUNTO - 2), _lb.ARCHIVO_PUNTO
+    else:
+        return jsonify({"error": "Elige comparar o fijar."}), 400
+    try:
+        resumen, filas = _lb.medir(get_bigquery_client(), desde, hasta)
+    except Exception as e:
+        logger.exception("Agente del marcador: no se pudo medir el punto de partida")
+        return jsonify({"error": f"No se pudo medir: {e}"}), 500
+    resumen["medido"] = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M")
+    _lb.guardar(resumen, filas, ruta)
+    return jsonify(_agente_linea_base_json())
+
+
 @app.route("/acuerdos")
 def acuerdos_pagina():
     return render_template("contacto/acuerdos.html")
