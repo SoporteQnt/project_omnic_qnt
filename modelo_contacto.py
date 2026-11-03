@@ -148,14 +148,17 @@ def sql_entrenamiento(grupo_sql: str) -> str:
     con sus variables y el objetivo `contacto`."""
     m = f"""
   SELECT CONCAT(CAST(Fecha AS STRING), '|', TRIM(Info1)) AS clave, Fecha AS dia, TRIM(Info1) AS cli,
-    {_tel('Telefono1')} AS tel,
-    IFNULL(SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion), DATETIME(Fecha, TIME '08:00:00')) AS ini
+    {_tel('Telefono1')} AS tel, IFNULL(k.ini, DATETIME(Fecha, TIME '08:00:00')) AS ini
   FROM `{TABLA_MARCADOR}`
+  LEFT JOIN (   -- inicio de la campaña = su primera llamada; FechaInicioMarcacion se reescribe si se reanuda
+    SELECT Fecha, CodCampanna, MIN(COALESCE(SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', Fecha_Llamada),
+                                           SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion))) AS ini
+    FROM `{TABLA_MARCADOR}` WHERE Fecha BETWEEN @desde AND @hasta AND STARTS_WITH(IFNULL(Tipo, ''), 'Predictivo')
+    GROUP BY 1, 2) k USING (Fecha, CodCampanna)
   WHERE Fecha BETWEEN @desde AND @hasta AND STARTS_WITH(IFNULL(Tipo, ''), 'Predictivo')
     AND IFNULL(TRIM(Info1), '') != '' AND {_MARCADO}
     AND MOD(ABS(FARM_FINGERPRINT(CONCAT(TRIM(Info1), CAST(Fecha AS STRING)))), 100) < @muestra
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY Fecha, TRIM(Info1)
-                             ORDER BY SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion), FechaMod DESC) = 1"""
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Fecha, TRIM(Info1) ORDER BY k.ini, FechaMod DESC) = 1"""
     return _sql_variables(m, grupo_sql, objetivo=True)
 
 
