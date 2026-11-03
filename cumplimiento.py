@@ -126,8 +126,10 @@ def leer(client, mes: str, hoy: date, refrescar=False) -> dict:
 def recaudo_hoy(client, hoy: date, refrescar=False) -> dict:
     """Recaudo de hoy por operador con la misma fuente del Inicio
     (contacto.inicio_comite: reporteMes + pagos de MySql que aún no trae, casi en
-    vivo) → {OPERADOR en mayúsculas: [operador, valor]}. _Total solo se recalcula
-    cada hora y no se hablaba con el Inicio; solo se cambia el recaudo de HOY."""
+    vivo, con la fecha de aplicación de ML_conjunto_datos.Aplicaciones como la foto del
+    Looker) → {OPERADOR en mayúsculas: [operador, valor]}. _Total solo se recalcula
+    cada hora, no usa la fecha de aplicación y no se hablaba con el Inicio; solo se
+    cambia el recaudo de HOY."""
     from contacto import inicio_comite
     salida = {}
     for f in inicio_comite(client, hoy, refrescar)["recaudo"].get(hoy.strftime("%Y-%m"), []):
