@@ -12,10 +12,10 @@
 
 {% block extra_css %}
 <style>
-  .ivr-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+  .ivr-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(180px, 100%),1fr)); gap:12px; }
   .ivr-step { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px;
               border-radius:50%; background:var(--primary); color:#fff; font-size:.75rem; margin-right:6px; }
-  .ivr-map { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
+  .ivr-map { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(220px, 100%),1fr)); gap:10px; }
   .ivr-map label { font-size:.8rem; margin-bottom:2px; }
   .ivr-disabled { opacity:.5; pointer-events:none; }
   .ivr-muestra { font-size:.75rem; color:var(--text-3); }

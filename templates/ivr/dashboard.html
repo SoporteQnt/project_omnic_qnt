@@ -119,7 +119,7 @@
   .dm-card h4, .dm-modal h4 { font-size: var(--fs-sm); font-weight: 700; margin: 16px 0 6px; color: var(--ink-1); }
   .dm-sub { font-size: var(--fs-xs); color: var(--text-3); margin-bottom: 10px; line-height: 1.45; }
   .dm-seccion { font-size: var(--fs-md); font-weight: 700; color: var(--text); margin: 22px 0 10px; }
-  .dm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .dm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; }
   .dm-tile { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; background: var(--surface); text-align: left; color: inherit; font: inherit; width: 100%; }
   .dm-tile .v { font-size: 1.45rem; font-weight: 700; line-height: 1.15; }
   .dm-tile .v.txt { font-size: 1.05rem; }
@@ -158,7 +158,7 @@
   .dm-grupo-ver { font-size: .76rem; color: var(--primary); font-weight: 600; margin-top: 2px; }
 
   /* Tarjetas de campaña (en el modal del grupo) */
-  .dm-camps { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .dm-camps { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 10px; }
   .dm-camp { display: block; width: 100%; text-align: left; background: var(--surface); border: 1px solid rgba(11,11,11,.08); border-radius: var(--r-md); padding: 9px 11px; cursor: pointer; color: inherit; font: inherit; }
   .dm-camp:hover, .dm-camp:focus-visible { border-color: var(--primary); outline: none; }
   .dm-camp .id { font-size: .7rem; color: var(--ink-muted); }
@@ -183,7 +183,7 @@
   .dm-insights { margin: 0; padding-left: 20px; font-size: .86rem; }
   .dm-insights li { margin-bottom: 6px; }
 
-  .dm-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .dm-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; margin-bottom: 16px; }
   .dm-chart { position: relative; height: 260px; }
   .dm-leyenda { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .78rem; color: var(--ink-2); margin-bottom: 8px; }
   /* Tablas como la de En vivo: encabezado en mayúsculas pequeñas, filas con aire. */
@@ -228,6 +228,8 @@
     .dm-grid2 { grid-template-columns: 1fr; }
     .dm-embudo, .dm-ramas { grid-template-columns: 1fr; }
   }
+  /* Celular: el bloque de Periodo no estira la página; sus botones se desplazan de lado. */
+  @media (max-width: 768px) { .dm-filtros > div { min-width: 0; max-width: 100%; } }
 </style>
 {% endblock %}
 

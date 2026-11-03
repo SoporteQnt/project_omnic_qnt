@@ -497,6 +497,75 @@ input:focus:not(:focus-visible) {
 /* Las tablas anchas hacen scroll dentro de su contenedor, nunca la página. */
 .table-responsive { overflow-x: auto; }
 
+/* Primera columna fija al deslizar la tabla de lado (30/10/2026): el nombre de la fila (campaña,
+   agente, operación, día…) sigue a la vista. Aplica a los recuadros con desplazamiento lateral;
+   si la tabla cabe, no se nota. Las tablas que empiezan con casilla (.sel-col, Ciclo) fijan la
+   casilla y la columna siguiente. */
+:is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > :is(th, td):first-child,
+:is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > .sel-col:first-child + :is(th, td) {
+  position: sticky; left: 0; z-index: 2;
+}
+:is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > th:is(:first-child, .sel-col + th) { z-index: 4; }
+/* La columna que va después de la casilla arranca donde termina la casilla (34 px; 28 en la tabla de estrategias). */
+:is(.tbl-wrap, .table-responsive, .tabla-wrap) table > * > tr > .sel-col:first-child { width: 34px; min-width: 34px; max-width: 34px; }
+:is(.tbl-wrap, .table-responsive, .tabla-wrap) table > * > tr > .sel-col:first-child + :is(th, td) { left: 34px; }
+:is(.tbl-wrap, .table-responsive, .tabla-wrap) table.tabla-estr > * > tr > .sel-col:first-child { width: 28px; min-width: 28px; max-width: 28px; }
+:is(.tbl-wrap, .table-responsive, .tabla-wrap) table.tabla-estr > * > tr > .sel-col:first-child + :is(th, td) { left: 28px; }
+/* Fondo y línea divisoria con prioridad cero: el color propio de cada fila (total, alerta, hover) manda. */
+:where(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+       .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+       .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > :where(th, td):where(:first-child:not(.sel-col), .sel-col + *) {
+  background-color: var(--surface);
+  box-shadow: inset -1px 0 0 var(--border);
+}
+:where(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+       .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+       .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > .sel-col:first-child { background-color: var(--surface); }
+/* Filas de grupo o de aviso que ocupan varias columnas (colspan ≥ 3): la celda no puede quedarse
+   fija porque es casi tan ancha como la fila; se fija su primer elemento (el nombre del grupo). */
+:is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > td[colspan]:not([colspan="1"], [colspan="2"]) {
+  position: static; box-shadow: none;
+}
+:is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > td[colspan]:not([colspan="1"], [colspan="2"]):is(:first-child, .sel-col + td) > :first-child {
+  position: sticky; left: 12px; display: inline-block;
+}
+:is(.tbl-wrap, .table-responsive, .tabla-wrap) table > * > tr > .sel-col + td[colspan]:not([colspan="1"], [colspan="2"]):is(.sel-col + td) > :first-child { left: 46px; }
+/* Tablas que empiezan con Fecha o ID y traen el nombre después (campañas del Marcador, Envíos,
+   reportes de Email, personas de Positivos): el layout marca esa columna con .col-fija y
+   data-col-fija en la tabla (script "Columna fija" en layouts/adminlte.html); la fecha se desliza. */
+:is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table[data-col-fija] > * > tr > :is(th, td):first-child {
+  position: static; box-shadow: none;
+}
+:is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table[data-col-fija] > * > tr > .col-fija {
+  position: sticky; left: 0; z-index: 2;
+}
+:is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table[data-col-fija] > * > tr > th.col-fija { z-index: 4; }
+:where(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
+       .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+       .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table[data-col-fija] > * > tr > .col-fija {
+  background-color: var(--surface);
+  box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border);
+}
+/* Filas que se pintan enteras (día elegido en WhatsApp, hover de Email): la celda fija toma ese color. */
+tr[style*="background"] > :is(:first-child, .col-fija), .pr-tabla tbody tr:hover > :is(:first-child, .col-fija),
+.rp-tabla tbody tr:hover > :is(:first-child, .col-fija) { background-color: inherit !important; }
+
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -1422,6 +1491,38 @@ label {
     width: 100%;
     margin: 8px;
   }
+
+  /* Celular (30/10/2026): encabezados de tarjeta que bajan de renglón en vez de apretarse. */
+  .card-header { flex-wrap: wrap; }
+  .navbar-top .nav-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Botones unidos de periodo (Hoy · Ayer · 7 días · Este mes · Mes anterior): en celular se
+     separan en fichas que bajan de renglón, en vez de cortarse o salirse de la pantalla. */
+  /* .content delante: gana a los estilos propios de cada página, que se cargan después. */
+  .content .atajos-fecha, .content .dm-presets, .content .eq .presets, .content .ct .seg, .content .tr .seg {
+    display: flex; flex-wrap: wrap; gap: 6px; height: auto; max-width: 100%;
+    border: 0; border-radius: 0; overflow: visible;
+  }
+  .content .atajos-fecha > *, .content .dm-filtros .dm-presets > .btn, .content .eq .presets > *, .content .ct .seg > *, .content .tr .seg > * {
+    flex: none; white-space: nowrap; height: var(--control-h-sm, 32px);
+    border: 1px solid var(--border-strong) !important; border-radius: var(--r-md) !important;
+  }
+
+  /* iPhone acerca la página al tocar un campo con letra menor de 16 px y después queda corrida. */
+  input:not([type=checkbox]):not([type=radio]), select, textarea, .form-control { font-size: 16px !important; }
+
+  /* iPhone (Safari) da a las cajas de fecha/hora un ancho mínimo propio y no respetan su columna:
+     «Hasta» se montaba sobre «Desde» y se salía de la pantalla. Sin la apariencia nativa toman el
+     ancho de su caja (el calendario se sigue abriendo al tocarlas) y la fecha va a la izquierda. */
+  input:is([type=date], [type=datetime-local], [type=time], [type=month]) {
+    -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; text-align: left;
+  }
+  input:is([type=date], [type=datetime-local], [type=time], [type=month])::-webkit-date-and-time-value { text-align: left; }
+  label:has(> input:is([type=date], [type=datetime-local], [type=time], [type=month])) { min-width: 0; }
+
+  /* Textos largos sin espacios (correos, IDs, rutas) no empujan la página hacia los lados. */
+  .content { overflow-wrap: anywhere; }
+  .content table { overflow-wrap: normal; }
 }
 
 @media (max-width: 480px) {

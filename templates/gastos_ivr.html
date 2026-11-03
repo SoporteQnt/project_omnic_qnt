@@ -8,7 +8,7 @@
 <style>
   .gi-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   .gi-filtros .form-group { margin-bottom: 0; }
-  .gi-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .gi-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
   .gi-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; }
   .gi-kpi .l { font-size: .8rem; font-weight: 600; color: var(--text-2); }
   .gi-kpi .v { font-size: 1.8rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -16,7 +16,7 @@
   .gi-kpi .s.alerta { color: var(--danger-fg); font-weight: 600; }
   .gi-kpi .s.ojo { color: var(--warning-fg); font-weight: 600; }
   .gi-kpi .s.bien { color: var(--success-fg); }
-  .gi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .gi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
   .gi-grid > * { min-width: 0; }
   .gi-nota { font-size: .8rem; color: var(--text-3); }
   .gi-aviso { border: 1px solid var(--border-strong); border-left: 4px solid var(--warning-fg); border-radius: var(--r-md);

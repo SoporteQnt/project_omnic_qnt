@@ -9,7 +9,7 @@
 
 {% block extra_css %}
 <style>
-  .pos-grupos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  .pos-grupos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 12px; }
   .pos-grupo { border: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 8px; padding: 14px;
                display: flex; flex-direction: column; gap: 6px; }
   .pos-grupo .nombre { font-weight: 700; font-size: .85rem; color: var(--c); letter-spacing: .02em; }
@@ -30,7 +30,7 @@
     --superficie: var(--surface);
   }
   .pos-muestra { width: 10px; height: 10px; border-radius: 3px; flex: none; }
-  .pos-tortas { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+  .pos-tortas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 16px; }
   .pos-torta { border: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 8px; padding: 14px; }
   .pos-torta h4 { font-size: .9rem; font-weight: 700; margin: 0 0 8px; color: var(--c); }
   .pos-torta svg { display: block; margin: 0 auto 10px; overflow: visible; }

@@ -179,6 +179,9 @@ button.dg-fila:hover { background: var(--surface-2); }
   .ini .card-header .actualizado .btn { margin-left: 0 !important; }
 }
 @container ini (max-width: 480px) { .ini-canal { min-height: 0; } }
+/* Celulares angostos: con letra de 16 px (sin ella el iPhone acerca la página) la fecha no cabe en
+   media fila y queda debajo del ícono del calendario; Desde y Hasta van uno debajo del otro. */
+@media (max-width: 370px) { .dg-filtros { grid-template-columns: minmax(0, 1fr) !important; } }
 @media (max-width: 640px) {
   .dg-fondo { padding: 0; }
   .dg { border-radius: 0; min-height: 100%; padding: 0 var(--sp-4) var(--sp-4); gap: var(--sp-3); align-content: start; }
@@ -190,6 +193,7 @@ button.dg-fila:hover { background: var(--surface-2); }
   .dg-filtros { display: grid; grid-template-columns: 1fr 1fr; align-items: end; }
   .dg-filtros .dg-presets, .dg-filtros > .dg-campo, .dg-filtros .estado { grid-column: 1 / -1; }
   .dg-filtros input[type=date] { width: 100%; min-width: 0; }
+  .dg-filtros > label { min-width: 0; }
   .dg-filtros .fo { min-width: 0; width: 100%; }
   .dg-filtros .estado { margin-left: 0; }
   .dg-presets { display: flex; flex-wrap: wrap; gap: 6px; border: 0; border-radius: 0; overflow: visible; background: transparent; }

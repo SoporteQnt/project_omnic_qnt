@@ -6,7 +6,7 @@
 
 {% block extra_css %}
 <style>
-  .sal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+  .sal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 16px; }
   .sal-marcadores { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .sal-marcadores button { font-family: monospace; }
   .sal-contador { font-size: .8rem; color: var(--text-muted); text-align: right; }

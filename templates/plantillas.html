@@ -27,7 +27,7 @@
   .gp-barra label { font-size: var(--fs-sm); color: var(--text-2); display: flex; gap: 6px; align-items: center; margin: 0; }
   .gp-barra .der { margin-left: auto; display: flex; gap: 8px; }
 
-  .gp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
+  .gp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 18px; }
   .gp-card {
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
     box-shadow: var(--shadow-sm); overflow: hidden; display: flex; flex-direction: column; transition: box-shadow var(--dur-fast) var(--ease-out);
@@ -85,7 +85,7 @@
   .gp-editor-vista iframe { border: 0; width: 100%; flex: 1; min-height: 540px; background: var(--surface); }
   .gp-editor-vista .gp-ver-sms { flex: 1; align-items: flex-start; }
   .gp-vars { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
-  .gp-operadores { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 2px 10px; max-height: 170px; overflow-y: auto;
+  .gp-operadores { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: 2px 10px; max-height: 170px; overflow-y: auto;
                    border: 1px solid var(--border); border-radius: var(--r-sm); padding: 8px 10px; }
   .gp-operadores label { display: flex; gap: 6px; align-items: center; margin: 0; font-size: var(--fs-xs); font-weight: 400; color: var(--text); text-transform: none; letter-spacing: 0; }
   @media (max-width: 900px) { .gp-editor, .gp-editor .fila { grid-template-columns: 1fr; } }

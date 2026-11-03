@@ -34,7 +34,7 @@
 .ct .ops-pills button[aria-pressed="true"] { background: var(--c); color: #fff; }
 
 /* Tarjetas por operación */
-.ct .op-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.ct .op-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 12px; }
 .ct .op-card { background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--c); border-radius: var(--r-md);
   padding: 12px 14px; display: grid; gap: 4px; cursor: pointer; }
 .ct .op-card:hover { box-shadow: var(--shadow-md, 0 4px 12px rgba(0,0,0,.08)); }

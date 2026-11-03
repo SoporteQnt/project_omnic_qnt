@@ -61,7 +61,7 @@
   .ib-var { font-size: .74rem; font-weight: 600; margin-top: 2px; }
   .ib-var.bien { color: var(--success-fg); } .ib-var.mal { color: var(--danger-fg); } .ib-var.igual { color: var(--text-3); }
 
-  .ib-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .ib-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
   .ib-grid > * { min-width: 0; }
   .ib-grid .card { margin-bottom: 0; }
   .ib-nota { font-size: .78rem; color: var(--text-3); }
@@ -106,14 +106,14 @@
   .ib-paso .cifra { text-align: right; font-variant-numeric: tabular-nums; }
   .ib-paso .cifra small { display: block; color: var(--text-3); font-size: .72rem; }
 
-  .ib-cajas { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .ib-cajas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 10px; }
   .ib-caja { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; }
   .ib-caja .v { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
   .ib-caja .l { font-size: .76rem; color: var(--text-2); }
   .ib-caja .a { font-size: .72rem; color: var(--text-3); margin-top: 2px; }
   .ib-caja.alerta { border-color: var(--danger-border); background: var(--danger-bg); }
   .ib-caja.alerta .v { color: var(--danger-fg); }
-  .ib-botones { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 16px; }
+  .ib-botones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; margin-top: 16px; }
   .ib-boton { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; background: var(--surface); border: 1px solid var(--border);
               border-radius: var(--r-md); padding: 14px 16px; color: inherit; font: inherit; }
   .ib-boton:hover, .ib-boton:focus-visible { border-color: var(--acento); outline: none; }
@@ -143,7 +143,7 @@
   .ib-flujo-pie small { font-size: .72rem; opacity: .85; }
 
   /* Detalle de un grupo (ventana) */
-  .ib-det-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .ib-det-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; margin-bottom: 14px; }
   .ib-det-tile { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; }
   .ib-det-tile .v { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
   .ib-det-tile .l { font-size: .78rem; color: var(--text-2); }
@@ -158,7 +158,7 @@
   .ib-modal .modal-box { max-width: 1100px; width: 94%; }
   .ib-modal .modal-sub { font-size: .78rem; color: var(--text-2); margin-top: 2px; }
   .ib-modal .modal-body { max-height: 75vh; overflow: auto; }
-  .ib-hallazgos { list-style: none; padding: 0; margin: 0 0 6px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+  .ib-hallazgos { list-style: none; padding: 0; margin: 0 0 6px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 10px; }
   .ib-reco-grupo { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--acento-texto); margin: 12px 0 6px; }
   .ib-hallazgo { display: flex; gap: 10px; border: 1px solid var(--border); border-left: 4px solid var(--text-3); border-radius: var(--r-md); padding: 10px 12px; }
   .ib-hallazgo.bien { border-left-color: var(--success-fg); } .ib-hallazgo.atencion { border-left-color: var(--warning-fg); }
