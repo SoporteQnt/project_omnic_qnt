@@ -10210,7 +10210,13 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
             estaq = EstaqClient()
             estaq.login()
             comercial, n_comercial = _agente_clientes_comercial(estaq, hoy)
-        blacklist = get_blacklist_phones()
+        if bq_client is None:
+            init_bigquery()
+        try:
+            blacklist = get_blacklist_phones()
+        except ErrorTutelas as exc:   # sin la lista de tutelas no se carga nada
+            _agente_evento("decision", "error", f"No se pudo leer la lista negra de tutelas: no se cargó. {exc}", simulada=sim)
+            return bases
         try:   # modelo de contacto (si está encendido): solo las tareas guardadas en el Ciclo tienen puntaje
             puntajes = _agente_puntajes(client, hoy, [t["id"] for t in tareas if not t.get("_filas")])
         except Exception:
@@ -10545,6 +10551,8 @@ def _agente_comite(enviar=True) -> dict:
     cfg = _agente_cfg()
     hoy = datetime.now(COLOMBIA_TZ).date()
     ayer = _im.dia_cierre(hoy)
+    while not _ci.dia_habil(ayer):   # tras un festivo, el último día hábil (dia_cierre solo salta el domingo)
+        ayer -= timedelta(days=1)
     client = get_bigquery_client()
     tareas = _cb.tareas(client, hoy - timedelta(days=_cb.DIAS_EVALUACION + 1))
     ev = _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600, lambda: _ciclo_medir(hoy))
