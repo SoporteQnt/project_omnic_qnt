@@ -1,0 +1,255 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Agente del marcador{% endblock %}
+{% block page_title %}Agente del marcador{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Carga y ajusta los predictivos de Analítica en EstaQ: plan a las 7:00, revisión cada hora y comité de las 8:30</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Agente del marcador</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .am-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
+  .am-grid > * { min-width: 0; }
+  .am-fila { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .am-fila .form-group { margin-bottom: 0; }
+  .am-estado { border: 1px solid var(--border-strong); border-left: 4px solid var(--warning-fg); border-radius: var(--r-md);
+               padding: 10px 14px; margin-bottom: 16px; background: var(--surface); font-size: .9rem; }
+  .am-estado.on { border-left-color: var(--success-fg); }
+  .am-estado.off { border-left-color: var(--text-3); }
+  .am-tabla-wrap { overflow-x: auto; }
+  .am-tabla td, .am-tabla th { white-space: nowrap; vertical-align: middle; }
+  .am-tabla input[type=time] { width: 110px; }
+  .am-tabla input[type=number] { width: 72px; }
+  .am-tabla select { min-width: 180px; }
+  .am-tabla tr.inactiva td:not(:first-child) { opacity: .55; }
+  .am-ev { font-size: .86rem; border-bottom: 1px solid var(--border); padding: 6px 0; display: flex; gap: 10px; }
+  .am-ev .h { color: var(--text-3); font-variant-numeric: tabular-nums; min-width: 40px; }
+  .am-ev .t { min-width: 0; overflow-wrap: anywhere; }
+  .am-lista { max-height: 520px; overflow-y: auto; }
+  .am-pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: .72rem; font-weight: 700; margin-right: 4px; }
+  .am-pill.alta { background: var(--danger-bg, #fee4e2); color: var(--danger-fg); }
+  .am-pill.media { background: var(--warning-bg, #fef0c7); color: var(--warning-fg); }
+  .am-pill.oportunidad { background: var(--success-bg, #d1fadf); color: var(--success-fg); }
+  .am-pill.dec { background: var(--surface-2, #eaecf0); color: var(--text); }
+  .am-pill.sim { background: transparent; border: 1px dashed var(--text-3); color: var(--text-3); }
+  .am-nota { font-size: .8rem; color: var(--text-3); }
+  #amComite { border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px; background: #fff; overflow-x: auto; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="amEstado" class="am-estado off">Cargando…</div>
+
+<div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title">Encendido</h3></div>
+  <div class="card-body">
+    <div class="am-fila">
+      <div class="form-group">
+        <div class="custom-control custom-switch">
+          <input type="checkbox" class="custom-control-input" id="amActivo">
+          <label class="custom-control-label" for="amActivo">Agente encendido (corre solo a sus horas)</label>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="amModo">Modo</label>
+        <select id="amModo" class="form-control">
+          <option value="simular">Simular: decide y te avisa, no toca EstaQ</option>
+          <option value="cargar">Cargar: carga y mueve líneas en EstaQ</option>
+        </select>
+      </div>
+      <div class="form-group"><label for="amHoraPlan">Plan del día</label><input type="time" id="amHoraPlan" class="form-control"></div>
+      <div class="form-group"><label for="amHoraTarde">Tarde (vacío = no)</label><input type="time" id="amHoraTarde" class="form-control"></div>
+      <div class="form-group"><label for="amHoraComite">Comité (tu correo)</label><input type="time" id="amHoraComite" class="form-control"></div>
+      <div class="form-group"><label for="amMaxAjustes">Ajustes por hora</label><input type="number" min="0" max="100" id="amMaxAjustes" class="form-control" style="width:90px"></div>
+      <div class="form-group"><label for="amMaxRellenos">Rellenos por operación al día</label><input type="number" min="0" max="5" id="amMaxRellenos" class="form-control" style="width:90px"></div>
+    </div>
+    <div class="am-fila mt-3">
+      <div class="form-group" style="flex:1;min-width:260px">
+        <label for="amCorreoEquipo">Correo del equipo (bases ajustadas). Vacío = líderes de cada operación</label>
+        <input type="text" id="amCorreoEquipo" class="form-control" placeholder="correo1@qnt.com.co, correo2@qnt.com.co">
+      </div>
+      <div class="form-group" style="flex:1;min-width:260px">
+        <label for="amCorreoComite">Correo del comité (y de las pruebas en simulación)</label>
+        <input type="text" id="amCorreoComite" class="form-control">
+      </div>
+    </div>
+    <p class="am-nota mt-2 mb-0">El Vigía revisa cada hora en el minuto 10 de 8 a 18 h, lunes a sábado (festivos no). Solo mueve líneas de las campañas que
+      el propio agente cargó, entre el mínimo y el máximo de su operación, a lo sumo una vez por hora por campaña. Antes de cargar quita los clientes
+      que ya están hoy en campañas de Comercial (las que no son de Analítica en EstaQ).</p>
+  </div>
+</div>
+
+<div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title">Operaciones</h3>
+    <div class="card-tools"><span class="am-nota" id="amSkillsEstado"></span></div></div>
+  <div class="card-body am-tabla-wrap">
+    <table class="table table-sm am-tabla mb-0">
+      <thead><tr><th>Operación</th><th>Activa</th><th>Skill en EstaQ</th><th>Hora inicio</th><th>Hora fin</th>
+        <th>Líneas al cargar</th><th>Mínimo</th><th>Máximo</th></tr></thead>
+      <tbody id="amOps"></tbody>
+    </table>
+  </div>
+  <div class="card-footer d-flex flex-wrap" style="gap:8px">
+    <button class="btn btn-primary" id="amGuardar"><i class="fas fa-save mr-1"></i> Guardar</button>
+    <button class="btn btn-outline-secondary" data-correr="plan"><i class="fas fa-play mr-1"></i> Correr el plan ahora</button>
+    <button class="btn btn-outline-secondary" data-correr="tarde"><i class="fas fa-play mr-1"></i> Correr la tarde ahora</button>
+    <button class="btn btn-outline-secondary" data-correr="vigia"><i class="fas fa-eye mr-1"></i> Revisar ahora</button>
+  </div>
+</div>
+
+<div class="am-grid">
+  <div class="card card-outline card-primary">
+    <div class="card-header"><h3 class="card-title">Campañas de hoy del agente</h3></div>
+    <div class="card-body am-tabla-wrap">
+      <table class="table table-sm am-tabla mb-0">
+        <thead><tr><th>Hora</th><th>Operación</th><th>Campaña</th><th class="text-right">Registros</th><th class="text-right">De Comercial</th><th class="text-right">Líneas</th></tr></thead>
+        <tbody id="amCampanas"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card card-outline card-primary">
+    <div class="card-header"><h3 class="card-title">Lo que hablaron hoy el Vigía y el Estratega</h3></div>
+    <div class="card-body am-lista" id="amEventos"></div>
+  </div>
+</div>
+
+<div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title">Comité 8:30</h3>
+    <div class="card-tools">
+      <button class="btn btn-sm btn-outline-secondary" id="amVerComite">Ver ahora</button>
+      <button class="btn btn-sm btn-outline-secondary" id="amEnviarComite">Enviármelo</button>
+    </div></div>
+  <div class="card-body"><div id="amComite" class="am-nota">Qué cargué ayer que funcionó (por contacto), qué cargo hoy y cuánto espero obtener. Tarda unos 20 s.</div></div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  let datos = null, skills = [];
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const num = n => Number(n || 0).toLocaleString('es-CO');
+  const aviso = (texto, error) => { if (window.toastr) { toastr[error ? 'error' : 'success'](texto); } else { alert(texto); } };
+
+  async function leer() {
+    const r = await fetch('/api/agente-marcador');
+    datos = await r.json();
+    pintar();
+  }
+
+  async function leerSkills() {
+    try {
+      const r = await fetch('/api/ivr/opciones');
+      const d = await r.json();
+      skills = d.ColaDestino || [];   // [[valor, etiqueta], …] de Campanna_Nueva.php
+      $('amSkillsEstado').textContent = skills.length ? `${skills.length} skills leídas de EstaQ` : (d.message || 'No se pudieron leer las skills de EstaQ: escríbela a mano.');
+    } catch (e) { $('amSkillsEstado').textContent = 'No se pudieron leer las skills de EstaQ: escríbela a mano.'; }
+    if (datos) pintarOps();
+  }
+
+  function pintar() {
+    const c = datos.config;
+    const est = $('amEstado');
+    est.className = 'am-estado ' + (c.activo ? (datos.simula ? '' : 'on') : 'off');
+    const prox = Object.entries(datos.proximas).map(([k, v]) => `${k.replace('agente_', '').replace('_', ' ')} ${v}`).join(' · ');
+    est.innerHTML = (c.activo ? '<b>Encendido</b>' : '<b>Apagado</b>: no corre solo; los botones sí funcionan')
+      + (datos.simula ? ` · <b>simulando</b>${datos.copia_prueba ? ' (copia de prueba: siempre simula)' : ''}: no toca EstaQ y los correos te llegan solo a ti`
+                      : ' · <b>cargando en EstaQ</b>')
+      + (prox ? `<br><span class="am-nota">Próximas: ${esc(prox)}</span>` : '');
+    $('amActivo').checked = c.activo;
+    $('amModo').value = c.modo;
+    $('amHoraPlan').value = c.hora_plan;
+    $('amHoraTarde').value = c.hora_tarde;
+    $('amHoraComite').value = c.hora_comite;
+    $('amMaxAjustes').value = c.max_ajustes_hora;
+    $('amMaxRellenos').value = c.max_rellenos_dia;
+    $('amCorreoEquipo').value = c.correo_equipo.join(', ');
+    $('amCorreoComite').value = c.correo_comite.join(', ');
+    pintarOps();
+    $('amCampanas').innerHTML = datos.campanas.length ? datos.campanas.map(x => `<tr>
+        <td>${x.creada}</td><td>${esc(x.archivo)}${x.motivo !== 'plan' ? ` <span class="am-pill dec">${esc(x.motivo)}</span>` : ''}</td>
+        <td>${x.simulada ? '<span class="am-pill sim">simulada</span>' : '#' + esc(x.campana_id)} ${esc(x.nombre)}</td>
+        <td class="text-right">${num(x.registros)}</td><td class="text-right">${num(x.quitados_comercial)}</td>
+        <td class="text-right">${x.lineas ?? ''}</td></tr>`).join('')
+      : '<tr><td colspan="6" class="am-nota">Todavía no ha cargado nada hoy.</td></tr>';
+    $('amEventos').innerHTML = datos.eventos.length ? datos.eventos.map(e => {
+        const pill = e.clase === 'alerta' ? `<span class="am-pill ${esc(e.severidad)}">Vigía · ${esc(e.tipo.replace('_', ' '))}</span>`
+                                          : `<span class="am-pill dec">Estratega · ${esc(e.tipo)}</span>`;
+        return `<div class="am-ev"><span class="h">${e.momento}</span><span class="t">${pill}${e.simulada ? '<span class="am-pill sim">simulado</span>' : ''}`
+             + `${e.estado && e.clase === 'alerta' ? `<span class="am-nota">${esc(e.estado)}</span> ` : ''}${esc(e.texto)}</span></div>`;
+      }).join('') : '<div class="am-nota">Sin alertas ni decisiones hoy.</div>';
+  }
+
+  function pintarOps() {
+    const ops = datos.config.operaciones, def = datos.operacion_defecto;
+    const opciones = sel => {
+      const lista = skills.map(s => ({valor: s[0], texto: s[1] || s[0]}));
+      if (sel && !lista.some(o => String(o.valor) === String(sel))) lista.unshift({valor: sel, texto: sel});
+      return '<option value="">— elegir —</option>' + lista.map(o => `<option value="${esc(o.valor)}" ${String(o.valor) === String(sel) ? 'selected' : ''}>${esc(o.texto)}</option>`).join('');
+    };
+    $('amOps').innerHTML = datos.archivos.map(a => {
+      const o = {...def, ...(ops[a] || {})};
+      const skill = skills.length ? `<select class="form-control form-control-sm" data-k="skill">${opciones(o.skill)}</select>`
+                                  : `<input class="form-control form-control-sm" data-k="skill" value="${esc(o.skill)}">`;
+      return `<tr data-op="${esc(a)}" class="${o.activa ? '' : 'inactiva'}"><td><b>${esc(a)}</b></td>
+        <td><input type="checkbox" data-k="activa" ${o.activa ? 'checked' : ''}></td><td>${skill}</td>
+        <td><input type="time" class="form-control form-control-sm" data-k="hora_inicio" value="${esc(o.hora_inicio)}"></td>
+        <td><input type="time" class="form-control form-control-sm" data-k="hora_fin" value="${esc(o.hora_fin)}"></td>
+        <td><input type="number" min="1" max="50" class="form-control form-control-sm" data-k="lineas_inicio" value="${o.lineas_inicio}"></td>
+        <td><input type="number" min="1" max="50" class="form-control form-control-sm" data-k="lineas_min" value="${o.lineas_min}"></td>
+        <td><input type="number" min="1" max="50" class="form-control form-control-sm" data-k="lineas_max" value="${o.lineas_max}"></td></tr>`;
+    }).join('');
+    $('amOps').querySelectorAll('input[data-k=activa]').forEach(ch => ch.addEventListener('change', () => ch.closest('tr').classList.toggle('inactiva', !ch.checked)));
+  }
+
+  function leerFormulario() {
+    const operaciones = {};
+    $('amOps').querySelectorAll('tr[data-op]').forEach(tr => {
+      const o = {};
+      tr.querySelectorAll('[data-k]').forEach(el => {
+        o[el.dataset.k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) : el.value.trim());
+      });
+      if (o.activa || o.skill) operaciones[tr.dataset.op] = o;   // las vacías no se guardan
+    });
+    const lista = s => s.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+    return {activo: $('amActivo').checked, modo: $('amModo').value, hora_plan: $('amHoraPlan').value,
+            hora_tarde: $('amHoraTarde').value, hora_comite: $('amHoraComite').value,
+            max_ajustes_hora: Number($('amMaxAjustes').value), max_rellenos_dia: Number($('amMaxRellenos').value),
+            correo_equipo: lista($('amCorreoEquipo').value), correo_comite: lista($('amCorreoComite').value), operaciones};
+  }
+
+  $('amGuardar').addEventListener('click', async () => {
+    const cuerpo = leerFormulario();
+    if (cuerpo.modo === 'cargar' && cuerpo.activo && !confirm('El agente va a cargar y mover líneas en EstaQ por su cuenta. ¿Seguro?')) return;
+    const r = await fetch('/api/agente-marcador/config', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(cuerpo)});
+    const d = await r.json();
+    if (!r.ok) return aviso(d.error || 'No se pudo guardar.', true);
+    aviso('Configuración guardada.');
+    leer();
+  });
+
+  document.querySelectorAll('[data-correr]').forEach(b => b.addEventListener('click', async () => {
+    const que = b.dataset.correr;
+    if (datos && !datos.simula && !confirm('Está en modo Cargar: esto puede cargar o mover líneas en EstaQ ya. ¿Seguro?')) return;
+    const r = await fetch('/api/agente-marcador/correr', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({que})});
+    const d = await r.json();
+    if (!r.ok) return aviso(d.error || 'No se pudo correr.', true);
+    aviso('Corriendo en segundo plano: la lista se actualiza sola.');
+    setTimeout(leer, 20000); setTimeout(leer, 60000);
+  }));
+
+  async function comite(enviar) {
+    $('amComite').textContent = 'Armando el comité…';
+    const r = await fetch('/api/agente-marcador/comite' + (enviar ? '?enviar=1' : ''));
+    const d = await r.json();
+    if (!r.ok) { $('amComite').textContent = d.error || 'No se pudo armar.'; return; }
+    $('amComite').innerHTML = d.html;
+    if (enviar) aviso('Comité enviado a tu correo.');
+  }
+  $('amVerComite').addEventListener('click', () => comite(false));
+  $('amEnviarComite').addEventListener('click', () => comite(true));
+
+  leer().then(leerSkills);
+  setInterval(() => { if (!document.hidden) leer(); }, 120000);
+})();
+</script>
+{% endblock %}
