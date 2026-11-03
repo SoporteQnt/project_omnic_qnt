@@ -90,6 +90,9 @@ def leer_config(config: dict) -> dict:
         "minuto_vigia": _entero(a.get("minuto_vigia"), 10, 0, 59),
         "max_ajustes_hora": _entero(a.get("max_ajustes_hora"), 6, 0, 100),
         "max_rellenos_dia": _entero(a.get("max_rellenos_dia"), 1, 0, 5),
+        # Meta de contacto del mes de la empresa (el contacto de Performance › Diario), para ver cuánto falta
+        # y cuánto de eso cubre el agente (jcdelgadillo 03/11/2026: «la meta de contacto está sobre los 18000»).
+        "meta_contacto": _entero(a.get("meta_contacto"), 18000, 0, 1_000_000),
         # Modelo de probabilidad de contacto (modelo_contacto.py): ordena cada base antes de cargarla
         # y da los contactos esperados del comité. Apagado hasta que gane en la prueba y se encienda.
         "modelo_contacto": bool(a.get("modelo_contacto")),

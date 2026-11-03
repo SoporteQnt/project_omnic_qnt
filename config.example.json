@@ -64,6 +64,7 @@
     "minuto_vigia": 10,
     "max_ajustes_hora": 6,
     "max_rellenos_dia": 1,
+    "meta_contacto": 18000,
     "modelo_contacto": false,
     "correo_equipo": [],
     "correo_comite": [],
