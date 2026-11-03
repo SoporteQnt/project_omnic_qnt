@@ -10163,14 +10163,21 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
     bases = []
     if not tareas:
         return bases
-    if not _ESTAQ_EN_USO.acquire(timeout=180):
+    from modo_prueba import es_copia_prueba
+    # La copia de prueba nunca entra a EstaQ, ni a leer: la sesión es una por usuario y le cortaría la
+    # suya a la producción (como ciclo_estados). Ahí no se pueden quitar los clientes de Comercial.
+    copia = es_copia_prueba()
+    if not copia and not _ESTAQ_EN_USO.acquire(timeout=180):
         _agente_evento("decision", "error", "EstaQ estuvo ocupado 3 minutos: no se cargó. Se reintenta en la próxima revisión.",
                        simulada=sim)
         return bases
     try:
-        estaq = EstaqClient()
-        estaq.login()
-        comercial, n_comercial = _agente_clientes_comercial(estaq, hoy)
+        if copia:
+            estaq, comercial, n_comercial = None, {"contactos": set(), "telefonos": set()}, "sin leer EstaQ en la copia de prueba: 0"
+        else:
+            estaq = EstaqClient()
+            estaq.login()
+            comercial, n_comercial = _agente_clientes_comercial(estaq, hoy)
         blacklist = get_blacklist_phones()
         ya = _ivr_ya_cargados_hoy()
         marcador = _ivr_en_marcador_hoy()
@@ -10218,7 +10225,8 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
                           "quitados_comercial": quitados, "estrategia": t.get("estrategia") or "",
                           "motivo": razon or "Predictivo del día del Ciclo de clientes.", "filas": registros})
     finally:
-        _ESTAQ_EN_USO.release()
+        if not copia:
+            _ESTAQ_EN_USO.release()
     return bases
 
 
@@ -10409,7 +10417,7 @@ def _agente_vigia(forzar=False) -> dict:
         informe = _im.obtener_informe(client, hoy, ahora.replace(tzinfo=None))
         por_id = {str(f["campana"]): f for f in informe["filas"]}
         detalle, estaq = {}, None
-        if _ESTAQ_EN_USO.acquire(timeout=60):
+        if not es_copia_prueba() and _ESTAQ_EN_USO.acquire(timeout=60):   # la copia de prueba no entra a EstaQ
             try:
                 estaq = EstaqClient()
                 estaq.login()
