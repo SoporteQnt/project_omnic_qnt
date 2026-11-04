@@ -48,6 +48,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
 import pytz
+from google.api_core.exceptions import NotFound
 
 P = "capable-arbor-209819"
 TZ = "America/Bogota"
@@ -1253,6 +1254,49 @@ WHERE SUBSTR(Fecha, 1, 7) = '{mes}' AND Recaudo IS NOT NULL
 GROUP BY 1, 2, 3"""
 
 
+def tabla_reporte_mes(mes: str) -> str:
+    """Foto mensual del reporteMes (Tablas_Mensuales.reporte_AAAA_MM): it@ la sigue
+    actualizando después del cierre con los pagos del mes que se registran tarde."""
+    return f"`{P}.Tablas_Mensuales.reporte_{mes.replace('-', '_')}`"
+
+
+def sql_filas_recaudo_reporte(mes: str) -> str:
+    """Pagos del mes en su foto mensual, con la regla de sql_filas_recaudo_mes
+    (entidades habilitadas, fecha de aplicación dentro del mes) → o, f, n.
+    Es la fuente del Looker que corre (pestaña "Reporte Total <mes>", IT 04/11/2026):
+    resumen_embudo_historico_Total se pausó y se quedó sin los pagos del 31/10
+    registrados en noviembre (04/11/2026: $1.328 M vs $1.387 M)."""
+    return f"""
+  SELECT p.Operado_Por__c o,
+         IF(SUBSTR(a.Fecha_Aplicacion, 1, 7) = SUBSTR(p.Fecha, 1, 7), a.Fecha_Aplicacion, p.Fecha) f, p.Valor n
+  FROM (SELECT Contacto__c, Operado_Por__c, SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 10) Fecha, Valor_Pago_Producto Valor
+        FROM {tabla_reporte_mes(mes)}
+        WHERE LOWER(entidades_habilitadas) = 'habilitado' AND Valor_Pago_Producto IS NOT NULL
+          AND SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 7) = '{mes}') p
+  LEFT JOIN (SELECT CONTACTO, CAST(Fecha_Recaudo AS STRING) Fecha_Recaudo, CAST(MAX(Fecha_Aplicacion) AS STRING) Fecha_Aplicacion
+             FROM `{P}.ML_conjunto_datos.Aplicaciones` GROUP BY 1, 2) a
+    ON a.CONTACTO = p.Contacto__c AND a.Fecha_Recaudo = p.Fecha
+  WHERE {_sql_con_meta('p.Operado_Por__c')}"""
+
+
+def sql_recaudo_reporte_comite(mes: str) -> str:
+    """Recaudo del mes del comité desde su foto mensual → f, g, o, n."""
+    return f"""
+SELECT f, {sql_grupo('o')} g, IFNULL(o, '') o, ROUND(SUM(n)) n
+FROM ({sql_filas_recaudo_reporte(mes)})
+GROUP BY 1, 2, 3"""
+
+
+def recaudo_mes_comite(client, mes: str) -> list:
+    """Recaudo del mes que el comité sigue teniendo abierto: la foto mensual; si
+    it@ todavía no la creó, resumen_embudo_historico_Total."""
+    try:
+        return _filas(client, sql_recaudo_reporte_comite(mes))
+    except NotFound:
+        logging.getLogger(__name__).warning("No existe %s: recaudo de %s desde _Total", tabla_reporte_mes(mes), mes)
+        return _filas(client, sql_recaudo_total_comite(mes))
+
+
 def sql_contactos_comite(anio: int) -> str:
     """Contacto único del mes como "Primer contacto en el mes" del comité:
     Contactos_Dias_Habiles_2, sin filtro de prohibidos → m, d, o, g, v, f (fecha del día hábil)."""
@@ -1300,15 +1344,15 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
             "contactos": sql_contactos_comite(hoy.year),
             "corte": sql_corte_comite(hoy),
         }
-        if mes_c != mes:
-            sqls["recaudo_comite"] = sql_recaudo_total_comite(mes_c)
         with ThreadPoolExecutor(max_workers=6) as ex:
             futuros = {k: ex.submit(_filas, client, s) for k, s in sqls.items()}
+            if mes_c != mes:
+                futuros["recaudo_comite"] = ex.submit(recaudo_mes_comite, client, mes_c)
             datos = {k: f.result() for k, f in futuros.items()}
         acuerdos = _por_mes(f for f in datos["acuerdos"] if f["f"] and f["f"][:4] == str(hoy.year) and f["f"] <= hoy.isoformat())
         recaudo = _por_mes(datos["recaudo_cerrados"])
         recaudo[mes] = [f for f in datos["recaudo_mes"] if f["f"] and f["f"][:7] == mes and f["f"] <= hoy.isoformat()]
-        # Mes que el comité aún tiene abierto (sin metas del nuevo): su recaudo, el del Looker.
+        # Mes que el comité aún tiene abierto (sin metas del nuevo): su recaudo, el del Looker que corre.
         if mes_c != mes:
             recaudo[mes_c] = datos["recaudo_comite"]
         corte = (datos["corte"] or [{}])[0]
