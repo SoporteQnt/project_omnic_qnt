@@ -188,20 +188,23 @@ def sql_puntuar_dia(grupo_sql: str, tabla_clientes: str, tabla_tareas: str) -> s
     return _sql_variables(m, grupo_sql, objetivo=False)
 
 
-def sql_puntuar_libres(grupo_sql: str) -> str:
+def sql_puntuar_libres(grupo_sql: str, tabla_tel: str = "") -> str:
     """Variables de @hoy de los clientes que pueden dar un primer contacto del mes (localizados, perdidos
     y no localizados sin contacto desde el primer día del mes; ~420k, ~1,6 GB): con su puntaje el Ciclo
     escoge quién entra a las bases de Sin contacto, Perdidos y Localización (ciclo.ETAPAS_MODELO).
-    clave = hoy|Contacto__c; teléfono = Teléfono 1 y hora de la mañana (el orden casi no depende de eso)."""
+    clave = hoy|Contacto__c; hora de la mañana. Teléfono = el que el Ciclo va a marcar: h1 de tabla_tel
+    (Omnic_Telefonos_Cliente, el mejor según el modelo de teléfono) y, si no tiene, Teléfono 1: así el
+    cliente con solo números malos baja (al entrenar es el número que de verdad se marcó)."""
+    tel = f"COALESCE(tc.h1, {_tel('i.Telefono_1')})" if tabla_tel else _tel("i.Telefono_1")
     m = f"""
-  SELECT CONCAT(CAST(@hoy AS STRING), '|', Contacto__c) AS clave, @hoy AS dia, Contacto__c AS cli,
-    {_tel('Telefono_1')} AS tel, DATETIME(@hoy, TIME '08:00:00') AS ini
-  FROM `{TABLA_INTRADIA}`
-  WHERE IFNULL(Contacto__c, '') != '' AND localizado_historico IN ('LOCALIZADO', 'PERDIDO', 'NO_LOCALIZADO')
-    AND IFNULL(DATE(Fecha_Ultimo_contacto, 'America/Bogota') < DATE_TRUNC(@hoy, MONTH), TRUE)
+  SELECT CONCAT(CAST(@hoy AS STRING), '|', i.Contacto__c) AS clave, @hoy AS dia, i.Contacto__c AS cli,
+    {tel} AS tel, DATETIME(@hoy, TIME '08:00:00') AS ini
+  FROM `{TABLA_INTRADIA}` i{f" LEFT JOIN `{tabla_tel}` tc ON tc.cli = i.Contacto__c" if tabla_tel else ""}
+  WHERE IFNULL(i.Contacto__c, '') != '' AND i.localizado_historico IN ('LOCALIZADO', 'PERDIDO', 'NO_LOCALIZADO')
+    AND IFNULL(DATE(i.Fecha_Ultimo_contacto, 'America/Bogota') < DATE_TRUNC(@hoy, MONTH), TRUE)
     -- = filtros de ciclo._sql_base: mora -99 (122k) nunca se marca y el modelo no la conoce (le daba 10 %)
-    AND IFNULL(Altura_mora, 0) != -99 AND UPPER(IFNULL(Operado_Por__c, '')) != 'PAZ_SALVO'
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1"""
+    AND IFNULL(i.Altura_mora, 0) != -99 AND UPPER(IFNULL(i.Operado_Por__c, '')) != 'PAZ_SALVO'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY i.Contacto__c ORDER BY i.Contacto__c) = 1"""
     return _sql_variables(m, grupo_sql, objetivo=False)
 
 
@@ -422,6 +425,56 @@ def cargar(ruta: Path = ARCHIVO_MODELO):
     return _MEMORIA["datos"]
 
 
+def sql_efecto(tabla_clientes: str, tabla_tareas: str) -> str:
+    """Cuánto suma el modelo de verdad: por grupo (ciclo.grupo_modelo: modelo | explora | control), los
+    clientes de las etapas del modelo en las bases predictivas del Ciclo de @desde a @hasta, cuántos se
+    marcaron ese día y cuántos dieron ese día su primer contacto del mes."""
+    import ciclo as ci
+    etapas = _lista(ci.ETAPAS[e] for e in ci.ETAPAS_MODELO)
+    return f"""
+WITH c AS (
+  SELECT DISTINCT c.fecha_envio AS dia, c.Contacto__c AS cli, {ci.sql_grupo_modelo('c.Contacto__c', 'c.fecha_envio')} AS grupo
+  FROM `{tabla_clientes}` c JOIN `{tabla_tareas}` t ON t.id = c.tarea_id
+  WHERE c.fecha_envio BETWEEN @desde AND @hasta AND t.fecha_envio BETWEEN @desde AND @hasta
+    AND t.canal = 'Predictivo' AND t.estado = 'aprobada' AND c.Etapa IN ({etapas})
+),
+mk AS (
+  SELECT DISTINCT Fecha AS dia, TRIM(Info1) AS cli FROM `{TABLA_MARCADOR}`
+  WHERE Fecha BETWEEN @desde AND @hasta AND {_MARCADO} AND TRIM(Info1) IN (SELECT cli FROM c)
+),
+pr AS (   -- primer contacto efectivo de cada mes
+  SELECT ID_ContactoSalesforce AS cli, DATE_TRUNC(DATE(ges_fechaGestion), MONTH) AS mes, MIN(DATE(ges_fechaGestion)) AS d1
+  FROM `{TABLA_GESTIONES}`
+  WHERE ges_fechaGestion >= DATETIME(DATE_TRUNC(@desde, MONTH)) AND ges_fechaGestion < DATETIME(DATE_ADD(@hasta, INTERVAL 1 DAY))
+    AND UPPER(IFNULL(ges_estadoContacto, '')) = 'CLIENTE CONTACTADO' AND UPPER(IFNULL(ges_canal, '')) NOT IN ({_lista(WEB)})
+    AND ID_ContactoSalesforce IN (SELECT cli FROM c)
+  GROUP BY 1, 2
+)
+SELECT c.grupo, COUNT(*) AS cargados, COUNTIF(mk.cli IS NOT NULL) AS marcados,
+  COUNTIF(mk.cli IS NOT NULL AND pr.d1 = c.dia) AS primeros
+FROM c LEFT JOIN mk ON mk.dia = c.dia AND mk.cli = c.cli
+LEFT JOIN pr ON pr.cli = c.cli AND pr.mes = DATE_TRUNC(c.dia, MONTH)
+GROUP BY 1 ORDER BY 1"""
+
+
+def efecto(client, desde: date, hasta: date, tabla_clientes: str, tabla_tareas: str) -> dict:
+    """{grupos: {grupo: {cargados, marcados, primeros, tasa (primeros por 1.000 marcados)}}, suma_pct
+    (modelo vs control, %), texto}. La diferencia solo es confiable con unos 200 primeros en control."""
+    df = leer(client, sql_efecto(tabla_clientes, tabla_tareas), {"desde": desde, "hasta": hasta})
+    grupos = {}
+    for r in df.to_dict("records"):
+        m, pr = int(r["marcados"] or 0), int(r["primeros"] or 0)
+        grupos[r["grupo"]] = {"cargados": int(r["cargados"]), "marcados": m, "primeros": pr,
+                              "tasa": round(1000 * pr / m, 2) if m else None}
+    mo, co = grupos.get("modelo", {}).get("tasa"), grupos.get("control", {}).get("tasa")
+    suma = round(100 * (mo / co - 1), 1) if mo and co else None
+    texto = (f"Modelo de contacto, efecto real {desde:%d/%m}–{hasta:%d/%m}: primeros contactos por 1.000 marcados: "
+             + ", ".join(f"{g} {v['tasa']} ({v['primeros']} de {v['marcados']})" for g, v in grupos.items())
+             + (f". El modelo suma {suma:+.1f} % frente a la regla" if suma is not None else "")
+             + (" (aún pocos casos en control: falta tiempo)." if grupos.get("control", {}).get("primeros", 0) < 200 else "."))
+    return {"grupos": grupos, "suma_pct": suma, "texto": texto}
+
+
 def puntuar(guardado: dict, df: pd.DataFrame) -> np.ndarray:
     """Probabilidad de contacto de cada renglón de df (mismas columnas que sql_puntuar_dia)."""
     X = preparar(df).reindex(columns=guardado["variables"], fill_value=0.0)
@@ -429,14 +482,17 @@ def puntuar(guardado: dict, df: pd.DataFrame) -> np.ndarray:
 
 
 def reordenar(filas: list, prob: dict, col_cli: str = "Contacto__c", col_estrategia: str = "Estrategia",
-              etapas=None, col_etapa: str = "Etapa") -> list:
+              etapas=None, col_etapa: str = "Etapa", fijo=None) -> list:
     """Base ordenada por probabilidad SIN mover las pruebas del banco: cada estrategia conserva sus
     puestos (ciclo._intercalar las repartió parejo) y dentro de ellos van primero sus clientes más
     probables. Los clientes sin puntaje quedan al final de su estrategia, en su orden. etapas = solo
-    los renglones de esas etapas (col_etapa) se reordenan; los demás quedan donde estaban."""
+    los renglones de esas etapas (col_etapa) se reordenan; los demás quedan donde estaban. fijo(cli) →
+    True = ese cliente no se mueve (los grupos control y explora de ciclo.grupo_modelo)."""
     puestos = {}
     for i, f in enumerate(filas):
         if etapas is not None and f.get(col_etapa) not in etapas:
+            continue
+        if fijo is not None and fijo(str(f.get(col_cli) or "").strip()):
             continue
         puestos.setdefault(f.get(col_estrategia) or "", []).append(i)
     salida = list(filas)
