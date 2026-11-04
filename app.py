@@ -10219,7 +10219,7 @@ def _agente_puntajes(client, hoy, tareas_ids=(), refrescar=False) -> dict:
     return puntajes
 
 
-HORA_PUNTAJES = (6, 30)   # el Ciclo de la mañana ya escoge con el modelo (antes del plan del agente, 07:00)
+HORA_PUNTAJES = (6, 15)   # el Ciclo de la mañana ya escoge con el modelo (antes del plan del agente, 06:45)
 
 
 def _ciclo_puntuar_libres(forzar=False):
@@ -10429,6 +10429,11 @@ def _agente_plan(franja="AM", forzar=False) -> dict:
     if not ops:
         return {"omitido": "No hay operaciones activas con skill en la tabla del agente."}
     sim = _am.simula(cfg, es_copia_prueba())
+    if franja == "AM":   # carga antes de que arranque Comercial: si los puntajes del modelo aún no están, se hacen ya
+        try:
+            _ciclo_puntuar_libres()
+        except Exception:
+            logger.exception("Agente del marcador: no se pudo puntuar antes del plan; se arma en el orden del Ciclo")
     with _AGENTE_CANDADO:
         client = get_bigquery_client()
         fuera = _agente_excluir_comercial(client, hoy)   # antes de armar: así la base se llena sin ellos
