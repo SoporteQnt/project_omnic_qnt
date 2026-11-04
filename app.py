@@ -10243,7 +10243,8 @@ def _ciclo_puntuar_libres(forzar=False):
     df = _mc.leer(client, _mc.sql_puntuar_libres(_ci._sql_grupo("i.Operado_Por__c"), _te.tabla_cliente()), {"hoy": hoy})
     if df.empty:
         return {"omitido": "sin clientes para puntuar"}
-    df["p"] = _mc.puntuar(guardado, df)
+    df["p_crudo"] = _mc.puntuar(guardado, df, crudo=True)
+    df["p"] = _mc.calibrada(df["p_crudo"])   # misma orden; solo corrige los números (modelo_contacto.calibrar)
     n = _cb.guardar_puntajes(client, hoy, df.rename(columns={"cli": "Contacto__c"}))
     log_task(f"🎯 Modelo de contacto: {n:,} clientes puntuados para escoger las bases del Ciclo ({time.time() - t0:.0f} s)")
     return {"puntuados": n}
@@ -10722,14 +10723,26 @@ def _agente_reentreno():
     client, hasta = get_bigquery_client(), datetime.now(COLOMBIA_TZ).date() - timedelta(days=1)
     r = _mc.reentrenar(client, hasta)
     _agente_evento("decision", "modelo", r["texto"])
-    try:   # cuánto sumó de verdad en el mes (grupo control vs modelo)
-        import ciclo_bq as _cb
+    import ciclo_bq as _cb
+    try:   # histórico de puntajes (lo que el modelo esperaba de cada cliente cada día), si ya existe
+        client.get_table(_cb.tabla("Puntajes_Hist"))
+        hist = _cb.tabla("Puntajes_Hist")
+    except Exception:
+        hist = ""
+    try:   # cuánto sumó de verdad en el mes (grupo control vs modelo) y cuánto esperaba
         desde = max(hasta.replace(day=1), INICIO_GRUPOS_MODELO)
         if desde <= hasta:
-            ef = _mc.efecto(client, desde, hasta, _cb.tabla("Clientes"), _cb.tabla("Tareas"))
+            ef = _mc.efecto(client, desde, hasta, _cb.tabla("Clientes"), _cb.tabla("Tareas"), hist)
             _agente_evento("decision", "modelo", ef["texto"])
     except Exception:
         logger.exception("Modelo de contacto: no se pudo medir el efecto real")
+    try:   # corregir sus números con lo que salió en las últimas 4 semanas (no cambia a quién escoge)
+        desde = max(hasta - timedelta(days=27), INICIO_GRUPOS_MODELO)
+        if hist and desde <= hasta:
+            cal = _mc.calibrar(client, desde, hasta, _cb.tabla("Clientes"), _cb.tabla("Tareas"), hist)
+            _agente_evento("decision", "modelo", cal["texto"])
+    except Exception:
+        logger.exception("Modelo de contacto: no se pudo calibrar; siguen los números anteriores")
     try:   # el de teléfono va aparte: si falla, el de contacto ya quedó
         rt = _mt.reentrenar(client, hasta)
         _agente_evento("decision", "modelo", rt["texto"])

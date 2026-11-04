@@ -15,6 +15,9 @@ mida ahí mismo contra el intradía y las gestiones:
                                  LISTAS_DIAS días (la tarea guarda su base en Clientes).
   Temporal.Omnic_Ciclo_Puntajes  puntaje del modelo de contacto de hoy por cliente (se reemplaza
                                  cada mañana; guardar_puntajes / tabla_puntajes).
+  Temporal.Omnic_Ciclo_Puntajes_Hist  los mismos puntajes día a día (partición por fecha; con p_crudo,
+                                 sin corregir) para comparar lo esperado con lo real
+                                 (modelo_contacto.calibrar).
 
 Las filas se suben con load jobs (no streaming) para poder cancelar con UPDATE enseguida.
 La copia de prueba (WOLKVOX_COPIA_PRUEBA=1) usa las mismas tablas con sufijo _Prueba, nunca
@@ -71,6 +74,10 @@ LISTAS_DIAS = 30
 # Puntaje del modelo de contacto (modelo_contacto.sql_puntuar_libres) de los clientes sin contacto en el
 # mes: se reemplaza cada mañana; ciclo.armar lo usa para escoger en ciclo.ETAPAS_MODELO.
 ESQUEMA_PUNTAJES = [T("Contacto__c", "STRING", "REQUIRED"), T("p", "FLOAT64"), T("fecha", "DATE")]
+# Histórico de esos puntajes (una partición por día, se guarda al puntuar): con él se compara lo que el
+# modelo esperaba con lo que salió en los clientes que de verdad se marcaron (modelo_contacto.calibrar).
+ESQUEMA_PUNTAJES_HIST = [T("fecha", "DATE", "REQUIRED"), T("Contacto__c", "STRING", "REQUIRED"),
+                         T("p", "FLOAT64"), T("p_crudo", "FLOAT64")]
 MARCA_PUNTAJES = "Modelo de contacto de Omnic (primer contacto del mes): puntajes del "
 _puntajes_listos = {}
 
@@ -767,9 +774,21 @@ def guardar_ajustes(client, cambios: dict, usuario: str):
 
 
 def guardar_puntajes(client, hoy: date, df: pd.DataFrame) -> int:
-    """Reemplaza Omnic_Ciclo_Puntajes con los de hoy (df: Contacto__c, p) y la marca con la fecha."""
+    """Reemplaza Omnic_Ciclo_Puntajes con los de hoy (df: Contacto__c, p, p_crudo opcional) y la marca con
+    la fecha; además deja los de hoy en Omnic_Ciclo_Puntajes_Hist (solo su partición: si se vuelve a
+    puntuar el mismo día, se reemplaza). Si el histórico falla, el Ciclo igual tiene sus puntajes."""
     t = tabla("Puntajes")
     datos = pd.DataFrame({"Contacto__c": df["Contacto__c"].astype(str), "p": df["p"].astype(float), "fecha": hoy})
+    try:
+        hist = datos[["fecha", "Contacto__c", "p"]].assign(
+            p_crudo=(df["p_crudo"] if "p_crudo" in df else df["p"]).astype(float).to_numpy())
+        cfg_h = bigquery.LoadJobConfig(schema=ESQUEMA_PUNTAJES_HIST, write_disposition="WRITE_TRUNCATE",
+                                       time_partitioning=bigquery.TimePartitioning(field="fecha"),
+                                       clustering_fields=["Contacto__c"])
+        client.load_table_from_dataframe(hist, f"{tabla('Puntajes_Hist')}${hoy:%Y%m%d}", job_config=cfg_h).result()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Ciclo: no se pudo guardar el histórico de puntajes")
     cfg = bigquery.LoadJobConfig(schema=ESQUEMA_PUNTAJES, write_disposition="WRITE_TRUNCATE",
                                  clustering_fields=["Contacto__c"])
     client.load_table_from_dataframe(datos, t, job_config=cfg).result()

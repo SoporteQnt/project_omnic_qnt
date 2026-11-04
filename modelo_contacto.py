@@ -15,6 +15,8 @@ contacto efectivo ese día? Sirve para que el Estratega (agente_marcador.py):
      grupo, +11 % de primeros contactos frente al orden del Ciclo).
 Desde el 04/11/2026 aprende el PRIMER contacto del mes (objetivo «primer_mes»: lo que suma a la meta
 de Diario); quien ya contestó en el mes vale 0 aunque conteste.
+Sus números se corrigen con lo que de verdad salió en los clientes marcados (calibrar, cada domingo,
+con el histórico de puntajes): no cambia a quién escoge, solo cuántos contactos promete.
 Solo se conecta si en la prueba gana claramente (gana): el decil superior contacta al menos
 MIN_LIFT_DECIL veces el promedio Y el AUC supera al de la regla actual del Ciclo en MIN_MEJORA_AUC.
 Y aun así queda detrás de agente_marcador.modelo_contacto (config.json), apagado por defecto.
@@ -69,9 +71,12 @@ MIN_MEJORA_AUC = 0.03      # …y el AUC superar al de la regla del Ciclo en 0,0
 SIN_DATO_DIAS = 9999       # "nunca" en los días desde: va con su bandera aparte
 DIAS_REENTRENO = 40        # ventana del reentreno semanal (hasta el día anterior)
 MAX_GB_REENTRENO = 40      # si la consulta del reentreno leería más, no se corre
+MIN_PRIMEROS_CALIBRAR = 300       # primeros contactos reales (con puntaje guardado) para corregir los números
+PENDIENTE_CALIBRAR = (0.5, 1.5)   # la corrección no puede aplanar ni estirar el puntaje más que esto
 
 CARPETA = Path(__file__).resolve().parent / "modelos"
 ARCHIVO_MODELO = CARPETA / "modelo_contacto.joblib"
+ARCHIVO_CALIBRACION = CARPETA / "calibracion_contacto.json"
 
 GRUPOS = ("DIGITAL", "RBK", "MANTENIMIENTO", "JURIDICO", "RECAUDO", "SATELITES", "OTROS")
 NUMERICAS = ["dias_ult_contacto", "dias_ult_gestion", "contactos_90d", "contactos_365d", "gestiones_30d",
@@ -425,12 +430,17 @@ def cargar(ruta: Path = ARCHIVO_MODELO):
     return _MEMORIA["datos"]
 
 
-def sql_efecto(tabla_clientes: str, tabla_tareas: str) -> str:
-    """Cuánto suma el modelo de verdad: por grupo (ciclo.grupo_modelo: modelo | explora | control), los
-    clientes de las etapas del modelo en las bases predictivas del Ciclo de @desde a @hasta, cuántos se
-    marcaron ese día y cuántos dieron ese día su primer contacto del mes."""
+def _sql_marcados(tabla_clientes: str, tabla_tareas: str, tabla_hist: str = "") -> str:
+    """CTEs c (clientes de las etapas del modelo en las bases predictivas aprobadas del Ciclo de @desde a
+    @hasta, con su grupo), mk (marcados ese día), pr (primer contacto efectivo de cada mes) y, con
+    tabla_hist, h (el puntaje crudo que cada cliente tenía ese día). Base de sql_efecto y sql_calibracion."""
     import ciclo as ci
     etapas = _lista(ci.ETAPAS[e] for e in ci.ETAPAS_MODELO)
+    hist = (f""",
+h AS (
+  SELECT fecha AS dia, Contacto__c AS cli, ANY_VALUE(p_crudo) AS p FROM `{tabla_hist}`
+  WHERE fecha BETWEEN @desde AND @hasta GROUP BY 1, 2
+)""" if tabla_hist else "")
     return f"""
 WITH c AS (
   SELECT DISTINCT c.fecha_envio AS dia, c.Contacto__c AS cli, {ci.sql_grupo_modelo('c.Contacto__c', 'c.fecha_envio')} AS grupo
@@ -449,36 +459,159 @@ pr AS (   -- primer contacto efectivo de cada mes
     AND UPPER(IFNULL(ges_estadoContacto, '')) = 'CLIENTE CONTACTADO' AND UPPER(IFNULL(ges_canal, '')) NOT IN ({_lista(WEB)})
     AND ID_ContactoSalesforce IN (SELECT cli FROM c)
   GROUP BY 1, 2
-)
+){hist}"""
+
+
+def sql_efecto(tabla_clientes: str, tabla_tareas: str, tabla_hist: str = "") -> str:
+    """Cuánto suma el modelo de verdad: por grupo (ciclo.grupo_modelo: modelo | explora | control), los
+    clientes de las etapas del modelo en las bases predictivas del Ciclo de @desde a @hasta, cuántos se
+    marcaron ese día y cuántos dieron ese día su primer contacto del mes. Con tabla_hist (histórico de
+    puntajes) también lo que el modelo esperaba de los marcados que tenían puntaje (con_p, esperados,
+    primeros_con_p): así se ve si sus números están inflados en los clientes que de verdad escoge."""
+    extra = join = ""
+    if tabla_hist:
+        extra = """,
+  COUNTIF(mk.cli IS NOT NULL AND h.p IS NOT NULL) AS con_p,
+  SUM(IF(mk.cli IS NOT NULL, h.p, 0)) AS esperados,
+  COUNTIF(mk.cli IS NOT NULL AND h.p IS NOT NULL AND pr.d1 = c.dia) AS primeros_con_p"""
+        join = "\nLEFT JOIN h ON h.dia = c.dia AND h.cli = c.cli"
+    return _sql_marcados(tabla_clientes, tabla_tareas, tabla_hist) + f"""
 SELECT c.grupo, COUNT(*) AS cargados, COUNTIF(mk.cli IS NOT NULL) AS marcados,
-  COUNTIF(mk.cli IS NOT NULL AND pr.d1 = c.dia) AS primeros
+  COUNTIF(mk.cli IS NOT NULL AND pr.d1 = c.dia) AS primeros{extra}
 FROM c LEFT JOIN mk ON mk.dia = c.dia AND mk.cli = c.cli
-LEFT JOIN pr ON pr.cli = c.cli AND pr.mes = DATE_TRUNC(c.dia, MONTH)
+LEFT JOIN pr ON pr.cli = c.cli AND pr.mes = DATE_TRUNC(c.dia, MONTH){join}
 GROUP BY 1 ORDER BY 1"""
 
 
-def efecto(client, desde: date, hasta: date, tabla_clientes: str, tabla_tareas: str) -> dict:
-    """{grupos: {grupo: {cargados, marcados, primeros, tasa (primeros por 1.000 marcados)}}, suma_pct
-    (modelo vs control, %), texto}. La diferencia solo es confiable con unos 200 primeros en control."""
-    df = leer(client, sql_efecto(tabla_clientes, tabla_tareas), {"desde": desde, "hasta": hasta})
+def sql_calibracion(tabla_clientes: str, tabla_tareas: str, tabla_hist: str) -> str:
+    """Un renglón por cliente marcado ese día en las etapas del modelo que tenía puntaje guardado: su
+    puntaje crudo (p) y si dio ese día su primer contacto del mes (y). Todos los grupos: el de
+    exploración (al azar) cubre también los puntajes bajos que el modelo no escogería."""
+    return _sql_marcados(tabla_clientes, tabla_tareas, tabla_hist) + """
+SELECT c.grupo, h.p, IF(pr.d1 = c.dia, 1, 0) AS y
+FROM c JOIN mk ON mk.dia = c.dia AND mk.cli = c.cli
+JOIN h ON h.dia = c.dia AND h.cli = c.cli
+LEFT JOIN pr ON pr.cli = c.cli AND pr.mes = DATE_TRUNC(c.dia, MONTH)"""
+
+
+def efecto(client, desde: date, hasta: date, tabla_clientes: str, tabla_tareas: str, tabla_hist: str = "") -> dict:
+    """{grupos: {grupo: {cargados, marcados, primeros, tasa (primeros por 1.000 marcados)[, con_p, esperados,
+    primeros_con_p]}}, suma_pct (modelo vs control, %), esperados, primeros_con_p, texto}. La diferencia solo
+    es confiable con unos 200 primeros en control. Con tabla_hist el texto dice también cuánto esperaba."""
+    df = leer(client, sql_efecto(tabla_clientes, tabla_tareas, tabla_hist), {"desde": desde, "hasta": hasta})
     grupos = {}
     for r in df.to_dict("records"):
         m, pr = int(r["marcados"] or 0), int(r["primeros"] or 0)
         grupos[r["grupo"]] = {"cargados": int(r["cargados"]), "marcados": m, "primeros": pr,
                               "tasa": round(1000 * pr / m, 2) if m else None}
+        if "esperados" in r:
+            grupos[r["grupo"]].update(con_p=int(r["con_p"] or 0), esperados=round(float(r["esperados"] or 0), 1),
+                                      primeros_con_p=int(r["primeros_con_p"] or 0))
     mo, co = grupos.get("modelo", {}).get("tasa"), grupos.get("control", {}).get("tasa")
     suma = round(100 * (mo / co - 1), 1) if mo and co else None
+    esp = sum(v.get("esperados", 0) for v in grupos.values())
+    real = sum(v.get("primeros_con_p", 0) for v in grupos.values())
     texto = (f"Modelo de contacto, efecto real {desde:%d/%m}–{hasta:%d/%m}: primeros contactos por 1.000 marcados: "
              + ", ".join(f"{g} {v['tasa']} ({v['primeros']} de {v['marcados']})" for g, v in grupos.items())
              + (f". El modelo suma {suma:+.1f} % frente a la regla" if suma is not None else "")
-             + (" (aún pocos casos en control: falta tiempo)." if grupos.get("control", {}).get("primeros", 0) < 200 else "."))
-    return {"grupos": grupos, "suma_pct": suma, "texto": texto}
+             + (" (aún pocos casos en control: falta tiempo)." if grupos.get("control", {}).get("primeros", 0) < 200 else ".")
+             + (f" De los marcados con puntaje esperaba {_n(esp)} primeros contactos y salieron {_n(real)}." if esp else ""))
+    return {"grupos": grupos, "suma_pct": suma, "esperados": esp, "primeros_con_p": real, "texto": texto}
 
 
-def puntuar(guardado: dict, df: pd.DataFrame) -> np.ndarray:
-    """Probabilidad de contacto de cada renglón de df (mismas columnas que sql_puntuar_dia)."""
+def _n(v) -> str:
+    return f"{v:,.0f}".replace(",", ".")
+
+
+# ─── Calibración con lo real ─────────────────────────────────────────────────────
+# En la prueba (clientes ya marcados, 4 semanas fuera de muestra, 04/11/2026) el modelo cuadra: espera
+# 0,94 de lo real, la pendiente es ≈ 1 y una corrección fija no mejora; solo el 20 % más bajo sale
+# inflado (1,2–2,7× según la semana) y casi no trae contactos. Pero los libres que se puntúan cada
+# mañana son otra población (83 % sin contacto previo vs 43 %): ahí solo se sabe comparando el puntaje
+# guardado (ciclo_bq Omnic_Ciclo_Puntajes_Hist) con lo que salió. calibrar ajusta
+# p_real = σ(a·logit(p) + b) con esos clientes (el domingo, tras el reentreno) y puntuar la aplica. Es
+# monótona: no cambia el orden ni a quién se escoge, solo los números (comité, reparto de bases). Se
+# ajusta sobre los puntajes del modelo que estaba en uso; tras un reentreno el modelo nuevo es muy
+# parecido (misma receta, ventana corrida) y el domingo siguiente se vuelve a ajustar.
+
+def _logit(p) -> np.ndarray:
+    p = np.clip(np.asarray(p, dtype=float), 1e-6, 1 - 1e-6)
+    return np.log(p / (1 - p))
+
+
+def ajustar_calibracion(p, y) -> dict:
+    """{a, b, marcados, primeros, esperados_antes, esperados_despues} ajustando σ(a·logit(p) + b) a y
+    (máxima verosimilitud, pendiente acotada a PENDIENTE_CALIBRAR). Con menos de MIN_PRIMEROS_CALIBRAR
+    primeros contactos: {error, marcados, primeros, esperados_antes}."""
+    from scipy.optimize import minimize
+    p, y = np.asarray(p, dtype=float), np.asarray(y, dtype=float)
+    ok = ~np.isnan(p)
+    p, y = p[ok], y[ok]
+    base = {"marcados": int(len(y)), "primeros": int(y.sum()), "esperados_antes": float(p.sum())}
+    if y.sum() < MIN_PRIMEROS_CALIBRAR:
+        return {"error": f"faltan datos ({int(y.sum())} de {MIN_PRIMEROS_CALIBRAR} primeros contactos con puntaje)", **base}
+    z = _logit(p)
+
+    def perdida(ab):
+        q = np.clip(1 / (1 + np.exp(-(ab[0] * z + ab[1]))), 1e-9, 1 - 1e-9)
+        return -np.mean(y * np.log(q) + (1 - y) * np.log(1 - q))
+    r = minimize(perdida, x0=[1.0, 0.0], method="L-BFGS-B", bounds=[PENDIENTE_CALIBRAR, (-5.0, 5.0)])
+    a, b = float(r.x[0]), float(r.x[1])
+    return {"a": a, "b": b, **base, "esperados_despues": float((1 / (1 + np.exp(-(a * z + b)))).sum())}
+
+
+_CALIB = {}
+
+
+def cargar_calibracion(ruta: Path = ARCHIVO_CALIBRACION) -> dict:
+    """{a, b, …} que dejó calibrar, o {} si no hay (entonces el puntaje va sin corregir)."""
+    if not ruta.exists():
+        return {}
+    marca = (str(ruta), ruta.stat().st_mtime)
+    if _CALIB.get("marca") != marca:
+        try:
+            datos = json.loads(ruta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            datos = {}
+        _CALIB.update(marca=marca, datos=datos)
+    return _CALIB["datos"]
+
+
+def calibrada(p, cal: dict = None) -> np.ndarray:
+    """El puntaje crudo corregido con la calibración guardada (o la que llega); sin ella, igual."""
+    cal = cargar_calibracion() if cal is None else cal
+    p = np.asarray(p, dtype=float)
+    if not cal or "a" not in cal:
+        return p
+    return 1 / (1 + np.exp(-(cal["a"] * _logit(p) + cal["b"])))
+
+
+def calibrar(client, desde: date, hasta: date, tabla_clientes: str, tabla_tareas: str, tabla_hist: str,
+             ruta: Path = ARCHIVO_CALIBRACION) -> dict:
+    """Compara lo que el modelo esperaba (puntaje guardado) con lo que salió en los marcados de desde a
+    hasta y, con MIN_PRIMEROS_CALIBRAR primeros contactos o más, guarda la corrección que usa puntuar.
+    {guardada, texto, …}. Si faltan datos se queda la corrección anterior (o ninguna)."""
+    df = leer(client, sql_calibracion(tabla_clientes, tabla_tareas, tabla_hist), {"desde": desde, "hasta": hasta})
+    r = ajustar_calibracion(df["p"] if len(df) else [], df["y"] if len(df) else [])
+    titulo = f"Calibración del modelo de contacto {desde:%d/%m}–{hasta:%d/%m}"
+    if "error" in r:
+        sigue = "sigue la corrección anterior" if cargar_calibracion(ruta) else "los números siguen sin corregir"
+        return {"guardada": False, **r, "texto": f"{titulo}: {r['error']}; {sigue}."}
+    r.update(desde=str(desde), hasta=str(hasta), generado=datetime.now().strftime("%Y-%m-%d %H:%M"))
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(json.dumps(r, indent=2, ensure_ascii=False), encoding="utf-8")
+    veces = f"{r['esperados_antes'] / r['primeros']:.2f}".replace(".", ",")
+    return {"guardada": True, **r,
+            "texto": f"{titulo}: de {_n(r['marcados'])} marcados esperaba {_n(r['esperados_antes'])} primeros "
+                     f"contactos y salieron {_n(r['primeros'])} ({veces} veces). Desde ahora sus números van corregidos."}
+
+
+def puntuar(guardado: dict, df: pd.DataFrame, crudo: bool = False) -> np.ndarray:
+    """Probabilidad de contacto de cada renglón de df (mismas columnas que sql_puntuar_dia), corregida con
+    la calibración guardada (calibrar) salvo crudo=True."""
     X = preparar(df).reindex(columns=guardado["variables"], fill_value=0.0)
-    return guardado["modelo"].predict_proba(X)[:, 1]
+    p = guardado["modelo"].predict_proba(X)[:, 1]
+    return p if crudo else calibrada(p)
 
 
 def reordenar(filas: list, prob: dict, col_cli: str = "Contacto__c", col_estrategia: str = "Estrategia",
