@@ -91,6 +91,19 @@ ETAPAS_MODELO = ("sin_contacto", "perdidos", "localizacion")
 # La base se arma con cada grupo en su proporción y repartidos parejo (jcdelgadillo 04/11/2026).
 CONTROL_PCT = 10
 EXPLORA_PCT = 5    # al azar cuesta: con 10 % se perdería ~9 % de lo esperado en estas etapas, con 5 % ~5 %
+# Operadores a los que el modelo de contacto no aplica (jcdelgadillo 04/11/2026: «Moracero no aplica en
+# el modelo»): no se entrenan ni se puntúan, sus bases se arman con la regla de siempre (sin grupos
+# control/explora) y quedan fuera del reparto por valor (su predictivo sigue en 3.000).
+FUERA_MODELO = ("MORACERO",)   # prefijos de Operado_Por__c
+
+
+def fuera_modelo(operador) -> bool:
+    return str(operador or "").strip().upper().startswith(FUERA_MODELO)
+
+
+def sql_fuera_modelo(col: str) -> str:
+    u = f"UPPER(TRIM(IFNULL({col}, '')))"
+    return "(" + " OR ".join(f"STARTS_WITH({u}, '{p}')" for p in FUERA_MODELO) + ")"
 
 
 def _cubeta_sql(cli: str, dia: str) -> str:
@@ -614,7 +627,9 @@ def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> l
     cupos = {}
     if valor.get("curvas"):
         fijos = {a: n.get((a, "venta"), 0) + n.get((a, "recuperacion"), 0) for a in archivos}
-        disp = {a: sum(n.get((a, e), 0) for e in ORDEN_PRED) for a in archivos}
+        # solo compiten las operaciones con puntajes (las de FUERA_MODELO no tienen: siguen en 3.000)
+        disp = {a: sum(n.get((a, e), 0) for e in ORDEN_PRED) for a in archivos
+                if valor["curvas"].get(a) and not fuera_modelo(a)}
         cupos = cupos_por_valor(valor["curvas"], fijos, disp, valor.get("capacidad") or {})
     props = []
     for a in archivos:
@@ -1489,7 +1504,8 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
         elegido = _sql_tel_elegido()
         # grupos del modelo (control / explora / modelo) solo en su etapa pedida una por una; el resto, uno solo
         g = sql_grupo_modelo("b.cli", "@hoy")
-        grupo = f"IF(p.etapa = b.etapa AND b.etapa IN UNNEST(@etapas_modelo), {g}, 'todos')"
+        grupo = (f"IF(p.etapa = b.etapa AND b.etapa IN UNNEST(@etapas_modelo) AND NOT {sql_fuera_modelo('b.operador')}, "
+                 f"{g}, 'todos')")
         azar = "FARM_FINGERPRINT(CONCAT(b.cli, CAST(@hoy AS STRING)))"
         modelo_pct = 100 - CONTROL_PCT - EXPLORA_PCT
         proporcion = (f"(CASE {grupo} WHEN 'control' THEN {CONTROL_PCT / 100} WHEN 'explora' THEN {EXPLORA_PCT / 100} "

@@ -833,7 +833,7 @@ WITH i AS (
 )
 SELECT i.archivo, CAST(FLOOR(40 * LOG10(GREATEST(p.p, 1e-6))) AS INT64) AS escalon, COUNT(*) AS n, AVG(p.p) AS p
 FROM `{tabla_p}` p JOIN i ON i.cli = p.Contacto__c
-WHERE i.archivo != 'OTROS' GROUP BY 1, 2"""
+WHERE i.archivo != 'OTROS' AND NOT {ci.sql_fuera_modelo('i.archivo')} GROUP BY 1, 2"""
     out = {}
     for r in client.query(sql).result():
         out.setdefault(r["archivo"], []).append((float(r["p"]), int(r["n"])))
