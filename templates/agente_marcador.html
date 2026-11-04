@@ -161,6 +161,7 @@
 (function () {
   const $ = id => document.getElementById(id);
   let datos = null, skills = [];
+  let editando = false;   // hay cambios sin guardar: ni las skills ni el refresco de cada 2 minutos los pisan
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const num = n => Number(n || 0).toLocaleString('es-CO');
   const aviso = (texto, error) => { if (window.toastr) { toastr[error ? 'error' : 'success'](texto); } else { alert(texto); } };
@@ -190,6 +191,7 @@
       + (datos.simula ? ` · <b>simulando</b>${datos.copia_prueba ? ' (copia de prueba: siempre simula)' : ''}: no toca EstaQ y los correos te llegan solo a ti`
                       : ' · <b>cargando en EstaQ</b>')
       + (prox ? `<br><span class="am-nota">Próximas: ${esc(prox)}</span>` : '');
+    if (!editando) {
     $('amActivo').checked = c.activo;
     $('amModo').value = c.modo;
     $('amHoraPlan').value = c.hora_plan;
@@ -208,6 +210,7 @@
     $('amCorreoEquipo').value = c.correo_equipo.join(', ');
     $('amCorreoComite').value = c.correo_comite.join(', ');
     pintarOps();
+    }
     $('amCampanas').innerHTML = datos.campanas.length ? datos.campanas.map(x => `<tr>
         <td>${x.creada}</td><td>${esc(x.archivo)}${x.motivo !== 'plan' ? ` <span class="am-pill dec">${esc(x.motivo)}</span>` : ''}</td>
         <td>${x.simulada ? '<span class="am-pill sim">simulada</span>' : '#' + esc(x.campana_id)} ${esc(x.nombre)}</td>
@@ -224,13 +227,20 @@
 
   function pintarOps() {
     const ops = datos.config.operaciones, def = datos.operacion_defecto;
+    // lo que ya está escrito en la tabla manda sobre lo guardado (p. ej. al llegar las skills de EstaQ)
+    const actuales = {};
+    $('amOps').querySelectorAll('tr[data-op]').forEach(tr => {
+      const o = {};
+      tr.querySelectorAll('[data-k]').forEach(el => { o[el.dataset.k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) : el.value); });
+      actuales[tr.dataset.op] = o;
+    });
     const opciones = sel => {
       const lista = skills.map(s => ({valor: s[0], texto: s[1] || s[0]}));
       if (sel && !lista.some(o => String(o.valor) === String(sel))) lista.unshift({valor: sel, texto: sel});
       return '<option value="">— elegir —</option>' + lista.map(o => `<option value="${esc(o.valor)}" ${String(o.valor) === String(sel) ? 'selected' : ''}>${esc(o.texto)}</option>`).join('');
     };
     $('amOps').innerHTML = datos.archivos.map(a => {
-      const o = {...def, ...(ops[a] || {})};
+      const o = {...def, ...(ops[a] || {}), ...(actuales[a] || {})};
       const skill = skills.length ? `<select class="form-control form-control-sm" data-k="skill">${opciones(o.skill)}</select>`
                                   : `<input class="form-control form-control-sm" data-k="skill" value="${esc(o.skill)}">`;
       return `<tr data-op="${esc(a)}" class="${o.activa ? '' : 'inactiva'}"><td><b>${esc(a)}</b></td>
@@ -271,6 +281,7 @@
     const d = await r.json();
     if (!r.ok) return aviso(d.error || 'No se pudo guardar.', true);
     aviso('Configuración guardada.');
+    editando = false;
     leer();
   });
 
@@ -407,6 +418,9 @@
   $('amLbFijar').addEventListener('click', () => medirLb('fijar'));
   leerLb();
 
+  ['input', 'change'].forEach(t => document.addEventListener(t, e => {
+    if ($('amOps').contains(e.target) || $('amActivo').closest('.card').contains(e.target)) editando = true;
+  }));
   leer().then(leerSkills);
   setInterval(() => { if (!document.hidden) leer(); }, 120000);
 })();
