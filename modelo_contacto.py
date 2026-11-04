@@ -9,6 +9,12 @@ contacto efectivo ese día? Sirve para que el Estratega (agente_marcador.py):
      las pruebas del banco siguen repartidas parejo (reordenar);
   2. dé en el comité los contactos esperados de cada base sumando las probabilidades de sus
      clientes, en vez del promedio de la operación.
+  3. escoja quién entra a las bases del Ciclo en Sin contacto, Perdidos y Localización: cada mañana
+     se puntúan los clientes sin contacto en el mes (sql_puntuar_libres → Omnic_Ciclo_Puntajes) y
+     ciclo.armar toma primero los más probables (prueba 03/11: escogiendo el 25 % mejor por día y
+     grupo, +11 % de primeros contactos frente al orden del Ciclo).
+Desde el 04/11/2026 aprende el PRIMER contacto del mes (objetivo «primer_mes»: lo que suma a la meta
+de Diario); quien ya contestó en el mes vale 0 aunque conteste.
 Solo se conecta si en la prueba gana claramente (gana): el decil superior contacta al menos
 MIN_LIFT_DECIL veces el promedio Y el AUC supera al de la regla actual del Ciclo en MIN_MEJORA_AUC.
 Y aun así queda detrás de agente_marcador.modelo_contacto (config.json), apagado por defecto.
@@ -68,7 +74,11 @@ ARCHIVO_MODELO = CARPETA / "modelo_contacto.joblib"
 GRUPOS = ("DIGITAL", "RBK", "MANTENIMIENTO", "JURIDICO", "RECAUDO", "SATELITES", "OTROS")
 NUMERICAS = ["dias_ult_contacto", "dias_ult_gestion", "contactos_90d", "contactos_365d", "gestiones_30d",
              "tel_contacto_antes", "dias_ult_contacto_tel", "tel_celular", "barridos_30d", "intentos_30d",
-             "contesto_30d", "positivo_ivr_30d", "saldo", "productos", "altura_mora", "p1", "hora", "dow", "franja_pm"]
+             "contesto_30d", "positivo_ivr_30d", "saldo", "productos", "altura_mora", "p1", "hora", "dow", "franja_pm",
+             "contactado_mes"]
+# Qué aprende el modelo: «contacto» = el titular contestó ese día; «primer_mes» = contestó y era su primer
+# contacto del mes (lo que suma al contacto del mes de Diario y a la meta; jcdelgadillo 04/11/2026).
+OBJETIVOS = ("contacto", "primer_mes")
 
 
 def _lista(valores) -> str:
@@ -120,7 +130,9 @@ vg AS (
     COUNT(DISTINCT IF(g.efectivo AND g.f < DATETIME(m.dia) AND g.f >= DATETIME(DATE_SUB(m.dia, INTERVAL 365 DAY)), DATE(g.f), NULL)) AS contactos_365d,
     COUNTIF(g.f < DATETIME(m.dia) AND g.f >= DATETIME(DATE_SUB(m.dia, INTERVAL 30 DAY))) AS gestiones_30d,
     LOGICAL_OR(g.efectivo AND g.tel = m.tel AND g.f < DATETIME(m.dia)) AS tel_contacto_antes,
-    DATE_DIFF(m.dia, DATE(MAX(IF(g.efectivo AND g.tel = m.tel AND g.f < DATETIME(m.dia), g.f, NULL))), DAY) AS dias_ult_contacto_tel{obj}
+    DATE_DIFF(m.dia, DATE(MAX(IF(g.efectivo AND g.tel = m.tel AND g.f < DATETIME(m.dia), g.f, NULL))), DAY) AS dias_ult_contacto_tel,
+    -- ya contestó este mes antes de hoy: su contacto de hoy no suma al contacto del mes
+    LOGICAL_OR(g.efectivo AND g.f >= DATETIME(DATE_TRUNC(m.dia, MONTH)) AND g.f < DATETIME(m.dia)) AS contactado_mes{obj}
   FROM m LEFT JOIN g ON g.cli = m.cli
   GROUP BY m.clave, m.dia, m.tel, m.ini
 ),
@@ -174,6 +186,23 @@ def sql_puntuar_dia(grupo_sql: str, tabla_clientes: str, tabla_tareas: str) -> s
     return _sql_variables(m, grupo_sql, objetivo=False)
 
 
+def sql_puntuar_libres(grupo_sql: str) -> str:
+    """Variables de @hoy de los clientes que pueden dar un primer contacto del mes (localizados, perdidos
+    y no localizados sin contacto desde el primer día del mes; ~420k, ~1,6 GB): con su puntaje el Ciclo
+    escoge quién entra a las bases de Sin contacto, Perdidos y Localización (ciclo.ETAPAS_MODELO).
+    clave = hoy|Contacto__c; teléfono = Teléfono 1 y hora de la mañana (el orden casi no depende de eso)."""
+    m = f"""
+  SELECT CONCAT(CAST(@hoy AS STRING), '|', Contacto__c) AS clave, @hoy AS dia, Contacto__c AS cli,
+    {_tel('Telefono_1')} AS tel, DATETIME(@hoy, TIME '08:00:00') AS ini
+  FROM `{TABLA_INTRADIA}`
+  WHERE IFNULL(Contacto__c, '') != '' AND localizado_historico IN ('LOCALIZADO', 'PERDIDO', 'NO_LOCALIZADO')
+    AND IFNULL(DATE(Fecha_Ultimo_contacto, 'America/Bogota') < DATE_TRUNC(@hoy, MONTH), TRUE)
+    -- = filtros de ciclo._sql_base: mora -99 (122k) nunca se marca y el modelo no la conoce (le daba 10 %)
+    AND IFNULL(Altura_mora, 0) != -99 AND UPPER(IFNULL(Operado_Por__c, '')) != 'PAZ_SALVO'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1"""
+    return _sql_variables(m, grupo_sql, objetivo=False)
+
+
 def leer(client, sql: str, params: dict, estimar: bool = False):
     """DataFrame de la consulta; con estimar = solo los GB que leería (dry run, gratis)."""
     from google.cloud import bigquery
@@ -205,7 +234,7 @@ def preparar(df: pd.DataFrame) -> pd.DataFrame:
     for c in ("dias_ult_contacto", "dias_ult_gestion", "dias_ult_contacto_tel"):
         X[f"nunca_{c[9:]}"] = X[c].isna().astype(float)
         X[c] = X[c].fillna(SIN_DATO_DIAS)
-    for c in ("tel_contacto_antes", "tel_celular", "p1", "franja_pm"):
+    for c in ("tel_contacto_antes", "tel_celular", "p1", "franja_pm", "contactado_mes"):
         X[c] = X[c].fillna(0).astype(float)
     X["saldo"] = np.log1p(X["saldo"].fillna(0).clip(lower=0))
     grupo = df.get("grupo", pd.Series("OTROS", index=df.index)).fillna("OTROS")
@@ -276,13 +305,17 @@ def candidatos() -> dict:
     }
 
 
-def entrenar(df: pd.DataFrame, dias_prueba: int = DIAS_PRUEBA) -> tuple:
+def entrenar(df: pd.DataFrame, dias_prueba: int = DIAS_PRUEBA, objetivo: str = "primer_mes") -> tuple:
     """(modelo elegido o None, reporte). Entrena con los días anteriores a los últimos dias_prueba y
-    mide en esos últimos días; el elegido (mejor AUC en la prueba) se vuelve a entrenar con todo."""
+    mide en esos últimos días; el elegido (mejor AUC en la prueba) se vuelve a entrenar con todo.
+    objetivo (OBJETIVOS): «primer_mes» = contestó y no había contestado antes en el mes."""
     df = df.copy()
     df["dia"] = pd.to_datetime(df["dia"]).dt.date
     df["contacto"] = _numero(df["contacto"]).astype(float)
     df["contacto"] = np.nan_to_num(df["contacto"]).astype(int)
+    if objetivo == "primer_mes":
+        ya = np.nan_to_num(_numero(df["contactado_mes"])).astype(int) if "contactado_mes" in df else 0
+        df["contacto"] = df["contacto"] * (1 - ya)
     if len(df) < MIN_FILAS:
         return None, {"error": f"Solo {len(df)} filas: hacen falta al menos {MIN_FILAS}."}
     corte = max(df["dia"]) - timedelta(days=dias_prueba - 1)
@@ -303,7 +336,7 @@ def entrenar(df: pd.DataFrame, dias_prueba: int = DIAS_PRUEBA) -> tuple:
         "generado": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "desde": str(min(df["dia"])), "hasta": str(max(df["dia"])), "corte_prueba": str(corte),
         "filas": int(len(df)), "filas_entreno": int(len(ent)), "filas_prueba": int(len(pru)),
-        "tasa_contacto": float(df["contacto"].mean()), "elegido": elegido,
+        "tasa_contacto": float(df["contacto"].mean()), "elegido": elegido, "objetivo": objetivo,
         "candidatos": {n: {"auc": r["auc"], "brier": r["brier"], "lift_decil_1": r["deciles"][0]["lift"]}
                        for n, r in resultados.items()},
         "prueba": {"auc_modelo": resultados[elegido]["auc"], "auc_regla": auc(pru["contacto"], regla),
@@ -363,12 +396,16 @@ def puntuar(guardado: dict, df: pd.DataFrame) -> np.ndarray:
     return guardado["modelo"].predict_proba(X)[:, 1]
 
 
-def reordenar(filas: list, prob: dict, col_cli: str = "Contacto__c", col_estrategia: str = "Estrategia") -> list:
+def reordenar(filas: list, prob: dict, col_cli: str = "Contacto__c", col_estrategia: str = "Estrategia",
+              etapas=None, col_etapa: str = "Etapa") -> list:
     """Base ordenada por probabilidad SIN mover las pruebas del banco: cada estrategia conserva sus
     puestos (ciclo._intercalar las repartió parejo) y dentro de ellos van primero sus clientes más
-    probables. Los clientes sin puntaje quedan al final de su estrategia, en su orden."""
+    probables. Los clientes sin puntaje quedan al final de su estrategia, en su orden. etapas = solo
+    los renglones de esas etapas (col_etapa) se reordenan; los demás quedan donde estaban."""
     puestos = {}
     for i, f in enumerate(filas):
+        if etapas is not None and f.get(col_etapa) not in etapas:
+            continue
         puestos.setdefault(f.get(col_estrategia) or "", []).append(i)
     salida = list(filas)
     for _, idx in puestos.items():
@@ -405,6 +442,7 @@ def main(argv=None):
     ap.add_argument("--desde", required=True, type=date.fromisoformat)
     ap.add_argument("--hasta", required=True, type=date.fromisoformat)
     ap.add_argument("--muestra", type=int, default=30, help="porcentaje de clientes-día (1–100)")
+    ap.add_argument("--objetivo", choices=OBJETIVOS, default="primer_mes", help="qué aprende: contacto o primer contacto del mes")
     a = ap.parse_args(argv)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from conexion_bigquery import get_bigquery_client
@@ -417,7 +455,7 @@ def main(argv=None):
     if a.accion == "estimar":
         return
     df = leer(client, sql, params)
-    modelo, rep = entrenar(df)
+    modelo, rep = entrenar(df, objetivo=a.objetivo)
     _imprimir(rep)
     if modelo is not None:
         print("Guardado:", guardar(modelo, rep), "y", ARCHIVO_MODELO)

@@ -13,6 +13,8 @@ mida ahí mismo contra el intradía y las gestiones:
   Temporal.Omnic_Ciclo_Listas    clientes de los Excel subidos en Nueva tarea (Base propia), una
                                  fila por lista × cliente; partición por día con vencimiento de
                                  LISTAS_DIAS días (la tarea guarda su base en Clientes).
+  Temporal.Omnic_Ciclo_Puntajes  puntaje del modelo de contacto de hoy por cliente (se reemplaza
+                                 cada mañana; guardar_puntajes / tabla_puntajes).
 
 Las filas se suben con load jobs (no streaming) para poder cancelar con UPDATE enseguida.
 La copia de prueba (WOLKVOX_COPIA_PRUEBA=1) usa las mismas tablas con sufijo _Prueba, nunca
@@ -65,6 +67,12 @@ ESQUEMA_CARGAS = [T("tarea_id", "STRING", "REQUIRED"), T("campana_id", "STRING",
 ESQUEMA_LISTAS = [T("lista_id", "STRING", "REQUIRED"), T("Contacto__c", "STRING"), T("subida", "DATETIME"),
                   T("usuario", "STRING"), T("archivo", "STRING")]
 LISTAS_DIAS = 30
+
+# Puntaje del modelo de contacto (modelo_contacto.sql_puntuar_libres) de los clientes sin contacto en el
+# mes: se reemplaza cada mañana; ciclo.armar lo usa para escoger en ciclo.ETAPAS_MODELO.
+ESQUEMA_PUNTAJES = [T("Contacto__c", "STRING", "REQUIRED"), T("p", "FLOAT64"), T("fecha", "DATE")]
+MARCA_PUNTAJES = "Modelo de contacto de Omnic (primer contacto del mes): puntajes del "
+_puntajes_listos = {}
 
 _lock = threading.Lock()
 _memoria = {}
@@ -756,6 +764,35 @@ def guardar_ajustes(client, cambios: dict, usuario: str):
                        for k, v in cambios.items()])
     _cargar(client, "Ajustes", df, ESQUEMA_AJUSTES)
     _olvidar()
+
+
+def guardar_puntajes(client, hoy: date, df: pd.DataFrame) -> int:
+    """Reemplaza Omnic_Ciclo_Puntajes con los de hoy (df: Contacto__c, p) y la marca con la fecha."""
+    t = tabla("Puntajes")
+    datos = pd.DataFrame({"Contacto__c": df["Contacto__c"].astype(str), "p": df["p"].astype(float), "fecha": hoy})
+    cfg = bigquery.LoadJobConfig(schema=ESQUEMA_PUNTAJES, write_disposition="WRITE_TRUNCATE",
+                                 clustering_fields=["Contacto__c"])
+    client.load_table_from_dataframe(datos, t, job_config=cfg).result()
+    obj = client.get_table(t)
+    obj.description = MARCA_PUNTAJES + hoy.isoformat()
+    client.update_table(obj, ["description"])
+    _puntajes_listos.clear()
+    return len(datos)
+
+
+def tabla_puntajes(client, hoy: date) -> str:
+    """Omnic_Ciclo_Puntajes si ya tiene los puntajes de hoy (solo metadatos, gratis, guardado 60 s);
+    si no, "" y el Ciclo arma en su orden de siempre."""
+    g = _puntajes_listos.get(hoy)
+    if g and time.time() - g[0] < 60:
+        return g[1]
+    try:
+        obj = client.get_table(tabla("Puntajes"))
+        ok = (obj.description or "") == MARCA_PUNTAJES + hoy.isoformat() and (obj.num_rows or 0) > 0
+    except Exception:
+        ok = False
+    _puntajes_listos[hoy] = (time.time(), tabla("Puntajes") if ok else "")
+    return _puntajes_listos[hoy][1]
 
 
 def subir_lista(client, ids: list, usuario: str, archivo: str) -> str:

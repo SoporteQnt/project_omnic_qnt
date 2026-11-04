@@ -9628,7 +9628,8 @@ def _ciclo_aprobar_pedidas(client, hoy, pedidas, opciones, usuario, t0=None):
     nc = _ciclo_no_contactados(hoy) if any(p["franja"] == "PM" for p in pedidas) else {}
     t1 = time.time()
     bases = _ci.armar(client, hoy, pedidas, _cb.sql_abiertos(), opciones, nc, tabla_listas=_cb.tabla("Listas"),
-                      usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")))
+                      usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
+                      puntajes=_ciclo_tabla_puntajes(client, hoy))
     t2 = time.time()
     llenas = {pid for pid, df in bases.items() if not df.empty}
     for p in pedidas:   # Nueva tarea guardada de «todas las etapas»: con las etapas reales de sus clientes
@@ -9885,7 +9886,8 @@ def ciclo_crear():
                 return jsonify({"guardadas": hechas, "vacias": []})
             bases = _ci.armar(client, hoy, props, _cb.sql_abiertos(), {p["id"]: telefono for p in props},
                               tabla_listas=_cb.tabla("Listas"),
-                              usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")))
+                              usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
+                              puntajes=_ciclo_tabla_puntajes(client, hoy))
             llenas = [p for p in props if bases.get(p["id"]) is not None and not bases[p["id"]].empty]
             vacias = [p["archivo"] for p in props if p not in llenas]
             if not llenas:
@@ -10191,6 +10193,60 @@ def _agente_puntajes(client, hoy, tareas_ids=(), refrescar=False) -> dict:
     return puntajes
 
 
+HORA_PUNTAJES = (6, 30)   # el Ciclo de la mañana ya escoge con el modelo (antes del plan del agente, 07:00)
+
+
+def _ciclo_puntuar_libres(forzar=False):
+    """Puntúa con el modelo de contacto a los clientes sin contacto en el mes y deja los puntajes en
+    Omnic_Ciclo_Puntajes: desde ahí el Ciclo escoge quién entra en Sin contacto, Perdidos y
+    Localización (ciclo.armar). Solo si el modelo está encendido (agente_marcador.modelo_contacto) y
+    ganó su prueba; ~1,6 GB por día. Si falla, el Ciclo arma en su orden de siempre."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    import modelo_contacto as _mc
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    guardado = _mc.cargar() if _agente_cfg()["modelo_contacto"] else None
+    if not guardado or not (guardado.get("reporte") or {}).get("gana") or not _ci.dia_habil(hoy):
+        return {"omitido": "modelo apagado, sin ganar su prueba o día no hábil"}
+    client = get_bigquery_client()
+    if not forzar and _cb.tabla_puntajes(client, hoy):
+        return {"omitido": "ya hay puntajes de hoy"}
+    t0 = time.time()
+    df = _mc.leer(client, _mc.sql_puntuar_libres(_ci._sql_grupo("i.Operado_Por__c")), {"hoy": hoy})
+    if df.empty:
+        return {"omitido": "sin clientes para puntuar"}
+    df["p"] = _mc.puntuar(guardado, df)
+    n = _cb.guardar_puntajes(client, hoy, df.rename(columns={"cli": "Contacto__c"}))
+    log_task(f"🎯 Modelo de contacto: {n:,} clientes puntuados para escoger las bases del Ciclo ({time.time() - t0:.0f} s)")
+    return {"puntuados": n}
+
+
+def _ciclo_puntuar_job():
+    try:
+        r = _ciclo_puntuar_libres()
+        if r.get("omitido") is None:
+            logger.info(f"Modelo de contacto: {r}")
+    except Exception as exc:
+        logger.exception(f"Modelo de contacto: no se pudieron puntuar los clientes; el Ciclo arma en su orden ({exc})")
+
+
+scheduler.add_job(_ciclo_puntuar_job, trigger=CronTrigger(day_of_week="mon-sat", hour=HORA_PUNTAJES[0], minute=HORA_PUNTAJES[1],
+                                                          timezone=COLOMBIA_TZ),
+                  id="ciclo_puntajes", replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=3600)
+# Si Omnic arranca después de las 6:30, puntúa al arrancar (si ya hay puntajes de hoy no hace nada).
+scheduler.add_job(_ciclo_puntuar_job, trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(seconds=90)),
+                  id="ciclo_puntajes_inicio", replace_existing=True)
+
+
+def _ciclo_tabla_puntajes(client, hoy) -> str:
+    """La tabla de puntajes de hoy para ciclo.armar, o "" (sin modelo: el orden de siempre)."""
+    import ciclo_bq as _cb
+    try:
+        return _cb.tabla_puntajes(client, hoy) if _agente_cfg()["modelo_contacto"] else ""
+    except Exception:
+        return ""
+
+
 def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
     """Carga en EstaQ cada tarea predictiva del Ciclo con la skill, el horario y las líneas de su
     operación. Antes quita lo que Comercial ya tiene hoy, la lista negra de tutelas y (salvo en la
@@ -10247,7 +10303,8 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
             prob = puntajes.get(t["id"]) or {}
             if prob and registros:
                 import modelo_contacto as _mc
-                registros = _mc.reordenar(registros, prob)
+                # solo donde el objetivo es el primer contacto del mes; Venta y Recaudo quedan en su orden
+                registros = _mc.reordenar(registros, prob, etapas={_ci.ETAPAS[e] for e in _ci.ETAPAS_MODELO})
             if not registros:
                 _agente_evento("decision", "error", f"{t['archivo']}: la tarea {t['nombre']} quedó sin registros después de quitar "
                                f"{quitados} de Comercial y los ya cargados hoy.", archivo=t["archivo"], simulada=sim)
@@ -10384,7 +10441,8 @@ def _agente_plan(franja="AM", forzar=False) -> dict:
             # En simulación no se aprueba: la base se arma igual (solo lectura) para saber cuánto cargaría.
             armadas = _ci.armar(client, hoy, cand, _cb.sql_abiertos(), {}, _ciclo_no_contactados(hoy) if franja == "PM" else {},
                                 tabla_listas=_cb.tabla("Listas"),
-                                usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")))
+                                usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
+                                puntajes=_ciclo_tabla_puntajes(client, hoy))
             a_cargar += [{"id": p["id"], "propuesta_id": p["id"], "archivo": p["archivo"], "grupo": p["grupo"],
                           "nombre": p["nombre"], "canal": p["canal"], "franja": p["franja"], "registros": len(armadas[p["id"]]),
                           "estrategia": p["estrategia"], "etapas": p["etapas"], "fecha_envio": hoy.isoformat(),
@@ -10418,7 +10476,8 @@ def _agente_relleno(client, hoy, ahora, archivo, cfg, sim, razon):
         if sim:
             return [], f"{archivo}: simulado, montaría relleno «{p['nombre']}» ({_am._n(p['registros'])} registros de {_ci.ETAPAS[etapa]})."
         bases = _ci.armar(client, hoy, [p], _cb.sql_abiertos(), {p["id"]: "recomendado"}, tabla_listas=_cb.tabla("Listas"),
-                          usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")))
+                          usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
+                          puntajes=_ciclo_tabla_puntajes(client, hoy))
         if bases.get(p["id"]) is None or bases[p["id"]].empty:
             return [], f"{archivo}: el relleno de {_ci.ETAPAS[etapa]} quedó vacío al armarlo."
         hechas = _cb.guardar(client, [{"propuesta_id": p["id"], "fecha_envio": hoy, "franja": p["franja"],

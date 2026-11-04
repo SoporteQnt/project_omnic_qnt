@@ -79,6 +79,10 @@ ETAPAS = {  # id → nombre corto (orden del recorrido)
     "venta": "Venta", "recaudo": "Recaudo", "recuperacion": "Recuperación",
 }
 ORDEN_PRED = ("venta", "sin_contacto", "recuperacion", "perdidos", "localizacion")
+# Etapas donde el modelo de contacto (modelo_contacto.py, primer contacto del mes) escoge quién entra
+# a la base: su cliente aún no contestó en el mes. Venta, Recaudo y Recuperación siguen con su orden
+# (buscan el acuerdo o el pago, no el primer contacto).
+ETAPAS_MODELO = ("sin_contacto", "perdidos", "localizacion")
 GRUPOS = ("DIGITAL", "RBK", "MANTENIMIENTO", "JURIDICO", "RECAUDO")  # los externos van por operador
 
 # Tamaños (aprobados 26/10/2026 con las campañas de 2026). Desde 04/11/2026 (jcdelgadillo) cada base
@@ -1299,7 +1303,7 @@ def telefonos_de(texto: str) -> dict:
 
 
 def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dict = None,
-          nc: dict = None, tabla_listas: str = "", usados_sql: str = "") -> dict:
+          nc: dict = None, tabla_listas: str = "", usados_sql: str = "", puntajes: str = "") -> dict:
     """{id de propuesta: DataFrame(COLUMNAS)} para las propuestas pedidas. telefonos = {id: opción
     de TELEFONOS} (por defecto recomendado); nc = {archivo: [{cli, operador, etapa, tels}]} =
     no contactados de la mañana (vienen de las bases guardadas). abiertos_sql = CTEs de los clientes
@@ -1310,7 +1314,9 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
     apartar al cliente por otras tareas ni por haberlo marcado; tabla_listas = las listas de los
     Excel (ciclo_bq). Con usados_sql (sql_telefonos_usados), en las llamadas propias y en las de
     opción CAMBIO_TEL va primero un teléfono sin llamada ese día y, si no le queda, el de siempre
-    (Origen dice «cambio» cuando se cambió)."""
+    (Origen dice «cambio» cuando se cambió). puntajes = tabla del modelo de contacto de hoy
+    (ciclo_bq.tabla_puntajes; vacío = sin modelo): en ETAPAS_MODELO entran primero los clientes más
+    probables de dar el primer contacto del mes y los sin puntaje van al final, en el orden de siempre."""
     telefonos, nc = telefonos or {}, nc or {}
     cal_de = lambda p: bool(p.get("propia")) or p["tipo"] == "calentar" or p.get("estr") == "calentar"
     # Varias propuestas pueden tomar de la misma etapa: cada una lee lo de todas (no se repite un cliente).
@@ -1373,6 +1379,7 @@ SELECT p.id, p.orden, p.pos, p.cel AS sms, p.etapa = 'pos_manana' AS libre, p.et
   ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa, p.tag
     ORDER BY IF(p.etapa = '{TODAS}', {orden_todas}, 0), IF(p.pref != '' AND {_sql_estrategia(estr="p.pref")}, 0, 1),
       IF(p.estr = 'contesto', DATETIME_DIFF(DATETIME '2100-01-01', IFNULL(b.f_lc, DATETIME '2000-01-01'), SECOND), 0),
+      {"IF(b.etapa IN UNNEST(@etapas_modelo), -IFNULL(s.p, -1), 0)," if puntajes else ""}
       b.k1, b.k2, b.cli) AS rk, p.tag
 FROM base b JOIN pedidos p ON p.archivo = b.archivo
   AND IF(p.etapa = 'pos_manana',
@@ -1383,6 +1390,7 @@ FROM base b JOIN pedidos p ON p.archivo = b.archivo
 {"JOIN i ON i.Contacto__c = b.cli" if filtros_sql else ""}
 LEFT JOIN abiertos a ON a.cli = b.cli
 LEFT JOIN xl ON xl.lista = p.lista AND xl.cli = b.cli
+{f"LEFT JOIN `{puntajes}` s ON s.Contacto__c = b.cli AND s.fecha = @hoy" if puntajes else ""}
 WHERE NOT (p.tarde AND b.contacto_hoy)
   AND (NOT p.propia OR (NOT b.f_acu_mes AND NOT b.f_pago_mes))
   AND (p.lista = '' OR xl.cli IS NOT NULL)
@@ -1401,6 +1409,8 @@ QUALIFY rk <= p.limite"""
                                  bigquery.ArrayQueryParameter("orden_pred", "STRING", list(ORDEN_PRED)), *filtros_par]
         if listas:
             params.append(bigquery.ArrayQueryParameter("listas", "STRING", listas))
+        if puntajes:
+            params.append(bigquery.ArrayQueryParameter("etapas_modelo", "STRING", list(ETAPAS_MODELO)))
         df = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result().to_dataframe()
     extra = []
     for orden, p in enumerate(props):
