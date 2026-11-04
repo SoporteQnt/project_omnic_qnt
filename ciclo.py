@@ -81,8 +81,10 @@ ETAPAS = {  # id → nombre corto (orden del recorrido)
 ORDEN_PRED = ("venta", "sin_contacto", "recuperacion", "perdidos", "localizacion")
 GRUPOS = ("DIGITAL", "RBK", "MANTENIMIENTO", "JURIDICO", "RECAUDO")  # los externos van por operador
 
-# Tamaños (aprobados 26/10/2026 con las campañas de 2026).
-PRED_MIN, PRED_IDEAL, PRED_MAX = 1500, 2000, 3000
+# Tamaños (aprobados 26/10/2026 con las campañas de 2026). Desde 04/11/2026 (jcdelgadillo) cada base
+# predictiva se llena por prioridad hasta 3.000 (ideal = máximo) y lo que sobra se carga después
+# (tarde o relleno del agente); con menos de 1.500 no se propone. Vale para el Ciclo y para el agente.
+PRED_MIN, PRED_IDEAL, PRED_MAX = 1500, 3000, 3000
 SMS_MAX = 30000
 AUDIO_CAMPANA = 10000
 AUDIO_PROPUESTA = 30000      # audio propuesto por grupo y etapa (3 campañas de 10.000)
