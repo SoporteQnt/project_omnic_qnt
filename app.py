@@ -10219,6 +10219,7 @@ def _agente_puntajes(client, hoy, tareas_ids=(), refrescar=False) -> dict:
     return puntajes
 
 
+INICIO_GRUPOS_MODELO = datetime(2026, 11, 5).date()   # desde aquí hay grupo control y exploración (ciclo.CONTROL_PCT)
 HORA_PUNTAJES = (6, 15)   # el Ciclo de la mañana ya escoge con el modelo (antes del plan del agente, 06:45)
 
 
@@ -10238,7 +10239,8 @@ def _ciclo_puntuar_libres(forzar=False):
     if not forzar and _cb.tabla_puntajes(client, hoy):
         return {"omitido": "ya hay puntajes de hoy"}
     t0 = time.time()
-    df = _mc.leer(client, _mc.sql_puntuar_libres(_ci._sql_grupo("i.Operado_Por__c")), {"hoy": hoy})
+    import telefonos_estado as _te
+    df = _mc.leer(client, _mc.sql_puntuar_libres(_ci._sql_grupo("i.Operado_Por__c"), _te.tabla_cliente()), {"hoy": hoy})
     if df.empty:
         return {"omitido": "sin clientes para puntuar"}
     df["p"] = _mc.puntuar(guardado, df)
@@ -10330,7 +10332,8 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
             if prob and registros:
                 import modelo_contacto as _mc
                 # solo donde el objetivo es el primer contacto del mes; Venta y Recaudo quedan en su orden
-                registros = _mc.reordenar(registros, prob, etapas={_ci.ETAPAS[e] for e in _ci.ETAPAS_MODELO})
+                registros = _mc.reordenar(registros, prob, etapas={_ci.ETAPAS[e] for e in _ci.ETAPAS_MODELO},
+                                          fijo=lambda cli: _ci.grupo_modelo(cli, hoy) != "modelo")
             if not registros:
                 _agente_evento("decision", "error", f"{t['archivo']}: la tarea {t['nombre']} quedó sin registros después de quitar "
                                f"{quitados} de Comercial y los ya cargados hoy.", archivo=t["archivo"], simulada=sim)
@@ -10719,6 +10722,14 @@ def _agente_reentreno():
     client, hasta = get_bigquery_client(), datetime.now(COLOMBIA_TZ).date() - timedelta(days=1)
     r = _mc.reentrenar(client, hasta)
     _agente_evento("decision", "modelo", r["texto"])
+    try:   # cuánto sumó de verdad en el mes (grupo control vs modelo)
+        import ciclo_bq as _cb
+        desde = max(hasta.replace(day=1), INICIO_GRUPOS_MODELO)
+        if desde <= hasta:
+            ef = _mc.efecto(client, desde, hasta, _cb.tabla("Clientes"), _cb.tabla("Tareas"))
+            _agente_evento("decision", "modelo", ef["texto"])
+    except Exception:
+        logger.exception("Modelo de contacto: no se pudo medir el efecto real")
     try:   # el de teléfono va aparte: si falla, el de contacto ya quedó
         rt = _mt.reentrenar(client, hasta)
         _agente_evento("decision", "modelo", rt["texto"])

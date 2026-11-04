@@ -48,6 +48,7 @@ el número; el texto nunca se muestra. Válido = 10 dígitos, celular 3… o fij
 Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 """
 
+import hashlib
 import io
 import re
 from datetime import date, time, timedelta
@@ -83,6 +84,34 @@ ORDEN_PRED = ("venta", "sin_contacto", "recuperacion", "perdidos", "localizacion
 # a la base: su cliente aún no contestó en el mes. Venta, Recaudo y Recuperación siguen con su orden
 # (buscan el acuerdo o el pago, no el primer contacto).
 ETAPAS_MODELO = ("sin_contacto", "perdidos", "localizacion")
+# En esas etapas cada cliente cae todo el mes en un grupo fijo (por su Contacto__c y el mes):
+#   control  → se escoge con la regla de siempre, sin modelo: mide cuánto suma el modelo de verdad;
+#   explora  → se escoge al azar: el modelo aprende de clientes que casi no se marcan;
+#   modelo   → el resto, escogido por el modelo.
+# La base se arma con cada grupo en su proporción y repartidos parejo (jcdelgadillo 04/11/2026).
+CONTROL_PCT = 10
+EXPLORA_PCT = 5    # al azar cuesta: con 10 % se perdería ~9 % de lo esperado en estas etapas, con 5 % ~5 %
+
+
+def _cubeta_sql(cli: str, dia: str) -> str:
+    """0–99 fijo por cliente y mes (= _cubeta)."""
+    return (f"MOD(CAST(CONCAT('0x', SUBSTR(TO_HEX(MD5(CONCAT({cli}, '|', FORMAT_DATE('%Y-%m', {dia})))), 1, 8)) AS INT64), 100)")
+
+
+def _cubeta(cli: str, dia: date) -> int:
+    return int(hashlib.md5(f"{cli}|{dia:%Y-%m}".encode()).hexdigest()[:8], 16) % 100
+
+
+def grupo_modelo(cli: str, dia: date) -> str:
+    """control | explora | modelo del cliente en el mes de dia (ver CONTROL_PCT)."""
+    c = _cubeta(str(cli or "").strip(), dia)
+    return "control" if c < CONTROL_PCT else "explora" if c < CONTROL_PCT + EXPLORA_PCT else "modelo"
+
+
+def sql_grupo_modelo(cli: str, dia: str) -> str:
+    """El mismo grupo_modelo en SQL."""
+    c = _cubeta_sql(cli, dia)
+    return f"CASE WHEN {c} < {CONTROL_PCT} THEN 'control' WHEN {c} < {CONTROL_PCT + EXPLORA_PCT} THEN 'explora' ELSE 'modelo' END"
 GRUPOS = ("DIGITAL", "RBK", "MANTENIMIENTO", "JURIDICO", "RECAUDO")  # los externos van por operador
 
 # Tamaños (aprobados 26/10/2026 con las campañas de 2026). Desde 04/11/2026 (jcdelgadillo) cada base
@@ -1317,7 +1346,9 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
     opción CAMBIO_TEL va primero un teléfono sin llamada ese día y, si no le queda, el de siempre
     (Origen dice «cambio» cuando se cambió). puntajes = tabla del modelo de contacto de hoy
     (ciclo_bq.tabla_puntajes; vacío = sin modelo): en ETAPAS_MODELO entran primero los clientes más
-    probables de dar el primer contacto del mes y los sin puntaje van al final, en el orden de siempre.
+    probables de dar el primer contacto del mes y los sin puntaje van al final, en el orden de siempre;
+    salvo los grupos control (regla de siempre) y explora (al azar) de grupo_modelo, que entran en su
+    proporción repartidos parejo.
     excluir = tabla con una columna valor (ciclo_bq.guardar_excluidos): no entra el cliente cuyo
     Contacto__c o alguno de sus teléfonos esté ahí (el agente del marcador: lo que Comercial ya cargó
     hoy), y se escoge entre los que quedan para que la base se llene."""
@@ -1372,6 +1403,13 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
     df = pd.DataFrame(columns=cols)
     if pedidos:
         elegido = _sql_tel_elegido()
+        # grupos del modelo (control / explora / modelo) solo en su etapa pedida una por una; el resto, uno solo
+        g = sql_grupo_modelo("b.cli", "@hoy")
+        grupo = f"IF(p.etapa = b.etapa AND b.etapa IN UNNEST(@etapas_modelo), {g}, 'todos')"
+        azar = "FARM_FINGERPRINT(CONCAT(b.cli, CAST(@hoy AS STRING)))"
+        modelo_pct = 100 - CONTROL_PCT - EXPLORA_PCT
+        proporcion = (f"(CASE {grupo} WHEN 'control' THEN {CONTROL_PCT / 100} WHEN 'explora' THEN {EXPLORA_PCT / 100} "
+                      f"WHEN 'modelo' THEN {modelo_pct / 100} ELSE 1 END)")
         listas = sorted({d["lista"] for d in pedidos if d["lista"]})
         orden_todas = "CASE b.etapa " + " ".join(f"WHEN '{e}' THEN {k}" for k, e in enumerate(ORDEN_TODAS)) + " ELSE 9 END"
         sql = _sql_base(te.sql_cte_cliente(client, hoy)) + f""",
@@ -1381,11 +1419,11 @@ pedidos AS (SELECT * FROM UNNEST(@pedidos)),
 fuera AS (SELECT DISTINCT valor FROM `{excluir}`)""" if excluir else ""}
 SELECT p.id, p.orden, p.pos, p.cel AS sms, p.etapa = 'pos_manana' AS libre, p.etapa AS bloque, b.cli, b.operador, b.etapa,
   {", ".join("b." + t for t in ORDEN_TEL)},
-  ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa, p.tag
+  ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa, p.tag{", " + grupo if puntajes else ""}
     ORDER BY IF(p.etapa = '{TODAS}', {orden_todas}, 0), IF(p.pref != '' AND {_sql_estrategia(estr="p.pref")}, 0, 1),
       IF(p.estr = 'contesto', DATETIME_DIFF(DATETIME '2100-01-01', IFNULL(b.f_lc, DATETIME '2000-01-01'), SECOND), 0),
-      {"IF(b.etapa IN UNNEST(@etapas_modelo), -IFNULL(s.p, -1), 0)," if puntajes else ""}
-      b.k1, b.k2, b.cli) AS rk, p.tag
+      {f"IF({grupo} = 'modelo', -IFNULL(s.p, -1), 0), IF({grupo} = 'explora', {azar}, 0)," if puntajes else ""}
+      b.k1, b.k2, b.cli){f" / {proporcion}" if puntajes else ""} AS rk, p.tag
 FROM base b JOIN pedidos p ON p.archivo = b.archivo
   AND IF(p.etapa = 'pos_manana',
          b.pos_hoy AND NOT b.contacto_hoy AND NOT b.calentar AND b.etapa IN UNNEST(@orden_pred),
