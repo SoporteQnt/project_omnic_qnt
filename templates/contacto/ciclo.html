@@ -1320,7 +1320,7 @@ function htmlTablaEstr() {
     <div class="table-responsive"><table class="tabla-estr">
     <thead><tr><th></th><th>Estrategia</th><th style="text-align:right">Clientes libres</th><th>Contacto (14 días)</th><th>Acuerdos (14 días)</th><th></th></tr></thead>
     <tbody>${filas}<tr class="etapa-fila"><td colspan="6">Propias</td></tr>${propias}</tbody></table></div>
-    <span class="note">Clientes libres: ${nueva.ops.size > 1 ? 'suma de las operaciones elegidas, ' : ''}para el día elegido, sin contacto hoy y sin otra tarea de llamada ese día.
+    <span class="note">Clientes libres: ${nueva.ops.size > 1 ? 'suma de las operaciones elegidas, ' : ''}para el día elegido, sin contacto hoy (si ya está en otra tarea o se marcó y no contestó, sigue libre: se le marca otro teléfono si tiene).
       Contacto = contactados en la campaña de la tarea ÷ marcados. «Toda la etapa» es el orden normal del Ciclo.
       La recomendada es la que le ganó al orden normal o, si ninguna, la de más contacto con ${nf(minMarcados)} marcados o más.
       Marca varias para juntarlas en una base, o «Usar» para una sola.</span>`;

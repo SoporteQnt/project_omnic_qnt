@@ -1205,8 +1205,10 @@ def base_manual(client, hoy: date, archivo: str, etapa: str = "", abiertos_sql: 
     por etapa y por lo que mira el banco, con los libres para hoy (sin los contactados hoy) y para
     el día de envío, y cuántos de esos tienen celular. La página suma con esto lo que deja cada
     estrategia sin volver a BigQuery (~8 GB, ~10 s)."""
-    libre_h = "(a.cli IS NULL OR a.hasta < @hoy) AND NOT b.contacto_hoy"
-    libre_e = "(a.cli IS NULL OR a.hasta < @envio)"
+    # Nueva tarea no aparta clientes por estar en otra tarea ni por haberlos marcado: solo sale quien
+    # tuvo contacto (jcdelgadillo 04/11/2026: «si no me contestó debería tenerlos libres»).
+    libre_h = "NOT b.contacto_hoy"
+    libre_e = "TRUE"
     sql = _sql_base(te.sql_cte_cliente(client, hoy)) + f""",
 {_sql_abiertos(abiertos_sql)}
 SELECT b.etapa, b.entidad AS ent, b.calentar AS cal, b.f_recien AS recien, b.f_otras AS otras, b.f_pos AS pos,
@@ -1440,7 +1442,8 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
     no contactados de la mañana (vienen de las bases guardadas). abiertos_sql = CTEs de los clientes
     en tareas (ciclo_bq.sql_abiertos): no entran mientras su tarea los bloquee (hasta >= fecha de la
     propuesta), salvo los positivos de la mañana que no estén en una tarea PM de hoy; un cliente va a una sola propuesta (gana la
-    primera de la lista) y sin el teléfono pedido no entra. Filtro propio y Base propia (propia):
+    primera de la lista) y sin el teléfono pedido no entra. Las tareas manuales (Nueva tarea) no
+    apartan por otras tareas: solo por contacto. Filtro propio y Base propia (propia):
     de su etapa o de todas, sin acuerdos ni pagos del mes, Renuente / No interesado incluidos, sin
     apartar al cliente por otras tareas ni por haberlo marcado; tabla_listas = las listas de los
     Excel (ciclo_bq). Con usados_sql (sql_telefonos_usados), en las llamadas propias y en las de
@@ -1477,7 +1480,7 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                             "limite": p["registros"] + 50, "tel": telefonos.get(p["id"], p.get("tel_def", "recomendado")),
                             "cel": p["canal"] == "SMS", "tarde": p["fecha"] == hoy.isoformat(),
                             "estr": c["estr"], "ents": c["ents"], "tag": c["estr"], "pref": "",
-                            "propia": False, "filtro": "", "lista": ""})
+                            "propia": False, "manual": True, "filtro": "", "lista": ""})
         for j, e in enumerate([] if p.get("combinadas") else p["etapas"]):
             if e == "nc_manana":
                 continue
@@ -1490,7 +1493,8 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                             "tarde": p["tipo"].startswith("tarde") or (p["tipo"] == "manual" and p["fecha"] == hoy.isoformat()),
                             "estr": p.get("estr", ""), "ents": p.get("ents", ""),
                             "tag": p.get("estr") or PRINCIPAL, "pref": (p.get("pref") or {}).get(e, ""),
-                            "propia": bool(p.get("propia")), "filtro": filtro, "lista": p.get("lista", "")})
+                            "propia": bool(p.get("propia")), "manual": p["tipo"] == "manual",
+                            "filtro": filtro, "lista": p.get("lista", "")})
         # Pruebas del banco: piden su cupo en la etapa principal; van antes (pos -1) para que el
         # cliente que cumple la estrategia quede etiquetado con ella y no en la principal.
         pr = p.get("pruebas") or {}
@@ -1499,7 +1503,7 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                             "archivo": p["archivo"], "etapa": pr["etapa"], "pos": -1, "calentar": False,
                             "limite": pr["cupo"] + 50, "tel": telefonos.get(p["id"], "recomendado"),
                             "cel": p["canal"] == "SMS", "tarde": False, "estr": estr, "ents": "", "tag": estr, "pref": "",
-                            "propia": False, "filtro": "", "lista": ""})
+                            "propia": False, "manual": False, "filtro": "", "lista": ""})
     cols = ["id", "orden", "pos", "sms", "libre", "bloque", "cli", "operador", "etapa", *ORDEN_TEL, "rk", "tag"]
     df = pd.DataFrame(columns=cols)
     if pedidos:
@@ -1541,14 +1545,14 @@ WHERE NOT (p.tarde AND b.contacto_hoy)
   AND (NOT p.propia OR (NOT b.f_acu_mes AND NOT b.f_pago_mes))
   AND (p.lista = '' OR xl.cli IS NOT NULL)
   AND {"(CASE p.filtro " + " ".join(filtros_sql) + " ELSE TRUE END)" if filtros_sql else "TRUE"}
-  AND (p.cel OR p.propia OR a.cli IS NULL OR a.hasta < p.fecha OR (p.etapa = 'pos_manana' AND NOT a.pm_hoy))
+  AND (p.cel OR p.propia OR p.manual OR a.cli IS NULL OR a.hasta < p.fecha OR (p.etapa = 'pos_manana' AND NOT a.pm_hoy))
   AND IF(p.propia, IF(p.cel, b.cel, b.telefono) IS NOT NULL,
          {elegido} IS NOT NULL AND (NOT p.cel OR STARTS_WITH({elegido}, '3')))
 QUALIFY rk <= p.limite"""
         tipos = (("id", "STRING"), ("orden", "INT64"), ("fecha", "DATE"), ("archivo", "STRING"), ("etapa", "STRING"), ("pos", "INT64"),
                  ("calentar", "BOOL"), ("limite", "INT64"), ("tel", "STRING"), ("cel", "BOOL"), ("tarde", "BOOL"),
                  ("estr", "STRING"), ("ents", "STRING"), ("tag", "STRING"), ("pref", "STRING"),
-                 ("propia", "BOOL"), ("filtro", "STRING"), ("lista", "STRING"))
+                 ("propia", "BOOL"), ("manual", "BOOL"), ("filtro", "STRING"), ("lista", "STRING"))
         valores = [bigquery.StructQueryParameter(None, *[bigquery.ScalarQueryParameter(k, t, d[k]) for k, t in tipos])
                    for d in pedidos]
         params = _params(hoy) + [bigquery.ArrayQueryParameter("pedidos", "STRUCT", valores),
