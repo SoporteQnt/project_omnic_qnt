@@ -10675,6 +10675,26 @@ def _agente_comite_job():
     return {"omitido": ""}
 
 
+def _agente_reentreno():
+    """Domingo: reentrena el modelo de contacto (~15 GB) y el de teléfono (~16 GB) con las últimas semanas;
+    cada uno se reemplaza solo si sigue ganando a su regla. Solo con el modelo encendido; la copia de prueba no reentrena."""
+    import modelo_contacto as _mc
+    from modo_prueba import es_copia_prueba
+    if not _agente_cfg()["modelo_contacto"] or es_copia_prueba():
+        return {"omitido": ""}
+    import modelo_telefono as _mt
+    client, hasta = get_bigquery_client(), datetime.now(COLOMBIA_TZ).date() - timedelta(days=1)
+    r = _mc.reentrenar(client, hasta)
+    _agente_evento("decision", "modelo", r["texto"])
+    try:   # el de teléfono va aparte: si falla, el de contacto ya quedó
+        rt = _mt.reentrenar(client, hasta)
+        _agente_evento("decision", "modelo", rt["texto"])
+    except Exception as exc:
+        logger.exception(f"Modelo de teléfono: no se pudo reentrenar ({exc}); siguen los coeficientes anteriores")
+        rt = {"reemplazado": False}
+    return {"reemplazado": r["reemplazado"], "telefono": rt["reemplazado"]}
+
+
 def _agente_programar_jobs():
     """(Re)programa los jobs con las horas de la configuración. Lunes a sábado; festivos se saltan adentro."""
     cfg = _agente_cfg()
@@ -10694,6 +10714,9 @@ def _agente_programar_jobs():
                                                            minute=cfg["minuto_vigia"], timezone=COLOMBIA_TZ),
                           args=[_agente_vigia], id="agente_vigia", replace_existing=True, max_instances=1, coalesce=True,
                           misfire_grace_time=600)
+    scheduler.add_job(_agente_job, trigger=CronTrigger(day_of_week="sun", hour=5, minute=0, timezone=COLOMBIA_TZ),
+                      args=[_agente_reentreno], id="agente_reentreno", replace_existing=True, max_instances=1,
+                      coalesce=True, misfire_grace_time=3600)
 
 
 _agente_programar_jobs()

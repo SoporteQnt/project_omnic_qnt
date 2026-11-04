@@ -67,6 +67,8 @@ MIN_FILAS = 2000           # con menos no se entrena
 MIN_LIFT_DECIL = 1.5       # el 10 % mejor debe contactar ≥ 1,5 × el promedio…
 MIN_MEJORA_AUC = 0.03      # …y el AUC superar al de la regla del Ciclo en 0,03
 SIN_DATO_DIAS = 9999       # "nunca" en los días desde: va con su bandera aparte
+DIAS_REENTRENO = 40        # ventana del reentreno semanal (hasta el día anterior)
+MAX_GB_REENTRENO = 40      # si la consulta del reentreno leería más, no se corre
 
 CARPETA = Path(__file__).resolve().parent / "modelos"
 ARCHIVO_MODELO = CARPETA / "modelo_contacto.joblib"
@@ -374,6 +376,36 @@ def guardar(modelo, reporte: dict, carpeta: Path = CARPETA) -> Path:
     ruta = carpeta / f"reporte_contacto_{reporte['hasta']}.json"
     ruta.write_text(json.dumps(reporte, indent=2, ensure_ascii=False), encoding="utf-8")
     return ruta
+
+
+def reentrenar(client, hasta: date, dias: int = DIAS_REENTRENO, muestra: int = 30, carpeta: Path = CARPETA) -> dict:
+    """Reentreno semanal con los `dias` hasta `hasta`. El modelo nuevo reemplaza al guardado SOLO si
+    gana a la regla del Ciclo; si no, se queda el anterior y el reporte se guarda aparte para mirarlo.
+    {reemplazado, texto, reporte}."""
+    import ciclo as ci
+    sql = sql_entrenamiento(ci._sql_grupo("i.Operado_Por__c"))
+    params = {"desde": hasta - timedelta(days=dias - 1), "hasta": hasta, "muestra": muestra}
+    gb = leer(client, sql, params, estimar=True)
+    if gb > MAX_GB_REENTRENO:
+        return {"reemplazado": False, "texto": f"Modelo de contacto: no se reentrenó, la consulta leería {gb:.1f} GB "
+                                              f"(tope {MAX_GB_REENTRENO}). Sigue el anterior."}
+    modelo, rep = entrenar(leer(client, sql, params))
+    if modelo is None:
+        return {"reemplazado": False, "texto": f"Modelo de contacto: no se reentrenó ({rep['error']}). Sigue el anterior.",
+                "reporte": rep}
+    pr = rep["prueba"]
+    dec = lambda v, n: f"{v:.{n}f}".replace(".", ",")
+    filas = f"{rep['filas']:,}".replace(",", ".")
+    cifras = (f"{rep['desde']} a {rep['hasta']}, {filas} marcados: AUC {dec(pr['auc_modelo'], 3)} vs regla del Ciclo "
+              f"{dec(pr['auc_regla'], 3)}, el 10 % mejor contacta {dec(pr['deciles_modelo'][0]['lift'], 2)} × el promedio")
+    if rep["gana"]:
+        guardar(modelo, rep, carpeta)
+        return {"reemplazado": True, "texto": f"Modelo de contacto reentrenado y en uso ({cifras}).", "reporte": rep}
+    carpeta.mkdir(parents=True, exist_ok=True)
+    (carpeta / f"reporte_contacto_{rep['hasta']}_no_gano.json").write_text(
+        json.dumps(rep, indent=2, ensure_ascii=False), encoding="utf-8")
+    return {"reemplazado": False, "texto": f"Modelo de contacto: el reentreno no ganó a la regla ({cifras}). "
+                                          "Sigue el anterior.", "reporte": rep}
 
 
 _MEMORIA = {}
