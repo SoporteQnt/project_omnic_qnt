@@ -331,6 +331,9 @@ button.dg-fila:hover { background: var(--surface-2); }
   const ahora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bogota' }));
   const hoy = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')}`;
   const h = ahora.getHours();
+  // [desde, hasta] del mes que el comité sigue teniendo abierto, o null (lo llena /api/inicio/mes).
+  let MES_COMITE = null;
+  const mesLargo = m => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString('es-CO', { month: 'long' }).replace(/^./, c => c.toUpperCase());
   const saludo = document.getElementById('ini-saludo');
   if (saludo) saludo.textContent = saludo.textContent.replace(/^Hola/, h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches');
   const fecha = document.getElementById('ini-fecha');
@@ -484,7 +487,10 @@ button.dg-fila:hover { background: var(--surface-2); }
     const cargarMes = refrescar => {
       if (boton) boton.disabled = true;
       return json('/api/inicio/mes' + (refrescar ? '?refrescar=1' : '')).then(d => {
-        document.getElementById('mes-cierre').textContent = `${nf(d.restantes)} ${d.restantes === 1 ? 'día hábil' : 'días hábiles'} para el cierre`;
+        MES_COMITE = d.comite_abierto ? [d.mes + '-01', d.fin] : null;
+        document.getElementById('mes-cierre').textContent = d.comite_abierto
+          ? `${mesLargo(d.mes)} sigue abierto en el comité (el mes nuevo aún no tiene metas)`
+          : `${nf(d.restantes)} ${d.restantes === 1 ? 'día hábil' : 'días hábiles'} para el cierre`;
         setTimeout(precalentar, 0);
         const c = d.corte || {};
         document.getElementById('mes-estado').textContent = `comparado al mismo punto del mes · acuerdos al ${horaFuente(c.acuerdos)}`
@@ -522,7 +528,8 @@ button.dg-fila:hover { background: var(--surface-2); }
       hoy: () => [hoy, hoy],
       ayer: () => { const d = new Date(ahora); d.setDate(d.getDate() - (d.getDay() === 1 ? 2 : 1)); return [iso(d), iso(d)]; },
       7: () => { const d = new Date(ahora); d.setDate(d.getDate() - 6); return [iso(d), hoy]; },
-      mes: () => [hoy.slice(0, 8) + '01', hoy],
+      // Mientras el comité sigue en el mes anterior (sin metas del nuevo), "Este mes" es ese mes.
+      mes: () => MES_COMITE || [hoy.slice(0, 8) + '01', hoy],
       ant: () => [iso(new Date(ahora.getFullYear(), ahora.getMonth() - 1, 1)), iso(new Date(ahora.getFullYear(), ahora.getMonth(), 0))],
     };
     const marcarPreset = () => {

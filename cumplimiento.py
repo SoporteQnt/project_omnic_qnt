@@ -110,13 +110,16 @@ def _filas(client, sql: str) -> list:
     return salida
 
 
-def leer(client, mes: str, hoy: date, refrescar=False) -> dict:
-    clave = (mes, hoy)
+def leer(client, mes: str, hoy: date, refrescar=False, en_curso=None) -> dict:
+    """en_curso: el mes que el comité tiene abierto (contacto.mes_comite) se lee de
+    _Total como el Looker, aunque el calendario ya esté en el mes siguiente."""
+    if en_curso is None:
+        en_curso = mes == hoy.strftime("%Y-%m")
+    clave = (mes, hoy, en_curso)
     with _candado:
         g = _cache.get(clave)
     if g and not refrescar and time.time() - g[0] < TTL:
         return g[1]
-    en_curso = mes == hoy.strftime("%Y-%m")
     datos = {"dias": _filas(client, sql_dias(mes, en_curso)), "metas": _filas(client, sql_metas_mes(mes))}
     with _candado:
         _cache[clave] = (time.time(), datos)
@@ -202,16 +205,20 @@ def _indicadores(filas, metas, corte, antier, hoy_iso, ayer_iso):
     }
 
 
-def calcular(datos: dict, mes: str, hoy: date, rec_hoy: dict | None = None) -> dict:
+def calcular(datos: dict, mes: str, hoy: date, rec_hoy: dict | None = None, en_curso=None) -> dict:
     """Todo lo que muestra la página para el mes: total, bloques con sus
     operadores, día a día (total y por bloque) y transacciones de RBK.
-    rec_hoy (recaudo_hoy) reemplaza el recaudo de hoy del mes en curso."""
+    rec_hoy (recaudo_hoy) reemplaza el recaudo de hoy del mes en curso.
+    en_curso: el mes abierto del comité (por defecto, el del calendario)."""
     from contacto import dias_habiles, fin_mes
-    en_curso = mes == hoy.strftime("%Y-%m")
+    if en_curso is None:
+        en_curso = mes == hoy.strftime("%Y-%m")
     fin = fin_mes(mes)
     ayer = hoy - timedelta(days=1)
-    corte = min(ayer, fin).isoformat()
-    antier = (hoy - timedelta(days=2)).isoformat() if en_curso else None
+    corte_d = min(ayer, fin)
+    corte = corte_d.isoformat()
+    # "% C - Ayer" del Looker: un día antes del corte (con el mes ya terminado, hasta el penúltimo día).
+    antier = (corte_d - timedelta(days=1)).isoformat() if en_curso else None
     hoy_iso, ayer_iso = hoy.isoformat(), ayer.isoformat()
 
     cat = {}
@@ -219,7 +226,7 @@ def calcular(datos: dict, mes: str, hoy: date, rec_hoy: dict | None = None) -> d
         if f["cat"]:
             cat[(f["o"] or "").upper()] = f["cat"]
     filas_dias = datos["dias"]
-    if en_curso and rec_hoy is not None:
+    if rec_hoy is not None and mes == hoy.strftime("%Y-%m"):
         filas_dias = _con_recaudo_hoy(filas_dias, rec_hoy, hoy_iso, cat)
     dias = [{**f, "b": bloque(f["o"], f["cat"])} for f in filas_dias]
     metas = [{**m, "b": bloque(m["o"], cat.get((m["o"] or "").upper(), ""))} for m in datos["metas"]]
@@ -285,6 +292,7 @@ def calcular(datos: dict, mes: str, hoy: date, rec_hoy: dict | None = None) -> d
                     "meta_ticket": max((f["meta_ticket"] or 0 for f in fo), default=0) or None,
                     "trx_hoy": _suma([f for f in fo if f["f"] == hoy_iso], "trx")})
 
-    return {"mes": mes, "en_curso": en_curso, "corte": corte, "antier": antier, "hoy": hoy_iso,
+    return {"mes": mes, "en_curso": en_curso, "con_hoy": mes == hoy.strftime("%Y-%m"),
+            "corte": corte, "antier": antier, "hoy": hoy_iso,
             "fin": fin.isoformat(), "total": total, "bloques": bloques, "dias": dias_salida, "trx": trx,
             "bloques_lista": [[b["id"], b["nombre"]] for b in bloques]}
