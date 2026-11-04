@@ -814,6 +814,59 @@ def tabla_puntajes(client, hoy: date) -> str:
     return _puntajes_listos[hoy][1]
 
 
+# ─── Reparto de las bases por valor (ciclo.cupos_por_valor) ──────────────────────────────────────
+
+def _archivo_sql(col_op: str) -> str:
+    """archivo del Ciclo (= ciclo._sql_base): el grupo, o el operador si es satélite."""
+    g = ci._sql_grupo(col_op)
+    return f"IF(({g}) = 'SATELITES', UPPER(TRIM({col_op})), ({g}))"
+
+
+def curvas_valor(client, tabla_p: str) -> dict:
+    """{archivo: [(p, n)]}: cuántos clientes puntuados hoy (Omnic_Ciclo_Puntajes) tiene cada archivo con
+    puntaje ≈ p (40 escalones por cada factor 10 de p)."""
+    sql = f"""
+WITH i AS (
+  SELECT Contacto__c AS cli, {_archivo_sql('Operado_Por__c')} AS archivo FROM `{ci.TABLA_INTRADIA}`
+  WHERE Contacto__c IN (SELECT Contacto__c FROM `{tabla_p}`)
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1
+)
+SELECT i.archivo, CAST(FLOOR(40 * LOG10(GREATEST(p.p, 1e-6))) AS INT64) AS escalon, COUNT(*) AS n, AVG(p.p) AS p
+FROM `{tabla_p}` p JOIN i ON i.cli = p.Contacto__c
+WHERE i.archivo != 'OTROS' AND NOT {ci.sql_fuera_modelo('i.archivo')} GROUP BY 1, 2"""
+    out = {}
+    for r in client.query(sql).result():
+        out.setdefault(r["archivo"], []).append((float(r["p"]), int(r["n"])))
+    return {a: sorted(v, key=lambda x: -x[0]) for a, v in out.items()}
+
+
+DIAS_CAPACIDAD = 14   # días (corridos) que se miran para saber cuánto marca cada operación en un día
+
+
+def capacidad_marcado(client, hoy: date) -> dict:
+    """{archivo: clientes que marca en predictivo un día hábil normal} (mediana de los días de lunes a
+    viernes de los últimos DIAS_CAPACIDAD días, todas las campañas predictivas, también las de
+    Comercial). Es lo que sus asesores alcanzan a marcar: una base más grande no se termina."""
+    import modelo_contacto as mc
+    sql = f"""
+WITH m AS (
+  SELECT Fecha AS dia, TRIM(Info1) AS cli FROM `{ci.TABLA_MARCADOR}`
+  WHERE Fecha BETWEEN DATE_SUB(@hoy, INTERVAL {DIAS_CAPACIDAD} DAY) AND DATE_SUB(@hoy, INTERVAL 1 DAY)
+    AND EXTRACT(DAYOFWEEK FROM Fecha) BETWEEN 2 AND 6
+    AND STARTS_WITH(IFNULL(Tipo, ''), 'Predictivo') AND IFNULL(TRIM(Info1), '') != '' AND {mc._MARCADO}
+),
+i AS (
+  SELECT Contacto__c AS cli, {_archivo_sql('Operado_Por__c')} AS archivo FROM `{ci.TABLA_INTRADIA}`
+  WHERE Contacto__c IN (SELECT cli FROM m)
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1
+),
+d AS (SELECT m.dia, i.archivo, COUNT(DISTINCT m.cli) AS marcados FROM m JOIN i USING (cli) GROUP BY 1, 2)
+SELECT archivo, CAST(APPROX_QUANTILES(marcados, 2)[OFFSET(1)] AS INT64) AS marcados, COUNT(*) AS dias
+FROM d GROUP BY 1 HAVING dias >= 3"""
+    cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("hoy", "DATE", hoy)])
+    return {r["archivo"]: int(r["marcados"]) for r in client.query(sql, job_config=cfg).result()}
+
+
 def guardar_excluidos(client, nombre: str, valores) -> str:
     """Reemplaza Temporal.Omnic_Ciclo_<nombre> (una columna valor: Contacto__c o teléfono de 10
     dígitos) para el excluir de ciclo.armar. Devuelve la tabla, o "" si no hay valores."""

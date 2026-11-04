@@ -103,6 +103,7 @@ def _sql_variables(cte_m: str, grupo_sql: str, objetivo: bool) -> str:
     Lee el marcador de los 30 días antes y las gestiones de MESES_HISTORIA meses antes del primer
     día de m, solo de sus clientes. grupo_sql = ciclo._sql_grupo('i.Operado_Por__c').
     objetivo = también el contacto del mismo día (para entrenar)."""
+    import ciclo as ci
     web = _lista(WEB)
     obj = (",\n    LOGICAL_OR(g.efectivo AND DATE(g.f) = m.dia AND g.f >= DATETIME_SUB(m.ini, INTERVAL 10 MINUTE)) AS contacto"
            if objetivo else "")
@@ -150,7 +151,8 @@ vh AS (
   GROUP BY 1
 ),
 i AS (
-  SELECT Contacto__c AS cli, {grupo_sql} AS grupo, IFNULL(i.Saldo_Capital_cliente, 0) AS saldo,
+  SELECT Contacto__c AS cli, {grupo_sql} AS grupo, {ci.sql_fuera_modelo('i.Operado_Por__c')} AS fuera,
+    IFNULL(i.Saldo_Capital_cliente, 0) AS saldo,
     IFNULL(i.Productos_cliente, 0) AS productos, IFNULL(i.Altura_mora, 0) AS altura_mora, IFNULL(i.Nivel_p = 'P1', FALSE) AS p1
   FROM `{TABLA_INTRADIA}` i WHERE Contacto__c IN (SELECT cli FROM clis)
   QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1
@@ -159,7 +161,8 @@ SELECT m.clave, m.dia, m.cli, vg.* EXCEPT (clave), vh.* EXCEPT (clave),
   STARTS_WITH(IFNULL(m.tel, ''), '3') AS tel_celular,
   IFNULL(i.grupo, 'OTROS') AS grupo, i.saldo, i.productos, i.altura_mora, i.p1,
   EXTRACT(HOUR FROM m.ini) AS hora, EXTRACT(DAYOFWEEK FROM m.dia) AS dow, TIME(m.ini) >= TIME '11:30:00' AS franja_pm
-FROM m JOIN vg USING (clave) JOIN vh USING (clave) LEFT JOIN i ON i.cli = m.cli"""
+FROM m JOIN vg USING (clave) JOIN vh USING (clave) LEFT JOIN i ON i.cli = m.cli
+WHERE NOT IFNULL(i.fuera, FALSE)   -- ciclo.FUERA_MODELO (Moracero): ni se entrena ni se puntúa"""
 
 
 def sql_entrenamiento(grupo_sql: str) -> str:
@@ -447,6 +450,7 @@ WITH c AS (
   FROM `{tabla_clientes}` c JOIN `{tabla_tareas}` t ON t.id = c.tarea_id
   WHERE c.fecha_envio BETWEEN @desde AND @hasta AND t.fecha_envio BETWEEN @desde AND @hasta
     AND t.canal = 'Predictivo' AND t.estado = 'aprobada' AND c.Etapa IN ({etapas})
+    AND NOT {ci.sql_fuera_modelo('c.Operado_Por__c')}
 ),
 mk AS (
   SELECT DISTINCT Fecha AS dia, TRIM(Info1) AS cli FROM `{TABLA_MARCADOR}`
