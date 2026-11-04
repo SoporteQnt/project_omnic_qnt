@@ -99,12 +99,15 @@ def sql_por_cliente(tabla_estado: str, hoy: str) -> str:
     '…'): el que se marcó ayer depende de él. La misma consulta sirve para el Ciclo en vivo y para
     Omnic_Telefonos_Cliente, así que las dos dan lo mismo."""
     ayer = f"DATETIME(DATE_SUB({hoy}, INTERVAL 1 DAY))"
+    puntaje = _puntaje_modelo("t", hoy)
+    # Con el modelo de teléfono (modelo_telefono.py) el puntaje reemplaza al estado y a la rotación
+    # (ya pesa hace cuánto se marcó sin contacto); los que no se marcan siguen fuera.
+    orden = (f"{puntaje} DESC" if puntaje else f"orden_estado, IF(ult_intento >= {ayer}, 1, 0)")
     return f"""
 WITH th AS (
-  SELECT Contacto__c AS cli, telefono AS tel, ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY orden_estado,
-    IF(ult_intento >= {ayer}, 1, 0), ult_contacto DESC, ult_contesta DESC,
-    IFNULL(prioridad_familia, 0) DESC, telefono) AS rn
-  FROM `{tabla_estado}` WHERE estado NOT IN ({_lista(NO_MARCAR)})
+  SELECT Contacto__c AS cli, telefono AS tel, ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY {orden},
+    ult_contacto DESC, ult_contesta DESC, IFNULL(prioridad_familia, 0) DESC, telefono) AS rn
+  FROM `{tabla_estado}` t WHERE estado NOT IN ({_lista(NO_MARCAR)})
 ),
 hi AS (SELECT cli, MAX(IF(rn = 1, tel, NULL)) AS h1, MAX(IF(rn = 2, tel, NULL)) AS h2, MAX(IF(rn = 3, tel, NULL)) AS h3
        FROM th WHERE rn <= 3 GROUP BY 1),
@@ -132,10 +135,31 @@ LEFT JOIN bar ON bar.cli = ids.cli
 LEFT JOIN lcx ON lcx.cli = ids.cli"""
 
 
+def _modelo():
+    """Coeficientes del modelo de teléfono si existe y ganó a la regla (modelos/modelo_telefono.json); si no, None."""
+    try:
+        import modelo_telefono as mt
+        coef = mt.cargar()
+    except Exception:
+        return None
+    return coef if coef and (coef.get("reporte") or {}).get("gana") else None
+
+
+def _puntaje_modelo(alias: str, hoy: str) -> str:
+    """Expresión SQL del puntaje del modelo de teléfono sobre la tabla de estado, o "" (la regla)."""
+    coef = _modelo()
+    if not coef:
+        return ""
+    import modelo_telefono as mt
+    return mt.sql_puntaje(coef, alias, hoy)
+
+
 def _marca_cliente(dia, modificada) -> str:
-    """Descripción de Omnic_Telefonos_Cliente: el día con que se calculó y de qué versión de
-    Omnic_Telefonos_Estado salió (su hora de modificación)."""
-    return f"dia={dia.isoformat()} estado={modificada.isoformat()}"
+    """Descripción de Omnic_Telefonos_Cliente: el día con que se calculó, de qué versión de
+    Omnic_Telefonos_Estado salió (su hora de modificación) y con qué orden (regla o versión del modelo)."""
+    coef = _modelo()
+    modelo = (coef.get("reporte") or {}).get("generado", "?").replace(" ", "T") if coef else "regla"
+    return f"dia={dia.isoformat()} estado={modificada.isoformat()} orden={modelo}"
 
 
 def actualizar_cliente(client, dia) -> None:
