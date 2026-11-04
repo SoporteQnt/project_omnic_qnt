@@ -104,6 +104,19 @@ def leer_config(config: dict) -> dict:
     }
 
 
+def una_por_operacion(tareas: list) -> list:
+    """Una tarea por operación y franja (jcdelgadillo 04/11/2026: «todos los días 2 tareas por operación,
+    una AM y otra PM, máximo 6.000 clientes»): la principal del Ciclo (tipo pred…, p. ej. pred1) y, si
+    no hay, la primera en su orden; así siempre se carga algo. Conserva el orden del Ciclo."""
+    principal = sorted(tareas, key=lambda t: 0 if str(t.get("tipo") or "").startswith("pred") else 1)
+    vistas, out = set(), []
+    for t in principal:
+        if t["archivo"] not in vistas:
+            vistas.add(t["archivo"])
+            out.append(t)
+    return [t for t in tareas if t in out]
+
+
 def operaciones_listas(cfg: dict) -> dict:
     """Operaciones que el agente puede cargar: activas y con skill."""
     return {k: o for k, o in cfg["operaciones"].items() if o["activa"] and o["skill"]}

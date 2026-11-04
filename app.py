@@ -10348,12 +10348,13 @@ def _agente_plan(franja="AM", forzar=False) -> dict:
             if faltan:
                 _, _, tarde, _, filas = _ciclo_propuestas(hoy, refrescar=True, ahora=ahora)
                 if franja == "AM":
-                    cand = [p for p in _ci.proponer(filas, hoy, _ciclo_ajustes(), _ciclo_tablero(hoy))
-                            if p["canal"] == "Predictivo" and p["franja"] == "AM" and p["archivo"] in faltan]
+                    cand = _am.una_por_operacion([p for p in _ci.proponer(filas, hoy, _ciclo_ajustes(), _ciclo_tablero(hoy))
+                                                  if p["canal"] == "Predictivo" and p["franja"] == "AM" and p["archivo"] in faltan])
                     for p in cand:
                         p["nombre"] = _ci.nombre_tarea(p)
                 else:
-                    cand = [p for p in tarde if p["canal"] == "Predictivo" and p["archivo"] in faltan and p["estado"] == "Por aprobar"]
+                    cand = _am.una_por_operacion([p for p in tarde if p["canal"] == "Predictivo" and p["archivo"] in faltan
+                                                  and p["estado"] == "Por aprobar"])
                 if cand and not sim:
                     aprobadas, vacias, tiempos = _ciclo_aprobar_pedidas(client, hoy, cand, {}, _am.USUARIO_AGENTE)
                     log_task(f"🔁 Ciclo de clientes: {len(aprobadas)} predictivo(s) {franja} de hoy aprobados por el agente · {tiempos}")
@@ -10366,7 +10367,9 @@ def _agente_plan(franja="AM", forzar=False) -> dict:
                                    "(no quedan clientes libres o la tarde aún no se arma).", simulada=sim)
             abiertas = _cb.abiertas(client, hoy, refrescar=True)
         ya = set(_cb.cargas(client, hoy, refrescar=True)) | {c.tarea_id for c in AgenteCampana.query.filter_by(dia=hoy).all()}
-        a_cargar = [t for t in abiertas if es_hoy(t) and t["id"] not in ya]
+        # una por operación y franja: si ya se cargó una (el agente o alguien a mano), no carga otra
+        con_carga = {t["archivo"] for t in abiertas if es_hoy(t) and t["id"] in ya}
+        a_cargar = _am.una_por_operacion([t for t in abiertas if es_hoy(t) and t["id"] not in ya and t["archivo"] not in con_carga])
         if sim and faltan and cand:
             # En simulación no se aprueba: la base se arma igual (solo lectura) para saber cuánto cargaría.
             armadas = _ci.armar(client, hoy, cand, _cb.sql_abiertos(), {}, _ciclo_no_contactados(hoy) if franja == "PM" else {},
