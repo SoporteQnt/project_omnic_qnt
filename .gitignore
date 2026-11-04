@@ -31,6 +31,7 @@ execution_log.txt.*
 
 # Credenciales: cada copia tiene su config.json (plantilla: config.example.json)
 config.json
+.env
 
 # Archivos subidos (audios de programaciones IVR, bases): no van en git
 uploads/
