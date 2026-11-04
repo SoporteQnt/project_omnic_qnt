@@ -118,6 +118,11 @@ GRUPOS = ("DIGITAL", "RBK", "MANTENIMIENTO", "JURIDICO", "RECAUDO")  # los exter
 # predictiva se llena por prioridad hasta 3.000 (ideal = máximo) y lo que sobra se carga después
 # (tarde o relleno del agente); con menos de 1.500 no se propone. Vale para el Ciclo y para el agente.
 PRED_MIN, PRED_IDEAL, PRED_MAX = 1500, 3000, 3000
+# Reparto por valor (jcdelgadillo 04/11/2026): con el modelo de contacto encendido, el predictivo de la
+# mañana de cada operación ya no es de 3.000 fijo. Se reparten los mismos cupos (3.000 × operaciones)
+# según lo que rinde su último cliente (puntaje del modelo): entre CUPO_MIN y CUPO_MAX, y nunca más de
+# lo que esa operación marca en un día normal (sus asesores). Ver cupos_por_valor.
+CUPO_MIN, CUPO_MAX = 1500, 4000
 SMS_MAX = 30000
 AUDIO_CAMPANA = 10000
 AUDIO_PROPUESTA = 30000      # audio propuesto por grupo y etapa (3 campañas de 10.000)
@@ -503,17 +508,79 @@ def _disponibles(tel: dict, archivo: str, toma: dict, canal: str) -> dict:
     return out
 
 
-def _llenar(resto: dict, orden) -> tuple:
-    """Toma de 'resto' en ese orden hasta el ideal (sin pasar el tope) → ({bloque: toma}, total)."""
+def _llenar(resto: dict, orden, tope: int = PRED_MAX) -> tuple:
+    """Toma de 'resto' en ese orden hasta el tope (por defecto el ideal de 3.000) → ({bloque: toma}, total)."""
     toma, total = {}, 0
     for e in orden:
-        if total >= PRED_IDEAL or not resto.get(e):
+        if total >= tope or not resto.get(e):
             continue
-        t = min(resto[e], PRED_MAX - total)
+        t = min(resto[e], tope - total)
         toma[e] = t
         total += t
         resto[e] -= t
     return toma, total
+
+
+def cupos_por_valor(curvas: dict, fijos: dict, disponibles: dict, capacidad: dict, total: int = None) -> dict:
+    """{archivo: tamaño del predictivo de la mañana} repartiendo `total` cupos (por defecto PRED_IDEAL ×
+    archivos) según lo que rinde el último cliente de cada base.
+    curvas = {archivo: [(p, n)]}: n clientes libres de las etapas del modelo con puntaje ≈ p (modelo de
+    contacto); fijos = {archivo: Venta + Recuperación}, que entran primero sin importar el puntaje;
+    disponibles = {archivo: libres del predictivo}; capacidad = {archivo: clientes que marca en un día
+    normal}. Cada base queda entre CUPO_MIN y min(CUPO_MAX, capacidad) (y nunca más de lo disponible):
+    se busca el puntaje de corte c con el que fijos + clientes con p ≥ c, acotado así, suma `total`.
+    Sin curva un archivo queda en PRED_IDEAL acotado igual (no compite)."""
+    archivos = sorted(disponibles)
+    if not archivos:
+        return {}
+    total = PRED_IDEAL * len(archivos) if total is None else total
+    lo, hi = {}, {}
+    for a in archivos:
+        d = int(disponibles.get(a) or 0)
+        cap = int(capacidad.get(a) or 0)
+        hi[a] = min(d, CUPO_MAX, max(CUPO_MIN, cap) if cap else CUPO_MAX)
+        lo[a] = min(d, CUPO_MIN, hi[a])
+    sin = [a for a in archivos if not curvas.get(a)]
+    fijo_sin = {a: min(max(lo[a], PRED_IDEAL), hi[a]) for a in sin}
+    con = [a for a in archivos if curvas.get(a)]
+    resto = total - sum(fijo_sin.values())
+
+    def tam(a, c):
+        n = int(fijos.get(a) or 0) + sum(k for p, k in curvas[a] if p >= c)
+        return max(lo[a], min(hi[a], n))
+    if not con:
+        return fijo_sin
+    if sum(hi[a] for a in con) <= resto:
+        return {**fijo_sin, **{a: hi[a] for a in con}}
+    if sum(lo[a] for a in con) >= resto:
+        return {**fijo_sin, **{a: lo[a] for a in con}}
+    bajo, alto = 0.0, 1.0           # sum(tam) baja cuando c sube: buscar c con sum(tam(c)) ≈ resto
+    for _ in range(60):
+        c = (bajo + alto) / 2
+        if sum(tam(a, c) for a in con) > resto:
+            bajo = c
+        else:
+            alto = c
+    out = {a: tam(a, alto) for a in con}
+    # lo que el corte deja sin repartir (empates del mismo puntaje) va a quien tenga más valor al margen
+    falta = resto - sum(out.values())
+    for a in sorted(con, key=lambda a: -max([p for p, k in curvas[a] if p < alto] or [0])):
+        if falta <= 0:
+            break
+        extra = min(falta, hi[a] - out[a])
+        out[a] += extra
+        falta -= extra
+    return {**fijo_sin, **out}
+
+
+def valor_ultimo(curva: list, fijos: int, tam: int) -> float:
+    """Puntaje (probabilidad) del último cliente del modelo que entra en una base de tam clientes."""
+    queda = tam - fijos
+    for p, n in sorted(curva or [], key=lambda x: -x[0]):
+        queda -= n
+        if queda <= 0:
+            return p
+    return 0.0
 
 
 def _propuesta(fecha: date, archivo, grupo, tipo, toma: dict, canal, registros, disponible, tel: dict,
@@ -541,6 +608,14 @@ def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> l
     archivos = sorted({f["archivo"] for f in filas}, key=_orden_archivo)
     grupo_de = {f["archivo"]: f["grupo"] for f in filas}
     dia = f"{DIAS[envio.weekday()]} {envio:%d/%m}"
+    # Reparto por valor (CUPO_MIN–CUPO_MAX): solo si llegan las curvas del modelo (ajustes["valor"],
+    # lo pone app.py con el modelo encendido y los puntajes de hoy); si no, 3.000 como siempre.
+    valor = ajustes.get("valor") or {}
+    cupos = {}
+    if valor.get("curvas"):
+        fijos = {a: n.get((a, "venta"), 0) + n.get((a, "recuperacion"), 0) for a in archivos}
+        disp = {a: sum(n.get((a, e), 0) for e in ORDEN_PRED) for a in archivos}
+        cupos = cupos_por_valor(valor["curvas"], fijos, disp, valor.get("capacidad") or {})
     props = []
     for a in archivos:
         def nueva(*args, **kw):
@@ -548,10 +623,19 @@ def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> l
         resto = {e: n.get((a, e), 0) for e in (*ORDEN_PRED, "recaudo", "calentar")}
         # Predictivo de la mañana: siempre, tantas tareas como la capacidad del grupo.
         for k in range(max(1, int(ajustes.get("capacidad_pred") or 1))):
-            toma, total = _llenar(resto, ORDEN_PRED)
+            tope = cupos.get(a, PRED_MAX) if k == 0 else PRED_MAX
+            toma, total = _llenar(resto, ORDEN_PRED, tope)
             if not toma:
                 break
-            nueva(f"pred{k + 1}", toma, "Predictivo", total, total, nota=_nota_minimo(total))
+            nota = _nota_minimo(total)
+            if k == 0 and a in cupos:
+                pu = valor_ultimo(valor["curvas"].get(a), fijos[a], total)
+                nota = " ".join(x for x in (nota, f"Base de {nf_entero(total)} por lo que rinde (de {nf_entero(CUPO_MIN)} a "
+                                                  f"{nf_entero(CUPO_MAX)}): el último cliente espera "
+                                                  f"{str(round(1000 * pu, 1)).replace('.', ',')} contactos por 1.000.") if x)
+            nueva(f"pred{k + 1}", toma, "Predictivo", total, total, nota=nota)
+            if k == 0 and a in cupos:
+                props[-1]["cupo_valor"] = int(tope)
             _con_pruebas(props[-1], tablero, ajustes)
         # Tarde: plan con lo que sigue en la fila (sin gastarlo: el audio de hoy usa los mismos).
         fila = dict(resto)

@@ -9382,6 +9382,34 @@ def _ciclo_ajustes(refrescar=False) -> dict:
     return _cb.ajustes(get_bigquery_client(), refrescar)
 
 
+def _ciclo_valor(hoy, refrescar=False) -> dict:
+    """{curvas, capacidad} para repartir las bases por valor (ciclo.cupos_por_valor): solo con el modelo
+    de contacto encendido, ganando su prueba y con los puntajes de hoy; si no o si falla, {} y cada base
+    sigue en 3.000. ~0,2 GB, guardado 1 h."""
+    import ciclo_bq as _cb
+    import contacto as _ct
+    import modelo_contacto as _mc
+    try:
+        guardado = _mc.cargar() if _agente_cfg()["modelo_contacto"] else None
+        if not guardado or not (guardado.get("reporte") or {}).get("gana"):
+            return {}
+        client = get_bigquery_client()
+        tabla_p = _cb.tabla_puntajes(client, hoy)
+        if not tabla_p:
+            return {}
+        return _ct._guardado(("ciclo_valor", hoy.isoformat()), 3600,
+                             lambda: {"curvas": _cb.curvas_valor(client, tabla_p),
+                                      "capacidad": _cb.capacidad_marcado(client, hoy)}, refrescar)
+    except Exception:
+        logger.exception("Ciclo: no se pudo leer el valor de las bases; cada base queda en 3.000")
+        return {}
+
+
+def _ciclo_ajustes_valor(hoy, refrescar=False) -> dict:
+    """Los ajustes del Ciclo más el reparto por valor de hoy (para proponer)."""
+    return {**_ciclo_ajustes(refrescar), "valor": _ciclo_valor(hoy, refrescar)}
+
+
 def _ciclo_no_contactados(hoy, refrescar=False):
     """{archivo: [{cli, operador, etapa, tels}]}: clientes del predictivo de la mañana de hoy
     (tareas aprobadas en el Ciclo) sin contacto efectivo ni acuerdo hoy."""
@@ -9419,7 +9447,7 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     abiertas = _cb.abiertas(client, hoy, refrescar)
     previas = [t for t in abiertas if t["fecha_envio"] < envio.isoformat()]
     tablero = _ciclo_tablero(hoy)
-    props = _ci.proponer(filas, envio, ajustes, tablero)
+    props = _ci.proponer(filas, envio, {**ajustes, "valor": _ciclo_valor(hoy, refrescar)}, tablero)
     tarde = []
     if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
         nc = _ciclo_no_contactados(hoy, refrescar)
@@ -10451,7 +10479,7 @@ def _agente_plan(franja="AM", forzar=False) -> dict:
             if faltan:
                 _, _, tarde, _, filas = _ciclo_propuestas(hoy, refrescar=True, ahora=ahora)
                 if franja == "AM":
-                    cand = _am.una_por_operacion([p for p in _ci.proponer(filas, hoy, _ciclo_ajustes(), _ciclo_tablero(hoy))
+                    cand = _am.una_por_operacion([p for p in _ci.proponer(filas, hoy, _ciclo_ajustes_valor(hoy), _ciclo_tablero(hoy))
                                                   if p["canal"] == "Predictivo" and p["franja"] == "AM" and p["archivo"] in faltan])
                     for p in cand:
                         p["nombre"] = _ci.nombre_tarea(p)
