@@ -9618,10 +9618,10 @@ def ciclo_evaluacion():
                     "min_marcados": _ci.MIN_MARCADOS_PRUEBA, "z": _ci.Z_SIGNIFICATIVO})
 
 
-def _ciclo_aprobar_pedidas(client, hoy, pedidas, opciones, usuario, t0=None):
+def _ciclo_aprobar_pedidas(client, hoy, pedidas, opciones, usuario, t0=None, excluir=""):
     """Arma y guarda como tareas aprobadas las propuestas pedidas (ya con su tamaño). La usan
     Aprobar y el agente del marcador; quien llama tiene _CICLO_APROBAR. Devuelve (tareas guardadas,
-    nombres de las que quedaron vacías, tiempos para el log)."""
+    nombres de las que quedaron vacías, tiempos para el log). excluir: ver ciclo.armar."""
     import ciclo as _ci
     import ciclo_bq as _cb
     t0 = t0 or time.time()
@@ -9629,7 +9629,7 @@ def _ciclo_aprobar_pedidas(client, hoy, pedidas, opciones, usuario, t0=None):
     t1 = time.time()
     bases = _ci.armar(client, hoy, pedidas, _cb.sql_abiertos(), opciones, nc, tabla_listas=_cb.tabla("Listas"),
                       usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
-                      puntajes=_ciclo_tabla_puntajes(client, hoy))
+                      puntajes=_ciclo_tabla_puntajes(client, hoy), excluir=excluir)
     t2 = time.time()
     llenas = {pid for pid, df in bases.items() if not df.empty}
     for p in pedidas:   # Nueva tarea guardada de «todas las etapas»: con las etapas reales de sus clientes
@@ -10161,6 +10161,32 @@ def _agente_clientes_comercial(estaq, hoy) -> tuple:
     return total, len(fuera)
 
 
+def _agente_excluir_comercial(client, hoy) -> str:
+    """Sube a BigQuery los clientes y teléfonos que Comercial tiene hoy en sus campañas, para que el
+    Ciclo arme las bases del agente sin ellos y las llene con otros (04/11/2026: se armaban 3.000 y al
+    quitar los de Comercial quedaban de 5 a 734). "" en la copia de prueba o si no se pudo leer:
+    entonces se quitan después, en _agente_cargar, como antes."""
+    import ciclo_bq as _cb
+    from modo_prueba import es_copia_prueba
+    from services.estaq_service import EstaqClient
+    if es_copia_prueba() or not _ESTAQ_EN_USO.acquire(timeout=180):
+        return ""
+    try:
+        estaq = EstaqClient()
+        estaq.login()
+        comercial, _ = _agente_clientes_comercial(estaq, hoy)
+    except Exception:
+        logger.exception("Agente del marcador: no se pudieron leer las campañas de Comercial antes de armar")
+        return ""
+    finally:
+        _ESTAQ_EN_USO.release()
+    try:
+        return _cb.guardar_excluidos(client, "Agente_Comercial", comercial["contactos"] | comercial["telefonos"])
+    except Exception:
+        logger.exception("Agente del marcador: no se pudo subir a BigQuery lo de Comercial")
+        return ""
+
+
 def _agente_puntajes(client, hoy, tareas_ids=(), refrescar=False) -> dict:
     """{tarea_id: {Contacto__c: probabilidad de contacto}} de las tareas predictivas aprobadas de hoy
     (modelo_contacto.sql_puntuar_dia, una consulta para todas, guardada 1 h). {} si el modelo no está
@@ -10405,6 +10431,7 @@ def _agente_plan(franja="AM", forzar=False) -> dict:
     sim = _am.simula(cfg, es_copia_prueba())
     with _AGENTE_CANDADO:
         client = get_bigquery_client()
+        fuera = _agente_excluir_comercial(client, hoy)   # antes de armar: así la base se llena sin ellos
         es_hoy = lambda t: (t["fecha_envio"] == hoy.isoformat() and t["canal"] == "Predictivo" and t["franja"] == franja
                             and t["archivo"] in ops)
         with _CICLO_APROBAR:
@@ -10423,7 +10450,7 @@ def _agente_plan(franja="AM", forzar=False) -> dict:
                     cand = _am.una_por_operacion([p for p in tarde if p["canal"] == "Predictivo" and p["archivo"] in faltan
                                                   and p["estado"] == "Por aprobar"])
                 if cand and not sim:
-                    aprobadas, vacias, tiempos = _ciclo_aprobar_pedidas(client, hoy, cand, {}, _am.USUARIO_AGENTE)
+                    aprobadas, vacias, tiempos = _ciclo_aprobar_pedidas(client, hoy, cand, {}, _am.USUARIO_AGENTE, excluir=fuera)
                     log_task(f"🔁 Ciclo de clientes: {len(aprobadas)} predictivo(s) {franja} de hoy aprobados por el agente · {tiempos}")
                 for p in cand:
                     _agente_evento("decision", "aprobar", f"{p['archivo']}: {'simulado, aprobaría' if sim else 'aprobado'} en el Ciclo "
@@ -10442,7 +10469,7 @@ def _agente_plan(franja="AM", forzar=False) -> dict:
             armadas = _ci.armar(client, hoy, cand, _cb.sql_abiertos(), {}, _ciclo_no_contactados(hoy) if franja == "PM" else {},
                                 tabla_listas=_cb.tabla("Listas"),
                                 usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
-                                puntajes=_ciclo_tabla_puntajes(client, hoy))
+                                puntajes=_ciclo_tabla_puntajes(client, hoy), excluir=fuera)
             a_cargar += [{"id": p["id"], "propuesta_id": p["id"], "archivo": p["archivo"], "grupo": p["grupo"],
                           "nombre": p["nombre"], "canal": p["canal"], "franja": p["franja"], "registros": len(armadas[p["id"]]),
                           "estrategia": p["estrategia"], "etapas": p["etapas"], "fecha_envio": hoy.isoformat(),
@@ -10460,6 +10487,7 @@ def _agente_relleno(client, hoy, ahora, archivo, cfg, sim, razon):
     import agente_marcador as _am
     import ciclo as _ci
     import ciclo_bq as _cb
+    fuera = _agente_excluir_comercial(client, hoy)
     with _CICLO_APROBAR:
         _cb.abiertas(client, hoy, refrescar=True)
         _, _, _, _, filas = _ciclo_propuestas(hoy, refrescar=True, ahora=ahora)
@@ -10477,7 +10505,7 @@ def _agente_relleno(client, hoy, ahora, archivo, cfg, sim, razon):
             return [], f"{archivo}: simulado, montaría relleno «{p['nombre']}» ({_am._n(p['registros'])} registros de {_ci.ETAPAS[etapa]})."
         bases = _ci.armar(client, hoy, [p], _cb.sql_abiertos(), {p["id"]: "recomendado"}, tabla_listas=_cb.tabla("Listas"),
                           usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
-                          puntajes=_ciclo_tabla_puntajes(client, hoy))
+                          puntajes=_ciclo_tabla_puntajes(client, hoy), excluir=fuera)
         if bases.get(p["id"]) is None or bases[p["id"]].empty:
             return [], f"{archivo}: el relleno de {_ci.ETAPAS[etapa]} quedó vacío al armarlo."
         hechas = _cb.guardar(client, [{"propuesta_id": p["id"], "fecha_envio": hoy, "franja": p["franja"],
