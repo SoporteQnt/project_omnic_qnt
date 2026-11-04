@@ -1303,7 +1303,8 @@ def telefonos_de(texto: str) -> dict:
 
 
 def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dict = None,
-          nc: dict = None, tabla_listas: str = "", usados_sql: str = "", puntajes: str = "") -> dict:
+          nc: dict = None, tabla_listas: str = "", usados_sql: str = "", puntajes: str = "",
+          excluir: str = "") -> dict:
     """{id de propuesta: DataFrame(COLUMNAS)} para las propuestas pedidas. telefonos = {id: opción
     de TELEFONOS} (por defecto recomendado); nc = {archivo: [{cli, operador, etapa, tels}]} =
     no contactados de la mañana (vienen de las bases guardadas). abiertos_sql = CTEs de los clientes
@@ -1316,7 +1317,10 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
     opción CAMBIO_TEL va primero un teléfono sin llamada ese día y, si no le queda, el de siempre
     (Origen dice «cambio» cuando se cambió). puntajes = tabla del modelo de contacto de hoy
     (ciclo_bq.tabla_puntajes; vacío = sin modelo): en ETAPAS_MODELO entran primero los clientes más
-    probables de dar el primer contacto del mes y los sin puntaje van al final, en el orden de siempre."""
+    probables de dar el primer contacto del mes y los sin puntaje van al final, en el orden de siempre.
+    excluir = tabla con una columna valor (ciclo_bq.guardar_excluidos): no entra el cliente cuyo
+    Contacto__c o alguno de sus teléfonos esté ahí (el agente del marcador: lo que Comercial ya cargó
+    hoy), y se escoge entre los que quedan para que la base se llene."""
     telefonos, nc = telefonos or {}, nc or {}
     cal_de = lambda p: bool(p.get("propia")) or p["tipo"] == "calentar" or p.get("estr") == "calentar"
     # Varias propuestas pueden tomar de la misma etapa: cada una lee lo de todas (no se repite un cliente).
@@ -1373,7 +1377,8 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
         sql = _sql_base(te.sql_cte_cliente(client, hoy)) + f""",
 pedidos AS (SELECT * FROM UNNEST(@pedidos)),
 {_sql_abiertos(abiertos_sql)},
-{_sql_lista(tabla_listas, listas)}
+{_sql_lista(tabla_listas, listas)}{f""",
+fuera AS (SELECT DISTINCT valor FROM `{excluir}`)""" if excluir else ""}
 SELECT p.id, p.orden, p.pos, p.cel AS sms, p.etapa = 'pos_manana' AS libre, p.etapa AS bloque, b.cli, b.operador, b.etapa,
   {", ".join("b." + t for t in ORDEN_TEL)},
   ROW_NUMBER() OVER (PARTITION BY p.id, p.etapa, p.tag
@@ -1392,6 +1397,7 @@ LEFT JOIN abiertos a ON a.cli = b.cli
 LEFT JOIN xl ON xl.lista = p.lista AND xl.cli = b.cli
 {f"LEFT JOIN `{puntajes}` s ON s.Contacto__c = b.cli AND s.fecha = @hoy" if puntajes else ""}
 WHERE NOT (p.tarde AND b.contacto_hoy)
+  {"AND NOT EXISTS (SELECT 1 FROM UNNEST([b.cli, " + ", ".join("b." + t for t in ORDEN_TEL) + "]) v JOIN fuera ON fuera.valor = v)" if excluir else ""}
   AND (NOT p.propia OR (NOT b.f_acu_mes AND NOT b.f_pago_mes))
   AND (p.lista = '' OR xl.cli IS NOT NULL)
   AND {"(CASE p.filtro " + " ".join(filtros_sql) + " ELSE TRUE END)" if filtros_sql else "TRUE"}
@@ -1419,6 +1425,9 @@ QUALIFY rk <= p.limite"""
             extra += [{"id": p["id"], "orden": orden, "pos": j, "sms": False, "libre": True, "bloque": "nc_manana", "cli": f["cli"],
                        "operador": f["operador"], "etapa": f["etapa"], **f["tels"], "rk": rk, "tag": PRINCIPAL}
                       for rk, f in enumerate(nc.get(p["archivo"], []), 1)]
+    if extra and excluir:   # los no contactados de la mañana no pasan por la consulta: se quitan aquí
+        fuera = {r["valor"] for r in client.list_rows(excluir, selected_fields=[bigquery.SchemaField("valor", "STRING")])}
+        extra = [f for f in extra if not ({f["cli"], *(str(f.get(t) or "") for t in ORDEN_TEL)} & fuera)]
     if extra:
         df = pd.concat([df, pd.DataFrame(extra, columns=cols)], ignore_index=True)
     if df.empty:

@@ -795,6 +795,18 @@ def tabla_puntajes(client, hoy: date) -> str:
     return _puntajes_listos[hoy][1]
 
 
+def guardar_excluidos(client, nombre: str, valores) -> str:
+    """Reemplaza Temporal.Omnic_Ciclo_<nombre> (una columna valor: Contacto__c o teléfono de 10
+    dígitos) para el excluir de ciclo.armar. Devuelve la tabla, o "" si no hay valores."""
+    valores = sorted({str(v).strip() for v in valores or () if str(v or "").strip()})
+    if not valores:
+        return ""
+    t = tabla(nombre)
+    cfg = bigquery.LoadJobConfig(schema=[T("valor", "STRING", "REQUIRED")], write_disposition="WRITE_TRUNCATE")
+    client.load_table_from_dataframe(pd.DataFrame({"valor": valores}), t, job_config=cfg).result()
+    return t
+
+
 def subir_lista(client, ids: list, usuario: str, archivo: str) -> str:
     """Sube los clientes de un Excel de Nueva tarea a Omnic_Ciclo_Listas y devuelve su lista_id."""
     asegurar(client)
