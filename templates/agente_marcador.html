@@ -57,7 +57,7 @@
         <label for="amModo">Modo</label>
         <select id="amModo" class="form-control">
           <option value="simular">Simular: decide y te avisa, no toca EstaQ</option>
-          <option value="cargar">Cargar: carga y mueve líneas en EstaQ</option>
+          <option value="cargar">Cargar: carga las bases en EstaQ</option>
         </select>
       </div>
       <div class="form-group"><label for="amHoraPlan">Plan del día</label><input type="time" id="amHoraPlan" class="form-control"></div>
@@ -86,8 +86,8 @@
         <input type="text" id="amCorreoComite" class="form-control">
       </div>
     </div>
-    <p class="am-nota mt-2 mb-0">El Vigía revisa cada hora en el minuto 10 de 8 a 18 h, lunes a sábado (festivos no). Solo mueve líneas de las campañas que
-      el propio agente cargó, entre el mínimo y el máximo de su operación, a lo sumo una vez por hora por campaña. Antes de cargar quita los clientes
+    <p class="am-nota mt-2 mb-0">El Vigía revisa cada hora en el minuto 10 de 8 a 18 h, lunes a sábado (festivos no): si una campaña del agente se queda sin base,
+      monta un relleno. Todas las campañas van con 2 líneas fijas. Antes de cargar quita los clientes
       que ya están hoy en campañas de Comercial (las que no son de Analítica en EstaQ).</p>
   </div>
 </div>
@@ -118,7 +118,7 @@
   <div class="card-body am-tabla-wrap">
     <table class="table table-sm am-tabla mb-0">
       <thead><tr><th>Operación</th><th>Activa</th><th>Skill en EstaQ</th><th>Hora inicio</th><th>Hora fin</th>
-        <th>Líneas al cargar</th><th>Mínimo</th><th>Máximo</th></tr></thead>
+        </tr></thead>
       <tbody id="amOps"></tbody>
     </table>
   </div>
@@ -161,6 +161,7 @@
 (function () {
   const $ = id => document.getElementById(id);
   let datos = null, skills = [];
+  let editando = false;   // hay cambios sin guardar: ni las skills ni el refresco de cada 2 minutos los pisan
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const num = n => Number(n || 0).toLocaleString('es-CO');
   const aviso = (texto, error) => { if (window.toastr) { toastr[error ? 'error' : 'success'](texto); } else { alert(texto); } };
@@ -190,6 +191,7 @@
       + (datos.simula ? ` · <b>simulando</b>${datos.copia_prueba ? ' (copia de prueba: siempre simula)' : ''}: no toca EstaQ y los correos te llegan solo a ti`
                       : ' · <b>cargando en EstaQ</b>')
       + (prox ? `<br><span class="am-nota">Próximas: ${esc(prox)}</span>` : '');
+    if (!editando) {
     $('amActivo').checked = c.activo;
     $('amModo').value = c.modo;
     $('amHoraPlan').value = c.hora_plan;
@@ -208,6 +210,7 @@
     $('amCorreoEquipo').value = c.correo_equipo.join(', ');
     $('amCorreoComite').value = c.correo_comite.join(', ');
     pintarOps();
+    }
     $('amCampanas').innerHTML = datos.campanas.length ? datos.campanas.map(x => `<tr>
         <td>${x.creada}</td><td>${esc(x.archivo)}${x.motivo !== 'plan' ? ` <span class="am-pill dec">${esc(x.motivo)}</span>` : ''}</td>
         <td>${x.simulada ? '<span class="am-pill sim">simulada</span>' : '#' + esc(x.campana_id)} ${esc(x.nombre)}</td>
@@ -224,22 +227,26 @@
 
   function pintarOps() {
     const ops = datos.config.operaciones, def = datos.operacion_defecto;
+    // lo que ya está escrito en la tabla manda sobre lo guardado (p. ej. al llegar las skills de EstaQ)
+    const actuales = {};
+    $('amOps').querySelectorAll('tr[data-op]').forEach(tr => {
+      const o = {};
+      tr.querySelectorAll('[data-k]').forEach(el => { o[el.dataset.k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) : el.value); });
+      actuales[tr.dataset.op] = o;
+    });
     const opciones = sel => {
       const lista = skills.map(s => ({valor: s[0], texto: s[1] || s[0]}));
       if (sel && !lista.some(o => String(o.valor) === String(sel))) lista.unshift({valor: sel, texto: sel});
       return '<option value="">— elegir —</option>' + lista.map(o => `<option value="${esc(o.valor)}" ${String(o.valor) === String(sel) ? 'selected' : ''}>${esc(o.texto)}</option>`).join('');
     };
     $('amOps').innerHTML = datos.archivos.map(a => {
-      const o = {...def, ...(ops[a] || {})};
+      const o = {...def, ...(ops[a] || {}), ...(actuales[a] || {})};
       const skill = skills.length ? `<select class="form-control form-control-sm" data-k="skill">${opciones(o.skill)}</select>`
                                   : `<input class="form-control form-control-sm" data-k="skill" value="${esc(o.skill)}">`;
       return `<tr data-op="${esc(a)}" class="${o.activa ? '' : 'inactiva'}"><td><b>${esc(a)}</b></td>
         <td><input type="checkbox" data-k="activa" ${o.activa ? 'checked' : ''}></td><td>${skill}</td>
         <td><input type="time" class="form-control form-control-sm" data-k="hora_inicio" value="${esc(o.hora_inicio)}"></td>
-        <td><input type="time" class="form-control form-control-sm" data-k="hora_fin" value="${esc(o.hora_fin)}"></td>
-        <td><input type="number" min="1" max="50" class="form-control form-control-sm" data-k="lineas_inicio" value="${o.lineas_inicio}"></td>
-        <td><input type="number" min="1" max="50" class="form-control form-control-sm" data-k="lineas_min" value="${o.lineas_min}"></td>
-        <td><input type="number" min="1" max="50" class="form-control form-control-sm" data-k="lineas_max" value="${o.lineas_max}"></td></tr>`;
+        <td><input type="time" class="form-control form-control-sm" data-k="hora_fin" value="${esc(o.hora_fin)}"></td></tr>`;
     }).join('');
     $('amOps').querySelectorAll('input[data-k=activa]').forEach(ch => ch.addEventListener('change', () => ch.closest('tr').classList.toggle('inactiva', !ch.checked)));
   }
@@ -271,6 +278,7 @@
     const d = await r.json();
     if (!r.ok) return aviso(d.error || 'No se pudo guardar.', true);
     aviso('Configuración guardada.');
+    editando = false;
     leer();
   });
 
@@ -407,6 +415,9 @@
   $('amLbFijar').addEventListener('click', () => medirLb('fijar'));
   leerLb();
 
+  ['input', 'change'].forEach(t => document.addEventListener(t, e => {
+    if ($('amOps').contains(e.target) || $('amActivo').closest('.card').contains(e.target)) editando = true;
+  }));
   leer().then(leerSkills);
   setInterval(() => { if (!document.hidden) leer(); }, 120000);
 })();
