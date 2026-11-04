@@ -18,6 +18,7 @@
 .ct tr.hoy td:first-child::after { content: ' · en curso'; color: var(--ink-3); font-size: 11px; }
 .ct td.neg { color: var(--critical); } .ct td.pos { color: var(--good); }
 .ct details.notas { font-size: 12.5px; color: var(--ink-2); }
+.ct .aviso-mes { margin: 0 0 12px; padding: 8px 12px; border-radius: var(--r-md); background: var(--surface-2); color: var(--ink-2); font-size: 13px; }
 .ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
 .ct #alertas-pie[hidden] { display: none; }
 .ct tr.grupo[data-b="FUERA"] td, .ct tr.grupo[data-b="FUERA"] ~ tr.oper td { color: var(--ink-3); }
@@ -99,11 +100,11 @@ function pintar() {
     </div>
     <div class="panel kpi"><span class="lbl"><i class="fas fa-flag-checkered ic"></i>Meta del mes</span>
       <div class="val">${moneyM(k.meta_mes)}</div>
-      <div class="foot">van ${pct(k.pct_mes)} del mes${datos.en_curso ? ' (con hoy)' : ''}</div></div>
+      <div class="foot">van ${pct(k.pct_mes)} del mes${datos.con_hoy ? ' (con hoy)' : ''}</div></div>
     <div class="panel kpi"><span class="lbl"><i class="fas fa-scale-unbalanced ic"></i>Cumplimiento ($) hasta el ${corte}</span>
       <div class="val" style="color:${k.cumplimiento < 0 ? 'var(--critical)' : 'var(--good)'}">${conSigno(k.cumplimiento)}</div>
       <div class="foot">recaudo − meta a la fecha</div></div>
-    ${datos.en_curso ? `<div class="panel kpi"><span class="lbl"><i class="fas fa-clock ic"></i>Hoy (en curso)</span>
+    ${datos.con_hoy ? `<div class="panel kpi"><span class="lbl"><i class="fas fa-clock ic"></i>Hoy (en curso)</span>
       <div class="val">${moneyM(k.rec_hoy)}</div>
       <div class="foot">meta de hoy ${moneyM(k.meta_hoy)} · ayer ${moneyM(k.rec_ayer)} de ${moneyM(k.meta_ayer)}</div></div>
     <div class="panel kpi cierre"><span class="lbl"><i class="fas fa-hourglass-half ic"></i>Falta para la meta del mes</span>
@@ -113,14 +114,14 @@ function pintar() {
 
   const filasBloques = datos.bloques.map(b => {
     const abierto = abiertos.has(b.id);
-    const ops = abierto ? b.operadores.map(o => `<tr class="oper"><td title="${esc(o.operador)}"><span class="nom">${esc(o.operador)}</span></td>${dinero(o.meta_mes)}${dinero(o.meta_acum)}${dinero(o.recaudo)}${difCelda(o.cumplimiento)}${pctCelda(o.pct)}${pctCelda(o.pct_antier)}${dinero(o.rec_ayer)}${datos.en_curso ? dinero(o.rec_hoy) : ''}</tr>`).join('') : '';
+    const ops = abierto ? b.operadores.map(o => `<tr class="oper"><td title="${esc(o.operador)}"><span class="nom">${esc(o.operador)}</span></td>${dinero(o.meta_mes)}${dinero(o.meta_acum)}${dinero(o.recaudo)}${difCelda(o.cumplimiento)}${pctCelda(o.pct)}${pctCelda(o.pct_antier)}${dinero(o.rec_ayer)}${datos.con_hoy ? dinero(o.rec_hoy) : ''}</tr>`).join('') : '';
     return `<tr class="grupo" data-b="${b.id}"><td title="${esc(b.nombre)}"><span class="nom"><i class="fas fa-chevron-${abierto ? 'down' : 'right'}"></i> ${esc(b.nombre)}</span></td>
-      ${dinero(b.meta_mes)}${dinero(b.meta_acum)}${dinero(b.recaudo)}${difCelda(b.cumplimiento)}${pctCelda(b.pct)}${pctCelda(b.pct_antier)}${dinero(b.rec_ayer)}${datos.en_curso ? dinero(b.rec_hoy) : ''}</tr>${ops}`;
+      ${dinero(b.meta_mes)}${dinero(b.meta_acum)}${dinero(b.recaudo)}${difCelda(b.cumplimiento)}${pctCelda(b.pct)}${pctCelda(b.pct_antier)}${dinero(b.rec_ayer)}${datos.con_hoy ? dinero(b.rec_hoy) : ''}</tr>${ops}`;
   }).join('');
   const t = datos.total;
   const tablaBloques = `<div class="tbl-wrap"><table id="t-bloques"><thead><tr><th>Operación</th><th>Meta del mes</th><th>Meta hasta el ${corte}</th>
-      <th>Recaudo hasta el ${corte}</th><th>Cumplimiento ($)</th><th>% cumplimiento</th><th>% hasta antier</th><th>Recaudo de ayer</th>${datos.en_curso ? '<th>Recaudo de hoy</th>' : ''}</tr></thead>
-    <tbody>${filasBloques}<tr class="total"><td>Total</td>${dinero(t.meta_mes)}${dinero(t.meta_acum)}${dinero(t.recaudo)}${difCelda(t.cumplimiento)}${pctCelda(t.pct)}${pctCelda(t.pct_antier)}${dinero(t.rec_ayer)}${datos.en_curso ? dinero(t.rec_hoy) : ''}</tr></tbody></table></div>`;
+      <th>Recaudo hasta el ${corte}</th><th>Cumplimiento ($)</th><th>% cumplimiento</th><th>% hasta antier</th><th>Recaudo de ayer</th>${datos.con_hoy ? '<th>Recaudo de hoy</th>' : ''}</tr></thead>
+    <tbody>${filasBloques}<tr class="total"><td>Total</td>${dinero(t.meta_mes)}${dinero(t.meta_acum)}${dinero(t.recaudo)}${difCelda(t.cumplimiento)}${pctCelda(t.pct)}${pctCelda(t.pct_antier)}${dinero(t.rec_ayer)}${datos.con_hoy ? dinero(t.rec_hoy) : ''}</tr></tbody></table></div>`;
 
   // Día a día del filtro elegido, con su acumulado.
   let mAc = 0, rAc = 0;
@@ -134,10 +135,12 @@ function pintar() {
 
   const trx = datos.trx.length && (!bid || bid === 'RBK') ? `<div class="panel">
     <div class="panel-head"><h3><i class="fas fa-receipt"></i> Transacciones RBK</h3><p class="sub">TRX y meta de TRX hasta el ${corte}; ticket = promedio de (recaudo ÷ TRX) de cada día, como el Looker</p></div>
-    <div class="tbl-wrap"><table><thead><tr><th>Operador</th><th>Meta TRX</th><th>TRX</th><th>% cumplimiento</th><th>% hasta antier</th><th>Ticket</th><th>Meta ticket</th>${datos.en_curso ? '<th>TRX de hoy</th>' : ''}</tr></thead>
-    <tbody>${datos.trx.map(x => `<tr><td title="${esc(x.operador)}"><span class="nom">${esc(x.operador)}</span></td><td>${nf(x.meta)}</td><td>${nf(x.trx)}</td>${pctCelda(x.pct)}${pctCelda(x.pct_antier)}<td>${money(x.ticket && Math.round(x.ticket))}</td><td>${money(x.meta_ticket)}</td>${datos.en_curso ? `<td>${nf(x.trx_hoy)}</td>` : ''}</tr>`).join('')}</tbody></table></div></div>` : '';
+    <div class="tbl-wrap"><table><thead><tr><th>Operador</th><th>Meta TRX</th><th>TRX</th><th>% cumplimiento</th><th>% hasta antier</th><th>Ticket</th><th>Meta ticket</th>${datos.con_hoy ? '<th>TRX de hoy</th>' : ''}</tr></thead>
+    <tbody>${datos.trx.map(x => `<tr><td title="${esc(x.operador)}"><span class="nom">${esc(x.operador)}</span></td><td>${nf(x.meta)}</td><td>${nf(x.trx)}</td>${pctCelda(x.pct)}${pctCelda(x.pct_antier)}<td>${money(x.ticket && Math.round(x.ticket))}</td><td>${money(x.meta_ticket)}</td>${datos.con_hoy ? `<td>${nf(x.trx_hoy)}</td>` : ''}</tr>`).join('')}</tbody></table></div></div>` : '';
 
-  $('app').innerHTML = `<div class="page">${kpis}
+  const abierto = datos.mes === datos.mes_comite && datos.mes !== datos.hoy.slice(0, 7)
+    ? `<p class="aviso-mes"><i class="fas fa-circle-info"></i> ${esc(nombreMes(datos.mes))} sigue abierto en el comité: el mes nuevo todavía no tiene metas cargadas, así que el Looker y esta página siguen en ${esc(nombreMes(datos.mes))}.</p>` : '';
+  $('app').innerHTML = `<div class="page">${abierto}${kpis}
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-sitemap"></i> Cumplimiento por operación</h3>
       <p class="sub">Clic en una operación para ver sus operadores</p></div>${tablaBloques}</div>
     <div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-day"></i> Día a día · ${esc(nombre)}</h3>
@@ -147,7 +150,7 @@ function pintar() {
         <th>Meta acumulada</th><th>Recaudo acumulado</th><th>% acumulado</th></tr></thead><tbody>${filasDias}</tbody></table></div></div>
     ${trx}
     <details class="notas"><summary>Cómo se calcula</summary><ul>
-      <li>Mismas fuentes y fórmulas del Looker "Reporte Gerencial" (Estado meta diaria). La meta del día sale de las fotos de <code>resumen_embudo_historico</code>; el recaudo del mes en curso, de <code>resumen_embudo_historico_Total</code>, que se recalcula a las 05:00 y cada hora de 09:00 a 22:00 (sábado hasta las 16:00). Los meses cerrados usan el recaudo de las fotos.</li>
+      <li>Mismas fuentes y fórmulas del Looker "Reporte Gerencial" (Estado meta diaria). La meta del día sale de las fotos de <code>resumen_embudo_historico</code>; el recaudo del mes en curso, de <code>resumen_embudo_historico_Total</code>, que se recalcula a las 05:00 y cada hora de 09:00 a 22:00 (sábado hasta las 16:00). Los meses cerrados usan el recaudo de las fotos. Mientras el mes nuevo no tiene metas en <code>Meta_embudo_historica</code>, el comité sigue en el anterior y esta página también (lo lee de <code>_Total</code>, como el Looker).</li>
       <li>"Hasta el ${corte}" = del 1 del mes hasta ayer, como el Looker. % cumplimiento = recaudo ÷ meta del mismo periodo; % hasta antier es lo mismo un día antes (el "% C - Ayer" del Looker).</li>
       <li>Meta del mes = <code>Meta_embudo_historica</code> (incluye los días que faltan). Falta para la meta = meta del mes − recaudo del mes con hoy.</li>
       <li>Semáforo: verde desde 100 % (va al día), amarillo desde 90 %, rojo por debajo.</li>

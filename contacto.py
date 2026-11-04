@@ -1214,6 +1214,45 @@ WHERE SUBSTR(Fecha_Pago__c, 1, 10) >= '{desde.isoformat()}' AND SUBSTR(Fecha_Pag
 GROUP BY 1, 2, 3"""
 
 
+def mes_abierto(mes_calendario: str, ultimo_con_meta) -> str:
+    """Mes que el comité tiene abierto: el del calendario, salvo que todavía no
+    tenga metas y el anterior sí (los primeros días del mes, hasta que it@ carga
+    las metas, el Looker sigue en el mes anterior)."""
+    return mes_anterior(mes_calendario) if ultimo_con_meta == mes_anterior(mes_calendario) else mes_calendario
+
+
+_mes_comite = {}
+
+
+def mes_comite(client, hoy: date, refrescar=False) -> str:
+    """mes_abierto con el último mes que tiene metas en Meta_embudo_historica
+    (tabla pequeña, caché 10 min). Si la consulta falla, el mes del calendario."""
+    mes = mes_de(hoy)
+    g = _mes_comite.get(hoy)
+    if g and not refrescar and time.time() - g[0] < 600:
+        return g[1]
+    try:
+        filas = _filas(client, f"""
+SELECT MAX(SUBSTR(CAST(Fecha AS STRING), 1, 7)) m FROM `{P}.Tablas_Reporteria.Meta_embudo_historica`
+WHERE Meta_diaria > 0 AND SUBSTR(CAST(Fecha AS STRING), 1, 7) IN ('{mes}', '{mes_anterior(mes)}')""")
+    except Exception:
+        logging.getLogger(__name__).exception("No se pudo leer el mes del comité")
+        return mes
+    salida = mes_abierto(mes, (filas or [{}])[0].get("m"))
+    _mes_comite[hoy] = (time.time(), salida)
+    return salida
+
+
+def sql_recaudo_total_comite(mes: str) -> str:
+    """Recaudo del mes del comité que ya no es el del calendario (reporteMes pasó
+    al mes nuevo): el de resumen_embudo_historico_Total, el mismo del Looker → f, g, o, n."""
+    return f"""
+SELECT Fecha f, {sql_grupo('operado_por__c')} g, IFNULL(operado_por__c, '') o, SUM(Recaudo) n
+FROM `{P}.Tablas_Reporteria.resumen_embudo_historico_Total`
+WHERE SUBSTR(Fecha, 1, 7) = '{mes}' AND Recaudo IS NOT NULL
+GROUP BY 1, 2, 3"""
+
+
 def sql_contactos_comite(anio: int) -> str:
     """Contacto único del mes como "Primer contacto en el mes" del comité:
     Contactos_Dias_Habiles_2, sin filtro de prohibidos → m, d, o, g, v, f (fecha del día hábil)."""
@@ -1253,6 +1292,7 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
     mes = mes_de(hoy)
 
     def calcular():
+        mes_c = mes_comite(client, hoy, refrescar)
         sqls = {
             "acuerdos": sql_acuerdos_comite(date(hoy.year, 1, 1)),
             "recaudo_mes": sql_recaudo_comite_mes(),
@@ -1260,14 +1300,19 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
             "contactos": sql_contactos_comite(hoy.year),
             "corte": sql_corte_comite(hoy),
         }
-        with ThreadPoolExecutor(max_workers=5) as ex:
+        if mes_c != mes:
+            sqls["recaudo_comite"] = sql_recaudo_total_comite(mes_c)
+        with ThreadPoolExecutor(max_workers=6) as ex:
             futuros = {k: ex.submit(_filas, client, s) for k, s in sqls.items()}
             datos = {k: f.result() for k, f in futuros.items()}
         acuerdos = _por_mes(f for f in datos["acuerdos"] if f["f"] and f["f"][:4] == str(hoy.year) and f["f"] <= hoy.isoformat())
         recaudo = _por_mes(datos["recaudo_cerrados"])
         recaudo[mes] = [f for f in datos["recaudo_mes"] if f["f"] and f["f"][:7] == mes and f["f"] <= hoy.isoformat()]
+        # Mes que el comité aún tiene abierto (sin metas del nuevo): su recaudo, el del Looker.
+        if mes_c != mes:
+            recaudo[mes_c] = datos["recaudo_comite"]
         corte = (datos["corte"] or [{}])[0]
-        return {"acuerdos": acuerdos, "recaudo": recaudo, "contactos": datos["contactos"],
+        return {"acuerdos": acuerdos, "recaudo": recaudo, "contactos": datos["contactos"], "mes_comite": mes_c,
                 "corte": {"recaudo": corte.get("recaudo"), "acuerdos": corte.get("acuerdos"),
                           "consulta": datetime.now(pytz.timezone(TZ)).strftime("%Y-%m-%d %H:%M")}}
     return _guardado(("inicio_comite", hoy), TTL_INICIO, calcular, refrescar, VENCIDO_INICIO)

@@ -8176,8 +8176,11 @@ def _inicio_mes(client, ahora, refrescar=False):
     import contacto as _ct
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
-    mes = _ct.mes_de(hoy)
-    meses = sorted(set(_ct.meses_del_anio(hoy)) | {_ct.mes_anterior(mes)})
+    # Mes del comité: mientras el mes nuevo no tenga metas, el Looker sigue en el anterior;
+    # el Inicio también, comparado como si hoy fuera su último día (ref).
+    mes = _ct.mes_comite(client, hoy, refrescar)
+    ref = hoy if mes == _ct.mes_de(hoy) else _ct.fin_mes(mes)
+    meses = sorted(set(_ct.meses_del_anio(ref)) | {_ct.mes_anterior(mes)})
     # Las tres fuentes van en paralelo (antes una tras otra: ~24 s en frío).
     with ThreadPoolExecutor(max_workers=6) as pool:
         f_comite = pool.submit(_ct.inicio_comite, client, hoy, refrescar)
@@ -8186,7 +8189,7 @@ def _inicio_mes(client, ahora, refrescar=False):
         f_nuevos = {m: pool.submit(_ct.agregado_mes, client, m, hoy) for m in meses}
         comite, clientes = f_comite.result(), f_clientes.result()
         por_mes = {m: f.result() for m, f in f_nuevos.items()}
-    habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
+    habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(ref)}
     fuentes = {
         "acuerdos": (_ct.a_dia_habil(comite["acuerdos"]), habiles),
         "valor_acuerdos": (_ct.a_dia_habil_valor(comite["acuerdos"]), habiles),
@@ -8194,7 +8197,8 @@ def _inicio_mes(client, ahora, refrescar=False):
         "recaudo": (_ct.a_dia_habil(comite["recaudo"]), habiles),
     }
     hab_mes = _ct.dias_habiles(mes)
-    salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy), "corte": comite.get("corte")}
+    salida = {"mes": mes, "fin": _ct.fin_mes(mes).isoformat(), "comite_abierto": mes != _ct.mes_de(hoy),
+              "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, ref), "corte": comite.get("corte")}
     for kpi, (filas, largos) in fuentes.items():
         s = _ct.serie_grafica(filas, mes, largos)
         dia = s["dia_actual"]
@@ -8203,11 +8207,11 @@ def _inicio_mes(client, ahora, refrescar=False):
                        "fecha": hab_mes[dia - 1].isoformat() if 1 <= dia <= len(hab_mes) else None}
     # Contacto como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2,
     # cruce en el último día hábil con dato).
-    comp = _ct.comparativo(comite["contactos"], mes, hoy)
+    comp = _ct.comparativo(comite["contactos"], mes, ref)
     s_con = _ct.serie_grafica(comite["contactos"], mes, habiles)
     salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
                           "diario": _ct.diario_de_acumulado(s_con["series"].get(mes) or []), "fecha": comp["fecha"]}
-    salida["nuevos"] = _ct.nuevos_comparados(por_mes, mes, hoy)
+    salida["nuevos"] = _ct.nuevos_comparados(por_mes, mes, ref)
     return salida
 
 
@@ -9339,12 +9343,17 @@ def cumplimiento_datos():
     ahora = datetime.now(COLOMBIA_TZ)
     hoy = ahora.date()
     meses = _cu.meses_disponibles(hoy)
-    mes = request.args.get("mes") or meses[0]
-    if mes not in meses:
+    mes = request.args.get("mes")
+    if mes and mes not in meses:
         return jsonify({"error": f"Mes no disponible: {mes}"}), 400
     try:
+        import contacto as _ct
         client, refrescar = get_bigquery_client(), request.args.get("refrescar") == "1"
-        datos = _cu.leer(client, mes, hoy, refrescar)
+        # Abre en el mes que el comité tiene abierto (el anterior mientras el nuevo no tiene metas).
+        mes_c = _ct.mes_comite(client, hoy, refrescar)
+        mes = mes or mes_c
+        en_curso = mes == mes_c
+        datos = _cu.leer(client, mes, hoy, refrescar, en_curso)
         # Recaudo de hoy = el del Inicio (casi en vivo); el resto sigue siendo el del comité.
         rec_hoy = None
         if mes == hoy.strftime("%Y-%m"):
@@ -9352,7 +9361,8 @@ def cumplimiento_datos():
                 rec_hoy = _cu.recaudo_hoy(client, hoy, refrescar)
             except Exception:
                 logger.exception("Cumplimiento: no se pudo leer el recaudo de hoy del Inicio")
-        salida = _cu.calcular(datos, mes, hoy, rec_hoy)
+        salida = _cu.calcular(datos, mes, hoy, rec_hoy, en_curso)
+        salida["mes_comite"] = mes_c
     except Exception as e:
         logger.exception("Error leyendo Cumplimiento")
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
