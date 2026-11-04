@@ -57,7 +57,7 @@
         <label for="amModo">Modo</label>
         <select id="amModo" class="form-control">
           <option value="simular">Simular: decide y te avisa, no toca EstaQ</option>
-          <option value="cargar">Cargar: carga y mueve líneas en EstaQ</option>
+          <option value="cargar">Cargar: carga las bases en EstaQ</option>
         </select>
       </div>
       <div class="form-group"><label for="amHoraPlan">Plan del día</label><input type="time" id="amHoraPlan" class="form-control"></div>
@@ -86,8 +86,8 @@
         <input type="text" id="amCorreoComite" class="form-control">
       </div>
     </div>
-    <p class="am-nota mt-2 mb-0">El Vigía revisa cada hora en el minuto 10 de 8 a 18 h, lunes a sábado (festivos no). Solo mueve líneas de las campañas que
-      el propio agente cargó, entre el mínimo y el máximo de su operación, a lo sumo una vez por hora por campaña. Antes de cargar quita los clientes
+    <p class="am-nota mt-2 mb-0">El Vigía revisa cada hora en el minuto 10 de 8 a 18 h, lunes a sábado (festivos no): si una campaña del agente se queda sin base,
+      monta un relleno. Todas las campañas van con 2 líneas fijas. Antes de cargar quita los clientes
       que ya están hoy en campañas de Comercial (las que no son de Analítica en EstaQ).</p>
   </div>
 </div>
@@ -118,7 +118,7 @@
   <div class="card-body am-tabla-wrap">
     <table class="table table-sm am-tabla mb-0">
       <thead><tr><th>Operación</th><th>Activa</th><th>Skill en EstaQ</th><th>Hora inicio</th><th>Hora fin</th>
-        <th>Líneas al cargar</th><th>Mínimo</th><th>Máximo</th></tr></thead>
+        </tr></thead>
       <tbody id="amOps"></tbody>
     </table>
   </div>
@@ -246,10 +246,7 @@
       return `<tr data-op="${esc(a)}" class="${o.activa ? '' : 'inactiva'}"><td><b>${esc(a)}</b></td>
         <td><input type="checkbox" data-k="activa" ${o.activa ? 'checked' : ''}></td><td>${skill}</td>
         <td><input type="time" class="form-control form-control-sm" data-k="hora_inicio" value="${esc(o.hora_inicio)}"></td>
-        <td><input type="time" class="form-control form-control-sm" data-k="hora_fin" value="${esc(o.hora_fin)}"></td>
-        <td><input type="number" min="1" max="50" class="form-control form-control-sm" data-k="lineas_inicio" value="${o.lineas_inicio}"></td>
-        <td><input type="number" min="1" max="50" class="form-control form-control-sm" data-k="lineas_min" value="${o.lineas_min}"></td>
-        <td><input type="number" min="1" max="50" class="form-control form-control-sm" data-k="lineas_max" value="${o.lineas_max}"></td></tr>`;
+        <td><input type="time" class="form-control form-control-sm" data-k="hora_fin" value="${esc(o.hora_fin)}"></td></tr>`;
     }).join('');
     $('amOps').querySelectorAll('input[data-k=activa]').forEach(ch => ch.addEventListener('change', () => ch.closest('tr').classList.toggle('inactiva', !ch.checked)));
   }

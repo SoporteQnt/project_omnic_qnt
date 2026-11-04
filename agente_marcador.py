@@ -40,8 +40,11 @@ MODOS = ("simular", "cargar")
 USUARIO_AGENTE = "Agente Omnic"     # así queda en el historial de cargues y en Omnic_Ciclo_Cargas
 
 OPERACION_DEFECTO = {"activa": False, "skill": "", "hora_inicio": "07:30", "hora_fin": "19:00",
-                     "lineas_inicio": 1, "lineas_min": 1, "lineas_max": 6}
+                     "lineas_inicio": 2, "lineas_min": 2, "lineas_max": 2}
 LINEAS_TOPE = 50                     # ninguna operación pasa de aquí aunque la configuren más alto
+# Las líneas son fijas: 2 en toda campaña (jcdelgadillo 04/11/2026: «las líneas son una constante, 2
+# siempre»). La tabla ya no las pide y lo guardado antes se ignora; el Vigía no las mueve (mínimo = máximo).
+LINEAS_FIJAS = 2
 
 
 def _hora(texto, defecto: str) -> str:
@@ -60,15 +63,14 @@ def leer_operacion(d: dict) -> dict:
     """Una operación de la tabla (skill, horario y líneas), con los valores por defecto y
     los límites ya aplicados: lineas_min ≤ lineas_inicio ≤ lineas_max."""
     d = {**OPERACION_DEFECTO, **(d or {})}
-    lmin = _entero(d["lineas_min"], 1, 1)
-    lmax = max(lmin, _entero(d["lineas_max"], 6, 1))
+    lmin = lmax = LINEAS_FIJAS
     inicio = _hora(d["hora_inicio"], OPERACION_DEFECTO["hora_inicio"])
     fin = _hora(d["hora_fin"], OPERACION_DEFECTO["hora_fin"])
     if fin <= inicio:
         fin = OPERACION_DEFECTO["hora_fin"]
     return {"activa": bool(d["activa"]), "skill": str(d["skill"] or "").strip(), "hora_inicio": inicio,
             "hora_fin": fin, "lineas_min": lmin, "lineas_max": lmax,
-            "lineas_inicio": max(lmin, min(lmax, _entero(d["lineas_inicio"], lmin, 1)))}
+            "lineas_inicio": LINEAS_FIJAS}
 
 
 def leer_config(config: dict) -> dict:
