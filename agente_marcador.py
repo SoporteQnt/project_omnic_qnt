@@ -7,7 +7,7 @@ Dos agentes que se hablan por la tabla agente_eventos de app.db:
     propio agente cargó hoy (perímetro) con el informe del marcador (informe_marcador: Mover ya /
     Revisar / Reforzar, contacto vs su tipo) y el listado de EstaQ (líneas, avance) y deja alertas.
     Las alertas no salen por correo: los correos del marcador siguen como están.
-  - Estratega (a las `hora_plan`, por defecto 07:00, y después de cada revisión del Vigía):
+  - Estratega (a las `hora_plan`, por defecto 06:45, antes de que Comercial empiece a marcar ~07:00–08:00, y después de cada revisión del Vigía):
       · a las 7:00 se asegura de que cada operación configurada tenga su predictivo AM de hoy
         (aprueba la propuesta del Ciclo si nadie lo hizo ayer) y lo carga en EstaQ con la skill,
         el horario y las líneas de su operación, quitando antes los clientes que Comercial ya
@@ -83,7 +83,7 @@ def leer_config(config: dict) -> dict:
     return {
         "activo": bool(a.get("activo")),
         "modo": modo,
-        "hora_plan": _hora(a.get("hora_plan"), "07:00"),
+        "hora_plan": _hora(a.get("hora_plan"), "06:45"),
         # La tarde del Ciclo (proponer_tarde) se arma desde las 11:30 con lo que pasó en la mañana;
         # "" = el agente no carga la tarde.
         "hora_tarde": _hora(a.get("hora_tarde"), "12:30") if a.get("hora_tarde", "12:30") else "",
