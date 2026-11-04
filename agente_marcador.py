@@ -322,7 +322,7 @@ def decidir(alertas: list, campanas: dict, ahora: datetime, cfg: dict, ultimos_c
     return salida
 
 
-MIN_RELLENO = 300     # con menos clientes libres no se monta relleno (= ciclo.MIN_LOC_FINAL)
+MIN_RELLENO = 1500    # con menos clientes libres no se monta relleno (= ciclo.PRED_MIN: bases de 1.500 a 3.000)
 
 
 def etapa_relleno(filas_conteo: list, archivo: str, minimo: int = MIN_RELLENO, orden=("venta", "sin_contacto", "recuperacion",
