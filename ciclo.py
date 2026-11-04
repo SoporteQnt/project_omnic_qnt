@@ -627,9 +627,11 @@ def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> l
     cupos = {}
     if valor.get("curvas"):
         fijos = {a: n.get((a, "venta"), 0) + n.get((a, "recuperacion"), 0) for a in archivos}
-        # solo compiten las operaciones con puntajes (las de FUERA_MODELO no tienen: siguen en 3.000)
+        # solo compiten las operaciones del agente (activas y con skill, valor["operaciones"]) que tienen
+        # puntajes; las demás (sin skill, o FUERA_MODELO como Moracero) siguen en 3.000
+        ops = valor.get("operaciones")
         disp = {a: sum(n.get((a, e), 0) for e in ORDEN_PRED) for a in archivos
-                if valor["curvas"].get(a) and not fuera_modelo(a)}
+                if valor["curvas"].get(a) and not fuera_modelo(a) and (ops is None or a in ops)}
         cupos = cupos_por_valor(valor["curvas"], fijos, disp, valor.get("capacidad") or {})
     props = []
     for a in archivos:

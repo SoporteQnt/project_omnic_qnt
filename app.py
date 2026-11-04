@@ -9383,23 +9383,28 @@ def _ciclo_ajustes(refrescar=False) -> dict:
 
 
 def _ciclo_valor(hoy, refrescar=False) -> dict:
-    """{curvas, capacidad} para repartir las bases por valor (ciclo.cupos_por_valor): solo con el modelo
+    """{curvas, capacidad, operaciones} para repartir las bases por valor (ciclo.cupos_por_valor) entre las
+    operaciones del agente (activas y con skill; las demás siguen en 3.000): solo con el modelo
     de contacto encendido, ganando su prueba y con los puntajes de hoy; si no o si falla, {} y cada base
     sigue en 3.000. ~0,2 GB, guardado 1 h."""
     import ciclo_bq as _cb
     import contacto as _ct
     import modelo_contacto as _mc
+    import agente_marcador as _am
     try:
-        guardado = _mc.cargar() if _agente_cfg()["modelo_contacto"] else None
-        if not guardado or not (guardado.get("reporte") or {}).get("gana"):
+        cfg = _agente_cfg()
+        guardado = _mc.cargar() if cfg["modelo_contacto"] else None
+        ops = sorted(_am.operaciones_listas(cfg))   # solo las operaciones del agente (activas y con skill)
+        if not guardado or not (guardado.get("reporte") or {}).get("gana") or not ops:
             return {}
         client = get_bigquery_client()
         tabla_p = _cb.tabla_puntajes(client, hoy)
         if not tabla_p:
             return {}
-        return _ct._guardado(("ciclo_valor", hoy.isoformat()), 3600,
-                             lambda: {"curvas": _cb.curvas_valor(client, tabla_p),
-                                      "capacidad": _cb.capacidad_marcado(client, hoy)}, refrescar)
+        datos = _ct._guardado(("ciclo_valor", hoy.isoformat()), 3600,
+                              lambda: {"curvas": _cb.curvas_valor(client, tabla_p),
+                                       "capacidad": _cb.capacidad_marcado(client, hoy)}, refrescar)
+        return {**datos, "operaciones": ops}
     except Exception:
         logger.exception("Ciclo: no se pudo leer el valor de las bases; cada base queda en 3.000")
         return {}
