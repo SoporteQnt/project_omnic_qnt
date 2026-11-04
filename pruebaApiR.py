@@ -3,7 +3,10 @@ import time
 import requests
 import pandas as pd
  
-BASE_URL    = "https://clientes.raptorcx.com/api/smsserverless/campaigns"
+SITIO       = "https://clientes.raptorcx.com"
+URL_LOGIN   = f"{SITIO}/login"
+URL_PAGINA  = f"{SITIO}/rbc-apps-smsserverless/campaigns"
+BASE_URL    = f"{SITIO}/api/smsserverless/campaigns"
 URL_GENERAR = f"{BASE_URL}/date-range-report"
 URL_STATUS  = f"{BASE_URL}/date-range-report/status"
  
@@ -12,19 +15,15 @@ URL_STATUS  = f"{BASE_URL}/date-range-report/status"
 CENTROS_COSTO = {38: "signostech_q"}
  
 # --- Autenticación -----------------------------------------------------------
-# NO escribas la cookie ni el token aquí. En Colab: ícono de la llave (Secrets),
-# crea los que apliquen según lo que veas en Network -> date-range-report -> Headers:
-#   RAPTOR_COOKIE -> valor completo del header "Cookie"
-#   RAPTOR_XSRF   -> valor del header "X-XSRF-TOKEN" (si aparece)
-#   RAPTOR_CSRF   -> valor del header "X-CSRF-TOKEN" (si aparece)
-#   RAPTOR_TOKEN  -> lo que va después de "Bearer " en "Authorization" (si aparece)
-#
-# En Visual Studio Code: crea un archivo llamado .env en la misma carpeta de
-# este script, con líneas así (sin comillas):
-#   RAPTOR_COOKIE=valor_de_la_cookie
-#   RAPTOR_XSRF=valor_del_xsrf
-# y agrega ".env" a tu .gitignore para que nunca se suba a GitHub.
+# El script inicia sesión solo en cada corrida: no hay que copiar cookies ni tokens.
+# NO escribas el usuario ni la contraseña aquí. En Colab: ícono de la llave (Secrets).
+# En Visual Studio Code: archivo .env en la misma carpeta de este script (ya está en
+# .gitignore), con líneas así (sin comillas):
+#   RAPTOR_USUARIO=usuario_de_raptorcx
+#   RAPTOR_CLAVE=contraseña_de_raptorcx
 import os
+import re
+from urllib.parse import unquote
 try:
     from dotenv import load_dotenv          # pip install python-dotenv
     load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
@@ -47,27 +46,48 @@ sesion = requests.Session()
 sesion.headers.update({
     "Accept": "application/json",
     "Content-Type": "application/json",
-    "Origin": "https://clientes.raptorcx.com",
-    "Referer": "https://clientes.raptorcx.com/",
+    "Origin": SITIO,
+    "Referer": f"{SITIO}/",
     "User-Agent": "Mozilla/5.0",
     "X-Requested-With": "XMLHttpRequest",
 })
-if _secreto("RAPTOR_COOKIE"):
-    sesion.headers["Cookie"] = _secreto("RAPTOR_COOKIE")
-if _secreto("RAPTOR_XSRF"):
-    sesion.headers["X-XSRF-TOKEN"] = _secreto("RAPTOR_XSRF")
-if _secreto("RAPTOR_CSRF"):
-    sesion.headers["X-CSRF-TOKEN"] = _secreto("RAPTOR_CSRF")
-if _secreto("RAPTOR_TOKEN"):
-    sesion.headers["Authorization"] = "Bearer " + _secreto("RAPTOR_TOKEN")
- 
- 
+
+
+def _poner_tokens(html):
+    """Copia a los headers los tokens de la página, como hace el navegador."""
+    csrf = re.search(r'name=["\']csrf-token["\'][^>]*content=["\']([^"\']+)', html)
+    if csrf:
+        sesion.headers["X-CSRF-TOKEN"] = csrf.group(1)
+    # La cookie XSRF-TOKEN viene codificada (%3D); el header la lleva decodificada (=).
+    sesion.headers["X-XSRF-TOKEN"] = unquote(sesion.cookies.get("XSRF-TOKEN", ""))
+
+
+def iniciar_sesion():
+    usuario, clave = _secreto("RAPTOR_USUARIO"), _secreto("RAPTOR_CLAVE")
+    if not usuario or not clave:
+        raise PermissionError("Faltan RAPTOR_USUARIO y RAPTOR_CLAVE en el .env o en los Secrets de Colab.")
+
+    _poner_tokens(sesion.get(URL_LOGIN, timeout=60).text)
+    r = sesion.post(URL_LOGIN, json={"username": usuario, "password": clave, "remember": False},
+                    headers={"Referer": URL_LOGIN}, timeout=60, allow_redirects=False)
+    if r.status_code != 200:
+        raise PermissionError(f"RaptorCX rechazó el inicio de sesión ({r.status_code}). "
+                              "Revisa RAPTOR_USUARIO y RAPTOR_CLAVE.")
+
+    # Esta página entrega la cookie laravel_token y los tokens nuevos que pide la API.
+    pagina = sesion.get(URL_PAGINA, timeout=60)
+    pagina.raise_for_status()
+    _poner_tokens(pagina.text)
+    sesion.headers["Referer"] = URL_PAGINA
+    print("Sesión iniciada en RaptorCX.")
+
+
 def _revisar(r, paso):
     """Muestra un mensaje claro si la petición falla."""
     if r.status_code in (401, 403, 419):
         raise PermissionError(
-            f"{paso}: la sesión venció o no tiene permiso ({r.status_code}). "
-            "Actualiza RAPTOR_COOKIE / RAPTOR_XSRF / RAPTOR_TOKEN en el .env o en los Secrets de Colab."
+            f"{paso}: RaptorCX no autorizó la petición ({r.status_code}). "
+            "Revisa RAPTOR_USUARIO y RAPTOR_CLAVE, y que ese usuario tenga permiso para el reporte."
         )
     r.raise_for_status()
     try:
@@ -76,7 +96,7 @@ def _revisar(r, paso):
         # Una sesión vencida suele redirigir al login: responde 200 con HTML en vez de JSON.
         raise PermissionError(
             f"{paso}: la respuesta no es JSON (tipo: {r.headers.get('Content-Type', 'sin dato')}). "
-            "Lo más probable es que la sesión venció: actualiza las credenciales."
+            "Lo más probable es que la sesión venció: vuelve a ejecutar el script."
         ) from None
  
  
@@ -162,6 +182,7 @@ def descargar_csv(link):
  
 # %% PASO 5 - Ejecutar todo
 def reporte_rator(fecha_inicio, fecha_fin, centros=CENTROS_COSTO):
+    iniciar_sesion()
     ignorar_id = generar_reporte(fecha_inicio, fecha_fin, centros)
     link = esperar_reporte(fecha_inicio, fecha_fin, ignorar_id=ignorar_id)
     return descargar_csv(link)
