@@ -16,31 +16,20 @@ CENTROS_COSTO = {38: "signostech_q"}
  
 # --- Autenticación -----------------------------------------------------------
 # El script inicia sesión solo en cada corrida: no hay que copiar cookies ni tokens.
-# NO escribas el usuario ni la contraseña aquí. En Colab: ícono de la llave (Secrets).
-# En Visual Studio Code: archivo .env en la misma carpeta de este script (ya está en
-# .gitignore), con líneas así (sin comillas):
-#   RAPTOR_USUARIO=usuario_de_raptorcx
-#   RAPTOR_CLAVE=contraseña_de_raptorcx
+# NO escribas el usuario ni la contraseña aquí: van en la sección "Raptor" de config.json
+# (no está en git), con las claves "usuario" y "clave".
+import json
 import os
 import re
 from urllib.parse import unquote
-try:
-    from dotenv import load_dotenv          # pip install python-dotenv
-    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
-except ImportError:
-    print("Aviso: falta python-dotenv, no se leyó el archivo .env (pip install python-dotenv).")
 
-def _secreto(nombre):
-    # 1) Variables del archivo .env o del sistema (Visual Studio Code)
-    valor = os.environ.get(nombre)
-    if valor:
-        return valor.strip()
-    # 2) Secrets de Google Colab
-    try:
-        from google.colab import userdata
-        return userdata.get(nombre)
-    except Exception:
-        return None
+
+def _credenciales():
+    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+    with open(ruta, encoding="utf-8") as archivo:
+        raptor = json.load(archivo).get("Raptor") or {}
+    return raptor.get("usuario"), raptor.get("clave")
+
  
 sesion = requests.Session()
 sesion.headers.update({
@@ -63,16 +52,16 @@ def _poner_tokens(html):
 
 
 def iniciar_sesion():
-    usuario, clave = _secreto("RAPTOR_USUARIO"), _secreto("RAPTOR_CLAVE")
+    usuario, clave = _credenciales()
     if not usuario or not clave:
-        raise PermissionError("Faltan RAPTOR_USUARIO y RAPTOR_CLAVE en el .env o en los Secrets de Colab.")
+        raise PermissionError('Faltan "usuario" y "clave" en la sección "Raptor" de config.json.')
 
     _poner_tokens(sesion.get(URL_LOGIN, timeout=60).text)
     r = sesion.post(URL_LOGIN, json={"username": usuario, "password": clave, "remember": False},
                     headers={"Referer": URL_LOGIN}, timeout=60, allow_redirects=False)
     if r.status_code != 200:
         raise PermissionError(f"RaptorCX rechazó el inicio de sesión ({r.status_code}). "
-                              "Revisa RAPTOR_USUARIO y RAPTOR_CLAVE.")
+                              'Revisa la sección "Raptor" de config.json.')
 
     # Esta página entrega la cookie laravel_token y los tokens nuevos que pide la API.
     pagina = sesion.get(URL_PAGINA, timeout=60)
@@ -87,7 +76,7 @@ def _revisar(r, paso):
     if r.status_code in (401, 403, 419):
         raise PermissionError(
             f"{paso}: RaptorCX no autorizó la petición ({r.status_code}). "
-            "Revisa RAPTOR_USUARIO y RAPTOR_CLAVE, y que ese usuario tenga permiso para el reporte."
+            'Revisa la sección "Raptor" de config.json y que ese usuario tenga permiso para el reporte.'
         )
     r.raise_for_status()
     try:
@@ -171,10 +160,14 @@ def buscar_link_csv(obj):
  
  
 # %% PASO 4 - Descargar el CSV y cargarlo en pandas
-def descargar_csv(link):
+def descargar_csv(link, ruta):
     # El link de S3 ya trae su propia firma temporal: se descarga SIN la sesión de RaptorCX.
     r = requests.get(link, timeout=900)
     r.raise_for_status()
+    # Se guarda el archivo tal como llega, para no cambiar ni perder ningún dato.
+    with open(ruta, "wb") as archivo:
+        archivo.write(r.content)
+    print(f"Guardado en {ruta}")
     df = pd.read_csv(io.BytesIO(r.content), dtype=str, encoding="utf-8-sig")
     print(f"Descargadas {len(df):,} filas y {df.shape[1]} columnas.")
     return df
@@ -185,12 +178,14 @@ def reporte_rator(fecha_inicio, fecha_fin, centros=CENTROS_COSTO):
     iniciar_sesion()
     ignorar_id = generar_reporte(fecha_inicio, fecha_fin, centros)
     link = esperar_reporte(fecha_inicio, fecha_fin, ignorar_id=ignorar_id)
-    return descargar_csv(link)
+    # En Descargas, fuera del repo: trae teléfonos y textos.
+    ruta = os.path.join(os.path.expanduser("~"), "Downloads", f"Raptor_{fecha_inicio}_a_{fecha_fin}.csv")
+    return descargar_csv(link, ruta)
  
  
 if __name__ == "__main__":
-    df = reporte_rator("2026-10-01", "2026-10-29")
-    print(df.head())
+    df = reporte_rator("2026-11-01", "2026-11-04")
+    print(f"{len(df):,} filas")     # sin mostrar filas: traen teléfonos y textos
  
     # Opcional: guardar en Drive
     # df.to_csv("/content/drive/MyDrive/rator_oct.csv", index=False)

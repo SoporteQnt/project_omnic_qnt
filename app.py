@@ -8534,6 +8534,70 @@ scheduler.add_job(
 )
 
 
+# ========== SMS DE COCOM + RAPTOR EN UNA TABLA (Temporal.Omnic_SMS) ==========
+# Copia de Mensajeria_SMS los días que aún no estén (copia de partición: no cuesta lectura y no
+# borra nada; los SMS de Raptor del mismo día se quedan). El Colab sube el día anterior en la
+# mañana sin hora fija, por eso se revisa cada hora; si no hay día nuevo no hace nada.
+
+def sms_omnic_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import sms_omnic as _so
+    try:
+        r = _so.copiar(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date())
+        for aviso in r["avisos"]:
+            logger.warning(f"📨 Omnic_SMS: {aviso}")
+        if r["copiados"]:
+            log_task(f"📨 Omnic_SMS: copiados de Mensajeria_SMS {len(r['copiados'])} día(s) "
+                     f"{r['copiados']} en {r['segundos']} s")
+    except _so.Ocupado as e:
+        logger.info(f"📨 Omnic_SMS: {e}")
+    except Exception as e:
+        logger.exception(f"📨 Omnic_SMS: no se pudo copiar de Mensajeria_SMS: {e}")
+
+
+scheduler.add_job(
+    sms_omnic_programado,
+    trigger=CronTrigger(hour="7-21", minute=20, timezone=COLOMBIA_TZ),
+    id="sms_omnic_diario",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+
+
+# Raptor: cada 3 horas baja su informe (últimos 2 días) y agrega a Omnic_SMS solo los SMS que no
+# estén ya (llave: teléfono + Communication_Start_Date + Communication_Name). No borra nada.
+
+def sms_raptor_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import sms_raptor as _sr
+    try:
+        r = _sr.correr(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date())
+        for aviso in r.get("avisos", []):
+            logger.warning(f"📨 Raptor → Omnic_SMS: {aviso}")
+        if r.get("nuevos"):
+            log_task(f"📨 Raptor → Omnic_SMS: {r['nuevos']:,} SMS nuevos {r.get('nuevos_por_dia')} "
+                     f"({r['ya_estaban']:,} ya estaban) en {r['segundos']} s".replace(",", "."))
+    except Exception as e:
+        logger.exception(f"📨 Raptor → Omnic_SMS: no se pudo cargar: {e}")
+
+
+scheduler.add_job(
+    sms_raptor_programado,
+    trigger=CronTrigger(hour="7-22/3", minute=40, timezone=COLOMBIA_TZ),
+    id="sms_raptor_cada_3h",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+
+
 # ========== SEGUIMIENTO DE TAREAS (Performance) ==========
 # Bases cargadas (TareaSeguimiento en app.db) medidas en BigQuery desde la
 # hora de carga: gestionados, efectivos, acuerdos, % contactabilidad y %

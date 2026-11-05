@@ -8,6 +8,10 @@
     "log_retention_hours": 1,
     "updated_at": "2026-05-20T13:40:56.371826"
   },
+  "Raptor": {
+    "usuario": "",
+    "clave": ""
+  },
   "bigquery": {
     "project_id": "capable-arbor-209819",
     "dataset_id": "Temporal",
