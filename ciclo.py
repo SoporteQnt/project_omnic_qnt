@@ -17,8 +17,10 @@ Grupos: DIGITAL, RBK, MANTENIMIENTO, JURIDICO y RECAUDO como grupo; los externos
 de informe_marcador.operacion) uno por operador. OTROS no se propone.
 
 Propuestas por grupo (proponer): el predictivo SIEMPRE tiene trabajo (el call siempre tiene que
-trabajar): se arma en el orden Venta → Sin contacto → Recuperación → Perdidos → Localización
-hasta el ideal de 2.000–3.000 (tope 3.000; con menos de 1.500 igual se propone con aviso).
+trabajar). Desde 05/11/2026 va en una tarea por etapa principal, en el orden Venta → Sin contacto →
+Perdidos → Localización, hasta 3.000 entre todas; si la principal no llega a 1.500 se completa con la
+etapa anterior del flujo (_tareas_pred). Recaudo y Recuperación nunca se combinan con otras etapas.
+Los nombres que se ven están en ETAPAS (p. ej. venta = «Contactados sin acuerdo»).
 Además, sin predictivo: calentar (SMS), Perdidos y Localización por audio (campañas de hasta
 10.000; ~9,7 % de positivos alimentan el predictivo) y Recaudo por SMS (20.000–30.000).
 Tamaños validados con las campañas de 2026 (ver .claude/agents/estratega.md).
@@ -75,11 +77,45 @@ TABLA_ROBOT = f"{P}.Operacion_Analitica.Embudos_Robot_Advanced"
 TABLA_GESTIONES = f"{P}.MySql.qnt_GestionOportunidad"
 TABLA_TEL_ESTADO = te.tabla_lectura()
 
-ETAPAS = {  # id → nombre corto (orden del recorrido)
-    "localizacion": "Localización", "perdidos": "Perdidos", "sin_contacto": "Sin contacto",
-    "venta": "Venta", "recaudo": "Recaudo", "recuperacion": "Recuperación",
+ETAPAS = {  # id → nombre que se ve (orden del recorrido). Nombres claros desde 05/11/2026 (jcdelgadillo:
+    # «si alguien no estuvo en la creación de Omnic no va a entender»); los ids no cambian.
+    "localizacion": "Nunca contactados", "perdidos": "Sin contacto hace más de 6 meses",
+    "sin_contacto": "Localizados sin contacto este mes", "venta": "Contactados sin acuerdo",
+    "recaudo": "Acuerdo vigente sin pago", "recuperacion": "Acuerdo caído",
 }
-ORDEN_PRED = ("venta", "sin_contacto", "recuperacion", "perdidos", "localizacion")
+# Quiénes son (se muestra en la página y en la descripción de cada tarea).
+ETAPA_DETALLE = {
+    "localizacion": "nunca hemos hablado con ellos (no localizados)",
+    "perdidos": "los contactamos alguna vez, pero el último contacto fue hace más de 6 meses",
+    "sin_contacto": "los contactamos en los últimos 6 meses, pero este mes todavía no",
+    "venta": "contacto efectivo este mes (sin página web, Facebook ni Instagram) o respondieron a un SMS, IVR o robot "
+             "este mes, y no tienen acuerdo ni pago este mes",
+    "recaudo": "tienen un acuerdo vigente, pendiente de aprobación o generado y no han pagado este mes",
+    "recuperacion": "su último acuerdo se anuló por no pagar (anulado por vencimiento)",
+}
+NOMBRE_CALENTAR = "Contactados que no quieren pagar"
+DETALLE_CALENTAR = "contactados este mes que dijeron Renuente o No interesado: solo SMS o audio, nunca predictivo"
+# Nombres que se guardaron en la columna Etapa de Omnic_Ciclo_Clientes hasta el 05/11/2026: las lecturas
+# de esa columna aceptan los dos (ETAPA_DE_NOMBRE, nombres_etapa).
+ETAPAS_ANTES = {"localizacion": "Localización", "perdidos": "Perdidos", "sin_contacto": "Sin contacto",
+                "venta": "Venta", "recaudo": "Recaudo", "recuperacion": "Recuperación"}
+ETAPA_DE_NOMBRE = {**{v: k for k, v in ETAPAS_ANTES.items()}, **{v: k for k, v in ETAPAS.items()}}
+
+
+def nombres_etapa(*ids) -> list:
+    """Nombres guardados (nuevo y anterior) de esas etapas, para filtrar la columna Etapa en SQL."""
+    return [n for e in ids for n in (ETAPAS[e], ETAPAS_ANTES[e])]
+
+
+# Predictivo del grupo (jcdelgadillo 05/11/2026): cada tarea tiene UNA etapa principal («si la estrategia
+# es contacto mandamos únicamente los que entran en contacto»); si la principal no llega a PRED_MIN se
+# completa con la etapa anterior del flujo de QNT (una tarea alimenta la otra: si no llego a 1.500 en
+# venta es porque me falta contacto). Orden = del final del flujo hacia atrás: Venta ← Localizado sin
+# contacto ← Perdido (re contacto) ← No localizado (localización). Ver _tareas_pred. Recaudo y
+# Recuperación nunca entran aquí: son clientes con contacto y acuerdo, y llamarlos junto con otros
+# puede ser contraproducente.
+ORDEN_PRED = ("venta", "sin_contacto", "perdidos", "localizacion")
+SOLAS = ("recaudo", "recuperacion")   # etapas que nunca se combinan con otras en una tarea
 # Etapas donde el modelo de contacto (modelo_contacto.py, primer contacto del mes) escoge quién entra
 # a la base: su cliente aún no contestó en el mes. Venta, Recaudo y Recuperación siguen con su orden
 # (buscan el acuerdo o el pago, no el primer contacto).
@@ -151,15 +187,16 @@ DOBLE_VIA_CAMPANA = 1500     # IVR doble vía: hasta 1.500 por campaña (máximo
 # nunca se cruzan: un cliente recibe una sola el mismo día.
 CANALES = ("Predictivo", "Audio", "Doble vía", "SMS")
 JOURNEY = {
-    "venta": {"Predictivo": "AM y PM, primero que todo", "Audio": "lo que el predictivo no alcanza",
-              "SMS": "solo Renuente / No interesado (calentar, nunca predictivo)"},
-    "sin_contacto": {"Predictivo": "después de Venta", "Audio": "lo que el predictivo no alcanza", "SMS": "toda la etapa"},
-    "perdidos": {"Predictivo": "de relleno", "Audio": "hasta 30.000 al día", "SMS": "toda la etapa"},
-    "localizacion": {"Predictivo": "final: clientes con un teléfono que contestó, a ese teléfono (y de relleno)",
+    "venta": {"Predictivo": "AM y PM, primero que todo (su propia tarea)", "Audio": "lo que el predictivo no alcanza",
+              "SMS": "solo los que no quieren pagar (Renuente / No interesado, nunca predictivo)"},
+    "sin_contacto": {"Predictivo": "su propia tarea, con el cupo que dejan los contactados sin acuerdo",
+                     "Audio": "lo que el predictivo no alcanza", "SMS": "toda la etapa"},
+    "perdidos": {"Predictivo": "su propia tarea si queda cupo en el predictivo", "Audio": "hasta 30.000 al día", "SMS": "toda la etapa"},
+    "localizacion": {"Predictivo": "final: clientes con un teléfono que contestó, a ese teléfono (y su propia tarea si queda cupo)",
                      "Audio": "IVR mudo de barrido: un teléfono por registro, el siguiente sin probar de la familia"},
-    "recaudo": {"Predictivo": "tarea aparte si hay 1.500 o más (compite con Venta por el brazo)",
+    "recaudo": {"Predictivo": "tarea aparte si hay 1.500 o más, nunca junto con otras etapas",
                 "Doble vía": "recordatorio de cuota; marca 1 → asesor de la operación", "SMS": "toda la etapa"},
-    "recuperacion": {"Predictivo": "tarea aparte si hay 1.500 o más; si no, de relleno",
+    "recuperacion": {"Predictivo": "tarea aparte si hay 1.500 o más, nunca junto con otras etapas",
                      "Audio": "lo que el predictivo no alcanza", "SMS": "toda la etapa"},
 }
 NO_VA = {   # lo que se decidió que NO va, con el motivo (se muestra en la página)
@@ -202,25 +239,31 @@ ORIGEN_TEL = {"lc": "Contestó (historia)", "bar": "Barrido (sin probar)", "h1":
 WEB = ("PAGINA WEB", "FACEBOOK", "INSTAGRAM")
 ESTADOS_ACTIVO = ("VIGENTE", "PENDIENTE APROBACION", "GENERADO")
 
+# Orden en que entran los clientes de cada tarea, en palabras (va en la descripción de la tarea).
+_ORDEN_VENTA = ("primero los que empezaron el mes sin localizar o perdidos y ya contestaron, luego los de "
+                "«Otras prioridades», luego los que respondieron a SMS, IVR o robot, luego el contacto más reciente")
+_ORDEN_SIN_CONTACTO = "primero los que dijeron tener voluntad de pago, luego los contactados el mes pasado, luego los anteriores"
+_ORDEN_PERDIDOS = "primero los que se perdieron hace poco (último contacto hace 7 a 9 meses), luego por intensidad del teléfono 1"
 ESTRATEGIA = {
-    "venta": "Recién localizados → Otras prioridades → Positivos del mes",
-    "calentar": "Renuente / No interesado (calentar)",
-    "sin_contacto": "Voluntad de pago → contactados M-1",
-    "perdidos": "Perdidos más recientes (7–9 meses) → intensidad",
-    "localizacion": "IVR mudo de barrido: el siguiente teléfono sin probar de cada cliente (saldo > 4 M primero)",
-    "localizacion_final": "Contestó un teléfono: el que contestó más reciente primero, marcando a ese teléfono",
-    "recuperacion": "Caídos más recientes",
-    "recaudo": "Seguimiento de acuerdo · cuota del mes",
-    "venta_audio": "Venta que el predictivo no alcanza (mismo orden de la etapa)",
-    "sin_contacto_audio": "Sin contacto que el predictivo no alcanza: voluntad de pago → contactados M-1",
-    "sin_contacto_sms": "Sin contacto este mes: voluntad de pago → contactados M-1",
-    "perdidos_sms": "Perdidos más recientes (7–9 meses) → intensidad",
-    "recaudo_doble": "Recordatorio de cuota: marca 1 y pasa al asesor de la operación",
-    "recaudo_pred": "Acuerdo activo sin pago este mes: contacto más reciente primero",
-    "recuperacion_audio": "Caídos que el predictivo no alcanza",
-    "recuperacion_sms": "Caídos más recientes",
-    "pos_manana": "Escucharon o marcaron 1 en un audio de hoy",
-    "nc_manana": "Sin contacto en el predictivo de la mañana: otra hora",
+    "venta": _ORDEN_VENTA,
+    "calentar": "solo SMS para calentar, hasta acumular impactos; nunca predictivo",
+    "sin_contacto": _ORDEN_SIN_CONTACTO,
+    "perdidos": _ORDEN_PERDIDOS,
+    "localizacion": ("IVR mudo de barrido: a cada cliente se le marca el siguiente teléfono que no se ha probado "
+                     "(primero saldo mayor a 4 millones)"),
+    "localizacion_final": "un teléfono suyo ya contestó (IVR o predictivo): se marca a ese teléfono, el más reciente primero",
+    "recuperacion": "los acuerdos caídos más recientes primero",
+    "recaudo": "seguimiento del acuerdo: cuota del mes",
+    "venta_audio": "los que el predictivo no alcanza, en el mismo orden: " + _ORDEN_VENTA,
+    "sin_contacto_audio": "los que el predictivo no alcanza: " + _ORDEN_SIN_CONTACTO,
+    "sin_contacto_sms": _ORDEN_SIN_CONTACTO,
+    "perdidos_sms": _ORDEN_PERDIDOS,
+    "recaudo_doble": "recordatorio de cuota: si marca 1 pasa al asesor de la operación",
+    "recaudo_pred": "acuerdo activo sin pago este mes: el contacto más reciente primero",
+    "recuperacion_audio": "los acuerdos caídos que el predictivo no alcanza",
+    "recuperacion_sms": "los acuerdos caídos más recientes primero",
+    "pos_manana": "escucharon o marcaron 1 en un audio de hoy y todavía no hablan con un asesor",
+    "nc_manana": "estaban en el predictivo de la mañana y no contestaron: otra hora (y otro teléfono si tiene)",
 }
 
 
@@ -490,7 +533,7 @@ def _orden_archivo(a: str) -> tuple:
 
 def _conteo(filas: list, col: str = "n", sin_pos: bool = False) -> tuple:
     """({(archivo, clave): clientes libres (columna col)}, {(archivo, clave): {n, cel, uc, t1…}},
-    {archivo: positivos de hoy}) con clave = etapa o 'calentar'. sin_pos = los positivos de hoy
+    {(archivo, etapa): positivos de hoy}) con clave = etapa o 'calentar'. sin_pos = los positivos de hoy
     no se cuentan en su etapa (la tarde los toma en su propio bloque)."""
     n, tel, pos = {}, {}, {}
     for f in filas:
@@ -504,7 +547,7 @@ def _conteo(filas: list, col: str = "n", sin_pos: bool = False) -> tuple:
         for c in ("cel", *ORDEN_TEL):
             d[c] = d.get(c, 0) + int(f.get(f"n_{c}") or 0)
         if f.get("pos_manana") and not f["calentar"] and f["etapa"] in ORDEN_PRED:
-            pos[f["archivo"]] = pos.get(f["archivo"], 0) + k
+            pos[(f["archivo"], f["etapa"])] = pos.get((f["archivo"], f["etapa"]), 0) + k
     return n, tel, pos
 
 
@@ -521,17 +564,78 @@ def _disponibles(tel: dict, archivo: str, toma: dict, canal: str) -> dict:
     return out
 
 
-def _llenar(resto: dict, orden, tope: int = PRED_MAX) -> tuple:
-    """Toma de 'resto' en ese orden hasta el tope (por defecto el ideal de 3.000) → ({bloque: toma}, total)."""
-    toma, total = {}, 0
-    for e in orden:
-        if total >= tope or not resto.get(e):
+def _tareas_pred(disp: dict, tope: int, bloques=()) -> list:
+    """Predictivos de un grupo para una franja: [(toma, etapas)] en ORDEN_PRED, gastando de 'disp'
+    hasta 'tope' clientes. disp = {etapa: n} y, si hay bloques (la tarde: positivos y no contactados
+    de la mañana), {(bloque, etapa): n}, que entran antes que la fila de su etapa. Cada tarea arranca
+    con una etapa principal; si al agotarla no llega a PRED_MIN se completa con la siguiente de
+    ORDEN_PRED (la etapa anterior del flujo) hasta el tope. Una tarea nueva solo se abre si queda
+    cupo para PRED_MIN; la primera va siempre (el call siempre tiene que trabajar)."""
+    total_e = lambda e: disp.get(e, 0) + sum(disp.get((b, e), 0) for b in bloques)
+    etapas = [e for e in ORDEN_PRED if total_e(e) > 0]
+    tareas, queda, i = [], tope, 0
+    while i < len(etapas) and queda > 0 and (not tareas or queda >= PRED_MIN):
+        toma, suyas, n = {}, [], 0
+        while i < len(etapas) and n < queda:
+            e = etapas[i]
+            suyas.append(e)
+            for clave, k in [((b, e), b) for b in bloques] + [(e, e)]:
+                t = min(disp.get(clave, 0), queda - n)
+                if t > 0:
+                    toma[k] = toma.get(k, 0) + t
+                    disp[clave] -= t
+                    n += t
+            if total_e(e) <= 0:
+                i += 1
+            if n >= PRED_MIN:
+                break   # la principal (o lo que ya se completó) llega al mínimo: la tarea va así
+        if not n:
+            break
+        orden = [b for b in bloques if toma.get(b)] + suyas
+        tareas.append(({k: toma.get(k, 0) for k in orden}, suyas))
+        queda -= n
+    return tareas
+
+
+def _nota_completa(etapas: list) -> str:
+    if len(etapas) < 2:
+        return ""
+    return (f"{ETAPAS[etapas[0]]} no llega a {nf_entero(PRED_MIN)}: se completa con "
+            + ", ".join(ETAPAS[e].lower() for e in etapas[1:]) + " (la etapa anterior del flujo).")
+
+
+def describir(p: dict) -> list:
+    """Descripción de una tarea en palabras: [{n, nombre, quienes, orden}] por cada parte de la base
+    (etapa o bloque de la mañana), con cuántos clientes van y de dónde vienen."""
+    tipo = str(p.get("tipo") or "")
+    toma = {k: int(v or 0) for k, v in (p.get("toma") or {}).items()}
+    etapas = [e for e in (p.get("etapas") or []) if e]
+    manual = tipo.startswith("manual")
+    if not toma:   # Nueva tarea o una aprobada sin el detalle por etapa
+        toma = {e: (int(p.get("registros") or 0) if len(etapas) == 1 else None) for e in etapas}
+    calentar = tipo == "calentar" or p.get("estr") == "calentar"
+    out = []
+    for k, n in toma.items():
+        if n == 0:
             continue
-        t = min(resto[e], tope - total)
-        toma[e] = t
-        total += t
-        resto[e] -= t
-    return toma, total
+        if k in BLOQUES:
+            nombre, quienes = BLOQUES[k], ""
+        elif calentar and k == "venta":
+            nombre, quienes = NOMBRE_CALENTAR, DETALLE_CALENTAR
+        elif k == TODAS:
+            nombre, quienes = NOMBRE_TODAS, "clientes de cualquier etapa sin acuerdo (no incluye acuerdo vigente ni caído)"
+        else:
+            nombre, quienes = ETAPAS.get(k, k), ETAPA_DETALLE.get(k, "")
+        if manual:
+            orden = p.get("estrategia") or ""
+        elif k in BLOQUES or tipo.startswith(("pred", "tarde")):
+            orden = ESTRATEGIA.get(k, "")
+        else:
+            orden = ESTRATEGIA.get(tipo, ESTRATEGIA.get(k, ""))
+        out.append({"n": n, "nombre": nombre, "quienes": quienes, "orden": orden})
+    for extra in p.get("extra_estr") or []:
+        out.append({"n": None, "nombre": "", "quienes": "", "orden": extra})
+    return out
 
 
 def cupos_por_valor(curvas: dict, fijos: dict, disponibles: dict, capacidad: dict, total: int = None) -> dict:
@@ -605,7 +709,9 @@ def _propuesta(fecha: date, archivo, grupo, tipo, toma: dict, canal, registros, 
             "canal": canal, "registros": int(registros), "disponible": int(disponible),
             "toma": {e: int(t) for e, t in toma.items()},
             "estrategia": " + ".join(ESTRATEGIA[e] for e in etapas) if pred else ESTRATEGIA[tipo],
-            "nota": nota, "telefonos": _disponibles(tel, archivo, toma, canal)}
+            "nota": nota, "telefonos": _disponibles(tel, archivo, toma, canal),
+            # etapas reales de la tarea: los bloques de la mañana solo toman clientes de estas
+            "solo": "|".join(e for e in etapas if e not in BLOQUES) if pred else ""}
 
 
 def _nota_minimo(total: int) -> str:
@@ -637,31 +743,38 @@ def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> l
     for a in archivos:
         def nueva(*args, **kw):
             props.append(_propuesta(envio, a, grupo_de[a], *args, tel=tel, **kw))
-        resto = {e: n.get((a, e), 0) for e in (*ORDEN_PRED, "recaudo", "calentar")}
-        # Predictivo de la mañana: siempre, tantas tareas como la capacidad del grupo.
+        resto = {e: n.get((a, e), 0) for e in (*ORDEN_PRED, "recaudo", "recuperacion", "calentar")}
+        # Predictivo de la mañana: siempre, tantas vueltas como la capacidad del grupo; en cada una, una
+        # tarea por etapa principal (completada con la etapa anterior si no llega a 1.500, _tareas_pred).
         for k in range(max(1, int(ajustes.get("capacidad_pred") or 1))):
             tope = cupos.get(a, PRED_MAX) if k == 0 else PRED_MAX
-            toma, total = _llenar(resto, ORDEN_PRED, tope)
-            if not toma:
+            tareas = _tareas_pred(resto, tope)
+            if not tareas:
                 break
-            nota = _nota_minimo(total)
-            if k == 0 and a in cupos:
-                pu = valor_ultimo(valor["curvas"].get(a), fijos[a], total)
-                nota = " ".join(x for x in (nota, f"Base de {nf_entero(total)} por lo que rinde (de {nf_entero(CUPO_MIN)} a "
-                                                  f"{nf_entero(CUPO_MAX)}): el último cliente espera "
-                                                  f"{str(round(1000 * pu, 1)).replace('.', ',')} contactos por 1.000.") if x)
-            nueva(f"pred{k + 1}", toma, "Predictivo", total, total, nota=nota)
-            if k == 0 and a in cupos:
-                props[-1]["cupo_valor"] = int(tope)
-            _con_pruebas(props[-1], tablero, ajustes)
+            dia_total = sum(sum(t.values()) for t, _ in tareas)
+            for j, (toma, suyas) in enumerate(tareas):
+                total = sum(toma.values())
+                nota = " ".join(x for x in (_nota_completa(suyas), _nota_minimo(dia_total) if j == 0 else "") if x)
+                if k == 0 and j == 0 and a in cupos:
+                    pu = valor_ultimo(valor["curvas"].get(a), fijos[a], dia_total)
+                    nota = " ".join(x for x in (nota, f"Predictivo de {nf_entero(dia_total)} por lo que rinde (de {nf_entero(CUPO_MIN)} a "
+                                                      f"{nf_entero(CUPO_MAX)}): el último cliente espera "
+                                                      f"{str(round(1000 * pu, 1)).replace('.', ',')} contactos por 1.000.") if x)
+                nueva(f"pred{k + 1}_{suyas[0]}", toma, "Predictivo", total, total, nota=nota)
+                if k == 0 and j == 0 and a in cupos:
+                    props[-1]["cupo_valor"] = int(tope)
+                _con_pruebas(props[-1], tablero, ajustes)
         # Tarde: plan con lo que sigue en la fila (sin gastarlo: el audio de hoy usa los mismos).
-        fila = dict(resto)
+        fila = {e: resto[e] for e in ORDEN_PRED}
         for k in range(int(ajustes.get("capacidad_tarde") or 0)):
-            toma, total = _llenar(fila, ORDEN_PRED)
-            nueva(f"tarde{k + 1}", {"pos_manana": 0, "nc_manana": 0, **toma}, "Predictivo", total, total,
-                  nota=f"Se arma el {dia} desde las 11:30 con los positivos y los no contactados de la mañana; "
-                       f"después sigue la fila (hoy ≈ {total:,}).".replace(",", "."),
-                  franja="PM", aprobable=False)
+            for toma, suyas in _tareas_pred(fila, PRED_MAX):
+                total = sum(toma.values())
+                nueva(f"tarde{k + 1}_{suyas[0]}", toma, "Predictivo", total, total,
+                      nota=" ".join(x for x in (_nota_completa(suyas),
+                                                f"Se arma el {dia} desde las 11:30: primero los positivos y los no contactados "
+                                                f"de la mañana de estas etapas, después sigue la fila (hoy ≈ {total:,}).".replace(",", "."))
+                                    if x),
+                      franja="PM", aprobable=False)
         # Llamadas que no son el predictivo del grupo (JOURNEY), con lo que el predictivo dejó.
         # Recaudo y Recuperación: su propio predictivo primero (tarea aparte), luego lo demás.
         if JOURNEY["recaudo"].get("Doble vía") and resto["recaudo"]:
@@ -710,22 +823,30 @@ def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> l
 
 
 def proponer_tarde(filas: list, hoy: date, ajustes: dict, nc: dict = None, tablero: dict = None) -> list:
-    """Predictivo de la TARDE de hoy por archivo: positivos de audio de hoy sin contacto hoy →
-    no contactados del predictivo de la mañana (nc = {archivo: n}) → sigue la fila (libres hoy)."""
+    """Predictivo de la TARDE de hoy por archivo, con la misma regla de la mañana (_tareas_pred: una
+    etapa principal por tarea, completada con la anterior si no llega a 1.500). Dentro de cada etapa:
+    positivos de audio de hoy sin contacto hoy → no contactados del predictivo de la mañana
+    (nc = {(archivo, etapa): n}) → sigue la fila (libres hoy)."""
     nc = nc or {}
     n, tel, pos = _conteo(filas, "libre_hoy", sin_pos=True)
     archivos = sorted({f["archivo"] for f in filas}, key=_orden_archivo)
     grupo_de = {f["archivo"]: f["grupo"] for f in filas}
     props = []
     for a in archivos:
-        resto = {e: n.get((a, e), 0) for e in ORDEN_PRED}
-        resto.update(pos_manana=pos.get(a, 0), nc_manana=nc.get(a, 0))
+        disp = {e: n.get((a, e), 0) for e in ORDEN_PRED}
+        for e in ORDEN_PRED:
+            disp[("pos_manana", e)] = pos.get((a, e), 0)
+            disp[("nc_manana", e)] = nc.get((a, e), 0)
         for k in range(int(ajustes.get("capacidad_tarde") or 0)):
-            toma, total = _llenar(resto, ("pos_manana", "nc_manana", *ORDEN_PRED))
-            if not toma:
+            tareas = _tareas_pred(disp, PRED_MAX, bloques=("pos_manana", "nc_manana"))
+            if not tareas:
                 break
-            props.append(_con_pruebas(_propuesta(hoy, a, grupo_de[a], f"tarde{k + 1}", toma, "Predictivo", total, total,
-                                                 tel, nota=_nota_minimo(total), franja="PM"), tablero, ajustes, pruebas=False))
+            dia_total = sum(sum(t.values()) for t, _ in tareas)
+            for j, (toma, suyas) in enumerate(tareas):
+                total = sum(toma.values())
+                nota = " ".join(x for x in (_nota_completa(suyas), _nota_minimo(dia_total) if j == 0 else "") if x)
+                props.append(_con_pruebas(_propuesta(hoy, a, grupo_de[a], f"tarde{k + 1}_{suyas[0]}", toma, "Predictivo",
+                                                     total, total, tel, nota=nota, franja="PM"), tablero, ajustes, pruebas=False))
     return props
 
 
@@ -755,27 +876,38 @@ def priorizar(props: list, filas: list, ajustes: dict) -> list:
         fuentes = [(NOMBRES[e], n.get((a, e), 0)) for e in ("sin_contacto", "perdidos", "localizacion") if n.get((a, e))]
         alertas.append({
             "nivel": "crit" if dias < DIAS_VENTA_CRITICO else "warn", "archivo": a,
-            "titulo": f"{a}: Venta alcanza para {dias:.1f} día(s) de predictivo".replace(".", ","),
-            "texto": f"{clientes:,} clientes contactados este mes sin acuerdo. Para tener más base de Venta hay que "
+            "titulo": f"{a}: los contactados sin acuerdo alcanzan para {dias:.1f} día(s) de predictivo".replace(".", ","),
+            "texto": f"{clientes:,} clientes contactados este mes sin acuerdo. Para tener más hay que "
                      f"generar contacto: ".replace(",", ".")
-                     + (", ".join(f"{e} {k:,}".replace(",", ".") for e, k in fuentes) or "no queda base para contactar")
-                     + ". Prioriza el audio de Perdidos/Localización y el predictivo de Sin contacto."})
+                     + (", ".join(f"{e.lower()} {k:,}".replace(",", ".") for e, k in fuentes) or "no queda base para contactar")
+                     + f". Prioriza el audio de {ETAPAS['perdidos'].lower()} y {ETAPAS['localizacion'].lower()}, y el "
+                       f"predictivo de {ETAPAS['sin_contacto'].lower()}."})
+    # predictivo por grupo, día y franja: puede ir en varias tareas (una por etapa principal)
+    pred_dia = {}
+    for p in props:
+        if p["tipo"].startswith(("pred", "tarde")):
+            clave = (p["archivo"], p["fecha"], p["franja"])
+            pred_dia[clave] = pred_dia.get(clave, 0) + p["registros"]
+    avisado = set()
     for p in props:
         a, tipo = p["archivo"], p["tipo"]
         corta = venta.get(a, (0, 99))[1] < DIAS_VENTA_AVISO
         if tipo.startswith(("pred", "tarde")):
             p["prioridad"], p["por_que"] = 1, "El predictivo cuesta aunque no tenga base cargada."
-            if p.get("estado", "Por aprobar") == "Por aprobar" and p["registros"] < PRED_MIN:
+            clave = (a, p["fecha"], p["franja"])
+            total = pred_dia.get(clave, 0)
+            if p.get("estado", "Por aprobar") == "Por aprobar" and total < PRED_MIN and clave not in avisado:
+                avisado.add(clave)
                 alertas.append({"nivel": "warn", "archivo": a,
-                                "titulo": f"{a}: predictivo {p['franja']} con {p['registros']:,} clientes".replace(",", "."),
-                                "texto": "Menos de 1.500: el brazo queda con poca carga. Revisa si hay base en otra etapa "
-                                         "o junta el grupo con otro."})
+                                "titulo": f"{a}: predictivo {p['franja']} con {total:,} clientes".replace(",", "."),
+                                "texto": "Menos de 1.500: el brazo queda con poca carga y ya se completó con las etapas "
+                                         "anteriores del flujo. Revisa si conviene juntar el grupo con otro."})
         elif tipo == "localizacion_final":
             p["prioridad"], p["por_que"] = 1, "Un teléfono suyo ya contestó: el predictivo lo puede localizar."
         elif tipo == "venta_audio":
-            p["prioridad"], p["por_que"] = 1, "Venta que el predictivo no alcanza: sus positivos van al predictivo de la tarde."
+            p["prioridad"], p["por_que"] = 1, "Contactados sin acuerdo que el predictivo no alcanza: sus positivos van al predictivo de la tarde."
         elif tipo in ("perdidos", "localizacion", "sin_contacto_audio"):
-            p["prioridad"], p["por_que"] = ((1, "Genera contacto: la base de Venta de este grupo se está acabando.") if corta
+            p["prioridad"], p["por_que"] = ((1, "Genera contacto: los contactados sin acuerdo de este grupo se están acabando.") if corta
                                             else (2, "Sus positivos alimentan el predictivo de la tarde."))
         elif tipo == "manual":
             p["prioridad"] = 1 if p["canal"] == "Predictivo" else 2
@@ -786,7 +918,7 @@ def priorizar(props: list, filas: list, ajustes: dict) -> list:
         elif tipo.endswith("_sms"):
             p["prioridad"], p["por_que"] = 2, "SMS de la etapa (JOURNEY): acompaña a las llamadas del día."
         else:
-            p["prioridad"], p["por_que"] = 3, "Renuentes / no interesados: SMS para calentar, sin predictivo."
+            p["prioridad"], p["por_que"] = 3, "Contactados que no quieren pagar (Renuente / No interesado): SMS para calentar, sin predictivo."
     alertas.sort(key=lambda x: (x["nivel"] != "crit", _orden_archivo(x["archivo"])))
     return alertas
 
@@ -818,7 +950,7 @@ def journey(props: list, filas: list) -> dict:
                     motivo = "el audio y el SMS proponen hasta 30.000 por día"
                 elif e in ORDEN_PRED:
                     antes = ORDEN_PRED[:ORDEN_PRED.index(e)]
-                    motivo = ("solo entra al predictivo y se llenó antes con " + ", ".join(NOMBRES[x] for x in antes)
+                    motivo = ("solo entra al predictivo y el cupo del día se llenó antes con " + ", ".join(NOMBRES[x].lower() for x in antes)
                               if antes else "el predictivo llega hasta 3.000") + ": no tiene otro canal en las reglas"
             fila[e] = {"total": total, "tareas": tareas, "cubiertos": cubiertos, "llamada": llamada, "sms": sms,
                        "sin_tarea": sin, "motivo": motivo}
@@ -841,7 +973,7 @@ def resumen_etapas(filas: list) -> dict:
 # base (verdadero / falso), un rango de meses desde el último contacto ("mc", desde, hasta), "todos"
 # (toda la etapa, en el orden del ciclo) o "entidad" (las que se elijan). La misma condición se usa
 # en SQL (armar) y en la página (cuántos clientes libres deja cada una, con base_manual).
-_TODA = ("toda", "Toda la etapa", "Sin filtro, en el orden del ciclo (lo que más rindió en 2026 primero).", "todos")
+_TODA = ("toda", "Toda la etapa", "Sin filtro, en el orden de la etapa (lo que más rindió en 2026 primero).", "todos")
 _ENTIDAD = ("entidad", "Por entidad", "Una o varias entidades principales del cliente.", "entidad")
 BANCO = {
     "venta": [_TODA,
@@ -850,7 +982,7 @@ BANCO = {
               ("positivos", "Positivos del mes", "Respondió a SMS, IVR o robot este mes.", "pos"),
               ("voluntad", "Voluntad de pago", "Su mejor o su última gestión dice voluntad de pago.", "vol"),
               ("p1", "Nivel P1", "Nivel_p = P1.", "p1"),
-              ("calentar", "Renuente / No interesado (calentar)", "Nunca va a predictivo: SMS o audio.", "cal"),
+              ("calentar", NOMBRE_CALENTAR, "Dijeron Renuente o No interesado. Nunca va a predictivo: SMS o audio.", "cal"),
               _ENTIDAD],
     "sin_contacto": [_TODA,
                      ("voluntad", "Voluntad de pago", "Su mejor o su última gestión dice voluntad de pago.", "vol"),
@@ -859,9 +991,9 @@ BANCO = {
                        for k in range(1, 7)],
                      _ENTIDAD],
     "perdidos": [_TODA,
-                 ("perdido_reciente", "Perdidos recientes", "Último contacto hace 7 meses: entraron a perdido este mes.", ("mc", 7, 7)),
-                 ("perdido_3m", "Perdidos de los últimos 3 meses", "Último contacto hace 7 a 9 meses.", ("mc", 7, 9)),
-                 ("perdido_viejo", "Perdidos de hace más de 9 meses", "Último contacto hace 10 meses o más.", ("mc", 10, 13)),
+                 ("perdido_reciente", "Se perdieron este mes", "Último contacto hace 7 meses: pasaron los 6 meses este mes.", ("mc", 7, 7)),
+                 ("perdido_3m", "Último contacto hace 7 a 9 meses", "Se perdieron en los últimos 3 meses.", ("mc", 7, 9)),
+                 ("perdido_viejo", "Último contacto hace 10 meses o más", "Llevan más tiempo sin contacto.", ("mc", 10, 13)),
                  _ENTIDAD],
     "localizacion": [_TODA,
                      ("alto_saldo", "Saldo > 4 M y 3 o más productos", "Lo que más rindió en primer contacto en 2026.", "alto"),
@@ -893,7 +1025,7 @@ CAMBIO_TEL = ("recomendado", "historia")   # opciones que cambian de teléfono s
 # Los valores del filtro van como parámetros; el campo se valida contra el esquema.
 PROPIAS = {"filtro": ("Filtro propio del intradía", "Cualquier campo del intradía: números con =, >, <…; textos con sus valores."),
            "excel": ("Base propia (Excel)", "Sube un Excel o CSV con la columna Contacto__c.")}
-TODAS, NOMBRE_TODAS = "todas", "Todas las etapas"
+TODAS, NOMBRE_TODAS = "todas", "Todas las etapas sin acuerdo"   # sin Recaudo ni Recuperación (SOLAS)
 OPERADORES = {
     "numero": {"eq": "=", "ne": "≠", "gt": ">", "ge": "≥", "lt": "<", "le": "≤", "entre": "entre", "vacio": "vacío", "no_vacio": "con dato"},
     "fecha": {"eq": "=", "gt": "después del", "ge": "desde el", "lt": "antes del", "le": "hasta el", "entre": "entre",
@@ -907,7 +1039,7 @@ TIPO_CAMPO = {"INTEGER": "numero", "INT64": "numero", "FLOAT": "numero", "FLOAT6
               "BOOLEAN": "bool", "BOOL": "bool"}
 _SQL_OP = {"eq": "=", "ne": "!=", "gt": ">", "ge": ">=", "lt": "<", "le": "<="}
 MAX_CONDICIONES, MAX_VALORES, MAX_EXCEL = 10, 300, 300000
-ORDEN_TODAS = ("venta", "sin_contacto", "recuperacion", "recaudo", "perdidos", "localizacion")   # etapa «todas»: orden de la base
+ORDEN_TODAS = ("venta", "sin_contacto", "perdidos", "localizacion")   # etapa «todas»: orden de la base (nunca SOLAS)
 
 
 def campos_intradia(client) -> list:
@@ -1278,6 +1410,11 @@ def tarea_manual(d: dict, hoy: date, grupo_de: dict, clave: str, campos: list = 
                   else "Excel " + (" ".join(str(d.get("lista_nombre") or "").split())[:80] or "propio") if estr == "excel"
                   else banco[estr])
         combinadas.append({"etapa": etapa, "estr": estr, "ents": "|".join(ents), "nombre": nombre})
+    etapas_elegidas = {c["etapa"] for c in combinadas}
+    solas = etapas_elegidas & set(SOLAS)
+    if solas and len(etapas_elegidas) > 1:
+        raise ValueError(f"{' y '.join(ETAPAS[e] for e in sorted(solas))} va sola: son clientes con acuerdo y "
+                         "llamarlos junto con otras etapas puede ser contraproducente. Haz una tarea aparte.")
     canal = str(d.get("canal") or "")
     if canal not in TOPE_MANUAL:
         raise ValueError("El canal debe ser Predictivo, Audio o SMS.")
@@ -1406,8 +1543,13 @@ def _con_pruebas(p: dict, tablero: dict, ajustes: dict, pruebas: bool = True) ->
         if cupo >= 50:
             p["pruebas"] = {"etapa": e, "estrs": estrs, "cupo": cupo}
             p["estrategia"] += " · prueba: " + ", ".join(nombre[s] for s in estrs) + f" ({nf_entero(cupo)} c/u)"
+            p.setdefault("extra_estr", []).append(
+                f"Prueba dentro de la base: {nf_entero(cupo)} clientes por cada estrategia — " + ", ".join(nombre[s] for s in estrs)
+                + " — para medirlas contra el orden de siempre.")
     if p["pref"]:
         p["estrategia"] += " · primero: " + ", ".join(nombre[s] for s in p["pref"].values())
+        p.setdefault("extra_estr", []).append("Van primero (ganaron en pruebas anteriores): "
+                                              + ", ".join(nombre[s] for s in p["pref"].values()) + ".")
     return p
 
 
@@ -1480,7 +1622,7 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                             "limite": p["registros"] + 50, "tel": telefonos.get(p["id"], p.get("tel_def", "recomendado")),
                             "cel": p["canal"] == "SMS", "tarde": p["fecha"] == hoy.isoformat(),
                             "estr": c["estr"], "ents": c["ents"], "tag": c["estr"], "pref": "",
-                            "propia": False, "manual": True, "filtro": "", "lista": ""})
+                            "propia": False, "manual": True, "filtro": "", "lista": "", "solo": ""})
         for j, e in enumerate([] if p.get("combinadas") else p["etapas"]):
             if e == "nc_manana":
                 continue
@@ -1494,7 +1636,7 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                             "estr": p.get("estr", ""), "ents": p.get("ents", ""),
                             "tag": p.get("estr") or PRINCIPAL, "pref": (p.get("pref") or {}).get(e, ""),
                             "propia": bool(p.get("propia")), "manual": p["tipo"] == "manual",
-                            "filtro": filtro, "lista": p.get("lista", "")})
+                            "filtro": filtro, "lista": p.get("lista", ""), "solo": p.get("solo", "")})
         # Pruebas del banco: piden su cupo en la etapa principal; van antes (pos -1) para que el
         # cliente que cumple la estrategia quede etiquetado con ella y no en la principal.
         pr = p.get("pruebas") or {}
@@ -1503,7 +1645,7 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                             "archivo": p["archivo"], "etapa": pr["etapa"], "pos": -1, "calentar": False,
                             "limite": pr["cupo"] + 50, "tel": telefonos.get(p["id"], "recomendado"),
                             "cel": p["canal"] == "SMS", "tarde": False, "estr": estr, "ents": "", "tag": estr, "pref": "",
-                            "propia": False, "manual": False, "filtro": "", "lista": ""})
+                            "propia": False, "manual": False, "filtro": "", "lista": "", "solo": ""})
     cols = ["id", "orden", "pos", "sms", "libre", "bloque", "cli", "operador", "etapa", *ORDEN_TEL, "rk", "tag"]
     df = pd.DataFrame(columns=cols)
     if pedidos:
@@ -1532,8 +1674,9 @@ SELECT p.id, p.orden, p.pos, p.cel AS sms, p.etapa = 'pos_manana' AS libre, p.et
       b.k1, b.k2, b.cli){f" / {proporcion}" if puntajes else ""} AS rk, p.tag
 FROM base b JOIN pedidos p ON p.archivo = b.archivo
   AND IF(p.etapa = 'pos_manana',
-         b.pos_hoy AND NOT b.contacto_hoy AND NOT b.calentar AND b.etapa IN UNNEST(@orden_pred),
-         IF(p.propia, (p.etapa = '{TODAS}' OR p.etapa = b.etapa) AND (p.calentar OR NOT b.calentar),
+         b.pos_hoy AND NOT b.contacto_hoy AND NOT b.calentar AND b.etapa IN UNNEST(@orden_pred)
+           AND (p.solo = '' OR b.etapa IN UNNEST(SPLIT(p.solo, '|'))),
+         IF(p.propia, (IF(p.etapa = '{TODAS}', b.etapa IN UNNEST(@orden_todas), p.etapa = b.etapa)) AND (p.calentar OR NOT b.calentar),
             p.etapa = b.etapa AND (b.etapa != 'venta' OR b.calentar = p.calentar)))
   AND {_sql_estrategia()}
 {"JOIN i ON i.Contacto__c = b.cli" if filtros_sql else ""}
@@ -1552,11 +1695,12 @@ QUALIFY rk <= p.limite"""
         tipos = (("id", "STRING"), ("orden", "INT64"), ("fecha", "DATE"), ("archivo", "STRING"), ("etapa", "STRING"), ("pos", "INT64"),
                  ("calentar", "BOOL"), ("limite", "INT64"), ("tel", "STRING"), ("cel", "BOOL"), ("tarde", "BOOL"),
                  ("estr", "STRING"), ("ents", "STRING"), ("tag", "STRING"), ("pref", "STRING"),
-                 ("propia", "BOOL"), ("manual", "BOOL"), ("filtro", "STRING"), ("lista", "STRING"))
+                 ("propia", "BOOL"), ("manual", "BOOL"), ("filtro", "STRING"), ("lista", "STRING"), ("solo", "STRING"))
         valores = [bigquery.StructQueryParameter(None, *[bigquery.ScalarQueryParameter(k, t, d[k]) for k, t in tipos])
                    for d in pedidos]
         params = _params(hoy) + [bigquery.ArrayQueryParameter("pedidos", "STRUCT", valores),
-                                 bigquery.ArrayQueryParameter("orden_pred", "STRING", list(ORDEN_PRED)), *filtros_par]
+                                 bigquery.ArrayQueryParameter("orden_pred", "STRING", list(ORDEN_PRED)),
+                                 bigquery.ArrayQueryParameter("orden_todas", "STRING", list(ORDEN_TODAS)), *filtros_par]
         if listas:
             params.append(bigquery.ArrayQueryParameter("listas", "STRING", listas))
         if puntajes:
@@ -1566,9 +1710,10 @@ QUALIFY rk <= p.limite"""
     for orden, p in enumerate(props):
         if "nc_manana" in p["etapas"]:
             j = p["etapas"].index("nc_manana")
+            solo = set(filter(None, (p.get("solo") or "").split("|")))   # solo los de las etapas de esta tarea
             extra += [{"id": p["id"], "orden": orden, "pos": j, "sms": False, "libre": True, "bloque": "nc_manana", "cli": f["cli"],
                        "operador": f["operador"], "etapa": f["etapa"], **f["tels"], "rk": rk, "tag": PRINCIPAL}
-                      for rk, f in enumerate(nc.get(p["archivo"], []), 1)]
+                      for rk, f in enumerate([f for f in nc.get(p["archivo"], []) if not solo or f["etapa"] in solo], 1)]
     if extra and excluir:   # los no contactados de la mañana no pasan por la consulta: se quitan aquí
         fuera = {r["valor"] for r in client.list_rows(excluir, selected_fields=[bigquery.SchemaField("valor", "STRING")])}
         extra = [f for f in extra if not ({f["cli"], *(str(f.get(t) or "") for t in ORDEN_TEL)} & fuera)]
@@ -1663,16 +1808,17 @@ def nombre_tarea(p: dict) -> str:
     if p["tipo"] == "manual":
         return f"{p['archivo']} · {'Mañana' if p['franja'] == 'AM' else 'Tarde'} · {p['estrategia']} · {p['canal']} (manual)"[:200]
     if p["tipo"] == "localizacion":
-        return f"{p['archivo']} · Localización · IVR mudo (barrido)"
+        return f"{p['archivo']} · {ETAPAS['localizacion']} · IVR mudo (barrido)"
     if p["tipo"] == "localizacion_final":
-        return f"{p['archivo']} · Localización final · Predictivo"
-    etapas = " + ".join(NOMBRES[e] for e in p["etapas"])
+        return f"{p['archivo']} · {ETAPAS['localizacion']} con un teléfono que contestó · Predictivo"
+    reales = [e for e in p["etapas"] if e not in BLOQUES] or p["etapas"]
+    etapas = NOMBRES[reales[0]] + (" (completada con la etapa anterior)" if len(reales) > 1 else "")
     if p["tipo"] == "calentar":
-        etapas = "Calentar"
+        etapas = NOMBRE_CALENTAR
     franja = ""
     if p["tipo"].startswith(("pred", "tarde")):
         franja = "Mañana · " if p["tipo"].startswith("pred") else "Tarde · "
-    k = "".join(ch for ch in p["tipo"] if ch.isdigit())
+    k = "".join(ch for ch in p["tipo"].split("_")[0] if ch.isdigit())
     numero = f" {k}" if p["tipo"].startswith(("pred", "tarde")) and k != "1" else ""
     return f"{p['archivo']} · {franja}{etapas} · {p['canal']}{numero}"
 
@@ -1685,6 +1831,9 @@ ETIQUETA_NOMBRE = {"calentar": "CALENTAR", "perdidos": "PERD", "localizacion": "
                    "recaudo_doble": "RECORDATORIO", "recaudo_pred": "RECAUDO", "recuperacion_audio": "RECUP",
                    "recuperacion_sms": "RECUP",
                    "recaudo": "RECAUDO", "recuperacion": "RECUP"}
+# Predictivo: franja + etapa principal (desde 05/11/2026 hay una tarea por etapa principal en cada franja).
+CODIGO_ETAPA = {"venta": "VENTA", "sin_contacto": "SINC", "perdidos": "PERD", "localizacion": "LOC",
+                "recaudo": "RECAUDO", "recuperacion": "RECUP"}
 PREFIJO_MARCADOR = {"audio": "IVR", "doble_via": "IVR DOBLE VIA", "predictivo": "PREDICTIVO"}   # = estaq_service.PREFIJO_NOMBRE
 LARGO_NOMBRE = 45 - len(" - 27 OCT")                              # EstaQ guarda 45; Enviar agrega el día
 
@@ -1706,10 +1855,10 @@ def plan_carga(t: dict) -> dict:
     tipo = t["propuesta_id"].split("|")[-1]
     sms = t["canal"] == "SMS"
     marcado = {"Audio": "audio", "Doble vía": "doble_via"}.get(t["canal"], "predictivo")
+    etapa = next((e for e in (t["etapas"] or []) if e in CODIGO_ETAPA), "")
     if tipo.startswith("manual"):   # Nueva tarea: la etiqueta sale de su etapa
-        etapa = (t["etapas"] or [""])[0]
         tipo = "pred" if t["canal"] == "Predictivo" else ("calentar" if "Renuente" in (t["estrategia"] or "") else etapa)
-    etiqueta = t["franja"] if tipo.startswith(("pred", "tarde")) else ETIQUETA_NOMBRE.get(tipo, tipo.upper())
+    etiqueta = (f"{t['franja']} {CODIGO_ETAPA[etapa]}" if etapa else t["franja"]) if tipo.startswith(("pred", "tarde"))         else ETIQUETA_NOMBRE.get(tipo, tipo.upper())
     tam = {"Audio": AUDIO_CAMPANA, "Doble vía": DOBLE_VIA_CAMPANA}.get(t["canal"], max(1, t["registros"]))
     n = max(1, -(-t["registros"] // tam))
     codigo = _codigo_nombre(t["archivo"])

@@ -438,7 +438,7 @@ def _sql_marcados(tabla_clientes: str, tabla_tareas: str, tabla_hist: str = "") 
     @hasta, con su grupo), mk (marcados ese día), pr (primer contacto efectivo de cada mes) y, con
     tabla_hist, h (el puntaje crudo que cada cliente tenía ese día). Base de sql_efecto y sql_calibracion."""
     import ciclo as ci
-    etapas = _lista(ci.ETAPAS[e] for e in ci.ETAPAS_MODELO)
+    etapas = _lista(ci.nombres_etapa(*ci.ETAPAS_MODELO))   # nombre nuevo y el de antes del 05/11/2026
     hist = (f""",
 h AS (
   SELECT fecha AS dia, Contacto__c AS cli, ANY_VALUE(p_crudo) AS p FROM `{tabla_hist}`

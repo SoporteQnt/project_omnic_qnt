@@ -104,17 +104,29 @@ def leer_config(config: dict) -> dict:
     }
 
 
+def es_principal(t: dict) -> bool:
+    """Predictivo principal del Ciclo (tipo pred… o tarde…; en las tareas guardadas, la última parte
+    de propuesta_id)."""
+    tipo = str(t.get("tipo") or str(t.get("propuesta_id") or "").split("|")[-1])
+    return tipo.startswith(("pred", "tarde"))
+
+
 def una_por_operacion(tareas: list) -> list:
-    """Una tarea por operación y franja (jcdelgadillo 04/11/2026: «todos los días 2 tareas por operación,
-    una AM y otra PM, máximo 6.000 clientes»): la principal del Ciclo (tipo pred…, p. ej. pred1) y, si
-    no hay, la primera en su orden; así siempre se carga algo. Conserva el orden del Ciclo."""
-    principal = sorted(tareas, key=lambda t: 0 if str(t.get("tipo") or "").startswith("pred") else 1)
-    vistas, out = set(), []
-    for t in principal:
-        if t["archivo"] not in vistas:
+    """El predictivo de cada operación y franja (jcdelgadillo 04/11/2026: «todos los días 2 tareas por
+    operación, una AM y otra PM, máximo 6.000 clientes»). Desde 05/11/2026 el predictivo principal del
+    Ciclo puede ir en varias tareas (una por etapa principal, ciclo._tareas_pred) que juntas no pasan
+    del tope de la franja: se toman todas. Si la operación no tiene principal, la primera en su orden;
+    así siempre se carga algo. Conserva el orden del Ciclo."""
+    out, con_principal = [], {t["archivo"] for t in tareas if es_principal(t)}
+    vistas = set()
+    for t in tareas:
+        if t["archivo"] in con_principal:
+            if es_principal(t):
+                out.append(t)
+        elif t["archivo"] not in vistas:
             vistas.add(t["archivo"])
             out.append(t)
-    return [t for t in tareas if t in out]
+    return out
 
 
 def operaciones_listas(cfg: dict) -> dict:

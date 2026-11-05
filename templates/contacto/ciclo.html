@@ -38,6 +38,9 @@
 .ct td.txt { white-space: normal; text-align: left; min-width: 320px; }
 .ct td.etapas { white-space: normal; min-width: 140px; max-width: 220px; }
 .ct .nota { font-size: 12px; color: var(--warning-fg); }
+ul.desc { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--ink-2); }
+ul.desc li { margin: 2px 0; }
+ul.desc b { color: var(--ink); font-weight: 600; }
 .ct .ajustes { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; }
 .ct .ajustes label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .ct .ajustes input { width: 110px; height: 36px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 10px; font: inherit; }
@@ -220,8 +223,8 @@ const ADMIN = {{ 'true' if usuario_actual and usuario_actual.perfil == 'admin' e
 // Poner el ID de la campaña de EstaQ: Admin y Analítica (quien carga las tareas).
 const VINCULA = {{ 'true' if usuario_actual and usuario_actual.perfil in ('admin', 'analitica') else 'false' }};
 const COLOR_ETAPA = { localizacion: 'var(--warning)', perdidos: 'var(--critical)', sin_contacto: '#0E7490', venta: '#007FBC', recaudo: 'var(--good)', recuperacion: '#6941C6' };
-const SALE = { localizacion: 'primer contacto → Venta', contacto: 'contacto efectivo → Venta', venta: 'acuerdo → Recaudo',
-               recaudo: 'paga · vence → Recuperación', recuperacion: 'nuevo acuerdo → Recaudo' };
+const SALE = { localizacion: 'primer contacto → contactados sin acuerdo', contacto: 'contacto efectivo → contactados sin acuerdo',
+               venta: 'acuerdo → acuerdo vigente sin pago', recaudo: 'paga · vence → acuerdo caído', recuperacion: 'nuevo acuerdo → acuerdo vigente sin pago' };
 let datos = null;
 // Filtros de Aprobar (y operación en Carga / Qué funciona): cada uno admite varias opciones; vacío = todas.
 const fs = { op: new Set(), dia: new Set(), franja: new Set(), canal: new Set(), etapa: new Set(), prio: new Set() };
@@ -371,6 +374,12 @@ function pintar() {
   const NOMBRE_ESTR = { principal: 'Orden normal del Ciclo' }, DETALLE_ESTR = {};
   Object.values(datos.banco).forEach(l => l.forEach(e => { NOMBRE_ESTR[e.id] = e.nombre; DETALLE_ESTR[e.id] = e.detalle; }));
   const nombreCorto = p => (p.nombre || '').startsWith(p.archivo + ' · ') ? p.nombre.slice(p.archivo.length + 3) : p.nombre;
+  // Descripción en palabras (ciclo.describir): cuántos clientes van, quiénes son y en qué orden entran.
+  const descHTML = p => {
+    const d = p.descripcion || [];
+    if (!d.length) return `<div class="note">${(p.etapas || []).map(e => NOMBRE[e] || e).join(' + ')}${p.estrategia ? ' · ' + esc(p.estrategia) : ''}</div>`;
+    return `<ul class="desc">${d.map(x => `<li>${x.nombre ? `<b>${x.n != null ? nf(x.n) + ' ' : ''}${esc(x.nombre.toLowerCase())}</b>` : ''}${x.quienes ? `: ${esc(x.quienes)}.` : ''}${x.orden ? ` <span class="orden">${x.nombre ? 'Orden: ' : ''}${esc(x.orden)}${x.nombre ? '.' : ''}</span>` : ''}</li>`).join('')}</ul>`;
+  };
   const cuandoTxt = (fe, fr) => `${fe === datos.hoy ? 'Hoy' : `${DIA_SEM(fe)} ${fecha(fe)}`} · ${fr === 'PM' ? 'Tarde' : 'Mañana'}`;
   const canalHTML = c => `<span class="canal" style="--c:${COLOR_CANAL[c] || 'var(--ch-other)'}">${esc(c)}</span>`;
 
@@ -403,12 +412,12 @@ function pintar() {
   const tarjeta = (id, titulo, cuerpo, sale) => `<div class="etapa" style="border-top-color:${COLOR_ETAPA[id] || COLOR_ETAPA.sin_contacto}">
     <h4>${titulo}</h4>${cuerpo}<span class="sale">Sale cuando: ${sale}</span></div>`;
   const recorrido = `<div class="recorrido">
-    ${tarjeta('localizacion', '1 · LOCALIZACIÓN', `<span class="v">${nf(t.localizacion)}</span><span class="note">Nunca contactados</span>`, SALE.localizacion)}
-    ${tarjeta('sin_contacto', '2 · CONTACTO', `<span class="v">${nf(t.perdidos + t.sin_contacto)}</span>
-      <span class="sub"><span>Perdidos</span><b>${nf(t.perdidos)}</b></span><span class="sub"><span>Sin contacto este mes</span><b>${nf(t.sin_contacto)}</b></span>`, SALE.contacto)}
-    ${tarjeta('venta', '3 · VENTA', `<span class="v">${nf(t.venta)}</span><span class="note">Contactados o positivos del mes, sin acuerdo</span>`, SALE.venta)}
-    ${tarjeta('recaudo', '4 · RECAUDO', `<span class="v">${nf(t.recaudo)}</span><span class="note">Acuerdo activo sin pago este mes</span>`, SALE.recaudo)}
-    ${tarjeta('recuperacion', '5 · RECUPERACIÓN', `<span class="v">${nf(t.recuperacion)}</span><span class="note">Acuerdo caído por vencimiento</span>`, SALE.recuperacion)}
+    ${tarjeta('localizacion', '1 · LOCALIZACIÓN', `<span class="v">${nf(t.localizacion)}</span><span class="note">${esc(E.localizacion)}: ${esc(datos.etapa_detalle.localizacion)}</span>`, SALE.localizacion)}
+    ${tarjeta('sin_contacto', '2 · RE CONTACTO', `<span class="v">${nf(t.perdidos + t.sin_contacto)}</span>
+      <span class="sub"><span>${esc(E.perdidos)}</span><b>${nf(t.perdidos)}</b></span><span class="sub"><span>${esc(E.sin_contacto)}</span><b>${nf(t.sin_contacto)}</b></span>`, SALE.contacto)}
+    ${tarjeta('venta', '3 · VENTA', `<span class="v">${nf(t.venta)}</span><span class="note">${esc(E.venta)}: ${esc(datos.etapa_detalle.venta)}</span>`, SALE.venta)}
+    ${tarjeta('recaudo', '4 · RECAUDO', `<span class="v">${nf(t.recaudo)}</span><span class="note">${esc(E.recaudo)}: ${esc(datos.etapa_detalle.recaudo)}</span>`, SALE.recaudo)}
+    ${tarjeta('recuperacion', '5 · RECUPERACIÓN', `<span class="v">${nf(t.recuperacion)}</span><span class="note">${esc(E.recuperacion)}: ${esc(datos.etapa_detalle.recuperacion)}</span>`, SALE.recuperacion)}
   </div>`;
 
   // ── Alerta (jcdelgadillo 28/10/2026, la única): operaciones sin ningún predictivo aprobado (de cualquier
@@ -454,7 +463,7 @@ function pintar() {
     return `<tr>
       <td class="sel-col">${ADMIN && !armando.has(p.id) ? `<input type="checkbox" class="marca" data-marca="${esc(p.id)}" ${marcadas.has(p.id) ? 'checked' : ''} aria-label="Seleccionar para aprobar">` : ''}</td>
       <td class="izq" title="${esc(p.por_que || '')}"><span class="prio p${p.prioridad || 3}">${PRIO[p.prioridad] || 'Baja'}</span></td>
-      <td class="txt"><b>${esc(nombreCorto(p))}</b><div class="note">${p.etapas.map(e => NOMBRE[e]).join(' + ')} · ${esc(p.estrategia)}</div>${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}</td>
+      <td class="txt"><b>${esc(nombreCorto(p))}</b>${descHTML(p)}${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}</td>
       <td class="izq">${canalHTML(p.canal)}</td>
       <td class="izq">${cuandoTxt(p.fecha, p.franja)}</td>
       <td class="izq">${selTel(p)}</td>
@@ -684,11 +693,14 @@ function pintar() {
 
   // ── Journey: como estaba (jcdelgadillo 28/10/2026: todavía no hay herramientas para dejarlo listo).
   const celdaPred = a => {
-    const ps = predDe(a), p = ps.find(x => x.estado === 'Aprobada') || ps[0];
-    if (!p) return `<button class="celda falta" data-op="${esc(a)}"><b>Sin predictivo</b><span>no hay clientes</span></button>`;
-    const ok = p.estado === 'Aprobada';
+    // el predictivo puede ir en varias tareas (una por etapa principal): se suman
+    const ps = predDe(a);
+    if (!ps.length) return `<button class="celda falta" data-op="${esc(a)}"><b>Sin predictivo</b><span>no hay clientes</span></button>`;
+    const ok = ps.every(x => x.estado === 'Aprobada'), algo = ps.some(x => x.estado === 'Aprobada');
+    const etapas = [...new Set(ps.flatMap(x => x.etapas.filter(e => E[e])))];
     return `<button class="celda ${ok ? 'ok' : 'por'}" data-op="${esc(a)}" data-fr="AM">
-      <b>${ok ? '✓ ' : ''}${nf(p.registros)} · ${p.etapas.map(e => E[e]).join(' + ')}</b><span>${ok ? 'aprobado' : 'por aprobar'}</span></button>`;
+      <b>${ok ? '✓ ' : ''}${nf(ps.reduce((s, x) => s + x.registros, 0))} · ${etapas.map(e => E[e]).join(' + ')}</b>
+      <span>${ok ? 'aprobado' : algo ? 'aprobado en parte' : 'por aprobar'}${ps.length > 1 ? ` · ${ps.length} tareas` : ''}</span></button>`;
   };
   const celdaTarde = a => {
     const hoyPM = tardeDe(a, datos.tarde), h = hoyPM.find(x => x.estado === 'Aprobada') || hoyPM[0];
@@ -738,9 +750,9 @@ function pintar() {
       ${Object.values(E).map(v => `<th class="izq">${v}</th>`).join('')}</tr></thead>
     <tbody>${archivos().map(a => `<tr><td>${esc(a)}</td><td style="width:230px">${celdaPred(a)}</td><td style="width:170px">${celdaTarde(a)}</td>${Object.keys(E).map(e => `<td>${celda(a, e)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   const notas = `<details class="notas"><summary>Cómo se arma</summary><ul>
-      <li>Etapas con el intradía de hoy: Recaudo = último acuerdo vigente, pendiente de aprobación o generado y sin pago este mes; Recuperación = último acuerdo anulado por vencimiento; Venta = contacto efectivo este mes (sin página web, Facebook ni Instagram) o positivo del mes (SMS, IVR o robot); Contacto = localizados sin contacto este mes y perdidos; Localización = nunca contactados.</li>
+      <li>Etapas con el intradía de hoy (cada cliente en una sola): ${datos.etapas.map(([e, n]) => `<b>${esc(n)}</b> = ${esc(datos.etapa_detalle[e])}`).join('; ')}.</li>
       <li>Fuera de todo: operadores prohibidos, PAZ_SALVO, Altura_mora -99, acuerdos pagados pendientes de paz y salvo y, salvo en Recaudo, quien ya pagó o firmó acuerdo este mes. Sin teléfono no entra.</li>
-      <li>Predictivo de cada grupo: se llena en el orden ${datos.orden_pred.map(e => E[e]).join(' → ')} hasta ${nf(datos.tamanos.pred_ideal)}–${nf(datos.tamanos.pred_max)}; el tamaño de cada propuesta se cambia en su fila antes de aprobar.</li>
+      <li>Predictivo de cada grupo: una tarea por etapa principal, en el orden ${datos.orden_pred.map(e => E[e].toLowerCase()).join(' → ')}, hasta ${nf(datos.tamanos.pred_max)} entre todas. Si la etapa principal no llega a ${nf(datos.tamanos.pred_min || 1500)} se completa con la etapa anterior del flujo (una alimenta a la otra: si faltan contactados sin acuerdo es porque falta contacto). ${esc(E.recaudo)} y ${esc(E.recuperacion)} nunca se combinan con otras etapas: son clientes con acuerdo. El tamaño de cada propuesta se cambia en su fila antes de aprobar.</li>
       <li>Franjas: el predictivo AM se aprueba el día anterior; el PM se arma el mismo día entre las ${datos.hora_tarde} y las ${datos.fin_tarde} con los positivos de audio de la mañana, los no contactados del predictivo AM y luego la fila.</li>
       <li>Teléfono a marcar: recomendado = el mejor según la historia de cada teléfono (primero los que tuvieron contacto), luego último contacto efectivo → Teléfono 1 → 5 → observación; desconectados, equivocados y lista negra no se marcan.</li>
       <li>Aprobar arma la base real en ese momento. Una tarea solo aparta a sus clientes el día de su envío. Nada se carga solo a EstaQ ni a Infobip: Cargar abre la pantalla Enviar con la base puesta.</li>
@@ -760,7 +772,10 @@ function pintar() {
     const cifra = (n, txt, sub = '') => `<div class="cifra"><b>${n}</b><span>${txt}</span>${sub ? `<small>${sub}</small>` : ''}</div>`;
     const estrs = (v.por_estrategia || []).filter(y => y.clientes);
     const estrategia = `<div class="bloque"><h5>1 · Estrategia</h5>
-      <p><b>${(x.etapas || []).map(e => NOMBRE[e]).join(' + ')}</b>${x.estrategia ? ` · ${esc(x.estrategia)}` : ''}</p>
+      ${(() => { const p = [...datos.tarde, ...datos.propuestas].find(y => y.tarea_id === x.id);
+        return p && (p.descripcion || []).length ? descHTML(p)
+          : `<p><b>${(x.etapas || []).map(e => NOMBRE[e] || e).join(' + ')}</b>${x.estrategia ? ` · ${esc(x.estrategia)}` : ''}</p>`
+            + (x.etapas || []).filter(e => datos.etapa_detalle[e]).map(e => `<p class="note">${esc(NOMBRE[e])}: ${esc(datos.etapa_detalle[e])}.</p>`).join(''); })()}
       ${x.motivo ? `<p class="note">Motivo: ${esc(x.motivo)}</p>` : ''}
       ${estrs.length > 1 ? `<p class="note">Dentro de la base: ${estrs.map(y => `${esc(NOMBRE_ESTR[y.estrategia] || y.estrategia)} ${nf(y.clientes)}`).join(' · ')}</p>` : ''}
       ${estrs.length === 1 && DETALLE_ESTR[estrs[0].estrategia] ? `<p class="note">${esc(DETALLE_ESTR[estrs[0].estrategia])}</p>` : ''}</div>`;
@@ -853,7 +868,7 @@ function pintar() {
   document.querySelectorAll('[data-aprobar]').forEach(b => b.addEventListener('click', () => aprobar([b.dataset.aprobar])));
   document.querySelectorAll('[data-aprobar-ids]').forEach(b => b.addEventListener('click', () => aprobar(JSON.parse(b.dataset.aprobarIds))));
   document.querySelectorAll('[data-cancelar]').forEach(b => b.addEventListener('click', () => { modal = null; cancelar(b.dataset.cancelar); }));
-  $('b-pred')?.addEventListener('click', () => aprobar(sinPred.map(a => predDe(a).find(p => p.estado === 'Por aprobar')).filter(Boolean).map(p => p.id)));
+  $('b-pred')?.addEventListener('click', () => aprobar(sinPred.flatMap(a => predDe(a).filter(p => p.estado === 'Por aprobar')).map(p => p.id)));
   $('b-nueva')?.addEventListener('click', abrirNueva);
   document.querySelectorAll('[data-tarea]').forEach(b => b.addEventListener('click', () => { modal = { tid: b.dataset.tarea, vista: b.dataset.vista }; pintar(); }));
   document.querySelectorAll('[data-cerrar-modal]').forEach(b => b.addEventListener('click', e => {
@@ -1098,7 +1113,8 @@ const maxPorOp = (canal = nueva.canal) => Math.max(0, ...[...nueva.ops].map(a =>
 
 // Filtro propio / Base propia: lo que deja en las operaciones elegidas, por etapa.
 const colLibre = () => (nueva.canal === 'SMS' ? 'cel_' : 'libre_') + (nueva.fecha === datos.hoy ? 'hoy' : 'envio');
-const cuentaProp = r => esTodas() || r.etapa === nueva.etapa;
+// «Todas las etapas sin acuerdo»: nunca Acuerdo vigente ni Acuerdo caído (datos.solas)
+const cuentaProp = r => esTodas() ? (datos.orden_todas || []).includes(r.etapa) : r.etapa === nueva.etapa;
 function libresPropia(archivo) {
   if (!nueva.prop) return null;
   const col = colLibre(), es = a => archivo ? a === archivo : nueva.ops.has(a);
@@ -1216,7 +1232,7 @@ function htmlPropia() {
   }
   return `<div class="paso"><span class="t">${nueva.estr === 'filtro' ? 'FILTRO · se cumplen todas las condiciones' : 'BASE PROPIA'}</span>${h}
     <div class="res-prop" id="n-res-prop">${htmlResProp()}</div>
-    <span class="note">Solo tres filtros fijos: sin contacto efectivo hoy, sin acuerdo del mes y sin pago del mes (también en Recaudo).
+    <span class="note">Solo tres filtros fijos: sin contacto efectivo hoy, sin acuerdo del mes y sin pago del mes (también en acuerdo vigente sin pago).
       La base no se agota: al que se llamó y no contestó se le insiste, aunque esté en otra tarea. En llamadas va primero un teléfono que no se haya marcado ese día; si ya se marcaron todos, se vuelve al mejor.</span></div>`;
 }
 
@@ -1425,6 +1441,17 @@ function pintarNueva() {
     pintarNueva();
   }));
   box.querySelectorAll('[data-marcar]').forEach(c => c.addEventListener('change', () => {
+    if (c.checked) {
+      // Acuerdo vigente y Acuerdo caído van solos: son clientes con acuerdo (jcdelgadillo 05/11/2026)
+      const etapas = new Set([...nueva.marcadas, c.dataset.marcar].map(k => k.split('|')[0]));
+      const solas = [...etapas].filter(e => (datos.solas || []).includes(e));
+      if (solas.length && etapas.size > 1) {
+        c.checked = false;
+        const E = Object.fromEntries(datos.etapas);
+        window.showToast?.(`${solas.map(e => E[e]).join(' y ')} va sola: son clientes con acuerdo y llamarlos junto con otras etapas puede ser contraproducente. Haz una tarea aparte.`, 'warning');
+        return;
+      }
+    }
     c.checked ? nueva.marcadas.add(c.dataset.marcar) : nueva.marcadas.delete(c.dataset.marcar);
     pintarNueva();
   }));

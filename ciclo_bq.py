@@ -200,7 +200,7 @@ def etapas_de_tareas(client, envio: date, refrescar=False) -> dict:
     base guardada; memoria 30 s)."""
     def leer():
         asegurar(client)
-        etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+        etapa_de = ci.ETAPA_DE_NOMBRE   # acepta el nombre nuevo y el de antes del 05/11/2026
         sql = f"""SELECT c.tarea_id, c.Etapa, COUNT(*) AS n FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
 WHERE t.estado = 'aprobada' AND t.fecha_envio = @f AND c.fecha_envio = @f GROUP BY 1, 2"""
         out = {}
@@ -216,7 +216,7 @@ def estrategias_en_curso(client, hoy: date, refrescar=False) -> list:
     [{fecha, archivo, etapa, estrategia, clientes}] (memoria 30 s)."""
     def leer():
         asegurar(client)
-        etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+        etapa_de = ci.ETAPA_DE_NOMBRE   # acepta el nombre nuevo y el de antes del 05/11/2026
         sql = f"""SELECT CAST(c.fecha_envio AS STRING) AS fecha, t.archivo, c.Etapa, IFNULL(c.Estrategia, '') AS estrategia, COUNT(*) AS n
 FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
 WHERE t.estado = 'aprobada' AND c.fecha_envio >= @hoy AND t.fecha_envio >= @hoy GROUP BY 1, 2, 3, 4"""
@@ -255,7 +255,7 @@ SELECT c.archivo, c.Contacto__c, c.Operado_Por__c, c.Etapa, c.Telefono, c.Telefo
 FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
 WHERE t.estado = 'aprobada' AND t.fecha_envio = @hoy AND t.franja = 'AM' AND t.canal = 'Predictivo'
   AND c.fecha_envio = @hoy AND c.Contacto__c NOT IN (SELECT Contacto__c FROM pm)"""
-    etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+    etapa_de = ci.ETAPA_DE_NOMBRE   # acepta el nombre nuevo y el de antes del 05/11/2026
     out = {}
     for r in _consulta(client, sql, [bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]):
         if r["Contacto__c"] in salen:
@@ -458,8 +458,8 @@ def evaluacion(client, hoy: date) -> dict:
               bigquery.ScalarQueryParameter("hoy", "DATE", hoy),
               bigquery.ArrayQueryParameter("tipos_ivr", "STRING", dm.TIPOS_IVR),
               bigquery.ArrayQueryParameter("positivos_ivr", "STRING", dm.RESULTADOS_POSITIVO_IVR),
-              bigquery.ArrayQueryParameter("etapas_loc", "STRING", [ci.ETAPAS["localizacion"], ci.ETAPAS["perdidos"]])]
-    etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+              bigquery.ArrayQueryParameter("etapas_loc", "STRING", ci.nombres_etapa("localizacion", "perdidos"))]
+    etapa_de = ci.ETAPA_DE_NOMBRE   # acepta el nombre nuevo y el de antes del 05/11/2026
     out = {}
     # Las dos consultas (por cliente de la tarea y por campaña completa) corren a la vez en BigQuery.
     cfg = lambda: bigquery.QueryJobConfig(query_parameters=list(params))

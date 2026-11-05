@@ -9456,16 +9456,15 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     tarde = []
     if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
         nc = _ciclo_no_contactados(hoy, refrescar)
-        tarde = _ci.proponer_tarde(filas, hoy, ajustes, {a: len(v) for a, v in nc.items()}, tablero)
-        # Para el filtro de Etapa: los bloques de la mañana (positivos, no contactados) con las etapas
-        # reales de sus clientes; si no, una tarde hecha solo de ellos no sale al filtrar «Venta».
+        nc_n = {}
+        for a, v in nc.items():
+            for c in v:
+                nc_n[(a, c["etapa"])] = nc_n.get((a, c["etapa"]), 0) + 1
+        tarde = _ci.proponer_tarde(filas, hoy, ajustes, nc_n, tablero)
+        # Para el filtro de Etapa: los bloques de la mañana (positivos, no contactados) solo traen
+        # clientes de las etapas de su tarea (p["solo"]).
         for p in tarde:
-            reales = {e for e in p["etapas"] if e not in _ci.BLOQUES}
-            if "nc_manana" in p["etapas"]:
-                reales |= {c["etapa"] for c in nc.get(p["archivo"], [])}
-            if "pos_manana" in p["etapas"]:
-                reales |= {f["etapa"] for f in filas if f["archivo"] == p["archivo"] and f.get("pos_manana")}
-            p["etapas_filtro"] = sorted(reales)
+            p["etapas_filtro"] = [e for e in (p.get("solo") or "").split("|") if e]
     aprobadas = {t["propuesta_id"]: t for t in abiertas if t["fecha_envio"] in (envio.isoformat(), hoy.isoformat())}
     for p in props + tarde:
         t = aprobadas.get(p["id"])
@@ -9504,6 +9503,9 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
             p.update(nombre=_ci.nombre_tarea(p), estado="Por aprobar", tarea_id=t["id"], guardada=True, origen="manual",
                      tel_def=t["telefono"], prioridad=1, nota=f"Guardada por {t['usuario'] or 'alguien'}: {t['motivo']}")
             (tarde if p["fecha"] == hoy.isoformat() else props).append(p)
+    # Descripción en palabras: cuántos clientes y de dónde vienen (jcdelgadillo 05/11/2026).
+    for p in props + tarde:
+        p["descripcion"] = _ci.describir(p)
     return envio, props, tarde, previas, filas
 
 
@@ -9611,14 +9613,14 @@ def ciclo_datos():
         "cargas": cargas,
         "alertas": alertas, "dias_venta": {a: round(d, 1) for a, (_, d) in _ci.dias_venta(filas, _ciclo_ajustes()).items()},
         "envio": envio.isoformat(), "hoy": ahora.date().isoformat(), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
-        "etapas": list(_ci.ETAPAS.items()), "orden_pred": list(_ci.ORDEN_PRED), "propuestas": props,
+        "etapas": list(_ci.ETAPAS.items()), "etapa_detalle": _ci.ETAPA_DETALLE, "orden_pred": list(_ci.ORDEN_PRED), "propuestas": props,
         "tarde": tarde, "ventana_tarde": _ci.ventana_tarde(ahora), "bloques": _ci.BLOQUES,
         "hora_tarde": _ci.HORA_TARDE.strftime("%H:%M"), "fin_tarde": _ci.FIN_TARDE.strftime("%H:%M"),
         "telefonos": list(_ci.TELEFONOS.items()),
         "banco": {e: [{"id": i, "nombre": n, "detalle": d, "cond": list(c) if isinstance(c, tuple) else c}
                       for i, n, d, c in lista] for e, lista in _ci.BANCO.items()},
         "propias": [{"id": i, "nombre": n, "detalle": d} for i, (n, d) in _ci.PROPIAS.items()],
-        "operadores_filtro": _ci.OPERADORES, "todas": [_ci.TODAS, _ci.NOMBRE_TODAS],
+        "operadores_filtro": _ci.OPERADORES, "todas": [_ci.TODAS, _ci.NOMBRE_TODAS], "orden_todas": list(_ci.ORDEN_TODAS), "solas": list(_ci.SOLAS),
         "tope_manual": _ci.TOPE_MANUAL, "hoy_habil": _ci.dia_habil(ahora.date()),
         "en_medicion": previas, "resumen": _ci.resumen_etapas(filas), "journey": _ci.journey(props, filas),
         "journey_reglas": {"canales": list(_ci.CANALES), "si": _ci.JOURNEY, "no": _ci.NO_VA},
@@ -9862,7 +9864,7 @@ def _ciclo_etapas_reales(etapas, df):
     import ciclo as _ci
     if etapas != [_ci.TODAS]:
         return etapas
-    ids = {v: k for k, v in _ci.ETAPAS.items()}
+    ids = _ci.ETAPA_DE_NOMBRE
     return [e for e in _ci.ORDEN_TODAS if e in {ids.get(x) for x in df["Etapa"].unique()}]
 
 
@@ -10366,7 +10368,7 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
             if prob and registros:
                 import modelo_contacto as _mc
                 # solo donde el objetivo es el primer contacto del mes; Venta y Recaudo quedan en su orden
-                registros = _mc.reordenar(registros, prob, etapas={_ci.ETAPAS[e] for e in _ci.ETAPAS_MODELO},
+                registros = _mc.reordenar(registros, prob, etapas=set(_ci.nombres_etapa(*_ci.ETAPAS_MODELO)),
                                           fijo=lambda cli: _ci.grupo_modelo(cli, hoy) != "modelo")
             if not registros:
                 _agente_evento("decision", "error", f"{t['archivo']}: la tarea {t['nombre']} quedó sin registros después de quitar "
@@ -10503,8 +10505,11 @@ def _agente_plan(franja="AM", forzar=False) -> dict:
                                    "(no quedan clientes libres o la tarde aún no se arma).", simulada=sim)
             abiertas = _cb.abiertas(client, hoy, refrescar=True)
         ya = set(_cb.cargas(client, hoy, refrescar=True)) | {c.tarea_id for c in AgenteCampana.query.filter_by(dia=hoy).all()}
-        # una por operación y franja: si ya se cargó una (el agente o alguien a mano), no carga otra
-        con_carga = {t["archivo"] for t in abiertas if es_hoy(t) and t["id"] in ya}
+        # el predictivo de cada operación y franja: si ya se cargó otra tarea (alguien a mano) no carga otra;
+        # las tareas del predictivo principal (una por etapa principal) sí se cargan todas
+        con_carga = {t["archivo"] for t in abiertas if es_hoy(t) and t["id"] in ya and not _am.es_principal(t)}
+        con_carga |= {t["archivo"] for t in abiertas if es_hoy(t) and t["id"] in ya} - {
+            t["archivo"] for t in abiertas if es_hoy(t) and _am.es_principal(t)}
         a_cargar = _am.una_por_operacion([t for t in abiertas if es_hoy(t) and t["id"] not in ya and t["archivo"] not in con_carga])
         if sim and faltan and cand:
             # En simulación no se aprueba: la base se arma igual (solo lectura) para saber cuánto cargaría.
