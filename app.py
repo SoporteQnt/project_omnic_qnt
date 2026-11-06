@@ -8535,9 +8535,10 @@ scheduler.add_job(
 
 
 # ========== SMS DE COCOM + RAPTOR EN UNA TABLA (Temporal.Omnic_SMS) ==========
-# Copia de Mensajeria_SMS los días que aún no estén (copia de partición: no cuesta lectura y no
-# borra nada; los SMS de Raptor del mismo día se quedan). El Colab sube el día anterior en la
-# mañana sin hora fija, por eso se revisa cada hora; si no hay día nuevo no hace nada.
+# Deja la parte COCOM de cada día igual a Mensajeria_SMS: un día que falta entero se copia (copia
+# de partición, no cuesta lectura) y a un día con filas de menos se le agregan solo las que faltan.
+# Nunca borra; los SMS de Raptor del mismo día se quedan. El Colab sube el día anterior en la
+# mañana sin hora fija, por eso se revisa cada hora; si todo cuadra no escribe nada.
 
 def sms_omnic_programado():
     from modo_prueba import es_copia_prueba
@@ -8548,9 +8549,9 @@ def sms_omnic_programado():
         r = _so.copiar(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date())
         for aviso in r["avisos"]:
             logger.warning(f"📨 Omnic_SMS: {aviso}")
-        if r["copiados"]:
-            log_task(f"📨 Omnic_SMS: copiados de Mensajeria_SMS {len(r['copiados'])} día(s) "
-                     f"{r['copiados']} en {r['segundos']} s")
+        if r["copiados"] or r["completados"]:
+            log_task(f"📨 Omnic_SMS: de Mensajeria_SMS, días copiados {r['copiados'] or 'ninguno'}, "
+                     f"filas completadas {r['completados'] or 'ninguna'} en {r['segundos']} s")
     except _so.Ocupado as e:
         logger.info(f"📨 Omnic_SMS: {e}")
     except Exception as e:

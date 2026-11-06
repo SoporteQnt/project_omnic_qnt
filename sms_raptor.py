@@ -17,7 +17,9 @@ Cada corrida:
      Communication_Start_Date + Communication_Name: esa llave es única en todo lo cargado
      (210.397 de 210.397, validado 05/11/2026). Nunca borra ni cambia filas existentes.
   4. Un SMS sin estado final (el operador aún no lo confirma) no se carga todavía: se toma en
-     una corrida siguiente, ya con su estado, porque el informe cubre varios días hacia atrás.
+     una corrida siguiente, ya con su estado, porque el informe cubre DIAS_ATRAS (7) días hacia
+     atrás. Si a los DIAS_ESPERA (3) días sigue sin estado, entra como 'Pending' para no perderlo.
+     Si Omnic estuvo apagado más de 7 días: python sms_raptor.py --desde AAAA-MM-DD.
   5. Solo para los nuevos busca:
        - Contacto__c: el teléfono en la intradía de HOY, en orden Telefono_1 → Telefono_2 →
          Telefono_3 → Tel_Prioridad_4 → Tel_Prioridad_5 (normalizado con ciclo._tel); vale el
@@ -50,7 +52,8 @@ P = "capable-arbor-209819"
 TABLA = f"{P}.Temporal.Omnic_SMS"
 INTRADIA = f"{P}.Campanas.Campanas_intradia"
 CENTRO_COSTO = "signostech_q"
-DIAS_ATRAS = 2                       # el informe cubre de hoy − 2 a hoy
+DIAS_ATRAS = 7                       # el informe cubre de hoy − 7 a hoy (si Omnic estuvo apagado, se pone al día)
+DIAS_ESPERA = 3                      # un SMS sin estado final más viejo que esto entra como 'Pending'
 DIAS_IDS = 120                       # ventana donde se buscan los Ids por nombre de campaña
 ESTADOS = {"DELIVRD": "Delivered", "EXPIRED": "Expired", "REJECTD": "Rejected", "UNDELIV": "Undeliverable"}
 TELEFONOS = ["Telefono_1", "Telefono_2", "Telefono_3", "Tel_Prioridad_4", "Tel_Prioridad_5"]
@@ -68,8 +71,21 @@ log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- descarga
 
+MAX_DIAS_INFORME = 35                # Raptor rechaza un informe de más de 35 días (HTTP 400)
+
+
 def descargar(desde: date, hasta: date) -> pd.DataFrame:
-    """El informe de Raptor del rango, en memoria (no deja archivos con datos de clientes)."""
+    """El informe de Raptor del rango, en memoria (no deja archivos con datos de clientes).
+    Un rango de más de 35 días se pide en tramos (Raptor no acepta más ni dos informes a la vez)."""
+    tramos, d = [], desde
+    while d <= hasta:
+        fin = min(hasta, d + timedelta(days=MAX_DIAS_INFORME))   # Raptor mide fin − inicio ≤ 35
+        tramos.append(_descargar_tramo(d, fin))
+        d = fin + timedelta(days=1)
+    return pd.concat(tramos, ignore_index=True)
+
+
+def _descargar_tramo(desde: date, hasta: date) -> pd.DataFrame:
     import requests
     import pruebaApiR as raptor
     a, b = desde.isoformat(), hasta.isoformat()
@@ -90,8 +106,9 @@ def descargar(desde: date, hasta: date) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- formato
 
-def transformar(df: pd.DataFrame):
-    """(filas listas sin Contacto ni Ids, conteos). Solo QNT, enviados y con estado final."""
+def transformar(df: pd.DataFrame, hoy: date = None):
+    """(filas listas sin Contacto ni Ids, conteos). Solo QNT y enviados. Sin estado final: se
+    esperan DIAS_ESPERA días (llegará en otra corrida); después entran como 'Pending' para no perderlos."""
     faltan = [c for c in ["Campaña", "Centro de Costo", "Telefono", "FechaProcesamiento", "Enviado", "Sms",
                           "EstadoNotificacion"] if c not in df.columns]
     if faltan:
@@ -101,10 +118,13 @@ def transformar(df: pd.DataFrame):
     conteo["qnt"] = len(df)
     df = df[df["Enviado"].str.strip().str.upper() == "SI"]
     conteo["enviados"] = len(df)
-    estado = df["EstadoNotificacion"].str.strip().str.upper().map(ESTADOS)
-    conteo["sin_estado_final"] = int(estado.isna().sum())
-    df, estado = df[estado.notna()], estado[estado.notna()]
+    estado = df["EstadoNotificacion"].fillna("").str.strip().str.upper().map(ESTADOS)
     fecha = pd.to_datetime(df["FechaProcesamiento"].str.strip(), format="%Y-%m-%d %H:%M:%S", errors="coerce")
+    viejo = fecha.dt.date < ((hoy or date.today()) - timedelta(days=DIAS_ESPERA))
+    estado = estado.where(estado.notna() | ~viejo, "Pending")
+    conteo["pendientes_cargados"] = int((estado == "Pending").sum())
+    conteo["sin_estado_aun"] = int(estado.isna().sum())
+    df, estado, fecha = df[estado.notna()], estado[estado.notna()], fecha[estado.notna()]
     tel = pd.to_numeric(df["Telefono"].str.replace(r"\D", "", regex=True), errors="coerce")
     salida = pd.DataFrame({c: pd.Series(pd.NA, index=df.index, dtype="object") for c in COLUMNAS})
     salida["Traffic_Source"] = "API RATOR"
@@ -195,7 +215,7 @@ def correr(client, hoy: date, seco: bool = False, desde: date = None, hasta: dat
     with _candado:
         crudo = (pd.read_csv(archivo, dtype=str, encoding="utf-8-sig") if archivo
                  else descargar(desde, hasta))
-        filas, r = transformar(crudo)
+        filas, r = transformar(crudo, hoy)
         r["avisos"] = []
         if filas.empty:
             r.update(nuevos=0, ya_estaban=0, segundos=round(time.time() - t0, 1))
