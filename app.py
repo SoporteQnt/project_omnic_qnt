@@ -8534,7 +8534,7 @@ scheduler.add_job(
 )
 
 
-# ========== SMS DE COCOM + RAPTOR EN UNA TABLA (Temporal.Omnic_SMS) ==========
+# ========== SMS DE COCOM + RAPTOR EN UNA TABLA (Mensajeria.Omnic_SMS) ==========
 # Deja la parte COCOM de cada día igual a Mensajeria_SMS: un día que falta entero se copia (copia
 # de partición, no cuesta lectura) y a un día con filas de menos se le agregan solo las que faltan.
 # Nunca borra; los SMS de Raptor del mismo día se quedan. El Colab sube el día anterior en la

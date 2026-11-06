@@ -1,7 +1,7 @@
 """
-sms_omnic.py - Copia diaria de Mensajeria.Mensajeria_SMS a Temporal.Omnic_SMS (jtortiz 05/11/2026).
+sms_omnic.py - Copia diaria de Mensajeria.Mensajeria_SMS a Mensajeria.Omnic_SMS (jtortiz 05/11/2026).
 
-Temporal.Omnic_SMS es UNA sola tabla con los SMS de las dos plataformas:
+Mensajeria.Omnic_SMS es UNA sola tabla con los SMS de las dos plataformas:
   - COCOM: copia de Mensajeria.Mensajeria_SMS (lo que sube el Colab cada mañana).
   - Raptor: Traffic_Source = 'API RATOR' (sms_raptor.py).
 Mismas 26 columnas que Mensajeria_SMS, partida por Done_At. Se creó el 05/11/2026 con una copia
@@ -36,7 +36,7 @@ from datetime import date, timedelta
 
 P = "capable-arbor-209819"
 FUENTE = f"{P}.Mensajeria.Mensajeria_SMS"
-TABLA = f"{P}.Temporal.Omnic_SMS"
+TABLA = f"{P}.Mensajeria.Omnic_SMS"
 RAPTOR = "API RATOR"
 DIAS_ATRAS = 10          # días recientes que siempre se vuelven a revisar
 INICIO_REGISTRO = "control: "

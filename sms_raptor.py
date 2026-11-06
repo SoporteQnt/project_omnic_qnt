@@ -1,5 +1,5 @@
 """
-sms_raptor.py - Baja el informe de SMS de Raptor y agrega a Temporal.Omnic_SMS los que falten
+sms_raptor.py - Baja el informe de SMS de Raptor y agrega a Mensajeria.Omnic_SMS los que falten
 (jtortiz 05/11/2026). La tabla tiene los SMS de COCOM y de Raptor juntos (ver sms_omnic.py).
 
 Cada corrida:
@@ -49,7 +49,7 @@ from uuid import uuid4
 import pandas as pd
 
 P = "capable-arbor-209819"
-TABLA = f"{P}.Temporal.Omnic_SMS"
+TABLA = f"{P}.Mensajeria.Omnic_SMS"
 INTRADIA = f"{P}.Campanas.Campanas_intradia"
 CENTRO_COSTO = "signostech_q"
 DIAS_ATRAS = 7                       # el informe cubre de hoy − 7 a hoy (si Omnic estuvo apagado, se pone al día)
