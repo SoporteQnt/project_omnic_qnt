@@ -3,9 +3,9 @@ sms_omnic.py - Copia diaria de Mensajeria.Mensajeria_SMS a Mensajeria.Omnic_SMS 
 
 Mensajeria.Omnic_SMS es UNA sola tabla con los SMS de las dos plataformas:
   - COCOM: copia de Mensajeria.Mensajeria_SMS (lo que sube el Colab cada mañana).
-  - Raptor: Traffic_Source = 'API RATOR' (sms_raptor.py).
+  - Raptor: Traffic_Source = 'RAPTOR PORTAL' (informe del portal) o 'RAPTOR API' (detalle de la API), sms_raptor.py.
 Mismas 26 columnas que Mensajeria_SMS, partida por Done_At. Se creó el 05/11/2026 con una copia
-completa de Mensajeria_SMS (682 días, hasta el 04/11) más los SMS de Raptor del 06, 15 y 21/10.
+completa de Mensajeria_SMS (682 días, hasta el 04/11) más los SMS de Raptor.
 
 Regla: la parte COCOM de cada día de Omnic_SMS debe tener lo mismo que ese día de Mensajeria_SMS.
 Ni de más (repetidos) ni de menos (faltantes). Nunca se borra nada. Cada corrida revisa los
@@ -37,11 +37,11 @@ from datetime import date, timedelta
 P = "capable-arbor-209819"
 FUENTE = f"{P}.Mensajeria.Mensajeria_SMS"
 TABLA = f"{P}.Mensajeria.Omnic_SMS"
-RAPTOR = "API RATOR"
+RAPTOR = "('RAPTOR PORTAL', 'RAPTOR API')"   # Traffic_Source de Raptor (= sms_raptor.EN_RAPTOR), para SQL
 DIAS_ATRAS = 10          # días recientes que siempre se vuelven a revisar
 INICIO_REGISTRO = "control: "
 DESCRIPCION = ("SMS de COCOM (copia diaria de Mensajeria.Mensajeria_SMS) y de Raptor (Traffic_Source = "
-               "'API RATOR'), mismas columnas que Mensajeria_SMS. Copia: sms_omnic.py. No editar el control.")
+               "'RAPTOR PORTAL' / 'RAPTOR API'), mismas columnas que Mensajeria_SMS. Copia: sms_omnic.py. No editar el control.")
 
 _candado = threading.Lock()
 log = logging.getLogger(__name__)
@@ -67,7 +67,7 @@ def filas_dia(client, tabla: str, dia: date) -> int:
 def cocom_en_omnic(client, desde: date, hasta: date) -> dict:
     """{día: filas que NO son de Raptor} en Omnic_SMS. Lee solo Traffic_Source de esas particiones."""
     from google.cloud import bigquery
-    q = f"""SELECT Done_At AS d, COUNTIF(IFNULL(Traffic_Source, '') != '{RAPTOR}') AS n
+    q = f"""SELECT Done_At AS d, COUNTIF(IFNULL(Traffic_Source, '') NOT IN {RAPTOR}) AS n
             FROM `{TABLA}` WHERE Done_At BETWEEN @desde AND @hasta GROUP BY 1"""
     cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("desde", "DATE", desde),
                                                     bigquery.ScalarQueryParameter("hasta", "DATE", hasta)])
@@ -106,7 +106,7 @@ WITH s AS (
 ),
 t AS (
   SELECT TO_JSON_STRING(y) AS h, COUNT(*) AS c
-  FROM `{TABLA}` y WHERE y.Done_At = '{d}' AND IFNULL(y.Traffic_Source, '') != '{RAPTOR}'
+  FROM `{TABLA}` y WHERE y.Done_At = '{d}' AND IFNULL(y.Traffic_Source, '') NOT IN {RAPTOR}
   GROUP BY 1
 )
 SELECT s.* EXCEPT (h, k) FROM s LEFT JOIN t USING (h) WHERE s.k > IFNULL(t.c, 0)"""

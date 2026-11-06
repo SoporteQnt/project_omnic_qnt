@@ -1482,6 +1482,8 @@ def sms_send():
         rows, origen, error_response = _sms_filas_de_peticion(data)
         if error_response:
             return error_response
+        if (data.get("proveedor") or "cocom").strip().lower() == "raptor":
+            return _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend)
         infobip_config = (CONFIG or load_config()).get("infobip", {})
         result = _enviar_sms_con_log(
             rows, plantilla, infobip_config,
@@ -1497,6 +1499,65 @@ def sms_send():
     except Exception as exc:
         logger.exception("Error enviando SMS")
         return jsonify({"success": False, "message": str(exc)}), 500
+
+
+# ==================== SMS - ENVÍO POR RAPTOR ====================
+# SMS › Enviar deja elegir por dónde sale: COCOM (Infobip, arriba) o Raptor (services/raptor_sms.py).
+# Raptor envía en segundo plano (máx. 8.000 SMS cada 5 min); la página consulta el avance.
+
+def _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend):
+    import services.raptor_sms as raptor_sms
+    reloj = registro_logs.Cronometro()
+    comun = dict(usuario=usuario, campana=campaign or "", consulta=origen or "")
+    datos = {"Plataforma": "Raptor (API)", "Plantilla": " ".join(str(plantilla or "").split())[:500],
+             "Reenvío": "sí (confirmó reenviar a quienes ya recibieron hoy)" if allow_resend else None}
+
+    def al_terminar(t):
+        estado_log = {"terminado": "ENVIADO" if not t["fallidos"] else ("PARCIAL" if t["enviados"] else "ERROR"),
+                      "detenido": "PARCIAL", "error": "ERROR"}.get(t["estado"], "ERROR")
+        reg = t.get("registro") or {}
+        registro_logs.registrar_envio(
+            "SMS", estado_log,
+            clientes={"filas": len(rows or []), "preparados": t["total"] - t["control"],
+                      "enviados": t["enviados"], "fallidos": t["fallidos"], "inciertos": t["inciertos"]},
+            datos={**datos, "Raptor": f"trabajo {t['id']} · {t['estado']} · {reg.get('envios', 0)} en "
+                                      f"Omnic_SMS_Raptor_Envios, {reg.get('smslog', 0)} en SmsLog"},
+            error="; ".join((t.get("errores_ejemplo") or []) + (reg.get("errores") or []) +
+                            ([t["error"]] if t.get("error") else []))[:900] or None,
+            duracion=reloj.segundos(), **comun)
+        registrar_resumen_sms(campaign, usuario, origen, plantilla, t["total"] - t["control"], t["enviados"],
+                              t["fallidos"], "exitoso" if t["estado"] == "terminado" and not t["fallidos"] else "parcial")
+        log_task(f"📨 Raptor: '{campaign}' {t['estado']} · {t['enviados']} enviados, {t['fallidos']} fallidos, "
+                 f"{t['inciertos']} inciertos")
+
+    try:
+        r = raptor_sms.iniciar_envio(rows, plantilla, client=bq_client, config_general=(CONFIG or load_config()),
+                                     campaign=campaign, usuario=usuario, query_sql=origen,
+                                     allow_resend=allow_resend, al_terminar=al_terminar)
+    except Exception as exc:
+        registro_logs.registrar_envio("SMS", "ERROR", clientes={"filas": len(rows or [])}, datos=datos,
+                                      error=f"{type(exc).__name__}: {exc}", duracion=reloj.segundos(), **comun)
+        raise
+    log_task(f"📨 Raptor: '{campaign}' empezó, {r['a_enviar']} SMS (+{r['control']} de control)")
+    return jsonify({"success": True, "en_curso": True, "proveedor": "raptor", **r})
+
+
+@app.route("/api/sms/raptor/estado/<trabajo_id>")
+def sms_raptor_estado(trabajo_id):
+    import services.raptor_sms as raptor_sms
+    t = raptor_sms.estado(trabajo_id)
+    if not t:
+        return jsonify({"success": False, "message": "Ese envío no existe (¿se reinició Omnic?)."}), 404
+    t.pop("detener", None)
+    return jsonify({"success": True, **t})
+
+
+@app.route("/api/sms/raptor/detener/<trabajo_id>", methods=["POST"])
+def sms_raptor_detener(trabajo_id):
+    import services.raptor_sms as raptor_sms
+    if not raptor_sms.detener(trabajo_id):
+        return jsonify({"success": False, "message": "Ese envío ya terminó o no existe."}), 400
+    return jsonify({"success": True, "message": "Se detiene después de los SMS que ya están saliendo."})
 
 
 # ==================== SMS - VALIDAR ====================
@@ -8569,8 +8630,9 @@ scheduler.add_job(
 )
 
 
-# Raptor: cada 3 horas baja su informe (últimos 2 días) y agrega a Omnic_SMS solo los SMS que no
-# estén ya (llave: teléfono + Communication_Start_Date + Communication_Name). No borra nada.
+# Raptor: cada 3 horas baja sus dos fuentes (informe del portal de los últimos 7 días y detalle de
+# envíos de la API desde el último día cargado) y agrega a Omnic_SMS solo los SMS que no estén ya
+# (llave: teléfono + Communication_Start_Date + Communication_Name). No borra nada.
 
 def sms_raptor_programado():
     from modo_prueba import es_copia_prueba

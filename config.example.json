@@ -9,8 +9,8 @@
     "updated_at": "2026-05-20T13:40:56.371826"
   },
   "Raptor": {
-    "usuario": "",
-    "clave": ""
+    "x-api-key": "",
+    "url": "https://qivc46tntj.execute-api.us-east-1.amazonaws.com/prod/reports/sends"
   },
   "bigquery": {
     "project_id": "capable-arbor-209819",
