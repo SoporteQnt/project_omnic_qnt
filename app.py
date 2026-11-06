@@ -8630,7 +8630,7 @@ scheduler.add_job(
 )
 
 
-# Raptor: cada 3 horas baja sus dos fuentes (informe del portal de los últimos 7 días y detalle de
+# Raptor: cada hora (a los :40, 7–22 h) baja sus dos fuentes (informe del portal de los últimos 7 días y detalle de
 # envíos de la API desde el último día cargado) y agrega a Omnic_SMS solo los SMS que no estén ya
 # (llave: teléfono + Communication_Start_Date + Communication_Name). No borra nada.
 
@@ -8679,8 +8679,8 @@ scheduler.add_job(
 
 scheduler.add_job(
     sms_raptor_programado,
-    trigger=CronTrigger(hour="7-22/3", minute=40, timezone=COLOMBIA_TZ),
-    id="sms_raptor_cada_3h",
+    trigger=CronTrigger(hour="7-22", minute=40, timezone=COLOMBIA_TZ),
+    id="sms_raptor_cada_hora",
     replace_existing=True,
     max_instances=1,
     coalesce=True,
