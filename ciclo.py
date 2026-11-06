@@ -1823,6 +1823,16 @@ def nombre_tarea(p: dict) -> str:
     return f"{p['archivo']} · {franja}{etapas} · {p['canal']}{numero}"
 
 
+def descripcion_tarea(t: dict) -> dict:
+    """Lo que dice la tarea en el Ciclo, para el correo con los clientes de su campaña:
+    titulo = «Mañana · Venta + Sin contacto · Predictivo» (su nombre sin la operación) y
+    detalle = «Venta + Sin contacto · Recién localizados → …» (sus etapas y su estrategia)."""
+    archivo, nombre = t.get("archivo") or "", t.get("nombre") or ""
+    titulo = nombre[len(archivo) + 3:] if nombre.startswith(f"{archivo} · ") else nombre
+    etapas = " + ".join(NOMBRES.get(e, e) for e in t.get("etapas") or [] if e)
+    return {"titulo": titulo, "detalle": " · ".join(x for x in (etapas, t.get("estrategia")) if x)}
+
+
 # ─── Carga desde Omnic (botón «Cargar») ──────────────────────────────────────
 
 CODIGO_NOMBRE = {"DIGITAL": "DIGITAL", "RBK": "RBK", "MANTENIMIENTO": "MANTO", "JURIDICO": "JUD", "RECAUDO": "RECAUDO"}

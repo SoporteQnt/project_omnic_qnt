@@ -9051,7 +9051,9 @@ def avisos_campanas_programado():
         hecho = _av.revisar(get_bigquery_client(), config, ahora, listado, estaq.registros_campana,
                             al_leer=lambda e, filas: _ciclo_registrar_carga(
                                 e.get("id"), e.get("nombre"), e.get("creador"), "EstaQ", [f[0] for f in filas],
-                                e.get("inicio")))
+                                e.get("inicio")),
+                            describir=lambda e, filas: _ciclo_descripcion_carga(
+                                e.get("id"), e.get("nombre"), [f[0] for f in filas], e.get("inicio")))
         if hecho["avisadas"] or hecho["errores"]:
             log_task(f"📧 Analítica: {len(hecho['avisadas'])} campaña(s) avisada(s)"
                      + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
@@ -9594,6 +9596,28 @@ def _ciclo_registrar_carga(campana_id, nombre, cargado_por, origen, clientes, di
             log_task(f"🔁 Ciclo de clientes: campaña {nombre} ({campana_id}) = tarea {tid} ({origen}, {cargado_por})")
     except Exception:
         logger.exception(f"Ciclo de clientes: no se pudo anotar la carga de la campaña {campana_id}")
+
+
+def _ciclo_descripcion_carga(campana_id, nombre, clientes, dia=None, tarea_id=None):
+    """Descripción de la tarea del Ciclo de esta campaña para el correo con los clientes, o None
+    (ciclo_bq.tarea_para_correo: si hay duda, el correo sale sin descripción). Nunca hace fallar el aviso."""
+    try:
+        import ciclo as _ci
+        import ciclo_bq as _cb
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        try:
+            dia = datetime.strptime(str(dia)[:10], "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            dia = hoy
+        dia = _ci.dia_del_nombre(nombre, hoy) or dia   # como _ciclo_registrar_carga
+        t = _cb.tarea_para_correo(get_bigquery_client(), hoy, clientes, dia, tarea_id, nombre)
+        if t:
+            log_task(f"📧 Correo de la campaña {nombre} ({campana_id}): lleva la descripción de la tarea {t['id']} "
+                     f"({'botón Cargar' if t['id'] == tarea_id else 'por sus clientes'})")
+        return _ci.descripcion_tarea(t) if t else None
+    except Exception:
+        logger.exception(f"Ciclo de clientes: no se pudo buscar la descripción de la campaña {campana_id}")
+        return None
 
 
 _CICLO_APROBAR = _threading.Lock()   # una aprobación a la vez: dos armados juntos podrían repetir clientes
@@ -11708,17 +11732,23 @@ def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, fi
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     filas, destinos = list(filas or []), list(destinos or [])
     dia_inicio = request.form.get("DiaInicio") if has_request_context() else None
+    # Tarea del Ciclo de donde se abrió esta pantalla (botón «Cargar»).
+    tarea_ciclo = (request.form.get("ciclo_tarea") or "").strip() if has_request_context() else ""
 
     def enviar():
         from services.estaq_service import DESTINO_CONTACTO
+        descripcion = None
         if DESTINO_CONTACTO in destinos:
             i = destinos.index(DESTINO_CONTACTO) + 1   # columna 0 = consecutivo
-            _ciclo_registrar_carga(campana_id, nombre, usuario, "Omnic", [f[i] for f in filas if len(f) > i], dia_inicio)
+            clientes = [f[i] for f in filas if len(f) > i]
+            _ciclo_registrar_carga(campana_id, nombre, usuario, "Omnic", clientes, dia_inicio)
+            if avisar and _av.es_analitica(nombre):   # solo estas llevan correo
+                descripcion = _ciclo_descripcion_carga(campana_id, nombre, clientes, dia_inicio, tarea_ciclo or None)
         if not avisar:
             return
         try:
             hecho = _av.aviso_omnic(_be.load_config(), campana_id, nombre, tipo_marcado, usuario, destinos, filas,
-                                    ahora, programacion_id, avisar_a)
+                                    ahora, programacion_id, avisar_a, descripcion)
             if hecho:
                 log_task(f"📧 Analítica: {hecho}")
         except Exception as e:

@@ -27,6 +27,7 @@ escritura de este PC borra su memoria.
 Sin Flask: el cliente de BigQuery llega como parámetro.
 """
 import json
+import re
 import threading
 import time
 import uuid
@@ -681,6 +682,56 @@ def tarea_de_campana(por_tarea: dict, clientes, preferidas=()) -> tuple:
         if k > n or (k == n and k and tid in preferidas and mejor not in preferidas):
             mejor, n = tid, k
     return (mejor, n) if n * 2 > len(base) else (None, 0)
+
+
+MARGEN_SIN_DUDA = 0.10   # cuánto debe parecerse más a una tarea que a la siguiente para no dudar
+
+
+def franja_del_nombre(nombre: str) -> str:
+    """AM o PM si el nombre de la campaña lo dice como palabra; si no, ''."""
+    m = re.search(r"\b(AM|PM)\b", (nombre or "").upper())
+    return m.group(1) if m else ""
+
+
+def tarea_sin_duda(por_tarea: dict, clientes, nombre: str = "") -> str:
+    """Tarea de una campaña que no se cargó con «Cargar», solo si no hay duda; si no, ''. Para el
+    correo es mejor no poner descripción que poner la de otra tarea (validado 05/11/2026):
+    - La campaña y la tarea se cubren más de la mitad entre sí: una campaña pequeña hecha aparte cae
+      casi entera dentro de una tarea grande sin ser esa tarea.
+    - AM y PM de una operación comparten hasta 99-100 % de los clientes (la PM sale de los no
+      contactados de la AM), así que manda la franja del nombre: una que no coincida queda fuera.
+    - Si aún quedan varias, gana la más parecida (en común ÷ unión) con MARGEN_SIN_DUDA de ventaja.
+    por_tarea = {tarea_id: (franja, set de clientes)}. Sin BigQuery."""
+    base = {str(c).strip() for c in clientes if str(c or "").strip()}
+    franja = franja_del_nombre(nombre)
+    candidatas = []
+    for tid, (fr, clis) in por_tarea.items():
+        k = len(base & clis)
+        if base and k * 2 > len(base) and k * 2 > len(clis) and (not franja or fr == franja):
+            candidatas.append((k / len(base | clis), tid))
+    candidatas.sort(reverse=True)
+    if not candidatas or (len(candidatas) > 1 and candidatas[0][0] - candidatas[1][0] < MARGEN_SIN_DUDA):
+        return ""
+    return candidatas[0][1]
+
+
+def tarea_para_correo(client, hoy: date, clientes, dia: date = None, tarea_id: str = None, nombre: str = ""):
+    """Tarea aprobada que describe una campaña recién cargada, o None.
+    tarea_id = la del botón «Cargar»: vale si de verdad se subieron sus clientes (más de la mitad de
+    la campaña; en esa pantalla se puede cambiar el Excel) y el nombre no dice otra franja. Sin ella
+    (o si no cuadra), por los clientes frente a las tareas del día de la campaña, si no hay duda."""
+    clientes = list(clientes or [])
+    if tarea_id:
+        t = tarea(client, str(tarea_id))
+        if t and t["estado"] == "aprobada" and franja_del_nombre(nombre) in ("", t["franja"]):
+            de_tarea = {str(f[0]).strip() for f in filas(client, t)}
+            if tarea_de_campana({t["id"]: de_tarea}, clientes)[0]:
+                return t
+    dia = (dia or hoy).isoformat()
+    tid = tarea_sin_duda({t: (fr, c) for (fe, t, fr), c in _clientes_por_cargar(client, hoy).items() if fe == dia},
+                         clientes, nombre)
+    t = tarea(client, tid) if tid else None
+    return t if t and t["estado"] == "aprobada" else None
 
 
 def registrar_carga(client, hoy: date, campana_id, nombre: str, cargado_por: str, origen: str, clientes,

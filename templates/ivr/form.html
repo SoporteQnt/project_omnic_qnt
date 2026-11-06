@@ -1067,6 +1067,9 @@
     const fd = new FormData();
     fd.append('usuario', document.getElementById('usuario').value.trim());
     fd.append('avisar_a', avisarA());
+    // Abierta con «Cargar» del Ciclo: el correo lleva la descripción de esa tarea (el servidor revisa que los clientes sean suyos).
+    const tareaCiclo = new URLSearchParams(location.search).get('ciclo');
+    if (tareaCiclo) fd.append('ciclo_tarea', tareaCiclo);
 
     if (sinRegistros) {
       // Solo la campaña: sin registros ni columnas.

@@ -36,6 +36,8 @@ Sin Flask: el cliente de BigQuery, el listado de EstaQ y la configuración llega
 parámetros. Prueba desde la consola (va a los destinatarios de cada campaña):
     python aviso_campanas.py --campana 174734      # avisa esa campaña ahora
     python aviso_campanas.py --revisar             # una revisión como la del job
+Vista del correo con la descripción de una tarea del Ciclo (no envía; --enviar-prueba-a lo manda solo a ese correo):
+    python aviso_campanas.py --vista-tarea ID --salida vista.html [--enviar-prueba-a correo]
 """
 
 import io
@@ -234,7 +236,17 @@ h1{font-size:18px;margin:0 0 4px}
 .t{border-collapse:collapse;width:100%;margin-top:12px}
 .t td{padding:7px 0;border-bottom:1px solid #eaecf0;font-size:13px;vertical-align:top}
 .t td.l{color:#667085;width:42%}
+.d{background:#f0f7fb;border-left:3px solid #007FBC;border-radius:4px;padding:10px 12px;margin-top:12px;font-size:13px;line-height:1.45}
+.d .e{color:#667085;font-size:11px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px}
 """
+
+
+def html_descripcion(d: dict) -> str:
+    """Bloque con la descripción de la tarea del Ciclo de clientes ('' si la campaña no es de una)."""
+    if not d:
+        return ""
+    return (f"<div class='d'><div class='e'>Descripción de la campaña</div><b>{escape(d.get('titulo') or '')}</b>"
+            f"<div>{escape(d.get('detalle') or '')}</div></div>")
 
 
 def html_aviso(c: dict) -> str:
@@ -246,21 +258,25 @@ def html_aviso(c: dict) -> str:
     return (f"<!doctype html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body><div class='w'>"
             f"<table class='box'><tr><td><div class='s'>Omnic · Bitácora de campañas de Analítica</div>"
             f"<h1>{escape(c['nombre'])}</h1>"
+            f"{html_descripcion(c.get('descripcion'))}"
             f"<table class='t'>{trs}</table>"
             "</td></tr></table></div></body></html>")
 
 
 def texto_aviso(c: dict) -> str:
-    return (f"Campaña de Analítica cargada en el marcador\n\n{c['nombre']} (EstaQ {c['campana_id']})\n"
+    d = c.get("descripcion") or {}
+    descripcion = f"\n{d.get('titulo')}\n{d.get('detalle')}\n\n" if d else ""
+    return (f"Campaña de Analítica cargada en el marcador\n\n{c['nombre']} (EstaQ {c['campana_id']})\n{descripcion}"
             f"Operación: {c['operacion']} · Tipo: {c['tipo']}\nCargada por: {c.get('cargado_por') or '—'} "
             f"({c['disparador']})\nRegistros cargados: {_n(c['registros'])}\n")
 
 
-def enviar_aviso(gmail: dict, para: list, c: dict, encabezados: list, filas: list, oculta: list = None) -> None:
+def enviar_aviso(gmail: dict, para: list, c: dict, encabezados: list, filas: list, oculta: list = None,
+                 sufijo: str = "") -> None:
     import informe_marcador as im
     encabezados, filas = solo_con_datos(encabezados, filas)
     archivo = re.sub(r"[^\w-]+", "_", c["nombre"]).strip("_")[:60] or c["campana_id"]
-    im._enviar(gmail, para, asunto(c), "", texto_aviso(c), html_aviso(c),
+    im._enviar(gmail, para, asunto(c), sufijo, texto_aviso(c), html_aviso(c),
                excel_clientes(encabezados, filas, c["nombre"]), f"clientes_{archivo}_{c['campana_id']}.xlsx",
                cco=oculta)
 
@@ -268,11 +284,12 @@ def enviar_aviso(gmail: dict, para: list, c: dict, encabezados: list, filas: lis
 # ─── 1. Cargas desde Omnic: aviso inmediato ──────────────────────────────────
 
 def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, destinos: list, filas: list,
-                ahora: datetime, programacion_id=None, elegidos: list = None) -> str:
+                ahora: datetime, programacion_id=None, elegidos: list = None, descripcion: dict = None) -> str:
     """
     Se llama al terminar una carga buena desde Omnic. filas = lo que se subió a EstaQ
     ([consecutivo, valor por destino...]); elegidos = correos marcados en Marcador › Enviar
-    (si no hay, el líder de la operación). Devuelve qué hizo (para el log).
+    (si no hay, el líder de la operación); descripcion = la de su tarea del Ciclo de clientes
+    (ciclo.descripcion_tarea; sin tarea el correo no la lleva). Devuelve qué hizo (para el log).
     """
     cfg = leer_config(config)
     para, encargado = destinatarios(cfg, operacion_por_nombre(nombre), correos_validos(elegidos or []))
@@ -286,7 +303,7 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
          "cargado_por": usuario or "", "registros": len(filas or []),
          "disparador": f"Programación Omnic #{programacion_id}" if programacion_id else "Pantalla Omnic",
          "motivo": motivo, "cuando": ahora.strftime("%d/%m/%Y %H:%M"),
-         "encargado": texto_encargado(cfg, operacion_por_nombre(nombre), encargado)}
+         "encargado": texto_encargado(cfg, operacion_por_nombre(nombre), encargado), "descripcion": descripcion}
     # De lo que se subió a EstaQ solo van el contacto y los teléfonos (columna 0 = consecutivo).
     from services.estaq_service import DESTINO_CONTACTO
     cols = [(i + 1, "Contacto__c") for i, d in enumerate(destinos) if d == DESTINO_CONTACTO] \
@@ -335,7 +352,7 @@ def _campana_estaq(e: dict, motivo: str, total: int) -> dict:
 
 
 def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros, solo: str = None,
-            al_leer=None) -> dict:
+            al_leer=None, describir=None) -> dict:
     """
     Una revisión (cada minuto, a toda hora y todos los días): del listado de EstaQ de ayer y hoy
     (campanas_detalle), avisa las campañas de Analítica que aún no se avisaron, con su base
@@ -344,6 +361,7 @@ def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros
     seguidas (~1 min). solo = un ID para avisarlo ya (prueba), aunque ya se haya avisado.
     al_leer(campaña del listado, filas) = se llama con la base leída (el Ciclo de clientes la usa
     para saber qué tarea se cargó); si falla, el aviso sigue.
+    describir(campaña del listado, filas) = descripción de su tarea del Ciclo para el correo, o None.
     """
     cfg = leer_config(config)
     dia = ahora.date()
@@ -378,6 +396,11 @@ def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros
                 except Exception as exc:
                     hecho["errores"].append(f"{e.get('nombre')} ({cid}): Ciclo: {exc}")
             c = _campana_estaq(e, motivo, total)
+            if describir:
+                try:
+                    c["descripcion"] = describir(e, filas)
+                except Exception as exc:
+                    hecho["errores"].append(f"{e.get('nombre')} ({cid}): descripción: {exc}")
             para, encargado = destinatarios(cfg, c["operacion"])
             c["encargado"] = texto_encargado(cfg, c["operacion"], encargado)
             enviar_aviso(config.get("gmail") or {}, para, c, encabezados, filas, cco(cfg, para, c["operacion"]))
@@ -397,12 +420,35 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description="Avisos por correo de las campañas de Analítica")
     p.add_argument("--campana", help="ID de EstaQ: lo avisa ya (prueba), aunque ya se haya avisado")
     p.add_argument("--revisar", action="store_true", help="una revisión como la del job (cada 15 min)")
+    p.add_argument("--vista-tarea", help="ID de una tarea del Ciclo: arma el correo de su campaña en un HTML, sin enviar")
+    p.add_argument("--salida", default="vista_aviso.html", help="archivo del HTML de --vista-tarea")
+    p.add_argument("--enviar-prueba-a", help="con --vista-tarea: lo envía SOLO a este correo, con (PRUEBA) en el asunto")
     a = p.parse_args()
     import pytz
     from conexion_bigquery import get_bigquery_client
     from services.estaq_service import EstaqClient
     ahora = datetime.now(pytz.timezone("America/Bogota")).replace(tzinfo=None)
     config = json.loads((Path(__file__).resolve().parent / "config.json").read_text(encoding="utf-8"))
+    if a.vista_tarea:   # Prueba: no toca EstaQ ni le llega a nadie más.
+        import ciclo as _ci
+        import ciclo_bq as _cb
+        bq = get_bigquery_client()
+        t = _cb.tarea(bq, a.vista_tarea)
+        if not t:
+            sys.exit(f"No existe la tarea {a.vista_tarea}")
+        plan = _ci.plan_carga(t)
+        nombre = plan["partes"][0]["nombre"]
+        c = {"campana_id": "(prueba)", "nombre": nombre, "operacion": operacion_por_nombre(nombre), "tipo": plan["tipo_marcado"] or "",
+             "cargado_por": t.get("usuario") or "", "disparador": "Pantalla Omnic", "registros": plan["partes"][0]["registros"],
+             "descripcion": _ci.descripcion_tarea(t)}
+        Path(a.salida).write_text(html_aviso(c), encoding="utf-8")
+        print(f"Vista en {a.salida}\n{asunto(c)}\n\n{texto_aviso(c)}")
+        if a.enviar_prueba_a:
+            base = _cb.filas(bq, t)[:plan["partes"][0]["registros"]]
+            enviar_aviso(config.get("gmail") or {}, correos_validos(a.enviar_prueba_a)[:1], c,
+                         ["Contacto__c", "Teléfono 1"], [f[:2] for f in base], sufijo="(PRUEBA)")
+            print(f"Enviado solo a {a.enviar_prueba_a}")
+        sys.exit(0)
     from datetime import timedelta as _td
     listado = EstaqClient().campanas_detalle((ahora.date() - _td(days=1)).isoformat(), ahora.date().isoformat())
     if not (a.campana or a.revisar):
