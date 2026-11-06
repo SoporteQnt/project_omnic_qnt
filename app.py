@@ -1524,7 +1524,7 @@ def _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend)
                                       f"Omnic_SMS_Raptor_Envios, {reg.get('smslog', 0)} en SmsLog"},
             error="; ".join((t.get("errores_ejemplo") or []) + (reg.get("errores") or []) +
                             ([t["error"]] if t.get("error") else []))[:900] or None,
-            duracion=reloj.segundos(), **comun)
+            duracion=reloj.segundos(), origen="desde la pantalla, terminó en segundo plano", **comun)
         registrar_resumen_sms(campaign, usuario, origen, plantilla, t["total"] - t["control"], t["enviados"],
                               t["fallidos"], "exitoso" if t["estado"] == "terminado" and not t["fallidos"] else "parcial")
         log_task(f"📨 Raptor: '{campaign}' {t['estado']} · {t['enviados']} enviados, {t['fallidos']} fallidos, "
@@ -8649,6 +8649,33 @@ def sms_raptor_programado():
     except Exception as e:
         logger.exception(f"📨 Raptor → Omnic_SMS: no se pudo cargar: {e}")
 
+
+# Clics de los SMS enviados por Raptor desde Omnic (los que llevan link, últimos 7 días): cada hora
+# a los :50 pregunta a Raptor por message_id y llena clic en Omnic_SMS_Raptor_Envios y Clicks en Omnic_SMS.
+
+def sms_raptor_clics_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import services.raptor_sms as _rs
+    try:
+        r = _rs.actualizar_clics(get_bigquery_client(), CONFIG or load_config())
+        if r.get("con_clic"):
+            log_task(f"🖱️ Raptor clics: {r['con_clic']} con clic de {r.get('respondidos', 0)} consultados "
+                     f"({r.get('omnic_sms_actualizados', 0)} en Omnic_SMS)")
+    except Exception as e:
+        logger.exception(f"🖱️ Raptor clics: no se pudieron actualizar: {e}")
+
+
+scheduler.add_job(
+    sms_raptor_clics_programado,
+    trigger=CronTrigger(hour="7-22", minute=50, timezone=COLOMBIA_TZ),
+    id="sms_raptor_clics",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=1800,
+)
 
 scheduler.add_job(
     sms_raptor_programado,

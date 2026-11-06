@@ -226,19 +226,23 @@ def _miles(n):
 
 
 def registrar_envio(canal, estado, *, usuario=None, campana="", consulta="", clientes=None,
-                    datos=None, error=None, duracion=None, programacion=None):
+                    datos=None, error=None, duracion=None, programacion=None, origen=None):
     """
     Guarda un envío en logs/envios y en la carpeta de la persona, y lo deja en la consola.
 
     canal: WOLKVOX, SMS, EMAIL o IVR. estado: ENVIADO, PARCIAL, ERROR, BLOQUEADO...
     usuario: quien lo envió; con sesión iniciada manda la sesión. programacion: id si
     lo lanzó el scheduler. clientes: dict etiqueta → cantidad (consultados, enviados...).
-    datos: dict etiqueta → valor con el resto del detalle. Nunca rompe a quien llama.
+    datos: dict etiqueta → valor con el resto del detalle. origen: para un envío que se registra
+    desde un hilo en segundo plano (sin sesión) pero lo lanzó alguien desde la pantalla.
+    Nunca rompe a quien llama.
     """
     try:
         en_sesion = usuario_sesion()
         quien = en_sesion or (usuario or "").strip() or "sistema"
-        if programacion is not None and not en_sesion:
+        if origen:
+            pass
+        elif programacion is not None and not en_sesion:
             origen = f"programación automática #{programacion}"
         elif en_sesion:
             origen = "desde la pantalla"
