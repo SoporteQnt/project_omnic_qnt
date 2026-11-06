@@ -52,7 +52,7 @@ CLI:
   python sms_raptor.py --archivo informe.csv --solo portal --seco         # informe del portal ya bajado
   python sms_raptor.py --completar-operador           # llena Network_Name vacío de lo ya cargado
   python sms_raptor.py --completar-segmento [--seco]  # llena Segmento vacío de lo ya cargado
-Job: sms_raptor_cada_3h en app.py.
+Job: sms_raptor_cada_hora en app.py (a los :40, de 7 a 22 h; antes del 06/11/2026 cada 3 h).
 """
 
 import io
