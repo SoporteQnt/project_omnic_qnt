@@ -583,10 +583,58 @@ def planear(nuevos: pd.DataFrame, cargados: pd.DataFrame, margen: timedelta = No
     return insertar, pd.DataFrame(cambios), conteo
 
 
+TABLA_ENVIOS = f"{P}.Mensajeria.Omnic_SMS_Raptor_Envios"
+
+
+def envios_omnic(client, dias: list) -> pd.DataFrame:
+    """Lo enviado por Raptor desde SMS › Enviar de Omnic esos días (services/raptor_sms.py), con el
+    formato de Omnic_SMS para emparejar: To, Done_At, Communication_Start_Date, campaña, usuario, Ids, clic."""
+    from google.cloud import bigquery
+    q = f"""SELECT telefono, fecha_envio, campana, usuario, Id_campana, Id_Mensaje_, clic FROM `{TABLA_ENVIOS}`
+            WHERE DATE(fecha_envio) IN UNNEST(@dias) AND enviado"""
+    cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ArrayQueryParameter("dias", "DATE", dias)])
+    filas = [dict(r) for r in client.query(q, job_config=cfg).result()]
+    df = pd.DataFrame(filas, columns=["telefono", "fecha_envio", "campana", "usuario", "Id_campana",
+                                      "Id_Mensaje_", "clic"])
+    if df.empty:
+        return df
+    fecha = pd.to_datetime(df["fecha_envio"])
+    df["To"] = df["telefono"].astype("Int64")
+    df["Done_At"] = fecha.dt.date
+    df["Communication_Start_Date"] = fecha.dt.strftime("%d/%m/%Y %H:%M:%S")
+    return df
+
+
+def _datos_de_omnic(client, filas: pd.DataFrame) -> int:
+    """A los SMS de la API enviados desde Omnic les pone la campaña, el usuario, los Ids y el clic
+    con que se enviaron (mismo teléfono y día, hora a menos de MARGEN_UNION; el reloj del PC puede
+    ir unos segundos distinto al de Raptor). Los demás quedan 'Raptor API AAAA-MM-DD'."""
+    api = filas[_es_api(filas)]
+    if api.empty:
+        return 0
+    env = envios_omnic(client, sorted(api["Done_At"].unique()))
+    n = 0
+    for ia, ie in emparejar(api, env):
+        e = env.loc[ie]
+        if pd.notna(e["campana"]) and str(e["campana"]).strip():
+            filas.at[ia, "Communication_Name"] = str(e["campana"]).strip()
+        if pd.notna(e["usuario"]) and str(e["usuario"]).strip():
+            filas.at[ia, "User_Name"] = str(e["usuario"]).strip()
+        for c in ("Id_campana", "Id_Mensaje_"):
+            if pd.notna(e[c]):
+                filas.at[ia, c] = e[c]
+        if pd.notna(e["clic"]) and bool(e["clic"]):
+            filas.at[ia, "Clicks"] = 1.0
+        n += 1
+    return n
+
+
 def cargar(client, filas: pd.DataFrame):
     """Agrega las filas a Omnic_SMS con una carga (no consulta, no borra)."""
     from google.cloud import bigquery
     esquema = client.get_table(TABLA).schema
+    filas = filas.copy()
+    filas["Clicks"] = pd.to_numeric(filas["Clicks"], errors="coerce")
     client.load_table_from_dataframe(
         filas[COLUMNAS], TABLA,
         job_config=bigquery.LoadJobConfig(schema=esquema, write_disposition="WRITE_APPEND")).result()
@@ -642,9 +690,16 @@ def correr(client, hoy: date, seco: bool = False, desde: date = None, hasta: dat
         cargados = registrados(client, dias)
         existentes = set(zip(cargados["To"].astype(int), cargados["Communication_Start_Date"],
                              cargados["Communication_Name"]))
+        # un SMS de la API ya cargado se reconoce por teléfono + hora: su nombre pudo cambiar a la
+        # campaña con que se envió desde Omnic (ver _datos_de_omnic)
+        api_c = cargados[cargados["Traffic_Source"] == FUENTE_API]
+        existentes_api = set(zip(api_c["To"].astype(int), api_c["Communication_Start_Date"]))
         llave = list(zip(filas["To"].astype(int), filas["Communication_Start_Date"], filas["Communication_Name"]))
-        nuevo = pd.Series([k not in existentes for k in llave], index=filas.index)
+        nuevo = pd.Series([(k[:2] not in existentes_api) if a else (k not in existentes)
+                           for k, a in zip(llave, _es_api(filas))], index=filas.index)
         filas = filas[nuevo].copy()
+        if not filas.empty:
+            r["api_con_datos_de_omnic"] = _datos_de_omnic(client, filas)
         r["ya_estaban"] = int((~nuevo).sum())
         if filas.empty:
             r.update(nuevos=0, segundos=round(time.time() - t0, 1))

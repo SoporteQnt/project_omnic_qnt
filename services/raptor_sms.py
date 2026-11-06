@@ -319,6 +319,113 @@ def _correr(trabajo_id, items, plantilla, cfg, client, campaign, usuario, query_
             logger.exception("❌ Envío Raptor: no se pudo registrar el final")
 
 
+# ---------------------------------------------------------------- clics
+
+TABLA_OMNIC_SMS = "capable-arbor-209819.Mensajeria.Omnic_SMS"
+DIAS_CLICS = 7                 # se pregunta el clic de los SMS de los últimos 7 días
+MAX_CLICS_POR_CORRIDA = 20000  # una llamada a Raptor por SMS: tope por corrida
+MARGEN_SEGUNDOS = 300          # mismo SMS en Omnic_SMS: teléfono + día + hora a menos de 5 min
+
+
+def candidatos_clic(client) -> list:
+    """SMS enviados con link de los últimos DIAS_CLICS días sin clic todavía. Se vuelven a preguntar
+    cada hora el primer día, cada 6 h hasta el día 3 y cada 24 h hasta el día 7."""
+    q = f"""
+    SELECT message_id, telefono, fecha_envio FROM `{TABLA_ENVIOS}`
+    WHERE fecha_envio >= DATETIME_SUB(CURRENT_DATETIME('America/Bogota'), INTERVAL {DIAS_CLICS} DAY)
+      AND enviado AND IFNULL(message_id, '') != '' AND IFNULL(clic, FALSE) = FALSE
+      AND REGEXP_CONTAINS(LOWER(IFNULL(texto, '')), r'https?://|www[.]')
+      AND (clic_consultado IS NULL OR clic_consultado < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL
+           IF(fecha_envio >= DATETIME_SUB(CURRENT_DATETIME('America/Bogota'), INTERVAL 1 DAY), 50,
+              IF(fecha_envio >= DATETIME_SUB(CURRENT_DATETIME('America/Bogota'), INTERVAL 3 DAY), 350, 1430)) MINUTE))
+    ORDER BY fecha_envio DESC
+    LIMIT {MAX_CLICS_POR_CORRIDA}"""
+    return [dict(r) for r in client.query(q).result()]
+
+
+def consultar_clics(cfg: dict, message_ids: list) -> dict:
+    """{message_id: (clic True/False/None, fecha_clic ISO o None)} desde /reports/message-click.
+    None = Raptor aún no tiene el dato (no es lo mismo que False)."""
+    url = f"{cfg['base_url']}/reports/message-click"
+    cabeza = {"x-api-key": cfg["x-api-key"].strip(), "Content-Type": "application/json"}
+    local = threading.local()
+
+    def uno(mid):
+        if not hasattr(local, "s"):
+            local.s = requests.Session()
+        for intento in range(1, MAX_REINTENTOS + 1):
+            try:
+                r = local.s.post(url, headers=cabeza, json={"message_id": mid}, timeout=TIMEOUT)
+                if r.status_code == 429 or r.status_code >= 500:
+                    time.sleep(2 * intento)
+                    continue
+                if r.status_code != 200:
+                    return mid, None
+                j = r.json()
+                return mid, (j.get("is_clicked"), j.get("clicked_at"))
+            except requests.RequestException:
+                time.sleep(2 * intento)
+        return mid, None
+
+    salida = {}
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
+        for mid, res in ex.map(uno, message_ids):
+            if res is not None:
+                salida[mid] = res
+    return salida
+
+
+def actualizar_clics(client, config_general: dict = None) -> dict:
+    """Pregunta a Raptor el clic de los SMS enviados por Omnic con link y lo guarda:
+    clic / fecha_clic / clic_consultado en Omnic_SMS_Raptor_Envios, y Clicks = 1 en Omnic_SMS
+    (mismo teléfono, día y hora a menos de 5 min; en COCOM Clicks es el número de clics y vacío si no
+    hubo, Raptor solo dice sí o no). No escribe en la copia de prueba."""
+    from google.cloud import bigquery
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return {"consultados": 0, "aviso": "copia de prueba: no se consultan ni guardan clics"}
+    cfg = config_raptor(config_general)
+    cand = candidatos_clic(client)
+    if not cand:
+        return {"consultados": 0, "con_clic": 0}
+    res = consultar_clics(cfg, [c["message_id"] for c in cand])
+    ahora = datetime.now(timezone.utc).isoformat()
+    filas = [{"message_id": mid, "clic": c, "fecha_clic": f, "clic_consultado": ahora}
+             for mid, (c, f) in res.items()]
+    if not filas:
+        return {"consultados": len(cand), "respondidos": 0, "con_clic": 0}
+    paso = f"capable-arbor-209819.Temporal.Omnic_SMS_raptor_clic_{uuid4().hex[:12]}"
+    desde = min(c["fecha_envio"] for c in cand).strftime("%Y-%m-%dT%H:%M:%S")
+    con_clic = sum(1 for f in filas if f["clic"])
+    try:
+        client.load_table_from_json(filas, paso, job_config=bigquery.LoadJobConfig(
+            schema=[bigquery.SchemaField("message_id", "STRING"), bigquery.SchemaField("clic", "BOOLEAN"),
+                    bigquery.SchemaField("fecha_clic", "TIMESTAMP"), bigquery.SchemaField("clic_consultado", "TIMESTAMP")],
+            write_disposition="WRITE_TRUNCATE")).result()
+        client.query(f"""
+            MERGE `{TABLA_ENVIOS}` t USING `{paso}` s
+            ON t.fecha_envio >= DATETIME '{desde}' AND t.message_id = s.message_id
+            WHEN MATCHED THEN UPDATE SET clic = s.clic, fecha_clic = s.fecha_clic,
+                                         clic_consultado = s.clic_consultado""").result()
+        en_omnic = 0
+        if con_clic:
+            dias = sorted({c["fecha_envio"].date() for c in cand if res.get(c["message_id"], (None,))[0]})
+            en_dias = ", ".join(f"DATE '{d}'" for d in dias)
+            j = client.query(f"""
+                UPDATE `{TABLA_OMNIC_SMS}` t SET Clicks = 1
+                FROM (SELECT e.telefono, e.fecha_envio FROM `{TABLA_ENVIOS}` e JOIN `{paso}` s USING (message_id)
+                      WHERE s.clic AND e.fecha_envio >= DATETIME '{desde}') e
+                WHERE t.Done_At IN ({en_dias}) AND t.Traffic_Source = 'RAPTOR API' AND t.Clicks IS NULL
+                  AND t.`To` = e.telefono AND t.Done_At = DATE(e.fecha_envio)
+                  AND ABS(DATETIME_DIFF(PARSE_DATETIME('%d/%m/%Y %H:%M:%S', t.Communication_Start_Date),
+                                        e.fecha_envio, SECOND)) <= {MARGEN_SEGUNDOS}""")
+            j.result()
+            en_omnic = j.num_dml_affected_rows or 0
+    finally:
+        client.delete_table(paso, not_found_ok=True)
+    return {"consultados": len(cand), "respondidos": len(filas), "con_clic": con_clic, "omnic_sms_actualizados": en_omnic}
+
+
 def _guardar_bloque(trabajo_id, client, hechos, campaign, usuario, plantilla):
     """Guarda lo enviado en el bloque en Omnic_SMS_Raptor_Envios y SmsLog. Un error al guardar no
     deshace el envío: queda en el avance para que se vea."""
