@@ -334,19 +334,55 @@
   },
   "transcripcion": {
     "activo": false,
-    "skill": "9028",
-    "min_hablado_s": 20,
+    "skills": [
+      {
+        "skill": "9028",
+        "nombre": "Mantenimiento",
+        "modelo": "medium",
+        "min_hablado_s": 30
+      },
+      {
+        "skill": "9029",
+        "nombre": "JUD",
+        "modelo": "small",
+        "min_hablado_s": 30
+      },
+      {
+        "skill": "9020",
+        "nombre": "RBK",
+        "modelo": "small",
+        "min_hablado_s": 30
+      },
+      {
+        "skill": "9008",
+        "nombre": "Satélites General",
+        "modelo": "small",
+        "min_hablado_s": 30
+      }
+    ],
     "modelo": "medium",
+    "min_hablado_s": 30,
     "beam_size": 5,
-    "temperaturas": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+    "temperaturas": [
+      0.0,
+      0.2,
+      0.4,
+      0.6,
+      0.8,
+      1.0
+    ],
     "incluir_hoy": true,
     "cpu_threads": 0,
     "cpu_threads_manual": 4,
     "hora_inicio": "19:30",
     "hora_fin": "06:30",
+    "fin_de_semana_hasta_lunes": true,
     "dias_atras": 7,
+    "max_dias_cola": 10,
     "lote_bigquery": 25,
-    "tabla": "Temporal.transcripciones_9028",
+    "tabla": "Temporal.transcripciones_llamadas",
+    "tabla_anterior": "Temporal.transcripciones_9028",
+    "carpeta_cola": "datos/transcripcion/cola",
     "pista_vocabulario": "Llamada de cobranza en Colombia. Mora, saldo, cuota, acuerdo de pago, descuento, fecha de pago, centrales de riesgo, paz y salvo."
   }
 }
