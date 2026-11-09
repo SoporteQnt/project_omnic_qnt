@@ -331,5 +331,20 @@
     "clave": "",
     "codigo_2fa": "",
     "senuelos": []
+  },
+  "transcripcion": {
+    "activo": false,
+    "skill": "9028",
+    "min_hablado_s": 20,
+    "modelo": "medium",
+    "beam_size": 5,
+    "temperaturas": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+    "cpu_threads": 0,
+    "hora_inicio": "19:30",
+    "hora_fin": "06:30",
+    "dias_atras": 7,
+    "lote_bigquery": 25,
+    "tabla": "Temporal.transcripciones_9028",
+    "pista_vocabulario": "Llamada de cobranza en Colombia. Mora, saldo, cuota, acuerdo de pago, descuento, fecha de pago, centrales de riesgo, paz y salvo."
   }
 }

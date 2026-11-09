@@ -12,3 +12,6 @@ edge-tts>=7.0
 miniaudio>=1.59
 scikit-learn>=1.4
 joblib>=1.3
+# Transcripción de llamadas (services/transcripcion_llamadas.py, solo si transcripcion.activo); trae PyAV
+faster-whisper>=1.2
+certifi
