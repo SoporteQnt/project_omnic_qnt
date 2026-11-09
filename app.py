@@ -8573,6 +8573,51 @@ scheduler.add_job(
 )
 
 
+# ========== TRANSCRIPCIÓN DE LLAMADAS DEL 9028 (bcrodriguez 09/11/2026) ==========
+# Cada noche (transcripcion.hora_inicio → hora_fin de config.json) baja de EstaQ las grabaciones
+# del día anterior y lo pendiente (dias_atras), las transcribe con Whisper local (CPU, gratis) y
+# las guarda en Temporal.transcripciones_9028 (services/transcripcion_llamadas.py). Apagado por
+# defecto (transcripcion.activo): una sola copia de Omnic debe correrlo. Si Omnic se reinicia de
+# noche, el arranque retoma; lo que ya está en la tabla no se repite.
+
+def transcripcion_9028_programado(arranque=False):
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import services.transcripcion_llamadas as _tl
+    cfg = _tl.leer_config(load_config())
+    if not cfg["activo"] or (arranque and not _tl.en_ventana(cfg)):
+        return
+    try:
+        _tl.procesar_pendientes(cfg, client=get_bigquery_client(), log=log_task, hasta=_tl.hasta_hora_fin(cfg))
+    except Exception as e:
+        logger.exception(f"Transcripción {cfg['skill']}: se detuvo: {e}")
+
+
+def _hora_transcripcion():
+    import services.transcripcion_llamadas as _tl
+    return _tl._hora(_tl.leer_config(load_config())["hora_inicio"])
+
+
+_HORA_TRANSCRIPCION = _hora_transcripcion()   # cambiarla en config.json pide reiniciar Omnic
+scheduler.add_job(
+    transcripcion_9028_programado,
+    trigger=CronTrigger(hour=_HORA_TRANSCRIPCION[0], minute=_HORA_TRANSCRIPCION[1], timezone=COLOMBIA_TZ),
+    id="transcripcion_9028",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+scheduler.add_job(
+    transcripcion_9028_programado,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=3)),
+    kwargs={"arranque": True},
+    id="transcripcion_9028_arranque",
+    replace_existing=True,
+)
+
+
 # ========== ÚLTIMA VERSIÓN DE CADA ACUERDO (issue #88) ==========
 # Temporal.Omnic_Acuerdos_Ultima: una fila por acuerdo (su última versión) para Ciclo, Inbound,
 # Bitácora y bases_positivos, que antes leían las 48 M versiones de Acuerdo_Pago__c cada vez
