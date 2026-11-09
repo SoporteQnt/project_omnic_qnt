@@ -40,6 +40,12 @@ Estado (orden = cuál marcar primero; 7–9 no se marcan):
                   hace menos de VENCE_DESCONECTADO_MESES (6) meses (los números se reasignan)
   8 equivocado    equivocado / no pertenece / tercero no relacionado, sin contacto con el titular después
   9 lista_negra   en la lista negra de la familia
+ 10 ajeno         es de OTRO cliente (jcdelgadillo 09/11/2026: el 3053842344 de CARLOS, a paz y salvo, salía
+                  como teléfono de ARTURO): este cliente nunca tuvo contacto como titular en él y, o no
+                  está en su familia y sí en la de otro, o otro cliente sí tuvo contacto como titular en
+                  él. Tampoco entran los
+                  «clientes» cuyo Contacto__c no es un id de Salesforce (registros del marcador con un
+                  teléfono en Info1).
 
 Sin Flask: el cliente de BigQuery llega como parámetro. CLI:
   python telefonos_estado.py [--actualizar] [--resumen]
@@ -65,8 +71,10 @@ ESTADOS = {   # estado → (orden, nombre)
     "contesta": (3, "Contestó una persona"), "buzon": (4, "Buzón"), "sin_probar": (5, "Sin probar"),
     "por_confirmar": (5, "Desconectado por confirmar"), "no_contesta": (6, "No contesta"),
     "desconectado": (7, "Desconectado"), "equivocado": (8, "Equivocado"), "lista_negra": (9, "Lista negra"),
+    "ajeno": (10, "De otro cliente"),
 }
-NO_MARCAR = ("desconectado", "equivocado", "lista_negra")
+NO_MARCAR = ("desconectado", "equivocado", "lista_negra", "ajeno")
+ID_CLIENTE = r"^003[0-9A-Za-z]{15}$"   # Contacto__c de Salesforce (18 caracteres)
 
 
 def tabla_lectura() -> str:
@@ -214,7 +222,7 @@ def sql_estado() -> str:
 WITH fam AS (
   SELECT Contacto__c, Telefono_Depurado AS telefono, Prioridad__c AS prioridad_familia, IFNULL(Barridos, 0) AS barridos_familia,
     IFNULL(FECHA_LISTANEGRA, '') != '' AS lista_negra, NULLIF(MOTIVO_LISTANEGRA, '') AS motivo_lista_negra
-  FROM `{TABLA_FAMILIA}`
+  FROM `{TABLA_FAMILIA}` WHERE REGEXP_CONTAINS(IFNULL(Contacto__c, ''), r'{ID_CLIENTE}')
 ),
 g AS (   -- gestiones de los asesores
   SELECT ID_ContactoSalesforce AS cli, {_tel('ges_ubicacionContactoName')} AS tel, ges_fechaGestion AS f, 1 AS llamadas,
@@ -267,7 +275,14 @@ pt AS (
 llaves AS (
   SELECT Contacto__c AS cli, telefono AS tel FROM fam
   UNION DISTINCT
-  SELECT cli, tel FROM pt WHERE REGEXP_CONTAINS(tel, r'^(3\\d{{9}}|60\\d{{8}})$')
+  SELECT cli, tel FROM pt WHERE REGEXP_CONTAINS(tel, r'^(3\\d{{9}}|60\\d{{8}})$') AND REGEXP_CONTAINS(cli, r'{ID_CLIENTE}')
+),
+-- de quién es cada número: cuántos clientes lo tienen en su familia y cuántos tuvieron contacto como titular
+dueno AS (
+  SELECT k.tel, COUNTIF(f.telefono IS NOT NULL) AS n_familia, COUNTIF(IFNULL(p.contacto, 0) > 0) AS n_titular
+  FROM llaves k LEFT JOIN fam f ON f.Contacto__c = k.cli AND f.telefono = k.tel
+  LEFT JOIN pt p ON p.cli = k.cli AND p.tel = k.tel
+  GROUP BY 1
 ),
 x AS (
   SELECT k.cli AS Contacto__c, k.tel AS telefono, f.telefono IS NOT NULL AS en_familia,
@@ -276,15 +291,20 @@ x AS (
     p.* EXCEPT (cli, tel, ultimas),
     -- desconectados seguidos al final de su historia
     IFNULL((SELECT IFNULL(MIN(IF(u != 'desconectado', o, NULL)), ARRAY_LENGTH(p.ultimas)) FROM UNNEST(p.ultimas) u WITH OFFSET o), 0)
-      AS desconectado_seguidos
+      AS desconectado_seguidos,
+    -- de otro cliente: este nunca tuvo contacto como titular en él y, o está fuera de su familia y en la de
+    -- otro, o otro cliente sí tuvo contacto como titular (sin contacto de este, los conteos son de otros)
+    (IFNULL(p.contacto, 0) = 0 AND ((f.telefono IS NULL AND d.n_familia > 0) OR d.n_titular > 0)) AS ajeno
   FROM llaves k LEFT JOIN fam f ON f.Contacto__c = k.cli AND f.telefono = k.tel
   LEFT JOIN pt p ON p.cli = k.cli AND p.tel = k.tel
+  LEFT JOIN dueno d ON d.tel = k.tel
 )
 SELECT * EXCEPT (estado), estado, CASE estado {orden} END AS orden_estado, CURRENT_DATETIME('America/Bogota') AS actualizado
 FROM (
   SELECT x.*,
     CASE
       WHEN lista_negra THEN 'lista_negra'
+      WHEN ajeno THEN 'ajeno'
       WHEN IFNULL(equivocado, 0) > 0 AND (ult_contacto IS NULL OR ult_equivocado > ult_contacto) THEN 'equivocado'
       WHEN desconectado_seguidos >= {DESCONECTADO_SEGUIDOS}
            AND ult_desconectado >= DATETIME_SUB(CURRENT_DATETIME('America/Bogota'), INTERVAL {VENCE_DESCONECTADO_MESES} MONTH) THEN 'desconectado'
