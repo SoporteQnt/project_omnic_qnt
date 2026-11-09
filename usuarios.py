@@ -69,6 +69,7 @@ BLOQUEADAS_LECTORES = (
     "/ivr/campanas",
     "/ivr/campanas-estaq", "/api/ivr/estaq",  # líneas, pausar y borrar campañas de EstaQ
     "/agente-marcador", "/api/agente-marcador",  # agente del marcador: carga y mueve líneas solo
+    "/transcripcion", "/api/transcripcion",  # lanzar la transcripción de llamadas (entra a EstaQ)
     # Configuración y seguridad
     "/config-general", "/config-servers", "/config-apis", "/config-server-apis",
     "/config-flujos-proceso", "/config-bigquery", "/api/servers",

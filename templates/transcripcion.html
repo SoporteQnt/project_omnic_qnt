@@ -1,0 +1,119 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Transcripción de llamadas{% endblock %}
+{% block page_title %}Transcripción de llamadas{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Llamadas del skill de Mantenimiento transcritas con Whisper local (sin costo) → BigQuery</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Transcripción</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .tr-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .tr-form .form-group { margin-bottom: 0; }
+  .tr-form input { max-width: 160px; }
+  .tr-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; }
+  .tr-kpi { background: var(--surface); border-radius: var(--r-md); padding: 10px 14px; min-width: 0; }
+  .tr-kpi .l { font-size: .8rem; font-weight: 600; color: var(--text-2); }
+  .tr-kpi .v { font-size: 1.5rem; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .tr-nota { font-size: .82rem; color: var(--text-3); }
+  .tr-tabla { width: 100%; font-variant-numeric: tabular-nums; }
+  .tr-tabla th { font-size: .78rem; color: var(--text-2); text-transform: uppercase; }
+  .tr-tabla td, .tr-tabla th { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .tr-tabla td.n { text-align: right; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-play mr-1"></i> Transcribir ahora</h3></div>
+  <div class="card-body">
+    <div class="tr-form">
+      <div class="form-group"><label for="trFecha">Día</label><input type="date" id="trFecha" class="form-control form-control-sm" autocomplete="off"></div>
+      <div class="form-group"><label for="trLimite">Máximo de llamadas</label><input type="number" id="trLimite" min="1" class="form-control form-control-sm" placeholder="Todas"></div>
+      <div class="form-group"><label for="trHilos">Hilos de CPU</label><input type="number" id="trHilos" min="1" max="8" class="form-control form-control-sm"></div>
+      <button type="button" id="trCorrer" class="btn btn-primary btn-sm"><i class="fas fa-microphone-lines mr-1"></i> Transcribir</button>
+    </div>
+    <div id="trMsg" class="mt-2 small text-muted"></div>
+    <div id="trConfig" class="tr-nota mt-1"></div>
+  </div>
+</div>
+
+<div class="card card-outline card-info">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-gauge mr-1"></i> En curso</h3></div>
+  <div class="card-body"><div id="trAvance"></div></div>
+</div>
+
+<div class="card card-outline card-success">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-table mr-1"></i> En la tabla (últimos 8 días)</h3></div>
+  <div class="card-body">
+    <table class="tr-tabla"><thead><tr><th>Día</th><th>Estado</th><th class="text-right">Llamadas</th><th class="text-right">Min de audio</th></tr></thead><tbody id="trConteos"></tbody></table>
+    <div class="tr-nota mt-2">SIN_VOZ = menos de 2 s de voz o texto vacío. Se actualiza cada 5 minutos.</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const nf = n => Number(n || 0).toLocaleString('es-CO');
+  const kpi = (l, v) => `<div class="tr-kpi"><div class="l">${l}</div><div class="v">${v}</div></div>`;
+  let primera = true;
+
+  function pintar(d) {
+    const c = d.config;
+    if (primera) {
+      $('trFecha').value = d.hoy; $('trFecha').max = d.hoy; $('trHilos').value = c.cpu_threads_manual; primera = false;
+    }
+    $('trConfig').textContent = (c.activo ? `Activa en esta copia: cada noche ${c.hora_inicio}–${c.hora_fin}` : 'Apagada en esta copia (config.json transcripcion.activo)')
+      + ` · ${c.incluir_hoy ? 'hoy, ' : ''}ayer y ${c.dias_atras} días atrás · modelo ${c.modelo} · contestadas de ${c.min_hablado_s} s o más. `
+      + `Lo que se lance de día para solo a las ${c.hora_inicio} y la noche sigue con lo que falte.`;
+    const a = d.avance;
+    if (d.corriendo && a && a.inicio) {
+      let fin = '';
+      if (a.hechas && a.a_procesar > a.hechas && a.segundos_proceso) {
+        const min = (a.a_procesar - a.hechas) * a.segundos_proceso / a.hechas / 60;
+        fin = ` · faltan ~${Math.round(min)} min para terminar este día`;
+      }
+      $('trAvance').innerHTML = `<div class="tr-nota mb-2">Corriendo ${a.origen} desde ${a.inicio.slice(11, 16)}`
+        + (a.hasta ? `, para a las ${a.hasta.slice(11)}` : '') + ` · ${a.hilos || 'todos los'} hilos${fin}</div><div class="tr-kpis">`
+        + kpi('Día', a.fecha || '…') + kpi('En el CDR', nf(a.cdr)) + kpi('Hechas', `${nf(a.hechas)} / ${nf(a.a_procesar)}`)
+        + kpi('OK', nf(a.ok)) + kpi('Sin voz', nf(a.sin_voz)) + kpi('Error', nf(a.error)) + kpi('Min de audio', nf(Math.round(a.minutos_audio || 0)))
+        + '</div>';
+    } else {
+      const u = d.ultima || {};
+      $('trAvance').innerHTML = '<div class="tr-nota">No hay ninguna transcripción corriendo.'
+        + (u.fin ? ` La última (${u.origen}) terminó a las ${u.fin.slice(11, 16)}` + (u.error ? ` con error: ${u.error}` : '')
+          + ((u.dias || []).map(x => ` · ${x.fecha}: OK ${x.ok}, sin voz ${x.sin_voz}, error ${x.error}`).join('')) : '')
+        + '</div>';
+    }
+    $('trConteos').innerHTML = (d.conteos || []).map(r => `<tr><td>${r.fecha}</td><td>${r.estado}</td><td class="n">${nf(r.n)}</td><td class="n">${nf(r.min_audio)}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="tr-nota">Sin filas en los últimos 8 días.</td></tr>';
+  }
+
+  async function cargar(refrescar) {
+    try {
+      const r = await fetch('/api/transcripcion/estado' + (refrescar ? '?refrescar=1' : ''));
+      pintar(await r.json());
+    } catch (e) { $('trMsg').className = 'mt-2 small text-danger'; $('trMsg').textContent = 'Error: ' + e.message; }
+  }
+
+  async function correr() {
+    $('trCorrer').disabled = true;
+    $('trMsg').className = 'mt-2 small text-primary'; $('trMsg').textContent = '⏳ Lanzando…';
+    try {
+      const r = await fetch('/api/transcripcion/correr', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fecha: $('trFecha').value, limite: $('trLimite').value, hilos: $('trHilos').value }) });
+      const d = await r.json();
+      $('trMsg').className = 'mt-2 small ' + (d.success ? 'text-success' : 'text-danger');
+      $('trMsg').textContent = d.message;
+      if (!d.success && window.registrarAvisoPantalla) window.registrarAvisoPantalla(d.message, 'warning');
+    } catch (e) { $('trMsg').className = 'mt-2 small text-danger'; $('trMsg').textContent = 'Error: ' + e.message; }
+    $('trCorrer').disabled = false;
+    setTimeout(() => cargar(false), 5000);
+  }
+
+  $('trCorrer').addEventListener('click', correr);
+  cargar(false);
+  setInterval(() => cargar(false), 60000);
+})();
+</script>
+{% endblock %}
