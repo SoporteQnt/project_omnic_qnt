@@ -774,6 +774,11 @@ def guardar_sms_log(
 # 🔥 NUEVO: FUNCIONES DE POLLING Y ACTUALIZACIÓN DE ESTADOS
 # ==================================================
 
+def _fecha_para_bq(valor: Optional[str]) -> Optional[str]:
+    """Infobip escribe la zona como +0000 y BigQuery solo acepta +00:00."""
+    return re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", valor) if valor else None
+
+
 def _normalizar_item_infobip(item: Dict) -> Dict:
     """Mismo formato para logs y reportes (v1 usa "to", v3 de logs usa "destination")."""
     return {
@@ -973,8 +978,8 @@ def actualizar_estados_pendientes(api_key: str, base_url: str, client=None):
                 "status_description": status.get("description", ""),
                 "error_name": error.get("name", ""),
                 "error_description": error.get("description", ""),
-                "sent_at": item.get("sentAt"),
-                "done_at": item.get("doneAt"),
+                "sent_at": _fecha_para_bq(item.get("sentAt")),
+                "done_at": _fecha_para_bq(item.get("doneAt")),
                 "precio": price.get("pricePerMessage", 0),
                 "currency": price.get("currency", "COP"),
                 "fecha_consulta": datetime.now(timezone.utc).isoformat(),
