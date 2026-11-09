@@ -48,6 +48,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
 import pytz
+from google.api_core.exceptions import NotFound
 
 P = "capable-arbor-209819"
 TZ = "America/Bogota"
@@ -998,13 +999,12 @@ def _sql_con_meta(col: str) -> str:
 # MORACERO_CD3 y VENTA FREE entraron el 05/10/2026: sus acuerdos del 1 al 3 de octubre
 # no suman en el comité). Desde que existe la tabla se cuenta igual, día × operador;
 # los días que aún no tiene (hoy antes de su primera corrida) van con los operadores
-# de su último día; antes de la tabla, con cualquier meta.
-INICIO_TOTAL = "2026-08-01"
-
-
+# de su último día; antes del primer día que trae la tabla, con cualquier meta.
+# El primer día se lee de la tabla (antes fija en 2026-08-01): it@ la rehízo el 09/11/2026
+# solo con noviembre y los acuerdos de agosto a octubre quedaron en 0 en el Inicio.
 def _sql_con_meta_dia(col_fecha: str, col_op: str) -> str:
     tot = f"`{P}.Tablas_Reporteria.resumen_embudo_historico_Total`"
-    return f"""(({col_fecha} < '{INICIO_TOTAL}' AND {_sql_con_meta(col_op)})
+    return f"""(({col_fecha} < (SELECT CAST(MIN(Fecha) AS STRING) FROM {tot}) AND {_sql_con_meta(col_op)})
       OR ({col_fecha} <= (SELECT CAST(MAX(Fecha) AS STRING) FROM {tot})
           AND ({col_fecha}, UPPER({col_op})) IN (SELECT AS STRUCT CAST(Fecha AS STRING), UPPER(operado_por__c) FROM {tot}))
       OR ({col_fecha} > (SELECT CAST(MAX(Fecha) AS STRING) FROM {tot})
@@ -1040,7 +1040,7 @@ def _sql_acuerdo_valido_mysql(m: str, desde: date) -> str:
       AND SUBSTR(CAST({m}.acu_FechaAcuerdoDePago AS STRING), 1, 10) >= '{desde.isoformat()}'"""
 
 
-def sql_filas_acuerdo_comite(desde: date) -> str:
+def sql_filas_acuerdo_comite(desde: date, con_hora=False) -> str:
     """Una fila por acuerdo del comité, antes del filtro de meta → Operado_Por__c,
     Contacto__c, Fecha, Vr_Cuota_1__c (cuota 1; Vr_Cuota_Mensual__c si la cuota 1 es 0).
 
@@ -1050,13 +1050,23 @@ def sql_filas_acuerdo_comite(desde: date) -> str:
     cuando llega a Salesforce sale de la parte de MySql y la cifra es la del comité.
     MySql no sirve solo: guarda el estado actual y el comité sigue contando los
     acuerdos que estuvieron vigentes y luego quedaron en ANULADO PROPUESTA EXCEPCION
-    (29 del 1 al 28/10/2026; fuera de esos, cada acuerdo coincide). Issue #86."""
+    (29 del 1 al 28/10/2026; fuera de esos, cada acuerdo coincide). Issue #86.
+
+    con_hora: agrega Hora (hora Colombia en que se creó: CreatedDate de Salesforce,
+    acu_FechaAcuerdoDePago de MySql) sin cambiar las filas: las que DISTINCT junta
+    quedan con la primera hora (desglose del Inicio)."""
     sf_desde = f"Fecha_Acuerdo_de_Pago >= '{desde.isoformat()}'"
+    h_sf = (f", EXTRACT(HOUR FROM DATETIME(SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%E*S%z', REPLACE(a.CreatedDate, 'T', ' ')), '{TZ}')) Hora"
+            if con_hora else "")
+    h_my = ", EXTRACT(HOUR FROM m.acu_FechaAcuerdoDePago)" if con_hora else ""
+    cabeza = ("SELECT Operado_Por__c, Contacto__c, Fecha, Vr_Cuota_1__c, MIN(Hora) Hora FROM (" if con_hora
+              else "SELECT DISTINCT * FROM (")
+    pie = ") GROUP BY 1, 2, 3, 4" if con_hora else ")"
     return f"""
-  SELECT DISTINCT * FROM (
+  {cabeza}
     SELECT * EXCEPT(rw) FROM (
       SELECT b.Operado_Por__c, a.Contacto__c, SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) Fecha,
-             IF(a.Vr_Cuota_1__c <= 0, a.Vr_Cuota_Mensual__c, a.Vr_Cuota_1__c) Vr_Cuota_1__c,
+             IF(a.Vr_Cuota_1__c <= 0, a.Vr_Cuota_Mensual__c, a.Vr_Cuota_1__c) Vr_Cuota_1__c{h_sf},
              ROW_NUMBER() OVER (PARTITION BY a.Id, a.Contacto__c ORDER BY a.LastModifiedDate DESC) rw
       FROM `{P}.SalesForce.Acuerdo_Pago__c` a
       LEFT JOIN `{P}.Campanas.Campanas_intradia` b ON a.Contacto__c = b.Contacto__c
@@ -1064,11 +1074,11 @@ def sql_filas_acuerdo_comite(desde: date) -> str:
     WHERE rw = 1
     UNION ALL
     SELECT b.Operado_Por__c, m.ID_ContactoSalesforce, SUBSTR(CAST(m.acu_FechaAcuerdoDePago AS STRING), 1, 10),
-           CAST(IF(m.acu_VrCuota1 <= 0, m.acu_VrCuotaMensual, m.acu_VrCuota1) AS FLOAT64)
+           CAST(IF(m.acu_VrCuota1 <= 0, m.acu_VrCuotaMensual, m.acu_VrCuota1) AS FLOAT64){h_my}
     FROM `{P}.MySql.qnt_AcuerdoPago` m
     LEFT JOIN `{P}.Campanas.Campanas_intradia` b ON m.ID_ContactoSalesforce = b.Contacto__c
     WHERE {_sql_acuerdo_valido_mysql('m', desde)}
-      AND m.ID_AcuerdoSalesforce NOT IN (SELECT Id FROM `{P}.SalesForce.Acuerdo_Pago__c` WHERE {sf_desde}))"""
+      AND m.ID_AcuerdoSalesforce NOT IN (SELECT Id FROM `{P}.SalesForce.Acuerdo_Pago__c` WHERE {sf_desde}){pie}"""
 
 
 def sql_acuerdos_comite(desde: date) -> str:
@@ -1098,11 +1108,19 @@ def sql_filas_recaudo_mes() -> str:
     sin AMR, programa de rebancarización, acuerdos anulados ni borrados; más los
     pagos sin acuerdo. Validado 29/10/2026: del 1 al 28/10 la réplica da el mismo
     valor y fecha en 3.796 de 3.799 pago × producto. En el siguiente refresco de
-    reporteMes el corte avanza y la cifra es la del comité. Issue #87."""
+    reporteMes el corte avanza y la cifra es la del comité. Issue #87.
+    La fecha es la de aplicación cuando el pago está en Aplicaciones (30/10/2026)."""
     hab = "LOWER(entidades_habilitadas) = 'habilitado'"
     mes = "SUBSTR(CAST(DATE_TRUNC(CURRENT_DATE('America/Bogota'), MONTH) AS STRING), 1, 10)"
     corte = f"(SELECT MAX(LastModifiedDate_pago) FROM `{P}.Tablas_Reporteria.reporteMes`)"
+    # Fecha de aplicación: el equipo pasa a mano algunos pagos a otro día en
+    # ML_conjunto_datos.Aplicaciones (p. ej. pagado el 29/10, registrado el 30/10 → cuenta
+    # el 30). Es la regla de la foto diaria del Looker (resumen_embudo_historico). Solo
+    # dentro del mismo mes, para que un pago del 31 aplicado el 1 no salga del mes.
     return f"""
+  SELECT p.Contacto__c, p.Operado_Por__c,
+         IF(SUBSTR(a.Fecha_Aplicacion, 1, 7) = SUBSTR(p.Fecha, 1, 7), a.Fecha_Aplicacion, p.Fecha) Fecha, p.Valor
+  FROM (
   SELECT Contacto__c, Operado_Por__c, SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 10) Fecha, Valor_Pago_Producto Valor
   FROM `{P}.Tablas_Reporteria.reporteMes`
   WHERE {hab} AND Valor_Pago_Producto IS NOT NULL
@@ -1110,10 +1128,14 @@ def sql_filas_recaudo_mes() -> str:
   SELECT rm.Contacto__c, rm.Operado_Por__c, n.Fecha_Pago__c, n.Valor_Pago_Producto
   FROM ({_sql_pagos_mysql(mes, corte)}) n
   JOIN (SELECT Oportunidad_Producto__c, ANY_VALUE(Contacto__c) Contacto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
-        FROM `{P}.Tablas_Reporteria.reporteMes` WHERE {hab} GROUP BY 1) rm ON rm.Oportunidad_Producto__c = n.Oportunidad_Producto__c"""
+        FROM `{P}.Tablas_Reporteria.reporteMes` WHERE {hab} GROUP BY 1) rm ON rm.Oportunidad_Producto__c = n.Oportunidad_Producto__c
+  ) p
+  LEFT JOIN (SELECT CONTACTO, CAST(Fecha_Recaudo AS STRING) Fecha_Recaudo, CAST(MAX(Fecha_Aplicacion) AS STRING) Fecha_Aplicacion
+             FROM `{P}.ML_conjunto_datos.Aplicaciones` GROUP BY 1, 2) a
+    ON a.CONTACTO = p.Contacto__c AND a.Fecha_Recaudo = p.Fecha"""
 
 
-def _sql_pagos_mysql(desde: str, corte: str) -> str:
+def _sql_pagos_mysql(desde: str, corte: str, con_hora=False) -> str:
     """Réplica en MySql de Tablas_Reporteria.RegistroPagoProducto (la arma it@ cada
     hora desde Salesforce) para los pagos registrados después de `corte` (DATETIME
     hora Colombia) con fecha de pago desde `desde` (expresiones SQL) → Contacto__c,
@@ -1121,12 +1143,18 @@ def _sql_pagos_mysql(desde: str, corte: str) -> str:
     se reparte entre los productos del acuerdo por su participación, valor aplicado
     sin GACS ni su IVA, sin AMR, programa de rebancarización, acuerdos anulados ni
     borrados; más los pagos sin acuerdo. Las tablas de MySql guardan varias
-    versiones de cada fila: se toma la última."""
+    versiones de cada fila: se toma la última. con_hora: agrega Hora (hora del pago,
+    hora Colombia) al final."""
+    # Una fecha sin hora (00:00:00 exacto) queda sin hora, no a la medianoche.
+    h_reg = (", IF(TIME(r.reg_fechaRecaudo) = TIME '00:00:00', NULL, EXTRACT(HOUR FROM r.reg_fechaRecaudo)) Hora"
+             if con_hora else "")
+    h_pag = (", IF(TIME(a.pag_fechaPago) = TIME '00:00:00', NULL, EXTRACT(HOUR FROM a.pag_fechaPago))"
+             if con_hora else "")
     return f"""
     SELECT r.ID_ContactoSalesforce Contacto__c, ap.ID_oportunidadProductoSalesforce Oportunidad_Producto__c,
            SUBSTR(CAST(r.reg_fechaRecaudo AS STRING), 1, 10) Fecha_Pago__c, r.reg_canal Canal__c,
            ap.acp_participacionProductoOportunidad / 100 * (IFNULL(r.reg_valorAplicado, r.reg_valorPago)
-             - IF(r.reg_valorGacs IS NOT NULL, r.reg_valorGacs + IFNULL(r.reg_valorGacsIva, 0), 0)) Valor_Pago_Producto
+             - IF(r.reg_valorGacs IS NOT NULL, r.reg_valorGacs + IFNULL(r.reg_valorGacsIva, 0), 0)) Valor_Pago_Producto{h_reg}
     FROM (SELECT * FROM `{P}.MySql.qnt_RegistroPago` WHERE SUBSTR(CAST(reg_fechaRecaudo AS STRING), 1, 10) >= {desde}
           QUALIFY ROW_NUMBER() OVER (PARTITION BY ID_RegistroPago ORDER BY reg_fechaActualiza DESC) = 1) r
     JOIN (SELECT * FROM `{P}.MySql.qnt_AcuerdoProductos`
@@ -1140,7 +1168,7 @@ def _sql_pagos_mysql(desde: str, corte: str) -> str:
       AND r.ID_RegistroPagoSalesforce NOT IN (SELECT Id FROM `{P}.Tablas_Mensuales.Borrados_Registro_Pago__c`)
     UNION ALL
     SELECT a.ID_ContactoSalesforce, b.Oportunidad_Producto__c, SUBSTR(CAST(a.pag_fechaPago AS STRING), 1, 10), a.pag_canalPago,
-           CAST(a.pag_valorPagado AS FLOAT64)
+           CAST(a.pag_valorPagado AS FLOAT64){h_pag}
     FROM (SELECT * FROM `{P}.MySql.qnt_PagosSinAcuerdo` WHERE SUBSTR(CAST(pag_fechaPago AS STRING), 1, 10) >= {desde}
           QUALIFY ROW_NUMBER() OVER (PARTITION BY ID_PagosSinAcuerdo ORDER BY pag_fechaActualiza DESC) = 1) a
     JOIN (SELECT DISTINCT Id, Oportunidad_Producto__c FROM `{P}.Tablas_Reporteria.maestra_producto`) b ON b.Id = a.ID_ProductoContactoSalesforce
@@ -1186,11 +1214,94 @@ WHERE SUBSTR(Fecha_Pago__c, 1, 10) >= '{desde.isoformat()}' AND SUBSTR(Fecha_Pag
 GROUP BY 1, 2, 3"""
 
 
+def mes_abierto(mes_calendario: str, ultimo_con_meta) -> str:
+    """Mes que el comité tiene abierto: el del calendario, salvo que todavía no
+    tenga metas y el anterior sí (los primeros días del mes, hasta que it@ carga
+    las metas, el Looker sigue en el mes anterior)."""
+    return mes_anterior(mes_calendario) if ultimo_con_meta == mes_anterior(mes_calendario) else mes_calendario
+
+
+_mes_comite = {}
+
+
+def mes_comite(client, hoy: date, refrescar=False) -> str:
+    """mes_abierto con el último mes que tiene metas en Meta_embudo_historica
+    (tabla pequeña, caché 10 min). Si la consulta falla, el mes del calendario."""
+    mes = mes_de(hoy)
+    g = _mes_comite.get(hoy)
+    if g and not refrescar and time.time() - g[0] < 600:
+        return g[1]
+    try:
+        filas = _filas(client, f"""
+SELECT MAX(SUBSTR(CAST(Fecha AS STRING), 1, 7)) m FROM `{P}.Tablas_Reporteria.Meta_embudo_historica`
+WHERE Meta_diaria > 0 AND SUBSTR(CAST(Fecha AS STRING), 1, 7) IN ('{mes}', '{mes_anterior(mes)}')""")
+    except Exception:
+        logging.getLogger(__name__).exception("No se pudo leer el mes del comité")
+        return mes
+    salida = mes_abierto(mes, (filas or [{}])[0].get("m"))
+    _mes_comite[hoy] = (time.time(), salida)
+    return salida
+
+
+def sql_recaudo_total_comite(mes: str) -> str:
+    """Recaudo del mes del comité que ya no es el del calendario (reporteMes pasó
+    al mes nuevo): el de resumen_embudo_historico_Total, el mismo del Looker → f, g, o, n."""
+    return f"""
+SELECT Fecha f, {sql_grupo('operado_por__c')} g, IFNULL(operado_por__c, '') o, SUM(Recaudo) n
+FROM `{P}.Tablas_Reporteria.resumen_embudo_historico_Total`
+WHERE SUBSTR(Fecha, 1, 7) = '{mes}' AND Recaudo IS NOT NULL
+GROUP BY 1, 2, 3"""
+
+
+def tabla_reporte_mes(mes: str) -> str:
+    """Foto mensual del reporteMes (Tablas_Mensuales.reporte_AAAA_MM): it@ la sigue
+    actualizando después del cierre con los pagos del mes que se registran tarde."""
+    return f"`{P}.Tablas_Mensuales.reporte_{mes.replace('-', '_')}`"
+
+
+def sql_filas_recaudo_reporte(mes: str) -> str:
+    """Pagos del mes en su foto mensual, con la regla de sql_filas_recaudo_mes
+    (entidades habilitadas, fecha de aplicación dentro del mes) → o, f, n.
+    Es la fuente del Looker que corre (pestaña "Reporte Total <mes>", IT 04/11/2026):
+    resumen_embudo_historico_Total se pausó y se quedó sin los pagos del 31/10
+    registrados en noviembre (04/11/2026: $1.328 M vs $1.387 M)."""
+    return f"""
+  SELECT p.Operado_Por__c o,
+         IF(SUBSTR(a.Fecha_Aplicacion, 1, 7) = SUBSTR(p.Fecha, 1, 7), a.Fecha_Aplicacion, p.Fecha) f, p.Valor n
+  FROM (SELECT Contacto__c, Operado_Por__c, SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 10) Fecha, Valor_Pago_Producto Valor
+        FROM {tabla_reporte_mes(mes)}
+        WHERE LOWER(entidades_habilitadas) = 'habilitado' AND Valor_Pago_Producto IS NOT NULL
+          AND SUBSTR(CAST(Fecha_Pago__c AS STRING), 1, 7) = '{mes}') p
+  LEFT JOIN (SELECT CONTACTO, CAST(Fecha_Recaudo AS STRING) Fecha_Recaudo, CAST(MAX(Fecha_Aplicacion) AS STRING) Fecha_Aplicacion
+             FROM `{P}.ML_conjunto_datos.Aplicaciones` GROUP BY 1, 2) a
+    ON a.CONTACTO = p.Contacto__c AND a.Fecha_Recaudo = p.Fecha
+  WHERE {_sql_con_meta('p.Operado_Por__c')}"""
+
+
+def sql_recaudo_reporte_comite(mes: str) -> str:
+    """Recaudo del mes del comité desde su foto mensual → f, g, o, n."""
+    return f"""
+SELECT f, {sql_grupo('o')} g, IFNULL(o, '') o, ROUND(SUM(n)) n
+FROM ({sql_filas_recaudo_reporte(mes)})
+GROUP BY 1, 2, 3"""
+
+
+def recaudo_mes_comite(client, mes: str) -> list:
+    """Recaudo del mes que el comité sigue teniendo abierto: la foto mensual; si
+    it@ todavía no la creó, resumen_embudo_historico_Total."""
+    try:
+        return _filas(client, sql_recaudo_reporte_comite(mes))
+    except NotFound:
+        logging.getLogger(__name__).warning("No existe %s: recaudo de %s desde _Total", tabla_reporte_mes(mes), mes)
+        return _filas(client, sql_recaudo_total_comite(mes))
+
+
 def sql_contactos_comite(anio: int) -> str:
     """Contacto único del mes como "Primer contacto en el mes" del comité:
-    Contactos_Dias_Habiles_2, sin filtro de prohibidos → m, d, o, g, v."""
+    Contactos_Dias_Habiles_2, sin filtro de prohibidos → m, d, o, g, v, f (fecha del día hábil)."""
     return f"""
-SELECT Mes m, Numero_Dia_Habil d, IFNULL(Operado_Por__c, '') o, {sql_grupo('Operado_Por__c')} g, SUM(Contactos) v
+SELECT Mes m, Numero_Dia_Habil d, IFNULL(Operado_Por__c, '') o, {sql_grupo('Operado_Por__c')} g, SUM(Contactos) v,
+       MAX(CAST(Fecha_Gestion__c AS STRING)) f
 FROM `{P}.Tablas_Reporteria.Contactos_Dias_Habiles_2`
 WHERE Mes >= '{anio}-01'
 GROUP BY 1, 2, 3, 4"""
@@ -1224,6 +1335,7 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
     mes = mes_de(hoy)
 
     def calcular():
+        mes_c = mes_comite(client, hoy, refrescar)
         sqls = {
             "acuerdos": sql_acuerdos_comite(date(hoy.year, 1, 1)),
             "recaudo_mes": sql_recaudo_comite_mes(),
@@ -1231,17 +1343,182 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
             "contactos": sql_contactos_comite(hoy.year),
             "corte": sql_corte_comite(hoy),
         }
-        with ThreadPoolExecutor(max_workers=5) as ex:
+        with ThreadPoolExecutor(max_workers=6) as ex:
             futuros = {k: ex.submit(_filas, client, s) for k, s in sqls.items()}
+            if mes_c != mes:
+                futuros["recaudo_comite"] = ex.submit(recaudo_mes_comite, client, mes_c)
             datos = {k: f.result() for k, f in futuros.items()}
         acuerdos = _por_mes(f for f in datos["acuerdos"] if f["f"] and f["f"][:4] == str(hoy.year) and f["f"] <= hoy.isoformat())
         recaudo = _por_mes(datos["recaudo_cerrados"])
         recaudo[mes] = [f for f in datos["recaudo_mes"] if f["f"] and f["f"][:7] == mes and f["f"] <= hoy.isoformat()]
+        # Mes que el comité aún tiene abierto (sin metas del nuevo): su recaudo, el del Looker que corre.
+        if mes_c != mes:
+            recaudo[mes_c] = datos["recaudo_comite"]
         corte = (datos["corte"] or [{}])[0]
-        return {"acuerdos": acuerdos, "recaudo": recaudo, "contactos": datos["contactos"],
+        return {"acuerdos": acuerdos, "recaudo": recaudo, "contactos": datos["contactos"], "mes_comite": mes_c,
                 "corte": {"recaudo": corte.get("recaudo"), "acuerdos": corte.get("acuerdos"),
                           "consulta": datetime.now(pytz.timezone(TZ)).strftime("%Y-%m-%d %H:%M")}}
     return _guardado(("inicio_comite", hoy), TTL_INICIO, calcular, refrescar, VENCIDO_INICIO)
+
+
+# ── Desglose de los cuadros del Inicio (por hora, por día y por operación) ───
+# Por día y por operación salen de las mismas filas de los cuadros (inicio_comite,
+# clientes_recaudo_anio, agregado_mes): cuadran con el total. La hora no está en
+# esas fuentes: acuerdos con la hora en que se crearon (CreatedDate / MySql), recaudo
+# y clientes con recaudo con la hora del pago en MySql (réplica de RegistroPagoProducto,
+# solo el mes en curso: los productos salen de reporteMes) y contacto / nuevos
+# localizados con la hora de la gestión (filas de Contacto, sin operadores prohibidos).
+
+def sql_acuerdos_hora(desde: date, hasta_excl: date) -> str:
+    """Acuerdos del comité entre desde y hasta_excl por fecha, hora de creación y
+    operador → f, h, g, o, n, valor. Por mes: el filtro de meta por día (_sql_con_meta_dia)
+    es lo caro, sobre todo el año gastaba ~2.200 s de slot (un mes ~50 s)."""
+    return f"""
+SELECT Fecha f, Hora h, {sql_grupo('Operado_Por__c')} g, Operado_Por__c o, COUNT(Contacto__c) n,
+       ROUND(SUM(IFNULL(Vr_Cuota_1__c, 0))) valor
+FROM ({sql_filas_acuerdo_comite(desde, con_hora=True)})
+WHERE Fecha < '{hasta_excl.isoformat()}' AND {_sql_con_meta_dia('Fecha', 'Operado_Por__c')}
+GROUP BY 1, 2, 3, 4"""
+
+
+_MES_EN_CURSO = "SUBSTR(CAST(DATE_TRUNC(CURRENT_DATE('America/Bogota'), MONTH) AS STRING), 1, 10)"
+_SIN_CORTE = "DATETIME '2000-01-01 00:00:00'"
+
+
+def sql_recaudo_hora() -> str:
+    """Pagos del mes en curso por fecha, hora del pago y operador, con las reglas del
+    recaudo del comité (entidades habilitadas, operadores con meta) → f, h, g, o, n."""
+    hab = "LOWER(entidades_habilitadas) = 'habilitado'"
+    return f"""
+SELECT p.Fecha_Pago__c f, p.Hora h, {sql_grupo('rm.Operado_Por__c')} g, IFNULL(rm.Operado_Por__c, '') o,
+       ROUND(SUM(p.Valor_Pago_Producto)) n
+FROM ({_sql_pagos_mysql(_MES_EN_CURSO, _SIN_CORTE, con_hora=True)}) p
+JOIN (SELECT Oportunidad_Producto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
+      FROM `{P}.Tablas_Reporteria.reporteMes` WHERE {hab} GROUP BY 1) rm USING (Oportunidad_Producto__c)
+WHERE {_sql_con_meta('rm.Operado_Por__c')}
+GROUP BY 1, 2, 3, 4"""
+
+
+def sql_clientes_recaudo_hora() -> str:
+    """Clientes con recaudo del mes en curso en la fecha y hora de su primer pago,
+    con los filtros de sql_clientes_recaudo, sobre los pagos de MySql → f, h, g, o, n."""
+    return f"""
+WITH prod AS (
+  SELECT Oportunidad_Producto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
+  FROM `{P}.Tablas_Reporteria.reporteMes` WHERE Catalogo_Entidad > 0 GROUP BY 1),
+pagos AS (
+  SELECT a.Contacto__c, IFNULL(prod.Operado_Por__c, 'SIN ASIGNACION') Operado_Por__c,
+         SAFE_CAST(a.Fecha_Pago__c AS DATE) fecha, a.Hora
+  FROM ({_sql_pagos_mysql(_MES_EN_CURSO, _SIN_CORTE, con_hora=True)}) a
+  JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c
+  WHERE (LOWER(a.Canal__c) NOT IN (SELECT LOWER(Canal_Pago) FROM `{P}.Produccion.Canal_Pagos_Excluir_Tableros`)
+         OR a.Canal__c IS NULL)),
+habil AS (
+  SELECT Contacto__c, Operado_Por__c, Hora,
+         IF(EXTRACT(DAYOFWEEK FROM fecha) = 1, DATE_ADD(fecha, INTERVAL 1 DAY), fecha) fecha
+  FROM pagos WHERE fecha IS NOT NULL AND {sql_permitido('Operado_Por__c')}),
+primero AS (
+  SELECT ARRAY_AGG(STRUCT(fecha, Hora, Operado_Por__c) ORDER BY fecha, Hora LIMIT 1)[OFFSET(0)] p
+  FROM habil GROUP BY Contacto__c)
+SELECT CAST(p.fecha AS STRING) f, p.Hora h, {sql_grupo('p.Operado_Por__c')} g, p.Operado_Por__c o, COUNT(*) n
+FROM primero GROUP BY 1, 2, 3, 4"""
+
+
+def horas_mes(client, mes: str, hoy: date, refrescar=False) -> dict:
+    """Filas por hora del desglose del Inicio para un mes: acuerdos (f, h, g, o, n, valor)
+    y, solo en el mes en curso, recaudo y clientes con recaudo (f, h, g, o, n; None en
+    los meses cerrados: los productos salen de reporteMes, que es el mes de hoy). El mes
+    en curso se guarda 3 min y se rehace por detrás hasta 30 min (como Inicio); los
+    cerrados, 6 h."""
+    vivo = mes == mes_de(hoy)
+
+    def calcular():
+        sqls = {"acuerdos": sql_acuerdos_hora(inicio_mes(mes), fin_mes(mes) + timedelta(days=1))}
+        if vivo:
+            sqls.update(recaudo=sql_recaudo_hora(), clientes=sql_clientes_recaudo_hora())
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            futuros = {k: ex.submit(_filas, client, s) for k, s in sqls.items()}
+            datos = {k: f.result() for k, f in futuros.items()}
+        return {"acuerdos": datos["acuerdos"], "recaudo": datos.get("recaudo"), "clientes": datos.get("clientes")}
+    if vivo:
+        return _guardado(("horas_mes", mes, hoy), TTL_INICIO, calcular, refrescar, VENCIDO_INICIO)
+    return _guardado(("horas_mes", mes), TTL_CERRADO, calcular)
+
+
+def leer_operaciones(texto: str) -> tuple:
+    """'G:DIGITAL,O:QNT_COBRO,SIN' → (grupos, operadores, sin_operador)."""
+    vals = [v.strip() for v in (texto or "").split(",") if v.strip()]
+    return ({v[2:] for v in vals if v.startswith("G:")}, {v[2:] for v in vals if v.startswith("O:")}, "SIN" in vals)
+
+
+def filtrar_operacion(filas, texto: str) -> list:
+    grupos, ops, sin = leer_operaciones(texto)
+    if not (grupos or ops or sin):
+        return list(filas)
+    return [f for f in filas if f.get("g") in grupos or (f.get("o") or "") in ops or (sin and not f.get("o"))]
+
+
+def catalogo_operaciones(filas, campo="n") -> list:
+    """Grupos y operadores de las filas con su total, como lo pinta FiltroOperacion."""
+    grupos = {}
+    for f in filas:
+        g = grupos.setdefault(f.get("g") or "OTROS", {})
+        o = f.get("o") or ""
+        g[o] = g.get(o, 0) + (f.get(campo) or 0)
+    return sorted(({"grupo": g, "llamadas": round(sum(ops.values())),
+                    "operadores": sorted(({"operador": o, "llamadas": round(v)} for o, v in ops.items() if o),
+                                         key=lambda x: -x["llamadas"])}
+                   for g, ops in grupos.items()), key=lambda x: -x["llamadas"])
+
+
+def desglose(filas_dia, filas_hora, desde: date, hasta: date, operacion="", campo="n") -> dict:
+    """Desglose de un cuadro del Inicio entre desde y hasta (incluidos), filtrado por
+    operación. filas_dia: f, g, o, <campo>; filas_hora: f, h, g, o, <campo>, o None
+    cuando la fuente no trae hora para esas fechas.
+    → total, por_dia [{f, v}] (los días hábiles del rango y los que traen dato),
+      por_hora {horas, total, promedio, ultimo, dia, dias} y share [{g, v, ops: [{o, v}]}]."""
+    d0, d1 = desde.isoformat(), hasta.isoformat()
+    en_rango = lambda f: f.get("f") and d0 <= f["f"][:10] <= d1
+    dia = [f for f in filtrar_operacion(filas_dia, operacion) if en_rango(f)]
+    por_dia = {}
+    for f in dia:
+        por_dia[f["f"][:10]] = por_dia.get(f["f"][:10], 0) + (f.get(campo) or 0)
+    dias, d = [], desde
+    while d <= hasta:
+        if d.isoformat() in por_dia or (d.weekday() < 6 and not _es_festivo(d)):
+            dias.append(d.isoformat())
+        d += timedelta(days=1)
+    share = {}
+    for f in dia:
+        g = share.setdefault(f.get("g") or "OTROS", {})
+        g[f.get("o") or ""] = g.get(f.get("o") or "", 0) + (f.get(campo) or 0)
+    salida = {
+        "total": sum(por_dia.values()),
+        "por_dia": [{"f": x, "v": por_dia.get(x, 0)} for x in dias],
+        "share": sorted(({"g": g, "v": sum(ops.values()),
+                          "ops": sorted(({"o": o or "Sin operador", "v": v} for o, v in ops.items()), key=lambda x: -x["v"])}
+                         for g, ops in share.items()), key=lambda x: -x["v"]),
+        "por_hora": None,
+    }
+    if filas_hora is None:
+        return salida
+    con_rango = [f for f in filtrar_operacion(filas_hora, operacion) if en_rango(f)]
+    hora = [f for f in con_rango if f.get("h") is not None]
+    tot, ult = {}, {}
+    ultimo = max((f["f"][:10] for f in hora), default=None)
+    for f in hora:
+        h, v = int(f["h"]), f.get(campo) or 0
+        tot[h] = tot.get(h, 0) + v
+        if f["f"][:10] == ultimo:
+            ult[h] = ult.get(h, 0) + v
+    n_dias = len({f["f"][:10] for f in hora}) or 1
+    horas = list(range(min(min(tot, default=7), 7), max(max(tot, default=19), 19) + 1))
+    salida["por_hora"] = {"horas": horas, "total": [tot.get(h, 0) for h in horas],
+                          "promedio": [tot.get(h, 0) / n_dias for h in horas],
+                          "ultimo": [ult.get(h, 0) for h in horas], "dia": ultimo,
+                          "dias": len({f["f"][:10] for f in hora}),
+                          "sin_hora": sum(f.get(campo) or 0 for f in con_rango if f.get("h") is None)}
+    return salida
 
 
 def acuerdos_performance(client, hoy: date, refrescar=False) -> dict:

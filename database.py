@@ -772,6 +772,49 @@ class IvrCargueRegistro(db.Model):
     nombre = db.Column(db.String(200), nullable=True)
 
 
+class AgenteCampana(db.Model):
+    """
+    Campaña que el agente del marcador cargó en EstaQ (agente_marcador.py). Es su perímetro:
+    solo a estas campañas les sube o baja líneas. Simulada = modo simular o copia de prueba
+    (no existe en EstaQ, campana_id vacío).
+    """
+    __tablename__ = 'agente_campanas'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    dia = db.Column(db.Date, nullable=False, index=True)
+    campana_id = db.Column(db.String(20), nullable=True, index=True)
+    nombre = db.Column(db.String(200), nullable=True)
+    archivo = db.Column(db.String(60), nullable=False)      # operación del Ciclo (DIGITAL, RBK, QNT_COBRO…)
+    tarea_id = db.Column(db.String(60), nullable=True, index=True)
+    motivo = db.Column(db.String(30), nullable=False, default='plan')   # plan / relleno
+    registros = db.Column(db.Integer, default=0)
+    quitados_comercial = db.Column(db.Integer, default=0)
+    lineas = db.Column(db.Integer, nullable=True)           # última cantidad conocida
+    simulada = db.Column(db.Boolean, default=False)
+    creada = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+
+
+class AgenteEvento(db.Model):
+    """
+    Lo que hablan los dos agentes del marcador: alertas del Vigía (clase 'alerta', estado
+    nueva / atendida / descartada) y decisiones del Estratega (clase 'decision': plan, subir,
+    bajar, relleno, error).
+    """
+    __tablename__ = 'agente_eventos'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    momento = db.Column(db.DateTime, default=_ahora_colombia, nullable=False, index=True)
+    clase = db.Column(db.String(10), nullable=False)
+    tipo = db.Column(db.String(30), nullable=False)
+    severidad = db.Column(db.String(15), nullable=True)
+    estado = db.Column(db.String(15), nullable=True)
+    archivo = db.Column(db.String(60), nullable=True)
+    campana_id = db.Column(db.String(20), nullable=True, index=True)
+    texto = db.Column(db.Text, nullable=True)
+    alerta_id = db.Column(db.Integer, nullable=True)        # decisión → alerta que atendió
+    simulada = db.Column(db.Boolean, default=False)
+
+
 
 class ProgramacionIvr(_ColumnasIntervalo, db.Model):
     """

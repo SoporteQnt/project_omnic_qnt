@@ -63,6 +63,12 @@
 @media (max-width: 560px) {
 .tr .c3 { grid-column: span 12; }
 }
+/* Celular: filtros sin quedar pegados arriba (taparían media pantalla) y menos margen lateral. */
+@media (max-width: 768px) {
+.tr .top { position: static; }
+.tr .wrap, .tr .top-inner { padding-inline: 4px; }
+.tr .brand h1 { font-size: 22px; }
+}
 .tr .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-4); display: grid; gap: var(--sp-3); min-width: 0; align-content: start; }
 .tr .panel h3 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-semibold); }
 .tr .panel .sub { color: var(--ink-2); font-size: var(--fs-sm); margin: calc(-1 * var(--sp-2)) 0 0; }

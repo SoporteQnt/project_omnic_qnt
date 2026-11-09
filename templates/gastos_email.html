@@ -8,7 +8,7 @@
 <style>
   .ge-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   .ge-filtros .form-group { margin-bottom: 0; }
-  .ge-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .ge-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
   .ge-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; }
   .ge-kpi .l { font-size: .8rem; font-weight: 600; color: var(--text-2); }
   .ge-kpi .v { font-size: 1.8rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -16,7 +16,7 @@
   .ge-kpi .s.alerta { color: var(--danger-fg); font-weight: 600; }
   .ge-kpi .s.ojo { color: var(--warning-fg); font-weight: 600; }
   .ge-kpi .s.bien { color: var(--success-fg); }
-  .ge-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .ge-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
   .ge-grid > * { min-width: 0; }
   .ge-nota { font-size: .8rem; color: var(--text-3); }
   .ge-grafico { position: relative; width: 100%; }

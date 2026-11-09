@@ -8,6 +8,10 @@
     "log_retention_hours": 1,
     "updated_at": "2026-05-20T13:40:56.371826"
   },
+  "Raptor": {
+    "x-api-key": "",
+    "url": "https://qivc46tntj.execute-api.us-east-1.amazonaws.com/prod/reports/sends"
+  },
   "bigquery": {
     "project_id": "capable-arbor-209819",
     "dataset_id": "Temporal",
@@ -59,6 +63,24 @@
       "enviar_a_lideres": false,
       "lideres": {"DIGITAL": [], "SATELITES": [], "MANTENIMIENTO": [], "RBK": [], "JURIDICO": [], "RECAUDO": [], "OTROS": []},
       "cco": {}
+    }
+  },
+  "agente_marcador": {
+    "activo": false,
+    "modo": "simular",
+    "hora_plan": "07:00",
+    "hora_tarde": "12:30",
+    "hora_comite": "07:45",
+    "horas_vigia": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+    "minuto_vigia": 10,
+    "max_ajustes_hora": 6,
+    "max_rellenos_dia": 1,
+    "meta_contacto": 18000,
+    "modelo_contacto": false,
+    "correo_equipo": [],
+    "correo_comite": [],
+    "operaciones": {
+      "DIGITAL": {"activa": false, "skill": "", "hora_inicio": "07:30", "hora_fin": "19:00", "lineas_inicio": 1, "lineas_min": 1, "lineas_max": 6}
     }
   },
   "infobip": {
@@ -316,5 +338,20 @@
     "clave": "",
     "codigo_2fa": "",
     "senuelos": []
+  },
+  "transcripcion": {
+    "activo": false,
+    "skill": "9028",
+    "min_hablado_s": 20,
+    "modelo": "medium",
+    "beam_size": 5,
+    "temperaturas": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+    "cpu_threads": 0,
+    "hora_inicio": "19:30",
+    "hora_fin": "06:30",
+    "dias_atras": 7,
+    "lote_bigquery": 25,
+    "tabla": "Temporal.transcripciones_9028",
+    "pista_vocabulario": "Llamada de cobranza en Colombia. Mora, saldo, cuota, acuerdo de pago, descuento, fecha de pago, centrales de riesgo, paz y salvo."
   }
 }

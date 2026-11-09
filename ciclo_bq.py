@@ -13,6 +13,11 @@ mida ahí mismo contra el intradía y las gestiones:
   Temporal.Omnic_Ciclo_Listas    clientes de los Excel subidos en Nueva tarea (Base propia), una
                                  fila por lista × cliente; partición por día con vencimiento de
                                  LISTAS_DIAS días (la tarea guarda su base en Clientes).
+  Temporal.Omnic_Ciclo_Puntajes  puntaje del modelo de contacto de hoy por cliente (se reemplaza
+                                 cada mañana; guardar_puntajes / tabla_puntajes).
+  Temporal.Omnic_Ciclo_Puntajes_Hist  los mismos puntajes día a día (partición por fecha; con p_crudo,
+                                 sin corregir) para comparar lo esperado con lo real
+                                 (modelo_contacto.calibrar).
 
 Las filas se suben con load jobs (no streaming) para poder cancelar con UPDATE enseguida.
 La copia de prueba (WOLKVOX_COPIA_PRUEBA=1) usa las mismas tablas con sufijo _Prueba, nunca
@@ -22,6 +27,7 @@ escritura de este PC borra su memoria.
 Sin Flask: el cliente de BigQuery llega como parámetro.
 """
 import json
+import re
 import threading
 import time
 import uuid
@@ -65,6 +71,16 @@ ESQUEMA_CARGAS = [T("tarea_id", "STRING", "REQUIRED"), T("campana_id", "STRING",
 ESQUEMA_LISTAS = [T("lista_id", "STRING", "REQUIRED"), T("Contacto__c", "STRING"), T("subida", "DATETIME"),
                   T("usuario", "STRING"), T("archivo", "STRING")]
 LISTAS_DIAS = 30
+
+# Puntaje del modelo de contacto (modelo_contacto.sql_puntuar_libres) de los clientes sin contacto en el
+# mes: se reemplaza cada mañana; ciclo.armar lo usa para escoger en ciclo.ETAPAS_MODELO.
+ESQUEMA_PUNTAJES = [T("Contacto__c", "STRING", "REQUIRED"), T("p", "FLOAT64"), T("fecha", "DATE")]
+# Histórico de esos puntajes (una partición por día, se guarda al puntuar): con él se compara lo que el
+# modelo esperaba con lo que salió en los clientes que de verdad se marcaron (modelo_contacto.calibrar).
+ESQUEMA_PUNTAJES_HIST = [T("fecha", "DATE", "REQUIRED"), T("Contacto__c", "STRING", "REQUIRED"),
+                         T("p", "FLOAT64"), T("p_crudo", "FLOAT64")]
+MARCA_PUNTAJES = "Modelo de contacto de Omnic (primer contacto del mes): puntajes del "
+_puntajes_listos = {}
 
 _lock = threading.Lock()
 _memoria = {}
@@ -185,7 +201,7 @@ def etapas_de_tareas(client, envio: date, refrescar=False) -> dict:
     base guardada; memoria 30 s)."""
     def leer():
         asegurar(client)
-        etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+        etapa_de = ci.ETAPA_DE_NOMBRE   # acepta el nombre nuevo y el de antes del 05/11/2026
         sql = f"""SELECT c.tarea_id, c.Etapa, COUNT(*) AS n FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
 WHERE t.estado = 'aprobada' AND t.fecha_envio = @f AND c.fecha_envio = @f GROUP BY 1, 2"""
         out = {}
@@ -201,7 +217,7 @@ def estrategias_en_curso(client, hoy: date, refrescar=False) -> list:
     [{fecha, archivo, etapa, estrategia, clientes}] (memoria 30 s)."""
     def leer():
         asegurar(client)
-        etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+        etapa_de = ci.ETAPA_DE_NOMBRE   # acepta el nombre nuevo y el de antes del 05/11/2026
         sql = f"""SELECT CAST(c.fecha_envio AS STRING) AS fecha, t.archivo, c.Etapa, IFNULL(c.Estrategia, '') AS estrategia, COUNT(*) AS n
 FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
 WHERE t.estado = 'aprobada' AND c.fecha_envio >= @hoy AND t.fecha_envio >= @hoy GROUP BY 1, 2, 3, 4"""
@@ -240,7 +256,7 @@ SELECT c.archivo, c.Contacto__c, c.Operado_Por__c, c.Etapa, c.Telefono, c.Telefo
 FROM `{tabla('Clientes')}` c JOIN `{tabla('Tareas')}` t ON t.id = c.tarea_id
 WHERE t.estado = 'aprobada' AND t.fecha_envio = @hoy AND t.franja = 'AM' AND t.canal = 'Predictivo'
   AND c.fecha_envio = @hoy AND c.Contacto__c NOT IN (SELECT Contacto__c FROM pm)"""
-    etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+    etapa_de = ci.ETAPA_DE_NOMBRE   # acepta el nombre nuevo y el de antes del 05/11/2026
     out = {}
     for r in _consulta(client, sql, [bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]):
         if r["Contacto__c"] in salen:
@@ -279,7 +295,10 @@ clis AS (SELECT DISTINCT cli FROM tc),
 mar AS (   -- Campanas_Marcador a veces repite cada registro: DISTINCT
   SELECT DISTINCT Fecha AS dia, CAST(CodCampanna AS STRING) AS camp, TRIM(Nombre) AS nombre, TRIM(Info1) AS cli,
     IFNULL(resultado, 'No Marcado') AS resultado, IFNULL(SAFE_CAST(conteo_llamadas AS INT64), 0) AS intentos,
-    SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion) AS ini,
+    -- inicio = la llamada del registro (MIN por campaña = su primera llamada); FechaInicioMarcacion solo si
+    -- no tiene: se reescribe cuando la campaña se reanuda (21/10/2026: decía 17:53 y llamó desde las 07:00)
+    COALESCE(SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', Fecha_Llamada),
+             SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaInicioMarcacion)) AS ini,
     SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS fm,
     (Tipo IN UNNEST(@tipos_ivr) AND resultado IN UNNEST(@positivos_ivr)) AS positivo   -- = dashboard_marcador
   FROM `{ci.TABLA_MARCADOR}` WHERE Fecha BETWEEN @desde AND @hoy AND IFNULL(TRIM(Info1), '') != ''
@@ -440,8 +459,8 @@ def evaluacion(client, hoy: date) -> dict:
               bigquery.ScalarQueryParameter("hoy", "DATE", hoy),
               bigquery.ArrayQueryParameter("tipos_ivr", "STRING", dm.TIPOS_IVR),
               bigquery.ArrayQueryParameter("positivos_ivr", "STRING", dm.RESULTADOS_POSITIVO_IVR),
-              bigquery.ArrayQueryParameter("etapas_loc", "STRING", [ci.ETAPAS["localizacion"], ci.ETAPAS["perdidos"]])]
-    etapa_de = {v: k for k, v in ci.ETAPAS.items()}
+              bigquery.ArrayQueryParameter("etapas_loc", "STRING", ci.nombres_etapa("localizacion", "perdidos"))]
+    etapa_de = ci.ETAPA_DE_NOMBRE   # acepta el nombre nuevo y el de antes del 05/11/2026
     out = {}
     # Las dos consultas (por cliente de la tarea y por campaña completa) corren a la vez en BigQuery.
     cfg = lambda: bigquery.QueryJobConfig(query_parameters=list(params))
@@ -665,6 +684,56 @@ def tarea_de_campana(por_tarea: dict, clientes, preferidas=()) -> tuple:
     return (mejor, n) if n * 2 > len(base) else (None, 0)
 
 
+MARGEN_SIN_DUDA = 0.10   # cuánto debe parecerse más a una tarea que a la siguiente para no dudar
+
+
+def franja_del_nombre(nombre: str) -> str:
+    """AM o PM si el nombre de la campaña lo dice como palabra; si no, ''."""
+    m = re.search(r"\b(AM|PM)\b", (nombre or "").upper())
+    return m.group(1) if m else ""
+
+
+def tarea_sin_duda(por_tarea: dict, clientes, nombre: str = "") -> str:
+    """Tarea de una campaña que no se cargó con «Cargar», solo si no hay duda; si no, ''. Para el
+    correo es mejor no poner descripción que poner la de otra tarea (validado 05/11/2026):
+    - La campaña y la tarea se cubren más de la mitad entre sí: una campaña pequeña hecha aparte cae
+      casi entera dentro de una tarea grande sin ser esa tarea.
+    - AM y PM de una operación comparten hasta 99-100 % de los clientes (la PM sale de los no
+      contactados de la AM), así que manda la franja del nombre: una que no coincida queda fuera.
+    - Si aún quedan varias, gana la más parecida (en común ÷ unión) con MARGEN_SIN_DUDA de ventaja.
+    por_tarea = {tarea_id: (franja, set de clientes)}. Sin BigQuery."""
+    base = {str(c).strip() for c in clientes if str(c or "").strip()}
+    franja = franja_del_nombre(nombre)
+    candidatas = []
+    for tid, (fr, clis) in por_tarea.items():
+        k = len(base & clis)
+        if base and k * 2 > len(base) and k * 2 > len(clis) and (not franja or fr == franja):
+            candidatas.append((k / len(base | clis), tid))
+    candidatas.sort(reverse=True)
+    if not candidatas or (len(candidatas) > 1 and candidatas[0][0] - candidatas[1][0] < MARGEN_SIN_DUDA):
+        return ""
+    return candidatas[0][1]
+
+
+def tarea_para_correo(client, hoy: date, clientes, dia: date = None, tarea_id: str = None, nombre: str = ""):
+    """Tarea aprobada que describe una campaña recién cargada, o None.
+    tarea_id = la del botón «Cargar»: vale si de verdad se subieron sus clientes (más de la mitad de
+    la campaña; en esa pantalla se puede cambiar el Excel) y el nombre no dice otra franja. Sin ella
+    (o si no cuadra), por los clientes frente a las tareas del día de la campaña, si no hay duda."""
+    clientes = list(clientes or [])
+    if tarea_id:
+        t = tarea(client, str(tarea_id))
+        if t and t["estado"] == "aprobada" and franja_del_nombre(nombre) in ("", t["franja"]):
+            de_tarea = {str(f[0]).strip() for f in filas(client, t)}
+            if tarea_de_campana({t["id"]: de_tarea}, clientes)[0]:
+                return t
+    dia = (dia or hoy).isoformat()
+    tid = tarea_sin_duda({t: (fr, c) for (fe, t, fr), c in _clientes_por_cargar(client, hoy).items() if fe == dia},
+                         clientes, nombre)
+    t = tarea(client, tid) if tid else None
+    return t if t and t["estado"] == "aprobada" else None
+
+
 def registrar_carga(client, hoy: date, campana_id, nombre: str, cargado_por: str, origen: str, clientes,
                     dia: date = None) -> str:
     """Si la campaña (lista de Contacto__c que se subió a EstaQ, que empieza a marcar el 'dia') es de
@@ -753,6 +822,112 @@ def guardar_ajustes(client, cambios: dict, usuario: str):
                        for k, v in cambios.items()])
     _cargar(client, "Ajustes", df, ESQUEMA_AJUSTES)
     _olvidar()
+
+
+def guardar_puntajes(client, hoy: date, df: pd.DataFrame) -> int:
+    """Reemplaza Omnic_Ciclo_Puntajes con los de hoy (df: Contacto__c, p, p_crudo opcional) y la marca con
+    la fecha; además deja los de hoy en Omnic_Ciclo_Puntajes_Hist (solo su partición: si se vuelve a
+    puntuar el mismo día, se reemplaza). Si el histórico falla, el Ciclo igual tiene sus puntajes."""
+    t = tabla("Puntajes")
+    datos = pd.DataFrame({"Contacto__c": df["Contacto__c"].astype(str), "p": df["p"].astype(float), "fecha": hoy})
+    try:
+        hist = datos[["fecha", "Contacto__c", "p"]].assign(
+            p_crudo=(df["p_crudo"] if "p_crudo" in df else df["p"]).astype(float).to_numpy())
+        cfg_h = bigquery.LoadJobConfig(schema=ESQUEMA_PUNTAJES_HIST, write_disposition="WRITE_TRUNCATE",
+                                       time_partitioning=bigquery.TimePartitioning(field="fecha"),
+                                       clustering_fields=["Contacto__c"])
+        client.load_table_from_dataframe(hist, f"{tabla('Puntajes_Hist')}${hoy:%Y%m%d}", job_config=cfg_h).result()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Ciclo: no se pudo guardar el histórico de puntajes")
+    cfg = bigquery.LoadJobConfig(schema=ESQUEMA_PUNTAJES, write_disposition="WRITE_TRUNCATE",
+                                 clustering_fields=["Contacto__c"])
+    client.load_table_from_dataframe(datos, t, job_config=cfg).result()
+    obj = client.get_table(t)
+    obj.description = MARCA_PUNTAJES + hoy.isoformat()
+    client.update_table(obj, ["description"])
+    _puntajes_listos.clear()
+    return len(datos)
+
+
+def tabla_puntajes(client, hoy: date) -> str:
+    """Omnic_Ciclo_Puntajes si ya tiene los puntajes de hoy (solo metadatos, gratis, guardado 60 s);
+    si no, "" y el Ciclo arma en su orden de siempre."""
+    g = _puntajes_listos.get(hoy)
+    if g and time.time() - g[0] < 60:
+        return g[1]
+    try:
+        obj = client.get_table(tabla("Puntajes"))
+        ok = (obj.description or "") == MARCA_PUNTAJES + hoy.isoformat() and (obj.num_rows or 0) > 0
+    except Exception:
+        ok = False
+    _puntajes_listos[hoy] = (time.time(), tabla("Puntajes") if ok else "")
+    return _puntajes_listos[hoy][1]
+
+
+# ─── Reparto de las bases por valor (ciclo.cupos_por_valor) ──────────────────────────────────────
+
+def _archivo_sql(col_op: str) -> str:
+    """archivo del Ciclo (= ciclo._sql_base): el grupo, o el operador si es satélite."""
+    g = ci._sql_grupo(col_op)
+    return f"IF(({g}) = 'SATELITES', UPPER(TRIM({col_op})), ({g}))"
+
+
+def curvas_valor(client, tabla_p: str) -> dict:
+    """{archivo: [(p, n)]}: cuántos clientes puntuados hoy (Omnic_Ciclo_Puntajes) tiene cada archivo con
+    puntaje ≈ p (40 escalones por cada factor 10 de p)."""
+    sql = f"""
+WITH i AS (
+  SELECT Contacto__c AS cli, {_archivo_sql('Operado_Por__c')} AS archivo FROM `{ci.TABLA_INTRADIA}`
+  WHERE Contacto__c IN (SELECT Contacto__c FROM `{tabla_p}`)
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1
+)
+SELECT i.archivo, CAST(FLOOR(40 * LOG10(GREATEST(p.p, 1e-6))) AS INT64) AS escalon, COUNT(*) AS n, AVG(p.p) AS p
+FROM `{tabla_p}` p JOIN i ON i.cli = p.Contacto__c
+WHERE i.archivo != 'OTROS' AND NOT {ci.sql_fuera_modelo('i.archivo')} GROUP BY 1, 2"""
+    out = {}
+    for r in client.query(sql).result():
+        out.setdefault(r["archivo"], []).append((float(r["p"]), int(r["n"])))
+    return {a: sorted(v, key=lambda x: -x[0]) for a, v in out.items()}
+
+
+DIAS_CAPACIDAD = 14   # días (corridos) que se miran para saber cuánto marca cada operación en un día
+
+
+def capacidad_marcado(client, hoy: date) -> dict:
+    """{archivo: clientes que marca en predictivo un día hábil normal} (mediana de los días de lunes a
+    viernes de los últimos DIAS_CAPACIDAD días, todas las campañas predictivas, también las de
+    Comercial). Es lo que sus asesores alcanzan a marcar: una base más grande no se termina."""
+    import modelo_contacto as mc
+    sql = f"""
+WITH m AS (
+  SELECT Fecha AS dia, TRIM(Info1) AS cli FROM `{ci.TABLA_MARCADOR}`
+  WHERE Fecha BETWEEN DATE_SUB(@hoy, INTERVAL {DIAS_CAPACIDAD} DAY) AND DATE_SUB(@hoy, INTERVAL 1 DAY)
+    AND EXTRACT(DAYOFWEEK FROM Fecha) BETWEEN 2 AND 6
+    AND STARTS_WITH(IFNULL(Tipo, ''), 'Predictivo') AND IFNULL(TRIM(Info1), '') != '' AND {mc._MARCADO}
+),
+i AS (
+  SELECT Contacto__c AS cli, {_archivo_sql('Operado_Por__c')} AS archivo FROM `{ci.TABLA_INTRADIA}`
+  WHERE Contacto__c IN (SELECT cli FROM m)
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1
+),
+d AS (SELECT m.dia, i.archivo, COUNT(DISTINCT m.cli) AS marcados FROM m JOIN i USING (cli) GROUP BY 1, 2)
+SELECT archivo, CAST(APPROX_QUANTILES(marcados, 2)[OFFSET(1)] AS INT64) AS marcados, COUNT(*) AS dias
+FROM d GROUP BY 1 HAVING dias >= 3"""
+    cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("hoy", "DATE", hoy)])
+    return {r["archivo"]: int(r["marcados"]) for r in client.query(sql, job_config=cfg).result()}
+
+
+def guardar_excluidos(client, nombre: str, valores) -> str:
+    """Reemplaza Temporal.Omnic_Ciclo_<nombre> (una columna valor: Contacto__c o teléfono de 10
+    dígitos) para el excluir de ciclo.armar. Devuelve la tabla, o "" si no hay valores."""
+    valores = sorted({str(v).strip() for v in valores or () if str(v or "").strip()})
+    if not valores:
+        return ""
+    t = tabla(nombre)
+    cfg = bigquery.LoadJobConfig(schema=[T("valor", "STRING", "REQUIRED")], write_disposition="WRITE_TRUNCATE")
+    client.load_table_from_dataframe(pd.DataFrame({"valor": valores}), t, job_config=cfg).result()
+    return t
 
 
 def subir_lista(client, ids: list, usuario: str, archivo: str) -> str:

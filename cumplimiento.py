@@ -24,9 +24,12 @@ Reglas del comité:
 Sin Flask: el cliente de BigQuery llega como parámetro.
 """
 
+import logging
 import threading
 import time
 from datetime import date, timedelta
+
+from google.api_core.exceptions import NotFound
 
 P = "capable-arbor-209819"
 TOTAL = f"`{P}.Tablas_Reporteria.resumen_embudo_historico_Total`"
@@ -84,6 +87,27 @@ WHERE SUBSTR(Fecha, 1, 7) = '{mes}'
 GROUP BY 1, 2, 3"""
 
 
+def sql_dias_reporte(mes: str) -> str:
+    """Como sql_dias del mes en curso, pero con el recaudo de la foto mensual
+    (contacto.sql_filas_recaudo_reporte): para el mes que el comité sigue teniendo
+    abierto cuando el calendario ya pasó al siguiente. _Total se pausó en ese mes y
+    no trae los pagos registrados tarde; el Looker que corre sí (IT, 04/11/2026).
+    Metas, TRX y categoría siguen saliendo de _Total."""
+    from contacto import sql_filas_recaudo_reporte
+    return f"""
+WITH t AS (
+  SELECT Fecha f, UPPER(operado_por__c) u, ANY_VALUE(operado_por__c) o, MAX(IFNULL(Categoria_Operador, '')) cat,
+         SUM(IFNULL(Meta_Recaudo, 0)) meta, SUM(IFNULL(Meta_Trx, 0)) meta_trx, SUM(IFNULL(TRX, 0)) trx,
+         MAX(Meta_Ticket) meta_ticket
+  FROM {TOTAL} WHERE SUBSTR(Fecha, 1, 7) = '{mes}' GROUP BY 1, 2),
+r AS (SELECT f, UPPER(o) u, ANY_VALUE(o) o, SUM(n) rec FROM ({sql_filas_recaudo_reporte(mes)}) GROUP BY 1, 2),
+c AS (SELECT u, MAX(cat) cat FROM t GROUP BY 1)
+SELECT COALESCE(t.f, r.f) f, COALESCE(t.cat, c.cat, '') cat, COALESCE(t.o, r.o) o,
+       IFNULL(t.meta, 0) meta, IFNULL(r.rec, 0) rec, IFNULL(t.meta_trx, 0) meta_trx, IFNULL(t.trx, 0) trx, t.meta_ticket
+FROM t FULL JOIN r ON t.f = r.f AND t.u = r.u
+LEFT JOIN c ON c.u = COALESCE(t.u, r.u)"""
+
+
 def sql_metas_mes(mes: str) -> str:
     """Meta diaria de todo el mes (también los días que faltan) por operador."""
     return f"""
@@ -110,17 +134,62 @@ def _filas(client, sql: str) -> list:
     return salida
 
 
-def leer(client, mes: str, hoy: date, refrescar=False) -> dict:
-    clave = (mes, hoy)
+def leer(client, mes: str, hoy: date, refrescar=False, en_curso=None) -> dict:
+    """en_curso: el mes que el comité tiene abierto (contacto.mes_comite) se lee de
+    _Total como el Looker, aunque el calendario ya esté en el mes siguiente; su
+    recaudo, de la foto mensual (sql_dias_reporte)."""
+    if en_curso is None:
+        en_curso = mes == hoy.strftime("%Y-%m")
+    clave = (mes, hoy, en_curso)
     with _candado:
         g = _cache.get(clave)
     if g and not refrescar and time.time() - g[0] < TTL:
         return g[1]
-    en_curso = mes == hoy.strftime("%Y-%m")
-    datos = {"dias": _filas(client, sql_dias(mes, en_curso)), "metas": _filas(client, sql_metas_mes(mes))}
+    dias = None
+    if en_curso and mes != hoy.strftime("%Y-%m"):
+        try:
+            dias = _filas(client, sql_dias_reporte(mes))
+        except NotFound:
+            logging.getLogger(__name__).warning("Sin foto mensual de %s: recaudo desde _Total", mes)
+    if dias is None:
+        dias = _filas(client, sql_dias(mes, en_curso))
+    datos = {"dias": dias, "metas": _filas(client, sql_metas_mes(mes))}
     with _candado:
         _cache[clave] = (time.time(), datos)
     return datos
+
+
+def recaudo_hoy(client, hoy: date, refrescar=False) -> dict:
+    """Recaudo de hoy por operador con la misma fuente del Inicio
+    (contacto.inicio_comite: reporteMes + pagos de MySql que aún no trae, casi en
+    vivo, con la fecha de aplicación de ML_conjunto_datos.Aplicaciones como la foto del
+    Looker) → {OPERADOR en mayúsculas: [operador, valor]}. _Total solo se recalcula
+    cada hora, no usa la fecha de aplicación y no se hablaba con el Inicio; solo se
+    cambia el recaudo de HOY."""
+    from contacto import inicio_comite
+    salida = {}
+    for f in inicio_comite(client, hoy, refrescar)["recaudo"].get(hoy.strftime("%Y-%m"), []):
+        if f["f"] == hoy.isoformat() and f["n"]:
+            x = salida.setdefault((f["o"] or "").upper(), [f["o"] or "", 0])
+            x[1] += f["n"]
+    return salida
+
+
+def _con_recaudo_hoy(dias: list, rec_hoy: dict, hoy_iso: str, cat: dict) -> list:
+    """Filas de sql_dias con el recaudo de hoy reemplazado por el del Inicio; un
+    operador que _Total aún no trae hoy entra con meta 0 y su categoría de otros días."""
+    salida, puestos = [], set()
+    for f in dias:
+        if f["f"] == hoy_iso:
+            o = (f["o"] or "").upper()
+            f = {**f, "rec": rec_hoy[o][1] if o in rec_hoy and o not in puestos else 0}
+            puestos.add(o)
+        salida.append(f)
+    for o, (nombre, n) in rec_hoy.items():
+        if o not in puestos:
+            salida.append({"f": hoy_iso, "cat": cat.get(o, ""), "o": nombre, "meta": 0, "rec": n,
+                           "meta_trx": 0, "trx": 0, "meta_ticket": None})
+    return salida
 
 
 def meses_disponibles(hoy: date) -> list:
@@ -169,22 +238,30 @@ def _indicadores(filas, metas, corte, antier, hoy_iso, ayer_iso):
     }
 
 
-def calcular(datos: dict, mes: str, hoy: date) -> dict:
+def calcular(datos: dict, mes: str, hoy: date, rec_hoy: dict | None = None, en_curso=None) -> dict:
     """Todo lo que muestra la página para el mes: total, bloques con sus
-    operadores, día a día (total y por bloque) y transacciones de RBK."""
+    operadores, día a día (total y por bloque) y transacciones de RBK.
+    rec_hoy (recaudo_hoy) reemplaza el recaudo de hoy del mes en curso.
+    en_curso: el mes abierto del comité (por defecto, el del calendario)."""
     from contacto import dias_habiles, fin_mes
-    en_curso = mes == hoy.strftime("%Y-%m")
+    if en_curso is None:
+        en_curso = mes == hoy.strftime("%Y-%m")
     fin = fin_mes(mes)
     ayer = hoy - timedelta(days=1)
-    corte = min(ayer, fin).isoformat()
-    antier = (hoy - timedelta(days=2)).isoformat() if en_curso else None
+    corte_d = min(ayer, fin)
+    corte = corte_d.isoformat()
+    # "% C - Ayer" del Looker: un día antes del corte (con el mes ya terminado, hasta el penúltimo día).
+    antier = (corte_d - timedelta(days=1)).isoformat() if en_curso else None
     hoy_iso, ayer_iso = hoy.isoformat(), ayer.isoformat()
 
     cat = {}
     for f in datos["dias"]:
         if f["cat"]:
             cat[(f["o"] or "").upper()] = f["cat"]
-    dias = [{**f, "b": bloque(f["o"], f["cat"])} for f in datos["dias"]]
+    filas_dias = datos["dias"]
+    if rec_hoy is not None and mes == hoy.strftime("%Y-%m"):
+        filas_dias = _con_recaudo_hoy(filas_dias, rec_hoy, hoy_iso, cat)
+    dias = [{**f, "b": bloque(f["o"], f["cat"])} for f in filas_dias]
     metas = [{**m, "b": bloque(m["o"], cat.get((m["o"] or "").upper(), ""))} for m in datos["metas"]]
 
     def ind(pred_d, pred_m):
@@ -248,6 +325,7 @@ def calcular(datos: dict, mes: str, hoy: date) -> dict:
                     "meta_ticket": max((f["meta_ticket"] or 0 for f in fo), default=0) or None,
                     "trx_hoy": _suma([f for f in fo if f["f"] == hoy_iso], "trx")})
 
-    return {"mes": mes, "en_curso": en_curso, "corte": corte, "antier": antier, "hoy": hoy_iso,
+    return {"mes": mes, "en_curso": en_curso, "con_hoy": mes == hoy.strftime("%Y-%m"),
+            "corte": corte, "antier": antier, "hoy": hoy_iso,
             "fin": fin.isoformat(), "total": total, "bloques": bloques, "dias": dias_salida, "trx": trx,
             "bloques_lista": [[b["id"], b["nombre"]] for b in bloques]}

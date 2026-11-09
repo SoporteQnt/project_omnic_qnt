@@ -1482,6 +1482,8 @@ def sms_send():
         rows, origen, error_response = _sms_filas_de_peticion(data)
         if error_response:
             return error_response
+        if (data.get("proveedor") or "cocom").strip().lower() == "raptor":
+            return _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend)
         infobip_config = (CONFIG or load_config()).get("infobip", {})
         result = _enviar_sms_con_log(
             rows, plantilla, infobip_config,
@@ -1497,6 +1499,65 @@ def sms_send():
     except Exception as exc:
         logger.exception("Error enviando SMS")
         return jsonify({"success": False, "message": str(exc)}), 500
+
+
+# ==================== SMS - ENVÍO POR RAPTOR ====================
+# SMS › Enviar deja elegir por dónde sale: COCOM (Infobip, arriba) o Raptor (services/raptor_sms.py).
+# Raptor envía en segundo plano (máx. 8.000 SMS cada 5 min); la página consulta el avance.
+
+def _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend):
+    import services.raptor_sms as raptor_sms
+    reloj = registro_logs.Cronometro()
+    comun = dict(usuario=usuario, campana=campaign or "", consulta=origen or "")
+    datos = {"Plataforma": "Raptor (API)", "Plantilla": " ".join(str(plantilla or "").split())[:500],
+             "Reenvío": "sí (confirmó reenviar a quienes ya recibieron hoy)" if allow_resend else None}
+
+    def al_terminar(t):
+        estado_log = {"terminado": "ENVIADO" if not t["fallidos"] else ("PARCIAL" if t["enviados"] else "ERROR"),
+                      "detenido": "PARCIAL", "error": "ERROR"}.get(t["estado"], "ERROR")
+        reg = t.get("registro") or {}
+        registro_logs.registrar_envio(
+            "SMS", estado_log,
+            clientes={"filas": len(rows or []), "preparados": t["total"] - t["control"],
+                      "enviados": t["enviados"], "fallidos": t["fallidos"], "inciertos": t["inciertos"]},
+            datos={**datos, "Raptor": f"trabajo {t['id']} · {t['estado']} · {reg.get('envios', 0)} en "
+                                      f"Omnic_SMS_Raptor_Envios, {reg.get('smslog', 0)} en SmsLog"},
+            error="; ".join((t.get("errores_ejemplo") or []) + (reg.get("errores") or []) +
+                            ([t["error"]] if t.get("error") else []))[:900] or None,
+            duracion=reloj.segundos(), origen="desde la pantalla, terminó en segundo plano", **comun)
+        registrar_resumen_sms(campaign, usuario, origen, plantilla, t["total"] - t["control"], t["enviados"],
+                              t["fallidos"], "exitoso" if t["estado"] == "terminado" and not t["fallidos"] else "parcial")
+        log_task(f"📨 Raptor: '{campaign}' {t['estado']} · {t['enviados']} enviados, {t['fallidos']} fallidos, "
+                 f"{t['inciertos']} inciertos")
+
+    try:
+        r = raptor_sms.iniciar_envio(rows, plantilla, client=bq_client, config_general=(CONFIG or load_config()),
+                                     campaign=campaign, usuario=usuario, query_sql=origen,
+                                     allow_resend=allow_resend, al_terminar=al_terminar)
+    except Exception as exc:
+        registro_logs.registrar_envio("SMS", "ERROR", clientes={"filas": len(rows or [])}, datos=datos,
+                                      error=f"{type(exc).__name__}: {exc}", duracion=reloj.segundos(), **comun)
+        raise
+    log_task(f"📨 Raptor: '{campaign}' empezó, {r['a_enviar']} SMS (+{r['control']} de control)")
+    return jsonify({"success": True, "en_curso": True, "proveedor": "raptor", **r})
+
+
+@app.route("/api/sms/raptor/estado/<trabajo_id>")
+def sms_raptor_estado(trabajo_id):
+    import services.raptor_sms as raptor_sms
+    t = raptor_sms.estado(trabajo_id)
+    if not t:
+        return jsonify({"success": False, "message": "Ese envío no existe (¿se reinició Omnic?)."}), 404
+    t.pop("detener", None)
+    return jsonify({"success": True, **t})
+
+
+@app.route("/api/sms/raptor/detener/<trabajo_id>", methods=["POST"])
+def sms_raptor_detener(trabajo_id):
+    import services.raptor_sms as raptor_sms
+    if not raptor_sms.detener(trabajo_id):
+        return jsonify({"success": False, "message": "Ese envío ya terminó o no existe."}), 400
+    return jsonify({"success": True, "message": "Se detiene después de los SMS que ya están saliendo."})
 
 
 # ==================== SMS - VALIDAR ====================
@@ -8176,8 +8237,11 @@ def _inicio_mes(client, ahora, refrescar=False):
     import contacto as _ct
     from concurrent.futures import ThreadPoolExecutor
     hoy = ahora.date()
-    mes = _ct.mes_de(hoy)
-    meses = sorted(set(_ct.meses_del_anio(hoy)) | {_ct.mes_anterior(mes)})
+    # Mes del comité: mientras el mes nuevo no tenga metas, el Looker sigue en el anterior;
+    # el Inicio también, comparado como si hoy fuera su último día (ref).
+    mes = _ct.mes_comite(client, hoy, refrescar)
+    ref = hoy if mes == _ct.mes_de(hoy) else _ct.fin_mes(mes)
+    meses = sorted(set(_ct.meses_del_anio(ref)) | {_ct.mes_anterior(mes)})
     # Las tres fuentes van en paralelo (antes una tras otra: ~24 s en frío).
     with ThreadPoolExecutor(max_workers=6) as pool:
         f_comite = pool.submit(_ct.inicio_comite, client, hoy, refrescar)
@@ -8186,7 +8250,7 @@ def _inicio_mes(client, ahora, refrescar=False):
         f_nuevos = {m: pool.submit(_ct.agregado_mes, client, m, hoy) for m in meses}
         comite, clientes = f_comite.result(), f_clientes.result()
         por_mes = {m: f.result() for m, f in f_nuevos.items()}
-    habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(hoy)}
+    habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(ref)}
     fuentes = {
         "acuerdos": (_ct.a_dia_habil(comite["acuerdos"]), habiles),
         "valor_acuerdos": (_ct.a_dia_habil_valor(comite["acuerdos"]), habiles),
@@ -8194,20 +8258,30 @@ def _inicio_mes(client, ahora, refrescar=False):
         "recaudo": (_ct.a_dia_habil(comite["recaudo"]), habiles),
     }
     hab_mes = _ct.dias_habiles(mes)
-    salida = {"mes": mes, "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, hoy), "corte": comite.get("corte")}
+    pos_hoy = _ct.posicion_habil(hab_mes, ref)
+    salida = {"mes": mes, "fin": _ct.fin_mes(mes).isoformat(), "comite_abierto": mes != _ct.mes_de(hoy),
+              "restantes": len(hab_mes) - pos_hoy, "corte": comite.get("corte")}
+    fecha_hoy = hab_mes[pos_hoy - 1].isoformat() if 1 <= pos_hoy <= len(hab_mes) else None
+
+    def hasta_hoy(diario):
+        # La minigráfica y su número llegan hasta el día de hoy (0 si aún no trae nada),
+        # no hasta el último día con datos: "6" del sábado se leía como lo de hoy (09/11/2026).
+        return diario + [0] * (pos_hoy - len(diario))
+
     for kpi, (filas, largos) in fuentes.items():
         s = _ct.serie_grafica(filas, mes, largos)
         dia = s["dia_actual"]
         salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
-                       "diario": _ct.diario_de_acumulado(s["series"].get(mes) or []),
-                       "fecha": hab_mes[dia - 1].isoformat() if 1 <= dia <= len(hab_mes) else None}
+                       "diario": hasta_hoy(_ct.diario_de_acumulado(s["series"].get(mes) or [])),
+                       "fecha": fecha_hoy}
     # Contacto como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2,
     # cruce en el último día hábil con dato).
-    comp = _ct.comparativo(comite["contactos"], mes, hoy)
+    comp = _ct.comparativo(comite["contactos"], mes, ref)
     s_con = _ct.serie_grafica(comite["contactos"], mes, habiles)
     salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
-                          "diario": _ct.diario_de_acumulado(s_con["series"].get(mes) or []), "fecha": comp["fecha"]}
-    salida["nuevos"] = _ct.nuevos_comparados(por_mes, mes, hoy)
+                          "diario": hasta_hoy(_ct.diario_de_acumulado(s_con["series"].get(mes) or [])), "fecha": fecha_hoy}
+    salida["nuevos"] = _ct.nuevos_comparados(por_mes, mes, ref)
+    salida["nuevos"].update(diario=hasta_hoy(salida["nuevos"]["diario"]), fecha=fecha_hoy)
     return salida
 
 
@@ -8215,6 +8289,105 @@ def _inicio_mes(client, ahora, refrescar=False):
 def inicio_mes_datos():
     refrescar = request.args.get("refrescar") == "1"
     return _contacto_responder(lambda client, ahora: _inicio_mes(client, ahora, refrescar))
+
+
+_INICIO_KPIS = ("acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo", "contacto", "nuevos")
+
+
+def _inicio_desglose(client, ahora, kpi, desde, hasta, operacion, parte="", refrescar=False):
+    """Desglose de un cuadro de "El mes" (al hacer clic en él): por hora, por día y
+    share por operación entre desde y hasta, filtrado por operación. Por día y por
+    operación usan las mismas filas del cuadro (cuadran con él; ya están en memoria
+    por el Inicio); la hora sale de contacto.horas_mes (acuerdos, recaudo, clientes)
+    o de las filas de Contacto (contacto, nuevos localizados).
+    parte: "dia" (día y share, al instante), "hora" (solo por_hora: puede ir a
+    BigQuery) o "" (las dos). La página pide las dos partes por separado para pintar
+    primero lo que ya está y no esperar la hora."""
+    import contacto as _ct
+    from concurrent.futures import ThreadPoolExecutor
+    hoy = ahora.date()
+    meses = sorted({(desde + timedelta(days=i)).strftime("%Y-%m") for i in range((hasta - desde).days + 1)})
+    solo_mes_actual = meses == [_ct.mes_de(hoy)]
+    campo = "valor" if kpi == "valor_acuerdos" else "n"
+
+    def por_mes(fn):
+        # Un mes por hilo (cada uno con su caché): un rango de 3 meses no espera 3 veces.
+        with ThreadPoolExecutor(max_workers=max(1, min(len(meses), 4))) as ex:
+            return list(ex.map(fn, meses))
+
+    def filas_dia():
+        if kpi in ("acuerdos", "valor_acuerdos", "recaudo"):
+            datos = _ct.inicio_comite(client, hoy)["acuerdos" if kpi != "recaudo" else "recaudo"]
+            return [f for mes in meses for f in datos.get(mes, [])]
+        if kpi == "clientes_recaudo":
+            datos = _ct.clientes_recaudo_anio(client, hoy)
+            return [f for mes in meses for f in datos.get(mes, [])]
+        if kpi == "contacto":
+            return [{"f": f["f"], "g": f["g"], "o": f["o"], "n": f["v"]}
+                    for f in _ct.inicio_comite(client, hoy)["contactos"] if f["m"] in meses and f.get("f")]
+        return [f for filas in por_mes(lambda m: _ct.agregado_mes(client, m, hoy)) for f in filas
+                if f["t"] == "Nuevo_Localizado"]
+
+    def filas_hora():
+        if kpi in ("acuerdos", "valor_acuerdos"):
+            return [f for h in por_mes(lambda m: _ct.horas_mes(client, m, hoy, refrescar)) for f in h["acuerdos"]]
+        if kpi in ("recaudo", "clientes_recaudo"):
+            if not solo_mes_actual:
+                return None
+            return _ct.horas_mes(client, meses[0], hoy, refrescar)["recaudo" if kpi == "recaudo" else "clientes"]
+        tipos = ("Contacto_Mes", "Nuevo_Localizado") if kpi == "contacto" else ("Nuevo_Localizado",)
+        return [f for filas in por_mes(lambda m: _ct.agregado_mes(client, m, hoy)) for f in filas if f["t"] in tipos]
+
+    notas = {
+        "acuerdos": "Por hora: hora en que se creó el acuerdo.",
+        "valor_acuerdos": "Por hora: hora en que se creó el acuerdo.",
+        "recaudo": ("Por hora: hora del pago en MySql (puede diferir un poco del total del día)." if solo_mes_actual
+                    else "La hora del pago solo está para el mes en curso."),
+        "clientes_recaudo": ("Por hora: hora del primer pago del cliente en el mes (MySql)." if solo_mes_actual
+                             else "La hora del pago solo está para el mes en curso."),
+        "contacto": "Por hora: hora de la gestión de primer contacto del mes (sin operadores prohibidos); "
+                    "puede diferir un poco del total del comité.",
+    }.get(kpi)
+    base = {"kpi": kpi, "desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion,
+            "notas": [notas] if notas else [], "minimo": f"{hoy.year}-01-01", "hoy": hoy.isoformat()}
+    if parte == "hora":
+        return {**base, "por_hora": _ct.desglose([], filas_hora(), desde, hasta, operacion, campo)["por_hora"]}
+    if parte == "dia":
+        dia, hora = filas_dia(), None
+    else:
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_dia, f_hora = ex.submit(filas_dia), ex.submit(filas_hora)
+            dia, hora = f_dia.result(), f_hora.result()
+    datos = _ct.desglose(dia, hora, desde, hasta, operacion, campo)
+    if parte == "dia":
+        datos.pop("por_hora")
+    en_rango = [f for f in dia if f.get("f") and desde.isoformat() <= f["f"][:10] <= hasta.isoformat()]
+    return {**base, **datos, "catalogo": _ct.catalogo_operaciones(en_rango, campo)}
+
+
+@app.route("/api/inicio/desglose")
+def inicio_desglose_datos():
+    import contacto as _ct
+    kpi = request.args.get("kpi") or ""
+    if kpi not in _INICIO_KPIS:
+        return jsonify({"error": "Cuadro desconocido."}), 400
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or _ct.inicio_mes(_ct.mes_de(hoy)).isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"error": "Fecha inválida (AAAA-MM-DD)."}), 400
+    hasta = min(hasta, hoy)
+    desde = max(desde, hoy.replace(month=1, day=1))
+    if desde > hasta:
+        return jsonify({"error": "La fecha desde es posterior a la fecha hasta."}), 400
+    operacion = (request.args.get("operacion") or "").strip()
+    parte = request.args.get("parte") or ""
+    if parte not in ("", "dia", "hora"):
+        return jsonify({"error": "parte debe ser dia u hora."}), 400
+    refrescar = request.args.get("refrescar") == "1"
+    return _contacto_responder(lambda client, ahora: _inicio_desglose(
+        client, ahora, kpi, desde, hasta, operacion, parte, refrescar))
 
 
 @app.route("/api/contacto/clientes")
@@ -8400,6 +8573,51 @@ scheduler.add_job(
 )
 
 
+# ========== TRANSCRIPCIÓN DE LLAMADAS DEL 9028 (bcrodriguez 09/11/2026) ==========
+# Cada noche (transcripcion.hora_inicio → hora_fin de config.json) baja de EstaQ las grabaciones
+# del día anterior y lo pendiente (dias_atras), las transcribe con Whisper local (CPU, gratis) y
+# las guarda en Temporal.transcripciones_9028 (services/transcripcion_llamadas.py). Apagado por
+# defecto (transcripcion.activo): una sola copia de Omnic debe correrlo. Si Omnic se reinicia de
+# noche, el arranque retoma; lo que ya está en la tabla no se repite.
+
+def transcripcion_9028_programado(arranque=False):
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import services.transcripcion_llamadas as _tl
+    cfg = _tl.leer_config(load_config())
+    if not cfg["activo"] or (arranque and not _tl.en_ventana(cfg)):
+        return
+    try:
+        _tl.procesar_pendientes(cfg, client=get_bigquery_client(), log=log_task, hasta=_tl.hasta_hora_fin(cfg))
+    except Exception as e:
+        logger.exception(f"Transcripción {cfg['skill']}: se detuvo: {e}")
+
+
+def _hora_transcripcion():
+    import services.transcripcion_llamadas as _tl
+    return _tl._hora(_tl.leer_config(load_config())["hora_inicio"])
+
+
+_HORA_TRANSCRIPCION = _hora_transcripcion()   # cambiarla en config.json pide reiniciar Omnic
+scheduler.add_job(
+    transcripcion_9028_programado,
+    trigger=CronTrigger(hour=_HORA_TRANSCRIPCION[0], minute=_HORA_TRANSCRIPCION[1], timezone=COLOMBIA_TZ),
+    id="transcripcion_9028",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+scheduler.add_job(
+    transcripcion_9028_programado,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=3)),
+    kwargs={"arranque": True},
+    id="transcripcion_9028_arranque",
+    replace_existing=True,
+)
+
+
 # ========== ÚLTIMA VERSIÓN DE CADA ACUERDO (issue #88) ==========
 # Temporal.Omnic_Acuerdos_Ultima: una fila por acuerdo (su última versión) para Ciclo, Inbound,
 # Bitácora y bases_positivos, que antes leían las 48 M versiones de Acuerdo_Pago__c cada vez
@@ -8428,6 +8646,99 @@ scheduler.add_job(
     replace_existing=True,
     max_instances=1,
     coalesce=True,
+)
+
+
+# ========== SMS DE COCOM + RAPTOR EN UNA TABLA (Mensajeria.Omnic_SMS) ==========
+# Deja la parte COCOM de cada día igual a Mensajeria_SMS: un día que falta entero se copia (copia
+# de partición, no cuesta lectura) y a un día con filas de menos se le agregan solo las que faltan.
+# Nunca borra; los SMS de Raptor del mismo día se quedan. El Colab sube el día anterior en la
+# mañana sin hora fija, por eso se revisa cada hora; si todo cuadra no escribe nada.
+
+def sms_omnic_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import sms_omnic as _so
+    try:
+        r = _so.copiar(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date())
+        for aviso in r["avisos"]:
+            logger.warning(f"📨 Omnic_SMS: {aviso}")
+        if r["copiados"] or r["completados"]:
+            log_task(f"📨 Omnic_SMS: de Mensajeria_SMS, días copiados {r['copiados'] or 'ninguno'}, "
+                     f"filas completadas {r['completados'] or 'ninguna'} en {r['segundos']} s")
+    except _so.Ocupado as e:
+        logger.info(f"📨 Omnic_SMS: {e}")
+    except Exception as e:
+        logger.exception(f"📨 Omnic_SMS: no se pudo copiar de Mensajeria_SMS: {e}")
+
+
+scheduler.add_job(
+    sms_omnic_programado,
+    trigger=CronTrigger(hour="7-21", minute=20, timezone=COLOMBIA_TZ),
+    id="sms_omnic_diario",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+
+
+# Raptor: cada hora (a los :40, 7–22 h) baja sus dos fuentes (informe del portal de los últimos 7 días y detalle de
+# envíos de la API desde el último día cargado) y agrega a Omnic_SMS solo los SMS que no estén ya
+# (llave: teléfono + Communication_Start_Date + Communication_Name). No borra nada.
+
+def sms_raptor_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import sms_raptor as _sr
+    try:
+        r = _sr.correr(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date())
+        for aviso in r.get("avisos", []):
+            logger.warning(f"📨 Raptor → Omnic_SMS: {aviso}")
+        if r.get("nuevos"):
+            log_task(f"📨 Raptor → Omnic_SMS: {r['nuevos']:,} SMS nuevos {r.get('nuevos_por_dia')} "
+                     f"({r['ya_estaban']:,} ya estaban) en {r['segundos']} s".replace(",", "."))
+    except Exception as e:
+        logger.exception(f"📨 Raptor → Omnic_SMS: no se pudo cargar: {e}")
+
+
+# Clics de los SMS enviados por Raptor desde Omnic (los que llevan link, últimos 7 días): cada hora
+# a los :50 pregunta a Raptor por message_id y llena clic en Omnic_SMS_Raptor_Envios y Clicks en Omnic_SMS.
+
+def sms_raptor_clics_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import services.raptor_sms as _rs
+    try:
+        r = _rs.actualizar_clics(get_bigquery_client(), CONFIG or load_config())
+        if r.get("con_clic"):
+            log_task(f"🖱️ Raptor clics: {r['con_clic']} con clic de {r.get('respondidos', 0)} consultados "
+                     f"({r.get('omnic_sms_actualizados', 0)} en Omnic_SMS)")
+    except Exception as e:
+        logger.exception(f"🖱️ Raptor clics: no se pudieron actualizar: {e}")
+
+
+scheduler.add_job(
+    sms_raptor_clics_programado,
+    trigger=CronTrigger(hour="7-22", minute=50, timezone=COLOMBIA_TZ),
+    id="sms_raptor_clics",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=1800,
+)
+
+scheduler.add_job(
+    sms_raptor_programado,
+    trigger=CronTrigger(hour="7-22", minute=40, timezone=COLOMBIA_TZ),
+    id="sms_raptor_cada_hora",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
 )
 
 
@@ -8915,7 +9226,9 @@ def avisos_campanas_programado():
         hecho = _av.revisar(get_bigquery_client(), config, ahora, listado, estaq.registros_campana,
                             al_leer=lambda e, filas: _ciclo_registrar_carga(
                                 e.get("id"), e.get("nombre"), e.get("creador"), "EstaQ", [f[0] for f in filas],
-                                e.get("inicio")))
+                                e.get("inicio")),
+                            describir=lambda e, filas: _ciclo_descripcion_carga(
+                                e.get("id"), e.get("nombre"), [f[0] for f in filas], e.get("inicio")))
         if hecho["avisadas"] or hecho["errores"]:
             log_task(f"📧 Analítica: {len(hecho['avisadas'])} campaña(s) avisada(s)"
                      + (f" · {'; '.join(hecho['errores'])}" if hecho["errores"] else ""))
@@ -9272,12 +9585,26 @@ def cumplimiento_datos():
     ahora = datetime.now(COLOMBIA_TZ)
     hoy = ahora.date()
     meses = _cu.meses_disponibles(hoy)
-    mes = request.args.get("mes") or meses[0]
-    if mes not in meses:
+    mes = request.args.get("mes")
+    if mes and mes not in meses:
         return jsonify({"error": f"Mes no disponible: {mes}"}), 400
     try:
-        datos = _cu.leer(get_bigquery_client(), mes, hoy, request.args.get("refrescar") == "1")
-        salida = _cu.calcular(datos, mes, hoy)
+        import contacto as _ct
+        client, refrescar = get_bigquery_client(), request.args.get("refrescar") == "1"
+        # Abre en el mes que el comité tiene abierto (el anterior mientras el nuevo no tiene metas).
+        mes_c = _ct.mes_comite(client, hoy, refrescar)
+        mes = mes or mes_c
+        en_curso = mes == mes_c
+        datos = _cu.leer(client, mes, hoy, refrescar, en_curso)
+        # Recaudo de hoy = el del Inicio (casi en vivo); el resto sigue siendo el del comité.
+        rec_hoy = None
+        if mes == hoy.strftime("%Y-%m"):
+            try:
+                rec_hoy = _cu.recaudo_hoy(client, hoy, refrescar)
+            except Exception:
+                logger.exception("Cumplimiento: no se pudo leer el recaudo de hoy del Inicio")
+        salida = _cu.calcular(datos, mes, hoy, rec_hoy, en_curso)
+        salida["mes_comite"] = mes_c
     except Exception as e:
         logger.exception("Error leyendo Cumplimiento")
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
@@ -9295,6 +9622,39 @@ def cumplimiento_datos():
 def _ciclo_ajustes(refrescar=False) -> dict:
     import ciclo_bq as _cb
     return _cb.ajustes(get_bigquery_client(), refrescar)
+
+
+def _ciclo_valor(hoy, refrescar=False) -> dict:
+    """{curvas, capacidad, operaciones} para repartir las bases por valor (ciclo.cupos_por_valor) entre las
+    operaciones del agente (activas y con skill; las demás siguen en 3.000): solo con el modelo
+    de contacto encendido, ganando su prueba y con los puntajes de hoy; si no o si falla, {} y cada base
+    sigue en 3.000. ~0,2 GB, guardado 1 h."""
+    import ciclo_bq as _cb
+    import contacto as _ct
+    import modelo_contacto as _mc
+    import agente_marcador as _am
+    try:
+        cfg = _agente_cfg()
+        guardado = _mc.cargar() if cfg["modelo_contacto"] else None
+        ops = sorted(_am.operaciones_listas(cfg))   # solo las operaciones del agente (activas y con skill)
+        if not guardado or not (guardado.get("reporte") or {}).get("gana") or not ops:
+            return {}
+        client = get_bigquery_client()
+        tabla_p = _cb.tabla_puntajes(client, hoy)
+        if not tabla_p:
+            return {}
+        datos = _ct._guardado(("ciclo_valor", hoy.isoformat()), 3600,
+                              lambda: {"curvas": _cb.curvas_valor(client, tabla_p),
+                                       "capacidad": _cb.capacidad_marcado(client, hoy)}, refrescar)
+        return {**datos, "operaciones": ops}
+    except Exception:
+        logger.exception("Ciclo: no se pudo leer el valor de las bases; cada base queda en 3.000")
+        return {}
+
+
+def _ciclo_ajustes_valor(hoy, refrescar=False) -> dict:
+    """Los ajustes del Ciclo más el reparto por valor de hoy (para proponer)."""
+    return {**_ciclo_ajustes(refrescar), "valor": _ciclo_valor(hoy, refrescar)}
 
 
 def _ciclo_no_contactados(hoy, refrescar=False):
@@ -9334,20 +9694,19 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     abiertas = _cb.abiertas(client, hoy, refrescar)
     previas = [t for t in abiertas if t["fecha_envio"] < envio.isoformat()]
     tablero = _ciclo_tablero(hoy)
-    props = _ci.proponer(filas, envio, ajustes, tablero)
+    props = _ci.proponer(filas, envio, {**ajustes, "valor": _ciclo_valor(hoy, refrescar)}, tablero)
     tarde = []
     if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
         nc = _ciclo_no_contactados(hoy, refrescar)
-        tarde = _ci.proponer_tarde(filas, hoy, ajustes, {a: len(v) for a, v in nc.items()}, tablero)
-        # Para el filtro de Etapa: los bloques de la mañana (positivos, no contactados) con las etapas
-        # reales de sus clientes; si no, una tarde hecha solo de ellos no sale al filtrar «Venta».
+        nc_n = {}
+        for a, v in nc.items():
+            for c in v:
+                nc_n[(a, c["etapa"])] = nc_n.get((a, c["etapa"]), 0) + 1
+        tarde = _ci.proponer_tarde(filas, hoy, ajustes, nc_n, tablero)
+        # Para el filtro de Etapa: los bloques de la mañana (positivos, no contactados) solo traen
+        # clientes de las etapas de su tarea (p["solo"]).
         for p in tarde:
-            reales = {e for e in p["etapas"] if e not in _ci.BLOQUES}
-            if "nc_manana" in p["etapas"]:
-                reales |= {c["etapa"] for c in nc.get(p["archivo"], [])}
-            if "pos_manana" in p["etapas"]:
-                reales |= {f["etapa"] for f in filas if f["archivo"] == p["archivo"] and f.get("pos_manana")}
-            p["etapas_filtro"] = sorted(reales)
+            p["etapas_filtro"] = [e for e in (p.get("solo") or "").split("|") if e]
     aprobadas = {t["propuesta_id"]: t for t in abiertas if t["fecha_envio"] in (envio.isoformat(), hoy.isoformat())}
     for p in props + tarde:
         t = aprobadas.get(p["id"])
@@ -9386,6 +9745,9 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
             p.update(nombre=_ci.nombre_tarea(p), estado="Por aprobar", tarea_id=t["id"], guardada=True, origen="manual",
                      tel_def=t["telefono"], prioridad=1, nota=f"Guardada por {t['usuario'] or 'alguien'}: {t['motivo']}")
             (tarde if p["fecha"] == hoy.isoformat() else props).append(p)
+    # Descripción en palabras: cuántos clientes y de dónde vienen (jcdelgadillo 05/11/2026).
+    for p in props + tarde:
+        p["descripcion"] = _ci.describir(p)
     return envio, props, tarde, previas, filas
 
 
@@ -9409,6 +9771,28 @@ def _ciclo_registrar_carga(campana_id, nombre, cargado_por, origen, clientes, di
             log_task(f"🔁 Ciclo de clientes: campaña {nombre} ({campana_id}) = tarea {tid} ({origen}, {cargado_por})")
     except Exception:
         logger.exception(f"Ciclo de clientes: no se pudo anotar la carga de la campaña {campana_id}")
+
+
+def _ciclo_descripcion_carga(campana_id, nombre, clientes, dia=None, tarea_id=None):
+    """Descripción de la tarea del Ciclo de esta campaña para el correo con los clientes, o None
+    (ciclo_bq.tarea_para_correo: si hay duda, el correo sale sin descripción). Nunca hace fallar el aviso."""
+    try:
+        import ciclo as _ci
+        import ciclo_bq as _cb
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        try:
+            dia = datetime.strptime(str(dia)[:10], "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            dia = hoy
+        dia = _ci.dia_del_nombre(nombre, hoy) or dia   # como _ciclo_registrar_carga
+        t = _cb.tarea_para_correo(get_bigquery_client(), hoy, clientes, dia, tarea_id, nombre)
+        if t:
+            log_task(f"📧 Correo de la campaña {nombre} ({campana_id}): lleva la descripción de la tarea {t['id']} "
+                     f"({'botón Cargar' if t['id'] == tarea_id else 'por sus clientes'})")
+        return _ci.descripcion_tarea(t) if t else None
+    except Exception:
+        logger.exception(f"Ciclo de clientes: no se pudo buscar la descripción de la campaña {campana_id}")
+        return None
 
 
 _CICLO_APROBAR = _threading.Lock()   # una aprobación a la vez: dos armados juntos podrían repetir clientes
@@ -9493,14 +9877,14 @@ def ciclo_datos():
         "cargas": cargas,
         "alertas": alertas, "dias_venta": {a: round(d, 1) for a, (_, d) in _ci.dias_venta(filas, _ciclo_ajustes()).items()},
         "envio": envio.isoformat(), "hoy": ahora.date().isoformat(), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
-        "etapas": list(_ci.ETAPAS.items()), "orden_pred": list(_ci.ORDEN_PRED), "propuestas": props,
+        "etapas": list(_ci.ETAPAS.items()), "etapa_detalle": _ci.ETAPA_DETALLE, "orden_pred": list(_ci.ORDEN_PRED), "propuestas": props,
         "tarde": tarde, "ventana_tarde": _ci.ventana_tarde(ahora), "bloques": _ci.BLOQUES,
         "hora_tarde": _ci.HORA_TARDE.strftime("%H:%M"), "fin_tarde": _ci.FIN_TARDE.strftime("%H:%M"),
         "telefonos": list(_ci.TELEFONOS.items()),
         "banco": {e: [{"id": i, "nombre": n, "detalle": d, "cond": list(c) if isinstance(c, tuple) else c}
                       for i, n, d, c in lista] for e, lista in _ci.BANCO.items()},
         "propias": [{"id": i, "nombre": n, "detalle": d} for i, (n, d) in _ci.PROPIAS.items()],
-        "operadores_filtro": _ci.OPERADORES, "todas": [_ci.TODAS, _ci.NOMBRE_TODAS],
+        "operadores_filtro": _ci.OPERADORES, "todas": [_ci.TODAS, _ci.NOMBRE_TODAS], "orden_todas": list(_ci.ORDEN_TODAS), "solas": list(_ci.SOLAS),
         "tope_manual": _ci.TOPE_MANUAL, "hoy_habil": _ci.dia_habil(ahora.date()),
         "en_medicion": previas, "resumen": _ci.resumen_etapas(filas), "journey": _ci.journey(props, filas),
         "journey_reglas": {"canales": list(_ci.CANALES), "si": _ci.JOURNEY, "no": _ci.NO_VA},
@@ -9531,6 +9915,37 @@ def ciclo_evaluacion():
         en_curso = []
     return jsonify({"tareas": tareas, "tablero": _cb.tablero_estrategias(tareas), "en_curso": en_curso,
                     "min_marcados": _ci.MIN_MARCADOS_PRUEBA, "z": _ci.Z_SIGNIFICATIVO})
+
+
+def _ciclo_aprobar_pedidas(client, hoy, pedidas, opciones, usuario, t0=None, excluir=""):
+    """Arma y guarda como tareas aprobadas las propuestas pedidas (ya con su tamaño). La usan
+    Aprobar y el agente del marcador; quien llama tiene _CICLO_APROBAR. Devuelve (tareas guardadas,
+    nombres de las que quedaron vacías, tiempos para el log). excluir: ver ciclo.armar."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    t0 = t0 or time.time()
+    nc = _ciclo_no_contactados(hoy) if any(p["franja"] == "PM" for p in pedidas) else {}
+    t1 = time.time()
+    bases = _ci.armar(client, hoy, pedidas, _cb.sql_abiertos(), opciones, nc, tabla_listas=_cb.tabla("Listas"),
+                      usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
+                      puntajes=_ciclo_tabla_puntajes(client, hoy), excluir=excluir)
+    t2 = time.time()
+    llenas = {pid for pid, df in bases.items() if not df.empty}
+    for p in pedidas:   # Nueva tarea guardada de «todas las etapas»: con las etapas reales de sus clientes
+        if p.get("guardada") and p["id"] in llenas:
+            p["etapas"] = _ciclo_etapas_reales(p["etapas"], bases[p["id"]])
+    vacias = [p["nombre"] for p in pedidas if p["id"] not in llenas]
+    nuevas = [{"propuesta_id": p["id"], "fecha_envio": datetime.strptime(p["fecha"], "%Y-%m-%d").date(),
+               "franja": p["franja"], "usuario": usuario, "nombre": p["nombre"][:200], "archivo": p["archivo"],
+               "grupo": p["grupo"], "etapas": p["etapas"], "estrategia": p["estrategia"][:300], "canal": p["canal"],
+               "telefono": opciones.get(p["id"], p.get("tel_def") or "recomendado"),
+               **({"origen": "manual", "motivo": p.get("motivo", "")} if p.get("guardada") else {})}
+              for p in pedidas if p["id"] in llenas]
+    hechas = _cb.guardar(client, nuevas, bases)
+    _cb.marcar_usadas(client, [p["tarea_id"] for p in pedidas if p.get("guardada") and p["id"] in llenas])
+    tiempos = f"propuestas {t1 - t0:.0f} s, armar {t2 - t1:.0f} s, guardar {time.time() - t2:.0f} s"
+    _ciclo_olvidar_conteos(hoy)   # los conteos cuentan los clientes libres: cambiaron
+    return hechas, vacias, tiempos
 
 
 @app.route("/api/ciclo/aprobar", methods=["POST"])
@@ -9584,26 +9999,7 @@ def ciclo_aprobar():
                     if pr.get("cupo"):
                         p["pruebas"] = {**pr, "cupo": max(0, round(pr["cupo"] * n / p["registros"]))}
                     p["registros"] = n
-            nc = _ciclo_no_contactados(hoy) if any(p["franja"] == "PM" for p in pedidas) else {}
-            t1 = time.time()
-            bases = _ci.armar(client, hoy, pedidas, _cb.sql_abiertos(), opciones, nc, tabla_listas=_cb.tabla("Listas"),
-                              usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")))
-            t2 = time.time()
-            llenas = {pid for pid, df in bases.items() if not df.empty}
-            for p in pedidas:   # Nueva tarea guardada de «todas las etapas»: con las etapas reales de sus clientes
-                if p.get("guardada") and p["id"] in llenas:
-                    p["etapas"] = _ciclo_etapas_reales(p["etapas"], bases[p["id"]])
-            vacias = [p["nombre"] for p in pedidas if p["id"] not in llenas]
-            nuevas = [{"propuesta_id": p["id"], "fecha_envio": datetime.strptime(p["fecha"], "%Y-%m-%d").date(),
-                       "franja": p["franja"], "usuario": usuario, "nombre": p["nombre"][:200], "archivo": p["archivo"],
-                       "grupo": p["grupo"], "etapas": p["etapas"], "estrategia": p["estrategia"][:300], "canal": p["canal"],
-                       "telefono": opciones.get(p["id"], p.get("tel_def") or "recomendado"),
-                       **({"origen": "manual", "motivo": p.get("motivo", "")} if p.get("guardada") else {})}
-                      for p in pedidas if p["id"] in llenas]
-            hechas = _cb.guardar(client, nuevas, bases)
-            _cb.marcar_usadas(client, [p["tarea_id"] for p in pedidas if p.get("guardada") and p["id"] in llenas])
-            tiempos = f"propuestas {t1 - t0:.0f} s, armar {t2 - t1:.0f} s, guardar {time.time() - t2:.0f} s"
-            _ciclo_olvidar_conteos(hoy)   # los conteos cuentan los clientes libres: cambiaron
+            hechas, vacias, tiempos = _ciclo_aprobar_pedidas(client, hoy, pedidas, opciones, usuario, t0)
         except Exception as e:
             logger.exception("Ciclo de clientes: error armando o guardando bases")
             return jsonify({"error": f"No se pudieron armar o guardar las bases en BigQuery: {e}"}), 500
@@ -9732,7 +10128,7 @@ def _ciclo_etapas_reales(etapas, df):
     import ciclo as _ci
     if etapas != [_ci.TODAS]:
         return etapas
-    ids = {v: k for k, v in _ci.ETAPAS.items()}
+    ids = _ci.ETAPA_DE_NOMBRE
     return [e for e in _ci.ORDEN_TODAS if e in {ids.get(x) for x in df["Etapa"].unique()}]
 
 
@@ -9789,7 +10185,8 @@ def ciclo_crear():
                 return jsonify({"guardadas": hechas, "vacias": []})
             bases = _ci.armar(client, hoy, props, _cb.sql_abiertos(), {p["id"]: telefono for p in props},
                               tabla_listas=_cb.tabla("Listas"),
-                              usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")))
+                              usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
+                              puntajes=_ciclo_tabla_puntajes(client, hoy))
             llenas = [p for p in props if bases.get(p["id"]) is not None and not bases[p["id"]].empty]
             vacias = [p["archivo"] for p in props if p not in llenas]
             if not llenas:
@@ -10016,6 +10413,846 @@ def ciclo_guardar_ajustes():
             cambios[clave] = valor
     _cb.guardar_ajustes(get_bigquery_client(), cambios, registro_logs.usuario_sesion())
     return jsonify({"ajustes": _ciclo_ajustes()})
+
+
+# ─── Agentes del marcador (agente_marcador.py, jcdelgadillo 03/11/2026) ──────────────────────────
+# Estratega (7:00 y tarde): aprueba en el Ciclo el predictivo de hoy de cada operación configurada que
+# no lo tenga y lo carga en EstaQ con su skill, horario y líneas, sin los clientes que Comercial ya
+# cargó hoy. Vigía (cada hora): alertas de las campañas del agente; el Estratega sube/baja líneas o
+# monta un relleno. Comité (7:45): qué funcionó ayer y qué se espera hoy, solo para jcdelgadillo.
+
+_AGENTE_CANDADO = _threading.Lock()          # plan, vigía y comité nunca corren a la vez
+_AGENTE_BASES_COMERCIAL = {}                 # (día, campaña, total) → clientes: la base no se relee
+
+
+def _agente_cfg() -> dict:
+    import agente_marcador as _am
+    return _am.leer_config(load_config())
+
+
+def _agente_evento(clase, tipo, texto, **campos):
+    from database import AgenteEvento
+    ev = AgenteEvento(clase=clase, tipo=tipo, texto=(texto or "")[:4000], **campos)
+    db.session.add(ev)
+    db.session.commit()
+    log_task(f"🤖 Agente del marcador · {tipo}: {(texto or '')[:300]}")
+    return ev
+
+
+def _agente_clientes_comercial(estaq, hoy) -> tuple:
+    """({contactos, telefonos} de las campañas de hoy que NO son de Analítica, cuántas campañas): lo
+    que Comercial ya cargó no lo vuelve a cargar el agente (jcdelgadillo 03/11/2026). La base de cada
+    campaña se lee una vez en EstaQ (Ver Teléfonos) y se guarda mientras su total no cambie."""
+    import agente_marcador as _am
+    import aviso_campanas as _av
+    usuarios = _av.leer_config(load_config())["usuarios"]
+    fuera = _am.campanas_de_comercial(
+        estaq.campanas_detalle(), lambda c: bool(_av.motivo_analitica(c.get("nombre"), c.get("creador"), usuarios)), hoy)
+    total = {"contactos": set(), "telefonos": set()}
+    for c in fuera:
+        clave = (hoy, c["id"], tuple(c.get("progreso") or ()))
+        if clave not in _AGENTE_BASES_COMERCIAL:
+            _AGENTE_BASES_COMERCIAL[clave] = _am.clientes_de_registros(estaq.registros_campana(c["id"]))
+        for k in total:
+            total[k] |= _AGENTE_BASES_COMERCIAL[clave][k]
+    for clave in [k for k in _AGENTE_BASES_COMERCIAL if k[0] != hoy]:
+        _AGENTE_BASES_COMERCIAL.pop(clave, None)
+    return total, len(fuera)
+
+
+def _agente_excluir_comercial(client, hoy) -> str:
+    """Sube a BigQuery los clientes y teléfonos que Comercial tiene hoy en sus campañas, para que el
+    Ciclo arme las bases del agente sin ellos y las llene con otros (04/11/2026: se armaban 3.000 y al
+    quitar los de Comercial quedaban de 5 a 734). "" en la copia de prueba o si no se pudo leer:
+    entonces se quitan después, en _agente_cargar, como antes."""
+    import ciclo_bq as _cb
+    from modo_prueba import es_copia_prueba
+    from services.estaq_service import EstaqClient
+    if es_copia_prueba() or not _ESTAQ_EN_USO.acquire(timeout=180):
+        return ""
+    try:
+        estaq = EstaqClient()
+        estaq.login()
+        comercial, _ = _agente_clientes_comercial(estaq, hoy)
+    except Exception:
+        logger.exception("Agente del marcador: no se pudieron leer las campañas de Comercial antes de armar")
+        return ""
+    finally:
+        _ESTAQ_EN_USO.release()
+    try:
+        return _cb.guardar_excluidos(client, "Agente_Comercial", comercial["contactos"] | comercial["telefonos"])
+    except Exception:
+        logger.exception("Agente del marcador: no se pudo subir a BigQuery lo de Comercial")
+        return ""
+
+
+def _agente_puntajes(client, hoy, tareas_ids=(), refrescar=False) -> dict:
+    """{tarea_id: {Contacto__c: probabilidad de contacto}} de las tareas predictivas aprobadas de hoy
+    (modelo_contacto.sql_puntuar_dia, una consulta para todas, guardada 1 h). {} si el modelo no está
+    encendido en la configuración o no hay modelo entrenado. Una tarea que no estaba se relee."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    import contacto as _ct
+    import modelo_contacto as _mc
+    if not _agente_cfg()["modelo_contacto"]:
+        return {}
+    guardado = _mc.cargar()
+    if guardado is None:
+        return {}
+
+    def calcular():
+        sql = _mc.sql_puntuar_dia(_ci._sql_grupo("i.Operado_Por__c"), _cb.tabla("Clientes"), _cb.tabla("Tareas"))
+        df = _mc.leer(client, sql, {"hoy": hoy})
+        if df.empty:
+            return {}
+        df["p"] = _mc.puntuar(guardado, df)
+        out = {}
+        for clave, p in zip(df["clave"], df["p"]):
+            tid, cli = clave.split("|", 1)
+            out.setdefault(tid, {})[cli] = float(p)
+        return out
+    clave = ("modelo_contacto", hoy.isoformat())
+    puntajes = _ct._guardado(clave, 3600, calcular, refrescar)
+    if any(t not in puntajes for t in tareas_ids) and not refrescar:
+        puntajes = _ct._guardado(clave, 3600, calcular, True)
+    return puntajes
+
+
+INICIO_GRUPOS_MODELO = datetime(2026, 11, 5).date()   # desde aquí hay grupo control y exploración (ciclo.CONTROL_PCT)
+HORA_PUNTAJES = (6, 15)   # el Ciclo de la mañana ya escoge con el modelo (antes del plan del agente, 06:45)
+
+
+def _ciclo_puntuar_libres(forzar=False):
+    """Puntúa con el modelo de contacto a los clientes sin contacto en el mes y deja los puntajes en
+    Omnic_Ciclo_Puntajes: desde ahí el Ciclo escoge quién entra en Sin contacto, Perdidos y
+    Localización (ciclo.armar). Solo si el modelo está encendido (agente_marcador.modelo_contacto) y
+    ganó su prueba; ~1,6 GB por día. Si falla, el Ciclo arma en su orden de siempre."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    import modelo_contacto as _mc
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    guardado = _mc.cargar() if _agente_cfg()["modelo_contacto"] else None
+    if not guardado or not (guardado.get("reporte") or {}).get("gana") or not _ci.dia_habil(hoy):
+        return {"omitido": "modelo apagado, sin ganar su prueba o día no hábil"}
+    client = get_bigquery_client()
+    if not forzar and _cb.tabla_puntajes(client, hoy):
+        return {"omitido": "ya hay puntajes de hoy"}
+    t0 = time.time()
+    import telefonos_estado as _te
+    df = _mc.leer(client, _mc.sql_puntuar_libres(_ci._sql_grupo("i.Operado_Por__c"), _te.tabla_cliente()), {"hoy": hoy})
+    if df.empty:
+        return {"omitido": "sin clientes para puntuar"}
+    df["p_crudo"] = _mc.puntuar(guardado, df, crudo=True)
+    df["p"] = _mc.calibrada(df["p_crudo"])   # misma orden; solo corrige los números (modelo_contacto.calibrar)
+    n = _cb.guardar_puntajes(client, hoy, df.rename(columns={"cli": "Contacto__c"}))
+    log_task(f"🎯 Modelo de contacto: {n:,} clientes puntuados para escoger las bases del Ciclo ({time.time() - t0:.0f} s)")
+    return {"puntuados": n}
+
+
+def _ciclo_puntuar_job():
+    try:
+        r = _ciclo_puntuar_libres()
+        if r.get("omitido") is None:
+            logger.info(f"Modelo de contacto: {r}")
+    except Exception as exc:
+        logger.exception(f"Modelo de contacto: no se pudieron puntuar los clientes; el Ciclo arma en su orden ({exc})")
+
+
+scheduler.add_job(_ciclo_puntuar_job, trigger=CronTrigger(day_of_week="mon-sat", hour=HORA_PUNTAJES[0], minute=HORA_PUNTAJES[1],
+                                                          timezone=COLOMBIA_TZ),
+                  id="ciclo_puntajes", replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=3600)
+# Si Omnic arranca después de las 6:30, puntúa al arrancar (si ya hay puntajes de hoy no hace nada).
+scheduler.add_job(_ciclo_puntuar_job, trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(seconds=90)),
+                  id="ciclo_puntajes_inicio", replace_existing=True)
+
+
+def _ciclo_tabla_puntajes(client, hoy) -> str:
+    """La tabla de puntajes de hoy para ciclo.armar, o "" (sin modelo: el orden de siempre)."""
+    import ciclo_bq as _cb
+    try:
+        return _cb.tabla_puntajes(client, hoy) if _agente_cfg()["modelo_contacto"] else ""
+    except Exception:
+        return ""
+
+
+def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
+    """Carga en EstaQ cada tarea predictiva del Ciclo con la skill, el horario y las líneas de su
+    operación. Antes quita lo que Comercial ya tiene hoy, la lista negra de tutelas y (salvo en la
+    tarde, cuyos no contactados ya se cargaron en la mañana) lo ya cargado hoy o en el marcador. En
+    simulación arma todo pero no toca EstaQ. Devuelve las bases para el correo del equipo."""
+    import agente_marcador as _am
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    from database import AgenteCampana
+    from ivr_validacion import filtrar_registros_ivr
+    from services.estaq_service import EstaqClient, construir_filas_estaq, preparar_campos_tipo
+    bases = []
+    if not tareas:
+        return bases
+    from modo_prueba import es_copia_prueba
+    # La copia de prueba nunca entra a EstaQ, ni a leer: la sesión es una por usuario y le cortaría la
+    # suya a la producción (como ciclo_estados). Ahí no se pueden quitar los clientes de Comercial.
+    copia = es_copia_prueba()
+    if not copia and not _ESTAQ_EN_USO.acquire(timeout=180):
+        _agente_evento("decision", "error", "EstaQ estuvo ocupado 3 minutos: no se cargó. Se reintenta en la próxima revisión.",
+                       simulada=sim)
+        return bases
+    try:
+        if copia:
+            estaq, comercial, n_comercial = None, {"contactos": set(), "telefonos": set()}, "sin leer EstaQ en la copia de prueba: 0"
+        else:
+            estaq = EstaqClient()
+            estaq.login()
+            comercial, n_comercial = _agente_clientes_comercial(estaq, hoy)
+        if bq_client is None:
+            init_bigquery()
+        try:
+            blacklist = get_blacklist_phones()
+        except ErrorTutelas as exc:   # sin la lista de tutelas no se carga nada
+            _agente_evento("decision", "error", f"No se pudo leer la lista negra de tutelas: no se cargó. {exc}", simulada=sim)
+            return bases
+        try:   # modelo de contacto (si está encendido): solo las tareas guardadas en el Ciclo tienen puntaje
+            puntajes = _agente_puntajes(client, hoy, [t["id"] for t in tareas if not t.get("_filas")])
+        except Exception:
+            logger.exception("Agente del marcador: no se pudo puntuar con el modelo de contacto; se carga en el orden del Ciclo")
+            puntajes = {}
+        ya = _ivr_ya_cargados_hoy()
+        marcador = _ivr_en_marcador_hoy()
+        ya = {k: ya[k] | marcador[k] for k in ya}
+        for t in tareas:
+            op = cfg["operaciones"][t["archivo"]]
+            plan = _ci.plan_carga(t)
+            # Simulación sin aprobar: la base viene armada de la propuesta (_filas), no guardada en el Ciclo.
+            filas = t.get("_filas") or [dict(zip(_ci.COLUMNAS, f)) for f in _cb.filas(client, t)]
+            filas, quitados = _am.quitar_de_comercial(filas, comercial)
+            excluir = plan["excluir_ya_cargados"]
+            v = filtrar_registros_ivr(filas, blacklist, ya if excluir else None, excluir) if filas else {"registros": []}
+            registros = v["registros"]
+            prob = puntajes.get(t["id"]) or {}
+            if prob and registros:
+                import modelo_contacto as _mc
+                # solo donde el objetivo es el primer contacto del mes; Venta y Recaudo quedan en su orden
+                registros = _mc.reordenar(registros, prob, etapas=set(_ci.nombres_etapa(*_ci.ETAPAS_MODELO)),
+                                          fijo=lambda cli: _ci.grupo_modelo(cli, hoy) != "modelo")
+            if not registros:
+                _agente_evento("decision", "error", f"{t['archivo']}: la tarea {t['nombre']} quedó sin registros después de quitar "
+                               f"{quitados} de Comercial y los ya cargados hoy.", archivo=t["archivo"], simulada=sim)
+                continue
+            filas_e, destinos = construir_filas_estaq(registros, {"Telefono 1": "Telefono"})
+            nombre, campana_id, lineas = plan["partes"][0]["nombre"], "", op["lineas_inicio"]
+            if not sim:
+                campos = _am.horario_operacion(preparar_campos_tipo("predictivo", _am.campos_predictivo(nombre, hoy, op), {}), op)
+                filas_e, senuelos = _ivr_con_senuelos(filas_e, destinos)
+                try:
+                    campana_id, nombre = _ivr_crear_campana_estaq(estaq, campos, {})
+                    cargue = estaq.subir_registros(campana_id, filas_e, destinos)
+                except Exception as exc:
+                    _ivr_guardar_cargue(campana_id or None, campos.get("Nombre"), "predictivo", f"Ciclo: tarea {t['id']}",
+                                        filas_e, destinos, "error", str(exc), usuario=_am.USUARIO_AGENTE, avisar=False)
+                    _agente_evento("decision", "error", f"{t['archivo']}: no se pudo cargar en EstaQ: {exc}",
+                                   archivo=t["archivo"], campana_id=campana_id or None)
+                    continue
+                _ivr_guardar_cargue(campana_id, nombre, "predictivo", f"Ciclo: tarea {t['id']}", filas_e, destinos,
+                                    "cargado", cargue["mensaje"], usuario=_am.USUARIO_AGENTE, avisar=False)
+            db.session.add(AgenteCampana(dia=hoy, campana_id=campana_id or None, nombre=nombre, archivo=t["archivo"],
+                                         tarea_id=t["id"], motivo=motivo, registros=len(registros),
+                                         quitados_comercial=quitados, lineas=lineas, simulada=sim))
+            db.session.commit()
+            texto = (f"{t['archivo']}: {'simulado, cargaría' if sim else 'cargado'} {_am._n(len(registros))} registros en "
+                     f"{nombre}{f' (#{campana_id})' if campana_id else ''}, skill {op['skill']}, {op['hora_inicio']}–{op['hora_fin']}, "
+                     f"{lineas} línea(s). Quitados por estar en campañas de Comercial: {_am._n(quitados)} "
+                     f"({n_comercial} campañas de Comercial revisadas).")
+            if prob:
+                esperado = sum(prob.get(str(r.get("Contacto__c") or "").strip(), 0.0) for r in registros)
+                texto += f" Ordenada por el modelo de contacto: si se marca toda, se esperan {_am._n(esperado)} contactos."
+            _agente_evento("decision", motivo, texto + (f" Motivo: {razon}" if razon else ""), archivo=t["archivo"],
+                           campana_id=campana_id or None, simulada=sim)
+            bases.append({"archivo": t["archivo"], "campana_id": campana_id, "nombre": nombre, "registros": len(registros),
+                          "quitados_comercial": quitados, "estrategia": t.get("estrategia") or "",
+                          "motivo": razon or "Predictivo del día del Ciclo de clientes.", "filas": registros})
+    finally:
+        if not copia:
+            _ESTAQ_EN_USO.release()
+    return bases
+
+
+def _agente_correo_equipo(bases, cfg, sim):
+    """«Equipo, se ajustaron las siguientes bases» con un Excel por operación. En simulación o en la
+    copia de prueba va solo a correo_comite, para revisarlo antes de encenderlo."""
+    if not bases:
+        return
+    import agente_marcador as _am
+    import aviso_campanas as _av
+    import informe_marcador as _im
+    config = load_config()
+    gmail = config.get("gmail") or {}
+    if sim:
+        para, sufijo = cfg["correo_comite"], " (SIMULACIÓN: no se cargó nada)"
+    else:
+        grupos = {b["archivo"]: _ci_grupo(b["archivo"]) for b in bases}
+        para = _am.destinatarios_equipo(cfg, _av.leer_config(config), list(grupos), lambda a: grupos[a])
+        sufijo = ""
+    ahora = datetime.now(COLOMBIA_TZ)
+    por_op = {}
+    for b in bases:
+        por_op.setdefault(b["archivo"], []).extend(b["filas"])
+    adjuntos = [(f"Bases_{a}_{ahora:%d-%m_%H%M}.xlsx", _am.excel_operacion(f)) for a, f in por_op.items()]
+    try:
+        _am.enviar_correo(gmail, para, f"Bases ajustadas en el marcador · {', '.join(por_op)} · {ahora:%H:%M}{sufijo}",
+                          _am.texto_equipo(bases), _am.html_equipo(bases, ahora.strftime("%d/%m/%Y %H:%M")), adjuntos)
+        log_task(f"📧 Agente del marcador: bases ajustadas enviadas a {len(para)} correo(s){sufijo}")
+    except Exception as exc:
+        logger.exception("Agente del marcador: no se pudo enviar el correo del equipo")
+        _agente_evento("decision", "error", f"No se pudo enviar el correo de bases ajustadas: {exc}", simulada=sim)
+
+
+def _ci_grupo(archivo) -> str:
+    """Grupo de bitacora.avisos.lideres de una operación del Ciclo (los externos van a SATELITES)."""
+    import ciclo as _ci
+    return archivo if archivo in _ci.GRUPOS else "SATELITES"
+
+
+def _agente_plan(franja="AM", forzar=False) -> dict:
+    """Estratega: predictivo de hoy (AM a las hora_plan, PM a las hora_tarde) de cada operación
+    configurada. Si nadie lo aprobó en el Ciclo lo aprueba (la propuesta del Ciclo, con sus pruebas
+    del banco); después carga lo que falte por cargar."""
+    import agente_marcador as _am
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    from database import AgenteCampana
+    from modo_prueba import es_copia_prueba
+    cfg = _agente_cfg()
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    if not (cfg["activo"] or forzar):
+        return {"omitido": "El agente está apagado."}
+    if not _ci.dia_habil(hoy):
+        return {"omitido": "Hoy no es día hábil."}
+    ops = _am.operaciones_listas(cfg)
+    if not ops:
+        return {"omitido": "No hay operaciones activas con skill en la tabla del agente."}
+    sim = _am.simula(cfg, es_copia_prueba())
+    if franja == "AM":   # carga antes de que arranque Comercial: si los puntajes del modelo aún no están, se hacen ya
+        try:
+            _ciclo_puntuar_libres()
+        except Exception:
+            logger.exception("Agente del marcador: no se pudo puntuar antes del plan; se arma en el orden del Ciclo")
+    with _AGENTE_CANDADO:
+        client = get_bigquery_client()
+        fuera = _agente_excluir_comercial(client, hoy)   # antes de armar: así la base se llena sin ellos
+        es_hoy = lambda t: (t["fecha_envio"] == hoy.isoformat() and t["canal"] == "Predictivo" and t["franja"] == franja
+                            and t["archivo"] in ops)
+        with _CICLO_APROBAR:
+            abiertas = _cb.abiertas(client, hoy, refrescar=True)
+            tienen = {t["archivo"] for t in abiertas if es_hoy(t)}
+            faltan = [a for a in ops if a not in tienen]
+            aprobadas, cand = [], []
+            if faltan:
+                _, _, tarde, _, filas = _ciclo_propuestas(hoy, refrescar=True, ahora=ahora)
+                if franja == "AM":
+                    cand = _am.una_por_operacion([p for p in _ci.proponer(filas, hoy, _ciclo_ajustes_valor(hoy), _ciclo_tablero(hoy))
+                                                  if p["canal"] == "Predictivo" and p["franja"] == "AM" and p["archivo"] in faltan])
+                    for p in cand:
+                        p["nombre"] = _ci.nombre_tarea(p)
+                else:
+                    cand = _am.una_por_operacion([p for p in tarde if p["canal"] == "Predictivo" and p["archivo"] in faltan
+                                                  and p["estado"] == "Por aprobar"])
+                if cand and not sim:
+                    aprobadas, vacias, tiempos = _ciclo_aprobar_pedidas(client, hoy, cand, {}, _am.USUARIO_AGENTE, excluir=fuera)
+                    log_task(f"🔁 Ciclo de clientes: {len(aprobadas)} predictivo(s) {franja} de hoy aprobados por el agente · {tiempos}")
+                for p in cand:
+                    _agente_evento("decision", "aprobar", f"{p['archivo']}: {'simulado, aprobaría' if sim else 'aprobado'} en el Ciclo "
+                                   f"«{p['nombre']}» ({_am._n(p['registros'])} registros).", archivo=p["archivo"], simulada=sim)
+                sin = sorted(set(faltan) - {p["archivo"] for p in cand})
+                if sin:
+                    _agente_evento("decision", "error", f"Sin propuesta predictiva {franja} en el Ciclo para: {', '.join(sin)} "
+                                   "(no quedan clientes libres o la tarde aún no se arma).", simulada=sim)
+            abiertas = _cb.abiertas(client, hoy, refrescar=True)
+        ya = set(_cb.cargas(client, hoy, refrescar=True)) | {c.tarea_id for c in AgenteCampana.query.filter_by(dia=hoy).all()}
+        # el predictivo de cada operación y franja: si ya se cargó otra tarea (alguien a mano) no carga otra;
+        # las tareas del predictivo principal (una por etapa principal) sí se cargan todas
+        con_carga = {t["archivo"] for t in abiertas if es_hoy(t) and t["id"] in ya and not _am.es_principal(t)}
+        con_carga |= {t["archivo"] for t in abiertas if es_hoy(t) and t["id"] in ya} - {
+            t["archivo"] for t in abiertas if es_hoy(t) and _am.es_principal(t)}
+        a_cargar = _am.una_por_operacion([t for t in abiertas if es_hoy(t) and t["id"] not in ya and t["archivo"] not in con_carga])
+        if sim and faltan and cand:
+            # En simulación no se aprueba: la base se arma igual (solo lectura) para saber cuánto cargaría.
+            armadas = _ci.armar(client, hoy, cand, _cb.sql_abiertos(), {}, _ciclo_no_contactados(hoy) if franja == "PM" else {},
+                                tabla_listas=_cb.tabla("Listas"),
+                                usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
+                                puntajes=_ciclo_tabla_puntajes(client, hoy), excluir=fuera)
+            a_cargar += [{"id": p["id"], "propuesta_id": p["id"], "archivo": p["archivo"], "grupo": p["grupo"],
+                          "nombre": p["nombre"], "canal": p["canal"], "franja": p["franja"], "registros": len(armadas[p["id"]]),
+                          "estrategia": p["estrategia"], "etapas": p["etapas"], "fecha_envio": hoy.isoformat(),
+                          "_filas": armadas[p["id"]].astype(str).to_dict("records")}
+                         for p in cand if armadas.get(p["id"]) is not None and not armadas[p["id"]].empty]
+        bases = _agente_cargar(client, hoy, a_cargar, cfg, sim, "plan" if franja == "AM" else "tarde")
+    _agente_correo_equipo(bases, cfg, sim)
+    return {"aprobadas": len(aprobadas), "cargadas": len(bases), "simulado": sim}
+
+
+def _agente_relleno(client, hoy, ahora, archivo, cfg, sim, razon):
+    """Base de relleno para una operación cuya campaña se agota: Nueva tarea del Ciclo para hoy con la
+    primera etapa del orden del predictivo que tenga clientes libres (toda la etapa), y se carga."""
+    import uuid as _uuid
+    import agente_marcador as _am
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    fuera = _agente_excluir_comercial(client, hoy)
+    with _CICLO_APROBAR:
+        _cb.abiertas(client, hoy, refrescar=True)
+        _, _, _, _, filas = _ciclo_propuestas(hoy, refrescar=True, ahora=ahora)
+        etapa, libres = _am.etapa_relleno(filas, archivo)
+        if not etapa:
+            return [], f"{archivo}: no quedan {_am.MIN_RELLENO} clientes libres en ninguna etapa para el relleno."
+        clave = _uuid.uuid4().hex[:8]
+        pedido = {"archivo": archivo, "estrategias": [{"etapa": etapa, "estrategia": "toda"}], "canal": "Predictivo",
+                  "fecha": hoy.isoformat(), "franja": "PM" if ahora.time() >= _ci.HORA_TARDE else "AM",
+                  "registros": min(_ci.PRED_IDEAL, libres), "telefono": "recomendado",
+                  "motivo": f"Agente del marcador: relleno ({razon})"[:300], "clave": clave}
+        p = _ci.tarea_manual(pedido, hoy, {f["archivo"]: f["grupo"] for f in filas}, clave)
+        p["nombre"] = _ci.nombre_tarea(p)
+        if sim:
+            return [], f"{archivo}: simulado, montaría relleno «{p['nombre']}» ({_am._n(p['registros'])} registros de {_ci.ETAPAS[etapa]})."
+        bases = _ci.armar(client, hoy, [p], _cb.sql_abiertos(), {p["id"]: "recomendado"}, tabla_listas=_cb.tabla("Listas"),
+                          usados_sql=_ci.sql_telefonos_usados(_cb.tabla("Clientes"), _cb.tabla("Tareas")),
+                          puntajes=_ciclo_tabla_puntajes(client, hoy), excluir=fuera)
+        if bases.get(p["id"]) is None or bases[p["id"]].empty:
+            return [], f"{archivo}: el relleno de {_ci.ETAPAS[etapa]} quedó vacío al armarlo."
+        hechas = _cb.guardar(client, [{"propuesta_id": p["id"], "fecha_envio": hoy, "franja": p["franja"],
+                                       "usuario": _am.USUARIO_AGENTE, "nombre": p["nombre"], "archivo": archivo,
+                                       "grupo": p["grupo"], "etapas": p["etapas"], "estrategia": p["estrategia"],
+                                       "canal": "Predictivo", "telefono": "recomendado", "origen": "manual",
+                                       "motivo": p["motivo"]}], bases)
+        _ciclo_olvidar_conteos(hoy)
+    return _agente_cargar(client, hoy, hechas, cfg, sim, "relleno", razon), ""
+
+
+def _agente_perimetro(client, hoy, sim) -> list:
+    """Campañas que mira el Vigía: las que el agente cargó hoy. En simulación (sombra) también las
+    campañas de los predictivos de hoy del Ciclo de las operaciones configuradas que cargó el equipo:
+    el agente decide sobre ellas como si fueran suyas, pero nunca las toca."""
+    import agente_marcador as _am
+    import ciclo_bq as _cb
+    from database import AgenteCampana
+    cfg = _agente_cfg()
+    out = [{"clave": c.campana_id or f"sim-{c.id}", "campana_id": c.campana_id, "archivo": c.archivo, "nombre": c.nombre,
+            "lineas": c.lineas, "sombra": bool(c.simulada), "fila": c}
+           for c in AgenteCampana.query.filter_by(dia=hoy).all() if c.campana_id]
+    if sim:
+        ops = _am.operaciones_listas(cfg)
+        pred = {t["id"]: t for t in _cb.abiertas(client, hoy) if t["fecha_envio"] == hoy.isoformat()
+                and t["canal"] == "Predictivo" and t["archivo"] in ops}
+        vistas = {c["campana_id"] for c in out}
+        for tid, cs in _cb.cargas(client, hoy).items():
+            for c in cs if tid in pred else []:
+                cid = str(c["campana_id"])
+                if cid not in vistas:
+                    vistas.add(cid)
+                    out.append({"clave": cid, "campana_id": cid, "archivo": pred[tid]["archivo"], "nombre": c.get("nombre") or "",
+                                "lineas": None, "sombra": True, "fila": None})
+    return out
+
+
+def _agente_vigia(forzar=False) -> dict:
+    """Vigía + Estratega de la hora: alertas de las campañas del perímetro y lo que se hace con ellas."""
+    import agente_marcador as _am
+    import informe_marcador as _im
+    import ciclo as _ci
+    from database import AgenteCampana, AgenteEvento
+    from modo_prueba import es_copia_prueba
+    from services.estaq_service import EstaqClient
+    cfg = _agente_cfg()
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    if not (cfg["activo"] or forzar):
+        return {"omitido": "El agente está apagado."}
+    if not _ci.dia_habil(hoy):
+        return {"omitido": "Hoy no es día hábil."}
+    sim = _am.simula(cfg, es_copia_prueba())
+    with _AGENTE_CANDADO:
+        client = get_bigquery_client()
+        perimetro = _agente_perimetro(client, hoy, sim)
+        if not perimetro:
+            return {"campanas": 0}
+        informe = _im.obtener_informe(client, hoy, ahora.replace(tzinfo=None))
+        por_id = {str(f["campana"]): f for f in informe["filas"]}
+        detalle, estaq = {}, None
+        if not es_copia_prueba() and _ESTAQ_EN_USO.acquire(timeout=60):   # la copia de prueba no entra a EstaQ
+            try:
+                estaq = EstaqClient()
+                estaq.login()
+                detalle = {c["id"]: c for c in estaq.campanas_detalle()}
+            except Exception:
+                logger.exception("Agente del marcador: no se pudo leer el listado de EstaQ")
+            finally:
+                _ESTAQ_EN_USO.release()
+        desde = ahora.replace(tzinfo=None) - timedelta(minutes=70)
+        previas = {}
+        for ev in AgenteEvento.query.filter(AgenteEvento.clase == "alerta", AgenteEvento.momento >= desde).all():
+            previas.setdefault(ev.campana_id, []).append(ev.tipo)
+        nuevas, campanas = [], {}
+        for c in perimetro:
+            op = cfg["operaciones"].get(c["archivo"]) or _am.leer_operacion({})
+            det = detalle.get(str(c["campana_id"]))
+            lineas = det.get("lineas") if det else None
+            if c["fila"] is not None and lineas is not None:
+                c["fila"].lineas = lineas
+            campanas[c["clave"]] = {"archivo": c["archivo"], "lineas": lineas}
+            for a in _am.alertas_campana(c, por_id.get(str(c["campana_id"])), det, previas.get(c["clave"], []), ahora, op):
+                ev = _agente_evento("alerta", a["tipo"], f"{c['archivo']} · {c['nombre']}: {a['texto']}", severidad=a["severidad"],
+                                    estado="nueva", archivo=c["archivo"], campana_id=c["clave"], simulada=c["sombra"])
+                nuevas.append({"id": ev.id, "campana_id": c["clave"], "tipo": a["tipo"], "severidad": a["severidad"]})
+        db.session.commit()
+        if not nuevas:
+            return {"campanas": len(perimetro), "alertas": 0}
+        hoy0 = datetime.combine(hoy, datetime.min.time())
+        ultimos = {}
+        for ev in AgenteEvento.query.filter(AgenteEvento.clase == "decision", AgenteEvento.tipo.in_(("subir", "bajar")),
+                                            AgenteEvento.momento >= hoy0).all():
+            ultimos[ev.campana_id] = max(ultimos.get(ev.campana_id, ev.momento), ev.momento)
+        rellenos = {}
+        for ev in AgenteEvento.query.filter(AgenteEvento.clase == "decision", AgenteEvento.tipo == "relleno",
+                                            AgenteEvento.momento >= hoy0).all():
+            rellenos[ev.archivo] = rellenos.get(ev.archivo, 0) + 1
+        sombra = {c["clave"]: c["sombra"] for c in perimetro}
+        bases = []
+        for d in _am.decidir(nuevas, campanas, ahora.replace(tzinfo=None), cfg, ultimos, rellenos):
+            alerta = db.session.get(AgenteEvento, d["alerta_id"])
+            simulada = sim or sombra.get(d["campana_id"], True)
+            if d["accion"] == "ninguna":
+                alerta.estado = "descartada"
+                alerta.texto = f"{alerta.texto} → {d['motivo']}"
+                db.session.commit()
+                continue
+            alerta.estado = "atendida"
+            texto = d["motivo"]
+            if d["accion"] in ("subir", "bajar") and not simulada:
+                det = detalle.get(str(d["campana_id"]))
+                try:
+                    with _ESTAQ_EN_USO:
+                        estaq.accion_campana(det, d["accion"], d["veces"])
+                    fila = next((c["fila"] for c in perimetro if c["clave"] == d["campana_id"]), None)
+                    if fila is not None and fila.lineas is not None:
+                        fila.lineas += d["veces"] if d["accion"] == "subir" else -d["veces"]
+                except Exception as exc:
+                    texto = f"No se pudo {d['accion']} líneas en EstaQ: {exc}"
+            elif d["accion"] == "relleno":
+                if simulada and not sim:
+                    texto = "Es una campaña del equipo (sombra): el agente no monta relleno sobre ella."
+                else:
+                    cargadas, motivo = _agente_relleno(client, hoy, ahora, d["archivo"], cfg, sim, alerta.texto[:150])
+                    bases += cargadas
+                    texto = motivo or f"Relleno cargado: {', '.join(b['nombre'] for b in cargadas)}."
+            _agente_evento("decision", d["accion"], f"{('Simulado: ' if simulada else '')}{texto}", archivo=d["archivo"],
+                           campana_id=d["campana_id"], alerta_id=d["alerta_id"], simulada=simulada)
+    _agente_correo_equipo(bases, cfg, sim)
+    return {"campanas": len(perimetro), "alertas": len(nuevas)}
+
+
+def _agente_comite(enviar=True) -> dict:
+    """Comité de las 8:30 (solo para jcdelgadillo): qué cargué ayer y qué funcionó por contacto, qué
+    cargo hoy y cuánto espero (agente_marcador.datos_comite)."""
+    import agente_marcador as _am
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    import contacto as _ct
+    import informe_marcador as _im
+    from database import AgenteCampana
+    cfg = _agente_cfg()
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    ayer = _im.dia_cierre(hoy)
+    while not _ci.dia_habil(ayer):   # tras un festivo, el último día hábil (dia_cierre solo salta el domingo)
+        ayer -= timedelta(days=1)
+    client = get_bigquery_client()
+    tareas = _cb.tareas(client, hoy - timedelta(days=_cb.DIAS_EVALUACION + 1))
+    ev = _ct._guardado(("ciclo_evaluacion", hoy.isoformat()), 600, lambda: _ciclo_medir(hoy))
+    nombres = {(e, i): n for e, lista in _ci.BANCO.items() for i, n, _, _ in lista}
+    bancos = [{**f, "etapa": _ci.ETAPAS.get(e, e), "estrategia": nombres.get((e, f["estrategia"]), f["estrategia"])}
+              for e, lista in _cb.tablero_estrategias(ev).items() for f in lista]
+    agente = {}
+    for c in AgenteCampana.query.filter(AgenteCampana.dia >= ayer, AgenteCampana.simulada.is_(False)).all():
+        agente.setdefault(c.tarea_id, []).append(c.campana_id)
+    try:
+        suma_prob = {tid: sum(p.values()) for tid, p in _agente_puntajes(client, hoy).items()}
+    except Exception:
+        logger.exception("Agente del marcador: el comité sigue sin el modelo de contacto")
+        suma_prob = {}
+    d = _am.datos_comite(hoy, ayer, tareas, ev, float(_ciclo_ajustes().get("meta_venta") or 7), bancos, agente,
+                         set(_cb.cargas(client, hoy)), suma_prob)
+    d["html"] = _am.html_comite(d)
+    if enviar:
+        H = d["hoy_total"]
+        _am.enviar_correo((load_config().get("gmail") or {}), cfg["correo_comite"],
+                          f"Comité {hoy:%d/%m} · ayer {d['ayer_total']['funciono']} funcionaron · hoy se esperan "
+                          f"{_am._n(H['esperado_contactos'])} contactos",
+                          "Comité 8:30: abre la versión HTML de este correo.", d["html"])
+        log_task(f"📧 Agente del marcador: comité enviado a {', '.join(cfg['correo_comite'])}")
+    return d
+
+
+def _agente_job(funcion, *args):
+    """Envoltura de los jobs: contexto de la app y ningún error tumba el scheduler."""
+    with app.app_context():
+        try:
+            resultado = funcion(*args)
+            if resultado and resultado.get("omitido") is None:
+                logger.info(f"Agente del marcador · {funcion.__name__}: {resultado}")
+        except Exception as exc:
+            logger.exception(f"Agente del marcador · {funcion.__name__}: {exc}")
+            try:
+                _agente_evento("decision", "error", f"{funcion.__name__} falló: {exc}")
+            except Exception:
+                db.session.rollback()
+
+
+def _agente_comite_job():
+    if _agente_cfg()["activo"]:
+        import ciclo as _ci
+        if _ci.dia_habil(datetime.now(COLOMBIA_TZ).date()):
+            _agente_comite(enviar=True)
+    return {"omitido": ""}
+
+
+def _agente_reentreno():
+    """Domingo: reentrena el modelo de contacto (~15 GB) y el de teléfono (~16 GB) con las últimas semanas;
+    cada uno se reemplaza solo si sigue ganando a su regla. Solo con el modelo encendido; la copia de prueba no reentrena."""
+    import modelo_contacto as _mc
+    from modo_prueba import es_copia_prueba
+    if not _agente_cfg()["modelo_contacto"] or es_copia_prueba():
+        return {"omitido": ""}
+    import modelo_telefono as _mt
+    client, hasta = get_bigquery_client(), datetime.now(COLOMBIA_TZ).date() - timedelta(days=1)
+    r = _mc.reentrenar(client, hasta)
+    _agente_evento("decision", "modelo", r["texto"])
+    import ciclo_bq as _cb
+    try:   # histórico de puntajes (lo que el modelo esperaba de cada cliente cada día), si ya existe
+        client.get_table(_cb.tabla("Puntajes_Hist"))
+        hist = _cb.tabla("Puntajes_Hist")
+    except Exception:
+        hist = ""
+    try:   # cuánto sumó de verdad en el mes (grupo control vs modelo) y cuánto esperaba
+        desde = max(hasta.replace(day=1), INICIO_GRUPOS_MODELO)
+        if desde <= hasta:
+            ef = _mc.efecto(client, desde, hasta, _cb.tabla("Clientes"), _cb.tabla("Tareas"), hist)
+            _agente_evento("decision", "modelo", ef["texto"])
+    except Exception:
+        logger.exception("Modelo de contacto: no se pudo medir el efecto real")
+    try:   # corregir sus números con lo que salió en las últimas 4 semanas (no cambia a quién escoge)
+        desde = max(hasta - timedelta(days=27), INICIO_GRUPOS_MODELO)
+        if hist and desde <= hasta:
+            cal = _mc.calibrar(client, desde, hasta, _cb.tabla("Clientes"), _cb.tabla("Tareas"), hist)
+            _agente_evento("decision", "modelo", cal["texto"])
+    except Exception:
+        logger.exception("Modelo de contacto: no se pudo calibrar; siguen los números anteriores")
+    try:   # el de teléfono va aparte: si falla, el de contacto ya quedó
+        rt = _mt.reentrenar(client, hasta)
+        _agente_evento("decision", "modelo", rt["texto"])
+    except Exception as exc:
+        logger.exception(f"Modelo de teléfono: no se pudo reentrenar ({exc}); siguen los coeficientes anteriores")
+        rt = {"reemplazado": False}
+    return {"reemplazado": r["reemplazado"], "telefono": rt["reemplazado"]}
+
+
+def _agente_programar_jobs():
+    """(Re)programa los jobs con las horas de la configuración. Lunes a sábado; festivos se saltan adentro."""
+    cfg = _agente_cfg()
+    hm = lambda t: (int(t[:2]), int(t[3:5]))
+    trabajos = [("agente_plan_am", hm(cfg["hora_plan"]), (_agente_plan, "AM")),
+                ("agente_comite", hm(cfg["hora_comite"]), (_agente_comite_job,))]
+    if cfg["hora_tarde"]:
+        trabajos.append(("agente_plan_pm", hm(cfg["hora_tarde"]), (_agente_plan, "PM")))
+    elif scheduler.get_job("agente_plan_pm"):
+        scheduler.remove_job("agente_plan_pm")
+    for job_id, (h, m), args in trabajos:
+        scheduler.add_job(_agente_job, trigger=CronTrigger(day_of_week="mon-sat", hour=h, minute=m, timezone=COLOMBIA_TZ),
+                          args=list(args), id=job_id, replace_existing=True, max_instances=1, coalesce=True,
+                          misfire_grace_time=900)
+    if cfg["horas_vigia"]:
+        scheduler.add_job(_agente_job, trigger=CronTrigger(day_of_week="mon-sat", hour=",".join(map(str, cfg["horas_vigia"])),
+                                                           minute=cfg["minuto_vigia"], timezone=COLOMBIA_TZ),
+                          args=[_agente_vigia], id="agente_vigia", replace_existing=True, max_instances=1, coalesce=True,
+                          misfire_grace_time=600)
+    scheduler.add_job(_agente_job, trigger=CronTrigger(day_of_week="sun", hour=5, minute=0, timezone=COLOMBIA_TZ),
+                      args=[_agente_reentreno], id="agente_reentreno", replace_existing=True, max_instances=1,
+                      coalesce=True, misfire_grace_time=3600)
+
+
+_agente_programar_jobs()
+
+
+@app.route("/agente-marcador")
+def agente_marcador_pagina():
+    return render_template("agente_marcador.html")
+
+
+@app.route("/api/agente-marcador")
+def agente_marcador_datos():
+    """Configuración, operaciones posibles, campañas y conversación de hoy de los dos agentes."""
+    import agente_marcador as _am
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    from database import AgenteCampana, AgenteEvento
+    from modo_prueba import es_copia_prueba
+    cfg = _agente_cfg()
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        recientes = {t["archivo"] for t in _cb.tareas(get_bigquery_client(), hoy - timedelta(days=15))}
+    except Exception:
+        logger.exception("Agente del marcador: no se pudieron leer las tareas del Ciclo")
+        recientes = set()
+    archivos = list(_ci.GRUPOS) + sorted((recientes | set(cfg["operaciones"])) - set(_ci.GRUPOS))
+    hoy0 = datetime.combine(hoy, datetime.min.time())
+    eventos = AgenteEvento.query.filter(AgenteEvento.momento >= hoy0).order_by(AgenteEvento.momento.desc()).limit(300).all()
+    campanas = AgenteCampana.query.filter_by(dia=hoy).order_by(AgenteCampana.creada).all()
+    jobs = {j.id: j.next_run_time.strftime("%d/%m %H:%M") if j.next_run_time else "" for j in scheduler.get_jobs()
+            if j.id.startswith("agente_")}
+    import modelo_contacto as _mc
+    try:
+        rep = (_mc.cargar() or {}).get("reporte") or {}
+    except Exception:
+        logger.exception("Agente del marcador: no se pudo leer el modelo de contacto")
+        rep = {}
+    modelo = {"entrenado": bool(rep), "gana": bool(rep.get("gana")), "generado": rep.get("generado"),
+              "desde": rep.get("desde"), "hasta": rep.get("hasta"), "elegido": rep.get("elegido"),
+              "auc": (rep.get("prueba") or {}).get("auc_modelo"), "auc_regla": (rep.get("prueba") or {}).get("auc_regla"),
+              "lift": ((rep.get("prueba") or {}).get("deciles_modelo") or [{}])[0].get("lift")}
+    return jsonify({
+        "config": cfg, "copia_prueba": es_copia_prueba(), "simula": _am.simula(cfg, es_copia_prueba()), "modelo": modelo,
+        "archivos": archivos, "operacion_defecto": _am.OPERACION_DEFECTO, "proximas": jobs,
+        "campanas": [{"campana_id": c.campana_id, "nombre": c.nombre, "archivo": c.archivo, "motivo": c.motivo,
+                      "registros": c.registros, "quitados_comercial": c.quitados_comercial, "lineas": c.lineas,
+                      "simulada": c.simulada, "creada": c.creada.strftime("%H:%M")} for c in campanas],
+        "eventos": [{"momento": e.momento.strftime("%H:%M"), "clase": e.clase, "tipo": e.tipo, "severidad": e.severidad,
+                     "estado": e.estado, "archivo": e.archivo, "campana_id": e.campana_id, "texto": e.texto,
+                     "simulada": e.simulada} for e in eventos],
+    })
+
+
+@app.route("/api/agente-marcador/config", methods=["POST"])
+def agente_marcador_guardar():
+    """Guarda la sección agente_marcador de config.json (con los límites de leer_config) y
+    reprograma los jobs con las horas nuevas."""
+    import agente_marcador as _am
+    datos = request.get_json(silent=True) or {}
+    from backend import CONFIG_FILE as ruta
+    try:
+        with ruta.open("r", encoding="utf-8") as f:
+            config = json.load(f)
+    except FileNotFoundError:
+        config = {}
+    actual = dict(config.get("agente_marcador") or {})
+    for clave in ("activo", "modo", "hora_plan", "hora_tarde", "hora_comite", "horas_vigia", "minuto_vigia",
+                  "max_ajustes_hora", "max_rellenos_dia", "correo_equipo", "correo_comite", "operaciones",
+                  "modelo_contacto", "meta_contacto"):
+        if clave in datos:
+            actual[clave] = datos[clave]
+    limpio = _am.leer_config({**config, "agente_marcador": actual})
+    if limpio["modo"] == "cargar" and not _am.operaciones_listas(limpio):
+        return jsonify({"error": "Para cargar de verdad activa al menos una operación con su skill."}), 400
+    import modelo_contacto as _mc
+    if limpio["modelo_contacto"] and not _mc.ARCHIVO_MODELO.exists():
+        return jsonify({"error": "No hay modelo de contacto entrenado en esta copia (python modelo_contacto.py entrenar …)."}), 400
+    config["agente_marcador"] = {**actual, "operaciones": limpio["operaciones"], "modo": limpio["modo"]}
+    with ruta.open("w", encoding="utf-8") as f:
+        json.dump(config, f, indent=2, ensure_ascii=False)
+    load_config()
+    _agente_programar_jobs()
+    log_task(f"🤖 Agente del marcador: configuración guardada por {registro_logs.usuario_sesion() or 'sin sesión'} "
+             f"(activo={limpio['activo']}, modo={limpio['modo']}, {len(_am.operaciones_listas(limpio))} operación(es) listas)")
+    return jsonify({"config": _agente_cfg()})
+
+
+@app.route("/api/agente-marcador/correr", methods=["POST"])
+def agente_marcador_correr():
+    """Corre ya, en segundo plano, el plan de la mañana, la tarde o el Vigía (aunque el agente esté apagado)."""
+    que = (request.get_json(silent=True) or {}).get("que")
+    tareas = {"plan": (_agente_plan, "AM", True), "tarde": (_agente_plan, "PM", True), "vigia": (_agente_vigia, True)}
+    if que not in tareas:
+        return jsonify({"error": "Elige plan, tarde o vigía."}), 400
+    if _AGENTE_CANDADO.locked():
+        return jsonify({"error": "El agente ya está corriendo: espera a que termine."}), 409
+    funcion, *args = tareas[que]
+    _threading.Thread(target=_agente_job, args=(funcion, *args), daemon=True, name=f"agente_{que}").start()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/agente-marcador/comite")
+def agente_marcador_comite():
+    """Vista previa del comité (no envía nada); ?enviar=1 lo manda a correo_comite."""
+    try:
+        d = _agente_comite(enviar=request.args.get("enviar") == "1")
+    except Exception as e:
+        logger.exception("Agente del marcador: error armando el comité")
+        return jsonify({"error": f"No se pudo armar el comité: {e}"}), 500
+    return jsonify({"html": d["html"], "ayer_total": d["ayer_total"], "hoy_total": d["hoy_total"]})
+
+
+def _agente_linea_base_json():
+    import linea_base as _lb
+    import ciclo as _ci
+    punto, reciente = _lb.leer_guardado(_lb.ARCHIVO_PUNTO), _lb.leer_guardado(_lb.ARCHIVO_RECIENTE)
+    suma = (punto or {}).get("suma_agente")
+    if suma:   # lo que puede sumar el agente en el mes en curso = por día hábil × sus días hábiles
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        uno = hoy.replace(day=1)
+        fin = (uno + timedelta(days=32)).replace(day=1)
+        habiles = sum(1 for i in range((fin - uno).days) if _ci.dia_habil(uno + timedelta(days=i)))
+        suma = {**suma, "habiles_mes": habiles, "mes": uno.strftime("%Y-%m"),
+                **{f"{k}_mes": suma[f"{k}_dia"] * habiles for k in ("total", "min", "max", "rellenos", "ordenar")}}
+    return {"punto": punto, "reciente": reciente, "suma": suma, "meta": _agente_cfg()["meta_contacto"],
+            "comparacion": _lb.comparar(reciente, punto) if punto and reciente else None}
+
+
+@app.route("/api/agente-marcador/contacto-mes")
+def agente_marcador_contacto_mes():
+    """Contacto del mes como Performance › Diario (_contacto_diario → cierre, la misma función y su caché):
+    lo que lleva el mes, su proyección y los días hábiles con dato, y cómo cerró el mes anterior. Lo arma
+    el servidor (antes eran dos consultas del navegador a /api/contacto/diario y, si una fallaba, la página
+    quedaba en «—»)."""
+    import contacto as _ct
+    ahora = datetime.now(COLOMBIA_TZ)
+    mes = _ct.mes_de(ahora.date())
+    try:
+        client = get_bigquery_client()
+        actual = _contacto_diario(client, mes, "", "", ahora)["cierre"]
+        previo = _ct.mes_anterior(mes)
+        anterior = _contacto_diario(client, previo, "", "", ahora)["cierre"]
+    except Exception as e:
+        logger.exception("Agente del marcador: no se pudo leer el contacto del mes")
+        return jsonify({"error": f"No se pudo leer el contacto del mes de Diario: {e}"}), 500
+    return jsonify({"mes": mes, "lleva": actual["contactos_actual"], "proyeccion": actual["contactos_proyeccion"],
+                    "dias": sum(1 for d in actual["dias"] if not d.get("proyectado")),
+                    "mes_anterior": previo, "cierre_anterior": anterior["contactos_actual"]})
+
+
+@app.route("/api/agente-marcador/linea-base", methods=["GET", "POST"])
+def agente_marcador_linea_base():
+    """Punto de partida (paso 2 del recorrido): contactados por día de los predictivos de Analítica
+    antes del agente, y la última medición comparada contra él (linea_base.py, ~0,5 GB por 4 semanas).
+    POST {que: "comparar"} mide los últimos 7 días hasta ayer; {que: "fijar"} vuelve a fijar el punto
+    de partida con las 4 semanas completas (lunes a sábado) antes de esta semana."""
+    import linea_base as _lb
+    if request.method == "GET":
+        return jsonify(_agente_linea_base_json())
+    que = (request.get_json(silent=True) or {}).get("que")
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    if que == "comparar":
+        hasta = hoy - timedelta(days=1)
+        desde, ruta = hasta - timedelta(days=6), _lb.ARCHIVO_RECIENTE
+    elif que == "fijar":
+        hasta = hoy - timedelta(days=hoy.weekday() + 2)   # el sábado de la semana pasada
+        desde, ruta = hasta - timedelta(days=7 * _lb.SEMANAS_PUNTO - 2), _lb.ARCHIVO_PUNTO
+    else:
+        return jsonify({"error": "Elige comparar o fijar."}), 400
+    try:
+        resumen, filas = _lb.medir(get_bigquery_client(), desde, hasta)
+    except Exception as e:
+        logger.exception("Agente del marcador: no se pudo medir el punto de partida")
+        return jsonify({"error": f"No se pudo medir: {e}"}), 500
+    resumen["medido"] = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M")
+    _lb.guardar(resumen, filas, ruta)
+    return jsonify(_agente_linea_base_json())
 
 
 @app.route("/acuerdos")
@@ -10583,11 +11820,13 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True):
 
 
 def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, destinos, estado, mensaje,
-                        usuario=None, programacion_id=None, avisar_a=None):
+                        usuario=None, programacion_id=None, avisar_a=None, avisar=True):
     """
     Guarda el cargue y, si quedó cargado, sus registros (para sacar positivos).
     Si no se puede guardar lo deja en el log y devuelve None: el cargue en EstaQ ya pasó
-    y su resultado no debe perderse por un error del historial.
+    y su resultado no debe perderse por un error del historial. avisar=False: sin el correo de
+    la campaña (el agente del marcador manda uno solo con todas sus bases); la carga se anota
+    igual en el Ciclo.
     """
     from database import IvrCargue, IvrCargueRegistro
     from services.estaq_service import DESTINO_CONTACTO
@@ -10625,7 +11864,7 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
             ))
     if estado == "cargado":
         _aviso_campana_omnic(campana_id, campana_nombre, tipo_marcado, usuario, destinos, filas, programacion_id,
-                             avisar_a)
+                             avisar_a, avisar)
     try:
         db.session.commit()
     except Exception:
@@ -10653,10 +11892,12 @@ def _ivr_avisar_a_operacion(form, operacion) -> list:
     return [c for c in _ivr_avisar_a(form) if c.lower() not in de_lider or c.lower() in propios]
 
 
-def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, filas, programacion_id, avisar_a=None):
+def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, filas, programacion_id, avisar_a=None,
+                         avisar=True):
     """Correo de la campaña recién cargada desde Omnic (aviso_campanas), en otro hilo:
     el cargue ya pasó y no debe esperar a Gmail ni fallar por él. avisar_a = correos marcados
-    en Marcador › Enviar (si no hay, el líder de la operación)."""
+    en Marcador › Enviar (si no hay, el líder de la operación). avisar=False: solo la anota en
+    el Ciclo, sin correo."""
     from modo_prueba import es_copia_prueba
     if es_copia_prueba():
         return
@@ -10666,15 +11907,23 @@ def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, fi
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     filas, destinos = list(filas or []), list(destinos or [])
     dia_inicio = request.form.get("DiaInicio") if has_request_context() else None
+    # Tarea del Ciclo de donde se abrió esta pantalla (botón «Cargar»).
+    tarea_ciclo = (request.form.get("ciclo_tarea") or "").strip() if has_request_context() else ""
 
     def enviar():
         from services.estaq_service import DESTINO_CONTACTO
+        descripcion = None
         if DESTINO_CONTACTO in destinos:
             i = destinos.index(DESTINO_CONTACTO) + 1   # columna 0 = consecutivo
-            _ciclo_registrar_carga(campana_id, nombre, usuario, "Omnic", [f[i] for f in filas if len(f) > i], dia_inicio)
+            clientes = [f[i] for f in filas if len(f) > i]
+            _ciclo_registrar_carga(campana_id, nombre, usuario, "Omnic", clientes, dia_inicio)
+            if avisar and _av.es_analitica(nombre):   # solo estas llevan correo
+                descripcion = _ciclo_descripcion_carga(campana_id, nombre, clientes, dia_inicio, tarea_ciclo or None)
+        if not avisar:
+            return
         try:
             hecho = _av.aviso_omnic(_be.load_config(), campana_id, nombre, tipo_marcado, usuario, destinos, filas,
-                                    ahora, programacion_id, avisar_a)
+                                    ahora, programacion_id, avisar_a, descripcion)
             if hecho:
                 log_task(f"📧 Analítica: {hecho}")
         except Exception as e:

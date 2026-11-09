@@ -467,6 +467,7 @@ def enviar_sms_desde_filas(
     
     # Dividir en lotes
     lotes = [messages[i:i + batch_size] for i in range(0, len(messages), batch_size)]
+    ids_control = {id(m) for m in messages[:len(control)]}
     
     logger.info(f"📦 Total mensajes: {len(messages)}, Lotes: {len(lotes)}, Batch size: {batch_size}")
     
@@ -476,22 +477,24 @@ def enviar_sms_desde_filas(
     max_workers = max(1, min(int(config.get("max_workers", MAX_WORKERS)), 5))
     
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = [executor.submit(sender.enviar_lote, lote) for lote in lotes]
+        futures = {executor.submit(sender.enviar_lote, lote): lote for lote in lotes}
         for future in as_completed(futures):
+            # SMS de clientes del lote (los números de control no cuentan en los totales)
+            clientes = sum(1 for m in futures[future] if id(m) not in ids_control)
             try:
                 result = future.result(timeout=60)
                 if result:
-                    results.append({"success": True, "data": result})
+                    results.append({"success": True, "data": result, "clientes": clientes})
                     # Log de resultados individuales
                     if "messages" in result:
                         for msg in result["messages"]:
                             status = msg.get("status", {}).get("name", "?")
                             logger.info(f"   📱 {msg.get('to', '?')} | {status}")
                 else:
-                    results.append({"success": False, "message": "Error en lote"})
+                    results.append({"success": False, "message": "Error en lote", "clientes": clientes})
             except Exception as e:
                 logger.error(f"Error en lote: {e}")
-                results.append({"success": False, "message": f"Error en lote: {e}"})
+                results.append({"success": False, "message": f"Error en lote: {e}", "clientes": clientes})
     
     # Procesar resultados
     successful = [r for r in results if r.get("success")]
@@ -589,8 +592,8 @@ def enviar_sms_desde_filas(
         logger.error(f"❌ SmsLog: {registro_smslog['guardados']} de {registro_smslog['total']} SMS registrados. "
                      f"Errores: {registro_smslog['errores'][:3]}")
     
-    enviados = len(successful) * batch_size  # Aproximado
-    fallidos = len(failed) * batch_size
+    enviados = sum(r["clientes"] for r in successful)
+    fallidos = sum(r["clientes"] for r in failed)
     
     # ============================================================
     # NUEVO: Agregar bulk_ids al resultado
@@ -771,6 +774,11 @@ def guardar_sms_log(
 # 🔥 NUEVO: FUNCIONES DE POLLING Y ACTUALIZACIÓN DE ESTADOS
 # ==================================================
 
+def _fecha_para_bq(valor: Optional[str]) -> Optional[str]:
+    """Infobip escribe la zona como +0000 y BigQuery solo acepta +00:00."""
+    return re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", valor) if valor else None
+
+
 def _normalizar_item_infobip(item: Dict) -> Dict:
     """Mismo formato para logs y reportes (v1 usa "to", v3 de logs usa "destination")."""
     return {
@@ -806,6 +814,26 @@ def consultar_estados_infobip(bulk_id: str, api_key: str, base_url: str) -> List
     except Exception as e:
         logger.warning(f"⚠️ No se pudieron leer los logs de Infobip para {bulk_id}: {e}")
     return [_normalizar_item_infobip(r) for r in consultar_reporte_infobip(bulk_id, api_key, base_url)]
+
+
+def consultar_estado_por_message_id(message_id: str, api_key: str, base_url: str) -> List[Dict]:
+    """
+    Estado de un SMS enviado solo: Infobip no le da bulkId, así que se busca
+    en los logs por su messageId (lectura, se puede repetir durante 48 horas).
+    """
+    try:
+        response = requests.get(
+            f"{base_url}/sms/3/logs",
+            headers={"Authorization": f"App {api_key}", "Accept": "application/json"},
+            params={"messageId": message_id, "limit": 1},
+            timeout=30,
+        )
+        if response.status_code == 200:
+            return [_normalizar_item_infobip(r) for r in response.json().get("results", [])]
+        logger.warning(f"⚠️ Logs de Infobip {response.status_code} para {message_id}: {response.text[:200]}")
+    except Exception as e:
+        logger.warning(f"⚠️ No se pudieron leer los logs de Infobip para {message_id}: {e}")
+    return []
 
 
 def consultar_reporte_infobip(bulk_id: str, api_key: str, base_url: str) -> List[Dict]:
@@ -885,12 +913,13 @@ def actualizar_estados_pendientes(api_key: str, base_url: str, client=None):
     logger.info("🔄 Iniciando polling de estados pendientes...")
     
     # 1. Mensajes sin estado final en SmsLog (últimas 48h), con o sin message_id:
-    #    los que no lo tienen se actualizan por lote y teléfono.
+    #    los que no lo tienen se actualizan por lote y teléfono; los enviados
+    #    solos no tienen lote y se buscan por message_id.
     query_pendientes = f"""
         SELECT DISTINCT message_id, telefono, bulk_id, campana, usuario
         FROM `{SMS_LOG_TABLE}`
         WHERE UPPER(resultado) IN ('PENDIENTE', 'ENVIADO', 'SIN_REPORTE', 'PENDING')
-          AND bulk_id IS NOT NULL AND bulk_id != ''
+          AND (IFNULL(bulk_id, '') != '' OR IFNULL(message_id, '') != '')
           AND fecha_envio >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {POLLING_MAX_HOURS} HOUR)
         LIMIT {POLLING_BATCH_SIZE}
     """
@@ -907,26 +936,30 @@ def actualizar_estados_pendientes(api_key: str, base_url: str, client=None):
     
     logger.info(f"📋 {len(pendientes)} mensajes pendientes encontrados")
     
-    # 2. Agrupar por bulkId para optimizar consultas
+    # 2. Agrupar por bulkId para optimizar consultas (sin lote: uno por uno)
     por_bulk = {}
+    sin_lote = []
     for p in pendientes:
-        bulk_id = p.bulk_id
-        if bulk_id not in por_bulk:
-            por_bulk[bulk_id] = []
-        por_bulk[bulk_id].append(p)
+        if p.bulk_id:
+            por_bulk.setdefault(p.bulk_id, []).append(p)
+        else:
+            sin_lote.append(p)
     
     total_actualizados = 0
     total_sin_cambios = 0
     total_errores = 0
     
-    # 3. Consultar cada bulkId a Infobip
-    for bulk_id, mensajes in por_bulk.items():
-        logger.info(f"🔍 Consultando bulkId: {bulk_id} ({len(mensajes)} mensajes)")
-        
-        todos_los_datos = consultar_estados_infobip(bulk_id, api_key, base_url)
+    # 3. Consultar a Infobip cada bulkId y cada SMS sin lote
+    consultas = list(por_bulk.items()) + [("", [p]) for p in sin_lote]
+    for bulk_id, mensajes in consultas:
+        if bulk_id:
+            logger.info(f"🔍 Consultando bulkId: {bulk_id} ({len(mensajes)} mensajes)")
+            todos_los_datos = consultar_estados_infobip(bulk_id, api_key, base_url)
+        else:
+            todos_los_datos = consultar_estado_por_message_id(mensajes[0].message_id, api_key, base_url)
         
         if not todos_los_datos:
-            logger.warning(f"⚠️ Sin datos para {bulk_id}")
+            logger.warning(f"⚠️ Sin datos para {bulk_id or mensajes[0].message_id}")
             continue
         
         # 4. Guardar en SmsDeliveryReports
@@ -945,8 +978,8 @@ def actualizar_estados_pendientes(api_key: str, base_url: str, client=None):
                 "status_description": status.get("description", ""),
                 "error_name": error.get("name", ""),
                 "error_description": error.get("description", ""),
-                "sent_at": item.get("sentAt"),
-                "done_at": item.get("doneAt"),
+                "sent_at": _fecha_para_bq(item.get("sentAt")),
+                "done_at": _fecha_para_bq(item.get("doneAt")),
                 "precio": price.get("pricePerMessage", 0),
                 "currency": price.get("currency", "COP"),
                 "fecha_consulta": datetime.now(timezone.utc).isoformat(),
@@ -979,7 +1012,8 @@ def actualizar_estados_pendientes(api_key: str, base_url: str, client=None):
         "actualizados": total_actualizados,
         "sin_cambios": total_sin_cambios,
         "errores": total_errores,
-        "bulkids_procesados": len(por_bulk)
+        "bulkids_procesados": len(por_bulk),
+        "sin_lote_procesados": len(sin_lote)
     }
 
 
