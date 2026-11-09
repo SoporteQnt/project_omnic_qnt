@@ -56,6 +56,9 @@ def iniciar_sesion():
     if not usuario or not clave:
         raise PermissionError('Faltan "usuario" y "clave" en la sección "Raptor" de config.json.')
 
+    # La sesión es del proceso: con las cookies de un login anterior el portal
+    # ya nos ve dentro y responde 302 en vez de 200.
+    sesion.cookies.clear()
     _poner_tokens(sesion.get(URL_LOGIN, timeout=60).text)
     r = sesion.post(URL_LOGIN, json={"username": usuario, "password": clave, "remember": False},
                     headers={"Referer": URL_LOGIN}, timeout=60, allow_redirects=False)
