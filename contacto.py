@@ -999,13 +999,12 @@ def _sql_con_meta(col: str) -> str:
 # MORACERO_CD3 y VENTA FREE entraron el 05/10/2026: sus acuerdos del 1 al 3 de octubre
 # no suman en el comité). Desde que existe la tabla se cuenta igual, día × operador;
 # los días que aún no tiene (hoy antes de su primera corrida) van con los operadores
-# de su último día; antes de la tabla, con cualquier meta.
-INICIO_TOTAL = "2026-08-01"
-
-
+# de su último día; antes del primer día que trae la tabla, con cualquier meta.
+# El primer día se lee de la tabla (antes fija en 2026-08-01): it@ la rehízo el 09/11/2026
+# solo con noviembre y los acuerdos de agosto a octubre quedaron en 0 en el Inicio.
 def _sql_con_meta_dia(col_fecha: str, col_op: str) -> str:
     tot = f"`{P}.Tablas_Reporteria.resumen_embudo_historico_Total`"
-    return f"""(({col_fecha} < '{INICIO_TOTAL}' AND {_sql_con_meta(col_op)})
+    return f"""(({col_fecha} < (SELECT CAST(MIN(Fecha) AS STRING) FROM {tot}) AND {_sql_con_meta(col_op)})
       OR ({col_fecha} <= (SELECT CAST(MAX(Fecha) AS STRING) FROM {tot})
           AND ({col_fecha}, UPPER({col_op})) IN (SELECT AS STRUCT CAST(Fecha AS STRING), UPPER(operado_por__c) FROM {tot}))
       OR ({col_fecha} > (SELECT CAST(MAX(Fecha) AS STRING) FROM {tot})
