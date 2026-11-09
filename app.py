@@ -8597,14 +8597,16 @@ def transcripcion_9028_programado(arranque=False):
 
 
 def transcripcion_9028_manual(fecha, limite, hilos, quien):
+    """fecha = un día (hasta `limite` llamadas); None = hoy y los días pendientes, como la noche."""
     import services.transcripcion_llamadas as _tl
     cfg = _tl.leer_config(load_config())
-    cfg["cpu_threads"] = hilos
+    cfg.update(cpu_threads=hilos, incluir_hoy=True)
     hasta = _tl.hasta_manual(cfg)
-    log_task(f"🎙️ Transcripción {cfg['skill']} a mano ({quien}): {fecha}, "
-             f"{f'hasta {limite} llamadas' if limite else 'todas'}, {hilos} hilos de CPU, para a las {hasta:%H:%M}")
+    que = (f"{fecha}, {f'hasta {limite} llamadas' if limite else 'todas'}" if fecha
+           else f"hoy y los días pendientes ({cfg['dias_atras']} atrás)")
+    log_task(f"🎙️ Transcripción {cfg['skill']} a mano ({quien}): {que}, {hilos} hilos de CPU, para a las {hasta:%H:%M}")
     try:
-        _tl.correr(cfg, client=get_bigquery_client(), log=log_task, fecha=date.fromisoformat(fecha),
+        _tl.correr(cfg, client=get_bigquery_client(), log=log_task, fecha=date.fromisoformat(fecha) if fecha else None,
                    limite=limite, hasta=hasta, origen=f"a mano ({quien})")
     except Exception as e:
         logger.exception(f"Transcripción {cfg['skill']} a mano: se detuvo: {e}")
@@ -8644,7 +8646,8 @@ def transcripcion_estado():
 
 @app.route("/api/transcripcion/correr", methods=["POST"])
 def transcripcion_correr():
-    """Lanza ya, dentro de Omnic (respeta SESION_UNICA), la transcripción de un día: fecha, limite, hilos."""
+    """Lanza ya, dentro de Omnic (respeta SESION_UNICA), la transcripción de un día (fecha, limite) o, con
+    modo=pendientes, de hoy y los días anteriores pendientes; hilos = CPU."""
     from flask import g
     from modo_prueba import es_copia_prueba
     import services.transcripcion_llamadas as _tl
@@ -8664,12 +8667,15 @@ def transcripcion_correr():
         return jsonify({"success": False, "message": "Fecha, límite o hilos no válidos."}), 400
     if fecha > datetime.now(COLOMBIA_TZ).date():
         return jsonify({"success": False, "message": "No se puede transcribir un día que no ha pasado."}), 400
+    pendientes = datos.get("modo") == "pendientes"
     quien = getattr(getattr(g, "usuario", None), "usuario", "") or "sin usuario"
     scheduler.add_job(transcripcion_9028_manual, trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ)),
-                      args=[fecha.isoformat(), limite, hilos, quien], id="transcripcion_9028_manual",
-                      replace_existing=True, max_instances=1)
-    return jsonify({"success": True, "message": f"Transcripción del {fecha:%d/%m} lanzada"
-                    + (f" (hasta {limite} llamadas)" if limite else "") + f" con {hilos} hilos de CPU."})
+                      args=[None if pendientes else fecha.isoformat(), None if pendientes else limite, hilos, quien],
+                      id="transcripcion_9028_manual", replace_existing=True, max_instances=1)
+    que = ("Transcripción de hoy y los días pendientes lanzada" if pendientes else
+           f"Transcripción del {fecha:%d/%m} lanzada" + (f" (hasta {limite} llamadas)" if limite else ""))
+    return jsonify({"success": True, "message": f"{que} con {hilos} hilos de CPU; para sola a las "
+                                                f"{_tl.hasta_manual(cfg):%H:%M}."})
 
 
 def _hora_transcripcion():
