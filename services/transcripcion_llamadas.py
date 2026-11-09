@@ -678,6 +678,9 @@ def corregir_guardadas(client, cfg: dict, fecha, aplicar: bool = False, log=prin
     cambios = []
     for f in filas:
         nuevo = limpiar(leer_segmentos(f.segmentos), f.tiempo_voz_s, cfg["pista_vocabulario"])
+        # Un texto ya limpio no muestra el bucle o la pista que se quitaron: se conservan sus banderas.
+        banderas = [b for b in (f.calidad or "").split("|") + (nuevo["calidad"] or "").split("|") if b]
+        nuevo["calidad"] = "|".join(dict.fromkeys(banderas)) or None
         if (nuevo["transcripcion"] or "") != (f.transcripcion or "") or nuevo["estado"] != f.estado \
                 or nuevo["calidad"] != f.calidad or nuevo["segmentos"] != (f.segmentos or ""):
             cambios.append({"uniqueid": f.uniqueid, **nuevo, "antes": f.estado,

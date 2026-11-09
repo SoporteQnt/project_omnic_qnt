@@ -1,7 +1,7 @@
 {% extends "layouts/adminlte.html" %}
 {% block title %}Transcripción de llamadas{% endblock %}
 {% block page_title %}Transcripción de llamadas{% endblock %}
-{% block page_subtitle %}<small class="text-muted">Llamadas del skill de Mantenimiento transcritas con Whisper local (sin costo) → BigQuery</small>{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Llamadas del marcador transcritas con Whisper local (sin costo) → BigQuery</small>{% endblock %}
 {% block breadcrumb %}<li class="breadcrumb-item active">Transcripción</li>{% endblock %}
 
 {% block extra_css %}
@@ -26,6 +26,11 @@
   <div class="card-header"><h3 class="card-title"><i class="fas fa-play mr-1"></i> Transcribir ahora</h3></div>
   <div class="card-body">
     <div class="tr-form">
+      <div class="form-group"><label for="trModo">Qué transcribir</label>
+        <select id="trModo" class="form-control form-control-sm">
+          <option value="pendientes">Hoy y los días pendientes</option>
+          <option value="dia">Solo un día</option>
+        </select></div>
       <div class="form-group"><label for="trFecha">Día</label><input type="date" id="trFecha" class="form-control form-control-sm" autocomplete="off"></div>
       <div class="form-group"><label for="trLimite">Máximo de llamadas</label><input type="number" id="trLimite" min="1" class="form-control form-control-sm" placeholder="Todas"></div>
       <div class="form-group"><label for="trHilos">Hilos de CPU</label><input type="number" id="trHilos" min="1" max="8" class="form-control form-control-sm"></div>
@@ -63,7 +68,8 @@
     if (primera) {
       $('trFecha').value = d.hoy; $('trFecha').max = d.hoy; $('trHilos').value = c.cpu_threads_manual; primera = false;
     }
-    $('trConfig').textContent = (c.activo ? `Activa en esta copia: cada noche ${c.hora_inicio}–${c.hora_fin}` : 'Apagada en esta copia (config.json transcripcion.activo)')
+    $('trConfig').textContent = `Skill ${c.skill} · `
+      + (c.activo ? `activa en esta copia: cada noche ${c.hora_inicio}–${c.hora_fin}` : 'apagada en esta copia (config.json transcripcion.activo)')
       + ` · ${c.incluir_hoy ? 'hoy, ' : ''}ayer y ${c.dias_atras} días atrás · modelo ${c.modelo} · contestadas de ${c.min_hablado_s} s o más. `
       + `Lo que se lance de día para solo a las ${c.hora_inicio} y la noche sigue con lo que falte.`;
     const a = d.avance;
@@ -101,7 +107,7 @@
     $('trMsg').className = 'mt-2 small text-primary'; $('trMsg').textContent = '⏳ Lanzando…';
     try {
       const r = await fetch('/api/transcripcion/correr', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fecha: $('trFecha').value, limite: $('trLimite').value, hilos: $('trHilos').value }) });
+        body: JSON.stringify({ modo: $('trModo').value, fecha: $('trFecha').value, limite: $('trLimite').value, hilos: $('trHilos').value }) });
       const d = await r.json();
       $('trMsg').className = 'mt-2 small ' + (d.success ? 'text-success' : 'text-danger');
       $('trMsg').textContent = d.message;
@@ -111,6 +117,12 @@
     setTimeout(() => cargar(false), 5000);
   }
 
+  function modo() {   // "hoy y pendientes" no usa día ni máximo
+    const dia = $('trModo').value === 'dia';
+    $('trFecha').disabled = !dia; $('trLimite').disabled = !dia;
+  }
+  $('trModo').addEventListener('change', modo);
+  modo();
   $('trCorrer').addEventListener('click', correr);
   cargar(false);
   setInterval(() => cargar(false), 60000);
