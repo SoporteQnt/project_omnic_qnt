@@ -5,10 +5,11 @@ Mensajeria.Omnic_SMS es UNA sola tabla con los SMS de las dos plataformas:
   - COCOM: copia de Mensajeria.Mensajeria_SMS (lo que sube el Colab cada mañana).
   - Raptor: Traffic_Source = 'RAPTOR PORTAL' (informe del portal) o 'RAPTOR API' (detalle de la API), sms_raptor.py.
 Mismas 26 columnas que Mensajeria_SMS, partida por Done_At. Se creó el 05/11/2026 con una copia
-completa de Mensajeria_SMS (682 días, hasta el 04/11) más los SMS de Raptor.
+completa de Mensajeria_SMS más los SMS de Raptor; desde el 09/11/2026 solo guarda desde el 01/09/2026
+(lo anterior sigue en Mensajeria_SMS).
 
 Regla: la parte COCOM de cada día de Omnic_SMS debe tener lo mismo que ese día de Mensajeria_SMS.
-Ni de más (repetidos) ni de menos (faltantes). Nunca se borra nada. Cada corrida revisa los
+Ni de más (repetidos) ni de menos (faltantes). La copia nunca borra nada. Cada corrida revisa los
 días desde el último día ya verificado (o los últimos DIAS_ATRAS, si es más atrás):
   - filas de Mensajeria_SMS del día: metadatos de la partición (no cuesta);
   - filas COCOM de Omnic_SMS del día: una consulta de la columna Traffic_Source de esas
