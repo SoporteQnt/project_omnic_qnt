@@ -8258,21 +8258,30 @@ def _inicio_mes(client, ahora, refrescar=False):
         "recaudo": (_ct.a_dia_habil(comite["recaudo"]), habiles),
     }
     hab_mes = _ct.dias_habiles(mes)
+    pos_hoy = _ct.posicion_habil(hab_mes, ref)
     salida = {"mes": mes, "fin": _ct.fin_mes(mes).isoformat(), "comite_abierto": mes != _ct.mes_de(hoy),
-              "restantes": len(hab_mes) - _ct.posicion_habil(hab_mes, ref), "corte": comite.get("corte")}
+              "restantes": len(hab_mes) - pos_hoy, "corte": comite.get("corte")}
+    fecha_hoy = hab_mes[pos_hoy - 1].isoformat() if 1 <= pos_hoy <= len(hab_mes) else None
+
+    def hasta_hoy(diario):
+        # La minigráfica y su número llegan hasta el día de hoy (0 si aún no trae nada),
+        # no hasta el último día con datos: "6" del sábado se leía como lo de hoy (09/11/2026).
+        return diario + [0] * (pos_hoy - len(diario))
+
     for kpi, (filas, largos) in fuentes.items():
         s = _ct.serie_grafica(filas, mes, largos)
         dia = s["dia_actual"]
         salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
-                       "diario": _ct.diario_de_acumulado(s["series"].get(mes) or []),
-                       "fecha": hab_mes[dia - 1].isoformat() if 1 <= dia <= len(hab_mes) else None}
+                       "diario": hasta_hoy(_ct.diario_de_acumulado(s["series"].get(mes) or [])),
+                       "fecha": fecha_hoy}
     # Contacto como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2,
     # cruce en el último día hábil con dato).
     comp = _ct.comparativo(comite["contactos"], mes, ref)
     s_con = _ct.serie_grafica(comite["contactos"], mes, habiles)
     salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
-                          "diario": _ct.diario_de_acumulado(s_con["series"].get(mes) or []), "fecha": comp["fecha"]}
+                          "diario": hasta_hoy(_ct.diario_de_acumulado(s_con["series"].get(mes) or [])), "fecha": fecha_hoy}
     salida["nuevos"] = _ct.nuevos_comparados(por_mes, mes, ref)
+    salida["nuevos"].update(diario=hasta_hoy(salida["nuevos"]["diario"]), fecha=fecha_hoy)
     return salida
 
 
