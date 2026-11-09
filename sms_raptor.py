@@ -37,6 +37,8 @@ Cada corrida:
          últimos DIAS_OPERADOR días (ninguna fuente lo trae; el prefijo no sirve por la portabilidad).
        - Segmento: el del mismo teléfono en los SMS de COCOM del día más cercano al del SMS
          (ninguna fuente lo trae; es del cliente y cambia con el tiempo; acierta 97,5 %).
+       - Nombre_Banco: Entidad_principal del cliente en la intradía sin su sufijo (BANCAMIA4 →
+         BANCAMIA; coincide 98,3 % con COCOM y el resto es el mismo banco con sufijo).
        - Id_campana e Id_Mensaje_ (solo portal): los que ya tiene en Omnic_SMS una campaña con
          el mismo nombre (primero las de Raptor, después las de COCOM); si el nombre es nuevo
          quedan vacíos y se avisa.
@@ -52,6 +54,7 @@ CLI:
   python sms_raptor.py --archivo informe.csv --solo portal --seco         # informe del portal ya bajado
   python sms_raptor.py --completar-operador           # llena Network_Name vacío de lo ya cargado
   python sms_raptor.py --completar-segmento [--seco]  # llena Segmento vacío de lo ya cargado
+  python sms_raptor.py --completar-banco [--seco]     # llena Nombre_Banco vacío de lo ya cargado
 Job: sms_raptor_cada_hora en app.py (a los :40, de 7 a 22 h; antes del 06/11/2026 cada 3 h).
 """
 
@@ -361,6 +364,19 @@ def clientes_por_telefono(client, telefonos: list) -> dict:
         client.delete_table(paso, not_found_ok=True)
 
 
+SQL_BANCO = '''UPPER(TRIM(REGEXP_REPLACE(i.Entidad_principal, r"[0-9].*$", "")))'''
+
+
+def bancos_por_cliente(client, clientes: list) -> dict:
+    """{Contacto__c: Nombre_Banco} con la intradía de hoy (unos MB)."""
+    from google.cloud import bigquery
+    if not clientes:
+        return {}
+    q = f"SELECT i.Contacto__c, {SQL_BANCO} AS banco FROM `{INTRADIA}` i WHERE i.Contacto__c IN UNNEST(@clientes)"
+    cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ArrayQueryParameter("clientes", "STRING", clientes)])
+    return {r.Contacto__c: r.banco for r in client.query(q, job_config=cfg).result() if r.banco}
+
+
 def _sql_operador(desde: date, hasta: date, telefonos_sql: str) -> str:
     """SELECT To, red: el operador más reciente de cada teléfono en los SMS de COCOM de Omnic_SMS
     (Network_Name lo reporta la red al entregar; el prefijo no sirve por la portabilidad)."""
@@ -444,6 +460,31 @@ def completar_segmento(client, hoy: date, seco: bool = False):
           AND t.`To` = s.`To` AND t.Done_At = s.Done_At"""
     if seco:
         from google.cloud import bigquery
+        j = client.query(q, job_config=bigquery.QueryJobConfig(dry_run=True, use_query_cache=False))
+        return round(j.total_bytes_processed / 1e9, 2)
+    j = client.query(q)
+    j.result()
+    return j.num_dml_affected_rows or 0
+
+
+def completar_banco(client, hoy: date, seco: bool = False):
+    """Llena Nombre_Banco de los SMS de Raptor ya cargados que tengan cliente y no tengan banco
+    (UPDATE solo de esa columna en filas de Raptor; lee las particiones que toca, unos 26 GB).
+    seco=True: no cambia nada, devuelve los GB que leería."""
+    dias = [r[0] for r in client.query(
+        f"SELECT DISTINCT Done_At FROM `{TABLA}` WHERE Done_At >= '{INICIO}' AND Traffic_Source IN {EN_RAPTOR} "
+        f"AND IFNULL(Nombre_Banco, '') = '' AND IFNULL(Contacto__c, '') != ''").result()]
+    if not dias:
+        return 0
+    en_dias = ", ".join(f"DATE '{d}'" for d in sorted(dias))
+    q = f"""
+        UPDATE `{TABLA}` t SET Nombre_Banco = s.banco
+        FROM (SELECT i.Contacto__c, {SQL_BANCO} AS banco FROM `{INTRADIA}` i
+              WHERE IFNULL(i.Entidad_principal, '') != '') s
+        WHERE t.Done_At IN ({en_dias}) AND t.Traffic_Source IN {EN_RAPTOR} AND IFNULL(t.Nombre_Banco, '') = ''
+          AND t.Contacto__c = s.Contacto__c AND IFNULL(s.banco, '') != ''"""
+    from google.cloud import bigquery
+    if seco:
         j = client.query(q, job_config=bigquery.QueryJobConfig(dry_run=True, use_query_cache=False))
         return round(j.total_bytes_processed / 1e9, 2)
     j = client.query(q)
@@ -739,6 +780,8 @@ def correr(client, hoy: date, seco: bool = False, desde: date = None, hasta: dat
             tel10 = filas["To"].astype(str).str[-10:]
             mapa = clientes_por_telefono(client, tel10.tolist())
             filas["Contacto__c"] = tel10.map(mapa)
+            bancos = bancos_por_cliente(client, filas["Contacto__c"].dropna().unique().tolist())
+            filas["Nombre_Banco"] = filas["Contacto__c"].map(bancos)
             redes = operador_por_telefono(client, filas["To"].tolist(), hoy)
             filas["Network_Name"] = filas["To"].map(lambda t: redes.get(int(t), pd.NA))
             segs = segmento_por_telefono(client, filas, hoy)
@@ -746,6 +789,7 @@ def correr(client, hoy: date, seco: bool = False, desde: date = None, hasta: dat
         r["nuevos_con_cliente"] = int(filas["Contacto__c"].notna().sum())
         r["nuevos_con_operador"] = int(filas["Network_Name"].notna().sum())
         r["nuevos_con_segmento"] = int(filas["Segmento"].notna().sum())
+        r["nuevos_con_banco"] = int(filas["Nombre_Banco"].notna().sum())
         r["nuevos_con_id"] = int(filas["Id_Mensaje_"].notna().sum())
 
         if not seco:
@@ -765,7 +809,8 @@ if __name__ == "__main__":
         return argv[argv.index(nombre) + 1] if nombre in argv else None
     hoy_co = datetime.now(pytz.timezone("America/Bogota")).date()
     for opcion, funcion, que in [("--completar-operador", completar_operador, "operador"),
-                                 ("--completar-segmento", completar_segmento, "segmento")]:
+                                 ("--completar-segmento", completar_segmento, "segmento"),
+                                 ("--completar-banco", completar_banco, "banco")]:
         if opcion in argv:
             if "--seco" in argv:
                 print(f"Leería {funcion(get_bigquery_client(), hoy_co, seco=True)} GB. No se cambió nada.")
