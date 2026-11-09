@@ -12,6 +12,13 @@ Cada noche (job transcripcion_9028 de app.py, apagado por defecto: config.json t
      borra apenas se transcribe.
 EstaQ deja una sola sesión por usuario: SESION_UNICA se toma solo para entrar y bajar cada lote; la
 transcripción va sin candado. No usa "Análisis de Sentimientos" de EstaQ (cobra por minuto).
+La noche empieza por HOY (incluir_hoy; las campañas paran a las 19:00) y sigue con ayer y hacia atrás.
+De día se puede lanzar desde Omnic (Marcador › /transcripcion, solo Admin) con menos hilos de CPU
+(cpu_threads_manual); para sola a la hora_inicio para que la noche siga. Nunca corren dos a la vez.
+
+Calidad (vista en la prueba del 05/11/2026): la pista de vocabulario va en hotwords y, si igual se
+cuela en el texto, se quita; las repeticiones en bucle se colapsan a 3; sin voz (< 2 s o texto vacío)
+queda estado SIN_VOZ. La columna calidad lleva las banderas: sin_voz, pista, bucle, corta.
 
 Tabla: Temporal.transcripciones_9028 (config transcripcion.tabla; _Prueba en la copia de prueba),
 particionada por fecha y agrupada por campaña. Sin teléfonos ni nombres: del CDR solo se guardan
@@ -29,6 +36,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from datetime import date, datetime, timedelta
@@ -48,7 +56,18 @@ CONFIG_DEFECTO = {
     # Empieza en 0; si el texto sale repetitivo (compresión > 2,4) reintenta con más temperatura. Con 0
     # solo, 2 de las 20 llamadas de la prueba del 09/11/2026 quedaron en bucle (una palabra 208 veces).
     "temperaturas": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+    "incluir_hoy": True,         # la noche empieza por las llamadas de hoy
+    "cpu_threads_manual": 4,     # hilos de la corrida lanzada a mano de día (compite con el PC)
 }
+
+MIN_VOZ_S = 2          # menos voz que esto (VAD) = SIN_VOZ
+MAX_PALABRAS_CORTA = 10
+UMBRAL_PISTA = 0.6     # ≥ 60 % de las palabras de la pista, en el mismo orden = la pista se coló
+
+# Una sola transcripción a la vez (la de la noche y la lanzada a mano); AVANCE la muestra en la página.
+CORRIENDO = threading.Lock()
+AVANCE = {}
+ULTIMA = {}
 
 # (nombre, tipo, descripción) de Temporal.transcripciones_9028.
 COLUMNAS = [
@@ -67,9 +86,11 @@ COLUMNAS = [
     ("segmentos", "STRING", "Una línea por segmento: [inicio-fin] texto (segundos)"),
     ("modelo", "STRING", "Modelo de faster-whisper usado"),
     ("segundos_proceso", "FLOAT64", "Segundos de CPU que tomó transcribirla"),
-    ("estado", "STRING", "OK o ERROR"),
+    ("estado", "STRING", "OK, SIN_VOZ (menos de 2 s de voz o texto vacío) o ERROR"),
     ("error", "STRING", "Mensaje de error (máx. 300 caracteres)"),
     ("fecha_proceso", "DATETIME", "Cuándo se transcribió (hora Colombia)"),
+    ("calidad", "STRING", "Banderas separadas por |: sin_voz, pista (se quitó la pista de vocabulario que "
+                          "Whisper repitió), bucle (repeticiones colapsadas a 3), corta (menos de 10 palabras)"),
 ]
 
 
@@ -77,8 +98,9 @@ def leer_config(config: dict) -> dict:
     """Sección "transcripcion" de config.json con sus valores por defecto (activo=False)."""
     t = {**CONFIG_DEFECTO, **((config or {}).get("transcripcion") or {})}
     t["activo"] = bool(t.get("activo"))
+    t["incluir_hoy"] = bool(t.get("incluir_hoy"))
     t["skill"] = str(t["skill"]).strip()
-    for clave in ("min_hablado_s", "beam_size", "cpu_threads", "dias_atras", "lote_bigquery"):
+    for clave in ("min_hablado_s", "beam_size", "cpu_threads", "cpu_threads_manual", "dias_atras", "lote_bigquery"):
         t[clave] = int(t[clave])
     temperaturas = t["temperaturas"] if isinstance(t["temperaturas"], (list, tuple)) else [t["temperaturas"]]
     t["temperaturas"] = [float(x) for x in temperaturas] or [0.0]
@@ -87,7 +109,7 @@ def leer_config(config: dict) -> dict:
 
 def _config_json() -> dict:
     try:
-        with open(CONFIG_PATH, encoding="utf-8") as fh:
+        with open(CONFIG_PATH, encoding="utf-8-sig") as fh:
             return json.load(fh)
     except (OSError, ValueError):
         return {}
@@ -131,6 +153,16 @@ def en_ventana(cfg: dict, ahora: datetime = None) -> bool:
     return (ini <= actual < fin) if ini < fin else (actual >= ini or actual < fin)
 
 
+def hasta_manual(cfg: dict, desde: datetime = None) -> datetime:
+    """Hasta cuándo corre una transcripción lanzada a mano: de día, hasta la hora_inicio (para que la de
+    la noche siga con todo); si ya es de noche, hasta la hora_fin."""
+    desde = desde or _ahora()
+    if en_ventana(cfg, desde):
+        return hasta_hora_fin(cfg, desde)
+    h, m = _hora(cfg["hora_inicio"])
+    return desde.replace(hour=h, minute=m, second=0, microsecond=0)
+
+
 # ──────────────────────────────────────────────────────────── BigQuery
 
 def campanas_9028(client, fecha, skill: str = "9028") -> list:
@@ -151,12 +183,19 @@ def campanas_9028(client, fecha, skill: str = "9028") -> list:
 
 
 def asegurar_tabla(client, cfg: dict):
-    """Crea la tabla si no existe (particionada por fecha, agrupada por campaña). Nunca la borra."""
+    """Crea la tabla si no existe (particionada por fecha, agrupada por campaña) y le agrega las
+    columnas nuevas de COLUMNAS. Nunca la borra ni quita columnas."""
     from google.cloud import bigquery
     from google.api_core.exceptions import NotFound
     nombre = tabla(cfg)
     try:
-        return client.get_table(nombre)
+        t = client.get_table(nombre)
+        faltan = [bigquery.SchemaField(n, ti, description=d) for n, ti, d in COLUMNAS
+                  if n not in {c.name for c in t.schema}]
+        if faltan:
+            t.schema = list(t.schema) + faltan
+            t = client.update_table(t, ["schema"])
+        return t
     except NotFound:
         t = bigquery.Table(nombre, schema=[bigquery.SchemaField(n, ti, description=d) for n, ti, d in COLUMNAS])
         t.time_partitioning = bigquery.TimePartitioning(field="fecha")
@@ -339,17 +378,107 @@ class ModeloPerezoso:
 
 
 def transcribir(modelo, audio, cfg: dict) -> dict:
-    """Transcribe el numpy de decodificar(). Devuelve transcripcion, segmentos, duracion_audio_s, tiempo_voz_s."""
-    segmentos, info = modelo.transcribe(
-        audio, language="es", beam_size=cfg["beam_size"], temperature=cfg["temperaturas"], vad_filter=True,
-        condition_on_previous_text=False, initial_prompt=cfg["pista_vocabulario"] or None)
+    """Transcribe el numpy de decodificar() y limpia el texto (ver limpiar). Devuelve transcripcion,
+    segmentos, duracion_audio_s, tiempo_voz_s, estado (OK / SIN_VOZ) y calidad."""
+    opciones = dict(language="es", beam_size=cfg["beam_size"], temperature=cfg["temperaturas"], vad_filter=True,
+                    condition_on_previous_text=False)
+    pista = cfg["pista_vocabulario"] or None
+    try:   # hotwords (faster-whisper ≥ 1.0) no arrastra la pista como texto previo
+        segmentos, info = modelo.transcribe(audio, hotwords=pista, **opciones)
+    except TypeError:
+        segmentos, info = modelo.transcribe(audio, initial_prompt=pista, **opciones)
     partes = [(s.start, s.end, s.text.strip()) for s in segmentos]
+    voz = round(getattr(info, "duration_after_vad", None) or sum(b - a for a, b, _ in partes), 1)
+    return {"duracion_audio_s": round(len(audio) / 16000, 1), "tiempo_voz_s": voz,
+            **limpiar(partes, voz, cfg["pista_vocabulario"])}
+
+
+# ──────────────────────────────────────────────────────────── limpieza del texto
+
+def _palabras(texto: str) -> list:
+    return re.findall(r"[a-záéíóúüñ0-9]+", (texto or "").lower())
+
+
+def es_pista(texto: str, pista: str, umbral: float = UMBRAL_PISTA) -> bool:
+    """¿El texto trae la pista de vocabulario? (≥ umbral de sus palabras, en el mismo orden). Whisper la
+    repite cuando no oye nada: en la prueba del 05/11 una llamada sin voz salió igual a la pista."""
+    p, t = _palabras(pista), _palabras(texto)
+    if not p or len(t) < umbral * len(p):
+        return False
+    previa = [0] * (len(t) + 1)      # subsecuencia común más larga, fila a fila
+    for a in p:
+        actual = [0]
+        for j, b in enumerate(t):
+            actual.append(previa[j] + 1 if a == b else max(previa[j + 1], actual[j]))
+        previa = actual
+    return previa[-1] >= umbral * len(p)
+
+
+def colapsar_bucles(texto: str, mas_de: int = 4, dejar: int = 3) -> tuple:
+    """La misma palabra o frase corta (1 a 4 palabras) repetida más de `mas_de` veces seguidas queda en
+    `dejar` ("ya ya ya…" ×200 → "ya ya ya"). Devuelve (texto, hubo_bucle)."""
+    tokens, hubo = (texto or "").split(), False
+    for n in (1, 2, 3, 4):
+        norm = [re.sub(r"[^\wáéíóúüñ]", "", t.lower()) for t in tokens]
+        salida, i = [], 0
+        while i < len(tokens):
+            frase = norm[i:i + n]
+            k = 1
+            if len(frase) == n and all(frase):
+                while norm[i + k * n:i + (k + 1) * n] == frase:
+                    k += 1
+            if k > mas_de:
+                salida += tokens[i:i + dejar * n]
+                i += k * n
+                hubo = True
+            else:
+                salida.append(tokens[i])
+                i += 1
+        tokens = salida
+    return " ".join(tokens), hubo
+
+
+def limpiar(partes: list, tiempo_voz_s: float, pista: str) -> dict:
+    """De los segmentos [(inicio, fin, texto)] quita los que son la pista de vocabulario, colapsa
+    bucles y decide el estado: SIN_VOZ si hay menos de MIN_VOZ_S de voz o el texto queda vacío.
+    Devuelve transcripcion, segmentos, estado y calidad (banderas separadas por |)."""
+    banderas, limpios = [], []
+    for a, b, t in partes:
+        if pista and es_pista(t, pista):
+            banderas.append("pista")
+            continue
+        t, bucle = colapsar_bucles(t)
+        if bucle:
+            banderas.append("bucle")
+        if t:
+            limpios.append((a, b, t))
+    texto, bucle = colapsar_bucles(" ".join(t for _, _, t in limpios))
+    if bucle:
+        banderas.append("bucle")
+    if pista and texto and es_pista(texto, pista):   # la pista partida en varios segmentos
+        texto, limpios = "", []
+        banderas.append("pista")
+    sin_voz = (tiempo_voz_s or 0) < MIN_VOZ_S or not texto
+    if sin_voz:
+        banderas.append("sin_voz")
+    elif len(_palabras(texto)) < MAX_PALABRAS_CORTA:
+        banderas.append("corta")
     return {
-        "transcripcion": " ".join(t for _, _, t in partes if t),
-        "segmentos": "\n".join(f"[{a:.1f}-{b:.1f}] {t}" for a, b, t in partes if t),
-        "duracion_audio_s": round(len(audio) / 16000, 1),
-        "tiempo_voz_s": round(getattr(info, "duration_after_vad", None) or sum(b - a for a, b, _ in partes), 1),
+        "transcripcion": texto,
+        "segmentos": "\n".join(f"[{a:.1f}-{b:.1f}] {t}" for a, b, t in limpios),
+        "estado": "SIN_VOZ" if sin_voz else "OK",
+        "calidad": "|".join(dict.fromkeys(banderas)) or None,
     }
+
+
+def leer_segmentos(texto: str) -> list:
+    """Inverso de la columna segmentos: "[1.5-3.2] texto" por línea → [(1.5, 3.2, "texto")]."""
+    partes = []
+    for linea in (texto or "").splitlines():
+        m = re.match(r"\[(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\]\s*(.*)", linea)
+        if m:
+            partes.append((float(m.group(1)), float(m.group(2)), m.group(3).strip()))
+    return partes
 
 
 # ──────────────────────────────────────────────────────────── proceso
@@ -361,7 +490,8 @@ def _fila(c: dict, fecha, modelo: str, **extra) -> dict:
         "extension_asesor": c["extension_asesor"], "duracion_cdr_s": c["duracion_cdr_s"],
         "hablado_cdr_s": c["hablado_cdr_s"], "duracion_audio_s": None, "tiempo_voz_s": None,
         "transcripcion": None, "segmentos": None, "modelo": modelo, "segundos_proceso": None,
-        "estado": "OK", "error": None, "fecha_proceso": _ahora().strftime("%Y-%m-%d %H:%M:%S"), **extra,
+        "estado": "OK", "error": None, "fecha_proceso": _ahora().strftime("%Y-%m-%d %H:%M:%S"),
+        "calidad": None, **extra,
     }
 
 
@@ -378,6 +508,7 @@ def pendientes(client, cfg: dict, fecha, cliente=None, log=print) -> list:
         cdr = cdr_estaq(cliente, fecha, campanas, cfg["min_hablado_s"], cfg["skill"])
     hechas = ya_guardadas(client, cfg, fecha)
     faltan = [c for c in cdr if c["uniqueid"] not in hechas]
+    AVANCE.update(fecha=str(fecha), cdr=len(cdr), en_tabla=len(hechas), pendientes=len(faltan))
     log(f"🎙️ Transcripción {cfg['skill']} {fecha}: {len(campanas)} campañas, {len(cdr)} llamadas en el CDR "
         f"(≥ {cfg['min_hablado_s']} s), {len(hechas)} ya en la tabla, {len(faltan)} pendientes")
     return faltan
@@ -398,8 +529,9 @@ def procesar_dia(fecha, limite: int = None, cfg: dict = None, client=None, model
     faltan = pendientes(client, cfg, fecha, log=log)
     if limite:
         faltan = faltan[:limite]
-    r = {"fecha": str(fecha), "pendientes": len(faltan), "ok": 0, "error": 0, "sin_audio": 0,
+    r = {"fecha": str(fecha), "pendientes": len(faltan), "ok": 0, "sin_voz": 0, "error": 0, "sin_audio": 0,
          "minutos_audio": 0.0, "segundos_proceso": 0.0, "segundos_descarga": 0.0, "detenido": False}
+    AVANCE.update(a_procesar=len(faltan), hechas=0, ok=0, sin_voz=0, error=0, minutos_audio=0.0)
     if not faltan:
         return r
     nombre_modelo = nombre_modelo or cfg["modelo"]
@@ -433,7 +565,7 @@ def procesar_dia(fecha, limite: int = None, cfg: dict = None, client=None, model
                     audio = decodificar(rutas[c["uniqueid"]])
                     res = transcribir(modelo, audio, cfg)
                     fila = _fila(c, fecha, nombre_modelo, **res, segundos_proceso=round(time.time() - t1, 1))
-                    r["ok"] += 1
+                    r["sin_voz" if res["estado"] == "SIN_VOZ" else "ok"] += 1
                     r["minutos_audio"] += res["duracion_audio_s"] / 60
                 except Exception as e:
                     fila = _fila(c, fecha, nombre_modelo, estado="ERROR", error=str(e)[:MAX_ERROR],
@@ -447,12 +579,14 @@ def procesar_dia(fecha, limite: int = None, cfg: dict = None, client=None, model
                 r["segundos_proceso"] += time.time() - t1
                 por_guardar.append(fila)
                 hechas += 1
+                AVANCE.update(hechas=hechas, ok=r["ok"], sin_voz=r["sin_voz"], error=r["error"],
+                              minutos_audio=round(r["minutos_audio"], 1), segundos_proceso=round(r["segundos_proceso"]))
                 if len(por_guardar) >= cfg["lote_bigquery"]:
                     guardar(client, cfg, por_guardar)
                     por_guardar = []
                 if hechas % 25 == 0:
                     log(f"🎙️ Transcripción {cfg['skill']} {fecha}: {hechas}/{len(faltan)} (OK {r['ok']}, "
-                        f"ERROR {r['error']}) · {r['minutos_audio']:.0f} min de audio · "
+                        f"SIN_VOZ {r['sin_voz']}, ERROR {r['error']}) · {r['minutos_audio']:.0f} min de audio · "
                         f"{r['segundos_proceso'] / 3600:.1f} h de proceso")
             if r["detenido"]:
                 break
@@ -463,7 +597,7 @@ def procesar_dia(fecha, limite: int = None, cfg: dict = None, client=None, model
 
 
 def procesar_pendientes(cfg: dict = None, client=None, log=print, hasta: datetime = None) -> list:
-    """Ayer y los días anteriores (hasta dias_atras) con pendientes, del más reciente al más viejo."""
+    """Hoy (si incluir_hoy), ayer y los días anteriores hasta dias_atras, del más reciente al más viejo."""
     cfg = cfg or leer_config(_config_json())
     if client is None:
         from conexion_bigquery import get_bigquery_client
@@ -472,7 +606,7 @@ def procesar_pendientes(cfg: dict = None, client=None, log=print, hasta: datetim
     resultados, modelo = [], ModeloPerezoso(cfg)
     log(f"🎙️ Transcripción {cfg['skill']}: empieza ({cfg['modelo']}, hasta "
         f"{hasta.strftime('%d/%m %H:%M') if hasta else 'terminar'})")
-    for atras in range(1, cfg["dias_atras"] + 1):
+    for atras in range(0 if cfg["incluir_hoy"] else 1, cfg["dias_atras"] + 1):
         if hasta and _ahora() >= hasta:
             break
         fecha = hoy - timedelta(days=atras)
@@ -484,15 +618,82 @@ def procesar_pendientes(cfg: dict = None, client=None, log=print, hasta: datetim
         resultados.append(r)
         if r["detenido"]:
             break
-    ok = sum(r["ok"] for r in resultados)
-    err = sum(r["error"] for r in resultados)
-    minutos = sum(r["minutos_audio"] for r in resultados)
-    horas = sum(r["segundos_proceso"] for r in resultados) / 3600
-    detenido = any(r["detenido"] for r in resultados)
-    log(f"🎙️ Transcripción {cfg['skill']}: fin · OK {ok}, ERROR {err}, sin audio "
-        f"{sum(r['sin_audio'] for r in resultados)} · {minutos:.0f} min de audio · {horas:.1f} h de proceso"
-        + (" · se detuvo por la hora de fin, sigue mañana" if detenido else ""))
+    _log_fin(cfg, resultados, log)
     return resultados
+
+
+def _log_fin(cfg: dict, resultados: list, log):
+    suma = lambda k: sum(r[k] for r in resultados)
+    detenido = any(r["detenido"] for r in resultados)
+    log(f"🎙️ Transcripción {cfg['skill']}: fin · OK {suma('ok')}, SIN_VOZ {suma('sin_voz')}, ERROR {suma('error')}, "
+        f"sin audio {suma('sin_audio')} · {suma('minutos_audio'):.0f} min de audio · "
+        f"{suma('segundos_proceso') / 3600:.1f} h de proceso"
+        + (" · se detuvo por la hora de corte, sigue en la próxima corrida" if detenido else ""))
+
+
+def correr(cfg: dict, client=None, log=print, fecha=None, limite: int = None, hasta: datetime = None,
+           espera: float = 0, origen: str = "noche"):
+    """
+    Corrida con el candado CORRIENDO: con `fecha` solo ese día (hasta `limite` llamadas); sin ella,
+    procesar_pendientes. espera = segundos que espera si ya hay una corriendo (la de la noche espera a
+    que termine la llamada en curso de la de día); 0 = no espera. Devuelve None si no pudo correr.
+    """
+    if not (CORRIENDO.acquire(timeout=espera) if espera else CORRIENDO.acquire(blocking=False)):
+        log(f"🎙️ Transcripción {cfg['skill']} ({origen}): ya hay una corriendo, no se lanza otra")
+        return None
+    try:
+        AVANCE.clear()
+        AVANCE.update(origen=origen, inicio=_ahora().strftime("%Y-%m-%d %H:%M:%S"),
+                      hasta=hasta.strftime("%Y-%m-%d %H:%M") if hasta else None, hilos=cfg["cpu_threads"])
+        if fecha:
+            resultados = [procesar_dia(fecha, limite=limite, cfg=cfg, client=client, log=log, hasta=hasta)]
+            _log_fin(cfg, resultados, log)
+        else:
+            resultados = procesar_pendientes(cfg, client=client, log=log, hasta=hasta)
+        ULTIMA.clear()
+        ULTIMA.update(AVANCE, fin=_ahora().strftime("%Y-%m-%d %H:%M:%S"), resultados=resultados)
+        return resultados
+    except Exception as e:
+        ULTIMA.clear()
+        ULTIMA.update(AVANCE, fin=_ahora().strftime("%Y-%m-%d %H:%M:%S"), error=str(e)[:MAX_ERROR])
+        raise
+    finally:
+        AVANCE.clear()
+        CORRIENDO.release()
+
+
+def corregir_guardadas(client, cfg: dict, fecha, aplicar: bool = False, log=print) -> list:
+    """Pasa la limpieza (pista, bucles, SIN_VOZ, calidad) a las filas OK ya guardadas de un día, desde
+    su columna segmentos (el audio ya no está). Con aplicar=True hace un solo UPDATE; si no, solo
+    muestra lo que cambiaría."""
+    from google.cloud import bigquery
+    if aplicar:
+        asegurar_tabla(client, cfg)          # agrega la columna calidad si falta
+    tiene_calidad = "calidad" in {c.name for c in client.get_table(tabla(cfg)).schema}
+    parametro = [bigquery.ScalarQueryParameter("fecha", "DATE", str(fecha))]
+    filas = list(client.query(
+        f"SELECT uniqueid, tiempo_voz_s, transcripcion, segmentos, estado, "
+        f"{'calidad' if tiene_calidad else 'CAST(NULL AS STRING) AS calidad'} FROM `{tabla(cfg)}` "
+        f"WHERE fecha = @fecha AND estado != 'ERROR'", job_config=bigquery.QueryJobConfig(query_parameters=parametro)).result())
+    cambios = []
+    for f in filas:
+        nuevo = limpiar(leer_segmentos(f.segmentos), f.tiempo_voz_s, cfg["pista_vocabulario"])
+        if (nuevo["transcripcion"] or "") != (f.transcripcion or "") or nuevo["estado"] != f.estado \
+                or nuevo["calidad"] != f.calidad or nuevo["segmentos"] != (f.segmentos or ""):
+            cambios.append({"uniqueid": f.uniqueid, **nuevo, "antes": f.estado,
+                            "car_antes": len(f.transcripcion or ""), "car_despues": len(nuevo["transcripcion"])})
+    log(f"🎙️ Corrección {fecha}: {len(filas)} filas, {len(cambios)} cambian")
+    if aplicar and cambios:
+        estructura = [bigquery.StructQueryParameter(None, *(bigquery.ScalarQueryParameter(k, "STRING", c[k])
+                      for k in ("uniqueid", "transcripcion", "segmentos", "estado", "calidad"))) for c in cambios]
+        client.query(
+            f"""UPDATE `{tabla(cfg)}` t SET transcripcion = c.transcripcion, segmentos = c.segmentos,
+                    estado = c.estado, calidad = c.calidad
+                FROM UNNEST(@cambios) c WHERE t.fecha = @fecha AND t.uniqueid = c.uniqueid""",
+            job_config=bigquery.QueryJobConfig(query_parameters=parametro + [
+                bigquery.ArrayQueryParameter("cambios", "STRUCT", estructura)])).result()
+        log(f"🎙️ Corrección {fecha}: {len(cambios)} filas actualizadas")
+    return cambios
 
 
 # ──────────────────────────────────────────────────────────── línea de comandos
@@ -502,11 +703,19 @@ def main(argv=None):
     p.add_argument("--fecha", required=True, help="AAAA-MM-DD")
     p.add_argument("--limite", type=int, default=None, help="máximo de llamadas")
     p.add_argument("--modelo", default=None, help="small, medium… (por defecto el de config.json)")
+    p.add_argument("--corregir", action="store_true", help="no transcribe: limpia las filas ya guardadas de --fecha")
+    p.add_argument("--aplicar", action="store_true", help="con --corregir, hace el UPDATE (si no, solo muestra)")
     a = p.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     cfg = leer_config(_config_json())
     if a.modelo:
         cfg["modelo"] = a.modelo
+    if a.corregir:
+        from conexion_bigquery import get_bigquery_client
+        for c in corregir_guardadas(get_bigquery_client(), cfg, date.fromisoformat(a.fecha), aplicar=a.aplicar):
+            print(f"  …{c['uniqueid'][-6:]}: {c['antes']} → {c['estado']} · calidad {c['calidad']} · "
+                  f"{c['car_antes']} → {c['car_despues']} caracteres")
+        return
     t0 = time.time()
     r = procesar_dia(date.fromisoformat(a.fecha), limite=a.limite, cfg=cfg, log=print)
     s_min = r["segundos_proceso"] / r["minutos_audio"] if r["minutos_audio"] else 0
