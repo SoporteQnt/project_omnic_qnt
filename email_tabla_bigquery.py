@@ -31,11 +31,18 @@ Las dos cuentas de la plataforma repiten IDs de campaña: una campaña es
 (Aplicativo, Campaign_Id). Tokens en config.json → email.api_Campañas (actual) y
 email.api_anterior (anterior; si no está, email.api_key).
 
+Respuestas (desde el 03/11/2026): por defecto salen del buzón de Gmail (email_respuestas.py, una fila
+por deudor con las mismas columnas del Excel; del Excel manual solo quedan los correos que el buzón no
+tiene). Con --fuente excel se lee el Excel de downloads/ como antes. La tarea de las 7:30 de app.py
+(email_respuestas.diario) llama a actualizar() con todos los meses desde email_respuestas.desde_mes:
+cada carga reemplaza la tabla entera.
+
 Uso:
   python email_tabla_bigquery.py --solo-local           # mes pasado; arma sin subir (parquet en cache/email_bq)
   python email_tabla_bigquery.py                        # además reemplaza Mensajeria.Email_Envios_Temporal en BigQuery
   python email_tabla_bigquery.py --mes 2026-09
   python email_tabla_bigquery.py --mes 2026-08 2026-09 2026-10   # varios meses en la misma tabla
+  python email_tabla_bigquery.py --mes 2026-09 --fuente excel    # respuestas del Excel manual
 
 Las descargas de campañas terminadas quedan en cache/email_bq: si se corta, al
 volver a correr sigue donde iba. En la copia de prueba (WOLKVOX_COPIA_PRUEBA=1)
@@ -284,17 +291,32 @@ def campanas_del_mes(campanas, mes):
     return campanas[(fecha >= inicio - pd.Timedelta(days=7)) & (fecha < inicio + pd.offsets.MonthBegin(1))]
 
 
-def filas_consolidado(mes):
-    """Deudores del Excel con el mes en Meses_Activo ("2026-09" o "2026-09, 2026-10"), uno por correo."""
+def leer_excel_consolidado():
+    """Excel consolidado manual, con los nombres de columna de la tabla."""
     a = pd.read_excel(EXCEL_CONSOLIDADO, header=2, dtype=str)
     a.columns = [c.strip() for c in a.columns]
-    a = a[a["Meses_Activo"].fillna("").str.split(",").map(lambda meses: mes in [m.strip() for m in meses])]
     df = a.rename(columns={"Correo Cliente": "Correo", "Campaña_Origen": "Campana_Origen_Respuesta",
                            "Total_Interacciones_Email": "Total_Respuestas_Email", "Contacto__c": "Contacto_Excel"})
-    df["Correo"] = df["Correo"].str.strip().str.lower()
     # "APOYO LIC 25-09-2026 MAIL 19.csv" → nombre de la campaña como en el aplicativo
     df["Campana_Origen_Respuesta"] = df["Campana_Origen_Respuesta"].str.replace(
         r"\s*(\(\d+\))?\.(csv|xlsx)$", "", regex=True, flags=re.I)
+    return df
+
+
+def leer_consolidado(fuente):
+    """Una fila por deudor que respondió: del buzón de Gmail (email_respuestas) o del Excel manual."""
+    if fuente == "excel":
+        return leer_excel_consolidado()
+    import email_respuestas
+    from conexion_bigquery import get_bigquery_client
+    return email_respuestas.consolidado(get_bigquery_client())
+
+
+def filas_consolidado(mes, base):
+    """Deudores del consolidado con el mes en Meses_Activo ("2026-09" o "2026-09, 2026-10"), uno por correo."""
+    df = base[base["Meses_Activo"].fillna("").astype(str).str.split(",").map(
+        lambda meses: mes in [m.strip() for m in meses])].copy()
+    df["Correo"] = df["Correo"].astype("string").str.strip().str.lower()
     df["Total_Respuestas_Email"] = pd.to_numeric(df["Total_Respuestas_Email"]).astype("Int64")
     for columna in ("Primer_Fecha_Respuesta", "Ultima_Fecha_Respuesta"):
         df[columna] = pd.to_datetime(df[columna], errors="coerce")
@@ -308,10 +330,10 @@ def filas_consolidado(mes):
     return df.drop_duplicates("Correo")[["Correo", "Contacto_Excel"] + COLUMNAS_EXCEL]
 
 
-def armar_tabla(envios, mes):
-    """Envíos del mes (campaña × correo) + datos del Excel y Contacto__c por correo."""
+def armar_tabla(envios, mes, base):
+    """Envíos del mes (campaña × correo) + datos del consolidado y Contacto__c por correo."""
     df = envios[envios["Fecha_Envio"].dt.strftime("%Y-%m") == mes].reset_index(drop=True)
-    consolidado = filas_consolidado(mes)
+    consolidado = filas_consolidado(mes, base)
     tabla_contactos = tabla_contactos_mes(mes)
     df = df.merge(consolidado, on="Correo", how="left").merge(mapa_contactos(tabla_contactos), on="Correo", how="left")
     df["En_Consolidado"] = df["Correo"].isin(consolidado["Correo"]).map({True: "SI", False: "NO"})
@@ -396,11 +418,11 @@ def contactos_de_correos(correos):
     return get_bigquery_client().query(sql, job_config=config).to_dataframe()
 
 
-def vincular_fuera(tabla, meses):
+def vincular_fuera(tabla, meses, base):
     """Deudores del Excel sin envío a su correo en su mes: se pegan a la fila de un envío del mismo contacto
     (mismo correo en otro mes, u otro correo del contacto), el último envío antes de su primera respuesta o, si
     no hay, el primero después. Si el correo ya quedó vinculado en otro mes no se repite."""
-    consolidado = pd.concat([filas_consolidado(mes).assign(Mes_Excel=mes) for mes in meses], ignore_index=True)
+    consolidado = pd.concat([filas_consolidado(mes, base).assign(Mes_Excel=mes) for mes in meses], ignore_index=True)
     ya = set(tabla.loc[tabla.En_Consolidado == "SI", "Correo"])
     fuera = consolidado[~consolidado.Correo.isin(ya)].drop_duplicates("Correo")
     if fuera.empty:
@@ -444,25 +466,25 @@ def _tipo_bq(serie):
     return "STRING"
 
 
-def subir(df, tabla):
+def subir(df, tabla, descripcion=None):
     from google.cloud import bigquery
     from conexion_bigquery import get_bigquery_client
     client = get_bigquery_client()
     config = bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE", schema=[
         bigquery.SchemaField(c, _tipo_bq(df[c])) for c in df.columns])
     client.load_table_from_dataframe(df, tabla, job_config=config).result()
-    print(f"  {tabla}: {client.get_table(tabla).num_rows:,} filas")
+    destino = client.get_table(tabla)
+    if descripcion is not None:
+        destino.description = descripcion
+        client.update_table(destino, ["description"])
+    print(f"  {tabla}: {destino.num_rows:,} filas")
+    return destino.num_rows
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--mes", nargs="+", default=[mes_pasado()],
-                        help="AAAA-MM, uno o varios (por defecto el mes pasado)")
-    parser.add_argument("--solo-local", action="store_true", help="No sube a BigQuery; deja el parquet en cache/email_bq")
-    args = parser.parse_args()
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    meses = sorted(set(args.mes))
-
+def actualizar(meses, fuente="gmail", subir_bq=True):
+    """Arma la tabla de esos meses y (con subir_bq) reemplaza Mensajeria.Email_Envios_Temporal.
+    → {filas, campanas, subida}."""
+    meses = sorted(set(meses))
     tokens = leer_tokens()
     print("Campañas de los dos aplicativos...")
     campanas = listar_campanas(tokens)
@@ -473,25 +495,48 @@ def main():
     print("Descargando envíos, rebotes, aperturas y clics...")
     descargas = descargar(tokens, enviadas)
 
-    print(f"Armando tabla de {', '.join(meses)}...")
+    print(f"Armando tabla de {', '.join(meses)} (respuestas: {'Excel manual' if fuente == 'excel' else 'buzón de Gmail'})...")
+    base = leer_consolidado(fuente)
     envios = armar_envios(campanas, descargas)
-    envios_mes = pd.concat([armar_tabla(envios, mes) for mes in meses], ignore_index=True)
-    envios_mes = vincular_fuera(envios_mes, meses)
+    envios_mes = pd.concat([armar_tabla(envios, mes, base) for mes in meses], ignore_index=True)
+    envios_mes = vincular_fuera(envios_mes, meses, base)
     nombre = meses[0] if len(meses) == 1 else f"{meses[0]}_a_{meses[-1]}"
     envios_mes.to_parquet(os.path.join(CACHE, f"Email_Envios_{nombre}.parquet"), index=False)
     print(f"  Email_Envios_Temporal: {len(envios_mes):,} filas, {envios_mes[['Aplicativo', 'Campaign_Id']].drop_duplicates().shape[0]} campañas, "
           f"{envios_mes.Contacto__c.ne(TEXTO_NO_ENCONTRADO).sum():,} con Contacto__c, "
-          f"{envios_mes.En_Consolidado.eq('SI').sum():,} filas con datos del Excel")
+          f"{envios_mes.En_Consolidado.eq('SI').sum():,} filas con datos de respuestas")
+    resultado = {"filas": len(envios_mes),
+                 "campanas": int(envios_mes[["Aplicativo", "Campaign_Id"]].drop_duplicates().shape[0]), "subida": False}
 
-    if args.solo_local:
+    if not subir_bq:
         print("--solo-local: no se sube a BigQuery.")
-        return
+        return resultado
     from modo_prueba import es_copia_prueba
     if es_copia_prueba():
         print("Copia de prueba: no se escribe en BigQuery.")
-        return
+        return resultado
     print("Subiendo a BigQuery...")
-    subir(envios_mes, TABLA_ENVIOS)
+    if fuente == "excel":
+        descripcion = f"Meses {', '.join(meses)}. Respuestas: Excel manual (email_tabla_bigquery.py --fuente excel)."
+    else:
+        import email_respuestas
+        descripcion = (f"Meses {', '.join(meses)}. {email_respuestas.MARCA_GMAIL} + Excel manual para los "
+                       "correos que el buzón no tiene.")
+    subir(envios_mes, TABLA_ENVIOS, descripcion)
+    resultado["subida"] = True
+    return resultado
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--mes", nargs="+", default=[mes_pasado()],
+                        help="AAAA-MM, uno o varios (por defecto el mes pasado)")
+    parser.add_argument("--solo-local", action="store_true", help="No sube a BigQuery; deja el parquet en cache/email_bq")
+    parser.add_argument("--fuente", choices=["gmail", "excel"], default="gmail",
+                        help="De dónde salen las respuestas (por defecto el buzón de Gmail)")
+    args = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    actualizar(args.mes, fuente=args.fuente, subir_bq=not args.solo_local)
 
 
 if __name__ == "__main__":

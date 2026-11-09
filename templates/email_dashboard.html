@@ -1102,7 +1102,7 @@
              { clic: () => abrirPersonas(`${x.clase} · con acuerdo de pago`, conAcuerdo, volverAqui), titulo: 'Ver las personas' }),
       ]);
       c.appendChild(h('div', 'dm-pista', 'Clic en Respuestas o en Con acuerdo de pago para ver la lista de personas.'));
-      c.appendChild(h('h4', '', 'Motivos (subcategoría del Excel de respuestas)'));
+      c.appendChild(h('h4', '', 'Motivos (subcategoría de la respuesta)'));
       const max = Math.max(...x.subcategorias.map(s => s.n), 1);
       c.appendChild(tabla(h('table', 'dm-tabla'), [['subcategoria', 'Motivo'], ['n', 'Respuestas', num, true],
         ['pct', '%', (v, f) => barraPct(100 * f.n / x.n, 100 * max / x.n), true]], x.subcategorias));
