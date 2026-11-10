@@ -13568,11 +13568,24 @@ def ivr_programaciones_pagina():
 def ivr_programaciones_lista():
     from database import ProgramacionIvr, IvrCargue
     progs = ProgramacionIvr.query.order_by(ProgramacionIvr.fecha_programada.desc()).limit(200).all()
-    enviados = {c.id: c.enviados for c in IvrCargue.query.filter(
+    cargues = {c.id: c for c in IvrCargue.query.filter(
         IvrCargue.id.in_([p.cargue_id for p in progs if p.cargue_id])).all()}
     from ivr_programaciones import descripcion
     from programaciones_intervalo import descripcion as descripcion_intervalo
-    datos = [{**p.to_dict(), "enviados": enviados.get(p.cargue_id),
+
+    def _campana(p):
+        # Las recurrentes vacían campana_id al pasar al día siguiente (cada día crea la
+        # suya): se muestra la campaña del último cargue que hizo la programación.
+        cargue = cargues.get(p.cargue_id)
+        if p.campana_id:
+            return {"campana_id": p.campana_id,
+                    "campana_nombre": cargue.campana_nombre if cargue and cargue.campana_id == p.campana_id else ""}
+        if cargue and cargue.campana_id:
+            return {"campana_id": cargue.campana_id, "campana_nombre": cargue.campana_nombre or ""}
+        return {"campana_id": "", "campana_nombre": ""}
+
+    datos = [{**p.to_dict(), **_campana(p),
+              "enviados": cargues[p.cargue_id].enviados if p.cargue_id in cargues else None,
               "cuando": (descripcion_intervalo(p) + (f" · hasta {p.fecha_fin}" if p.fecha_fin else "")
                          if p.cada_minutos else
                          descripcion(p.tipo_programacion, p.fecha_programada, p.hora_inicio, p.fecha_inicio, p.fecha_fin))}
