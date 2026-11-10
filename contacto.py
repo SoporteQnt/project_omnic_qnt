@@ -309,6 +309,43 @@ GROUP BY 1, 2, 3, 4, 5
 """
 
 
+COLUMNAS_CONTACTOS = ["Contacto__c", "Operado_Por__c", "Fecha_Gestion__c", "Hora", "Observacion__c",
+                      "Resultado_Detalle__c", "Resultado_Principal__c", "User_RBK__c", "Nombre_Agente"]
+
+
+def sql_contactos_gestion(filas_sql: str, desde: date, hasta_excl: date, grupo="", operador="") -> str:
+    """Excel de contactos del Diario: las mismas filas de la tabla (una por contacto ×
+    día, la última gestión contactada) de los días desde..hasta_excl, con la
+    observación y los resultados de esa gestión en Gestion_Oportunidad__c (mismo
+    cliente, hora y asesor). Fecha y hora Colombia; sin los caracteres de control
+    que Excel no acepta."""
+    filtro = "".join([f" AND f.Fecha_Gestion >= DATE '{desde.isoformat()}' AND f.Fecha_Gestion < DATE '{hasta_excl.isoformat()}'",
+                      f" AND f.OPERADOR = {_lista([grupo])}" if grupo else "",
+                      f" AND f.Operado_Por__c = {_lista([operador])}" if operador else ""])
+    limpio = lambda col: f"REGEXP_REPLACE(g.{col}, r'[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]', ' ') AS {col}"
+    return f"""
+WITH filas AS (SELECT * FROM ({filas_sql})),
+gestion AS (
+    SELECT Contacto__c, DATETIME(Fecha_Gestion__c, '{TZ}') AS Fecha_Gestion_Col, User_RBK__c,
+           Observacion__c, Resultado_Detalle__c, Resultado_Principal__c
+    FROM `{P}.SalesForce.Gestion_Oportunidad__c`
+    WHERE {sql_contactado('Estado_Contacto__c')}
+      AND {_rango_ts('Fecha_Gestion__c', desde, hasta_excl)}
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c, Fecha_Gestion__c, User_RBK__c ORDER BY Id DESC) = 1
+)
+SELECT f.Contacto__c, f.Operado_Por__c, f.Fecha_Gestion AS Fecha_Gestion__c,
+       FORMAT_DATETIME('%H:%M:%S', f.Fecha_Gestion_Col) AS Hora,
+       {limpio('Observacion__c')}, {limpio('Resultado_Detalle__c')}, {limpio('Resultado_Principal__c')},
+       f.User_RBK__c, f.Name AS Nombre_Agente
+FROM filas f
+LEFT JOIN gestion g
+  ON g.Contacto__c = f.Contacto__c AND g.Fecha_Gestion_Col = f.Fecha_Gestion_Col
+ AND IFNULL(g.User_RBK__c, '') = IFNULL(f.User_RBK__c, '')
+WHERE TRUE{filtro}
+ORDER BY f.Fecha_Gestion_Col, f.Operado_Por__c, f.Contacto__c
+"""
+
+
 def sql_clientes(intradia, rebanca, desde: date, hasta_excl: date) -> str:
     """Clientes del intradía por estado de localización (consulta del equipo)."""
     return f"""
@@ -663,6 +700,14 @@ def agregado_mes(client, mes: str, hoy: date, refrescar=False) -> list:
 def filas_detalle(client, mes: str, hoy: date) -> list:
     """Filas completas (una por contacto × día × asesor) para el Excel."""
     return _filas(client, sql_filas_mes(client, mes, hoy) + "\nORDER BY Fecha_Gestion, OPERADOR, Operado_Por__c, Contacto__c")
+
+
+def contactos_mes(client, mes: str, hoy: date, grupo="", operador="", dia=None) -> list:
+    """Contactos de la tabla diaria (uno por cliente × día) con su gestión, para el
+    Excel; con dia, solo los de ese día. El tipo de contacto necesita el mes entero,
+    así que las filas se arman con todo el mes y se filtra después."""
+    desde, hasta = (dia, dia + timedelta(days=1)) if dia else (inicio_mes(mes), _hasta_mes(mes, hoy))
+    return _filas(client, sql_contactos_gestion(sql_filas_mes(client, mes, hoy), desde, hasta, grupo, operador))
 
 
 def clientes_mes(client, mes: str, hoy: date, hasta=None, refrescar=False) -> list:

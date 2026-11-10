@@ -8419,14 +8419,22 @@ def contacto_alertas_datos():
 
 @app.route("/api/contacto/excel")
 def contacto_excel():
-    """Excel con el detalle de lo que se ve: tipo = diario, detalle, recaudo,
-    cierres, contactos, ventas, operadores, clientes, franjas, embudo o proximos."""
+    """Excel con el detalle de lo que se ve: tipo = diario, detalle, contactos_dia,
+    recaudo, cierres, contactos, ventas, operadores, clientes, franjas, embudo o proximos."""
     import contacto as _ct
     tipo = (request.args.get("tipo") or "").strip()
     grupo, operador, _ = _contacto_filtros()
     ahora = datetime.now(COLOMBIA_TZ)
     hoy = ahora.date()
     mes = _contacto_mes_pedido(hoy)
+    dia = None
+    if tipo == "contactos_dia" and request.args.get("fecha"):
+        try:
+            dia = datetime.strptime(request.args["fecha"], "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify({"error": "Fecha no válida"}), 400
+        if _ct.mes_de(dia) != mes or dia > hoy:
+            return jsonify({"error": "La fecha no es del mes elegido"}), 400
     try:
         client = get_bigquery_client()
         if tipo == "diario":
@@ -8440,6 +8448,9 @@ def contacto_excel():
                 df = df[df["OPERADOR"] == grupo]
             if operador:
                 df = df[df["Operado_Por__c"] == operador]
+        elif tipo == "contactos_dia":
+            # Los contactos de un día (o del mes) de la tabla "Contacto día a día", uno por cliente × día, con su gestión.
+            df = pd.DataFrame(_ct.contactos_mes(client, mes, hoy, grupo, operador, dia), columns=_ct.COLUMNAS_CONTACTOS)
         elif tipo in ("recaudo", "cierres", "contactos", "ventas"):
             filas = _ct._filtrar(_contacto_series(client, hoy)[tipo][0], grupo, operador)
             eje = "dia_igual" if tipo == "recaudo" else "Numero_Dia_Habil"
@@ -8486,7 +8497,7 @@ def contacto_excel():
     bio = io.BytesIO()
     df.to_excel(bio, index=False, sheet_name=tipo[:31])
     bio.seek(0)
-    sufijo = "_".join(x for x in (mes, grupo, operador) if x)
+    sufijo = "_".join(x for x in (dia.isoformat() if dia else mes, grupo, operador) if x)
     return send_file(bio, as_attachment=True, download_name=f"Contacto_{tipo}_{sufijo}.xlsx",
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
@@ -9859,7 +9870,10 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     abiertas = _cb.abiertas(client, hoy, refrescar)
     previas = [t for t in abiertas if t["fecha_envio"] < envio.isoformat()]
     tablero = _ciclo_tablero(hoy)
-    props = _ci.proponer(filas, envio, {**ajustes, "valor": _ciclo_valor(hoy, refrescar)}, tablero)
+    # Lo ya aprobado de cada vuelta del predictivo se descuenta del cupo (ciclo.ya_aprobado): sin esto,
+    # al aprobar salía otra propuesta nueva para el mismo grupo y franja.
+    props = _ci.proponer(filas, envio, {**ajustes, "valor": _ciclo_valor(hoy, refrescar)}, tablero,
+                         ya=_ci.ya_aprobado(abiertas, envio, "pred"))
     tarde = []
     if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
         nc = _ciclo_no_contactados(hoy, refrescar)
@@ -9867,7 +9881,7 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
         for a, v in nc.items():
             for c in v:
                 nc_n[(a, c["etapa"])] = nc_n.get((a, c["etapa"]), 0) + 1
-        tarde = _ci.proponer_tarde(filas, hoy, ajustes, nc_n, tablero)
+        tarde = _ci.proponer_tarde(filas, hoy, ajustes, nc_n, tablero, ya=_ci.ya_aprobado(abiertas, hoy, "tarde"))
         # Para el filtro de Etapa: los bloques de la mañana (positivos, no contactados) solo traen
         # clientes de las etapas de su tarea (p["solo"]).
         for p in tarde:
@@ -9883,16 +9897,29 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
                      nombre=t["nombre"], etapas=[e for e in t["etapas"] if e], estrategia=t["estrategia"] or "",
                      nota="", disponible=t["registros"],
                      toma=_cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {}) if t["fecha_envio"] == envio.isoformat() else {})
-    # Nueva tarea (manual) del día de envío: no sale de proponer, se agrega tal como se guardó.
+    # Tareas aprobadas del día de envío que ya no salen de proponer, tal como se guardaron: las Nuevas
+    # tareas (manuales) y las propuestas cuyo id cambió al recalcular (sus clientes quedaron apartados y
+    # la propuesta de hoy ya es otra o no existe; 09/11/2026 Mantenimiento, Jurídico… no salían en Carga).
+    # Igual con la tarde de hoy mientras está abierta su ventana (al aprobarla su etapa principal
+    # puede cambiar y con ella el id de la propuesta).
+    ids_props = {p["id"] for p in props + tarde}
+    dias_extra = {envio.isoformat(): props}
+    if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
+        dias_extra.setdefault(hoy.isoformat(), tarde)
     for t in abiertas:
-        if t["origen"] == "manual" and t["fecha_envio"] == envio.isoformat():
-            props.append({"id": t["propuesta_id"], "fecha": t["fecha_envio"], "franja": t["franja"], "aprobable": False,
-                          "archivo": t["archivo"], "grupo": t["grupo"], "tipo": "manual", "etapas": [e for e in t["etapas"] if e],
+        # de hoy solo la tarde: la mañana de hoy ya va en en_medicion (previas)
+        if (t["fecha_envio"] in dias_extra and t["propuesta_id"] not in ids_props
+                and (t["fecha_envio"] == envio.isoformat() or t["franja"] == "PM")):
+            ids_props.add(t["propuesta_id"])
+            tipo = "manual" if t["origen"] == "manual" else (str(t["propuesta_id"]).split("|") + ["", "", ""])[2]
+            dias_extra[t["fecha_envio"]].append({"id": t["propuesta_id"], "fecha": t["fecha_envio"], "franja": t["franja"], "aprobable": False,
+                          "archivo": t["archivo"], "grupo": t["grupo"], "tipo": tipo, "etapas": [e for e in t["etapas"] if e],
                           "canal": t["canal"], "registros": t["registros"], "disponible": t["registros"],
                           "estrategia": t["estrategia"] or "", "nota": "", "motivo": t["motivo"], "telefonos": {},
                           "nombre": t["nombre"], "estado": "Aprobada", "tarea_id": t["id"], "aprobada_por": t["usuario"] or "",
-                          "telefono": t["telefono"], "origen": "manual",
-                          "toma": _cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {})})
+                          "telefono": t["telefono"], "origen": t["origen"] or "propuesta",
+                          "toma": _cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {})
+                                  if t["fecha_envio"] == envio.isoformat() else {}})
     # Nueva tarea guardada sin aprobar: se vuelve a validar con lo de hoy y sale por aprobar (la de hoy
     # con la tarde, la del día de envío con las propuestas); al aprobarla se arma como las demás.
     guardadas = _cb.guardadas(client, hoy, refrescar)
