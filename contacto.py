@@ -59,8 +59,9 @@ OPERADORES_PROHIBIDOS = (
     "GENNIALS_BPO_CD", "GRADUADOS", "MORACERO_CD", "MORACERO_CD2", "MORACERO_CD3", "MORA_CERO_CD3",
     "FALLECIDOS", "QNT_FALLECIDOS", "QNT_OPERADOR_ESPECIAL", "VENTAS_TERCEROSJUD", "VENTA_TERCEROSJUD",
 )
-# Únicos Operado_Por__c que se clasifican como EXTERNOS (con las dos escrituras de HELLO BPO).
-OPERADORES_EXTERNOS = ("QNT_COBRO", "AVALOGIC", "HELLO BPO", "HELLO_BPO", "VICBRA", "GENNIALS_BPO", "GENNIALS_BPO_2",
+# Únicos Operado_Por__c que se clasifican como EXTERNOS (con las dos escrituras de HELLO BPO), en MAYÚSCULAS
+# porque se comparan con UPPER(). QNT_COBRO_2 y CyC (operaciones nuevas de noviembre 2026) desde 06/11/2026.
+OPERADORES_EXTERNOS = ("QNT_COBRO", "QNT_COBRO_2", "CYC", "AVALOGIC", "HELLO BPO", "HELLO_BPO", "VICBRA", "GENNIALS_BPO", "GENNIALS_BPO_2",
                        "ALVIA_TECH", "SATELITE_1")
 
 GRUPOS = ("RBK", "JURIDICO", "RECAUDO", "MANTENIMIENTO", "DIGITAL", "EXTERNOS", "OTROS")
