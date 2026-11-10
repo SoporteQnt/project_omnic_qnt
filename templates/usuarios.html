@@ -12,6 +12,7 @@
   .us-acciones .form-control-sm { width: auto; }
   .us-clave { width: 130px !important; }
   .us-inactivo td { opacity: .55; }
+  .us-aviso-clave { flex-basis: 100%; color: var(--danger-fg); font-size: .82rem; font-weight: 600; }
   .small { font-size: .82rem; }
 </style>
 {% endblock %}
@@ -113,4 +114,49 @@
       Debe quedar siempre al menos un usuario Analítica activo.</p>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Cada botón de la fila es un formulario aparte: con una clave escrita, "Cambiar" (perfil),
+// Activar/Desactivar o Eliminar NO la guardan (pasó con ccarreno el 09/11/2026). Se detiene
+// el envío y se avisa; mientras se escribe la clave, "Poner clave" se resalta.
+(function () {
+  function claveEscrita(fila) {
+    return Array.prototype.some.call(fila.querySelectorAll('.us-clave'), function (i) { return i.value !== ''; });
+  }
+  function aviso(fila, texto) {
+    var p = fila.querySelector('.us-aviso-clave');
+    if (!p) {
+      p = document.createElement('div');
+      p.className = 'us-aviso-clave';
+      fila.querySelector('.us-acciones').appendChild(p);
+    }
+    p.textContent = texto;
+    if (window.registrarAvisoPantalla) window.registrarAvisoPantalla(texto, 'warning');
+  }
+  document.querySelectorAll('.us-acciones').forEach(function (caja) {
+    var fila = caja.closest('tr');
+    var botonClave = caja.querySelector('form input[name="accion"][value="clave"]').form.querySelector('button');
+    caja.querySelectorAll('.us-clave').forEach(function (i) {
+      i.addEventListener('input', function () {
+        var hay = claveEscrita(fila);
+        botonClave.classList.toggle('btn-primary', hay);
+        botonClave.classList.toggle('btn-outline-secondary', !hay);
+      });
+    });
+    caja.querySelectorAll('form').forEach(function (form) {
+      if (form.querySelector('input[name="accion"]').value === 'clave') return;
+      form.addEventListener('submit', function (e) {
+        if (!claveEscrita(fila)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        aviso(fila, 'Escribiste una clave nueva: este botón no la guarda. Oprime «Poner clave» '
+                    + '(o borra la clave para usar este botón).');
+        botonClave.focus();
+      }, true);
+    });
+  });
+})();
+</script>
 {% endblock %}

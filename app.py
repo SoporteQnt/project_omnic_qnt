@@ -8825,6 +8825,53 @@ scheduler.add_job(
 )
 
 
+# ========== MANTENIMIENTO OPERADORES (mantenimiento_operadores.py) ==========
+# Operacion_Analitica.m_mantenimiento_operadores: clientes con acuerdo vigente que el intradía marca
+# nicho_mes = 'MANTENIMIENTO_OPERADORES'. Dataform la dejó sin programar (congelada del 07/09 al
+# 09/11/2026). Se rehace cada día a las 06:00, después del intradía de las 5:45 (lee Campanas_intradia
+# y el de las 6:45 ya la usa), y al arrancar si hoy no se hizo (~7,5 GB).
+
+def mantenimiento_operadores_programado(solo_si_falta=False):
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import mantenimiento_operadores as _mo
+    client = get_bigquery_client()
+    try:
+        ahora = datetime.now(COLOMBIA_TZ)
+        hecha = _mo.modificada(client)
+        hecha = hecha.astimezone(COLOMBIA_TZ) if hecha else None
+        # Al arrancar: si ya se hizo hoy, no se repite. A las 06:00: si otra copia ya la hizo hoy
+        # después de las 05:50, tampoco.
+        if hecha and hecha.date() == ahora.date() and (solo_si_falta or (hecha.hour, hecha.minute) >= (5, 50)):
+            return
+        if solo_si_falta and ahora.hour < 6:
+            return   # la de las 06:00 la hace
+        r = _mo.actualizar(client)
+        log_task(f"🧾 Mantenimiento operadores rehecha en {r['segundos']} s ({r['gb']} GB): "
+                 f"{r['filas']:,} clientes".replace(",", "."))
+    except Exception as e:
+        logger.exception(f"Mantenimiento operadores: no se pudo actualizar: {e}")
+
+
+scheduler.add_job(
+    mantenimiento_operadores_programado,
+    trigger=CronTrigger(hour=6, minute=0, timezone=COLOMBIA_TZ),
+    id="mantenimiento_operadores_diario",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+scheduler.add_job(
+    mantenimiento_operadores_programado,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=3)),
+    kwargs={"solo_si_falta": True},
+    id="mantenimiento_operadores_arranque",
+    replace_existing=True,
+)
+
+
 # ========== SMS DE COCOM + RAPTOR EN UNA TABLA (Mensajeria.Omnic_SMS) ==========
 # Deja la parte COCOM de cada día igual a Mensajeria_SMS: un día que falta entero se copia (copia
 # de partición, no cuesta lectura) y a un día con filas de menos se le agregan solo las que faltan.
