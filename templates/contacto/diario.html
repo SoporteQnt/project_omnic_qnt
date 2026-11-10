@@ -14,6 +14,13 @@
 <button type="button" class="btn btn-outline-secondary btn-sm" data-excel="franjas"><i class="fas fa-file-excel"></i> Franjas</button>
 {% endblock %}
 
+{% block contacto_css %}
+<style>
+.ct td.descarga { text-align: center; }
+.ct td.descarga .btn { padding: 2px 8px; }
+</style>
+{% endblock %}
+
 {% block contacto_js %}
 <script>
 (() => {
@@ -212,6 +219,7 @@ function pintar() {
   h += franjas();
   h += `</div>`;
   document.getElementById('app').innerHTML = h;
+  document.querySelectorAll('#app [data-dia]').forEach(b => b.addEventListener('click', () => CT.excel('contactos_dia', { ...filtros(), fecha: b.dataset.dia })));
   activarPops();
 }
 
@@ -241,7 +249,9 @@ function tablaDiaria() {
       <td data-v="${vsAnt ?? ''}">${habil(r) && vsAnt != null ? CT.flecha(vsAnt) : ''}</td>
       <td data-v="${vsProm ?? ''}">${habil(r) ? CT.flecha(vsProm) : ''}</td>
       <td>${nf(r.unicos_acum)}</td>
-      <td class="${semaforo(r.pct_recontacto)}" data-v="${r.pct_recontacto ?? ''}">${r.pct_recontacto ? pct(r.pct_recontacto) : ''}</td></tr>`;
+      <td class="${semaforo(r.pct_recontacto)}" data-v="${r.pct_recontacto ?? ''}">${r.pct_recontacto ? pct(r.pct_recontacto) : ''}</td>
+      <td class="descarga">${r.total ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-dia="${r.fecha}"
+        title="Descargar los ${nf(r.total)} contactos del ${DIA_SEM(r.fecha)} ${fecha(r.fecha)}"><i class="fas fa-download"></i></button>` : ''}</td></tr>`;
   }).join('');
   const ult = habiles[habiles.length - 1] || {};
   const mini = (lbl, v, vals, color) => `<div class="spark"><span class="lbl">${lbl}</span><span class="v num">${v}</span>${CT.spark(vals, color)}</div>`;
@@ -255,10 +265,11 @@ function tablaDiaria() {
       ${mini('Únicos acumulados', nf(ult.unicos_acum), habiles.map(r => r.unicos_acum), CT.C.tinta)}
     </div>
     <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Nuevo localizado</th><th>Contacto mes</th><th>Recontacto mes</th><th>Total</th>
-      <th>Únicos diarios</th><th>vs día ant.</th><th>vs promedio</th><th>Únicos acum.</th><th>% Recontacto</th></tr></thead><tbody>
+      <th>Únicos diarios</th><th>vs día ant.</th><th>vs promedio</th><th>Únicos acum.</th><th>% Recontacto</th>
+      <th title="Excel con los contactos del día (uno por cliente, la última gestión contactada): observación, resultados y asesor">Descargar contactos</th></tr></thead><tbody>
     ${filas}
     <tr class="total"><td>Total mes</td><td>${nf(tot.N)}</td><td>${nf(tot.C)}</td><td>${nf(tot.R)}</td><td>${nf(tot.T)}</td>
-      <td>${nf(tot.U)}</td><td></td><td></td><td>${nf(tot.U)}</td><td>${pct(pRec)}</td></tr>
+      <td>${nf(tot.U)}</td><td></td><td></td><td>${nf(tot.U)}</td><td>${pct(pRec)}</td><td></td></tr>
     </tbody></table></div></div>`;
 }
 

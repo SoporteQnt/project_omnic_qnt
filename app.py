@@ -8419,14 +8419,22 @@ def contacto_alertas_datos():
 
 @app.route("/api/contacto/excel")
 def contacto_excel():
-    """Excel con el detalle de lo que se ve: tipo = diario, detalle, recaudo,
-    cierres, contactos, ventas, operadores, clientes, franjas, embudo o proximos."""
+    """Excel con el detalle de lo que se ve: tipo = diario, detalle, contactos_dia,
+    recaudo, cierres, contactos, ventas, operadores, clientes, franjas, embudo o proximos."""
     import contacto as _ct
     tipo = (request.args.get("tipo") or "").strip()
     grupo, operador, _ = _contacto_filtros()
     ahora = datetime.now(COLOMBIA_TZ)
     hoy = ahora.date()
     mes = _contacto_mes_pedido(hoy)
+    dia = None
+    if tipo == "contactos_dia" and request.args.get("fecha"):
+        try:
+            dia = datetime.strptime(request.args["fecha"], "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify({"error": "Fecha no válida"}), 400
+        if _ct.mes_de(dia) != mes or dia > hoy:
+            return jsonify({"error": "La fecha no es del mes elegido"}), 400
     try:
         client = get_bigquery_client()
         if tipo == "diario":
@@ -8440,6 +8448,9 @@ def contacto_excel():
                 df = df[df["OPERADOR"] == grupo]
             if operador:
                 df = df[df["Operado_Por__c"] == operador]
+        elif tipo == "contactos_dia":
+            # Los contactos de un día (o del mes) de la tabla "Contacto día a día", uno por cliente × día, con su gestión.
+            df = pd.DataFrame(_ct.contactos_mes(client, mes, hoy, grupo, operador, dia), columns=_ct.COLUMNAS_CONTACTOS)
         elif tipo in ("recaudo", "cierres", "contactos", "ventas"):
             filas = _ct._filtrar(_contacto_series(client, hoy)[tipo][0], grupo, operador)
             eje = "dia_igual" if tipo == "recaudo" else "Numero_Dia_Habil"
@@ -8486,7 +8497,7 @@ def contacto_excel():
     bio = io.BytesIO()
     df.to_excel(bio, index=False, sheet_name=tipo[:31])
     bio.seek(0)
-    sufijo = "_".join(x for x in (mes, grupo, operador) if x)
+    sufijo = "_".join(x for x in (dia.isoformat() if dia else mes, grupo, operador) if x)
     return send_file(bio, as_attachment=True, download_name=f"Contacto_{tipo}_{sufijo}.xlsx",
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
