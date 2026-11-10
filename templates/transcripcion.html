@@ -1,0 +1,213 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Transcripción de llamadas{% endblock %}
+{% block page_title %}Transcripción de llamadas{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Llamadas del marcador transcritas con Whisper local (sin costo) → BigQuery</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Transcripción</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .tr-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .tr-form .form-group { margin-bottom: 0; }
+  .tr-form input, .tr-form select { max-width: 170px; }
+  .tr-nota { font-size: .82rem; color: var(--text-3); }
+  .tr-tabla { width: 100%; font-variant-numeric: tabular-nums; }
+  .tr-tabla th { font-size: .76rem; color: var(--text-2); text-transform: uppercase; }
+  .tr-tabla td, .tr-tabla th { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .tr-tabla td.n, .tr-tabla th.n { text-align: right; }
+  .tr-barra { position: relative; height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; min-width: 120px; }
+  .tr-barra > span { position: absolute; inset: 0 auto 0 0; background: var(--info-fg); border-radius: 5px; }
+  .tr-barra.total { height: 16px; border-radius: 8px; }
+  .tr-barra.total > span { border-radius: 8px; }
+  .tr-resumen { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; margin: 8px 0 12px; }
+  .tr-resumen .v { font-size: 1.4rem; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .tr-resumen .l { font-size: .8rem; color: var(--text-2); }
+  .tr-subir { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 8px 12px; border: 1px solid var(--border);
+              border-radius: var(--r-md); margin-bottom: 12px; }
+  .tr-ok { color: var(--success-fg); } .tr-mal { color: var(--danger-fg); } .tr-ojo { color: var(--warning-fg); }
+  .tr-texto { max-width: 560px; font-size: .84rem; color: var(--text); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-play mr-1"></i> Transcribir ahora</h3></div>
+  <div class="card-body">
+    <div class="tr-form">
+      <div class="form-group"><label for="trModo">Qué transcribir</label>
+        <select id="trModo" class="form-control form-control-sm">
+          <option value="pendientes">Todas las skills: hoy y los días pendientes</option>
+          <option value="rango">Un rango de días</option>
+        </select></div>
+      <div class="form-group"><label for="trDesde">Desde</label><input type="date" id="trDesde" class="form-control form-control-sm" autocomplete="off"></div>
+      <div class="form-group"><label for="trHasta">Hasta</label><input type="date" id="trHasta" class="form-control form-control-sm" autocomplete="off"></div>
+      <div class="form-group"><label for="trSkill">Skill</label><select id="trSkill" class="form-control form-control-sm"></select></div>
+      <div class="form-group"><label for="trLimite">Máximo por día</label><input type="number" id="trLimite" min="1" class="form-control form-control-sm" placeholder="Todas"></div>
+      <div class="form-group"><label for="trHilos">Hilos de CPU</label><input type="number" id="trHilos" min="1" max="8" class="form-control form-control-sm"></div>
+      <button type="button" id="trCorrer" class="btn btn-primary btn-sm"><i class="fas fa-microphone-lines mr-1"></i> Transcribir</button>
+    </div>
+    <div id="trMsg" class="mt-2 small text-muted"></div>
+    <div id="trConfig" class="tr-nota mt-1"></div>
+  </div>
+</div>
+
+<div class="card card-outline card-info">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-gauge mr-1"></i> En curso</h3></div>
+  <div class="card-body">
+    <div class="tr-subir">
+      <div><strong id="trPorSubir">0</strong> transcritas sin subir a BigQuery <span id="trUltimaSubida" class="tr-nota"></span></div>
+      <button type="button" id="trSubir" class="btn btn-outline-primary btn-sm"><i class="fas fa-cloud-arrow-up mr-1"></i> Subir ya</button>
+      <span id="trSubirMsg" class="small"></span>
+    </div>
+    <div id="trAvance"></div>
+  </div>
+</div>
+
+<div class="card card-outline card-success">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-table mr-1"></i> En la tabla</h3></div>
+  <div class="card-body">
+    <div class="tr-form mb-2">
+      <div class="form-group"><label for="tbDesde">Desde</label><input type="date" id="tbDesde" class="form-control form-control-sm" autocomplete="off"></div>
+      <div class="form-group"><label for="tbHasta">Hasta</label><input type="date" id="tbHasta" class="form-control form-control-sm" autocomplete="off"></div>
+      <div class="form-group"><label for="tbSkill">Skill</label><select id="tbSkill" class="form-control form-control-sm"></select></div>
+      <button type="button" id="tbVer" class="btn btn-outline-secondary btn-sm"><i class="fas fa-rotate mr-1"></i> Ver</button>
+    </div>
+    <table class="tr-tabla"><thead><tr><th>Día</th><th>Skill</th><th class="n">Llamadas</th><th class="n">OK</th><th class="n">Sin voz</th><th class="n">Error</th><th class="n">Min de audio</th><th></th></tr></thead><tbody id="tbResumen"></tbody></table>
+    <div class="tr-nota mt-2">SIN_VOZ = menos de 2 s de voz o texto vacío. La tabla se actualiza cada 5 minutos o con "Ver".</div>
+    <div id="tbLlamadas" class="mt-3"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const nf = n => Number(n || 0).toLocaleString('es-CO');
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const barra = (pct, cls) => `<div class="tr-barra ${cls || ''}"><span style="width:${Math.max(0, Math.min(100, pct))}%"></span></div>`;
+  const horas = min => min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`;
+  let primera = true, nombres = {}, corriendo = false, temporizador = null;
+
+  function opcionesSkill(sel, skills) {
+    sel.innerHTML = '<option value="">Todas</option>' + skills.map(s => `<option value="${s.skill}">${s.skill} · ${esc(s.nombre)}</option>`).join('');
+  }
+
+  function pintar(d) {
+    const c = d.config;
+    nombres = Object.fromEntries(c.skills.map(s => [s.skill, s.nombre]));
+    if (primera) {
+      $('trDesde').value = d.hoy; $('trHasta').value = d.hoy; $('trDesde').max = d.hoy; $('trHasta').max = d.hoy;
+      $('trHilos').value = c.cpu_threads_manual; $('tbDesde').value = d.desde; $('tbHasta').value = d.hasta;
+      opcionesSkill($('trSkill'), c.skills); opcionesSkill($('tbSkill'), c.skills); modo(); primera = false;
+    }
+    $('trConfig').textContent = (c.activo ? `Activa en esta copia: cada noche ${c.hora_inicio}–${c.hora_fin}` + (c.fin_de_semana_hasta_lunes ? ' (la del sábado sigue hasta el lunes)' : '')
+        : 'Apagada en esta copia (config.json transcripcion.activo)')
+      + ` · prioridad: ${c.skills.map(s => `${s.skill} ${s.nombre} (${s.modelo}, ≥ ${s.min_hablado_s} s)`).join(' → ')}`
+      + ` · días: ${c.incluir_hoy ? 'hoy, ' : ''}ayer y ${c.dias_atras} atrás. Lo que se lance de día para solo a las ${c.hora_inicio}.`;
+    const p = d.por_subir || {};
+    $('trPorSubir').textContent = nf(p.n);
+    $('trUltimaSubida').textContent = p.ultima ? `· última subida ${p.ultima.slice(11, 16)}` : '';
+    corriendo = !!d.corriendo;
+    const a = d.avance;
+    if (corriendo && a) {
+      const fin = a.fin_estimado ? a.fin_estimado.slice(11) : '';
+      const alcanza = a.hasta ? (a.alcanza ? `<span class="tr-ok">alcanza antes de las ${a.hasta.slice(11)}</span>` : `<span class="tr-ojo">no alcanza antes de las ${a.hasta.slice(11)}: sigue en la próxima corrida</span>`) : '';
+      const ritmo = Object.entries(a.ritmo || {}).map(([m, s]) => `${m} ${s} s por min de audio`).join(' · ');
+      let html = `<div class="tr-nota">Corriendo ${esc(a.origen)} desde ${(a.inicio || '').slice(11, 16)} · ${a.hilos || 'todos los'} hilos · ritmo ${ritmo}</div>`
+        + `<div class="tr-resumen"><div><div class="v">${a.pct} %</div><div class="l">${nf(a.listas)} de ${nf(a.total)} llamadas listas</div></div>`
+        + `<div><div class="v">${horas(a.falta_min)}</div><div class="l">faltan (termina ~${fin})</div></div><div class="l">${alcanza}</div></div>`
+        + barra(a.pct, 'total')
+        + '<table class="tr-tabla mt-3"><thead><tr><th>Día</th><th>Skill</th><th>Avance</th><th class="n">Listas</th><th class="n">OK</th><th class="n">Sin voz</th><th class="n">Error</th><th class="n">Falta (min de audio)</th></tr></thead><tbody>'
+        + (a.grupos || []).map(g => `<tr><td>${g.fecha}</td><td>${g.skill} · ${esc(g.nombre)} <span class="tr-nota">${g.modelo}</span></td>`
+          + `<td>${barra(g.pct)}</td><td class="n">${nf(g.listas)} / ${nf(g.total)}${g.cdr == null ? ' <span class="tr-nota">(bajando)</span>' : ''}</td>`
+          + `<td class="n">${nf(g.ok)}</td><td class="n">${nf(g.sin_voz)}</td><td class="n">${nf(g.error)}</td><td class="n">${nf(g.falta_min)}</td></tr>`).join('')
+        + '</tbody></table>';
+      $('trAvance').innerHTML = html;
+    } else {
+      const u = d.ultima || {};
+      $('trAvance').innerHTML = '<div class="tr-nota">No hay ninguna transcripción corriendo.'
+        + (u.fin ? ` La última (${esc(u.origen)}) terminó a las ${u.fin.slice(11, 16)}` + (u.error ? ` con error: ${esc(u.error)}` : '')
+          + (u.total ? `: ${nf(u.listas)} de ${nf(u.total)} listas` : '') + (u.detenido ? ' (paró por la hora; sigue en la próxima)' : '') : '')
+        + '</div>';
+    }
+    $('tbResumen').innerHTML = (d.resumen || []).map(r => `<tr><td>${r.fecha}</td><td>${r.skill} · ${esc(nombres[r.skill] || '')}</td>`
+      + `<td class="n">${nf(r.llamadas)}</td><td class="n">${nf(r.ok)}</td><td class="n">${nf(r.sin_voz)}</td><td class="n">${nf(r.error)}</td><td class="n">${nf(r.min_audio)}</td>`
+      + `<td><a href="#" data-f="${r.fecha}" data-s="${r.skill}" class="tb-ver">Ver llamadas</a></td></tr>`).join('')
+      || '<tr><td colspan="8" class="tr-nota">Sin filas en esas fechas.</td></tr>';
+  }
+
+  async function cargar(refrescar) {
+    try {
+      const q = new URLSearchParams({ desde: $('tbDesde').value || '', hasta: $('tbHasta').value || '', skill: $('tbSkill').value || '' });
+      if (refrescar) q.set('refrescar', '1');
+      const r = await fetch('/api/transcripcion/estado?' + q.toString());
+      pintar(await r.json());
+    } catch (e) { $('trMsg').className = 'mt-2 small text-danger'; $('trMsg').textContent = 'Error: ' + e.message; }
+    clearTimeout(temporizador);
+    temporizador = setTimeout(() => cargar(false), corriendo ? 20000 : 60000);   // mientras corre, cada 20 s
+  }
+
+  async function llamadas(fecha, skill, pagina) {
+    $('tbLlamadas').innerHTML = '<div class="tr-nota">⏳ Leyendo…</div>';
+    try {
+      const r = await fetch('/api/transcripcion/llamadas?' + new URLSearchParams({ fecha, skill, pagina }));
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message);
+      const paginas = Math.max(1, Math.ceil(d.total / d.por_pagina));
+      $('tbLlamadas').innerHTML = `<div class="d-flex flex-wrap align-items-center mb-2" style="gap:8px"><strong>${fecha} · ${skill} ${esc(nombres[skill] || '')}</strong>`
+        + `<span class="tr-nota">${nf(d.total)} llamadas · página ${d.pagina} de ${paginas}</span>`
+        + `<button class="btn btn-outline-secondary btn-sm tb-pag" data-p="${d.pagina - 1}" ${d.pagina <= 1 ? 'disabled' : ''}>‹ Anterior</button>`
+        + `<button class="btn btn-outline-secondary btn-sm tb-pag" data-p="${d.pagina + 1}" ${d.pagina >= paginas ? 'disabled' : ''}>Siguiente ›</button></div>`
+        + '<table class="tr-tabla"><thead><tr><th>Hora</th><th>Campaña</th><th>Extensión</th><th class="n">Hablado</th><th>Estado</th><th>Transcripción (300 caracteres)</th></tr></thead><tbody>'
+        + d.filas.map(f => `<tr><td>${(f.fecha_hora || '').slice(11)}</td><td>${esc(f.campana)}</td><td>${esc(f.extension_asesor)}</td><td class="n">${nf(f.hablado_cdr_s)} s</td>`
+          + `<td>${esc(f.estado)}${f.calidad ? `<div class="tr-nota">${esc(f.calidad)}</div>` : ''}</td><td class="tr-texto">${esc(f.texto)}</td></tr>`).join('')
+        + '</tbody></table>';
+      $('tbLlamadas').querySelectorAll('.tb-pag').forEach(b => b.addEventListener('click', () => llamadas(fecha, skill, b.dataset.p)));
+    } catch (e) { $('tbLlamadas').innerHTML = `<div class="small text-danger">Error: ${esc(e.message)}</div>`; }
+  }
+
+  async function correr() {
+    $('trCorrer').disabled = true;
+    $('trMsg').className = 'mt-2 small text-primary'; $('trMsg').textContent = '⏳ Lanzando…';
+    try {
+      const r = await fetch('/api/transcripcion/correr', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modo: $('trModo').value, desde: $('trDesde').value, hasta: $('trHasta').value, skill: $('trSkill').value,
+                               limite: $('trLimite').value, hilos: $('trHilos').value }) });
+      const d = await r.json();
+      $('trMsg').className = 'mt-2 small ' + (d.success ? 'text-success' : 'text-danger');
+      $('trMsg').textContent = d.message;
+      if (!d.success && window.registrarAvisoPantalla) window.registrarAvisoPantalla(d.message, 'warning');
+    } catch (e) { $('trMsg').className = 'mt-2 small text-danger'; $('trMsg').textContent = 'Error: ' + e.message; }
+    $('trCorrer').disabled = false;
+    setTimeout(() => cargar(false), 5000);
+  }
+
+  async function subir() {
+    $('trSubir').disabled = true; $('trSubirMsg').className = 'small text-primary'; $('trSubirMsg').textContent = '⏳ Subiendo…';
+    try {
+      const r = await fetch('/api/transcripcion/subir', { method: 'POST' });
+      const d = await r.json();
+      $('trSubirMsg').className = 'small ' + (d.success ? 'text-success' : 'text-danger'); $('trSubirMsg').textContent = d.message;
+      if (!d.success && window.registrarAvisoPantalla) window.registrarAvisoPantalla(d.message, 'warning');
+    } catch (e) { $('trSubirMsg').className = 'small text-danger'; $('trSubirMsg').textContent = 'Error: ' + e.message; }
+    $('trSubir').disabled = false;
+    cargar(true);
+  }
+
+  function modo() {   // "hoy y pendientes" usa todas las skills y los días de la noche
+    const rango = $('trModo').value === 'rango';
+    ['trDesde', 'trHasta', 'trSkill', 'trLimite'].forEach(id => { $(id).disabled = !rango; });
+  }
+
+  $('trModo').addEventListener('change', modo);
+  $('trCorrer').addEventListener('click', correr);
+  $('trSubir').addEventListener('click', subir);
+  $('tbVer').addEventListener('click', () => { $('tbLlamadas').innerHTML = ''; cargar(true); });
+  document.addEventListener('click', ev => {
+    const a = ev.target.closest('.tb-ver');
+    if (a) { ev.preventDefault(); llamadas(a.dataset.f, a.dataset.s, 1); }
+  });
+  cargar(false);
+})();
+</script>
+{% endblock %}

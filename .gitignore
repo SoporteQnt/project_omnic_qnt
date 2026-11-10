@@ -44,3 +44,5 @@ historico.csv
 
 # Caché local del generador de estrategias (estrategias.py)
 cache/
+# Cola local de grabaciones por transcribir (audios de clientes)
+datos/transcripcion/

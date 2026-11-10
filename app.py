@@ -8573,6 +8573,216 @@ scheduler.add_job(
 )
 
 
+# ========== TRANSCRIPCIÓN DE LLAMADAS DEL MARCADOR (bcrodriguez 09/11/2026) ==========
+# Cada noche (transcripcion.hora_inicio → hora_fin; la del sábado sigue hasta el lunes) baja de EstaQ
+# las grabaciones de las skills de transcripcion.skills (hoy, ayer… dias_atras) a una cola local y las
+# transcribe por prioridad con Whisper local (CPU, gratis) → Temporal.transcripciones_llamadas
+# (services/transcripcion_llamadas.py). Apagado por defecto (transcripcion.activo): una sola copia de
+# Omnic debe correrlo. Si Omnic se reinicia de noche, el arranque retoma; nada se repite. De día se
+# lanza a mano en /transcripcion (Admin) con menos hilos y para sola a la hora_inicio. Lo transcrito
+# que no alcanzó a subir se sube con el botón "Subir ya" o al cerrar Omnic.
+
+def transcripcion_9028_programado(arranque=False):
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import services.transcripcion_llamadas as _tl
+    cfg = _tl.leer_config(load_config())
+    if not cfg["activo"] or (arranque and not _tl.en_ventana(cfg)):
+        return
+    try:   # si hay una corrida de día, espera a que termine la llamada en curso (para sola a esta hora)
+        _tl.correr(cfg, client=get_bigquery_client(), log=log_task, hasta=_tl.hasta_hora_fin(cfg),
+                   espera=60 if arranque else 20 * 60, origen="noche")
+    except Exception as e:
+        logger.exception(f"Transcripción: se detuvo: {e}")
+
+
+def transcripcion_9028_manual(skills, fechas, limite, hilos, quien):
+    """skills = códigos (None = todas); fechas = días (None = hoy y los pendientes, como la noche)."""
+    import services.transcripcion_llamadas as _tl
+    cfg = _tl.leer_config(load_config())
+    cfg["cpu_threads"] = hilos
+    hasta = _tl.hasta_manual(cfg)
+    if fechas:
+        que = f"skills {', '.join(skills) if skills else 'todas'}, días {fechas[-1]} a {fechas[0]}"
+        que += f", hasta {limite} por día" if limite else ""
+    else:
+        que = "todas las skills, hoy y los días pendientes"
+    log_task(f"🎙️ Transcripción a mano ({quien}): {que}, {hilos} hilos de CPU, para a las {hasta:%H:%M}")
+    try:
+        _tl.correr(cfg, client=get_bigquery_client(), log=log_task, skills=skills, fechas=fechas, limite=limite,
+                   hasta=hasta, origen=f"a mano ({quien})", toda_la_cola=not fechas)
+    except Exception as e:
+        logger.exception(f"Transcripción a mano: se detuvo: {e}")
+
+
+def transcripcion_migrar_arranque():
+    """Al arrancar Omnic: copia a la tabla nueva lo que falte de la anterior (la página lee la nueva)."""
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import services.transcripcion_llamadas as _tl
+    cfg = _tl.leer_config(load_config())
+    if cfg["activo"]:
+        try:
+            _tl.migrar_tabla(get_bigquery_client(), cfg, log=log_task)
+        except Exception as e:
+            logger.warning(f"Transcripción: no se pudo copiar la tabla anterior: {e}")
+
+
+_transcripcion_resumen = {}   # (desde, hasta, skill) → (cuándo, filas): 5 min
+
+
+@app.route("/transcripcion", methods=["GET"])
+def transcripcion_pagina():
+    return render_template("transcripcion.html")
+
+
+@app.route("/api/transcripcion/estado", methods=["GET"])
+def transcripcion_estado():
+    """Corrida en curso (avance por día × skill, tiempo que falta), lo que falta por subir, la última
+    corrida y, de la tabla, por día y skill entre desde y hasta (5 min en memoria)."""
+    import services.transcripcion_llamadas as _tl
+    cfg = _tl.leer_config(load_config())
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        hasta = date.fromisoformat(request.args.get("hasta") or hoy.isoformat())
+        desde = date.fromisoformat(request.args.get("desde") or (hasta - timedelta(days=7)).isoformat())
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas no válidas."}), 400
+    skill = (request.args.get("skill") or "").strip() or None
+    clave = (str(desde), str(hasta), skill)
+    guardado = _transcripcion_resumen.get(clave)
+    if not guardado or time.time() - guardado[0] > 300 or request.args.get("refrescar") == "1":
+        try:
+            guardado = (time.time(), _tl.resumen(get_bigquery_client(), cfg, desde, hasta, skill))
+            _transcripcion_resumen[clave] = guardado
+        except Exception as e:
+            logger.warning(f"Transcripción: no se pudo leer el resumen de la tabla: {e}")
+            guardado = guardado or (0, [])
+    ultima = {k: v for k, v in _tl.ULTIMA.items()}
+    return jsonify({
+        "success": True, "corriendo": _tl.CORRIENDO.locked(),
+        "avance": _tl.estado_corrida(cfg) if _tl.CORRIENDO.locked() else None,
+        "por_subir": _tl.por_subir(), "ultima": ultima, "resumen": guardado[1], "hoy": hoy.isoformat(),
+        "desde": str(desde), "hasta": str(hasta),
+        "config": {"activo": cfg["activo"], "skills": cfg["skills"], "hora_inicio": cfg["hora_inicio"],
+                   "hora_fin": cfg["hora_fin"], "dias_atras": cfg["dias_atras"], "incluir_hoy": cfg["incluir_hoy"],
+                   "cpu_threads_manual": cfg["cpu_threads_manual"], "tabla": _tl.tabla(cfg),
+                   "fin_de_semana_hasta_lunes": cfg["fin_de_semana_hasta_lunes"]},
+    })
+
+
+@app.route("/api/transcripcion/llamadas", methods=["GET"])
+def transcripcion_llamadas():
+    """Transcripciones de un día (primeros 300 caracteres), por página."""
+    import services.transcripcion_llamadas as _tl
+    try:
+        fecha = date.fromisoformat(request.args.get("fecha") or "")
+        pagina = int(request.args.get("pagina") or 1)
+    except ValueError:
+        return jsonify({"success": False, "message": "Fecha o página no válidas."}), 400
+    cfg = _tl.leer_config(load_config())
+    datos = _tl.llamadas_dia(get_bigquery_client(), cfg, fecha, (request.args.get("skill") or "").strip() or None, pagina)
+    return jsonify({"success": True, **datos})
+
+
+@app.route("/api/transcripcion/subir", methods=["POST"])
+def transcripcion_subir():
+    """Sube ya a BigQuery lo transcrito que aún no está, sin parar la corrida."""
+    import services.transcripcion_llamadas as _tl
+    try:
+        n = _tl.subir_ya(log_task)
+    except Exception as e:
+        return jsonify({"success": False, "message": f"No se pudo subir: {str(e)[:300]}"}), 500
+    _transcripcion_resumen.clear()
+    return jsonify({"success": True, "message": f"{n} llamadas subidas a BigQuery." if n else "No había nada por subir."})
+
+
+@app.route("/api/transcripcion/correr", methods=["POST"])
+def transcripcion_correr():
+    """Lanza ya, dentro de Omnic (respeta SESION_UNICA): modo=pendientes (todas las skills, hoy y los
+    días pendientes) o modo=rango (desde, hasta, skill, limite por día); hilos = CPU."""
+    from flask import g
+    from modo_prueba import es_copia_prueba
+    import services.transcripcion_llamadas as _tl
+    datos = request.get_json(silent=True) or request.values
+    cfg = _tl.leer_config(load_config())
+    if es_copia_prueba():
+        return jsonify({"success": False, "message": "La copia de prueba no transcribe (no entra a EstaQ)."}), 409
+    if not cfg["activo"]:
+        return jsonify({"success": False, "message": "La transcripción está apagada en esta copia (config.json transcripcion.activo)."}), 409
+    if _tl.CORRIENDO.locked():
+        return jsonify({"success": False, "message": "Ya hay una transcripción corriendo; espera a que termine."}), 409
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        hilos = max(1, min(8, int(datos.get("hilos") or cfg["cpu_threads_manual"])))
+        limite = int(datos.get("limite") or 0) or None
+        d1 = date.fromisoformat(str(datos.get("hasta") or datos.get("desde") or hoy.isoformat()))
+        d0 = date.fromisoformat(str(datos.get("desde") or d1.isoformat()))
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas, límite o hilos no válidos."}), 400
+    skills, fechas = None, None
+    if datos.get("modo") != "pendientes":
+        if d1 > hoy or d0 > d1 or (d1 - d0).days > 31:
+            return jsonify({"success": False, "message": "Rango no válido (hasta hoy y máximo 31 días)."}), 400
+        fechas = [(d1 - timedelta(days=i)).isoformat() for i in range((d1 - d0).days + 1)]
+        skill = str(datos.get("skill") or "").strip()
+        skills = [skill] if skill else None
+    else:
+        limite = None
+    quien = getattr(getattr(g, "usuario", None), "usuario", "") or "sin usuario"
+    scheduler.add_job(transcripcion_9028_manual, trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ)),
+                      args=[skills, fechas, limite, hilos, quien], id="transcripcion_9028_manual",
+                      replace_existing=True, max_instances=1)
+    if not fechas:
+        que = "Transcripción de todas las skills, hoy y los días pendientes, lanzada"
+    else:
+        que = (f"Transcripción {'del ' + skills[0] if skills else 'de todas las skills'} del {d0:%d/%m} al {d1:%d/%m} lanzada"
+               + (f" (hasta {limite} por día)" if limite else ""))
+    return jsonify({"success": True, "message": f"{que} con {hilos} hilos de CPU; para sola a las "
+                                                f"{_tl.hasta_manual(cfg):%H:%M}."})
+
+
+def _hora_transcripcion():
+    import services.transcripcion_llamadas as _tl
+    return _tl._hora(_tl.leer_config(load_config())["hora_inicio"])
+
+
+_HORA_TRANSCRIPCION = _hora_transcripcion()   # cambiarla en config.json pide reiniciar Omnic
+scheduler.add_job(
+    transcripcion_9028_programado,
+    trigger=CronTrigger(hour=_HORA_TRANSCRIPCION[0], minute=_HORA_TRANSCRIPCION[1], timezone=COLOMBIA_TZ),
+    id="transcripcion_9028",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+scheduler.add_job(
+    transcripcion_9028_programado,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=3)),
+    kwargs={"arranque": True},
+    id="transcripcion_9028_arranque",
+    replace_existing=True,
+)
+scheduler.add_job(
+    transcripcion_migrar_arranque,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=1)),
+    id="transcripcion_migrar_arranque",
+    replace_existing=True,
+)
+
+
+def _registrar_subida_al_salir():
+    import atexit
+    import services.transcripcion_llamadas as _tl
+    atexit.register(_tl.subir_al_salir)   # lo transcrito que no alcanzó a subir, antes de cerrar Omnic
+
+
+_registrar_subida_al_salir()
+
+
 # ========== ÚLTIMA VERSIÓN DE CADA ACUERDO (issue #88) ==========
 # Temporal.Omnic_Acuerdos_Ultima: una fila por acuerdo (su última versión) para Ciclo, Inbound,
 # Bitácora y bases_positivos, que antes leían las 48 M versiones de Acuerdo_Pago__c cada vez
@@ -9617,7 +9827,10 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     abiertas = _cb.abiertas(client, hoy, refrescar)
     previas = [t for t in abiertas if t["fecha_envio"] < envio.isoformat()]
     tablero = _ciclo_tablero(hoy)
-    props = _ci.proponer(filas, envio, {**ajustes, "valor": _ciclo_valor(hoy, refrescar)}, tablero)
+    # Lo ya aprobado de cada vuelta del predictivo se descuenta del cupo (ciclo.ya_aprobado): sin esto,
+    # al aprobar salía otra propuesta nueva para el mismo grupo y franja.
+    props = _ci.proponer(filas, envio, {**ajustes, "valor": _ciclo_valor(hoy, refrescar)}, tablero,
+                         ya=_ci.ya_aprobado(abiertas, envio, "pred"))
     tarde = []
     if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
         nc = _ciclo_no_contactados(hoy, refrescar)
@@ -9625,7 +9838,7 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
         for a, v in nc.items():
             for c in v:
                 nc_n[(a, c["etapa"])] = nc_n.get((a, c["etapa"]), 0) + 1
-        tarde = _ci.proponer_tarde(filas, hoy, ajustes, nc_n, tablero)
+        tarde = _ci.proponer_tarde(filas, hoy, ajustes, nc_n, tablero, ya=_ci.ya_aprobado(abiertas, hoy, "tarde"))
         # Para el filtro de Etapa: los bloques de la mañana (positivos, no contactados) solo traen
         # clientes de las etapas de su tarea (p["solo"]).
         for p in tarde:
@@ -9641,16 +9854,29 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
                      nombre=t["nombre"], etapas=[e for e in t["etapas"] if e], estrategia=t["estrategia"] or "",
                      nota="", disponible=t["registros"],
                      toma=_cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {}) if t["fecha_envio"] == envio.isoformat() else {})
-    # Nueva tarea (manual) del día de envío: no sale de proponer, se agrega tal como se guardó.
+    # Tareas aprobadas del día de envío que ya no salen de proponer, tal como se guardaron: las Nuevas
+    # tareas (manuales) y las propuestas cuyo id cambió al recalcular (sus clientes quedaron apartados y
+    # la propuesta de hoy ya es otra o no existe; 09/11/2026 Mantenimiento, Jurídico… no salían en Carga).
+    # Igual con la tarde de hoy mientras está abierta su ventana (al aprobarla su etapa principal
+    # puede cambiar y con ella el id de la propuesta).
+    ids_props = {p["id"] for p in props + tarde}
+    dias_extra = {envio.isoformat(): props}
+    if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
+        dias_extra.setdefault(hoy.isoformat(), tarde)
     for t in abiertas:
-        if t["origen"] == "manual" and t["fecha_envio"] == envio.isoformat():
-            props.append({"id": t["propuesta_id"], "fecha": t["fecha_envio"], "franja": t["franja"], "aprobable": False,
-                          "archivo": t["archivo"], "grupo": t["grupo"], "tipo": "manual", "etapas": [e for e in t["etapas"] if e],
+        # de hoy solo la tarde: la mañana de hoy ya va en en_medicion (previas)
+        if (t["fecha_envio"] in dias_extra and t["propuesta_id"] not in ids_props
+                and (t["fecha_envio"] == envio.isoformat() or t["franja"] == "PM")):
+            ids_props.add(t["propuesta_id"])
+            tipo = "manual" if t["origen"] == "manual" else (str(t["propuesta_id"]).split("|") + ["", "", ""])[2]
+            dias_extra[t["fecha_envio"]].append({"id": t["propuesta_id"], "fecha": t["fecha_envio"], "franja": t["franja"], "aprobable": False,
+                          "archivo": t["archivo"], "grupo": t["grupo"], "tipo": tipo, "etapas": [e for e in t["etapas"] if e],
                           "canal": t["canal"], "registros": t["registros"], "disponible": t["registros"],
                           "estrategia": t["estrategia"] or "", "nota": "", "motivo": t["motivo"], "telefonos": {},
                           "nombre": t["nombre"], "estado": "Aprobada", "tarea_id": t["id"], "aprobada_por": t["usuario"] or "",
-                          "telefono": t["telefono"], "origen": "manual",
-                          "toma": _cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {})})
+                          "telefono": t["telefono"], "origen": t["origen"] or "propuesta",
+                          "toma": _cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {})
+                                  if t["fecha_envio"] == envio.isoformat() else {}})
     # Nueva tarea guardada sin aprobar: se vuelve a validar con lo de hoy y sale por aprobar (la de hoy
     # con la tarde, la del día de envío con las propuestas); al aprobarla se arma como las demás.
     guardadas = _cb.guardadas(client, hoy, refrescar)
