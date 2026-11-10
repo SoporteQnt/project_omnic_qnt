@@ -8872,6 +8872,46 @@ scheduler.add_job(
 )
 
 
+# ========== SEGMENTO BLACK (segmento_black.py) ==========
+# Operacion_Analitica.m_contactos_black = segmento_clasificacion de QNT_Comercial.Intradia_Satelites.
+# Dataform dejó de correrla (última foto 08/10/2026). Foto mensual: cada día a las 06:10 revisa (solo
+# metadatos) si la foto es de un mes anterior y ya llegó el cierre del mes pasado; solo entonces la rehace
+# (~0,2 GB) y guarda la vieja como m_contactos_black_AAAA_MM. El Intradia_Satelites de las 6:30 ya la trae.
+
+def segmento_black_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import segmento_black as _sb
+    try:
+        r = _sb.actualizar(get_bigquery_client())
+        if r.get("hecho"):
+            log_task(f"🖤 Segmento Black: foto de {r['mes']:%m/%Y} hecha en {r['segundos']} s ({r['gb']} GB), "
+                     f"{r['filas']:,} clientes; la anterior quedó en {r['respaldo']}".replace(",", "."))
+        elif not r.get("al_dia"):
+            previa = f"{r['mes_actual']:%m/%Y}" if r.get("mes_actual") else "(ninguna)"
+            log_task(f"🖤 Segmento Black: sigue la foto de {previa} ({r['motivo']})")
+    except Exception as e:
+        logger.exception(f"Segmento Black: no se pudo actualizar: {e}")
+
+
+scheduler.add_job(
+    segmento_black_programado,
+    trigger=CronTrigger(hour=6, minute=10, timezone=COLOMBIA_TZ),
+    id="segmento_black_diario",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+scheduler.add_job(
+    segmento_black_programado,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=4)),
+    id="segmento_black_arranque",
+    replace_existing=True,
+)
+
+
 # ========== SMS DE COCOM + RAPTOR EN UNA TABLA (Mensajeria.Omnic_SMS) ==========
 # Deja la parte COCOM de cada día igual a Mensajeria_SMS: un día que falta entero se copia (copia
 # de partición, no cuesta lectura) y a un día con filas de menos se le agregan solo las que faltan.
