@@ -307,7 +307,9 @@ def _sql_base(tel_cte: str = "") -> str:
     ~1 GB); vacío = la cuenta en vivo, que da lo mismo."""
     tel_cte = tel_cte or te.sql_por_cliente(TABLA_TEL_ESTADO, "@hoy")
     grupo = _sql_grupo("i.Operado_Por__c")
-    bueno = lambda x: f"IF({x} IN UNNEST(IFNULL(tcli.malos, [])), NULL, {x})"   # sin desconectados/equivocados/lista negra
+    # solo los que se pueden marcar: de su familia o con contacto del titular, sin desconectados/equivocados/
+    # lista negra/de otro cliente (jcdelgadillo 10/11/2026: nunca un número fuera de la familia sin contacto)
+    bueno = lambda x: f"IF({x} IN UNNEST(IFNULL(tcli.buenos, [])), {x}, NULL)"
     tels = ", ".join(ORDEN_TEL)
     cel = "COALESCE(" + ", ".join(f"IF(STARTS_WITH({t}, '3'), {t}, NULL)" for t in ORDEN_TEL) + ")"
     sms = ps._sql_positivos(TABLA_INTRADIA)
@@ -356,6 +358,14 @@ g AS (
 ),
 uc AS (SELECT cli, tel FROM g WHERE efectivo AND tel IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY cli ORDER BY f DESC) = 1),
 ob AS (SELECT cli, tobs FROM g WHERE tobs IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY cli ORDER BY f DESC) = 1),
+-- el de la observación no se marca si es de OTRO cliente (en su familia o con contacto de ese titular) y no
+-- de este (jcdelgadillo 09/11/2026: nunca el teléfono de un cliente para llamar a otro; = estado «ajeno»)
+obx AS (
+  SELECT ob.cli FROM ob JOIN `{TABLA_TEL_ESTADO}` t ON t.telefono = ob.tobs
+  GROUP BY ob.cli
+  HAVING LOGICAL_OR(t.Contacto__c != ob.cli AND (t.en_familia OR IFNULL(t.contacto, 0) > 0))
+     AND NOT LOGICAL_OR(t.Contacto__c = ob.cli AND (t.en_familia OR IFNULL(t.contacto, 0) > 0))
+),
 -- contacto de hoy desde las gestiones (~5 min de atraso): el intradía se actualiza horas después
 gh AS (SELECT DISTINCT cli FROM g WHERE efectivo AND DATE(f) = @hoy),
 -- historia de cada teléfono (telefonos_estado): los 3 mejores, los que no se marcan y, para el journey
@@ -366,7 +376,7 @@ c AS (
   SELECT i.Contacto__c AS cli, i.Operado_Por__c AS operador, {grupo} AS grupo,
     tcli.h1, tcli.h2, tcli.h3, tcli.lc, tcli.f_lc, tcli.bar, {bueno('uc.tel')} AS uc, {bueno(_tel('i.Telefono_1'))} AS t1, {bueno(_tel('i.Telefono_2'))} AS t2,
     {bueno(_tel('i.Telefono_3'))} AS t3, {bueno(_tel('i.Tel_Prioridad_4'))} AS t4, {bueno(_tel('i.Tel_Prioridad_5'))} AS t5,
-    {bueno('ob.tobs')} AS obs,
+    IF(obx.cli IS NOT NULL, NULL, {bueno('ob.tobs')}) AS obs,
     i.localizado_historico AS loc, i.Estado_Contacto_Inicio_Mes AS inicio_mes,
     IFNULL(CAST(i.Entidad_principal AS STRING), '') AS entidad, IFNULL(i.Nivel_p = 'P1', FALSE) AS p1,
     IFNULL(DATE(i.Fecha_ultima_gestion) < @ini, TRUE) AS sin_gest,
@@ -390,6 +400,7 @@ c AS (
   LEFT JOIN pos_hoy ph ON ph.cli = i.Contacto__c
   LEFT JOIN uc ON uc.cli = i.Contacto__c
   LEFT JOIN ob ON ob.cli = i.Contacto__c
+  LEFT JOIN obx ON obx.cli = i.Contacto__c
   LEFT JOIN gh ON gh.cli = i.Contacto__c
   LEFT JOIN tcli ON tcli.cli = i.Contacto__c
   WHERE {ct.sql_permitido('i.Operado_Por__c')} AND UPPER(IFNULL(i.Operado_Por__c, '')) != 'PAZ_SALVO'
