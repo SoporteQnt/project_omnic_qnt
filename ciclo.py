@@ -307,7 +307,9 @@ def _sql_base(tel_cte: str = "") -> str:
     ~1 GB); vacío = la cuenta en vivo, que da lo mismo."""
     tel_cte = tel_cte or te.sql_por_cliente(TABLA_TEL_ESTADO, "@hoy")
     grupo = _sql_grupo("i.Operado_Por__c")
-    bueno = lambda x: f"IF({x} IN UNNEST(IFNULL(tcli.malos, [])), NULL, {x})"   # sin desconectados/equivocados/lista negra
+    # solo los que se pueden marcar: de su familia o con contacto del titular, sin desconectados/equivocados/
+    # lista negra/de otro cliente (jcdelgadillo 10/11/2026: nunca un número fuera de la familia sin contacto)
+    bueno = lambda x: f"IF({x} IN UNNEST(IFNULL(tcli.buenos, [])), {x}, NULL)"
     tels = ", ".join(ORDEN_TEL)
     cel = "COALESCE(" + ", ".join(f"IF(STARTS_WITH({t}, '3'), {t}, NULL)" for t in ORDEN_TEL) + ")"
     sms = ps._sql_positivos(TABLA_INTRADIA)
