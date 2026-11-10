@@ -718,10 +718,47 @@ def _nota_minimo(total: int) -> str:
     return "" if total >= PRED_MIN else f"Solo hay {total:,} clientes: menos de 1.500.".replace(",", ".")
 
 
-def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> list:
+def vuelta_de(tipo: str):
+    """'pred1_venta' → ('pred', 1); 'tarde2_perdidos' → ('tarde', 2); 'pred1' (antes del 05/11) →
+    ('pred', 1); cualquier otro tipo → None."""
+    m = re.match(r"(pred|tarde)(\d+)", str(tipo or ""))
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+def ya_aprobado(tareas: list, fecha: date, clase: str) -> dict:
+    """{(archivo, vuelta): registros} de las tareas aprobadas del predictivo propuesto ('pred' o
+    'tarde') con envío 'fecha'. proponer/proponer_tarde descuentan esto del cupo de cada vuelta: sin
+    esto, al aprobar el predictivo de un grupo sus clientes quedaban apartados y la propuesta
+    recalculada salía como otra tarea nueva por aprobar (09/11/2026: RECAUDO aprobó pred1_venta 1.828
+    y enseguida apareció pred1_perdidos 2.049), y la aprobada no salía porque su id ya no existía."""
+    out = {}
+    for t in tareas:
+        if t.get("estado", "aprobada") != "aprobada" or (t.get("origen") or "propuesta") != "propuesta":
+            continue
+        if str(t.get("fecha_envio")) != fecha.isoformat():
+            continue
+        v = vuelta_de((str(t.get("propuesta_id") or "").split("|") + ["", "", ""])[2])
+        if v and v[0] == clase:
+            clave = (t.get("archivo"), v[1])
+            out[clave] = out.get(clave, 0) + int(t.get("registros") or 0)
+    return out
+
+
+def _tareas_vuelta(disp: dict, tope: int, usado: int, bloques=()) -> list:
+    """_tareas_pred de una vuelta a la que ya se le aprobaron 'usado' clientes: solo lo que cabe en
+    el cupo que queda y en tareas de al menos PRED_MIN (la primera del grupo ya está aprobada)."""
+    if not usado:
+        return _tareas_pred(disp, tope, bloques)
+    if tope - usado < PRED_MIN:
+        return []
+    return [t for t in _tareas_pred(disp, tope - usado, bloques) if sum(t[0].values()) >= PRED_MIN]
+
+
+def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None, ya: dict = None) -> list:
     """Propuestas del día de envío por archivo. filas = conteos() (cuenta solo los clientes que una
     tarea no bloquea ese día). La tarde sale como plan (no se aprueba): se arma el mismo día con
-    proponer_tarde."""
+    proponer_tarde. ya = ya_aprobado(…, envio, 'pred'): lo aprobado de cada vuelta del predictivo."""
+    ya = ya or {}
     n, tel, _ = _conteo(filas, "libre_envio")
     todos = _conteo(filas, "n")[0]   # el SMS no lo bloquean las llamadas del día
     archivos = sorted({f["archivo"] for f in filas}, key=_orden_archivo)
@@ -748,8 +785,11 @@ def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> l
         # tarea por etapa principal (completada con la etapa anterior si no llega a 1.500, _tareas_pred).
         for k in range(max(1, int(ajustes.get("capacidad_pred") or 1))):
             tope = cupos.get(a, PRED_MAX) if k == 0 else PRED_MAX
-            tareas = _tareas_pred(resto, tope)
+            usado = ya.get((a, k + 1), 0)
+            tareas = _tareas_vuelta(resto, tope, usado)
             if not tareas:
+                if usado:
+                    continue
                 break
             dia_total = sum(sum(t.values()) for t, _ in tareas)
             for j, (toma, suyas) in enumerate(tareas):
@@ -822,12 +862,13 @@ def proponer(filas: list, envio: date, ajustes: dict, tablero: dict = None) -> l
     return props
 
 
-def proponer_tarde(filas: list, hoy: date, ajustes: dict, nc: dict = None, tablero: dict = None) -> list:
+def proponer_tarde(filas: list, hoy: date, ajustes: dict, nc: dict = None, tablero: dict = None,
+                   ya: dict = None) -> list:
     """Predictivo de la TARDE de hoy por archivo, con la misma regla de la mañana (_tareas_pred: una
     etapa principal por tarea, completada con la anterior si no llega a 1.500). Dentro de cada etapa:
     positivos de audio de hoy sin contacto hoy → no contactados del predictivo de la mañana
     (nc = {(archivo, etapa): n}) → sigue la fila (libres hoy)."""
-    nc = nc or {}
+    nc, ya = nc or {}, ya or {}
     n, tel, pos = _conteo(filas, "libre_hoy", sin_pos=True)
     archivos = sorted({f["archivo"] for f in filas}, key=_orden_archivo)
     grupo_de = {f["archivo"]: f["grupo"] for f in filas}
@@ -838,8 +879,11 @@ def proponer_tarde(filas: list, hoy: date, ajustes: dict, nc: dict = None, table
             disp[("pos_manana", e)] = pos.get((a, e), 0)
             disp[("nc_manana", e)] = nc.get((a, e), 0)
         for k in range(int(ajustes.get("capacidad_tarde") or 0)):
-            tareas = _tareas_pred(disp, PRED_MAX, bloques=("pos_manana", "nc_manana"))
+            usado = ya.get((a, k + 1), 0)
+            tareas = _tareas_vuelta(disp, PRED_MAX, usado, bloques=("pos_manana", "nc_manana"))
             if not tareas:
+                if usado:
+                    continue
                 break
             dia_total = sum(sum(t.values()) for t, _ in tareas)
             for j, (toma, suyas) in enumerate(tareas):

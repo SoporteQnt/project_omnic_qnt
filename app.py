@@ -9827,7 +9827,10 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     abiertas = _cb.abiertas(client, hoy, refrescar)
     previas = [t for t in abiertas if t["fecha_envio"] < envio.isoformat()]
     tablero = _ciclo_tablero(hoy)
-    props = _ci.proponer(filas, envio, {**ajustes, "valor": _ciclo_valor(hoy, refrescar)}, tablero)
+    # Lo ya aprobado de cada vuelta del predictivo se descuenta del cupo (ciclo.ya_aprobado): sin esto,
+    # al aprobar salía otra propuesta nueva para el mismo grupo y franja.
+    props = _ci.proponer(filas, envio, {**ajustes, "valor": _ciclo_valor(hoy, refrescar)}, tablero,
+                         ya=_ci.ya_aprobado(abiertas, envio, "pred"))
     tarde = []
     if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
         nc = _ciclo_no_contactados(hoy, refrescar)
@@ -9835,7 +9838,7 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
         for a, v in nc.items():
             for c in v:
                 nc_n[(a, c["etapa"])] = nc_n.get((a, c["etapa"]), 0) + 1
-        tarde = _ci.proponer_tarde(filas, hoy, ajustes, nc_n, tablero)
+        tarde = _ci.proponer_tarde(filas, hoy, ajustes, nc_n, tablero, ya=_ci.ya_aprobado(abiertas, hoy, "tarde"))
         # Para el filtro de Etapa: los bloques de la mañana (positivos, no contactados) solo traen
         # clientes de las etapas de su tarea (p["solo"]).
         for p in tarde:
@@ -9851,16 +9854,29 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
                      nombre=t["nombre"], etapas=[e for e in t["etapas"] if e], estrategia=t["estrategia"] or "",
                      nota="", disponible=t["registros"],
                      toma=_cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {}) if t["fecha_envio"] == envio.isoformat() else {})
-    # Nueva tarea (manual) del día de envío: no sale de proponer, se agrega tal como se guardó.
+    # Tareas aprobadas del día de envío que ya no salen de proponer, tal como se guardaron: las Nuevas
+    # tareas (manuales) y las propuestas cuyo id cambió al recalcular (sus clientes quedaron apartados y
+    # la propuesta de hoy ya es otra o no existe; 09/11/2026 Mantenimiento, Jurídico… no salían en Carga).
+    # Igual con la tarde de hoy mientras está abierta su ventana (al aprobarla su etapa principal
+    # puede cambiar y con ella el id de la propuesta).
+    ids_props = {p["id"] for p in props + tarde}
+    dias_extra = {envio.isoformat(): props}
+    if _ci.ventana_tarde(ahora or datetime.now(COLOMBIA_TZ)):
+        dias_extra.setdefault(hoy.isoformat(), tarde)
     for t in abiertas:
-        if t["origen"] == "manual" and t["fecha_envio"] == envio.isoformat():
-            props.append({"id": t["propuesta_id"], "fecha": t["fecha_envio"], "franja": t["franja"], "aprobable": False,
-                          "archivo": t["archivo"], "grupo": t["grupo"], "tipo": "manual", "etapas": [e for e in t["etapas"] if e],
+        # de hoy solo la tarde: la mañana de hoy ya va en en_medicion (previas)
+        if (t["fecha_envio"] in dias_extra and t["propuesta_id"] not in ids_props
+                and (t["fecha_envio"] == envio.isoformat() or t["franja"] == "PM")):
+            ids_props.add(t["propuesta_id"])
+            tipo = "manual" if t["origen"] == "manual" else (str(t["propuesta_id"]).split("|") + ["", "", ""])[2]
+            dias_extra[t["fecha_envio"]].append({"id": t["propuesta_id"], "fecha": t["fecha_envio"], "franja": t["franja"], "aprobable": False,
+                          "archivo": t["archivo"], "grupo": t["grupo"], "tipo": tipo, "etapas": [e for e in t["etapas"] if e],
                           "canal": t["canal"], "registros": t["registros"], "disponible": t["registros"],
                           "estrategia": t["estrategia"] or "", "nota": "", "motivo": t["motivo"], "telefonos": {},
                           "nombre": t["nombre"], "estado": "Aprobada", "tarea_id": t["id"], "aprobada_por": t["usuario"] or "",
-                          "telefono": t["telefono"], "origen": "manual",
-                          "toma": _cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {})})
+                          "telefono": t["telefono"], "origen": t["origen"] or "propuesta",
+                          "toma": _cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {})
+                                  if t["fecha_envio"] == envio.isoformat() else {}})
     # Nueva tarea guardada sin aprobar: se vuelve a validar con lo de hoy y sale por aprobar (la de hoy
     # con la tarde, la del día de envío con las propuestas); al aprobarla se arma como las demás.
     guardadas = _cb.guardadas(client, hoy, refrescar)
