@@ -8918,6 +8918,38 @@ scheduler.add_job(
 )
 
 
+# ========== RESPUESTAS DE EMAIL Y TABLA DEL TABLERO (email_respuestas.py) ==========
+# Todos los días a las 7:30: lee del buzón de Gmail las respuestas de los deudores (lo que antes
+# armaba a mano el Excel consolidado) y rehace Mensajeria.Email_Envios_Temporal (envíos, aperturas
+# y clics de la plataforma + respuestas) de email_respuestas.desde_mes al mes actual. Solo con
+# email_respuestas.activo en config.json (una sola copia de Omnic) y nunca en la copia de prueba.
+
+def email_respuestas_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import email_respuestas as _er
+    try:
+        if not _er.config().get("activo"):
+            return
+        r = _er.diario(get_bigquery_client())
+        log_task(f"📧 Email: {r['nuevas']:,} respuestas nuevas del buzón, {r['reclasificadas']:,} cambiaron de "
+                 f"clase; Email_Envios_Temporal con {r['filas_tabla']:,} filas ({r['segundos']} s)".replace(",", "."))
+    except Exception as e:
+        logger.exception(f"Email: no se pudieron actualizar las respuestas y la tabla del tablero: {e}")
+
+
+scheduler.add_job(
+    email_respuestas_programado,
+    trigger=CronTrigger(hour=7, minute=30, timezone=COLOMBIA_TZ),
+    id="email_respuestas_diario",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+
+
 # ========== SEGUIMIENTO DE TAREAS (Performance) ==========
 # Bases cargadas (TareaSeguimiento en app.db) medidas en BigQuery desde la
 # hora de carga: gestionados, efectivos, acuerdos, % contactabilidad y %
