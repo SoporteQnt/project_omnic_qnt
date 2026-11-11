@@ -1571,7 +1571,11 @@ def plan_pruebas(etapa: str, tablero: dict, n: int) -> tuple:
     Se prueban las que aún no tienen veredicto, las de menos marcados primero (en el orden del
     banco); la que ganó con más ventaja va primero en la principal."""
     filas = {f["estrategia"]: f for f in (tablero or {}).get(etapa, [])}
-    ganadoras = sorted((f for f in filas.values() if f.get("veredicto") == "gana"), key=lambda f: -(f["lift"] or 0))
+    # Solo estrategias del banco: una base propia (excel, filtro) puede ganar en el tablero, pero no
+    # se puede poner «primero» en la principal (y no tiene nombre en el banco → KeyError en /api/ciclo).
+    del_banco = {i for i, _, _, _ in BANCO.get(etapa, [])}
+    ganadoras = sorted((f for f in filas.values() if f.get("veredicto") == "gana" and f["estrategia"] in del_banco),
+                       key=lambda f: -(f["lift"] or 0))
     pref = ganadoras[0]["estrategia"] if ganadoras else ""
     cands = [i for i, _, _, _ in BANCO.get(etapa, []) if i not in NO_PROBAR and i not in EN_LA_PRINCIPAL.get(etapa, ())
              and filas.get(i, {}).get("veredicto", "faltan") == "faltan"]
