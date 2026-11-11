@@ -41,6 +41,7 @@ Vincular y evaluación. Nunca carga a EstaQ ni envía nada.
 """
 
 import argparse
+import json
 import os
 import sys
 import uuid
@@ -256,7 +257,7 @@ SELECT cli, operador, grupo, IF(grupo = 'SATELITES', UPPER(TRIM(operador)), grup
     WHEN 'contacto' THEN IF(loc = 'LOCALIZADO', 'localizado', 'perdido')
     WHEN 'localizacion' THEN 'no_localizado'
   END AS sub,
-  positivo, contacto_hoy, vence, ult_fa, saldo,
+  positivo, contacto_hoy, vence, ult_fa, saldo, DATE(fuc, '{ci.TZ}') AS f_ult_contacto,
   -- orden dentro de la campaña (k1 y k2 ascendentes)
   CASE campana
     WHEN 'venta' THEN CASE WHEN inicio_mes IN ('NO_LOCALIZADO', 'PERDIDO') THEN 0
@@ -292,13 +293,14 @@ def leer(client, hoy: date, envio: date) -> pd.DataFrame:
 
 
 CACHE_MIN = 30   # medir / base reusan la lectura de los últimos 30 min; subir siempre lee de nuevo
+VERSION_CACHE = 2   # súbela cuando cambien las columnas de sql_clientes
 
 
 def leer_con_cache(client, hoy: date, envio: date, fresco: bool = False) -> pd.DataFrame:
     """leer() guardado en la carpeta temporal (datos de clientes: nunca en el repo) por CACHE_MIN."""
     import tempfile
     import time
-    ruta = os.path.join(tempfile.gettempdir(), f"terminator_{hoy.isoformat()}_{envio.isoformat()}.pkl")
+    ruta = os.path.join(tempfile.gettempdir(), f"terminator_v{VERSION_CACHE}_{hoy.isoformat()}_{envio.isoformat()}.pkl")
     if not fresco and os.path.exists(ruta) and time.time() - os.path.getmtime(ruta) < CACHE_MIN * 60:
         return pd.read_pickle(ruta)
     df = leer(client, hoy, envio)
@@ -349,6 +351,31 @@ def con_telefono(df: pd.DataFrame, canal: str) -> pd.DataFrame:
     return df[df["Telefono"].notna()]
 
 
+def filtrar(df: pd.DataFrame, saldo_min: float = 0, saldo_max: float = 0, perdidos_desde: date = None,
+            perdidos_hasta: date = None) -> tuple:
+    """Condiciones del pedido (jcdelgadillo 11/11/2026): saldo capital entre saldo_min y saldo_max
+    (0 = sin límite) y perdidos solo con el último contacto desde perdidos_desde (los más viejos salen;
+    los demás clientes no cambian). Devuelve (df filtrado, texto de las condiciones)."""
+    texto = []
+    if saldo_min:
+        df = df[df["saldo"] >= saldo_min]
+    if saldo_max:
+        df = df[df["saldo"] <= saldo_max]
+    if saldo_min or saldo_max:
+        texto.append("saldo capital " + (f"de {_fmt(saldo_min)} " if saldo_min else "") + (f"hasta {_fmt(saldo_max)}" if saldo_max else "o más"))
+    if perdidos_desde:
+        f = pd.to_datetime(df["f_ult_contacto"]).dt.date
+        viejo = (df["sub"] == "perdido") & ~(f >= perdidos_desde)
+        df = df[~viejo]
+        texto.append(f"perdidos con último contacto desde {perdidos_desde.strftime('%d/%m/%Y')}")
+    if perdidos_hasta:
+        f = pd.to_datetime(df["f_ult_contacto"]).dt.date
+        nuevo = (df["sub"] == "perdido") & ~(f <= perdidos_hasta)
+        df = df[~nuevo]
+        texto.append(f"perdidos con último contacto hasta {perdidos_hasta.strftime('%d/%m/%Y')}")
+    return df, " · ".join(texto)
+
+
 def medir(df: pd.DataFrame, ocupados: set, hoy: date, envio: date) -> pd.DataFrame:
     """Por operación × campaña × sub: clientes, con teléfono para llamar, con celular, positivos,
     ya en una tarea de llamada del Ciclo ese día y libres para una llamada."""
@@ -369,6 +396,13 @@ def medir(df: pd.DataFrame, ocupados: set, hoy: date, envio: date) -> pd.DataFra
     return g.sort_values(["archivo", "prio", "sub"]).drop(columns="prio")
 
 
+def antes_de_condiciones(df0: pd.DataFrame, df: pd.DataFrame, campana: str, archivo: str, sub: str = "") -> dict:
+    """Cuántos clientes tenía la campaña en la operación antes y después de las condiciones del pedido."""
+    sel = lambda d: d[(d["campana"] == campana) & (d["archivo"] == archivo) & ((d["sub"] == sub) if sub else True)]
+    n0, n1 = len(sel(df0)), len(sel(df))
+    return {"universo": n0, "fuera_previo": {"no cumplen las condiciones de este pedido": n0 - n1} if n0 > n1 else {}}
+
+
 def base(df: pd.DataFrame, campana: str, archivo: str, canal: str, tamano: int, ocupados: set,
          hoy: date, envio: date, sub: str = "") -> pd.DataFrame:
     """La base de una tarea: una campaña, una operación, un canal. En el orden de la campaña, sin
@@ -382,14 +416,131 @@ def base(df: pd.DataFrame, campana: str, archivo: str, canal: str, tamano: int, 
     d = df[(df["campana"] == campana) & (df["archivo"] == archivo)]
     if sub:
         d = d[d["sub"] == sub]
+    fuera, n = {}, len(d)
+
+    def paso(nuevo, motivo):
+        nonlocal n
+        if n - len(nuevo):
+            fuera[motivo] = n - len(nuevo)
+        n = len(nuevo)
+        return nuevo
     if campana == "venta" and canal == "Predictivo":
-        d = d[d["sub"] != "calentar"]
+        d = paso(d[d["sub"] != "calentar"], "Renuente / No interesado (nunca predictivo)")
     if envio == hoy:
-        d = d[~d["contacto_hoy"]]
+        d = paso(d[~d["contacto_hoy"]], "contactados hoy")
     if canal != "SMS":
-        d = d[~d["cli"].isin(ocupados)]
-    d = con_telefono(d.sort_values(["k1", "k2", "cli"]), canal)
-    return d.head(min(tamano or DEFECTO[canal], TOPE[canal]))
+        d = paso(d[~d["cli"].isin(ocupados)], "ya están en otra llamada del Ciclo ese día")
+    d = paso(con_telefono(d.sort_values(["k1", "k2", "cli"]), canal),
+             "sin celular" if canal == "SMS" else "sin teléfono que se pueda marcar para este canal")
+    b = paso(d.head(min(tamano or DEFECTO[canal], TOPE[canal])), "no cupieron en el tamaño pedido (quedan para otra tarea)")
+    b = b.copy()
+    b.attrs["fuera"] = fuera
+    return b
+
+
+QUIENES_SUB = {
+    "pendiente": "firmaron un acuerdo y no han pagado la cuota inicial",
+    "cuota": "acuerdo en cuotas con la cuota mensual sin pagar",
+    "anulado": "Salesforce anuló su acuerdo por no pagar (anulado por vencimiento)",
+    "venta": "contacto efectivo este mes (sin página web, Facebook ni Instagram), sin acuerdo ni pago este mes",
+    "calentar": "contactados este mes que dijeron Renuente o No interesado (solo SMS o audio)",
+    "localizado": "los contactamos en los últimos 6 meses, pero este mes todavía no (localizado_historico LOCALIZADO)",
+    "perdido": "los contactamos alguna vez, pero el último contacto efectivo fue hace más de 6 meses (localizado_historico PERDIDO)",
+    "no_localizado": "nunca hemos hablado con ellos (localizado_historico NO_LOCALIZADO)",
+}
+ORDEN_TEXTO = {
+    "recaudo": "primero la cuota que vence antes",
+    "caidos": "primero la caída más reciente",
+    "venta": "primero los que empezaron el mes sin localizar o perdidos y ya contestaron, luego «Otras prioridades», "
+             "luego los que respondieron a un audio o SMS, luego el contacto más reciente",
+    "contacto": "primero los que respondieron este mes a un audio o SMS sin contacto efectivo, luego los localizados con "
+                "voluntad de pago, luego los localizados por contacto más reciente y al final los perdidos, del que se "
+                "perdió hace menos al que se perdió hace más (y por intensidad del teléfono 1)",
+    "localizacion": "primero los que respondieron a un audio o SMS, luego saldo mayor a 4 millones con 3 o más productos, luego por saldo",
+}
+ORDEN_SUB = {   # cuando la tarea lleva un solo grupo de Contacto, su orden propio
+    "localizado": "primero los que respondieron este mes a un audio o SMS sin contacto efectivo, luego los que dijeron "
+                  "tener voluntad de pago, luego por contacto más reciente (el mes pasado primero)",
+    "perdido": "primero los que respondieron este mes a un audio o SMS sin contacto efectivo, luego del que se perdió hace "
+               "menos al que se perdió hace más (último contacto más reciente primero) y por intensidad del teléfono 1",
+}
+TEL_TEXTO = {
+    "ta": "el de la última gestión con contacto efectivo hasta el día en que firmó el acuerdo; si no hay, el último contacto y luego el mejor según su historia",
+    "uc": "el del último contacto efectivo; si no hay, el mejor según su historia",
+    "h1": "el mejor según la historia del teléfono: primero donde ya contestó el titular (del contacto más reciente al más viejo), luego tercero, contestó, buzón, sin probar y no contesta; dentro de cada estado va primero el que no se marcó ayer",
+    "lc": "el que contestó más reciente (IVR o predictivo); si no hay, el mejor según su historia",
+    "bar": "barrido: el siguiente número de la familia sin probar (luego por confirmar, buzón, no contesta), un número por registro",
+}
+ESTADO_TEXTO = {"contacto": "ya contestó el titular", "tercero": "contestó un tercero",
+                "contesta": "contestó (audio o asesor, sin confirmar que fuera el titular)", "buzon": "buzón",
+                "sin_probar": "sin probar", "por_confirmar": "por confirmar", "no_contesta": "no contesta",
+                "sin_historia": "sin historia en la tabla de teléfonos"}
+SIEMPRE_FUERA = ("pagaron este mes (nunca se les vuelve a llamar en el mes), paz y salvo o acuerdo pagado pendiente de "
+                 "paz y salvo, acuerdo al día (cuota a más de 7 días), operadores prohibidos, mora -99 y operación OTROS; "
+                 "nunca se marcan teléfonos desconectados, equivocados, de lista negra, de otro cliente o fuera de la familia")
+
+
+def estados_telefono(client, b: pd.DataFrame, maximo: int = 5000) -> dict:
+    """{estado: clientes} del teléfono elegido según telefonos_estado (solo bases de hasta 'maximo')."""
+    if b.empty or len(b) > maximo:
+        return {}
+    pares = [bigquery.StructQueryParameter(None, bigquery.ScalarQueryParameter("cli", "STRING", c),
+                                           bigquery.ScalarQueryParameter("tel", "STRING", t))
+             for c, t in zip(b["cli"], b["Telefono"])]
+    sql = (f"SELECT IFNULL(t.estado, 'sin_historia') AS estado, COUNT(*) AS n FROM UNNEST(@p) p "
+           f"LEFT JOIN `{te.tabla_lectura()}` t ON t.Contacto__c = p.cli AND t.telefono = p.tel GROUP BY 1")
+    try:
+        r = client.query(sql, job_config=bigquery.QueryJobConfig(
+            query_parameters=[bigquery.ArrayQueryParameter("p", "STRUCT", pares)])).result()
+        return {x.estado: x.n for x in r}
+    except Exception:
+        return {}
+
+
+def describir(b: pd.DataFrame, campana: str, canal: str, franja: str, envio: date, condiciones: str = "",
+              estados: dict = None) -> list:
+    """Descripción completa de la tarea para el Ciclo: [{n, nombre, quienes, orden}] (como
+    ciclo.describir). Lo que se ve en la fila, en la ficha y en el Excel (jcdelgadillo 11/11/2026:
+    «la descripción dejémosla lo más completa posible»)."""
+    c = CAMPANAS[campana]
+    out = [{"n": None, "nombre": f"Terminator · campaña {c['nombre']}",
+            "quienes": f"KPI: {c['kpi']}. {canal}, {'mañana' if franja == 'AM' else 'tarde'} del {envio.strftime('%d/%m/%Y')}. "
+                       f"Una sola campaña por tarea (no se mezcla con otras)", "orden": ""}]
+    for sub, n in b["sub"].value_counts().items():
+        pos = int(b.loc[b["sub"] == sub, "positivo"].sum())
+        out.append({"n": int(n), "nombre": SUBS.get(sub, sub),
+                    "quienes": QUIENES_SUB.get(sub, "") + (f"; {_fmt(pos)} respondieron este mes a un audio o SMS" if pos else ""),
+                    "orden": ORDEN_SUB.get(sub, ORDEN_TEXTO[campana]) if b["sub"].nunique() == 1 else ORDEN_TEXTO[campana]})
+    if condiciones:
+        out.append({"n": None, "nombre": "Condiciones de este pedido", "quienes": condiciones + " (solo para esta tarea)", "orden": ""})
+    regla = "bar" if canal == "Audio" and campana == "localizacion" else c["tel"][0]
+    tel = TEL_TEXTO.get(regla, "") + (" (solo celulares)" if canal == "SMS" else "")
+    if estados:
+        orden_e = ("contacto", "tercero", "contesta", "buzon", "por_confirmar", "sin_probar", "no_contesta")
+        partes = [f"{_fmt(estados[e])} {ESTADO_TEXTO.get(e, e)}"
+                  for e in sorted(estados, key=lambda e: orden_e.index(e) if e in orden_e else 99)]
+        tel += ". Estado del número elegido: " + ", ".join(partes)
+    origenes = b["Origen"].value_counts()
+    if len(origenes) > 1:
+        tel += ". De dónde sale: " + ", ".join(f"{_fmt(v)} {k.lower()}" for k, v in origenes.items())
+    cel = int(b["Telefono"].astype(str).str.startswith("3").sum())
+    tel += f". {_fmt(cel)} celulares de {_fmt(len(b))}; cada cliente lleva 2 teléfonos alternos en el Excel"
+    out.append({"n": None, "nombre": "Teléfono a marcar", "quienes": tel, "orden": ""})
+    fuera = {**(b.attrs.get("fuera_previo") or {}), **(b.attrs.get("fuera") or {})}
+    universo = b.attrs.get("universo")
+    if fuera or universo:
+        txt = ", ".join(f"{_fmt(v)} {k}" for k, v in fuera.items() if v)
+        if universo:
+            txt = f"de {_fmt(universo)} clientes de esta campaña en la operación entran {_fmt(len(b))}" + (f": salen {txt}" if txt else "")
+        out.append({"n": None, "nombre": "Quedaron fuera de esta tarea", "quienes": txt, "orden": ""})
+    out.append({"n": None, "nombre": "Siempre fuera", "quienes": SIEMPRE_FUERA, "orden": ""})
+    return out
+
+
+def texto_descripcion(desc: list) -> str:
+    """La descripción en una línea (columna estrategia: la ven el Excel y las tareas ya en medición)."""
+    return " · ".join(f"{_fmt(x['n']) + ' ' if x['n'] is not None else ''}{x['nombre']}: {x['quienes']}"
+                      + (f". Orden: {x['orden']}" if x["orden"] else "") for x in desc)
 
 
 def a_ciclo(b: pd.DataFrame) -> pd.DataFrame:
@@ -430,7 +581,7 @@ def tipo_tarea(campana: str, canal: str, franja: str, etapas: list) -> str:
 
 
 def subir(client, b: pd.DataFrame, campana: str, archivo: str, canal: str, envio: date, franja: str,
-          usuario: str, motivo: str) -> dict:
+          usuario: str, motivo: str, condiciones: str = "", desc: list = None) -> dict:
     """Guarda la tarea aprobada en el Ciclo (ciclo_bq.guardar) con origen terminator."""
     import ciclo_bq as cb
     if b.empty:
@@ -440,17 +591,20 @@ def subir(client, b: pd.DataFrame, campana: str, archivo: str, canal: str, envio
     tipo = tipo_tarea(campana, canal, franja, etapas)
     # plan_carga lee el tipo en el último pedazo; ya_aprobado no la cuenta (origen terminator)
     pid = f"terminator-{uuid.uuid4().hex[:6]}|{archivo}|{envio.isoformat()}|{franja}|{tipo}"
-    subs = ", ".join(f"{SUBS.get(s, s)} {n:,}".replace(",", ".") for s, n in b["sub"].value_counts().items())
+    desc = desc or describir(b, campana, canal, franja, envio, condiciones, estados_telefono(client, b))
     nombre = f"{archivo} · {'Mañana' if franja == 'AM' else 'Tarde'} · {CAMPANAS[campana]['nombre']} · {canal} (Terminator)"
     nueva = {"propuesta_id": pid, "fecha_envio": envio, "franja": franja, "usuario": usuario, "nombre": nombre,
              "archivo": archivo, "grupo": grupo, "etapas": etapas,
-             "estrategia": f"Terminator · {CAMPANAS[campana]['nombre']} (KPI {CAMPANAS[campana]['kpi']}): {subs}",
+             "estrategia": texto_descripcion(desc),
+             # pedido (JSON) = la descripción en partes: el Ciclo la muestra tal cual (ciclo.describir)
+             "pedido": json.dumps({"terminator": campana, "condiciones": condiciones, "descripcion": desc}, ensure_ascii=False),
              "canal": canal, "telefono": "recomendado", "origen": "terminator", "motivo": motivo}
     hechas = cb.guardar(client, [nueva], {pid: a_ciclo(b)})
     return hechas[0]
 
 
-def guardar_excel(b: pd.DataFrame, campana: str, archivo: str, canal: str, envio: date, franja: str) -> str:
+def guardar_excel(b: pd.DataFrame, campana: str, archivo: str, canal: str, envio: date, franja: str,
+                  desc: list = None) -> str:
     """Excel en Descargas\\Terminator_<DD-MM-AAAA>\\ (hoja Base: Contacto__c, Telefono; hoja Detalle)."""
     carpeta = os.path.join(os.path.expanduser("~"), "Downloads", f"Terminator_{envio.strftime('%d-%m-%Y')}")
     os.makedirs(carpeta, exist_ok=True)
@@ -463,6 +617,9 @@ def guardar_excel(b: pd.DataFrame, campana: str, archivo: str, canal: str, envio
     with pd.ExcelWriter(ruta) as w:
         det[["Contacto__c", "Telefono"]].to_excel(w, sheet_name="Base", index=False)
         det.drop(columns=["Telefonos"]).to_excel(w, sheet_name="Detalle", index=False)
+        if desc:
+            pd.DataFrame([{"Clientes": x["n"], "Qué": x["nombre"], "Quiénes / detalle": x["quienes"], "Orden": x["orden"]}
+                          for x in desc]).to_excel(w, sheet_name="Tarea", index=False)
     return ruta
 
 
@@ -485,6 +642,10 @@ def _cli():
     ap.add_argument("--franja", default="AM", choices=("AM", "PM"))
     ap.add_argument("--usuario", default="")
     ap.add_argument("--motivo", default="")
+    ap.add_argument("--saldo-min", type=float, default=0, help="saldo capital mínimo (pesos)")
+    ap.add_argument("--saldo-max", type=float, default=0, help="saldo capital máximo (pesos)")
+    ap.add_argument("--perdidos-desde", help="solo perdidos con último contacto desde AAAA-MM-DD")
+    ap.add_argument("--perdidos-hasta", help="solo perdidos con último contacto hasta AAAA-MM-DD")
     ap.add_argument("--si", action="store_true", help="confirmo subir la tarea al Ciclo")
     ap.add_argument("--fresco", action="store_true", help="no usar la lectura guardada de los últimos 30 min")
     a = ap.parse_args()
@@ -519,6 +680,12 @@ def _cli():
 
     df = leer_con_cache(client, hoy, envio, fresco=a.accion == "subir" or a.fresco)
     ocupados = en_tareas(client, envio)
+    desde = datetime.strptime(a.perdidos_desde, "%Y-%m-%d").date() if a.perdidos_desde else None
+    hasta = datetime.strptime(a.perdidos_hasta, "%Y-%m-%d").date() if a.perdidos_hasta else None
+    df0 = df
+    df, condiciones = filtrar(df, a.saldo_min, a.saldo_max, desde, hasta)
+    if condiciones:
+        print("Condiciones:", condiciones)
     print(f"Intradía de {hoy} · envío {envio} · {len(df):,} clientes · {len(ocupados):,} ya en llamadas del Ciclo ese día".replace(",", "."))
 
     if a.accion == "medir":
@@ -539,21 +706,28 @@ def _cli():
         sys.exit("Falta --campana y --operacion.")
     archivo = a.operacion.upper()
     b = base(df, a.campana, archivo, a.canal, a.tamano, ocupados, hoy, envio, a.sub)
+    b.attrs.update(antes_de_condiciones(df0, df, a.campana, archivo, a.sub))
     minimo = MINIMO.get(a.canal, 0)
     print(f"{archivo} · {CAMPANAS[a.campana]['nombre']} · {a.canal} · {a.franja} {envio}: {_fmt(len(b))} clientes"
-          + (f"  (OJO: menos de {_fmt(minimo)}, mínimo del predictivo)" if minimo and len(b) < minimo else ""))
+          + (f"  (referencia: el Ciclo pide {_fmt(minimo)} en predictivo; Terminator no tiene mínimo)" if minimo and len(b) < minimo else ""))
     if not b.empty:
         print(b["sub"].map(lambda s: SUBS.get(s, s)).value_counts().to_string())
         print("Teléfono:\n" + b["Origen"].value_counts().to_string())
+    desc = describir(b, a.campana, a.canal, a.franja, envio, condiciones, estados_telefono(client, b)) if not b.empty else []
+    if desc:
+        print("\nDescripción de la tarea:")
+        for x in desc:
+            print(f"- {_fmt(x['n']) + ' ' if x['n'] is not None else ''}{x['nombre']}: {x['quienes']}"
+                  + (f". Orden: {x['orden']}" if x["orden"] else ""))
     if a.accion == "base":
         if not b.empty:
-            print("Excel:", guardar_excel(b, a.campana, archivo, a.canal, envio, a.franja))
+            print("Excel:", guardar_excel(b, a.campana, archivo, a.canal, envio, a.franja, desc))
         return
     if not a.si:
         sys.exit("Para subir al Ciclo agrega --si (después de que el usuario lo confirme).")
     if len(a.motivo.strip()) < ci.MIN_MOTIVO:
         sys.exit("Falta --motivo (por qué se sube esta tarea).")
-    t = subir(client, b, a.campana, archivo, a.canal, envio, a.franja, a.usuario or "terminator", a.motivo.strip())
+    t = subir(client, b, a.campana, archivo, a.canal, envio, a.franja, a.usuario or "terminator", a.motivo.strip(), condiciones, desc)
     print(f"Tarea subida al Ciclo: {t['id']} · {t['nombre']} · {_fmt(t['registros'])} registros")
 
 

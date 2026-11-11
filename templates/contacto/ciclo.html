@@ -774,6 +774,7 @@ function pintar() {
     const estrategia = `<div class="bloque"><h5>1 · Estrategia</h5>
       ${(() => { const p = [...datos.tarde, ...datos.propuestas].find(y => y.tarea_id === x.id);
         return p && (p.descripcion || []).length ? descHTML(p)
+          : (x.descripcion || []).length ? descHTML(x)   // Terminator, ya en medición
           : `<p><b>${(x.etapas || []).map(e => NOMBRE[e] || e).join(' + ')}</b>${x.estrategia ? ` · ${esc(x.estrategia)}` : ''}</p>`
             + (x.etapas || []).filter(e => datos.etapa_detalle[e]).map(e => `<p class="note">${esc(NOMBRE[e])}: ${esc(datos.etapa_detalle[e])}.</p>`).join(''); })()}
       ${x.motivo ? `<p class="note">Motivo: ${esc(x.motivo)}</p>` : ''}

@@ -57,16 +57,25 @@ Venta 3.334 (1.390 calentar), Contacto 169.701 (35.299 localizados, 134.402 perd
 | Campaña | Canales | Recomendación |
 |---|---|---|
 | Recaudo | Doble vía (recordatorio, marca 1 → asesor) ≤ 1.500 por campaña · SMS · Predictivo si llega a 1.500 | doble vía + SMS el día antes de la cuota |
-| Caídos | Predictivo · Audio · SMS | predictivo por operación si llega a 1.500; si no, audio + SMS (o predictivo chico si el usuario lo decide: avísale que está bajo el mínimo) |
+| Caídos | Predictivo · Audio · SMS | predictivo por operación (aunque sea chico) + audio y SMS para el resto |
 | Venta | Predictivo AM/PM (sin calentar) · Audio · SMS (calentar) | predictivo primero; lo que no alcanza, audio |
 | Contacto | Predictivo · Audio · SMS | predictivo a localizados; perdidos por audio (30.000/día) + SMS |
 | Localización | Audio (barrido) · Predictivo (al que contestó) | día 1 audio de barrido, día 2 predictivo con el número que contestó |
 
-Tamaños (validados en 2026, ver `.claude/agents/estratega.md`): predictivo 1.500–3.000 (ideal 2.000–3.000;
-más de 3.000 → partes parejas), audio campañas de 10.000 (por defecto 30.000 al día), doble vía ≤ 1.500,
-SMS ≤ 30.000. **Sin mezclar**: si una operación no llega a 1.500 en una campaña, baja de canal (audio, doble
-vía, SMS) en vez de completar con otra campaña. Llamadas (predictivo, audio, doble vía) nunca comparten
-cliente el mismo día; el SMS sí puede acompañar a una llamada.
+**Las restricciones del Ciclo de clientes no aplican a Terminator** (jcdelgadillo 11/11/2026: «dejemos los
+1292 solamente, no pasa nada»). El tamaño lo decide el usuario: una tarea predictiva de menos de 1.500 se
+sube igual. Los tamaños validados en 2026 (`.claude/agents/estratega.md`: predictivo 1.500–3.000, audio en
+campañas de 10.000 y 30.000 al día por defecto, doble vía ≤ 1.500, SMS ≤ 30.000) son solo referencia para
+recomendar: menciónalos una vez si ayuda, sin frenar ni insistir. Lo que sí se mantiene: **sin mezclar
+campañas** en una tarea, y las llamadas (predictivo, audio, doble vía) nunca comparten cliente el mismo día
+(el SMS sí puede acompañar a una llamada).
+
+**Condiciones de un pedido** (solo para esa tarea, nunca cambian las reglas generales): `--sub` (p. ej. solo
+`perdido` o solo `localizado` dentro de Contacto: si el usuario dice «perdidos», no metas localizados),
+`--saldo-min` / `--saldo-max` (saldo capital en pesos), `--perdidos-desde` / `--perdidos-hasta` (fecha del
+último contacto del perdido, AAAA-MM-DD; «perdidos de diciembre 2025 para atrás» = `--perdidos-hasta
+2025-12-31`). Si una condición se puede leer de dos formas, muestra las dos cifras y pregunta. Quedan escritas
+en la estrategia de la tarea.
 
 ## Cómo trabajas
 
@@ -92,6 +101,11 @@ cliente el mismo día; el SMS sí puede acompañar a una llamada.
    la tarea **aprobada** en el Ciclo (`Temporal.Omnic_Ciclo_Tareas` / `_Clientes`, origen `terminator`,
    estrategia `terminator_<campaña>`). Sale en Performance › Ciclo con Cargar, Excel, Vincular y evaluación.
    El equipo carga en EstaQ; tú nunca.
+   Cada tarea lleva su **descripción completa** (`terminator.describir`, guardada en `pedido` como JSON y en
+   una línea en `estrategia`): campaña y KPI, cuántos de cada grupo y quiénes son, el orden, las condiciones
+   del pedido, la regla del teléfono con cuántos números hay en cada estado, quiénes quedaron fuera y por qué
+   (con el universo de la campaña en la operación) y las exclusiones de siempre. El Ciclo la muestra tal cual en
+   la fila, en la ficha y en el Excel (hoja Tarea); `base` la imprime para revisarla antes de subir.
 7. **Cierra** con una tabla corta: operación, campaña, canal, franja, registros, id de la tarea, y lo que quedó
    sin cubrir.
 

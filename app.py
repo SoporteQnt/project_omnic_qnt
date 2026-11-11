@@ -9955,6 +9955,14 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     envio = _ci.fecha_envio(hoy)
     ajustes = _ciclo_ajustes(refrescar)
     abiertas = _cb.abiertas(client, hoy, refrescar)
+    # Terminator guarda su descripción completa en pedido (JSON): se muestra tal cual en la fila y en la
+    # ficha, también en las tareas ya en medición (jcdelgadillo 11/11/2026).
+    for t in abiertas:
+        if t.get("origen") == "terminator" and "descripcion" not in t:
+            try:
+                t["descripcion"] = (json.loads(t.get("pedido") or "{}") or {}).get("descripcion") or []
+            except (TypeError, ValueError):
+                t["descripcion"] = []
     previas = [t for t in abiertas if t["fecha_envio"] < envio.isoformat()]
     tablero = _ciclo_tablero(hoy)
     # Lo ya aprobado de cada vuelta del predictivo se descuenta del cupo (ciclo.ya_aprobado): sin esto,
@@ -10005,6 +10013,7 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
                           "estrategia": t["estrategia"] or "", "nota": "", "motivo": t["motivo"], "telefonos": {},
                           "nombre": t["nombre"], "estado": "Aprobada", "tarea_id": t["id"], "aprobada_por": t["usuario"] or "",
                           "telefono": t["telefono"], "origen": t["origen"] or "propuesta",
+                          "descripcion_fija": t.get("descripcion") or [],
                           "toma": _cb.etapas_de_tareas(client, envio, refrescar).get(t["id"], {})
                                   if t["fecha_envio"] == envio.isoformat() else {}})
     # Nueva tarea guardada sin aprobar: se vuelve a validar con lo de hoy y sale por aprobar (la de hoy
