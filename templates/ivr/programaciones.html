@@ -333,7 +333,11 @@
       if (p.intentos > 1) tdEstado.appendChild(Object.assign(document.createElement('div'),
         { className: 'text-muted small', textContent: `${p.intentos} intentos` }));
       tr.appendChild(tdEstado);
-      tr.appendChild(celda(p.campana_id ? '#' + p.campana_id : '—'));
+      // Id de la campaña en EstaQ (la del último cargue en las recurrentes) y su nombre debajo.
+      const tdCampana = celda(p.campana_id ? '#' + p.campana_id : '—');
+      if (p.campana_nombre) tdCampana.appendChild(Object.assign(document.createElement('div'),
+        { className: 'text-muted small', textContent: p.campana_nombre }));
+      tr.appendChild(tdCampana);
       tr.appendChild(celda(p.enviados ?? '—'));
       tr.appendChild(celda(p.usuario || '—'));
       tr.appendChild(celda(p.ultimo_error || '', 'col-error text-danger'));

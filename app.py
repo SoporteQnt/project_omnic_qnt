@@ -8872,6 +8872,46 @@ scheduler.add_job(
 )
 
 
+# ========== SEGMENTO BLACK (segmento_black.py) ==========
+# Operacion_Analitica.m_contactos_black = segmento_clasificacion de QNT_Comercial.Intradia_Satelites.
+# Dataform dejó de correrla (última foto 08/10/2026). Foto mensual: cada día a las 06:10 revisa (solo
+# metadatos) si la foto es de un mes anterior y ya llegó el cierre del mes pasado; solo entonces la rehace
+# (~0,2 GB) y guarda la vieja como m_contactos_black_AAAA_MM. El Intradia_Satelites de las 6:30 ya la trae.
+
+def segmento_black_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import segmento_black as _sb
+    try:
+        r = _sb.actualizar(get_bigquery_client())
+        if r.get("hecho"):
+            log_task(f"🖤 Segmento Black: foto de {r['mes']:%m/%Y} hecha en {r['segundos']} s ({r['gb']} GB), "
+                     f"{r['filas']:,} clientes; la anterior quedó en {r['respaldo']}".replace(",", "."))
+        elif not r.get("al_dia"):
+            previa = f"{r['mes_actual']:%m/%Y}" if r.get("mes_actual") else "(ninguna)"
+            log_task(f"🖤 Segmento Black: sigue la foto de {previa} ({r['motivo']})")
+    except Exception as e:
+        logger.exception(f"Segmento Black: no se pudo actualizar: {e}")
+
+
+scheduler.add_job(
+    segmento_black_programado,
+    trigger=CronTrigger(hour=6, minute=10, timezone=COLOMBIA_TZ),
+    id="segmento_black_diario",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
+)
+scheduler.add_job(
+    segmento_black_programado,
+    trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=4)),
+    id="segmento_black_arranque",
+    replace_existing=True,
+)
+
+
 # ========== SMS DE COCOM + RAPTOR EN UNA TABLA (Mensajeria.Omnic_SMS) ==========
 # Deja la parte COCOM de cada día igual a Mensajeria_SMS: un día que falta entero se copia (copia
 # de partición, no cuesta lectura) y a un día con filas de menos se le agregan solo las que faltan.
@@ -13643,12 +13683,25 @@ def ivr_programaciones_pagina():
 def ivr_programaciones_lista():
     from database import ProgramacionIvr, IvrCargue
     progs = ProgramacionIvr.query.order_by(ProgramacionIvr.fecha_programada.desc()).limit(200).all()
-    enviados = {c.id: c.enviados for c in IvrCargue.query.filter(
+    cargues = {c.id: c for c in IvrCargue.query.filter(
         IvrCargue.id.in_([p.cargue_id for p in progs if p.cargue_id])).all()}
     from ivr_programaciones import descripcion
     from programaciones_intervalo import descripcion as descripcion_intervalo
+
+    def _campana(p):
+        # Las recurrentes vacían campana_id al pasar al día siguiente (cada día crea la
+        # suya): se muestra la campaña del último cargue que hizo la programación.
+        cargue = cargues.get(p.cargue_id)
+        if p.campana_id:
+            return {"campana_id": p.campana_id,
+                    "campana_nombre": cargue.campana_nombre if cargue and cargue.campana_id == p.campana_id else ""}
+        if cargue and cargue.campana_id:
+            return {"campana_id": cargue.campana_id, "campana_nombre": cargue.campana_nombre or ""}
+        return {"campana_id": "", "campana_nombre": ""}
+
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
-    datos = [{**p.to_dict(), "enviados": enviados.get(p.cargue_id),
+    datos = [{**p.to_dict(), **_campana(p),
+              "enviados": cargues[p.cargue_id].enviados if p.cargue_id in cargues else None,
               "cuando": (descripcion_intervalo(p) + (f" · hasta {p.fecha_fin}" if p.fecha_fin else "")
                          if p.cada_minutos else
                          descripcion(p.tipo_programacion, p.fecha_programada, p.hora_inicio, p.fecha_inicio, p.fecha_fin)),
