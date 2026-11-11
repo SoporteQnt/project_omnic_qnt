@@ -41,6 +41,8 @@
 ul.desc { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--ink-2); }
 ul.desc li { margin: 2px 0; }
 ul.desc b { color: var(--ink); font-weight: 600; }
+details.desc-det { margin-top: 4px; max-width: 720px; }
+details.desc-det summary { cursor: pointer; font-size: 12px; color: var(--accent, var(--ink-2)); }
 .ct .ajustes { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; }
 .ct .ajustes label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .ct .ajustes input { width: 110px; height: 36px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 10px; font: inherit; }
@@ -390,7 +392,8 @@ function pintar() {
     if (vistas.has(p.tarea_id)) return;
     vistas.add(p.tarea_id);
     aprobadas.push({ id: p.tarea_id, nombre: p.nombre, archivo: p.archivo, fecha_envio: p.fecha, franja: p.franja, canal: p.canal,
-                     registros: p.registros, usuario: p.aprobada_por, origen: p.origen, motivo: p.motivo, etapas: p.etapas, estrategia: p.estrategia });
+                     registros: p.registros, usuario: p.aprobada_por, origen: p.origen, motivo: p.motivo, etapas: p.etapas, estrategia: p.estrategia,
+                     descripcion: p.descripcion });
   });
   datos.en_medicion.forEach(x => { if (!vistas.has(x.id)) { vistas.add(x.id); aprobadas.push(x); } });
   const tareaDe = id => aprobadas.find(x => x.id === id);
@@ -526,7 +529,9 @@ function pintar() {
   const pendientesVis = pendientes.filter(x => !calOp || x.archivo === calOp);
   const filaPendiente = x => {
     const [c, txt] = QUE_FALTA[estadoCarga(x)];
-    return `<tr><td class="txt"><b>${esc(x.archivo)}</b> · ${esc(cuandoTxt(x.fecha_envio, x.franja))}<div class="note">${esc(nombreCorto(x))}</div></td>
+    // La descripción completa (Terminator la trae con condiciones, teléfono y quiénes quedaron fuera), plegada.
+    const desc = (x.descripcion || []).length ? `<details class="desc-det"><summary>Ver descripción</summary>${descHTML(x)}</details>` : '';
+    return `<tr><td class="txt"><b>${esc(x.archivo)}</b> · ${esc(cuandoTxt(x.fecha_envio, x.franja))}<div class="note">${esc(nombreCorto(x))}</div>${desc}</td>
       <td class="izq">${canalHTML(x.canal)}</td><td>${nf(x.registros)}</td>
       <td class="izq"><span class="pill ${c}">${txt}</span></td>
       <td class="izq carga">${cargaHTML(x.id, x.canal, x.registros)}</td>
