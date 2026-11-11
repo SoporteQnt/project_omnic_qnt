@@ -617,7 +617,10 @@ def _nota_completa(etapas: list) -> str:
 
 def describir(p: dict) -> list:
     """Descripción de una tarea en palabras: [{n, nombre, quienes, orden}] por cada parte de la base
-    (etapa o bloque de la mañana), con cuántos clientes van y de dónde vienen."""
+    (etapa o bloque de la mañana), con cuántos clientes van y de dónde vienen. Las tareas de
+    Terminator traen la suya completa (descripcion_fija, guardada en pedido): va tal cual."""
+    if p.get("descripcion_fija"):
+        return p["descripcion_fija"]
     tipo = str(p.get("tipo") or "")
     toma = {k: int(v or 0) for k, v in (p.get("toma") or {}).items()}
     etapas = [e for e in (p.get("etapas") or []) if e]
