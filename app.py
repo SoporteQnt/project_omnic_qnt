@@ -13122,6 +13122,10 @@ def ivr_dashboard_positivos_excel():
 IVR_CARPETA_AUDIOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "ivr")
 IVR_MAX_INTENTOS = 2
 IVR_ESPERA_REINTENTO = timedelta(minutes=10)
+# El job arranca este tiempo antes de la hora programada y crea la campaña con la hora
+# programada como HoraInicio: consulta + validación + crear en EstaQ toman 1-2 minutos
+# (10/11/2026: programada 15:50, lista 15:51:49 con HoraInicio 15:50 ya pasada → no marcaba).
+IVR_ANTICIPO = timedelta(minutes=5)
 
 
 class _IvrSinReintento(Exception):
@@ -13144,6 +13148,8 @@ def agendar_programacion_ivr(prog, run_date=None):
     fecha = run_date or prog.fecha_programada
     if fecha.tzinfo is None:
         fecha = COLOMBIA_TZ.localize(fecha)
+    if run_date is None:
+        fecha -= IVR_ANTICIPO   # a su hora (no reintento ni Iniciar ahora): se prepara antes
     ahora = datetime.now(COLOMBIA_TZ)
     if fecha <= ahora:
         fecha = ahora + timedelta(seconds=5)
@@ -13196,7 +13202,9 @@ def _ivr_siguiente_vuelta(prog, resultado):
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     prog.ultimo_resultado = resultado
     prog.intentos = 0
-    siguiente = siguiente_vuelta(prog, ahora, prog.fecha_fin)
+    # La vuelta corre adelantada (IVR_ANTICIPO): la siguiente va después de la hora de esta, no de ahora.
+    desde = max(ahora, prog.fecha_programada) if prog.fecha_programada else ahora
+    siguiente = siguiente_vuelta(prog, desde, prog.fecha_fin)
     if siguiente is None or siguiente.date() != ahora.date():
         prog.ejecuciones = (prog.ejecuciones or 0) + 1
         prog.ultima_ejecucion = ahora
@@ -13249,7 +13257,14 @@ def ejecutar_programacion_ivr(prog_id):
 
         filas, destinos = [], []
         ahora = datetime.now(COLOMBIA_TZ)
-        hoy = ahora.strftime("%Y-%m-%d")
+        # Hora con la que arranca la campaña: la programada si el job corre adelantado
+        # (IVR_ANTICIPO); en un reintento o con Iniciar ahora, la del momento.
+        inicio = ahora
+        if prog.fecha_programada:
+            programada = COLOMBIA_TZ.localize(prog.fecha_programada.replace(second=0, microsecond=0))
+            if ahora < programada <= ahora + IVR_ANTICIPO + timedelta(minutes=1):
+                inicio = programada
+        hoy = inicio.strftime("%Y-%m-%d")
         # Cada N minutos: un intento por vuelta. La primera del día crea la campaña;
         # las siguientes suben a esa misma campaña solo los clientes nuevos.
         vuelta = None
@@ -13267,7 +13282,7 @@ def ejecutar_programacion_ivr(prog_id):
         claves, nuevos, repetidos, senuelos_prog = set(), 0, 0, 0
         try:
             # 1. Horario de contacto
-            motivo = motivo_fuera_de_horario(ahora)
+            motivo = motivo_fuera_de_horario(inicio)
             if motivo:
                 raise _IvrSinReintento(motivo)
 
@@ -13295,7 +13310,7 @@ def ejecutar_programacion_ivr(prog_id):
                 campos = json.loads(prog.campos or "{}")
                 audios = _ivr_audios_de_programacion(campos)
                 campos = {k: val for k, val in campos.items() if not k.startswith("_")}
-                campos.update(DiaInicio=hoy, DiaFinal=hoy, HoraInicio=ahora.strftime("%H:%M"))
+                campos.update(DiaInicio=hoy, DiaFinal=hoy, HoraInicio=inicio.strftime("%H:%M"))
                 campos = preparar_campos_tipo(prog.tipo_marcado, campos, audios)
             except EstaqError as exc:
                 raise _IvrSinReintento(str(exc))
