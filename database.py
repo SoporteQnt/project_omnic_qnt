@@ -836,7 +836,8 @@ class ProgramacionIvr(_ColumnasIntervalo, db.Model):
     excluir_duplicados = db.Column(db.Boolean, default=True)
     fecha_programada = db.Column(db.DateTime, nullable=False)  # naive, hora Colombia (en recurrente, la próxima)
     estado = db.Column(db.String(20), default='pendiente')
-    # pendiente / ejecutando / completado / fallido / cancelado / bloqueado_copia
+    # pendiente / ejecutando / completado / fallido / cancelado / bloqueado_copia /
+    # pausado (sin job: no carga a su hora hasta que se reanude en Programaciones)
     tipo_programacion = db.Column(db.String(20), default='simple')  # simple / recurrente
     hora_inicio = db.Column(db.String(5), nullable=True)   # recurrente: 'HH:MM'
     fecha_inicio = db.Column(db.String(10), nullable=True)  # recurrente: 'AAAA-MM-DD'

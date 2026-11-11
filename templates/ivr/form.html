@@ -384,6 +384,7 @@
 
   let validado = false;
   let consultaSinFilas = false;  // la consulta se validó pero no dejó registros
+  let consultaSinContacto = false;  // la consulta se validó pero no trae Contacto__c (no se puede cargar)
   let enviando = false;  // mientras se crea/carga/programa no se puede enviar otra cosa
 
   // ══════════════════════════════════════════════════════════════════
@@ -826,6 +827,7 @@
     const excel = origenExcel();
     if (!firmaBase()) return excel ? 'Para cargar a una campaña existente sube el Excel y valídalo.'
                                    : 'Para cargar a una campaña existente escribe y valida la consulta.';
+    if (consultaSinContacto) return 'La consulta no trae Contacto__c: agrégala al SELECT y valida otra vez.';
     const base = excel ? 'El archivo' : 'La consulta';
     const motivo = consultaSinFilas ? `${base} no deja registros para cargar.` : 'Pulsa "Validar registros" primero.';
     const quitar = excel ? 'quita el archivo' : 'borra la consulta';
@@ -835,6 +837,7 @@
   function invalidar() {
     validado = false;
     consultaSinFilas = false;
+    consultaSinContacto = false;
     operaciones = undefined;
     muestraBase = null;
     columnasBase = [];
@@ -924,11 +927,20 @@
       pintarOperaciones();
       pintarAviso();   // marca los líderes de las operaciones que trae la base
       document.getElementById('secMapeo').classList.remove('ivr-disabled');
-      document.getElementById('avisoSinContacto').style.display = data.con_contacto ? 'none' : '';
-      validado = data.a_enviar > 0;
-      consultaSinFilas = !validado;
+      // Una consulta sin Contacto__c no se puede cargar ni programar (el servidor la rechaza al cargar);
+      // un Excel sin él sí se carga, sin positivos.
+      consultaSinContacto = !origenExcel() && !data.con_contacto;
+      const avisoContacto = document.getElementById('avisoSinContacto');
+      avisoContacto.style.display = data.con_contacto ? 'none' : '';
+      avisoContacto.style.color = consultaSinContacto ? 'var(--danger-fg)' : 'var(--warning)';
+      avisoContacto.querySelector('span').innerHTML = consultaSinContacto
+        ? '❌ La consulta no trae <code>Contacto__c</code>: agrégala al SELECT y valida otra vez. Sin ella no se puede cargar ni programar.'
+        : '⚠️ El archivo no trae <code>Contacto__c</code>: se carga igual, pero ese cargue no tendrá positivos.';
+      validado = data.a_enviar > 0 && !consultaSinContacto;
+      consultaSinFilas = !validado && !consultaSinContacto;
       actualizarBotones();
-      setStatus(validado ? 'ok' : 'err', validado ? `${data.a_enviar} registros a cargar` : 'Sin registros a cargar');
+      setStatus(validado ? 'ok' : 'err', validado ? `${data.a_enviar} registros a cargar`
+                : consultaSinContacto ? 'Falta Contacto__c' : 'Sin registros a cargar');
     } catch (err) {
       if (firmaBase() !== firma) return;
       invalidar();

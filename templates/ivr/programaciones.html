@@ -6,6 +6,7 @@
 {% block page_subtitle %}Cargues a EstaQ programados para una fecha y hora{% endblock %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/intervalo-programacion.css') }}">
 <style>
   .table-card {
     background: var(--surface);
@@ -40,6 +41,44 @@
   .empty-state { text-align: center; padding: 60px 20px; color: var(--text-secondary); }
   .empty-state > i { font-size: 3rem; display: block; margin-bottom: 16px; opacity: 0.3; }
   .col-error { max-width: 320px; white-space: normal; font-size: 0.8rem; }
+
+  /* Editar programación */
+  .ep-fondo { display: none; position: fixed; inset: 0; z-index: 1050; background: rgba(0, 0, 0, .5);
+              align-items: flex-start; justify-content: center; overflow-y: auto; padding: 24px 16px; }
+  .ep-fondo.activo { display: flex; }
+  .ep-caja { background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); width: 100%; max-width: 880px; }
+  .ep-cab { padding: 14px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between;
+            align-items: center; gap: 12px; background: var(--n-50); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+  .ep-cab h3 { margin: 0; font-size: 1.05rem; font-weight: 700; color: var(--text); }
+  .ep-cab h3 i { color: var(--primary); margin-right: 8px; }
+  .ep-cerrar { background: none; border: 0; font-size: 1.5rem; line-height: 1; color: var(--text-3); cursor: pointer; padding: 0 6px; }
+  .ep-cerrar:hover { color: var(--danger-fg); }
+  .ep-cuerpo { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .ep-sec { border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px 14px; }
+  .ep-titulo { font-weight: 700; font-size: .9rem; color: var(--text); margin-bottom: 10px; }
+  .ep-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 10px; }
+  .ep-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 8px; }
+  .ep-campo label { display: block; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); margin-bottom: 3px; }
+  .ep-ancho { grid-column: 1 / -1; }
+  .ep-ayuda { font-size: var(--fs-xs); color: var(--text-3); margin-top: 4px; }
+  .ep-check { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .ep-check label { font-weight: normal; margin: 0; font-size: var(--fs-sm); color: var(--text); }
+  .ep-sql { font-family: var(--font-mono); font-size: .82rem; min-height: 140px; resize: vertical; }
+  .ep-barra { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-top: 8px; }
+  .ep-barra label { font-weight: normal; margin: 0; font-size: var(--fs-sm); color: var(--text); }
+  .ep-prueba { font-size: var(--fs-sm); margin-top: 8px; color: var(--text-2); }
+  .ep-prueba.ok { color: var(--success-fg); }
+  .ep-prueba.err { color: var(--danger-fg); }
+  .ep-audio audio { height: 32px; max-width: 100%; display: block; margin: 4px 0 6px; }
+  .ep-error { background: var(--danger-bg); color: var(--danger-fg); border: 1px solid var(--danger-border);
+              border-radius: var(--r-md); padding: 8px 12px; font-size: var(--fs-sm); }
+  .ep-pie { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end;
+            gap: 8px; flex-wrap: wrap; background: var(--n-50); border-radius: 0 0 var(--r-lg) var(--r-lg); }
+  @media (max-width: 768px) {
+    .ep-fondo { padding: 8px; }
+    .ep-cuerpo { padding: 12px; }
+    .ep-campo input, .ep-campo select, .ep-campo textarea { font-size: 16px; }
+  }
 </style>
 {% endblock %}
 
@@ -54,6 +93,7 @@
       <select id="filtroEstado">
         <option value="">Todos los estados</option>
         <option value="pendiente">Pendiente</option>
+        <option value="pausado">Pausada</option>
         <option value="ejecutando">Ejecutando</option>
         <option value="completado">Completado</option>
         <option value="fallido">Fallido</option>
@@ -73,26 +113,151 @@
   </div>
 </div>
 
+<!-- EDITAR: los mismos datos que el paso 1 a 4 de Marcador › Enviar (sin Excel ni audio con voz) -->
+<div class="ep-fondo" id="editarFondo" role="dialog" aria-modal="true" aria-labelledby="editarTitulo">
+  <div class="ep-caja">
+    <div class="ep-cab">
+      <h3><i class="fas fa-pen"></i> <span id="editarTitulo">Editar programación</span></h3>
+      <button type="button" class="ep-cerrar" id="epCerrar" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="ep-cuerpo">
+      <div class="ep-error" id="epUltimoError" hidden></div>
+
+      <div class="ep-sec">
+        <div class="ep-titulo">Campaña en EstaQ</div>
+        <div class="ep-grid">
+          <div class="ep-campo ep-ancho">
+            <label for="epNombre">Nombre de la campaña *</label>
+            <input id="epNombre" class="form-control form-control-sm" maxlength="45" autocomplete="off">
+            <div class="ep-ayuda">En EstaQ queda <b id="epNombreFinal">—</b> (la app agrega <code>- DD MES</code> del día que carga; máximo 45 caracteres).</div>
+          </div>
+          <div class="ep-campo">
+            <label for="epTipo">Tipo de marcado *</label>
+            <select id="epTipo" class="form-control form-control-sm">
+              {% for clave, tipo in tipos_marcado.items() %}<option value="{{ clave }}">{{ tipo.etiqueta }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="ep-campo"><label for="epFactor">Llamadas simultáneas (líneas) *</label>
+            <input type="number" min="1" max="500" required id="epFactor" class="form-control form-control-sm" data-campo="Factor"></div>
+          <div class="ep-campo"><label for="epPasadas">Reintentos (pasadas a la BD) *</label>
+            <input type="number" min="0" max="50" required id="epPasadas" class="form-control form-control-sm" data-campo="NroPasadas"></div>
+          <div class="ep-campo"><label for="epRemarcar">Remarcado inmediato (min)</label>
+            <input type="number" min="0" max="30" id="epRemarcar" class="form-control form-control-sm" data-campo="TiempoRemarcar"></div>
+          <div class="ep-campo"><label for="epRing">Tiempo de ring (seg)</label>
+            <input type="number" min="1" max="90" id="epRing" class="form-control form-control-sm" data-campo="TiempoDial"></div>
+        </div>
+        <div class="ep-campo" id="epBoxRemarcar" style="margin-top:10px;">
+          <label>Estados a remarcar</label>
+          <div class="ep-check">
+            {% for num, etiqueta in [(1, 'Máquina contestadora'), (2, 'Desconectado'), (3, 'Ocupado'), (4, 'Ingreso cola'), (5, 'Contesta sin procesar'), (6, 'Efectiva primer T2S')] %}
+            <label><input type="checkbox" data-campo="EstadoRemarcar{{ num }}"> {{ etiqueta }}</label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="ep-grid" style="margin-top:10px;">
+          <div class="ep-campo" id="epBoxCola"><label for="epCola" id="epLabelCola">Cola destino *</label>
+            <select id="epCola" class="form-control form-control-sm" data-campo="ColaDestino"></select></div>
+          <div class="ep-campo ep-wp"><label for="epWpDesde">Celular WhatsApp *</label>
+            <select id="epWpDesde" class="form-control form-control-sm" data-campo="WPDesde"></select></div>
+          <div class="ep-campo ep-wp"><label for="epWpDestino">Plantilla WhatsApp *</label>
+            <select id="epWpDestino" class="form-control form-control-sm" data-campo="WPDestino"></select></div>
+        </div>
+        <div class="ep-grid" style="margin-top:10px;">
+          <div class="ep-campo ep-audio" data-audio="AudioInicial">
+            <label>Audio a reproducir *</label>
+            <div class="ep-actual"></div>
+            <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" aria-label="Cambiar el audio a reproducir">
+          </div>
+          <div class="ep-campo ep-audio" data-audio="AudioIVR">
+            <label id="epLabelAudioIVR">Audio IVR *</label>
+            <div class="ep-actual"></div>
+            <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" aria-label="Cambiar el audio IVR">
+          </div>
+        </div>
+      </div>
+
+      <div class="ep-sec">
+        <div class="ep-titulo">Registros</div>
+        <div class="ep-campo">
+          <label for="epQuery">Consulta SQL *</label>
+          <textarea id="epQuery" class="form-control ep-sql" rows="7" spellcheck="false"></textarea>
+          <div class="ep-ayuda">Debe traer <code>Contacto__c</code> y una columna de teléfono. Se vuelve a correr cada vez que carga.</div>
+        </div>
+        <div class="ep-barra">
+          <button type="button" class="btn btn-outline-secondary btn-sm" id="epProbar"><i class="fas fa-check-circle"></i> Probar consulta</button>
+          <label><input type="checkbox" id="epExcluir"> Excluir ya cargados hoy</label>
+        </div>
+        <div class="ep-prueba" id="epPrueba" aria-live="polite"></div>
+        <div class="ep-titulo" style="margin-top:12px;">Columnas para EstaQ</div>
+        <div class="ep-map" id="epMapeo">
+          {% for destino in destinos %}
+          <div class="ep-campo">
+            <label>{{ 'Token CRM (Adminfo)' if destino == 'Adminfo' else destino }}{% if destino == 'Telefono 1' %} *{% endif %}{% if destino == destino_contacto %} <small>(fijo: Contacto__c)</small>{% endif %}</label>
+            <select class="form-control form-control-sm" data-destino="{{ destino }}" aria-label="{{ destino }}"{% if destino == destino_contacto %} disabled{% endif %}></select>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="ep-ayuda">Pulsa «Probar consulta» para ver todas las columnas que trae.</div>
+      </div>
+
+      <div class="ep-sec">
+        <div class="ep-titulo">Cuándo carga</div>
+        <div class="ep-grid">
+          <div class="ep-campo"><label for="epRepetir">Repetir</label>
+            <select id="epRepetir" class="form-control form-control-sm">
+              <option value="una">Una vez</option>
+              <option value="diaria">Todos los días (recurrente)</option>
+            </select></div>
+          <div class="ep-campo ep-una"><label for="epFecha">Fecha *</label>
+            <input type="date" id="epFecha" class="form-control form-control-sm"></div>
+          <div class="ep-campo ep-una"><label for="epHora">Hora de inicio *</label>
+            <input type="time" id="epHora" class="form-control form-control-sm"></div>
+          <div class="ep-campo ep-diaria"><label for="epDesde">Desde</label>
+            <input type="date" id="epDesde" class="form-control form-control-sm"></div>
+          <div class="ep-campo ep-diaria"><label for="epHoraDiaria">Hora de inicio *</label>
+            <input type="time" id="epHoraDiaria" class="form-control form-control-sm"></div>
+          <div class="ep-campo ep-diaria"><label for="epHasta">Hasta (opcional)</label>
+            <input type="date" id="epHasta" class="form-control form-control-sm"></div>
+        </div>
+        <div class="ep-diaria" id="epIntervalo" style="margin-top:10px;"></div>
+        <div class="ep-ayuda">La campaña termina a las 19:00. Se saltan domingos, festivos y los sábados después de las 15:00.</div>
+      </div>
+    </div>
+    <div class="ep-pie">
+      <button type="button" class="btn btn-outline-secondary" id="epCancelar">Cancelar</button>
+      <button type="button" class="btn btn-outline-primary" id="epGuardar"><i class="fas fa-save"></i> Guardar</button>
+      <button type="button" class="btn btn-primary" id="epGuardarIniciar"><i class="fas fa-play"></i> <span>Guardar y cargar ahora</span></button>
+    </div>
+  </div>
+</div>
+
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
 <script>
 (function() {
   'use strict';
 
-  const lista = document.getElementById('lista');
-  const filtroEstado = document.getElementById('filtroEstado');
+  const $ = id => document.getElementById(id);
+  const lista = $('lista');
+  const filtroEstado = $('filtroEstado');
   let programaciones = [];
 
+  const TIPOS = {{ tipos_marcado | tojson }};
+  const DESTINO_CONTACTO = {{ destino_contacto | tojson }};
   const TIPO_TEXTO = { audio: 'Audio', doble_via: 'Doble vía', triple_via: 'Triple vía', predictivo: 'Predictivo' };
   const ESTADOS = {
     pendiente: ['badge-warning', 'fa-hourglass-half', 'Pendiente'],
+    pausado: ['badge-info', 'fa-pause-circle', 'Pausada'],
     ejecutando: ['badge-primary', 'fa-play-circle', 'Ejecutando'],
     completado: ['badge-success', 'fa-check-double', 'Completado'],
     fallido: ['badge-danger', 'fa-times-circle', 'Fallido'],
     cancelado: ['badge-secondary', 'fa-ban', 'Cancelado'],
     bloqueado_copia: ['badge-secondary', 'fa-flask', 'Bloqueado (copia)'],
   };
+  const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+  const hoyIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
 
   function showToast(message, type) {
     if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
@@ -104,7 +269,7 @@
       <div class="content"></div><button class="close-btn" onclick="this.parentElement.remove()">&times;</button>`;
     toast.querySelector('.content').textContent = message;
     area.appendChild(toast);
-    setTimeout(() => toast.remove(), 6000);
+    setTimeout(() => toast.remove(), type === 'danger' ? 12000 : 6000);
   }
 
   async function leerJson(resp) {
@@ -120,12 +285,13 @@
     return td;
   }
 
-  function boton(icono, texto, clase, accion) {
+  function boton(icono, texto, clase, accion, titulo) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'btn-accion' + (clase ? ' ' + clase : '');
     b.innerHTML = `<i class="fas ${icono}"></i> `;
     b.appendChild(document.createTextNode(texto));
+    if (titulo) b.title = titulo;
     b.addEventListener('click', accion);
     return b;
   }
@@ -149,15 +315,16 @@
       tr.appendChild(celda(TIPO_TEXTO[p.tipo_marcado] || p.tipo_marcado));
       // Una vez: la fecha. Todos los días: la regla, la próxima carga y cuántos días lleva.
       const tdCuando = celda(p.cuando || p.fecha_programada);
+      const extra = [];
+      if (p.estado === 'pausado') extra.push('En pausa: no carga hasta que la reanudes');
       if (p.tipo_programacion === 'recurrente') {
-        const extra = [];
         if (p.estado === 'pendiente') extra.push(`Próxima: ${p.fecha_programada}`);
         if (p.hoy) extra.push(p.hoy);  // cada N minutos: vueltas y cargados de hoy
         if (p.ejecuciones) extra.push(`${p.ejecuciones} día(s) cargados · último ${p.ultima_ejecucion.slice(0, 10)}`
           + (p.ultimo_resultado === 'fallido' ? ' (falló)' : ''));
-        extra.forEach(txt => tdCuando.appendChild(Object.assign(document.createElement('div'),
-          { className: 'text-muted small', textContent: txt })));
       }
+      extra.forEach(txt => tdCuando.appendChild(Object.assign(document.createElement('div'),
+        { className: 'text-muted small', textContent: txt })));
       tr.appendChild(tdCuando);
       const tdEstado = document.createElement('td');
       const [clase, icono, texto] = ESTADOS[p.estado] || ['badge-secondary', 'fa-question', p.estado];
@@ -173,10 +340,24 @@
       const tdAcc = document.createElement('td');
       const acciones = document.createElement('div');
       acciones.className = 'acciones-fila';
+      // Iniciar ahora (sin esperar la hora) o Reintentar (la última carga falló): cargan ya.
+      if (!p.motivo_no_iniciar) {
+        acciones.appendChild(p.reintentable
+          ? boton('fa-redo', 'Reintentar', '', () => iniciar(p), 'Vuelve a correr la consulta y carga hoy')
+          : boton('fa-play', 'Iniciar ahora', '', () => iniciar(p), 'Carga ya, sin esperar la hora de inicio'));
+      }
+      if (p.estado === 'pendiente') {
+        acciones.appendChild(boton('fa-pause', 'Pausar', '', () => accion(p, 'pausar'), 'No carga a su hora hasta que la reanudes'));
+      }
+      if (p.estado === 'pausado') {
+        acciones.appendChild(boton('fa-calendar-check', 'Reanudar', '', () => accion(p, 'reanudar'), 'Vuelve a cargar en su horario'));
+      }
+      if (p.editable) acciones.appendChild(boton('fa-pen', 'Editar', '', () => abrirEditar(p.id)));
       if (p.cargue_id) {
         acciones.appendChild(boton('fa-search', 'Ver cargue', '', () => { location.href = `/ivr/campanas#cargue-${p.cargue_id}`; }));
       }
-      if (p.estado === 'pendiente') {
+      if (p.estado === 'pendiente' || p.estado === 'pausado') {
+        acciones.appendChild(Object.assign(document.createElement('span'), { className: 'separador' }));
         acciones.appendChild(boton('fa-ban', p.tipo_programacion === 'recurrente' ? 'Cancelar (todos los días)' : 'Cancelar',
                                    'peligro', () => cancelar(p)));
       }
@@ -201,20 +382,370 @@
     }
   }
 
-  async function cancelar(p) {
-    if (!confirm(`¿Cancelar la programación #${p.id} "${p.nombre}"?`)) return;
+  async function accion(p, que) {
     try {
-      const data = await leerJson(await fetch(`/api/ivr/programaciones/${p.id}/cancelar`, { method: 'POST' }));
-      if (!data.success) throw new Error(data.message || 'No se pudo cancelar');
+      const data = await leerJson(await fetch(`/api/ivr/programaciones/${p.id}/${que}`, { method: 'POST' }));
+      if (!data.success) throw new Error(data.message || 'No se pudo');
       showToast(data.message, 'success');
       cargar();
+      return true;
+    } catch (err) {
+      showToast(err.message, 'danger');
+      return false;
+    }
+  }
+
+  async function iniciar(p) {
+    const como = 'Vuelve a correr la consulta, crea la campaña de hoy en EstaQ y le sube los registros.';
+    const pregunta = p.reintentable
+      ? `¿Volver a cargar hoy la programación #${p.id} "${p.nombre}"?\n\n${como}`
+        + (p.ultimo_error ? `\n\nÚltimo error: ${p.ultimo_error}\n(Si era de la consulta o de la campaña, corrígelo antes con «Editar».)` : '')
+      : `¿Cargar ya la programación #${p.id} "${p.nombre}" sin esperar su hora (${p.fecha_programada})?\n\n${como}`
+        + (p.tipo_programacion === 'recurrente' ? '\nDespués sigue en su próxima carga.' : '');
+    if (!confirm(pregunta)) return;
+    if (await accion(p, 'iniciar')) vigilarCarga(p);
+  }
+
+  async function cancelar(p) {
+    if (!confirm(`¿Cancelar la programación #${p.id} "${p.nombre}"?`)) return;
+    await accion(p, 'cancelar');
+  }
+
+  // Después de Iniciar ahora / Reintentar se mira cada 5 s (hasta 5 min) y se avisa cómo quedó.
+  let vigilada = null;  // {id, antes: fila antes de arrancar, hasta}
+  function vigilarCarga(p) {
+    vigilada = { id: p.id, antes: { ...p }, hasta: Date.now() + 5 * 60000 };
+    setTimeout(revisarVigilada, 5000);
+  }
+  async function revisarVigilada() {
+    if (!vigilada) return;
+    await cargar();
+    const p = programaciones.find(x => x.id === vigilada.id);
+    if (!p) { vigilada = null; return; }
+    const a = vigilada.antes;
+    const termino = p.estado !== 'ejecutando' && (p.ultimo_error || p.cargue_id !== a.cargue_id
+      || p.ultima_ejecucion !== a.ultima_ejecucion || p.ultima_vuelta !== a.ultima_vuelta
+      || ['completado', 'fallido', 'bloqueado_copia'].includes(p.estado));
+    if (termino) {
+      vigilada = null;
+      if (p.ultimo_error) {
+        showToast(`#${p.id} no cargó: ${p.ultimo_error}` + (p.estado === 'pendiente' && p.intentos ? ' Reintenta sola en 10 minutos.' : ''), 'danger');
+      } else if (p.cada_minutos) {
+        showToast(`#${p.id}: ${p.hoy || 'vuelta hecha'}`, 'success');
+      } else {
+        showToast(`#${p.id} cargada` + (p.enviados != null ? ` con ${Number(p.enviados).toLocaleString('es-CO')} registros` : '')
+          + (p.tipo_programacion === 'recurrente' && p.estado === 'pendiente' ? `. Próxima: ${p.fecha_programada}.` : '.'), 'success');
+      }
+      return;
+    }
+    if (Date.now() > vigilada.hasta) { vigilada = null; return; }
+    setTimeout(revisarVigilada, 5000);
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // EDITAR
+  // ══════════════════════════════════════════════════════════════════
+  const fondo = $('editarFondo');
+  let editando = null;        // detalle de /api/ivr/programaciones/<id>
+  let columnasPrueba = null;  // columnas de la última «Probar consulta»
+  let opcionesEstaq = null;   // colas/skills y celulares de EstaQ (se leen una vez)
+  const intervalo = IntervaloProgramacion($('epIntervalo'), $('epHoraDiaria'), { accion: 'carga' });
+  const esDiaria = () => $('epRepetir').value === 'diaria';
+  const tipoActual = () => TIPOS[$('epTipo').value] || { campos: [], audios: [], remarcar: [] };
+
+  function aviso(mensaje) { showToast(mensaje, 'warning'); return null; }
+
+  function cerrarEditar() {
+    fondo.classList.remove('activo');
+    editando = null;
+  }
+  $('epCerrar').addEventListener('click', cerrarEditar);
+  $('epCancelar').addEventListener('click', cerrarEditar);
+  fondo.addEventListener('click', e => { if (e.target === fondo) cerrarEditar(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && fondo.classList.contains('activo')) cerrarEditar(); });
+
+  // Igual que armar_nombre_campana (el servidor además agrega " 2", " 3"... si ya existe ese día).
+  function pintarNombreFinal() {
+    const fecha = esDiaria() ? (editando?.fecha_programada || '').slice(0, 10) || hoyIso() : ($('epFecha').value || hoyIso());
+    let base = $('epNombre').value.toUpperCase().replace(/\s+/g, ' ').trim();
+    const [, m, d] = fecha.split('-');
+    if (!base) { $('epNombreFinal').textContent = '—'; return; }
+    const mes = MESES[Number(m) - 1];
+    base = base.replace(new RegExp(`\\s*-\\s*${d}\\s+${mes}$`), '').trim();
+    const nombre = `${base} - ${d} ${mes}`;
+    $('epNombreFinal').textContent = nombre.length > 45 ? `${nombre} (muy largo: ${nombre.length} de 45)` : nombre;
+  }
+  $('epNombre').addEventListener('input', pintarNombreFinal);
+
+  function mostrarRepetir() {
+    fondo.querySelectorAll('.ep-una').forEach(el => { el.style.display = esDiaria() ? 'none' : ''; });
+    fondo.querySelectorAll('.ep-diaria').forEach(el => { el.style.display = esDiaria() ? '' : 'none'; });
+    pintarNombreFinal();
+  }
+  $('epRepetir').addEventListener('change', mostrarRepetir);
+  $('epFecha').addEventListener('change', pintarNombreFinal);
+
+  // Opciones de un select; el valor guardado se agrega si EstaQ ya no lo trae.
+  function llenar(sel, opciones, vacio, actual) {
+    sel.innerHTML = '';
+    sel.add(new Option(vacio, ''));
+    opciones.forEach(([valor, etiqueta]) => sel.add(new Option(etiqueta, valor)));
+    if (actual && !opciones.some(([valor]) => String(valor) === String(actual))) sel.add(new Option(`${actual} (guardado)`, actual));
+    sel.value = actual || '';
+  }
+  const vacioCola = () => $('epTipo').value === 'predictivo' ? '— Elige la skill —' : '— Elige la cola —';
+
+  async function cargarPlantillas(celular, actual) {
+    const destino = $('epWpDestino');
+    if (!celular) { llenar(destino, [], 'Elige primero el celular', ''); return; }
+    try {
+      const data = await leerJson(await fetch('/api/ivr/plantillas-wp?celular=' + encodeURIComponent(celular)));
+      if (!data.success) throw new Error(data.message || 'No se pudieron leer las plantillas');
+      // Como en EstaQ: sin una guardada queda la primera plantilla del celular.
+      llenar(destino, data.plantillas, data.plantillas.length ? '— Elige la plantilla —' : 'Ese celular no tiene plantillas',
+             actual || (data.plantillas[0] || [''])[0]);
     } catch (err) {
       showToast(err.message, 'danger');
     }
   }
+  $('epWpDesde').addEventListener('change', e => cargarPlantillas(e.target.value, ''));
+
+  // Colas/skills y celulares de EstaQ, con lo que ya tenga cada select.
+  async function cargarOpcionesEstaq() {
+    const cola = $('epCola'), wpDesde = $('epWpDesde'), wpDestino = $('epWpDestino');
+    try {
+      if (!opcionesEstaq) {
+        const data = await leerJson(await fetch('/api/ivr/opciones'));
+        if (!data.success) throw new Error(data.message || 'No se pudieron leer las colas de EstaQ');
+        opcionesEstaq = data;
+      }
+      llenar(cola, opcionesEstaq.ColaDestino || [], vacioCola(), cola.value);
+      llenar(wpDesde, opcionesEstaq.WPDesde || [], '— Elige el celular —', wpDesde.value);
+      if (tipoActual().campos.includes('WPDesde') && wpDesde.value) await cargarPlantillas(wpDesde.value, wpDestino.value);
+    } catch (err) {
+      showToast(`${err.message}. Quedan las que tenía guardadas.`, 'warning');
+    }
+  }
+
+  function aplicarTipo() {
+    const tipo = $('epTipo').value, info = tipoActual();
+    const conCola = info.campos.includes('ColaDestino');
+    $('epBoxCola').style.display = conCola ? '' : 'none';
+    $('epLabelCola').textContent = tipo === 'predictivo' ? 'Skill (asesores que reciben las llamadas) *' : 'Cola destino *';
+    fondo.querySelectorAll('.ep-wp').forEach(el => { el.style.display = info.campos.includes('WPDesde') ? '' : 'none'; });
+    $('epBoxRemarcar').style.display = info.remarcar.length ? '' : 'none';
+    fondo.querySelectorAll('.ep-audio').forEach(box => { box.style.display = info.audios.includes(box.dataset.audio) ? '' : 'none'; });
+    $('epLabelAudioIVR').textContent = tipo === 'triple_via' ? 'Audio IVR ("marca 1 asesor, marca 2 WhatsApp") *'
+                                                             : 'Audio IVR ("marca 1 y comunícate") *';
+    if (conCola) cargarOpcionesEstaq();
+  }
+  // Al cambiar el tipo, los estados a remarcar vuelven a los de ese tipo (como en Enviar).
+  $('epTipo').addEventListener('change', () => {
+    const remarcar = tipoActual().remarcar;
+    for (let i = 1; i <= 6; i++) fondo.querySelector(`[data-campo="EstadoRemarcar${i}"]`).checked = remarcar.includes(i);
+    aplicarTipo();
+  });
+
+  function pintarAudios() {
+    fondo.querySelectorAll('.ep-audio').forEach(box => {
+      const campo = box.dataset.audio, actual = box.querySelector('.ep-actual');
+      box.querySelector('input[type=file]').value = '';
+      actual.innerHTML = '';
+      const nombre = (editando.audios || {})[campo];
+      actual.appendChild(Object.assign(document.createElement('div'), {
+        className: 'ep-ayuda',
+        textContent: nombre ? `Guardado: ${nombre}. Sube otro .wav solo si lo quieres cambiar.` : 'Sin audio guardado: sube el .wav.',
+      }));
+      if (nombre) {
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'none';
+        audio.src = `/api/ivr/programaciones/${editando.id}/audio/${campo}?v=${Date.now()}`;
+        actual.appendChild(audio);
+      }
+    });
+  }
+
+  // Columnas: las de la última prueba de la consulta o, sin probar, las que ya tenía elegidas.
+  function pintarMapeo(mapeo) {
+    const columnas = columnasPrueba || [...new Set(Object.values(mapeo).filter(Boolean))];
+    fondo.querySelectorAll('#epMapeo select').forEach(sel => {
+      const destino = sel.dataset.destino, actual = mapeo[destino] || '';
+      sel.innerHTML = '';
+      if (destino === DESTINO_CONTACTO) { sel.add(new Option('Contacto__c', 'Contacto__c')); return; }
+      sel.add(new Option('—', ''));
+      columnas.forEach(col => sel.add(new Option(col, col)));
+      if (actual && !columnas.includes(actual)) sel.add(new Option(`${actual} (no está en la consulta)`, actual));
+      sel.value = actual;
+    });
+  }
+  function leerMapeo() {
+    const mapeo = {};
+    fondo.querySelectorAll('#epMapeo select').forEach(sel => {
+      if (sel.value && sel.dataset.destino !== DESTINO_CONTACTO) mapeo[sel.dataset.destino] = sel.value;
+    });
+    return mapeo;
+  }
+
+  $('epQuery').addEventListener('input', () => {
+    if (columnasPrueba) { $('epPrueba').className = 'ep-prueba'; $('epPrueba').textContent = 'Cambió la consulta: pruébala otra vez.'; }
+  });
+  $('epProbar').addEventListener('click', async () => {
+    const query = $('epQuery').value.trim();
+    if (!query) { aviso('Escribe la consulta SQL'); return; }
+    const btn = $('epProbar'), caja = $('epPrueba');
+    btn.disabled = true;
+    caja.className = 'ep-prueba';
+    caja.textContent = 'Corriendo la consulta...';
+    try {
+      const fd = new FormData();
+      fd.append('query', query);
+      fd.append('excluir_duplicados', $('epExcluir').checked ? 'true' : 'false');
+      const data = await leerJson(await fetch('/api/ivr/validar', { method: 'POST', body: fd }));
+      if (!data.success) throw new Error(data.message || 'La consulta no pasó la validación');
+      const mapeo = leerMapeo();
+      columnasPrueba = data.columnas || [];
+      if (!mapeo['Telefono 1'] && data.telefono_col) mapeo['Telefono 1'] = data.telefono_col;
+      pintarMapeo(mapeo);
+      const n = x => Number(x || 0).toLocaleString('es-CO');
+      if (!data.con_contacto) {
+        caja.className = 'ep-prueba err';
+        caja.innerHTML = '❌ La consulta no trae <code>Contacto__c</code>: agrégala al SELECT (sin ella no se puede cargar).';
+      } else {
+        caja.className = 'ep-prueba ' + (data.a_enviar ? 'ok' : 'err');
+        caja.textContent = `${data.a_enviar ? '✅' : '⚠️'} Ahora cargaría ${n(data.a_enviar)} registros de ${n(data.total_consulta)} `
+          + `(${n(data.invalidos)} inválidos, ${n(data.lista_negra)} en lista negra, ${n(data.duplicados)} duplicados o ya cargados hoy).`;
+      }
+    } catch (err) {
+      caja.className = 'ep-prueba err';
+      caja.textContent = '❌ ' + err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function abrirEditar(id) {
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/programaciones/${id}`));
+      if (!data.success) throw new Error(data.message || 'No se pudo leer la programación');
+      editando = data.programacion;
+    } catch (err) {
+      showToast(err.message, 'danger');
+      return;
+    }
+    const p = editando, campos = p.campos || {};
+    $('editarTitulo').textContent = `Editar programación #${p.id}`;
+    $('epUltimoError').hidden = !p.ultimo_error;
+    $('epUltimoError').textContent = p.ultimo_error ? `Último error: ${p.ultimo_error}` : '';
+    $('epNombre').value = p.nombre;
+    $('epTipo').value = p.tipo_marcado;
+    fondo.querySelectorAll('[data-campo]').forEach(el => {
+      const valor = campos[el.dataset.campo] ?? '';
+      if (el.type === 'checkbox') el.checked = valor === 'on';
+      else if (el.tagName === 'SELECT') llenar(el, [], el.id === 'epCola' ? vacioCola() : '—', valor);
+      else el.value = valor;
+    });
+    $('epQuery').value = p.consulta_sql;
+    $('epExcluir').checked = !!p.excluir_duplicados;
+    columnasPrueba = null;
+    $('epPrueba').className = 'ep-prueba';
+    $('epPrueba').textContent = '';
+    pintarMapeo(p.mapeo || {});
+    $('epRepetir').value = p.tipo_programacion === 'recurrente' ? 'diaria' : 'una';
+    $('epFecha').value = p.fecha_programada.slice(0, 10);
+    $('epHora').value = p.fecha_programada.slice(11, 16);
+    $('epDesde').value = p.fecha_inicio || hoyIso();
+    $('epHoraDiaria').value = p.hora_inicio || p.fecha_programada.slice(11, 16);
+    $('epHasta').value = p.fecha_fin || '';
+    intervalo.poner(p);
+    mostrarRepetir();
+    pintarAudios();
+    aplicarTipo();
+    // «Guardar y cargar ahora» solo si se puede cargar ya (no hoy ya cargada, no ejecutando).
+    $('epGuardarIniciar').hidden = !!p.motivo_no_iniciar;
+    $('epGuardarIniciar').querySelector('span').textContent = p.reintentable ? 'Guardar y reintentar ahora' : 'Guardar y cargar ahora';
+    fondo.classList.add('activo');
+    $('epNombre').focus();
+  }
+
+  // Mismos campos que /api/ivr/programar; null si falta algo (ya avisó).
+  function armarFormulario() {
+    const tipo = $('epTipo').value, info = tipoActual();
+    const campos = { Nombre: $('epNombre').value };
+    fondo.querySelectorAll('[data-campo]').forEach(el => {
+      campos[el.dataset.campo] = el.type === 'checkbox' ? (el.checked ? 'on' : '') : el.value;
+    });
+    if (!campos.Nombre.trim()) return aviso('Escribe el nombre de la campaña');
+    const invalido = Array.from(fondo.querySelectorAll('input[type=number]')).find(el => !el.checkValidity());
+    if (invalido) { invalido.reportValidity(); return null; }
+    if (info.campos.includes('ColaDestino') && !campos.ColaDestino) return aviso(tipo === 'predictivo' ? 'Elige la skill' : 'Elige la cola destino');
+    if (info.campos.includes('WPDesde') && (!campos.WPDesde || !campos.WPDestino)) return aviso('Elige el celular y la plantilla de WhatsApp');
+    const query = $('epQuery').value.trim();
+    if (!query) return aviso('Escribe la consulta SQL');
+    const mapeo = leerMapeo();
+    if (!mapeo['Telefono 1']) return aviso('Elige la columna de Telefono 1 (pulsa «Probar consulta» para ver las columnas)');
+
+    const fd = new FormData();
+    fd.append('tipo_marcado', tipo);
+    fd.append('campos', JSON.stringify(campos));
+    fd.append('query', query);
+    fd.append('mapeo', JSON.stringify(mapeo));
+    fd.append('excluir_duplicados', $('epExcluir').checked ? 'true' : 'false');
+    for (const box of fondo.querySelectorAll('.ep-audio')) {
+      const campo = box.dataset.audio, archivo = box.querySelector('input[type=file]').files[0];
+      if (!info.audios.includes(campo)) continue;
+      if (archivo) fd.append(campo, archivo);
+      else if (!(editando.audios || {})[campo]) return aviso(`Sube el ${campo === 'AudioIVR' ? 'audio IVR' : 'audio a reproducir'}`);
+    }
+    if (esDiaria()) {
+      if (!$('epHoraDiaria').value) return aviso('Elige la hora de inicio');
+      if ($('epHasta').value && $('epHasta').value < ($('epDesde').value || hoyIso())) return aviso("La fecha 'Hasta' es anterior a 'Desde'");
+      if (intervalo.error()) return aviso(intervalo.error());
+      fd.append('repetir', 'diaria');
+      fd.append('hora_inicio', $('epHoraDiaria').value);
+      fd.append('fecha_inicio', $('epDesde').value || hoyIso());
+      if ($('epHasta').value) fd.append('fecha_fin', $('epHasta').value);
+      Object.entries(intervalo.valores()).forEach(([k, v]) => { if (v !== null && v !== '') fd.append(k, v); });
+    } else {
+      if (!$('epFecha').value || !$('epHora').value) return aviso('Elige la fecha y la hora de inicio');
+      fd.append('repetir', 'una');
+      fd.append('fecha_programada', `${$('epFecha').value}T${$('epHora').value}`);
+    }
+    return fd;
+  }
+
+  async function guardar(cargarYa) {
+    if (!editando) return;
+    const fd = armarFormulario();
+    if (!fd) return;
+    if (cargarYa && !confirm('¿Guardar y cargar ya? Vuelve a correr la consulta, crea la campaña de hoy en EstaQ y le sube los registros.')) return;
+    const botones = [$('epGuardar'), $('epGuardarIniciar')];
+    botones.forEach(b => { b.disabled = true; });
+    const id = editando.id;
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/programaciones/${id}/editar`, { method: 'POST', body: fd }));
+      if (!data.success) throw new Error(data.message || 'No se pudo guardar');
+      cerrarEditar();
+      if (!cargarYa) {
+        showToast(data.message, 'success');
+      } else {
+        const antes = programaciones.find(x => x.id === id) || { id };
+        const r = await leerJson(await fetch(`/api/ivr/programaciones/${id}/iniciar`, { method: 'POST' }));
+        if (r.success) { showToast(r.message, 'success'); vigilarCarga(antes); }
+        else showToast(`Se guardó, pero no arrancó: ${r.message}`, 'warning');
+      }
+      cargar();
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      botones.forEach(b => { b.disabled = false; });
+    }
+  }
+  $('epGuardar').addEventListener('click', () => guardar(false));
+  $('epGuardarIniciar').addEventListener('click', () => guardar(true));
 
   filtroEstado.addEventListener('change', pintar);
-  document.getElementById('btnRefrescar').addEventListener('click', cargar);
+  $('btnRefrescar').addEventListener('click', cargar);
   cargar();
   setInterval(cargar, 60000);
 })();
