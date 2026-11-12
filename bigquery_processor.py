@@ -462,8 +462,8 @@ def calcular_grupo_operador(operado_por) -> str:
         return "RBK"
     if op in ["QNT_RECAUDO", "QNT_PERSONA_JURIDICA", "QNT_JUD"]:
         return "MONTOS_ALTOS"
-    if op in ["GENNIALS_BPO_2", "GENNIALS_BPO", "HELLO_BPO",
-              "MAPNOVA", "ESTA_BIEN_GROUP", "QNT_COBRO", "QNT_COBRO_2", "CyC"]:
+    from dashboard_marcador import es_satelite  # misma lista que el Tablero del marcador
+    if es_satelite(op):
         return "SATELITES"
     if "MANT" in op.upper():
         return "MANTENIMIENTO"
