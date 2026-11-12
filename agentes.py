@@ -1490,7 +1490,7 @@ def datos(client, desde: date, hasta: date, ahora: datetime, refrescar=False) ->
     return d
 
 
-ORDEN_EQUIPOS = ("DIGITAL", "DIGITAL INBOUND", "QNT_COBRO", "AVALOGIC", "VICBRA", "ALVIA_TECH", "SATELITE_1",
+ORDEN_EQUIPOS = ("DIGITAL", "DIGITAL INBOUND", "QNT_COBRO", "QNT_COBRO_2", "CYC", "AVALOGIC", "VICBRA", "ALVIA_TECH", "SATELITE_1",
                  "HELLO_BPO", "GENNIALS_BPO", "RBK", "JURIDICO", "MANTENIMIENTO", "RECAUDOS", "SERVICIO AL CLIENTE",
                  "TDR / RELACIONAMIENTO")
 TURNO_LARGO_SEG = 11 * 3600   # turno de más de 11 h: casi siempre una sesión que no se cerró

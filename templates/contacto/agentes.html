@@ -890,7 +890,7 @@ const globoColas = C => C.map(c => `${textoCola(c)} | Prioridad: ${c.prioridad}`
 // ---- Filtro de skills (varias opciones, como el de operación de Inbound) ----
 // Cada skill va al grupo que dice su nombre; los que no dicen operación van a "Otros skills".
 const GRUPOS_SKILL = [['VALORO', 'Valoro'], ['MORACERO', 'MORACERO'],
-  ['SATELITE|SATÉLITE|AVALOGIC|VICBRA|QNT.?COBRO|ALVIA|HELLO|GENNIALS|EXTERNO', 'Satélites'],
+  ['SATELITE|SATÉLITE|AVALOGIC|VICBRA|QNT.?COBRO|\\bCYC\\b|ALVIA|HELLO|GENNIALS|EXTERNO', 'Satélites'],
   ['RBK', 'RBK'], ['JUD|JURID|EXTRAMONTO|ABOGAD', 'Jurídico'], ['MANT', 'Mantenimiento'],
   ['RECAUD', 'Recaudo'], ['DIGITAL|DIGI', 'Digital']];
 const grupoSkill = nombre => { const g = GRUPOS_SKILL.find(([p]) => new RegExp(p, 'i').test(nombre)); return g ? g[1] : 'Otros skills'; };
@@ -1078,7 +1078,7 @@ function tablasSeccion() {
   return secciones.map(s => {
     const [titulo, cls, icono, sub] = SECCIONES_FIJAS[s]
       || (operaciones.has(s)
-        ? [nombreOperacion(s), 'oper', 'fa-user-clock', `Logueados en una campaña de ${nombreOperacion(s)} en EstaQ${s === 'EXTERNOS' ? ' (AVALOGIC, VICBRA, QNT COBRO…)' : ''}, sin gestiones en SalesForce en estas fechas · sí cuentan en Agentes de ${nombreOperacion(s)} · clic para ver`]
+        ? [nombreOperacion(s), 'oper', 'fa-user-clock', `Logueados en una campaña de ${nombreOperacion(s)} en EstaQ${s === 'EXTERNOS' ? ' (QNT COBRO, QNT COBRO 2, CyC, AVALOGIC, VICBRA…)' : ''}, sin gestiones en SalesForce en estas fechas · sí cuentan en Agentes de ${nombreOperacion(s)} · clic para ver`]
         : [s, 'mal', 'fa-headset', `Logueados en la campaña ${s} de EstaQ, que no es de ninguna operación, sin gestiones en SalesForce en estas fechas · clic para ver`]);
     return tablaDesplegable('sec:' + s, cls, icono, titulo, sub, filtroBuscar(todos.filter(x => x.seccion === s)),
       `<th>Usuario EstaQ</th><th class="izq">Campaña / pausa y skill</th><th class="izq">Por qué no está en la tabla</th>${CABEZA_TIEMPO}<th>Llamadas salida</th>`,

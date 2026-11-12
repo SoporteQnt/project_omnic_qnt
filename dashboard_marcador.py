@@ -123,7 +123,7 @@ _GRUPO_OPERACION_SQL = """
     WHEN Operado_Por__c IN ('QNT_RBK_2', 'QNT_RBK_1.2', 'QNT_RBK_1.1') THEN 'RBK'
     WHEN Operado_Por__c IN ('QNT_RECAUDO', 'QNT_PERSONA_JURIDICA', 'QNT_JUD') THEN 'MONTOS_ALTOS'
     WHEN Operado_Por__c IN ('GENNIALS_BPO_2', 'GENNIALS_BPO', 'HELLO_BPO', 'MAPNOVA', 'ESTA_BIEN_GROUP',
-                            'QNT_COBRO') THEN 'SATELITES'
+                            'QNT_COBRO', 'QNT_COBRO_2', 'CyC') THEN 'SATELITES'
     WHEN STRPOS(UPPER(IFNULL(Operado_Por__c, '')), 'MANT') > 0 THEN 'MANTENIMIENTO'
     ELSE 'OTRO'
   END"""
