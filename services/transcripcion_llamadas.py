@@ -17,9 +17,14 @@ La noche del sábado corre hasta el lunes a la hora_fin (fin_de_semana_hasta_lun
 BigQuery cada lote_bigquery llamadas, con el botón "Subir ya" de la página y al apagar Omnic. No usa
 "Análisis de Sentimientos" de EstaQ (cobra por minuto). Nunca corren dos transcripciones a la vez.
 
-Calidad (vista en la prueba del 05/11/2026): la pista de vocabulario va en hotwords y, si igual se
-cuela en el texto, se quita; las repeticiones en bucle se colapsan a 3; sin voz (< 2 s o texto vacío)
-queda estado SIN_VOZ. La columna calidad lleva las banderas: sin_voz, pista, bucle, corta.
+Calidad: desde el 12/11/2026 no se le pasa pista de vocabulario a Whisper (la repetía en vez de
+transcribir); si config trae una, va en hotwords. Si la pista sale en el texto, se quita; las
+repeticiones en bucle se colapsan a 3; sin voz (< 2 s o texto vacío) queda estado SIN_VOZ. La columna
+calidad lleva las banderas: sin_voz, pista, bucle, corta (y retranscrita en las que se volvieron a
+transcribir sin pista).
+
+CDR: el «Ver CDR» de EstaQ devuelve como máximo 2.000 filas, así que se pide campaña por campaña (y la
+que llega al tope, por horas con la casilla UsarHorario).
 
 Tabla: Temporal.transcripciones_llamadas (config tabla; _Prueba en la copia de prueba), particionada
 por fecha y agrupada por skill y campaña; al empezar cada corrida se copia lo que falte de
@@ -49,9 +54,14 @@ PROYECTO = "capable-arbor-209819"
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_PATH = os.path.join(RAIZ, "config.json")
 LOTE_ZIP = 50          # el botón "Grabaciones" de EstaQ baja de a 50
+TOPE_CDR = 2000        # el «Ver CDR» de EstaQ no devuelve más filas por consulta
 MAX_ERROR = 300
 MANIFIESTO = "cdr.json"
 
+# Pista de vocabulario que se le pasaba a Whisper hasta el 12/11/2026. Ya no se pasa por defecto
+# (pista_vocabulario = ""): Whisper la repetía en vez de transcribir (9005, 11/11: 57 conversaciones de
+# hasta 16 min quedaron vacías y 141 llamadas con la pista como texto; sin ella salieron bien). Se sigue
+# usando para reconocerla si sale en el texto.
 PISTA_VOCABULARIO = ("Llamada de cobranza en Colombia. Mora, saldo, cuota, acuerdo de pago, descuento, "
                      "fecha de pago, centrales de riesgo, paz y salvo.")
 
@@ -72,7 +82,7 @@ CONFIG_DEFECTO = {
     "hora_inicio": "19:30", "hora_fin": "06:30", "fin_de_semana_hasta_lunes": True,
     "dias_atras": 7, "max_dias_cola": 10, "lote_bigquery": 25,
     "tabla": "Temporal.transcripciones_llamadas", "tabla_anterior": "Temporal.transcripciones_9028",
-    "carpeta_cola": "datos/transcripcion/cola", "pista_vocabulario": PISTA_VOCABULARIO,
+    "carpeta_cola": "datos/transcripcion/cola", "pista_vocabulario": "",
 }
 
 MIN_VOZ_S = 2          # menos voz que esto (VAD) = SIN_VOZ
@@ -414,20 +424,58 @@ def parsear_cdr(pagina: str, skill: str = None) -> list:
     return list(por_id.values())
 
 
-def cdr_estaq(cliente, fecha, campanas: list, min_hablado: int, skill: str = None) -> list:
-    """CDR del día de esas campañas: contestadas, con grabación y HABLADO > min_hablado (filtro de EstaQ)."""
-    datos = {"FechaInicial": str(fecha), "FechaFinal": str(fecha), "HoraInicial": "00:00", "HoraFinal": "23:59",
-             "tiempofecha": "Diario", "llamadas": "0", "extension": "", "tipollamadas": "TODAS",
-             "TiempoMinimo": str(min_hablado), "DuracionMinima": "", "DuracionMaxima": "", "uniqueid": "",
-             "userfield": "", "Campanna": ",".join(campanas), "direccion": "TODAS", "Medio": "",
+def _pedir_cdr(cliente, fecha, campanas: list, min_hablado: int, skill: str = None, horas: tuple = None) -> list:
+    """Una consulta al «Ver CDR». Con horas=(HH:MM, HH:MM) marca UsarHorario: sin esa casilla EstaQ
+    ignora HoraInicial/HoraFinal (11/11/2026: todos los bloques de una hora devolvían el día entero)."""
+    datos = {"FechaInicial": str(fecha), "FechaFinal": str(fecha), "HoraInicial": horas[0] if horas else "00:00",
+             "HoraFinal": horas[1] if horas else "23:59", "tiempofecha": "Diario", "llamadas": "0", "extension": "",
+             "tipollamadas": "TODAS", "TiempoMinimo": str(min_hablado), "DuracionMinima": "", "DuracionMaxima": "",
+             "uniqueid": "", "userfield": "", "Campanna": ",".join(campanas), "direccion": "TODAS", "Medio": "",
              "Estado": "ANSWERED", "ConGrabacion": "SI", "VerCodigoGestion": "NO", "CDR": "CDR"}
+    if horas:
+        datos["UsarHorario"] = "1"
     from services.estaq_service import decodificar_pagina
     r = cliente.session.post(cliente._url("estadisticasEntrada.php"), data=datos, timeout=300,
                              headers={"Referer": cliente._url("informeentradasalida.php")})
     if r.status_code != 200:
         raise RuntimeError(f"EstaQ respondió {r.status_code} al pedir el CDR del {fecha}")
-    filas = parsear_cdr(decodificar_pagina(r.content), skill)
-    return [f for f in filas if (f["hablado_cdr_s"] or 0) >= min_hablado and f["estado_cdr"] == "ANSWERED"]
+    return parsear_cdr(decodificar_pagina(r.content), skill)
+
+
+def _tramos(ini: str, fin: str, minutos: int) -> list:
+    """Tramos de `minutos` entre ini y fin (HH:MM); se pisan en el minuto del borde."""
+    t, tope, out = datetime.strptime(ini, "%H:%M"), datetime.strptime(fin, "%H:%M"), []
+    while t < tope:
+        s = min(t + timedelta(minutes=minutos), tope)
+        out.append((t.strftime("%H:%M"), s.strftime("%H:%M")))
+        t = s
+    return out
+
+
+def cdr_estaq(cliente, fecha, campanas: list, min_hablado: int, skill: str = None) -> list:
+    """CDR del día de esas campañas: contestadas, con grabación y HABLADO ≥ min_hablado. El «Ver CDR»
+    devuelve como máximo TOPE_CDR filas (9005 del 11/11/2026: 2.671 llamadas en 7 campañas y salían
+    2.000), así que se pide campaña por campaña y la que llega al tope se parte por hora, media hora y
+    cuarto de hora."""
+    casi = int(TOPE_CDR * 0.95)
+    clave = lambda f: (f["estado_cdr"] == "ANSWERED", f["hablado_cdr_s"] or 0)
+    por_id = {}
+    for camp in campanas:
+        filas = _pedir_cdr(cliente, fecha, [camp], min_hablado, skill)
+        if len(filas) >= casi:
+            filas, tramos = [], [(a, b, 60) for a, b in _tramos("00:00", "23:59", 60)]
+            while tramos:
+                a, b, minutos = tramos.pop(0)
+                parte = _pedir_cdr(cliente, fecha, [camp], min_hablado, skill, (a, b))
+                if len(parte) >= casi and minutos > 15:
+                    tramos[:0] = [(x, y, minutos // 2) for x, y in _tramos(a, b, minutos // 2)]
+                    continue
+                filas += parte
+        for f in filas:
+            previa = por_id.get(f["uniqueid"])
+            if previa is None or clave(f) > clave(previa):
+                por_id[f["uniqueid"]] = f
+    return [f for f in por_id.values() if (f["hablado_cdr_s"] or 0) >= min_hablado and f["estado_cdr"] == "ANSWERED"]
 
 
 def descargar_zip(cliente, uniqueids: list, carpeta: str) -> tuple:
@@ -623,14 +671,17 @@ def transcribir(modelo, audio, cfg: dict) -> dict:
     opciones = dict(language="es", beam_size=cfg["beam_size"], temperature=cfg["temperaturas"], vad_filter=True,
                     condition_on_previous_text=False)
     pista = cfg["pista_vocabulario"] or None
-    try:   # hotwords (faster-whisper ≥ 1.0) no arrastra la pista como texto previo
-        segmentos, info = modelo.transcribe(audio, hotwords=pista, **opciones)
-    except TypeError:
-        segmentos, info = modelo.transcribe(audio, initial_prompt=pista, **opciones)
+    if pista:
+        try:   # hotwords (faster-whisper ≥ 1.0) no arrastra la pista como texto previo
+            segmentos, info = modelo.transcribe(audio, hotwords=pista, **opciones)
+        except TypeError:
+            segmentos, info = modelo.transcribe(audio, initial_prompt=pista, **opciones)
+    else:
+        segmentos, info = modelo.transcribe(audio, **opciones)
     partes = [(s.start, s.end, s.text.strip()) for s in segmentos]
     voz = round(getattr(info, "duration_after_vad", None) or sum(b - a for a, b, _ in partes), 1)
     return {"duracion_audio_s": round(len(audio) / 16000, 1), "tiempo_voz_s": voz,
-            **limpiar(partes, voz, cfg["pista_vocabulario"])}
+            **limpiar(partes, voz, pista or PISTA_VOCABULARIO)}
 
 
 # ──────────────────────────────────────────────────────────── limpieza del texto
@@ -1055,7 +1106,7 @@ def corregir_guardadas(client, cfg: dict, fecha, aplicar: bool = False, log=prin
         f"WHERE fecha = @fecha AND estado != 'ERROR'", job_config=bigquery.QueryJobConfig(query_parameters=parametro)).result())
     cambios = []
     for f in filas:
-        nuevo = limpiar(leer_segmentos(f.segmentos), f.tiempo_voz_s, cfg["pista_vocabulario"])
+        nuevo = limpiar(leer_segmentos(f.segmentos), f.tiempo_voz_s, cfg["pista_vocabulario"] or PISTA_VOCABULARIO)
         # Un texto ya limpio no muestra el bucle o la pista que se quitaron: se conservan sus banderas.
         banderas = [b for b in (f.calidad or "").split("|") + (nuevo["calidad"] or "").split("|") if b]
         nuevo["calidad"] = "|".join(dict.fromkeys(banderas)) or None

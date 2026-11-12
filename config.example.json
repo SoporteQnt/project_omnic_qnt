@@ -390,6 +390,6 @@
     "tabla": "Temporal.transcripciones_llamadas",
     "tabla_anterior": "Temporal.transcripciones_9028",
     "carpeta_cola": "datos/transcripcion/cola",
-    "pista_vocabulario": "Llamada de cobranza en Colombia. Mora, saldo, cuota, acuerdo de pago, descuento, fecha de pago, centrales de riesgo, paz y salvo."
+    "pista_vocabulario": ""
   }
 }
