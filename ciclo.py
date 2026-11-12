@@ -276,7 +276,7 @@ def _sql_grupo(col: str) -> str:
     u = f"UPPER(TRIM(IFNULL({col}, '')))"
     return f"""CASE
       WHEN STARTS_WITH({u}, 'DIGITAL') THEN 'DIGITAL'
-      WHEN {u} IN ({_lista(sorted(im.SATELITES))}) OR STARTS_WITH({u}, 'MORACERO') THEN 'SATELITES'
+      WHEN {u} IN ({_lista(sorted(im.SATELITES))}) THEN 'SATELITES'
       WHEN STRPOS({u}, 'MANT') > 0 THEN 'MANTENIMIENTO'
       WHEN STARTS_WITH({u}, 'QNT_RBK') THEN 'RBK'
       WHEN {u} IN ({_lista(sorted(im.JURIDICO))}) THEN 'JURIDICO'
