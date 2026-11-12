@@ -41,6 +41,8 @@ from datetime import date
 
 from google.cloud import bigquery
 
+import contacto as ct
+
 PROJECT_ID = "capable-arbor-209819"
 TABLA_MARCADOR = f"{PROJECT_ID}.SalesForce.Campanas_Marcador"
 # Campanas_Marcador trae algunas filas repetidas idénticas (misma llamada, mismo
@@ -116,14 +118,25 @@ _cache = {}
 TABLA_INTRADIA = f"{PROJECT_ID}.Campanas.Campanas_intradia"
 GRUPOS_OPERACION = ["DIGITAL", "RBK", "MONTOS_ALTOS", "SATELITES", "MANTENIMIENTO", "OTRO"]
 SIN_OPERACION = "SIN"
+# Satélites = los EXTERNOS de Omnic (contacto.OPERADORES_EXTERNOS, en MAYÚSCULAS) + MAPNOVA,
+# ESTA_BIEN_GROUP y MORACERO*: la misma regla de informe_marcador.operacion (12/11/2026; antes
+# AVALOGIC, VICBRA, ALVIA_TECH, SATELITE_1, QNT_COBRO_2, CyC y MORACERO caían en OTRO aquí).
+SATELITES_TABLERO = tuple(sorted(set(ct.OPERADORES_EXTERNOS) | {"MAPNOVA", "ESTA_BIEN_GROUP"}))
 
+
+def es_satelite(operador) -> bool:
+    o = str(operador or "").strip().upper()
+    return o in SATELITES_TABLERO or o.startswith("MORACERO")
+
+
+_SATELITES_SQL = ", ".join(f"'{o}'" for o in SATELITES_TABLERO)
 _GRUPO_OPERACION_SQL = """
   CASE
     WHEN Operado_Por__c IN ('DIGITAL_2', 'DIGITAL_MONTOS_BAJOS', 'DIGITAL_1', 'DIGITAL_ESPECIAL') THEN 'DIGITAL'
     WHEN Operado_Por__c IN ('QNT_RBK_2', 'QNT_RBK_1.2', 'QNT_RBK_1.1') THEN 'RBK'
     WHEN Operado_Por__c IN ('QNT_RECAUDO', 'QNT_PERSONA_JURIDICA', 'QNT_JUD') THEN 'MONTOS_ALTOS'
-    WHEN Operado_Por__c IN ('GENNIALS_BPO_2', 'GENNIALS_BPO', 'HELLO_BPO', 'MAPNOVA', 'ESTA_BIEN_GROUP',
-                            'QNT_COBRO', 'QNT_COBRO_2', 'CyC') THEN 'SATELITES'
+    WHEN UPPER(TRIM(IFNULL(Operado_Por__c, ''))) IN (""" + _SATELITES_SQL + """)
+      OR STARTS_WITH(UPPER(TRIM(IFNULL(Operado_Por__c, ''))), 'MORACERO') THEN 'SATELITES'
     WHEN STRPOS(UPPER(IFNULL(Operado_Por__c, '')), 'MANT') > 0 THEN 'MANTENIMIENTO'
     ELSE 'OTRO'
   END"""

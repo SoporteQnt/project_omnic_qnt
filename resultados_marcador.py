@@ -268,8 +268,7 @@ def grupo_operador(operador: str) -> str:
         return "RBK"
     if o in ("QNT_RECAUDO", "QNT_PERSONA_JURIDICA", "QNT_JUD"):
         return "MONTOS_ALTOS"
-    if o in ("GENNIALS_BPO_2", "GENNIALS_BPO", "HELLO_BPO", "MAPNOVA", "ESTA_BIEN_GROUP", "QNT_COBRO",
-             "QNT_COBRO_2", "CyC"):
+    if dm.es_satelite(o):
         return "SATELITES"
     if "MANT" in o.upper():
         return "MANTENIMIENTO"
