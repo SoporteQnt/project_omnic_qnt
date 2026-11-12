@@ -63,7 +63,7 @@ COLUMNAS_MARCADOR = [("Info1", "Contacto__c"), ("Telefono1", "Teléfono 1"), ("T
 CODIGOS_OPERACION = [
     (r"\bDIG(ITAL)?\b", "DIGITAL"), (r"\bRBK\b", "RBK"), (r"\bREC(AUDO)?\b", "RECAUDO"),
     (r"\bJUD(ICIAL|IRICO)?\b|\bJURIDICO\b", "JURIDICO"), (r"\bMAN(TO|TENIMIENTO)?\b", "MANTENIMIENTO"),
-    (r"\bSAT[EÉ]LITES?\b|\bMORACERO\b|\bAVALOGIC\b|\bVICBRA\b|\bALVIA ?TECH\b|\bCYC\b|\bQNT[ _]?COBRO[ _]?2\b",
+    (r"\bSAT[EÉ]LITES?\b|\bAVALOGIC\b|\bVICBRA\b|\bALVIA ?TECH\b|\bCYC\b|\bQNT[ _]?COBRO[ _]?2\b",
      "SATELITES"),
 ]
 

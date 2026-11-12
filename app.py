@@ -14032,7 +14032,7 @@ def _ivr_operacion_por_nombre(c):
         return "LOGUEO"
     texto = f" {c.get('destino') or ''} {c.get('nombre') or ''} ".upper()
     for palabra, op in (("RBK", "RBK"), ("JUD", "JURIDICO"), ("JURID", "JURIDICO"), ("DIGITAL", "DIGITAL"),
-                        ("MANT", "MANTENIMIENTO"), ("RECAUDO", "RECAUDO"), ("MORACERO", "SATELITES")):
+                        ("MANT", "MANTENIMIENTO"), ("RECAUDO", "RECAUDO"), ("MORACERO", "OTROS")):
         if palabra in texto:
             return op
     for operador in _im.SATELITES:
