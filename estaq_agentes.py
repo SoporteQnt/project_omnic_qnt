@@ -577,6 +577,7 @@ EQUIPOS_CAMPANA = (
     (CAPACITACION, "CAPACITACION", "CAPACITACIÓN"),
     (("SAC",), "SAC", "SERVICIO AL CLIENTE"),
     (("TDC", "TDR", "RELACIONAMIENTO"), "TDR", "TDR / RELACIONAMIENTO"),
+    (("CYC",), "EXTERNOS", "CYC"),
     (("QNT COBRO",), "EXTERNOS", "QNT_COBRO"),
     (("AVALOGIC",), "EXTERNOS", "AVALOGIC"),
     (("VICBRA",), "EXTERNOS", "VICBRA"),
@@ -598,6 +599,9 @@ def equipo_de_campana(texto) -> tuple:
     """Campaña de logueo (o pausa) → (grupo, equipo), o None si el nombre no dice la
     operación (campañas que son solo un número, como 174952). RBKS LOGUEOS → (RBK, RBK),
     QNT COBRO LOGUEOS → (EXTERNOS, QNT_COBRO), break sac → (SAC, SERVICIO AL CLIENTE)."""
+    # QNT_COBRO_2 (satélite desde nov-2026): _norm borra los dígitos y lo confundiría con QNT COBRO.
+    if re.search(r"COBRO[ _-]*(2|DOS)(?![0-9])", str(texto or "").upper()):
+        return "EXTERNOS", "QNT_COBRO_2"
     nombre = _norm(texto)
     for palabras, grupo, equipo in EQUIPOS_CAMPANA:
         if any(re.search(rf"\b{p}S?\b", nombre) for p in palabras):

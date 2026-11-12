@@ -463,7 +463,7 @@ def calcular_grupo_operador(operado_por) -> str:
     if op in ["QNT_RECAUDO", "QNT_PERSONA_JURIDICA", "QNT_JUD"]:
         return "MONTOS_ALTOS"
     if op in ["GENNIALS_BPO_2", "GENNIALS_BPO", "HELLO_BPO",
-              "MAPNOVA", "ESTA_BIEN_GROUP", "QNT_COBRO"]:
+              "MAPNOVA", "ESTA_BIEN_GROUP", "QNT_COBRO", "QNT_COBRO_2", "CyC"]:
         return "SATELITES"
     if "MANT" in op.upper():
         return "MANTENIMIENTO"
