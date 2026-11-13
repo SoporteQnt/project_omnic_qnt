@@ -52,6 +52,7 @@ Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 
 import hashlib
 import io
+import json
 import re
 from datetime import date, time, timedelta
 
@@ -1934,10 +1935,19 @@ def plan_carga(t: dict) -> dict:
     tam = {"Audio": AUDIO_CAMPANA, "Doble vía": DOBLE_VIA_CAMPANA}.get(t["canal"], max(1, t["registros"]))
     n = max(1, -(-t["registros"] // tam))
     codigo = _codigo_nombre(t["archivo"])
+    # Nombre completo pedido para EstaQ (pedido JSON «nombre_estaq», p. ej. tareas de Terminator;
+    # jcdelgadillo 13/11/2026: «resumiste el nombre demasiado»): va tal cual, sin el prefijo
+    # PREDICTIVO/IVR, como los nombres que el equipo pone a mano.
+    try:
+        propio = (json.loads(t.get("pedido") or "{}") or {}).get("nombre_estaq") or ""
+    except (ValueError, TypeError, AttributeError):
+        propio = ""
     partes = []
     for k in range(1, n + 1):
         sufijo = f" P{k}" if n > 1 else ""
-        if sms:
+        if propio:
+            nombre = f"{propio.upper().strip()}{sufijo}"
+        elif sms:
             nombre = f"CICLO {codigo} {etiqueta} ANALITICA{sufijo}"
         else:
             largo = LARGO_NOMBRE - len(PREFIJO_MARCADOR[marcado]) - 1
@@ -1948,7 +1958,8 @@ def plan_carga(t: dict) -> dict:
                 nombre = f"{codigo[:largo - len(etiqueta + sufijo) - 5].strip()} ANA {etiqueta}{sufijo}"
         desde = (k - 1) * tam
         partes.append({"parte": k, "desde": desde, "hasta": min(t["registros"], desde + tam),
-                       "registros": min(t["registros"], desde + tam) - desde, "nombre": nombre})
+                       "registros": min(t["registros"], desde + tam) - desde, "nombre": nombre,
+                       "sin_prefijo": bool(propio)})
     return {"tarea_id": t["id"], "tarea": t["nombre"], "canal": t["canal"], "franja": t["franja"],
             "pantalla": "/config-sms" if sms else "/ivr/campanas", "tipo_marcado": None if sms else marcado,
             "operacion": t["grupo"] if t["grupo"] in GRUPOS else "SATELITES",
