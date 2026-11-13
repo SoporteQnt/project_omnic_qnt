@@ -181,6 +181,7 @@ def _ensure_programacion_sms_columns():
         "ultimo_error": "ALTER TABLE programaciones_sms ADD COLUMN ultimo_error TEXT",
         "intentos_hoy": "ALTER TABLE programaciones_sms ADD COLUMN intentos_hoy INTEGER DEFAULT 0",
         "fecha_ultimo_intento": "ALTER TABLE programaciones_sms ADD COLUMN fecha_ultimo_intento DATETIME",
+        "proveedor": "ALTER TABLE programaciones_sms ADD COLUMN proveedor VARCHAR(10) DEFAULT 'cocom'",
         **_migraciones_intervalo("programaciones_sms"),
     }
     for column, ddl in migrations.items():
@@ -688,6 +689,8 @@ class ProgramacionSms(_ColumnasIntervalo, db.Model):
     ultimo_error = db.Column(db.Text, nullable=True)
     intentos_hoy = db.Column(db.Integer, default=0)
     fecha_ultimo_intento = db.Column(db.DateTime, nullable=True)  # hora de Colombia, sin zona
+    # Por dónde sale: 'cocom' (Infobip) o 'raptor' (services/raptor_sms.py, solo una vez y todos los días).
+    proveedor = db.Column(db.String(10), default='cocom')
     fecha_ejecucion = db.Column(
         db.DateTime,
         nullable=True
