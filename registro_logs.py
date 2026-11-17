@@ -225,6 +225,21 @@ def _miles(n):
         return str(n)
 
 
+# Turno ('HH:MM', o varios 'HH:MM, HH:MM' en un reenvío) de la programación que corre en
+# este hilo: registrar_envio lo pone en cada envío de esa programación («Turno:») y así
+# Programaciones › General sabe a qué turno de hoy pertenece, aunque corra tarde.
+_hilo = threading.local()
+
+
+def fijar_turno(turno):
+    """Turno que corre en este hilo (None lo quita). Los jobs lo quitan al terminar (los hilos se reusan)."""
+    _hilo.turno = turno or None
+
+
+def turno_actual():
+    return getattr(_hilo, "turno", None)
+
+
 def registrar_envio(canal, estado, *, usuario=None, campana="", consulta="", clientes=None,
                     datos=None, error=None, duracion=None, programacion=None, origen=None):
     """
@@ -249,6 +264,8 @@ def registrar_envio(canal, estado, *, usuario=None, campana="", consulta="", cli
         else:
             origen = "proceso automático"
         ahora = _ahora()
+        if programacion is not None and turno_actual() and not any((datos or {}).get(k) for k in ("Turno", "Vuelta")):
+            datos = {**(datos or {}), "Turno": turno_actual()}
         lineas = [SEPARADOR, f"{ahora.strftime(FORMATO_FECHA)} · {canal} · {estado}",
                   f"Usuario:    {quien} ({origen})"]
         if campana:

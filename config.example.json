@@ -45,6 +45,9 @@
   "descargas_wolkvox": {
     "activo": true
   },
+  "copia": {
+    "nombre": ""
+  },
   "email_respuestas": {
     "activo": false,
     "usuario": "",

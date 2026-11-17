@@ -208,13 +208,17 @@ def empezar_vuelta(prog, vuelta: str, ahora: datetime) -> None:
     """
     Marca la vuelta como hecha ANTES de enviar: si falla o la app se cae a
     mitad, no se repite (la siguiente vuelta vuelve a correr la consulta).
-    El primer intento del día reinicia los contadores del día.
+    El primer intento del día reinicia los contadores del día. Un reenvío de
+    una vuelta vieja (Programaciones › General) no mueve ultima_vuelta hacia
+    atrás: si no, la vuelta en curso, que ya corrió, volvería a correr.
     """
     ahora = _sin_zona(ahora)
     if es_primera_vuelta_del_dia(prog, ahora):
         prog.vueltas_hoy = 0
         prog.enviados_hoy = 0
-    prog.ultima_vuelta = datetime.combine(ahora.date(), leer_hora(vuelta))
+    nueva = datetime.combine(ahora.date(), leer_hora(vuelta))
+    previa = _sin_zona(getattr(prog, "ultima_vuelta", None))
+    prog.ultima_vuelta = previa if previa is not None and previa.date() == nueva.date() and previa > nueva else nueva
     prog.vueltas_hoy = (getattr(prog, "vueltas_hoy", 0) or 0) + 1
     prog.resumen_vuelta = f"{vuelta}: en curso"
 

@@ -30,10 +30,12 @@ ESTADOS = {"ENVIADO": "corrio", "PARCIAL": "parcial", "SIN CLIENTES": "sin_clien
            "NO CORRIÓ": "no_corrio"}
 # Del mejor al peor: el resultado de un día o de un turno con varias ejecuciones (reintentos).
 ORDEN_RESULTADOS = ("corrio", "parcial", "sin_clientes", "fallo", "no_corrio")
-# Una ejecución cuenta para un turno desde 10 minutos antes de su hora (el Marcador carga 5 antes).
+# Una ejecución cuenta para un turno desde 10 minutos antes de su hora (el Marcador carga 5 antes),
+# salvo que diga su turno («Turno:» o «Vuelta:» en logs/envios): entonces va a ese.
 ANTES_DEL_TURNO = timedelta(minutes=10)
-# Un turno que ya pasó sin ejecución espera esto antes de darse por no corrido (el reintento es a los 10 min).
-ESPERA_TURNO = timedelta(minutes=25)
+# Un turno que ya pasó sin ejecución y sin arrancar queda «atrasado» esto; después es «no corrió»
+# y el vigía (vigia_programaciones.py) escribe por qué. Los SMS diarios se revisan cada 10 min.
+ESPERA_TURNO = timedelta(minutes=12)
 # Del más importante al menos: el total de una ejecución es la primera de estas cantidades.
 TOTALES = ("enviados", "registros", "cargados", "a enviar", "preparados", "filas", "consultados")
 # Desde este día una programación del Marcador que cae antes de que abra el sábado corre a
@@ -158,19 +160,28 @@ def _motivo_de(e) -> str:
     return e["error"] or e["campana"] or ""
 
 
-def turnos_del_dia(dia: date, horas, ejecuciones: list, ahora: datetime = None, hechas=None) -> list:
+def turnos_de_bloque(e) -> set:
+    """'HH:MM' de los turnos que dice el bloque («Turno: 15:02, 15:32» o «Vuelta: 15:02»), o vacío."""
+    texto = (e.get("datos") or {}).get("Turno") or (e.get("datos") or {}).get("Vuelta") or ""
+    return {h.strip()[:5] for h in str(texto).split(",") if hc.leer_hora(h.strip()[:5])}
+
+
+def turnos_del_dia(dia: date, horas, ejecuciones: list, ahora: datetime = None, hechas=None, corriendo=None) -> list:
     """
     Turnos de ese día de una programación. horas: 'HH:MM' que le tocaban (ya con el
     horario de contacto); ejecuciones: sus bloques (de cualquier día, el más reciente
-    primero, como los da por_programacion). Una ejecución va al último turno que ya
-    empezó (desde ANTES_DEL_TURNO antes de su hora); las de antes del primero salen
-    como turno extra con su propia hora (p. ej. Iniciar ahora).
+    primero, como los da por_programacion). Una ejecución que dice su turno (Turno /
+    Vuelta, p. ej. un reenvío) va a ese turno; si no, al último que ya empezó (desde
+    ANTES_DEL_TURNO antes de su hora); las de antes del primero salen como turno extra
+    con su propia hora (p. ej. Iniciar ahora).
     hechas: (vueltas que la programación empezó ese día, 'HH:MM' de la última) =
     (vueltas_hoy, ultima_vuelta). Si alcanzan para todos los turnos hasta esa última, los
     que no tienen bloque corrieron sin clientes nuevos (antes del 17/11/2026 esas vueltas
     no dejaban rastro).
+    corriendo: datetime (o True) si la programación está corriendo ahora: su último turno
+    ya empezado y sin bloque sale «corriendo» (el bloque se escribe al terminar).
     → [{hora, estado, motivo, total, ejecuciones: [índices en ejecuciones], extra}] por hora.
-    estado: corrio | parcial | sin_clientes | fallo | no_corrio | pendiente | esperando.
+    estado: corrio | parcial | sin_clientes | fallo | no_corrio | pendiente | atrasado | corriendo.
     """
     horas = sorted({h for h in horas if hc.leer_hora(h)})
     inicios = [datetime.combine(dia, hc.leer_hora(h)) for h in horas]
@@ -179,6 +190,11 @@ def turnos_del_dia(dia: date, horas, ejecuciones: list, ahora: datetime = None, 
     del_dia = sorted((i for i, e in enumerate(ejecuciones) if e["fecha"].date() == dia), key=lambda i: ejecuciones[i]["fecha"])
     for i in del_dia:
         fecha = ejecuciones[i]["fecha"]
+        dichos = [k for k, h in enumerate(horas) if h in turnos_de_bloque(ejecuciones[i])]
+        if dichos:
+            for k in dichos:
+                turnos[k]["ejecuciones"].append(i)
+            continue
         j = max((k for k, ini in enumerate(inicios) if ini - ANTES_DEL_TURNO <= fecha), default=None)
         if j is None:
             extras.append({"hora": fecha.strftime("%H:%M"), "estado": "", "motivo": "", "total": None,
@@ -188,16 +204,25 @@ def turnos_del_dia(dia: date, horas, ejecuciones: list, ahora: datetime = None, 
     n_hechas, ultima_hecha = hechas or (None, None)
     hasta_ultima = [h for h in horas if ultima_hecha and h <= ultima_hecha]
     todas_hechas = bool(n_hechas and hasta_ultima and n_hechas >= len(hasta_ultima))
-    for t, ini in zip(turnos, inicios):
+    # El que está corriendo ahora: el último turno que ya empezó y no tiene bloque.
+    en_curso = None
+    if corriendo and ahora is not None:
+        empezados = [k for k, ini in enumerate(inicios) if ini - ANTES_DEL_TURNO <= ahora and not turnos[k]["ejecuciones"]]
+        en_curso = empezados[-1] if empezados else None
+    for k, (t, ini) in enumerate(zip(turnos, inicios)):
         if t["ejecuciones"]:
             continue
-        if ahora is None or ini > ahora:
+        if k == en_curso:
+            desde = f" desde las {corriendo:%H:%M}" if isinstance(corriendo, datetime) else ""
+            t["estado"], t["motivo"] = "corriendo", f"Está corriendo{desde}: el resultado sale cuando termine."
+        elif ahora is None or ini > ahora:
             t["estado"], t["motivo"] = "pendiente", f"Hoy a las {t['hora']}."
-        elif ahora - ini < ESPERA_TURNO:
-            t["estado"], t["motivo"] = "esperando", (f"Le tocaba a las {t['hora']}: puede estar corriendo "
-                                                     "o esperando el reintento de los 10 minutos.")
         elif todas_hechas and t["hora"] <= ultima_hecha:
             t["estado"], t["motivo"] = "sin_clientes", "Corrió sin clientes nuevos (no se envió nada)."
+        elif ahora - ini < ESPERA_TURNO:
+            minutos = int((ahora - ini).total_seconds() // 60)
+            t["estado"], t["motivo"] = "atrasado", (f"Le tocaba a las {t['hora']} y no ha arrancado"
+                                                    + (f" (lleva {minutos} min)" if minutos else "") + ".")
         else:
             t["estado"], t["motivo"] = "no_corrio", (f"Le tocaba a las {t['hora']} y no hay ejecución: Omnic apagado "
                                                      "a esa hora, programación pausada o detenida, o la corrió otra copia de Omnic.")

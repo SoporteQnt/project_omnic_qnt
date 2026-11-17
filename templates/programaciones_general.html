@@ -34,7 +34,8 @@
   .pg-herr { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .pg-herr select, .pg-herr input { height: 34px; border: 1px solid var(--border); border-radius: var(--r-sm); padding: 6px 10px;
                                     font-size: var(--fs-sm); background: var(--surface); color: var(--text); }
-  .pg-herr input[type=search] { min-width: 230px; }
+  .pg-herr input[type=search] { min-width: 200px; }
+  .pg-herr select { max-width: 190px; }
   .pg-avisos { background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border);
                border-radius: var(--r-md); padding: 8px 12px; font-size: var(--fs-sm); margin-bottom: var(--sp-3); }
   .pg-muted { color: var(--text-3); }
@@ -61,6 +62,14 @@
   .pg-canal.email { color: var(--ch-email); }
   .pg-num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   .pg-kpi-hora { font-size: var(--fs-2xl); white-space: nowrap; }
+  /* PC en que corre una programación de otro PC, y el reporte de cada PC */
+  .pg-pc { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: var(--r-pill); flex: none; margin-right: 6px;
+           font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; color: var(--text-2); background: var(--n-100); border: 1px solid var(--n-200); }
+  .pg-copias { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: var(--fs-sm); color: var(--text-2); margin: 0 0 var(--sp-3); }
+  .pg-copias b { color: var(--text); }
+  .pg-copia { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .pg-copia::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--success-fg); }
+  .pg-copia.sin-reportar::before { background: var(--danger-fg); }
 
   /* Resultado de un turno, un día o una ejecución */
   .pg-r { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: var(--r-pill);
@@ -71,7 +80,10 @@
   .pg-r.fallo, .pg-r.no_corrio { background: var(--danger-bg); color: var(--danger-fg); border-color: var(--danger-border); }
   .pg-r.no_tocaba { background: var(--n-100); color: var(--text-3); border-color: var(--n-200); }
   .pg-r.pendiente { background: var(--info-bg); color: var(--info-fg); border-color: var(--info-border); }
-  .pg-r.esperando { background: var(--info-bg); color: var(--info-fg); border: 1px dashed var(--info-fg); }
+  /* Ya pasó su hora: atrasado (aún puede arrancar) en ámbar; corriendo, con borde del color de pendiente */
+  .pg-r.atrasado { background: var(--warning-bg); color: var(--warning-fg); border: 1px dashed var(--warning-fg); }
+  .pg-r.corriendo { background: var(--surface); color: var(--info-fg); border-color: var(--info-fg); }
+  .pg-ejec .pg-reenviar { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; white-space: nowrap; }
   .pg-turnos { display: flex; flex-wrap: wrap; gap: 4px; min-width: 210px; max-width: 330px; }
 
   /* ¿Se ejecutó? */
@@ -80,6 +92,7 @@
   .pg-ejec .si { color: var(--success-fg); }
   .pg-ejec .no { color: var(--danger-fg); }
   .pg-ejec .pend { color: var(--info-fg); }
+  .pg-ejec .atras { color: var(--warning-fg); }
   .pg-ejec .neutro { color: var(--text-2); }
   .pg-ejec .cuando { color: var(--text-2); white-space: nowrap; margin-left: 4px; font-variant-numeric: tabular-nums; }
   .pg-ejec small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -155,9 +168,6 @@
   .hr-dia b { display: block; font-size: var(--fs-xs); color: var(--text-2); text-transform: capitalize; }
   .hr-dia.cerrado { background: var(--n-100); color: var(--text-3); }
   .hr-dia.ajustado { border-color: var(--acento); box-shadow: inset 3px 0 0 var(--acento); }
-  .hr-regla { background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--info-border); border-radius: var(--r-md);
-              padding: 10px 14px; font-size: var(--fs-sm); margin-bottom: var(--sp-4); }
-  .hr-regla ul { margin: 6px 0 0; padding-left: 18px; }
 
 
   @media (max-width: 768px) {
@@ -185,11 +195,13 @@
   <div class="kpi"><span class="kpi-label">Hoy</span><p class="kpi-value">—</p></div>
 </div>
 <div class="pg-avisos" id="pgAvisos" hidden></div>
+<div class="pg-copias" id="pgCopias" hidden></div>
 
 <section class="pg-panel" aria-labelledby="pgHoyTitulo">
   <div class="pg-panel-cab">
     <h3 id="pgHoyTitulo"><i class="fas fa-calendar-day"></i> <span id="pgHoyFecha">Hoy</span> <span class="pg-h3-sub" id="pgHoySub"></span></h3>
     <div class="pg-herr">
+      <select id="pgHoyPc" aria-label="PC" hidden><option value="">Todos los PC</option></select>
       <select id="pgHoyCanal" aria-label="Canal de hoy">
         <option value="">Todos los canales</option><option value="robot">Robot</option><option value="marcador">Marcador</option>
         <option value="sms">SMS</option><option value="email">Email</option>
@@ -213,6 +225,7 @@
     <h3 id="pgHistTitulo"><i class="fas fa-clock-rotate-left"></i> Historial <span class="pg-h3-sub" id="pgHistSub"></span></h3>
     <div class="pg-herr">
       <input type="search" id="pgBuscar" placeholder="Nombre, mensaje, consulta, usuario o #id" aria-label="Buscar">
+      <select id="pgPc" aria-label="PC" hidden><option value="">Todos los PC</option></select>
       <select id="pgCanal" aria-label="Canal">
         <option value="">Todos los canales</option><option value="robot">Robot</option><option value="marcador">Marcador</option>
         <option value="sms">SMS</option><option value="email">Email</option>
@@ -247,9 +260,12 @@
     </span>
   </div>
 </section>
-<p class="pg-muted" style="font-size: var(--fs-xs);">Son las programaciones de esta copia de Omnic (cada copia guarda las suyas). Las ejecuciones salen del registro
-  de envíos (desde el 20/10/2026; «sin clientes» desde el 17/11/2026). Cuando un turno no corrió, dice por qué: domingo, festivo, cerrado
-  en Horarios, fuera del horario de contacto, Omnic apagado o programación pausada.</p>
+<p class="pg-muted" style="font-size: var(--fs-xs);">Se ven las programaciones de todos los PCs con Omnic: cada PC ejecuta solo las suyas y cada minuto sube a
+  BigQuery lo que cambió y lo que pasó en cada turno; se editan y se pausan en el PC donde corren. Las ejecuciones salen del registro
+  de envíos de cada PC (desde el 20/10/2026; «sin clientes» desde el 17/11/2026). Cuando un turno no corrió, dice por qué: domingo, festivo, cerrado
+  en Horarios, fuera del horario de contacto, Omnic apagado o programación pausada. Un turno que pasó sin arrancar sale «Atrasado» y, a los
+  12 minutos, el vigía de cada PC lo marca «No corrió» con el motivo (Omnic apagado o suspendido, tarea perdida, error); con Reenviar
+  (Marcador, SMS y Email) se corre ya lo que no salió.</p>
 
 <div class="pg-fondo" id="pgDetalle" role="dialog" aria-modal="true" aria-labelledby="pgDetTitulo">
   <div class="pg-caja">
@@ -271,16 +287,6 @@
   <div class="kpi"><span class="kpi-label">Hoy</span><p class="kpi-value">—</p></div>
 </div>
 
-<div class="hr-regla">
-  <b><i class="fas fa-scale-balanced"></i> Máximo legal (Ley 2300 de 2023, aprobado por jurídico):</b> lunes a viernes de 07:00 a 19:00,
-  sábado de 08:00 a 15:00; domingos y festivos no se contacta. Aquí se puede acortar o cerrar un día, nunca ampliar.
-  <ul>
-    <li>Aplica a todas las copias de Omnic y a todos los canales: Robot, Marcador, SMS y Email.</li>
-    <li>Una programación que cae antes de que abra corre a la hora en que abre (p. ej. 07:00 → 08:00 el sábado); una que cae después del cierre no corre ese día.</li>
-    <li>Al cierre de cada día se detienen y limpian las campañas de Wolkvox y se pausan en EstaQ las campañas cargadas desde Omnic que siguen marcando.
-      Las campañas nuevas de EstaQ se crean con la hora final del cierre de su día.</li>
-  </ul>
-</div>
 <div class="pg-avisos" id="hrAviso" hidden></div>
 
 <div class="pg-panel">
@@ -375,7 +381,7 @@
     const RES = {
       corrio: ['fa-check', 'Corrió'], parcial: ['fa-triangle-exclamation', 'Parcial'], sin_clientes: ['fa-user-slash', 'Sin clientes'],
       fallo: ['fa-xmark', 'Falló'], no_corrio: ['fa-ban', 'No corrió'], no_tocaba: ['fa-moon', 'No tocaba'],
-      pendiente: ['fa-clock', 'Pendiente'], esperando: ['fa-hourglass-half', 'En espera']
+      pendiente: ['fa-clock', 'Pendiente'], atrasado: ['fa-hourglass-half', 'Atrasado'], corriendo: ['fa-spinner fa-spin', 'Corriendo']
     };
     const ICONOS_ACCION = { pausar: 'fa-pause', reanudar: 'fa-play', cancelar: 'fa-ban', reintentar: 'fa-redo' };
     const TIPOS = { una_vez: 'Una vez', diaria: 'Diaria', vueltas: 'Cada N minutos' };
@@ -401,13 +407,16 @@
     };
     const proximaHtml = p => p.activa && p.proxima ? `<span class="pg-sub">Próxima ${fecha(p.proxima)}</span>` : '';
     const res = (r, extra) => { const [i, t] = RES[r] || ['fa-question', r || '—']; return `<span class="pg-r ${esc(r)}"><i class="fas ${i}"></i> ${esc(extra ?? t)}</span>`; };
-    const clave = p => p.canal + ':' + p.id;
+    const clave = p => p.clave || (p.canal + ':' + p.id);   // las de otros PCs: 'PC|canal:id'
+    const pcDe = p => p.propia ? '' : `<span class="pg-pc" title="Corre en ese PC: se edita y se pausa allá"><i class="fas fa-desktop"></i> ${esc(p.copia)}</span>`;
+    // Filtro de PC: '' todos, '_este' este PC, o el nombre de otro.
+    const delPc = (p, v) => !v || (v === '_este' ? p.propia : (!p.propia && p.copia === v));
     const etiquetaId = p => '#' + (p.id.length > 8 ? p.id.slice(0, 8) + '…' : p.id);
     const horaDe = (p, t) => (t.ejecuciones || []).length ? (p.ejecuciones[t.ejecuciones[t.ejecuciones.length - 1]] || {}).fecha?.slice(11, 16) : '';
 
     function celdaProgramacion(p) {
       return `<div class="pg-prog">${canal(p.canal)}<span class="pg-nombre" title="${esc(p.nombre)}">${esc(p.nombre || '(sin nombre)')}</span></div>
-        <span class="pg-sub" title="${esc(p.destino)}">${esc(etiquetaId(p))}${p.usuario ? ' · ' + esc(p.usuario) : ''} · ${esc(p.destino)}</span>`;
+        <span class="pg-sub" title="${esc(p.destino)}">${pcDe(p)}${esc(etiquetaId(p))}${p.usuario ? ' · ' + esc(p.usuario) : ''} · ${esc(p.destino)}</span>`;
     }
 
     // Los turnos de hoy como chips; con muchas vueltas, las pendientes van juntas en uno.
@@ -433,11 +442,21 @@
       return `<span class="pg-r ${esc(t.estado)}" title="${esc(titulo)}"><i class="fas ${i}"></i> ${esc(t.hora)}${n}</span>`;
     }
 
-    // ¿Se ejecutó hoy? En una frase, con el motivo debajo.
+    // Reenviar: corre ya lo que no salió hoy (turnos que no corrieron o fallaron). Solo Admin.
+    function botonReenviar(p) {
+      const r = p.reenviar;
+      if (!r || !ES_ADMIN) return '';
+      const cerrado = datos.hoy.cerrado_ahora;
+      return `<button type="button" class="btn btn-sm btn-outline-danger pg-reenviar" data-reenviar="${esc(clave(p))}"
+        title="${esc(cerrado ? 'No se puede ahora: ' + cerrado : 'Corre ya lo que no salió en ' + r.turnos.join(', '))}"
+        ${cerrado ? 'disabled' : ''}><i class="fas fa-paper-plane"></i> Reenviar</button>`;
+    }
+
+    // ¿Se ejecutó hoy? En una frase, con el motivo debajo (y Reenviar si algo no salió).
     function ejecutoHoy(p) {
       const t = p.turnos;
       const ok = t.filter(x => ['corrio', 'parcial'].includes(x.estado)), sin = t.filter(x => x.estado === 'sin_clientes');
-      const mal = t.filter(x => ['fallo', 'no_corrio'].includes(x.estado)), pend = t.filter(x => ['pendiente', 'esperando'].includes(x.estado));
+      const mal = t.filter(x => ['fallo', 'no_corrio'].includes(x.estado));
       const clientes = ok.reduce((s, x) => s + (x.total || 0), 0);
       if (t.length === 1) {
         const x = t[0], h = horaDe(p, x);
@@ -447,25 +466,32 @@
           parcial: ['si', 'Sí, parcial', `${nf(x.total)} clientes · ${x.motivo}`],
           sin_clientes: ['neutro', 'Sí, sin clientes', x.motivo],
           fallo: ['no', 'Falló', x.motivo], no_corrio: ['no', 'No corrió', x.motivo],
-          pendiente: ['pend', 'Aún no', x.motivo], esperando: ['pend', 'En espera', x.motivo]
+          pendiente: ['pend', 'Aún no', x.motivo], atrasado: ['atras', 'Atrasado', x.motivo],
+          corriendo: ['pend', 'Corriendo', x.motivo]
         };
         const [cl, txt, sub] = frases[x.estado] || ['neutro', x.estado, x.motivo];
-        return `<b class="${cl}">${esc(txt)}</b>${cuando}${sub ? `<small title="${esc(sub)}">${esc(sub)}</small>` : ''}`;
+        return `<b class="${cl}">${esc(txt)}</b>${cuando}${sub ? `<small title="${esc(sub)}">${esc(sub)}</small>` : ''}${botonReenviar(p)}`;
       }
       const corrieron = ok.length + sin.length, prox = t.find(x => x.estado === 'pendiente');
-      const espera = t.filter(x => x.estado === 'esperando');
-      const cl = mal.length ? 'no' : corrieron ? 'si' : 'pend';
+      const atras = t.filter(x => x.estado === 'atrasado'), corre = t.find(x => x.estado === 'corriendo');
+      const cl = mal.length ? 'no' : atras.length ? 'atras' : corrieron ? 'si' : 'pend';
+      const noSalieron = mal.length ? (mal.length <= 3 ? mal.map(x => x.hora).join(', ') : `${mal.length} turnos`)
+        + (mal.length === 1 ? ' no salió' : ' no salieron') : '';
       const sub = [ok.length ? `${nf(clientes)} clientes` : '', sin.length ? `${sin.length} sin clientes nuevos` : '',
-                   mal.length ? `${mal.length} no corrieron` : '', espera.length ? `${espera[0].hora} en espera` : '',
+                   noSalieron, corre ? `${corre.hora} corriendo` : '', atras.length ? `${atras[0].hora} atrasado` : '',
                    prox ? `próxima ${prox.hora}` : ''].filter(Boolean).join(' · ');
-      return `<b class="${cl}">${corrieron} de ${t.length} corrieron</b><small>${esc(sub)}</small>`;
+      // Por qué no salió el último que no salió (el detalle de cada uno, en el ojo).
+      const porque = mal.length ? `${mal[mal.length - 1].hora}: ${mal[mal.length - 1].motivo}` : '';
+      return `<b class="${cl}">${corrieron} de ${t.length} corrieron</b><small>${esc(sub)}</small>`
+        + (porque ? `<small class="no" title="${esc(porque)}">${esc(porque)}</small>` : '') + botonReenviar(p);
     }
 
     function pintarKpis() {
       const h = datos.hoy, hoy = datos.programaciones.filter(p => p.turnos.length);
       const turnos = hoy.flatMap(p => p.turnos.map(t => ({ p, t })));
       const cuenta = es => turnos.filter(x => es.includes(x.t.estado));
-      const ok = cuenta(['corrio', 'parcial', 'sin_clientes']), mal = cuenta(['fallo', 'no_corrio']), faltan = cuenta(['pendiente', 'esperando']);
+      const ok = cuenta(['corrio', 'parcial', 'sin_clientes']), mal = cuenta(['fallo', 'no_corrio']);
+      const faltan = cuenta(['pendiente', 'atrasado', 'corriendo']);
       const clientes = ok.reduce((s, x) => s + (['corrio', 'parcial'].includes(x.t.estado) ? x.t.total || 0 : 0), 0);
       faltan.sort((a, b) => a.t.hora.localeCompare(b.t.hora));
       const tarjeta = (label, valor, sub) => `<div class="kpi"><span class="kpi-label">${label}</span><p class="kpi-value">${valor}</p>${sub ? `<span class="kpi-sub">${sub}</span>` : ''}</div>`;
@@ -483,9 +509,9 @@
       const h = datos.hoy, d = new Date(h.fecha + 'T12:00:00');
       $('pgHoyFecha').textContent = `Hoy, ${h.nombre.toLowerCase()} ${d.getDate()} de ${MESES[d.getMonth()]}`;
       $('pgHoySub').textContent = h.ventana ? `horario de contacto ${h.ventana[0]} a ${h.ventana[1]}` : 'hoy no se contacta';
-      const canalHoy = $('pgHoyCanal').value;
+      const canalHoy = $('pgHoyCanal').value, pcHoy = $('pgHoyPc').value;
       const primera = p => (p.turnos.find(t => !t.extra) || p.turnos[0]).hora;
-      const filas = datos.programaciones.filter(p => p.turnos.length && (!canalHoy || p.canal === canalHoy))
+      const filas = datos.programaciones.filter(p => p.turnos.length && (!canalHoy || p.canal === canalHoy) && delPc(p, pcHoy))
         .sort((a, b) => primera(a).localeCompare(primera(b)) || (a.nombre || '').localeCompare(b.nombre || ''));
       const cuerpo = document.querySelector('#pgTablaHoy tbody');
       cuerpo.innerHTML = filas.length ? filas.map(p => {
@@ -503,7 +529,7 @@
         </tr>`;
       }).join('') : `<tr><td colspan="6" class="pg-vacio"><i class="fas fa-mug-hot"></i>${canalHoy ? 'Ese canal no tiene' : 'No hay'} programaciones para hoy${h.ventana ? '' : ': hoy no se contacta'}.</td></tr>`;
 
-      const noCorren = datos.programaciones.filter(p => p.activa && !p.turnos.length && p.hoy_motivo && (!canalHoy || p.canal === canalHoy));
+      const noCorren = datos.programaciones.filter(p => p.activa && !p.turnos.length && p.hoy_motivo && (!canalHoy || p.canal === canalHoy) && delPc(p, pcHoy));
       const caja = $('pgNoCorren');
       caja.hidden = !noCorren.length;
       caja.innerHTML = noCorren.length ? `<h4>Activas que hoy no corren (${noCorren.length})</h4><ul>${noCorren.map(p =>
@@ -515,17 +541,18 @@
       || (p.ejecuciones || []).some(e => ['fallo', 'no_corrio'].includes(e.resultado));
 
     function filtradas() {
-      const c = $('pgCanal').value, est = $('pgEstado').value, ej = $('pgEjecucion').value;
+      const c = $('pgCanal').value, est = $('pgEstado').value, ej = $('pgEjecucion').value, pc = $('pgPc').value;
       const q = $('pgBuscar').value.trim().toLowerCase();
       return datos.programaciones.filter(p => {
         if (c && p.canal !== c) return false;
+        if (!delPc(p, pc)) return false;
         if (est === 'recientes' && !p.reciente) return false;
         if (est === 'activas' && !p.activa) return false;
         if (est === 'terminadas' && p.activa) return false;
         if (est === 'problema' && !conProblema(p)) return false;
         if (ej === 'si' && !p.ejecuciones.length) return false;
         if (ej === 'no' && p.ejecuciones.length) return false;
-        if (q && ![p.nombre, p.mensaje, p.consulta, p.usuario, p.destino, '#' + p.id].some(v => String(v || '').toLowerCase().includes(q))) return false;
+        if (q && ![p.nombre, p.mensaje, p.consulta, p.usuario, p.destino, p.copia, '#' + p.id].some(v => String(v || '').toLowerCase().includes(q))) return false;
         return true;
       }).sort((a, b) => (b.activa - a.activa) || String(b.ultima || b.creada).localeCompare(String(a.ultima || a.creada)));
     }
@@ -573,8 +600,26 @@
         : '<tr><td colspan="6" class="pg-vacio"><i class="fas fa-inbox"></i>No hay programaciones con esos filtros.</td></tr>';
     }
 
+    // Cada PC con su último reporte; los filtros de PC solo aparecen si hay más de uno.
+    function pintarCopias() {
+      const copias = datos.copias || [];
+      const caja = $('pgCopias');
+      caja.hidden = copias.length < 2;
+      caja.innerHTML = '<b><i class="fas fa-desktop"></i> PCs con Omnic:</b> ' + copias.map(c =>
+        `<span class="pg-copia ${c.sin_reportar ? 'sin-reportar' : ''}" title="${c.sin_reportar ? 'No reporta: si Omnic está apagado allí, sus programaciones no corren' : 'Reporta cada minuto'}">`
+        + `${esc(c.copia)}${c.propia ? ' (este)' : c.actualizado ? ` · ${fecha(c.actualizado)}` : ''}</span>`).join('');
+      ['pgHoyPc', 'pgPc'].forEach(id => {
+        const sel = $(id), valor = sel.value;
+        sel.hidden = copias.length < 2;
+        sel.innerHTML = '<option value="">Todos los PC</option>' + copias.map(c =>
+          `<option value="${c.propia ? '_este' : esc(c.copia)}">${esc(c.copia)}${c.propia ? ' (este)' : ''}</option>`).join('');
+        sel.value = [...sel.options].some(o => o.value === valor) ? valor : '';
+      });
+    }
+
     function pintar() {
       if (!datos) return;
+      pintarCopias();
       pintarKpis();
       pintarHoy();
       pintarHistorial();
@@ -587,7 +632,7 @@
         datos = await leerJson(await fetch('/api/programaciones/general?dias=' + $('pgDias').value));
         const avisos = $('pgAvisos');
         avisos.hidden = !datos.avisos.length;
-        avisos.textContent = datos.avisos.length ? 'No se pudieron leer: ' + datos.avisos.join(' · ') : '';
+        avisos.textContent = datos.avisos.join(' · ');
         pintar();
         if (pedida) { abrir(pedida); pedida = null; }
         const abierta = $('pgDetalle').dataset.clave;
@@ -621,17 +666,20 @@
       if (!p) return;
       fondo.dataset.clave = cl;
       const nombreCanal = (CANALES[p.canal] || [])[1] || p.canal;
-      $('pgDetLinea').innerHTML = `${canal(p.canal)} ${estado(p.estado, p)} <span class="pg-muted">${esc(etiquetaId(p))} · ${esc(TIPOS[p.tipo] || p.tipo)}</span>`;
+      $('pgDetLinea').innerHTML = `${canal(p.canal)} ${estado(p.estado, p)} ${pcDe(p)} <span class="pg-muted">${esc(etiquetaId(p))} · ${esc(TIPOS[p.tipo] || p.tipo)}</span>`;
       $('pgDetTitulo').textContent = p.nombre || '(sin nombre)';
       $('pgDetSub').textContent = p.destino;
 
       const botones = [];
+      if (!p.propia) botones.push(`<span class="pg-muted" style="font-size: var(--fs-sm); align-self: center;"><i class="fas fa-desktop"></i> Corre en <b>${esc(p.copia)}</b>`
+        + `${p.reportado ? ` (reportó ${fecha(p.reportado)})` : ''}: se edita, se pausa o se cancela desde ese PC.</span>`);
+      if (p.reenviar) botones.push(botonReenviar(p).replace(' pg-reenviar"', '"'));
       if (ES_ADMIN && p.editar) botones.push(`<a class="btn btn-sm btn-primary" href="${esc(p.editar)}"><i class="fas fa-pen"></i> Editar</a>`);
       if (ES_ADMIN) (p.acciones || []).forEach((a, i) => botones.push(
         `<button type="button" class="btn btn-sm ${a.peligro ? 'btn-outline-danger' : 'btn-outline-secondary'}" data-accion="${i}">
            <i class="fas ${ICONOS_ACCION[a.accion] || 'fa-bolt'}"></i> ${esc(a.texto)}</button>`));
-      botones.push(`<a class="btn btn-sm btn-outline-secondary" href="${esc(p.enlace)}"><i class="fas fa-arrow-up-right-from-square"></i> Abrir ${esc(nombreCanal)} › Programaciones</a>`);
-      if (!p.editar && ES_ADMIN) botones.push('<span class="pg-muted" style="font-size: var(--fs-xs); align-self: center;">El email programado no se edita: cancélalo y vuelve a programarlo en Email › Enviar.</span>');
+      if (p.enlace) botones.push(`<a class="btn btn-sm btn-outline-secondary" href="${esc(p.enlace)}"><i class="fas fa-arrow-up-right-from-square"></i> Abrir ${esc(nombreCanal)} › Programaciones</a>`);
+      if (p.propia && !p.editar && ES_ADMIN) botones.push('<span class="pg-muted" style="font-size: var(--fs-xs); align-self: center;">El email programado no se edita: cancélalo y vuelve a programarlo en Email › Enviar.</span>');
       $('pgDetBarra').innerHTML = botones.join('');
 
       const ejes = p.ejecuciones || [];
@@ -701,6 +749,28 @@
       }
     });
 
+    // Reenviar (en «¿Se ejecutó hoy?» y en el detalle): corre ya lo que no salió hoy.
+    document.addEventListener('click', async e => {
+      const b = e.target.closest('button[data-reenviar]');
+      const p = b && datos?.programaciones.find(x => clave(x) === b.dataset.reenviar);
+      if (!p || !p.reenviar) return;
+      const r = p.reenviar, turnos = r.turnos.join(', ');
+      const destino = p.canal === 'marcador' ? 'carga en EstaQ' : 'envía';
+      const quienes = r.vueltas ? ' solo a los clientes que hoy no recibieron por esta programación'
+        : ' (los que ya recibieron hoy se excluyen solos)';
+      if (!window.confirm(`¿Reenviar lo que no salió a las ${turnos} en «${p.nombre || '(sin nombre)'}»?\n\n`
+        + `Vuelve a correr la consulta ahora y ${destino}${p.canal === 'marcador' && !r.vueltas ? '' : quienes}.`)) return;
+      b.disabled = true;
+      try {
+        const d = await leerJson(await fetch(r.url, { method: 'POST' }));
+        showToast(d.message || 'Reenviando.', 'success');
+        setTimeout(cargar, 5000);   // arranca a los 3 s: se ve «Corriendo» y luego el resultado
+      } catch (err) {
+        showToast(err.message, 'danger');
+        b.disabled = false;
+      }
+    });
+
     const cerrar = () => fondo.classList.remove('activo');
     $('pgDetCerrar').addEventListener('click', cerrar);
     fondo.addEventListener('click', e => { if (e.target === fondo) cerrar(); });
@@ -710,8 +780,8 @@
       if (b && !fondo.contains(b)) abrir(b.dataset.ver);
     });
 
-    ['pgCanal', 'pgEstado', 'pgEjecucion'].forEach(id => $(id).addEventListener('change', pintarHistorial));
-    $('pgHoyCanal').addEventListener('change', pintarHoy);
+    ['pgCanal', 'pgEstado', 'pgEjecucion', 'pgPc'].forEach(id => $(id).addEventListener('change', pintarHistorial));
+    ['pgHoyCanal', 'pgHoyPc'].forEach(id => $(id).addEventListener('change', pintarHoy));
     $('pgBuscar').addEventListener('input', pintarHistorial);
     $('pgDias').addEventListener('change', cargar);
     $('pgActualizar').addEventListener('click', cargar);
