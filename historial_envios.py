@@ -17,7 +17,7 @@ from datetime import timedelta
 
 from google.cloud import bigquery
 
-from infobip_sync import COSTO_SQL, TABLA as TABLA_SMS_INFOBIP
+from infobip_sync import COSTO_SQL, TABLA as TABLA_SMS_INFOBIP, sql_solo_qnt
 from services.email_service import EMAIL_LOG_TABLE
 from services.sms_service import SMS_LOG_TABLE
 
@@ -42,7 +42,8 @@ _SMS_CON_ESTADO = f"""
   FROM `{SMS_LOG_TABLE}` l
   LEFT JOIN (SELECT * FROM `{TABLA_SMS_INFOBIP}` WHERE sent_at >= TIMESTAMP_SUB(@desde, INTERVAL 1 DAY)) s
     ON s.message_id = l.message_id AND IFNULL(l.message_id, '') != ''
-  WHERE l.fecha_envio >= @desde AND l.fecha_envio < @hasta"""
+  WHERE l.fecha_envio >= @desde AND l.fecha_envio < @hasta
+    AND {sql_solo_qnt("l")}"""  # solo la cuenta Infobip de QNT, sin lo enviado con la de Valoro
 
 
 def _params(desde, hasta, **extra):
