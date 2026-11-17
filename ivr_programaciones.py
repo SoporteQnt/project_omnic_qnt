@@ -2,14 +2,17 @@
 ivr_programaciones.py — Reglas de las programaciones del IVR (EstaQ).
 
 Como las de Robot (paso 3 "Cuándo cargar"), pero sin hora de terminar: la
-campaña de EstaQ siempre termina a las 19:00 (CAMPOS_FIJOS_IVR).
+campaña de EstaQ termina al cierre del horario de contacto de ese día
+(horario_contacto.hora_final_campana; 19:00 entre semana).
 
   - Una vez ('simple'): fecha y hora de inicio.
   - Todos los días ('recurrente'): desde, hora de inicio y hasta (opcional).
     Cada día que toca se vuelve a correr la consulta, se crea la campaña con
-    el nombre de ese día y se cargan los registros. Los días en que esa hora
-    queda fuera del horario de contacto (domingos, festivos, sábados después
-    de las 15:00) se saltan.
+    el nombre de ese día y se cargan los registros. Si esa hora cae antes de
+    que abra el horario de contacto corre al abrir (07:00 → 08:00 el sábado,
+    desde el 17/11/2026; antes se saltaba el sábado); los días en que ya
+    cerró (domingos, festivos, cerrados en Horarios o la hora después del
+    cierre) se saltan.
 
 Sin Flask, base de datos ni red: lo de festivos llega como parámetro para
 poder probarlo.
@@ -17,7 +20,7 @@ poder probarlo.
 
 from datetime import date, datetime, time, timedelta
 
-from horario_contacto import ventana_del_dia
+from horario_contacto import hora_de_carga_efectiva
 
 TIPOS = ("simple", "recurrente")
 MAX_DIAS_BUSQUEDA = 400  # hasta dónde se busca el siguiente día con horario
@@ -40,20 +43,14 @@ def leer_fecha(valor):
         return None
 
 
-def dia_con_horario(dia: date, hora: time, festivo=None) -> bool:
-    """¿Ese día se puede cargar a esa hora? (dentro de la ventana de contacto)."""
-    ventana = ventana_del_dia(dia, festivo)
-    return ventana is not None and ventana[0] <= hora < ventana[1]
-
-
 def proxima_ejecucion(hora_inicio, fecha_inicio, fecha_fin, desde: datetime, festivo=None):
     """
-    Primer datetime (naive, hora Colombia) >= desde, a hora_inicio, en un día
-    entre fecha_inicio y fecha_fin (si hay) con horario de contacto a esa hora.
-    None si no queda ninguno.
+    Primer datetime (naive, hora Colombia) >= desde en un día entre fecha_inicio
+    y fecha_fin (si hay) con horario de contacto, a hora_inicio o, si esa hora
+    cae antes de que abra la ventana, a la hora en que abre. None si no queda
+    ninguno.
     """
-    hora = leer_hora(hora_inicio)
-    if hora is None:
+    if leer_hora(hora_inicio) is None:
         return None
     desde = desde.replace(tzinfo=None, second=0, microsecond=0)
     dia = max(desde.date(), leer_fecha(fecha_inicio) or desde.date())
@@ -61,9 +58,11 @@ def proxima_ejecucion(hora_inicio, fecha_inicio, fecha_fin, desde: datetime, fes
     for _ in range(MAX_DIAS_BUSQUEDA):
         if fin and dia > fin:
             return None
-        candidato = datetime.combine(dia, hora)
-        if candidato >= desde and dia_con_horario(dia, hora, festivo):
-            return candidato
+        efectiva = hora_de_carga_efectiva(dia, hora_inicio, festivo)
+        if efectiva:
+            candidato = datetime.combine(dia, leer_hora(efectiva))
+            if candidato >= desde:
+                return candidato
         dia += timedelta(days=1)
     return None
 
@@ -90,9 +89,11 @@ def motivo_recurrente_invalida(hora_inicio, fecha_inicio, fecha_fin, ahora: date
 
 
 def aviso_sabados(hora_inicio):
-    """Aviso si los sábados se saltan por la hora (el sábado se carga de 08:00 a 15:00)."""
+    """Aviso de lo que pasa el sábado con esa hora (el sábado se carga de 08:00 a 15:00)."""
     hora = leer_hora(hora_inicio)
-    if hora and not (time(8, 0) <= hora < time(15, 0)):
+    if hora and hora < time(8, 0):
+        return "El sábado el horario de contacto abre a las 08:00: ese día carga a las 08:00."
+    if hora and hora >= time(15, 0):
         return "Los sábados no se carga a esa hora (el sábado es de 08:00 a 15:00): se saltan."
     return None
 

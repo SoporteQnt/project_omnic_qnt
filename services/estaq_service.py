@@ -547,6 +547,11 @@ class EstaqClient:
             raise EstaqError(f"El nombre tiene {len(nombre)} caracteres: EstaQ lo corta en {MAX_NOMBRE_CAMPANA}.")
         desde = datos.get("DiaInicio") or None
         hasta = datos.get("DiaFinal") or desde
+        if desde and datos.get("HoraFinal"):
+            # Nunca después del cierre del horario de contacto de su día (el sábado 15:00, o el
+            # ajustado en Programaciones › Horarios): antes iba siempre a las 19:00.
+            from horario_contacto import hora_final_campana
+            datos["HoraFinal"] = hora_final_campana(desde, datos["HoraFinal"])
         if self.buscar_campanas(nombre) or (desde and self.buscar_campanas(nombre, desde, hasta)):
             raise EstaqError(f"Ya existe una campaña llamada '{nombre}' en EstaQ.")
 

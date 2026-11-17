@@ -50,6 +50,7 @@
   --ch-social:   #A16207;  /* Redes sociales */
   --ch-other:    #6B7682;  /* Otros */
   --ch-inbound:  #D92D20;  /* Inbound (llamadas que entran) */
+  --ch-marcador: #0E7490;  /* Marcador (EstaQ): el mismo cian del acento del grupo */
 
   /* ---------- Roles de superficie y texto ---------- */
   --bg: var(--n-50);            /* fondo de la app */
@@ -132,7 +133,7 @@
     --danger-fg:  #F97066; --danger-bg:  #2E0E0B; --danger-border:  #7A1A12;
     --info-fg:    #63B5EE; --info-bg:    #0D2433; --info-border:    #144B6B;
     --ch-voice: #8B7FF0; --ch-whatsapp: #34C38F; --ch-webchat: #3AA0E8;
-    --ch-email: #F08A4B; --ch-sms: #E05BB5; --ch-social: #D9A520; --ch-other: #98A3AF; --ch-inbound: #F97066;
+    --ch-email: #F08A4B; --ch-sms: #E05BB5; --ch-social: #D9A520; --ch-other: #98A3AF; --ch-inbound: #F97066; --ch-marcador: #22D3EE;
     --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
     --shadow-md: 0 4px 12px rgba(0,0,0,.45);
     --shadow-lg: 0 12px 32px rgba(0,0,0,.55);
@@ -158,7 +159,7 @@
   --danger-fg:  #F97066; --danger-bg:  #2E0E0B; --danger-border:  #7A1A12;
   --info-fg:    #63B5EE; --info-bg:    #0D2433; --info-border:    #144B6B;
   --ch-voice: #8B7FF0; --ch-whatsapp: #34C38F; --ch-webchat: #3AA0E8;
-  --ch-email: #F08A4B; --ch-sms: #E05BB5; --ch-social: #D9A520; --ch-other: #98A3AF; --ch-inbound: #F97066;
+  --ch-email: #F08A4B; --ch-sms: #E05BB5; --ch-social: #D9A520; --ch-other: #98A3AF; --ch-inbound: #F97066; --ch-marcador: #22D3EE;
   --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
   --shadow-md: 0 4px 12px rgba(0,0,0,.45);
   --shadow-lg: 0 12px 32px rgba(0,0,0,.55);
