@@ -695,6 +695,64 @@ def _con_estaq_exclusivo(funcion):
             return funcion(*args, **kwargs)
     return envoltura
 
+
+# Programaciones corriendo ahora: (canal, id) → desde cuándo (incluye la espera de la sesión
+# de EstaQ). Programaciones › General y el vigía (vigia_programaciones.py) las ven como
+# «corriendo» y no como no corridas. Una segunda corrida de la misma programación (p. ej. un
+# Reenviar mientras su job revisa) no arranca: saldrían envíos o cargues dobles.
+_EN_MARCHA = {}
+_EN_MARCHA_LOCK = _threading.Lock()
+
+
+def _job_programacion(canal):
+    """Decorador de los jobs que corren una programación (el primer argumento es su id)."""
+    def decorador(funcion):
+        @_functools.wraps(funcion)
+        def envoltura(prog_id, *args, **kwargs):
+            clave = (canal, str(prog_id))
+            with _EN_MARCHA_LOCK:
+                if clave in _EN_MARCHA:
+                    logger.info(f"⏭️ Programación {canal} #{prog_id}: ya está corriendo; esta corrida no arranca.")
+                    return None
+                _EN_MARCHA[clave] = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+            try:
+                return funcion(prog_id, *args, **kwargs)
+            finally:
+                with _EN_MARCHA_LOCK:
+                    _EN_MARCHA.pop(clave, None)
+                registro_logs.fijar_turno(None)   # los hilos del scheduler se reusan
+        return envoltura
+    return decorador
+
+
+def _otro_pc_la_corre(canal, prog_id, nombre, consulta):
+    """
+    Un solo PC por programación (programaciones_dueno.py): el nombre del OTRO PC que hoy corre
+    esta misma programación (mismo canal, nombre y consulta), o None si la corre este. Si
+    BigQuery falla, corre aquí (sus clientes también salen de BigQuery: sin él falla igual).
+    """
+    import programaciones_dueno
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return None   # la copia de prueba no envía ni carga
+    try:
+        client = bq_client or get_bigquery_client()
+        if client is None:
+            raise RuntimeError("sin conexión a BigQuery")
+        copia = _copia_nombre()
+        dueno = programaciones_dueno.dueno_del_dia(client, copia, canal, prog_id, nombre, consulta,
+                                                    datetime.now(COLOMBIA_TZ).date())
+    except Exception as exc:
+        logger.warning(f"Programación {canal} #{prog_id}: no se pudo revisar si otro PC la corre ({exc}); corre aquí.")
+        return None
+    return None if dueno == copia else dueno
+
+
+def _motivo_otro_pc(otro):
+    return (f"Esta misma programación (mismo nombre y consulta) también está en el PC «{otro}», que es el que la "
+            "corre hoy: aquí no se envía ni se carga, para no llamar dos veces a los mismos clientes. "
+            "Déjala en un solo PC.")
+
 _embudo_lock = _threading.Lock()
 _embudo_estado = {"corriendo": False, "inicio": None, "fin": None, "ok": None, "mensaje": ""}
 
@@ -1652,9 +1710,11 @@ def _registrar_sin_clientes(canal, prog, campana, motivo, clientes=None, vuelta=
     salió nada (antes esas vueltas no dejaban rastro y parecían no corridas). Sin la
     consulta: la tiene la programación y se repetiría en cada vuelta.
     """
+    turno = registro_logs.turno_actual()   # un reenvío puede cubrir varios turnos
     registro_logs.registrar_envio(canal, "SIN CLIENTES", usuario=getattr(prog, "usuario", None),
                                   campana=campana or "", programacion=prog.id, clientes=clientes,
-                                  datos={"Vuelta": vuelta, "Motivo": " ".join(str(motivo or "").split())[:500]})
+                                  datos={"Turno": turno if turno and turno != vuelta else None, "Vuelta": vuelta,
+                                         "Motivo": " ".join(str(motivo or "").split())[:500]})
 
 
 def _vuelta_ya_enviados(canal, programacion_id, dia):
@@ -1761,11 +1821,14 @@ def _sms_simple_fuera_de_horario(prog, ahora):
     return True
 
 
-def execute_sms_schedule(schedule_id: str):
+@_job_programacion("sms")
+def execute_sms_schedule(schedule_id: str, reenvio=None):
     """
     Ejecuta UNA programación SMS específica.
     - Simple: se ejecuta una vez y queda como 'enviado'.
     - Recurrente: valida hora/fecha_fin/ya-ejecutado-hoy antes de enviar.
+    reenvio: turnos 'HH:MM' de hoy que no salieron (Reenviar en Programaciones › General):
+    en una cada N minutos corre ya una vuelta con esos turnos.
     """
     with app.app_context():
         from database import db, ProgramacionSms
@@ -1786,7 +1849,7 @@ def execute_sms_schedule(schedule_id: str):
         # Recurrente cada N minutos: va por vueltas (programaciones_intervalo.py).
         from programaciones_intervalo import tiene_intervalo
         if tipo == 'recurrente' and tiene_intervalo(prog):
-            _sms_ejecutar_vuelta(prog)
+            _sms_ejecutar_vuelta(prog, reenvio)
             return
 
         # ---------- VALIDACIONES SOLO PARA RECURRENTE ----------
@@ -1851,6 +1914,21 @@ def execute_sms_schedule(schedule_id: str):
 
         # ---------- EJECUTAR ----------
         from wolkvox_programaciones import registrar_intento, registrar_fallo, MAX_INTENTOS_POR_DIA
+        otro = _otro_pc_la_corre("sms", prog.id, prog.campana, prog.consulta_sql)
+        if otro:   # un solo PC: la corre otro; hoy aquí no se intenta más
+            motivo = _motivo_otro_pc(otro)
+            prog.ultimo_error = motivo
+            if tipo == 'simple':
+                prog.estado = 'fallido'
+            else:
+                registrar_intento(prog, ahora)
+                prog.intentos_hoy = MAX_INTENTOS_POR_DIA
+            prog.fecha_actualizacion = datetime.utcnow()
+            db.session.commit()
+            registro_logs.registrar_envio("SMS", "NO CORRIÓ", usuario=prog.usuario, campana=prog.campana or "",
+                                          programacion=prog.id, error=motivo)
+            log_activity(f"⚠️ SMS programado #{prog.id} '{prog.campana}': lo corre el PC «{otro}», aquí no.", "WARNING")
+            return
         registrar_intento(prog, ahora)
         db.session.commit()
         try:
@@ -1936,12 +2014,13 @@ def execute_sms_schedule(schedule_id: str):
                 logger_sms.exception(f"No se pudo guardar el error de la programación SMS #{prog.id}")
 
 
-def _sms_ejecutar_vuelta(prog):
+def _sms_ejecutar_vuelta(prog, reenvio=None):
     """
     Recurrente SMS cada N minutos: si toca una vuelta (programaciones_intervalo),
     vuelve a correr la consulta y envía solo a los clientes que hoy no han
     recibido por esta programación. Cada vuelta tiene un
     intento: si falla queda el error y la siguiente vuelta lo vuelve a intentar.
+    reenvio: turnos que no salieron (Reenviar): la vuelta corre ya, como el último de ellos.
     """
     from database import db
     from programaciones_intervalo import vuelta_pendiente, empezar_vuelta, terminar_vuelta
@@ -1956,12 +2035,21 @@ def _sms_ejecutar_vuelta(prog):
         db.session.commit()
         _sms_desagendar(prog)
         return
-    vuelta = vuelta_pendiente(prog, ahora)
+    vuelta = reenvio[-1] if reenvio else vuelta_pendiente(prog, ahora)
     if not vuelta:
         return
+    registro_logs.fijar_turno(", ".join(reenvio) if reenvio else vuelta)
     empezar_vuelta(prog, vuelta, ahora)
+    otro = _otro_pc_la_corre("sms", prog.id, prog.campana, prog.consulta_sql)
+    if otro:   # un solo PC: la corre otro (la vuelta queda hecha para no repetir cada minuto)
+        prog.ultimo_error = _motivo_otro_pc(otro)
+        prog.resumen_vuelta = f"{vuelta}: la corre el PC {otro}"[:250]
+        db.session.commit()
+        registro_logs.registrar_envio("SMS", "NO CORRIÓ", usuario=prog.usuario, campana=prog.campana or "",
+                                      programacion=prog.id, error=prog.ultimo_error)
+        return
     db.session.commit()
-    etiqueta = f"SMS recurrente #{prog.id} '{prog.campana}' (vuelta {vuelta})"
+    etiqueta = f"SMS recurrente #{prog.id} '{prog.campana}' (vuelta {vuelta}" + (", reenvío" if reenvio else "") + ")"
     logger_sms.info(f"📤 {etiqueta}")
     claves, salio = set(), False
     try:
@@ -3026,8 +3114,12 @@ def agendar_email_recurrente(prog):
                       id=job_id, replace_existing=True, max_instances=1, coalesce=True)
 
 
-def execute_email_recurrente(prog_id):
-    """Job email_recurrente_<id>: decide si toca enviar ahora (día o vuelta) y envía."""
+@_job_programacion("email")
+def execute_email_recurrente(prog_id, reenvio=None):
+    """
+    Job email_recurrente_<id>: decide si toca enviar ahora (día o vuelta) y envía.
+    reenvio: turnos de hoy que no salieron (Reenviar): en una cada N minutos corre ya una vuelta.
+    """
     from database import ProgramacionEmailRecurrente
     from horario_contacto import motivo_fuera_de_horario
     from programaciones_intervalo import tiene_intervalo, vuelta_pendiente, empezar_vuelta
@@ -3048,9 +3140,10 @@ def execute_email_recurrente(prog_id):
         if prog.fecha_inicio and hoy < prog.fecha_inicio:
             return
         if tiene_intervalo(prog):
-            vuelta = vuelta_pendiente(prog, ahora)
+            vuelta = reenvio[-1] if reenvio else vuelta_pendiente(prog, ahora)
             if not vuelta:
                 return
+            registro_logs.fijar_turno(", ".join(reenvio) if reenvio else vuelta)
             empezar_vuelta(prog, vuelta, ahora)
         else:
             if prog.fecha_ejecucion and prog.fecha_ejecucion.date() == ahora.date():
@@ -3062,6 +3155,18 @@ def execute_email_recurrente(prog_id):
             vuelta = None
             registrar_intento(prog, ahora)
         db.session.commit()
+        otro = _otro_pc_la_corre("email", prog.id, prog.campana, prog.consulta_sql)
+        if otro:   # un solo PC: la corre otro; esta vuelta (o el día) queda sin enviar aquí
+            from wolkvox_programaciones import MAX_INTENTOS_POR_DIA
+            prog.ultimo_error = _motivo_otro_pc(otro)
+            if vuelta:
+                prog.resumen_vuelta = f"{vuelta}: la corre el PC {otro}"
+            else:
+                prog.intentos_hoy = MAX_INTENTOS_POR_DIA
+            db.session.commit()
+            registro_logs.registrar_envio("EMAIL", "NO CORRIÓ", usuario=prog.usuario, campana=prog.campana or "",
+                                          programacion=prog.id, error=prog.ultimo_error)
+            return
         _email_recurrente_enviar(prog, ahora, vuelta)
 
 
@@ -6061,6 +6166,19 @@ def _cargar_programacion_hilo(prog_id, ahora, vuelta=None):
         with app.app_context():
             prog = ProgramacionCampana.query.get(prog_id)
             if not prog:
+                return
+            otro = _otro_pc_la_corre("robot", prog.id, prog.nombre, prog.bigquery_query)
+            if otro:   # un solo PC: la corre otro; esta vuelta (o el día) no se carga aquí
+                from wolkvox_programaciones import MAX_INTENTOS_POR_DIA
+                prog.ultimo_error = _motivo_otro_pc(otro)
+                if vuelta:
+                    prog.resumen_vuelta = f"{vuelta}: la corre el PC {otro}"
+                else:
+                    prog.intentos_hoy = MAX_INTENTOS_POR_DIA
+                db.session.commit()
+                registro_logs.registrar_envio("WOLKVOX", "NO CORRIÓ", usuario=prog.usuario, campana=prog.nombre or "",
+                                              programacion=prog.id, error=prog.ultimo_error)
+                log_activity(f"⚠️ Robot #{prog.id} '{prog.nombre}': lo corre el PC «{otro}», aquí no se carga.", "WARNING")
                 return
             if vuelta:
                 try:
@@ -13251,8 +13369,11 @@ def _ivr_job_id(prog_id):
     return f"ivr_programado_{prog_id}"
 
 
-def agendar_programacion_ivr(prog, run_date=None):
-    """Registra (o reemplaza) el job de una programación IVR pendiente."""
+def agendar_programacion_ivr(prog, run_date=None, reenvio=None):
+    """
+    Registra (o reemplaza) el job de una programación IVR pendiente. reenvio: turnos que
+    no salieron hoy (Reenviar), para que su cargue quede con esos turnos.
+    """
     job_id = _ivr_job_id(prog.id)
     try:
         scheduler.remove_job(job_id)
@@ -13272,6 +13393,7 @@ def agendar_programacion_ivr(prog, run_date=None):
         ejecutar_programacion_ivr,
         trigger=DateTrigger(run_date=fecha),
         args=[prog.id],
+        kwargs={"reenvio": list(reenvio)} if reenvio else None,
         id=job_id,
         replace_existing=True,
         misfire_grace_time=3600,
@@ -13346,9 +13468,13 @@ def _ivr_audios_de_programacion(campos):
     return audios
 
 
+@_job_programacion("marcador")
 @_con_estaq_exclusivo
-def ejecutar_programacion_ivr(prog_id):
-    """Ejecuta una programación IVR (lo llama el job ivr_programado_<id>)."""
+def ejecutar_programacion_ivr(prog_id, reenvio=None):
+    """
+    Ejecuta una programación IVR (lo llama el job ivr_programado_<id>).
+    reenvio: turnos 'HH:MM' de hoy que no salieron (Reenviar en Programaciones › General).
+    """
     from database import ProgramacionIvr
     from modo_prueba import es_copia_prueba
     from horario_contacto import motivo_fuera_de_horario
@@ -13401,7 +13527,12 @@ def ejecutar_programacion_ivr(prog_id):
             if es_primera_vuelta_del_dia(prog, ahora):
                 prog.campana_id = None
             empezar_vuelta(prog, vuelta, ahora)
-            etiqueta += f" (vuelta {vuelta})"
+            etiqueta += f" (vuelta {vuelta}" + (", reenvío" if reenvio else "") + ")"
+        # Su turno de hoy en el registro de envíos (Programaciones › General): la vuelta, los
+        # turnos de un reenvío o la hora de una diaria (no la de Iniciar ahora, que no es turno).
+        programada_hoy = prog.fecha_programada and prog.fecha_programada.date() == inicio.date()
+        registro_logs.fijar_turno(", ".join(reenvio) if reenvio else vuelta
+                                  or (prog.fecha_programada.strftime("%H:%M") if programada_hoy else None))
         prog.estado = "ejecutando"
         prog.intentos = (prog.intentos or 0) + 1
         db.session.commit()
@@ -13413,6 +13544,10 @@ def ejecutar_programacion_ivr(prog_id):
             motivo = motivo_fuera_de_horario(inicio)
             if motivo:
                 raise _IvrSinReintento(motivo)
+            # 1b. Un solo PC: si esta misma programación está en otro PC que hoy la corre, aquí no.
+            otro = _otro_pc_la_corre("marcador", prog.id, prog.nombre, prog.consulta_sql)
+            if otro:
+                raise _IvrSinReintento(_motivo_otro_pc(otro))
 
             # 2. Consulta con datos del momento + validación del IVR
             if not _ivr_init_bq():
@@ -14293,7 +14428,7 @@ def _pg_fila(canal, prog_id, **campos):
             "vigencia": "", "hora": "", "desde": None, "hasta": None, "estado": "", "activa": False, "proxima": "",
             "ultima": "", "total": None, "destino": "", "mensaje": "", "consulta": "", "usuario": "", "creada": "",
             "ultimo_error": "", "enlace": "", "editar": "", "acciones": [], "horas_hoy": [], "hoy_motivo": "",
-            "hechas": None}
+            "hechas": None, "corriendo": _EN_MARCHA.get((canal, str(prog_id)))}
     fila.update(campos)
     if not fila["activa"]:
         fila["activa"] = fila["estado"] in _PG_VIVAS or (fila["tipo"] != "una_vez" and fila["estado"] == "enviado")
@@ -14401,7 +14536,8 @@ def _pg_robot(ahora):
             destino=f"Wolkvox {p.server_name} · campaña {p.wolkvox_campaign_id}", consulta=p.bigquery_query or "",
             usuario=p.usuario or "", creada=_pg_fecha(p.fecha_creacion), ultimo_error=p.ultimo_error or "",
             enlace="/auto-campaigns/ver_programaciones", editar=f"/auto-campaigns/ver_programaciones?editar={p.id}",
-            acciones=acciones, horas_hoy=horas, hoy_motivo=motivo, hechas=hechas))
+            acciones=acciones, horas_hoy=horas, hoy_motivo=motivo, hechas=hechas,
+            corriendo=True if p.id in _programaciones_cargando else None))
     return filas
 
 
@@ -14533,41 +14669,132 @@ def _pg_ejecucion(b):
             "usuario": b["usuario"], "datos": b["datos"]}
 
 
+def _copia_nombre():
+    """Nombre de este PC en las programaciones compartidas (config.json copia.nombre o el del equipo)."""
+    import programaciones_bq
+    return programaciones_bq.nombre_copia(CONFIG or load_config())
+
+
+_PROG_BQ = {"fallo": False}
+
+
+def programaciones_bq_sync():
+    """
+    Job cada minuto: sube a BigQuery las programaciones de ESTE PC que cambiaron y sus
+    ejecuciones nuevas (programaciones_bq.py), para verlas en Programaciones › General de
+    los otros PCs. No cambia cómo se ejecutan: cada PC sigue corriendo solo las suyas.
+    """
+    import historial_programaciones as hp
+    import programaciones_bq as pbq
+    try:
+        client = bq_client or get_bigquery_client()
+        if client is None:
+            return
+        ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+        filas = []
+        with app.app_context():
+            for leer in (_pg_robot, _pg_marcador, _pg_sms, _pg_email_recurrentes):
+                filas.extend(leer(ahora))
+        # Al arrancar, las ejecuciones de los últimos días que falten; después, las de hoy y ayer.
+        desde = ahora.date() - timedelta(days=1 if pbq.iniciado() else pbq.DIAS_EJECUCIONES)
+        bloques = [b for b in hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=desde)
+                   if b["programacion"] is not None]
+        subido = pbq.sincronizar(client, _copia_nombre(), filas, bloques, ahora)
+        if _PROG_BQ["fallo"]:
+            log_task("☁️ Programaciones: se volvieron a subir a BigQuery.")
+        _PROG_BQ["fallo"] = False
+        if subido["programaciones"] or subido["ejecuciones"]:
+            logger.info(f"☁️ Programaciones en BigQuery: {subido['programaciones']} cambios, "
+                        f"{subido['ejecuciones']} ejecuciones nuevas.")
+    except Exception as exc:
+        if not _PROG_BQ["fallo"]:   # una sola advertencia hasta que vuelva a subir
+            logger.warning(f"Programaciones: no se pudieron subir a BigQuery ({exc}); se reintenta cada minuto.")
+        _PROG_BQ["fallo"] = True
+
+
+scheduler.add_job(programaciones_bq_sync, trigger=IntervalTrigger(minutes=1), id="programaciones_bq_sync",
+                  replace_existing=True, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=50))
+
+
 @app.route("/api/programaciones/general", methods=["GET"])
 def programaciones_general_datos():
     """
-    Programaciones de esta copia de Omnic (Robot, Marcador, SMS, Email):
+    Programaciones de TODOS los PCs con Omnic (Robot, Marcador, SMS, Email): las de este
+    PC de su app.db y logs/envios; las de los otros, de BigQuery (programaciones_bq.py,
+    las sube cada PC cada minuto). Cada una dice en qué PC corre (copia, propia).
       - turnos: lo de hoy (cada hora que le toca, con corrió / sin clientes / falló /
         no corrió / pendiente y el motivo); hoy_motivo cuando hoy no le toca;
       - dias: en las recurrentes, cada día de los últimos ?dias= (14; de 7 a 180) con su
-        resultado y motivo; ejecuciones: las de ese periodo, leídas de logs/envios;
-      - reciente: activa o con algo en el periodo (las viejas terminadas no salen por defecto).
+        resultado y motivo; ejecuciones: las de ese periodo;
+      - reciente: activa o con algo en el periodo (las viejas terminadas no salen por defecto);
+      - copias: cada PC y su último reporte (sin_reportar si pasó más de 25 minutos).
     """
     import historial_programaciones as hp
     import horario_contacto as hc
+    import programaciones_bq as pbq
     from ivr_programaciones import proxima_ejecucion
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     hoy = ahora.date()
     dias = min(max(request.args.get("dias", 14, type=int), 7), 180)
     desde = hoy - timedelta(days=dias - 1)
+    copia = _copia_nombre()
     por_prog = hp.por_programacion(hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=desde))
     filas, avisos = [], []
     for nombre, leer in (("Robot", _pg_robot), ("Marcador", _pg_marcador), ("SMS", _pg_sms),
                          ("Email diarios", _pg_email_recurrentes), ("Email de una vez", _pg_email_una_vez)):
         try:
-            filas.extend(leer(ahora))
+            leidas = leer(ahora)
         except Exception as exc:
             logger.exception(f"Programaciones › General: no se pudieron leer las de {nombre}")
-            avisos.append(f"{nombre}: {exc}")
+            avisos.append(f"No se pudieron leer las de {nombre}: {exc}")
+            continue
+        compartida = leer is _pg_email_una_vez   # ya vive en BigQuery: es de todos los PCs
+        for f in leidas:
+            f.update(copia="" if compartida else copia, propia=True, compartida=compartida,
+                     clave=f"{f['canal']}:{f['id']}", reportado="")
+        filas.extend(leidas)
+
+    # Lo de los otros PCs (BigQuery). Si falla, la página sigue con lo de este PC.
+    otras = {"filas": [], "ejecuciones": {}, "copias": []}
+    try:
+        client = bq_client or get_bigquery_client()
+        if client is not None:
+            otras = pbq.leer_otras(client, copia, desde)
+    except Exception as exc:
+        logger.warning(f"Programaciones › General: no se pudieron leer las de los otros PCs ({exc})")
+        avisos.append(f"No se pudieron leer las programaciones de los otros PCs: {exc}")
+    for f in otras["filas"]:
+        f = dict(f)
+        f.update(propia=False, compartida=False, clave=f"{f['copia']}|{f['canal']}:{f['id']}",
+                 enlace="", editar="", acciones=[])
+        if f.get("activa") and f.get("dia") != hoy.isoformat():
+            f["horas_hoy"], f["hechas"] = [], None
+            f["hoy_motivo"] = f"{f['copia']} no ha reportado hoy: si Omnic está apagado en ese PC, hoy no corre."
+        f.pop("dia", None)
+        filas.append(f)
+    por_otra = {}   # (canal, id) → ejecuciones de los otros PCs (para el email de una vez, que es de todos)
+    for (_, canal, pid), bloques in otras["ejecuciones"].items():
+        por_otra.setdefault((canal, pid), []).extend(bloques)
+
     for f in filas:
-        ejecuciones = por_prog.get((f["canal"], f["id"]), [])[:300]
+        if f["propia"]:
+            ejecuciones = por_prog.get((f["canal"], f["id"]), [])
+            if f["compartida"]:
+                ejecuciones = sorted(ejecuciones + por_otra.get((f["canal"], f["id"]), []),
+                                     key=lambda b: b["fecha"], reverse=True)
+        else:
+            ejecuciones = otras["ejecuciones"].get((f["copia"], f["canal"], f["id"]), [])
+        ejecuciones = ejecuciones[:300]
         hasta = min(hoy, f["hasta"] or hoy)
         f["dias"] = (hp.dias_recurrente(f["hora"], max(f["desde"] or desde, desde), hasta, ejecuciones,
                                         f["canal"], ahora, max_dias=dias)
                      if f["tipo"] != "una_vez" and f["hora"] else [])
-        horas, hechas = f.pop("horas_hoy"), f.pop("hechas")
+        horas, hechas, corriendo = f.pop("horas_hoy"), f.pop("hechas"), f.pop("corriendo", None)
         corrio_hoy = any(e["fecha"].date() == hoy for e in ejecuciones)
-        f["turnos"] = hp.turnos_del_dia(hoy, horas, ejecuciones, ahora, hechas) if horas or corrio_hoy else []
+        f["turnos"] = (hp.turnos_del_dia(hoy, horas, ejecuciones, ahora, hechas, corriendo)
+                       if horas or corrio_hoy else [])
+        f["reenviar"] = _pg_reenviar(f)
         if f["tipo"] == "diaria" and not f["proxima"] and f["estado"] in ("pendiente", "enviado", "en_curso"):
             ya_hoy = any(e["fecha"].date() == hoy and e["resultado"] != "no_corrio" for e in ejecuciones)
             siguiente = proxima_ejecucion(f["hora"], f["desde"].isoformat() if f["desde"] else None,
@@ -14584,16 +14811,278 @@ def programaciones_general_datos():
         f["reciente"] = bool(f["activa"] or ejecuciones or f["turnos"] or (referencia and referencia >= desde))
         f["desde"] = f["desde"].isoformat() if f["desde"] else ""
         f["hasta"] = f["hasta"].isoformat() if f["hasta"] else ""
+
+    copias = []
+    for c in otras["copias"]:
+        cuando = c["actualizado"]
+        propia = c["copia"] == copia
+        sin_reportar = not propia and bool(cuando) and ahora - cuando > pbq.SIN_REPORTAR
+        copias.append({"copia": c["copia"], "propia": propia, "sin_reportar": sin_reportar,
+                       "actualizado": cuando.strftime("%Y-%m-%d %H:%M") if cuando else "",
+                       "programaciones": c["programaciones"]})
+        activas = sum(1 for f in filas if not f["propia"] and f["copia"] == c["copia"] and f["activa"])
+        if sin_reportar and activas:
+            cuales = ("su programación activa no está corriendo" if activas == 1
+                      else f"sus {activas} programaciones activas no están corriendo")
+            avisos.append(f"{c['copia']} no reporta desde el {cuando:%d/%m a las %H:%M}: si Omnic está apagado "
+                          f"en ese PC, {cuales}.")
+    if not any(c["propia"] for c in copias):
+        copias.insert(0, {"copia": copia, "propia": True, "sin_reportar": False, "actualizado": "",
+                          "programaciones": sum(1 for f in filas if f["propia"] and f["activa"])})
     try:
         ventana = hc.ventana_del_dia(hoy)
         cerrado_ahora = hc.motivo_fuera_de_horario(ahora) or ""
     except hc.ErrorFestivos as exc:
         ventana, cerrado_ahora = None, str(exc)
     return jsonify({"success": True, "programaciones": filas, "avisos": avisos, "desde": desde.isoformat(),
-                    "dias": dias, "ahora": ahora.strftime("%Y-%m-%d %H:%M"),
+                    "dias": dias, "ahora": ahora.strftime("%Y-%m-%d %H:%M"), "copia": copia, "copias": copias,
                     "hoy": {"fecha": hoy.isoformat(), "nombre": hc._NOMBRES_DIA[hoy.weekday()],
                             "ventana": [ventana[0].strftime("%H:%M"), ventana[1].strftime("%H:%M")] if ventana else None,
                             "cerrado_ahora": cerrado_ahora}})
+
+
+# ── Vigía de las programaciones y Reenviar (bcrodriguez 17/11/2026) ──
+# vigia_programaciones.py: cada minuto mira los turnos de hoy de las programaciones de ESTE PC;
+# uno que pasó sin arrancar queda en logs/envios como «NO CORRIÓ» con su turno y el motivo
+# (Omnic apagado o suspendido, tarea perdida en el scheduler, error...), y si su tarea se perdió
+# la vuelve a agendar para el próximo turno. En Programaciones › General, «Reenviar» corre ya lo
+# que no salió (Marcador, SMS y Email; el Robot se reintenta en Robot › Programaciones).
+
+_ARRANQUE = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+_VIGIA = {"latido": None, "huecos": []}
+_VIGIA_LATIDO = registro_logs.CARPETA / "vigia" / "latido.txt"
+_REENVIAR_CANALES = ("marcador", "sms", "email")
+_CANAL_LOG = {"robot": "WOLKVOX", "marcador": "IVR", "sms": "SMS", "email": "EMAIL"}
+
+
+def _vigia_apagado_anterior():
+    """El último latido del Omnic anterior (logs/vigia/latido.txt): de ahí al arranque estuvo apagado."""
+    try:
+        anterior = datetime.strptime(_VIGIA_LATIDO.read_text(encoding="utf-8").strip()[:19], "%Y-%m-%d %H:%M:%S")
+    except (OSError, ValueError):
+        return
+    if anterior < _ARRANQUE:
+        _VIGIA["huecos"].append((anterior, _ARRANQUE))
+
+
+_vigia_apagado_anterior()
+
+
+def _vigia_tarea(f):
+    """(tarea en el scheduler como la pide vigia_programaciones.diagnosticar, ¿se puede volver a agendar?)."""
+    pid, canal = f["id"], f["canal"]
+    job_id = {"marcador": _ivr_job_id(pid), "email": _email_recurrente_job_id(pid),
+              "sms": f"sms_{'recurrente' if f['tipo'] != 'una_vez' else 'simple'}_{pid}",
+              "robot": "wolkvox_schedule_scanner"}[canal]
+    job = scheduler.get_job(job_id)
+    info = None
+    if job is not None:
+        proxima = job.next_run_time.astimezone(COLOMBIA_TZ).replace(tzinfo=None) if job.next_run_time else None
+        info = {"proxima": proxima, "fecha_fija": isinstance(job.trigger, DateTrigger)}
+    # Una de una vez no se vuelve a agendar sola: su hora ya pasó y correría ya (eso es Reenviar).
+    return info, canal != "robot" and f["tipo"] != "una_vez" and f["estado"] == "pendiente"
+
+
+def _vigia_rearmar(canal, pid, ahora):
+    """Vuelve a agendar la tarea perdida de una programación, para su PRÓXIMO turno."""
+    from database import ProgramacionIvr, ProgramacionSms, ProgramacionEmailRecurrente
+    if canal == "marcador":
+        from ivr_programaciones import proxima_ejecucion
+        from programaciones_intervalo import siguiente_vuelta, tiene_intervalo
+        prog = db.session.get(ProgramacionIvr, int(pid))
+        if not prog or prog.estado != "pendiente":
+            return
+        if prog.fecha_programada and prog.fecha_programada < ahora:
+            prog.fecha_programada = (siguiente_vuelta(prog, ahora, prog.fecha_fin) if tiene_intervalo(prog) else
+                                     proxima_ejecucion(prog.hora_inicio, prog.fecha_inicio, prog.fecha_fin,
+                                                       datetime.combine(ahora.date() + timedelta(days=1),
+                                                                        datetime.min.time())))
+            if prog.fecha_programada is None:
+                prog.estado = "completado"
+            db.session.commit()
+        agendar_programacion_ivr(prog)
+    elif canal == "sms":
+        prog = db.session.get(ProgramacionSms, int(pid))
+        if prog:
+            agendar_programacion_sms(prog)
+    elif canal == "email":
+        prog = db.session.get(ProgramacionEmailRecurrente, int(pid))
+        if prog:
+            agendar_email_recurrente(prog)
+    log_activity(f"🛠️ Vigía: la tarea de la programación {canal} #{pid} no estaba en el scheduler; se volvió a agendar.",
+                 "WARNING")
+
+
+def vigia_programaciones():
+    """
+    Job cada minuto: latido (para saber cuándo Omnic estuvo apagado o suspendido) y los
+    turnos de hoy que no corrieron, cada uno con su motivo en logs/envios («NO CORRIÓ»).
+    """
+    import historial_programaciones as hp
+    import vigia_programaciones as vp
+    from modo_prueba import es_copia_prueba
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    vp.anotar_latido(_VIGIA["huecos"], _VIGIA["latido"], ahora)
+    _VIGIA["latido"] = ahora
+    _VIGIA["huecos"] = [h for h in _VIGIA["huecos"] if h[1] >= ahora - timedelta(days=2)]
+    try:
+        _VIGIA_LATIDO.parent.mkdir(parents=True, exist_ok=True)
+        _VIGIA_LATIDO.write_text(ahora.strftime("%Y-%m-%d %H:%M:%S"), encoding="utf-8")
+    except OSError:
+        pass
+    hoy = ahora.date()
+    try:
+        with app.app_context():
+            filas = []
+            for leer in (_pg_robot, _pg_marcador, _pg_sms, _pg_email_recurrentes):
+                filas.extend(f for f in leer(ahora) if f["horas_hoy"])
+            por_prog, errores = None, None
+            for f in filas:
+                if por_prog is None:
+                    por_prog = hp.por_programacion(hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=hoy))
+                turnos = hp.turnos_del_dia(hoy, f["horas_hoy"], por_prog.get((f["canal"], f["id"]), []), ahora,
+                                           f["hechas"], f["corriendo"])
+                perdidos = [t for t in turnos if t["estado"] == "no_corrio" and not t["ejecuciones"] and not t["extra"]]
+                if not perdidos:
+                    continue
+                if errores is None:
+                    try:
+                        errores = (registro_logs.CARPETA / "errores" / f"errores_{hoy:%Y-%m-%d}.txt").read_text(
+                            encoding="utf-8", errors="replace")
+                    except OSError:
+                        errores = ""
+                tarea, se_puede = _vigia_tarea(f)
+                rearmada = False
+                for t in perdidos:
+                    turno = datetime.combine(hoy, datetime.strptime(t["hora"], "%H:%M").time())
+                    motivo, rearmar = vp.diagnosticar(
+                        turno, ahora, arranque=_ARRANQUE, huecos=_VIGIA["huecos"], job=tarea,
+                        copia_prueba=es_copia_prueba(), se_puede_rearmar=se_puede and not rearmada,
+                        error=vp.buscar_error(errores, f["canal"], f["id"], turno - timedelta(minutes=10), ahora),
+                        a_medias=f["estado"] in ("ejecutando", "enviando") and not f["corriendo"])
+                    registro_logs.registrar_envio(_CANAL_LOG[f["canal"]], "NO CORRIÓ", usuario=f["usuario"],
+                                                  campana=f["nombre"], programacion=f["id"],
+                                                  datos={"Turno": t["hora"]}, error=motivo)
+                    log_activity(f"⚠️ Vigía: {f['canal']} #{f['id']} '{f['nombre']}' no corrió el turno de las "
+                                 f"{t['hora']}. {motivo}", "WARNING")
+                    if rearmar:
+                        _vigia_rearmar(f["canal"], f["id"], ahora)
+                        rearmada = True
+    except Exception:
+        logger.exception("Vigía de programaciones: falló esta revisión (sigue en un minuto)")
+
+
+# A los 90 s del arranque: después de que se re-agendan las programaciones (SMS a los 20 s).
+scheduler.add_job(vigia_programaciones, trigger=IntervalTrigger(minutes=1), id="vigia_programaciones",
+                  replace_existing=True, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=90))
+
+
+def _pg_perdidos(turnos):
+    """'HH:MM' de los turnos de hoy que no salieron (no corrieron o fallaron)."""
+    return [t["hora"] for t in turnos if t["estado"] in ("no_corrio", "fallo") and not t["extra"]]
+
+
+def _pg_reenviar(f):
+    """{url, turnos, vueltas} si hoy tiene turnos que no salieron y se pueden reenviar desde aquí, o None."""
+    if not f.get("propia") or f.get("compartida") or f["canal"] not in _REENVIAR_CANALES:
+        return None
+    if f["estado"] in ("cancelado", "bloqueado_copia", "pausado"):
+        return None
+    perdidos = _pg_perdidos(f["turnos"])
+    return ({"url": f"/api/programaciones/general/reenviar/{f['canal']}/{f['id']}", "turnos": perdidos,
+             "vueltas": f["tipo"] == "vueltas"} if perdidos else None)
+
+
+@app.route("/api/programaciones/general/reenviar/<canal>/<prog_id>", methods=["POST"])
+def programaciones_general_reenviar(canal, prog_id):
+    """
+    Reenviar (Programaciones › General): corre YA lo que no salió hoy en los turnos que no
+    corrieron o fallaron. Vuelve a correr la consulta; en una cada N minutos sale solo a quien
+    hoy no recibió por esta programación, y el resultado queda en esos turnos («Turno:»).
+    """
+    import historial_programaciones as hp
+    from database import ProgramacionIvr, ProgramacionSms, ProgramacionEmailRecurrente
+    from horario_contacto import motivo_fuera_de_horario
+    from modo_prueba import es_copia_prueba
+    from programaciones_intervalo import tiene_intervalo
+    from wolkvox_programaciones import reiniciar_intentos
+    if canal not in _REENVIAR_CANALES:
+        return jsonify({"success": False, "message": "Reenviar es para Marcador, SMS y Email: el Robot se "
+                                                     "reintenta en Robot › Programaciones."}), 400
+    if not str(prog_id).isdigit():
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    motivo = ("Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): aquí no se envía ni se carga." if es_copia_prueba()
+              else motivo_fuera_de_horario(ahora))
+    if motivo:
+        return jsonify({"success": False, "message": motivo}), 400
+    if (canal, str(prog_id)) in _EN_MARCHA:
+        return jsonify({"success": False, "message": "Está corriendo ahora: espera a que termine."}), 409
+    leer = {"marcador": _pg_marcador, "sms": _pg_sms, "email": _pg_email_recurrentes}[canal]
+    fila = next((f for f in leer(ahora) if f["id"] == str(prog_id)), None)
+    if fila is None:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    hoy = ahora.date()
+    ejecuciones = hp.por_programacion(hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=hoy)).get(
+        (canal, str(prog_id)), [])
+    perdidos = _pg_perdidos(hp.turnos_del_dia(hoy, fila["horas_hoy"], ejecuciones, ahora, fila["hechas"],
+                                              fila["corriendo"]))
+    if not perdidos:
+        return jsonify({"success": False, "message": "Hoy no tiene turnos sin enviar."}), 400
+    # Con la misma consulta que usa su job (en la fila, un SMS de Excel dice «Base de Excel»).
+    registro = db.session.get({"marcador": ProgramacionIvr, "sms": ProgramacionSms,
+                               "email": ProgramacionEmailRecurrente}[canal], int(prog_id))
+    otro = _otro_pc_la_corre(canal, prog_id, fila["nombre"], getattr(registro, "consulta_sql", "") or "")
+    if otro:
+        return jsonify({"success": False, "message": _motivo_otro_pc(otro)}), 409
+    pid, en_seguida = int(prog_id), datetime.now(COLOMBIA_TZ) + timedelta(seconds=3)
+
+    if canal == "marcador":
+        prog = db.session.get(ProgramacionIvr, pid)
+        motivo = _ivr_motivo_no_iniciar(prog, ahora)
+        if motivo:
+            return jsonify({"success": False, "message": motivo}), 400
+        por_vueltas = prog.tipo_programacion == "recurrente" and tiene_intervalo(prog)
+        prog.estado, prog.intentos, prog.ultimo_error = "pendiente", 0, None
+        if por_vueltas:   # corre como la vuelta perdida (la siguiente se agenda después, como siempre)
+            prog.fecha_programada = datetime.combine(hoy, datetime.strptime(perdidos[-1], "%H:%M").time())
+        elif prog.tipo_programacion != "recurrente":
+            prog.fecha_programada = ahora.replace(second=0, microsecond=0)
+        db.session.commit()
+        agendar_programacion_ivr(prog, run_date=en_seguida, reenvio=perdidos)
+        que = "vuelve a correr la consulta y carga en EstaQ" + (" solo los clientes que hoy no se cargaron"
+                                                                 if por_vueltas else "")
+    else:
+        modelo = ProgramacionSms if canal == "sms" else ProgramacionEmailRecurrente
+        prog = db.session.get(modelo, pid)
+        # El email de aquí siempre es recurrente (el de una vez vive en BigQuery y no se reenvía).
+        recurrente = canal == "email" or (prog.tipo_programacion or "simple") == "recurrente"
+        por_vueltas = recurrente and tiene_intervalo(prog)
+        if recurrente and prog.estado != "pendiente":
+            return jsonify({"success": False, "message": f"Está {prog.estado}: ya no envía."}), 400
+        if not por_vueltas:   # diaria o de una vez: como Reintentar (vuelve a permitir los intentos de hoy)
+            prog.estado, prog.ultimo_error, prog.fecha_ejecucion = "pendiente", None, None
+            reiniciar_intentos(prog)
+            if not recurrente:
+                prog.fecha_programada = ahora.replace(second=0, microsecond=0)
+        db.session.commit()
+        if canal == "sms":
+            agendar_programacion_sms(prog)   # la de una vez sale ya con su job (fecha_programada = ahora)
+            funcion, args = execute_sms_schedule, [str(pid)]
+        else:
+            agendar_email_recurrente(prog)
+            funcion, args = execute_email_recurrente, [pid]
+        if recurrente:
+            scheduler.add_job(funcion, trigger=DateTrigger(run_date=en_seguida), args=args,
+                              kwargs={"reenvio": perdidos} if por_vueltas else None,
+                              id=f"{canal}_reenvio_{pid}", replace_existing=True, misfire_grace_time=600)
+        que = "vuelve a correr la consulta y envía" + (" solo a quienes hoy no recibieron" if por_vueltas else
+                                                        " (los que ya recibieron hoy se excluyen solos)")
+    texto = ", ".join(perdidos)
+    log_activity(f"🔁 Reenviar: {canal} #{pid} '{fila['nombre']}', turnos {texto} (a pedido)")
+    return jsonify({"success": True, "turnos": perdidos,
+                    "message": f"Reenviando lo de {texto}: arranca en unos segundos, {que}."})
 
 
 def _horario_texto(v):
