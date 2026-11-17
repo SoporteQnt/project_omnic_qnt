@@ -1460,5 +1460,11 @@ if es_copia_prueba():
         "🧪 WOLKVOX_COPIA_PRUEBA=1: copia de prueba. No se inician las descargas "
         "CDR/AMD ni el bigquery_processor programado."
     )
+elif not (load_config().get("descargas_wolkvox") or {}).get("activo", True):
+    # Interruptor por copia (config.json no va a git): sin la clave siguen activas, como antes.
+    logger.warning(
+        "⏭️ descargas_wolkvox.activo = false en config.json: no se inician las descargas "
+        "CDR/AMD ni el bigquery_processor programado en esta copia."
+    )
 else:
     init_auto_download_on_startup()

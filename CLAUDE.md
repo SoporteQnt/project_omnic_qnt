@@ -87,7 +87,7 @@ python app.py                      # http://localhost:5000 (PORT env var overrid
 - **`whatsapp_tablero.py`** + `templates/whatsapp/tablero.html` and the PDF `informe_caida_whatsapp.py` — WhatsApp › Tablero in two fronts (NOX and TeleAmigo). Never show `ges_observacion`. Detail: `docs/whatsapp.md`.
 - **`api_runner.py` + `api_handlers/`** — handlers are loaded dynamically by filename and the function named after the HTTP method (`post`, `get`, …) is called. The "API DEMO" entry/`DEMO.py` is a system template and must not be deleted.
 - **`services/`** — `sms_service.py`, `email_service.py`/`email_client.py`, `wolkvox_service.py`, `campaign_engine.py`, `query_validator.py` (column alias normalization for BigQuery results).
-- **BigQuery pipelines** — `bigquery.py` (campaign results, SELECT helpers, SQLite→BQ sync), `bigquery_processor.py` (CDR/embudo processing), `download_auto.py` / `download_campaign_detail.py` / `download_reports.py` (scheduled CDR/AMD downloads configured in `config.py`).
+- **BigQuery pipelines** — `bigquery.py` (campaign results, SELECT helpers, SQLite→BQ sync), `bigquery_processor.py` (CDR/embudo processing), `download_auto.py` / `download_campaign_detail.py` / `download_reports.py` (scheduled CDR/AMD downloads configured in `config.py`; a copy turns them off, with the `bigquery_processor` jobs, with `descargas_wolkvox.activo` = false in its `config.json`, read at startup; missing = on).
 
 ## Working notes
 
