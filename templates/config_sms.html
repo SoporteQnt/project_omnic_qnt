@@ -352,8 +352,7 @@
         <!-- PLANTILLA -->
         <div class="sms-field">
           <label for="plantilla">Plantilla del mensaje <span class="badge-required">requerido</span></label>
-          {# raw: sin esto Jinja borra {{nombre}} y la plantilla salía "Hola , ..." #}
-          <textarea id="plantilla" class="form-control" rows="4" placeholder="{% raw %}Hola {{nombre}}, ...{% endraw %}">{% raw %}Hola {{nombre}}, te recordamos que tienes un saldo pendiente. Comunicate con nosotros para conocer tu oferta de pago.{% endraw %}</textarea>
+          <textarea id="plantilla" class="form-control" rows="4" placeholder="Hola {{nombre}}, tienes un pago de ${{monto}}...">Hola {{nombre}}, tienes un pago de ${{monto}}. Ingresa a: https://miempresa.com/pagos</textarea>
           <div class="sms-help">
             <span>Usa <code>{{'{{'}}nombre_columna{{'}}'}}</code> para personalizar.</span>
             <span id="charCounter">0 caracteres · 1 segmento</span>
@@ -1042,16 +1041,16 @@
     cocom: 'Sale por Infobip en lotes de 500, como siempre.',
     raptor: 'Sale por la API de Raptor SMS por SMS (máximo 8.000 cada 5 minutos) y sigue en segundo plano: ' +
             'puedes dejar la página abierta para ver el avance. Cada SMS queda con su message_id en ' +
-            '<code>Mensajeria.Omnic_SMS_Raptor_Envios</code>. Se puede programar una vez o todos los días; ' +
-            'cada N minutos por ahora sale solo por COCOM.'
+            '<code>Mensajeria.Omnic_SMS_Raptor_Envios</code>. Las programaciones por ahora salen solo por COCOM.'
   };
-  // Raptor: una vez y todos los días sí; cada N minutos no (una vuelta podría arrancar con la anterior enviando).
   const sinProgramar = () => {
     const raptor = proveedor === 'raptor';
-    const cajaIntervalo = document.getElementById('intervaloSms');
-    if (cajaIntervalo) {
-      if (raptor) intervalo.limpiar();
-      cajaIntervalo.style.display = raptor ? 'none' : '';
+    document.querySelector('.sms-schedule-row').style.display = raptor ? 'none' : '';
+    esRecurrenteEl.closest('.sms-auto-section').style.display = raptor ? 'none' : '';
+    if (raptor && esRecurrenteEl.checked) {
+      esRecurrenteEl.checked = false;
+      recurrenciaOpciones.style.display = 'none';
+      scheduleRecurrentBtn.style.display = 'none';
     }
   };
   document.querySelectorAll('#smsProveedor button').forEach(btn => {
@@ -1164,7 +1163,7 @@
       payload.fecha_programada = `${fecha}T${hora}`;
       const data = await callAPI('/api/sms/programar', payload);
       showToast(`✅ Programado (ID: ${data.id})`, 'success', 5000);
-      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programado por ${proveedor === 'raptor' ? 'Raptor' : 'COCOM'}</strong><br>ID: <code>${data.id}</code><br>Fecha: ${fecha} ${hora}<br>Destinatarios: ${data.total_destinatarios || '—'}<br>${LINK_PROGRAMACIONES}</div>`);
+      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programado</strong><br>ID: <code>${data.id}</code><br>Fecha: ${fecha} ${hora}<br>Destinatarios: ${data.total_destinatarios || '—'}<br>${LINK_PROGRAMACIONES}</div>`);
       fechaProgramadaEl.value = '';
       horaProgramadaEl.value = '08:00';
     } catch (error) { showToast(`❌ ${escapeHtml(error.message)}`, 'danger'); }
@@ -1186,7 +1185,7 @@
       const data = await callAPI('/api/sms/programar-recurrente', payload);
       showToast(`✅ Programación recurrente creada (ID: ${data.id})`, 'success', 5000);
       const cuando = data.intervalo ? escapeHtml(data.intervalo) : `Hora: ${hora}`;
-      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programación recurrente por ${proveedor === 'raptor' ? 'Raptor' : 'COCOM'}</strong><br>ID: <code>${data.id}</code><br>${cuando}<br>${fechaFin ? 'Fecha fin: ' + fechaFin + '<br>' : ''}Destinatarios hoy: ${data.total_destinatarios || '—'}<br>${LINK_PROGRAMACIONES}</div>`);
+      showResult(`<div class="alert alert-success mb-0"><i class="fas fa-check-circle"></i> <strong>Programación recurrente</strong><br>ID: <code>${data.id}</code><br>${cuando}<br>${fechaFin ? 'Fecha fin: ' + fechaFin + '<br>' : ''}Destinatarios hoy: ${data.total_destinatarios || '—'}<br>${LINK_PROGRAMACIONES}</div>`);
       esRecurrenteEl.checked = false;
       recurrenciaOpciones.style.display = 'none';
       scheduleRecurrentBtn.style.display = 'none';

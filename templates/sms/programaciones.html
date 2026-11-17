@@ -779,13 +779,9 @@
         const tipoBadge = prog.tipo_programacion === 'recurrente'
           ? `<span class="badge badge-info"><i class="fas fa-sync-alt"></i> Recurrente${prog.cada_minutos ? ' · vueltas' : ''}</span>`
           : '<span class="badge badge-success"><i class="fas fa-clock"></i> Simple</span>';
-        const proveedorBadge = prog.proveedor === 'raptor'
-          ? ' <span class="badge badge-primary" title="Sale por Raptor"><i class="fas fa-bolt"></i> Raptor</span>'
-          : ' <span class="badge badge-light" title="Sale por COCOM (Infobip)">COCOM</span>';
 
         const estadoMap = {
           'pendiente':  '<span class="badge badge-warning"><i class="fas fa-hourglass-half"></i> Pendiente</span>',
-          'enviando':   '<span class="badge badge-info"><i class="fas fa-spinner fa-spin"></i> Enviando (Raptor)</span>',
           'enviado':    '<span class="badge badge-success"><i class="fas fa-check-circle"></i> Enviado</span>',
           'completado': '<span class="badge badge-success" style="background:#17A673;color:#fff;"><i class="fas fa-check-double"></i> Completado</span>',
           'fallido':    '<span class="badge badge-danger"><i class="fas fa-times-circle"></i> Fallido</span>',
@@ -807,7 +803,7 @@
             <td><code class="text-primary">#${prog.id}</code></td>
             <td><strong class="text-truncate-cell" title="${esc(prog.campana)}">${esc(prog.campana) || '—'}</strong></td>
             <td>${esc(prog.usuario) || '—'}</td>
-            <td>${tipoBadge}${proveedorBadge}</td>
+            <td>${tipoBadge}</td>
             <td>${fmtFecha(prog.fecha_programada)}</td>
             <td>${prog.intervalo ? `<span class="small">${esc(prog.intervalo)}</span>` : (esc(prog.hora_inicio) || '—')}</td>
             <td>${esc(prog.fecha_fin) || '—'}</td>
