@@ -27,6 +27,26 @@ logger = logging.getLogger(__name__)
 PROJECT_ID = "capable-arbor-209819"
 TABLA = f"{PROJECT_ID}.Temporal.SmsInfobip"
 DIAS_HISTORIA = 90
+INICIO_TABLA = "2026-10-05"  # primer SMS guardado en SmsInfobip
+
+
+def sql_solo_qnt(alias="", desde_sql="TIMESTAMP_SUB(@desde, INTERVAL 1 DAY)") -> str:
+    """
+    Condición SQL sobre Temporal.SmsLog que deja solo los SMS de la cuenta
+    Infobip de QNT. Desde el 15/10/2026 SmsLog también guarda lo que personas
+    de QNT envían desde Omnic con la cuenta Infobip de Valoro (MOM… REGISTROS
+    EXITOSOS VALORO, BASE_COBRO_VALORO…) y no tiene columna de cuenta. Regla
+    (jtortiz 12/11/2026): el lote es de QNT si su bulk_id está en SmsInfobip
+    (la copia de la cuenta QNT); el texto o el nombre de la campaña no sirven.
+    Se dejan también los de Raptor, los que no llegaron a Infobip (sin bulk_id)
+    y los anteriores a INICIO_TABLA (no hay con qué compararlos). Un lote de
+    QNT recién enviado aparece cuando corre sms_infobip_sync (cada 5 min).
+    desde_sql: desde cuándo buscar los bulk_id en SmsInfobip (por partición).
+    """
+    p = f"{alias}." if alias else ""
+    return f"""(IFNULL({p}bulk_id, '') = '' OR STARTS_WITH({p}bulk_id, 'RAPTOR')
+      OR {p}fecha_envio < TIMESTAMP('{INICIO_TABLA}', 'America/Bogota')
+      OR {p}bulk_id IN (SELECT bulk_id FROM `{TABLA}` WHERE sent_at >= {desde_sql}))"""
 
 ESQUEMA = [
     bigquery.SchemaField("message_id", "STRING", mode="REQUIRED"),

@@ -19,6 +19,8 @@ from datetime import datetime, timedelta
 import pytz
 from google.cloud import bigquery
 
+from infobip_sync import sql_solo_qnt
+
 TABLA_SMS_LOG = "capable-arbor-209819.Temporal.SmsLog"
 COLOMBIA_TZ = pytz.timezone("America/Bogota")
 HORAS_POR_DEFECTO = 48
@@ -35,8 +37,10 @@ _ESTADO_SQL = """
     ELSE 'sin_reporte'
   END"""
 
-_FILTRO = """fecha_envio >= @desde AND fecha_envio < @hasta
-  AND (@campana = '' OR LOWER(IFNULL(campana, '')) LIKE CONCAT('%', LOWER(@campana), '%'))"""
+# Solo lo de la cuenta Infobip de QNT: SmsLog también guarda lo enviado con la de Valoro (sql_solo_qnt).
+_FILTRO = f"""fecha_envio >= @desde AND fecha_envio < @hasta
+  AND (@campana = '' OR LOWER(IFNULL(campana, '')) LIKE CONCAT('%', LOWER(@campana), '%'))
+  AND {sql_solo_qnt()}"""
 
 _CONTEOS = """
   COUNT(*) AS total,
@@ -74,7 +78,9 @@ CONSULTAS = {
       GROUP BY 1 ORDER BY mensajes DESC LIMIT 10""",
     "ultimo": f"""
       SELECT FORMAT_TIMESTAMP('%Y-%m-%d %H:%M', MAX(fecha_envio), 'America/Bogota') AS ultimo_envio
-      FROM `{TABLA_SMS_LOG}`""",
+      FROM `{TABLA_SMS_LOG}`
+      WHERE fecha_envio >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)
+        AND {sql_solo_qnt(desde_sql="TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 31 DAY)")}""",
 }
 
 

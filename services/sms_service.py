@@ -1107,7 +1107,8 @@ def guardar_programacion(
     fecha_fin: str = None,
     filas_excel: str = None,
     link_whatsapp: str = None,
-    intervalo: Dict = None
+    intervalo: Dict = None,
+    proveedor: str = "cocom"
 ) -> int:
     """intervalo: campos de programaciones_intervalo.leer_formulario (recurrente cada N minutos)."""
 
@@ -1134,6 +1135,7 @@ def guardar_programacion(
             fecha_fin=fecha_fin,
             filas_excel=filas_excel,
             link_whatsapp=link_whatsapp,
+            proveedor=proveedor or "cocom",
             **(intervalo or {})
         )
 
