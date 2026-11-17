@@ -1405,8 +1405,14 @@ def _enviar_sms_con_log(rows, plantilla, config, programacion=None, **kwargs):
     try:
         r = enviar_sms_desde_filas(rows, plantilla, config, **kwargs)
     except Exception as exc:
-        registro_logs.registrar_envio("SMS", "ERROR", clientes={"filas": len(rows or [])}, datos=datos,
-                                      error=f"{type(exc).__name__}: {exc}", duracion=reloj.segundos(), **comun)
+        from services.sms_service import SinDestinatariosSms
+        if isinstance(exc, SinDestinatariosSms):  # lista negra y duplicados quitaron a todos: no es un error
+            datos["Motivo"] = str(exc)
+            registro_logs.registrar_envio("SMS", "SIN CLIENTES", clientes={"filas": len(rows or [])}, datos=datos,
+                                          duracion=reloj.segundos(), **comun)
+        else:
+            registro_logs.registrar_envio("SMS", "ERROR", clientes={"filas": len(rows or [])}, datos=datos,
+                                          error=f"{type(exc).__name__}: {exc}", duracion=reloj.segundos(), **comun)
         exc.envio_registrado = True
         raise
     datos["Infobip"] = (f"{r.get('lotes_enviados', 0)} lotes enviados, {r.get('lotes_fallidos', 0)} fallidos · "
@@ -1448,8 +1454,14 @@ def _enviar_email_con_log(client_bq, rows, plantilla, asunto, campana, usuario, 
         r = enviar_campana_email(client_bq, rows, plantilla, asunto, campana, usuario, reply_email,
                                  confirmar_reenvio, email_config, progreso=_progreso_email(campana))
     except Exception as exc:
-        registro_logs.registrar_envio("EMAIL", "ERROR", clientes={"filas": len(rows or [])}, datos=datos,
-                                      error=f"{type(exc).__name__}: {exc}", duracion=reloj.segundos(), **comun)
+        from services.email_service import SinDestinatariosEmail
+        if isinstance(exc, SinDestinatariosEmail):  # lista negra, duplicados o inválidos quitaron a todos
+            datos["Motivo"] = str(exc)
+            registro_logs.registrar_envio("EMAIL", "SIN CLIENTES", clientes={"filas": len(rows or [])}, datos=datos,
+                                          duracion=reloj.segundos(), **comun)
+        else:
+            registro_logs.registrar_envio("EMAIL", "ERROR", clientes={"filas": len(rows or [])}, datos=datos,
+                                          error=f"{type(exc).__name__}: {exc}", duracion=reloj.segundos(), **comun)
         exc.envio_registrado = True
         raise
     datos["EnvíaloSimple"] = (f"campaña {r.get('campana_id')} · {r.get('estado_campana')} · "
@@ -1632,6 +1644,19 @@ class SinClientesNuevos(ValueError):
     """Vuelta sin clientes nuevos (ya recibieron hoy por esta programación): no se envía nada y no es un error."""
 
 
+def _registrar_sin_clientes(canal, prog, campana, motivo, clientes=None, vuelta=None):
+    """
+    Una ejecución de una programación que corrió pero no tenía a quién enviar o cargar
+    (consulta vacía, todos ya recibieron hoy, lista negra...): no es un error, pero queda
+    en logs/envios como «SIN CLIENTES» para que Programaciones › General diga por qué no
+    salió nada (antes esas vueltas no dejaban rastro y parecían no corridas). Sin la
+    consulta: la tiene la programación y se repetiría en cada vuelta.
+    """
+    registro_logs.registrar_envio(canal, "SIN CLIENTES", usuario=getattr(prog, "usuario", None),
+                                  campana=campana or "", programacion=prog.id, clientes=clientes,
+                                  datos={"Vuelta": vuelta, "Motivo": " ".join(str(motivo or "").split())[:500]})
+
+
 def _vuelta_ya_enviados(canal, programacion_id, dia):
     from database import ClienteEnviadoVuelta
     filas = db.session.query(ClienteEnviadoVuelta.clave).filter_by(
@@ -1708,6 +1733,34 @@ def _sms_now():
     return datetime.now(COLOMBIA_TZ)
 
 
+def _sms_simple_fuera_de_horario(prog, ahora):
+    """
+    SMS de una vez fuera del horario de contacto: si hoy aún no abre, se re-agenda a
+    la hora en que abre; si ya cerró (u hoy no se envía), queda fallida sin enviar.
+    True = no se envía ahora.
+    """
+    from horario_contacto import hora_de_carga_efectiva, motivo_fuera_de_horario
+    motivo = motivo_fuera_de_horario(ahora)
+    if not motivo:
+        return False
+    hora = ahora.strftime("%H:%M")
+    efectiva = hora_de_carga_efectiva(ahora.date(), hora)
+    if efectiva and efectiva > hora:
+        abre = COLOMBIA_TZ.localize(datetime.combine(ahora.date(), datetime.strptime(efectiva, "%H:%M").time()))
+        scheduler.add_job(execute_sms_schedule, trigger=DateTrigger(run_date=abre), args=[str(prog.id)],
+                          id=_sms_job_id(prog), replace_existing=True, misfire_grace_time=3600)
+        logger_sms.info(f"🕐 SMS #{prog.id}: el horario de contacto abre a las {efectiva}; se envía a esa hora.")
+        return True
+    prog.estado = 'fallido'
+    prog.ultimo_error = f"No se envió: {motivo}"
+    prog.fecha_actualizacion = datetime.utcnow()
+    db.session.commit()
+    registro_logs.registrar_envio("SMS", "NO CORRIÓ", usuario=prog.usuario, campana=prog.campana or "",
+                                  consulta=prog.consulta_sql or "", programacion=prog.id, error=motivo)
+    log_activity(f"⚠️ SMS programado #{prog.id} '{prog.campana}' no se envió: {motivo}", "WARNING")
+    return True
+
+
 def execute_sms_schedule(schedule_id: str):
     """
     Ejecuta UNA programación SMS específica.
@@ -1753,13 +1806,24 @@ def execute_sms_schedule(schedule_id: str):
                     logger_sms.info(f"✅ Recurrente SMS #{prog.id}: ya se ejecutó hoy")
                     return
 
-            # 2) ¿Ya llegó la hora?
+            # 2) ¿Ya llegó la hora? Con el horario de contacto: si abre después de la hora,
+            #    a la hora en que abre; si hoy no hay horario o ya cerró, hoy no se envía.
+            from horario_contacto import hora_de_carga_efectiva, motivo_fuera_de_horario
+            efectiva = hora_de_carga_efectiva(hoy, f"{hh:02d}:{mm:02d}")
+            if efectiva is None:
+                logger_sms.info(f"🌙 Recurrente SMS #{prog.id}: hoy no se envía (domingo, festivo o fuera del horario de contacto)")
+                return
+            hh, mm = map(int, efectiva.split(":"))
             objetivo = COLOMBIA_TZ.localize(
                 datetime.combine(hoy, datetime.min.time())
             ).replace(hour=hh, minute=mm, second=0, microsecond=0)
 
             if ahora < objetivo:
                 logger_sms.info(f"⏰ Recurrente SMS #{prog.id}: aún no es la hora")
+                return
+            motivo_horario = motivo_fuera_de_horario(ahora)
+            if motivo_horario:
+                logger_sms.info(f"🌙 Recurrente SMS #{prog.id}: {motivo_horario}")
                 return
 
             # 3) ¿Ya pasó fecha_fin?
@@ -1782,6 +1846,8 @@ def execute_sms_schedule(schedule_id: str):
             if motivo:
                 logger_sms.info(f"⏸️ Recurrente SMS #{prog.id}: {motivo}")
                 return
+        elif _sms_simple_fuera_de_horario(prog, ahora):
+            return
 
         # ---------- EJECUTAR ----------
         from wolkvox_programaciones import registrar_intento, registrar_fallo, MAX_INTENTOS_POR_DIA
@@ -1923,7 +1989,12 @@ def _sms_ejecutar_vuelta(prog):
                 enviados = resultado.get("total_preparados", 0)
                 lotes_fallidos, lotes_enviados = resultado.get("lotes_fallidos", 0), resultado.get("lotes_enviados", 0)
             except SinDestinatariosSms:
-                pass  # lista negra o duplicados del día: en esta vuelta no hay a quién enviar
+                pass  # lista negra o duplicados del día: en esta vuelta no hay a quién enviar (ya quedó en logs/envios)
+        else:
+            _registrar_sin_clientes("SMS", prog, prog.campana, (
+                f"Ya recibieron hoy por esta programación ({repetidas})." if filas
+                else "La consulta no trajo registros."), clientes={"consultados": len(filas), "ya recibieron hoy": repetidas},
+                vuelta=vuelta)
         terminar_vuelta(prog, vuelta, enviados, len(nuevas), repetidas)
         prog.ultimo_error = (f"{lotes_fallidos} de {lotes_fallidos + lotes_enviados} lotes de la vuelta {vuelta} "
                              f"no los recibió Infobip") if lotes_fallidos else None
@@ -2772,6 +2843,27 @@ def execute_email_schedule(schedule_id: str):
     if client is None:
         logger.error(f"❌ Email programado {schedule_id}: no se pudo conectar a BigQuery")
         return
+    # Horario de contacto: si hoy aún no abre, espera a que abra; si ya cerró (u hoy no se
+    # envía), queda fallida sin enviar.
+    from horario_contacto import hora_de_carga_efectiva, motivo_fuera_de_horario
+    ahora = datetime.now(COLOMBIA_TZ)
+    motivo_horario = motivo_fuera_de_horario(ahora)
+    if motivo_horario:
+        hora = ahora.strftime("%H:%M")
+        efectiva = hora_de_carga_efectiva(ahora.date(), hora)
+        if efectiva and efectiva > hora:
+            abre = COLOMBIA_TZ.localize(datetime.combine(ahora.date(), datetime.strptime(efectiva, "%H:%M").time()))
+            scheduler.add_job(execute_email_schedule, trigger=DateTrigger(run_date=abre), args=[schedule_id],
+                              id=f"email_programado_{schedule_id}", replace_existing=True, misfire_grace_time=3600)
+            logger.info(f"🕐 Email programado {schedule_id}: el horario de contacto abre a las {efectiva}; se envía a esa hora.")
+            return
+        try:
+            if _email_programacion_estado(client, schedule_id, "fallido", solo_si="pendiente") == 1:
+                registro_logs.registrar_envio("EMAIL", "NO CORRIÓ", programacion=schedule_id, error=motivo_horario)
+                log_activity(f"⚠️ Email programado {schedule_id} no se envió: {motivo_horario}", "WARNING")
+        except Exception:
+            logger.exception(f"No se pudo marcar como fallida la programación Email {schedule_id}")
+        return
     try:
         # Reservarla: si otra app ya la tomó (o se canceló), no se envía dos veces.
         if _email_programacion_estado(client, schedule_id, "enviando", solo_si="pendiente") != 1:
@@ -3009,7 +3101,13 @@ def _email_recurrente_enviar(prog, ahora, vuelta):
                 salio = True
                 enviados = resultado.get("enviados", 0)
             except SinDestinatariosEmail:
-                pass  # lista negra, duplicados del día o correos inválidos: no hay a quién enviar
+                pass  # lista negra, duplicados del día o correos inválidos: no hay a quién enviar (ya quedó en logs/envios)
+        else:
+            _registrar_sin_clientes("EMAIL", prog, prog.campana, (
+                f"Ya recibieron hoy por esta programación ({repetidas})." if repetidas
+                else "La consulta no trajo registros."), clientes={"consultados": len(fetched["rows"]),
+                                                                    "ya recibieron hoy": repetidas or None},
+                vuelta=vuelta)
         if vuelta:
             terminar_vuelta(prog, vuelta, enviados, len(filas), repetidas)
             prog.total_destinatarios = prog.enviados_hoy or 0
@@ -4573,11 +4671,17 @@ def Cargue_Wolkvox(campaign, token, excluir_duplicados=True, rows_override=None,
             detener_antes_de_limpiar=detener_antes_de_limpiar, prefijo=prefijo, iniciar=iniciar,
             agregar=agregar, saludo=saludo, filtrar_filas=filtrar_filas,
         )
-    except SinClientesNuevos:
-        raise  # vuelta sin clientes nuevos: no se tocó Wolkvox, no es un envío
     except Exception as exc:
-        registro_logs.registrar_envio("WOLKVOX", "ERROR", error=f"{type(exc).__name__}: {exc}",
-                                      duracion=reloj.segundos(), **comun)
+        # Vuelta sin clientes nuevos, consulta vacía o filtros que quitaron a todos: no se tocó
+        # Wolkvox y no es un error (SIN CLIENTES, para que Programaciones › General diga por qué).
+        if isinstance(exc, SinClientesNuevos) or (isinstance(exc, ValueError) and str(exc).startswith(
+                ("Todos los registros fueron", "La consulta no retornó registros"))):
+            datos["Motivo"] = " ".join(str(exc).split())[:500]
+            registro_logs.registrar_envio("WOLKVOX", "SIN CLIENTES", duracion=reloj.segundos(),
+                                          **{**comun, "consulta": ""})
+        else:
+            registro_logs.registrar_envio("WOLKVOX", "ERROR", error=f"{type(exc).__name__}: {exc}",
+                                          duracion=reloj.segundos(), **comun)
         raise
     errores = resultado.get("errors") or []
     datos["Wolkvox antes"] = resultado.get("estado_antes")
@@ -13276,10 +13380,23 @@ def ejecutar_programacion_ivr(prog_id):
             if ahora < programada <= ahora + IVR_ANTICIPO + timedelta(minutes=1):
                 inicio = programada
         hoy = inicio.strftime("%Y-%m-%d")
+        por_vueltas = prog.tipo_programacion == "recurrente" and tiene_intervalo(prog)
+        # Horario de contacto: si a esa hora aún no abre (p. ej. lo acortaron en Programaciones ›
+        # Horarios después de agendarla), corre a la hora en que abre. Si ese día ya no hay
+        # horario, sigue abajo y queda como no corrida (motivo_fuera_de_horario).
+        if not por_vueltas:
+            from horario_contacto import hora_de_carga_efectiva
+            efectiva = hora_de_carga_efectiva(inicio.date(), inicio.strftime("%H:%M"))
+            if efectiva and efectiva > inicio.strftime("%H:%M"):
+                prog.fecha_programada = datetime.combine(inicio.date(), datetime.strptime(efectiva, "%H:%M").time())
+                db.session.commit()
+                agendar_programacion_ivr(prog)
+                log_activity(f"🕐 {etiqueta}: el horario de contacto abre a las {efectiva}; carga a esa hora.")
+                return
         # Cada N minutos: un intento por vuelta. La primera del día crea la campaña;
         # las siguientes suben a esa misma campaña solo los clientes nuevos.
         vuelta = None
-        if prog.tipo_programacion == "recurrente" and tiene_intervalo(prog):
+        if por_vueltas:
             vuelta = (prog.fecha_programada or ahora).strftime("%H:%M")
             if es_primera_vuelta_del_dia(prog, ahora):
                 prog.campana_id = None
@@ -13347,6 +13464,8 @@ def ejecutar_programacion_ivr(prog_id):
         except SinClientesNuevos as exc:
             # Vuelta sin clientes nuevos: no se tocó EstaQ, sigue la próxima vuelta.
             prog = db.session.get(ProgramacionIvr, prog_id)
+            _registrar_sin_clientes("IVR", prog, prog.nombre, str(exc).split(": ", 1)[-1],
+                                    clientes={"nuevos": nuevos, "ya cargados hoy": repetidos}, vuelta=vuelta)
             terminar_vuelta(prog, vuelta, 0, nuevos, repetidos)
             prog.ultimo_error = None
             siguiente = _ivr_siguiente_vuelta(prog, "completado")
@@ -13362,6 +13481,15 @@ def ejecutar_programacion_ivr(prog_id):
                 _ivr_guardar_cargue(prog.campana_id, prog.nombre, prog.tipo_marcado, prog.consulta_sql,
                                     filas, destinos, "error", mensaje,
                                     usuario=prog.usuario, programacion_id=prog.id)
+            elif isinstance(exc, _IvrSinReintento) and mensaje.startswith(
+                    ("La consulta no retornó registros", "No quedan registros para cargar")):
+                _registrar_sin_clientes("IVR", prog, prog.nombre, mensaje)
+            elif isinstance(exc, _IvrSinReintento):
+                # No llegó a EstaQ (horario, consulta inválida...): queda en el historial de
+                # Programaciones › General como no corrida, con su motivo.
+                registro_logs.registrar_envio("IVR", "NO CORRIÓ", usuario=prog.usuario, campana=prog.nombre,
+                                              consulta=prog.consulta_sql or "", programacion=prog.id,
+                                              error=" ".join(mensaje.split())[:1000])
             prog.ultimo_error = f"Vuelta {vuelta}: {mensaje}" if vuelta else mensaje
             if vuelta:
                 # Sin reintento de 10 minutos: la siguiente vuelta vuelve a correr la consulta.
@@ -13975,6 +14103,600 @@ def ivr_programacion_cancelar(prog_id):
     _ivr_quitar_job(prog.id)
     log_activity(f"🚫 Programación IVR #{prog.id} '{prog.nombre}' cancelada")
     return jsonify({"success": True, "message": f"Programación #{prog.id} cancelada."})
+
+
+# ---------------------------------------------------------------------------
+# Programaciones › General y Horarios (bcrodriguez 17/11/2026). General: las
+# programaciones de todos los canales de esta copia con su historial día a día
+# (historial_programaciones.py, desde logs/envios). Horarios: el horario de contacto
+# ajustable (horario_contacto.py; ajustes compartidos por todas las copias en
+# BigQuery, horario_bq.py), que solo acorta el máximo legal. Al cierre de cada día se
+# detiene Wolkvox y se pausan las campañas de EstaQ que cargó Omnic.
+# ---------------------------------------------------------------------------
+_HORARIO_SYNC = {"fallo": False}
+_CIERRE_HORARIO = {"hechos": set(), "arranque": True}
+DIAS_CARGAS_OMNIC = 7   # campañas de EstaQ cargadas desde Omnic que el cierre revisa
+
+
+def horario_contacto_sync():
+    """Job cada minuto: lee los ajustes del horario (sin consulta si la tabla no cambió)
+    y, si cambiaron, recalcula la próxima carga de las diarias del Marcador."""
+    import horario_bq
+    try:
+        client = bq_client or get_bigquery_client()
+        if client is None:
+            return
+        cambio = horario_bq.sincronizar(client)
+        if _HORARIO_SYNC["fallo"]:
+            log_task("🕐 Horario de contacto: se volvieron a leer los ajustes.")
+        _HORARIO_SYNC["fallo"] = False
+        if cambio:
+            log_task("🕐 Horario de contacto: cambiaron los ajustes; se reacomodan las programaciones del Marcador.")
+            _ivr_reacomodar_por_horario()
+    except Exception as exc:
+        if not _HORARIO_SYNC["fallo"]:   # una sola advertencia hasta que vuelva a leer
+            logger.warning(f"Horario de contacto: no se pudieron leer los ajustes ({exc}); sigue el último leído.")
+        _HORARIO_SYNC["fallo"] = True
+
+
+def _ivr_reacomodar_por_horario():
+    """
+    Diarias del Marcador pendientes (una vez al día): su próxima carga con el horario
+    nuevo (hoy si aún toca; desde mañana si ya cargaron hoy). No toca las que están en
+    reintento ni las que ya debían arrancar; las de una vez y las de vueltas miran el
+    horario al correr.
+    """
+    from database import ProgramacionIvr
+    from ivr_programaciones import proxima_ejecucion
+    from programaciones_intervalo import tiene_intervalo
+    with app.app_context():
+        ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+        cambiadas = []
+        for prog in ProgramacionIvr.query.filter_by(estado="pendiente", tipo_programacion="recurrente").all():
+            if tiene_intervalo(prog) or prog.intentos or (prog.fecha_programada and prog.fecha_programada <= ahora):
+                continue
+            desde = (datetime.combine(ahora.date() + timedelta(days=1), datetime.min.time())
+                     if _ivr_cargo_hoy(prog, ahora) else ahora)
+            siguiente = proxima_ejecucion(prog.hora_inicio, prog.fecha_inicio, prog.fecha_fin, desde)
+            if siguiente == prog.fecha_programada:
+                continue
+            if siguiente is None:
+                prog.estado = "completado"
+            else:
+                prog.fecha_programada = siguiente
+            cambiadas.append(prog)
+        db.session.commit()
+        for prog in cambiadas:
+            agendar_programacion_ivr(prog)
+            log_activity(f"🕐 Programación IVR #{prog.id} '{prog.nombre}': con el horario nuevo, "
+                         + (f"próxima carga el {prog.fecha_programada:%Y-%m-%d %H:%M}." if prog.estado == "pendiente"
+                            else "no le queda ningún día con horario: queda completada."))
+
+
+def cierre_horario_contacto():
+    """
+    Job cada minuto: al cerrar el horario de contacto de hoy (o si hoy se cierra en
+    Horarios) detiene y limpia Wolkvox y pausa en EstaQ las campañas que cargó Omnic y
+    siguen marcando. Una vez por cierre. Si Omnic arranca más de una hora después del
+    cierre no lo repite (ya lo hizo la copia prendida o lo hace la limpieza de las 20:00).
+    """
+    from horario_contacto import cierre_del_dia
+    from backend import limpiar_campanas_wolkvox_diario
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    arranque, _CIERRE_HORARIO["arranque"] = _CIERRE_HORARIO["arranque"], False
+    cierre = cierre_del_dia(ahora)
+    if not cierre or (ahora.date(), cierre) in _CIERRE_HORARIO["hechos"]:
+        return
+    _CIERRE_HORARIO["hechos"].add((ahora.date(), cierre))
+    if arranque and cierre != "cerrado" and \
+            ahora - datetime.combine(ahora.date(), datetime.strptime(cierre, "%H:%M").time()) > timedelta(hours=1):
+        return
+    texto = "hoy está cerrado en Programaciones › Horarios" if cierre == "cerrado" else f"cerró a las {cierre}"
+    log_task(f"🕐 Horario de contacto: {texto}. Se detiene Wolkvox y se pausan las campañas de EstaQ cargadas desde Omnic.")
+    try:
+        limpiar_campanas_wolkvox_diario()
+    except Exception:
+        logger.exception("Cierre del horario de contacto: falló la limpieza de Wolkvox")
+    try:
+        _estaq_pausar_de_omnic(ahora.date())
+    except Exception:
+        logger.exception("Cierre del horario de contacto: no se pudieron pausar las campañas de EstaQ")
+
+
+def _estaq_pausar_de_omnic(hoy):
+    """
+    Pausa en EstaQ las campañas cargadas desde esta copia de Omnic (IvrCargue de los
+    últimos DIAS_CARGAS_OMNIC días: Enviar, programaciones, Ciclo, agente del marcador)
+    que están marcando. Las que empiezan otro día (p. ej. la AM de mañana) no se tocan.
+    """
+    from database import IvrCargue
+    from modo_prueba import es_copia_prueba
+    from services.estaq_service import EstaqClient
+    if es_copia_prueba():
+        return
+    with app.app_context():
+        desde = datetime.combine(hoy - timedelta(days=DIAS_CARGAS_OMNIC), datetime.min.time())
+        ids = {str(c.campana_id) for c in IvrCargue.query.filter(
+            IvrCargue.fecha >= desde, IvrCargue.estado == "cargado", IvrCargue.campana_id.isnot(None)).all()}
+    if not ids:
+        return
+    pausadas, errores = [], []
+    with _ESTAQ_EN_USO:
+        cliente = EstaqClient()
+        for c in cliente.campanas_detalle():
+            acciones = c.get("acciones") or {}
+            if c["id"] not in ids or not acciones.get("pausa") or acciones.get("pausa_titulo") != "Pausar" \
+                    or (c.get("inicio") or "") > hoy.isoformat():
+                continue
+            try:
+                cliente.accion_campana(c, "pausa")
+                pausadas.append(f"#{c['id']} {c['nombre']}")
+            except Exception as exc:
+                errores.append(f"#{c['id']}: {exc}")
+    if pausadas or errores:
+        log_task(f"⏸️ Cierre del horario de contacto: {len(pausadas)} campaña(s) de EstaQ pausada(s)"
+                 + (f" ({', '.join(pausadas)})" if pausadas else "")
+                 + (f" · no se pudieron pausar: {'; '.join(errores)}" if errores else ""),
+                 "WARNING" if errores else "INFO")
+
+
+scheduler.add_job(horario_contacto_sync, trigger=IntervalTrigger(minutes=1), id="horario_contacto_sync",
+                  replace_existing=True, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=3))
+# Después de la primera lectura de los ajustes, para cerrar con el horario de hoy.
+scheduler.add_job(cierre_horario_contacto, trigger=IntervalTrigger(minutes=1), id="cierre_horario_contacto",
+                  replace_existing=True, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=40))
+
+
+@app.route("/programaciones/general")
+def programaciones_general_pagina():
+    """Programaciones › General: todas las programaciones de todos los canales con su historial."""
+    return render_template("programaciones_general.html", pestana="general")
+
+
+@app.route("/programaciones/horarios")
+def programaciones_horarios_pagina():
+    """Programaciones › Horarios: el horario de contacto (máximo legal y ajustes de Omnic)."""
+    return render_template("programaciones_general.html", pestana="horarios")
+
+
+_PG_EMAIL_UNA_VEZ = {"cuando": 0.0, "filas": []}
+# Estados en que una programación sigue viva (le pueden tocar días). pausado: solo el Marcador.
+_PG_VIVAS = ("pendiente", "pausado", "en_curso", "ejecutando", "enviando")
+
+
+def _pg_fecha(valor, utc=False):
+    """datetime (naive; utc=True si se guardó en UTC) → 'AAAA-MM-DD HH:MM' en hora de Colombia."""
+    if not valor:
+        return ""
+    if utc:
+        valor = pytz.utc.localize(valor).astimezone(COLOMBIA_TZ).replace(tzinfo=None)
+    return valor.strftime("%Y-%m-%d %H:%M")
+
+
+def _pg_dia(valor):
+    """'AAAA-MM-DD…' / date / datetime → date, o None."""
+    if not valor:
+        return None
+    if isinstance(valor, datetime):
+        return valor.date()
+    try:
+        return datetime.strptime(str(valor)[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _pg_fila(canal, prog_id, **campos):
+    """Fila de Programaciones › General con todas las claves (las que falten, vacías)."""
+    fila = {"canal": canal, "id": str(prog_id), "nombre": "", "tipo": "una_vez", "cuando": "", "horario": "",
+            "vigencia": "", "hora": "", "desde": None, "hasta": None, "estado": "", "activa": False, "proxima": "",
+            "ultima": "", "total": None, "destino": "", "mensaje": "", "consulta": "", "usuario": "", "creada": "",
+            "ultimo_error": "", "enlace": "", "editar": "", "acciones": [], "horas_hoy": [], "hoy_motivo": "",
+            "hechas": None}
+    fila.update(campos)
+    if not fila["activa"]:
+        fila["activa"] = fila["estado"] in _PG_VIVAS or (fila["tipo"] != "una_vez" and fila["estado"] == "enviado")
+    return fila
+
+
+def _pg_tipo(prog):
+    from programaciones_intervalo import tiene_intervalo
+    if (prog.tipo_programacion or "simple") != "recurrente":
+        return "una_vez"
+    return "vueltas" if tiene_intervalo(prog) else "diaria"
+
+
+def _pg_cuando(prog, tipo, fecha_una_vez=None):
+    from programaciones_intervalo import descripcion as descripcion_intervalo
+    if tipo == "una_vez":
+        return f"Una vez {fecha_una_vez:%Y-%m-%d %H:%M}" if fecha_una_vez else "Una vez"
+    texto = descripcion_intervalo(prog) if tipo == "vueltas" else f"Todos los días {prog.hora_inicio or ''}"
+    inicio = getattr(prog, "fecha_inicio", None)
+    return texto + (f" desde {inicio}" if inicio else "") + (f" hasta {prog.fecha_fin}" if prog.fecha_fin else " (sin fecha final)")
+
+
+def _pg_horario(prog, tipo, fecha_una_vez=None):
+    """(horario corto, vigencia): ('Todos los días 07:00', 'Del 11/11 al 30/11')."""
+    from programaciones_intervalo import descripcion as descripcion_intervalo
+    if tipo == "una_vez":
+        return (f"Una vez · {fecha_una_vez:%d/%m %H:%M}" if fecha_una_vez else "Una vez"), ""
+    horario = descripcion_intervalo(prog) if tipo == "vueltas" else f"Todos los días {prog.hora_inicio or ''}"
+    inicio, fin = _pg_dia(getattr(prog, "fecha_inicio", None)), _pg_dia(prog.fecha_fin)
+    vigencia = ((f"Del {inicio:%d/%m}" if inicio else "") + (f" al {fin:%d/%m/%Y}" if fin else " · sin fecha final")).strip(" ·")
+    return horario, vigencia[0].upper() + vigencia[1:] if vigencia else ""
+
+
+def _pg_hoy(prog, tipo, hoy, estado, fecha_una_vez=None, desde=None, hasta=None):
+    """
+    (horas 'HH:MM' que le tocan hoy, por qué hoy no le toca, vueltas que ya empezó hoy)
+    de una programación, con el horario de contacto de hoy (la hora antes de que abra
+    pasa a la apertura, como al correr).
+    """
+    import horario_contacto as hc
+    from programaciones_intervalo import vueltas_del_dia
+    if tipo == "una_vez":
+        if not fecha_una_vez or fecha_una_vez.date() != hoy or estado in ("cancelado", "bloqueado_copia"):
+            return [], "", None
+        hora = fecha_una_vez.strftime("%H:%M")
+        try:
+            efectiva = hc.hora_de_carga_efectiva(hoy, hora)
+        except hc.ErrorFestivos:
+            efectiva = hora
+        return [efectiva or hora], "" if efectiva else "Su hora cae fuera del horario de contacto de hoy: no sale.", None
+    if estado == "pausado":
+        return [], "Pausada: hoy no corre hasta que la reanuden.", None
+    if estado not in _PG_VIVAS and estado != "enviado":
+        return [], "", None
+    if desde and hoy < desde:
+        return [], f"Empieza el {desde:%d/%m/%Y}.", None
+    if hasta and hoy > hasta:
+        return [], f"Terminó el {hasta:%d/%m/%Y}.", None
+    if not prog.hora_inicio:
+        return [], "No tiene hora de inicio.", None
+    try:
+        if hc.ventana_legal(hoy) is None:
+            return [], ("Hoy es domingo" if hoy.weekday() == 6 else "Hoy es festivo") + ": no corre.", None
+        ventana = hc.ventana_del_dia(hoy)
+        if ventana is None:
+            return [], "Hoy está cerrado en Programaciones › Horarios.", None
+        if tipo == "vueltas":
+            horas = vueltas_del_dia(prog, hoy)
+            ultima = getattr(prog, "ultima_vuelta", None)
+            hechas = ((getattr(prog, "vueltas_hoy", 0) or 0, ultima.strftime("%H:%M"))
+                      if ultima and ultima.date() == hoy else None)
+            return horas, "" if horas else "Ninguna de sus vueltas cae hoy dentro del horario de contacto.", hechas
+        efectiva = hc.hora_de_carga_efectiva(hoy, prog.hora_inicio)
+    except hc.ErrorFestivos as exc:
+        return [], str(exc), None
+    if not efectiva:
+        return [], f"A las {prog.hora_inicio} ya cerró el horario de contacto de hoy ({ventana[1]:%H:%M}).", None
+    return [efectiva], "", None
+
+
+def _pg_accion(accion, texto, url, pregunta, peligro=False):
+    return {"accion": accion, "texto": texto, "url": url, "pregunta": pregunta, "peligro": peligro}
+
+
+def _pg_robot(ahora):
+    from database import ProgramacionCampana
+    from programaciones_intervalo import siguiente_vuelta
+    from wolkvox_programaciones import estado_para_mostrar
+    filas, hoy = [], ahora.date()
+    for p in ProgramacionCampana.query.order_by(ProgramacionCampana.id.desc()).all():
+        tipo, estado = _pg_tipo(p), estado_para_mostrar(p)
+        desde, hasta = _pg_dia(p.fecha_inicio) or _pg_dia(p.fecha_creacion), _pg_dia(p.fecha_fin)
+        horas, motivo, hechas = _pg_hoy(p, tipo, hoy, estado, p.fecha_programada, desde, hasta)
+        horario, vigencia = _pg_horario(p, tipo, p.fecha_programada)
+        proxima = (_pg_fecha(p.fecha_programada) if tipo == "una_vez" and estado == "pendiente"
+                   else _pg_fecha(siguiente_vuelta(p, ahora, p.fecha_fin)) if tipo == "vueltas" and estado in _PG_VIVAS
+                   else "")
+        acciones = ([_pg_accion("cancelar", "Cancelar", f"/auto-campaigns/programaciones/{p.id}/cancelar",
+                                "¿Cancelar esta programación del Robot? Si ya cargó su campaña, se detiene y se limpia en Wolkvox.",
+                                True)] if p.estado in ("pendiente", "enviado") else [])
+        filas.append(_pg_fila(
+            "robot", p.id, nombre=p.nombre, tipo=tipo, cuando=_pg_cuando(p, tipo, p.fecha_programada),
+            horario=horario, vigencia=vigencia, hora=p.hora_inicio or "", desde=desde, hasta=hasta, estado=estado,
+            proxima=proxima, ultima=_pg_fecha(p.fecha_ejecucion), total=p.total_destinatarios,
+            destino=f"Wolkvox {p.server_name} · campaña {p.wolkvox_campaign_id}", consulta=p.bigquery_query or "",
+            usuario=p.usuario or "", creada=_pg_fecha(p.fecha_creacion), ultimo_error=p.ultimo_error or "",
+            enlace="/auto-campaigns/ver_programaciones", editar=f"/auto-campaigns/ver_programaciones?editar={p.id}",
+            acciones=acciones, horas_hoy=horas, hoy_motivo=motivo, hechas=hechas))
+    return filas
+
+
+def _pg_marcador(ahora):
+    from database import ProgramacionIvr
+    from services.estaq_service import TIPOS_MARCADO
+    filas, hoy = [], ahora.date()
+    for p in ProgramacionIvr.query.order_by(ProgramacionIvr.id.desc()).all():
+        tipo = _pg_tipo(p)
+        etiqueta = (TIPOS_MARCADO.get(p.tipo_marcado) or {}).get("etiqueta") or p.tipo_marcado
+        desde = _pg_dia(p.fecha_inicio) or _pg_dia(p.fecha_programada) or _pg_dia(p.fecha_creacion)
+        hasta = _pg_dia(p.fecha_fin) if tipo != "una_vez" else _pg_dia(p.fecha_programada)
+        horas, motivo, hechas = _pg_hoy(p, tipo, hoy, p.estado, p.fecha_programada, desde, hasta)
+        horario, vigencia = _pg_horario(p, tipo, p.fecha_programada)
+        url = f"/api/ivr/programaciones/{p.id}"
+        acciones = []
+        if p.estado == "pendiente":
+            acciones.append(_pg_accion("pausar", "Pausar", url + "/pausar",
+                                       "¿Pausar esta programación del Marcador? No carga a su hora hasta que la reanudes."))
+        if p.estado == "pausado":
+            acciones.append(_pg_accion("reanudar", "Reanudar", url + "/reanudar",
+                                       "¿Reanudar esta programación? Vuelve a cargar en su horario."))
+        if p.estado in ("pendiente", "pausado"):
+            acciones.append(_pg_accion("cancelar", "Cancelar", url + "/cancelar",
+                                       "¿Cancelar esta programación del Marcador? No vuelve a cargar ningún día.", True))
+        filas.append(_pg_fila(
+            "marcador", p.id, nombre=p.nombre, tipo=tipo, cuando=_ivr_texto_cuando(p), horario=horario,
+            vigencia=vigencia, hora=p.hora_inicio or "", desde=desde, hasta=hasta, estado=p.estado,
+            proxima=_pg_fecha(p.fecha_programada) if p.estado in ("pendiente", "pausado") else "",
+            ultima=_pg_fecha(p.ultima_ejecucion), destino=f"EstaQ · {etiqueta}", mensaje=etiqueta,
+            consulta=p.consulta_sql or "", usuario=p.usuario or "", creada=_pg_fecha(p.fecha_creacion),
+            ultimo_error=p.ultimo_error or "", enlace="/ivr/programaciones", editar=f"/ivr/programaciones?editar={p.id}",
+            acciones=acciones, horas_hoy=horas, hoy_motivo=motivo, hechas=hechas))
+    return filas
+
+
+def _pg_sms(ahora):
+    from database import ProgramacionSms
+    from programaciones_intervalo import siguiente_vuelta
+    filas, hoy = [], ahora.date()
+    for p in ProgramacionSms.query.order_by(ProgramacionSms.id.desc()).all():
+        tipo = _pg_tipo(p)
+        desde, hasta = _pg_dia(p.fecha_programada) or _pg_dia(p.fecha_creacion), _pg_dia(p.fecha_fin)
+        horas, motivo, hechas = _pg_hoy(p, tipo, hoy, p.estado, p.fecha_programada, desde, hasta)
+        horario, vigencia = _pg_horario(p, tipo, p.fecha_programada)
+        proxima = (_pg_fecha(p.fecha_programada) if tipo == "una_vez" and p.estado == "pendiente"
+                   else _pg_fecha(siguiente_vuelta(p, ahora, p.fecha_fin)) if tipo == "vueltas" and p.estado == "pendiente"
+                   else "")
+        url = f"/api/sms/programaciones/{p.id}"
+        agotada = tipo != "una_vez" and p.estado == "pendiente" and p.ultimo_error and (p.intentos_hoy or 0) >= 2
+        acciones = []
+        if p.estado == "fallido" or agotada:
+            acciones.append(_pg_accion("reintentar", "Reintentar", url + "/reejecutar",
+                                       "¿Reintentar este SMS? Vuelve a correr la consulta y envía ya "
+                                       "(los que ya recibieron hoy se excluyen solos)."))
+        if p.estado == "pendiente":
+            acciones.append(_pg_accion("cancelar", "Cancelar", url + "/cancelar",
+                                       "¿Cancelar esta programación de SMS? No se envía más.", True))
+        filas.append(_pg_fila(
+            "sms", p.id, nombre=p.campana or "", tipo=tipo, cuando=_pg_cuando(p, tipo, p.fecha_programada),
+            horario=horario, vigencia=vigencia, hora=p.hora_inicio or "", desde=desde, hasta=hasta, estado=p.estado,
+            proxima=proxima, ultima=_pg_fecha(p.fecha_ejecucion, utc=True), total=p.total_destinatarios,
+            destino="SMS · " + " ".join((p.plantilla or "").split())[:120],
+            mensaje=" ".join((p.plantilla or "").split())[:1000],
+            consulta=p.consulta_sql or ("Base de Excel (sin consulta)" if p.filas_excel else ""),
+            usuario=p.usuario or "", creada=_pg_fecha(p.fecha_creacion, utc=True), ultimo_error=p.ultimo_error or "",
+            enlace="/api/sms/ver_programaciones", editar=f"/api/sms/ver_programaciones?editar={p.id}",
+            acciones=acciones, horas_hoy=horas, hoy_motivo=motivo, hechas=hechas))
+    return filas
+
+
+def _pg_email_recurrentes(ahora):
+    from database import ProgramacionEmailRecurrente
+    from programaciones_intervalo import siguiente_vuelta
+    filas, hoy = [], ahora.date()
+    for p in ProgramacionEmailRecurrente.query.order_by(ProgramacionEmailRecurrente.id.desc()).all():
+        tipo = "vueltas" if p.cada_minutos else "diaria"
+        desde, hasta = _pg_dia(p.fecha_inicio) or _pg_dia(p.fecha_creacion), _pg_dia(p.fecha_fin)
+        horas, motivo, hechas = _pg_hoy(p, tipo, hoy, p.estado, None, desde, hasta)
+        horario, vigencia = _pg_horario(p, tipo)
+        acciones = ([_pg_accion("cancelar", "Cancelar", f"/api/email/programaciones-recurrentes/{p.id}/cancelar",
+                                "¿Cancelar este email recurrente? No se envía más.", True)]
+                    if p.estado == "pendiente" else [])
+        filas.append(_pg_fila(
+            "email", p.id, nombre=p.campana or "", tipo=tipo, cuando=_pg_cuando(p, tipo), horario=horario,
+            vigencia=vigencia, hora=p.hora_inicio or "", desde=desde, hasta=hasta, estado=p.estado,
+            proxima=_pg_fecha(siguiente_vuelta(p, ahora, p.fecha_fin)) if tipo == "vueltas" and p.estado == "pendiente" else "",
+            ultima=_pg_fecha(p.fecha_ejecucion), total=p.total_destinatarios, destino=f"Email · {p.asunto or ''}",
+            mensaje=p.asunto or "", consulta=p.consulta_sql or "", usuario=p.usuario or "",
+            creada=_pg_fecha(p.fecha_creacion), ultimo_error=p.ultimo_error or "", enlace="/email/programaciones",
+            acciones=acciones, horas_hoy=horas, hoy_motivo=motivo, hechas=hechas))
+    return filas
+
+
+def _pg_email_una_vez(ahora):
+    """Emails de una vez (en BigQuery, compartidos por las copias); memoria de 60 s."""
+    if time.time() - _PG_EMAIL_UNA_VEZ["cuando"] >= 60:
+        client = bq_client or get_bigquery_client()
+        if client is None:
+            raise RuntimeError("No se pudo conectar a BigQuery.")
+        _PG_EMAIL_UNA_VEZ.update(cuando=time.time(), filas=[dict(r.items()) for r in client.query(
+            f"""SELECT id, fecha_programada, consulta_sql, asunto, campana, usuario, estado, fecha_creacion
+                FROM `{PROGRAMACION_EMAIL_TABLE}` ORDER BY fecha_programada DESC LIMIT 200""").result()])
+    filas, hoy = [], ahora.date()
+    for r in _PG_EMAIL_UNA_VEZ["filas"]:
+        # Se guardó la hora de Colombia como si fuera UTC: se toma tal cual.
+        fecha = r["fecha_programada"].replace(tzinfo=None) if r["fecha_programada"] else None
+        estado = r["estado"] or ""
+        horas, motivo, _ = _pg_hoy(None, "una_vez", hoy, estado, fecha)
+        acciones = ([_pg_accion("cancelar", "Cancelar", f"/api/email/cancelar/{r['id']}",
+                                "¿Cancelar este email programado? El correo no se envía.", True)]
+                    if estado == "pendiente" else [])
+        filas.append(_pg_fila(
+            "email", r["id"], nombre=r["campana"] or "", tipo="una_vez",
+            cuando=f"Una vez {fecha:%Y-%m-%d %H:%M}" if fecha else "Una vez",
+            horario=f"Una vez · {fecha:%d/%m %H:%M}" if fecha else "Una vez",
+            desde=_pg_dia(fecha), hasta=_pg_dia(fecha), estado=estado,
+            proxima=_pg_fecha(fecha) if estado == "pendiente" else "", destino=f"Email · {r['asunto'] or ''}",
+            mensaje=r["asunto"] or "", consulta=r["consulta_sql"] or "", usuario=r["usuario"] or "",
+            creada=_pg_fecha(r["fecha_creacion"].replace(tzinfo=None) if r["fecha_creacion"] else None),
+            enlace="/email/programaciones", acciones=acciones, horas_hoy=horas, hoy_motivo=motivo))
+    return filas
+
+
+def _pg_ejecucion(b):
+    return {"fecha": b["fecha"].strftime("%Y-%m-%d %H:%M:%S"), "estado": b["estado"], "resultado": b["resultado"],
+            "total": b["total"], "clientes": b["clientes"], "campana": b["campana"], "error": b["error"],
+            "motivo": b["datos"].get("Motivo", ""), "duracion": b["duracion"], "origen": b["origen"],
+            "usuario": b["usuario"], "datos": b["datos"]}
+
+
+@app.route("/api/programaciones/general", methods=["GET"])
+def programaciones_general_datos():
+    """
+    Programaciones de esta copia de Omnic (Robot, Marcador, SMS, Email):
+      - turnos: lo de hoy (cada hora que le toca, con corrió / sin clientes / falló /
+        no corrió / pendiente y el motivo); hoy_motivo cuando hoy no le toca;
+      - dias: en las recurrentes, cada día de los últimos ?dias= (14; de 7 a 180) con su
+        resultado y motivo; ejecuciones: las de ese periodo, leídas de logs/envios;
+      - reciente: activa o con algo en el periodo (las viejas terminadas no salen por defecto).
+    """
+    import historial_programaciones as hp
+    import horario_contacto as hc
+    from ivr_programaciones import proxima_ejecucion
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    hoy = ahora.date()
+    dias = min(max(request.args.get("dias", 14, type=int), 7), 180)
+    desde = hoy - timedelta(days=dias - 1)
+    por_prog = hp.por_programacion(hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=desde))
+    filas, avisos = [], []
+    for nombre, leer in (("Robot", _pg_robot), ("Marcador", _pg_marcador), ("SMS", _pg_sms),
+                         ("Email diarios", _pg_email_recurrentes), ("Email de una vez", _pg_email_una_vez)):
+        try:
+            filas.extend(leer(ahora))
+        except Exception as exc:
+            logger.exception(f"Programaciones › General: no se pudieron leer las de {nombre}")
+            avisos.append(f"{nombre}: {exc}")
+    for f in filas:
+        ejecuciones = por_prog.get((f["canal"], f["id"]), [])[:300]
+        hasta = min(hoy, f["hasta"] or hoy)
+        f["dias"] = (hp.dias_recurrente(f["hora"], max(f["desde"] or desde, desde), hasta, ejecuciones,
+                                        f["canal"], ahora, max_dias=dias)
+                     if f["tipo"] != "una_vez" and f["hora"] else [])
+        horas, hechas = f.pop("horas_hoy"), f.pop("hechas")
+        corrio_hoy = any(e["fecha"].date() == hoy for e in ejecuciones)
+        f["turnos"] = hp.turnos_del_dia(hoy, horas, ejecuciones, ahora, hechas) if horas or corrio_hoy else []
+        if f["tipo"] == "diaria" and not f["proxima"] and f["estado"] in ("pendiente", "enviado", "en_curso"):
+            ya_hoy = any(e["fecha"].date() == hoy and e["resultado"] != "no_corrio" for e in ejecuciones)
+            siguiente = proxima_ejecucion(f["hora"], f["desde"].isoformat() if f["desde"] else None,
+                                          f["hasta"].isoformat() if f["hasta"] else None,
+                                          datetime.combine(hoy + timedelta(days=1), datetime.min.time())
+                                          if ya_hoy else ahora)
+            f["proxima"] = _pg_fecha(siguiente)
+        f["ejecuciones"] = [_pg_ejecucion(e) for e in ejecuciones]
+        if ejecuciones:
+            f["ultima"] = ejecuciones[0]["fecha"].strftime("%Y-%m-%d %H:%M")
+            if ejecuciones[0]["total"] is not None:
+                f["total"] = ejecuciones[0]["total"]
+        referencia = f["hasta"] or f["desde"]
+        f["reciente"] = bool(f["activa"] or ejecuciones or f["turnos"] or (referencia and referencia >= desde))
+        f["desde"] = f["desde"].isoformat() if f["desde"] else ""
+        f["hasta"] = f["hasta"].isoformat() if f["hasta"] else ""
+    try:
+        ventana = hc.ventana_del_dia(hoy)
+        cerrado_ahora = hc.motivo_fuera_de_horario(ahora) or ""
+    except hc.ErrorFestivos as exc:
+        ventana, cerrado_ahora = None, str(exc)
+    return jsonify({"success": True, "programaciones": filas, "avisos": avisos, "desde": desde.isoformat(),
+                    "dias": dias, "ahora": ahora.strftime("%Y-%m-%d %H:%M"),
+                    "hoy": {"fecha": hoy.isoformat(), "nombre": hc._NOMBRES_DIA[hoy.weekday()],
+                            "ventana": [ventana[0].strftime("%H:%M"), ventana[1].strftime("%H:%M")] if ventana else None,
+                            "cerrado_ahora": cerrado_ahora}})
+
+
+def _horario_texto(v):
+    return [v[0].strftime("%H:%M"), v[1].strftime("%H:%M")] if v else None
+
+
+@app.route("/api/horario-contacto", methods=["GET"])
+def horario_contacto_datos():
+    """Horario de contacto: máximo legal, ajustes por día y por fecha, los próximos 14 días e historial de cambios."""
+    import horario_bq
+    import horario_contacto as hc
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    aj, est = hc.ajustes(), horario_bq.estado()
+    detalle = est["detalle"]
+    semana = hc.semana()
+    for d in semana:
+        d.update(detalle.get(horario_bq.clave_dia(d["dia"]), {}))
+    fechas = []
+    for dia, v in sorted(aj["fechas"].items()):
+        if dia < ahora.date() - timedelta(days=7):
+            continue
+        fechas.append({"fecha": dia.isoformat(), "nombre": hc._NOMBRES_DIA[dia.weekday()], "cerrado": v is None,
+                       "propia": _horario_texto(v), "legal": _horario_texto(hc.ventana_legal(dia)),
+                       "efectiva": _horario_texto(hc.ventana_del_dia(dia)), "pasada": dia < ahora.date(),
+                       **detalle.get(horario_bq.clave_fecha(dia), {})})
+    proximos = []
+    for i in range(14):
+        dia = ahora.date() + timedelta(days=i)
+        legal = hc.ventana_legal(dia)
+        origen = ("fecha" if dia in aj["fechas"] else "dia" if dia.weekday() in aj["semana"] else "legal")
+        motivo = ("Domingo" if dia.weekday() == 6 else "Festivo") if legal is None else ""
+        proximos.append({"fecha": dia.isoformat(), "nombre": hc._NOMBRES_DIA[dia.weekday()],
+                         "efectiva": _horario_texto(hc.ventana_del_dia(dia)), "legal": _horario_texto(legal),
+                         "origen": origen if legal else "", "motivo": motivo})
+    historial, aviso = [], ""
+    try:
+        client = bq_client or get_bigquery_client()
+        historial = horario_bq.historial(client, 100) if client else []
+    except Exception as exc:
+        aviso = f"No se pudo leer el historial de cambios: {exc}"
+    return jsonify({"success": True, "semana": semana, "fechas": fechas, "proximos": proximos,
+                    "historial": historial, "leido": est["leido"], "aviso": aviso,
+                    "ahora": {"motivo": hc.motivo_fuera_de_horario(ahora) or "",
+                              "ventana": _horario_texto(hc.ventana_del_dia(ahora.date()))}})
+
+
+@app.route("/api/horario-contacto", methods=["POST"])
+def horario_contacto_guardar():
+    """
+    Guarda ajustes del horario (Admin, como toda escritura). JSON {cambios: [{tipo: 'dia' |
+    'fecha', dia (0-5) | fecha (AAAA-MM-DD), inicio, fin ('HH:MM'), cerrado, quitar, nota}]}.
+    quitar = vuelve al máximo legal. Nunca más amplio que el máximo legal.
+    """
+    import horario_bq
+    import horario_contacto as hc
+    datos = request.get_json(silent=True) or {}
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    cambios, textos = [], []
+    for c in datos.get("cambios") or []:
+        quitar, cerrado = bool(c.get("quitar")), bool(c.get("cerrado"))
+        inicio, fin = hc.leer_hora(c.get("inicio")), hc.leer_hora(c.get("fin"))
+        if c.get("tipo") == "dia":
+            try:
+                dia_semana = int(c.get("dia"))
+            except (TypeError, ValueError):
+                dia_semana = -1
+            if not 0 <= dia_semana <= 5:
+                return jsonify({"success": False, "message": "Día de la semana no válido (lunes a sábado)."}), 400
+            clave, nombre = horario_bq.clave_dia(dia_semana), hc._NOMBRES_DIA[dia_semana]
+        elif c.get("tipo") == "fecha":
+            dia = _pg_dia(c.get("fecha"))
+            if dia is None:
+                return jsonify({"success": False, "message": "Fecha no válida."}), 400
+            if dia < ahora.date() and not quitar:
+                return jsonify({"success": False, "message": f"El {dia:%Y-%m-%d} ya pasó."}), 400
+            if not quitar and hc.ventana_legal(dia) is None:
+                return jsonify({"success": False, "message": f"El {dia:%Y-%m-%d} es domingo o festivo: ese día no se carga."}), 400
+            dia_semana, clave, nombre = dia.weekday(), horario_bq.clave_fecha(dia), f"el {dia:%Y-%m-%d}"
+        else:
+            return jsonify({"success": False, "message": "Cada cambio es de un día de la semana o de una fecha."}), 400
+        if not quitar:
+            motivo = hc.motivo_ajuste(dia_semana, inicio, fin, cerrado)
+            if motivo:
+                return jsonify({"success": False, "message": f"{nombre.capitalize()}: {motivo}"}), 400
+        cambios.append({"clave": clave, "inicio": None if quitar or cerrado else inicio.strftime("%H:%M"),
+                        "fin": None if quitar or cerrado else fin.strftime("%H:%M"), "cerrado": cerrado and not quitar,
+                        "quitado": quitar, "nota": " ".join(str(c.get("nota") or "").split())[:300]})
+        textos.append(f"{nombre}: " + ("horario legal" if quitar else "cerrado" if cerrado
+                                       else f"{inicio:%H:%M}–{fin:%H:%M}"))
+    if not cambios:
+        return jsonify({"success": False, "message": "No hay cambios."}), 400
+    client = bq_client or get_bigquery_client()
+    if client is None:
+        return jsonify({"success": False, "message": "No se pudo conectar a BigQuery."}), 500
+    usuario = registro_logs.usuario_sesion() or ""
+    try:
+        horario_bq.guardar(client, cambios, usuario)
+    except Exception as exc:
+        logger.exception("No se pudo guardar el horario de contacto")
+        return jsonify({"success": False, "message": f"No se pudo guardar: {exc}"}), 500
+    _ivr_reacomodar_por_horario()
+    log_activity(f"🕐 Horario de contacto ajustado ({usuario or 'sin sesión'}): {'; '.join(textos)}")
+    return jsonify({"success": True, "message": "Horario guardado: " + "; ".join(textos) + "."})
 
 
 # ---------------------------------------------------------------------------

@@ -752,6 +752,9 @@
   $('btnRefrescar').addEventListener('click', cargar);
   cargar();
   setInterval(cargar, 60000);
+  // ?editar=<id> (desde Programaciones › General): abre la edición de esa programación.
+  const editarPedida = new URLSearchParams(location.search).get('editar');
+  if (editarPedida) abrirEditar(editarPedida);
 })();
 </script>
 {% endblock %}

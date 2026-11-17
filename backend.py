@@ -1426,20 +1426,10 @@ scheduler.add_job(
     id="limpiar_campanas_wolkvox_diario",
     replace_existing=True,
 )
-# Cierre del horario de contacto (horario_contacto.py): al terminar la ventana
-# se detienen y limpian todas las campañas (la de las 20:00 queda de respaldo).
-scheduler.add_job(
-    limpiar_campanas_wolkvox_diario,
-    trigger=CronTrigger(day_of_week="mon-fri", hour=19, minute=0),
-    id="cierre_horario_contacto_semana",
-    replace_existing=True,
-)
-scheduler.add_job(
-    limpiar_campanas_wolkvox_diario,
-    trigger=CronTrigger(day_of_week="sat", hour=15, minute=0),
-    id="cierre_horario_contacto_sabado",
-    replace_existing=True,
-)
+# Cierre del horario de contacto (horario_contacto.py): job cierre_horario_contacto
+# en app.py, cada minuto, al cierre del horario de ese día (ajustable en
+# Programaciones › Horarios): detiene y limpia Wolkvox y pausa EstaQ. La limpieza
+# de las 20:00 queda de respaldo.
 logger.info(
     f"Scheduler de campañas iniciado: cada {_initial_interval} segundos"
 )
@@ -1459,6 +1449,12 @@ if es_copia_prueba():
     logger.warning(
         "🧪 WOLKVOX_COPIA_PRUEBA=1: copia de prueba. No se inician las descargas "
         "CDR/AMD ni el bigquery_processor programado."
+    )
+elif not (load_config().get("descargas_wolkvox") or {}).get("activo", True):
+    # Interruptor por copia (config.json no va a git): sin la clave siguen activas, como antes.
+    logger.warning(
+        "⏭️ descargas_wolkvox.activo = false en config.json: no se inician las descargas "
+        "CDR/AMD ni el bigquery_processor programado en esta copia."
     )
 else:
     init_auto_download_on_startup()

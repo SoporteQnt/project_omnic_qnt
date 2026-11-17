@@ -895,7 +895,14 @@
   document.getElementById('btnRefrescarProg')?.addEventListener('click', cargarProgramaciones);
 
   // ========== CARGAR AL INICIAR ==========
-  cargarProgramaciones();
+  // ?editar=<id> (desde Programaciones › General): abre la edición de esa programación.
+  const editarPedida = new URLSearchParams(location.search).get('editar');
+  cargarProgramaciones().then(() => {
+    if (!editarPedida) return;
+    const boton = document.querySelector(`.editar-prog[data-id="${CSS.escape(editarPedida)}"]`);
+    if (boton) boton.click();
+    else showToast(`La programación #${editarPedida} no está en la lista.`, 'warning');
+  });
 
 })();
 </script>
