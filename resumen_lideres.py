@@ -8,7 +8,10 @@ sacaba de las palabras del nombre. Ahora, para las programaciones del marcador a
   - El líder sale del SKILL de la campaña (ColaDestino de la programación), no del nombre:
     SKILLS más bitacora.avisos.resumen.skills de config.json, que reemplaza o agrega skills.
     El primer correo de la lista va en Para y los demás en CC.
-  - Un solo correo por líder y turno (p. ej. 07:00) con la descripción de cada campaña
+  - Un solo correo por líder y turno con la descripción de cada campaña. La MAÑANA (turnos
+    hasta las 11:59) es un solo turno: todas se preparan al abrir el horario de contacto
+    (06:50 entre semana, _ivr_adelanto en app.py), cada campaña marca desde su propia hora y
+    el correo sale a la apertura (07:00) con todas. Después de las 12:00, uno por turno.
     ("Descripción para el correo" de la programación; si está vacía, el nombre de la campaña)
     y un Excel por campaña (Contacto__c y teléfonos, lo mismo que el correo de antes).
   - Sale a la hora del turno (las programaciones se preparan antes, IVR_ANTICIPO) cuando ya
@@ -119,6 +122,10 @@ def asunto(dia: date, turno: str, grupo: dict) -> str:
             + (f" · {', '.join(etiquetas)}" if etiquetas else ""))
 
 
+def _ordenar(grupo: dict) -> dict:
+    return {**grupo, "campanas": sorted(grupo["campanas"], key=lambda c: (c.get("hora") or "", c["nombre"]))}
+
+
 def _lineas(grupo: dict) -> list:
     return [f"{c['etiqueta']}: {c['descripcion'] or c['nombre']}" for c in grupo["campanas"]]
 
@@ -130,7 +137,8 @@ def texto(dia: date, turno: str, grupo: dict, cfg: dict) -> str:
     t += [f"  - {l}" for l in _lineas(grupo)]
     if grupo["campanas"]:
         t += ["", "Campañas cargadas en el marcador:"]
-        t += [f"  - {c['nombre']} (EstaQ {c['campana_id']}): {_n(c['registros'])} registros" for c in grupo["campanas"]]
+        t += [f"  - {c['nombre']} (EstaQ {c['campana_id']}, marca desde las {c.get('hora') or turno}): "
+              f"{_n(c['registros'])} registros" for c in grupo["campanas"]]
     if not cfg["enviar_a_lideres"]:
         t += ["", f"(Prueba: le llegaría a {', '.join(grupo['correos'])})"]
     t += ["", "Quedo atenta a cualquier duda o comentario.", "", "Saludos cordiales,", cfg["firma"]]
@@ -142,7 +150,8 @@ def html(dia: date, turno: str, grupo: dict, cfg: dict) -> str:
     lis = "".join(f"<li><b>{escape(c['etiqueta'])}:</b> {escape(c['descripcion'] or c['nombre'])}</li>"
                   for c in grupo["campanas"])
     tabla = "".join(f"<tr><td style='padding:4px 12px 4px 0'>{escape(c['nombre'])}</td>"
-                    f"<td style='padding:4px 12px 4px 0;color:#667085'>EstaQ {escape(str(c['campana_id']))}</td>"
+                    f"<td style='padding:4px 12px 4px 0;color:#667085'>EstaQ {escape(str(c['campana_id']))} · "
+                    f"marca desde las {escape(c.get('hora') or turno)}</td>"
                     f"<td style='padding:4px 0;text-align:right'>{_n(c['registros'])} registros</td></tr>"
                     for c in grupo["campanas"])
     prueba = (f"{p}<i style='color:#b54708'>Prueba: le llegaría a {escape(', '.join(grupo['correos']))}</i></p>"
@@ -218,9 +227,12 @@ def _guardar(dia: date, datos: dict) -> None:
     tmp.replace(carpeta / "estado.json")
 
 
-def _grupo(datos: dict, turno: str, lider: dict) -> dict:
+def _grupo(datos: dict, turno: str, lider: dict, desde: str = None, hasta: str = None) -> dict:
+    """turno = hora a la que sale el correo; desde/hasta = horas de las programaciones que junta
+    (la mañana: 00:00–11:59; si no, solo las de ese turno)."""
     clave = f"{turno}|{lider['clave']}"
-    return datos["grupos"].setdefault(clave, {"turno": turno, "clave": lider["clave"], "correos": lider["correos"],
+    return datos["grupos"].setdefault(clave, {"turno": turno, "desde": desde or turno, "hasta": hasta or turno,
+                                              "clave": lider["clave"], "correos": lider["correos"],
                                               "campanas": [], "fallas": [], "enviado": None})
 
 
@@ -232,11 +244,11 @@ def ya_enviado(dia: date, turno: str, lider: dict) -> bool:
 
 
 def registrar_carga(dia: date, turno: str, lider: dict, prog_id, nombre: str, campana_id, descripcion: str,
-                    registros: int, excel: bytes) -> None:
+                    registros: int, excel: bytes, hora: str = None, desde: str = None, hasta: str = None) -> None:
     """Una campaña cargada por una programación a su turno: entra al correo de su líder."""
     with _lock:
         datos = leer(dia)
-        g = _grupo(datos, turno, lider)
+        g = _grupo(datos, turno, lider, desde, hasta)
         archivo = (re.sub(r"[^\w-]+", "_", f"{lider['etiqueta']}_{nombre}").strip("_")[:70] + f"_{campana_id}.xlsx")
         _carpeta(dia).mkdir(parents=True, exist_ok=True)
         (_carpeta(dia) / archivo).write_bytes(excel)
@@ -244,15 +256,17 @@ def registrar_carga(dia: date, turno: str, lider: dict, prog_id, nombre: str, ca
         g["campanas"] = [c for c in g["campanas"] if str(c["prog_id"]) != str(prog_id)]
         g["campanas"].append({"prog_id": str(prog_id), "nombre": nombre, "campana_id": str(campana_id),
                               "etiqueta": lider["etiqueta"], "descripcion": (descripcion or "").strip(),
-                              "registros": int(registros or 0), "archivo": archivo})
+                              "registros": int(registros or 0), "archivo": archivo,
+                              "hora": hora or turno})
         _guardar(dia, datos)
 
 
-def registrar_falla(dia: date, turno: str, lider: dict, prog_id, nombre: str, motivo: str) -> None:
+def registrar_falla(dia: date, turno: str, lider: dict, prog_id, nombre: str, motivo: str,
+                    desde: str = None, hasta: str = None) -> None:
     """Una programación del turno que no cargó (ya sin reintento): el correo lo dice."""
     with _lock:
         datos = leer(dia)
-        g = _grupo(datos, turno, lider)
+        g = _grupo(datos, turno, lider, desde, hasta)
         if any(str(c["prog_id"]) == str(prog_id) for c in g["campanas"]):
             return
         g["fallas"] = [f for f in g["fallas"] if str(f["prog_id"]) != str(prog_id)]
@@ -264,7 +278,8 @@ def registrar_falla(dia: date, turno: str, lider: dict, prog_id, nombre: str, mo
 def listos(datos: dict, dia: date, ahora: datetime, pendientes) -> list:
     """[(clave, faltan)] de los grupos que ya se pueden enviar: no enviados, ya es su turno y no
     queda ninguna programación del turno por terminar, o pasó ESPERA_MAX (faltan = las que no
-    alcanzaron). pendientes(turno, clave) → [(id, nombre)] de las que aún no terminan."""
+    alcanzaron). pendientes(desde, hasta, clave) → [(id, nombre)] de las que aún no terminan
+    con turno de hoy entre desde y hasta ('HH:MM', ambas incluidas)."""
     salen = []
     for clave, g in datos["grupos"].items():
         if g.get("enviado"):
@@ -273,7 +288,7 @@ def listos(datos: dict, dia: date, ahora: datetime, pendientes) -> list:
         if ahora < turno:
             continue
         hechos = {str(c["prog_id"]) for c in g["campanas"]} | {str(f["prog_id"]) for f in g["fallas"]}
-        faltan = [(str(i), n) for i, n in pendientes(g["turno"], g["clave"]) if str(i) not in hechos]
+        faltan = [(str(i), n) for i, n in pendientes(g.get("desde") or g["turno"], g.get("hasta") or g["turno"], g["clave"]) if str(i) not in hechos]
         if not faltan or ahora >= turno + ESPERA_MAX:
             salen.append((clave, faltan))
     return salen
@@ -312,7 +327,7 @@ def revisar(config: dict, dia: date, ahora: datetime, pendientes, enviar_fn=envi
         datos = leer(dia)
         claves = listos(datos, dia, ahora, pendientes)
     for clave, faltan in claves:
-        g = dict(datos["grupos"][clave])
+        g = _ordenar(dict(datos["grupos"][clave]))
         etiqueta = (g["campanas"] + g["fallas"] + [{"etiqueta": ""}])[0]["etiqueta"]
         g["fallas"] = g["fallas"] + [{"prog_id": i, "nombre": n, "etiqueta": etiqueta,
                                       "motivo": f"no terminó de cargar en {int(ESPERA_MAX.total_seconds() // 60)} minutos"}
