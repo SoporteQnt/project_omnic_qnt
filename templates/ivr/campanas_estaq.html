@@ -109,6 +109,7 @@
   .eq .rz span { white-space: nowrap; }
   .eq .rz:empty { display: none; }
   .eq .rz b { font-size: var(--fs-md); font-weight: 800; color: var(--text); margin-left: 3px; }
+  .eq .rz b small { font-size: 11px; font-weight: 600; color: var(--text-3); }
   .eq .rz .rz-c b { color: var(--primary-600); }
   .eq th.orden { cursor: pointer; user-select: none; }
   .eq th.orden:hover { color: var(--text); }
@@ -471,7 +472,7 @@
     const item = (t, v, ayuda, clase) => `<span class="${clase || ''}" title="${esc(ayuda)}">${t}<b class="num">${v}</b></span>`;
     const partes = [];
     if (x) partes.push(
-      item('Procesado', nf(x.procesado), `Registros que EstaQ ya procesó (${z.hora})`),
+      item('Procesado', `${nf(x.procesado)}<small> de ${nf(x.total)}</small>`, `Registros que EstaQ ya procesó de la base total de ${nf(x.total)} (${z.hora})`),
       item('Contestado', nf(x.contestado), `Registros que contestaron, según EstaQ (${z.hora})`),
       item('Contactabilidad', x.contactabilidad == null ? '–' : nf(x.contactabilidad * 100, 1) + '%', 'Contestado ÷ procesado, como EstaQ', 'rz-c'));
     else if (c.estado === 'En ejecución' && !z) partes.push('<span><i class="fas fa-spinner fa-spin"></i> EstaQ…</span>');
@@ -493,6 +494,7 @@
   async function leerResumenes() {
     if (leyendoResumen || diaPasado()) return;
     leyendoResumen = true;
+    let cambio = false;
     try {
       for (const c of filtradas().filter(c => c.estado === 'En ejecución')) {
         const z = RZ[c.id];
@@ -504,9 +506,11 @@
                        error: data.success ? '' : (data.message || 'Error leyendo EstaQ') };
         } catch (e) { RZ[c.id] = { r: null, hora: '', leido: Date.now(), error: e.message }; }
         const viejo = lista.querySelector(`.rz[data-rz="${CSS.escape(String(c.id))}"]`);
+        cambio = true;
         if (viejo) { const t = document.createElement('div'); t.innerHTML = bloqueResumen(c, c.calificacion || {}, R && R.por_campana ? R.por_campana[c.id] : null); viejo.replaceWith(t.firstElementChild || t); }
       }
     } finally { leyendoResumen = false; }
+    if (cambio) pintar();
   }
 
   function fila(c) {
@@ -528,7 +532,9 @@
     const resultados = res ? `<div class="res">${res}</div>` : '';
     const marc = q.llamadas ? `<div class="chips"><span class="chip num" title="Llamadas hechas ${diaTxt()} (con los reintentos), según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span></div>` : '';
     const rz = bloqueResumen(c, q, r);
-    const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
+    const zr = RZ[c.id] && RZ[c.id].r && RZ[c.id].r.total ? RZ[c.id].r : null;
+    const prog = zr ? [zr.procesado, zr.total] : c.progreso;   // el Procesado de EstaQ manda
+    const avance = prog ? (() => { const [h, t] = prog; const p = t ? h / t : 0;
       return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
         ${marc}${resultados}${rz}</div>`; })()
       : (marc || resultados || rz ? `<div class="avance">${marc}${resultados}${rz}</div>` : '<span class="sub">–</span>');
