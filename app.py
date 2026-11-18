@@ -12476,11 +12476,11 @@ def _resumen_pendientes(dia, config):
     from database import ProgramacionIvr
     from programaciones_intervalo import tiene_intervalo
 
-    def pendientes(desde, hasta, clave):
+    def pendientes(turno, clave):
         ids = []
         for p in ProgramacionIvr.query.filter(ProgramacionIvr.estado.in_(("pendiente", "ejecutando"))).all():
             f = p.fecha_programada
-            if not f or f.date() != dia or not (desde <= f.strftime("%H:%M") <= hasta):
+            if not f or f.date() != dia or f.strftime("%H:%M") != turno:
                 continue
             if p.tipo_programacion == "recurrente" and tiene_intervalo(p):
                 continue
@@ -13430,36 +13430,6 @@ IVR_ESPERA_REINTENTO = timedelta(minutes=10)
 # 10 minutos (jtortiz 18/11/2026): corren de a una (EstaQ exclusivo) y cada una toma ~1 min;
 # con 5 las de las 07:00 terminaban hasta las 07:06. Así quedan cargadas antes de su hora.
 IVR_ANTICIPO = timedelta(minutes=10)
-# Mañana del correo resumen por líder (jtortiz 18/11/2026: "que se envíe con los otros de su mismo
-# líder aunque no se carguen a la misma hora"): las de antes de esta hora se preparan TODAS al abrir
-# el horario de contacto (menos IVR_ANTICIPO) y cada campaña marca desde su propia hora.
-RESUMEN_MANANA_HASTA = "11:59"
-
-
-def _ivr_apertura_manana(prog, fecha):
-    """Apertura del horario de contacto de ese día (datetime sin zona) si la programación es de la
-    mañana y va en el correo resumen de su líder; si no, None (se prepara IVR_ANTICIPO antes)."""
-    from programaciones_intervalo import tiene_intervalo
-    from horario_contacto import ventana_del_dia
-    if prog.tipo_programacion == "recurrente" and tiene_intervalo(prog):
-        return None
-    if fecha.strftime("%H:%M") > RESUMEN_MANANA_HASTA or not _resumen_lider_de(prog):
-        return None
-    ventana = ventana_del_dia(fecha.date())
-    return datetime.combine(fecha.date(), ventana[0]) if ventana else None
-
-
-def _ivr_adelanto(prog, fecha):
-    """Cuánto antes de su hora (fecha) arranca el job: IVR_ANTICIPO o, en la mañana del correo
-    resumen, lo necesario para arrancar a la apertura menos IVR_ANTICIPO (06:50 para las 07:50)."""
-    try:
-        apertura = _ivr_apertura_manana(prog, fecha)
-    except Exception:
-        logger.exception(f"Programación IVR #{prog.id}: no se pudo calcular la preparación de la mañana.")
-        apertura = None
-    if not apertura:
-        return IVR_ANTICIPO
-    return max(IVR_ANTICIPO, fecha.replace(tzinfo=None) - apertura + IVR_ANTICIPO)
 
 
 class _IvrSinReintento(Exception):
@@ -13486,7 +13456,7 @@ def agendar_programacion_ivr(prog, run_date=None, reenvio=None):
     if fecha.tzinfo is None:
         fecha = COLOMBIA_TZ.localize(fecha)
     if run_date is None:
-        fecha -= _ivr_adelanto(prog, fecha)   # a su hora (no reintento ni Iniciar ahora): se prepara antes
+        fecha -= IVR_ANTICIPO   # a su hora (no reintento ni Iniciar ahora): se prepara antes
     ahora = datetime.now(COLOMBIA_TZ)
     if fecha <= ahora:
         fecha = ahora + timedelta(seconds=5)
@@ -13604,7 +13574,7 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
         inicio = ahora
         if prog.fecha_programada:
             programada = COLOMBIA_TZ.localize(prog.fecha_programada.replace(second=0, microsecond=0))
-            if ahora < programada <= ahora + _ivr_adelanto(prog, programada) + timedelta(minutes=1):
+            if ahora < programada <= ahora + IVR_ANTICIPO + timedelta(minutes=1):
                 inicio = programada
         hoy = inicio.strftime("%Y-%m-%d")
         por_vueltas = prog.tipo_programacion == "recurrente" and tiene_intervalo(prog)
@@ -13636,16 +13606,11 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                                   or (prog.fecha_programada.strftime("%H:%M") if programada_hoy else None))
         # Correo resumen por líder (resumen_lideres): solo la carga diaria a su turno (no vueltas
         # ni Reenviar) de un skill con líder y si el correo de ese turno aún no salió.
-        # La mañana va en un solo correo a la apertura (00:00–RESUMEN_MANANA_HASTA); lo demás, por su turno.
-        turno_resumen, lider_resumen, rango_resumen = None, None, {}
+        turno_resumen, lider_resumen = None, None
         if programada_hoy and not vuelta and not reenvio:
             try:
                 import resumen_lideres as _rl
-                hora_turno = prog.fecha_programada.strftime("%H:%M")
-                apertura = _ivr_apertura_manana(prog, prog.fecha_programada)
-                turno_resumen = apertura.strftime("%H:%M") if apertura else hora_turno
-                if apertura:
-                    rango_resumen = {"desde": "00:00", "hasta": RESUMEN_MANANA_HASTA}
+                turno_resumen = prog.fecha_programada.strftime("%H:%M")
                 lider_resumen = _resumen_lider_de(prog)
                 if lider_resumen and _rl.ya_enviado(inicio.date(), turno_resumen, lider_resumen):
                     lider_resumen = None
@@ -13778,8 +13743,7 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             if lider_resumen and not reintentar and not mensaje.startswith("Esta misma programación"):
                 try:
                     import resumen_lideres as _rl
-                    _rl.registrar_falla(inicio.date(), turno_resumen, lider_resumen, prog.id, prog.nombre, mensaje,
-                                        **rango_resumen)
+                    _rl.registrar_falla(inicio.date(), turno_resumen, lider_resumen, prog.id, prog.nombre, mensaje)
                 except Exception:
                     logger.exception(f"{etiqueta}: no se pudo anotar la falla en el correo resumen del líder.")
             return
@@ -13792,8 +13756,7 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                 encabezados, clientes_excel = _av.solo_con_datos(*_av.columnas_cargadas(destinos, filas))
                 _rl.registrar_carga(inicio.date(), turno_resumen, lider_resumen, prog.id, nombre, prog.campana_id,
                                     _resumen_descripcion(prog), enviados,
-                                    _av.excel_clientes(encabezados, clientes_excel, nombre),
-                                    hora=inicio.strftime("%H:%M"), **rango_resumen)
+                                    _av.excel_clientes(encabezados, clientes_excel, nombre))
                 log_task(f"📧 {etiqueta}: va en el correo de las {turno_resumen} a {', '.join(lider_resumen['correos'])}.")
             except Exception:
                 logger.exception(f"{etiqueta}: no se pudo anotar en el correo resumen del líder; va el correo de antes.")
