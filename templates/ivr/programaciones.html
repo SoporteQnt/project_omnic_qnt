@@ -183,6 +183,12 @@
           <textarea id="epQuery" class="form-control ep-sql" rows="7" spellcheck="false"></textarea>
           <div class="ep-ayuda">Debe traer <code>Contacto__c</code> y una columna de teléfono. Se vuelve a correr cada vez que carga.</div>
         </div>
+        <div class="ep-campo" style="margin-top:10px;">
+          <label for="epDescCorreo">Descripción para el correo del líder</label>
+          <input id="epDescCorreo" class="form-control form-control-sm" maxlength="300" autocomplete="off"
+                 placeholder="Ej.: Contacto / Mejor tiempo hablado">
+          <div class="ep-ayuda">Su línea en el correo que recibe el líder del skill a la hora del turno, con un Excel por campaña. Vacío: va el nombre de la campaña.</div>
+        </div>
         <div class="ep-barra">
           <button type="button" class="btn btn-outline-secondary btn-sm" id="epProbar"><i class="fas fa-check-circle"></i> Probar consulta</button>
           <label><input type="checkbox" id="epExcluir"> Excluir ya cargados hoy</label>
@@ -650,6 +656,7 @@
       else el.value = valor;
     });
     $('epQuery').value = p.consulta_sql;
+    $('epDescCorreo').value = campos._descripcion_correo || '';
     $('epExcluir').checked = !!p.excluir_duplicados;
     columnasPrueba = null;
     $('epPrueba').className = 'ep-prueba';
@@ -695,6 +702,7 @@
     fd.append('query', query);
     fd.append('mapeo', JSON.stringify(mapeo));
     fd.append('excluir_duplicados', $('epExcluir').checked ? 'true' : 'false');
+    fd.append('descripcion_correo', $('epDescCorreo').value.trim());
     for (const box of fondo.querySelectorAll('.ep-audio')) {
       const campo = box.dataset.audio, archivo = box.querySelector('input[type=file]').files[0];
       if (!info.audios.includes(campo)) continue;

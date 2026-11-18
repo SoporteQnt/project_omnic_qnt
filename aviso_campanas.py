@@ -282,6 +282,15 @@ def enviar_aviso(gmail: dict, para: list, c: dict, encabezados: list, filas: lis
                cco=oculta)
 
 
+def columnas_cargadas(destinos: list, filas: list) -> tuple:
+    """(encabezados, filas) del Excel: de lo que se subió a EstaQ solo el contacto y los
+    teléfonos (columna 0 = consecutivo). También lo usa resumen_lideres."""
+    from services.estaq_service import DESTINO_CONTACTO
+    cols = [(i + 1, "Contacto__c") for i, d in enumerate(destinos) if d == DESTINO_CONTACTO] \
+        + [(i + 1, d.replace("Telefono", "Teléfono")) for i, d in enumerate(destinos) if d.startswith("Telefono")]
+    return [t for _, t in cols], [[f[i] for i, _ in cols] for f in filas or []]
+
+
 # ─── 1. Cargas desde Omnic: aviso inmediato ──────────────────────────────────
 
 def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, destinos: list, filas: list,
@@ -305,12 +314,8 @@ def aviso_omnic(config: dict, campana_id, nombre: str, tipo: str, usuario: str, 
          "disparador": f"Programación Omnic #{programacion_id}" if programacion_id else "Pantalla Omnic",
          "motivo": motivo, "cuando": ahora.strftime("%d/%m/%Y %H:%M"),
          "encargado": texto_encargado(cfg, operacion_por_nombre(nombre), encargado), "descripcion": descripcion}
-    # De lo que se subió a EstaQ solo van el contacto y los teléfonos (columna 0 = consecutivo).
-    from services.estaq_service import DESTINO_CONTACTO
-    cols = [(i + 1, "Contacto__c") for i, d in enumerate(destinos) if d == DESTINO_CONTACTO] \
-        + [(i + 1, d.replace("Telefono", "Teléfono")) for i, d in enumerate(destinos) if d.startswith("Telefono")]
-    enviar_aviso(config.get("gmail") or {}, para, c, [t for _, t in cols],
-                 [[f[i] for i, _ in cols] for f in filas or []], cco(cfg, para, c["operacion"]))
+    encabezados, clientes = columnas_cargadas(destinos, filas)
+    enviar_aviso(config.get("gmail") or {}, para, c, encabezados, clientes, cco(cfg, para, c["operacion"]))
     n = len(para) + len(cco(cfg, para, c["operacion"]))
     marcar(dia, {cid: f"{ahora:%H:%M} Omnic → {n} correo(s)"})
     return f"aviso de {c['nombre']} ({cid}) a {n} correo(s)"
