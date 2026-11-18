@@ -298,6 +298,13 @@
           </div>
           <!-- Cada N minutos: la primera vuelta del día crea la campaña; las siguientes le suben los clientes nuevos -->
           <div class="prog-diaria" id="intervaloIvr" style="display:none;margin-top:10px;"></div>
+          <!-- Correo resumen del líder (resumen_lideres.py): su línea en el correo del turno -->
+          <div class="sms-field" style="margin-top:10px;">
+            <label for="progDescCorreo">Descripción para el correo del líder <small class="text-muted">(opcional)</small></label>
+            <input type="text" id="progDescCorreo" class="form-control form-control-sm" maxlength="300"
+                   placeholder="Ej.: Contacto / Mejor tiempo hablado">
+            <div class="sms-help"><span>A su hora, el líder del skill recibe un solo correo con las campañas del turno (esta línea y un Excel por campaña). Vacío: va el nombre de la campaña.</span></div>
+          </div>
           <div class="sms-actions" style="margin-top:8px;">
             <button class="btn btn-outline-secondary" type="button" id="btnProgramar" disabled>
               <i class="fas fa-clock"></i> Programar
@@ -1329,6 +1336,7 @@
       fd.append('repetir', 'una');
       fd.append('fecha_programada', `${$p('progFecha').value}T${$p('progHora').value}`);
     }
+    fd.append('descripcion_correo', $p('progDescCorreo').value.trim());
     if (!confirm(`¿Programar el cargue? ${textoCuando()}. A esa hora se vuelve a correr la consulta.`)) return;
     setLoading(btnProgramar, true);
     bloquearModo(true);

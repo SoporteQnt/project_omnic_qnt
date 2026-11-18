@@ -12444,6 +12444,75 @@ def _aviso_campana_omnic(campana_id, nombre, tipo_marcado, usuario, destinos, fi
     _threading.Thread(target=enviar, daemon=True).start()
 
 
+# ─── Correo resumen por líder (resumen_lideres.py, jtortiz 18/11/2026) ───────
+
+def _resumen_lider_de(prog, config=None):
+    """Líder del correo resumen de esta programación del marcador (por su skill), o None: sin
+    líder para el skill, campaña que no es de Analítica o resumen apagado → correo de antes."""
+    import aviso_campanas as _av
+    import backend as _be
+    import resumen_lideres as _rl
+    cfg = _rl.leer_config(config or _be.load_config())
+    if not cfg["activo"] or not _av.es_analitica(prog.nombre):
+        return None
+    try:
+        skill = json.loads(prog.campos or "{}").get("ColaDestino")
+    except ValueError:
+        return None
+    return _rl.lider_de_skill(cfg, skill)
+
+
+def _resumen_descripcion(prog) -> str:
+    try:
+        return str(json.loads(prog.campos or "{}").get("_descripcion_correo") or "").strip()
+    except ValueError:
+        return ""
+
+
+def _resumen_pendientes(dia, config):
+    """pendientes(turno, lider) para resumen_lideres.listos: programaciones del marcador de ese
+    turno de hoy y ese líder que todavía no terminan (pendientes o ejecutando, también las que
+    esperan su reintento: su fecha_programada sigue siendo la del turno)."""
+    from database import ProgramacionIvr
+    from programaciones_intervalo import tiene_intervalo
+
+    def pendientes(turno, clave):
+        ids = []
+        for p in ProgramacionIvr.query.filter(ProgramacionIvr.estado.in_(("pendiente", "ejecutando"))).all():
+            f = p.fecha_programada
+            if not f or f.date() != dia or f.strftime("%H:%M") != turno:
+                continue
+            if p.tipo_programacion == "recurrente" and tiene_intervalo(p):
+                continue
+            lider = _resumen_lider_de(p, config)
+            if lider and lider["clave"] == clave:
+                ids.append((p.id, p.nombre))
+        return ids
+    return pendientes
+
+
+def resumen_lideres_revisar():
+    """Job cada minuto: envía los correos resumen por líder que ya están listos (resumen_lideres)."""
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import backend as _be
+    import resumen_lideres as _rl
+    try:
+        config = _be.load_config()
+        ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+        with app.app_context():
+            for hecho in _rl.revisar(config, ahora.date(), ahora, _resumen_pendientes(ahora.date(), config)):
+                log_task(f"📧 Analítica (resumen por líder): {hecho}")
+    except Exception as exc:
+        logger.exception(f"Correo resumen por líder: no se pudo enviar ({exc}); se reintenta en un minuto.")
+
+
+scheduler.add_job(resumen_lideres_revisar, trigger=IntervalTrigger(minutes=1), id="resumen_lideres_revisar",
+                  replace_existing=True, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=40))
+
+
 def _ivr_archivo_base():
     """[(nombre, contenido), ...] de los Excel/CSV de registros que llegaron en el form
     ("archivo", uno o varios), o None."""
@@ -13358,7 +13427,9 @@ IVR_ESPERA_REINTENTO = timedelta(minutes=10)
 # El job arranca este tiempo antes de la hora programada y crea la campaña con la hora
 # programada como HoraInicio: consulta + validación + crear en EstaQ toman 1-2 minutos
 # (10/11/2026: programada 15:50, lista 15:51:49 con HoraInicio 15:50 ya pasada → no marcaba).
-IVR_ANTICIPO = timedelta(minutes=5)
+# 10 minutos (jtortiz 18/11/2026): corren de a una (EstaQ exclusivo) y cada una toma ~1 min;
+# con 5 las de las 07:00 terminaban hasta las 07:06. Así quedan cargadas antes de su hora.
+IVR_ANTICIPO = timedelta(minutes=10)
 
 
 class _IvrSinReintento(Exception):
@@ -13533,6 +13604,19 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
         programada_hoy = prog.fecha_programada and prog.fecha_programada.date() == inicio.date()
         registro_logs.fijar_turno(", ".join(reenvio) if reenvio else vuelta
                                   or (prog.fecha_programada.strftime("%H:%M") if programada_hoy else None))
+        # Correo resumen por líder (resumen_lideres): solo la carga diaria a su turno (no vueltas
+        # ni Reenviar) de un skill con líder y si el correo de ese turno aún no salió.
+        turno_resumen, lider_resumen = None, None
+        if programada_hoy and not vuelta and not reenvio:
+            try:
+                import resumen_lideres as _rl
+                turno_resumen = prog.fecha_programada.strftime("%H:%M")
+                lider_resumen = _resumen_lider_de(prog)
+                if lider_resumen and _rl.ya_enviado(inicio.date(), turno_resumen, lider_resumen):
+                    lider_resumen = None
+            except Exception:
+                logger.exception(f"{etiqueta}: no se pudo revisar el correo resumen del líder; va el correo de antes.")
+                lider_resumen = None
         prog.estado = "ejecutando"
         prog.intentos = (prog.intentos or 0) + 1
         db.session.commit()
@@ -13654,17 +13738,37 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                 logger_programacion.warning(f"IVR programado #{prog_id}: {mensaje}")
             else:
                 logger_programacion.exception(f"IVR programado #{prog_id} falló")
+            # Sin más intentos hoy: va en la alerta a Analítica, no al líder (si la corre
+            # otro PC, ese PC la pone en el suyo).
+            if lider_resumen and not reintentar and not mensaje.startswith("Esta misma programación"):
+                try:
+                    import resumen_lideres as _rl
+                    _rl.registrar_falla(inicio.date(), turno_resumen, lider_resumen, prog.id, prog.nombre, mensaje)
+                except Exception:
+                    logger.exception(f"{etiqueta}: no se pudo anotar la falla en el correo resumen del líder.")
             return
 
+        enviados = cargue.get("enviados", 0) - senuelos_prog  # los señuelos no cuentan como clientes
+        if lider_resumen:
+            try:
+                import aviso_campanas as _av
+                import resumen_lideres as _rl
+                encabezados, clientes_excel = _av.solo_con_datos(*_av.columnas_cargadas(destinos, filas))
+                _rl.registrar_carga(inicio.date(), turno_resumen, lider_resumen, prog.id, nombre, prog.campana_id,
+                                    _resumen_descripcion(prog), enviados,
+                                    _av.excel_clientes(encabezados, clientes_excel, nombre))
+                log_task(f"📧 {etiqueta}: va en el correo de las {turno_resumen} a {', '.join(lider_resumen['correos'])}.")
+            except Exception:
+                logger.exception(f"{etiqueta}: no se pudo anotar en el correo resumen del líder; va el correo de antes.")
+                lider_resumen = None
         historial = _ivr_guardar_cargue(prog.campana_id, nombre, prog.tipo_marcado, prog.consulta_sql,
                                         filas, destinos, "cargado", cargue["mensaje"],
-                                        usuario=prog.usuario, programacion_id=prog.id)
+                                        usuario=prog.usuario, programacion_id=prog.id, avisar=not lider_resumen)
         prog = db.session.get(ProgramacionIvr, prog_id)
         campana_id = prog.campana_id
         prog.ultimo_error = None
         prog.cargue_id = historial.id if historial else None
         siguiente = None
-        enviados = cargue.get("enviados", 0) - senuelos_prog  # los señuelos no cuentan como clientes
         if vuelta:
             terminar_vuelta(prog, vuelta, enviados, nuevos, repetidos)
             siguiente = _ivr_siguiente_vuelta(prog, "completado")
@@ -13804,7 +13908,7 @@ def ivr_programar():
         with open(ruta, "wb") as fh:
             fh.write(contenido)
         rutas[campo] = ruta
-    prog.campos = json.dumps({**campos, "_audios": rutas}, ensure_ascii=False)
+    prog.campos = json.dumps({**campos, "_audios": rutas, **_ivr_descripcion_correo(form)}, ensure_ascii=False)
     db.session.commit()
     agendar_programacion_ivr(prog)
     log_activity(f"🗓️ Programación IVR #{prog.id} '{prog.nombre}': {_ivr_texto_cuando(prog)}")
@@ -13813,6 +13917,13 @@ def ivr_programar():
     aviso = aviso_sabados(prog.hora_inicio) if recurrente else None
     return jsonify({"success": True, "programacion": prog.to_dict(),
                     "message": mensaje + (f" {aviso}" if aviso else "")})
+
+
+def _ivr_descripcion_correo(form) -> dict:
+    """{"_descripcion_correo": texto} del formulario (vacío = {}): la línea de la campaña en el
+    correo resumen del líder (resumen_lideres). Con "_" no va a EstaQ."""
+    texto = " ".join(str(form.get("descripcion_correo") or "").split())[:300]
+    return {"_descripcion_correo": texto} if texto else {}
 
 
 def _ivr_cuando_programacion(form, ahora, prog=None):
@@ -14114,7 +14225,10 @@ def ivr_programacion_editar(prog_id):
     prog.consulta_sql = query
     prog.mapeo = json.dumps(mapeo, ensure_ascii=False)
     prog.excluir_duplicados = form.get("excluir_duplicados", "true").lower() == "true"
-    prog.campos = json.dumps({**campos, "_audios": rutas}, ensure_ascii=False)
+    # Descripción para el correo: la del formulario; si no la trae, sigue la guardada.
+    descripcion = (_ivr_descripcion_correo(form) if "descripcion_correo" in form
+                   else {k: v for k, v in guardados.items() if k == "_descripcion_correo"})
+    prog.campos = json.dumps({**campos, "_audios": rutas, **descripcion}, ensure_ascii=False)
     for columna, valor in cuando.items():
         setattr(prog, columna, valor)
     if prog.estado == "fallido" and fecha > ahora:
