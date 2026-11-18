@@ -177,6 +177,10 @@
     font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--text); -moz-appearance: textfield; }
   .eq .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; }
   .eq .lin, .eq .lin * { text-align: center !important; }
+  .eq .lin-vue { display: flex; align-items: flex-start; gap: 8px; }
+  .eq .vue { display: grid; justify-items: center; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+  .eq .vue b { font-size: var(--fs-2xl); font-weight: 800; line-height: 1; color: var(--text); }
+  .eq .vue small { font-size: 11px; color: var(--text-3); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: .04em; }
   .eq .avance .barra { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; flex: 1; min-width: 90px; }
   .eq .avance .barra > div { height: 100%; border-radius: var(--r-pill); background: var(--primary-500); }
   .eq .herr { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
@@ -469,11 +473,15 @@
       item('Contestado', nf(x.contestado), `Registros que contestaron, según EstaQ (${z.hora})`),
       item('Contactabilidad', x.contactabilidad == null ? '–' : nf(x.contactabilidad * 100, 1) + '%', 'Contestado ÷ procesado, como EstaQ', 'rz-c'));
     else if (c.estado === 'En ejecución' && !z) partes.push('<span><i class="fas fa-spinner fa-spin"></i> EstaQ…</span>');
-    if (q.llamadas && q.marcados) partes.push(item('Vueltas', nf(q.llamadas / q.marcados, 1),
-      `Llamadas hechas ÷ registros marcados ${diaTxt()} (BigQuery, ~30 min de retraso)`));
-    // Nuevos localizados: ya salen en los chips de resultados de la tarjeta (solo cuando hay).
+    // Vueltas va al lado de las líneas (celdaVueltas); nuevos localizados, en los chips de resultados.
     if (!partes.length && c.estado !== 'En ejecución') return '';
     return `<div class="rz" data-rz="${esc(c.id)}">${partes.join('')}</div>`;
+  }
+  // Vueltas: llamadas ÷ registros marcados del día (BigQuery, ~30 min de retraso), al lado de las líneas.
+  function celdaVueltas(q) {
+    if (!q.llamadas || !q.marcados) return '';
+    return `<div class="vue" title="Cuántas veces, en promedio, se ha llamado a cada registro marcado ${diaTxt()} (llamadas ÷ registros marcados, BigQuery ~30 min de retraso)">
+      <b class="num">${nf(q.llamadas / q.marcados, 1)}</b><small>vueltas</small></div>`;
   }
   // Una campaña a la vez (EstaQ tiene una sola sesión) y solo las que están marcando; cada una
   // se vuelve a leer a los ~2 min (el servidor la guarda 2 min).
@@ -518,7 +526,7 @@
     const rz = bloqueResumen(c, q, r);
     const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
       return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
-        <div class="sub num">${nf(h)} de ${nf(t)} registros${q.marcados ? ` · ${nf(q.marcados)} marcados ${diaTxt()}` : ''}</div>${marc}${resultados}${rz}</div>`; })()
+        ${marc}${resultados}${rz}</div>`; })()
       : (marc || resultados || rz ? `<div class="avance">${marc}${resultados}${rz}</div>` : '<span class="sub">–</span>');
     const ag = agentesDe(c);
     const agTxt = !ag ? '' : diaPasado()
@@ -538,11 +546,11 @@
           ${q.grupo ? `<span class="chip" style="--c:var(--text-3)">${esc(q.grupo)}</span>` : ''}
           ${c.aplicativo ? '<span class="chip" style="--c:var(--primary-600)"><i class="fas fa-bolt"></i>Aplicativo</span>' : ''}</div></td>
       ${celdaCalificacion(c)}
-      <td class="col-lin"><div class="lin ${c.lineas ? '' : 'cero'}"><div class="n"><b class="num">${nf(c.lineas)}</b><small>${c.lineas === 1 ? 'línea' : 'líneas'}</small></div>
+      <td class="col-lin"><div class="lin-vue">${celdaVueltas(q)}<div class="lin ${c.lineas ? '' : 'cero'}"><div class="n"><b class="num">${nf(c.lineas)}</b><small>${c.lineas === 1 ? 'línea' : 'líneas'}</small></div>
         ${!diaPasado() && (c.acciones.subir || c.acciones.bajar) ? `<div class="stepper">
           <button type="button" data-a="bajar" title="Bajar la cantidad indicada" ${c.acciones.bajar ? '' : 'disabled'}><i class="fas fa-minus"></i></button>
           <input type="number" min="1" max="${D.max_lineas_clic || 50}" value="1" class="cant num" title="Cuántas líneas subir o bajar">
-          <button type="button" data-a="subir" title="Subir la cantidad indicada" ${c.acciones.subir ? '' : 'disabled'}><i class="fas fa-plus"></i></button></div>` : ''}</div></td>
+          <button type="button" data-a="subir" title="Subir la cantidad indicada" ${c.acciones.subir ? '' : 'disabled'}><i class="fas fa-plus"></i></button></div>` : ''}</div></div></td>
       <td>${avance}</td>
       <td class="col-pron">${pronostico}</td>
       <td><div class="herr">
