@@ -103,6 +103,20 @@
     border-radius: var(--r-md); color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent);
     border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); white-space: nowrap; }
   .eq .res span b { font-size: var(--fs-md); font-weight: 800; }
+  /* Resumen de la marcación de EstaQ (en vivo) */
+  .eq .avance:has(.rz) { width: 300px; }
+  .eq .rz { margin-top: 4px; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); display: grid; gap: 5px; }
+  .eq .rz-t { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: .03em; }
+  .eq .rz-k { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 8px; }
+  .eq .rz-k div { display: grid; line-height: 1.15; }
+  .eq .rz-k small { font-size: 10.5px; color: var(--text-3); }
+  .eq .rz-k b { font-size: var(--fs-md); font-weight: 800; color: var(--text); }
+  .eq .rz-k em { font-style: normal; font-size: 10.5px; color: var(--text-3); }
+  .eq .rz-k .rz-c b { color: var(--primary-600); }
+  .eq .rz-e { font-size: 11.5px; color: var(--text-2); line-height: 1.35; }
+  .eq .rz-e b { color: var(--text); }
+  .eq .rz-e.mal b:first-child { color: var(--danger-fg); }
+  .eq .rz-e.bien b:first-child { color: var(--success-fg); }
   .eq th.orden { cursor: pointer; user-select: none; }
   .eq th.orden:hover { color: var(--text); }
   .eq th.orden i { margin-left: 4px; opacity: .45; }
@@ -411,7 +425,7 @@
     if (q && q.valor != null && q.referencia) {
       const dif = q.valor - q.referencia;
       met = `<div class="metrica"><div><small>${q.mide === 'Contacto' ? 'Contacto' : 'Contesta'}</small><b class="num">${pct(q.valor)}</b></div>
-        <div><small>Su tipo</small><b class="num">${pct(q.referencia)}</b></div>
+        <div title="Promedio de hoy de todas las campañas ${esc(q.grupo || 'de su mismo tipo')} (todas las operaciones). Es la vara con la que se califica esta campaña."><small>Promedio de su tipo hoy</small><b class="num">${pct(q.referencia)}</b></div>
         <div class="dif num" style="color:${dif >= 0 ? 'var(--success-fg)' : 'var(--danger-fg)'};background:${dif >= 0 ? 'var(--success-bg)' : 'var(--danger-bg)'}">${dif >= 0 ? '▲' : '▼'} ${nf(Math.abs(dif) * 100, 1)} puntos ${dif >= 0 ? 'arriba' : 'abajo'}</div></div>`;
     } else if (q) met = `<div class="que">${esc(q.que_hacer)}</div>`;
     else if (k === 'Esperando datos') met = `<div class="que">Marcando en EstaQ: el avance es en vivo. Contestación y positivos llegan con las llamadas a BigQuery (~30 min).</div>`;
@@ -448,6 +462,65 @@
       <span class="d">${nf(q.marcados)} registros marcados</span></div>`;
   }
 
+  /* ---------- resumen de la marcación de EstaQ (en vivo, por campaña) ---------- */
+  // /api/ivr/estaq/campanas/<id>/resumen: lo mismo que «Ver Teléfonos › Resumen de la marcación»
+  // de EstaQ. Estado ACTUAL de cada registro; contactabilidad = contestado ÷ procesado.
+  const RZ = {};   // id → { r, hora, leido }
+  const ESTADO_CORTO = { 'Marcado, no contestado': 'No contesta', 'Numero Desconectado': 'Desconectado',
+    'Maquina Contestadora': 'Máquina', 'Contesto Agente': 'Pasó al agente', 'Contestada sin Procesar': 'Contestó sin procesar' };
+  function bloqueResumen(c, q, r) {
+    if (diaPasado()) return '';
+    const vueltas = q.llamadas && q.marcados
+      ? `<span title="Llamadas hechas ÷ registros marcados ${diaTxt()} (BigQuery, ~30 min de retraso): cuántas veces, en promedio, se ha llamado a cada registro">Vueltas <b class="num">${nf(q.llamadas / q.marcados, 1)}</b></span>` : '';
+    const nuevos = r ? `<span title="Clientes contactados por primera vez gracias a esta campaña (como Performance › Diario)">Nuevos localizados <b class="num">${nf(r.nuevos || 0)}</b></span>` : '';
+    const extra = vueltas || nuevos ? `<div class="rz-e">${[vueltas, nuevos].filter(Boolean).join(' · ')}</div>` : '';
+    const z = RZ[c.id];
+    if (!z || !z.r || z.r.total == null) {
+      if (c.estado !== 'En ejecución') return extra ? `<div class="rz">${extra}</div>` : '';
+      const estado = !z ? '<i class="fas fa-spinner fa-spin"></i>'
+        : `<span title="${esc(z.error || '')}">${z.error ? 'no se pudo leer' : 'sin resumen'}</span>`;
+      return `<div class="rz" data-rz="${esc(c.id)}"><div class="rz-t"><span>EstaQ ahora</span>${estado}</div>${extra}</div>`;
+    }
+    const x = z.r, base = x.total || 0, p = v => base ? `${nf(v / base * 100, 1)}%` : '';
+    const porGrupo = g => (x.estados || []).filter(e => e.grupo === g && e.total).sort((a, b) => b.total - a.total)
+      .map(e => `${esc(ESTADO_CORTO[e.estado] || e.estado)} <b class="num">${nf(e.total)}</b>`).join(' · ');
+    const si = porGrupo('contestado'), no = porGrupo('no_contestado');
+    return `<div class="rz" data-rz="${esc(c.id)}" title="Resumen de la marcación de EstaQ (Ver Teléfonos), leído a las ${esc(z.hora)}. Es el estado actual de cada registro.">
+      <div class="rz-t"><span>EstaQ ahora</span><span>${esc(z.hora)}</span></div>
+      <div class="rz-k">
+        <div><small>Procesado</small><b class="num">${nf(x.procesado)}</b><em>${p(x.procesado)} de la base</em></div>
+        <div><small>Contestado</small><b class="num">${nf(x.contestado)}</b><em>${p(x.contestado)}</em></div>
+        <div><small>No contestado</small><b class="num">${nf(x.no_contestado)}</b><em>${p(x.no_contestado)}</em></div>
+        <div><small>Sin marcar</small><b class="num">${nf(x.no_marcado)}</b><em>${p(x.no_marcado)} pendiente</em></div>
+        <div class="rz-c" title="Contestado ÷ procesado, como EstaQ"><small>Contactabilidad</small><b class="num">${x.contactabilidad == null ? '–' : nf(x.contactabilidad * 100, 1) + '%'}</b></div>
+        ${x.tiempo_hablado ? `<div title="Tiempo hablado promedio según EstaQ"><small>Habla en prom.</small><b class="num">${nf(x.tiempo_hablado)} s</b></div>` : ''}
+      </div>
+      ${si ? `<div class="rz-e bien"><b>Contestaron:</b> ${si}</div>` : ''}
+      ${no ? `<div class="rz-e mal"><b>No contestaron:</b> ${no}</div>` : ''}
+      ${extra}</div>`;
+  }
+  // Una campaña a la vez (EstaQ tiene una sola sesión) y solo las que están marcando; cada una
+  // se vuelve a leer a los ~2 min (el servidor la guarda 2 min).
+  let leyendoResumen = false;
+  async function leerResumenes() {
+    if (leyendoResumen || diaPasado()) return;
+    leyendoResumen = true;
+    try {
+      for (const c of filtradas().filter(c => c.estado === 'En ejecución')) {
+        const z = RZ[c.id];
+        if (z && Date.now() - z.leido < 110000) continue;
+        try {
+          const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${encodeURIComponent(c.id)}/resumen`));
+          if (data.ocupado) break;   // EstaQ en una carga: se sigue en el próximo ciclo
+          RZ[c.id] = { r: data.success ? data.resumen : null, hora: data.hora || '', leido: Date.now(),
+                       error: data.success ? '' : (data.message || 'Error leyendo EstaQ') };
+        } catch (e) { RZ[c.id] = { r: null, hora: '', leido: Date.now(), error: e.message }; }
+        const viejo = lista.querySelector(`.rz[data-rz="${CSS.escape(String(c.id))}"]`);
+        if (viejo) { const t = document.createElement('div'); t.innerHTML = bloqueResumen(c, c.calificacion || {}, R && R.por_campana ? R.por_campana[c.id] : null); viejo.replaceWith(t.firstElementChild || t); }
+      }
+    } finally { leyendoResumen = false; }
+  }
+
   function fila(c) {
     const k = calDe(c), q = c.calificacion || {};
     const colorOp = COLOR_OP[c.operacion] || '#98a2b3';
@@ -466,10 +539,11 @@
     ].filter(Boolean).join('');
     const resultados = res ? `<div class="res">${res}</div>` : '';
     const marc = q.llamadas ? `<div class="chips"><span class="chip num" title="Llamadas hechas ${diaTxt()} (con los reintentos), según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span></div>` : '';
+    const rz = bloqueResumen(c, q, r);
     const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
       return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
-        <div class="sub num">${nf(h)} de ${nf(t)} registros${q.marcados ? ` · ${nf(q.marcados)} marcados ${diaTxt()}` : ''}</div>${marc}${resultados}</div>`; })()
-      : (marc || resultados ? `<div class="avance">${marc}${resultados}</div>` : '<span class="sub">–</span>');
+        <div class="sub num">${nf(h)} de ${nf(t)} registros${q.marcados ? ` · ${nf(q.marcados)} marcados ${diaTxt()}` : ''}</div>${marc}${resultados}${rz}</div>`; })()
+      : (marc || resultados || rz ? `<div class="avance">${marc}${resultados}${rz}</div>` : '<span class="sub">–</span>');
     const ag = agentesDe(c);
     const agTxt = !ag ? '' : diaPasado()
       ? `<div class="ag num" title="Agentes que recibieron llamadas de esta campaña ese día (BigQuery, aproximado)"><i class="fas fa-headset"></i><span><b>${nf(ag.agentes)}</b> ${ag.agentes === 1 ? 'agente' : 'agentes'} en el día</span></div>`
@@ -562,6 +636,7 @@
       llenarSelects(); pintar();
       leerRitmo();
       leerResultados();
+      leerResumenes();
     } catch (err) {
       if (mio !== pedido) return;
       if (silencioso) { showToast(err.message, 'danger'); return; }

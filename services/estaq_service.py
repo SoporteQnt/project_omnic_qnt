@@ -296,6 +296,47 @@ def _entero(texto):
     return int(m.group(0)) if m else None
 
 
+def leer_resumen_marcacion(pagina: str) -> dict:
+    """
+    «Resumen de la marcación» de la ventana Ver Teléfonos de EstaQ (jtortiz 18/11/2026: el En vivo
+    debe mostrar lo mismo que ve la operación en EstaQ). Es el estado ACTUAL de cada registro:
+      total, procesado, contestado, no_contestado, no_marcado (enteros) y contactabilidad
+      (contestado ÷ procesado, fracción 0–1, como la calcula EstaQ);
+      estados: [{estado, total, grupo}] del «Desglose por estado», grupo = contestado |
+      no_contestado | no_marcado según la columna en que EstaQ pone su porcentaje;
+      tiempo_hablado: promedio en segundos (o None).
+    Sin el resumen (campaña sin datos, sesión caída) devuelve {}.
+    """
+    kpis = {}
+    for etiqueta, valor in re.findall(r"<div[^>]*class=['\"]kpi-label['\"][^>]*>([^<]*)</div>\s*"
+                                      r"<div[^>]*class=['\"]kpi-value['\"][^>]*>([^<]*)</div>", pagina, re.I):
+        kpis[_sin_tildes(_texto_plano(etiqueta)).lower()] = _texto_plano(valor)
+    if "total registros" not in kpis:
+        return {}
+    def num(clave):
+        return _entero(kpis.get(clave)) or 0
+    salida = {"total": num("total registros"), "procesado": num("procesado"), "contestado": num("contestado"),
+              "no_contestado": num("no contestado"), "no_marcado": num("no marcado")}
+    # Exacta con los conteos (la página la redondea); sin procesados, la que muestre EstaQ.
+    m = re.search(r"([\d.,]+)\s*%", kpis.get("contactabilidad") or "")
+    salida["contactabilidad"] = (salida["contestado"] / salida["procesado"] if salida["procesado"] else
+                                 float(m.group(1).replace(",", ".")) / 100 if m else None)
+    estados = []
+    tabla = re.search(r"<table[^>]*sortable_example2[^>]*>(.*?)</table>", pagina, re.S | re.I)
+    for fila in re.findall(r"<tr[^>]*>(.*?)(?=<tr|$)", tabla.group(1) if tabla else "", re.S | re.I):
+        celdas = [_texto_plano(c) for c in re.split(r"<td[^>]*>", fila, flags=re.I)[1:]]
+        if len(celdas) < 2 or not celdas[0] or celdas[0].upper() == "TOTAL" or _entero(celdas[1]) is None:
+            continue
+        # Columnas: Estado, Total, Porcentaje, % de lo Marcado, % Contestado, % No Contestado
+        grupo = ("no_marcado" if len(celdas) < 4 or not celdas[3] else
+                 "contestado" if len(celdas) > 4 and celdas[4] else "no_contestado")
+        estados.append({"estado": celdas[0], "total": _entero(celdas[1]), "grupo": grupo})
+    salida["estados"] = estados
+    m = re.search(r"Tiempo Hablado Promedio\s*([\d.,]+)", _texto_plano(pagina))
+    salida["tiempo_hablado"] = float(m.group(1).replace(",", ".")) if m else None
+    return salida
+
+
 def _href(fragmento: str, patron: str):
     """Enlace (sin escapar) del fragmento que contiene `patron`, o None."""
     m = re.search(r"href=['\"]([^'\"]*%s[^'\"]*)['\"]" % patron, fragmento or "")
@@ -630,6 +671,14 @@ class EstaqClient:
                              timeout=60)
         m = re.search(r"Total registros\s*(\d[\d.,]*)", _texto_plano(r.text))
         return int(re.sub(r"\D", "", m.group(1))) if m else None
+
+    def resumen_marcacion(self, campana_id: str) -> dict:
+        """«Resumen de la marcación» de la ventana Ver Teléfonos (solo lectura, en vivo): ver
+        leer_resumen_marcacion. Una página corta: no trae los registros."""
+        self._asegurar_login()
+        r = self.session.get(self._url(f"Campanna_Telefonos_Modal.php?Modal=1&Campanna={campana_id}&Registro=1"
+                                       "&perPage=1&page=1"), timeout=60)
+        return leer_resumen_marcacion(decodificar_pagina(r.content))
 
     def registros_campana(self, campana_id: str, por_pagina: int = 1000) -> list:
         """
