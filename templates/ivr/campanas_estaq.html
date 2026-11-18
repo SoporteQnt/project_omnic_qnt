@@ -180,6 +180,8 @@
   .eq .lin-vue { display: flex; align-items: flex-start; gap: 8px; }
   .eq .vue { display: grid; justify-items: center; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
   .eq .vue b { font-size: var(--fs-2xl); font-weight: 800; line-height: 1; color: var(--text); }
+  .eq .vue b span { font-size: var(--fs-md); color: var(--text-3); font-weight: 700; }
+  .eq .vue em { font-style: normal; font-size: 10.5px; color: var(--text-3); }
   .eq .vue small { font-size: 11px; color: var(--text-3); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: .04em; }
   .eq .avance .barra { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; flex: 1; min-width: 90px; }
   .eq .avance .barra > div { height: 100%; border-radius: var(--r-pill); background: var(--primary-500); }
@@ -477,11 +479,13 @@
     if (!partes.length && c.estado !== 'En ejecución') return '';
     return `<div class="rz" data-rz="${esc(c.id)}">${partes.join('')}</div>`;
   }
-  // Vueltas: llamadas ÷ registros marcados del día (BigQuery, ~30 min de retraso), al lado de las líneas.
-  function celdaVueltas(q) {
-    if (!q.llamadas || !q.marcados) return '';
-    return `<div class="vue" title="Cuántas veces, en promedio, se ha llamado a cada registro marcado ${diaTxt()} (llamadas ÷ registros marcados, BigQuery ~30 min de retraso)">
-      <b class="num">${nf(q.llamadas / q.marcados, 1)}</b><small>vueltas</small></div>`;
+  // Vueltas: las del listado de EstaQ, en vivo (columna de reintentos «1 / 4 Hechas · 3 restan»).
+  function celdaVueltas(c) {
+    const v = c.reintentos;
+    if (!v || !v[1]) return '';
+    const restan = Math.max(0, v[1] - v[0]);
+    return `<div class="vue" title="Pasadas por la base según EstaQ: ${nf(v[0])} hechas de ${nf(v[1])}${restan ? `, ${nf(restan)} por hacer` : ''}">
+      <b class="num">${nf(v[0])}<span>/${nf(v[1])}</span></b><small>vueltas</small>${restan ? `<em>${nf(restan)} ${restan === 1 ? 'resta' : 'restan'}</em>` : '<em>completas</em>'}</div>`;
   }
   // Una campaña a la vez (EstaQ tiene una sola sesión) y solo las que están marcando; cada una
   // se vuelve a leer a los ~2 min (el servidor la guarda 2 min).
@@ -546,7 +550,7 @@
           ${q.grupo ? `<span class="chip" style="--c:var(--text-3)">${esc(q.grupo)}</span>` : ''}
           ${c.aplicativo ? '<span class="chip" style="--c:var(--primary-600)"><i class="fas fa-bolt"></i>Aplicativo</span>' : ''}</div></td>
       ${celdaCalificacion(c)}
-      <td class="col-lin"><div class="lin-vue">${celdaVueltas(q)}<div class="lin ${c.lineas ? '' : 'cero'}"><div class="n"><b class="num">${nf(c.lineas)}</b><small>${c.lineas === 1 ? 'línea' : 'líneas'}</small></div>
+      <td class="col-lin"><div class="lin-vue">${celdaVueltas(c)}<div class="lin ${c.lineas ? '' : 'cero'}"><div class="n"><b class="num">${nf(c.lineas)}</b><small>${c.lineas === 1 ? 'línea' : 'líneas'}</small></div>
         ${!diaPasado() && (c.acciones.subir || c.acciones.bajar) ? `<div class="stepper">
           <button type="button" data-a="bajar" title="Bajar la cantidad indicada" ${c.acciones.bajar ? '' : 'disabled'}><i class="fas fa-minus"></i></button>
           <input type="number" min="1" max="${D.max_lineas_clic || 50}" value="1" class="cant num" title="Cuántas líneas subir o bajar">
