@@ -12266,67 +12266,98 @@ def gastos_ivr_leer():
 # -> formulario de campaña -> creación en EstaQ -> cargue de registros
 # -> historial (ivr_cargues) -> positivos desde Campanas_Marcador (ivr_positivos.py).
 
-def _ivr_ya_cargados_hoy():
-    """Contactos y teléfonos ya cargados hoy al IVR (historial ivr_cargues)."""
+def _ivr_ya_cargados_hoy(alcance="general"):
+    """
+    Contactos y teléfonos ya cargados hoy al IVR (historial ivr_cargues). Con un alcance
+    (ivr_validacion.alcance_duplicados) solo los de esas campañas: Predictivo, IVR o unas IDs.
+    """
     from database import IvrCargue, IvrCargueRegistro
+    from ivr_validacion import cargue_en_alcance
     inicio_dia = datetime.now(COLOMBIA_TZ).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
-    filas = (db.session.query(IvrCargueRegistro.contacto_id, IvrCargueRegistro.telefono)
+    filas = (db.session.query(IvrCargueRegistro.contacto_id, IvrCargueRegistro.telefono,
+                              IvrCargue.tipo_marcado, IvrCargue.campana_id)
              .join(IvrCargue, IvrCargue.id == IvrCargueRegistro.cargue_id)
              .filter(IvrCargue.fecha >= inicio_dia, IvrCargue.estado == "cargado")
              .all())
+    filas = [(c, t) for c, t, tipo, campana in filas if cargue_en_alcance(alcance, tipo, campana)]
     return {"contactos": {c for c, _ in filas if c}, "telefonos": {t for _, t in filas if t}}
 
 
-def _ivr_en_marcador_hoy():
+def _ivr_en_marcador_hoy(alcance="general"):
     """
     Contactos (Info1) y teléfonos (Telefono1) que ya están hoy en alguna campaña del
-    marcador (SalesForce.Campanas_Marcador, de cualquier usuario, no solo de la app).
+    marcador (SalesForce.Campanas_Marcador, de cualquier usuario, no solo de la app);
+    con un alcance, solo en las campañas Predictivo, IVR o con esas IDs.
     BigQuery va ~30 min atrasado: lo más reciente lo cubre el historial ivr_cargues.
     Si no se puede leer, el cargue se cancela (no se cargan duplicados a ciegas).
     """
-    sql = """
+    from google.cloud import bigquery
+    from ivr_validacion import filtro_marcador_alcance
+    condicion, parametros = filtro_marcador_alcance(alcance)
+    sql = f"""
         SELECT DISTINCT NULLIF(TRIM(Info1), '') AS contacto,
                RIGHT(REGEXP_REPLACE(IFNULL(Telefono1, ''), r'\\D', ''), 10) AS telefono
         FROM `capable-arbor-209819.SalesForce.Campanas_Marcador`
-        WHERE Fecha = CURRENT_DATE('America/Bogota')
+        WHERE Fecha = CURRENT_DATE('America/Bogota') {condicion}
     """
+    config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ArrayQueryParameter(nombre, "STRING", valores) for nombre, valores in parametros.items()])
     try:
-        filas = list(bq_client.query(sql).result())
+        filas = list(bq_client.query(sql, job_config=config).result())
     except Exception as exc:
         raise RuntimeError(f"No se pudo leer Campanas_Marcador para quitar los duplicados del marcador: {exc}")
     return {"contactos": {f["contacto"] for f in filas if f["contacto"]},
             "telefonos": {f["telefono"] for f in filas if f["telefono"] and len(f["telefono"]) == 10}}
 
 
-def validar_consulta_ivr(query, excluir_ya_cargados=True):
+def _ivr_alcance_formulario(data, excluir=True):
+    """
+    Contra qué campañas se quitan los ya cargados hoy, del formulario (alcance_duplicados +
+    campanas_duplicados con las IDs). Lanza ValueError si no sirve; si no se excluye nada,
+    uno que no sirve queda en general (no estorba).
+    """
+    from ivr_validacion import ALCANCE_GENERAL, alcance_duplicados
+    try:
+        return alcance_duplicados(data.get("alcance_duplicados"), data.get("campanas_duplicados"))
+    except ValueError:
+        if excluir:
+            raise
+        return ALCANCE_GENERAL
+
+
+def validar_consulta_ivr(query, excluir_ya_cargados=True, alcance="general"):
     """
     Corre la consulta y la filtra para el IVR: lista negra de tutelas (si no
     carga, lanza ErrorTutelas y el cargue se cancela), teléfonos de menos de 10
-    dígitos, duplicados en la consulta y, si aplica, ya cargados hoy al IVR o ya en el marcador.
+    dígitos, duplicados en la consulta y, si aplica, ya cargados hoy al IVR o ya en el marcador
+    (en todas las campañas de hoy o solo en las del alcance).
     """
     rows = fetch_data_from_bigquery(query)
     if not rows:
         raise ValueError("La consulta no retornó registros.")
-    return validar_registros_ivr(rows, excluir_ya_cargados)
+    return validar_registros_ivr(rows, excluir_ya_cargados, alcance)
 
 
-def validar_registros_ivr(rows, excluir_ya_cargados=True):
+def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general"):
     """Filtros del IVR sobre una base ya leída (consulta o Excel); ver validar_consulta_ivr."""
-    from ivr_validacion import filtrar_registros_ivr
+    from ivr_validacion import filtrar_registros_ivr, texto_alcance
     blacklist = get_blacklist_phones()
     ya_cargados = None
     if excluir_ya_cargados:
         # Lo cargado hoy desde la app (al instante) + lo que ya está en el marcador (todo usuario)
-        ya_cargados = _ivr_ya_cargados_hoy()
-        marcador = _ivr_en_marcador_hoy()
+        ya_cargados = _ivr_ya_cargados_hoy(alcance)
+        marcador = _ivr_en_marcador_hoy(alcance)
         ya_cargados["contactos"] |= marcador["contactos"]
         ya_cargados["telefonos"] |= marcador["telefonos"]
     resultado = filtrar_registros_ivr(rows, blacklist, ya_cargados, excluir_ya_cargados)
     resultado["duplicados"] = resultado["duplicados_consulta"] + resultado["ya_cargados_hoy"]
+    resultado["alcance_texto"] = texto_alcance(alcance) if excluir_ya_cargados else ""
     logger.info(
         f"📊 Validación IVR: total={resultado['total_consulta']} | inválidos={resultado['invalidos']} | "
         f"lista_negra={resultado['lista_negra']} | dup_consulta={resultado['duplicados_consulta']} | "
-        f"ya_cargados_hoy={resultado['ya_cargados_hoy']} | a_enviar={resultado['a_enviar']}"
+        f"ya_cargados_hoy={resultado['ya_cargados_hoy']}"
+        + (f" (en {resultado['alcance_texto']})" if excluir_ya_cargados else "")
+        + f" | a_enviar={resultado['a_enviar']}"
     )
     return resultado
 
@@ -12677,6 +12708,10 @@ def ivr_validar():
     data = request.form if archivo or request.form else (request.get_json(silent=True) or {})
     query = (data.get("query") or "").strip().rstrip(";")
     excluir = str(data.get("excluir_duplicados", True)).lower() not in ("false", "0")
+    try:
+        alcance = _ivr_alcance_formulario(data, excluir)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     if not archivo:
         if not query:
             return jsonify({"success": False, "message": "Sube un Excel o escribe una consulta SQL."}), 400
@@ -12688,9 +12723,10 @@ def ivr_validar():
 
     try:
         if archivo:
-            v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir)
+            v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir,
+                                      alcance=alcance)
         else:
-            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance)
         rows = v["rows"]
         muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()
                    if k != COLUMNA_OPERACION_ARCHIVO}
@@ -12716,6 +12752,7 @@ def ivr_validar():
             "duplicados": v["duplicados"],
             "duplicados_consulta": v["duplicados_consulta"],
             "ya_cargados_hoy": v["ya_cargados_hoy"],
+            "alcance_texto": v["alcance_texto"],
             "lista_negra": v["lista_negra"],
             "a_enviar": v["a_enviar"],
             "telefono_col": v["telefono_col"],
@@ -12813,6 +12850,10 @@ def ivr_cargar():
     archivo = _ivr_archivo_base()
     query = (form.get("query") or "").strip().rstrip(";")
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
+    try:
+        alcance = _ivr_alcance_formulario(form, excluir)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     campana_existente = re.sub(r"\D", "", form.get("campana_existente") or "")
     solo_crear = form.get("solo_crear", "false").lower() == "true"
     # Reemplazar: a una campaña existente se le borra la base antes de cargar la nueva.
@@ -12867,10 +12908,10 @@ def ivr_cargar():
     try:
         # 1. Base (Excel o consulta) + validación propia del IVR
         if archivo:
-            v = validar_registros_ivr(leer_bases_archivos(archivo), excluir_ya_cargados=excluir)
+            v = validar_registros_ivr(leer_bases_archivos(archivo), excluir_ya_cargados=excluir, alcance=alcance)
             query = "Excel: " + ", ".join(n for n, _ in archivo)  # el historial guarda de dónde salió la base
         else:
-            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance)
         registros = v["registros"]
         if not registros:
             return jsonify({"success": False, "message": "No quedan registros para cargar tras la validación."}), 400
@@ -13047,6 +13088,10 @@ def ivr_cargar_por_operacion():
     archivo = _ivr_archivo_base()
     query = (form.get("query") or "").strip().rstrip(";")
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
+    try:
+        alcance = _ivr_alcance_formulario(form, excluir)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     tipo_marcado = form.get("tipo_marcado") or ""
     usuario = registro_logs.usuario_sesion() or (form.get("usuario") or "").strip()
     tipo = TIPOS_MARCADO.get(tipo_marcado)
@@ -13084,10 +13129,11 @@ def ivr_cargar_por_operacion():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
     try:
         if archivo:
-            v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir)
+            v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir,
+                                      alcance=alcance)
             query = "Excel: " + ", ".join(n for n, _ in archivo)
         else:
-            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir)
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance)
         grupos = [g for g in separar_por_operacion(v["registros"], _im.operacion) if skills.get(g["clave"])]
         if not grupos:
             return jsonify({"success": False, "message": "Ninguna operación con skill tiene registros para cargar."}), 400
@@ -13637,7 +13683,8 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             if not _ivr_init_bq():
                 raise RuntimeError("No se pudo inicializar BigQuery.")
             try:
-                v = validar_consulta_ivr(prog.consulta_sql, excluir_ya_cargados=prog.excluir_duplicados)
+                v = validar_consulta_ivr(prog.consulta_sql, excluir_ya_cargados=prog.excluir_duplicados,
+                                         alcance=prog.alcance_duplicados or "general")
             except ValueError as exc:  # sin registros, sin columna de teléfono...
                 if vuelta and str(exc).startswith("La consulta no retornó registros"):
                     raise SinClientesNuevos(f"Vuelta {vuelta}: la consulta no trae registros.")
@@ -13860,6 +13907,11 @@ def ivr_programar():
         return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
     if not mapeo.get("Telefono 1"):
         return jsonify({"success": False, "message": "Asigna la columna de Telefono 1."}), 400
+    excluir = form.get("excluir_duplicados", "true").lower() == "true"
+    try:
+        alcance = _ivr_alcance_formulario(form, excluir)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     cuando, motivo = _ivr_cuando_programacion(form, ahora)
     if motivo:
         return jsonify({"success": False, "message": motivo}), 400
@@ -13897,7 +13949,8 @@ def ivr_programar():
         tipo_marcado=tipo_marcado,
         consulta_sql=query,
         mapeo=json.dumps(mapeo, ensure_ascii=False),
-        excluir_duplicados=(form.get("excluir_duplicados", "true").lower() == "true"),
+        excluir_duplicados=excluir,
+        alcance_duplicados=alcance,
         usuario=registro_logs.usuario_sesion() or (form.get("usuario") or "").strip() or None,
         **cuando,
     )
@@ -14133,6 +14186,7 @@ def ivr_programacion_detalle(prog_id):
         "campos": campos,
         "audios": audios,
         "excluir_duplicados": bool(prog.excluir_duplicados),
+        "alcance_duplicados": prog.alcance_duplicados or "general",
         "reintentable": _ivr_reintentable(prog, datetime.now(COLOMBIA_TZ).replace(tzinfo=None)),
         "motivo_no_iniciar": _ivr_motivo_no_iniciar(prog, datetime.now(COLOMBIA_TZ).replace(tzinfo=None)) or "",
     }})
@@ -14182,6 +14236,13 @@ def ivr_programacion_editar(prog_id):
         return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
     if not mapeo.get("Telefono 1"):
         return jsonify({"success": False, "message": "Asigna la columna de Telefono 1."}), 400
+    excluir = form.get("excluir_duplicados", "true").lower() == "true"
+    try:
+        # Un formulario sin el campo nuevo (página abierta antes del cambio) deja el alcance guardado.
+        alcance = (_ivr_alcance_formulario(form, excluir) if "alcance_duplicados" in form
+                   else prog.alcance_duplicados or "general")
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     cuando, motivo = _ivr_cuando_programacion(form, ahora, prog)
     if motivo:
@@ -14227,7 +14288,8 @@ def ivr_programacion_editar(prog_id):
     prog.tipo_marcado = tipo_marcado
     prog.consulta_sql = query
     prog.mapeo = json.dumps(mapeo, ensure_ascii=False)
-    prog.excluir_duplicados = form.get("excluir_duplicados", "true").lower() == "true"
+    prog.excluir_duplicados = excluir
+    prog.alcance_duplicados = alcance
     # Descripción para el correo: la del formulario; si no la trae, sigue la guardada.
     descripcion = (_ivr_descripcion_correo(form) if "descripcion_correo" in form
                    else {k: v for k, v in guardados.items() if k == "_descripcion_correo"})

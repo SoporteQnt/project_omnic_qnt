@@ -18,6 +18,11 @@
   .ivr-map { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(220px, 100%),1fr)); gap:10px; }
   .ivr-map label { font-size:.8rem; margin-bottom:2px; }
   .ivr-disabled { opacity:.5; pointer-events:none; }
+  .ivr-alcance { display:flex; flex-direction:column; gap:4px; margin:0 0 12px; }
+  .ivr-alcance label { font-size:.85rem; margin:0; }
+  .ivr-alcance-fila { display:flex; flex-wrap:wrap; gap:8px; }
+  .ivr-alcance select { flex:0 1 340px; min-width:0; }
+  .ivr-alcance input { flex:0 1 260px; min-width:0; }
   .ivr-muestra { font-size:.75rem; color:var(--text-3); }
   .ivr-ops { width:100%; font-size:.85rem; border-collapse:collapse; }
   .ivr-ops th { font-size:.72rem; text-transform:uppercase; letter-spacing:.03em; color:var(--text-3); text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); }
@@ -228,9 +233,23 @@
               </label>
               <div class="vk-switch-label">
                 <span class="vk-switch-title">Excluir ya cargados hoy</span>
-                <span class="vk-switch-hint">Clientes y teléfonos que ya están hoy en el marcador (Campanas_Marcador) o en los cargues de la app</span>
+                <span class="vk-switch-hint">Clientes y teléfonos que ya están hoy en el marcador (Campanas_Marcador) o en los cargues de la app; abajo eliges en qué campañas</span>
               </div>
             </div>
+          </div>
+          <div class="ivr-alcance" id="boxAlcanceDup">
+            <label for="alcanceDup">Quitar los que ya están hoy en</label>
+            <div class="ivr-alcance-fila">
+              <select id="alcanceDup" class="form-control form-control-sm">
+                <option value="general">Todas las campañas (general)</option>
+                <option value="predictivo">Solo campañas Predictivo</option>
+                <option value="ivr">Solo campañas IVR (Audio, doble y triple vía)</option>
+                <option value="campanas">Solo estas campañas…</option>
+              </select>
+              <input type="text" id="campanasDup" class="form-control form-control-sm" inputmode="numeric"
+                     placeholder="ID de EstaQ: 178669, 178670" aria-label="IDs de EstaQ de las campañas" style="display:none;">
+            </div>
+            <div class="sms-help"><span id="ayudaAlcanceDup"></span></div>
           </div>
         </div>
 
@@ -659,6 +678,8 @@
     document.getElementById('statValidos').textContent = fmt(d.validos);
     document.getElementById('statInvalidos').textContent = fmt(d.invalidos);
     document.getElementById('statDuplicados').textContent = fmt(d.duplicados);
+    document.getElementById('statDuplicados').title = d.alcance_texto
+      ? `${fmt(d.duplicados_consulta)} repetidos en la base · ${fmt(d.ya_cargados_hoy)} ya están en ${d.alcance_texto}` : '';
     document.getElementById('statBlacklist').textContent = fmt(d.lista_negra);
     document.getElementById('statAEnviar').textContent = fmt(d.a_enviar);
   }
@@ -915,7 +936,7 @@
       const fd = new FormData();
       if (origenExcel()) agregarArchivos(fd);
       else fd.append('query', queryEl.value.trim());
-      fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
+      if (!agregarAlcance(fd)) { setStatus('err', 'Faltan las campañas'); return; }
       // Audio con voz y variables: la validación cuenta cuántos mensajes (campañas) salen.
       const voces = vocesActivas();
       if (vocesConVariables(voces)) fd.append('voces', JSON.stringify(voces));
@@ -958,7 +979,48 @@
     }
   }
   document.getElementById('btnValidate').addEventListener('click', validar);
-  switchDup.addEventListener('change', () => { if (validado) validar(); });
+
+  // Contra qué campañas de hoy se quitan los ya cargados (ivr_validacion.alcance_duplicados).
+  // Para pasar a un Predictivo los positivos de un audio: «Solo campañas Predictivo», si no
+  // se quitan todos (ya están hoy en el audio).
+  const alcanceDup = document.getElementById('alcanceDup');
+  const campanasDup = document.getElementById('campanasDup');
+  const AYUDA_ALCANCE = {
+    general: 'Quita a quien ya esté hoy en cualquier campaña del marcador o en un cargue de la app.',
+    predictivo: 'Solo quita a quien ya esté hoy en un Predictivo. Sirve para pasar a un Predictivo los positivos de un audio: los que están en el audio sí se cargan.',
+    ivr: 'Solo quita a quien ya esté hoy en una campaña IVR (Audio, doble o triple vía); los que están en un Predictivo sí se cargan.',
+    campanas: 'Solo quita a quien ya esté hoy en esas campañas (ID de EstaQ, separadas por coma). Pon la campaña a la que vas a cargar.',
+  };
+  function aplicarAlcance() {
+    document.getElementById('boxAlcanceDup').style.display = switchDup.checked ? '' : 'none';
+    campanasDup.style.display = alcanceDup.value === 'campanas' ? '' : 'none';
+    document.getElementById('ayudaAlcanceDup').textContent = AYUDA_ALCANCE[alcanceDup.value] || '';
+  }
+  // Agrega «Excluir ya cargados hoy» y su alcance al formulario; false si faltan las IDs (ya avisó).
+  function agregarAlcance(fd) {
+    fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
+    fd.append('alcance_duplicados', alcanceDup.value);
+    fd.append('campanas_duplicados', campanasDup.value.trim());
+    if (switchDup.checked && alcanceDup.value === 'campanas' && !/\d/.test(campanasDup.value)) {
+      showToast('Escribe el ID de EstaQ de las campañas en las que quieres quitar los ya cargados hoy', 'warning');
+      campanasDup.focus();
+      return false;
+    }
+    return true;
+  }
+  function revalidarAlcance() {
+    if (!validado && !consultaSinFilas) return;
+    if (switchDup.checked && alcanceDup.value === 'campanas' && !/\d/.test(campanasDup.value)) return;
+    validar();
+  }
+  switchDup.addEventListener('change', () => { aplicarAlcance(); revalidarAlcance(); });
+  alcanceDup.addEventListener('change', () => {
+    aplicarAlcance();
+    if (alcanceDup.value === 'campanas' && !/\d/.test(campanasDup.value)) campanasDup.focus();
+    revalidarAlcance();
+  });
+  campanasDup.addEventListener('change', revalidarAlcance);
+  aplicarAlcance();
 
   // Campaña nueva (los registros son opcionales) / campaña existente (los registros son obligatorios)
   const AYUDA_MODO = {
@@ -1061,6 +1123,8 @@
       nombreInput.value = pt.sin_prefijo ? pt.nombre : `${PREFIJOS[plan.tipo_marcado]} ${pt.nombre}`;
       nombreInput.dispatchEvent(new Event('input'));
       switchDup.checked = plan.excluir_ya_cargados;
+      alcanceDup.value = 'general';   // el plan del Ciclo es contra todas las campañas de hoy
+      aplicarAlcance();
       archivos.splice(0, archivos.length, { file: archivo, op: plan.operacion });
       pintarArchivos();
       invalidar();
@@ -1097,7 +1161,7 @@
       // Programar siempre es con consulta (vuelve a correrla a esa hora).
       if (!programar && origenExcel()) agregarArchivos(fd);
       else fd.append('query', queryEl.value.trim());
-      fd.append('excluir_duplicados', switchDup.checked ? 'true' : 'false');
+      if (!agregarAlcance(fd)) return null;
       const mapeo = {};
       document.querySelectorAll('#mapeo select').forEach(sel => { if (sel.value) mapeo[sel.dataset.destino] = sel.value; });
       if (!mapeo['Telefono 1']) { showToast('Asigna la columna de Telefono 1', 'warning'); return null; }

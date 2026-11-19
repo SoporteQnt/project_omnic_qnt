@@ -160,6 +160,7 @@ def _ensure_programacion_ivr_columns():
         "ejecuciones": "ALTER TABLE programaciones_ivr ADD COLUMN ejecuciones INTEGER DEFAULT 0",
         "ultima_ejecucion": "ALTER TABLE programaciones_ivr ADD COLUMN ultima_ejecucion DATETIME",
         "ultimo_resultado": "ALTER TABLE programaciones_ivr ADD COLUMN ultimo_resultado VARCHAR(20)",
+        "alcance_duplicados": "ALTER TABLE programaciones_ivr ADD COLUMN alcance_duplicados VARCHAR(300) DEFAULT 'general'",
         **_migraciones_intervalo("programaciones_ivr"),
     }
     for column, ddl in migrations.items():
@@ -834,6 +835,9 @@ class ProgramacionIvr(_ColumnasIntervalo, db.Model):
     campos = db.Column(db.Text, nullable=False, default='{}')  # JSON: campos EstaQ + "_audios" (rutas .wav)
     mapeo = db.Column(db.Text, nullable=False, default='{}')   # JSON: destino EstaQ -> columna
     excluir_duplicados = db.Column(db.Boolean, default=True)
+    # Contra qué campañas de hoy se quitan los ya cargados (ivr_validacion.alcance_duplicados):
+    # general / predictivo / ivr / campanas:178669,178670
+    alcance_duplicados = db.Column(db.String(300), default='general')
     fecha_programada = db.Column(db.DateTime, nullable=False)  # naive, hora Colombia (en recurrente, la próxima)
     estado = db.Column(db.String(20), default='pendiente')
     # pendiente / ejecutando / completado / fallido / cancelado / bloqueado_copia /
