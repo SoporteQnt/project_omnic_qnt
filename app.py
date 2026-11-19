@@ -15363,6 +15363,11 @@ def _ivr_operacion_por_nombre(c):
                         ("MANT", "MANTENIMIENTO"), ("RECAUDO", "RECAUDO"), ("MORACERO", "OTROS")):
         if palabra in texto:
             return op
+    # "LOCALIZACION SATELITE 3" o la cola "SATÉLITES GENERAL" sin llamadas aún en BigQuery
+    # quedaban en SIN DATOS y no salían en la pestaña Satélites (jtortiz 19/11/2026).
+    import unicodedata
+    if "SATELITE" in unicodedata.normalize("NFD", texto).encode("ascii", "ignore").decode():
+        return "SATELITES"
     for operador in _im.SATELITES:
         if operador.replace("_", " ") in texto.replace("_", " ") or operador.replace("_", "") in texto.replace(" ", ""):
             return "SATELITES"

@@ -249,7 +249,7 @@
         <span class="mostrando" id="mostrando" aria-live="polite"></span>
       </div>
       <div class="grupo-f">
-        <div class="campo buscar"><label for="texto">Campaña</label><i class="fas fa-search"></i><input type="search" id="texto" placeholder="Nombre o ID"></div>
+        <div class="campo buscar"><label for="texto">Campaña</label><i class="fas fa-search"></i><input type="search" id="texto" placeholder="Nombre, ID o quién la creó"></div>
         <div class="campo"><label for="fTipo">Tipo de campaña</label><select id="fTipo"><option value="">Todos</option></select></div>
         <div class="campo"><label for="fCal">Calificación</label><select id="fCal"></select></div>
         <div class="campo"><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
@@ -349,10 +349,14 @@
   // Sin logueos de asesores y, salvo que se pidan, sin las campañas sin llamadas del día en BigQuery.
   const sinDatos = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && calDe(c) === 'Sin datos');
   const visibles = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && (verSinDatos || diaFuturo() || calDe(c) !== 'Sin datos'));
+  // Buscador libre: cada palabra escrita debe aparecer en el nombre, el ID o quien la creó (sin importar tildes ni mayúsculas).
+  const normaliza = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
   function filtradas() {
-    const creador = el('creador').value, tipo = el('fTipo').value, q = el('texto').value.trim().toUpperCase();
+    const creador = el('creador').value, tipo = el('fTipo').value;
+    const palabras = normaliza(el('texto').value).split(/\s+/).filter(Boolean);
     return visibles().filter(c => (!opSel || c.operacion === opSel) && (!calSel || calDe(c) === calSel) && (!tipo || c.tipo === tipo)
-      && (!creador || c.creador === creador) && (!q || c.nombre.toUpperCase().includes(q) || c.id.includes(q)));
+      && (!creador || c.creador === creador)
+      && (!palabras.length || palabras.every(p => normaliza(`${c.nombre} ${c.id} ${c.creador}`).includes(p))));
   }
 
   function pintarOps() {
