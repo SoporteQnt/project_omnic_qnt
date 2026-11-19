@@ -61,8 +61,10 @@ COLUMNAS_MARCADOR = [("Info1", "Contacto__c"), ("Telefono1", "Teléfono 1"), ("T
 
 # Código en el nombre de la campaña → operación (al cargar todavía no hay datos del marcador).
 CODIGOS_OPERACION = [
-    (r"\bDIG(ITAL)?\b", "DIGITAL"), (r"\bRBK\b", "RBK"), (r"\bREC(AUDO)?\b", "RECAUDO"),
-    (r"\bJUD(ICIAL|IRICO)?\b|\bJURIDICO\b", "JURIDICO"), (r"\bMAN(TO|TENIMIENTO)?\b", "MANTENIMIENTO"),
+    # JUD va antes que REC: "SIN CONTACT REC JUD ..." es de JURIDICO, no de RECAUDO (jtortiz 19/11/2026).
+    (r"\bDIG(ITAL)?\b", "DIGITAL"), (r"\bRBK\b", "RBK"),
+    (r"\bJUD(ICIAL|IRICO)?\b|\bJURIDICO\b", "JURIDICO"), (r"\bREC(AUDO)?\b", "RECAUDO"),
+    (r"\bMAN(TO|TENIMIENTO)?\b", "MANTENIMIENTO"),
     (r"\bSAT[EÉ]LITES?\b|\bAVALOGIC\b|\bVICBRA\b|\bALVIA ?TECH\b|\bCYC\b|\bQNT[ _]?COBRO[ _]?2\b",
      "SATELITES"),
 ]
@@ -358,7 +360,7 @@ def _campana_estaq(e: dict, motivo: str, total: int) -> dict:
 
 
 def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros, solo: str = None,
-            al_leer=None, describir=None) -> dict:
+            al_leer=None, describir=None, enviar: bool = False) -> dict:
     """
     Una revisión (cada minuto, a toda hora y todos los días): del listado de EstaQ de ayer y hoy
     (campanas_detalle), avisa las campañas de Analítica que aún no se avisaron, con su base
@@ -368,6 +370,9 @@ def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros
     al_leer(campaña del listado, filas) = se llama con la base leída (el Ciclo de clientes la usa
     para saber qué tarea se cargó); si falla, el aviso sigue.
     describir(campaña del listado, filas) = descripción de su tarea del Ciclo para el correo, o None.
+    enviar = False (por defecto, jtortiz 19/11/2026): el correo "Directo en EstaQ" ya NO sale;
+    solo se llama al_leer (Ciclo) y se anota como revisada. Programación → resumen por líder;
+    Ciclo / pantalla → aviso_omnic.
     """
     cfg = leer_config(config)
     dia = ahora.date()
@@ -401,6 +406,9 @@ def revisar(client, config: dict, ahora: datetime, listado: list, leer_registros
                     al_leer(e, filas)
                 except Exception as exc:
                     hecho["errores"].append(f"{e.get('nombre')} ({cid}): Ciclo: {exc}")
+            if not enviar:
+                marcar(dia, {cid: f"{ahora:%H:%M} EstaQ ({len(filas)} clientes) · sin correo"})
+                continue
             c = _campana_estaq(e, motivo, total)
             if describir:
                 try:
