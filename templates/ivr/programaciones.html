@@ -66,6 +66,9 @@
   .ep-sql { font-family: var(--font-mono); font-size: .82rem; min-height: 140px; resize: vertical; }
   .ep-barra { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-top: 8px; }
   .ep-barra label { font-weight: normal; margin: 0; font-size: var(--fs-sm); color: var(--text); }
+  .ep-alcance { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 320px; min-width: 0; }
+  .ep-alcance select { flex: 0 1 300px; min-width: 0; }
+  .ep-alcance input { flex: 0 1 220px; min-width: 0; }
   .ep-prueba { font-size: var(--fs-sm); margin-top: 8px; color: var(--text-2); }
   .ep-prueba.ok { color: var(--success-fg); }
   .ep-prueba.err { color: var(--danger-fg); }
@@ -192,7 +195,18 @@
         <div class="ep-barra">
           <button type="button" class="btn btn-outline-secondary btn-sm" id="epProbar"><i class="fas fa-check-circle"></i> Probar consulta</button>
           <label><input type="checkbox" id="epExcluir"> Excluir ya cargados hoy</label>
+          <span class="ep-alcance" id="epAlcanceBox">
+            <select id="epAlcance" class="form-control form-control-sm" aria-label="Quitar los que ya están hoy en">
+              <option value="general">en todas las campañas (general)</option>
+              <option value="predictivo">solo en campañas Predictivo</option>
+              <option value="ivr">solo en campañas IVR (Audio, doble y triple vía)</option>
+              <option value="campanas">solo en estas campañas…</option>
+            </select>
+            <input type="text" id="epCampanasDup" class="form-control form-control-sm" inputmode="numeric"
+                   placeholder="ID de EstaQ: 178669, 178670" aria-label="IDs de EstaQ de las campañas">
+          </span>
         </div>
+        <div class="ep-ayuda" id="epAyudaAlcance"></div>
         <div class="ep-prueba" id="epPrueba" aria-live="polite"></div>
         <div class="ep-titulo" style="margin-top:12px;">Columnas para EstaQ</div>
         <div class="ep-map" id="epMapeo">
@@ -600,17 +614,51 @@
   $('epQuery').addEventListener('input', () => {
     if (columnasPrueba) { $('epPrueba').className = 'ep-prueba'; $('epPrueba').textContent = 'Cambió la consulta: pruébala otra vez.'; }
   });
+  // Contra qué campañas de hoy se quitan los ya cargados (ivr_validacion.alcance_duplicados).
+  const AYUDA_ALCANCE = {
+    general: 'Quita a quien ya esté hoy en cualquier campaña del marcador o en un cargue de la app.',
+    predictivo: 'Solo quita a quien ya esté hoy en un Predictivo: para pasar a un Predictivo los positivos de un audio (los del audio sí se cargan).',
+    ivr: 'Solo quita a quien ya esté hoy en una campaña IVR (Audio, doble o triple vía).',
+    campanas: 'Solo quita a quien ya esté hoy en esas campañas (ID de EstaQ, separadas por coma).',
+  };
+  function partesAlcance(alcance) {
+    const [modo, ids] = String(alcance || 'general').split(':');
+    return AYUDA_ALCANCE[modo] ? { modo, ids: ids || '' } : { modo: 'general', ids: '' };
+  }
+  function aplicarAlcance() {
+    const excluir = $('epExcluir').checked, modo = $('epAlcance').value;
+    $('epAlcanceBox').style.display = excluir ? '' : 'none';
+    $('epCampanasDup').style.display = modo === 'campanas' ? '' : 'none';
+    $('epAyudaAlcance').textContent = excluir ? AYUDA_ALCANCE[modo] : '';
+  }
+  $('epExcluir').addEventListener('change', aplicarAlcance);
+  $('epAlcance').addEventListener('change', () => {
+    aplicarAlcance();
+    if ($('epAlcance').value === 'campanas' && !/\d/.test($('epCampanasDup').value)) $('epCampanasDup').focus();
+  });
+  // Agrega «Excluir ya cargados hoy» y su alcance; false si faltan las IDs (ya avisó).
+  function agregarAlcance(fd) {
+    fd.append('excluir_duplicados', $('epExcluir').checked ? 'true' : 'false');
+    fd.append('alcance_duplicados', $('epAlcance').value);
+    fd.append('campanas_duplicados', $('epCampanasDup').value.trim());
+    if ($('epExcluir').checked && $('epAlcance').value === 'campanas' && !/\d/.test($('epCampanasDup').value)) {
+      aviso('Escribe el ID de EstaQ de las campañas en las que quieres quitar los ya cargados hoy');
+      return false;
+    }
+    return true;
+  }
+
   $('epProbar').addEventListener('click', async () => {
     const query = $('epQuery').value.trim();
     if (!query) { aviso('Escribe la consulta SQL'); return; }
+    const fd = new FormData();
+    fd.append('query', query);
+    if (!agregarAlcance(fd)) return;
     const btn = $('epProbar'), caja = $('epPrueba');
     btn.disabled = true;
     caja.className = 'ep-prueba';
     caja.textContent = 'Corriendo la consulta...';
     try {
-      const fd = new FormData();
-      fd.append('query', query);
-      fd.append('excluir_duplicados', $('epExcluir').checked ? 'true' : 'false');
       const data = await leerJson(await fetch('/api/ivr/validar', { method: 'POST', body: fd }));
       if (!data.success) throw new Error(data.message || 'La consulta no pasó la validación');
       const mapeo = leerMapeo();
@@ -624,7 +672,8 @@
       } else {
         caja.className = 'ep-prueba ' + (data.a_enviar ? 'ok' : 'err');
         caja.textContent = `${data.a_enviar ? '✅' : '⚠️'} Ahora cargaría ${n(data.a_enviar)} registros de ${n(data.total_consulta)} `
-          + `(${n(data.invalidos)} inválidos, ${n(data.lista_negra)} en lista negra, ${n(data.duplicados)} duplicados o ya cargados hoy).`;
+          + `(${n(data.invalidos)} inválidos, ${n(data.lista_negra)} en lista negra, ${n(data.duplicados_consulta)} repetidos en la consulta`
+          + (data.alcance_texto ? `, ${n(data.ya_cargados_hoy)} ya están en ${data.alcance_texto}` : '') + ').';
       }
     } catch (err) {
       caja.className = 'ep-prueba err';
@@ -658,6 +707,10 @@
     $('epQuery').value = p.consulta_sql;
     $('epDescCorreo').value = campos._descripcion_correo || '';
     $('epExcluir').checked = !!p.excluir_duplicados;
+    const alcance = partesAlcance(p.alcance_duplicados);
+    $('epAlcance').value = alcance.modo;
+    $('epCampanasDup').value = alcance.ids.split(',').filter(Boolean).join(', ');
+    aplicarAlcance();
     columnasPrueba = null;
     $('epPrueba').className = 'ep-prueba';
     $('epPrueba').textContent = '';
@@ -701,7 +754,7 @@
     fd.append('campos', JSON.stringify(campos));
     fd.append('query', query);
     fd.append('mapeo', JSON.stringify(mapeo));
-    fd.append('excluir_duplicados', $('epExcluir').checked ? 'true' : 'false');
+    if (!agregarAlcance(fd)) return null;
     fd.append('descripcion_correo', $('epDescCorreo').value.trim());
     for (const box of fondo.querySelectorAll('.ep-audio')) {
       const campo = box.dataset.audio, archivo = box.querySelector('input[type=file]').files[0];

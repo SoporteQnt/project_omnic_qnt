@@ -7,7 +7,8 @@ Propia del IVR (no usa validar_consulta_wolkvox, que es del robot):
   - Teléfonos de menos de 10 dígitos (sin el 57) se descartan.
   - Duplicados dentro de la misma consulta (mismo teléfono): queda el primero.
   - Opcional: quienes ya se cargaron hoy al IVR (historial ivr_cargues), por
-    Contacto__c o por teléfono.
+    Contacto__c o por teléfono, en todas las campañas de hoy o solo en una parte
+    (alcance_duplicados: solo Predictivo, solo IVR o unas campañas).
 
 La base llega de una consulta de BigQuery o de uno o varios Excel/CSV (leer_bases_archivos).
 
@@ -15,6 +16,7 @@ Sin Flask, BigQuery ni base local: todo llega como parámetro.
 """
 
 import io
+import re
 
 from services.estaq_service import COLUMNA_CONTACTO, telefono_estaq
 from wolkvox_filtros import telefono_bloqueado
@@ -102,6 +104,87 @@ def leer_bases_archivos(archivos, operaciones=None):
             filas.append(f)
         columnas += [c for c in (filas[-1].keys() if filas else []) if c not in columnas]
     return [{c: f.get(c) for c in columnas} for f in filas]
+
+
+# ─── Contra qué campañas se quitan los ya cargados hoy ─────────────────────
+# "general" = cualquier campaña de hoy (como siempre). Los demás miran solo una parte:
+# para pasar a un Predictivo los positivos de un audio (bcrodriguez 19/11/2026) esos
+# clientes ya están hoy en el audio y con "general" se quitaban todos; con "predictivo"
+# solo se quitan los que ya están hoy en un Predictivo.
+ALCANCE_GENERAL = "general"
+ALCANCE_CAMPANAS = "campanas"
+ALCANCES_DUPLICADOS = {
+    "general": "todas las campañas de hoy",
+    "predictivo": "las campañas Predictivo de hoy",
+    "ivr": "las campañas IVR de hoy (Audio, doble y triple vía)",
+    ALCANCE_CAMPANAS: "unas campañas",
+}
+# Tipo de cada alcance en SalesForce.Campanas_Marcador (columna Tipo) y en el historial
+# de la app (ivr_cargues.tipo_marcado).
+TIPOS_MARCADOR_ALCANCE = {"predictivo": ["Predictivo"], "ivr": ["Audio", "Cola", "ColaOpcion"]}
+MARCADOS_APP_ALCANCE = {"predictivo": ["predictivo"], "ivr": ["audio", "doble_via", "triple_via"]}
+
+
+def alcance_duplicados(modo, campanas=""):
+    """
+    El alcance como se guarda: 'general', 'predictivo', 'ivr' o 'campanas:178669,178670'
+    (IDs de EstaQ, sin repetir). modo también puede venir ya guardado ('campanas:...').
+    Lanza ValueError si el modo no existe o si es 'campanas' sin ningún ID.
+    """
+    modo = str(modo or ALCANCE_GENERAL).strip().lower()
+    if modo.startswith(ALCANCE_CAMPANAS + ":"):
+        modo, campanas = modo.split(":", 1)
+    if modo not in ALCANCES_DUPLICADOS:
+        raise ValueError(f"No se reconoce contra qué campañas quitar los ya cargados: {modo}")
+    if modo != ALCANCE_CAMPANAS:
+        return modo
+    ids = list(dict.fromkeys(re.findall(r"\d+", str(campanas or ""))))
+    if not ids:
+        raise ValueError("Escribe el ID de EstaQ de al menos una campaña para quitar los que ya están en ella hoy.")
+    return f"{ALCANCE_CAMPANAS}:" + ",".join(ids)
+
+
+def partes_alcance(alcance):
+    """(modo, [IDs de campaña]) de un alcance guardado. Vacío o dañado = general (quita más, nunca menos)."""
+    try:
+        alcance = alcance_duplicados(alcance)
+    except ValueError:
+        return ALCANCE_GENERAL, []
+    if alcance.startswith(ALCANCE_CAMPANAS + ":"):
+        return ALCANCE_CAMPANAS, alcance.split(":", 1)[1].split(",")
+    return alcance, []
+
+
+def texto_alcance(alcance):
+    """'las campañas Predictivo de hoy', 'la campaña 178669 (hoy)'..., para pantallas y el log."""
+    modo, ids = partes_alcance(alcance)
+    if modo != ALCANCE_CAMPANAS:
+        return ALCANCES_DUPLICADOS[modo]
+    return (f"la campaña {ids[0]}" if len(ids) == 1 else "las campañas " + ", ".join(ids)) + " (hoy)"
+
+
+def cargue_en_alcance(alcance, tipo_marcado, campana_id):
+    """Si un cargue de hoy del historial de la app cuenta para quitar duplicados con este alcance."""
+    modo, ids = partes_alcance(alcance)
+    if modo == ALCANCE_GENERAL:
+        return True
+    if modo == ALCANCE_CAMPANAS:
+        return str(campana_id or "").strip() in ids
+    return str(tipo_marcado or "").strip().lower() in MARCADOS_APP_ALCANCE[modo]
+
+
+def filtro_marcador_alcance(alcance):
+    """
+    Condición extra para leer SalesForce.Campanas_Marcador con este alcance y sus
+    parámetros: ("AND Tipo IN UNNEST(@tipos_alcance)", {"tipos_alcance": [...]}).
+    General: ("", {}). Los parámetros son listas de texto (ArrayQueryParameter STRING).
+    """
+    modo, ids = partes_alcance(alcance)
+    if modo == ALCANCE_GENERAL:
+        return "", {}
+    if modo == ALCANCE_CAMPANAS:
+        return "AND TRIM(CAST(CodCampanna AS STRING)) IN UNNEST(@campanas_alcance)", {"campanas_alcance": ids}
+    return "AND Tipo IN UNNEST(@tipos_alcance)", {"tipos_alcance": TIPOS_MARCADOR_ALCANCE[modo]}
 
 
 def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados=True):
