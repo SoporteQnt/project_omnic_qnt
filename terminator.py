@@ -592,7 +592,10 @@ def subir(client, b: pd.DataFrame, campana: str, archivo: str, canal: str, envio
     # plan_carga lee el tipo en el último pedazo; ya_aprobado no la cuenta (origen terminator)
     pid = f"terminator-{uuid.uuid4().hex[:6]}|{archivo}|{envio.isoformat()}|{franja}|{tipo}"
     desc = desc or describir(b, campana, canal, franja, envio, condiciones, estados_telefono(client, b))
-    nombre = f"{archivo} · {'Mañana' if franja == 'AM' else 'Tarde'} · {CAMPANAS[campana]['nombre']} · {canal} (Terminator)"
+    camp = CAMPANAS[campana]["nombre"]
+    if campana == "contacto":   # localizado_historico en el nombre: dos tareas de Contacto el mismo día no se confunden
+        camp += " " + " + ".join(s.upper() for s in ("localizado", "perdido") if (b["sub"] == s).any())
+    nombre = f"{archivo} · {'Mañana' if franja == 'AM' else 'Tarde'} · {camp} · {canal} (Terminator)"
     nueva = {"propuesta_id": pid, "fecha_envio": envio, "franja": franja, "usuario": usuario, "nombre": nombre,
              "archivo": archivo, "grupo": grupo, "etapas": etapas,
              "estrategia": texto_descripcion(desc),
