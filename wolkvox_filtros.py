@@ -394,7 +394,7 @@ SKILL_POR_OPERADOR = (
             "DIGITAL_MONTOS_BAJOS"), "172569"),
     ("contiene", ("RECAUDO",), "172585"),
     ("contiene", ("JUD",), "172586"),
-    ("en", ("QNT_COBRO",), "172604"),
+    ("en", ("QNT_COBRO", "QNT_COBRO_2"), "172604"),  # QNT_COBRO_2 usa el skill de QNT_COBRO (19/11/2026)
     ("en", ("VICBRA",), "172606"),
     # Todos los Gennials (GENNIALS_BPO, GENNIALS_BPO_2, GENNIALS_BPO_CD...).
     ("contiene", ("GENNIALS",), "172607"),
