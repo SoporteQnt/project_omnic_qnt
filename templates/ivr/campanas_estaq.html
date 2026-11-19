@@ -103,6 +103,14 @@
     border-radius: var(--r-md); color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent);
     border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); white-space: nowrap; }
   .eq .res span b { font-size: var(--fs-md); font-weight: 800; }
+  /* Resumen de la marcación de EstaQ (en vivo): una fila */
+  .eq .rz { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 4px; padding: 5px 8px;
+    border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); font-size: 11.5px; color: var(--text-3); }
+  .eq .rz span { white-space: nowrap; }
+  .eq .rz:empty { display: none; }
+  .eq .rz b { font-size: var(--fs-md); font-weight: 800; color: var(--text); margin-left: 3px; }
+  .eq .rz b small { font-size: 11px; font-weight: 600; color: var(--text-3); }
+  .eq .rz .rz-c b { color: var(--primary-600); }
   .eq th.orden { cursor: pointer; user-select: none; }
   .eq th.orden:hover { color: var(--text); }
   .eq th.orden i { margin-left: 4px; opacity: .45; }
@@ -170,6 +178,12 @@
     font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--text); -moz-appearance: textfield; }
   .eq .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; }
   .eq .lin, .eq .lin * { text-align: center !important; }
+  .eq .lin-vue { display: flex; align-items: flex-start; gap: 8px; }
+  .eq .vue { display: grid; justify-items: center; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+  .eq .vue b { font-size: var(--fs-2xl); font-weight: 800; line-height: 1; color: var(--text); }
+  .eq .vue b span { font-size: var(--fs-md); color: var(--text-3); font-weight: 700; }
+  .eq .vue em { font-style: normal; font-size: 10.5px; color: var(--text-3); }
+  .eq .vue small { font-size: 11px; color: var(--text-3); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: .04em; }
   .eq .avance .barra { height: 6px; border-radius: var(--r-pill); background: var(--n-100); overflow: hidden; flex: 1; min-width: 90px; }
   .eq .avance .barra > div { height: 100%; border-radius: var(--r-pill); background: var(--primary-500); }
   .eq .herr { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
@@ -235,7 +249,7 @@
         <span class="mostrando" id="mostrando" aria-live="polite"></span>
       </div>
       <div class="grupo-f">
-        <div class="campo buscar"><label for="texto">Campaña</label><i class="fas fa-search"></i><input type="search" id="texto" placeholder="Nombre o ID"></div>
+        <div class="campo buscar"><label for="texto">Campaña</label><i class="fas fa-search"></i><input type="search" id="texto" placeholder="Nombre, ID o quién la creó"></div>
         <div class="campo"><label for="fTipo">Tipo de campaña</label><select id="fTipo"><option value="">Todos</option></select></div>
         <div class="campo"><label for="fCal">Calificación</label><select id="fCal"></select></div>
         <div class="campo"><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
@@ -335,10 +349,14 @@
   // Sin logueos de asesores y, salvo que se pidan, sin las campañas sin llamadas del día en BigQuery.
   const sinDatos = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && calDe(c) === 'Sin datos');
   const visibles = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && (verSinDatos || diaFuturo() || calDe(c) !== 'Sin datos'));
+  // Buscador libre: cada palabra escrita debe aparecer en el nombre, el ID o quien la creó (sin importar tildes ni mayúsculas).
+  const normaliza = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
   function filtradas() {
-    const creador = el('creador').value, tipo = el('fTipo').value, q = el('texto').value.trim().toUpperCase();
+    const creador = el('creador').value, tipo = el('fTipo').value;
+    const palabras = normaliza(el('texto').value).split(/\s+/).filter(Boolean);
     return visibles().filter(c => (!opSel || c.operacion === opSel) && (!calSel || calDe(c) === calSel) && (!tipo || c.tipo === tipo)
-      && (!creador || c.creador === creador) && (!q || c.nombre.toUpperCase().includes(q) || c.id.includes(q)));
+      && (!creador || c.creador === creador)
+      && (!palabras.length || palabras.every(p => normaliza(`${c.nombre} ${c.id} ${c.creador}`).includes(p))));
   }
 
   function pintarOps() {
@@ -411,7 +429,7 @@
     if (q && q.valor != null && q.referencia) {
       const dif = q.valor - q.referencia;
       met = `<div class="metrica"><div><small>${q.mide === 'Contacto' ? 'Contacto' : 'Contesta'}</small><b class="num">${pct(q.valor)}</b></div>
-        <div><small>Su tipo</small><b class="num">${pct(q.referencia)}</b></div>
+        <div title="Promedio de hoy de todas las campañas ${esc(q.grupo || 'de su mismo tipo')} (todas las operaciones). Es la vara con la que se califica esta campaña."><small>Promedio de su tipo hoy</small><b class="num">${pct(q.referencia)}</b></div>
         <div class="dif num" style="color:${dif >= 0 ? 'var(--success-fg)' : 'var(--danger-fg)'};background:${dif >= 0 ? 'var(--success-bg)' : 'var(--danger-bg)'}">${dif >= 0 ? '▲' : '▼'} ${nf(Math.abs(dif) * 100, 1)} puntos ${dif >= 0 ? 'arriba' : 'abajo'}</div></div>`;
     } else if (q) met = `<div class="que">${esc(q.que_hacer)}</div>`;
     else if (k === 'Esperando datos') met = `<div class="que">Marcando en EstaQ: el avance es en vivo. Contestación y positivos llegan con las llamadas a BigQuery (~30 min).</div>`;
@@ -448,6 +466,57 @@
       <span class="d">${nf(q.marcados)} registros marcados</span></div>`;
   }
 
+  /* ---------- resumen de la marcación de EstaQ (en vivo, por campaña) ---------- */
+  // /api/ivr/estaq/campanas/<id>/resumen: lo mismo que «Ver Teléfonos › Resumen de la marcación»
+  // de EstaQ. Estado ACTUAL de cada registro; contactabilidad = contestado ÷ procesado.
+  const RZ = {};   // id → { r, hora, leido }
+  function bloqueResumen(c, q, r) {
+    if (diaPasado()) return '';
+    const z = RZ[c.id], x = z && z.r && z.r.total != null ? z.r : null;
+    const item = (t, v, ayuda, clase) => `<span class="${clase || ''}" title="${esc(ayuda)}">${t}<b class="num">${v}</b></span>`;
+    const partes = [];
+    if (x) partes.push(
+      item('Procesado', `${nf(x.procesado)}<small> de ${nf(x.total)}</small>`, `Registros que EstaQ ya procesó de la base total de ${nf(x.total)} (${z.hora})`),
+      item('Contestado', nf(x.contestado), `Registros que contestaron, según EstaQ (${z.hora})`),
+      item('Contactabilidad', x.contactabilidad == null ? '–' : nf(x.contactabilidad * 100, 1) + '%', 'Contestado ÷ procesado, como EstaQ', 'rz-c'));
+    else if (c.estado === 'En ejecución' && !z) partes.push('<span><i class="fas fa-spinner fa-spin"></i> EstaQ…</span>');
+    // Vueltas va al lado de las líneas (celdaVueltas); nuevos localizados, en los chips de resultados.
+    if (!partes.length && c.estado !== 'En ejecución') return '';
+    return `<div class="rz" data-rz="${esc(c.id)}">${partes.join('')}</div>`;
+  }
+  // Vueltas: las del listado de EstaQ, en vivo (columna de reintentos «1 / 4 Hechas · 3 restan»).
+  function celdaVueltas(c) {
+    const v = c.reintentos;
+    if (!v || !v[1]) return '';
+    const restan = Math.max(0, v[1] - v[0]);
+    return `<div class="vue" title="Pasadas por la base según EstaQ: ${nf(v[0])} hechas de ${nf(v[1])}${restan ? `, ${nf(restan)} por hacer` : ''}">
+      <b class="num">${nf(v[0])}<span>/${nf(v[1])}</span></b><small>vueltas</small>${restan ? `<em>${nf(restan)} ${restan === 1 ? 'resta' : 'restan'}</em>` : '<em>completas</em>'}</div>`;
+  }
+  // Una campaña a la vez (EstaQ tiene una sola sesión) y solo las que están marcando; cada una
+  // se vuelve a leer a los ~2 min (el servidor la guarda 2 min).
+  let leyendoResumen = false;
+  async function leerResumenes() {
+    if (leyendoResumen || diaPasado()) return;
+    leyendoResumen = true;
+    let cambio = false;
+    try {
+      for (const c of filtradas().filter(c => c.estado === 'En ejecución')) {
+        const z = RZ[c.id];
+        if (z && Date.now() - z.leido < 110000) continue;
+        try {
+          const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${encodeURIComponent(c.id)}/resumen`));
+          if (data.ocupado) break;   // EstaQ en una carga: se sigue en el próximo ciclo
+          RZ[c.id] = { r: data.success ? data.resumen : null, hora: data.hora || '', leido: Date.now(),
+                       error: data.success ? '' : (data.message || 'Error leyendo EstaQ') };
+        } catch (e) { RZ[c.id] = { r: null, hora: '', leido: Date.now(), error: e.message }; }
+        const viejo = lista.querySelector(`.rz[data-rz="${CSS.escape(String(c.id))}"]`);
+        cambio = true;
+        if (viejo) { const t = document.createElement('div'); t.innerHTML = bloqueResumen(c, c.calificacion || {}, R && R.por_campana ? R.por_campana[c.id] : null); viejo.replaceWith(t.firstElementChild || t); }
+      }
+    } finally { leyendoResumen = false; }
+    if (cambio) pintar();
+  }
+
   function fila(c) {
     const k = calDe(c), q = c.calificacion || {};
     const colorOp = COLOR_OP[c.operacion] || '#98a2b3';
@@ -466,10 +535,13 @@
     ].filter(Boolean).join('');
     const resultados = res ? `<div class="res">${res}</div>` : '';
     const marc = q.llamadas ? `<div class="chips"><span class="chip num" title="Llamadas hechas ${diaTxt()} (con los reintentos), según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span></div>` : '';
-    const avance = c.progreso ? (() => { const [h, t] = c.progreso; const p = t ? h / t : 0;
+    const rz = bloqueResumen(c, q, r);
+    const zr = RZ[c.id] && RZ[c.id].r && RZ[c.id].r.total ? RZ[c.id].r : null;
+    const prog = zr ? [zr.procesado, zr.total] : c.progreso;   // el Procesado de EstaQ manda
+    const avance = prog ? (() => { const [h, t] = prog; const p = t ? h / t : 0;
       return `<div class="avance"><div class="fila"><b class="num">${nf(p * 100)}%</b><div class="barra"><div style="width:${Math.min(100, p * 100).toFixed(1)}%"></div></div></div>
-        <div class="sub num">${nf(h)} de ${nf(t)} registros${q.marcados ? ` · ${nf(q.marcados)} marcados ${diaTxt()}` : ''}</div>${marc}${resultados}</div>`; })()
-      : (marc || resultados ? `<div class="avance">${marc}${resultados}</div>` : '<span class="sub">–</span>');
+        ${marc}${resultados}${rz}</div>`; })()
+      : (marc || resultados || rz ? `<div class="avance">${marc}${resultados}${rz}</div>` : '<span class="sub">–</span>');
     const ag = agentesDe(c);
     const agTxt = !ag ? '' : diaPasado()
       ? `<div class="ag num" title="Agentes que recibieron llamadas de esta campaña ese día (BigQuery, aproximado)"><i class="fas fa-headset"></i><span><b>${nf(ag.agentes)}</b> ${ag.agentes === 1 ? 'agente' : 'agentes'} en el día</span></div>`
@@ -488,11 +560,11 @@
           ${q.grupo ? `<span class="chip" style="--c:var(--text-3)">${esc(q.grupo)}</span>` : ''}
           ${c.aplicativo ? '<span class="chip" style="--c:var(--primary-600)"><i class="fas fa-bolt"></i>Aplicativo</span>' : ''}</div></td>
       ${celdaCalificacion(c)}
-      <td class="col-lin"><div class="lin ${c.lineas ? '' : 'cero'}"><div class="n"><b class="num">${nf(c.lineas)}</b><small>${c.lineas === 1 ? 'línea' : 'líneas'}</small></div>
+      <td class="col-lin"><div class="lin-vue">${celdaVueltas(c)}<div class="lin ${c.lineas ? '' : 'cero'}"><div class="n"><b class="num">${nf(c.lineas)}</b><small>${c.lineas === 1 ? 'línea' : 'líneas'}</small></div>
         ${!diaPasado() && (c.acciones.subir || c.acciones.bajar) ? `<div class="stepper">
           <button type="button" data-a="bajar" title="Bajar la cantidad indicada" ${c.acciones.bajar ? '' : 'disabled'}><i class="fas fa-minus"></i></button>
           <input type="number" min="1" max="${D.max_lineas_clic || 50}" value="1" class="cant num" title="Cuántas líneas subir o bajar">
-          <button type="button" data-a="subir" title="Subir la cantidad indicada" ${c.acciones.subir ? '' : 'disabled'}><i class="fas fa-plus"></i></button></div>` : ''}</div></td>
+          <button type="button" data-a="subir" title="Subir la cantidad indicada" ${c.acciones.subir ? '' : 'disabled'}><i class="fas fa-plus"></i></button></div>` : ''}</div></div></td>
       <td>${avance}</td>
       <td class="col-pron">${pronostico}</td>
       <td><div class="herr">
@@ -562,6 +634,7 @@
       llenarSelects(); pintar();
       leerRitmo();
       leerResultados();
+      leerResumenes();
     } catch (err) {
       if (mio !== pedido) return;
       if (silencioso) { showToast(err.message, 'danger'); return; }

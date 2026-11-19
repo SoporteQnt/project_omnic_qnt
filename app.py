@@ -15363,6 +15363,11 @@ def _ivr_operacion_por_nombre(c):
                         ("MANT", "MANTENIMIENTO"), ("RECAUDO", "RECAUDO"), ("MORACERO", "OTROS")):
         if palabra in texto:
             return op
+    # "LOCALIZACION SATELITE 3" o la cola "SATÉLITES GENERAL" sin llamadas aún en BigQuery
+    # quedaban en SIN DATOS y no salían en la pestaña Satélites (jtortiz 19/11/2026).
+    import unicodedata
+    if "SATELITE" in unicodedata.normalize("NFD", texto).encode("ascii", "ignore").decode():
+        return "SATELITES"
     for operador in _im.SATELITES:
         if operador.replace("_", " ") in texto.replace("_", " ") or operador.replace("_", "") in texto.replace(" ", ""):
             return "SATELITES"
@@ -15631,6 +15636,40 @@ def ivr_positivos_descargar():
                          mimetype="application/zip")
     return send_file(_ip.excel_grupo_ivr(df, grupo), as_attachment=True, download_name=archivo,
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# «Resumen de la marcación» de EstaQ por campaña para En vivo (jtortiz 18/11/2026): se reusa
+# este tiempo; la página pide una campaña a la vez y solo las que están marcando.
+_RESUMEN_ESTAQ = {}
+_RESUMEN_ESTAQ_SEGUNDOS = 120
+
+
+@app.route("/api/ivr/estaq/campanas/<campana_id>/resumen", methods=["GET"])
+def ivr_estaq_campana_resumen(campana_id):
+    """Procesado, contestado, no contestado, no marcado, contactabilidad (contestado ÷
+    procesado) y desglose por estado de una campaña, en vivo desde EstaQ
+    (estaq_service.leer_resumen_marcacion). Si EstaQ está ocupado (una carga o una
+    programación), responde ocupado y la página vuelve a intentar en el siguiente ciclo."""
+    from services.estaq_service import EstaqClient
+    campana_id = re.sub(r"\D", "", campana_id or "")
+    if not campana_id:
+        return jsonify({"success": False, "message": "Campaña no válida."}), 400
+    guardado = _RESUMEN_ESTAQ.get(campana_id)
+    if guardado and time.time() - guardado[0] < _RESUMEN_ESTAQ_SEGUNDOS:
+        return jsonify({"success": True, "resumen": guardado[1], "hora": guardado[2]})
+    if not _ESTAQ_EN_USO.acquire(timeout=20):
+        return jsonify({"success": False, "ocupado": True,
+                        "message": "EstaQ está ocupado con una carga; se vuelve a intentar."}), 503
+    try:
+        resumen = EstaqClient().resumen_marcacion(campana_id)
+    except Exception as exc:
+        logger.warning(f"EstaQ: no se pudo leer el resumen de la campaña {campana_id}: {exc}")
+        return jsonify({"success": False, "message": str(exc)}), 502
+    finally:
+        _ESTAQ_EN_USO.release()
+    hora = datetime.now(COLOMBIA_TZ).strftime("%H:%M")
+    _RESUMEN_ESTAQ[campana_id] = (time.time(), resumen, hora)
+    return jsonify({"success": True, "resumen": resumen, "hora": hora})
 
 
 @app.route("/api/ivr/estaq/campanas/<campana_id>/positivos", methods=["GET"])
