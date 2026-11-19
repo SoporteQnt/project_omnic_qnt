@@ -13758,6 +13758,9 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                                     _resumen_descripcion(prog), enviados,
                                     _av.excel_clientes(encabezados, clientes_excel, nombre))
                 log_task(f"📧 {etiqueta}: va en el correo de las {turno_resumen} a {', '.join(lider_resumen['correos'])}.")
+                # Ya avisada: que la revisión de EstaQ (cada minuto) no la tome como "Directo en
+                # EstaQ" y le mande además el correo de antes (pasó el 19/11/2026).
+                _av.marcar(inicio.date(), {str(prog.campana_id): f"{inicio:%H:%M} resumen {turno_resumen}"})
             except Exception:
                 logger.exception(f"{etiqueta}: no se pudo anotar en el correo resumen del líder; va el correo de antes.")
                 lider_resumen = None
