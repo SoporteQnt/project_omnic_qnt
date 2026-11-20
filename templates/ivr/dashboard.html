@@ -230,7 +230,9 @@
   }
   /* Celular: el bloque de Periodo no estira la página; sus botones se desplazan de lado. */
   @media (max-width: 768px) { .dm-filtros > div { min-width: 0; max-width: 100%; } }
+  .dm-modal .dm-tipc { margin-top: 16px; }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/tipificacion-campana.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -403,6 +405,7 @@
 {% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script src="{{ url_for('static', filename='omnic/graficas.js') }}"></script>
+<script src="{{ url_for('static', filename='omnic/tipificacion-campana.js') }}"></script>
 {% raw %}
 <script>
 (function () {
@@ -1112,6 +1115,17 @@
       c.appendChild(h('h4', '', 'Distribución de resultados'));
       c.appendChild(h('div', 'dm-sub', `% sobre ${num(t.marcados)} registros marcados`));
       distribucion(c, t);
+      // Tipificación (la misma del botón de En vivo, tipificacion-campana.js): se lee al pedirla
+      // porque cada lectura escanea ~1 GB de MySql.qnt_GestionOportunidad (sin partición).
+      const tip = h('div', 'dm-tipc');
+      const bTip = h('button', 'btn btn-outline-primary btn-sm');
+      bTip.type = 'button';
+      bTip.innerHTML = '<i class="fas fa-list-check"></i> Ver la tipificación de los que pasaron a asesor y todos los resultados';
+      // «Cargar en un Predictivo» abre Marcador › Enviar: solo para quien puede cargar.
+      bTip.addEventListener('click', () => TipificacionCampana.cargar(tip, { campana: c0.campana_id, desde: d.desde, hasta: d.hasta,
+        puedeCargar: {{ puede_ver('/ivr/campanas') | tojson }} }));
+      tip.appendChild(bTip);
+      c.appendChild(tip);
       // Horarios e intentos de la campaña
       const g2 = h('div', 'dm-grid2');
       const hCol = h('div');

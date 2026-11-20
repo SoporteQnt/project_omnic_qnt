@@ -102,7 +102,8 @@ LECTURAS_POST = {"/api/dashboard/refresh", "/api/registro/aviso-pantalla"}  # el
 # GET que se registran igual (descargas de datos).
 DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboards/exportar", "/api/email/dashboard/positivos.xlsx",
              "/api/sms/reportes/descargar", "/api/sms/positivos/descargar", "/api/inbound/descargar",
-             "/api/inbound/reportes/descargar", "/api/envios/exportar"}
+             "/api/inbound/reportes/descargar", "/api/envios/exportar",
+             "/api/ivr/tipificacion/clientes.xlsx"}  # clientes de una tipificación (con teléfonos)
 PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/",
                       "/api/ivr/estaq/campanas/")  # positivos de una campaña EstaQ (sus POST ya se guardan)
 

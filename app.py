@@ -13349,6 +13349,89 @@ def ivr_resultados_datos():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+def _tipificacion_parametros(con_tipificacion=False):
+    """(datos, None) con campana, desde, hasta, hoy (y resultado, estado, sin_tipificar) del
+    request, o (None, respuesta de error). Ver tipificacion_marcador.py."""
+    from tipificacion_marcador import MAX_DIAS
+    campana = (request.args.get("campana") or "").strip()
+    if not re.fullmatch(r"\d{1,12}", campana):
+        return None, (jsonify({"success": False, "message": "Falta el ID de la campaña (solo números)."}), 400)
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or hoy.isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or desde.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return None, (jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400)
+    hasta = min(hasta, hoy)  # lo que no ha pasado no tiene llamadas
+    if desde > hasta:
+        return None, (jsonify({"success": False, "message": "Ese periodo todavía no tiene llamadas."}), 400)
+    if (hasta - desde).days > MAX_DIAS:
+        return None, (jsonify({"success": False, "message": "El rango máximo es de 3 meses."}), 400)
+    datos = {"campana": campana, "desde": desde, "hasta": hasta, "hoy": hoy}
+    if con_tipificacion:
+        sin = request.args.get("sin") == "1"
+        resultado = (request.args.get("resultado") or "").strip()[:200]
+        estado = (request.args.get("estado") or "").strip()[:200]
+        if not sin and not resultado:
+            return None, (jsonify({"success": False, "message": "Falta la tipificación."}), 400)
+        datos.update(resultado=resultado, estado=estado, sin_tipificar=sin)
+    if not _ivr_init_bq():
+        return None, (jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500)
+    return datos, None
+
+
+@app.route("/api/ivr/tipificacion", methods=["GET"])
+def ivr_tipificacion_datos():
+    """Tipificación de una campaña del marcador: todos sus resultados y la gestión que siguió
+    a cada llamada que pasó a asesor, con el tiempo hablado. La usan En vivo (botón
+    «Tipificación») y la ventana de la campaña del Tablero (ver tipificacion_marcador.py)."""
+    from tipificacion_marcador import obtener_tipificacion
+    p, error = _tipificacion_parametros()
+    if error:
+        return error
+    try:
+        return jsonify({"success": True, **obtener_tipificacion(
+            bq_client, p["campana"], p["desde"], p["hasta"], p["hoy"], refrescar=request.args.get("refrescar") == "1")})
+    except Exception as exc:
+        logger.exception("Error leyendo la tipificación de la campaña %s", p["campana"])
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/ivr/tipificacion/consulta", methods=["GET"])
+def ivr_tipificacion_consulta():
+    """La consulta de BigQuery con los clientes de una tipificación (Contacto__c, tel1, tel2),
+    para copiarla o para «Cargar en un Predictivo» (Marcador › Enviar la pide con ?tipificacion=1).
+    No corre nada en BigQuery: solo arma el texto."""
+    import tipificacion_marcador as tm
+    p, error = _tipificacion_parametros(con_tipificacion=True)
+    if error:
+        return error
+    args = (p["campana"], p["desde"], p["hasta"], p["resultado"], p["estado"], p["sin_tipificar"])
+    return jsonify({"success": True, "sql": tm.sql_clientes(*args),
+                    "tipificacion": tm.nombre_tipificacion(p["resultado"], p["estado"], p["sin_tipificar"]),
+                    "nombre": tm.nombre_campana_sugerido(p["campana"], p["resultado"], p["estado"], p["sin_tipificar"], p["hasta"])})
+
+
+@app.route("/api/ivr/tipificacion/clientes.xlsx", methods=["GET"])
+def ivr_tipificacion_excel():
+    """Excel con los clientes de una tipificación, listo para Marcador › Enviar (sin tutela ni lista negra)."""
+    import tipificacion_marcador as tm
+    p, error = _tipificacion_parametros(con_tipificacion=True)
+    if error:
+        return error
+    args = (p["campana"], p["desde"], p["hasta"], p["resultado"], p["estado"], p["sin_tipificar"])
+    try:
+        datos = tm.leer_clientes(bq_client, *args)
+        contenido = tm.excel_clientes(datos, *args)
+    except Exception as exc:
+        logger.exception("Error armando el Excel de la tipificación de la campaña %s", p["campana"])
+        return jsonify({"success": False, "message": str(exc)}), 500
+    etiqueta = "SIN_TIPIFICAR" if p["sin_tipificar"] else re.sub(r"[^A-Za-z0-9]+", "_", p["resultado"]).strip("_")[:40]
+    nombre = f"tipificacion_{p['campana']}_{etiqueta}_{p['hasta'].isoformat()}.xlsx"
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 # ==================== DASHBOARD EMAIL ====================
 # Mensajeria.Email_Envios_Temporal (email_tabla_bigquery.py) + respuestas del Excel
 # consolidado. Cálculos y reglas de negocio en dashboard_email.py.
@@ -15467,7 +15550,7 @@ def _ivr_calificacion_estaq(dia=None):
             "operacion": f["operacion"], "grupo": f["tipo"], "mide": f["mide"], "accion": f["accion"],
             "seccion": f["seccion"], "que_hacer": f["que_hacer"], "valor": valor, "referencia": ref,
             "marcados": f["marcados"], "efectivos": f["efectivos"], "acuerdos": f["acuerdos"],
-            "positivos_ivr": f["positivos_ivr"], "activa": f["activa"],
+            "positivos_ivr": f["positivos_ivr"], "transferidos": f.get("transferidos") or 0, "activa": f["activa"],
             "llamadas": f.get("llamadas") or 0, "desde": f["desde"], "ultima": f["ultima"],
             "sin_cliente": f.get("sin_cliente", False)}
     return salida, ""

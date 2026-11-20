@@ -1,0 +1,83 @@
+/* Tipificación de una campaña del marcador (tipificacion-campana.js): En vivo y la ventana de la
+   campaña del Tablero. Colores de resultado = los del Tablero (templates/ivr/dashboard.html). */
+.tipc {
+  --tc-contestado: #007FBC;
+  --tc-maquina: #eb6834;
+  --tc-no-contesta: #1baf7a;
+  --tc-desconectado: #eda100;
+  --tc-pendiente: var(--n-300);
+  --tc-barra: var(--primary-600);
+  display: grid; gap: var(--sp-4); color: var(--text); font-size: var(--fs-sm);
+}
+.tipc .num { font-variant-numeric: tabular-nums; }
+.tipc h4 { font-size: var(--fs-md); font-weight: 700; margin: 0; color: var(--text); }
+.tipc .tipc-ayuda { font-size: var(--fs-xs); color: var(--text-3); margin: 2px 0 0; }
+.tipc .tipc-cab { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px var(--sp-3); }
+
+/* Cuatro cifras arriba */
+.tipc .tipc-tarjetas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: var(--sp-3); }
+.tipc .tipc-t { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3); display: grid; gap: 2px; background: var(--surface); }
+.tipc .tipc-t .l { font-size: var(--fs-xs); color: var(--text-2); font-weight: 600; }
+.tipc .tipc-t .v { font-size: 22px; line-height: 28px; font-weight: 800; }
+.tipc .tipc-t .v small { font-size: var(--fs-sm); color: var(--text-3); font-weight: 600; }
+.tipc .tipc-t .p { font-size: var(--fs-xs); color: var(--text-3); }
+.tipc .tipc-t.alerta { border-color: var(--warning-border); background: var(--warning-bg); }
+.tipc .tipc-t.alerta .v { color: var(--warning-fg); }
+
+/* Tablas */
+.tipc .tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-md); }
+.tipc table { width: 100%; border-collapse: collapse; }
+.tipc th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); font-weight: 700;
+  text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; background: var(--surface); }
+.tipc td { padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.tipc tbody tr:last-child td { border-bottom: 0; }
+.tipc tbody tr:hover td { background: var(--surface-2); }
+.tipc th.n, .tipc td.n { text-align: right; white-space: nowrap; }
+.tipc td.est { color: var(--text-2); font-size: var(--fs-xs); }
+.tipc tr.sin td { color: var(--warning-fg); font-weight: 600; }
+.tipc tfoot td { font-weight: 700; border-top: 1px solid var(--border-strong); border-bottom: 0; background: var(--surface); }
+.tipc .barra { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; min-width: 110px; }
+.tipc .barra i { display: block; height: 6px; border-radius: var(--r-pill, 999px); background: var(--tc-barra); }
+.tipc tr.sin .barra i { background: var(--warning-fg); }
+.tipc .punto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+
+/* Sacar clientes: Excel / Consulta por tipificación y el panel de la consulta */
+.tipc .tipc-acc { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.tipc .tipc-acc button, .tipc .tipc-acc a { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); font-weight: 600;
+  padding: 3px 8px; border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2);
+  cursor: pointer; white-space: nowrap; text-decoration: none; line-height: 18px; }
+.tipc .tipc-acc button:hover, .tipc .tipc-acc a:hover { background: var(--surface-2); color: var(--text); }
+.tipc .tipc-acc button:disabled { opacity: .6; cursor: wait; }
+.tipc .tipc-acc .fa-file-excel { color: var(--success-fg); }
+.tipc .tipc-acc a.principal { background: var(--primary-600); border-color: var(--primary-600); color: var(--text-on-primary); }
+.tipc .tipc-acc a.principal:hover { filter: brightness(1.08); background: var(--primary-600); color: var(--text-on-primary); }
+.tipc tr.sin .tipc-acc button { color: var(--text-2); font-weight: 600; }
+.tipc .tipc-consulta { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3); display: grid; gap: var(--sp-2);
+  background: var(--surface-2); margin-top: var(--sp-2); }
+.tipc .tipc-consulta[hidden] { display: none; }
+.tipc .tipc-consulta textarea { width: 100%; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.45;
+  border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-2); background: var(--surface); color: var(--text); resize: vertical; }
+.tipc .tipc-consulta .tipc-acc { justify-content: flex-start; }
+.tipc .tipc-cerrar { background: none; border: 0; font-size: 20px; line-height: 1; color: var(--text-3); cursor: pointer; padding: 0 4px; }
+.tipc .tipc-cerrar:hover { color: var(--text); }
+
+.tipc details > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; }
+.tipc details > summary::-webkit-details-marker { display: none; }
+.tipc details > summary::before { content: '▸'; color: var(--text-3); }
+.tipc details[open] > summary::before { content: '▾'; }
+.tipc details[open] > summary { margin-bottom: var(--sp-2); }
+.tipc details.tipc-nota { font-size: var(--fs-xs); color: var(--text-3); }
+.tipc details.tipc-nota summary { color: var(--text-2); font-weight: 600; }
+.tipc details.tipc-nota p { margin: 4px 0 0; line-height: 1.5; max-width: 900px; }
+.tipc .tipc-vacio { color: var(--text-3); padding: var(--sp-3) 0; }
+.tipc .tipc-error { color: var(--danger-fg); padding: var(--sp-3) 0; }
+
+/* Ventana propia (En vivo): componente modal-overlay / modal-box de qntkubo.css */
+.tipc-modal .modal-box { max-width: 980px; width: 96%; }
+.tipc-modal .modal-header { align-items: flex-start; position: sticky; top: 0; z-index: 5; }
+.tipc-modal .tipc-sub { font-size: var(--fs-xs); color: var(--text-3); margin-top: 2px; }
+.tipc-modal .modal-body { padding: var(--sp-4) var(--sp-5) var(--sp-5); }
+@media (max-width: 768px) {
+  .tipc-modal .modal-box { width: 100%; }
+  .tipc-modal .modal-body { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+}
