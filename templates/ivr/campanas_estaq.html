@@ -103,6 +103,11 @@
     border-radius: var(--r-md); color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent);
     border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); white-space: nowrap; }
   .eq .res span b { font-size: var(--fs-md); font-weight: 800; }
+  /* En 0 se ven igual (que no parezca que falta el dato), pero apagados para que resalten los que sí tienen. */
+  .eq .res span.cero { --c: var(--text-3); background: transparent; border-style: dashed; font-weight: 500; }
+  .eq .res span.cero b { font-weight: 600; }
+  .eq .res .aviso-res { --c: var(--text-3); background: transparent; border-color: transparent; font-weight: 500; padding-left: 0; }
+  .eq .res .aviso-res.error { --c: var(--danger-fg); }
   /* Resumen de la marcación de EstaQ (en vivo): una fila */
   .eq .rz { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 4px; padding: 5px 8px;
     border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); font-size: 11.5px; color: var(--text-3); }
@@ -217,6 +222,7 @@
   .eq details.leyenda summary { cursor: pointer; color: var(--text-2); font-weight: var(--fw-semibold); }
   .eq details.leyenda p { margin: 6px 0 0; max-width: 1000px; line-height: 1.5; }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='omnic/tipificacion-campana.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -284,6 +290,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/tipificacion-campana.js') }}"></script>
 <script>
 (function() {
   'use strict';
@@ -291,6 +298,9 @@
   const lista = el('lista');
   let D = { campanas: [] }, filtrosUsados = {}, ocupado = 0, opSel = '', calSel = '', verSinDatos = false;
   let R = null;   // resultado de negocio del marcador (/api/ivr/resultados), el mismo del Tablero
+  let estadoR = { error: '' };   // si la última lectura de R falló (la fila lo dice en vez de quedar vacía)
+  // Campaña con llamadas pero sin nada que se le cuente: se muestra en 0, no como "sin datos".
+  const CERO_NEGOCIO = { contactos: 0, recontactos: 0, nuevos: 0, acuerdos: 0, valor_acuerdos: 0, clientes_recaudo: 0, recaudo: 0 };
   let orden = { col: '', dir: -1 };   // clic en Líneas o Avance: mayor primero, menor primero, normal
 
   const COLOR_OP = { DIGITAL: '#1570ef', SATELITES: '#6938ef', MANTENIMIENTO: '#039855', RBK: '#dc6803',
@@ -523,16 +533,29 @@
     // Resultados con su color (los del Inicio): contactos verde, nuevos localizados ámbar,
     // positivos violeta, acuerdos azul y recaudo morado. Contactos, nuevos, acuerdos y recaudo
     // salen de /api/ivr/resultados (las mismas cifras del Tablero); positivos, del informe.
-    const r = R && R.por_campana ? R.por_campana[c.id] : null;
-    const chip = (v, uno, varios, color, ayuda, fmt) => v ? `<span style="--c:${color}" title="${esc(ayuda)}"><b class="num">${fmt ? fmt(v) : nf(v)}</b>${v === 1 ? uno : varios}</span>` : '';
-    const res = [
-      r && chip(r.contactos + r.recontactos, 'contacto', 'contactos', '#067647',
+    // Siempre se ven todas (en 0 apagadas): una campaña sin contactos no puede parecer una sin datos.
+    // Mientras se calculan (o si falló la lectura) se dice en la fila en vez de dejarla vacía.
+    const r = R && R.por_campana ? (R.por_campana[c.id] || CERO_NEGOCIO) : null;
+    const chip = (v, uno, varios, color, ayuda, fmt) => `<span class="${v ? '' : 'cero'}" style="--c:${color}" title="${esc(ayuda)}"><b class="num">${fmt ? fmt(v || 0) : nf(v || 0)}</b>${v === 1 ? uno : varios}</span>`;
+    const esIvr = ['Audio', 'Cola', 'ColaOpcion'].includes(c.tipo);
+    const chipPositivos = () => esIvr
+      ? chip(q.positivos_ivr, ' positivo', ' positivos', '#6941c6', 'Escuchó el audio o interactuó (marcó 1, WhatsApp, cola o asesor) en esta campaña')
+      : chip(q.transferidos, ' a asesor', ' a asesor', '#6941c6', 'Llamadas que el marcador pasó a un asesor ("Predictivo - Contesto Agente"). Los positivos se cuentan solo en IVR. El botón Tipificación muestra qué gestión les dejaron.');
+    let res = '';
+    if (q.sin_cliente) res = chipPositivos() + `<span class="aviso-res" title="Info 1 sin Contacto__c">Cargada sin Contacto__c: no se le pueden contar contactos ni acuerdos</span>`;
+    else if (!q.llamadas) res = !diaPasado() && c.estado === 'En ejecución'
+      ? `<span class="aviso-res">Contactos y acuerdos cuando sus llamadas lleguen a BigQuery (~30 min)</span>` : '';
+    else if (!r) res = estadoR.error
+      ? `<span class="aviso-res error" title="${esc(estadoR.error)}"><i class="fas fa-triangle-exclamation"></i> No se pudieron leer contactos y acuerdos: se reintenta en el próximo minuto</span>`
+      : `<span class="aviso-res"><i class="fas fa-spinner fa-spin"></i> Calculando contactos y acuerdos…</span>`;
+    else res = [
+      chip(r.contactos + r.recontactos, ' contacto', ' contactos', '#067647',
         `Clientes con "Cliente contactado" que se le cuentan a esta campaña: ${nf(r.contactos)} primer contacto del mes + ${nf(r.recontactos)} recontactos`),
-      r && chip(r.nuevos, 'nuevo localizado', 'nuevos localizados', '#b54708', 'Clientes contactados por primera vez (como Performance › Diario)'),
-      chip(q.positivos_ivr, 'positivo', 'positivos', '#6941c6', 'Escuchó el audio o interactuó (marcó 1, WhatsApp, cola o asesor) en esta campaña'),
-      r && chip(r.acuerdos, 'acuerdo', 'acuerdos', '#175cd3', `Acuerdos del comité (cuota 1: ${moneyM(r.valor_acuerdos)}) cuyo último contacto del marcador en los 7 días antes fue esta campaña`),
-      r && chip(r.recaudo, ' recaudo', ' recaudo', '#4a3aa7', `Pagos de clientes cuyo último contacto del marcador en los 30 días antes fue esta campaña (${nf(r.clientes_recaudo)} clientes con su primer pago del mes)`, moneyM),
-    ].filter(Boolean).join('');
+      chip(r.nuevos, ' nuevo localizado', ' nuevos localizados', '#b54708', 'Clientes contactados por primera vez (como Performance › Diario)'),
+      chipPositivos(),
+      chip(r.acuerdos, ' acuerdo', ' acuerdos', '#175cd3', `Acuerdos del comité (cuota 1: ${moneyM(r.valor_acuerdos)}) cuyo último contacto del marcador en los 7 días antes fue esta campaña`),
+      chip(r.recaudo, ' recaudo', ' recaudo', '#4a3aa7', `Pagos de clientes cuyo último contacto del marcador en los 30 días antes fue esta campaña (${nf(r.clientes_recaudo)} clientes con su primer pago del mes)`, moneyM),
+    ].join('');
     const resultados = res ? `<div class="res">${res}</div>` : '';
     const marc = q.llamadas ? `<div class="chips"><span class="chip num" title="Llamadas hechas ${diaTxt()} (con los reintentos), según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span></div>` : '';
     const rz = bloqueResumen(c, q, r);
@@ -569,6 +592,7 @@
       <td class="col-pron">${pronostico}</td>
       <td><div class="herr">
         ${c.acciones.pausa ? `<button type="button" data-a="pausa" class="${pausar ? 'pausar' : 'reanudar'}" title="${esc(c.acciones.pausa_titulo)}"><i class="fas ${pausar ? 'fa-pause' : 'fa-play'}"></i></button><span class="div"></span>` : ''}
+        <button type="button" data-a="tipificacion" title="Tipificación: todos los resultados del marcador y la gestión de los que pasaron a asesor ${diaTxt()}"><i class="fas fa-list-check"></i></button>
         <button type="button" data-a="positivos" title="Descargar positivos (Excel)"><i class="fas fa-file-arrow-down"></i></button>
         <button type="button" data-a="cambiar" title="Cambiar registros (borra la base y carga una nueva)"><i class="fas fa-right-left"></i></button>
         <button type="button" data-a="editar" title="Editar en EstaQ (horario, fechas…)"><i class="fas fa-pen-to-square"></i></button>
@@ -668,18 +692,23 @@
     const clave = `${desde}|${D.dia}`;
     if (diaFuturo()) { R = null; el('negocio').hidden = true; return; }
     if (clave === resultadosClave && Date.now() - resultadosLeidos < 170000) return;   // el servidor lo guarda 5 min
+    // Otro periodo: las cifras del anterior no pueden quedarse en las filas mientras llega el nuevo.
+    if (R && (R.desde !== desde || R.hasta !== D.dia)) { R = null; pintar(); }
     resultadosClave = clave; resultadosLeidos = Date.now();
-    pintarNegocio(null, desde);
+    if (!R) pintarNegocio(null, desde);
     try {
       const data = await leerJson(await fetch('/api/ivr/resultados?' + new URLSearchParams({ desde, hasta: D.dia })));
       if (!data.success) throw new Error(data.message || 'No se pudo leer el resultado del marcador');
       if (clave !== resultadosClave) return;   // llegó tarde: ya se pidió otro periodo
-      R = data;
+      R = data; estadoR = { error: '' };
       pintarNegocio(R, desde);
       pintar();
     } catch (err) {
-      resultadosClave = '';
+      if (clave !== resultadosClave) return;
+      resultadosClave = '';   // el refresco de cada minuto lo vuelve a pedir
+      estadoR = { error: err.message };
       el('negocioNota').textContent = err.message;
+      if (!R) pintar();
     }
   }
 
@@ -707,6 +736,12 @@
 
   /* ---------- acciones ---------- */
   function ejecutar(c, tipo, tr) {
+    // Tipificación del día que se califica (hoy, o el último día del filtro si ya pasó).
+    if (tipo === 'tipificacion') {
+      TipificacionCampana.abrirVentana({ campana: c.id, desde: D.dia, hasta: D.dia, titulo: c.nombre,
+        sub: `#${c.id} · ${[NOMBRE_TIPO[c.tipo] || c.tipo, c.operacion].filter(Boolean).join(' · ')} · tipificación ${diaTxt()}` });
+      return;
+    }
     if (tipo === 'positivos') {
       const q = new URLSearchParams({ desde: c.inicio || '', nombre: c.nombre || '' });
       location.href = `/api/ivr/estaq/campanas/${c.id}/positivos?` + q;
