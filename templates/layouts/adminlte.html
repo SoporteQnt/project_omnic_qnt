@@ -164,6 +164,11 @@
                 <i class="fas fa-house nav-icon"></i> Inicio
             </a>
             {% endif %}
+            {% if puede_ver('/licuadora') %}
+            <a href="/licuadora" class="sidebar-link {% if ep == 'licuadora_pagina' %}active{% endif %}">
+                <i class="fas fa-blender nav-icon"></i> Licuadora
+            </a>
+            {% endif %}
             {% for g in menu %}
             {% set visibles = [] %}
             {% for it in g['items'] if puede_ver(it['url']) %}{% set _ = visibles.append(it) %}{% endfor %}

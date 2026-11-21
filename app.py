@@ -16728,6 +16728,229 @@ def get_detalles_dashboard(bulk_id):
             "message": str(e)
         }), 500
 
+# ==================== LICUADORA ====================
+# Oferta mensual de descuento por cliente (licuadora.py puro + licuadora_bq.py; docs/licuadora.md).
+# Paso 1: calcular y bajar el Excel para la aprobación (Carolina Bernal ajusta, Elizabeth Ramírez
+# aprueba). Paso 2: subir el Excel aprobado y publicar (Excel de mensajería, Campanas_licuadora_AAAAMM
+# y BPM). Un solo trabajo a la vez, en un hilo; la página pregunta el avance.
+
+_licuadora_trabajo = {"corriendo": False, "que": "", "mensaje": "", "avance": None, "error": "",
+                      "inicio": None, "fin": None, "usuario": ""}
+_licuadora_lock = _threading.Lock()
+
+
+def _licuadora_avance(texto, avance=None):
+    _licuadora_trabajo["mensaje"] = texto
+    if avance is not None:
+        _licuadora_trabajo["avance"] = avance
+    logger.info(f"🍹 [LICUADORA] {texto}")
+
+
+def _licuadora_lanzar(que, funcion, *args):
+    with _licuadora_lock:
+        if _licuadora_trabajo["corriendo"]:
+            return False
+        _licuadora_trabajo.update(corriendo=True, que=que, mensaje="Empezando…", avance=None, error="",
+                                  inicio=datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S"), fin=None,
+                                  usuario=registro_logs.usuario_sesion() or "")
+
+    def correr():
+        try:
+            funcion(*args)
+        except Exception as e:
+            logger.exception(f"❌ [LICUADORA] {que}: {e}")
+            _licuadora_trabajo["error"] = str(e)[:500]
+        finally:
+            _licuadora_trabajo.update(corriendo=False, fin=datetime.now(COLOMBIA_TZ).strftime("%H:%M:%S"))
+
+    _threading.Thread(target=correr, daemon=True, name=f"licuadora_{que}").start()
+    return True
+
+
+def _licuadora_calcular(mes, usuario):
+    import licuadora_bq as LB
+    from modo_prueba import es_copia_prueba
+    t0 = time.time()
+    r = LB.calcular(get_bigquery_client(), mes, avance=_licuadora_avance, copia_prueba=es_copia_prueba())
+    _licuadora_avance(f"Listo: {r['clientes']:,} clientes con oferta propuesta.".replace(",", "."))
+    registro_logs.registrar_envio("LICUADORA", "PROPUESTA", usuario=usuario, campana=f"Licuadora {mes} · paso 1",
+                                  clientes={"con oferta": r["clientes"]},
+                                  datos={"Tabla temporal": r.get("temporal") or "(no se guardó)"},
+                                  duracion=time.time() - t0, origen="desde la pantalla")
+
+
+def _licuadora_subir(mes, contenido, usuario):
+    import licuadora_bq as LB
+    _licuadora_avance("Leyendo el Excel aprobado…")
+    r = LB.leer_excel_aprobado(contenido, mes)
+    _licuadora_avance(f"Excel aprobado leído ({usuario}): {r['clientes']:,} clientes.".replace(",", "."))
+
+
+def _licuadora_publicar(mes, hacer_bq, hacer_bpm, usuario, solo_fallidos=False):
+    import licuadora_bq as LB
+    from services import bpm_rebanca
+    t0 = time.time()
+    client = get_bigquery_client()
+    pub = LB.leer_estado(mes).get("publicacion") or {}
+    if solo_fallidos:
+        import pandas as _pd
+        final = _pd.read_parquet(LB.ruta(mes, LB.ARCHIVO_FINAL))
+        fallidos = set((pub.get("bpm") or {}).get("fallidos") or [])
+        todos = _pd.Series(sorted(fallidos))
+    else:
+        final, conteo = LB.preparar_final(client, mes, avance=_licuadora_avance)
+        pub = {"fecha": datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M"), "usuario": usuario, **conteo}
+        LB.guardar_estado(mes, publicacion=pub)
+        if hacer_bq:
+            _licuadora_avance("Subiendo la tabla a BigQuery…")
+            pub["bigquery"] = LB.subir_bigquery(client, mes, final)
+            LB.guardar_estado(mes, publicacion=pub)
+        todos = LB.leer_todos_intradia(client) if hacer_bpm else None
+    if hacer_bpm:
+        import licuadora as L
+        registros = L.registros_bpm(todos, final)
+        if solo_fallidos:
+            registros = registros[registros["ID_salesforce"].isin(fallidos)]
+        _licuadora_avance(f"Cargando al BPM: 0 de {len(registros):,}…".replace(",", "."), 0)
+
+        def av(hechos, total, errores):
+            _licuadora_avance(f"Cargando al BPM: {hechos:,} de {total:,}".replace(",", ".") +
+                              (f" · {errores:,} con error".replace(",", ".") if errores else ""),
+                              round(100 * hechos / max(total, 1)))
+        r = bpm_rebanca.cargar(load_config(), registros, avance=av)
+        anterior = pub.get("bpm") or {}
+        pub["bpm"] = {"fecha": datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d %H:%M"),
+                      "con_oferta": int((registros["con_campanaAccion"] != "").sum()),
+                      "vaciados": int((registros["con_campanaAccion"] == "").sum()),
+                      "exitosos": r["exitosos"] + (anterior.get("exitosos", 0) if solo_fallidos else 0),
+                      "errores": r["errores"], "fallidos": r["fallidos"], "ultimo_error": r["ultimo_error"],
+                      "total": anterior.get("total", r["total"]) if solo_fallidos else r["total"]}
+        LB.guardar_estado(mes, publicacion=pub)
+    bq = pub.get("bigquery") or {}
+    bpm = pub.get("bpm") or {}
+    estado = "ERROR" if bpm.get("errores") else "ENVIADO"
+    registro_logs.registrar_envio(
+        "LICUADORA", estado, usuario=usuario, campana=f"Licuadora {mes} · publicar",
+        clientes={"aprobados": pub.get("aprobados"), "publicados": pub.get("elegibles"),
+                  "BPM con oferta": bpm.get("con_oferta"), "BPM con error": bpm.get("errores")},
+        datos={"BigQuery": bq.get("tabla") if hacer_bq else "(no)", "BPM": "sí" if hacer_bpm else "(no)",
+               "Reintento": "solo los que fallaron" if solo_fallidos else ""},
+        error=(f"{bpm['errores']} registros del BPM con error: {bpm.get('ultimo_error')}" if bpm.get("errores") else None),
+        duracion=time.time() - t0, origen="desde la pantalla")
+    _licuadora_avance("Publicación terminada." if not bpm.get("errores")
+                      else f"Publicación terminada con {bpm['errores']:,} registros del BPM con error.".replace(",", "."))
+
+
+@app.route("/licuadora", methods=["GET"])
+def licuadora_pagina():
+    return render_template("licuadora.html")
+
+
+@app.route("/api/licuadora/estado", methods=["GET"])
+def licuadora_estado():
+    import licuadora_bq as LB
+    from modo_prueba import es_copia_prueba
+    from services import bpm_rebanca
+    mes = LB.mes_actual()
+    est = LB.leer_estado(mes)
+    pub = dict(est.get("publicacion") or {})
+    if pub.get("bpm"):
+        pub["bpm"] = {k: v for k, v in pub["bpm"].items() if k != "fallidos"}
+    est["publicacion"] = pub or None
+    archivos = {c: os.path.exists(LB.ruta(mes, n)) for c, n in LB.EXCELS_MENSAJERIA.items()}
+    archivos["aprobacion"] = os.path.exists(LB.ruta(mes, LB.nombre_excel_aprobacion(mes)))
+    tabla = None
+    if request.args.get("tabla") == "1":
+        try:
+            tabla = LB.info_tabla(get_bigquery_client(), LB.tabla_final(mes))
+        except Exception:
+            tabla = None
+    return jsonify({"success": True, "mes": mes, "estado": est, "trabajo": _licuadora_trabajo,
+                    "parametros": LB.parametros(mes), "archivos": archivos, "tabla": tabla,
+                    "tabla_nombre": LB.tabla_final(mes).replace(LB.P + ".", ""),
+                    "copia_prueba": es_copia_prueba(), "falta_bpm": bpm_rebanca.falta_config(load_config())})
+
+
+@app.route("/api/licuadora/parametros", methods=["POST"])
+def licuadora_parametros():
+    import licuadora_bq as LB
+    d = request.get_json(silent=True) or {}
+    try:
+        p = {"gac": float(d["gac"]), "umbral_membresia": float(d["umbral_membresia"]),
+             "membresia_baja": float(d["membresia_baja"]), "membresia_alta": float(d["membresia_alta"]),
+             "mensaje": str(d.get("mensaje") or "")}
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"success": False, "message": "Revisa los parámetros: deben ser números."}), 400
+    if not (0 <= p["gac"] < 1):
+        return jsonify({"success": False, "message": "El % de GACS va entre 0 y 1 (por ejemplo 0,238)."}), 400
+    if p["mensaje"] and not p["mensaje"].endswith(" "):
+        p["mensaje"] += " "
+    LB.guardar_estado(LB.mes_actual(), parametros=p)
+    return jsonify({"success": True, "parametros": p})
+
+
+@app.route("/api/licuadora/calcular", methods=["POST"])
+def licuadora_calcular():
+    import licuadora_bq as LB
+    ok = _licuadora_lanzar("calcular", _licuadora_calcular, LB.mes_actual(), registro_logs.usuario_sesion() or "")
+    if not ok:
+        return jsonify({"success": False, "message": "Ya hay un proceso de la licuadora corriendo."}), 409
+    return jsonify({"success": True, "message": "Calculando la licuadora (toma unos minutos)."})
+
+
+@app.route("/api/licuadora/subir", methods=["POST"])
+def licuadora_subir():
+    import licuadora_bq as LB
+    # El Excel de la licuadora pesa 35–100 MB (el de octubre 97 MB); el límite general de Omnic es 16 MB.
+    request.max_content_length = 250 * 1024 * 1024
+    f = request.files.get("archivo")
+    if not f or not f.filename.lower().endswith((".xlsx", ".xlsm")):
+        return jsonify({"success": False, "message": "Sube el Excel aprobado (.xlsx)."}), 400
+    contenido = f.read()
+    mes = LB.mes_actual()
+    with open(LB.ruta(mes, "aprobado_subido.xlsx"), "wb") as g:
+        g.write(contenido)
+    ok = _licuadora_lanzar("subir", _licuadora_subir, mes, contenido, registro_logs.usuario_sesion() or "")
+    if not ok:
+        return jsonify({"success": False, "message": "Ya hay un proceso de la licuadora corriendo."}), 409
+    return jsonify({"success": True, "message": "Leyendo el Excel aprobado…"})
+
+
+@app.route("/api/licuadora/publicar", methods=["POST"])
+def licuadora_publicar():
+    import licuadora_bq as LB
+    from modo_prueba import es_copia_prueba
+    from services import bpm_rebanca
+    d = request.get_json(silent=True) or {}
+    hacer_bq, hacer_bpm = bool(d.get("bigquery", True)), bool(d.get("bpm", True))
+    solo_fallidos = bool(d.get("solo_fallidos"))
+    mes = LB.mes_actual()
+    if not os.path.exists(LB.ruta(mes, LB.ARCHIVO_APROBADO)):
+        return jsonify({"success": False, "message": "Primero sube el Excel aprobado."}), 400
+    if es_copia_prueba() and (hacer_bq or hacer_bpm):
+        return jsonify({"success": False, "message": "La copia de prueba no escribe en BigQuery ni en el BPM. "
+                        "Desmarca los dos para generar solo los Excel."}), 400
+    if hacer_bpm and bpm_rebanca.falta_config(load_config()):
+        return jsonify({"success": False, "message": bpm_rebanca.falta_config(load_config())}), 400
+    if solo_fallidos and not os.path.exists(LB.ruta(mes, LB.ARCHIVO_FINAL)):
+        return jsonify({"success": False, "message": "No hay una publicación anterior para reintentar."}), 400
+    ok = _licuadora_lanzar("publicar", _licuadora_publicar, mes, hacer_bq and not solo_fallidos, hacer_bpm,
+                           registro_logs.usuario_sesion() or "", solo_fallidos)
+    if not ok:
+        return jsonify({"success": False, "message": "Ya hay un proceso de la licuadora corriendo."}), 409
+    return jsonify({"success": True, "message": "Publicando la licuadora…"})
+
+
+@app.route("/api/licuadora/descargar/<clave>", methods=["GET"])
+def licuadora_descargar(clave):
+    import licuadora_bq as LB
+    mes = LB.mes_actual()
+    nombres = dict(LB.EXCELS_MENSAJERIA, aprobacion=LB.nombre_excel_aprobacion(mes))
+    if clave not in nombres or not os.path.exists(LB.ruta(mes, nombres[clave])):
+        return jsonify({"success": False, "message": "Ese archivo todavía no existe."}), 404
+    return send_file(LB.ruta(mes, nombres[clave]), as_attachment=True, download_name=nombres[clave])
+
+
 # ==================== MAIN ====================
 
 if __name__ == "__main__":

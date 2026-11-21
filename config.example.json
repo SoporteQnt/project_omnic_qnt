@@ -397,5 +397,12 @@
     "tabla_anterior": "Temporal.transcripciones_9028",
     "carpeta_cola": "datos/transcripcion/cola",
     "pista_vocabulario": ""
+  },
+  "licuadora": {
+    "bpm": {
+      "url": "https://apirebanca.qnt.com.co",
+      "usuario": "",
+      "clave": ""
+    }
   }
 }

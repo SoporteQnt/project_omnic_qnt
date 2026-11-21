@@ -46,3 +46,5 @@ historico.csv
 cache/
 # Cola local de grabaciones por transcribir (audios de clientes)
 datos/transcripcion/
+# Licuadora: propuesta, aprobado y Excel con datos de clientes (licuadora_bq.py)
+datos/licuadora/

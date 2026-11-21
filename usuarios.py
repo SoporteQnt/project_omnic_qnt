@@ -70,6 +70,7 @@ BLOQUEADAS_LECTORES = (
     "/ivr/campanas-estaq", "/api/ivr/estaq",  # líneas, pausar y borrar campañas de EstaQ
     "/agente-marcador", "/api/agente-marcador",  # agente del marcador: carga y mueve líneas solo
     "/transcripcion", "/api/transcripcion",  # lanzar la transcripción de llamadas (entra a EstaQ)
+    "/licuadora", "/api/licuadora",  # licuadora: ofertas del mes, carga a BigQuery y al BPM
     # Configuración y seguridad
     "/config-general", "/config-servers", "/config-apis", "/config-server-apis",
     "/config-flujos-proceso", "/config-bigquery", "/api/servers",
@@ -104,7 +105,7 @@ DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboard
              "/api/sms/reportes/descargar", "/api/sms/positivos/descargar", "/api/inbound/descargar",
              "/api/inbound/reportes/descargar", "/api/envios/exportar",
              "/api/ivr/tipificacion/clientes.xlsx"}  # clientes de una tipificación (con teléfonos)
-PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/",
+PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/", "/api/licuadora/descargar/",
                       "/api/ivr/estaq/campanas/")  # positivos de una campaña EstaQ (sus POST ya se guardan)
 
 # Canal de cada ruta (el primero que coincide). "/" va aparte.
@@ -121,6 +122,7 @@ CANALES = [
     ("email", ("/config-email", "/api/email", "/email")),
     ("ivr", ("/ivr", "/api/ivr")),
     ("inbound", ("/inbound", "/api/inbound")),
+    ("licuadora", ("/licuadora", "/api/licuadora")),
     ("wolkvox", ("/auto-campaigns", "/api/wolkvox", "/api/campaigns", "/api/programaciones",
                  "/saludos-robot", "/api/saludos-robot", "/reportes", "/reports",
                  "/downloads", "/api/servers")),
