@@ -1,0 +1,339 @@
+{% extends "layouts/adminlte.html" %}
+{% block title %}Licuadora{% endblock %}
+{% block page_title %}Licuadora{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Oferta de descuento del mes por cliente: propuesta → aprobación de Comercial → BigQuery y BPM</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Licuadora</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .lq-flujo { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin-bottom: var(--sp-4); }
+  .lq-etapa { display: flex; align-items: center; gap: var(--sp-2); padding: 6px 12px; border-radius: 999px;
+              border: 1px solid var(--border); background: var(--surface); font-size: var(--fs-sm); color: var(--text-2); }
+  .lq-etapa .n { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+                 background: var(--surface-2); color: var(--text-2); font-weight: var(--fw-bold); font-size: var(--fs-xs); }
+  .lq-etapa.hecha { border-color: var(--success-border); background: var(--success-bg); color: var(--success-fg); }
+  .lq-etapa.hecha .n { background: var(--success-fg); color: var(--text-on-primary); }
+  .lq-etapa.actual { border-color: var(--info-border); background: var(--info-bg); color: var(--info-fg); font-weight: var(--fw-semibold); }
+  .lq-etapa.actual .n { background: var(--info-fg); color: var(--text-on-primary); }
+  .lq-flecha { color: var(--text-3); }
+  .lq-pasos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: var(--sp-4); }
+  .lq-kpis { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-6); margin: var(--sp-2) 0 var(--sp-3); }
+  .lq-kpis .v { font-size: var(--fs-xl); font-weight: var(--fw-bold); color: var(--text); font-variant-numeric: tabular-nums; }
+  .lq-kpis .l { font-size: var(--fs-xs); color: var(--text-2); }
+  .lq-nota { font-size: var(--fs-xs); color: var(--text-3); }
+  .lq-tabla { width: 100%; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  .lq-tabla th { font-size: var(--fs-xs); color: var(--text-2); text-transform: uppercase; font-weight: var(--fw-semibold); }
+  .lq-tabla td, .lq-tabla th { padding: 5px 8px; border-bottom: 1px solid var(--border); }
+  .lq-tabla .n { text-align: right; }
+  .lq-tabla tr.grupo td { background: var(--surface-2); font-weight: var(--fw-semibold); }
+  .lq-acciones { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin: var(--sp-3) 0; }
+  .lq-aviso { padding: 8px 12px; border-radius: var(--r-md); font-size: var(--fs-sm); margin: var(--sp-2) 0; }
+  .lq-aviso.ojo { background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning-fg); }
+  .lq-aviso.mal { background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger-fg); }
+  .lq-aviso.ok { background: var(--success-bg); border: 1px solid var(--success-border); color: var(--success-fg); }
+  .lq-aviso.info { background: var(--info-bg); border: 1px solid var(--info-border); color: var(--info-fg); }
+  .lq-barra { height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; margin-top: 6px; }
+  .lq-barra > span { display: block; height: 100%; background: var(--info-fg); }
+  .lq-embudo { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--fs-xs); color: var(--text-2); }
+  .lq-embudo b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .lq-param { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: var(--sp-3); }
+  .lq-param .ancho { grid-column: 1 / -1; }
+  .lq-ejemplo { font-size: var(--fs-sm); background: var(--surface-2); border-radius: var(--r-md); padding: 6px 10px; margin-top: 4px; }
+  .lq-check { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; font-size: var(--fs-sm); }
+  .lq-check input { margin-top: 3px; }
+  .lq-trabajo { display: none; }
+  .lq-trabajo.visible { display: block; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="lq-flujo" id="lqFlujo"></div>
+
+<div class="lq-aviso info lq-trabajo" id="lqTrabajo">
+  <i class="fas fa-spinner fa-spin mr-1"></i> <span id="lqTrabajoTxt"></span>
+  <div class="lq-barra" id="lqTrabajoBarra" style="display:none"><span style="width:0"></span></div>
+</div>
+<div class="lq-aviso mal" id="lqError" style="display:none"></div>
+
+<div class="lq-pasos">
+  <!-- Paso 1 -->
+  <div class="card card-outline card-primary">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-calculator mr-1"></i> Paso 1 · Excel para la aprobación</h3></div>
+    <div class="card-body">
+      <p class="mb-2">Calcula la oferta de cada cliente con los parámetros de Riesgos, deja solo a los que pueden recibirla este mes y arma el Excel para que Comercial lo ajuste.</p>
+      <div id="lqCalculo" class="lq-nota">Todavía no se ha calculado la licuadora de este mes.</div>
+      <div class="lq-acciones">
+        <button type="button" class="btn btn-primary btn-sm" id="lqCalcular"><i class="fas fa-blender mr-1"></i> Calcular licuadora</button>
+        <a class="btn btn-outline-primary btn-sm disabled" id="lqBajarAprobacion" href="/api/licuadora/descargar/aprobacion"><i class="fas fa-file-excel mr-1"></i> Bajar Excel para aprobación</a>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="lqCopiarCorreo" disabled><i class="fas fa-copy mr-1"></i> Copiar texto del correo</button>
+      </div>
+      <div class="lq-nota">Se envía a <b>Carolina Bernal</b> (ajusta las carteras más castigadas) y <b>Elizabeth Ramírez</b> (aprueba). Ellas solo cambian la <b>columna verde</b> «Final oferta sobre capital aprobado» (sin GACS, IVA ni membresía) o borran filas.</div>
+    </div>
+  </div>
+
+  <!-- Paso 2 -->
+  <div class="card card-outline card-primary">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-file-circle-check mr-1"></i> Paso 2 · Subir el Excel aprobado y publicar</h3></div>
+    <div class="card-body">
+      <div class="lq-acciones">
+        <input type="file" id="lqArchivo" accept=".xlsx,.xlsm" class="form-control-file" style="max-width: 280px">
+        <button type="button" class="btn btn-primary btn-sm" id="lqSubir"><i class="fas fa-upload mr-1"></i> Subir aprobado</button>
+      </div>
+      <div id="lqAprobacion" class="lq-nota">Sube el Excel que devolvió Comercial (las mismas hojas del Paso 1).</div>
+
+      <div id="lqPublicarCaja" style="display:none">
+        <hr>
+        <div class="lq-check"><input type="checkbox" id="lqChkBq" checked><label for="lqChkBq">Tabla en BigQuery <code id="lqTablaNombre"></code> <span id="lqTablaInfo" class="lq-nota"></span><br><span class="lq-nota">La leen las campañas de SMS, email, IVR y marcador.</span></label></div>
+        <div class="lq-check"><input type="checkbox" id="lqChkBpm" checked><label for="lqChkBpm">BPM (texto de la oferta que ve el asesor) <br><span class="lq-nota">Los clientes del intradía que no están en la licuadora quedan sin oferta (reemplaza la del mes anterior).</span></label></div>
+        <div id="lqFaltaBpm" class="lq-aviso ojo" style="display:none"></div>
+        <div class="lq-acciones">
+          <button type="button" class="btn btn-success btn-sm" id="lqPublicar"><i class="fas fa-rocket mr-1"></i> Publicar licuadora</button>
+          <button type="button" class="btn btn-outline-warning btn-sm" id="lqReintentar" style="display:none"><i class="fas fa-rotate-right mr-1"></i> Reintentar los que fallaron en el BPM</button>
+        </div>
+        <div id="lqPublicacion"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<details class="card card-outline card-secondary mt-3" id="lqCardParam">
+  <summary class="card-header" style="cursor:pointer"><h3 class="card-title"><i class="fas fa-sliders mr-1"></i> Parámetros del mes (mensaje; GACS y membresía de respaldo)</h3></summary>
+  <div class="card-body">
+    <div class="lq-param">
+      <div class="form-group mb-0"><label for="lqGac">% GACS + IVA (externos)</label><input type="number" step="0.001" min="0" max="0.99" id="lqGac" class="form-control form-control-sm"><span class="lq-nota">0,238 = 23,8 %</span></div>
+      <div class="form-group mb-0"><label for="lqUmbral">Umbral membresía</label><input type="number" step="1000" id="lqUmbral" class="form-control form-control-sm"></div>
+      <div class="form-group mb-0"><label for="lqBaja">Membresía baja (≤ umbral)</label><input type="number" step="1000" id="lqBaja" class="form-control form-control-sm"></div>
+      <div class="form-group mb-0"><label for="lqAlta">Membresía alta</label><input type="number" step="1000" id="lqAlta" class="form-control form-control-sm"></div>
+      <div class="form-group mb-0 ancho"><label for="lqMensaje">Mensaje del mes (va antes del valor)</label><input type="text" id="lqMensaje" class="form-control form-control-sm" maxlength="200"><span class="lq-nota">Ejemplo: <span id="lqMensajeEjemplo"></span></span></div>
+    </div>
+    <div class="lq-acciones"><button type="button" class="btn btn-outline-primary btn-sm" id="lqGuardarParam"><i class="fas fa-save mr-1"></i> Guardar parámetros</button>
+      <span class="lq-nota">El valor con GACS o membresía sale del Excel aprobado (cálculo de Carolina). Estos % solo se usan para las filas que no lo traen y para llenar la hoja Parámetros del Excel del Paso 1.</span></div>
+  </div>
+</details>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const nf = n => Math.round(Number(n || 0)).toLocaleString('es-CO');
+  const mm = n => '$' + (Number(n || 0) / 1e6).toLocaleString('es-CO', { maximumFractionDigits: 0 }) + ' M';
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  let datos = null, temporizador = null, primera = true;
+
+  function aviso(mensaje, tipo) {
+    if (window.registrarAvisoPantalla) window.registrarAvisoPantalla(mensaje, tipo);
+    const e = $('lqError');
+    if (tipo === 'warning' || tipo === 'danger') { e.textContent = mensaje; e.style.display = ''; }
+  }
+
+  function nombreMes(mes) { return MESES[Number(mes.slice(5, 7)) - 1] + ' ' + mes.slice(0, 4); }
+
+  // El mensaje se arrastra de un mes a otro: avisa si nombra un mes que no es el actual.
+  function mesEnMensaje() {
+    const m = ((datos && datos.parametros && datos.parametros.mensaje) || '').toLowerCase();
+    const actual = MESES[Number(datos.mes.slice(5, 7)) - 1];
+    return MESES.find(x => x !== actual && new RegExp('\\b' + x + '\\b').test(m)) || '';
+  }
+
+  function flujo(est, pub) {
+    const c = est.calculo, a = est.aprobacion;
+    const pasos = [
+      ['Calcular', !!c], ['Aprobación de Comercial', !!a], ['Subir aprobado', !!a],
+      ['Publicar (BigQuery y BPM)', !!(pub && (pub.bigquery || (pub.bpm && !pub.bpm.errores)))],
+    ];
+    const actual = pasos.findIndex(p => !p[1]);
+    $('lqFlujo').innerHTML = `<strong class="mr-2">${esc(nombreMes(datos.mes))}</strong>` + pasos.map((p, i) =>
+      `<span class="lq-etapa ${p[1] ? 'hecha' : (i === actual ? 'actual' : '')}"><span class="n">${p[1] ? '✓' : i + 1}</span>${p[0]}</span>`
+    ).join('<span class="lq-flecha"><i class="fas fa-chevron-right"></i></span>');
+  }
+
+  function tablaHojas(filas, cols) {
+    return `<table class="lq-tabla mt-2"><thead><tr>${cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>` +
+      filas.map(f => `<tr class="${f._grupo ? 'grupo' : ''}">${cols.map(c => `<td class="${c[2] || ''}">${c[1](f)}</td>`).join('')}</tr>`).join('') + '</tbody></table>';
+  }
+
+  function pintarCalculo(c) {
+    if (!c) { $('lqCalculo').innerHTML = 'Todavía no se ha calculado la licuadora de este mes.'; return; }
+    const k = c.conteo || {};
+    const embudo = [['intradía', k.intradia], ['con cupo', k.con_cupo], ['con parámetro', k.con_parametro], ['deuda > $500 mil', k.mas_de_500_mil],
+                    ['operador de licuadora', k.operador_licuadora], ['con estación', k.con_estacion], ['pueden recibir oferta', k.final]]
+      .filter(x => x[1] != null).map(x => `<span>${x[0]} <b>${nf(x[1])}</b></span>`).join('<span>→</span>');
+    const filas = [];
+    (c.por_hoja || []).forEach(h => {
+      filas.push({ _grupo: true, Operado_Por__c: h.Hoja, clientes: h.clientes, oferta: h.oferta });
+      (c.por_operador || []).filter(o => o.Hoja === h.Hoja).forEach(o => filas.push(o));
+    });
+    $('lqCalculo').innerHTML = `<div class="lq-kpis"><div><div class="v">${nf(c.clientes)}</div><div class="l">clientes con oferta</div></div>` +
+      `<div><div class="v">${mm(c.suma_propuesta)}</div><div class="l">oferta propuesta (sin cargos)</div></div>` +
+      `<div><div class="v">${esc(c.fecha.slice(8, 10) + '/' + c.fecha.slice(5, 7) + ' ' + c.fecha.slice(11))}</div><div class="l">calculada (${Math.round((c.segundos || 0) / 60)} min)</div></div></div>` +
+      `<div class="lq-embudo">${embudo}</div>` +
+      `<details class="mt-2"><summary class="lq-nota">Por hoja y operador</summary>${tablaHojas(filas, [
+        ['Operador', f => esc(f.Operado_Por__c)], ['Clientes', f => nf(f.clientes), 'n'], ['Oferta', f => mm(f.oferta), 'n'],
+        ['% del capital', f => f.capital ? (100 * f.oferta / f.capital).toFixed(1) + ' %' : '', 'n']])}</details>` +
+      (c.temporal ? `<div class="lq-nota mt-1">También quedó en <code>${esc(c.temporal.replace('capable-arbor-209819.', ''))}</code>.</div>` : '');
+  }
+
+  function pintarAprobacion(a) {
+    if (!a) { $('lqAprobacion').innerHTML = 'Sube el Excel que devolvió Comercial (las mismas hojas del Paso 1).'; $('lqPublicarCaja').style.display = 'none'; return; }
+    const c = a.comparacion || {};
+    let html = `<div class="lq-kpis"><div><div class="v">${nf(a.clientes)}</div><div class="l">clientes aprobados</div></div>`;
+    if (c.suma_aprobada != null) {
+      const dif = c.suma_propuesta ? (100 * (c.suma_aprobada / c.suma_propuesta - 1)) : 0;
+      html += `<div><div class="v">${mm(c.suma_aprobada)}</div><div class="l">aprobado sin cargos (${dif >= 0 ? '+' : ''}${dif.toFixed(1)} % vs propuesta)</div></div>`;
+    }
+    if (a.cargo_de_excel != null) html += `<div><div class="v">${nf(a.cargo_de_excel)}</div><div class="l">con GACS/membresía del Excel (Carolina)</div></div>`;
+    html += `<div><div class="v">${esc(a.fecha.slice(8, 10) + '/' + a.fecha.slice(5, 7) + ' ' + a.fecha.slice(11))}</div><div class="l">subido</div></div></div>`;
+    if (c.iguales != null) {
+      html += `<div class="lq-embudo"><span>iguales <b>${nf(c.iguales)}</b></span><span>bajaron <b>${nf(c.bajaron)}</b></span><span>subieron <b>${nf(c.subieron)}</b></span>` +
+              `<span>quitados <b>${nf(c.quitados)}</b></span><span>nuevos <b>${nf(c.nuevos)}</b></span></div>`;
+      if (c.sobre_capital) html += `<div class="lq-aviso ojo">${nf(c.sobre_capital)} ofertas aprobadas quedan por encima del capital del cliente.</div>`;
+      if (c.nuevos) html += `<div class="lq-aviso ojo">${nf(c.nuevos)} clientes no estaban en la propuesta de este mes.</div>`;
+    }
+    (a.avisos || []).forEach(t => { html += `<div class="lq-aviso ojo">${esc(t)}</div>`; });
+    html += tablaHojas(a.por_hoja || [], [['Hoja', f => esc(f.Hoja)], ['Clientes', f => nf(f.clientes), 'n'], ['Sin cargos', f => mm(f.bruto), 'n'], ['Con GACS o membresía', f => mm(f.con_cargo), 'n']]);
+    if ((c.por_operador || []).length) {
+      html += `<details class="mt-2"><summary class="lq-nota">Cambios por operador</summary>${tablaHojas(c.por_operador, [
+        ['Operador', f => esc(f.Operado_Por__c)], ['Aprobados', f => nf(f.clientes), 'n'], ['Cambiados', f => nf(f.cambiados), 'n'],
+        ['Quitados', f => nf(f.quitados), 'n'], ['Propuesta', f => mm(f.propuesta), 'n'], ['Aprobado', f => mm(f.aprobado), 'n']])}</details>`;
+    }
+    const otroMes = mesEnMensaje();
+    if (otroMes) html += `<div class="lq-aviso ojo">El mensaje del mes dice «${esc(otroMes)}»: cámbialo en Parámetros del mes antes de publicar.</div>`;
+    if ((a.ejemplos || []).length) {
+      html += '<div class="lq-nota mt-2">Así le sale el texto al asesor:</div>' + a.ejemplos.map(e => `<div class="lq-ejemplo">${esc(e.Campana_Accion__c)}</div>`).join('');
+    }
+    $('lqAprobacion').innerHTML = html;
+    $('lqPublicarCaja').style.display = '';
+  }
+
+  function pintarPublicacion(p) {
+    let html = '';
+    if (p) {
+      html += `<div class="lq-aviso ${p.bpm && p.bpm.errores ? 'ojo' : 'ok'}"><b>Publicada ${esc(p.fecha.slice(8, 10) + '/' + p.fecha.slice(5, 7) + ' ' + p.fecha.slice(11))}</b>` +
+        ` · ${nf(p.elegibles)} de ${nf(p.aprobados)} aprobados siguen pudiendo recibir oferta` + (p.salieron ? ` (${nf(p.salieron)} salieron: ya pagaron, hicieron acuerdo o dijeron «otras prioridades»)` : '') +
+        (p.bigquery ? `<br>BigQuery: <code>${esc(p.bigquery.tabla)}</code> · ${nf(p.bigquery.filas)} filas` : '') +
+        (p.bpm ? `<br>BPM: ${nf(p.bpm.exitosos)} de ${nf(p.bpm.total)} registros (${nf(p.bpm.con_oferta)} con oferta, ${nf(p.bpm.vaciados)} sin oferta)` +
+                 (p.bpm.errores ? ` · <b>${nf(p.bpm.errores)} con error</b>: ${esc(p.bpm.ultimo_error)}` : '') : '') + '</div>';
+      const a = datos.archivos;
+      html += '<div class="lq-acciones">' + [['externos', 'Excel 1 · Externos (GACS)'], ['internos', 'Excel 2 · Internos (membresía)'], ['consolidado', 'Excel 3 · Consolidado']]
+        .filter(x => a[x[0]]).map(x => `<a class="btn btn-outline-primary btn-sm" href="/api/licuadora/descargar/${x[0]}"><i class="fas fa-file-excel mr-1"></i> ${x[1]}</a>`).join('') + '</div>';
+    }
+    $('lqPublicacion').innerHTML = html;
+    $('lqReintentar').style.display = p && p.bpm && p.bpm.errores ? '' : 'none';
+  }
+
+  function pintarParametros(p) {
+    if (!primera) return;
+    $('lqGac').value = p.gac; $('lqUmbral').value = p.umbral_membresia; $('lqBaja').value = p.membresia_baja;
+    $('lqAlta').value = p.membresia_alta; $('lqMensaje').value = p.mensaje; ejemploMensaje();
+  }
+
+  function ejemploMensaje() {
+    $('lqMensajeEjemplo').textContent = ($('lqMensaje').value || '') + '$1.234.000 Incluyendo Membresía';
+  }
+
+  function pintar(d) {
+    datos = d;
+    const est = d.estado || {}, t = d.trabajo || {};
+    flujo(est, est.publicacion);
+    pintarCalculo(est.calculo);
+    pintarAprobacion(est.aprobacion);
+    pintarPublicacion(est.publicacion);
+    pintarParametros(d.parametros);
+    $('lqTablaNombre').textContent = d.tabla_nombre;
+    if (d.tabla) $('lqTablaInfo').textContent = `· ya existe con ${nf(d.tabla.filas)} filas (${d.tabla.modificada}): se reemplaza`;
+    $('lqBajarAprobacion').classList.toggle('disabled', !d.archivos.aprobacion);
+    $('lqCopiarCorreo').disabled = !est.calculo;
+    $('lqCalcular').innerHTML = `<i class="fas fa-blender mr-1"></i> ${est.calculo ? 'Volver a calcular' : 'Calcular licuadora'}`;
+    const fb = $('lqFaltaBpm');
+    const avisoBpm = d.copia_prueba ? 'Copia de prueba: no escribe en BigQuery ni en el BPM; desmarca los dos para generar solo los Excel.' : (d.falta_bpm || '');
+    fb.style.display = avisoBpm ? '' : 'none'; fb.textContent = avisoBpm;
+    if (d.copia_prueba && primera) { $('lqChkBq').checked = false; $('lqChkBpm').checked = false; }
+    // trabajo en curso
+    const caja = $('lqTrabajo');
+    caja.classList.toggle('visible', !!t.corriendo);
+    $('lqTrabajoTxt').textContent = t.corriendo ? `${t.mensaje} (desde ${t.inicio}${t.usuario ? ', ' + t.usuario : ''})` : '';
+    const barra = $('lqTrabajoBarra');
+    barra.style.display = t.corriendo && t.avance != null ? '' : 'none';
+    barra.firstElementChild.style.width = (t.avance || 0) + '%';
+    if (!t.corriendo && t.error && t.fin) aviso(`El último proceso (${t.que}) falló: ${t.error}`, 'danger');
+    else if (t.corriendo) $('lqError').style.display = 'none';
+    ['lqCalcular', 'lqSubir', 'lqPublicar', 'lqReintentar'].forEach(id => { $(id).disabled = !!t.corriendo; });
+    primera = false;
+    clearTimeout(temporizador);
+    if (t.corriendo) temporizador = setTimeout(() => cargar(false), 3000);
+  }
+
+  function cargar(conTabla) {
+    return fetch('/api/licuadora/estado' + (conTabla ? '?tabla=1' : ''))
+      .then(r => r.json()).then(pintar).catch(e => aviso('No se pudo leer el estado de la licuadora: ' + e, 'warning'));
+  }
+
+  function enviar(url, opciones, okMsg) {
+    $('lqError').style.display = 'none';
+    return fetch(url, opciones).then(r => r.json()).then(d => {
+      if (!d.success) { aviso(d.message, 'warning'); return; }
+      cargar(false);
+    }).catch(e => aviso('Error: ' + e, 'danger'));
+  }
+
+  $('lqCalcular').addEventListener('click', () => {
+    const est = (datos && datos.estado) || {};
+    if (est.calculo && !confirm('Volver a calcular reemplaza la propuesta de este mes y borra el Excel aprobado que se haya subido. ¿Seguir?')) return;
+    enviar('/api/licuadora/calcular', { method: 'POST' });
+  });
+
+  $('lqSubir').addEventListener('click', () => {
+    const f = $('lqArchivo').files[0];
+    if (!f) { aviso('Elige primero el Excel aprobado.', 'warning'); return; }
+    const fd = new FormData(); fd.append('archivo', f);
+    enviar('/api/licuadora/subir', { method: 'POST', body: fd });
+  });
+
+  function publicar(soloFallidos) {
+    const bq = $('lqChkBq').checked, bpm = $('lqChkBpm').checked;
+    const a = (datos.estado || {}).aprobacion || {};
+    let txt;
+    if (soloFallidos) txt = 'Se vuelven a enviar al BPM solo los registros que fallaron. ¿Seguir?';
+    else {
+      const partes = ['Se publica la licuadora de ' + nombreMes(datos.mes) + ' con ' + nf(a.clientes) + ' clientes aprobados (menos los que ya pagaron o hicieron acuerdo).'];
+      if (bq) partes.push('• BigQuery: se reemplaza ' + datos.tabla_nombre + (datos.tabla ? ' (hoy tiene ' + nf(datos.tabla.filas) + ' filas).' : '.'));
+      if (bpm) partes.push('• BPM: el asesor verá la oferta nueva; los demás clientes del intradía quedan sin oferta.');
+      if (!bq && !bpm) partes.push('Solo se generan los Excel de mensajería.');
+      if (mesEnMensaje()) partes.push('⚠ El mensaje del mes todavía dice «' + mesEnMensaje() + '».');
+      txt = partes.join('\n') + '\n\n¿Publicar?';
+    }
+    if (!confirm(txt)) return;
+    enviar('/api/licuadora/publicar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bigquery: bq, bpm: bpm, solo_fallidos: !!soloFallidos }) });
+  }
+  $('lqPublicar').addEventListener('click', () => publicar(false));
+  $('lqReintentar').addEventListener('click', () => publicar(true));
+
+  $('lqCopiarCorreo').addEventListener('click', () => {
+    const c = (datos.estado || {}).calculo || {};
+    const texto = `Asunto: Revisión Licuadora ${nombreMes(datos.mes).replace(/^./, x => x.toUpperCase())}\n\n` +
+      `Hola a todos,\n\nEnviamos los clientes con la oferta de licuadora de ${nombreMes(datos.mes)} (${nf(c.clientes)} clientes).\n` +
+      `Por favor ajustar solo la columna verde «Final oferta sobre capital aprobado» (sin GACS, IVA ni membresía) o borrar las filas que no van.\n\n` +
+      `En espera de su aprobación.\n\nSaludos,`;
+    navigator.clipboard.writeText(texto).then(() => { $('lqCopiarCorreo').innerHTML = '<i class="fas fa-check mr-1"></i> Copiado'; },
+      () => aviso('No se pudo copiar el texto.', 'warning'));
+  });
+
+  $('lqMensaje').addEventListener('input', ejemploMensaje);
+  $('lqGuardarParam').addEventListener('click', () => {
+    const cuerpo = { gac: $('lqGac').value, umbral_membresia: $('lqUmbral').value, membresia_baja: $('lqBaja').value,
+                     membresia_alta: $('lqAlta').value, mensaje: $('lqMensaje').value };
+    fetch('/api/licuadora/parametros', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) })
+      .then(r => r.json()).then(d => {
+        if (!d.success) { aviso(d.message, 'warning'); return; }
+        $('lqGuardarParam').innerHTML = '<i class="fas fa-check mr-1"></i> Guardados';
+        setTimeout(() => { $('lqGuardarParam').innerHTML = '<i class="fas fa-save mr-1"></i> Guardar parámetros'; }, 2500);
+      });
+  });
+
+  cargar(true);
+})();
+</script>
+{% endblock %}
