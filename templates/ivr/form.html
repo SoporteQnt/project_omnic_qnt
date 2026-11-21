@@ -1051,7 +1051,7 @@
         diaFinal.value = plan.fecha_envio;
         diaFinal.dispatchEvent(new Event('change'));
       }
-      nombreInput.value = `${PREFIJOS[plan.tipo_marcado]} ${pt.nombre}`;
+      nombreInput.value = pt.sin_prefijo ? pt.nombre : `${PREFIJOS[plan.tipo_marcado]} ${pt.nombre}`;
       nombreInput.dispatchEvent(new Event('input'));
       switchDup.checked = plan.excluir_ya_cargados;
       archivos.splice(0, archivos.length, { file: archivo, op: plan.operacion });
