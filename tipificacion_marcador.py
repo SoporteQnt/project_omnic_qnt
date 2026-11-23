@@ -138,11 +138,12 @@ _TEL = "RIGHT(REGEXP_REPLACE(IFNULL({}, ''), r'\\D', ''), 10)"
 # asesor del cliente ese día en cualquiera de ellas (la gestión es de la llamada anterior).
 _SQL_LLAMADAS_TIP = f"""
 WITH llam AS (
-  SELECT ROW_NUMBER() OVER () AS id, cli, camp, nombre, dia, t, seg, tel_a, tel_b,
+  SELECT ROW_NUMBER() OVER () AS id, cli, camp, nombre, dia, t, seg, tel_a, tel_b, agente, usr,
          COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))) AS fin
   FROM (
     SELECT TRIM(Info1) AS cli, CodCampanna AS camp, Nombre AS nombre, Fecha AS dia, {_FECHA_MOD} AS t,
            SAFE_CAST(Tiempo_Hablado AS INT64) AS seg,
+           NULLIF(TRIM(Agente), '') AS agente, NULLIF(TRIM(user_RBK), '') AS usr,
            {_TEL.format('Telefono1')} AS tel_a, {_TEL.format('Telefono2')} AS tel_b,
            LEAD({_FECHA_MOD}) OVER (PARTITION BY TRIM(Info1), Fecha ORDER BY {_FECHA_MOD}) AS siguiente
     FROM {dm.MARCADOR_SIN_REPETIDOS}
@@ -153,7 +154,7 @@ WITH llam AS (
 -- ges_fechaGestion ya está en hora Colombia (agentes.py), igual que FechaMod.
 g AS (
   SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS f,
-         ges_resultadoPrincipal AS res, ges_estadoContacto AS est
+         ges_resultadoPrincipal AS res, ges_estadoContacto AS est, NULLIF(TRIM(ges_userRbk), '') AS usr
   FROM `{TABLA_GESTIONES}`
   WHERE ges_fechaGestion >= DATETIME_SUB(DATETIME(@desde), INTERVAL {TOLERANCIA_MIN} MINUTE)
     AND ges_fechaGestion < DATETIME(DATE_ADD(@hasta, INTERVAL 1 DAY))
@@ -161,7 +162,8 @@ g AS (
 tip AS (
   SELECT l.id, ANY_VALUE(l.cli) AS cli, ANY_VALUE(l.camp) AS camp, ANY_VALUE(l.nombre) AS nombre,
          ANY_VALUE(l.t) AS t, ANY_VALUE(l.seg) AS seg, ANY_VALUE(l.tel_a) AS tel_a, ANY_VALUE(l.tel_b) AS tel_b,
-         ARRAY_AGG(IF(g.f IS NULL, NULL, STRUCT(g.res AS res, g.est AS est)) IGNORE NULLS ORDER BY g.f LIMIT 1)[SAFE_OFFSET(0)] AS gestion
+         ANY_VALUE(l.agente) AS agente,
+         ARRAY_AGG(IF(g.f IS NULL, NULL, STRUCT(g.res AS res, g.est AS est, g.usr AS usr)) IGNORE NULLS ORDER BY g.f LIMIT 1)[SAFE_OFFSET(0)] AS gestion
   FROM llam l
   LEFT JOIN g ON g.cli = l.cli AND g.f >= DATETIME_SUB(l.t, INTERVAL {TOLERANCIA_MIN} MINUTE) AND g.f < l.fin
   GROUP BY l.id)"""
@@ -315,11 +317,19 @@ def sql_clientes(alcance: Alcance, desde: date, hasta: date, resultado: str = ""
     plantilla = _SQL_LLAMADAS_TIP + f""",
 -- Una fila por cliente: su última llamada tipificada del periodo (o la última, si ninguna lo fue).
 ultima AS (
-  SELECT cli, ARRAY_AGG(STRUCT(camp, nombre, t, seg, tel_a, tel_b, gestion)
+  SELECT cli, ARRAY_AGG(STRUCT(camp, nombre, t, seg, tel_a, tel_b, agente, gestion)
                         ORDER BY gestion IS NOT NULL DESC, t DESC LIMIT 1)[OFFSET(0)] AS u
   FROM tip GROUP BY cli),
 elegidos AS (
-  SELECT cli, u.camp, u.nombre, u.t, u.seg, u.tel_a, u.tel_b, u.gestion FROM ultima WHERE {filtro}),
+  SELECT cli, u.camp, u.nombre, u.t, u.seg, u.tel_a, u.tel_b, u.agente, u.gestion FROM ultima WHERE {filtro}),
+-- Agentes: el que atendió la llamada (Agente del marcador), el usuario que guardó la gestión
+-- (ges_userRbk con el nombre que le da el marcador; si no aparece, el ID) y todos los que
+-- atendieron al cliente en el periodo.
+nombres_agente AS (
+  SELECT usr, ANY_VALUE(agente) AS agente FROM llam WHERE usr IS NOT NULL AND agente IS NOT NULL GROUP BY usr),
+agentes_cliente AS (
+  SELECT cli, STRING_AGG(DISTINCT agente, ', ' ORDER BY agente) AS agentes
+  FROM tip WHERE agente IS NOT NULL GROUP BY cli),
 prohibidos AS (
   SELECT tel FROM (
     SELECT {_TEL.format('Telefono')} AS tel FROM `{TABLA_TUTELAS}`
@@ -338,8 +348,12 @@ permitidos AS (
 SELECT e.cli AS Contacto__c, p.tels[SAFE_OFFSET(0)] AS tel1, p.tels[SAFE_OFFSET(1)] AS tel2,
        IFNULL(e.gestion.res, @sin_tipificar) AS tipificacion, e.gestion.est AS estado_contacto,
        e.camp AS campana_origen, e.nombre AS campana_nombre,
-       FORMAT_DATETIME('%Y-%m-%d %H:%M', e.t) AS llamada, e.seg AS tiempo_hablado_seg
-FROM elegidos e LEFT JOIN permitidos p ON p.cli = e.cli{solo_tel}
+       FORMAT_DATETIME('%Y-%m-%d %H:%M', e.t) AS llamada, e.seg AS tiempo_hablado_seg,
+       e.agente AS agente_llamada, COALESCE(n.agente, e.gestion.usr) AS agente_gestion,
+       a.agentes AS agentes_periodo
+FROM elegidos e LEFT JOIN permitidos p ON p.cli = e.cli
+LEFT JOIN nombres_agente n ON n.usr = e.gestion.usr
+LEFT JOIN agentes_cliente a ON a.cli = e.cli{solo_tel}
 ORDER BY campana_origen, llamada"""
     params = alcance.parametros(desde, hasta) + [
         bigquery.ScalarQueryParameter("vacio", "STRING", VACIO),
@@ -409,7 +423,8 @@ def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resu
     y, si es de más de una campaña, Por campaña."""
     import pandas as pd
     columnas = ["Contacto__c", "tel1", "tel2", "tipificacion", "estado_contacto", "campana_origen",
-                "campana_nombre", "llamada", "tiempo_hablado_seg"]
+                "campana_nombre", "llamada", "tiempo_hablado_seg", "agente_llamada", "agente_gestion",
+                "agentes_periodo"]
     clientes = pd.DataFrame(datos["filas"], columns=columnas)
     resumen = pd.DataFrame([
         ("Campañas", alcance.describir()), ("Periodo", _periodo(desde, hasta)),
@@ -421,6 +436,8 @@ def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resu
                   "periodo es esta (a cada llamada le toca la primera gestión del cliente después de ella, ese mismo "
                   "día). Si después quedó con otra tipificación, no sale. Una fila por cliente."),
         ("Teléfonos", "tel1 y tel2 = los del registro en el marcador de esa llamada, sin tutela ni lista negra."),
+        ("Agentes", "agente_llamada = quien atendió esa llamada en el marcador; agente_gestion = quien guardó la "
+                    "gestión (tipificación); agentes_periodo = todos los que atendieron al cliente en el periodo."),
         ("Para cargarlo", "Marcador › Enviar › Excel: Telefono 1 = tel1, Telefono 2 = tel2 (Contacto__c va solo a Info 1)."),
     ], columns=["Dato", "Valor"])
     por_campana = None
@@ -432,7 +449,8 @@ def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resu
     with pd.ExcelWriter(bio, engine="openpyxl") as writer:
         clientes.to_excel(writer, sheet_name="Clientes", index=False)
         resumen.to_excel(writer, sheet_name="Resumen", index=False)
-        anchos = [("Clientes", {"A": 22, "B": 13, "C": 13, "D": 28, "E": 24, "F": 15, "G": 40, "H": 17, "I": 18}),
+        anchos = [("Clientes", {"A": 22, "B": 13, "C": 13, "D": 28, "E": 24, "F": 15, "G": 40, "H": 17, "I": 18,
+                                "J": 30, "K": 30, "L": 50}),
                   ("Resumen", {"A": 58, "B": 110})]
         if por_campana is not None:
             por_campana.to_excel(writer, sheet_name="Por campaña", index=False)
