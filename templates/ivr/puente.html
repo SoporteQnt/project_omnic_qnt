@@ -1,0 +1,290 @@
+{% extends "layouts/adminlte.html" %}
+{# Marcador › Puente en vivo (puente_ivr_web.py): positivos del IVR leídos directo de EstaQ cada N minutos
+   y agregados a una campaña destino con la API Solati_MarcadorAdd. Datos: /api/ivr/puente. #}
+{% block title %}Puente en vivo{% endblock %}
+{% block page_title %}Puente en vivo{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Los positivos del IVR pasan a una campaña predeterminada a los pocos minutos, sin esperar a BigQuery</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Puente en vivo</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .pt-flujo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: .85rem; color: var(--text-secondary); }
+  .pt-flujo .paso { border: 1px solid var(--border); border-radius: var(--r-md); padding: 8px 12px; background: var(--surface); color: var(--text-primary); }
+  .pt-flujo .paso b { display: block; font-size: .8rem; }
+  .pt-flujo i.fa-arrow-right { color: var(--text-secondary); }
+  .pt-lista { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 14px; }
+  .pt-card { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 16px;
+             display: flex; flex-direction: column; gap: 10px; min-width: 0; border-top: 4px solid var(--n-300); }
+  .pt-card.activo { border-top-color: var(--success-fg); }
+  .pt-card.error { border-top-color: var(--danger-fg); }
+  .pt-card h4 { margin: 0; font-size: 1rem; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pt-pill { font-size: .7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; letter-spacing: .02em; }
+  .pt-pill.on { background: var(--success-bg); color: var(--success-fg); border: 1px solid var(--success-border); }
+  .pt-pill.off { background: var(--n-100); color: var(--n-600); border: 1px solid var(--n-200); }
+  .pt-pill.run { background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--info-border); }
+  .pt-ruta { font-size: .85rem; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; }
+  .pt-ruta span:nth-child(odd) { color: var(--text-secondary); }
+  .pt-ruta span { min-width: 0; overflow-wrap: anywhere; }
+  .pt-kpis { display: flex; gap: 22px; flex-wrap: wrap; }
+  .pt-kpis .n { font-size: 1.7rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .pt-kpis .l { font-size: .75rem; color: var(--text-secondary); }
+  .pt-resumen { font-size: .8rem; color: var(--text-secondary); }
+  .pt-error { font-size: .8rem; color: var(--danger-fg); background: var(--danger-bg); border: 1px solid var(--danger-border);
+              border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
+  .pt-acciones { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pt-vacio { padding: 24px; text-align: center; color: var(--text-secondary); border: 1px dashed var(--border); border-radius: var(--r-md); }
+  .pt-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px 16px; }
+  .pt-form-grid .form-group { margin-bottom: 0; }
+  .pt-res { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .pt-aviso { padding: 10px 14px; border-radius: var(--r-md); font-size: .85rem; margin-bottom: 14px; }
+  .pt-aviso.warn { background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border); }
+  #ptToastArea { position: fixed; top: .6rem; right: .6rem; z-index: 9999; display: flex; flex-direction: column; gap: 8px; max-width: 340px; width: 100%; }
+  .pt-toast { background: var(--surface); border-radius: var(--r-md); box-shadow: var(--shadow-xl); padding: 10px 12px;
+              border-left: 5px solid var(--info-fg); display: flex; gap: 10px; font-size: .85rem; color: var(--text-primary); }
+  .pt-toast.success { border-left-color: var(--success-fg); } .pt-toast.danger { border-left-color: var(--danger-fg); }
+  .pt-toast.warning { border-left-color: var(--warning-fg); }
+  .pt-toast .content { flex: 1; overflow-wrap: anywhere; }
+  .pt-toast button { background: none; border: none; color: var(--text-secondary); cursor: pointer; }
+  input, select { font-size: 16px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="ptToastArea"></div>
+
+{% if copia_prueba %}
+<div class="pt-aviso warn"><i class="fas fa-flask mr-1"></i> Copia de prueba: los puentes se guardan, pero no leen EstaQ ni llaman la API.</div>
+{% endif %}
+{% if not api_configurada %}
+<div class="pt-aviso warn"><i class="fas fa-key mr-1"></i> Falta la API de EstaQ en <code>config.json</code>: sección <code>estaq</code> → <code>api</code> con <code>cliente</code> y <code>token</code>. Sin eso los puentes no envían.</div>
+{% endif %}
+
+<div class="card card-outline card-primary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-route mr-1"></i> Cómo funciona</h3></div>
+  <div class="card-body">
+    <div class="pt-flujo">
+      <div class="paso"><b>Campañas IVR de origen</b>audio, doble vía o mudo</div>
+      <i class="fas fa-arrow-right"></i>
+      <div class="paso"><b>Cada N minutos</b>Omnic lee los registros en EstaQ</div>
+      <i class="fas fa-arrow-right"></i>
+      <div class="paso"><b>Positivos nuevos</b>escuchó el audio o marcó 1</div>
+      <i class="fas fa-arrow-right"></i>
+      <div class="paso"><b>Campaña destino</b>se agregan con la API, una vez por día</div>
+    </div>
+  </div>
+</div>
+
+<div class="card card-outline card-success">
+  <div class="card-header d-flex align-items-center justify-content-between flex-wrap" style="gap:8px">
+    <h3 class="card-title"><i class="fas fa-bridge mr-1"></i> Puentes <small class="text-muted" id="ptHora"></small></h3>
+    <button class="btn btn-primary btn-sm ml-auto" id="ptNuevo"><i class="fas fa-plus mr-1"></i> Nuevo puente</button>
+  </div>
+  <div class="card-body">
+    <div class="pt-lista" id="ptLista"><div class="pt-vacio">Cargando…</div></div>
+  </div>
+</div>
+
+<div class="card card-outline card-secondary" id="ptFormCard" hidden>
+  <div class="card-header"><h3 class="card-title" id="ptFormTitulo"><i class="fas fa-pen mr-1"></i> Nuevo puente</h3></div>
+  <div class="card-body">
+    <form id="ptForm" autocomplete="off">
+      <input type="hidden" id="ptId">
+      <div class="pt-form-grid">
+        <div class="form-group"><label for="ptNombre">Nombre</label>
+          <input class="form-control" id="ptNombre" maxlength="120" placeholder="MANT-CONT-PRED-2 puente"></div>
+        <div class="form-group"><label for="ptDestino">Campaña destino (ID EstaQ)</label>
+          <input class="form-control" id="ptDestino" inputmode="numeric" placeholder="181240"></div>
+        <div class="form-group"><label for="ptOrigenIds">Campañas de origen (IDs)</label>
+          <input class="form-control" id="ptOrigenIds" placeholder="181234, 181235"></div>
+        <div class="form-group"><label for="ptOrigenNombre">…o campañas de hoy cuyo nombre contiene</label>
+          <input class="form-control" id="ptOrigenNombre" maxlength="120" placeholder="MANT-CONT-IVR"></div>
+        <div class="form-group"><label for="ptCada">Cada cuántos minutos</label>
+          <select class="form-control" id="ptCada">{% for m in cada_opciones %}<option value="{{ m }}" {% if m == 3 %}selected{% endif %}>{{ m }} min</option>{% endfor %}</select></div>
+        <div class="form-group"><label for="ptMax">Máximo por vuelta</label>
+          <input class="form-control" id="ptMax" type="number" min="1" max="5000" value="500"></div>
+        <div class="form-group"><label for="ptIni">Desde (opcional)</label>
+          <input class="form-control" id="ptIni" type="time"></div>
+        <div class="form-group"><label for="ptFin">Hasta (opcional)</label>
+          <input class="form-control" id="ptFin" type="time"></div>
+      </div>
+      <div class="form-group mt-3"><label>Cuenta como positivo</label>
+        <div class="pt-res" id="ptResultados">
+          {% for r in resultados_opciones %}
+          <label class="mb-0 font-weight-normal"><input type="checkbox" value="{{ r }}" {% if r in resultados_defecto %}checked{% endif %}> {{ r }}</label>
+          {% endfor %}
+        </div>
+        <small class="text-muted">Es la columna «Estado» de Ver Teléfonos en EstaQ. "Predictivo - Contesto Agente" ya habló con un asesor: normalmente no se marca.</small>
+      </div>
+      <p class="text-muted small mb-2">Siempre dentro del horario de contacto (Programaciones › Horarios). Un cliente va una sola vez por día a la campaña destino. Los señuelos nunca pasan.</p>
+      <div class="pt-acciones">
+        <button type="submit" class="btn btn-success"><i class="fas fa-save mr-1"></i> Guardar</button>
+        <button type="button" class="btn btn-outline-secondary" id="ptCancelar">Cancelar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card card-outline card-warning">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-vial mr-1"></i> Probar la API con tu celular</h3></div>
+  <div class="card-body">
+    <p class="small text-muted mb-2">Crea UNA tarea real en la campaña destino con el teléfono que escribas. Úsalo con tu propio celular para ver qué responde EstaQ.</p>
+    <div class="pt-form-grid">
+      <div class="form-group"><label for="ptPruebaTel">Tu celular</label><input class="form-control" id="ptPruebaTel" inputmode="numeric" placeholder="3001234567"></div>
+      <div class="form-group"><label for="ptPruebaCamp">Campaña destino (ID)</label><input class="form-control" id="ptPruebaCamp" inputmode="numeric"></div>
+    </div>
+    <div class="pt-acciones mt-2" id="ptPruebaAcciones">
+      <button class="btn btn-outline-warning" id="ptPrueba"><i class="fas fa-paper-plane mr-1"></i> Enviar prueba</button>
+    </div>
+    <div class="pt-resumen mt-2" id="ptPruebaResp"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const num = n => Number(n || 0).toLocaleString('es-CO');
+  let puentes = [];
+
+  function showToast(message, type) {
+    if (window.registrarAvisoPantalla) registrarAvisoPantalla(message, type);
+    const t = document.createElement('div');
+    t.className = 'pt-toast ' + (type || 'info');
+    t.innerHTML = '<div class="content"></div><button aria-label="Cerrar">&times;</button>';
+    t.querySelector('.content').textContent = message;
+    t.querySelector('button').onclick = () => t.remove();
+    $('ptToastArea').appendChild(t);
+    setTimeout(() => t.remove(), type === 'danger' ? 12000 : 6000);
+  }
+
+  async function api(url, cuerpo) {
+    const resp = await fetch(url, cuerpo === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+    let d = {};
+    try { d = await resp.json(); } catch (e) { d = { message: `El servidor respondió ${resp.status}.` }; }
+    if (!resp.ok && d.ok === undefined) d.ok = false;
+    return d;
+  }
+
+  function tarjeta(p) {
+    const estado = p.corriendo ? '<span class="pt-pill run">corriendo</span>'
+      : p.activo ? '<span class="pt-pill on">activo</span>' : '<span class="pt-pill off">en pausa</span>';
+    const origen = [p.origen_ids, p.origen_nombre ? `nombre contiene «${esc(p.origen_nombre)}»` : ''].filter(Boolean).join(' · ');
+    const franja = (p.hora_inicio || p.hora_fin) ? ` · ${p.hora_inicio || 'apertura'}–${p.hora_fin || 'cierre'}` : '';
+    return `<div class="pt-card ${p.activo ? 'activo' : ''} ${p.ultimo_error ? 'error' : ''}">
+      <h4>${esc(p.nombre)} ${estado}</h4>
+      <div class="pt-ruta">
+        <span>Origen</span><span>${origen || '—'}</span>
+        <span>Destino</span><span>campaña ${esc(p.campana_destino)}</span>
+        <span>Cada</span><span>${p.cada_minutos} min${franja} · máx. ${num(p.max_por_vuelta)} por vuelta</span>
+        <span>Positivo</span><span>${p.resultados.map(esc).join(', ')}</span>
+      </div>
+      <div class="pt-kpis">
+        <div><div class="n">${num(p.enviados_hoy)}</div><div class="l">enviados hoy</div></div>
+        <div><div class="n">${esc((p.ultima_vuelta || '').slice(11, 16)) || '—'}</div><div class="l">última vuelta</div></div>
+        <div><div class="n">${esc((p.proxima || '').slice(0, 5)) || '—'}</div><div class="l">próxima</div></div>
+      </div>
+      ${p.resumen_vuelta ? `<div class="pt-resumen">${esc(p.resumen_vuelta)}</div>` : ''}
+      ${p.ultimo_error ? `<div class="pt-error"><i class="fas fa-triangle-exclamation mr-1"></i>${esc(p.ultimo_error)}</div>` : ''}
+      ${p.ultima_respuesta ? `<div class="pt-resumen">Respuesta API: ${esc(p.ultima_respuesta.slice(0, 200))}</div>` : ''}
+      <div class="pt-acciones">
+        <button class="btn btn-sm ${p.activo ? 'btn-outline-secondary' : 'btn-success'}" data-acc="activo" data-id="${p.id}">
+          <i class="fas ${p.activo ? 'fa-pause' : 'fa-play'} mr-1"></i>${p.activo ? 'Pausar' : 'Activar'}</button>
+        <button class="btn btn-sm btn-outline-primary" data-acc="correr" data-id="${p.id}"><i class="fas fa-bolt mr-1"></i>Correr ahora</button>
+        <button class="btn btn-sm btn-outline-secondary" data-acc="editar" data-id="${p.id}"><i class="fas fa-pen mr-1"></i>Editar</button>
+        <button class="btn btn-sm btn-outline-danger" data-acc="eliminar" data-id="${p.id}"><i class="fas fa-trash mr-1"></i>Eliminar</button>
+      </div>
+    </div>`;
+  }
+
+  async function cargar() {
+    const d = await api('/api/ivr/puente');
+    puentes = d.puentes || [];
+    $('ptHora').textContent = d.ahora ? `· actualizado ${d.ahora}` : '';
+    $('ptLista').innerHTML = puentes.length ? puentes.map(tarjeta).join('')
+      : '<div class="pt-vacio">Todavía no hay puentes. Crea uno con «Nuevo puente»: campañas IVR de origen, campaña destino y cada cuántos minutos.</div>';
+  }
+
+  function abrirForm(p) {
+    $('ptFormCard').hidden = false;
+    $('ptFormTitulo').innerHTML = `<i class="fas fa-pen mr-1"></i> ${p ? 'Editar puente' : 'Nuevo puente'}`;
+    $('ptId').value = p ? p.id : '';
+    $('ptNombre').value = p ? p.nombre : '';
+    $('ptDestino').value = p ? p.campana_destino : '';
+    $('ptOrigenIds').value = p ? p.origen_ids : '';
+    $('ptOrigenNombre').value = p ? p.origen_nombre : '';
+    $('ptCada').value = p ? p.cada_minutos : 3;
+    $('ptMax').value = p ? p.max_por_vuelta : 500;
+    $('ptIni').value = p ? p.hora_inicio : '';
+    $('ptFin').value = p ? p.hora_fin : '';
+    const marcados = p ? p.resultados : {{ resultados_defecto | tojson }};
+    $('ptResultados').querySelectorAll('input').forEach(c => { c.checked = marcados.includes(c.value); });
+    $('ptFormCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  $('ptNuevo').onclick = () => abrirForm(null);
+  $('ptCancelar').onclick = () => { $('ptFormCard').hidden = true; };
+
+  $('ptForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const cuerpo = {
+      id: $('ptId').value || null, nombre: $('ptNombre').value, campana_destino: $('ptDestino').value,
+      origen_ids: $('ptOrigenIds').value, origen_nombre: $('ptOrigenNombre').value,
+      cada_minutos: Number($('ptCada').value), max_por_vuelta: Number($('ptMax').value),
+      hora_inicio: $('ptIni').value, hora_fin: $('ptFin').value,
+      resultados: [...$('ptResultados').querySelectorAll('input:checked')].map(c => c.value),
+    };
+    const d = await api('/api/ivr/puente', cuerpo);
+    showToast(d.message || 'Sin respuesta.', d.ok ? 'success' : 'danger');
+    if (d.ok) { $('ptFormCard').hidden = true; cargar(); }
+  };
+
+  const confirmando = {};
+  $('ptLista').onclick = async ev => {
+    const b = ev.target.closest('button[data-acc]');
+    if (!b) return;
+    const id = Number(b.dataset.id), p = puentes.find(x => x.id === id);
+    if (!p) return;
+    if (b.dataset.acc === 'editar') return abrirForm(p);
+    if (b.dataset.acc === 'eliminar' && !confirmando[id]) {
+      confirmando[id] = true;
+      b.innerHTML = '<i class="fas fa-trash mr-1"></i>¿Seguro? Clic otra vez';
+      setTimeout(() => { delete confirmando[id]; cargar(); }, 5000);
+      return;
+    }
+    b.disabled = true;
+    let d;
+    if (b.dataset.acc === 'activo') d = await api(`/api/ivr/puente/${id}/activo`, { activo: !p.activo });
+    else if (b.dataset.acc === 'correr') { b.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Leyendo EstaQ…'; d = await api(`/api/ivr/puente/${id}/correr`, {}); }
+    else d = await api(`/api/ivr/puente/${id}/eliminar`, {});
+    delete confirmando[id];
+    showToast(d.message || 'Sin respuesta.', d.ok ? 'success' : 'danger');
+    cargar();
+  };
+
+  let pruebaLista = false;
+  $('ptPrueba').onclick = async () => {
+    const tel = $('ptPruebaTel').value, camp = $('ptPruebaCamp').value;
+    if (!/^3\d{9}$/.test(tel.replace(/\D/g, '')) || !camp.trim()) return showToast('Escribe tu celular (10 dígitos) y la campaña destino.', 'warning');
+    if (!pruebaLista) {
+      pruebaLista = true;
+      $('ptPrueba').innerHTML = `<i class="fas fa-paper-plane mr-1"></i> Confirmar: 1 tarea real a ${esc(tel)} en ${esc(camp)}`;
+      setTimeout(() => { pruebaLista = false; $('ptPrueba').innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Enviar prueba'; }, 6000);
+      return;
+    }
+    pruebaLista = false;
+    $('ptPrueba').disabled = true;
+    const d = await api('/api/ivr/puente/prueba-api', { telefono: tel, campana_destino: camp });
+    $('ptPrueba').disabled = false;
+    $('ptPrueba').innerHTML = '<i class="fas fa-paper-plane mr-1"></i> Enviar prueba';
+    $('ptPruebaResp').textContent = d.message || '';
+    showToast(d.ok ? 'La API recibió la tarea. Revisa la campaña en EstaQ.' : (d.message || 'Falló la prueba.'), d.ok ? 'success' : 'danger');
+  };
+
+  cargar();
+  setInterval(cargar, 30000);
+})();
+</script>
+{% endblock %}

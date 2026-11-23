@@ -343,7 +343,12 @@
     "usuario": "",
     "clave": "",
     "codigo_2fa": "",
-    "senuelos": []
+    "senuelos": [],
+    "api": {
+      "base_url": "https://estaqueue.udpsa.com",
+      "cliente": "",
+      "token": ""
+    }
   },
   "transcripcion": {
     "activo": false,

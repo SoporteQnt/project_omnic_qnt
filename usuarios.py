@@ -68,6 +68,7 @@ BLOQUEADAS_LECTORES = (
     "/config-email", "/email/plantillas", "/plantillas",
     "/ivr/campanas",
     "/ivr/campanas-estaq", "/api/ivr/estaq",  # líneas, pausar y borrar campañas de EstaQ
+    "/ivr/puente", "/api/ivr/puente",  # puente en vivo: manda positivos del IVR a otra campaña
     "/agente-marcador", "/api/agente-marcador",  # agente del marcador: carga y mueve líneas solo
     "/transcripcion", "/api/transcripcion",  # lanzar la transcripción de llamadas (entra a EstaQ)
     "/licuadora", "/api/licuadora",  # licuadora: ofertas del mes, carga a BigQuery y al BPM
