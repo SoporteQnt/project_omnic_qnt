@@ -329,14 +329,14 @@ MARGEN_SEGUNDOS = 300          # mismo SMS en Omnic_SMS: teléfono + día + hora
 
 def candidatos_clic(client) -> list:
     """SMS enviados con link de los últimos DIAS_CLICS días sin clic todavía. Se vuelven a preguntar
-    cada hora el primer día, cada 6 h hasta el día 3 y cada 24 h hasta el día 7."""
+    cada 30 min el primer día, cada 6 h hasta el día 3 y cada 24 h hasta el día 7."""
     q = f"""
     SELECT message_id, telefono, fecha_envio FROM `{TABLA_ENVIOS}`
     WHERE fecha_envio >= DATETIME_SUB(CURRENT_DATETIME('America/Bogota'), INTERVAL {DIAS_CLICS} DAY)
       AND enviado AND IFNULL(message_id, '') != '' AND IFNULL(clic, FALSE) = FALSE
       AND REGEXP_CONTAINS(LOWER(IFNULL(texto, '')), r'https?://|www[.]')
       AND (clic_consultado IS NULL OR clic_consultado < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL
-           IF(fecha_envio >= DATETIME_SUB(CURRENT_DATETIME('America/Bogota'), INTERVAL 1 DAY), 50,
+           IF(fecha_envio >= DATETIME_SUB(CURRENT_DATETIME('America/Bogota'), INTERVAL 1 DAY), 20,
               IF(fecha_envio >= DATETIME_SUB(CURRENT_DATETIME('America/Bogota'), INTERVAL 3 DAY), 350, 1430)) MINUTE))
     ORDER BY fecha_envio DESC
     LIMIT {MAX_CLICS_POR_CORRIDA}"""
