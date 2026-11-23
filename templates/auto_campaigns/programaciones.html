@@ -519,6 +519,7 @@
 
 {% block extra_js %}
 <script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
+<script src="{{ url_for('static', filename='omnic/programacion-remota.js') }}"></script>
 <script>
 (function() {
   'use strict';
@@ -573,7 +574,26 @@
   };
   document.getElementById('editTipo').addEventListener('change', mostrarEditIntervalo);
 
-  function openModal(data) {
+  // remota: la que se edita corre en otro PC (?editar=<id>&copia=<PC> desde Programaciones ›
+  // General): se llena con lo que ese PC subió y al guardar el cambio se le envía. Los saludos
+  // son de cada PC: el suyo se muestra y se deja igual (se cambia en ese PC).
+  let remota = false, saludosLocales = null;
+  function openModal(data, desdeOtroPC = false) {
+    remota = desdeOtroPC;
+    ProgramacionRemota.aviso(modal.querySelector('.modal-body'), data.id, remota);
+    const selSaludo = document.getElementById('editSaludo');
+    if (remota) {
+      saludosLocales = saludosLocales ?? selSaludo.innerHTML;
+      selSaludo.innerHTML = '';
+      selSaludo.appendChild(Object.assign(document.createElement('option'), {
+        value: data.saludo_id || '',
+        textContent: data.saludo_id ? `${data.saludo_nombre || 'Saludo ' + data.saludo_id} (se cambia en ${ProgramacionRemota.copia})` : 'Sin saludo'
+      }));
+    } else if (saludosLocales !== null) {
+      selSaludo.innerHTML = saludosLocales;
+      saludosLocales = null;
+    }
+    selSaludo.disabled = remota;
     document.getElementById('editId').value = data.id;
     document.getElementById('editNombre').value = data.nombre || '';
     document.getElementById('editCampaignId').value = data.wolkvox_campaign_id || '';
@@ -619,6 +639,14 @@
 
   function closeModal() {
     modal.classList.remove('active');
+    if (remota) {   // la página vuelve a ser la de este PC
+      remota = false;
+      ProgramacionRemota.soltar();
+      ProgramacionRemota.aviso(modal.querySelector('.modal-body'), '', false);
+      const selSaludo = document.getElementById('editSaludo');
+      if (saludosLocales !== null) { selSaludo.innerHTML = saludosLocales; saludosLocales = null; }
+      selSaludo.disabled = false;
+    }
   }
 
   closeModalBtn.addEventListener('click', closeModal);
@@ -692,6 +720,12 @@
       this.disabled = true;
       this.innerHTML = '<span class="spinner-sm"></span> Guardando...';
 
+      if (remota) {   // corre en otro PC: se le envía lo mismo que iría a este PATCH
+        const mensaje = await ProgramacionRemota.guardar('robot', id, data);
+        closeModal();
+        showToast(mensaje, 'success');
+        return;
+      }
       const resp = await fetch(`/auto-campaigns/programaciones/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -1006,8 +1040,17 @@
   // ========== CARGAR AL INICIAR ==========
   // ?editar=<id> (desde Programaciones › General): abre la edición de esa programación.
   const editarPedida = new URLSearchParams(location.search).get('editar');
-  cargarProgramaciones().then(() => {
+  cargarProgramaciones().then(async () => {
     if (!editarPedida) return;
+    if (ProgramacionRemota.activa()) {   // &copia=<PC>: la de otro PC
+      try {
+        openModal(await ProgramacionRemota.registro('robot', editarPedida), true);
+      } catch (err) {
+        showToast('❌ ' + err.message, 'danger');
+        ProgramacionRemota.soltar();
+      }
+      return;
+    }
     const boton = document.querySelector(`.editar-prog[data-id="${CSS.escape(editarPedida)}"]`);
     if (boton) boton.click();
     else showToast(`La programación #${editarPedida} no está en la lista.`, 'warning');

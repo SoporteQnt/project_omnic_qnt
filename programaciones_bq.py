@@ -53,9 +53,11 @@ ESQUEMA_EJEC = [T("copia", "STRING", "REQUIRED"), T("canal", "STRING", "REQUIRED
 ESQUEMA_COPIAS = [T("copia", "STRING", "REQUIRED"), T("actualizado", "DATETIME"), T("programaciones", "INT64")]
 
 # Lo que se guarda de cada fila de Programaciones › General (lo demás se calcula al leer).
+# acciones, editar y registro (lo que lee la ventana de Editar de su canal) dejan cambiarla desde
+# otro PC (programaciones_remoto.py); un PC con una versión vieja no los sube.
 CAMPOS = ("nombre", "tipo", "cuando", "horario", "vigencia", "hora", "desde", "hasta", "estado", "activa",
           "proxima", "ultima", "total", "destino", "mensaje", "consulta", "usuario", "creada", "ultimo_error",
-          "horas_hoy", "hoy_motivo", "hechas")
+          "horas_hoy", "hoy_motivo", "hechas", "acciones", "editar", "registro")
 
 _lock = threading.Lock()
 _listas = set()
@@ -177,6 +179,9 @@ def fila_de_datos(r: dict) -> dict:
             fila[k] = None
     fila["horas_hoy"] = list(fila.get("horas_hoy") or [])
     fila["hechas"] = tuple(fila["hechas"]) if fila.get("hechas") else None
+    fila["remota"] = isinstance(datos.get("acciones"), list)   # su PC acepta cambios pedidos desde otro
+    fila["acciones"] = list(fila.get("acciones") or [])
+    fila["editar"] = fila.get("editar") or ""
     dia = r.get("dia")
     fila.update(copia=r["copia"], canal=r["canal"], id=str(r["id"]),
                 dia=dia.isoformat() if isinstance(dia, date) else str(dia or ""),

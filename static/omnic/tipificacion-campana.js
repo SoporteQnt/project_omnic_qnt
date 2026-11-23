@@ -1,10 +1,13 @@
-/* Tipificación de una campaña del marcador (bcrodriguez 20/11/2026).
-   La usan En vivo (botón «Tipificación», abrirVentana) y la ventana de la campaña del Tablero
-   (cargar dentro de su propio modal). Datos: GET /api/ivr/tipificacion?campana=&desde=&hasta=
-   (tipificacion_marcador.py). Estilos en tipificacion-campana.css.
+/* Tipificación de una campaña del marcador, de varias o de todas (bcrodriguez 20/11/2026).
+   La usan En vivo (botón «Tipificación» de cada campaña y «Tipificación de estas campañas»,
+   abrirVentana) y el Tablero (ventana de la campaña y botón «Tipificación», cargar dentro de su
+   propio modal). Datos: GET /api/ivr/tipificacion (tipificacion_marcador.py). Estilos en
+   tipificacion-campana.css.
 
-   TipificacionCampana.cargar(caja, { campana, desde, hasta, plegarResultados })
-   TipificacionCampana.abrirVentana({ titulo, sub, campana, desde, hasta }) */
+   Alcance (opc): campana (una) · campanas: [IDs] (las que se ven) · todas: true con tipo, buscar
+   y operacion (el filtro del Tablero).
+   TipificacionCampana.cargar(caja, { campana | campanas | todas, desde, hasta, plegarResultados, puedeCargar })
+   TipificacionCampana.abrirVentana({ titulo, sub, …lo mismo }) */
 (function () {
   'use strict';
 
@@ -15,6 +18,20 @@
   const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   const fechaCorta = f => f && f.length >= 10 ? `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}` : '–';
   const periodo = d => d.desde === d.hasta ? `el ${fechaCorta(d.desde)}` : `del ${fechaCorta(d.desde)} al ${fechaCorta(d.hasta)}`;
+
+  // Qué campañas pide (los mismos parámetros para la tipificación, el Excel, la consulta y Enviar).
+  function alcanceQuery(opc) {
+    const q = new URLSearchParams();
+    if (opc.campana) q.set('campana', opc.campana);
+    else if (opc.campanas && opc.campanas.length) q.set('campanas', opc.campanas.join(','));
+    else {
+      q.set('todas', '1');
+      ['tipo', 'buscar', 'operacion'].forEach(k => { if (opc[k]) q.set(k, opc[k]); });
+    }
+    return q;
+  }
+  const claveDe = opc => `${alcanceQuery(opc)}|${opc.desde || ''}|${opc.hasta || ''}`;
+  const varias = d => !d.campana;   // más de una campaña: se ven las columnas de campañas
 
   // 25 s · 3 min 20 s · 1 h 05 min
   function duracion(seg) {
@@ -43,13 +60,15 @@
 
   function bloqueAsesor(d) {
     const a = d.asesor;
+    const multi = varias(d);
     if (!a.llamadas) {
       const sinCli = a.sin_cliente ? ` (${nf(a.sin_cliente)} llamadas a asesor sin cliente en Info 1)` : '';
-      return `<div class="tipc-vacio">La campaña no pasó llamadas a asesor con cliente ${periodo(d)}${sinCli}.</div>`;
+      return `<div class="tipc-vacio">${multi ? 'Ninguna de estas campañas pasó' : 'La campaña no pasó'} llamadas a asesor con cliente ${periodo(d)}${sinCli}.</div>`;
     }
     const conLlamadas = a.llamadas !== a.clientes;   // un cliente con dos llamadas: se ve también la columna
     const sinTiempo = a.llamadas - a.con_tiempo;
     let html = `<div class="tipc-tarjetas">
+      ${multi ? tarjeta('Campañas', nf(a.campanas) + ' <small>con asesor</small>', `de ${nf(d.campanas_marcaron)} que marcaron ${periodo(d)}`) : ''}
       ${tarjeta('Pasaron a asesor', nf(conLlamadas ? a.llamadas : a.clientes) + (conLlamadas ? ' <small>llamadas</small>' : ' <small>clientes</small>'),
                 conLlamadas ? `${nf(a.clientes)} clientes` : 'una llamada cada uno')}
       ${tarjeta('Tipificadas', nf(a.tipificadas), `${pct(a.llamadas ? 100 * a.tipificadas / a.llamadas : null)} con gestión después de la llamada`)}
@@ -58,20 +77,20 @@
     </div>`;
     const max = Math.max(...d.tipificaciones.map(f => f.pct || 0));
     html += `<div class="tbl-wrap"><table><thead><tr><th>Tipificación</th><th>Estado del contacto</th>
-      ${conLlamadas ? '<th class="n">Llamadas</th>' : ''}<th class="n">Clientes</th><th class="n">% de las llamadas</th>
+      ${conLlamadas ? '<th class="n">Llamadas</th>' : ''}<th class="n">Clientes</th>${multi ? '<th class="n" title="En cuántas campañas salió esta tipificación">Campañas</th>' : ''}<th class="n">% de las llamadas</th>
       <th class="n" title="Suma del tiempo hablado de las llamadas que lo traen">Tiempo hablado</th><th class="n" title="Por llamada con tiempo hablado">Promedio</th>
       <th class="n" title="Sacar a estos clientes para cargarlos en otra campaña">Sacar clientes</th></tr></thead><tbody>`;
     html += d.tipificaciones.map((f, i) => `<tr class="${f.tipificada ? '' : 'sin'}">
       <td>${esc(f.resultado)}</td><td class="est">${f.tipificada ? esc(f.estado) : 'Sin gestión después de la llamada'}</td>
       ${conLlamadas ? `<td class="n num">${nf(f.llamadas)}</td>` : ''}<td class="n num">${nf(f.clientes)}</td>
-      <td class="n">${barra(f.pct, max)}</td>
+      ${multi ? `<td class="n num">${nf(f.campanas)}</td>` : ''}<td class="n">${barra(f.pct, max)}</td>
       <td class="n num">${f.con_tiempo ? duracion(f.segundos) : '–'}</td><td class="n num">${duracion(f.promedio_seg)}</td>
       <td class="n"><span class="tipc-acc">
-        <button type="button" data-x="excel" data-i="${i}" title="Descargar en Excel los ${nf(f.clientes)} clientes (Contacto__c, tel1, tel2), listo para Marcador › Enviar"><i class="fas fa-file-excel"></i> Excel</button>
+        <button type="button" data-x="excel" data-i="${i}" title="Descargar en Excel a los clientes que quedaron con esta tipificación (Contacto__c, tel1, tel2), listo para Marcador › Enviar"><i class="fas fa-file-excel"></i> Excel</button>
         <button type="button" data-x="consulta" data-i="${i}" title="La consulta de BigQuery con estos clientes: para copiarla o cargarlos en un Predictivo"><i class="fas fa-code"></i> Consulta</button>
       </span></td></tr>`).join('');
     html += `</tbody><tfoot><tr><td>Total</td><td></td>${conLlamadas ? `<td class="n num">${nf(a.llamadas)}</td>` : ''}
-      <td class="n num">${nf(a.clientes)}</td><td class="n num">100 %</td><td class="n num">${duracion(a.segundos)}</td>
+      <td class="n num">${nf(a.clientes)}</td>${multi ? `<td class="n num">${nf(a.campanas)}</td>` : ''}<td class="n num">100 %</td><td class="n num">${duracion(a.segundos)}</td>
       <td class="n num">${duracion(a.promedio_seg)}</td><td></td></tr></tfoot></table></div>
       <div class="tipc-consulta" hidden></div>`;
     if (a.sin_cliente) html += `<p class="tipc-ayuda">Además, ${nf(a.sin_cliente)} llamadas a asesor sin cliente en Info 1 (no se pueden tipificar).</p>`;
@@ -79,20 +98,21 @@
   }
 
   /* ---------- sacar los clientes de una tipificación: Excel o consulta ---------- */
-  function paramsTipificacion(d, f) {
-    const q = new URLSearchParams({ campana: d.campana, desde: d.desde, hasta: d.hasta });
+  function paramsTipificacion(d, f, opc) {
+    const q = alcanceQuery(opc);
+    q.set('desde', d.desde); q.set('hasta', d.hasta);
     if (f.tipificada) { q.set('resultado', f.resultado); q.set('estado', f.estado); } else q.set('sin', '1');
     return q;
   }
   const nombreTip = f => f.tipificada ? `${f.resultado} / ${f.estado}` : 'Sin tipificar';
 
-  async function descargarExcel(boton, d, f) {
+  async function descargarExcel(boton, d, f, opc) {
     if (boton.disabled) return;
     const antes = boton.innerHTML;
     boton.disabled = true;
     boton.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Excel';
     try {
-      const resp = await fetch('/api/ivr/tipificacion/clientes.xlsx?' + paramsTipificacion(d, f));
+      const resp = await fetch('/api/ivr/tipificacion/clientes.xlsx?' + paramsTipificacion(d, f, opc));
       if (!resp.ok || !(resp.headers.get('content-type') || '').includes('spreadsheet')) {
         let msg = `Error del servidor (HTTP ${resp.status}).`;
         try { msg = (await resp.json()).message || msg; } catch (e) { /* respuesta no JSON */ }
@@ -129,15 +149,17 @@
     panel.innerHTML = '<div class="tipc-vacio"><i class="fas fa-spinner fa-spin"></i> Armando la consulta…</div>';
     let r;
     try {
-      const resp = await fetch('/api/ivr/tipificacion/consulta?' + paramsTipificacion(d, f));
+      const resp = await fetch('/api/ivr/tipificacion/consulta?' + paramsTipificacion(d, f, opc));
       r = await resp.json();
       if (!r.success) throw new Error(r.message || `HTTP ${resp.status}`);
     } catch (err) {
       panel.innerHTML = `<div class="tipc-error"><i class="fas fa-circle-exclamation"></i> ${esc(err.message)}</div>`;
       return;
     }
-    const enviar = '/ivr/campanas?' + new URLSearchParams({ tipificacion: '1', ...Object.fromEntries(paramsTipificacion(d, f)) });
-    panel.innerHTML = `<div class="tipc-cab"><b>Consulta de «${esc(nombreTip(f))}» · ${nf(f.clientes)} clientes</b>
+    const enviar = '/ivr/campanas?' + new URLSearchParams({ tipificacion: '1', ...Object.fromEntries(paramsTipificacion(d, f, opc)) });
+    const fijo = varias(d) ? (d.desde === d.hasta ? 'Las campañas y el día van fijos' : 'Las campañas y las fechas van fijas')
+      : (d.desde === d.hasta ? 'La campaña y el día van fijos' : 'La campaña y las fechas van fijas');
+    panel.innerHTML = `<div class="tipc-cab"><b>Consulta de «${esc(nombreTip(f))}»${varias(d) ? ` · ${esc(d.alcance || '')}` : ''}</b>
         <button type="button" class="tipc-cerrar" aria-label="Cerrar la consulta">&times;</button></div>
       <textarea readonly rows="9" spellcheck="false">${esc(r.sql)}</textarea>
       <div class="tipc-acc">
@@ -146,9 +168,10 @@
           title="Abre Marcador › Enviar con esta consulta, tipo Predictivo y un nombre; falta elegir la skill, revisar y cargar">
           <i class="fas fa-phone-volume"></i> Cargar en un Predictivo</a>`}
       </div>
-      <p class="tipc-ayuda">Trae Contacto__c, tel1 y tel2 (los teléfonos del registro en el marcador, sin tutela ni lista negra; quien no
-      tiene ninguno permitido no sale). La campaña y ${d.desde === d.hasta ? 'el día van fijos' : 'las fechas van fijas'}: sirve para cargarlos
-      ahora; programada todos los días volvería a traer a estos mismos clientes. Marcador › Enviar quita también los ya cargados hoy si lo dejas marcado.</p>`;
+      <p class="tipc-ayuda">Una fila por cliente que quedó con esta tipificación (su última del periodo: si después tuvo otra, no
+      sale). Trae Contacto__c, tel1 y tel2 (los teléfonos del registro en el marcador, sin tutela ni lista negra; quien no tiene
+      ninguno permitido no sale)${varias(d) ? ' y la campaña de donde viene' : ''}. ${fijo}: sirve para cargarlos ahora; programada
+      todos los días volvería a traer a estos mismos clientes. Marcador › Enviar quita también los ya cargados hoy si lo dejas marcado.</p>`;
     panel.querySelector('.tipc-cerrar').addEventListener('click', () => { panel.hidden = true; panel.innerHTML = ''; });
     const b = panel.querySelector('[data-copiar]');
     b.addEventListener('click', async () => {
@@ -160,17 +183,18 @@
   }
 
   function bloqueResultados(d) {
-    if (!d.resultados.length) return `<div class="tipc-vacio">La campaña no tiene registros en BigQuery ${periodo(d)}.</div>`;
+    const multi = varias(d);
+    if (!d.resultados.length) return `<div class="tipc-vacio">${multi ? 'Estas campañas no tienen' : 'La campaña no tiene'} registros en BigQuery ${periodo(d)}.</div>`;
     const max = Math.max(...d.resultados.map(r => r.pct || 0));
     const filas = d.resultados.map(r => {
       const [nombre, color] = CATEGORIA[r.categoria] || CATEGORIA.otro;
       return `<tr><td><span class="punto" style="background:var(${color})" title="${esc(nombre)}"></span>${esc(r.resultado)}</td>
         <td class="est">${esc(nombre)}</td><td class="n num">${nf(r.registros)}</td><td class="n">${barra(r.pct, max)}</td>
-        <td class="n num">${nf(r.clientes)}</td></tr>`;
+        <td class="n num">${nf(r.clientes)}</td>${multi ? `<td class="n num">${nf(r.campanas)}</td>` : ''}</tr>`;
     }).join('');
     return `<div class="tbl-wrap"><table><thead><tr><th>Resultado del marcador</th><th>Grupo</th><th class="n">Registros</th>
-      <th class="n">% de los registros</th><th class="n">Clientes</th></tr></thead><tbody>${filas}</tbody>
-      <tfoot><tr><td>Total</td><td></td><td class="n num">${nf(d.total_registros)}</td><td class="n num">100 %</td><td></td></tr></tfoot></table></div>`;
+      <th class="n">% de los registros</th><th class="n">Clientes</th>${multi ? '<th class="n">Campañas</th>' : ''}</tr></thead><tbody>${filas}</tbody>
+      <tfoot><tr><td>Total</td><td></td><td class="n num">${nf(d.total_registros)}</td><td class="n num">100 %</td><td></td>${multi ? `<td class="n num">${nf(d.campanas_marcaron)}</td>` : ''}</tr></tfoot></table></div>`;
   }
 
   function pintar(caja, d, opc) {
@@ -179,7 +203,7 @@
       <div>
         <div class="tipc-cab"><h4>Tipificación de los que pasaron a asesor</h4>
           <span class="tipc-ayuda">${esc(periodo(d))} · leído a las ${esc(d.leido || '–')}</span></div>
-        <p class="tipc-ayuda">«Predictivo - Contesto Agente»: la gestión que el cliente recibió después de cada llamada, ese mismo día.</p>
+        <p class="tipc-ayuda">«Predictivo - Contesto Agente»: la gestión que el cliente recibió después de cada llamada, ese mismo día.${varias(d) ? ` De ${esc(d.alcance || 'varias campañas')}.` : ''}</p>
       </div>
       ${bloqueAsesor(d)}
       <details ${plegar ? '' : 'open'}><summary><h4>Todos los resultados del marcador</h4>
@@ -193,20 +217,27 @@
         <p><b>Resultados del marcador</b>: filas de Campanas_Marcador de la campaña sin las repetidas (la tabla repite algunas filas
         enteras). «Sin marcar todavía» son registros que el marcador aún no llamó. Las llamadas llegan a BigQuery con ~30 min de
         retraso y la gestión casi en vivo; lo leído se guarda 5 minutos (1 hora para días cerrados).</p>
-        <p><b>Sacar clientes</b>: Excel y Consulta traen a los clientes de esa tipificación (una fila por cliente) con Contacto__c,
-        tel1 y tel2 sin tutela ni lista negra, listos para Marcador › Enviar. Cada uno lee BigQuery de nuevo (~1 GB, unos segundos).</p></details>
+        <p><b>Sacar clientes</b>: Excel y Consulta traen a los clientes cuya última tipificación del periodo es esa (una fila por
+        cliente; si después quedó con otra, no sale: por eso pueden ser menos que la columna Clientes) con Contacto__c, tel1 y tel2
+        sin tutela ni lista negra, listos para Marcador › Enviar. Cada uno lee BigQuery de nuevo (~1 GB, unos segundos).</p>
+        ${varias(d) ? `<p><b>Varias campañas</b>: la siguiente llamada con asesor del cliente ese día puede ser de otra de estas campañas,
+        y ahí termina la ventana de la anterior. Con «Clientes» un cliente cuenta una vez por tipificación aunque haya pasado por varias
+        campañas. El filtro de operación es el del Tablero: cuenta las llamadas a clientes de esa operación.</p>` : ''}</details>
     </div>`;
     const panel = caja.querySelector('.tipc-consulta');
     caja.querySelectorAll('[data-x]').forEach(b => b.addEventListener('click', () => {
       const f = d.tipificaciones[Number(b.dataset.i)];
-      if (b.dataset.x === 'excel') descargarExcel(b, d, f);
-      else if (panel) mostrarConsulta(panel, d, f, opc || {});
+      if (b.dataset.x === 'excel') descargarExcel(b, d, f, opc);
+      else if (panel) mostrarConsulta(panel, d, f, opc);
     }));
   }
 
   async function cargar(caja, opc) {
-    caja.innerHTML = '<div class="tipc"><div class="tipc-vacio"><i class="fas fa-spinner fa-spin"></i> Leyendo la tipificación de la campaña (unos segundos)…</div></div>';
-    const q = new URLSearchParams({ campana: opc.campana, desde: opc.desde || '', hasta: opc.hasta || opc.desde || '' });
+    const clave = claveDe(opc);
+    const quien = opc.campana ? 'de la campaña' : 'de las campañas';
+    caja.innerHTML = `<div class="tipc"><div class="tipc-vacio"><i class="fas fa-spinner fa-spin"></i> Leyendo la tipificación ${quien} (unos segundos)…</div></div>`;
+    const q = alcanceQuery(opc);
+    q.set('desde', opc.desde || ''); q.set('hasta', opc.hasta || opc.desde || '');
     let d;
     try {
       const resp = await fetch('/api/ivr/tipificacion?' + q);
@@ -221,7 +252,7 @@
       return null;
     }
     // La ventana pudo cerrarse o abrir otra campaña mientras se leía.
-    if (caja.isConnected && caja.dataset.tipcCampana === String(opc.campana)) pintar(caja, d, opc);
+    if (caja.isConnected && caja.dataset.tipcClave === clave) pintar(caja, d, opc);
     return d;
   }
 
@@ -236,26 +267,26 @@
     modal.innerHTML = `<div class="modal-box"><div class="modal-header"><div><h3 id="tipcTitulo"></h3><div class="tipc-sub" id="tipcSub"></div></div>
       <button type="button" class="modal-close" aria-label="Cerrar">&times;</button></div><div class="modal-body" id="tipcCuerpo"></div></div>`;
     document.body.appendChild(modal);
-    const cerrar = () => { modal.classList.remove('active'); document.body.style.overflow = ''; modal.querySelector('#tipcCuerpo').dataset.tipcCampana = ''; };
+    const cerrar = () => { modal.classList.remove('active'); document.body.style.overflow = ''; modal.querySelector('#tipcCuerpo').dataset.tipcClave = ''; };
     modal.querySelector('.modal-close').addEventListener('click', cerrar);
     modal.addEventListener('click', e => { if (e.target === modal) cerrar(); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && modal.classList.contains('active')) cerrar(); });
   }
   function abrirVentana(opc) {
     if (!modal) crearVentana();
-    modal.querySelector('#tipcTitulo').textContent = opc.titulo || `Campaña ${opc.campana}`;
+    modal.querySelector('#tipcTitulo').textContent = opc.titulo || (opc.campana ? `Campaña ${opc.campana}` : 'Tipificación de las campañas');
     modal.querySelector('#tipcSub').textContent = opc.sub || '';
     const cuerpo = modal.querySelector('#tipcCuerpo');
-    cuerpo.dataset.tipcCampana = String(opc.campana);
+    cuerpo.dataset.tipcClave = claveDe(opc);
     modal.classList.add('active');
     modal.querySelector('.modal-box').scrollTop = 0;
     document.body.style.overflow = 'hidden';
     return cargar(cuerpo, opc);
   }
 
-  // cargar() solo pinta si la caja sigue siendo de esa campaña: quien la llama marca la caja.
+  // cargar() solo pinta si la caja sigue siendo de ese alcance: quien la llama marca la caja.
   window.TipificacionCampana = {
-    cargar(caja, opc) { caja.dataset.tipcCampana = String(opc.campana); return cargar(caja, opc); },
+    cargar(caja, opc) { caja.dataset.tipcClave = claveDe(opc); return cargar(caja, opc); },
     abrirVentana,
     duracion,
   };

@@ -93,6 +93,10 @@
   .pg-ejec .no { color: var(--danger-fg); }
   .pg-ejec .pend { color: var(--info-fg); }
   .pg-ejec .atras { color: var(--warning-fg); }
+  .pg-pedido { display: block; font-size: var(--fs-xs); }
+  .pg-pedido.espera { color: var(--info-fg); }
+  .pg-pedido.ok { color: var(--success-fg); }
+  .pg-pedido.no { color: var(--danger-fg); }
   .pg-ejec .neutro { color: var(--text-2); }
   .pg-ejec .cuando { color: var(--text-2); white-space: nowrap; margin-left: 4px; font-variant-numeric: tabular-nums; }
   .pg-ejec small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -383,7 +387,7 @@
       fallo: ['fa-xmark', 'Falló'], no_corrio: ['fa-ban', 'No corrió'], no_tocaba: ['fa-moon', 'No tocaba'],
       pendiente: ['fa-clock', 'Pendiente'], atrasado: ['fa-hourglass-half', 'Atrasado'], corriendo: ['fa-spinner fa-spin', 'Corriendo']
     };
-    const ICONOS_ACCION = { pausar: 'fa-pause', reanudar: 'fa-play', cancelar: 'fa-ban', reintentar: 'fa-redo' };
+    const ICONOS_ACCION = { pausar: 'fa-pause', reanudar: 'fa-play', cancelar: 'fa-ban', reintentar: 'fa-redo', eliminar: 'fa-trash' };
     const TIPOS = { una_vez: 'Una vez', diaria: 'Diaria', vueltas: 'Cada N minutos' };
     const DIAS_SEM = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
     const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -408,7 +412,21 @@
     const proximaHtml = p => p.activa && p.proxima ? `<span class="pg-sub">Próxima ${fecha(p.proxima)}</span>` : '';
     const res = (r, extra) => { const [i, t] = RES[r] || ['fa-question', r || '—']; return `<span class="pg-r ${esc(r)}"><i class="fas ${i}"></i> ${esc(extra ?? t)}</span>`; };
     const clave = p => p.clave || (p.canal + ':' + p.id);   // las de otros PCs: 'PC|canal:id'
-    const pcDe = p => p.propia ? '' : `<span class="pg-pc" title="Corre en ese PC: se edita y se pausa allá"><i class="fas fa-desktop"></i> ${esc(p.copia)}</span>`;
+    const pcDe = p => p.propia ? '' : `<span class="pg-pc" title="${p.remota ? 'Corre en ese PC: lo que cambies aquí se le envía y lo aplica en menos de un minuto' : 'Corre en ese PC, que todavía tiene una versión de Omnic que no recibe cambios desde otro PC'}"><i class="fas fa-desktop"></i> ${esc(p.copia)}</span>`;
+    // Cambios pedidos entre PCs (programaciones_remoto.py): el último, debajo del estado.
+    const ACCION_TEXTO = { editar: 'Editar', pausar: 'Pausar', reanudar: 'Reanudar', cancelar: 'Cancelar', eliminar: 'Eliminar', reintentar: 'Reintentar', reenviar: 'Reenviar' };
+    const ORDEN_ESTADO = { pendiente: 'esperando', hecha: 'aplicado', fallo: 'no se aplicó', vencida: 'venció', rechazada: 'rechazado' };
+    function pedidoHtml(p) {
+      const o = (p.ordenes || [])[0];
+      if (!o || (o.estado !== 'pendiente' && !String(o.pedido_en).startsWith(hoyIso()))) return '';
+      const que = ACCION_TEXTO[o.accion] || o.accion;
+      const donde = p.propia ? `desde ${o.desde_copia}` : `a ${p.copia}`;
+      const titulo = `${que} pedido ${donde} por ${o.pedido_por} (${fecha(o.pedido_en)})${o.mensaje ? ': ' + o.mensaje : ''}`;
+      const cl = o.estado === 'pendiente' ? 'espera' : o.estado === 'hecha' ? 'ok' : 'no';
+      const icono = o.estado === 'pendiente' ? 'fa-satellite-dish' : o.estado === 'hecha' ? 'fa-check' : 'fa-xmark';
+      const txt = o.estado === 'pendiente' ? `${que} pedido · esperando a ${p.propia ? 'este PC' : p.copia}` : `${que} ${ORDEN_ESTADO[o.estado] || o.estado}`;
+      return `<span class="pg-sub pg-pedido ${cl}" title="${esc(titulo)}"><i class="fas ${icono}"></i> ${esc(txt)}</span>`;
+    }
     // Filtro de PC: '' todos, '_este' este PC, o el nombre de otro.
     const delPc = (p, v) => !v || (v === '_este' ? p.propia : (!p.propia && p.copia === v));
     const etiquetaId = p => '#' + (p.id.length > 8 ? p.id.slice(0, 8) + '…' : p.id);
@@ -431,7 +449,10 @@
     function acciones(p) {
       const editar = ES_ADMIN && p.editar
         ? `<a class="btn btn-sm btn-outline-primary" href="${esc(p.editar)}" title="Editar en ${esc((CANALES[p.canal] || [])[1])} › Programaciones"><i class="fas fa-pen"></i></a>` : '';
-      return `<span class="pg-acc"><button type="button" class="btn btn-sm btn-outline-secondary" data-ver="${esc(clave(p))}" title="Ver el detalle, el día a día y la consulta"><i class="fas fa-eye"></i></button>${editar}</span>`;
+      const i = ES_ADMIN ? (p.acciones || []).findIndex(a => a.accion === 'eliminar') : -1;
+      const eliminar = i >= 0
+        ? `<button type="button" class="btn btn-sm btn-outline-danger" data-accion="${i}" data-clave="${esc(clave(p))}" title="Eliminar la programación"><i class="fas fa-trash"></i></button>` : '';
+      return `<span class="pg-acc"><button type="button" class="btn btn-sm btn-outline-secondary" data-ver="${esc(clave(p))}" title="Ver el detalle, el día a día y la consulta"><i class="fas fa-eye"></i></button>${editar}${eliminar}</span>`;
     }
 
     // Un chip por turno: hora + resultado (+ clientes si corrió).
@@ -524,7 +545,7 @@
           <td>${celdaProgramacion(p)}</td>
           <td><div class="pg-turnos">${chips(p)}</div></td>
           <td class="pg-ejec">${ejecutoHoy(p)}</td>
-          <td>${estado(p.estado, p)}${proximaHtml(p)}</td>
+          <td>${estado(p.estado, p)}${proximaHtml(p)}${pedidoHtml(p)}</td>
           <td>${acciones(p)}</td>
         </tr>`;
       }).join('') : `<tr><td colspan="6" class="pg-vacio"><i class="fas fa-mug-hot"></i>${canalHoy ? 'Ese canal no tiene' : 'No hay'} programaciones para hoy${h.ventana ? '' : ': hoy no se contacta'}.</td></tr>`;
@@ -594,7 +615,7 @@
           <td><div class="pg-cuando" title="${esc(p.cuando)}">${esc(p.horario || p.cuando)}</div>${p.vigencia ? `<span class="pg-sub">${esc(p.vigencia)}</span>` : ''}</td>
           <td>${diasHtml(p)}</td>
           <td class="pg-ejec">${ultimaHtml(p)}</td>
-          <td>${estado(p.estado, p)}${proximaHtml(p)}</td>
+          <td>${estado(p.estado, p)}${proximaHtml(p)}${pedidoHtml(p)}</td>
           <td>${acciones(p)}</td>
         </tr>`).join('')
         : '<tr><td colspan="6" class="pg-vacio"><i class="fas fa-inbox"></i>No hay programaciones con esos filtros.</td></tr>';
@@ -672,14 +693,18 @@
 
       const botones = [];
       if (!p.propia) botones.push(`<span class="pg-muted" style="font-size: var(--fs-sm); align-self: center;"><i class="fas fa-desktop"></i> Corre en <b>${esc(p.copia)}</b>`
-        + `${p.reportado ? ` (reportó ${fecha(p.reportado)})` : ''}: se edita, se pausa o se cancela desde ese PC.</span>`);
+        + `${p.reportado ? ` (reportó ${fecha(p.reportado)})` : ''}: `
+        + (p.remota ? 'lo que cambies aquí se le envía y ese PC lo aplica en menos de un minuto.</span>'
+                    : 'ese PC tiene una versión de Omnic que todavía no recibe cambios desde otro PC (que actualice y reinicie); mientras tanto se cambia allá.</span>'));
       if (p.reenviar) botones.push(botonReenviar(p).replace(' pg-reenviar"', '"'));
       if (ES_ADMIN && p.editar) botones.push(`<a class="btn btn-sm btn-primary" href="${esc(p.editar)}"><i class="fas fa-pen"></i> Editar</a>`);
       if (ES_ADMIN) (p.acciones || []).forEach((a, i) => botones.push(
-        `<button type="button" class="btn btn-sm ${a.peligro ? 'btn-outline-danger' : 'btn-outline-secondary'}" data-accion="${i}">
+        `<button type="button" class="btn btn-sm ${a.peligro ? 'btn-outline-danger' : 'btn-outline-secondary'}" data-accion="${i}" data-clave="${esc(clave(p))}">
            <i class="fas ${ICONOS_ACCION[a.accion] || 'fa-bolt'}"></i> ${esc(a.texto)}</button>`));
       if (p.enlace) botones.push(`<a class="btn btn-sm btn-outline-secondary" href="${esc(p.enlace)}"><i class="fas fa-arrow-up-right-from-square"></i> Abrir ${esc(nombreCanal)} › Programaciones</a>`);
-      if (p.propia && !p.editar && ES_ADMIN) botones.push('<span class="pg-muted" style="font-size: var(--fs-xs); align-self: center;">El email programado no se edita: cancélalo y vuelve a programarlo en Email › Enviar.</span>');
+      if (p.propia && !p.editar && ES_ADMIN) botones.push(`<span class="pg-muted" style="font-size: var(--fs-xs); align-self: center;">${p.canal === 'email'
+        ? 'El email programado no se edita: cancélalo y vuelve a programarlo en Email › Enviar.'
+        : 'Está cargando ahora: se edita o se elimina cuando termine.'}</span>`);
       $('pgDetBarra').innerHTML = botones.join('');
 
       const ejes = p.ejecuciones || [];
@@ -718,6 +743,14 @@
             <td class="pg-motivo">${esc(e.motivo || e.error)}</td></tr>`).join('')}</tbody></table></div>`
         : `<p class="pg-muted" style="margin: 0;">Sin ejecuciones en el periodo${p.tipo === 'una_vez' && p.proxima ? ': todavía no le toca.' : '.'}</p>`;
       html += '</div>';
+      if ((p.ordenes || []).length) {
+        html += `<div><h4 class="pg-bloque">Cambios pedidos entre PCs</h4><div class="tbl-wrap"><table class="table pg-mini">
+          <thead><tr><th>Pedido</th><th>Acción</th><th>Quién</th><th>Resultado</th><th>Detalle</th></tr></thead><tbody>
+          ${p.ordenes.map(o => `<tr><td class="pg-fecha">${fecha(o.pedido_en)}</td><td>${esc(ACCION_TEXTO[o.accion] || o.accion)}</td>
+            <td>${esc(o.pedido_por)}<span class="pg-sub">desde ${esc(o.desde_copia)}</span></td>
+            <td><span class="pg-pedido ${o.estado === 'pendiente' ? 'espera' : o.estado === 'hecha' ? 'ok' : 'no'}">${esc(ORDEN_ESTADO[o.estado] || o.estado)}</span>${o.aplicada_en ? `<span class="pg-sub">${fecha(o.aplicada_en)}</span>` : ''}</td>
+            <td class="pg-motivo">${esc(o.mensaje)}</td></tr>`).join('')}</tbody></table></div></div>`;
+      }
       html += `<div><h4 class="pg-bloque">Consulta <button type="button" class="btn btn-link btn-sm p-0" id="pgCopiar"><i class="fas fa-copy"></i> Copiar</button></h4>
         ${p.consulta ? `<pre class="pg-sql">${esc(p.consulta)}</pre>` : '<p class="pg-muted" style="margin: 0;">Sin consulta.</p>'}</div>`;
       $('pgDetCuerpo').innerHTML = html;
@@ -731,16 +764,20 @@
       }
     }
 
-    $('pgDetBarra').addEventListener('click', async e => {
+    // Pausar, Cancelar, Eliminar…: en el detalle y la papelera de cada fila.
+    document.addEventListener('click', async e => {
       const b = e.target.closest('button[data-accion]');
-      const p = datos?.programaciones.find(x => clave(x) === fondo.dataset.clave);
+      const p = b && datos?.programaciones.find(x => clave(x) === b.dataset.clave);
       if (!b || !p) return;
       const a = p.acciones[+b.dataset.accion];
-      if (!a || !window.confirm(a.pregunta)) return;
+      if (!a || !window.confirm(a.pregunta + (p.propia ? '' : `\n\nCorre en ${p.copia}: se le envía y ese PC lo aplica en menos de un minuto.`))) return;
       b.disabled = true;
       try {
-        const d = await leerJson(await fetch(a.url, { method: 'POST' }));
+        // Las de otro PC se le piden como orden (programaciones_remoto.py); las de este, directo.
+        const d = await leerJson(p.propia ? await fetch(a.url, { method: a.metodo || 'POST' })
+          : await pedirRemoto(p, a.accion));
         showToast(d.message || `${a.texto}: listo.`, 'success');
+        if (p.propia && a.accion === 'eliminar' && fondo.dataset.clave === b.dataset.clave) cerrar();   // ya no está en la lista
         await cargar();
       } catch (err) {
         showToast(err.message, 'danger');
@@ -759,10 +796,11 @@
       const quienes = r.vueltas ? ' solo a los clientes que hoy no recibieron por esta programación'
         : ' (los que ya recibieron hoy se excluyen solos)';
       if (!window.confirm(`¿Reenviar lo que no salió a las ${turnos} en «${p.nombre || '(sin nombre)'}»?\n\n`
-        + `Vuelve a correr la consulta ahora y ${destino}${p.canal === 'marcador' && !r.vueltas ? '' : quienes}.`)) return;
+        + `Vuelve a correr la consulta ahora y ${destino}${p.canal === 'marcador' && !r.vueltas ? '' : quienes}.`
+        + (p.propia ? '' : `\n\nCorre en ${p.copia}: se le envía y ese PC lo reenvía en menos de un minuto.`))) return;
       b.disabled = true;
       try {
-        const d = await leerJson(await fetch(r.url, { method: 'POST' }));
+        const d = await leerJson(p.propia ? await fetch(r.url, { method: 'POST' }) : await pedirRemoto(p, 'reenviar'));
         showToast(d.message || 'Reenviando.', 'success');
         setTimeout(cargar, 5000);   // arranca a los 3 s: se ve «Corriendo» y luego el resultado
       } catch (err) {
@@ -770,6 +808,14 @@
         b.disabled = false;
       }
     });
+
+    // Pedido a otro PC: lo aplica ese PC con sus propias reglas (en menos de un minuto si está prendido).
+    function pedirRemoto(p, accion) {
+      return fetch('/api/programaciones/remoto/accion', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ copia: p.copia, canal: p.canal, id: p.id, accion })
+      });
+    }
 
     const cerrar = () => fondo.classList.remove('activo');
     $('pgDetCerrar').addEventListener('click', cerrar);

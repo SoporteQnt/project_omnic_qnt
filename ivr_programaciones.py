@@ -14,16 +14,25 @@ campaña de EstaQ termina al cierre del horario de contacto de ese día
     cerró (domingos, festivos, cerrados en Horarios o la hora después del
     cierre) se saltan.
 
+  - Cada N minutos (recurrente con intervalo, programaciones_intervalo.py):
+    la primera vuelta del día crea la campaña y las siguientes le suben solo
+    los clientes nuevos. Reglas de esas subidas, abajo en «Vueltas que suben a
+    la campaña del día».
+
 Sin Flask, base de datos ni red: lo de festivos llega como parámetro para
 poder probarlo.
 """
 
+import unicodedata
 from datetime import date, datetime, time, timedelta
 
 from horario_contacto import hora_de_carga_efectiva
 
 TIPOS = ("simple", "recurrente")
 MAX_DIAS_BUSQUEDA = 400  # hasta dónde se busca el siguiente día con horario
+# Crear la campaña en EstaQ toma 1-2 minutos (consulta del listado + formulario + listado):
+# con la HoraInicio ya pasada al quedar creada, EstaQ no la marcaba (10/11/2026).
+MARGEN_CREAR = timedelta(minutes=2)
 
 
 def leer_hora(valor):
@@ -96,6 +105,96 @@ def aviso_sabados(hora_inicio):
     if hora and hora >= time(15, 0):
         return "Los sábados no se carga a esa hora (el sábado es de 08:00 a 15:00): se saltan."
     return None
+
+
+def hora_inicio_campana(inicio: datetime, ahora: datetime, cierre: time = None) -> str:
+    """
+    HoraInicio ('HH:MM') de una campaña que se va a crear ya. La programada (inicio)
+    si todavía faltan al menos MARGEN_CREAR; si no (Iniciar ahora, reintento, la app
+    arrancó tarde, la consulta tardó), ahora + MARGEN_CREAR al minuto siguiente, para
+    que la campaña quede creada antes de su hora. Nunca en o después del cierre del
+    horario de contacto (cierre): ahí se deja la programada y la carga sigue como antes.
+    """
+    inicio = inicio.replace(tzinfo=None, second=0, microsecond=0)
+    ahora = ahora.replace(tzinfo=None)
+    minimo = ahora + MARGEN_CREAR
+    if inicio >= minimo:
+        return inicio.strftime("%H:%M")
+    redondeado = datetime.combine(minimo.date(), time(minimo.hour, minimo.minute))
+    if minimo > redondeado:
+        redondeado += timedelta(minutes=1)
+    if redondeado.date() != inicio.date() or (cierre is not None and redondeado.time() >= cierre):
+        return inicio.strftime("%H:%M")
+    return redondeado.strftime("%H:%M")
+
+
+# ── Vueltas que suben a la campaña del día ────────────────────────────────
+# EstaQ identifica cada registro de una campaña por su código de cliente (la
+# columna 1 del CSV): un registro cuyo código ya está en la campaña NO se suma
+# (15/10/2026, campaña 173779: 162 registros + otra subida de 162 con los códigos
+# 1-162 → quedó con 162). construir_filas_estaq numera cada subida desde 1, así
+# que la segunda vuelta de una recurrente cada N minutos perdía a sus clientes
+# nuevos (o pisaba a los de la primera). Las subidas a una campaña que ya tiene
+# registros siguen la numeración después de los que tiene.
+
+def numerar_desde(filas, inicio: int):
+    """Copia de las filas de EstaQ con el código de cliente (columna 0) consecutivo desde inicio."""
+    return [[str(int(inicio) + i)] + list(fila[1:]) for i, fila in enumerate(filas or [])]
+
+
+def primer_codigo_libre(total_estaq=None, ultimo_local=None) -> int:
+    """
+    Primer código de cliente de una subida a una campaña que ya existe: después del
+    mayor entre el total de registros que muestra EstaQ (cuenta también los que se
+    subieron a mano) y el último código que Omnic le subió (por si EstaQ no se pudo leer).
+    """
+    def entero(valor):
+        try:
+            return max(int(valor or 0), 0)
+        except (TypeError, ValueError):
+            return 0
+    return max(entero(total_estaq), entero(ultimo_local)) + 1
+
+
+def _estado_simple(texto) -> str:
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFD", str(texto or ""))
+                         if unicodedata.category(c) != "Mn")
+    return " ".join(sin_tildes.lower().split())
+
+
+def campana_para_vuelta(campana):
+    """
+    ¿La vuelta sube sus clientes a la campaña del día o crea otra? campana = la fila
+    del listado de EstaQ de ese día (estaq_service.leer_listado_campanas) o None si
+    ya no aparece. Devuelve (accion, motivo):
+      ("subir", None)    — en ejecución o programada: se suben ahí.
+      ("subir", aviso)   — pausada: se suben igual y marcan cuando la reanuden (la
+                           pausó una persona; Omnic no la reanuda).
+      ("crear", motivo)  — borrada o terminada: lo que se le suba no se marca, así que
+                           la vuelta crea otra campaña para el resto del día.
+    """
+    if campana is None:
+        return "crear", "la campaña del día ya no aparece en EstaQ (¿la borraron?)"
+    estado = _estado_simple(campana.get("estado"))
+    if estado.startswith("terminada"):
+        return "crear", f"la campaña del día está «{campana.get('estado')}» en EstaQ"
+    if estado.startswith("pausada"):
+        return "subir", "la campaña está pausada en EstaQ: los nuevos se marcan cuando la reanuden"
+    return "subir", None
+
+
+def aviso_suma(total_antes, total_despues, subidos: int):
+    """
+    Texto si EstaQ no sumó todos los registros subidos a una campaña que ya tenía
+    registros, o None si cuadra (o no se pudo leer el total antes o después).
+    """
+    if total_antes is None or total_despues is None or not subidos:
+        return None
+    sumados = int(total_despues) - int(total_antes)
+    if sumados >= int(subidos):
+        return None
+    return (f"EstaQ solo sumó {max(sumados, 0)} de {int(subidos)} registros subidos "
+            f"(tenía {int(total_antes)} y quedó con {int(total_despues)}).")
 
 
 def descripcion(tipo, fecha_programada, hora_inicio, fecha_inicio, fecha_fin) -> str:

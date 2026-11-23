@@ -1145,7 +1145,8 @@
   async function cargarDesdeTipificacion(p) {
     try {
       const q = new URLSearchParams();
-      ['campana', 'desde', 'hasta', 'resultado', 'estado', 'sin'].forEach(k => { if (p.has(k)) q.set(k, p.get(k)); });
+      ['campana', 'campanas', 'todas', 'tipo', 'buscar', 'operacion', 'desde', 'hasta', 'resultado', 'estado', 'sin']
+        .forEach(k => { if (p.has(k)) q.set(k, p.get(k)); });
       const r = await fetch('/api/ivr/tipificacion/consulta?' + q);
       const d = await r.json();
       if (!r.ok || !d.success) throw new Error(d.message || ('HTTP ' + r.status));
@@ -1158,7 +1159,7 @@
       nombreInput.dispatchEvent(new Event('input'));
       invalidar();
       await validar();
-      showToast(`Clientes de «${d.tipificacion}» de la campaña ${q.get('campana')}: elige la skill, revisa el horario y carga.`, 'info', 10000);
+      showToast(`Clientes de «${d.tipificacion}» de ${d.alcance}: elige la skill, revisa el horario y carga.`, 'info', 10000);
     } catch (e) {
       showToast(`No se pudo traer la consulta de la tipificación: ${e.message}`, 'danger');
     }

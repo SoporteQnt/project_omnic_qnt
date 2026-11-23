@@ -1,7 +1,8 @@
-"""Tipificación de una campaña del marcador (bcrodriguez 20/11/2026).
+"""Tipificación de una campaña del marcador, de varias o de todas (bcrodriguez 20/11/2026).
 
-Lo usan En vivo (botón «Tipificación» de cada campaña, el día que se califica) y la ventana de
-la campaña del Marcador › Tablero (el periodo del filtro), con GET /api/ivr/tipificacion.
+Lo usan En vivo (botón «Tipificación» de cada campaña y «Tipificación de estas campañas», el
+día que se califica) y el Marcador › Tablero (ventana de la campaña y botón «Tipificación» con
+todo el filtro, el periodo del filtro), con GET /api/ivr/tipificacion.
 
 1. Resultados del marcador: cada `resultado` de Campanas_Marcador de la campaña con sus
    registros (filas sin repetir) y clientes (Info 1). Campanas_Marcador repite filas enteras
@@ -26,18 +27,26 @@ fechas. Por eso no se recalcula solo: se pide al abrir la ventana y se guarda 5 
 
 3. Los clientes de una tipificación (bcrodriguez 20/11/2026: «hacer un flujo para ciertas
    tipificaciones enviarlas por predictivo a una campaña»): sql_clientes arma UNA consulta
-   con los valores escritos (sin parámetros) que sirve igual para el Excel, para copiarla y
-   para Marcador › Enviar («Cargar en un Predictivo» abre Enviar con ella). Una fila por
-   cliente (su última llamada con asesor del periodo) con Contacto__c, tel1 y tel2 = los
-   teléfonos del registro en el marcador sin tutela (Tablas_Reporteria.Telefonos_Tutela) ni
+   con los valores escritos (con_literales: los mismos @parámetros de la ventana) que sirve
+   igual para el Excel, para copiarla y para Marcador › Enviar («Cargar en un Predictivo» abre
+   Enviar con ella). Una fila por cliente cuya ÚLTIMA tipificación del periodo es esa (si
+   después quedó con otra, no sale: del 1 al 20/11, de 1.969 clientes con MENSAJE CON TERCERO
+   alguna vez, 1.033 seguían con ella), con Contacto__c, tel1 y tel2 = los teléfonos del
+   registro en el marcador de esa llamada sin tutela (Tablas_Reporteria.Telefonos_Tutela) ni
    lista negra (Temporal.Omnic_Telefonos_Estado); el cliente sin ninguno permitido sale de la
    consulta (en el Excel se cuenta en Resumen). El Excel además pasa la lista de tutelas de los
    cargues (wolkvox_filtros) por el archivo final: nunca se entrega un teléfono bloqueado.
+4. Alcance (bcrodriguez 20/11/2026: «coger todas las campañas que hemos cargado y que tienen
+   MENSAJE CON TERCERO»): una campaña, una lista (En vivo › «Tipificación de estas campañas»)
+   o todas las del filtro del Tablero (tipo, búsqueda y operación con dashboard_marcador._FILTRO).
+   Con varias, la ventana de una llamada termina en la siguiente llamada con asesor del cliente
+   ese día en cualquiera de ellas.
 
 Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 """
 
 import io
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 
@@ -58,27 +67,89 @@ TOLERANCIA_MIN = 2     # la gestión puede quedar con reloj unos segundos antes 
 SIN_TIPIFICAR = "Sin tipificar"
 VACIO = "(vacío)"
 
+MAX_CAMPANAS = 400     # lista de campañas (En vivo manda las que se ven en la lista)
+
+
+class Alcance:
+    """Qué campañas entran: una (campanas=("178782",)), una lista (las que se ven en En vivo) o
+    todas las del filtro del Tablero (campanas vacía + tipo, buscar y operación como el Tablero,
+    dashboard_marcador._FILTRO). bcrodriguez 20/11/2026: «coger todas las campañas que hemos
+    cargado y que tienen MENSAJE CON TERCERO para cargarlos»."""
+
+    def __init__(self, campanas=(), tipo: str = "", buscar: str = "", operacion: str = ""):
+        campanas = tuple(sorted({str(c).strip() for c in campanas if str(c).strip()}))
+        if any(not c.isdigit() or len(c) > 12 for c in campanas):
+            raise ValueError("El ID de la campaña debe ser solo números.")
+        if len(campanas) > MAX_CAMPANAS:
+            raise ValueError(f"Máximo {MAX_CAMPANAS} campañas a la vez.")
+        if tipo and tipo not in dm.TIPOS:
+            raise ValueError("Tipo de campaña inválido.")
+        self.campanas, self.tipo = campanas, tipo
+        self.buscar = dm.normalizar_busqueda(buscar)
+        self.grupos, self.operadores, self.sin_operacion, self.operacion = dm.leer_operacion(operacion)
+
+    @property
+    def una(self) -> str:
+        """El ID si es una sola campaña sin más filtros; si no, ""."""
+        return self.campanas[0] if len(self.campanas) == 1 else ""
+
+    def clave(self) -> tuple:
+        return (self.campanas, self.tipo, self.buscar, self.operacion)
+
+    def describir(self) -> str:
+        if len(self.campanas) == 1:
+            base = f"la campaña {self.campanas[0]}"
+        elif self.campanas:
+            base = f"{len(self.campanas)} campañas ({', '.join(self.campanas[:8])}{'…' if len(self.campanas) > 8 else ''})"
+        else:
+            base = "todas las campañas del marcador"
+        ops = [g.replace("_", " ").capitalize() for g in self.grupos] + list(self.operadores) + (
+            ["sin operación"] if self.sin_operacion else [])
+        extra = [f"tipo {self.tipo}" if self.tipo else "",
+                 f"operación {', '.join(ops)}" if ops else "",
+                 f"que contienen «{self.buscar}»" if self.buscar else ""]
+        extra = [e for e in extra if e]
+        return base + (f" ({', '.join(extra)})" if extra else "")
+
+    def parametros(self, desde: date, hasta: date) -> list:
+        return dm._parametros_filtro(desde, hasta, self.tipo, self.buscar, "", self.grupos, self.operadores,
+                                     self.sin_operacion) + [
+            bigquery.ArrayQueryParameter("campanas", "STRING", list(self.campanas))]
+
+
+# Las filas de Campanas_Marcador del alcance: el filtro del Tablero (fechas, tipo, búsqueda,
+# operación) y la lista de campañas (vacía = todas).
+FILTRO_ALCANCE = dm._FILTRO + "\n      AND (IFNULL(ARRAY_LENGTH(@campanas), 0) = 0 OR CodCampanna IN UNNEST(@campanas))"
+
 SQL_RESULTADOS = f"""
 SELECT IFNULL(resultado, '(sin resultado)') AS resultado, ANY_VALUE(categoria) AS categoria,
        COUNT(*) AS registros, COUNT(DISTINCT NULLIF(TRIM(Info1), '')) AS clientes,
-       COUNTIF(IFNULL(TRIM(Info1), '') IN ('', 'SENUELO')) AS sin_cliente
-FROM (SELECT *, {dm._CATEGORIA_SQL} AS categoria FROM {dm.MARCADOR_SIN_REPETIDOS} WHERE CodCampanna = @campana)
-GROUP BY 1
-ORDER BY registros DESC"""
+       COUNTIF(IFNULL(TRIM(Info1), '') IN ('', 'SENUELO')) AS sin_cliente,
+       COUNT(DISTINCT CodCampanna) AS campanas, GROUPING(IFNULL(resultado, '(sin resultado)')) = 1 AS es_total
+FROM (SELECT *, {dm._CATEGORIA_SQL} AS categoria FROM {dm.MARCADOR_SIN_REPETIDOS} WHERE {FILTRO_ALCANCE})
+GROUP BY ROLLUP(IFNULL(resultado, '(sin resultado)'))
+ORDER BY es_total, registros DESC"""
 
-SQL_TIPIFICACION = f"""
+_FECHA_MOD = "SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod)"
+_TEL = "RIGHT(REGEXP_REPLACE(IFNULL({}, ''), r'\\D', ''), 10)"
+
+# Las llamadas que pasaron a asesor y la gestión que siguió a cada una (tip). LEAD sobre todo el
+# alcance: con varias campañas, la ventana de una llamada termina en la siguiente llamada con
+# asesor del cliente ese día en cualquiera de ellas (la gestión es de la llamada anterior).
+_SQL_LLAMADAS_TIP = f"""
 WITH llam AS (
-  SELECT ROW_NUMBER() OVER () AS id, cli, dia, t, seg,
+  SELECT ROW_NUMBER() OVER () AS id, cli, camp, nombre, dia, t, seg, tel_a, tel_b,
          COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))) AS fin
   FROM (
-    SELECT TRIM(Info1) AS cli, Fecha AS dia, SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS t,
+    SELECT TRIM(Info1) AS cli, CodCampanna AS camp, Nombre AS nombre, Fecha AS dia, {_FECHA_MOD} AS t,
            SAFE_CAST(Tiempo_Hablado AS INT64) AS seg,
-           LEAD(SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod))
-             OVER (PARTITION BY TRIM(Info1), Fecha ORDER BY SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod)) AS siguiente
+           {_TEL.format('Telefono1')} AS tel_a, {_TEL.format('Telefono2')} AS tel_b,
+           LEAD({_FECHA_MOD}) OVER (PARTITION BY TRIM(Info1), Fecha ORDER BY {_FECHA_MOD}) AS siguiente
     FROM {dm.MARCADOR_SIN_REPETIDOS}
-    WHERE CodCampanna = @campana AND resultado = @transferido
+    WHERE {FILTRO_ALCANCE}
+      AND resultado = @transferido
       AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')
-      AND SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) IS NOT NULL)),
+      AND {_FECHA_MOD} IS NOT NULL)),
 -- ges_fechaGestion ya está en hora Colombia (agentes.py), igual que FechaMod.
 g AS (
   SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS f,
@@ -88,17 +159,21 @@ g AS (
     AND ges_fechaGestion < DATETIME(DATE_ADD(@hasta, INTERVAL 1 DAY))
     AND ID_ContactoSalesforce IN (SELECT cli FROM llam)),
 tip AS (
-  SELECT l.id, ANY_VALUE(l.cli) AS cli, ANY_VALUE(l.seg) AS seg,
+  SELECT l.id, ANY_VALUE(l.cli) AS cli, ANY_VALUE(l.camp) AS camp, ANY_VALUE(l.nombre) AS nombre,
+         ANY_VALUE(l.t) AS t, ANY_VALUE(l.seg) AS seg, ANY_VALUE(l.tel_a) AS tel_a, ANY_VALUE(l.tel_b) AS tel_b,
          ARRAY_AGG(IF(g.f IS NULL, NULL, STRUCT(g.res AS res, g.est AS est)) IGNORE NULLS ORDER BY g.f LIMIT 1)[SAFE_OFFSET(0)] AS gestion
   FROM llam l
   LEFT JOIN g ON g.cli = l.cli AND g.f >= DATETIME_SUB(l.t, INTERVAL {TOLERANCIA_MIN} MINUTE) AND g.f < l.fin
-  GROUP BY l.id)
+  GROUP BY l.id)"""
+
+SQL_TIPIFICACION = _SQL_LLAMADAS_TIP + """
 SELECT 'fila' AS nivel, gestion IS NOT NULL AS tipificada, gestion.res AS resultado, gestion.est AS estado,
-       COUNT(*) AS llamadas, COUNT(DISTINCT cli) AS clientes,
+       COUNT(*) AS llamadas, COUNT(DISTINCT cli) AS clientes, COUNT(DISTINCT camp) AS campanas,
        COUNTIF(seg IS NOT NULL) AS con_tiempo, IFNULL(SUM(seg), 0) AS segundos
 FROM tip GROUP BY 2, 3, 4
 UNION ALL
-SELECT 'total', NULL, NULL, NULL, COUNT(*), COUNT(DISTINCT cli), COUNTIF(seg IS NOT NULL), IFNULL(SUM(seg), 0)
+SELECT 'total', NULL, NULL, NULL, COUNT(*), COUNT(DISTINCT cli), COUNT(DISTINCT camp),
+       COUNTIF(seg IS NOT NULL), IFNULL(SUM(seg), 0)
 FROM tip"""
 
 
@@ -114,9 +189,12 @@ def armar(resultados, tipificacion) -> dict:
     """Respuesta de la ventana con las filas de SQL_RESULTADOS y SQL_TIPIFICACION (dicts).
 
     Puro: se puede probar con listas a mano."""
+    total_res = next((r for r in resultados if r.get("es_total")), None) or {}
+    resultados = [r for r in resultados if not r.get("es_total")]
     total_registros = sum(int(r["registros"] or 0) for r in resultados)
     filas_res = [{"resultado": r["resultado"], "categoria": r["categoria"] or "otro",
                   "registros": int(r["registros"] or 0), "clientes": int(r["clientes"] or 0),
+                  "campanas": int(r.get("campanas") or 0),
                   "pct": _pct(int(r["registros"] or 0), total_registros)} for r in resultados]
     transferidas = next((r for r in resultados if r["resultado"] == dm.RESULTADO_TRANSFERIDO), None)
 
@@ -130,6 +208,7 @@ def armar(resultados, tipificacion) -> dict:
                 "estado": (t["estado"] or VACIO) if t["tipificada"] else "",
                 "tipificada": bool(t["tipificada"]),
                 "llamadas": int(t["llamadas"] or 0), "clientes": int(t["clientes"] or 0),
+                "campanas": int(t.get("campanas") or 0),
                 "con_tiempo": int(t["con_tiempo"] or 0), "segundos": int(t["segundos"] or 0)}
         fila["promedio_seg"] = _promedio(fila["segundos"], fila["con_tiempo"])
         fila["pct"] = _pct(fila["llamadas"], llamadas)
@@ -146,8 +225,10 @@ def armar(resultados, tipificacion) -> dict:
     return {
         "resultados": filas_res,
         "total_registros": total_registros,
+        "campanas_marcaron": int(total_res.get("campanas") or 0),
         "asesor": {
             "llamadas": llamadas, "clientes": int(total.get("clientes") or 0),
+            "campanas": int(total.get("campanas") or 0),
             "tipificadas": llamadas - sin_llamadas, "sin_tipificar": sin_llamadas,
             "pct_sin_tipificar": _pct(sin_llamadas, llamadas),
             "sin_cliente": int(transferidas["sin_cliente"] or 0) if transferidas else 0,
@@ -162,16 +243,10 @@ def _leer(client, sql, params):
     return [dict(r) for r in job.result()]
 
 
-def obtener_tipificacion(client, campana: str, desde: date, hasta: date, hoy: date,
+def obtener_tipificacion(client, alcance: Alcance, desde: date, hasta: date, hoy: date,
                          refrescar: bool = False) -> dict:
-    """Resultados y tipificación de una campaña entre desde y hasta (incluidos)."""
-    params = [
-        bigquery.ScalarQueryParameter("campana", "STRING", campana),
-        bigquery.ScalarQueryParameter("desde", "DATE", desde),
-        bigquery.ScalarQueryParameter("hasta", "DATE", hasta),
-        bigquery.ArrayQueryParameter("contestado", "STRING", dm.RESULTADOS_CONTESTADO),
-        bigquery.ScalarQueryParameter("transferido", "STRING", dm.RESULTADO_TRANSFERIDO),
-    ]
+    """Resultados y tipificación de las campañas del alcance entre desde y hasta (incluidos)."""
+    params = alcance.parametros(desde, hasta)
 
     def calcular():
         with ThreadPoolExecutor(max_workers=2) as ex:
@@ -182,8 +257,9 @@ def obtener_tipificacion(client, campana: str, desde: date, hasta: date, hoy: da
         return datos
 
     ttl = CACHE_HOY if hasta >= hoy else CACHE_CERRADO
-    datos = ct._guardado(("tipificacion_marcador", campana, desde, hasta), ttl, calcular, refrescar=refrescar)
-    return {"campana": campana, "desde": desde.isoformat(), "hasta": hasta.isoformat(), **datos}
+    datos = ct._guardado(("tipificacion_marcador", alcance.clave(), desde, hasta), ttl, calcular, refrescar=refrescar)
+    return {"campana": alcance.una, "alcance": alcance.describir(), "desde": desde.isoformat(),
+            "hasta": hasta.isoformat(), **datos}
 
 
 # ---------------------------------------------------------------------------
@@ -195,6 +271,30 @@ def _literal(texto) -> str:
     return "'" + str(texto).replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ").replace("\r", " ") + "'"
 
 
+def _valor_literal(p) -> str:
+    """Un parámetro de BigQuery escrito como literal (STRING, DATE, BOOL o ARRAY<STRING>)."""
+    if isinstance(p, bigquery.ArrayQueryParameter):
+        return f"[{', '.join(_literal(v) for v in p.values)}]" if p.values else "ARRAY<STRING>[]"
+    if p.type_ == "BOOL":
+        return "TRUE" if p.value else "FALSE"
+    if p.type_ == "DATE":
+        return f"DATE '{p.value.isoformat()}'"
+    return _literal(p.value)
+
+
+def con_literales(sql: str, params: list) -> str:
+    """La consulta con cada @parámetro cambiado por su valor escrito: así es la misma de la
+    ventana (dashboard_marcador._FILTRO incluido) y se puede copiar a Marcador › Enviar.
+    Una sola pasada (re.sub): lo que se escribe no se vuelve a revisar."""
+    valores = {p.name: _valor_literal(p) for p in params}
+
+    def cambiar(m):
+        if m.group(1) not in valores:
+            raise ValueError(f"Falta el parámetro @{m.group(1)}")
+        return valores[m.group(1)]
+    return re.sub(r"@(\w+)", cambiar, sql)
+
+
 def _periodo(desde: date, hasta: date) -> str:
     return desde.strftime("%d/%m/%Y") if desde == hasta else f"{desde.strftime('%d/%m/%Y')} al {hasta.strftime('%d/%m/%Y')}"
 
@@ -203,56 +303,28 @@ def nombre_tipificacion(resultado: str, estado: str, sin_tipificar: bool) -> str
     return SIN_TIPIFICAR if sin_tipificar else f"{resultado} / {estado}"
 
 
-def sql_clientes(campana: str, desde: date, hasta: date, resultado: str = "", estado: str = "",
+def sql_clientes(alcance: Alcance, desde: date, hasta: date, resultado: str = "", estado: str = "",
                  sin_tipificar: bool = False, solo_con_telefono: bool = True) -> str:
-    """Consulta (con los valores escritos) de los clientes de la campaña que pasaron a asesor y
-    quedaron con esa tipificación. campana ya validada (solo números) por quien llama."""
-    if not str(campana).isdigit():
-        raise ValueError("El ID de la campaña debe ser solo números.")
-    d, h = desde.isoformat(), hasta.isoformat()
-    vacio = _literal(VACIO)
-    filtro = ("gestion IS NULL" if sin_tipificar else
-              f"gestion IS NOT NULL AND IFNULL(gestion.res, {vacio}) = {_literal(resultado)}"
-              f" AND IFNULL(gestion.est, {vacio}) = {_literal(estado)}")
-    fecha_mod = "SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod)"
-    tel = "RIGHT(REGEXP_REPLACE(IFNULL({}, ''), r'\\D', ''), 10)"
-    titulo = nombre_tipificacion(resultado, estado, sin_tipificar).replace("\n", " ")
-    return f"""-- Omnic › Tipificación: clientes de la campaña {campana} ({_periodo(desde, hasta)}) que pasaron a asesor
--- ("{dm.RESULTADO_TRANSFERIDO}") y quedaron con: {titulo}
--- (la primera gestión del cliente después de la llamada, ese mismo día). Una fila por cliente (su
--- última llamada con asesor del periodo). tel1/tel2 = teléfonos del registro en el marcador, sin
--- tutela ni lista negra{'; el cliente sin ninguno permitido no sale' if solo_con_telefono else ''}.
-WITH llam AS (
-  SELECT ROW_NUMBER() OVER () AS id, cli, dia, t, seg, tel_a, tel_b,
-         COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))) AS fin
-  FROM (
-    SELECT TRIM(Info1) AS cli, Fecha AS dia, {fecha_mod} AS t, SAFE_CAST(Tiempo_Hablado AS INT64) AS seg,
-           {tel.format('Telefono1')} AS tel_a, {tel.format('Telefono2')} AS tel_b,
-           LEAD({fecha_mod}) OVER (PARTITION BY TRIM(Info1), Fecha ORDER BY {fecha_mod}) AS siguiente
-    FROM (SELECT DISTINCT * FROM `{dm.TABLA_MARCADOR}` WHERE Fecha BETWEEN DATE '{d}' AND DATE '{h}')
-    WHERE CodCampanna = '{campana}' AND resultado = {_literal(dm.RESULTADO_TRANSFERIDO)}
-      AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO') AND {fecha_mod} IS NOT NULL)),
-g AS (
-  SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS f, ges_resultadoPrincipal AS res, ges_estadoContacto AS est
-  FROM `{TABLA_GESTIONES}`
-  WHERE ges_fechaGestion >= DATETIME_SUB(DATETIME '{d} 00:00:00', INTERVAL {TOLERANCIA_MIN} MINUTE)
-    AND ges_fechaGestion < DATETIME(DATE_ADD(DATE '{h}', INTERVAL 1 DAY))
-    AND ID_ContactoSalesforce IN (SELECT cli FROM llam)),
-tip AS (
-  SELECT l.id, ANY_VALUE(l.cli) AS cli, ANY_VALUE(l.t) AS t, ANY_VALUE(l.seg) AS seg,
-         ANY_VALUE(l.tel_a) AS tel_a, ANY_VALUE(l.tel_b) AS tel_b,
-         ARRAY_AGG(IF(g.f IS NULL, NULL, STRUCT(g.res AS res, g.est AS est)) IGNORE NULLS ORDER BY g.f LIMIT 1)[SAFE_OFFSET(0)] AS gestion
-  FROM llam l
-  LEFT JOIN g ON g.cli = l.cli AND g.f >= DATETIME_SUB(l.t, INTERVAL {TOLERANCIA_MIN} MINUTE) AND g.f < l.fin
-  GROUP BY l.id),
+    """Consulta (con los valores escritos) de los clientes del alcance que pasaron a asesor y cuya
+    ÚLTIMA tipificación del periodo es esa: quien después quedó con otra no sale (ya no es de
+    esa tipificación), y «Sin tipificar» es quien no tuvo ninguna llamada tipificada."""
+    filtro = ("u.gestion IS NULL" if sin_tipificar else
+              "u.gestion IS NOT NULL AND IFNULL(u.gestion.res, @vacio) = @resultado"
+              " AND IFNULL(u.gestion.est, @vacio) = @estado")
+    solo_tel = "\nWHERE p.tels IS NOT NULL" if solo_con_telefono else ""
+    plantilla = _SQL_LLAMADAS_TIP + f""",
+-- Una fila por cliente: su última llamada tipificada del periodo (o la última, si ninguna lo fue).
+ultima AS (
+  SELECT cli, ARRAY_AGG(STRUCT(camp, nombre, t, seg, tel_a, tel_b, gestion)
+                        ORDER BY gestion IS NOT NULL DESC, t DESC LIMIT 1)[OFFSET(0)] AS u
+  FROM tip GROUP BY cli),
 elegidos AS (
-  SELECT * FROM tip WHERE {filtro}
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY cli ORDER BY t DESC) = 1),
+  SELECT cli, u.camp, u.nombre, u.t, u.seg, u.tel_a, u.tel_b, u.gestion FROM ultima WHERE {filtro}),
 prohibidos AS (
   SELECT tel FROM (
-    SELECT {tel.format('Telefono')} AS tel FROM `{TABLA_TUTELAS}`
+    SELECT {_TEL.format('Telefono')} AS tel FROM `{TABLA_TUTELAS}`
     UNION DISTINCT
-    SELECT {tel.format('telefono')} FROM `{TABLA_TELEFONOS_ESTADO}` WHERE lista_negra)
+    SELECT {_TEL.format('telefono')} FROM `{TABLA_TELEFONOS_ESTADO}` WHERE lista_negra)
   WHERE tel IS NOT NULL AND tel != ''),
 tel_filas AS (
   SELECT e.cli, x AS tel, o
@@ -264,25 +336,53 @@ permitidos AS (
   WHERE p.tel IS NULL
   GROUP BY tf.cli)
 SELECT e.cli AS Contacto__c, p.tels[SAFE_OFFSET(0)] AS tel1, p.tels[SAFE_OFFSET(1)] AS tel2,
-       IFNULL(e.gestion.res, {_literal(SIN_TIPIFICAR)}) AS tipificacion, e.gestion.est AS estado_contacto,
-       '{campana}' AS campana_origen, FORMAT_DATETIME('%Y-%m-%d %H:%M', e.t) AS llamada, e.seg AS tiempo_hablado_seg
-FROM elegidos e LEFT JOIN permitidos p ON p.cli = e.cli{chr(10) + 'WHERE p.tels IS NOT NULL' if solo_con_telefono else ''}
-ORDER BY llamada"""
+       IFNULL(e.gestion.res, @sin_tipificar) AS tipificacion, e.gestion.est AS estado_contacto,
+       e.camp AS campana_origen, e.nombre AS campana_nombre,
+       FORMAT_DATETIME('%Y-%m-%d %H:%M', e.t) AS llamada, e.seg AS tiempo_hablado_seg
+FROM elegidos e LEFT JOIN permitidos p ON p.cli = e.cli{solo_tel}
+ORDER BY campana_origen, llamada"""
+    params = alcance.parametros(desde, hasta) + [
+        bigquery.ScalarQueryParameter("vacio", "STRING", VACIO),
+        bigquery.ScalarQueryParameter("resultado", "STRING", resultado),
+        bigquery.ScalarQueryParameter("estado", "STRING", estado),
+        bigquery.ScalarQueryParameter("sin_tipificar", "STRING", SIN_TIPIFICAR),
+    ]
+    titulo = nombre_tipificacion(resultado, estado, sin_tipificar).replace("\n", " ").replace("\r", " ")
+    sin_tel = "; el cliente sin ninguno permitido no sale" if solo_con_telefono else ""
+    cabeza = f"""-- Omnic › Tipificación: clientes de {alcance.describir()} ({_periodo(desde, hasta)}) que pasaron
+-- a asesor ("{dm.RESULTADO_TRANSFERIDO}") y cuya última tipificación del periodo es: {titulo}
+-- (a cada llamada le toca la primera gestión del cliente después de ella, ese mismo día; si después
+-- quedó con otra tipificación, no sale). Una fila por cliente. tel1/tel2 = teléfonos del registro en
+-- el marcador, sin tutela ni lista negra{sin_tel}."""
+    return cabeza + con_literales(plantilla, params)
 
 
-def nombre_campana_sugerido(campana: str, resultado: str, estado: str, sin_tipificar: bool, hasta: date) -> str:
+MESES = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"]
+
+
+def _origen(alcance: Alcance, separador: str) -> str:
+    if len(alcance.campanas) == 1:
+        return alcance.campanas[0]
+    return f"{len(alcance.campanas)}{separador}CAMPANAS" if alcance.campanas else "TODAS"
+
+
+def nombre_campana_sugerido(alcance: Alcance, resultado: str, estado: str, sin_tipificar: bool, hasta: date) -> str:
     """Nombre para la campaña nueva en Enviar (sin el prefijo del tipo, que pone el formulario)."""
     tip = SIN_TIPIFICAR.upper() if sin_tipificar else (resultado or VACIO).upper()
-    meses = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"]
-    return f"TIPIFICACION {tip} DE {campana} - {hasta.day} {meses[hasta.month - 1]}"[:90]
+    return f"TIPIFICACION {tip} DE {_origen(alcance, ' ')} - {hasta.day} {MESES[hasta.month - 1]}"[:90]
 
 
-def leer_clientes(client, campana: str, desde: date, hasta: date, resultado: str, estado: str,
+def nombre_archivo(alcance: Alcance, resultado: str, sin_tipificar: bool, hasta: date) -> str:
+    etiqueta = "SIN_TIPIFICAR" if sin_tipificar else re.sub(r"[^A-Za-z0-9]+", "_", resultado).strip("_")[:40]
+    return f"tipificacion_{_origen(alcance, '_').lower()}_{etiqueta}_{hasta.isoformat()}.xlsx"
+
+
+def leer_clientes(client, alcance: Alcance, desde: date, hasta: date, resultado: str, estado: str,
                   sin_tipificar: bool) -> dict:
     """Clientes de la tipificación para el Excel: la misma consulta sin quitar a los que no tienen
     teléfono permitido (se cuentan aparte) y, al final, la lista de tutelas de los cargues sobre
     cada teléfono del archivo (ErrorTutelas si no se puede leer: no se entrega el Excel)."""
-    filas = _leer(client, sql_clientes(campana, desde, hasta, resultado, estado, sin_tipificar,
+    filas = _leer(client, sql_clientes(alcance, desde, hasta, resultado, estado, sin_tipificar,
                                        solo_con_telefono=False), [])
     bloqueados = wf.cargar_blacklist_tutelas(client)
     quitados = 0
@@ -303,30 +403,41 @@ def leer_clientes(client, campana: str, desde: date, hasta: date, resultado: str
     return {"filas": con_tel, "sin_telefono": len(filas) - len(con_tel), "quitados_revision": quitados}
 
 
-def excel_clientes(datos: dict, campana: str, desde: date, hasta: date, resultado: str, estado: str,
+def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resultado: str, estado: str,
                    sin_tipificar: bool) -> bytes:
-    """Excel con la hoja Clientes (lista para Marcador › Enviar: Contacto__c, tel1, tel2) y Resumen."""
+    """Excel con la hoja Clientes (lista para Marcador › Enviar: Contacto__c, tel1, tel2), Resumen
+    y, si es de más de una campaña, Por campaña."""
     import pandas as pd
     columnas = ["Contacto__c", "tel1", "tel2", "tipificacion", "estado_contacto", "campana_origen",
-                "llamada", "tiempo_hablado_seg"]
+                "campana_nombre", "llamada", "tiempo_hablado_seg"]
     clientes = pd.DataFrame(datos["filas"], columns=columnas)
     resumen = pd.DataFrame([
-        ("Campaña", campana), ("Periodo", _periodo(desde, hasta)),
+        ("Campañas", alcance.describir()), ("Periodo", _periodo(desde, hasta)),
         ("Tipificación", nombre_tipificacion(resultado, estado, sin_tipificar)),
         ("Clientes en el archivo", len(clientes)),
         ("Sin teléfono permitido (tutela o lista negra): fuera del archivo", datos["sin_telefono"]),
         ("", ""),
-        ("Regla", "Clientes que pasaron a asesor (\"Predictivo - Contesto Agente\") y cuya primera gestión después de "
-                  "la llamada, ese mismo día, fue esta tipificación. Una fila por cliente (su última llamada con asesor)."),
-        ("Teléfonos", "tel1 y tel2 = los del registro en el marcador, sin tutela ni lista negra."),
+        ("Regla", "Clientes que pasaron a asesor (\"Predictivo - Contesto Agente\") y cuya última tipificación del "
+                  "periodo es esta (a cada llamada le toca la primera gestión del cliente después de ella, ese mismo "
+                  "día). Si después quedó con otra tipificación, no sale. Una fila por cliente."),
+        ("Teléfonos", "tel1 y tel2 = los del registro en el marcador de esa llamada, sin tutela ni lista negra."),
         ("Para cargarlo", "Marcador › Enviar › Excel: Telefono 1 = tel1, Telefono 2 = tel2 (Contacto__c va solo a Info 1)."),
     ], columns=["Dato", "Valor"])
+    por_campana = None
+    if len(alcance.campanas) != 1 and len(clientes):
+        por_campana = (clientes.fillna({"campana_nombre": ""})
+                       .groupby(["campana_origen", "campana_nombre"]).size()
+                       .reset_index(name="clientes").sort_values("clientes", ascending=False))
     bio = io.BytesIO()
     with pd.ExcelWriter(bio, engine="openpyxl") as writer:
         clientes.to_excel(writer, sheet_name="Clientes", index=False)
         resumen.to_excel(writer, sheet_name="Resumen", index=False)
-        for nombre, ancho in (("Clientes", {"A": 22, "B": 13, "C": 13, "D": 28, "E": 24, "F": 15, "G": 17, "H": 18}),
-                              ("Resumen", {"A": 58, "B": 110})):
+        anchos = [("Clientes", {"A": 22, "B": 13, "C": 13, "D": 28, "E": 24, "F": 15, "G": 40, "H": 17, "I": 18}),
+                  ("Resumen", {"A": 58, "B": 110})]
+        if por_campana is not None:
+            por_campana.to_excel(writer, sheet_name="Por campaña", index=False)
+            anchos.append(("Por campaña", {"A": 15, "B": 50, "C": 10}))
+        for nombre, ancho in anchos:
             hoja = writer.sheets[nombre]
             for col, w in ancho.items():
                 hoja.column_dimensions[col].width = w
