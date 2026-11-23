@@ -306,20 +306,27 @@ def nombre_tipificacion(resultado: str, estado: str, sin_tipificar: bool) -> str
 
 
 def sql_clientes(alcance: Alcance, desde: date, hasta: date, resultado: str = "", estado: str = "",
-                 sin_tipificar: bool = False, solo_con_telefono: bool = True) -> str:
+                 sin_tipificar: bool = False, solo_con_telefono: bool = True, franja: tuple = None) -> str:
     """Consulta (con los valores escritos) de los clientes del alcance que pasaron a asesor y cuya
     ÚLTIMA tipificación del periodo es esa: quien después quedó con otra no sale (ya no es de
-    esa tipificación), y «Sin tipificar» es quien no tuvo ninguna llamada tipificada."""
+    esa tipificación), y «Sin tipificar» es quien no tuvo ninguna llamada tipificada.
+
+    franja = (inicio, fin) datetimes: solo cuentan las llamadas que empezaron en esa franja
+    (correo de Sin tipificar por franja, sin_tipificar_correo.py). La gestión de cada llamada
+    se sigue buscando hasta la siguiente llamada del cliente ese día, como en la ventana."""
     filtro = ("u.gestion IS NULL" if sin_tipificar else
               "u.gestion IS NOT NULL AND IFNULL(u.gestion.res, @vacio) = @resultado"
               " AND IFNULL(u.gestion.est, @vacio) = @estado")
     solo_tel = "\nWHERE p.tels IS NOT NULL" if solo_con_telefono else ""
+    cond = (f"t >= DATETIME '{franja[0]:%Y-%m-%d %H:%M:%S}' AND t < DATETIME '{franja[1]:%Y-%m-%d %H:%M:%S}'"
+            if franja else "")
+    en_franja, y_franja = (f"\n  WHERE {cond}", f" AND {cond}") if cond else ("", "")
     plantilla = _SQL_LLAMADAS_TIP + f""",
 -- Una fila por cliente: su última llamada tipificada del periodo (o la última, si ninguna lo fue).
 ultima AS (
   SELECT cli, ARRAY_AGG(STRUCT(camp, nombre, t, seg, tel_a, tel_b, agente, gestion)
                         ORDER BY gestion IS NOT NULL DESC, t DESC LIMIT 1)[OFFSET(0)] AS u
-  FROM tip GROUP BY cli),
+  FROM tip{en_franja} GROUP BY cli),
 elegidos AS (
   SELECT cli, u.camp, u.nombre, u.t, u.seg, u.tel_a, u.tel_b, u.agente, u.gestion FROM ultima WHERE {filtro}),
 -- Agentes: el que atendió la llamada (Agente del marcador), el usuario que guardó la gestión
@@ -329,7 +336,7 @@ nombres_agente AS (
   SELECT usr, ANY_VALUE(agente) AS agente FROM llam WHERE usr IS NOT NULL AND agente IS NOT NULL GROUP BY usr),
 agentes_cliente AS (
   SELECT cli, STRING_AGG(DISTINCT agente, ', ' ORDER BY agente) AS agentes
-  FROM tip WHERE agente IS NOT NULL GROUP BY cli),
+  FROM tip WHERE agente IS NOT NULL{y_franja} GROUP BY cli),
 prohibidos AS (
   SELECT tel FROM (
     SELECT {_TEL.format('Telefono')} AS tel FROM `{TABLA_TUTELAS}`
@@ -392,12 +399,12 @@ def nombre_archivo(alcance: Alcance, resultado: str, sin_tipificar: bool, hasta:
 
 
 def leer_clientes(client, alcance: Alcance, desde: date, hasta: date, resultado: str, estado: str,
-                  sin_tipificar: bool) -> dict:
+                  sin_tipificar: bool, franja: tuple = None) -> dict:
     """Clientes de la tipificación para el Excel: la misma consulta sin quitar a los que no tienen
     teléfono permitido (se cuentan aparte) y, al final, la lista de tutelas de los cargues sobre
     cada teléfono del archivo (ErrorTutelas si no se puede leer: no se entrega el Excel)."""
     filas = _leer(client, sql_clientes(alcance, desde, hasta, resultado, estado, sin_tipificar,
-                                       solo_con_telefono=False), [])
+                                       solo_con_telefono=False, franja=franja), [])
     bloqueados = wf.cargar_blacklist_tutelas(client)
     quitados = 0
     con_tel = []
@@ -418,16 +425,16 @@ def leer_clientes(client, alcance: Alcance, desde: date, hasta: date, resultado:
 
 
 def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resultado: str, estado: str,
-                   sin_tipificar: bool) -> bytes:
+                   sin_tipificar: bool, periodo: str = "") -> bytes:
     """Excel con la hoja Clientes (lista para Marcador › Enviar: Contacto__c, tel1, tel2), Resumen
-    y, si es de más de una campaña, Por campaña."""
+    y, si es de más de una campaña, Por campaña. periodo reemplaza el texto del periodo (franja)."""
     import pandas as pd
     columnas = ["Contacto__c", "tel1", "tel2", "tipificacion", "estado_contacto", "campana_origen",
                 "campana_nombre", "llamada", "tiempo_hablado_seg", "agente_llamada", "agente_gestion",
                 "agentes_periodo"]
     clientes = pd.DataFrame(datos["filas"], columns=columnas)
     resumen = pd.DataFrame([
-        ("Campañas", alcance.describir()), ("Periodo", _periodo(desde, hasta)),
+        ("Campañas", alcance.describir()), ("Periodo", periodo or _periodo(desde, hasta)),
         ("Tipificación", nombre_tipificacion(resultado, estado, sin_tipificar)),
         ("Clientes en el archivo", len(clientes)),
         ("Sin teléfono permitido (tutela o lista negra): fuera del archivo", datos["sin_telefono"]),

@@ -9222,8 +9222,8 @@ def sms_raptor_programado():
         logger.exception(f"📨 Raptor → Omnic_SMS: no se pudo cargar: {e}")
 
 
-# Clics de los SMS enviados por Raptor desde Omnic (los que llevan link, últimos 7 días): cada hora
-# a los :50 pregunta a Raptor por message_id y llena clic en Omnic_SMS_Raptor_Envios y Clicks en Omnic_SMS.
+# Clics de los SMS enviados por Raptor desde Omnic (los que llevan link, últimos 7 días): cada 30 min
+# (a los :20 y :50) pregunta a Raptor por message_id y llena clic en Omnic_SMS_Raptor_Envios y Clicks en Omnic_SMS.
 
 def sms_raptor_clics_programado():
     from modo_prueba import es_copia_prueba
@@ -9241,7 +9241,7 @@ def sms_raptor_clics_programado():
 
 scheduler.add_job(
     sms_raptor_clics_programado,
-    trigger=CronTrigger(hour="7-22", minute=50, timezone=COLOMBIA_TZ),
+    trigger=CronTrigger(hour="7-22", minute="20,50", timezone=COLOMBIA_TZ),
     id="sms_raptor_clics",
     replace_existing=True,
     max_instances=1,
@@ -12573,6 +12573,32 @@ def resumen_lideres_revisar():
 scheduler.add_job(resumen_lideres_revisar, trigger=IntervalTrigger(minutes=1), id="resumen_lideres_revisar",
                   replace_existing=True, max_instances=1, coalesce=True,
                   next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=40))
+
+
+def sin_tipificar_correo_revisar():
+    """Job cada minuto: correo de clientes Sin tipificar por franja (sin_tipificar_correo.py):
+    mañana 07–12 sale a las 12:15, tarde 12–18 sale al otro día a las 07:00."""
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import backend as _be
+    import sin_tipificar_correo as _st
+    try:
+        ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+        if not _st.franjas_listas(ahora, _st.leer_estado()):
+            return
+        if not _ivr_init_bq():
+            logger.warning("Correo Sin tipificar: BigQuery no está disponible; se reintenta en un minuto.")
+            return
+        for hecho in _st.revisar(bq_client, _be.load_config(), ahora):
+            log_task(f"📧 Analítica (Sin tipificar): {hecho}")
+    except Exception as exc:
+        logger.exception(f"Correo Sin tipificar: error ({exc}).")
+
+
+scheduler.add_job(sin_tipificar_correo_revisar, trigger=IntervalTrigger(minutes=1), id="sin_tipificar_correo_revisar",
+                  replace_existing=True, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=50))
 
 
 def _ivr_archivo_base():
