@@ -15,6 +15,8 @@ Reglas:
   - Los señuelos (Info 1 = SENUELO) nunca pasan.
   - Campañas de origen: IDs fijos y/o las campañas de hoy cuyo nombre contiene un texto (para las
     programaciones que crean su campaña cada día con otro ID).
+  - La campaña destino amanece pausada: después de enviarle registros, si está «Pausada» se
+    reanuda con el enlace de EstaQ (estado_destino; bcrodriguez 23/11/2026).
 
 Sin Flask, base de datos ni red: el job (puente_ivr_web.py) le pasa los registros ya leídos.
 """
@@ -162,6 +164,30 @@ def motivo_fuera_de_franja(ahora: datetime, hora_inicio, hora_fin):
     if fin and h >= fin:
         return f"El puente termina a las {fin:%H:%M}."
     return None
+
+
+def estado_destino(campanas, destino) -> tuple:
+    """
+    Cómo está la campaña destino en el listado de EstaQ (EstaqClient.campanas_detalle):
+      ("reanudar", campaña)  pausada (así amanece) y EstaQ ofrece su enlace para reanudarla;
+      ("marcando", campaña)  en ejecución;
+      ("otro", campaña)      Programada, Terminada, Terminada por fecha…: el puente no la toca;
+      ("no_esta", None)      no aparece en el listado de hoy.
+    """
+    destino = str(destino or "").strip()
+    campana = next((c for c in campanas or [] if str(c.get("id")) == destino), None)
+    if campana is None:
+        return "no_esta", None
+    estado = normalizar(campana.get("estado"))
+    acciones = campana.get("acciones") or {}
+    if "pausad" in estado:
+        # El enlace lleva el estado final (Pausa=N): con título «Pausar» no reanudaría.
+        if acciones.get("pausa") and normalizar(acciones.get("pausa_titulo")) != "pausar":
+            return "reanudar", campana
+        return "otro", campana
+    if "ejecucion" in estado:
+        return "marcando", campana
+    return "otro", campana
 
 
 def respuesta_ok(status: int, texto: str) -> bool:
