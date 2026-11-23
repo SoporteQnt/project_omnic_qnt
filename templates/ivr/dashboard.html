@@ -287,6 +287,7 @@
     </div>
     <button type="button" class="btn btn-primary btn-sm" id="dmActualizar"><i class="fas fa-sync-alt"></i> Actualizar</button>
     <button type="button" class="btn btn-success btn-sm" id="dmPositivosXlsx" title="Positivos IVR y transferidos a agente con los filtros actuales, con los datos del cliente"><i class="fas fa-file-excel"></i> Descargar positivos</button>
+    <button type="button" class="btn btn-outline-primary btn-sm" id="dmTipificacion" title="Tipificación de los que pasaron a asesor en todas las campañas de los filtros actuales, con Excel y consulta por tipificación (ej.: todos los MENSAJE CON TERCERO)"><i class="fas fa-list-check"></i> Tipificación</button>
     <div class="dm-estado">
       <div class="dm-ultima" id="dmUltima" hidden>Última hora registrada: <b id="dmUltimaHora">—</b></div>
       <div id="dmEstado">—</div>
@@ -1833,6 +1834,19 @@
   $('dmTipo').addEventListener('change', cargar);
   $('dmActualizar').addEventListener('click', cargar);
   $('dmPositivosXlsx').addEventListener('click', () => descargarPositivos(''));
+  // Tipificación de todas las campañas del filtro cargado (periodo, tipo, operación y búsqueda).
+  $('dmTipificacion').addEventListener('click', () => {
+    if (!datos) return;
+    const filtros = [datos.tipo ? (TIPO_TXT[datos.tipo] || datos.tipo) : '',
+                     datos.operacion ? datos.operacion.split(',').map(textoOperacion).join(', ') : '',
+                     datos.buscar ? `«${datos.buscar}»` : ''].filter(Boolean).join(' · ');
+    abrirModal('Tipificación de las campañas', `${datos.desde} a ${datos.hasta} · ${filtros || 'todas las campañas'}`, c => {
+      const tip = h('div', 'dm-tipc');
+      c.appendChild(tip);
+      TipificacionCampana.cargar(tip, { todas: true, desde: datos.desde, hasta: datos.hasta, tipo: datos.tipo || '',
+        operacion: datos.operacion || '', buscar: datos.buscar || '', puedeCargar: {{ puede_ver('/ivr/campanas') | tojson }} });
+    });
+  });
   // Búsqueda: actualiza todo el dashboard al dejar de escribir (o con Enter).
   let esperaBusqueda = null;
   $('dmBuscar').addEventListener('input', () => { clearTimeout(esperaBusqueda); esperaBusqueda = setTimeout(cargar, 700); });

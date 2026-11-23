@@ -255,6 +255,7 @@
 
 {% block extra_js %}
 <script src="{{ url_for('static', filename='omnic/intervalo-programacion.js') }}"></script>
+<script src="{{ url_for('static', filename='omnic/programacion-remota.js') }}"></script>
 <script>
 (function() {
   'use strict';
@@ -380,10 +381,16 @@
       if (p.cargue_id) {
         acciones.appendChild(boton('fa-search', 'Ver cargue', '', () => { location.href = `/ivr/campanas#cargue-${p.cargue_id}`; }));
       }
-      if (p.estado === 'pendiente' || p.estado === 'pausado') {
+      const cancelable = p.estado === 'pendiente' || p.estado === 'pausado';
+      if (cancelable || p.eliminable) {
         acciones.appendChild(Object.assign(document.createElement('span'), { className: 'separador' }));
+      }
+      if (cancelable) {
         acciones.appendChild(boton('fa-ban', p.tipo_programacion === 'recurrente' ? 'Cancelar (todos los días)' : 'Cancelar',
                                    'peligro', () => cancelar(p)));
+      }
+      if (p.eliminable) {
+        acciones.appendChild(boton('fa-trash', 'Eliminar', 'peligro', () => eliminar(p), 'Borra la programación de la lista'));
       }
       tdAcc.appendChild(acciones);
       tr.appendChild(tdAcc);
@@ -435,6 +442,12 @@
     await accion(p, 'cancelar');
   }
 
+  async function eliminar(p) {
+    if (!confirm(`¿Eliminar la programación #${p.id} "${p.nombre}"?\n\nSe borra para siempre: no vuelve a cargar `
+      + 'y sale de la lista. Las campañas que ya cargó en EstaQ no se tocan.')) return;
+    await accion(p, 'eliminar');
+  }
+
   // Después de Iniciar ahora / Reintentar se mira cada 5 s (hasta 5 min) y se avisa cómo quedó.
   let vigilada = null;  // {id, antes: fila antes de arrancar, hasta}
   function vigilarCarga(p) {
@@ -471,6 +484,7 @@
   // ══════════════════════════════════════════════════════════════════
   const fondo = $('editarFondo');
   let editando = null;        // detalle de /api/ivr/programaciones/<id>
+  let remota = false;         // la que se edita corre en otro PC (?copia=): el cambio se le envía
   let columnasPrueba = null;  // columnas de la última «Probar consulta»
   let opcionesEstaq = null;   // colas/skills y celulares de EstaQ (se leen una vez)
   const intervalo = IntervaloProgramacion($('epIntervalo'), $('epHoraDiaria'), { accion: 'carga' });
@@ -482,6 +496,11 @@
   function cerrarEditar() {
     fondo.classList.remove('activo');
     editando = null;
+    if (remota) {   // la página vuelve a ser la de este PC
+      remota = false;
+      ProgramacionRemota.soltar();
+      ProgramacionRemota.aviso(fondo.querySelector('.ep-cuerpo'), '', false);
+    }
   }
   $('epCerrar').addEventListener('click', cerrarEditar);
   $('epCancelar').addEventListener('click', cerrarEditar);
@@ -576,11 +595,16 @@
       box.querySelector('input[type=file]').value = '';
       actual.innerHTML = '';
       const nombre = (editando.audios || {})[campo];
+      // Los audios son archivos de ese PC: desde otro PC se ven pero no se cambian ni se oyen.
+      box.querySelector('input[type=file]').hidden = remota;
       actual.appendChild(Object.assign(document.createElement('div'), {
         className: 'ep-ayuda',
-        textContent: nombre ? `Guardado: ${nombre}. Sube otro .wav solo si lo quieres cambiar.` : 'Sin audio guardado: sube el .wav.',
+        textContent: remota
+          ? (nombre ? `Guardado en ${ProgramacionRemota.copia}: ${nombre}. Los audios se cambian en ese PC.`
+                    : `Sin audio guardado en ${ProgramacionRemota.copia}: súbelo en ese PC.`)
+          : nombre ? `Guardado: ${nombre}. Sube otro .wav solo si lo quieres cambiar.` : 'Sin audio guardado: sube el .wav.',
       }));
-      if (nombre) {
+      if (nombre && !remota) {
         const audio = document.createElement('audio');
         audio.controls = true;
         audio.preload = 'none';
@@ -683,15 +707,24 @@
     }
   });
 
-  async function abrirEditar(id) {
+  // desdeOtroPC: la programación corre en otro PC (?editar=<id>&copia=<PC> desde Programaciones ›
+  // General): se llena con lo que ese PC subió y al guardar el cambio se le envía.
+  async function abrirEditar(id, desdeOtroPC = false) {
     try {
-      const data = await leerJson(await fetch(`/api/ivr/programaciones/${id}`));
-      if (!data.success) throw new Error(data.message || 'No se pudo leer la programación');
-      editando = data.programacion;
+      if (desdeOtroPC) {
+        editando = await ProgramacionRemota.registro('marcador', id);
+      } else {
+        const data = await leerJson(await fetch(`/api/ivr/programaciones/${id}`));
+        if (!data.success) throw new Error(data.message || 'No se pudo leer la programación');
+        editando = data.programacion;
+      }
     } catch (err) {
       showToast(err.message, 'danger');
+      if (desdeOtroPC) ProgramacionRemota.soltar();
       return;
     }
+    remota = desdeOtroPC;
+    ProgramacionRemota.aviso(fondo.querySelector('.ep-cuerpo'), id, remota);
     const p = editando, campos = p.campos || {};
     $('editarTitulo').textContent = `Editar programación #${p.id}`;
     $('epUltimoError').hidden = !p.ultimo_error;
@@ -726,7 +759,7 @@
     pintarAudios();
     aplicarTipo();
     // «Guardar y cargar ahora» solo si se puede cargar ya (no hoy ya cargada, no ejecutando).
-    $('epGuardarIniciar').hidden = !!p.motivo_no_iniciar;
+    $('epGuardarIniciar').hidden = remota || !!p.motivo_no_iniciar;
     $('epGuardarIniciar').querySelector('span').textContent = p.reintentable ? 'Guardar y reintentar ahora' : 'Guardar y cargar ahora';
     fondo.classList.add('activo');
     $('epNombre').focus();
@@ -759,6 +792,7 @@
     for (const box of fondo.querySelectorAll('.ep-audio')) {
       const campo = box.dataset.audio, archivo = box.querySelector('input[type=file]').files[0];
       if (!info.audios.includes(campo)) continue;
+      if (archivo && remota) return aviso('Los audios no se pueden enviar a otro PC: cámbialos en ese PC.');
       if (archivo) fd.append(campo, archivo);
       else if (!(editando.audios || {})[campo]) return aviso(`Sube el ${campo === 'AudioIVR' ? 'audio IVR' : 'audio a reproducir'}`);
     }
@@ -787,6 +821,20 @@
     const botones = [$('epGuardar'), $('epGuardarIniciar')];
     botones.forEach(b => { b.disabled = true; });
     const id = editando.id;
+    if (remota) {   // corre en otro PC: se le envía lo mismo que iría a /editar (sin archivos)
+      try {
+        const cuerpo = {};
+        for (const [k, v] of fd.entries()) if (typeof v === 'string') cuerpo[k] = v;
+        const mensaje = await ProgramacionRemota.guardar('marcador', id, cuerpo);
+        cerrarEditar();
+        showToast(mensaje, 'success');
+      } catch (err) {
+        showToast(err.message, 'danger');
+      } finally {
+        botones.forEach(b => { b.disabled = false; });
+      }
+      return;
+    }
     try {
       const data = await leerJson(await fetch(`/api/ivr/programaciones/${id}/editar`, { method: 'POST', body: fd }));
       if (!data.success) throw new Error(data.message || 'No se pudo guardar');
@@ -813,9 +861,10 @@
   $('btnRefrescar').addEventListener('click', cargar);
   cargar();
   setInterval(cargar, 60000);
-  // ?editar=<id> (desde Programaciones › General): abre la edición de esa programación.
+  // ?editar=<id> (desde Programaciones › General): abre la edición de esa programación;
+  // con &copia=<PC>, la de otro PC (programacion-remota.js).
   const editarPedida = new URLSearchParams(location.search).get('editar');
-  if (editarPedida) abrirEditar(editarPedida);
+  if (editarPedida) abrirEditar(editarPedida, ProgramacionRemota.activa());
 })();
 </script>
 {% endblock %}

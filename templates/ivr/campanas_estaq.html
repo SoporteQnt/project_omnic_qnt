@@ -81,6 +81,10 @@
   .eq .ops button:hover { color: var(--text); }
   .eq .ops button.on { color: var(--c); border-bottom-color: var(--c); }
   .eq .ops button.on .ct { background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
+  /* Tipificación de todas las campañas que se ven: a la derecha de las pestañas, como acción (no pestaña). */
+  .eq .ops .tip-todas { margin-left: auto; align-self: center; padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-md);
+    color: var(--primary-600); background: var(--surface); font-size: var(--fs-xs); }
+  .eq .ops .tip-todas:hover { background: var(--n-50); color: var(--primary-600); }
 
   /* Tabla */
   .eq .tabla-wrap { overflow: auto; max-height: calc(100vh - 220px); }
@@ -376,7 +380,23 @@
     el('ops').innerHTML = `<button type="button" data-o="" class="${opSel ? '' : 'on'}" style="--c:var(--text)">Todas <span class="ct">${nf(base.length)}</span></button>` +
       ops.map(o => `<button type="button" data-o="${esc(o)}" class="${o === opSel ? 'on' : ''}" style="--c:${COLOR_OP[o]}">
         <span class="pt"></span>${esc(o.charAt(0) + o.slice(1).toLowerCase())} <span class="ct">${nf(conteo[o])}</span></button>`).join('');
-    el('ops').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { opSel = b.dataset.o; pintar(); }));
+    el('ops').querySelectorAll('button[data-o]').forEach(b => b.addEventListener('click', () => { opSel = b.dataset.o; pintar(); }));
+    // Tipificación de todas las campañas que se ven (la pestaña y los filtros de arriba), el día que se califica.
+    const conLlamadas = diaFuturo() ? [] : filtradas().filter(c => calDe(c) !== 'Sin datos');
+    if (conLlamadas.length > 1) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tip-todas';
+      b.title = `La tipificación de los que pasaron a asesor en las ${conLlamadas.length} campañas de la lista (${diaTxt()}), con Excel y consulta por tipificación`;
+      b.innerHTML = `<i class="fas fa-list-check"></i> Tipificación de estas ${nf(conLlamadas.length)} campañas`;
+      b.addEventListener('click', () => {
+        const ids = conLlamadas.map(c => c.id).slice(0, 400);
+        TipificacionCampana.abrirVentana({ campanas: ids, desde: D.dia, hasta: D.dia,
+          titulo: `Tipificación de ${nf(ids.length)} campañas`,
+          sub: `${opSel ? opSel.charAt(0) + opSel.slice(1).toLowerCase() + ' · ' : ''}las campañas de la lista con llamadas ${diaTxt()}` });
+      });
+      el('ops').appendChild(b);
+    }
   }
 
   function llenarSelects() {

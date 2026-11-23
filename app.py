@@ -1760,6 +1760,16 @@ def _vuelta_quitar_enviados(canal, prog_id, dia, claves):
         logger.exception(f"No se pudieron liberar los clientes de la vuelta ({canal} #{prog_id})")
 
 
+def _vuelta_olvidar_programacion(canal, prog_id):
+    """
+    Al eliminar una programación: borra sus clientes ya enviados en vueltas. SQLite puede
+    volver a dar su id a la próxima que se cree, y esa no debe heredarlos. Sin commit.
+    """
+    from database import ClienteEnviadoVuelta
+    ClienteEnviadoVuelta.query.filter_by(canal=canal, programacion_id=str(prog_id)).delete(
+        synchronize_session=False)
+
+
 def limpiar_clientes_enviados_viejos():
     """Al arrancar: borra de ClienteEnviadoVuelta lo de más de DIAS_GUARDAR_ENVIADOS días."""
     from database import ClienteEnviadoVuelta
@@ -2180,10 +2190,14 @@ def agendar_programacion_sms(prog):
 
 
 def _sms_desagendar(prog):
-    """Quita el job del scheduler."""
+    """Quita el job del scheduler (y el de un Reenviar que estuviera por salir)."""
     try:
         scheduler.remove_job(_sms_job_id(prog))
         logger_sms.info(f"🗑️ Job SMS removido: {_sms_job_id(prog)}")
+    except Exception:
+        pass
+    try:
+        scheduler.remove_job(f"sms_reenvio_{prog.id}")
     except Exception:
         pass
 
@@ -3105,6 +3119,10 @@ def agendar_email_recurrente(prog):
     except Exception:
         pass
     if prog.estado != "pendiente":
+        try:
+            scheduler.remove_job(f"email_reenvio_{prog.id}")   # un Reenviar que estuviera por salir
+        except Exception:
+            pass
         return
     from modo_prueba import es_copia_prueba
     if es_copia_prueba():
@@ -3362,6 +3380,33 @@ def email_cancelar_recurrente(prog_id):
     agendar_email_recurrente(prog)  # quita el job
     log_activity(f"🗑️ Email recurrente #{prog.id} '{prog.campana}' cancelado")
     return jsonify({"success": True, "message": f"Email recurrente #{prog.id} cancelado."})
+
+
+@app.route("/api/email/programaciones-recurrentes/<int:prog_id>/eliminar", methods=["POST"])
+def email_eliminar_recurrente(prog_id):
+    """Borra un email recurrente (menos mientras envía): su job y sus clientes de las vueltas."""
+    from database import ProgramacionEmailRecurrente
+    prog = db.session.get(ProgramacionEmailRecurrente, prog_id)
+    if not prog:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    if ("email", str(prog_id)) in _EN_MARCHA:
+        return jsonify({"success": False, "message": "Está enviando ahora: espera a que termine."}), 409
+    campana = prog.campana
+    try:
+        _vuelta_olvidar_programacion("email", prog.id)
+        db.session.delete(prog)
+        db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        logger.exception(f"No se pudo eliminar el email recurrente #{prog_id}")
+        return jsonify({"success": False, "message": f"No se pudo eliminar: {exc}"}), 500
+    for job_id in (_email_recurrente_job_id(prog_id), f"email_reenvio_{prog_id}"):
+        try:
+            scheduler.remove_job(job_id)
+        except Exception:
+            pass
+    log_activity(f"🗑️ Email recurrente #{prog_id} '{campana}' eliminado")
+    return jsonify({"success": True, "message": f"Email recurrente #{prog_id} eliminado."})
 
 
 # ==================== EMAIL - PLANTILLAS ====================
@@ -6726,16 +6771,17 @@ def list_programacion():
 @app.route("/auto-campaigns/programaciones/<int:prog_id>", methods=["GET"])
 def get_programacion(prog_id):
     from database import ProgramacionCampana
-    from wolkvox_programaciones import estado_para_mostrar, llego_a_cargar
 
     prog = ProgramacionCampana.query.get(prog_id)
     if not prog:
         return jsonify({"success": False, "error": "Programación no encontrada"}), 404
+    return jsonify({"success": True, "data": _robot_programacion_dict(prog)}), 200
 
-    # ✅ Serializar a diccionario según tu modelo
-    return jsonify({
-        "success": True,
-        "data": {
+
+def _robot_programacion_dict(prog):
+    """Lo que lee la ventana de Editar del Robot (también lo sube Programaciones › General para editarla desde otro PC)."""
+    from wolkvox_programaciones import estado_para_mostrar, llego_a_cargar
+    return {
             'id': prog.id,
             'nombre': prog.nombre,
             'campana_id': prog.campana_id,
@@ -6770,8 +6816,7 @@ def get_programacion(prog_id):
             # Misma regla que la ruta /cancelar: si ya cargó, cancelar detiene y limpia la campaña.
             'llego_a_cargar': llego_a_cargar(prog),
             **prog.intervalo_dict(),
-        }
-    }), 200
+    }
 
 
 # ================== EDITAR ==================
@@ -7009,6 +7054,8 @@ def eliminar_programacion(prog_id):
                 f"y después podrás eliminarla."
             ),
         }), 409
+    if prog.id in _programaciones_cargando:
+        return jsonify({"success": False, "error": "Está cargando ahora: espera a que termine."}), 409
 
     # Si tiene job en scheduler, lo removemos
     try:
@@ -7021,6 +7068,7 @@ def eliminar_programacion(prog_id):
         pass
 
     try:
+        _vuelta_olvidar_programacion("robot", prog.id)
         db.session.delete(prog)
         db.session.commit()
     except Exception as e:
@@ -7545,29 +7593,7 @@ def api_list_programaciones_sms():
 
     data = []
     for prog in programaciones:
-        data.append({
-            'id': prog.id,
-            'nombre': prog.campana,
-            'bigquery_query': prog.consulta_sql,
-            'tipo_programacion': prog.tipo_programacion,
-            'consulta_sql': prog.consulta_sql,
-            'origen': 'excel' if prog.filas_excel else 'consulta',
-            'plantilla': prog.plantilla,
-            'campana': prog.campana,
-            'usuario': prog.usuario,
-            'estado': prog.estado,
-            'total_destinatarios': prog.total_destinatarios,
-            'confirmar_reenvio': prog.confirmar_reenvio,
-            'fecha_programada': prog.fecha_programada.isoformat() if prog.fecha_programada else None,
-            'hora_inicio': prog.hora_inicio,
-            'fecha_fin': prog.fecha_fin,
-            'fecha_ejecucion': prog.fecha_ejecucion.isoformat() if prog.fecha_ejecucion else None,
-            'fecha_creacion': prog.fecha_creacion.isoformat() if prog.fecha_creacion else None,
-            'fecha_actualizacion': prog.fecha_actualizacion.isoformat() if prog.fecha_actualizacion else None,
-            'ultimo_error': prog.ultimo_error or '',
-            'intentos_hoy': prog.intentos_hoy or 0,
-            **prog.intervalo_dict(),
-        })
+        data.append(_sms_programacion_dict(prog))
     logger.info(f"📄 Listando {len(data)} programaciones de SMS")
 
     return jsonify({
@@ -7584,9 +7610,12 @@ def api_get_programacion(prog_id):
     if not prog:
         return jsonify({"success": False, "error": "No encontrada"}), 404
     logger.info(f"📄 Obteniendo programación de SMS con ID {prog_id}")
-    return jsonify({
-        "success": True,
-        "data": {
+    return jsonify({"success": True, "data": _sms_programacion_dict(prog)}), 200
+
+
+def _sms_programacion_dict(prog):
+    """Una programación de SMS como la leen su lista y su ventana de Editar (y Programaciones › General para editarla desde otro PC)."""
+    return {
             'id': prog.id,
             'nombre': prog.campana,
             'bigquery_query': prog.consulta_sql,
@@ -7608,8 +7637,7 @@ def api_get_programacion(prog_id):
             'ultimo_error': prog.ultimo_error or '',
             'intentos_hoy': prog.intentos_hoy or 0,
             **prog.intervalo_dict(),
-        }
-    }), 200
+    }
 
 
 @app.route("/api/sms/programaciones/<int:prog_id>", methods=["PATCH"])
@@ -7672,9 +7700,12 @@ def api_delete_programacion(prog_id):
     prog = ProgramacionSms.query.get(prog_id)
     if not prog:
         return jsonify({"success": False, "error": "No encontrada"}), 404
+    if ("sms", str(prog_id)) in _EN_MARCHA:
+        return jsonify({"success": False, "error": "Está enviando ahora: espera a que termine."}), 409
     logger.info(f"📄 Eliminando programación de SMS con ID {prog_id}")
     try:
         _sms_desagendar(prog)
+        _vuelta_olvidar_programacion("sms", prog.id)
         db.session.delete(prog)
         db.session.commit()
         return jsonify({"success": True}), 200
@@ -12660,6 +12691,64 @@ def _ivr_campana_sin_cargues(campana_id):
     return IvrCargue.query.filter_by(campana_id=str(campana_id), estado="cargado").first() is None
 
 
+def _ivr_total_registros(cliente, campana_id):
+    """Total de registros de la campaña en EstaQ, o None si no se pudo leer (nunca frena la carga)."""
+    try:
+        return cliente.total_registros(campana_id)
+    except Exception as exc:
+        logger.warning(f"IVR EstaQ: no se pudo leer el total de registros de la campaña #{campana_id}: {exc}")
+        return None
+
+
+def _ivr_ultimo_codigo(campana_id):
+    """Código de cliente más alto que Omnic le ha subido a la campaña (0 si ninguno)."""
+    from database import IvrCargue, IvrCargueRegistro
+    try:
+        valor = (db.session.query(db.func.max(IvrCargueRegistro.consecutivo))
+                 .join(IvrCargue, IvrCargueRegistro.cargue_id == IvrCargue.id)
+                 .filter(IvrCargue.campana_id == str(campana_id)).scalar())
+        return int(valor or 0)
+    except Exception:
+        db.session.rollback()
+        logger.exception(f"IVR EstaQ: no se pudo leer el último código subido a la campaña #{campana_id}")
+        return 0
+
+
+def _ivr_codigos_siguientes(cliente, campana_id, filas):
+    """
+    Subida a una campaña que ya existe: (filas con el código de cliente después de los
+    que ya tiene, total de EstaQ antes de subir o None). EstaQ no suma un registro cuyo
+    código ya está en la campaña (ivr_programaciones.numerar_desde), y cada subida viene
+    numerada desde 1.
+    """
+    from ivr_programaciones import numerar_desde, primer_codigo_libre
+    total = _ivr_total_registros(cliente, campana_id)
+    inicio = primer_codigo_libre(total, _ivr_ultimo_codigo(campana_id))
+    return (numerar_desde(filas, inicio) if inicio > 1 else filas), total
+
+
+def _ivr_aviso_suma(cliente, campana_id, total_antes, subidos):
+    """(total después de subir o None, aviso si EstaQ sumó menos de lo subido o None)."""
+    from ivr_programaciones import aviso_suma
+    if total_antes is None:
+        return None, None
+    despues = _ivr_total_registros(cliente, campana_id)
+    return despues, aviso_suma(total_antes, despues, subidos)
+
+
+def _ivr_campana_en_estaq(cliente, campana_id, dia):
+    """
+    Fila del listado de EstaQ de ese día (AAAA-MM-DD, todos los estados) de la campaña, None si
+    no aparece, o False si no se pudo leer el listado (entonces se sube como antes).
+    """
+    try:
+        campanas = cliente.campanas_detalle(dia, dia)
+    except Exception as exc:
+        logger.warning(f"IVR EstaQ: no se pudo leer el listado para revisar la campaña #{campana_id}: {exc}")
+        return False
+    return next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
+
+
 @app.route("/api/ivr/opciones", methods=["GET"])
 def ivr_opciones():
     """Colas destino (skills del Predictivo) y celulares de WhatsApp actuales de EstaQ."""
@@ -12955,12 +13044,22 @@ def ivr_cargar():
             campana_id, campana_nombre = _ivr_crear_campana_estaq(cliente, campos, audios)
 
         # 4. Cargue (con reemplazar, primero se borra la base que tenía la campaña)
+        total_antes = None
         if reemplazar:
             cliente.borrar_base(campana_id)
             log_task(f"🗑️ IVR EstaQ: base de la campaña #{campana_id} borrada para cargar una nueva "
                      f"(responsable: {usuario or 'sin nombre'})")
+        elif not creada:
+            # Sumar a una campaña que ya tiene registros: los códigos siguen después de los suyos
+            # (EstaQ no suma un registro cuyo código ya está en la campaña).
+            filas, total_antes = _ivr_codigos_siguientes(cliente, campana_id, filas)
         cargue = cliente.subir_registros(campana_id, filas, destinos)
         total = cliente.total_registros(campana_id)
+        from ivr_programaciones import aviso_suma as _aviso_suma
+        aviso = _aviso_suma(total_antes, total, len(filas))
+        if aviso:
+            cargue["mensaje"] = " · ".join(x for x in (cargue.get("mensaje"), aviso) if x)
+            logger.warning(f"IVR EstaQ campaña {campana_id}: {aviso}")
     except Exception as exc:
         # En campaña nueva, campos["Nombre"] ya tiene el nombre final si se alcanzó a armar.
         _ivr_guardar_cargue(campana_id, campos.get("Nombre") if creada else campana_nombre, tipo_marcado,
@@ -12994,7 +13093,8 @@ def ivr_cargar():
         "total_en_campana": total,
         "respuesta_estaq": cargue["mensaje"],
         "message": f"Campaña #{campana_id}: {enviados} registros enviados a EstaQ"
-                   + (f" (+{senuelos} señuelo{'s' if senuelos != 1 else ''})." if senuelos else "."),
+                   + (f" (+{senuelos} señuelo{'s' if senuelos != 1 else ''})." if senuelos else ".")
+                   + (f" Atención: {aviso}" if aviso else ""),
     })
 
 
@@ -13350,12 +13450,23 @@ def ivr_resultados_datos():
 
 
 def _tipificacion_parametros(con_tipificacion=False):
-    """(datos, None) con campana, desde, hasta, hoy (y resultado, estado, sin_tipificar) del
-    request, o (None, respuesta de error). Ver tipificacion_marcador.py."""
-    from tipificacion_marcador import MAX_DIAS
+    """(datos, None) con alcance, desde, hasta, hoy (y resultado, estado, sin_tipificar) del
+    request, o (None, respuesta de error). Ver tipificacion_marcador.py.
+
+    Alcance: campana=<ID> (una), campanas=<ID,ID,…> (las que se ven en En vivo) o todas=1 (todas
+    las del filtro del Tablero: tipo, buscar y operacion como /api/ivr/dashboard)."""
+    from tipificacion_marcador import MAX_DIAS, Alcance
     campana = (request.args.get("campana") or "").strip()
-    if not re.fullmatch(r"\d{1,12}", campana):
+    lista = [c for c in (request.args.get("campanas") or "").split(",") if c.strip()]
+    if campana:
+        lista = [campana]
+    if not lista and request.args.get("todas") != "1":
         return None, (jsonify({"success": False, "message": "Falta el ID de la campaña (solo números)."}), 400)
+    try:
+        alcance = Alcance(lista, tipo=(request.args.get("tipo") or "").strip(),
+                          buscar=request.args.get("buscar") or "", operacion=request.args.get("operacion") or "")
+    except ValueError as exc:
+        return None, (jsonify({"success": False, "message": str(exc)}), 400)
     hoy = datetime.now(COLOMBIA_TZ).date()
     try:
         desde = datetime.strptime(request.args.get("desde") or hoy.isoformat(), "%Y-%m-%d").date()
@@ -13367,7 +13478,7 @@ def _tipificacion_parametros(con_tipificacion=False):
         return None, (jsonify({"success": False, "message": "Ese periodo todavía no tiene llamadas."}), 400)
     if (hasta - desde).days > MAX_DIAS:
         return None, (jsonify({"success": False, "message": "El rango máximo es de 3 meses."}), 400)
-    datos = {"campana": campana, "desde": desde, "hasta": hasta, "hoy": hoy}
+    datos = {"alcance": alcance, "desde": desde, "hasta": hasta, "hoy": hoy}
     if con_tipificacion:
         sin = request.args.get("sin") == "1"
         resultado = (request.args.get("resultado") or "").strip()[:200]
@@ -13382,18 +13493,19 @@ def _tipificacion_parametros(con_tipificacion=False):
 
 @app.route("/api/ivr/tipificacion", methods=["GET"])
 def ivr_tipificacion_datos():
-    """Tipificación de una campaña del marcador: todos sus resultados y la gestión que siguió
-    a cada llamada que pasó a asesor, con el tiempo hablado. La usan En vivo (botón
-    «Tipificación») y la ventana de la campaña del Tablero (ver tipificacion_marcador.py)."""
+    """Tipificación de una campaña del marcador (o de varias, o de todas las del filtro): todos
+    sus resultados y la gestión que siguió a cada llamada que pasó a asesor, con el tiempo
+    hablado. La usan En vivo (botón «Tipificación» y «Tipificación de estas campañas») y el
+    Tablero (ventana de la campaña y botón «Tipificación») (ver tipificacion_marcador.py)."""
     from tipificacion_marcador import obtener_tipificacion
     p, error = _tipificacion_parametros()
     if error:
         return error
     try:
         return jsonify({"success": True, **obtener_tipificacion(
-            bq_client, p["campana"], p["desde"], p["hasta"], p["hoy"], refrescar=request.args.get("refrescar") == "1")})
+            bq_client, p["alcance"], p["desde"], p["hasta"], p["hoy"], refrescar=request.args.get("refrescar") == "1")})
     except Exception as exc:
-        logger.exception("Error leyendo la tipificación de la campaña %s", p["campana"])
+        logger.exception("Error leyendo la tipificación de %s", p["alcance"].describir())
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
@@ -13406,10 +13518,10 @@ def ivr_tipificacion_consulta():
     p, error = _tipificacion_parametros(con_tipificacion=True)
     if error:
         return error
-    args = (p["campana"], p["desde"], p["hasta"], p["resultado"], p["estado"], p["sin_tipificar"])
-    return jsonify({"success": True, "sql": tm.sql_clientes(*args),
+    args = (p["alcance"], p["desde"], p["hasta"], p["resultado"], p["estado"], p["sin_tipificar"])
+    return jsonify({"success": True, "sql": tm.sql_clientes(*args), "alcance": p["alcance"].describir(),
                     "tipificacion": tm.nombre_tipificacion(p["resultado"], p["estado"], p["sin_tipificar"]),
-                    "nombre": tm.nombre_campana_sugerido(p["campana"], p["resultado"], p["estado"], p["sin_tipificar"], p["hasta"])})
+                    "nombre": tm.nombre_campana_sugerido(p["alcance"], p["resultado"], p["estado"], p["sin_tipificar"], p["hasta"])})
 
 
 @app.route("/api/ivr/tipificacion/clientes.xlsx", methods=["GET"])
@@ -13419,15 +13531,15 @@ def ivr_tipificacion_excel():
     p, error = _tipificacion_parametros(con_tipificacion=True)
     if error:
         return error
-    args = (p["campana"], p["desde"], p["hasta"], p["resultado"], p["estado"], p["sin_tipificar"])
+    args = (p["alcance"], p["desde"], p["hasta"], p["resultado"], p["estado"], p["sin_tipificar"])
     try:
         datos = tm.leer_clientes(bq_client, *args)
         contenido = tm.excel_clientes(datos, *args)
     except Exception as exc:
-        logger.exception("Error armando el Excel de la tipificación de la campaña %s", p["campana"])
+        logger.exception("Error armando el Excel de la tipificación de %s", p["alcance"].describir())
         return jsonify({"success": False, "message": str(exc)}), 500
-    etiqueta = "SIN_TIPIFICAR" if p["sin_tipificar"] else re.sub(r"[^A-Za-z0-9]+", "_", p["resultado"]).strip("_")[:40]
-    nombre = f"tipificacion_{p['campana']}_{etiqueta}_{p['hasta'].isoformat()}.xlsx"
+    log_activity(f"📥 Excel de tipificación ({p['alcance'].describir()[:80]}) descargado")
+    nombre = tm.nombre_archivo(p["alcance"], p["resultado"], p["sin_tipificar"], p["hasta"])
     return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre,
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -13759,6 +13871,7 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
         log_activity(f"📞 {etiqueta}: " + ("en curso" if vuelta else f"intento {prog.intentos} de {IVR_MAX_INTENTOS}"))
 
         claves, nuevos, repetidos, senuelos_prog = set(), 0, 0, 0
+        total_antes = total_despues = aviso_suma = aviso_campana = None
         try:
             # 1. Horario de contacto
             motivo = motivo_fuera_de_horario(inicio)
@@ -13799,24 +13912,57 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             except EstaqError as exc:
                 raise _IvrSinReintento(str(exc))
 
-            # 3. Campaña (si un intento anterior ya la creó, se reutiliza) y cargue.
-            # Señuelos cuando se monta la campaña: en cada ejecución normal (campaña nueva o
-            # una que un intento anterior creó sin cargar); en vueltas, solo en la que la crea.
-            if not vuelta or not prog.campana_id:
-                filas, senuelos_prog = _ivr_con_senuelos(filas, destinos)
+            # 3. Campaña (si un intento anterior o una vuelta anterior ya la creó, se reutiliza) y cargue.
             cliente = EstaqClient()
             cliente.login()
             nombre = prog.nombre
-            if not prog.campana_id:
+            if vuelta and prog.campana_id:
+                # Vueltas siguientes: la campaña del día debe seguir viva en EstaQ. Si la borraron o
+                # terminó, lo que se le suba no se marca: se crea otra para el resto del día.
+                from ivr_programaciones import campana_para_vuelta
+                fila_estaq = _ivr_campana_en_estaq(cliente, prog.campana_id, hoy)
+                if fila_estaq is not False:
+                    accion, aviso_campana = campana_para_vuelta(fila_estaq)
+                    if accion == "crear":
+                        aviso_campana = f"{aviso_campana} (#{prog.campana_id}): se creó otra para el resto del día"
+                        log_activity(f"🔁 {etiqueta}: {aviso_campana}.", "WARNING")
+                        prog.campana_id = None
+                        db.session.commit()
+                    elif fila_estaq:
+                        nombre = fila_estaq.get("nombre") or nombre
+            # Señuelos cuando se monta la campaña: nueva, o una que un intento anterior creó y no
+            # alcanzó a cargar. Sumar clientes a una campaña ya cargada no los repite.
+            existente = bool(prog.campana_id)
+            if not existente or _ivr_campana_sin_cargues(prog.campana_id):
+                filas, senuelos_prog = _ivr_con_senuelos(filas, destinos)
+            if existente:
+                # Los códigos de cliente siguen después de los que la campaña ya tiene: EstaQ no
+                # suma un registro cuyo código ya está (la 2.ª vuelta perdía a sus nuevos).
+                filas, total_antes = _ivr_codigos_siguientes(cliente, prog.campana_id, filas)
+            else:
                 existentes = cliente.nombres_campanas(hoy)
                 try:
                     nombre = armar_nombre_campana(prog.nombre, hoy, existentes)
                 except EstaqError as exc:
                     raise _IvrSinReintento(str(exc))
                 campos["Nombre"] = nombre
+                # HoraInicio que todavía no haya pasado cuando la campaña quede creada.
+                from ivr_programaciones import hora_inicio_campana
+                from horario_contacto import ventana_del_dia
+                try:
+                    ventana = ventana_del_dia(inicio.date())
+                except Exception:   # sin festivos: el horario ya se revisó en el paso 1
+                    ventana = None
+                campos["HoraInicio"] = hora_inicio_campana(inicio, datetime.now(COLOMBIA_TZ),
+                                                           ventana[1] if ventana else None)
                 prog.campana_id = cliente.crear_campana(campos, audios)
                 db.session.commit()
             cargue = cliente.subir_registros(prog.campana_id, filas, destinos)
+            total_despues, aviso_suma = _ivr_aviso_suma(cliente, prog.campana_id, total_antes, len(filas))
+            if aviso_suma:
+                cargue["mensaje"] = " · ".join(x for x in (cargue.get("mensaje"), aviso_suma) if x)
+            if aviso_campana:
+                cargue["mensaje"] = " · ".join(x for x in (cargue.get("mensaje"), aviso_campana) if x)
         except SinClientesNuevos as exc:
             # Vuelta sin clientes nuevos: no se tocó EstaQ, sigue la próxima vuelta.
             prog = db.session.get(ProgramacionIvr, prog_id)
@@ -13919,7 +14065,10 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             db.session.commit()
         log_activity(f"✅ {etiqueta}: campaña #{campana_id} '{nombre}' con {enviados} registros"
                      + (f" (+{senuelos_prog} señuelos)." if senuelos_prog else ".")
+                     + (f" Total en la campaña: {total_despues}." if total_despues is not None else "")
                      + (f" Siguiente: {siguiente:%Y-%m-%d %H:%M}." if siguiente else ""))
+        if aviso_suma:
+            log_activity(f"⚠️ {etiqueta}: {aviso_suma} Revisa la campaña #{campana_id} en EstaQ.", "WARNING")
 
 
 def cargar_programaciones_ivr_al_iniciar():
@@ -14218,6 +14367,13 @@ def _ivr_quitar_job(prog_id):
         pass
 
 
+def _ivr_motivo_no_editar(prog):
+    """Por qué no se puede editar ni eliminar ahora (está cargando), o None. Los demás estados sí."""
+    if prog.estado == "ejecutando" or ("marcador", str(prog.id)) in _EN_MARCHA:
+        return "Está cargando ahora: espera a que termine."
+    return None
+
+
 @app.route("/ivr/programaciones", methods=["GET"])
 def ivr_programaciones_pagina():
     from services.estaq_service import DESTINOS_CSV, DESTINO_CONTACTO, TIPOS_MARCADO
@@ -14254,7 +14410,8 @@ def ivr_programaciones_lista():
               # Botones de la fila: Iniciar ahora / Reintentar, Pausar / Reanudar y Editar.
               "reintentable": _ivr_reintentable(p, ahora),
               "motivo_no_iniciar": _ivr_motivo_no_iniciar(p, ahora) or "",
-              "editable": p.estado in ("pendiente", "pausado", "fallido")}
+              "editable": not _ivr_motivo_no_editar(p),
+              "eliminable": not _ivr_motivo_no_editar(p)}
              for p in progs]
     return jsonify({"success": True, "programaciones": datos})
 
@@ -14266,10 +14423,16 @@ def ivr_programacion_detalle(prog_id):
     prog = db.session.get(ProgramacionIvr, prog_id)
     if not prog:
         return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    return jsonify({"success": True, "programacion": _ivr_detalle_dict(prog)})
+
+
+def _ivr_detalle_dict(prog):
+    """Lo que lee Editar del Marcador (también lo sube Programaciones › General para editarla desde otro PC)."""
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     campos = json.loads(prog.campos or "{}")
     audios = {campo: os.path.basename(ruta) for campo, ruta in (campos.pop("_audios", None) or {}).items()
               if os.path.isfile(ruta)}
-    return jsonify({"success": True, "programacion": {
+    return {
         **prog.to_dict(),
         "consulta_sql": prog.consulta_sql,
         "mapeo": json.loads(prog.mapeo or "{}"),
@@ -14277,9 +14440,9 @@ def ivr_programacion_detalle(prog_id):
         "audios": audios,
         "excluir_duplicados": bool(prog.excluir_duplicados),
         "alcance_duplicados": prog.alcance_duplicados or "general",
-        "reintentable": _ivr_reintentable(prog, datetime.now(COLOMBIA_TZ).replace(tzinfo=None)),
-        "motivo_no_iniciar": _ivr_motivo_no_iniciar(prog, datetime.now(COLOMBIA_TZ).replace(tzinfo=None)) or "",
-    }})
+        "reintentable": _ivr_reintentable(prog, ahora),
+        "motivo_no_iniciar": _ivr_motivo_no_iniciar(prog, ahora) or "",
+    }
 
 
 @app.route("/api/ivr/programaciones/<int:prog_id>/audio/<campo>", methods=["GET"])
@@ -14296,20 +14459,22 @@ def ivr_programacion_audio(prog_id, campo):
 @app.route("/api/ivr/programaciones/<int:prog_id>/editar", methods=["POST"])
 def ivr_programacion_editar(prog_id):
     """
-    Cambia una programación pendiente, pausada o fallida con los mismos campos
-    que /api/ivr/programar (multipart): campos de la campaña (nombre, líneas,
-    reintentos, cola...), tipo de marcado, consulta, mapeo, excluir ya cargados
-    y cuándo. Los audios que no se suben siguen los guardados. La consulta se
-    revisa con un dry run (Contacto__c y columnas del mapeo). Una pausada sigue
-    pausada; una fallida con fecha nueva vuelve a quedar pendiente.
+    Cambia una programación (cualquiera que no esté cargando en este momento) con
+    los mismos campos que /api/ivr/programar (multipart): campos de la campaña
+    (nombre, líneas, reintentos, cola...), tipo de marcado, consulta, mapeo,
+    excluir ya cargados y cuándo. Los audios que no se suben siguen los
+    guardados. La consulta se revisa con un dry run (Contacto__c y columnas del
+    mapeo). Una pausada sigue pausada; una fallida, cancelada o completada con
+    una próxima carga por delante vuelve a quedar pendiente (se reactiva).
     """
     from database import ProgramacionIvr
     from services.estaq_service import EstaqError, CAMPOS_AUDIO, TIPOS_MARCADO, preparar_campos_tipo
     prog = db.session.get(ProgramacionIvr, prog_id)
     if not prog:
         return jsonify({"success": False, "message": "Programación no encontrada."}), 404
-    if prog.estado not in ("pendiente", "pausado", "fallido"):
-        return jsonify({"success": False, "message": f"Solo se editan las pendientes, pausadas o fallidas (está {prog.estado})."}), 400
+    motivo = _ivr_motivo_no_editar(prog)
+    if motivo:
+        return jsonify({"success": False, "message": motivo}), 409
 
     form = request.form
     query = (form.get("query") or "").strip().rstrip(";")
@@ -14386,14 +14551,23 @@ def ivr_programacion_editar(prog_id):
     prog.campos = json.dumps({**campos, "_audios": rutas, **descripcion}, ensure_ascii=False)
     for columna, valor in cuando.items():
         setattr(prog, columna, valor)
-    if prog.estado == "fallido" and fecha > ahora:
-        prog.estado, prog.intentos = "pendiente", 0
+    antes = prog.estado
+    # Fallida, cancelada o completada con una carga por delante: vuelve a quedar pendiente.
+    if prog.estado not in ("pendiente", "pausado") and fecha > ahora:
+        prog.estado, prog.intentos, prog.ultimo_error = "pendiente", 0, None
     db.session.commit()
     agendar_programacion_ivr(prog)  # quita el job anterior; lo vuelve a crear si sigue pendiente
-    log_activity(f"✏️ Programación IVR #{prog.id} '{prog.nombre}' editada: {_ivr_texto_cuando(prog)}")
+    log_activity(f"✏️ Programación IVR #{prog.id} '{prog.nombre}' editada"
+                 + (f" (estaba {antes}, vuelve a quedar pendiente)" if antes != prog.estado else "")
+                 + f": {_ivr_texto_cuando(prog)}")
+    como = {"cancelado": "cancelada", "completado": "completada", "fallido": "fallida",
+            "bloqueado_copia": "bloqueada (copia de prueba)"}
     sigue = {"pendiente": f"Próxima carga el {fecha:%Y-%m-%d %H:%M}.",
              "pausado": "Sigue pausada: no carga hasta que la reanudes.",
-             "fallido": "Usa «Reintentar» para cargarla ya."}.get(prog.estado, "")
+             "fallido": "Usa «Reintentar» para cargarla ya."}.get(
+        prog.estado, f"Sigue {como.get(prog.estado, prog.estado)}: ponle una fecha futura para que vuelva a cargar.")
+    if antes != prog.estado:
+        sigue = f"Estaba {como.get(antes, antes)} y vuelve a quedar pendiente. " + sigue
     if (prog.estado == "pendiente" and prog.tipo_programacion == "recurrente" and not prog.cada_minutos
             and fecha.date() > ahora.date() and not _ivr_cargo_hoy(prog, ahora)):
         sigue += " Hoy no carga (ya pasó la hora): usa «Iniciar ahora» si la quieres hoy."
@@ -14507,6 +14681,37 @@ def ivr_programacion_cancelar(prog_id):
     _ivr_quitar_job(prog.id)
     log_activity(f"🚫 Programación IVR #{prog.id} '{prog.nombre}' cancelada")
     return jsonify({"success": True, "message": f"Programación #{prog.id} cancelada."})
+
+
+@app.route("/api/ivr/programaciones/<int:prog_id>/eliminar", methods=["POST"])
+def ivr_programacion_eliminar(prog_id):
+    """
+    Borra la programación (cualquier estado menos mientras carga): quita su job, sus
+    clientes de las vueltas y sus audios guardados. Las campañas que ya cargó en EstaQ
+    no se tocan (el cierre del horario las sigue pausando) y sus cargues y su registro
+    en logs/envios quedan.
+    """
+    import shutil
+    from database import ProgramacionIvr
+    prog = db.session.get(ProgramacionIvr, prog_id)
+    if not prog:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    motivo = _ivr_motivo_no_editar(prog)
+    if motivo:
+        return jsonify({"success": False, "message": motivo}), 409
+    nombre = prog.nombre
+    try:
+        _vuelta_olvidar_programacion("ivr", prog.id)
+        db.session.delete(prog)
+        db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        logger.exception(f"No se pudo eliminar la programación IVR #{prog_id}")
+        return jsonify({"success": False, "message": f"No se pudo eliminar: {exc}"}), 500
+    _ivr_quitar_job(prog_id)
+    shutil.rmtree(os.path.join(IVR_CARPETA_AUDIOS, str(int(prog_id))), ignore_errors=True)
+    log_activity(f"🗑️ Programación IVR #{prog_id} '{nombre}' eliminada")
+    return jsonify({"success": True, "message": f"Programación #{prog_id} eliminada."})
 
 
 # ---------------------------------------------------------------------------
@@ -14778,14 +14983,33 @@ def _pg_hoy(prog, tipo, hoy, estado, fecha_una_vez=None, desde=None, hasta=None)
     return [efectiva], "", None
 
 
-def _pg_accion(accion, texto, url, pregunta, peligro=False):
-    return {"accion": accion, "texto": texto, "url": url, "pregunta": pregunta, "peligro": peligro}
+def _pg_accion(accion, texto, url, pregunta, peligro=False, metodo="POST"):
+    return {"accion": accion, "texto": texto, "url": url, "pregunta": pregunta, "peligro": peligro, "metodo": metodo}
+
+
+def _pg_desde_creada(f, ejecuciones):
+    """
+    Solo las ejecuciones desde que se creó la programación: SQLite puede volver a dar el id
+    de una eliminada a la próxima que se cree, y esa no debe heredar su historial.
+    """
+    try:
+        creada = datetime.strptime(f.get("creada") or "", "%Y-%m-%d %H:%M") - timedelta(minutes=1)
+    except ValueError:
+        return ejecuciones
+    return [e for e in ejecuciones if e["fecha"] >= creada]
+
+
+def _pg_eliminar(url, que, metodo="POST", extra=""):
+    """Botón Eliminar de Programaciones › General (borra la programación de este PC)."""
+    return _pg_accion("eliminar", "Eliminar", url,
+                      f"¿Eliminar {que}? Se borra para siempre (no corre más y sale de la lista); "
+                      f"lo que ya envió queda en su registro.{extra}", True, metodo)
 
 
 def _pg_robot(ahora):
     from database import ProgramacionCampana
     from programaciones_intervalo import siguiente_vuelta
-    from wolkvox_programaciones import estado_para_mostrar
+    from wolkvox_programaciones import estado_para_mostrar, ESTADO_EN_CURSO
     filas, hoy = [], ahora.date()
     for p in ProgramacionCampana.query.order_by(ProgramacionCampana.id.desc()).all():
         tipo, estado = _pg_tipo(p), estado_para_mostrar(p)
@@ -14798,6 +15022,11 @@ def _pg_robot(ahora):
         acciones = ([_pg_accion("cancelar", "Cancelar", f"/auto-campaigns/programaciones/{p.id}/cancelar",
                                 "¿Cancelar esta programación del Robot? Si ya cargó su campaña, se detiene y se limpia en Wolkvox.",
                                 True)] if p.estado in ("pendiente", "enviado") else [])
+        # Como en Robot › Programaciones: una «en curso» se cancela primero (eso limpia Wolkvox).
+        if (p.estado in ("pendiente", "completado", "fallido", "cancelado") and estado != ESTADO_EN_CURSO
+                and p.id not in _programaciones_cargando):
+            acciones.append(_pg_eliminar(f"/auto-campaigns/programaciones/{p.id}", "esta programación del Robot",
+                                         "DELETE"))
         filas.append(_pg_fila(
             "robot", p.id, nombre=p.nombre, tipo=tipo, cuando=_pg_cuando(p, tipo, p.fecha_programada),
             horario=horario, vigencia=vigencia, hora=p.hora_inicio or "", desde=desde, hasta=hasta, estado=estado,
@@ -14832,13 +15061,18 @@ def _pg_marcador(ahora):
         if p.estado in ("pendiente", "pausado"):
             acciones.append(_pg_accion("cancelar", "Cancelar", url + "/cancelar",
                                        "¿Cancelar esta programación del Marcador? No vuelve a cargar ningún día.", True))
+        se_toca = not _ivr_motivo_no_editar(p)
+        if se_toca:
+            acciones.append(_pg_eliminar(url + "/eliminar", "esta programación del Marcador",
+                                         extra=" Las campañas que ya cargó en EstaQ no se tocan."))
         filas.append(_pg_fila(
             "marcador", p.id, nombre=p.nombre, tipo=tipo, cuando=_ivr_texto_cuando(p), horario=horario,
             vigencia=vigencia, hora=p.hora_inicio or "", desde=desde, hasta=hasta, estado=p.estado,
             proxima=_pg_fecha(p.fecha_programada) if p.estado in ("pendiente", "pausado") else "",
             ultima=_pg_fecha(p.ultima_ejecucion), destino=f"EstaQ · {etiqueta}", mensaje=etiqueta,
             consulta=p.consulta_sql or "", usuario=p.usuario or "", creada=_pg_fecha(p.fecha_creacion),
-            ultimo_error=p.ultimo_error or "", enlace="/ivr/programaciones", editar=f"/ivr/programaciones?editar={p.id}",
+            ultimo_error=p.ultimo_error or "", enlace="/ivr/programaciones",
+            editar=f"/ivr/programaciones?editar={p.id}" if se_toca else "",
             acciones=acciones, horas_hoy=horas, hoy_motivo=motivo, hechas=hechas))
     return filas
 
@@ -14865,6 +15099,9 @@ def _pg_sms(ahora):
         if p.estado == "pendiente":
             acciones.append(_pg_accion("cancelar", "Cancelar", url + "/cancelar",
                                        "¿Cancelar esta programación de SMS? No se envía más.", True))
+        if (p.estado in ("pendiente", "completado", "fallido", "cancelado")
+                and ("sms", str(p.id)) not in _EN_MARCHA):
+            acciones.append(_pg_eliminar(url, "esta programación de SMS", "DELETE"))
         filas.append(_pg_fila(
             "sms", p.id, nombre=p.campana or "", tipo=tipo, cuando=_pg_cuando(p, tipo, p.fecha_programada),
             horario=horario, vigencia=vigencia, hora=p.hora_inicio or "", desde=desde, hasta=hasta, estado=p.estado,
@@ -14890,6 +15127,9 @@ def _pg_email_recurrentes(ahora):
         acciones = ([_pg_accion("cancelar", "Cancelar", f"/api/email/programaciones-recurrentes/{p.id}/cancelar",
                                 "¿Cancelar este email recurrente? No se envía más.", True)]
                     if p.estado == "pendiente" else [])
+        if ("email", str(p.id)) not in _EN_MARCHA:
+            acciones.append(_pg_eliminar(f"/api/email/programaciones-recurrentes/{p.id}/eliminar",
+                                         "este email recurrente"))
         filas.append(_pg_fila(
             "email", p.id, nombre=p.campana or "", tipo=tipo, cuando=_pg_cuando(p, tipo), horario=horario,
             vigencia=vigencia, hora=p.hora_inicio or "", desde=desde, hasta=hasta, estado=p.estado,
@@ -14964,6 +15204,8 @@ def programaciones_bq_sync():
         with app.app_context():
             for leer in (_pg_robot, _pg_marcador, _pg_sms, _pg_email_recurrentes):
                 filas.extend(leer(ahora))
+            for f in filas:   # lo que lee la ventana de Editar: para editarla desde otro PC
+                f["registro"] = _pg_registro(f["canal"], f["id"]) if f["editar"] else None
         # Al arrancar, las ejecuciones de los últimos días que falten; después, las de hoy y ayer.
         desde = ahora.date() - timedelta(days=1 if pbq.iniciado() else pbq.DIAS_EJECUCIONES)
         bloques = [b for b in hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=desde)
@@ -14986,6 +15228,101 @@ scheduler.add_job(programaciones_bq_sync, trigger=IntervalTrigger(minutes=1), id
                   next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=50))
 
 
+# ---------------------------------------------------------------------------
+# Cambios a programaciones de otro PC (programaciones_remoto.py, bcrodriguez 18/11/2026):
+# quien mira deja una orden en BigQuery con la misma petición que haría su página; el PC
+# dueño la corre cada minuto contra sus propias rutas (mismas validaciones) y anota cómo le fue.
+# ---------------------------------------------------------------------------
+_PROG_ORDENES = {"fallo": False}
+
+
+def _pg_registro(canal, prog_id):
+    """Lo que lee la ventana de Editar de su canal (para editarla desde otro PC), o None."""
+    from database import ProgramacionCampana, ProgramacionIvr, ProgramacionSms
+    modelo, armar = {"robot": (ProgramacionCampana, _robot_programacion_dict),
+                     "marcador": (ProgramacionIvr, _ivr_detalle_dict),
+                     "sms": (ProgramacionSms, _sms_programacion_dict)}.get(canal, (None, None))
+    if modelo is None:
+        return None
+    try:
+        prog = db.session.get(modelo, int(prog_id))
+        return json.loads(json.dumps(armar(prog), default=str)) if prog else None
+    except Exception:
+        logger.exception(f"Programaciones: no se pudo armar lo de Editar de {canal} #{prog_id}")
+        return None
+
+
+def _pg_despachar(metodo, ruta, cuerpo=None, tipo="json", usuario=""):
+    """
+    Corre una petición contra las rutas de ESTE PC sin pasar por la red (orden de otro PC):
+    las mismas validaciones que si la hiciera su página. Devuelve (ok, mensaje, estado HTTP).
+    """
+    from types import SimpleNamespace
+    from flask import g
+    opciones = {"method": metodo.upper()}
+    if cuerpo is not None:
+        if tipo == "form":
+            opciones["data"] = {k: "" if v is None else str(v) for k, v in cuerpo.items()}
+        else:
+            opciones["json"] = cuerpo
+    with app.test_request_context(ruta, **opciones):
+        g.usuario = SimpleNamespace(usuario=usuario or "orden de otro PC", perfil="admin", id=None,
+                                    nombre=usuario or "", activo=True)
+        try:
+            if request.url_rule is None:
+                return False, f"Ruta desconocida en este PC: {ruta}", 404
+            respuesta = app.make_response(app.view_functions[request.url_rule.endpoint](**(request.view_args or {})))
+        except Exception as exc:
+            db.session.rollback()
+            logger.exception(f"Orden de otro PC: falló {metodo} {ruta}")
+            return False, f"Error en este PC: {exc}", 500
+        datos = respuesta.get_json(silent=True) or {}
+        ok = respuesta.status_code < 400 and datos.get("success", True) is not False
+        mensaje = datos.get("message") or datos.get("error") or ("Listo." if ok else f"HTTP {respuesta.status_code}")
+        return ok, str(mensaje), respuesta.status_code
+
+
+def programaciones_ordenes():
+    """Job cada minuto: aplica los cambios que otros PCs pidieron a las programaciones de ESTE PC."""
+    import programaciones_remoto as pr
+    try:
+        client = bq_client or get_bigquery_client()
+        if client is None:
+            return
+        ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+
+        def correr(o):
+            ok, mensaje, http = _pg_despachar(o["metodo"], o["ruta"], pr.cuerpo_de(o), o.get("tipo") or "json",
+                                              o.get("pedido_por") or "")
+            registro_logs.registrar_accion(
+                usuario=o.get("pedido_por") or "orden de otro PC", perfil="desde otro PC", metodo=o["metodo"],
+                ruta=o["ruta"], canal=o["canal"], estado_http=http, resultado=mensaje[:300],
+                accion=f"{o.get('accion') or o['metodo']} programación {o['canal']} #{o['id']} "
+                       f"(pedido desde {o.get('desde_copia') or 'otro PC'})", campana=o.get("nombre") or "")
+            return ok, mensaje
+
+        with app.app_context():
+            hechas = pr.aplicar_pendientes(client, _copia_nombre(), ahora, correr)
+        for o, estado, mensaje in hechas:
+            log_activity(f"🛰️ Programación {o['canal']} #{o['id']} '{o.get('nombre') or ''}': "
+                         f"{o.get('accion') or o['metodo']} pedido desde {o.get('desde_copia') or 'otro PC'} por "
+                         f"{o.get('pedido_por') or '?'} → {estado}: {mensaje}",
+                         "INFO" if estado == "hecha" else "WARNING")
+        if hechas:
+            programaciones_bq_sync()   # que los demás PCs vean ya cómo quedó
+        _PROG_ORDENES["fallo"] = False
+    except Exception as exc:
+        if not _PROG_ORDENES["fallo"]:
+            logger.warning(f"Programaciones: no se pudieron leer los cambios pedidos desde otros PCs ({exc}); "
+                           "se reintenta cada minuto.")
+        _PROG_ORDENES["fallo"] = True
+
+
+scheduler.add_job(programaciones_ordenes, trigger=IntervalTrigger(minutes=1), id="programaciones_ordenes",
+                  replace_existing=True, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now(COLOMBIA_TZ) + timedelta(seconds=40))
+
+
 @app.route("/api/programaciones/general", methods=["GET"])
 def programaciones_general_datos():
     """
@@ -15002,6 +15339,8 @@ def programaciones_general_datos():
     import historial_programaciones as hp
     import horario_contacto as hc
     import programaciones_bq as pbq
+    import programaciones_remoto as pr
+    from urllib.parse import quote
     from ivr_programaciones import proxima_ejecucion
     ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
     hoy = ahora.date()
@@ -15035,8 +15374,16 @@ def programaciones_general_datos():
         avisos.append(f"No se pudieron leer las programaciones de los otros PCs: {exc}")
     for f in otras["filas"]:
         f = dict(f)
+        f.pop("registro", None)   # lo de Editar se pide aparte (/api/programaciones/remoto/registro)
+        # Su PC acepta cambios pedidos desde aquí (programaciones_remoto.py): sus acciones y su Editar
+        # se piden como orden y ese PC las aplica en menos de un minuto.
+        remota = bool(f.get("remota"))
+        acciones = [a for a in f.get("acciones") or [] if isinstance(a, dict) and pr.ruta_permitida(
+            f["canal"], f["id"], a.get("metodo") or "POST", a.get("url") or "")] if remota else []
+        editar = (f"{pr.PAGINAS[f['canal']]}?editar={f['id']}&copia={quote(f['copia'], safe='')}"
+                  if remota and f.get("editar") and f["canal"] in pr.PAGINAS else "")
         f.update(propia=False, compartida=False, clave=f"{f['copia']}|{f['canal']}:{f['id']}",
-                 enlace="", editar="", acciones=[])
+                 enlace="", editar=editar, acciones=acciones, remota=remota)
         if f.get("activa") and f.get("dia") != hoy.isoformat():
             f["horas_hoy"], f["hechas"] = [], None
             f["hoy_motivo"] = f"{f['copia']} no ha reportado hoy: si Omnic está apagado en ese PC, hoy no corre."
@@ -15049,7 +15396,9 @@ def programaciones_general_datos():
     for f in filas:
         if f["propia"]:
             ejecuciones = por_prog.get((f["canal"], f["id"]), [])
-            if f["compartida"]:
+            if not f["compartida"]:
+                ejecuciones = _pg_desde_creada(f, ejecuciones)
+            else:
                 ejecuciones = sorted(ejecuciones + por_otra.get((f["canal"], f["id"]), []),
                                      key=lambda b: b["fecha"], reverse=True)
         else:
@@ -15081,6 +15430,20 @@ def programaciones_general_datos():
         f["desde"] = f["desde"].isoformat() if f["desde"] else ""
         f["hasta"] = f["hasta"].isoformat() if f["hasta"] else ""
 
+    # Cambios pedidos entre PCs de los últimos días: pendiente (esperando a su PC), hecha, falló…
+    ordenes = {}
+    try:
+        client = bq_client or get_bigquery_client()
+        if client is not None:
+            ordenes = pr.leer_recientes(client, ahora)
+    except Exception as exc:
+        logger.warning(f"Programaciones › General: no se pudieron leer los cambios pedidos entre PCs ({exc})")
+    for f in filas:
+        f["ordenes"] = [] if f["compartida"] else [
+            {k: o.get(k) or "" for k in ("accion", "estado", "mensaje", "pedido_por", "desde_copia",
+                                         "pedido_en", "aplicada_en")}
+            for o in ordenes.get((f["copia"], f["canal"], str(f["id"])), [])[:5]]
+
     copias = []
     for c in otras["copias"]:
         cuando = c["actualizado"]
@@ -15108,6 +15471,118 @@ def programaciones_general_datos():
                     "hoy": {"fecha": hoy.isoformat(), "nombre": hc._NOMBRES_DIA[hoy.weekday()],
                             "ventana": [ventana[0].strftime("%H:%M"), ventana[1].strftime("%H:%M")] if ventana else None,
                             "cerrado_ahora": cerrado_ahora}})
+
+
+# ── Cambiar una programación de otro PC (programaciones_remoto.py, bcrodriguez 18/11/2026) ──
+
+def _pg_fila_remota(copia, canal, prog_id):
+    """(fila de Programaciones › General de esa programación de otro PC, motivo si no se puede, lo leído)."""
+    import programaciones_bq as pbq
+    if not copia or copia == _copia_nombre():
+        return None, "Esa programación es de este PC: cámbiala aquí mismo.", None
+    client = bq_client or get_bigquery_client()
+    if client is None:
+        return None, "No se pudo conectar a BigQuery.", None
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    otras = pbq.leer_otras(client, _copia_nombre(), hoy - timedelta(days=13))   # lo mismo que lee General
+    fila = next((f for f in otras["filas"] if f["copia"] == copia and f["canal"] == canal
+                 and str(f["id"]) == str(prog_id)), None)
+    if fila is None:
+        return None, f"La programación #{prog_id} de {canal} ya no está en {copia} (¿la borraron?): actualiza la página.", otras
+    if not fila.get("remota"):
+        return None, (f"{copia} tiene una versión de Omnic que todavía no recibe cambios desde otro PC: que "
+                      "actualice (git pull de develop) y reinicie Omnic, o cámbiala en ese PC."), otras
+    return fila, None, otras
+
+
+def _pg_pedir(fila, otras, accion, metodo, ruta, cuerpo=None, tipo=""):
+    """Deja la orden en BigQuery para el PC de la fila y responde a la página."""
+    import programaciones_bq as pbq
+    import programaciones_remoto as pr
+    from flask import g
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    copia = fila["copia"]
+    g.registro_accion = f"Pedir «{accion}» a {copia}: programación {fila['canal']} #{fila['id']}"
+    try:
+        pr.pedir(bq_client or get_bigquery_client(), copia=copia, canal=fila["canal"], prog_id=fila["id"],
+                 accion=accion, metodo=metodo, ruta=ruta, cuerpo=cuerpo, tipo=tipo, nombre=fila.get("nombre") or "",
+                 pedido_por=registro_logs.usuario_sesion() or "", desde_copia=_copia_nombre(), ahora=ahora)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Programaciones: no se pudo dejar el pedido para otro PC")
+        return jsonify({"success": False, "message": f"No se pudo dejar el pedido en BigQuery: {exc}"}), 500
+    latido = next((c["actualizado"] for c in (otras or {}).get("copias", []) if c["copia"] == copia), None)
+    if latido and ahora - latido > pbq.SIN_REPORTAR:
+        cuando = (f"{copia} no reporta desde el {latido:%d/%m a las %H:%M} (¿Omnic apagado?): lo aplica cuando "
+                  f"vuelva a abrir Omnic, si es antes de {pr.HORAS_VIGENCIA} horas.")
+    else:
+        cuando = f"{copia} lo aplica en menos de un minuto."
+    return jsonify({"success": True, "message": f"Pedido enviado. {cuando} Cómo quedó se ve en Programaciones › General."})
+
+
+@app.route("/api/programaciones/remoto/registro", methods=["GET"])
+def programaciones_remoto_registro():
+    """Lo que lee la ventana de Editar de su canal, de una programación de otro PC (lo subió ese PC)."""
+    canal, pid = request.args.get("canal", ""), request.args.get("id", "")
+    try:
+        fila, motivo, _ = _pg_fila_remota(request.args.get("copia", ""), canal, pid)
+    except Exception as exc:
+        return jsonify({"success": False, "message": f"No se pudo leer de BigQuery: {exc}"}), 500
+    if motivo:
+        return jsonify({"success": False, "message": motivo}), 409
+    if not fila.get("editar") or not fila.get("registro"):
+        return jsonify({"success": False, "message": "Ahora no se puede editar (está corriendo o su PC no "
+                        "subió sus datos): espera un minuto y vuelve a intentar."}), 409
+    return jsonify({"success": True, "registro": fila["registro"], "copia": fila["copia"],
+                    "estado": fila.get("estado") or "", "reportado": fila.get("reportado") or ""})
+
+
+@app.route("/api/programaciones/remoto/accion", methods=["POST"])
+def programaciones_remoto_accion():
+    """Pausar, Reanudar, Cancelar, Eliminar, Reintentar o Reenviar una programación de otro PC (orden)."""
+    datos = request.get_json(silent=True) or {}
+    canal, pid, accion = str(datos.get("canal") or ""), str(datos.get("id") or ""), str(datos.get("accion") or "")
+    try:
+        fila, motivo, otras = _pg_fila_remota(str(datos.get("copia") or ""), canal, pid)
+    except Exception as exc:
+        return jsonify({"success": False, "message": f"No se pudo leer de BigQuery: {exc}"}), 500
+    if motivo:
+        return jsonify({"success": False, "message": motivo}), 409
+    if accion == "reenviar":
+        metodo, ruta = "POST", f"/api/programaciones/general/reenviar/{canal}/{pid}"
+    else:
+        a = next((a for a in fila.get("acciones") or [] if isinstance(a, dict) and a.get("accion") == accion), None)
+        if a is None:
+            return jsonify({"success": False, "message": "Esa acción ya no está disponible (su estado cambió): "
+                            "actualiza la página."}), 409
+        metodo, ruta = a.get("metodo") or "POST", a.get("url") or ""
+    return _pg_pedir(fila, otras, accion, metodo, ruta)
+
+
+@app.route("/api/programaciones/remoto/editar", methods=["POST"])
+def programaciones_remoto_editar():
+    """Guardar de la ventana de Editar de su canal, para una programación de otro PC (orden)."""
+    import programaciones_remoto as pr
+    datos = request.get_json(silent=True) or {}
+    canal, pid, cuerpo = str(datos.get("canal") or ""), str(datos.get("id") or ""), datos.get("cuerpo")
+    destino = pr.ruta_editar(canal, pid)
+    if destino is None or not isinstance(cuerpo, dict):
+        return jsonify({"success": False, "message": "Pedido de edición inválido."}), 400
+    if len(json.dumps(cuerpo, ensure_ascii=False)) > 200_000:
+        return jsonify({"success": False, "message": "El cambio es demasiado grande para enviarlo a otro PC."}), 400
+    try:
+        fila, motivo, otras = _pg_fila_remota(str(datos.get("copia") or ""), canal, pid)
+    except Exception as exc:
+        return jsonify({"success": False, "message": f"No se pudo leer de BigQuery: {exc}"}), 500
+    if motivo:
+        return jsonify({"success": False, "message": motivo}), 409
+    if not fila.get("editar"):
+        return jsonify({"success": False, "message": "Ahora no se puede editar (está corriendo): espera a que termine."}), 409
+    metodo, ruta, tipo = destino
+    if tipo == "form":
+        cuerpo = {str(k): "" if v is None else str(v) for k, v in cuerpo.items()}
+    return _pg_pedir(fila, otras, "editar", metodo, ruta, cuerpo, tipo)
 
 
 # ── Vigía de las programaciones y Reenviar (bcrodriguez 17/11/2026) ──
@@ -15209,7 +15684,8 @@ def vigia_programaciones():
             for f in filas:
                 if por_prog is None:
                     por_prog = hp.por_programacion(hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=hoy))
-                turnos = hp.turnos_del_dia(hoy, f["horas_hoy"], por_prog.get((f["canal"], f["id"]), []), ahora,
+                turnos = hp.turnos_del_dia(hoy, f["horas_hoy"],
+                                           _pg_desde_creada(f, por_prog.get((f["canal"], f["id"]), [])), ahora,
                                            f["hechas"], f["corriendo"])
                 perdidos = [t for t in turnos if t["estado"] == "no_corrio" and not t["ejecuciones"] and not t["extra"]]
                 if not perdidos:
@@ -15253,8 +15729,11 @@ def _pg_perdidos(turnos):
 
 
 def _pg_reenviar(f):
-    """{url, turnos, vueltas} si hoy tiene turnos que no salieron y se pueden reenviar desde aquí, o None."""
-    if not f.get("propia") or f.get("compartida") or f["canal"] not in _REENVIAR_CANALES:
+    """
+    {url, turnos, vueltas} si hoy tiene turnos que no salieron y se pueden reenviar desde aquí, o
+    None. Una de otro PC (remota) también: se le pide a ese PC como orden y él la reenvía.
+    """
+    if not (f.get("propia") or f.get("remota")) or f.get("compartida") or f["canal"] not in _REENVIAR_CANALES:
         return None
     if f["estado"] in ("cancelado", "bloqueado_copia", "pausado"):
         return None
@@ -15293,8 +15772,8 @@ def programaciones_general_reenviar(canal, prog_id):
     if fila is None:
         return jsonify({"success": False, "message": "Programación no encontrada."}), 404
     hoy = ahora.date()
-    ejecuciones = hp.por_programacion(hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=hoy)).get(
-        (canal, str(prog_id)), [])
+    ejecuciones = _pg_desde_creada(fila, hp.por_programacion(hp.leer_carpeta(
+        registro_logs.CARPETA / "envios", desde=hoy)).get((canal, str(prog_id)), []))
     perdidos = _pg_perdidos(hp.turnos_del_dia(hoy, fila["horas_hoy"], ejecuciones, ahora, fila["hechas"],
                                               fila["corriendo"]))
     if not perdidos:
