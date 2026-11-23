@@ -773,6 +773,48 @@ class IvrCargueRegistro(db.Model):
     nombre = db.Column(db.String(200), nullable=True)
 
 
+class PuenteIvr(db.Model):
+    """
+    Puente en vivo (puente_ivr.py): cada cada_minutos lee de EstaQ los registros de las campañas
+    IVR de origen y agrega los positivos a campana_destino con la API Solati_MarcadorAdd.
+    Vive en el app.db de este PC (como las programaciones): solo esta copia lo corre.
+    """
+    __tablename__ = 'puentes_ivr'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    nombre = db.Column(db.String(120), nullable=False)
+    origen_ids = db.Column(db.String(500), nullable=True)      # IDs EstaQ separados por coma
+    origen_nombre = db.Column(db.String(120), nullable=True)   # o: campañas de hoy cuyo nombre lo contiene
+    campana_destino = db.Column(db.String(20), nullable=False)
+    resultados = db.Column(db.Text, nullable=False, default='[]')   # JSON: estados que cuentan como positivo
+    cada_minutos = db.Column(db.Integer, nullable=False, default=3)
+    hora_inicio = db.Column(db.String(5), nullable=True)
+    hora_fin = db.Column(db.String(5), nullable=True)
+    max_por_vuelta = db.Column(db.Integer, default=500)
+    activo = db.Column(db.Boolean, default=False)
+    ultima_vuelta = db.Column(db.DateTime, nullable=True)
+    resumen_vuelta = db.Column(db.Text, nullable=True)
+    ultimo_error = db.Column(db.Text, nullable=True)
+    ultima_respuesta = db.Column(db.Text, nullable=True)       # texto de la API (recortado)
+    usuario = db.Column(db.String(100), nullable=True)
+    fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
+    fecha_actualizacion = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
+
+
+class PuenteIvrEnviado(db.Model):
+    """Cliente que un puente ya mandó a su campaña destino ese día (clave = hash, nunca el dato)."""
+    __tablename__ = 'puentes_ivr_enviados'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    puente_id = db.Column(db.Integer, nullable=False, index=True)
+    dia = db.Column(db.Date, nullable=False, index=True)
+    clave = db.Column(db.String(32), nullable=False)
+    campana_origen = db.Column(db.String(20), nullable=True)
+    estado = db.Column(db.String(60), nullable=True)
+    momento = db.Column(db.DateTime, default=_ahora_colombia)
+    __table_args__ = (db.UniqueConstraint('puente_id', 'dia', 'clave', name='uq_puente_dia_clave'),)
+
+
 class AgenteCampana(db.Model):
     """
     Campaña que el agente del marcador cargó en EstaQ (agente_marcador.py). Es su perímetro:

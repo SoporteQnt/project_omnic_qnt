@@ -13541,6 +13541,13 @@ def ivr_dashboard_positivos_excel():
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+# ==================== PUENTE EN VIVO (IVR → CAMPAÑA, API ESTAQ) ====================
+# Marcador › Puente en vivo (puente_ivr.py / puente_ivr_web.py): cada N minutos lee los positivos
+# de las campañas IVR directo de EstaQ y los agrega a una campaña destino con Solati_MarcadorAdd.
+import puente_ivr_web
+puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre)
+
+
 # ==================== PROGRAMACIONES IVR (ESTAQ) ====================
 # Mismo patrón que las programaciones de SMS y los correos programados:
 # un job por programación (ivr_programado_<id>, DateTrigger). Al ejecutarse se
