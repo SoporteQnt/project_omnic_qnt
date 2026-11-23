@@ -8,7 +8,8 @@ Reglas en puente_ivr.py (puras). Aquí:
     (programaciones_dueno, como las programaciones) → sesión de EstaQ sin esperar
     (SESION_UNICA: si está ocupada con un cargue, la vuelta se salta y corre en la siguiente) →
     registros de las campañas de origen → positivos nuevos del día → API Solati_MarcadorAdd en
-    lotes → PuenteIvrEnviado + logs/envios.
+    lotes → PuenteIvrEnviado + logs/envios → si la campaña destino está pausada (así amanece),
+    se reanuda con el enlace de EstaQ (_reanudar_destino).
   - Copia de prueba: no lee EstaQ ni llama la API (registra BLOQUEADO).
   - Nunca dos vueltas del mismo puente a la vez.
 
@@ -33,6 +34,9 @@ from modo_prueba import es_copia_prueba
 logger = logging.getLogger(__name__)
 TZ = pytz.timezone("America/Bogota")
 _corriendo = set()
+# Puentes que enviaron registros pero no se pudo revisar si su campaña destino estaba pausada
+# (EstaQ ocupado o un error): la siguiente vuelta lo revisa aunque no traiga positivos nuevos.
+_reanudar_pendiente = set()
 _candado = threading.Lock()
 _app = None
 _otro_pc = None
@@ -133,6 +137,46 @@ def _guardar(p, resumen=None, error=None, respuesta=None):
     db.session.commit()
 
 
+def _reanudar_destino(p) -> tuple:
+    """
+    La campaña destino amanece pausada y lo que agrega la API no se marca hasta que alguien la
+    reanude. Después de enviarle registros: si está «Pausada», se reanuda con el mismo enlace del
+    listado de EstaQ (Pausa=N lleva el estado final: repetirlo no la vuelve a pausar) y se lee el
+    listado otra vez para confirmarlo. Programada o Terminada no se tocan.
+    Devuelve (nota para el resumen, error o None).
+    """
+    from services.estaq_service import EstaqClient, SESION_UNICA
+    _reanudar_pendiente.add(p.id)
+    if not SESION_UNICA.acquire(timeout=20):
+        return "campaña destino sin revisar (EstaQ ocupado): se revisa en la siguiente vuelta", None
+    try:
+        cliente = EstaqClient()
+        cliente.login()
+        estado, campana = pi.estado_destino(cliente.campanas_detalle(), p.campana_destino)
+        if estado == "reanudar":
+            mensaje = cliente.accion_campana(campana, "pausa")
+            estado, campana = pi.estado_destino(cliente.campanas_detalle(), p.campana_destino)
+            _reanudar_pendiente.discard(p.id)
+            if estado != "marcando":
+                return "", (f"EstaQ no reanudó la campaña destino #{p.campana_destino}"
+                            + (f" (sigue «{campana['estado']}»)" if campana else "")
+                            + (f": {mensaje}" if mensaje else "."))
+            log_activity(f"▶️ Puente en vivo #{p.id} '{p.nombre}': campaña destino #{p.campana_destino} "
+                         f"estaba pausada y se reanudó.")
+            return "campaña destino reanudada (estaba pausada)", None
+        _reanudar_pendiente.discard(p.id)
+        if estado == "no_esta":
+            return f"la campaña destino #{p.campana_destino} no aparece en el listado de EstaQ de hoy", None
+        if estado == "otro":
+            return f"la campaña destino está «{campana['estado']}» (no se toca)", None
+        return "", None
+    except Exception as exc:
+        logger.exception(f"Puente IVR #{p.id}: error revisando la campaña destino")
+        return "", f"No se pudo revisar si la campaña destino está pausada: {exc}"
+    finally:
+        SESION_UNICA.release()
+
+
 def _vuelta(puente_id, manual):
     from horario_contacto import motivo_fuera_de_horario
     from services.estaq_service import EstaqClient, SESION_UNICA
@@ -197,7 +241,13 @@ def _vuelta(puente_id, manual):
     nuevos = nuevos[:max(1, int(p.max_por_vuelta or pi.MAX_POR_VUELTA_DEFECTO))]
     if not nuevos:
         resumen = pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, 0, 0)
-        _guardar(p, resumen=resumen)
+        error = None
+        if p.id in _reanudar_pendiente:   # la vuelta anterior no pudo revisar la destino
+            nota, error = _reanudar_destino(p)
+            resumen += f"; {nota}" if nota else ""
+        _guardar(p, resumen=resumen, error=error)
+        if error:
+            log_activity(f"❌ {etiqueta}: {error}", "ERROR")
         return resumen
 
     enviados, errores, respuesta, error = 0, 0, "", None
@@ -220,18 +270,25 @@ def _vuelta(puente_id, manual):
         db.session.commit()
         enviados += len(lote)
 
+    # Lo enviado no se marca si la destino está pausada (así amanece): se reanuda.
+    nota, error_destino = _reanudar_destino(p) if enviados or p.id in _reanudar_pendiente else ("", None)
     resumen = pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, enviados, errores)
-    _guardar(p, resumen=resumen, error=error, respuesta=respuesta or None)
+    resumen += f"; {nota}" if nota else ""
+    errores_texto = " | ".join(e for e in (error, error_destino) if e) or None
+    _guardar(p, resumen=resumen, error=errores_texto, respuesta=respuesta or None)
+    datos_log = {"Campañas origen": ", ".join(origenes), "Vuelta": ahora.strftime("%H:%M")}
+    if nota:
+        datos_log["Campaña destino"] = nota
     registro_logs.registrar_envio(
         "IVR", "ENVIADO" if not errores else ("PARCIAL" if enviados else "ERROR"), usuario=p.usuario,
         campana=etiqueta, clientes={"positivos": len(unicos), "ya enviados hoy": ya, "enviados": enviados,
                                     "con error": errores},
-        datos={"Campañas origen": ", ".join(origenes), "Vuelta": ahora.strftime("%H:%M")}, error=error,
+        datos=datos_log, error=errores_texto,
         duracion=(_ahora() - inicio).total_seconds(), origen=f"puente en vivo #{p.id}")
     if enviados:
         log_activity(f"🌉 {etiqueta}: {enviados} positivo(s) enviados ({resumen}).")
-    if error:
-        log_activity(f"❌ {etiqueta}: {error}", "ERROR")
+    if errores_texto:
+        log_activity(f"❌ {etiqueta}: {errores_texto}", "ERROR")
     return resumen
 
 
