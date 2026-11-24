@@ -66,7 +66,7 @@ import logging
 import os
 import threading
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 import pandas as pd
@@ -108,8 +108,15 @@ MAX_DIAS_API = 59                   # la API acepta rangos de máximo 60 días
 POR_PAGINA = 500                     # máximo de la API
 ESTADOS_API = {"delivered": "Delivered", "failed": "Undeliverable", "expired": "Expired"}
 
-_candado = threading.Lock()
+_candado = threading.Lock()         # solo dentro de este proceso; entre copias de Omnic: _tomar_candado_copias
 log = logging.getLogger(__name__)
+
+# Candado entre copias de Omnic: la carga anota en el control de Omnic_SMS (su descripción, el mismo de
+# sms_omnic) que está cargando. Sin esto, dos copias que corren a la vez ven el mismo SMS como nuevo y lo
+# insertan dos veces (pasó el 24/11/2026 con 6 SMS de prueba).
+CLAVE_CANDADO = "raptor_cargando"
+CANDADO_VENCE = timedelta(minutes=60)   # un aviso más viejo es de una corrida que se cortó (la más larga: 34 min)
+_COLOMBIA = timezone(timedelta(hours=-5))
 
 
 def _vacia(index) -> pd.DataFrame:
@@ -744,10 +751,64 @@ def _leer_fuente(client, fuente: str, hoy: date, desde: date, hasta: date, archi
     return filas, r
 
 
+def _tomar_candado_copias(client) -> str:
+    """Anota en el control de Omnic_SMS que esta copia está cargando Raptor y devuelve la marca.
+    Lanza sms_omnic.Ocupado si otra copia ya lo anotó (y no ha vencido) o lo anotó al mismo tiempo (etag)."""
+    import socket
+    import sms_omnic as so
+    tabla = client.get_table(TABLA)
+    registro = so.leer_registro(tabla)
+    otro = registro.get(CLAVE_CANDADO) or {}
+    ahora = datetime.now(_COLOMBIA)
+    if otro:
+        try:
+            desde = datetime.fromisoformat(otro["desde"])
+        except (KeyError, TypeError, ValueError):
+            desde = None
+        if desde and ahora - desde < CANDADO_VENCE:
+            raise so.Ocupado(f"Otra copia de Omnic ({otro.get('pc', '?')}) está cargando Raptor desde las "
+                             f"{desde.astimezone(_COLOMBIA):%H:%M}; se intenta en la próxima corrida.")
+        log.warning(f"Raptor: se ignora un aviso de carga vencido de otra copia ({otro})")
+    marca = uuid4().hex
+    registro[CLAVE_CANDADO] = {"id": marca, "pc": socket.gethostname(), "desde": ahora.isoformat(timespec="seconds")}
+    so._guardar(client, tabla, registro)    # etag: si otra copia cambió el control al mismo tiempo → Ocupado
+    return marca
+
+
+def _soltar_candado_copias(client, marca: str):
+    """Quita el aviso de carga si sigue siendo el de esta copia (relee el control: otro pudo cambiarlo)."""
+    import sms_omnic as so
+    for _ in range(5):
+        tabla = client.get_table(TABLA)
+        registro = so.leer_registro(tabla)
+        if (registro.get(CLAVE_CANDADO) or {}).get("id") != marca:
+            return
+        registro.pop(CLAVE_CANDADO)
+        try:
+            so._guardar(client, tabla, registro)
+            return
+        except so.Ocupado:
+            time.sleep(2)
+    log.warning(f"Raptor: no se pudo quitar el aviso de carga de Omnic_SMS; vence solo en {CANDADO_VENCE}.")
+
+
 def correr(client, hoy: date, seco: bool = False, desde: date = None, hasta: date = None,
            fuentes=FUENTES, archivo: str = None):
-    """Todo el flujo. Devuelve los conteos y avisos. Si una fuente falla, carga la otra y avisa;
-    si fallan todas, levanta el error."""
+    """Todo el flujo, con el candado entre copias de Omnic (si otra copia está cargando, lanza
+    sms_omnic.Ocupado sin leer ni cargar nada). Devuelve los conteos y avisos. Si una fuente falla,
+    carga la otra y avisa; si fallan todas, levanta el error."""
+    import modo_prueba
+    marca = None
+    if not seco and not modo_prueba.es_copia_prueba():   # --seco y la copia de prueba no escriben en BigQuery
+        marca = _tomar_candado_copias(client)
+    try:
+        return _correr(client, hoy, seco, desde, hasta, fuentes, archivo)
+    finally:
+        if marca:
+            _soltar_candado_copias(client, marca)
+
+
+def _correr(client, hoy: date, seco: bool, desde: date, hasta: date, fuentes, archivo: str):
     import modo_prueba
     t0 = time.time()
     hasta = hasta or hoy
@@ -869,9 +930,13 @@ if __name__ == "__main__":
     d, h, solo = valor("--desde"), valor("--hasta"), valor("--solo")
     if solo and solo not in FUENTES:
         sys.exit(f"--solo debe ser una de {FUENTES}")
-    res = correr(get_bigquery_client(), hoy_co, seco="--seco" in argv,
-                 desde=date.fromisoformat(d) if d else None, hasta=date.fromisoformat(h) if h else None,
-                 fuentes=(solo,) if solo else FUENTES, archivo=valor("--archivo"))
+    import sms_omnic
+    try:
+        res = correr(get_bigquery_client(), hoy_co, seco="--seco" in argv,
+                     desde=date.fromisoformat(d) if d else None, hasta=date.fromisoformat(h) if h else None,
+                     fuentes=(solo,) if solo else FUENTES, archivo=valor("--archivo"))
+    except sms_omnic.Ocupado as e:
+        sys.exit(str(e))
     for aviso in res.pop("avisos", []):
         print("AVISO:", aviso)
     print(res)

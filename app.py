@@ -9211,6 +9211,7 @@ def sms_raptor_programado():
     if es_copia_prueba():
         return
     import sms_raptor as _sr
+    import sms_omnic as _so
     try:
         r = _sr.correr(get_bigquery_client(), datetime.now(COLOMBIA_TZ).date())
         for aviso in r.get("avisos", []):
@@ -9218,6 +9219,8 @@ def sms_raptor_programado():
         if r.get("nuevos"):
             log_task(f"📨 Raptor → Omnic_SMS: {r['nuevos']:,} SMS nuevos {r.get('nuevos_por_dia')} "
                      f"({r['ya_estaban']:,} ya estaban) en {r['segundos']} s".replace(",", "."))
+    except _so.Ocupado as e:
+        logger.info(f"📨 Raptor → Omnic_SMS: {e}")
     except Exception as e:
         logger.exception(f"📨 Raptor → Omnic_SMS: no se pudo cargar: {e}")
 

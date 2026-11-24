@@ -96,6 +96,19 @@ def _guardar(client, tabla, registro: dict):
         raise Ocupado("Otra copia de Omnic cambió Omnic_SMS al mismo tiempo; se intenta en la próxima corrida.") from e
 
 
+CLAVES_AJENAS = ("raptor_cargando",)   # del control, las escribe sms_raptor (su candado entre copias)
+
+
+def _con_claves_ajenas(registro: dict, actual: dict):
+    """Toma del control actual las claves de sms_raptor: el registro se leyó antes de la copia y, si
+    se guardara tal cual, borraría o reviviría el aviso de carga de Raptor puesto mientras tanto."""
+    for k in CLAVES_AJENAS:
+        if k in actual:
+            registro[k] = actual[k]
+        else:
+            registro.pop(k, None)
+
+
 def sql_faltantes(dia: date) -> str:
     """Las filas de Mensajeria_SMS del día que faltan en la parte COCOM de Omnic_SMS (con su conteo)."""
     d = dia.isoformat()
@@ -170,7 +183,9 @@ def copiar(client, hoy: date, seco: bool = False) -> dict:
                     resultado["completados"][d.isoformat()] = job.num_dml_affected_rows or 0
             finally:
                 registro.pop("copiando", None)
-                tabla = _guardar(client, client.get_table(TABLA), registro)
+                tabla = client.get_table(TABLA)
+                _con_claves_ajenas(registro, leer_registro(tabla))
+                tabla = _guardar(client, tabla, registro)
         _actualizar_hasta(client, tabla, registro, revisar(client, registro, hoy), hoy)
         resultado["segundos"] = round(time.time() - t0, 1)
         return resultado
