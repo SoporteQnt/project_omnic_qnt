@@ -13570,6 +13570,31 @@ def ivr_tipificacion_excel():
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+@app.route("/api/ivr/tipificacion/completo.xlsx", methods=["GET"])
+def ivr_tipificacion_excel_completo():
+    """Excel con TODAS las tipificaciones del alcance (bcrodriguez 23/11/2026): cada llamada que
+    pasó a asesor con su tipificación, detalle, estado, asesor y hora, los resúmenes y todos los
+    resultados del marcador; las de tercero con la observación del asesor (bcrodriguez 24/11/2026,
+    teléfonos bloqueados tapados). Sin columnas de teléfono (ver tipificacion_marcador.excel_completo)."""
+    import tipificacion_marcador as tm
+    p, error = _tipificacion_parametros()
+    if error:
+        return error
+    try:
+        datos = tm.leer_completo(bq_client, p["alcance"], p["desde"], p["hasta"])
+        contenido = tm.excel_completo(datos, p["alcance"], p["desde"], p["hasta"])
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error armando el Excel completo de tipificación de %s", p["alcance"].describir())
+        return jsonify({"success": False, "message": str(exc)}), 500
+    log_activity(f"📥 Excel completo de tipificación ({p['alcance'].describir()[:80]}) descargado: "
+                 f"{len(datos['llamadas'])} llamadas a asesor")
+    return send_file(io.BytesIO(contenido), as_attachment=True,
+                     download_name=tm.nombre_archivo_completo(p["alcance"], p["desde"], p["hasta"]),
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 # ==================== DASHBOARD EMAIL ====================
 # Mensajeria.Email_Envios_Temporal (email_tabla_bigquery.py) + respuestas del Excel
 # consolidado. Cálculos y reglas de negocio en dashboard_email.py.
@@ -16070,7 +16095,15 @@ def _ivr_calificacion_estaq(dia=None):
 # listado leído con esos filtros (5 min). Un enlace viejo no hace daño: Pausa=N
 # lleva el estado final, no alterna.
 IVR_LISTADO_SEGUNDOS = 300
-_ivr_listado_cache = {}
+_ivr_listado_cache = {}   # filtros → (monotonic, campañas, hora HH:MM de la lectura)
+# En vivo no espera la sesión de EstaQ ocupada (un cargue, el puente, una programación) más de
+# esto si tiene un listado de esos filtros de los últimos IVR_LISTADO_VIEJO_SEGUNDOS: usa ese y
+# dice de qué hora es (bcrodriguez 24/11/2026: «que cargue más rápido»).
+IVR_ESPERA_ESTAQ_SEGUNDOS = 8
+IVR_LISTADO_VIEJO_SEGUNDOS = 900
+# Última respuesta de En vivo por filtros: la página la pinta al abrir mientras llega la nueva.
+IVR_ENVIVO_GUARDADO_SEGUNDOS = 600
+_ivr_envivo_guardado = {}  # filtros → (time.time(), respuesta)
 
 
 def _ivr_listado_estaq(cliente, filtros, usar_cache=True):
@@ -16079,8 +16112,25 @@ def _ivr_listado_estaq(cliente, filtros, usar_cache=True):
     if usar_cache and guardado and _time.monotonic() - guardado[0] < IVR_LISTADO_SEGUNDOS:
         return guardado[1]
     campanas = cliente.campanas_detalle(*filtros)
-    _ivr_listado_cache[filtros] = (_time.monotonic(), campanas)
+    _ivr_listado_cache[filtros] = (_time.monotonic(), campanas, datetime.now(COLOMBIA_TZ).strftime("%H:%M"))
     return campanas
+
+
+def _ivr_listado_en_vivo(filtros):
+    """(campañas, hora del listado guardado o None si es de ahora) para En vivo. Toma la sesión de
+    EstaQ solo para leer el listado; si está ocupada más de IVR_ESPERA_ESTAQ_SEGUNDOS y hay uno de
+    esos filtros de los últimos 15 min, devuelve ese. Sin listado guardado espera como siempre."""
+    import time as _time
+    from services.estaq_service import EstaqClient
+    if not _ESTAQ_EN_USO.acquire(timeout=IVR_ESPERA_ESTAQ_SEGUNDOS):
+        guardado = _ivr_listado_cache.get(filtros)
+        if guardado and len(guardado) > 2 and _time.monotonic() - guardado[0] < IVR_LISTADO_VIEJO_SEGUNDOS:
+            return guardado[1], guardado[2]
+        _ESTAQ_EN_USO.acquire()
+    try:
+        return _ivr_listado_estaq(EstaqClient(), filtros, usar_cache=False), None
+    finally:
+        _ESTAQ_EN_USO.release()
 
 
 def _ivr_filtros_estaq(datos):
@@ -16106,16 +16156,32 @@ def ivr_campanas_estaq_pagina():
 
 
 @app.route("/api/ivr/estaq/campanas", methods=["GET"])
-@_con_estaq_exclusivo
 def ivr_estaq_campanas():
-    """Listado de EstaQ con detalle; marca las campañas creadas desde el aplicativo."""
+    """Listado de EstaQ con detalle; marca las campañas creadas desde el aplicativo.
+
+    Para que cargue rápido (bcrodriguez 24/11/2026):
+      - ?guardado=1 devuelve al instante la última respuesta de esos filtros (≤ 10 min) para
+        pintar mientras llega la nueva ({"guardado": null} si no hay).
+      - La calificación (BigQuery, ~5 s) se lee mientras EstaQ da el listado (~15 s), no después.
+      - La sesión de EstaQ se toma solo para el listado (antes, todo el pedido): ver
+        _ivr_listado_en_vivo."""
+    import time as _time
+    from concurrent.futures import ThreadPoolExecutor
     from database import IvrCargue
     from services.estaq_service import EstaqClient, EstaqError, estimar_fin
     try:
         filtros = _ivr_filtros_estaq(request.args)
-        campanas = _ivr_listado_estaq(EstaqClient(), filtros, usar_cache=False)
     except ValueError as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
+    if request.args.get("guardado") == "1":
+        g = _ivr_envivo_guardado.get(filtros)
+        return jsonify({"success": True, "guardado": g[1] if g and _time.time() - g[0] < IVR_ENVIVO_GUARDADO_SEGUNDOS else None})
+    dia = _ivr_dia_estaq(filtros)
+    pool = ThreadPoolExecutor(max_workers=1)
+    f_cal = pool.submit(_ivr_calificacion_estaq, dia)
+    pool.shutdown(wait=False)
+    try:
+        campanas, hora_listado = _ivr_listado_en_vivo(filtros)
     except EstaqError as exc:
         return jsonify({"success": False, "message": str(exc)}), 502
     except Exception as exc:
@@ -16125,9 +16191,8 @@ def ivr_estaq_campanas():
     del_app = {str(i) for (i,) in db.session.query(IvrCargue.campana_id)
                .filter(IvrCargue.campana_id.in_(ids)).distinct()} if ids else set()
     ahora = datetime.now(COLOMBIA_TZ)
-    dia = _ivr_dia_estaq(filtros)
     es_hoy = dia == ahora.date()
-    calificacion, aviso = _ivr_calificacion_estaq(dia)
+    calificacion, aviso = f_cal.result()
     # Sin calificación o cargadas sin Contacto__c (su operación del informe es OTROS
     # por defecto): la operación sale de los clientes marcados o del nombre.
     sin_cal = [c for c in campanas if c["id"] not in calificacion or calificacion[c["id"]]["sin_cliente"]]
@@ -16143,10 +16208,14 @@ def ivr_estaq_campanas():
                                      or operacion.get(c["id"]) or _ivr_operacion_por_nombre(c)
                                      or (cal or {}).get("operacion") or "SIN DATOS")})
     lineas = sum(c["lineas"] or 0 for c in campanas if c["estado"] == "En ejecución")
-    return jsonify({"success": True, "campanas": salida, "total": len(salida), "aviso_calificacion": aviso,
-                    "dia": dia.isoformat(), "es_hoy": es_hoy,
-                    "lineas_ejecucion": lineas, "limite_lineas": IVR_LIMITE_LINEAS,
-                    "max_lineas_clic": IVR_MAX_LINEAS_POR_CLIC, "estaq_url": EstaqClient().base})
+    respuesta = {"success": True, "campanas": salida, "total": len(salida), "aviso_calificacion": aviso,
+                 "aviso_listado": (f"EstaQ está ocupado (un cargue o el puente): es el listado de las {hora_listado}; "
+                                   "se actualiza en el próximo minuto.") if hora_listado else "",
+                 "dia": dia.isoformat(), "es_hoy": es_hoy, "hora": hora_listado or ahora.strftime("%H:%M"),
+                 "lineas_ejecucion": lineas, "limite_lineas": IVR_LIMITE_LINEAS,
+                 "max_lineas_clic": IVR_MAX_LINEAS_POR_CLIC, "estaq_url": EstaqClient().base}
+    _ivr_envivo_guardado[filtros] = (_time.time(), respuesta)
+    return jsonify(respuesta)
 
 
 # ---------------------------------------------------------------------------

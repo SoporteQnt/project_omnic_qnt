@@ -197,7 +197,11 @@ SELECT ev.Fecha AS fecha, ev.CodCampanna AS campana_id, ANY_VALUE(ev.Tipo) AS ti
        IF(i.Contacto__c IS NULL, '{dm.SIN_OPERACION}', {grupo}) AS grupo,
        SUM(contactos) AS contactos, SUM(recontactos) AS recontactos, SUM(nuevos) AS nuevos,
        SUM(acuerdos) AS acuerdos, ROUND(SUM(valor_acuerdos)) AS valor_acuerdos,
-       SUM(clientes_recaudo) AS clientes_recaudo, ROUND(SUM(recaudo)) AS recaudo
+       SUM(clientes_recaudo) AS clientes_recaudo, ROUND(SUM(recaudo)) AS recaudo,
+       -- cada acuerdo con su valor (En vivo los muestra uno por uno; bcrodriguez 23/11/2026)
+       ARRAY_AGG(IF(ev.acuerdos = 1, STRUCT(ev.Info1 AS cliente, CAST(ev.Fecha AS STRING) AS fecha,
+                                           ROUND(ev.valor_acuerdos) AS valor, i.Operado_Por__c AS operador), NULL)
+                 IGNORE NULLS) AS lista_acuerdos
 FROM ev
 LEFT JOIN (SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
            FROM `{dm.TABLA_INTRADIA}` GROUP BY Contacto__c) i ON i.Contacto__c = ev.Info1
@@ -250,6 +254,7 @@ def total_empresa(client, desde: date, hasta: date, hoy: date) -> dict:
         agregado = dentro([f for x in f_agregado for f in x.result()])
         clientes = dentro([f for x in f_clientes for f in x.result()])
     return {
+        "por_operacion": por_operacion(agregado, acuerdos, clientes, recaudo),
         "contactos": int(contactos.get("contactos") or 0),
         "nuevos": int(sum(f["n"] for f in agregado if f["t"] == "Nuevo_Localizado")),
         "acuerdos": int(sum(f["n"] for f in acuerdos)),
@@ -257,6 +262,38 @@ def total_empresa(client, desde: date, hasta: date, hoy: date) -> dict:
         "clientes_recaudo": int(sum(f["n"] for f in clientes)),
         "recaudo": round(sum(f["n"] or 0 for f in recaudo)),
     }
+
+
+def por_operacion(agregado: list, acuerdos: list, clientes: list, recaudo: list) -> dict:
+    """Total de la empresa por operación de En vivo (informe_marcador.operacion: DIGITAL,
+    SATELITES, MANTENIMIENTO, RBK, JURIDICO, RECAUDO, OTROS) por el operador de cada fila del
+    Inicio, para que las tarjetas de En vivo se filtren con la pestaña de la operación
+    (bcrodriguez 23/11/2026). El contacto sale de las filas de contacto del Inicio
+    (Contacto_Mes + Nuevo_Localizado), como total_empresa_operacion: Contactos_Dias_Habiles_2 no
+    trae el operador. Pura: se prueba con listas a mano."""
+    import informe_marcador as im
+    out = {}
+
+    def op(f):
+        nombre = im.operacion(f.get("o")) if f.get("o") else "SIN DATOS"
+        return out.setdefault(nombre, {c: 0 for c in ("contactos", "nuevos", "acuerdos", "valor_acuerdos",
+                                                      "clientes_recaudo", "recaudo")})
+    for f in agregado:
+        if f.get("t") in ("Contacto_Mes", "Nuevo_Localizado"):
+            x = op(f)
+            x["contactos"] += int(f.get("n") or 0)
+            x["nuevos"] += int(f.get("n") or 0) if f["t"] == "Nuevo_Localizado" else 0
+    for f in acuerdos:
+        x = op(f)
+        x["acuerdos"] += int(f.get("n") or 0)
+        x["valor_acuerdos"] += f.get("valor") or 0
+    for f in clientes:
+        op(f)["clientes_recaudo"] += int(f.get("n") or 0)
+    for f in recaudo:
+        op(f)["recaudo"] += f.get("n") or 0
+    for x in out.values():
+        x["valor_acuerdos"], x["recaudo"] = round(x["valor_acuerdos"]), round(x["recaudo"])
+    return out
 
 
 def grupo_operador(operador: str) -> str:
@@ -370,10 +407,17 @@ def armar(filas: list, empresa: dict) -> dict:
     for f in filas:
         _sumar(total, f)
         cid = str(f.get("campana_id") or "")
-        c = por_campana.setdefault(cid, {"campana_id": cid, "nombre": f.get("nombre"), "tipo": f.get("tipo"), **_vacio()})
+        c = por_campana.setdefault(cid, {"campana_id": cid, "nombre": f.get("nombre"), "tipo": f.get("tipo"),
+                                         **_vacio(), "lista_acuerdos": []})
         _sumar(c, f)
+        # Cada acuerdo con su valor (cuota 1), el cliente, el día y su operador de hoy.
+        c["lista_acuerdos"].extend({"cliente": a.get("cliente"), "fecha": a.get("fecha"),
+                                    "valor": round(a.get("valor") or 0), "operador": a.get("operador") or ""}
+                                   for a in (f.get("lista_acuerdos") or []))
         _sumar(por_dia.setdefault(f["fecha"], {"fecha": f["fecha"], **_vacio()}), f)
         _sumar(por_grupo.setdefault(f["grupo"], {"grupo": f["grupo"], **_vacio()}), f)
+    for c in por_campana.values():
+        c["lista_acuerdos"].sort(key=lambda a: (a["fecha"] or "", a["valor"]), reverse=True)   # más reciente y mayor primero
     for x in [total, *por_campana.values(), *por_dia.values(), *por_grupo.values()]:
         x["valor_acuerdos"] = round(x["valor_acuerdos"])
         x["recaudo"] = round(x["recaudo"])

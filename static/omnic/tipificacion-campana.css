@@ -49,6 +49,7 @@
 .tipc .tipc-acc button:hover, .tipc .tipc-acc a:hover { background: var(--surface-2); color: var(--text); }
 .tipc .tipc-acc button:disabled { opacity: .6; cursor: wait; }
 .tipc .tipc-acc .fa-file-excel { color: var(--success-fg); }
+.tipc .tipc-cab > .tipc-acc { align-items: center; gap: var(--sp-2); }   /* periodo + «Excel con todas las tipificaciones» */
 .tipc .tipc-acc a.principal { background: var(--primary-600); border-color: var(--primary-600); color: var(--text-on-primary); }
 .tipc .tipc-acc a.principal:hover { filter: brightness(1.08); background: var(--primary-600); color: var(--text-on-primary); }
 .tipc tr.sin .tipc-acc button { color: var(--text-2); font-weight: 600; }

@@ -460,7 +460,8 @@ guarda cuerpos, teléfonos, correos ni claves. Filtros por usuario, canal y fech
 **Sesiones.** Se firman con `SECRET_KEY` (variable de entorno) o `"secret_key"` de `config.json`.
 Sin ninguna se genera una al azar y cada reinicio cierra las sesiones (aviso en el log). Para
 generarla: `python -c "import secrets; print(secrets.token_hex(32))"`. La cookie es HttpOnly,
-SameSite=Lax y dura 12 horas.
+SameSite=Lax y dura un año desde la última vez que se usa (se renueva en cada petición): solo se
+sale con Salir, si el usuario queda inactivo o si cambia la clave de sesiones.
 
 ### Tablas BigQuery utilizadas
 
