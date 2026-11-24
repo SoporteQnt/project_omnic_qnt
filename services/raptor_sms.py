@@ -32,6 +32,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from uuid import uuid4
 
+import pytz
 import requests
 
 from services.sms_service import (
@@ -42,6 +43,7 @@ from services.sms_service import (
 logger = logging.getLogger(__name__)
 
 TABLA_ENVIOS = "capable-arbor-209819.Mensajeria.Omnic_SMS_Raptor_Envios"
+ZONA_COLOMBIA = pytz.timezone("America/Bogota")
 BASE_URL = "https://qivc46tntj.execute-api.us-east-1.amazonaws.com/prod"
 CLIENT_ID = "signos-tech-q"
 COUNTRY_CODE = 57
@@ -375,6 +377,18 @@ def consultar_clics(cfg: dict, message_ids: list) -> dict:
     return salida
 
 
+def hora_colombia(iso) -> str:
+    """clicked_at de Raptor (ISO con zona, p. ej. '2026-11-24T03:06:15+00:00') → 'AAAA-MM-DD HH:MM:SS'
+    en hora Colombia, como fecha_envio y las demás tablas (fecha_clic es DATETIME desde el
+    24/11/2026; antes era TIMESTAMP en UTC). None o vacío → None; sin zona se toma como UTC."""
+    if not iso:
+        return None
+    t = datetime.fromisoformat(str(iso).strip().replace("Z", "+00:00"))
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(ZONA_COLOMBIA).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def actualizar_clics(client, config_general: dict = None) -> dict:
     """Pregunta a Raptor el clic de los SMS enviados por Omnic con link y lo guarda:
     clic / fecha_clic / clic_consultado en Omnic_SMS_Raptor_Envios, y Clicks = 1 en Omnic_SMS
@@ -390,7 +404,7 @@ def actualizar_clics(client, config_general: dict = None) -> dict:
         return {"consultados": 0, "con_clic": 0}
     res = consultar_clics(cfg, [c["message_id"] for c in cand])
     ahora = datetime.now(timezone.utc).isoformat()
-    filas = [{"message_id": mid, "clic": c, "fecha_clic": f, "clic_consultado": ahora}
+    filas = [{"message_id": mid, "clic": c, "fecha_clic": hora_colombia(f), "clic_consultado": ahora}
              for mid, (c, f) in res.items()]
     if not filas:
         return {"consultados": len(cand), "respondidos": 0, "con_clic": 0}
@@ -400,7 +414,7 @@ def actualizar_clics(client, config_general: dict = None) -> dict:
     try:
         client.load_table_from_json(filas, paso, job_config=bigquery.LoadJobConfig(
             schema=[bigquery.SchemaField("message_id", "STRING"), bigquery.SchemaField("clic", "BOOLEAN"),
-                    bigquery.SchemaField("fecha_clic", "TIMESTAMP"), bigquery.SchemaField("clic_consultado", "TIMESTAMP")],
+                    bigquery.SchemaField("fecha_clic", "DATETIME"), bigquery.SchemaField("clic_consultado", "TIMESTAMP")],
             write_disposition="WRITE_TRUNCATE")).result()
         client.query(f"""
             MERGE `{TABLA_ENVIOS}` t USING `{paso}` s
