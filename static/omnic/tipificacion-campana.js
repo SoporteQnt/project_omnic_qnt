@@ -106,24 +106,39 @@
   }
   const nombreTip = f => f.tipificada ? `${f.resultado} / ${f.estado}` : 'Sin tipificar';
 
-  async function descargarExcel(boton, d, f, opc) {
+  function descargarExcel(boton, d, f, opc) {
+    return descargar(boton, '/api/ivr/tipificacion/clientes.xlsx?' + paramsTipificacion(d, f, opc), '<i class="fas fa-spinner fa-spin"></i> Excel');
+  }
+
+  // Excel con TODAS las tipificaciones (cada llamada a asesor con su tipificación, resúmenes y
+  // resultados del marcador), del mismo alcance y periodo de la ventana. Sin columnas de teléfono
+  // (las de tercero traen la observación del asesor, con los números bloqueados tapados).
+  function descargarCompleto(boton, opc) {
+    const q = alcanceQuery(opc);
+    q.set('desde', opc.desde || ''); q.set('hasta', opc.hasta || opc.desde || '');
+    return descargar(boton, '/api/ivr/tipificacion/completo.xlsx?' + q, '<i class="fas fa-spinner fa-spin"></i> Armando el Excel…');
+  }
+
+  async function descargar(boton, url, cargando) {
     if (boton.disabled) return;
     const antes = boton.innerHTML;
     boton.disabled = true;
-    boton.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Excel';
+    boton.innerHTML = cargando;
     try {
-      const resp = await fetch('/api/ivr/tipificacion/clientes.xlsx?' + paramsTipificacion(d, f, opc));
+      const resp = await fetch(url);
       if (!resp.ok || !(resp.headers.get('content-type') || '').includes('spreadsheet')) {
         let msg = `Error del servidor (HTTP ${resp.status}).`;
         try { msg = (await resp.json()).message || msg; } catch (e) { /* respuesta no JSON */ }
         throw new Error(msg);
       }
       const nombre = ((resp.headers.get('content-disposition') || '').match(/filename="?([^";]+)"?/) || [])[1] || 'tipificacion.xlsx';
-      const url = URL.createObjectURL(await resp.blob());
+      // No llamarlo «url»: dentro de este bloque taparía el parámetro url que usa fetch (TDZ:
+      // «Cannot access 'url' before initialization» y el Excel nunca se pedía).
+      const archivo = URL.createObjectURL(await resp.blob());
       const a = document.createElement('a');
-      a.href = url; a.download = nombre;
+      a.href = archivo; a.download = nombre;
       document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      setTimeout(() => URL.revokeObjectURL(archivo), 10000);
     } catch (err) {
       if (window.registrarAvisoPantalla) window.registrarAvisoPantalla('Tipificación (Excel): ' + err.message, 'danger');
       alert('No se pudo armar el Excel: ' + err.message);
@@ -202,7 +217,8 @@
     caja.innerHTML = `<div class="tipc">
       <div>
         <div class="tipc-cab"><h4>Tipificación de los que pasaron a asesor</h4>
-          <span class="tipc-ayuda">${esc(periodo(d))} · leído a las ${esc(d.leido || '–')}</span></div>
+          <span class="tipc-acc"><span class="tipc-ayuda">${esc(periodo(d))} · leído a las ${esc(d.leido || '–')}</span>
+            <button type="button" data-completo title="Un Excel con todas las tipificaciones: cada llamada que pasó a asesor con su tipificación, detalle, estado, asesor y hora (las de tercero, con la observación del asesor: el mensaje o el número que dejó); los resúmenes y todos los resultados del marcador (sin columnas de teléfono)"><i class="fas fa-file-excel"></i> Excel con todas las tipificaciones</button></span></div>
         <p class="tipc-ayuda">«Predictivo - Contesto Agente»: la gestión que el cliente recibió después de cada llamada, ese mismo día.${varias(d) ? ` De ${esc(d.alcance || 'varias campañas')}.` : ''}</p>
       </div>
       ${bloqueAsesor(d)}
@@ -225,6 +241,8 @@
         campañas. El filtro de operación es el del Tablero: cuenta las llamadas a clientes de esa operación.</p>` : ''}</details>
     </div>`;
     const panel = caja.querySelector('.tipc-consulta');
+    const completo = caja.querySelector('[data-completo]');
+    if (completo) completo.addEventListener('click', () => descargarCompleto(completo, { ...opc, desde: d.desde, hasta: d.hasta }));
     caja.querySelectorAll('[data-x]').forEach(b => b.addEventListener('click', () => {
       const f = d.tipificaciones[Number(b.dataset.i)];
       if (b.dataset.x === 'excel') descargarExcel(b, d, f, opc);
@@ -288,6 +306,7 @@
   window.TipificacionCampana = {
     cargar(caja, opc) { caja.dataset.tipcClave = claveDe(opc); return cargar(caja, opc); },
     abrirVentana,
+    descargarCompleto,
     duracion,
   };
 })();

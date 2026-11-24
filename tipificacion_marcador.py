@@ -41,6 +41,12 @@ fechas. Por eso no se recalcula solo: se pide al abrir la ventana y se guarda 5 
    o todas las del filtro del Tablero (tipo, búsqueda y operación con dashboard_marcador._FILTRO).
    Con varias, la ventana de una llamada termina en la siguiente llamada con asesor del cliente
    ese día en cualquiera de ellas.
+5. Observación en las de tercero (bcrodriguez 24/11/2026): el Excel de una tipificación de
+   tercero (MENSAJE CON TERCERO, CONTACTO CON TERCERO…) y la hoja Llamadas del Excel completo
+   traen ges_observacion (el asesor escribe el número al que llamó y el mensaje que dejó, o el
+   número que le dio el tercero) y ges_explicacion (con quién habló). Los teléfonos con tutela o
+   en lista negra que aparezcan en ese texto se tapan (tapar_prohibidos) y se revisa el archivo
+   final. La consulta que se copia o va a Enviar no trae la observación.
 
 Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 """
@@ -136,7 +142,29 @@ _TEL = "RIGHT(REGEXP_REPLACE(IFNULL({}, ''), r'\\D', ''), 10)"
 # Las llamadas que pasaron a asesor y la gestión que siguió a cada una (tip). LEAD sobre todo el
 # alcance: con varias campañas, la ventana de una llamada termina en la siguiente llamada con
 # asesor del cliente ese día en cualquiera de ellas (la gestión es de la llamada anterior).
-_SQL_LLAMADAS_TIP = f"""
+# La gestión es de tercero (MENSAJE CON TERCERO / CONTACTO CON TERCERO…): solo esas traen la
+# observación del asesor en los Excel.
+_ES_TERCERO = ("STRPOS(UPPER(CONCAT(IFNULL(ges_resultadoPrincipal, ''), '|', IFNULL(ges_estadoContacto, ''))),"
+               " 'TERCERO') > 0")
+
+
+def _sql_llamadas_tip(detalle: bool = False, observacion: bool = False) -> str:
+    """CTE llam / g / tip (el agente del marcador y el usuario de la gestión van siempre).
+    detalle=True (solo el Excel completo) agrega el día y, de la gestión, el detalle, el asesor
+    que la dejó, el canal y su hora: más columnas de qnt_GestionOportunidad (sin partición: cada
+    columna se lee entera), por eso la ventana y «Sacar clientes» no las piden.
+    observacion=True (los Excel, bcrodriguez 24/11/2026) agrega, solo en las gestiones de
+    tercero, la observación del asesor (el mensaje o el número que dejó) y la explicación (con
+    quién habló): ~1,2 GB más por lectura."""
+    g_ext = (",\n         ges_resultadoDetalle AS det, ges_userRbkName AS asesor, ges_canal AS canal" if detalle else "")
+    if observacion:
+        g_ext += (f",\n         IF({_ES_TERCERO}, ges_observacion, NULL) AS obs,"
+                  f" IF({_ES_TERCERO}, ges_explicacion, NULL) AS expl")
+    tip_ext = ", ANY_VALUE(l.dia) AS dia" if detalle else ""
+    est_ext = ", g.det AS det, g.asesor AS asesor, g.canal AS canal, g.f AS f" if detalle else ""
+    if observacion:
+        est_ext += ", g.obs AS obs, g.expl AS expl"
+    return f"""
 WITH llam AS (
   SELECT ROW_NUMBER() OVER () AS id, cli, camp, nombre, dia, t, seg, tel_a, tel_b, agente, usr,
          COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))) AS fin
@@ -154,7 +182,7 @@ WITH llam AS (
 -- ges_fechaGestion ya está en hora Colombia (agentes.py), igual que FechaMod.
 g AS (
   SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS f,
-         ges_resultadoPrincipal AS res, ges_estadoContacto AS est, NULLIF(TRIM(ges_userRbk), '') AS usr
+         ges_resultadoPrincipal AS res, ges_estadoContacto AS est, NULLIF(TRIM(ges_userRbk), '') AS usr{g_ext}
   FROM `{TABLA_GESTIONES}`
   WHERE ges_fechaGestion >= DATETIME_SUB(DATETIME(@desde), INTERVAL {TOLERANCIA_MIN} MINUTE)
     AND ges_fechaGestion < DATETIME(DATE_ADD(@hasta, INTERVAL 1 DAY))
@@ -162,11 +190,24 @@ g AS (
 tip AS (
   SELECT l.id, ANY_VALUE(l.cli) AS cli, ANY_VALUE(l.camp) AS camp, ANY_VALUE(l.nombre) AS nombre,
          ANY_VALUE(l.t) AS t, ANY_VALUE(l.seg) AS seg, ANY_VALUE(l.tel_a) AS tel_a, ANY_VALUE(l.tel_b) AS tel_b,
-         ANY_VALUE(l.agente) AS agente,
-         ARRAY_AGG(IF(g.f IS NULL, NULL, STRUCT(g.res AS res, g.est AS est, g.usr AS usr)) IGNORE NULLS ORDER BY g.f LIMIT 1)[SAFE_OFFSET(0)] AS gestion
+         ANY_VALUE(l.agente) AS agente{tip_ext},
+         ARRAY_AGG(IF(g.f IS NULL, NULL, STRUCT(g.res AS res, g.est AS est, g.usr AS usr{est_ext})) IGNORE NULLS ORDER BY g.f LIMIT 1)[SAFE_OFFSET(0)] AS gestion
   FROM llam l
   LEFT JOIN g ON g.cli = l.cli AND g.f >= DATETIME_SUB(l.t, INTERVAL {TOLERANCIA_MIN} MINUTE) AND g.f < l.fin
   GROUP BY l.id)"""
+
+
+_SQL_LLAMADAS_TIP = _sql_llamadas_tip()
+
+# Excel completo: una fila por llamada que pasó a asesor con su tipificación (sin teléfonos).
+SQL_DETALLE = _sql_llamadas_tip(detalle=True, observacion=True) + """
+SELECT dia AS fecha, FORMAT_DATETIME('%H:%M:%S', t) AS hora_llamada, camp AS campana_id, nombre AS campana,
+       cli AS Contacto__c, agente, seg AS tiempo_hablado_seg, gestion IS NOT NULL AS tipificada,
+       gestion.res AS resultado, gestion.det AS detalle, gestion.est AS estado,
+       FORMAT_DATETIME('%H:%M:%S', gestion.f) AS hora_gestion, gestion.asesor AS asesor, gestion.canal AS canal,
+       gestion.obs AS observacion, gestion.expl AS con_quien
+FROM tip
+ORDER BY fecha, campana_id, t"""
 
 SQL_TIPIFICACION = _SQL_LLAMADAS_TIP + """
 SELECT 'fila' AS nivel, gestion IS NOT NULL AS tipificada, gestion.res AS resultado, gestion.est AS estado,
@@ -305,15 +346,117 @@ def nombre_tipificacion(resultado: str, estado: str, sin_tipificar: bool) -> str
     return SIN_TIPIFICAR if sin_tipificar else f"{resultado} / {estado}"
 
 
+# ---------------------------------------------------------------------------
+# Observación del asesor en las de tercero (bcrodriguez 24/11/2026: «MENSAJE CON TERCERO /
+# CONTACTO CON TERCERO debería traer una columna que me diga el asesor cuál fue el mensaje o
+# número en cada caso»). El asesor escribe ahí el teléfono al que llamó y lo que dejó
+# («573… se deja mensaje con la hija»), a veces otro número: los que tienen tutela o están en
+# lista negra se tapan antes de entregar el Excel (nunca se entrega un teléfono bloqueado).
+# ---------------------------------------------------------------------------
+
+TAPADO = "[número con tutela o lista negra]"
+SQL_LISTA_NEGRA = f"SELECT DISTINCT telefono FROM `{TABLA_TELEFONOS_ESTADO}` WHERE lista_negra AND telefono IS NOT NULL"
+_RX_NUMEROS = re.compile(r"\d+(?:[ .\-]\d+)*")   # «300 123 4567», «573001234567», «300-123-4567»
+
+
+def es_tercero(resultado: str, estado: str, sin_tipificar: bool = False) -> bool:
+    return not sin_tipificar and "TERCERO" in f"{resultado or ''}|{estado or ''}".upper()
+
+
+def cargar_prohibidos(client) -> set:
+    """Teléfonos con tutela (lista de los cargues) y en lista negra (Omnic_Telefonos_Estado),
+    con las variantes de wolkvox_filtros.construir_blacklist. ErrorTutelas si falla: no se
+    entrega el Excel."""
+    bloqueados = wf.cargar_blacklist_tutelas(client)
+    try:
+        negra = [r["telefono"] for r in _leer(client, SQL_LISTA_NEGRA, [])]
+    except Exception as exc:
+        raise wf.ErrorTutelas(f"No fue posible consultar la lista negra: {exc}") from exc
+    return bloqueados | wf.construir_blacklist(negra)
+
+
+def _tramos_prohibidos(texto: str, bloqueados: set) -> list:
+    """[(inicio, fin)] de los teléfonos bloqueados dentro del texto. Un número puede venir
+    partido («300 123 4567») o pegado a otro: se prueban los pedazos seguidos de 7 a 12 dígitos
+    y, en un bloque de más de 12 dígitos sin separar, cada tramo de 10."""
+    tramos = []
+    for grupo in _RX_NUMEROS.finditer(texto):
+        partes = [(grupo.start() + m.start(), grupo.start() + m.end(), m.group())
+                  for m in re.finditer(r"\d+", grupo.group())]
+        i = 0
+        while i < len(partes):
+            hasta, digitos = None, ""
+            for j in range(i, len(partes)):
+                digitos += partes[j][2]
+                if len(digitos) > 12:
+                    break
+                if len(digitos) >= 7 and wf.telefono_bloqueado(digitos, bloqueados):
+                    hasta = j   # el más largo que esté bloqueado
+            if hasta is not None:
+                tramos.append((partes[i][0], partes[hasta][1]))
+                i = hasta + 1
+                continue
+            bloque = partes[i][2]
+            if len(bloque) > 12 and any(wf.telefono_bloqueado(bloque[k:k + 10], bloqueados)
+                                        for k in range(len(bloque) - 9)):
+                tramos.append((partes[i][0], partes[i][1]))
+            i += 1
+    return tramos
+
+
+def tapar_prohibidos(texto, bloqueados: set) -> tuple:
+    """(texto con cada teléfono bloqueado cambiado por TAPADO, cuántos se taparon)."""
+    if texto is None or texto != texto:   # None o NaN
+        return None, 0
+    texto = str(texto)
+    tramos = _tramos_prohibidos(texto, bloqueados)
+    for ini, fin in reversed(tramos):
+        texto = texto[:ini] + TAPADO + texto[fin:]
+    return texto, len(tramos)
+
+
+_ILEGALES_EXCEL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")   # openpyxl no los acepta (IllegalCharacterError)
+
+
+def _texto_excel(texto):
+    """Texto libre del asesor listo para una celda: sin caracteres de control y sin «=» al
+    inicio (openpyxl lo escribiría como fórmula)."""
+    if texto is None or texto != texto:
+        return None
+    texto = _ILEGALES_EXCEL.sub(" ", str(texto)).strip()
+    return " " + texto if texto.startswith("=") else (texto or None)
+
+
+def _tapar_filas(filas: list, bloqueados: set) -> int:
+    """Tapa los teléfonos bloqueados de la observación de cada fila y revisa el resultado: si
+    quedara uno, no se entrega (RuntimeError)."""
+    tapados = 0
+    for f in filas:
+        if "con_quien" in f:
+            f["con_quien"] = _texto_excel(f["con_quien"])
+        if f.get("observacion"):
+            f["observacion"], n = tapar_prohibidos(_texto_excel(f["observacion"]), bloqueados)
+            tapados += n
+    if any(f.get("observacion") and _tramos_prohibidos(f["observacion"], bloqueados) for f in filas):
+        raise RuntimeError("La observación quedó con un teléfono con tutela o en lista negra: no se entrega. "
+                           "Avisa a Analítica.")
+    return tapados
+
+
 def sql_clientes(alcance: Alcance, desde: date, hasta: date, resultado: str = "", estado: str = "",
-                 sin_tipificar: bool = False, solo_con_telefono: bool = True, franja: tuple = None) -> str:
+                 sin_tipificar: bool = False, solo_con_telefono: bool = True, franja: tuple = None,
+                 observacion: bool = False) -> str:
     """Consulta (con los valores escritos) de los clientes del alcance que pasaron a asesor y cuya
     ÚLTIMA tipificación del periodo es esa: quien después quedó con otra no sale (ya no es de
     esa tipificación), y «Sin tipificar» es quien no tuvo ninguna llamada tipificada.
 
     franja = (inicio, fin) datetimes: solo cuentan las llamadas que empezaron en esa franja
     (correo de Sin tipificar por franja, sin_tipificar_correo.py). La gestión de cada llamada
-    se sigue buscando hasta la siguiente llamada del cliente ese día, como en la ventana."""
+    se sigue buscando hasta la siguiente llamada del cliente ese día, como en la ventana.
+
+    observacion=True (solo el Excel de una tipificación de tercero, leer_clientes) agrega
+    observacion y con_quien de la gestión. La consulta que se copia o va a Enviar no la trae:
+    la observación puede tener teléfonos y allá no se tapan."""
     filtro = ("u.gestion IS NULL" if sin_tipificar else
               "u.gestion IS NOT NULL AND IFNULL(u.gestion.res, @vacio) = @resultado"
               " AND IFNULL(u.gestion.est, @vacio) = @estado")
@@ -321,7 +464,8 @@ def sql_clientes(alcance: Alcance, desde: date, hasta: date, resultado: str = ""
     cond = (f"t >= DATETIME '{franja[0]:%Y-%m-%d %H:%M:%S}' AND t < DATETIME '{franja[1]:%Y-%m-%d %H:%M:%S}'"
             if franja else "")
     en_franja, y_franja = (f"\n  WHERE {cond}", f" AND {cond}") if cond else ("", "")
-    plantilla = _SQL_LLAMADAS_TIP + f""",
+    obs = ",\n       e.gestion.obs AS observacion, e.gestion.expl AS con_quien" if observacion else ""
+    plantilla = (_sql_llamadas_tip(observacion=True) if observacion else _SQL_LLAMADAS_TIP) + f""",
 -- Una fila por cliente: su última llamada tipificada del periodo (o la última, si ninguna lo fue).
 ultima AS (
   SELECT cli, ARRAY_AGG(STRUCT(camp, nombre, t, seg, tel_a, tel_b, agente, gestion)
@@ -357,7 +501,7 @@ SELECT e.cli AS Contacto__c, p.tels[SAFE_OFFSET(0)] AS tel1, p.tels[SAFE_OFFSET(
        e.camp AS campana_origen, e.nombre AS campana_nombre,
        FORMAT_DATETIME('%Y-%m-%d %H:%M', e.t) AS llamada, e.seg AS tiempo_hablado_seg,
        e.agente AS agente_llamada, COALESCE(n.agente, e.gestion.usr) AS agente_gestion,
-       a.agentes AS agentes_periodo
+       a.agentes AS agentes_periodo{obs}
 FROM elegidos e LEFT JOIN permitidos p ON p.cli = e.cli
 LEFT JOIN nombres_agente n ON n.usr = e.gestion.usr
 LEFT JOIN agentes_cliente a ON a.cli = e.cli{solo_tel}
@@ -402,10 +546,15 @@ def leer_clientes(client, alcance: Alcance, desde: date, hasta: date, resultado:
                   sin_tipificar: bool, franja: tuple = None) -> dict:
     """Clientes de la tipificación para el Excel: la misma consulta sin quitar a los que no tienen
     teléfono permitido (se cuentan aparte) y, al final, la lista de tutelas de los cargues sobre
-    cada teléfono del archivo (ErrorTutelas si no se puede leer: no se entrega el Excel)."""
-    filas = _leer(client, sql_clientes(alcance, desde, hasta, resultado, estado, sin_tipificar,
-                                       solo_con_telefono=False, franja=franja), [])
-    bloqueados = wf.cargar_blacklist_tutelas(client)
+    cada teléfono del archivo (ErrorTutelas si no se puede leer: no se entrega el Excel).
+    En una tipificación de tercero trae la observación del asesor con los teléfonos con tutela
+    o en lista negra tapados."""
+    obs = es_tercero(resultado, estado, sin_tipificar)
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_filas = ex.submit(_leer, client, sql_clientes(alcance, desde, hasta, resultado, estado, sin_tipificar,
+                                                         solo_con_telefono=False, franja=franja, observacion=obs), [])
+        f_bloq = ex.submit(cargar_prohibidos if obs else wf.cargar_blacklist_tutelas, client)
+        filas, bloqueados = f_filas.result(), f_bloq.result()
     quitados = 0
     con_tel = []
     for f in filas:
@@ -421,7 +570,9 @@ def leer_clientes(client, alcance: Alcance, desde: date, hasta: date, resultado:
     # Revisión final del archivo: 0 teléfonos con tutela (si no, no se entrega).
     if any(wf.telefono_bloqueado(f[k], bloqueados) for f in con_tel for k in ("tel1", "tel2") if f[k]):
         raise RuntimeError("El archivo quedó con un teléfono con tutela: no se entrega. Avisa a Analítica.")
-    return {"filas": con_tel, "sin_telefono": len(filas) - len(con_tel), "quitados_revision": quitados}
+    tapados = _tapar_filas(con_tel, bloqueados) if obs else 0
+    return {"filas": con_tel, "sin_telefono": len(filas) - len(con_tel), "quitados_revision": quitados,
+            "observacion": obs, "tapados_observacion": tapados}
 
 
 def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resultado: str, estado: str,
@@ -432,12 +583,17 @@ def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resu
     columnas = ["Contacto__c", "tel1", "tel2", "tipificacion", "estado_contacto", "campana_origen",
                 "campana_nombre", "llamada", "tiempo_hablado_seg", "agente_llamada", "agente_gestion",
                 "agentes_periodo"]
+    obs = bool(datos.get("observacion"))
+    if obs:
+        columnas += ["observacion", "con_quien"]
     clientes = pd.DataFrame(datos["filas"], columns=columnas)
+    filas_obs = [("Números tapados en la observación (tutela o lista negra)", datos.get("tapados_observacion", 0))] if obs else []
     resumen = pd.DataFrame([
         ("Campañas", alcance.describir()), ("Periodo", periodo or _periodo(desde, hasta)),
         ("Tipificación", nombre_tipificacion(resultado, estado, sin_tipificar)),
         ("Clientes en el archivo", len(clientes)),
         ("Sin teléfono permitido (tutela o lista negra): fuera del archivo", datos["sin_telefono"]),
+        *filas_obs,
         ("", ""),
         ("Regla", "Clientes que pasaron a asesor (\"Predictivo - Contesto Agente\") y cuya última tipificación del "
                   "periodo es esta (a cada llamada le toca la primera gestión del cliente después de ella, ese mismo "
@@ -445,6 +601,9 @@ def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resu
         ("Teléfonos", "tel1 y tel2 = los del registro en el marcador de esa llamada, sin tutela ni lista negra."),
         ("Agentes", "agente_llamada = quien atendió esa llamada en el marcador; agente_gestion = quien guardó la "
                     "gestión (tipificación); agentes_periodo = todos los que atendieron al cliente en el periodo."),
+        *([("Observación", "observacion = lo que escribió el asesor en esa gestión (el número al que llamó y el mensaje "
+                           "que dejó, o el número que le dio el tercero); con_quien = con quién habló (explicación de la "
+                           f"gestión). Los teléfonos con tutela o en lista negra salen como {TAPADO}.")] if obs else []),
         ("Para cargarlo", "Marcador › Enviar › Excel: Telefono 1 = tel1, Telefono 2 = tel2 (Contacto__c va solo a Info 1)."),
     ], columns=["Dato", "Valor"])
     por_campana = None
@@ -457,7 +616,7 @@ def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resu
         clientes.to_excel(writer, sheet_name="Clientes", index=False)
         resumen.to_excel(writer, sheet_name="Resumen", index=False)
         anchos = [("Clientes", {"A": 22, "B": 13, "C": 13, "D": 28, "E": 24, "F": 15, "G": 40, "H": 17, "I": 18,
-                                "J": 30, "K": 30, "L": 50}),
+                                "J": 30, "K": 30, "L": 50, **({"M": 80, "N": 22} if obs else {})}),
                   ("Resumen", {"A": 58, "B": 110})]
         if por_campana is not None:
             por_campana.to_excel(writer, sheet_name="Por campaña", index=False)
@@ -467,4 +626,154 @@ def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resu
             for col, w in ancho.items():
                 hoja.column_dimensions[col].width = w
             hoja.freeze_panes = "A2"
+    return bio.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Excel completo: todas las tipificaciones (bcrodriguez 23/11/2026: «que me deje descargar un
+# Excel completo con todas las tipificaciones»)
+# ---------------------------------------------------------------------------
+
+MAX_FILAS_COMPLETO = 300_000   # un mes de todas las campañas son ~180.000 llamadas a asesor
+NOMBRE_CATEGORIA = {"contestado": "Contestado", "maquina": "Máquina", "no_contesta": "No contesta",
+                    "desconectado": "Desconectado", "pendiente": "Sin marcar todavía", "otro": "Otro"}
+
+
+def leer_completo(client, alcance: Alcance, desde: date, hasta: date) -> dict:
+    """Cada llamada que pasó a asesor con su tipificación (SQL_DETALLE) y todos los resultados del
+    marcador (SQL_RESULTADOS) del alcance. Lee BigQuery cada vez (~3,7 GB): solo al descargar.
+    Las de tercero traen la observación del asesor con los teléfonos bloqueados tapados."""
+    params = alcance.parametros(desde, hasta)
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_res = ex.submit(_leer, client, SQL_RESULTADOS, params)
+        f_det = ex.submit(_leer, client, SQL_DETALLE, params)
+        f_bloq = ex.submit(cargar_prohibidos, client)
+        resultados, llamadas = f_res.result(), f_det.result()
+        if len(llamadas) > MAX_FILAS_COMPLETO:
+            raise ValueError(f"Son {len(llamadas):,} llamadas a asesor: más de {MAX_FILAS_COMPLETO:,}. "
+                             "Pide menos días o menos campañas.".replace(",", "."))
+        bloqueados = f_bloq.result()
+    tapados = _tapar_filas(llamadas, bloqueados)
+    return {"resultados": resultados, "llamadas": llamadas, "tapados_observacion": tapados}
+
+
+def nombre_archivo_completo(alcance: Alcance, desde: date, hasta: date) -> str:
+    fechas = hasta.isoformat() if desde == hasta else f"{desde.isoformat()}_a_{hasta.isoformat()}"
+    return f"tipificaciones_{_origen(alcance, '_').lower()}_{fechas}.xlsx"
+
+
+def tablas_completo(datos: dict) -> dict:
+    """Las hojas del Excel completo como DataFrames (puro: se prueba con listas a mano)."""
+    import pandas as pd
+    cols = ["fecha", "hora_llamada", "campana_id", "campana", "Contacto__c", "agente", "tiempo_hablado_seg",
+            "tipificada", "resultado", "detalle", "estado", "hora_gestion", "asesor", "canal", "observacion", "con_quien"]
+    ll = pd.DataFrame(datos["llamadas"], columns=cols)
+    ll["tipificada"] = ll["tipificada"].fillna(False).astype(bool)
+    ll["fecha"] = ll["fecha"].astype(str).str[:10]
+    ll["tiempo_hablado_seg"] = pd.to_numeric(ll["tiempo_hablado_seg"], errors="coerce")
+    for c in ("resultado", "detalle", "estado"):
+        ll.loc[ll["tipificada"], c] = ll.loc[ll["tipificada"], c].fillna(VACIO)
+    ll.loc[~ll["tipificada"], "resultado"] = SIN_TIPIFICAR
+    total = len(ll)
+    columnas = ["llamadas", "clientes", "campanas", "pct_llamadas", "tiempo_hablado_seg", "promedio_seg"]
+
+    def resumir(por: list):
+        if not total:
+            return pd.DataFrame(columns=por + columnas)
+        g = ll.fillna({c: "" for c in por}).groupby(por).agg(
+            llamadas=("Contacto__c", "size"), clientes=("Contacto__c", "nunique"), campanas=("campana_id", "nunique"),
+            con_tiempo=("tiempo_hablado_seg", "count"), tiempo_hablado_seg=("tiempo_hablado_seg", "sum")).reset_index()
+        g["pct_llamadas"] = (100 * g["llamadas"] / total).round(1)
+        g["promedio_seg"] = (g["tiempo_hablado_seg"] / g["con_tiempo"].where(g["con_tiempo"] > 0)).round()
+        # «Sin tipificar» al final para que no tape las tipificaciones
+        g["_sin"] = g["resultado"] == SIN_TIPIFICAR
+        g.loc[g["_sin"], "estado"] = "Sin gestión después de la llamada"   # como la ventana
+        g = g.sort_values(["_sin", "llamadas"], ascending=[True, False])
+        return g[por + columnas]
+
+    tipificacion = resumir(["resultado", "estado"])
+    por_detalle = resumir(["resultado", "detalle", "estado"])
+    res = armar(datos["resultados"], [])["resultados"]
+    resultados = pd.DataFrame([{"resultado": r["resultado"], "grupo": NOMBRE_CATEGORIA.get(r["categoria"], "Otro"),
+                                "registros": r["registros"], "pct_registros": r["pct"], "clientes": r["clientes"],
+                                "campanas": r["campanas"]} for r in res],
+                              columns=["resultado", "grupo", "registros", "pct_registros", "clientes", "campanas"])
+    por_campana = None
+    if ll["campana_id"].nunique() > 1:
+        x = ll.assign(contactado=ll["estado"].fillna("").str.upper().eq("CLIENTE CONTACTADO"),
+                      campana=ll["campana"].replace("", None))
+        # una fila por ID aunque el marcador traiga el nombre vacío en algunas filas
+        por_campana = x.groupby("campana_id").agg(
+            campana=("campana", "first"), llamadas=("Contacto__c", "size"), clientes=("Contacto__c", "nunique"),
+            tipificadas=("tipificada", "sum"), cliente_contactado=("contactado", "sum")).reset_index()
+        por_campana["campana"] = por_campana["campana"].fillna("")
+        por_campana["sin_tipificar"] = por_campana["llamadas"] - por_campana["tipificadas"]
+        por_campana["pct_sin_tipificar"] = (100 * por_campana["sin_tipificar"] / por_campana["llamadas"]).round(1)
+        por_campana = por_campana.sort_values("llamadas", ascending=False)
+    return {"llamadas": ll.drop(columns=["tipificada"]), "tipificacion": tipificacion, "por_detalle": por_detalle,
+            "resultados": resultados, "por_campana": por_campana, "total": total,
+            "tipificadas": int(ll["tipificada"].sum()), "clientes": int(ll["Contacto__c"].nunique()),
+            "segundos": int(ll["tiempo_hablado_seg"].sum() or 0), "con_tiempo": int(ll["tiempo_hablado_seg"].count()),
+            "registros": int(resultados["registros"].sum()) if len(resultados) else 0}
+
+
+TITULOS_COMPLETO = {
+    "fecha": "Fecha", "hora_llamada": "Hora llamada", "campana_id": "ID campaña", "campana": "Campaña",
+    "agente": "Agente (marcador)", "tiempo_hablado_seg": "Tiempo hablado (seg)", "resultado": "Tipificación",
+    "detalle": "Detalle", "estado": "Estado del contacto", "hora_gestion": "Hora gestión",
+    "asesor": "Asesor que tipificó", "canal": "Canal de la gestión",
+    "observacion": "Observación del asesor (tercero)", "con_quien": "Con quién habló (tercero)",
+    "llamadas": "Llamadas", "clientes": "Clientes",
+    "campanas": "Campañas", "pct_llamadas": "% de las llamadas", "promedio_seg": "Promedio (seg)",
+    "grupo": "Grupo", "registros": "Registros", "pct_registros": "% de los registros", "tipificadas": "Tipificadas",
+    "sin_tipificar": "Sin tipificar", "pct_sin_tipificar": "% sin tipificar", "cliente_contactado": "Cliente contactado",
+}
+
+
+def excel_completo(datos: dict, alcance: Alcance, desde: date, hasta: date) -> bytes:
+    """Excel con todas las tipificaciones: Resumen, Tipificación (resultado × estado, como la
+    ventana), Por detalle, Llamadas (una fila por llamada que pasó a asesor), Resultados del
+    marcador y, con varias campañas, Por campaña. Sin columnas de teléfono: es un informe, no una
+    base (la observación de las de tercero trae el número que escribió el asesor, los bloqueados
+    tapados)."""
+    import pandas as pd
+    t = tablas_completo(datos)
+    total, tip = t["total"], t["tipificadas"]
+    resumen = pd.DataFrame([
+        ("Campañas", alcance.describir()), ("Periodo", _periodo(desde, hasta)),
+        ("Registros del marcador", t["registros"]),
+        ("Llamadas que pasaron a asesor", total), ("Clientes", t["clientes"]),
+        ("Tipificadas", tip), ("Sin tipificar", total - tip),
+        ("% sin tipificar", round(100 * (total - tip) / total, 1) if total else None),
+        ("Tiempo hablado total (min)", round(t["segundos"] / 60)),
+        ("Llamadas sin tiempo hablado en el marcador", total - t["con_tiempo"]),
+        ("Números tapados en la observación (tutela o lista negra)", datos.get("tapados_observacion", 0)),
+        ("", ""),
+        ("Regla", "A cada llamada que pasó a asesor (\"Predictivo - Contesto Agente\") le toca la PRIMERA gestión del "
+                  "cliente (MySql.qnt_GestionOportunidad, cualquier canal) desde 2 min antes del inicio de la llamada "
+                  "hasta su siguiente llamada con asesor ese día o el fin del día. Sin gestión en esa ventana = «Sin tipificar»."),
+        ("Hora llamada", "FechaMod del marcador (inicio de la llamada). El tiempo hablado viene vacío en algunas llamadas."),
+        ("Resultados del marcador", "Filas de Campanas_Marcador sin las repetidas, todos los resultados (no solo los de asesor)."),
+        ("Observación (tercero)", "En las tipificaciones de tercero (MENSAJE CON TERCERO, CONTACTO CON TERCERO…) la hoja "
+                                  "Llamadas trae lo que escribió el asesor (el número al que llamó y el mensaje que dejó, "
+                                  "o el número que le dio el tercero) y con quién habló. Los teléfonos con tutela o en "
+                                  f"lista negra salen como {TAPADO}."),
+        ("Teléfonos", "Este Excel no trae columnas de teléfono. Para cargar clientes de una tipificación usa «Excel» de esa "
+                      "fila en la ventana de Tipificación (sin tutela ni lista negra)."),
+    ], columns=["Dato", "Valor"])
+    hojas = [("Resumen", resumen), ("Tipificación", t["tipificacion"]), ("Por detalle", t["por_detalle"]),
+             ("Llamadas", t["llamadas"]), ("Resultados del marcador", t["resultados"])]
+    if t["por_campana"] is not None:
+        hojas.append(("Por campaña", t["por_campana"]))
+    bio = io.BytesIO()
+    with pd.ExcelWriter(bio, engine="openpyxl") as writer:
+        for nombre, df in hojas:
+            df = df.rename(columns=TITULOS_COMPLETO)
+            df.to_excel(writer, sheet_name=nombre, index=False)
+            hoja = writer.sheets[nombre]
+            hoja.freeze_panes = "A2"
+            for i, col in enumerate(df.columns, start=1):
+                muestra = [len(str(col))] + [len(str(v)) for v in df[col].head(300).tolist()]
+                ancho = 110 if (nombre == "Resumen" and i == 2) else min(max(10, max(muestra) + 2), 60)
+                hoja.column_dimensions[hoja.cell(row=1, column=i).column_letter].width = ancho
     return bio.getvalue()

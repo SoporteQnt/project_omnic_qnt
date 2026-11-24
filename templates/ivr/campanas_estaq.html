@@ -85,6 +85,9 @@
   .eq .ops .tip-todas { margin-left: auto; align-self: center; padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-md);
     color: var(--primary-600); background: var(--surface); font-size: var(--fs-xs); }
   .eq .ops .tip-todas:hover { background: var(--n-50); color: var(--primary-600); }
+  .eq .ops .tip-todas + .tip-todas { margin-left: 6px; }
+  .eq .ops .tip-excel i { color: var(--success-fg); }
+  .eq .ops .tip-todas:disabled { opacity: .6; cursor: wait; }
 
   /* Tabla */
   .eq .tabla-wrap { overflow: auto; max-height: calc(100vh - 220px); }
@@ -110,6 +113,10 @@
   /* En 0 se ven igual (que no parezca que falta el dato), pero apagados para que resalten los que sí tienen. */
   .eq .res span.cero { --c: var(--text-3); background: transparent; border-style: dashed; font-weight: 500; }
   .eq .res span.cero b { font-weight: 600; }
+  .eq .res span small { font-size: var(--fs-xs); font-weight: 700; margin-left: 3px; }
+  /* Acuerdos con valor: clic = cada acuerdo con su valor */
+  .eq .res span.clic { cursor: pointer; }
+  .eq .res span.clic:hover, .eq .res span.clic:focus-visible { background: color-mix(in srgb, var(--c) 22%, transparent); outline: none; }
   .eq .res .aviso-res { --c: var(--text-3); background: transparent; border-color: transparent; font-weight: 500; padding-left: 0; }
   .eq .res .aviso-res.error { --c: var(--danger-fg); }
   /* Resumen de la marcación de EstaQ (en vivo): una fila */
@@ -221,6 +228,16 @@
   .eq .neg .riel > div { height: 100%; background: var(--k); border-radius: var(--r-pill); }
   .eq .neg .pie { font-size: var(--fs-xs); color: var(--text-3); }
   .eq .neg.cargando .val { color: var(--text-3); }
+  .eq .neg.clic { cursor: pointer; }
+  .eq .neg.clic:hover, .eq .neg.clic:focus-visible { border-color: var(--k); outline: none; }
+  .eq .neg .ver { font-size: var(--fs-xs); color: var(--primary-600); font-weight: var(--fw-semibold); }
+  .eq .negocio .cab .filtro { color: var(--primary-600); font-weight: var(--fw-semibold); }
+  /* Ventana de acuerdos (cada acuerdo con su valor): estilos de tabla de tipificacion-campana.css (.tipc) */
+  .acu-modal .modal-box { max-width: 860px; }
+  .acu-modal .tipc td.cli { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: var(--fs-xs); }
+  .acu-modal .tipc .buscar-acu { font: inherit; font-size: 16px; height: 34px; padding: 0 var(--sp-2); width: min(320px, 100%);
+    border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: var(--text); }
+  @media (min-width: 768px) { .acu-modal .tipc .buscar-acu { font-size: var(--fs-sm); } }
   .eq .neg, .eq .neg * { text-align: left !important; }
   .eq details.leyenda { font-size: var(--fs-xs); color: var(--text-3); }
   .eq details.leyenda summary { cursor: pointer; color: var(--text-2); font-weight: var(--fw-semibold); }
@@ -300,12 +317,22 @@
   'use strict';
   const el = id => document.getElementById(id);
   const lista = el('lista');
-  let D = { campanas: [] }, filtrosUsados = {}, ocupado = 0, opSel = '', calSel = '', verSinDatos = false;
+  // La pestaña de operación se recuerda en este navegador; la primera vez abre en Mantenimiento
+  // (bcrodriguez 24/11/2026: «mi foco es Mantenimiento, que cargue primero ese»).
+  const OP_PRIORIDAD = 'MANTENIMIENTO', OP_GUARDADA = 'omnic.envivo.operacion';
+  const leerOpGuardada = () => { try { const v = localStorage.getItem(OP_GUARDADA); return v === null ? OP_PRIORIDAD : v; } catch (e) { return OP_PRIORIDAD; } };
+  const guardarOp = o => { try { localStorage.setItem(OP_GUARDADA, o); } catch (e) { /* sin almacenamiento: solo esta vez */ } };
+  let D = { campanas: [] }, filtrosUsados = {}, ocupado = 0, opSel = leerOpGuardada(), calSel = '', verSinDatos = false;
   let R = null;   // resultado de negocio del marcador (/api/ivr/resultados), el mismo del Tablero
+  // Resultados por periodo ('desde|hasta'): se piden junto con el listado de EstaQ y pueden llegar
+  // antes que él; R toma el del periodo de la lista que se ve (periodoDe).
+  const RX = {};
+  const periodoDe = (f, dia) => `${f.desde && f.desde <= dia ? f.desde : dia}|${dia}`;
   let estadoR = { error: '' };   // si la última lectura de R falló (la fila lo dice en vez de quedar vacía)
   // Campaña con llamadas pero sin nada que se le cuente: se muestra en 0, no como "sin datos".
   const CERO_NEGOCIO = { contactos: 0, recontactos: 0, nuevos: 0, acuerdos: 0, valor_acuerdos: 0, clientes_recaudo: 0, recaudo: 0 };
   let orden = { col: '', dir: -1 };   // clic en Líneas o Avance: mayor primero, menor primero, normal
+  let descargandoExcel = false;        // Excel de tipificaciones en curso (el botón se repinta cada minuto)
 
   const COLOR_OP = { DIGITAL: '#1570ef', SATELITES: '#6938ef', MANTENIMIENTO: '#039855', RBK: '#dc6803',
                      JURIDICO: '#3e4784', RECAUDO: '#c11574', OTROS: '#667085', 'SIN DATOS': '#98a2b3', LOGUEO: '#98a2b3' };
@@ -365,22 +392,35 @@
   const visibles = () => D.campanas.filter(c => c.operacion !== 'LOGUEO' && (verSinDatos || diaFuturo() || calDe(c) !== 'Sin datos'));
   // Buscador libre: cada palabra escrita debe aparecer en el nombre, el ID o quien la creó (sin importar tildes ni mayúsculas).
   const normaliza = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
-  function filtradas() {
+  // sinCal: sin el filtro de calificación (las tarjetas Mover ya / Revisar / … cuentan cada una la suya).
+  function filtradas(sinCal) {
     const creador = el('creador').value, tipo = el('fTipo').value;
     const palabras = normaliza(el('texto').value).split(/\s+/).filter(Boolean);
-    return visibles().filter(c => (!opSel || c.operacion === opSel) && (!calSel || calDe(c) === calSel) && (!tipo || c.tipo === tipo)
+    return visibles().filter(c => (!opSel || c.operacion === opSel) && (sinCal || !calSel || calDe(c) === calSel) && (!tipo || c.tipo === tipo)
       && (!creador || c.creador === creador)
       && (!palabras.length || palabras.every(p => normaliza(`${c.nombre} ${c.id} ${c.creador}`).includes(p))));
+  }
+  // Qué filtros hay puestos, en palabras ('' = ninguno): las tarjetas de arriba siguen a la lista
+  // (bcrodriguez 23/11/2026: «si filtro Mantenimiento deben filtrarse también las tarjetas de arriba»).
+  const nombreOp = o => o.charAt(0) + o.slice(1).toLowerCase();
+  function descFiltro(sinCal) {
+    const tipo = el('fTipo').value, texto = el('texto').value.trim();
+    return [opSel && nombreOp(opSel), tipo && (NOMBRE_TIPO[tipo] || tipo), el('creador').value && `creadas por ${el('creador').value}`,
+            texto && `«${texto}»`, !sinCal && calSel].filter(Boolean).join(' · ');
   }
 
   function pintarOps() {
     const base = visibles(), conteo = {};
     base.forEach(c => { conteo[c.operacion] = (conteo[c.operacion] || 0) + 1; });
-    const ops = ORDEN_OP.filter(o => conteo[o]);
+    // La pestaña elegida se ve aunque hoy no tenga campañas (si no, la lista vacía no se entendería).
+    const ops = ORDEN_OP.filter(o => conteo[o] || (o === opSel && COLOR_OP[o]));
     el('ops').innerHTML = `<button type="button" data-o="" class="${opSel ? '' : 'on'}" style="--c:var(--text)">Todas <span class="ct">${nf(base.length)}</span></button>` +
       ops.map(o => `<button type="button" data-o="${esc(o)}" class="${o === opSel ? 'on' : ''}" style="--c:${COLOR_OP[o]}">
-        <span class="pt"></span>${esc(o.charAt(0) + o.slice(1).toLowerCase())} <span class="ct">${nf(conteo[o])}</span></button>`).join('');
-    el('ops').querySelectorAll('button[data-o]').forEach(b => b.addEventListener('click', () => { opSel = b.dataset.o; pintar(); }));
+        <span class="pt"></span>${esc(o.charAt(0) + o.slice(1).toLowerCase())} <span class="ct">${nf(conteo[o] || 0)}</span></button>`).join('');
+    // Al cambiar de pestaña, el avance en vivo de EstaQ de sus campañas se lee ya (no al minuto).
+    el('ops').querySelectorAll('button[data-o]').forEach(b => b.addEventListener('click', () => {
+      opSel = b.dataset.o; guardarOp(opSel); pintar(); leerResumenes();
+    }));
     // Tipificación de todas las campañas que se ven (la pestaña y los filtros de arriba), el día que se califica.
     const conLlamadas = diaFuturo() ? [] : filtradas().filter(c => calDe(c) !== 'Sin datos');
     if (conLlamadas.length > 1) {
@@ -396,6 +436,24 @@
           sub: `${opSel ? opSel.charAt(0) + opSel.slice(1).toLowerCase() + ' · ' : ''}las campañas de la lista con llamadas ${diaTxt()}` });
       });
       el('ops').appendChild(b);
+    }
+    // Excel con todas las tipificaciones de las campañas de la lista (también con una sola).
+    if (conLlamadas.length) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'tip-todas tip-excel';
+      const n = conLlamadas.length;
+      x.title = `Un Excel con todas las tipificaciones de ${n === 1 ? 'la campaña de la lista' : `las ${n} campañas de la lista`} (${diaTxt()}): cada llamada que pasó a asesor con su tipificación, detalle, estado, asesor y hora (las de tercero, con la observación del asesor: el mensaje o el número que dejó); los resúmenes y todos los resultados del marcador. Sin columnas de teléfono.`;
+      // La lista se repinta cada minuto: mientras se arma el Excel el botón sigue ocupado.
+      x.innerHTML = descargandoExcel ? '<i class="fas fa-spinner fa-spin"></i> Armando el Excel…' : '<i class="fas fa-file-excel"></i> Excel de tipificaciones';
+      x.disabled = descargandoExcel;
+      x.addEventListener('click', () => {
+        const opc = n === 1 ? { campana: conLlamadas[0].id } : { campanas: conLlamadas.map(c => c.id).slice(0, 400) };
+        descargandoExcel = true;
+        Promise.resolve(TipificacionCampana.descargarCompleto(x, { ...opc, desde: D.dia, hasta: D.dia }))
+          .finally(() => { descargandoExcel = false; pintarOps(); });
+      });
+      el('ops').appendChild(x);
     }
   }
 
@@ -417,17 +475,29 @@
     const lim = D.limite_lineas || 300, lin = D.lineas_ejecucion || 0;
     const ejec = D.campanas.filter(c => c.estado === 'En ejecución' && c.operacion !== 'LOGUEO').length;
     const frac = lin / lim, clase = diaPasado() ? '' : frac > 1 ? 'crit' : frac >= 0.9 ? 'warn' : '';
+    // Con filtros (operación, tipo, creador, búsqueda) las tarjetas cuentan solo esas campañas; la
+    // calificación no se aplica aquí (cada tarjeta es una calificación). El tope de líneas es de
+    // todo el marcador: el medidor y la alerta siguen siendo del total.
+    const filtro = descFiltro(true);
+    const base = filtro ? filtradas(true) : D.campanas.filter(c => c.operacion !== 'LOGUEO');
     // Hoy se cuentan las que siguen marcando; un día pasado, todas las que marcaron ese día.
-    const contadas = D.campanas.filter(c => c.operacion !== 'LOGUEO' && (diaPasado() ? c.calificacion : c.estado === 'En ejecución'));
+    const contadas = base.filter(c => diaPasado() ? c.calificacion : c.estado === 'En ejecución');
     const conteo = {};
     contadas.forEach(c => { const k = calDe(c); conteo[k] = (conteo[k] || 0) + 1; });
     const sub = { 'Mover ya': 'menos de la mitad que su tipo', 'Revisar': 'por debajo de su tipo', 'Mantener': 'como su tipo', 'Reforzar': 'por encima de su tipo' };
     const llamadas = contadas.reduce((s, c) => s + ((c.calificacion || {}).llamadas || 0), 0);
     const marcados = contadas.reduce((s, c) => s + ((c.calificacion || {}).marcados || 0), 0);
+    const linSel = contadas.reduce((s, c) => s + (c.lineas || 0), 0);
+    const enFiltro = filtro ? ` · ${esc(filtro)}` : '';
     const primera = diaPasado()
-      ? `<div class="kpi lineas-kpi"><span class="lbl"><i class="fas fa-phone-volume"></i> Campañas que marcaron el ${fechaCorta(D.dia)}</span>
+      ? `<div class="kpi lineas-kpi"><span class="lbl"><i class="fas fa-phone-volume"></i> Campañas que marcaron el ${fechaCorta(D.dia)}${enFiltro}</span>
         <span class="val num">${nf(contadas.length)}</span>
         <span class="pie">${nf(llamadas)} marcaciones · ${nf(marcados)} registros marcados · así terminaron ese día</span></div>`
+      : filtro
+      ? `<div class="kpi lineas-kpi ${clase}"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas en ejecución${enFiltro}</span>
+        <span class="val num">${nf(linSel)} <small>de ${nf(lin)} en total</small></span>
+        <div class="medidor ${clase}" title="Todo el marcador contra el tope de ${nf(lim)} líneas"><div style="width:${Math.min(100, frac * 100).toFixed(1)}%"></div></div>
+        <span class="pie">${nf(contadas.length)} de ${nf(ejec)} campañas marcando · todo el marcador: ${nf(lin)} / ${nf(lim)}, quedan ${nf(Math.max(0, lim - lin))}</span></div>`
       : `<div class="kpi lineas-kpi ${clase}"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas simultáneas en ejecución</span>
         <span class="val num">${nf(lin)} <small>/ ${nf(lim)}</small></span>
         <div class="medidor ${clase}"><div style="width:${Math.min(100, frac * 100).toFixed(1)}%"></div></div>
@@ -436,7 +506,7 @@
       ['Mover ya', 'Revisar', 'Mantener', 'Reforzar'].map(k => `
       <div class="kpi kc ${calSel === k ? 'on' : ''}" data-k="${k}" style="--c:${CAL[k].c}" title="Clic para ver solo estas" role="button" tabindex="0">
         <span class="lbl"><i class="fas ${CAL[k].i}" style="color:${CAL[k].c}"></i> ${k}</span>
-        <span class="val num">${nf(conteo[k] || 0)}</span><span class="pie">${diaPasado() ? 'terminaron' : 'en ejecución'} · ${sub[k]}</span></div>`).join('');
+        <span class="val num">${nf(conteo[k] || 0)}</span><span class="pie">${diaPasado() ? 'terminaron' : 'en ejecución'}${enFiltro} · ${sub[k]}</span></div>`).join('');
     el('kpis').querySelectorAll('.kpi.kc').forEach(t => t.addEventListener('click', () => {
       calSel = calSel === t.dataset.k ? '' : t.dataset.k; el('fCal').value = calSel; pintar();
     }));
@@ -449,7 +519,7 @@
       a.className = 'alerta warn'; a.style.display = 'flex';
       el('alertaTexto').textContent = `Hay ${nf(lin)} líneas simultáneas en ejecución: cerca del tope de ${nf(lim)}.`;
     } else a.style.display = 'none';
-    el('avisoCal').textContent = D.aviso_calificacion || '';
+    el('avisoCal').textContent = [D.aviso_listado, D.aviso_calificacion].filter(Boolean).join(' · ');
   }
 
   /* ---------- tabla ---------- */
@@ -530,7 +600,10 @@
     leyendoResumen = true;
     let cambio = false;
     try {
-      for (const c of filtradas().filter(c => c.estado === 'En ejecución')) {
+      // Mantenimiento primero (en «Todas» también): EstaQ da uno a la vez.
+      const enEjecucion = filtradas().filter(c => c.estado === 'En ejecución')
+        .sort((a, b) => (a.operacion === OP_PRIORIDAD ? 0 : 1) - (b.operacion === OP_PRIORIDAD ? 0 : 1));
+      for (const c of enEjecucion) {
         const z = RZ[c.id];
         if (z && Date.now() - z.leido < 110000) continue;
         try {
@@ -573,7 +646,11 @@
         `Clientes con "Cliente contactado" que se le cuentan a esta campaña: ${nf(r.contactos)} primer contacto del mes + ${nf(r.recontactos)} recontactos`),
       chip(r.nuevos, ' nuevo localizado', ' nuevos localizados', '#b54708', 'Clientes contactados por primera vez (como Performance › Diario)'),
       chipPositivos(),
-      chip(r.acuerdos, ' acuerdo', ' acuerdos', '#175cd3', `Acuerdos del comité (cuota 1: ${moneyM(r.valor_acuerdos)}) cuyo último contacto del marcador en los 7 días antes fue esta campaña`),
+      // Con acuerdos: su valor (cuota 1) en el chip y clic para ver cada acuerdo con su valor.
+      r.acuerdos
+        ? `<span class="clic" style="--c:#175cd3" data-acuerdos="${esc(c.id)}" role="button" tabindex="0"
+            title="Acuerdos del comité cuyo último contacto del marcador en los 7 días antes fue esta campaña. Clic para ver cada acuerdo con su valor (cuota 1)"><b class="num">${nf(r.acuerdos)}</b>${r.acuerdos === 1 ? ' acuerdo' : ' acuerdos'}<small class="num">${moneyM(r.valor_acuerdos)}</small> <i class="fas fa-up-right-from-square" style="font-size:10px"></i></span>`
+        : chip(0, ' acuerdo', ' acuerdos', '#175cd3', 'Acuerdos del comité cuyo último contacto del marcador en los 7 días antes fue esta campaña'),
       chip(r.recaudo, ' recaudo', ' recaudo', '#4a3aa7', `Pagos de clientes cuyo último contacto del marcador en los 30 días antes fue esta campaña (${nf(r.clientes_recaudo)} clientes con su primer pago del mes)`, moneyM),
     ].join('');
     const resultados = res ? `<div class="res">${res}</div>` : '';
@@ -622,6 +699,7 @@
 
   function pintar() {
     pintarKpis(); pintarOps();
+    if (R && !el('negocio').hidden) pintarNegocio(R, R.desde);   // las tarjetas siguen a los filtros
     const normal = (a, b) => (ORDEN_OP.indexOf(a.operacion) - ORDEN_OP.indexOf(b.operacion))
       || ((a.estado === 'En ejecución' ? 0 : 1) - (b.estado === 'En ejecución' ? 0 : 1))
       || (CAL[calDe(a)].orden - CAL[calDe(b)].orden) || ((b.lineas || 0) - (a.lineas || 0));
@@ -647,6 +725,12 @@
       const c = D.campanas.find(x => x.id === tr.dataset.id);
       tr.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => ejecutar(c, b.dataset.a, tr)));
     });
+    lista.querySelectorAll('[data-acuerdos]').forEach(s => {
+      const c = D.campanas.find(x => x.id === s.dataset.acuerdos);
+      const abrir = () => verAcuerdos([c.id], c.nombre, `#${c.id} · acuerdos ${periodoR()}`);
+      s.addEventListener('click', abrir);
+      s.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrir(); } });
+    });
   }
 
   // Qué día(s) se están viendo, al lado de los filtros: lo que dicen las fechas y lo que muestra
@@ -658,31 +742,66 @@
   }
   let pedido = 0;   // solo se pinta la respuesta de la última búsqueda (EstaQ tarda; una vieja puede llegar después)
   let enVuelo = 0;  // búsquedas sin respuesta: mientras haya una, el refresco de cada minuto no pide otra
+  let pintado = 0;  // búsqueda cuya respuesta nueva ya se pintó (la guardada no la pisa)
+  let guardadaDe = 0;   // búsqueda que está mostrando la copia guardada mientras llega la nueva
+  // El día que calificará el servidor (_ivr_dia_estaq): el último del filtro si ya pasó; si no, hoy.
+  // Con él, resultados y agentes se piden a la vez que el listado de EstaQ, sin esperarlo.
+  function diaDe(f) {
+    const hoy = iso(new Date()), fecha = f.hasta || f.desde;
+    const dia = fecha && fecha < hoy ? fecha : hoy;
+    return { dia, es_hoy: dia === hoy };
+  }
+  // Pinta una respuesta del listado (la guardada o la nueva) con lo que ya haya llegado de resultados.
+  function mostrar(data, filtros, guardada) {
+    D = data; filtrosUsados = filtros;
+    R = diaFuturo() ? null : (RX[periodoDe(filtros, D.dia)] || null);
+    if (diaFuturo()) el('negocio').hidden = true;
+    const m = el('mostrando');
+    m.className = guardada ? 'mostrando cargando' : 'mostrando';
+    m.innerHTML = guardada
+      ? `<i class="fas fa-spinner fa-spin"></i>Mostrando <b>${esc(textoFiltros(filtros))}</b> de las ${esc(data.hora || '')} · actualizando en EstaQ…`
+      : `<i class="fas fa-eye"></i>Mostrando <b>${esc(textoFiltros(filtros))}</b>`;
+    llenarSelects(); pintar();
+    if (!R && !diaFuturo()) pintarNegocio(null, periodoDe(filtros, D.dia).split('|')[0]);   // «Calculando…»
+  }
   async function cargar(silencioso) {
     if (ocupado) return;
     const filtros = { desde: el('desde').value, hasta: el('hasta').value, estado: el('estado').value };
     const mio = ++pedido, m = el('mostrando');
+    const previsto = diaDe(filtros);
+    leerResultados(filtros, previsto.dia);
+    leerRitmo(previsto.dia, previsto.es_hoy);
     if (!silencioso) {
       lista.innerHTML = `<div class="vacio"><i class="fas fa-spinner fa-spin"></i>Leyendo en EstaQ las campañas de ${esc(textoFiltros(filtros))} y su calificación…</div>`;
       m.className = 'mostrando cargando';
       m.innerHTML = `<i class="fas fa-spinner fa-spin"></i>Buscando ${esc(textoFiltros(filtros))}…`;
+      // Lo último que este Omnic leyó con esos filtros (≤ 10 min) se pinta ya, mientras llega lo nuevo.
+      fetch('/api/ivr/estaq/campanas?' + new URLSearchParams({ ...filtros, guardado: 1 })).then(leerJson).then(g => {
+        if (g && g.success && g.guardado && mio === pedido && !ocupado && pintado !== mio) {
+          guardadaDe = mio; mostrar(g.guardado, filtros, true); leerResumenes();
+        }
+      }).catch(() => { /* sin copia guardada: se espera la nueva */ });
     }
     enVuelo++;
     try {
       const data = await leerJson(await fetch('/api/ivr/estaq/campanas?' + new URLSearchParams(filtros)));
       if (!data.success) throw new Error(data.message || 'No se pudo leer el listado de EstaQ');
       if (ocupado || mio !== pedido) return;
-      D = data; filtrosUsados = filtros;
-      m.className = 'mostrando';
-      m.innerHTML = `<i class="fas fa-eye"></i>Mostrando <b>${esc(textoFiltros(filtros))}</b>`;
-      llenarSelects(); pintar();
-      leerRitmo();
-      leerResultados();
+      pintado = mio;
+      mostrar(data, filtros, false);
+      // Si el servidor calificó otro día que el previsto, se piden los de ese día.
+      leerResultados(filtros, D.dia);
+      leerRitmo(D.dia, D.es_hoy !== false);
       leerResumenes();
     } catch (err) {
       if (mio !== pedido) return;
       if (silencioso) { showToast(err.message, 'danger'); return; }
       m.className = 'mostrando';
+      if (guardadaDe === mio) {   // se queda lo guardado, diciendo de qué hora es
+        showToast(err.message, 'danger');
+        m.innerHTML = `<i class="fas fa-triangle-exclamation"></i>No se pudo actualizar: se ven los datos de las ${esc(D.hora || '')}`;
+        return;
+      }
       m.innerHTML = `<i class="fas fa-triangle-exclamation"></i>No se pudo buscar ${esc(textoFiltros(filtros))}`;
       lista.innerHTML = `<div class="vacio"><i class="fas fa-plug-circle-xmark"></i>${esc(err.message)}</div>`;
     } finally {
@@ -696,62 +815,173 @@
     return r && (r.por_campana || []).find(x => String(x.campana_id) === String(c.id) && x.agentes);
   }
   let ritmoLeido = 0, ritmoDia = '';
-  async function leerRitmo() {
-    // El servidor lo guarda 3 min; si cambia el día del filtro se lee ya.
-    if (ritmoDia === D.dia && Date.now() - ritmoLeido < 170000) return;
-    ritmoLeido = Date.now(); ritmoDia = D.dia;
-    const r = await ritmoMarcador.cargar(D.es_hoy === false ? { dia: D.dia } : {});
-    if (r && (r.por_campana || []).length) pintar();
+  async function leerRitmo(dia, esHoy) {
+    // El servidor lo guarda 3 min; si cambia el día del filtro se lee ya. Se pide junto con el
+    // listado de EstaQ: si llega antes, la tabla lo toma cuando se pinte.
+    if (ritmoDia === dia && Date.now() - ritmoLeido < 170000) return;
+    ritmoLeido = Date.now(); ritmoDia = dia;
+    const r = await ritmoMarcador.cargar(esHoy ? {} : { dia });
+    if (r && (r.por_campana || []).length && D.dia === dia) pintar();
   }
 
   /* ---------- resultado de negocio del marcador (el mismo del Tablero) ---------- */
   // Periodo: el del filtro hasta el día calificado (sin fechas, hoy). Lo que no ha pasado no tiene resultados.
+  // Se pide a la vez que el listado de EstaQ (con el día previsto, diaDe) y otra vez con el día que
+  // calificó el servidor (si es el mismo, no hace nada). Lo que llega se guarda en RX por periodo y
+  // solo se pinta si es el periodo de la lista que se ve: unas cifras de otro día nunca quedan en las filas.
   let resultadosClave = '', resultadosLeidos = 0;
-  async function leerResultados() {
-    const desde = filtrosUsados.desde && filtrosUsados.desde <= D.dia ? filtrosUsados.desde : D.dia;
-    const clave = `${desde}|${D.dia}`;
-    if (diaFuturo()) { R = null; el('negocio').hidden = true; return; }
+  const esDeLaLista = clave => !!D.dia && periodoDe(filtrosUsados, D.dia) === clave;
+  async function leerResultados(f, dia) {
+    if (f.desde && f.desde > dia) return;   // un día que no ha llegado no tiene resultados
+    const clave = periodoDe(f, dia), desde = clave.split('|')[0];
     if (clave === resultadosClave && Date.now() - resultadosLeidos < 170000) return;   // el servidor lo guarda 5 min
-    // Otro periodo: las cifras del anterior no pueden quedarse en las filas mientras llega el nuevo.
-    if (R && (R.desde !== desde || R.hasta !== D.dia)) { R = null; pintar(); }
     resultadosClave = clave; resultadosLeidos = Date.now();
-    if (!R) pintarNegocio(null, desde);
     try {
-      const data = await leerJson(await fetch('/api/ivr/resultados?' + new URLSearchParams({ desde, hasta: D.dia })));
+      const data = await leerJson(await fetch('/api/ivr/resultados?' + new URLSearchParams({ desde, hasta: dia })));
       if (!data.success) throw new Error(data.message || 'No se pudo leer el resultado del marcador');
+      RX[clave] = data;
       if (clave !== resultadosClave) return;   // llegó tarde: ya se pidió otro periodo
-      R = data; estadoR = { error: '' };
-      pintarNegocio(R, desde);
-      pintar();
+      estadoR = { error: '' };
+      if (esDeLaLista(clave)) { R = data; pintarNegocio(R, desde); pintar(); }
     } catch (err) {
       if (clave !== resultadosClave) return;
       resultadosClave = '';   // el refresco de cada minuto lo vuelve a pedir
       estadoR = { error: err.message };
-      el('negocioNota').textContent = err.message;
-      if (!R) pintar();
+      if (esDeLaLista(clave)) { el('negocioNota').textContent = err.message; if (!R) pintar(); }
     }
+  }
+
+  // El periodo del resultado de negocio en palabras (el de las tarjetas y la ventana de acuerdos).
+  function periodoR() {
+    const desde = R && R.desde ? R.desde : D.dia;
+    return desde === D.dia ? (D.es_hoy === false ? `del ${fechaCorta(D.dia)}` : 'de hoy') : `del ${fechaCorta(desde)} al ${fechaCorta(D.dia)}`;
+  }
+  const CAMPOS_EMPRESA = ['contactos', 'nuevos', 'acuerdos', 'valor_acuerdos', 'clientes_recaudo', 'recaudo'];
+  // Con filtros (pestaña de operación, tipo, creador, búsqueda o calificación): la suma de las campañas
+  // de la lista contra el total de la empresa de esa operación (empresa.por_operacion, por el operador
+  // de cada cliente). Sin pestaña de operación, contra el total de la empresa. null = sin filtros.
+  function negocioFiltrado(r) {
+    const filtro = descFiltro(false);
+    if (!r || !filtro) return null;
+    const campanas = filtradas(), m = { ...CERO_NEGOCIO };
+    campanas.forEach(c => { const x = (r.por_campana || {})[c.id]; if (x) Object.keys(m).forEach(k => { m[k] += x[k] || 0; }); });
+    const eOp = opSel ? ((r.empresa || {}).por_operacion || {})[opSel] : null;
+    const e = eOp || r.empresa || {}, p = {};
+    CAMPOS_EMPRESA.forEach(k => { p[k] = e[k] ? Math.round(1000 * m[k] / e[k]) / 10 : null; });
+    return { m, e, p, filtro, campanas, deOp: eOp ? nombreOp(opSel) : '' };
   }
 
   // Cuatro tarjetas como el Inicio: lo del marcador, su parte del total de la empresa y el total.
   function pintarNegocio(r, desde) {
     el('negocio').hidden = false;
     const periodo = desde === D.dia ? (D.es_hoy === false ? `del ${fechaCorta(D.dia)}` : 'de hoy') : `del ${fechaCorta(desde)} al ${fechaCorta(D.dia)}`;
-    el('negocioTitulo').textContent = `Resultado del marcador ${periodo}`;
-    el('negocioNota').textContent = r ? 'Contra el total de la empresa con las fuentes del Inicio (con "Este mes" da lo mismo). Las llamadas llegan ~30 min tarde.'
-      : 'Calculando…';
-    const m = (r && r.marcador) || {}, e = (r && r.empresa) || {}, p = (r && r.parte) || {};
-    const tarjeta = (k, titulo, valor, parte, pie) => `<div class="neg ${r ? '' : 'cargando'}" style="--k:var(--k-${k})">
+    const f = negocioFiltrado(r);
+    el('negocioTitulo').innerHTML = `Resultado del marcador ${esc(periodo)}` + (f
+      ? ` · <span class="filtro">${esc(f.filtro)} (${nf(f.campanas.length)} ${f.campanas.length === 1 ? 'campaña' : 'campañas'} de la lista)</span>` : '');
+    el('negocioNota').textContent = !r ? 'Calculando…' : f
+      ? `Solo las campañas de la lista, contra el total de la empresa${f.deOp ? ' en ' + f.deOp : ''} con las fuentes del Inicio. Las llamadas llegan ~30 min tarde.`
+      : 'Contra el total de la empresa con las fuentes del Inicio (con "Este mes" da lo mismo). Las llamadas llegan ~30 min tarde.';
+    const m = f ? f.m : (r && r.marcador) || {}, e = f ? f.e : (r && r.empresa) || {}, p = f ? f.p : (r && r.parte) || {};
+    const tarjeta = (k, titulo, valor, parte, pie, ver) => `<div class="neg ${r ? '' : 'cargando'} ${ver ? 'clic' : ''}" style="--k:var(--k-${k})"
+        ${ver ? 'data-ver-acuerdos role="button" tabindex="0" title="Clic para ver cada acuerdo con su valor"' : ''}>
       <span class="lbl">${titulo}</span><span class="val num">${r ? valor : '…'}</span>
-      <div class="riel"><div style="width:${Math.min(100, parte || 0)}%"></div></div><span class="pie">${r ? pie : '&nbsp;'}</span></div>`;
-    const deEmpresa = (c, fmt) => p[c] == null ? 'la empresa no tiene en el periodo' : `${nf(p[c], 1)} % de ${(fmt || nf)(e[c])} de la empresa`;
+      <div class="riel"><div style="width:${Math.min(100, parte || 0)}%"></div></div><span class="pie">${r ? pie : '&nbsp;'}</span>
+      ${ver ? '<span class="ver"><i class="fas fa-list"></i> Ver cada acuerdo con su valor</span>' : ''}</div>`;
+    const deQuien = f && f.deOp ? f.deOp : 'la empresa';
+    const deEmpresa = (c, fmt) => p[c] == null ? `${deQuien} no tiene en el periodo` : `${nf(p[c], 1)} % de ${(fmt || nf)(e[c])} de ${deQuien}`;
     el('negocioTarjetas').innerHTML =
       tarjeta('contacto', 'Contacto del mes', nf(m.contactos), p.contactos,
         `${deEmpresa('contactos')} · ${nf((m.contactos || 0) + (m.recontactos || 0))} clientes contactados con recontactos`)
       + tarjeta('localizados', 'Nuevos localizados', nf(m.nuevos), p.nuevos, deEmpresa('nuevos'))
       + tarjeta('venta', 'Acuerdos', `${nf(m.acuerdos)} <small>${moneyM(m.valor_acuerdos)}</small>`, p.acuerdos,
-        `${deEmpresa('acuerdos')} · cuota 1: ${nf(p.valor_acuerdos, 1)} % de ${moneyM(e.valor_acuerdos)}`)
+        `${deEmpresa('acuerdos')} · cuota 1: ${p.valor_acuerdos == null ? '–' : nf(p.valor_acuerdos, 1) + ' %'} de ${moneyM(e.valor_acuerdos)}`,
+        !!(r && m.acuerdos))
       + tarjeta('recaudo', 'Recaudo', moneyM(m.recaudo), p.recaudo,
-        `${deEmpresa('recaudo', moneyM)} · ${nf(m.clientes_recaudo)} clientes con recaudo (${nf(p.clientes_recaudo, 1)} %)`);
+        `${deEmpresa('recaudo', moneyM)} · ${nf(m.clientes_recaudo)} clientes con recaudo (${p.clientes_recaudo == null ? '–' : nf(p.clientes_recaudo, 1) + ' %'})`);
+    const t = el('negocioTarjetas').querySelector('[data-ver-acuerdos]');
+    if (t) {
+      // Sin filtros: todas las campañas con resultados (lo mismo que suma la tarjeta).
+      const abrir = () => verAcuerdos(f ? f.campanas.map(c => c.id) : Object.keys(r.por_campana || {}),
+        f ? `Acuerdos · ${f.filtro}` : 'Acuerdos del marcador', `Cada acuerdo con su valor (cuota 1) ${periodo}`);
+      t.addEventListener('click', abrir);
+      t.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); abrir(); } });
+    }
+  }
+
+  /* ---------- ventana: cada acuerdo con su valor ---------- */
+  // Los acuerdos salen de /api/ivr/resultados (por_campana[id].lista_acuerdos): los mismos que cuenta
+  // el chip y la tarjeta (reglas del comité, valor = cuota 1, a la campaña del último contacto del
+  // marcador de los 7 días antes). bcrodriguez 23/11/2026: «los acuerdos que se ven, que me muestre cada valor».
+  let modalAcu = null;
+  function crearVentanaAcuerdos() {
+    modalAcu = document.createElement('div');
+    modalAcu.className = 'modal-overlay tipc-modal acu-modal';
+    modalAcu.setAttribute('role', 'dialog');
+    modalAcu.setAttribute('aria-modal', 'true');
+    modalAcu.setAttribute('aria-labelledby', 'acuTitulo');
+    modalAcu.innerHTML = `<div class="modal-box"><div class="modal-header"><div><h3 id="acuTitulo"></h3><div class="tipc-sub" id="acuSub"></div></div>
+      <button type="button" class="modal-close" aria-label="Cerrar">&times;</button></div><div class="modal-body" id="acuCuerpo"></div></div>`;
+    document.body.appendChild(modalAcu);
+    const cerrar = () => { modalAcu.classList.remove('active'); document.body.style.overflow = ''; };
+    modalAcu.querySelector('.modal-close').addEventListener('click', cerrar);
+    modalAcu.addEventListener('click', e => { if (e.target === modalAcu) cerrar(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && modalAcu.classList.contains('active')) cerrar(); });
+  }
+  function verAcuerdos(ids, titulo, sub) {
+    if (!R) return;
+    const nombreDe = id => ((R.por_campana || {})[id] || {}).nombre || (D.campanas.find(c => c.id === id) || {}).nombre || '';
+    const filas = [];
+    let esperados = 0;
+    ids.forEach(id => {
+      const x = (R.por_campana || {})[id];
+      if (!x) return;
+      esperados += x.acuerdos || 0;
+      (x.lista_acuerdos || []).forEach(a => filas.push({ ...a, campana_id: id, campana: nombreDe(id) }));
+    });
+    filas.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || ((b.valor || 0) - (a.valor || 0)));
+    const varias = new Set(filas.map(a => a.campana_id)).size > 1 || ids.length > 1;
+    if (!modalAcu) crearVentanaAcuerdos();
+    el('acuTitulo').textContent = titulo;
+    el('acuSub').textContent = sub;
+    const cuerpo = el('acuCuerpo');
+    const peso = v => '$' + nf(v || 0);
+    if (!filas.length) {
+      cuerpo.innerHTML = `<div class="tipc"><div class="tipc-vacio">${esperados
+        ? 'Este Omnic todavía no trae el detalle de cada acuerdo: hay que reiniciarlo para que lo muestre.'
+        : 'No hay acuerdos en estas campañas en el periodo.'}</div></div>`;
+    } else {
+      const total = filas.reduce((s, a) => s + (a.valor || 0), 0);
+      const mayor = Math.max(...filas.map(a => a.valor || 0));
+      const clientes = new Set(filas.map(a => a.cliente)).size;
+      cuerpo.innerHTML = `<div class="tipc">
+        <div class="tipc-tarjetas">
+          <div class="tipc-t"><span class="l">Acuerdos</span><span class="v num">${nf(filas.length)}</span><span class="p">${nf(clientes)} clientes</span></div>
+          <div class="tipc-t"><span class="l">Valor (cuota 1)</span><span class="v num">${moneyM(total)}</span><span class="p">${peso(total)}</span></div>
+          <div class="tipc-t"><span class="l">Promedio por acuerdo</span><span class="v num">${moneyM(total / filas.length)}</span><span class="p">el mayor: ${peso(mayor)}</span></div>
+        </div>
+        <input type="search" class="buscar-acu" placeholder="Buscar cliente, operador${varias ? ' o campaña' : ''}" aria-label="Buscar en los acuerdos">
+        <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cliente (Contacto__c)</th><th>Operador</th>
+          ${varias ? '<th>Campaña</th>' : ''}<th class="n">Valor cuota 1</th></tr></thead><tbody></tbody>
+          <tfoot><tr><td>Total</td><td class="cnt"></td><td></td>${varias ? '<td></td>' : ''}<td class="n num tot"></td></tr></tfoot></table></div>
+        <p class="tipc-ayuda">Acuerdos del comité (las mismas reglas del Inicio; valor = cuota 1) que se le cuentan a la campaña del
+        último contacto del marcador en los 7 días antes del acuerdo. El operador es el de hoy en la intradía.</p></div>`;
+      const tbody = cuerpo.querySelector('tbody'), q = cuerpo.querySelector('.buscar-acu');
+      const pintarFilas = () => {
+        const palabras = normaliza(q.value).split(/\s+/).filter(Boolean);
+        const ver = filas.filter(a => !palabras.length || palabras.every(p => normaliza(`${a.cliente} ${a.operador} ${a.campana} ${a.campana_id}`).includes(p)));
+        tbody.innerHTML = ver.length ? ver.map(a => `<tr><td class="num">${esc(fechaCorta(a.fecha))}</td><td class="cli">${esc(a.cliente)}</td>
+          <td class="est">${esc(a.operador || '–')}</td>${varias ? `<td class="est">#${esc(a.campana_id)} ${esc(a.campana)}</td>` : ''}
+          <td class="n num">${peso(a.valor)}</td></tr>`).join('')
+          : `<tr><td colspan="${varias ? 5 : 4}" class="est">Ningún acuerdo con esa búsqueda.</td></tr>`;
+        cuerpo.querySelector('.cnt').textContent = `${nf(ver.length)} ${ver.length === 1 ? 'acuerdo' : 'acuerdos'}`;
+        cuerpo.querySelector('.tot').textContent = peso(ver.reduce((s, a) => s + (a.valor || 0), 0));
+      };
+      q.addEventListener('input', pintarFilas);
+      pintarFilas();
+    }
+    modalAcu.classList.add('active');
+    modalAcu.querySelector('.modal-box').scrollTop = 0;
+    document.body.style.overflow = 'hidden';
   }
 
   /* ---------- acciones ---------- */
@@ -854,6 +1084,7 @@
   el('fCal').addEventListener('change', e => { calSel = e.target.value; pintar(); });
   el('texto').addEventListener('input', pintar);
   marcarPreset();
+  if (opSel && !ORDEN_OP.includes(opSel)) opSel = OP_PRIORIDAD;   // pestaña guardada que ya no existe
   cargar(false);
   // Un día pasado no cambia: solo hoy se relee EstaQ cada minuto.
   setInterval(() => { if (!document.hidden && !diaPasado() && !enVuelo) cargar(true); }, 60000);
