@@ -309,7 +309,10 @@ app.config["JSON_SORT_KEYS"] = False
 app.config["SECRET_KEY"] = _clave_sesiones()
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
+# Sin tiempo de sesión en la práctica (bcrodriguez 23/11/2026: «me toca estar iniciando sesión»):
+# la cookie se renueva en cada petición, así que solo se cierra con Salir, un año sin entrar, un
+# cambio de secret_key o si el usuario queda inactivo.
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
 app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
 app.config["DOWNLOAD_FOLDER"] = str(DOWNLOAD_FOLDER)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
