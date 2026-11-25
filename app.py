@@ -1577,30 +1577,43 @@ def sms_send():
 # SMS › Enviar deja elegir por dónde sale: COCOM (Infobip, arriba) o Raptor (services/raptor_sms.py).
 # Raptor envía en segundo plano (máx. 8.000 SMS cada 5 min); la página consulta el avance.
 
+def _sms_raptor_datos(plantilla, allow_resend):
+    return {"Plataforma": "Raptor (API)", "Plantilla": " ".join(str(plantilla or "").split())[:500],
+            "Reenvío": "sí (confirmó reenviar a quienes ya recibieron hoy)" if allow_resend else None}
+
+
+def _sms_raptor_registrar_final(t, *, rows, plantilla, campaign, usuario, origen, datos, reloj, origen_log,
+                                programacion=None):
+    """Al terminar un envío por Raptor (en segundo plano): logs/envios, resumen SMS y log del tablero."""
+    estado_log = {"terminado": "ENVIADO" if not t["fallidos"] else ("PARCIAL" if t["enviados"] else "ERROR"),
+                  "detenido": "PARCIAL", "error": "ERROR"}.get(t["estado"], "ERROR")
+    reg = t.get("registro") or {}
+    registro_logs.registrar_envio(
+        "SMS", estado_log,
+        clientes={"filas": len(rows or []), "preparados": t["total"] - t["control"],
+                  "enviados": t["enviados"], "fallidos": t["fallidos"], "inciertos": t["inciertos"]},
+        datos={**datos, "Raptor": f"trabajo {t['id']} · {t['estado']} · {reg.get('envios', 0)} en "
+                                  f"Omnic_SMS_Raptor_Envios, {reg.get('smslog', 0)} en SmsLog"},
+        error="; ".join((t.get("errores_ejemplo") or []) + (reg.get("errores") or []) +
+                        ([t["error"]] if t.get("error") else []))[:900] or None,
+        duracion=reloj.segundos(), origen=origen_log, usuario=usuario, campana=campaign or "",
+        consulta=origen or "", **({"programacion": programacion} if programacion else {}))
+    registrar_resumen_sms(campaign, usuario, origen, plantilla, t["total"] - t["control"], t["enviados"],
+                          t["fallidos"], "exitoso" if t["estado"] == "terminado" and not t["fallidos"] else "parcial")
+    log_task(f"📨 Raptor: '{campaign}' {t['estado']} · {t['enviados']} enviados, {t['fallidos']} fallidos, "
+             f"{t['inciertos']} inciertos")
+
+
 def _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend):
     import services.raptor_sms as raptor_sms
     reloj = registro_logs.Cronometro()
     comun = dict(usuario=usuario, campana=campaign or "", consulta=origen or "")
-    datos = {"Plataforma": "Raptor (API)", "Plantilla": " ".join(str(plantilla or "").split())[:500],
-             "Reenvío": "sí (confirmó reenviar a quienes ya recibieron hoy)" if allow_resend else None}
+    datos = _sms_raptor_datos(plantilla, allow_resend)
 
     def al_terminar(t):
-        estado_log = {"terminado": "ENVIADO" if not t["fallidos"] else ("PARCIAL" if t["enviados"] else "ERROR"),
-                      "detenido": "PARCIAL", "error": "ERROR"}.get(t["estado"], "ERROR")
-        reg = t.get("registro") or {}
-        registro_logs.registrar_envio(
-            "SMS", estado_log,
-            clientes={"filas": len(rows or []), "preparados": t["total"] - t["control"],
-                      "enviados": t["enviados"], "fallidos": t["fallidos"], "inciertos": t["inciertos"]},
-            datos={**datos, "Raptor": f"trabajo {t['id']} · {t['estado']} · {reg.get('envios', 0)} en "
-                                      f"Omnic_SMS_Raptor_Envios, {reg.get('smslog', 0)} en SmsLog"},
-            error="; ".join((t.get("errores_ejemplo") or []) + (reg.get("errores") or []) +
-                            ([t["error"]] if t.get("error") else []))[:900] or None,
-            duracion=reloj.segundos(), origen="desde la pantalla, terminó en segundo plano", **comun)
-        registrar_resumen_sms(campaign, usuario, origen, plantilla, t["total"] - t["control"], t["enviados"],
-                              t["fallidos"], "exitoso" if t["estado"] == "terminado" and not t["fallidos"] else "parcial")
-        log_task(f"📨 Raptor: '{campaign}' {t['estado']} · {t['enviados']} enviados, {t['fallidos']} fallidos, "
-                 f"{t['inciertos']} inciertos")
+        _sms_raptor_registrar_final(t, rows=rows, plantilla=plantilla, campaign=campaign, usuario=usuario,
+                                    origen=origen, datos=datos, reloj=reloj,
+                                    origen_log="desde la pantalla, terminó en segundo plano")
 
     try:
         r = raptor_sms.iniciar_envio(rows, plantilla, client=bq_client, config_general=(CONFIG or load_config()),
@@ -1962,6 +1975,12 @@ def execute_sms_schedule(schedule_id: str, reenvio=None):
                     from services.sms_excel import aplicar_link_whatsapp
                     aplicar_link_whatsapp(filas, prog.link_whatsapp)
 
+            if (prog.proveedor or 'cocom') == 'raptor':
+                # Igual que COCOM: lo que lanza excepción pasa antes de llamar a Raptor (se reintenta
+                # con las mismas reglas); el envío sigue en segundo plano y termina en al_terminar.
+                _sms_programado_raptor(prog, filas, tipo, config)
+                return
+
             # Todo lo que lanza una excepción pasa antes de llamar a Infobip
             # (consulta, lista negra, base vacía): reintentar no repite SMS.
             resultado = _enviar_sms_con_log(
@@ -2022,6 +2041,69 @@ def execute_sms_schedule(schedule_id: str, reenvio=None):
                 log_activity(f"⚠️ SMS programado #{prog.id} '{prog.campana}' falló: {mensaje} ({siguiente})", "WARNING")
             except Exception:
                 logger_sms.exception(f"No se pudo guardar el error de la programación SMS #{prog.id}")
+
+
+def _sms_programado_raptor(prog, filas, tipo, config):
+    """
+    Programación SMS por Raptor (una vez o todos los días; cada N minutos sigue solo COCOM).
+    Corre con las mismas reglas que COCOM (horario de contacto, intentos del día, un solo PC):
+    execute_sms_schedule ya las revisó. Valida y prepara aquí (un error sale como excepción y
+    se reintenta como en COCOM, sin haber enviado nada) y envía en segundo plano
+    (services/raptor_sms.py, máx. 8.000 cada 5 min). Mientras envía queda 'enviando' (el revisor
+    de la recurrente la salta); al terminar: la simple 'enviado' (o 'fallido' si no salió
+    ninguno) y la recurrente vuelve a 'pendiente' con fecha_ejecucion de hoy (no repite hoy).
+    Un fallo a mitad del envío NO se reintenta: repetiría SMS.
+    """
+    import services.raptor_sms as raptor_sms
+    from database import ProgramacionSms
+    prog_id, campana, usuario = prog.id, prog.campana or "", prog.usuario or "sistema"
+    plantilla, consulta = prog.plantilla, prog.consulta_sql
+    reloj = registro_logs.Cronometro()
+    datos = _sms_raptor_datos(plantilla, bool(prog.confirmar_reenvio))
+
+    def al_terminar(t):
+        _sms_raptor_registrar_final(t, rows=filas, plantilla=plantilla, campaign=campana, usuario=usuario,
+                                    origen=consulta, datos=datos, reloj=reloj,
+                                    origen_log=f"programación automática #{prog_id}", programacion=prog_id)
+        with app.app_context():
+            p = db.session.get(ProgramacionSms, prog_id)
+            if not p or p.estado != 'enviando':  # cancelada mientras enviaba
+                return
+            ok = t["estado"] == "terminado" and not t["fallidos"] and not t["inciertos"]
+            p.fecha_ejecucion = datetime.utcnow()
+            p.total_destinatarios = t["total"] - t["control"]
+            p.ultimo_error = None if ok else (
+                f"Raptor {t['estado']}: {t['enviados']} enviados, {t['fallidos']} fallidos, "
+                f"{t['inciertos']} inciertos" + (f" ({t['error']})" if t.get("error") else ""))[:1000]
+            p.estado = ('enviado' if t["enviados"] else 'fallido') if tipo == 'simple' else 'pendiente'
+            p.fecha_actualizacion = datetime.utcnow()
+            db.session.commit()
+            logger_sms.info(f"✅ SMS {tipo.capitalize()} por Raptor #{prog_id}: {t['estado']}, "
+                            f"{t['enviados']} enviados, {t['fallidos']} fallidos, {t['inciertos']} inciertos")
+            if not ok:
+                log_activity(f"⚠️ SMS programado #{prog_id} '{campana}' (Raptor): {p.ultimo_error}", "WARNING")
+
+    # 'enviando' antes de lanzar el hilo: un envío corto podría terminar antes del commit.
+    prog.estado = 'enviando'
+    db.session.commit()
+    try:
+        r = raptor_sms.iniciar_envio(filas, plantilla, client=bq_client, config_general=config,
+                                     campaign=campana, usuario=usuario, query_sql=consulta,
+                                     allow_resend=bool(prog.confirmar_reenvio), al_terminar=al_terminar)
+    except Exception as exc:
+        from services.sms_service import SinDestinatariosSms
+        if isinstance(exc, SinDestinatariosSms):
+            datos["Motivo"] = str(exc)
+        registro_logs.registrar_envio("SMS", "SIN CLIENTES" if isinstance(exc, SinDestinatariosSms) else "ERROR",
+                                      clientes={"filas": len(filas or [])}, datos=datos,
+                                      error=None if isinstance(exc, SinDestinatariosSms) else f"{type(exc).__name__}: {exc}",
+                                      duracion=reloj.segundos(), usuario=usuario, campana=campana,
+                                      consulta=consulta or "", programacion=prog_id)
+        exc.envio_registrado = True
+        raise   # execute_sms_schedule la deja reintentable (recurrente) o fallida (simple), como en COCOM
+    logger_sms.info(f"📤 SMS {tipo.capitalize()} por Raptor #{prog_id}: empezó, {r['a_enviar']} SMS "
+                    f"(+{r['control']} de control), trabajo {r['trabajo_id']}")
+    log_task(f"📨 Raptor (programación #{prog_id}): '{campana}' empezó, {r['a_enviar']} SMS")
 
 
 def _sms_ejecutar_vuelta(prog, reenvio=None):
@@ -2215,6 +2297,17 @@ def cargar_programaciones_sms_al_iniciar():
         return
     try:
         with app.app_context():
+            # Raptor envía en segundo plano: si Omnic se reinició a mitad, el resto se perdió.
+            # No se reintenta (repetiría los que ya salieron): la simple queda fallida y la
+            # recurrente sigue el siguiente día (fecha_ejecucion de hoy).
+            for prog in ProgramacionSms.query.filter_by(estado='enviando').all():
+                prog.ultimo_error = ("Omnic se reinició mientras Raptor enviaba: el resto no salió. "
+                                     "Revise en Historial de envíos cuántos salieron.")
+                prog.fecha_ejecucion = datetime.utcnow()
+                prog.estado = 'fallido' if (prog.tipo_programacion or 'simple').lower() == 'simple' else 'pendiente'
+                prog.fecha_actualizacion = datetime.utcnow()
+                db.session.commit()
+                log_activity(f"⚠️ SMS programado #{prog.id} '{prog.campana}' (Raptor): {prog.ultimo_error}", "WARNING")
             pendientes = ProgramacionSms.query.filter_by(estado='pendiente').all()
             logger_sms.info(f"🔁 Re-agendando {len(pendientes)} programaciones SMS pendientes")
             ahora = _sms_now()
@@ -2247,6 +2340,20 @@ scheduler.add_job(cargar_programaciones_sms_al_iniciar, trigger=DateTrigger(
 
 
 # ==================== API SMS - PROGRAMAR ====================
+
+def _sms_proveedor(data):
+    """'cocom' (Infobip, por defecto) o 'raptor'. Otro valor → ValueError."""
+    proveedor = (data.get("proveedor") or "cocom").strip().lower()
+    if proveedor not in ("cocom", "raptor"):
+        raise ValueError(f"Proveedor de SMS no válido: {proveedor}.")
+    return proveedor
+
+
+SMS_RAPTOR_ENVIANDO = ("Raptor todavía está enviando esta programación: espera a que termine "
+                       "(en SMS › Programaciones sale «Enviando (Raptor)»).")
+SMS_RAPTOR_SIN_INTERVALO = ("Cada N minutos por Raptor no está disponible (Raptor envía máx. 8.000 cada 5 min: "
+                            "una vuelta podría arrancar con la anterior enviando). Use una vez o todos los días, "
+                            "o envíe por COCOM.")
 
 @app.route("/api/sms/programar", methods=["POST"])
 def sms_programar_simple():
@@ -2308,6 +2415,7 @@ def sms_programar_simple():
             fecha_programada=run_date.isoformat(),
             hora_inicio=run_date.strftime("%H:%M"),
             filas_excel=filas_excel,
+            proveedor=_sms_proveedor(data),
             # Con Excel el link ya va en las filas; con consulta se aplica al ejecutar.
             link_whatsapp=None if filas_excel else ((data.get("link_whatsapp") or "").strip() or None),
         )
@@ -2384,6 +2492,12 @@ def sms_programar_recurrente():
     intervalo, error_intervalo = leer_formulario(data)
     if error_intervalo:
         return jsonify({"success": False, "message": error_intervalo}), 400
+    try:
+        proveedor = _sms_proveedor(data)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    if intervalo and proveedor == "raptor":
+        return jsonify({"success": False, "message": SMS_RAPTOR_SIN_INTERVALO}), 400
 
     try:
         rows, error_response = _get_sms_rows(query)
@@ -2408,6 +2522,7 @@ def sms_programar_recurrente():
             hora_inicio=hora_inicio,
             fecha_fin=fecha_fin,
             intervalo=intervalo,
+            proveedor=proveedor,
         )
 
         from database import ProgramacionSms
@@ -7636,6 +7751,7 @@ def _sms_programacion_dict(prog):
             'fecha_actualizacion': prog.fecha_actualizacion.isoformat() if prog.fecha_actualizacion else None,
             'ultimo_error': prog.ultimo_error or '',
             'intentos_hoy': prog.intentos_hoy or 0,
+            'proveedor': prog.proveedor or 'cocom',
             **prog.intervalo_dict(),
     }
 
@@ -7646,6 +7762,8 @@ def api_update_programacion(prog_id):
     prog = ProgramacionSms.query.get(prog_id)
     if not prog:
         return jsonify({"success": False, "error": "No encontrada"}), 404
+    if prog.estado == 'enviando':
+        return jsonify({"success": False, "error": SMS_RAPTOR_ENVIANDO}), 409
 
     data = request.get_json() or {}
     logger.info(f"📄 Actualizando programación de SMS con ID {prog_id}")
@@ -7665,6 +7783,15 @@ def api_update_programacion(prog_id):
     for campo in ('hora_fin', 'descanso_inicio', 'descanso_fin'):
         if campo in data:
             setattr(prog, campo, (str(data.get(campo) or '').strip()[:5] or None))
+    if 'proveedor' in data:
+        try:
+            prog.proveedor = _sms_proveedor(data)
+        except ValueError as exc:
+            db.session.rollback()
+            return jsonify({"success": False, "error": str(exc)}), 400
+    if prog.cada_minutos and (prog.proveedor or 'cocom') == 'raptor':
+        db.session.rollback()
+        return jsonify({"success": False, "error": SMS_RAPTOR_SIN_INTERVALO}), 400
     if prog.cada_minutos:
         if (prog.tipo_programacion or 'simple').lower() != 'recurrente':
             db.session.rollback()
@@ -7700,6 +7827,8 @@ def api_delete_programacion(prog_id):
     prog = ProgramacionSms.query.get(prog_id)
     if not prog:
         return jsonify({"success": False, "error": "No encontrada"}), 404
+    if prog.estado == 'enviando':
+        return jsonify({"success": False, "error": SMS_RAPTOR_ENVIANDO}), 409
     if ("sms", str(prog_id)) in _EN_MARCHA:
         return jsonify({"success": False, "error": "Está enviando ahora: espera a que termine."}), 409
     logger.info(f"📄 Eliminando programación de SMS con ID {prog_id}")
@@ -7721,6 +7850,8 @@ def api_cancelar_programacion(prog_id):
     prog = ProgramacionSms.query.get(prog_id)
     if not prog:
         return jsonify({"success": False, "error": "No encontrada"}), 404
+    if prog.estado == 'enviando':
+        return jsonify({"success": False, "error": SMS_RAPTOR_ENVIANDO}), 409
     prog.estado = 'cancelado'
     try:
         db.session.commit()
@@ -7737,6 +7868,8 @@ def api_reejecutar_programacion(prog_id):
     prog = ProgramacionSms.query.get(prog_id)
     if not prog:
         return jsonify({"success": False, "error": "No encontrada"}), 404
+    if prog.estado == 'enviando':
+        return jsonify({"success": False, "error": SMS_RAPTOR_ENVIANDO}), 409
     from wolkvox_programaciones import reiniciar_intentos
     prog.estado = 'pendiente'
     prog.fecha_ejecucion = None
@@ -15160,12 +15293,15 @@ def _pg_sms(ahora):
             "sms", p.id, nombre=p.campana or "", tipo=tipo, cuando=_pg_cuando(p, tipo, p.fecha_programada),
             horario=horario, vigencia=vigencia, hora=p.hora_inicio or "", desde=desde, hasta=hasta, estado=p.estado,
             proxima=proxima, ultima=_pg_fecha(p.fecha_ejecucion, utc=True), total=p.total_destinatarios,
-            destino="SMS · " + " ".join((p.plantilla or "").split())[:120],
+            destino=("SMS por Raptor · " if (p.proveedor or "cocom") == "raptor" else "SMS · ")
+                    + " ".join((p.plantilla or "").split())[:120],
             mensaje=" ".join((p.plantilla or "").split())[:1000],
             consulta=p.consulta_sql or ("Base de Excel (sin consulta)" if p.filas_excel else ""),
             usuario=p.usuario or "", creada=_pg_fecha(p.fecha_creacion, utc=True), ultimo_error=p.ultimo_error or "",
             enlace="/api/sms/ver_programaciones", editar=f"/api/sms/ver_programaciones?editar={p.id}",
-            acciones=acciones, horas_hoy=horas, hoy_motivo=motivo, hechas=hechas))
+            acciones=acciones, horas_hoy=horas, hoy_motivo=motivo, hechas=hechas,
+            # Raptor envía en segundo plano (el job ya terminó): su turno sale «corriendo», no «no corrió».
+            **({"corriendo": True} if p.estado == "enviando" else {})))
     return filas
 
 
@@ -15861,6 +15997,8 @@ def programaciones_general_reenviar(canal, prog_id):
         # El email de aquí siempre es recurrente (el de una vez vive en BigQuery y no se reenvía).
         recurrente = canal == "email" or (prog.tipo_programacion or "simple") == "recurrente"
         por_vueltas = recurrente and tiene_intervalo(prog)
+        if prog.estado == "enviando":   # SMS por Raptor en curso: reenviar repetiría SMS
+            return jsonify({"success": False, "message": SMS_RAPTOR_ENVIANDO}), 409
         if recurrente and prog.estado != "pendiente":
             return jsonify({"success": False, "message": f"Está {prog.estado}: ya no envía."}), 400
         if not por_vueltas:   # diaria o de una vez: como Reintentar (vuelve a permitir los intentos de hoy)
