@@ -407,6 +407,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script src="{{ url_for('static', filename='omnic/graficas.js') }}"></script>
 <script src="{{ url_for('static', filename='omnic/tipificacion-campana.js') }}"></script>
+<script>window.DM_PUEDE_CARGAR = {{ puede_ver('/ivr/campanas') | tojson }};</script>
 {% raw %}
 <script>
 (function () {
@@ -1124,7 +1125,7 @@
       bTip.innerHTML = '<i class="fas fa-list-check"></i> Ver la tipificación de los que pasaron a asesor y todos los resultados';
       // «Cargar en un Predictivo» abre Marcador › Enviar: solo para quien puede cargar.
       bTip.addEventListener('click', () => TipificacionCampana.cargar(tip, { campana: c0.campana_id, desde: d.desde, hasta: d.hasta,
-        puedeCargar: {{ puede_ver('/ivr/campanas') | tojson }} }));
+        puedeCargar: window.DM_PUEDE_CARGAR === true }));
       tip.appendChild(bTip);
       c.appendChild(tip);
       // Horarios e intentos de la campaña
@@ -1844,7 +1845,7 @@
       const tip = h('div', 'dm-tipc');
       c.appendChild(tip);
       TipificacionCampana.cargar(tip, { todas: true, desde: datos.desde, hasta: datos.hasta, tipo: datos.tipo || '',
-        operacion: datos.operacion || '', buscar: datos.buscar || '', puedeCargar: {{ puede_ver('/ivr/campanas') | tojson }} });
+        operacion: datos.operacion || '', buscar: datos.buscar || '', puedeCargar: window.DM_PUEDE_CARGAR === true });
     });
   });
   // Búsqueda: actualiza todo el dashboard al dejar de escribir (o con Enter).
