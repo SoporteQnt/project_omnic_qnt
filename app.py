@@ -2062,26 +2062,41 @@ def _sms_programado_raptor(prog, filas, tipo, config):
     datos = _sms_raptor_datos(plantilla, bool(prog.confirmar_reenvio))
 
     def al_terminar(t):
-        _sms_raptor_registrar_final(t, rows=filas, plantilla=plantilla, campaign=campana, usuario=usuario,
-                                    origen=consulta, datos=datos, reloj=reloj,
-                                    origen_log=f"programación automática #{prog_id}", programacion=prog_id)
+        try:   # el log no puede dejar la programación pegada en 'enviando'
+            _sms_raptor_registrar_final(t, rows=filas, plantilla=plantilla, campaign=campana, usuario=usuario,
+                                        origen=consulta, datos=datos, reloj=reloj,
+                                        origen_log=f"programación automática #{prog_id}", programacion=prog_id)
+        except Exception:
+            logger_sms.exception(f"SMS #{prog_id} (Raptor): no se pudo registrar el final del envío")
+        from wolkvox_programaciones import registrar_fallo, MAX_INTENTOS_POR_DIA
         with app.app_context():
             p = db.session.get(ProgramacionSms, prog_id)
             if not p or p.estado != 'enviando':  # cancelada mientras enviaba
                 return
             ok = t["estado"] == "terminado" and not t["fallidos"] and not t["inciertos"]
-            p.fecha_ejecucion = datetime.utcnow()
-            p.total_destinatarios = t["total"] - t["control"]
-            p.ultimo_error = None if ok else (
+            mensaje = None if ok else (
                 f"Raptor {t['estado']}: {t['enviados']} enviados, {t['fallidos']} fallidos, "
                 f"{t['inciertos']} inciertos" + (f" ({t['error']})" if t.get("error") else ""))[:1000]
-            p.estado = ('enviado' if t["enviados"] else 'fallido') if tipo == 'simple' else 'pendiente'
-            p.fecha_actualizacion = datetime.utcnow()
+            # No salió ninguno (ni enviado ni incierto) y nadie lo detuvo: reintentar no repite SMS,
+            # así que la recurrente sigue las reglas de intentos (10 min, máx. 2 por día), como COCOM.
+            nada_salio = not t["enviados"] and not t["inciertos"] and t["estado"] != "detenido"
+            if tipo == 'recurrente' and nada_salio:
+                registrar_fallo(p, _sms_now(), mensaje)   # 'pendiente', sin fecha_ejecucion de hoy
+                quedan = MAX_INTENTOS_POR_DIA - (p.intentos_hoy or 0)
+                siguiente = "reintenta en 10 min" if quedan > 0 else "vuelve a intentar mañana"
+            else:
+                p.fecha_ejecucion = datetime.utcnow()
+                p.total_destinatarios = t["total"] - t["control"]
+                p.ultimo_error = mensaje
+                p.estado = ('enviado' if t["enviados"] else 'fallido') if tipo == 'simple' else 'pendiente'
+                p.fecha_actualizacion = datetime.utcnow()
+                siguiente = "no se reintenta (repetiría SMS)" if tipo == 'recurrente' else ""
             db.session.commit()
             logger_sms.info(f"✅ SMS {tipo.capitalize()} por Raptor #{prog_id}: {t['estado']}, "
                             f"{t['enviados']} enviados, {t['fallidos']} fallidos, {t['inciertos']} inciertos")
             if not ok:
-                log_activity(f"⚠️ SMS programado #{prog_id} '{campana}' (Raptor): {p.ultimo_error}", "WARNING")
+                log_activity(f"⚠️ SMS programado #{prog_id} '{campana}' (Raptor): {mensaje}"
+                             + (f" ({siguiente})" if siguiente else ""), "WARNING")
 
     # 'enviando' antes de lanzar el hilo: un envío corto podría terminar antes del commit.
     prog.estado = 'enviando'
