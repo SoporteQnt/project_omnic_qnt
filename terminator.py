@@ -165,6 +165,7 @@ c AS (
     i.localizado_historico AS loc, i.Estado_Contacto_Inicio_Mes AS inicio_mes,
     IFNULL(i.Saldo_Capital_cliente, 0) AS saldo, IFNULL(i.Productos_cliente, 0) AS productos,
     IFNULL(i.intensidad_Telefono_1, 0) AS intensidad, i.Fecha_Ultimo_contacto AS fuc,
+    IFNULL(SAFE_CAST(i.Num_Barridos_mes AS INT64), 0) AS barridos,
     UPPER(IFNULL(i.Resultado_Detalle__c_mejor_gestion_mes, '')) AS mejor_det,
     IFNULL(i.Explicacion__c_mejor_gestion_mes, '') AS mejor_expl,
     UPPER(IFNULL(i.Resultado_Detalle__c_ultima_gestion, '')) AS ult_det,
@@ -257,7 +258,7 @@ SELECT cli, operador, grupo, IF(grupo = 'SATELITES', UPPER(TRIM(operador)), grup
     WHEN 'contacto' THEN IF(loc = 'LOCALIZADO', 'localizado', 'perdido')
     WHEN 'localizacion' THEN 'no_localizado'
   END AS sub,
-  positivo, contacto_hoy, vence, ult_fa, saldo, DATE(fuc, '{ci.TZ}') AS f_ult_contacto,
+  positivo, contacto_hoy, vence, ult_fa, saldo, barridos, DATE(fuc, '{ci.TZ}') AS f_ult_contacto,
   -- orden dentro de la campaña (k1 y k2 ascendentes)
   CASE campana
     WHEN 'venta' THEN CASE WHEN inicio_mes IN ('NO_LOCALIZADO', 'PERDIDO') THEN 0
@@ -293,7 +294,7 @@ def leer(client, hoy: date, envio: date) -> pd.DataFrame:
 
 
 CACHE_MIN = 30   # medir / base reusan la lectura de los últimos 30 min; subir siempre lee de nuevo
-VERSION_CACHE = 2   # súbela cuando cambien las columnas de sql_clientes
+VERSION_CACHE = 3   # súbela cuando cambien las columnas de sql_clientes
 
 
 def leer_con_cache(client, hoy: date, envio: date, fresco: bool = False) -> pd.DataFrame:
@@ -352,10 +353,11 @@ def con_telefono(df: pd.DataFrame, canal: str) -> pd.DataFrame:
 
 
 def filtrar(df: pd.DataFrame, saldo_min: float = 0, saldo_max: float = 0, perdidos_desde: date = None,
-            perdidos_hasta: date = None) -> tuple:
+            perdidos_hasta: date = None, barridos_menos: int = 0) -> tuple:
     """Condiciones del pedido (jcdelgadillo 11/11/2026): saldo capital entre saldo_min y saldo_max
-    (0 = sin límite) y perdidos solo con el último contacto desde perdidos_desde (los más viejos salen;
-    los demás clientes no cambian). Devuelve (df filtrado, texto de las condiciones)."""
+    (0 = sin límite), perdidos solo con el último contacto desde perdidos_desde (los más viejos salen;
+    los demás clientes no cambian) y barridos_menos = solo clientes con menos de N barridos en el mes
+    (Num_Barridos_mes del intradía: días en que fue marcado; 0 = sin límite). Devuelve (df filtrado, texto de las condiciones)."""
     texto = []
     if saldo_min:
         df = df[df["saldo"] >= saldo_min]
@@ -373,6 +375,9 @@ def filtrar(df: pd.DataFrame, saldo_min: float = 0, saldo_max: float = 0, perdid
         nuevo = (df["sub"] == "perdido") & ~(f <= perdidos_hasta)
         df = df[~nuevo]
         texto.append(f"perdidos con último contacto hasta {perdidos_hasta.strftime('%d/%m/%Y')}")
+    if barridos_menos:
+        df = df[df["barridos"] < barridos_menos]
+        texto.append(f"menos de {barridos_menos} barridos en el mes (Num_Barridos_mes del intradía)")
     return df, " · ".join(texto)
 
 
@@ -649,6 +654,7 @@ def _cli():
     ap.add_argument("--saldo-max", type=float, default=0, help="saldo capital máximo (pesos)")
     ap.add_argument("--perdidos-desde", help="solo perdidos con último contacto desde AAAA-MM-DD")
     ap.add_argument("--perdidos-hasta", help="solo perdidos con último contacto hasta AAAA-MM-DD")
+    ap.add_argument("--barridos-menos", type=int, default=0, help="solo clientes con menos de N barridos en el mes")
     ap.add_argument("--si", action="store_true", help="confirmo subir la tarea al Ciclo")
     ap.add_argument("--fresco", action="store_true", help="no usar la lectura guardada de los últimos 30 min")
     a = ap.parse_args()
@@ -686,7 +692,7 @@ def _cli():
     desde = datetime.strptime(a.perdidos_desde, "%Y-%m-%d").date() if a.perdidos_desde else None
     hasta = datetime.strptime(a.perdidos_hasta, "%Y-%m-%d").date() if a.perdidos_hasta else None
     df0 = df
-    df, condiciones = filtrar(df, a.saldo_min, a.saldo_max, desde, hasta)
+    df, condiciones = filtrar(df, a.saldo_min, a.saldo_max, desde, hasta, a.barridos_menos)
     if condiciones:
         print("Condiciones:", condiciones)
     print(f"Intradía de {hoy} · envío {envio} · {len(df):,} clientes · {len(ocupados):,} ya en llamadas del Ciclo ese día".replace(",", "."))
