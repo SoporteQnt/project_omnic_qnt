@@ -38,7 +38,7 @@ async function cargar(refrescar = false) {
     llenarFiltros();
     pintar();
     CT.pintarAlertas(D.alertas);
-    CT.actualizado(D.actualizado);
+    CT.actualizado(D.intradia, 'datos del intradía al');
   } catch (e) { CT.error(e); }
   btn.disabled = false;
 }
@@ -153,11 +153,17 @@ function pintar() {
   const k = D.kpis, ka = D.kpis_anterior, c = D.comparativo;
   const filtro = [$grupo.value, $op.value].filter(Boolean).join(' · ') || 'Todos los operadores';
   let h = `<div class="page"><div class="kpis">`;
-  const cumple = c.anterior.valor ? c.actual / c.anterior.valor : null;
+  // Cumplimiento = contactos ÷ meta del comité acumulada a la misma fecha del dato (no el mes anterior).
+  const M = c.meta || {};
+  const cumple = M.pct ?? null;
   const colorCumple = cumple == null ? 'var(--ink-3)' : cumple >= 1 ? 'var(--good)' : cumple >= 0.95 ? 'var(--warning)' : 'var(--critical)';
+  const pieMeta = M.meta_acum
+    ? `meta al ${fecha(M.fecha)}: ${nf(M.meta_acum)} ${dif(M.dif)} · meta del mes ${nf(M.meta_mes)} (${nf((M.pct_mes || 0) * 100, 0)}%)`
+    : 'sin meta de contacto para este filtro';
   h += `<div class="panel kpi hero anillo" tabindex="0" data-pop="contacto"><div class="lbl"><i class="fas fa-hand ic"></i>Contactos del mes</div>
-    ${CT.anillo(cumple, cumple == null ? '–' : nf(cumple * 100, 0) + '%', 'cumplimiento', colorCumple)}
+    ${CT.anillo(cumple, cumple == null ? '–' : nf(cumple * 100, 0) + '%', 'de la meta', colorCumple)}
     <div><div class="val num">${nf(c.actual)}</div>
+      <div class="foot">${pieMeta}</div>
       <div class="foot">${delta(c.anterior.var)} ${dif(c.anterior.valor != null ? c.actual - c.anterior.valor : null)}</div>
       <div class="foot">vs ${mesCorto(c.anterior.mes)} (${nf(c.anterior.valor)}) faltando los mismos ${c.restantes_cruce} días · dato al ${fecha(c.fecha)}</div></div>
     ${popContacto()}</div>`;
@@ -167,8 +173,10 @@ function pintar() {
       <div class="foot">del mes recorrido · día hábil ${c.dia_habil} de ${c.dias_habiles}</div>
       <div class="foot">cierre ${fecha(c.fecha_cierre)}</div></div>
     ${popDias()}</div>`;
-  h += tarjeta('Nuevos localizados', 'fa-user-plus', nf(k.Nuevo_Localizado),
-    `${ka ? delta(k.Nuevo_Localizado / (ka.Nuevo_Localizado || NaN) - 1) + ' ' + dif(k.Nuevo_Localizado - ka.Nuevo_Localizado) + ' vs mes anterior al mismo punto' : ''}`,
+  // Nuevos localizados solo por Fecha_Primer_contacto (sin filtro de operador ni de pago), como el panel del final.
+  const NH = D.nuevos_historico || {}, NA = NH.anterior || {};
+  h += tarjeta('Nuevos localizados', 'fa-user-plus', nf(NH.actual),
+    `${NA.valor != null ? delta(NA.var) + ' ' + dif(NH.actual - NA.valor) + ` vs ${mesCorto(NA.mes)} al ${fecha(NA.fecha)} (faltando los mismos días)` : ''}`,
     false, popNuevos(), 'nuevos');
   h += tarjeta('% Recontacto del mes', 'fa-rotate', pct(k.pct_recontacto) || '–',
     `${ka && ka.pct_recontacto != null && k.pct_recontacto != null ? deltaPts(k.pct_recontacto - ka.pct_recontacto, false) + ' vs mes anterior al mismo punto' : ''}`);
@@ -217,6 +225,7 @@ function pintar() {
   h += tablaDiaria();
 
   h += franjas();
+  h += nuevosHistorico(filtro);
   h += `</div>`;
   document.getElementById('app').innerHTML = h;
   document.querySelectorAll('#app [data-dia]').forEach(b => b.addEventListener('click', () => CT.excel('contactos_dia', { ...filtros(), fecha: b.dataset.dia })));
@@ -313,6 +322,49 @@ function franjas() {
       <td>${antH[x.h] ? pct(antH[x.h].tasa) : '–'}</td><td>${antH[x.h] ? deltaPts(x.tasa - antH[x.h].tasa) : ''}</td></tr>`).join('')}
     </tbody></table></div></div></div>`;
   return h;
+}
+
+// Nuevos localizados del mes vs el mes anterior y el mejor mes del año faltando los mismos
+// días hábiles para el cierre (la regla del Inicio), la meta del comité y el detalle por grupo.
+function nuevosHistorico(filtro) {
+  const n = D.nuevos_historico;
+  if (!n) return '';
+  const a = n.anterior || {}, mj = n.mejor, M = n.meta || {};
+  const caja = (lbl, v, pie) => `<div><span class="lbl">${lbl}</span><span class="v num">${v}</span><span class="n">${pie}</span></div>`;
+  const maxAbs = Math.max(1, ...n.por_grupo.map(g => Math.abs(g.delta || 0)));
+  return `<div class="panel"><div class="panel-head"><h3><i class="fas fa-user-plus"></i> Nuevos localizados vs el histórico · ${esc(filtro)}</h3>
+      <p class="sub">Clientes del intradía cuya Fecha_Primer_contacto cae en el mes, de cualquier operador (también paz y salvo) y paguen o no · cada mes cortado faltando los mismos
+        ${n.restantes} días hábiles para el cierre · el mes en curso incluye lo que va de hoy; la meta del comité (Contacto_Nuevo) va hasta ayer</p></div>
+    <div class="comp">
+      ${caja(nombreMes(D.mes), nf(n.actual), `al ${fecha(n.fecha_actual)}`)}
+      ${caja(`Mes anterior · ${mesCorto(a.mes)}`, a.valor != null ? nf(a.valor) : '–',
+        a.valor != null ? `al ${fecha(a.fecha)} ${delta(a.var)} ${dif(n.actual - a.valor)}` : 'sin dato')}
+      ${caja(`Mejor mes al mismo punto${mj ? ' · ' + mesCorto(mj.mes) : ''}`, mj ? nf(mj.valor) : '–',
+        mj ? `al ${fecha(mj.fecha)} ${delta(mj.var)} ${dif(n.actual - mj.valor)}` : 'Sin meses cerrados en el año')}
+      ${caja('Meta del comité a la fecha', M.meta_acum ? nf(M.meta_acum) : '–',
+        M.meta_acum ? `${pct(M.pct)} de cumplimiento ${dif(M.dif)} · meta del mes ${nf(M.meta_mes)} (${pct(M.pct_mes)})` : 'sin meta para este filtro')}
+    </div>
+    <h3 style="margin-top:var(--sp-3)">Todos los meses al mismo corte · faltando ${n.restantes} días hábiles para el cierre</h3>
+    <div class="tbl-wrap"><table><thead><tr><th>Mes</th><th>Corte</th><th>Nuevos al corte</th>
+      <th>${mesCorto(D.mes)} vs ese mes</th><th>Var.</th><th>Total del mes</th></tr></thead><tbody>
+    ${(n.meses || []).map(x => {
+      const marca = x.mes === D.mes ? ' <span class="note">mes elegido</span>'
+        : x.mes === a.mes ? ' <span class="note">mes anterior</span>'
+        : mj && x.mes === mj.mes ? ' <span class="note">mejor mes al corte</span>' : '';
+      return `<tr class="${x.mes === D.mes ? 'total' : ''}"><td>${nombreMes(x.mes)}${marca}</td>
+        <td>${x.corte ? DIA_SEM(x.corte) + ' ' + fecha(x.corte) : '–'}</td><td><b>${x.al_corte != null ? nf(x.al_corte) : '–'}</b></td>
+        <td>${x.mes === D.mes ? '' : dif(x.dif)}</td><td>${x.mes === D.mes ? '' : delta(x.var)}</td>
+        <td>${x.cerrado ? nf(x.total) : nf(x.total) + ' <span class="note">en curso</span>'}</td></tr>`;
+    }).join('')}
+    </tbody></table></div>
+    <h3 style="margin-top:var(--sp-3)">Por grupo vs el mes anterior al mismo corte</h3>
+    <div class="tbl-wrap"><table><thead><tr><th>Grupo</th><th>${mesCorto(D.mes)} al ${fecha(n.fecha_actual)}</th>
+      <th>${mesCorto(a.mes)} al ${a.fecha ? fecha(a.fecha) : '–'}</th><th>Diferencia</th><th>Var.</th></tr></thead><tbody>
+    ${n.por_grupo.map(g => `<tr><td>${esc(g.grupo)}</td><td>${nf(g.actual)}</td><td>${g.anterior != null ? nf(g.anterior) : '–'}</td>
+      <td><div class="bar-cell">${g.delta == null ? '' : (g.delta > 0 ? '+' : '') + nf(g.delta)}<span class="b ${(g.delta || 0) < 0 ? 'neg' : ''}" style="width:${Math.round(Math.abs(g.delta || 0) / maxAbs * 80)}px"></span></div></td>
+      <td class="${g.var != null && g.var <= -0.15 ? 't-crit' : g.var != null && g.var <= -0.05 ? 't-warn' : ''}">${delta(g.var)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="note">Por grupo: todos los operadores de cada grupo, sin el filtro de operador.</p></div>`;
 }
 
 $mes.addEventListener('change', () => cargar());
