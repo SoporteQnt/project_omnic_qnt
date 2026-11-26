@@ -25,7 +25,7 @@ async function cargar(refrescar = false) {
   try {
     D = await CT.cargar('/api/contacto/alertas', {}, refrescar);
     pintar();
-    CT.actualizado(D.actualizado);
+    CT.actualizado(D.intradia, 'datos del intradía al');
   } catch (e) { CT.error(e); }
   btn.disabled = false;
 }

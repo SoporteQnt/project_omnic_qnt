@@ -8493,6 +8493,18 @@ def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
     historico = series["contactos"][0]
     filas = _ct._filtrar(agg, grupo, operador)
     comp = _ct.comparativo(historico, mes, hoy, grupo, operador)
+    # Dona de cumplimiento: contactos contra la meta del comité a la misma fecha (no contra el mes anterior).
+    metas = _ct.metas_contacto(client, mes, hoy, refrescar)
+    comp["meta"] = _ct.cumplimiento_meta(metas, comp["actual"], comp["fecha"], grupo, operador, hoy)
+    # Nuevos localizados vs el histórico con los mismos días hábiles al cierre: solo por
+    # Fecha_Primer_contacto del intradía, sin filtro de operador ni de pago (hesanchez 26/11/2026).
+    from concurrent.futures import ThreadPoolExecutor
+    meses_n = sorted(m for m in set(_ct.meses_del_anio(hoy)) | {_ct.mes_anterior(mes)} if m <= mes)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_meses = {m: pool.submit(_ct.nuevos_primer_contacto, client, m, hoy, refrescar) for m in meses_n}
+        por_mes_n = {m: f.result() for m, f in f_meses.items()}
+    nuevos_hist = _ct.nuevos_vs_historico(por_mes_n, mes, hoy, metas, grupo, operador)
+    nuevos_grupo = _ct.por_grupo_tipo(_ct._filtrar(por_mes_n.get(mes, []), grupo, operador), "Nuevo_Localizado")
     ant = comp["anterior"]
     kpis_ant = None
     if ant["fecha"]:
@@ -8535,8 +8547,10 @@ def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
         "operadores": _contacto_operadores(agg),
         "tabla": _ct.tabla_diaria(filas), "kpis": kpis, "kpis_anterior": kpis_ant,
         "comparativo": comp, "por_grupo": grupos, "hoy": hoy_prom, "dia_en_curso": dia,
-        "cierre": cierre, "nuevos_por_grupo": _ct.por_grupo_tipo(filas, "Nuevo_Localizado"),
+        "cierre": cierre, "nuevos_por_grupo": nuevos_grupo,
+        "nuevos_historico": nuevos_hist,
         "semana_hora": sh, "semana_hora_anterior": sh_ant, "alertas": alertas,
+        "intradia": _ct.hora_intradia(mes, hoy),
     }
 
 
@@ -8576,6 +8590,8 @@ def _contacto_graficas(client, mes_det, grupo, operador, ahora, refrescar=False)
         "alertas": _ct.alertas_graficas(resumenes, operadores,
                                         {e: (emb[e], emb_ant[e]) for e in _ct.ESTADOS_INICIO},
                                         perdidos, mes_prox),
+        # El mes en curso siempre se calcula aquí (kpis_por_fecha); el elegido en el detalle puede ser otro.
+        "intradia": _ct.hora_intradia(mes_actual, hoy),
     }
 
 
@@ -8597,6 +8613,7 @@ def _contacto_clientes(client, mes, ahora, refrescar=False):
         "fecha_anterior": fecha_ant.isoformat() if fecha_ant else None,
         "grupos": grupos, "grupos_anterior": grupos_ant,
         "alertas": _ct.alertas_clientes(grupos, grupos_ant),
+        "intradia": _ct.hora_intradia(mes, hoy, de="clientes"),
     }
 
 
@@ -8816,7 +8833,8 @@ def contacto_alertas_datos():
                 logger.exception(f"Contacto: no se pudieron calcular las alertas de {nombre}")
                 secciones[nombre] = [{"nivel": "warn", "seccion": nombre, "titulo": "No se pudieron calcular",
                                       "detalle": str(e)}]
-        return {"mes": mes, "alertas": [a for lista in secciones.values() for a in lista]}
+        return {"mes": mes, "alertas": [a for lista in secciones.values() for a in lista],
+                "intradia": _ct.hora_intradia(mes, ahora.date())}
     return _contacto_responder(construir)
 
 

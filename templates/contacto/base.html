@@ -313,9 +313,11 @@ const CT = (() => {
   function error(e) {
     document.getElementById('app').innerHTML = `<p class="estado error"><i class="fas fa-exclamation-triangle"></i> ${esc(e.message || e)}</p>`;
   }
-  function actualizado(txt) {
+  // rotulo: Diario, Gráficas, Cartera y Alertas pasan 'datos del intradía al' con la hora de la
+  // carga del intradía de sus datos (no la de la recarga); sin hora no se pinta nada.
+  function actualizado(txt, rotulo = 'actualizado') {
     const s = document.querySelector('.page-sub');
-    if (s) s.innerHTML = `<small class="text-muted">${s.dataset.base || ''} · actualizado ${esc(txt)}</small>`;
+    if (s) s.innerHTML = `<small class="text-muted">${s.dataset.base || ''}${txt ? ` · ${esc(rotulo)} ${esc(txt)}` : ''}</small>`;
   }
   // Color de celda (escala azul) para mapas de calor.
   const ESCALA = ['#e6eef8', '#b7d3f6', '#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#104281'];

@@ -54,10 +54,13 @@ P = "capable-arbor-209819"
 TZ = "America/Bogota"
 TABLA_FOTO = f"{P}.Temporal.Contacto_Foto_Diaria"
 
-# Operado_Por__c que no cuentan en ninguna vista.
+# Operado_Por__c que no cuentan en ninguna vista. PAZ_SALVO y QNT_INSOLVENCIA desde 26/11/2026
+# (hesanchez: solo operadores habilitados; nov-2026 PAZ_SALVO traía 2.647 contactos). Escrituras reales:
+# MORACERO_CD3 (MORA_CERO_CD3, FALLECIDOS y VENTA_TERCEROSJUD se dejan por si aparecen, hoy sin datos).
 OPERADORES_PROHIBIDOS = (
     "GENNIALS_BPO_CD", "GRADUADOS", "MORACERO_CD", "MORACERO_CD2", "MORACERO_CD3", "MORA_CERO_CD3",
-    "FALLECIDOS", "QNT_FALLECIDOS", "QNT_OPERADOR_ESPECIAL", "VENTAS_TERCEROSJUD", "VENTA_TERCEROSJUD",
+    "PAZ_SALVO", "FALLECIDOS", "QNT_FALLECIDOS", "QNT_OPERADOR_ESPECIAL", "VENTAS_TERCEROSJUD", "VENTA_TERCEROSJUD",
+    "QNT_INSOLVENCIA",
 )
 # Únicos Operado_Por__c que se clasifican como EXTERNOS (con las dos escrituras de HELLO BPO), en MAYÚSCULAS
 # porque se comparan con UPPER(). QNT_COBRO_2 y CyC (operaciones nuevas de noviembre 2026) desde 06/11/2026.
@@ -691,11 +694,57 @@ def sql_filas_mes(client, mes: str, hoy: date) -> str:
     return sql_filas(intradia, rebanca, desde, fin_mes(mes) + timedelta(days=1))
 
 
+# Hora (Colombia) de la carga del intradía con que se calculó cada dato guardado: el rótulo
+# de Diario, Gráficas, Cartera y Alertas muestra esa hora, no la de la recarga de la página.
+_INTRADIA_USADO = {}
+
+
+def _hora_tabla(client, tabla: str) -> str:
+    """Última modificación de la tabla (metadatos: gratis) en hora Colombia, dd/mm/aaaa HH:MM."""
+    t = client.get_table(tabla.strip("`"))
+    return t.modified.astimezone(pytz.timezone(TZ)).strftime("%d/%m/%Y %H:%M") if t.modified else ""
+
+
+def _anotar_intradia(clave, client, mes: str, hoy: date, calcular):
+    """calcular() anotando la hora del intradía que lee; se toma antes de la consulta, así el
+    rótulo nunca dice una carga más nueva que la de los datos."""
+    def envuelto():
+        try:
+            hora = _hora_tabla(client, tablas_del_mes(client, mes, hoy)[0])
+        except Exception as e:
+            logging.getLogger(__name__).warning("Contacto: no se pudo leer la hora del intradía (%s)", e)
+            hora = ""
+        valor = calcular()
+        with _candado:
+            _INTRADIA_USADO[clave] = hora
+        return valor
+    return envuelto
+
+
+def _clave_agregado(mes: str, hoy: date) -> tuple:
+    return ("agregado", mes, hoy if mes != mes_de(hoy) else None)
+
+
+def _clave_clientes(mes: str, hasta: date) -> tuple:
+    return ("clientes", mes, hasta)
+
+
+def hora_intradia(mes: str, hoy: date, de="agregado") -> str:
+    """Hora de la carga del intradía con que se calcularon los datos del mes que se muestran
+    (de="agregado": Diario, Gráficas, Alertas; "clientes": Cartera); "" si no se sabe."""
+    clave = (_clave_clientes(mes, min(hoy, fin_mes(mes))) if de == "clientes" else _clave_agregado(mes, hoy))
+    with _candado:
+        return _INTRADIA_USADO.get(clave, "")
+
+
 def agregado_mes(client, mes: str, hoy: date, refrescar=False) -> list:
     """Filas (f, h, g, o, t, n) del mes."""
     vivo = mes == mes_de(hoy)
-    return _guardado(("agregado", mes, hoy if not vivo else None), TTL_VIVO if vivo else TTL_CERRADO,
-                     lambda: _filas(client, sql_agregado(sql_filas_mes(client, mes, hoy))), refrescar and vivo)
+    clave = _clave_agregado(mes, hoy)
+    return _guardado(clave, TTL_VIVO if vivo else TTL_CERRADO,
+                     _anotar_intradia(clave, client, mes, hoy,
+                                      lambda: _filas(client, sql_agregado(sql_filas_mes(client, mes, hoy)))),
+                     refrescar and vivo)
 
 
 def filas_detalle(client, mes: str, hoy: date) -> list:
@@ -715,8 +764,11 @@ def clientes_mes(client, mes: str, hoy: date, hasta=None, refrescar=False) -> li
     intradia, rebanca = tablas_del_mes(client, mes, hoy)
     hasta = hasta or min(hoy, fin_mes(mes))
     vivo = mes == mes_de(hoy)
-    return _guardado(("clientes", mes, hasta), TTL_VIVO if vivo else TTL_CERRADO,
-                     lambda: _filas(client, sql_clientes(intradia, rebanca, inicio_mes(mes), hasta + timedelta(days=1))),
+    clave = _clave_clientes(mes, hasta)
+    return _guardado(clave, TTL_VIVO if vivo else TTL_CERRADO,
+                     _anotar_intradia(clave, client, mes, hoy,
+                                      lambda: _filas(client, sql_clientes(intradia, rebanca, inicio_mes(mes),
+                                                                          hasta + timedelta(days=1)))),
                      refrescar and vivo)
 
 
@@ -960,6 +1012,127 @@ def comparativo(historico, mes: str, hoy: date, grupo="", operador="", habiles_d
         "mejor_total": mejor_total and {**mejor_total, "var": variacion(actual, mejor_total["valor"])},
         "proyeccion": round(actual / dia_dato * len(hab)) if dia_dato else None,
     }
+
+
+# ── Meta de contacto (la del comité) ─────────────────────────────────────────
+# Meta_Contacto de resumen_embudo_historico_Total = Contacto_unique de
+# Meta_embudo_historica (validado 26/11/2026: 20.812 hasta el 25/11 en las dos).
+# Meta_embudo_historica trae el mes en curso completo (también los días que faltan);
+# para los meses cerrados queda _Total (desde 08/2026). Los prohibidos tienen meta 0.
+
+def sql_metas_contacto(mes: str) -> str:
+    """Meta de contacto único por día y operador del mes → f, o, g, meta, fuente."""
+    filtro_mes = lambda col: f"SUBSTR(CAST({col} AS STRING), 1, 7) = '{mes}'"
+    return f"""
+SELECT SUBSTR(CAST(Fecha AS STRING), 1, 10) f, IFNULL(Operado_Por__c, '') o, {sql_grupo('Operado_Por__c')} g,
+       SUM(IFNULL(Contacto_unique, 0)) meta, SUM(IFNULL(Contacto_Nuevo, 0)) meta_nuevo, 'metas' fuente
+FROM `{P}.Tablas_Reporteria.Meta_embudo_historica`
+WHERE {filtro_mes('Fecha')} AND {sql_permitido('Operado_Por__c')}
+GROUP BY 1, 2, 3
+UNION ALL
+SELECT SUBSTR(CAST(Fecha AS STRING), 1, 10) f, IFNULL(operado_por__c, '') o, {sql_grupo('operado_por__c')} g,
+       SUM(IFNULL(Meta_Contacto, 0)) meta, SUM(IFNULL(Meta_Localizados, 0)) meta_nuevo, 'total' fuente
+FROM `{P}.Tablas_Reporteria.resumen_embudo_historico_Total`
+WHERE {filtro_mes('Fecha')} AND {sql_permitido('operado_por__c')}
+GROUP BY 1, 2, 3"""
+
+
+def metas_contacto(client, mes: str, hoy: date, refrescar=False) -> list:
+    """Filas f, o, g, meta del mes: de Meta_embudo_historica si las trae (mes en curso,
+    con los días que faltan), si no de _Total (meses cerrados)."""
+    def calcular():
+        filas = _filas(client, sql_metas_contacto(mes))
+        de_metas = [f for f in filas if f["fuente"] == "metas" and f["meta"]]
+        elegidas = de_metas or [f for f in filas if f["fuente"] == "total"]
+        return [{"f": f["f"], "o": f["o"], "g": f["g"], "meta": f["meta"] or 0, "meta_nuevo": f["meta_nuevo"] or 0}
+                for f in elegidas]
+    ttl = TTL_VIVO if mes >= mes_de(hoy) else TTL_CERRADO
+    return _guardado(("metas_contacto_v2", mes), ttl, calcular, refrescar)
+
+
+def cumplimiento_meta(metas, actual, fecha_dato: str, grupo="", operador="", hoy: date = None,
+                      clave="meta") -> dict:
+    """Contactos del mes contra la meta del comité hasta la misma fecha del dato
+    (como % cumplimiento de Cumplimiento: valor / meta acumulada al mismo corte).
+    Contactos_Dias_Habiles se arma de madrugada y puede traer unos pocos contactos
+    de hoy (26/11/2026: 2 de hoy a las 5 a. m.): la meta llega como mucho hasta ayer,
+    como el "a la fecha" del comité; si no, hoy sumaba la meta del día entero."""
+    if hoy is not None and fecha_dato >= hoy.isoformat():
+        fecha_dato = (hoy - timedelta(days=1)).isoformat()
+    filas = _filtrar(metas, grupo, operador)
+    meta_acum = sum(f.get(clave) or 0 for f in filas if f["f"] <= fecha_dato)
+    meta_mes = sum(f.get(clave) or 0 for f in filas)
+    return {
+        "meta_acum": meta_acum, "meta_mes": meta_mes, "fecha": fecha_dato,
+        "pct": (actual / meta_acum) if meta_acum and actual is not None else None,
+        "pct_mes": (actual / meta_mes) if meta_mes and actual is not None else None,
+        "dif": (actual - meta_acum) if meta_acum and actual is not None else None,
+        "falta_mes": max(0, meta_mes - (actual or 0)) if meta_mes else None,
+    }
+
+
+def sql_nuevos_primer_contacto(intradia: str, mes: str) -> str:
+    """Nuevos localizados del mes SOLO por Fecha_Primer_contacto del intradía (hesanchez
+    26/11/2026): sin filtro de operadores prohibidos (cuentan PAZ_SALVO y demás), ni de
+    rebancarización, ni de pago, ni de gestión contactada del mes → f, o, g, t, n."""
+    return f"""
+SELECT CAST(DATE(Fecha_Primer_contacto, '{TZ}') AS STRING) f, IFNULL(Operado_Por__c, '') o,
+       {sql_grupo('Operado_Por__c')} g, 'Nuevo_Localizado' t, COUNT(DISTINCT Contacto__c) n
+FROM {intradia}
+WHERE FORMAT_DATE('%Y-%m', DATE(Fecha_Primer_contacto, '{TZ}')) = '{mes}'
+GROUP BY 1, 2, 3"""
+
+
+def nuevos_primer_contacto(client, mes: str, hoy: date, refrescar=False) -> list:
+    """Filas f, o, g, t, n de nuevos localizados por fecha de primer contacto: el intradía
+    vivo en el mes en curso, la foto Tablas_Mensuales.Campanas_intradia_AAAA_MM en los
+    cerrados (~0,02 GB por mes)."""
+    intradia, _ = tablas_del_mes(client, mes, hoy)
+    vivo = mes == mes_de(hoy)
+    return _guardado(("nuevos_primer_contacto", mes), TTL_VIVO if vivo else TTL_CERRADO,
+                     lambda: _filas(client, sql_nuevos_primer_contacto(intradia, mes)), refrescar and vivo)
+
+
+def nuevos_vs_historico(por_mes: dict, mes: str, hoy: date, metas=None, grupo="", operador="",
+                        habiles_de=dias_habiles) -> dict:
+    """Nuevos localizados del mes contra el mes anterior y el mejor mes del año, cortados
+    con los mismos días hábiles que faltan para el cierre (nuevos_comparados, la regla del
+    Inicio), con la fecha de cada corte, la meta del comité (Contacto_Nuevo) y el detalle
+    por grupo (todos los operadores). por_mes: {mes: filas de nuevos_primer_contacto sin filtrar}."""
+    ref = min(hoy, fin_mes(mes))
+    hab = habiles_de(mes)
+    restantes = len(hab) - posicion_habil(hab, ref)
+    filtrado = {m: _filtrar(f, grupo, operador) for m, f in por_mes.items()}
+    r = nuevos_comparados(filtrado, mes, ref, habiles_de)
+
+    def corte(m):
+        c = fecha_con_mismos_restantes(habiles_de(m), restantes) if m else None
+        return c.isoformat() if c else None
+
+    if r["anterior"]:
+        r["anterior"]["fecha"] = corte(r["anterior"]["mes"])
+    if r["mejor"]:
+        r["mejor"]["fecha"] = corte(r["mejor"]["mes"])
+    grupos = []
+    for g in GRUPOS:
+        x = nuevos_comparados({m: _filtrar(f, g) for m, f in por_mes.items()}, mes, ref, habiles_de)
+        if x["actual"] or x["anterior"]["valor"]:
+            v_ant = x["anterior"]["valor"]
+            grupos.append({"grupo": g, "actual": x["actual"], "anterior": v_ant,
+                           "delta": None if v_ant is None else x["actual"] - v_ant, "var": x["anterior"]["var"]})
+    # Todos los meses al mismo corte (faltando los mismos días hábiles) y su total del mes.
+    meses = []
+    for m in sorted(filtrado, reverse=True):
+        c = ref if m == mes else fecha_con_mismos_restantes(habiles_de(m), restantes)
+        al_corte = nuevos_hasta(filtrado[m], c.isoformat()) if c else None
+        total = nuevos_hasta(filtrado[m], fin_mes(m).isoformat())
+        meses.append({"mes": m, "corte": c.isoformat() if c else None, "al_corte": al_corte,
+                      "total": total, "cerrado": m < mes_de(hoy),
+                      "dif": None if m == mes or al_corte is None else r["actual"] - al_corte,
+                      "var": None if m == mes else variacion(r["actual"], al_corte)})
+    r.update(restantes=restantes, fecha_actual=ref.isoformat(), por_grupo=grupos, meses=meses,
+             meta=cumplimiento_meta(metas or [], r["actual"], ref.isoformat(), grupo, operador, hoy, clave="meta_nuevo"))
+    return r
 
 
 # ─────────────────────────────────────────────────────────────────────────────

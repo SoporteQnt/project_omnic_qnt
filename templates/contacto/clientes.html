@@ -28,7 +28,7 @@ async function cargar(refrescar = false) {
     CT.opciones($mes, D.meses.map(m => [m, nombreMes(m)]).reverse(), D.mes, null);
     pintar();
     CT.pintarAlertas(D.alertas);
-    CT.actualizado(D.actualizado);
+    CT.actualizado(D.intradia, 'datos del intradía al');
   } catch (e) { CT.error(e); }
   btn.disabled = false;
 }
