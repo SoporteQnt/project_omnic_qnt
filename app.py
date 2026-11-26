@@ -8514,17 +8514,19 @@ def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
     grupos = _ct.por_grupo(historico, mes, hoy)
     hoy_prom = dia = None
     if mes == _ct.mes_de(hoy):
-        hoy_prom = _ct.hoy_vs_promedio(filas, hoy, ahora.hour, _ct.dias_habiles(mes))
+        # Los contactos de hoy salen del intradía: se comparan hasta la hora que trae, no la actual.
+        hora = _ct.hora_corte(agg, hoy, ahora.hour)
+        hoy_prom = _ct.hoy_vs_promedio(filas, hoy, hora, _ct.dias_habiles(mes))
         dia = {}
         for kpi, (filas_kpi, largos) in series.items():
             if kpi == "ventas":
                 continue
             s = _ct.serie_grafica(filas_kpi, mes, largos, grupo, operador)
             if kpi == "contactos":
-                # Mismo total que "Hoy vs lo que viene del mes": gestiones contactadas de hoy hasta la hora actual.
+                # Mismo total que "Hoy vs lo que viene del mes": contactos de hoy (intradía) hasta esa hora.
                 meses_dia = {m: _ct.agregado_mes(client, m, hoy) for m in {_ct.mes_anterior(mes), s["mejor"]} if m}
                 meses_dia[mes] = agg
-                dia[kpi] = _ct.contacto_dia_en_curso(meses_dia, mes, hoy, ahora.hour, s["mejor"], grupo, operador)
+                dia[kpi] = _ct.contacto_dia_en_curso(meses_dia, mes, hoy, hora, s["mejor"], grupo, operador)
             else:
                 dia[kpi] = _ct.dia_en_curso(filas_kpi, mes, largos, s["mejor"], grupo, operador, s["dia_actual"])
     # Detalle de los KPIs al pasar el mouse: días hábiles con su fecha y proyección
