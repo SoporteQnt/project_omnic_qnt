@@ -210,8 +210,13 @@ def sql_filas(intradia: str, rebanca, desde: date, hasta_excl: date) -> str:
     """Una fila por contacto × día (la última gestión contactada del día), con su
     tipo (consulta del equipo, con la fecha en hora Colombia)."""
     d = desde.isoformat()
+    # Sin Fecha_Primer_contacto = NO_LOCALIZADO en el intradía (nunca contactado; verificado
+    # 26/11/2026: los 183 mil NO_LOCALIZADO la tienen vacía y ningún otro). El intradía la llena solo
+    # al recalcular (8:45, 11:45, 14:45, 17:45): su primer día contactado del mes ya es un nuevo
+    # localizado, sin esperar el recálculo (antes contaba como recontacto hasta entonces).
     tipo = f"""CASE
         WHEN Fecha_Primer_contacto >= DATE '{d}' AND Fecha_Gestion = Primera_Fecha_Gestion_Mes THEN 'Nuevo_Localizado'
+        WHEN Fecha_Primer_contacto IS NULL AND Fecha_Gestion = Primera_Fecha_Gestion_Mes THEN 'Nuevo_Localizado'
         WHEN Fecha_Primer_contacto < DATE '{d}' AND Fecha_Gestion = Primera_Fecha_Gestion_Mes THEN 'Contacto_Mes'
         ELSE 'Recontacto_Mes'
     END AS Tipo_Contacto"""

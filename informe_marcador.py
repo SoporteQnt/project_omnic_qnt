@@ -33,6 +33,7 @@ BigQuery y la configuración llegan como parámetro.
 
 import io
 import smtplib
+import time
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from html import escape
@@ -43,6 +44,9 @@ import contacto as ct
 # Una campaña está activa si su última llamada fue hace menos de esto (el
 # marcador tarda hasta ~30 min en subir a BigQuery).
 MINUTOS_ACTIVA = 60
+
+# Espera antes del único reintento de un correo que no salió por la red (_enviar).
+REINTENTO_ENVIO_SEG = 120
 
 ACCIONES = ["Mover ya", "Revisar", "Reforzar", "Mantener", "Esperar", "Sin llamadas"]
 
@@ -1047,6 +1051,23 @@ def _enviar(cfg: dict, destinatarios: list, asunto: str, sufijo_asunto: str, tex
     msg.add_alternative(html, subtype="html")
     msg.add_attachment(excel, maintype="application",
                        subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=nombre_excel)
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as s:
-        s.login(cfg["usuario"], cfg["clave_app"])
-        s.send_message(msg)
+    # Un reintento a los REINTENTO_ENVIO_SEG si la red se cae (26/11/2026: el de las 13:05 no salió
+    # por WinError 10054). Nunca se reintenta si el mensaje ya se entregó (el error fue al cerrar la
+    # conexión) ni si Gmail rechazó la clave (535: reintentar no sirve, hay que cambiarla).
+    entregado = False
+    for intento in (1, 2):
+        try:
+            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as s:
+                s.login(cfg["usuario"], cfg["clave_app"])
+                s.send_message(msg)
+                entregado = True
+            return
+        except (smtplib.SMTPException, OSError) as e:
+            if entregado:
+                return
+            if intento == 2 or isinstance(e, smtplib.SMTPAuthenticationError):
+                raise
+            import logging
+            logging.getLogger(__name__).warning(
+                f"Correo «{msg['Subject']}»: falló el envío ({e}); reintento en {REINTENTO_ENVIO_SEG} s")
+            time.sleep(REINTENTO_ENVIO_SEG)
