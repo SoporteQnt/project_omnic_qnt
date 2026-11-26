@@ -299,10 +299,14 @@
     campaña muestra cómo terminó ese día, de qué hora a qué hora marcó y los contadores de arriba cuentan todas las que marcaron.
     Las campañas de tipo Agente son de logueo de asesores y no se muestran.</p>
     <p><b>Resultado del marcador</b> (franja de arriba y cifras de cada campaña, iguales al Tablero): cada día-cliente con "Cliente contactado"
-    (el mismo de Performance › Diario) va a la campaña que lo llamó por última vez ese día antes de la gestión; <b>contacto del mes</b> es el
+    (el mismo de Performance › Diario) va a la campaña que lo generó: una llamada suya ese día en la que el cliente habló con un asesor o
+    interactuó (un audio mudo o una máquina no genera contacto); <b>contacto del mes</b> es el
     primer contacto del mes de cada cliente y los demás son recontactos; <b>nuevos localizados</b>, el primer contacto de su vida. Cada
-    <b>acuerdo</b> (reglas del comité, valor = cuota 1) va a la campaña del último contacto del marcador de los 7 días anteriores, y cada
-    <b>pago</b> a la del último contacto de los 30 días anteriores. El total de la empresa sale de las mismas fuentes del Inicio (con "Este
+    <b>acuerdo</b> (reglas del comité, valor = cuota 1) va a la campaña que lo generó: la gestión que creó el acuerdo salió de una llamada
+    de esa campaña en la que el cliente habló con un asesor o interactuó (los audios mudos y las máquinas no generan acuerdos; que otra base
+    vuelva a llamar al cliente no se lo quita). Cada <b>pago</b> va a la campaña del último acuerdo del cliente en los 30 días anteriores
+    (sin acuerdo, a la de su último contacto del marcador en esos 30 días). Lo que salió por inbound, WhatsApp u otro canal va a
+    <b>fuera del marcador</b>; marcador + fuera = total de la empresa. El total de la empresa sale de las mismas fuentes del Inicio (con "Este
     mes" da lo mismo). <b>Positivos</b>: registros de la campaña que el marcador dejó como positivo IVR: Escuchó ("Efectiva Audio 1") o
     Interactuó (marcó 1, pidió WhatsApp o pasó a la cola o a un asesor). La calificación sigue con las reglas del informe del marcador. Las
     campañas cargadas sin Contacto__c en Info 1 no tienen contactos ni acuerdos: se califican por contestación.</p>
@@ -643,15 +647,15 @@
       : `<span class="aviso-res"><i class="fas fa-spinner fa-spin"></i> Calculando contactos y acuerdos…</span>`;
     else res = [
       chip(r.contactos + r.recontactos, ' contacto', ' contactos', '#067647',
-        `Clientes con "Cliente contactado" que se le cuentan a esta campaña: ${nf(r.contactos)} primer contacto del mes + ${nf(r.recontactos)} recontactos`),
+        `Clientes con "Cliente contactado" que generó esta campaña (una llamada suya en la que habló con un asesor o interactuó): ${nf(r.contactos)} primer contacto del mes + ${nf(r.recontactos)} recontactos`),
       chip(r.nuevos, ' nuevo localizado', ' nuevos localizados', '#b54708', 'Clientes contactados por primera vez (como Performance › Diario)'),
       chipPositivos(),
       // Con acuerdos: su valor (cuota 1) en el chip y clic para ver cada acuerdo con su valor.
       r.acuerdos
         ? `<span class="clic" style="--c:#175cd3" data-acuerdos="${esc(c.id)}" role="button" tabindex="0"
-            title="Acuerdos del comité cuyo último contacto del marcador en los 7 días antes fue esta campaña. Clic para ver cada acuerdo con su valor (cuota 1)"><b class="num">${nf(r.acuerdos)}</b>${r.acuerdos === 1 ? ' acuerdo' : ' acuerdos'}<small class="num">${moneyM(r.valor_acuerdos)}</small> <i class="fas fa-up-right-from-square" style="font-size:10px"></i></span>`
-        : chip(0, ' acuerdo', ' acuerdos', '#175cd3', 'Acuerdos del comité cuyo último contacto del marcador en los 7 días antes fue esta campaña'),
-      chip(r.recaudo, ' recaudo', ' recaudo', '#4a3aa7', `Pagos de clientes cuyo último contacto del marcador en los 30 días antes fue esta campaña (${nf(r.clientes_recaudo)} clientes con su primer pago del mes)`, moneyM),
+            title="Acuerdos del comité que generó esta campaña (la gestión que creó el acuerdo salió de una llamada suya en la que el cliente habló con un asesor o interactuó). Clic para ver cada acuerdo con su valor (cuota 1)"><b class="num">${nf(r.acuerdos)}</b>${r.acuerdos === 1 ? ' acuerdo' : ' acuerdos'}<small class="num">${moneyM(r.valor_acuerdos)}</small> <i class="fas fa-up-right-from-square" style="font-size:10px"></i></span>`
+        : chip(0, ' acuerdo', ' acuerdos', '#175cd3', 'Acuerdos del comité que generó esta campaña (la gestión que creó el acuerdo salió de una llamada suya en la que el cliente habló con un asesor o interactuó)'),
+      chip(r.recaudo, ' recaudo', ' recaudo', '#4a3aa7', `Pagos que generó esta campaña: el último acuerdo del cliente en los 30 días antes salió de ella o, sin acuerdo, su último contacto del marcador en esos 30 días (${nf(r.clientes_recaudo)} clientes con su primer pago del mes)`, moneyM),
     ].join('');
     const resultados = res ? `<div class="res">${res}</div>` : '';
     const marc = q.llamadas ? `<div class="chips"><span class="chip num" title="Llamadas hechas ${diaTxt()} (con los reintentos), según BigQuery (~30 min de retraso)"><i class="fas fa-phone"></i>${nf(q.llamadas)} marcaciones</span></div>` : '';
@@ -882,6 +886,16 @@
       ? `Solo las campañas de la lista, contra el total de la empresa${f.deOp ? ' en ' + f.deOp : ''} con las fuentes del Inicio. Las llamadas llegan ~30 min tarde.`
       : 'Contra el total de la empresa con las fuentes del Inicio (con "Este mes" da lo mismo). Las llamadas llegan ~30 min tarde.';
     const m = f ? f.m : (r && r.marcador) || {}, e = f ? f.e : (r && r.empresa) || {}, p = f ? f.p : (r && r.parte) || {};
+    const fuera = (r && r.fuera_marcador) || { contactos: 0, acuerdos: 0, valor_acuerdos: 0, clientes_recaudo: 0, recaudo: 0, por_canal: [] };
+    // "N fuera del marcador" de una métrica, con el detalle por canal al pasar el mouse (sin filtro de la lista).
+    const fueraDe = (c, titulo, fmt) => {
+      if (f || !fuera[c]) return '';
+      const canales = (fuera.por_canal || []).filter(x => x[c]).sort((a, b) => b[c] - a[c]);
+      return `<br><span title="${esc(titulo + ':\n' + canales.map(x => `${x.canal}: ${(fmt || nf)(x[c])}`).join('\n'))}">`
+        + `${(fmt || nf)(fuera[c])} fuera del marcador: `
+        + canales.slice(0, 3).map(x => `${esc(x.canal.toLowerCase())} ${(fmt || nf)(x[c])}`).join(' · ')
+        + (canales.length > 3 ? ' · …' : '') + '</span>';
+    };
     const tarjeta = (k, titulo, valor, parte, pie, ver) => `<div class="neg ${r ? '' : 'cargando'} ${ver ? 'clic' : ''}" style="--k:var(--k-${k})"
         ${ver ? 'data-ver-acuerdos role="button" tabindex="0" title="Clic para ver cada acuerdo con su valor"' : ''}>
       <span class="lbl">${titulo}</span><span class="val num">${r ? valor : '…'}</span>
@@ -891,13 +905,17 @@
     const deEmpresa = (c, fmt) => p[c] == null ? `${deQuien} no tiene en el periodo` : `${nf(p[c], 1)} % de ${(fmt || nf)(e[c])} de ${deQuien}`;
     el('negocioTarjetas').innerHTML =
       tarjeta('contacto', 'Contacto del mes', nf(m.contactos), p.contactos,
-        `${deEmpresa('contactos')} · ${nf((m.contactos || 0) + (m.recontactos || 0))} clientes contactados con recontactos`)
+        `${deEmpresa('contactos')} · ${nf((m.contactos || 0) + (m.recontactos || 0))} clientes contactados con recontactos`
+        + fueraDe('contactos', 'Canal de la gestión del contacto'))
       + tarjeta('localizados', 'Nuevos localizados', nf(m.nuevos), p.nuevos, deEmpresa('nuevos'))
       + tarjeta('venta', 'Acuerdos', `${nf(m.acuerdos)} <small>${moneyM(m.valor_acuerdos)}</small>`, p.acuerdos,
-        `${deEmpresa('acuerdos')} · cuota 1: ${p.valor_acuerdos == null ? '–' : nf(p.valor_acuerdos, 1) + ' %'} de ${moneyM(e.valor_acuerdos)}`,
+        `${deEmpresa('acuerdos')} · cuota 1: ${p.valor_acuerdos == null ? '–' : nf(p.valor_acuerdos, 1) + ' %'} de ${moneyM(e.valor_acuerdos)}`
+        + (!f && fuera.acuerdos ? ` · fuera: ${moneyM(fuera.valor_acuerdos)}` : '')
+        + fueraDe('acuerdos', 'Canal de la gestión que generó el acuerdo'),
         !!(r && m.acuerdos))
       + tarjeta('recaudo', 'Recaudo', moneyM(m.recaudo), p.recaudo,
-        `${deEmpresa('recaudo', moneyM)} · ${nf(m.clientes_recaudo)} clientes con recaudo (${p.clientes_recaudo == null ? '–' : nf(p.clientes_recaudo, 1) + ' %'})`);
+        `${deEmpresa('recaudo', moneyM)} · ${nf(m.clientes_recaudo)} clientes con recaudo (${p.clientes_recaudo == null ? '–' : nf(p.clientes_recaudo, 1) + ' %'})`
+        + fueraDe('recaudo', 'Canal del acuerdo que originó el pago (o sin contacto del marcador)', moneyM));
     const t = el('negocioTarjetas').querySelector('[data-ver-acuerdos]');
     if (t) {
       // Sin filtros: todas las campañas con resultados (lo mismo que suma la tarjeta).
@@ -963,8 +981,8 @@
         <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cliente (Contacto__c)</th><th>Operador</th>
           ${varias ? '<th>Campaña</th>' : ''}<th class="n">Valor cuota 1</th></tr></thead><tbody></tbody>
           <tfoot><tr><td>Total</td><td class="cnt"></td><td></td>${varias ? '<td></td>' : ''}<td class="n num tot"></td></tr></tfoot></table></div>
-        <p class="tipc-ayuda">Acuerdos del comité (las mismas reglas del Inicio; valor = cuota 1) que se le cuentan a la campaña del
-        último contacto del marcador en los 7 días antes del acuerdo. El operador es el de hoy en la intradía.</p></div>`;
+        <p class="tipc-ayuda">Acuerdos del comité (las mismas reglas del Inicio; valor = cuota 1) que generó la campaña: la gestión que
+        creó el acuerdo salió de una llamada suya en la que el cliente habló con un asesor o interactuó. El operador es el de hoy en la intradía.</p></div>`;
       const tbody = cuerpo.querySelector('tbody'), q = cuerpo.querySelector('.buscar-acu');
       const pintarFilas = () => {
         const palabras = normaliza(q.value).split(/\s+/).filter(Boolean);

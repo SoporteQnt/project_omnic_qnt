@@ -1086,7 +1086,7 @@ def _sql_acuerdo_valido_mysql(m: str, desde: date) -> str:
       AND SUBSTR(CAST({m}.acu_FechaAcuerdoDePago AS STRING), 1, 10) >= '{desde.isoformat()}'"""
 
 
-def sql_filas_acuerdo_comite(desde: date, con_hora=False) -> str:
+def sql_filas_acuerdo_comite(desde: date, con_hora=False, con_momento=False) -> str:
     """Una fila por acuerdo del comité, antes del filtro de meta → Operado_Por__c,
     Contacto__c, Fecha, Vr_Cuota_1__c (cuota 1; Vr_Cuota_Mensual__c si la cuota 1 es 0).
 
@@ -1100,14 +1100,21 @@ def sql_filas_acuerdo_comite(desde: date, con_hora=False) -> str:
 
     con_hora: agrega Hora (hora Colombia en que se creó: CreatedDate de Salesforce,
     acu_FechaAcuerdoDePago de MySql) sin cambiar las filas: las que DISTINCT junta
-    quedan con la primera hora (desglose del Inicio)."""
+    quedan con la primera hora (desglose del Inicio).
+
+    con_momento: igual, pero con Momento (DATETIME en hora Colombia en que se creó),
+    para amarrar cada acuerdo a la gestión que lo generó (resultados_marcador)."""
     sf_desde = f"Fecha_Acuerdo_de_Pago >= '{desde.isoformat()}'"
-    h_sf = (f", EXTRACT(HOUR FROM DATETIME(SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%E*S%z', REPLACE(a.CreatedDate, 'T', ' ')), '{TZ}')) Hora"
-            if con_hora else "")
-    h_my = ", EXTRACT(HOUR FROM m.acu_FechaAcuerdoDePago)" if con_hora else ""
-    cabeza = ("SELECT Operado_Por__c, Contacto__c, Fecha, Vr_Cuota_1__c, MIN(Hora) Hora FROM (" if con_hora
+    momento_sf = f"DATETIME(SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%E*S%z', REPLACE(a.CreatedDate, 'T', ' ')), '{TZ}')"
+    if con_momento:
+        h_sf, h_my, extra = f", {momento_sf} Momento", ", m.acu_FechaAcuerdoDePago", "MIN(Momento) Momento"
+    elif con_hora:
+        h_sf, h_my, extra = f", EXTRACT(HOUR FROM {momento_sf}) Hora", ", EXTRACT(HOUR FROM m.acu_FechaAcuerdoDePago)", "MIN(Hora) Hora"
+    else:
+        h_sf = h_my = extra = ""
+    cabeza = (f"SELECT Operado_Por__c, Contacto__c, Fecha, Vr_Cuota_1__c, {extra} FROM (" if extra
               else "SELECT DISTINCT * FROM (")
-    pie = ") GROUP BY 1, 2, 3, 4" if con_hora else ")"
+    pie = ") GROUP BY 1, 2, 3, 4" if extra else ")"
     return f"""
   {cabeza}
     SELECT * EXCEPT(rw) FROM (

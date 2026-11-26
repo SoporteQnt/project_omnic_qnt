@@ -14,17 +14,30 @@ siguen las reglas del comité, contacto.inicio_comite):
   - recaudo: reporteMes (entidades habilitadas) el mes en curso y
     Recaudo_Dias_Habiles_2 los meses cerrados, por Fecha_Pago__c.
 
-Del marcador (parte del total, cliente por cliente y con las mismas fuentes):
+Del marcador (parte del total, cliente por cliente y con las mismas fuentes). Cada campaña
+se queda con lo que generó (jtortiz 26/11/2026): solo una llamada en la que el cliente habló
+con un asesor o interactuó (dm.RESULTADOS_INTERACTUO) genera algo; una gestión de MARCADOR
+AUTOMATICO la generó una llamada así de ese día, una de otro canal solo la de los
+ACUERDO_OTRO_CANAL_MIN min antes (IVR → cola llega como LLAMADA INBOUND). Lo demás va a
+"fuera_marcador" por canal, y marcador + fuera = total de la empresa (en meses cerrados el
+recaudo no, ver abajo). Validado contra BigQuery el 26/11/2026 (25/11, 1–25/11 y octubre).
   - contacto: cada fila de Contacto (cliente × día, la última gestión "Cliente
-    contactado" del día, la misma de Performance › Diario) va a la campaña que
-    llamó al cliente por última vez ese día antes de la gestión (FechaMod, con
-    MARCADOR_TOLERANCIA_MIN de margen, como Seguimiento tareas). Contactos =
-    primer contacto del mes de cada cliente (Contacto_Mes + Nuevo_Localizado,
-    como Contactos_Dias_Habiles); los recontactos van aparte;
-  - acuerdo del comité de la fecha D: si el cliente tuvo un contacto del
-    marcador entre D − VENTANA_ACUERDO y D; va a la campaña de ese último contacto;
-  - pago de la fecha D: si el cliente tuvo un contacto del marcador entre
-    D − VENTANA_PAGO y D. Clientes con recaudo = primer pago del mes del cliente
+    contactado" del día, la misma de Performance › Diario) va a la última llamada de ese
+    día amarrada a una gestión contactada del cliente (CTE par). Contactos = primer
+    contacto del mes de cada cliente (Contacto_Mes + Nuevo_Localizado, como
+    Contactos_Dias_Habiles); los recontactos van aparte;
+  - acuerdo del comité: va a la campaña que lo generó (jtortiz 26/11/2026; antes iba a
+    la del último contacto de los 7 días antes y un audio mudo que llamó horas antes se
+    quedaba con acuerdos de WhatsApp o inbound). La gestión que lo generó es la última
+    "Cliente contactado" entre ACUERDO_GESTION_MIN min antes y 5 min después de crearse;
+    la campaña, una llamada con asesor o interacción (dm.RESULTADOS_INTERACTUO): con
+    gestión de MARCADOR AUTOMATICO la última del día, de otro canal solo la de los
+    ACUERDO_OTRO_CANAL_MIN min antes (IVR → cola). Sin esa llamada va a "fuera_marcador"
+    por canal de la gestión; marcador + fuera = total de la empresa;
+  - pago de la fecha D: a donde quedó el último acuerdo del cliente entre D − VENTANA_PAGO
+    y D (su campaña o fuera, con el canal del acuerdo); sin acuerdo, a la campaña de su
+    último contacto del marcador en esa ventana; sin ninguno, fuera (SIN_CONTACTO).
+    Clientes con recaudo = primer pago del mes del cliente
     (como el Inicio); recaudo = Valor_Pago_Producto de reporteMes el mes en curso.
     Recaudo_Dias_Habiles_2 no trae el cliente: en meses cerrados el recaudo del
     marcador sale de RegistroPagoProducto (mismos filtros de Recaudo_Dias_Habiles)
@@ -46,8 +59,14 @@ from google.cloud import bigquery
 import contacto as ct
 import dashboard_marcador as dm
 
-VENTANA_ACUERDO = 7
+VENTANA_ACUERDO = 7   # ya no se usa para acuerdos (ver ACUERDO_*); se deja en "reglas" por compatibilidad
 VENTANA_PAGO = 30
+# Acuerdo → la gestión que lo generó → la campaña que la generó (jtortiz 26/11/2026).
+ACUERDO_GESTION_MIN = 90     # gestión contactada hasta 90 min antes de crearse el acuerdo (o 5 después)
+ACUERDO_OTRO_CANAL_MIN = 30  # gestión de otro canal (inbound/WhatsApp): llamada con asesor hasta 30 min antes
+CANAL_MARCADOR = "MARCADOR AUTOMATICO"
+SIN_GESTION = "SIN GESTIÓN"
+SIN_CONTACTO = "SIN CONTACTO DEL MARCADOR"   # pago sin acuerdo ni contacto del marcador en VENTANA_PAGO días
 MAX_DIAS = 92
 
 CAMPOS = ("contactos", "recontactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")
@@ -71,14 +90,20 @@ def _contactos_sql(client, desde: date, hasta: date, hoy: date) -> str:
         for m in _meses(desde, hasta))
 
 
-def _acuerdos_sql(desde: date) -> str:
+def _acuerdos_sql(desde: date, ini: date) -> str:
     """Acuerdos del comité cliente por cliente: las mismas filas que cuenta
     contacto.sql_acuerdos_comite (una por acuerdo; valor = cuota 1; los que
-    Salesforce aún no trae, de MySql). La última versión de cada Id se elige
-    desde el 1 de enero, como el Inicio."""
-    return f"""SELECT Contacto__c, SAFE_CAST(Fecha AS DATE) AS fecha, IFNULL(Vr_Cuota_1__c, 0) AS valor
-    FROM ({ct.sql_filas_acuerdo_comite(date(desde.year, 1, 1))})
-    WHERE {ct._sql_con_meta_dia('Fecha', 'Operado_Por__c')} AND SAFE_CAST(Fecha AS DATE) BETWEEN @desde AND @hasta"""
+    Salesforce aún no trae, de MySql), con el momento en que se creó. La última
+    versión de cada Id se elige desde el 1 de enero, como el Inicio. Los del periodo
+    (en_periodo) se cuentan; los de los VENTANA_PAGO días antes solo sirven para saber
+    qué acuerdo originó cada pago."""
+    def parte(inicio_anio: date, d0: str, d1: str, en: str) -> str:
+        return f"""SELECT Contacto__c, SAFE_CAST(Fecha AS DATE) AS fecha, IFNULL(Vr_Cuota_1__c, 0) AS valor, Momento AS creado,
+           {en} AS en_periodo
+    FROM ({ct.sql_filas_acuerdo_comite(inicio_anio, con_momento=True)})
+    WHERE {ct._sql_con_meta_dia('Fecha', 'Operado_Por__c')} AND SAFE_CAST(Fecha AS DATE) BETWEEN {d0} AND {d1}"""
+    return (parte(date(desde.year, 1, 1), "@desde", "@hasta", "TRUE") + "\n    UNION ALL\n    "
+            + parte(date(ini.year, 1, 1), "@ini", "DATE_SUB(@desde, INTERVAL 1 DAY)", "FALSE"))
 
 
 def _recaudo_sql(desde: date, hasta: date, hoy: date) -> str:
@@ -108,14 +133,7 @@ def sql_marcador(client, desde: date, hasta: date, hoy: date) -> str:
     ini = desde - timedelta(days=VENTANA_PAGO)
     grupo = dm._GRUPO_OPERACION_SQL.replace("Operado_Por__c", "i.Operado_Por__c")
     return f"""
-WITH llamadas AS (
-  SELECT DISTINCT CodCampanna AS id, TRIM(Info1) AS c, Fecha AS dia,
-         SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS t
-  FROM `{dm.TABLA_MARCADOR}`
-  WHERE Fecha BETWEEN @ini AND @hasta AND IFNULL(TRIM(Info1), '') != ''
-    AND IFNULL(resultado, '') != 'No Marcado' AND NOT STARTS_WITH(IFNULL(resultado, ''), 'Pendiente Marcar')
-),
-camp AS (
+WITH camp AS (
   SELECT CodCampanna AS id, ANY_VALUE(Tipo) AS Tipo, TRIM(REGEXP_REPLACE(ANY_VALUE(Nombre), r'\\s+', ' ')) AS Nombre
   FROM `{dm.TABLA_MARCADOR}` WHERE Fecha BETWEEN @ini AND @hasta GROUP BY 1
 ),
@@ -124,23 +142,75 @@ contactos AS (
     {_contactos_sql(client, ini, hasta, hoy)})
   WHERE Fecha_Gestion BETWEEN @ini AND @hasta
 ),
--- Cada contacto, a la campaña que llamó al cliente por última vez ese día antes de la gestión.
+-- Gestiones contactadas con su canal y llamadas del marcador en las que el cliente habló
+-- con un asesor o interactuó (dm.RESULTADOS_INTERACTUO: contestó agente, ingresó a cola,
+-- marcó 1, pidió WhatsApp; nunca un audio mudo ni una máquina). jtortiz 26/11/2026.
+gest AS (
+  SELECT DISTINCT g.Contacto__c AS c, DATETIME(g.Fecha_Gestion__c, '{ct.TZ}') AS t,
+         IFNULL(NULLIF(UPPER(TRIM(g.Canal__c)), ''), '{SIN_GESTION}') AS canal
+  FROM `{ct.P}.SalesForce.Gestion_Oportunidad__c` g
+  WHERE {ct.sql_contactado('g.Estado_Contacto__c')}
+    AND {ct._rango_ts('g.Fecha_Gestion__c', ini - timedelta(days=1), hasta + timedelta(days=2))}
+),
+asesor AS (
+  SELECT DISTINCT CodCampanna AS id, TRIM(Info1) AS c, SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS t
+  FROM `{dm.TABLA_MARCADOR}`
+  WHERE Fecha BETWEEN DATE_SUB(@ini, INTERVAL 1 DAY) AND @hasta AND IFNULL(TRIM(Info1), '') != ''
+    AND resultado IN UNNEST(@interactuo)
+),
+-- Una gestión contactada la generó una llamada del marcador si: la gestión es de MARCADOR
+-- AUTOMATICO y la llamada fue ese día (FechaMod a veces llega horas después de la llamada:
+-- 25/11/2026, gestión 08:53 y "Contesto Agente" 11:14; se prefiere la de antes de la gestión);
+-- o la gestión es de otro canal (el IVR que pasa a la cola llega como LLAMADA INBOUND) y la
+-- llamada fue en los {ACUERDO_OTRO_CANAL_MIN} min antes (hasta {ct.MARCADOR_TOLERANCIA_MIN} después).
+par AS (
+  SELECT g.c, g.t AS tg, s.id, s.t, s.t <= DATETIME_ADD(g.t, INTERVAL {ct.MARCADOR_TOLERANCIA_MIN} MINUTE) AS antes
+  FROM gest g JOIN asesor s ON s.c = g.c
+    AND IF(g.canal = '{CANAL_MARCADOR}', DATE(s.t) = DATE(g.t),
+           s.t BETWEEN DATETIME_SUB(g.t, INTERVAL {ACUERDO_OTRO_CANAL_MIN} MINUTE)
+                   AND DATETIME_ADD(g.t, INTERVAL {ct.MARCADOR_TOLERANCIA_MIN} MINUTE))
+),
+-- Cada contacto (cliente × día), a la última llamada de ese día amarrada a una gestión
+-- contactada (par). Sin ella: id NULL → "Fuera del marcador" con el canal de la gestión del
+-- contacto. Una llamada de otra base que no habló con el cliente no se lleva el contacto.
 con_m AS (
-  SELECT k.Contacto__c AS c, k.Fecha_Gestion AS dia, k.Fecha_Gestion_Col AS t, k.Tipo_Contacto AS tipo, l.id
+  SELECT k.Contacto__c AS c, k.Fecha_Gestion AS dia, k.Fecha_Gestion_Col AS t, k.Tipo_Contacto AS tipo, p.id,
+         IF(p.id IS NULL, IFNULL(g.canal, '{SIN_GESTION}'), NULL) AS canal
   FROM contactos k
-  JOIN llamadas l ON l.c = k.Contacto__c AND l.dia = k.Fecha_Gestion
-                 AND l.t <= DATETIME_ADD(k.Fecha_Gestion_Col, INTERVAL {ct.MARCADOR_TOLERANCIA_MIN} MINUTE)
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY k.Contacto__c, k.Fecha_Gestion ORDER BY l.t DESC, l.id DESC) = 1
+  LEFT JOIN par p ON p.c = k.Contacto__c AND DATE(p.tg) = k.Fecha_Gestion
+  LEFT JOIN gest g ON g.c = k.Contacto__c AND g.t = k.Fecha_Gestion_Col
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY k.Contacto__c, k.Fecha_Gestion
+                             ORDER BY IF(p.antes, 0, 1), IF(p.antes, p.t, NULL) DESC, p.t, p.id DESC,
+                                      IF(g.canal = '{CANAL_MARCADOR}', 0, 1), g.canal) = 1
 ),
 acuerdos AS (
-    {_acuerdos_sql(desde)}
+    {_acuerdos_sql(desde, ini)}
 ),
--- Cada acuerdo, a la campaña del último contacto del marcador de los {VENTANA_ACUERDO} días anteriores.
-acu_m AS (
-  SELECT a.Contacto__c AS c, a.fecha, a.valor, m.id
+-- Cada acuerdo, a la campaña que lo generó (jtortiz 26/11/2026), no a la última que llamó:
+-- 1) la gestión que lo generó: la última "Cliente contactado" del cliente entre
+--    {ACUERDO_GESTION_MIN} min antes y 5 min después de crearse el acuerdo (su canal);
+-- 2) la campaña: la última llamada con asesor o interacción amarrada a esa gestión (como par);
+-- 3) sin esa llamada: id NULL → "Fuera del marcador" con el canal de la gestión.
+-- Que otra base llame después al cliente no le quita el acuerdo a la que lo generó.
+acu_g AS (
+  SELECT a.*, g.t AS tg, IFNULL(g.canal, '{SIN_GESTION}') AS canal
   FROM (SELECT *, ROW_NUMBER() OVER () AS n FROM acuerdos) a
-  JOIN con_m m ON m.c = a.Contacto__c AND m.dia BETWEEN DATE_SUB(a.fecha, INTERVAL {VENTANA_ACUERDO} DAY) AND a.fecha
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY a.n ORDER BY m.t DESC, m.id DESC) = 1
+  LEFT JOIN gest g ON g.c = a.Contacto__c
+    AND g.t BETWEEN DATETIME_SUB(a.creado, INTERVAL {ACUERDO_GESTION_MIN} MINUTE) AND DATETIME_ADD(a.creado, INTERVAL 5 MINUTE)
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY a.n ORDER BY g.t DESC) = 1
+),
+acu_m AS (
+  SELECT a.Contacto__c AS c, a.fecha, a.valor, a.creado, a.en_periodo, a.canal, s.id
+  FROM acu_g a
+  LEFT JOIN asesor s ON s.c = a.Contacto__c
+    AND IF(a.canal = '{CANAL_MARCADOR}', DATE(s.t) = DATE(IFNULL(a.tg, a.creado)),
+           s.t BETWEEN DATETIME_SUB(IFNULL(a.tg, a.creado), INTERVAL {ACUERDO_OTRO_CANAL_MIN} MINUTE)
+                   AND DATETIME_ADD(IFNULL(a.tg, a.creado), INTERVAL {ct.MARCADOR_TOLERANCIA_MIN} MINUTE))
+  -- primero la última llamada antes de la gestión (con tolerancia); si no, la primera después
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY a.n ORDER BY
+    IF(s.t <= DATETIME_ADD(IFNULL(a.tg, a.creado), INTERVAL {ct.MARCADOR_TOLERANCIA_MIN} MINUTE), 0, 1),
+    IF(s.t <= DATETIME_ADD(IFNULL(a.tg, a.creado), INTERVAL {ct.MARCADOR_TOLERANCIA_MIN} MINUTE), s.t, NULL) DESC,
+    s.t, s.id DESC) = 1
 ),
 prod AS (
   SELECT Oportunidad_Producto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
@@ -163,31 +233,41 @@ primeros AS (
     FROM pagos_crudos WHERE f0 IS NOT NULL AND {ct.sql_permitido('Operado_Por__c')})
   QUALIFY ROW_NUMBER() OVER (PARTITION BY c, FORMAT_DATE('%Y-%m', fecha) ORDER BY fecha) = 1
 ),
-cli_m AS (
-  SELECT p.c, p.fecha, m.id
-  FROM primeros p
-  JOIN con_m m ON m.c = p.c AND m.dia BETWEEN DATE_SUB(p.fecha, INTERVAL {VENTANA_PAGO} DAY) AND p.fecha
-  WHERE p.fecha BETWEEN @desde AND @hasta
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY p.c, p.fecha ORDER BY m.t DESC, m.id DESC) = 1
-),
 valores AS (
   SELECT *, ROW_NUMBER() OVER () AS n FROM (
     {_recaudo_sql(desde, hasta, hoy)})
   WHERE fecha IS NOT NULL
 ),
-val_m AS (
-  SELECT p.c, p.fecha, p.v, m.id
-  FROM valores p
-  JOIN con_m m ON m.c = p.c AND m.dia BETWEEN DATE_SUB(p.fecha, INTERVAL {VENTANA_PAGO} DAY) AND p.fecha
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY p.n ORDER BY m.t DESC, m.id DESC) = 1
+-- Cada pago de la fecha D (clientes con recaudo y recaudo; jtortiz 26/11/2026): si el cliente
+-- tiene acuerdos entre D − {VENTANA_PAGO} y D, va a donde quedó el último (su campaña, o fuera
+-- del marcador con el canal del acuerdo); si no, a la campaña de su último contacto del
+-- marcador (con_m con campaña) en esa ventana; si tampoco, fuera ("{SIN_CONTACTO}").
+pagos AS (
+  SELECT 'c' AS k, ROW_NUMBER() OVER () AS n, c, fecha, 0.0 AS v FROM primeros WHERE fecha BETWEEN @desde AND @hasta
+  UNION ALL SELECT 'v', n, c, fecha, CAST(v AS FLOAT64) FROM valores
+),
+pag_a AS (
+  SELECT p.*, a.c IS NOT NULL AS con_acuerdo, a.id AS id_a, a.canal AS canal_a
+  FROM pagos p
+  LEFT JOIN acu_m a ON a.c = p.c AND a.fecha BETWEEN DATE_SUB(p.fecha, INTERVAL {VENTANA_PAGO} DAY) AND p.fecha
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY p.k, p.n ORDER BY a.creado DESC, a.id DESC) = 1
+),
+pag_m AS (
+  SELECT x.k, x.c, x.fecha, x.v, IF(x.con_acuerdo, x.id_a, m.id) AS id,
+         IF(x.con_acuerdo, IF(x.id_a IS NULL, x.canal_a, NULL), IF(m.id IS NULL, '{SIN_CONTACTO}', NULL)) AS canal
+  FROM pag_a x
+  LEFT JOIN con_m m ON NOT x.con_acuerdo AND m.c = x.c AND m.id IS NOT NULL
+    AND m.dia BETWEEN DATE_SUB(x.fecha, INTERVAL {VENTANA_PAGO} DAY) AND x.fecha
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY x.k, x.n ORDER BY m.t DESC, m.id DESC) = 1
 ),
 eventos AS (
+  -- canal solo en lo que no generó ninguna campaña (Fuera del marcador)
   SELECT dia AS Fecha, id, c, IF(tipo != 'Recontacto_Mes', 1, 0) AS contactos, IF(tipo = 'Recontacto_Mes', 1, 0) AS recontactos,
-         IF(tipo = 'Nuevo_Localizado', 1, 0) AS nuevos, 0 AS acuerdos, 0.0 AS valor_acuerdos, 0 AS clientes_recaudo, 0.0 AS recaudo
+         IF(tipo = 'Nuevo_Localizado', 1, 0) AS nuevos, 0 AS acuerdos, 0.0 AS valor_acuerdos, 0 AS clientes_recaudo, 0.0 AS recaudo,
+         canal
   FROM con_m
-  UNION ALL SELECT fecha, id, c, 0, 0, 0, 1, CAST(valor AS FLOAT64), 0, 0.0 FROM acu_m
-  UNION ALL SELECT fecha, id, c, 0, 0, 0, 0, 0.0, 1, 0.0 FROM cli_m
-  UNION ALL SELECT fecha, id, c, 0, 0, 0, 0, 0.0, 0, CAST(v AS FLOAT64) FROM val_m
+  UNION ALL SELECT fecha, id, c, 0, 0, 0, 1, CAST(valor AS FLOAT64), 0, 0.0, IF(id IS NULL, canal, NULL) FROM acu_m WHERE en_periodo
+  UNION ALL SELECT fecha, id, c, 0, 0, 0, 0, 0.0, IF(k = 'c', 1, 0), v, canal FROM pag_m
 ),
 ev AS (
   SELECT e.*, e.id AS CodCampanna, e.c AS Info1, k.Tipo, k.Nombre
@@ -201,12 +281,13 @@ SELECT ev.Fecha AS fecha, ev.CodCampanna AS campana_id, ANY_VALUE(ev.Tipo) AS ti
        -- cada acuerdo con su valor (En vivo los muestra uno por uno; bcrodriguez 23/11/2026)
        ARRAY_AGG(IF(ev.acuerdos = 1, STRUCT(ev.Info1 AS cliente, CAST(ev.Fecha AS STRING) AS fecha,
                                            ROUND(ev.valor_acuerdos) AS valor, i.Operado_Por__c AS operador), NULL)
-                 IGNORE NULLS) AS lista_acuerdos
+                 IGNORE NULLS) AS lista_acuerdos,
+       ev.canal AS canal_fuera
 FROM ev
 LEFT JOIN (SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
            FROM `{dm.TABLA_INTRADIA}` GROUP BY Contacto__c) i ON i.Contacto__c = ev.Info1
 WHERE {dm._FILTRO}
-GROUP BY 1, 2, 5"""
+GROUP BY 1, 2, 5, canal_fuera"""
 
 
 def _sql_contactos_empresa(desde: date, hasta: date) -> str:
@@ -404,9 +485,17 @@ def armar(filas: list, empresa: dict) -> dict:
     hoy tras un contacto de ayer): cuenta en el total y en su campaña.
     """
     total, por_campana, por_dia, por_grupo = _vacio(), {}, {}, {}
+    # Lo que no generó ninguna campaña del marcador (WhatsApp, inbound…), por canal de la gestión
+    # (contactos y acuerdos) o del acuerdo que originó el pago. Marcador + fuera = empresa.
+    fuera = {**_vacio(), "por_canal": {}}
     for f in filas:
-        _sumar(total, f)
         cid = str(f.get("campana_id") or "")
+        if not cid:
+            canal = f.get("canal_fuera") or SIN_GESTION
+            _sumar(fuera, f)
+            _sumar(fuera["por_canal"].setdefault(canal, {"canal": canal, **_vacio()}), f)
+            continue
+        _sumar(total, f)
         c = por_campana.setdefault(cid, {"campana_id": cid, "nombre": f.get("nombre"), "tipo": f.get("tipo"),
                                          **_vacio(), "lista_acuerdos": []})
         _sumar(c, f)
@@ -424,8 +513,12 @@ def armar(filas: list, empresa: dict) -> dict:
     parte = {c: (round(100.0 * total[c] / empresa[c], 1) if empresa.get(c) else None)
              for c in ("contactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")}
     orden_grupos = dm.GRUPOS_OPERACION + [dm.SIN_OPERACION]
+    fuera["valor_acuerdos"], fuera["recaudo"] = round(fuera["valor_acuerdos"]), round(fuera["recaudo"])
+    fuera["por_canal"] = sorted(({**x, "valor_acuerdos": round(x["valor_acuerdos"]), "recaudo": round(x["recaudo"])}
+                                 for x in fuera["por_canal"].values()),
+                                key=lambda x: (-x["acuerdos"], -x["contactos"]))
     return {
-        "marcador": total, "empresa": empresa, "parte": parte,
+        "marcador": total, "empresa": empresa, "parte": parte, "fuera_marcador": fuera,
         "por_campana": por_campana,
         # campaña × día, para comparar un grupo de campañas con la empresa día por día (Ciclo de clientes)
         "por_campana_dia": [{"campana_id": str(f.get("campana_id") or ""), "fecha": f["fecha"], **{c: f.get(c) or 0 for c in CAMPOS}}

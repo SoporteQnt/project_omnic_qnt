@@ -1698,6 +1698,10 @@
   // Seis tarjetas como el Inicio: lo del marcador, su parte del total de la empresa y el total.
   function pintarNegocio(r) {
     const m = (r && r.marcador) || {}, e = (r && r.empresa) || {}, p = (r && r.parte) || {};
+    const fuera = (r && r.fuera_marcador) || { contactos: 0, acuerdos: 0, valor_acuerdos: 0, clientes_recaudo: 0, recaudo: 0, por_canal: [] };
+    // Detalle de "fuera del marcador" por canal de una métrica (solo los canales que tienen).
+    const porCanal = (c, fmt) => (fuera.por_canal || []).filter(x => x[c]).sort((a, b) => b[c] - a[c])
+      .map(x => `• ${x.canal}: ${(fmt || num)(x[c])}`).join('\n');
     const cont = $('dmNegocio');
     cont.innerHTML = '';
     const tarjeta = (k, titulo, valor, parte, sub, ayuda) => {
@@ -1712,16 +1716,27 @@
     };
     const de = (c, fmt) => p[c] == null ? 'La empresa no tiene en el periodo' : `${pct(p[c])} de ${(fmt || num)(e[c])} de la empresa`;
     cont.append(
-      tarjeta('contacto', 'Contacto del mes', num(m.contactos), p.contactos, `${de('contactos')} · ${num((m.contactos || 0) + (m.recontactos || 0))} con recontactos`,
-        'Primer contacto del mes de cada cliente que se le cuenta al marcador (como Contactos_Dias_Habiles del Inicio). Con recontactos: todos los días-cliente contactados.'),
+      tarjeta('contacto', 'Contacto del mes', num(m.contactos), p.contactos, `${de('contactos')} · ${num((m.contactos || 0) + (m.recontactos || 0))} con recontactos`
+        + (fuera.contactos ? ` · ${num(fuera.contactos)} fuera del marcador` : ''),
+        'Primer contacto del mes de cada cliente que generó una de estas campañas (como Contactos_Dias_Habiles del Inicio): una llamada suya en la que el cliente habló con un asesor o interactuó dio una gestión "Cliente contactado" ese día. Los audios mudos y las máquinas no generan contactos. Con recontactos: todos los días-cliente contactados.'
+        + (fuera.contactos ? '\n\nFuera del marcador (canal de la gestión):\n' + porCanal('contactos') : '')),
       tarjeta('localizados', 'Nuevos localizados', num(m.nuevos), p.nuevos, de('nuevos'), 'Clientes contactados por primera vez, como Performance › Diario y el Inicio.'),
-      tarjeta('venta', 'Acuerdos', num(m.acuerdos), p.acuerdos, de('acuerdos'), 'Acuerdos con las reglas del comité (como el Inicio) cuyo último contacto del marcador en los 7 días antes fue una de estas campañas.'),
+      tarjeta('venta', 'Acuerdos', num(m.acuerdos), p.acuerdos,
+        `${de('acuerdos')}${fuera.acuerdos ? ` · ${num(fuera.acuerdos)} fuera del marcador (${moneyM(fuera.valor_acuerdos)})` : ''}`,
+        'Acuerdos con las reglas del comité (como el Inicio) que generó una de estas campañas: la gestión que creó el acuerdo salió de una llamada en la que el cliente habló con un asesor o interactuó. Los audios mudos y las máquinas no generan acuerdos.'
+        + (fuera.acuerdos ? '\n\nFuera del marcador (canal de la gestión que lo generó):\n' + (fuera.por_canal || []).filter(x => x.acuerdos).map(x => `• ${x.canal}: ${num(x.acuerdos)} (${moneyM(x.valor_acuerdos)})`).join('\n') : '')),
       tarjeta('venta', 'Valor de los acuerdos', moneyM(m.valor_acuerdos), p.valor_acuerdos, de('valor_acuerdos', moneyM), 'Cuota 1 de esos acuerdos, como el Inicio.'),
-      tarjeta('recaudo', 'Clientes con recaudo', num(m.clientes_recaudo), p.clientes_recaudo, de('clientes_recaudo'), 'Clientes con su primer pago del mes y un contacto del marcador en los 30 días antes.'),
-      tarjeta('recaudo', 'Recaudo', moneyM(m.recaudo), p.recaudo, de('recaudo', moneyM), 'Pagos de clientes con un contacto del marcador en los 30 días antes (reporteMes, como el Inicio; en meses cerrados, pagos por cliente).'),
+      tarjeta('recaudo', 'Clientes con recaudo', num(m.clientes_recaudo), p.clientes_recaudo,
+        `${de('clientes_recaudo')}${fuera.clientes_recaudo ? ` · ${num(fuera.clientes_recaudo)} fuera del marcador` : ''}`,
+        'Clientes con su primer pago del mes que generó una de estas campañas: el acuerdo de los 30 días antes salió de ella o, sin acuerdo, su último contacto del marcador en esos 30 días.'
+        + (fuera.clientes_recaudo ? '\n\nFuera del marcador (canal del acuerdo, o sin contacto del marcador):\n' + porCanal('clientes_recaudo') : '')),
+      tarjeta('recaudo', 'Recaudo', moneyM(m.recaudo), p.recaudo,
+        `${de('recaudo', moneyM)}${fuera.recaudo ? ` · ${moneyM(fuera.recaudo)} fuera del marcador` : ''}`,
+        'Pagos que generó una de estas campañas: el último acuerdo del cliente en los 30 días antes del pago salió de ella o, si no tuvo acuerdo, su último contacto del marcador en esos 30 días (reporteMes, como el Inicio; en meses cerrados, pagos por cliente de RegistroPagoProducto, que no suma igual que el Inicio).'
+        + (fuera.recaudo ? '\n\nFuera del marcador (canal del acuerdo, o sin contacto del marcador):\n' + porCanal('recaudo', moneyM) : '')),
     );
     $('dmNegocioNota').textContent = r
-      ? `Del ${r.desde} al ${r.hasta}${r.operacion ? ' · con el filtro de operación' : ''}. La barra es la parte del marcador sobre el total de la empresa, leído con las mismas fuentes del Inicio (con "Este mes" da lo mismo que el Inicio). Cada contacto va a la campaña que llamó al cliente por última vez ese día antes de la gestión; cada acuerdo, a la del último contacto en los 7 días antes; cada pago, a la del último contacto en los 30 días antes.`
+      ? `Del ${r.desde} al ${r.hasta}${r.operacion ? ' · con el filtro de operación' : ''}. La barra es la parte del marcador sobre el total de la empresa, leído con las mismas fuentes del Inicio (con "Este mes" da lo mismo que el Inicio). Cada campaña se queda con lo que generó, aunque otra base vuelva a llamar al cliente: el contacto y el acuerdo, si salieron de una llamada suya en la que el cliente habló con un asesor o interactuó (los audios mudos y las máquinas no generan nada); el pago, si el acuerdo que lo originó es suyo (sin acuerdo, el último contacto suyo en los 30 días antes). Lo que salió por inbound, WhatsApp u otro canal va a "fuera del marcador"; marcador + fuera = total de la empresa.`
       : 'Calculando el resultado de negocio (unos 10 segundos)…';
   }
 
