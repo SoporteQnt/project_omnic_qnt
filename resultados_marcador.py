@@ -529,8 +529,9 @@ def armar(filas: list, empresa: dict) -> dict:
 
 
 def obtener_resultados(client, desde: date, hasta: date, hoy: date, tipo: str = "", buscar: str = "",
-                       campana: str = "", operacion: str = "") -> dict:
-    """Resultado de negocio del marcador y total de la empresa en el periodo."""
+                       campana: str = "", operacion: str = "", refrescar: bool = False) -> dict:
+    """Resultado de negocio del marcador y total de la empresa en el periodo.
+    refrescar: recalcula aunque haya algo guardado (el correo programado del informe)."""
     if (hasta - desde).days > MAX_DIAS:
         raise ValueError("El rango máximo es de 3 meses.")
     op_grupos, op_operadores, op_sin, operacion = dm.leer_operacion(operacion)
@@ -550,7 +551,7 @@ def obtener_resultados(client, desde: date, hasta: date, hoy: date, tipo: str = 
             return f_filas.result(), f_empresa.result()
     # contacto._guardado: los pedidos iguales que llegan juntos (En vivo, Tablero y la evaluación del
     # Ciclo piden los mismos días) esperan una sola consulta en vez de correr una cada uno.
-    filas, empresa = ct._guardado(clave, ttl, calcular)
+    filas, empresa = ct._guardado(clave, ttl, calcular, refrescar)
     datos = armar(filas, empresa)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion, **datos,
             "reglas": {"ventana_acuerdo": VENTANA_ACUERDO, "ventana_pago": VENTANA_PAGO,

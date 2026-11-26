@@ -184,8 +184,9 @@ def accion_ivr(c: dict, promedio: float) -> tuple:
 
 
 def _resumir(filas: list, contestacion: dict) -> dict:
-    tot = {k: sum(f[k] for f in filas) for k in ("marcados", "efectivos", "acuerdos", "registros", "positivos_ivr",
-                                                  "transferidos", "filas_ivr")}
+    tot = {k: sum(f[k] or 0 for f in filas) for k in ("marcados", "efectivos", "acuerdos", "registros", "positivos_ivr",
+                                                       "transferidos", "filas_ivr", "nuevos", "contactos",
+                                                       "valor_acuerdos")}
     contestados = sum((contestacion.get(f["campana"]) or {}).get("contestados") or 0 for f in filas)
     tot.update({"campanas": len(filas), "activas": sum(f["activa"] for f in filas),
                 "pct_contestacion": dm._pct(contestados, tot["marcados"]),
@@ -256,11 +257,34 @@ def lo_que_funciona(filas: list, tipos: list) -> list:
     return salida
 
 
-def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: datetime) -> dict:
+def con_resultados(medidas: dict, resultados) -> dict:
+    """Medidas con los contactos y acuerdos de resultados_marcador (las mismas fuentes y
+    reglas de Performance › Diario y el Inicio, cliente por cliente; jcdelgadillo
+    26/11/2026): efectivos = todos los clientes contactados del día que generó la
+    campaña (nuevos localizados + contacto del mes + recontactos) y acuerdos = los del
+    comité que generó. Sin resultados (None) quedan las de medir_marcador. No toca la
+    caché: devuelve una copia."""
+    if resultados is None:
+        return medidas
+    salida = {}
+    for clave, m in medidas.items():
+        r = resultados.get(clave[1:] if clave.startswith("m") else clave) or {}
+        salida[clave] = {**m, "efectivos": (r.get("contactos") or 0) + (r.get("recontactos") or 0),
+                         "acuerdos": r.get("acuerdos") or 0}
+    return salida
+
+
+def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: datetime, resultados=None) -> dict:
     """Filas por campaña con su acción, totales y la estructura tipo → operación.
-    tareas/medidas: de contacto.medir_marcador; contestacion: de leer_contestacion."""
+    tareas/medidas: de contacto.medir_marcador; contestacion: de leer_contestacion;
+    resultados: por_campana de resultados_marcador ({CodCampanna: contactos, recontactos,
+    nuevos, acuerdos, valor_acuerdos}) o None si no se pudo leer.
+    Cada contacto suma a su métrica sin importar el grupo de la campaña: el de un
+    cliente que nunca había sido contactado es un nuevo localizado (Localización); los
+    demás, de clientes LOCALIZADO o PERDIDO, son contactos (Contacto)."""
     ahora = ahora.replace(tzinfo=None)
     tareas = tareas + tareas_sin_cliente(tareas, contestacion, ahora)
+    medidas = con_resultados(medidas, resultados)
     seg = ct.seguimiento_tareas(tareas, medidas, ahora)["tareas"]
     marc = [contestacion[t["campana"]] for t in seg if t["campana"] in contestacion]
     _, por_tipo = dm.armar_resumen(marc)
@@ -277,6 +301,8 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
             accion, que_hacer = accion_ivr(c, prom)
         activa = bool(t.get("ultima")) and t["ultima"] >= limite
         base = dm._base_campana(c) if c else t["registros"]
+        r = (resultados or {}).get(str(t["campana"])) or {}
+        nuevos = (r.get("nuevos") or 0) if resultados is not None else None
         filas.append({
             "campana": t["campana"], "nombre": t["nombre"], "tipo": t["grupo"], "operador": t["operador"],
             "operacion": operacion(t["operador"]),
@@ -293,6 +319,8 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
             "transferidos": c.get("al_agente") or 0,
             "llamadas": c.get("llamadas") or 0,
             "registros": t["registros"], "gestionados": t["gestionados"], "efectivos": t["efectivos"],
+            "nuevos": nuevos, "contactos": t["efectivos"] - (nuevos or 0),
+            "valor_acuerdos": r.get("valor_acuerdos") or 0,
             "acuerdos": t["acuerdos"], "contactabilidad": t["contactabilidad"], "referencia": t["referencia"],
             "que_hacer": que_hacer, "minutos": t["minutos"], "sin_cliente": bool(t.get("sin_cliente")),
         })
@@ -317,7 +345,7 @@ def armar_informe(tareas: list, medidas: dict, contestacion: dict, ahora: dateti
             "funcionando": lo_que_funciona(filas, tipos),
             "pred_contacto": _resumir([f for f in filas if f["tipo"] == PRED_CONTACTO], contestacion),
             "pred_localizacion": _resumir([f for f in filas if f["tipo"] == PRED_LOCALIZACION], contestacion),
-            "ivr": _resumir(ivr, contestacion),
+            "ivr": _resumir(ivr, contestacion), "con_resultados": resultados is not None,
             "dia": ahora.date().isoformat(), "generado": ahora.strftime("%d/%m/%Y %H:%M")}
 
 
@@ -327,9 +355,39 @@ def obtener_informe(client, dia: date, ahora: datetime, refrescar: bool = False)
                                    lambda: ct.medir_marcador(client, dia, ahora), refrescar)
     contestacion = ct._guardado(("informe_contestacion", dia.isoformat()), 180,
                                 lambda: leer_contestacion(client, dia), refrescar)
-    datos = armar_informe(tareas, medidas, contestacion, ahora)
+    res = leer_resultados(client, dia, ahora, refrescar)
+    datos = armar_informe(tareas, medidas, contestacion, ahora, res["por_campana"] if res else None)
+    # Total de la empresa del día (mismas reglas del Inicio y Diario) para decir qué parte generó el marcador.
+    e = (res or {}).get("empresa") or {}
+    datos["empresa"] = {k: e.get(k) for k in ("nuevos", "acuerdos", "valor_acuerdos")} if res else None
     datos["dia"] = dia.isoformat()
     return datos
+
+
+def _parte_empresa(d: dict) -> str:
+    """'el marcador generó 10 de los 18 nuevos localizados de hoy · 8 de los 30 acuerdos ($4,1 M de $30,8 M)'."""
+    e, T = d.get("empresa"), d["totales"]
+    if not e or e.get("acuerdos") is None:
+        return ""
+    partes = []
+    if e.get("nuevos") is not None:
+        partes.append(f"{_n(T['nuevos'])} de los {_n(e['nuevos'])} nuevos localizados")
+    partes.append(f"{_n(T['acuerdos'])} de los {_n(e['acuerdos'])} acuerdos ({_plata(T['valor_acuerdos'])} de "
+                  f"{_plata(e.get('valor_acuerdos'))})")
+    return "El marcador generó " + " · ".join(partes) + " de toda la empresa en el día (el resto, inbound, WhatsApp y otros canales)."
+
+
+def leer_resultados(client, dia: date, ahora: datetime, refrescar: bool = False):
+    """Contactos, nuevos localizados y acuerdos del comité por campaña del día
+    (resultados_marcador, con su caché compartida con En vivo y el Tablero). None si
+    falla: el informe sale igual con las medidas de medir_marcador."""
+    import logging
+    import resultados_marcador as rm
+    try:
+        return rm.obtener_resultados(client, dia, dia, ahora.date(), refrescar=refrescar)
+    except Exception:
+        logging.getLogger(__name__).exception("Informe del marcador: no se pudieron leer los resultados")
+        return None
 
 
 # ─── Correo (HTML con tablas y una hoja de estilos en el <head>) ─────────
@@ -375,6 +433,31 @@ CLASE_ACCION = {"Mover ya": "pm", "Revisar": "pr", "Reforzar": "pf", "Mantener":
 
 def _n(v) -> str:
     return dm._num(v)
+
+
+def _nn(v) -> str:
+    """Número o "–" si no se pudo leer (nuevos localizados sin resultados)."""
+    return "–" if v is None else _n(v)
+
+
+def _plata(v) -> str:
+    """Valor en pesos corto: $850 mil, $12,3 M."""
+    v = v or 0
+    if v >= 1_000_000:
+        return f"${v / 1_000_000:.1f} M".replace(".", ",")
+    return f"${round(v / 1000):,} mil".replace(",", ".") if v else "$0"
+
+
+def _celda_acuerdos(f: dict) -> str:
+    sub = f"<br><span class='s'>{_plata(f['valor_acuerdos'])}</span>" if f["acuerdos"] else ""
+    return f"<td class='c nw'><b>{_n(f['acuerdos'])}</b>{sub}</td>"
+
+
+def _celdas_metricas(f: dict) -> str:
+    """Nuevos localizados (métrica de Localización) y contactos de clientes LOCALIZADO o
+    PERDIDO (métrica de Contacto) de la campaña."""
+    return (f"<td class='c'><b>{_nn(f['nuevos'])}</b></td>"
+            f"<td class='c'><b>{_n(f['contactos'])}</b></td>")
 
 
 def _pc(v, dec=1) -> str:
@@ -453,15 +536,15 @@ def _celdas_comunes(f: dict, color: str) -> str:
 def _tabla_predictivo(filas: list, color: str) -> str:
     h = ["<table class='t' cellpadding='0' cellspacing='0'><tr><th>Acción</th><th>Campaña</th><th>Horario</th>"
          "<th>Avance</th><th>Contactabilidad<br><span style='text-transform:none'>(su tipo)</span></th>"
-         "<th>Contactos</th><th>Acuerdos</th><th>Contestación<br><span style='text-transform:none'>"
-         "· transferidos</span></th><th>Qué hacer</th></tr>"]
+         "<th>Nuevos<br>localizados</th><th>Contactos</th><th>Acuerdos</th><th>Contestación<br>"
+         "<span style='text-transform:none'>· transferidos</span></th><th>Qué hacer</th></tr>"]
     for i, f in enumerate(filas):
         h.append(
             f"<tr{_clase_fila(f, i)}>{_celdas_comunes(f, color)}"
             f"<td class='nw'><b class='{_comparar(f['contactabilidad'], f['referencia'])}' style='font-size:14px'>"
-            f"{_fr(f['contactabilidad'])}</b> <span class='g'>({_fr(f['referencia'])})</span></td>"
-            f"<td><b>{_n(f['efectivos'])}</b><br><span class='s'>de {_n(f['registros'])}</span></td>"
-            f"<td class='c'><b>{_n(f['acuerdos'])}</b></td>"
+            f"{_fr(f['contactabilidad'])}</b> <span class='g'>({_fr(f['referencia'])})</span>"
+            f"<br><span class='s'>{_n(f['efectivos'])} de {_n(f['registros'])}</span></td>"
+            f"{_celdas_metricas(f)}{_celda_acuerdos(f)}"
             f"<td class='nw g'>{_pc(f['pct_contestacion'])}<br><span class='s'>{_n(f['transferidos'])} al agente"
             f"</span></td><td class='q'>{escape(_que_hacer(f))}</td></tr>")
     h.append("</table>")
@@ -471,7 +554,8 @@ def _tabla_predictivo(filas: list, color: str) -> str:
 def _tabla_ivr(filas: list, color: str) -> str:
     h = ["<table class='t' cellpadding='0' cellspacing='0'><tr><th>Acción</th><th>Campaña</th><th>Horario</th>"
          "<th>Avance</th><th>Contestación<br><span style='text-transform:none'>(su tipo)</span></th>"
-         "<th>Sin contacto</th><th>Positivos IVR</th><th>Acuerdos</th><th>Qué hacer</th></tr>"]
+         "<th>Sin contacto</th><th>Positivos IVR</th><th>Nuevos<br>localizados</th><th>Contactos</th>"
+         "<th>Acuerdos</th><th>Qué hacer</th></tr>"]
     for i, f in enumerate(filas):
         h.append(
             f"<tr{_clase_fila(f, i)}>{_celdas_comunes(f, color)}"
@@ -482,7 +566,7 @@ def _tabla_ivr(filas: list, color: str) -> str:
             f"<br>desconectado {_pc(f['pct_desconectado'], 0)}</td>"
             f"<td class='nw'><b>{_n(f['positivos_ivr'])}</b><br><span class='s'>{_pc(f['pct_positivos'])} de lo "
             f"cargado<br>{_n(f['interactuo'])} interactuó · {_n(f['escucho'])} escuchó</span></td>"
-            f"<td class='c'><b>{_n(f['acuerdos'])}</b></td><td class='q'>{escape(_que_hacer(f))}</td></tr>")
+            f"{_celdas_metricas(f)}{_celda_acuerdos(f)}<td class='q'>{escape(_que_hacer(f))}</td></tr>")
     h.append("</table>")
     return "".join(h)
 
@@ -554,16 +638,18 @@ def _resumen(d: dict) -> str:
     """Una fila por operación (con lo que tiene que mover) y por tipo dentro."""
     h = ["<table class='t box' cellpadding='0' cellspacing='0'><tr>"]
     h += [f"<th>{c}</th>" for c in ("Operación · tipo", "Activas", "Mover ya", "Revisar", "Reforzar", "Resultado",
-                                    "Su tipo", "Acuerdos")]
+                                    "Su tipo", "Nuevos localizados", "Contactos", "Acuerdos")]
     h.append("</tr>")
     ref = {tp["tipo"]: tp for tp in d["tipos"]}
+    nuevos = (lambda x: _n(x["nuevos"])) if d.get("con_resultados") else (lambda x: "–")
     for o in d["operaciones"]:
         cu = o["cuenta"]
         h.append(f"<tr class='th'><td style='color:{COLOR_OPERACION[o['operacion']]}'>{o['operacion']}</td>"
                  f"<td>{_n(o['activas'])} <span class='g' style='font-weight:400'>de {_n(o['campanas'])}</span></td>")
         for s in ("Mover ya", "Revisar", "Reforzar"):
             h.append(f"<td class='c'>{_etiqueta(s, cu[s]) if cu[s] else '–'}</td>")
-        h.append(f"<td colspan='2'></td><td>{_n(o['acuerdos'])}</td></tr>")
+        h.append(f"<td colspan='2'></td><td>{nuevos(o)}</td><td>{_n(o['contactos'])}</td>"
+                 f"<td class='nw'>{_n(o['acuerdos'])} <span class='s'>{_plata(o['valor_acuerdos'])}</span></td></tr>")
         for tp in o["tipos"]:
             pred, cu = tp["predictivo"], tp["cuenta"]
             r = ref[tp["tipo"]]
@@ -574,7 +660,8 @@ def _resumen(d: dict) -> str:
             for s in ("Mover ya", "Revisar", "Reforzar"):
                 h.append(f"<td class='c'>{_etiqueta(s, cu[s]) if cu[s] else '–'}</td>")
             h.append(f"<td class='nw'><b>{val}</b> <span class='s'>{'contacto' if pred else 'contestación'}</span></td>"
-                     f"<td class='g'>{val_ref}</td><td>{_n(tp['acuerdos'])}</td></tr>")
+                     f"<td class='g'>{val_ref}</td><td>{nuevos(tp)}</td><td>{_n(tp['contactos'])}</td>"
+                     f"<td>{_n(tp['acuerdos'])}</td></tr>")
     h.append("</table>")
     return "".join(h)
 
@@ -601,14 +688,19 @@ def html_informe(d: dict) -> str:
                   f"{_n(T['campanas'])}</span>", "con llamadas en la última hora", "#344054"),
          _tarjeta("Mover ya", _n(C["Mover ya"]), f"revisar {_n(C['Revisar'])} · reforzar {_n(C['Reforzar'])}",
                   "#d92d20"),
-         _tarjeta("Predictivo contacto", _fr(PC["contactabilidad"]),
-                  f"{_n(PC['efectivos'])} contactos · {_n(PC['acuerdos'])} acuerdos", COLOR_TIPO[PRED_CONTACTO]),
-         _tarjeta("Predictivo localización", _fr(PL["contactabilidad"]),
-                  f"{_n(PL['efectivos'])} contactos · {_n(PL['acuerdos'])} acuerdos", COLOR_TIPO[PRED_LOCALIZACION]),
+         _tarjeta("Localización", _n(T["nuevos"]) if d.get("con_resultados") else "–",
+                  f"nuevos localizados · {_fr(PL['contactabilidad'])} en sus campañas",
+                  COLOR_TIPO[PRED_LOCALIZACION]),
+         _tarjeta("Contacto", _n(T["contactos"]),
+                  f"localizados y perdidos · {_fr(PC['contactabilidad'])} en sus campañas", COLOR_TIPO[PRED_CONTACTO]),
          _tarjeta("IVR Audio y Cola", _pc(I["pct_contestacion"]),
                   f"{_n(I['marcados'])} marcados · {_n(I['positivos_ivr'])} positivos", COLOR_TIPO["Audio"]),
-         _tarjeta("Acuerdos", _n(T["acuerdos"]), "desde el día de carga", "#12b76a"),
-         "</tr></table></td></tr>", _funcionando(d),
+         _tarjeta("Acuerdos", _n(T["acuerdos"]), f"{_plata(T['valor_acuerdos'])} · los que generó cada campaña",
+                  "#12b76a"),
+         "</tr></table></td></tr>",
+         (f"<tr><td style='padding:8px 4px 0;font-size:13px;color:#344054'>{escape(_parte_empresa(d))}</td></tr>"
+          if _parte_empresa(d) else ""),
+         _funcionando(d),
          "<tr><td style='padding:14px 0 0'><div style='font-size:15px;font-weight:700;margin-bottom:6px'>"
          "Resumen por operación</div>", _resumen(d), "</td></tr>"]
     for o in d["operaciones"]:
@@ -616,7 +708,9 @@ def html_informe(d: dict) -> str:
         h.append(f"<tr><td style='padding:28px 0 0'><table cellpadding='0' cellspacing='0' width='100%'><tr>"
                  f"<td class='tp' style='background:{col}'><div class='tp1'>{op} "
                  f"<span style='font-weight:400;font-size:14px'>· {_n(o['activas'])} activas de "
-                 f"{_n(o['campanas'])} · {_n(o['efectivos'])} contactos · {_n(o['acuerdos'])} acuerdos</span></div>"
+                 f"{_n(o['campanas'])} · {_nn(o['nuevos'] if d.get('con_resultados') else None)} nuevos localizados · "
+                 f"{_n(o['contactos'])} contactos · {_n(o['acuerdos'])} acuerdos ({_plata(o['valor_acuerdos'])})"
+                 f"</span></div>"
                  f"<div style='margin-top:6px'>{_cuentas(o['cuenta'])}{_resaltadas_op(d, op)}</div>"
                  f"</td></tr></table></td></tr>")
         for tp in o["tipos"]:
@@ -649,8 +743,12 @@ def html_informe(d: dict) -> str:
              f"verde con {round(ct.SEG_BUENA * 100)}% o más de ese valor y en rojo con menos del "
              f"{round(ct.SEG_MALA * 100)}%; contestación en verde o rojo con {dm._num(dm.UMBRAL_PUNTOS)} puntos "
              "o más de diferencia). "
-             "Predictivo · Contacto = la mayoría de sus clientes está LOCALIZADO en el intradía; Localización = "
-             "NO_LOCALIZADO o PERDIDO. Positivos IVR = interactuó (marcó 1, pidió WhatsApp o pasó a un asesor) o escuchó el audio completo (\"Efectiva Audio 1\"), sobre los registros cargados. La "
+             "Predictivo · Localización = más de la mitad de sus clientes está NO_LOCALIZADO en el intradía (su "
+             "contacto es un nuevo localizado); Contacto = el resto (LOCALIZADO y PERDIDO). Ese grupo solo sirve "
+             "para comparar campañas: cada contacto suma a su métrica sin importar la campaña. Nuevos localizados = "
+             "clientes contactados por primera vez (Localización); Contactos = los demás contactados, LOCALIZADO o "
+             "PERDIDO (Contacto); acuerdos del comité con su valor (cuota 1). Cada contacto y acuerdo va a la "
+             "campaña que lo generó, con las mismas fuentes y reglas de Performance › Diario y el Inicio. Positivos IVR = interactuó (marcó 1, pidió WhatsApp o pasó a un asesor) o escuchó el audio completo (\"Efectiva Audio 1\"), sobre los registros cargados. La "
              "operación es la de la mayoría de los clientes de la campaña. El marcador tarda hasta 30 minutos en "
              "subir datos. Detalle de todas las campañas en el Excel adjunto. Generado por la app de QNT."
              "</td></tr></table></td></tr></table>")
@@ -670,7 +768,10 @@ def texto_informe(d: dict) -> str:
     T = d["totales"]
     lineas = [f"Campañas del marcador · {d['generado']}",
               f"Activas {T['activas']} de {T['campanas']} · Mover ya {T['cuenta']['Mover ya']} · "
-              f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}", ""]
+              f"Revisar {T['cuenta']['Revisar']} · Reforzar {T['cuenta']['Reforzar']}",
+              f"Nuevos localizados {_nn(T['nuevos'] if d.get('con_resultados') else None)} · "
+              f"Contactos {_n(T['contactos'])} · Acuerdos {_n(T['acuerdos'])} ({_plata(T['valor_acuerdos'])})",
+              _parte_empresa(d), ""]
     lineas.append("LO QUE ESTÁ FUNCIONANDO")
     for g in d["funcionando"]:
         for f in g["campanas"]:
@@ -723,10 +824,10 @@ def _cuentas_resultado(filas: list) -> str:
 def _tabla_cierre(filas: list, pred: bool, color: str) -> str:
     h = ["<table class='t' cellpadding='0' cellspacing='0'><tr><th>Terminó</th><th>Campaña</th><th>Horario</th>"
          "<th>Avance</th>",
-         ("<th>Contactabilidad<br><span style='text-transform:none'>(su tipo)</span></th><th>Contactos</th>"
+         ("<th>Contactabilidad<br><span style='text-transform:none'>(su tipo)</span></th>"
           if pred else
           "<th>Contestación<br><span style='text-transform:none'>(su tipo)</span></th><th>Positivos IVR</th>"),
-         "<th>Acuerdos</th></tr>"]
+         "<th>Nuevos<br>localizados</th><th>Contactos</th><th>Acuerdos</th></tr>"]
     filas = sorted(filas, key=lambda f: (ORDEN_RESULTADO.index(resultado(f)), -f["registros"]))
     for i, f in enumerate(filas):
         texto, clase = RESULTADO.get(f["accion"], ("Sin calificar", "pk"))
@@ -736,8 +837,8 @@ def _tabla_cierre(filas: list, pred: bool, color: str) -> str:
                  if avisos else "")
         if pred:
             medida = (f"<td class='nw'><b class='{_comparar(f['contactabilidad'], f['referencia'])}'>"
-                      f"{_fr(f['contactabilidad'])}</b> <span class='g'>({_fr(f['referencia'])})</span></td>"
-                      f"<td class='nw'><b>{_n(f['efectivos'])}</b><span class='s'> de {_n(f['registros'])}</span></td>")
+                      f"{_fr(f['contactabilidad'])}</b> <span class='g'>({_fr(f['referencia'])})</span>"
+                      f"<br><span class='s'>{_n(f['efectivos'])} de {_n(f['registros'])}</span></td>")
         else:
             medida = (f"<td class='nw'><b class='{_comparar_puntos(f['pct_contestacion'], f['pct_contestacion_tipo'])}'>"
                       f"{_pc(f['pct_contestacion'])}</b> <span class='g'>({_pc(f['pct_contestacion_tipo'])})</span></td>"
@@ -747,8 +848,7 @@ def _tabla_cierre(filas: list, pred: bool, color: str) -> str:
                  f"<td class='n'><b>{escape(f['nombre'])}</b><br><span class='s'>{escape(sub)}</span>{aviso}</td>"
                  f"<td class='nw'>{f['desde']} – {f['ultima'] or '…'}</td>"
                  f"<td class='nw'>{_pc(f['avance'], 0)}<span class='s'> · {_n(f['marcados'])}/{_n(f['base'])}</span>"
-                 f"{_barra(f['avance'], 100, color)}</td>{medida}"
-                 f"<td class='c'><b>{_n(f['acuerdos'])}</b></td></tr>")
+                 f"{_barra(f['avance'], 100, color)}</td>{medida}{_celdas_metricas(f)}{_celda_acuerdos(f)}</tr>")
     h.append("</table>")
     return "".join(h)
 
@@ -790,7 +890,8 @@ def excel_cierre(d: dict) -> bytes:
             "Interactuó": None if pred else f["interactuo"], "Escuchó": None if pred else f["escucho"],
             "% Máquina": None if pred else f["pct_maquina"], "% No contesta": None if pred else f["pct_no_contesta"],
             "% Desconectado": None if pred else f["pct_desconectado"],
-            "Acuerdos": f["acuerdos"], "Avisos Mover ya": f.get("avisos", 0)})
+            "Nuevos localizados": f["nuevos"], "Contactos (localizados y perdidos)": f["contactos"],
+            "Acuerdos": f["acuerdos"], "Valor acuerdos": f["valor_acuerdos"], "Avisos Mover ya": f.get("avisos", 0)})
     buf = io.BytesIO()
     pd.DataFrame(filas).to_excel(buf, index=False, sheet_name="Cierre")
     return buf.getvalue()
@@ -821,7 +922,9 @@ def html_cierre(d: dict) -> str:
         h.append(f"<tr><td style='padding:24px 0 0'><table cellpadding='0' cellspacing='0' width='100%'><tr>"
                  f"<td class='tp' style='background:{col}'><div class='tp1'>{op} "
                  f"<span style='font-weight:400;font-size:14px'>· {_n(o['campanas'])} campañas · "
-                 f"{_medidas_operacion(de_op)} · {_n(o['acuerdos'])} acuerdos</span></div>"
+                 f"{_medidas_operacion(de_op)} · {_nn(o['nuevos'] if d.get('con_resultados') else None)} nuevos "
+                 f"localizados · {_n(o['contactos'])} contactos · {_n(o['acuerdos'])} acuerdos "
+                 f"({_plata(o['valor_acuerdos'])})</span></div>"
                  f"<div style='margin-top:6px'>{_cuentas_resultado(de_op)}</div></td></tr></table></td></tr>")
         for tp in o["tipos"]:
             tipo, pred = tp["tipo"], tp["predictivo"]
@@ -841,7 +944,10 @@ def html_cierre(d: dict) -> str:
              f"{dm._num(dm.UMBRAL_PUNTOS)} puntos o más por debajo); Mala = menos de la mitad que su tipo; Normal = lo "
              "demás; Sin calificar = marcó muy poco. Entre paréntesis, el valor de las campañas del mismo tipo en "
              "todas las operaciones. \"Avisada para mover\" = veces que el correo de cada hora la marcó \"Mover ya\". "
-             "Acuerdos desde el día de carga. Detalle en el Excel adjunto. Generado por la app de QNT."
+             "Nuevos localizados = clientes contactados por primera vez (Localización); Contactos = los demás "
+             "contactados, LOCALIZADO o PERDIDO (Contacto); acuerdos del comité con su valor (cuota 1); cada uno en "
+             "la campaña que lo generó, con las reglas de Performance › Diario. "
+             "Detalle en el Excel adjunto. Generado por la app de QNT."
              "</td></tr></table></td></tr></table>")
     return "".join(h)
 
@@ -878,7 +984,8 @@ def excel_informe(d: dict) -> bytes:
             "pct_positivos": "% Positivos (de lo cargado)", "transferidos": "Transferidos",
             "registros": "Registros", "gestionados": "Gestionados", "efectivos": "Contactos efectivos",
             "contactabilidad": "% Contactabilidad", "referencia": "% Contactabilidad tipo",
-            "acuerdos": "Acuerdos", "avisos": "Avisos Mover ya hoy", "que_hacer": "Qué hacer"}
+            "nuevos": "Nuevos localizados", "contactos": "Contactos (localizados y perdidos)",
+            "acuerdos": "Acuerdos", "valor_acuerdos": "Valor acuerdos", "avisos": "Avisos Mover ya hoy", "que_hacer": "Qué hacer"}
     df = pd.DataFrame(d["filas"], columns=list(cols)).rename(columns=cols)
     for c in ("% Contactabilidad", "% Contactabilidad tipo"):
         df[c] = (df[c] * 100).round(2)

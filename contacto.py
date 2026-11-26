@@ -2477,7 +2477,7 @@ SELECT v.id, v.nombre, v.tipo, v.desde, v.hasta, v.ultima,
        COUNTIF(p.efectivo) AS efectivos,
        COUNTIF(ad.id = p.id AND i.acuerdo >= DATE(v.desde)) AS acuerdos,
        APPROX_TOP_COUNT(i.operador, 1)[SAFE_OFFSET(0)].value AS operador,
-       COUNTIF(i.loc = 'LOCALIZADO') AS localizados
+       COUNTIF(i.loc = 'NO_LOCALIZADO') AS no_localizados
 FROM por_cli p JOIN camp_v v USING (id)
 LEFT JOIN intra i ON i.c = p.c
 LEFT JOIN acuerdo_de ad ON ad.c = p.c
@@ -2486,15 +2486,20 @@ ORDER BY v.desde, v.id
 """
 
 
-def grupo_marcador(tipo, localizados, registros) -> str:
+def grupo_marcador(tipo, no_localizados, registros) -> str:
     """Grupo de comparación de una campaña del marcador. El predictivo se parte
-    en Contacto (la mayoría de sus clientes con localizado_historico =
-    LOCALIZADO en el intradía) y Localización (NO_LOCALIZADO / PERDIDO): las de
-    localización contactan casi 0% y no se pueden comparar con las de contacto."""
+    en Localización (más de la mitad de sus clientes con localizado_historico =
+    NO_LOCALIZADO en el intradía: nunca contactados, su contacto es un nuevo
+    localizado) y Contacto (el resto: LOCALIZADO y PERDIDO, y las campañas cuyos
+    clientes no están en el intradía). Las dos métricas del área (jcdelgadillo
+    26/11/2026): antes Localización era «menos de la mitad LOCALIZADO» y metía
+    perdidos y bases mixtas, y el área de Localización veía contactos que no
+    eran nuevos localizados."""
     tipo = tipo or "Marcador"
     if tipo != "Predictivo":
         return tipo
-    return "Predictivo · Contacto" if registros and localizados * 2 >= registros else "Predictivo · Localización"
+    return ("Predictivo · Localización" if registros and no_localizados * 2 > registros
+            else "Predictivo · Contacto")
 
 
 def medir_marcador(client, dia: date, ahora: datetime):
@@ -2512,7 +2517,7 @@ def medir_marcador(client, dia: date, ahora: datetime):
     tareas, medidas = [], {}
     for f in client.query(sql_seguimiento_marcador(), job_config=config).result():
         clave = f"m{f['id']}"
-        grupo = grupo_marcador(f["tipo"], f["localizados"], f["registros"])
+        grupo = grupo_marcador(f["tipo"], f["no_localizados"], f["registros"])
         tareas.append({"id": clave, "nombre": f["nombre"] or f"Campaña {f['id']}", "operador": f["operador"] or "",
                        "objetivo": f["tipo"] or "", "estrategia": f"Marcador · {grupo} · campaña {f['id']}",
                        "desde": f["desde"], "hasta": None if hoy else f["hasta"], "registros": f["registros"],

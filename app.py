@@ -9627,8 +9627,8 @@ def contacto_seguimiento_informe_prueba():
 
 
 def informe_marcador_programado():
-    """Cada hora (minuto 5): envía el informe a los destinatarios de la sección
-    "gmail" de config.json si está activo y es un día y hora de los configurados.
+    """Cada hora (minuto MINUTO_INFORME_MARCADOR): envía el informe a los destinatarios de
+    la sección "gmail" de config.json si está activo y es un día y hora de los configurados.
     Se lee config.json en cada corrida: cambiar destinatarios u horario no pide reiniciar."""
     from modo_prueba import es_copia_prueba
     import backend as _be
@@ -9655,9 +9655,16 @@ def informe_marcador_programado():
         logger.exception(f"Informe del marcador: no se pudo enviar: {e}")
 
 
+# Minuto del envío (jcdelgadillo 26/11/2026, medido en INFORMATION_SCHEMA.JOBS): las gestiones de
+# SalesForce (contactos, nuevos localizados) y Acuerdo_Pago__c bajan UNA vez por hora, al minuto
+# :15, con lo que hubo hasta la hora en punto; el marcador cada ~15 min y la réplica MySql de
+# acuerdos cada 5. A las :05 el correo salía con gestiones de hasta 65 min atrás; a las :20 (5 min
+# de margen tras la carga) con 20, el mínimo posible, y el de las 18 trae la hora de 17 a 18.
+MINUTO_INFORME_MARCADOR = 20
+
 scheduler.add_job(
     informe_marcador_programado,
-    trigger=CronTrigger(minute=5, timezone=COLOMBIA_TZ),
+    trigger=CronTrigger(minute=MINUTO_INFORME_MARCADOR, timezone=COLOMBIA_TZ),
     id="informe_marcador_hora",
     replace_existing=True,
     max_instances=1,
