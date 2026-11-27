@@ -1,0 +1,22 @@
+{
+ "name": "projects/498469697420/locations/us/transferConfigs/6389697f-0000-2b3f-8285-582429c887d4",
+ "destinationDatasetId": "",
+ "displayName": "Arreglo_Emails_Nuevo",
+ "updateTime": "2026-11-25T08:30:20.788095Z",
+ "dataSourceId": "scheduled_query",
+ "schedule": "every day 20:30",
+ "nextRunTime": "2026-11-25T20:30:00Z",
+ "params": {
+  "query": "CREATE OR REPLACE TABLE Tablas_Reporteria.Arreglo_Emails_NUEVO AS \r\nSELECT DISTINCT B.Contacto__c,REPLACE(REPLACE(REPLACE(correo, '\\n', ''),';',''),',','')  Name,id_origen_dato,\r\n       CASE WHEN id_origen_dato IN ('RECONOCER') THEN 1\r\n            WHEN id_origen_dato IN ('UBICA') THEN 2\r\n            WHEN id_origen_dato IN ('BANCO') THEN 3\r\n            WHEN id_origen_dato IN ('CLARO') THEN 4\r\n            WHEN id_origen_dato IN ('GESTION') THEN 5\r\n            ELSE 6\r\n       END Prioridad__c,fecha_localizacion\r\nFROM (select * from (\r\nselect fecha_localizacion,identificacion, id_localizacion, valor_localizacion, id_origen_dato, REGEXP_REPLACE(upper(valor_localizacion),r'^[0-9]+','') as correo from `modelo_datos_QNT.maestra_localizacion` where id_localizacion = 4 and valor_localizacion not like ('%NOINFOR%')  and valor_localizacion not like ('%NOTIEN%')and valor_localizacion not like ('%NUNCAHATENIDO%') and valor_localizacion not like ('%orlandoolaya%') and valor_localizacion not like ('%NOUSA%')\r\nand valor_localizacion not like ('%SINCORREO%')\r\nand valor_localizacion not like ('%NOCORREO%')\r\nand valor_localizacion not like ('%XXXX%')\r\nand valor_localizacion not like ('%NOLOSABE%')\r\nand valor_localizacion not like ('%NOBRINDA%') and upper(valor_localizacion) not like ('%Luisrojas@gmail.com%')) where REGEXP_CONTAINS(correo, r'@GMAIL|@YAHOO|@HOTMAIL|@UNE|@OUTLOOK|@MISENA|@LIVE|.EDU|.GOV|.ORG|@MSN|@ICLOUD') and length(correo)>15 and  REGEXP_CONTAINS(correo, r'@')) A LEFT JOIN `capable-arbor-209819.Tablas_Reporteria.maestra_clientes` B\r\n     ON A.identificacion=B.ID_Cliente__c\r\nWHERE id_localizacion=4 and correo <> 'LUISROJAS@GMAIL.COM'\r\n##Quitar en caso de falla desde el union hasta la tabla \r\nunion all \r\nSELECT *except(rw) from \r\n(SELECT *, row_number() over(partition by Contacto__c order by fecha_localizacion) as rw from `Digital.Correos_nuevos`\r\n)\r\nwhere rw =1\r\nORDER BY Prioridad__c;"
+ },
+ "state": "SUCCEEDED",
+ "userId": "-2350377016843748548",
+ "datasetRegion": "us",
+ "emailPreferences": {},
+ "scheduleOptions": {},
+ "scheduleOptionsV2": {
+  "timeBasedSchedule": {
+   "schedule": "every day 20:30"
+  }
+ }
+}

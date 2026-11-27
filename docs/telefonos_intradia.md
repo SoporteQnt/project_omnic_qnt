@@ -280,3 +280,232 @@ Reglas fijas para los 5:
 Por qué un puesto para explorar: el modelo castiga «nunca intentado» (−1,6), así que un orden puro nunca muestra los números sin probar, nunca se marcan y nunca se aprende de ellos. La fase 1 mostró que un número nuevo de la familia da 3,9 % de contacto, igual o mejor que muchos números probados.
 
 Efectos a avisar: `m_feature_store` debe pasar a `Telefono_2`/`Telefono_3` (con la propuesta, P4/P5 dejan de ser «mejores que T2/T3»); los ~5 mil clientes sin marcables salen de las bases que se arman con `Telefono_1`.
+
+## Fase 3 — Integración con el «teléfono del contacto» (26/11/2026)
+
+El 25/11, en otra sesión, Juan Camilo y Esteban definieron el **teléfono del contacto** (TC) para perdidos y localizados: el número del último contacto efectivo del cliente. La base final tiene 156.907 clientes y está en `Downloads\Base_telefono_contacto_v2_25-11-2026.xlsx`; la hoja Reglas lista las 12 decisiones. Reglas del número:
+- se busca en toda la historia (`MySql.qnt_GestionOportunidad` + `SalesForce.Gestion_Oportunidad__c` vivo; el número sale de la gestión o de su ubicación);
+- primero la llamada y, solo si no hay ninguna, el contacto digital;
+- gana el contacto más reciente;
+- el equivocado después del contacto sí entra (9A);
+- si el número está bloqueado (tutela, lista negra, desconectado 3 seguidos, de otro cliente, fuera de la familia) se usa el siguiente número con contacto (10B).
+
+Según Juan Camilo, es la base que mejor está rindiendo, así que **debe ser la prioridad para `Telefono_1`**.
+
+Cruce con lo de hoy (0,5 GB):
+
+| | Clientes | % |
+|---|--:|--:|
+| TC = `Telefono_1` del intradía | 136.648 | 87,1 % |
+| TC = `h1` de Omnic (el que usa el Ciclo) | 88.541 | 56,4 % |
+
+De los 68.366 en que TC ≠ `h1`, el estado del TC en `Omnic_Telefonos_Estado` es:
+- **equivocado: 50.041**. Omnic lo excluye porque hubo un equivocado después del último contacto; la base de TC sí lo marca.
+- contesta: 8.399.
+- contacto: 3.463.
+- no contesta o buzón: 5.974.
+
+Además, el último contacto de **69.182 TC tiene más de 24 meses**, fuera de la ventana de `telefonos_estado` (`MESES_GESTIONES` = 24). Por eso Omnic los ve como «contesta» y no como contacto.
+
+**Cómo encajan las dos metodologías:**
+1. `Telefono_1` = el TC del día, si no está bloqueado. Si no hay TC (no localizados o sin número usable), `Telefono_1` = el 1.º del orden de Omnic.
+2. `Telefono_2`, `Telefono_3`, `Tel_Prioridad_4` = los siguientes del orden de Omnic, sin repetir el TC. `Tel_Prioridad_5` = explorar.
+3. Omnic tiene que ver la misma historia: `telefonos_estado` debe leer también `SalesForce.Gestion_Oportunidad__c` sin el límite de 24 meses y separar contacto por llamada de contacto digital (7C = la variable digital de la fase 2). Así `h1` y TC coinciden y el Ciclo marca lo mismo que el intradía.
+4. El TC se calcula en BigQuery cada día dentro de `telefonos_estado` (columna nueva en `Omnic_Telefonos_Cliente`), no en Excel. Los filtros de la base (paz y salvo, contacto de noviembre, acuerdos, mora −99) son de la base, no del teléfono, y no entran al intradía.
+5. **Decidido (26/11, Juan Camilo):** el equivocado después del contacto **no saca el número**, como la regla 9A del TC. Razones:
+   - las tipificaciones tienen errores probados en la fase 1: 1.045 llamadas de cobranza sin gestión y ~10 % de las «NO CONTESTA» transferidas que eran conversaciones;
+   - con contacto previo, el número sigue dando contacto (fase 1: 4,1–7,5 %);
+   - las pruebas con la base TC funcionaron.
+
+   Queda así en `telefonos_estado`: «equivocado» solo para el número que **nunca** tuvo contacto (0,28 % de contacto); con contacto previo es marcable sin importar cuántos equivocados tenga después. El número de equivocados queda como variable del modelo para ordenar `Telefono_2`–`Tel_Prioridad_4`, pero no saca el TC de `Telefono_1`. Esto reemplaza la regla 1 del cierre de la fase 1 y la exclusión con 3+ de la fase 2.
+
+## Fase 3 — 4. Simulación (26/11/2026)
+
+Script: `consultas/telefonos_intradia_simulacion.py`. Lee 9,8 GB y escribe la tabla de prueba `Temporal.Omnic_Telefonos_Intradia_Prueba`, que vence en 30 días: una fila por cliente del intradía con los 5 nuevos (`n1`–`n5`) y los 5 de hoy (`a1`–`a5`). Reglas aplicadas:
+- `n1` = TC (voz primero, el más reciente que no esté bloqueado); si no hay TC, el 1.º del modelo v1;
+- `n2`–`n4` = los siguientes del modelo v1;
+- `n5` = explorar;
+- bloqueo = tutela, lista negra, ajeno, fuera de familia sin contacto, 2+ desconectados seguidos, prioridad 0, equivocado sin ningún contacto.
+
+| | Hoy | Nuevo |
+|---|--:|--:|
+| Clientes con `Telefono_1` | 504.824 | 502.262 |
+| `Telefono_1` = teléfono del contacto | — | 280.399 (9.135 digitales) |
+| `Telefono_1` que hoy Omnic no marcaría | 88.974 | 54.157 (54.144 son equivocados con contacto previo, que ahora sí se marcan) |
+| `Telefono_1` en estado contacto | 97.496 | 100.922 |
+| `Telefono_1` celular | 491.828 | 482.722 |
+| `Telefono_2` / `Telefono_3` llenos | 474.736 / 423.271 | 465.251 / 406.961 |
+| `Tel_Prioridad_4` / `_5` llenos | 89.980 / 137.324 | 343.580 / 285.740 (263.647 para explorar) |
+
+- `Telefono_1` cambia en 175.215 clientes (35 %). 53.459 son números que hoy no están en ninguno de los 5 puestos. Por estado del cliente, sigue igual en el 80 % de los PERDIDO, el 82 % de los LOCALIZADO y el 38 % de los NO_LOCALIZADO.
+- `Telefono_1` vacío: 2.691 NO_LOCALIZADO, 533 PERDIDO y 62 LOCALIZADO, frente a 724 en total hoy.
+- Contactos esperados según el modelo v1, si se marcara cada puesto una vez:
+  - T1: 3.276 → 3.336 (+2 %);
+  - T2: 1.134 → 1.448 (+28 %);
+  - T3: 657 → 564;
+  - T1 a T3: 5.067 → 5.348 (+6 %).
+
+  **El modelo v1 castiga el equivocado**, así que subestima el TC, que en la práctica es la base que mejor rinde. La prueba real es el piloto.
+- P4 y P5 ahora tienen números distintos de T1 a T3 (antes el 89–94 % estaban repetidos). Su contacto esperado es bajo por diseño: P4 es el 4.º y P5 explora números sin probar, que el modelo no sabe valorar.
+- Hay unos 9 mil `Telefono_1` celulares menos: hay que avisar a las bases de SMS que toman `Telefono_1`.
+
+### Clientes con `Telefono_1` vacío (26/11/2026)
+
+En la simulación quedan 3.286 clientes con `Telefono_1` vacío: 2.691 NO_LOCALIZADO, 533 PERDIDO y 62 LOCALIZADO. Se buscó el mejor número que tiene cada uno (0,9 GB):
+
+| Mejor número disponible | Clientes | Hoy ya era su `Telefono_1` | Contacto medido (fase 2) |
+|---|--:|--:|--:|
+| Equivocado sin ningún contacto | 1.985 | 1.985 | 0,28 % |
+| 2+ desconectados seguidos | 457 | 457 | 0,11 % |
+| Prioridad 0 en Salesforce | 363 | 66 | 0,05 % |
+| De otro cliente o fuera de su familia sin contacto | 137 | 59 | — (habeas data) |
+| Solo tutela | 108 | 0 | — (prohibido) |
+| Ningún número | 236 | 0 | — |
+
+- Otras fuentes casi no ayudan: solo 7 clientes tienen un número desde el que llamaron (inbound) y 29 un número en `qnt_Ubicaciones` que no está en el estado.
+- **Propuesta:** rellenar `Telefono_1` con el mejor número no prohibido, en este orden: equivocado sin contacto → desconectado → prioridad 0. Así se llenan 2.805 clientes. Tutela, lista negra y números de otro cliente nunca se usan: 481 quedan vacíos y van a Localización (buscar números nuevos).
+- Esos números se marcan con una columna nueva al final del intradía (`Telefono_1_relleno` = TRUE). No se usan para SMS, WhatsApp ni correo, porque probablemente le llegan a un tercero y le contarían la deuda a otra persona. En llamada sí se pueden usar, porque el asesor valida la identidad antes de hablar.
+- Impacto en contacto: casi nulo (unos 6 contactos por barrido completo). Lo que se gana es no perder a esos clientes de las bases que se arman con `Telefono_1`.
+
+#### Zoom: 595 localizados y perdidos sin `Telefono_1`
+
+Detalle en `Downloads\Loc_perdidos_sin_telefono1_26-11-2026.xlsx`. Motivo, según el número de su contacto más reciente:
+
+| Motivo | Localizados | Perdidos | Qué hacer |
+|---|--:|--:|---|
+| El número del contacto quedó en **prioridad 0** en Salesforce | 22 | 229 | **Recuperar**: 241 de 251 pasaron a prioridad 0 *después* del contacto (115 por el mismo usuario, que parece un proceso automático). Es otra tipificación, como el equivocado. |
+| El número del contacto tiene 2+ desconectados seguidos | 5 | 130 | Relleno marcado (solo llamada) o Localización |
+| El número está en lista negra / es de otro cliente / tiene tutela | 16 | 92 | Localización (no se puede usar) |
+| Contacto registrado sin número | 18 | 36 | Localización (falta el dato) |
+| Marcado localizado/perdido sin contacto efectivo en gestiones | 1 | 46 | Localización (falta el dato) |
+
+- 51 de los 595 son operador PAZ_SALVO: no se llaman.
+- Último contacto: 2022–2023 en 147 clientes, 2024 en 152, 2025 en 134 y 2026 en 102.
+- **Ajuste a la regla:** la prioridad 0 deja de bloquear un número que tuvo contacto (igual que el equivocado). La base TC del 25/11 tampoco la bloqueaba. Ya está en `consultas/telefonos_intradia_simulacion.py`; falta volver a correr la simulación. Con esto `Telefono_1` vacío baja de 595 a ~345 en localizados y perdidos.
+
+### Simulación con el ajuste de prioridad 0 y el relleno (26/11/2026, 9,8 GB)
+
+La prioridad 0 ya no bloquea un número que tuvo contacto. Quien no tiene ningún marcable lleva en `n1` el relleno, marcado con `n1_relleno` / `n1_relleno_motivo` (solo llamada), en este orden: equivocado sin contacto → desconectado → prioridad 0.
+
+| | Hoy | Nuevo |
+|---|--:|--:|
+| `Telefono_1` lleno | 504.824 | 505.067 |
+| `Telefono_1` vacío | 724 | **481** (tutela, lista negra, de otro cliente o sin ningún número → Localización) |
+| `Telefono_1` = teléfono del contacto | — | 285.681 (+5.282 con el ajuste de prioridad 0) |
+| `Telefono_1` de relleno | — | 2.529 (1.869 equivocados sin contacto, 497 desconectados, 163 prioridad 0) |
+| Localizados y perdidos sin `Telefono_1` | 221 | 75 (+244 con relleno) |
+| Contactos esperados T1 (modelo v1) | 3.276 | 3.372 (+2,9 %) |
+| Contactos esperados T1 a T3 | 5.067 | 5.426 (+7,1 %) |
+
+`Telefono_1` cambia en 176.878 clientes (35 %); 59.409 son números que hoy no están en ninguno de los 5 puestos. Los 12 clientes que solo tienen contacto por formulario web/FB/IG no se rellenaron con ese número (pendiente de decidir).
+
+## Consultas programadas a ajustar (26/11/2026, para la fase 4)
+
+Horas de Colombia, según los trabajos de BigQuery de noviembre.
+
+| # | Consulta (dueño) | Cuándo corre hoy | Qué hace | Ajuste |
+|---|---|---|---|---|
+| 1 | `Motor_Localizacion.Telefonos_Familia_2` (it@) | Se crea completa los sábados a las 16:00; se actualiza todos los días a las 20:00 (solo prioridad 0) | Base madre | Que la base completa se rehaga **todos los días**, para que los números nuevos lleguen al día siguiente |
+| 2 | `Motor_Localizacion.Telefonos_orden_2` (it@) | Lunes a viernes 18:20 | Ordena los números | Reemplazar el orden por las reglas nuevas, o retirarla si la 3 lee la tabla nueva |
+| 3 | `Motor_Localizacion.Telefonos_top3` (it@) | Lunes a viernes 18:30 | Elige T1–T3 y `Analisis_IVR_1–3` | **El cambio central:** T1 = teléfono del contacto, T2–T3 = orden del modelo, relleno marcado. Diario, sábado incluido, antes de las 06:00. Mismas columnas. |
+| 4 | `Campanas.Campanas_intradia` (it@) | Cada hora :45 | Arma el intradía | `Tel_Prioridad_4/5` deja de salir de `qnt_Ubicaciones` y sale de la misma tabla nueva (P4 = primer contacto, P5 = más contactos; corregido 26/11); agregar `Telefono_1_relleno` al final |
+| 5 | `Tablas_Reporteria.Intensidad_Telefonos_Persona` e `Int_Telefono_Contact` (it@) | Diario 06:00 | Intensidad por puesto | Sin cambio de SQL; la 3 debe terminar antes de las 06:00 |
+| 6 | `Motor_Localizacion.Telefono_trans` (it@) | Diario 12:39 | `Todos_telefonos` | Opcional: ordenarlo con el orden nuevo (sale de `Telefonos_orden_2`) |
+| 7 | `QNT_Comercial.Intradia_*` (6 tablas, it@) | Cada hora :30 | Copias por operación | Sin cambio obligatorio; agregar `Telefono_1_relleno` si las operaciones arman SMS desde ahí |
+| 8 | `Operacion_Analitica.m_feature_store` (Dataform, anbackup@) | Diario | Segmentación (Black) | Sin cambio de SQL (corregido 26/11: con P4/P5 por definición el `COALESCE` tiene sentido); avisar que P4/P5 ahora vienen llenos en ~286 mil clientes |
+| 9 | `Tablas_Reporteria.seguimiento_contacto_telefonos`, `Temporal.Intensidad_Telefonos_Operador` (it@) | Diario | Indicadores por puesto | Sin cambio; avisar que la serie se quiebra el día del ajuste |
+| 10 | `telefonos_estado.py` (Omnic) | Diario 05:30 | Estado de cada número y orden del Ciclo | Historia completa de Salesforce sin el límite de 24 meses, reglas nuevas, columna con el teléfono del contacto |
+
+- Hallazgo: `Antiguedad_telefono` del intradía sale de `Temporal.Telefonos_orden_temporal`, que no se actualiza desde el 25/08/2026.
+- No se tocan: el MERGE horario de `qnt_Ubicaciones`, ni las intradías de Valoro y Rebancarización (otro frente).
+- Decisión para la fase 4: dónde vive el cálculo nuevo. Recomendado: una consulta programada en BigQuery (no depende de que el PC de Omnic esté prendido), con los coeficientes del modelo escritos en el SQL y actualizados cuando el reentreno semanal gane.
+
+## Corrección: qué deben ser `Tel_Prioridad_4` y `Tel_Prioridad_5` (26/11/2026)
+
+Definición de negocio que le explicaron a Juan Camilo:
+- **P4 = el teléfono del primer contacto** con el cliente;
+- **P5 = el teléfono con el que más contactos se han tenido.**
+
+Se validó contra toda la historia de contactos efectivos (MySql + Salesforce, sin web/FB/IG; 8,6 GB + 8,6 GB):
+
+| Validación | P4 | P5 |
+|---|--:|--:|
+| Clientes con contacto con número | 289.260 | 289.260 |
+| … que tienen el puesto lleno | 76.487 | 110.596 |
+| … con contacto y el puesto vacío | **212.775** | **178.666** |
+| Puesto lleno en clientes **sin ningún contacto** | 13.479 | 26.720 |
+| Casos donde primero, último y de más contactos son números distintos | 14.799 | 3.737 |
+| … el puesto es el del primer contacto | 4.567 (31 %) | 421 (11 %) |
+| … el puesto es el de más contactos | 5.032 (34 %) | 1.481 (40 %) |
+| … el puesto es el del último contacto | 4.952 (33 %) | 1.155 (31 %) |
+| … el puesto no es ninguno de los tres | 4.855 (33 %) | 875 (23 %) |
+
+**Conclusión: hoy no están así.**
+- P4 cae igual de seguido en el primero, el último y el de más contactos, y en un tercio de los casos en ninguno: no sigue la definición.
+- P5 se inclina un poco al de más contactos (40 %), pero no es la regla.
+- Hoy salen del campo de prioridad 4/5 de Salesforce: el último celular con esa prioridad en `qnt_Ubicaciones`, sin fijos. Ese campo casi no se llena (falta en el 74 % y el 62 % de los clientes con contacto) y a veces está en clientes sin contacto.
+
+**Ajuste propuesto (reemplaza P4 = 4.º del orden y P5 = explorar):** calcular la definición desde la historia de contactos, en la misma consulta del teléfono del contacto:
+- P4 = número del contacto efectivo más antiguo;
+- P5 = número con más días con contacto (desempate: más gestiones, luego el más reciente);
+- con los mismos bloqueos que `Telefono_1` (tutela, lista negra, de otro cliente, desconectado 2+). Si el número está bloqueado, el siguiente en ese criterio.
+
+Así se llenan para todos los clientes con contacto (~289 mil) y quedan vacíos para quien nunca tuvo contacto. Esto también explica `m_feature_store`, que los prefiere sobre T2/T3: con la definición correcta, ese `COALESCE` tiene sentido y no hay que cambiarlo.
+
+### Simulación con P4 y P5 por definición (26/11/2026, 9,6 GB)
+
+`consultas/telefonos_intradia_simulacion.py`:
+- P4 = número del primer contacto efectivo;
+- P5 = número con más días con contacto;
+- voz antes que digital, mismos bloqueos que el TC (si está bloqueado, el siguiente en su criterio);
+- se permite que repitan `Telefono_1`.
+
+| | Hoy | Nuevo |
+|---|--:|--:|
+| P4 lleno | 89.966 | 285.684 (todos los clientes con contacto usable) |
+| P5 lleno | 137.316 | 285.684 |
+| P4 / P5 en clientes NO_LOCALIZADO | 10.771 / 162 | 18 / 18 |
+| P4 = `Telefono_1` | — | 225.896 (79 %) |
+| P5 = `Telefono_1` | — | 256.884 (90 %) |
+| T1, P4 y P5 el mismo número (un solo número con contacto, o el último es también el primero y el de más contactos) | — | 224.590 |
+| P4 trae un número que no está en T1–T3 | — | 17.139 |
+| P5 trae un número que no está en T1–T3 | — | 6.013 |
+| P4 / P5 iguales al de hoy | — | 39.082 / 67.369 |
+
+`Telefono_1`, `Telefono_2`, `Telefono_3`, el relleno y los vacíos no cambian frente a la corrida anterior (481 vacíos). El puesto de exploración desaparece.
+
+## Simulación sin Omnic, con el relleno aparte (26/11/2026, 19,7 GB)
+
+Juan Camilo: el proceso de teléfonos no puede depender de Omnic en ningún escenario. `consultas/telefonos_intradia_sin_omnic.py` → `Temporal.Omnic_Telefonos_Intradia_SinOmnic`: solo tablas de BigQuery que la cadena de it@ ya puede leer (gestiones MySql + Salesforce, `Campanas_Marcador`, `Telefonos_Familia_2`, `Telefonos_Tutela`, `Telefonos_orden_2`). Orden de T2/T3 (y T1 sin contacto) = `orden_final` de `Telefonos_orden_2` con los bloqueos nuevos. Relleno en columna aparte (`telefono_relleno`), `Telefono_1` queda vacío.
+
+| | Con Omnic | Sin Omnic |
+|---|--:|--:|
+| T1 = teléfono del contacto | 285.684 | 286.325 (igual en 285.019) |
+| P4 / P5 llenos | 285.684 | 286.325 (iguales en 99,7 %) |
+| T1 por orden | 216.854 | 214.993 |
+| Relleno (aparte) | 2.529 | 3.666 (3.393 no localizados) |
+| Sin ningún número | 481 | 513 |
+| T2 / T3 iguales a la versión con Omnic | — | 46 % / 42 % |
+
+Medición con el modelo (solo para comparar; favorece a su propio orden): contactos esperados T1–T3 hoy 5.066, con Omnic 5.422, sin Omnic 4.927. Localizados y perdidos con teléfono del contacto: igual con y sin Omnic. La diferencia está en el T1 de los no localizados (444 → 276; hoy 301) y en T2/T3 (orden del modelo vs orden de `Telefonos_orden_2`). Fase 2 con llamadas reales: modelo 0,865 de AUC vs orden del top3 0,839.
+Más relleno sin Omnic porque los equivocados se leen de toda la historia (Omnic: 24 meses).
+
+### Sin Omnic con el modelo de coeficientes fijos (26/11/2026, 20,1 GB)
+
+`python consultas/telefonos_intradia_sin_omnic.py --modelo --correr` → `Temporal.Omnic_Telefonos_Intradia_SinOmnic_Modelo`. Las variables del modelo (conteos, recencias, último resultado, celular) se calculan en la misma consulta desde gestiones (24 meses) y marcador (desde 12/2024), como se entrenó; los coeficientes van escritos como números en el SQL.
+
+| Contactos esperados (medición con el modelo) | Hoy | Con Omnic | Sin Omnic, orden actual | **Sin Omnic, modelo fijo** |
+|---|--:|--:|--:|--:|
+| T1 | 3.276 | 3.367 | 3.177 | **3.337** |
+| T2 | 1.134 | 1.479 | 1.174 | **1.438** |
+| T3 | 657 | 575 | 576 | **546** |
+| T1–T3 | 5.066 | 5.422 | 4.927 | **5.320 (+5,0 % vs hoy)** |
+
+Frente a la versión con Omnic: T1 igual en 93 %, T2 en 85 %, T3 en 83 %; teléfono del contacto, P4 y P5 iguales; relleno 3.665, sin ningún número 513. Recomendado para la fase 4.
+
+### Decisión: el relleno vuelve al `Telefono_1` (26/11/2026)
+
+Juan Camilo: `Telefono_1` no puede quedar vacío; es el que usa la operación en la mayoría de bases y un vacío deja al cliente fuera de todas. Queda:
+- `Telefono_1` = teléfono del contacto → mejor nota del modelo → relleno (equivocado sin contacto → desconectado → prioridad 0).
+- Columna nueva `Telefono_1_relleno` (BOOL) al final del intradía: TRUE cuando el `Telefono_1` es relleno. Las bases de mensajes (SMS, WhatsApp, correo) deben excluir `Telefono_1_relleno = TRUE`.
+- Con los clientes del 26/11 (versión sin Omnic, modelo fijo): `Telefono_1` vacío 513 (hoy 724), relleno 3.665 (3.393 no localizados). Los 513 solo tienen números con tutela, lista negra o de otro cliente, o ninguno: no se pueden llenar.
