@@ -1049,8 +1049,9 @@ def _enviar(cfg: dict, destinatarios: list, asunto: str, sufijo_asunto: str, tex
         msg["Bcc"] = ", ".join(cco)   # send_message lo envía y lo quita del encabezado
     msg.set_content(texto)
     msg.add_alternative(html, subtype="html")
-    msg.add_attachment(excel, maintype="application",
-                       subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=nombre_excel)
+    if excel:   # sin Excel: resumen_hora.py (solo el cuadro en el cuerpo)
+        msg.add_attachment(excel, maintype="application",
+                           subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=nombre_excel)
     # Un reintento a los REINTENTO_ENVIO_SEG si la red se cae (26/11/2026: el de las 13:05 no salió
     # por WinError 10054). Nunca se reintenta si el mensaje ya se entregó (el error fue al cerrar la
     # conexión) ni si Gmail rechazó la clave (535: reintentar no sirve, hay que cambiarla).
