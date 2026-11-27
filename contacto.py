@@ -200,15 +200,61 @@ def _rango_ts(col: str, desde: date, hasta_excl: date) -> str:
             f"AND {col} < TIMESTAMP('{hasta_excl.isoformat()}', '{TZ}')")
 
 
+# Fecha_Ultimo_contacto y Fecha_Primer_contacto del intradía son TIMESTAMP que guardan la HORA
+# COLOMBIA con etiqueta UTC (verificado 27/11/2026: 9.588 últimos contactos de octubre, 210
+# primeros contactos del 20 al 26/11 y los 61 de hoy coinciden al segundo con su gestión de
+# Salesforce leídos como hora Colombia; ninguno como UTC). Se leen con DATE(col) / DATETIME(col),
+# nunca con DATE(col, 'America/Bogota'), que corre la hora 5 horas atrás. Fecha_Gestion__c de
+# Salesforce sí es UTC real (_rango_ts).
+
+def _rango_intradia(col: str, desde: date, hasta_excl: date) -> str:
+    return (f"{col} >= TIMESTAMP('{desde.isoformat()}') "
+            f"AND {col} < TIMESTAMP('{hasta_excl.isoformat()}')")
+
+
 def _excluir(rebanca) -> str:
     if rebanca:
         return f"SELECT DISTINCT Contacto__c FROM {rebanca}"
     return "SELECT CAST(NULL AS STRING) AS Contacto__c LIMIT 0"
 
 
-def sql_filas(intradia: str, rebanca, desde: date, hasta_excl: date) -> str:
+def _sql_gestiones_dia_intradia(dia: date) -> str:
+    """Contactos del día `dia` medidos por el intradía (hesanchez 26/11/2026): los clientes cuyo
+    Fecha_Ultimo_contacto (hora Colombia) cae ese día, no las gestiones de Salesforce. La hora, el
+    asesor y el estado salen de la gestión contactada de Salesforce de ese día que el intradía
+    registró: la más cercana a Fecha_Ultimo_contacto (es la misma al segundo; 27/11/2026 los 61
+    de hoy). Si no hay ninguna, el propio intradía. Así el Excel de contactos la encuentre y la
+    hora es la del intradía: una gestión posterior que el intradía aún no trae no la corre (antes
+    se tomaba la última hasta 5 min después y 3 contactos de las 7:5x quedaban a las 8).
+    Usa los CTE campanas_unicas y gestiones_dia de sql_filas."""
+    d = dia.isoformat()
+    # Fecha_Ultimo_contacto trae la hora Colombia (ver _rango_intradia): se pasa a UTC real para
+    # compararla con Fecha_Gestion__c.
+    fu = f"TIMESTAMP(DATETIME(c.Fecha_Ultimo_contacto), '{TZ}')"
+    return f"""
+    SELECT c.Contacto__c, DATE '{d}' AS Fecha_Gestion,
+           COALESCE(s.Fecha_Gestion_Col, DATETIME(c.Fecha_Ultimo_contacto)) AS Fecha_Gestion_Col,
+           s.User_RBK__c, s.Name,
+           COALESCE(s.Estado_Contacto__c, c.Estado_contacto__c_ultima_gestion) AS Estado_Contacto__c,
+           1 AS rn
+    FROM campanas_unicas c
+    LEFT JOIN gestiones_dia s ON s.Contacto__c = c.Contacto__c
+    WHERE DATE(c.Fecha_Ultimo_contacto) = DATE '{d}'
+    QUALIFY ROW_NUMBER() OVER (
+        PARTITION BY c.Contacto__c
+        ORDER BY ABS(TIMESTAMP_DIFF(s.ts, {fu}, SECOND)), s.ts DESC) = 1"""
+
+
+def sql_filas(intradia: str, rebanca, desde: date, hasta_excl: date, dia_intradia: date = None) -> str:
     """Una fila por contacto × día (la última gestión contactada del día), con su
-    tipo (consulta del equipo, con la fecha en hora Colombia)."""
+    tipo (consulta del equipo, con la fecha en hora Colombia).
+
+    dia_intradia (hoy, en el mes en curso): ese día cuenta los contactos del intradía
+    (Fecha_Ultimo_contacto = ese día), no las gestiones; los días anteriores siguen con las
+    gestiones. Verificado 26/11/2026: del 17 al 25/11 las dos reglas dan los mismos clientes
+    cada día (1 de diferencia en 9 días); hoy el intradía va detrás de Salesforce hasta que
+    recalcula (411 vs 484 a las 16:00). Sin dia_intradia (fotos, meses cerrados, Resultado del
+    marcador), todo por gestiones."""
     d = desde.isoformat()
     # Sin Fecha_Primer_contacto = NO_LOCALIZADO en el intradía (nunca contactado; verificado
     # 26/11/2026: los 183 mil NO_LOCALIZADO la tienen vacía y ningún otro). El intradía la llena solo
@@ -220,8 +266,29 @@ def sql_filas(intradia: str, rebanca, desde: date, hasta_excl: date) -> str:
         WHEN Fecha_Primer_contacto < DATE '{d}' AND Fecha_Gestion = Primera_Fecha_Gestion_Mes THEN 'Contacto_Mes'
         ELSE 'Recontacto_Mes'
     END AS Tipo_Contacto"""
+    sf_hasta = dia_intradia if dia_intradia else hasta_excl
+    if dia_intradia:
+        # Ese día: los contactos del intradía, con la hora/asesor de su gestión de Salesforce.
+        dia_cte = f"""
+gestiones_dia AS (
+    SELECT g.Contacto__c, g.Fecha_Gestion__c AS ts, DATETIME(g.Fecha_Gestion__c, '{TZ}') AS Fecha_Gestion_Col,
+           g.User_RBK__c, u.Name, g.Estado_Contacto__c
+    FROM `{P}.SalesForce.Gestion_Oportunidad__c` g
+    LEFT JOIN `{P}.SalesForce.User_RBK__c` u ON u.Id = g.User_RBK__c
+    WHERE {sql_contactado('g.Estado_Contacto__c')}
+      AND {_rango_ts('g.Fecha_Gestion__c', dia_intradia, dia_intradia + timedelta(days=1))}
+),
+gestiones AS (
+    SELECT * FROM gestiones_sf
+    UNION ALL
+    {_sql_gestiones_dia_intradia(dia_intradia)}
+),"""
+    else:
+        dia_cte = "\ngestiones AS (SELECT * FROM gestiones_sf),"
     return f"""
-WITH gestiones AS (
+WITH campanas_unicas AS ({sql_campanas_unicas(intradia)}),
+excluir AS ({_excluir(rebanca)}),
+gestiones_sf AS (
     SELECT * FROM (
         SELECT
             g.Contacto__c,
@@ -237,23 +304,21 @@ WITH gestiones AS (
         FROM `{P}.SalesForce.Gestion_Oportunidad__c` g
         LEFT JOIN `{P}.SalesForce.User_RBK__c` u ON u.Id = g.User_RBK__c
         WHERE {sql_contactado('g.Estado_Contacto__c')}
-          AND {_rango_ts('g.Fecha_Gestion__c', desde, hasta_excl)}
+          AND {_rango_ts('g.Fecha_Gestion__c', desde, sf_hasta)}
     )
     WHERE rn = 1
-),
+),{dia_cte}
 primera_gestion_mes AS (
     SELECT Contacto__c, MIN(Fecha_Gestion) AS Primera_Fecha_Gestion_Mes
     FROM gestiones GROUP BY Contacto__c
 ),
-campanas_unicas AS ({sql_campanas_unicas(intradia)}),
-excluir AS ({_excluir(rebanca)}),
 base AS (
     SELECT
         g.Fecha_Gestion, g.Fecha_Gestion_Col, EXTRACT(HOUR FROM g.Fecha_Gestion_Col) AS Hora,
         g.Contacto__c, g.User_RBK__c, g.Name, g.Estado_Contacto__c,
         {sql_grupo('c.Operado_Por__c')} AS OPERADOR,
         c.Operado_Por__c,
-        DATE(c.Fecha_Primer_contacto, '{TZ}') AS Fecha_Primer_contacto,
+        DATE(c.Fecha_Primer_contacto) AS Fecha_Primer_contacto,
         p.Primera_Fecha_Gestion_Mes,
         SAFE_CAST(c.Entidad_principal AS STRING) AS Entidad_principal,
         SAFE_CAST(c.Saldo_Capital_cliente AS FLOAT64) AS Saldo_Capital_cliente,
@@ -277,13 +342,14 @@ FROM base
 """
 
 
-def sql_filas_con_fotos(intradia, rebanca, desde: date, hoy: date) -> str:
-    """Mes en curso: días anteriores a hoy desde la foto (si la hay), el resto en vivo.
+def sql_filas_con_fotos(intradia, rebanca, desde: date, hoy: date, hoy_por_intradia=False) -> str:
+    """Mes en curso: días anteriores a hoy desde la foto (si la hay), el resto en vivo
+    (hoy, con hoy_por_intradia, por el intradía: ver sql_filas).
 
     Las fotos tomadas antes del ajuste de la consulta tienen varias filas por
     contacto y día (una por asesor): se deja la última del día y conserva el tipo
     único (Nuevo_Localizado/Contacto_Mes) si alguna de las filas lo tenía."""
-    vivo = sql_filas(intradia, rebanca, desde, hoy + timedelta(days=1))
+    vivo = sql_filas(intradia, rebanca, desde, hoy + timedelta(days=1), hoy if hoy_por_intradia else None)
     return f"""
 WITH vivo AS (SELECT * FROM ({vivo})),
 foto AS (
@@ -355,14 +421,20 @@ ORDER BY f.Fecha_Gestion_Col, f.Operado_Por__c, f.Contacto__c
 """
 
 
-def sql_clientes(intradia, rebanca, desde: date, hasta_excl: date) -> str:
-    """Clientes del intradía por estado de localización (consulta del equipo)."""
+def sql_clientes(intradia, rebanca, desde: date, hasta_excl: date, dia_intradia: date = None) -> str:
+    """Clientes del intradía por estado de localización (consulta del equipo).
+    dia_intradia (hoy): los contactados de ese día por el intradía (Fecha_Ultimo_contacto),
+    los días anteriores por gestiones (ver sql_filas)."""
+    hoy_intradia = (f"""
+    UNION DISTINCT
+    SELECT Contacto__c FROM {intradia}
+    WHERE DATE(Fecha_Ultimo_contacto) = DATE '{dia_intradia.isoformat()}'""" if dia_intradia else "")
     return f"""
 WITH gestiones AS (
     SELECT DISTINCT Contacto__c
     FROM `{P}.SalesForce.Gestion_Oportunidad__c`
     WHERE {sql_contactado('Estado_Contacto__c')}
-      AND {_rango_ts('Fecha_Gestion__c', desde, hasta_excl)}
+      AND {_rango_ts('Fecha_Gestion__c', desde, dia_intradia or hasta_excl)}{hoy_intradia}
 ),
 excluir AS ({_excluir(rebanca)}),
 base AS (
@@ -503,7 +575,7 @@ GROUP BY 1, 2, 3""",
 def _sql_marcas(desde: date, hasta_excl: date) -> str:
     """Columnas con las marcas del embudo de cada cliente del intradía."""
     d, h = desde.isoformat(), hasta_excl.isoformat()
-    contactado = f"({_rango_ts('c.Fecha_Ultimo_contacto', desde, hasta_excl)})"
+    contactado = f"({_rango_intradia('c.Fecha_Ultimo_contacto', desde, hasta_excl)})"
     venta = f"(c.Contacto__c IN ({sql_clientes_acuerdo_comite(desde, hasta_excl)}))"
     pagado = "(IFNULL(c.Recaudo_Mes_Actual, 0) > 0)"  # cierre = pago en el mes
     return f"""IFNULL({contactado}, FALSE) AS con,
@@ -524,7 +596,7 @@ base AS (
     SELECT {sql_grupo('c.Operado_Por__c')} g, IFNULL(c.Operado_Por__c, '') o,
            IFNULL(c.Estado_Contacto_Inicio_Mes, 'SIN_ESTADO') e,
            {_sql_marcas(desde, hasta_excl)},
-           IFNULL({_rango_ts('c.Fecha_Ultimo_contacto', prox, prox_fin)}, FALSE) AS prox
+           IFNULL({_rango_intradia('c.Fecha_Ultimo_contacto', prox, prox_fin)}, FALSE) AS prox
     FROM ({sql_campanas_unicas(intradia)}) c
     LEFT JOIN excluir x ON c.Contacto__c = x.Contacto__c
     WHERE x.Contacto__c IS NULL
@@ -547,8 +619,8 @@ WITH excluir AS ({_excluir(rebanca)})
 SELECT c.Contacto__c, c.NombreCompleto, {sql_grupo('c.Operado_Por__c')} AS Grupo, c.Operado_Por__c,
        c.Entidad_principal, c.Saldo_Capital_cliente, c.Saldo_Total_cliente, c.Altura_mora, c.Dias_Mora,
        c.Estado_Contacto_Inicio_Mes, c.localizado_historico,
-       DATETIME(c.Fecha_Ultimo_contacto, '{TZ}') AS Fecha_Ultimo_contacto, c.Canal_Ult_Contacto,
-       DATETIME(c.Fecha_Primer_contacto, '{TZ}') AS Fecha_Primer_contacto,
+       DATETIME(c.Fecha_Ultimo_contacto) AS Fecha_Ultimo_contacto, c.Canal_Ult_Contacto,
+       DATETIME(c.Fecha_Primer_contacto) AS Fecha_Primer_contacto,
        c.Fecha_ultima_gestion, c.ult_gestion, c.Num_Barridos_mes,
        c.Telefono_1, c.Telefono_2, c.Telefono_3, c.email_1,
        c.Dia_Recomendado, c.Hora_Recomendado, c.Nivel_t, c.Nivel_p,
@@ -557,7 +629,7 @@ FROM ({sql_campanas_unicas(intradia)}) c
 LEFT JOIN excluir x ON c.Contacto__c = x.Contacto__c
 WHERE x.Contacto__c IS NULL
   AND {sql_permitido('c.Operado_Por__c')}
-  AND {_rango_ts('c.Fecha_Ultimo_contacto', prox, prox_fin)}
+  AND {_rango_intradia('c.Fecha_Ultimo_contacto', prox, prox_fin)}
 ORDER BY Grupo, c.Operado_Por__c, c.Saldo_Capital_cliente DESC
 """
 
@@ -573,6 +645,9 @@ PARTITION BY Fecha_Gestion"""
 
 
 def sql_tomar_foto(intradia, rebanca, dia: date) -> str:
+    # La foto (23:55 o al arrancar, a veces días después) va por gestiones, no por el intradía:
+    # a esa hora el intradía aún no trae lo de la tarde y la foto quedaría corta para siempre. Ya
+    # cerrado el día, las gestiones dan los mismos clientes que el intradía (ver sql_filas).
     filas = sql_filas(intradia, rebanca, inicio_mes(mes_de(dia)), dia + timedelta(days=1))
     return f"""
 DELETE FROM `{TABLA_FOTO}` WHERE Fecha_Gestion = DATE '{dia.isoformat()}';
@@ -689,13 +764,15 @@ def _foto_existe(client) -> bool:
     return _existe(client, TABLA_FOTO)
 
 
-def sql_filas_mes(client, mes: str, hoy: date) -> str:
+def sql_filas_mes(client, mes: str, hoy: date, hoy_por_intradia=False) -> str:
+    """hoy_por_intradia: los contactos de hoy por el intradía (Performance e Inicio); sin él
+    (Resultado del marcador), por gestiones."""
     intradia, rebanca = tablas_del_mes(client, mes, hoy)
     desde = inicio_mes(mes)
     if mes == mes_de(hoy):
         if _foto_existe(client):
-            return sql_filas_con_fotos(intradia, rebanca, desde, hoy)
-        return sql_filas(intradia, rebanca, desde, hoy + timedelta(days=1))
+            return sql_filas_con_fotos(intradia, rebanca, desde, hoy, hoy_por_intradia)
+        return sql_filas(intradia, rebanca, desde, hoy + timedelta(days=1), hoy if hoy_por_intradia else None)
     return sql_filas(intradia, rebanca, desde, fin_mes(mes) + timedelta(days=1))
 
 
@@ -748,13 +825,28 @@ def agregado_mes(client, mes: str, hoy: date, refrescar=False) -> list:
     clave = _clave_agregado(mes, hoy)
     return _guardado(clave, TTL_VIVO if vivo else TTL_CERRADO,
                      _anotar_intradia(clave, client, mes, hoy,
-                                      lambda: _filas(client, sql_agregado(sql_filas_mes(client, mes, hoy)))),
+                                      lambda: _filas(client, sql_agregado(sql_filas_mes(client, mes, hoy, True)))),
                      refrescar and vivo)
+
+
+def hora_corte(filas, hoy: date, hora: int) -> int:
+    """Hora hasta la que se comparan los contactos de hoy (Hoy vs lo que viene, día en curso):
+    los de hoy salen del intradía, que va detrás de la hora actual hasta que recalcula. Se
+    compara hasta la hora del último contacto de hoy que trae, CON esa hora (el intradía la trae
+    hasta su corte; 27/11/2026 a las 10:46 traía hasta las 7:59 y sin ella hoy daba 0), no hasta
+    la hora actual: si no, hoy salía bajo contra días que sí tienen esas horas. Si el intradía
+    ya llega a la hora actual, esa hora va a medias y no entra (como antes con las gestiones).
+    Devuelve el tope exclusivo: se cuentan las horas h < hora_corte."""
+    horas = [f["h"] for f in filas if f["f"] == hoy.isoformat() and f["h"] is not None]
+    if not horas:
+        return hora
+    ultima = max(horas)
+    return hora if ultima >= hora else ultima + 1
 
 
 def filas_detalle(client, mes: str, hoy: date) -> list:
     """Filas completas (una por contacto × día × asesor) para el Excel."""
-    return _filas(client, sql_filas_mes(client, mes, hoy) + "\nORDER BY Fecha_Gestion, OPERADOR, Operado_Por__c, Contacto__c")
+    return _filas(client, sql_filas_mes(client, mes, hoy, True) + "\nORDER BY Fecha_Gestion, OPERADOR, Operado_Por__c, Contacto__c")
 
 
 def contactos_mes(client, mes: str, hoy: date, grupo="", operador="", dia=None) -> list:
@@ -762,7 +854,7 @@ def contactos_mes(client, mes: str, hoy: date, grupo="", operador="", dia=None) 
     Excel; con dia, solo los de ese día. El tipo de contacto necesita el mes entero,
     así que las filas se arman con todo el mes y se filtra después."""
     desde, hasta = (dia, dia + timedelta(days=1)) if dia else (inicio_mes(mes), _hasta_mes(mes, hoy))
-    return _filas(client, sql_contactos_gestion(sql_filas_mes(client, mes, hoy), desde, hasta, grupo, operador))
+    return _filas(client, sql_contactos_gestion(sql_filas_mes(client, mes, hoy, True), desde, hasta, grupo, operador))
 
 
 def clientes_mes(client, mes: str, hoy: date, hasta=None, refrescar=False) -> list:
@@ -770,10 +862,12 @@ def clientes_mes(client, mes: str, hoy: date, hasta=None, refrescar=False) -> li
     hasta = hasta or min(hoy, fin_mes(mes))
     vivo = mes == mes_de(hoy)
     clave = _clave_clientes(mes, hasta)
+    # Hasta hoy en el mes en curso: los contactados de hoy, por el intradía (como Diario).
+    dia_intradia = hoy if vivo and hasta == hoy else None
     return _guardado(clave, TTL_VIVO if vivo else TTL_CERRADO,
                      _anotar_intradia(clave, client, mes, hoy,
                                       lambda: _filas(client, sql_clientes(intradia, rebanca, inicio_mes(mes),
-                                                                          hasta + timedelta(days=1)))),
+                                                                          hasta + timedelta(days=1), dia_intradia))),
                      refrescar and vivo)
 
 
@@ -1081,10 +1175,10 @@ def sql_nuevos_primer_contacto(intradia: str, mes: str) -> str:
     26/11/2026): sin filtro de operadores prohibidos (cuentan PAZ_SALVO y demás), ni de
     rebancarización, ni de pago, ni de gestión contactada del mes → f, o, g, t, n."""
     return f"""
-SELECT CAST(DATE(Fecha_Primer_contacto, '{TZ}') AS STRING) f, IFNULL(Operado_Por__c, '') o,
+SELECT CAST(DATE(Fecha_Primer_contacto) AS STRING) f, IFNULL(Operado_Por__c, '') o,
        {sql_grupo('Operado_Por__c')} g, 'Nuevo_Localizado' t, COUNT(DISTINCT Contacto__c) n
 FROM {intradia}
-WHERE FORMAT_DATE('%Y-%m', DATE(Fecha_Primer_contacto, '{TZ}')) = '{mes}'
+WHERE FORMAT_DATE('%Y-%m', DATE(Fecha_Primer_contacto)) = '{mes}'
 GROUP BY 1, 2, 3"""
 
 

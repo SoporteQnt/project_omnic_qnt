@@ -8514,17 +8514,19 @@ def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
     grupos = _ct.por_grupo(historico, mes, hoy)
     hoy_prom = dia = None
     if mes == _ct.mes_de(hoy):
-        hoy_prom = _ct.hoy_vs_promedio(filas, hoy, ahora.hour, _ct.dias_habiles(mes))
+        # Los contactos de hoy salen del intradía: se comparan hasta la hora que trae, no la actual.
+        hora = _ct.hora_corte(agg, hoy, ahora.hour)
+        hoy_prom = _ct.hoy_vs_promedio(filas, hoy, hora, _ct.dias_habiles(mes))
         dia = {}
         for kpi, (filas_kpi, largos) in series.items():
             if kpi == "ventas":
                 continue
             s = _ct.serie_grafica(filas_kpi, mes, largos, grupo, operador)
             if kpi == "contactos":
-                # Mismo total que "Hoy vs lo que viene del mes": gestiones contactadas de hoy hasta la hora actual.
+                # Mismo total que "Hoy vs lo que viene del mes": contactos de hoy (intradía) hasta esa hora.
                 meses_dia = {m: _ct.agregado_mes(client, m, hoy) for m in {_ct.mes_anterior(mes), s["mejor"]} if m}
                 meses_dia[mes] = agg
-                dia[kpi] = _ct.contacto_dia_en_curso(meses_dia, mes, hoy, ahora.hour, s["mejor"], grupo, operador)
+                dia[kpi] = _ct.contacto_dia_en_curso(meses_dia, mes, hoy, hora, s["mejor"], grupo, operador)
             else:
                 dia[kpi] = _ct.dia_en_curso(filas_kpi, mes, largos, s["mejor"], grupo, operador, s["dia_actual"])
     # Detalle de los KPIs al pasar el mouse: días hábiles con su fecha y proyección
@@ -9671,6 +9673,60 @@ scheduler.add_job(
     coalesce=True,
     misfire_grace_time=600,
 )
+
+
+# ─── Resumen de cada hora para una persona (resumen_hora.py, hesanchez 27/11/2026) ──────────
+# Cuadro por operador (contactos, nuevos localizados, ventas con su valor, recaudo; hoy y mes)
+# por correo y/o aviso de Windows. A las :55 porque el intradía se recalcula a las :45. Solo
+# corre donde config.json tiene "resumen_hora" con activo = true (se lee en cada corrida).
+MINUTO_RESUMEN_HORA = 55
+
+
+def _url_resumen_hora():
+    return f"http://localhost:{os.environ.get('PORT', '5000')}/contacto/resumen-hora"
+
+
+def resumen_hora_programado():
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import resumen_hora as _rh
+    if es_copia_prueba():
+        return
+    cfg = _rh.leer_config(_be.load_config())
+    ahora = datetime.now(COLOMBIA_TZ)
+    if not _rh.toca_ahora(cfg, ahora):
+        return
+    try:
+        hecho = _rh.enviar(get_bigquery_client(), cfg, ahora, _url_resumen_hora())
+        log_task(f"📊 Resumen de la hora: correo {hecho.get('correo', 'apagado')} · "
+                 f"aviso PC {hecho.get('aviso_pc', 'apagado')}")
+    except Exception as e:
+        logger.exception(f"Resumen de la hora: no se pudo armar: {e}")
+
+
+scheduler.add_job(
+    resumen_hora_programado,
+    trigger=CronTrigger(minute=MINUTO_RESUMEN_HORA, timezone=COLOMBIA_TZ),
+    id="resumen_hora",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=600,
+)
+
+
+@app.route("/contacto/resumen-hora")
+def contacto_resumen_hora():
+    """El cuadro de la hora (el mismo HTML del correo), calculado al abrirlo; lo abre el botón
+    «Ver cuadro» del aviso de Windows. ?refrescar=1 vuelve a leer todo."""
+    import resumen_hora as _rh
+    try:
+        d = _rh.calcular(get_bigquery_client(), datetime.now(COLOMBIA_TZ),
+                         refrescar=request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Resumen de la hora: error leyendo BigQuery")
+        return f"No se pudieron leer los datos de BigQuery: {e}", 500
+    return _rh.documento_html(d)
 
 
 def _cierre_marcador_datos(dia):
