@@ -17,7 +17,11 @@ Fuentes (las mismas reglas de Performance e Inicio):
 - Ventas: acuerdos del comité (contacto.sql_acuerdos_comite: válidos, última versión, Salesforce
   + MySql casi en vivo, solo operadores con meta ese día) con su valor total
   (Vr_Total_Acuerdo__c, como Performance › Agentes), no la cuota 1.
-- Recaudo: el del comité (contacto.inicio_comite: reporteMes + pagos de MySql)."""
+- Recaudo: el del comité (contacto.inicio_comite: reporteMes + pagos de MySql).
+- Al final, los TOP_ASESORES asesores con menos ventas y contactos del día (hesanchez 27/11/2026),
+  ordenados por operación: los de Performance › Agentes de Hoy (agentes.datos: contactos =
+  gestiones contactadas de MySql.qnt_GestionOportunidad, casi en vivo; ventas con las reglas del
+  comité), sin usuarios automáticos, ocasionales (líderes con 1–2 gestiones) ni SAC/TDR."""
 import base64
 import logging
 import os
@@ -33,6 +37,7 @@ import contacto as ct
 logger = logging.getLogger(__name__)
 P = ct.P
 TTL_VENTAS = 180   # como el Inicio: 3 minutos
+TOP_ASESORES = 10
 
 
 # ─── Configuración ──────────────────────────────────────────────────────────
@@ -109,6 +114,26 @@ FROM `{P}.Campanas.Campanas_intradia` WHERE DATE(Fecha_Ultimo_contacto) = DATE '
     return (filas[0].get("h") if filas else None) or ""
 
 
+def asesores_bajos(client, ahora: datetime, n: int = TOP_ASESORES) -> dict:
+    """Los n asesores con menos ventas (y a igual venta, menos contactos) de hoy, ordenados por
+    operación (la de Agentes: equipo de EstaQ o, sin él, la de sus gestiones). Cuenta también a
+    los logueados en EstaQ que aún no tienen gestiones. → {"filas": [...], "frescura": {...}}."""
+    import agentes as ag
+    hoy = ahora.date()
+    d = ag.datos(client, hoy, hoy, ahora)
+    cand = [a for a in d["agentes"] if not a.get("automatico") and not a.get("ocasional")
+            and (a.get("grupo") or "") not in ag.GRUPOS_SIN_CARTERA]
+    cand.sort(key=lambda a: (a.get("ventas") or 0, a.get("contactos") or 0, -(a.get("gestiones") or 0), a["nombre"]))
+    orden = {g: i for i, g in enumerate(ct.GRUPOS)}
+    filas = [{"op": a.get("equipo") or a.get("grupo") or "", "g": a.get("grupo") or "", "nombre": a["nombre"],
+              "gestiones": a.get("gestiones") or 0, "contactos": a.get("contactos") or 0,
+              "ventas": a.get("ventas") or 0, "vr": a.get("vr") or 0, "horas": a.get("horas") or 0,
+              "ultima": (a.get("ultima") or "")[11:16], "activo": bool(a.get("activo_ahora")),
+              "sin_gestion": bool(a.get("sin_gestion_aun"))} for a in cand[:n]]
+    filas.sort(key=lambda r: (orden.get(r["g"], 99), r["op"], r["ventas"], r["contactos"], r["nombre"]))
+    return {"filas": filas, "frescura": d.get("frescura") or {}, "de": len(cand)}
+
+
 def calcular(client, ahora: datetime, refrescar=False) -> dict:
     """Totales y filas por operador de hoy y del mes."""
     hoy, mes = ahora.date(), ct.mes_de(ahora.date())
@@ -123,8 +148,14 @@ def calcular(client, ahora: datetime, refrescar=False) -> dict:
         f_ser = ex.submit(ct.series_graficas, client, hoy)
         f_ven = ex.submit(ventas_operador, client, hoy, refrescar)
         f_cor = ex.submit(_corte_contactos, client, hoy)
+        f_ase = ex.submit(asesores_bajos, client, ahora)
         agg, nuevos, com = f_agg.result(), f_nue.result(), f_com.result()
         cdh, ventas, corte = f_ser.result()["contactos"], f_ven.result(), f_cor.result()
+        try:   # si Agentes falla, el resto del cuadro sale igual
+            asesores = f_ase.result()
+        except Exception as e:
+            logger.warning("Resumen de la hora: no se pudieron leer los asesores (%s)", e)
+            asesores = {"filas": [], "frescura": {}, "de": 0, "error": str(e)}
     hoy_s = hoy.isoformat()
     recaudo = com["recaudo"].get(mes, [])
 
@@ -176,7 +207,7 @@ def calcular(client, ahora: datetime, refrescar=False) -> dict:
     prom = ct.hoy_vs_promedio(agg, hoy, hora, ct.dias_habiles(mes))
     return {"generado": ahora.strftime("%Y-%m-%d %H:%M"), "dia": hoy_s, "carga_intradia": carga,
             "corte_contactos": corte, "total": total, "grupos": grupos,
-            "vs_promedio": prom and prom["total"], "hora_comparada": hora}
+            "vs_promedio": prom and prom["total"], "hora_comparada": hora, "asesores": asesores}
 
 
 # ─── Formato ────────────────────────────────────────────────────────────────
@@ -213,6 +244,16 @@ def bullets(d: dict) -> list:
     ]
 
 
+def bullet_asesores(d: dict) -> str:
+    """Una línea para el aviso: los tres más bajos (el cuadro trae los TOP_ASESORES)."""
+    f = d["asesores"]["filas"]
+    if not f:
+        return ""
+    peores = sorted(f, key=lambda r: (r["ventas"], r["contactos"], -r["gestiones"]))[:3]
+    return (f"Más bajos hoy: " + "; ".join(f"{r['nombre'].split()[0]} {r['nombre'].split()[-1]} ({r['op']}) "
+                                            f"{r['ventas']} v · {r['contactos']} c" for r in peores))
+
+
 def asunto(d: dict) -> str:
     t = d["total"]
     return (f"Omnic {d['generado'][11:]} · contactos hoy {_n(t['c_hoy'])} · ventas {_n(t['v_hoy'])} "
@@ -226,6 +267,11 @@ def texto(d: dict) -> str:
             lineas.append(f"{r['o']}: contactos {_n(r['c_hoy'])}/{_n(r['c_mes'])} · nuevos {_n(r['n_hoy'])}/"
                           f"{_n(r['n_mes'])} · ventas {_n(r['v_hoy'])} {_plata(r['vr_hoy'])} / {_n(r['v_mes'])} "
                           f"{_plata(r['vr_mes'])} · recaudo {_plata(r['r_hoy'])} / {_plata(r['r_mes'])}")
+    a = d["asesores"]
+    if a["filas"]:
+        lineas += ["", f"{len(a['filas'])} asesores con menos ventas y contactos hoy (por operación):"]
+        lineas += [f"{r['op']} · {r['nombre']}: {r['ventas']} ventas ({_plata(r['vr'])}), {r['contactos']} contactos, "
+                   f"{r['gestiones']} gestiones, {r['horas']:.1f} h activas" for r in a["filas"]]
     return "\n".join(lineas)
 
 
@@ -240,6 +286,30 @@ def _celdas(r: dict) -> str:
     hoy = {0, 2, 4, 5, 8}
     return "".join(f"<td style='{_TD}{';background:#f4f8ff' if i in hoy else ''}'>{escape(v)}</td>"
                    for i, v in enumerate(vals))
+
+
+def _html_asesores(d: dict) -> str:
+    a = d["asesores"]
+    if a.get("error"):
+        return f"<div style='margin-top:12px;color:#a33'>No se pudieron leer los asesores: {escape(a['error'][:200])}</div>"
+    if not a["filas"]:
+        return ""
+    fres = a.get("frescura") or {}
+    corte = f" · gestiones al {escape(fres['gestiones'][11:])}" if fres.get("gestiones") else ""
+    cab = "".join(f"<th style='{_TH}'>{x}</th>" for x in
+                  ("Operación", "Asesor", "Ventas", "Valor", "Contactos", "Gestiones", "Horas activas", "Última"))
+    filas = []
+    for r in a["filas"]:
+        nota = " · logueado sin gestiones" if r["sin_gestion"] else ("" if r["activo"] else " · sin actividad ahora")
+        celdas = [r["op"], r["nombre"] + nota, _n(r["ventas"]), _plata(r["vr"]), _n(r["contactos"]),
+                  _n(r["gestiones"]), f"{r['horas']:.1f}".replace(".", ","), r["ultima"] or "–"]
+        filas.append("<tr>" + "".join(
+            f"<td style='{_TD}{';text-align:left' if i < 2 else ''}{';color:#a33;font-weight:700' if i == 2 and not r['ventas'] else ''}'>"
+            f"{escape(str(v))}</td>" for i, v in enumerate(celdas)) + "</tr>")
+    return (f"<div style='font-size:14px;font-weight:700;margin:14px 0 4px'>{len(a['filas'])} asesores con menos ventas "
+            f"y contactos hoy</div><div style='color:#5b6577;margin:0 0 6px'>Ordenados por operación · de {a['de']} "
+            f"asesores que trabajan hoy{corte}</div>"
+            f"<table style='border-collapse:collapse;font-size:12px'><tr>{cab}</tr>{''.join(filas)}</table>")
 
 
 def documento_html(d: dict) -> str:
@@ -265,9 +335,11 @@ def documento_html(d: dict) -> str:
 <div style="color:#5b6577;margin:2px 0 8px">Intradía al {escape(d['carga_intradia'])}{corte} · ventas y recaudo casi en vivo (réplica MySql)</div>
 <ul style="margin:0 0 10px 18px;padding:0">{li}</ul>
 <table style="border-collapse:collapse;font-size:12px">{cab}{''.join(cuerpo)}</table>
+{_html_asesores(d)}
 <div style="color:#5b6577;font-size:11px;margin-top:8px">Contactos hoy = clientes del intradía con último contacto hoy
 (sin prohibidos ni rebancarización); mes = Contactos_Dias_Habiles. Nuevos = primer contacto del intradía (todo operador).
-Ventas = acuerdos del comité con su valor total. Recaudo = el del comité.</div>
+Ventas = acuerdos del comité con su valor total. Recaudo = el del comité. Asesores = Performance › Agentes de hoy
+(contactos = sus gestiones contactadas, casi en vivo; sin automáticos, líderes ni SAC/TDR).</div>
 </body></html>"""
 
 
@@ -288,6 +360,8 @@ def avisar_pc(d: dict, url: str) -> None:
     if os.name != "nt":
         return
     b = bullets(d)
+    if bullet_asesores(d):
+        b.append(bullet_asesores(d))
     titulo = f"Omnic {d['generado'][11:]} · intradía al {d['carga_intradia'][11:]}"
     xml = (f"<toast activationType='protocol' launch='{_xml(url)}'><visual><binding template='ToastGeneric'>"
            f"<text>{_xml(titulo)}</text><text>{_xml(chr(10).join('• ' + x for x in b[:2]))}</text>"
