@@ -1,5 +1,5 @@
 """Resumen de cada hora para una persona (hesanchez 27/11/2026): un cuadro por operador con
-contactos, nuevos localizados, ventas (número y valor total del acuerdo) y recaudo, de hoy y
+contactos, nuevos localizados, ventas (número y valor, los del comité) y recaudo, de hoy y
 del mes, que llega por correo y/o como aviso de Windows en el PC donde corre Omnic.
 
 Va a las :55 (job resumen_hora en app.py): el intradía se recalcula a las :45 de cada hora.
@@ -14,10 +14,13 @@ Fuentes (las mismas reglas de Performance e Inicio):
   Diario y la meta del comité).
 - Nuevos localizados: Fecha_Primer_contacto del intradía, cualquier operador
   (contacto.nuevos_primer_contacto).
-- Ventas: acuerdos del comité (contacto.sql_acuerdos_comite: válidos, última versión, Salesforce
-  + MySql casi en vivo, solo operadores con meta ese día) con su valor total
-  (Vr_Total_Acuerdo__c, como Performance › Agentes), no la cuota 1.
-- Recaudo: el del comité (contacto.inicio_comite: reporteMes + pagos de MySql).
+- Ventas y recaudo: los del comité, leídos de SU tabla (Tablas_Reporteria.resumen_embudo_historico_Total:
+  Cierres, Vr_Cierres = cuota 1, Recaudo por fecha × operador, se rehace cada hora). hesanchez
+  27/11/2026: «no puedo llegar con ese dato a comité» — el cuadro decía 77 M de venta con el valor
+  total del acuerdo (Vr_Total_Acuerdo__c) más los acuerdos de MySql que Salesforce aún no trae, y el
+  comité 47,2 M (46 cierres; = Salesforce con las reglas de contacto.sql_acuerdos_comite y la cuota 1,
+  verificado al peso). Lo que la réplica MySql ya trae y el comité verá en su próxima carga
+  (contacto.inicio_comite menos la tabla) va aparte, como «en camino», nunca sumado.
 - Al final, los TOP_ASESORES asesores con menos ventas y contactos del día (hesanchez 27/11/2026),
   ordenados por operación: los de Performance › Agentes de Hoy (agentes.datos: contactos =
   gestiones contactadas de MySql.qnt_GestionOportunidad, casi en vivo; ventas con las reglas del
@@ -68,41 +71,22 @@ def toca_ahora(cfg: dict, ahora: datetime) -> bool:
 
 # ─── Datos ──────────────────────────────────────────────────────────────────
 
-def sql_ventas_operador(desde: date) -> str:
-    """Acuerdos del comité desde `desde` por fecha y operador con su valor total → f, o, g, n, vr.
-    Mismas filas que contacto.sql_acuerdos_comite (uno por cliente × día × cuota 1, operador del
-    intradía de hoy, solo días con meta del operador); vr = Vr_Total_Acuerdo__c
-    (MySql: acu_VrTotalAcuerdo), el mayor si el DISTINCT del comité junta dos versiones."""
-    d = desde.isoformat()
+TABLA_COMITE = f"{P}.Tablas_Reporteria.resumen_embudo_historico_Total"
+
+
+def sql_comite_operador(mes: str) -> str:
+    """Cierres, valor (cuota 1) y recaudo del comité del mes por fecha × operador → f, o, g, n, vr, rec."""
     return f"""
-SELECT v.f, IFNULL(b.Operado_Por__c, '') o, {ct.sql_grupo('b.Operado_Por__c')} g,
-       COUNT(*) n, ROUND(SUM(v.vr)) vr
-FROM (
-  SELECT Contacto__c, f, cuota, MAX(IFNULL(vr, 0)) vr FROM (
-    SELECT a.Contacto__c, a.Vr_Total_Acuerdo__c vr,
-           IF(a.Vr_Cuota_1__c <= 0, a.Vr_Cuota_Mensual__c, a.Vr_Cuota_1__c) cuota,
-           SUBSTR(CAST(a.Fecha_Acuerdo_de_Pago__c AS STRING), 1, 10) f,
-           ROW_NUMBER() OVER (PARTITION BY a.Id, a.Contacto__c ORDER BY a.LastModifiedDate DESC) rw
-    FROM `{P}.SalesForce.Acuerdo_Pago__c` a
-    WHERE {ct._sql_acuerdo_valido('a', desde)}
-    UNION ALL
-    SELECT m.ID_ContactoSalesforce, CAST(m.acu_VrTotalAcuerdo AS FLOAT64),
-           CAST(IF(m.acu_VrCuota1 <= 0, m.acu_VrCuotaMensual, m.acu_VrCuota1) AS FLOAT64),
-           SUBSTR(CAST(m.acu_FechaAcuerdoDePago AS STRING), 1, 10), 1
-    FROM `{P}.MySql.qnt_AcuerdoPago` m
-    WHERE {ct._sql_acuerdo_valido_mysql('m', desde)}
-      AND m.ID_AcuerdoSalesforce NOT IN (SELECT Id FROM `{P}.SalesForce.Acuerdo_Pago__c`
-                                         WHERE Fecha_Acuerdo_de_Pago >= '{d}'))
-  WHERE rw = 1 AND Contacto__c IS NOT NULL
-  GROUP BY 1, 2, 3) v
-LEFT JOIN `{P}.Campanas.Campanas_intradia` b ON b.Contacto__c = v.Contacto__c
-WHERE {ct._sql_con_meta_dia('v.f', 'b.Operado_Por__c')}
+SELECT Fecha f, IFNULL(operado_por__c, '') o, {ct.sql_grupo('operado_por__c')} g,
+       SUM(IFNULL(Cierres, 0)) n, ROUND(SUM(IFNULL(Vr_Cierres, 0))) vr, ROUND(SUM(IFNULL(Recaudo, 0))) rec
+FROM `{TABLA_COMITE}`
+WHERE SUBSTR(Fecha, 1, 7) = '{mes}'
 GROUP BY 1, 2, 3"""
 
 
-def ventas_operador(client, hoy: date, refrescar=False) -> list:
-    return ct._guardado(("resumen_hora_ventas", hoy), TTL_VENTAS,
-                        lambda: ct._filas(client, sql_ventas_operador(ct.inicio_mes(ct.mes_de(hoy)))), refrescar)
+def comite_operador(client, mes: str, refrescar=False) -> list:
+    return ct._guardado(("resumen_hora_comite", mes), TTL_VENTAS,
+                        lambda: ct._filas(client, sql_comite_operador(mes)), refrescar)
 
 
 def _corte_contactos(client, hoy: date) -> str:
@@ -146,18 +130,19 @@ def calcular(client, ahora: datetime, refrescar=False) -> dict:
         f_nue = ex.submit(ct.nuevos_primer_contacto, client, mes, hoy, nuevo)
         f_com = ex.submit(ct.inicio_comite, client, hoy)
         f_ser = ex.submit(ct.series_graficas, client, hoy)
-        f_ven = ex.submit(ventas_operador, client, hoy, refrescar)
+        f_cmt = ex.submit(comite_operador, client, mes, refrescar)
+        f_hcm = ex.submit(ct._hora_tabla, client, TABLA_COMITE)
         f_cor = ex.submit(_corte_contactos, client, hoy)
         f_ase = ex.submit(asesores_bajos, client, ahora)
         agg, nuevos, com = f_agg.result(), f_nue.result(), f_com.result()
-        cdh, ventas, corte = f_ser.result()["contactos"], f_ven.result(), f_cor.result()
+        cdh, comite, corte = f_ser.result()["contactos"], f_cmt.result(), f_cor.result()
+        carga_comite = f_hcm.result()
         try:   # si Agentes falla, el resto del cuadro sale igual
             asesores = f_ase.result()
         except Exception as e:
             logger.warning("Resumen de la hora: no se pudieron leer los asesores (%s)", e)
             asesores = {"filas": [], "frescura": {}, "de": 0, "error": str(e)}
     hoy_s = hoy.isoformat()
-    recaudo = com["recaudo"].get(mes, [])
 
     ops, grupo = {}, {}
 
@@ -178,19 +163,17 @@ def calcular(client, ahora: datetime, refrescar=False) -> dict:
         x["n_mes"] += f["n"] or 0
         if f["f"] == hoy_s:
             x["n_hoy"] += f["n"] or 0
-    for f in ventas:
-        if f["f"] and f["f"][:7] == mes and f["f"] <= hoy_s:
-            x = fila(f["o"], f["g"])
-            x["v_mes"] += f["n"] or 0
-            x["vr_mes"] += f["vr"] or 0
-            if f["f"] == hoy_s:
-                x["v_hoy"] += f["n"] or 0
-                x["vr_hoy"] += f["vr"] or 0
-    for f in recaudo:
+    for f in comite:
+        if not f["f"] or f["f"] > hoy_s or not (f["n"] or f["vr"] or f["rec"]):
+            continue
         x = fila(f["o"], f["g"])
-        x["r_mes"] += f["n"] or 0
+        x["v_mes"] += f["n"] or 0
+        x["vr_mes"] += f["vr"] or 0
+        x["r_mes"] += f["rec"] or 0
         if f["f"] == hoy_s:
-            x["r_hoy"] += f["n"] or 0
+            x["v_hoy"] += f["n"] or 0
+            x["vr_hoy"] += f["vr"] or 0
+            x["r_hoy"] += f["rec"] or 0
 
     filas = [{"o": o or "(sin operador)", "g": grupo[o], **v} for o, v in ops.items() if any(v.values())]
     orden = {g: i for i, g in enumerate(ct.GRUPOS)}
@@ -203,9 +186,17 @@ def calcular(client, ahora: datetime, refrescar=False) -> dict:
         if del_g:
             grupos.append({"g": g, "total": {k: sum(r[k] for r in del_g) for k in claves}, "filas": del_g})
 
+    # En camino: lo que la réplica MySql ya trae de hoy (Inicio, casi en vivo) y el comité aún no.
+    vivo_ac = [f for f in com["acuerdos"].get(mes, []) if f["f"] == hoy_s]
+    vivo_rec = sum(f["n"] or 0 for f in com["recaudo"].get(mes, []) if f["f"] == hoy_s)
+    en_camino = {"ventas": max(0, sum(f["n"] for f in vivo_ac) - total.get("v_hoy", 0)),
+                 "vr": max(0, sum(f["valor"] or 0 for f in vivo_ac) - total.get("vr_hoy", 0)),
+                 "rec": max(0, vivo_rec - total.get("r_hoy", 0))}
+
     hora = ct.hora_corte(agg, hoy, ahora.hour)
     prom = ct.hoy_vs_promedio(agg, hoy, hora, ct.dias_habiles(mes))
     return {"generado": ahora.strftime("%Y-%m-%d %H:%M"), "dia": hoy_s, "carga_intradia": carga,
+            "carga_comite": carga_comite, "en_camino": en_camino,
             "corte_contactos": corte, "total": total, "grupos": grupos,
             "vs_promedio": prom and prom["total"], "hora_comparada": hora, "asesores": asesores}
 
@@ -239,9 +230,23 @@ def bullets(d: dict) -> list:
     return [
         f"Contactos hoy {_n(t['c_hoy'])}{corte}{_var(d['vs_promedio'])} · mes {_n(t['c_mes'])}",
         f"Nuevos localizados hoy {_n(t['n_hoy'])} · mes {_n(t['n_mes'])}",
-        f"Ventas hoy {_n(t['v_hoy'])} por {_plata(t['vr_hoy'])} · mes {_n(t['v_mes'])} por {_plata(t['vr_mes'])}",
-        f"Recaudo hoy {_plata(t['r_hoy'])} · mes {_plata(t['r_mes'])}",
+        f"Ventas (comité) hoy {_n(t['v_hoy'])} por {_plata(t['vr_hoy'])} · mes {_n(t['v_mes'])} por {_plata(t['vr_mes'])}",
+        f"Recaudo (comité) hoy {_plata(t['r_hoy'])} · mes {_plata(t['r_mes'])}",
     ]
+
+
+def texto_en_camino(d: dict) -> str:
+    """Lo que la réplica MySql ya trae y el comité verá en su próxima carga (no está sumado)."""
+    e = d.get("en_camino") or {}
+    partes = []
+    if e.get("ventas"):
+        partes.append(f"{_n(e['ventas'])} ventas por {_plata(e['vr'])}")
+    if e.get("rec"):
+        partes.append(f"{_plata(e['rec'])} de recaudo")
+    if not partes:
+        return ""
+    return (f"En camino (no sumado): {' y '.join(partes)} que ya están en la réplica y el comité verá en su "
+            f"próxima carga")
 
 
 def bullet_asesores(d: dict) -> str:
@@ -261,7 +266,8 @@ def asunto(d: dict) -> str:
 
 
 def texto(d: dict) -> str:
-    lineas = [asunto(d), f"Intradía al {d['carga_intradia']}", ""] + [f"• {b}" for b in bullets(d)] + [""]
+    lineas = ([asunto(d), f"Intradía al {d['carga_intradia']} · comité al {d.get('carga_comite') or '?'}", ""]
+              + [f"• {b}" for b in bullets(d)] + ([texto_en_camino(d)] if texto_en_camino(d) else []) + [""])
     for g in d["grupos"]:
         for r in [{"o": g["g"], **g["total"]}] + g["filas"]:
             lineas.append(f"{r['o']}: contactos {_n(r['c_hoy'])}/{_n(r['c_mes'])} · nuevos {_n(r['n_hoy'])}/"
@@ -270,7 +276,7 @@ def texto(d: dict) -> str:
     a = d["asesores"]
     if a["filas"]:
         lineas += ["", f"{len(a['filas'])} asesores con menos ventas y contactos hoy (por operación):"]
-        lineas += [f"{r['op']} · {r['nombre']}: {r['ventas']} ventas ({_plata(r['vr'])}), {r['contactos']} contactos, "
+        lineas += [f"{r['op']} · {r['nombre']}: {r['ventas']} ventas, {r['contactos']} contactos, "
                    f"{r['gestiones']} gestiones, {r['horas']:.1f} h activas" for r in a["filas"]]
     return "\n".join(lineas)
 
@@ -297,11 +303,11 @@ def _html_asesores(d: dict) -> str:
     fres = a.get("frescura") or {}
     corte = f" · gestiones al {escape(fres['gestiones'][11:])}" if fres.get("gestiones") else ""
     cab = "".join(f"<th style='{_TH}'>{x}</th>" for x in
-                  ("Operación", "Asesor", "Ventas", "Valor", "Contactos", "Gestiones", "Horas activas", "Última"))
+                  ("Operación", "Asesor", "Ventas", "Contactos", "Gestiones", "Horas activas", "Última"))
     filas = []
     for r in a["filas"]:
         nota = " · logueado sin gestiones" if r["sin_gestion"] else ("" if r["activo"] else " · sin actividad ahora")
-        celdas = [r["op"], r["nombre"] + nota, _n(r["ventas"]), _plata(r["vr"]), _n(r["contactos"]),
+        celdas = [r["op"], r["nombre"] + nota, _n(r["ventas"]), _n(r["contactos"]),
                   _n(r["gestiones"]), f"{r['horas']:.1f}".replace(".", ","), r["ultima"] or "–"]
         filas.append("<tr>" + "".join(
             f"<td style='{_TD}{';text-align:left' if i < 2 else ''}{';color:#a33;font-weight:700' if i == 2 and not r['ventas'] else ''}'>"
@@ -332,14 +338,16 @@ def documento_html(d: dict) -> str:
     return f"""<!doctype html><html><head><meta charset="utf-8"></head>
 <body style="margin:0;padding:12px;font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#1d2433;background:#fff">
 <div style="font-size:16px;font-weight:700">Cómo vas · {escape(d['generado'][8:10])}/{escape(d['generado'][5:7])} {escape(d['generado'][11:])}</div>
-<div style="color:#5b6577;margin:2px 0 8px">Intradía al {escape(d['carga_intradia'])}{corte} · ventas y recaudo casi en vivo (réplica MySql)</div>
+<div style="color:#5b6577;margin:2px 0 8px">Intradía al {escape(d['carga_intradia'])}{corte} · ventas y recaudo del comité al {escape(d.get('carga_comite') or '?')}</div>
 <ul style="margin:0 0 10px 18px;padding:0">{li}</ul>
+{f"<div style='color:#5b6577;margin:-4px 0 10px'>{escape(texto_en_camino(d))}.</div>" if texto_en_camino(d) else ""}
 <table style="border-collapse:collapse;font-size:12px">{cab}{''.join(cuerpo)}</table>
 {_html_asesores(d)}
 <div style="color:#5b6577;font-size:11px;margin-top:8px">Contactos hoy = clientes del intradía con último contacto hoy
 (sin prohibidos ni rebancarización); mes = Contactos_Dias_Habiles. Nuevos = primer contacto del intradía (todo operador).
-Ventas = acuerdos del comité con su valor total. Recaudo = el del comité. Asesores = Performance › Agentes de hoy
-(contactos = sus gestiones contactadas, casi en vivo; sin automáticos, líderes ni SAC/TDR).</div>
+Ventas y recaudo = la tabla del comité (resumen_embudo_historico_Total: Cierres, Vr_Cierres = cuota 1, Recaudo), la misma
+cifra del Reporte Gerencial. Asesores = Performance › Agentes de hoy (ventas y contactos casi en vivo; sin automáticos,
+líderes ni SAC/TDR).</div>
 </body></html>"""
 
 
