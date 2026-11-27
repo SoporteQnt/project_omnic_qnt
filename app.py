@@ -16514,6 +16514,101 @@ def _ivr_pos_registrar(filas, archivo):
     return nuevos
 
 
+# ─── Marcador › Destacadas (campanas_destacadas.py, bcrodriguez 27/11/2026) ───────────────────
+# El archivo de las campañas del marcador día por día (qué trajo cada una, sus clientes, el tiempo
+# hablado y las tipificaciones) para comparar estrategias. Lee Temporal.Omnic_Campanas_Destacadas;
+# guardar un rango es POST (solo Admin, como toda escritura nueva).
+
+def _destacadas_fechas():
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        hasta = datetime.strptime(request.args.get("hasta") or "", "%Y-%m-%d").date()
+    except ValueError:
+        hasta = hoy
+    try:
+        desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
+    except ValueError:
+        desde = hasta - timedelta(days=13)
+    return desde, hasta, hoy
+
+
+@app.route("/ivr/destacadas")
+def destacadas_pagina():
+    return render_template("ivr/destacadas.html", hoy=datetime.now(COLOMBIA_TZ).date().isoformat())
+
+
+@app.route("/api/ivr/destacadas")
+def destacadas_datos():
+    import campanas_destacadas as _cd
+    desde, hasta, hoy = _destacadas_fechas()
+    if hasta < desde:
+        return jsonify({"success": False, "message": "La fecha final es anterior a la inicial."}), 400
+    if (hasta - desde).days + 1 > _cd.MAX_DIAS_LEER:
+        return jsonify({"success": False, "message": f"Máximo {_cd.MAX_DIAS_LEER} días."}), 400
+    try:
+        filas = _cd.leer(get_bigquery_client(), desde, hasta)
+    except Exception as e:
+        logger.exception("Destacadas: no se pudieron leer las campañas guardadas")
+        return jsonify({"success": False, "message": f"No se pudieron leer las campañas guardadas: {e}"}), 500
+    operacion = (request.args.get("operacion") or "").strip().upper()
+    vista = [f for f in filas if not operacion or f.get("operacion") == operacion]
+    return jsonify({"success": True, "desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion,
+                    "operaciones": sorted({f.get("operacion") or "OTROS" for f in filas}),
+                    "dias_guardados": sorted({f["fecha"] for f in filas}, reverse=True),
+                    "campanas": vista, "podio": _cd.podio(vista), "familias": _cd.familias(vista),
+                    "total": _cd.sumar(vista), "promedio_operacion": _cd.promedio_operacion(filas),
+                    "min_registros": _cd.MIN_REGISTROS_PODIO, "estado": _cd.ESTADO})
+
+
+@app.route("/api/ivr/destacadas/guardar", methods=["POST"])
+def destacadas_guardar():
+    import campanas_destacadas as _cd
+    datos = request.get_json(silent=True) or {}
+    try:
+        desde = datetime.strptime(datos.get("desde") or "", "%Y-%m-%d").date()
+        hasta = datetime.strptime(datos.get("hasta") or datos.get("desde") or "", "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas inválidas (AAAA-MM-DD)."}), 400
+    from flask import g
+    usuario = getattr(getattr(g, "usuario", None), "usuario", "") or ""
+    try:
+        estado = _cd.guardar_rango(get_bigquery_client(), desde, hasta, datetime.now(COLOMBIA_TZ).date(), usuario)
+    except (ValueError, RuntimeError) as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    log_task(f"⭐ Destacadas: guardando {len(estado['faltan'])} día(s) del {desde:%d/%m} al {hasta:%d/%m} ({usuario})")
+    return jsonify({"success": True, "estado": estado})
+
+
+@app.route("/api/ivr/destacadas/estado")
+def destacadas_estado():
+    import campanas_destacadas as _cd
+    return jsonify({"success": True, "estado": _cd.ESTADO})
+
+
+def _destacadas_programado(cual: str):
+    """19:45 guarda el día en curso; 07:15 rehace el día hábil anterior (gestiones y pagos tardíos).
+    Solo si config.json campanas_destacadas.activo (una sola copia de Omnic: cada día pesa ~8 GB)."""
+    if not ((CONFIG or load_config()).get("campanas_destacadas") or {}).get("activo"):
+        return
+    import campanas_destacadas as _cd
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    dia = hoy if cual == "hoy" else _cd.dia_anterior_habil(hoy)
+    try:
+        t0 = time.time()
+        n = _cd.guardar_dia(get_bigquery_client(), dia, hoy, "automático")
+        log_task(f"⭐ Destacadas: {n} campañas del {dia:%d/%m} guardadas ({time.time() - t0:.0f} s)")
+    except Exception as e:
+        logger.exception(f"Destacadas: no se pudo guardar el {dia}: {e}")
+
+
+scheduler.add_job(_destacadas_programado, args=["hoy"],
+                  trigger=CronTrigger(day_of_week="mon-sat", hour=19, minute=45, timezone=COLOMBIA_TZ),
+                  id="destacadas_hoy", replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=3600)
+scheduler.add_job(_destacadas_programado, args=["ayer"],
+                  trigger=CronTrigger(day_of_week="mon-sat", hour=7, minute=15, timezone=COLOMBIA_TZ),
+                  id="destacadas_ayer", replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=3600)
+
+
 @app.route("/ivr/positivos")
 def ivr_positivos_pagina():
     import ivr_positivos as _ip
