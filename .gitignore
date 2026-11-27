@@ -48,3 +48,7 @@ cache/
 datos/transcripcion/
 # Licuadora: propuesta, aprobado y Excel con datos de clientes (licuadora_bq.py)
 datos/licuadora/
+
+# Copias locales de config.json (tienen claves) y archivos temporales de Office
+config_backup_*.json
+~$*
