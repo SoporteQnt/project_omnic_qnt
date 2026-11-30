@@ -106,7 +106,9 @@ DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboard
              "/api/sms/reportes/descargar", "/api/sms/positivos/descargar", "/api/inbound/descargar",
              "/api/inbound/reportes/descargar", "/api/envios/exportar",
              "/api/ivr/tipificacion/clientes.xlsx",   # clientes de una tipificación (con teléfonos)
-             "/api/ivr/tipificacion/completo.xlsx"}   # todas las tipificaciones (sin teléfonos)
+             "/api/ivr/tipificacion/completo.xlsx",   # todas las tipificaciones (sin teléfonos)
+             "/api/ivr/destacadas/clientes.csv",      # clientes de un grupo de Destacadas (sin teléfonos)
+             "/api/contacto/retencion/clientes.xlsx"}  # clientes de una celda de Retención del contacto (sin teléfonos)
 PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/", "/api/licuadora/descargar/",
                       "/api/ivr/estaq/campanas/")  # positivos de una campaña EstaQ (sus POST ya se guardan)
 
