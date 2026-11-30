@@ -181,6 +181,7 @@ def cliente(n):
 
 A.fetch_data_from_bigquery = lambda query: [dict(f) for f in FILAS["actuales"]]
 A.get_blacklist_phones = lambda: set()
+A._filtro_cartera_excluidos = lambda rows: {}   # filtro de cartera (BigQuery): nadie excluido
 A._ivr_en_marcador_hoy = lambda: {"contactos": set(), "telefonos": set()}
 A._ivr_init_bq = lambda: True
 A._otro_pc_la_corre = lambda *a, **k: None

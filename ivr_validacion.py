@@ -18,6 +18,7 @@ Sin Flask, BigQuery ni base local: todo llega como parámetro.
 import io
 import re
 
+from filtro_cartera import columna_contacto
 from services.estaq_service import COLUMNA_CONTACTO, telefono_estaq
 from wolkvox_filtros import telefono_bloqueado
 
@@ -187,11 +188,14 @@ def filtro_marcador_alcance(alcance):
     return "AND Tipo IN UNNEST(@tipos_alcance)", {"tipos_alcance": TIPOS_MARCADOR_ALCANCE[modo]}
 
 
-def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados=True):
+def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados=True, cartera=None):
     """
     rows: filas de la consulta (dicts).
     blacklist: set de teléfonos de tutelas (cargar_blacklist_tutelas).
     ya_cargados: {"contactos": set, "telefonos": set} de los cargues IVR de hoy.
+    cartera: {Contacto__c: motivo} del filtro de cartera (filtro_cartera.cargar_excluidos): etapas
+      judiciales cerradas de Mantenimiento/Jurídico, asesor de confirmación, mora -99 y recaudo del mes.
+      Siempre se quitan, antes de mirar el teléfono. None = sin filtro (solo pruebas).
     Devuelve un dict con los registros a cargar y los conteos.
     """
     if not rows:
@@ -204,7 +208,14 @@ def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados
     a_cargar = []
     invalidos = lista_negra = duplicados_consulta = ya_cargados_hoy = 0
     vistos = set()
+    cartera = cartera or {}
+    por_motivo = {}
+    col_contacto = columna_contacto(rows[0].keys())
     for row in rows:
+        motivo = cartera.get(str(row.get(col_contacto) or "").strip()) if cartera and col_contacto else None
+        if motivo:
+            por_motivo[motivo] = por_motivo.get(motivo, 0) + 1
+            continue
         telefono = telefono_estaq(row.get(telefono_col))
         if len(telefono) < 10:
             invalidos += 1
@@ -231,7 +242,10 @@ def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados
         "lista_negra": lista_negra,
         "duplicados_consulta": duplicados_consulta,
         "ya_cargados_hoy": ya_cargados_hoy,
-        "validos": len(rows) - invalidos - lista_negra,
+        "filtro_cartera": sum(por_motivo.values()),
+        "filtro_cartera_motivos": por_motivo,
+        "filtro_cartera_aplicado": bool(col_contacto),
+        "validos": len(rows) - invalidos - lista_negra - sum(por_motivo.values()),
         "a_enviar": len(a_cargar),
     }
 
