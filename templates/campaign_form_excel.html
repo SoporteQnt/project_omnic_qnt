@@ -345,6 +345,7 @@
           if (data.duplicados > 0) motivos.push(`${data.duplicados} duplicados del día`);
           if (data.lista_negra > 0) motivos.push(`${data.lista_negra} en tutelas`);
           if (data.invalidos > 0) motivos.push(`${data.invalidos} inválidos`);
+          if (data.filtro_cartera > 0) motivos.push(`${data.filtro_cartera} por el filtro de cartera`);
           const consejo = data.duplicados > 0 && data.excluir_duplicados !== false
             ? ' Si quieres incluir los duplicados, desmarca "Excluir duplicados del día" y enriquece de nuevo.'
             : '';
