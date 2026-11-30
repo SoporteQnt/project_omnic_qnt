@@ -13939,8 +13939,27 @@ def ivr_dashboard_positivos_excel():
 # ==================== PUENTE EN VIVO (IVR → CAMPAÑA, API ESTAQ) ====================
 # Marcador › Puente en vivo (puente_ivr.py / puente_ivr_web.py): cada N minutos lee los positivos
 # de las campañas IVR directo de EstaQ y los agrega a una campaña destino con Solati_MarcadorAdd.
+# Fuente «consulta generadora» (jtortiz 30/11/2026): la vuelta corre una consulta con los filtros
+# de Enviar (tutelas, lista negra, inválidos, duplicados; sin «ya cargados hoy»: el puente quita
+# solo a los que ya están en la campaña destino).
+def _puente_leer_consulta(sql):
+    rows = fetch_data_from_bigquery(sql)
+    return validar_registros_ivr(rows, excluir_ya_cargados=False) if rows else None
+
+
+def _puente_estimar_consulta(sql):
+    """GB que lee la consulta (dry run). Lanza si no es una consulta de solo lectura."""
+    from google.cloud import bigquery as _bq
+    from consulta_segura import verificar_consulta_lectura
+    from auto_campaign_executor import bq_client as _cliente
+    texto = verificar_consulta_lectura(_cliente, sql)
+    job = _cliente.query(texto, job_config=_bq.QueryJobConfig(dry_run=True, use_query_cache=False))
+    return (job.total_bytes_processed or 0) / 1e9
+
+
 import puente_ivr_web
-puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre)
+puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre, leer_consulta=_puente_leer_consulta,
+                        estimar_consulta=_puente_estimar_consulta)
 
 
 # ==================== PROGRAMACIONES IVR (ESTAQ) ====================

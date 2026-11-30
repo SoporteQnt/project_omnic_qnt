@@ -10,10 +10,15 @@ Reglas en puente_ivr.py (puras). Aquí:
     registros de las campañas de origen → positivos nuevos del día → API Solati_MarcadorAdd en
     lotes → PuenteIvrEnviado + logs/envios → si la campaña destino está pausada (así amanece),
     se reanuda con el enlace de EstaQ (_reanudar_destino).
+  - Fuente «consulta generadora» (jtortiz 30/11/2026): la vuelta corre la consulta en BigQuery
+    (leer_consulta = mismos filtros de Enviar), lee «Ver Teléfonos» de la campaña destino y envía
+    solo a quien no está en ella (ni en su cargue de Omnic, ni enviado hoy por el puente). El envío
+    y la reanudación de la destino son los mismos de la fuente IVR (_enviar_y_cerrar).
   - Copia de prueba: no lee EstaQ ni llama la API (registra BLOQUEADO).
   - Nunca dos vueltas del mismo puente a la vez.
 
-Se instala desde app.py con puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre).
+Se instala desde app.py con puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre,
+leer_consulta=…, estimar_consulta=…).
 """
 import json
 import logging
@@ -40,6 +45,8 @@ _reanudar_pendiente = set()
 _candado = threading.Lock()
 _app = None
 _otro_pc = None
+_leer_consulta = None      # sql → resultado de validar_registros_ivr (o None si no trajo filas)
+_estimar_consulta = None   # sql → GB que lee (dry run; lanza si no es una consulta de lectura)
 
 
 def _ahora():
@@ -68,7 +75,8 @@ def _a_dict(p) -> dict:
     enviados = PuenteIvrEnviado.query.filter_by(puente_id=p.id, dia=hoy).count()
     job = scheduler.get_job(_job_id(p.id))
     return {
-        "id": p.id, "nombre": p.nombre, "origen_ids": p.origen_ids or "", "origen_nombre": p.origen_nombre or "",
+        "id": p.id, "nombre": p.nombre, "fuente": pi.fuente_de(p.fuente), "consulta_sql": p.consulta_sql or "",
+        "origen_ids": p.origen_ids or "", "origen_nombre": p.origen_nombre or "",
         "campana_destino": p.campana_destino, "resultados": _resultados(p), "cada_minutos": p.cada_minutos,
         "hora_inicio": p.hora_inicio or "", "hora_fin": p.hora_fin or "", "max_por_vuelta": p.max_por_vuelta,
         "activo": bool(p.activo), "enviados_hoy": enviados,
@@ -201,12 +209,17 @@ def _vuelta(puente_id, manual):
     if not estaq_api.configurada():
         _guardar(p, error="Falta la API de EstaQ en config.json (estaq → api → cliente y token).")
         return p.ultimo_error
+    consulta = pi.fuente_de(p.fuente) == pi.FUENTE_CONSULTA
     if _otro_pc:
-        otro = _otro_pc("puente_ivr", p.id, p.nombre, f"{p.origen_ids}|{p.origen_nombre}|{p.campana_destino}")
+        firma = (f"consulta|{p.consulta_sql}|{p.campana_destino}" if consulta
+                 else f"{p.origen_ids}|{p.origen_nombre}|{p.campana_destino}")
+        otro = _otro_pc("puente_ivr", p.id, p.nombre, firma)
         if otro:
             m = f"Este puente también está en el PC «{otro}», que es el que lo corre hoy."
             _guardar(p, resumen=f"No corrió: {m}")
             return m
+    if consulta:
+        return _vuelta_consulta(p, ahora, etiqueta)
 
     # Sesión de EstaQ: si está ocupada (un cargue o el En vivo), se salta esta vuelta.
     if not SESION_UNICA.acquire(timeout=20):
@@ -250,6 +263,20 @@ def _vuelta(puente_id, manual):
             log_activity(f"❌ {etiqueta}: {error}", "ERROR")
         return resumen
 
+    return _enviar_y_cerrar(
+        p, nuevos, hoy, ahora, inicio, etiqueta,
+        lambda env, err: pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, env, err),
+        clientes={"positivos": len(unicos), "ya enviados hoy": ya},
+        datos_log={"Campañas origen": ", ".join(origenes)}, que="positivo(s)")
+
+
+def _enviar_y_cerrar(p, nuevos, hoy, ahora, inicio, etiqueta, armar_resumen, clientes, datos_log, que):
+    """
+    Envía «nuevos» a la campaña destino con Solati_MarcadorAdd en lotes, los anota en
+    PuenteIvrEnviado, reanuda la destino si está pausada y deja el resumen, el log de envíos y la
+    actividad. Igual para las dos fuentes. El POST nunca se repite: un POST repetido duplica tareas.
+    """
+    from services import estaq_api
     enviados, errores, respuesta, error = 0, 0, "", None
     consecutivo = int(_ahora().strftime("%H%M%S")) * 1000
     for lote in pi.lotes(nuevos):
@@ -272,31 +299,107 @@ def _vuelta(puente_id, manual):
 
     # Lo enviado no se marca si la destino está pausada (así amanece): se reanuda.
     nota, error_destino = _reanudar_destino(p) if enviados or p.id in _reanudar_pendiente else ("", None)
-    resumen = pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, enviados, errores)
+    resumen = armar_resumen(enviados, errores)
     resumen += f"; {nota}" if nota else ""
     errores_texto = " | ".join(e for e in (error, error_destino) if e) or None
     _guardar(p, resumen=resumen, error=errores_texto, respuesta=respuesta or None)
-    datos_log = {"Campañas origen": ", ".join(origenes), "Vuelta": ahora.strftime("%H:%M")}
+    datos_log = {**datos_log, "Vuelta": ahora.strftime("%H:%M")}
     if nota:
         datos_log["Campaña destino"] = nota
     registro_logs.registrar_envio(
         "IVR", "ENVIADO" if not errores else ("PARCIAL" if enviados else "ERROR"), usuario=p.usuario,
-        campana=etiqueta, clientes={"positivos": len(unicos), "ya enviados hoy": ya, "enviados": enviados,
-                                    "con error": errores},
+        campana=etiqueta, clientes={**clientes, "enviados": enviados, "con error": errores},
         datos=datos_log, error=errores_texto,
         duracion=(_ahora() - inicio).total_seconds(), origen=f"puente en vivo #{p.id}")
     if enviados:
-        log_activity(f"🌉 {etiqueta}: {enviados} positivo(s) enviados ({resumen}).")
+        log_activity(f"🌉 {etiqueta}: {enviados} {que} enviados ({resumen}).")
     if errores_texto:
         log_activity(f"❌ {etiqueta}: {errores_texto}", "ERROR")
     return resumen
 
 
+def _cargados_en_destino(campana_id) -> list:
+    """[(contacto_id, telefono)] que Omnic le cargó a la campaña (IvrCargueRegistro): al instante."""
+    from database import IvrCargue, IvrCargueRegistro
+    return (db.session.query(IvrCargueRegistro.contacto_id, IvrCargueRegistro.telefono)
+            .join(IvrCargue, IvrCargue.id == IvrCargueRegistro.cargue_id)
+            .filter(IvrCargue.campana_id == str(campana_id), IvrCargue.estado == "cargado").all())
+
+
+def _vuelta_consulta(p, ahora, etiqueta):
+    """
+    Fuente «consulta generadora»: corre la consulta (BigQuery, filtros de Enviar), lee quiénes ya
+    están en la campaña destino («Ver Teléfonos» de EstaQ + el cargue de Omnic) y envía el resto.
+    Si no se puede leer la destino, no se envía nada (se duplicarían tareas).
+    """
+    from services.estaq_service import EstaqClient, SESION_UNICA
+    from wolkvox_filtros import ErrorTutelas
+
+    if not _leer_consulta:
+        _guardar(p, error="Esta copia de Omnic no tiene la lectura de consultas para el puente.")
+        return p.ultimo_error
+    inicio = _ahora()
+    try:
+        v = _leer_consulta(p.consulta_sql)
+    except ErrorTutelas as exc:   # sin la lista de tutelas no se envía nada
+        _guardar(p, error=f"No se pudo leer la lista de tutelas: {exc}. No se envió nada.")
+        log_activity(f"❌ {etiqueta}: {p.ultimo_error}", "ERROR")
+        return p.ultimo_error
+    except Exception as exc:
+        _guardar(p, error=f"La consulta falló: {exc}")
+        log_activity(f"❌ {etiqueta}: {p.ultimo_error}", "ERROR")
+        return p.ultimo_error
+    if not v or not v.get("registros"):
+        filas = (v or {}).get("total_consulta", 0)
+        resumen = pi.resumen_vuelta_consulta(filas, 0, 0, 0, 0, 0)
+        _guardar(p, resumen=resumen)
+        return resumen
+
+    if not SESION_UNICA.acquire(timeout=20):
+        _guardar(p, resumen="EstaQ ocupado con otra tarea: esta vuelta se saltó, corre en la siguiente.")
+        return p.resumen_vuelta
+    try:
+        cliente = EstaqClient()
+        cliente.login()
+        registros_destino = cliente.registros_campana(p.campana_destino)
+    except Exception as exc:
+        logger.exception(f"Puente IVR #{p.id}: no se pudo leer la campaña destino")
+        _guardar(p, error=f"No se pudo leer la campaña destino #{p.campana_destino} en EstaQ: {exc}. "
+                          f"No se envió nada.")
+        return p.ultimo_error
+    finally:
+        SESION_UNICA.release()
+
+    destino = pi.en_destino(registros_destino, _cargados_en_destino(p.campana_destino))
+    candidatos, en_campana = pi.nuevos_de_consulta(v["registros"], v["telefono_col"], destino)
+    hoy = ahora.date()
+    nuevos, ya = pi.quitar_enviados(candidatos, _enviados_hoy(p.id, hoy))
+    nuevos = nuevos[:max(1, int(p.max_por_vuelta or pi.MAX_POR_VUELTA_DEFECTO))]
+    filas, validos = v.get("total_consulta", 0), len(v["registros"])
+    if not nuevos:
+        resumen = pi.resumen_vuelta_consulta(filas, validos, en_campana, ya, 0, 0)
+        error = None
+        if p.id in _reanudar_pendiente:
+            nota, error = _reanudar_destino(p)
+            resumen += f"; {nota}" if nota else ""
+        _guardar(p, resumen=resumen, error=error)
+        return resumen
+    return _enviar_y_cerrar(
+        p, nuevos, hoy, ahora, inicio, etiqueta,
+        lambda env, err: pi.resumen_vuelta_consulta(filas, validos, en_campana, ya, env, err),
+        clientes={"filas consulta": filas, "marcables": validos, "ya en la campaña": en_campana,
+                  "ya enviados hoy": ya},
+        datos_log={"Fuente": "consulta generadora"}, que="cliente(s) nuevo(s)")
+
+
 # ─── rutas ────────────────────────────────────────────────────────────────────
 
 def _datos_formulario(d: dict) -> dict:
+    fuente = pi.fuente_de(d.get("fuente"))
     return {
         "nombre": str(d.get("nombre") or "").strip()[:120],
+        "fuente": fuente,
+        "consulta_sql": str(d.get("consulta_sql") or "").strip() if fuente == pi.FUENTE_CONSULTA else "",
         "origen_ids": ", ".join(pi.ids_de_texto(d.get("origen_ids"))),
         "origen_nombre": str(d.get("origen_nombre") or "").strip()[:120],
         "campana_destino": (pi.ids_de_texto(d.get("campana_destino")) or [""])[0],
@@ -308,16 +411,34 @@ def _datos_formulario(d: dict) -> dict:
     }
 
 
-def instalar(app, otro_pc=None):
-    global _app, _otro_pc
+def instalar(app, otro_pc=None, leer_consulta=None, estimar_consulta=None):
+    global _app, _otro_pc, _leer_consulta, _estimar_consulta
     _app, _otro_pc = app, otro_pc
+    _leer_consulta, _estimar_consulta = leer_consulta, estimar_consulta
 
     @app.route("/ivr/puente")
     def ivr_puente_pagina():
         from services import estaq_api
         return render_template("ivr/puente.html", resultados_opciones=pi.RESULTADOS_OPCIONES,
                                resultados_defecto=pi.RESULTADOS_DEFECTO, cada_opciones=pi.CADA_MINUTOS_OPCIONES,
+                               cada_consulta_opciones=pi.CADA_MINUTOS_CONSULTA_OPCIONES,
+                               cada_consulta_defecto=pi.CADA_MINUTOS_CONSULTA_DEFECTO,
                                api_configurada=estaq_api.configurada(), copia_prueba=es_copia_prueba())
+
+    @app.route("/api/ivr/puente/consulta-de/<campana_id>")
+    def ivr_puente_consulta_de(campana_id):
+        """La consulta con la que Omnic cargó la campaña (último cargue con consulta): la generadora."""
+        from database import IvrCargue
+        cid = (pi.ids_de_texto(campana_id) or [""])[0]
+        c = (IvrCargue.query.filter(IvrCargue.campana_id == cid, IvrCargue.consulta_sql.isnot(None),
+                                    IvrCargue.consulta_sql != "")
+             .order_by(IvrCargue.fecha.desc()).first()) if cid else None
+        if not c:
+            return jsonify({"ok": False, "message": f"No hay un cargue de Omnic con consulta para la campaña {cid or '?'} "
+                                                    f"(si se cargó con Excel o fuera de Omnic, pega la consulta)."}), 404
+        return jsonify({"ok": True, "consulta_sql": c.consulta_sql, "campana_nombre": c.campana_nombre or "",
+                        "message": f"Consulta del cargue del {c.fecha:%d/%m %H:%M} ({c.enviados} registros, "
+                                   f"{c.usuario or 'sin usuario'})."})
 
     @app.route("/api/ivr/puente")
     def ivr_puente_lista():
@@ -331,9 +452,23 @@ def instalar(app, otro_pc=None):
         faltan = pi.validar_puente(datos)
         if faltan:
             return jsonify({"ok": False, "message": "Falta " + "; ".join(faltan) + "."}), 400
+        nota_gb = ""
+        if datos["fuente"] == pi.FUENTE_CONSULTA:
+            # Solo lectura y cuánto cuesta cada vuelta (dry run, no lee datos).
+            if not _estimar_consulta:
+                return jsonify({"ok": False, "message": "Esta copia de Omnic no puede revisar consultas."}), 500
+            try:
+                gb = float(_estimar_consulta(datos["consulta_sql"]))
+            except Exception as exc:
+                return jsonify({"ok": False, "message": f"La consulta no sirve: {exc}"}), 400
+            vueltas = 11 * 60 // int(datos["cada_minutos"])   # ~11 h de horario de contacto
+            nota_gb = (f" Cada vuelta lee {gb:.2f} GB de BigQuery (unos {gb * vueltas:.0f} GB al día "
+                       f"con {vueltas} vueltas).")
         p = db.session.get(PuenteIvr, int(d["id"])) if d.get("id") else PuenteIvr(usuario=registro_logs.usuario_sesion())
         if d.get("id") and not p:
             return jsonify({"ok": False, "message": "Ese puente ya no existe."}), 404
+        p.fuente = datos["fuente"]
+        p.consulta_sql = datos["consulta_sql"] or None
         for campo in ("nombre", "origen_ids", "origen_nombre", "campana_destino", "hora_inicio", "hora_fin"):
             setattr(p, campo, datos[campo] or None if campo not in ("nombre", "campana_destino") else datos[campo])
         p.resultados = json.dumps(datos["resultados"], ensure_ascii=False)
@@ -343,7 +478,7 @@ def instalar(app, otro_pc=None):
             db.session.add(p)
         db.session.commit()
         agendar(p)
-        return jsonify({"ok": True, "message": f"Puente «{p.nombre}» guardado.", "puente": _a_dict(p)})
+        return jsonify({"ok": True, "message": f"Puente «{p.nombre}» guardado.{nota_gb}", "puente": _a_dict(p)})
 
     @app.route("/api/ivr/puente/<int:puente_id>/activo", methods=["POST"])
     def ivr_puente_activo(puente_id):
