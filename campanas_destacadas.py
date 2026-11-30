@@ -15,7 +15,13 @@ copia de prueba), con:
     (primera gestión del cliente de 5 min antes a 20 min después de la llamada) y la tipificación
     (titular / tercero / no contactado / sin tipificar);
   - características de la base: saldo capital (promedio, mediana, tramos), entidad principal,
-    edad, género, localizado_historico y productos, del intradía del momento en que se guarda.
+    edad, género, cómo estaba el cliente al empezar el mes (Estado_Contacto_Inicio_Mes: localizado /
+    perdido / no localizado al cierre del mes anterior; localizado_historico ya cuenta los contactos
+    de este mes y toda campaña con contacto salía 100 % LOCALIZADO, bcrodriguez 27/11/2026) y
+    productos, del intradía del momento en que se guarda;
+  - el resultado por segmento: por cada valor de edad (tramo y año), saldo, entidad, género,
+    localizado al inicio del mes y productos, cuántos clientes, al asesor, titular, tercero y con
+    acuerdo (segmentar / segmentos / por_segmento).
 
 Se guarda solo (si config.json campanas_destacadas.activo) a las 19:45 el día en curso y a las
 07:15 se rehace el día anterior hábil (llegan gestiones y pagos tarde); desde la página, Admin
@@ -39,6 +45,9 @@ import informe_marcador as im
 
 TZ = "America/Bogota"
 TABLA_BASE = f"{ct.P}.Temporal.Omnic_Campanas_Destacadas"
+# Un renglón por cliente × campaña × día con sus características y qué pasó con él, para entrar en
+# un grupo (saldo 5–10 M → dentro, qué edad, qué entidad…) y bajar esos clientes para armar bases.
+TABLA_CLIENTES_BASE = f"{ct.P}.Temporal.Omnic_Campanas_Destacadas_Clientes"
 MIN_REGISTROS_PODIO = 200   # una campaña más chica no compite en el podio por tasa (2 de 10 no es el 20 %)
 MAX_DIAS_GUARDAR = 31
 MAX_DIAS_LEER = 92
@@ -71,6 +80,16 @@ TRAMOS_HABLADO = ((0, 10, "< 10 s"), (10, 20, "10–19 s"), (20, 30, "20–29 s"
 TRAMOS_SALDO = ((0, 1_000_000, "< 1 M"), (1_000_000, 3_000_000, "1–3 M"), (3_000_000, 5_000_000, "3–5 M"),
                 (5_000_000, 10_000_000, "5–10 M"), (10_000_000, None, "> 10 M"))
 TRAMOS_EDAD = ((0, 30, "< 30"), (30, 40, "30–39"), (40, 50, "40–49"), (50, 60, "50–59"), (60, None, "60 o más"))
+TRAMOS_PRODUCTOS = ((0, 2, "1 producto"), (2, 3, "2 productos"), (3, None, "3 o más"))
+# Resultado por segmento (bcrodriguez 27/11/2026: «de cuáles clientes salieron las tipificaciones,
+# qué edad, qué entidad… ¿es más importante la edad 44 o la 32?»): por cada característica y cada
+# valor, [clientes, al asesor, titular, tercero, con acuerdo]. Edad exacta de 18 a 99 años.
+DIMENSIONES = ("edad", "edad_anio", "saldo", "entidad", "genero", "localizado", "productos")
+SEG_CAMPOS = ("clientes", "asesor", "titular", "tercero", "acuerdos", "no_contactado")
+# Qué pasó con cada cliente (excluyentes, en este orden): titular, tercero, no contactado, llegó al
+# asesor sin tipificar, o nunca llegó al asesor.
+RESULTADOS_CLIENTE = ("titular", "tercero", "no_contactado", "sin_tipificar", "sin_llamada")
+MAX_DESCARGA = 200_000
 TIPIFICACIONES = ("titular", "tercero", "no_contactado", "sin_tipificar")
 KPIS = {   # podio: (campo, por tasa sobre registros)
     "contacto": ("efectivos", True),
@@ -145,7 +164,7 @@ def sumar(filas: list) -> dict:
     hablado = {t[2]: {"llamadas": 0, "titular": 0} for t in TRAMOS_HABLADO}
     tip = {k: 0 for k in TIPIFICACIONES}
     car = {"n": 0, "saldo_suma": 0.0, "edad_suma": 0.0, "edad_n": 0, "productos_suma": 0.0,
-           "saldo": {}, "edad": {}, "genero": {}, "localizado": {}, "entidad": {}}
+           "saldo": {}, "edad": {}, "genero": {}, "localizado": {}, "entidad": {}, "resultado": {}}
     for f in filas:
         for k in NUMEROS:
             total[k] += f.get(k) or 0
@@ -161,8 +180,15 @@ def sumar(filas: list) -> dict:
         for k in ("saldo", "edad", "genero", "localizado", "entidad"):
             for nombre, n in (c.get(k) or {}).items():
                 car[k][nombre] = car[k].get(nombre, 0) + n
+        sumar_segmentos(car["resultado"], c.get("resultado"))
+    resultado = car.pop("resultado")
     return {**tasas(total), "hablado": [{"tramo": k, **v} for k, v in hablado.items()],
-            "tipificacion": tip, "caracteristicas": resumir_caracteristicas(car)}
+            "tipificacion": tip, "caracteristicas": {**resumir_caracteristicas(car), "segmentos": segmentos(resultado)}}
+
+
+def sin_segmentos(f: dict) -> dict:
+    """La fila sin el resultado por segmento crudo (pesa: la página lo pide aparte por campaña)."""
+    return {**f, "caracteristicas": {k: v for k, v in (f.get("caracteristicas") or {}).items() if k != "resultado"}}
 
 
 def resumir_caracteristicas(car: dict) -> dict:
@@ -216,6 +242,99 @@ def promedio_operacion(filas: list) -> dict:
     for f in filas:
         grupos.setdefault((f["fecha"], f.get("operacion") or "OTROS"), []).append(f)
     return {f"{d}|{op}": sumar(fs) for (d, op), fs in grupos.items()}
+
+
+def segmentar(clientes: list, con_acuerdo=()) -> dict:
+    """{dimensión: {valor: [clientes, al asesor, titular, tercero, con acuerdo]}} de los clientes de
+    una campaña (cada uno un dict con sus valores por dimensión y los flags asesor / titular /
+    tercero; con_acuerdo = los Contacto__c con acuerdo de esa campaña). Edad exacta fuera de 18–99
+    = «Sin dato»."""
+    acu = set(con_acuerdo or ())
+    out = {d: {} for d in DIMENSIONES}
+    for k in clientes or []:
+        ea = k.get("edad_anio")
+        valores = {**{d: k.get(d) or "Sin dato" for d in DIMENSIONES},
+                   "edad_anio": str(int(ea)) if ea is not None and 18 <= ea <= 99 else "Sin dato"}
+        res = resultado_cliente(k)
+        fila = (1, int(res != "sin_llamada"), int(res == "titular"), int(res == "tercero"),
+                int(k.get("c") in acu), int(res == "no_contactado"))
+        for d, v in valores.items():
+            x = out[d].setdefault(v, [0] * len(SEG_CAMPOS))
+            for j, n in enumerate(fila):
+                x[j] += n
+    return out
+
+
+def resultado_cliente(k: dict) -> str:
+    """Qué pasó con un cliente en la campaña (RESULTADOS_CLIENTE, el primero que aplique)."""
+    if not k.get("asesor"):
+        return "sin_llamada"
+    for r in ("titular", "tercero", "no_contactado"):
+        if k.get(r):
+            return r
+    return "sin_tipificar"
+
+
+def sumar_segmentos(destino: dict, otro: dict) -> dict:
+    """Suma el resultado por segmento de otra campaña en destino (mismo formato de segmentar)."""
+    for d, valores in (otro or {}).items():
+        dd = destino.setdefault(d, {})
+        for v, nums in valores.items():
+            x = dd.setdefault(v, [0] * len(SEG_CAMPOS))
+            for j, n in enumerate(nums[:len(SEG_CAMPOS)]):
+                x[j] += n or 0
+    return destino
+
+
+def minimo_grupo(clientes: int, minimo: int = 30) -> int:
+    """Clientes que necesita un valor para competir por «rinde más». 30 en grupos grandes; al entrar
+    en un grupo chico (una campaña › saldo › edad: 134 clientes) ningún valor llegaba a 30 y «rinde
+    más» desaparecía (bcrodriguez 28/11/2026: «pico sobre el mejor saldo y no me da nada sobre la
+    edad»), así que baja al 3 % del grupo, nunca menos de 10."""
+    return max(10, min(minimo, round(0.03 * (clientes or 0))))
+
+
+def segmentos(resultado: dict, minimo: int = 30) -> dict:
+    """Cada dimensión con sus valores: clientes, % de la base, titular por cada 1.000 clientes,
+    % de todos los contactos con el titular que salieron de ahí, índice frente al promedio (1,0 =
+    igual que todos) y cuál rinde más (entre los de al menos minimo_grupo clientes)."""
+    out = {}
+    for d, valores in (resultado or {}).items():
+        tot = [sum((v[j] if j < len(v) else 0) for v in valores.values()) for j in range(len(SEG_CAMPOS))]
+        m = minimo_grupo(tot[0], minimo)
+        tasa_tot = tot[2] / tot[0] if tot[0] else 0
+        filas = []
+        for nombre, v in valores.items():
+            x = {c: 0 for c in SEG_CAMPOS}
+            x.update(zip(SEG_CAMPOS, v))
+            x["nombre"] = nombre
+            x["sin_llamada"] = x["clientes"] - x["asesor"]
+            x["sin_tipificar"] = max(0, x["asesor"] - x["titular"] - x["tercero"] - x["no_contactado"])
+            x["pct_base"] = round(100.0 * x["clientes"] / tot[0], 1) if tot[0] else 0
+            x["titular_x1000"] = round(1000.0 * x["titular"] / x["clientes"], 1) if x["clientes"] else 0
+            x["pct_titulares"] = round(100.0 * x["titular"] / tot[2], 1) if tot[2] else 0
+            x["indice"] = round(x["titular"] / x["clientes"] / tasa_tot, 2) if x["clientes"] and tasa_tot else None
+            filas.append(x)
+        filas.sort(key=lambda x: _orden_valor(d, x["nombre"], x["clientes"]))
+        validos = [x for x in filas if x["clientes"] >= m and x["nombre"] != "Sin dato" and x["titular"]]
+        mejor = max(validos, key=lambda x: (x["titular_x1000"], x["clientes"]))["nombre"] if validos else None
+        out[d] = {"valores": filas, "mejor": mejor, "clientes": tot[0], "titular": tot[2], "acuerdos": tot[4],
+                  "titular_x1000": round(1000.0 * tasa_tot, 1), "minimo": m}
+    return out
+
+
+def _orden_valor(dim: str, nombre: str, clientes: int):
+    """Orden de los valores: los tramos en su orden, la edad exacta por número, el resto por
+    cantidad de clientes; «Sin dato» al final."""
+    if nombre == "Sin dato":
+        return (2, 0, "")
+    tramos = {"saldo": TRAMOS_SALDO, "edad": TRAMOS_EDAD, "productos": TRAMOS_PRODUCTOS}.get(dim)
+    if tramos:
+        nombres = [t[2] for t in tramos]
+        return (0, nombres.index(nombre) if nombre in nombres else 99, "")
+    if dim == "edad_anio":
+        return (0, int(nombre) if nombre.isdigit() else 999, "")
+    return (1, -clientes, nombre)
 
 
 def dia_anterior_habil(d: date) -> date:
@@ -287,24 +406,38 @@ cli AS (SELECT DISTINCT camp, c FROM m),
 i AS (
   SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS operador, ANY_VALUE(Saldo_Capital_cliente) AS saldo,
          ANY_VALUE(Entidad_principal) AS entidad, ANY_VALUE(Edad__c) AS edad, ANY_VALUE(Genero__c) AS genero,
-         ANY_VALUE(localizado_historico) AS localizado, ANY_VALUE(Productos_cliente) AS productos
+         ANY_VALUE(Estado_Contacto_Inicio_Mes) AS localizado, ANY_VALUE(Productos_cliente) AS productos
   FROM `{dm.TABLA_INTRADIA}` WHERE Contacto__c IN (SELECT c FROM cli) GROUP BY 1
+),
+-- cada cliente con lo que pasó en sus llamadas al asesor (titular / tercero según la primera gestión)
+ase AS (
+  SELECT camp, c, LOGICAL_OR(ec = 'CLIENTE CONTACTADO') AS tit, LOGICAL_OR(ec = 'CONTACTO CON TERCERO') AS ter,
+         LOGICAL_OR(ec = 'NO CONTACTADO') AS noc
+  FROM x GROUP BY 1, 2
 ),
 car AS (
   SELECT cli.camp, COUNT(i.Contacto__c) AS n, SUM(IFNULL(i.saldo, 0)) AS saldo_suma,
          SUM(i.edad) AS edad_suma, COUNT(i.edad) AS edad_n, SUM(IFNULL(i.productos, 0)) AS productos_suma,
          APPROX_QUANTILES(i.saldo, 2)[SAFE_OFFSET(1)] AS saldo_mediana,
          ARRAY_AGG(i.operador IGNORE NULLS) AS operadores,
-         ARRAY_AGG(IFNULL({_tramo_sql('i.saldo', TRAMOS_SALDO)}, 'Sin dato')) AS saldos,
-         ARRAY_AGG(IFNULL({_tramo_sql('i.edad', TRAMOS_EDAD)}, 'Sin dato')) AS edades,
-         ARRAY_AGG(IFNULL(NULLIF(TRIM(i.genero), ''), 'Sin dato')) AS generos,
-         ARRAY_AGG(IFNULL(NULLIF(TRIM(i.localizado), ''), 'Sin dato')) AS localizados,
-         ARRAY_AGG(IFNULL(NULLIF(TRIM(i.entidad), ''), 'Sin dato')) AS entidades
-  FROM cli JOIN i ON i.Contacto__c = cli.c GROUP BY 1
+         ARRAY_AGG(STRUCT(cli.c AS c,
+                          IFNULL({_tramo_sql('i.saldo', TRAMOS_SALDO)}, 'Sin dato') AS saldo,
+                          IFNULL({_tramo_sql('i.edad', TRAMOS_EDAD)}, 'Sin dato') AS edad,
+                          SAFE_CAST(FLOOR(i.edad) AS INT64) AS edad_anio,
+                          IFNULL(NULLIF(TRIM(i.genero), ''), 'Sin dato') AS genero,
+                          IFNULL(NULLIF(TRIM(i.localizado), ''), 'Sin dato') AS localizado,
+                          IFNULL(NULLIF(TRIM(i.entidad), ''), 'Sin dato') AS entidad,
+                          IFNULL({_tramo_sql('i.productos', TRAMOS_PRODUCTOS)}, 'Sin dato') AS productos,
+                          ase.c IS NOT NULL AS asesor, IFNULL(ase.tit, FALSE) AS titular,
+                          IFNULL(ase.ter, FALSE) AS tercero, IFNULL(ase.noc, FALSE) AS no_contactado,
+                          i.saldo AS saldo_valor)) AS clientes
+  FROM cli JOIN i ON i.Contacto__c = cli.c
+  LEFT JOIN ase ON ase.camp = cli.camp AND ase.c = cli.c
+  GROUP BY 1
 )
 SELECT cam.*, hab.hablado, hab.tip_titular, hab.tip_tercero, hab.tip_no, hab.tip_sin,
        car.n, car.saldo_suma, car.edad_suma, car.edad_n, car.productos_suma, car.saldo_mediana,
-       car.operadores, car.saldos, car.edades, car.generos, car.localizados, car.entidades
+       car.operadores, car.clientes
 FROM cam LEFT JOIN hab USING (camp) LEFT JOIN car USING (camp)"""
 
 
@@ -332,7 +465,11 @@ def armar_dia(client, fecha: date, hoy: date) -> list:
         cid = str(r["camp"])
         nb = negocio.get(cid) or {}
         operadores = r.get("operadores") or []
-        entidades = _contar(r.get("entidades"))
+        clientes = [dict(k) for k in (r.get("clientes") or [])]
+        con_acuerdo = {a.get("cliente") for a in nb.get("lista_acuerdos") or []}
+        resultado = segmentar(clientes, con_acuerdo)
+        conteo = lambda d: {v: n[0] for v, n in resultado[d].items()}
+        entidades = conteo("entidad")
         top = dict(sorted(entidades.items(), key=lambda x: -x[1])[:8])
         resto = sum(entidades.values()) - sum(top.values())
         if resto:
@@ -361,10 +498,18 @@ def armar_dia(client, fecha: date, hoy: date) -> list:
                 "n": int(r.get("n") or 0), "saldo_suma": float(r.get("saldo_suma") or 0),
                 "edad_suma": float(r.get("edad_suma") or 0), "edad_n": int(r.get("edad_n") or 0),
                 "productos_suma": float(r.get("productos_suma") or 0), "saldo_mediana": r.get("saldo_mediana"),
-                "saldo": _contar(r.get("saldos")), "edad": _contar(r.get("edades")), "genero": _contar(r.get("generos")),
-                "localizado": _contar(r.get("localizados")), "entidad": top}),
+                "saldo": conteo("saldo"), "edad": conteo("edad"), "genero": conteo("genero"),
+                "localizado": conteo("localizado"), "entidad": top, "resultado": resultado}),
             "guardado": ahora,
+            "_clientes": [{"cliente": k.get("c"), "saldo_valor": k.get("saldo_valor"),
+                           **{d: k.get(d) or "Sin dato" for d in DIMENSIONES if d != "edad_anio"},
+                           "edad_anio": int(k["edad_anio"]) if k.get("edad_anio") is not None and 18 <= k["edad_anio"] <= 99 else None,
+                           "resultado": resultado_cliente(k), "acuerdo": k.get("c") in con_acuerdo} for k in clientes],
         })
+        f = filas[-1]
+        for k in f["_clientes"]:
+            k.update(fecha=f["fecha"], campana_id=cid, nombre=f["nombre"], tipo=f["tipo"], familia=f["familia"],
+                     operacion=f["operacion"])
     return filas
 
 
@@ -378,6 +523,18 @@ ESQUEMA = [bigquery.SchemaField("fecha", "DATE"), bigquery.SchemaField("campana_
            bigquery.SchemaField("guardado", "DATETIME"), bigquery.SchemaField("usuario", "STRING")]
 
 
+ESQUEMA_CLIENTES = [bigquery.SchemaField(n, t) for n, t in (
+    ("fecha", "DATE"), ("campana_id", "STRING"), ("nombre", "STRING"), ("tipo", "STRING"), ("familia", "STRING"),
+    ("operacion", "STRING"), ("cliente", "STRING"), ("saldo_valor", "FLOAT64"), ("saldo", "STRING"), ("edad", "STRING"),
+    ("edad_anio", "INT64"), ("entidad", "STRING"), ("genero", "STRING"), ("localizado", "STRING"), ("productos", "STRING"),
+    ("resultado", "STRING"), ("acuerdo", "BOOL"))]
+
+
+def tabla_clientes() -> str:
+    from modo_prueba import es_copia_prueba
+    return TABLA_CLIENTES_BASE + ("_Prueba" if es_copia_prueba() else "")
+
+
 def guardar_dia(client, fecha: date, hoy: date, usuario: str = "") -> int:
     """Calcula y guarda un día (reemplaza la partición de ese día). Devuelve las campañas guardadas."""
     filas = armar_dia(client, fecha, hoy)
@@ -388,6 +545,15 @@ def guardar_dia(client, fecha: date, hoy: date, usuario: str = "") -> int:
     cfg = bigquery.LoadJobConfig(schema=ESQUEMA, write_disposition="WRITE_TRUNCATE",
                                  time_partitioning=bigquery.TimePartitioning(field="fecha"))
     client.load_table_from_dataframe(df, f"{tabla()}${fecha:%Y%m%d}", job_config=cfg).result()
+    dc = pd.DataFrame([k for f in filas for k in f["_clientes"]], columns=[c.name for c in ESQUEMA_CLIENTES])
+    dc["fecha"] = pd.to_datetime(dc["fecha"]).dt.date
+    dc["edad_anio"] = pd.to_numeric(dc["edad_anio"], errors="coerce").astype("Int64")
+    dc["saldo_valor"] = pd.to_numeric(dc["saldo_valor"], errors="coerce")
+    dc["acuerdo"] = dc["acuerdo"].astype(bool)
+    cfg_c = bigquery.LoadJobConfig(schema=ESQUEMA_CLIENTES, write_disposition="WRITE_TRUNCATE",
+                                   time_partitioning=bigquery.TimePartitioning(field="fecha"),
+                                   clustering_fields=["operacion", "campana_id"])
+    client.load_table_from_dataframe(dc, f"{tabla_clientes()}${fecha:%Y%m%d}", job_config=cfg_c).result()
     _CACHE.clear()
     return len(df)
 
@@ -420,6 +586,130 @@ def leer(client, desde: date, hasta: date) -> list:
         filas.append(tasas(f))
     filas.sort(key=lambda f: (f["fecha"], f.get("efectivos_x1000") or 0), reverse=True)
     _CACHE[clave] = (time.time(), filas)
+    return filas
+
+
+# ─── Entrar en un grupo (saldo 5–10 M → qué edad, qué entidad…) y bajar sus clientes ─────────
+
+FILTROS_CAMPANA = ("operacion", "tipo", "familia", "fecha", "campana_id")
+
+
+def _where_clientes(filtros: dict, condiciones: dict):
+    """WHERE y parámetros de la tabla de clientes: periodo, filtros de la lista de campañas
+    (operación, tipo, estrategia, día, campaña, búsqueda) y las condiciones elegidas
+    ({dimensión: valor}, p. ej. {"saldo": "5–10 M", "entidad": "BANCOLOMBIA"})."""
+    w = ["fecha BETWEEN @desde AND @hasta"]
+    params = [bigquery.ScalarQueryParameter("desde", "DATE", filtros["desde"]),
+              bigquery.ScalarQueryParameter("hasta", "DATE", filtros["hasta"])]
+    for k in FILTROS_CAMPANA:
+        v = filtros.get(k)
+        if v:
+            col = "CAST(fecha AS STRING)" if k == "fecha" else k
+            w.append(f"{col} = @f_{k}")
+            params.append(bigquery.ScalarQueryParameter(f"f_{k}", "STRING", str(v)))
+    if filtros.get("minimo"):
+        # «Tamaño» de la lista (200+, 500+…): sin esto «¿Dónde está el contacto?» contaba también las
+        # campañas chicas que la lista escondía y no cuadraba con lo filtrado (bcrodriguez 28/11/2026).
+        w.append(f"CONCAT(CAST(fecha AS STRING), '|', campana_id) IN (SELECT CONCAT(CAST(fecha AS STRING), '|', campana_id) "
+                 f"FROM `{tabla()}` WHERE fecha BETWEEN @desde AND @hasta AND registros >= @f_minimo)")
+        params.append(bigquery.ScalarQueryParameter("f_minimo", "INT64", int(filtros["minimo"])))
+    if filtros.get("buscar"):
+        w.append("(STRPOS(LOWER(nombre), @f_buscar) > 0 OR STRPOS(campana_id, @f_buscar) > 0)")
+        params.append(bigquery.ScalarQueryParameter("f_buscar", "STRING", str(filtros["buscar"]).lower()))
+    for j, (d, v) in enumerate(sorted((condiciones or {}).items())):
+        if d not in DIMENSIONES:
+            raise ValueError(f"Característica inválida: {d}")
+        if d == "edad_anio":
+            w.append("edad_anio IS NULL" if v == "Sin dato" else f"edad_anio = @c{j}")
+            if v != "Sin dato":
+                params.append(bigquery.ScalarQueryParameter(f"c{j}", "INT64", int(v)))
+        else:
+            w.append(f"{d} = @c{j}")
+            params.append(bigquery.ScalarQueryParameter(f"c{j}", "STRING", str(v)))
+    return " AND ".join(w), params
+
+
+def sql_segmentos_clientes(where: str) -> str:
+    """Por cada dimensión y valor: clientes y lo que pasó con ellos (formato de segmentar)."""
+    dims = ", ".join(f"STRUCT('{d}' AS k, {'IFNULL(CAST(edad_anio AS STRING), ' + chr(39) + 'Sin dato' + chr(39) + ')' if d == 'edad_anio' else d} AS v)"
+                     for d in DIMENSIONES)
+    return f"""
+SELECT d.k, d.v, COUNT(*) AS clientes, COUNTIF(resultado != 'sin_llamada') AS asesor,
+       COUNTIF(resultado = 'titular') AS titular, COUNTIF(resultado = 'tercero') AS tercero,
+       COUNTIF(acuerdo) AS acuerdos, COUNTIF(resultado = 'no_contactado') AS no_contactado,
+       COUNT(DISTINCT CONCAT(CAST(fecha AS STRING), campana_id)) AS campanas
+FROM `{tabla_clientes()}`, UNNEST([{dims}]) d
+WHERE {where}
+GROUP BY 1, 2"""
+
+
+_CACHE_DET = {}
+
+
+def detalle_clientes(client, filtros: dict, condiciones: dict) -> dict:
+    """Los segmentos de los clientes que cumplen las condiciones (caché 5 min)."""
+    clave = json.dumps([filtros, condiciones], sort_keys=True, default=str)
+    v = _CACHE_DET.get(clave)
+    if v and time.time() - v[0] < 300:
+        return v[1]
+    where, params = _where_clientes(filtros, condiciones)
+    try:
+        crudo = dm._ejecutar(client, sql_segmentos_clientes(where), params)
+    except Exception as e:
+        if "Not found" in str(e):
+            crudo = []
+        else:
+            raise
+    resultado = {}
+    for r in crudo:
+        resultado.setdefault(r["k"], {})[r["v"]] = [int(r[c] or 0) for c in SEG_CAMPOS]
+    out = {"segmentos": segmentos(resultado), "campanas": max([int(r["campanas"] or 0) for r in crudo] or [0])}
+    _CACHE_DET[clave] = (time.time(), out)
+    if len(_CACHE_DET) > 300:
+        _CACHE_DET.clear()
+    return out
+
+
+def campanas_clientes(client, filtros: dict, condiciones: dict) -> list:
+    """En qué campañas estaban los clientes del grupo y qué pasó con ellos, de la que más contactos
+    con el titular sacó de ahí a la que menos."""
+    where, params = _where_clientes(filtros, condiciones)
+    filas = dm._ejecutar(client, f"""
+SELECT CAST(fecha AS STRING) AS fecha, campana_id, ANY_VALUE(nombre) AS nombre, ANY_VALUE(tipo) AS tipo,
+       ANY_VALUE(familia) AS familia, COUNT(*) AS clientes, COUNTIF(resultado != 'sin_llamada') AS asesor,
+       COUNTIF(resultado = 'titular') AS titular, COUNTIF(resultado = 'tercero') AS tercero, COUNTIF(acuerdo) AS acuerdos
+FROM `{tabla_clientes()}` WHERE {where}
+GROUP BY 1, 2 ORDER BY titular DESC, clientes DESC LIMIT 300""", params)
+    for f in filas:
+        f["titular_x1000"] = round(1000.0 * f["titular"] / f["clientes"], 1) if f["clientes"] else 0
+    return filas
+
+
+COLUMNAS_DESCARGA = (("cliente", "Contacto__c"), ("fecha", "Día"), ("campana_id", "Id campaña"), ("nombre", "Campaña"),
+                     ("operacion", "Operación"), ("familia", "Estrategia"), ("saldo_valor", "Saldo capital"),
+                     ("saldo", "Tramo de saldo"), ("edad_anio", "Edad"), ("entidad", "Entidad principal"),
+                     ("genero", "Género"), ("localizado", "Localizado al inicio del mes"), ("productos", "Productos"),
+                     ("resultado", "Qué pasó"), ("acuerdo", "Acuerdo"))
+NOMBRE_RESULTADO = {"titular": "Contacto con el titular", "tercero": "Contacto con tercero",
+                    "no_contactado": "No contactado", "sin_tipificar": "Al asesor sin tipificar",
+                    "sin_llamada": "No llegó al asesor"}
+
+
+def clientes_descarga(client, filtros: dict, condiciones: dict, resultado: str = "") -> list:
+    """Los clientes (uno por fila de campaña × día) que cumplen las condiciones, para armar una base.
+    resultado: solo los que terminaron así (RESULTADOS_CLIENTE)."""
+    where, params = _where_clientes(filtros, condiciones)
+    if resultado:
+        if resultado not in RESULTADOS_CLIENTE:
+            raise ValueError("Resultado inválido.")
+        where += " AND resultado = @r"
+        params.append(bigquery.ScalarQueryParameter("r", "STRING", resultado))
+    cols = ", ".join(c for c, _ in COLUMNAS_DESCARGA)
+    filas = dm._ejecutar(client, f"SELECT {cols} FROM `{tabla_clientes()}` WHERE {where} "
+                                 f"ORDER BY fecha DESC, campana_id, cliente LIMIT {MAX_DESCARGA}", params)
+    for f in filas:
+        f["resultado"] = NOMBRE_RESULTADO.get(f.get("resultado"), f.get("resultado"))
+        f["acuerdo"] = "Sí" if f.get("acuerdo") else "No"
     return filas
 
 

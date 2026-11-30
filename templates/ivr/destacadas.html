@@ -2,7 +2,7 @@
 {# Marcador › Destacadas (bcrodriguez 27/11/2026): el archivo de las campañas del marcador día por
    día — qué trajo cada una (contacto, acuerdos, recaudo, positivos), a quién se marcó (saldo,
    entidad, edad, género, localizado), el tiempo hablado y la tipificación — para saber qué
-   estrategia funciona y compararlas. Datos: /api/ivr/destacadas (campanas_destacadas.py). #}
+   estrategia funciona. Datos: /api/ivr/destacadas (campanas_destacadas.py). #}
 {% block title %}Destacadas{% endblock %}
 {% block page_title %}Campañas destacadas{% endblock %}
 {% block page_subtitle %}<small class="text-muted">Lo que trajo cada campaña del marcador, a quién se le marcó y qué estrategia funciona mejor</small>{% endblock %}
@@ -10,124 +10,424 @@
 
 {% block extra_css %}
 <style>
-  .cd-filtros { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-bottom: 14px; }
-  .cd-filtros label { display: block; font-size: .72rem; font-weight: 600; color: var(--text-2); margin-bottom: 2px; text-transform: uppercase; letter-spacing: .03em; }
-  .cd-filtros input, .cd-filtros select { height: 32px; font-size: .9rem; }
+  /* Diseño (bcrodriguez 27/11/2026): base gris frío (--gfr-*) con un color por tipo de cifra para que no
+     sea todo verde: azul (--az) = contacto; verde esmeralda (--ro) = acuerdos y «lo mejor»; ámbar (--oro) =
+     recaudo; violeta (--vio) = positivos IVR y el segmento que rinde más; rojo escarlata (--mal) = SOLO lo
+     que no sirve. Fondos mezclados con --surface y textos con --text: se leen en tema claro y oscuro. */
+  body { --az: var(--brand-blue); --ro: var(--esm-600); --mal: var(--esc-600); --oro: var(--warning-fg); --vio: var(--ch-voice);
+         --oro-txt: color-mix(in srgb, var(--warning-fg) 85%, var(--text)); --vio-txt: color-mix(in srgb, var(--ch-voice) 85%, var(--text));
+         --oro-suave: color-mix(in srgb, var(--warning-fg) 11%, var(--surface)); --vio-suave: color-mix(in srgb, var(--ch-voice) 11%, var(--surface));
+         --az-txt: color-mix(in srgb, var(--primary-600) 85%, var(--text));
+         --ro-txt: color-mix(in srgb, var(--esm-600) 78%, var(--text));
+         --mal-txt: color-mix(in srgb, var(--esc-600) 80%, var(--text));
+         --az-suave: color-mix(in srgb, var(--brand-blue) 10%, var(--surface));
+         --ro-suave: color-mix(in srgb, var(--esm-600) 12%, var(--surface));
+         --mal-suave: color-mix(in srgb, var(--esc-400) 13%, var(--surface));
+         --v1: color-mix(in srgb, var(--esm-400) 24%, var(--surface));
+         --v2: color-mix(in srgb, var(--esm-400) 14%, var(--surface));
+         --v3: color-mix(in srgb, var(--esm-400) 7%, var(--surface));
+         --gris: color-mix(in srgb, var(--gfr-200) 45%, var(--surface));
+         --gris-borde: color-mix(in srgb, var(--gfr-200) 85%, var(--surface));
+         --tinta: color-mix(in srgb, var(--gfr-900) 92%, var(--text)); }
+
+  /* Filtros de arriba */
+  .cd-filtros { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-bottom: 14px; padding: 12px 14px;
+                background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
+  .cd-filtros label { display: block; font-size: .7rem; font-weight: 700; color: var(--text-2); margin-bottom: 3px; text-transform: uppercase; letter-spacing: .04em; }
+  .cd-filtros input, .cd-filtros select { height: 38px; }
+  /* Cajas de filtro propias: gris frío, esquinas suaves, flecha dibujada, foco verde. */
+  .cd-campo { appearance: none; -webkit-appearance: none; height: 38px; padding: 0 36px 0 12px; border-radius: 10px;
+              border: 1px solid var(--gris-borde); background-color: var(--gris); color: var(--text); font: inherit; font-size: .86rem;
+              font-weight: 600; box-shadow: none; transition: border-color var(--dur-fast), background-color var(--dur-fast), box-shadow var(--dur-fast);
+              background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+              background-position: calc(100% - 17px) 52%, calc(100% - 12px) 52%; background-size: 5px 5px; background-repeat: no-repeat; }
+  input.cd-campo { padding-right: 12px; background-image: none; }
+  input.cd-campo[type="date"] { padding-right: 8px; }
+  .cd-campo:hover { border-color: var(--gfr-400); background-color: var(--surface); }
+  .cd-campo:focus { outline: none; border-color: var(--az); background-color: var(--surface); box-shadow: 0 0 0 3px var(--az-suave); }
+  .cd-campo.lleno { border-color: var(--az); background-color: var(--az-suave); color: var(--az-txt); }
+  .cd-boton { height: 38px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--tinta); background: var(--tinta); color: var(--surface);
+              font: inherit; font-size: .86rem; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+              transition: transform var(--dur-fast), box-shadow var(--dur-fast); }
+  .cd-boton:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
+  .cd-boton.claro { background: var(--surface); color: var(--text); border-color: var(--gris-borde); }
+  .cd-boton.claro:hover { border-color: var(--gfr-400); }
+  .cd-boton:disabled { opacity: .6; cursor: wait; transform: none; box-shadow: none; }
+  .cd-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--gris); border: 1px solid var(--gris-borde); }
+  .cd-seg button { border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: .8rem; font-weight: 700; padding: 6px 12px;
+                   border-radius: 9px; cursor: pointer; white-space: nowrap; }
+  .cd-seg button:hover { color: var(--text); }
+  .cd-seg button.activo { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
   .cd-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
-  .cd-ops button { border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2); border-radius: var(--r-pill);
-                   padding: 4px 12px; font-size: .82rem; font-weight: 600; }
-  .cd-ops button.activo { background: var(--acento); border-color: var(--acento); color: var(--text-on-primary); }
-  .cd-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px; margin-bottom: 18px; }
-  .cd-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; min-width: 0; }
-  .cd-kpi .l { font-size: .78rem; font-weight: 600; color: var(--text-2); }
-  .cd-kpi .v { font-size: 1.7rem; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
-  .cd-kpi .s { font-size: .78rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
-  .cd-card { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 14px 16px; margin-bottom: 18px; }
-  .cd-card h3 { font-size: 1rem; font-weight: 700; margin: 0 0 4px; }
-  .cd-card .ayuda { font-size: .8rem; color: var(--text-3); margin-bottom: 10px; }
-  .cd-tabla { width: 100%; font-size: .84rem; border-collapse: collapse; }
-  .cd-tabla th { font-size: .7rem; text-transform: uppercase; letter-spacing: .03em; color: var(--text-2); font-weight: 700;
-                 border-bottom: 1px solid var(--border-strong); padding: 6px 8px; white-space: nowrap; cursor: pointer; user-select: none; }
+  .cd-ops button { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: var(--r-pill);
+                   padding: 5px 14px; font-size: .8rem; font-weight: 700; letter-spacing: .02em; transition: all var(--dur-fast); }
+  .cd-ops button:hover:not(.activo) { border-color: var(--border-strong); color: var(--text); }
+  .cd-ops button.activo { background: var(--tinta); border-color: var(--tinta); color: var(--surface); }
+
+  /* Índice de secciones */
+  .cd-nav { position: sticky; top: var(--topbar-h); z-index: var(--z-sticky); display: flex; gap: 4px; overflow-x: auto; margin: 0 0 16px;
+            padding: 6px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(6px); border-radius: var(--r-pill); }
+  .cd-nav a { white-space: nowrap; padding: 6px 12px; border-radius: var(--r-pill); font-size: .8rem; font-weight: 600; color: var(--text-2); text-decoration: none; }
+  .cd-nav a:hover { background: var(--surface); color: var(--text); }
+  .cd-nav a i { margin-right: 6px; color: var(--text-3); }
+
+  /* Cifras principales */
+  .cd-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+  .cd-kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 16px 18px; min-width: 0;
+            display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 14px; align-items: start; box-shadow: var(--shadow-sm); }
+  .cd-kpi > .ico { grid-row: span 3; width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+                   font-size: 1.05rem; background: var(--gris); color: var(--text-2); }
+  .cd-kpi.az > .ico { background: var(--az-suave); color: var(--az); }
+  .cd-kpi.ro > .ico { background: var(--ro-suave); color: var(--ro); }
+  .cd-kpi.az .v { color: var(--az-txt); }
+  .cd-kpi.ro .v { color: var(--ro-txt); }
+  .cd-kpi.or > .ico { background: var(--oro-suave); color: var(--oro); }
+  .cd-kpi.or .v { color: var(--oro-txt); }
+  .cd-kpi .l { font-size: .76rem; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
+  .cd-kpi .v { font-size: 1.85rem; font-weight: 800; line-height: 1.15; color: var(--text); font-variant-numeric: tabular-nums; margin: 2px 0; }
+  .cd-kpi .s { font-size: .78rem; color: var(--text-3); }
+
+  /* Lo más importante */
+  .cd-claves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; margin-bottom: 18px; }
+  .cd-clave { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 14px 16px 14px 16px;
+              display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+  .cd-clave::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--az); }
+  .cd-clave.ro::before { background: var(--ro); }
+  .cd-clave.gr::before { background: var(--gfr-400); }
+  .cd-clave.gr .t i { color: var(--gfr-600); }
+  .cd-clave.vio::before { background: var(--vio); }
+  .cd-clave.vio .t i { color: var(--vio); }
+  .cd-clave.mal::before { background: var(--mal); }
+  .cd-clave.mal .t i { color: var(--mal); }
+  .cd-clave.mal .v { color: var(--mal-txt); }
+  .cd-clave .t { font-size: .72rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+  .cd-clave .t i { color: var(--az); }
+  .cd-clave.ro .t i { color: var(--ro); }
+  .cd-clave .v { font-size: 1.02rem; font-weight: 800; color: var(--text); line-height: 1.3; }
+  .cd-clave .s { font-size: .8rem; color: var(--text-2); }
+  .cd-clave a { font-size: .78rem; font-weight: 700; margin-top: auto; padding-top: 4px; }
+
+  /* Tarjetas de sección */
+  .cd-card { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); padding: 18px 20px; margin-bottom: 18px;
+             box-shadow: var(--shadow-sm); scroll-margin-top: calc(var(--topbar-h) + 64px); }
+  .cd-card h3 { font-size: 1.05rem; font-weight: 800; margin: 0 0 4px; display: flex; align-items: center; gap: 10px; }
+  .cd-card h3 .ico, .cd-bloque h4 .ico { width: 32px; height: 32px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
+                      font-size: .85rem; flex: none; background: var(--az-suave); color: var(--az); }
+  .cd-card h3 .ico.ro, .cd-bloque h4 .ico.ro { background: var(--ro-suave); color: var(--ro); }
+  .cd-card h3 .ico.gr, .cd-bloque h4 .ico.gr { background: var(--gris); color: var(--gfr-600); }
+  .cd-card h3 .ico.vio, .cd-bloque h4 .ico.vio { background: var(--vio-suave); color: var(--vio); }
+  .cd-card h3 .ico.or { background: var(--oro-suave); color: var(--oro); }
+  .cd-card .ayuda { font-size: .8rem; color: var(--text-3); margin-bottom: 12px; max-width: 980px; line-height: 1.5; }
+  .cd-card .ayuda b { color: var(--text-2); }
+
+  /* Tablas */
+  .cd-tabla { width: 100%; font-size: .84rem; border-collapse: separate; border-spacing: 0; }
+  .cd-tabla th { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); font-weight: 800;
+                 background: var(--gris); border-bottom: 1px solid var(--border); padding: 9px 10px; white-space: nowrap; cursor: pointer; user-select: none; }
+  .cd-tabla thead th:first-child { border-top-left-radius: var(--r-md); }
+  .cd-tabla thead th:last-child { border-top-right-radius: var(--r-md); }
   .cd-tabla th.no-orden { cursor: default; }
-  .cd-tabla td { border-bottom: 1px solid var(--border); padding: 6px 8px; vertical-align: middle; }
+  .cd-ordenable thead th { cursor: pointer; }
+  .cd-ordenable thead th.sin-orden { cursor: default; }
+  .cd-tabla th:hover:not(.no-orden), .cd-ordenable thead th:hover:not(.sin-orden) { color: var(--text); background: var(--surface-2); }
+  .cd-tabla th .flecha { color: var(--ro); margin-left: 4px; }
+  .cd-tabla td { border-bottom: 1px solid var(--border); padding: 9px 10px; vertical-align: middle; }
   .cd-tabla td.num, .cd-tabla th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .cd-tabla tr:hover td { background: var(--surface-2); }
-  .cd-tabla .nombre { font-weight: 600; color: var(--text); cursor: pointer; }
-  .cd-tabla .nombre:hover { text-decoration: underline; }
+  .cd-tabla tbody tr:hover td { background: var(--gris); }
+  .cd-tabla .nombre { font-weight: 700; color: var(--text); cursor: pointer; }
+  .cd-tabla .nombre:hover { color: var(--az-txt); text-decoration: underline; }
   .cd-tabla .sub { font-size: .74rem; color: var(--text-3); }
-  .cd-pill { display: inline-block; font-size: .7rem; font-weight: 700; border-radius: var(--r-pill); padding: 1px 8px;
-             background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
-  .cd-pill.mejor { background: color-mix(in srgb, var(--acento) 18%, var(--surface)); color: var(--text); }
-  /* Barras de magnitud: un solo tono (el acento del Marcador), la cifra siempre escrita al lado. */
+  .cd-tabla tr.pocos td { color: var(--text-3); }
+  .cd-tabla td.titular { color: var(--az-txt); font-weight: 800; }
+  .cd-tabla td.acu { color: var(--ro-txt); font-weight: 800; }
+  .cd-tabla td.bien { color: var(--ro-txt); font-weight: 800; }
+  .cd-tabla td.malo { color: var(--mal-txt); font-weight: 700; }
+  .cd-tabla tbody tr.p1 td { background: var(--v3); }
+  .cd-tabla tbody tr.pm td { background: var(--mal-suave); }
+  .cd-tabla tbody tr.p1 td:first-child { box-shadow: inset 4px 0 0 var(--ro); }
+  .cd-tabla tbody tr.pm td:first-child { box-shadow: inset 4px 0 0 var(--esc-400); }
+
+  .cd-scroll { max-height: 480px; overflow-y: auto; }
+  .cd-scroll thead th { position: sticky; top: 0; z-index: 1; }
+  .tbl-wrap { overflow-x: auto; }
+
+  .cd-pill { display: inline-block; font-size: .68rem; font-weight: 800; border-radius: var(--r-pill); padding: 2px 9px;
+             background: var(--gris); color: var(--text-2); white-space: nowrap; letter-spacing: .02em; }
+  .cd-pill.mejor { background: var(--ro); color: var(--text-on-primary); }
+  .cd-pill.mal { background: var(--mal-suave); color: var(--mal-txt); }
+  .cd-pill.vio { background: var(--vio); color: var(--text-on-primary); }
+  .cd-pill.az { background: var(--az-suave); color: var(--az-txt); }
+
+  /* Barras: azul = contacto; la cifra siempre al lado. */
   .cd-barra { display: flex; align-items: center; gap: 8px; min-width: 120px; }
   .cd-barra .pista { flex: 1; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
-  .cd-barra .relleno { height: 100%; background: var(--acento); border-radius: 0 4px 4px 0; }
-  .cd-barra .cifra { min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; font-size: .82rem; }
+  .cd-barra .relleno { height: 100%; background: var(--az); border-radius: 0 4px 4px 0; }
+  .cd-barra.ro .relleno { background: var(--ro); }
+  .cd-barra.mal .relleno { background: var(--esc-400); }
+  .cd-barra .cifra { min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; font-size: .82rem; font-weight: 700; }
+
+  /* Tiempo hablado: largo = llamadas; la parte azul = las que fueron con el titular */
+  .cd-hab { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 10px 32px; }
+  .cd-hab-fila { display: grid; grid-template-columns: 64px minmax(0, 1fr) 132px; gap: 12px; align-items: center; font-size: .82rem; }
+  .cd-hab-fila .et { color: var(--text-2); font-weight: 700; }
+  .cd-hab-fila .pista { height: 14px; background: var(--surface-2); border-radius: 7px; overflow: hidden; display: flex; }
+  .cd-hab-fila .llam { height: 100%; background: var(--border-strong); border-radius: 0 7px 7px 0; display: flex; overflow: hidden; }
+  .cd-hab-fila .tit { height: 100%; background: var(--az); }
+  .cd-hab-fila .cif { text-align: right; font-variant-numeric: tabular-nums; line-height: 1.25; }
+  .cd-hab-fila .cif b { color: var(--az-txt); }
+  .cd-hab-ley { display: flex; gap: 16px; font-size: .74rem; color: var(--text-3); margin: 0 0 10px; }
+  .cd-hab-ley span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--border-strong); }
+  .cd-hab-ley span.t::before { background: var(--az); }
+  .cd-nota { margin-top: 14px; padding: 10px 14px; background: var(--gris); border-radius: var(--r-md); font-size: .82rem; color: var(--text-2); }
+  .cd-nota b { color: var(--text); }
+
+  .cd-card .sub, #cdModal .sub, .cd-hab-fila .sub { font-size: .74rem; color: var(--text-3); }
   .cd-filas-barra { display: grid; grid-template-columns: minmax(84px, max-content) 1fr; gap: 6px 10px; align-items: center; font-size: .82rem; }
   .cd-filas-barra .et { color: var(--text-2); white-space: nowrap; }
-  .cd-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 14px 22px; }
-  .cd-bloque h4 { font-size: .78rem; text-transform: uppercase; letter-spacing: .03em; color: var(--text-2); font-weight: 700; margin: 0 0 8px; }
+  .cd-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px 24px; }
+  .cd-bloque h4 { font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-2); font-weight: 800; margin: 0 0 10px;
+                  display: flex; align-items: center; gap: 8px; }
+  .cd-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 10px; margin-bottom: 18px; }
+  .cd-dato { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 14px; background: var(--surface); }
+  .cd-dato .l { font-size: .7rem; font-weight: 800; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
+  .cd-dato .v { font-size: 1.35rem; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+  .cd-dato .s { font-size: .76rem; color: var(--text-3); }
+  .cd-dato.az .v { color: var(--az-txt); }
+  .cd-dato.ro .v { color: var(--ro-txt); }
+  .cd-dato.or .v { color: var(--oro-txt); }
+  .cd-dato.vio .v { color: var(--vio-txt); }
+
   .cd-aviso { border: 1px solid var(--border-strong); border-left: 4px solid var(--warning-fg); border-radius: var(--r-md);
               padding: 10px 14px; margin-bottom: 14px; background: var(--surface); font-size: .88rem; }
   .cd-aviso.error { border-left-color: var(--danger-fg); }
   .cd-aviso.ok { border-left-color: var(--success-fg); }
-  .cd-comparar { position: sticky; bottom: 12px; z-index: 5; display: none; justify-content: space-between; align-items: center; gap: 12px;
-                 background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); border-radius: var(--r-md);
-                 padding: 10px 14px; margin-bottom: 18px; }
-  .cd-comparar.visible { display: flex; }
-  .cd-cmp th, .cd-cmp td { min-width: 150px; }
-  .cd-cmp td.gana { font-weight: 700; background: color-mix(in srgb, var(--acento) 12%, var(--surface)); }
+
+  /* Lista de campañas en filas tipo tarjeta (cuadrícula, no tabla) */
+  .cd-rlist { --cols: 40px minmax(200px, 2.2fr) minmax(110px, 1fr) 100px 90px 96px 84px 72px 60px 14px;
+              min-width: 960px; display: flex; flex-direction: column; gap: 6px; }
+  .cd-rcab, .cd-rfila { display: grid; grid-template-columns: var(--cols); column-gap: 10px; align-items: center; }
+  .cd-rcab { padding: 0 14px 6px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+  .cd-rcab .cd-rk { font-size: .68rem; font-weight: 800; color: var(--text-3); text-align: center; }
+  .cd-rcab button { border: 0; background: none; padding: 4px 0; font: inherit; font-size: .66rem; font-weight: 800; letter-spacing: .05em;
+                    text-transform: uppercase; color: var(--text-3); text-align: right; cursor: pointer; white-space: nowrap; }
+  .cd-rcab button.izq { text-align: left; }
+  .cd-rcab button:hover, .cd-rcab button.activo { color: var(--text); }
+  .cd-rcab .flecha { color: var(--az); margin-left: 4px; }
+  .cd-rfila { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text);
+              text-decoration: none; position: relative; transition: border-color var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-fast); }
+  .cd-rfila:hover { border-color: var(--gfr-400); box-shadow: var(--shadow-md); transform: translateY(-1px); color: var(--text); text-decoration: none; }
+  .cd-rfila:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+  .cd-rfila.primera { border-color: color-mix(in srgb, var(--esm-600) 45%, var(--surface));
+                      background: linear-gradient(90deg, var(--ro-suave), var(--surface) 55%); }
+  .cd-rfila.mala { border-color: color-mix(in srgb, var(--esc-400) 40%, var(--surface)); background: linear-gradient(90deg, var(--mal-suave), var(--surface) 55%); }
+  .cd-rk { display: flex; justify-content: center; }
+  .cd-rnom { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+  .cd-rnom b { font-size: .9rem; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+  .cd-rmeta { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .cd-etq { font-size: .68rem; font-weight: 700; padding: 1px 8px; border-radius: var(--r-pill); background: var(--gris); color: var(--text-2); white-space: nowrap; }
+  .cd-etq.fam { background: var(--az-suave); color: var(--az-txt); }
+  .cd-rid { font-size: .7rem; color: var(--text-3); margin-left: 2px; }
+  .cd-rnum { display: flex; flex-direction: column; align-items: flex-end; text-align: right; font-variant-numeric: tabular-nums; min-width: 0; }
+  .cd-rnum b { font-size: .95rem; font-weight: 800; line-height: 1.2; }
+  .cd-rnum small { font-size: .7rem; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .cd-rnum .nada { color: var(--text-3); }
+  .cd-rnum.az b { color: var(--az-txt); }
+  .cd-rnum.vd b { color: var(--ro-txt); }
+  .cd-rnum.or b { color: var(--oro-txt); }
+  .cd-rnum.vio b { color: var(--vio-txt); }
+  .cd-rnum.malo b { color: var(--mal-txt); }
+  .cd-ref { gap: 5px; }
+  .cd-ref b { font-size: 1.05rem; }
+  .cd-ref .pista { width: 100%; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; display: flex; justify-content: flex-end; }
+  .cd-ref .relleno { height: 100%; background: var(--az); border-radius: 3px 0 0 3px; }
+  .cd-ref .relleno.mal { background: var(--esc-400); }
+  .cd-rver { color: var(--text-3); font-size: .75rem; text-align: right; }
+  .cd-rfila:hover .cd-rver { color: var(--az); }
+  .cd-rvacio { padding: 24px; text-align: center; color: var(--text-3); border: 1px dashed var(--border-strong); border-radius: 12px; }
+  @media (max-width: 1100px) {
+    .cd-rlist { min-width: 0; }
+    .cd-rcab { display: none; }
+    .cd-rfila { grid-template-columns: 40px repeat(auto-fit, minmax(110px, 1fr)); row-gap: 10px; }
+    .cd-rnom { grid-column: 2 / -1; }
+    .cd-rnum { align-items: flex-start; text-align: left; }
+    .cd-rver { display: none; }
+  }
+  /* Filtros de la lista */
   .cd-buscar { max-width: 260px; height: 32px; font-size: .9rem; }
-  .tbl-wrap { overflow-x: auto; }
-  @media (max-width: 768px) { .cd-filtros input, .cd-filtros select, .cd-buscar { font-size: 16px; } .cd-comparar { position: static; } }
+  .cd-barra-filtros { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; padding: 10px 12px; margin: 4px 0 14px;
+                      background: var(--gris); border-radius: var(--r-md); }
+  .cd-barra-filtros label { display: block; font-size: .66rem; font-weight: 800; color: var(--text-2); margin-bottom: 2px; text-transform: uppercase; letter-spacing: .04em; }
+  .cd-barra-filtros .cd-campo { height: 36px; }
+  #cdFamilia { max-width: 230px; }
+  .cd-pie { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; font-size: .8rem; color: var(--text-3); margin-top: 10px; }
+  .cd-pie button { font-size: .8rem; font-weight: 700; }
+  .cd-rank { display: inline-flex; width: 24px; height: 24px; border-radius: 8px; align-items: center; justify-content: center; font-size: .72rem;
+             font-weight: 800; background: var(--gris); color: var(--text-2); }
+  .cd-rank.top { background: var(--az); color: var(--gfr-900); }
+  .cd-rank.oro { background: var(--ro); color: var(--text-on-primary); box-shadow: 0 0 0 3px var(--ro-suave); }
+  .cd-rank.bajo { background: var(--mal-suave); color: var(--mal-txt); }
+
+  /* Explorador de grupos */
+  .cd-dims { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .cd-dims button { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: var(--r-pill);
+                    padding: 4px 12px; font-size: .78rem; font-weight: 700; transition: all var(--dur-fast); }
+  .cd-dims button:hover:not(.activo) { border-color: var(--border-strong); color: var(--text); }
+  .cd-dims button.activo { background: var(--tinta); border-color: var(--tinta); color: var(--surface); }
+  .cd-resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; margin-bottom: 14px; }
+  .cd-resumen > div { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 14px; background: var(--surface); }
+  .cd-resumen .l { font-size: .68rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); }
+  .cd-resumen .v { font-size: 1.3rem; font-weight: 800; color: var(--text); }
+  .cd-resumen .s { font-size: .76rem; color: var(--text-3); }
+  .cd-resumen .az .v { color: var(--az-txt); }
+  .cd-resumen .ro .v { color: var(--ro-txt); }
+  .cd-resumen .vio .v { color: var(--vio-txt); }
+  .cd-indice { display: inline-block; min-width: 48px; text-align: center; border-radius: var(--r-pill); padding: 1px 8px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .cd-indice.alto { color: var(--vio-txt); background: var(--vio-suave); }
+  .cd-indice.bajo { color: var(--mal-txt); background: var(--mal-suave); }
+  /* Colores del explorador (bcrodriguez 28/11/2026: «más colores y usar el rojo»): violeta = rinde más,
+     verde = rinde más que el promedio, rojo = rinde menos / por debajo del promedio, gris = pocos clientes. */
+  .cd-barra.vio .relleno { background: var(--vio); }
+  .cd-barra.gris .relleno { background: var(--border-strong); }
+  .cd-exp tbody tr.fila-vio td { background: var(--vio-suave); }
+  .cd-exp tbody tr.fila-vio td:first-child { box-shadow: inset 4px 0 0 var(--vio); }
+  .cd-exp tbody tr.fila-ro td:first-child { box-shadow: inset 4px 0 0 var(--ro); }
+  .cd-exp tbody tr.fila-mal td { background: var(--mal-suave); }
+  .cd-exp tbody tr.fila-mal td:first-child { box-shadow: inset 4px 0 0 var(--mal); }
+  .cd-resumen > div.az { border-top: 3px solid var(--az); }
+  .cd-resumen > div.ro { border-top: 3px solid var(--ro); }
+  .cd-resumen > div.vio { border-top: 3px solid var(--vio); background: var(--vio-suave); }
+  .cd-resumen > div.mal { border-top: 3px solid var(--mal); background: var(--mal-suave); }
+  .cd-resumen .mal .v { color: var(--mal-txt); }
+  .cd-nota-grupo { font-size: .78rem; color: var(--text-3); margin: -6px 0 10px; }
+  .cd-filtrado { font-size: .8rem; color: var(--az-txt); background: var(--az-suave); border-radius: var(--r-md); padding: 6px 12px; margin: 0 0 10px; }
+  .cd-filtrado a { font-weight: 700; margin-left: 4px; }
+  .cd-migas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; font-size: .84rem; }
+  .cd-miga { border: 0; background: none; padding: 2px 4px; color: var(--az-txt); font-weight: 700; }
+  .cd-miga.activa { color: var(--text); }
+  .cd-sep { color: var(--text-3); }
+  .cd-chip { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-pill); padding: 3px 4px 3px 12px;
+             background: var(--vio-suave); border: 1px solid color-mix(in srgb, var(--ch-voice) 35%, var(--surface)); color: var(--vio-txt); font-weight: 700; }
+  .cd-chip button { border: 0; background: var(--surface); color: var(--text-2); border-radius: 50%; width: 22px; height: 22px; line-height: 20px; padding: 0; }
+  .cd-chip button:hover { color: var(--mal-txt); }
+  .cd-entrar { border: 0; background: none; padding: 0; font-weight: 800; color: var(--text); text-align: left; }
+  .cd-entrar:hover { color: var(--az-txt); text-decoration: underline; }
+  .cd-bajar { display: flex; gap: 6px; align-items: center; }
+  .cd-bajar .cd-campo { height: 36px; width: auto; }
+  .cd-exp td, .cd-exp th { padding: 7px 9px; }
+
+  /* Ventana de detalle: Omnic no carga el CSS de Bootstrap para modales (es la única página con uno), así que
+     se esconde y se pinta aquí; el JS de Bootstrap 4 del layout le pone .show y el fondo .modal-backdrop.
+     z-index 2000: por encima del menú lateral y la barra de arriba de AdminLTE (más de 1000). */
+  #cdModal { display: none; position: fixed; inset: 0; z-index: 2000; overflow-y: auto; padding: 24px 12px; }
+  #cdModal.show { display: block; }
+  #cdModal .modal-dialog { max-width: 1180px; margin: 0 auto; }
+  #cdModal .modal-content { background: var(--bg); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); border: 1px solid var(--border); }
+  #cdModal .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 20px;
+                           border-bottom: 1px solid var(--border); background: var(--surface); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+  #cdModal .modal-title { margin: 0; font-size: 1.05rem; font-weight: 800; }
+  #cdModal .close { border: 0; background: var(--gris); color: var(--text-2); width: 36px; height: 36px; border-radius: 50%; font-size: 1.3rem; line-height: 1; }
+  #cdModal .modal-body { padding: 18px 20px; }
+  #cdModal .cd-bloque { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 14px 16px; }
+  .modal-backdrop { position: fixed; inset: 0; z-index: 1999; background: color-mix(in srgb, var(--n-950) 55%, transparent); }
+  .modal-backdrop.fade:not(.show) { opacity: 0; }
+  body.modal-open { overflow: hidden; }
+  @media (max-width: 768px) {
+    .cd-filtros input, .cd-filtros select, .cd-buscar, .cd-barra-filtros select, .cd-barra-filtros input { font-size: 16px; }
+    .cd-nav { position: static; }
+    .cd-hab-fila { grid-template-columns: 54px minmax(0, 1fr) 110px; }
+  }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="cd-filtros">
-  <div><label for="cdDesde">Desde</label><input type="date" id="cdDesde" class="form-control" autocomplete="off"></div>
-  <div><label for="cdHasta">Hasta</label><input type="date" id="cdHasta" class="form-control" autocomplete="off"></div>
-  <div><label for="cdKpi">Ordenar por</label>
-    <select id="cdKpi" class="form-control">
+  <div><label for="cdDesde">Desde</label><input type="date" id="cdDesde" class="cd-campo" autocomplete="off"></div>
+  <div><label for="cdHasta">Hasta</label><input type="date" id="cdHasta" class="cd-campo" autocomplete="off"></div>
+  <div><label for="cdKpi">Mejores por</label>
+    <select id="cdKpi" class="cd-campo">
       <option value="efectivos_x1000">Contacto efectivo por cada 1.000 registros</option>
       <option value="acuerdos">Acuerdos</option>
       <option value="recaudo">Recaudo</option>
       <option value="positivos_x1000">Positivos IVR por cada 1.000</option>
       <option value="registros">Registros</option>
     </select></div>
-  <button class="btn btn-primary btn-sm" id="cdActualizar" style="height:32px">Actualizar</button>
+  <button class="cd-boton" id="cdActualizar"><i class="fas fa-rotate" aria-hidden="true"></i> Actualizar</button>
   <div id="cdGuardarCaja" style="margin-left:auto">
     <label>Guardar en el archivo</label>
-    <button class="btn btn-outline-secondary btn-sm" id="cdGuardar" style="height:32px" title="Calcula y guarda cada día del rango (reemplaza lo guardado de esos días)">Guardar los días del rango</button>
+    <button class="cd-boton claro" id="cdGuardar" title="Calcula y guarda cada día del rango (reemplaza lo guardado de esos días)"><i class="fas fa-box-archive" aria-hidden="true"></i> Guardar los días del rango</button>
   </div>
 </div>
 <div id="cdAvisos"></div>
-<div class="cd-ops" id="cdOps"></div>
+<div class="cd-ops" id="cdOps" role="group" aria-label="Operación"></div>
+
+<nav class="cd-nav" aria-label="Secciones de la página">
+  <a href="#secClaves"><i class="fas fa-lightbulb" aria-hidden="true"></i>Lo más importante</a>
+  <a href="#secPodio"><i class="fas fa-trophy" aria-hidden="true"></i>Mejores de cada día</a>
+  <a href="#secFam"><i class="fas fa-chess-knight" aria-hidden="true"></i>Estrategias</a>
+  <a href="#secHab"><i class="fas fa-headset" aria-hidden="true"></i>Tiempo hablado</a>
+  <a href="#secCamp"><i class="fas fa-ranking-star" aria-hidden="true"></i>Campañas</a>
+  <a href="#secDonde"><i class="fas fa-bullseye" aria-hidden="true"></i>¿Dónde está el contacto?</a>
+</nav>
 
 <div class="cd-kpis franja-kpis">
-  <div class="cd-kpi"><div class="l">Campañas en el archivo</div><div class="v" id="kCamp">—</div><div class="s" id="kCampS"></div></div>
-  <div class="cd-kpi"><div class="l">Contacto efectivo</div><div class="v" id="kEfe">—</div><div class="s" id="kEfeS"></div></div>
-  <div class="cd-kpi"><div class="l">Acuerdos</div><div class="v" id="kAcu">—</div><div class="s" id="kAcuS"></div></div>
-  <div class="cd-kpi"><div class="l">Recaudo</div><div class="v" id="kRec">—</div><div class="s" id="kRecS"></div></div>
-  <div class="cd-kpi"><div class="l">Estrategia que más contacta</div><div class="v" id="kFam" style="font-size:1.15rem">—</div><div class="s" id="kFamS"></div></div>
+  <div class="cd-kpi"><span class="ico" aria-hidden="true"><i class="fas fa-layer-group"></i></span><div class="l">Campañas</div><div class="v" id="kCamp">—</div><div class="s" id="kCampS"></div></div>
+  <div class="cd-kpi az"><span class="ico" aria-hidden="true"><i class="fas fa-phone-volume"></i></span><div class="l">Contacto efectivo</div><div class="v" id="kEfe">—</div><div class="s" id="kEfeS"></div></div>
+  <div class="cd-kpi ro"><span class="ico" aria-hidden="true"><i class="fas fa-handshake"></i></span><div class="l">Acuerdos</div><div class="v" id="kAcu">—</div><div class="s" id="kAcuS"></div></div>
+  <div class="cd-kpi or"><span class="ico" aria-hidden="true"><i class="fas fa-sack-dollar"></i></span><div class="l">Recaudo del mismo día</div><div class="v" id="kRec">—</div><div class="s" id="kRecS"></div></div>
 </div>
 
-<div class="cd-card">
-  <h3>Las mejores de cada día</h3>
+<div class="cd-claves" id="secClaves" style="scroll-margin-top: calc(var(--topbar-h) + 64px)"></div>
+
+<div class="cd-card" id="secPodio">
+  <h3><span class="ico or" aria-hidden="true"><i class="fas fa-trophy"></i></span>Las mejores de cada día</h3>
   <div class="ayuda">Por día y operación, la campaña que ganó en cada resultado. Contacto y positivos van por cada 1.000 registros y solo compiten campañas de <span id="cdMinReg">200</span> registros o más; acuerdos y recaudo, por cantidad.</div>
-  <div class="tbl-wrap"><table class="cd-tabla" id="tPodio"></table></div>
+  <div class="tbl-wrap"><table class="cd-tabla cd-ordenable" id="tPodio"></table></div>
 </div>
 
-<div class="cd-grid2">
-  <div class="cd-card">
-    <h3>Qué estrategia funciona</h3>
-    <div class="ayuda">Campañas agrupadas por el tipo de estrategia de su nombre. «Titular desde» = el tiempo hablado a partir del cual al menos la mitad de las llamadas al asesor fueron con el titular.</div>
-    <div class="tbl-wrap"><table class="cd-tabla" id="tFam"></table></div>
+<div class="cd-card" id="secFam">
+  <h3><span class="ico gr" aria-hidden="true"><i class="fas fa-chess-knight"></i></span>Qué estrategia funciona</h3>
+  <div class="ayuda">Campañas agrupadas por el tipo de estrategia de su nombre, <b>sin las de solo audio</b> (no pasan al asesor y bajarían el promedio; sus positivos están en la lista de campañas). «Titular desde» = el tiempo hablado a partir del cual al menos la mitad de las llamadas al asesor fueron con el titular. Clic en «mejor» para ver esa campaña.</div>
+  <div class="cd-filtrado" style="display:none"></div>
+  <div class="tbl-wrap"><table class="cd-tabla cd-ordenable" id="tFam"></table></div>
+</div>
+
+<div class="cd-card" id="secHab">
+  <h3><span class="ico" aria-hidden="true"><i class="fas fa-headset"></i></span>Tiempo hablado y contacto con el titular</h3>
+  <div class="ayuda">Llamadas que llegaron al asesor, por cuánto duraron. El largo de la barra son las llamadas; la parte azul, las que terminaron en gestión con el titular.</div>
+  <div class="cd-filtrado" style="display:none"></div>
+  <div class="cd-hab-ley"><span>Llamadas al asesor</span><span class="t">Con el titular</span></div>
+  <div id="cdHablado"></div>
+  <div class="cd-nota" id="cdHabladoNota"></div>
+</div>
+
+<div class="cd-card" id="secCamp">
+  <h3><span class="ico ro" aria-hidden="true"><i class="fas fa-ranking-star"></i></span><span id="cdCampTitulo">Las mejores campañas</span></h3>
+  <div class="ayuda">Clic en una campaña para ver su detalle: a quién se le marcó y qué pasó con cada grupo. Ordena con los títulos y filtra para ver las que quieras mirar; los filtros también cambian «¿Dónde está el contacto?».</div>
+  <div class="cd-barra-filtros">
+    <div><label for="cdBuscar">Buscar</label><input type="search" class="cd-campo cd-buscar" id="cdBuscar" placeholder="Nombre o id"></div>
+    <div><label for="cdTipo">Tipo</label><select id="cdTipo" class="cd-campo"></select></div>
+    <div><label for="cdFamilia">Estrategia</label><select id="cdFamilia" class="cd-campo"></select></div>
+    <div><label for="cdDia">Día</label><select id="cdDia" class="cd-campo"></select></div>
+    <div><label id="lbMinimo">Tamaño</label><div class="cd-seg" role="group" aria-labelledby="lbMinimo" data-seg="cdMinimo">
+      <button type="button" data-v="0">Todas</button><button type="button" data-v="200">200+</button><button type="button" data-v="500">500+</button><button type="button" data-v="1000">1.000+</button></div>
+      <select id="cdMinimo" hidden><option value="0">0</option><option value="200" selected>200</option><option value="500">500</option><option value="1000">1000</option></select></div>
+    <div><label id="lbMostrar">Mostrar</label><div class="cd-seg" role="group" aria-labelledby="lbMostrar" data-seg="cdMostrar">
+      <button type="button" data-v="5">Top 5</button><button type="button" data-v="10">Top 10</button><button type="button" data-v="25">Top 25</button><button type="button" data-v="0">Todas</button></div>
+      <select id="cdMostrar" hidden><option value="5">5</option><option value="10" selected>10</option><option value="25">25</option><option value="0">0</option></select></div>
+    <button class="cd-boton claro" id="cdLimpiar" style="height:36px"><i class="fas fa-xmark" aria-hidden="true"></i> Quitar filtros</button>
   </div>
-  <div class="cd-card">
-    <h3>Tiempo hablado y contacto con el titular</h3>
-    <div class="ayuda">Llamadas que llegaron al asesor, por tiempo hablado, y qué parte terminó en gestión con el titular.</div>
-    <div id="cdHablado"></div>
-    <div class="ayuda" id="cdHabladoNota" style="margin-top:10px"></div>
-  </div>
+  <div class="tbl-wrap"><div class="cd-rlist" id="tCamp"></div></div>
+  <div class="cd-pie"><span id="cdCampPie"></span><button class="btn btn-sm btn-link" id="cdVerMas"></button></div>
 </div>
 
-<div class="cd-card">
-  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:flex-end">
-    <div><h3>Todas las campañas</h3>
-      <div class="ayuda">Marca 2 a 4 para compararlas. Clic en el nombre para ver su detalle; clic en un título de columna para ordenar.</div></div>
-    <input type="search" class="form-control cd-buscar" id="cdBuscar" placeholder="Buscar campaña o id">
-  </div>
-  <div class="tbl-wrap"><table class="cd-tabla" id="tCamp"></table></div>
+<div class="cd-card" id="secDonde">
+  <h3><span class="ico vio" aria-hidden="true"><i class="fas fa-bullseye"></i></span>¿Dónde está el contacto?</h3>
+  <div class="ayuda">Los clientes de las campañas filtradas arriba y qué pasó con cada uno (titular / tercero / no contactado = la primera gestión después de su llamada al asesor). Dos preguntas distintas: <b>de dónde salen más</b> contactos (pesa cuántos clientes de ese grupo se cargaron) y <b>qué grupo rinde más</b> (contactos por cada 1.000 clientes; índice 1,5× = 50 % más que el promedio). Clic en un valor (p. ej. «5–10 M ›») para entrar en ese grupo y ver dentro la edad, la entidad y lo demás; sigue entrando para cerrar el segmento y descarga esos clientes para armar la base.</div>
+  <div class="cd-filtrado" style="display:none"></div>
+  <div id="cdDonde"><div class="sub">Cargando…</div></div>
 </div>
 
-<div class="cd-comparar" id="cdComparar">
-  <span id="cdCmpTexto"></span>
-  <div style="display:flex;gap:8px"><button class="btn btn-sm btn-outline-secondary" id="cdCmpLimpiar">Quitar selección</button>
-  <button class="btn btn-sm btn-primary" id="cdCmpVer">Comparar</button></div>
-</div>
-
-<div class="modal fade" id="cdModal" tabindex="-1" role="dialog" aria-hidden="true">
+<div class="modal fade" id="cdModal" tabindex="-1" role="dialog" aria-hidden="true" aria-labelledby="cdModalTitulo">
   <div class="modal-dialog modal-xl" role="document"><div class="modal-content">
     <div class="modal-header"><h5 class="modal-title" id="cdModalTitulo"></h5>
       <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button></div>
@@ -147,16 +447,63 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fecha = (d) => { const [a, m, dd] = d.split('-'); return `${dd}/${m}`; };
   const KPI_NOMBRE = { contacto: 'Contacto', acuerdos: 'Acuerdos', recaudo: 'Recaudo', positivos: 'Positivos IVR' };
-  let D = null, operacion = '', orden = { col: 'efectivos_x1000', dir: -1 }, seleccion = new Set(), sondeo = null;
+  let D = null, operacion = '', orden = { col: 'efectivos_x1000', dir: -1 }, sondeo = null;
+  // La ventana de detalle va directo en <body>: dentro del contenido de la página quedaba debajo del menú
+  // lateral (el contenedor crea su propio nivel de apilado y el position: fixed no lo saca).
+  document.body.appendChild($id('cdModal'));
 
   function avisar(texto, tipo) {
     if ((tipo === 'error' || tipo === 'warning') && window.registrarAvisoPantalla) window.registrarAvisoPantalla(texto, tipo);
     $id('cdAvisos').innerHTML = texto ? `<div class="cd-aviso ${tipo === 'error' ? 'error' : tipo === 'ok' ? 'ok' : ''}">${esc(texto)}</div>` : '';
   }
-  function barra(v, max, texto) {
+  function barra(v, max, texto, tono) {
     const p = max > 0 && v > 0 ? Math.max(2, Math.min(100, 100 * v / max)) : 0;
-    return `<div class="cd-barra" title="${esc(texto ?? n1(v))}"><div class="pista"><div class="relleno" style="width:${p}%"></div></div><span class="cifra">${esc(texto ?? n1(v))}</span></div>`;
+    return `<div class="cd-barra ${tono || ''}" title="${esc(texto ?? n1(v))}"><div class="pista"><div class="relleno" style="width:${p}%"></div></div><span class="cifra">${esc(texto ?? n1(v))}</span></div>`;
   }
+
+  // Orden en todas las tablas .cd-ordenable (clic en un título: de mayor a menor; otro clic: de menor a
+  // mayor). Se lee la cifra escrita en la celda (su primer texto: «$3,3 M», «33,3 %», «13/11», «14 s»…) y
+  // el orden elegido se mantiene cuando la tabla se vuelve a pintar (ordenarTodas tras cada pintado).
+  const ORD = {};
+  function claveCelda(td) {
+    if (!td) return null;
+    if (td.dataset.v != null) return isNaN(Number(td.dataset.v)) ? td.dataset.v.toLowerCase() : Number(td.dataset.v);
+    const primero = [...td.childNodes].find((n) => (n.textContent || '').trim());
+    let t = (primero ? primero.textContent : '').trim();
+    if (!t || t === '—' || t === '-') return null;
+    const f = t.match(/^(\d{2})\/(\d{2})$/);
+    if (f) return Number(f[2] + f[1]);
+    let m = 1, x = t.replace(/[$\s]/g, '').replace(/›$/, '');
+    if (/M$/.test(x)) { m = 1e6; x = x.slice(0, -1); } else if (/mil$/.test(x)) { m = 1e3; x = x.slice(0, -3); }
+    x = x.replace(/(%|×|s|llamadas)$/, '');
+    if (/^-?[\d.]+(,\d+)?$/.test(x)) return Number(x.replace(/\./g, '').replace(',', '.')) * m;
+    return t.toLowerCase();
+  }
+  function ordenarTabla(tb) {
+    const st = ORD[tb.id], body = tb.tBodies[0];
+    tb.querySelectorAll('thead th .flecha').forEach((e) => e.remove());
+    if (!st || !body) return;
+    const th = tb.tHead && tb.tHead.rows[0] && tb.tHead.rows[0].cells[st.i];
+    if (th) th.insertAdjacentHTML('beforeend', `<span class="flecha">${st.dir > 0 ? '▲' : '▼'}</span>`);
+    const filas = [...body.rows].filter((r) => r.cells.length > st.i);
+    filas.sort((a, b) => {
+      const x = claveCelda(a.cells[st.i]), y = claveCelda(b.cells[st.i]);
+      if (x === y) return 0;
+      if (x === null) return 1;
+      if (y === null) return -1;
+      return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'es')) * st.dir;
+    });
+    filas.forEach((r) => body.appendChild(r));
+  }
+  function ordenarTodas() { document.querySelectorAll('table.cd-ordenable[id]').forEach(ordenarTabla); }
+  document.addEventListener('click', (e) => {
+    const th = e.target.closest('table.cd-ordenable[id] thead th');
+    if (!th || th.classList.contains('sin-orden') || !th.textContent.trim()) return;
+    const tb = th.closest('table'), i = th.cellIndex, st = ORD[tb.id];
+    const texto = typeof claveCelda(tb.tBodies[0] && tb.tBodies[0].rows[0] && tb.tBodies[0].rows[0].cells[i]) === 'string';
+    ORD[tb.id] = st && st.i === i ? { i, dir: -st.dir } : { i, dir: texto ? 1 : -1 };
+    ordenarTabla(tb);
+  });
 
   // Fechas: por defecto las 2 últimas semanas; se recuerdan en la URL.
   const q = new URLSearchParams(location.search);
@@ -181,10 +528,23 @@
     } catch (e) { avisar('No se pudo leer el archivo: ' + e.message, 'error'); }
   }
 
-  function filas() {
-    const t = ($id('cdBuscar').value || '').toLowerCase().trim();
-    return D.campanas.filter((f) => (!operacion || f.operacion === operacion) &&
-      (!t || (f.nombre || '').toLowerCase().includes(t) || String(f.campana_id).includes(t)));
+  // filas(): la pestaña de operación (cifras de arriba, podio, estrategias, tiempo hablado).
+  // filasLista(): además los filtros de la lista de campañas (y de «¿Dónde está el contacto?»).
+  function filas() { return D.campanas.filter((f) => !operacion || f.operacion === operacion); }
+  function filtrosLista() {
+    return { buscar: ($id('cdBuscar').value || '').toLowerCase().trim(), tipo: $id('cdTipo').value, familia: $id('cdFamilia').value,
+             fecha: $id('cdDia').value, minimo: Number($id('cdMinimo').value || 0) };
+  }
+  function filasLista() {
+    const x = filtrosLista();
+    return filas().filter((f) => (!x.tipo || f.tipo === x.tipo) && (!x.familia || f.familia === x.familia) && (!x.fecha || f.fecha === x.fecha) &&
+      (f.registros || 0) >= x.minimo && (!x.buscar || (f.nombre || '').toLowerCase().includes(x.buscar) || String(f.campana_id).includes(x.buscar)));
+  }
+  // Opciones de los filtros con lo que hay en la pestaña (se conserva lo elegido si sigue existiendo).
+  function llenar(sel, valores, todos, etiqueta) {
+    const actual = $id(sel).value;
+    $id(sel).innerHTML = `<option value="">${todos}</option>` + valores.map((v) => `<option value="${esc(v)}">${esc(etiqueta ? etiqueta(v) : v)}</option>`).join('');
+    $id(sel).value = valores.includes(actual) ? actual : '';
   }
 
   function pintar() {
@@ -201,10 +561,116 @@
     $id('kAcuS').textContent = `${pesos(tot.valor_acuerdos)} en cuota 1`;
     $id('kRec').textContent = pesos(tot.recaudo);
     $id('kRecS').textContent = `${n0(tot.clientes_recaudo)} clientes con pago`;
-    const fams = familiasDe(fs).filter((f) => f.registros >= D.min_registros);
-    $id('kFam').textContent = fams.length ? fams[0].familia : '—';
-    $id('kFamS').textContent = fams.length ? `${n1(fams[0].efectivos_x1000)} efectivos por cada 1.000 · ${fams[0].campanas} campañas` : '';
-    pintarPodio(); pintarFamilias(fams.length ? fams : familiasDe(fs)); pintarHablado(fs); pintarCampanas(fs); pintarSeleccion();
+    // Estrategias sin las campañas de solo audio: no pasan al asesor y bajaban el promedio (Caídos daba 0,3
+    // por 1.000 con su predictivo en 30,9 porque sumaba ~29.000 registros de audios).
+    MUESTRA = 5 * D.min_registros;
+    llenar('cdTipo', [...new Set(fs.map((f) => f.tipo).filter(Boolean))].sort(), 'Todos');
+    llenar('cdFamilia', [...new Set(fs.map((f) => f.familia).filter(Boolean))].sort(), 'Todas');
+    llenar('cdDia', [...new Set(fs.map((f) => f.fecha))].sort().reverse(), 'Todos', fecha);
+    pintarPodio(); pintarLista();
+  }
+  // «La mejor» estrategia solo entre las de muestra (≥ el mínimo de registros): Entidades salía primera
+  // con 2 campañas y 570 registros. Sin las de solo audio.
+  function famsDe(fs) {
+    const t = familiasDe(fs.filter((f) => !SOLO_AUDIO.includes(f.tipo)));
+    const x = t.filter((f) => f.registros >= D.min_registros);
+    return x.length ? x : t;
+  }
+  // Los filtros de la lista (tipo, estrategia, día, tamaño, búsqueda) cambian también las estrategias,
+  // las conclusiones de arriba y el tiempo hablado (bcrodriguez 28/11/2026: «aplica los filtros y no
+  // salen los datos que son»: esas secciones seguían con toda la pestaña).
+  function pintarLista() {
+    marcarFiltros();
+    const fs = filasLista();
+    pintarFamilias(famsDe(fs)); pintarHablado(fs); pintarCampanas(fs); pintarClaves(fs, famsDe(fs));
+    const nota = notaFiltros();
+    document.querySelectorAll('.cd-filtrado').forEach((el) => { el.innerHTML = nota; el.style.display = nota ? '' : 'none'; });
+    ordenarTodas();
+    cargarExp('main', 250);
+  }
+  function notaFiltros() {
+    const x = filtrosLista(), p = [];
+    if (x.tipo) p.push('Tipo: <b>' + esc(x.tipo) + '</b>');
+    if (x.familia) p.push('Estrategia: <b>' + esc(x.familia) + '</b>');
+    if (x.fecha) p.push('Día: <b>' + fecha(x.fecha) + '</b>');
+    if (x.buscar) p.push('Buscar: <b>' + esc(x.buscar) + '</b>');
+    if (x.minimo) p.push('Campañas de <b>' + n0(x.minimo) + '+</b> registros');
+    return p.length ? `<i class="fas fa-filter" aria-hidden="true"></i> Con los filtros de la lista: ${p.join(' · ')} <a href="#secCamp">cambiar</a>` : '';
+  }
+  // Botones segmentados (Tamaño, Mostrar) sobre su <select> escondido; los filtros con algo elegido se ven en verde.
+  function marcarFiltros() {
+    document.querySelectorAll('.cd-seg[data-seg]').forEach((g) => {
+      const v = $id(g.dataset.seg).value;
+      g.querySelectorAll('button').forEach((b) => { b.classList.toggle('activo', b.dataset.v === v); b.setAttribute('aria-pressed', b.dataset.v === v); });
+    });
+    ['cdBuscar', 'cdTipo', 'cdFamilia', 'cdDia'].forEach((k) => $id(k).classList.toggle('lleno', !!$id(k).value));
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.cd-seg[data-seg] button'); if (!b) return;
+    const sel = $id(b.closest('.cd-seg').dataset.seg);
+    sel.value = b.dataset.v; sel.dispatchEvent(new Event('change'));
+  });
+  // Lado bueno / malo de una cifra dentro de lo filtrado: tercio de arriba = verde, tercio de abajo = rojo.
+  function tercios(lista, campo) {
+    const v = lista.map((f) => f[campo]).filter((x) => x != null).sort((a, b) => a - b);
+    if (v.length < 4) return null;
+    return { bajo: v[Math.floor(v.length / 3)], alto: v[Math.ceil(2 * v.length / 3) - 1] };
+  }
+  function tono(t, v, ceroNeutro) {
+    if (!t || v == null || (ceroNeutro && !v)) return '';
+    if (v >= t.alto && v > t.bajo) return 'bien';
+    if (v <= t.bajo && v < t.alto) return 'malo';
+    return '';
+  }
+
+  const SOLO_AUDIO = ['Audio'];
+  let MUESTRA = 1000;
+  const mejorFamilia = (fams) => fams.find((f) => f.registros >= MUESTRA) || fams[0];
+
+  // Lo más importante del periodo: 5 conclusiones con su enlace (la del segmento llega con el explorador).
+  let CLAVE_SEG = '';
+  function pintarClaves(fs, fams) {
+    const t = sumarFilas(fs);
+    const clave = (tono, icono, titulo, valor, sub, enlace) => `<div class="cd-clave ${tono}"><div class="t"><i class="fas ${icono}" aria-hidden="true"></i>${titulo}</div>
+      <div class="v">${valor}</div><div class="s">${sub}</div>${enlace || ''}</div>`;
+    const out = [];
+    if (fams.length) {
+      const f = mejorFamilia(fams);
+      out.push(clave('', 'fa-chess-knight', 'La estrategia que más contacta', esc(f.familia),
+        `${n1(f.efectivos_x1000)} efectivos por cada 1.000 registros · ${n0(f.campanas)} campaña(s) · ${n0(f.acuerdos)} acuerdo(s)`,
+        '<a href="#secFam">Ver estrategias ›</a>'));
+    }
+    const conAcu = fs.filter((f) => f.acuerdos).sort((a, b) => (b.acuerdos - a.acuerdos) || (b.valor_acuerdos - a.valor_acuerdos));
+    if (conAcu.length) {
+      const f = conAcu[0];
+      out.push(clave('ro', 'fa-handshake', 'La campaña con más acuerdos', esc(f.nombre || f.campana_id),
+        `${n0(f.acuerdos)} acuerdo(s) por ${pesos(f.valor_acuerdos)} · ${fecha(f.fecha)} · ${esc(f.familia)}`,
+        `<a href="#" data-ver="${esc(f.campana_id)}|${esc(f.fecha)}">Ver la campaña ›</a>`));
+    }
+    const pred = fs.filter((f) => !SOLO_AUDIO.includes(f.tipo) && f.registros >= D.min_registros && f.efectivos_x1000 != null)
+      .sort((a, b) => b.efectivos_x1000 - a.efectivos_x1000);
+    if (pred.length) {
+      const f = pred[0];
+      out.push(clave('', 'fa-phone-volume', 'La campaña que más contacta', esc(f.nombre || f.campana_id),
+        `${n1(f.efectivos_x1000)} efectivos por cada 1.000 · ${n1(f.agente_pct)} % llegó al asesor · ${fecha(f.fecha)}`,
+        `<a href="#" data-ver="${esc(f.campana_id)}|${esc(f.fecha)}">Ver la campaña ›</a>`));
+    }
+    const total = t.hablado.reduce((a, h) => a + h.llamadas, 0);
+    if (total) {
+      const cortas = t.hablado.slice(0, 2).reduce((a, h) => a + h.llamadas, 0), desde = titularDesde(t.hablado);
+      out.push(clave('gr', 'fa-headset', 'Tiempo hablado', desde ? `Desde ${esc(desde)}, la mitad es el titular` : 'Pocas llamadas largas',
+        `El ${n1(100 * cortas / total)} % de las llamadas al asesor dura menos de 20 s y casi nunca es el titular`, '<a href="#secHab">Ver tiempo hablado ›</a>'));
+    }
+    const reg = fams.reduce((a, f) => a + f.registros, 0), efe = fams.reduce((a, f) => a + f.efectivos, 0);
+    const prom = reg ? 1000 * efe / reg : 0;
+    const peor = fams.filter((f) => f.registros >= MUESTRA && (f.efectivos_x1000 || 0) < prom / 3).sort((a, b) => b.registros - a.registros)[0];
+    if (peor) {
+      out.push(clave('mal', 'fa-circle-exclamation', 'Lo que no está sirviendo', esc(peor.familia),
+        `${n0(peor.registros)} registros para ${n1(peor.efectivos_x1000)} efectivos por cada 1.000 (el promedio es ${n1(prom)}) · ${n0(peor.acuerdos)} acuerdo(s)`,
+        '<a href="#secFam">Ver estrategias ›</a>'));
+    }
+    if (CLAVE_SEG) out.push(CLAVE_SEG);
+    $id('secClaves').innerHTML = out.join('');
   }
 
   // Sumas en el navegador (para que la búsqueda y la pestaña filtren todo igual que el servidor).
@@ -247,7 +713,7 @@
     const g = {};
     pod.forEach((p) => { const k = p.fecha + '|' + p.operacion; (g[k] = g[k] || { fecha: p.fecha, operacion: p.operacion })[p.kpi] = p; });
     const celda = (p, kpi) => !p ? '<td class="sub">—</td>' :
-      `<td><span class="nombre" data-ver="${esc(p.campana_id)}|${esc(p.fecha)}">${esc(p.nombre || p.campana_id)}</span><div class="sub">#${esc(p.campana_id)} · ${kpi === 'recaudo' ? pesos(p.valor) : kpi === 'acuerdos' ? n0(p.valor) + ' acuerdos' : n1(p.valor) + ' por 1.000'}</div></td>`;
+      `<td data-v="${Number(p.valor) || 0}"><span class="nombre" data-ver="${esc(p.campana_id)}|${esc(p.fecha)}">${esc(p.nombre || p.campana_id)}</span><div class="sub">#${esc(p.campana_id)} · ${kpi === 'recaudo' ? pesos(p.valor) : kpi === 'acuerdos' ? n0(p.valor) + ' acuerdos' : n1(p.valor) + ' por 1.000'}</div></td>`;
     $id('tPodio').innerHTML = `<thead><tr><th class="no-orden">Día</th><th class="no-orden">Operación</th>${Object.values(KPI_NOMBRE).map((k) => `<th class="no-orden">${k}</th>`).join('')}</tr></thead><tbody>` +
       Object.values(g).sort((a, b) => (b.fecha + b.operacion).localeCompare(a.fecha + a.operacion)).map((x) =>
         `<tr><td class="num">${fecha(x.fecha)}</td><td><span class="cd-pill">${esc(x.operacion)}</span></td>${Object.keys(KPI_NOMBRE).map((k) => celda(x[k], k)).join('')}</tr>`).join('') + '</tbody>';
@@ -255,18 +721,25 @@
 
   function pintarFamilias(fams) {
     const max = Math.max(1, ...fams.map((f) => f.efectivos_x1000 || 0));
+    const reg = fams.reduce((a, f) => a + f.registros, 0), efe = fams.reduce((a, f) => a + f.efectivos, 0);
+    const prom = reg ? 1000 * efe / reg : 0;
+    const noRinde = (f) => f.registros >= MUESTRA && prom && (f.efectivos_x1000 || 0) < prom / 3;
     $id('tFam').innerHTML = `<thead><tr><th class="no-orden">Estrategia</th><th class="no-orden num">Campañas</th><th class="no-orden num">Registros</th><th class="no-orden">Efectivos por 1.000</th><th class="no-orden num">Acuerdos</th><th class="no-orden num">Recaudo</th><th class="no-orden num">% al asesor</th><th class="no-orden">Titular desde</th></tr></thead><tbody>` +
-      fams.map((f, i) => `<tr><td><b>${esc(f.familia)}</b>${i === 0 ? ' <span class="cd-pill mejor">mejor</span>' : ''}<div class="sub">mejor: <span class="nombre" data-ver="${esc(f.mejor.campana_id)}|${esc(f.mejor.fecha)}">${esc(f.mejor.nombre || f.mejor.campana_id)}</span> (${fecha(f.mejor.fecha)})</div></td>
+      fams.map((f) => `<tr class="${f === mejorFamilia(fams) ? 'p1' : noRinde(f) ? 'pm' : ''}"><td><b>${esc(f.familia)}</b>${f === mejorFamilia(fams) ? ' <span class="cd-pill mejor">mejor</span>' : ''}${noRinde(f) ? ' <span class="cd-pill mal">no rinde</span>' : ''}${f.registros < MUESTRA ? ' <span class="cd-pill">poca muestra</span>' : ''}<div class="sub">mejor: <span class="nombre" data-ver="${esc(f.mejor.campana_id)}|${esc(f.mejor.fecha)}">${esc(f.mejor.nombre || f.mejor.campana_id)}</span> (${fecha(f.mejor.fecha)})</div></td>
         <td class="num">${n0(f.campanas)}<div class="sub">${f.dias} día(s)</div></td><td class="num">${n0(f.registros)}</td>
-        <td>${barra(f.efectivos_x1000 || 0, max, n1(f.efectivos_x1000))}</td><td class="num">${n0(f.acuerdos)}<div class="sub">${n1(f.acuerdos_x1000)} por 1.000</div></td>
+        <td>${barra(f.efectivos_x1000 || 0, max, n1(f.efectivos_x1000), noRinde(f) || (prom && (f.efectivos_x1000 || 0) < 0.6 * prom) ? 'mal' : f === mejorFamilia(fams) ? 'ro' : prom && (f.efectivos_x1000 || 0) >= 1.2 * prom ? 'vio' : '')}</td><td class="num ${f.acuerdos ? 'acu' : ''}">${n0(f.acuerdos)}<div class="sub">${n1(f.acuerdos_x1000)} por 1.000</div></td>
         <td class="num">${pesos(f.recaudo)}</td><td class="num">${n1(f.agente_pct)} %</td><td>${f.titular_desde ? esc(f.titular_desde) : '<span class="sub">—</span>'}</td></tr>`).join('') + '</tbody>';
   }
 
   function filasHablado(hab) {
     const max = Math.max(1, ...hab.map((h) => h.llamadas));
-    return `<div class="cd-filas-barra">${hab.map((h) => {
+    return `<div class="cd-hab">${hab.map((h) => {
       const pct = h.llamadas ? 100 * h.titular / h.llamadas : 0;
-      return `<span class="et">${esc(h.tramo)}</span><div>${barra(h.llamadas, max, n0(h.llamadas) + ' llamadas')}<div class="sub">${n1(pct)} % con el titular (${n0(h.titular)})</div></div>`;
+      const w = h.llamadas ? Math.max(1.5, 100 * h.llamadas / max) : 0;
+      return `<div class="cd-hab-fila" title="${esc(h.tramo)}: ${n0(h.llamadas)} llamadas, ${n0(h.titular)} con el titular (${n1(pct)} %)">
+        <span class="et">${esc(h.tramo)}</span>
+        <div class="pista"><div class="llam" style="width:${w}%"><div class="tit" style="width:${pct}%"></div></div></div>
+        <span class="cif"><b>${n1(pct)} %</b> titular<br><span class="sub">${n0(h.llamadas)} llamadas · ${n0(h.titular)} titular</span></span></div>`;
     }).join('')}</div>`;
   }
   function pintarHablado(fs) {
@@ -276,115 +749,285 @@
     const cortas = t.hablado.slice(0, 2).reduce((a, h) => a + h.llamadas, 0);
     const desde = titularDesde(t.hablado);
     const tip = t.tipificacion, ntip = Object.values(tip).reduce((a, b) => a + b, 0);
-    $id('cdHabladoNota').innerHTML = total ? `${n1(100 * cortas / total)} % de las llamadas al asesor duran menos de 20 s.` +
+    $id('cdHabladoNota').style.display = total ? '' : 'none';
+    $id('cdHabladoNota').innerHTML = total ? `<b>${n1(100 * cortas / total)} %</b> de las llamadas al asesor duran menos de 20 s.` +
       (desde ? ` Desde <b>${esc(desde)}</b> al menos la mitad son con el titular.` : '') +
       (ntip ? ` Tipificación: ${n1(100 * tip.titular / ntip)} % titular, ${n1(100 * tip.tercero / ntip)} % tercero, ${n1(100 * tip.no_contactado / ntip)} % no contactado, ${n1(100 * tip.sin_tipificar / ntip)} % sin tipificar.` : '') : '';
   }
 
+  // Lista de campañas (bcrodriguez 27/11/2026: «el listado del top 10 se ve muy feo»): filas tipo tarjeta
+  // en una cuadrícula, no una tabla. Cada fila abre el detalle de la campaña. Encabezado con botones para
+  // ordenar; colores por tipo de cifra (azul contacto, verde acuerdos, ámbar recaudo, violeta positivos)
+  // y en rojo solo lo que queda en el tercio de abajo de lo filtrado.
   const COLS = [
-    ['sel', '', false], ['fecha', 'Día', true], ['nombre', 'Campaña', true], ['familia', 'Estrategia', true],
-    ['registros', 'Registros', true], ['agente_pct', '% al asesor', true], ['efectivos_x1000', 'Efectivos / 1.000', true],
-    ['contactos', 'Contacto mes', true], ['recontactos', 'Recontactos', true], ['nuevos', 'Nuevos', true],
-    ['acuerdos', 'Acuerdos', true], ['recaudo', 'Recaudo', true], ['positivos_x1000', 'Positivos / 1.000', true], ['hablado_mediana', 'Hablado (mediana)', true]];
+    ['nombre', 'Campaña'], ['efectivos_x1000', 'Contacto por 1.000'], ['efectivos', 'Contactos'], ['acuerdos', 'Acuerdos'],
+    ['recaudo', 'Recaudo'], ['agente_pct', 'Al asesor'], ['positivos_x1000', 'Positivos'], ['hablado_mediana', 'Hablado']];
+  const NOMBRE_ORDEN = { efectivos_x1000: 'contacto efectivo por cada 1.000', acuerdos: 'acuerdos', recaudo: 'recaudo',
+                         positivos_x1000: 'positivos IVR por cada 1.000', registros: 'registros', efectivos: 'contacto efectivo',
+                         agente_pct: '% al asesor', hablado_mediana: 'tiempo hablado', nombre: 'nombre' };
+  let verTodas = false;
   function pintarCampanas(fs) {
     const c = orden.col, dir = orden.dir;
     const l = [...fs].sort((a, b) => {
       const x = a[c], y = b[c];
       if (typeof x === 'string' || typeof y === 'string') return dir * String(x ?? '').localeCompare(String(y ?? ''));
-      return dir * ((x ?? -Infinity) - (y ?? -Infinity));
+      return dir * ((x ?? -Infinity) - (y ?? -Infinity)) || (b.efectivos || 0) - (a.efectivos || 0);
     });
-    const max = Math.max(1, ...fs.map((f) => f.efectivos_x1000 || 0));
-    const cab = COLS.map(([k, t, o]) => `<th class="${o ? '' : 'no-orden'} ${['fecha', 'nombre', 'familia', 'sel', 'efectivos_x1000'].includes(k) ? '' : 'num'}" data-col="${k}">${t}${orden.col === k ? (orden.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('');
-    $id('tCamp').innerHTML = `<thead><tr>${cab}</tr></thead><tbody>` + (l.length ? l.map((f) => {
+    const n = verTodas ? 0 : Number($id('cdMostrar').value || 0);
+    const vis = n ? l.slice(0, n) : l;
+    const peorDesde = l.length >= 8 ? Math.floor(l.length * 0.85) : Infinity;
+    const T = Object.fromEntries(['agente_pct', 'efectivos_x1000', 'efectivos'].map((k) => [k, tercios(l, k)]));
+    const subiendo = dir > 0;
+    const max = Math.max(1, ...vis.map((f) => f.efectivos_x1000 || 0));
+    $id('cdCampTitulo').textContent = n && l.length > n ? `Las ${n} mejores campañas por ${NOMBRE_ORDEN[c] || 'el orden elegido'}` : `Campañas por ${NOMBRE_ORDEN[c] || 'el orden elegido'}`;
+    const flecha = (k) => orden.col === k ? `<span class="flecha" aria-hidden="true">${dir > 0 ? '▲' : '▼'}</span>` : '';
+    const cab = `<div class="cd-rcab" role="row"><span class="cd-rk">#</span>${COLS.map(([k, t]) =>
+      `<button type="button" class="${k === 'nombre' ? 'izq' : ''} ${orden.col === k ? 'activo' : ''}" data-orden="${k}" aria-label="Ordenar por ${esc(t)}">${t}${flecha(k)}</button>`).join('')}</div>`;
+    const malo = (t, v) => tono(t, v) === 'malo' ? 'malo' : '';
+    const filasHtml = vis.map((f, i) => {
       const k = f.campana_id + '|' + f.fecha;
-      return `<tr><td><input type="checkbox" data-sel="${esc(k)}" ${seleccion.has(k) ? 'checked' : ''} aria-label="Comparar"></td>
-      <td class="num">${fecha(f.fecha)}</td>
-      <td><span class="nombre" data-ver="${esc(k)}">${esc(f.nombre || f.campana_id)}</span><div class="sub">#${esc(f.campana_id)} · ${esc(f.tipo || '')} · ${esc(f.operacion || '')}</div></td>
-      <td class="sub">${esc(f.familia)}</td><td class="num">${n0(f.registros)}</td><td class="num">${n1(f.agente_pct)} %</td>
-      <td>${barra(f.efectivos_x1000 || 0, max, n1(f.efectivos_x1000))}</td>
-      <td class="num">${n0(f.contactos)}</td><td class="num">${n0(f.recontactos)}</td><td class="num">${n0(f.nuevos)}</td>
-      <td class="num">${n0(f.acuerdos)}${f.valor_acuerdos ? `<div class="sub">${pesos(f.valor_acuerdos)}</div>` : ''}</td>
-      <td class="num">${f.recaudo ? pesos(f.recaudo) : '—'}</td><td class="num">${f.positivos ? n1(f.positivos_x1000) : '—'}</td>
-      <td class="num">${f.hablado_mediana != null ? n0(f.hablado_mediana) + ' s' : '—'}</td></tr>`;
-    }).join('') : `<tr><td colspan="${COLS.length}" class="sub">Sin campañas.</td></tr>`) + '</tbody>';
+      const esMalo = subiendo ? i < l.length - peorDesde : i >= peorDesde;
+      const puesto = esMalo ? 'bajo' : subiendo ? '' : i === 0 ? 'oro' : i < 3 ? 'top' : '';
+      const ef = tono(T.efectivos_x1000, f.efectivos_x1000);
+      return `<a href="#" class="cd-rfila ${esMalo ? 'mala' : !subiendo && i === 0 ? 'primera' : ''}" data-ver="${esc(k)}" aria-label="Ver el detalle de ${esc(f.nombre || f.campana_id)}">
+        <span class="cd-rk"><span class="cd-rank ${puesto}">${i + 1}</span></span>
+        <span class="cd-rnom"><b>${esc(f.nombre || f.campana_id)}</b>
+          <span class="cd-rmeta"><span class="cd-etq">${fecha(f.fecha)}</span><span class="cd-etq">${esc(f.tipo || '—')}</span><span class="cd-etq fam">${esc(f.familia || '')}</span>${operacion ? '' : `<span class="cd-etq">${esc(f.operacion || '')}</span>`}<span class="cd-rid">#${esc(f.campana_id)} · ${n0(f.registros)} registros</span></span></span>
+        <span class="cd-rnum cd-ref ${ef === 'malo' ? 'malo' : ''}"><b>${n1(f.efectivos_x1000)}</b><span class="pista"><span class="relleno ${ef === 'malo' ? 'mal' : ''}" style="width:${f.efectivos_x1000 > 0 ? Math.max(3, 100 * f.efectivos_x1000 / max) : 0}%"></span></span></span>
+        <span class="cd-rnum az ${malo(T.efectivos, f.efectivos)}"><b>${n0(f.efectivos)}</b><small>${[f.contactos ? n0(f.contactos) + ' del mes' : '', f.recontactos ? n0(f.recontactos) + ' recont.' : '', f.nuevos ? n0(f.nuevos) + ' nuevos' : ''].filter(Boolean).join(' · ') || '—'}</small></span>
+        <span class="cd-rnum vd">${f.acuerdos ? `<b>${n0(f.acuerdos)}</b><small>${pesos(f.valor_acuerdos)}</small>` : '<span class="nada">—</span>'}</span>
+        <span class="cd-rnum or">${f.recaudo ? `<b>${pesos(f.recaudo)}</b><small>${n0(f.clientes_recaudo)} pago(s)</small>` : '<span class="nada">—</span>'}</span>
+        <span class="cd-rnum ${malo(T.agente_pct, f.agente_pct)}"><b>${n1(f.agente_pct)} %</b><small>${n0(f.al_agente)} llamadas</small></span>
+        <span class="cd-rnum vio">${f.positivos ? `<b>${n1(f.positivos_x1000)}</b><small>por 1.000</small>` : '<span class="nada">—</span>'}</span>
+        <span class="cd-rnum"><b>${f.hablado_mediana != null ? n0(f.hablado_mediana) + ' s' : '—'}</b><small>mediana</small></span>
+        <span class="cd-rver" aria-hidden="true"><i class="fas fa-chevron-right"></i></span></a>`;
+    }).join('');
+    $id('tCamp').innerHTML = cab + (vis.length ? filasHtml : '<div class="cd-rvacio">Ninguna campaña con esos filtros.</div>');
+    $id('cdCampPie').textContent = `Mostrando ${n0(vis.length)} de ${n0(l.length)} campañas con estos filtros (de ${n0(filas().length)} en la pestaña).`;
+    const hayMas = (n && l.length > n) || verTodas;
+    $id('cdVerMas').style.display = hayMas ? '' : 'none';
+    $id('cdVerMas').textContent = verTodas ? `Ver solo las ${$id('cdMostrar').value} mejores` : `Ver las ${n0(l.length)}`;
+  }
+
+  // ─── Explorador de grupos ──────────────────────────────────────────────────────────────────
+  // El mismo en «¿Dónde está el contacto?» (las campañas filtradas) y en el detalle de una campaña:
+  // por cada valor de una característica, cuántos clientes había y qué pasó con ellos; clic en un
+  // valor = entrar en ese grupo (p. ej. saldo 5–10 M) y ver dentro las demás características. Lee
+  // la tabla de clientes (/api/ivr/destacadas/detalle).
+  const DIMS = [['saldo', 'Saldo capital'], ['edad', 'Edad'], ['edad_anio', 'Edad exacta'], ['entidad', 'Entidad principal'],
+                ['genero', 'Género'], ['localizado', 'Localizado al inicio del mes'], ['productos', 'Productos']];
+  const NOMBRE_DIM = Object.fromEntries(DIMS);
+  const RESULTADOS = [['titular', 'Titular'], ['tercero', 'Tercero'], ['no_contactado', 'No contactado'],
+                      ['sin_tipificar', 'Sin tipificar'], ['sin_llamada', 'No llegó al asesor']];
+  const EXP = {
+    main: { dim: 'saldo', cond: {}, datos: null, pedido: 0, t: null, caja: 'cdDonde',
+            params: () => paramsLista() },
+    camp: { dim: 'saldo', cond: {}, datos: null, pedido: 0, t: null, caja: 'cdSegCamp', fila: null,
+            params: () => { const f = EXP.camp.fila; return { desde: f.fecha, hasta: f.fecha, fecha: f.fecha, campana_id: f.campana_id, operacion_ref: f.operacion }; } },
+  };
+  function paramsLista() {
+    const x = filtrosLista();
+    const p = { desde: $id('cdDesde').value, hasta: $id('cdHasta').value };
+    if (operacion) p.operacion = operacion;
+    ['buscar', 'tipo', 'familia', 'fecha'].forEach((k) => { if (x[k]) p[k] = x[k]; });
+    if (x.minimo) p.minimo = x.minimo;
+    return p;
+  }
+  function paramsExp(E, extra) {
+    const p = { ...E.params() };
+    Object.entries(E.cond).forEach(([d, v]) => { p['cond_' + d] = v; });
+    return new URLSearchParams({ ...p, ...(extra || {}) });
+  }
+  function cargarExp(cual, espera) {
+    const E = EXP[cual];
+    clearTimeout(E.t);
+    E.t = setTimeout(async () => {
+      const yo = ++E.pedido;
+      const caja = $id(E.caja); if (!caja) return;
+      if (!E.datos) caja.innerHTML = '<div class="sub">Cargando…</div>'; else caja.style.opacity = '.55';
+      try {
+        const r = await fetch('/api/ivr/destacadas/detalle?' + paramsExp(E));
+        const j = await r.json();
+        if (!r.ok || !j.success) throw new Error(j.message || ('HTTP ' + r.status));
+        if (yo !== E.pedido) return;
+        E.datos = j; pintarExp(cual);
+      } catch (e) {
+        if (yo === E.pedido && $id(E.caja)) { $id(E.caja).innerHTML = `<div class="sub">No se pudo leer: ${esc(e.message)}</div>`; avisar('Detalle de clientes: ' + e.message, 'warning'); }
+      } finally { const c = $id(E.caja); if (c && yo === E.pedido) c.style.opacity = ''; }
+    }, espera ?? 0);
+  }
+  const indice = (v) => v == null ? '<span class="sub">—</span>' : `<span class="cd-indice ${v >= 1.2 ? 'alto' : v <= 0.8 ? 'bajo' : ''}">${n1(v)}×</span>`;
+  const pctDe = (v, n) => n ? n1(100 * v / n) + ' %' : '—';
+  function pintarExp(cual) {
+    const E = EXP[cual], caja = $id(E.caja); if (!caja || !E.datos) return;
+    const segs = E.datos.segmentos || {}, ref = E.datos.referencia || null;
+    // Con una edad exacta elegida el tramo de edad ya no dice nada (sería 100 % un solo valor).
+    const libres = DIMS.filter(([d]) => !(d in E.cond) && !(d === 'edad' && 'edad_anio' in E.cond));
+    if (!libres.some(([d]) => d === E.dim)) E.dim = libres.length ? libres[0][0] : E.dim;
+    const seg = segs[E.dim] || Object.values(segs)[0];
+    const migas = `<div class="cd-migas"><button class="cd-miga ${Object.keys(E.cond).length ? '' : 'activa'}" data-exp-quitar="${cual}" data-d="*">Todos los clientes</button>` +
+      Object.entries(E.cond).map(([d, v]) => `<span class="cd-sep">›</span><span class="cd-chip">${esc(NOMBRE_DIM[d] || d)}: <b>${esc(v)}</b>
+        <button data-exp-quitar="${cual}" data-d="${esc(d)}" aria-label="Quitar" title="Quitar">×</button></span>`).join('') + '</div>';
+    if (!seg || !seg.clientes) {
+      caja.innerHTML = migas + `<div class="sub">${Object.keys(E.cond).length ? 'Ningún cliente con eso.' : 'Sin clientes guardados en lo filtrado. Si son días guardados antes del 27/11, vuelve a guardarlos con «Guardar los días del rango».'}</div>`;
+      return;
+    }
+    const vals = seg.valores, tot = vals.reduce((a, x) => { RESULTADOS.forEach(([k]) => { a[k] = (a[k] || 0) + (x[k] || 0); }); a.asesor = (a.asesor || 0) + x.asesor; return a; }, {});
+    const refV = Object.fromEntries((((ref || {})[E.dim] || {}).valores || []).map((x) => [x.nombre, x]));
+    const MIN = seg.minimo || 30;
+    const max = Math.max(1, ...vals.filter((x) => x.clientes >= MIN).map((x) => x.titular_x1000));
+    // El que menos rinde (en rojo): entre los que tienen muestra, el de menor titular por 1.000.
+    const conMuestra = vals.filter((x) => x.clientes >= MIN && x.nombre !== 'Sin dato');
+    const peor = conMuestra.length >= 2 && seg.titular ? conMuestra.reduce((a, b) => (b.titular_x1000 < a.titular_x1000 || (b.titular_x1000 === a.titular_x1000 && b.clientes > a.clientes) ? b : a)) : null;
+    const tonoFila = (x) => x.nombre === 'Sin dato' ? '' : x.nombre === seg.mejor ? 'vio' : (x.indice != null && x.indice <= 0.8) || (peor && x.nombre === peor.nombre) ? 'mal' : x.indice != null && x.indice >= 1.2 ? 'ro' : '';
+    const cuadro = (l, v, s, tono) => `<div class="${tono || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+    const mejor = vals.find((x) => x.nombre === seg.mejor);
+    if (cual === 'main') {
+      const grupo = Object.entries(E.cond).map(([d, v]) => `${NOMBRE_DIM[d]} ${v}`).join(' · ');
+      CLAVE_SEG = mejor ? `<div class="cd-clave vio"><div class="t"><i class="fas fa-bullseye" aria-hidden="true"></i>${esc(NOMBRE_DIM[E.dim])} que rinde más${grupo ? ' en ' + esc(grupo) : ''}</div>
+        <div class="v">${esc(mejor.nombre)}</div><div class="s">${n1(mejor.titular_x1000)} contactos con el titular por cada 1.000 · ${n1(mejor.indice)}× el promedio · ${n0(mejor.clientes)} clientes</div>
+        <a href="#secDonde">Ver dónde está el contacto ›</a></div>` : '';
+      if (D) { const fs = filasLista(); pintarClaves(fs, famsDe(fs)); }
+    }
+    const masSale = vals.filter((x) => x.nombre !== 'Sin dato').reduce((a, b) => (!a || b.titular > a.titular ? b : a), null);
+    const enGrupo = Object.keys(E.cond).length ? 'de este grupo' : (cual === 'camp' ? 'de la campaña' : 'de lo filtrado');
+    caja.innerHTML = migas + `<div class="cd-resumen">
+        ${cuadro('Clientes ' + enGrupo, n0(seg.clientes), `${n0(tot.asesor)} llegaron al asesor (${pctDe(tot.asesor, seg.clientes)})${cual === 'main' && E.datos.campanas ? ` · en ${n0(E.datos.campanas)} campaña(s)` : ''}`)}
+        ${cuadro('Contacto con el titular', n0(seg.titular), `${n1(seg.titular_x1000)} por cada 1.000 clientes · ${n0(tot.tercero)} con tercero · ${n0(tot.no_contactado)} no contactados`, 'az')}
+        ${cuadro('Acuerdos', n0(seg.acuerdos), seg.titular ? `${pctDe(seg.acuerdos, seg.titular)} de los contactos con el titular` : '', 'ro')}
+        ${masSale && masSale.titular ? cuadro(`${esc(NOMBRE_DIM[E.dim])}: de dónde salen más`, esc(masSale.nombre), `${n1(masSale.pct_titulares)} % de los contactos · era el ${n1(masSale.pct_base)} % de los clientes`) : ''}
+        ${mejor ? cuadro(`${esc(NOMBRE_DIM[E.dim])}: qué rinde más`, esc(mejor.nombre), `${n1(mejor.titular_x1000)} por 1.000 · ${n1(mejor.indice)}× el promedio · ${n0(mejor.clientes)} clientes`, 'vio')
+          : seg.titular ? cuadro(`${esc(NOMBRE_DIM[E.dim])}: qué rinde más`, '—', `Ningún valor con ${n0(MIN)} clientes o más y contacto; mira la tabla o prueba otra característica`) : ''}
+        ${peor && peor.nombre !== seg.mejor ? cuadro(`${esc(NOMBRE_DIM[E.dim])}: qué rinde menos`, esc(peor.nombre), `${n1(peor.titular_x1000)} por 1.000 · ${peor.indice != null ? n1(peor.indice) + '× el promedio · ' : ''}${n0(peor.clientes)} clientes`, 'mal') : ''}
+      </div>
+      ${Object.keys(E.cond).length ? `<div class="cd-nota-grupo"><i class="fas fa-circle-info" aria-hidden="true"></i> Dentro de este grupo cada valor necesita ${n0(MIN)} clientes o más para competir por «rinde más».</div>` : ''}
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center;margin-bottom:8px">
+        <div class="cd-dims" style="margin:0">${libres.map(([d, t]) => `<button data-exp-dim="${cual}" data-d="${d}" class="${d === E.dim ? 'activo' : ''}">${t}</button>`).join('')}</div>
+        <div class="cd-bajar"><select class="cd-campo" id="cdBajar_${cual}" aria-label="Qué clientes descargar">
+          <option value="">Todos (${n0(seg.clientes)})</option>${RESULTADOS.map(([k, t]) => `<option value="${k}">Solo ${t.toLowerCase()} (${n0(tot[k] || 0)})</option>`).join('')}</select>
+          <button class="cd-boton claro" style="height:36px" data-exp-bajar="${cual}" title="Descarga en CSV los clientes ${enGrupo} para armar una base"><i class="fas fa-download" aria-hidden="true"></i> Descargar clientes</button></div>
+      </div>
+      <div class="tbl-wrap ${vals.length > 14 ? 'cd-scroll' : ''}"><table class="cd-tabla cd-exp cd-ordenable" id="tExp_${cual}"><thead><tr>
+        <th class="no-orden">${esc(NOMBRE_DIM[E.dim])}</th><th class="no-orden num">Clientes</th>${ref ? '<th class="no-orden num" title="De todos los clientes que la operación cargó ese día, qué parte era de este grupo">En la operación</th>' : ''}
+        ${RESULTADOS.map(([, t]) => `<th class="no-orden num">${t}</th>`).join('')}
+        <th class="no-orden">Titular por 1.000</th><th class="no-orden num">Índice</th><th class="no-orden num">Acuerdos</th><th class="no-orden sin-orden"></th></tr></thead><tbody>` +
+      vals.map((x) => `<tr class="${x.clientes < MIN ? 'pocos' : 'fila-' + tonoFila(x)}">
+        <td><button class="cd-entrar" data-exp-entrar="${cual}" data-v="${esc(x.nombre)}" title="Entrar en este grupo">${esc(x.nombre)} ›</button>
+          ${x.nombre === seg.mejor ? '<span class="cd-pill vio">rinde más</span>' : ''}${peor && x.nombre === peor.nombre && x.nombre !== seg.mejor ? '<span class="cd-pill mal">rinde menos</span>' : ''}${x.clientes < MIN ? ' <span class="sub">pocos</span>' : ''}</td>
+        <td class="num">${n0(x.clientes)}<div class="sub">${n1(x.pct_base)} %</div></td>
+        ${ref ? `<td class="num">${refV[x.nombre] ? n1(refV[x.nombre].pct_base) + ' %' : '—'}<div class="sub">${refV[x.nombre] ? n1(refV[x.nombre].titular_x1000) + ' por 1.000' : ''}</div></td>` : ''}
+        ${RESULTADOS.map(([k]) => `<td class="num ${k === 'titular' && x[k] ? 'titular' : ''}">${x[k] ? n0(x[k]) : '<span class="sub">0</span>'}<div class="sub">${x[k] ? pctDe(x[k], x.clientes) : ''}</div></td>`).join('')}
+        <td>${barra(Math.min(x.titular_x1000, max), max, n1(x.titular_x1000), x.clientes >= MIN ? tonoFila(x) : 'gris')}</td><td class="num">${indice(x.indice)}</td>
+        <td class="num ${x.acuerdos ? 'acu' : ''}">${x.acuerdos ? n0(x.acuerdos) : '<span class="sub">—</span>'}</td>
+        <td>${cual === 'main' ? `<button class="btn btn-sm btn-link p-0" data-exp-campanas="${cual}" data-v="${esc(x.nombre)}">campañas</button>` : ''}</td></tr>`).join('') + '</tbody></table></div>';
+    ordenarTodas();
+  }
+  // Al entrar en un valor se pasa a la característica que sigue en el orden de DIMS (edad → edad exacta →
+  // entidad → …), dando la vuelta al final; antes se volvía a la primera libre (saldo) y el recorrido no
+  // era consecutivo (bcrodriguez 28/11/2026: «entro a la edad que rinde más y me manda al saldo, no a
+  // la edad exacta»).
+  function siguienteDim(E, actual) {
+    const libre = (d) => !(d in E.cond) && !(d === 'edad' && 'edad_anio' in E.cond);
+    const i = DIMS.findIndex(([d]) => d === actual);
+    for (let k = 1; k <= DIMS.length; k++) { const d = DIMS[(i + k) % DIMS.length][0]; if (libre(d)) return d; }
+    return actual;
+  }
+  // En qué campañas estaban los clientes de un valor (con lo ya elegido).
+  async function verCampanasGrupo(valor) {
+    const E = EXP.main, cond = { ...E.cond, [E.dim]: valor };
+    $id('cdModalTitulo').textContent = Object.entries(cond).map(([d, v]) => `${NOMBRE_DIM[d]}: ${v}`).join(' · ') + ' · en qué campañas';
+    $id('cdModalCuerpo').innerHTML = '<div class="sub">Cargando…</div>';
+    $('#cdModal').modal('show');
+    try {
+      const p = new URLSearchParams({ ...E.params(), ...Object.fromEntries(Object.entries(cond).map(([d, v]) => ['cond_' + d, v])), por_campana: 1 });
+      const r = await fetch('/api/ivr/destacadas/detalle?' + p);
+      const j = await r.json();
+      if (!r.ok || !j.success) throw new Error(j.message || ('HTTP ' + r.status));
+      const l = j.campanas;
+      const max = Math.max(1, ...l.filter((x) => x.clientes >= 30).map((x) => x.titular_x1000));
+      $id('cdModalCuerpo').innerHTML = !l.length ? '<div class="sub">Ninguna campaña.</div>' :
+        `<div class="ayuda">De la campaña que más contactos con el titular sacó de este grupo a la que menos. Clic en el nombre para ver la campaña.</div>
+        <div class="tbl-wrap cd-scroll"><table class="cd-tabla cd-ordenable" id="tGrupo"><thead><tr><th class="no-orden">Campaña</th><th class="no-orden num">Clientes</th><th class="no-orden num">Al asesor</th>
+        <th class="no-orden num">Titular</th><th class="no-orden num">Tercero</th><th class="no-orden">Titular por 1.000</th><th class="no-orden num">Acuerdos</th></tr></thead><tbody>` +
+        l.map((x) => `<tr class="${x.clientes < 30 ? 'pocos' : ''}"><td><span class="nombre" data-ver="${esc(x.campana_id)}|${esc(x.fecha)}">${esc(x.nombre || x.campana_id)}</span>
+          <div class="sub">${fecha(x.fecha)} · #${esc(x.campana_id)} · ${esc(x.tipo || '')} · ${esc(x.familia || '')}</div></td>
+          <td class="num">${n0(x.clientes)}</td><td class="num">${n0(x.asesor)}</td><td class="num titular">${n0(x.titular)}</td><td class="num">${n0(x.tercero)}</td>
+          <td>${barra(Math.min(x.titular_x1000, max), max, n1(x.titular_x1000))}</td><td class="num ${x.acuerdos ? 'acu' : ''}">${x.acuerdos ? n0(x.acuerdos) : '<span class="sub">—</span>'}</td></tr>`).join('') + '</tbody></table></div>';
+      ordenarTodas();
+    } catch (e) { $id('cdModalCuerpo').innerHTML = `<div class="sub">No se pudo leer: ${esc(e.message)}</div>`; avisar('Campañas del grupo: ' + e.message, 'warning'); }
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-exp-dim],[data-exp-entrar],[data-exp-quitar],[data-exp-campanas],[data-exp-bajar]');
+    if (!b) return;
+    if (b.dataset.expDim) { const E = EXP[b.dataset.expDim]; E.dim = b.dataset.d; pintarExp(b.dataset.expDim); return; }
+    if (b.dataset.expEntrar) {
+      const c = b.dataset.expEntrar, E = EXP[c], actual = E.dim;
+      E.cond = { ...E.cond, [actual]: b.dataset.v };
+      E.dim = siguienteDim(E, actual);
+      cargarExp(c); return;
+    }
+    if (b.dataset.expQuitar) {
+      const c = b.dataset.expQuitar, E = EXP[c];
+      if (b.dataset.d === '*') E.cond = {}; else { const x = { ...E.cond }; delete x[b.dataset.d]; E.cond = x; }
+      cargarExp(c); return;
+    }
+    if (b.dataset.expCampanas) { verCampanasGrupo(b.dataset.v); return; }
+    if (b.dataset.expBajar) {
+      const c = b.dataset.expBajar, r = ($id('cdBajar_' + c) || {}).value || '';
+      descargar('/api/ivr/destacadas/clientes.csv?' + paramsExp(EXP[c], r ? { resultado: r } : {}), b);
+    }
+  });
+
+  async function descargar(url, boton) {
+    const texto = boton.innerHTML;
+    boton.disabled = true; boton.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Preparando…';
+    try {
+      const r = await fetch(url);
+      if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).message || m; } catch (e) { /* no era JSON */ } throw new Error(m); }
+      const blob = await r.blob();
+      const nombre = ((r.headers.get('Content-Disposition') || '').match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i) || [])[1] || 'clientes.csv';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = decodeURIComponent(nombre);
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e) { avisar('No se pudo descargar: ' + e.message, 'error'); }
+    finally { boton.disabled = false; boton.innerHTML = texto; }
   }
 
   function buscarFila(k) { const [id, d] = k.split('|'); return D.campanas.find((f) => String(f.campana_id) === id && f.fecha === d); }
 
-  // Características de una campaña frente al total de su operación ese día.
-  function bloqueReparto(titulo, lista, ref) {
-    if (!lista || !lista.length) return '';
-    const max = Math.max(1, ...lista.map((x) => x.pct), ...(ref || []).map((x) => x.pct));
-    const r = Object.fromEntries((ref || []).map((x) => [x.nombre, x.pct]));
-    return `<div class="cd-bloque"><h4>${titulo}</h4><div class="cd-filas-barra">${lista.map((x) =>
-      `<span class="et">${esc(x.nombre)}</span><div>${barra(x.pct, max, n1(x.pct) + ' %')}${ref ? `<div class="sub">operación: ${n1(r[x.nombre] ?? 0)} %</div>` : ''}</div>`).join('')}</div></div>`;
-  }
   function detalle(f) {
     const op = (D.promedio_operacion || {})[f.fecha + '|' + f.operacion] || null;
     const c = f.caracteristicas || {}, co = op ? op.caracteristicas : null;
     const tip = f.tipificacion || {}, ntip = Object.values(tip).reduce((a, b) => a + b, 0);
-    const dato = (t, v, s) => `<div class="cd-kpi" style="border:1px solid var(--border)"><div class="l">${t}</div><div class="v" style="font-size:1.3rem">${v}</div><div class="s">${s || ''}</div></div>`;
-    return `<div class="cd-kpis">${dato('Registros', n0(f.registros), `${n0(f.marcados)} marcados · ${n0(f.al_agente)} al asesor (${n1(f.agente_pct)} %)`)}
-      ${dato('Contacto efectivo', n0(f.efectivos), `${n1(f.efectivos_x1000)} por 1.000${op ? ` · operación ${n1(op.efectivos_x1000)}` : ''}`)}
-      ${dato('Acuerdos', n0(f.acuerdos), pesos(f.valor_acuerdos))}${dato('Recaudo', pesos(f.recaudo), `${n0(f.clientes_recaudo)} clientes`)}
-      ${f.positivos ? dato('Positivos IVR', n0(f.positivos), `${n0(f.escucho)} escuchó · ${n0(f.interactuo)} interactuó`) : ''}</div>
+    const dato = (t, v, s, tono) => `<div class="cd-dato ${tono || ''}"><div class="l">${t}</div><div class="v">${v}</div><div class="s">${s || ''}</div></div>`;
+    return `<div class="cd-datos">${dato('Registros', n0(f.registros), `${n0(f.marcados)} marcados · ${n0(f.al_agente)} al asesor (${n1(f.agente_pct)} %)`)}
+      ${dato('Contacto efectivo', n0(f.efectivos), `${n1(f.efectivos_x1000)} por 1.000${op ? ` · operación ${n1(op.efectivos_x1000)}` : ''}`, 'az')}
+      ${dato('Acuerdos', n0(f.acuerdos), pesos(f.valor_acuerdos), 'ro')}${dato('Recaudo', pesos(f.recaudo), `${n0(f.clientes_recaudo)} clientes`, 'or')}
+      ${f.positivos ? dato('Positivos IVR', n0(f.positivos), `${n0(f.escucho)} escuchó · ${n0(f.interactuo)} interactuó`, 'vio') : ''}</div>
       <div class="cd-grid2">
-        <div class="cd-bloque"><h4>Tiempo hablado (llamadas al asesor)</h4>${(f.hablado || []).some((h) => h.llamadas) ? filasHablado(f.hablado) : '<div class="sub">Sin llamadas al asesor.</div>'}
+        <div class="cd-bloque"><h4><span class="ico" aria-hidden="true"><i class="fas fa-headset"></i></span>Tiempo hablado</h4>${(f.hablado || []).some((h) => h.llamadas) ? filasHablado(f.hablado) : '<div class="sub">Sin llamadas al asesor.</div>'}
           ${ntip ? `<div class="sub" style="margin-top:8px">Tipificación: ${n0(tip.titular)} titular · ${n0(tip.tercero)} tercero · ${n0(tip.no_contactado)} no contactado · ${n0(tip.sin_tipificar)} sin tipificar</div>` : ''}</div>
-        <div class="cd-bloque"><h4>A quién se le marcó</h4><div class="cd-filas-barra">
+        <div class="cd-bloque"><h4><span class="ico gr" aria-hidden="true"><i class="fas fa-id-card"></i></span>A quién se le marcó</h4><div class="cd-filas-barra">
           <span class="et">Clientes</span><span>${n0(c.n)}</span>
           <span class="et">Saldo promedio</span><span>${pesos(c.saldo_promedio)}${co ? ` <span class="sub">(operación ${pesos(co.saldo_promedio)})</span>` : ''}</span>
           <span class="et">Saldo mediana</span><span>${pesos(c.saldo_mediana)}</span>
           <span class="et">Edad promedio</span><span>${n1(c.edad_promedio)}${co ? ` <span class="sub">(operación ${n1(co.edad_promedio)})</span>` : ''}</span>
           <span class="et">Productos</span><span>${n1(c.productos_promedio)} por cliente</span></div></div>
-        ${bloqueReparto('Saldo capital', c.saldo_pct, co && co.saldo_pct)}${bloqueReparto('Entidad principal', c.entidad_pct, co && co.entidad_pct)}
-        ${bloqueReparto('Edad', c.edad_pct, co && co.edad_pct)}${bloqueReparto('Género', c.genero_pct, co && co.genero_pct)}
-        ${bloqueReparto('Localizado histórico', c.localizado_pct, co && co.localizado_pct)}
-      </div><div class="sub" style="margin-top:12px">«Operación» = todas las campañas de ${esc(f.operacion)} del ${fecha(f.fecha)}. Las características se leen del intradía del día en que se guardó.</div>`;
+      </div>
+      <div class="cd-bloque" style="margin-top:18px"><h4><span class="ico vio" aria-hidden="true"><i class="fas fa-users"></i></span>Quiénes eran y qué pasó con ellos</h4>
+        <div class="ayuda">«Clientes» = cuántos de esta campaña tienen cada valor (y qué parte son). «En la operación» = lo mismo en todas las campañas de ${esc(f.operacion)} del ${fecha(f.fecha)} (para ver si esta campaña se cargó con más o menos de ese grupo que el resto), con su titular por 1.000. Clic en un valor para entrar en ese grupo y ver dentro las demás características; «Descargar clientes» baja los del grupo para armar una base.</div>
+        <div id="cdSegCamp"><div class="sub">Cargando…</div></div></div>
+      <div class="sub" style="margin-top:12px">«Operación» = todas las campañas de ${esc(f.operacion)} del ${fecha(f.fecha)}. Las características se leen del intradía del día en que se guardó; el localizado es cómo estaba el cliente al empezar el mes.</div>`;
   }
   function verDetalle(k) {
     const f = buscarFila(k); if (!f) return;
     $id('cdModalTitulo').textContent = `${f.nombre || f.campana_id} · #${f.campana_id} · ${fecha(f.fecha)} · ${f.familia}`;
+    Object.assign(EXP.camp, { fila: f, cond: {}, datos: null, dim: EXP.main.dim });
     $id('cdModalCuerpo').innerHTML = detalle(f);
     $('#cdModal').modal('show');
+    cargarExp('camp');
   }
-
-  // Comparar 2 a 4 campañas lado a lado; la mejor cifra de cada fila queda resaltada.
-  function pintarSeleccion() {
-    $id('cdComparar').classList.toggle('visible', seleccion.size > 0);
-    $id('cdCmpTexto').textContent = `${seleccion.size} campaña(s) marcadas` + (seleccion.size < 2 ? ' · marca al menos 2' : seleccion.size > 4 ? ' · máximo 4' : '');
-    $id('cdCmpVer').disabled = seleccion.size < 2 || seleccion.size > 4;
-  }
-  function comparar() {
-    const l = [...seleccion].map(buscarFila).filter(Boolean);
-    const filasCmp = [
-      ['Día', (f) => fecha(f.fecha)], ['Estrategia', (f) => esc(f.familia)], ['Operación', (f) => esc(f.operacion)],
-      ['Registros', (f) => n0(f.registros), (f) => f.registros], ['% al asesor', (f) => n1(f.agente_pct) + ' %', (f) => f.agente_pct],
-      ['Efectivos por 1.000', (f) => n1(f.efectivos_x1000), (f) => f.efectivos_x1000], ['Contacto del mes', (f) => n0(f.contactos), (f) => f.contactos],
-      ['Recontactos', (f) => n0(f.recontactos), (f) => f.recontactos], ['Nuevos localizados', (f) => n0(f.nuevos), (f) => f.nuevos],
-      ['Acuerdos', (f) => `${n0(f.acuerdos)} · ${pesos(f.valor_acuerdos)}`, (f) => f.acuerdos], ['Recaudo', (f) => pesos(f.recaudo), (f) => f.recaudo],
-      ['Positivos por 1.000', (f) => f.positivos ? n1(f.positivos_x1000) : '—', (f) => f.positivos_x1000],
-      ['Hablado (mediana)', (f) => f.hablado_mediana != null ? n0(f.hablado_mediana) + ' s' : '—', (f) => f.hablado_mediana],
-      ['% llamadas al asesor con el titular', (f) => { const t = f.tipificacion || {}, n = Object.values(t).reduce((a, b) => a + b, 0); return n ? n1(100 * t.titular / n) + ' %' : '—'; },
-        (f) => { const t = f.tipificacion || {}, n = Object.values(t).reduce((a, b) => a + b, 0); return n ? t.titular / n : null; }],
-      ['Saldo promedio', (f) => pesos((f.caracteristicas || {}).saldo_promedio)], ['Edad promedio', (f) => n1((f.caracteristicas || {}).edad_promedio)],
-      ['Entidad principal', (f) => { const e = ((f.caracteristicas || {}).entidad_pct || [])[0]; return e ? `${esc(e.nombre)} (${n1(e.pct)} %)` : '—'; }],
-      ['Género', (f) => ((f.caracteristicas || {}).genero_pct || []).map((g) => `${esc(g.nombre)} ${n1(g.pct)} %`).join(' · ') || '—'],
-      ['Localizado histórico', (f) => ((f.caracteristicas || {}).localizado_pct || []).slice(0, 2).map((g) => `${esc(g.nombre)} ${n1(g.pct)} %`).join(' · ') || '—'],
-    ];
-    const cuerpo = filasCmp.map(([t, v, num]) => {
-      const vals = num ? l.map((f) => num(f) ?? -Infinity) : [];
-      const top = num ? Math.max(...vals) : null;
-      return `<tr><th class="no-orden" style="text-transform:none;letter-spacing:0">${t}</th>${l.map((f, i) =>
-        `<td class="${num && top > 0 && vals[i] === top && vals.filter((x) => x === top).length < l.length ? 'gana' : ''}">${v(f)}</td>`).join('')}</tr>`;
-    }).join('');
-    $id('cdModalTitulo').textContent = `Comparar ${l.length} campañas`;
-    $id('cdModalCuerpo').innerHTML = `<div class="tbl-wrap"><table class="cd-tabla cd-cmp"><thead><tr><th class="no-orden"></th>${l.map((f) =>
-      `<th class="no-orden" style="text-transform:none">${esc(f.nombre || f.campana_id)}<div class="sub">#${esc(f.campana_id)}</div></th>`).join('')}</tr></thead><tbody>${cuerpo}</tbody></table></div>
-      <div class="cd-grid2" style="margin-top:16px">${l.map((f) => `<div class="cd-bloque"><h4>${esc(f.nombre || f.campana_id)} · tiempo hablado</h4>${(f.hablado || []).some((h) => h.llamadas) ? filasHablado(f.hablado) : '<div class="sub">Sin llamadas al asesor.</div>'}</div>`).join('')}</div>`;
-    $('#cdModal').modal('show');
-  }
-
   // Guardar días (Admin): corre en el servidor en segundo plano; aquí solo se sigue el avance.
   function mostrarEstado(e) {
     if (!e) return;
@@ -412,21 +1055,22 @@
   $id('cdDesde').addEventListener('change', cargar);
   $id('cdHasta').addEventListener('change', cargar);
   $id('cdKpi').addEventListener('change', () => { orden = { col: $id('cdKpi').value, dir: -1 }; if (D) pintar(); });
-  $id('cdBuscar').addEventListener('input', () => D && pintar());
+  $id('cdBuscar').addEventListener('input', () => D && pintarLista());
+  ['cdTipo', 'cdFamilia', 'cdDia', 'cdMinimo', 'cdMostrar'].forEach((k) => $id(k).addEventListener('change', () => { verTodas = false; if (D) pintarLista(); }));
+  $id('cdLimpiar').addEventListener('click', () => {
+    ['cdBuscar', 'cdTipo', 'cdFamilia', 'cdDia'].forEach((k) => { $id(k).value = ''; });
+    $id('cdMinimo').value = '200'; $id('cdMostrar').value = '10'; verTodas = false; marcarFiltros(); if (D) pintarLista();
+  });
+  $id('cdVerMas').addEventListener('click', () => { verTodas = !verTodas; pintarCampanas(filasLista()); });
+
   $id('cdOps').addEventListener('click', (e) => { const b = e.target.closest('button[data-op]'); if (!b) return; operacion = b.dataset.op; cargarUrlOp(); pintar(); });
   function cargarUrlOp() { const p = new URLSearchParams(location.search); if (operacion) p.set('operacion', operacion); else p.delete('operacion'); history.replaceState(null, '', '?' + p); }
   document.addEventListener('click', (e) => {
-    const v = e.target.closest('[data-ver]'); if (v) { verDetalle(v.dataset.ver); return; }
-    const th = e.target.closest('#tCamp th[data-col]');
-    if (th && !th.classList.contains('no-orden')) { const k = th.dataset.col; orden = { col: k, dir: orden.col === k ? -orden.dir : (['nombre', 'familia'].includes(k) ? 1 : -1) }; pintar(); }
+    const v = e.target.closest('[data-ver]'); if (v) { e.preventDefault(); verDetalle(v.dataset.ver); return; }
+    const bo = e.target.closest('#tCamp [data-orden]');
+    if (bo) { const k = bo.dataset.orden; orden = { col: k, dir: orden.col === k ? -orden.dir : (k === 'nombre' ? 1 : -1) }; pintarCampanas(filasLista()); }
   });
-  document.addEventListener('change', (e) => {
-    const s = e.target.closest('[data-sel]'); if (!s) return;
-    if (s.checked) seleccion.add(s.dataset.sel); else seleccion.delete(s.dataset.sel);
-    pintarSeleccion();
-  });
-  $id('cdCmpLimpiar').addEventListener('click', () => { seleccion.clear(); pintar(); });
-  $id('cdCmpVer').addEventListener('click', comparar);
+  marcarFiltros();
   cargar();
 })();
 </script>
