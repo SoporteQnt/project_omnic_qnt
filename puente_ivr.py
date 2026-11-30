@@ -18,6 +18,14 @@ Reglas:
   - La campaña destino amanece pausada: después de enviarle registros, si está «Pausada» se
     reanuda con el enlace de EstaQ (estado_destino; bcrodriguez 23/11/2026).
 
+Fuente «consulta generadora» (jtortiz 30/11/2026: «que desde la misma consulta me traiga a las
+personas que no se han marcado y se agreguen a la campaña… que vaya agregando los nuevos datos de
+los terceros»): en vez de campañas IVR de origen, cada vuelta corre una consulta de BigQuery
+(normalmente la misma con la que se cargó la campaña destino) con los filtros de Enviar (tutelas,
+lista negra, teléfonos inválidos, duplicados) y agrega solo a quien todavía no está en la campaña
+destino: ni en su «Ver Teléfonos» de EstaQ, ni en el cargue de Omnic, ni enviado antes por el puente.
+BigQuery cobra por corrida, por eso esta fuente va cada 5 minutos o más.
+
 Sin Flask, base de datos ni red: el job (puente_ivr_web.py) le pasa los registros ya leídos.
 """
 import hashlib
@@ -30,12 +38,31 @@ from datetime import date, datetime, time
 RESULTADOS_DEFECTO = ["Efectiva Audio 1", "Cola Opcion (Marco 1)"]
 # Lo que se puede marcar en la pantalla (positivos IVR de dashboard_marcador).
 RESULTADOS_OPCIONES = ["Efectiva Audio 1", "Cola Opcion (Marco 1)", "Envia WhatsApp", "Ingreso Cola",
-                       "Predictivo - Contesto Agente"]
+                       "Predictivo - Contesto Agente", "Contestada sin Procesar"]
+# "Contestada sin Procesar" contestó pero no marcó nada: solo es positivo en audio mudo (el audio
+# no pide marcar), por eso no va por defecto.
 CADA_MINUTOS_OPCIONES = (2, 3, 4, 5, 10, 15)
 CADA_MINUTOS_DEFECTO = 3
 MAX_POR_VUELTA_DEFECTO = 500
 LOTE_API = 50          # registros por llamada a Solati_MarcadorAdd
 SENUELO = "SENUELO"
+
+FUENTE_IVR = "ivr"            # positivos de campañas IVR de origen (EstaQ)
+FUENTE_CONSULTA = "consulta"  # lo que trae una consulta de BigQuery y no está en la destino
+FUENTES = (FUENTE_IVR, FUENTE_CONSULTA)
+# Cada corrida de la consulta se cobra en BigQuery (la de terceros lee ~1 GB): no cada 2-3 min.
+CADA_MINUTOS_CONSULTA_OPCIONES = (5, 10, 15, 20, 30, 60)
+CADA_MINUTOS_CONSULTA_DEFECTO = 10
+ESTADO_CONSULTA = "consulta"   # «estado» que queda en PuenteIvrEnviado para esta fuente
+COLUMNAS_NOMBRE = ("Nombre del Cliente", "NombreCliente", "Nombre_Cliente", "Nombre", "Name")
+
+
+def fuente_de(valor) -> str:
+    return FUENTE_CONSULTA if str(valor or "").strip().lower() == FUENTE_CONSULTA else FUENTE_IVR
+
+
+def cada_opciones(fuente) -> tuple:
+    return CADA_MINUTOS_CONSULTA_OPCIONES if fuente_de(fuente) == FUENTE_CONSULTA else CADA_MINUTOS_OPCIONES
 
 
 def normalizar(texto) -> str:
@@ -97,6 +124,56 @@ def positivos_de_registros(registros, resultados, campana_id="") -> list:
                        "nombre": _campo(r, "NombreCliente", "Nombre Cliente", "Nombre"),
                        "estado": estado, "campana": str(campana_id), "clave": clave})
     return salida
+
+
+def en_destino(registros_estaq, cargados=()) -> dict:
+    """
+    Quiénes ya están en la campaña destino: {"contactos": set, "telefonos": set} con los registros de
+    su «Ver Teléfonos» (EstaqClient.registros_campana) más lo que Omnic le cargó
+    (cargados = [(contacto_id, telefono)] de IvrCargueRegistro).
+    """
+    contactos, telefonos = set(), set()
+    for r in registros_estaq or []:
+        c = _campo(r, "Info 1", "Info1")
+        if c and c.upper() != SENUELO:
+            contactos.add(c)
+        t = tel10(_campo(r, "Teléfono", "Telefono", "Teléfono 1", "Telefono1"))
+        if t:
+            telefonos.add(t)
+    for c, t in cargados or []:
+        if str(c or "").strip():
+            contactos.add(str(c).strip())
+        if tel10(t):
+            telefonos.add(tel10(t))
+    return {"contactos": contactos, "telefonos": telefonos}
+
+
+def nuevos_de_consulta(registros, telefono_col, destino) -> tuple:
+    """
+    Filas de la consulta (ya filtradas por ivr_validacion.filtrar_registros_ivr: tutelas, lista negra,
+    inválidos, duplicados) que todavía no están en la campaña destino (en_destino), por Contacto__c
+    o por teléfono. Devuelve ([{contacto, telefono, nombre, estado, campana, clave}], cuántos ya estaban).
+    """
+    contactos = (destino or {}).get("contactos") or set()
+    telefonos = (destino or {}).get("telefonos") or set()
+    salida, vistos, ya = [], set(), 0
+    for r in registros or []:
+        telefono = tel10(r.get(telefono_col))
+        if not telefono:
+            continue
+        contacto = _campo(r, "Contacto__c")
+        if contacto.upper() == SENUELO:
+            continue
+        if (contacto and contacto in contactos) or telefono in telefonos:
+            ya += 1
+            continue
+        clave = clave_cliente(contacto, telefono)
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        salida.append({"contacto": contacto, "telefono": telefono, "nombre": _campo(r, *COLUMNAS_NOMBRE),
+                       "estado": ESTADO_CONSULTA, "campana": ESTADO_CONSULTA, "clave": clave})
+    return salida, ya
 
 
 def quitar_enviados(positivos, enviados) -> tuple:
@@ -202,22 +279,26 @@ def respuesta_ok(status: int, texto: str) -> bool:
 def validar_puente(datos: dict) -> list:
     """Lista de problemas del formulario (vacía = bien)."""
     faltan = []
+    fuente = fuente_de(datos.get("fuente"))
     if not str(datos.get("nombre") or "").strip():
         faltan.append("el nombre del puente")
     if not ids_de_texto(datos.get("campana_destino")):
         faltan.append("la campaña destino (ID de EstaQ)")
-    if not ids_de_texto(datos.get("origen_ids")) and not str(datos.get("origen_nombre") or "").strip():
+    if fuente == FUENTE_CONSULTA:
+        if not str(datos.get("consulta_sql") or "").strip():
+            faltan.append("la consulta generadora")
+    elif not ids_de_texto(datos.get("origen_ids")) and not str(datos.get("origen_nombre") or "").strip():
         faltan.append("las campañas de origen (IDs o texto del nombre)")
     try:
         cada = int(datos.get("cada_minutos") or 0)
     except (TypeError, ValueError):
         cada = 0
-    if cada not in CADA_MINUTOS_OPCIONES:
-        faltan.append(f"cada cuántos minutos ({', '.join(map(str, CADA_MINUTOS_OPCIONES))})")
-    if not [r for r in (datos.get("resultados") or []) if str(r).strip()]:
+    if cada not in cada_opciones(fuente):
+        faltan.append(f"cada cuántos minutos ({', '.join(map(str, cada_opciones(fuente)))})")
+    if fuente == FUENTE_IVR and not [r for r in (datos.get("resultados") or []) if str(r).strip()]:
         faltan.append("al menos un resultado que cuente como positivo")
     destino = (ids_de_texto(datos.get("campana_destino")) or [""])[0]
-    if destino and destino in ids_de_texto(datos.get("origen_ids")):
+    if fuente == FUENTE_IVR and destino and destino in ids_de_texto(datos.get("origen_ids")):
         faltan.append("una campaña destino distinta de las de origen")
     for campo, etiqueta in (("hora_inicio", "hora de inicio"), ("hora_fin", "hora de fin")):
         if str(datos.get(campo) or "").strip() and not leer_hora(datos.get(campo)):
@@ -232,4 +313,11 @@ def _n(x) -> str:
 def resumen_vuelta(origenes: int, leidos: int, positivos: int, ya: int, enviados: int, errores: int) -> str:
     texto = (f"{origenes} campaña(s), {_n(leidos)} registros leídos, {_n(positivos)} positivos, "
              f"{_n(ya)} ya enviados hoy, {_n(enviados)} enviados")
+    return texto + (f", {_n(errores)} con error" if errores else "")
+
+
+def resumen_vuelta_consulta(filas: int, validos: int, en_campana: int, ya: int, enviados: int,
+                            errores: int) -> str:
+    texto = (f"consulta: {_n(filas)} filas, {_n(validos)} marcables, {_n(en_campana)} ya en la campaña, "
+             f"{_n(ya)} ya enviados hoy, {_n(enviados)} nuevos enviados")
     return texto + (f", {_n(errores)} con error" if errores else "")

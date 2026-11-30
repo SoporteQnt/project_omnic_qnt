@@ -169,6 +169,23 @@ def _ensure_programacion_ivr_columns():
     db.session.commit()
 
 
+def _ensure_puente_ivr_columns():
+    """Agrega columnas nuevas a puentes_ivr (Puente en vivo) si la tabla ya existía."""
+    inspector = inspect(db.engine)
+    if "puentes_ivr" not in inspector.get_table_names():
+        return
+
+    existing = {col["name"] for col in inspector.get_columns("puentes_ivr")}
+    migrations = {
+        "fuente": "ALTER TABLE puentes_ivr ADD COLUMN fuente VARCHAR(20) NOT NULL DEFAULT 'ivr'",
+        "consulta_sql": "ALTER TABLE puentes_ivr ADD COLUMN consulta_sql TEXT",
+    }
+    for column, ddl in migrations.items():
+        if column not in existing:
+            db.session.execute(text(ddl))
+    db.session.commit()
+
+
 def _ensure_programacion_sms_columns():
     """Agrega columnas nuevas a programaciones_sms si la tabla ya existía."""
     inspector = inspect(db.engine)
@@ -238,6 +255,7 @@ def init_db(app):
         _ensure_ivr_cargue_columns()
         _ensure_programacion_sms_columns()
         _ensure_programacion_ivr_columns()
+        _ensure_puente_ivr_columns()
         _ensure_usuarios_columns()
         _quitar_columnas_retiradas()
         _avisar_columnas_faltantes()
@@ -787,6 +805,10 @@ class PuenteIvr(db.Model):
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     nombre = db.Column(db.String(120), nullable=False)
+    # 'ivr' = positivos de campañas IVR de origen (EstaQ); 'consulta' = lo que trae consulta_sql
+    # (BigQuery) y aún no está en la campaña destino (jtortiz 30/11/2026).
+    fuente = db.Column(db.String(20), nullable=False, default='ivr')
+    consulta_sql = db.Column(db.Text, nullable=True)
     origen_ids = db.Column(db.String(500), nullable=True)      # IDs EstaQ separados por coma
     origen_nombre = db.Column(db.String(120), nullable=True)   # o: campañas de hoy cuyo nombre lo contiene
     campana_destino = db.Column(db.String(20), nullable=False)
