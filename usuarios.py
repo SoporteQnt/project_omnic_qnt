@@ -68,6 +68,7 @@ BLOQUEADAS_LECTORES = (
     "/config-email", "/email/plantillas", "/plantillas",
     "/ivr/campanas",
     "/ivr/campanas-estaq", "/api/ivr/estaq",  # líneas, pausar y borrar campañas de EstaQ
+    "/ivr/censo", "/api/ivr/censo",  # censo de Mantenimiento: lee EstaQ (una sola sesión), como En vivo
     "/ivr/puente", "/api/ivr/puente",  # puente en vivo: manda positivos del IVR a otra campaña
     "/agente-marcador", "/api/agente-marcador",  # agente del marcador: carga y mueve líneas solo
     "/transcripcion", "/api/transcripcion",  # lanzar la transcripción de llamadas (entra a EstaQ)
@@ -108,7 +109,8 @@ DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboard
              "/api/ivr/tipificacion/clientes.xlsx",   # clientes de una tipificación (con teléfonos)
              "/api/ivr/tipificacion/completo.xlsx",   # todas las tipificaciones (sin teléfonos)
              "/api/ivr/destacadas/clientes.csv",      # clientes de un grupo de Destacadas (sin teléfonos)
-             "/api/contacto/retencion/clientes.xlsx"}  # clientes de una celda de Retención del contacto (sin teléfonos)
+             "/api/contacto/retencion/clientes.xlsx",  # clientes de una celda de Retención del contacto (sin teléfonos)
+             "/api/recaudo-esperado/descargar"}  # cuotas de Recaudo esperado (sin teléfonos)
 PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/", "/api/licuadora/descargar/",
                       "/api/ivr/estaq/campanas/")  # positivos de una campaña EstaQ (sus POST ya se guardan)
 

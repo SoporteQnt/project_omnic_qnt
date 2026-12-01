@@ -41,6 +41,25 @@
     border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger-fg); font-weight: var(--fw-semibold); }
   .eq .alerta.warn { border-color: var(--warning-border); background: var(--warning-bg); color: var(--warning-fg); }
   .eq .alerta i { font-size: 18px; }
+  /* Predictivos mal configurados (revision_predictivos.py): vueltas, remarcado o estados distintos de lo acordado */
+  .eq .alerta-pred { display: grid; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md);
+    border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger-fg); }
+  .eq .alerta-pred[hidden] { display: none; }
+  .eq .alerta-pred .tit { display: flex; gap: var(--sp-2); align-items: center; font-weight: 800; font-size: var(--fs-md); }
+  .eq .alerta-pred .tit i { font-size: 18px; }
+  .eq .alerta-pred ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .eq .alerta-pred li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 10px; border-radius: var(--r-md);
+    background: var(--surface); border: 1px solid var(--danger-border); color: var(--text); }
+  .eq .alerta-pred li .quien { display: grid; gap: 1px; min-width: min(260px, 100%); }
+  .eq .alerta-pred li .quien b { font-weight: 800; overflow-wrap: anywhere; }
+  .eq .alerta-pred .prob { font-size: var(--fs-xs); font-weight: 700; padding: 2px 9px; border-radius: var(--r-pill);
+    color: var(--danger-fg); background: var(--danger-bg); border: 1px solid var(--danger-border); }
+  .eq .alerta-pred .corregir { margin-left: auto; height: var(--control-h-sm, 32px); border-radius: var(--r-md); border: 1px solid var(--danger-fg);
+    background: var(--surface); color: var(--danger-fg); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold);
+    padding: 0 var(--sp-3); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  .eq .alerta-pred .corregir:hover { background: var(--danger-bg); }
+  .eq .alerta-pred .regla { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.45; }
+  @media (max-width: 575px) { .eq .alerta-pred .corregir { margin-left: 0; } }
   .eq .nota-cal { font-size: var(--fs-xs); color: var(--warning-fg); }
   .eq .nota-cal:empty { display: none; }
 
@@ -212,12 +231,14 @@
   .eq .vacio { text-align: center; padding: 56px 20px; color: var(--text-3); }
   .eq .vacio i { font-size: 34px; display: block; margin-bottom: 12px; opacity: .35; }
   /* ---------- Resultado de negocio (mismos colores que el Inicio) ---------- */
-  .eq { --k-venta: #007FBC; --k-recaudo: #4a3aa7; --k-contacto: #1baf7a; --k-localizados: #eda100; }
+  .eq { --k-venta: #007FBC; --k-recaudo: #4a3aa7; --k-contacto: #1baf7a; --k-recontacto: #0e9384; --k-localizados: #eda100; }
   .eq .negocio { display: grid; gap: var(--sp-2); }
   .eq .negocio .cab { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: var(--fs-xs); color: var(--text-3); }
   .eq .negocio .cab b { font-size: var(--fs-sm); color: var(--text); font-weight: var(--fw-semibold); }
-  .eq .negocio .tarjetas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); }
+  .eq .negocio .tarjetas { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-3); }
+  @media (max-width: 1400px) { .eq .negocio .tarjetas { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 1100px) { .eq .negocio .tarjetas { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 575px) { .eq .negocio .tarjetas { grid-template-columns: minmax(0, 1fr); } }
   .eq .neg { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4);
     box-shadow: inset 0 3px 0 var(--k); display: grid; gap: 4px; align-content: start; }
   .eq .neg .lbl { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-semibold); display: flex; align-items: center; gap: 6px; }
@@ -252,6 +273,7 @@
 <div class="eq">
   <div class="kpis" id="kpis"></div>
   <div class="alerta" id="alertaLineas"><i class="fas fa-triangle-exclamation"></i><span id="alertaTexto"></span></div>
+  <div class="alerta-pred" id="alertaPred" role="alert" hidden></div>
   <div class="nota-cal" id="avisoCal"></div>
   <div class="negocio" id="negocio" hidden>
     <div class="cab"><b id="negocioTitulo">Resultado del marcador</b><span id="negocioNota"></span></div>
@@ -300,8 +322,9 @@
     Las campañas de tipo Agente son de logueo de asesores y no se muestran.</p>
     <p><b>Resultado del marcador</b> (franja de arriba y cifras de cada campaña, iguales al Tablero): cada día-cliente con "Cliente contactado"
     (el mismo de Performance › Diario) va a la campaña que lo generó: una llamada suya ese día en la que el cliente habló con un asesor o
-    interactuó (un audio mudo o una máquina no genera contacto); <b>contacto del mes</b> es el
-    primer contacto del mes de cada cliente y los demás son recontactos; <b>nuevos localizados</b>, el primer contacto de su vida. Cada
+    interactuó (un audio mudo o una máquina no genera contacto); <b>contacto nuevo del mes</b> es el
+    primer contacto del mes de cada cliente y <b>recontacto</b>, cuando el cliente ya había tenido contacto ese mes (los dos se ven por separado,
+    arriba y en cada campaña); <b>nuevos localizados</b>, el primer contacto de su vida (ya van dentro de los contactos nuevos). Cada
     <b>acuerdo</b> (reglas del comité, valor = cuota 1) va a la campaña que lo generó: la gestión que creó el acuerdo salió de una llamada
     de esa campaña en la que el cliente habló con un asesor o interactuó (los audios mudos y las máquinas no generan acuerdos; que otra base
     vuelva a llamar al cliente no se lo quita). Cada <b>pago</b> va a la campaña del último acuerdo del cliente en los 30 días anteriores
@@ -523,7 +546,32 @@
       a.className = 'alerta warn'; a.style.display = 'flex';
       el('alertaTexto').textContent = `Hay ${nf(lin)} líneas simultáneas en ejecución: cerca del tope de ${nf(lim)}.`;
     } else a.style.display = 'none';
-    el('avisoCal').textContent = [D.aviso_listado, D.aviso_calificacion].filter(Boolean).join(' · ');
+    const p = D.predictivos;
+    el('avisoCal').textContent = [D.aviso_listado, D.aviso_calificacion,
+      !diaPasado() && p && p.leyendo ? `Revisando en EstaQ el remarcado de ${nf(p.leyendo)} ${p.leyendo === 1 ? 'predictivo' : 'predictivos'}…` : ''].filter(Boolean).join(' · ');
+    pintarPredictivos();
+  }
+
+  /* ---------- predictivos mal configurados (revision_predictivos.py) ---------- */
+  // Todos los de hoy, sin importar la pestaña o los filtros: un predictivo mal cargado no se puede perder.
+  const unir = (xs, y) => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ` ${y} ` + xs[xs.length - 1];
+  const FUENTE_CARGA = { cargue: 'cargada desde Omnic a las', visto: 'cargada hacia las', inicio: 'inicio en EstaQ' };
+  function pintarPredictivos() {
+    const box = el('alertaPred'), p = D.predictivos, mal = (p && p.mal) || [];
+    if (diaPasado() || !mal.length) { box.hidden = true; box.innerHTML = ''; return; }
+    const r = p.reglas;
+    box.hidden = false;
+    box.innerHTML = `<div class="tit"><i class="fas fa-triangle-exclamation"></i>${mal.length === 1 ? 'Un predictivo quedó mal cargado'
+        : `${nf(mal.length)} predictivos quedaron mal cargados`}</div>
+      <ul>${mal.map(m => `<li><span class="quien"><b>${esc(m.nombre)}</b>
+          <span class="sub">#${esc(m.id)} · ${esc(m.creador || 'sin creador')} · ${esc(m.estado || '')}${m.cargada ? ` · ${esc(FUENTE_CARGA[m.fuente] || '')} ${esc(m.cargada)}` : ''}</span></span>
+        ${m.problemas.map(x => `<span class="prob">${esc(x.texto)}</span>`).join('')}
+        <button type="button" class="corregir" data-editar="${esc(m.id)}" title="Abre la campaña en EstaQ para corregirla"><i class="fas fa-pen-to-square"></i> Corregir en EstaQ</button></li>`).join('')}</ul>
+      <div class="regla">Todo predictivo va con <b>${nf(r.vueltas)} vueltas</b>, <b>remarcado cada ${nf(r.remarcar_minutos)} min</b> y remarca
+        <b>${esc(unir(r.remarcar_si, 'y'))}</b> (no ${esc(unir(r.remarcar_no, 'ni'))}). La alerta sale ${nf(r.minutos_espera)} min después de cargada
+        la base y se quita sola cuando se corrige en EstaQ (se vuelve a revisar cada 2 min).</div>`;
+    box.querySelectorAll('[data-editar]').forEach(b => b.addEventListener('click', () =>
+      window.open(`${D.estaq_url}/Campanna_Nueva.php?usuEdit=${encodeURIComponent(b.dataset.editar)}`, '_blank', 'noopener')));
   }
 
   /* ---------- tabla ---------- */
@@ -646,8 +694,13 @@
       ? `<span class="aviso-res error" title="${esc(estadoR.error)}"><i class="fas fa-triangle-exclamation"></i> No se pudieron leer contactos y acuerdos: se reintenta en el próximo minuto</span>`
       : `<span class="aviso-res"><i class="fas fa-spinner fa-spin"></i> Calculando contactos y acuerdos…</span>`;
     else res = [
-      chip(r.contactos + r.recontactos, ' contacto', ' contactos', '#067647',
-        `Clientes con "Cliente contactado" que generó esta campaña (una llamada suya en la que habló con un asesor o interactuó): ${nf(r.contactos)} primer contacto del mes + ${nf(r.recontactos)} recontactos`),
+      // Contacto nuevo (primer contacto del mes del cliente) y recontacto (ya tenía contacto este
+      // mes) por separado (bcrodriguez 25/11/2026); los dos solo de llamadas de la campaña en las que
+      // el cliente habló con un asesor o interactuó (jtortiz 26/11/2026).
+      chip(r.contactos, ' contacto nuevo', ' contactos nuevos', '#067647',
+        `Clientes con su primer "Cliente contactado" del mes que generó esta campaña (una llamada suya en la que habló con un asesor o interactuó; incluye los nuevos localizados)`),
+      chip(r.recontactos, ' recontacto', ' recontactos', '#0e9384',
+        `Clientes que ya habían tenido contacto este mes y volvieron a quedar "Cliente contactado" por una llamada de esta campaña en la que habló con un asesor o interactuó`),
       chip(r.nuevos, ' nuevo localizado', ' nuevos localizados', '#b54708', 'Clientes contactados por primera vez (como Performance › Diario)'),
       chipPositivos(),
       // Con acuerdos: su valor (cuota 1) en el chip y clic para ver cada acuerdo con su valor.
@@ -682,7 +735,8 @@
           <span class="num"><i class="far fa-calendar"></i>${c.inicio === c.fin ? fechaCorta(c.inicio) : fechaCorta(c.inicio) + ' → ' + fechaCorta(c.fin)} · ${esc(horaCorta(c.horario))}</span></div>
         <div class="etiquetas"><span class="chip" style="--c:${colorOp}"><span class="pt"></span>${esc(c.operacion)}</span>
           ${q.grupo ? `<span class="chip" style="--c:var(--text-3)">${esc(q.grupo)}</span>` : ''}
-          ${c.aplicativo ? '<span class="chip" style="--c:var(--primary-600)"><i class="fas fa-bolt"></i>Aplicativo</span>' : ''}</div></td>
+          ${c.aplicativo ? '<span class="chip" style="--c:var(--primary-600)"><i class="fas fa-bolt"></i>Aplicativo</span>' : ''}
+          ${!diaPasado() && c.revision && c.revision.alerta ? `<span class="chip" style="--c:var(--danger-fg)" title="${esc(c.revision.problemas.map(x => x.texto).join(' · '))}"><i class="fas fa-triangle-exclamation"></i>Mal configurado</span>` : ''}</div></td>
       ${celdaCalificacion(c)}
       <td class="col-lin"><div class="lin-vue">${celdaVueltas(c)}<div class="lin ${c.lineas ? '' : 'cero'}"><div class="n"><b class="num">${nf(c.lineas)}</b><small>${c.lineas === 1 ? 'línea' : 'líneas'}</small></div>
         ${!diaPasado() && (c.acciones.subir || c.acciones.bajar) ? `<div class="stepper">
@@ -860,7 +914,7 @@
     const desde = R && R.desde ? R.desde : D.dia;
     return desde === D.dia ? (D.es_hoy === false ? `del ${fechaCorta(D.dia)}` : 'de hoy') : `del ${fechaCorta(desde)} al ${fechaCorta(D.dia)}`;
   }
-  const CAMPOS_EMPRESA = ['contactos', 'nuevos', 'acuerdos', 'valor_acuerdos', 'clientes_recaudo', 'recaudo'];
+  const CAMPOS_EMPRESA = ['contactos', 'recontactos', 'nuevos', 'acuerdos', 'valor_acuerdos', 'clientes_recaudo', 'recaudo'];
   // Con filtros (pestaña de operación, tipo, creador, búsqueda o calificación): la suma de las campañas
   // de la lista contra el total de la empresa de esa operación (empresa.por_operacion, por el operador
   // de cada cliente). Sin pestaña de operación, contra el total de la empresa. null = sin filtros.
@@ -886,7 +940,7 @@
       ? `Solo las campañas de la lista, contra el total de la empresa${f.deOp ? ' en ' + f.deOp : ''} con las fuentes del Inicio. Las llamadas llegan ~30 min tarde.`
       : 'Contra el total de la empresa con las fuentes del Inicio (con "Este mes" da lo mismo). Las llamadas llegan ~30 min tarde.';
     const m = f ? f.m : (r && r.marcador) || {}, e = f ? f.e : (r && r.empresa) || {}, p = f ? f.p : (r && r.parte) || {};
-    const fuera = (r && r.fuera_marcador) || { contactos: 0, acuerdos: 0, valor_acuerdos: 0, clientes_recaudo: 0, recaudo: 0, por_canal: [] };
+    const fuera = (r && r.fuera_marcador) || { contactos: 0, recontactos: 0, acuerdos: 0, valor_acuerdos: 0, clientes_recaudo: 0, recaudo: 0, por_canal: [] };
     // "N fuera del marcador" de una métrica, con el detalle por canal al pasar el mouse (sin filtro de la lista).
     const fueraDe = (c, titulo, fmt) => {
       if (f || !fuera[c]) return '';
@@ -904,9 +958,12 @@
     const deQuien = f && f.deOp ? f.deOp : 'la empresa';
     const deEmpresa = (c, fmt) => p[c] == null ? `${deQuien} no tiene en el periodo` : `${nf(p[c], 1)} % de ${(fmt || nf)(e[c])} de ${deQuien}`;
     el('negocioTarjetas').innerHTML =
-      tarjeta('contacto', 'Contacto del mes', nf(m.contactos), p.contactos,
-        `${deEmpresa('contactos')} · ${nf((m.contactos || 0) + (m.recontactos || 0))} clientes contactados con recontactos`
+      tarjeta('contacto', 'Contacto nuevo del mes', nf(m.contactos), p.contactos,
+        `${deEmpresa('contactos')} · primer contacto del mes de cada cliente`
         + fueraDe('contactos', 'Canal de la gestión del contacto'))
+      + tarjeta('recontacto', 'Recontacto', nf(m.recontactos), p.recontactos,
+        `${deEmpresa('recontactos')} · ya tenían contacto este mes · ${nf((m.contactos || 0) + (m.recontactos || 0))} en total con los nuevos`
+        + fueraDe('recontactos', 'Canal de la gestión del recontacto'))
       + tarjeta('localizados', 'Nuevos localizados', nf(m.nuevos), p.nuevos, deEmpresa('nuevos'))
       + tarjeta('venta', 'Acuerdos', `${nf(m.acuerdos)} <small>${moneyM(m.valor_acuerdos)}</small>`, p.acuerdos,
         `${deEmpresa('acuerdos')} · cuota 1: ${p.valor_acuerdos == null ? '–' : nf(p.valor_acuerdos, 1) + ' %'} de ${moneyM(e.valor_acuerdos)}`

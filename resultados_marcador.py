@@ -334,6 +334,9 @@ def total_empresa(client, desde: date, hasta: date, hoy: date) -> dict:
     return {
         "por_operacion": por_operacion(agregado, acuerdos, clientes, recaudo),
         "contactos": int(sum(f["n"] for f in agregado if f["t"] in ("Contacto_Mes", "Nuevo_Localizado"))),
+        # Recontactos (el cliente ya tuvo contacto antes en el mes): filas Recontacto_Mes del
+        # Inicio, las mismas de las que sale el recontacto del marcador (bcrodriguez 25/11/2026).
+        "recontactos": int(sum(f["n"] for f in agregado if f["t"] == "Recontacto_Mes")),
         "nuevos": int(sum(f["n"] for f in agregado if f["t"] == "Nuevo_Localizado")),
         "acuerdos": int(sum(f["n"] for f in acuerdos)),
         "valor_acuerdos": round(sum(f.get("valor") or 0 for f in acuerdos)),
@@ -354,13 +357,15 @@ def por_operacion(agregado: list, acuerdos: list, clientes: list, recaudo: list)
 
     def op(f):
         nombre = im.operacion(f.get("o")) if f.get("o") else "SIN DATOS"
-        return out.setdefault(nombre, {c: 0 for c in ("contactos", "nuevos", "acuerdos", "valor_acuerdos",
-                                                      "clientes_recaudo", "recaudo")})
+        return out.setdefault(nombre, {c: 0 for c in ("contactos", "recontactos", "nuevos", "acuerdos",
+                                                      "valor_acuerdos", "clientes_recaudo", "recaudo")})
     for f in agregado:
         if f.get("t") in ("Contacto_Mes", "Nuevo_Localizado"):
             x = op(f)
             x["contactos"] += int(f.get("n") or 0)
             x["nuevos"] += int(f.get("n") or 0) if f["t"] == "Nuevo_Localizado" else 0
+        elif f.get("t") == "Recontacto_Mes":
+            op(f)["recontactos"] += int(f.get("n") or 0)
     for f in acuerdos:
         x = op(f)
         x["acuerdos"] += int(f.get("n") or 0)
@@ -508,7 +513,7 @@ def armar(filas: list, empresa: dict) -> dict:
         x["valor_acuerdos"] = round(x["valor_acuerdos"])
         x["recaudo"] = round(x["recaudo"])
     parte = {c: (round(100.0 * total[c] / empresa[c], 1) if empresa.get(c) else None)
-             for c in ("contactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")}
+             for c in ("contactos", "recontactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")}
     orden_grupos = dm.GRUPOS_OPERACION + [dm.SIN_OPERACION]
     fuera["valor_acuerdos"], fuera["recaudo"] = round(fuera["valor_acuerdos"]), round(fuera["recaudo"])
     fuera["por_canal"] = sorted(({**x, "valor_acuerdos": round(x["valor_acuerdos"]), "recaudo": round(x["recaudo"])}

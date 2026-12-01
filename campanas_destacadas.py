@@ -12,7 +12,8 @@ copia de prueba), con:
   - la marcación: registros (clientes cargados), marcados, al asesor, escuchó / interactuó (reglas
     de positivos IVR de dashboard_marcador), mediana del tiempo hablado de las llamadas al asesor;
   - tiempo hablado por tramo con cuántas de esas llamadas terminaron en contacto con el titular
-    (primera gestión del cliente de 5 min antes a 20 min después de la llamada) y la tipificación
+    (la gestión que el asesor guardó en la llamada, regla de tipificacion_marcador desde el 30/11/2026;
+    sin ninguna, la primera del cliente de 5 min antes a 20 min después) y la tipificación
     (titular / tercero / no contactado / sin tipificar);
   - características de la base: saldo capital (promedio, mediana, tramos), entidad principal,
     edad, género, cómo estaba el cliente al empezar el mes (Estado_Contacto_Inicio_Mes: localizado /
@@ -42,6 +43,7 @@ from google.cloud import bigquery
 import contacto as ct
 import dashboard_marcador as dm
 import informe_marcador as im
+import tipificacion_marcador as tm
 
 TZ = "America/Bogota"
 TABLA_BASE = f"{ct.P}.Temporal.Omnic_Campanas_Destacadas"
@@ -379,7 +381,23 @@ cam AS (
          APPROX_QUANTILES(IF(resultado = 'Predictivo - Contesto Agente', th, NULL), 2)[SAFE_OFFSET(1)] AS hablado_mediana
   FROM m GROUP BY camp
 ),
-ag AS (SELECT camp, c, th, fm FROM m WHERE resultado = 'Predictivo - Contesto Agente'),
+-- Las llamadas al asesor y hasta dónde una gestión es suya: la regla de Tipificación
+-- (tipificacion_marcador.GESTION_DE_LA_LLAMADA, 30/11/2026: de 2 min antes a 3 después de colgar,
+-- la de mayor contacto y la última; si no hay, la primera de −5/+20 min). Antes, la primera: un
+-- NO CONTESTA guardado un minuto antes del RENUENTE ganaba. Sin mirar qué asesor la guardó:
+-- ges_userRbk sube la lectura de 0,86 a 1,26 GB y cambia el nivel de contacto de ~1 llamada por semana.
+ag AS (
+  SELECT camp, c, th, fm, DATETIME_SUB(fm, INTERVAL {tm.TOLERANCIA_MIN} MINUTE) AS desde_g,
+         DATETIME_ADD(COALESCE(IF(ANY_VALUE(colgo) >= fm, ANY_VALUE(colgo), NULL),
+                               DATETIME_ADD(fm, INTERVAL IFNULL(th, {tm.SIN_FIN_MIN} * 60) SECOND)),
+                      INTERVAL {tm.DESPUES_DE_COLGAR_MIN} MINUTE) AS cerca
+  FROM (SELECT DISTINCT CodCampanna AS camp, TRIM(Info1) AS c, SAFE_CAST(Tiempo_Hablado AS INT64) AS th,
+               SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS fm,
+               SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', Fecha_Llamada) AS colgo
+        FROM `{dm.TABLA_MARCADOR}`
+        WHERE Fecha = @fecha AND CodCampanna IS NOT NULL AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')
+          AND resultado = 'Predictivo - Contesto Agente')
+  GROUP BY camp, c, th, fm),
 g AS (
   SELECT ID_ContactoSalesforce AS c, ges_fechaGestion AS fg, ges_estadoContacto AS ec
   FROM `{ct.P}.MySql.qnt_GestionOportunidad`
@@ -387,7 +405,9 @@ g AS (
     AND ID_ContactoSalesforce IN (SELECT c FROM ag)
 ),
 x AS (
-  SELECT ag.camp, ag.c, ag.fm, ag.th, ARRAY_AGG(g.ec IGNORE NULLS ORDER BY g.fg LIMIT 1)[SAFE_OFFSET(0)] AS ec
+  SELECT ag.camp, ag.c, ag.fm, ag.th,
+         ARRAY_AGG(g.ec IGNORE NULLS ORDER BY {tm.orden_gestion("g", "ag", f="fg", usr="", est="ec", t="fm", desde="desde_g")}
+                   LIMIT 1)[SAFE_OFFSET(0)] AS ec
   FROM ag LEFT JOIN g ON g.c = ag.c
    AND g.fg BETWEEN DATETIME_SUB(ag.fm, INTERVAL 5 MINUTE) AND DATETIME_ADD(ag.fm, INTERVAL 20 MINUTE)
   GROUP BY 1, 2, 3, 4
@@ -409,7 +429,7 @@ i AS (
          ANY_VALUE(Estado_Contacto_Inicio_Mes) AS localizado, ANY_VALUE(Productos_cliente) AS productos
   FROM `{dm.TABLA_INTRADIA}` WHERE Contacto__c IN (SELECT c FROM cli) GROUP BY 1
 ),
--- cada cliente con lo que pasó en sus llamadas al asesor (titular / tercero según la primera gestión)
+-- cada cliente con lo que pasó en sus llamadas al asesor (titular / tercero según la gestión de cada llamada)
 ase AS (
   SELECT camp, c, LOGICAL_OR(ec = 'CLIENTE CONTACTADO') AS tit, LOGICAL_OR(ec = 'CONTACTO CON TERCERO') AS ter,
          LOGICAL_OR(ec = 'NO CONTACTADO') AS noc

@@ -9,10 +9,15 @@ Cada regla aplica solo si la plantilla usa esa variable:
   1.4 Porcentaje / Porcentaje 2: sin valor → se excluye.
   Link: sin valor → se excluye (p. ej. WS sin el link de WhatsApp del día).
 
+Las variables se comparan como en la plantilla (services/sms_variables.py):
+{{valor_oferta_esp_2}}, {{Valor Oferta Esp 2}} o un alias activan la misma regla.
+
 Sin Flask ni base de datos: funciones puras sobre las filas.
 """
 
 import re
+
+from services.sms_variables import clave, variable_de_columna
 
 # Entidad_principal marcadas NO por el equipo de SMS (07/10/2026).
 ENTIDADES_EXCLUIDAS = (
@@ -50,20 +55,35 @@ def _vacio(valor) -> bool:
     return valor is None or str(valor).strip().lower() in ("", "nan", "none", "null", "nat")
 
 
+def _clave_variable(nombre) -> str:
+    """Clave de la variable de carga que nombra (un alias cuenta como su variable)."""
+    return clave(variable_de_columna(nombre) or nombre)
+
+
+def _por_variable(fila: dict) -> dict:
+    """Valores de la fila por clave: la columna con ese nombre y, si no hay, la de un alias."""
+    salida = {}
+    for k, v in fila.items():
+        salida.setdefault(clave(k), v)
+    for k, v in fila.items():
+        salida.setdefault(_clave_variable(k), v)
+    return salida
+
+
 def motivo_exclusion(fila: dict, variables_usadas) -> str:
     """Primera regla que excluye la fila ('' si se envía)."""
-    usadas = {str(v).strip().lower() for v in variables_usadas}
-    por_nombre = {str(k).strip().lower(): v for k, v in fila.items()}
+    usadas = {_clave_variable(v) for v in variables_usadas}
+    por_nombre = _por_variable(fila)
 
-    if "nombre banco" in usadas:
-        entidad = por_nombre.get("entidad_principal")
+    if clave("nombre banco") in usadas:
+        entidad = por_nombre.get(clave("entidad_principal"))
         if _vacio(entidad):
-            entidad = por_nombre.get("nombre banco")
+            entidad = por_nombre.get(clave("nombre banco"))
         if banco_excluido(entidad):
             return REGLA_BANCO
 
     for regla, variables in VARIABLES_OBLIGATORIAS.items():
-        if any(v in usadas and _vacio(por_nombre.get(v)) for v in variables):
+        if any(clave(v) in usadas and _vacio(por_nombre.get(clave(v))) for v in variables):
             return regla
     return ""
 

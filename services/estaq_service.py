@@ -28,6 +28,9 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from revision_predictivos import (ESTADOS_SI as _ESTADOS_PREDICTIVO, REMARCAR_MINUTOS as _REMARCAR_MIN_PREDICTIVO,
+                                  VUELTAS as _VUELTAS_PREDICTIVO)
+
 # EstaQ deja una sesión por usuario y Omnic entra siempre con el mismo (estaq.usuario): dos
 # logins a la vez se cortan entre sí ("Remote end closed connection", 23/10/2026). Todo lo que
 # entra a EstaQ desde Omnic (cargas, programaciones, En vivo, avisos y bitácora de Analítica)
@@ -154,12 +157,17 @@ TIPOS_MARCADO = {
         "campos": ["ColaDestino", "WPDesde", "WPDestino"],
         "remarcar": [1, 2, 4, 5],
     },
+    # Todo predictivo va con 4 vueltas, remarcado cada 5 min y remarca Máquina contestadora, Ocupado,
+    # Ingreso cola y Contesta sin procesar (bcrodriguez 01/12/2026; En vivo alerta si uno no va así:
+    # revision_predictivos.py). pasadas / remarcar_min: lo que el formulario pone al elegir el tipo.
     "predictivo": {
         "etiqueta": "Predictivo (directo a la skill, sin audio)",
         "tipo_estaq": "Predictivo",
         "audios": [],
         "campos": ["ColaDestino"],
-        "remarcar": [1, 2, 4, 5],
+        "remarcar": list(_ESTADOS_PREDICTIVO),
+        "pasadas": _VUELTAS_PREDICTIVO,
+        "remarcar_min": _REMARCAR_MIN_PREDICTIVO,
         "nombres": {"ColaDestino": "la skill"},
     },
 }
@@ -335,6 +343,44 @@ def leer_resumen_marcacion(pagina: str) -> dict:
     m = re.search(r"Tiempo Hablado Promedio\s*([\d.,]+)", _texto_plano(pagina))
     salida["tiempo_hablado"] = float(m.group(1).replace(",", ".")) if m else None
     return salida
+
+
+def _valor_input(pagina: str, nombre: str):
+    """value del <input name=nombre> de la página, o None."""
+    m = re.search(r"<input[^>]*\bname=['\"]%s['\"][^>]*>" % re.escape(nombre), pagina, re.I)
+    v = re.search(r"\bvalue=['\"]([^'\"]*)['\"]", m.group(0)) if m else None
+    return html.unescape(v.group(1)).strip() if v else None
+
+
+def leer_configuracion_campana(pagina: str) -> dict:
+    """
+    Configuración guardada de una campaña, de su página de edición de EstaQ
+    (Campanna_Nueva.php?usuEdit=ID, la del lápiz del listado):
+      tipo (valor del <select name="Tipo">: EstaQ pone el de la campaña de primero, sin «selected»),
+      nro_pasadas (las vueltas que le QUEDAN: EstaQ lo baja con cada pasada; el total configurado es
+      el segundo número de «reintentos» del listado), tiempo_remarcar (minutos del remarcado
+      inmediato), tiempo_dial, factor (líneas) y remarcar: números de EstadoRemarcar marcados
+      (1 Máquina contestadora, 2 Desconectado, 3 Ocupado, 4 Ingreso cola, 5 Contesta sin procesar,
+      6 Efectiva primer T2S).
+    Lanza EstaqError si la página no es el formulario (sesión caída o campaña inexistente).
+    """
+    if not re.search(r"name=['\"]NroPasadas['\"]", pagina or ""):
+        raise EstaqError("EstaQ no devolvió el formulario de la campaña.")
+    tipo = re.search(r"<select[^>]*name=['\"]Tipo['\"][^>]*>(.*?)</select>", pagina, re.S | re.I)
+    opciones = re.findall(r"<option([^>]*)>", tipo.group(1), re.I) if tipo else []
+    valores = [(re.search(r"value=['\"]([^'\"]*)['\"]", o, re.I), bool(re.search(r"\bselected\b", o, re.I)))
+               for o in opciones]
+    valores = [(v.group(1), sel) for v, sel in valores if v]
+    elegido = next((v for v, sel in valores if sel), valores[0][0] if valores else "")
+    remarcar = [i for i in range(1, 7)
+                if re.search(r"<input[^>]*name=['\"]EstadoRemarcar%d['\"][^>]*\bchecked\b" % i, pagina, re.I)]
+    return {"tipo": elegido,
+            "nombre": _valor_input(pagina, "Nombre") or "",
+            "nro_pasadas": _entero(_valor_input(pagina, "NroPasadas")),
+            "tiempo_remarcar": _entero(_valor_input(pagina, "TiempoRemarcar")),
+            "tiempo_dial": _entero(_valor_input(pagina, "TiempoDial")),
+            "factor": _entero(_valor_input(pagina, "Factor")),
+            "remarcar": remarcar}
 
 
 def _href(fragmento: str, patron: str):
@@ -679,6 +725,16 @@ class EstaqClient:
         r = self.session.get(self._url(f"Campanna_Telefonos_Modal.php?Modal=1&Campanna={campana_id}&Registro=1"
                                        "&perPage=1&page=1"), timeout=60)
         return leer_resumen_marcacion(decodificar_pagina(r.content))
+
+    def configuracion_campana(self, campana_id: str) -> dict:
+        """Configuración guardada de la campaña (vueltas, remarcado, estados a remarcar...): ver
+        leer_configuracion_campana. Solo abre el formulario de edición (GET); nunca lo envía."""
+        cid = re.sub(r"\D", "", str(campana_id))
+        self._asegurar_login()
+        r = self.session.get(self._url(f"Campanna_Nueva.php?usuEdit={cid}"), timeout=60)
+        if r.status_code != 200:
+            raise EstaqError(f"EstaQ respondió {r.status_code} al abrir la campaña #{cid}.")
+        return leer_configuracion_campana(decodificar_pagina(r.content))
 
     def registros_campana(self, campana_id: str, por_pagina: int = 1000) -> list:
         """

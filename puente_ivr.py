@@ -17,6 +17,12 @@ Reglas:
     programaciones que crean su campaña cada día con otro ID).
   - La campaña destino amanece pausada: después de enviarle registros, si está «Pausada» se
     reanuda con el enlace de EstaQ (estado_destino; bcrodriguez 23/11/2026).
+  - Destino por operación (bcrodriguez 25/11/2026: «un IVR con clientes de diferentes
+    operaciones; si es de Avalogic va para la campaña de Avalogic»): el puente puede tener rutas
+    [{clave, campana}] donde clave es un operador (AVALOGIC, QNT_RBK_2…) o una operación de
+    En vivo (MANTENIMIENTO, SATELITES…). Cada positivo va a la campaña de su operador; si no hay,
+    a la de su operación; si tampoco, a la campaña destino general («los demás»); sin ninguna,
+    no se envía (se cuenta como «sin campaña»). El operador sale del intradía (puente_ivr_web).
 
 Fuente «consulta generadora» (jtortiz 30/11/2026: «que desde la misma consulta me traiga a las
 personas que no se han marcado y se agreguen a la campaña… que vaya agregando los nuevos datos de
@@ -29,6 +35,7 @@ BigQuery cobra por corrida, por eso esta fuente va cada 5 minutos o más.
 Sin Flask, base de datos ni red: el job (puente_ivr_web.py) le pasa los registros ya leídos.
 """
 import hashlib
+import json
 import re
 import unicodedata
 from datetime import date, datetime, time
@@ -46,6 +53,10 @@ CADA_MINUTOS_DEFECTO = 3
 MAX_POR_VUELTA_DEFECTO = 500
 LOTE_API = 50          # registros por llamada a Solati_MarcadorAdd
 SENUELO = "SENUELO"
+# Operaciones de En vivo (= ivr_validacion.ORDEN_OPERACION, informe_marcador.operacion).
+OPERACIONES = ["DIGITAL", "RBK", "JURIDICO", "RECAUDO", "MANTENIMIENTO", "SATELITES", "OTROS"]
+LOS_DEMAS = "los demás"
+MAX_RUTAS = 40
 
 FUENTE_IVR = "ivr"            # positivos de campañas IVR de origen (EstaQ)
 FUENTE_CONSULTA = "consulta"  # lo que trae una consulta de BigQuery y no está en la destino
@@ -194,7 +205,8 @@ def ids_de_texto(texto) -> list:
 def campanas_origen(ids_texto, nombre_contiene, listado_hoy, destino="") -> list:
     """
     IDs de las campañas de origen: los fijos más las campañas del listado de hoy
-    ([(id, nombre)], EstaqClient.listado_campanas) cuyo nombre contiene el texto. Nunca el destino.
+    ([(id, nombre)], EstaqClient.listado_campanas) cuyo nombre contiene el texto. Nunca una
+    campaña destino (destino: un ID o la lista de todos los destinos del puente).
     """
     ids = ids_de_texto(ids_texto)
     texto = normalizar(nombre_contiene)
@@ -202,7 +214,100 @@ def campanas_origen(ids_texto, nombre_contiene, listado_hoy, destino="") -> list
         for cid, nombre in listado_hoy or []:
             if texto in normalizar(nombre) and str(cid) not in ids:
                 ids.append(str(cid))
-    return [i for i in ids if i != str(destino or "").strip()]
+    excluir = {str(d or "").strip() for d in ([destino] if isinstance(destino, str) else (destino or []))}
+    return [i for i in ids if i not in excluir]
+
+
+# ─── destino por operación ───────────────────────────────────────────────────
+
+def clave_ruta(texto) -> str:
+    """'  avalogic ' → 'AVALOGIC'; 'Mantenimiento' → 'MANTENIMIENTO' (como Operado_Por__c)."""
+    return re.sub(r"\s+", " ", str(texto or "")).strip().upper()
+
+
+def leer_rutas(valor) -> list:
+    """
+    [{"clave", "campana"}] desde lo guardado (JSON) o lo que manda el formulario (lista).
+    Filas sin clave ni campaña se descartan; la campaña es el primer ID del texto.
+    """
+    if isinstance(valor, str):
+        try:
+            valor = json.loads(valor or "[]")
+        except ValueError:
+            valor = []
+    rutas = []
+    for r in valor if isinstance(valor, list) else []:
+        if not isinstance(r, dict):
+            continue
+        clave = clave_ruta(r.get("clave"))
+        campana = (ids_de_texto(r.get("campana")) or [""])[0]
+        if clave or campana:
+            rutas.append({"clave": clave, "campana": campana})
+    return rutas
+
+
+def destinos_del_puente(rutas, defecto) -> list:
+    """Todas las campañas destino del puente (rutas + la general), sin repetir, en orden."""
+    salida = []
+    for c in [r.get("campana") for r in rutas or []] + [str(defecto or "").strip()]:
+        if c and c not in salida:
+            salida.append(c)
+    return salida
+
+
+def destino_de(operador, rutas, defecto, operacion_de) -> tuple:
+    """
+    (campaña, por qué) de un cliente según su operador (Operado_Por__c del intradía):
+    la ruta de su operador; si no hay, la de su operación (operacion_de = informe_marcador.operacion);
+    si tampoco, la campaña general (LOS_DEMAS). ("", "") = no tiene a dónde ir.
+    Un cliente sin operador conocido solo va a la general.
+    """
+    por_clave = {r["clave"]: r["campana"] for r in rutas or [] if r.get("clave") and r.get("campana")}
+    op = clave_ruta(operador)
+    if op:
+        if op in por_clave:
+            return por_clave[op], op
+        operacion = clave_ruta(operacion_de(op))
+        if operacion in por_clave:
+            return por_clave[operacion], operacion
+    defecto = str(defecto or "").strip()
+    return (defecto, LOS_DEMAS) if defecto else ("", "")
+
+
+def repartir(positivos, operadores, rutas, defecto, operacion_de) -> tuple:
+    """
+    ([(positivo, campaña)] en el mismo orden, cuántos no tienen campaña). operadores =
+    {Contacto__c: Operado_Por__c}. Sin rutas todos van a la general (como antes).
+    """
+    asignados, sin = [], 0
+    for p in positivos:
+        if rutas:
+            campana, _ = destino_de(operadores.get(p.get("contacto")) or "", rutas, defecto, operacion_de)
+        else:
+            campana = str(defecto or "").strip()
+        if campana:
+            asignados.append((p, campana))
+        else:
+            sin += 1
+    return asignados, sin
+
+
+def contactos_de_registros(registros) -> list:
+    """Contacto__c (Info 1) de los registros de una campaña, sin señuelos ni vacíos."""
+    salida = set()
+    for r in registros or []:
+        c = _campo(r, "Info 1", "Info1")
+        if c and c.upper() != SENUELO:
+            salida.add(c)
+    return sorted(salida)
+
+
+def texto_rutas(rutas, defecto) -> str:
+    """'AVALOGIC → 181240 · MANTENIMIENTO → 181234 · los demás → 181200'."""
+    partes = [f"{r['clave']} → {r['campana']}" for r in rutas or [] if r.get("clave") and r.get("campana")]
+    if str(defecto or "").strip():
+        partes.append(f"{LOS_DEMAS} → {str(defecto).strip()}" if partes else f"campaña {str(defecto).strip()}")
+    return " · ".join(partes)
 
 
 def armar_data(positivos, consecutivo_inicial: int = 1, oblig: str = "OMNIC_PUENTE") -> list:
@@ -282,13 +387,29 @@ def validar_puente(datos: dict) -> list:
     fuente = fuente_de(datos.get("fuente"))
     if not str(datos.get("nombre") or "").strip():
         faltan.append("el nombre del puente")
-    if not ids_de_texto(datos.get("campana_destino")):
-        faltan.append("la campaña destino (ID de EstaQ)")
+    # La consulta generadora va siempre a UNA campaña destino; el destino por operación es de la fuente IVR.
+    rutas = leer_rutas(datos.get("rutas") or []) if fuente == FUENTE_IVR else []
     if fuente == FUENTE_CONSULTA:
+        if not ids_de_texto(datos.get("campana_destino")):
+            faltan.append("la campaña destino (ID de EstaQ)")
         if not str(datos.get("consulta_sql") or "").strip():
             faltan.append("la consulta generadora")
-    elif not ids_de_texto(datos.get("origen_ids")) and not str(datos.get("origen_nombre") or "").strip():
-        faltan.append("las campañas de origen (IDs o texto del nombre)")
+    else:
+        if not ids_de_texto(datos.get("campana_destino")) and not rutas:
+            faltan.append("la campaña destino (ID de EstaQ) o al menos un destino por operación")
+        vistas = set()
+        for r in rutas:
+            if not r["clave"] or not r["campana"]:
+                faltan.append("la operación y la campaña (ID) en cada fila de «destino por operación»")
+                break
+            if r["clave"] in vistas:
+                faltan.append(f"una sola campaña para {r['clave']} (está repetido)")
+                break
+            vistas.add(r["clave"])
+        if len(rutas) > MAX_RUTAS:
+            faltan.append(f"máximo {MAX_RUTAS} destinos por operación")
+        if not ids_de_texto(datos.get("origen_ids")) and not str(datos.get("origen_nombre") or "").strip():
+            faltan.append("las campañas de origen (IDs o texto del nombre)")
     try:
         cada = int(datos.get("cada_minutos") or 0)
     except (TypeError, ValueError):
@@ -298,8 +419,9 @@ def validar_puente(datos: dict) -> list:
     if fuente == FUENTE_IVR and not [r for r in (datos.get("resultados") or []) if str(r).strip()]:
         faltan.append("al menos un resultado que cuente como positivo")
     destino = (ids_de_texto(datos.get("campana_destino")) or [""])[0]
-    if fuente == FUENTE_IVR and destino and destino in ids_de_texto(datos.get("origen_ids")):
-        faltan.append("una campaña destino distinta de las de origen")
+    origen = set(ids_de_texto(datos.get("origen_ids")))
+    if fuente == FUENTE_IVR and any(d in origen for d in destinos_del_puente(rutas, destino)):
+        faltan.append("campañas destino distintas de las de origen")
     for campo, etiqueta in (("hora_inicio", "hora de inicio"), ("hora_fin", "hora de fin")):
         if str(datos.get(campo) or "").strip() and not leer_hora(datos.get(campo)):
             faltan.append(f"la {etiqueta} en formato HH:MM")
@@ -310,10 +432,15 @@ def _n(x) -> str:
     return f"{int(x or 0):,}".replace(",", ".")
 
 
-def resumen_vuelta(origenes: int, leidos: int, positivos: int, ya: int, enviados: int, errores: int) -> str:
+def resumen_vuelta(origenes: int, leidos: int, positivos: int, ya: int, enviados: int, errores: int,
+                   por_destino: dict = None, sin_campana: int = 0) -> str:
+    """por_destino = {campaña: enviados} cuando el puente reparte por operación."""
     texto = (f"{origenes} campaña(s), {_n(leidos)} registros leídos, {_n(positivos)} positivos, "
              f"{_n(ya)} ya enviados hoy, {_n(enviados)} enviados")
-    return texto + (f", {_n(errores)} con error" if errores else "")
+    if por_destino and (len(por_destino) > 1 or sin_campana):
+        texto += " (" + ", ".join(f"{_n(n)} a {c}" for c, n in por_destino.items()) + ")"
+    texto += f", {_n(errores)} con error" if errores else ""
+    return texto + (f", {_n(sin_campana)} sin campaña para su operación (no se envían)" if sin_campana else "")
 
 
 def resumen_vuelta_consulta(filas: int, validos: int, en_campana: int, ya: int, enviados: int,

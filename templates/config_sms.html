@@ -50,6 +50,24 @@
   .raptor-avance { height: 10px; background: var(--border-light); border-radius: 6px; overflow: hidden; margin: 10px 0 8px; }
   .raptor-avance > div { height: 100%; background: var(--primary); width: 0; transition: width .4s ease; }
   .sms-excel-resumen code { font-size: 0.72rem; }
+  /* Variables del Excel: botones para insertarlas y revisión de la plantilla mientras se escribe */
+  .sms-vars { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .sms-var {
+    border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary);
+    border-radius: var(--r-md); padding: 1px 8px; font-size: 0.72rem; cursor: pointer;
+    font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+  }
+  .sms-var:hover { border-color: var(--primary); color: var(--primary); }
+  .sms-var.sin-dato { color: var(--text-secondary); border-style: dashed; }
+  .sms-var small { color: var(--text-secondary); font-family: inherit; }
+  .sms-revision { font-size: 0.76rem; margin-top: 6px; line-height: 1.6; }
+  .sms-revision:empty { display: none; }
+  .sms-revision .ok { color: var(--success-fg); }
+  .sms-revision .mal { color: var(--danger-fg); }
+  .sms-revision .aviso { color: var(--warning-fg); }
+  .sms-id-mensaje { font-size: 0.74rem; color: var(--text-secondary); margin-top: 4px; }
+  .sms-id-mensaje:empty { display: none; }
+  .sms-id-mensaje button { border: none; background: none; color: var(--danger-fg); cursor: pointer; padding: 0 4px; }
   .sms-tab-panel { display: none; animation: fadeIn 0.3s ease; }
   .sms-tab-panel.active { display: block; }
 
@@ -332,7 +350,8 @@
           <label for="excelFile">Base en Excel <span class="badge-required">requerido</span></label>
           <input id="excelFile" type="file" accept=".xlsx,.xls" class="form-control">
           <div class="sms-help">
-            <span>Columnas con el nombre de la variable (<code>Celular</code>, <code>Id Cliente</code>, <code>Fecha de Pago</code>…).
+            <span>Columnas con el nombre de la variable (<code>Celular</code>, <code>Id Cliente</code>, <code>Fecha de Pago</code>…;
+              mayúsculas, tildes y <code>_</code> dan igual, y puede haber un título arriba de la tabla).
               Con <code>Id Cliente</code> lo que falte sale del intradía.</span>
             <a href="/api/sms/excel/plantilla"><i class="fas fa-download"></i> Plantilla</a>
           </div>
@@ -354,9 +373,11 @@
           <label for="plantilla">Plantilla del mensaje <span class="badge-required">requerido</span></label>
           <textarea id="plantilla" class="form-control" rows="4" placeholder="Hola {{nombre}}, tienes un pago de ${{monto}}...">Hola {{nombre}}, tienes un pago de ${{monto}}. Ingresa a: https://miempresa.com/pagos</textarea>
           <div class="sms-help">
-            <span>Usa <code>{{'{{'}}nombre_columna{{'}}'}}</code> para personalizar.</span>
+            <span>Usa <code>{{'{{'}}nombre_columna{{'}}'}}</code> para personalizar (mayúsculas, tildes y <code>_</code> dan igual).</span>
             <span id="charCounter">0 caracteres · 1 segmento</span>
           </div>
+          <div class="sms-id-mensaje" id="idMensajeInfo"></div>
+          <div class="sms-revision" id="plantillaRevision"></div>
         </div>
 
         <!-- CAMPAÑA / USUARIO -->
@@ -575,9 +596,130 @@
 
   function limpiarExcel() {
     excelId = null;
+    excelInfo = null;
     excelFileEl.value = '';
     excelResumenEl.innerHTML = '';
+    actualizarMockup();
   }
+
+  // ========== VARIABLES DEL EXCEL ==========
+  {% raw %}
+  // Mismas reglas que services/sms_variables.py: sin mayúsculas, tildes, espacios,
+  // puntos ni guiones bajos ({{nombre_cliente}} = «Nombre Cliente»); los alias ya
+  // vienen resueltos en excelInfo.claves ({{nombre}} → «Nombre Cliente»).
+  let excelInfo = null;   // {claves, ejemplo, columnas_info, links_id_mensaje, total}
+  const RX_VARIABLE = /{{\s*([^{}]+?)\s*}}/g;
+
+  function claveVariable(texto) {
+    return String(texto || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+  function sinTildes(texto) {   // como remover_tildes del servidor: el SMS sale sin tildes
+    return String(texto || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  }
+  const llaves = (nombre) => '{{' + nombre + '}}';
+  function variablesDePlantilla(texto) {
+    const vistas = [];
+    for (const m of String(texto || '').matchAll(RX_VARIABLE)) {
+      if (!vistas.includes(m[1].trim())) vistas.push(m[1].trim());
+    }
+    return vistas;
+  }
+  function columnaDeVariable(variable) {
+    return excelInfo ? excelInfo.claves[claveVariable(variable)] : undefined;
+  }
+  // Link como lo completa el servidor al enviar: WS → Link WhatsApp de pantalla; PBX, PAG, LAND → fijo.
+  function linkDelEjemplo(fila) {
+    const idMensaje = String(fila['Id Mensaje'] || document.getElementById('idMensajeHidden').value || '').toUpperCase();
+    if (idMensaje.includes('WS')) return document.getElementById('linkWhatsapp').value.trim();
+    const par = (excelInfo.links_id_mensaje || []).find(([marca]) => idMensaje.includes(marca));
+    return par ? par[1] : '';
+  }
+  function mensajeDelEjemplo(texto) {
+    const fila = excelInfo.ejemplo || {};
+    return sinTildes(texto.replace(RX_VARIABLE, (todo, variable) => {
+      const col = columnaDeVariable(variable);
+      if (col === undefined) return todo;
+      let valor = String(fila[col] ?? '').trim();
+      if (!valor && claveVariable(col) === 'link') valor = linkDelEjemplo(fila);
+      return valor || `[${variable.trim()} vacío]`;
+    }));
+  }
+
+  // Revisión de la plantilla contra las columnas del Excel, mientras se escribe.
+  function revisarPlantilla() {
+    const caja = document.getElementById('plantillaRevision');
+    if (origen !== 'excel' || !excelInfo) { caja.innerHTML = ''; return; }
+    const texto = plantillaEl.value;
+    const partes = [];
+    const conDato = Object.fromEntries((excelInfo.columnas_info || []).map(c => [c.nombre, c.con_dato]));
+    variablesDePlantilla(texto).forEach(variable => {
+      const col = columnaDeVariable(variable);
+      const v = escapeHtml(`{{${variable}}}`);
+      if (col === undefined) {
+        const k = claveVariable(variable);
+        const sugerida = (excelInfo.columnas_info || []).map(c => c.nombre)
+          .find(n => k && (claveVariable(n).includes(k) || k.includes(claveVariable(n))) && claveVariable(n).length > 2);
+        partes.push(`<span class="mal">✖ ${v} no está en el Excel` +
+          (sugerida ? ` — ¿quisiste decir <code>${escapeHtml('{{' + sugerida + '}}')}</code>?` : '') + '</span>');
+        return;
+      }
+      const sin = excelInfo.total - (conDato[col] ?? excelInfo.total);
+      const esLink = claveVariable(col) === 'link';
+      const nota = col !== variable ? ` → «${escapeHtml(col)}»` : '';
+      if (sin > 0 && !esLink) {
+        partes.push(`<span class="aviso">⚠ ${v}${nota}: ${sin.toLocaleString('es-CO')} de ${excelInfo.total.toLocaleString('es-CO')} filas sin dato</span>`);
+      } else {
+        partes.push(`<span class="ok">✔ ${v}${nota}</span>`);
+      }
+    });
+    // {nombre} con una sola llave sale tal cual en el SMS.
+    const sueltas = [...texto.replace(RX_VARIABLE, '').matchAll(/{\s*([^{}]+?)\s*}/g)].map(m => m[0]);
+    if (sueltas.length) {
+      partes.push(`<span class="mal">✖ ${sueltas.map(s => `<code>${escapeHtml(s)}</code>`).join(' ')}: usa doble llave, p. ej. <code>${escapeHtml('{{Nombre Cliente}}')}</code></span>`);
+    }
+    caja.innerHTML = partes.join(' · ');
+  }
+
+  function insertarVariable(nombre) {
+    const texto = `{{${nombre}}}`;
+    const ini = plantillaEl.selectionStart ?? plantillaEl.value.length;
+    const fin = plantillaEl.selectionEnd ?? ini;
+    plantillaEl.value = plantillaEl.value.slice(0, ini) + texto + plantillaEl.value.slice(fin);
+    plantillaEl.focus();
+    plantillaEl.selectionStart = plantillaEl.selectionEnd = ini + texto.length;
+    actualizarMockup();
+  }
+
+  function pintarIdMensaje() {
+    const id = document.getElementById('idMensajeHidden').value;
+    const caja = document.getElementById('idMensajeInfo');
+    caja.innerHTML = id ? `Id Mensaje del mensaje elegido: <code>${escapeHtml(id)}</code> (con Excel va en las filas que no lo traen y define el Link)` +
+      `<button type="button" title="Quitar" id="quitarIdMensaje">&times;</button>` : '';
+    const quitar = document.getElementById('quitarIdMensaje');
+    if (quitar) quitar.addEventListener('click', () => {
+      document.getElementById('idMensajeHidden').value = '';
+      pintarIdMensaje(); actualizarMockup();
+    });
+  }
+
+  // Botones de las variables del Excel (clic = insertar en la plantilla).
+  function pintarVariablesExcel() {
+    if (!excelInfo) return '';
+    const botones = (excelInfo.columnas_info || []).map(c => {
+      const titulo = c.con_dato ? `${c.con_dato.toLocaleString('es-CO')} de ${excelInfo.total.toLocaleString('es-CO')} filas con dato`
+                                : 'Ninguna fila trae este dato';
+      const atributo = (t) => escapeHtml(t).replace(/"/g, '&quot;');   // un encabezado con comillas no rompe el botón
+      return `<button type="button" class="sms-var${c.con_dato ? '' : ' sin-dato'}" data-var="${atributo(c.nombre)}" title="${atributo(titulo)}">` +
+             `${escapeHtml(llaves(c.nombre))}${c.con_dato < excelInfo.total ? ` <small>${c.con_dato}</small>` : ''}</button>`;
+    }).join('');
+    return `<br>Variables para la plantilla (clic para insertar; el número = filas con dato si no todas lo traen):` +
+           `<div class="sms-vars">${botones}</div>`;
+  }
+  excelResumenEl.addEventListener('click', (e) => {
+    const boton = e.target.closest('.sms-var');
+    if (boton) insertarVariable(boton.dataset.var);
+  });
+  {% endraw %}
 
   document.querySelectorAll('#smsOrigen button').forEach(btn => btn.addEventListener('click', () => {
     origen = btn.dataset.origen;
@@ -591,10 +733,13 @@
     }
     recurrenteSection.style.display = origen === 'excel' ? 'none' : '';
     clearResult();
+    actualizarMockup();
   }));
 
   excelFileEl.addEventListener('change', async () => {
     excelId = null;
+    excelInfo = null;
+    actualizarMockup();
     excelResumenEl.innerHTML = '';
     clearResult();
     const archivo = excelFileEl.files[0];
@@ -608,6 +753,10 @@
       try { data = await resp.json(); } catch (e) { data = { message: `Error HTTP ${resp.status}` }; }
       if (!resp.ok || !data.success) throw new Error(data.message || `Error HTTP ${resp.status}`);
       excelId = data.excel_id;
+      excelInfo = {
+        claves: data.claves || {}, ejemplo: data.ejemplo || {}, columnas_info: data.columnas_info || [],
+        links_id_mensaje: data.links_id_mensaje || [], total: data.total_filas || 0
+      };
       const completados = Object.entries(data.completados || {})
         .map(([k, n]) => `${escapeHtml(k)} (${n})`).join(', ');
       excelResumenEl.innerHTML =
@@ -617,8 +766,9 @@
         (completados ? `<br>Completado desde el intradía: ${completados}` : '') +
         (data.con_link_whatsapp ? `<br>Link WhatsApp del Excel en ${data.con_link_whatsapp} registros WS` : '') +
         (data.ws_sin_link ? `<br><span style="color:var(--warning);">${data.ws_sin_link} registros WS sin link: escríbalo en la columna Link WhatsApp o abajo en Link WhatsApp</span>` : '') +
-        `<br>Variables para la plantilla: ${(data.columnas || []).map(c => `<code>{{'{{'}}${escapeHtml(c)}{{'}}'}}</code>`).join(' ')}`;
+        pintarVariablesExcel();
       rowCount.textContent = `${data.total_filas} filas`;
+      actualizarMockup();
       showToast(`✅ Excel cargado: ${data.total_filas} filas`, 'success', 3000);
     } catch (error) {
       excelResumenEl.innerHTML = `<span style="color:var(--danger);">❌ ${escapeHtml(error.message)}</span>`;
@@ -678,7 +828,10 @@
   }
 
   function actualizarMockup() {
-    const texto = plantillaEl.value;
+    const plantilla = plantillaEl.value;
+    // Con Excel el teléfono muestra el SMS del primer cliente, ya con sus datos (y el largo real).
+    const conExcel = origen === 'excel' && excelInfo && plantilla.trim();
+    const texto = conExcel ? mensajeDelEjemplo(plantilla) : plantilla;
     const len = texto.length;
     const segs = estimarSegmentos(len);
     if (!texto.trim()) {
@@ -688,8 +841,11 @@
       phoneBubble.textContent = texto;
       phoneBubble.classList.remove('is-placeholder');
     }
-    phoneMetaCount.textContent = `${len} caracteres · ${segs || 1} segmento(s)`;
-    charCounter.textContent = `${len} caracteres · ${segs || 1} segmento(s) aprox.`;
+    const quien = conExcel ? ' · primer cliente del Excel' : '';
+    phoneMetaCount.textContent = `${len} caracteres · ${segs || 1} segmento(s)${quien}`;
+    charCounter.textContent = `${len} caracteres · ${segs || 1} segmento(s) aprox.${quien}`;
+    revisarPlantilla();
+    pintarIdMensaje();
   }
 
   function showToast(message, type = 'info', duration = 6000) {
@@ -720,7 +876,8 @@
     document.getElementById('previewDetail').style.display = 'none';
     sendBtn.disabled = true;
     previewData = null; totalAEnviar = 0;
-    document.getElementById('idMensajeHidden').value = '';
+    // El Id Mensaje del mensaje elegido se queda (antes se borraba al subir el Excel o cambiar
+    // el origen y el Link de los PBX/WS quedaba vacío); se quita con la × o con Limpiar.
   }
 
   function setLoading(btn, loading) {
@@ -993,6 +1150,10 @@
       // Exclusiones del equipo SMS (#38): una fila por regla.
       document.getElementById('valExclusiones').innerHTML = Object.entries(validacionData.excluidos_reglas || {})
         .map(([regla, n]) => `<div class="row"><span class="label"><i class="fas fa-filter" style="color:var(--warning);"></i> ${escapeHtml(regla)}</span><span class="value">${n}</span></div>`)
+        .join('') +
+        // Variables que algunas filas traen vacías (salen en blanco en el SMS si no hay regla que las excluya).
+        Object.entries(validacionData.variables_vacias || {})
+        .map(([variable, n]) => `<div class="row"><span class="label"><i class="fas fa-exclamation-triangle" style="color:var(--warning);"></i> ${escapeHtml(llaves(variable))} vacía</span><span class="value">${n}</span></div>`)
         .join('');
 
       statTotal.textContent = validacionData.total_consulta || 0;
@@ -1206,6 +1367,7 @@
     scheduleRecurrentBtn.style.display = 'none'; scheduleBtn.style.display = 'inline-flex';
     horaRecurrenteEl.value = '08:00'; fechaLimiteEl.value = ''; intervalo.limpiar();
     document.getElementById('idMensajeHidden').value = '';
+    pintarIdMensaje();
     if (msOperador) msOperador.limpiar();
     document.getElementById('maFiltroCategoria').innerHTML = '<option value="">-- Categoría --</option>';
     document.getElementById('maFiltroIntensidad').innerHTML = '<option value="">Tipo</option>';
@@ -1218,6 +1380,7 @@
 
   // ========== INICIALIZACIÓN ==========
   plantillaEl.addEventListener('input', actualizarMockup);
+  document.getElementById('linkWhatsapp').addEventListener('input', actualizarMockup);
   actualizarMockup();
   
   // Desde Performance › Ciclo de clientes («Cargar»): /config-sms?ciclo=<tarea>&parte=<k>.
