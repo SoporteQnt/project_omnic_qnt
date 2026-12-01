@@ -345,6 +345,7 @@
       <div class="row"><span class="label"><i class="fas fa-copy" style="color:var(--warning);"></i> Duplicados / ya cargados</span><span class="value warning" id="statDuplicados">—</span></div>
       <div class="row"><span class="label"><i class="fas fa-ban" style="color:var(--danger);"></i> Lista negra</span><span class="value danger" id="statBlacklist">—</span></div>
       <div class="row" title="Siempre se quitan: Mantenimiento y Jurídico en etapa judicial cerrada, Mantenimiento con asesor de confirmación o mora -99, y todo cliente con recaudo este mes."><span class="label"><i class="fas fa-filter" style="color:var(--warning);"></i> Filtro de cartera</span><span class="value warning" id="statCartera">—</span></div>
+      <div class="row" id="rowSkill" hidden title="Clientes de operadores que la skill elegida no atiende (p. ej. la 9028 solo recibe MANTENIMIENTO-ESP-QNT y MANTENIMIENTO-QNT-MORAS-ALTAS)."><span class="label"><i class="fas fa-bullseye" style="color:var(--warning);"></i> Fuera de la skill</span><span class="value warning" id="statSkill">—</span></div>
       <div class="row" style="border-top:2px solid var(--border);padding-top:8px;margin-top:4px;">
         <span class="label" style="font-weight:700;">📤 A cargar</span>
         <span class="value primary" id="statAEnviar" style="font-size:1.1rem;color:var(--primary);">—</span>
@@ -685,6 +686,10 @@
     const cartera = document.getElementById('statCartera');
     cartera.textContent = d.filtro_cartera_aplicado === false ? 'sin Contacto__c' : fmt(d.filtro_cartera);
     cartera.title = d.filtro_cartera_texto || '';
+    // Filtro de skill (filtro_skill.py): solo si la skill elegida tiene regla de operadores.
+    document.getElementById('rowSkill').hidden = !d.filtro_skill_aplica;
+    document.getElementById('statSkill').textContent = fmt(d.filtro_skill);
+    document.getElementById('rowSkill').title = d.filtro_skill_texto || '';
     document.getElementById('statAEnviar').textContent = fmt(d.a_enviar);
   }
 
@@ -941,6 +946,9 @@
       if (origenExcel()) agregarArchivos(fd);
       else fd.append('query', queryEl.value.trim());
       if (!agregarAlcance(fd)) { setStatus('err', 'Faltan las campañas'); return; }
+      // Skill elegida: algunas solo aceptan ciertos operadores (filtro_skill.py, 9028 = Mantenimiento).
+      const skillElegida = document.getElementById('colaDestino').value;
+      if (skillElegida && !porOperacionActivo() && !modoExistente()) fd.append('skill', skillElegida);
       // Audio con voz y variables: la validación cuenta cuántos mensajes (campañas) salen.
       const voces = vocesActivas();
       if (vocesConVariables(voces)) fd.append('voces', JSON.stringify(voces));
@@ -983,6 +991,8 @@
     }
   }
   document.getElementById('btnValidate').addEventListener('click', validar);
+  // Cambiar la skill con la base ya validada: se valida otra vez (la skill puede quitar operadores).
+  document.getElementById('colaDestino').addEventListener('change', () => { if (validado) validar(); });
 
   // Contra qué campañas de hoy se quitan los ya cargados (ivr_validacion.alcance_duplicados).
   // Para pasar a un Predictivo los positivos de un audio: «Solo campañas Predictivo», si no

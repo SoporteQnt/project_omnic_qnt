@@ -12654,22 +12654,43 @@ def _ivr_alcance_formulario(data, excluir=True):
         return ALCANCE_GENERAL
 
 
-def validar_consulta_ivr(query, excluir_ya_cargados=True, alcance="general"):
+def validar_consulta_ivr(query, excluir_ya_cargados=True, alcance="general", skill=None):
     """
     Corre la consulta y la filtra para el IVR: lista negra de tutelas (si no
     carga, lanza ErrorTutelas y el cargue se cancela), teléfonos de menos de 10
     dígitos, duplicados en la consulta y, si aplica, ya cargados hoy al IVR o ya en el marcador
-    (en todas las campañas de hoy o solo en las del alcance).
+    (en todas las campañas de hoy o solo en las del alcance). Con skill (ColaDestino), solo los
+    operadores que esa skill acepta (filtro_skill.py, p. ej. 9028 = Mantenimiento de siempre).
     """
     rows = fetch_data_from_bigquery(query)
     if not rows:
         raise ValueError("La consulta no retornó registros.")
-    return validar_registros_ivr(rows, excluir_ya_cargados, alcance)
+    return validar_registros_ivr(rows, excluir_ya_cargados, alcance, skill=skill)
 
 
-def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general"):
+def _filtro_skill_ivr(rows, skill):
+    """filtro_skill.filtrar sobre la base del IVR (BigQuery solo si la skill tiene regla).
+    Lanza filtro_skill.ErrorFiltroSkill (ValueError): la carga se cancela."""
+    import filtro_skill
+    if not filtro_skill.operadores_permitidos(skill):
+        return filtro_skill.aplicar(rows, skill, {})
+    if bq_client is None:
+        init_bigquery()
+    r = filtro_skill.filtrar(bq_client, rows, skill)
+    print(f"🎯 Filtro de skill: {filtro_skill.texto(r, skill)}")
+    if r["filas"] == [] and rows:
+        raise filtro_skill.ErrorFiltroSkill(f"Ningún cliente de la base es para la skill {skill} "
+                                            f"({filtro_skill.texto(r, skill)}).")
+    return r
+
+
+def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general", skill=None):
     """Filtros del IVR sobre una base ya leída (consulta o Excel); ver validar_consulta_ivr."""
+    import filtro_skill
     from ivr_validacion import filtrar_registros_ivr, texto_alcance
+    total_base = len(rows or [])
+    skill_r = _filtro_skill_ivr(rows, skill)
+    rows_originales, rows = rows, skill_r["filas"]
     blacklist = get_blacklist_phones()
     cartera = _filtro_cartera_excluidos(rows)
     ya_cargados = None
@@ -12683,8 +12704,17 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general"):
     resultado["duplicados"] = resultado["duplicados_consulta"] + resultado["ya_cargados_hoy"]
     resultado["alcance_texto"] = texto_alcance(alcance) if excluir_ya_cargados else ""
     resultado["filtro_cartera_texto"] = _filtro_cartera_texto(resultado)
+    # Filtro de skill: los quitados cuentan en el total de la base, no en válidos.
+    resultado["rows"] = rows_originales
+    resultado["total_consulta"] = total_base
+    resultado["filtro_skill"] = skill_r["quitados"]
+    resultado["filtro_skill_operadores"] = skill_r["por_operador"]
+    resultado["filtro_skill_aplica"] = skill_r["aplica"]
+    resultado["filtro_skill_texto"] = filtro_skill.texto(skill_r, skill)
     logger.info(
-        f"📊 Validación IVR: total={resultado['total_consulta']} | filtro de cartera={resultado['filtro_cartera_texto']} | "
+        f"📊 Validación IVR: total={resultado['total_consulta']}"
+        + (f" | filtro de skill={resultado['filtro_skill_texto']}" if skill_r["aplica"] else "")
+        + f" | filtro de cartera={resultado['filtro_cartera_texto']} | "
         f"inválidos={resultado['invalidos']} | "
         f"lista_negra={resultado['lista_negra']} | dup_consulta={resultado['duplicados_consulta']} | "
         f"ya_cargados_hoy={resultado['ya_cargados_hoy']}"
@@ -13124,6 +13154,7 @@ def ivr_validar():
     data = request.form if archivo or request.form else (request.get_json(silent=True) or {})
     query = (data.get("query") or "").strip().rstrip(";")
     excluir = str(data.get("excluir_duplicados", True)).lower() not in ("false", "0")
+    skill = (data.get("skill") or "").strip() or None   # ColaDestino elegida (filtro_skill.py)
     try:
         alcance = _ivr_alcance_formulario(data, excluir)
     except ValueError as exc:
@@ -13140,9 +13171,9 @@ def ivr_validar():
     try:
         if archivo:
             v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir,
-                                      alcance=alcance)
+                                      alcance=alcance, skill=skill)
         else:
-            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance)
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance, skill=skill)
         rows = v["rows"]
         muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()
                    if k != COLUMNA_OPERACION_ARCHIVO}
@@ -13173,6 +13204,9 @@ def ivr_validar():
             "filtro_cartera": v["filtro_cartera"],
             "filtro_cartera_texto": v["filtro_cartera_texto"],
             "filtro_cartera_aplicado": v["filtro_cartera_aplicado"],
+            "filtro_skill": v["filtro_skill"],
+            "filtro_skill_aplica": v["filtro_skill_aplica"],
+            "filtro_skill_texto": v["filtro_skill_texto"],
             "a_enviar": v["a_enviar"],
             "telefono_col": v["telefono_col"],
             "columnas": [c for c in rows[0].keys() if c != COLUMNA_OPERACION_ARCHIVO],
@@ -13326,11 +13360,14 @@ def ivr_cargar():
 
     try:
         # 1. Base (Excel o consulta) + validación propia del IVR
+        # Skill de la campaña nueva (Predictivo) o cola de doble/triple vía: filtro_skill.py
+        skill = None if campana_existente else campos.get("ColaDestino")
         if archivo:
-            v = validar_registros_ivr(leer_bases_archivos(archivo), excluir_ya_cargados=excluir, alcance=alcance)
+            v = validar_registros_ivr(leer_bases_archivos(archivo), excluir_ya_cargados=excluir, alcance=alcance,
+                                      skill=skill)
             query = "Excel: " + ", ".join(n for n, _ in archivo)  # el historial guarda de dónde salió la base
         else:
-            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance)
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance, skill=skill)
         registros = v["registros"]
         if not registros:
             return jsonify({"success": False, "message": "No quedan registros para cargar tras la validación."}), 400
@@ -13565,6 +13602,18 @@ def ivr_cargar_por_operacion():
         else:
             v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance)
         grupos = [g for g in separar_por_operacion(v["registros"], _im.operacion) if skills.get(g["clave"])]
+        # Filtro de skill por grupo (p. ej. MANTENIMIENTO → 9028 deja fuera MANTENIMIENTO_DIGITAL)
+        import filtro_skill
+        if any(filtro_skill.operadores_permitidos(skills[g["clave"]]) for g in grupos):
+            if bq_client is None:
+                init_bigquery()
+            for g in grupos:
+                if filtro_skill.operadores_permitidos(skills[g["clave"]]):
+                    r = filtro_skill.filtrar(bq_client, g["registros"], skills[g["clave"]])
+                    g["registros"] = r["filas"]
+                    if r["quitados"]:
+                        logger.info(f"🎯 Filtro de skill ({g['clave']}): {filtro_skill.texto(r, skills[g['clave']])}")
+            grupos = [g for g in grupos if g["registros"]]
         if not grupos:
             return jsonify({"success": False, "message": "Ninguna operación con skill tiene registros para cargar."}), 400
         for g in grupos:
@@ -14261,7 +14310,8 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                 raise RuntimeError("No se pudo inicializar BigQuery.")
             try:
                 v = validar_consulta_ivr(prog.consulta_sql, excluir_ya_cargados=prog.excluir_duplicados,
-                                         alcance=prog.alcance_duplicados or "general")
+                                         alcance=prog.alcance_duplicados or "general",
+                                         skill=json.loads(prog.campos or "{}").get("ColaDestino"))
             except ValueError as exc:  # sin registros, sin columna de teléfono...
                 if vuelta and str(exc).startswith("La consulta no retornó registros"):
                     raise SinClientesNuevos(f"Vuelta {vuelta}: la consulta no trae registros.")
