@@ -1310,6 +1310,14 @@ def _sms_filas_de_peticion(data):
             if campana and not fila.get("Nombre Campaña"):
                 fila["Nombre Campaña"] = campana
             filas.append(fila)
+        try:   # filtro de cartera también con Excel (la consulta lo trae de fetch_sms_query_rows)
+            filas = _filtro_cartera_filas(filas)["filas"]
+        except ErrorTutelas as exc:
+            return None, "", (jsonify({"success": False, "message": str(exc)}), 500)
+        if not filas:
+            return None, "", (jsonify({"success": False, "message": "El filtro de cartera quitó a todos los clientes "
+                                       "del Excel (etapa judicial cerrada, asesor de confirmación, mora -99 o recaudo "
+                                       "este mes)."}), 400)
         aplicar_link_whatsapp(filas, link_whatsapp, id_mensaje)
         return filas, f"Excel: {cache['archivo']}", None
 
@@ -1393,7 +1401,43 @@ def get_blacklist_phones():
 
     return blacklist
 
-    
+
+def _filtro_cartera_excluidos(rows):
+    """
+    {Contacto__c: motivo} del filtro de cartera (filtro_cartera.py: etapas judiciales cerradas de
+    Mantenimiento/Jurídico, asesor de confirmación y mora -99 de Mantenimiento, recaudo del mes).
+    Una base vacía o sin Contacto__c no lee BigQuery ({}). Si no se puede leer lanza
+    ErrorFiltroCartera (hereda de ErrorTutelas): la carga se cancela.
+    """
+    import filtro_cartera
+    if not rows or not filtro_cartera.columna_contacto(rows[0].keys()):
+        return {}
+    if bq_client is None:
+        init_bigquery()
+    excluidos = filtro_cartera.cargar_excluidos(bq_client)
+    print(f"🧹 Filtro de cartera: {len(excluidos)} clientes que no se cargan (etapa judicial, asesor, mora -99, recaudo del mes)")
+    return excluidos
+
+
+def _filtro_cartera_texto(resultado):
+    """Texto del filtro de cartera de una validación IVR (filtro_cartera_motivos / _aplicado)."""
+    import filtro_cartera
+    return filtro_cartera.texto({"quitados": resultado.get("filtro_cartera", 0),
+                                 "por_motivo": resultado.get("filtro_cartera_motivos") or {},
+                                 "aplicado": resultado.get("filtro_cartera_aplicado", True)})
+
+
+def _filtro_cartera_filas(rows):
+    """filtro_cartera.filtrar sobre filas ya leídas (Robot, SMS, Email). Lanza ErrorFiltroCartera."""
+    import filtro_cartera
+    if bq_client is None:
+        init_bigquery()
+    r = filtro_cartera.filtrar(bq_client, rows)
+    if r["quitados"] or not r["aplicado"]:
+        print(f"🧹 Filtro de cartera: {filtro_cartera.texto(r)}")
+    return r
+
+
 def init_bigquery():
     """Inicializar conexión BigQuery."""
     global bq_client
@@ -1965,7 +2009,8 @@ def execute_sms_schedule(schedule_id: str, reenvio=None):
             infobip_config = config.get("infobip", {})
 
             if prog.filas_excel:
-                filas = json.loads(prog.filas_excel)
+                # Filtro de cartera otra vez al enviar: el recaudo del mes cambia desde que se programó.
+                filas = _filtro_cartera_filas(json.loads(prog.filas_excel))["filas"]
             else:
                 fetched = fetch_sms_query_rows(bq_client, prog.consulta_sql)
                 if not fetched.get("success"):
@@ -4476,6 +4521,16 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
     if filtrar_filas is not None:
         rows = filtrar_filas(rows)
 
+    # 1.3 Filtro de cartera (filtro_cartera.py), siempre: etapas judiciales cerradas de
+    # Mantenimiento/Jurídico, asesor de confirmación y mora -99 de Mantenimiento, recaudo del mes.
+    # Si no se puede leer lanza ErrorFiltroCartera (= ErrorTutelas): no se toca Wolkvox.
+    total_base = len(rows)
+    cartera = _filtro_cartera_filas(rows)
+    rows = cartera["filas"]
+    import filtro_cartera
+    if not rows:
+        raise ValueError(f"Todos los registros fueron quitados por el filtro de cartera: {filtro_cartera.texto(cartera)}.")
+
     # ============================================================
     # 2. DETECTAR COLUMNA DE TELÉFONO
     # ============================================================
@@ -4740,7 +4795,7 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
     # ============================================================
     # 5. ESTADÍSTICAS
     # ============================================================
-    total_consulta = len(rows)
+    total_consulta = total_base
 
     validos = len(registros_validos)
 
@@ -4774,6 +4829,7 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
         f"inválidos={invalidos} | "
         f"lista_negra={lista_negra} | "
         f"duplicados={duplicados} | "
+        f"filtro_cartera={cartera['quitados']} | "
         f"a_enviar={a_enviar} | "
         f"excluir_dup={excluir_duplicados}"
     )
@@ -4795,6 +4851,8 @@ def validar_consulta_wolkvox(query= None, excluir_duplicados=True, rows_override
         "invalidos": invalidos,
         "duplicados": duplicados,
         "lista_negra": lista_negra,
+        "filtro_cartera": cartera["quitados"],
+        "filtro_cartera_texto": filtro_cartera.texto(cartera),
         "a_enviar": a_enviar,
     }
 
@@ -5503,6 +5561,8 @@ def wolkvox_validar():
             "invalidos": resultado["invalidos"],
             "duplicados": resultado["duplicados"],
             "lista_negra": resultado["lista_negra"],
+            "filtro_cartera": resultado["filtro_cartera"],
+            "filtro_cartera_texto": resultado["filtro_cartera_texto"],
             "a_enviar": resultado["a_enviar"],
             "excluir_duplicados": excluir_duplicados,  
         })
@@ -8036,6 +8096,8 @@ def auto_campaigns_upload_excel():
             "invalidos": validacion["invalidos"],
             "duplicados": validacion["duplicados"],
             "lista_negra": validacion["lista_negra"],
+            "filtro_cartera": validacion["filtro_cartera"],
+            "filtro_cartera_texto": validacion["filtro_cartera_texto"],
             "a_enviar": validacion["a_enviar"],
             "excluir_duplicados": excluir_duplicados,
         })
@@ -11383,8 +11445,11 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
             init_bigquery()
         try:
             blacklist = get_blacklist_phones()
-        except ErrorTutelas as exc:   # sin la lista de tutelas no se carga nada
-            _agente_evento("decision", "error", f"No se pudo leer la lista negra de tutelas: no se cargó. {exc}", simulada=sim)
+            import filtro_cartera as _fc   # siempre: etapas judiciales, asesor, mora -99 y recaudo del mes
+            cartera = _fc.cargar_excluidos(bq_client)
+        except ErrorTutelas as exc:   # sin la lista de tutelas (o el filtro de cartera) no se carga nada
+            _agente_evento("decision", "error", f"No se pudo leer la lista negra de tutelas o el filtro de cartera: "
+                           f"no se cargó. {exc}", simulada=sim)
             return bases
         try:   # modelo de contacto (si está encendido): solo las tareas guardadas en el Ciclo tienen puntaje
             puntajes = _agente_puntajes(client, hoy, [t["id"] for t in tareas if not t.get("_filas")])
@@ -11401,7 +11466,8 @@ def _agente_cargar(client, hoy, tareas, cfg, sim, motivo, razon=""):
             filas = t.get("_filas") or [dict(zip(_ci.COLUMNAS, f)) for f in _cb.filas(client, t)]
             filas, quitados = _am.quitar_de_comercial(filas, comercial)
             excluir = plan["excluir_ya_cargados"]
-            v = filtrar_registros_ivr(filas, blacklist, ya if excluir else None, excluir) if filas else {"registros": []}
+            v = (filtrar_registros_ivr(filas, blacklist, ya if excluir else None, excluir, cartera=cartera)
+                 if filas else {"registros": []})
             registros = v["registros"]
             prob = puntajes.get(t["id"]) or {}
             if prob and registros:
@@ -12605,6 +12671,7 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general"):
     """Filtros del IVR sobre una base ya leída (consulta o Excel); ver validar_consulta_ivr."""
     from ivr_validacion import filtrar_registros_ivr, texto_alcance
     blacklist = get_blacklist_phones()
+    cartera = _filtro_cartera_excluidos(rows)
     ya_cargados = None
     if excluir_ya_cargados:
         # Lo cargado hoy desde la app (al instante) + lo que ya está en el marcador (todo usuario)
@@ -12612,11 +12679,13 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general"):
         marcador = _ivr_en_marcador_hoy(alcance)
         ya_cargados["contactos"] |= marcador["contactos"]
         ya_cargados["telefonos"] |= marcador["telefonos"]
-    resultado = filtrar_registros_ivr(rows, blacklist, ya_cargados, excluir_ya_cargados)
+    resultado = filtrar_registros_ivr(rows, blacklist, ya_cargados, excluir_ya_cargados, cartera=cartera)
     resultado["duplicados"] = resultado["duplicados_consulta"] + resultado["ya_cargados_hoy"]
     resultado["alcance_texto"] = texto_alcance(alcance) if excluir_ya_cargados else ""
+    resultado["filtro_cartera_texto"] = _filtro_cartera_texto(resultado)
     logger.info(
-        f"📊 Validación IVR: total={resultado['total_consulta']} | inválidos={resultado['invalidos']} | "
+        f"📊 Validación IVR: total={resultado['total_consulta']} | filtro de cartera={resultado['filtro_cartera_texto']} | "
+        f"inválidos={resultado['invalidos']} | "
         f"lista_negra={resultado['lista_negra']} | dup_consulta={resultado['duplicados_consulta']} | "
         f"ya_cargados_hoy={resultado['ya_cargados_hoy']}"
         + (f" (en {resultado['alcance_texto']})" if excluir_ya_cargados else "")
@@ -13101,6 +13170,9 @@ def ivr_validar():
             "ya_cargados_hoy": v["ya_cargados_hoy"],
             "alcance_texto": v["alcance_texto"],
             "lista_negra": v["lista_negra"],
+            "filtro_cartera": v["filtro_cartera"],
+            "filtro_cartera_texto": v["filtro_cartera_texto"],
+            "filtro_cartera_aplicado": v["filtro_cartera_aplicado"],
             "a_enviar": v["a_enviar"],
             "telefono_col": v["telefono_col"],
             "columnas": [c for c in rows[0].keys() if c != COLUMNA_OPERACION_ARCHIVO],
@@ -13939,8 +14011,27 @@ def ivr_dashboard_positivos_excel():
 # ==================== PUENTE EN VIVO (IVR → CAMPAÑA, API ESTAQ) ====================
 # Marcador › Puente en vivo (puente_ivr.py / puente_ivr_web.py): cada N minutos lee los positivos
 # de las campañas IVR directo de EstaQ y los agrega a una campaña destino con Solati_MarcadorAdd.
+# Fuente «consulta generadora» (jtortiz 30/11/2026): la vuelta corre una consulta con los filtros
+# de Enviar (tutelas, lista negra, inválidos, duplicados; sin «ya cargados hoy»: el puente quita
+# solo a los que ya están en la campaña destino).
+def _puente_leer_consulta(sql):
+    rows = fetch_data_from_bigquery(sql)
+    return validar_registros_ivr(rows, excluir_ya_cargados=False) if rows else None
+
+
+def _puente_estimar_consulta(sql):
+    """GB que lee la consulta (dry run). Lanza si no es una consulta de solo lectura."""
+    from google.cloud import bigquery as _bq
+    from consulta_segura import verificar_consulta_lectura
+    from auto_campaign_executor import bq_client as _cliente
+    texto = verificar_consulta_lectura(_cliente, sql)
+    job = _cliente.query(texto, job_config=_bq.QueryJobConfig(dry_run=True, use_query_cache=False))
+    return (job.total_bytes_processed or 0) / 1e9
+
+
 import puente_ivr_web
-puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre)
+puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre, leer_consulta=_puente_leer_consulta,
+                        estimar_consulta=_puente_estimar_consulta)
 
 
 # ==================== PROGRAMACIONES IVR (ESTAQ) ====================

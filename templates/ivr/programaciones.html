@@ -696,7 +696,7 @@
       } else {
         caja.className = 'ep-prueba ' + (data.a_enviar ? 'ok' : 'err');
         caja.textContent = `${data.a_enviar ? '✅' : '⚠️'} Ahora cargaría ${n(data.a_enviar)} registros de ${n(data.total_consulta)} `
-          + `(${n(data.invalidos)} inválidos, ${n(data.lista_negra)} en lista negra, ${n(data.duplicados_consulta)} repetidos en la consulta`
+          + `(${n(data.filtro_cartera)} por el filtro de cartera, ${n(data.invalidos)} inválidos, ${n(data.lista_negra)} en lista negra, ${n(data.duplicados_consulta)} repetidos en la consulta`
           + (data.alcance_texto ? `, ${n(data.ya_cargados_hoy)} ya están en ${data.alcance_texto}` : '') + ').';
       }
     } catch (err) {

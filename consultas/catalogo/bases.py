@@ -1,0 +1,270 @@
+"""
+bases.py — arma una base del catálogo en una sola corrida (jcdelgadillo 30/11/2026, comando /bases).
+
+Cada entrada del catálogo es un .sql de esta carpeta que devuelve UNA fila por Contacto__c (quiénes) con sus columnas de
+detalle y usa los parámetros @desde / @hasta. bases.py le agrega lo que es igual para toda base para llamar:
+  - exclusiones estándar: paz y salvo (operador PAZ_SALVO o acuerdo PYS), Altura_mora -99, saldo 0, fuera del intradía
+    y contacto efectivo hoy (gestiones o intradía; sin página web, Facebook ni Instagram);
+  - operación = los 6 grupos (MANTENIMIENTO, RECAUDO, DIGITAL, RBK, JURIDICO, EXTERNOS; resto OTROS);
+  - teléfono = estrategia de Esteban (último contacto efectivo, llamada primero, sin bloqueados; si no hay, el 1.º del
+    modelo; si no, relleno solo llamada) con la regla de consultas/telefonos_intradia_simulacion.py;
+  - formato: Excel en Descargas, hoja Base (Consecutivo, Telefono, Contacto__c, Operador, Operacion) y hoja Detalle.
+
+Uso (Omnic no tiene que estar detenido; solo lee BigQuery):
+  python consultas/catalogo/bases.py lista
+  python consultas/catalogo/bases.py caidos --operaciones RBK,DIGITAL,RECAUDO [--desde 2026-11-01] [--hasta 2026-11-28] --conteo
+  python consultas/catalogo/bases.py caidos --operaciones RBK,DIGITAL,RECAUDO [--desde …] [--hasta …]
+  opciones: --con-contactados-hoy (no los quita), --sql (solo imprime el SQL)
+"""
+import argparse
+import importlib.util
+import os
+import sys
+import time
+from datetime import date, timedelta
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+RAIZ = os.path.dirname(os.path.dirname(AQUI))
+sys.path.insert(0, RAIZ)
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+P = "capable-arbor-209819"
+OPERACIONES = ("MANTENIMIENTO", "RECAUDO", "DIGITAL", "RBK", "JURIDICO", "EXTERNOS")
+WEB = "('PAGINA WEB','FACEBOOK','INSTAGRAM')"
+
+# Catálogo: clave -> archivo, palabras clave, definición en español, orden de la base. Una entrada nueva = un .sql + una línea aquí
+# + una fila en README.md.
+CATALOGO = {
+    "caidos": {
+        "archivo": "caidos.sql", "titulo": "Caidos",
+        "palabras": ("caidos", "caídos", "acuerdos caidos", "acuerdos caídos", "incumplidos"),
+        "definicion": "último acuerdo abierto con una fecha de pago entre @desde y @hasta sin pagar completa (sin gracia, por valor; "
+                      "caídos nuevos: quien ya venía atrasado de antes no entra)",
+        "orden": [("Fecha_caida", True)],
+        "decidido": "30/11/2026",
+    },
+    "otras_prioridades": {
+        "archivo": "otras_prioridades.sql", "titulo": "Otras_prioridades",
+        "palabras": ("otras prioridades", "otras_prioridades", "op"),
+        "definicion": "mejor gestión del mes = «Otras prioridades», sin acuerdo ni pago este mes (@desde = 1.º del mes actual)",
+        "orden": [("Fecha_ultimo_contacto", False)],
+        "decidido": "30/11/2026",
+    },
+    "vigentes": {
+        "archivo": "vigentes.sql", "titulo": "Vigentes",
+        "palabras": ("vigentes", "clientes vigentes", "acuerdos vigentes"),
+        "definicion": "último acuerdo abierto cuya cuota inicial (Fecha_Cuota_1__c) es hoy o después, dentro de @desde..@hasta "
+                      "(por defecto: solo hoy); NO quita a los contactados hoy (muchos firmaron hoy)",
+        "orden": [("Fecha_cuota_inicial", True)],
+        "desde": "hoy", "hasta": "hoy", "quitar_contactados_hoy": False,
+        "decidido": "30/11/2026",
+    },
+    "renuentes": {
+        "archivo": "renuentes.sql", "titulo": "Renuentes",
+        "palabras": ("renuentes", "renuente", "clientes renuentes"),
+        "definicion": "mejor gestión del mes (cierre del intradía del mes de @desde) = RENUENTE (sin «No interesado»); "
+                      "salen los que después del mes firmaron acuerdo o pagaron; operación de hoy",
+        "orden": [("Fecha_mejor_gestion_mes", False)],
+        "decidido": "30/11/2026",
+    },
+}
+
+
+def buscar(nombre: str) -> str:
+    n = nombre.strip().lower().replace("-", "_")
+    if n in CATALOGO:
+        return n
+    for k, v in CATALOGO.items():
+        if n in v["palabras"] or n.replace("_", " ") in v["palabras"]:
+            return k
+    sys.exit(f"«{nombre}» no está en el catálogo. Opciones: {', '.join(CATALOGO)}")
+
+
+def sql_grupo(col: str) -> str:
+    import ciclo as ci
+    return ci._sql_grupo(col).replace("'SATELITES'", "'EXTERNOS'")
+
+
+def sql_base(clave: str) -> str:
+    q = open(os.path.join(AQUI, CATALOGO[clave]["archivo"]), encoding="utf-8").read()
+    q = "\n".join(l for l in q.splitlines() if not l.lstrip().startswith("--")).strip().rstrip(";")
+    return f"""
+WITH q AS (
+{q}
+),
+i AS (
+  SELECT Contacto__c, Operado_Por__c, Altura_mora, Saldo_Capital_cliente, Estado_Acuerdo_Pago_1, Fecha_Ultimo_contacto, Canal_Ult_Contacto
+  FROM `{P}.Campanas.Campanas_intradia`
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1
+),
+pys AS (SELECT DISTINCT Contacto__c FROM `{P}.Temporal.Omnic_Acuerdos_Ultima`
+        WHERE IFNULL(Contacto__c, '') != '' AND UPPER(IFNULL(Estado__c, '')) LIKE '%PYS%'),
+hoy AS (
+  SELECT DISTINCT ID_ContactoSalesforce AS cli FROM `{P}.MySql.qnt_GestionOportunidad`
+  WHERE DATE(ges_fechaGestion) = @hoy AND UPPER(ges_estadoContacto) IN ('CLIENTE CONTACTADO', 'CLIENTE_CONTACTADO')
+    AND UPPER(IFNULL(ges_canal, '')) NOT IN {WEB} AND ID_ContactoSalesforce IN (SELECT Contacto__c FROM q)
+)
+SELECT q.*, i.Operado_Por__c AS Operador, {sql_grupo('i.Operado_Por__c')} AS Operacion,
+  CASE WHEN i.Contacto__c IS NULL THEN 'no está en el intradía'
+       WHEN UPPER(TRIM(IFNULL(i.Operado_Por__c, ''))) = 'PAZ_SALVO' OR pys.Contacto__c IS NOT NULL
+            OR UPPER(IFNULL(i.Estado_Acuerdo_Pago_1, '')) LIKE '%PYS%' THEN 'paz y salvo / PYS'
+       WHEN IFNULL(i.Altura_mora, 0) = -99 THEN 'mora -99'
+       WHEN IFNULL(i.Saldo_Capital_cliente, 0) <= 0 THEN 'saldo 0'
+  END AS fuera_estandar,
+  (hoy.cli IS NOT NULL OR (DATE(i.Fecha_Ultimo_contacto) = @hoy AND UPPER(IFNULL(i.Canal_Ult_Contacto, '')) NOT IN {WEB})) AS contacto_hoy
+FROM q
+LEFT JOIN i ON i.Contacto__c = q.Contacto__c
+LEFT JOIN pys ON pys.Contacto__c = q.Contacto__c
+LEFT JOIN hoy ON hoy.cli = q.Contacto__c
+"""
+
+
+ESPERA_DESCARGA = 45   # s; una descarga sana de estas bases tarda 1–3 s
+
+
+def traer(client, sql: str, params: list):
+    """Corre la consulta y baja el resultado con límite de tiempo (30/11/2026: sin Storage API la descarga va por HTTP y,
+    si la red corta la conexión a mitad de camino (SSL EOF), se quedaba ~2,5 min esperando). Si la descarga se pasa de
+    ESPERA_DESCARGA o falla, la repite leyendo la tabla de resultados del mismo trabajo: no vuelve a correr la consulta
+    ni lee más GB."""
+    import concurrent.futures as cf
+    from google.cloud import bigquery
+    import time
+    t0 = time.time()
+    for intento in range(2):
+        try:
+            # envío: sano < 5 s; si la red lo deja colgado, la librería lo reintenta sola al pasar este límite
+            job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params), timeout=10)
+            t1 = time.time()
+            job.result(timeout=300)
+            t2 = time.time()
+            break
+        except Exception as e:
+            if intento:
+                raise
+            print(f"  (la consulta falló por la red: {type(e).__name__}; se repite una vez)")
+    with cf.ThreadPoolExecutor(max_workers=3) as ex:
+        for intento in range(3):
+            if intento == 0:
+                fut = ex.submit(lambda: job.to_dataframe(create_bqstorage_client=False))
+            else:
+                fut = ex.submit(lambda: client.list_rows(job.destination, timeout=30).to_dataframe(create_bqstorage_client=False))
+            try:
+                df = fut.result(timeout=ESPERA_DESCARGA)
+                t3 = time.time()
+                if t3 - t0 > 15:
+                    print(f"  (lento: enviar {t1 - t0:.0f} s · BigQuery {t2 - t1:.0f} s · descargar {t3 - t2:.0f} s)")
+                return df, job
+            except Exception as e:
+                motivo = "se demoró más de %d s" % ESPERA_DESCARGA if isinstance(e, cf.TimeoutError) else type(e).__name__
+                print(f"  (la descarga {motivo}; se repite sin volver a correr la consulta)")
+        raise RuntimeError("No se pudo bajar el resultado de BigQuery después de 3 intentos (revisar la red).")
+
+
+def telefonos(client, clis: list):
+    """Teléfono de la estrategia de Esteban para estos clientes (una consulta, ~10 GB, ~15 s)."""
+    from google.cloud import bigquery
+    argv, sys.argv = sys.argv, [sys.argv[0]]
+    spec = importlib.util.spec_from_file_location("sim", os.path.join(RAIZ, "consultas", "telefonos_intradia_simulacion.py"))
+    sim = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sim)
+    sys.argv = argv
+    sql = "WITH i AS" + sim.SQL.split(" AS\nWITH i AS", 1)[1]
+    sql = sql.replace(f"FROM `{sim.P}.Campanas.Campanas_intradia` GROUP BY 1",
+                      f"FROM `{sim.P}.Campanas.Campanas_intradia` WHERE Contacto__c IN UNNEST(@clis) GROUP BY 1", 1)
+    assert "UNNEST(@clis)" in sql, "cambió telefonos_intradia_simulacion.py: revisar el recorte"
+    t, j = traer(client, sql, [bigquery.ArrayQueryParameter("clis", "STRING", clis)])
+    si = lambda x: bool(x) if x is not None and x == x and str(x) != "<NA>" else False   # bool de numpy / NA de pandas
+    t["Tipo_telefono"] = [
+        "relleno (solo llamada)" if si(r) else (f"contacto {tt}" if si(tc) else "modelo")
+        for r, tc, tt in zip(t["n1_relleno"], t["n1_es_tc"], t["tc_tipo"])]
+    return t.rename(columns={"n1": "Telefono"})[["Contacto__c", "Telefono", "Tipo_telefono", "localizado_historico"]], j
+
+
+def _gb(j) -> float:
+    return round((j.total_bytes_processed or 0) / 1e9, 1)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Bases del catálogo (/bases)")
+    ap.add_argument("nombre", help="clave o palabra clave del catálogo, o «lista»")
+    ap.add_argument("--operaciones", default="", help="separadas por coma (vacío = todas las 6)")
+    ap.add_argument("--desde", help="AAAA-MM-DD (por defecto 1.º del mes)")
+    ap.add_argument("--hasta", help="AAAA-MM-DD (por defecto ayer)")
+    ap.add_argument("--conteo", action="store_true", help="solo cuenta (sin teléfono ni Excel)")
+    ap.add_argument("--con-contactados-hoy", action="store_true", help="no quitar los contactados hoy")
+    ap.add_argument("--sql", action="store_true", help="solo imprimir el SQL")
+    a = ap.parse_args()
+
+    if a.nombre == "lista":
+        for k, v in CATALOGO.items():
+            print(f"{k:20} {', '.join(v['palabras'])}\n{'':20} {v['definicion']} (decidido {v['decidido']})")
+        return
+    clave = buscar(a.nombre)
+    cat = CATALOGO[clave]
+    hoy = date.today()
+    # valores por defecto: los de la entrada del catálogo («hoy») o 1.º del mes y ayer
+    desde = date.fromisoformat(a.desde) if a.desde else (hoy if cat.get("desde") == "hoy" else hoy.replace(day=1))
+    hasta = date.fromisoformat(a.hasta) if a.hasta else (hoy if cat.get("hasta") == "hoy" else hoy - timedelta(days=1))
+    ops = [o.strip().upper() for o in a.operaciones.split(",") if o.strip()] or list(OPERACIONES)
+    malas = [o for o in ops if o not in OPERACIONES]
+    if malas:
+        sys.exit(f"Operación desconocida: {malas}. Opciones: {', '.join(OPERACIONES)}")
+    sql = sql_base(clave)
+    if a.sql:
+        print(sql)
+        return
+
+    from google.cloud import bigquery
+    from conexion_bigquery import get_bigquery_client
+    t0 = time.time()
+    client = get_bigquery_client()
+    params = [bigquery.ScalarQueryParameter("desde", "DATE", desde), bigquery.ScalarQueryParameter("hasta", "DATE", hasta),
+              bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]
+    d, j = traer(client, sql, params)
+    print(f"{clave}: {cat['definicion']}")
+    print(f"Periodo {desde} a {hasta} · operaciones {', '.join(ops)} · leyó {_gb(j)} GB")
+    print(f"Cumplen la definición (todas las operaciones): {len(d)}")
+    d = d[d["Operacion"].isin(ops)]
+    print(f"En las operaciones pedidas: {len(d)}")
+    for motivo, n in d["fuera_estandar"].value_counts().items():
+        print(f"  salen {motivo}: {n}")
+    d = d[d["fuera_estandar"].isna()]
+    if not a.con_contactados_hoy and cat.get("quitar_contactados_hoy", True):
+        print(f"  salen contactados hoy: {int(d['contacto_hoy'].sum())}")
+        d = d[~d["contacto_hoy"]]
+    print(f"Quedan: {len(d)}  " + " · ".join(f"{k} {v}" for k, v in d["Operacion"].value_counts().items()))
+    if a.conteo or d.empty:
+        print(f"({time.time() - t0:.0f} s)")
+        return
+
+    import pandas as pd
+    t, jt = telefonos(client, d["Contacto__c"].tolist())
+    b = d.merge(t, on="Contacto__c", how="left")
+    sin = int(b["Telefono"].isna().sum())
+    print(f"Teléfono (leyó {_gb(jt)} GB): " + " · ".join(f"{k} {v}" for k, v in b["Tipo_telefono"].value_counts().items())
+          + (f" · salen sin teléfono: {sin}" if sin else ""))
+    b = b[b["Telefono"].notna()]
+    cols_orden = ["Operacion", "Operador"] + [c for c, _ in cat["orden"]] + ["Contacto__c"]
+    asc = [True, True] + [x for _, x in cat["orden"]] + [True]
+    b = b.sort_values(cols_orden, ascending=asc).reset_index(drop=True)
+    b.insert(0, "Consecutivo", range(1, len(b) + 1))
+    base = ["Consecutivo", "Telefono", "Contacto__c", "Operador", "Operacion"]
+    detalle = base + ["Tipo_telefono", "localizado_historico"] + [
+        c for c in b.columns if c not in base + ["Tipo_telefono", "localizado_historico", "fuera_estandar", "contacto_hoy"]]
+    etiqueta = "_".join(ops) if len(ops) < len(OPERACIONES) else "TODAS"
+    nombre = f"{cat['titulo']}_{etiqueta}_{desde.strftime('%d-%m')}_a_{hasta.strftime('%d-%m')}_{hoy.strftime('%d-%m-%Y')}.xlsx"
+    ruta = os.path.join(os.path.expanduser("~"), "Downloads", nombre)
+    with pd.ExcelWriter(ruta) as w:
+        b[base].to_excel(w, sheet_name="Base", index=False)
+        b[detalle].to_excel(w, sheet_name="Detalle", index=False)
+    print(f"BASE: {len(b)} clientes · " + " · ".join(f"{k} {v}" for k, v in b["Operacion"].value_counts().items()))
+    print(f"Excel: {ruta}")
+    print(f"({time.time() - t0:.0f} s)")
+
+
+if __name__ == "__main__":
+    main()

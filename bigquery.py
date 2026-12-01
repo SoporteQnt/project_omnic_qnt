@@ -237,8 +237,21 @@ def fetch_sms_query_rows(client, query: str, *, max_rows: int = 50000) -> dict:
             rows.append(dict(row))
             if len(rows) >= max_rows:
                 break
+        # Filtro de cartera (filtro_cartera.py), siempre: etapas judiciales cerradas de Mantenimiento/
+        # Jurídico, asesor de confirmación y mora -99 de Mantenimiento, recaudo del mes. Si no se puede
+        # leer, no se devuelven filas: el envío se cancela.
+        import filtro_cartera
+        try:
+            cartera = filtro_cartera.filtrar(client, rows)
+        except filtro_cartera.ErrorFiltroCartera as exc:
+            return {"success": False, "message": str(exc), "rows": []}
+        if cartera["quitados"] or not cartera["aplicado"]:
+            logger.info(f"🧹 Filtro de cartera (SMS/Email): {filtro_cartera.texto(cartera)}")
+        rows = cartera["filas"]
         return {"success": True, "rows": rows, "total": len(rows),
-                "message": f"Se obtuvieron {len(rows)} fila(s) desde BigQuery."}
+                "filtro_cartera": cartera["quitados"], "filtro_cartera_texto": filtro_cartera.texto(cartera),
+                "message": f"Se obtuvieron {len(rows)} fila(s) desde BigQuery"
+                           + (f" (filtro de cartera: {filtro_cartera.texto(cartera)})." if cartera["quitados"] else ".")}
     except Exception as exc:
         logger.error(f"Error fetch_sms_query_rows: {exc}")
         return {"success": False, "message": str(exc), "rows": []}
