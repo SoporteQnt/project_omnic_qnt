@@ -1290,9 +1290,11 @@ def _sms_filas_de_peticion(data):
     subido (excel_id) o la consulta. Devuelve (filas, origen, error_response);
     origen es la consulta o "Excel: <archivo>" (queda en SmsLog y en la
     programación). El link de WhatsApp de pantalla (cambia cada día) va en
-    las filas con Id Mensaje WS que no traen Link.
+    las filas con Id Mensaje WS que no traen Link. Con Excel, además, el Id
+    Mensaje del mensaje elegido va en las filas que no lo traen, con su link
+    (PBX, PAG, LAND), y Contacto__c = Id Cliente para el filtro de cartera.
     """
-    from services.sms_excel import aplicar_link_whatsapp
+    from services.sms_excel import aplicar_link_whatsapp, completar_desde_pantalla, con_contacto
 
     link_whatsapp = (data.get("link_whatsapp") or "").strip()
     id_mensaje = (data.get("id_mensaje") or "").strip()
@@ -1311,14 +1313,14 @@ def _sms_filas_de_peticion(data):
                 fila["Nombre Campaña"] = campana
             filas.append(fila)
         try:   # filtro de cartera también con Excel (la consulta lo trae de fetch_sms_query_rows)
-            filas = _filtro_cartera_filas(filas)["filas"]
+            filas = _filtro_cartera_filas(con_contacto(filas))["filas"]
         except ErrorTutelas as exc:
             return None, "", (jsonify({"success": False, "message": str(exc)}), 500)
         if not filas:
             return None, "", (jsonify({"success": False, "message": "El filtro de cartera quitó a todos los clientes "
                                        "del Excel (etapa judicial cerrada, asesor de confirmación, mora -99 o recaudo "
                                        "este mes)."}), 400)
-        aplicar_link_whatsapp(filas, link_whatsapp, id_mensaje)
+        completar_desde_pantalla(filas, link_whatsapp, id_mensaje)
         return filas, f"Excel: {cache['archivo']}", None
 
     query = (data.get("query") or "").strip()
@@ -1331,7 +1333,7 @@ def _sms_filas_de_peticion(data):
 @app.route("/api/sms/excel", methods=["POST"])
 def sms_subir_excel():
     """Sube el Excel de la base SMS, completa desde el intradía y lo deja en cache."""
-    from services.sms_excel import excel_a_filas_sms
+    from services.sms_excel import excel_a_filas_sms, info_para_pantalla
     import uuid
 
     archivo = request.files.get("file")
@@ -1364,6 +1366,7 @@ def sms_subir_excel():
         "archivo": archivo.filename,
         "columnas": list(filas[0].keys()) if filas else [],
         **resumen,
+        **info_para_pantalla(filas),
     })
 
 
@@ -1729,6 +1732,7 @@ def sms_validar():
             "duplicados": len(duplicates),
             "blacklist": len(blocked),
             "excluidos_reglas": details.get("excluidos_reglas", {}),
+            "variables_vacias": details.get("empty_variables", {}),
             "a_enviar": len(allowed),
             "preview": preview_mensajes
         })
@@ -2010,7 +2014,9 @@ def execute_sms_schedule(schedule_id: str, reenvio=None):
 
             if prog.filas_excel:
                 # Filtro de cartera otra vez al enviar: el recaudo del mes cambia desde que se programó.
-                filas = _filtro_cartera_filas(json.loads(prog.filas_excel))["filas"]
+                # con_contacto: las guardadas antes traían el cliente solo en Id Cliente.
+                from services.sms_excel import con_contacto
+                filas = _filtro_cartera_filas(con_contacto(json.loads(prog.filas_excel)))["filas"]
             else:
                 fetched = fetch_sms_query_rows(bq_client, prog.consulta_sql)
                 if not fetched.get("success"):
@@ -10425,6 +10431,103 @@ def cumplimiento_datos():
     return jsonify(salida)
 
 
+# ── Performance › Recaudo esperado ──────────────────────────────────────────
+# Las cuotas de los acuerdos que vencen cada día: cuánto se debía recaudar, si se pagó y, si no,
+# qué pasó con ese cliente (recaudo_esperado.py, docs/performance.md). Solo lee BigQuery.
+
+@app.route("/recaudo-esperado")
+def recaudo_esperado_pagina():
+    return render_template("contacto/recaudo_esperado.html")
+
+
+def _recaudo_esperado_filtros(hoy):
+    """(mes, filtros) de la petición, validados → ValueError con el motivo."""
+    import recaudo_esperado as _re
+    import contacto as _ct
+    a = request.args
+    mes = a.get("mes") or hoy.strftime("%Y-%m")
+    if mes not in _re.meses_disponibles(hoy):
+        raise ValueError(f"Mes no disponible: {mes}")
+    situacion = a.get("situacion", "vivos")
+    dia = a.get("dia", "")
+    validos = {
+        "grupo": ("", *_ct.GRUPOS), "tipo": ("", *dict(_re.TIPOS)), "estado": ("", *dict(_re.ESTADOS)),
+        "motivo": ("", *dict(_re.MOTIVOS)), "situacion": ("vivos", "todas", *dict(_re.SITUACIONES)),
+    }
+    for clave, opciones in validos.items():
+        if a.get(clave, opciones[0]) not in opciones:
+            raise ValueError(f"Valor no válido para {clave}")
+    if dia and dia != "proximos" and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", dia):
+        raise ValueError("Día no válido")
+    return mes, {"grupo": a.get("grupo", ""), "operador": a.get("operador", "")[:80],
+                 "situacion_f": "" if situacion == "todas" else situacion, "tipo": a.get("tipo", ""),
+                 "dia": dia, "estado": a.get("estado", ""), "motivo_f": a.get("motivo", "")}
+
+
+@app.route("/api/recaudo-esperado")
+def recaudo_esperado_datos():
+    import recaudo_esperado as _re
+    import contacto as _ct
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    try:
+        mes, filtros = _recaudo_esperado_filtros(hoy)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    try:
+        datos = _re.leer(get_bigquery_client(), mes, hoy, request.args.get("refrescar") == "1")
+        salida = _re.resumir(datos["filas"], datos["hoy"], mes, **filtros)
+    except Exception as e:
+        logger.exception("Error leyendo Recaudo esperado")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    salida.update({
+        "mes": mes, "meses": _re.meses_disponibles(hoy), "hoy": datos["hoy"],
+        "corte_plan": datos["corte_plan"], "corte_gestiones": datos["corte_gestiones"],
+        "actualizado": ahora.strftime("%d/%m/%Y %H:%M"), "grupos": list(_ct.GRUPOS),
+        "situaciones_lista": _re.SITUACIONES, "estados_lista": _re.ESTADOS, "motivos_lista": _re.MOTIVOS,
+        "tipos_lista": _re.TIPOS, "antes_lista": _re.ANTES,
+        "reglas": {"dias_antes": _re.DIAS_ANTES, "dias_despues": _re.DIAS_DESPUES, "dias_proximos": _re.DIAS_PROXIMOS,
+                   "valor_minimo": _re.VALOR_MINIMO, "limite": _re.LIMITE_CLIENTES},
+    })
+    return jsonify(salida)
+
+
+@app.route("/api/recaudo-esperado/descargar")
+def recaudo_esperado_descargar():
+    """CSV de la lista que muestra la página (todo=1: todas las cuotas del mes con los filtros)."""
+    import recaudo_esperado as _re
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        mes, filtros = _recaudo_esperado_filtros(hoy)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    try:
+        datos = _re.leer(get_bigquery_client(), mes, hoy)
+    except Exception as e:
+        logger.exception("Error leyendo Recaudo esperado (CSV)")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    todo = request.args.get("todo") == "1"
+    filas = _re.lista(datos["filas"], datos["hoy"], mes, todo=todo, **filtros)
+    sufijo = "_todo" if todo else (f"_{filtros['dia']}" if filtros["dia"] else "")
+    return send_file(io.BytesIO(_re.csv_texto(filas).encode("utf-8")), as_attachment=True,
+                     download_name=f"recaudo_esperado_{mes}{sufijo}.csv", mimetype="text/csv")
+
+
+@app.route("/api/recaudo-esperado/cliente")
+def recaudo_esperado_cliente():
+    """Acuerdos, plan de pagos, pagos y gestiones de un cliente (sin observaciones ni teléfonos)."""
+    import recaudo_esperado as _re
+    cli = request.args.get("cli", "")
+    if not _re.cli_valido(cli):
+        return jsonify({"error": "Cliente no válido"}), 400
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        return jsonify(_re.detalle_cliente(get_bigquery_client(), cli, hoy, request.args.get("refrescar") == "1"))
+    except Exception as e:
+        logger.exception("Error leyendo el detalle de un cliente (Recaudo esperado)")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+
+
 # ── Performance › Ciclo de clientes ─────────────────────────────────────────
 # Parte 1: propuestas por grupo × etapa × franja con las reglas de ciclo.py, aprobación (arma
 # la base real en BigQuery) y descarga en Excel. Las tareas aprobadas y los ajustes viven en
@@ -13879,7 +13982,7 @@ def ivr_tipificacion_excel_completo():
     """Excel con TODAS las tipificaciones del alcance (bcrodriguez 23/11/2026): cada llamada que
     pasó a asesor con su tipificación, detalle, estado, asesor y hora, los resúmenes y todos los
     resultados del marcador; las de tercero con la observación del asesor (bcrodriguez 24/11/2026,
-    teléfonos bloqueados tapados). Sin columnas de teléfono (ver tipificacion_marcador.excel_completo)."""
+    teléfonos bloqueados tapados) y el número marcado de cada llamada (tapado si tiene tutela o lista negra)."""
     import tipificacion_marcador as tm
     p, error = _tipificacion_parametros()
     if error:
@@ -16461,6 +16564,90 @@ def _ivr_listado_en_vivo(filtros):
         _ESTAQ_EN_USO.release()
 
 
+# ─── Revisión de los predictivos (bcrodriguez 01/12/2026: «que en En vivo aparezca una alerta si algo
+# se llega a cargar mal: vueltas siempre 4, remarcado cada 5 minutos y estos estados, para los
+# predictivos; solo después de 15 minutos de haber cargado la base»). Reglas en revision_predictivos.py.
+# Las vueltas salen del listado; el remarcado y los estados, de la página de edición de EstaQ (~4,5 s
+# cada una): se leen en un hilo aparte, una campaña a la vez y soltando la sesión de EstaQ entre una y
+# otra (En vivo, las cargas y el resumen de cada campaña pasan en medio). Se guardan: las bien 30 min,
+# las mal 2 min (para quitar la alerta poco después de corregirla en EstaQ).
+_PRED_CONFIG = {}          # ID → (time.time(), configuración o None, error)
+_PRED_VISTOS = {}          # ID → primera vez que En vivo lo vio con registros (None: ya estaba)
+_PRED_ULTIMA = {"t": None}  # última lectura del listado de hoy sin filtros
+_PRED_HILO = _threading.Lock()
+_PRED_MAX_POR_VUELTA = 25
+
+
+def _pred_leer_configuraciones(ids):
+    """Lee de EstaQ la configuración de esos predictivos (solo abre su página de edición; nunca guarda)."""
+    import time as _time
+    from services.estaq_service import EstaqClient, EstaqError
+    if not _PRED_HILO.acquire(blocking=False):
+        return
+    try:
+        cliente = EstaqClient()
+        for cid in ids[:_PRED_MAX_POR_VUELTA]:
+            if not _ESTAQ_EN_USO.acquire(timeout=10):
+                break   # una carga u otra lectura larga: sigue en el próximo refresco de En vivo
+            try:
+                try:
+                    cfg = cliente.configuracion_campana(cid)
+                except EstaqError:
+                    # Otro login con el mismo usuario cerró esta sesión entre dos campañas: entra de nuevo.
+                    cliente.logged_in = False
+                    cfg = cliente.configuracion_campana(cid)
+                _PRED_CONFIG[cid] = (_time.time(), cfg, "")
+            except Exception as exc:
+                logger.warning(f"EstaQ: no se pudo leer la configuración del predictivo {cid}: {exc}")
+                _PRED_CONFIG[cid] = (_time.time(), None, str(exc))
+            finally:
+                _ESTAQ_EN_USO.release()
+            _time.sleep(1)   # deja pasar a quien espera la sesión
+    finally:
+        _PRED_HILO.release()
+
+
+def _pred_revision(campanas, listado_nuevo, sin_filtros):
+    """Pone «revision» (revision_predictivos.revisar) en cada predictivo de hoy de la lista, arranca la
+    lectura de las configuraciones que falten y devuelve el resumen para En vivo:
+    {"reglas", "revisados", "leyendo", "mal": [los que ya deben alertar]}."""
+    import time as _time
+    import revision_predictivos as _rp
+    from database import IvrCargue
+    from sqlalchemy import func
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None, microsecond=0)
+    hoy = ahora.date().isoformat()
+    if len(_PRED_VISTOS) > 5000:
+        _PRED_VISTOS.clear()
+    if len(_PRED_CONFIG) > 5000:
+        _PRED_CONFIG.clear()
+    if listado_nuevo and sin_filtros:
+        _PRED_ULTIMA["t"] = _rp.anotar_vistos(_PRED_VISTOS, _PRED_ULTIMA["t"], campanas, ahora, hoy)
+    revisar = [c for c in campanas if _rp.se_revisa(c, hoy)]
+    salida = {"reglas": _rp.reglas(), "revisados": len(revisar), "leyendo": 0, "mal": []}
+    if not revisar:
+        return salida
+    ids = [c["id"] for c in revisar]
+    # La base se cargó: el primer cargue de hoy desde este Omnic (IvrCargue, hora Colombia sin zona).
+    cargues = dict(db.session.query(IvrCargue.campana_id, func.min(IvrCargue.fecha))
+                   .filter(IvrCargue.campana_id.in_(ids), IvrCargue.estado == "cargado",
+                           IvrCargue.fecha >= datetime.combine(ahora.date(), datetime.min.time()))
+                   .group_by(IvrCargue.campana_id).all())
+    for c in revisar:
+        leida = _PRED_CONFIG.get(c["id"])
+        r = _rp.revisar(c, leida[1] if leida else None, ahora, cargues.get(c["id"]), _PRED_VISTOS.get(c["id"]))
+        c["revision"] = r
+        salida["leyendo"] += r["estado"] == "leyendo"
+        if r["alerta"]:
+            salida["mal"].append({**r, "id": c["id"], "nombre": c.get("nombre"), "creador": c.get("creador"),
+                                  "estado": c.get("estado"), "operacion": c.get("operacion")})
+    faltan = _rp.por_leer(revisar, hoy, _PRED_CONFIG, _time.time())
+    if faltan and not _PRED_HILO.locked():
+        _threading.Thread(target=_pred_leer_configuraciones, args=(faltan,), daemon=True,
+                          name="revision_predictivos").start()
+    return salida
+
+
 def _ivr_filtros_estaq(datos):
     """desde, hasta (AAAA-MM-DD) y estado del listado; ValueError si no sirven."""
     from services.estaq_service import ESTADOS_LISTADO
@@ -16536,7 +16723,15 @@ def ivr_estaq_campanas():
                                      or operacion.get(c["id"]) or _ivr_operacion_por_nombre(c)
                                      or (cal or {}).get("operacion") or "SIN DATOS")})
     lineas = sum(c["lineas"] or 0 for c in campanas if c["estado"] == "En ejecución")
+    # Predictivos mal configurados (vueltas, remarcado, estados): solo el día de hoy.
+    predictivos = None
+    if es_hoy:
+        try:
+            predictivos = _pred_revision(salida, hora_listado is None, not filtros[0] and not filtros[2])
+        except Exception:
+            logger.exception("En vivo: no se pudo revisar la configuración de los predictivos")
     respuesta = {"success": True, "campanas": salida, "total": len(salida), "aviso_calificacion": aviso,
+                 "predictivos": predictivos,
                  "aviso_listado": (f"EstaQ está ocupado (un cargue o el puente): es el listado de las {hora_listado}; "
                                    "se actualiza en el próximo minuto.") if hora_listado else "",
                  "dia": dia.isoformat(), "es_hoy": es_hoy, "hora": hora_listado or ahora.strftime("%H:%M"),
@@ -16603,6 +16798,390 @@ def _ivr_pos_registrar(filas, archivo):
         nuevos += res.rowcount
     db.session.commit()
     return nuevos
+
+
+# ─── Marcador › Censo (bcrodriguez 30/11/2026: «una pestaña que me diga en tiempo real un censo
+# general de todas las campañas y de cómo están quedando tipificadas, solo de Mantenimiento») ─────
+# No lee nada nuevo: junta lo que En vivo ya lee. El listado de EstaQ es el último que guardó En vivo
+# (o el censo) si tiene menos de CENSO_LISTADO_SEGUNDOS: EstaQ tiene UNA sesión y cada listado la
+# ocupa ~15 s, así que dos páginas abiertas no leen dos veces. La calificación de cada campaña viene
+# en ese listado (BigQuery, ~30 min de retraso); el resultado de negocio de hoy y los agentes son las
+# mismas consultas de En vivo (mismas claves de caché: resultados 5 min, agentes 3 min), y el
+# «Resumen de la marcación» de EstaQ va si ya está guardado (_RESUMEN_ESTAQ). La página
+# (templates/ivr/censo.html) suma, pide el resumen que falte con /api/ivr/estaq/campanas/<id>/resumen
+# (una campaña a la vez, como En vivo) y la tipificación con /api/ivr/tipificacion?campanas=….
+CENSO_LISTADO_SEGUNDOS = 55          # hoy: el listado se reusa hasta 55 s
+CENSO_LISTADO_PASADO_SEGUNDOS = 600  # un día que ya pasó casi no cambia
+CENSO_ESPERA_BQ_SEGUNDOS = 25   # resultados y agentes: si tardan más, salen en el siguiente minuto
+CENSO_OPERACIONES = ("MANTENIMIENTO", "DIGITAL", "SATELITES", "RBK", "JURIDICO", "RECAUDO", "OTROS", "SIN DATOS")
+CENSO_TODAS = "TODAS"
+_CENSO_LISTADO = _threading.Lock()
+
+
+def _censo_listado(filtros, segundos):
+    """(listado de En vivo de esos filtros, aviso). El guardado si tiene menos de `segundos`; si no,
+    se lee como En vivo y queda guardado también para En vivo. Dos pedidos del censo nunca leen
+    EstaQ a la vez."""
+    import time as _time
+
+    def guardado(edad):
+        g = _ivr_envivo_guardado.get(filtros)
+        return g[1] if g and _time.time() - g[0] < edad else None
+
+    data = guardado(segundos)
+    if data:
+        return data, ""
+    with _CENSO_LISTADO:
+        data = guardado(segundos)
+        if data:
+            return data, ""
+        # Las mismas reglas de En vivo (calificación, operación, pronóstico). Lee los mismos
+        # desde/hasta de la petición del censo (sin ellos, hoy), así que la clave es la de En vivo.
+        resp = ivr_estaq_campanas()
+        resp = resp[0] if isinstance(resp, tuple) else resp
+        nuevo = resp.get_json(silent=True) or {}
+    if nuevo.get("success"):
+        return nuevo, ""
+    viejo = guardado(IVR_ENVIVO_GUARDADO_SEGUNDOS)
+    if viejo:
+        return viejo, (f"No se pudo leer EstaQ ahora ({nuevo.get('message') or 'sin respuesta'}): "
+                       f"es el listado de las {viejo.get('hora') or '–'}.")
+    raise RuntimeError(nuevo.get("message") or "No se pudo leer el listado de EstaQ.")
+
+
+@app.route("/ivr/censo")
+def ivr_censo_pagina():
+    return render_template("ivr/censo.html", operacion="MANTENIMIENTO",
+                           hoy=datetime.now(COLOMBIA_TZ).date().isoformat())
+
+
+@app.route("/api/ivr/censo")
+def ivr_censo_datos():
+    """Las campañas de un día (hoy si no trae desde/hasta, que van como en En vivo) de una operación
+    (Mantenimiento por defecto, TODAS = todas menos los logueos) con lo que En vivo sabe de cada una:
+    listado y calificación, resultado de negocio, agentes y resumen de EstaQ guardado."""
+    import time as _time
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _Espera
+    from campanas_destacadas import familia as _familia
+    from dashboard_marcador import obtener_ritmo
+    from resultados_marcador import obtener_resultados
+    operacion = (request.args.get("operacion") or "MANTENIMIENTO").strip().upper()
+    if operacion not in CENSO_OPERACIONES + (CENSO_TODAS,):
+        return jsonify({"success": False, "message": f"Operación no válida: {operacion}"}), 400
+    try:
+        filtros = _ivr_filtros_estaq(request.args)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    ahora = datetime.now(COLOMBIA_TZ)
+    hoy = ahora.date()
+    if filtros[0] and filtros[0] != filtros[1]:
+        return jsonify({"success": False, "message": "El censo es de un solo día."}), 400
+    if filtros[0] and filtros[0] > hoy.isoformat():
+        return jsonify({"success": False, "message": "El censo es de hoy o de un día que ya pasó."}), 400
+    dia = _ivr_dia_estaq(filtros)
+    es_hoy = dia == hoy
+    # Resultados y agentes se piden mientras EstaQ da el listado (como En vivo), sin esperarlo.
+    f_res = f_rit = None
+    if _ivr_init_bq():
+        pool = ThreadPoolExecutor(max_workers=2)
+        f_res = pool.submit(obtener_resultados, bq_client, dia, dia, hoy, "")
+        f_rit = pool.submit(obtener_ritmo, bq_client, dia, ahora.hour * 60 + ahora.minute, es_hoy)
+        pool.shutdown(wait=False)
+    try:
+        listado, aviso_listado = _censo_listado(filtros, CENSO_LISTADO_SEGUNDOS if es_hoy else CENSO_LISTADO_PASADO_SEGUNDOS)
+    except Exception as exc:
+        logger.warning(f"Censo: no se pudo leer el listado de EstaQ: {exc}")
+        return jsonify({"success": False, "message": str(exc)}), 502
+
+    def esperar(futuro, que):
+        if futuro is None:
+            return None, f"No se pudo inicializar BigQuery para {que}."
+        try:
+            return futuro.result(timeout=CENSO_ESPERA_BQ_SEGUNDOS), ""
+        except _Espera:   # sigue calculando en su hilo y queda en caché para el siguiente minuto
+            return None, f"Calculando {que}: sale en el próximo minuto."
+        except Exception as exc:
+            logger.warning(f"Censo: no se pudo leer {que}: {exc}")
+            return None, f"No se pudieron leer {que}: {exc}"
+
+    res, aviso_res = esperar(f_res, "contactos y acuerdos")
+    rit, aviso_rit = esperar(f_rit, "los agentes")
+    por_campana = (res or {}).get("por_campana") or {}
+    agentes = {str(x.get("campana_id")): x for x in ((rit or {}).get("por_campana") or [])}
+    campos_r = ("contactos", "recontactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")
+    campos_q = ("llamadas", "marcados", "transferidos", "positivos_ivr", "efectivos", "acuerdos", "valor",
+                "referencia", "mide", "accion", "grupo", "activa", "sin_cliente")
+    campos_c = ("id", "nombre", "tipo", "modo", "destino", "estado", "duracion", "horario", "inicio", "fin",
+                "lineas", "reintentos", "progreso", "fin_estimado", "creador", "aplicativo")
+    campanas, conteo = [], {}
+    for c in listado.get("campanas") or []:
+        op = c.get("operacion") or "SIN DATOS"
+        if op == "LOGUEO":
+            continue
+        # Las que En vivo muestra: con llamadas del día en BigQuery u (hoy) marcando ahora.
+        if c.get("calificacion") or (es_hoy and c.get("estado") == "En ejecución"):
+            conteo[op] = conteo.get(op, 0) + 1
+        if operacion != CENSO_TODAS and op != operacion:
+            continue
+        cid = str(c.get("id"))
+        q, r, z, a = c.get("calificacion"), por_campana.get(cid), _RESUMEN_ESTAQ.get(cid), agentes.get(cid)
+        campanas.append({
+            **{k: c.get(k) for k in campos_c}, "operacion": op, "familia": _familia(c.get("nombre") or ""),
+            "calificacion": {k: q.get(k) for k in campos_q} if q else None,
+            # Con los resultados leídos, la campaña que no aparece no trajo nada (ceros, como En vivo).
+            "resultado": {k: (r or {}).get(k) or 0 for k in campos_r} if res is not None else None,
+            # El resumen de EstaQ es el estado de AHORA de cada registro: solo vale para hoy.
+            "resumen": {**z[1], "hora": z[2], "edad_seg": round(_time.time() - z[0])} if es_hoy and z and z[1] else None,
+            "agentes": {"agentes": a.get("agentes") or 0, "agentes_30": a.get("agentes_30") or 0} if a else None,
+        })
+    total_empresa = (res or {}).get("empresa") or {}
+    empresa = ({k: v for k, v in total_empresa.items() if k != "por_operacion"} if operacion == CENSO_TODAS
+               else (total_empresa.get("por_operacion") or {}).get(operacion)) or None
+    return jsonify({
+        "success": True, "operacion": operacion, "dia": dia.isoformat(), "es_hoy": es_hoy,
+        "hora": ahora.strftime("%H:%M"), "conteo_operaciones": conteo,
+        "hora_listado": listado.get("hora"), "aviso_listado": aviso_listado or listado.get("aviso_listado") or "",
+        "aviso_calificacion": listado.get("aviso_calificacion") or "",
+        "resultados_listos": res is not None, "aviso_resultados": aviso_res,
+        "agentes_listos": rit is not None, "aviso_agentes": aviso_rit,
+        "empresa": empresa, "campanas": campanas,
+    })
+
+
+# ─── Marcador › Destacadas (campanas_destacadas.py, bcrodriguez 27/11/2026) ───────────────────
+# El archivo de las campañas del marcador día por día (qué trajo cada una, sus clientes, el tiempo
+# hablado y las tipificaciones) para comparar estrategias. Lee Temporal.Omnic_Campanas_Destacadas;
+# guardar un rango es POST (solo Admin, como toda escritura nueva).
+
+def _destacadas_fechas():
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        hasta = datetime.strptime(request.args.get("hasta") or "", "%Y-%m-%d").date()
+    except ValueError:
+        hasta = hoy
+    try:
+        desde = datetime.strptime(request.args.get("desde") or "", "%Y-%m-%d").date()
+    except ValueError:
+        desde = hasta - timedelta(days=13)
+    return desde, hasta, hoy
+
+
+@app.route("/ivr/destacadas")
+def destacadas_pagina():
+    return render_template("ivr/destacadas.html", hoy=datetime.now(COLOMBIA_TZ).date().isoformat())
+
+
+@app.route("/api/ivr/destacadas")
+def destacadas_datos():
+    import campanas_destacadas as _cd
+    desde, hasta, hoy = _destacadas_fechas()
+    if hasta < desde:
+        return jsonify({"success": False, "message": "La fecha final es anterior a la inicial."}), 400
+    if (hasta - desde).days + 1 > _cd.MAX_DIAS_LEER:
+        return jsonify({"success": False, "message": f"Máximo {_cd.MAX_DIAS_LEER} días."}), 400
+    try:
+        filas = _cd.leer(get_bigquery_client(), desde, hasta)
+    except Exception as e:
+        logger.exception("Destacadas: no se pudieron leer las campañas guardadas")
+        return jsonify({"success": False, "message": f"No se pudieron leer las campañas guardadas: {e}"}), 500
+    operacion = (request.args.get("operacion") or "").strip().upper()
+    vista = [f for f in filas if not operacion or f.get("operacion") == operacion]
+    return jsonify({"success": True, "desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion,
+                    "operaciones": sorted({f.get("operacion") or "OTROS" for f in filas}),
+                    "dias_guardados": sorted({f["fecha"] for f in filas}, reverse=True),
+                    "campanas": [_cd.sin_segmentos(f) for f in vista], "podio": _cd.podio(vista),
+                    "familias": _cd.familias(vista), "total": _cd.sumar(vista),
+                    "promedio_operacion": _cd.promedio_operacion(filas),
+                    "min_registros": _cd.MIN_REGISTROS_PODIO, "estado": _cd.ESTADO})
+
+
+def _destacadas_filtros_clientes():
+    """Periodo, filtros de la lista de campañas y condiciones (cond_<dimensión>=valor) para la tabla
+    de clientes de Destacadas."""
+    import campanas_destacadas as _cd
+    desde, hasta, hoy = _destacadas_fechas()
+    if hasta < desde or (hasta - desde).days + 1 > _cd.MAX_DIAS_LEER:
+        raise ValueError("Rango de fechas inválido.")
+    filtros = {"desde": desde, "hasta": hasta, "buscar": (request.args.get("buscar") or "").strip(),
+               "operacion": (request.args.get("operacion") or "").strip().upper(),
+               **{k: (request.args.get(k) or "").strip() for k in ("tipo", "familia", "fecha", "campana_id")}}
+    try:
+        filtros["minimo"] = max(0, int(request.args.get("minimo") or 0))
+    except ValueError:
+        filtros["minimo"] = 0
+    condiciones = {d: request.args.get("cond_" + d) for d in _cd.DIMENSIONES if request.args.get("cond_" + d)}
+    return filtros, condiciones
+
+
+@app.route("/api/ivr/destacadas/detalle")
+def destacadas_detalle():
+    """Entrar en un grupo: los clientes que cumplen las condiciones (p. ej. saldo 5–10 M) repartidos
+    por cada característica con lo que pasó con ellos. Con una campaña, también el mismo grupo en
+    toda su operación ese día (para comparar)."""
+    import campanas_destacadas as _cd
+    try:
+        filtros, condiciones = _destacadas_filtros_clientes()
+        client = get_bigquery_client()
+        if request.args.get("por_campana"):
+            return jsonify({"success": True, "condiciones": condiciones,
+                            "campanas": _cd.campanas_clientes(client, filtros, condiciones)})
+        datos = _cd.detalle_clientes(client, filtros, condiciones)
+        ref = None
+        if filtros.get("campana_id") and filtros.get("fecha") and request.args.get("operacion_ref"):
+            f_ref = {"desde": filtros["desde"], "hasta": filtros["hasta"], "fecha": filtros["fecha"],
+                     "operacion": request.args.get("operacion_ref").strip().upper()}
+            ref = _cd.detalle_clientes(client, f_ref, condiciones)["segmentos"]
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    except Exception as e:
+        logger.exception("Destacadas: no se pudo leer el detalle de clientes")
+        return jsonify({"success": False, "message": f"No se pudo leer el detalle: {e}"}), 500
+    return jsonify({"success": True, "condiciones": condiciones, **datos, "referencia": ref})
+
+
+@app.route("/api/ivr/destacadas/clientes.csv")
+def destacadas_clientes_csv():
+    """Los clientes del grupo elegido (CSV ; con BOM) para armar una base; se registra como descarga."""
+    import csv
+    import campanas_destacadas as _cd
+    try:
+        filtros, condiciones = _destacadas_filtros_clientes()
+        filas = _cd.clientes_descarga(get_bigquery_client(), filtros, condiciones, (request.args.get("resultado") or "").strip())
+    except ValueError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    except Exception as e:
+        logger.exception("Destacadas: no se pudo descargar los clientes")
+        return jsonify({"success": False, "message": f"No se pudo descargar: {e}"}), 500
+    salida = io.StringIO()
+    salida.write("\ufeff")
+    escritor = csv.writer(salida, delimiter=";")
+    escritor.writerow([t for _, t in _cd.COLUMNAS_DESCARGA])
+    for f in filas:
+        escritor.writerow([f.get(c) if f.get(c) is not None else "" for c, _ in _cd.COLUMNAS_DESCARGA])
+    nombre = "destacadas_clientes_" + "_".join(str(v) for v in [filtros.get("campana_id") or filtros.get("operacion") or "todas",
+                                                                  *condiciones.values()])
+    nombre = re.sub(r"[^\w\-]+", "_", nombre)[:120] + ".csv"
+    return send_file(io.BytesIO(salida.getvalue().encode("utf-8")), as_attachment=True, download_name=nombre, mimetype="text/csv")
+
+
+@app.route("/api/ivr/destacadas/guardar", methods=["POST"])
+def destacadas_guardar():
+    import campanas_destacadas as _cd
+    datos = request.get_json(silent=True) or {}
+    try:
+        desde = datetime.strptime(datos.get("desde") or "", "%Y-%m-%d").date()
+        hasta = datetime.strptime(datos.get("hasta") or datos.get("desde") or "", "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas inválidas (AAAA-MM-DD)."}), 400
+    from flask import g
+    usuario = getattr(getattr(g, "usuario", None), "usuario", "") or ""
+    try:
+        estado = _cd.guardar_rango(get_bigquery_client(), desde, hasta, datetime.now(COLOMBIA_TZ).date(), usuario)
+    except (ValueError, RuntimeError) as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    log_task(f"⭐ Destacadas: guardando {len(estado['faltan'])} día(s) del {desde:%d/%m} al {hasta:%d/%m} ({usuario})")
+    return jsonify({"success": True, "estado": estado})
+
+
+@app.route("/api/ivr/destacadas/estado")
+def destacadas_estado():
+    import campanas_destacadas as _cd
+    return jsonify({"success": True, "estado": _cd.ESTADO})
+
+
+def _destacadas_programado(cual: str):
+    """19:45 guarda el día en curso; 07:15 rehace el día hábil anterior (gestiones y pagos tardíos).
+    Solo si config.json campanas_destacadas.activo (una sola copia de Omnic: cada día pesa ~8 GB)."""
+    if not ((CONFIG or load_config()).get("campanas_destacadas") or {}).get("activo"):
+        return
+    import campanas_destacadas as _cd
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    dia = hoy if cual == "hoy" else _cd.dia_anterior_habil(hoy)
+    try:
+        t0 = time.time()
+        n = _cd.guardar_dia(get_bigquery_client(), dia, hoy, "automático")
+        log_task(f"⭐ Destacadas: {n} campañas del {dia:%d/%m} guardadas ({time.time() - t0:.0f} s)")
+    except Exception as e:
+        logger.exception(f"Destacadas: no se pudo guardar el {dia}: {e}")
+
+
+scheduler.add_job(_destacadas_programado, args=["hoy"],
+                  trigger=CronTrigger(day_of_week="mon-sat", hour=19, minute=45, timezone=COLOMBIA_TZ),
+                  id="destacadas_hoy", replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=3600)
+scheduler.add_job(_destacadas_programado, args=["ayer"],
+                  trigger=CronTrigger(day_of_week="mon-sat", hour=7, minute=15, timezone=COLOMBIA_TZ),
+                  id="destacadas_ayer", replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=3600)
+
+
+# ─── Performance › Retención del contacto (retencion_contacto.py, bcrodriguez 29/11/2026) ─────────
+# De los clientes contactados en un mes, cuántos volvieron a tener contacto cada mes siguiente y qué
+# pasó con los que no (salió de la cartera, operador no gestionable, tercero, no contesta, solo
+# marcado, nadie lo intentó). Lee Temporal.Omnic_Retencion_Contacto; el mes en curso se rehace en
+# segundo plano si tiene más de 1 hora (nunca en la copia de prueba).
+
+@app.route("/contacto/retencion")
+def contacto_retencion_pagina():
+    return render_template("contacto/retencion.html")
+
+
+def _retencion_args():
+    return {k: (request.args.get(k) or "").strip() for k in ("grupo", "operador", "estado")}
+
+
+@app.route("/api/contacto/retencion")
+def contacto_retencion_datos():
+    import retencion_contacto as _rc
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        client = get_bigquery_client()
+        estado = _rc.actualizar(client, hoy)
+        if request.args.get("refrescar"):
+            _rc._CACHE.clear()
+        datos = _rc.matriz(client, hoy, (request.args.get("operador") or "").strip())
+        guardados = _rc.meses_guardados(client)
+    except Exception as e:
+        logger.exception("Retención del contacto: no se pudo leer")
+        return jsonify({"success": False, "message": f"No se pudo leer la retención: {e}"}), 500
+    return jsonify({"success": True, "hoy": hoy.isoformat(), "mes_actual": _rc.ct.mes_de(hoy), **datos,
+                    "estados": list(_rc.ESTADOS), "nombre_estado": _rc.NOMBRE_ESTADO, "gestionables": list(_rc.GESTIONABLES),
+                    "dimensiones": {k: v[0] for k, v in _rc.DIMENSIONES.items()},
+                    "guardados": {m: g.strftime("%d/%m %H:%M") for m, g in guardados.items()},
+                    "estado": {k: estado.get(k) for k in ("corriendo", "faltan", "hechos", "error", "inicio")}})
+
+
+@app.route("/api/contacto/retencion/celda")
+def contacto_retencion_celda():
+    """Una celda origen → destino partida por cada característica y lo que pasó con los clientes."""
+    import retencion_contacto as _rc
+    a = _retencion_args()
+    try:
+        origen, destino = request.args["origen"], request.args["destino"]
+        datos = _rc.celda(get_bigquery_client(), origen, destino, a["grupo"], a["operador"], a["estado"])
+    except (KeyError, ValueError) as e:
+        return jsonify({"success": False, "message": f"Parámetros inválidos: {e}"}), 400
+    except Exception as e:
+        logger.exception("Retención del contacto: no se pudo leer la celda")
+        return jsonify({"success": False, "message": f"No se pudo leer el detalle: {e}"}), 500
+    return jsonify({"success": True, "origen": origen, "destino": destino, "dimensiones": datos})
+
+
+@app.route("/api/contacto/retencion/clientes.xlsx")
+def contacto_retencion_excel():
+    """Los clientes de una celda (con su última tipificación, gestiones, barridos, acuerdo y pago) en
+    Excel; se registra como descarga. Sin teléfonos."""
+    import retencion_contacto as _rc
+    a = _retencion_args()
+    try:
+        origen, destino = request.args["origen"], request.args["destino"]
+        contenido = _rc.descarga(get_bigquery_client(), origen, destino, a["grupo"], a["operador"], a["estado"])
+    except (KeyError, ValueError) as e:
+        return jsonify({"success": False, "message": f"Parámetros inválidos: {e}"}), 400
+    except Exception as e:
+        logger.exception("Retención del contacto: no se pudo descargar")
+        return jsonify({"success": False, "message": f"No se pudo descargar: {e}"}), 500
+    nombre = re.sub(r"[^\w\-]+", "_", "_".join(x for x in ["retencion", origen, "a", destino, a["grupo"], a["operador"], a["estado"]] if x))
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre[:120] + ".xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/ivr/positivos")

@@ -420,5 +420,8 @@
       "usuario": "",
       "clave": ""
     }
+  },
+  "campanas_destacadas": {
+    "activo": false
   }
 }

@@ -290,12 +290,6 @@ WHERE {dm._FILTRO}
 GROUP BY 1, 2, 5, canal_fuera"""
 
 
-def _sql_contactos_empresa(desde: date, hasta: date) -> str:
-    """Contacto único del mes por fecha, como el Inicio (Contactos_Dias_Habiles_2, sin filtro de prohibidos)."""
-    return f"""SELECT SUM(Contactos) AS contactos FROM `{ct.P}.Tablas_Reporteria.Contactos_Dias_Habiles_2`
-WHERE Fecha_Gestion__c BETWEEN '{desde.isoformat()}' AND '{hasta.isoformat()}'"""
-
-
 def _comite_anio(client, anio: int, hoy: date) -> dict:
     """{"acuerdos": filas f, g, o, n, valor; "recaudo": filas f, g, o, n} del año:
     las mismas del Inicio (contacto.inicio_comite) para el año en curso."""
@@ -323,12 +317,15 @@ def total_empresa(client, desde: date, hasta: date, hoy: date) -> dict:
     meses = _meses(desde, hasta)
     anios = range(desde.year, hasta.year + 1)
     dentro = lambda filas: [f for f in filas if d <= (f.get("f") or "") <= h]
+    # El contacto sale de las filas de contacto del Inicio/Diario (Contacto_Mes + Nuevo_Localizado),
+    # las mismas del marcador, de «fuera del marcador» y de por_operacion, así marcador + fuera =
+    # empresa también en contactos. Antes salía de Contactos_Dias_Habiles_2, que hoy llega atrasada:
+    # 27/11/2026 a las 11:48 daba 2 contactos contra 178 (137 del marcador + 41 fuera) y En vivo
+    # mostraba la parte del marcador en 6.850 % (bcrodriguez).
     with ThreadPoolExecutor(max_workers=6) as pool:
-        f_contactos = pool.submit(lambda: ct._filas(client, _sql_contactos_empresa(desde, hasta))[0])
         f_comite = [pool.submit(_comite_anio, client, a, hoy) for a in anios]
         f_agregado = [pool.submit(ct.agregado_mes, client, m, hoy) for m in meses]
         f_clientes = [pool.submit(_clientes_recaudo, client, a, hoy) for a in anios]
-        contactos = f_contactos.result()
         comite = [x.result() for x in f_comite]
         acuerdos = dentro([f for c in comite for f in c["acuerdos"]])
         recaudo = dentro([f for c in comite for f in c["recaudo"]])
@@ -336,7 +333,10 @@ def total_empresa(client, desde: date, hasta: date, hoy: date) -> dict:
         clientes = dentro([f for x in f_clientes for f in x.result()])
     return {
         "por_operacion": por_operacion(agregado, acuerdos, clientes, recaudo),
-        "contactos": int(contactos.get("contactos") or 0),
+        "contactos": int(sum(f["n"] for f in agregado if f["t"] in ("Contacto_Mes", "Nuevo_Localizado"))),
+        # Recontactos (el cliente ya tuvo contacto antes en el mes): filas Recontacto_Mes del
+        # Inicio, las mismas de las que sale el recontacto del marcador (bcrodriguez 25/11/2026).
+        "recontactos": int(sum(f["n"] for f in agregado if f["t"] == "Recontacto_Mes")),
         "nuevos": int(sum(f["n"] for f in agregado if f["t"] == "Nuevo_Localizado")),
         "acuerdos": int(sum(f["n"] for f in acuerdos)),
         "valor_acuerdos": round(sum(f.get("valor") or 0 for f in acuerdos)),
@@ -357,13 +357,15 @@ def por_operacion(agregado: list, acuerdos: list, clientes: list, recaudo: list)
 
     def op(f):
         nombre = im.operacion(f.get("o")) if f.get("o") else "SIN DATOS"
-        return out.setdefault(nombre, {c: 0 for c in ("contactos", "nuevos", "acuerdos", "valor_acuerdos",
-                                                      "clientes_recaudo", "recaudo")})
+        return out.setdefault(nombre, {c: 0 for c in ("contactos", "recontactos", "nuevos", "acuerdos",
+                                                      "valor_acuerdos", "clientes_recaudo", "recaudo")})
     for f in agregado:
         if f.get("t") in ("Contacto_Mes", "Nuevo_Localizado"):
             x = op(f)
             x["contactos"] += int(f.get("n") or 0)
             x["nuevos"] += int(f.get("n") or 0) if f["t"] == "Nuevo_Localizado" else 0
+        elif f.get("t") == "Recontacto_Mes":
+            op(f)["recontactos"] += int(f.get("n") or 0)
     for f in acuerdos:
         x = op(f)
         x["acuerdos"] += int(f.get("n") or 0)
@@ -511,7 +513,7 @@ def armar(filas: list, empresa: dict) -> dict:
         x["valor_acuerdos"] = round(x["valor_acuerdos"])
         x["recaudo"] = round(x["recaudo"])
     parte = {c: (round(100.0 * total[c] / empresa[c], 1) if empresa.get(c) else None)
-             for c in ("contactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")}
+             for c in ("contactos", "recontactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")}
     orden_grupos = dm.GRUPOS_OPERACION + [dm.SIN_OPERACION]
     fuera["valor_acuerdos"], fuera["recaudo"] = round(fuera["valor_acuerdos"]), round(fuera["recaudo"])
     fuera["por_canal"] = sorted(({**x, "valor_acuerdos": round(x["valor_acuerdos"]), "recaudo": round(x["recaudo"])}
@@ -526,6 +528,21 @@ def armar(filas: list, empresa: dict) -> dict:
         "por_dia": sorted(por_dia.values(), key=lambda x: x["fecha"]),
         "por_grupo": sorted(por_grupo.values(), key=lambda x: orden_grupos.index(x["grupo"]) if x["grupo"] in orden_grupos else 99),
     }
+
+
+def empresa_con_hoy_en_vivo(filas: list, empresa: dict, incluye_hoy: bool) -> dict:
+    """Con hoy en el periodo y sin filtros, el contacto y los nuevos de la empresa son los de las
+    mismas filas del marcador (marcador + fuera del marcador). Hoy el marcador cuenta por las
+    gestiones (casi en vivo) y agregado_mes por el intradía, que se recarga cada hora: 27/11/2026 a
+    las 12:42 la empresa daba 178 contra 238 de marcador + fuera y la parte salía en 109,6 %.
+    Los días cerrados dan lo mismo por las dos vías (17–26/11: 3.511 = 3.511). por_operacion sigue
+    del intradía (las tarjetas por operación de En vivo). Pura (bcrodriguez)."""
+    if not incluye_hoy:
+        return empresa
+    vivo = {**empresa}
+    for c in ("contactos", "nuevos"):
+        vivo[c] = int(sum(f.get(c) or 0 for f in filas))
+    return vivo
 
 
 def obtener_resultados(client, desde: date, hasta: date, hoy: date, tipo: str = "", buscar: str = "",
@@ -552,7 +569,7 @@ def obtener_resultados(client, desde: date, hasta: date, hoy: date, tipo: str = 
     # contacto._guardado: los pedidos iguales que llegan juntos (En vivo, Tablero y la evaluación del
     # Ciclo piden los mismos días) esperan una sola consulta en vez de correr una cada uno.
     filas, empresa = ct._guardado(clave, ttl, calcular, refrescar)
-    datos = armar(filas, empresa)
+    datos = armar(filas, empresa_con_hoy_en_vivo(filas, empresa, hasta >= hoy and not (tipo or buscar or campana or operacion)))
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "operacion": operacion, **datos,
             "reglas": {"ventana_acuerdo": VENTANA_ACUERDO, "ventana_pago": VENTANA_PAGO,
                        "tolerancia_min": ct.MARCADOR_TOLERANCIA_MIN}}

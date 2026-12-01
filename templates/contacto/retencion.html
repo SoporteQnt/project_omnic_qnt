@@ -1,0 +1,491 @@
+{% extends "layouts/adminlte.html" %}
+{# Performance › Retención del contacto (bcrodriguez 29/11/2026): de los clientes contactados en un mes,
+   cuántos volvieron a tener contacto cada mes siguiente y qué pasó con los que no. Datos:
+   /api/contacto/retencion (retencion_contacto.py). Mismo diseño que Marcador › Destacadas. #}
+{% block title %}Retención del contacto{% endblock %}
+{% block page_title %}Retención del contacto{% endblock %}
+{% block page_subtitle %}<small class="text-muted">De los clientes contactados en un mes, cuántos volvimos a contactar los meses siguientes y qué pasó con los que no</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item">Performance</li><li class="breadcrumb-item active">Retención</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  /* Colores (como Destacadas): verde = volvió a tener contacto; ámbar = tercero; azul = gestionado sin
+     contestar el titular; violeta = solo lo barrió el marcador; ROJO = nadie lo intentó y retención baja;
+     grises = salió de la cartera / operador no gestionable. */
+  body { --az: var(--brand-blue); --ro: var(--esm-600); --mal: var(--esc-600); --oro: var(--warning-fg); --vio: var(--ch-voice);
+         --az-txt: color-mix(in srgb, var(--primary-600) 85%, var(--text)); --ro-txt: color-mix(in srgb, var(--esm-600) 78%, var(--text));
+         --mal-txt: color-mix(in srgb, var(--esc-600) 80%, var(--text)); --oro-txt: color-mix(in srgb, var(--warning-fg) 85%, var(--text));
+         --vio-txt: color-mix(in srgb, var(--ch-voice) 85%, var(--text));
+         --az-suave: color-mix(in srgb, var(--brand-blue) 10%, var(--surface)); --ro-suave: color-mix(in srgb, var(--esm-600) 12%, var(--surface));
+         --mal-suave: color-mix(in srgb, var(--esc-400) 13%, var(--surface)); --oro-suave: color-mix(in srgb, var(--warning-fg) 11%, var(--surface));
+         --vio-suave: color-mix(in srgb, var(--ch-voice) 11%, var(--surface));
+         --gris: color-mix(in srgb, var(--gfr-200) 45%, var(--surface)); --gris-borde: color-mix(in srgb, var(--gfr-200) 85%, var(--surface));
+         --tinta: color-mix(in srgb, var(--gfr-900) 92%, var(--text));
+         --e-contactado: var(--esm-600); --e-tercero: var(--warning-fg); --e-no_contesta: var(--brand-blue); --e-solo_marcado: var(--ch-voice);
+         --e-sin_intento: var(--esc-600); --e-excluido: var(--gfr-400); --e-salio: var(--gfr-200); }
+
+  .rt-filtros { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-bottom: 14px; padding: 12px 14px;
+                background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
+  .rt-filtros label, .rt-lbl { display: block; font-size: .7rem; font-weight: 700; color: var(--text-2); margin-bottom: 3px; text-transform: uppercase; letter-spacing: .04em; }
+  .rt-campo { appearance: none; -webkit-appearance: none; height: 38px; padding: 0 36px 0 12px; border-radius: 10px; min-width: 160px;
+              border: 1px solid var(--gris-borde); background-color: var(--gris); color: var(--text); font: inherit; font-size: .86rem; font-weight: 600;
+              background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+              background-position: calc(100% - 17px) 52%, calc(100% - 12px) 52%; background-size: 5px 5px; background-repeat: no-repeat; }
+  .rt-campo:focus { outline: none; border-color: var(--az); background-color: var(--surface); box-shadow: 0 0 0 3px var(--az-suave); }
+  .rt-campo.lleno { border-color: var(--az); background-color: var(--az-suave); color: var(--az-txt); }
+  .rt-boton { height: 38px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--tinta); background: var(--tinta); color: var(--surface);
+              font: inherit; font-size: .86rem; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; white-space: nowrap; }
+  .rt-boton:hover { box-shadow: var(--shadow-md); }
+  .rt-boton.claro { background: var(--surface); color: var(--text); border-color: var(--gris-borde); }
+  .rt-boton.rojo { background: var(--mal); border-color: var(--mal); color: var(--text-on-primary); }
+  .rt-boton:disabled { opacity: .6; cursor: wait; }
+  .rt-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--gris); border: 1px solid var(--gris-borde); flex-wrap: wrap; }
+  .rt-seg button { border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: .8rem; font-weight: 700; padding: 6px 12px; border-radius: 9px; white-space: nowrap; }
+  .rt-seg button.activo { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+  .rt-aviso { border: 1px solid var(--border-strong); border-left: 4px solid var(--warning-fg); border-radius: var(--r-md); background: var(--surface);
+              padding: 10px 14px; margin-bottom: 14px; font-size: .86rem; }
+  .rt-aviso.error { border-left-color: var(--mal); }
+  .rt-aviso.ok { border-left-color: var(--ro); }
+
+  .rt-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+  .rt-kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 16px 18px; min-width: 0; box-shadow: var(--shadow-sm);
+            display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 14px; align-items: start; position: relative; overflow: hidden; }
+  .rt-kpi::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--gfr-300); }
+  .rt-kpi > .ico { grid-row: span 4; width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--gris); color: var(--text-2); }
+  .rt-kpi .l { font-size: .74rem; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
+  .rt-kpi .v { font-size: 1.85rem; font-weight: 800; line-height: 1.15; color: var(--text); font-variant-numeric: tabular-nums; margin: 2px 0; }
+  .rt-kpi .s { font-size: .78rem; color: var(--text-3); }
+  .rt-kpi .acc { margin-top: 8px; }
+  .rt-kpi.az::before { background: var(--az); } .rt-kpi.az > .ico { background: var(--az-suave); color: var(--az); } .rt-kpi.az .v { color: var(--az-txt); }
+  .rt-kpi.ro::before { background: var(--ro); } .rt-kpi.ro > .ico { background: var(--ro-suave); color: var(--ro); } .rt-kpi.ro .v { color: var(--ro-txt); }
+  .rt-kpi.mal::before { background: var(--mal); } .rt-kpi.mal > .ico { background: var(--mal-suave); color: var(--mal); } .rt-kpi.mal .v { color: var(--mal-txt); }
+  .rt-kpi.oro::before { background: var(--oro); } .rt-kpi.oro > .ico { background: var(--oro-suave); color: var(--oro); } .rt-kpi.oro .v { color: var(--oro-txt); }
+
+  .rt-claves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; margin-bottom: 18px; }
+  .rt-clave { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 14px 16px; overflow: hidden; }
+  .rt-clave::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--az); }
+  .rt-clave.ro::before { background: var(--ro); } .rt-clave.mal::before { background: var(--mal); } .rt-clave.oro::before { background: var(--oro); } .rt-clave.vio::before { background: var(--vio); }
+  .rt-clave .t { font-size: .72rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); }
+  .rt-clave .v { font-size: 1.02rem; font-weight: 800; color: var(--text); margin: 2px 0; }
+  .rt-clave.mal .v { color: var(--mal-txt); } .rt-clave.ro .v { color: var(--ro-txt); }
+  .rt-clave .s { font-size: .8rem; color: var(--text-2); }
+
+  .rt-card { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); padding: 18px 20px; margin-bottom: 18px; box-shadow: var(--shadow-sm); }
+  .rt-card h3 { font-size: 1.05rem; font-weight: 800; margin: 0 0 4px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .rt-card h3 .ico { width: 32px; height: 32px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; font-size: .85rem; background: var(--az-suave); color: var(--az); }
+  .rt-card h3 .ico.ro { background: var(--ro-suave); color: var(--ro); } .rt-card h3 .ico.mal { background: var(--mal-suave); color: var(--mal); }
+  .rt-card h3 .ico.vio { background: var(--vio-suave); color: var(--vio); }
+  .rt-card .ayuda { font-size: .8rem; color: var(--text-3); margin-bottom: 12px; max-width: 1000px; line-height: 1.5; }
+  .rt-card .ayuda b { color: var(--text-2); }
+  .tbl-wrap { overflow-x: auto; }
+
+  /* Matriz de cohortes */
+  .rt-matriz { border-collapse: separate; border-spacing: 4px; font-size: .84rem; min-width: 760px; width: 100%; }
+  .rt-matriz th { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); font-weight: 800; padding: 4px 6px; text-align: center; white-space: nowrap; }
+  .rt-matriz th.izq, .rt-matriz td.izq { text-align: left; }
+  .rt-matriz td.izq { font-weight: 800; white-space: nowrap; padding: 6px 8px; }
+  .rt-matriz td.izq .sub { display: block; font-weight: 600; }
+  .rt-matriz td.base { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; padding: 6px 10px; color: var(--text-2); white-space: nowrap; }
+  .rt-celda { display: block; width: 100%; border: 1px solid transparent; border-radius: 10px; padding: 7px 6px; text-align: center; cursor: pointer;
+              font: inherit; color: var(--text); background: var(--gris); transition: transform var(--dur-fast), box-shadow var(--dur-fast); }
+  .rt-celda:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); border-color: var(--border-strong); }
+  .rt-celda b { display: block; font-size: 1rem; font-variant-numeric: tabular-nums; }
+  .rt-celda small { display: block; font-size: .68rem; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .rt-celda.h5 { background: color-mix(in srgb, var(--esm-500) 42%, var(--surface)); }
+  .rt-celda.h4 { background: color-mix(in srgb, var(--esm-500) 22%, var(--surface)); }
+  .rt-celda.h3 { background: color-mix(in srgb, var(--warning-fg) 20%, var(--surface)); }
+  .rt-celda.h2 { background: color-mix(in srgb, var(--esc-400) 24%, var(--surface)); }
+  .rt-celda.h1 { background: color-mix(in srgb, var(--esc-500) 40%, var(--surface)); }
+  .rt-celda.h1 b, .rt-celda.h2 b { color: var(--mal-txt); }
+  .rt-celda.h5 b, .rt-celda.h4 b { color: var(--ro-txt); }
+  .rt-celda.curso { outline: 2px dashed var(--az); outline-offset: -3px; }
+  .rt-ley { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: .76rem; color: var(--text-2); margin-top: 10px; align-items: center; }
+  .rt-ley span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 4px; margin-right: 6px; vertical-align: -2px; background: var(--c); }
+
+  /* Dónde se quedan: barras apiladas */
+  .rt-barras { display: flex; flex-direction: column; gap: 10px; }
+  .rt-fila { display: grid; grid-template-columns: 118px minmax(0, 1fr) 150px; gap: 12px; align-items: center; }
+  .rt-fila .et { font-weight: 800; font-size: .84rem; }
+  .rt-fila .et .sub { display: block; font-weight: 600; font-size: .72rem; color: var(--text-3); }
+  .rt-apilada { display: flex; height: 30px; border-radius: 8px; overflow: hidden; background: var(--gris); }
+  .rt-apilada button { border: 0; padding: 0; height: 100%; background: var(--c); min-width: 0; cursor: pointer; color: var(--text-on-primary);
+                       font-size: .7rem; font-weight: 800; overflow: hidden; white-space: nowrap; transition: filter var(--dur-fast); }
+  .rt-apilada button:hover { filter: brightness(1.12); }
+  .rt-apilada button.claro { color: var(--text); }
+  .rt-fila .cif { font-size: .8rem; color: var(--text-2); text-align: right; }
+  .rt-fila .cif b { color: var(--ro-txt); font-size: .95rem; }
+  .rt-mini { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--gris); min-width: 140px; }
+  .rt-mini span { background: var(--c); height: 100%; }
+
+  /* Tendencia */
+  .rt-tend { display: flex; align-items: flex-end; gap: 8px; height: 190px; padding: 10px 4px 0; border-bottom: 1px solid var(--border); position: relative; }
+  .rt-tend .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; min-width: 28px; }
+  .rt-tend .bar { width: 70%; max-width: 46px; border-radius: 6px 6px 0 0; background: var(--c); }
+  .rt-tend .val { font-size: .74rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .rt-tend-et { display: flex; gap: 8px; padding: 4px; }
+  .rt-tend-et span { flex: 1; text-align: center; font-size: .7rem; color: var(--text-3); min-width: 28px; }
+
+  /* Tablas del detalle */
+  .rt-tabla { width: 100%; font-size: .84rem; border-collapse: separate; border-spacing: 0; }
+  .rt-tabla th { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); font-weight: 800; background: var(--gris);
+                 border-bottom: 1px solid var(--border); padding: 8px 9px; white-space: nowrap; cursor: pointer; user-select: none; }
+  .rt-tabla th:first-child { border-top-left-radius: var(--r-md); } .rt-tabla th:last-child { border-top-right-radius: var(--r-md); }
+  .rt-tabla td { border-bottom: 1px solid var(--border); padding: 7px 9px; vertical-align: middle; }
+  .rt-tabla td.num, .rt-tabla th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rt-tabla tbody tr:hover td { background: var(--gris); }
+  .rt-tabla tr.bajo td:first-child { box-shadow: inset 4px 0 0 var(--mal); }
+  .rt-tabla tr.alto td:first-child { box-shadow: inset 4px 0 0 var(--ro); }
+  .rt-tabla td.ret { font-weight: 800; }
+  .rt-tabla td.ret.bajo { color: var(--mal-txt); } .rt-tabla td.ret.alto { color: var(--ro-txt); }
+  .rt-tabla .sub { font-size: .72rem; color: var(--text-3); }
+  .rt-scroll { max-height: 470px; overflow-y: auto; }
+  .rt-scroll thead th { position: sticky; top: 0; z-index: 1; }
+  .rt-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .rt-chip { border: 1px solid var(--border); background: var(--surface); border-radius: 12px; padding: 8px 12px; text-align: left; cursor: pointer; min-width: 128px;
+             font: inherit; color: var(--text); position: relative; overflow: hidden; }
+  .rt-chip::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--c, var(--tinta)); }
+  .rt-chip .l { font-size: .68rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); display: block; }
+  .rt-chip .v { font-size: 1.1rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .rt-chip .p { font-size: .72rem; color: var(--text-2); }
+  .rt-chip.activo { border-color: var(--c, var(--tinta)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c, var(--tinta)) 30%, transparent);
+                    background: color-mix(in srgb, var(--c, var(--tinta)) 9%, var(--surface)); }
+  .rt-dims { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .rt-dims button { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: var(--r-pill); padding: 5px 12px; font-size: .78rem; font-weight: 700; }
+  .rt-dims button.activo { background: var(--tinta); border-color: var(--tinta); color: var(--surface); }
+  .rt-barra-acc { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: center; margin-bottom: 10px; }
+
+  /* Ventana (como Destacadas: Omnic no carga el CSS de modales de Bootstrap) */
+  #rtModal { display: none; position: fixed; inset: 0; z-index: 2000; overflow-y: auto; padding: 24px 12px; }
+  #rtModal.show { display: block; }
+  #rtModal .modal-dialog { max-width: 1240px; margin: 0 auto; }
+  #rtModal .modal-content { background: var(--bg); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); border: 1px solid var(--border); }
+  #rtModal .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 20px;
+                           border-bottom: 1px solid var(--border); background: var(--surface); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+  #rtModal .modal-title { margin: 0; font-size: 1.05rem; font-weight: 800; }
+  #rtModal .close { border: 0; background: var(--gris); color: var(--text-2); width: 36px; height: 36px; border-radius: 50%; font-size: 1.3rem; line-height: 1; }
+  #rtModal .modal-body { padding: 18px 20px; }
+  #rtModal .rt-bloque { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 14px 16px; }
+  .modal-backdrop { position: fixed; inset: 0; z-index: 1999; background: color-mix(in srgb, var(--n-950) 55%, transparent); }
+  .modal-backdrop.fade:not(.show) { opacity: 0; }
+  body.modal-open { overflow: hidden; }
+  @media (max-width: 768px) {
+    .rt-campo { font-size: 16px; }
+    .rt-fila { grid-template-columns: 1fr; gap: 4px; }
+    .rt-fila .cif { text-align: left; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="rt-filtros">
+  <div><label for="rtGrupo">Grupo</label><select id="rtGrupo" class="rt-campo"></select></div>
+  <div><label for="rtOperador">Operador</label><select id="rtOperador" class="rt-campo"></select></div>
+  <div><span class="rt-lbl" id="lbBase">Porcentaje sobre</span>
+    <div class="rt-seg" role="group" aria-labelledby="lbBase" id="rtBase">
+      <button type="button" data-v="gest" class="activo" title="Sin contar los que salieron de la cartera ni los de operadores no gestionables">Los que siguen gestionables</button>
+      <button type="button" data-v="total" title="Todos los contactados del mes de origen">Todos los contactados</button></div></div>
+  <button class="rt-boton" id="rtActualizar"><i class="fas fa-rotate" aria-hidden="true"></i> Actualizar</button>
+  <div class="ms-auto sub" id="rtFoto" style="margin-left:auto;font-size:.78rem;color:var(--text-3)"></div>
+</div>
+<div id="rtAvisos"></div>
+
+<div class="rt-kpis franja-kpis" id="rtKpis"></div>
+<div class="rt-claves" id="rtClaves"></div>
+
+<div class="rt-card" id="secMatriz">
+  <h3><span class="ico ro" aria-hidden="true"><i class="fas fa-table-cells"></i></span>Retención mes a mes</h3>
+  <div class="ayuda">Cada fila es un mes: los clientes con <b>contacto con el titular</b> ese mes (gestión «Cliente contactado», mismas reglas del Diario). Cada columna dice qué parte de ellos volvió a tener contacto <b>1, 2, 3… meses después</b>. La meta es el 100 %: un cliente contactado debería seguir contactado. Verde = 60 % o más, ámbar = 50–60 %, rojo = menos de 50 %. El borde azul punteado es el mes en curso (aún no cierra). <b>Clic en una casilla</b> para ver qué pasó con esos clientes y descargarlos.</div>
+  <div class="tbl-wrap"><table class="rt-matriz" id="rtMatriz"></table></div>
+  <div class="rt-ley"><span style="--c: color-mix(in srgb, var(--esm-500) 42%, var(--surface))">70 % o más</span><span style="--c: color-mix(in srgb, var(--esm-500) 22%, var(--surface))">60–70 %</span>
+    <span style="--c: color-mix(in srgb, var(--warning-fg) 20%, var(--surface))">50–60 %</span><span style="--c: color-mix(in srgb, var(--esc-400) 24%, var(--surface))">40–50 %</span>
+    <span style="--c: color-mix(in srgb, var(--esc-500) 40%, var(--surface))">menos de 40 %</span></div>
+</div>
+
+<div class="rt-card" id="secDonde">
+  <h3><span class="ico vio" aria-hidden="true"><i class="fas fa-route"></i></span>¿Dónde se quedan los contactados de <span id="rtDondeMes">—</span>?</h3>
+  <div class="ayuda">Mes a mes, qué pasó con cada cliente: <b style="color:var(--ro-txt)">volvió a tener contacto</b>, solo contestó un <b style="color:var(--oro-txt)">tercero</b>, se <b style="color:var(--az-txt)">gestionó pero no contestó</b> el titular, el marcador <b style="color:var(--vio-txt)">lo barrió pero nunca llegó a un asesor</b>, <b style="color:var(--mal-txt)">nadie lo intentó</b>, pasó a un operador no gestionable (paz y salvo, fallecido, insolvencia…) o salió de la cartera. Clic en un color para ver esos clientes.</div>
+  <div style="margin-bottom:12px"><span class="rt-lbl" id="lbOrigen">Contactados en</span><div class="rt-seg" role="group" aria-labelledby="lbOrigen" id="rtOrigenes"></div></div>
+  <div class="rt-barras" id="rtBarras"></div>
+  <div class="rt-ley" id="rtLeyenda"></div>
+</div>
+
+<div class="rt-card" id="secTend">
+  <h3><span class="ico" aria-hidden="true"><i class="fas fa-chart-column"></i></span>Retención al mes siguiente</h3>
+  <div class="ayuda">De los contactados de cada mes, qué parte volvió a tener contacto el mes siguiente. La barra del mes en curso todavía puede subir.</div>
+  <div class="rt-tend" id="rtTend"></div>
+  <div class="rt-tend-et" id="rtTendEt"></div>
+</div>
+
+<div class="modal fade" id="rtModal" tabindex="-1" role="dialog" aria-hidden="true" aria-labelledby="rtModalTitulo">
+  <div class="modal-dialog" role="document"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title" id="rtModalTitulo"></h5>
+      <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button></div>
+    <div class="modal-body" id="rtModalCuerpo"></div>
+  </div></div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const $id = (x) => document.getElementById(x);
+  const n0 = (v) => (v === null || v === undefined) ? '—' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: 0 });
+  const n1 = (v) => (v === null || v === undefined) ? '—' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: 1 });
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const nombreMes = (m) => m ? MESES[Number(m.slice(5, 7)) - 1] + ' ' + m.slice(0, 4) : '—';
+  const mesCorto = (m) => m ? MESES[Number(m.slice(5, 7)) - 1].slice(0, 3) + ' ' + m.slice(2, 4) : '—';
+  const COLOR = { contactado: 'var(--e-contactado)', tercero: 'var(--e-tercero)', no_contesta: 'var(--e-no_contesta)', solo_marcado: 'var(--e-solo_marcado)',
+                  sin_intento: 'var(--e-sin_intento)', excluido: 'var(--e-excluido)', salio: 'var(--e-salio)' };
+  const CORTO = { contactado: 'Contactado', tercero: 'Tercero', no_contesta: 'No contesta', solo_marcado: 'Solo marcado', sin_intento: 'Nadie lo intentó',
+                  excluido: 'No gestionable', salio: 'Salió' };
+  const FALTAN = ['tercero', 'no_contesta', 'solo_marcado', 'sin_intento'];
+  let D = null, base = 'gest', origenSel = null, sondeo = null;
+  document.body.appendChild($id('rtModal'));
+
+  function avisar(texto, tipo) {
+    if ((tipo === 'error' || tipo === 'warning') && window.registrarAvisoPantalla) window.registrarAvisoPantalla(texto, tipo);
+    $id('rtAvisos').innerHTML = texto ? `<div class="rt-aviso ${tipo === 'error' ? 'error' : tipo === 'ok' ? 'ok' : ''}">${esc(texto)}</div>` : '';
+  }
+
+  async function cargar(refrescar) {
+    if (!D) avisar('Leyendo la retención del contacto…', '');
+    const p = new URLSearchParams();
+    if ($id('rtOperador').value) p.set('operador', $id('rtOperador').value);
+    if (refrescar) p.set('refrescar', '1');
+    try {
+      const r = await fetch('/api/contacto/retencion?' + p);
+      const j = await r.json();
+      if (!r.ok || !j.success) throw new Error(j.message || ('HTTP ' + r.status));
+      D = j; avisar('', '');
+      llenarFiltros(); pintar();
+      const e = j.estado || {};
+      if (e.corriendo) {
+        avisar(`Actualizando ${e.faltan.map(nombreMes).join(', ')} con los datos de hoy… (desde las ${e.inicio}). La página se refresca sola al terminar.`, 'ok');
+        clearTimeout(sondeo); sondeo = setTimeout(() => cargar(true), 15000);
+      } else if (e.error) avisar('La última actualización se detuvo con un error: ' + e.error, 'warning');
+      if (!j.filas.length) avisar('Todavía no hay meses guardados. Se están calculando: vuelve en unos minutos.', 'warning');
+    } catch (err) { avisar('No se pudo leer la retención: ' + err.message, 'error'); }
+  }
+
+  function llenarFiltros() {
+    const g = $id('rtGrupo'), o = $id('rtOperador'), gv = g.value, ov = o.value;
+    const grupos = [...new Set(D.operadores.map((x) => x.grupo))].sort();
+    g.innerHTML = '<option value="">Todos</option>' + grupos.map((x) => `<option>${esc(x)}</option>`).join('');
+    g.value = grupos.includes(gv) ? gv : '';
+    const ops = D.operadores.filter((x) => !g.value || x.grupo === g.value).map((x) => x.operador).filter(Boolean);
+    o.innerHTML = '<option value="">Todos</option>' + ops.map((x) => `<option>${esc(x)}</option>`).join('');
+    o.value = ops.includes(ov) ? ov : '';
+    g.classList.toggle('lleno', !!g.value); o.classList.toggle('lleno', !!o.value);
+    const g2 = D.guardados || {};
+    $id('rtFoto').textContent = g2[D.mes_actual] ? `${nombreMes(D.mes_actual)} con datos al ${g2[D.mes_actual]}` : '';
+  }
+
+  // Matriz (origen → destinos) con el grupo elegido, igual que resumir_matriz del servidor.
+  function resumir() {
+    const grupo = $id('rtGrupo').value, por = {};
+    D.filas.forEach((r) => {
+      if (grupo && r.grupo !== grupo) return;
+      const o = por[r.origen] = por[r.origen] || {};
+      const e = o[r.destino] = o[r.destino] || Object.fromEntries(D.estados.map((k) => [k, 0]));
+      e[r.estado] += r.n;
+    });
+    return D.meses.filter((m) => por[m]).map((m) => {
+      const dests = Object.keys(por[m]).sort().map((dm, i) => {
+        const e = por[m][dm], n = Object.values(e).reduce((a, b) => a + b, 0), gest = D.gestionables.reduce((a, k) => a + e[k], 0);
+        return { destino: dm, k: i + 1, e, n, gest, faltan: FALTAN.reduce((a, k) => a + e[k], 0),
+                 ret: gest ? 100 * e.contactado / gest : null, retTot: n ? 100 * e.contactado / n : null };
+      });
+      return { origen: m, n: dests.length ? dests[0].n : 0, dests };
+    });
+  }
+  const pct = (d) => base === 'gest' ? d.ret : d.retTot;
+  const calor = (v) => v == null ? '' : v >= 70 ? 'h5' : v >= 60 ? 'h4' : v >= 50 ? 'h3' : v >= 40 ? 'h2' : 'h1';
+
+  function pintar() {
+    const R = resumir();
+    pintarKpis(R); pintarMatriz(R); pintarOrigenes(R); pintarTendencia(R);
+  }
+
+  function pintarKpis(R) {
+    const ant = R.find((o) => o.dests.some((d) => d.destino === D.mes_actual && d.k === 1));
+    if (!ant) { $id('rtKpis').innerHTML = ''; $id('rtClaves').innerHTML = ''; return; }
+    const d = ant.dests[0], e = d.e;
+    const kpi = (tono, ico, l, v, s, acc) => `<div class="rt-kpi ${tono}"><span class="ico" aria-hidden="true"><i class="fas ${ico}"></i></span>
+      <div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div>${acc ? `<div class="acc">${acc}</div>` : ''}</div>`;
+    const bajar = (estado, txt, rojo) => `<button class="rt-boton ${rojo ? 'rojo' : 'claro'}" style="height:32px;font-size:.78rem" data-bajar="${ant.origen}|${d.destino}|${estado}"><i class="fas fa-file-excel" aria-hidden="true"></i> ${txt}</button>`;
+    $id('rtKpis').innerHTML =
+      kpi('az', 'fa-user-check', `Contactados en ${nombreMes(ant.origen)}`, n0(ant.n), `${n0(d.gest)} siguen gestionables · ${n0(e.salio)} salieron · ${n0(e.excluido)} no gestionables`) +
+      kpi(d.ret >= 60 ? 'ro' : d.ret >= 50 ? 'oro' : 'mal', 'fa-rotate', `Ya contactados en ${nombreMes(d.destino)}`, n0(e.contactado),
+          `${n1(d.ret)} % de los gestionables · ${n1(d.retTot)} % de todos · meta 100 %`, `<button class="rt-boton claro" style="height:32px;font-size:.78rem" data-celda="${ant.origen}|${d.destino}">Ver el detalle ›</button>`) +
+      kpi('mal', 'fa-user-clock', 'Faltan por volver a contactar', n0(d.faltan),
+          `${n0(e.tercero)} solo tercero · ${n0(e.no_contesta)} no contestan · ${n0(e.solo_marcado)} solo marcados`, bajar('faltan', 'Descargar los que faltan', true)) +
+      kpi('mal', 'fa-ban', 'Nadie los intentó este mes', n0(e.sin_intento),
+          `${d.faltan ? n1(100 * e.sin_intento / d.faltan) : '—'} % de los que faltan: ni gestiones ni barridos del marcador`, bajar('sin_intento', 'Descargar', false));
+    // Conclusiones
+    const cerr = R.filter((o) => o.dests.length && o.dests[0].destino < D.mes_actual).slice(-6);
+    const prom = cerr.length ? cerr.reduce((a, o) => a + (pct(o.dests[0]) || 0), 0) / cerr.length : null;
+    const peor = [...cerr].sort((a, b) => (pct(a.dests[0]) || 0) - (pct(b.dests[0]) || 0))[0];
+    const mejor = [...cerr].sort((a, b) => (pct(b.dests[0]) || 0) - (pct(a.dests[0]) || 0))[0];
+    const motivo = FALTAN.map((k) => [k, e[k]]).sort((a, b) => b[1] - a[1])[0];
+    const clave = (tono, t, v, s) => `<div class="rt-clave ${tono}"><div class="t">${t}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+    const out = [];
+    if (prom != null) out.push(clave(prom >= 60 ? 'ro' : 'mal', 'Retención normal al mes siguiente', `${n1(prom)} % en promedio`,
+      `Últimos ${cerr.length} meses cerrados. Mejor: ${nombreMes(mejor.origen)} (${n1(pct(mejor.dests[0]))} %); peor: ${nombreMes(peor.origen)} (${n1(pct(peor.dests[0]))} %).`));
+    if (motivo && motivo[1]) out.push(clave('mal', `Por qué no vuelven (${nombreMes(d.destino)})`, `${CORTO[motivo[0]]}: ${n0(motivo[1])}`,
+      `Es el ${n1(100 * motivo[1] / d.faltan)} % de los ${n0(d.faltan)} que faltan. Clic en «Ver el detalle» para ver tipificaciones, barridos y operador.`));
+    const R2 = R.find((o) => o.dests.some((x) => x.destino === D.mes_actual && x.k === 2));
+    if (R2) { const x = R2.dests[1]; out.push(clave('vio', `Contactados de ${nombreMes(R2.origen)}, hoy`, `${n1(pct(x))} % siguen con contacto`,
+      `${n0(x.e.contactado)} de ${n0(base === 'gest' ? x.gest : x.n)} · ${n0(x.e.sin_intento)} nadie los intentó este mes.`)); }
+    $id('rtClaves').innerHTML = out.join('');
+  }
+
+  function pintarMatriz(R) {
+    const maxK = Math.max(1, ...R.map((o) => o.dests.length));
+    let h = `<thead><tr><th class="izq">Contactados en</th><th>Clientes</th>${Array.from({ length: maxK }, (_, i) => `<th>+${i + 1} ${i ? 'meses' : 'mes'}</th>`).join('')}</tr></thead><tbody>`;
+    [...R].reverse().forEach((o) => {
+      if (!o.n) return;
+      h += `<tr><td class="izq">${nombreMes(o.origen)}</td><td class="base">${n0(o.n)}</td>` + Array.from({ length: maxK }, (_, i) => {
+        const d = o.dests[i]; if (!d) return '<td></td>';
+        const v = pct(d), curso = d.destino === D.mes_actual;
+        return `<td><button class="rt-celda ${calor(v)} ${curso ? 'curso' : ''}" data-celda="${o.origen}|${d.destino}" title="${nombreMes(o.origen)} → ${nombreMes(d.destino)}${curso ? ' (en curso)' : ''}: ${n0(d.e.contactado)} de ${n0(base === 'gest' ? d.gest : d.n)} volvieron a tener contacto">
+          <b>${n1(v)} %</b><small>${n0(d.e.contactado)} · ${mesCorto(d.destino)}</small></button></td>`;
+      }).join('') + '</tr>';
+    });
+    if (!R.length) h += '<tr><td class="izq" style="color:var(--text-3)">Sin datos todavía.</td></tr>';
+    $id('rtMatriz').innerHTML = h + '</tbody>';
+  }
+
+  function pintarOrigenes(R) {
+    const conDest = R.filter((o) => o.dests.length);
+    if (!conDest.length) { $id('rtBarras').innerHTML = ''; return; }
+    if (!origenSel || !conDest.some((o) => o.origen === origenSel)) origenSel = (conDest.find((o) => o.dests.some((d) => d.destino === D.mes_actual && d.k === 1)) || conDest[conDest.length - 1]).origen;
+    $id('rtOrigenes').innerHTML = conDest.slice(-8).map((o) => `<button type="button" data-origen="${o.origen}" class="${o.origen === origenSel ? 'activo' : ''}">${mesCorto(o.origen)}</button>`).join('');
+    const o = conDest.find((x) => x.origen === origenSel);
+    $id('rtDondeMes').textContent = nombreMes(o.origen);
+    $id('rtBarras').innerHTML = o.dests.map((d) => {
+      const segs = D.estados.map((k) => {
+        const w = d.n ? 100 * d.e[k] / d.n : 0; if (!d.e[k]) return '';
+        return `<button style="--c:${COLOR[k]};width:${w}%" class="${k === 'salio' || k === 'excluido' ? 'claro' : ''}" data-celda="${o.origen}|${d.destino}|${k}"
+          title="${D.nombre_estado[k]}: ${n0(d.e[k])} (${n1(w)} %)">${w >= 7 ? n1(w) + ' %' : ''}</button>`;
+      }).join('');
+      return `<div class="rt-fila"><span class="et">${nombreMes(d.destino)}<span class="sub">${d.k === 1 ? 'mes siguiente' : `+${d.k} meses`}${d.destino === D.mes_actual ? ' · en curso' : ''}</span></span>
+        <div class="rt-apilada">${segs}</div><span class="cif"><b>${n1(pct(d))} %</b> con contacto<br>${n0(d.faltan)} faltan · ${n0(d.e.sin_intento)} sin intento</span></div>`;
+    }).join('');
+    $id('rtLeyenda').innerHTML = D.estados.map((k) => `<span style="--c:${COLOR[k]}">${esc(D.nombre_estado[k])}</span>`).join('');
+  }
+
+  function pintarTendencia(R) {
+    const l = R.filter((o) => o.dests.length).map((o) => ({ m: o.origen, v: pct(o.dests[0]), curso: o.dests[0].destino === D.mes_actual }));
+    const color = (v) => v >= 60 ? 'var(--ro)' : v >= 50 ? 'var(--oro)' : 'var(--mal)';
+    $id('rtTend').innerHTML = l.map((x) => `<div class="col" title="${nombreMes(x.m)} → mes siguiente: ${n1(x.v)} %${x.curso ? ' (en curso)' : ''}">
+      <span class="val" style="color:${color(x.v)}">${n1(x.v)}</span><div class="bar" style="--c:${color(x.v)};height:${Math.max(2, x.v || 0) * 1.5}px;${x.curso ? 'opacity:.55;' : ''}"></div></div>`).join('');
+    $id('rtTendEt').innerHTML = l.map((x) => `<span>${mesCorto(x.m)}</span>`).join('');
+  }
+
+  // ─── Ventana de una casilla ────────────────────────────────────────────────────────────
+  const V = { origen: '', destino: '', estado: '', dim: 'tipificacion', datos: null, pedido: 0 };
+  const ORDEN_DIMS = ['tipificacion', 'detalle', 'canal', 'barridos', 'gestiones', 'operador', 'grupo', 'estado_inicio', 'dias_contacto',
+                      'saldo', 'edad', 'entidad', 'acuerdo', 'acuerdo_mes', 'pago'];
+  function paramsV(extra) {
+    const p = { origen: V.origen, destino: V.destino };
+    if ($id('rtGrupo').value) p.grupo = $id('rtGrupo').value;
+    if ($id('rtOperador').value) p.operador = $id('rtOperador').value;
+    return new URLSearchParams({ ...p, ...(extra || {}) });
+  }
+  function abrir(origen, destino, estado) {
+    Object.assign(V, { origen, destino, estado: estado || '', datos: null });
+    const filtro = [$id('rtGrupo').value, $id('rtOperador').value].filter(Boolean).join(' · ');
+    $id('rtModalTitulo').textContent = `Contactados en ${nombreMes(origen)} → qué pasó en ${nombreMes(destino)}${filtro ? ' · ' + filtro : ''}`;
+    $id('rtModalCuerpo').innerHTML = '<div class="sub">Cargando…</div>';
+    $('#rtModal').modal('show');
+    leerV();
+  }
+  async function leerV() {
+    const yo = ++V.pedido;
+    try {
+      const r = await fetch('/api/contacto/retencion/celda?' + paramsV());
+      const j = await r.json();
+      if (!r.ok || !j.success) throw new Error(j.message || ('HTTP ' + r.status));
+      if (yo !== V.pedido) return;
+      V.datos = j.dimensiones; pintarV();
+    } catch (e) { if (yo === V.pedido) $id('rtModalCuerpo').innerHTML = `<div class="sub">No se pudo leer: ${esc(e.message)}</div>`; avisar('Detalle: ' + e.message, 'warning'); }
+  }
+  const sumaEst = (x, lista) => lista.reduce((a, k) => a + (x[k] || 0), 0);
+  const quedan = (x) => V.estado === 'faltan' ? FALTAN : V.estado ? [V.estado] : D.estados;
+  function pintarV() {
+    const est = V.datos.estado || {};
+    const tot = Object.fromEntries(D.estados.map((k) => [k, (est[k] || {})[k] || 0]));
+    const n = Object.values(tot).reduce((a, b) => a + b, 0), gest = sumaEst(tot, D.gestionables), falt = sumaEst(tot, FALTAN);
+    const chip = (k, l, v, p, c) => `<button class="rt-chip ${V.estado === k ? 'activo' : ''}" style="--c:${c}" data-vestado="${k}"><span class="l">${l}</span><span class="v">${n0(v)}</span><span class="p">${p}</span></button>`;
+    const chips = chip('', 'Todos', n, gest ? `${n1(100 * tot.contactado / gest)} % volvió (gestionables)` : '', 'var(--tinta)') +
+      chip('faltan', 'Faltan', falt, gest ? `${n1(100 * falt / gest)} % de los gestionables` : '', 'var(--mal)') +
+      D.estados.map((k) => chip(k, CORTO[k], tot[k], n ? `${n1(100 * tot[k] / n)} %` : '', COLOR[k])).join('');
+    const dims = ORDEN_DIMS.filter((d) => V.datos[d]);
+    if (!dims.includes(V.dim)) V.dim = dims[0];
+    const filas = Object.entries(V.datos[V.dim] || {}).map(([v, e]) => {
+      const c = sumaEst(e, quedan()), g = sumaEst(e, D.gestionables);
+      return { v, e, c, g, n: sumaEst(e, D.estados), ret: g ? 100 * e.contactado / g : null };
+    }).filter((x) => x.c > 0).sort((a, b) => b.c - a.c);
+    const totC = filas.reduce((a, x) => a + x.c, 0);
+    const prom = gest ? 100 * tot.contactado / gest : null;
+    const enfoque = V.estado ? (V.estado === 'faltan' ? 'los que faltan' : CORTO[V.estado].toLowerCase()) : 'todos';
+    $id('rtModalCuerpo').innerHTML = `<div class="rt-chips">${chips}</div>
+      <div class="rt-bloque">
+        <div class="rt-barra-acc"><div class="rt-dims">${dims.map((d) => `<button data-vdim="${d}" class="${d === V.dim ? 'activo' : ''}">${esc(D.dimensiones[d])}</button>`).join('')}</div>
+          <button class="rt-boton" data-bajar="${V.origen}|${V.destino}|${V.estado}"><i class="fas fa-file-excel" aria-hidden="true"></i> Descargar ${esc(enfoque)} (${n0(sumaEst(tot, quedan()))})</button></div>
+        <div class="sub" style="font-size:.78rem;color:var(--text-3);margin-bottom:8px">Mostrando <b>${esc(enfoque)}</b> por ${esc(D.dimensiones[V.dim].toLowerCase())}. «Volvió» = contactados de nuevo ÷ los que siguen gestionables de ese valor (promedio ${n1(prom)} %): en rojo los que están 10 puntos o más por debajo. El Excel trae cada cliente con su última tipificación, gestiones, barridos, agente, acuerdo y pago.</div>
+        <div class="tbl-wrap rt-scroll"><table class="rt-tabla" id="rtTablaV"><thead><tr><th>${esc(D.dimensiones[V.dim])}</th><th class="num">Clientes</th><th class="num">% de ${esc(enfoque)}</th>
+          <th class="num">Volvió</th><th>Qué pasó</th>${D.estados.map((k) => `<th class="num" title="${esc(D.nombre_estado[k])}">${CORTO[k]}</th>`).join('')}</tr></thead><tbody>` +
+        filas.map((x) => {
+          const t = x.ret != null && prom != null ? (x.ret <= prom - 10 ? 'bajo' : x.ret >= prom + 10 ? 'alto' : '') : '';
+          return `<tr class="${x.g >= 20 ? t : ''}"><td><b>${esc(x.v)}</b></td><td class="num">${n0(x.c)}</td><td class="num">${totC ? n1(100 * x.c / totC) + ' %' : '—'}</td>
+            <td class="num ret ${x.g >= 20 ? t : ''}">${x.ret != null ? n1(x.ret) + ' %' : '—'}${x.g < 20 ? '<div class="sub">pocos</div>' : ''}</td>
+            <td><div class="rt-mini">${D.estados.map((k) => x.e[k] ? `<span style="--c:${COLOR[k]};width:${100 * x.e[k] / x.n}%" title="${esc(D.nombre_estado[k])}: ${n0(x.e[k])}"></span>` : '').join('')}</div></td>
+            ${D.estados.map((k) => `<td class="num">${x.e[k] ? n0(x.e[k]) : '<span class="sub">0</span>'}</td>`).join('')}</tr>`;
+        }).join('') + `</tbody></table></div></div>`;
+  }
+
+  async function descargar(origen, destino, estado, boton) {
+    const html = boton.innerHTML;
+    boton.disabled = true; boton.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Preparando…';
+    V.origen = V.origen || origen;
+    const p = new URLSearchParams({ origen, destino });
+    if ($id('rtGrupo').value) p.set('grupo', $id('rtGrupo').value);
+    if ($id('rtOperador').value) p.set('operador', $id('rtOperador').value);
+    if (estado) p.set('estado', estado);
+    try {
+      const r = await fetch('/api/contacto/retencion/clientes.xlsx?' + p);
+      if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).message || m; } catch (e) { /* no era JSON */ } throw new Error(m); }
+      const blob = await r.blob();
+      const nombre = ((r.headers.get('Content-Disposition') || '').match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i) || [])[1] || 'retencion.xlsx';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = decodeURIComponent(nombre);
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e) { avisar('No se pudo descargar: ' + e.message, 'error'); }
+    finally { boton.disabled = false; boton.innerHTML = html; }
+  }
+
+  // Eventos
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-celda],[data-bajar],[data-origen],[data-vestado],[data-vdim],#rtBase button');
+    if (!b) return;
+    if (b.dataset.celda) { const [o, d, k] = b.dataset.celda.split('|'); abrir(o, d, k); return; }
+    if (b.dataset.bajar) { const [o, d, k] = b.dataset.bajar.split('|'); descargar(o, d, k, b); return; }
+    if (b.dataset.origen) { origenSel = b.dataset.origen; pintarOrigenes(resumir()); return; }
+    if (b.dataset.vestado !== undefined) { V.estado = b.dataset.vestado; pintarV(); return; }
+    if (b.dataset.vdim) { V.dim = b.dataset.vdim; pintarV(); return; }
+    if (b.closest('#rtBase')) {
+      base = b.dataset.v;
+      document.querySelectorAll('#rtBase button').forEach((x) => x.classList.toggle('activo', x === b));
+      if (D) pintar();
+    }
+  });
+  $id('rtGrupo').addEventListener('change', () => { if (D) { llenarFiltros(); pintar(); if ($id('rtOperador').value === '') cargar(); } });
+  $id('rtOperador').addEventListener('change', () => cargar());
+  $id('rtActualizar').addEventListener('click', () => cargar(true));
+  cargar();
+})();
+</script>
+{% endblock %}

@@ -98,7 +98,8 @@
               <label>Tipo de marcado <span class="text-danger">*</span></label>
               <select class="form-control form-control-sm" id="tipoMarcado" style="max-width:360px;">
                 {% for clave, tipo in tipos_marcado.items() %}
-                <option value="{{ clave }}" data-remarcar="{{ tipo.remarcar | join(',') }}"{% if clave == 'audio' %} selected{% endif %}>{{ tipo.etiqueta }}</option>
+                <option value="{{ clave }}" data-remarcar="{{ tipo.remarcar | join(',') }}"
+                        data-pasadas="{{ tipo.pasadas or defaults.NroPasadas }}" data-remarcar-min="{{ tipo.remarcar_min or defaults.TiempoRemarcar }}"{% if clave == 'audio' %} selected{% endif %}>{{ tipo.etiqueta }}</option>
                 {% endfor %}
               </select>
               <div class="sms-help"><span id="ayudaTipo"></span></div>
@@ -523,10 +524,14 @@
     document.getElementById('boxRemarcar').style.display = conCola ? '' : 'none';
     document.getElementById('labelAudioIVR').textContent =
       tipo === 'triple_via' ? 'Audio IVR ("marca 1 asesor, marca 2 WhatsApp")' : 'Audio IVR ("marca 1 y comunícate")';
-    const remarcar = (tipoMarcado.selectedOptions[0].dataset.remarcar || '').split(',').filter(Boolean);
+    const opcionTipo = tipoMarcado.selectedOptions[0].dataset;
+    const remarcar = (opcionTipo.remarcar || '').split(',').filter(Boolean);
     for (let i = 1; i <= 6; i++) {
       document.querySelector(`[data-campo="EstadoRemarcar${i}"]`).checked = remarcar.includes(String(i));
     }
+    // Vueltas y remarcado del tipo (predictivo: 4 vueltas, cada 5 min; En vivo alerta si un predictivo no va así).
+    if (opcionTipo.pasadas) document.querySelector('[data-campo="NroPasadas"]').value = opcionTipo.pasadas;
+    if (opcionTipo.remarcarMin) document.querySelector('[data-campo="TiempoRemarcar"]').value = opcionTipo.remarcarMin;
     if (conCola) cargarOpcionesEstaq();
     pintarOperaciones();
     actualizarBotones();

@@ -15,6 +15,7 @@ from database import db, ProgramacionSms
 import requests
 import logging
 import pandas as pd
+from services.sms_variables import columna_de_variable, parecidas, resolver_variables
 
 logger = logging.getLogger(__name__)
 COLOMBIA_TZ = timezone(timedelta(hours=-5))
@@ -151,8 +152,25 @@ def limpiar_numero(value: Any) -> Optional[str]:
 # ==================================================
 
 def extraer_variables(texto: str) -> List[str]:
-    """Extrae variables {{nombre}} de la plantilla."""
-    return re.findall(r"{{(.*?)}}", texto)
+    """Variables {{nombre}} de la plantilla, sin espacios de sobra ni repetidas."""
+    vistas = []
+    for variable in VARIABLE_PATTERN.findall(texto or ""):
+        if variable.strip() not in vistas:
+            vistas.append(variable.strip())
+    return vistas
+
+
+def texto_variable(valor: Any) -> str:
+    """Valor de la base como va en el SMS: vacío si es nulo; 1250000.0 → '1250000'."""
+    if valor is None:
+        return ""
+    if isinstance(valor, float):
+        if valor != valor:  # NaN
+            return ""
+        if valor.is_integer():
+            return str(int(valor))
+    texto = str(valor).strip()
+    return "" if texto.lower() in ("nan", "none", "null", "nat", "<na>") else texto
 
 
 def remover_tildes(texto: str) -> str:
@@ -162,53 +180,39 @@ def remover_tildes(texto: str) -> str:
 
 
 def validar_variables(rows: List[Dict], variables: List[str]) -> Tuple[List[str], Dict[str, int]]:
-    """Valida que las variables existan en los datos y cuenta valores vacíos."""
+    """
+    Variables que no están en la base y, de las que sí, cuántas filas las
+    traen vacías. La columna se busca como en sms_variables: sin mayúsculas,
+    tildes, espacios ni guiones bajos, o por un alias ({{nombre}} → Nombre Cliente).
+    """
     if not rows:
         return [], {}
-    
-    # Obtener columnas disponibles (case-insensitive)
-    columns_lower = {str(key).strip().lower(): str(key) for key in rows[0].keys()}
-    faltantes = []
+    columnas = resolver_variables(rows[0].keys(), variables)
+    faltantes = [v for v in variables if v not in columnas]
     vacias = {}
-    
-    for var in variables:
-        var_lower = var.strip().lower()
-        if var_lower not in columns_lower:
-            faltantes.append(var)
-        else:
-            # Contar valores vacíos o nulos
-            real_col = columns_lower[var_lower]
-            vacios_count = sum(
-                1 for row in rows 
-                if row.get(real_col) is None or str(row.get(real_col, "")).strip() == ""
-            )
-            if vacios_count > 0:
-                vacias[var] = vacios_count
-    
+    for var, col in columnas.items():
+        vacios_count = sum(1 for row in rows if not texto_variable(row.get(col)))
+        if vacios_count > 0:
+            vacias[var] = vacios_count
     return faltantes, vacias
 
 
-def construir_mensaje(row: Dict, plantilla: str, variables: List[str]) -> str:
-    """Construye el mensaje personalizado reemplazando variables."""
-    msg = plantilla
-    
-    # Mapa de columnas (case-insensitive) para búsqueda flexible
-    row_lower = {str(k).strip().lower(): v for k, v in row.items()}
-    
-    for var in variables:
-        var_lower = var.strip().lower()
-        valor = row_lower.get(var_lower, "")
-        if valor is None:
-            valor = ""
-        # Reemplazar {{variable}} en la plantilla
-        msg = re.sub(
-            r"{{\s*" + re.escape(var) + r"\s*}}",
-            str(valor),
-            msg,
-            flags=re.IGNORECASE
-        )
-    
-    return remover_tildes(msg)
+def construir_mensaje(row: Dict, plantilla: str, variables: List[str],
+                      columnas: Optional[Dict[str, str]] = None) -> str:
+    """
+    Mensaje con las variables reemplazadas por los datos de la fila.
+    columnas: {variable: columna} ya resuelto (resolver_variables); si no
+    viene se resuelve con las columnas de la fila.
+    """
+    if columnas is None:
+        columnas = resolver_variables(row.keys(), variables)
+
+    def valor(m):
+        col = columnas.get(m.group(1).strip())
+        # Función y no texto de reemplazo: un valor con '\' rompía re.sub.
+        return texto_variable(row.get(col)) if col is not None else ""
+
+    return remover_tildes(VARIABLE_PATTERN.sub(valor, plantilla))
 
 
 def detectar_columna_telefono(rows: List[Dict]) -> str:
@@ -221,13 +225,29 @@ def detectar_columna_telefono(rows: List[Dict]) -> str:
     for candidate in PHONE_COLUMNS:
         if candidate in columns:
             return columns[candidate]
-    
+    # Telefono_1, Teléfono 1, CELULAR...: como las variables de la plantilla.
+    columna = columna_de_variable(rows[0].keys(), "Celular")
+    if columna is not None:
+        return columna
+
     # Mostrar columnas disponibles para ayudar al usuario
     cols_disponibles = ", ".join(rows[0].keys())
     raise SmsServiceError(
         f"No se identificó una columna de teléfono. Columnas disponibles: {cols_disponibles}. "
         "Use un alias como 'celular', 'telefono', 'movil' o 'phone'."
     )
+
+
+def texto_variables_faltantes(faltantes: List[str], columnas) -> str:
+    """'{{Valor oferta}} (¿quisiste decir {{Valor Oferta Esp}}?)…' para la pantalla."""
+    columnas = [str(c) for c in columnas]
+    partes = []
+    for var in faltantes:
+        sugeridas = parecidas(columnas, var)
+        partes.append("{{" + var + "}}" + (
+            " (¿quisiste decir " + " o ".join("{{" + c + "}}" for c in sugeridas) + "?)" if sugeridas else ""))
+    return (f"Variables de la plantilla que no están en la base: {'; '.join(partes)}. "
+            f"Columnas de la base: {', '.join(columnas[:40])}{'…' if len(columnas) > 40 else ''}.")
 
 
 def preparar_sms(rows: List[Dict], plantilla: str) -> Tuple[List[Dict], Dict]:
@@ -250,16 +270,15 @@ def preparar_sms(rows: List[Dict], plantilla: str) -> Tuple[List[Dict], Dict]:
     missing, empty_variables = validar_variables(rows, variables)
     
     if missing:
-        raise SmsServiceError(
-            f"Variables no encontradas en la consulta: {', '.join(missing)}. "
-            "Verifique los nombres de las variables en la plantilla."
-        )
+        raise SmsServiceError(texto_variables_faltantes(missing, rows[0].keys()))
+    columnas = resolver_variables(rows[0].keys(), variables)
 
     # Exclusiones del equipo de SMS (#38): bancos NO y filas sin el dato
     # de una variable que usa la plantilla (oferta, fecha de pago, porcentaje).
+    # Con la columna encontrada: {{oferta}} también activa la regla de Valor Oferta Esp.
     from services.sms_exclusiones import aplicar_exclusiones
     total_filas = len(rows)
-    rows, excluidos = aplicar_exclusiones(rows, variables)
+    rows, excluidos = aplicar_exclusiones(rows, list(columnas.values()))
     if excluidos:
         logger.info(f"🚫 Excluidos por reglas SMS: {excluidos}")
 
@@ -278,7 +297,7 @@ def preparar_sms(rows: List[Dict], plantilla: str) -> Tuple[List[Dict], Dict]:
             
             prepared.append({
                 "phone": phone,
-                "text": construir_mensaje(row, plantilla, variables),
+                "text": construir_mensaje(row, plantilla, variables, columnas),
                 "row": row
             })
         

@@ -170,19 +170,28 @@ def _ensure_programacion_ivr_columns():
 
 
 def _ensure_puente_ivr_columns():
-    """Agrega columnas nuevas a puentes_ivr (Puente en vivo) si la tabla ya existía."""
+    """
+    Columnas nuevas de puentes_ivr y puentes_ivr_enviados: destino por operación (rutas,
+    campana_destino; 25/11/2026) y fuente «consulta generadora» (fuente, consulta_sql; 30/11/2026).
+    """
     inspector = inspect(db.engine)
-    if "puentes_ivr" not in inspector.get_table_names():
-        return
-
-    existing = {col["name"] for col in inspector.get_columns("puentes_ivr")}
-    migrations = {
-        "fuente": "ALTER TABLE puentes_ivr ADD COLUMN fuente VARCHAR(20) NOT NULL DEFAULT 'ivr'",
-        "consulta_sql": "ALTER TABLE puentes_ivr ADD COLUMN consulta_sql TEXT",
+    tablas = inspector.get_table_names()
+    migraciones = {
+        "puentes_ivr": {
+            "rutas": "ALTER TABLE puentes_ivr ADD COLUMN rutas TEXT DEFAULT '[]'",
+            "fuente": "ALTER TABLE puentes_ivr ADD COLUMN fuente VARCHAR(20) NOT NULL DEFAULT 'ivr'",
+            "consulta_sql": "ALTER TABLE puentes_ivr ADD COLUMN consulta_sql TEXT",
+        },
+        "puentes_ivr_enviados": {
+            "campana_destino": "ALTER TABLE puentes_ivr_enviados ADD COLUMN campana_destino VARCHAR(20)"},
     }
-    for column, ddl in migrations.items():
-        if column not in existing:
-            db.session.execute(text(ddl))
+    for tabla, columnas in migraciones.items():
+        if tabla not in tablas:
+            continue
+        existing = {col["name"] for col in inspector.get_columns(tabla)}
+        for column, ddl in columnas.items():
+            if column not in existing:
+                db.session.execute(text(ddl))
     db.session.commit()
 
 
@@ -811,7 +820,10 @@ class PuenteIvr(db.Model):
     consulta_sql = db.Column(db.Text, nullable=True)
     origen_ids = db.Column(db.String(500), nullable=True)      # IDs EstaQ separados por coma
     origen_nombre = db.Column(db.String(120), nullable=True)   # o: campañas de hoy cuyo nombre lo contiene
-    campana_destino = db.Column(db.String(20), nullable=False)
+    campana_destino = db.Column(db.String(20), nullable=False)   # general («los demás»); '' si solo hay rutas
+    # JSON [{"clave": operador u operación, "campana": ID}]: destino según el operador del cliente
+    # (puente_ivr.destino_de, bcrodriguez 25/11/2026). Vacío = todos a campana_destino.
+    rutas = db.Column(db.Text, nullable=True, default='[]')
     resultados = db.Column(db.Text, nullable=False, default='[]')   # JSON: estados que cuentan como positivo
     cada_minutos = db.Column(db.Integer, nullable=False, default=3)
     hora_inicio = db.Column(db.String(5), nullable=True)
@@ -836,6 +848,7 @@ class PuenteIvrEnviado(db.Model):
     dia = db.Column(db.Date, nullable=False, index=True)
     clave = db.Column(db.String(32), nullable=False)
     campana_origen = db.Column(db.String(20), nullable=True)
+    campana_destino = db.Column(db.String(20), nullable=True)   # a cuál fue (con destino por operación)
     estado = db.Column(db.String(60), nullable=True)
     momento = db.Column(db.DateTime, default=_ahora_colombia)
     __table_args__ = (db.UniqueConstraint('puente_id', 'dia', 'clave', name='uq_puente_dia_clave'),)

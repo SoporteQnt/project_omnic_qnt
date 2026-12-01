@@ -9,9 +9,11 @@ todo el filtro, el periodo del filtro), con GET /api/ivr/tipificacion.
    (dashboard_marcador.MARCADOR_SIN_REPETIDOS): sin el DISTINCT la 178572 del 18/11 daba 119
    filas «Contesto Agente» para 113 llamadas.
 2. Tipificación de los que pasaron a asesor ("Predictivo - Contesto Agente"): a cada llamada
-   le toca la PRIMERA gestión del cliente en MySql.qnt_GestionOportunidad desde 2 min antes del
-   inicio de la llamada hasta la siguiente llamada con asesor del mismo cliente ese día (o el
-   fin del día). Sin gestión en esa ventana = «Sin tipificar».
+   le toca la gestión del cliente en MySql.qnt_GestionOportunidad que el asesor guardó en ella
+   (GESTION_DE_LA_LLAMADA, desde el 30/11/2026: de las de 2 min antes a 3 min después de colgar,
+   la del marcador, del asesor y de mayor contacto, a igual contacto la última; si no hay, la
+   primera hasta la siguiente llamada con asesor del mismo cliente ese día o el fin del día;
+   hasta el 30/11 era siempre la primera). Sin gestión en esa ventana = «Sin tipificar».
    No la última gestión de la vida del cliente (la primera consulta del área): en la 178572
    del 18/11, de 113 clientes 31 no tenían gestión ese día y salían con una de junio a
    noviembre, y 4 con la del 19/11. Medido el 18/11 en todas las campañas (12.325 llamadas
@@ -138,6 +140,17 @@ ORDER BY es_total, registros DESC"""
 
 _FECHA_MOD = "SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod)"
 _TEL = "RIGHT(REGEXP_REPLACE(IFNULL({}, ''), r'\\D', ''), 10)"
+# El número al que se le marcó (bcrodriguez 30/11/2026: «las tipificaciones me deben traer el número
+# al que se le marcó»): sale del nombre del audio de la llamada transferida
+# (/var/spool/asterisk/monitor/AAAA/MM/DD/PREDICTIVO-<cliente>-<número>-<AAAAMMDD>-<skill>-<epoch>.WAV;
+# el cliente puede traer guiones, CON_<uuid>, por eso se lee desde el final) o, en la doble vía,
+# Doblevia-<AAAAMMDD>-<ext>-<número>-<hhmmss>.WAV. Del 24 al 29/11, de 73.488 llamadas a asesor:
+# 66.032 sonaron al Telefono1 del registro, 6.072 al Telefono2, 1.288 a otro número (no está en
+# el registro) y 96 sin número en el audio; 174 números marcados ya tienen tutela o lista negra
+# (nunca se entregan: TAPADO en el informe, fuera en la base).
+_AUDIO_NUMERO = ("COALESCE(REGEXP_EXTRACT(audio, r'(?i)-([0-9]+)-[0-9]{8}-[^-/]+-[0-9.]+[.]wav$'), "
+                 "REGEXP_EXTRACT(audio, r'(?i)/Doblevia-[0-9]{8}-[^-/]+-([0-9]+)-[0-9]+[.]wav$'))")
+_TEL_MARCADO = f"NULLIF({_TEL.format(_AUDIO_NUMERO)}, '')"
 
 # Las llamadas que pasaron a asesor y la gestión que siguió a cada una (tip). LEAD sobre todo el
 # alcance: con varias campañas, la ventana de una llamada termina en la siguiente llamada con
@@ -147,15 +160,65 @@ _TEL = "RIGHT(REGEXP_REPLACE(IFNULL({}, ''), r'\\D', ''), 10)"
 _ES_TERCERO = ("STRPOS(UPPER(CONCAT(IFNULL(ges_resultadoPrincipal, ''), '|', IFNULL(ges_estadoContacto, ''))),"
                " 'TERCERO') > 0")
 
+# GESTION_DE_LA_LLAMADA (bcrodriguez 30/11/2026: «me estás diciendo que el cliente está como NO
+# CONTESTA pero en realidad está tipificado como LOCALIZADO SIN ACUERDO, RENUENTE»). Antes le tocaba
+# la PRIMERA gestión de la ventana, y el asesor a veces guarda dos en la misma llamada: la 180335 del
+# 30/11, llamada de 08:50:43 a 08:52:27 (104 s), NO CONTESTA a las 08:51:16 y LOCALIZADO SIN
+# ACUERDO / RENUENTE a las 08:52:27, la misma asesora. Ahora:
+#   1. Son de la llamada las gestiones desde 2 min antes de empezar hasta DESPUES_DE_COLGAR_MIN
+#      después de colgar (Fecha_Llamada; si viene vacía, inicio + Tiempo_Hablado; si también,
+#      inicio + SIN_FIN_MIN), nunca después de la siguiente llamada con asesor del cliente.
+#   2. Entre ellas gana la del asesor que atendió (user_RBK = ges_userRbk: no la de otra persona
+#      que lo gestionó al mismo tiempo por WhatsApp o en una entrante), luego la de mayor contacto
+#      (titular > tercero > no contactado: un «NO CONTESTA» segundos después de un RENUENTE de una
+#      llamada de 3 min es otra marcación) y, a igual contacto, la última (la corrección del
+#      asesor: NO CONTESTA → EQUIVOCADO).
+#   3. Sin ninguna ahí, la primera de la ventana amplia (hasta la siguiente llamada o el fin del
+#      día), como antes: hay gestiones que llegan más tarde.
+# Medido del 24 al 29/11 (73.488 llamadas con asesor, 54.436 con gestión; la consulta cuadra
+# exacta con la regla hecha a mano en Python): cambian 135 llamadas (28 de no contactado a
+# titular, 17 a tercero, 86 entre no contactados, 4 otras) y la última tipificación de 123 de
+# 68.872 clientes × día. Mismo costo que antes (1,49 GB un día). Preferir además ges_canal =
+# MARCADOR AUTOMATICO cambiaba solo 11 llamadas en la semana y subía cada lectura a 1,8 GB: no se lee.
+DESPUES_DE_COLGAR_MIN = 3
+SIN_FIN_MIN = 10
+REGLA_GESTION = (f"A cada llamada le toca la gestión que el asesor guardó en ella: entre las del cliente desde "
+                 f"{TOLERANCIA_MIN} min antes de empezar hasta {DESPUES_DE_COLGAR_MIN} min después de colgar, la del "
+                 f"asesor que atendió y de mayor contacto (titular > tercero > no contactado); a igual contacto, la "
+                 f"última (la corrección del asesor). Si no hay ninguna ahí, la primera hasta la siguiente llamada con "
+                 f"asesor del cliente ese día o el fin del día. Sin ninguna = «{SIN_TIPIFICAR}».")
+
+
+def orden_gestion(g: str, l: str, f: str = "f", usr: str = "usr", est: str = "est",
+                  t: str = "t", cerca: str = "cerca", desde: str = "") -> str:
+    """ORDER BY del ARRAY_AGG que elige la gestión de una llamada (GESTION_DE_LA_LLAMADA). g y l son
+    los alias de la gestión y de la llamada; los demás, los nombres de sus columnas (la llamada
+    trae t = inicio, cerca = hasta dónde la gestión es suya y usr = user_RBK; usr="" no mira quién
+    la guardó). desde = columna de la llamada desde la que la gestión es suya, si el JOIN trae
+    gestiones de antes (Destacadas); aquí el JOIN ya empieza TOLERANCIA_MIN antes del inicio."""
+    de_ella = f"{g}.{f} < {l}.{cerca}" + (f" AND {g}.{f} >= {l}.{desde}" if desde else "")
+    de_ella = f"({de_ella})"
+    nivel = (f"CASE UPPER(TRIM({g}.{est})) WHEN 'CLIENTE CONTACTADO' THEN 3 "
+             f"WHEN 'CONTACTO CON TERCERO' THEN 2 ELSE 1 END")
+    mismo = (f"                            IF({de_ella}, IFNULL({g}.{usr} = {l}.{usr}, FALSE), FALSE) DESC,\n"
+             if usr else "")
+    return (f"{de_ella} DESC,\n"
+            f"{mismo}"
+            f"                            IF({de_ella}, {nivel}, 0) DESC,\n"
+            f"                            IF({de_ella}, DATETIME_DIFF({l}.{t}, {g}.{f}, SECOND), "
+            f"DATETIME_DIFF({g}.{f}, {l}.{t}, SECOND))")
+
 
 def _sql_llamadas_tip(detalle: bool = False, observacion: bool = False) -> str:
     """CTE llam / g / tip (el agente del marcador y el usuario de la gestión van siempre).
     detalle=True (solo el Excel completo) agrega el día y, de la gestión, el detalle, el asesor
-    que la dejó, el canal y su hora: más columnas de qnt_GestionOportunidad (sin partición: cada
-    columna se lee entera), por eso la ventana y «Sacar clientes» no las piden.
+    que la dejó, el canal y su hora: más columnas de qnt_GestionOportunidad (sin partición: cada columna se
+    lee entera), por eso la ventana y «Sacar clientes» no las piden.
     observacion=True (los Excel, bcrodriguez 24/11/2026) agrega, solo en las gestiones de
     tercero, la observación del asesor (el mensaje o el número que dejó) y la explicación (con
-    quién habló): ~1,2 GB más por lectura."""
+    quién habló): ~1,2 GB más por lectura.
+
+    Cuál gestión le toca a cada llamada (bcrodriguez 30/11/2026): ver GESTION_DE_LA_LLAMADA."""
     g_ext = (",\n         ges_resultadoDetalle AS det, ges_userRbkName AS asesor, ges_canal AS canal" if detalle else "")
     if observacion:
         g_ext += (f",\n         IF({_ES_TERCERO}, ges_observacion, NULL) AS obs,"
@@ -166,13 +229,19 @@ def _sql_llamadas_tip(detalle: bool = False, observacion: bool = False) -> str:
         est_ext += ", g.obs AS obs, g.expl AS expl"
     return f"""
 WITH llam AS (
-  SELECT ROW_NUMBER() OVER () AS id, cli, camp, nombre, dia, t, seg, tel_a, tel_b, agente, usr,
-         COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))) AS fin
+  SELECT ROW_NUMBER() OVER () AS id, cli, camp, nombre, dia, t, seg, tel_a, tel_b, tel_m, agente, usr,
+         COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))) AS fin,
+         -- hasta dónde una gestión es de esta llamada: {DESPUES_DE_COLGAR_MIN} min después de colgar (sin pasar de la siguiente)
+         LEAST(COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))),
+               DATETIME_ADD(COALESCE(IF(colgo >= t, colgo, NULL), DATETIME_ADD(t, INTERVAL IFNULL(seg, {SIN_FIN_MIN} * 60) SECOND)),
+                            INTERVAL {DESPUES_DE_COLGAR_MIN} MINUTE)) AS cerca
   FROM (
     SELECT TRIM(Info1) AS cli, CodCampanna AS camp, Nombre AS nombre, Fecha AS dia, {_FECHA_MOD} AS t,
+           SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', Fecha_Llamada) AS colgo,
            SAFE_CAST(Tiempo_Hablado AS INT64) AS seg,
            NULLIF(TRIM(Agente), '') AS agente, NULLIF(TRIM(user_RBK), '') AS usr,
            {_TEL.format('Telefono1')} AS tel_a, {_TEL.format('Telefono2')} AS tel_b,
+           {_TEL_MARCADO} AS tel_m,
            LEAD({_FECHA_MOD}) OVER (PARTITION BY TRIM(Info1), Fecha ORDER BY {_FECHA_MOD}) AS siguiente
     FROM {dm.MARCADOR_SIN_REPETIDOS}
     WHERE {FILTRO_ALCANCE}
@@ -190,8 +259,9 @@ g AS (
 tip AS (
   SELECT l.id, ANY_VALUE(l.cli) AS cli, ANY_VALUE(l.camp) AS camp, ANY_VALUE(l.nombre) AS nombre,
          ANY_VALUE(l.t) AS t, ANY_VALUE(l.seg) AS seg, ANY_VALUE(l.tel_a) AS tel_a, ANY_VALUE(l.tel_b) AS tel_b,
-         ANY_VALUE(l.agente) AS agente{tip_ext},
-         ARRAY_AGG(IF(g.f IS NULL, NULL, STRUCT(g.res AS res, g.est AS est, g.usr AS usr{est_ext})) IGNORE NULLS ORDER BY g.f LIMIT 1)[SAFE_OFFSET(0)] AS gestion
+         ANY_VALUE(l.tel_m) AS tel_m, ANY_VALUE(l.agente) AS agente{tip_ext},
+         ARRAY_AGG(IF(g.f IS NULL, NULL, STRUCT(g.res AS res, g.est AS est, g.usr AS usr{est_ext})) IGNORE NULLS
+                   ORDER BY {orden_gestion("g", "l")} LIMIT 1)[SAFE_OFFSET(0)] AS gestion
   FROM llam l
   LEFT JOIN g ON g.cli = l.cli AND g.f >= DATETIME_SUB(l.t, INTERVAL {TOLERANCIA_MIN} MINUTE) AND g.f < l.fin
   GROUP BY l.id)"""
@@ -199,10 +269,11 @@ tip AS (
 
 _SQL_LLAMADAS_TIP = _sql_llamadas_tip()
 
-# Excel completo: una fila por llamada que pasó a asesor con su tipificación (sin teléfonos).
+# Excel completo: una fila por llamada que pasó a asesor con su tipificación y el número al que se
+# le marcó (leer_completo tapa los que tienen tutela o están en lista negra).
 SQL_DETALLE = _sql_llamadas_tip(detalle=True, observacion=True) + """
 SELECT dia AS fecha, FORMAT_DATETIME('%H:%M:%S', t) AS hora_llamada, camp AS campana_id, nombre AS campana,
-       cli AS Contacto__c, agente, seg AS tiempo_hablado_seg, gestion IS NOT NULL AS tipificada,
+       cli AS Contacto__c, tel_m AS telefono_marcado, agente, seg AS tiempo_hablado_seg, gestion IS NOT NULL AS tipificada,
        gestion.res AS resultado, gestion.det AS detalle, gestion.est AS estado,
        FORMAT_DATETIME('%H:%M:%S', gestion.f) AS hora_gestion, gestion.asesor AS asesor, gestion.canal AS canal,
        gestion.obs AS observacion, gestion.expl AS con_quien
@@ -468,11 +539,11 @@ def sql_clientes(alcance: Alcance, desde: date, hasta: date, resultado: str = ""
     plantilla = (_sql_llamadas_tip(observacion=True) if observacion else _SQL_LLAMADAS_TIP) + f""",
 -- Una fila por cliente: su última llamada tipificada del periodo (o la última, si ninguna lo fue).
 ultima AS (
-  SELECT cli, ARRAY_AGG(STRUCT(camp, nombre, t, seg, tel_a, tel_b, agente, gestion)
+  SELECT cli, ARRAY_AGG(STRUCT(camp, nombre, t, seg, tel_a, tel_b, tel_m, agente, gestion)
                         ORDER BY gestion IS NOT NULL DESC, t DESC LIMIT 1)[OFFSET(0)] AS u
   FROM tip{en_franja} GROUP BY cli),
 elegidos AS (
-  SELECT cli, u.camp, u.nombre, u.t, u.seg, u.tel_a, u.tel_b, u.agente, u.gestion FROM ultima WHERE {filtro}),
+  SELECT cli, u.camp, u.nombre, u.t, u.seg, u.tel_a, u.tel_b, u.tel_m, u.agente, u.gestion FROM ultima WHERE {filtro}),
 -- Agentes: el que atendió la llamada (Agente del marcador), el usuario que guardó la gestión
 -- (ges_userRbk con el nombre que le da el marcador; si no aparece, el ID) y todos los que
 -- atendieron al cliente en el periodo.
@@ -487,22 +558,26 @@ prohibidos AS (
     UNION DISTINCT
     SELECT {_TEL.format('telefono')} FROM `{TABLA_TELEFONOS_ESTADO}` WHERE lista_negra)
   WHERE tel IS NOT NULL AND tel != ''),
+-- tel1 = el número al que se le marcó en esa llamada (el que contestó), luego los del registro.
 tel_filas AS (
-  SELECT e.cli, x AS tel, o
-  FROM elegidos e, UNNEST([e.tel_a, e.tel_b]) AS x WITH OFFSET o
-  WHERE LENGTH(x) = 10 AND NOT (o = 1 AND x = e.tel_a)),
+  SELECT e.cli, x AS tel, MIN(o) AS o
+  FROM elegidos e, UNNEST([e.tel_m, e.tel_a, e.tel_b]) AS x WITH OFFSET o
+  WHERE LENGTH(x) = 10
+  GROUP BY 1, 2),
 permitidos AS (
   SELECT tf.cli, ARRAY_AGG(tf.tel ORDER BY tf.o) AS tels
   FROM tel_filas tf LEFT JOIN prohibidos p ON p.tel = tf.tel
   WHERE p.tel IS NULL
   GROUP BY tf.cli)
 SELECT e.cli AS Contacto__c, p.tels[SAFE_OFFSET(0)] AS tel1, p.tels[SAFE_OFFSET(1)] AS tel2,
+       IF(pm.tel IS NULL, e.tel_m, NULL) AS telefono_marcado,
        IFNULL(e.gestion.res, @sin_tipificar) AS tipificacion, e.gestion.est AS estado_contacto,
        e.camp AS campana_origen, e.nombre AS campana_nombre,
        FORMAT_DATETIME('%Y-%m-%d %H:%M', e.t) AS llamada, e.seg AS tiempo_hablado_seg,
        e.agente AS agente_llamada, COALESCE(n.agente, e.gestion.usr) AS agente_gestion,
        a.agentes AS agentes_periodo{obs}
 FROM elegidos e LEFT JOIN permitidos p ON p.cli = e.cli
+LEFT JOIN prohibidos pm ON pm.tel = e.tel_m
 LEFT JOIN nombres_agente n ON n.usr = e.gestion.usr
 LEFT JOIN agentes_cliente a ON a.cli = e.cli{solo_tel}
 ORDER BY campana_origen, llamada"""
@@ -516,9 +591,11 @@ ORDER BY campana_origen, llamada"""
     sin_tel = "; el cliente sin ninguno permitido no sale" if solo_con_telefono else ""
     cabeza = f"""-- Omnic › Tipificación: clientes de {alcance.describir()} ({_periodo(desde, hasta)}) que pasaron
 -- a asesor ("{dm.RESULTADO_TRANSFERIDO}") y cuya última tipificación del periodo es: {titulo}
--- (a cada llamada le toca la primera gestión del cliente después de ella, ese mismo día; si después
--- quedó con otra tipificación, no sale). Una fila por cliente. tel1/tel2 = teléfonos del registro en
--- el marcador, sin tutela ni lista negra{sin_tel}."""
+-- (a cada llamada le toca la gestión que el asesor guardó en ella: de 2 min antes a 3 min después de
+-- colgar, la del asesor que atendió y de mayor contacto, a igual contacto la última; si después quedó con otra
+-- tipificación, no sale). Una fila por cliente. telefono_marcado = el número al que se le marcó en esa
+-- llamada (nombre del audio); tel1 = ese número y tel2 = otro del registro en el marcador, siempre sin
+-- tutela ni lista negra (el marcado con tutela o lista negra no sale){sin_tel}."""
     return cabeza + con_literales(plantilla, params)
 
 
@@ -565,10 +642,13 @@ def leer_clientes(client, alcance: Alcance, desde: date, hasta: date, resultado:
             elif f.get(k):
                 tels.append(f[k])
         f["tel1"], f["tel2"] = (tels + [None, None])[:2]
+        if f.get("telefono_marcado") and wf.telefono_bloqueado(f["telefono_marcado"], bloqueados):
+            f["telefono_marcado"] = None
         if f["tel1"]:
             con_tel.append(f)
     # Revisión final del archivo: 0 teléfonos con tutela (si no, no se entrega).
-    if any(wf.telefono_bloqueado(f[k], bloqueados) for f in con_tel for k in ("tel1", "tel2") if f[k]):
+    if any(wf.telefono_bloqueado(f[k], bloqueados) for f in con_tel for k in ("tel1", "tel2", "telefono_marcado")
+           if f.get(k)):
         raise RuntimeError("El archivo quedó con un teléfono con tutela: no se entrega. Avisa a Analítica.")
     tapados = _tapar_filas(con_tel, bloqueados) if obs else 0
     return {"filas": con_tel, "sin_telefono": len(filas) - len(con_tel), "quitados_revision": quitados,
@@ -580,9 +660,10 @@ def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resu
     """Excel con la hoja Clientes (lista para Marcador › Enviar: Contacto__c, tel1, tel2), Resumen
     y, si es de más de una campaña, Por campaña. periodo reemplaza el texto del periodo (franja)."""
     import pandas as pd
-    columnas = ["Contacto__c", "tel1", "tel2", "tipificacion", "estado_contacto", "campana_origen",
-                "campana_nombre", "llamada", "tiempo_hablado_seg", "agente_llamada", "agente_gestion",
-                "agentes_periodo"]
+    from openpyxl.utils import get_column_letter
+    columnas = ["Contacto__c", "tel1", "tel2", "telefono_marcado", "tipificacion", "estado_contacto",
+                "campana_origen", "campana_nombre", "llamada", "tiempo_hablado_seg", "agente_llamada",
+                "agente_gestion", "agentes_periodo"]
     obs = bool(datos.get("observacion"))
     if obs:
         columnas += ["observacion", "con_quien"]
@@ -596,9 +677,12 @@ def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resu
         *filas_obs,
         ("", ""),
         ("Regla", "Clientes que pasaron a asesor (\"Predictivo - Contesto Agente\") y cuya última tipificación del "
-                  "periodo es esta (a cada llamada le toca la primera gestión del cliente después de ella, ese mismo "
-                  "día). Si después quedó con otra tipificación, no sale. Una fila por cliente."),
-        ("Teléfonos", "tel1 y tel2 = los del registro en el marcador de esa llamada, sin tutela ni lista negra."),
+                  "periodo es esta. Si después quedó con otra tipificación, no sale. Una fila por cliente."),
+        ("Tipificación de cada llamada", REGLA_GESTION),
+        ("Teléfonos", "telefono_marcado = el número al que se le marcó en esa llamada (sale del nombre del audio; "
+                      "puede no ser el Telefono 1 del registro, o ni estar en él). tel1 = ese número y tel2 = otro "
+                      "teléfono del registro en el marcador. Ninguno con tutela ni en lista negra: si el número "
+                      "marcado los tiene, no sale y tel1 queda con otro del registro."),
         ("Agentes", "agente_llamada = quien atendió esa llamada en el marcador; agente_gestion = quien guardó la "
                     "gestión (tipificación); agentes_periodo = todos los que atendieron al cliente en el periodo."),
         *([("Observación", "observacion = lo que escribió el asesor en esa gestión (el número al que llamó y el mensaje "
@@ -615,8 +699,11 @@ def excel_clientes(datos: dict, alcance: Alcance, desde: date, hasta: date, resu
     with pd.ExcelWriter(bio, engine="openpyxl") as writer:
         clientes.to_excel(writer, sheet_name="Clientes", index=False)
         resumen.to_excel(writer, sheet_name="Resumen", index=False)
-        anchos = [("Clientes", {"A": 22, "B": 13, "C": 13, "D": 28, "E": 24, "F": 15, "G": 40, "H": 17, "I": 18,
-                                "J": 30, "K": 30, "L": 50, **({"M": 80, "N": 22} if obs else {})}),
+        ancho_col = {"Contacto__c": 22, "tel1": 13, "tel2": 13, "telefono_marcado": 17, "tipificacion": 28,
+                     "estado_contacto": 24, "campana_origen": 15, "campana_nombre": 40, "llamada": 17,
+                     "tiempo_hablado_seg": 18, "agente_llamada": 30, "agente_gestion": 30, "agentes_periodo": 50,
+                     "observacion": 80, "con_quien": 22}
+        anchos = [("Clientes", {get_column_letter(i): ancho_col.get(c, 15) for i, c in enumerate(columnas, start=1)}),
                   ("Resumen", {"A": 58, "B": 110})]
         if por_campana is not None:
             por_campana.to_excel(writer, sheet_name="Por campaña", index=False)
@@ -654,7 +741,25 @@ def leer_completo(client, alcance: Alcance, desde: date, hasta: date) -> dict:
                              "Pide menos días o menos campañas.".replace(",", "."))
         bloqueados = f_bloq.result()
     tapados = _tapar_filas(llamadas, bloqueados)
-    return {"resultados": resultados, "llamadas": llamadas, "tapados_observacion": tapados}
+    tapados_marcado = tapar_marcados(llamadas, bloqueados)
+    return {"resultados": resultados, "llamadas": llamadas, "tapados_observacion": tapados,
+            "tapados_marcado": tapados_marcado}
+
+
+def tapar_marcados(filas: list, bloqueados: set) -> int:
+    """El número marcado con tutela o en lista negra sale como TAPADO (nunca se entrega) y se revisa
+    el resultado. Devuelve cuántos se taparon."""
+    tapados = 0
+    for f in filas:
+        tel = f.get("telefono_marcado")
+        if tel and wf.telefono_bloqueado(tel, bloqueados):
+            f["telefono_marcado"] = TAPADO
+            tapados += 1
+    if any(f.get("telefono_marcado") not in (None, TAPADO) and wf.telefono_bloqueado(f["telefono_marcado"], bloqueados)
+           for f in filas):
+        raise RuntimeError("El número marcado quedó con un teléfono con tutela o en lista negra: no se entrega. "
+                           "Avisa a Analítica.")
+    return tapados
 
 
 def nombre_archivo_completo(alcance: Alcance, desde: date, hasta: date) -> str:
@@ -665,7 +770,7 @@ def nombre_archivo_completo(alcance: Alcance, desde: date, hasta: date) -> str:
 def tablas_completo(datos: dict) -> dict:
     """Las hojas del Excel completo como DataFrames (puro: se prueba con listas a mano)."""
     import pandas as pd
-    cols = ["fecha", "hora_llamada", "campana_id", "campana", "Contacto__c", "agente", "tiempo_hablado_seg",
+    cols = ["fecha", "hora_llamada", "campana_id", "campana", "Contacto__c", "telefono_marcado", "agente", "tiempo_hablado_seg",
             "tipificada", "resultado", "detalle", "estado", "hora_gestion", "asesor", "canal", "observacion", "con_quien"]
     ll = pd.DataFrame(datos["llamadas"], columns=cols)
     ll["tipificada"] = ll["tipificada"].fillna(False).astype(bool)
@@ -719,6 +824,7 @@ def tablas_completo(datos: dict) -> dict:
 
 TITULOS_COMPLETO = {
     "fecha": "Fecha", "hora_llamada": "Hora llamada", "campana_id": "ID campaña", "campana": "Campaña",
+    "telefono_marcado": "Número marcado",
     "agente": "Agente (marcador)", "tiempo_hablado_seg": "Tiempo hablado (seg)", "resultado": "Tipificación",
     "detalle": "Detalle", "estado": "Estado del contacto", "hora_gestion": "Hora gestión",
     "asesor": "Asesor que tipificó", "canal": "Canal de la gestión",
@@ -733,9 +839,10 @@ TITULOS_COMPLETO = {
 def excel_completo(datos: dict, alcance: Alcance, desde: date, hasta: date) -> bytes:
     """Excel con todas las tipificaciones: Resumen, Tipificación (resultado × estado, como la
     ventana), Por detalle, Llamadas (una fila por llamada que pasó a asesor), Resultados del
-    marcador y, con varias campañas, Por campaña. Sin columnas de teléfono: es un informe, no una
-    base (la observación de las de tercero trae el número que escribió el asesor, los bloqueados
-    tapados)."""
+    marcador y, con varias campañas, Por campaña. Llamadas trae el número al que se le marcó
+    (30/11/2026) y la observación de las de tercero el que escribió el asesor; los que tienen tutela
+    o están en lista negra, tapados. Es un informe: para cargar clientes, el Excel de cada
+    tipificación (tel1/tel2)."""
     import pandas as pd
     t = tablas_completo(datos)
     total, tip = t["total"], t["tipificadas"]
@@ -749,17 +856,18 @@ def excel_completo(datos: dict, alcance: Alcance, desde: date, hasta: date) -> b
         ("Llamadas sin tiempo hablado en el marcador", total - t["con_tiempo"]),
         ("Números tapados en la observación (tutela o lista negra)", datos.get("tapados_observacion", 0)),
         ("", ""),
-        ("Regla", "A cada llamada que pasó a asesor (\"Predictivo - Contesto Agente\") le toca la PRIMERA gestión del "
-                  "cliente (MySql.qnt_GestionOportunidad, cualquier canal) desde 2 min antes del inicio de la llamada "
-                  "hasta su siguiente llamada con asesor ese día o el fin del día. Sin gestión en esa ventana = «Sin tipificar»."),
+        ("Regla", "Llamadas que pasaron a asesor (\"Predictivo - Contesto Agente\"). " + REGLA_GESTION),
         ("Hora llamada", "FechaMod del marcador (inicio de la llamada). El tiempo hablado viene vacío en algunas llamadas."),
         ("Resultados del marcador", "Filas de Campanas_Marcador sin las repetidas, todos los resultados (no solo los de asesor)."),
         ("Observación (tercero)", "En las tipificaciones de tercero (MENSAJE CON TERCERO, CONTACTO CON TERCERO…) la hoja "
                                   "Llamadas trae lo que escribió el asesor (el número al que llamó y el mensaje que dejó, "
                                   "o el número que le dio el tercero) y con quién habló. Los teléfonos con tutela o en "
                                   f"lista negra salen como {TAPADO}."),
-        ("Teléfonos", "Este Excel no trae columnas de teléfono. Para cargar clientes de una tipificación usa «Excel» de esa "
-                      "fila en la ventana de Tipificación (sin tutela ni lista negra)."),
+        ("Números marcados con tutela o lista negra (tapados)", datos.get("tapados_marcado", 0)),
+        ("Número marcado", "El número al que se le marcó en cada llamada (sale del nombre del audio de la llamada; puede no "
+                           f"ser el Telefono 1 del registro). Los que tienen tutela o están en lista negra salen como {TAPADO}. "
+                           "Para cargar clientes de una tipificación usa «Excel» de esa fila en la ventana de Tipificación "
+                           "(tel1 = el número marcado, sin tutela ni lista negra)."),
     ], columns=["Dato", "Valor"])
     hojas = [("Resumen", resumen), ("Tipificación", t["tipificacion"]), ("Por detalle", t["por_detalle"]),
              ("Llamadas", t["llamadas"]), ("Resultados del marcador", t["resultados"])]
