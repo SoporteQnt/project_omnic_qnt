@@ -586,6 +586,9 @@
   $('epTipo').addEventListener('change', () => {
     const remarcar = tipoActual().remarcar;
     for (let i = 1; i <= 6; i++) fondo.querySelector(`[data-campo="EstadoRemarcar${i}"]`).checked = remarcar.includes(i);
+    // Predictivo: 4 vueltas y remarcado cada 5 min (En vivo alerta si un predictivo no va así).
+    if (tipoActual().pasadas) $('epPasadas').value = tipoActual().pasadas;
+    if (tipoActual().remarcar_min) $('epRemarcar').value = tipoActual().remarcar_min;
     aplicarTipo();
   });
 

@@ -86,7 +86,7 @@
       ${multi ? `<td class="n num">${nf(f.campanas)}</td>` : ''}<td class="n">${barra(f.pct, max)}</td>
       <td class="n num">${f.con_tiempo ? duracion(f.segundos) : '–'}</td><td class="n num">${duracion(f.promedio_seg)}</td>
       <td class="n"><span class="tipc-acc">
-        <button type="button" data-x="excel" data-i="${i}" title="Descargar en Excel a los clientes que quedaron con esta tipificación (Contacto__c, tel1, tel2), listo para Marcador › Enviar"><i class="fas fa-file-excel"></i> Excel</button>
+        <button type="button" data-x="excel" data-i="${i}" title="Descargar en Excel a los clientes que quedaron con esta tipificación (Contacto__c, tel1 = el número al que se le marcó, tel2), listo para Marcador › Enviar"><i class="fas fa-file-excel"></i> Excel</button>
         <button type="button" data-x="consulta" data-i="${i}" title="La consulta de BigQuery con estos clientes: para copiarla o cargarlos en un Predictivo"><i class="fas fa-code"></i> Consulta</button>
       </span></td></tr>`).join('');
     html += `</tbody><tfoot><tr><td>Total</td><td></td>${conLlamadas ? `<td class="n num">${nf(a.llamadas)}</td>` : ''}
@@ -111,8 +111,8 @@
   }
 
   // Excel con TODAS las tipificaciones (cada llamada a asesor con su tipificación, resúmenes y
-  // resultados del marcador), del mismo alcance y periodo de la ventana. Sin columnas de teléfono
-  // (las de tercero traen la observación del asesor, con los números bloqueados tapados).
+  // resultados del marcador), del mismo alcance y periodo de la ventana. Con el número al que se le
+  // marcó en cada llamada y, en las de tercero, la observación del asesor (los bloqueados, tapados).
   function descargarCompleto(boton, opc) {
     const q = alcanceQuery(opc);
     q.set('desde', opc.desde || ''); q.set('hasta', opc.hasta || opc.desde || '');
@@ -184,8 +184,8 @@
           <i class="fas fa-phone-volume"></i> Cargar en un Predictivo</a>`}
       </div>
       <p class="tipc-ayuda">Una fila por cliente que quedó con esta tipificación (su última del periodo: si después tuvo otra, no
-      sale). Trae Contacto__c, tel1 y tel2 (los teléfonos del registro en el marcador, sin tutela ni lista negra; quien no tiene
-      ninguno permitido no sale)${varias(d) ? ' y la campaña de donde viene' : ''}. ${fijo}: sirve para cargarlos ahora; programada
+      sale). Trae Contacto__c, tel1 = el número al que se le marcó en esa llamada, tel2 = otro del registro y telefono_marcado (nunca con
+      tutela ni lista negra; quien no tiene ninguno permitido no sale)${varias(d) ? ' y la campaña de donde viene' : ''}. ${fijo}: sirve para cargarlos ahora; programada
       todos los días volvería a traer a estos mismos clientes. Marcador › Enviar quita también los ya cargados hoy si lo dejas marcado.</p>`;
     panel.querySelector('.tipc-cerrar').addEventListener('click', () => { panel.hidden = true; panel.innerHTML = ''; });
     const b = panel.querySelector('[data-copiar]');
@@ -218,24 +218,26 @@
       <div>
         <div class="tipc-cab"><h4>Tipificación de los que pasaron a asesor</h4>
           <span class="tipc-acc"><span class="tipc-ayuda">${esc(periodo(d))} · leído a las ${esc(d.leido || '–')}</span>
-            <button type="button" data-completo title="Un Excel con todas las tipificaciones: cada llamada que pasó a asesor con su tipificación, detalle, estado, asesor y hora (las de tercero, con la observación del asesor: el mensaje o el número que dejó); los resúmenes y todos los resultados del marcador (sin columnas de teléfono)"><i class="fas fa-file-excel"></i> Excel con todas las tipificaciones</button></span></div>
-        <p class="tipc-ayuda">«Predictivo - Contesto Agente»: la gestión que el cliente recibió después de cada llamada, ese mismo día.${varias(d) ? ` De ${esc(d.alcance || 'varias campañas')}.` : ''}</p>
+            <button type="button" data-completo title="Un Excel con todas las tipificaciones: cada llamada que pasó a asesor con su tipificación, detalle, estado, asesor, hora y el número al que se le marcó (las de tercero, con la observación del asesor: el mensaje o el número que dejó; los números con tutela o lista negra, tapados); los resúmenes y todos los resultados del marcador"><i class="fas fa-file-excel"></i> Excel con todas las tipificaciones</button></span></div>
+        <p class="tipc-ayuda">«Predictivo - Contesto Agente»: la gestión que el asesor guardó en cada llamada (si guardó dos, la de mayor contacto).${varias(d) ? ` De ${esc(d.alcance || 'varias campañas')}.` : ''}</p>
       </div>
       ${bloqueAsesor(d)}
       <details ${plegar ? '' : 'open'}><summary><h4>Todos los resultados del marcador</h4>
         <span class="tipc-ayuda">${nf(d.resultados.length)} resultados · ${nf(d.total_registros)} registros</span></summary>
         ${bloqueResultados(d)}</details>
       <details class="tipc-nota"><summary>Cómo se cuenta</summary>
-        <p><b>Tipificación</b>: a cada llamada que pasó a asesor le toca la primera gestión del cliente (MySql.qnt_GestionOportunidad,
-        cualquier canal) desde el inicio de la llamada hasta su siguiente llamada con asesor ese día o el fin del día. No es la última
-        gestión de la vida del cliente: esa puede ser de otro día. <b>Sin tipificar</b>: el cliente no tiene gestión en esa ventana.
+        <p><b>Tipificación</b>: a cada llamada que pasó a asesor le toca la gestión que el asesor guardó en ella (MySql.qnt_GestionOportunidad):
+        de las del cliente desde 2 min antes de empezar hasta 3 min después de colgar, la del asesor que atendió y la de mayor contacto
+        (titular &gt; tercero &gt; no contactado); a igual contacto, la última (si guardó NO CONTESTA y un minuto después LOCALIZADO SIN
+        ACUERDO, cuenta LOCALIZADO SIN ACUERDO). Si no hay ninguna ahí, la primera hasta su siguiente llamada con asesor ese día o el
+        fin del día. No es la última gestión de la vida del cliente: esa puede ser de otro día. <b>Sin tipificar</b>: el cliente no tiene gestión en esa ventana.
         <b>Tiempo hablado</b>: de Campanas_Marcador; algunas llamadas no lo traen (se dice cuántas) y el promedio es solo de las que sí.</p>
         <p><b>Resultados del marcador</b>: filas de Campanas_Marcador de la campaña sin las repetidas (la tabla repite algunas filas
         enteras). «Sin marcar todavía» son registros que el marcador aún no llamó. Las llamadas llegan a BigQuery con ~30 min de
         retraso y la gestión casi en vivo; lo leído se guarda 5 minutos (1 hora para días cerrados).</p>
         <p><b>Sacar clientes</b>: Excel y Consulta traen a los clientes cuya última tipificación del periodo es esa (una fila por
-        cliente; si después quedó con otra, no sale: por eso pueden ser menos que la columna Clientes) con Contacto__c, tel1 y tel2
-        sin tutela ni lista negra, listos para Marcador › Enviar. Cada uno lee BigQuery de nuevo (~1 GB, unos segundos).</p>
+        cliente; si después quedó con otra, no sale: por eso pueden ser menos que la columna Clientes) con Contacto__c, tel1 (el número al
+        que se le marcó en esa llamada) y tel2, sin tutela ni lista negra, listos para Marcador › Enviar. Cada uno lee BigQuery de nuevo (~1 GB, unos segundos).</p>
         ${varias(d) ? `<p><b>Varias campañas</b>: la siguiente llamada con asesor del cliente ese día puede ser de otra de estas campañas,
         y ahí termina la ventana de la anterior. Con «Clientes» un cliente cuenta una vez por tipificación aunque haya pasado por varias
         campañas. El filtro de operación es el del Tablero: cuenta las llamadas a clientes de esa operación.</p>` : ''}</details>
@@ -253,7 +255,10 @@
   async function cargar(caja, opc) {
     const clave = claveDe(opc);
     const quien = opc.campana ? 'de la campaña' : 'de las campañas';
-    caja.innerHTML = `<div class="tipc"><div class="tipc-vacio"><i class="fas fa-spinner fa-spin"></i> Leyendo la tipificación ${quien} (unos segundos)…</div></div>`;
+    // silencioso (Marcador › Censo, que la relee sola): lo que ya se ve se queda mientras llega lo
+    // nuevo y, si la lectura falla, no se borra (el error va al registro de pantalla).
+    const conservar = !!(opc.silencioso && caja.querySelector('.tipc-tarjetas, .tipc table, .tipc-vacio:not(.leyendo)'));
+    if (!conservar) caja.innerHTML = `<div class="tipc"><div class="tipc-vacio leyendo"><i class="fas fa-spinner fa-spin"></i> Leyendo la tipificación ${quien} (unos segundos)…</div></div>`;
     const q = alcanceQuery(opc);
     q.set('desde', opc.desde || ''); q.set('hasta', opc.hasta || opc.desde || '');
     let d;
@@ -264,8 +269,9 @@
       if (!d.success) throw new Error(d.message || 'No se pudo leer la tipificación.');
     } catch (err) {
       if (caja.isConnected) {
-        caja.innerHTML = `<div class="tipc"><div class="tipc-error"><i class="fas fa-circle-exclamation"></i> ${esc(err.message)}</div></div>`;
         if (window.registrarAvisoPantalla) window.registrarAvisoPantalla('Tipificación: ' + err.message, 'danger');
+        if (conservar) throw err;   // quien la relee dice que falló sin borrar la tabla
+        caja.innerHTML = `<div class="tipc"><div class="tipc-error"><i class="fas fa-circle-exclamation"></i> ${esc(err.message)}</div></div>`;
       }
       return null;
     }

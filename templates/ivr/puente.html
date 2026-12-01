@@ -55,6 +55,12 @@
   .pt-toast .content { flex: 1; overflow-wrap: anywhere; }
   .pt-toast button { background: none; border: none; color: var(--text-secondary); cursor: pointer; }
   input, select { font-size: 16px; }
+  .pt-rutas { display: flex; flex-direction: column; gap: 8px; }
+  .pt-rutas .fila { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+  .pt-destinos { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+  .pt-destinos .d { font-size: .78rem; padding: 2px 8px; border-radius: 999px; background: var(--n-100);
+                    border: 1px solid var(--n-200); color: var(--text-primary); white-space: nowrap; }
+  .pt-destinos .d b { font-variant-numeric: tabular-nums; }
 </style>
 {% endblock %}
 
@@ -78,8 +84,9 @@
       <i class="fas fa-arrow-right"></i>
       <div class="paso"><b>Positivos nuevos</b>escuchó el audio o marcó 1</div>
       <i class="fas fa-arrow-right"></i>
-      <div class="paso"><b>Campaña destino</b>se agregan con la API, una vez por día</div>
+      <div class="paso"><b>Campaña destino</b>la de su operación, o una sola; con la API, una vez por día</div>
     </div>
+    <p class="small text-muted mt-2 mb-0">Con <b>destino por operación</b> un mismo IVR con clientes de varias operaciones reparte cada positivo: Omnic busca su operador en el intradía (Operado_Por__c) y lo manda a la campaña de ese operador (por ejemplo AVALOGIC), si no hay, a la de su operación (MANTENIMIENTO, SATELITES…) y si tampoco, a la campaña destino general. Las campañas destino son fijas: créalas una vez en EstaQ y el puente siempre manda a las mismas.</p>
     <div class="pt-flujo">
       <div class="paso"><b>Consulta generadora</b>la misma con la que se cargó la campaña</div>
       <i class="fas fa-arrow-right"></i>
@@ -87,7 +94,7 @@
       <i class="fas fa-arrow-right"></i>
       <div class="paso"><b>Clientes nuevos</b>los que aún no están en la campaña destino</div>
       <i class="fas fa-arrow-right"></i>
-      <div class="paso"><b>Campaña destino</b>se agregan con la API</div>
+      <div class="paso"><b>Campaña destino</b>una sola; se agregan con la API</div>
     </div>
   </div>
 </div>
@@ -116,8 +123,9 @@
       <div class="pt-form-grid">
         <div class="form-group"><label for="ptNombre">Nombre</label>
           <input class="form-control" id="ptNombre" maxlength="120" placeholder="MANT-CONT-PRED-2 puente"></div>
-        <div class="form-group"><label for="ptDestino">Campaña destino (ID EstaQ)</label>
-          <input class="form-control" id="ptDestino" inputmode="numeric" placeholder="181240"></div>
+        <div class="form-group"><label for="ptDestino">Campaña destino<span class="solo-ivr"> general</span> (ID EstaQ)</label>
+          <input class="form-control" id="ptDestino" inputmode="numeric" placeholder="181240">
+          <small class="text-muted solo-ivr">Con destino por operación: los que no tengan campaña de su operación (si la dejas vacía, esos no se envían).</small></div>
         <div class="form-group solo-ivr"><label for="ptOrigenIds">Campañas de origen (IDs)</label>
           <input class="form-control" id="ptOrigenIds" placeholder="181234, 181235"></div>
         <div class="form-group solo-ivr"><label for="ptOrigenNombre">…o campañas de hoy cuyo nombre contiene</label>
@@ -140,6 +148,12 @@
         <textarea class="form-control mt-2" id="ptConsulta" spellcheck="false" placeholder="SELECT Contacto__c, Telefono_1 … FROM …"></textarea>
         <small class="text-muted">Debe traer <code>Contacto__c</code> y una columna de teléfono (Telefono_1, tel1, celular…); el nombre es opcional (<code>Nombre</code>). Pasa por los mismos filtros de Enviar: tutelas, lista negra, teléfonos inválidos y duplicados. Solo se agrega a quien no esté ya en la campaña destino (lo que muestra «Ver Teléfonos» en EstaQ, lo que Omnic le cargó y lo que el puente ya envió hoy). Cada vuelta corre la consulta en BigQuery y se cobra: al guardar te digo cuántos GB lee.</small>
       </div>
+      <div class="form-group mt-3 solo-ivr"><label>Destino según la operación del cliente <small class="text-muted">(opcional)</small></label>
+        <datalist id="ptClaves">{% for c in claves_ruta %}<option value="{{ c }}">{% endfor %}</datalist>
+        <div class="pt-rutas" id="ptRutas"></div>
+        <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="ptRutaMas"><i class="fas fa-plus mr-1"></i> Agregar operación</button>
+        <small class="text-muted d-block mt-1">Escribe un operador como sale en Operado_Por__c (AVALOGIC, QNT_RBK_2, MANTENIMIENTO-ESP-QNT…) o una operación ({{ operaciones | join(', ') }}). Gana el operador; si no está, su operación; si tampoco, la campaña destino general.</small>
+      </div>
       <div class="form-group mt-3 solo-ivr"><label>Cuenta como positivo</label>
         <div class="pt-res" id="ptResultados">
           {% for r in resultados_opciones %}
@@ -148,7 +162,7 @@
         </div>
         <small class="text-muted">Es la columna «Estado» de Ver Teléfonos en EstaQ. "Predictivo - Contesto Agente" ya habló con un asesor: normalmente no se marca. "Contestada sin Procesar" solo es positivo en campañas de audio mudo.</small>
       </div>
-      <p class="text-muted small mb-2">Siempre dentro del horario de contacto (Programaciones › Horarios). Un cliente va una sola vez por día a la campaña destino. Los señuelos nunca pasan. Si la campaña destino está pausada (así amanece), el puente la reanuda después de enviarle registros.</p>
+      <p class="text-muted small mb-2">Siempre dentro del horario de contacto (Programaciones › Horarios). Un cliente va una sola vez por día (a una sola campaña destino). Los señuelos nunca pasan. Si una campaña destino está pausada (así amanece), el puente la reanuda después de enviarle registros.</p>
       <div class="pt-acciones">
         <button type="submit" class="btn btn-success"><i class="fas fa-save mr-1"></i> Guardar</button>
         <button type="button" class="btn btn-outline-secondary" id="ptCancelar">Cancelar</button>
@@ -222,11 +236,17 @@
       ? `consulta generadora <a href="#" data-acc="versql" data-id="${p.id}">(ver)</a><div class="pt-sql" id="ptSql${p.id}" hidden>${esc(p.consulta_sql)}</div>`
       : ([p.origen_ids, p.origen_nombre ? `nombre contiene «${esc(p.origen_nombre)}»` : ''].filter(Boolean).join(' · ') || '—');
     const franja = (p.hora_inicio || p.hora_fin) ? ` · ${p.hora_inicio || 'apertura'}–${p.hora_fin || 'cierre'}` : '';
+    // Con destino por operación: cada ruta con lo que le llegó hoy.
+    const hoyA = p.enviados_por_destino || {};
+    const destino = (p.rutas || []).length
+      ? `<span class="pt-destinos">${p.rutas.map(r => `<span class="d">${esc(r.clave)} → ${esc(r.campana)} · <b>${num(hoyA[r.campana])}</b></span>`).join('')}${
+          p.campana_destino ? `<span class="d">los demás → ${esc(p.campana_destino)} · <b>${num(hoyA[p.campana_destino])}</b></span>` : ''}</span>`
+      : `campaña ${esc(p.campana_destino)}`;
     return `<div class="pt-card ${p.activo ? 'activo' : ''} ${p.ultimo_error ? 'error' : ''}">
       <h4>${esc(p.nombre)} ${estado}</h4>
       <div class="pt-ruta">
-        <span>Origen</span><span>${origen}</span>
-        <span>Destino</span><span>campaña ${esc(p.campana_destino)}</span>
+        <span>Origen</span><span>${origen || '—'}</span>
+        <span>Destino</span><span>${destino}</span>
         <span>Cada</span><span>${p.cada_minutos} min${franja} · máx. ${num(p.max_por_vuelta)} por vuelta</span>
         ${esConsulta ? '<span>Agrega</span><span>a quien aún no está en la campaña destino</span>'
                      : `<span>Positivo</span><span>${p.resultados.map(esc).join(', ')}</span>`}
@@ -270,10 +290,27 @@
     $('ptMax').value = p ? p.max_por_vuelta : 500;
     $('ptIni').value = p ? p.hora_inicio : '';
     $('ptFin').value = p ? p.hora_fin : '';
+    $('ptRutas').innerHTML = '';
+    ((p && p.rutas) || []).forEach(r => filaRuta(r));
     const marcados = p ? p.resultados : {{ resultados_defecto | tojson }};
     $('ptResultados').querySelectorAll('input').forEach(c => { c.checked = marcados.includes(c.value); });
     $('ptFormCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
+
+  // Una fila de «destino por operación»: operador u operación → ID de la campaña.
+  function filaRuta(r) {
+    const f = document.createElement('div');
+    f.className = 'fila';
+    f.innerHTML = `<input class="form-control" list="ptClaves" maxlength="80" placeholder="AVALOGIC o MANTENIMIENTO" data-clave>
+      <input class="form-control" inputmode="numeric" placeholder="ID campaña" data-campana>
+      <button type="button" class="btn btn-outline-danger" title="Quitar esta fila" aria-label="Quitar esta fila"><i class="fas fa-times"></i></button>`;
+    f.querySelector('[data-clave]').value = (r && r.clave) || '';
+    f.querySelector('[data-campana]').value = (r && r.campana) || '';
+    f.querySelector('button').onclick = () => f.remove();
+    $('ptRutas').appendChild(f);
+    return f;
+  }
+  $('ptRutaMas').onclick = () => filaRuta(null).querySelector('[data-clave]').focus();
 
   $('ptNuevo').onclick = () => abrirForm(null);
   $('ptCancelar').onclick = () => { $('ptFormCard').hidden = true; };
@@ -301,6 +338,9 @@
       cada_minutos: Number($('ptCada').value), max_por_vuelta: Number($('ptMax').value),
       hora_inicio: $('ptIni').value, hora_fin: $('ptFin').value,
       resultados: [...$('ptResultados').querySelectorAll('input:checked')].map(c => c.value),
+      rutas: [...$('ptRutas').querySelectorAll('.fila')]
+        .map(f => ({ clave: f.querySelector('[data-clave]').value.trim(), campana: f.querySelector('[data-campana]').value.trim() }))
+        .filter(r => r.clave || r.campana),
     };
     const boton = ev.submitter || $('ptForm').querySelector('button[type="submit"]');
     boton.disabled = true;

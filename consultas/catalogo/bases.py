@@ -70,6 +70,15 @@ CATALOGO = {
         "orden": [("Fecha_mejor_gestion_mes", False)],
         "decidido": "30/11/2026",
     },
+    "localizados": {
+        "archivo": "localizados.sql", "titulo": "Localizados",
+        "palabras": ("localizados", "localizado", "clientes localizados", "localizados con telefono de contacto",
+                     "localizados con teléfono de contacto"),
+        "definicion": "estado de contacto de hoy en el intradía = LOCALIZADO (localizado_historico), sin acuerdo ni pago "
+                      "este mes (@desde = 1.º del mes; acuerdos viejos se quedan); teléfono de contacto o el del modelo",
+        "orden": [("Fecha_ultimo_contacto", False)],
+        "decidido": "01/12/2026",
+    },
 }
 
 

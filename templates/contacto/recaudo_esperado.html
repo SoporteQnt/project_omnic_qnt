@@ -1,0 +1,477 @@
+{% extends "contacto/base.html" %}
+{# Recaudo esperado: las cuotas de los acuerdos que vencen cada día, si se pagaron y, si no, qué
+   pasó con ese cliente (gestiones antes y después de la fecha, último contacto y lo que dijo).
+   Datos: /api/recaudo-esperado (recaudo_esperado.py); detalle de un cliente:
+   /api/recaudo-esperado/cliente?cli=; CSV: /api/recaudo-esperado/descargar. Reglas en
+   docs/performance.md. Cada clic (día, motivo, filtro) vuelve a pedir el resumen al servidor, que
+   lo arma de lo guardado en memoria (no vuelve a BigQuery). #}
+{% block title %}Performance · Recaudo esperado{% endblock %}
+{% block page_title %}Recaudo esperado{% endblock %}
+{% block page_subtitle %}Las cuotas de los acuerdos que vencen cada día: si se pagaron y, si no, qué pasó con ese cliente{% endblock %}
+
+{% block contacto_css %}
+<style>
+.ct .pct-cell { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.ct .pct-cell .barra { width: 70px; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.ct .pct-cell .barra span { display: block; height: 100%; border-radius: 4px; }
+.ct .barra span.good, .ct .avance .barra span.good { background: var(--good); }
+.ct .barra span.warn, .ct .avance .barra span.warn { background: var(--warning); }
+.ct .barra span.crit, .ct .avance .barra span.crit { background: var(--critical); }
+.ct .kpi .avance { display: flex; align-items: center; gap: 8px; }
+.ct .kpi .avance .barra { flex: 1; height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.ct .kpi .avance .barra span { display: block; height: 100%; border-radius: 5px; }
+.ct .kpi .avance b { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.ct .kpi .avance b.good { color: var(--good); } .ct .kpi .avance b.warn { color: var(--warning); } .ct .kpi .avance b.crit { color: var(--critical); }
+.ct .kpis .kpi.clic { cursor: pointer; }
+.ct .kpis .kpi.clic:hover { outline: 2px solid var(--primary-300); outline-offset: -2px; }
+.ct .kpis .kpi.activo { outline: 2px solid var(--primary-500); outline-offset: -2px; }
+.ct .pill.flat { color: var(--ink-2); background: var(--surface-2); }
+.ct .aviso { margin: 0; padding: 8px 12px; border-radius: var(--r-md); background: var(--surface-2); color: var(--ink-2); font-size: 13px; }
+.ct .aviso a { cursor: pointer; }
+.ct tr.hoy td { background: var(--primary-50); }
+.ct tr.fila-dia { cursor: pointer; }
+.ct #alertas-pie[hidden] { display: none; }
+.ct tr.fila-dia.sel td { background: var(--warning-bg); }
+.ct tr.fila-dia.sel td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
+/* ¿Qué pasó? — una fila por motivo con barra y su detalle debajo. */
+.ct .motivos { display: grid; gap: 6px; }
+.ct .motivo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: var(--r-md); cursor: pointer; background: var(--surface); text-align: left; font: inherit; color: inherit; width: 100%; }
+.ct .motivo:hover { background: var(--surface-2); }
+.ct .motivo.sel { border-color: var(--warning); background: var(--warning-bg); }
+.ct .motivo .nom { font-weight: var(--fw-semibold); display: flex; align-items: center; gap: 8px; }
+.ct .motivo .nom i { width: 16px; text-align: center; color: var(--ink-3); }
+.ct .motivo .cif { font-variant-numeric: tabular-nums; text-align: right; font-size: 13px; white-space: nowrap; }
+.ct .motivo .cif b { font-size: 15px; }
+.ct .motivo .bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.ct .motivo .bar span { display: block; height: 100%; border-radius: 3px; }
+.ct .subs { margin: 0 0 4px 26px; display: grid; gap: 2px; font-size: 12.5px; color: var(--ink-2); }
+.ct .subs div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; padding: 2px 6px; border-radius: var(--r-sm); }
+.ct .subs div:nth-child(odd) { background: var(--n-50); }
+.ct .subs span { font-variant-numeric: tabular-nums; text-align: right; }
+.ct .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ct .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border-radius: var(--r-pill); background: var(--primary-50);
+  color: var(--primary-700); font-size: 12.5px; font-weight: var(--fw-medium); border: 1px solid var(--primary-100); }
+.ct .chip button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 4px; }
+.ct .lista-acc { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ct .lista-acc select { font: inherit; height: var(--control-h-sm); border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); padding: 0 8px; }
+.ct td.txt, .ct th.txt { text-align: left; white-space: normal; min-width: 150px; }
+.ct td .peq { display: block; font-size: 11.5px; color: var(--ink-3); line-height: 1.3; }
+.ct td.cli button { font: inherit; font-family: var(--font-mono, monospace); font-size: 12px; border: 0; background: none; color: var(--primary-600); cursor: pointer; padding: 0; text-decoration: underline; }
+.ct tr.fila-cli { cursor: pointer; }
+.ct .tbl-wrap.lista { max-height: 640px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
+.ct tr.oper, .ct tr.sit { cursor: pointer; }
+.ct details.notas { font-size: 12.5px; color: var(--ink-2); }
+.ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
+.ct details.notas ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+/* Ventana del detalle de un cliente. */
+.ct dialog.re-dlg { width: min(1100px, 96vw); max-height: 92vh; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); }
+.ct dialog.re-dlg::backdrop { background: rgba(15, 20, 25, .45); }
+.ct .re-dlg-head { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.ct .re-dlg-head h3 { margin: 0; font-size: var(--fs-lg); font-weight: var(--fw-semibold); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ct .re-dlg-head code { font-size: 13px; }
+.ct .re-dlg-head button { border: 0; background: var(--surface-2); border-radius: var(--r-pill); width: 32px; height: 32px; cursor: pointer; font-size: 18px; color: var(--ink-2); flex: none; }
+.ct .re-dlg-body { padding: 16px; display: grid; gap: 16px; overflow-wrap: anywhere; }
+.ct .re-dlg-body h4 { margin: 0 0 6px; font-size: var(--fs-md); font-weight: var(--fw-semibold); display: flex; gap: 8px; align-items: center; }
+.ct .re-dlg-body h4 i { color: var(--acento); }
+.ct .relato { margin: 0; padding: 10px 14px; border-radius: var(--r-md); background: var(--surface-2); line-height: 1.55; }
+.ct .relato b { font-weight: var(--fw-semibold); }
+.ct tr.marca td { background: var(--warning-bg); color: var(--warning-fg); font-weight: var(--fw-semibold); text-align: center !important; font-size: 12px; }
+.ct tr.foco td { background: var(--primary-50); font-weight: var(--fw-semibold); }
+.ct tr.cont td { font-weight: var(--fw-semibold); }
+.ct tr.grupo-acu td { background: var(--n-50); font-weight: var(--fw-semibold); text-align: left !important; }
+@media (max-width: 768px) {
+  .ct dialog.re-dlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
+  .ct .re-dlg-body { padding: 12px; }
+  .ct .subs { margin-left: 8px; }
+  .ct td.txt, .ct th.txt { min-width: 120px; }
+  .ct .motivo { grid-template-columns: minmax(0, 1fr); }
+  .ct .motivo .cif { text-align: left; white-space: normal; }
+}
+</style>
+{% endblock %}
+
+{% block filtros %}
+<div class="filter"><label for="f-mes">Mes</label><select id="f-mes"></select></div>
+<div class="filter"><label for="f-grupo">Operación</label><select id="f-grupo"></select></div>
+<div class="filter"><label for="f-operador">Operador</label><select id="f-operador"></select></div>
+<div class="filter"><label for="f-situacion">Acuerdos</label><select id="f-situacion"></select></div>
+<div class="filter"><label for="f-tipo">Cuota</label><select id="f-tipo"></select></div>
+{% endblock %}
+
+{% block contacto_js %}
+<script>
+(() => {
+const { C, nf, moneyM, money, pct, esc, nombreMes, fecha, DIA_SEM, opciones, cargar, error, actualizado } = CT;
+const $ = id => document.getElementById(id);
+let datos = null, grafica = null, cargando = 0;
+const sel = { dia: '', estado: 'no_pago', motivo: '' };
+const abiertos = new Set(), subsAbiertos = new Set();
+const N = {};   // nombres de situaciones, estados, motivos, tipos y «antes»
+
+const nivel = p => p == null ? '' : p >= 0.8 ? 'good' : p >= 0.6 ? 'warn' : 'crit';
+const pctCelda = p => p == null ? '<td data-v="">–</td>' :
+  `<td data-v="${p}"><div class="pct-cell"><span class="pill ${nivel(p)}">${pct(p, 0)}</span>
+    <span class="barra"><span class="${nivel(p)}" style="width:${Math.min(100, Math.max(0, p * 100)).toFixed(0)}%"></span></span></div></td>`;
+const dinero = v => `<td data-v="${v ?? ''}">${v ? moneyM(v) : '–'}</td>`;
+const numero = v => `<td data-v="${v ?? ''}">${v ? nf(v) : '–'}</td>`;
+const COLOR_MOTIVO = { anulado: C.gris, pago_otra: C.s3, contactado: C.s2, sin_contacto: C.s4, sin_gestion: C.mal };
+const ICONO_MOTIVO = { anulado: 'fa-ban', pago_otra: 'fa-money-bill-transfer', contactado: 'fa-comments', sin_contacto: 'fa-phone-slash', sin_gestion: 'fa-user-slash' };
+const PILL_ESTADO = { a_tiempo: 'good', tarde: 'warn', parcial: 'warn', no_pago: 'crit', vence_hoy: 'flat', por_vencer: 'flat' };
+const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : '';
+const fh = ts => ts ? `${fecha(ts.slice(0, 10))} ${ts.slice(11, 16)}` : '–';
+const fhAnio = ts => ts ? `${fecha(ts.slice(0, 10))}/${ts.slice(2, 4)} ${ts.slice(11, 16)}` : '–';
+const fechaLarga = f => f ? `${DIA_SEM(f).toLowerCase()} ${fecha(f)}` : '–';
+const dias = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+const veces = n => n === 1 ? '1 vez' : `${nf(n)} veces`;
+
+function params(extra = {}) {
+  return { mes: $('f-mes').value, grupo: $('f-grupo').value, operador: $('f-operador').value,
+           situacion: $('f-situacion').value, tipo: $('f-tipo').value,
+           dia: sel.dia, estado: sel.estado, motivo: sel.motivo, ...extra };
+}
+
+async function iniciar(refrescar = false) {
+  const yo = ++cargando;
+  if (!datos) $('app').innerHTML = '<p class="estado">Cargando cuotas de BigQuery…</p>';
+  else document.body.style.cursor = 'progress';
+  let d;
+  try {
+    d = await cargar('/api/recaudo-esperado', params(), refrescar);
+  } catch (e) { document.body.style.cursor = ''; return error(e); }
+  document.body.style.cursor = '';
+  if (yo !== cargando) return;   // llegó una respuesta más nueva
+  datos = d;
+  for (const k of ['situaciones_lista', 'estados_lista', 'motivos_lista', 'tipos_lista', 'antes_lista'])
+    datos[k].forEach(([id, n]) => N[k.split('_')[0] + ':' + id] = n);
+  llenarFiltros();
+  const cortes = [d.corte_plan && `cuotas al ${d.corte_plan}`, d.corte_gestiones && `gestiones al ${d.corte_gestiones}`].filter(Boolean).join(' · ');
+  actualizado(cortes, 'datos:');
+  pintar();
+}
+
+function llenarFiltros() {
+  const v = id => $(id).value;
+  opciones($('f-mes'), datos.meses.map(m => [m, nombreMes(m) + (m > datos.hoy.slice(0, 7) ? ' (lo que viene)' : '')]), datos.mes, '');
+  opciones($('f-grupo'), datos.grupos.map(g => [g, cap(g)]), v('f-grupo'), 'Todas');
+  const g = v('f-grupo');
+  const ops = datos.operadores.filter(([og]) => !g || og === g).map(([, o]) => o);
+  opciones($('f-operador'), ops, ops.includes(v('f-operador')) ? v('f-operador') : '', 'Todos');
+  const s = v('f-situacion') || 'vivos';
+  opciones($('f-situacion'), [['vivos', 'Vivos (sin los de +6 meses sin pagar)'], ['todas', 'Todos'],
+    ...datos.situaciones_lista.map(([id, n]) => [id, 'Solo: ' + n])], s, '');
+  opciones($('f-tipo'), datos.tipos_lista, v('f-tipo'), 'Todas');
+}
+
+function pintar() {
+  const k = datos.kpis, hoy = datos.hoy, mesHoy = hoy.slice(0, 7);
+  const esActual = datos.mes === mesHoy, esFuturo = datos.mes > mesHoy;
+  const sinPagos = datos.situaciones.find(s => s.id === 'sin_pagos');
+  const aviso = $('f-situacion').value === 'vivos' && sinPagos && sinPagos.cuotas_mes
+    ? `<p class="aviso"><i class="fas fa-circle-info"></i> No se cuentan ${nf(sinPagos.cuotas_mes)} cuotas (${moneyM(sinPagos.esperado + sinPagos.resto)}) de acuerdos que no pagan nada hace más de 6 meses: Salesforce los sigue llamando vigentes, pero solo pagó el ${pct(sinPagos.pct, 0)}. <a id="ver-todos">Verlos también</a></p>` : '';
+
+  // ── KPIs ──
+  const v = k.vencidas;
+  const hero = v.cuotas
+    ? `<div class="panel kpi hero"><span class="lbl"><i class="fas fa-hand-holding-dollar ic"></i>Recaudado de lo que vencía ${esActual ? 'hasta ayer' : 'en el mes'}</span>
+        <div class="val">${moneyM(v.pagado)}</div>
+        <div class="avance"><span class="barra"><span class="${nivel(v.pct)}" style="width:${Math.min(100, (v.pct || 0) * 100).toFixed(1)}%"></span></span><b class="${nivel(v.pct)}">${pct(v.pct, 1)}</b></div>
+        <div class="foot">de ${moneyM(v.esperado)} esperado · ${nf(v.pagaron)} de ${nf(v.cuotas)} cuotas pagadas</div></div>`
+    : `<div class="panel kpi hero"><span class="lbl"><i class="fas fa-hand-holding-dollar ic"></i>Esperado del mes</span>
+        <div class="val">${moneyM(k.mes.esperado)}</div><div class="foot">${nf(k.mes.clientes)} clientes · todavía no vence</div></div>`;
+  const falta = v.cuotas ? `<div class="panel kpi clic" data-ir="no_pago" tabindex="0"><span class="lbl"><i class="fas fa-triangle-exclamation ic"></i>Quedó sin pagar</span>
+      <div class="val" style="color:var(--critical)">${moneyM(v.falta)}</div>
+      <div class="foot">${nf(k.no_pago.clientes)} clientes no pagaron nada${k.parcial.cuotas ? ` · ${nf(k.parcial.cuotas)} pagaron una parte` : ''}${k.pago_otra.clientes ? ` · ${nf(k.pago_otra.clientes)} pagaron pero quedó en otra cuota (${moneyM(k.pago_otra.valor)})` : ''}</div></div>` : '';
+  const kHoy = esActual && k.hoy.cuotas ? `<div class="panel kpi clic ${sel.dia === hoy ? 'activo' : ''}" data-dia="${hoy}" tabindex="0"><span class="lbl"><i class="fas fa-calendar-day ic"></i>Vence hoy</span>
+      <div class="val">${moneyM(k.hoy.esperado)}</div>
+      <div class="foot">ya entró ${moneyM(k.hoy.pagado)} (${pct(k.hoy.pct, 0)}) · ${nf(k.hoy.pendientes)} cuotas sin pago aún</div></div>` : '';
+  const kProx = (esActual || esFuturo) && k.proximos.cuotas ? `<div class="panel kpi clic ${sel.dia === 'proximos' ? 'activo' : ''}" data-dia="proximos" tabindex="0"><span class="lbl"><i class="fas fa-forward ic"></i>Próximos ${datos.reglas.dias_proximos} días</span>
+      <div class="val">${moneyM(k.proximos.esperado)}</div>
+      <div class="foot">${nf(k.proximos.clientes)} clientes hasta el ${fecha(k.proximos.hasta)} · <b style="color:${k.proximos.sin_gestion ? 'var(--critical)' : 'inherit'}">${nf(k.proximos.sin_gestion)} sin gestión todavía</b></div></div>` : '';
+  const kResto = k.resto.cuotas && !esFuturo ? `<div class="panel kpi cierre"><span class="lbl"><i class="fas fa-hourglass-half ic"></i>Falta por vencer este mes</span>
+      <div class="val">${moneyM(k.resto.esperado)}</div><div class="foot">${nf(k.resto.clientes)} clientes de mañana a fin de mes</div></div>` : '';
+
+  // ── Día a día ──
+  const filasDias = [...datos.dias].reverse().map(d => {
+    const vencido = d.fecha < hoy;
+    return `<tr class="fila-dia ${d.fecha === hoy ? 'hoy' : ''} ${sel.dia === d.fecha ? 'sel' : ''}" data-dia="${d.fecha}">
+      <td data-v="${d.fecha}">${DIA_SEM(d.fecha)} ${fecha(d.fecha)}${d.fecha === hoy ? ' · hoy' : ''}</td>
+      ${numero(d.clientes)}${dinero(d.esperado)}${dinero(d.pagado)}${d.fecha > hoy ? '<td>–</td>' : pctCelda(d.pct)}
+      ${numero(d.n.a_tiempo)}${numero(d.n.tarde)}${numero(d.n.parcial)}
+      <td data-v="${d.n.no_pago}">${d.n.no_pago ? `<b style="color:var(--critical)">${nf(d.n.no_pago)}</b> <span class="peq" style="display:inline">${moneyM(d.v_falta)}</span>` : (vencido ? '–' : '')}</td>
+      ${numero(d.m.sin_gestion)}${numero(d.m.sin_contacto)}${numero(d.m.contactado)}
+      ${numero(d.n.vence_hoy + d.n.por_vencer)}</tr>`;
+  }).join('');
+
+  // ── ¿Qué pasó? ──
+  const totalNP = datos.motivos.reduce((s, m) => s + m.cuotas, 0);
+  const motivos = datos.motivos.length ? datos.motivos.map(m => {
+    const abierto = subsAbiertos.has(m.id);
+    const subs = abierto && m.subs.length ? `<div class="subs">${m.subs.map(s => `<div><span style="text-align:left">${esc(s.nombre)}</span><span>${nf(s.cuotas)}</span><span>${moneyM(s.valor)}</span></div>`).join('')}</div>` : '';
+    return `<div><button type="button" class="motivo ${sel.motivo === m.id ? 'sel' : ''}" data-motivo="${m.id}">
+        <span class="nom"><i class="fas ${ICONO_MOTIVO[m.id]}"></i>${esc(m.nombre)}${m.subs.length ? ` <i class="fas fa-chevron-${abierto ? 'up' : 'down'} ver-subs" data-subs="${m.id}" title="Ver el detalle"></i>` : ''}</span>
+        <span class="cif"><b>${nf(m.clientes)}</b> clientes · ${moneyM(m.valor)} · ${pct(m.cuotas / totalNP, 0)}</span>
+        <span class="bar"><span style="width:${(m.cuotas / totalNP * 100).toFixed(1)}%;background:${COLOR_MOTIVO[m.id]}"></span></span></button>${subs}</div>`;
+  }).join('') : '<p class="note">Nadie quedó sin pagar en lo elegido.</p>';
+  const focoTxt = sel.dia && sel.dia !== 'proximos' ? `del ${fechaLarga(sel.dia)}` : (esActual ? 'del mes, hasta ayer' : 'del mes');
+
+  const antes = datos.antes.map(a => `<tr><td>${esc(a.nombre)}</td>${numero(a.cuotas)}${numero(a.pagaron)}
+      ${pctCelda(a.cuotas ? a.pagaron / a.cuotas : null)}${pctCelda(a.pct)}</tr>`).join('');
+  const situaciones = datos.situaciones.map(s => `<tr class="sit" data-situacion="${s.id}" title="Ver solo estas cuotas"><td>${esc(s.nombre)}</td>
+      ${numero(s.cuotas)}${dinero(s.esperado)}${dinero(s.pagado)}${pctCelda(s.pct)}${s.resto ? dinero(s.resto) : '<td>–</td>'}</tr>`).join('');
+
+  // ── Por operación ──
+  const filaOp = (o, clase, nombre, extra = '') => `<tr class="${clase}" ${extra}><td>${nombre}</td>
+      ${numero(o.clientes)}${dinero(o.esperado)}${dinero(o.pagado)}${pctCelda(o.pct)}
+      <td data-v="${o.no_pago_v}">${o.no_pago_n ? `${nf(o.no_pago_n)} <span class="peq" style="display:inline">${moneyM(o.no_pago_v)}</span>` : '–'}</td>
+      ${numero(o.m_sin_gestion)}${numero(o.m_sin_contacto)}${numero(o.m_contactado)}${numero(o.m_pago_otra)}${numero(o.m_anulado)}</tr>`;
+  const operaciones = datos.operaciones.map(g => {
+    const ab = abiertos.has(g.grupo);
+    return filaOp(g, 'grupo', `<i class="fas fa-chevron-${ab ? 'down' : 'right'}"></i> ${esc(cap(g.grupo))}`, `data-grupo="${g.grupo}"`) +
+      (ab ? g.operadores.map(o => filaOp(o, 'oper', esc(o.operador), `data-operador="${esc(o.operador)}" title="Filtrar por este operador"`)).join('') : '');
+  }).join('');
+
+  // ── Lista de clientes ──
+  const chips = [
+    sel.dia && `<span class="chip">${sel.dia === 'proximos' ? `Próximos ${datos.reglas.dias_proximos} días` : 'Día ' + fecha(sel.dia)}<button data-quitar="dia" title="Quitar">×</button></span>`,
+    sel.motivo && `<span class="chip">${esc(N['motivos:' + sel.motivo])}<button data-quitar="motivo" title="Quitar">×</button></span>`,
+    $('f-operador').value && `<span class="chip">${esc($('f-operador').value)}<button data-quitar="operador" title="Quitar">×</button></span>`,
+  ].filter(Boolean).join('');
+  const filasCli = datos.clientes.map((x, i) => filaCliente(x, i)).join('');
+  const titulo = sel.motivo ? 'No pagaron · ' + N['motivos:' + sel.motivo]
+    : sel.estado ? N['estados:' + sel.estado] : 'Todas las cuotas';
+
+  $('app').innerHTML = `<div class="page">${aviso}
+    <section class="kpis">${hero}${falta}${kHoy}${kProx}${kResto}</section>
+    <div class="panel"><div class="panel-head"><h3><i class="fas fa-calendar-days"></i> Día a día</h3>
+      <p class="sub">Clic en un día (o en su barra) para ver qué pasó y sus clientes</p></div>
+      <div class="chart"><canvas id="g-dias"></canvas></div>
+      <div class="tbl-wrap alto"><table id="t-dias"><thead><tr><th>Día</th><th>Clientes</th><th>Esperado</th><th>Pagado</th><th>% pagado</th>
+        <th>Pagó a tiempo</th><th>Pagó después</th><th>Pagó una parte</th><th>No pagó</th><th>Nadie lo gestionó</th><th>Sin hablar con él</th><th>Habló y no pagó</th><th>Sin pagar aún (hoy y lo que viene)</th></tr></thead>
+        <tbody>${filasDias || '<tr><td colspan="13">Sin cuotas con estos filtros.</td></tr>'}</tbody></table></div></div>
+    <div class="grid">
+      <div class="panel c7"><div class="panel-head"><h3><i class="fas fa-magnifying-glass"></i> ¿Qué pasó con los que no pagaron?</h3>
+        <p class="sub">Cuotas sin ningún pago ${focoTxt}. Clic para ver esos clientes; la flecha abre lo que dijo cada uno</p></div>
+        <div class="motivos">${motivos}</div></div>
+      <div class="c5" style="display:grid;gap:16px;align-content:start;min-width:0">
+        <div class="panel"><div class="panel-head"><h3><i class="fas fa-phone-volume"></i> ¿Sirve gestionarlos antes?</h3>
+          <p class="sub">Cuotas ${focoTxt} según la gestión de los ${datos.reglas.dias_antes} días antes de la fecha</p></div>
+          <div class="tbl-wrap"><table><thead><tr><th>Antes de la fecha</th><th>Cuotas</th><th>Pagaron</th><th>% pagaron</th><th>% del valor</th></tr></thead>
+          <tbody>${antes || '<tr><td colspan="5">–</td></tr>'}</tbody></table></div></div>
+        <div class="panel"><div class="panel-head"><h3><i class="fas fa-file-signature"></i> Cómo venía el acuerdo</h3>
+          <p class="sub">Hasta hoy; clic para ver solo esas cuotas</p></div>
+          <div class="tbl-wrap"><table><thead><tr><th>Situación</th><th>Cuotas</th><th>Esperado</th><th>Pagado</th><th>% pagado</th><th>Falta por vencer</th></tr></thead>
+          <tbody>${situaciones}</tbody></table></div></div>
+      </div>
+    </div>
+    <div class="panel"><div class="panel-head"><h3><i class="fas fa-sitemap"></i> Por operación</h3>
+      <p class="sub">Cuotas que vencían hasta hoy. Clic en una operación para ver sus operadores, y en un operador para filtrar la página</p></div>
+      <div class="tbl-wrap"><table id="t-op"><thead><tr><th>Operación</th><th>Clientes</th><th>Esperado</th><th>Pagado</th><th>% pagado</th><th>No pagó</th>
+        <th>Nadie lo gestionó</th><th>Sin hablar con él</th><th>Habló y no pagó</th><th>Pagó, quedó en otra cuota</th><th>Acuerdo anulado</th></tr></thead>
+      <tbody>${operaciones || '<tr><td colspan="11">–</td></tr>'}</tbody></table></div></div>
+    <div class="panel" id="p-clientes"><div class="panel-head"><h3><i class="fas fa-users"></i> ${esc(titulo)}</h3>
+      <div class="lista-acc">
+        <label class="note" for="f-estado">Mostrar</label>
+        <select id="f-estado"><option value="">Todas</option>${datos.estados_lista.map(([id, n]) => `<option value="${id}" ${sel.estado === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="csv-lista"><i class="fas fa-file-csv"></i> Descargar esta lista</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="csv-todo"><i class="fas fa-file-csv"></i> Todo el mes</button>
+      </div></div>
+      ${chips ? `<div class="chips">${chips}</div>` : ''}
+      <p class="note">${nf(datos.clientes_total)} cuotas${datos.clientes_total > datos.clientes.length ? ` · se muestran las primeras ${nf(datos.clientes.length)} (las que no pagaron y de más valor primero); el CSV trae todas` : ''}. Clic en un cliente para ver todo lo que pasó.</p>
+      <div class="tbl-wrap lista"><table id="t-cli"><thead><tr><th>Fecha</th><th class="txt">Cliente</th><th class="txt">Operador</th><th class="txt">Cuota</th><th>Valor</th><th>Pagado</th>
+        <th class="txt">Estado</th><th class="txt">Qué pasó</th><th class="txt">Gestión antes / después</th><th class="txt">Último contacto</th><th class="txt">Acuerdo</th></tr></thead>
+      <tbody>${filasCli || '<tr><td colspan="11">Sin cuotas con estos filtros.</td></tr>'}</tbody></table></div></div>
+    <details class="notas"><summary>Cómo se calcula</summary><ul>
+      <li><b>Esperado</b> = el valor de las cuotas del plan de pagos (<code>MySql.qnt_PlanPagos</code>, casi en vivo) que vencen ese día, de acuerdos abiertos (vigente, pendiente de aprobación, generado, pagado pte. PYS). Una cuota de un acuerdo que se anuló <i>después</i> de su fecha sí cuenta (se esperaba); si se anuló antes, no. Las cuotas de menos de ${money(datos.reglas.valor_minimo)} son ajustes del plan y no cuentan. Es el valor que debe pagar el cliente (con GACS si los tiene); el recaudo del comité no incluye GACS.</li>
+      <li><b>Pagado</b> = lo que el plan marca como pagado en esa cuota (PAGADA o abonada). «A tiempo» = pasó a pagada hasta la fecha. El pago se aplica a la cuota más vieja: si el cliente debía cuotas, su pago no queda en la cuota nueva y sale como «Pagó, pero quedó en otra cuota».</li>
+      <li><b>Cómo venía el acuerdo</b>: primera cuota (no hay cuotas anteriores), al día, atrasado (debe cuotas de los últimos 6 meses) o sin pagos hace más de 6 meses (acuerdos que Salesforce sigue llamando vigentes; por defecto no se cuentan).</li>
+      <li><b>Qué pasó</b> con las cuotas vencidas sin ningún pago, en este orden: se anuló el acuerdo después de la fecha → pagó al acuerdo desde ${datos.reglas.dias_antes} días antes pero la cuota sigue pendiente → hubo contacto con el titular entre ${datos.reglas.dias_antes} días antes y ${datos.reglas.dias_despues} días después (el detalle es el resultado y la explicación de su último contacto) → se gestionó sin hablar con él (detalle = resultado de la última gestión) → nadie lo gestionó. Las gestiones son las de Salesforce (llegan cada hora; incluyen los «no contesta» del marcador automático). Página web, Facebook e Instagram no cuentan como contacto.</li>
+      <li><b>Operador</b>: el del intradía de hoy; si está en PAZ_SALVO o no está, el del producto de mayor capital del acuerdo. Muchos clientes con acuerdo pasan a PAZ_SALVO y ninguna operación los gestiona: por eso «Otros» concentra a los que nadie gestionó.</li>
+      <li>Los datos se guardan 10 minutos (Actualizar vuelve a leer BigQuery). El detalle de un cliente muestra sus acuerdos, el plan de pagos, los pagos registrados y las gestiones de los últimos 120 días (sin observaciones ni teléfonos).</li>
+    </ul></details></div>`;
+
+  pintarGrafica();
+  conectar();
+}
+
+function filaCliente(x, i) {
+  const sit = x.situacion === 'atrasado' ? `<span class="pill crit">Atrasado: ${nf(x.previas_sin_pagar)}</span>`
+    : x.situacion === 'sin_pagos' ? '<span class="pill flat">Sin pagos +6 m</span>' : '';
+  const tipo = x.tipo === 'gestion' ? 'Cuota de gestión' : x.tipo === 'inicial' ? 'Primera cuota' : `Cuota ${x.num ?? ''}`;
+  let estado = `<span class="pill ${PILL_ESTADO[x.estado]}">${esc(N['estados:' + x.estado])}</span>`;
+  if (x.estado === 'tarde' && x.f_pago) estado += `<span class="peq">el ${fecha(x.f_pago)} (${nf(dias(x.f, x.f_pago))} días después)</span>`;
+  else if (x.estado === 'a_tiempo' && x.f_pago) estado += `<span class="peq">el ${fecha(x.f_pago)}</span>`;
+  const motivo = x.motivo ? `${esc(N['motivos:' + x.motivo])}<span class="peq">${x.motivo === 'pago_otra' ? `Pagó ${moneyM(x.pagos_desde)} desde el ${fecha(x.primer_pago_desde)}` : esc(x.detalle || '')}</span>` : '';
+  const antes = x.ges_antes ? `${nf(x.ges_antes)} antes${x.cont_antes ? ' · <b>habló</b>' : ''}` : '<span style="color:var(--critical)">Nada antes</span>';
+  const despues = x.f < datos.hoy ? (x.ges_despues ? ` / ${nf(x.ges_despues)} después${x.cont_despues ? ' · <b>habló</b>' : ''}` : ' / nada después') : '';
+  const uc = x.uc_ts ? `${fh(x.uc_ts)} · ${esc(cap(x.uc_canal))}<span class="peq">${esc(x.uc_agente || '')}</span>`
+    : (x.ult_ts ? `Sin contacto · última ${fh(x.ult_ts)}<span class="peq">${esc(cap(x.ult_rp))}</span>` : '–');
+  const acu = `${esc(cap(x.est_acu))}<span class="peq">firmado ${fecha(x.fa)} · ${esc(cap(x.canal_acu || ''))}${x.asesor_acu ? ' · ' + esc(x.asesor_acu) : ''}</span>`;
+  return `<tr class="fila-cli" data-i="${i}"><td data-v="${x.f}">${fecha(x.f)}</td>
+    <td class="cli txt"><button type="button" data-i="${i}">${esc(x.cli)}</button></td>
+    <td class="txt">${esc(x.operador)}</td><td class="txt">${tipo} ${sit}</td>
+    ${dinero(x.valor)}${dinero(x.pagado)}<td class="txt">${estado}</td><td class="txt">${motivo}</td>
+    <td class="txt">${antes}${despues}<span class="peq">${nf(x.salientes)} intentos salientes</span></td>
+    <td class="txt">${uc}</td><td class="txt">${acu}</td></tr>`;
+}
+
+function pintarGrafica() {
+  if (grafica) grafica.destroy();
+  const ds = datos.dias;
+  if (!ds.length) return;
+  const set = (label, clave, color) => ({ type: 'bar', label, data: ds.map(d => d[clave]), backgroundColor: color, stack: 'a', borderRadius: 2 });
+  grafica = new Chart($('g-dias'), {
+    data: { labels: ds.map(d => fecha(d.fecha)), datasets: [
+      set('Pagó a tiempo', 'v_a_tiempo', C.s1), set('Pagó después', 'v_tarde', C.claro), set('Pagó una parte', 'v_parcial', C.s4),
+      set('Quedó sin pagar', 'v_falta', C.mal), set('Sin pagar aún (hoy y lo que viene)', 'v_pendiente', C.gris),
+    ] },
+    options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      onClick: (e, el) => { if (el.length) elegirDia(ds[el[0].index].fecha); },
+      plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: {
+        title: it => { const d = ds[it[0].dataIndex]; return `${DIA_SEM(d.fecha)} ${fecha(d.fecha)} · esperado ${moneyM(d.esperado)}`; },
+        label: c => `${c.dataset.label}: ${moneyM(c.parsed.y)}` } } },
+      scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { callback: v => moneyM(v) } } } },
+  });
+}
+
+function elegirDia(dia) {
+  sel.dia = sel.dia === dia ? '' : dia;
+  sel.motivo = '';
+  sel.estado = sel.dia ? '' : 'no_pago';
+  iniciar();
+}
+
+function conectar() {
+  const ir = (el, fn) => el && el.addEventListener('click', fn);
+  ir($('ver-todos'), () => { $('f-situacion').value = 'todas'; iniciar(); });
+  const alLista = () => $('p-clientes')?.scrollIntoView({ behavior: 'smooth' });
+  document.querySelectorAll('.kpis [data-dia]').forEach(el => el.addEventListener('click', () => elegirDia(el.dataset.dia)));
+  document.querySelectorAll('.kpis [data-ir]').forEach(el => el.addEventListener('click', () => {
+    sel.dia = ''; sel.motivo = ''; sel.estado = 'no_pago'; iniciar().then(alLista);
+  }));
+  document.querySelectorAll('.kpis .clic').forEach(el => el.addEventListener('keydown', e => { if (e.key === 'Enter') el.click(); }));
+  ir($('t-dias'), e => { const tr = e.target.closest("tr.fila-dia"); if (tr) elegirDia(tr.dataset.dia); });
+  document.querySelectorAll('.motivo').forEach(b => b.addEventListener('click', e => {
+    const s = e.target.closest('.ver-subs');
+    if (s) { subsAbiertos.has(s.dataset.subs) ? subsAbiertos.delete(s.dataset.subs) : subsAbiertos.add(s.dataset.subs); return pintar(); }
+    sel.motivo = sel.motivo === b.dataset.motivo ? '' : b.dataset.motivo;
+    sel.estado = sel.motivo ? 'no_pago' : sel.estado;
+    iniciar().then(alLista);
+  }));
+  document.querySelectorAll('[data-situacion]').forEach(tr => tr.addEventListener('click', () => {
+    $('f-situacion').value = tr.dataset.situacion; iniciar();
+  }));
+  ir($('t-op'), e => {
+    const g = e.target.closest('tr.grupo'), o = e.target.closest('tr.oper');
+    if (g) { abiertos.has(g.dataset.grupo) ? abiertos.delete(g.dataset.grupo) : abiertos.add(g.dataset.grupo); return pintar(); }
+    if (o) {
+      const grupo = datos.operadores.find(([, op]) => op === o.dataset.operador);
+      if (grupo) $('f-grupo').value = grupo[0];
+      llenarFiltros(); $('f-operador').value = o.dataset.operador; iniciar();
+    }
+  });
+  document.querySelectorAll('[data-quitar]').forEach(b => b.addEventListener('click', () => {
+    const q = b.dataset.quitar;
+    if (q === 'operador') $('f-operador').value = '';
+    else sel[q] = '';
+    if (q === 'dia' && !sel.motivo) sel.estado = 'no_pago';
+    iniciar();
+  }));
+  $('f-estado').addEventListener('change', e => { sel.estado = e.target.value; if (sel.estado !== 'no_pago') sel.motivo = ''; iniciar(); });
+  const csv = extra => { window.location.href = '/api/recaudo-esperado/descargar?' + new URLSearchParams(Object.entries(params(extra)).filter(([, v]) => v)).toString(); };
+  ir($('csv-lista'), () => csv());
+  ir($('csv-todo'), () => csv({ todo: '1', dia: '', estado: '', motivo: '' }));
+  ir($('t-cli'), e => { const tr = e.target.closest('tr.fila-cli'); if (tr) abrirCliente(datos.clientes[+tr.dataset.i]); });
+}
+
+// ── Detalle de un cliente ──
+let dlg = null;
+function ventana() {
+  if (dlg) return dlg;
+  dlg = document.createElement('dialog');
+  dlg.className = 're-dlg';
+  dlg.innerHTML = '<div class="re-dlg-head"><h3 id="dlg-tit"></h3><button type="button" id="dlg-cerrar" aria-label="Cerrar">×</button></div><div class="re-dlg-body" id="dlg-cuerpo"></div>';
+  document.querySelector('.ct').appendChild(dlg);
+  dlg.querySelector('#dlg-cerrar').addEventListener('click', () => dlg.close());
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+  return dlg;
+}
+
+function relato(x) {
+  const p = [];
+  const tipo = x.tipo === 'gestion' ? 'La cuota de gestión' : x.tipo === 'inicial' ? 'La primera cuota' : `La cuota ${x.num ?? ''}`;
+  p.push(`${tipo} de <b>${money(x.valor)}</b> vencía el <b>${fechaLarga(x.f)}</b>.`);
+  if (x.estado === 'a_tiempo') p.push(`<b>Pagó a tiempo</b>${x.f_pago ? ' (' + fecha(x.f_pago) + ')' : ''}.`);
+  else if (x.estado === 'tarde') p.push(`<b>Pagó el ${fecha(x.f_pago)}</b>, ${nf(dias(x.f, x.f_pago))} días después.`);
+  else if (x.estado === 'parcial') p.push(`<b>Pagó una parte:</b> ${money(x.pagado)} de ${money(x.valor)}.`);
+  else if (x.estado === 'no_pago') p.push('<b>No pagó.</b>');
+  else if (x.estado === 'vence_hoy') p.push('Vence hoy y todavía no ha pagado.');
+  else p.push('Todavía no vence.');
+  if (x.situacion === 'primera') p.push('Era la primera cuota del acuerdo.');
+  else if (x.situacion === 'atrasado') p.push(`Ya venía atrasado: debía ${nf(x.previas_sin_pagar)} cuota(s) de los últimos 6 meses.`);
+  else if (x.situacion === 'sin_pagos') p.push(`El acuerdo no tiene pagos ${x.ult_pago ? 'desde el ' + fecha(x.ult_pago) + '/' + x.ult_pago.slice(2, 4) : 'registrados'}: hace más de 6 meses que no paga.`);
+  else p.push(`Venía al día${x.ult_pago ? ' (último pago ' + fecha(x.ult_pago) + ')' : ''}.`);
+  p.push(x.ges_antes ? `En los ${datos.reglas.dias_antes} días antes lo gestionaron ${veces(x.ges_antes)}${x.cont_antes ? ` y <b>hablaron con él ${veces(x.cont_antes)}</b>` : ', <b>sin hablar con él</b>'}.`
+    : `<b>Nadie lo gestionó</b> en los ${datos.reglas.dias_antes} días antes.`);
+  if (x.f < datos.hoy && !['a_tiempo'].includes(x.estado))
+    p.push(x.ges_despues ? `Después de la fecha lo gestionaron ${veces(x.ges_despues)}${x.cont_despues ? ', con contacto' : ', sin contacto'}.` : 'Después de la fecha no se volvió a gestionar.');
+  if (x.uc_ts) p.push(`Último contacto: ${fh(x.uc_ts)} por ${esc(cap(x.uc_canal))}${x.uc_agente ? ' con ' + esc(x.uc_agente) : ''} — ${esc(cap(x.uc_rp))}${x.uc_ex ? ': <b>' + esc(x.uc_ex) + '</b>' : ''}.`);
+  if (x.motivo === 'pago_otra') p.push(`Pagó ${money(x.pagos_desde)} al acuerdo desde el ${fecha(x.primer_pago_desde)}, pero esta cuota sigue pendiente (el pago se aplicó a otra cuota o falta aplicarlo).`);
+  if (x.motivo === 'anulado') p.push(`El acuerdo quedó <b>${esc(cap(x.est_acu))}</b>.`);
+  return p.join(' ');
+}
+
+async function abrirCliente(x) {
+  const d = ventana();
+  $('dlg-tit').innerHTML = `<i class="fas fa-user"></i> Cliente <code>${esc(x.cli)}</code> <span class="pill flat">${esc(x.operador)}</span>${x.entidad ? ` <span class="pill flat">${esc(x.entidad)}</span>` : ''}`;
+  $('dlg-cuerpo').innerHTML = `<p class="relato">${relato(x)}</p><p class="estado">Cargando acuerdos, pagos y gestiones…</p>`;
+  if (!d.open) d.showModal();
+  let r;
+  try { r = await cargar('/api/recaudo-esperado/cliente', { cli: x.cli }); }
+  catch (e) { $('dlg-cuerpo').innerHTML = `<p class="relato">${relato(x)}</p><p class="estado error">${esc(e.message)}</p>`; return; }
+  const acuerdos = r.acuerdos.map(a => `<tr class="${a.acu === x.acu ? 'foco' : ''}"><td class="txt">${esc(cap(a.est_acu))}${a.acu === x.acu ? ' · esta cuota' : ''}</td>
+      <td>${fecha(a.fa)}/${(a.fa || '').slice(2, 4)}</td><td class="txt">${esc(cap(a.canal_acu || ''))}</td><td class="txt">${esc(a.asesor_acu || '–')}</td>
+      <td>${nf(a.plazo)}</td><td>${a.dia_pago ? 'Día ' + esc(a.dia_pago) : '–'}</td><td>${moneyM(a.vr_cuota)}</td><td>${moneyM(a.vr_total)}</td></tr>`).join('');
+  // Plan: el del acuerdo de esta cuota completo; de los demás, solo si están abiertos.
+  const abiertosAcu = new Set(r.acuerdos.filter(a => ['VIGENTE', 'PENDIENTE APROBACION', 'GENERADO'].includes(a.est_acu) || a.acu === x.acu).map(a => a.acu));
+  const porAcu = {};
+  r.plan.filter(c => abiertosAcu.has(c.acu)).forEach(c => (porAcu[c.acu] = porAcu[c.acu] || []).push(c));
+  const estAcu = Object.fromEntries(r.acuerdos.map(a => [a.acu, a]));
+  const plan = Object.entries(porAcu).sort(([a], [b]) => (a === x.acu ? -1 : b === x.acu ? 1 : 0)).map(([acu, cs]) =>
+    `<tr class="grupo-acu"><td colspan="6">Acuerdo ${esc(cap(estAcu[acu]?.est_acu || ''))} firmado ${fecha(estAcu[acu]?.fa)}/${(estAcu[acu]?.fa || '').slice(2, 4)} · ${nf(cs.length)} cuotas</td></tr>` +
+    cs.map(c => `<tr class="${acu === x.acu && c.f === x.f ? 'foco' : ''}"><td>${c.tipo_plan === 'GESTION' ? 'Gestión' : nf(c.num)}</td><td>${fecha(c.f)}/${(c.f || '').slice(2, 4)}</td>
+      <td>${money(c.valor)}</td><td>${c.pagado ? money(c.pagado) : '–'}</td>
+      <td class="txt"><span class="pill ${c.est_cuota === 'PAGADA' ? 'good' : c.est_cuota === 'ABONADA' ? 'warn' : (c.f < datos.hoy ? 'crit' : 'flat')}">${esc(cap(c.est_cuota))}</span></td>
+      <td>${c.f_pagada ? fecha(c.f_pagada) + '/' + c.f_pagada.slice(2, 4) : '–'}</td></tr>`).join('')).join('');
+  const pagos = r.pagos.map(p => `<tr><td>${fecha(p.f)}/${(p.f || '').slice(2, 4)}</td><td>${money(p.valor)}</td><td class="txt">${esc(p.canal || '–')}</td>
+      <td class="txt">${esc(cap(p.estado || ''))}${p.acu === x.acu ? '' : ' <span class="peq" style="display:inline">otro acuerdo</span>'}</td></tr>`).join('');
+  // Gestiones con una marca donde vence la cuota (vienen de la más nueva a la más vieja).
+  let marcada = false;
+  const ges = r.gestiones.map(g => {
+    let marca = '';
+    if (!marcada && g.ts.slice(0, 10) <= x.f) { marcada = true; marca = `<tr class="marca"><td colspan="7">▲ después de la fecha · vence la cuota el ${fechaLarga(x.f)} · ▼ antes</td></tr>`; }
+    const cont = ['CLIENTE CONTACTADO', 'CLIENTE_CONTACTADO'].includes((g.estado || '').toUpperCase());
+    return marca + `<tr class="${cont ? 'cont' : ''}"><td>${fhAnio(g.ts)}</td><td class="txt">${esc(cap(g.canal))}</td><td class="txt">${esc(cap(g.estado))}</td>
+      <td class="txt">${esc(cap(g.rp))}</td><td class="txt">${esc(cap(g.rd))}</td><td class="txt">${esc(g.ex || '')}</td><td class="txt">${esc(g.agente || '')}</td></tr>`;
+  }).join('');
+  const it = r.intradia || {};
+  $('dlg-cuerpo').innerHTML = `<p class="relato">${relato(x)}</p>
+    ${it.op ? `<p class="note">Hoy en el intradía: ${esc(it.op)} · ${esc(cap(it.loc || ''))}${it.fuc ? ' · último contacto ' + fh(it.fuc) : ''}${it.barridos != null ? ' · ' + nf(it.barridos) + ' barridos este mes' : ''}</p>` : ''}
+    <section><h4><i class="fas fa-file-signature"></i> Acuerdos</h4><div class="tbl-wrap"><table><thead><tr><th class="txt">Estado</th><th>Firmado</th><th class="txt">Canal</th><th class="txt">Asesor</th><th>Plazo</th><th>Día de pago</th><th>Cuota mensual</th><th>Valor total</th></tr></thead><tbody>${acuerdos || '<tr><td colspan="8">–</td></tr>'}</tbody></table></div></section>
+    <section><h4><i class="fas fa-list-ol"></i> Plan de pagos</h4><div class="tbl-wrap alto"><table><thead><tr><th>Cuota</th><th>Vence</th><th>Valor</th><th>Pagado</th><th class="txt">Estado</th><th>Pasó a pagada</th></tr></thead><tbody>${plan || '<tr><td colspan="6">–</td></tr>'}</tbody></table></div></section>
+    <section><h4><i class="fas fa-money-bill-wave"></i> Pagos registrados</h4><div class="tbl-wrap alto"><table><thead><tr><th>Fecha</th><th>Valor</th><th class="txt">Canal</th><th class="txt">Estado</th></tr></thead><tbody>${pagos || '<tr><td colspan="4">Sin pagos registrados.</td></tr>'}</tbody></table></div></section>
+    <section><h4><i class="fas fa-headset"></i> Gestiones desde el ${fecha(r.desde_gestiones)}</h4><div class="tbl-wrap alto"><table><thead><tr><th>Fecha</th><th class="txt">Canal</th><th class="txt">Estado</th><th class="txt">Resultado</th><th class="txt">Detalle</th><th class="txt">Explicación</th><th class="txt">Agente</th></tr></thead><tbody>${ges || '<tr><td colspan="7">Sin gestiones en ese periodo.</td></tr>'}</tbody></table></div></section>`;
+}
+
+['f-mes', 'f-situacion', 'f-tipo', 'f-operador'].forEach(id => $(id).addEventListener('change', () => {
+  if (id === 'f-mes') { sel.dia = ''; sel.motivo = ''; sel.estado = 'no_pago'; }
+  iniciar();
+}));
+$('f-grupo').addEventListener('change', () => { $('f-operador').value = ''; iniciar(); });
+$('btn-refrescar').addEventListener('click', () => iniciar(true));
+iniciar();
+})();
+</script>
+{% endblock %}

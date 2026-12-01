@@ -176,3 +176,12 @@ body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smooth
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
+
+/* Paleta «Esmeralda y escarlata» (bcrodriguez 27/11/2026, Marcador › Destacadas): verde = lo que rinde,
+   rojo = lo que no sirve, gris frío = base. Tonos fijos en los dos temas: los fondos se mezclan con
+   --surface y los textos con --text en la página, así funcionan en claro y en oscuro. */
+:root {
+  --esm-50: #ECFDF5; --esm-200: #A7F3D0; --esm-400: #34D399; --esm-600: #059669; --esm-800: #065F46;
+  --esc-50: #FEF2F2; --esc-200: #FECACA; --esc-400: #F87171; --esc-600: #DC2626; --esc-800: #991B1B;
+  --gfr-50: #F9FAFB; --gfr-200: #E5E7EB; --gfr-400: #9CA3AF; --gfr-600: #4B5563; --gfr-900: #111827;
+}
