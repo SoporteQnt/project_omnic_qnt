@@ -14,7 +14,8 @@ Uso (Omnic no tiene que estar detenido; solo lee BigQuery):
   python consultas/catalogo/bases.py lista
   python consultas/catalogo/bases.py caidos --operaciones RBK,DIGITAL,RECAUDO [--desde 2026-11-01] [--hasta 2026-11-28] --conteo
   python consultas/catalogo/bases.py caidos --operaciones RBK,DIGITAL,RECAUDO [--desde …] [--hasta …]
-  opciones: --con-contactados-hoy (no los quita), --sql (solo imprime el SQL)
+  opciones: --con-contactados-hoy (no los quita), --sql (solo imprime el SQL),
+            --skill 9047 (@skill, para las entradas que lo piden), --operadores QNT_COBRO,QNT_COBRO_2 (Operado_Por__c de hoy)
 """
 import argparse
 import importlib.util
@@ -78,6 +79,16 @@ CATALOGO = {
                       "este mes (@desde = 1.º del mes; acuerdos viejos se quedan); teléfono de contacto o el del modelo",
         "orden": [("Fecha_ultimo_contacto", False)],
         "decidido": "01/12/2026",
+    },
+    "tiempo_hablado": {
+        "archivo": "tiempo_hablado.sql", "titulo": "Tiempo_hablado",
+        "palabras": ("tiempo hablado", "tiempo_hablado", "hablado", "base de tiempo hablado"),
+        "definicion": "llamada del marcador en el skill --skill con más de 20 s hablados (toda la historia hasta @hasta) cuya "
+                      "gestión de esa llamada es CLIENTE CONTACTADO sin cuelga/no contesta/apagado/tercero/encuesta/acuerdo "
+                      "vigente/pago; salen los que firmaron acuerdo o pagaron desde @desde; operador con --operadores",
+        "orden": [("Fecha_llamada", False)],
+        "requiere": ("skill",),
+        "decidido": "02/12/2026",
     },
 }
 
@@ -206,6 +217,8 @@ def main():
     ap.add_argument("--conteo", action="store_true", help="solo cuenta (sin teléfono ni Excel)")
     ap.add_argument("--con-contactados-hoy", action="store_true", help="no quitar los contactados hoy")
     ap.add_argument("--sql", action="store_true", help="solo imprimir el SQL")
+    ap.add_argument("--skill", default="", help="skill del marcador (@skill), para las entradas que lo piden")
+    ap.add_argument("--operadores", default="", help="Operado_Por__c del intradía separados por coma (vacío = todos)")
     a = ap.parse_args()
 
     if a.nombre == "lista":
@@ -222,6 +235,9 @@ def main():
     malas = [o for o in ops if o not in OPERACIONES]
     if malas:
         sys.exit(f"Operación desconocida: {malas}. Opciones: {', '.join(OPERACIONES)}")
+    if "skill" in cat.get("requiere", ()) and not a.skill.strip():
+        sys.exit(f"«{clave}» necesita --skill (p. ej. --skill 9047)")
+    opers = [o.strip().upper() for o in a.operadores.split(",") if o.strip()]
     sql = sql_base(clave)
     if a.sql:
         print(sql)
@@ -233,12 +249,19 @@ def main():
     client = get_bigquery_client()
     params = [bigquery.ScalarQueryParameter("desde", "DATE", desde), bigquery.ScalarQueryParameter("hasta", "DATE", hasta),
               bigquery.ScalarQueryParameter("hoy", "DATE", hoy)]
+    if a.skill.strip():
+        params.append(bigquery.ScalarQueryParameter("skill", "STRING", a.skill.strip()))
     d, j = traer(client, sql, params)
     print(f"{clave}: {cat['definicion']}")
-    print(f"Periodo {desde} a {hasta} · operaciones {', '.join(ops)} · leyó {_gb(j)} GB")
+    print(f"Periodo {desde} a {hasta} · operaciones {', '.join(ops)}"
+          + (f" · skill {a.skill.strip()}" if a.skill.strip() else "")
+          + (f" · operadores {', '.join(opers)}" if opers else "") + f" · leyó {_gb(j)} GB")
     print(f"Cumplen la definición (todas las operaciones): {len(d)}")
     d = d[d["Operacion"].isin(ops)]
     print(f"En las operaciones pedidas: {len(d)}")
+    if opers:
+        d = d[d["Operador"].fillna("").str.strip().str.upper().isin(opers)]
+        print(f"De los operadores pedidos: {len(d)}")
     for motivo, n in d["fuera_estandar"].value_counts().items():
         print(f"  salen {motivo}: {n}")
     d = d[d["fuera_estandar"].isna()]
@@ -264,7 +287,9 @@ def main():
     base = ["Consecutivo", "Telefono", "Contacto__c", "Operador", "Operacion"]
     detalle = base + ["Tipo_telefono", "localizado_historico"] + [
         c for c in b.columns if c not in base + ["Tipo_telefono", "localizado_historico", "fuera_estandar", "contacto_hoy"]]
-    etiqueta = "_".join(ops) if len(ops) < len(OPERACIONES) else "TODAS"
+    etiqueta = "_".join(opers) if opers else ("_".join(ops) if len(ops) < len(OPERACIONES) else "TODAS")
+    if a.skill.strip():
+        etiqueta = f"skill{a.skill.strip()}_{etiqueta}"
     nombre = f"{cat['titulo']}_{etiqueta}_{desde.strftime('%d-%m')}_a_{hasta.strftime('%d-%m')}_{hoy.strftime('%d-%m-%Y')}.xlsx"
     ruta = os.path.join(os.path.expanduser("~"), "Downloads", nombre)
     with pd.ExcelWriter(ruta) as w:
