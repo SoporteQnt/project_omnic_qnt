@@ -186,13 +186,15 @@ def quitar_de_comercial(filas: list, comercial: dict, col_contacto="Contacto__c"
 
 # ─── Campaña predictiva ───────────────────────────────────────────────────────
 
-def campos_predictivo(nombre: str, dia: date, op: dict, remarcar=(1, 2, 4, 5)) -> dict:
+def campos_predictivo(nombre: str, dia: date, op: dict) -> dict:
     """Campos de Campanna_Nueva.php para el predictivo de una operación (skill = ColaDestino,
     Factor = líneas con las que arranca). estaq_service.preparar_campos_tipo pone los fijos;
-    el horario de la operación se vuelve a poner después (ver horario_operacion)."""
+    el horario de la operación se vuelve a poner después (ver horario_operacion). Vueltas, remarcado
+    y estados a remarcar, los de todo predictivo (revision_predictivos: 4, cada 5 min, 1-3-4-5)."""
+    from revision_predictivos import campos_estaq
     return {"Nombre": nombre, "DiaInicio": dia.isoformat(), "DiaFinal": dia.isoformat(),
             "HoraInicio": op["hora_inicio"], "ColaDestino": op["skill"], "Factor": str(op["lineas_inicio"]),
-            **{f"EstadoRemarcar{i}": "on" for i in remarcar}}
+            **campos_estaq()}
 
 
 def horario_operacion(campos: dict, op: dict) -> dict:

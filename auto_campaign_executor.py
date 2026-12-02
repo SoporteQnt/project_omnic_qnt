@@ -699,6 +699,14 @@ def run_auto_campaign(campaign_id: int) -> dict:
         if not limpieza_fallida:
             _log("Paso 3/6: Consultando BigQuery...")
             rows = fetch_data_from_bigquery(campaign.bigquery_query)
+            # Filtro de cartera (filtro_cartera.py), siempre: etapas judiciales cerradas de Mantenimiento/
+            # Jurídico, asesor de confirmación y mora -99 de Mantenimiento, recaudo del mes. Si no se
+            # puede leer lanza ErrorFiltroCartera y no se envía nada.
+            import filtro_cartera
+            cartera = filtro_cartera.filtrar(bq_client, rows)
+            if cartera["quitados"] or not cartera["aplicado"]:
+                _log(f"🧹 Filtro de cartera: {filtro_cartera.texto(cartera)}")
+            rows = cartera["filas"]
             mapped_rows, columns = map_rows_for_wolkvox(rows, campaign.field_mapping or {})
             log.records_fetched = len(mapped_rows)
             _log(f"✅ Registros: {log.records_fetched}")

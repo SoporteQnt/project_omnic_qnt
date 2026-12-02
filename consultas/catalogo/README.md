@@ -16,7 +16,12 @@ python consultas/catalogo/bases.py caidos --operaciones RBK,DIGITAL,RECAUDO --de
 python consultas/catalogo/bases.py caidos --operaciones RBK,DIGITAL,RECAUDO --desde 2026-11-01 --hasta 2026-11-28
 ```
 
-`--conteo` solo cuenta (segundos); sin él también busca el teléfono y deja el Excel (~30 s). Opciones: `--con-contactados-hoy`, `--sql`.
+`--conteo` solo cuenta (segundos); sin él también busca el teléfono y deja el Excel (~30 s). Opciones: `--con-contactados-hoy`, `--sql`,
+`--skill` (entradas que lo piden, p. ej. `tiempo_hablado`), `--operadores QNT_COBRO,QNT_COBRO_2` (filtra el `Operado_Por__c` de hoy).
+
+```bash
+python consultas/catalogo/bases.py tiempo_hablado --skill 9047 --operaciones EXTERNOS --operadores QNT_COBRO,QNT_COBRO_2 --desde 2026-11-01 --hasta 2026-12-01
+```
 
 ## Entradas
 
@@ -25,7 +30,56 @@ python consultas/catalogo/bases.py caidos --operaciones RBK,DIGITAL,RECAUDO --de
 | `caidos` | caídos, acuerdos caídos, incumplidos | Último acuerdo abierto con una fecha de pago entre `@desde` y `@hasta` sin pagar completa. Sin días de gracia, por valor (pagado desde la firma vs. acordado acumulado), solo caídos **nuevos** del periodo. | `@desde` (1.º del mes), `@hasta` (ayer) | 30/11/2026 (152 en RBK/DIGITAL/RECAUDO, 01–28/11) |
 | `otras_prioridades` | otras prioridades, OP | Mejor gestión del mes del intradía = «Otras prioridades», sin acuerdo ni pago en el mes. | `@desde` = 1.º del mes actual | 30/11/2026 (289 en RBK/DIGITAL/RECAUDO) |
 | `vigentes` | vigentes, clientes vigentes, acuerdos vigentes | Último acuerdo abierto (VIGENTE, PENDIENTE APROBACION, GENERADO) cuya cuota inicial (`Fecha_Cuota_1__c`) es hoy o después, dentro de `@desde`..`@hasta`. **No quita a los contactados hoy** (muchos firmaron hoy). | `@desde` y `@hasta` = hoy (solo las cuotas que vencen hoy) | 30/11/2026 (243 en las 6 operaciones) |
+| `localizados` | localizados, localizado, localizados con teléfono de contacto | Estado de contacto de **hoy** en el intradía = LOCALIZADO (`localizado_historico`: contacto efectivo en los últimos 6 meses), tenga o no contacto este mes; sin acuerdo firmado (no anulado) ni pago desde `@desde`; los acuerdos más viejos se quedan. Teléfono estándar (el del contacto o, si no, el del modelo). | `@desde` = 1.º del mes; el 1.º de un mes, usar el mes anterior (`--desde` 1.º del mes pasado) | 01/12/2026 bcrodriguez (2.355 de MANTENIMIENTO con `--desde 2026-11-01`; 2.628 solo con diciembre) |
+| `tiempo_hablado` | tiempo hablado, hablado, base de tiempo hablado | Llamada del marcador en el skill `--skill` con **más de 20 s hablados** (toda la historia hasta `@hasta`) cuya gestión **de esa llamada** (regla de Tipificación por campaña: de 2 min antes a 3 min después de colgar, la del asesor y de mayor contacto) es CLIENTE CONTACTADO y no es cuelga, no contesta, apagado, tercero, encuesta, acuerdo vigente, seguimiento acuerdo vigente ni pago realizado. Una fila por cliente (su última llamada que cumple). Salen los que firmaron acuerdo (no anulado) o pagaron desde `@desde`; los acuerdos viejos se quedan. Operador de hoy en el intradía con `--operadores`. | `--skill` (obligatorio), `--operadores` (opcional), `@desde` = desde cuándo saca acuerdo/pago, `@hasta` = ayer | 02/12/2026 bcrodriguez (1.863 de QNT_COBRO + QNT_COBRO_2, skill 9047, `--desde 2026-11-01`) |
 | `renuentes` | renuentes, renuente, clientes renuentes | Mejor gestión del mes (cierre del intradía `Tablas_Mensuales.Campanas_intradia_AAAA_MM`, mes de `@desde`) con resultado RENUENTE; «No interesado» no cuenta. Salen los que después del mes firmaron acuerdo no anulado o pagaron. Operación de hoy. | `@desde`, `@hasta` = el mes (p. ej. 2026-08-01 a 2026-08-31) | 30/11/2026 (540 de RBK, agosto) |
+
+## Notas por entrada
+
+### `tiempo_hablado` (bcrodriguez 02/12/2026)
+
+**Para qué:** base para un predictivo con los clientes que ya **hablaron** con un asesor del marcador (más de 20 s) en el
+skill en que se va a enfocar la operación, cruzada con el intradía de hoy para que no se cuelen clientes que hoy son de
+otra operación u operador. Normalmente: skill 9047 (COBRO), operadores QNT_COBRO y QNT_COBRO_2 (los dos están en EXTERNOS).
+
+**La consulta de la que salió** (la que usaba el área, corrida a mano cambiando las fechas):
+
+```sql
+select ci.Contacto__c, ci.Operado_Por__c as operador,
+       SAFE_CAST(cm.Tiempo_Hablado AS INT64) as segundos_hablados,
+       cm.Telefono1 as telefono, gp.ges_resultadoPrincipal as tipificacion
+from Campanas.Campanas_intradia ci
+inner join SalesForce.Campanas_Marcador cm on cm.Info1 = ci.Contacto__c
+inner join MySql.qnt_GestionOportunidad gp
+  on gp.ID_ContactoSalesforce = ci.Contacto__c and DATE(gp.ges_fechaGestion) = cm.Fecha
+where ci.Operado_Por__c in ('QNT_COBRO', 'QNT_COBRO_2') AND cm.Skill = "9047"
+  and (ci.Altura_mora != -99 OR ci.Altura_mora IS NULL)
+  and (ci.Fecha_Acuerdo_de_Pago__c_1 < "2026-11-01" OR ci.Fecha_Acuerdo_de_Pago__c_1 IS NULL)
+  and ci.Recaudo_Mes_Actual IS NULL
+  and gp.ges_estadoContacto in ("CLIENTE CONTACTADO")
+  and gp.ges_resultadoPrincipal not in ("TITULAR CUELGA LLAMADA", "NO CONTESTA", "TELÉFONO APAGADO",
+      "MENSAJE CON TERCERO", "ENCUESTA", "ACUERDO VIGENTE", "SEGUIMIENTO ACUERDO VIGENTE", "PAGO REALIZADO")
+  and cm.Fecha <= "2026-11-01" and SAFE_CAST(cm.Tiempo_Hablado AS INT64) > 20
+QUALIFY ROW_NUMBER() OVER (PARTITION BY ci.Contacto__c ORDER BY cm.Fecha DESC, gp.ges_fechaGestion DESC) = 1
+```
+
+**Qué se cambió y por qué (decidido con bcrodriguez el 02/12/2026):**
+
+| Punto | Consulta original | En el catálogo | Por qué |
+|---|---|---|---|
+| Periodo de llamadas | `cm.Fecha <= "2026-11-01"` fijo, sin inicio | Toda la historia hasta `@hasta` (ayer) | Él lo pidió así; la fecha fija se quedaba vieja cada mes |
+| Acuerdo / pago | Acuerdo del intradía desde 01/11 sale; `Recaudo_Mes_Actual IS NULL` | Sale quien firmó acuerdo no anulado (`Omnic_Acuerdos_Ultima` + intradía) o pagó (`Registro_Pago__c`) desde `@desde`; los acuerdos viejos se quedan | `Recaudo_Mes_Actual` viene vacío el 99,97 %: ese filtro no sacaba a nadie. El 02/12 se usó `--desde 2026-11-01` (diciembre llevaba 1 día) |
+| Tipificación | Cualquier gestión del cliente ese **mismo día** (podía ser WhatsApp, inbound u otra llamada) | La gestión que el asesor guardó en **esa** llamada (regla de Tipificación por campaña, `tipificacion_marcador`) | Él prefirió la de la llamada: más exacta |
+| Skill y operador | 9047 y QNT_COBRO / QNT_COBRO_2 fijos | `--skill` (obligatorio) y `--operadores` (opcional) en `bases.py` | Para usarla con cualquier skill u operador sin otra entrada |
+| Mora −99, fuera del intradía | En el `WHERE` | Exclusiones estándar de `bases.py` (más paz y salvo, saldo 0 y contactados hoy) | Iguales para toda base |
+| Teléfono | `cm.Telefono1` de la llamada | Estrategia estándar (último contacto efectivo; casi siempre el mismo número) | Default del catálogo, sin tutela ni lista negra |
+
+**Primera corrida (02/12/2026, skill 9047, QNT_COBRO + QNT_COBRO_2, `--desde 2026-11-01 --hasta 2026-12-01`):**
+3.758 clientes cumplen en todas las operaciones → 3.172 en EXTERNOS → 1.870 de los dos operadores → salen 3 paz y salvo,
+3 contactados hoy y 1 sin teléfono = **1.863** (QNT_COBRO 1.147 · QNT_COBRO_2 716). Leyó 14,4 GB la base + 9,6 GB el
+teléfono, ~30 s. Ojo: solo 264 tienen la llamada en nov–dic 2026, el resto viene de llamadas desde oct 2025 (por «toda
+la historia»); si se quiere solo lo reciente, hay que poner una fecha de inicio a `llam0`. Casi todos quedan con
+LOCALIZADO SIN ACUERDO (1.856 de 1.863); mediana 96 s hablados.
 
 ## Cómo se agrega una entrada
 

@@ -129,6 +129,7 @@ estaq_api.configurada = lambda: True
 estaq_api.agregar_registros = _agregar
 horario_contacto.motivo_fuera_de_horario = lambda *a, **k: None
 A.get_blacklist_phones = lambda: {"3004444444"}
+A._filtro_cartera_excluidos = lambda rows: {}   # filtro de cartera (BigQuery): nadie excluido
 A.fetch_data_from_bigquery = lambda sql: [dict(f) for f in FILAS["vuelta"]]
 assert W._estimar_consulta is A._puente_estimar_consulta, "app.py no instaló estimar_consulta"
 W._estimar_consulta = lambda sql: 0.98   # el real hace un dry run en BigQuery

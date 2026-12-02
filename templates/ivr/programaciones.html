@@ -586,6 +586,9 @@
   $('epTipo').addEventListener('change', () => {
     const remarcar = tipoActual().remarcar;
     for (let i = 1; i <= 6; i++) fondo.querySelector(`[data-campo="EstadoRemarcar${i}"]`).checked = remarcar.includes(i);
+    // Predictivo: 4 vueltas y remarcado cada 5 min (En vivo alerta si un predictivo no va así).
+    if (tipoActual().pasadas) $('epPasadas').value = tipoActual().pasadas;
+    if (tipoActual().remarcar_min) $('epRemarcar').value = tipoActual().remarcar_min;
     aplicarTipo();
   });
 
@@ -696,7 +699,7 @@
       } else {
         caja.className = 'ep-prueba ' + (data.a_enviar ? 'ok' : 'err');
         caja.textContent = `${data.a_enviar ? '✅' : '⚠️'} Ahora cargaría ${n(data.a_enviar)} registros de ${n(data.total_consulta)} `
-          + `(${n(data.invalidos)} inválidos, ${n(data.lista_negra)} en lista negra, ${n(data.duplicados_consulta)} repetidos en la consulta`
+          + `(${n(data.filtro_cartera)} por el filtro de cartera, ${n(data.invalidos)} inválidos, ${n(data.lista_negra)} en lista negra, ${n(data.duplicados_consulta)} repetidos en la consulta`
           + (data.alcance_texto ? `, ${n(data.ya_cargados_hoy)} ya están en ${data.alcance_texto}` : '') + ').';
       }
     } catch (err) {
