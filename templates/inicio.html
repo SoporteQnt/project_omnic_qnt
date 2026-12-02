@@ -479,12 +479,14 @@ button.dg-fila:hover { background: var(--surface-2); }
     const bloqueCierre = (c, fmt) => {
       if (!c || c.proyeccion == null) return `<div class="ini-cierre"><span class="t">Cierre proyectado</span><span class="v">–</span>
         <span class="s">aún no hay un día hábil cerrado este mes</span></div>`;
+      // Mes ya cerrado (p. ej. el comité sigue en el mes anterior): el número grande ya es
+      // el cierre; no se repite en el cuadro gris, solo la meta.
       const cerro = c.quedan === 0;
-      let html = `<div class="ini-cierre"><span class="t">${cerro ? 'Cerró el mes' : 'Cierre proyectado'}</span><span class="v">${fmt(c.proyeccion)}</span>
-        <span class="s">${cerro ? `${nf(c.total)} días hábiles` : `lleva ${fmt(c.lleva)} en ${nf(c.dias_cerrados)} de ${nf(c.total)} días hábiles; en los ${nf(c.quedan)} que quedan se esperan ${fmt(c.esperado_dia)} por día, como se llenaron los meses anteriores`}</span></div>`;
+      let html = cerro ? '' : `<div class="ini-cierre"><span class="t">Cierre proyectado</span><span class="v">${fmt(c.proyeccion)}</span>
+        <span class="s">lleva ${fmt(c.lleva)} en ${nf(c.dias_cerrados)} de ${nf(c.total)} días hábiles; en los ${nf(c.quedan)} que quedan se esperan ${fmt(c.esperado_dia)} por día, como se llenaron los meses anteriores</span></div>`;
       if (c.meta) {
         const m = c.meta, cls = m.pct >= 1 ? 'bien' : 'mal';
-        html += `<div class="ini-meta">Meta del mes <b>${fmt(m.valor)}</b> · el cierre proyectado es el <span class="${cls}">${nf(m.pct * 100, 0)} %</span> de la meta`
+        html += `<div class="ini-meta">Meta del mes <b>${fmt(m.valor)}</b> · ${cerro ? 'cerró en el' : 'el cierre proyectado es el'} <span class="${cls}">${nf(m.pct * 100, 0)} %</span> de la meta`
           + (cerro ? '' : m.falta > 0
               ? `<br>Faltan <b>${fmt(m.falta)}</b>: hay que traer <b>${fmt(m.necesario_dia)}</b> por día en los ${nf(c.quedan)} días que quedan`
                 + ` (se esperan <span class="${m.necesario_dia <= c.esperado_dia ? 'bien' : 'mal'}">${fmt(c.esperado_dia)}</span>)`
@@ -499,14 +501,15 @@ button.dg-fila:hover { background: var(--surface-2); }
     const cuadro = (kpi, k, titulo, url, fmt, mes, familia, nota, largo) => {
       if (!k) return '';
       INFO[kpi] = { titulo, url, fmt, familia, nota };
-      const c = k.cierre || {}, ant = c.anterior || {}, mej = c.mejor;
+      const c = k.cierre || {}, ant = c.anterior || {}, mej = c.mejor, cerro = c.quedan === 0;
+      const corte = !k.fecha ? '' : cerro ? `cerró el ${fechaCorta(k.fecha)} · ${nf(c.total)} días hábiles` : 'lo que va hasta el ' + fechaCorta(k.fecha);
       return `<div class="ini-kpi k-${familia}${largo ? ' largo' : ''}" role="button" tabindex="0" data-kpi="${kpi}"
           title="${esc((nota ? nota + ' ' : '') + 'Clic para ver el desglose.')}">
         <div class="bloque">
-          <div class="cab"><span class="lbl">${titulo}</span><span class="corte">${k.fecha ? 'lo que va hasta el ' + fechaCorta(k.fecha) : ''}</span></div>
+          <div class="cab"><span class="lbl">${titulo}</span><span class="corte">${corte}</span></div>
           <div class="val">${fmt(k.actual)}</div>
           ${bloqueCierre(k.cierre, fmt)}
-          <div class="ini-comp">${ficha(ant, 'cierre proyectado vs cierre de ' + mesCorto(ant.mes))}${ficha(mej, mej ? 'vs mejor cierre del año · ' + mesCorto(mej.mes) : 'sin mejor mes')}</div>
+          <div class="ini-comp">${ficha(ant, (cerro ? 'vs cierre de ' : 'cierre proyectado vs cierre de ') + mesCorto(ant.mes))}${ficha(mej, mej ? 'vs mejor cierre del año · ' + mesCorto(mej.mes) : 'sin mejor mes')}</div>
         </div>
         <div class="bloque der">${barrasCierre(c, mes, fmt)}${spark(k.diario, k.fecha, fmt)}<span class="abrir">Ver desglose →</span></div></div>`;
     };
