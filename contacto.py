@@ -1292,6 +1292,64 @@ def nuevos_comparados(por_mes: dict, mes: str, hoy: date, habiles_de=dias_habile
             "fecha": hab[ultimo - 1].isoformat() if 1 <= ultimo <= len(hab) else None}
 
 
+def proyeccion_cierre(serie_mes: list, dias_cerrados: int, total: int, cierres: dict, mes: str,
+                      meta=None, curva=None) -> dict:
+    """Cómo cerraría el mes por los días hábiles que quedan, todos con el mismo peso
+    (sábado = martes, decidido con jcdelgadillo 02/12/2026). curva = proyección de
+    serie_grafica (cómo se llenaron los meses cerrados con los mismos días por
+    delante): se usa si existe, porque el recaudo se carga al final (31/10: 24 % del
+    mes) y la línea recta (lo que va ÷ días cerrados × días del mes) erraba −30 a −70 %.
+    Se compara con el cierre real del mes anterior y del mejor mes del año, y con la
+    meta del comité (lo que hay que traer por día en los días que quedan).
+    serie_mes: acumulado por día hábil del mes; cierres: {mes: total del mes}."""
+    d = min(dias_cerrados, len(serie_mes))
+    lleva = serie_mes[d - 1] if d >= 1 else 0
+    quedan = max(0, total - d)
+    ritmo = lleva / d if d >= 1 else None
+    recta = round(ritmo * total) if ritmo is not None else None
+    proy = curva if (curva is not None and d >= 1) else recta
+    if quedan == 0:
+        proy = serie_mes[-1] if serie_mes else lleva
+    ant = mes_anterior(mes)
+    v_ant = cierres.get(ant)
+    otros = {m: v for m, v in cierres.items() if m < mes and m[:4] == mes[:4] and v}
+    m_mejor = max(otros, key=otros.get) if otros else None
+    salida = {
+        "dias_cerrados": d, "total": total, "quedan": quedan, "lleva": lleva, "ritmo": ritmo, "proyeccion": proy,
+        "recta": recta, "esperado_dia": (proy - lleva) / quedan if (quedan and proy is not None) else None,
+        "anterior": {"mes": ant, "valor": v_ant, "var": variacion(proy, v_ant)},
+        "mejor": m_mejor and {"mes": m_mejor, "valor": otros[m_mejor], "var": variacion(proy, otros[m_mejor])},
+    }
+    if meta:
+        salida["meta"] = {"valor": meta, "pct": proy / meta if proy is not None else None,
+                          "falta": max(0, meta - lleva),
+                          "necesario_dia": max(0, meta - lleva) / quedan if quedan else None}
+    return salida
+
+
+def metas_mes_inicio(client, mes: str, hoy: date, refrescar=False) -> dict:
+    """Meta del mes del comité por cuadro del Inicio (Meta_embudo_historica: solo trae
+    el mes abierto; los cerrados quedan sin meta) → {recaudo, acuerdos, contacto, nuevos}."""
+    def leer(tabla):
+        filas = _filas(client, f"""
+SELECT SUM(IFNULL(Meta_diaria, 0)) recaudo, SUM(IFNULL(Cierre_diario, 0)) acuerdos,
+       SUM(IFNULL(Contacto_unique, 0)) contacto, SUM(IFNULL(Contacto_Nuevo, 0)) nuevos
+FROM {tabla}
+WHERE SUBSTR(CAST(Fecha AS STRING), 1, 7) = '{mes}'""")
+        return {k: v for k, v in ((filas or [{}])[0]).items() if v}
+
+    def calcular():
+        # El mes abierto, de la tabla viva; un mes cerrado, de su foto mensual (como Cumplimiento).
+        metas = leer(f"`{P}.Tablas_Reporteria.Meta_embudo_historica`")
+        if not metas:
+            try:
+                metas = leer(f"`{P}.Tablas_Mensuales.Meta_embudo_historica_{mes.replace('-', '_')}`")
+            except NotFound:
+                metas = {}
+        return metas
+    return _guardado(("metas_mes_inicio", mes), TTL_VIVO, calcular, refrescar)
+
+
 def diario_de_acumulado(acum: list) -> list:
     """Valor de cada día a partir de la serie acumulada (para la minigráfica)."""
     return [v - (acum[i - 1] if i else 0) for i, v in enumerate(acum)]
@@ -1313,6 +1371,30 @@ def _sql_con_meta(col: str) -> str:
     return f"UPPER({col}) IN (SELECT DISTINCT UPPER(Operado_Por__c) FROM `{P}.Tablas_Reporteria.Meta_embudo_historica`)"
 
 
+def sql_operadores_meta_mes() -> str:
+    """Operadores con meta en cada mes → m (AAAA-MM), u (operador en mayúsculas).
+    Meta_embudo_historica solo trae el mes abierto: los meses cerrados salen de su foto
+    mensual Tablas_Mensuales.Meta_embudo_historica_AAAA_MM (desde 01/2026; ~0 GB).
+    Con la lista de hoy, octubre perdía VICBRA, SATELITE_1, HELLO_BPO y ALVIA_TECH, que
+    sí tenían meta en octubre ($81 M de recaudo; jcdelgadillo 02/12/2026)."""
+    # Desde 01/2026: las fotos de 2025 guardan Fecha con otro tipo y el comodín falla
+    # («Cannot read field of type STRING as DATETIME»).
+    desde = "26_01"
+    return f"""
+SELECT DISTINCT SUBSTR(CAST(Fecha AS STRING), 1, 7) m, UPPER(Operado_Por__c) u
+FROM `{P}.Tablas_Mensuales.Meta_embudo_historica_20*`
+WHERE _TABLE_SUFFIX >= '{desde}' AND LENGTH(_TABLE_SUFFIX) = 5
+UNION DISTINCT
+SELECT DISTINCT SUBSTR(CAST(Fecha AS STRING), 1, 7) m, UPPER(Operado_Por__c) u
+FROM `{P}.Tablas_Reporteria.Meta_embudo_historica`"""
+
+
+def _sql_con_meta_mes(col_fecha: str, col_op: str) -> str:
+    """El operador tenía meta en el mes de col_fecha (texto o fecha AAAA-MM-DD)."""
+    return (f"(SUBSTR(CAST({col_fecha} AS STRING), 1, 7), UPPER({col_op})) IN "
+            f"(SELECT AS STRUCT m, u FROM ({sql_operadores_meta_mes()}))")
+
+
 # _Total solo trae un operador desde el día en que tiene meta (p. ej. ALVIA_TECH,
 # MORACERO_CD3 y VENTA FREE entraron el 05/10/2026: sus acuerdos del 1 al 3 de octubre
 # no suman en el comité). Desde que existe la tabla se cuenta igual, día × operador;
@@ -1322,7 +1404,7 @@ def _sql_con_meta(col: str) -> str:
 # solo con noviembre y los acuerdos de agosto a octubre quedaron en 0 en el Inicio.
 def _sql_con_meta_dia(col_fecha: str, col_op: str) -> str:
     tot = f"`{P}.Tablas_Reporteria.resumen_embudo_historico_Total`"
-    return f"""(({col_fecha} < (SELECT CAST(MIN(Fecha) AS STRING) FROM {tot}) AND {_sql_con_meta(col_op)})
+    return f"""(({col_fecha} < (SELECT CAST(MIN(Fecha) AS STRING) FROM {tot}) AND {_sql_con_meta_mes(col_fecha, col_op)})
       OR ({col_fecha} <= (SELECT CAST(MAX(Fecha) AS STRING) FROM {tot})
           AND ({col_fecha}, UPPER({col_op})) IN (SELECT AS STRUCT CAST(Fecha AS STRING), UPPER(operado_por__c) FROM {tot}))
       OR ({col_fecha} > (SELECT CAST(MAX(Fecha) AS STRING) FROM {tot})
@@ -1600,7 +1682,7 @@ def sql_filas_recaudo_reporte(mes: str) -> str:
   LEFT JOIN (SELECT CONTACTO, CAST(Fecha_Recaudo AS STRING) Fecha_Recaudo, CAST(MAX(Fecha_Aplicacion) AS STRING) Fecha_Aplicacion
              FROM `{P}.ML_conjunto_datos.Aplicaciones` GROUP BY 1, 2) a
     ON a.CONTACTO = p.Contacto__c AND a.Fecha_Recaudo = p.Fecha
-  WHERE {_sql_con_meta('p.Operado_Por__c')}"""
+  WHERE {_sql_con_meta_mes('p.Fecha', 'p.Operado_Por__c')}"""
 
 
 def sql_recaudo_reporte_comite(mes: str) -> str:
@@ -1619,6 +1701,35 @@ def recaudo_mes_comite(client, mes: str) -> list:
     except NotFound:
         logging.getLogger(__name__).warning("No existe %s: recaudo de %s desde _Total", tabla_reporte_mes(mes), mes)
         return _filas(client, sql_recaudo_total_comite(mes))
+
+
+def recaudo_cerrados_foto(client, hoy: date) -> dict:
+    """Recaudo de cada mes cerrado del año desde su foto mensual (recaudo_mes_comite,
+    ~1 s por mes) → {mes: filas f, g, o, n}. Cada mes en caché 6 h (it@ sigue
+    actualizando la foto con los pagos que se registran tarde). Un mes sin foto o
+    con error queda fuera (se usa Recaudo_Dias_Habiles_2)."""
+    def un_mes(m):
+        def calcular():
+            try:
+                filas = [f for f in recaudo_mes_comite(client, m) if f.get("f") and f["f"][:7] == m]
+                if any(f["n"] for f in filas):
+                    return filas
+                # La foto del reporte no trae los pagos del mes (reporte_2026_09 tiene los de
+                # octubre): las fotos diarias del comité de ese mes (30/09: $619 M, el último
+                # día sigue sumando hasta que llegan las metas del mes siguiente).
+                return _filas(client, f"""
+SELECT SUBSTR(CAST(Fecha AS STRING), 1, 10) f, {sql_grupo('operado_por__c')} g, IFNULL(operado_por__c, '') o,
+       ROUND(SUM(Recaudo)) n
+FROM `{P}.Tablas_Mensuales.resumen_embudo_historico_{m.replace('-', '_')}`
+WHERE SUBSTR(CAST(Fecha AS STRING), 1, 7) = '{m}' AND Recaudo IS NOT NULL
+GROUP BY 1, 2, 3""")
+            except Exception:
+                logging.getLogger(__name__).exception("No se pudo leer la foto de recaudo de %s", m)
+                return []
+        return _guardado(("recaudo_foto", m), TTL_CERRADO, calcular)
+    meses = [m for m in meses_del_anio(hoy) if m < mes_de(hoy)]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        return dict(zip(meses, ex.map(un_mes, meses)))
 
 
 def sql_contactos_comite(anio: int) -> str:
@@ -1675,6 +1786,12 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
             datos = {k: f.result() for k, f in futuros.items()}
         acuerdos = _por_mes(f for f in datos["acuerdos"] if f["f"] and f["f"][:4] == str(hoy.year) and f["f"] <= hoy.isoformat())
         recaudo = _por_mes(datos["recaudo_cerrados"])
+        # Los meses cerrados desde su foto mensual, la del comité (jcdelgadillo 02/12/2026).
+        # Recaudo_Dias_Habiles_2 no recoge los pagos del último día registrados después
+        # (31/10/2026: $56 M vs $380 M en la foto; octubre $1.271 M vs la foto).
+        for m, filas_foto in recaudo_cerrados_foto(client, hoy).items():
+            if filas_foto:
+                recaudo[m] = filas_foto
         recaudo[mes] = [f for f in datos["recaudo_mes"] if f["f"] and f["f"][:7] == mes and f["f"] <= hoy.isoformat()]
         # Mes que el comité aún tiene abierto (sin metas del nuevo): su recaudo, el del Looker que corre.
         if mes_c != mes:

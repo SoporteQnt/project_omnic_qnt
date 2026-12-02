@@ -8649,7 +8649,7 @@ def contacto_graficas_datos():
         client, _contacto_mes_pedido(ahora.date()), grupo, operador, ahora, refrescar))
 
 
-def _inicio_mes(client, ahora, refrescar=False):
+def _inicio_mes(client, ahora, refrescar=False, corte=None):
     """Los cuadros del mes del Inicio (acuerdos, valor de los acuerdos, clientes
     con recaudo y recaudo; abajo contacto y nuevos localizados), cada uno vs el mes anterior y el mejor mes del año al
     mismo punto del mes, con lo que trajo cada día del mes para la minigráfica.
@@ -8663,6 +8663,10 @@ def _inicio_mes(client, ahora, refrescar=False):
     # el Inicio también, comparado como si hoy fuera su último día (ref).
     mes = _ct.mes_comite(client, hoy, refrescar)
     ref = hoy if mes == _ct.mes_de(hoy) else _ct.fin_mes(mes)
+    if corte is not None:
+        # "Ver como el día": el Inicio como se veía al cierre del día `corte` (para comparar
+        # la proyección de ese día con cómo cerró el mes).
+        mes, ref = _ct.mes_de(corte), min(corte, hoy)
     meses = sorted(set(_ct.meses_del_anio(ref)) | {_ct.mes_anterior(mes)})
     # Las tres fuentes van en paralelo (antes una tras otra: ~24 s en frío).
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -8684,6 +8688,8 @@ def _inicio_mes(client, ahora, refrescar=False):
     salida = {"mes": mes, "fin": _ct.fin_mes(mes).isoformat(), "comite_abierto": mes != _ct.mes_de(hoy),
               "restantes": len(hab_mes) - pos_hoy, "corte": comite.get("corte")}
     fecha_hoy = hab_mes[pos_hoy - 1].isoformat() if 1 <= pos_hoy <= len(hab_mes) else None
+    dia_corte = pos_hoy if corte is not None else None
+    series_cierre = {}
 
     def hasta_hoy(diario):
         # La minigráfica y su número llegan hasta el día de hoy (0 si aún no trae nada),
@@ -8691,26 +8697,55 @@ def _inicio_mes(client, ahora, refrescar=False):
         return diario + [0] * (pos_hoy - len(diario))
 
     for kpi, (filas, largos) in fuentes.items():
-        s = _ct.serie_grafica(filas, mes, largos)
+        s = _ct.serie_grafica(filas, mes, largos, dia_actual=dia_corte)
         dia = s["dia_actual"]
         salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
                        "diario": hasta_hoy(_ct.diario_de_acumulado(s["series"].get(mes) or [])),
                        "fecha": fecha_hoy}
+        series_cierre[kpi] = (filas, largos, s)
     # Contacto como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2,
     # cruce en el último día hábil con dato).
     comp = _ct.comparativo(comite["contactos"], mes, ref)
-    s_con = _ct.serie_grafica(comite["contactos"], mes, habiles)
+    s_con = _ct.serie_grafica(comite["contactos"], mes, habiles, dia_actual=dia_corte)
     salida["contacto"] = {"actual": comp["actual"], "anterior": comp["anterior"], "mejor": comp["mejor_mismo_punto"],
                           "diario": hasta_hoy(_ct.diario_de_acumulado(s_con["series"].get(mes) or [])), "fecha": fecha_hoy}
+    series_cierre["contacto"] = (comite["contactos"], habiles, s_con)
     salida["nuevos"] = _ct.nuevos_comparados(por_mes, mes, ref)
     salida["nuevos"].update(diario=hasta_hoy(salida["nuevos"]["diario"]), fecha=fecha_hoy)
+    filas_nuevos = _ct.a_dia_habil({m: [f for f in filas if f["t"] == "Nuevo_Localizado"] for m, filas in por_mes.items()})
+    series_cierre["nuevos"] = (filas_nuevos, habiles, _ct.serie_grafica(filas_nuevos, mes, habiles, dia_actual=dia_corte))
+
+    # Cierre proyectado por los días que quedan (jcdelgadillo 02/12/2026), todos los días
+    # hábiles con el mismo peso, contra el cierre real del mes anterior / mejor mes y la meta.
+    # El día en curso no entra al ritmo (va a medias); con `corte` ese día ya está cerrado.
+    hoy_en_curso = corte is None and ref == hoy and hoy in hab_mes
+    dias_cerrados = pos_hoy - (1 if hoy_en_curso else 0)
+    metas = _ct.metas_mes_inicio(client, mes, hoy, refrescar)
+    meta_de = {"recaudo": "recaudo", "acuerdos": "acuerdos", "contacto": "contacto", "nuevos": "nuevos"}
+    for kpi, (filas, largos, s) in series_cierre.items():
+        cierres = {m: v[-1] for m, v in s["series"].items() if v and m != mes}
+        cierre = _ct.proyeccion_cierre(s["series"].get(mes) or [], dias_cerrados, len(hab_mes), cierres, mes,
+                                       metas.get(meta_de.get(kpi)), s["resumen"]["proyeccion_total"])
+        if corte is not None:
+            # Cómo cerró de verdad, para ver qué tan bien proyectaba ese día.
+            completa = _ct.serie_grafica(filas, mes, largos)["series"].get(mes) or []
+            cierre["real"] = completa[-1] if completa and mes < _ct.mes_de(hoy) else None
+        salida[kpi]["cierre"] = cierre
+    salida["dias_cerrados"], salida["dias_mes"], salida["simulado"] = dias_cerrados, len(hab_mes), \
+        corte.isoformat() if corte else None
     return salida
 
 
 @app.route("/api/inicio/mes")
 def inicio_mes_datos():
     refrescar = request.args.get("refrescar") == "1"
-    return _contacto_responder(lambda client, ahora: _inicio_mes(client, ahora, refrescar))
+    corte = None
+    if request.args.get("corte"):
+        try:
+            corte = datetime.strptime(request.args["corte"], "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify({"error": "Fecha de corte inválida (AAAA-MM-DD)."}), 400
+    return _contacto_responder(lambda client, ahora: _inicio_mes(client, ahora, refrescar, corte))
 
 
 _INICIO_KPIS = ("acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo", "contacto", "nuevos")
