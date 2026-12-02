@@ -517,26 +517,65 @@ GROUP BY 1, 2, 3, 4""",
     }
 
 
-def sql_clientes_recaudo(anio: int) -> str:
-    """Clientes (Contacto__c) detrás del recaudo: mismos filtros con que se arma
-    Recaudo_Dias_Habiles (RegistroPagoProducto, sin los canales de
-    Produccion.Canal_Pagos_Excluir_Tableros, solo productos con Catalogo_Entidad > 0
-    en reporteMes, domingo → lunes) y sin operadores prohibidos; los pagos que
-    RegistroPagoProducto aún no trae, de MySql (sql_registro_pago_producto). Cada
-    cliente cuenta una vez por mes, en la fecha de su primer pago → f, g, o, n.
-    reporteMes es la foto de hoy: el mes en curso cuadra con el recaudo; los
-    cerrados son una reconstrucción."""
+def sql_intradia_operador_pago(client, meses, hoy: date) -> str:
+    """Operador de cada cliente en el intradía de cada mes de `meses` y del mes
+    anterior a cada uno, sin las filas PAZ_SALVO → mes, Contacto__c, op. Para
+    devolverle el operador a un pago cuyo producto hoy está en PAZ_SALVO (ver
+    sql_operador_pago)."""
+    todos = sorted(set(meses) | {mes_anterior(m) for m in meses})
+    partes = []
+    for m in todos:
+        intradia, _ = tablas_del_mes(client, m, hoy)
+        partes.append(f"SELECT '{m}' mes, Contacto__c, ANY_VALUE(Operado_Por__c) op FROM {intradia} "
+                      f"WHERE IFNULL(Operado_Por__c, 'PAZ_SALVO') != 'PAZ_SALVO' GROUP BY 2")
+    return "\nUNION ALL\n".join(partes)
+
+
+def sql_operador_pago(op_hoy: str, contacto: str, fecha: str, intr: str = "intr") -> tuple:
+    """(expresión, joins) del operador de un pago. reporteMes es la foto de HOY: el
+    cliente que terminó de pagar ya está en PAZ_SALVO (prohibido desde 26/11/2026) y
+    sus pagos de meses pasados desaparecían (30/11/2026: oct 410 clientes con recaudo
+    en vez de 1.154; nov 878 parecía +303 %). Si hoy está en PAZ_SALVO, el operador
+    es el del intradía del mes del pago y, si ahí ya era PAZ_SALVO (la foto de
+    octubre se tomó el 05/11), el del mes anterior, como en acuerdos.py.
+    `intr` = CTE con sql_intradia_operador_pago."""
+    joins = f"""
+  LEFT JOIN {intr} op_i1 ON op_i1.Contacto__c = {contacto} AND op_i1.mes = FORMAT_DATE('%Y-%m', {fecha})
+  LEFT JOIN {intr} op_i0 ON op_i0.Contacto__c = {contacto}
+    AND op_i0.mes = FORMAT_DATE('%Y-%m', DATE_SUB(DATE_TRUNC({fecha}, MONTH), INTERVAL 1 MONTH))"""
+    expr = f"IF({op_hoy} = 'PAZ_SALVO', COALESCE(op_i1.op, op_i0.op, {op_hoy}), IFNULL({op_hoy}, 'SIN ASIGNACION'))"
+    return expr, joins
+
+
+def sql_clientes_recaudo(client, desde: date, hasta_excl: date, hoy: date) -> str:
+    """Clientes (Contacto__c) detrás del recaudo con fecha de pago en [desde,
+    hasta_excl): mismos filtros con que se arma Recaudo_Dias_Habiles
+    (RegistroPagoProducto, sin los canales de Produccion.Canal_Pagos_Excluir_Tableros,
+    solo productos con Catalogo_Entidad > 0 en reporteMes, domingo → lunes) y sin
+    operadores prohibidos; los pagos que RegistroPagoProducto aún no trae, de MySql
+    (sql_registro_pago_producto). Cada cliente cuenta una vez por mes, en la fecha de
+    su primer pago → f, g, o, n. El operador, el de reporteMes salvo PAZ_SALVO
+    (sql_operador_pago)."""
+    # Se lee desde el día anterior: el pago de un domingo cuenta el lunes (`desde`).
+    meses = []
+    m = mes_de(desde - timedelta(days=1))
+    while inicio_mes(m) < hasta_excl:
+        meses.append(m)
+        m = mes_de(fin_mes(m) + timedelta(days=1))
+    fecha = "SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE)"
+    op, joins = sql_operador_pago("prod.Operado_Por__c", "a.Contacto__c", fecha)
     return f"""
 WITH prod AS (
   SELECT Oportunidad_Producto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
   FROM `{P}.Tablas_Reporteria.reporteMes` WHERE Catalogo_Entidad > 0 GROUP BY 1),
+intr AS ({sql_intradia_operador_pago(client, meses, hoy)}),
 pagos AS (
-  SELECT a.Contacto__c, IFNULL(prod.Operado_Por__c, 'SIN ASIGNACION') Operado_Por__c,
-         SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE) fecha
-  FROM ({sql_registro_pago_producto(f'{anio}-01-01')}) a
-  JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c
+  SELECT a.Contacto__c, {op} Operado_Por__c, {fecha} fecha
+  FROM ({sql_registro_pago_producto((desde - timedelta(days=1)).isoformat())}) a
+  JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c{joins}
   WHERE (LOWER(a.Canal__c) NOT IN (SELECT LOWER(Canal_Pago) FROM `{P}.Produccion.Canal_Pagos_Excluir_Tableros`)
-         OR a.Canal__c IS NULL)),
+         OR a.Canal__c IS NULL)
+    AND a.Fecha_Pago__c < '{hasta_excl.isoformat()}'),
 habil AS (
   SELECT Contacto__c, Operado_Por__c,
          IF(EXTRACT(DAYOFWEEK FROM fecha) = 1, DATE_ADD(fecha, INTERVAL 1 DAY), fecha) fecha
@@ -545,18 +584,29 @@ primero AS (
   SELECT ARRAY_AGG(STRUCT(fecha, Operado_Por__c) ORDER BY fecha LIMIT 1)[OFFSET(0)] p
   FROM habil GROUP BY Contacto__c, FORMAT_DATE('%Y-%m', fecha))
 SELECT CAST(p.fecha AS STRING) f, {sql_grupo('p.Operado_Por__c')} g, p.Operado_Por__c o, COUNT(*) n
-FROM primero GROUP BY 1, 2, 3
+FROM primero WHERE p.fecha >= '{desde.isoformat()}' AND p.fecha < '{hasta_excl.isoformat()}' GROUP BY 1, 2, 3
 """
 
 
 def clientes_recaudo_anio(client, hoy: date, refrescar=False) -> dict:
-    """{mes: filas (f, g, o, n)} de clientes con recaudo del año."""
-    def calcular():
-        por_mes = {}
-        for f in _filas(client, sql_clientes_recaudo(hoy.year)):
-            por_mes.setdefault(f["f"][:7], []).append(f)
-        return por_mes
-    return _guardado(("clientes_recaudo", hoy), TTL_INICIO, calcular, refrescar, VENCIDO_INICIO)
+    """{mes: filas (f, g, o, n)} de clientes con recaudo del año. Los meses
+    cerrados (~0,6 GB, leen los intradías del año) se guardan 6 h; el mes en curso, 3 min."""
+    ini_anio, ini_mes = date(hoy.year, 1, 1), inicio_mes(mes_de(hoy))
+
+    def por_mes(desde, hasta_excl):
+        salida = {}
+        for f in _filas(client, sql_clientes_recaudo(client, desde, hasta_excl, hoy)):
+            salida.setdefault(f["f"][:7], []).append(f)
+        return salida
+    cerrados = (_guardado(("clientes_recaudo_cerrados", mes_de(hoy)), TTL_CERRADO,
+                          lambda: por_mes(ini_anio, ini_mes), refrescar)
+                if ini_mes > ini_anio else {})
+    en_curso = _guardado(("clientes_recaudo", hoy), TTL_INICIO,
+                         lambda: por_mes(ini_mes, hoy + timedelta(days=2)), refrescar, VENCIDO_INICIO)
+    salida = {m: list(f) for m, f in cerrados.items()}
+    for m, filas in en_curso.items():
+        salida.setdefault(m, []).extend(filas)
+    return salida
 
 
 def sql_kpis_por_fecha(desde: date, hasta_excl: date) -> dict:

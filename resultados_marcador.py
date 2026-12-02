@@ -132,6 +132,8 @@ def sql_marcador(client, desde: date, hasta: date, hoy: date) -> str:
     """Resultados atribuidos a cada campaña por día y grupo de operación del cliente."""
     ini = desde - timedelta(days=VENTANA_PAGO)
     grupo = dm._GRUPO_OPERACION_SQL.replace("Operado_Por__c", "i.Operado_Por__c")
+    op_pago, joins_pago = ct.sql_operador_pago("prod.Operado_Por__c", "a.Contacto__c",
+                                               "SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE)")
     return f"""
 WITH camp AS (
   SELECT CodCampanna AS id, ANY_VALUE(Tipo) AS Tipo, TRIM(REGEXP_REPLACE(ANY_VALUE(Nombre), r'\\s+', ' ')) AS Nombre
@@ -217,12 +219,13 @@ prod AS (
   FROM `{ct.P}.Tablas_Reporteria.reporteMes` WHERE Catalogo_Entidad > 0 GROUP BY 1
 ),
 -- Clientes con recaudo como contacto.sql_clientes_recaudo: primer pago del mes
--- de cada cliente (domingo → lunes), sin operadores prohibidos.
+-- de cada cliente (domingo → lunes), sin operadores prohibidos (operador: ct.sql_operador_pago).
+intr AS ({ct.sql_intradia_operador_pago(client, _meses(desde, hasta), hoy)}),
 pagos_crudos AS (
-  SELECT a.Contacto__c AS c, IFNULL(prod.Operado_Por__c, 'SIN ASIGNACION') AS Operado_Por__c,
+  SELECT a.Contacto__c AS c, {op_pago} AS Operado_Por__c,
          SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE) AS f0
   FROM ({ct.sql_registro_pago_producto(ct.inicio_mes(ct.mes_de(desde)).isoformat())}) a
-  JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c
+  JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c{joins_pago}
   WHERE (LOWER(a.Canal__c) NOT IN (SELECT LOWER(Canal_Pago) FROM `{ct.P}.Produccion.Canal_Pagos_Excluir_Tableros`)
          OR a.Canal__c IS NULL)
     AND a.Fecha_Pago__c < '{(hasta + timedelta(days=1)).isoformat()}'
@@ -308,7 +311,7 @@ def _clientes_recaudo(client, anio: int, hoy: date) -> list:
     if anio == hoy.year:
         return [f for filas in ct.clientes_recaudo_anio(client, hoy).values() for f in filas]
     return ct._guardado(("clientes_recaudo_anio_completo", anio), ct.TTL_CERRADO,
-                        lambda: ct._filas(client, ct.sql_clientes_recaudo(anio)))
+                        lambda: ct._filas(client, ct.sql_clientes_recaudo(client, date(anio, 1, 1), date(anio + 1, 1, 1), hoy)))
 
 
 def total_empresa(client, desde: date, hasta: date, hoy: date) -> dict:
