@@ -8717,10 +8717,12 @@ def contacto_graficas_datos():
         client, _contacto_mes_pedido(ahora.date()), grupo, operador, ahora, refrescar))
 
 
-def _inicio_mes(client, ahora, refrescar=False, corte=None):
+def _inicio_mes(client, ahora, refrescar=False, corte=None, operacion=""):
     """Los cuadros del mes del Inicio (acuerdos, valor de los acuerdos, clientes
     con recaudo y recaudo; abajo contacto y nuevos localizados), cada uno vs el mes anterior y el mejor mes del año al
     mismo punto del mes, con lo que trajo cada día del mes para la minigráfica.
+    operacion: texto de FiltroOperacion ('G:DIGITAL,O:QNT_COBRO', '' = todas): filtra
+    cuadros, proyección y meta (jcdelgadillo 02/12/2026).
     Acuerdos, su valor (cuota 1), recaudo y contacto siguen las reglas del Looker
     del comité (contacto.inicio_comite); los clientes con recaudo, los pagos detrás
     de Recaudo_Dias_Habiles (contacto.sql_clientes_recaudo)."""
@@ -8744,6 +8746,17 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None):
         f_nuevos = {m: pool.submit(_ct.agregado_mes, client, m, hoy) for m in meses}
         comite, clientes = f_comite.result(), f_clientes.result()
         por_mes = {m: f.result() for m, f in f_nuevos.items()}
+    # Catálogo del filtro: operaciones del año (acuerdos, recaudo, contacto, nuevos) con
+    # los acuerdos del mes como cantidad; se arma antes de filtrar.
+    catalogo = _ct.catalogo_operaciones(
+        [{**f, "n": 0} for d in (comite["acuerdos"], comite["recaudo"], por_mes) for filas in d.values() for f in filas]
+        + [{**f, "n": 0} for f in comite["contactos"]]
+        + [f for f in comite["acuerdos"].get(mes, [])])
+    if operacion:
+        filtrar = lambda d: {m: _ct.filtrar_operacion(filas, operacion) for m, filas in d.items()}
+        comite = {**comite, "acuerdos": filtrar(comite["acuerdos"]), "recaudo": filtrar(comite["recaudo"]),
+                  "contactos": _ct.filtrar_operacion(comite["contactos"], operacion)}
+        clientes, por_mes = filtrar(clientes), filtrar(por_mes)
     habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(ref)}
     fuentes = {
         "acuerdos": (_ct.a_dia_habil(comite["acuerdos"]), habiles),
@@ -8754,7 +8767,8 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None):
     hab_mes = _ct.dias_habiles(mes)
     pos_hoy = _ct.posicion_habil(hab_mes, ref)
     salida = {"mes": mes, "fin": _ct.fin_mes(mes).isoformat(), "comite_abierto": mes != _ct.mes_de(hoy),
-              "restantes": len(hab_mes) - pos_hoy, "corte": comite.get("corte")}
+              "restantes": len(hab_mes) - pos_hoy, "corte": comite.get("corte"),
+              "catalogo": catalogo, "operacion": operacion}
     fecha_hoy = hab_mes[pos_hoy - 1].isoformat() if 1 <= pos_hoy <= len(hab_mes) else None
     dia_corte = pos_hoy if corte is not None else None
     series_cierre = {}
@@ -8788,7 +8802,7 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None):
     # El día en curso no entra al ritmo (va a medias); con `corte` ese día ya está cerrado.
     hoy_en_curso = corte is None and ref == hoy and hoy in hab_mes
     dias_cerrados = pos_hoy - (1 if hoy_en_curso else 0)
-    metas = _ct.metas_mes_inicio(client, mes, hoy, refrescar)
+    metas = _ct.metas_mes_inicio(client, mes, hoy, refrescar, operacion)
     meta_de = {"recaudo": "recaudo", "acuerdos": "acuerdos", "contacto": "contacto", "nuevos": "nuevos"}
     for kpi, (filas, largos, s) in series_cierre.items():
         cierres = {m: v[-1] for m, v in s["series"].items() if v and m != mes}
@@ -8813,7 +8827,8 @@ def inicio_mes_datos():
             corte = datetime.strptime(request.args["corte"], "%Y-%m-%d").date()
         except ValueError:
             return jsonify({"error": "Fecha de corte inválida (AAAA-MM-DD)."}), 400
-    return _contacto_responder(lambda client, ahora: _inicio_mes(client, ahora, refrescar, corte))
+    operacion = (request.args.get("operacion") or "").strip()
+    return _contacto_responder(lambda client, ahora: _inicio_mes(client, ahora, refrescar, corte, operacion))
 
 
 _INICIO_KPIS = ("acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo", "contacto", "nuevos")

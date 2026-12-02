@@ -86,6 +86,8 @@
 .ini-meta b { color: var(--text); font-variant-numeric: tabular-nums; }
 .ini-meta .bien { color: var(--success-fg); font-weight: var(--fw-bold); } .ini-meta .mal { color: var(--danger-fg); font-weight: var(--fw-bold); }
 .ini-real { font-size: var(--fs-xs); color: var(--text-2); border-top: 1px dashed var(--border); padding-top: var(--sp-2); }
+.ini-op { display: inline-block; min-width: 170px; vertical-align: middle; }
+.ini-op .fo-btn { padding: 2px 8px; font-size: .8rem; }
 .ini-sim { font-size: var(--fs-xs); color: var(--text-3); margin-right: var(--sp-3); display: inline-flex; align-items: center; gap: 6px; }
 .ini-sim input { font-size: var(--fs-xs); padding: 1px 4px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text); }
 .ini-barra.proy .riel i { background: repeating-linear-gradient(45deg, var(--k) 0 5px, transparent 5px 8px); border: 1px solid var(--k); }
@@ -238,7 +240,9 @@ button.dg-fila:hover { background: var(--surface-2); }
   <div class="card">
     <div class="card-header"><div class="ini-mes-head"><h3><i class="fas fa-chart-column"></i> El mes</h3>
       <span class="chip-cierre" id="mes-cierre"></span></div>
-      <span class="actualizado"><label class="ini-sim" title="Ver el Inicio como se veía al cierre de ese día y compararlo con cómo cerró el mes">Ver como el día
+      <span class="actualizado"><span class="ini-sim" title="Ver solo las operaciones u operadores elegidos (cuadros, cierre proyectado y meta)">Operación
+          <span id="mes-operacion" class="ini-op"></span></span>
+        <label class="ini-sim" title="Ver el Inicio como se veía al cierre de ese día y compararlo con cómo cerró el mes">Ver como el día
           <input type="date" id="mes-corte"></label>
         <span id="mes-estado">cargando…</span>
         <button type="button" class="btn btn-sm btn-outline-secondary ms-2" id="mes-refrescar" title="Volver a leer BigQuery ahora"><i class="fas fa-rotate"></i> Actualizar</button></span></div>
@@ -522,14 +526,20 @@ button.dg-fila:hover { background: var(--surface-2); }
       return f === hoy ? hora : `${fechaCorta(f)} ${hora}`;
     };
     const boton = document.getElementById('mes-refrescar');
+    // Filtro de operación de "El mes" (jcdelgadillo 02/12/2026): filtra cuadros, cierre y meta;
+    // el desglose abre con la misma operación.
+    const filtroMes = window.FiltroOperacion ? FiltroOperacion(document.getElementById('mes-operacion'), () => cargarMes(false)) : null;
     const cargarMes = refrescar => {
       if (boton) boton.disabled = true;
       const corte = document.getElementById('mes-corte').value;
       const params = new URLSearchParams();
       if (refrescar) params.set('refrescar', '1');
       if (corte) params.set('corte', corte);
+      const op = filtroMes ? filtroMes.valor() : '';
+      if (op) params.set('operacion', op);
       return json('/api/inicio/mes' + (params.toString() ? '?' + params : '')).then(d => {
         MES_COMITE = d.comite_abierto && !d.simulado ? [d.mes + '-01', d.fin] : null;
+        if (filtroMes) filtroMes.pintar(d.catalogo || [], d.operacion || '');
         document.getElementById('mes-cierre').textContent = d.simulado
           ? `Simulado al cierre del ${fechaCorta(d.simulado)}: ${nf(d.dias_mes - d.dias_cerrados)} días hábiles para el cierre`
           : d.comite_abierto
@@ -714,7 +724,7 @@ button.dg-fila:hover { background: var(--surface-2); }
       $d('dg-share').innerHTML = '';
       cargandoHora(); vacio('dg-dia', 'Cargando…');
       $d('dg-ir').href = info.url;
-      if (filtro) filtro.pintar([], '');
+      if (filtro) filtro.pintar([], filtroMes ? filtroMes.valor() : '');
       ponerFechas(PRESETS.mes());
       $d('dg-desde').min = $d('dg-hasta').min = hoy.slice(0, 4) + '-01-01';
       $d('dg-desde').max = $d('dg-hasta').max = hoy;

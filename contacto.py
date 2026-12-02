@@ -1327,27 +1327,33 @@ def proyeccion_cierre(serie_mes: list, dias_cerrados: int, total: int, cierres: 
     return salida
 
 
-def metas_mes_inicio(client, mes: str, hoy: date, refrescar=False) -> dict:
-    """Meta del mes del comité por cuadro del Inicio (Meta_embudo_historica: solo trae
-    el mes abierto; los cerrados quedan sin meta) → {recaudo, acuerdos, contacto, nuevos}."""
+def metas_mes_inicio(client, mes: str, hoy: date, refrescar=False, operacion="") -> dict:
+    """Meta del mes del comité por cuadro del Inicio (el mes abierto de Meta_embudo_historica,
+    los cerrados de su foto mensual) → {recaudo, acuerdos, contacto, nuevos}, de las
+    operaciones de `operacion` (texto de FiltroOperacion; '' = todas)."""
     def leer(tabla):
-        filas = _filas(client, f"""
-SELECT SUM(IFNULL(Meta_diaria, 0)) recaudo, SUM(IFNULL(Cierre_diario, 0)) acuerdos,
+        return _filas(client, f"""
+SELECT UPPER(IFNULL(Operado_Por__c, '')) o, {sql_grupo('Operado_Por__c')} g,
+       SUM(IFNULL(Meta_diaria, 0)) recaudo, SUM(IFNULL(Cierre_diario, 0)) acuerdos,
        SUM(IFNULL(Contacto_unique, 0)) contacto, SUM(IFNULL(Contacto_Nuevo, 0)) nuevos
 FROM {tabla}
-WHERE SUBSTR(CAST(Fecha AS STRING), 1, 7) = '{mes}'""")
-        return {k: v for k, v in ((filas or [{}])[0]).items() if v}
+WHERE SUBSTR(CAST(Fecha AS STRING), 1, 7) = '{mes}'
+GROUP BY o, g""")
 
     def calcular():
         # El mes abierto, de la tabla viva; un mes cerrado, de su foto mensual (como Cumplimiento).
-        metas = leer(f"`{P}.Tablas_Reporteria.Meta_embudo_historica`")
-        if not metas:
+        filas = leer(f"`{P}.Tablas_Reporteria.Meta_embudo_historica`")
+        if not filas:
             try:
-                metas = leer(f"`{P}.Tablas_Mensuales.Meta_embudo_historica_{mes.replace('-', '_')}`")
+                filas = leer(f"`{P}.Tablas_Mensuales.Meta_embudo_historica_{mes.replace('-', '_')}`")
             except NotFound:
-                metas = {}
-        return metas
-    return _guardado(("metas_mes_inicio", mes), TTL_VIVO, calcular, refrescar)
+                filas = []
+        return filas
+    filas = _guardado(("metas_mes_inicio", mes), TTL_VIVO, calcular, refrescar)
+    # Operadores en mayúscula en la meta: se compara también el filtro en mayúscula.
+    filas = filtrar_operacion(filas, (operacion or "").upper())
+    totales = {k: sum(f.get(k) or 0 for f in filas) for k in ("recaudo", "acuerdos", "contacto", "nuevos")}
+    return {k: v for k, v in totales.items() if v}
 
 
 def diario_de_acumulado(acum: list) -> list:
