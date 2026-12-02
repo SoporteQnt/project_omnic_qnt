@@ -1738,6 +1738,37 @@ GROUP BY 1, 2, 3""")
         return dict(zip(meses, ex.map(un_mes, meses)))
 
 
+def acuerdos_cerrados_foto(client, hoy: date, mes_abierto: str) -> dict:
+    """Acuerdos de cada mes cerrado del año desde las fotos diarias del comité
+    (Tablas_Mensuales.resumen_embudo_historico_AAAA_MM: Cierres y Vr_Cierres por día ×
+    operador) → {mes: filas f, g, o, n, valor}. jcdelgadillo 02/12/2026: con el operador
+    del intradía de hoy, los acuerdos de los meses pasados se iban a OTROS (el cliente que
+    acuerda pasa luego a Paz y salvo u otro operador; octubre: OTROS 745 vs 56 en la foto,
+    DIGITAL 182 vs 500), así que el filtro de operación del Inicio no servía para los
+    meses cerrados. La foto guarda el operador de ese día y es la cifra del comité al
+    cierre. mes_abierto (el que el comité aún no cierra) y el mes en curso no van.
+    Un mes sin foto o con error queda fuera (se usa el cálculo en vivo)."""
+    def un_mes(m):
+        def calcular():
+            try:
+                return _filas(client, f"""
+SELECT SUBSTR(CAST(Fecha AS STRING), 1, 10) f, {sql_grupo('operado_por__c')} g, IFNULL(operado_por__c, '') o,
+       SUM(IFNULL(Cierres, 0)) n, ROUND(SUM(IFNULL(Vr_Cierres, 0))) valor
+FROM `{P}.Tablas_Mensuales.resumen_embudo_historico_{m.replace('-', '_')}`
+WHERE SUBSTR(CAST(Fecha AS STRING), 1, 7) = '{m}'
+GROUP BY 1, 2, 3
+HAVING n > 0""")
+            except NotFound:
+                return []
+            except Exception:
+                logging.getLogger(__name__).exception("No se pudo leer la foto de acuerdos de %s", m)
+                return []
+        return _guardado(("acuerdos_foto", m), TTL_CERRADO, calcular)
+    meses = [m for m in meses_del_anio(hoy) if m < mes_de(hoy) and m != mes_abierto]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        return dict(zip(meses, ex.map(un_mes, meses)))
+
+
 def sql_contactos_comite(anio: int) -> str:
     """Contacto único del mes como "Primer contacto en el mes" del comité:
     Contactos_Dias_Habiles_2, sin filtro de prohibidos → m, d, o, g, v, f (fecha del día hábil)."""
@@ -1791,6 +1822,11 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
                 futuros["recaudo_comite"] = ex.submit(recaudo_mes_comite, client, mes_c)
             datos = {k: f.result() for k, f in futuros.items()}
         acuerdos = _por_mes(f for f in datos["acuerdos"] if f["f"] and f["f"][:4] == str(hoy.year) and f["f"] <= hoy.isoformat())
+        # Acuerdos de los meses cerrados desde las fotos del comité, con el operador de ese día
+        # (con el de hoy se iban a OTROS; jcdelgadillo 02/12/2026, acuerdos_cerrados_foto).
+        for m, filas_foto in acuerdos_cerrados_foto(client, hoy, mes_c).items():
+            if filas_foto:
+                acuerdos[m] = filas_foto
         recaudo = _por_mes(datos["recaudo_cerrados"])
         # Los meses cerrados desde su foto mensual, la del comité (jcdelgadillo 02/12/2026).
         # Recaudo_Dias_Habiles_2 no recoge los pagos del último día registrados después
