@@ -517,26 +517,65 @@ GROUP BY 1, 2, 3, 4""",
     }
 
 
-def sql_clientes_recaudo(anio: int) -> str:
-    """Clientes (Contacto__c) detrás del recaudo: mismos filtros con que se arma
-    Recaudo_Dias_Habiles (RegistroPagoProducto, sin los canales de
-    Produccion.Canal_Pagos_Excluir_Tableros, solo productos con Catalogo_Entidad > 0
-    en reporteMes, domingo → lunes) y sin operadores prohibidos; los pagos que
-    RegistroPagoProducto aún no trae, de MySql (sql_registro_pago_producto). Cada
-    cliente cuenta una vez por mes, en la fecha de su primer pago → f, g, o, n.
-    reporteMes es la foto de hoy: el mes en curso cuadra con el recaudo; los
-    cerrados son una reconstrucción."""
+def sql_intradia_operador_pago(client, meses, hoy: date) -> str:
+    """Operador de cada cliente en el intradía de cada mes de `meses` y del mes
+    anterior a cada uno, sin las filas PAZ_SALVO → mes, Contacto__c, op. Para
+    devolverle el operador a un pago cuyo producto hoy está en PAZ_SALVO (ver
+    sql_operador_pago)."""
+    todos = sorted(set(meses) | {mes_anterior(m) for m in meses})
+    partes = []
+    for m in todos:
+        intradia, _ = tablas_del_mes(client, m, hoy)
+        partes.append(f"SELECT '{m}' mes, Contacto__c, ANY_VALUE(Operado_Por__c) op FROM {intradia} "
+                      f"WHERE IFNULL(Operado_Por__c, 'PAZ_SALVO') != 'PAZ_SALVO' GROUP BY 2")
+    return "\nUNION ALL\n".join(partes)
+
+
+def sql_operador_pago(op_hoy: str, contacto: str, fecha: str, intr: str = "intr") -> tuple:
+    """(expresión, joins) del operador de un pago. reporteMes es la foto de HOY: el
+    cliente que terminó de pagar ya está en PAZ_SALVO (prohibido desde 26/11/2026) y
+    sus pagos de meses pasados desaparecían (30/11/2026: oct 410 clientes con recaudo
+    en vez de 1.154; nov 878 parecía +303 %). Si hoy está en PAZ_SALVO, el operador
+    es el del intradía del mes del pago y, si ahí ya era PAZ_SALVO (la foto de
+    octubre se tomó el 05/11), el del mes anterior, como en acuerdos.py.
+    `intr` = CTE con sql_intradia_operador_pago."""
+    joins = f"""
+  LEFT JOIN {intr} op_i1 ON op_i1.Contacto__c = {contacto} AND op_i1.mes = FORMAT_DATE('%Y-%m', {fecha})
+  LEFT JOIN {intr} op_i0 ON op_i0.Contacto__c = {contacto}
+    AND op_i0.mes = FORMAT_DATE('%Y-%m', DATE_SUB(DATE_TRUNC({fecha}, MONTH), INTERVAL 1 MONTH))"""
+    expr = f"IF({op_hoy} = 'PAZ_SALVO', COALESCE(op_i1.op, op_i0.op, {op_hoy}), IFNULL({op_hoy}, 'SIN ASIGNACION'))"
+    return expr, joins
+
+
+def sql_clientes_recaudo(client, desde: date, hasta_excl: date, hoy: date) -> str:
+    """Clientes (Contacto__c) detrás del recaudo con fecha de pago en [desde,
+    hasta_excl): mismos filtros con que se arma Recaudo_Dias_Habiles
+    (RegistroPagoProducto, sin los canales de Produccion.Canal_Pagos_Excluir_Tableros,
+    solo productos con Catalogo_Entidad > 0 en reporteMes, domingo → lunes) y sin
+    operadores prohibidos; los pagos que RegistroPagoProducto aún no trae, de MySql
+    (sql_registro_pago_producto). Cada cliente cuenta una vez por mes, en la fecha de
+    su primer pago → f, g, o, n. El operador, el de reporteMes salvo PAZ_SALVO
+    (sql_operador_pago)."""
+    # Se lee desde el día anterior: el pago de un domingo cuenta el lunes (`desde`).
+    meses = []
+    m = mes_de(desde - timedelta(days=1))
+    while inicio_mes(m) < hasta_excl:
+        meses.append(m)
+        m = mes_de(fin_mes(m) + timedelta(days=1))
+    fecha = "SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE)"
+    op, joins = sql_operador_pago("prod.Operado_Por__c", "a.Contacto__c", fecha)
     return f"""
 WITH prod AS (
   SELECT Oportunidad_Producto__c, ANY_VALUE(Operado_Por__c) Operado_Por__c
   FROM `{P}.Tablas_Reporteria.reporteMes` WHERE Catalogo_Entidad > 0 GROUP BY 1),
+intr AS ({sql_intradia_operador_pago(client, meses, hoy)}),
 pagos AS (
-  SELECT a.Contacto__c, IFNULL(prod.Operado_Por__c, 'SIN ASIGNACION') Operado_Por__c,
-         SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE) fecha
-  FROM ({sql_registro_pago_producto(f'{anio}-01-01')}) a
-  JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c
+  SELECT a.Contacto__c, {op} Operado_Por__c, {fecha} fecha
+  FROM ({sql_registro_pago_producto((desde - timedelta(days=1)).isoformat())}) a
+  JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c{joins}
   WHERE (LOWER(a.Canal__c) NOT IN (SELECT LOWER(Canal_Pago) FROM `{P}.Produccion.Canal_Pagos_Excluir_Tableros`)
-         OR a.Canal__c IS NULL)),
+         OR a.Canal__c IS NULL)
+    AND a.Fecha_Pago__c < '{hasta_excl.isoformat()}'),
 habil AS (
   SELECT Contacto__c, Operado_Por__c,
          IF(EXTRACT(DAYOFWEEK FROM fecha) = 1, DATE_ADD(fecha, INTERVAL 1 DAY), fecha) fecha
@@ -545,18 +584,29 @@ primero AS (
   SELECT ARRAY_AGG(STRUCT(fecha, Operado_Por__c) ORDER BY fecha LIMIT 1)[OFFSET(0)] p
   FROM habil GROUP BY Contacto__c, FORMAT_DATE('%Y-%m', fecha))
 SELECT CAST(p.fecha AS STRING) f, {sql_grupo('p.Operado_Por__c')} g, p.Operado_Por__c o, COUNT(*) n
-FROM primero GROUP BY 1, 2, 3
+FROM primero WHERE p.fecha >= '{desde.isoformat()}' AND p.fecha < '{hasta_excl.isoformat()}' GROUP BY 1, 2, 3
 """
 
 
 def clientes_recaudo_anio(client, hoy: date, refrescar=False) -> dict:
-    """{mes: filas (f, g, o, n)} de clientes con recaudo del año."""
-    def calcular():
-        por_mes = {}
-        for f in _filas(client, sql_clientes_recaudo(hoy.year)):
-            por_mes.setdefault(f["f"][:7], []).append(f)
-        return por_mes
-    return _guardado(("clientes_recaudo", hoy), TTL_INICIO, calcular, refrescar, VENCIDO_INICIO)
+    """{mes: filas (f, g, o, n)} de clientes con recaudo del año. Los meses
+    cerrados (~0,6 GB, leen los intradías del año) se guardan 6 h; el mes en curso, 3 min."""
+    ini_anio, ini_mes = date(hoy.year, 1, 1), inicio_mes(mes_de(hoy))
+
+    def por_mes(desde, hasta_excl):
+        salida = {}
+        for f in _filas(client, sql_clientes_recaudo(client, desde, hasta_excl, hoy)):
+            salida.setdefault(f["f"][:7], []).append(f)
+        return salida
+    cerrados = (_guardado(("clientes_recaudo_cerrados", mes_de(hoy)), TTL_CERRADO,
+                          lambda: por_mes(ini_anio, ini_mes), refrescar)
+                if ini_mes > ini_anio else {})
+    en_curso = _guardado(("clientes_recaudo", hoy), TTL_INICIO,
+                         lambda: por_mes(ini_mes, hoy + timedelta(days=2)), refrescar, VENCIDO_INICIO)
+    salida = {m: list(f) for m, f in cerrados.items()}
+    for m, filas in en_curso.items():
+        salida.setdefault(m, []).extend(filas)
+    return salida
 
 
 def sql_kpis_por_fecha(desde: date, hasta_excl: date) -> dict:
@@ -1292,6 +1342,70 @@ def nuevos_comparados(por_mes: dict, mes: str, hoy: date, habiles_de=dias_habile
             "fecha": hab[ultimo - 1].isoformat() if 1 <= ultimo <= len(hab) else None}
 
 
+def proyeccion_cierre(serie_mes: list, dias_cerrados: int, total: int, cierres: dict, mes: str,
+                      meta=None, curva=None) -> dict:
+    """Cómo cerraría el mes por los días hábiles que quedan, todos con el mismo peso
+    (sábado = martes, decidido con jcdelgadillo 02/12/2026). curva = proyección de
+    serie_grafica (cómo se llenaron los meses cerrados con los mismos días por
+    delante): se usa si existe, porque el recaudo se carga al final (31/10: 24 % del
+    mes) y la línea recta (lo que va ÷ días cerrados × días del mes) erraba −30 a −70 %.
+    Se compara con el cierre real del mes anterior y del mejor mes del año, y con la
+    meta del comité (lo que hay que traer por día en los días que quedan).
+    serie_mes: acumulado por día hábil del mes; cierres: {mes: total del mes}."""
+    d = min(dias_cerrados, len(serie_mes))
+    lleva = serie_mes[d - 1] if d >= 1 else 0
+    quedan = max(0, total - d)
+    ritmo = lleva / d if d >= 1 else None
+    recta = round(ritmo * total) if ritmo is not None else None
+    proy = curva if (curva is not None and d >= 1) else recta
+    if quedan == 0:
+        proy = serie_mes[-1] if serie_mes else lleva
+    ant = mes_anterior(mes)
+    v_ant = cierres.get(ant)
+    otros = {m: v for m, v in cierres.items() if m < mes and m[:4] == mes[:4] and v}
+    m_mejor = max(otros, key=otros.get) if otros else None
+    salida = {
+        "dias_cerrados": d, "total": total, "quedan": quedan, "lleva": lleva, "ritmo": ritmo, "proyeccion": proy,
+        "recta": recta, "esperado_dia": (proy - lleva) / quedan if (quedan and proy is not None) else None,
+        "anterior": {"mes": ant, "valor": v_ant, "var": variacion(proy, v_ant)},
+        "mejor": m_mejor and {"mes": m_mejor, "valor": otros[m_mejor], "var": variacion(proy, otros[m_mejor])},
+    }
+    if meta:
+        salida["meta"] = {"valor": meta, "pct": proy / meta if proy is not None else None,
+                          "falta": max(0, meta - lleva),
+                          "necesario_dia": max(0, meta - lleva) / quedan if quedan else None}
+    return salida
+
+
+def metas_mes_inicio(client, mes: str, hoy: date, refrescar=False, operacion="") -> dict:
+    """Meta del mes del comité por cuadro del Inicio (el mes abierto de Meta_embudo_historica,
+    los cerrados de su foto mensual) → {recaudo, acuerdos, contacto, nuevos}, de las
+    operaciones de `operacion` (texto de FiltroOperacion; '' = todas)."""
+    def leer(tabla):
+        return _filas(client, f"""
+SELECT UPPER(IFNULL(Operado_Por__c, '')) o, {sql_grupo('Operado_Por__c')} g,
+       SUM(IFNULL(Meta_diaria, 0)) recaudo, SUM(IFNULL(Cierre_diario, 0)) acuerdos,
+       SUM(IFNULL(Contacto_unique, 0)) contacto, SUM(IFNULL(Contacto_Nuevo, 0)) nuevos
+FROM {tabla}
+WHERE SUBSTR(CAST(Fecha AS STRING), 1, 7) = '{mes}'
+GROUP BY o, g""")
+
+    def calcular():
+        # El mes abierto, de la tabla viva; un mes cerrado, de su foto mensual (como Cumplimiento).
+        filas = leer(f"`{P}.Tablas_Reporteria.Meta_embudo_historica`")
+        if not filas:
+            try:
+                filas = leer(f"`{P}.Tablas_Mensuales.Meta_embudo_historica_{mes.replace('-', '_')}`")
+            except NotFound:
+                filas = []
+        return filas
+    filas = _guardado(("metas_mes_inicio", mes), TTL_VIVO, calcular, refrescar)
+    # Operadores en mayúscula en la meta: se compara también el filtro en mayúscula.
+    filas = filtrar_operacion(filas, (operacion or "").upper())
+    totales = {k: sum(f.get(k) or 0 for f in filas) for k in ("recaudo", "acuerdos", "contacto", "nuevos")}
+    return {k: v for k, v in totales.items() if v}
+
+
 def diario_de_acumulado(acum: list) -> list:
     """Valor de cada día a partir de la serie acumulada (para la minigráfica)."""
     return [v - (acum[i - 1] if i else 0) for i, v in enumerate(acum)]
@@ -1313,6 +1427,30 @@ def _sql_con_meta(col: str) -> str:
     return f"UPPER({col}) IN (SELECT DISTINCT UPPER(Operado_Por__c) FROM `{P}.Tablas_Reporteria.Meta_embudo_historica`)"
 
 
+def sql_operadores_meta_mes() -> str:
+    """Operadores con meta en cada mes → m (AAAA-MM), u (operador en mayúsculas).
+    Meta_embudo_historica solo trae el mes abierto: los meses cerrados salen de su foto
+    mensual Tablas_Mensuales.Meta_embudo_historica_AAAA_MM (desde 01/2026; ~0 GB).
+    Con la lista de hoy, octubre perdía VICBRA, SATELITE_1, HELLO_BPO y ALVIA_TECH, que
+    sí tenían meta en octubre ($81 M de recaudo; jcdelgadillo 02/12/2026)."""
+    # Desde 01/2026: las fotos de 2025 guardan Fecha con otro tipo y el comodín falla
+    # («Cannot read field of type STRING as DATETIME»).
+    desde = "26_01"
+    return f"""
+SELECT DISTINCT SUBSTR(CAST(Fecha AS STRING), 1, 7) m, UPPER(Operado_Por__c) u
+FROM `{P}.Tablas_Mensuales.Meta_embudo_historica_20*`
+WHERE _TABLE_SUFFIX >= '{desde}' AND LENGTH(_TABLE_SUFFIX) = 5
+UNION DISTINCT
+SELECT DISTINCT SUBSTR(CAST(Fecha AS STRING), 1, 7) m, UPPER(Operado_Por__c) u
+FROM `{P}.Tablas_Reporteria.Meta_embudo_historica`"""
+
+
+def _sql_con_meta_mes(col_fecha: str, col_op: str) -> str:
+    """El operador tenía meta en el mes de col_fecha (texto o fecha AAAA-MM-DD)."""
+    return (f"(SUBSTR(CAST({col_fecha} AS STRING), 1, 7), UPPER({col_op})) IN "
+            f"(SELECT AS STRUCT m, u FROM ({sql_operadores_meta_mes()}))")
+
+
 # _Total solo trae un operador desde el día en que tiene meta (p. ej. ALVIA_TECH,
 # MORACERO_CD3 y VENTA FREE entraron el 05/10/2026: sus acuerdos del 1 al 3 de octubre
 # no suman en el comité). Desde que existe la tabla se cuenta igual, día × operador;
@@ -1322,7 +1460,7 @@ def _sql_con_meta(col: str) -> str:
 # solo con noviembre y los acuerdos de agosto a octubre quedaron en 0 en el Inicio.
 def _sql_con_meta_dia(col_fecha: str, col_op: str) -> str:
     tot = f"`{P}.Tablas_Reporteria.resumen_embudo_historico_Total`"
-    return f"""(({col_fecha} < (SELECT CAST(MIN(Fecha) AS STRING) FROM {tot}) AND {_sql_con_meta(col_op)})
+    return f"""(({col_fecha} < (SELECT CAST(MIN(Fecha) AS STRING) FROM {tot}) AND {_sql_con_meta_mes(col_fecha, col_op)})
       OR ({col_fecha} <= (SELECT CAST(MAX(Fecha) AS STRING) FROM {tot})
           AND ({col_fecha}, UPPER({col_op})) IN (SELECT AS STRUCT CAST(Fecha AS STRING), UPPER(operado_por__c) FROM {tot}))
       OR ({col_fecha} > (SELECT CAST(MAX(Fecha) AS STRING) FROM {tot})
@@ -1600,7 +1738,7 @@ def sql_filas_recaudo_reporte(mes: str) -> str:
   LEFT JOIN (SELECT CONTACTO, CAST(Fecha_Recaudo AS STRING) Fecha_Recaudo, CAST(MAX(Fecha_Aplicacion) AS STRING) Fecha_Aplicacion
              FROM `{P}.ML_conjunto_datos.Aplicaciones` GROUP BY 1, 2) a
     ON a.CONTACTO = p.Contacto__c AND a.Fecha_Recaudo = p.Fecha
-  WHERE {_sql_con_meta('p.Operado_Por__c')}"""
+  WHERE {_sql_con_meta_mes('p.Fecha', 'p.Operado_Por__c')}"""
 
 
 def sql_recaudo_reporte_comite(mes: str) -> str:
@@ -1619,6 +1757,66 @@ def recaudo_mes_comite(client, mes: str) -> list:
     except NotFound:
         logging.getLogger(__name__).warning("No existe %s: recaudo de %s desde _Total", tabla_reporte_mes(mes), mes)
         return _filas(client, sql_recaudo_total_comite(mes))
+
+
+def recaudo_cerrados_foto(client, hoy: date) -> dict:
+    """Recaudo de cada mes cerrado del año desde su foto mensual (recaudo_mes_comite,
+    ~1 s por mes) → {mes: filas f, g, o, n}. Cada mes en caché 6 h (it@ sigue
+    actualizando la foto con los pagos que se registran tarde). Un mes sin foto o
+    con error queda fuera (se usa Recaudo_Dias_Habiles_2)."""
+    def un_mes(m):
+        def calcular():
+            try:
+                filas = [f for f in recaudo_mes_comite(client, m) if f.get("f") and f["f"][:7] == m]
+                if any(f["n"] for f in filas):
+                    return filas
+                # La foto del reporte no trae los pagos del mes (reporte_2026_09 tiene los de
+                # octubre): las fotos diarias del comité de ese mes (30/09: $619 M, el último
+                # día sigue sumando hasta que llegan las metas del mes siguiente).
+                return _filas(client, f"""
+SELECT SUBSTR(CAST(Fecha AS STRING), 1, 10) f, {sql_grupo('operado_por__c')} g, IFNULL(operado_por__c, '') o,
+       ROUND(SUM(Recaudo)) n
+FROM `{P}.Tablas_Mensuales.resumen_embudo_historico_{m.replace('-', '_')}`
+WHERE SUBSTR(CAST(Fecha AS STRING), 1, 7) = '{m}' AND Recaudo IS NOT NULL
+GROUP BY 1, 2, 3""")
+            except Exception:
+                logging.getLogger(__name__).exception("No se pudo leer la foto de recaudo de %s", m)
+                return []
+        return _guardado(("recaudo_foto", m), TTL_CERRADO, calcular)
+    meses = [m for m in meses_del_anio(hoy) if m < mes_de(hoy)]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        return dict(zip(meses, ex.map(un_mes, meses)))
+
+
+def acuerdos_cerrados_foto(client, hoy: date, mes_abierto: str) -> dict:
+    """Acuerdos de cada mes cerrado del año desde las fotos diarias del comité
+    (Tablas_Mensuales.resumen_embudo_historico_AAAA_MM: Cierres y Vr_Cierres por día ×
+    operador) → {mes: filas f, g, o, n, valor}. jcdelgadillo 02/12/2026: con el operador
+    del intradía de hoy, los acuerdos de los meses pasados se iban a OTROS (el cliente que
+    acuerda pasa luego a Paz y salvo u otro operador; octubre: OTROS 745 vs 56 en la foto,
+    DIGITAL 182 vs 500), así que el filtro de operación del Inicio no servía para los
+    meses cerrados. La foto guarda el operador de ese día y es la cifra del comité al
+    cierre. mes_abierto (el que el comité aún no cierra) y el mes en curso no van.
+    Un mes sin foto o con error queda fuera (se usa el cálculo en vivo)."""
+    def un_mes(m):
+        def calcular():
+            try:
+                return _filas(client, f"""
+SELECT SUBSTR(CAST(Fecha AS STRING), 1, 10) f, {sql_grupo('operado_por__c')} g, IFNULL(operado_por__c, '') o,
+       SUM(IFNULL(Cierres, 0)) n, ROUND(SUM(IFNULL(Vr_Cierres, 0))) valor
+FROM `{P}.Tablas_Mensuales.resumen_embudo_historico_{m.replace('-', '_')}`
+WHERE SUBSTR(CAST(Fecha AS STRING), 1, 7) = '{m}'
+GROUP BY 1, 2, 3
+HAVING n > 0""")
+            except NotFound:
+                return []
+            except Exception:
+                logging.getLogger(__name__).exception("No se pudo leer la foto de acuerdos de %s", m)
+                return []
+        return _guardado(("acuerdos_foto", m), TTL_CERRADO, calcular)
+    meses = [m for m in meses_del_anio(hoy) if m < mes_de(hoy) and m != mes_abierto]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        return dict(zip(meses, ex.map(un_mes, meses)))
 
 
 def sql_contactos_comite(anio: int) -> str:
@@ -1674,7 +1872,18 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
                 futuros["recaudo_comite"] = ex.submit(recaudo_mes_comite, client, mes_c)
             datos = {k: f.result() for k, f in futuros.items()}
         acuerdos = _por_mes(f for f in datos["acuerdos"] if f["f"] and f["f"][:4] == str(hoy.year) and f["f"] <= hoy.isoformat())
+        # Acuerdos de los meses cerrados desde las fotos del comité, con el operador de ese día
+        # (con el de hoy se iban a OTROS; jcdelgadillo 02/12/2026, acuerdos_cerrados_foto).
+        for m, filas_foto in acuerdos_cerrados_foto(client, hoy, mes_c).items():
+            if filas_foto:
+                acuerdos[m] = filas_foto
         recaudo = _por_mes(datos["recaudo_cerrados"])
+        # Los meses cerrados desde su foto mensual, la del comité (jcdelgadillo 02/12/2026).
+        # Recaudo_Dias_Habiles_2 no recoge los pagos del último día registrados después
+        # (31/10/2026: $56 M vs $380 M en la foto; octubre $1.271 M vs la foto).
+        for m, filas_foto in recaudo_cerrados_foto(client, hoy).items():
+            if filas_foto:
+                recaudo[m] = filas_foto
         recaudo[mes] = [f for f in datos["recaudo_mes"] if f["f"] and f["f"][:7] == mes and f["f"] <= hoy.isoformat()]
         # Mes que el comité aún tiene abierto (sin metas del nuevo): su recaudo, el del Looker que corre.
         if mes_c != mes:

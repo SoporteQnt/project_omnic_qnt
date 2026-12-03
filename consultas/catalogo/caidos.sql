@@ -58,7 +58,7 @@ caida AS (
   WHERE cum.f_k <= @hasta AND IFNULL(pt.pagado, 0) < cum.esperado - 1000
   GROUP BY 1
 )
-SELECT a.Contacto__c, a.acuerdo AS Acuerdo, a.estado AS Estado_acuerdo, a.f_firma AS Fecha_firma,
+SELECT a.Contacto__c, a.acuerdo AS Acuerdo, a.estado AS Estado_acuerdo, a.f_firma AS Fecha_firma, a.v_total AS Valor_acuerdo,
   ca.f_caida AS Fecha_caida, IF(ca.k_caida = 0, 'Cuota inicial', 'Cuota mensual') AS Cuota_incumplida,
   ca.esperado AS Debia_llevar_pagado, IFNULL(pt.pagado, 0) AS Pagado_desde_firma,
   ca.esperado - IFNULL(pt.pagado, 0) AS Falta_por_pagar, pt.f_ult_pago AS Fecha_ultimo_pago

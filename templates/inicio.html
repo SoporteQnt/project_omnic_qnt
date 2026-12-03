@@ -77,6 +77,20 @@
 .ini-comp .ficha.mal { color: var(--danger-fg); }
 .ini-comp .pct { font-size: var(--fs-xl); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; line-height: 1.15; }
 .ini-comp .contra { font-size: var(--fs-xs); color: var(--text-2); }
+/* Cierre proyectado: cómo cerraría el mes por los días que quedan. */
+.ini-cierre { display: grid; gap: 2px; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--surface-2); }
+.ini-cierre .t { font-size: var(--fs-xs); color: var(--text-2); }
+.ini-cierre .v { font-size: var(--fs-xl); font-weight: var(--fw-black); font-variant-numeric: tabular-nums; color: var(--k); line-height: 1.15; }
+.ini-cierre .s { font-size: var(--fs-xs); color: var(--text-3); }
+.ini-meta { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.45; }
+.ini-meta b { color: var(--text); font-variant-numeric: tabular-nums; }
+.ini-meta .bien { color: var(--success-fg); font-weight: var(--fw-bold); } .ini-meta .mal { color: var(--danger-fg); font-weight: var(--fw-bold); }
+.ini-real { font-size: var(--fs-xs); color: var(--text-2); border-top: 1px dashed var(--border); padding-top: var(--sp-2); }
+.ini-op { display: inline-block; min-width: 170px; vertical-align: middle; }
+.ini-op .fo-btn { padding: 2px 8px; font-size: .8rem; }
+.ini-sim { font-size: var(--fs-xs); color: var(--text-3); margin-right: var(--sp-3); display: inline-flex; align-items: center; gap: 6px; }
+.ini-sim input { font-size: var(--fs-xs); padding: 1px 4px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text); }
+.ini-barra.proy .riel i { background: repeating-linear-gradient(45deg, var(--k) 0 5px, transparent 5px 8px); border: 1px solid var(--k); }
 /* Barras: el mes contra el anterior y el mejor, al mismo punto. */
 .ini-barras { display: grid; gap: 6px; }
 .ini-barra { display: grid; grid-template-columns: 34px 1fr auto; gap: var(--sp-2); align-items: center; font-size: var(--fs-xs); color: var(--text-2); }
@@ -226,7 +240,11 @@ button.dg-fila:hover { background: var(--surface-2); }
   <div class="card">
     <div class="card-header"><div class="ini-mes-head"><h3><i class="fas fa-chart-column"></i> El mes</h3>
       <span class="chip-cierre" id="mes-cierre"></span></div>
-      <span class="actualizado"><span id="mes-estado">cargando…</span>
+      <span class="actualizado"><span class="ini-sim" title="Ver solo las operaciones u operadores elegidos (cuadros, cierre proyectado y meta)">Operación
+          <span id="mes-operacion" class="ini-op"></span></span>
+        <label class="ini-sim" title="Ver el Inicio como se veía al cierre de ese día y compararlo con cómo cerró el mes">Ver como el día
+          <input type="date" id="mes-corte"></label>
+        <span id="mes-estado">cargando…</span>
         <button type="button" class="btn btn-sm btn-outline-secondary ms-2" id="mes-refrescar" title="Volver a leer BigQuery ahora"><i class="fas fa-rotate"></i> Actualizar</button></span></div>
     <div class="ini-mes" id="mes-cuadros"><p class="ini-mes-msg omnic-cargando">Consultando BigQuery…</p></div>
     <div class="ini-mes-largos" id="mes-largos"></div>
@@ -439,14 +457,6 @@ button.dg-fila:hover { background: var(--surface-2); }
       const cls = Math.abs(c.var) < 0.0005 ? '' : (c.var > 0 ? 'bien' : 'mal');
       return `<div class="ficha ${cls}"><div class="pct">${c.var > 0 ? '▲' : c.var < 0 ? '▼' : ''} ${nf(Math.abs(c.var) * 100, 1)} %</div><div class="contra">${txt}</div></div>`;
     };
-    // Barras del mes, el anterior y el mejor, al mismo punto.
-    const barras = (k, mes, fmt) => {
-      const filas = [[mesCorto(mes), k.actual, 'actual'], [mesCorto(k.anterior && k.anterior.mes), k.anterior && k.anterior.valor, ''],
-                     [k.mejor ? mesCorto(k.mejor.mes) : '', k.mejor && k.mejor.valor, '']].filter(f => f[1] != null);
-      const max = Math.max(...filas.map(f => f[1]), 1);
-      return `<div class="ini-barras">${filas.map(([m, v, cls]) => `<div class="ini-barra ${cls}"><span>${m}</span>
-        <span class="riel"><i style="width:${Math.max(2, v / max * 100).toFixed(1)}%"></i></span><b>${fmt(v)}</b></div>`).join('')}</div>`;
-    };
     // Minigráfica de lo que trajo cada día del mes, con el último día marcado.
     const spark = (vals, fecha, fmt) => {
       const xs = (vals || []).map((v, i) => [i, v]).filter(([, v]) => v != null && isFinite(v));
@@ -462,18 +472,50 @@ button.dg-fila:hover { background: var(--surface-2); }
     };
     // Cada cuadro abre su desglose (por hora, por día y por operación); el enlace a su
     // pantalla de detalle queda al pie de la ventana.
+    // Barras del cierre proyectado contra el cierre real del anterior y del mejor mes.
+    const barrasCierre = (c, mes, fmt) => {
+      const filas = [[mesCorto(mes), c.proyeccion, 'actual proy'], [mesCorto(c.anterior && c.anterior.mes), c.anterior && c.anterior.valor, ''],
+                     [c.mejor ? mesCorto(c.mejor.mes) : '', c.mejor && c.mejor.valor, '']].filter(f => f[1] != null);
+      const max = Math.max(...filas.map(f => f[1]), 1);
+      return `<div class="ini-barras">${filas.map(([m, v, cls]) => `<div class="ini-barra ${cls}"><span>${m}</span>
+        <span class="riel"><i style="width:${Math.max(2, v / max * 100).toFixed(1)}%"></i></span><b>${fmt(v)}</b></div>`).join('')}</div>`;
+    };
+    const bloqueCierre = (c, fmt) => {
+      if (!c || c.proyeccion == null) return `<div class="ini-cierre"><span class="t">Cierre proyectado</span><span class="v">–</span>
+        <span class="s">aún no hay un día hábil cerrado este mes</span></div>`;
+      // Mes ya cerrado (p. ej. el comité sigue en el mes anterior): el número grande ya es
+      // el cierre; no se repite en el cuadro gris, solo la meta.
+      const cerro = c.quedan === 0;
+      let html = cerro ? '' : `<div class="ini-cierre"><span class="t">Cierre proyectado</span><span class="v">${fmt(c.proyeccion)}</span>
+        <span class="s">lleva ${fmt(c.lleva)} en ${nf(c.dias_cerrados)} de ${nf(c.total)} días hábiles; en los ${nf(c.quedan)} que quedan se esperan ${fmt(c.esperado_dia)} por día, como se llenaron los meses anteriores</span></div>`;
+      if (c.meta) {
+        const m = c.meta, cls = m.pct >= 1 ? 'bien' : 'mal';
+        html += `<div class="ini-meta">Meta del mes <b>${fmt(m.valor)}</b> · ${cerro ? 'cerró en el' : 'el cierre proyectado es el'} <span class="${cls}">${nf(m.pct * 100, 0)} %</span> de la meta`
+          + (cerro ? '' : m.falta > 0
+              ? `<br>Faltan <b>${fmt(m.falta)}</b>: hay que traer <b>${fmt(m.necesario_dia)}</b> por día en los ${nf(c.quedan)} días que quedan`
+                + ` (se esperan <span class="${m.necesario_dia <= c.esperado_dia ? 'bien' : 'mal'}">${fmt(c.esperado_dia)}</span>)`
+              : '<br><span class="bien">La meta del mes ya está cumplida</span>') + '</div>';
+      }
+      if (c.real != null) {
+        const err = c.proyeccion / c.real - 1;
+        html += `<div class="ini-real">Cerró en realidad en <b>${fmt(c.real)}</b> · la proyección de ese día ${err >= 0 ? 'sobraba' : 'faltaba'} ${nf(Math.abs(err) * 100, 1)} %</div>`;
+      }
+      return html;
+    };
     const cuadro = (kpi, k, titulo, url, fmt, mes, familia, nota, largo) => {
       if (!k) return '';
       INFO[kpi] = { titulo, url, fmt, familia, nota };
-      const ant = k.anterior || {}, mej = k.mejor;
+      const c = k.cierre || {}, ant = c.anterior || {}, mej = c.mejor, cerro = c.quedan === 0;
+      const corte = !k.fecha ? '' : cerro ? `cerró el ${fechaCorta(k.fecha)} · ${nf(c.total)} días hábiles` : 'lo que va hasta el ' + fechaCorta(k.fecha);
       return `<div class="ini-kpi k-${familia}${largo ? ' largo' : ''}" role="button" tabindex="0" data-kpi="${kpi}"
           title="${esc((nota ? nota + ' ' : '') + 'Clic para ver el desglose.')}">
         <div class="bloque">
-          <div class="cab"><span class="lbl">${titulo}</span><span class="corte">${k.fecha ? 'hasta el ' + fechaCorta(k.fecha) : ''}</span></div>
+          <div class="cab"><span class="lbl">${titulo}</span><span class="corte">${corte}</span></div>
           <div class="val">${fmt(k.actual)}</div>
-          <div class="ini-comp">${ficha(ant, 'vs ' + mesCorto(ant.mes))}${ficha(mej, mej ? 'vs mejor mes · ' + mesCorto(mej.mes) : 'sin mejor mes')}</div>
+          ${bloqueCierre(k.cierre, fmt)}
+          <div class="ini-comp">${ficha(ant, (cerro ? 'vs cierre de ' : 'cierre proyectado vs cierre de ') + mesCorto(ant.mes))}${ficha(mej, mej ? 'vs mejor cierre del año · ' + mesCorto(mej.mes) : 'sin mejor mes')}</div>
         </div>
-        <div class="bloque der">${barras(k, mes, fmt)}${spark(k.diario, k.fecha, fmt)}<span class="abrir">Ver desglose →</span></div></div>`;
+        <div class="bloque der">${barrasCierre(c, mes, fmt)}${spark(k.diario, k.fecha, fmt)}<span class="abrir">Ver desglose →</span></div></div>`;
     };
     const familia = (clase, titulo) => `<div class="ini-familia k-${clase}">${titulo}</div>`;
     // Hora de lo último que trae cada fuente: "26 oct 2:30 p. m." (hoy solo la hora).
@@ -484,16 +526,28 @@ button.dg-fila:hover { background: var(--surface-2); }
       return f === hoy ? hora : `${fechaCorta(f)} ${hora}`;
     };
     const boton = document.getElementById('mes-refrescar');
+    // Filtro de operación de "El mes" (jcdelgadillo 02/12/2026): filtra cuadros, cierre y meta;
+    // el desglose abre con la misma operación.
+    const filtroMes = window.FiltroOperacion ? FiltroOperacion(document.getElementById('mes-operacion'), () => cargarMes(false)) : null;
     const cargarMes = refrescar => {
       if (boton) boton.disabled = true;
-      return json('/api/inicio/mes' + (refrescar ? '?refrescar=1' : '')).then(d => {
-        MES_COMITE = d.comite_abierto ? [d.mes + '-01', d.fin] : null;
-        document.getElementById('mes-cierre').textContent = d.comite_abierto
+      const corte = document.getElementById('mes-corte').value;
+      const params = new URLSearchParams();
+      if (refrescar) params.set('refrescar', '1');
+      if (corte) params.set('corte', corte);
+      const op = filtroMes ? filtroMes.valor() : '';
+      if (op) params.set('operacion', op);
+      return json('/api/inicio/mes' + (params.toString() ? '?' + params : '')).then(d => {
+        MES_COMITE = d.comite_abierto && !d.simulado ? [d.mes + '-01', d.fin] : null;
+        if (filtroMes) filtroMes.pintar(d.catalogo || [], d.operacion || '');
+        document.getElementById('mes-cierre').textContent = d.simulado
+          ? `Simulado al cierre del ${fechaCorta(d.simulado)}: ${nf(d.dias_mes - d.dias_cerrados)} días hábiles para el cierre`
+          : d.comite_abierto
           ? `${mesLargo(d.mes)} sigue abierto en el comité (el mes nuevo aún no tiene metas)`
           : `${nf(d.restantes)} ${d.restantes === 1 ? 'día hábil' : 'días hábiles'} para el cierre`;
         setTimeout(precalentar, 0);
         const c = d.corte || {};
-        document.getElementById('mes-estado').textContent = `comparado al mismo punto del mes · acuerdos al ${horaFuente(c.acuerdos)}`
+        document.getElementById('mes-estado').textContent = `cierre proyectado por los días hábiles que quedan (todos pesan igual) · acuerdos al ${horaFuente(c.acuerdos)}`
           + ` · recaudo al ${horaFuente(c.recaudo)} · consultado ${horaFuente(c.consulta)}`;
         cuadros.innerHTML = familia('venta', 'Ventas · acuerdos') + cuadro('acuerdos', d.acuerdos, 'Acuerdos', '/contacto/graficas', nf, d.mes, 'venta',
                    'Acuerdos del día como el comité (Reporte Gerencial): vigentes, pendientes de aprobación, generados o pagados pte PYS, sin tarjeta de crédito.')
@@ -513,6 +567,7 @@ button.dg-fila:hover { background: var(--surface-2); }
     };
     cargarMes(false);
     if (boton) boton.addEventListener('click', () => cargarMes(true));
+    document.getElementById('mes-corte').addEventListener('change', () => cargarMes(false));
     // Con la página abierta se vuelve a pedir cada 5 minutos (el servidor guarda 3).
     setInterval(() => { if (!document.hidden) cargarMes(false); }, 5 * 60 * 1000);
 
@@ -669,7 +724,7 @@ button.dg-fila:hover { background: var(--surface-2); }
       $d('dg-share').innerHTML = '';
       cargandoHora(); vacio('dg-dia', 'Cargando…');
       $d('dg-ir').href = info.url;
-      if (filtro) filtro.pintar([], '');
+      if (filtro) filtro.pintar([], filtroMes ? filtroMes.valor() : '');
       ponerFechas(PRESETS.mes());
       $d('dg-desde').min = $d('dg-hasta').min = hoy.slice(0, 4) + '-01-01';
       $d('dg-desde').max = $d('dg-hasta').max = hoy;

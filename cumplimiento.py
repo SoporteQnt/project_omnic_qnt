@@ -87,6 +87,36 @@ WHERE SUBSTR(Fecha, 1, 7) = '{mes}'
 GROUP BY 1, 2, 3"""
 
 
+def foto_mensual(nombre: str, mes: str) -> str:
+    """Foto mensual de una tabla del comité: Tablas_Mensuales.<nombre>_AAAA_MM (it@ la
+    toma al cerrar el mes; trae días de meses anteriores, hay que filtrar por el mes)."""
+    return f"`{P}.Tablas_Mensuales.{nombre}_{mes.replace('-', '_')}`"
+
+
+def sql_dias_cerrado(mes: str) -> str:
+    """Un mes cerrado (jcdelgadillo 02/12/2026): metas, TRX y categoría de su
+    foto mensual de resumen_embudo_historico (la tabla viva quedó solo con el mes abierto
+    desde que it@ la rehízo el 09/11/2026: agosto a octubre salían vacíos) y el recaudo de
+    la foto mensual del reporte, como el Inicio (las fotos diarias se congelan a las
+    22 h y no traen los pagos registrados tarde)."""
+    from contacto import sql_filas_recaudo_reporte
+    return f"""
+WITH t AS (
+  SELECT SUBSTR(CAST(Fecha AS STRING), 1, 10) f, UPPER(operado_por__c) u, ANY_VALUE(operado_por__c) o,
+         MAX(IFNULL(Categoria_Operador, '')) cat,
+         SUM(IFNULL(Meta_Recaudo, 0)) meta, SUM(IFNULL(Meta_Trx, 0)) meta_trx, SUM(IFNULL(TRX, 0)) trx,
+         MAX(Meta_Ticket) meta_ticket, SUM(IFNULL(Recaudo, 0)) rec_foto
+  FROM {foto_mensual('resumen_embudo_historico', mes)}
+  WHERE SUBSTR(CAST(Fecha AS STRING), 1, 7) = '{mes}' GROUP BY 1, 2),
+r AS (SELECT f, UPPER(o) u, ANY_VALUE(o) o, SUM(n) rec FROM ({sql_filas_recaudo_reporte(mes)}) GROUP BY 1, 2),
+c AS (SELECT u, MAX(cat) cat FROM t GROUP BY 1)
+SELECT COALESCE(t.f, r.f) f, COALESCE(t.cat, c.cat, '') cat, COALESCE(t.o, r.o) o,
+       IFNULL(t.meta, 0) meta, IFNULL(r.rec, 0) rec, IFNULL(t.meta_trx, 0) meta_trx, IFNULL(t.trx, 0) trx, t.meta_ticket,
+       IFNULL(t.rec_foto, 0) rec_foto
+FROM t FULL JOIN r ON t.f = r.f AND t.u = r.u
+LEFT JOIN c ON c.u = COALESCE(t.u, r.u)"""
+
+
 def sql_dias_reporte(mes: str) -> str:
     """Como sql_dias del mes en curso, pero con el recaudo de la foto mensual
     (contacto.sql_filas_recaudo_reporte): para el mes que el comité sigue teniendo
@@ -108,12 +138,13 @@ FROM t FULL JOIN r ON t.f = r.f AND t.u = r.u
 LEFT JOIN c ON c.u = COALESCE(t.u, r.u)"""
 
 
-def sql_metas_mes(mes: str) -> str:
-    """Meta diaria de todo el mes (también los días que faltan) por operador."""
+def sql_metas_mes(mes: str, cerrado=False) -> str:
+    """Meta diaria de todo el mes (también los días que faltan) por operador. Un mes
+    cerrado, de su foto mensual (Meta_embudo_historica solo trae el mes abierto)."""
     return f"""
 SELECT SUBSTR(CAST(Fecha AS STRING), 1, 10) f, Operado_Por__c o, SUM(IFNULL(Meta_diaria, 0)) meta,
        SUM(IFNULL(Trx_diario, 0)) meta_trx
-FROM {METAS}
+FROM {foto_mensual('Meta_embudo_historica', mes) if cerrado else METAS}
 WHERE SUBSTR(CAST(Fecha AS STRING), 1, 7) = '{mes}'
 GROUP BY 1, 2"""
 
@@ -145,15 +176,27 @@ def leer(client, mes: str, hoy: date, refrescar=False, en_curso=None) -> dict:
         g = _cache.get(clave)
     if g and not refrescar and time.time() - g[0] < TTL:
         return g[1]
-    dias = None
+    dias, cerrado = None, False
     if en_curso and mes != hoy.strftime("%Y-%m"):
         try:
             dias = _filas(client, sql_dias_reporte(mes))
         except NotFound:
             logging.getLogger(__name__).warning("Sin foto mensual de %s: recaudo desde _Total", mes)
+    elif not en_curso:
+        try:
+            dias, cerrado = _filas(client, sql_dias_cerrado(mes)), True
+        except NotFound:
+            logging.getLogger(__name__).warning("Sin fotos mensuales de %s: se leen las tablas vivas", mes)
+    if cerrado and not any(f["rec"] for f in dias):
+        # La foto del reporte de ese mes no trae sus pagos (reporte_2026_09 tiene los de
+        # octubre): el recaudo de las fotos diarias del comité. Su último día sigue
+        # sumando hasta que llegan las metas del mes siguiente (30/09: $619 M en la foto,
+        # $100 M en Recaudo_Dias_Habiles_2; septiembre $1.898 M vs $1.375 M).
+        logging.getLogger(__name__).warning("Foto del reporte de %s sin pagos del mes: recaudo de las fotos diarias", mes)
+        dias = [{**f, "rec": f.get("rec_foto") or 0} for f in dias]
     if dias is None:
         dias = _filas(client, sql_dias(mes, en_curso))
-    datos = {"dias": dias, "metas": _filas(client, sql_metas_mes(mes))}
+    datos = {"dias": dias, "metas": _filas(client, sql_metas_mes(mes, cerrado))}
     with _candado:
         _cache[clave] = (time.time(), datos)
     return datos
