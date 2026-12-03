@@ -282,6 +282,12 @@ SELECT ev.Fecha AS fecha, ev.CodCampanna AS campana_id, ANY_VALUE(ev.Tipo) AS ti
        ARRAY_AGG(IF(ev.acuerdos = 1, STRUCT(ev.Info1 AS cliente, CAST(ev.Fecha AS STRING) AS fecha,
                                            ROUND(ev.valor_acuerdos) AS valor, i.Operado_Por__c AS operador), NULL)
                  IGNORE NULLS) AS lista_acuerdos,
+       -- cada pago de lo que no generó ninguna campaña (En vivo › «Acuerdos y pagos de otros
+       -- canales», jtortiz 27/11/2026); solo fuera del marcador, para no engordar la respuesta
+       ARRAY_AGG(IF(ev.recaudo > 0 AND ev.CodCampanna IS NULL,
+                    STRUCT(ev.Info1 AS cliente, CAST(ev.Fecha AS STRING) AS fecha,
+                           ROUND(ev.recaudo) AS valor, i.Operado_Por__c AS operador), NULL)
+                 IGNORE NULLS) AS lista_pagos,
        ev.canal AS canal_fuera
 FROM ev
 LEFT JOIN (SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
@@ -489,13 +495,18 @@ def armar(filas: list, empresa: dict) -> dict:
     total, por_campana, por_dia, por_grupo = _vacio(), {}, {}, {}
     # Lo que no generó ninguna campaña del marcador (WhatsApp, inbound…), por canal de la gestión
     # (contactos y acuerdos) o del acuerdo que originó el pago. Marcador + fuera = empresa.
-    fuera = {**_vacio(), "por_canal": {}}
+    # Cada acuerdo y cada pago de fuera con su canal (En vivo › «Acuerdos y pagos de otros canales»).
+    fuera = {**_vacio(), "por_canal": {}, "lista_acuerdos": [], "lista_pagos": []}
     for f in filas:
         cid = str(f.get("campana_id") or "")
         if not cid:
             canal = f.get("canal_fuera") or SIN_GESTION
             _sumar(fuera, f)
             _sumar(fuera["por_canal"].setdefault(canal, {"canal": canal, **_vacio()}), f)
+            for lista in ("lista_acuerdos", "lista_pagos"):
+                fuera[lista].extend({"cliente": x.get("cliente"), "fecha": x.get("fecha"), "valor": round(x.get("valor") or 0),
+                                     "operador": x.get("operador") or "", "canal": canal}
+                                    for x in (f.get(lista) or []))
             continue
         _sumar(total, f)
         c = por_campana.setdefault(cid, {"campana_id": cid, "nombre": f.get("nombre"), "tipo": f.get("tipo"),
@@ -516,6 +527,8 @@ def armar(filas: list, empresa: dict) -> dict:
              for c in ("contactos", "recontactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")}
     orden_grupos = dm.GRUPOS_OPERACION + [dm.SIN_OPERACION]
     fuera["valor_acuerdos"], fuera["recaudo"] = round(fuera["valor_acuerdos"]), round(fuera["recaudo"])
+    for lista in ("lista_acuerdos", "lista_pagos"):
+        fuera[lista].sort(key=lambda a: (a["fecha"] or "", a["valor"]), reverse=True)   # más reciente y mayor primero
     fuera["por_canal"] = sorted(({**x, "valor_acuerdos": round(x["valor_acuerdos"]), "recaudo": round(x["recaudo"])}
                                  for x in fuera["por_canal"].values()),
                                 key=lambda x: (-x["acuerdos"], -x["contactos"]))

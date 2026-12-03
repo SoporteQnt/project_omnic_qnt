@@ -263,6 +263,13 @@
   .eq details.leyenda { font-size: var(--fs-xs); color: var(--text-3); }
   .eq details.leyenda summary { cursor: pointer; color: var(--text-2); font-weight: var(--fw-semibold); }
   .eq details.leyenda p { margin: 6px 0 0; max-width: 1000px; line-height: 1.5; }
+  /* Acuerdos y pagos de otros canales (fuera del marcador), debajo de las tarjetas */
+  .eq details.fuera-det { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-4); }
+  .eq details.fuera-det summary { font-size: var(--fs-sm); color: var(--text); }
+  .eq details.fuera-det summary small { color: var(--text-3); font-weight: normal; }
+  .eq .fuera-det h4 { margin: var(--sp-3) 0 4px; font-size: var(--fs-sm); color: var(--text); }
+  .eq .fuera-det .canales { margin: 0 0 6px; color: var(--text-2); }
+  .eq .fuera-det .tbl-wrap { max-height: 320px; overflow: auto; }
 </style>
 <link rel="stylesheet" href="{{ url_for('static', filename='omnic/tipificacion-campana.css') }}">
 {% endblock %}
@@ -278,6 +285,10 @@
   <div class="negocio" id="negocio" hidden>
     <div class="cab"><b id="negocioTitulo">Resultado del marcador</b><span id="negocioNota"></span></div>
     <div class="tarjetas" id="negocioTarjetas"></div>
+    <details class="leyenda fuera-det" id="negocioFuera" hidden>
+      <summary id="negocioFueraTitulo">Acuerdos y pagos de otros canales</summary>
+      <div class="tipc" id="negocioFueraCuerpo"></div>
+    </details>
   </div>
   {% include "ivr/_ritmo.html" %}
 
@@ -973,6 +984,7 @@
       + tarjeta('recaudo', 'Recaudo', moneyM(m.recaudo), p.recaudo,
         `${deEmpresa('recaudo', moneyM)} · ${nf(m.clientes_recaudo)} clientes con recaudo (${p.clientes_recaudo == null ? '–' : nf(p.clientes_recaudo, 1) + ' %'})`
         + fueraDe('recaudo', 'Canal del acuerdo que originó el pago (o sin contacto del marcador)', moneyM));
+    pintarFuera(r, fuera, periodo, !!f);
     const t = el('negocioTarjetas').querySelector('[data-ver-acuerdos]');
     if (t) {
       // Sin filtros: todas las campañas con resultados (lo mismo que suma la tarjeta).
@@ -981,6 +993,44 @@
       t.addEventListener('click', abrir);
       t.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); abrir(); } });
     }
+  }
+
+  // Acuerdos y pagos de otros canales: lo que no generó ninguna campaña del marcador
+  // (fuera_marcador.lista_acuerdos / lista_pagos), cada uno con su canal, para no mezclarlo con
+  // lo del marcador (jtortiz 27/11/2026). Cerrado por defecto; las tablas se arman al abrirlo.
+  function pintarFuera(r, fuera, periodo, conLista) {
+    const caja = el('negocioFuera');
+    caja.hidden = !r;
+    if (!r) return;
+    el('negocioFueraTitulo').innerHTML = `Acuerdos y pagos de otros canales ${esc(periodo)} <small>· `
+      + `${nf(fuera.acuerdos)} ${fuera.acuerdos === 1 ? 'acuerdo' : 'acuerdos'} (${moneyM(fuera.valor_acuerdos)}) · `
+      + `${moneyM(fuera.recaudo)} de recaudo · fuera del marcador${conLista ? ', de todas las campañas' : ''}</small>`;
+    const peso = v => '$' + nf(v || 0);
+    const seccion = (titulo, lista, total, chip, nota) => {
+      const canales = (fuera.por_canal || []).filter(x => chip(x)).sort((a, b) => chip(b)[0] - chip(a)[0]);
+      const suma = lista.reduce((s, a) => s + (a.valor || 0), 0);
+      const cuerpo = !lista.length
+        ? `<div class="tipc-vacio">${total ? 'Este Omnic todavía no trae el detalle: hay que reiniciarlo para que lo muestre.' : 'No hay en el periodo.'}</div>`
+        : `<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cliente (Contacto__c)</th><th>Canal</th><th>Operador</th>
+            <th class="n">Valor</th></tr></thead><tbody>${lista.map(a => `<tr><td class="num">${esc(fechaCorta(a.fecha))}</td>
+            <td class="cli">${esc(a.cliente)}</td><td class="est">${esc(a.canal)}</td><td class="est">${esc(a.operador || '–')}</td>
+            <td class="n num">${peso(a.valor)}</td></tr>`).join('')}</tbody>
+            <tfoot><tr><td>Total</td><td>${nf(lista.length)}</td><td></td><td></td><td class="n num">${peso(suma)}</td></tr></tfoot></table></div>`;
+      return `<h4>${titulo}</h4>`
+        + (canales.length ? `<p class="canales">${canales.map(x => `${esc(x.canal.toLowerCase())}: ${chip(x)[1]}`).join(' · ')}</p>` : '')
+        + cuerpo + `<p class="tipc-ayuda">${nota}</p>`;
+    };
+    const armar = () => {
+      el('negocioFueraCuerpo').innerHTML =
+        seccion(`Acuerdos (${nf(fuera.acuerdos)})`, fuera.lista_acuerdos || [], fuera.acuerdos,
+          x => x.acuerdos ? [x.acuerdos, `${nf(x.acuerdos)} (${moneyM(x.valor_acuerdos)})`] : null,
+          'Acuerdos del comité (valor = cuota 1) que no salieron de una llamada del marcador. Canal = el de la gestión que generó el acuerdo.')
+        + seccion(`Pagos (${moneyM(fuera.recaudo)})`, fuera.lista_pagos || [], fuera.recaudo,
+          x => x.recaudo ? [x.recaudo, moneyM(x.recaudo)] : null,
+          'Cada pago va con el canal del acuerdo que lo originó; sin acuerdo ni contacto del marcador en los 30 días antes: «SIN CONTACTO DEL MARCADOR».');
+    };
+    caja.ontoggle = () => { if (caja.open) armar(); };
+    if (caja.open) armar();
   }
 
   /* ---------- ventana: cada acuerdo con su valor ---------- */
