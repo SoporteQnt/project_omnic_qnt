@@ -1131,3 +1131,54 @@ class AvisoInformeMarcador(db.Model):
     nombre = db.Column(db.String(200), nullable=True)
     veces = db.Column(db.Integer, default=0, nullable=False)
     ultima = db.Column(db.DateTime, nullable=True)   # Colombia, sin zona
+
+
+class MetaRecaudoPropia(db.Model):
+    """
+    Meta de recaudo diaria que pone el equipo para cada bloque del comité (Jurídica y JUD, RBK,
+    Mantenimiento…), la "nuestra meta" de Performance › Ritmo de recaudo (ritmo_recaudo.py).
+    Una fila por bloque; solo Admin la cambia. Vive en el app.db de cada copia.
+    """
+    __tablename__ = 'metas_recaudo_propias'
+
+    bloque = db.Column(db.String(30), primary_key=True)
+    valor = db.Column(db.Float, nullable=False, default=0)
+    actualizado = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+    usuario = db.Column(db.String(100), nullable=True)
+
+
+class FlujoSeguimiento(db.Model):
+    """
+    Flujo de Performance › Flujos (p. ej. "RBK · Perdidos"): pasos en orden, cada uno con las
+    campañas del marcador que lo forman (IDs de EstaQ o un texto del nombre). La página mide
+    cada paso con las mismas cifras del Tablero y En vivo (/api/ivr/dashboard y
+    /api/ivr/resultados). 'pasos' = JSON [{nombre, canal, campanas: [ID…], buscar}].
+    """
+    __tablename__ = 'flujos_seguimiento'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    nombre = db.Column(db.String(200), nullable=False)
+    operacion = db.Column(db.String(60), nullable=True)
+    objetivo = db.Column(db.String(200), nullable=True)
+    desde = db.Column(db.Date, nullable=False)
+    hasta = db.Column(db.Date, nullable=True)      # sin valor = sigue corriendo (hasta hoy)
+    pasos = db.Column(db.Text, nullable=False, default='[]')
+    notas = db.Column(db.Text, nullable=True)
+    creado = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+    actualizado = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+    usuario = db.Column(db.String(100), nullable=True)
+
+    def to_dict(self):
+        import json
+        try:
+            pasos = json.loads(self.pasos or '[]')
+        except ValueError:
+            pasos = []
+        return {
+            "id": self.id, "nombre": self.nombre, "operacion": self.operacion or "",
+            "objetivo": self.objetivo or "",
+            "desde": self.desde.isoformat() if self.desde else "",
+            "hasta": self.hasta.isoformat() if self.hasta else "",
+            "pasos": pasos, "notas": self.notas or "", "usuario": self.usuario or "",
+            "actualizado": self.actualizado.strftime("%Y-%m-%d %H:%M") if self.actualizado else "",
+        }

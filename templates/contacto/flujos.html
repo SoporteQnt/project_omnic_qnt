@@ -1,0 +1,278 @@
+{% extends "contacto/base.html" %}
+{# Flujos: seguimiento de cada flujo (p. ej. RBK · Perdidos) paso a paso, como los diagramas del
+   plan: cada paso son campañas del marcador (IDs de EstaQ o un texto del nombre) y se mide con
+   /api/ivr/dashboard (base, marcados, contestados, resultados del marcador) y /api/ivr/resultados
+   (contactos, acuerdos y recaudo atribuidos a la campaña): las mismas cifras del Tablero y En vivo.
+   Los flujos viven en app.db (FlujoSeguimiento, flujos_seguimiento.py); crear, editar y borrar
+   solo Admin. #}
+{% block title %}Performance · Flujos{% endblock %}
+{% block page_title %}Flujos{% endblock %}
+{% block page_subtitle %}Cada flujo paso a paso: qué se marcó, qué contestó y cuánto recaudo trajo{% endblock %}
+
+{% block contacto_css %}
+<style>
+.ct #alertas-pie[hidden] { display: none; }
+.ct .fl-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.ct .fl-cab h3 { margin: 0; }
+.ct .fl-meta { color: var(--ink-3); font-size: 12.5px; margin-top: 2px; }
+.ct .fl-acc button { margin-left: 4px; }
+.ct .fl-pasos { display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding: 6px 2px 10px; }
+.ct .fl-paso { flex: 0 0 250px; border: 1px solid var(--line, var(--surface-2)); border-radius: var(--r-md); padding: 10px 12px;
+  background: var(--surface, #fff); display: flex; flex-direction: column; gap: 8px; }
+.ct .fl-flecha { flex: 0 0 28px; display: flex; align-items: center; justify-content: center; color: var(--ink-3); }
+.ct .fl-paso .tit { display: flex; gap: 8px; align-items: flex-start; }
+.ct .fl-paso .num { flex: 0 0 22px; height: 22px; border-radius: 50%; background: var(--s1, #007FBC); color: #fff; font-size: 12px;
+  display: flex; align-items: center; justify-content: center; font-weight: 600; }
+.ct .fl-paso .nom { font-weight: var(--fw-medium); font-size: 13.5px; line-height: 1.25; }
+.ct .fl-paso .camp { color: var(--ink-3); font-size: 11.5px; overflow-wrap: anywhere; }
+.ct .fl-cifras { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.ct .fl-cifras div { display: flex; flex-direction: column; }
+.ct .fl-cifras span { color: var(--ink-3); font-size: 11.5px; }
+.ct .fl-cifras b { font-variant-numeric: tabular-nums; font-size: 14px; }
+.ct .fl-cifras b small { color: var(--ink-3); font-weight: 400; font-size: 11.5px; margin-left: 3px; }
+.ct .fl-res { display: grid; gap: 3px; font-size: 11.5px; }
+.ct .fl-res .r { display: grid; grid-template-columns: 1fr 70px 38px; gap: 6px; align-items: center; }
+.ct .fl-res .r .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.ct .fl-res .r .b { height: 7px; border-radius: 0 4px 4px 0; background: var(--s1, #007FBC); }
+.ct .fl-res .r.contestado .b { background: var(--good); } .ct .fl-res .r.maquina .b { background: var(--s4, #eda100); }
+.ct .fl-res .r.no_contesta .b, .ct .fl-res .r.desconectado .b { background: var(--ink-3); }
+.ct .fl-res .r .n { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.ct .fl-neg { border-top: 1px dashed var(--line, var(--surface-2)); padding-top: 6px; }
+.ct .fl-hacer { font-size: 11.5px; color: var(--ink-2); background: var(--surface-2); border-radius: var(--r-sm, 6px); padding: 5px 7px; }
+.ct .fl-tot { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 10px 12px; border-radius: var(--r-md); background: var(--primary-50, var(--surface-2)); font-size: 13px; }
+.ct .fl-tot b { font-variant-numeric: tabular-nums; }
+.ct .fl-aviso { color: var(--ink-3); font-size: 12.5px; }
+.ct .fl-form { display: grid; gap: 10px; }
+.ct .fl-form .fila { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.ct .fl-form label { font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
+.ct .fl-form .paso-f { border: 1px solid var(--line, var(--surface-2)); border-radius: var(--r-md); padding: 10px; display: grid; gap: 8px; }
+.ct .fl-form .paso-f .fila { grid-template-columns: 1.4fr 1fr 1.2fr 1fr auto; align-items: end; }
+.ct .fl-form .err { color: var(--critical); font-size: 13px; }
+.ct details.notas { font-size: 12.5px; color: var(--ink-2); margin-top: 16px; }
+.ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
+.ct details.notas ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+@media (max-width: 768px) {
+  .ct .fl-paso { flex-basis: 220px; }
+  .ct .fl-form .paso-f .fila { grid-template-columns: 1fr 1fr; }
+}
+</style>
+{% endblock %}
+
+{% block acciones %}
+{% if usuario_actual and usuario_actual.perfil == 'admin' %}
+<button type="button" class="btn btn-primary btn-sm" id="btn-nuevo"><i class="fas fa-plus"></i> Nuevo flujo</button>
+{% endif %}
+{% endblock %}
+
+{% block contacto_js %}
+<script>
+(() => {
+const { nf, moneyM, esc, fecha, error } = CT;
+const ADMIN = {{ 'true' if usuario_actual and usuario_actual.perfil == 'admin' else 'false' }};
+const CANALES = {{ canales | list | tojson }};
+const OPERACIONES = {{ operaciones | list | tojson }};
+const $ = id => document.getElementById(id);
+let flujos = [], hoy = '';
+const medidas = {};   // id del flujo → {pasos: [...], total} | {error}
+
+// GET a las APIs del marcador ({success, message}) y de la página ({error}).
+async function api(url, params = {}) {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
+  const r = await fetch(url + (q.toString() ? '?' + q : ''));
+  const d = await r.json().catch(() => ({ error: 'Respuesta no válida del servidor' }));
+  if (!r.ok || d.error || d.success === false) throw new Error(d.error || d.message || ('HTTP ' + r.status));
+  return d;
+}
+
+const CIFRAS = ['base', 'marcados', 'contestados', 'maquina', 'no_contesta', 'desconectado', 'al_agente', 'positivos_ivr', 'interactuo', 'llamadas'];
+const NEGOCIO = ['contactos', 'recontactos', 'nuevos', 'acuerdos', 'valor_acuerdos', 'clientes_recaudo', 'recaudo'];
+const vacio = campos => Object.fromEntries(campos.map(c => [c, 0]));
+const sumar = (a, b, campos) => { campos.forEach(c => { a[c] += Number(b?.[c] || 0); }); return a; };
+
+// Mide un paso: cada ID con su detalle del tablero (campana=ID) y el texto con buscar=;
+// el negocio de los IDs sale del resultado sin filtro del flujo (por_campana) y el del texto, de buscar=.
+async function medirPaso(p, desde, hasta, resultadosTodos) {
+  const filtros = [...p.campanas.map(id => ({ campana: id })), ...(p.buscar ? [{ buscar: p.buscar }] : [])];
+  const tableros = await Promise.all(filtros.map(f => api('/api/ivr/dashboard', { desde, hasta, ...f })));
+  const m = vacio(CIFRAS), res = {}, vistas = new Set();
+  tableros.forEach(t => (t.campanas || []).forEach(c => {
+    if (vistas.has(c.campana_id)) return;   // un ID que también calza con el texto cuenta una vez
+    vistas.add(c.campana_id); sumar(m, c, CIFRAS);
+  }));
+  // Resultados del marcador: con un solo filtro son exactos; con varios se suman (los IDs repetidos ya no
+  // aparecen porque cada filtro trae solo sus campañas).
+  tableros.forEach(t => (t.resultados || []).forEach(r => {
+    const k = r.resultado; res[k] = res[k] || { resultado: k, categoria: r.categoria, registros: 0 };
+    res[k].registros += r.registros || 0;
+  }));
+  const neg = vacio(NEGOCIO);
+  p.campanas.forEach(id => sumar(neg, resultadosTodos?.por_campana?.[id], NEGOCIO));
+  if (p.buscar) {
+    const rb = await api('/api/ivr/resultados', { desde, hasta, buscar: p.buscar });
+    Object.entries(rb.por_campana || {}).forEach(([id, c]) => { if (!p.campanas.includes(id)) sumar(neg, c, NEGOCIO); });
+  }
+  return { cifras: m, negocio: neg, campanas_vistas: [...vistas],
+           resultados: Object.values(res).sort((a, b) => b.registros - a.registros) };
+}
+
+async function medir(f) {
+  if (!f.medir_desde) { medidas[f.id] = { error: f.aviso || 'Sin fechas para medir.' }; return pintarFlujo(f); }
+  medidas[f.id] = { cargando: true }; pintarFlujo(f);
+  try {
+    const conIds = f.pasos.some(p => p.campanas.length);
+    const todos = conIds ? await api('/api/ivr/resultados', { desde: f.medir_desde, hasta: f.medir_hasta }) : null;
+    const pasos = [];
+    for (const p of f.pasos) pasos.push(await medirPaso(p, f.medir_desde, f.medir_hasta, todos));
+    const total = { cifras: vacio(CIFRAS), negocio: vacio(NEGOCIO) };
+    pasos.forEach(x => { sumar(total.cifras, x.cifras, CIFRAS); sumar(total.negocio, x.negocio, NEGOCIO); });
+    medidas[f.id] = { pasos, total };
+  } catch (e) { medidas[f.id] = { error: 'No se pudo medir: ' + (e.message || e) }; }
+  pintarFlujo(f);
+}
+
+const pctTxt = (a, b) => b ? nf(100 * a / b, 1) + '%' : '–';
+const cifra = (lbl, v, sub = '') => `<div><span>${lbl}</span><b>${v}${sub ? `<small>${sub}</small>` : ''}</b></div>`;
+
+function pasoHtml(p, i, m) {
+  const camp = [p.campanas.length ? 'IDs ' + p.campanas.join(', ') : '', p.buscar ? `nombre con «${esc(p.buscar)}»` : ''].filter(Boolean).join(' · ');
+  let cuerpo = '<span class="fl-aviso">Midiendo…</span>';
+  if (m && m.error) cuerpo = '';
+  else if (m && m.pasos) {
+    const x = m.pasos[i], c = x.cifras, n = x.negocio;
+    const maxR = Math.max(1, ...x.resultados.map(r => r.registros));
+    const res = x.resultados.slice(0, 6).map(r => `<div class="r ${esc(r.categoria || '')}" title="${esc(r.resultado)}: ${nf(r.registros)}">
+        <span class="t">${esc(r.resultado)}</span><span><span class="b" style="display:block;width:${(100 * r.registros / maxR).toFixed(0)}%"></span></span>
+        <span class="n">${nf(r.registros)}</span></div>`).join('');
+    cuerpo = !x.campanas_vistas.length ? '<span class="fl-aviso">El marcador todavía no tiene llamadas de estas campañas en esas fechas.</span>' : `
+      <div class="fl-cifras">
+        ${cifra('Base', nf(c.base))}${cifra('Marcados', nf(c.marcados), pctTxt(c.marcados, c.base))}
+        ${cifra('Contestados', nf(c.contestados), pctTxt(c.contestados, c.marcados))}
+        ${c.positivos_ivr ? cifra('Positivos IVR', nf(c.positivos_ivr), pctTxt(c.positivos_ivr, c.marcados)) : cifra('Al asesor', nf(c.al_agente), pctTxt(c.al_agente, c.marcados))}
+      </div>
+      ${res ? `<div class="fl-res">${res}</div>` : ''}
+      <div class="fl-cifras fl-neg">
+        ${cifra('Contactos', nf(n.contactos))}${cifra('Acuerdos', nf(n.acuerdos), moneyM(n.valor_acuerdos))}
+        ${cifra('Clientes que pagaron', nf(n.clientes_recaudo))}${cifra('Recaudo', moneyM(n.recaudo))}
+      </div>`;
+  }
+  return `<div class="fl-paso">
+    <div class="tit"><span class="num">${i + 1}</span><div><div class="nom">${esc(p.nombre)}</div>
+      <span class="pill">${esc(p.canal)}</span> <span class="camp">${camp}</span></div></div>
+    ${cuerpo}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-arrow-turn-down"></i> ${esc(p.que_hacer)}</div>` : ''}</div>`;
+}
+
+function pintarFlujo(f) {
+  const caja = document.querySelector(`[data-flujo="${f.id}"]`);
+  if (!caja) return;
+  const m = medidas[f.id];
+  const pasos = f.pasos.map((p, i) => pasoHtml(p, i, m)).join('<div class="fl-flecha"><i class="fas fa-arrow-right"></i></div>');
+  const t = m && m.total;
+  const tot = t ? `<div class="fl-tot">
+      <span>Todo el flujo: marcados <b>${nf(t.cifras.marcados)}</b></span><span>contestados <b>${nf(t.cifras.contestados)}</b> (${pctTxt(t.cifras.contestados, t.cifras.marcados)})</span>
+      <span>contactos <b>${nf(t.negocio.contactos)}</b></span><span>acuerdos <b>${nf(t.negocio.acuerdos)}</b> por ${moneyM(t.negocio.valor_acuerdos)}</span>
+      <span>recaudo <b>${moneyM(t.negocio.recaudo)}</b></span></div>` : '';
+  const rango = f.medir_desde ? `${fecha(f.medir_desde)} al ${fecha(f.medir_hasta)}${f.hasta ? '' : ' (sigue corriendo)'}` : '';
+  caja.innerHTML = `<div class="panel-head fl-cab"><div>
+      <h3><i class="fas fa-diagram-project"></i> ${esc(f.nombre)}</h3>
+      <div class="fl-meta">${[f.operacion, f.objetivo, rango].filter(Boolean).map(esc).join(' · ')}</div></div>
+      <div class="fl-acc"><button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
+      ${ADMIN ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="editar"><i class="fas fa-pen"></i></button>
+        <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
+    ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
+    <div class="fl-pasos">${pasos}</div>${tot}
+    ${f.notas ? `<p class="fl-aviso">${esc(f.notas)}</p>` : ''}`;
+  caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
+  if (ADMIN) {
+    caja.querySelector('[data-acc="editar"]').onclick = () => formulario(f);
+    caja.querySelector('[data-acc="borrar"]').onclick = () => borrar(f);
+  }
+}
+
+async function iniciar() {
+  $('app').innerHTML = '<p class="estado">Cargando flujos…</p>';
+  try { ({ flujos, hoy } = await api('/api/flujos')); } catch (e) { return error(e); }
+  const lista = flujos.length ? flujos.map(f => `<div class="panel" data-flujo="${f.id}"></div>`).join('')
+    : `<div class="panel"><p class="estado">Todavía no hay flujos.${ADMIN ? ' Crea el primero con «Nuevo flujo» (p. ej. RBK · Perdidos con sus campañas por paso).' : ''}</p></div>`;
+  $('app').innerHTML = `<div class="page"><div id="fl-form-caja"></div>${lista}
+    <details class="notas"><summary>Cómo se mide</summary><ul>
+      <li>Cada paso son campañas del marcador: IDs de EstaQ y/o un texto del nombre (como el buscador del Tablero, p. ej. RBK-PERD-IVR).</li>
+      <li>Base, marcados, contestados, positivos IVR, al asesor y resultados: los del Tablero del marcador para esas campañas en las fechas del flujo.</li>
+      <li>Contactos, acuerdos, clientes que pagaron y recaudo: los de En vivo, atribuidos a la campaña que los generó (acuerdo → la campaña de la gestión que lo creó; pago → la campaña de su último acuerdo o contacto en 30 días).</li>
+      <li>Un flujo sin fecha final se mide hasta hoy; nunca más de 92 días hacia atrás.</li>
+      <li>"Todo el flujo" suma los pasos: un cliente que pasó por dos pasos cuenta en los dos marcados, pero cada acuerdo y cada pago van a una sola campaña.</li>
+    </ul></details></div>`;
+  for (const f of flujos) pintarFlujo(f);
+  for (const f of flujos) await medir(f);   // uno a la vez para no pedir todo junto a BigQuery
+}
+
+async function borrar(f) {
+  if (!window.confirm(`¿Borrar el flujo «${f.nombre}»? Solo se borra el seguimiento, no las campañas.`)) return;
+  try {
+    const r = await fetch('/api/flujos/' + f.id, { method: 'DELETE' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+    iniciar();
+  } catch (e) { alert('No se pudo borrar: ' + (e.message || e)); }
+}
+
+// ---------- formulario (solo Admin) ----------
+const opcionesHtml = (lista, actual) => lista.map(v => `<option ${v === actual ? 'selected' : ''}>${esc(v)}</option>`).join('');
+function pasoForm(p = {}) {
+  return `<div class="paso-f"><div class="fila">
+    <label>Paso<input class="form-control form-control-sm" name="nombre" maxlength="80" value="${esc(p.nombre || '')}" placeholder="IVR audio al mejor teléfono"></label>
+    <label>Canal<select class="form-control form-control-sm" name="canal">${opcionesHtml(CANALES, p.canal || 'IVR audio')}</select></label>
+    <label>IDs de campaña<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}" placeholder="176411, 176412"></label>
+    <label>o texto del nombre<input class="form-control form-control-sm" name="buscar" maxlength="60" value="${esc(p.buscar || '')}" placeholder="RBK-PERD-IVR"></label>
+    <button type="button" class="btn btn-outline-danger btn-sm" data-quitar title="Quitar paso"><i class="fas fa-times"></i></button></div>
+    <label>Qué se hace con el resultado<input class="form-control form-control-sm" name="que_hacer" maxlength="200" value="${esc(p.que_hacer || '')}" placeholder="Los que contestan → puente al predictivo cada 60 min"></label></div>`;
+}
+
+function formulario(f = null) {
+  const caja = $('fl-form-caja');
+  const d = f || { nombre: '', operacion: '', objetivo: '', desde: hoy, hasta: '', notas: '', pasos: [{}] };
+  caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-${f ? 'pen' : 'plus'}"></i> ${f ? 'Editar flujo' : 'Nuevo flujo'}</h3></div>
+    <form class="fl-form" id="fl-form">
+      <div class="fila">
+        <label>Nombre<input class="form-control form-control-sm" name="nombre" required maxlength="200" value="${esc(d.nombre)}" placeholder="RBK · Perdidos"></label>
+        <label>Operación<select class="form-control form-control-sm" name="operacion"><option value="">–</option>${opcionesHtml(OPERACIONES, d.operacion)}</select></label>
+        <label>Objetivo<input class="form-control form-control-sm" name="objetivo" maxlength="200" value="${esc(d.objetivo || '')}" placeholder="Encontrar perdidos y pasarlos al asesor"></label>
+        <label>Desde<input type="date" class="form-control form-control-sm" name="desde" value="${esc(d.desde || hoy)}"></label>
+        <label>Hasta (vacío = sigue)<input type="date" class="form-control form-control-sm" name="hasta" value="${esc(d.hasta || '')}"></label>
+      </div>
+      <div id="fl-pasos-f" class="fl-form">${(d.pasos.length ? d.pasos : [{}]).map(pasoForm).join('')}</div>
+      <div><button type="button" class="btn btn-outline-secondary btn-sm" id="fl-mas"><i class="fas fa-plus"></i> Agregar paso</button></div>
+      <label>Notas<textarea class="form-control form-control-sm" name="notas" rows="2" maxlength="2000">${esc(d.notas || '')}</textarea></label>
+      <p class="err" id="fl-err"></p>
+      <div><button type="submit" class="btn btn-primary btn-sm">Guardar</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="fl-cancelar">Cancelar</button></div>
+    </form></div>`;
+  const pasosF = $('fl-pasos-f');
+  pasosF.addEventListener('click', e => {
+    const b = e.target.closest('[data-quitar]');
+    if (b && pasosF.children.length > 1) b.closest('.paso-f').remove();
+  });
+  $('fl-mas').onclick = () => { if (pasosF.children.length < 8) pasosF.insertAdjacentHTML('beforeend', pasoForm()); };
+  $('fl-cancelar').onclick = () => { caja.innerHTML = ''; };
+  $('fl-form').onsubmit = async e => {
+    e.preventDefault();
+    const fm = e.target, val = n => fm.querySelector(`[name="${n}"]`).value;
+    const cuerpo = { nombre: val('nombre'), operacion: val('operacion'), objetivo: val('objetivo'), desde: val('desde'),
+      hasta: val('hasta'), notas: val('notas'),
+      pasos: [...pasosF.querySelectorAll('.paso-f')].map(p => Object.fromEntries(
+        ['nombre', 'canal', 'campanas', 'buscar', 'que_hacer'].map(n => [n, p.querySelector(`[name="${n}"]`).value]))) };
+    try {
+      const r = await fetch('/api/flujos' + (f ? '/' + f.id : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      iniciar();
+    } catch (err) { $('fl-err').textContent = err.message || err; }
+  };
+  caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+if ($('btn-nuevo')) $('btn-nuevo').addEventListener('click', () => formulario());
+$('btn-refrescar').addEventListener('click', () => iniciar());
+iniciar();
+})();
+</script>
+{% endblock %}

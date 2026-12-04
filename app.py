@@ -10481,6 +10481,130 @@ def cumplimiento_datos():
     return jsonify(salida)
 
 
+# ── Performance › Ritmo de recaudo ──────────────────────────────────────────
+# Recaudo de hoy por operación contra nuestra meta, la del comité y el mejor mes en el mismo día
+# hábil, y si a esta hora vamos bien o hay que apretar (ritmo_recaudo.py). Solo lee BigQuery;
+# la meta propia vive en app.db (MetaRecaudoPropia) y solo Admin la cambia (POST).
+
+@app.route("/recaudo-ritmo")
+def recaudo_ritmo_pagina():
+    return render_template("contacto/recaudo_ritmo.html")
+
+
+def _ritmo_metas_propias() -> dict:
+    from database import MetaRecaudoPropia
+    return {m.bloque: m.valor for m in MetaRecaudoPropia.query.all()}
+
+
+@app.route("/api/recaudo-ritmo")
+def recaudo_ritmo_datos():
+    import ritmo_recaudo as _rr
+    ahora = datetime.now(COLOMBIA_TZ)
+    curva = (load_config().get("ritmo_recaudo") or {}).get("curva") or None
+    try:
+        salida = _rr.leer(get_bigquery_client(), ahora.date(), ahora.hour * 60 + ahora.minute,
+                          _ritmo_metas_propias(), curva, request.args.get("refrescar") == "1")
+    except Exception as e:
+        logger.exception("Error leyendo Ritmo de recaudo")
+        return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
+    salida["actualizado"] = ahora.strftime("%d/%m/%Y %H:%M")
+    salida["bloques_editables"] = [[b, n] for b, n in __import__("cumplimiento").BLOQUES if b in _rr.BLOQUES_RITMO]
+    return jsonify(salida)
+
+
+@app.route("/api/recaudo-ritmo/meta", methods=["POST"])
+def recaudo_ritmo_meta():
+    """{bloque, valor}: nuestra meta diaria de recaudo para ese bloque (0 la quita). Solo Admin."""
+    import ritmo_recaudo as _rr
+    from database import MetaRecaudoPropia
+    data = request.get_json(silent=True) or {}
+    bloque = str(data.get("bloque") or "").upper()
+    if bloque not in _rr.BLOQUES_RITMO:
+        return jsonify({"error": "Operación no válida."}), 400
+    try:
+        valor = float(str(data.get("valor") or 0).replace(".", "").replace(",", ".").replace("$", "").strip() or 0)
+    except ValueError:
+        return jsonify({"error": "El valor debe ser un número en pesos."}), 400
+    if valor < 0 or valor > 1e11:
+        return jsonify({"error": "Valor fuera de rango."}), 400
+    m = MetaRecaudoPropia.query.get(bloque)
+    if valor == 0:
+        if m:
+            db.session.delete(m)
+    else:
+        if not m:
+            m = MetaRecaudoPropia(bloque=bloque)
+            db.session.add(m)
+        m.valor = valor
+        m.actualizado = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+        m.usuario = registro_logs.usuario_sesion()
+    db.session.commit()
+    return jsonify({"ok": True, "metas": _ritmo_metas_propias()})
+
+
+# ── Performance › Flujos ────────────────────────────────────────────────────
+# Seguimiento de flujos (p. ej. RBK · Perdidos): pasos en orden con sus campañas del marcador,
+# medidos en la página con /api/ivr/dashboard y /api/ivr/resultados (flujos_seguimiento.py).
+# Crear, editar y borrar = POST/DELETE, solo Admin.
+
+@app.route("/flujos")
+def flujos_pagina():
+    import flujos_seguimiento as _fs
+    return render_template("contacto/flujos.html", canales=_fs.CANALES, operaciones=_fs.OPERACIONES)
+
+
+@app.route("/api/flujos")
+def flujos_lista():
+    import flujos_seguimiento as _fs
+    from database import FlujoSeguimiento
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    salida = []
+    for f in FlujoSeguimiento.query.order_by(FlujoSeguimiento.desde.desc(), FlujoSeguimiento.id.desc()).all():
+        d = f.to_dict()
+        try:
+            ini, fin = _fs.rango(f.desde, f.hasta, hoy)
+            d["medir_desde"], d["medir_hasta"] = ini.isoformat(), fin.isoformat()
+        except ValueError as e:
+            d["medir_desde"] = d["medir_hasta"] = ""
+            d["aviso"] = str(e)
+        salida.append(d)
+    return jsonify({"flujos": salida, "hoy": hoy.isoformat()})
+
+
+@app.route("/api/flujos", methods=["POST"])
+@app.route("/api/flujos/<int:flujo_id>", methods=["POST"])
+def flujos_guardar(flujo_id=None):
+    import flujos_seguimiento as _fs
+    from database import FlujoSeguimiento
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        campos = _fs.leer_flujo(request.get_json(silent=True) or {}, hoy)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    f = FlujoSeguimiento.query.get(flujo_id) if flujo_id else FlujoSeguimiento()
+    if f is None:
+        return jsonify({"error": "Ese flujo ya no existe."}), 404
+    f.nombre, f.operacion, f.objetivo = campos["nombre"], campos["operacion"], campos["objetivo"]
+    f.desde, f.hasta, f.notas = campos["desde"], campos["hasta"], campos["notas"]
+    f.pasos = json.dumps(campos["pasos"], ensure_ascii=False)
+    f.actualizado = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    f.usuario = registro_logs.usuario_sesion()
+    if not flujo_id:
+        db.session.add(f)
+    db.session.commit()
+    return jsonify({"ok": True, "flujo": f.to_dict()})
+
+
+@app.route("/api/flujos/<int:flujo_id>", methods=["DELETE"])
+def flujos_borrar(flujo_id):
+    from database import FlujoSeguimiento
+    f = FlujoSeguimiento.query.get(flujo_id)
+    if f:
+        db.session.delete(f)
+        db.session.commit()
+    return jsonify({"ok": True})
+
+
 # ── Performance › Recaudo esperado ──────────────────────────────────────────
 # Las cuotas de los acuerdos que vencen cada día: cuánto se debía recaudar, si se pagó y, si no,
 # qué pasó con ese cliente (recaudo_esperado.py, docs/performance.md). Solo lee BigQuery.
