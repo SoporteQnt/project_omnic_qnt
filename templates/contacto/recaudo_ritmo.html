@@ -51,7 +51,8 @@ let datos = null;
 const NIVEL = { bien: 'good', atencion: 'warn', apretar: 'crit', sin_meta: 'flat' };
 const TEXTO = { bien: 'Vamos bien', atencion: 'Atención', apretar: 'Apretar', sin_meta: 'Sin meta' };
 // «Mejor mes (Octubre 2026)» en lugar del AAAA-MM que manda el servidor.
-const titulo = (op, c) => c.clave === 'mejor_mes' && op.mejor_mes ? `Mejor mes (${nombreMes(op.mejor_mes.mes)})` : c.nombre;
+const titulo = (op, c) => c.clave === 'mejor_mes' && op.mejor_mes
+  ? `Mejor mes (${nombreMes(op.mejor_mes.mes)})${op.mejor_mes_base_baja ? ' · su promedio por día' : ''}` : c.nombre;
 const hora = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 
 function competencia(op, c) {
@@ -112,7 +113,7 @@ function pintar() {
       <li>Recaudo de hoy = el casi en vivo del Inicio, por operación del comité (las mismas de Cumplimiento).</li>
       <li><b>Nuestra meta</b>: la que ponemos para el día (p. ej. $10 M en Jurídica y JUD). Solo Admin la cambia con el lápiz; 0 la quita.</li>
       <li><b>Meta del comité</b>: la meta de hoy de Cumplimiento (Meta_embudo_historica).</li>
-      <li><b>Mejor mes</b>: de los últimos 6 meses cerrados, el de más recaudo en esa operación, con lo que hizo en el mismo día hábil (hoy es el día hábil ${nf(d.dia_habil)}: se compara con el ${nf(d.dia_habil)}.º de ese mes). Abajo, el acumulado del mes contra el acumulado de ese mes hasta el mismo día hábil.</li>
+      <li><b>Mejor mes</b>: de los últimos 6 meses cerrados, el de más recaudo en esa operación, con lo que hizo en el mismo día hábil (hoy es el día hábil ${nf(d.dia_habil)}: se compara con el ${nf(d.dia_habil)}.º de ese mes). Si ese mes casi no tenía recaudo cargado a esa altura (menos del 1 % de su total, pasa en los primeros días), se usa su promedio por día hábil. Abajo, el acumulado del mes contra el acumulado de ese mes hasta el mismo día hábil.</li>
       <li>"A esta hora deberíamos llevar" = meta × la parte del recaudo de un día que normalmente ya entró a esta hora. ${d.curva_medida
         ? 'La curva por hora es la medida (config.json › ritmo_recaudo.curva).'
         : `Mientras no se mida la curva real por hora es una línea recta entre las ${abre}:00 y las ${cierra}:00 (horario de contacto): puede pedir de más en la mañana si los pagos entran sobre todo en la tarde.`}</li>

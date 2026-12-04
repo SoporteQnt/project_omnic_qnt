@@ -107,6 +107,15 @@ def base_baja(mm: dict) -> bool:
     return bool(mm and mm.get("total") and (mm.get("acumulado") or 0) < BASE_MINIMA_MEJOR_MES * mm["total"])
 
 
+def meta_mejor_mes(mm: dict | None) -> float:
+    """Meta del día de la competencia «Mejor mes»: lo que ese mes hizo en el mismo día hábil; si a esa
+    altura casi no tenía recaudo cargado (base_baja), su promedio por día hábil, porque el día solo
+    (p. ej. $0,1 M) daba «vamos bien» con cualquier cosa."""
+    if not mm:
+        return 0.0
+    return float(mm["promedio_dia"] if base_baja(mm) else mm["dia"])
+
+
 def armar(actual: dict, historia: dict, hoy: date, minuto: int, metas_propias: dict,
           habiles_actual: list, habiles_hist: dict, nombres: dict, curva: dict | None = None) -> dict:
     """Todo lo que muestra la página (pura).
@@ -130,7 +139,7 @@ def armar(actual: dict, historia: dict, hoy: date, minuto: int, metas_propias: d
         for clave, nombre, meta in (("propia", "Nuestra meta", propia),
                                     ("comite", "Meta del comité", comite),
                                     ("mejor_mes", f"Mejor mes ({mm['mes']})" if mm else "Mejor mes",
-                                     float(mm["dia"]) if mm else 0)):
+                                     meta_mejor_mes(mm))):
             esperado = meta * parte
             competencias.append({
                 "clave": clave, "nombre": nombre, "meta": round(meta),

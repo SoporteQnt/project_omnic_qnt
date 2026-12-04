@@ -97,6 +97,9 @@ class Armar(unittest.TestCase):
         op = out["operaciones"][0]
         self.assertIsNone(op["acumulado_vs_mejor"])
         self.assertTrue(op["mejor_mes_base_baja"])
+        # Con base baja, la meta del día del mejor mes es su promedio por día hábil, no los $0,3 M del día.
+        comp = {c["clave"]: c for c in op["competencias"]}
+        self.assertEqual(comp["mejor_mes"]["meta"], round(395.8e6 / 4))
 
     def test_omite_bloques_vacios(self):
         out = rr.armar(calc([]), {}, date(2026, 12, 4), 600, {}, [date(2026, 12, 4)], {}, {})
