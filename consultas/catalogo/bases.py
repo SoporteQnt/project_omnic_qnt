@@ -90,6 +90,32 @@ CATALOGO = {
         "requiere": ("skill",),
         "decidido": "02/12/2026",
     },
+    "nuevos_localizados_u_op": {
+        "archivo": "nuevos_localizados_u_op.sql", "titulo": "Nuevos_loc_u_OP",
+        "palabras": ("nuevos localizados u otras prioridades", "nuevos localizados o otras prioridades",
+                     "nuevos localizados", "nuevo localizado", "nuevos_localizados_u_op"),
+        "definicion": "nuevo localizado (Fecha_Primer_contacto >= @desde) u «Otras prioridades» como mejor gestión del mes "
+                      "en algún mes desde el de @desde (cierres mensuales + mes en curso); salen los que firmaron acuerdo o "
+                      "pagaron desde @desde (@desde = hoy − 90 días)",
+        "orden": [("Fecha_ultimo_contacto", False)],
+        "decidido": "02/12/2026",
+    },
+    "mant_especial_localizados": {
+        "archivo": "mant_especial_localizados.sql", "titulo": "Mant_especial_localizados",
+        "palabras": ("mantenimiento especial localizados", "moras altas localizados", "mant_especial_localizados"),
+        "definicion": "Intradia_Mantenimiento: MANTENIMIENTO-ESP-QNT o MANTENIMIENTO-QNT-MORAS-ALTAS, sin AsesorConfirmacion, "
+                      "mora != -99, localizado_historico = LOCALIZADO, sin acuerdo ni pago desde @desde; menos barridos del mes primero",
+        "orden": [("Num_Barridos_mes", True), ("Total_Barridos", True)],
+        "decidido": "02/12/2026",
+    },
+    "mant_especial_perdidos": {
+        "archivo": "mant_especial_perdidos.sql", "titulo": "Mant_especial_perdidos",
+        "palabras": ("mantenimiento especial perdidos", "moras altas perdidos", "mant_especial_perdidos"),
+        "definicion": "Intradia_Mantenimiento: MANTENIMIENTO-ESP-QNT o MANTENIMIENTO-QNT-MORAS-ALTAS, sin AsesorConfirmacion, "
+                      "mora != -99, localizado_historico = PERDIDO, sin acuerdo ni pago desde @desde; menos barridos del mes primero",
+        "orden": [("Num_Barridos_mes", True), ("Total_Barridos", True)],
+        "decidido": "02/12/2026",
+    },
 }
 
 
@@ -127,7 +153,7 @@ hoy AS (
   WHERE DATE(ges_fechaGestion) = @hoy AND UPPER(ges_estadoContacto) IN ('CLIENTE CONTACTADO', 'CLIENTE_CONTACTADO')
     AND UPPER(IFNULL(ges_canal, '')) NOT IN {WEB} AND ID_ContactoSalesforce IN (SELECT Contacto__c FROM q)
 )
-SELECT q.*, i.Operado_Por__c AS Operador, {sql_grupo('i.Operado_Por__c')} AS Operacion,
+SELECT q.*, i.Saldo_Capital_cliente AS Saldo_capital, i.Operado_Por__c AS Operador, {sql_grupo('i.Operado_Por__c')} AS Operacion,
   CASE WHEN i.Contacto__c IS NULL THEN 'no está en el intradía'
        WHEN UPPER(TRIM(IFNULL(i.Operado_Por__c, ''))) = 'PAZ_SALVO' OR pys.Contacto__c IS NOT NULL
             OR UPPER(IFNULL(i.Estado_Acuerdo_Pago_1, '')) LIKE '%PYS%' THEN 'paz y salvo / PYS'
@@ -218,6 +244,7 @@ def main():
     ap.add_argument("--con-contactados-hoy", action="store_true", help="no quitar los contactados hoy")
     ap.add_argument("--sql", action="store_true", help="solo imprimir el SQL")
     ap.add_argument("--skill", default="", help="skill del marcador (@skill), para las entradas que lo piden")
+    ap.add_argument("--limite", type=int, default=0, help="deja solo los N primeros según el orden de la entrada (0 = todos)")
     ap.add_argument("--operadores", default="", help="Operado_Por__c del intradía separados por coma (vacío = todos)")
     a = ap.parse_args()
 
@@ -280,6 +307,10 @@ def main():
     print(f"Teléfono (leyó {_gb(jt)} GB): " + " · ".join(f"{k} {v}" for k, v in b["Tipo_telefono"].value_counts().items())
           + (f" · salen sin teléfono: {sin}" if sin else ""))
     b = b[b["Telefono"].notna()]
+    if a.limite and len(b) > a.limite:
+        cols = [c for c, _ in cat["orden"]] + ["Contacto__c"]
+        b = b.sort_values(cols, ascending=[x for _, x in cat["orden"]] + [True]).head(a.limite)
+        print(f"Límite: quedan los {a.limite} primeros por {', '.join(c for c, _ in cat['orden'])}")
     cols_orden = ["Operacion", "Operador"] + [c for c, _ in cat["orden"]] + ["Contacto__c"]
     asc = [True, True] + [x for _, x in cat["orden"]] + [True]
     b = b.sort_values(cols_orden, ascending=asc).reset_index(drop=True)

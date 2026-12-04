@@ -82,6 +82,20 @@ def _enviados_hoy(puente_id, dia) -> set:
     return {f[0] for f in filas}
 
 
+def _enviados_dias_anteriores(puente_id, origenes, dia) -> set:
+    """
+    Claves que este puente ya mandó antes de «dia» desde esas campañas de origen. Una campaña de origen
+    que sigue viva al otro día (pausada tarde, o de varios días) muestra en «Ver Teléfonos» los positivos
+    de ayer: ya pasaron por el puente y no se vuelven a mandar (jtortiz 02/12/2026, 180621 → 180582).
+    """
+    if not origenes:
+        return set()
+    filas = (db.session.query(PuenteIvrEnviado.clave).distinct()
+             .filter(PuenteIvrEnviado.puente_id == puente_id, PuenteIvrEnviado.dia < dia,
+                     PuenteIvrEnviado.campana_origen.in_([str(o) for o in origenes])).all())
+    return {k for (k,) in filas}
+
+
 def _rutas(p) -> list:
     """Destino por operación: solo en la fuente IVR (la consulta generadora va a una sola destino)."""
     if pi.fuente_de(p.fuente) == pi.FUENTE_CONSULTA:
@@ -331,6 +345,8 @@ def _vuelta(puente_id, manual):
             unicos.append(x)
     hoy = ahora.date()
     nuevos, ya = pi.quitar_enviados(unicos, _enviados_hoy(p.id, hoy))
+    # Positivos de días anteriores que la campaña de origen sigue mostrando: ya pasaron por el puente.
+    nuevos, antes = pi.quitar_enviados(nuevos, _enviados_dias_anteriores(p.id, origenes, hoy))
 
     # A qué campaña va cada uno: sin rutas, todos a la destino; con rutas, por su operador.
     operadores, sin_campana = {}, 0
@@ -341,14 +357,14 @@ def _vuelta(puente_id, manual):
             logger.exception(f"Puente IVR #{p.id}: no se pudo leer la operación de los clientes")
             error = (f"No se pudo leer la operación de los clientes en BigQuery: {exc}. "
                      "No se envió nada (se reintenta en la siguiente vuelta).")
-            _guardar(p, resumen=pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, 0, 0), error=error)
+            _guardar(p, resumen=pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, 0, 0, antes=antes), error=error)
             log_activity(f"❌ {etiqueta}: {error}", "ERROR")
             return p.ultimo_error
     import informe_marcador as im
     asignados, sin_campana = pi.repartir(nuevos, operadores, rutas, p.campana_destino, im.operacion)
     asignados = asignados[:max(1, int(p.max_por_vuelta or pi.MAX_POR_VUELTA_DEFECTO))]
     if not asignados:
-        resumen = pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, 0, 0, sin_campana=sin_campana)
+        resumen = pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, 0, 0, sin_campana=sin_campana, antes=antes)
         error = None
         if _reanudar_pendiente.get(p.id):   # la vuelta anterior no pudo revisar la destino
             nota, error = _reanudar_destinos(p, sorted(_reanudar_pendiente[p.id]))
@@ -364,8 +380,9 @@ def _vuelta(puente_id, manual):
     return _enviar_y_cerrar(
         p, asignados, hoy, ahora, inicio, etiqueta,
         lambda env, err, por: pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, env, err,
-                                                por_destino=por if rutas else None, sin_campana=sin_campana),
-        clientes={"positivos": len(unicos), "ya enviados hoy": ya},
+                                                por_destino=por if rutas else None, sin_campana=sin_campana,
+                                                antes=antes),
+        clientes={"positivos": len(unicos), "ya enviados hoy": ya, "ya enviados otro día": antes},
         datos_log=datos_log, que="positivo(s)", rutas=rutas)
 
 

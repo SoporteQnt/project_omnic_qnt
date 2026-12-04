@@ -132,6 +132,8 @@ def sql_marcador(client, desde: date, hasta: date, hoy: date) -> str:
     """Resultados atribuidos a cada campaña por día y grupo de operación del cliente."""
     ini = desde - timedelta(days=VENTANA_PAGO)
     grupo = dm._GRUPO_OPERACION_SQL.replace("Operado_Por__c", "i.Operado_Por__c")
+    op_pago, joins_pago = ct.sql_operador_pago("prod.Operado_Por__c", "a.Contacto__c",
+                                               "SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE)")
     return f"""
 WITH camp AS (
   SELECT CodCampanna AS id, ANY_VALUE(Tipo) AS Tipo, TRIM(REGEXP_REPLACE(ANY_VALUE(Nombre), r'\\s+', ' ')) AS Nombre
@@ -217,12 +219,13 @@ prod AS (
   FROM `{ct.P}.Tablas_Reporteria.reporteMes` WHERE Catalogo_Entidad > 0 GROUP BY 1
 ),
 -- Clientes con recaudo como contacto.sql_clientes_recaudo: primer pago del mes
--- de cada cliente (domingo → lunes), sin operadores prohibidos.
+-- de cada cliente (domingo → lunes), sin operadores prohibidos (operador: ct.sql_operador_pago).
+intr AS ({ct.sql_intradia_operador_pago(client, _meses(desde, hasta), hoy)}),
 pagos_crudos AS (
-  SELECT a.Contacto__c AS c, IFNULL(prod.Operado_Por__c, 'SIN ASIGNACION') AS Operado_Por__c,
+  SELECT a.Contacto__c AS c, {op_pago} AS Operado_Por__c,
          SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE) AS f0
   FROM ({ct.sql_registro_pago_producto(ct.inicio_mes(ct.mes_de(desde)).isoformat())}) a
-  JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c
+  JOIN prod ON prod.Oportunidad_Producto__c = a.Oportunidad_Producto__c{joins_pago}
   WHERE (LOWER(a.Canal__c) NOT IN (SELECT LOWER(Canal_Pago) FROM `{ct.P}.Produccion.Canal_Pagos_Excluir_Tableros`)
          OR a.Canal__c IS NULL)
     AND a.Fecha_Pago__c < '{(hasta + timedelta(days=1)).isoformat()}'
@@ -282,6 +285,12 @@ SELECT ev.Fecha AS fecha, ev.CodCampanna AS campana_id, ANY_VALUE(ev.Tipo) AS ti
        ARRAY_AGG(IF(ev.acuerdos = 1, STRUCT(ev.Info1 AS cliente, CAST(ev.Fecha AS STRING) AS fecha,
                                            ROUND(ev.valor_acuerdos) AS valor, i.Operado_Por__c AS operador), NULL)
                  IGNORE NULLS) AS lista_acuerdos,
+       -- cada pago de lo que no generó ninguna campaña (En vivo › «Acuerdos y pagos de otros
+       -- canales», jtortiz 27/11/2026); solo fuera del marcador, para no engordar la respuesta
+       ARRAY_AGG(IF(ev.recaudo > 0 AND ev.CodCampanna IS NULL,
+                    STRUCT(ev.Info1 AS cliente, CAST(ev.Fecha AS STRING) AS fecha,
+                           ROUND(ev.recaudo) AS valor, i.Operado_Por__c AS operador), NULL)
+                 IGNORE NULLS) AS lista_pagos,
        ev.canal AS canal_fuera
 FROM ev
 LEFT JOIN (SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
@@ -308,7 +317,7 @@ def _clientes_recaudo(client, anio: int, hoy: date) -> list:
     if anio == hoy.year:
         return [f for filas in ct.clientes_recaudo_anio(client, hoy).values() for f in filas]
     return ct._guardado(("clientes_recaudo_anio_completo", anio), ct.TTL_CERRADO,
-                        lambda: ct._filas(client, ct.sql_clientes_recaudo(anio)))
+                        lambda: ct._filas(client, ct.sql_clientes_recaudo(client, date(anio, 1, 1), date(anio + 1, 1, 1), hoy)))
 
 
 def total_empresa(client, desde: date, hasta: date, hoy: date) -> dict:
@@ -489,13 +498,18 @@ def armar(filas: list, empresa: dict) -> dict:
     total, por_campana, por_dia, por_grupo = _vacio(), {}, {}, {}
     # Lo que no generó ninguna campaña del marcador (WhatsApp, inbound…), por canal de la gestión
     # (contactos y acuerdos) o del acuerdo que originó el pago. Marcador + fuera = empresa.
-    fuera = {**_vacio(), "por_canal": {}}
+    # Cada acuerdo y cada pago de fuera con su canal (En vivo › «Acuerdos y pagos de otros canales»).
+    fuera = {**_vacio(), "por_canal": {}, "lista_acuerdos": [], "lista_pagos": []}
     for f in filas:
         cid = str(f.get("campana_id") or "")
         if not cid:
             canal = f.get("canal_fuera") or SIN_GESTION
             _sumar(fuera, f)
             _sumar(fuera["por_canal"].setdefault(canal, {"canal": canal, **_vacio()}), f)
+            for lista in ("lista_acuerdos", "lista_pagos"):
+                fuera[lista].extend({"cliente": x.get("cliente"), "fecha": x.get("fecha"), "valor": round(x.get("valor") or 0),
+                                     "operador": x.get("operador") or "", "canal": canal}
+                                    for x in (f.get(lista) or []))
             continue
         _sumar(total, f)
         c = por_campana.setdefault(cid, {"campana_id": cid, "nombre": f.get("nombre"), "tipo": f.get("tipo"),
@@ -516,6 +530,8 @@ def armar(filas: list, empresa: dict) -> dict:
              for c in ("contactos", "recontactos", "nuevos", "acuerdos", "valor_acuerdos", "clientes_recaudo", "recaudo")}
     orden_grupos = dm.GRUPOS_OPERACION + [dm.SIN_OPERACION]
     fuera["valor_acuerdos"], fuera["recaudo"] = round(fuera["valor_acuerdos"]), round(fuera["recaudo"])
+    for lista in ("lista_acuerdos", "lista_pagos"):
+        fuera[lista].sort(key=lambda a: (a["fecha"] or "", a["valor"]), reverse=True)   # más reciente y mayor primero
     fuera["por_canal"] = sorted(({**x, "valor_acuerdos": round(x["valor_acuerdos"]), "recaudo": round(x["recaudo"])}
                                  for x in fuera["por_canal"].values()),
                                 key=lambda x: (-x["acuerdos"], -x["contactos"]))

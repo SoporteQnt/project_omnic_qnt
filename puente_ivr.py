@@ -433,10 +433,11 @@ def _n(x) -> str:
 
 
 def resumen_vuelta(origenes: int, leidos: int, positivos: int, ya: int, enviados: int, errores: int,
-                   por_destino: dict = None, sin_campana: int = 0) -> str:
+                   por_destino: dict = None, sin_campana: int = 0, antes: int = 0) -> str:
     """por_destino = {campaña: enviados} cuando el puente reparte por operación."""
     texto = (f"{origenes} campaña(s), {_n(leidos)} registros leídos, {_n(positivos)} positivos, "
-             f"{_n(ya)} ya enviados hoy, {_n(enviados)} enviados")
+             f"{_n(ya)} ya enviados hoy, " + (f"{_n(antes)} ya enviados otro día, " if antes else "") +
+             f"{_n(enviados)} enviados")
     if por_destino and (len(por_destino) > 1 or sin_campana):
         texto += " (" + ", ".join(f"{_n(n)} a {c}" for c, n in por_destino.items()) + ")"
     texto += f", {_n(errores)} con error" if errores else ""

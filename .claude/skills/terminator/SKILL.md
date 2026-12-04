@@ -16,8 +16,8 @@ Prioridad para el brazo del predictivo, de la más cercana a la plata a la más 
 
 | # | Campaña | KPI | Quiénes (desde el intradía de hoy + Salesforce) | Teléfono a marcar |
 |---|---|---|---|---|
-| 1 | **Recaudo** | pago de la cuota | último acuerdo abierto (VIGENTE / PENDIENTE APROBACION / GENERADO) cuya **primera cuota sin pagar** vence entre 3 días antes y 7 días después del envío. Sub: `pendiente` (cuota inicial) / `cuota` (mensual) | el de la gestión en que firmó el acuerdo → último contacto → historia |
-| 2 | **Caídos** | nuevo acuerdo | acuerdo abierto con la cuota vencida hace **más de 3 días** sin pago, o ANULADO_VENCIMIENTO, con la fecha incumplida en los **últimos 6 meses**. Incluye a quien firmó este mes y no pagó | igual que Recaudo |
+| 1 | **Recaudo** | pago de la cuota | último acuerdo abierto (VIGENTE / PENDIENTE APROBACION / GENERADO) **al día hasta hoy** (por valor) cuya próxima cuota sin cubrir vence de hoy a 7 días después del envío. Sub: `pendiente` (cuota inicial) / `cuota` (mensual) | el de la gestión en que firmó el acuerdo → último contacto → historia |
+| 2 | **Caídos** | nuevo acuerdo | **lógica oficial de caídos** (30/11/2026, `consultas/catalogo/caidos.sql`): una cuota de **antes de hoy** que lo pagado no cubre, por **valor** y **sin días de gracia** (un abono parcial no lo saca), o ANULADO_VENCIMIENTO; primera cuota sin cubrir en los **últimos 6 meses** (Terminator mantiene 6 meses; la base oficial de `/bases` solo toma los caídos nuevos del periodo) | igual que Recaudo |
 | 3 | **Venta** | acuerdo | contacto efectivo este mes (sin web/FB/IG; gestiones ~5 min o intradía), sin acuerdo ni pago este mes. Sub `calentar` = Renuente / No interesado: **nunca predictivo** (SMS o audio) | último contacto efectivo → historia |
 | 4 | **Contacto** | contacto efectivo del mes | `localizado_historico` LOCALIZADO sin contacto este mes + **todo** PERDIDO. Sub `localizado` / `perdido` | historia (h1: donde contestó el titular, rotando) → último contacto |
 | 5 | **Localización** | nuevo localizado | `localizado_historico` NO_LOCALIZADO | Audio: barrido (siguiente número sin probar). Predictivo: el que contestó → historia |
@@ -74,7 +74,8 @@ campañas** en una tarea, y las llamadas (predictivo, audio, doble vía) nunca c
 `perdido` o solo `localizado` dentro de Contacto: si el usuario dice «perdidos», no metas localizados),
 `--saldo-min` / `--saldo-max` (saldo capital en pesos), `--perdidos-desde` / `--perdidos-hasta` (fecha del
 último contacto del perdido, AAAA-MM-DD; «perdidos de diciembre 2025 para atrás» = `--perdidos-hasta
-2025-12-31`). Si una condición se puede leer de dos formas, muestra las dos cifras y pregunta. Quedan escritas
+2025-12-31`), `--entidad "BANCOLOMBIA,BANCO DE BOGOTA"` (Entidad_principal que empieza así: toma
+BANCOLOMBIA2, BANCOLOMBIA3P1…), `--castigo-max 60` (menos de N meses de castigo, `TiempoCastigo__c`). Si una condición se puede leer de dos formas, muestra las dos cifras y pregunta. Quedan escritas
 en la estrategia de la tarea.
 
 ## Cómo trabajas
@@ -96,6 +97,8 @@ en la estrategia de la tarea.
 5. **Arma la base** y revisa con el usuario: `python terminator.py base --campana caidos --operacion RBK
    --canal Predictivo [--tamano 2500] [--sub pendiente] [--franja AM] [--envio …]` → Excel en
    `Descargas\Terminator_<DD-MM-AAAA>\` (hoja Base: Contacto__c, Telefono; hoja Detalle).
+   **Varias operaciones a la vez**: `--operacion "QNT_COBRO,QNT_COBRO_2,CYC,AVALOGIC"` lee el intradía UNA vez y
+   arma (o sube) una tarea por operación. Nunca corras un ciclo de varios `subir` seguidos: cada uno relee ~12 GB.
 6. **Sube solo con su sí explícito en esta conversación** (cada tarea): lo mismo que `base` +
    `subir --usuario <su correo> --motivo "…" --si`. Lee los datos de nuevo (acuerdos y pagos al día) y guarda
    la tarea **aprobada** en el Ciclo (`Temporal.Omnic_Ciclo_Tareas` / `_Clientes`, origen `terminator`,

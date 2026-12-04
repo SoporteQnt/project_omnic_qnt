@@ -43,6 +43,11 @@ class ReglasConsulta(unittest.TestCase):
         self.assertTrue(any("origen" in f for f in faltan))
         self.assertTrue(any("positivo" in f for f in faltan))
 
+    def test_resumen_dias_anteriores(self):
+        r = pi.resumen_vuelta(1, 2000, 1698, 0, 0, 0, antes=1698)
+        self.assertIn("1.698 ya enviados otro día", r)
+        self.assertNotIn("otro día", pi.resumen_vuelta(1, 10, 5, 0, 5, 0))
+
     def test_en_destino(self):
         d = pi.en_destino([{"Info 1": "C1", "Teléfono": "3001234567"}, {"Info 1": "SENUELO", "Teléfono": "3000000001"}],
                           [("C2", "573009876543"), (None, "")])
