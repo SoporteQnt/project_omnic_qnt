@@ -10550,7 +10550,9 @@ def recaudo_ritmo_meta():
 @app.route("/flujos")
 def flujos_pagina():
     import flujos_seguimiento as _fs
-    return render_template("contacto/flujos.html", canales=_fs.CANALES, operaciones=_fs.OPERACIONES)
+    return render_template("contacto/flujos.html", canales=_fs.CANALES, operaciones=_fs.OPERACIONES,
+                           canales_crear=_fs.CANALES_CREAR, defecto_crear=_fs.DEFECTO_CREAR,
+                           resultados=_fs.RESULTADOS)
 
 
 @app.route("/api/flujos")

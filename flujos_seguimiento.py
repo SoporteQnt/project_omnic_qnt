@@ -19,6 +19,32 @@ MAX_DIAS = 92          # el Tablero y los resultados no aceptan más de 3 meses
 CANALES = ("Predictivo", "IVR audio", "IVR mudo", "Doble vía", "Triple vía", "SMS", "Email", "Otro")
 OPERACIONES = ("RBK", "MANTENIMIENTO", "JURIDICO", "DIGITAL", "SATELITES", "OTRA")
 
+# Pasos sin ID: Omnic crea la campaña con valores fijos (rodri 04/12/2026), solo en los canales que no
+# necesitan audio. Se crean al «Activar» el flujo (fase 2); hoy solo quedan guardados.
+CANALES_CREAR = ("Predictivo", "IVR mudo")
+DEFECTO_CREAR = {"lineas": 7, "reintentos": 4, "remarcado_min": 5, "remarcar": "todos los resultados"}
+
+# Resultados del marcador (columna resultado de Campanas_Marcador = «Estado» de Ver Teléfonos en
+# EstaQ) que se pueden mandar por una rama, con el nombre que se ve en la pantalla.
+RESULTADOS = (
+    ("Efectiva Audio 1", "Escuchó el audio"),
+    ("Contestada sin Procesar", "Contestó y colgó"),
+    ("Cola Opcion (Marco 1)", "Marcó 1"),
+    ("Predictivo - Contesto Agente", "Habló con asesor"),
+    ("Ingreso Cola", "Entró a la cola"),
+    ("Envia WhatsApp", "Pidió WhatsApp"),
+    ("Maquina Contestadora", "Buzón / máquina"),
+    ("Marcado, no contestado", "No contestó"),
+    ("Ocupado", "Ocupado"),
+    ("Remarcar", "Remarcar"),
+    ("Desconectado", "Desconectado"),
+    ("No Marcado", "No se marcó"),
+    ("Pendiente Marcar Telefono 2", "Pendiente teléfono 2"),
+    ("Pendiente Marcar Telefono 3", "Pendiente teléfono 3"),
+)
+PARAR = "parar"        # destino de una rama: dejar de marcar a esos clientes en este flujo
+MAX_RAMAS_PASO = 8
+
 
 def _texto(valor, largo) -> str:
     return re.sub(r"\s+", " ", str(valor or "")).strip()[:largo]
@@ -48,10 +74,49 @@ def normalizar_pasos(pasos) -> list:
         if len(campanas) > MAX_CAMPANAS_PASO:
             raise ValueError(f"Paso {i}: máximo {MAX_CAMPANAS_PASO} campañas.")
         buscar = _texto(p.get("buscar"), 60)
-        if not campanas and len(buscar) < 3:
-            raise ValueError(f"Paso {i} ({nombre}): pon los IDs de las campañas o un texto del nombre de 3 letras o más.")
+        crear = bool(p.get("crear")) and not campanas and not buscar
+        if crear and canal not in CANALES_CREAR:
+            raise ValueError(f"Paso {i} ({nombre}): Omnic solo crea sola la campaña de {' o '.join(CANALES_CREAR)}; "
+                             f"para {canal} pon el ID de una campaña ya creada (lleva audio).")
+        if not crear and not campanas and len(buscar) < 3:
+            raise ValueError(f"Paso {i} ({nombre}): pon los IDs de las campañas, un texto del nombre de 3 letras o más, "
+                             f"o marca «Crear con valores por defecto» (solo {' o '.join(CANALES_CREAR)}).")
         salida.append({"nombre": nombre, "canal": canal, "campanas": campanas, "buscar": buscar,
-                       "que_hacer": _texto(p.get("que_hacer"), 200)})
+                       "crear": crear, "que_hacer": _texto(p.get("que_hacer"), 200), "ramas": p.get("ramas") or []})
+    for i, paso in enumerate(salida, 1):
+        paso["ramas"] = normalizar_ramas(paso["ramas"], i, len(salida))
+    return salida
+
+
+def normalizar_ramas(ramas, paso: int, total: int) -> list:
+    """[{resultados: [..], destino: n.º de un paso POSTERIOR | "parar"}]. Un resultado va a una sola rama;
+    los que no están en ninguna se quedan en el paso. ValueError con el motivo."""
+    if not isinstance(ramas, list):
+        raise ValueError(f"Paso {paso}: ramas con formato inválido.")
+    if len(ramas) > MAX_RAMAS_PASO:
+        raise ValueError(f"Paso {paso}: máximo {MAX_RAMAS_PASO} ramas.")
+    validos = {r for r, _ in RESULTADOS}
+    vistos, salida = set(), []
+    for k, r in enumerate(ramas, 1):
+        if not isinstance(r, dict):
+            raise ValueError(f"Paso {paso}, rama {k}: formato inválido.")
+        resultados = [x for x in dict.fromkeys(_texto(x, 60) for x in (r.get("resultados") or [])) if x]
+        if not resultados:
+            continue   # rama vacía en el formulario: se ignora
+        raros = [x for x in resultados if x not in validos]
+        if raros:
+            raise ValueError(f"Paso {paso}: resultado desconocido «{raros[0]}».")
+        repetidos = [x for x in resultados if x in vistos]
+        if repetidos:
+            raise ValueError(f"Paso {paso}: «{repetidos[0]}» está en dos ramas; cada resultado va a un solo lado.")
+        vistos.update(resultados)
+        destino = str(r.get("destino") or "").strip().lower()
+        if destino != PARAR:
+            if not destino.isdigit() or not (paso < int(destino) <= total):
+                raise ValueError(f"Paso {paso}: cada rama va a un paso de más adelante (del {paso + 1} al {total}) "
+                                 f"o a «dejar de marcar».")
+            destino = int(destino)
+        salida.append({"resultados": resultados, "destino": destino})
     return salida
 
 
