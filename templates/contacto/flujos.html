@@ -1,59 +1,90 @@
 {% extends "contacto/base.html" %}
-{# Flujos: seguimiento de cada flujo (p. ej. RBK · Perdidos) paso a paso, como los diagramas del
-   plan: cada paso son campañas del marcador (IDs de EstaQ o un texto del nombre) y se mide con
-   /api/ivr/dashboard (base, marcados, contestados, resultados del marcador) y /api/ivr/resultados
-   (contactos, acuerdos y recaudo atribuidos a la campaña): las mismas cifras del Tablero y En vivo.
-   Los flujos viven en app.db (FlujoSeguimiento, flujos_seguimiento.py); crear, editar y borrar
-   solo Admin. #}
+{# Flujos: cada flujo (p. ej. RBK · Perdidos) paso a paso y con RAMAS por resultado del marcador
+   (rodri 04/12/2026): en cada paso se escoge a mano qué resultados pasan a qué paso (o se dejan de
+   marcar). Cada paso es una campaña con ID (o un texto del nombre) o, en Predictivo / IVR mudo, una
+   que Omnic creará con valores por defecto al «Activar» (fase 2: hoy solo se guarda).
+   Se mide con /api/ivr/dashboard (base, marcados, resultados) y /api/ivr/resultados (contactos,
+   acuerdos, recaudo), las mismas cifras del Tablero y En vivo; las flechas de las ramas llevan
+   cuántos registros quedaron en esos resultados. Flujos en app.db (FlujoSeguimiento,
+   flujos_seguimiento.py); crear, editar y borrar solo Admin. #}
 {% block title %}Performance · Flujos{% endblock %}
 {% block page_title %}Flujos{% endblock %}
-{% block page_subtitle %}Cada flujo paso a paso: qué se marcó, qué contestó y cuánto recaudo trajo{% endblock %}
+{% block page_subtitle %}Cada flujo paso a paso: qué resultado va a qué paso, qué contestó y cuánto recaudo trajo{% endblock %}
 
 {% block contacto_css %}
 <style>
 .ct #alertas-pie[hidden] { display: none; }
-.ct .fl-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.ct .fl-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: flex-start; }
 .ct .fl-cab h3 { margin: 0; }
-.ct .fl-meta { color: var(--ink-3); font-size: 12.5px; margin-top: 2px; }
-.ct .fl-acc button { margin-left: 4px; }
-.ct .fl-pasos { display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding: 6px 2px 10px; }
-.ct .fl-paso { flex: 0 0 250px; border: 1px solid var(--line, var(--surface-2)); border-radius: var(--r-md); padding: 10px 12px;
-  background: var(--surface, #fff); display: flex; flex-direction: column; gap: 8px; }
-.ct .fl-flecha { flex: 0 0 28px; display: flex; align-items: center; justify-content: center; color: var(--ink-3); }
-.ct .fl-paso .tit { display: flex; gap: 8px; align-items: flex-start; }
-.ct .fl-paso .num { flex: 0 0 22px; height: 22px; border-radius: 50%; background: var(--s1, #007FBC); color: #fff; font-size: 12px;
-  display: flex; align-items: center; justify-content: center; font-weight: 600; }
-.ct .fl-paso .nom { font-weight: var(--fw-medium); font-size: 13.5px; line-height: 1.25; }
-.ct .fl-paso .camp { color: var(--ink-3); font-size: 11.5px; overflow-wrap: anywhere; }
-.ct .fl-cifras { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
-.ct .fl-cifras div { display: flex; flex-direction: column; }
-.ct .fl-cifras span { color: var(--ink-3); font-size: 11.5px; }
-.ct .fl-cifras b { font-variant-numeric: tabular-nums; font-size: 14px; }
-.ct .fl-cifras b small { color: var(--ink-3); font-weight: 400; font-size: 11.5px; margin-left: 3px; }
-.ct .fl-res { display: grid; gap: 3px; font-size: 11.5px; }
-.ct .fl-res .r { display: grid; grid-template-columns: 1fr 70px 38px; gap: 6px; align-items: center; }
-.ct .fl-res .r .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
-.ct .fl-res .r .b { height: 7px; border-radius: 0 4px 4px 0; background: var(--s1, #007FBC); }
-.ct .fl-res .r.contestado .b { background: var(--good); } .ct .fl-res .r.maquina .b { background: var(--s4, #eda100); }
-.ct .fl-res .r.no_contesta .b, .ct .fl-res .r.desconectado .b { background: var(--ink-3); }
-.ct .fl-res .r .n { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); }
-.ct .fl-neg { border-top: 1px dashed var(--line, var(--surface-2)); padding-top: 6px; }
-.ct .fl-hacer { font-size: 11.5px; color: var(--ink-2); background: var(--surface-2); border-radius: var(--r-sm, 6px); padding: 5px 7px; }
-.ct .fl-tot { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 10px 12px; border-radius: var(--r-md); background: var(--primary-50, var(--surface-2)); font-size: 13px; }
-.ct .fl-tot b { font-variant-numeric: tabular-nums; }
+.ct .fl-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.ct .fl-chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.ct .fl-acc { display: flex; gap: 4px; }
+.ct .fl-kpis { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 2px; }
+.ct .fl-kpi { background: var(--surface-2); border-radius: var(--r-md); padding: 8px 14px; min-width: 120px; }
+.ct .fl-kpi span { display: block; font-size: 11.5px; color: var(--ink-3); }
+.ct .fl-kpi b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.ct .fl-kpi small { color: var(--ink-3); margin-left: 4px; }
+/* Diagrama: tarjetas en columnas y flechas en un SVG encima (se dibujan con la posición real). */
+.ct .fl-lienzo { position: relative; overflow-x: auto; padding: 8px 2px 14px; }
+.ct .fl-cols { display: flex; align-items: flex-start; gap: 84px; position: relative; z-index: 1; width: max-content; }
+.ct .fl-svg { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; overflow: visible; }
+.ct .fl-paso { width: 286px; border: 1px solid var(--line, var(--surface-2)); border-radius: 12px; background: var(--surface, #fff);
+  box-shadow: 0 1px 2px rgba(0,0,0,.05); overflow: hidden; }
+.ct .fl-paso .band { height: 5px; background: var(--c, var(--s1)); }
+.ct .fl-paso .cab { padding: 10px 12px 8px; display: flex; gap: 9px; align-items: flex-start; }
+.ct .fl-paso .num { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--c, var(--s1)); color: #fff; font-weight: 700;
+  font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.ct .fl-paso .nom { font-weight: 600; font-size: 14px; line-height: 1.25; }
+.ct .fl-paso .sub { font-size: 11.5px; color: var(--ink-3); margin-top: 2px; overflow-wrap: anywhere; }
+.ct .fl-paso .sub b { color: var(--c, var(--s1)); font-weight: 600; }
+.ct .fl-paso .cuerpo { padding: 0 12px 10px; display: grid; gap: 8px; }
+.ct .fl-mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.ct .fl-mini div { background: var(--surface-2); border-radius: 8px; padding: 5px 7px; }
+.ct .fl-mini span { display: block; font-size: 10.5px; color: var(--ink-3); }
+.ct .fl-mini b { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.ct .fl-mini small { font-size: 10.5px; color: var(--ink-3); margin-left: 2px; }
+.ct .fl-ramas { display: grid; gap: 3px; }
+.ct .fl-ramas h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); margin: 2px 0; font-weight: 600; }
+.ct .fl-r { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; padding: 5px 7px; border-radius: 8px;
+  border-left: 3px solid var(--rc, var(--ink-3)); background: color-mix(in srgb, var(--rc, var(--ink-3)) 8%, transparent); font-size: 12px; }
+.ct .fl-r .t { color: var(--ink-1, inherit); }
+.ct .fl-r .n { font-variant-numeric: tabular-nums; font-weight: 600; }
+.ct .fl-r .d { grid-column: 1 / -1; font-size: 11px; color: var(--rc, var(--ink-3)); font-weight: 600; }
+.ct .fl-r.queda { --rc: var(--ink-3); background: transparent; border-left-style: dashed; }
+.ct .fl-r.parar { --rc: var(--critical); }
+.ct .fl-neg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; border-top: 1px dashed var(--line, var(--surface-2)); padding-top: 7px; font-size: 12px; }
+.ct .fl-neg span { color: var(--ink-3); } .ct .fl-neg b { float: right; font-variant-numeric: tabular-nums; }
+.ct .fl-hacer { font-size: 11.5px; color: var(--ink-2); background: var(--surface-2); border-radius: 8px; padding: 5px 8px; }
 .ct .fl-aviso { color: var(--ink-3); font-size: 12.5px; }
-.ct .fl-form { display: grid; gap: 10px; }
-.ct .fl-form .fila { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.ct .fl-crear { font-size: 12px; color: var(--ink-2); background: var(--primary-50, var(--surface-2)); border-radius: 8px; padding: 6px 8px; }
+/* Formulario */
+.ct .fl-form { display: grid; gap: 12px; }
+.ct .fl-form .fila { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; }
 .ct .fl-form label { font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
-.ct .fl-form .paso-f { border: 1px solid var(--line, var(--surface-2)); border-radius: var(--r-md); padding: 10px; display: grid; gap: 8px; }
-.ct .fl-form .paso-f .fila { grid-template-columns: 1.4fr 1fr 1.2fr 1fr auto; align-items: end; }
-.ct .fl-form .err { color: var(--critical); font-size: 13px; }
+.ct .paso-f { border: 1px solid var(--line, var(--surface-2)); border-left: 5px solid var(--c, var(--s1)); border-radius: 12px; padding: 12px; display: grid; gap: 10px; }
+.ct .paso-f .tit { display: flex; align-items: center; gap: 10px; }
+.ct .paso-f .tit .num { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--c, var(--s1)); color: #fff; font-weight: 700;
+  font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.ct .paso-f .tit .fila { flex: 1; }
+.ct .modo { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; align-items: center; }
+.ct .modo label { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-1, inherit); cursor: pointer; }
+.ct .modo label.off { opacity: .45; cursor: not-allowed; }
+.ct .rama-f { display: grid; grid-template-columns: 1fr 210px 34px; gap: 8px; align-items: start; padding: 8px; border-radius: 10px; background: var(--surface-2); }
+.ct .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.ct .chips button { border: 1px solid var(--line, #d0d5dd); background: var(--surface, #fff); border-radius: 999px; font-size: 12px; padding: 3px 10px; cursor: pointer; color: var(--ink-2); }
+.ct .chips button.on { background: var(--s1); border-color: var(--s1); color: #fff; }
+.ct .chips button:disabled { opacity: .35; cursor: not-allowed; text-decoration: line-through; }
+.ct .rama-f .flecha { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.ct .ramas-tit { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+.ct .ramas-tit small { font-weight: 400; color: var(--ink-3); }
+.ct .fl-form .err { color: var(--critical); font-size: 13px; margin: 0; }
 .ct details.notas { font-size: 12.5px; color: var(--ink-2); margin-top: 16px; }
 .ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
 .ct details.notas ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 @media (max-width: 768px) {
-  .ct .fl-paso { flex-basis: 220px; }
-  .ct .fl-form .paso-f .fila { grid-template-columns: 1fr 1fr; }
+  .ct .fl-cols { gap: 56px; }
+  .ct .fl-paso { width: 250px; }
+  .ct .rama-f { grid-template-columns: 1fr; }
 }
 </style>
 {% endblock %}
@@ -71,9 +102,18 @@ const { nf, moneyM, esc, fecha, error } = CT;
 const ADMIN = {{ 'true' if usuario_actual and usuario_actual.perfil == 'admin' else 'false' }};
 const CANALES = {{ canales | list | tojson }};
 const OPERACIONES = {{ operaciones | list | tojson }};
+const CANALES_CREAR = {{ canales_crear | list | tojson }};
+const DEFECTO = {{ defecto_crear | tojson }};
+const RESULTADOS = {{ resultados | list | tojson }};       // [[resultado del marcador, nombre en pantalla], …]
+const NOMBRE_RES = Object.fromEntries(RESULTADOS);
 const $ = id => document.getElementById(id);
 let flujos = [], hoy = '';
 const medidas = {};   // id del flujo → {pasos: [...], total} | {error}
+// Color de cada canal (paleta Omnic) y de cada paso destino de una flecha.
+const COLOR_CANAL = { 'Predictivo': 'var(--s7)', 'IVR audio': 'var(--s3)', 'IVR mudo': 'var(--s3)', 'Doble vía': 'var(--s1)',
+                      'Triple vía': 'var(--s1)', 'SMS': 'var(--s2)', 'Email': 'var(--s4)', 'Otro': 'var(--ink-3)' };
+const colorPaso = p => COLOR_CANAL[p?.canal] || 'var(--s1)';
+const textoDefecto = `${DEFECTO.lineas} líneas · ${DEFECTO.reintentos} reintentos · remarcado cada ${DEFECTO.remarcado_min} min · remarca ${DEFECTO.remarcar}`;
 
 // GET a las APIs del marcador ({success, message}) y de la página ({error}).
 const ESPERA_MAX = 150000;   // 2,5 min por consulta: después se muestra el error en vez de «Midiendo…» para siempre
@@ -150,35 +190,75 @@ async function medir(f) {
   pintarFlujo(f);
 }
 
-const pctTxt = (a, b) => b ? nf(100 * a / b, 1) + '%' : '–';
-const cifra = (lbl, v, sub = '') => `<div><span>${lbl}</span><b>${v}${sub ? `<small>${sub}</small>` : ''}</b></div>`;
+const pctTxt = (a, b) => b ? nf(100 * a / b, 0) + '%' : '';
+const mini = (lbl, v, sub = '') => `<div><span>${lbl}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
 
-function pasoHtml(p, i, m) {
-  const camp = [p.campanas.length ? 'IDs ' + p.campanas.join(', ') : '', p.buscar ? `nombre con «${esc(p.buscar)}»` : ''].filter(Boolean).join(' · ');
-  let cuerpo = `<span class="fl-aviso"><i class="fas fa-spinner fa-spin"></i> ${esc(m?.estado || 'Midiendo…')}</span>`;
+function pasoHtml(f, p, i, m) {
+  const camp = p.crear ? '<b>Omnic la crea</b> al activar'
+    : [p.campanas.length ? 'IDs ' + esc(p.campanas.join(', ')) : '', p.buscar ? `nombre con «${esc(p.buscar)}»` : ''].filter(Boolean).join(' · ');
+  const x = m && m.pasos ? m.pasos[i] : null;
+  const cuenta = {};   // resultado → registros
+  (x?.resultados || []).forEach(r => { cuenta[r.resultado] = r.registros; });
+  let cuerpo;
   if (m && m.error) cuerpo = '';
-  else if (m && m.pasos) {
-    const x = m.pasos[i], c = x.cifras, n = x.negocio;
-    const maxR = Math.max(1, ...x.resultados.map(r => r.registros));
-    const res = x.resultados.slice(0, 6).map(r => `<div class="r ${esc(r.categoria || '')}" title="${esc(r.resultado)}: ${nf(r.registros)}">
-        <span class="t">${esc(r.resultado)}</span><span><span class="b" style="display:block;width:${(100 * r.registros / maxR).toFixed(0)}%"></span></span>
-        <span class="n">${nf(r.registros)}</span></div>`).join('');
-    cuerpo = !x.campanas_vistas.length ? '<span class="fl-aviso">El marcador todavía no tiene llamadas de estas campañas en esas fechas.</span>' : `
-      <div class="fl-cifras">
-        ${cifra('Base', nf(c.base))}${cifra('Marcados', nf(c.marcados), pctTxt(c.marcados, c.base))}
-        ${cifra('Contestados', nf(c.contestados), pctTxt(c.contestados, c.marcados))}
-        ${c.positivos_ivr ? cifra('Positivos IVR', nf(c.positivos_ivr), pctTxt(c.positivos_ivr, c.marcados)) : cifra('Al asesor', nf(c.al_agente), pctTxt(c.al_agente, c.marcados))}
-      </div>
-      ${res ? `<div class="fl-res">${res}</div>` : ''}
-      <div class="fl-cifras fl-neg">
-        ${cifra('Contactos', nf(n.contactos))}${cifra('Acuerdos', nf(n.acuerdos), moneyM(n.valor_acuerdos))}
-        ${cifra('Clientes que pagaron', nf(n.clientes_recaudo))}${cifra('Recaudo', moneyM(n.recaudo))}
-      </div>`;
+  else if (!x) cuerpo = `<span class="fl-aviso"><i class="fas fa-spinner fa-spin"></i> ${esc(m?.estado || 'Midiendo…')}</span>`;
+  else if (!x.campanas_vistas.length) cuerpo = p.crear
+    ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> Se crea con ${esc(textoDefecto)}.</div>`
+    : '<span class="fl-aviso">El marcador todavía no tiene llamadas de esta campaña en esas fechas (salen ~30 min después de marcar).</span>';
+  else {
+    const c = x.cifras;
+    cuerpo = `<div class="fl-mini">${mini('Base', nf(c.base))}${mini('Marcados', nf(c.marcados), pctTxt(c.marcados, c.base))}
+      ${mini('Contestó', nf(c.contestados), pctTxt(c.contestados, c.marcados))}</div>`;
   }
-  return `<div class="fl-paso">
-    <div class="tit"><span class="num">${i + 1}</span><div><div class="nom">${esc(p.nombre)}</div>
-      <span class="pill">${esc(p.canal)}</span> <span class="camp">${camp}</span></div></div>
-    ${cuerpo}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-arrow-turn-down"></i> ${esc(p.que_hacer)}</div>` : ''}</div>`;
+  // Ramas: lo que el usuario escogió, con cuántos registros quedaron en esos resultados.
+  const enRama = new Set();
+  const ramas = (p.ramas || []).map((r, k) => {
+    r.resultados.forEach(z => enRama.add(z));
+    const n = r.resultados.reduce((a, z) => a + (cuenta[z] || 0), 0);
+    const parar = r.destino === 'parar';
+    const dest = parar ? null : f.pasos[r.destino - 1];
+    return `<div class="fl-r ${parar ? 'parar' : ''}" ${parar ? '' : `data-rama="${i}-${k}" data-destino="${r.destino - 1}" style="--rc:${colorPaso(dest)}"`}>
+      <span class="t">${r.resultados.map(z => esc(NOMBRE_RES[z] || z)).join(' · ')}</span><span class="n">${x ? nf(n) : ''}</span>
+      <span class="d">${parar ? '<i class="fas fa-ban"></i> Dejar de marcar' : `→ Paso ${r.destino}: ${esc(dest?.nombre || '')}`}</span></div>`;
+  }).join('');
+  const quedan = x ? x.resultados.filter(r => !enRama.has(r.resultado) && r.registros) : [];
+  const queda = quedan.length ? `<div class="fl-r queda"><span class="t">${quedan.slice(0, 4).map(r => esc(NOMBRE_RES[r.resultado] || r.resultado)).join(' · ')}${quedan.length > 4 ? ` y ${quedan.length - 4} más` : ''}</span>
+      <span class="n">${nf(quedan.reduce((a, r) => a + r.registros, 0))}</span><span class="d">Se quedan en este paso</span></div>` : '';
+  const n = x?.negocio;
+  const neg = x && x.campanas_vistas.length ? `<div class="fl-neg">
+      <div><span>Contactos</span><b>${nf(n.contactos)}</b></div><div><span>Acuerdos</span><b>${nf(n.acuerdos)}</b></div>
+      <div><span>Valor acuerdos</span><b>${moneyM(n.valor_acuerdos)}</b></div><div><span>Recaudo</span><b>${moneyM(n.recaudo)}</b></div></div>` : '';
+  return `<div class="fl-paso" data-paso="${i}" style="--c:${colorPaso(p)}"><div class="band"></div>
+    <div class="cab"><span class="num">${i + 1}</span><div><div class="nom">${esc(p.nombre)}</div>
+      <div class="sub"><b>${esc(p.canal)}</b> · ${camp}</div></div></div>
+    <div class="cuerpo">${cuerpo}
+      ${ramas || queda ? `<div class="fl-ramas"><h4>Resultados → a dónde van</h4>${ramas}${queda}</div>` : ''}
+      ${neg}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
+}
+
+// Flechas: de cada rama (borde derecho de su fila) a la tarjeta del paso destino (borde izquierdo).
+function flechas(caja) {
+  const lienzo = caja.querySelector('.fl-lienzo'), svg = caja.querySelector('.fl-svg');
+  if (!lienzo || !svg) return;
+  const base = lienzo.querySelector('.fl-cols').getBoundingClientRect();
+  svg.setAttribute('width', lienzo.scrollWidth); svg.setAttribute('height', lienzo.scrollHeight);
+  const llegadas = {};
+  let html = '<defs><marker id="fl-pt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>';
+  caja.querySelectorAll('[data-rama]').forEach(fila => {
+    const dest = caja.querySelector(`.fl-paso[data-paso="${fila.dataset.destino}"]`);
+    if (!dest) return;
+    const a = fila.getBoundingClientRect(), b = dest.getBoundingClientRect();
+    const k = llegadas[fila.dataset.destino] = (llegadas[fila.dataset.destino] || 0) + 1;
+    const x1 = a.right - base.left + 8, y1 = a.top + a.height / 2 - base.top + 8;
+    const x2 = b.left - base.left + 2, y2 = b.top - base.top + 24 + (k - 1) * 12 + 8;
+    const salto = x2 - x1 > 200;   // va a un paso que no es el siguiente: sube por encima
+    const d = salto
+      ? `M${x1},${y1} C${x1 + 40},${y1} ${x1 + 40},${4} ${x1 + 70},${4} L${x2 - 70},${4} C${x2 - 30},${4} ${x2 - 40},${y2} ${x2},${y2}`
+      : `M${x1},${y1} C${x1 + 45},${y1} ${x2 - 45},${y2} ${x2},${y2}`;
+    const color = getComputedStyle(fila).getPropertyValue('--rc').trim() || '#888';
+    html += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" marker-end="url(#fl-pt)" opacity=".85"/>`;
+  });
+  svg.innerHTML = html;
 }
 
 function pintarFlujo(f) {
@@ -194,41 +274,46 @@ function pintarFlujoSinCuidar(f) {
   const caja = document.querySelector(`[data-flujo="${f.id}"]`);
   if (!caja) return;
   const m = medidas[f.id];
-  const pasos = f.pasos.map((p, i) => pasoHtml(p, i, m)).join('<div class="fl-flecha"><i class="fas fa-arrow-right"></i></div>');
   const t = m && m.total;
-  const tot = t ? `<div class="fl-tot">
-      <span>Todo el flujo: marcados <b>${nf(t.cifras.marcados)}</b></span><span>contestados <b>${nf(t.cifras.contestados)}</b> (${pctTxt(t.cifras.contestados, t.cifras.marcados)})</span>
-      <span>contactos <b>${nf(t.negocio.contactos)}</b></span><span>acuerdos <b>${nf(t.negocio.acuerdos)}</b> por ${moneyM(t.negocio.valor_acuerdos)}</span>
-      <span>recaudo <b>${moneyM(t.negocio.recaudo)}</b></span>${m.segundos != null ? `<span class="fl-aviso">medido en ${nf(m.segundos)} s</span>` : ''}</div>` : '';
-  const rango = f.medir_desde ? `${fecha(f.medir_desde)} al ${fecha(f.medir_hasta)}${f.hasta ? '' : ' (sigue corriendo)'}` : '';
+  const kpis = t ? `<div class="fl-kpis">
+      <div class="fl-kpi"><span>Marcados</span><b>${nf(t.cifras.marcados)}</b></div>
+      <div class="fl-kpi"><span>Contestaron</span><b>${nf(t.cifras.contestados)}</b><small>${pctTxt(t.cifras.contestados, t.cifras.marcados)}</small></div>
+      <div class="fl-kpi"><span>Contactos</span><b>${nf(t.negocio.contactos)}</b></div>
+      <div class="fl-kpi"><span>Acuerdos</span><b>${nf(t.negocio.acuerdos)}</b><small>${moneyM(t.negocio.valor_acuerdos)}</small></div>
+      <div class="fl-kpi"><span>Recaudo</span><b>${moneyM(t.negocio.recaudo)}</b></div></div>` : '';
+  const rango = f.medir_desde ? `${fecha(f.medir_desde)} al ${fecha(f.medir_hasta)}${f.hasta ? '' : ' · sigue corriendo'}` : '';
   caja.innerHTML = `<div class="panel-head fl-cab"><div>
       <h3><i class="fas fa-diagram-project"></i> ${esc(f.nombre)}</h3>
-      <div class="fl-meta">${[f.operacion, f.objetivo, rango].filter(Boolean).map(esc).join(' · ')}</div></div>
+      <div class="fl-chips">${[f.operacion, f.objetivo, rango].filter(Boolean).map(v => `<span class="fl-chip">${esc(v)}</span>`).join('')}
+        ${m?.segundos != null ? `<span class="fl-chip">medido en ${nf(m.segundos)} s</span>` : ''}</div></div>
       <div class="fl-acc"><button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
-      ${ADMIN ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="editar"><i class="fas fa-pen"></i></button>
-        <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
+      ${ADMIN ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="editar" title="Editar"><i class="fas fa-pen"></i> Editar</button>
+        <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" title="Borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
+    ${kpis}
     ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
-    <div class="fl-pasos">${pasos}</div>${tot}
+    <div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">${f.pasos.map((p, i) => pasoHtml(f, p, i, m)).join('')}</div></div>
     ${f.notas ? `<p class="fl-aviso">${esc(f.notas)}</p>` : ''}`;
   caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
   if (ADMIN) {
     caja.querySelector('[data-acc="editar"]').onclick = () => formulario(f);
     caja.querySelector('[data-acc="borrar"]').onclick = () => borrar(f);
   }
+  requestAnimationFrame(() => flechas(caja));
 }
+window.addEventListener('resize', () => document.querySelectorAll('[data-flujo]').forEach(flechas));
 
 async function iniciar() {
   $('app').innerHTML = '<p class="estado">Cargando flujos…</p>';
   try { ({ flujos, hoy } = await api('/api/flujos')); } catch (e) { return error(e); }
   const lista = flujos.length ? flujos.map(f => `<div class="panel" data-flujo="${f.id}"></div>`).join('')
-    : `<div class="panel"><p class="estado">Todavía no hay flujos.${ADMIN ? ' Crea el primero con «Nuevo flujo» (p. ej. RBK · Perdidos con sus campañas por paso).' : ''}</p></div>`;
+    : `<div class="panel"><p class="estado">Todavía no hay flujos.${ADMIN ? ' Crea el primero con «Nuevo flujo» (p. ej. RBK · Perdidos: mudo → contestados a doble vía, buzón al alterno, desconectados fuera).' : ''}</p></div>`;
   $('app').innerHTML = `<div class="page"><div id="fl-form-caja"></div>${lista}
     <details class="notas"><summary>Cómo se mide</summary><ul>
-      <li>Cada paso son campañas del marcador: IDs de EstaQ y/o un texto del nombre (como el buscador del Tablero, p. ej. RBK-PERD-IVR).</li>
-      <li>Base, marcados, contestados, positivos IVR, al asesor y resultados: los del Tablero del marcador para esas campañas en las fechas del flujo.</li>
-      <li>Contactos, acuerdos, clientes que pagaron y recaudo: los de En vivo, atribuidos a la campaña que los generó (acuerdo → la campaña de la gestión que lo creó; pago → la campaña de su último acuerdo o contacto en 30 días).</li>
+      <li>Cada paso es una campaña del marcador: con su ID de EstaQ, con un texto del nombre (como el buscador del Tablero) o, en Predictivo e IVR mudo, una que Omnic creará con ${esc(textoDefecto)}.</li>
+      <li>Las ramas las escoges tú: qué resultados del paso pasan a qué paso o se dejan de marcar. El número de cada rama es cuántos registros de la campaña quedaron en esos resultados (Tablero del marcador). Lo que no está en ninguna rama se queda en el paso.</li>
+      <li>Por ahora el flujo mide y dibuja; no mueve clientes. Al activarlo (siguiente fase) cada rama será un Puente en vivo que pasa esos clientes a la campaña del paso destino cada 3 minutos.</li>
+      <li>Contactos, acuerdos y recaudo: los de En vivo, atribuidos a la campaña que los generó (acuerdo → la campaña de la gestión que lo creó; pago → la de su último acuerdo o contacto en 30 días).</li>
       <li>Un flujo sin fecha final se mide hasta hoy; nunca más de 92 días hacia atrás.</li>
-      <li>"Todo el flujo" suma los pasos: un cliente que pasó por dos pasos cuenta en los dos marcados, pero cada acuerdo y cada pago van a una sola campaña.</li>
     </ul></details></div>`;
   for (const f of flujos) pintarFlujo(f);
   for (const f of flujos) await medir(f);   // uno a la vez para no pedir todo junto a BigQuery
@@ -246,14 +331,34 @@ async function borrar(f) {
 
 // ---------- formulario (solo Admin) ----------
 const opcionesHtml = (lista, actual) => lista.map(v => `<option ${v === actual ? 'selected' : ''}>${esc(v)}</option>`).join('');
+
+function ramaForm(r = {}) {
+  const sel = new Set(r.resultados || []);
+  return `<div class="rama-f">
+    <div class="chips">${RESULTADOS.map(([v, t]) => `<button type="button" data-res="${esc(v)}" class="${sel.has(v) ? 'on' : ''}" title="${esc(v)}">${esc(t)}</button>`).join('')}</div>
+    <div class="flecha">→ <select class="form-control form-control-sm" name="destino" data-actual="${esc(String(r.destino ?? ''))}"></select></div>
+    <button type="button" class="btn btn-outline-danger btn-sm" data-quitar-rama title="Quitar rama"><i class="fas fa-times"></i></button></div>`;
+}
+
 function pasoForm(p = {}) {
-  return `<div class="paso-f"><div class="fila">
-    <label>Paso<input class="form-control form-control-sm" name="nombre" maxlength="80" value="${esc(p.nombre || '')}" placeholder="IVR audio al mejor teléfono"></label>
-    <label>Canal<select class="form-control form-control-sm" name="canal">${opcionesHtml(CANALES, p.canal || 'IVR audio')}</select></label>
-    <label>IDs de campaña<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}" placeholder="176411, 176412"></label>
-    <label>o texto del nombre<input class="form-control form-control-sm" name="buscar" maxlength="60" value="${esc(p.buscar || '')}" placeholder="RBK-PERD-IVR"></label>
-    <button type="button" class="btn btn-outline-danger btn-sm" data-quitar title="Quitar paso"><i class="fas fa-times"></i></button></div>
-    <label>Qué se hace con el resultado<input class="form-control form-control-sm" name="que_hacer" maxlength="200" value="${esc(p.que_hacer || '')}" placeholder="Los que contestan → puente al predictivo cada 60 min"></label></div>`;
+  const modo = p.crear ? 'crear' : 'id';
+  return `<div class="paso-f">
+    <div class="tit"><span class="num"></span><div class="fila">
+      <label>Nombre del paso<input class="form-control form-control-sm" name="nombre" maxlength="80" value="${esc(p.nombre || '')}" placeholder="IVR mudo a perdidos"></label>
+      <label>Canal<select class="form-control form-control-sm" name="canal">${opcionesHtml(CANALES, p.canal || 'IVR mudo')}</select></label></div>
+      <button type="button" class="btn btn-outline-danger btn-sm" data-quitar title="Quitar paso"><i class="fas fa-trash"></i></button></div>
+    <div class="modo">
+      <label><input type="radio" name="modo-${Math.random().toString(36).slice(2)}" value="id" ${modo === 'id' ? 'checked' : ''}> Campaña que ya existe</label>
+      <label class="crear-op"><input type="radio" value="crear" ${modo === 'crear' ? 'checked' : ''}> Omnic la crea con valores por defecto</label>
+    </div>
+    <div class="fila modo-id">
+      <label>IDs de campaña en EstaQ<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}" placeholder="181127"></label>
+      <label>o un texto de su nombre<input class="form-control form-control-sm" name="buscar" maxlength="60" value="${esc(p.buscar || '')}" placeholder="RBK PERDIDOS MUDO"></label></div>
+    <div class="fl-crear modo-crear"><i class="fas fa-wand-magic-sparkles"></i> ${esc(textoDefecto)}. Solo ${esc(CANALES_CREAR.join(' e '))} (no llevan audio). Se crea al activar el flujo.</div>
+    <div class="ramas-tit">Resultados de este paso → a dónde van <small>(toca los resultados y escoge el paso; lo que no escojas se queda aquí)</small></div>
+    <div class="ramas">${(p.ramas || []).map(ramaForm).join('')}</div>
+    <div><button type="button" class="btn btn-outline-secondary btn-sm" data-mas-rama><i class="fas fa-code-branch"></i> Agregar rama</button></div>
+    <label>Nota (opcional)<input class="form-control form-control-sm" name="que_hacer" maxlength="200" value="${esc(p.que_hacer || '')}" placeholder="Audio 44 · de 9:00 a 12:00"></label></div>`;
 }
 
 function formulario(f = null) {
@@ -270,25 +375,70 @@ function formulario(f = null) {
       </div>
       <div id="fl-pasos-f" class="fl-form">${(d.pasos.length ? d.pasos : [{}]).map(pasoForm).join('')}</div>
       <div><button type="button" class="btn btn-outline-secondary btn-sm" id="fl-mas"><i class="fas fa-plus"></i> Agregar paso</button></div>
-      <label>Notas<textarea class="form-control form-control-sm" name="notas" rows="2" maxlength="2000">${esc(d.notas || '')}</textarea></label>
+      <label>Notas del flujo<textarea class="form-control form-control-sm" name="notas" rows="2" maxlength="2000">${esc(d.notas || '')}</textarea></label>
       <p class="err" id="fl-err"></p>
       <div><button type="submit" class="btn btn-primary btn-sm">Guardar</button>
         <button type="button" class="btn btn-outline-secondary btn-sm" id="fl-cancelar">Cancelar</button></div>
     </form></div>`;
   const pasosF = $('fl-pasos-f');
+  // Numeración, color, modo (ID / crear), destinos posibles y resultados ya usados en otra rama del paso.
+  function refrescar() {
+    const tarjetas = [...pasosF.querySelectorAll('.paso-f')];
+    const nombres = tarjetas.map((t, i) => t.querySelector('[name="nombre"]').value || `Paso ${i + 1}`);
+    tarjetas.forEach((t, i) => {
+      const canal = t.querySelector('[name="canal"]').value;
+      t.style.setProperty('--c', COLOR_CANAL[canal] || 'var(--s1)');
+      t.querySelector('.num').textContent = i + 1;
+      const radios = t.querySelectorAll('.modo input');
+      radios.forEach(r => { r.name = 'modo-' + i; });
+      const puedeCrear = CANALES_CREAR.includes(canal);
+      const opCrear = t.querySelector('.crear-op'), rCrear = opCrear.querySelector('input');
+      opCrear.classList.toggle('off', !puedeCrear); rCrear.disabled = !puedeCrear;
+      if (!puedeCrear && rCrear.checked) radios[0].checked = true;
+      const crear = rCrear.checked;
+      t.querySelector('.modo-id').hidden = crear; t.querySelector('.modo-crear').hidden = !crear;
+      const usados = new Map();
+      t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => usados.set(b.dataset.res, k)));
+      t.querySelectorAll('.rama-f').forEach((rf, k) => {
+        rf.querySelectorAll('.chips button').forEach(b => { b.disabled = usados.has(b.dataset.res) && usados.get(b.dataset.res) !== k; });
+        const sel = rf.querySelector('[name="destino"]'), actual = sel.value || sel.dataset.actual;
+        sel.innerHTML = nombres.map((n, j) => j > i ? `<option value="${j + 1}">Paso ${j + 1}: ${esc(n)}</option>` : '').join('')
+          + '<option value="parar">Dejar de marcar</option>';
+        if ([...sel.options].some(o => o.value === actual)) sel.value = actual;
+      });
+    });
+  }
   pasosF.addEventListener('click', e => {
+    const chip = e.target.closest('.chips button');
+    if (chip && !chip.disabled) { chip.classList.toggle('on'); return refrescar(); }
+    if (e.target.closest('[data-mas-rama]')) {
+      const t = e.target.closest('.paso-f');
+      if (t.querySelectorAll('.rama-f').length < 8) t.querySelector('.ramas').insertAdjacentHTML('beforeend', ramaForm());
+      return refrescar();
+    }
+    if (e.target.closest('[data-quitar-rama]')) { e.target.closest('.rama-f').remove(); return refrescar(); }
     const b = e.target.closest('[data-quitar]');
-    if (b && pasosF.children.length > 1) b.closest('.paso-f').remove();
+    if (b && pasosF.children.length > 1) { b.closest('.paso-f').remove(); refrescar(); }
   });
-  $('fl-mas').onclick = () => { if (pasosF.children.length < 8) pasosF.insertAdjacentHTML('beforeend', pasoForm()); };
+  pasosF.addEventListener('change', refrescar);
+  pasosF.addEventListener('input', e => { if (e.target.name === 'nombre') refrescar(); });
+  $('fl-mas').onclick = () => { if (pasosF.children.length < 8) { pasosF.insertAdjacentHTML('beforeend', pasoForm()); refrescar(); } };
   $('fl-cancelar').onclick = () => { caja.innerHTML = ''; };
+  refrescar();
   $('fl-form').onsubmit = async e => {
     e.preventDefault();
     const fm = e.target, val = n => fm.querySelector(`[name="${n}"]`).value;
     const cuerpo = { nombre: val('nombre'), operacion: val('operacion'), objetivo: val('objetivo'), desde: val('desde'),
       hasta: val('hasta'), notas: val('notas'),
-      pasos: [...pasosF.querySelectorAll('.paso-f')].map(p => Object.fromEntries(
-        ['nombre', 'canal', 'campanas', 'buscar', 'que_hacer'].map(n => [n, p.querySelector(`[name="${n}"]`).value]))) };
+      pasos: [...pasosF.querySelectorAll('.paso-f')].map(t => {
+        const crear = t.querySelector('.crear-op input').checked;
+        const v = n => t.querySelector(`[name="${n}"]`).value;
+        return { nombre: v('nombre'), canal: v('canal'), que_hacer: v('que_hacer'), crear,
+          campanas: crear ? '' : v('campanas'), buscar: crear ? '' : v('buscar'),
+          ramas: [...t.querySelectorAll('.rama-f')].map(rf => ({
+            resultados: [...rf.querySelectorAll('.chips .on')].map(b => b.dataset.res),
+            destino: rf.querySelector('[name="destino"]').value })) };
+      }) };
     try {
       const r = await fetch('/api/flujos' + (f ? '/' + f.id : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
       const j = await r.json().catch(() => ({}));
