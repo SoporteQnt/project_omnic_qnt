@@ -166,6 +166,7 @@ OPERADORES_SMS = [
     "QNT_COBRO",
     "QNT_COBRO_2",
     "CyC",
+    "AyS",
     "VICBRA",
     "MORACERO_CD",
     "QNT_FALLECIDOS",

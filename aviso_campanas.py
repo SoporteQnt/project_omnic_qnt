@@ -65,7 +65,7 @@ CODIGOS_OPERACION = [
     (r"\bDIG(ITAL)?\b", "DIGITAL"), (r"\bRBK\b", "RBK"),
     (r"\bJUD(ICIAL|IRICO)?\b|\bJURIDICO\b", "JURIDICO"), (r"\bREC(AUDO)?\b", "RECAUDO"),
     (r"\bMAN(TO|TENIMIENTO)?\b", "MANTENIMIENTO"),
-    (r"\bSAT[EÉ]LITES?\b|\bAVALOGIC\b|\bVICBRA\b|\bALVIA ?TECH\b|\bCYC\b|\bQNT[ _]?COBRO[ _]?2\b",
+    (r"\bSAT[EÉ]LITES?\b|\bAVALOGIC\b|\bVICBRA\b|\bALVIA ?TECH\b|\bCYC\b|\bAYS\b|\bQNT[ _]?COBRO[ _]?2\b",
      "SATELITES"),
 ]
 
