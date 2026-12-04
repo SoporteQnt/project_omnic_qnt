@@ -87,6 +87,17 @@ class Armar(unittest.TestCase):
         self.assertEqual(comp["mejor_mes"]["meta"], 6_000_000)   # su 3.er día hábil (n=4 → último día)
         self.assertEqual(op["mejor_mes"]["acumulado"], 9_000_000)
 
+    def test_mejor_mes_con_base_baja(self):
+        # El mejor mes llevaba $0,3 M de $395,8 M a su 3.er día hábil: no se da el «4.768 %».
+        hoy = date(2026, 12, 3)
+        actual = calc([("2026-12-03", {"JURIDICA": [0, 16e6]})], [{"id": "JURIDICA", "rec_hoy": 16e6}])
+        hist = {"2026-09": calc([("2026-09-03", {"JURIDICA": [0, 0.3e6]}), ("2026-09-30", {"JURIDICA": [0, 395.5e6]})])}
+        out = rr.armar(actual, hist, hoy, 22 * 60, {}, [date(2026, 12, d) for d in (1, 2, 3)],
+                       {"2026-09": [date(2026, 9, d) for d in (1, 2, 3, 30)]}, {"JURIDICA": "Jurídica y JUD"})
+        op = out["operaciones"][0]
+        self.assertIsNone(op["acumulado_vs_mejor"])
+        self.assertTrue(op["mejor_mes_base_baja"])
+
     def test_omite_bloques_vacios(self):
         out = rr.armar(calc([]), {}, date(2026, 12, 4), 600, {}, [date(2026, 12, 4)], {}, {})
         self.assertEqual(out["operaciones"], [])

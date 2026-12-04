@@ -96,6 +96,17 @@ def mejor_mes(historia: dict, bloque: str, habiles: dict, n: int) -> dict | None
     return mejor
 
 
+BASE_MINIMA_MEJOR_MES = 0.01   # el mejor mes llevaba < 1 % de su total a ese día hábil → no se da el %
+
+
+def base_baja(mm: dict) -> bool:
+    """El mejor mes casi no tenía recaudo a ese día hábil: las fuentes del comité (reporteMes /
+    Recaudo_Dias_Habiles_2 / fotos diarias) cargan muy poco en los primeros días del mes (prueba con
+    BigQuery 03/12/2026: Jurídica septiembre llevaba $0,3 M al 3.er día hábil de $395,8 M y la
+    página decía «vamos en 4.768 %»). Ese % no dice nada y se reemplaza por una nota."""
+    return bool(mm and mm.get("total") and (mm.get("acumulado") or 0) < BASE_MINIMA_MEJOR_MES * mm["total"])
+
+
 def armar(actual: dict, historia: dict, hoy: date, minuto: int, metas_propias: dict,
           habiles_actual: list, habiles_hist: dict, nombres: dict, curva: dict | None = None) -> dict:
     """Todo lo que muestra la página (pura).
@@ -134,7 +145,8 @@ def armar(actual: dict, historia: dict, hoy: date, minuto: int, metas_propias: d
             "id": bid, "nombre": nombres.get(bid, bid), "rec_hoy": round(rec_hoy),
             "acumulado_mes": round(acum_mes), "mejor_mes": mm,
             "acumulado_vs_mejor": (round(100 * acum_mes / mm["acumulado"], 1)
-                                   if mm and mm["acumulado"] else None),
+                                   if mm and mm["acumulado"] and not base_baja(mm) else None),
+            "mejor_mes_base_baja": bool(mm and base_baja(mm)),
             "competencias": competencias,
         })
     return {"hoy": hoy_iso, "dia_habil": n, "dias_habiles_mes": len(habiles_actual),

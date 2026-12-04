@@ -81,7 +81,8 @@ function tarjeta(op) {
   const mm = op.mejor_mes;
   const mes = mm ? `<div class="rr-mes">
       Mes en curso hasta hoy: <b>${moneyM(op.acumulado_mes)}</b> · ${esc(nombreMes(mm.mes))} hasta su día hábil ${nf(mm.dia_habil)} (${fecha(mm.fecha)}):
-      <b>${moneyM(mm.acumulado)}</b>${op.acumulado_vs_mejor != null ? ` → vamos en <b>${nf(op.acumulado_vs_mejor, 1)}%</b> de ese mes` : ''}.
+      <b>${moneyM(mm.acumulado)}</b>${op.acumulado_vs_mejor != null ? ` → vamos en <b>${nf(op.acumulado_vs_mejor, 1)}%</b> de ese mes`
+        : op.mejor_mes_base_baja ? ' (a esta altura del mes casi no había recaudo cargado: todavía no se puede comparar)' : ''}.
       Ese mes cerró en ${moneyM(mm.total)} (${moneyM(mm.promedio_dia)} por día hábil).</div>`
     : `<div class="rr-mes">Mes en curso hasta hoy: <b>${moneyM(op.acumulado_mes)}</b>.</div>`;
   return `<div class="panel rr-op"><div class="panel-head"><h3><i class="fas fa-building-columns"></i> ${esc(op.nombre)}</h3></div>
