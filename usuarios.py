@@ -69,6 +69,7 @@ BLOQUEADAS_LECTORES = (
     "/ivr/campanas",
     "/ivr/campanas-estaq", "/api/ivr/estaq",  # líneas, pausar y borrar campañas de EstaQ
     "/ivr/censo", "/api/ivr/censo",  # censo de Mantenimiento: lee EstaQ (una sola sesión), como En vivo
+    "/ivr/seguimiento", "/api/ivr/seguimiento",  # seguimiento de procesos: lee el listado de EstaQ, como el Censo
     "/ivr/puente", "/api/ivr/puente",  # puente en vivo: manda positivos del IVR a otra campaña
     "/agente-marcador", "/api/agente-marcador",  # agente del marcador: carga y mueve líneas solo
     "/transcripcion", "/api/transcripcion",  # lanzar la transcripción de llamadas (entra a EstaQ)

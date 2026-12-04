@@ -17048,6 +17048,94 @@ def ivr_censo_datos():
     })
 
 
+# ─── Marcador › Seguimiento de procesos (seguimiento_procesos.py, jtortiz 03/12/2026) ─────────────
+# Tres gráficas hora a hora: clics de SMS (Omnic_SMS), «Efectiva Audio 1» del IVR por fecha × hora y
+# contacto / acuerdo / cierre (recaudo) por agente × hora. Las campañas salen del listado de En vivo
+# con sus mismos filtros (el guardado si es reciente, como el Censo: EstaQ tiene UNA sesión); la página
+# filtra tipo, calificación, creada por y búsqueda y manda los IDs. Agentes lee ~2 GB: solo al buscar.
+
+def _seguimiento_periodo():
+    """(desde, hasta, hoy) de los filtros de En vivo (sin fechas = hoy) o ValueError."""
+    import seguimiento_procesos as _sp
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    desde, hasta, _ = _ivr_filtros_estaq(request.args)
+    desde = datetime.strptime(desde, "%Y-%m-%d").date() if desde else hoy
+    hasta = min(datetime.strptime(hasta, "%Y-%m-%d").date() if hasta else desde, hoy)
+    _sp.validar_periodo(desde, hasta, hoy)
+    return desde, hasta, hoy
+
+
+def _seguimiento_alcance():
+    from tipificacion_marcador import Alcance
+    lista = [c for c in (request.args.get("campanas") or "").split(",") if c.strip()]
+    return Alcance(lista)
+
+
+@app.route("/ivr/seguimiento")
+def ivr_seguimiento_pagina():
+    from services.estaq_service import ESTADOS_LISTADO
+    return render_template("ivr/seguimiento.html", estados=ESTADOS_LISTADO)
+
+
+@app.route("/api/ivr/seguimiento/campanas")
+def ivr_seguimiento_campanas():
+    """Las campañas de En vivo con esos filtros (día, estado), solo lo que la página necesita."""
+    try:
+        filtros = _ivr_filtros_estaq(request.args)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    es_hoy = _ivr_dia_estaq(filtros) == datetime.now(COLOMBIA_TZ).date()
+    try:
+        listado, aviso = _censo_listado(filtros, CENSO_LISTADO_SEGUNDOS if es_hoy else CENSO_LISTADO_PASADO_SEGUNDOS)
+    except Exception as exc:
+        logger.warning(f"Seguimiento: no se pudo leer el listado de EstaQ: {exc}")
+        return jsonify({"success": False, "message": str(exc)}), 502
+    campos = ("id", "nombre", "tipo", "creador", "operacion", "estado")
+    campanas = [{**{k: c.get(k) for k in campos},
+                 "calificacion": ({"accion": c["calificacion"].get("accion"), "activa": c["calificacion"].get("activa")}
+                                  if c.get("calificacion") else None)}
+                for c in listado.get("campanas") or [] if c.get("operacion") != "LOGUEO"]
+    return jsonify({"success": True, "campanas": campanas, "dia": listado.get("dia"), "es_hoy": listado.get("es_hoy"),
+                    "hora": listado.get("hora"), "aviso": aviso or listado.get("aviso_listado") or ""})
+
+
+def _seguimiento_responder(nombre, leer):
+    try:
+        desde, hasta, hoy = _seguimiento_periodo()
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        return jsonify({"success": True, **leer(desde, hasta, hoy, request.args.get("refrescar") == "1")})
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Seguimiento: error leyendo {nombre}")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/ivr/seguimiento/sms")
+def ivr_seguimiento_sms():
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("los clics de SMS", lambda d, h, hoy, r: _sp.obtener_sms(
+        bq_client, d, h, hoy, buscar=request.args.get("buscar") or "", refrescar=r))
+
+
+@app.route("/api/ivr/seguimiento/ivr")
+def ivr_seguimiento_ivr():
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("el IVR", lambda d, h, hoy, r: _sp.obtener_ivr(
+        bq_client, _seguimiento_alcance(), d, h, hoy, refrescar=r))
+
+
+@app.route("/api/ivr/seguimiento/agentes")
+def ivr_seguimiento_agentes():
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("los agentes", lambda d, h, hoy, r: _sp.obtener_agentes(
+        bq_client, _seguimiento_alcance(), d, h, hoy, refrescar=r))
+
+
 # ─── Marcador › Destacadas (campanas_destacadas.py, bcrodriguez 27/11/2026) ───────────────────
 # El archivo de las campañas del marcador día por día (qué trajo cada una, sus clientes, el tiempo
 # hablado y las tipificaciones) para comparar estrategias. Lee Temporal.Omnic_Campanas_Destacadas;

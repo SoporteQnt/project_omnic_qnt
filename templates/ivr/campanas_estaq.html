@@ -270,6 +270,30 @@
   .eq .fuera-det h4 { margin: var(--sp-3) 0 4px; font-size: var(--fs-sm); color: var(--text); }
   .eq .fuera-det .canales { margin: 0 0 6px; color: var(--text-2); }
   .eq .fuera-det .tbl-wrap { max-height: 320px; overflow: auto; }
+  /* Próximas a terminar (jtortiz 04/12/2026): las campañas de la lista que terminan primero hoy */
+  .eq .prox { display: grid; gap: var(--sp-2); }
+  .eq .prox .cab { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: var(--fs-xs); color: var(--text-3); }
+  .eq .prox .cab b { font-size: var(--fs-sm); color: var(--text); font-weight: var(--fw-semibold); }
+  .eq .prox .cab .filtro { color: var(--primary-600); font-weight: var(--fw-semibold); }
+  .eq .prox .items { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-3); }
+  @media (max-width: 1400px) { .eq .prox .items { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 1100px) { .eq .prox .items { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 575px) { .eq .prox .items { grid-template-columns: minmax(0, 1fr); } }
+  /* Mismo estilo que las tarjetas de «Resultado del marcador» (.neg): franja arriba con el color
+     de la operación de la campaña (--k = COLOR_OP, en el botón de cada tarjeta) */
+  .eq .prox .it { font: inherit; text-align: left; cursor: pointer; min-width: 0; display: grid; gap: 4px; align-content: start;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4);
+    box-shadow: inset 0 3px 0 var(--k); color: var(--text); }
+  .eq .prox .it:hover, .eq .prox .it:focus-visible { border-color: var(--k); outline: none; }
+  .eq .prox .it .pos { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-semibold); display: flex; align-items: center; gap: 6px; }
+  .eq .prox .it .pos::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--k); }
+  .eq .prox .it .h { font-size: 26px; line-height: 30px; font-weight: 800; color: var(--text); }
+  .eq .prox .it .h small { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text-3); margin-left: 6px; }
+  .eq .prox .it .n { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .eq .prox .it .s { font-size: var(--fs-xs); color: var(--text-3); }
+  .eq .prox .vacio-prox { font-size: var(--fs-sm); color: var(--text-3); padding: var(--sp-2) 0; }
+  @keyframes eqResaltar { from { background: var(--primary-50, #eef4ff); } to { background: transparent; } }
+  .eq tr.resaltar > td { animation: eqResaltar 2.5s ease-out; }
 </style>
 <link rel="stylesheet" href="{{ url_for('static', filename='omnic/tipificacion-campana.css') }}">
 {% endblock %}
@@ -289,6 +313,10 @@
       <summary id="negocioFueraTitulo">Acuerdos y pagos de otros canales</summary>
       <div class="tipc" id="negocioFueraCuerpo"></div>
     </details>
+  </div>
+  <div class="prox" id="proximas" hidden>
+    <div class="cab"><b id="proxTitulo">Próximas a terminar</b><span id="proxNota"></span></div>
+    <div class="items" id="proxItems"></div>
   </div>
   {% include "ivr/_ritmo.html" %}
 
@@ -766,8 +794,45 @@
       </div></td></tr>`;
   }
 
+  // Próximas a terminar (jtortiz 04/12/2026: «la que se va a acabar más rápido de todas las campañas de
+  // todos los operadores, pero si lo filtro por un operador, cuál de las de ese operador»): las de la
+  // lista (pestaña y filtros) con pronóstico «Termina ~HH:MM» hoy (fin_estimado), de la más cercana a
+  // la más lejana. Solo hoy: un día pasado o futuro no tiene pronóstico.
+  const MAX_PROXIMAS = 5;
+  function pintarProximas() {
+    const caja = el('proximas');
+    if (diaPasado() || diaFuturo()) { caja.hidden = true; return; }
+    const base = filtradas();
+    const terminan = base.filter(c => c.fin_estimado && c.fin_estimado.estado === 'hoy' && c.fin_estimado.minutos != null)
+      .sort((a, b) => (a.fin_estimado.minutos - b.fin_estimado.minutos) || a.nombre.localeCompare(b.nombre));
+    const noAlcanzan = base.filter(c => (c.fin_estimado || {}).estado === 'no_alcanza').length;
+    const filtro = descFiltro(false);
+    caja.hidden = false;
+    el('proxTitulo').innerHTML = 'Próximas a terminar' + (filtro ? ` · <span class="filtro">${esc(filtro)}</span>` : ' · todas las operaciones');
+    const extra = terminan.length > MAX_PROXIMAS ? ` Se ven las ${MAX_PROXIMAS} primeras de ${nf(terminan.length)}.` : '';
+    el('proxNota').textContent = (terminan.length
+      ? `Al ritmo de hoy, primera pasada por la base (la columna Pronóstico).${extra}`
+      : 'Ninguna campaña de la lista tiene pronóstico de terminar hoy todavía (esperan llamadas de hoy, están pausadas o no alcanzan).')
+      + (noAlcanzan ? ` ${nf(noAlcanzan)} ${noAlcanzan === 1 ? 'no alcanza' : 'no alcanzan'} a terminar antes de su hora final.` : '');
+    el('proxItems').innerHTML = terminan.length ? terminan.slice(0, MAX_PROXIMAS).map((c, i) => {
+      const f = c.fin_estimado;
+      return `<button type="button" class="it" data-ir="${esc(c.id)}" style="--k:${COLOR_OP[c.operacion] || '#98a2b3'}"
+          title="${esc(`${c.nombre} (#${c.id})\nTermina ~${f.hora}: faltan ${nf(f.faltan)} registros a ${nf(f.ritmo, 1)} por minuto con ${nf(c.lineas)} líneas.\nClic para verla en la lista.`)}">
+        <span class="pos">${i + 1}.ª · ${esc(nombreOp(c.operacion))}</span>
+        <span class="h num">~${esc(f.hora)}<small>en ${esc(duracion(f.minutos))}</small></span>
+        <span class="n">${esc(c.nombre)}</span>
+        <span class="s num">#${esc(c.id)} · faltan ${nf(f.faltan)} · ${nf(c.lineas)} ${c.lineas === 1 ? 'línea' : 'líneas'}</span></button>`;
+    }).join('') : '';
+    el('proxItems').querySelectorAll('[data-ir]').forEach(b => b.addEventListener('click', () => {
+      const tr = lista.querySelector(`tr[data-id="${b.dataset.ir}"]`);
+      if (!tr) return;
+      tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      tr.classList.remove('resaltar'); void tr.offsetWidth; tr.classList.add('resaltar');
+    }));
+  }
+
   function pintar() {
-    pintarKpis(); pintarOps();
+    pintarKpis(); pintarOps(); pintarProximas();
     if (R && !el('negocio').hidden) pintarNegocio(R, R.desde);   // las tarjetas siguen a los filtros
     const normal = (a, b) => (ORDEN_OP.indexOf(a.operacion) - ORDEN_OP.indexOf(b.operacion))
       || ((a.estado === 'En ejecución' ? 0 : 1) - (b.estado === 'En ejecución' ? 0 : 1))

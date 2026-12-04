@@ -229,7 +229,7 @@ def _sql_llamadas_tip(detalle: bool = False, observacion: bool = False) -> str:
         est_ext += ", g.obs AS obs, g.expl AS expl"
     return f"""
 WITH llam AS (
-  SELECT ROW_NUMBER() OVER () AS id, cli, camp, nombre, dia, t, seg, tel_a, tel_b, tel_m, agente, usr,
+  SELECT ROW_NUMBER() OVER () AS id, cli, camp, nombre, dia, t, seg, tel_a, tel_b, tel_m, agente, usr, usuario,
          COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))) AS fin,
          -- hasta dónde una gestión es de esta llamada: {DESPUES_DE_COLGAR_MIN} min después de colgar (sin pasar de la siguiente)
          LEAST(COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))),
@@ -240,6 +240,9 @@ WITH llam AS (
            SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', Fecha_Llamada) AS colgo,
            SAFE_CAST(Tiempo_Hablado AS INT64) AS seg,
            NULLIF(TRIM(Agente), '') AS agente, NULLIF(TRIM(user_RBK), '') AS usr,
+           -- usuario de EstaQ con que se atendió: viene aunque Agente llegue vacío (asesores que
+           -- EstaQ no reporta como agentes: satélites, leads…; jtortiz 04/12/2026)
+           NULLIF(TRIM(user), '') AS usuario,
            {_TEL.format('Telefono1')} AS tel_a, {_TEL.format('Telefono2')} AS tel_b,
            {_TEL_MARCADO} AS tel_m,
            LEAD({_FECHA_MOD}) OVER (PARTITION BY TRIM(Info1), Fecha ORDER BY {_FECHA_MOD}) AS siguiente
@@ -259,7 +262,7 @@ g AS (
 tip AS (
   SELECT l.id, ANY_VALUE(l.cli) AS cli, ANY_VALUE(l.camp) AS camp, ANY_VALUE(l.nombre) AS nombre,
          ANY_VALUE(l.t) AS t, ANY_VALUE(l.seg) AS seg, ANY_VALUE(l.tel_a) AS tel_a, ANY_VALUE(l.tel_b) AS tel_b,
-         ANY_VALUE(l.tel_m) AS tel_m, ANY_VALUE(l.agente) AS agente{tip_ext},
+         ANY_VALUE(l.tel_m) AS tel_m, ANY_VALUE(l.agente) AS agente, ANY_VALUE(l.usuario) AS usuario{tip_ext},
          ARRAY_AGG(IF(g.f IS NULL, NULL, STRUCT(g.res AS res, g.est AS est, g.usr AS usr{est_ext})) IGNORE NULLS
                    ORDER BY {orden_gestion("g", "l")} LIMIT 1)[SAFE_OFFSET(0)] AS gestion
   FROM llam l
