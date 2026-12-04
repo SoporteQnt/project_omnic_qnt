@@ -122,6 +122,35 @@ class Flujos(unittest.TestCase):
         with self.assertRaises(ValueError):
             fs.normalizar_pasos([{"nombre": "x", "buscar": "ab"}])
 
+    def test_crear_con_valores_por_defecto(self):
+        p = fs.normalizar_pasos([{"nombre": "Mudo", "canal": "IVR mudo", "crear": True}])
+        self.assertTrue(p[0]["crear"])
+        with self.assertRaises(ValueError):   # doble vía lleva audio: no se crea sola
+            fs.normalizar_pasos([{"nombre": "DV", "canal": "Doble vía", "crear": True}])
+        p = fs.normalizar_pasos([{"nombre": "Mudo", "canal": "IVR mudo", "crear": True, "campanas": "181127"}])
+        self.assertFalse(p[0]["crear"])       # con ID manda el ID
+
+    def test_ramas(self):
+        pasos = [{"nombre": "Mudo", "canal": "IVR mudo", "campanas": "1", "ramas": [
+                    {"resultados": ["Contestada sin Procesar", "Efectiva Audio 1"], "destino": "2"},
+                    {"resultados": ["Desconectado"], "destino": "parar"},
+                    {"resultados": ["Maquina Contestadora"], "destino": 3},
+                    {"resultados": [], "destino": "2"}]},
+                 {"nombre": "DV", "canal": "Doble vía", "campanas": "2"},
+                 {"nombre": "Alterno", "canal": "IVR audio", "campanas": "3"}]
+        r = fs.normalizar_pasos(pasos)[0]["ramas"]
+        self.assertEqual([x["destino"] for x in r], [2, "parar", 3])   # la rama vacía se ignora
+
+    def test_ramas_invalidas(self):
+        base = lambda ramas: [{"nombre": "A", "campanas": "1", "ramas": ramas}, {"nombre": "B", "campanas": "2"}]
+        for ramas in ([{"resultados": ["Desconectado"], "destino": "1"}],          # al mismo paso
+                      [{"resultados": ["Desconectado"], "destino": "5"}],          # no existe
+                      [{"resultados": ["Inventado"], "destino": "2"}],             # resultado desconocido
+                      [{"resultados": ["Ocupado"], "destino": "2"},
+                       {"resultados": ["Ocupado"], "destino": "parar"}]):          # un resultado en dos ramas
+            with self.assertRaises(ValueError):
+                fs.normalizar_pasos(base(ramas))
+
     def test_rango(self):
         hoy = date(2026, 12, 4)
         self.assertEqual(fs.rango(date(2026, 12, 1), None, hoy), (date(2026, 12, 1), hoy))
