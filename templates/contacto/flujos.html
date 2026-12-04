@@ -76,10 +76,16 @@ let flujos = [], hoy = '';
 const medidas = {};   // id del flujo → {pasos: [...], total} | {error}
 
 // GET a las APIs del marcador ({success, message}) y de la página ({error}).
+const ESPERA_MAX = 150000;   // 2,5 min por consulta: después se muestra el error en vez de «Midiendo…» para siempre
 async function api(url, params = {}) {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
-  const r = await fetch(url + (q.toString() ? '?' + q : ''));
-  const d = await r.json().catch(() => ({ error: 'Respuesta no válida del servidor' }));
+  const ctl = new AbortController();
+  const reloj = setTimeout(() => ctl.abort(), ESPERA_MAX);
+  let r;
+  try { r = await fetch(url + (q.toString() ? '?' + q : ''), { signal: ctl.signal }); }
+  catch (e) { throw new Error(e.name === 'AbortError' ? `${url} no respondió en ${ESPERA_MAX / 60000} min (BigQuery lento); prueba «Medir» otra vez` : (e.message || e)); }
+  finally { clearTimeout(reloj); }
+  const d = await r.json().catch(() => ({ error: `Respuesta no válida del servidor (HTTP ${r.status})` }));
   if (!r.ok || d.error || d.success === false) throw new Error(d.error || d.message || ('HTTP ' + r.status));
   return d;
 }
@@ -91,7 +97,7 @@ const sumar = (a, b, campos) => { campos.forEach(c => { a[c] += Number(b?.[c] ||
 
 // Mide un paso: cada ID con su detalle del tablero (campana=ID) y el texto con buscar=;
 // el negocio de los IDs sale del resultado sin filtro del flujo (por_campana) y el del texto, de buscar=.
-async function medirPaso(p, desde, hasta, resultadosTodos) {
+async function medirPaso(p, desde, hasta, pTodos) {
   const filtros = [...p.campanas.map(id => ({ campana: id })), ...(p.buscar ? [{ buscar: p.buscar }] : [])];
   const tableros = await Promise.all(filtros.map(f => api('/api/ivr/dashboard', { desde, hasta, ...f })));
   const m = vacio(CIFRAS), res = {}, vistas = new Set();
@@ -106,6 +112,7 @@ async function medirPaso(p, desde, hasta, resultadosTodos) {
     res[k].registros += r.registros || 0;
   }));
   const neg = vacio(NEGOCIO);
+  const resultadosTodos = p.campanas.length ? await pTodos : null;
   p.campanas.forEach(id => sumar(neg, resultadosTodos?.por_campana?.[id], NEGOCIO));
   if (p.buscar) {
     const rb = await api('/api/ivr/resultados', { desde, hasta, buscar: p.buscar });
@@ -117,16 +124,29 @@ async function medirPaso(p, desde, hasta, resultadosTodos) {
 
 async function medir(f) {
   if (!f.medir_desde) { medidas[f.id] = { error: f.aviso || 'Sin fechas para medir.' }; return pintarFlujo(f); }
-  medidas[f.id] = { cargando: true }; pintarFlujo(f);
+  const ronda = (medidas[f.id]?.ronda || 0) + 1;   // si se pide «Medir» otra vez, la respuesta vieja no pisa la nueva
+  const avance = txt => { if (medidas[f.id]?.ronda === ronda) { medidas[f.id].estado = txt; pintarFlujo(f); } };
+  medidas[f.id] = { cargando: true, ronda, estado: 'Leyendo el marcador…' }; pintarFlujo(f);
+  const t0 = Date.now();
   try {
+    // Todo en paralelo: el resultado de negocio sin filtro (los IDs salen de por_campana) y cada paso.
     const conIds = f.pasos.some(p => p.campanas.length);
-    const todos = conIds ? await api('/api/ivr/resultados', { desde: f.medir_desde, hasta: f.medir_hasta }) : null;
-    const pasos = [];
-    for (const p of f.pasos) pasos.push(await medirPaso(p, f.medir_desde, f.medir_hasta, todos));
+    let listos = 0;
+    const pTodos = conIds ? api('/api/ivr/resultados', { desde: f.medir_desde, hasta: f.medir_hasta }) : Promise.resolve(null);
+    pTodos.catch(() => {});   // el error se maneja donde se espera (medirPaso)
+    const pasos = await Promise.all(f.pasos.map(async p => {
+      const x = await medirPaso(p, f.medir_desde, f.medir_hasta, pTodos);
+      avance(`Pasos listos: ${++listos} de ${f.pasos.length}…`);
+      return x;
+    }));
+    if (medidas[f.id]?.ronda !== ronda) return;
     const total = { cifras: vacio(CIFRAS), negocio: vacio(NEGOCIO) };
     pasos.forEach(x => { sumar(total.cifras, x.cifras, CIFRAS); sumar(total.negocio, x.negocio, NEGOCIO); });
-    medidas[f.id] = { pasos, total };
-  } catch (e) { medidas[f.id] = { error: 'No se pudo medir: ' + (e.message || e) }; }
+    medidas[f.id] = { pasos, total, ronda, segundos: Math.round((Date.now() - t0) / 1000) };
+  } catch (e) {
+    console.error('Flujos: error midiendo', f.nombre, e);
+    if (medidas[f.id]?.ronda === ronda) medidas[f.id] = { error: 'No se pudo medir: ' + (e.message || e), ronda };
+  }
   pintarFlujo(f);
 }
 
@@ -135,7 +155,7 @@ const cifra = (lbl, v, sub = '') => `<div><span>${lbl}</span><b>${v}${sub ? `<sm
 
 function pasoHtml(p, i, m) {
   const camp = [p.campanas.length ? 'IDs ' + p.campanas.join(', ') : '', p.buscar ? `nombre con «${esc(p.buscar)}»` : ''].filter(Boolean).join(' · ');
-  let cuerpo = '<span class="fl-aviso">Midiendo…</span>';
+  let cuerpo = `<span class="fl-aviso"><i class="fas fa-spinner fa-spin"></i> ${esc(m?.estado || 'Midiendo…')}</span>`;
   if (m && m.error) cuerpo = '';
   else if (m && m.pasos) {
     const x = m.pasos[i], c = x.cifras, n = x.negocio;
@@ -162,6 +182,15 @@ function pasoHtml(p, i, m) {
 }
 
 function pintarFlujo(f) {
+  try { pintarFlujoSinCuidar(f); }
+  catch (e) {   // un dato raro no puede dejar la tarjeta en «Midiendo…»
+    console.error('Flujos: error pintando', f.nombre, e);
+    const caja = document.querySelector(`[data-flujo="${f.id}"]`);
+    if (caja) caja.insertAdjacentHTML('beforeend', `<p class="fl-aviso"><i class="fas fa-triangle-exclamation"></i> No se pudo dibujar: ${esc(e.message || e)}</p>`);
+  }
+}
+
+function pintarFlujoSinCuidar(f) {
   const caja = document.querySelector(`[data-flujo="${f.id}"]`);
   if (!caja) return;
   const m = medidas[f.id];
@@ -170,7 +199,7 @@ function pintarFlujo(f) {
   const tot = t ? `<div class="fl-tot">
       <span>Todo el flujo: marcados <b>${nf(t.cifras.marcados)}</b></span><span>contestados <b>${nf(t.cifras.contestados)}</b> (${pctTxt(t.cifras.contestados, t.cifras.marcados)})</span>
       <span>contactos <b>${nf(t.negocio.contactos)}</b></span><span>acuerdos <b>${nf(t.negocio.acuerdos)}</b> por ${moneyM(t.negocio.valor_acuerdos)}</span>
-      <span>recaudo <b>${moneyM(t.negocio.recaudo)}</b></span></div>` : '';
+      <span>recaudo <b>${moneyM(t.negocio.recaudo)}</b></span>${m.segundos != null ? `<span class="fl-aviso">medido en ${nf(m.segundos)} s</span>` : ''}</div>` : '';
   const rango = f.medir_desde ? `${fecha(f.medir_desde)} al ${fecha(f.medir_hasta)}${f.hasta ? '' : ' (sigue corriendo)'}` : '';
   caja.innerHTML = `<div class="panel-head fl-cab"><div>
       <h3><i class="fas fa-diagram-project"></i> ${esc(f.nombre)}</h3>
