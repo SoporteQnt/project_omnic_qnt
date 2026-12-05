@@ -10598,14 +10598,68 @@ def flujos_guardar(flujo_id=None):
     return jsonify({"ok": True, "flujo": f.to_dict()})
 
 
+def _flujos_ajustes():
+    """⚙️ Ajustes de Flujos guardados en app.db (AjusteFlujos) → ajustes completos con valores por defecto."""
+    import flujos_seguimiento as _fs
+    from database import AjusteFlujos
+    filas = []
+    for a in AjusteFlujos.query.all():
+        try:
+            filas.append((a.clave, json.loads(a.datos or "{}")))
+        except ValueError:
+            continue
+    return _fs.ajustes_de_filas(filas)
+
+
+@app.route("/api/flujos/ajustes")
+def flujos_ajustes_ver():
+    """La ruedita: ajustes actuales + quién y cuándo los cambió por última vez. No llama a EstaQ."""
+    import flujos_seguimiento as _fs
+    from database import AjusteFlujos
+    ultima = AjusteFlujos.query.order_by(AjusteFlujos.actualizado.desc()).first()
+    return jsonify({"ajustes": _flujos_ajustes(), "operaciones": list(_fs.OPERACIONES_AJUSTE),
+                    "nombres": _fs.NOMBRE_OPERACION,
+                    "actualizado": ultima.actualizado.strftime("%Y-%m-%d %H:%M") if ultima else "",
+                    "usuario": (ultima.usuario or "") if ultima else ""})
+
+
+@app.route("/api/flujos/ajustes", methods=["POST"])
+def flujos_ajustes_guardar():
+    """Guarda la ruedita completa (Admin, como toda ruta no-GET). Los operadores que ya no vienen se borran."""
+    import flujos_seguimiento as _fs
+    from database import AjusteFlujos
+    try:
+        ajustes = _fs.normalizar_ajustes(request.get_json(silent=True) or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    ahora, quien = datetime.now(COLOMBIA_TZ).replace(tzinfo=None), registro_logs.usuario_sesion()
+    filas = dict(_fs.filas_de_ajustes(ajustes))
+    existentes = {a.clave: a for a in AjusteFlujos.query.all()}
+    for clave, datos in filas.items():
+        texto = json.dumps(datos, ensure_ascii=False, sort_keys=True)
+        a = existentes.get(clave)
+        if a is None:
+            db.session.add(AjusteFlujos(clave=clave, datos=texto, actualizado=ahora, usuario=quien))
+        elif a.datos != texto:
+            a.datos, a.actualizado, a.usuario = texto, ahora, quien
+    for clave, a in existentes.items():
+        if clave not in filas:
+            db.session.delete(a)
+    db.session.commit()
+    log_task(f"⚙️ Flujos: ajustes guardados por {quien or 'sin usuario'} "
+             f"({len(ajustes['operadores'])} operador(es) con ajuste propio)")
+    return jsonify({"ok": True, "ajustes": ajustes})
+
+
 @app.route("/api/flujos/receta", methods=["POST"])
 def flujos_armar_receta():
-    """Receta + operación + segmento + líneas → flujo para revisar en el formulario. No guarda nada."""
+    """Receta + operación + segmento (+ líneas) → flujo para revisar en el formulario, con lo de la
+    ruedita y lo que le falte en "faltan". No guarda nada."""
     import flujos_seguimiento as _fs
     d = request.get_json(silent=True) or {}
     try:
         flujo = _fs.armar_receta(d.get("receta"), d.get("operacion"), d.get("segmento"), d.get("lineas"),
-                                 datetime.now(COLOMBIA_TZ).date())
+                                 datetime.now(COLOMBIA_TZ).date(), _flujos_ajustes())
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     return jsonify({"ok": True, "flujo": flujo})
@@ -10621,7 +10675,8 @@ def flujos_copiar(flujo_id):
         return jsonify({"error": "Ese flujo ya no existe."}), 404
     hoy = datetime.now(COLOMBIA_TZ).date()
     try:
-        datos, avisos = _fs.copiar_a_operacion(origen.to_dict(), (request.get_json(silent=True) or {}).get("operacion"), hoy)
+        datos, avisos = _fs.copiar_a_operacion(origen.to_dict(), (request.get_json(silent=True) or {}).get("operacion"),
+                                               hoy, _flujos_ajustes())
         campos = _fs.leer_flujo(datos, hoy)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

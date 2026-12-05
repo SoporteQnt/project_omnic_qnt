@@ -17,7 +17,7 @@ MAX_PASOS = 8
 MAX_CAMPANAS_PASO = 20
 MAX_DIAS = 92          # el Tablero y los resultados no aceptan más de 3 meses
 CANALES = ("Predictivo", "IVR audio", "IVR mudo", "Doble vía", "Triple vía", "SMS", "Email", "Otro")
-OPERACIONES = ("RBK", "MANTENIMIENTO", "JURIDICO", "DIGITAL", "SATELITES", "OTRA")
+OPERACIONES = ("RBK", "MANTENIMIENTO", "JURIDICO", "DIGITAL", "SATELITES", "RECAUDO", "OTRA")
 
 # Pasos sin ID: Omnic crea la campaña con valores fijos (rodri 04/12/2026), solo en los canales que no
 # necesitan audio. Se crean al «Activar» el flujo (fase 2); hoy solo quedan guardados.
@@ -95,9 +95,15 @@ def normalizar_pasos(pasos) -> list:
                 raise ValueError(f"Paso {i}: las líneas son un número.")
             if not 1 <= lineas <= MAX_LINEAS:
                 raise ValueError(f"Paso {i}: las líneas van de 1 a {MAX_LINEAS}.")
+        skill = _texto(p.get("skill"), 20)
+        if skill and not re.fullmatch(r"\d{1,10}", skill):
+            raise ValueError(f"Paso {i}: la skill es el número de la cola en EstaQ (p. ej. 9028).")
         salida.append({"nombre": nombre, "canal": canal, "campanas": campanas, "buscar": buscar,
                        "crear": crear, "que_hacer": _texto(p.get("que_hacer"), 200), "ramas": p.get("ramas") or [],
-                       "codigo": codigo, "hora": _texto(p.get("hora"), 30), "lineas": lineas})
+                       "codigo": codigo, "hora": _texto(p.get("hora"), 30), "lineas": lineas, "skill": skill,
+                       "reintentos": _num(p.get("reintentos"), None, 0, 10, f"Paso {i}, reintentos"),
+                       "remarcado_min": _num(p.get("remarcado_min"), None, 1, 120, f"Paso {i}, remarcado"),
+                       "control_pct": _num(p.get("control_pct"), None, 0, 50, f"Paso {i}, % de control")})
     for i, paso in enumerate(salida, 1):
         paso["ramas"] = normalizar_ramas(paso["ramas"], i, len(salida))
     return salida
@@ -184,40 +190,198 @@ CAJAS = (
 _CAJA = {k: list(res) for k, _, res in CAJAS}
 
 # Código corto de cada operación en los nombres OPERACION-OBJETIVO-SEGMENTO-CANAL-PASO.
+# Valores por defecto: el que vale es el de la ruedita (⚙️ Ajustes de Flujos).
 CODIGO_OPERACION = {"RBK": "RBK", "MANTENIMIENTO": "MANT", "JURIDICO": "JUR", "DIGITAL": "DIG",
-                    "SATELITES": "SAT", "OTRA": "OTRA"}
+                    "SATELITES": "SAT", "RECAUDO": "RECA", "OTRA": "OTRA"}
 NOMBRE_OPERACION = {"RBK": "RBK", "MANTENIMIENTO": "Mantenimiento", "JURIDICO": "Jurídico", "DIGITAL": "Digital",
-                    "SATELITES": "Satélites", "OTRA": "Otra"}
+                    "SATELITES": "Satélites", "RECAUDO": "Recaudo", "OTRA": "Otra"}
 CODIGO_CANAL = {"Predictivo": "PRED", "IVR audio": "IVR", "IVR mudo": "MUDO", "Doble vía": "IVR2V",
                 "Triple vía": "IVR3V", "SMS": "SMS", "Email": "EMAIL", "Otro": "OTRO"}
 
 # Cada paso: canal, hora, si Omnic lo crea, qué se hace y sus ramas por caja (destino = n.º de un paso
-# POSTERIOR o PARAR). «lineas» = None toma las que escoge la persona. Segmentos de perdidos por
-# confirmar con rodri (05/12/2026).
+# POSTERIOR o PARAR). «hora» = clave de la ruedita (hora_inicio, hora_segunda, hora_por_debajo) o
+# "puente" (cada N min de la ruedita); «lineas» = None toma las de la operación en la ruedita (o las
+# que escoja la persona); «destino» = el paso es la campaña predictivo destino del puente (ruedita).
+# En los textos, {control} y {puente} se llenan con la ruedita. Segmentos de perdidos por confirmar
+# con rodri (05/12/2026).
 RECETAS = {
     "perdidos": {
         "nombre": "Perdidos", "codigo": "PERD",
         "objetivo": "Encontrar perdidos que contestan y pasarlos al asesor el mismo día",
         "descripcion": "IVR mudo al mejor teléfono; quien contesta pasa al predictivo con el puente; "
-                       "a las 14:30 el teléfono 2 y 3; las máquinas a las 17:00 por debajo.",
+                       "en la segunda ola el teléfono 2 y 3; las máquinas al final por debajo.",
         "segmentos": (("REC", "Recientes", "6 a 12 meses sin contacto"),
                       ("ANT", "Antiguos", "1 a 2 años sin contacto"),
                       ("HIS", "Históricos", "más de 2 años sin contacto")),
         "pasos": (
-            {"nombre": "IVR mudo al mejor teléfono", "canal": "IVR mudo", "hora": "08:00", "lineas": None,
-             "que_hacer": "8:00 a 12:00. El 10 % de control no se carga.",
+            {"nombre": "IVR mudo al mejor teléfono", "canal": "IVR mudo", "hora": "hora_inicio", "lineas": None,
+             "que_hacer": "Hasta la segunda ola. El {control} % de control no se carga.",
              "ramas": ((("contesto",), 3), (("no_contesto", "numero_malo"), 2), (("maquina",), 4))},
-            {"nombre": "IVR mudo al teléfono 2 y 3", "canal": "IVR mudo", "hora": "14:30", "lineas": None,
+            {"nombre": "IVR mudo al teléfono 2 y 3", "canal": "IVR mudo", "hora": "hora_segunda", "lineas": None,
              "que_hacer": "Los que no contestaron o tenían el número malo, a sus otros teléfonos.",
              "ramas": ((("contesto",), 3), (("maquina",), 4), (("numero_malo",), PARAR))},
-            {"nombre": "Predictivo a los que contestaron", "canal": "Predictivo", "hora": "Puente cada 3 min",
+            {"nombre": "Predictivo a los que contestaron", "canal": "Predictivo", "hora": "puente", "destino": True,
              "lineas": None, "que_hacer": "El asesor confirma que es el titular y saca el teléfono.",
              "ramas": ((("contesto",), PARAR),)},
-            {"nombre": "Predictivo por debajo a máquinas", "canal": "Predictivo", "hora": "17:00", "lineas": 1,
+            {"nombre": "Predictivo por debajo a máquinas", "canal": "Predictivo", "hora": "hora_por_debajo", "lineas": 1,
              "que_hacer": "Una línea por debajo, mismo teléfono.", "ramas": ()},
         ),
     },
 }
+
+
+def _hora_paso(clave: str, general: dict) -> str:
+    if clave == "puente":
+        return f"Puente cada {general['puente_min']} min"
+    return general.get(clave, clave)
+
+
+# ── Ruedita: Ajustes de Flujos (rodri 05/12/2026) ───────────────────────────────────────────────
+# Lo que antes se escribía en cada flujo queda configurado una vez (AjusteFlujos en app.db, una fila
+# por clave: "general", "op:RBK", "operador:QNT_COBRO"; datos en JSON). Las recetas leen de aquí; lo
+# que falte se avisa en el flujo («Falta en ⚙️ …»), nunca se inventa. Sin Flask ni base de datos:
+# las filas llegan como parámetro.
+
+# Operaciones de la ruedita: las del cargue por operación (ivr_validacion.ORDEN_OPERACION sin OTROS,
+# que se configura por operador). RECAUDO viene apagada: no estaba en las recetas.
+OPERACIONES_AJUSTE = ("RBK", "MANTENIMIENTO", "JURIDICO", "DIGITAL", "SATELITES", "RECAUDO")
+GENERAL_DEFECTO = {"hora_inicio": "08:00", "hora_segunda": "14:30", "hora_por_debajo": "17:00",
+                   "control_pct": 10, "puente_min": 3}
+CAMPANA_DEFECTO = {"skill": "", "campana_destino": "", "lineas": DEFECTO_CREAR["lineas"],
+                   "reintentos": DEFECTO_CREAR["reintentos"], "remarcado_min": DEFECTO_CREAR["remarcado_min"]}
+MAX_REINTENTOS = 10
+MAX_REMARCADO_MIN = 120
+MAX_CONTROL_PCT = 50
+MAX_OPERADORES = 30
+_HORA = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+
+
+def _num(valor, defecto, minimo, maximo, que):
+    if valor in (None, ""):
+        return defecto
+    try:
+        n = int(valor)
+    except (TypeError, ValueError):
+        raise ValueError(f"{que}: debe ser un número.")
+    if not minimo <= n <= maximo:
+        raise ValueError(f"{que}: va de {minimo} a {maximo}.")
+    return n
+
+
+def _ajuste_campana(d: dict, quien: str) -> dict:
+    """Skill, campaña destino, líneas, reintentos y remarcado de una operación u operador."""
+    skill = _texto(d.get("skill"), 20)
+    if skill and not re.fullmatch(r"\d{1,10}", skill):
+        raise ValueError(f"{quien}: la skill es el número de la cola en EstaQ (p. ej. 9028).")
+    destino = _texto(d.get("campana_destino"), 20)
+    if destino and not re.fullmatch(r"\d{1,20}", destino):
+        raise ValueError(f"{quien}: la campaña predictivo destino es el ID de EstaQ (solo números).")
+    return {"skill": skill, "campana_destino": destino,
+            "lineas": _num(d.get("lineas"), CAMPANA_DEFECTO["lineas"], 1, MAX_LINEAS, f"{quien}, líneas"),
+            "reintentos": _num(d.get("reintentos"), CAMPANA_DEFECTO["reintentos"], 0, MAX_REINTENTOS,
+                               f"{quien}, reintentos"),
+            "remarcado_min": _num(d.get("remarcado_min"), CAMPANA_DEFECTO["remarcado_min"], 1, MAX_REMARCADO_MIN,
+                                  f"{quien}, remarcado")}
+
+
+def _codigo_corto(valor, defecto, quien) -> str:
+    codigo = _texto(valor, 12).upper() or defecto
+    if not re.fullmatch(r"[A-Z0-9_]{2,12}", codigo or ""):
+        raise ValueError(f"{quien}: el código corto lleva de 2 a 12 letras, números o _, sin guiones (p. ej. JUR).")
+    return codigo
+
+
+def normalizar_ajustes(datos: dict) -> dict:
+    """Lo que manda la ruedita (o lo guardado) → ajustes completos con valores por defecto.
+    {general, operaciones: {OP: …}, operadores: {OPERADOR: …}}. ValueError con el motivo."""
+    datos = datos if isinstance(datos, dict) else {}
+    g = datos.get("general") or {}
+    general = {}
+    for k in ("hora_inicio", "hora_segunda", "hora_por_debajo"):
+        h = _texto(g.get(k), 5) or GENERAL_DEFECTO[k]
+        if not _HORA.fullmatch(h):
+            raise ValueError(f"Las horas van como HH:MM ({h}).")
+        general[k] = h
+    if not general["hora_inicio"] < general["hora_segunda"] < general["hora_por_debajo"]:
+        raise ValueError("Las horas de los pasos van en orden: inicio, segunda ola y por debajo.")
+    general["control_pct"] = _num(g.get("control_pct"), GENERAL_DEFECTO["control_pct"], 0, MAX_CONTROL_PCT,
+                                  "% de control")
+    general["puente_min"] = _num(g.get("puente_min"), GENERAL_DEFECTO["puente_min"], 1, 60, "Minutos del puente")
+
+    ops_in = datos.get("operaciones") or {}
+    operaciones = {}
+    for op in OPERACIONES_AJUSTE:
+        d = ops_in.get(op) or {}
+        quien = NOMBRE_OPERACION[op]
+        operaciones[op] = {"activa": bool(d.get("activa", op != "RECAUDO")),
+                           "codigo": _codigo_corto(d.get("codigo"), CODIGO_OPERACION[op], quien),
+                           **_ajuste_campana(d, quien)}
+
+    crudo = datos.get("operadores") or {}
+    if isinstance(crudo, list):   # la pantalla manda una lista de filas
+        crudo = {str(r.get("operador") or ""): r for r in crudo if isinstance(r, dict)}
+    operadores = {}
+    for nombre, d in crudo.items():
+        d = d if isinstance(d, dict) else {}
+        operador = re.sub(r"\s+", "_", _texto(nombre, 60).upper())
+        if not operador:
+            continue
+        if len(operadores) >= MAX_OPERADORES:
+            raise ValueError(f"Máximo {MAX_OPERADORES} operadores con ajuste propio.")
+        operacion = _texto(d.get("operacion"), 30).upper() or "SATELITES"
+        if operacion not in OPERACIONES_AJUSTE:
+            raise ValueError(f"{operador}: escoge su operación.")
+        defecto = re.sub(r"[^A-Z0-9_]", "_", operador)[:12]
+        operadores[operador] = {"operacion": operacion, "codigo": _codigo_corto(d.get("codigo"), defecto, operador),
+                                **_ajuste_campana(d, operador)}
+
+    usados = {}
+    for quien, a in [(NOMBRE_OPERACION[k], v) for k, v in operaciones.items()] + list(operadores.items()):
+        if a["codigo"] in usados:
+            raise ValueError(f"El código {a['codigo']} está en {usados[a['codigo']]} y en {quien}: cada uno lleva el suyo.")
+        usados[a["codigo"]] = quien
+    return {"general": general, "operaciones": operaciones, "operadores": operadores}
+
+
+def ajustes_de_filas(filas) -> dict:
+    """[(clave, datos dict)] guardados en app.db → ajustes completos. Si lo guardado ya no pasa la
+    validación (p. ej. de otra versión) vale el valor por defecto en vez de romper la página."""
+    datos = {"general": {}, "operaciones": {}, "operadores": {}}
+    for clave, d in filas or []:
+        if clave == "general":
+            datos["general"] = d or {}
+        elif clave.startswith("op:"):
+            datos["operaciones"][clave[3:]] = d or {}
+        elif clave.startswith("operador:"):
+            datos["operadores"][clave[9:]] = d or {}
+    try:
+        return normalizar_ajustes(datos)
+    except ValueError:
+        return normalizar_ajustes({})
+
+
+def filas_de_ajustes(ajustes: dict) -> list:
+    """Ajustes completos → [(clave, datos)] para guardar, una fila por clave."""
+    return ([("general", ajustes["general"])]
+            + [(f"op:{k}", v) for k, v in ajustes["operaciones"].items()]
+            + [(f"operador:{k}", v) for k, v in ajustes["operadores"].items()])
+
+
+def faltantes(ajustes: dict, operacion: str, con_puente: bool = True) -> list:
+    """Lo que falta en la ruedita para que una operación se pueda activar: encendida, skill y, si la
+    receta usa el puente, la campaña predictivo destino. Textos para mostrar en el flujo."""
+    a = (ajustes or {}).get("operaciones", {}).get(operacion)
+    nombre = NOMBRE_OPERACION.get(operacion, operacion)
+    if not a:
+        return [f"{nombre} no está en ⚙️ Ajustes de Flujos."]
+    faltan = []
+    if not a["activa"]:
+        faltan.append(f"{nombre} está apagada en ⚙️ Ajustes de Flujos.")
+    if not a["skill"]:
+        faltan.append(f"Falta en ⚙️ la skill de {nombre}.")
+    if con_puente and not a["campana_destino"]:
+        faltan.append(f"Falta en ⚙️ la campaña predictivo destino de {nombre} (para el puente).")
+    return faltan
 
 
 def recetas_para_pantalla() -> list:
@@ -227,9 +391,11 @@ def recetas_para_pantalla() -> list:
             for k, r in RECETAS.items()]
 
 
-def armar_receta(clave: str, operacion: str, segmento: str, lineas, desde: date) -> dict:
-    """Receta + operación + segmento + líneas → datos del flujo (como los manda el formulario).
-    No guarda nada. ValueError con el motivo."""
+def armar_receta(clave: str, operacion: str, segmento: str, lineas, desde: date, ajustes: dict = None) -> dict:
+    """Receta + operación + segmento (+ líneas) → datos del flujo (como los manda el formulario).
+    Horas, código, skill, líneas, reintentos, remarcado, % de control y la campaña destino del puente
+    salen de la ruedita (ajustes; sin ella, los valores por defecto). Lo que falte en la ruedita va en
+    "faltan" (no se inventa). lineas vacías = las de la operación. No guarda nada. ValueError con el motivo."""
     receta = RECETAS.get(str(clave or "").lower())
     if not receta:
         raise ValueError("Escoge una receta.")
@@ -239,45 +405,52 @@ def armar_receta(clave: str, operacion: str, segmento: str, lineas, desde: date)
     seg = next((s for s in receta["segmentos"] if s[0] == str(segmento or "").upper()), None)
     if not seg:
         raise ValueError("Escoge el segmento.")
-    try:
-        lineas = int(lineas)
-    except (TypeError, ValueError):
-        raise ValueError("Las líneas son un número.")
-    if not 1 <= lineas <= MAX_LINEAS:
-        raise ValueError(f"Las líneas van de 1 a {MAX_LINEAS}.")
-    op = CODIGO_OPERACION[operacion]
+    ajustes = ajustes or normalizar_ajustes({})
+    general, a = ajustes["general"], ajustes["operaciones"][operacion]
+    lineas = _num(lineas, a["lineas"], 1, MAX_LINEAS, "Líneas")
+    con_puente = any(p.get("destino") for p in receta["pasos"])
     pasos = []
     for i, p in enumerate(receta["pasos"], 1):
+        destino = a["campana_destino"] if p.get("destino") else ""
         pasos.append({
-            "nombre": p["nombre"], "canal": p["canal"], "crear": True, "campanas": [], "buscar": "",
-            "codigo": f"{op}-{receta['codigo']}-{seg[0]}-{CODIGO_CANAL[p['canal']]}-{i}",
-            "hora": p["hora"], "lineas": p["lineas"] or lineas, "que_hacer": p["que_hacer"],
-            "ramas": [{"resultados": [r for c in cajas for r in _CAJA[c]], "destino": destino}
-                      for cajas, destino in p["ramas"]],
+            "nombre": p["nombre"], "canal": p["canal"], "crear": not destino, "campanas": [destino] if destino else [],
+            "buscar": "", "codigo": f"{a['codigo']}-{receta['codigo']}-{seg[0]}-{CODIGO_CANAL[p['canal']]}-{i}",
+            "hora": _hora_paso(p["hora"], general), "lineas": p["lineas"] or lineas, "skill": a["skill"],
+            "reintentos": a["reintentos"], "remarcado_min": a["remarcado_min"],
+            "control_pct": general["control_pct"] if i == 1 else None,
+            "que_hacer": p["que_hacer"].format(control=general["control_pct"], puente=general["puente_min"]),
+            "ramas": [{"resultados": [r for c in cajas for r in _CAJA[c]], "destino": d} for cajas, d in p["ramas"]],
         })
     return {"nombre": f"{NOMBRE_OPERACION[operacion]} · {receta['nombre']} {seg[1].lower()}",
             "operacion": operacion, "objetivo": receta["objetivo"], "desde": desde.isoformat(), "hasta": "",
             "notas": f"Receta {receta['nombre']} · {seg[1]} ({seg[2]}). {receta['descripcion']}",
-            "pasos": normalizar_pasos(pasos)}
+            "pasos": normalizar_pasos(pasos), "faltan": faltantes(ajustes, operacion, con_puente)}
 
 
-def copiar_a_operacion(flujo: dict, operacion: str, desde: date) -> tuple:
+def copiar_a_operacion(flujo: dict, operacion: str, desde: date, ajustes: dict = None) -> tuple:
     """Flujo guardado (to_dict) → (datos del flujo para otra operación, avisos). Cambia el código de
     la operación en el nombre, los códigos y el texto de búsqueda; los IDs de campaña son de la otra
     operación: se quitan y el paso queda «Omnic la crea» si se puede, si no busca por su código.
-    No guarda nada. ValueError con el motivo."""
+    Con la ruedita (ajustes): el código, la skill, reintentos y remarcado son los de la operación nueva y
+    el paso que era la campaña destino del puente pasa a la campaña destino de la nueva; lo que falte en
+    la ruedita va en los avisos. No guarda nada. ValueError con el motivo."""
     nueva = str(operacion or "").upper()
     if nueva not in CODIGO_OPERACION or nueva == "OTRA":
         raise ValueError("Escoge la operación a la que se copia.")
     vieja = str(flujo.get("operacion") or "").upper()
     if nueva == vieja:
         raise ValueError("El flujo ya es de esa operación.")
-    cod_v, cod_n = CODIGO_OPERACION.get(vieja), CODIGO_OPERACION[nueva]
+    ajustes = ajustes or normalizar_ajustes({})
+    a_v, a_n = ajustes["operaciones"].get(vieja), ajustes["operaciones"].get(nueva)
+    cod_n = a_n["codigo"] if a_n else CODIGO_OPERACION[nueva]
+    # el de la ruedita y el de siempre: un flujo viejo puede traer el código de antes
+    cods_v = [c for c in dict.fromkeys([a_v["codigo"] if a_v else None, CODIGO_OPERACION.get(vieja)]) if c]
 
     def cambiar_codigo(texto):
         texto = texto or ""
-        if cod_v and re.match(rf"{re.escape(cod_v)}(?=[-_ ])", texto, re.I):
-            return cod_n + texto[len(cod_v):]
+        for cod_v in cods_v:
+            if re.match(rf"{re.escape(cod_v)}(?=[-_ ])", texto, re.I):
+                return cod_n + texto[len(cod_v):]
         return texto
 
     nombre = flujo.get("nombre") or ""
@@ -290,7 +463,12 @@ def copiar_a_operacion(flujo: dict, operacion: str, desde: date) -> tuple:
         q = dict(p)
         q["codigo"] = cambiar_codigo(p.get("codigo"))
         q["buscar"] = cambiar_codigo(p.get("buscar"))
-        if p.get("campanas"):
+        if a_n:
+            q.update(skill=a_n["skill"], reintentos=a_n["reintentos"], remarcado_min=a_n["remarcado_min"])
+        era_destino = bool(a_v and a_v["campana_destino"] and a_v["campana_destino"] in (p.get("campanas") or []))
+        if era_destino and a_n and a_n["campana_destino"]:
+            q["campanas"], q["crear"] = [a_n["campana_destino"]], False
+        elif p.get("campanas"):
             q["campanas"] = []
             if not q["buscar"]:
                 if q.get("canal") in CANALES_CREAR:
@@ -302,6 +480,8 @@ def copiar_a_operacion(flujo: dict, operacion: str, desde: date) -> tuple:
                     avisos.append(f"Paso {i} ({p.get('nombre')}): cambia los IDs de campaña por los de {NOMBRE_OPERACION[nueva]}.")
         q["ramas"] = [{"resultados": r["resultados"], "destino": r["destino"]} for r in p.get("ramas") or []]
         pasos.append(q)
+    if a_n:
+        avisos += faltantes(ajustes, nueva, any(p.get("campanas") for p in pasos))
     return ({"nombre": nombre[:200], "operacion": nueva, "objetivo": flujo.get("objetivo") or "",
              "desde": desde.isoformat(), "hasta": "", "notas": flujo.get("notas") or "",
              "pasos": normalizar_pasos(pasos)}, avisos)

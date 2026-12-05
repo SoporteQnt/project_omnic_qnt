@@ -1182,3 +1182,21 @@ class FlujoSeguimiento(db.Model):
             "pasos": pasos, "notas": self.notas or "", "usuario": self.usuario or "",
             "actualizado": self.actualizado.strftime("%Y-%m-%d %H:%M") if self.actualizado else "",
         }
+
+
+class AjusteFlujos(db.Model):
+    """
+    ⚙️ Ajustes de Flujos (la «ruedita», rodri 05/12/2026): lo que las recetas de Performance › Flujos
+    leen en vez de constantes. Una fila por clave: 'general' (horas de los pasos, % de control, minutos
+    del puente), 'op:<OPERACION>' y 'operador:<OPERADOR>' (skill, campaña predictivo destino del
+    puente, líneas, reintentos, remarcado, código corto). datos = JSON; reglas en
+    flujos_seguimiento.normalizar_ajustes. Vive en el app.db de este PC, como los flujos y el puente.
+    Tabla nueva: la crea db.create_all (no necesita _ensure_*).
+    """
+    __tablename__ = 'ajustes_flujos'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(80), nullable=False, unique=True)
+    datos = db.Column(db.Text, nullable=False, default='{}')
+    actualizado = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+    usuario = db.Column(db.String(100), nullable=True)

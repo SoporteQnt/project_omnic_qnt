@@ -98,6 +98,18 @@
 .ct details.notas { font-size: 12.5px; color: var(--ink-2); margin-top: 16px; }
 .ct details.notas summary { cursor: pointer; font-weight: var(--fw-medium); }
 .ct details.notas ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+/* Ruedita (⚙️ Ajustes de Flujos) */
+.ct .aj-tabla td, .ct .aj-tabla th { padding: 4px 6px; vertical-align: middle; font-size: 12.5px; white-space: nowrap; }
+.ct .aj-tabla th { color: var(--ink-3); font-weight: 600; font-size: 11.5px; }
+.ct .aj-tabla input.form-control, .ct .aj-tabla select.form-control { min-width: 70px; }
+.ct .aj-tabla input.aj-largo { min-width: 110px; }
+.ct .aj-tabla tr.off td:not(:first-child) { opacity: .45; }
+.ct .aj-h { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); margin: 14px 0 6px; font-weight: 600; }
+.ct .aj-pie { font-size: 12px; color: var(--ink-3); }
+.ct .fl-falta { background: color-mix(in srgb, var(--warning) 12%, transparent); border-left: 3px solid var(--warning);
+  border-radius: 8px; padding: 7px 10px; font-size: 12.5px; margin: 6px 0; }
+.ct .fl-falta ul { margin: 2px 0 0; padding-left: 18px; }
+.ct .fl-falta button { border: 0; background: none; color: var(--primary, var(--s1)); padding: 0; font-weight: 600; cursor: pointer; }
 @media (max-width: 768px) {
   .ct .fl-cols { gap: 56px; }
   .ct .fl-paso { width: 250px; }
@@ -110,6 +122,7 @@
 {% if usuario_actual and usuario_actual.perfil == 'admin' %}
 <button type="button" class="btn btn-primary btn-sm" id="btn-receta"><i class="fas fa-wand-magic-sparkles"></i> Nuevo desde receta</button>
 <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-nuevo"><i class="fas fa-plus"></i> Flujo en blanco</button>
+<button type="button" class="btn btn-outline-secondary btn-sm" id="btn-ajustes" title="Ajustes de Flujos: skill, campaña destino, líneas y horas de cada operación"><i class="fas fa-gear"></i> Ajustes</button>
 {% endif %}
 {% endblock %}
 
@@ -229,7 +242,9 @@ function pasoHtml(f, p, i, m) {
   const cuenta = {};   // resultado → registros
   (x?.resultados || []).forEach(r => { cuenta[r.resultado] = r.registros; });
   let cuerpo;
-  const conLineas = p.lineas ? `${p.lineas} línea${p.lineas === 1 ? '' : 's'} · ${DEFECTO.reintentos} reintentos · remarcado cada ${DEFECTO.remarcado_min} min` : textoDefecto;
+  const reint = p.reintentos ?? DEFECTO.reintentos, remar = p.remarcado_min ?? DEFECTO.remarcado_min;
+  const conLineas = (p.lineas ? `${p.lineas} línea${p.lineas === 1 ? '' : 's'} · ${reint} reintentos · remarcado cada ${remar} min` : textoDefecto)
+    + (p.skill ? ` · skill ${p.skill}` : '') + (p.control_pct ? ` · ${p.control_pct} % de control` : '');
   if (m && m.vista) cuerpo = p.crear ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> Omnic la crea con ${esc(conLineas)}.</div>` : '';
   else if (m && m.error) cuerpo = '';
   else if (!x) cuerpo = `<span class="fl-aviso"><i class="fas fa-spinner fa-spin"></i> ${esc(m?.estado || 'Midiendo…')}</span>`;
@@ -504,6 +519,81 @@ function formulario(f = null, titulo = '') {
   caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+// Lo que le falta a la ruedita para este flujo (no impide guardarlo; sí impedirá «Activar»).
+function avisoFaltan(faltan) {
+  if (!faltan || !faltan.length) return '';
+  setTimeout(() => document.querySelectorAll('[data-abrir-ajustes]').forEach(b => { b.onclick = () => formAjustes(); }));
+  return `<div class="fl-falta"><b><i class="fas fa-gear"></i> Para activar este flujo falta llenar en Ajustes:</b>
+    <ul>${faltan.map(x => `<li>${esc(x)}</li>`).join('')}</ul><button type="button" data-abrir-ajustes>Abrir ⚙️ Ajustes</button></div>`;
+}
+
+// ---------- ⚙️ Ajustes de Flujos, la «ruedita» (solo Admin) ----------
+// Skill, campaña predictivo destino (puente), líneas, reintentos, remarcado y código corto por operación
+// (y por operador solo donde haga falta) + horas de los pasos, % de control y minutos del puente.
+// Se guarda en app.db (AjusteFlujos); las recetas leen de aquí. No llama a EstaQ: la skill se escribe.
+async function formAjustes() {
+  const caja = $('fl-form-caja');
+  caja.innerHTML = '<div class="panel"><p class="fl-aviso"><i class="fas fa-spinner fa-spin"></i> Leyendo ajustes…</p></div>';
+  let d;
+  try { d = await api('/api/flujos/ajustes'); } catch (e) { caja.innerHTML = `<div class="panel"><p class="err">${esc(e.message || e)}</p></div>`; return; }
+  const a = d.ajustes, g = a.general;
+  const num = (cls, v, min, max, extra = '') => `<input type="number" class="form-control form-control-sm" data-k="${cls}" min="${min}" max="${max}" value="${esc(v ?? '')}" ${extra}>`;
+  const txt = (cls, v, ph, extra = '') => `<input class="form-control form-control-sm ${extra}" data-k="${cls}" value="${esc(v || '')}" placeholder="${esc(ph)}">`;
+  const celdas = x => `<td>${txt('codigo', x.codigo, 'JUR')}</td><td>${txt('skill', x.skill, '9028')}</td>
+    <td>${txt('campana_destino', x.campana_destino, 'ID EstaQ', 'aj-largo')}</td><td>${num('lineas', x.lineas, 1, MAX_LINEAS)}</td>
+    <td>${num('reintentos', x.reintentos, 0, 10)}</td><td>${num('remarcado_min', x.remarcado_min, 1, 120)}</td>`;
+  const cab = `<th>Código</th><th>Skill</th><th>Predictivo destino (puente)</th><th>Líneas</th><th>Reintentos</th><th>Remarcar (min)</th>`;
+  const filaOp = op => { const x = a.operaciones[op];
+    return `<tr data-op="${esc(op)}" class="${x.activa ? '' : 'off'}"><td><label style="display:flex;gap:6px;align-items:center;margin:0">
+      <input type="checkbox" data-k="activa" ${x.activa ? 'checked' : ''}> <b>${esc(d.nombres[op] || op)}</b></label></td>${celdas(x)}</tr>`; };
+  const filaOpr = (nombre = '', x = { operacion: 'SATELITES', codigo: '', skill: '', campana_destino: '', lineas: a.operaciones.SATELITES.lineas,
+      reintentos: a.operaciones.SATELITES.reintentos, remarcado_min: a.operaciones.SATELITES.remarcado_min }) =>
+    `<tr data-opr><td>${txt('operador', nombre, 'QNT_COBRO', 'aj-largo')}</td>
+      <td><select class="form-control form-control-sm" data-k="operacion">${d.operaciones.map(o => `<option value="${esc(o)}" ${o === x.operacion ? 'selected' : ''}>${esc(d.nombres[o] || o)}</option>`).join('')}</select></td>
+      ${celdas(x)}<td><button type="button" class="btn btn-link btn-sm" data-quitar title="Quitar"><i class="fas fa-xmark"></i></button></td></tr>`;
+  caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-gear"></i> Ajustes de Flujos</h3></div>
+    <p class="rc-desc">Lo que las recetas ponen solas en cada flujo. Se llena una vez; si algo falta, el flujo lo dice. No carga ni crea nada.</p>
+    <div class="aj-h">Generales</div>
+    <div class="rc-fila" id="aj-general">
+      <label>Paso de la mañana<input type="time" class="form-control form-control-sm" data-k="hora_inicio" value="${esc(g.hora_inicio)}"></label>
+      <label>Segunda ola<input type="time" class="form-control form-control-sm" data-k="hora_segunda" value="${esc(g.hora_segunda)}"></label>
+      <label>Por debajo (máquinas)<input type="time" class="form-control form-control-sm" data-k="hora_por_debajo" value="${esc(g.hora_por_debajo)}"></label>
+      <label>% de control (no se carga)${num('control_pct', g.control_pct, 0, 50)}</label>
+      <label>Puente cada (min)${num('puente_min', g.puente_min, 1, 60)}</label>
+    </div>
+    <div class="aj-h">Por operación</div>
+    <div class="tbl-wrap"><table class="aj-tabla" id="aj-ops"><thead><tr><th>Operación</th>${cab}</tr></thead>
+      <tbody>${d.operaciones.map(filaOp).join('')}</tbody></table></div>
+    <div class="aj-h">Por operador <small style="text-transform:none;letter-spacing:0;font-weight:400">(solo si ese operador tiene su propia skill o campaña; si no, usa la de su operación)</small></div>
+    <div class="tbl-wrap"><table class="aj-tabla" id="aj-oprs"><thead><tr><th>Operador</th><th>Operación</th>${cab}<th></th></tr></thead>
+      <tbody>${Object.entries(a.operadores).map(([n, x]) => filaOpr(n, x)).join('')}</tbody></table></div>
+    <div><button type="button" class="btn btn-outline-secondary btn-sm" id="aj-mas"><i class="fas fa-plus"></i> Operador</button></div>
+    <p class="err" id="aj-err" style="color:var(--critical)"></p>
+    <div><button type="button" class="btn btn-primary btn-sm" id="aj-ok">Guardar ajustes</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="aj-cancelar">Cerrar</button>
+      <span class="aj-pie">${d.actualizado ? `Último cambio: ${esc(d.actualizado)}${d.usuario ? ' · ' + esc(d.usuario) : ''}` : 'Todavía sin guardar: son los valores por defecto.'}</span></div></div>`;
+  const quitar = () => caja.querySelectorAll('[data-quitar]').forEach(b => { b.onclick = () => b.closest('tr').remove(); });
+  quitar();
+  caja.querySelectorAll('#aj-ops [data-k="activa"]').forEach(c => { c.onchange = () => c.closest('tr').classList.toggle('off', !c.checked); });
+  $('aj-mas').onclick = () => { $('aj-oprs').querySelector('tbody').insertAdjacentHTML('beforeend', filaOpr()); quitar(); };
+  $('aj-cancelar').onclick = () => { caja.innerHTML = ''; };
+  const leer = tr => Object.fromEntries([...tr.querySelectorAll('[data-k]')].map(el => [el.dataset.k, el.type === 'checkbox' ? el.checked : el.value.trim()]));
+  $('aj-ok').onclick = async () => {
+    $('aj-err').textContent = '';
+    const datos = { general: leer($('aj-general')),
+      operaciones: Object.fromEntries([...caja.querySelectorAll('#aj-ops tr[data-op]')].map(tr => [tr.dataset.op, leer(tr)])),
+      operadores: [...caja.querySelectorAll('#aj-oprs tr[data-opr]')].map(leer).filter(x => x.operador) };
+    try {
+      const r = await fetch('/api/flujos/ajustes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      await formAjustes();   // vuelve a pintar con «Último cambio: …»
+      $('aj-err').insertAdjacentHTML('beforebegin', '<p class="fl-aviso" style="color:var(--good)"><i class="fas fa-check"></i> Guardado.</p>');
+    } catch (e) { $('aj-err').textContent = e.message || e; }
+  };
+  caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 // ---------- recetas (solo Admin) ----------
 // Escoge receta, operación, segmento y líneas → el servidor arma el flujo (no guarda) → se ve el diagrama
 // y «Revisar y guardar» lo abre en el formulario de siempre.
@@ -515,10 +605,11 @@ function formReceta() {
       <label>Receta<select class="form-control form-control-sm" id="rc-receta">${RECETAS.map(r => `<option value="${esc(r.clave)}">${esc(r.nombre)}</option>`).join('')}</select></label>
       <label>Operación<select class="form-control form-control-sm" id="rc-op">${ops.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
       <label>Segmento<select class="form-control form-control-sm" id="rc-seg"></select></label>
-      <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" id="rc-lineas" value="${DEFECTO.lineas}"></label>
+      <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" id="rc-lineas" placeholder="las de ⚙️"></label>
     </div>
     <p class="rc-desc" id="rc-desc"></p>
     <p class="err" id="rc-err" style="color:var(--critical)"></p>
+    <div id="rc-falta"></div>
     <div id="rc-vista"></div>
     <div><button type="button" class="btn btn-primary btn-sm" id="rc-seguir" disabled>Revisar y guardar</button>
       <button type="button" class="btn btn-outline-secondary btn-sm" id="rc-cancelar">Cancelar</button></div></div>`;
@@ -539,6 +630,7 @@ function formReceta() {
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
       if (t !== turno) return;
       armado = j.flujo;
+      $('rc-falta').innerHTML = avisoFaltan(armado.faltan);
       const vista = $('rc-vista');
       vista.innerHTML = `<h4 style="margin:6px 0">${esc(armado.nombre)}</h4><div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">
         ${armado.pasos.map((p, i) => pasoHtml(armado, p, i, { vista: true })).join('')}</div></div>`;
@@ -583,6 +675,7 @@ function copiar(f) {
 
 if ($('btn-receta')) $('btn-receta').addEventListener('click', () => formReceta());
 if ($('btn-nuevo')) $('btn-nuevo').addEventListener('click', () => formulario());
+if ($('btn-ajustes')) $('btn-ajustes').addEventListener('click', () => formAjustes());
 $('btn-refrescar').addEventListener('click', () => iniciar());
 iniciar();
 })();

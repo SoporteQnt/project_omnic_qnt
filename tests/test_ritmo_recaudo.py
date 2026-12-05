@@ -219,10 +219,91 @@ class Recetas(unittest.TestCase):
         self.assertEqual(c["pasos"][0]["codigo"], "RBK-PERD-ANT-MUDO-1")
         self.assertEqual((c["pasos"][0]["campanas"], c["pasos"][0]["crear"]), ([], True))   # el ID de JUR no se copia
         self.assertEqual(c["pasos"][4]["campanas"], ["5"])   # sin código ni forma de crearla: se deja y se avisa
-        self.assertEqual(len(avisos), 1)
+        self.assertEqual(len([a for a in avisos if "IDs de campaña" in a]), 1)
+        self.assertTrue(any("skill de RBK" in a for a in avisos))   # ruedita vacía: avisa qué falta
         self.assertEqual(c["pasos"][0]["ramas"], f["pasos"][0]["ramas"])
         with self.assertRaises(ValueError):
             fs.copiar_a_operacion(c, "RBK", self.HOY)
+
+    def test_copiar_con_ruedita(self):
+        aj = fs.normalizar_ajustes({"operaciones": {
+            "JURIDICO": {"skill": "9029", "campana_destino": "181000"},
+            "RBK": {"codigo": "RBKX", "skill": "9020", "campana_destino": "182000", "reintentos": 2}}})
+        f = fs.armar_receta("perdidos", "JURIDICO", "REC", None, self.HOY, aj)
+        c, avisos = fs.copiar_a_operacion(f, "RBK", self.HOY, aj)
+        self.assertEqual(c["pasos"][0]["codigo"], "RBKX-PERD-REC-MUDO-1")
+        self.assertEqual(c["pasos"][2]["campanas"], ["182000"])   # destino del puente de RBK, no el de JUR
+        self.assertEqual((c["pasos"][0]["skill"], c["pasos"][0]["reintentos"]), ("9020", 2))
+        self.assertEqual(avisos, [])
+
+
+class Ruedita(unittest.TestCase):
+    HOY = date(2026, 12, 5)
+
+    def test_valores_por_defecto(self):
+        aj = fs.normalizar_ajustes({})
+        self.assertEqual(aj["general"], {"hora_inicio": "08:00", "hora_segunda": "14:30", "hora_por_debajo": "17:00",
+                                         "control_pct": 10, "puente_min": 3})
+        self.assertEqual(set(aj["operaciones"]), set(fs.OPERACIONES_AJUSTE))
+        jur = aj["operaciones"]["JURIDICO"]
+        self.assertEqual((jur["codigo"], jur["lineas"], jur["reintentos"], jur["remarcado_min"], jur["activa"]),
+                         ("JUR", 7, 4, 5, True))
+        self.assertFalse(aj["operaciones"]["RECAUDO"]["activa"])   # no estaba en las recetas
+
+    def test_operadores_y_codigos(self):
+        aj = fs.normalizar_ajustes({"operadores": [{"operador": "qnt cobro", "skill": "9100"}, {"operador": ""}]})
+        self.assertEqual(list(aj["operadores"]), ["QNT_COBRO"])
+        self.assertEqual(aj["operadores"]["QNT_COBRO"]["operacion"], "SATELITES")
+        self.assertEqual(aj["operadores"]["QNT_COBRO"]["codigo"], "QNT_COBRO")
+
+    def test_invalidos(self):
+        for malo in ({"general": {"hora_inicio": "8"}},
+                     {"general": {"hora_segunda": "07:00"}},                 # fuera de orden
+                     {"general": {"control_pct": 80}},
+                     {"operaciones": {"RBK": {"skill": "RBK"}}},
+                     {"operaciones": {"RBK": {"campana_destino": "18A"}}},
+                     {"operaciones": {"RBK": {"lineas": 0}}},
+                     {"operaciones": {"RBK": {"codigo": "JUR"}}},             # código repetido
+                     {"operaciones": {"RBK": {"codigo": "RB-K"}}},
+                     {"operadores": {"VICBRA": {"operacion": "NADA"}}}):
+            with self.assertRaises(ValueError, msg=str(malo)):
+                fs.normalizar_ajustes(malo)
+
+    def test_filas_ida_y_vuelta(self):
+        aj = fs.normalizar_ajustes({"general": {"puente_min": 5},
+                                    "operaciones": {"RBK": {"skill": "9020"}},
+                                    "operadores": {"VICBRA": {"skill": "9200"}}})
+        filas = fs.filas_de_ajustes(aj)
+        self.assertIn("operador:VICBRA", [k for k, _ in filas])
+        self.assertEqual(fs.ajustes_de_filas(filas), aj)
+        # lo guardado que ya no valida no rompe: vale el defecto
+        self.assertEqual(fs.ajustes_de_filas([("general", {"hora_inicio": "xx"})]), fs.normalizar_ajustes({}))
+
+    def test_faltantes(self):
+        aj = fs.normalizar_ajustes({"operaciones": {"RBK": {"skill": "9020"}}})
+        self.assertEqual(fs.faltantes(aj, "RBK", con_puente=False), [])
+        self.assertEqual(len(fs.faltantes(aj, "RBK")), 1)               # falta la campaña destino
+        self.assertEqual(len(fs.faltantes(aj, "RECAUDO")), 3)           # apagada, sin skill ni destino
+
+    def test_receta_lee_la_ruedita(self):
+        aj = fs.normalizar_ajustes({"general": {"hora_inicio": "07:30", "hora_por_debajo": "16:00", "control_pct": 15,
+                                                "puente_min": 5},
+                                    "operaciones": {"JURIDICO": {"skill": "9029", "campana_destino": "181000",
+                                                                 "lineas": 4, "reintentos": 3}}})
+        f = fs.armar_receta("perdidos", "JURIDICO", "REC", "", self.HOY, aj)
+        p = f["pasos"]
+        self.assertEqual([x["hora"] for x in p], ["07:30", "14:30", "Puente cada 5 min", "16:00"])
+        self.assertEqual([x["lineas"] for x in p], [4, 4, 4, 1])           # líneas de la ruedita; máquinas 1
+        self.assertEqual((p[2]["campanas"], p[2]["crear"]), (["181000"], False))   # el puente va a su destino
+        self.assertTrue(p[0]["crear"] and p[3]["crear"])
+        self.assertEqual((p[0]["skill"], p[0]["reintentos"], p[0]["control_pct"], p[1]["control_pct"]), ("9029", 3, 15, None))
+        self.assertIn("15 %", p[0]["que_hacer"])
+        self.assertEqual(f["faltan"], [])
+        fs.leer_flujo(f, self.HOY)
+        # sin ruedita: se arma igual y dice qué falta
+        g = fs.armar_receta("perdidos", "JURIDICO", "REC", 6, self.HOY)
+        self.assertTrue(g["pasos"][2]["crear"])
+        self.assertEqual(len(g["faltan"]), 2)
 
 
 if __name__ == "__main__":
