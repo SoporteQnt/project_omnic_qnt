@@ -10552,7 +10552,8 @@ def flujos_pagina():
     import flujos_seguimiento as _fs
     return render_template("contacto/flujos.html", canales=_fs.CANALES, operaciones=_fs.OPERACIONES,
                            canales_crear=_fs.CANALES_CREAR, defecto_crear=_fs.DEFECTO_CREAR,
-                           resultados=_fs.RESULTADOS)
+                           resultados=_fs.RESULTADOS, cajas=[[k, n, list(r)] for k, n, r in _fs.CAJAS],
+                           recetas=_fs.recetas_para_pantalla(), max_lineas=_fs.MAX_LINEAS)
 
 
 @app.route("/api/flujos")
@@ -10595,6 +10596,42 @@ def flujos_guardar(flujo_id=None):
         db.session.add(f)
     db.session.commit()
     return jsonify({"ok": True, "flujo": f.to_dict()})
+
+
+@app.route("/api/flujos/receta", methods=["POST"])
+def flujos_armar_receta():
+    """Receta + operación + segmento + líneas → flujo para revisar en el formulario. No guarda nada."""
+    import flujos_seguimiento as _fs
+    d = request.get_json(silent=True) or {}
+    try:
+        flujo = _fs.armar_receta(d.get("receta"), d.get("operacion"), d.get("segmento"), d.get("lineas"),
+                                 datetime.now(COLOMBIA_TZ).date())
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "flujo": flujo})
+
+
+@app.route("/api/flujos/<int:flujo_id>/copiar", methods=["POST"])
+def flujos_copiar(flujo_id):
+    """Copia un flujo a otra operación y lo guarda como flujo nuevo (los IDs de campaña no se copian)."""
+    import flujos_seguimiento as _fs
+    from database import FlujoSeguimiento
+    origen = FlujoSeguimiento.query.get(flujo_id)
+    if origen is None:
+        return jsonify({"error": "Ese flujo ya no existe."}), 404
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        datos, avisos = _fs.copiar_a_operacion(origen.to_dict(), (request.get_json(silent=True) or {}).get("operacion"), hoy)
+        campos = _fs.leer_flujo(datos, hoy)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    f = FlujoSeguimiento(nombre=campos["nombre"], operacion=campos["operacion"], objetivo=campos["objetivo"],
+                         desde=campos["desde"], hasta=campos["hasta"], notas=campos["notas"],
+                         pasos=json.dumps(campos["pasos"], ensure_ascii=False),
+                         usuario=registro_logs.usuario_sesion())
+    db.session.add(f)
+    db.session.commit()
+    return jsonify({"ok": True, "flujo": f.to_dict(), "avisos": avisos})
 
 
 @app.route("/api/flujos/<int:flujo_id>", methods=["DELETE"])

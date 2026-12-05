@@ -6,7 +6,11 @@
    Se mide con /api/ivr/dashboard (base, marcados, resultados) y /api/ivr/resultados (contactos,
    acuerdos, recaudo), las mismas cifras del Tablero y En vivo; las flechas de las ramas llevan
    cuántos registros quedaron en esos resultados. Flujos en app.db (FlujoSeguimiento,
-   flujos_seguimiento.py); crear, editar y borrar solo Admin. #}
+   flujos_seguimiento.py); crear, editar y borrar solo Admin.
+   Recetas (rodri 05/12/2026): «Nuevo desde receta» arma el flujo de un grupo (p. ej. Perdidos) con
+   operación + segmento + líneas (/api/flujos/receta, no guarda) y lo abre en el formulario; las ramas
+   se escogen en 4 cajas (Contestó, No contestó, Máquina, Número malo) con el detalle a un clic.
+   «Copiar» lo duplica para otra operación (/api/flujos/<id>/copiar). #}
 {% block title %}Performance · Flujos{% endblock %}
 {% block page_title %}Flujos{% endblock %}
 {% block page_subtitle %}Cada flujo paso a paso: qué resultado va a qué paso, qué contestó y cuánto recaudo trajo{% endblock %}
@@ -56,6 +60,19 @@
 .ct .fl-neg span { color: var(--ink-3); } .ct .fl-neg b { float: right; font-variant-numeric: tabular-nums; }
 .ct .fl-hacer { font-size: 11.5px; color: var(--ink-2); background: var(--surface-2); border-radius: 8px; padding: 5px 8px; }
 .ct .fl-aviso { color: var(--ink-3); font-size: 12.5px; }
+.ct .fl-hora { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin-top: 4px;
+  background: color-mix(in srgb, var(--c, var(--s1)) 14%, transparent); color: var(--c, var(--s1)); }
+.ct .fl-cod { font-family: var(--font-mono, monospace); font-size: 11px; color: var(--ink-3); }
+.ct .cajas { display: flex; flex-wrap: wrap; gap: 6px; }
+.ct .cajas button { border: 1px solid var(--line, #d0d5dd); background: var(--surface, #fff); border-radius: 8px; font-size: 13px; padding: 5px 12px;
+  cursor: pointer; color: var(--ink-1, inherit); font-weight: 600; }
+.ct .cajas button.on { background: var(--s1); border-color: var(--s1); color: #fff; }
+.ct .cajas button.medio { border-color: var(--s1); color: var(--s1); }
+.ct .cajas button:disabled { opacity: .35; cursor: not-allowed; }
+.ct .rama-f details summary { font-size: 11.5px; color: var(--ink-3); cursor: pointer; margin: 6px 0 4px; }
+.ct .rc-fila { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 10px; }
+.ct .rc-fila label { font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
+.ct .rc-desc { font-size: 13px; color: var(--ink-2); margin: 4px 0 8px; }
 .ct .fl-crear { font-size: 12px; color: var(--ink-2); background: var(--primary-50, var(--surface-2)); border-radius: 8px; padding: 6px 8px; }
 /* Formulario */
 .ct .fl-form { display: grid; gap: 12px; }
@@ -91,7 +108,8 @@
 
 {% block acciones %}
 {% if usuario_actual and usuario_actual.perfil == 'admin' %}
-<button type="button" class="btn btn-primary btn-sm" id="btn-nuevo"><i class="fas fa-plus"></i> Nuevo flujo</button>
+<button type="button" class="btn btn-primary btn-sm" id="btn-receta"><i class="fas fa-wand-magic-sparkles"></i> Nuevo desde receta</button>
+<button type="button" class="btn btn-outline-secondary btn-sm" id="btn-nuevo"><i class="fas fa-plus"></i> Flujo en blanco</button>
 {% endif %}
 {% endblock %}
 
@@ -106,6 +124,15 @@ const CANALES_CREAR = {{ canales_crear | list | tojson }};
 const DEFECTO = {{ defecto_crear | tojson }};
 const RESULTADOS = {{ resultados | list | tojson }};       // [[resultado del marcador, nombre en pantalla], …]
 const NOMBRE_RES = Object.fromEntries(RESULTADOS);
+const CAJAS = {{ cajas | tojson }};                         // [[clave, nombre, [resultados…]], …]
+const RECETAS = {{ recetas | tojson }};
+const MAX_LINEAS = {{ max_lineas | tojson }};
+// Texto de una rama: las cajas completas por su nombre (Contestó, Máquina…) y lo que sobre, uno a uno.
+function textoRama(resultados) {
+  const quedan = new Set(resultados), partes = [];
+  CAJAS.forEach(([, nom, res]) => { if (res.every(r => quedan.has(r))) { partes.push(nom); res.forEach(r => quedan.delete(r)); } });
+  return [...partes, ...[...quedan].map(r => NOMBRE_RES[r] || r)];
+}
 const $ = id => document.getElementById(id);
 let flujos = [], hoy = '';
 const medidas = {};   // id del flujo → {pasos: [...], total} | {error}
@@ -138,6 +165,8 @@ const sumar = (a, b, campos) => { campos.forEach(c => { a[c] += Number(b?.[c] ||
 // Mide un paso: cada ID con su detalle del tablero (campana=ID) y el texto con buscar=;
 // el negocio de los IDs sale del resultado sin filtro del flujo (por_campana) y el del texto, de buscar=.
 async function medirPaso(p, desde, hasta, pTodos) {
+  // Paso que Omnic crea: se mide por su código (la campaña lleva ese nombre al activarse).
+  if (!p.buscar && !p.campanas.length && p.crear && p.codigo) p = { ...p, buscar: p.codigo };
   const filtros = [...p.campanas.map(id => ({ campana: id })), ...(p.buscar ? [{ buscar: p.buscar }] : [])];
   const tableros = await Promise.all(filtros.map(f => api('/api/ivr/dashboard', { desde, hasta, ...f })));
   const m = vacio(CIFRAS), res = {}, vistas = new Set();
@@ -200,10 +229,12 @@ function pasoHtml(f, p, i, m) {
   const cuenta = {};   // resultado → registros
   (x?.resultados || []).forEach(r => { cuenta[r.resultado] = r.registros; });
   let cuerpo;
-  if (m && m.error) cuerpo = '';
+  const conLineas = p.lineas ? `${p.lineas} línea${p.lineas === 1 ? '' : 's'} · ${DEFECTO.reintentos} reintentos · remarcado cada ${DEFECTO.remarcado_min} min` : textoDefecto;
+  if (m && m.vista) cuerpo = p.crear ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> Omnic la crea con ${esc(conLineas)}.</div>` : '';
+  else if (m && m.error) cuerpo = '';
   else if (!x) cuerpo = `<span class="fl-aviso"><i class="fas fa-spinner fa-spin"></i> ${esc(m?.estado || 'Midiendo…')}</span>`;
   else if (!x.campanas_vistas.length) cuerpo = p.crear
-    ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> Se crea con ${esc(textoDefecto)}.</div>`
+    ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> Se crea con ${esc(conLineas)}.</div>`
     : '<span class="fl-aviso">El marcador todavía no tiene llamadas de esta campaña en esas fechas (salen ~30 min después de marcar).</span>';
   else {
     const c = x.cifras;
@@ -218,7 +249,7 @@ function pasoHtml(f, p, i, m) {
     const parar = r.destino === 'parar';
     const dest = parar ? null : f.pasos[r.destino - 1];
     return `<div class="fl-r ${parar ? 'parar' : ''}" ${parar ? '' : `data-rama="${i}-${k}" data-destino="${r.destino - 1}" style="--rc:${colorPaso(dest)}"`}>
-      <span class="t">${r.resultados.map(z => esc(NOMBRE_RES[z] || z)).join(' · ')}</span><span class="n">${x ? nf(n) : ''}</span>
+      <span class="t">${textoRama(r.resultados).map(esc).join(' · ')}</span><span class="n">${x ? nf(n) : ''}</span>
       <span class="d">${parar ? '<i class="fas fa-ban"></i> Dejar de marcar' : `→ Paso ${r.destino}: ${esc(dest?.nombre || '')}`}</span></div>`;
   }).join('');
   const quedan = x ? x.resultados.filter(r => !enRama.has(r.resultado) && r.registros) : [];
@@ -230,7 +261,8 @@ function pasoHtml(f, p, i, m) {
       <div><span>Valor acuerdos</span><b>${moneyM(n.valor_acuerdos)}</b></div><div><span>Recaudo</span><b>${moneyM(n.recaudo)}</b></div></div>` : '';
   return `<div class="fl-paso" data-paso="${i}" style="--c:${colorPaso(p)}"><div class="band"></div>
     <div class="cab"><span class="num">${i + 1}</span><div><div class="nom">${esc(p.nombre)}</div>
-      <div class="sub"><b>${esc(p.canal)}</b> · ${camp}</div></div></div>
+      <div class="sub"><b>${esc(p.canal)}</b> · ${camp}</div>
+      ${p.codigo ? `<div class="fl-cod">${esc(p.codigo)}</div>` : ''}${p.hora ? `<span class="fl-hora"><i class="far fa-clock"></i> ${esc(p.hora)}</span>` : ''}</div></div>
     <div class="cuerpo">${cuerpo}
       ${ramas || queda ? `<div class="fl-ramas"><h4>Resultados → a dónde van</h4>${ramas}${queda}</div>` : ''}
       ${neg}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
@@ -288,6 +320,7 @@ function pintarFlujoSinCuidar(f) {
         ${m?.segundos != null ? `<span class="fl-chip">medido en ${nf(m.segundos)} s</span>` : ''}</div></div>
       <div class="fl-acc"><button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
       ${ADMIN ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="editar" title="Editar"><i class="fas fa-pen"></i> Editar</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-acc="copiar" title="Copiar a otra operación"><i class="fas fa-copy"></i> Copiar a…</button>
         <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" title="Borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
     ${kpis}
     ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
@@ -296,6 +329,7 @@ function pintarFlujoSinCuidar(f) {
   caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
   if (ADMIN) {
     caja.querySelector('[data-acc="editar"]').onclick = () => formulario(f);
+    caja.querySelector('[data-acc="copiar"]').onclick = () => copiar(f);
     caja.querySelector('[data-acc="borrar"]').onclick = () => borrar(f);
   }
   requestAnimationFrame(() => flechas(caja));
@@ -306,7 +340,7 @@ async function iniciar() {
   $('app').innerHTML = '<p class="estado">Cargando flujos…</p>';
   try { ({ flujos, hoy } = await api('/api/flujos')); } catch (e) { return error(e); }
   const lista = flujos.length ? flujos.map(f => `<div class="panel" data-flujo="${f.id}"></div>`).join('')
-    : `<div class="panel"><p class="estado">Todavía no hay flujos.${ADMIN ? ' Crea el primero con «Nuevo flujo» (p. ej. RBK · Perdidos: mudo → contestados a doble vía, buzón al alterno, desconectados fuera).' : ''}</p></div>`;
+    : `<div class="panel"><p class="estado">Todavía no hay flujos.${ADMIN ? ' Crea el primero con «Nuevo desde receta»: escoges el grupo (p. ej. Perdidos), la operación y el segmento, y el flujo sale armado.' : ''}</p></div>`;
   $('app').innerHTML = `<div class="page"><div id="fl-form-caja"></div>${lista}
     <details class="notas"><summary>Cómo se mide</summary><ul>
       <li>Cada paso es una campaña del marcador: con su ID de EstaQ, con un texto del nombre (como el buscador del Tablero) o, en Predictivo e IVR mudo, una que Omnic creará con ${esc(textoDefecto)}.</li>
@@ -334,8 +368,10 @@ const opcionesHtml = (lista, actual) => lista.map(v => `<option ${v === actual ?
 
 function ramaForm(r = {}) {
   const sel = new Set(r.resultados || []);
-  return `<div class="rama-f">
-    <div class="chips">${RESULTADOS.map(([v, t]) => `<button type="button" data-res="${esc(v)}" class="${sel.has(v) ? 'on' : ''}" title="${esc(v)}">${esc(t)}</button>`).join('')}</div>
+  return `<div class="rama-f"><div>
+    <div class="cajas">${CAJAS.map(([k, nom, res]) => `<button type="button" data-caja="${esc(k)}" title="${esc(res.map(r => NOMBRE_RES[r] || r).join(', '))}">${esc(nom)}</button>`).join('')}</div>
+    <details><summary>Ver detalle (cada resultado del marcador)</summary>
+    <div class="chips">${RESULTADOS.map(([v, t]) => `<button type="button" data-res="${esc(v)}" class="${sel.has(v) ? 'on' : ''}" title="${esc(v)}">${esc(t)}</button>`).join('')}</div></details></div>
     <div class="flecha">→ <select class="form-control form-control-sm" name="destino" data-actual="${esc(String(r.destino ?? ''))}"></select></div>
     <button type="button" class="btn btn-outline-danger btn-sm" data-quitar-rama title="Quitar rama"><i class="fas fa-times"></i></button></div>`;
 }
@@ -355,16 +391,21 @@ function pasoForm(p = {}) {
       <label>IDs de campaña en EstaQ<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}" placeholder="181127"></label>
       <label>o un texto de su nombre<input class="form-control form-control-sm" name="buscar" maxlength="60" value="${esc(p.buscar || '')}" placeholder="RBK PERDIDOS MUDO"></label></div>
     <div class="fl-crear modo-crear"><i class="fas fa-wand-magic-sparkles"></i> ${esc(textoDefecto)}. Solo ${esc(CANALES_CREAR.join(' e '))} (no llevan audio). Se crea al activar el flujo.</div>
+    <div class="fila">
+      <label>Código de la campaña<input class="form-control form-control-sm" name="codigo" maxlength="40" value="${esc(p.codigo || '')}" placeholder="JUR-PERD-REC-MUDO-1"></label>
+      <label>Hora<input class="form-control form-control-sm" name="hora" maxlength="30" value="${esc(p.hora || '')}" placeholder="08:00 o Puente cada 3 min"></label>
+      <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" name="lineas" value="${esc(String(p.lineas ?? ''))}" placeholder="${DEFECTO.lineas}"></label></div>
     <div class="ramas-tit">Resultados de este paso → a dónde van <small>(toca los resultados y escoge el paso; lo que no escojas se queda aquí)</small></div>
     <div class="ramas">${(p.ramas || []).map(ramaForm).join('')}</div>
     <div><button type="button" class="btn btn-outline-secondary btn-sm" data-mas-rama><i class="fas fa-code-branch"></i> Agregar rama</button></div>
     <label>Nota (opcional)<input class="form-control form-control-sm" name="que_hacer" maxlength="200" value="${esc(p.que_hacer || '')}" placeholder="Audio 44 · de 9:00 a 12:00"></label></div>`;
 }
 
-function formulario(f = null) {
+function formulario(f = null, titulo = '') {
+  const editar = !!(f && f.id);
   const caja = $('fl-form-caja');
   const d = f || { nombre: '', operacion: '', objetivo: '', desde: hoy, hasta: '', notas: '', pasos: [{}] };
-  caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-${f ? 'pen' : 'plus'}"></i> ${f ? 'Editar flujo' : 'Nuevo flujo'}</h3></div>
+  caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-${editar ? 'pen' : 'plus'}"></i> ${editar ? 'Editar flujo' : esc(titulo || 'Nuevo flujo')}</h3></div>
     <form class="fl-form" id="fl-form">
       <div class="fila">
         <label>Nombre<input class="form-control form-control-sm" name="nombre" required maxlength="200" value="${esc(d.nombre)}" placeholder="RBK · Perdidos"></label>
@@ -401,6 +442,12 @@ function formulario(f = null) {
       t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => usados.set(b.dataset.res, k)));
       t.querySelectorAll('.rama-f').forEach((rf, k) => {
         rf.querySelectorAll('.chips button').forEach(b => { b.disabled = usados.has(b.dataset.res) && usados.get(b.dataset.res) !== k; });
+        rf.querySelectorAll('.cajas button').forEach(b => {
+          const res = CAJAS.find(c => c[0] === b.dataset.caja)[2];
+          const mias = res.filter(r => usados.get(r) === k).length, libres = res.filter(r => !usados.has(r) || usados.get(r) === k).length;
+          b.classList.toggle('on', mias === res.length); b.classList.toggle('medio', mias > 0 && mias < res.length);
+          b.disabled = libres === 0;
+        });
         const sel = rf.querySelector('[name="destino"]'), actual = sel.value || sel.dataset.actual;
         sel.innerHTML = nombres.map((n, j) => j > i ? `<option value="${j + 1}">Paso ${j + 1}: ${esc(n)}</option>` : '').join('')
           + '<option value="parar">Dejar de marcar</option>';
@@ -411,6 +458,13 @@ function formulario(f = null) {
   pasosF.addEventListener('click', e => {
     const chip = e.target.closest('.chips button');
     if (chip && !chip.disabled) { chip.classList.toggle('on'); return refrescar(); }
+    const cj = e.target.closest('.cajas button');
+    if (cj && !cj.disabled) {   // una caja prende (o apaga) todos sus resultados libres
+      const rf = cj.closest('.rama-f'), res = CAJAS.find(c => c[0] === cj.dataset.caja)[2];
+      const prender = !cj.classList.contains('on');
+      res.forEach(r => { const b = rf.querySelector(`.chips button[data-res="${CSS.escape(r)}"]`); if (b && !b.disabled) b.classList.toggle('on', prender); });
+      return refrescar();
+    }
     if (e.target.closest('[data-mas-rama]')) {
       const t = e.target.closest('.paso-f');
       if (t.querySelectorAll('.rama-f').length < 8) t.querySelector('.ramas').insertAdjacentHTML('beforeend', ramaForm());
@@ -434,13 +488,14 @@ function formulario(f = null) {
         const crear = t.querySelector('.crear-op input').checked;
         const v = n => t.querySelector(`[name="${n}"]`).value;
         return { nombre: v('nombre'), canal: v('canal'), que_hacer: v('que_hacer'), crear,
+          codigo: v('codigo'), hora: v('hora'), lineas: v('lineas'),
           campanas: crear ? '' : v('campanas'), buscar: crear ? '' : v('buscar'),
           ramas: [...t.querySelectorAll('.rama-f')].map(rf => ({
             resultados: [...rf.querySelectorAll('.chips .on')].map(b => b.dataset.res),
             destino: rf.querySelector('[name="destino"]').value })) };
       }) };
     try {
-      const r = await fetch('/api/flujos' + (f ? '/' + f.id : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+      const r = await fetch('/api/flujos' + (editar ? '/' + f.id : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
       iniciar();
@@ -449,6 +504,84 @@ function formulario(f = null) {
   caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+// ---------- recetas (solo Admin) ----------
+// Escoge receta, operación, segmento y líneas → el servidor arma el flujo (no guarda) → se ve el diagrama
+// y «Revisar y guardar» lo abre en el formulario de siempre.
+function formReceta() {
+  const caja = $('fl-form-caja');
+  const ops = OPERACIONES.filter(o => o !== 'OTRA');
+  caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-wand-magic-sparkles"></i> Nuevo flujo desde receta</h3></div>
+    <div class="rc-fila">
+      <label>Receta<select class="form-control form-control-sm" id="rc-receta">${RECETAS.map(r => `<option value="${esc(r.clave)}">${esc(r.nombre)}</option>`).join('')}</select></label>
+      <label>Operación<select class="form-control form-control-sm" id="rc-op">${ops.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
+      <label>Segmento<select class="form-control form-control-sm" id="rc-seg"></select></label>
+      <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" id="rc-lineas" value="${DEFECTO.lineas}"></label>
+    </div>
+    <p class="rc-desc" id="rc-desc"></p>
+    <p class="err" id="rc-err" style="color:var(--critical)"></p>
+    <div id="rc-vista"></div>
+    <div><button type="button" class="btn btn-primary btn-sm" id="rc-seguir" disabled>Revisar y guardar</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="rc-cancelar">Cancelar</button></div></div>`;
+  let armado = null, turno = 0;
+  const receta = () => RECETAS.find(r => r.clave === $('rc-receta').value);
+  function segmentos() {
+    const r = receta();
+    $('rc-seg').innerHTML = r.segmentos.map(s => `<option value="${esc(s.clave)}">${esc(s.nombre)} · ${esc(s.detalle)}</option>`).join('');
+    $('rc-desc').textContent = r.descripcion;
+  }
+  async function armar() {
+    const t = ++turno;
+    $('rc-err').textContent = ''; $('rc-seguir').disabled = true;
+    try {
+      const r = await fetch('/api/flujos/receta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ receta: $('rc-receta').value, operacion: $('rc-op').value, segmento: $('rc-seg').value, lineas: $('rc-lineas').value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      if (t !== turno) return;
+      armado = j.flujo;
+      const vista = $('rc-vista');
+      vista.innerHTML = `<h4 style="margin:6px 0">${esc(armado.nombre)}</h4><div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">
+        ${armado.pasos.map((p, i) => pasoHtml(armado, p, i, { vista: true })).join('')}</div></div>`;
+      requestAnimationFrame(() => flechas(vista));
+      $('rc-seguir').disabled = false;
+    } catch (e) { if (t === turno) { $('rc-err').textContent = e.message || e; $('rc-vista').innerHTML = ''; } }
+  }
+  $('rc-receta').onchange = () => { segmentos(); armar(); };
+  ['rc-op', 'rc-seg', 'rc-lineas'].forEach(id => { $(id).onchange = armar; });
+  $('rc-cancelar').onclick = () => { caja.innerHTML = ''; };
+  $('rc-seguir').onclick = () => { if (armado) formulario(armado, 'Revisar flujo de la receta'); };
+  segmentos(); armar();
+  caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Copiar a otra operación: el servidor lo guarda como flujo nuevo y se abre para editarlo.
+function copiar(f) {
+  const caja = $('fl-form-caja');
+  const ops = OPERACIONES.filter(o => o !== 'OTRA' && o !== f.operacion);
+  caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-copy"></i> Copiar «${esc(f.nombre)}» a otra operación</h3></div>
+    <div class="rc-fila"><label>Operación<select class="form-control form-control-sm" id="cp-op">${ops.map(o => `<option>${esc(o)}</option>`).join('')}</select></label></div>
+    <p class="rc-desc">Se copian los pasos, las horas y las ramas. Los IDs de campaña no se copian (son de ${esc(f.operacion || 'la otra operación')}): esos pasos quedan para que Omnic cree la campaña o buscan la campaña por su código.</p>
+    <p class="err" id="cp-err" style="color:var(--critical)"></p>
+    <div><button type="button" class="btn btn-primary btn-sm" id="cp-ok">Copiar</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="cp-cancelar">Cancelar</button></div></div>`;
+  $('cp-cancelar').onclick = () => { caja.innerHTML = ''; };
+  $('cp-ok').onclick = async () => {
+    try {
+      const r = await fetch(`/api/flujos/${f.id}/copiar`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operacion: $('cp-op').value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      await iniciar();
+      if (j.avisos && j.avisos.length) {
+        $('fl-form-caja').innerHTML = `<div class="panel"><p class="fl-aviso"><i class="fas fa-circle-info"></i> Copiado. Falta: ${j.avisos.map(esc).join(' ')}</p></div>`;
+      }
+      document.querySelector(`[data-flujo="${j.flujo.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) { $('cp-err').textContent = e.message || e; }
+  };
+  caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+if ($('btn-receta')) $('btn-receta').addEventListener('click', () => formReceta());
 if ($('btn-nuevo')) $('btn-nuevo').addEventListener('click', () => formulario());
 $('btn-refrescar').addEventListener('click', () => iniciar());
 iniciar();

@@ -166,6 +166,64 @@ class Flujos(unittest.TestCase):
         with self.assertRaises(ValueError):
             fs.leer_flujo({"nombre": "x", "pasos": []}, date(2026, 12, 4))
 
+    def test_campos_nuevos_del_paso(self):
+        p = fs.normalizar_pasos([{"nombre": "Mudo", "canal": "IVR mudo", "crear": True, "codigo": "jur-perd-rec-mudo-1",
+                                  "hora": "08:00", "lineas": "3"}])[0]
+        self.assertEqual((p["codigo"], p["hora"], p["lineas"]), ("JUR-PERD-REC-MUDO-1", "08:00", 3))
+        for malo in ({"codigo": "JUR PERD"}, {"lineas": 0}, {"lineas": "x"}, {"lineas": fs.MAX_LINEAS + 1}):
+            with self.assertRaises(ValueError):
+                fs.normalizar_pasos([{"nombre": "Mudo", "canal": "IVR mudo", "crear": True, **malo}])
+
+
+class Recetas(unittest.TestCase):
+    HOY = date(2026, 12, 5)
+
+    def test_cajas_sin_repetir_y_conocidas(self):
+        todos = [r for _, _, res in fs.CAJAS for r in res]
+        self.assertEqual(len(todos), len(set(todos)))
+        self.assertTrue(set(todos) <= {r for r, _ in fs.RESULTADOS})
+        self.assertIn("Contestada sin Procesar", dict((k, res) for k, _, res in fs.CAJAS)["no_contesto"])
+
+    def test_todas_las_recetas_se_arman(self):
+        for clave, r in fs.RECETAS.items():
+            for seg in r["segmentos"]:
+                f = fs.armar_receta(clave, "JURIDICO", seg[0], 5, self.HOY)
+                fs.leer_flujo(f, self.HOY)   # pasa la misma validación que el formulario
+
+    def test_perdidos(self):
+        f = fs.armar_receta("perdidos", "juridico", "rec", 6, self.HOY)
+        self.assertEqual(f["nombre"], "Jurídico · Perdidos recientes")
+        self.assertEqual([p["codigo"] for p in f["pasos"]],
+                         ["JUR-PERD-REC-MUDO-1", "JUR-PERD-REC-MUDO-2", "JUR-PERD-REC-PRED-3", "JUR-PERD-REC-PRED-4"])
+        self.assertEqual([p["lineas"] for p in f["pasos"]], [6, 6, 6, 1])   # máquinas siempre 1 línea por debajo
+        self.assertTrue(all(p["crear"] for p in f["pasos"]))
+        r1 = {x["destino"]: x["resultados"] for x in f["pasos"][0]["ramas"]}
+        self.assertIn("Efectiva Audio 1", r1[3])
+        self.assertIn("Desconectado", r1[2])
+        self.assertEqual(r1[4], ["Maquina Contestadora"])
+
+    def test_receta_invalida(self):
+        for args in (("nada", "RBK", "REC", 7), ("perdidos", "OTRA", "REC", 7), ("perdidos", "RBK", "XX", 7),
+                     ("perdidos", "RBK", "REC", 0)):
+            with self.assertRaises(ValueError):
+                fs.armar_receta(*args, self.HOY)
+
+    def test_copiar_a_otra_operacion(self):
+        f = fs.armar_receta("perdidos", "JURIDICO", "ANT", 7, self.HOY)
+        f["pasos"][0]["campanas"], f["pasos"][0]["crear"] = ["181127"], False
+        f["pasos"].append({"nombre": "Doble vía", "canal": "Doble vía", "campanas": ["5"], "buscar": "", "codigo": "",
+                           "ramas": []})
+        c, avisos = fs.copiar_a_operacion(f, "rbk", self.HOY)
+        self.assertEqual(c["nombre"], "RBK · Perdidos antiguos")
+        self.assertEqual(c["operacion"], "RBK")
+        self.assertEqual(c["pasos"][0]["codigo"], "RBK-PERD-ANT-MUDO-1")
+        self.assertEqual((c["pasos"][0]["campanas"], c["pasos"][0]["crear"]), ([], True))   # el ID de JUR no se copia
+        self.assertEqual(c["pasos"][4]["campanas"], ["5"])   # sin código ni forma de crearla: se deja y se avisa
+        self.assertEqual(len(avisos), 1)
+        self.assertEqual(c["pasos"][0]["ramas"], f["pasos"][0]["ramas"])
+        with self.assertRaises(ValueError):
+            fs.copiar_a_operacion(c, "RBK", self.HOY)
+
 
 if __name__ == "__main__":
     unittest.main()
