@@ -201,6 +201,9 @@ class Recetas(unittest.TestCase):
         self.assertIn("Efectiva Audio 1", r1[3])
         self.assertIn("Desconectado", r1[2])
         self.assertEqual(r1[4], ["Maquina Contestadora"])
+        # pasos de predictivo: quien habló con el asesor queda «Listo» (también en el 4, rodri 05/12/2026)
+        for p in f["pasos"][2:]:
+            self.assertEqual(p["ramas"], [{"resultados": ["Predictivo - Contesto Agente"], "destino": "parar"}])
 
     def test_receta_invalida(self):
         for args in (("nada", "RBK", "REC", 7), ("perdidos", "OTRA", "REC", 7), ("perdidos", "RBK", "XX", 7),
@@ -304,6 +307,77 @@ class Ruedita(unittest.TestCase):
         g = fs.armar_receta("perdidos", "JURIDICO", "REC", 6, self.HOY)
         self.assertTrue(g["pasos"][2]["crear"])
         self.assertEqual(len(g["faltan"]), 2)
+
+
+class TodasLasOperaciones(unittest.TestCase):
+    HOY = date(2026, 12, 5)
+    AJ = {"operaciones": {"JURIDICO": {"skill": "9029", "campana_destino": "181000"},
+                          "RBK": {"skill": "9020", "campana_destino": "182000"},
+                          "SATELITES": {"skill": "9008"},
+                          "MANTENIMIENTO": {"activa": False}},
+          "operadores": {"QNT_COBRO": {"skill": "9100", "campana_destino": "183000", "lineas": 3}}}
+
+    def aj(self):
+        return fs.normalizar_ajustes(self.AJ)
+
+    def test_grupos_por_operacion_y_operador_propio(self):
+        claves = [g["clave"] for g in fs.grupos_todas(self.aj())]
+        # encendidas en el orden de la ruedita (sin Mantenimiento ni Recaudo) y el operador después de su operación
+        self.assertEqual(claves, ["RBK", "JURIDICO", "DIGITAL", "SATELITES", "QNT_COBRO"])
+
+    def test_un_flujo_con_una_campana_por_operacion(self):
+        f = fs.armar_receta("perdidos", "todas", "REC", None, self.HOY, self.aj())
+        self.assertEqual((f["operacion"], f["nombre"]), ("TODAS", "Todas · Perdidos recientes"))
+        p1, p3 = f["pasos"][0], f["pasos"][2]
+        self.assertEqual([x["codigo"] for x in p1["por_operacion"]],
+                         ["RBK-PERD-REC-MUDO-1", "JUR-PERD-REC-MUDO-1", "DIG-PERD-REC-MUDO-1",
+                          "SAT-PERD-REC-MUDO-1", "QNT_COBRO-PERD-REC-MUDO-1"])
+        self.assertEqual((p1["codigo"], p1["crear"], p1["campanas"]), ("PERD-REC-MUDO-1", True, []))
+        self.assertEqual([x["skill"] for x in p1["por_operacion"]], ["9020", "9029", "", "9008", "9100"])
+        self.assertEqual(p1["por_operacion"][4]["lineas"], 3)              # líneas del operador en la ruedita
+        self.assertEqual(f["pasos"][3]["por_operacion"][0]["lineas"], 1)   # máquinas: 1 línea en todas
+        # puente: cada una a su predictivo destino; las que no tienen se crean y el paso busca también por código
+        self.assertEqual(p3["campanas"], ["182000", "181000", "183000"])
+        self.assertEqual(p3["buscar"], "PERD-REC-PRED-3")
+        self.assertEqual([x["crear"] for x in p3["por_operacion"]], [False, False, True, True, False])
+        self.assertEqual(f["rutas_puente"], [{"clave": "RBK", "campana": "182000"}, {"clave": "JURIDICO", "campana": "181000"},
+                                             {"clave": "QNT_COBRO", "campana": "183000"}])
+        self.assertTrue(any("skill de Digital" in x for x in f["faltan"]))
+        self.assertTrue(any("destino de Satélites" in x for x in f["faltan"]))
+        self.assertFalse(any("QNT_COBRO" in x for x in f["faltan"]))
+        g = fs.leer_flujo(f, self.HOY)    # pasa la validación del formulario y guarda por_operacion
+        self.assertEqual(len(g["pasos"][0]["por_operacion"]), 5)
+        with self.assertRaises(ValueError):
+            fs.copiar_a_operacion({**f, "id": 1}, "RBK", self.HOY)
+
+    def test_lineas_escogidas_valen_para_todas(self):
+        f = fs.armar_receta("perdidos", "TODAS", "ANT", 5, self.HOY, self.aj())
+        self.assertEqual({x["lineas"] for x in f["pasos"][0]["por_operacion"]}, {5})
+
+    def test_sin_operaciones_encendidas(self):
+        aj = fs.normalizar_ajustes({"operaciones": {op: {"activa": False} for op in fs.OPERACIONES_AJUSTE}})
+        with self.assertRaises(ValueError):
+            fs.armar_receta("perdidos", "TODAS", "REC", None, self.HOY, aj)
+
+    def test_rutas_sirven_al_puente(self):
+        import informe_marcador
+        import puente_ivr
+        rutas = puente_ivr.leer_rutas(fs.rutas_del_puente(self.aj()))
+        destino = lambda op: puente_ivr.destino_de(op, rutas, "", informe_marcador.operacion)[0]
+        self.assertEqual(destino("QNT_COBRO"), "183000")         # su operador
+        self.assertEqual(destino("QNT_RBK_COBRO"), "182000")     # su operación
+        self.assertEqual(destino("VICBRA"), "")                  # Satélites sin destino en la ruedita: sin campaña
+
+    def test_agrupar_la_consulta_con_la_ruedita(self):
+        import informe_marcador
+        from ivr_validacion import separar_por_operacion
+        filas = [{"Contacto__c": str(k), "Operado_Por__c": op} for k, op in enumerate(
+            ["QNT_COBRO", "QNT_COBRO", "VICBRA", "AVALOGIC", "QNT_RBK_COBRO", "MANTENIMIENTO-ESP-QNT", "OTRO_RARO"])]
+        grupos, sin = fs.agrupar_con_ajustes(separar_por_operacion(filas, informe_marcador.operacion), self.aj())
+        cuenta = {g["clave"]: len(g["registros"]) for g in grupos}
+        self.assertEqual(cuenta, {"RBK": 1, "SATELITES": 2, "QNT_COBRO": 2})   # VICBRA + AVALOGIC juntos en Satélites
+        self.assertEqual([g["etiqueta"] for g in grupos], ["RBK", "SAT", "QNT_COBRO"])
+        self.assertEqual(sorted(g["clave"] for g in sin), ["MANTENIMIENTO", "OTRO_RARO"])   # apagada / OTROS
 
 
 if __name__ == "__main__":
