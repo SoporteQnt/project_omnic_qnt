@@ -56,6 +56,12 @@
 .ct .fl-r .d { grid-column: 1 / -1; font-size: 11px; color: var(--rc, var(--ink-3)); font-weight: 600; }
 .ct .fl-r.queda { --rc: var(--ink-3); background: transparent; border-left-style: dashed; }
 .ct .fl-r.parar { --rc: var(--critical); }
+.ct .fl-r.listo { --rc: var(--good); }
+.ct .fl-pasaron { grid-template-columns: 1fr; }
+.ct .fl-porop summary { font-size: 11.5px; color: var(--ink-2); cursor: pointer; font-weight: 600; }
+.ct .fl-paso .cuerpo > * { min-width: 0; }   /* la tabla por operación se desplaza dentro de la tarjeta, no la ensancha */
+.ct .fl-porop .tbl-wrap { overflow-x: auto; max-width: 100%; }
+.ct .fl-porop .aj-tabla td, .ct .fl-porop .aj-tabla th { font-size: 11.5px; padding: 3px 5px; }
 .ct .fl-neg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; border-top: 1px dashed var(--line, var(--surface-2)); padding-top: 7px; font-size: 12px; }
 .ct .fl-neg span { color: var(--ink-3); } .ct .fl-neg b { float: right; font-variant-numeric: tabular-nums; }
 .ct .fl-hacer { font-size: 11.5px; color: var(--ink-2); background: var(--surface-2); border-radius: 8px; padding: 5px 8px; }
@@ -69,6 +75,8 @@
 .ct .cajas button.on { background: var(--s1); border-color: var(--s1); color: #fff; }
 .ct .cajas button.medio { border-color: var(--s1); color: var(--s1); }
 .ct .cajas button:disabled { opacity: .35; cursor: not-allowed; }
+.ct details.avanzado > summary { font-size: 12.5px; color: var(--ink-2); cursor: pointer; font-weight: 600; }
+.ct details.avanzado[open] { display: grid; gap: 10px; }
 .ct .rama-f details summary { font-size: 11.5px; color: var(--ink-3); cursor: pointer; margin: 6px 0 4px; }
 .ct .rc-fila { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 10px; }
 .ct .rc-fila label { font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
@@ -235,8 +243,44 @@ async function medir(f) {
 const pctTxt = (a, b) => b ? nf(100 * a / b, 0) + '%' : '';
 const mini = (lbl, v, sub = '') => `<div><span>${lbl}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
 
+// Caja (Contestó, No contestó, Máquina, Número malo) de cada resultado; los que no están en ninguna
+// (No se marcó, Pendiente teléfono 2/3) «siguen marcando» en el mismo paso.
+const CAJA_DE = Object.fromEntries(CAJAS.flatMap(([k, , res]) => res.map(r => [r, k])));
+const SIGUE = ['sigue', 'Sigue marcando'];
+const CANALES_IVR = ['IVR mudo', 'IVR audio', 'Doble vía', 'Triple vía'];
+const cajasDe = cuenta => {   // {resultado: registros} → {caja: registros}
+  const c = {}; Object.entries(cuenta).forEach(([r, n]) => { const k = CAJA_DE[r] || SIGUE[0]; c[k] = (c[k] || 0) + n; }); return c;
+};
+// Una rama que deja de marcar a quien CONTESTÓ (ya habló con el asesor) es «Listo», no un corte.
+const esListo = r => r.destino === 'parar' && r.resultados.every(z => CAJA_DE[z] === 'contesto');
+const abiertos = new Set();   // «Por operación» abiertos (flujo-paso), para que no se cierren al repintar
+
+function porOperacionHtml(f, p, i, m) {
+  const lista = p.por_operacion || [];
+  if (!lista.length) return '';
+  const det = m?.porop?.[i];
+  const medido = !!(m && m.pasos);
+  // Medido: los números (el código de la campaña queda al pasar el mouse); sin medir: campaña, skill y líneas.
+  const cab = medido ? '<th>Operación</th><th>Base</th><th>Marcados</th>' + CAJAS.map(([, n]) => `<th>${esc(n)}</th>`).join('')
+    : '<th>Operación</th><th>Campaña</th><th>Skill</th><th>Líneas</th>';
+  const filas = lista.map(x => {
+    const camp = x.campanas.length ? `#${esc(x.campanas[0])}` : `<span class="fl-cod">${esc(x.codigo)}</span>`;
+    if (!medido) return `<tr><td><b>${esc(x.clave)}</b></td><td>${camp}</td><td>${esc(x.skill || '—')}</td><td>${nf(x.lineas || 0)}</td></tr>`;
+    const d = det?.[x.clave];
+    const celda = v => d ? (d.error ? '' : nf(v || 0)) : '<i class="fas fa-spinner fa-spin"></i>';
+    return `<tr><td title="${esc(x.campanas.length ? '#' + x.campanas[0] : x.codigo)}"><b>${esc(x.clave)}</b></td><td>${celda(d?.cifras?.base)}</td><td>${celda(d?.cifras?.marcados)}</td>
+      ${CAJAS.map(([k]) => `<td>${celda(d?.cajas?.[k])}</td>`).join('')}</tr>`;
+  }).join('');
+  const sinSkill = lista.filter(x => !x.skill).map(x => x.clave);
+  return `<details class="fl-porop" data-porop="${f.id ?? 'v'}-${i}" ${abiertos.has(`${f.id}-${i}`) ? 'open' : ''}>
+    <summary>Por operación (${lista.length} campañas)${medido ? '' : sinSkill.length ? ` · <span style="color:var(--warning)">sin skill: ${esc(sinSkill.join(', '))}</span>` : ''}</summary>
+    <div class="tbl-wrap"><table class="aj-tabla"><thead><tr>${cab}</tr></thead><tbody>${filas}</tbody></table></div></details>`;
+}
+
 function pasoHtml(f, p, i, m) {
-  const camp = p.crear ? '<b>Omnic la crea</b> al activar'
+  const nOps = (p.por_operacion || []).length;
+  const camp = nOps ? `<b>${nOps} campañas</b>, una por operación${p.campanas.length ? ` (destinos ${esc(p.campanas.join(', '))})` : ''}`
+    : p.crear ? '<b>Omnic la crea</b> al activar'
     : [p.campanas.length ? 'IDs ' + esc(p.campanas.join(', ')) : '', p.buscar ? `nombre con «${esc(p.buscar)}»` : ''].filter(Boolean).join(' · ');
   const x = m && m.pasos ? m.pasos[i] : null;
   const cuenta = {};   // resultado → registros
@@ -245,11 +289,13 @@ function pasoHtml(f, p, i, m) {
   const reint = p.reintentos ?? DEFECTO.reintentos, remar = p.remarcado_min ?? DEFECTO.remarcado_min;
   const conLineas = (p.lineas ? `${p.lineas} línea${p.lineas === 1 ? '' : 's'} · ${reint} reintentos · remarcado cada ${remar} min` : textoDefecto)
     + (p.skill ? ` · skill ${p.skill}` : '') + (p.control_pct ? ` · ${p.control_pct} % de control` : '');
-  if (m && m.vista) cuerpo = p.crear ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> Omnic la crea con ${esc(conLineas)}.</div>` : '';
+  const crea = nOps ? (p.por_operacion.every(o => o.crear) ? 'Omnic crea una campaña por operación, cada una con su skill y líneas de Ajustes'
+    : p.por_operacion.some(o => o.crear) ? 'Omnic crea las de las operaciones sin campaña destino, con su skill y líneas de Ajustes' : '') : p.crear ? `Omnic la crea con ${conLineas}` : '';
+  if (m && m.vista) cuerpo = crea ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> ${esc(crea)}.</div>` : '';
   else if (m && m.error) cuerpo = '';
   else if (!x) cuerpo = `<span class="fl-aviso"><i class="fas fa-spinner fa-spin"></i> ${esc(m?.estado || 'Midiendo…')}</span>`;
-  else if (!x.campanas_vistas.length) cuerpo = p.crear
-    ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> Se crea con ${esc(conLineas)}.</div>`
+  else if (!x.campanas_vistas.length) cuerpo = crea
+    ? `<div class="fl-crear"><i class="fas fa-wand-magic-sparkles"></i> ${esc(crea)}.</div>`
     : '<span class="fl-aviso">El marcador todavía no tiene llamadas de esta campaña en esas fechas (salen ~30 min después de marcar).</span>';
   else {
     const c = x.cifras;
@@ -258,32 +304,63 @@ function pasoHtml(f, p, i, m) {
   }
   // Ramas: lo que el usuario escogió, con cuántos registros quedaron en esos resultados.
   const enRama = new Set();
+  let alPredictivo = 0;
   const ramas = (p.ramas || []).map((r, k) => {
     r.resultados.forEach(z => enRama.add(z));
     const n = r.resultados.reduce((a, z) => a + (cuenta[z] || 0), 0);
-    const parar = r.destino === 'parar';
+    const parar = r.destino === 'parar', listo = esListo(r);
     const dest = parar ? null : f.pasos[r.destino - 1];
-    return `<div class="fl-r ${parar ? 'parar' : ''}" ${parar ? '' : `data-rama="${i}-${k}" data-destino="${r.destino - 1}" style="--rc:${colorPaso(dest)}"`}>
+    if (dest?.canal === 'Predictivo') alPredictivo += n;
+    const fin = listo ? '<i class="fas fa-circle-check"></i> Listo' : parar ? '<i class="fas fa-ban"></i> Dejar de marcar' : `→ Paso ${r.destino}: ${esc(dest?.nombre || '')}`;
+    return `<div class="fl-r ${listo ? 'listo' : parar ? 'parar' : ''}" ${parar ? '' : `data-rama="${i}-${k}" data-destino="${r.destino - 1}" style="--rc:${colorPaso(dest)}"`}>
       <span class="t">${textoRama(r.resultados).map(esc).join(' · ')}</span><span class="n">${x ? nf(n) : ''}</span>
-      <span class="d">${parar ? '<i class="fas fa-ban"></i> Dejar de marcar' : `→ Paso ${r.destino}: ${esc(dest?.nombre || '')}`}</span></div>`;
+      <span class="d">${fin}</span></div>`;
   }).join('');
-  const quedan = x ? x.resultados.filter(r => !enRama.has(r.resultado) && r.registros) : [];
-  const queda = quedan.length ? `<div class="fl-r queda"><span class="t">${quedan.slice(0, 4).map(r => esc(NOMBRE_RES[r.resultado] || r.resultado)).join(' · ')}${quedan.length > 4 ? ` y ${quedan.length - 4} más` : ''}</span>
-      <span class="n">${nf(quedan.reduce((a, r) => a + r.registros, 0))}</span><span class="d">Se quedan en este paso</span></div>` : '';
+  // Lo que no está en ninguna rama se queda en el paso, agrupado en las mismas cajas.
+  const quedan = {};
+  (x?.resultados || []).filter(r => !enRama.has(r.resultado) && r.registros).forEach(r => {
+    const k = CAJA_DE[r.resultado] || SIGUE[0]; quedan[k] = (quedan[k] || 0) + r.registros;
+  });
+  const nombreCaja = Object.fromEntries([...CAJAS.map(([k, n]) => [k, n]), SIGUE]);
+  const queda = Object.entries(quedan).map(([k, n]) => `<div class="fl-r queda"><span class="t">${esc(nombreCaja[k])}</span>
+      <span class="n">${nf(n)}</span><span class="d">Se quedan en este paso</span></div>`).join('');
   const n = x?.negocio;
-  const neg = x && x.campanas_vistas.length ? `<div class="fl-neg">
+  // En el IVR nadie habla con un asesor: contactos y acuerdos salen en 0. Lo que cuenta es cuántos pasaron al predictivo.
+  const neg = !x || !x.campanas_vistas.length ? ''
+    : CANALES_IVR.includes(p.canal) ? (p.ramas || []).some(r => r.destino !== 'parar' && f.pasos[r.destino - 1]?.canal === 'Predictivo')
+      ? `<div class="fl-neg fl-pasaron"><div><span>Pasaron al predictivo</span><b>${nf(alPredictivo)}</b></div></div>` : ''
+    : `<div class="fl-neg">
       <div><span>Contactos</span><b>${nf(n.contactos)}</b></div><div><span>Acuerdos</span><b>${nf(n.acuerdos)}</b></div>
-      <div><span>Valor acuerdos</span><b>${moneyM(n.valor_acuerdos)}</b></div><div><span>Recaudo</span><b>${moneyM(n.recaudo)}</b></div></div>` : '';
+      <div><span>Valor acuerdos</span><b>${moneyM(n.valor_acuerdos)}</b></div><div><span>Recaudo</span><b>${moneyM(n.recaudo)}</b></div></div>`;
   return `<div class="fl-paso" data-paso="${i}" style="--c:${colorPaso(p)}"><div class="band"></div>
     <div class="cab"><span class="num">${i + 1}</span><div><div class="nom">${esc(p.nombre)}</div>
       <div class="sub"><b>${esc(p.canal)}</b> · ${camp}</div>
       ${p.codigo ? `<div class="fl-cod">${esc(p.codigo)}</div>` : ''}${p.hora ? `<span class="fl-hora"><i class="far fa-clock"></i> ${esc(p.hora)}</span>` : ''}</div></div>
     <div class="cuerpo">${cuerpo}
       ${ramas || queda ? `<div class="fl-ramas"><h4>Resultados → a dónde van</h4>${ramas}${queda}</div>` : ''}
-      ${neg}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
+      ${neg}${porOperacionHtml(f, p, i, m)}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
 }
 
-// Flechas: de cada rama (borde derecho de su fila) a la tarjeta del paso destino (borde izquierdo).
+// Detalle por operación de un paso de «Todas»: se mide solo al abrirlo (una consulta por operación).
+async function medirPorOperacion(f, i) {
+  const m = medidas[f.id];
+  if (!m || !m.pasos) return;
+  m.porop = m.porop || {};
+  if (m.porop[i]) return;
+  m.porop[i] = {};
+  await Promise.all(f.pasos[i].por_operacion.map(async x => {
+    try {
+      const t = await api('/api/ivr/dashboard', { desde: f.medir_desde, hasta: f.medir_hasta,
+        ...(x.campanas.length ? { campana: x.campanas[0] } : { buscar: x.codigo }) });
+      const cifras = vacio(CIFRAS), cuenta = {};
+      (t.campanas || []).forEach(c => sumar(cifras, c, CIFRAS));
+      (t.resultados || []).forEach(r => { cuenta[r.resultado] = (cuenta[r.resultado] || 0) + (r.registros || 0); });
+      m.porop[i][x.clave] = { cifras, cajas: cajasDe(cuenta) };
+    } catch (e) { m.porop[i][x.clave] = { error: e.message || String(e) }; }
+  }));
+  pintarFlujo(f);
+}
+
 function flechas(caja) {
   const lienzo = caja.querySelector('.fl-lienzo'), svg = caja.querySelector('.fl-svg');
   if (!lienzo || !svg) return;
@@ -335,7 +412,7 @@ function pintarFlujoSinCuidar(f) {
         ${m?.segundos != null ? `<span class="fl-chip">medido en ${nf(m.segundos)} s</span>` : ''}</div></div>
       <div class="fl-acc"><button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
       ${ADMIN ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="editar" title="Editar"><i class="fas fa-pen"></i> Editar</button>
-        <button type="button" class="btn btn-outline-secondary btn-sm" data-acc="copiar" title="Copiar a otra operación"><i class="fas fa-copy"></i> Copiar a…</button>
+        ${f.operacion !== 'TODAS' ? '<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="copiar" title="Copiar a otra operación"><i class="fas fa-copy"></i> Copiar a…</button>' : ''}
         <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" title="Borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
     ${kpis}
     ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
@@ -344,9 +421,17 @@ function pintarFlujoSinCuidar(f) {
   caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
   if (ADMIN) {
     caja.querySelector('[data-acc="editar"]').onclick = () => formulario(f);
-    caja.querySelector('[data-acc="copiar"]').onclick = () => copiar(f);
+    const bCopiar = caja.querySelector('[data-acc="copiar"]');
+    if (bCopiar) bCopiar.onclick = () => copiar(f);
     caja.querySelector('[data-acc="borrar"]').onclick = () => borrar(f);
   }
+  caja.querySelectorAll('details.fl-porop').forEach(d => {
+    d.addEventListener('toggle', () => {
+      const i = Number(d.dataset.porop.split('-').pop());
+      if (d.open) { abiertos.add(`${f.id}-${i}`); medirPorOperacion(f, i); } else abiertos.delete(`${f.id}-${i}`);
+      requestAnimationFrame(() => flechas(caja));
+    });
+  });
   requestAnimationFrame(() => flechas(caja));
 }
 window.addEventListener('resize', () => document.querySelectorAll('[data-flujo]').forEach(flechas));
@@ -391,9 +476,14 @@ function ramaForm(r = {}) {
     <button type="button" class="btn btn-outline-danger btn-sm" data-quitar-rama title="Quitar rama"><i class="fas fa-times"></i></button></div>`;
 }
 
+// Lo que pone la receta y el formulario no muestra (skill, reintentos, remarcado, % de control y las
+// campañas por operación de «Todas»): viaja escondido para que guardar o editar no lo borre.
+const EXTRA_PASO = ['skill', 'reintentos', 'remarcado_min', 'control_pct', 'por_operacion'];
 function pasoForm(p = {}) {
   const modo = p.crear ? 'crear' : 'id';
-  return `<div class="paso-f">
+  const extra = Object.fromEntries(EXTRA_PASO.filter(k => p[k] != null && p[k] !== '').map(k => [k, p[k]]));
+  const nOps = (p.por_operacion || []).length;
+  return `<div class="paso-f" data-extra="${esc(JSON.stringify(extra))}">
     <div class="tit"><span class="num"></span><div class="fila">
       <label>Nombre del paso<input class="form-control form-control-sm" name="nombre" maxlength="80" value="${esc(p.nombre || '')}" placeholder="IVR mudo a perdidos"></label>
       <label>Canal<select class="form-control form-control-sm" name="canal">${opcionesHtml(CANALES, p.canal || 'IVR mudo')}</select></label></div>
@@ -407,13 +497,16 @@ function pasoForm(p = {}) {
       <label>o un texto de su nombre<input class="form-control form-control-sm" name="buscar" maxlength="60" value="${esc(p.buscar || '')}" placeholder="RBK PERDIDOS MUDO"></label></div>
     <div class="fl-crear modo-crear"><i class="fas fa-wand-magic-sparkles"></i> ${esc(textoDefecto)}. Solo ${esc(CANALES_CREAR.join(' e '))} (no llevan audio). Se crea al activar el flujo.</div>
     <div class="fila">
-      <label>Código de la campaña<input class="form-control form-control-sm" name="codigo" maxlength="40" value="${esc(p.codigo || '')}" placeholder="JUR-PERD-REC-MUDO-1"></label>
       <label>Hora<input class="form-control form-control-sm" name="hora" maxlength="30" value="${esc(p.hora || '')}" placeholder="08:00 o Puente cada 3 min"></label>
       <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" name="lineas" value="${esc(String(p.lineas ?? ''))}" placeholder="${DEFECTO.lineas}"></label></div>
-    <div class="ramas-tit">Resultados de este paso → a dónde van <small>(toca los resultados y escoge el paso; lo que no escojas se queda aquí)</small></div>
-    <div class="ramas">${(p.ramas || []).map(ramaForm).join('')}</div>
-    <div><button type="button" class="btn btn-outline-secondary btn-sm" data-mas-rama><i class="fas fa-code-branch"></i> Agregar rama</button></div>
-    <label>Nota (opcional)<input class="form-control form-control-sm" name="que_hacer" maxlength="200" value="${esc(p.que_hacer || '')}" placeholder="Audio 44 · de 9:00 a 12:00"></label></div>`;
+    ${nOps ? `<div class="fl-crear"><i class="fas fa-layer-group"></i> ${nOps} campañas, una por operación (${esc(p.por_operacion.map(o => o.clave).join(', '))}), con la skill y las líneas de Ajustes.</div>` : ''}
+    <details class="avanzado"><summary><i class="fas fa-sliders"></i> Avanzado: código, resultados → a dónde van y nota</summary>
+      <div class="fila"><label>Código de la campaña<input class="form-control form-control-sm" name="codigo" maxlength="40" value="${esc(p.codigo || '')}" placeholder="JUR-PERD-REC-MUDO-1"></label></div>
+      <div class="ramas-tit">Resultados de este paso → a dónde van <small>(toca los resultados y escoge el paso; lo que no escojas se queda aquí)</small></div>
+      <div class="ramas">${(p.ramas || []).map(ramaForm).join('')}</div>
+      <div><button type="button" class="btn btn-outline-secondary btn-sm" data-mas-rama><i class="fas fa-code-branch"></i> Agregar rama</button></div>
+      <label>Nota (opcional)<input class="form-control form-control-sm" name="que_hacer" maxlength="200" value="${esc(p.que_hacer || '')}" placeholder="Audio 44 · de 9:00 a 12:00"></label>
+    </details></div>`;
 }
 
 function formulario(f = null, titulo = '') {
@@ -502,7 +595,9 @@ function formulario(f = null, titulo = '') {
       pasos: [...pasosF.querySelectorAll('.paso-f')].map(t => {
         const crear = t.querySelector('.crear-op input').checked;
         const v = n => t.querySelector(`[name="${n}"]`).value;
-        return { nombre: v('nombre'), canal: v('canal'), que_hacer: v('que_hacer'), crear,
+        let extra = {};
+        try { extra = JSON.parse(t.dataset.extra || '{}'); } catch (e) { extra = {}; }
+        return { ...extra, nombre: v('nombre'), canal: v('canal'), que_hacer: v('que_hacer'), crear,
           codigo: v('codigo'), hora: v('hora'), lineas: v('lineas'),
           campanas: crear ? '' : v('campanas'), buscar: crear ? '' : v('buscar'),
           ramas: [...t.querySelectorAll('.rama-f')].map(rf => ({
@@ -524,7 +619,7 @@ function avisoFaltan(faltan) {
   if (!faltan || !faltan.length) return '';
   setTimeout(() => document.querySelectorAll('[data-abrir-ajustes]').forEach(b => { b.onclick = () => formAjustes(); }));
   return `<div class="fl-falta"><b><i class="fas fa-gear"></i> Para activar este flujo falta llenar en Ajustes:</b>
-    <ul>${faltan.map(x => `<li>${esc(x)}</li>`).join('')}</ul><button type="button" data-abrir-ajustes>Abrir ⚙️ Ajustes</button></div>`;
+    <ul>${faltan.map(x => `<li>${esc(x)}</li>`).join('')}</ul><button type="button" data-abrir-ajustes>Abrir Ajustes</button></div>`;
 }
 
 // ---------- ⚙️ Ajustes de Flujos, la «ruedita» (solo Admin) ----------
@@ -539,7 +634,7 @@ async function formAjustes() {
   const a = d.ajustes, g = a.general;
   const num = (cls, v, min, max, extra = '') => `<input type="number" class="form-control form-control-sm" data-k="${cls}" min="${min}" max="${max}" value="${esc(v ?? '')}" ${extra}>`;
   const txt = (cls, v, ph, extra = '') => `<input class="form-control form-control-sm ${extra}" data-k="${cls}" value="${esc(v || '')}" placeholder="${esc(ph)}">`;
-  const celdas = x => `<td>${txt('codigo', x.codigo, 'JUR')}</td><td>${txt('skill', x.skill, '9028')}</td>
+  const celdas = x => `<td>${txt('codigo', x.codigo, 'código')}</td><td>${txt('skill', x.skill, 'número')}</td>
     <td>${txt('campana_destino', x.campana_destino, 'ID EstaQ', 'aj-largo')}</td><td>${num('lineas', x.lineas, 1, MAX_LINEAS)}</td>
     <td>${num('reintentos', x.reintentos, 0, 10)}</td><td>${num('remarcado_min', x.remarcado_min, 1, 120)}</td>`;
   const cab = `<th>Código</th><th>Skill</th><th>Predictivo destino (puente)</th><th>Líneas</th><th>Reintentos</th><th>Remarcar (min)</th>`;
@@ -603,9 +698,10 @@ function formReceta() {
   caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-wand-magic-sparkles"></i> Nuevo flujo desde receta</h3></div>
     <div class="rc-fila">
       <label>Receta<select class="form-control form-control-sm" id="rc-receta">${RECETAS.map(r => `<option value="${esc(r.clave)}">${esc(r.nombre)}</option>`).join('')}</select></label>
-      <label>Operación<select class="form-control form-control-sm" id="rc-op">${ops.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
+      <label>Operación<select class="form-control form-control-sm" id="rc-op">${ops.filter(o => o !== 'TODAS').map(o => `<option>${esc(o)}</option>`).join('')}
+        <option value="TODAS">Todas las operaciones (una consulta, una campaña por operación)</option></select></label>
       <label>Segmento<select class="form-control form-control-sm" id="rc-seg"></select></label>
-      <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" id="rc-lineas" placeholder="las de ⚙️"></label>
+      <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" id="rc-lineas" placeholder="las de Ajustes"></label>
     </div>
     <p class="rc-desc" id="rc-desc"></p>
     <p class="err" id="rc-err" style="color:var(--critical)"></p>
@@ -630,7 +726,8 @@ function formReceta() {
       if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
       if (t !== turno) return;
       armado = j.flujo;
-      $('rc-falta').innerHTML = avisoFaltan(armado.faltan);
+      $('rc-falta').innerHTML = avisoFaltan(armado.faltan) + (armado.rutas_puente ? `<p class="rc-desc"><i class="fas fa-route"></i> El puente manda a cada cliente
+        al predictivo de su operación: ${armado.rutas_puente.length ? armado.rutas_puente.map(r => `${esc(r.clave)} → #${esc(r.campana)}`).join(' · ') : 'todavía ninguna tiene campaña destino en Ajustes'}.</p>` : '');
       const vista = $('rc-vista');
       vista.innerHTML = `<h4 style="margin:6px 0">${esc(armado.nombre)}</h4><div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">
         ${armado.pasos.map((p, i) => pasoHtml(armado, p, i, { vista: true })).join('')}</div></div>`;
@@ -649,7 +746,7 @@ function formReceta() {
 // Copiar a otra operación: el servidor lo guarda como flujo nuevo y se abre para editarlo.
 function copiar(f) {
   const caja = $('fl-form-caja');
-  const ops = OPERACIONES.filter(o => o !== 'OTRA' && o !== f.operacion);
+  const ops = OPERACIONES.filter(o => !['OTRA', 'TODAS', f.operacion].includes(o));
   caja.innerHTML = `<div class="panel"><div class="panel-head"><h3><i class="fas fa-copy"></i> Copiar «${esc(f.nombre)}» a otra operación</h3></div>
     <div class="rc-fila"><label>Operación<select class="form-control form-control-sm" id="cp-op">${ops.map(o => `<option>${esc(o)}</option>`).join('')}</select></label></div>
     <p class="rc-desc">Se copian los pasos, las horas y las ramas. Los IDs de campaña no se copian (son de ${esc(f.operacion || 'la otra operación')}): esos pasos quedan para que Omnic cree la campaña o buscan la campaña por su código.</p>
