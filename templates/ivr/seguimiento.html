@@ -21,22 +21,33 @@
 <style>
   .sg { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
   .sg .panel { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 12px var(--sp-4); min-width: 0; }
-  .sg .toolbar { display: flex; flex-direction: column; gap: 10px; }
-  .sg .grupo-f { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+  /* Filtros a lo ancho (jtortiz 04/12/2026: «horizontal y no todo amontonado a la izquierda»): una rejilla
+     de 6 columnas iguales; las dos filas (EstaQ y filtros de la lista) quedan alineadas columna a columna. */
+  .sg .toolbar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: end; gap: 10px 12px; }
+  .sg .grupo-f { display: contents; }
+  .sg .campo.buscar { grid-column: span 3; }   /* 2.ª fila: Campaña (3) + 3 listas = 6 columnas (sin Calificación, jtortiz 04/12/2026) */
   .sg .campo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .sg .campo > label { font-size: .7rem; font-weight: 600; color: var(--text-2); margin: 0; }
   .sg .campo select, .sg .campo input { height: var(--control-h-sm, 32px); border: 1px solid var(--border-strong); border-radius: var(--r-md);
-       background: var(--surface); color: var(--text); padding: 0 8px; font-size: var(--fs-sm); min-width: 130px; max-width: 240px; }
-  .sg .campo.buscar input { min-width: 220px; }
-  .sg .presets { display: inline-flex; height: var(--control-h-sm, 32px); border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; }
-  .sg .presets button { font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); border: 0; background: var(--surface); color: var(--text-2); padding: 0 12px; cursor: pointer; }
+       background: var(--surface); color: var(--text); padding: 0 8px; font-size: var(--fs-sm); width: 100%; min-width: 0; }
+  .sg .presets { display: flex; height: var(--control-h-sm, 32px); border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; }
+  .sg .presets button { flex: 1 1 0; font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); border: 0; background: var(--surface); color: var(--text-2); padding: 0 12px; cursor: pointer; }
   .sg .presets button + button { border-left: 1px solid var(--border); }
   .sg .presets button.on { background: var(--primary-600); color: var(--text-on-primary, #fff); }
   .sg .btn-buscar { height: var(--control-h-sm, 32px); border: 0; border-radius: var(--r-md); background: var(--primary-600); color: var(--text-on-primary, #fff);
-       font-size: var(--fs-sm); font-weight: var(--fw-semibold); padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-  .sg .mostrando { font-size: .8rem; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
+       font-size: var(--fs-sm); font-weight: var(--fw-semibold); padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; width: 100%; white-space: nowrap; }
+  .sg .mostrando { font-size: .8rem; color: var(--text-2); display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; align-self: center; line-height: 1.3; }
   .sg .mostrando b { color: var(--text); }
-  .sg .resumen-f { font-size: .8rem; color: var(--text-2); }
+  .sg .resumen-f { grid-column: 1 / -1; font-size: .8rem; color: var(--text-2); }
+  @media (max-width: 1100px) {
+    .sg .toolbar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .sg .mostrando { grid-column: 1 / -1; }
+    .sg .mostrando:empty { display: none; }
+  }
+  @media (max-width: 576px) {
+    .sg .toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sg .campo.buscar { grid-column: 1 / -1; }
+  }
   .sg .resumen-f b { color: var(--text); }
   .sg .aviso { font-size: .82rem; padding: 8px 12px; border-radius: var(--r-md); background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border); }
   .sg .aviso:empty { display: none; }
@@ -202,10 +213,26 @@
     .msj-modal .mnum { text-align: left; }
     .msj-modal .mbusca { margin-left: 0; width: 100%; } .msj-modal .mbusca input { width: 100%; font-size: 16px; }
   }
+  /* Detalle de una celda agente × hora (jtortiz 04/12/2026): clic en el número → de qué cliente, campaña,
+     acuerdo y pago sale. Celdas con detalle: cursor de mano y subrayado al pasar. */
+  .sg table.calor td.clic { cursor: pointer; }
+  .sg table.calor td.clic:hover, .sg table.calor td.clic:focus-visible { outline: 2px solid var(--primary-600); outline-offset: -2px; text-decoration: underline; }
+  .det-modal .modal-box { max-width: 1100px; width: 96%; display: flex; flex-direction: column; overflow: hidden; }
+  .det-modal .modal-header h3 i { color: var(--primary-600); }
+  .det-modal .msub { font-size: .8rem; color: var(--text-3); margin-top: 2px; }
+  .det-modal .modal-body { overflow: auto; padding: var(--sp-4) var(--sp-6); }
+  .det-modal table { width: 100%; border-collapse: collapse; font-size: .8rem; font-variant-numeric: tabular-nums; }
+  .det-modal th { text-align: left; font-size: .7rem; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .03em; padding: 6px 8px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); }
+  .det-modal td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; color: var(--text); }
+  .det-modal td .s { display: block; font-size: .72rem; color: var(--text-3); }
+  .det-modal td .id { font-family: var(--font-mono, monospace); font-size: .74rem; color: var(--text-2); user-select: all; }
+  .det-modal td.num { text-align: right; white-space: nowrap; }
+  .det-modal td.num b { font-size: .9rem; }
+  .det-modal .nada { color: var(--text-3); }
+  .det-modal .pie { font-size: .74rem; color: var(--text-3); margin-top: 10px; }
 
   @media (max-width: 768px) {
-    .sg .campo select, .sg .campo input { font-size: 16px; min-width: 0; max-width: none; width: 100%; }
-    .sg .campo { flex: 1 1 140px; }
+    .sg .campo select, .sg .campo input { font-size: 16px; }
     .sg .cab .der { margin-left: 0; }
   }
 </style>
@@ -232,7 +259,6 @@
         <div class="campo buscar"><label for="texto">Campaña</label><input type="search" id="texto" placeholder="Nombre, ID o quién la creó"></div>
         <div class="campo"><label for="fOp">Operación</label><select id="fOp"><option value="">Todas</option></select></div>
         <div class="campo"><label for="fTipo">Tipo de campaña</label><select id="fTipo"><option value="">Todos</option></select></div>
-        <div class="campo"><label for="fCal">Calificación</label><select id="fCal"><option value="">Todas</option></select></div>
         <div class="campo"><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
       </div>
       <div class="resumen-f" id="resumenF"></div>
@@ -335,7 +361,6 @@
   // Paleta validada de Omnic (CT.C en contacto/base.html), en el mismo orden.
   const C = { s1: '#007FBC', s2: '#eb6834', s3: '#1baf7a', gris: '#98A3AF', rejilla: '#DFE4EA' };
   const SEQ = [0, 127, 188];   // rampa secuencial del azul de Omnic (mapa de calor: claro → oscuro)
-  const CAL_ORDEN = ['Mover ya', 'Revisar', 'Mantener', 'Reforzar', 'Esperar', 'Esperando datos', 'Sin llamadas', 'Sin datos'];
   const NOMBRE_TIPO = { Predictivo: 'Predictivo', Audio: 'IVR Audio', ColaOpcion: 'IVR doble/triple vía', Cola: 'Cola' };
   // Operación de cada campaña (la misma de En vivo), en su orden; se recuerda en este navegador.
   const ORDEN_OP = ['DIGITAL', 'SATELITES', 'MANTENIMIENTO', 'RBK', 'JURIDICO', 'RECAUDO', 'OTROS', 'SIN DATOS'];
@@ -392,12 +417,10 @@
   };
 
   /* ---------- campañas de En vivo y sus filtros ---------- */
-  const calDe = c => c.calificacion ? (c.calificacion.activa || D.es_hoy === false ? c.calificacion.accion : 'Sin llamadas')
-    : (D.es_hoy !== false && c.estado === 'En ejecución' ? 'Esperando datos' : 'Sin datos');
   function filtradas() {
-    const creador = el('creador').value, tipo = el('fTipo').value, cal = el('fCal').value, op = el('fOp').value;
+    const creador = el('creador').value, tipo = el('fTipo').value, op = el('fOp').value;
     const palabras = normaliza(el('texto').value).split(/\s+/).filter(Boolean);
-    return D.campanas.filter(c => (!op || c.operacion === op) && (!tipo || c.tipo === tipo) && (!creador || c.creador === creador) && (!cal || calDe(c) === cal)
+    return D.campanas.filter(c => (!op || c.operacion === op) && (!tipo || c.tipo === tipo) && (!creador || c.creador === creador)
       && (!palabras.length || palabras.every(p => normaliza(`${c.nombre} ${c.id} ${c.creador}`).includes(p))));
   }
   function llenar(sel, valores, todos, nombre) {
@@ -413,7 +436,6 @@
     if (opGuardada && !el('fOp').value && [...el('fOp').options].some(o => o.value === opGuardada)) el('fOp').value = opGuardada;
     llenar(el('creador'), contar(D.campanas, c => c.creador).sort((a, b) => a[0].localeCompare(b[0])), 'Todos');
     llenar(el('fTipo'), contar(D.campanas, c => c.tipo).sort((a, b) => a[0].localeCompare(b[0])), 'Todos', t => NOMBRE_TIPO[t] || t);
-    llenar(el('fCal'), contar(D.campanas, calDe).sort((a, b) => CAL_ORDEN.indexOf(a[0]) - CAL_ORDEN.indexOf(b[0])), 'Todas');
   }
   function ids() {
     const l = filtradas().map(c => String(c.id));
@@ -659,6 +681,20 @@
   }
   // Color secuencial (un solo azul, claro → oscuro) según la fracción del máximo.
   const tono = f => `rgba(${SEQ.join(',')},${(0.08 + 0.86 * f).toFixed(3)})`;
+  // De qué IVR salió cada hora (jtortiz 04/12/2026): «al pasar el mouse por la barra me debería decir de
+  // qué IVR fue». Líneas «#ID nombre: efectivas de marcados (%)», las que más efectivas primero.
+  const IVR_MAX_CAMP = 8;
+  function lineasCampIvr(c) {
+    const lista = (c && c.campanas) || [];
+    if (!lista.length) return [];
+    const nombres = new Map((D.campanas || []).map(x => [String(x.id), x.nombre]));
+    const lineas = lista.slice(0, IVR_MAX_CAMP).map(x => {
+      const nom = nombres.get(String(x.id));
+      return `#${x.id}${nom ? ' ' + nom : ''}: ${nf(x.efectiva)} de ${nf(x.marcados)} (${pctTxt(pct(x.efectiva, x.marcados))})`;
+    });
+    if (lista.length > IVR_MAX_CAMP) lineas.push(`… y ${nf(lista.length - IVR_MAX_CAMP)} campañas más`);
+    return ['', lista.length === 1 ? 'Campaña:' : `Por campaña (${nf(lista.length)}):`, ...lineas];
+  }
   function pintarIvr() {
     if (!IVR) return;
     const tasa = vistaIvr === 'tasa';
@@ -677,7 +713,7 @@
         data: { labels: IVR.horas.map(hora), datasets: [{ label: 'Efectiva Audio 1', data: IVR.horas.map(h => val(mapa.get(f + '|' + h))), backgroundColor: C.s1, borderRadius: 4, maxBarThickness: 36 }] },
         options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: {
             title: it => `${fechaCorta(f)} · ${it[0].label}`,
-            label: it => { const c = mapa.get(f + '|' + IVR.horas[it.dataIndex]); return [`Efectiva Audio 1: ${nf(c.efectiva)}`, `Marcados IVR: ${nf(c.marcados)}`, `% efectiva: ${pctTxt(pct(c.efectiva, c.marcados))}`]; } } } },
+            label: it => { const c = mapa.get(f + '|' + IVR.horas[it.dataIndex]); return [`Efectiva Audio 1: ${nf(c.efectiva)}`, `Marcados IVR: ${nf(c.marcados)}`, `% efectiva: ${pctTxt(pct(c.efectiva, c.marcados))}`, ...lineasCampIvr(c)]; } } } },
           scales: { x: { grid: { display: false }, title: { display: true, text: 'Hora' } },
                     y: { beginAtZero: true, grid: { color: C.rejilla }, title: { display: true, text: tasa ? '% de los marcados' : 'Efectiva Audio 1' },
                          ticks: { callback: v => tasa ? nf(v, 1) + ' %' : nf(v) } } } }
@@ -693,7 +729,7 @@
         const c = mapa.get(f + '|' + h), v = val(c);
         if (v == null) return '<td></td>';
         const fr = v / max;
-        return `<td style="background:${tono(fr)}" class="${fr > .55 ? 'osc' : ''}" title="${fechaCorta(f)} ${hora(h)} · Efectiva Audio 1 ${nf(c.efectiva)} de ${nf(c.marcados)} marcados (${pctTxt(pct(c.efectiva, c.marcados))})">${tasa ? nf(v, 1) : nf(v)}</td>`;
+        return `<td style="background:${tono(fr)}" class="${fr > .55 ? 'osc' : ''}" title="${esc([`${fechaCorta(f)} ${hora(h)} · Efectiva Audio 1 ${nf(c.efectiva)} de ${nf(c.marcados)} marcados (${pctTxt(pct(c.efectiva, c.marcados))})`, ...lineasCampIvr(c).slice(1)].join('\n'))}">${tasa ? nf(v, 1) : nf(v)}</td>`;
       }).join('') + (() => { const x = totFecha(f); return `<td class="tot">${tasa ? pctTxt(pct(x.efectiva, x.marcados)) : nf(x.efectiva)}</td>`; })() + '</tr>').join('') +
       '</tbody></table></div>';
   }
@@ -781,14 +817,79 @@
           const c = mapa.get(a.agente + '|' + h);
           if (!c || !c[m]) return `<td class="${marca(h)}"></td>`;
           const fr = c[m] / max;
-          return `<td style="background:${tono(fr)}" class="${fr > .55 ? 'osc' : ''} ${marca(h)}" title="${esc(a.agente)} · ${hora(h)}&#10;Llamadas ${nf(c.llamadas)} · Contactos ${nf(c.contactos)}&#10;Acuerdos ${nf(c.acuerdos)} (${money(c.valor_acuerdos)}) · Cierres ${nf(c.cierres)} (${money(c.recaudo)})">${nf(c[m])}</td>`;
-        }).join('') + `<td class="tot">${nf(a[m])}</td></tr>`).join('') +
+          // Con detalle (contactos, acuerdos, cierres): clic → de qué cliente, campaña, acuerdo y pago sale.
+          const clic = m !== 'llamadas' && (c.detalle || []).length;
+          const attrs = clic ? ` data-ag="${esc(a.agente)}" data-h="${h}" tabindex="0" role="button"` : '';
+          return `<td style="background:${tono(fr)}" class="${fr > .55 ? 'osc' : ''} ${marca(h)}${clic ? ' clic' : ''}"${attrs} title="${esc(a.agente)} · ${hora(h)}&#10;Llamadas ${nf(c.llamadas)} · Contactos ${nf(c.contactos)}&#10;Acuerdos ${nf(c.acuerdos)} (${money(c.valor_acuerdos)}) · Cierres ${nf(c.cierres)} (${money(c.recaudo)})${clic ? '&#10;Clic: ver de qué clientes sale' : ''}">${nf(c[m])}</td>`;
+        }).join('') + (() => {
+          const clic = m !== 'llamadas' && a[m] > 0 && AGE.celdas.some(c => c.agente === a.agente && (c.detalle || []).length);
+          return `<td class="tot${clic ? ' clic' : ''}"${clic ? ` data-ag="${esc(a.agente)}" data-h="" tabindex="0" role="button" title="Clic: ver de qué clientes sale (todas las horas)"` : ''}>${nf(a[m])}</td></tr>`;
+        })()).join('') +
         `<tr class="total"><th class="fila">Total</th>${horas.map(h => `<td>${nf(totHora(h))}</td>`).join('')}<td>${nf(AGE.total[m])}</td></tr>` +
         '</tbody></table></div>';
     el('aCeros').innerHTML = enCero.length
       ? `<button type="button" class="lnk" id="aVerCeros">${verCerosAge ? `Ocultar los ${nf(enCero.length)} agentes en 0` : `Ver los ${nf(enCero.length)} agentes con llamadas y 0 ${NOMBRE_METRICA[m]}`}</button>` : '';
     if (el('aVerCeros')) el('aVerCeros').addEventListener('click', () => { verCerosAge = !verCerosAge; pintarCalor(); });
   }
+
+  // Ventana «De dónde sale»: las llamadas de esa celda (agente × hora, o todas las horas desde «Total»)
+  // que contaron en la métrica elegida, con el cliente, la campaña, la tipificación, el acuerdo y el pago.
+  // Los datos ya vinieron con la lectura de agentes (campo detalle): no se vuelve a leer BigQuery.
+  let mDet = null;
+  function crearModalDet() {
+    mDet = document.createElement('div');
+    mDet.className = 'modal-overlay det-modal';
+    mDet.setAttribute('role', 'dialog'); mDet.setAttribute('aria-modal', 'true'); mDet.setAttribute('aria-labelledby', 'mDetTit');
+    mDet.innerHTML = `<div class="modal-box"><div class="modal-header"><div><h3 id="mDetTit"><i class="fas fa-magnifying-glass"></i> De dónde sale</h3><div class="msub" id="mDetSub"></div></div>
+      <button type="button" class="modal-close" aria-label="Cerrar">&times;</button></div>
+      <div class="modal-body"><div id="mDetCuerpo"></div></div></div>`;
+    document.body.appendChild(mDet);
+    const cerrar = () => { mDet.classList.remove('active'); document.body.style.overflow = ''; };
+    mDet.querySelector('.modal-close').addEventListener('click', cerrar);
+    mDet.addEventListener('click', e => { if (e.target === mDet) cerrar(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && mDet.classList.contains('active')) cerrar(); });
+  }
+  const fechaHora = s => s ? `${fechaCorta(s.slice(0, 10))} ${s.slice(11, 16)}` : '';
+  function abrirDetalle(agente, h) {
+    if (!AGE) return;
+    const m = metricaAge;
+    const celdas = AGE.celdas.filter(c => c.agente === agente && (h == null || c.hora === h));
+    const cuenta = m === 'acuerdos' ? d => d.acuerdos > 0 : m === 'cierres' ? d => d.pagos > 0 : () => true;
+    const filas = celdas.flatMap(c => c.detalle || []).filter(cuenta).sort((a, b) => (a.llamada || '').localeCompare(b.llamada || ''));
+    const total = celdas.reduce((s, c) => s + (c[m] || 0), 0);
+    const nombres = new Map((D.campanas || []).map(x => [String(x.id), x.nombre]));
+    if (!mDet) crearModalDet();
+    el('mDetTit').innerHTML = `<i class="fas fa-magnifying-glass"></i> ${esc(NOMBRE_METRICA[m][0].toUpperCase() + NOMBRE_METRICA[m].slice(1))} de ${esc(agente)}`;
+    el('mDetSub').textContent = `${h == null ? 'Todas las horas' : `De ${hora(h)} a ${hora(h + 1)}`} · ${nf(total)} ${NOMBRE_METRICA[m]}` +
+      (m === 'acuerdos' ? ` · ${money(filas.reduce((s, d) => s + d.valor_acuerdo, 0))} en cuota 1` : '') +
+      (m === 'cierres' ? ` · ${money(filas.reduce((s, d) => s + d.recaudo, 0))} pagados` : '');
+    const pie = filas.length < total
+      ? `<div class="pie">Se muestran ${nf(filas.length)} de ${nf(total)}: cada hora trae hasta ${nf(100)} contactos (primero los que pagaron y los de acuerdo).</div>` : '';
+    el('mDetCuerpo').innerHTML = !filas.length ? '<div class="nada">Sin detalle para esta celda.</div>' :
+      `<div class="tbl-wrap"><table><thead><tr><th>Cliente</th><th>Campaña</th><th>Llamada</th><th>Tipificación</th><th style="text-align:right">Acuerdo</th><th style="text-align:right">Pago</th></tr></thead><tbody>` +
+      filas.map(d => {
+        const nomC = nombres.get(String(d.campana));
+        const acuerdo = d.acuerdos
+          ? `<b>${money(d.valor_acuerdo)}</b><span class="s">cuota 1${d.acuerdos > 1 ? ` · ${nf(d.acuerdos)} acuerdos` : ''}</span><span class="s">creado ${esc(fechaHora(d.acuerdo_creado))}</span>`
+          : '<span class="nada">—</span>';
+        const pago = d.pagos
+          ? `<b>${money(d.recaudo)}</b><span class="s">${d.pagos > 1 ? `${nf(d.pagos)} pagos · desde ` : ''}${esc(fechaCorta(d.primer_pago || ''))}</span>`
+          : (d.acuerdos ? '<span class="nada">aún no paga</span>' : '<span class="nada">—</span>');
+        return `<tr><td>${esc(d.nombre || '')}<span class="s id">${esc(d.cliente || '')}</span></td>` +
+          `<td>#${esc(d.campana || '')}${nomC ? `<span class="s">${esc(nomC)}</span>` : ''}</td>` +
+          `<td>${esc(fechaHora(d.llamada))}<span class="s">${d.segundos ? `${nf(d.segundos)} s hablados` : ''}</span></td>` +
+          `<td>${esc(d.resultado || 'Sin tipificar')}<span class="s">${esc(d.estado || '')}</span></td>` +
+          `<td class="num">${acuerdo}</td><td class="num">${pago}</td></tr>`;
+      }).join('') + '</tbody></table></div>' + pie;
+    mDet.classList.add('active'); document.body.style.overflow = 'hidden';
+    mDet.querySelector('.modal-body').scrollTop = 0;
+  }
+  const abrirDesdeCelda = td => abrirDetalle(td.dataset.ag, td.dataset.h === '' ? null : +td.dataset.h);
+  el('aCalor').addEventListener('click', e => { const td = e.target.closest('td.clic'); if (td) abrirDesdeCelda(td); });
+  el('aCalor').addEventListener('keydown', e => {
+    const td = e.target.closest('td.clic');
+    if (td && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); abrirDesdeCelda(td); }
+  });
 
   /* ---------- eventos ---------- */
   function marcarPreset() {
@@ -811,7 +912,7 @@
   // Filtros de la lista: pausa corta para no leer en cada tecla.
   let esperaLista = null;
   const cambioLista = () => { pintarResumen(); clearTimeout(esperaLista); esperaLista = setTimeout(() => cambiarCampanas(false), 1200); };
-  ['creador', 'fTipo', 'fCal'].forEach(id => el(id).addEventListener('change', cambioLista));
+  ['creador', 'fTipo'].forEach(id => el(id).addEventListener('change', cambioLista));
   el('fOp').addEventListener('change', () => {
     opGuardada = el('fOp').value;
     try { localStorage.setItem(OP_GUARDADA, opGuardada); } catch (e) { /* sin almacenamiento: solo esta vez */ }

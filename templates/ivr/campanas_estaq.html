@@ -306,6 +306,10 @@
   <div class="alerta" id="alertaLineas"><i class="fas fa-triangle-exclamation"></i><span id="alertaTexto"></span></div>
   <div class="alerta-pred" id="alertaPred" role="alert" hidden></div>
   <div class="nota-cal" id="avisoCal"></div>
+  <div class="prox" id="proximas" hidden>
+    <div class="cab"><b id="proxTitulo">Próximas a terminar</b><span id="proxNota"></span></div>
+    <div class="items" id="proxItems"></div>
+  </div>
   <div class="negocio" id="negocio" hidden>
     <div class="cab"><b id="negocioTitulo">Resultado del marcador</b><span id="negocioNota"></span></div>
     <div class="tarjetas" id="negocioTarjetas"></div>
@@ -313,10 +317,6 @@
       <summary id="negocioFueraTitulo">Acuerdos y pagos de otros canales</summary>
       <div class="tipc" id="negocioFueraCuerpo"></div>
     </details>
-  </div>
-  <div class="prox" id="proximas" hidden>
-    <div class="cab"><b id="proxTitulo">Próximas a terminar</b><span id="proxNota"></span></div>
-    <div class="items" id="proxItems"></div>
   </div>
   {% include "ivr/_ritmo.html" %}
 

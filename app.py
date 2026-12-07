@@ -17309,9 +17309,7 @@ def ivr_seguimiento_campanas():
         logger.warning(f"Seguimiento: no se pudo leer el listado de EstaQ: {exc}")
         return jsonify({"success": False, "message": str(exc)}), 502
     campos = ("id", "nombre", "tipo", "creador", "operacion", "estado")
-    campanas = [{**{k: c.get(k) for k in campos},
-                 "calificacion": ({"accion": c["calificacion"].get("accion"), "activa": c["calificacion"].get("activa")}
-                                  if c.get("calificacion") else None)}
+    campanas = [{k: c.get(k) for k in campos}
                 for c in listado.get("campanas") or [] if c.get("operacion") != "LOGUEO"]
     return jsonify({"success": True, "campanas": campanas, "dia": listado.get("dia"), "es_hoy": listado.get("es_hoy"),
                     "hora": listado.get("hora"), "aviso": aviso or listado.get("aviso_listado") or ""})

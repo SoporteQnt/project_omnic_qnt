@@ -227,9 +227,14 @@ def _sql_llamadas_tip(detalle: bool = False, observacion: bool = False) -> str:
     est_ext = ", g.det AS det, g.asesor AS asesor, g.canal AS canal, g.f AS f" if detalle else ""
     if observacion:
         est_ext += ", g.obs AS obs, g.expl AS expl"
+    # id con orden fijo (jtortiz 04/12/2026): BigQuery no guarda un CTE, lo recalcula en cada lugar donde
+    # se usa, y con ROW_NUMBER() OVER () sin ORDER BY cada vez numeraba distinto. Seguimiento une llam
+    # dos veces (tip y acuerdos) y un acuerdo creado a las 14:01 quedó pegado a una llamada de 2 s de las
+    # 10:12 (0035A00003XjzqEQAR, campaña 181117) que no tenía nada que ver: el id apuntaba a otra llamada.
     return f"""
 WITH llam AS (
-  SELECT ROW_NUMBER() OVER () AS id, cli, camp, nombre, dia, t, seg, tel_a, tel_b, tel_m, agente, usr, usuario,
+  SELECT ROW_NUMBER() OVER (ORDER BY cli, t, camp, seg, tel_m, agente, usuario, colgo, tel_a, tel_b) AS id,
+         cli, camp, nombre, dia, t, seg, tel_a, tel_b, tel_m, agente, usr, usuario,
          COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))) AS fin,
          -- hasta dónde una gestión es de esta llamada: {DESPUES_DE_COLGAR_MIN} min después de colgar (sin pasar de la siguiente)
          LEAST(COALESCE(IF(siguiente > t, siguiente, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))),

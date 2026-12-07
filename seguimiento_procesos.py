@@ -53,6 +53,7 @@ ACUERDO_MIN = 90      # acuerdo creado hasta 90 min después de la llamada (como
 PAGO_DIAS = 30        # pago hasta 30 días después del acuerdo (como resultados_marcador.VENTANA_PAGO)
 SIN_AGENTE = "(sin agente)"
 DIAS_NOMBRE_AGENTE = 7   # dónde buscar el nombre de agente de un usuario cuando la llamada no lo trae
+MAX_DETALLE_CELDA = 100  # contactos con su acuerdo/pago que trae cada celda agente × hora (clic en el número)
 SIN_DATO = "(sin dato)"
 EFECTIVA = dm.RESULTADOS_ESCUCHO[0]    # "Efectiva Audio 1"
 
@@ -261,24 +262,38 @@ def obtener_sms(client, desde: date, hasta: date, hoy: date, buscar: str = "", r
 # ─── 2. IVR: Efectiva Audio 1 por fecha × hora ─────────────────────────────
 _HORA_LLAMADA = "SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod)"
 
+# Una fila por fecha × hora × campaña: armar_ivr suma la celda y guarda de qué IVR salió cada efectiva
+# (jtortiz 04/12/2026: «al pasar el mouse por la barra me debería decir de qué IVR fue»). Mismas columnas
+# que antes (CodCampanna ya se leía), así que no lee más GB.
 SQL_IVR = f"""
-SELECT Fecha AS fecha, EXTRACT(HOUR FROM t) AS hora,
+SELECT Fecha AS fecha, EXTRACT(HOUR FROM t) AS hora, CAST(CodCampanna AS STRING) AS campana,
        COUNTIF(resultado = @efectiva) AS efectiva,
-       COUNTIF(categoria != 'pendiente') AS marcados,
-       COUNT(DISTINCT IF(resultado = @efectiva, CodCampanna, NULL)) AS campanas
+       COUNTIF(categoria != 'pendiente') AS marcados
 FROM (SELECT *, {dm._CATEGORIA_SQL} AS categoria, {_HORA_LLAMADA} AS t
       FROM {dm.MARCADOR_SIN_REPETIDOS}
       WHERE {tm.FILTRO_ALCANCE} AND Tipo IN UNNEST(@tipos_ivr))
 WHERE t IS NOT NULL AND categoria != 'pendiente'
-GROUP BY 1, 2
-ORDER BY 1, 2"""
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, 3"""
 
 
 def armar_ivr(filas: list) -> dict:
-    """Filas de SQL_IVR → {celdas, fechas, horas, total}. Puro."""
-    celdas = [{"fecha": f["fecha"].isoformat() if hasattr(f["fecha"], "isoformat") else str(f["fecha"]),
-               "hora": int(f["hora"]), "efectiva": int(f["efectiva"] or 0), "marcados": int(f["marcados"] or 0)}
-              for f in filas if f.get("hora") is not None]
+    """Filas de SQL_IVR (fecha × hora × campaña) → {celdas, fechas, horas, total}. Cada celda (fecha × hora)
+    trae `campanas`: [{id, efectiva, marcados}] de mayor a menor efectiva. Puro."""
+    por_celda = {}
+    for f in filas:
+        if f.get("hora") is None:
+            continue
+        fecha = f["fecha"].isoformat() if hasattr(f["fecha"], "isoformat") else str(f["fecha"])
+        c = por_celda.setdefault((fecha, int(f["hora"])),
+                                 {"fecha": fecha, "hora": int(f["hora"]), "efectiva": 0, "marcados": 0, "campanas": []})
+        efectiva, marcados = int(f.get("efectiva") or 0), int(f.get("marcados") or 0)
+        c["efectiva"] += efectiva
+        c["marcados"] += marcados
+        c["campanas"].append({"id": str(f.get("campana") or "—"), "efectiva": efectiva, "marcados": marcados})
+    celdas = sorted(por_celda.values(), key=lambda c: (c["fecha"], c["hora"]))
+    for c in celdas:
+        c["campanas"].sort(key=lambda x: (-x["efectiva"], -x["marcados"], x["id"]))
     fechas = sorted({c["fecha"] for c in celdas})
     horas = sorted({c["hora"] for c in celdas})
     total = {"efectiva": sum(c["efectiva"] for c in celdas), "marcados": sum(c["marcados"] for c in celdas)}
@@ -315,7 +330,8 @@ nombre_usuario AS (
   GROUP BY 1
 ),
 acu AS (
-  SELECT ROW_NUMBER() OVER () AS n, Contacto__c AS c, SAFE_CAST(Fecha AS DATE) AS fecha,
+  SELECT ROW_NUMBER() OVER (ORDER BY Contacto__c, Momento, Fecha, Vr_Cuota_1__c) AS n,   -- orden fijo, como llam.id
+         Contacto__c AS c, SAFE_CAST(Fecha AS DATE) AS fecha,
          IFNULL(Vr_Cuota_1__c, 0) AS valor, Momento AS creado
   FROM ({ct.sql_filas_acuerdo_comite(date(desde.year, 1, 1), con_momento=True)})
   WHERE {ct._sql_con_meta_dia('Fecha', 'Operado_Por__c')}
@@ -325,7 +341,7 @@ acu AS (
 -- Cada acuerdo, a UNA llamada con asesor del cliente: la última que empezó antes de crearse (con
 -- tolerancia), si el acuerdo se creó hasta {ACUERDO_MIN} min después y antes de la siguiente llamada.
 acu_l AS (
-  SELECT a.n, a.c, a.fecha, a.valor, l.id
+  SELECT a.n, a.c, a.fecha, a.valor, a.creado, l.id
   FROM acu a
   JOIN llam l ON l.cli = a.c
     AND a.creado >= DATETIME_SUB(l.t, INTERVAL {tm.TOLERANCIA_MIN} MINUTE)
@@ -333,7 +349,7 @@ acu_l AS (
   QUALIFY ROW_NUMBER() OVER (PARTITION BY a.n ORDER BY l.t DESC) = 1
 ),
 llam_acu AS (
-  SELECT id, ANY_VALUE(c) AS c, MIN(fecha) AS fa, COUNT(*) AS acuerdos, SUM(valor) AS valor
+  SELECT id, ANY_VALUE(c) AS c, MIN(fecha) AS fa, COUNT(*) AS acuerdos, SUM(valor) AS valor, MIN(creado) AS creado
   FROM acu_l GROUP BY id
 ),
 prod AS (
@@ -349,7 +365,7 @@ pag AS (
     AND a.Contacto__c IN (SELECT c FROM llam_acu)
 ),
 llam_pag AS (
-  SELECT x.id, SUM(p.v) AS recaudo, COUNT(*) AS pagos
+  SELECT x.id, SUM(p.v) AS recaudo, COUNT(*) AS pagos, MIN(p.f) AS primer_pago
   FROM llam_acu x
   JOIN pag p ON p.c = x.c AND p.v > 0 AND p.f BETWEEN x.fa AND DATE_ADD(x.fa, INTERVAL {PAGO_DIAS} DAY)
   GROUP BY x.id
@@ -363,7 +379,19 @@ SELECT COALESCE(t.agente, nu.agente, t.usuario, '{SIN_AGENTE}') AS agente, EXTRA
        ROUND(IFNULL(SUM(a.valor), 0)) AS valor_acuerdos,
        COUNTIF(p.id IS NOT NULL) AS cierres,
        ROUND(IFNULL(SUM(p.recaudo), 0)) AS recaudo,
-       COUNTIF(t.gestion IS NULL) AS sin_tipificar
+       COUNTIF(t.gestion IS NULL) AS sin_tipificar,
+       -- Detalle de la celda (jtortiz 04/12/2026: «que me muestre de dónde viene ese acuerdo, de cuánto, de
+       -- qué cliente» al hacer clic en el número): cada llamada que contó como contacto, con su acuerdo y
+       -- su pago. Primero las que pagaron y las de acuerdo (por si se corta en {MAX_DETALLE_CELDA}).
+       ARRAY_AGG(IF({ct.sql_contactado('t.gestion.est')} OR a.id IS NOT NULL, STRUCT(
+           t.cli AS cliente, t.nombre AS nombre, CAST(t.camp AS STRING) AS campana,
+           FORMAT_DATETIME('%Y-%m-%d %H:%M', t.t) AS llamada, t.seg AS segundos,
+           t.gestion.res AS resultado, t.gestion.est AS estado,
+           IFNULL(a.acuerdos, 0) AS acuerdos, ROUND(IFNULL(a.valor, 0)) AS valor_acuerdo,
+           FORMAT_DATETIME('%Y-%m-%d %H:%M', a.creado) AS acuerdo_creado, CAST(a.fa AS STRING) AS acuerdo_fecha,
+           IFNULL(p.pagos, 0) AS pagos, ROUND(IFNULL(p.recaudo, 0)) AS recaudo,
+           CAST(p.primer_pago AS STRING) AS primer_pago), NULL) IGNORE NULLS
+         ORDER BY IFNULL(p.pagos, 0) DESC, IFNULL(a.acuerdos, 0) DESC, t.t LIMIT {MAX_DETALLE_CELDA}) AS detalle
 FROM tip t
 LEFT JOIN llam_acu a ON a.id = t.id
 LEFT JOIN llam_pag p ON p.id = t.id
@@ -374,6 +402,14 @@ GROUP BY 1, 2"""
 CAMPOS_AGENTE = ("llamadas", "contactos", "acuerdos", "valor_acuerdos", "cierres", "recaudo", "sin_tipificar")
 
 
+def _detalle_llamada(d: dict) -> dict:
+    """Un elemento de `detalle` de sql_agentes → dict con números enteros. Puro."""
+    d = dict(d)
+    for k in ("segundos", "acuerdos", "valor_acuerdo", "pagos", "recaudo"):
+        d[k] = int(d.get(k) or 0)
+    return d
+
+
 def armar_agentes(filas: list) -> dict:
     """Filas de sql_agentes → {celdas, agentes (ordenados por contactos), horas, total}. Puro."""
     celdas, por_agente = [], {}
@@ -382,6 +418,7 @@ def armar_agentes(filas: list) -> dict:
             continue
         c = {"agente": f["agente"] or SIN_AGENTE, "hora": int(f["hora"])}
         c.update({k: int(f.get(k) or 0) for k in CAMPOS_AGENTE})
+        c["detalle"] = [_detalle_llamada(d) for d in (f.get("detalle") or [])]
         celdas.append(c)
         a = por_agente.setdefault(c["agente"], {"agente": c["agente"], **{k: 0 for k in CAMPOS_AGENTE}})
         for k in CAMPOS_AGENTE:
