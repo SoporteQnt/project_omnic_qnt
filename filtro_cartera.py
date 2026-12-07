@@ -170,6 +170,43 @@ def olvidar_guardado() -> None:
     _guardado.update(clave=None, hora=0.0, excluidos=None)
 
 
+# ─── Opcional: «Excluir con acuerdo este mes» (jtortiz 07/12/2026) ────────────────────────────
+# No es parte del filtro de cartera de siempre: solo cuando quien carga prende el interruptor en
+# Marcador › Enviar o en la programación. Misma regla que sus consultas:
+# `Fecha_Acuerdo_de_Pago__c_1 < "<1.º del mes>" OR IS NULL` se queda; desde el 1.º del mes, fuera.
+# Fecha_Acuerdo_de_Pago__c_1 es texto AAAA-MM-DD (todo el intradía, revisado 04/12/2026).
+SQL_ACUERDOS_MES = f"""
+SELECT DISTINCT TRIM(Contacto__c) AS cli
+FROM `{TABLA_INTRADIA}`
+WHERE TRIM(Contacto__c) IN UNNEST(@clientes)
+  AND SUBSTR(IFNULL(Fecha_Acuerdo_de_Pago__c_1, ''), 1, 10) >= @ini
+"""
+
+
+def acuerdos_mes(client, clientes, hoy: date = None) -> set:
+    """
+    Contacto__c de `clientes` cuyo último acuerdo del intradía (Fecha_Acuerdo_de_Pago__c_1) es de
+    este mes (hora Colombia). Sin clientes no lee BigQuery. Lanza ErrorFiltroCartera si falla:
+    con el interruptor prendido no se carga sin poder revisarlo.
+    """
+    from google.cloud import bigquery
+    clientes = sorted({str(c).strip() for c in clientes or [] if str(c or "").strip()})
+    if not clientes:
+        return set()
+    if hoy is None:
+        import pytz
+        hoy = datetime.now(pytz.timezone("America/Bogota")).date()
+    config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ArrayQueryParameter("clientes", "STRING", clientes),
+        bigquery.ScalarQueryParameter("ini", "STRING", inicio_mes(hoy).isoformat()),
+    ])
+    try:
+        return {str(f["cli"]).strip() for f in client.query(SQL_ACUERDOS_MES, job_config=config).result() if f["cli"]}
+    except Exception as exc:
+        detalle = " ".join(str(exc).split("<!DOCTYPE")[0].split())[:300]
+        raise ErrorFiltroCartera(f"No se pudo revisar quién tiene acuerdo este mes: {detalle}")
+
+
 def columna_contacto(columnas):
     """La columna Contacto__c de la base, sin importar mayúsculas; None si no viene."""
     por_nombre = {str(c).strip().lower(): c for c in columnas}

@@ -13025,18 +13025,42 @@ def _ivr_alcance_formulario(data, excluir=True):
         return ALCANCE_GENERAL
 
 
-def validar_consulta_ivr(query, excluir_ya_cargados=True, alcance="general", skill=None):
+def validar_consulta_ivr(query, excluir_ya_cargados=True, alcance="general", skill=None, excluir_acuerdos_mes=False):
     """
     Corre la consulta y la filtra para el IVR: lista negra de tutelas (si no
     carga, lanza ErrorTutelas y el cargue se cancela), teléfonos de menos de 10
     dígitos, duplicados en la consulta y, si aplica, ya cargados hoy al IVR o ya en el marcador
     (en todas las campañas de hoy o solo en las del alcance). Con skill (ColaDestino), solo los
     operadores que esa skill acepta (filtro_skill.py, p. ej. 9028 = Mantenimiento de siempre).
+    Con excluir_acuerdos_mes, también los que firmaron acuerdo este mes (filtro_cartera.acuerdos_mes).
     """
     rows = fetch_data_from_bigquery(query)
     if not rows:
         raise ValueError("La consulta no retornó registros.")
-    return validar_registros_ivr(rows, excluir_ya_cargados, alcance, skill=skill)
+    return validar_registros_ivr(rows, excluir_ya_cargados, alcance, skill=skill,
+                                 excluir_acuerdos_mes=excluir_acuerdos_mes)
+
+
+def _ivr_excluir_acuerdos(data, defecto=False):
+    """«Excluir con acuerdo este mes» del formulario (apagado si no viene)."""
+    valor = data.get("excluir_acuerdos_mes")
+    if valor is None:
+        return defecto
+    return str(valor).strip().lower() in ("true", "1", "on", "si", "sí")
+
+
+def _ivr_acuerdos_mes(rows):
+    """Contacto__c de la base con acuerdo este mes (filtro_cartera.acuerdos_mes); set() sin Contacto__c.
+    Lanza ErrorFiltroCartera (la carga se cancela) si no se pudo leer."""
+    import filtro_cartera
+    col = filtro_cartera.columna_contacto(rows[0].keys()) if rows else None
+    if not col:
+        return set()
+    if bq_client is None:
+        init_bigquery()
+    r = filtro_cartera.acuerdos_mes(bq_client, [f.get(col) for f in rows])
+    print(f"🤝 Con acuerdo este mes: {len(r)} clientes de la base no se cargan")
+    return r
 
 
 def _filtro_skill_ivr(rows, skill):
@@ -13055,8 +13079,9 @@ def _filtro_skill_ivr(rows, skill):
     return r
 
 
-def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general", skill=None):
+def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general", skill=None, excluir_acuerdos_mes=False):
     """Filtros del IVR sobre una base ya leída (consulta o Excel); ver validar_consulta_ivr."""
+    import filtro_cartera
     import filtro_skill
     from ivr_validacion import filtrar_registros_ivr, texto_alcance
     total_base = len(rows or [])
@@ -13064,6 +13089,7 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general", ski
     rows_originales, rows = rows, skill_r["filas"]
     blacklist = get_blacklist_phones()
     cartera = _filtro_cartera_excluidos(rows)
+    acuerdos = _ivr_acuerdos_mes(rows) if excluir_acuerdos_mes else None
     ya_cargados = None
     if excluir_ya_cargados:
         # Lo cargado hoy desde la app (al instante) + lo que ya está en el marcador (todo usuario)
@@ -13071,7 +13097,10 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general", ski
         marcador = _ivr_en_marcador_hoy(alcance)
         ya_cargados["contactos"] |= marcador["contactos"]
         ya_cargados["telefonos"] |= marcador["telefonos"]
-    resultado = filtrar_registros_ivr(rows, blacklist, ya_cargados, excluir_ya_cargados, cartera=cartera)
+    resultado = filtrar_registros_ivr(rows, blacklist, ya_cargados, excluir_ya_cargados, cartera=cartera,
+                                      acuerdos_mes=acuerdos)
+    resultado["excluir_acuerdos_mes"] = bool(excluir_acuerdos_mes)
+    resultado["acuerdos_mes_aplicado"] = bool(rows) and bool(filtro_cartera.columna_contacto(rows[0].keys()))
     resultado["duplicados"] = resultado["duplicados_consulta"] + resultado["ya_cargados_hoy"]
     resultado["alcance_texto"] = texto_alcance(alcance) if excluir_ya_cargados else ""
     resultado["filtro_cartera_texto"] = _filtro_cartera_texto(resultado)
@@ -13086,7 +13115,8 @@ def validar_registros_ivr(rows, excluir_ya_cargados=True, alcance="general", ski
         f"📊 Validación IVR: total={resultado['total_consulta']}"
         + (f" | filtro de skill={resultado['filtro_skill_texto']}" if skill_r["aplica"] else "")
         + f" | filtro de cartera={resultado['filtro_cartera_texto']} | "
-        f"inválidos={resultado['invalidos']} | "
+        + (f"con acuerdo este mes={resultado['acuerdo_mes']} | " if excluir_acuerdos_mes else "")
+        + f"inválidos={resultado['invalidos']} | "
         f"lista_negra={resultado['lista_negra']} | dup_consulta={resultado['duplicados_consulta']} | "
         f"ya_cargados_hoy={resultado['ya_cargados_hoy']}"
         + (f" (en {resultado['alcance_texto']})" if excluir_ya_cargados else "")
@@ -13525,6 +13555,7 @@ def ivr_validar():
     data = request.form if archivo or request.form else (request.get_json(silent=True) or {})
     query = (data.get("query") or "").strip().rstrip(";")
     excluir = str(data.get("excluir_duplicados", True)).lower() not in ("false", "0")
+    excluir_acuerdos = _ivr_excluir_acuerdos(data)
     skill = (data.get("skill") or "").strip() or None   # ColaDestino elegida (filtro_skill.py)
     try:
         alcance = _ivr_alcance_formulario(data, excluir)
@@ -13542,9 +13573,10 @@ def ivr_validar():
     try:
         if archivo:
             v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir,
-                                      alcance=alcance, skill=skill)
+                                      alcance=alcance, skill=skill, excluir_acuerdos_mes=excluir_acuerdos)
         else:
-            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance, skill=skill)
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance, skill=skill,
+                                     excluir_acuerdos_mes=excluir_acuerdos)
         rows = v["rows"]
         muestra = {k: (None if val is None else str(val)) for k, val in rows[0].items()
                    if k != COLUMNA_OPERACION_ARCHIVO}
@@ -13575,6 +13607,9 @@ def ivr_validar():
             "filtro_cartera": v["filtro_cartera"],
             "filtro_cartera_texto": v["filtro_cartera_texto"],
             "filtro_cartera_aplicado": v["filtro_cartera_aplicado"],
+            "excluir_acuerdos_mes": v["excluir_acuerdos_mes"],
+            "acuerdo_mes": v["acuerdo_mes"],
+            "acuerdos_mes_aplicado": v["acuerdos_mes_aplicado"],
             "filtro_skill": v["filtro_skill"],
             "filtro_skill_aplica": v["filtro_skill_aplica"],
             "filtro_skill_texto": v["filtro_skill_texto"],
@@ -13674,6 +13709,7 @@ def ivr_cargar():
     archivo = _ivr_archivo_base()
     query = (form.get("query") or "").strip().rstrip(";")
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
+    excluir_acuerdos = _ivr_excluir_acuerdos(form)
     try:
         alcance = _ivr_alcance_formulario(form, excluir)
     except ValueError as exc:
@@ -13735,10 +13771,11 @@ def ivr_cargar():
         skill = None if campana_existente else campos.get("ColaDestino")
         if archivo:
             v = validar_registros_ivr(leer_bases_archivos(archivo), excluir_ya_cargados=excluir, alcance=alcance,
-                                      skill=skill)
+                                      skill=skill, excluir_acuerdos_mes=excluir_acuerdos)
             query = "Excel: " + ", ".join(n for n, _ in archivo)  # el historial guarda de dónde salió la base
         else:
-            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance, skill=skill)
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance, skill=skill,
+                                     excluir_acuerdos_mes=excluir_acuerdos)
         registros = v["registros"]
         if not registros:
             return jsonify({"success": False, "message": "No quedan registros para cargar tras la validación."}), 400
@@ -13926,6 +13963,7 @@ def ivr_cargar_por_operacion():
     archivo = _ivr_archivo_base()
     query = (form.get("query") or "").strip().rstrip(";")
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
+    excluir_acuerdos = _ivr_excluir_acuerdos(form)
     try:
         alcance = _ivr_alcance_formulario(form, excluir)
     except ValueError as exc:
@@ -13968,10 +14006,11 @@ def ivr_cargar_por_operacion():
     try:
         if archivo:
             v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir,
-                                      alcance=alcance)
+                                      alcance=alcance, excluir_acuerdos_mes=excluir_acuerdos)
             query = "Excel: " + ", ".join(n for n, _ in archivo)
         else:
-            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance)
+            v = validar_consulta_ivr(query, excluir_ya_cargados=excluir, alcance=alcance,
+                                     excluir_acuerdos_mes=excluir_acuerdos)
         grupos = [g for g in separar_por_operacion(v["registros"], _im.operacion) if skills.get(g["clave"])]
         # Filtro de skill por grupo (p. ej. MANTENIMIENTO → 9028 deja fuera MANTENIMIENTO_DIGITAL)
         import filtro_skill
@@ -14682,7 +14721,8 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             try:
                 v = validar_consulta_ivr(prog.consulta_sql, excluir_ya_cargados=prog.excluir_duplicados,
                                          alcance=prog.alcance_duplicados or "general",
-                                         skill=json.loads(prog.campos or "{}").get("ColaDestino"))
+                                         skill=json.loads(prog.campos or "{}").get("ColaDestino"),
+                                         excluir_acuerdos_mes=bool(getattr(prog, "excluir_acuerdos_mes", False)))
             except ValueError as exc:  # sin registros, sin columna de teléfono...
                 if vuelta and str(exc).startswith("La consulta no retornó registros"):
                     raise SinClientesNuevos(f"Vuelta {vuelta}: la consulta no trae registros.")
@@ -14942,6 +14982,7 @@ def ivr_programar():
     if not mapeo.get("Telefono 1"):
         return jsonify({"success": False, "message": "Asigna la columna de Telefono 1."}), 400
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
+    excluir_acuerdos = _ivr_excluir_acuerdos(form)
     try:
         alcance = _ivr_alcance_formulario(form, excluir)
     except ValueError as exc:
@@ -14985,6 +15026,7 @@ def ivr_programar():
         mapeo=json.dumps(mapeo, ensure_ascii=False),
         excluir_duplicados=excluir,
         alcance_duplicados=alcance,
+        excluir_acuerdos_mes=excluir_acuerdos,
         usuario=registro_logs.usuario_sesion() or (form.get("usuario") or "").strip() or None,
         **cuando,
     )
@@ -15235,6 +15277,7 @@ def _ivr_detalle_dict(prog):
         "audios": audios,
         "excluir_duplicados": bool(prog.excluir_duplicados),
         "alcance_duplicados": prog.alcance_duplicados or "general",
+        "excluir_acuerdos_mes": bool(getattr(prog, "excluir_acuerdos_mes", False)),
         "reintentable": _ivr_reintentable(prog, ahora),
         "motivo_no_iniciar": _ivr_motivo_no_iniciar(prog, ahora) or "",
     }
@@ -15287,6 +15330,7 @@ def ivr_programacion_editar(prog_id):
     if not mapeo.get("Telefono 1"):
         return jsonify({"success": False, "message": "Asigna la columna de Telefono 1."}), 400
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
+    excluir_acuerdos = _ivr_excluir_acuerdos(form, bool(getattr(prog, 'excluir_acuerdos_mes', False)))
     try:
         # Un formulario sin el campo nuevo (página abierta antes del cambio) deja el alcance guardado.
         alcance = (_ivr_alcance_formulario(form, excluir) if "alcance_duplicados" in form
@@ -15340,6 +15384,7 @@ def ivr_programacion_editar(prog_id):
     prog.mapeo = json.dumps(mapeo, ensure_ascii=False)
     prog.excluir_duplicados = excluir
     prog.alcance_duplicados = alcance
+    prog.excluir_acuerdos_mes = excluir_acuerdos
     # Descripción para el correo: la del formulario; si no la trae, sigue la guardada.
     descripcion = (_ivr_descripcion_correo(form) if "descripcion_correo" in form
                    else {k: v for k, v in guardados.items() if k == "_descripcion_correo"})

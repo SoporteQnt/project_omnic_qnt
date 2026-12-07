@@ -188,7 +188,8 @@ def filtro_marcador_alcance(alcance):
     return "AND Tipo IN UNNEST(@tipos_alcance)", {"tipos_alcance": TIPOS_MARCADOR_ALCANCE[modo]}
 
 
-def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados=True, cartera=None):
+def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados=True, cartera=None,
+                          acuerdos_mes=None):
     """
     rows: filas de la consulta (dicts).
     blacklist: set de teléfonos de tutelas (cargar_blacklist_tutelas).
@@ -196,6 +197,8 @@ def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados
     cartera: {Contacto__c: motivo} del filtro de cartera (filtro_cartera.cargar_excluidos): etapas
       judiciales cerradas de Mantenimiento/Jurídico, asesor de confirmación, mora -99 y recaudo del mes.
       Siempre se quitan, antes de mirar el teléfono. None = sin filtro (solo pruebas).
+    acuerdos_mes: set de Contacto__c con acuerdo firmado este mes (filtro_cartera.acuerdos_mes), solo
+      cuando se prende «Excluir con acuerdo este mes»; se quitan después del filtro de cartera.
     Devuelve un dict con los registros a cargar y los conteos.
     """
     if not rows:
@@ -206,15 +209,20 @@ def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados
     telefonos_hoy = ya_cargados.get("telefonos") or set()
 
     a_cargar = []
-    invalidos = lista_negra = duplicados_consulta = ya_cargados_hoy = 0
+    invalidos = lista_negra = duplicados_consulta = ya_cargados_hoy = acuerdo_mes = 0
     vistos = set()
     cartera = cartera or {}
+    acuerdos_mes = acuerdos_mes or set()
     por_motivo = {}
     col_contacto = columna_contacto(rows[0].keys())
     for row in rows:
-        motivo = cartera.get(str(row.get(col_contacto) or "").strip()) if cartera and col_contacto else None
+        cliente = str(row.get(col_contacto) or "").strip() if col_contacto else ""
+        motivo = cartera.get(cliente) if cartera and cliente else None
         if motivo:
             por_motivo[motivo] = por_motivo.get(motivo, 0) + 1
+            continue
+        if cliente and cliente in acuerdos_mes:
+            acuerdo_mes += 1
             continue
         telefono = telefono_estaq(row.get(telefono_col))
         if len(telefono) < 10:
@@ -245,7 +253,8 @@ def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados
         "filtro_cartera": sum(por_motivo.values()),
         "filtro_cartera_motivos": por_motivo,
         "filtro_cartera_aplicado": bool(col_contacto),
-        "validos": len(rows) - invalidos - lista_negra - sum(por_motivo.values()),
+        "acuerdo_mes": acuerdo_mes,
+        "validos": len(rows) - invalidos - lista_negra - sum(por_motivo.values()) - acuerdo_mes,
         "a_enviar": len(a_cargar),
     }
 

@@ -195,6 +195,7 @@
         <div class="ep-barra">
           <button type="button" class="btn btn-outline-secondary btn-sm" id="epProbar"><i class="fas fa-check-circle"></i> Probar consulta</button>
           <label><input type="checkbox" id="epExcluir"> Excluir ya cargados hoy</label>
+          <label title="Quita a quien firmó acuerdo desde el 1.º del mes en que corre (Fecha_Acuerdo_de_Pago__c_1 del intradía)."><input type="checkbox" id="epAcuerdosMes"> Excluir con acuerdo este mes</label>
           <span class="ep-alcance" id="epAlcanceBox">
             <select id="epAlcance" class="form-control form-control-sm" aria-label="Quitar los que ya están hoy en">
               <option value="general">en todas las campañas (general)</option>
@@ -666,6 +667,7 @@
   // Agrega «Excluir ya cargados hoy» y su alcance; false si faltan las IDs (ya avisó).
   function agregarAlcance(fd) {
     fd.append('excluir_duplicados', $('epExcluir').checked ? 'true' : 'false');
+    fd.append('excluir_acuerdos_mes', $('epAcuerdosMes').checked ? 'true' : 'false');
     fd.append('alcance_duplicados', $('epAlcance').value);
     fd.append('campanas_duplicados', $('epCampanasDup').value.trim());
     if ($('epExcluir').checked && $('epAlcance').value === 'campanas' && !/\d/.test($('epCampanasDup').value)) {
@@ -700,7 +702,8 @@
         caja.className = 'ep-prueba ' + (data.a_enviar ? 'ok' : 'err');
         caja.textContent = `${data.a_enviar ? '✅' : '⚠️'} Ahora cargaría ${n(data.a_enviar)} registros de ${n(data.total_consulta)} `
           + `(${n(data.filtro_cartera)} por el filtro de cartera, ${n(data.invalidos)} inválidos, ${n(data.lista_negra)} en lista negra, ${n(data.duplicados_consulta)} repetidos en la consulta`
-          + (data.alcance_texto ? `, ${n(data.ya_cargados_hoy)} ya están en ${data.alcance_texto}` : '') + ').';
+          + (data.alcance_texto ? `, ${n(data.ya_cargados_hoy)} ya están en ${data.alcance_texto}` : '')
+          + (data.excluir_acuerdos_mes ? `, ${n(data.acuerdo_mes)} con acuerdo este mes` : '') + ').';
       }
     } catch (err) {
       caja.className = 'ep-prueba err';
@@ -743,6 +746,7 @@
     $('epQuery').value = p.consulta_sql;
     $('epDescCorreo').value = campos._descripcion_correo || '';
     $('epExcluir').checked = !!p.excluir_duplicados;
+    $('epAcuerdosMes').checked = !!p.excluir_acuerdos_mes;
     const alcance = partesAlcance(p.alcance_duplicados);
     $('epAlcance').value = alcance.modo;
     $('epCampanasDup').value = alcance.ids.split(',').filter(Boolean).join(', ');

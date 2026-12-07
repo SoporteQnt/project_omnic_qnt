@@ -144,7 +144,37 @@ class MarcadorConFiltro(unittest.TestCase):
         filas = [{"Contacto__c": "A", "tel1": "3001111111"}]
         v = filtrar_registros_ivr(filas, set(), None, False)
         self.assertEqual(v["filtro_cartera"], 0)
+        self.assertEqual(v["acuerdo_mes"], 0)
         self.assertEqual(len(v["registros"]), 1)
+
+    def test_excluir_con_acuerdo_este_mes(self):
+        filas = [{"Contacto__c": "A", "tel1": "3001111111"}, {"Contacto__c": " B ", "tel1": "3002222222"},
+                 {"Contacto__c": "C", "tel1": "3003333333"}]
+        v = filtrar_registros_ivr(filas, set(), None, False, cartera={"C": "recaudo_mes"}, acuerdos_mes={"B", "C"})
+        self.assertEqual([r["Contacto__c"] for r in v["registros"]], ["A"])
+        self.assertEqual(v["acuerdo_mes"], 1)       # C cuenta en la cartera, no dos veces
+        self.assertEqual(v["filtro_cartera"], 1)
+        self.assertEqual(v["validos"], 1)
+
+
+class AcuerdosMes(unittest.TestCase):
+    def test_lee_solo_los_clientes_de_la_base_desde_el_1_del_mes(self):
+        bq = _BigQueryFalso([{"cli": "B "}])
+        r = fc.acuerdos_mes(bq, ["A", " B", "", None, "A"], hoy=date(2026, 12, 7))
+        self.assertEqual(r, {"B"})
+        self.assertEqual(bq.parametros["ini"], "2026-12-01")
+        self.assertEqual(sorted(bq.parametros["clientes"]), ["A", "B"])
+        self.assertIn("Fecha_Acuerdo_de_Pago__c_1", fc.SQL_ACUERDOS_MES)
+
+    def test_sin_clientes_no_lee(self):
+        bq = _BigQueryFalso()
+        self.assertEqual(fc.acuerdos_mes(bq, [None, ""], hoy=date(2026, 12, 7)), set())
+        self.assertEqual(bq.lecturas, 0)
+
+    def test_si_falla_cancela_la_carga(self):
+        with self.assertRaises(fc.ErrorFiltroCartera) as e:
+            fc.acuerdos_mes(_BigQueryFalso(falla=True), ["A"], hoy=date(2026, 12, 7))
+        self.assertNotIn("DOCTYPE", str(e.exception))
 
 
 if __name__ == "__main__":

@@ -161,6 +161,7 @@ def _ensure_programacion_ivr_columns():
         "ultima_ejecucion": "ALTER TABLE programaciones_ivr ADD COLUMN ultima_ejecucion DATETIME",
         "ultimo_resultado": "ALTER TABLE programaciones_ivr ADD COLUMN ultimo_resultado VARCHAR(20)",
         "alcance_duplicados": "ALTER TABLE programaciones_ivr ADD COLUMN alcance_duplicados VARCHAR(300) DEFAULT 'general'",
+        "excluir_acuerdos_mes": "ALTER TABLE programaciones_ivr ADD COLUMN excluir_acuerdos_mes BOOLEAN DEFAULT 0",
         **_migraciones_intervalo("programaciones_ivr"),
     }
     for column, ddl in migrations.items():
@@ -919,6 +920,9 @@ class ProgramacionIvr(_ColumnasIntervalo, db.Model):
     # Contra qué campañas de hoy se quitan los ya cargados (ivr_validacion.alcance_duplicados):
     # general / predictivo / ivr / campanas:178669,178670
     alcance_duplicados = db.Column(db.String(300), default='general')
+    # «Excluir con acuerdo este mes» (opcional, jtortiz 07/12/2026): fuera quien tiene
+    # Fecha_Acuerdo_de_Pago__c_1 desde el 1.º del mes en el intradía (filtro_cartera.acuerdos_mes).
+    excluir_acuerdos_mes = db.Column(db.Boolean, default=False)
     fecha_programada = db.Column(db.DateTime, nullable=False)  # naive, hora Colombia (en recurrente, la próxima)
     estado = db.Column(db.String(20), default='pendiente')
     # pendiente / ejecutando / completado / fallido / cancelado / bloqueado_copia /
