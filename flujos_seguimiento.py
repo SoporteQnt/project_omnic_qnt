@@ -111,12 +111,29 @@ def normalizar_pasos(pasos) -> list:
                        "reintentos": _num(p.get("reintentos"), None, 0, 10, f"Paso {i}, reintentos"),
                        "remarcado_min": _num(p.get("remarcado_min"), None, 1, 120, f"Paso {i}, remarcado"),
                        "control_pct": _num(p.get("control_pct"), None, 0, 50, f"Paso {i}, % de control"),
-                       "fuente": _texto(p.get("fuente"), 80), "consulta": consulta})
+                       "fuente": _texto(p.get("fuente"), 80), "consulta": consulta,
+                       "telefono": _num(p.get("telefono"), 1, 1, 3, f"Paso {i}, teléfono")})
         if p.get("por_operacion"):
             salida[-1]["por_operacion"] = normalizar_por_operacion(p["por_operacion"], i)
     for i, paso in enumerate(salida, 1):
         paso["ramas"] = normalizar_ramas(paso["ramas"], i, len(salida))
+        revisar_desconectados(salida, i)
     return salida
+
+
+def revisar_desconectados(pasos: list, i: int) -> None:
+    """Un «Desconectado» ya no contesta en ESE número: solo puede pasar a un paso que marca otro
+    teléfono (2 o 3, que Omnic trae de Omnic_Telefonos_Cliente) o dejar de marcar (rodri 07/12/2026).
+    ValueError con el motivo."""
+    paso = pasos[i - 1]
+    for r in paso["ramas"]:
+        if "Desconectado" not in r["resultados"] or r["destino"] == PARAR:
+            continue
+        dest = pasos[r["destino"] - 1]
+        if dest.get("telefono", 1) == paso.get("telefono", 1):
+            raise ValueError(f"Paso {i}: «Desconectado» va al paso {r['destino']}, que marca el mismo teléfono "
+                             f"({paso.get('telefono', 1)}); ese número ya no contesta. En el paso {r['destino']} "
+                             f"escoge «Teléfono 2» o «Teléfono 3», o manda Desconectado a «dejar de marcar».")
 
 
 def normalizar_por_operacion(lista, paso: int) -> list:
@@ -263,7 +280,7 @@ RECETAS = {
             {"nombre": "IVR mudo al mejor teléfono", "canal": "IVR mudo", "hora": "hora_inicio", "lineas": None,
              "que_hacer": "Hasta la segunda ola. El {control} % de control no se carga.",
              "ramas": ((("contesto",), 3), (("no_contesto", "numero_malo"), 2), (("maquina",), 4))},
-            {"nombre": "IVR mudo al teléfono 2 y 3", "canal": "IVR mudo", "hora": "hora_segunda", "lineas": None,
+            {"nombre": "IVR mudo al teléfono 2 y 3", "canal": "IVR mudo", "hora": "hora_segunda", "lineas": None, "telefono": 2,
              "que_hacer": "Los que no contestaron o tenían el número malo, a sus otros teléfonos.",
              "ramas": ((("contesto",), 3), (("maquina",), 4), (("numero_malo",), PARAR))},
             {"nombre": "Predictivo a los que contestaron", "canal": "Predictivo", "hora": "puente", "destino": True,
@@ -525,7 +542,7 @@ def armar_receta(clave: str, operacion: str, segmento: str, lineas, desde: date,
         pasos.append({
             "nombre": p["nombre"], "canal": p["canal"], "crear": not destino, "campanas": [destino] if destino else [],
             "buscar": "", "codigo": f"{a['codigo']}-{receta['codigo']}-{seg[0]}-{CODIGO_CANAL[p['canal']]}-{i}",
-            "hora": _hora_paso(p["hora"], general), "lineas": p["lineas"] or lineas, "skill": a["skill"],
+            "hora": _hora_paso(p["hora"], general), "telefono": p.get("telefono", 1), "lineas": p["lineas"] or lineas, "skill": a["skill"],
             "reintentos": a["reintentos"], "remarcado_min": a["remarcado_min"],
             "control_pct": general["control_pct"] if i == 1 else None,
             "que_hacer": p["que_hacer"].format(control=general["control_pct"], puente=general["puente_min"]),
@@ -564,7 +581,7 @@ def _armar_todas(receta: dict, seg: tuple, lineas, desde: date, ajustes: dict) -
         pasos.append({
             "nombre": p["nombre"], "canal": p["canal"], "campanas": ids, "codigo": sufijo,
             "crear": not ids, "buscar": sufijo if ids and alguna_crea else "",
-            "hora": _hora_paso(p["hora"], general), "lineas": p["lineas"] or lineas,
+            "hora": _hora_paso(p["hora"], general), "telefono": p.get("telefono", 1), "lineas": p["lineas"] or lineas,
             "control_pct": general["control_pct"] if i == 1 else None,
             "que_hacer": p["que_hacer"].format(control=general["control_pct"], puente=general["puente_min"]),
             "ramas": [{"resultados": [r for c in cajas for r in _CAJA[c]], "destino": d} for cajas, d in p["ramas"]],

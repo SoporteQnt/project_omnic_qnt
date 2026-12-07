@@ -30,9 +30,9 @@
 .ct .fl-kpi small { color: var(--ink-3); margin-left: 4px; }
 /* Diagrama: tarjetas en columnas y flechas en un SVG encima (se dibujan con la posición real). */
 .ct .fl-lienzo { position: relative; overflow-x: auto; padding: 8px 2px 14px; }
-.ct .fl-cols { display: flex; align-items: flex-start; gap: 84px; position: relative; z-index: 1; width: max-content; }
+.ct .fl-cols { display: flex; align-items: flex-start; gap: 72px; position: relative; z-index: 1; width: max-content; }
 .ct .fl-svg { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; overflow: visible; }
-.ct .fl-paso { width: 286px; border: 1px solid var(--line, var(--surface-2)); border-radius: 12px; background: var(--surface, #fff);
+.ct .fl-paso { width: 270px; border: 1px solid var(--line, var(--surface-2)); border-radius: 12px; background: var(--surface, #fff);
   box-shadow: 0 1px 2px rgba(0,0,0,.05); overflow: hidden; }
 .ct .fl-paso .band { height: 5px; background: var(--c, var(--s1)); }
 .ct .fl-paso .cab { padding: 10px 12px 8px; display: flex; gap: 9px; align-items: flex-start; }
@@ -92,6 +92,36 @@
 .ct .rc-fila label { font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
 .ct .rc-desc { font-size: 13px; color: var(--ink-2); margin: 4px 0 8px; }
 .ct .fl-crear { font-size: 12px; color: var(--ink-2); background: var(--primary-50, var(--surface-2)); border-radius: 8px; padding: 6px 8px; }
+/* Paso 0: de dónde salen los datos (rodri 07/12/2026: el primer paso siempre es la base). */
+.ct .fl-paso.fuente0 { --c: #0e6e8c; }
+.ct .f0-bd { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--ink-2); }
+.ct .f0-bd svg { width: 34px; height: 40px; flex: 0 0 auto; }
+.ct .f0-sql { border: 1px solid var(--line, var(--surface-2)); border-radius: 10px; overflow: hidden; background: var(--surface, #fff); }
+.ct .f0-sql .h { display: flex; justify-content: space-between; font-size: 10.5px; font-weight: 700; letter-spacing: .05em;
+  color: var(--ink-3); background: var(--surface-2); padding: 4px 8px; }
+.ct .f0-sql pre { margin: 0; padding: 7px 8px; font-size: 10.5px; line-height: 1.45; max-height: 118px; overflow: hidden;
+  white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono, monospace); }
+.ct .f0-sql pre.todo { max-height: 420px; overflow: auto; }
+.ct .f0-sql .kw { color: #1f6fb5; font-weight: 600; } .ct .f0-sql .st { color: #2e7d32; } .ct .f0-sql .cm { color: var(--ink-3); font-style: italic; }
+.ct .f0-sql .pie { display: flex; gap: 6px; padding: 5px 8px; border-top: 1px solid var(--line, var(--surface-2)); }
+.ct .f0-sql .pie button { font-size: 11px; border: 1px solid var(--line, #d0d5dd); background: var(--surface, #fff); border-radius: 6px; padding: 1px 8px; cursor: pointer; }
+.ct .f0-filtros { display: flex; flex-wrap: wrap; gap: 4px; }
+.ct .f0-filtros span { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, #0e6e8c 10%, transparent); color: #0e6e8c; font-weight: 600; }
+/* Ramas como pastillas por resultado + flecha al paso destino */
+.ct .fl-r2 { border: 1px solid var(--line, var(--surface-2)); border-radius: 10px; padding: 7px 8px; display: grid; gap: 6px; background: var(--surface, #fff); }
+.ct .fl-r2 .top { display: flex; gap: 6px; align-items: flex-start; justify-content: space-between; }
+.ct .pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.ct .pill { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; color: var(--pc); background: color-mix(in srgb, var(--pc) 12%, transparent); }
+.ct .pill.contesto { --pc: #2e7d32; } .ct .pill.no_contesto { --pc: #c26a00; } .ct .pill.maquina { --pc: #6b5bb5; } .ct .pill.numero_malo { --pc: #c62828; } .ct .pill.sigue { --pc: var(--ink-3); }
+.ct .fl-r2 .cnt { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; background: var(--surface-2); border-radius: 999px; padding: 1px 8px; }
+.ct .fl-r2 .va { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--rc, var(--ink-2)); }
+.ct .fl-r2 .va .linea { flex: 0 0 18px; height: 2px; background: currentColor; }
+.ct .fl-r2 .va .bn { width: 18px; height: 18px; border-radius: 50%; background: currentColor; display: inline-flex; align-items: center; justify-content: center; }
+.ct .fl-r2 .va .bn b { color: #fff; font-size: 10.5px; }
+.ct .fl-r2.listo { --rc: var(--good); } .ct .fl-r2.parar { --rc: var(--critical); }
+.ct .fl-r2.queda { border-style: dashed; background: transparent; }
+.ct .fl-r2 .reloj { font-size: 10.5px; color: var(--ink-3); }
+.ct .fl-tel { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin: 4px 0 0 4px; background: var(--surface-2); color: var(--ink-2); }
 /* Formulario */
 .ct .fl-form { display: grid; gap: 12px; }
 .ct .fl-form .fila { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; }
@@ -163,6 +193,28 @@ function textoRama(resultados) {
   const quedan = new Set(resultados), partes = [];
   CAJAS.forEach(([, nom, res]) => { if (res.every(r => quedan.has(r))) { partes.push(nom); res.forEach(r => quedan.delete(r)); } });
   return [...partes, ...[...quedan].map(r => NOMBRE_RES[r] || r)];
+}
+// Pastillas de una rama: una caja completa sale con su nombre; si no, cada resultado con el color de su caja.
+function pillsRama(resultados) {
+  const quedan = new Set(resultados), partes = [];
+  CAJAS.forEach(([k, nom, res]) => { if (res.length > 1 && res.every(r => quedan.has(r))) { partes.push([k, nom]); res.forEach(r => quedan.delete(r)); } });
+  [...quedan].forEach(r => partes.push([CAJA_DE[r] || 'sigue', NOMBRE_RES[r] || r]));
+  return partes.map(([k, t]) => `<span class="pill ${esc(k)}">${esc(t)}</span>`).join('');
+}
+// SQL con colores (solo para mostrar; el texto se copia tal cual).
+function sqlColor(sql) {
+  return esc(sql).replace(/(--[^\n]*)|('[^']*')|\b(WITH|SELECT|FROM|WHERE|AND|OR|NOT|IN|AS|JOIN|LEFT|INNER|ON|GROUP BY|ORDER BY|QUALIFY|ROW_NUMBER|OVER|PARTITION BY|UNION ALL|DISTINCT|CASE|WHEN|THEN|ELSE|END|IS|NULL|EXISTS|LIMIT|BETWEEN|DATE_SUB|CURRENT_DATE|INTERVAL)\b/gi,
+    (m, cm, st, kw) => cm ? `<span class="cm">${cm}</span>` : st ? `<span class="st">${st}</span>` : `<span class="kw">${kw}</span>`);
+}
+// Filtros que se leen en la consulta, como pastillas (solo los que se reconocen).
+function filtrosConsulta(sql) {
+  const t = (sql || '').toLowerCase(), f = [];
+  if (/tutela/.test(t)) f.push('Sin tutela');
+  if (/lista_?negra|blacklist/.test(t)) f.push('Sin lista negra');
+  if (/acuerdo/.test(t)) f.push('Revisa acuerdos');
+  if (/renuente/.test(t)) f.push('Sin renuentes');
+  if (/paz_?y?_?salvo|pys/.test(t)) f.push('Sin paz y salvo');
+  return f.concat(['Filtro de cartera al cargar']);
 }
 const $ = id => document.getElementById(id);
 let flujos = [], hoy = '';
@@ -293,6 +345,26 @@ const ICONO_BD = `<svg viewBox="0 0 26 30" aria-hidden="true"><g stroke="var(--s
   <path d="M1 22v4c0 2 5.4 3.5 12 3.5S25 28 25 26v-4z" fill="var(--primary-700)"/><ellipse cx="13" cy="22" rx="12" ry="3.5" fill="var(--primary-500)"/>
   <path d="M1 14v4c0 2 5.4 3.5 12 3.5S25 20 25 18v-4z" fill="var(--primary-700)"/><ellipse cx="13" cy="14" rx="12" ry="3.5" fill="var(--primary-500)"/>
   <path d="M1 6v4c0 2 5.4 3.5 12 3.5S25 12 25 10V6z" fill="var(--primary-700)"/><ellipse cx="13" cy="6" rx="12" ry="3.5" fill="var(--primary-500)"/></g></svg>`;
+// Tarjeta «De dónde salen los datos» antes del paso 1, cuando el paso 1 trae consulta o fuente.
+function fuente0Html(f) {
+  const p = f.pasos[0];
+  if (!p || (!p.consulta && !p.fuente)) return '';
+  const hora = (p.hora || '').match(/\d{1,2}:\d{2}/)?.[0];
+  const sql = p.consulta ? `<div class="f0-sql"><div class="h"><span>CONSULTA</span><span>SQL · BigQuery</span></div>
+      <pre>${sqlColor(p.consulta)}</pre><div class="pie"><button type="button" data-ver-sql>Ver consulta</button>
+      <button type="button" data-copiar-sql><i class="far fa-copy"></i> Copiar</button></div></div>` : '';
+  return `<div class="fl-paso fuente0" data-paso="f0" data-rama="f0" data-destino="0" style="--rc:#0e6e8c"><div class="band"></div>
+    <div class="cab"><span class="num"><i class="fas fa-database" style="font-size:11px"></i></span><div>
+      <div class="nom">De dónde salen los datos</div><div class="sub">${esc(p.fuente || 'Consulta de BigQuery')}</div></div></div>
+    <div class="cuerpo"><div class="f0-bd">${ICONO_BD}<div><b>BigQuery</b>${hora ? ` · todos los días ${esc(hora)}` : ''}<br>
+      Entran al paso 1: ${esc(p.nombre)}</div></div>${sql}
+      ${p.consulta ? `<div class="f0-filtros">${filtrosConsulta(p.consulta).map(x => `<span>${esc(x)}</span>`).join('')}</div>` : ''}</div></div>`;
+}
+document.addEventListener('click', e => {
+  const v = e.target.closest('[data-ver-sql]'), c = e.target.closest('[data-copiar-sql]');
+  if (v) { const pre = v.closest('.f0-sql').querySelector('pre'); pre.classList.toggle('todo'); v.textContent = pre.classList.contains('todo') ? 'Ver menos' : 'Ver consulta'; }
+  if (c) { const pre = c.closest('.f0-sql').querySelector('pre'); navigator.clipboard?.writeText(pre.textContent).then(() => { c.innerHTML = '<i class="fas fa-check"></i> Copiada'; }); }
+});
 function fuenteHtml(p) {
   const puente = /puente/i.test(p.hora || '');
   if (!p.consulta && !p.fuente && !puente) return '';
@@ -342,10 +414,14 @@ function pasoHtml(f, p, i, m) {
     const parar = r.destino === 'parar', listo = esListo(r);
     const dest = parar ? null : f.pasos[r.destino - 1];
     if (dest?.canal === 'Predictivo') alPredictivo += n;
-    const fin = listo ? '<i class="fas fa-circle-check"></i> Listo' : parar ? '<i class="fas fa-ban"></i> Dejar de marcar' : `→ Paso ${r.destino}: ${esc(dest?.nombre || '')}`;
-    return `<div class="fl-r ${listo ? 'listo' : parar ? 'parar' : ''}" ${parar ? '' : `data-rama="${i}-${k}" data-destino="${r.destino - 1}" style="--rc:${colorPaso(dest)}"`}>
-      <span class="t">${textoRama(r.resultados).map(esc).join(' · ')}</span><span class="n">${x ? nf(n) : ''}</span>
-      <span class="d">${fin}</span></div>`;
+    const fin = listo ? '<span class="bn"><b>✓</b></span> Listo' : parar ? '<span class="bn"><b>×</b></span> Dejar de marcar'
+      : `<span class="linea"></span><span class="bn"><b>${r.destino}</b></span> ${esc(dest?.nombre || '')}`;
+    const tel = !parar && r.resultados.includes('Desconectado') && dest?.telefono > 1 ? ` · teléfono ${dest.telefono}` : '';
+    const reloj = !parar && r.resultados.some(z => CAJA_DE[z] === 'no_contesto' || CAJA_DE[z] === 'maquina')
+      ? '<div class="reloj"><i class="far fa-clock"></i> Pasan cuando la campaña termina sus vueltas</div>' : '';
+    return `<div class="fl-r2 ${listo ? 'listo' : parar ? 'parar' : ''}" ${parar ? '' : `data-rama="${i}-${k}" data-destino="${r.destino - 1}" style="--rc:${colorPaso(dest)}"`}>
+      <div class="top"><div class="pills">${pillsRama(r.resultados)}</div>${x ? `<span class="cnt">${nf(n)}</span>` : ''}</div>
+      <div class="va">${fin}${esc(tel)}</div>${reloj}</div>`;
   }).join('');
   // Lo que no está en ninguna rama se queda en el paso, agrupado en las mismas cajas.
   const quedan = {};
@@ -353,8 +429,9 @@ function pasoHtml(f, p, i, m) {
     const k = CAJA_DE[r.resultado] || SIGUE[0]; quedan[k] = (quedan[k] || 0) + r.registros;
   });
   const nombreCaja = Object.fromEntries([...CAJAS.map(([k, n]) => [k, n]), SIGUE]);
-  const queda = Object.entries(quedan).map(([k, n]) => `<div class="fl-r queda"><span class="t">${esc(nombreCaja[k])}</span>
-      <span class="n">${nf(n)}</span><span class="d">Se quedan en este paso</span></div>`).join('');
+  const queda = Object.entries(quedan).map(([k, n]) => `<div class="fl-r2 queda"><div class="top"><div class="pills">
+      <span class="pill ${esc(k)}">${esc(nombreCaja[k])}</span></div><span class="cnt">${nf(n)}</span></div>
+      <div class="va" style="color:var(--ink-3)">Se quedan en este paso</div></div>`).join('');
   const n = x?.negocio;
   // En el IVR nadie habla con un asesor: contactos y acuerdos salen en 0. Lo que cuenta es cuántos pasaron al predictivo.
   const neg = !x || !x.campanas_vistas.length ? ''
@@ -366,8 +443,8 @@ function pasoHtml(f, p, i, m) {
   return `<div class="fl-paso" data-paso="${i}" style="--c:${colorPaso(p)}"><div class="band"></div>
     <div class="cab"><span class="num">${i + 1}</span><div><div class="nom">${esc(p.nombre)}</div>
       <div class="sub"><b>${esc(p.canal)}</b> · ${camp}</div>
-      ${p.codigo ? `<div class="fl-cod">${esc(p.codigo)}</div>` : ''}${p.hora ? `<span class="fl-hora"><i class="far fa-clock"></i> ${esc(p.hora)}</span>` : ''}</div></div>
-    <div class="cuerpo">${fuenteHtml(p)}${cuerpo}
+      ${p.codigo ? `<div class="fl-cod">${esc(p.codigo)}</div>` : ''}${p.hora ? `<span class="fl-hora"><i class="far fa-clock"></i> ${esc(p.hora)}</span>` : ''}${p.telefono > 1 ? `<span class="fl-tel"><i class="fas fa-phone"></i> Teléfono ${p.telefono}</span>` : ''}</div></div>
+    <div class="cuerpo">${i === 0 && (p.consulta || p.fuente) ? '' : fuenteHtml(p)}${cuerpo}
       ${ramas || queda ? `<div class="fl-ramas"><h4>Resultados → a dónde van</h4>${ramas}${queda}</div>` : ''}
       ${neg}${porOperacionHtml(f, p, i, m)}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
 }
@@ -447,7 +524,7 @@ function pintarFlujoSinCuidar(f) {
         <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" title="Borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
     ${kpis}
     ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
-    <div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">${f.pasos.map((p, i) => pasoHtml(f, p, i, m)).join('')}</div></div>
+    <div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">${fuente0Html(f)}${f.pasos.map((p, i) => pasoHtml(f, p, i, m)).join('')}</div></div>
     ${f.notas ? `<p class="fl-aviso">${esc(f.notas)}</p>` : ''}`;
   caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
   if (ADMIN) {
@@ -529,7 +606,8 @@ function pasoForm(p = {}) {
     <div class="fl-crear modo-crear"><i class="fas fa-wand-magic-sparkles"></i> ${esc(textoDefecto)}. Solo ${esc(CANALES_CREAR.join(' e '))} (no llevan audio). Se crea al activar el flujo.</div>
     <div class="fila">
       <label>Hora<input class="form-control form-control-sm" name="hora" maxlength="30" value="${esc(p.hora || '')}" placeholder="08:00 o Puente cada 3 min"></label>
-      <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" name="lineas" value="${esc(String(p.lineas ?? ''))}" placeholder="${DEFECTO.lineas}"></label></div>
+      <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" name="lineas" value="${esc(String(p.lineas ?? ''))}" placeholder="${DEFECTO.lineas}"></label>
+      <label>Teléfono que marca<select class="form-control form-control-sm" name="telefono">${[1, 2, 3].map(t => `<option value="${t}" ${(p.telefono || 1) === t ? 'selected' : ''}>${t === 1 ? 'Teléfono 1 (el mejor)' : 'Teléfono ' + t}</option>`).join('')}</select></label></div>
     ${nOps ? `<div class="fl-crear"><i class="fas fa-layer-group"></i> ${nOps} campañas, una por operación (${esc(p.por_operacion.map(o => o.clave).join(', '))}), con la skill y las líneas de Ajustes.</div>` : ''}
     <details class="avanzado"><summary><i class="fas fa-sliders"></i> Avanzado: código, resultados → a dónde van, consulta y nota</summary>
       <div class="fila"><label>Código de la campaña<input class="form-control form-control-sm" name="codigo" maxlength="40" value="${esc(p.codigo || '')}" placeholder="JUR-PERD-REC-MUDO-1"></label></div>
@@ -631,7 +709,7 @@ function formulario(f = null, titulo = '') {
         let extra = {};
         try { extra = JSON.parse(t.dataset.extra || '{}'); } catch (e) { extra = {}; }
         return { ...extra, nombre: v('nombre'), canal: v('canal'), que_hacer: v('que_hacer'), crear,
-          codigo: v('codigo'), hora: v('hora'), lineas: v('lineas'), fuente: v('fuente'), consulta: v('consulta'),
+          codigo: v('codigo'), hora: v('hora'), lineas: v('lineas'), telefono: v('telefono'), fuente: v('fuente'), consulta: v('consulta'),
           campanas: crear ? '' : v('campanas'), buscar: crear ? '' : v('buscar'),
           ramas: [...t.querySelectorAll('.rama-f')].map(rf => ({
             resultados: [...rf.querySelectorAll('.chips .on')].map(b => b.dataset.res),

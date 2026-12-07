@@ -185,6 +185,28 @@ class Flujos(unittest.TestCase):
             fs.normalizar_pasos([{"nombre": "x", "canal": "IVR mudo", "crear": True, "consulta": "x" * (fs.MAX_CONSULTA + 1)}])
 
 
+class Desconectados(unittest.TestCase):
+    """Desconectado solo pasa a un paso que marca otro teléfono (rodri 07/12/2026)."""
+    def pasos(self, tel2, destino=2):
+        return [{"nombre": "P1", "canal": "Predictivo", "campanas": ["1"],
+                 "ramas": [{"resultados": ["Desconectado"], "destino": destino}]},
+                {"nombre": "P2", "canal": "IVR mudo", "crear": True, "telefono": tel2}]
+
+    def test_mismo_telefono_no(self):
+        with self.assertRaisesRegex(ValueError, "mismo teléfono"):
+            fs.normalizar_pasos(self.pasos(1))
+
+    def test_telefono_2_si(self):
+        self.assertEqual(fs.normalizar_pasos(self.pasos(2))[1]["telefono"], 2)
+
+    def test_dejar_de_marcar_si(self):
+        self.assertEqual(fs.normalizar_pasos(self.pasos(1, "parar"))[0]["ramas"][0]["destino"], "parar")
+
+    def test_telefono_fuera_de_rango(self):
+        with self.assertRaises(ValueError):
+            fs.normalizar_pasos(self.pasos(4))
+
+
 class Recetas(unittest.TestCase):
     HOY = date(2026, 12, 5)
 
