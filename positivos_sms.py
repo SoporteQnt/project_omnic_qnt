@@ -208,6 +208,23 @@ WHERE (clics > 0 OR n_inbound > 0 OR n_whatsapp > 0 OR pago) {_FILTRO_OP}
 ORDER BY ts_sms DESC, cli"""
 
 
+# inbound_qnt es una vista que lee MySQL en vivo (EXTERNAL_QUERY): si su conexión falla (07/12/2026: MySQL
+# rechazó la clave de root) cae toda consulta que la use. Con esta tabla vacía de las mismas columnas la
+# consulta corre igual, solo sin el positivo «llamó a la línea» (Ciclo la usa para no caerse entero).
+_INBOUND_VACIO = ("(SELECT " + ", ".join(f"CAST(NULL AS STRING) AS {c}" for c in (
+    "id_llamada", "contacto_c", "fecha_llamada", "hora_llamada", "skill", "opcion")) + " FROM UNNEST([1]) WHERE FALSE)")
+
+
+def sin_inbound(sql: str) -> str:
+    """La misma consulta sin leer la vista inbound_qnt (n_inbound queda en 0)."""
+    return sql.replace(f"`{TABLA_INBOUND}`", _INBOUND_VACIO)
+
+
+def falla_inbound(error) -> bool:
+    """¿El error de BigQuery es de la vista inbound_qnt (su conexión a MySQL)?"""
+    return TABLA_INBOUND.split(".", 1)[1] in str(error)
+
+
 def _sql_campanas(intradia):
     """Entregados, clientes y clientes con cada señal por grupo × campaña (para la tabla de performance),
     más un renglón de total (grupo y campaña NULL) con los clientes sin repetir."""

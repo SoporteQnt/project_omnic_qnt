@@ -26,7 +26,7 @@ fecha de pago (Fecha_Cuota_1__c / Fecha_Siguiente_Pago__c / Dia_Pago_Cuota_Mensu
 reales de Registro_Pago__c. Recaudo_Mes_Actual del intradía viene NULL en el 99,97 % y solo ve 146 de
 los 572 que pagaron en noviembre: el pago del mes sale de Registro_Pago__c (el intradía es respaldo).
 
-Fuera de todo: operadores prohibidos, PAZ_SALVO, Altura_mora -99, acuerdo PAGADO PTE PYS, pago este
+Fuera de todo: fallecidos (filtro_cartera.TABLA_FALLECIDOS), operadores prohibidos, PAZ_SALVO, Altura_mora -99, acuerdo PAGADO PTE PYS, pago este
 mes (Registro_Pago__c o Recaudo_Mes_Actual), grupo OTROS, sin teléfono que se pueda marcar. Un acuerdo
 abierto con la próxima fecha a más de VENTANA_RECAUDO días = al día: no se llama.
 
@@ -55,6 +55,7 @@ from google.cloud import bigquery
 
 import ciclo as ci
 import contacto as ct
+from filtro_cartera import sql_no_fallecido
 import positivos_sms as ps
 import telefonos_estado as te
 
@@ -224,7 +225,7 @@ c AS (
   LEFT JOIN tac ON tac.cli = i.Contacto__c
   LEFT JOIN tcli ON tcli.cli = i.Contacto__c
   WHERE {ct.sql_permitido('i.Operado_Por__c')} AND UPPER(IFNULL(i.Operado_Por__c, '')) != 'PAZ_SALVO'
-    AND IFNULL(i.Altura_mora, 0) != -99
+    AND IFNULL(i.Altura_mora, 0) != -99 AND {sql_no_fallecido('i.Contacto__c')}
 ),
 e AS (
   SELECT *,

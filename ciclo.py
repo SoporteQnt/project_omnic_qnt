@@ -10,7 +10,7 @@ Cada cliente del intradía de hoy cae en UNA etapa del flujo (jcdelgadillo 26/10
   - sin_contacto: LOCALIZADO sin contacto efectivo este mes (subgrupo de Contacto).
   - perdidos:     PERDIDO (último contacto hace más de 6 meses; subgrupo de Contacto).
   - localizacion: NO_LOCALIZADO (nunca contactado).
-Fuera de todo: operadores prohibidos, PAZ_SALVO, Altura_mora -99, acuerdo PAGADO PTE PYS y,
+Fuera de todo: fallecidos (filtro_cartera.TABLA_FALLECIDOS), operadores prohibidos, PAZ_SALVO, Altura_mora -99, acuerdo PAGADO PTE PYS y,
 salvo en Recaudo, los que ya pagaron o firmaron acuerdo este mes.
 
 Grupos: DIGITAL, RBK, MANTENIMIENTO, JURIDICO y RECAUDO como grupo; los externos (SATELITES
@@ -53,13 +53,16 @@ Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 import hashlib
 import io
 import json
+import logging
 import re
+import time as reloj   # «time» ya es datetime.time en este módulo
 from datetime import date, time, timedelta
 
 import pandas as pd
 from google.cloud import bigquery
 
 import contacto as ct
+from filtro_cartera import sql_no_fallecido
 import dashboard_marcador as dm
 import horario_contacto as hc
 import informe_marcador as im
@@ -405,7 +408,7 @@ c AS (
   LEFT JOIN gh ON gh.cli = i.Contacto__c
   LEFT JOIN tcli ON tcli.cli = i.Contacto__c
   WHERE {ct.sql_permitido('i.Operado_Por__c')} AND UPPER(IFNULL(i.Operado_Por__c, '')) != 'PAZ_SALVO'
-    AND IFNULL(i.Altura_mora, 0) != -99
+    AND IFNULL(i.Altura_mora, 0) != -99 AND {sql_no_fallecido('i.Contacto__c')}
 ),
 e AS (
   SELECT *,
@@ -452,6 +455,31 @@ base AS (
 )"""
 
 
+# Si la vista inbound_qnt falla (lee MySQL en vivo; 07/12/2026 MySQL rechazó la clave de root) Ciclo sigue
+# sin el positivo «llamó a la línea» de los SMS en vez de caerse entero, y la vuelve a probar a los 10 min.
+_INBOUND_CAIDO = {"hasta": 0.0}
+AVISO_SIN_INBOUND = ("La vista de llamadas inbound (QNT_Comercial.inbound_qnt) no responde: el Ciclo se armó sin el "
+                     "positivo «llamó a la línea después de un SMS». Lo demás está completo.")
+
+
+def inbound_caido() -> bool:
+    return reloj.time() < _INBOUND_CAIDO["hasta"]
+
+
+def _correr(client, sql: str, params: list):
+    """Resultado de una consulta armada con _sql_base. Si falla la vista inbound_qnt la repite sin ella."""
+    if not inbound_caido():
+        try:
+            return client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result()
+        except Exception as e:
+            if not ps.falla_inbound(e):
+                raise
+            _INBOUND_CAIDO["hasta"] = reloj.time() + 600
+            logging.getLogger(__name__).warning("Ciclo: la vista inbound_qnt falla, sigo sin el positivo "
+                                                "inbound de SMS: %s", str(e)[:300])
+    return client.query(ps.sin_inbound(sql), job_config=bigquery.QueryJobConfig(query_parameters=params)).result()
+
+
 def _params(hoy: date) -> list:
     ini = hoy.replace(day=1)
     return [bigquery.ScalarQueryParameter("ini", "DATE", ini), bigquery.ScalarQueryParameter("hoy", "DATE", hoy),
@@ -481,8 +509,7 @@ SELECT archivo, grupo, etapa, calentar, (pos_hoy AND NOT contacto_hoy) AS pos_ma
   COUNT(cel) AS n_cel, {tels}
 FROM base b LEFT JOIN abiertos a ON a.cli = b.cli GROUP BY 1, 2, 3, 4, 5"""
     params = _params(hoy) + [bigquery.ScalarQueryParameter("envio", "DATE", fecha_envio(hoy))]
-    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
-    return [dict(f) for f in job.result()]
+    return [dict(f) for f in _correr(client, sql, params)]
 
 
 def salen_hoy(client, hoy: date) -> set:
@@ -1366,8 +1393,7 @@ GROUP BY 1, 2"""
     params = _params(hoy) + params + [bigquery.ScalarQueryParameter("envio", "DATE", fecha_envio(hoy))]
     if lista:
         params.append(bigquery.ArrayQueryParameter("listas", "STRING", [lista]))
-    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
-    return [dict(f) for f in job.result()]
+    return [dict(f) for f in _correr(client, sql, params)]
 
 
 def _cond_sql(cond, b: str = "b", ents: str = "p.ents") -> str:
@@ -1412,8 +1438,7 @@ GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"""
     params = _params(hoy) + [bigquery.ScalarQueryParameter("envio", "DATE", fecha_envio(hoy)),
                              bigquery.ScalarQueryParameter("archivo", "STRING", archivo),
                              bigquery.ScalarQueryParameter("etapa", "STRING", etapa)]
-    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
-    return [dict(f) for f in job.result()]
+    return [dict(f) for f in _correr(client, sql, params)]
 
 
 def dia_habil(d: date) -> bool:
@@ -1768,7 +1793,7 @@ QUALIFY rk <= p.limite"""
             params.append(bigquery.ArrayQueryParameter("listas", "STRING", listas))
         if puntajes:
             params.append(bigquery.ArrayQueryParameter("etapas_modelo", "STRING", list(ETAPAS_MODELO)))
-        df = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result().to_dataframe()
+        df = _correr(client, sql, params).to_dataframe()
     extra = []
     for orden, p in enumerate(props):
         if "nc_manana" in p["etapas"]:

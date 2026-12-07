@@ -66,14 +66,19 @@
       return `<div class="tipc-vacio">${multi ? 'Ninguna de estas campañas pasó' : 'La campaña no pasó'} llamadas a asesor con cliente ${periodo(d)}${sinCli}.</div>`;
     }
     const conLlamadas = a.llamadas !== a.clientes;   // un cliente con dos llamadas: se ve también la columna
+    // Campanas_Marcador llena Tiempo_Hablado con retraso (02/12/2026: las llamadas de la última
+    // ~1 h llegan sin él) y en algunas colas nunca (9065 C Y C): sin ninguna con tiempo no es «0 s».
     const sinTiempo = a.llamadas - a.con_tiempo;
+    const pieTiempo = !a.con_tiempo
+      ? `el marcador aún no trae el tiempo de ${a.llamadas === 1 ? 'la llamada' : `las ${nf(a.llamadas)} llamadas`} (suele llegar en menos de 1 h; en algunas colas no llega)`
+      : `promedio ${duracion(a.promedio_seg)} en ${nf(a.con_tiempo)} llamadas${sinTiempo ? ` · ${nf(sinTiempo)} aún sin tiempo en el marcador` : ''}`;
     let html = `<div class="tipc-tarjetas">
       ${multi ? tarjeta('Campañas', nf(a.campanas) + ' <small>con asesor</small>', `de ${nf(d.campanas_marcaron)} que marcaron ${periodo(d)}`) : ''}
       ${tarjeta('Pasaron a asesor', nf(conLlamadas ? a.llamadas : a.clientes) + (conLlamadas ? ' <small>llamadas</small>' : ' <small>clientes</small>'),
                 conLlamadas ? `${nf(a.clientes)} clientes` : 'una llamada cada uno')}
       ${tarjeta('Tipificadas', nf(a.tipificadas), `${pct(a.llamadas ? 100 * a.tipificadas / a.llamadas : null)} con gestión después de la llamada`)}
       ${tarjeta('Sin tipificar', nf(a.sin_tipificar), `${pct(a.pct_sin_tipificar)} sin gestión del cliente después de la llamada ese día`, a.sin_tipificar ? 'alerta' : '')}
-      ${tarjeta('Tiempo hablado', duracion(a.segundos), `promedio ${duracion(a.promedio_seg)} por llamada${sinTiempo ? ` · ${nf(sinTiempo)} sin dato` : ''}`)}
+      ${tarjeta('Tiempo hablado', a.con_tiempo ? duracion(a.segundos) : 'Sin dato', pieTiempo)}
     </div>`;
     const max = Math.max(...d.tipificaciones.map(f => f.pct || 0));
     html += `<div class="tbl-wrap"><table><thead><tr><th>Tipificación</th><th>Estado del contacto</th>
@@ -90,7 +95,7 @@
         <button type="button" data-x="consulta" data-i="${i}" title="La consulta de BigQuery con estos clientes: para copiarla o cargarlos en un Predictivo"><i class="fas fa-code"></i> Consulta</button>
       </span></td></tr>`).join('');
     html += `</tbody><tfoot><tr><td>Total</td><td></td>${conLlamadas ? `<td class="n num">${nf(a.llamadas)}</td>` : ''}
-      <td class="n num">${nf(a.clientes)}</td>${multi ? `<td class="n num">${nf(a.campanas)}</td>` : ''}<td class="n num">100 %</td><td class="n num">${duracion(a.segundos)}</td>
+      <td class="n num">${nf(a.clientes)}</td>${multi ? `<td class="n num">${nf(a.campanas)}</td>` : ''}<td class="n num">100 %</td><td class="n num">${a.con_tiempo ? duracion(a.segundos) : '–'}</td>
       <td class="n num">${duracion(a.promedio_seg)}</td><td></td></tr></tfoot></table></div>
       <div class="tipc-consulta" hidden></div>`;
     if (a.sin_cliente) html += `<p class="tipc-ayuda">Además, ${nf(a.sin_cliente)} llamadas a asesor sin cliente en Info 1 (no se pueden tipificar).</p>`;
@@ -231,7 +236,9 @@
         (titular &gt; tercero &gt; no contactado); a igual contacto, la última (si guardó NO CONTESTA y un minuto después LOCALIZADO SIN
         ACUERDO, cuenta LOCALIZADO SIN ACUERDO). Si no hay ninguna ahí, la primera hasta su siguiente llamada con asesor ese día o el
         fin del día. No es la última gestión de la vida del cliente: esa puede ser de otro día. <b>Sin tipificar</b>: el cliente no tiene gestión en esa ventana.
-        <b>Tiempo hablado</b>: de Campanas_Marcador; algunas llamadas no lo traen (se dice cuántas) y el promedio es solo de las que sí.</p>
+        <b>Tiempo hablado</b>: de Campanas_Marcador, que lo llena después de la llamada (las de la última hora suelen salir sin él:
+        vuelva a abrir la ventana en unos minutos) y en algunas colas no lo trae nunca (p. ej. 9065, C Y C); se dice cuántas
+        llamadas no lo traen y el promedio es solo de las que sí.</p>
         <p><b>Resultados del marcador</b>: filas de Campanas_Marcador de la campaña sin las repetidas (la tabla repite algunas filas
         enteras). «Sin marcar todavía» son registros que el marcador aún no llamó. Las llamadas llegan a BigQuery con ~30 min de
         retraso y la gestión casi en vivo; lo leído se guarda 5 minutos (1 hora para días cerrados).</p>

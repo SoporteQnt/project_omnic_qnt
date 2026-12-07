@@ -10545,19 +10545,153 @@ def recaudo_ritmo_meta():
 # ── Performance › Flujos ────────────────────────────────────────────────────
 # Seguimiento de flujos (p. ej. RBK · Perdidos): pasos en orden con sus campañas del marcador,
 # medidos en la página con /api/ivr/dashboard y /api/ivr/resultados (flujos_seguimiento.py).
-# Crear, editar y borrar = POST/DELETE, solo Admin.
+# Activar (fase 2, bcrodriguez 04/12/2026): cada rama hacia otro paso es un Puente en vivo
+# (puente_ivr_web, el mismo motor de Marcador › Puente en vivo): los que contestaron cada 2 min, los no
+# contestados cuando la campaña del paso termina, y la tipificación del asesor como consulta generadora
+# de BigQuery cada 30 min (_flujo_sql_asesor); pausar pausa sus puentes, editar un flujo activo los
+# actualiza y borrar el flujo los borra.
+# Crear, editar, activar y borrar = POST/DELETE, solo Admin.
+
+def _flujo_puente(f, pid):
+    """El PuenteIvr de una rama del flujo, o None si ya no existe o ese id quedó en otro puente."""
+    import flujos_seguimiento as _fs
+    from database import PuenteIvr
+    p = db.session.get(PuenteIvr, pid) if pid else None
+    return p if p is not None and (p.nombre or "").startswith(_fs.prefijo_puente(f.id)) else None
+
+
+def _flujo_sql_asesor(d):
+    """
+    Consulta de una rama de tipificación del asesor (tipificacion_marcador.sql_clientes): los clientes de
+    las campañas del paso cuya última tipificación de HOY es una de la rama, con tel1 = el número que
+    contestó, sin tutela ni lista negra; con previos_ids, solo los que llegaron por los pasos anteriores
+    del flujo. La fecha va como CURRENT_DATE: el puente corre la misma consulta todos los días.
+    """
+    import tipificacion_marcador as _tm
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    alcance = _tm.Alcance(campanas=d["origen_ids"], buscar="" if d["origen_ids"] else d["origen_nombre"])
+    sql = _tm.sql_clientes(alcance, hoy, hoy, resultados=tuple(d["tipificaciones"]),
+                           clientes_de=tuple(d.get("previos_ids") or ()))
+    literal = f"DATE '{hoy.isoformat()}'"
+    if literal not in sql:
+        raise ValueError("no se pudo armar la consulta de la tipificación (no trae la fecha de hoy)")
+    return (sql.replace(literal, "CURRENT_DATE('America/Bogota')")
+               .replace(f"({hoy:%d/%m/%Y})", "(el día de cada corrida)"))
+
+
+def _flujo_revisar(flujo_id, nombre, pasos):
+    """(puentes, avisos) de las ramas; ValueError si uno no pasa las validaciones del puente. Los de
+    tipificación quedan con su consulta en d["consulta_sql"]."""
+    import flujos_seguimiento as _fs
+    import puente_ivr as _pi
+    puentes, avisos = _fs.puentes_del_flujo(flujo_id, nombre, pasos)
+    for d in puentes:
+        if d["fuente"] == _pi.FUENTE_CONSULTA:
+            if d["campana_destino"] in d["origen_ids"]:
+                raise ValueError(f"{d['nombre']}: la campaña destino es la misma del paso de origen.")
+            try:
+                d["consulta_sql"] = _flujo_sql_asesor(d)
+            except ValueError as e:
+                raise ValueError(f"{d['nombre']}: {e}.")
+        faltan = _pi.validar_puente(_fs.datos_puente(d, d.get("consulta_sql", "")))
+        if faltan:
+            raise ValueError(f"{d['nombre']}: falta " + "; ".join(faltan) + ".")
+    return puentes, avisos
+
+
+def _flujo_sincronizar(f):
+    """
+    Deja activo el Puente en vivo de cada rama (lo crea o lo actualiza con lo que dice el flujo); las
+    ramas que ya no están quedan en pausa (su puente se conserva: si vuelven, no reenvía a los ya
+    enviados hoy). → avisos. ValueError, sin tocar nada, si una rama no pasa las validaciones.
+    """
+    import flujos_seguimiento as _fs
+    import puente_ivr_web as _piw
+    from database import PuenteIvr
+    puentes, avisos = _flujo_revisar(f.id, f.nombre, json.loads(f.pasos or "[]"))
+    mapa, arrancar = f.mapa_puentes(), []
+    for d in puentes:
+        datos = _fs.datos_puente(d, d.get("consulta_sql", ""))
+        p = _flujo_puente(f, mapa.get(d["clave"]))
+        if p is None:
+            p = PuenteIvr(usuario=registro_logs.usuario_sesion(), max_por_vuelta=datos["max_por_vuelta"], activo=False)
+            db.session.add(p)
+        if not p.activo:
+            arrancar.append(p)
+        p.nombre, p.fuente, p.consulta_sql = datos["nombre"], datos["fuente"], datos["consulta_sql"] or None
+        p.origen_ids, p.origen_nombre = datos["origen_ids"] or None, datos["origen_nombre"] or None
+        p.campana_destino, p.rutas = datos["campana_destino"], "[]"
+        p.resultados = json.dumps(datos["resultados"], ensure_ascii=False)
+        p.cada_minutos, p.hora_inicio, p.hora_fin = datos["cada_minutos"], None, None
+        p.activo = True
+        db.session.flush()
+        mapa[d["clave"]] = p.id
+    vigentes = {d["clave"] for d in puentes}
+    for clave, pid in mapa.items():
+        p = _flujo_puente(f, pid)
+        if p is not None and clave not in vigentes:
+            p.activo = False
+    f.puentes = json.dumps({k: v for k, v in mapa.items() if _flujo_puente(f, v) is not None})
+    f.activo = True
+    db.session.commit()
+    for pid in f.mapa_puentes().values():
+        p = _flujo_puente(f, pid)
+        if p is not None:
+            _piw.agendar(p)
+    for p in arrancar:   # primera vuelta enseguida, como «Activar» en Puente en vivo
+        scheduler.add_job(_piw.correr_vuelta, trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ)), args=[p.id],
+                          id=f"{_piw._job_id(p.id)}_ya", replace_existing=True)
+    return avisos
+
+
+def _flujo_pausar(f):
+    """Pausa los puentes del flujo (se conservan, con sus enviados de hoy). Siempre funciona."""
+    import puente_ivr_web as _piw
+    pausados = []
+    for pid in f.mapa_puentes().values():
+        p = _flujo_puente(f, pid)
+        if p is not None:
+            p.activo = False
+            pausados.append(p)
+    f.activo = False
+    db.session.commit()
+    for p in pausados:
+        _piw.agendar(p)
+
+
+def _flujos_pausar_terminados():
+    """Cada mañana: un flujo activo cuya fecha final ya pasó deja de pasar clientes."""
+    from database import FlujoSeguimiento
+    with app.app_context():
+        hoy = datetime.now(COLOMBIA_TZ).date()
+        for f in FlujoSeguimiento.query.filter(FlujoSeguimiento.activo.is_(True), FlujoSeguimiento.hasta.isnot(None),
+                                               FlujoSeguimiento.hasta < hoy).all():
+            _flujo_pausar(f)
+            log_activity(f"🔀 Flujo «{f.nombre}» terminó el {f.hasta:%d/%m/%Y}: sus puentes quedaron en pausa.")
+
+
+scheduler.add_job(_flujos_pausar_terminados, CronTrigger(hour=6, minute=30, timezone=COLOMBIA_TZ),
+                  id="flujos_terminados", replace_existing=True, misfire_grace_time=3600)
+scheduler.add_job(_flujos_pausar_terminados, DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(seconds=45)),
+                  id="flujos_terminados_arranque", replace_existing=True)
+
 
 @app.route("/flujos")
 def flujos_pagina():
     import flujos_seguimiento as _fs
     return render_template("contacto/flujos.html", canales=_fs.CANALES, operaciones=_fs.OPERACIONES,
                            canales_crear=_fs.CANALES_CREAR, defecto_crear=_fs.DEFECTO_CREAR,
-                           resultados=_fs.RESULTADOS)
+                           resultados=_fs.RESULTADOS, resultados_vivo=_fs.RESULTADOS_VIVO,
+                           resultados_al_terminar=_fs.RESULTADOS_AL_TERMINAR,
+                           tipificaciones=_fs.TIPIFICACIONES, canales_asesor=_fs.CANALES_ASESOR,
+                           cada_puente=_fs.CADA_MINUTOS_PUENTE, cada_asesor=_fs.CADA_MINUTOS_CONSULTA_FLUJO)
 
 
 @app.route("/api/flujos")
 def flujos_lista():
+    """Los flujos con el estado de sus puentes (app.db, sin BigQuery: la página lo relee cada minuto)."""
     import flujos_seguimiento as _fs
+    import puente_ivr_web as _piw
     from database import FlujoSeguimiento
     hoy = datetime.now(COLOMBIA_TZ).date()
     salida = []
@@ -10569,6 +10703,15 @@ def flujos_lista():
         except ValueError as e:
             d["medir_desde"] = d["medir_hasta"] = ""
             d["aviso"] = str(e)
+        d["puentes"] = []
+        for clave, pid in sorted(f.mapa_puentes().items()):
+            p = _flujo_puente(f, pid)
+            if p is not None:
+                d["puentes"].append({**_piw._a_dict(p), "clave": clave})
+        try:
+            _, d["avisos"] = _fs.puentes_del_flujo(f.id, f.nombre, d["pasos"])
+        except (KeyError, TypeError, ValueError):
+            d["avisos"] = []
         salida.append(d)
     return jsonify({"flujos": salida, "hoy": hoy.isoformat()})
 
@@ -10586,6 +10729,11 @@ def flujos_guardar(flujo_id=None):
     f = FlujoSeguimiento.query.get(flujo_id) if flujo_id else FlujoSeguimiento()
     if f is None:
         return jsonify({"error": "Ese flujo ya no existe."}), 404
+    if f.activo:   # sus puentes van a cambiar: primero que pasen las mismas validaciones del puente
+        try:
+            _flujo_revisar(f.id, campos["nombre"], campos["pasos"])
+        except ValueError as e:
+            return jsonify({"error": f"El flujo está activo y sus puentes no se pueden actualizar: {e}"}), 400
     f.nombre, f.operacion, f.objetivo = campos["nombre"], campos["operacion"], campos["objetivo"]
     f.desde, f.hasta, f.notas = campos["desde"], campos["hasta"], campos["notas"]
     f.pasos = json.dumps(campos["pasos"], ensure_ascii=False)
@@ -10594,14 +10742,60 @@ def flujos_guardar(flujo_id=None):
     if not flujo_id:
         db.session.add(f)
     db.session.commit()
-    return jsonify({"ok": True, "flujo": f.to_dict()})
+    avisos = _flujo_sincronizar(f) if f.activo else []
+    return jsonify({"ok": True, "flujo": f.to_dict(), "avisos": avisos})
+
+
+@app.route("/api/flujos/<int:flujo_id>/activar", methods=["POST"])
+def flujos_activar(flujo_id):
+    """{activo: true} = sus ramas pasan los positivos con Puentes en vivo; false = en pausa."""
+    import flujos_seguimiento as _fs
+    from database import FlujoSeguimiento
+    f = FlujoSeguimiento.query.get(flujo_id)
+    if f is None:
+        return jsonify({"error": "Ese flujo ya no existe."}), 404
+    if not (request.get_json(silent=True) or {}).get("activo"):
+        _flujo_pausar(f)
+        return jsonify({"ok": True, "message": f"Flujo «{f.nombre}» en pausa: sus puentes dejaron de pasar clientes.",
+                        "flujo": f.to_dict()})
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    if f.hasta and f.hasta < hoy:
+        return jsonify({"error": f"El flujo terminó el {f.hasta:%d/%m/%Y}: cambia la fecha final (Editar) para activarlo."}), 400
+    if f.desde > hoy:
+        return jsonify({"error": f"El flujo empieza el {f.desde:%d/%m/%Y}: actívalo ese día."}), 400
+    try:
+        puentes, avisos = _flujo_revisar(f.id, f.nombre, json.loads(f.pasos or "[]"))
+        if not puentes:
+            motivo = " ".join(avisos) or ("No tiene ramas: en Editar, toca en el paso los resultados de los que "
+                                          "contestaron (p. ej. «Escuchó el audio») y escoge el paso al que pasan.")
+            return jsonify({"error": "Ninguna rama de este flujo puede pasar clientes sola todavía. " + motivo}), 400
+        avisos = _flujo_sincronizar(f)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    asesor = sum(1 for d in puentes if d["fuente"] == "consulta")
+    vivo = len(puentes) - asesor
+    partes = ([f"{vivo} puente(s) en vivo cada {_fs.CADA_MINUTOS_PUENTE} min"] if vivo else []) + (
+        [f"{asesor} por tipificación del asesor cada {_fs.CADA_MINUTOS_CONSULTA_FLUJO} min (BigQuery)"] if asesor else [])
+    log_activity(f"🔀 Flujo «{f.nombre}» activado: {' y '.join(partes)}.")
+    return jsonify({"ok": True, "avisos": avisos, "flujo": f.to_dict(),
+                    "message": f"Flujo «{f.nombre}» activo: {' y '.join(partes)}, en el horario de contacto; "
+                               f"la primera vuelta corre ya."})
 
 
 @app.route("/api/flujos/<int:flujo_id>", methods=["DELETE"])
 def flujos_borrar(flujo_id):
-    from database import FlujoSeguimiento
+    """Borra el seguimiento y sus puentes (con sus enviados, como Eliminar en Puente en vivo)."""
+    import puente_ivr_web as _piw
+    from database import FlujoSeguimiento, PuenteIvrEnviado
     f = FlujoSeguimiento.query.get(flujo_id)
     if f:
+        for pid in f.mapa_puentes().values():
+            p = _flujo_puente(f, pid)
+            if p is not None:
+                p.activo = False
+                _piw.agendar(p)
+                PuenteIvrEnviado.query.filter_by(puente_id=p.id).delete()
+                db.session.delete(p)
         db.session.delete(f)
         db.session.commit()
     return jsonify({"ok": True})
@@ -10990,6 +11184,7 @@ def ciclo_datos():
         logger.exception("Ciclo de clientes: error leyendo las cargas")
         cargas = {}
     return jsonify({
+        "aviso": _ci.AVISO_SIN_INBOUND if _ci.inbound_caido() else "",
         "cargas": cargas,
         "alertas": alertas, "dias_venta": {a: round(d, 1) for a, (_, d) in _ci.dias_venta(filas, _ciclo_ajustes()).items()},
         "envio": envio.isoformat(), "hoy": ahora.date().isoformat(), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
@@ -13376,7 +13571,15 @@ def _ivr_campana_en_estaq(cliente, campana_id, dia):
     """
     Fila del listado de EstaQ de ese día (AAAA-MM-DD, todos los estados) de la campaña, None si
     no aparece, o False si no se pudo leer el listado (entonces se sube como antes).
+    Con la API configurada se lee de Campanna_Listado (JSON, ~1 s: mismo estado y nombre).
     """
+    from services import estaq_api
+    if estaq_api.configurada():
+        try:
+            campanas = estaq_api.listado(str(dia), str(dia))
+            return next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
+        except estaq_api.EstaqApiError as exc:
+            logger.warning(f"IVR EstaQ: el listado por API falló ({exc}); se lee la página.")
     try:
         campanas = cliente.campanas_detalle(dia, dia)
     except Exception as exc:
@@ -14359,7 +14562,9 @@ def _puente_estimar_consulta(sql):
 
 import puente_ivr_web
 puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre, leer_consulta=_puente_leer_consulta,
-                        estimar_consulta=_puente_estimar_consulta)
+                        estimar_consulta=_puente_estimar_consulta,
+                        # Puentes de los otros PCs (puentes_bq.py) y órdenes entre PCs (03/12/2026).
+                        copia=lambda: _copia_nombre(), bq=lambda: bq_client or get_bigquery_client())
 
 
 # ==================== PROGRAMACIONES IVR (ESTAQ) ====================
@@ -15891,6 +16096,22 @@ def _copia_nombre():
 
 
 _PROG_BQ = {"fallo": False}
+_PUENTES_BQ = {"fallo": False}
+
+
+def _puentes_bq_sync(client, ahora):
+    """Sube los puentes en vivo de este PC que cambiaron (puentes_bq.py): si falla, las programaciones siguen."""
+    try:
+        subidos = puente_ivr_web.sincronizar_bq(client, _copia_nombre(), ahora)
+        if _PUENTES_BQ["fallo"]:
+            log_task("☁️ Puentes en vivo: se volvieron a subir a BigQuery.")
+        _PUENTES_BQ["fallo"] = False
+        if subidos:
+            logger.info(f"☁️ Puentes en vivo en BigQuery: {subidos} cambios.")
+    except Exception as exc:
+        if not _PUENTES_BQ["fallo"]:   # una sola advertencia hasta que vuelva a subir
+            logger.warning(f"Puentes en vivo: no se pudieron subir a BigQuery ({exc}); se reintenta cada minuto.")
+        _PUENTES_BQ["fallo"] = True
 
 
 def programaciones_bq_sync():
@@ -15917,6 +16138,7 @@ def programaciones_bq_sync():
         bloques = [b for b in hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=desde)
                    if b["programacion"] is not None]
         subido = pbq.sincronizar(client, _copia_nombre(), filas, bloques, ahora)
+        _puentes_bq_sync(client, ahora)
         if _PROG_BQ["fallo"]:
             log_task("☁️ Programaciones: se volvieron a subir a BigQuery.")
         _PROG_BQ["fallo"] = False
@@ -15983,7 +16205,9 @@ def _pg_despachar(metodo, ruta, cuerpo=None, tipo="json", usuario=""):
             logger.exception(f"Orden de otro PC: falló {metodo} {ruta}")
             return False, f"Error en este PC: {exc}", 500
         datos = respuesta.get_json(silent=True) or {}
-        ok = respuesta.status_code < 400 and datos.get("success", True) is not False
+        # Unas rutas responden success y otras ok (las del Puente en vivo): false en cualquiera = falló.
+        ok = (respuesta.status_code < 400 and datos.get("success", True) is not False
+              and datos.get("ok", True) is not False)
         mensaje = datos.get("message") or datos.get("error") or ("Listo." if ok else f"HTTP {respuesta.status_code}")
         return ok, str(mensaje), respuesta.status_code
 
@@ -17562,6 +17786,20 @@ def ivr_estaq_campana_positivos(campana_id):
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+def _ivr_lineas_api(campana_id):
+    """Líneas de la campaña ahora mismo por la API de EstaQ (LlamadasSimultaneas = Factor del listado,
+    ~0,5 s, sin sesión), o None si la API no está configurada o falla."""
+    from services import estaq_api
+    if not estaq_api.configurada():
+        return None
+    try:
+        estado = estaq_api.estado_campana(campana_id)
+        return estado["lineas"] if estado else None
+    except estaq_api.EstaqApiError as exc:
+        logger.warning(f"EstaQ: no se pudieron leer las líneas de la campaña #{campana_id} por la API: {exc}")
+        return None
+
+
 @app.route("/api/ivr/estaq/campanas/<campana_id>/accion", methods=["POST"])
 @_con_estaq_exclusivo
 def ivr_estaq_campana_accion(campana_id):
@@ -17601,9 +17839,22 @@ def ivr_estaq_campana_accion(campana_id):
             return jsonify({"success": False, "message": f"La campaña #{campana_id} no está en el listado "
                                                          f"de EstaQ con esos filtros. Refresca."}), 404
         texto = IVR_ACCIONES_ESTAQ[accion] or campana["acciones"]["pausa_titulo"].lower() or "pausar/reanudar"
+        # Líneas: antes y después por la API (~0,5 s, en vivo) en vez de releer el listado (~15 s);
+        # la acción sigue siendo el enlace de la página (la API no cambia líneas). Sin API, como antes.
+        lineas_antes = campana["lineas"]
+        por_api = _ivr_lineas_api(campana_id) if accion in ("subir", "bajar") else None
+        if por_api is not None:
+            lineas_antes = por_api
         mensaje_estaq = cliente.accion_campana(campana, accion, cantidad)
-        despues = next((c for c in _ivr_listado_estaq(cliente, filtros, usar_cache=False)
-                        if c["id"] == campana_id), None)
+        despues = None
+        if por_api is not None:
+            lineas_despues = _ivr_lineas_api(campana_id)
+            if lineas_despues is not None:
+                campana["lineas"] = lineas_despues   # el listado guardado (5 min) queda al día
+                despues = campana
+        if despues is None:
+            despues = next((c for c in _ivr_listado_estaq(cliente, filtros, usar_cache=False)
+                            if c["id"] == campana_id), None)
     except ValueError as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
     except EstaqError as exc:
@@ -17620,9 +17871,9 @@ def ivr_estaq_campana_accion(campana_id):
     elif despues is None:
         ok, mensaje = True, f"Hecho ({texto}), pero la {etiqueta} ya no aparece con esos filtros."
     elif accion in ("subir", "bajar"):
-        ok = despues["lineas"] != campana["lineas"]
-        esperado = (campana["lineas"] or 0) + (cantidad if accion == "subir" else -cantidad)
-        mensaje = (f"Líneas de la {etiqueta}: {campana['lineas']} → {despues['lineas']}"
+        ok = despues["lineas"] != lineas_antes
+        esperado = (lineas_antes or 0) + (cantidad if accion == "subir" else -cantidad)
+        mensaje = (f"Líneas de la {etiqueta}: {lineas_antes} → {despues['lineas']}"
                    + ("." if despues["lineas"] == esperado else f" (se pidieron {cantidad}; EstaQ dejó {despues['lineas']}).")
                    if ok else
                    f"EstaQ dejó la {etiqueta} en {despues['lineas']} líneas"

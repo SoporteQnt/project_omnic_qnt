@@ -6,7 +6,12 @@
    Se mide con /api/ivr/dashboard (base, marcados, resultados) y /api/ivr/resultados (contactos,
    acuerdos, recaudo), las mismas cifras del Tablero y En vivo; las flechas de las ramas llevan
    cuántos registros quedaron en esos resultados. Flujos en app.db (FlujoSeguimiento,
-   flujos_seguimiento.py); crear, editar y borrar solo Admin. #}
+   flujos_seguimiento.py); crear, editar, activar y borrar solo Admin.
+   «Activar» (fase 2, 04/12/2026): cada rama hacia otro paso es un Puente en vivo (POST
+   /api/flujos/<id>/activar): los que contestaron cada {{ cada_puente }} min, los no contestados cuando la
+   campaña del paso termina y la tipificación del asesor (solo pasos con asesor) por consulta de BigQuery
+   cada {{ cada_asesor }} min. Cada rama muestra sus puentes (enviados hoy, última y próxima vuelta, error),
+   releídos de /api/flujos cada minuto (sin BigQuery). #}
 {% block title %}Performance · Flujos{% endblock %}
 {% block page_title %}Flujos{% endblock %}
 {% block page_subtitle %}Cada flujo paso a paso: qué resultado va a qué paso, qué contestó y cuánto recaudo trajo{% endblock %}
@@ -57,6 +62,17 @@
 .ct .fl-hacer { font-size: 11.5px; color: var(--ink-2); background: var(--surface-2); border-radius: 8px; padding: 5px 8px; }
 .ct .fl-aviso { color: var(--ink-3); font-size: 12.5px; }
 .ct .fl-crear { font-size: 12px; color: var(--ink-2); background: var(--primary-50, var(--surface-2)); border-radius: 8px; padding: 6px 8px; }
+/* Activar: estado de cada puente debajo de su rama, chip del flujo activo y avisos. */
+.ct .fl-r .pz { grid-column: 1 / -1; font-size: 11px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.ct .fl-r .pz b { font-variant-numeric: tabular-nums; }
+.ct .fl-r .pz .on { color: var(--positive, var(--s6)); font-weight: 600; }
+.ct .fl-r .pz .off { color: var(--ink-3); font-weight: 600; }
+.ct .fl-r .pz-err { grid-column: 1 / -1; font-size: 11px; color: var(--critical); overflow-wrap: anywhere; }
+.ct .fl-r .pz-res { grid-column: 1 / -1; font-size: 10.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+.ct .fl-chip.activo { background: color-mix(in srgb, var(--positive, var(--s6)) 14%, transparent); color: var(--positive, var(--s6)); font-weight: 600; }
+.ct .fl-avisos { margin: 6px 0 0; padding: 7px 10px 7px 26px; border-radius: 8px; background: var(--surface-2); font-size: 12px; color: var(--ink-2); display: grid; gap: 3px; }
+.ct .fl-msg { margin: 6px 0 0; font-size: 12.5px; }
+.ct .fl-msg.ok { color: var(--positive, var(--s6)); } .ct .fl-msg.mal { color: var(--critical); }
 /* Formulario */
 .ct .fl-form { display: grid; gap: 12px; }
 .ct .fl-form .fila { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; }
@@ -74,6 +90,11 @@
 .ct .chips button { border: 1px solid var(--line, #d0d5dd); background: var(--surface, #fff); border-radius: 999px; font-size: 12px; padding: 3px 10px; cursor: pointer; color: var(--ink-2); }
 .ct .chips button.on { background: var(--s1); border-color: var(--s1); color: #fff; }
 .ct .chips button:disabled { opacity: .35; cursor: not-allowed; text-decoration: line-through; }
+.ct .grupos-res { display: grid; gap: 6px; }
+.ct .grupo-res > span { display: block; font-size: 11px; color: var(--ink-3); margin-bottom: 3px; }
+.ct .grupo-res[hidden] { display: none; }
+.ct .chips button.tip.on { background: var(--s7); border-color: var(--s7); }
+.ct .fl-r .espera { grid-column: 1 / -1; font-size: 10.5px; color: var(--ink-3); }
 .ct .rama-f .flecha { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .ct .ramas-tit { font-size: 12px; color: var(--ink-2); font-weight: 600; }
 .ct .ramas-tit small { font-weight: 400; color: var(--ink-3); }
@@ -105,10 +126,17 @@ const OPERACIONES = {{ operaciones | list | tojson }};
 const CANALES_CREAR = {{ canales_crear | list | tojson }};
 const DEFECTO = {{ defecto_crear | tojson }};
 const RESULTADOS = {{ resultados | list | tojson }};       // [[resultado del marcador, nombre en pantalla], …]
-const NOMBRE_RES = Object.fromEntries(RESULTADOS);
+const VIVO = new Set({{ resultados_vivo | list | tojson }});           // contestó: pasa en vivo
+const AL_TERMINAR = new Set({{ resultados_al_terminar | list | tojson }});   // no contestó: cuando termina la campaña
+const TIPIFICACIONES = {{ tipificaciones | list | tojson }};   // [[tipificación del asesor, nombre en pantalla], …]
+const CANALES_ASESOR = {{ canales_asesor | list | tojson }};
+const NOMBRE_RES = Object.fromEntries([...RESULTADOS, ...TIPIFICACIONES]);
+const CADA_PUENTE = {{ cada_puente | tojson }};               // minutos entre vueltas de los puentes en vivo
+const CADA_ASESOR = {{ cada_asesor | tojson }};               // minutos entre corridas de la consulta de tipificación
 const $ = id => document.getElementById(id);
 let flujos = [], hoy = '';
 const medidas = {};   // id del flujo → {pasos: [...], total} | {error}
+const mensajes = {};  // id del flujo → {ok, texto} de la última acción Activar / Pausar
 // Color de cada canal (paleta Omnic) y de cada paso destino de una flecha.
 const COLOR_CANAL = { 'Predictivo': 'var(--s7)', 'IVR audio': 'var(--s3)', 'IVR mudo': 'var(--s3)', 'Doble vía': 'var(--s1)',
                       'Triple vía': 'var(--s1)', 'SMS': 'var(--s2)', 'Email': 'var(--s4)', 'Otro': 'var(--ink-3)' };
@@ -193,6 +221,19 @@ async function medir(f) {
 const pctTxt = (a, b) => b ? nf(100 * a / b, 0) + '%' : '';
 const mini = (lbl, v, sub = '') => `<div><span>${lbl}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
 
+// Puente en vivo de una rama (Activar): estado, enviados hoy, última y próxima vuelta, y su error o resumen.
+const cuando = t => !t ? '' : (t.slice(0, 10) === hoy ? t.slice(11, 16) : `${fecha(t.slice(0, 10))} ${t.slice(11, 16)}`);
+function puenteHtml(z) {
+  if (!z) return '';
+  const estado = z.activo ? `<span class="on"><i class="fas fa-route"></i> Pasa cada ${nf(z.cada_minutos)} min</span>`
+                          : '<span class="off"><i class="fas fa-pause"></i> En pausa</span>';
+  return `<span class="pz">${estado}<span><b>${nf(z.enviados_hoy)}</b> enviados hoy</span>
+      ${z.ultima_vuelta ? `<span>última ${esc(cuando(z.ultima_vuelta))}</span>` : ''}
+      ${z.activo && z.proxima ? `<span>próxima ${esc(z.proxima.slice(0, 5))}</span>` : ''}${z.corriendo ? '<span>corriendo…</span>' : ''}</span>
+    ${z.ultimo_error ? `<span class="pz-err"><i class="fas fa-triangle-exclamation"></i> ${esc(z.ultimo_error)}</span>`
+      : (z.resumen_vuelta ? `<span class="pz-res">${esc(z.resumen_vuelta)}</span>` : '')}`;
+}
+
 function pasoHtml(f, p, i, m) {
   const camp = p.crear ? '<b>Omnic la crea</b> al activar'
     : [p.campanas.length ? 'IDs ' + esc(p.campanas.join(', ')) : '', p.buscar ? `nombre con «${esc(p.buscar)}»` : ''].filter(Boolean).join(' · ');
@@ -213,13 +254,21 @@ function pasoHtml(f, p, i, m) {
   // Ramas: lo que el usuario escogió, con cuántos registros quedaron en esos resultados.
   const enRama = new Set();
   const ramas = (p.ramas || []).map((r, k) => {
+    const tips = r.tipificaciones || [];
     r.resultados.forEach(z => enRama.add(z));
     const n = r.resultados.reduce((a, z) => a + (cuenta[z] || 0), 0);
     const parar = r.destino === 'parar';
     const dest = parar ? null : f.pasos[r.destino - 1];
+    const clave = `${i + 1}>${r.destino}`;
+    const vivo = parar || !r.resultados.length ? null : (f.puentes || []).find(z => z.clave === clave);
+    const asesor = parar || !tips.length ? null : (f.puentes || []).find(z => z.clave === clave + ':asesor');
+    const espera = !parar && r.resultados.some(z => AL_TERMINAR.has(z))
+      ? '<span class="espera"><i class="fas fa-hourglass-half"></i> Los no contestados pasan cuando la campaña termina sus vueltas.</span>' : '';
+    const nombres = [...r.resultados, ...tips].map(z => esc(NOMBRE_RES[z] || z));
     return `<div class="fl-r ${parar ? 'parar' : ''}" ${parar ? '' : `data-rama="${i}-${k}" data-destino="${r.destino - 1}" style="--rc:${colorPaso(dest)}"`}>
-      <span class="t">${r.resultados.map(z => esc(NOMBRE_RES[z] || z)).join(' · ')}</span><span class="n">${x ? nf(n) : ''}</span>
-      <span class="d">${parar ? '<i class="fas fa-ban"></i> Dejar de marcar' : `→ Paso ${r.destino}: ${esc(dest?.nombre || '')}`}</span></div>`;
+      <span class="t">${nombres.join(' · ')}</span><span class="n">${x && r.resultados.length ? nf(n) : ''}</span>
+      <span class="d">${parar ? '<i class="fas fa-ban"></i> Dejar de marcar' : `→ Paso ${r.destino}: ${esc(dest?.nombre || '')}`}</span>
+      ${espera}${puenteHtml(vivo)}${asesor ? `<span class="espera"><i class="fas fa-headset"></i> Tipificación del asesor (BigQuery):</span>${puenteHtml(asesor)}` : ''}</div>`;
   }).join('');
   const quedan = x ? x.resultados.filter(r => !enRama.has(r.resultado) && r.registros) : [];
   const queda = quedan.length ? `<div class="fl-r queda"><span class="t">${quedan.slice(0, 4).map(r => esc(NOMBRE_RES[r.resultado] || r.resultado)).join(' · ')}${quedan.length > 4 ? ` y ${quedan.length - 4} más` : ''}</span>
@@ -282,25 +331,67 @@ function pintarFlujoSinCuidar(f) {
       <div class="fl-kpi"><span>Acuerdos</span><b>${nf(t.negocio.acuerdos)}</b><small>${moneyM(t.negocio.valor_acuerdos)}</small></div>
       <div class="fl-kpi"><span>Recaudo</span><b>${moneyM(t.negocio.recaudo)}</b></div></div>` : '';
   const rango = f.medir_desde ? `${fecha(f.medir_desde)} al ${fecha(f.medir_hasta)}${f.hasta ? '' : ' · sigue corriendo'}` : '';
+  const msg = mensajes[f.id], avisos = f.avisos || [];
   caja.innerHTML = `<div class="panel-head fl-cab"><div>
       <h3><i class="fas fa-diagram-project"></i> ${esc(f.nombre)}</h3>
-      <div class="fl-chips">${[f.operacion, f.objetivo, rango].filter(Boolean).map(v => `<span class="fl-chip">${esc(v)}</span>`).join('')}
+      <div class="fl-chips">${f.activo ? `<span class="fl-chip activo"><i class="fas fa-circle-play"></i> Activo · pasa los clientes por sus ramas</span>` : ''}
+        ${[f.operacion, f.objetivo, rango].filter(Boolean).map(v => `<span class="fl-chip">${esc(v)}</span>`).join('')}
         ${m?.segundos != null ? `<span class="fl-chip">medido en ${nf(m.segundos)} s</span>` : ''}</div></div>
-      <div class="fl-acc"><button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
+      <div class="fl-acc">${ADMIN ? `<button type="button" class="btn btn-sm ${f.activo ? 'btn-outline-warning' : 'btn-success'}" data-acc="activar"
+          title="${f.activo ? 'Sus puentes dejan de pasar clientes' : 'Cada rama pasa sus clientes a la campaña del paso destino'}">
+          ${f.activo ? '<i class="fas fa-pause"></i> Pausar' : '<i class="fas fa-play"></i> Activar'}</button>` : ''}
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
       ${ADMIN ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="editar" title="Editar"><i class="fas fa-pen"></i> Editar</button>
         <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" title="Borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
     ${kpis}
+    ${msg ? `<p class="fl-msg ${msg.ok ? 'ok' : 'mal'}"><i class="fas fa-${msg.ok ? 'circle-check' : 'triangle-exclamation'}"></i> ${esc(msg.texto)}</p>` : ''}
+    ${avisos.length ? `<ul class="fl-avisos">${avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
     ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
     <div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">${f.pasos.map((p, i) => pasoHtml(f, p, i, m)).join('')}</div></div>
     ${f.notas ? `<p class="fl-aviso">${esc(f.notas)}</p>` : ''}`;
   caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
   if (ADMIN) {
+    caja.querySelector('[data-acc="activar"]').onclick = () => activar(f, !f.activo);
     caja.querySelector('[data-acc="editar"]').onclick = () => formulario(f);
     caja.querySelector('[data-acc="borrar"]').onclick = () => borrar(f);
   }
   requestAnimationFrame(() => flechas(caja));
 }
 window.addEventListener('resize', () => document.querySelectorAll('[data-flujo]').forEach(flechas));
+
+// Activar / Pausar: los puentes de las ramas (POST /api/flujos/<id>/activar).
+async function activar(f, activo) {
+  if (activo && !window.confirm(`¿Activar «${f.nombre}»?\n\nEn el horario de contacto cada rama pasa sus clientes a la campaña del paso destino `
+      + `(son llamadas reales del marcador; cada cliente una vez al día):\n• los que contestaron, cada ${CADA_PUENTE} min;\n`
+      + '• los que no contestaron, cuando la campaña de su paso termina sus vueltas;\n'
+      + `• la tipificación del asesor, cada ${CADA_ASESOR} min (consulta de BigQuery).`)) return;
+  try {
+    const r = await fetch(`/api/flujos/${f.id}/activar`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                           body: JSON.stringify({ activo }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+    mensajes[f.id] = { ok: true, texto: j.message };
+  } catch (e) {
+    const texto = `No se pudo ${activo ? 'activar' : 'pausar'}: ${e.message || e}`;
+    if (window.registrarAvisoPantalla) window.registrarAvisoPantalla(texto, 'warning');
+    mensajes[f.id] = { ok: false, texto };
+  }
+  await refrescarPuentes();
+}
+
+// Estado de los puentes (app.db, sin BigQuery): cada minuto y después de Activar / Pausar. No vuelve a medir.
+async function refrescarPuentes() {
+  let d;
+  try { d = await api('/api/flujos'); } catch (e) { return; }
+  hoy = d.hoy || hoy;
+  const por = Object.fromEntries((d.flujos || []).map(x => [x.id, x]));
+  flujos.forEach(f => {
+    const x = por[f.id];
+    if (x) Object.assign(f, { activo: x.activo, puentes: x.puentes, avisos: x.avisos });
+    pintarFlujo(f);
+  });
+}
+let relojPuentes = null;
 
 async function iniciar() {
   $('app').innerHTML = '<p class="estado">Cargando flujos…</p>';
@@ -311,16 +402,20 @@ async function iniciar() {
     <details class="notas"><summary>Cómo se mide</summary><ul>
       <li>Cada paso es una campaña del marcador: con su ID de EstaQ, con un texto del nombre (como el buscador del Tablero) o, en Predictivo e IVR mudo, una que Omnic creará con ${esc(textoDefecto)}.</li>
       <li>Las ramas las escoges tú: qué resultados del paso pasan a qué paso o se dejan de marcar. El número de cada rama es cuántos registros de la campaña quedaron en esos resultados (Tablero del marcador). Lo que no está en ninguna rama se queda en el paso.</li>
-      <li>Por ahora el flujo mide y dibuja; no mueve clientes. Al activarlo (siguiente fase) cada rama será un Puente en vivo que pasa esos clientes a la campaña del paso destino cada 3 minutos.</li>
+      <li>«Activar»: cada rama que va a otro paso se vuelve un Puente en vivo que pasa a esos clientes a la campaña del paso destino (una sola, con su ID), en el horario de contacto y cada cliente una vez al día. Los puentes salen también en Marcador › Puente en vivo con el nombre «Flujo #…».</li>
+      <li>Los que contestaron (escuchó el audio, contestó y colgó, marcó 1, pidió WhatsApp, entró a la cola, habló con asesor) pasan en vivo: cada ${nf(CADA_PUENTE)} min se leen en EstaQ.</li>
+      <li>Los que no contestaron (buzón, no contestó, ocupado, no se marcó…) pasan cuando la campaña de su paso termina sus vueltas (EstaQ la muestra «Terminada»): mientras siga marcando, EstaQ los vuelve a llamar y pasarlos antes los marcaría en dos campañas a la vez. «Desconectado» nunca pasa (ese número ya no se marca).</li>
+      <li>La tipificación del asesor (localizado sin acuerdo, tercero, no contesta…), solo en pasos con asesor: EstaQ no la sabe, sale de BigQuery (la gestión que el asesor guardó en esa llamada, como la ventana de Tipificación). Se consulta cada ${nf(CADA_ASESOR)} min (cada corrida lee ~1,6 GB y el marcador llega 26–30 min tarde), solo con los clientes que llegaron por los pasos anteriores del flujo y sin teléfonos en tutela ni lista negra. «Dejar de marcar» todavía no lo hace Omnic.</li>
       <li>Contactos, acuerdos y recaudo: los de En vivo, atribuidos a la campaña que los generó (acuerdo → la campaña de la gestión que lo creó; pago → la de su último acuerdo o contacto en 30 días).</li>
       <li>Un flujo sin fecha final se mide hasta hoy; nunca más de 92 días hacia atrás.</li>
     </ul></details></div>`;
   for (const f of flujos) pintarFlujo(f);
+  if (!relojPuentes) relojPuentes = setInterval(refrescarPuentes, 60000);
   for (const f of flujos) await medir(f);   // uno a la vez para no pedir todo junto a BigQuery
 }
 
 async function borrar(f) {
-  if (!window.confirm(`¿Borrar el flujo «${f.nombre}»? Solo se borra el seguimiento, no las campañas.`)) return;
+  if (!window.confirm(`¿Borrar el flujo «${f.nombre}»? Se borran el seguimiento y sus puentes (dejan de pasar clientes); las campañas no se tocan.`)) return;
   try {
     const r = await fetch('/api/flujos/' + f.id, { method: 'DELETE' });
     const j = await r.json().catch(() => ({}));
@@ -333,9 +428,16 @@ async function borrar(f) {
 const opcionesHtml = (lista, actual) => lista.map(v => `<option ${v === actual ? 'selected' : ''}>${esc(v)}</option>`).join('');
 
 function ramaForm(r = {}) {
-  const sel = new Set(r.resultados || []);
+  const sel = new Set(r.resultados || []), selTip = new Set(r.tipificaciones || []);
+  const chips = lista => lista.map(([v, t]) => `<button type="button" data-res="${esc(v)}" class="${sel.has(v) ? 'on' : ''}" title="${esc(v)}">${esc(t)}</button>`).join('');
+  const otros = RESULTADOS.filter(([v]) => !VIVO.has(v) && !AL_TERMINAR.has(v));
   return `<div class="rama-f">
-    <div class="chips">${RESULTADOS.map(([v, t]) => `<button type="button" data-res="${esc(v)}" class="${sel.has(v) ? 'on' : ''}" title="${esc(v)}">${esc(t)}</button>`).join('')}</div>
+    <div class="grupos-res">
+      <div class="grupo-res"><span>Contestó · pasa en vivo cada ${nf(CADA_PUENTE)} min</span><div class="chips">${chips(RESULTADOS.filter(([v]) => VIVO.has(v)))}</div></div>
+      <div class="grupo-res"><span>No contestó · pasa cuando la campaña termina sus vueltas</span><div class="chips">${chips(RESULTADOS.filter(([v]) => AL_TERMINAR.has(v)))}</div></div>
+      ${otros.length ? `<div class="grupo-res"><span>No pasa solo (sirve para «Dejar de marcar»)</span><div class="chips">${chips(otros)}</div></div>` : ''}
+      <div class="grupo-res tips"><span>Tipificación del asesor · cada ${nf(CADA_ASESOR)} min (BigQuery)</span><div class="chips">${TIPIFICACIONES.map(([v, t]) => `<button type="button" data-tip="${esc(v)}" class="tip ${selTip.has(v) ? 'on' : ''}" title="${esc(v)}">${esc(t)}</button>`).join('')}</div></div>
+    </div>
     <div class="flecha">→ <select class="form-control form-control-sm" name="destino" data-actual="${esc(String(r.destino ?? ''))}"></select></div>
     <button type="button" class="btn btn-outline-danger btn-sm" data-quitar-rama title="Quitar rama"><i class="fas fa-times"></i></button></div>`;
 }
@@ -355,7 +457,7 @@ function pasoForm(p = {}) {
       <label>IDs de campaña en EstaQ<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}" placeholder="181127"></label>
       <label>o un texto de su nombre<input class="form-control form-control-sm" name="buscar" maxlength="60" value="${esc(p.buscar || '')}" placeholder="RBK PERDIDOS MUDO"></label></div>
     <div class="fl-crear modo-crear"><i class="fas fa-wand-magic-sparkles"></i> ${esc(textoDefecto)}. Solo ${esc(CANALES_CREAR.join(' e '))} (no llevan audio). Se crea al activar el flujo.</div>
-    <div class="ramas-tit">Resultados de este paso → a dónde van <small>(toca los resultados y escoge el paso; lo que no escojas se queda aquí)</small></div>
+    <div class="ramas-tit">Resultados de este paso → a dónde van <small>(toca los resultados y escoge el paso; lo que no escojas se queda aquí. En Predictivo, Doble vía y Triple vía también la tipificación del asesor)</small></div>
     <div class="ramas">${(p.ramas || []).map(ramaForm).join('')}</div>
     <div><button type="button" class="btn btn-outline-secondary btn-sm" data-mas-rama><i class="fas fa-code-branch"></i> Agregar rama</button></div>
     <label>Nota (opcional)<input class="form-control form-control-sm" name="que_hacer" maxlength="200" value="${esc(p.que_hacer || '')}" placeholder="Audio 44 · de 9:00 a 12:00"></label></div>`;
@@ -397,10 +499,17 @@ function formulario(f = null) {
       if (!puedeCrear && rCrear.checked) radios[0].checked = true;
       const crear = rCrear.checked;
       t.querySelector('.modo-id').hidden = crear; t.querySelector('.modo-crear').hidden = !crear;
+      // La tipificación del asesor solo en pasos con asesor; cada resultado o tipificación en una sola rama.
+      const conAsesor = CANALES_ASESOR.includes(canal);
+      const llave = b => b.dataset.tip ? 'tip:' + b.dataset.tip : 'res:' + b.dataset.res;
       const usados = new Map();
-      t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => usados.set(b.dataset.res, k)));
       t.querySelectorAll('.rama-f').forEach((rf, k) => {
-        rf.querySelectorAll('.chips button').forEach(b => { b.disabled = usados.has(b.dataset.res) && usados.get(b.dataset.res) !== k; });
+        rf.querySelector('.tips').hidden = !conAsesor;
+        if (!conAsesor) rf.querySelectorAll('.tips .on').forEach(b => b.classList.remove('on'));
+        rf.querySelectorAll('.chips .on').forEach(b => usados.set(llave(b), k));
+      });
+      t.querySelectorAll('.rama-f').forEach((rf, k) => {
+        rf.querySelectorAll('.chips button').forEach(b => { b.disabled = usados.has(llave(b)) && usados.get(llave(b)) !== k; });
         const sel = rf.querySelector('[name="destino"]'), actual = sel.value || sel.dataset.actual;
         sel.innerHTML = nombres.map((n, j) => j > i ? `<option value="${j + 1}">Paso ${j + 1}: ${esc(n)}</option>` : '').join('')
           + '<option value="parar">Dejar de marcar</option>';
@@ -436,7 +545,8 @@ function formulario(f = null) {
         return { nombre: v('nombre'), canal: v('canal'), que_hacer: v('que_hacer'), crear,
           campanas: crear ? '' : v('campanas'), buscar: crear ? '' : v('buscar'),
           ramas: [...t.querySelectorAll('.rama-f')].map(rf => ({
-            resultados: [...rf.querySelectorAll('.chips .on')].map(b => b.dataset.res),
+            resultados: [...rf.querySelectorAll('.chips .on[data-res]')].map(b => b.dataset.res),
+            tipificaciones: [...rf.querySelectorAll('.tips:not([hidden]) .chips .on[data-tip]')].map(b => b.dataset.tip),
             destino: rf.querySelector('[name="destino"]').value })) };
       }) };
     try {

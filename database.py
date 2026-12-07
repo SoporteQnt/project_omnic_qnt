@@ -195,6 +195,22 @@ def _ensure_puente_ivr_columns():
     db.session.commit()
 
 
+def _ensure_flujos_columns():
+    """Performance › Flujos, fase 2 (04/12/2026): activo y los puentes de cada rama."""
+    inspector = inspect(db.engine)
+    if "flujos_seguimiento" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("flujos_seguimiento")}
+    migrations = {
+        "activo": "ALTER TABLE flujos_seguimiento ADD COLUMN activo BOOLEAN NOT NULL DEFAULT 0",
+        "puentes": "ALTER TABLE flujos_seguimiento ADD COLUMN puentes TEXT",
+    }
+    for column, ddl in migrations.items():
+        if column not in existing:
+            db.session.execute(text(ddl))
+    db.session.commit()
+
+
 def _ensure_programacion_sms_columns():
     """Agrega columnas nuevas a programaciones_sms si la tabla ya existía."""
     inspector = inspect(db.engine)
@@ -265,6 +281,7 @@ def init_db(app):
         _ensure_programacion_sms_columns()
         _ensure_programacion_ivr_columns()
         _ensure_puente_ivr_columns()
+        _ensure_flujos_columns()
         _ensure_usuarios_columns()
         _quitar_columnas_retiradas()
         _avisar_columnas_faltantes()
@@ -1167,6 +1184,18 @@ class FlujoSeguimiento(db.Model):
     creado = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
     actualizado = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
     usuario = db.Column(db.String(100), nullable=True)
+    # Fase 2 (04/12/2026): activo = sus ramas pasan los positivos con Puentes en vivo;
+    # puentes = JSON {"1>2": id de PuenteIvr} (se conservan al pausar para no reenviar a los de hoy).
+    activo = db.Column(db.Boolean, default=False, nullable=False)
+    puentes = db.Column(db.Text, nullable=True)
+
+    def mapa_puentes(self) -> dict:
+        import json
+        try:
+            mapa = json.loads(self.puentes or '{}')
+        except ValueError:
+            mapa = {}
+        return {str(k): int(v) for k, v in mapa.items() if str(v).isdigit()} if isinstance(mapa, dict) else {}
 
     def to_dict(self):
         import json
@@ -1181,4 +1210,5 @@ class FlujoSeguimiento(db.Model):
             "hasta": self.hasta.isoformat() if self.hasta else "",
             "pasos": pasos, "notas": self.notas or "", "usuario": self.usuario or "",
             "actualizado": self.actualizado.strftime("%Y-%m-%d %H:%M") if self.actualizado else "",
+            "activo": bool(self.activo),
         }

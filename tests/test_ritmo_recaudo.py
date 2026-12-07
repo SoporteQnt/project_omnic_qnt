@@ -159,6 +159,111 @@ class Flujos(unittest.TestCase):
         with self.assertRaises(ValueError):
             fs.rango(date(2026, 12, 10), None, hoy)
 
+    def test_puentes_del_flujo(self):
+        """Activar: cada rama → un puente (contestados en vivo, buzón cuando termina); «dejar de marcar» avisa."""
+        pasos = fs.normalizar_pasos([
+            {"nombre": "Mudo", "canal": "IVR mudo", "campanas": "181127", "ramas": [
+                {"resultados": ["Efectiva Audio 1", "Contestada sin Procesar"], "destino": "2"},
+                {"resultados": ["Maquina Contestadora", "Marcado, no contestado"], "destino": "3"},
+                {"resultados": ["Desconectado"], "destino": "parar"}]},
+            {"nombre": "Predictivo", "canal": "Predictivo", "campanas": "172897"},
+            {"nombre": "Mudo alterno", "canal": "IVR mudo", "campanas": "181200"}])
+        puentes, avisos = fs.puentes_del_flujo(1, "Perdidos rbk", pasos)
+        self.assertEqual([p["clave"] for p in puentes], ["1>2", "1>3"])
+        p = puentes[0]
+        self.assertEqual((p["fuente"], p["origen_ids"], p["campana_destino"]), ("ivr", ["181127"], "172897"))
+        self.assertEqual(p["resultados"], ["Efectiva Audio 1", "Contestada sin Procesar"])
+        self.assertTrue(p["nombre"].startswith(fs.prefijo_puente(1)))
+        self.assertEqual(puentes[1]["resultados"], ["Maquina Contestadora", "Marcado, no contestado"])
+        self.assertTrue(all(fs.pi.es_al_terminar(r) for r in puentes[1]["resultados"]))
+        self.assertEqual(len(avisos), 1)                    # solo «dejar de marcar»
+        self.assertIn("Dejar de marcar", avisos[0])
+        for d in puentes:
+            datos = fs.datos_puente(d)
+            self.assertEqual(datos["cada_minutos"], fs.CADA_MINUTOS_PUENTE)
+            self.assertEqual(fs.pi.validar_puente(datos), [])   # pasa las mismas validaciones del puente
+
+    def test_desconectado_no_pasa(self):
+        pasos = fs.normalizar_pasos([
+            {"nombre": "Mudo", "canal": "IVR mudo", "campanas": "1", "ramas": [
+                {"resultados": ["Desconectado", "Ocupado"], "destino": "2"}]},
+            {"nombre": "Otro", "canal": "IVR mudo", "campanas": "2"}])
+        puentes, avisos = fs.puentes_del_flujo(1, "x", pasos)
+        self.assertEqual(puentes[0]["resultados"], ["Ocupado"])
+        self.assertIn("Desconectado", avisos[0])
+
+    def test_tipificacion_del_asesor(self):
+        """Pasos con asesor: la tipificación va por consulta (BigQuery), solo con los clientes del flujo."""
+        pasos = fs.normalizar_pasos([
+            {"nombre": "Mudo", "canal": "IVR mudo", "campanas": "181127", "ramas": [
+                {"resultados": ["Efectiva Audio 1"], "destino": "2"}]},
+            {"nombre": "Predictivo", "canal": "Predictivo", "campanas": "172897", "ramas": [
+                {"resultados": ["Maquina Contestadora"], "tipificaciones": ["NO CONTESTA", "Sin tipificar"],
+                 "destino": "3"},
+                {"tipificaciones": ["MENSAJE CON TERCERO"], "destino": "4"}]},
+            {"nombre": "Mudo 2", "canal": "IVR mudo", "campanas": "181200"},
+            {"nombre": "Terceros", "canal": "Predictivo", "campanas": "181300"}])
+        self.assertEqual(pasos[1]["ramas"][1]["resultados"], [])
+        puentes, avisos = fs.puentes_del_flujo(7, "Perdidos", pasos)
+        por = {p["clave"]: p for p in puentes}
+        self.assertEqual(sorted(por), ["1>2", "2>3", "2>3:asesor", "2>4:asesor"])
+        a = por["2>3:asesor"]
+        self.assertEqual((a["fuente"], a["origen_ids"], a["campana_destino"]), ("consulta", ["172897"], "181200"))
+        self.assertEqual(a["tipificaciones"], ["NO CONTESTA", "Sin tipificar"])
+        self.assertEqual(a["previos_ids"], ["181127"])     # solo los que llegaron del paso 1
+        self.assertTrue(a["nombre"].endswith("· asesor"))
+        self.assertEqual(avisos, [])
+        datos = fs.datos_puente(a, "SELECT 1")
+        self.assertEqual((datos["fuente"], datos["cada_minutos"], datos["origen_ids"]),
+                         ("consulta", fs.CADA_MINUTOS_CONSULTA_FLUJO, ""))
+        self.assertEqual(fs.pi.validar_puente(datos), [])
+        self.assertIn("la consulta generadora", fs.pi.validar_puente(fs.datos_puente(a)))
+
+    def test_tipificacion_invalida(self):
+        base = lambda canal, ramas: [{"nombre": "A", "canal": canal, "campanas": "1", "ramas": ramas},
+                                     {"nombre": "B", "campanas": "2"}]
+        with self.assertRaises(ValueError):    # un IVR no tiene asesor
+            fs.normalizar_pasos(base("IVR mudo", [{"tipificaciones": ["NO CONTESTA"], "destino": "2"}]))
+        with self.assertRaises(ValueError):    # tipificación desconocida (EQUIVOCADO: el número no es del cliente)
+            fs.normalizar_pasos(base("Predictivo", [{"tipificaciones": ["EQUIVOCADO"], "destino": "2"}]))
+        with self.assertRaises(ValueError):    # una tipificación en dos ramas
+            fs.normalizar_pasos(base("Predictivo", [{"tipificaciones": ["NO CONTESTA"], "destino": "2"},
+                                                    {"tipificaciones": ["NO CONTESTA"], "destino": "parar"}]))
+        # el mismo texto como resultado del marcador y como tipificación no choca
+        r = fs.normalizar_pasos(base("Predictivo", [{"resultados": ["Ocupado"], "tipificaciones": ["NO CONTESTA"],
+                                                     "destino": "2"}]))[0]["ramas"]
+        self.assertEqual(r[0]["tipificaciones"], ["NO CONTESTA"])
+
+    def test_tipificacion_previo_sin_id(self):
+        """Si un paso que le manda clientes no tiene ID, la tipificación toma a todos los de la campaña y lo avisa."""
+        pasos = fs.normalizar_pasos([
+            {"nombre": "Mudo", "canal": "IVR mudo", "buscar": "RBK MUDO", "ramas": [
+                {"resultados": ["Efectiva Audio 1"], "destino": "2"}]},
+            {"nombre": "Pred", "canal": "Predictivo", "campanas": "172897", "ramas": [
+                {"tipificaciones": ["LOCALIZADO SIN ACUERDO"], "destino": "3"}]},
+            {"nombre": "Pred 2", "canal": "Predictivo", "campanas": "181300"}])
+        puentes, avisos = fs.puentes_del_flujo(1, "x", pasos)
+        a = [p for p in puentes if p["fuente"] == "consulta"][0]
+        self.assertEqual(a["previos_ids"], [])
+        self.assertIn("todos los clientes", avisos[0])
+
+    def test_puentes_destino_invalido(self):
+        """El destino necesita UNA campaña con ID; sin eso no hay puente y se dice por qué."""
+        rama = [{"resultados": ["Efectiva Audio 1"], "destino": "2"}]
+        for destino, texto in (({"campanas": "1, 2"}, "2 campañas"),
+                               ({"buscar": "RBK PRED"}, "por nombre"),
+                               ({"canal": "Predictivo", "crear": True}, "no tiene campaña")):
+            pasos = fs.normalizar_pasos([{"nombre": "A", "campanas": "9", "ramas": rama},
+                                         {"nombre": "B", "canal": "Predictivo", **destino}])
+            puentes, avisos = fs.puentes_del_flujo(1, "x", pasos)
+            self.assertEqual(puentes, [])
+            self.assertIn(texto, avisos[0])
+        # origen por texto del nombre: el puente busca las campañas de origen por nombre
+        pasos = fs.normalizar_pasos([{"nombre": "A", "buscar": "RBK IVR PERDIDOS", "ramas": rama},
+                                     {"nombre": "B", "campanas": "172897"}])
+        puentes, _ = fs.puentes_del_flujo(1, "x", pasos)
+        self.assertEqual((puentes[0]["origen_ids"], puentes[0]["origen_nombre"]), ([], "RBK IVR PERDIDOS"))
+
     def test_leer_flujo(self):
         f = fs.leer_flujo({"nombre": "RBK · Perdidos", "operacion": "rbk", "desde": "2026-12-04",
                            "pasos": [{"nombre": "IVR", "campanas": ["1"]}]}, date(2026, 12, 4))
