@@ -126,7 +126,13 @@
     <div class="ep-cuerpo">
       <div class="ep-error" id="epUltimoError" hidden></div>
 
-      <div class="ep-sec">
+      <div class="ep-sec" id="epSecFija" hidden>
+        <div class="ep-titulo">Campaña en EstaQ</div>
+        <div class="ep-ayuda" style="font-size:var(--fs-sm);">Carga a la campaña existente <b id="epFijaId">—</b>: no crea campaña y cada corrida
+          le agrega solo los clientes que todavía no están en ella. Su tipo, cola, vueltas y audios son los que tiene en EstaQ
+          (para alargarle las fechas: Campañas EstaQ › lápiz).</div>
+      </div>
+      <div class="ep-sec" id="epSecCampana">
         <div class="ep-titulo">Campaña en EstaQ</div>
         <div class="ep-grid">
           <div class="ep-campo ep-ancho">
@@ -356,7 +362,8 @@
         { className: 'text-muted small', textContent: `${p.intentos} intentos` }));
       tr.appendChild(tdEstado);
       // Id de la campaña en EstaQ (la del último cargue en las recurrentes) y su nombre debajo.
-      const tdCampana = celda(p.campana_id ? '#' + p.campana_id : '—');
+      const tdCampana = celda((p.campana_id || p.campana_fija) ? '#' + (p.campana_id || p.campana_fija) : '—');
+      if (p.campana_fija) tdCampana.title = 'Carga a esta campaña existente (no crea campaña)';
       if (p.campana_nombre) tdCampana.appendChild(Object.assign(document.createElement('div'),
         { className: 'text-muted small', textContent: p.campana_nombre }));
       tr.appendChild(tdCampana);
@@ -488,7 +495,7 @@
   let remota = false;         // la que se edita corre en otro PC (?copia=): el cambio se le envía
   let columnasPrueba = null;  // columnas de la última «Probar consulta»
   let opcionesEstaq = null;   // colas/skills y celulares de EstaQ (se leen una vez)
-  const intervalo = IntervaloProgramacion($('epIntervalo'), $('epHoraDiaria'), { accion: 'carga' });
+  const intervalo = IntervaloProgramacion($('epIntervalo'), $('epHoraDiaria'), { accion: 'carga', horasFijas: true });
   const esDiaria = () => $('epRepetir').value === 'diaria';
   const tipoActual = () => TIPOS[$('epTipo').value] || { campos: [], audios: [], remarcar: [] };
 
@@ -747,6 +754,11 @@
     $('epDescCorreo').value = campos._descripcion_correo || '';
     $('epExcluir').checked = !!p.excluir_duplicados;
     $('epAcuerdosMes').checked = !!p.excluir_acuerdos_mes;
+    // A una campaña existente: en vez de los datos de la campaña nueva, su ID.
+    $('epSecFija').hidden = !p.campana_fija;
+    $('epSecFija').style.display = p.campana_fija ? '' : 'none';
+    $('epSecCampana').style.display = p.campana_fija ? 'none' : '';
+    $('epFijaId').textContent = p.campana_fija ? `#${p.campana_fija}` : '—';
     const alcance = partesAlcance(p.alcance_duplicados);
     $('epAlcance').value = alcance.modo;
     $('epCampanasDup').value = alcance.ids.split(',').filter(Boolean).join(', ');
@@ -774,13 +786,15 @@
 
   // Mismos campos que /api/ivr/programar; null si falta algo (ya avisó).
   function armarFormulario() {
-    const tipo = $('epTipo').value, info = tipoActual();
-    const campos = { Nombre: $('epNombre').value };
-    fondo.querySelectorAll('[data-campo]').forEach(el => {
+    // A una campaña existente (campana_fija): sus datos son los de EstaQ; aquí no se piden ni se cambian.
+    const fija = !!(editando && editando.campana_fija);
+    const tipo = fija ? editando.tipo_marcado : $('epTipo').value, info = fija ? { campos: [], audios: [] } : tipoActual();
+    const campos = { Nombre: fija ? editando.nombre : $('epNombre').value };
+    if (!fija) fondo.querySelectorAll('#epSecCampana [data-campo]').forEach(el => {
       campos[el.dataset.campo] = el.type === 'checkbox' ? (el.checked ? 'on' : '') : el.value;
     });
     if (!campos.Nombre.trim()) return aviso('Escribe el nombre de la campaña');
-    const invalido = Array.from(fondo.querySelectorAll('input[type=number]')).find(el => !el.checkValidity());
+    const invalido = fija ? null : Array.from(fondo.querySelectorAll('#epSecCampana input[type=number]')).find(el => !el.checkValidity());
     if (invalido) { invalido.reportValidity(); return null; }
     if (info.campos.includes('ColaDestino') && !campos.ColaDestino) return aviso(tipo === 'predictivo' ? 'Elige la skill' : 'Elige la cola destino');
     if (info.campos.includes('WPDesde') && (!campos.WPDesde || !campos.WPDestino)) return aviso('Elige el celular y la plantilla de WhatsApp');

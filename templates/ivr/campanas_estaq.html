@@ -255,6 +255,13 @@
   .eq .negocio .cab .filtro { color: var(--primary-600); font-weight: var(--fw-semibold); }
   /* Ventana de acuerdos (cada acuerdo con su valor): estilos de tabla de tipificacion-campana.css (.tipc) */
   .acu-modal .modal-box { max-width: 860px; }
+  .fch-modal .modal-box { max-width: 520px; }
+  .fch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+  .fch-grid label { display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); margin: 0; }
+  .fch-atajos { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: var(--fs-xs); color: var(--text-2); }
+  .fch-nota { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.5; margin: 12px 0 0; }
+  .fch-pie { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  @media (max-width: 480px) { .fch-grid { grid-template-columns: 1fr; } }
   .acu-modal .tipc td.cli { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: var(--fs-xs); }
   .acu-modal .tipc .buscar-acu { font: inherit; font-size: 16px; height: 34px; padding: 0 var(--sp-2); width: min(320px, 100%);
     border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: var(--text); }
@@ -789,7 +796,7 @@
         <button type="button" data-a="tipificacion" title="Tipificación: todos los resultados del marcador y la gestión de los que pasaron a asesor ${diaTxt()}"><i class="fas fa-list-check"></i></button>
         <button type="button" data-a="positivos" title="Descargar positivos (Excel)"><i class="fas fa-file-arrow-down"></i></button>
         <button type="button" data-a="cambiar" title="Cambiar registros (borra la base y carga una nueva)"><i class="fas fa-right-left"></i></button>
-        <button type="button" data-a="editar" title="Editar en EstaQ (horario, fechas…)"><i class="fas fa-pen-to-square"></i></button>
+        <button type="button" data-a="editar" title="Cambiar fechas y horario (lo demás, en EstaQ)"><i class="fas fa-pen-to-square"></i></button>
         ${c.acciones.borrar ? `<span class="div"></span><button type="button" data-a="borrar" class="peligro" title="Borrar la campaña"><i class="fas fa-trash-can"></i></button>` : ''}
       </div></td></tr>`;
   }
@@ -1098,6 +1105,89 @@
     if (caja.open) armar();
   }
 
+  /* ---------- ventana: cambiar fechas y horario ---------- */
+  // jtortiz 07/12/2026: «crear un editar para cambiar la duración de la campaña» (p. ej. dejar hasta el
+  // 31/12 el destino de un puente). /api/ivr/estaq/campanas/<id>/fechas reenvía el formulario de EstaQ
+  // con solo DiaInicio/DiaFinal/HoraInicio/HoraFinal cambiados y comprueba que lo demás quedó igual.
+  let modalFechas = null, campanaFechas = null;
+  const finDeMes = iso => { const [a, m] = iso.split('-').map(Number); const d = new Date(a, m, 0); return `${a}-${String(m).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  function crearVentanaFechas() {
+    modalFechas = document.createElement('div');
+    modalFechas.className = 'modal-overlay fch-modal';
+    modalFechas.setAttribute('role', 'dialog');
+    modalFechas.setAttribute('aria-modal', 'true');
+    modalFechas.setAttribute('aria-labelledby', 'fchTitulo');
+    modalFechas.innerHTML = `<div class="modal-box"><div class="modal-header"><div><h3 id="fchTitulo">Cambiar fechas y horario</h3><div class="tipc-sub" id="fchSub"></div></div>
+      <button type="button" class="modal-close" aria-label="Cerrar">&times;</button></div>
+      <div class="modal-body">
+        <div class="fch-grid">
+          <label>Desde<input type="date" id="fchDesde" class="form-control form-control-sm"></label>
+          <label>Hasta<input type="date" id="fchHasta" class="form-control form-control-sm"></label>
+          <label>Hora de inicio<input type="time" id="fchHoraIni" class="form-control form-control-sm"></label>
+          <label>Hora final<input type="time" id="fchHoraFin" class="form-control form-control-sm"></label>
+        </div>
+        <div class="fch-atajos">Hasta:
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-hasta="hoy">hoy</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-hasta="mes">fin de mes</button>
+        </div>
+        <p class="fch-nota">Solo cambian las fechas y el horario: tipo, cola, vueltas, remarcado, líneas y registros quedan como están
+          (Omnic lo comprueba después de guardar). Para cambiar otra cosa, <a href="#" id="fchEstaq" target="_blank" rel="noopener">edítala en EstaQ</a>.
+          Una campaña con WhatsApp se edita en EstaQ.</p>
+        <div class="fch-pie"><button type="button" class="btn btn-outline-secondary btn-sm" id="fchCancelar">Cancelar</button>
+          <button type="button" class="btn btn-primary btn-sm" id="fchGuardar"><i class="fas fa-floppy-disk"></i> Guardar en EstaQ</button></div>
+      </div></div>`;
+    document.body.appendChild(modalFechas);
+    const cerrar = () => { modalFechas.classList.remove('active'); document.body.style.overflow = ''; };
+    modalFechas.querySelector('.modal-close').addEventListener('click', cerrar);
+    el('fchCancelar').addEventListener('click', cerrar);
+    modalFechas.addEventListener('click', e => { if (e.target === modalFechas) cerrar(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && modalFechas.classList.contains('active')) cerrar(); });
+    modalFechas.querySelectorAll('[data-hasta]').forEach(b => b.addEventListener('click', () => {
+      const hoy = iso(new Date());
+      el('fchHasta').value = b.dataset.hasta === 'mes' ? finDeMes(el('fchDesde').value || hoy) : hoy;
+    }));
+    el('fchGuardar').addEventListener('click', () => guardarFechas(cerrar));
+  }
+  function abrirFechas(c) {
+    if (!modalFechas) crearVentanaFechas();
+    campanaFechas = c;
+    const [hIni, hFin] = (c.horario || '').split('-').map(h => h.trim().slice(0, 5));
+    el('fchSub').textContent = `#${c.id} · ${c.nombre} · ahora ${c.inicio || '?'} a ${c.fin || '?'}, ${c.horario || 'sin horario'}`;
+    el('fchDesde').value = c.inicio || iso(new Date());
+    el('fchHasta').value = c.fin || c.inicio || iso(new Date());
+    el('fchHoraIni').value = hIni || '08:00';
+    el('fchHoraFin').value = hFin || '19:00';
+    el('fchEstaq').href = `${D.estaq_url}/Campanna_Nueva.php?usuEdit=${encodeURIComponent(c.id)}`;
+    modalFechas.classList.add('active');
+    document.body.style.overflow = 'hidden';
+    el('fchHasta').focus();
+  }
+  async function guardarFechas(cerrar) {
+    const c = campanaFechas;
+    const datos = { dia_inicio: el('fchDesde').value, dia_final: el('fchHasta').value,
+                    hora_inicio: el('fchHoraIni').value, hora_final: el('fchHoraFin').value, campana: c.nombre };
+    if (!datos.dia_inicio || !datos.dia_final || !datos.hora_inicio || !datos.hora_final) { showToast('Completa las fechas y las horas.', 'warning'); return; }
+    if (datos.dia_final < datos.dia_inicio) { showToast('«Hasta» es anterior a «Desde».', 'warning'); return; }
+    if (datos.hora_final <= datos.hora_inicio) { showToast('La hora final debe ser después de la de inicio.', 'warning'); return; }
+    if (!confirm(`¿Cambiar la campaña #${c.id} "${c.nombre}" a ${datos.dia_inicio} – ${datos.dia_final}, de ${datos.hora_inicio} a ${datos.hora_final}?`)) return;
+    const btn = el('fchGuardar');
+    btn.disabled = true;
+    ocupado++;
+    let listo = false;
+    try {
+      const data = await leerJson(await fetch(`/api/ivr/estaq/campanas/${c.id}/fechas`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) }));
+      showToast(data.message || (data.success ? 'Hecho' : 'No se pudo'), data.success ? ((data.otros_cambios || []).length ? 'warning' : 'success') : 'danger');
+      listo = !!data.success;
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      btn.disabled = false;
+      ocupado--;
+    }
+    if (listo) { cerrar(); cargar(false); }   // con ocupado en 0: si no, cargar() no relee
+  }
+
   /* ---------- ventana: cada acuerdo con su valor ---------- */
   // Los acuerdos salen de /api/ivr/resultados (por_campana[id].lista_acuerdos): los mismos que cuenta
   // el chip y la tarjeta (reglas del comité, valor = cuota 1, a la campaña del último contacto del
@@ -1188,7 +1278,7 @@
       showToast('Preparando el Excel de positivos (puede tardar unos segundos)…', 'info');
       return;
     }
-    if (tipo === 'editar') { window.open(`${D.estaq_url}/Campanna_Nueva.php?usuEdit=${encodeURIComponent(c.id)}`, '_blank', 'noopener'); return; }
+    if (tipo === 'editar') { abrirFechas(c); return; }
     if (tipo === 'cambiar') {
       if (!confirm(`Vas a cambiar los registros de la campaña #${c.id} "${c.nombre}".\n\nSe abre el formulario de cargue con la campaña elegida y "Reemplazar la base" marcado: la base actual se borra solo cuando confirmes el cargue de la nueva.\n\nPara cambiar la hora de inicio usa "Editar en EstaQ".`)) return;
       location.href = `/ivr/campanas?existente=${encodeURIComponent(c.id)}&reemplazar=1`;

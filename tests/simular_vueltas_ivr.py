@@ -158,6 +158,14 @@ class EstaqFalso:
                                              "telefono": fila[pos["Telefono 1"]]}
         return {"enviados": len(filas), "mensaje": ""}
 
+    def registros_campana(self, campana_id, por_pagina=1000):
+        EstaqFalso.llamadas.append(["ver_telefonos", str(campana_id)])
+        campana = self.campanas.get(str(campana_id))
+        if campana is None or campana["borrada"]:
+            return []
+        return [{"CodCliente": cod, "Info 1": r["contacto"], "Teléfono": r["telefono"], "Estado": "No Marcado"}
+                for cod, r in campana["registros"].items()]
+
     def total_registros(self, campana_id):
         campana = self.campanas.get(str(campana_id))
         return None if campana is None or campana["borrada"] else len(campana["registros"])
@@ -198,14 +206,30 @@ Reloj.actual = _datetime(2026, 11, 23, 7, 40)
 with A.app.app_context():
     form = {"repetir": "diaria", "hora_inicio": "08:00", "fecha_inicio": DIA1, "fecha_fin": DIA2,
             "cada_minutos": "30", "hora_fin": "10:00"}
+    if MODO == "horas_fijas":
+        # «A horas fijas» 08:00 y 09:30 (la hora de inicio de la pantalla no manda: va la primera).
+        form = {"repetir": "diaria", "hora_inicio": "11:11", "fecha_inicio": DIA1, "fecha_fin": DIA2,
+                "cada_minutos": "horas", "horas_vueltas": "09:30,08:00"}
     cuando, motivo = A._ivr_cuando_programacion(form, Reloj.actual)
     assert not motivo, motivo
+    extra = {}
+    if MODO == "campana_fija":
+        # Campaña que ya existe en EstaQ (cargada fuera de Omnic con C1 y C2), del lunes al 31/12.
+        EstaqFalso.campanas["777"] = {
+            "nombre": "PRED EXISTENTE", "dia": DIA1, "estado": "En ejecución", "borrada": False, "tipo": "Predictivo",
+            "cola": "9057", "hora_inicio": "07:00", "hora_final": "19:00", "creada": "07:00:00",
+            "registros": {"1": {"contacto": "C1", "telefono": "3100000001"}, "2": {"contacto": "C2", "telefono": "3100000002"}}}
+        form = {"repetir": "diaria", "hora_inicio": "08:00", "fecha_inicio": DIA1, "fecha_fin": DIA2,
+                "cada_minutos": "horas", "horas_vueltas": "08:00,09:30"}
+        cuando, motivo = A._ivr_cuando_programacion(form, Reloj.actual)
+        assert not motivo, motivo
+        extra = {"campana_fija": "777"}
     prog = ProgramacionIvr(
         nombre="PRED VUELTAS", tipo_marcado="predictivo", consulta_sql="SELECT Contacto__c, Telefono, Nombre FROM x",
         mapeo=json.dumps({"Telefono 1": "Telefono", "Nombre del Cliente": "Nombre"}),
         campos=json.dumps({"Nombre": "PRED VUELTAS", "ColaDestino": "9057", "Factor": "2",
                            "EstadoRemarcar1": "on", "EstadoRemarcar2": "on", "_audios": {}}),
-        excluir_duplicados=False, usuario="prueba@omnic", **cuando)
+        excluir_duplicados=False, usuario="prueba@omnic", **cuando, **extra)
     A.db.session.add(prog)
     A.db.session.commit()
     PID = prog.id
@@ -248,6 +272,22 @@ ESCENARIO = {
     (DIA2, "09:30"): ([1, 2, 3, 4, 5, 6], _borrar_campana_de_hoy),  # la borraron; corre tarde
     (DIA2, "10:00"): ([1, 2, 3, 4, 5, 6], None),
 }
+if MODO == "horas_fijas":
+    ESCENARIO = {
+        (DIA1, "08:00"): ([1, 2, 3, 4], None),
+        (DIA1, "09:30"): ([1, 2, 3, 4, 5, 6, 7], None),    # 3 nuevos → a la misma campaña
+        (DIA2, "08:00"): ([1, 2, 3], None),                # otro día: campaña nueva
+        (DIA2, "09:30"): ([1, 2, 3, 4, 5], None),
+    }
+if MODO == "campana_fija":
+    def _terminar_la_fija():
+        EstaqFalso.campanas["777"]["estado"] = "Terminada"
+    ESCENARIO = {
+        (DIA1, "08:00"): ([1, 2, 3, 4], None),             # C1 y C2 ya están en la campaña → suben C3 y C4
+        (DIA1, "09:30"): ([1, 2, 3, 4, 5, 6], None),       # suben C5 y C6
+        (DIA2, "08:00"): ([1, 2, 3, 4, 5, 6, 7], None),    # otro día: solo C7 (los demás ya están en la campaña)
+        (DIA2, "09:30"): ([1, 2, 3, 4, 5, 6, 7, 8], _terminar_la_fija),   # terminó: no sube ni crea otra
+    }
 # La app corre la vuelta 09:30 tarde, a las 09:31:30 (el job sale IVR_ANTICIPO antes de la hora).
 TARDE = {(DIA2, "09:30"): A.IVR_ANTICIPO + timedelta(minutes=1, seconds=30)}
 

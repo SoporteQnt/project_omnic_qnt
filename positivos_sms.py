@@ -39,6 +39,7 @@ Sin Flask ni base local: el cliente de BigQuery llega como parámetro.
 """
 
 import io
+import logging
 import threading
 import time
 from collections import defaultdict
@@ -50,12 +51,44 @@ from google.cloud import bigquery
 
 from dashboard_marcador import _GRUPO_OPERACION_SQL, GRUPOS_OPERACION, SIN_OPERACION, leer_operacion, _ejecutar
 
+logger = logging.getLogger(__name__)
+
 P = "capable-arbor-209819"
 COLOMBIA_TZ = pytz.timezone("America/Bogota")
 TABLA_SMS = f"{P}.Mensajeria.Mensajeria_SMS"
 TABLA_GESTIONES = f"{P}.SalesForce.Gestion_Oportunidad__c"
 TABLA_PAGOS = f"{P}.SalesForce.Registro_Pago__c"
 TABLA_INBOUND = f"{P}.QNT_Comercial.inbound_qnt"  # vista; fecha_llamada / hora_llamada en hora Colombia
+# Copia en tabla de la misma vista (mismas columnas). La vista es un EXTERNAL_QUERY a MySQL del IVR:
+# si esa conexión se cae (07/12/2026: «Access denied for user 'root'», la copia llega al 05/12) se lee
+# la copia, para que el Ciclo de clientes, Terminator y SMS › Positivos no fallen enteros.
+TABLA_INBOUND_COPIA = f"{P}.Operacion_Analitica.inbound_qnt"
+INBOUND_REVISION_SEGUNDOS = 600
+_inbound_estado = {"hasta": 0.0, "tabla": TABLA_INBOUND}
+_inbound_lock = threading.Lock()
+
+
+def tabla_inbound() -> str:
+    """La vista inbound_qnt si responde; si no, la copia de Operacion_Analitica. Se revisa con un
+    dry run (gratis, ~1 s) y la respuesta se guarda INBOUND_REVISION_SEGUNDOS."""
+    with _inbound_lock:
+        if time.time() < _inbound_estado["hasta"]:
+            return _inbound_estado["tabla"]
+        tabla = TABLA_INBOUND
+        try:
+            from conexion_bigquery import get_bigquery_client
+            get_bigquery_client().query(f"SELECT id_llamada FROM `{TABLA_INBOUND}` LIMIT 1",
+                                        job_config=bigquery.QueryJobConfig(dry_run=True, use_query_cache=False))
+        except Exception as e:
+            if "EXTERNAL_QUERY" in str(e) or "inbound_qnt" in str(e):
+                logger.warning(f"inbound_qnt: la vista no responde (MySQL del IVR); se usa {TABLA_INBOUND_COPIA}. {str(e)[:200]}")
+                tabla = TABLA_INBOUND_COPIA
+            else:
+                logger.warning(f"inbound_qnt: no se pudo revisar la vista ({str(e)[:200]}); se deja la vista")
+        _inbound_estado.update(hasta=time.time() + INBOUND_REVISION_SEGUNDOS, tabla=tabla)
+        return tabla
+
+
 INBOUND_SKILL, INBOUND_OPCION = "9057", "1"  # línea de clientes (definido por jcdelgadillo 19/10/2026)
 
 SENALES = {  # clave → (nombre, descripción)
@@ -136,7 +169,7 @@ intra AS (
 ev AS (
   SELECT contacto_c AS cli, 'inbound' AS tipo,
          SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', CONCAT(fecha_llamada, ' ', hora_llamada)) AS ts, CAST(NULL AS FLOAT64) AS valor
-  FROM (SELECT DISTINCT id_llamada, contacto_c, fecha_llamada, hora_llamada FROM `{TABLA_INBOUND}`
+  FROM (SELECT DISTINCT id_llamada, contacto_c, fecha_llamada, hora_llamada FROM `{tabla_inbound()}`
         WHERE fecha_llamada >= CAST(@desde AS STRING) AND fecha_llamada < CAST(@mes_fin AS STRING)
           AND skill = '{INBOUND_SKILL}' AND opcion = '{INBOUND_OPCION}'
           AND contacto_c IN (SELECT DISTINCT cli FROM sms))

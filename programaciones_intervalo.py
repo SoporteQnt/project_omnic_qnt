@@ -36,6 +36,16 @@ INTERVALOS = (30, 60, 120)
 HORA_FIN_POR_DEFECTO = "18:00"
 DIAS_GUARDAR_ENVIADOS = 7  # ClienteEnviadoVuelta: lo más viejo se borra al arrancar
 
+# «A horas fijas» (jtortiz 07/12/2026: «quiero una a las 9:30 y una a la 1:30 pm sin crear otra
+# programación»): cada_minutos = HORAS_FIJAS y las horas en horas_vueltas ("09:30,13:30"). Así todo
+# lo que ya mira `cada_minutos` para saber si va por vueltas sigue igual (la primera vuelta del día
+# crea la campaña, las demás le suben los clientes nuevos). Hoy solo lo ofrece el Marcador.
+HORAS_FIJAS = 1
+MAX_HORAS_FIJAS = 12
+# Con horas fijas, cuánto después de su hora se puede correr todavía una vuelta (app apagada,
+# programación creada justo después): hasta 60 min, sin pasar de la vuelta siguiente.
+GRACIA_HORAS_FIJAS = 60
+
 
 def leer_hora(valor):
     """'HH:MM' -> time, o None si no es una hora válida."""
@@ -49,12 +59,37 @@ def leer_hora(valor):
 
 
 def leer_intervalo(valor):
-    """Minutos del intervalo (uno de INTERVALOS) o None (una vez al día)."""
+    """Minutos del intervalo (uno de INTERVALOS), HORAS_FIJAS («horas» o 1) o None (una vez al día)."""
+    texto = str(valor or "").strip().lower()
+    if texto == "horas":
+        return HORAS_FIJAS
     try:
-        minutos = int(str(valor or "").strip() or 0)
+        minutos = int(texto or 0)
     except ValueError:
         return None
-    return minutos if minutos in INTERVALOS else None
+    return minutos if minutos in INTERVALOS or minutos == HORAS_FIJAS else None
+
+
+def leer_horas(valor):
+    """Horas fijas 'HH:MM' ordenadas y sin repetir, de "09:30, 13:30" o de una lista. Las que no son hora se ignoran."""
+    partes = valor if isinstance(valor, (list, tuple)) else re.split(r"[,;\s]+", str(valor or ""))
+    horas = {leer_hora(p) for p in partes}
+    return [h.strftime("%H:%M") for h in sorted(h for h in horas if h is not None)]
+
+
+def es_horas_fijas(prog) -> bool:
+    return leer_intervalo(getattr(prog, "cada_minutos", None)) == HORAS_FIJAS
+
+
+def _gracia(prog, vuelta: str, vueltas) -> int:
+    """Minutos después de la hora de la vuelta en que todavía se corre: cada_minutos, o con horas
+    fijas GRACIA_HORAS_FIJAS sin llegar a la vuelta siguiente."""
+    cada = leer_intervalo(getattr(prog, "cada_minutos", None))
+    if cada != HORAS_FIJAS:
+        return cada or 0
+    siguientes = [_minutos(leer_hora(v)) for v in vueltas if v > vuelta]
+    hasta_siguiente = (siguientes[0] - _minutos(leer_hora(vuelta))) if siguientes else GRACIA_HORAS_FIJAS
+    return max(1, min(GRACIA_HORAS_FIJAS, hasta_siguiente))
 
 
 def _minutos(hora: time) -> int:
@@ -70,11 +105,19 @@ def tiene_intervalo(prog) -> bool:
     return leer_intervalo(getattr(prog, "cada_minutos", None)) is not None
 
 
-def motivo_intervalo_invalido(cada_minutos, hora_inicio, hora_fin, descanso_inicio=None, descanso_fin=None):
+def motivo_intervalo_invalido(cada_minutos, hora_inicio, hora_fin, descanso_inicio=None, descanso_fin=None,
+                              horas=None):
     """Motivo para no aceptar el intervalo, o None si está bien."""
     cada = leer_intervalo(cada_minutos)
     if cada is None:
         return f"Intervalo inválido: use uno de {', '.join(str(m) for m in INTERVALOS)} minutos."
+    if cada == HORAS_FIJAS:
+        lista = leer_horas(horas)
+        if not lista:
+            return "Agrega al menos una hora (HH:MM) en «A horas fijas»."
+        if len(lista) > MAX_HORAS_FIJAS:
+            return f"Máximo {MAX_HORAS_FIJAS} horas fijas al día."
+        return None
     inicio, fin = leer_hora(hora_inicio), leer_hora(hora_fin)
     if inicio is None:
         return "Elige la hora de inicio (HH:MM)."
@@ -95,13 +138,15 @@ def motivo_intervalo_invalido(cada_minutos, hora_inicio, hora_fin, descanso_inic
     return None
 
 
-def vueltas_de_la_jornada(cada_minutos, hora_inicio, hora_fin, descanso_inicio=None, descanso_fin=None):
+def vueltas_de_la_jornada(cada_minutos, hora_inicio, hora_fin, descanso_inicio=None, descanso_fin=None, horas=None):
     """
     Horas 'HH:MM' de las vueltas de un día cualquiera (sin el horario de
     contacto): de hora_inicio a hora_fin cada cada_minutos, sin el descanso
-    (extremos incluidos).
+    (extremos incluidos). Con horas fijas (HORAS_FIJAS), las de `horas`.
     """
     cada = leer_intervalo(cada_minutos)
+    if cada == HORAS_FIJAS:
+        return leer_horas(horas)
     inicio, fin = leer_hora(hora_inicio), leer_hora(hora_fin)
     if cada is None or inicio is None or fin is None or fin < inicio:
         return []
@@ -131,7 +176,7 @@ def vueltas_del_dia(prog, dia: date, festivo=None):
     return [v for v in vueltas_de_la_jornada(
                 getattr(prog, "cada_minutos", None), getattr(prog, "hora_inicio", None),
                 getattr(prog, "hora_fin", None), getattr(prog, "descanso_inicio", None),
-                getattr(prog, "descanso_fin", None))
+                getattr(prog, "descanso_fin", None), getattr(prog, "horas_vueltas", None))
             if abre <= leer_hora(v) < cierra]
 
 
@@ -159,13 +204,13 @@ def vuelta_pendiente(prog, ahora: datetime, festivo=None):
         return None
     if ventana is None or not (ventana[0] <= ahora.time() < ventana[1]):
         return None
-    ya_empezaron = [v for v in vueltas_del_dia(prog, ahora.date(), festivo)
-                    if datetime.combine(ahora.date(), leer_hora(v)) <= ahora]
+    del_dia = vueltas_del_dia(prog, ahora.date(), festivo)
+    ya_empezaron = [v for v in del_dia if datetime.combine(ahora.date(), leer_hora(v)) <= ahora]
     if not ya_empezaron:
         return None
     vuelta = ya_empezaron[-1]
     inicio = datetime.combine(ahora.date(), leer_hora(vuelta))
-    if ahora >= inicio + timedelta(minutes=cada):
+    if ahora >= inicio + timedelta(minutes=_gracia(prog, vuelta, del_dia)):
         return None  # se pasó: ya viene la siguiente (o terminó la jornada)
     ultima = _sin_zona(getattr(prog, "ultima_vuelta", None))
     if ultima is not None and ultima >= inicio:
@@ -247,6 +292,11 @@ def descripcion(prog) -> str:
     cada = leer_intervalo(getattr(prog, "cada_minutos", None))
     if cada is None:
         return ""
+    if cada == HORAS_FIJAS:
+        horas = leer_horas(getattr(prog, "horas_vueltas", None))
+        if not horas:
+            return "A horas fijas (sin horas)"
+        return "A las " + (horas[0] if len(horas) == 1 else ", ".join(horas[:-1]) + " y " + horas[-1])
     etiqueta = {30: "Cada 30 min", 60: "Cada hora", 120: "Cada 2 horas"}.get(cada, f"Cada {cada} min")
     texto = f"{etiqueta} de {getattr(prog, 'hora_inicio', '') or '?'} a {getattr(prog, 'hora_fin', '') or '?'}"
     if getattr(prog, "descanso_inicio", None) and getattr(prog, "descanso_fin", None):
@@ -265,6 +315,12 @@ def leer_formulario(datos: dict):
     if not cada_texto or cada_texto == "0":
         return {}, None
     cada = leer_intervalo(cada_texto)
+    if cada == HORAS_FIJAS:
+        # A horas fijas: hora_fin = la última (para las pantallas); sin descanso.
+        horas = leer_horas(datos.get("horas_vueltas"))
+        campos = {"cada_minutos": HORAS_FIJAS, "horas_vueltas": ",".join(horas) or None,
+                  "hora_fin": horas[-1] if horas else None, "descanso_inicio": None, "descanso_fin": None}
+        return campos, motivo_intervalo_invalido(HORAS_FIJAS, None, None, horas=horas)
     campos = {
         "cada_minutos": cada,
         "hora_fin": str(datos.get("hora_fin") or "").strip()[:5] or HORA_FIN_POR_DEFECTO,

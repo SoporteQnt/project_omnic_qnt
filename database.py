@@ -162,6 +162,8 @@ def _ensure_programacion_ivr_columns():
         "ultimo_resultado": "ALTER TABLE programaciones_ivr ADD COLUMN ultimo_resultado VARCHAR(20)",
         "alcance_duplicados": "ALTER TABLE programaciones_ivr ADD COLUMN alcance_duplicados VARCHAR(300) DEFAULT 'general'",
         "excluir_acuerdos_mes": "ALTER TABLE programaciones_ivr ADD COLUMN excluir_acuerdos_mes BOOLEAN DEFAULT 0",
+        "horas_vueltas": "ALTER TABLE programaciones_ivr ADD COLUMN horas_vueltas VARCHAR(200)",
+        "campana_fija": "ALTER TABLE programaciones_ivr ADD COLUMN campana_fija VARCHAR(20)",
         **_migraciones_intervalo("programaciones_ivr"),
     }
     for column, ddl in migrations.items():
@@ -923,6 +925,12 @@ class ProgramacionIvr(_ColumnasIntervalo, db.Model):
     # «Excluir con acuerdo este mes» (opcional, jtortiz 07/12/2026): fuera quien tiene
     # Fecha_Acuerdo_de_Pago__c_1 desde el 1.º del mes en el intradía (filtro_cartera.acuerdos_mes).
     excluir_acuerdos_mes = db.Column(db.Boolean, default=False)
+    # «A horas fijas» (programaciones_intervalo.HORAS_FIJAS en cada_minutos): "09:30,13:30".
+    horas_vueltas = db.Column(db.String(200), nullable=True)
+    # Programar a una campaña que ya existe en EstaQ (jtortiz 07/12/2026: «pasar de predictivo normal
+    # a programada sin borrar el ID»): cada corrida sube a este ID, nunca crea campaña, y solo a los
+    # clientes que todavía no están en ella. Vacío = crea su campaña (lo de siempre).
+    campana_fija = db.Column(db.String(20), nullable=True)
     fecha_programada = db.Column(db.DateTime, nullable=False)  # naive, hora Colombia (en recurrente, la próxima)
     estado = db.Column(db.String(20), default='pendiente')
     # pendiente / ejecutando / completado / fallido / cancelado / bloqueado_copia /
@@ -965,6 +973,8 @@ class ProgramacionIvr(_ColumnasIntervalo, db.Model):
             "ultima_ejecucion": fecha(self.ultima_ejecucion),
             "ultimo_resultado": self.ultimo_resultado or "",
             **self.intervalo_dict(),
+            "horas_vueltas": self.horas_vueltas or "",
+            "campana_fija": self.campana_fija or "",
         }
 
 

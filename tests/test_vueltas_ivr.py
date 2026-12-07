@@ -169,6 +169,120 @@ def _simular(modo):
         shutil.rmtree(carpeta, ignore_errors=True)
 
 
+class HorasFijas(unittest.TestCase):
+    """«A horas fijas» (jtortiz 07/12/2026): 09:30 y 13:30 en una sola programación."""
+
+    def prog(self, horas="13:30, 9:30,9:30", **extra):
+        datos = {"cada_minutos": pi.HORAS_FIJAS, "horas_vueltas": horas, "hora_inicio": "09:30", "hora_fin": None,
+                 "descanso_inicio": None, "descanso_fin": None, "ultima_vuelta": None}
+        return SimpleNamespace(**{**datos, **extra})
+
+    def test_horas_ordenadas_y_sin_repetir(self):
+        self.assertEqual(pi.leer_horas("13:30, 9:30,9:30 x 25:00"), ["09:30", "13:30"])
+        self.assertEqual(pi.vueltas_del_dia(self.prog(), date(2026, 12, 7), SIN_FESTIVOS), ["09:30", "13:30"])
+        self.assertTrue(pi.tiene_intervalo(self.prog()))
+        self.assertEqual(pi.descripcion(self.prog()), "A las 09:30 y 13:30")
+
+    def test_fuera_del_horario_de_contacto_no_corre(self):
+        prog = self.prog("06:00,09:30,14:30,18:30,19:30")
+        self.assertEqual(pi.vueltas_del_dia(prog, date(2026, 12, 7), SIN_FESTIVOS), ["09:30", "14:30", "18:30"])
+        self.assertEqual(pi.vueltas_del_dia(prog, date(2026, 12, 12), SIN_FESTIVOS), ["09:30", "14:30"])  # sábado hasta 15:00
+        self.assertEqual(pi.vueltas_del_dia(prog, date(2026, 12, 13), SIN_FESTIVOS), [])                 # domingo
+
+    def test_siguiente_y_pendiente(self):
+        prog = self.prog()
+        self.assertEqual(pi.siguiente_vuelta(prog, datetime(2026, 12, 7, 9, 40), festivo=SIN_FESTIVOS),
+                         datetime(2026, 12, 7, 13, 30))
+        self.assertEqual(pi.siguiente_vuelta(prog, datetime(2026, 12, 7, 13, 40), festivo=SIN_FESTIVOS),
+                         datetime(2026, 12, 8, 9, 30))
+        # Margen de 60 min: 10:29 todavía corre la de 09:30, 10:31 ya no.
+        self.assertEqual(pi.vuelta_pendiente(prog, datetime(2026, 12, 7, 10, 29), SIN_FESTIVOS), "09:30")
+        self.assertIsNone(pi.vuelta_pendiente(prog, datetime(2026, 12, 7, 10, 31), SIN_FESTIVOS))
+        # ...sin pasar de la siguiente: con 09:30 y 09:50, a las 09:49 es la de 09:30 y a las 09:55 la de 09:50.
+        cerca = self.prog("09:30,09:50")
+        self.assertEqual(pi.vuelta_pendiente(cerca, datetime(2026, 12, 7, 9, 49), SIN_FESTIVOS), "09:30")
+        self.assertEqual(pi.vuelta_pendiente(cerca, datetime(2026, 12, 7, 9, 55), SIN_FESTIVOS), "09:50")
+
+    def test_formulario(self):
+        campos, error = pi.leer_formulario({"cada_minutos": "horas", "horas_vueltas": "13:30,09:30"})
+        self.assertIsNone(error)
+        self.assertEqual(campos, {"cada_minutos": pi.HORAS_FIJAS, "horas_vueltas": "09:30,13:30", "hora_fin": "13:30",
+                                  "descanso_inicio": None, "descanso_fin": None})
+        self.assertIn("al menos una hora", pi.leer_formulario({"cada_minutos": "horas", "horas_vueltas": ""})[1])
+        muchas = ",".join(f"{h:02d}:00" for h in range(7, 20))
+        self.assertIn("Máximo", pi.leer_formulario({"cada_minutos": "horas", "horas_vueltas": muchas})[1])
+        # Los intervalos de siempre no cambian
+        self.assertEqual(pi.leer_formulario({"cada_minutos": "60", "hora_inicio": "08:00", "hora_fin": "12:00"})[0]["cada_minutos"], 60)
+
+
+class DiaConHorasFijas(unittest.TestCase):
+    """«A horas fijas» 08:00 y 09:30 con el código real de app.py, lunes 23 y martes 24/11/2026."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _simular("horas_fijas")
+        cls.v = {(x["dia"], x["vuelta"]): x for x in cls.r["vueltas"]}
+
+    def test_solo_corren_las_horas_elegidas(self):
+        esperadas = [(d, h) for d in ("2026-11-23", "2026-11-24") for h in ("08:00", "09:30")]
+        self.assertEqual([(x["dia"], x["vuelta"]) for x in self.r["vueltas"]], esperadas)
+        self.assertFalse(any(x.get("inesperada") for x in self.r["vueltas"]))
+        self.assertEqual(self.r["programacion"]["estado"], "completado")
+
+    def test_la_segunda_hora_sube_a_la_misma_campana(self):
+        primera, segunda = self.v[("2026-11-23", "08:00")], self.v[("2026-11-23", "09:30")]
+        self.assertEqual(len(primera["creadas"]), 1)
+        self.assertEqual(segunda["creadas"], [])
+        self.assertEqual(len(segunda["subidas"]), 1)
+        # Es la última del día: la programación suelta la campaña (mañana crea otra), pero los 3 nuevos
+        # quedaron en la de las 08:00.
+        contactos = sorted(r["contacto"] for r in self.r["campanas"][primera["campana_id"]]["registros"].values())
+        self.assertEqual(contactos, ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "SENUELO"])
+        self.assertEqual(len(self.r["campanas"]), 2)   # una por día
+        self.assertIn("3 enviados de 3 nuevos", segunda["resumen"])
+        self.assertEqual(primera["siguiente"], "2026-11-23 09:30")
+        self.assertEqual(self.r["campanas"][primera["campana_id"]]["hora_inicio"], "08:00")
+
+    def test_otro_dia_crea_su_campana(self):
+        lunes, martes = self.v[("2026-11-23", "08:00")], self.v[("2026-11-24", "08:00")]
+        self.assertEqual(len(martes["creadas"]), 1)
+        self.assertNotEqual(martes["campana_id"], lunes["campana_id"])
+
+
+class DiaConCampanaFija(unittest.TestCase):
+    """Programar a una campaña existente (#777, ya con C1 y C2), a las 08:00 y 09:30, lunes y martes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _simular("campana_fija")
+        cls.v = {(x["dia"], x["vuelta"]): x for x in cls.r["vueltas"]}
+
+    def contactos(self):
+        return sorted(r["contacto"] for r in self.r["campanas"]["777"]["registros"].values())
+
+    def test_nunca_crea_campana(self):
+        self.assertEqual(sorted(self.r["campanas"]), ["777"])
+        self.assertTrue(all(not x.get("creadas") for x in self.r["vueltas"]))
+
+    def test_solo_suben_los_que_no_estan_ni_otro_dia(self):
+        # C1 y C2 ya estaban; cada cliente queda una sola vez aunque la consulta lo traiga los dos días.
+        clientes = [c for c in self.contactos() if c != "SENUELO"]
+        self.assertEqual(clientes, ["C1", "C2", "C3", "C4", "C5", "C6", "C7"])
+        self.assertEqual(len(clientes), len(set(clientes)))
+        self.assertEqual(len(self.v[("2026-11-24", "08:00")]["subidas"]), 1)
+        self.assertIn("08:00: 1 enviados", self.v[("2026-11-24", "08:00")]["resumen"] or "")
+        martes = [c for c in self.r["cargues"] if c["campana_id"] == "777" and c["estado"] == "cargado"][-1]
+        self.assertEqual([x for x in martes["contactos"] if x != "SENUELO"], ["C7"])
+        self.assertIn("6 ya estaban en la campaña", martes["mensaje"] or "")
+
+    def test_campana_terminada_no_sube_ni_crea_otra(self):
+        v = self.v[("2026-11-24", "09:30")]
+        self.assertEqual(v["subidas"], [])
+        self.assertEqual(v["creadas"], [])
+        self.assertIn("no crea otra", v["ultimo_error"] or "")
+        self.assertNotIn("C8", self.contactos())
+
+
 class DiaCompletoDeVueltas(unittest.TestCase):
     """Predictivo cada 30 min de 08:00 a 10:00, lunes 23 y martes 24/11/2026 (ver ESCENARIO del simulador)."""
 

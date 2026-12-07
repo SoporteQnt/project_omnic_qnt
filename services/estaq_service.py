@@ -383,6 +383,109 @@ def leer_configuracion_campana(pagina: str) -> dict:
             "remarcar": remarcar}
 
 
+# ─── Editar fechas y horario de una campaña (jtortiz 07/12/2026) ─────────────────────────────
+# Se reenvía el formulario de edición (Campanna_Nueva.php?usuEdit=ID, multipart, oculto Codigo=ID)
+# tal como lo mandaría el navegador sin tocar nada más: EstaQ pone el valor actual de cada <select>
+# como PRIMERA opción y sin «selected» (revisado en #181559: ColaDestino 9075 de primera, Tipo,
+# TipoMarcador, Area, DetectaBuzon…), los checkbox/radio van solo si están marcados, los <textarea>
+# con su texto y los audios como archivo vacío (igual que «Guardar» sin elegir audio). Solo cambian
+# DiaInicio, DiaFinal, HoraInicio y HoraFinal. Después se vuelve a leer y se compara campo por campo.
+CAMPOS_FECHAS = ("DiaInicio", "DiaFinal", "HoraInicio", "HoraFinal")
+# WPDestino lo llena el JavaScript de la página según WPDesde: con WhatsApp configurado, reenviar el
+# formulario lo dejaría vacío. Esas campañas se editan en EstaQ.
+SIN_WHATSAPP = ("", "0")
+
+
+def _attr(etiqueta: str, nombre: str):
+    m = re.search(r"\b%s\s*=\s*(['\"])(.*?)\1" % nombre, etiqueta, re.S | re.I)
+    return html.unescape(m.group(2)) if m else None
+
+
+def leer_formulario_edicion(pagina: str) -> dict:
+    """
+    Lo que enviaría el navegador al pulsar «Guardar» en el formulario de edición sin cambiar nada:
+    {"campos": [(nombre, valor), ...] en orden, "archivos": [nombres de los input file],
+     "codigo": el ID (oculto Codigo), "valores": {nombre: valor} (el último si se repite)}.
+    Lanza EstaqError si no es el formulario.
+    """
+    form = re.search(r"<form[^>]*action=['\"]Campanna_Nueva\.php['\"][^>]*>(.*?)</form>", pagina or "", re.S | re.I)
+    if not form or not re.search(r"name=['\"]NroPasadas['\"]", form.group(1)):
+        raise EstaqError("EstaQ no devolvió el formulario de edición de la campaña.")
+    cuerpo = form.group(1)
+    campos, archivos = [], []
+    for m in re.finditer(r"<(input|select|textarea)\b([^>]*)>(?:(.*?)</\1>)?", cuerpo, re.S | re.I):
+        etiqueta, attrs, interior = m.group(1).lower(), m.group(2), m.group(3) or ""
+        nombre = _attr(attrs, "name")
+        if not nombre or re.search(r"\bdisabled\b", attrs, re.I):
+            continue
+        if etiqueta == "input":
+            tipo = (_attr(attrs, "type") or "text").lower()
+            if tipo == "file":
+                archivos.append(nombre)
+            elif tipo in ("checkbox", "radio"):
+                if re.search(r"\bchecked\b", attrs, re.I):
+                    campos.append((nombre, _attr(attrs, "value") or "on"))
+            elif tipo in ("button", "reset", "image"):
+                continue
+            else:   # text, hidden, date, time, number, submit…
+                campos.append((nombre, _attr(attrs, "value") or ""))
+        elif etiqueta == "select":
+            opciones = re.findall(r"<option([^>]*)>(.*?)(?=<option|</select>|$)", interior, re.S | re.I)
+            if not opciones:
+                campos.append((nombre, ""))
+                continue
+            elegida = next((o for o in opciones if re.search(r"\bselected\b", o[0], re.I)), opciones[0])
+            valor = _attr(elegida[0], "value")
+            campos.append((nombre, valor if valor is not None else _texto_plano(re.sub(r"</option>.*", "", elegida[1], flags=re.S | re.I))))
+        else:   # textarea
+            campos.append((nombre, html.unescape(interior)))
+    valores = dict(campos)
+    return {"campos": campos, "archivos": archivos, "codigo": valores.get("Codigo", ""), "valores": valores}
+
+
+def _hora_segundos(valor: str) -> str:
+    """'09:30' / '09:30:00' → '09:30:00' (como lo trae el formulario)."""
+    texto = str(valor or "").strip()
+    if not re.fullmatch(r"\d{2}:\d{2}(:\d{2})?", texto):
+        raise ValueError(f"Hora inválida: {valor!r} (usa HH:MM).")
+    return texto if len(texto) == 8 else texto + ":00"
+
+
+def campos_con_fechas(formulario: dict, dia_inicio, dia_final, hora_inicio, hora_final) -> list:
+    """Los campos del formulario con las fechas/horas nuevas (el resto igual). ValueError si no sirven."""
+    for dia in (dia_inicio, dia_final):
+        try:
+            datetime.strptime(str(dia), "%Y-%m-%d")
+        except ValueError:
+            raise ValueError(f"Fecha inválida: {dia!r} (usa AAAA-MM-DD).")
+    if str(dia_final) < str(dia_inicio):
+        raise ValueError("La fecha final es anterior a la inicial.")
+    nuevos = {"DiaInicio": str(dia_inicio), "DiaFinal": str(dia_final),
+              "HoraInicio": _hora_segundos(hora_inicio), "HoraFinal": _hora_segundos(hora_final)}
+    if nuevos["HoraFinal"] <= nuevos["HoraInicio"]:
+        raise ValueError("La hora final debe ser después de la hora de inicio.")
+    faltan = [c for c in CAMPOS_FECHAS if c not in formulario["valores"]]
+    if faltan:
+        raise EstaqError(f"El formulario de EstaQ no trae {', '.join(faltan)}: no se edita.")
+    return [(n, nuevos.get(n, v)) for n, v in formulario["campos"]]
+
+
+def motivo_no_editar_fechas(formulario: dict, campana_id: str):
+    """Por qué no se puede editar desde Omnic (o None)."""
+    if re.sub(r"\D", "", str(formulario.get("codigo") or "")) != re.sub(r"\D", "", str(campana_id)):
+        return f"EstaQ devolvió el formulario de otra campaña (#{formulario.get('codigo')}), no de la #{campana_id}."
+    if str(formulario["valores"].get("WPDesde", "") or "").strip() not in SIN_WHATSAPP:
+        return "La campaña tiene WhatsApp configurado (WPDesde/WPDestino): edítala en EstaQ para no perderlo."
+    return None
+
+
+def diferencias_formulario(antes: dict, despues: dict, ignorar=CAMPOS_FECHAS) -> list:
+    """Campos (fuera de las fechas) que cambiaron entre dos lecturas del formulario."""
+    nombres = sorted(set(antes["valores"]) | set(despues["valores"]))
+    return [(n, antes["valores"].get(n), despues["valores"].get(n)) for n in nombres
+            if n not in ignorar and antes["valores"].get(n) != despues["valores"].get(n)]
+
+
 def _href(fragmento: str, patron: str):
     """Enlace (sin escapar) del fragmento que contiene `patron`, o None."""
     m = re.search(r"href=['\"]([^'\"]*%s[^'\"]*)['\"]" % patron, fragmento or "")
@@ -735,6 +838,48 @@ class EstaqClient:
         if r.status_code != 200:
             raise EstaqError(f"EstaQ respondió {r.status_code} al abrir la campaña #{cid}.")
         return leer_configuracion_campana(decodificar_pagina(r.content))
+
+    def formulario_edicion(self, campana_id: str) -> dict:
+        """leer_formulario_edicion del lápiz de la campaña (solo GET)."""
+        cid = re.sub(r"\D", "", str(campana_id))
+        self._asegurar_login()
+        r = self.session.get(self._url(f"Campanna_Nueva.php?usuEdit={cid}"), timeout=60)
+        if r.status_code != 200:
+            raise EstaqError(f"EstaQ respondió {r.status_code} al abrir la campaña #{cid}.")
+        return leer_formulario_edicion(decodificar_pagina(r.content))
+
+    def cambiar_fechas(self, campana_id: str, dia_inicio, dia_final, hora_inicio, hora_final) -> dict:
+        """
+        Cambia DiaInicio, DiaFinal, HoraInicio y HoraFinal de una campaña existente y nada más
+        (ver leer_formulario_edicion). Vuelve a leer el formulario y compara: devuelve
+        {"antes": {campo: valor}, "despues": {campo: valor}, "otros_cambios": [(campo, antes, después)]}.
+        Lanza EstaqError si no se puede editar o si EstaQ no guardó las fechas; ValueError si los
+        datos no sirven (antes de enviar nada).
+        """
+        cid = re.sub(r"\D", "", str(campana_id))
+        antes = self.formulario_edicion(cid)
+        motivo = motivo_no_editar_fechas(antes, cid)
+        if motivo:
+            raise EstaqError(motivo)
+        campos = campos_con_fechas(antes, dia_inicio, dia_final, hora_inicio, hora_final)
+        partes = [(n, (None, str(v))) for n, v in campos]
+        partes += [(n, ("", b"", "application/octet-stream")) for n in antes["archivos"]]
+        r = self.session.post(self._url("Campanna_Nueva.php"), files=partes,
+                              headers={"Referer": self._url(f"Campanna_Nueva.php?usuEdit={cid}")}, timeout=120)
+        if r.status_code != 200:
+            raise EstaqError(f"EstaQ respondió {r.status_code} al guardar la campaña #{cid}.")
+        despues = self.formulario_edicion(cid)
+        esperado = dict(campos)
+        no_quedo = [c for c in CAMPOS_FECHAS if despues["valores"].get(c) != esperado[c]]
+        if no_quedo:
+            mensaje = self._mensaje_respuesta(r.text)
+            raise EstaqError(f"EstaQ no guardó {', '.join(no_quedo)} de la campaña #{cid}"
+                             + (f": {mensaje}" if mensaje else "."))
+        logger.info("EstaQ: campaña %s, fechas %s → %s", cid,
+                    {c: antes["valores"].get(c) for c in CAMPOS_FECHAS}, {c: esperado[c] for c in CAMPOS_FECHAS})
+        return {"antes": {c: antes["valores"].get(c) for c in CAMPOS_FECHAS},
+                "despues": {c: despues["valores"].get(c) for c in CAMPOS_FECHAS},
+                "otros_cambios": diferencias_formulario(antes, despues)}
 
     def registros_campana(self, campana_id: str, por_pagina: int = 1000) -> list:
         """

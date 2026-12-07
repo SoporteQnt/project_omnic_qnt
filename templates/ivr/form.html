@@ -342,6 +342,7 @@
             <span class="text-muted small" id="progCuando" style="margin-left:10px;"></span>
           </div>
           <div class="sms-help" id="ayudaProgramar"><span>Solo con consulta SQL (no con Excel). A la hora de inicio se vuelve a correr la consulta, se crea la campaña con el nombre de ese día (termina a las 19:00) y se cargan los registros. En "Todos los días" se repite cada día con horario de contacto y se saltan domingos, festivos y los sábados después de las 15:00. Se ven en <a href="/ivr/programaciones">Programaciones</a>.</span></div>
+          <div class="sms-help" id="ayudaProgramarExistente" style="display:none;"><span>Solo con consulta SQL. <b>No se crea campaña:</b> a cada hora programada se vuelve a correr la consulta y a la campaña existente (el ID del paso 1, sin borrarle nada) se le agregan <b>solo los clientes que todavía no están en ella</b> (se revisa en EstaQ), así no se duplica ni ese día ni los siguientes. La campaña debe seguir vigente: si termina o se vence, la carga no se hace y lo avisa (alárgale las fechas en Campañas EstaQ › lápiz). «Reemplazar la base» no aplica al programar. Se ven en <a href="/ivr/programaciones">Programaciones</a>.</span></div>
         </div>
       </form>
     </div>
@@ -1078,8 +1079,10 @@
     document.getElementById('ayudaSinConsulta').style.display = existente ? 'none' : '';
     document.getElementById('boxExistente').style.display = existente ? '' : 'none';
     document.getElementById('boxNueva').style.display = existente ? 'none' : '';
-    document.getElementById('boxProgramar').style.display = existente ? 'none' : '';
+    // A una campaña existente también se puede programar: cada corrida le agrega los clientes nuevos (campana_fija).
+    document.getElementById('boxProgramar').style.display = '';
     document.getElementById('ayudaProgramar').style.display = existente ? 'none' : '';
+    document.getElementById('ayudaProgramarExistente').style.display = existente ? '' : 'none';
     pintarArchivos();   // muestra u oculta la operación de cada archivo
     pintarOperaciones();
     actualizarBotones();
@@ -1208,7 +1211,12 @@
 
   // Arma el FormData de /api/ivr/cargar y /api/ivr/programar; null si falta algo (ya avisó).
   function armarFormulario(programar) {
-    const existente = !programar && modoExistente();
+    // Programar a una campaña existente: va su ID (campana_existente) y no los datos de una campaña nueva.
+    const existente = modoExistente();
+    if (programar && existente && document.getElementById('reemplazarBase').checked) {
+      showToast('Programar no reemplaza la base: apaga «Reemplazar la base» (cada corrida agrega solo los clientes que no están en la campaña).', 'warning');
+      return null;
+    }
     const sinRegistros = !programar && soloCrear();
     const fd = new FormData();
     fd.append('usuario', document.getElementById('usuario').value.trim());
@@ -1410,7 +1418,7 @@
   const fechaCorta = iso => { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; };
   const esDiaria = () => $p('progRepetir').value === 'diaria';
   // Cada N minutos (vueltas) en "Todos los días".
-  const intervalo = IntervaloProgramacion($p('intervaloIvr'), $p('progHoraRecurrente'), { accion: 'carga' });
+  const intervalo = IntervaloProgramacion($p('intervaloIvr'), $p('progHoraRecurrente'), { accion: 'carga', horasFijas: true });
 
   // Texto de cuándo va a cargar (también se usa en la confirmación).
   function textoCuando() {
@@ -1418,7 +1426,9 @@
       const hora = $p('progHoraRecurrente').value;
       if (!hora) return '';
       const vueltas = intervalo.valores();
-      let txt = vueltas.cada_minutos ? `Cada ${vueltas.cada_minutos} min de ${hora} a ${vueltas.hora_fin}` : `Todos los días a las ${hora}`;
+      let txt = vueltas.cada_minutos === 'horas'
+        ? `Todos los días a las ${(vueltas.horas_vueltas || '').split(',').join(', ')} (una sola campaña al día)`
+        : vueltas.cada_minutos ? `Cada ${vueltas.cada_minutos} min de ${hora} a ${vueltas.hora_fin}` : `Todos los días a las ${hora}`;
       txt += ` desde ${fechaCorta($p('progFechaInicio').value || hoyIso())}`;
       txt += $p('progFechaFin').value ? ` hasta ${fechaCorta($p('progFechaFin').value)}` : ' sin fecha final';
       return txt + ' (se saltan domingos y festivos)';
@@ -1464,7 +1474,10 @@
       fd.append('fecha_programada', `${$p('progFecha').value}T${$p('progHora').value}`);
     }
     fd.append('descripcion_correo', $p('progDescCorreo').value.trim());
-    if (!confirm(`¿Programar el cargue? ${textoCuando()}. A esa hora se vuelve a correr la consulta.`)) return;
+    const destinoProg = modoExistente()
+      ? ` A esa hora se vuelve a correr la consulta y se agregan a la campaña existente #${document.getElementById('campanaExistente').value.trim()} solo los clientes que no están en ella (no se crea campaña).`
+      : ' A esa hora se vuelve a correr la consulta.';
+    if (!confirm(`¿Programar el cargue? ${textoCuando()}.${destinoProg}`)) return;
     setLoading(btnProgramar, true);
     bloquearModo(true);
     try {

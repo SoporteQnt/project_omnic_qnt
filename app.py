@@ -13507,6 +13507,32 @@ def _ivr_campana_en_estaq(cliente, campana_id, dia):
     return next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
 
 
+def _ivr_quitar_ya_en_campana(cliente, campana_id, registros, telefono_col):
+    """
+    Programación a una campaña existente (campana_fija): quita de la base a quien ya está en esa
+    campaña, por Contacto__c o teléfono — su «Ver Teléfonos» de EstaQ más lo que Omnic le cargó
+    (IvrCargueRegistro), igual que el puente por consulta. Así no se duplica ni el mismo día ni los
+    siguientes. Devuelve (registros que quedan, cuántos ya estaban). Si EstaQ no responde, lanza: sin
+    poder revisarlo no se sube (duplicaría).
+    """
+    import puente_ivr as _pi
+    from database import IvrCargue, IvrCargueRegistro
+    from ivr_validacion import COLUMNA_CONTACTO
+    cargados = (db.session.query(IvrCargueRegistro.contacto_id, IvrCargueRegistro.telefono)
+                .join(IvrCargue, IvrCargue.id == IvrCargueRegistro.cargue_id)
+                .filter(IvrCargue.campana_id == str(campana_id), IvrCargue.estado == "cargado").all())
+    destino = _pi.en_destino(cliente.registros_campana(campana_id), cargados)
+    quedan, ya = [], 0
+    for fila in registros:
+        contacto = str(fila.get(COLUMNA_CONTACTO) or "").strip()
+        telefono = _pi.tel10(fila.get(telefono_col))
+        if (contacto and contacto in destino["contactos"]) or (telefono and telefono in destino["telefonos"]):
+            ya += 1
+            continue
+        quedan.append(fila)
+    return quedan, ya
+
+
 @app.route("/api/ivr/opciones", methods=["GET"])
 def ivr_opciones():
     """Colas destino (skills del Predictivo) y celulares de WhatsApp actuales de EstaQ."""
@@ -14737,21 +14763,50 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                 claves = _vuelta_guardar_enviados("ivr", prog, ahora.date(), claves_nuevas)
             if not registros:
                 raise _IvrSinReintento("No quedan registros para cargar tras la validación.")
+            # 2b. A una campaña existente (campana_fija): debe seguir viva en EstaQ (esta programación
+            # nunca crea otra) y solo van los clientes que todavía no están en ella.
+            fija = re.sub(r"\D", "", getattr(prog, "campana_fija", None) or "")
+            cliente, fila_estaq = None, None
+            if fija:
+                from ivr_programaciones import campana_para_vuelta
+                cliente = EstaqClient()
+                cliente.login()
+                fila_estaq = _ivr_campana_en_estaq(cliente, fija, None)   # hoy y las vigentes
+                if fila_estaq is not False:
+                    accion, aviso_campana = campana_para_vuelta(fila_estaq)
+                    if accion == "crear":
+                        raise _IvrSinReintento(
+                            f"No se cargó: {aviso_campana} (#{fija}). Esta programación carga a esa campaña y no "
+                            f"crea otra: alárgale las fechas (Campañas EstaQ › lápiz) o cambia el ID.")
+                registros, ya_en_campana = _ivr_quitar_ya_en_campana(cliente, fija, registros, v["telefono_col"])
+                if ya_en_campana:
+                    aviso_campana = " · ".join(x for x in (aviso_campana, f"{ya_en_campana} ya estaban en la campaña") if x)
+                if not registros:
+                    texto = f"los clientes de la consulta ya están en la campaña #{fija} ({ya_en_campana})"
+                    if vuelta:
+                        raise SinClientesNuevos(f"Vuelta {vuelta}: {texto}.")
+                    raise _IvrSinReintento(f"No quedan registros para cargar: {texto}.")
             try:
                 filas, destinos = construir_filas_estaq(registros, json.loads(prog.mapeo or "{}"))
                 campos = json.loads(prog.campos or "{}")
-                audios = _ivr_audios_de_programacion(campos)
+                audios = {} if fija else _ivr_audios_de_programacion(campos)
                 campos = {k: val for k, val in campos.items() if not k.startswith("_")}
                 campos.update(DiaInicio=hoy, DiaFinal=hoy, HoraInicio=inicio.strftime("%H:%M"))
-                campos = preparar_campos_tipo(prog.tipo_marcado, campos, audios)
+                if not fija:
+                    campos = preparar_campos_tipo(prog.tipo_marcado, campos, audios)
             except EstaqError as exc:
                 raise _IvrSinReintento(str(exc))
 
             # 3. Campaña (si un intento anterior o una vuelta anterior ya la creó, se reutiliza) y cargue.
-            cliente = EstaqClient()
-            cliente.login()
+            if cliente is None:
+                cliente = EstaqClient()
+                cliente.login()
             nombre = prog.nombre
-            if vuelta and prog.campana_id:
+            if fija:
+                prog.campana_id = fija
+                if fila_estaq:
+                    nombre = fila_estaq.get("nombre") or nombre
+            elif vuelta and prog.campana_id:
                 # Vueltas siguientes: la campaña del día debe seguir viva en EstaQ. Si la borraron o
                 # terminó, lo que se le suba no se marca: se crea otra para el resto del día.
                 from ivr_programaciones import campana_para_vuelta
@@ -14814,7 +14869,8 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             mensaje = str(exc)
             if vuelta:
                 _vuelta_quitar_enviados("ivr", prog.id, ahora.date(), claves)
-            if prog.campana_id or filas:
+            # A una campaña existente el ID viene de antes: si no se llegó a armar filas, no hubo cargue.
+            if filas or (prog.campana_id and not getattr(prog, "campana_fija", None)):
                 _ivr_guardar_cargue(prog.campana_id, prog.nombre, prog.tipo_marcado, prog.consulta_sql,
                                     filas, destinos, "error", mensaje,
                                     usuario=prog.usuario, programacion_id=prog.id)
@@ -14968,7 +15024,15 @@ def ivr_programar():
 
     form = request.form
     query = (form.get("query") or "").strip().rstrip(";")
+    # A una campaña que ya existe (campana_existente): cada corrida sube a ese ID y nunca crea otra.
+    fija = re.sub(r"\D", "", form.get("campana_existente") or "")
+    if fija and form.get("reemplazar", "false").lower() == "true":
+        return jsonify({"success": False, "message": "Programar no reemplaza la base: apaga «Reemplazar la base» "
+                        "(cada corrida agrega solo los clientes que todavía no están en la campaña)."}), 400
     tipo_marcado = form.get("tipo_marcado") or "audio"
+    if fija:
+        tipo_historial, nombre_historial = _ivr_datos_campana(fija)
+        tipo_marcado = tipo_historial or form.get("tipo_marcado") or "predictivo"
     if not query or not _ivr_consulta_lectura(query):
         return jsonify({"success": False, "message": "Consulta SQL SELECT/WITH requerida."}), 400
     if tipo_marcado not in TIPOS_MARCADO:
@@ -14979,6 +15043,9 @@ def ivr_programar():
         mapeo = json.loads(form.get("mapeo") or "{}")
     except ValueError:
         return jsonify({"success": False, "message": "Campos o mapeo con formato inválido."}), 400
+    if fija:
+        # Los datos de la campaña son los que ya tiene en EstaQ: aquí solo el nombre, para listas y logs.
+        campos = {"Nombre": nombre_historial or f"CAMPAÑA EXISTENTE #{fija}"}
     if not mapeo.get("Telefono 1"):
         return jsonify({"success": False, "message": "Asigna la columna de Telefono 1."}), 400
     excluir = form.get("excluir_duplicados", "true").lower() == "true"
@@ -14992,31 +15059,33 @@ def ivr_programar():
         return jsonify({"success": False, "message": motivo}), 400
     recurrente = cuando["tipo_programacion"] == "recurrente"
     fecha = cuando["fecha_programada"]
-    motivo = _ivr_motivo_nombre(campos.get("Nombre"), fecha) or _ivr_motivo_consulta_programada(query, mapeo)
+    motivo = ((None if fija else _ivr_motivo_nombre(campos.get("Nombre"), fecha))
+              or _ivr_motivo_consulta_programada(query, mapeo))
     if motivo:
         return jsonify({"success": False, "message": motivo}), 400
 
     audios = {}
-    for campo in CAMPOS_AUDIO:
-        archivo = request.files.get(campo)
-        if archivo and archivo.filename:
-            audios[campo] = (archivo.filename, archivo.read())
-    # Audio con voz: al programar solo texto fijo (se genera ahora y se guarda como los subidos).
-    try:
-        voces = _ivr_voces_formulario(form)
-        if voces and _ivr_voces_con_variables(voces):
-            return jsonify({"success": False, "message": "Programar todavía no admite variables en el audio: "
-                            "usa un texto fijo o carga ahora."}), 400
-        audios.update(_ivr_audios_con_voz(voces))
-    except ValueError as exc:  # voz_ivr.ErrorVoz
-        return jsonify({"success": False, "message": str(exc)}), 400
-    # Misma revisión que al cargar, con la fecha y hora de la programación.
-    dia = fecha.strftime("%Y-%m-%d")
-    try:
-        preparar_campos_tipo(tipo_marcado, {**campos, "DiaInicio": dia, "DiaFinal": dia,
-                                            "HoraInicio": fecha.strftime("%H:%M")}, audios)
-    except EstaqError as exc:
-        return jsonify({"success": False, "message": str(exc)}), 400
+    if not fija:
+        for campo in CAMPOS_AUDIO:
+            archivo = request.files.get(campo)
+            if archivo and archivo.filename:
+                audios[campo] = (archivo.filename, archivo.read())
+        # Audio con voz: al programar solo texto fijo (se genera ahora y se guarda como los subidos).
+        try:
+            voces = _ivr_voces_formulario(form)
+            if voces and _ivr_voces_con_variables(voces):
+                return jsonify({"success": False, "message": "Programar todavía no admite variables en el audio: "
+                                "usa un texto fijo o carga ahora."}), 400
+            audios.update(_ivr_audios_con_voz(voces))
+        except ValueError as exc:  # voz_ivr.ErrorVoz
+            return jsonify({"success": False, "message": str(exc)}), 400
+        # Misma revisión que al cargar, con la fecha y hora de la programación.
+        dia = fecha.strftime("%Y-%m-%d")
+        try:
+            preparar_campos_tipo(tipo_marcado, {**campos, "DiaInicio": dia, "DiaFinal": dia,
+                                                "HoraInicio": fecha.strftime("%H:%M")}, audios)
+        except EstaqError as exc:
+            return jsonify({"success": False, "message": str(exc)}), 400
 
     campos = {k: v for k, v in campos.items() if k not in ("DiaInicio", "DiaFinal", "HoraInicio")}
     prog = ProgramacionIvr(
@@ -15027,6 +15096,7 @@ def ivr_programar():
         excluir_duplicados=excluir,
         alcance_duplicados=alcance,
         excluir_acuerdos_mes=excluir_acuerdos,
+        campana_fija=fija or None,
         usuario=registro_logs.usuario_sesion() or (form.get("usuario") or "").strip() or None,
         **cuando,
     )
@@ -15080,6 +15150,9 @@ def _ivr_cuando_programacion(form, ahora, prog=None):
     intervalo, error_intervalo = leer_formulario(form) if recurrente else ({}, None)
     if error_intervalo:
         return None, error_intervalo
+    if intervalo.get("horas_vueltas"):
+        # A horas fijas: la hora de inicio es la primera de la lista (la de la pantalla no manda).
+        hora_inicio = intervalo["horas_vueltas"].split(",")[0]
     if recurrente:
         motivo = motivo_recurrente_invalida(hora_inicio, fecha_inicio, fecha_fin, ahora)
         if motivo:
@@ -15092,7 +15165,9 @@ def _ivr_cuando_programacion(form, ahora, prog=None):
             # Primera vuelta: la que está en curso ahora (si empezó hace menos de N minutos) o la
             # siguiente. Al editar, la siguiente: la de ahora ya se hizo.
             from types import SimpleNamespace
-            desde = ahora if prog is not None else ahora - timedelta(minutes=intervalo["cada_minutos"])
+            from programaciones_intervalo import GRACIA_HORAS_FIJAS, HORAS_FIJAS
+            gracia = GRACIA_HORAS_FIJAS if intervalo["cada_minutos"] == HORAS_FIJAS else intervalo["cada_minutos"]
+            desde = ahora if prog is not None else ahora - timedelta(minutes=gracia)
             if fecha_inicio and fecha_inicio > ahora.strftime("%Y-%m-%d"):
                 desde = datetime.strptime(fecha_inicio, "%Y-%m-%d") - timedelta(minutes=1)
             fecha = siguiente_vuelta(SimpleNamespace(hora_inicio=hora_inicio, **intervalo), desde, fecha_fin)
@@ -15119,7 +15194,7 @@ def _ivr_cuando_programacion(form, ahora, prog=None):
         "hora_inicio": hora_inicio if recurrente else None,
         "fecha_inicio": (fecha_inicio or ahora.strftime("%Y-%m-%d")) if recurrente else None,
         "fecha_fin": fecha_fin if recurrente else None,
-        **{c: intervalo.get(c) for c in ("cada_minutos", "hora_fin", "descanso_inicio", "descanso_fin")},
+        **{c: intervalo.get(c) for c in ("cada_minutos", "hora_fin", "descanso_inicio", "descanso_fin", "horas_vueltas")},
     }, None
 
 
@@ -15127,10 +15202,12 @@ def _ivr_texto_cuando(prog):
     """'Todos los días 07:00 desde … hasta …' / 'Cada 30 min de … , desde …' / 'Una vez …'."""
     from ivr_programaciones import descripcion
     from programaciones_intervalo import descripcion as descripcion_intervalo
+    a_fija = f" → a la campaña existente #{prog.campana_fija}" if getattr(prog, "campana_fija", None) else ""
     if prog.cada_minutos:
         return (f"{descripcion_intervalo(prog)}, desde {prog.fecha_inicio}"
-                + (f" hasta {prog.fecha_fin}" if prog.fecha_fin else " (sin fecha final)"))
-    return descripcion(prog.tipo_programacion, prog.fecha_programada, prog.hora_inicio, prog.fecha_inicio, prog.fecha_fin)
+                + (f" hasta {prog.fecha_fin}" if prog.fecha_fin else " (sin fecha final)") + a_fija)
+    return descripcion(prog.tipo_programacion, prog.fecha_programada, prog.hora_inicio, prog.fecha_inicio,
+                       prog.fecha_fin) + a_fija
 
 
 def _ivr_motivo_nombre(nombre, fecha):
@@ -15342,7 +15419,13 @@ def ivr_programacion_editar(prog_id):
     if motivo:
         return jsonify({"success": False, "message": motivo}), 400
     fecha = cuando["fecha_programada"]
-    motivo = _ivr_motivo_nombre(campos.get("Nombre"), fecha) or _ivr_motivo_consulta_programada(query, mapeo)
+    fija = re.sub(r"\D", "", getattr(prog, "campana_fija", None) or "")
+    if fija:
+        # A una campaña existente: sus datos (nombre, cola, audios…) son los que ya tiene en EstaQ.
+        tipo_marcado = prog.tipo_marcado
+        campos = {k: v for k, v in guardados.items() if not k.startswith("_")}
+    motivo = ((None if fija else _ivr_motivo_nombre(campos.get("Nombre"), fecha))
+              or _ivr_motivo_consulta_programada(query, mapeo))
     if motivo:
         return jsonify({"success": False, "message": motivo}), 400
 
@@ -15358,12 +15441,15 @@ def ivr_programacion_editar(prog_id):
     campos = {**{k: v for k, v in guardados.items() if not k.startswith("_")},
               **{k: v for k, v in campos.items() if k not in ("DiaInicio", "DiaFinal", "HoraInicio")}}
     dia = fecha.strftime("%Y-%m-%d")
-    try:
-        preparar_campos_tipo(tipo_marcado, {**campos, "DiaInicio": dia, "DiaFinal": dia,
-                                            "HoraInicio": fecha.strftime("%H:%M")},
-                             {**{c: True for c in rutas}, **nuevos})
-    except EstaqError as exc:
-        return jsonify({"success": False, "message": str(exc)}), 400
+    if fija:
+        nuevos = {}   # una campaña existente usa sus propios audios de EstaQ
+    else:
+        try:
+            preparar_campos_tipo(tipo_marcado, {**campos, "DiaInicio": dia, "DiaFinal": dia,
+                                                "HoraInicio": fecha.strftime("%H:%M")},
+                                 {**{c: True for c in rutas}, **nuevos})
+        except EstaqError as exc:
+            return jsonify({"success": False, "message": str(exc)}), 400
 
     carpeta = os.path.join(IVR_CARPETA_AUDIOS, str(prog.id))
     os.makedirs(carpeta, exist_ok=True)
@@ -17859,6 +17945,51 @@ def ivr_estaq_campana_accion(campana_id):
              "INFO" if ok else "WARNING")
     return jsonify({"success": ok, "message": mensaje, "campana": despues, "campana_nombre": campana["nombre"],
                     "accion": texto}), (200 if ok else 409)
+
+
+@app.route("/api/ivr/estaq/campanas/<campana_id>/fechas", methods=["POST"])
+@_con_estaq_exclusivo
+def ivr_estaq_campana_fechas(campana_id):
+    """
+    Cambia la duración de una campaña de EstaQ (jtortiz 07/12/2026: «crear un editar para cambiar la
+    duración de la campaña», p. ej. dejar hasta el 31/12 el destino de un puente). JSON: dia_inicio,
+    dia_final (AAAA-MM-DD), hora_inicio, hora_final (HH:MM), campana (nombre, para el mensaje), usuario.
+    Solo cambian esos cuatro campos: EstaqClient.cambiar_fechas reenvía el formulario de edición tal
+    cual y lo vuelve a leer para comprobar que nada más cambió. Campañas con WhatsApp: se editan en EstaQ.
+    """
+    from modo_prueba import es_copia_prueba
+    from services.estaq_service import EstaqClient, EstaqError
+    datos = request.get_json(silent=True) or {}
+    usuario = registro_logs.usuario_sesion() or " ".join(str(datos.get("usuario") or "").split())[:80]
+    campana_id = re.sub(r"\D", "", campana_id or "")
+    nombre = " ".join(str(datos.get("campana") or "").split())[:120]
+    if not campana_id:
+        return jsonify({"success": False, "message": "Campaña no válida."}), 400
+    if es_copia_prueba():
+        return jsonify({"success": False,
+                        "message": "Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): no se cambian campañas de EstaQ."}), 403
+    try:
+        r = EstaqClient().cambiar_fechas(campana_id, datos.get("dia_inicio"), datos.get("dia_final"),
+                                         datos.get("hora_inicio"), datos.get("hora_final"))
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except EstaqError as exc:
+        log_task(f"⚠️ EstaQ cambiar fechas de la campaña #{campana_id}: {exc} (responsable: {usuario or 'sin nombre'})",
+                 "WARNING")
+        return jsonify({"success": False, "message": str(exc)}), 502
+    except Exception as exc:
+        logger.exception(f"Error cambiando las fechas de la campaña EstaQ {campana_id}")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    a, d = r["antes"], r["despues"]
+    corta = lambda h: (h or "")[:5]
+    mensaje = (f"Campaña #{campana_id}{f' {nombre}' if nombre else ''}: "
+               f"{a['DiaInicio']} a {a['DiaFinal']} {corta(a['HoraInicio'])}–{corta(a['HoraFinal'])} → "
+               f"{d['DiaInicio']} a {d['DiaFinal']} {corta(d['HoraInicio'])}–{corta(d['HoraFinal'])}.")
+    if r["otros_cambios"]:
+        mensaje += " Ojo, EstaQ también cambió: " + ", ".join(f"{n} ({x!r} → {y!r})" for n, x, y in r["otros_cambios"][:5])
+    log_task(f"{'⚠️' if r['otros_cambios'] else '📞'} EstaQ cambiar fechas: {mensaje} "
+             f"(responsable: {usuario or 'sin nombre'})", "WARNING" if r["otros_cambios"] else "INFO")
+    return jsonify({"success": True, "message": mensaje, **r})
 
 
 cargar_programaciones_ivr_al_iniciar()
