@@ -98,13 +98,28 @@ REGISTROS_DESTINO = [
 ENVIADOS_API = []
 LEER_DESTINO_FALLA = {"si": False}
 
+# Fuente IVR (desde el 04/12/2026 el puente lee EstaQ por la API, sin la sesión web).
+ORIGEN_IVR, DESTINO_IVR = "181100", "181200"
+REGISTROS_ORIGEN_API = [   # tal como los devuelve Solati_MarcadorEstadoTelefonos
+    {"CodCliente": 1, "Telefono1": "3101111111", "status": 93, "Info1": "C_IVR1", "NombreCliente": "ANA"},
+    {"CodCliente": 2, "Telefono1": "3102222222", "status": 92, "Info1": "C_IVR2", "NombreCliente": ""},
+    {"CodCliente": 3, "Telefono1": "3103333333", "status": 11, "Info1": "C_IVR3", "NombreCliente": ""},
+    {"CodCliente": 4, "Telefono1": "3104444444", "status": 93, "Info1": "SENUELO", "NombreCliente": "X"},
+]
+ESTADO_DESTINO_IVR = {"estado": "Pausada"}
+ESTADO_ORIGEN_IVR = {"estado": "En ejecución"}   # estaq_api.estado_campana de la campaña de origen
+LLAMADAS_API = {"telefonos": [], "listado": 0}
+ACCIONES_WEB = []
+SESIONES_WEB = {"login": 0}
+TELEFONOS_FALLA = {"si": False}
+
 
 class EstaqFalso:
     def __init__(self, config=None):
         pass
 
     def login(self):
-        pass
+        SESIONES_WEB["login"] += 1
 
     def registros_campana(self, campana_id, por_pagina=1000):
         assert str(campana_id) == DESTINO, campana_id
@@ -113,7 +128,16 @@ class EstaqFalso:
         return list(REGISTROS_DESTINO)
 
     def campanas_detalle(self):
-        return [{"id": DESTINO, "estado": "En ejecución", "acciones": {}}]
+        return [{"id": DESTINO, "estado": "En ejecución", "acciones": {}},
+                {"id": DESTINO_IVR, "estado": ESTADO_DESTINO_IVR["estado"],
+                 "acciones": {"pausa": f"Campanna_Listado.php?CEstado={DESTINO_IVR}&Pausa=3",
+                              "pausa_titulo": "Reanudar"}}]
+
+    def accion_campana(self, campana, accion, veces=1):
+        ACCIONES_WEB.append((campana["id"], accion))
+        if accion == "pausa":
+            ESTADO_DESTINO_IVR["estado"] = "En ejecución"
+        return ""
 
 
 def _agregar(campana, data):
@@ -124,9 +148,31 @@ def _agregar(campana, data):
     return {"status": 200, "texto": '{"ok":true}'}
 
 
+def _telefonos(campana_id, status=None, fecha=None, cfg=None):
+    LLAMADAS_API["telefonos"].append([str(campana_id), status])
+    if TELEFONOS_FALLA["si"]:
+        raise estaq_api.EstaqApiError("La API de EstaQ respondió HTTP 500 sin JSON.")
+    if str(campana_id) == DESTINO:
+        return EstaqFalso().registros_campana(campana_id)
+    assert str(campana_id) == ORIGEN_IVR, campana_id
+    codigos = None if status is None else ({int(status)} if isinstance(status, (int, str)) else set(status))
+    return [estaq_api.registro_de_api(x) for x in REGISTROS_ORIGEN_API if codigos is None or x["status"] in codigos]
+
+
+def _listado(desde=None, hasta=None, cfg=None):
+    LLAMADAS_API["listado"] += 1
+    return [{"id": DESTINO, "nombre": "MONEY", "estado": "En ejecución"},
+            {"id": ORIGEN_IVR, "nombre": "IVR MANTO - 04 DIC", "estado": "En ejecución"},
+            {"id": DESTINO_IVR, "nombre": "PRED MANTO", "estado": ESTADO_DESTINO_IVR["estado"]}]
+
+
 es.EstaqClient = EstaqFalso
 estaq_api.configurada = lambda: True
 estaq_api.agregar_registros = _agregar
+estaq_api.telefonos = _telefonos
+estaq_api.listado = _listado
+estaq_api.estado_campana = lambda campana_id, cfg=None: (
+    {"id": str(campana_id), "estado": ESTADO_ORIGEN_IVR["estado"]} if str(campana_id) == ORIGEN_IVR else None)
 horario_contacto.motivo_fuera_de_horario = lambda *a, **k: None
 A.get_blacklist_phones = lambda: {"3004444444"}
 A._filtro_cartera_excluidos = lambda rows: {}   # filtro de cartera (BigQuery): nadie excluido
@@ -210,10 +256,72 @@ with A.app.app_context():
     res["enviados_hoy"] = PuenteIvrEnviado.query.filter_by(puente_id=pid).count()
     p = db.session.get(PuenteIvr, pid)
     res["estados"] = sorted({e.estado for e in PuenteIvrEnviado.query.filter_by(puente_id=pid)})
+res["consulta_destino_por_api"] = all(c[0] == DESTINO and c[1] is None
+                                      for c in LLAMADAS_API["telefonos"]) and bool(LLAMADAS_API["telefonos"])
+
+# ── Fuente IVR por la API ────────────────────────────────────────────────
+A.get_blacklist_phones = lambda: {"3004444444"}
+r = cli.post("/api/ivr/puente", json={"nombre": "IVR API", "campana_destino": DESTINO_IVR, "origen_ids": ORIGEN_IVR,
+                                      "cada_minutos": 3, "resultados": ["Efectiva Audio 1", "Cola Opcion (Marco 1)"]})
+pid_ivr = r.get_json()["puente"]["id"]
+
+# Vuelta 1: la API trae solo los positivos (93 y 92); la destino está pausada → se reanuda con la página
+LLAMADAS_API["telefonos"].clear()
+ENVIADOS_API.clear()
+res["ivr1"] = W.correr_vuelta(pid_ivr, manual=True)
+res["ivr1_pedidos"] = list(LLAMADAS_API["telefonos"])
+res["ivr1_api"] = [[e["campana"], x["nombre"], x["telefono1"], x["consdirec"]] for e in ENVIADOS_API for x in e["data"]]
+res["ivr1_acciones"] = list(ACCIONES_WEB)
+
+# Vuelta 2: la sesión web está ocupada (un cargue): la vuelta igual lee y envía, y no la necesita
+REGISTROS_ORIGEN_API.append({"CodCliente": 5, "Telefono1": "3105555555", "status": 93, "Info1": "C_IVR5"})
+ENVIADOS_API.clear()
+ACCIONES_WEB.clear()
+logins_antes = SESIONES_WEB["login"]
+es.SESION_UNICA.acquire()
+try:
+    res["ivr2"] = W.correr_vuelta(pid_ivr, manual=True)
+finally:
+    es.SESION_UNICA.release()
+res["ivr2_api"] = [x["nombre"] for e in ENVIADOS_API for x in e["data"]]
+res["ivr2_sin_sesion"] = SESIONES_WEB["login"] == logins_antes and not ACCIONES_WEB
+
+# Vuelta 3: la API falla → no se envía nada
+REGISTROS_ORIGEN_API.append({"CodCliente": 6, "Telefono1": "3106666666", "status": 92, "Info1": "C_IVR6"})
+TELEFONOS_FALLA["si"] = True
+ENVIADOS_API.clear()
+res["ivr3"] = W.correr_vuelta(pid_ivr, manual=True)
+res["ivr3_api"] = [x["nombre"] for e in ENVIADOS_API for x in e["data"]]
+TELEFONOS_FALLA["si"] = False
+
+# Vuelta 4: vuelve la API → sale el que faltaba
+ENVIADOS_API.clear()
+res["ivr4"] = W.correr_vuelta(pid_ivr, manual=True)
+res["ivr4_api"] = [x["nombre"] for e in ENVIADOS_API for x in e["data"]]
 
 # Un puente IVR de antes sigue validando igual (sin fuente = ivr)
 r = cli.post("/api/ivr/puente", json={"nombre": "IVR", "campana_destino": "180401", "origen_ids": "180381",
                                       "cada_minutos": 3, "resultados": ["Efectiva Audio 1"]})
 res["ivr_guardar"] = {"status": r.status_code, "fuente": (r.get_json().get("puente") or {}).get("fuente")}
+
+# ── No contestados (Flujos, 04/12/2026): pasan solo cuando la campaña de origen terminó ──
+r = cli.post("/api/ivr/puente", json={"nombre": "IVR + NO CONTESTARON", "campana_destino": "181300",
+                                      "origen_ids": ORIGEN_IVR, "cada_minutos": 2,
+                                      "resultados": ["Efectiva Audio 1", "Marcado, no contestado",
+                                                     "Maquina Contestadora", "Ocupado"]})
+pid_nc = r.get_json()["puente"]["id"]
+# Vuelta 1: la campaña de origen sigue marcando → solo los que contestaron (y solo se pide su código)
+LLAMADAS_API["telefonos"].clear()
+ENVIADOS_API.clear()
+res["nc1"] = W.correr_vuelta(pid_nc, manual=True)
+res["nc1_pedidos"] = list(LLAMADAS_API["telefonos"])
+res["nc1_api"] = [x["nombre"] for e in ENVIADOS_API for x in e["data"]]
+# Vuelta 2: terminó → pasan los no contestados (4 códigos: una sola lectura de toda la campaña)
+ESTADO_ORIGEN_IVR["estado"] = "Terminada"
+LLAMADAS_API["telefonos"].clear()
+ENVIADOS_API.clear()
+res["nc2"] = W.correr_vuelta(pid_nc, manual=True)
+res["nc2_pedidos"] = list(LLAMADAS_API["telefonos"])
+res["nc2_api"] = [x["nombre"] for e in ENVIADOS_API for x in e["data"]]
 
 print("RESULTADO_JSON: " + json.dumps(res, ensure_ascii=False))

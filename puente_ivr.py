@@ -3,20 +3,27 @@ puente_ivr.py — Puente en vivo: positivos del IVR → campaña predeterminada 
 
 Los positivos del IVR llegan a BigQuery (SalesForce.Campanas_Marcador) unos 26–30 minutos después
 de la llamada. El puente no espera: cada N minutos (3 por defecto) lee los registros de las
-campañas IVR de origen directo de EstaQ con la sesión («Ver Teléfonos», EstaqClient.registros_campana),
-toma los que quedaron en un estado positivo y los agrega con la API Solati_MarcadorAdd a una campaña
-destino ya creada (normalmente un Predictivo con asesores), sin crear campañas nuevas.
+campañas IVR de origen directo de EstaQ («Ver Teléfonos»; desde el 04/12/2026 con la API
+Solati_MarcadorEstadoTelefonos, sin la sesión web: estaq_api.telefonos), toma los que quedaron en
+un estado positivo y los agrega con la API Solati_MarcadorAdd a una campaña destino ya creada
+(normalmente un Predictivo con asesores), sin crear campañas nuevas.
 
 Reglas:
   - Positivo = la columna «Estado» del registro está en la lista del puente (por defecto
     "Efectiva Audio 1" y "Cola Opcion (Marco 1)": escuchó el audio o marcó 1 y no lo tomó un
-    asesor). Se compara sin tildes, sin mayúsculas y sin espacios dobles.
+    asesor). Se compara sin tildes, sin mayúsculas y sin espacios dobles. La API trae el estado
+    como código (93, 92…): estaq_api.ESTADOS_TELEFONO lo pasa al mismo texto, y sin destino por
+    operación la API trae solo los registros de esos códigos.
+  - No contestados (RESULTADOS_AL_TERMINAR: buzón, no contestó, ocupado…, bcrodriguez 04/12/2026):
+    solo pasan cuando la campaña de origen terminó (campana_terminada, con estaq_api.estado_campana);
+    mientras siga marcando, EstaQ los vuelve a llamar en sus vueltas.
   - Un cliente (Info 1 = Contacto__c; sin él, el teléfono) va UNA vez por día y por puente.
   - Los señuelos (Info 1 = SENUELO) nunca pasan.
   - Campañas de origen: IDs fijos y/o las campañas de hoy cuyo nombre contiene un texto (para las
     programaciones que crean su campaña cada día con otro ID).
-  - La campaña destino amanece pausada: después de enviarle registros, si está «Pausada» se
-    reanuda con el enlace de EstaQ (estado_destino; bcrodriguez 23/11/2026).
+  - La campaña destino amanece pausada: después de enviarle registros, si el listado de la API
+    dice «Pausada» (situacion_destino) se reanuda con el enlace de la página de EstaQ
+    (estado_destino; bcrodriguez 23/11/2026): la API no reanuda campañas.
   - Destino por operación (bcrodriguez 25/11/2026: «un IVR con clientes de diferentes
     operaciones; si es de Avalogic va para la campaña de Avalogic»): el puente puede tener rutas
     [{clave, campana}] donde clave es un operador (AVALOGIC, QNT_RBK_2…) o una operación de
@@ -48,6 +55,16 @@ RESULTADOS_OPCIONES = ["Efectiva Audio 1", "Cola Opcion (Marco 1)", "Envia Whats
                        "Predictivo - Contesto Agente", "Contestada sin Procesar"]
 # "Contestada sin Procesar" contestó pero no marcó nada: solo es positivo en audio mudo (el audio
 # no pide marcar), por eso no va por defecto.
+# Los que NO contestaron (bcrodriguez 04/12/2026, Flujos: «lo negativo pasa a un mudo»): EstaQ los
+# vuelve a marcar mientras la campaña tenga vueltas, así que solo pasan cuando la campaña de origen
+# TERMINÓ (estado «Terminada» o «Terminada por fecha» en la API): pasarlos antes los marcaría en dos
+# campañas a la vez. El 04/12/2026 la 181127 (audio mudo, 2.266 registros, 4 vueltas) terminó a las
+# 11:15 con 1.286 en buzón y 369 sin contestar. «Desconectado» no está: ese número ya no se marca.
+RESULTADOS_AL_TERMINAR = ["Maquina Contestadora", "Marcado, no contestado", "Ocupado", "Remarcar", "No Marcado",
+                          "Pendiente Marcar Telefono 2", "Pendiente Marcar Telefono 3"]
+ESTADOS_CAMPANA_TERMINADA = ("Terminada", "Terminada por fecha")
+# Con más códigos que estos, una sola lectura de toda la campaña (la API hace una consulta por código).
+MAX_CODIGOS_POR_LECTURA = 3
 CADA_MINUTOS_OPCIONES = (2, 3, 4, 5, 10, 15)
 CADA_MINUTOS_DEFECTO = 3
 MAX_POR_VUELTA_DEFECTO = 500
@@ -110,6 +127,21 @@ def es_positivo(estado, resultados) -> bool:
     return normalizar(estado) in lista
 
 
+def es_al_terminar(resultado) -> bool:
+    """¿Es un resultado de no contestados (solo pasa cuando la campaña de origen terminó)?"""
+    return normalizar(resultado) in {normalizar(r) for r in RESULTADOS_AL_TERMINAR}
+
+
+def campana_terminada(estado_texto) -> bool:
+    """Estado de la campaña (estaq_api.estado_campana / listado: «Terminada», «Pausada»…) → ¿ya terminó?"""
+    return normalizar(estado_texto) in {normalizar(e) for e in ESTADOS_CAMPANA_TERMINADA}
+
+
+def resultados_de_campana(resultados, terminada: bool) -> list:
+    """Los resultados que se leen de una campaña de origen: los de no contestados solo si ya terminó."""
+    return [r for r in (resultados or []) if terminada or not es_al_terminar(r)]
+
+
 def positivos_de_registros(registros, resultados, campana_id="") -> list:
     """
     [{contacto, telefono, nombre, estado, campana, clave}] de los registros de una campaña
@@ -140,7 +172,7 @@ def positivos_de_registros(registros, resultados, campana_id="") -> list:
 def en_destino(registros_estaq, cargados=()) -> dict:
     """
     Quiénes ya están en la campaña destino: {"contactos": set, "telefonos": set} con los registros de
-    su «Ver Teléfonos» (EstaqClient.registros_campana) más lo que Omnic le cargó
+    su «Ver Teléfonos» (estaq_api.telefonos: también sus teléfonos 2 a 4) más lo que Omnic le cargó
     (cargados = [(contacto_id, telefono)] de IvrCargueRegistro).
     """
     contactos, telefonos = set(), set()
@@ -148,9 +180,11 @@ def en_destino(registros_estaq, cargados=()) -> dict:
         c = _campo(r, "Info 1", "Info1")
         if c and c.upper() != SENUELO:
             contactos.add(c)
-        t = tel10(_campo(r, "Teléfono", "Telefono", "Teléfono 1", "Telefono1"))
-        if t:
-            telefonos.add(t)
+        for t in (_campo(r, "Teléfono", "Telefono", "Teléfono 1", "Telefono1"),
+                  _campo(r, "Telefono 2", "Telefono2"), _campo(r, "Telefono 3", "Telefono3"),
+                  _campo(r, "Telefono 4", "Telefono4")):
+            if tel10(t):
+                telefonos.add(tel10(t))
     for c, t in cargados or []:
         if str(c or "").strip():
             contactos.add(str(c).strip())
@@ -348,6 +382,26 @@ def motivo_fuera_de_franja(ahora: datetime, hora_inicio, hora_fin):
     return None
 
 
+def situacion_destino(campanas, destino) -> tuple:
+    """
+    Cómo está la campaña destino en el listado de la API de EstaQ (estaq_api.listado, sin sesión):
+      ("pausada", campaña)   hay que reanudarla (eso sí necesita la página: la API no reanuda);
+      ("marcando", campaña)  en ejecución;
+      ("otro", campaña)      Programada, Terminada, Terminada por fecha…: el puente no la toca;
+      ("no_esta", None)      no aparece en el listado de hoy.
+    """
+    destino = str(destino or "").strip()
+    campana = next((c for c in campanas or [] if str(c.get("id")) == destino), None)
+    if campana is None:
+        return "no_esta", None
+    estado = normalizar(campana.get("estado"))
+    if "pausad" in estado:
+        return "pausada", campana
+    if "ejecucion" in estado:
+        return "marcando", campana
+    return "otro", campana
+
+
 def estado_destino(campanas, destino) -> tuple:
     """
     Cómo está la campaña destino en el listado de EstaQ (EstaqClient.campanas_detalle):
@@ -373,12 +427,20 @@ def estado_destino(campanas, destino) -> tuple:
 
 
 def respuesta_ok(status: int, texto: str) -> bool:
-    """La API no documenta su respuesta: se toma como error un HTTP distinto de 2xx o un texto
-    que diga error / token / denegado. El texto queda guardado para revisarlo."""
+    """Error = HTTP distinto de 2xx, un JSON con "status" 0 (así responde EstaQ sus errores, a veces
+    con HTTP 200: {"status":1,"id_campa",…,"registros_creados"} es el éxito) o un texto que diga
+    error / token / denegado / demasiados intentos. El texto queda guardado para revisarlo."""
     if not 200 <= int(status or 0) < 300:
         return False
+    try:
+        cuerpo = json.loads(texto or "")
+    except ValueError:
+        cuerpo = None
+    if isinstance(cuerpo, dict) and "status" in cuerpo and str(cuerpo.get("status")).strip() in ("0", "False", "false"):
+        return False
     t = normalizar(texto)
-    return not any(p in t for p in ("error", "invalid", "token incorrecto", "denegado", "no autorizado", "unauthorized"))
+    return not any(p in t for p in ("error", "invalid", "token incorrecto", "denegado", "no autorizado", "unauthorized",
+                                    "demasiados intentos"))
 
 
 def validar_puente(datos: dict) -> list:
@@ -432,10 +494,21 @@ def _n(x) -> str:
     return f"{int(x or 0):,}".replace(",", ".")
 
 
+def nota_sin_terminar(sin_terminar) -> str:
+    """Cola del resumen cuando el puente pasa no contestados y alguna campaña de origen sigue marcando."""
+    ids = [str(c) for c in sin_terminar or []]
+    if not ids:
+        return ""
+    return (f"; los no contestados pasan cuando termine la campaña {ids[0]}" if len(ids) == 1 else
+            f"; los no contestados pasan cuando terminen las campañas {', '.join(ids[:5])}{'…' if len(ids) > 5 else ''}")
+
+
 def resumen_vuelta(origenes: int, leidos: int, positivos: int, ya: int, enviados: int, errores: int,
                    por_destino: dict = None, sin_campana: int = 0, antes: int = 0) -> str:
-    """por_destino = {campaña: enviados} cuando el puente reparte por operación."""
-    texto = (f"{origenes} campaña(s), {_n(leidos)} registros leídos, {_n(positivos)} positivos, "
+    """por_destino = {campaña: enviados} cuando el puente reparte por operación. leidos=None: la API
+    trajo solo los registros en estado positivo (no hay un «registros leídos» que mostrar)."""
+    texto = (f"{origenes} campaña(s), " + (f"{_n(leidos)} registros leídos, " if leidos is not None else "") +
+             f"{_n(positivos)} positivos, "
              f"{_n(ya)} ya enviados hoy, " + (f"{_n(antes)} ya enviados otro día, " if antes else "") +
              f"{_n(enviados)} enviados")
     if por_destino and (len(por_destino) > 1 or sin_campana):

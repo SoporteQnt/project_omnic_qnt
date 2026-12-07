@@ -14,6 +14,9 @@ la orden. Si ese PC está apagado, la orden espera hasta HORAS_VIGENCIA y despu�
 Solo se aceptan las rutas de RUTAS con el id de la programación de la orden: una orden
 nunca puede pedir otra cosa (se revisa al pedirla y otra vez al aplicarla).
 
+Los puentes en vivo (canal «puente», puentes_bq.py) usan estas mismas órdenes desde
+Marcador › Puente en vivo.
+
 Sin Flask: el cliente de BigQuery llega como parámetro.
 """
 import json
@@ -41,6 +44,8 @@ RUTAS = (
     ("marcador", "POST", r"/api/programaciones/general/reenviar/marcador/{id}"),
     ("sms", "POST", r"/api/programaciones/general/reenviar/sms/{id}"),
     ("email", "POST", r"/api/programaciones/general/reenviar/email/{id}"),
+    # Marcador › Puente en vivo (puentes_bq.py, 03/12/2026): pausar/activar, correr, editar, eliminar.
+    ("puente", "POST", r"/api/ivr/puente/{id}/(?:activo|correr|editar|eliminar)"),
 )
 # Editar de cada canal: (método, ruta, tipo de cuerpo), lo mismo que manda su página.
 EDITAR = {"marcador": ("POST", "/api/ivr/programaciones/{id}/editar", "form"),

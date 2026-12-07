@@ -1,17 +1,22 @@
 """
 Cliente para EstaQ (estaqueue.udpsa.com).
 
-EstaQ no tiene API: se imitan los formularios web.
+Formularios web (sesión con usuario y clave; EstaQ deja UNA sesión por usuario: SESION_UNICA):
   - Login.php            -> LoginAction.php
   - Campanna_Nueva.php   -> crea la campaña (multipart, con audios)
-  - Campanna_Listado.php -> listado, de donde se saca el ID de la campaña creada
   - Campanna_SubirCSV.php-> carga de registros (CSV + mapeo de columnas)
+  - Campanna_Listado.php -> listado completo (progreso, destino y los enlaces de las acciones)
   - Campanna_Listado.php?aumFactor= / disFactor= / CEstado=&Pausa= / usuBorrar=
                          -> subir/bajar líneas, pausar/reanudar y borrar (enlaces del listado)
   - Campanna_Listado.php?camBorrar= -> "Borrar base": borra los teléfonos y deja la campaña
 
+API oficial (services/estaq_api.py, token, sin sesión; desde el 04/12/2026): cuando está
+configurada, listado_campanas (ID y nombre: buscar el ID de la campaña creada y no repetir nombre),
+total_registros y registros_campana la usan primero; si la API falla vuelven a la página.
+
 Credenciales en config.json, sección "estaq":
-  {"base_url": "...", "usuario": "...", "clave": "...", "codigo_2fa": ""}
+  {"base_url": "...", "usuario": "...", "clave": "...", "codigo_2fa": "",
+   "api": {"base_url": "...", "cliente": "...", "token": "..."}}
 """
 import codecs
 import html
@@ -687,12 +692,26 @@ class EstaqClient:
         opciones = re.findall(r"<option[^>]*value=['\"]?([^'\">]*)['\"]?[^>]*>(.*?)</option>", r.text, re.S | re.I)
         return [(v.strip(), _texto_plano(t)) for v, t in opciones if v.strip()]
 
+    # ------------------------------------------------------------ API oficial
+    @staticmethod
+    def _api():
+        """El módulo de la API si está configurada (estaq → api), o None (entonces se usa la página)."""
+        from services import estaq_api
+        return estaq_api if estaq_api.configurada() else None
+
     # -------------------------------------------------------------- campañas
     def listado_campanas(self, desde: str = None, hasta: str = None) -> list:
         """
         [(id, nombre)] del listado de EstaQ. Por defecto EstaQ solo muestra las
         campañas de hoy: con desde/hasta (AAAA-MM-DD) se filtra por esas fechas.
+        Con la API configurada se lee de Campanna_Listado (JSON, ~1 s); si falla, de la página.
         """
+        api = self._api()
+        if api:
+            try:
+                return [(c["id"], c["nombre"]) for c in api.listado(desde, hasta)]
+            except api.EstaqApiError as exc:
+                logger.warning("EstaQ: el listado por API falló (%s); se lee la página.", exc)
         self._asegurar_login()
         r = self.session.get(self._url("Campanna_Listado.php"), timeout=90)
         if desde:
@@ -814,7 +833,16 @@ class EstaqClient:
         return {"enviados": len(filas), "mensaje": mensaje}
 
     def total_registros(self, campana_id: str):
-        """Total de registros que muestra el resumen de la campaña, o None si no se puede leer."""
+        """Total de registros que muestra el resumen de la campaña, o None si no se puede leer.
+        Con la API configurada, el TotalBase de Solati_MarcadorEstado (0 si EstaQ no la encuentra)."""
+        api = self._api()
+        if api:
+            try:
+                estado = api.estado_campana(campana_id)
+                return estado["total"] if estado else 0
+            except api.EstaqApiError as exc:
+                logger.warning("EstaQ: el total de la campaña #%s por API falló (%s); se lee la página.",
+                               campana_id, exc)
         self._asegurar_login()
         r = self.session.get(self._url(f"Campanna_Telefonos_Modal.php?Modal=1&Campanna={campana_id}&Registro=1"),
                              timeout=60)
@@ -887,7 +915,16 @@ class EstaqClient:
         [{"CodCliente", "NombreCliente", "Teléfono", "Estado", "# Llamadas", "Agente",
         "Últ. Modific.", "Info 1", ...}]. Trae todos, también los que aún no se marcan
         (4.565 en ~9 s). El teléfono es el principal (Teléfono 1).
+        Con la API configurada, de Solati_MarcadorEstadoTelefonos (mismas claves, 5.502 en ~5 s,
+        estaq_api.registro_de_api); si falla, de la página.
         """
+        api = self._api()
+        if api:
+            try:
+                return api.telefonos(campana_id)
+            except api.EstaqApiError as exc:
+                logger.warning("EstaQ: los registros de la campaña #%s por API fallaron (%s); se lee la página.",
+                               campana_id, exc)
         self._asegurar_login()
         registros, encabezados = [], None
         for pagina in range(1, 500):

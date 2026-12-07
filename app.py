@@ -11244,6 +11244,7 @@ def ciclo_datos():
         logger.exception("Ciclo de clientes: error leyendo las cargas")
         cargas = {}
     return jsonify({
+        "aviso": _ci.AVISO_SIN_INBOUND if _ci.inbound_caido() else "",
         "cargas": cargas,
         "alertas": alertas, "dias_venta": {a: round(d, 1) for a, (_, d) in _ci.dias_venta(filas, _ciclo_ajustes()).items()},
         "envio": envio.isoformat(), "hoy": ahora.date().isoformat(), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
@@ -13660,7 +13661,15 @@ def _ivr_campana_en_estaq(cliente, campana_id, dia):
     """
     Fila del listado de EstaQ de ese día (AAAA-MM-DD, todos los estados) de la campaña, None si
     no aparece, o False si no se pudo leer el listado (entonces se sube como antes).
+    Con la API configurada se lee de Campanna_Listado (JSON, ~1 s: mismo estado y nombre).
     """
+    from services import estaq_api
+    if estaq_api.configurada():
+        try:
+            campanas = estaq_api.listado(str(dia), str(dia))
+            return next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
+        except estaq_api.EstaqApiError as exc:
+            logger.warning(f"IVR EstaQ: el listado por API falló ({exc}); se lee la página.")
     try:
         campanas = cliente.campanas_detalle(dia, dia)
     except Exception as exc:
@@ -14678,7 +14687,9 @@ def _puente_estimar_consulta(sql):
 
 import puente_ivr_web
 puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre, leer_consulta=_puente_leer_consulta,
-                        estimar_consulta=_puente_estimar_consulta)
+                        estimar_consulta=_puente_estimar_consulta,
+                        # Puentes de los otros PCs (puentes_bq.py) y órdenes entre PCs (03/12/2026).
+                        copia=lambda: _copia_nombre(), bq=lambda: bq_client or get_bigquery_client())
 
 
 # ==================== PROGRAMACIONES IVR (ESTAQ) ====================
@@ -16276,6 +16287,22 @@ def _copia_nombre():
 
 
 _PROG_BQ = {"fallo": False}
+_PUENTES_BQ = {"fallo": False}
+
+
+def _puentes_bq_sync(client, ahora):
+    """Sube los puentes en vivo de este PC que cambiaron (puentes_bq.py): si falla, las programaciones siguen."""
+    try:
+        subidos = puente_ivr_web.sincronizar_bq(client, _copia_nombre(), ahora)
+        if _PUENTES_BQ["fallo"]:
+            log_task("☁️ Puentes en vivo: se volvieron a subir a BigQuery.")
+        _PUENTES_BQ["fallo"] = False
+        if subidos:
+            logger.info(f"☁️ Puentes en vivo en BigQuery: {subidos} cambios.")
+    except Exception as exc:
+        if not _PUENTES_BQ["fallo"]:   # una sola advertencia hasta que vuelva a subir
+            logger.warning(f"Puentes en vivo: no se pudieron subir a BigQuery ({exc}); se reintenta cada minuto.")
+        _PUENTES_BQ["fallo"] = True
 
 
 def programaciones_bq_sync():
@@ -16302,6 +16329,7 @@ def programaciones_bq_sync():
         bloques = [b for b in hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=desde)
                    if b["programacion"] is not None]
         subido = pbq.sincronizar(client, _copia_nombre(), filas, bloques, ahora)
+        _puentes_bq_sync(client, ahora)
         if _PROG_BQ["fallo"]:
             log_task("☁️ Programaciones: se volvieron a subir a BigQuery.")
         _PROG_BQ["fallo"] = False
@@ -16368,7 +16396,9 @@ def _pg_despachar(metodo, ruta, cuerpo=None, tipo="json", usuario=""):
             logger.exception(f"Orden de otro PC: falló {metodo} {ruta}")
             return False, f"Error en este PC: {exc}", 500
         datos = respuesta.get_json(silent=True) or {}
-        ok = respuesta.status_code < 400 and datos.get("success", True) is not False
+        # Unas rutas responden success y otras ok (las del Puente en vivo): false en cualquiera = falló.
+        ok = (respuesta.status_code < 400 and datos.get("success", True) is not False
+              and datos.get("ok", True) is not False)
         mensaje = datos.get("message") or datos.get("error") or ("Listo." if ok else f"HTTP {respuesta.status_code}")
         return ok, str(mensaje), respuesta.status_code
 
@@ -18033,6 +18063,20 @@ def ivr_estaq_campana_positivos(campana_id):
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+def _ivr_lineas_api(campana_id):
+    """Líneas de la campaña ahora mismo por la API de EstaQ (LlamadasSimultaneas = Factor del listado,
+    ~0,5 s, sin sesión), o None si la API no está configurada o falla."""
+    from services import estaq_api
+    if not estaq_api.configurada():
+        return None
+    try:
+        estado = estaq_api.estado_campana(campana_id)
+        return estado["lineas"] if estado else None
+    except estaq_api.EstaqApiError as exc:
+        logger.warning(f"EstaQ: no se pudieron leer las líneas de la campaña #{campana_id} por la API: {exc}")
+        return None
+
+
 @app.route("/api/ivr/estaq/campanas/<campana_id>/accion", methods=["POST"])
 @_con_estaq_exclusivo
 def ivr_estaq_campana_accion(campana_id):
@@ -18072,9 +18116,22 @@ def ivr_estaq_campana_accion(campana_id):
             return jsonify({"success": False, "message": f"La campaña #{campana_id} no está en el listado "
                                                          f"de EstaQ con esos filtros. Refresca."}), 404
         texto = IVR_ACCIONES_ESTAQ[accion] or campana["acciones"]["pausa_titulo"].lower() or "pausar/reanudar"
+        # Líneas: antes y después por la API (~0,5 s, en vivo) en vez de releer el listado (~15 s);
+        # la acción sigue siendo el enlace de la página (la API no cambia líneas). Sin API, como antes.
+        lineas_antes = campana["lineas"]
+        por_api = _ivr_lineas_api(campana_id) if accion in ("subir", "bajar") else None
+        if por_api is not None:
+            lineas_antes = por_api
         mensaje_estaq = cliente.accion_campana(campana, accion, cantidad)
-        despues = next((c for c in _ivr_listado_estaq(cliente, filtros, usar_cache=False)
-                        if c["id"] == campana_id), None)
+        despues = None
+        if por_api is not None:
+            lineas_despues = _ivr_lineas_api(campana_id)
+            if lineas_despues is not None:
+                campana["lineas"] = lineas_despues   # el listado guardado (5 min) queda al día
+                despues = campana
+        if despues is None:
+            despues = next((c for c in _ivr_listado_estaq(cliente, filtros, usar_cache=False)
+                            if c["id"] == campana_id), None)
     except ValueError as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
     except EstaqError as exc:
@@ -18091,9 +18148,9 @@ def ivr_estaq_campana_accion(campana_id):
     elif despues is None:
         ok, mensaje = True, f"Hecho ({texto}), pero la {etiqueta} ya no aparece con esos filtros."
     elif accion in ("subir", "bajar"):
-        ok = despues["lineas"] != campana["lineas"]
-        esperado = (campana["lineas"] or 0) + (cantidad if accion == "subir" else -cantidad)
-        mensaje = (f"Líneas de la {etiqueta}: {campana['lineas']} → {despues['lineas']}"
+        ok = despues["lineas"] != lineas_antes
+        esperado = (lineas_antes or 0) + (cantidad if accion == "subir" else -cantidad)
+        mensaje = (f"Líneas de la {etiqueta}: {lineas_antes} → {despues['lineas']}"
                    + ("." if despues["lineas"] == esperado else f" (se pidieron {cantidad}; EstaQ dejó {despues['lineas']}).")
                    if ok else
                    f"EstaQ dejó la {etiqueta} en {despues['lineas']} líneas"

@@ -10,9 +10,9 @@ from informe_marcador import operacion
 from ivr_validacion import filtrar_registros_ivr
 
 
-def fila(operador="", etapa=None, subetapa=None, mora=None, asesor=False, recaudo_mes=False, cli="C1"):
+def fila(operador="", etapa=None, subetapa=None, mora=None, asesor=False, recaudo_mes=False, cli="C1", fallecido=False):
     return {"cli": cli, "operador": operador, "etapa": etapa, "subetapa": subetapa, "mora": mora,
-            "asesor": asesor, "recaudo_mes": recaudo_mes}
+            "asesor": asesor, "recaudo_mes": recaudo_mes, "fallecido": fallecido}
 
 
 class _Resultado:
@@ -66,6 +66,22 @@ class Reglas(unittest.TestCase):
         for operador in ("QNT_RBK_1.1", "DIGITAL_1", "QNT_RECAUDO", "QNT_COBRO", "MANTENIMIENTO-ESP-QNT", "", None):
             self.assertEqual(fc.motivo(fila(operador, recaudo_mes=True), operacion), "recaudo_mes", operador)
 
+    def test_fallecido_en_toda_operacion_y_gana(self):
+        # sin operador (no está en el intradía) también sale
+        for operador in ("QNT_RBK_1.1", "DIGITAL_1", "QNT_JUD", "MANTENIMIENTO-ESP-QNT", "", None):
+            self.assertEqual(fc.motivo(fila(operador, fallecido=True), operacion), "fallecido", operador)
+        self.assertEqual(fc.motivo(fila("QNT_JUD", etapa="TERMINADO", recaudo_mes=True, fallecido=True), operacion),
+                         "fallecido")
+        self.assertEqual(fc.texto({"quitados": 3, "por_motivo": {"fallecido": 2, "recaudo_mes": 1}}),
+                         "3 clientes (2 fallecidos, 1 con recaudo este mes)")
+
+    def test_sql_no_fallecido(self):
+        cond = fc.sql_no_fallecido("i.Contacto__c")
+        self.assertIn(fc.TABLA_FALLECIDOS, cond)
+        self.assertIn("NOT IN", cond)
+        self.assertIn("IS NOT NULL", cond)   # un NULL en la tabla dejaría el NOT IN en NULL y vaciaría la base
+        self.assertIn(fc.TABLA_FALLECIDOS, fc.SQL_CANDIDATOS)
+
     def test_el_primer_motivo_gana(self):
         self.assertEqual(fc.motivo(fila("QNT_JUD", etapa="TERMINADO", recaudo_mes=True), operacion), "etapa_judicial")
         self.assertEqual(fc.motivo(fila("MANTENIMIENTO-ESP-QNT", asesor=True, recaudo_mes=True), operacion),
@@ -100,10 +116,10 @@ class Lectura(unittest.TestCase):
 
     def test_lee_una_vez_y_guarda_diez_minutos(self):
         bq = _BigQueryFalso([fila("QNT_JUD", etapa="CONCURSAL", cli="J1"), fila("QNT_RBK_1.1", recaudo_mes=True, cli="R1"),
-                             fila("QNT_JUD", etapa="RIESGO", cli="J2")])
+                             fila("QNT_JUD", etapa="RIESGO", cli="J2"), fila(None, fallecido=True, cli="F1")])
         hoy = date(2026, 11, 30)
         ex = fc.cargar_excluidos(bq, hoy, operacion, ahora=1000.0)
-        self.assertEqual(ex, {"J1": "etapa_judicial", "R1": "recaudo_mes"})
+        self.assertEqual(ex, {"J1": "etapa_judicial", "R1": "recaudo_mes", "F1": "fallecido"})
         self.assertEqual(bq.parametros["ini"], date(2026, 11, 1))
         self.assertIn("CONCURSAL", bq.parametros["etapas"])
         fc.cargar_excluidos(bq, hoy, operacion, ahora=1000.0 + fc.GUARDADO_SEGUNDOS - 1)

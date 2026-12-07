@@ -260,6 +260,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && modal) { m
 async function iniciar(refrescar = false, silencioso = false) {
   if (!silencioso) $('app').innerHTML = '<p class="estado">Clasificando a los clientes del intradía por etapa…</p>';
   try { datos = await cargar('/api/ciclo', {}, refrescar); } catch (e) { return error(e); }
+  if (datos.aviso && !silencioso) window.showToast?.(datos.aviso, 'warning');   // armado sin la vista de inbound
   actualizado(datos.actualizado);
   pintar();
   programarVentana();

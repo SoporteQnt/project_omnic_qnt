@@ -412,7 +412,12 @@
     "tabla": "Temporal.transcripciones_llamadas",
     "tabla_anterior": "Temporal.transcripciones_9028",
     "carpeta_cola": "datos/transcripcion/cola",
-    "pista_vocabulario": ""
+    "pista_vocabulario": "",
+    "prioridad": {
+      "activo": true,
+      "modelo": "medium",
+      "min_hablado_s": 30
+    }
   },
   "licuadora": {
     "bpm": {
