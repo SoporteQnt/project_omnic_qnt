@@ -122,6 +122,14 @@
 .ct .fl-r2.queda { border-style: dashed; background: transparent; }
 .ct .fl-r2 .reloj { font-size: 10.5px; color: var(--ink-3); }
 .ct .fl-tel { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin: 4px 0 0 4px; background: var(--surface-2); color: var(--ink-2); }
+/* Formulario: de dónde salen los datos (obligatorio en el paso 1) */
+.ct .fuente-f { border: 1px dashed #0e6e8c; border-radius: 10px; padding: 8px 10px; display: grid; gap: 8px; background: color-mix(in srgb, #0e6e8c 5%, transparent); }
+.ct .fuente-f .t { font-weight: 600; font-size: 13px; color: #0e6e8c; }
+.ct .fuente-f .obl { font-size: 11px; background: var(--critical); color: #fff; border-radius: 999px; padding: 1px 8px; margin-left: 6px; display: none; }
+.ct .fuente-f .opc { font-size: 11px; color: var(--ink-3); font-weight: 400; margin-left: 6px; }
+.ct #fl-pasos-f > .paso-f:first-child .fuente-f { border-style: solid; border-width: 2px; }
+.ct #fl-pasos-f > .paso-f:first-child .fuente-f .obl { display: inline-block; }
+.ct #fl-pasos-f > .paso-f:first-child .fuente-f .opc { display: none; }
 /* Activar */
 .ct .fl-activar { border: 1px solid var(--primary-100, #cfe0f5); background: var(--primary-50, #f3f8fe); border-radius: 12px; padding: 10px 14px; margin: 8px 0; font-size: 13px; }
 .ct .fl-activar ol, .ct .fl-activar ul { margin: 6px 0; padding-left: 20px; display: grid; gap: 3px; }
@@ -367,6 +375,16 @@ function fuente0Html(f) {
       Entran al paso 1: ${esc(p.nombre)}</div></div>${sql}
       ${p.consulta ? `<div class="f0-filtros">${filtrosConsulta(p.consulta).map(x => `<span>${esc(x)}</span>`).join('')}</div>` : ''}</div></div>`;
 }
+document.addEventListener('change', e => {   // «Subir archivo .sql» llena la consulta del paso
+  const inp = e.target.closest('[data-subir-sql]');
+  if (!inp || !inp.files[0]) return;
+  inp.files[0].text().then(t => {
+    const caja = inp.closest('.fuente-f');
+    caja.querySelector('[name="consulta"]').value = t.trim();
+    const nom = caja.querySelector('[name="fuente"]');
+    if (!nom.value) nom.value = inp.files[0].name.replace(/\.(sql|txt)$/i, '').slice(0, 80);
+  });
+});
 document.addEventListener('click', e => {
   const v = e.target.closest('[data-ver-sql]'), c = e.target.closest('[data-copiar-sql]');
   if (v) { const pre = v.closest('.f0-sql').querySelector('pre'); pre.classList.toggle('todo'); v.textContent = pre.classList.contains('todo') ? 'Ver menos' : 'Ver consulta'; }
@@ -650,13 +668,16 @@ function pasoForm(p = {}) {
       <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" name="lineas" value="${esc(String(p.lineas ?? ''))}" placeholder="${DEFECTO.lineas}"></label>
       <label>Teléfono que marca<select class="form-control form-control-sm" name="telefono">${[1, 2, 3].map(t => `<option value="${t}" ${(p.telefono || 1) === t ? 'selected' : ''}>${t === 1 ? 'Teléfono 1 (el mejor)' : 'Teléfono ' + t}</option>`).join('')}</select></label></div>
     ${nOps ? `<div class="fl-crear"><i class="fas fa-layer-group"></i> ${nOps} campañas, una por operación (${esc(p.por_operacion.map(o => o.clave).join(', '))}), con la skill y las líneas de Ajustes.</div>` : ''}
-    <details class="avanzado"><summary><i class="fas fa-sliders"></i> Avanzado: código, resultados → a dónde van, consulta y nota</summary>
+    <div class="fuente-f"><div class="t"><i class="fas fa-database"></i> De dónde salen los datos
+        <span class="obl">obligatorio</span><span class="opc">(opcional en este paso)</span></div>
+      <div class="fila"><label>Nombre corto<input class="form-control form-control-sm" name="fuente" maxlength="80" value="${esc(p.fuente || '')}" placeholder="Consulta 7:00 · caídos de la semana"></label>
+        <label>Subir archivo .sql<input type="file" accept=".sql,.txt" class="form-control form-control-sm" data-subir-sql></label></div>
+      <label>Consulta de BigQuery (debe traer Contacto__c y tel1)<textarea class="form-control form-control-sm" name="consulta" rows="6" placeholder="SELECT Contacto__c, tel1, tel2 FROM …">${esc(p.consulta || '')}</textarea></label></div>
+    <details class="avanzado"><summary><i class="fas fa-sliders"></i> Avanzado: código, resultados → a dónde van y nota</summary>
       <div class="fila"><label>Código de la campaña<input class="form-control form-control-sm" name="codigo" maxlength="40" value="${esc(p.codigo || '')}" placeholder="JUR-PERD-REC-MUDO-1"></label></div>
       <div class="ramas-tit">Resultados de este paso → a dónde van <small>(toca los resultados y escoge el paso; lo que no escojas se queda aquí)</small></div>
       <div class="ramas">${(p.ramas || []).map(ramaForm).join('')}</div>
       <div><button type="button" class="btn btn-outline-secondary btn-sm" data-mas-rama><i class="fas fa-code-branch"></i> Agregar rama</button></div>
-      <label>De dónde salen los datos (opcional)<input class="form-control form-control-sm" name="fuente" maxlength="80" value="${esc(p.fuente || '')}" placeholder="Consulta 7:00 · BigQuery"></label>
-      <label>Consulta (opcional)<textarea class="form-control form-control-sm" name="consulta" rows="5" placeholder="WITH … SELECT Contacto__c, tel1 …">${esc(p.consulta || '')}</textarea></label>
       <label>Nota (opcional)<input class="form-control form-control-sm" name="que_hacer" maxlength="200" value="${esc(p.que_hacer || '')}" placeholder="Audio 44 · de 9:00 a 12:00"></label>
     </details></div>`;
 }

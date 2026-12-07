@@ -6,6 +6,14 @@ import unittest
 from datetime import date
 
 import flujos_seguimiento as fs
+
+SQL1 = "SELECT Contacto__c, tel1 FROM t"
+
+
+def con_consulta(f):
+    """La receta deja la consulta del paso 1 para que la persona la ponga; las pruebas le ponen una."""
+    f["pasos"][0]["consulta"] = SQL1
+    return f
 import ritmo_recaudo as rr
 
 LUNES = date(2026, 12, 7)
@@ -161,8 +169,13 @@ class Flujos(unittest.TestCase):
 
     def test_leer_flujo(self):
         f = fs.leer_flujo({"nombre": "RBK · Perdidos", "operacion": "rbk", "desde": "2026-12-04",
-                           "pasos": [{"nombre": "IVR", "campanas": ["1"]}]}, date(2026, 12, 4))
+                           "pasos": [{"nombre": "IVR", "campanas": ["1"], "consulta": SQL1}]}, date(2026, 12, 4))
         self.assertEqual(f["operacion"], "RBK")
+        with self.assertRaisesRegex(ValueError, "falta la consulta"):
+            fs.leer_flujo({"nombre": "Flujo x", "pasos": [{"nombre": "IVR", "campanas": ["1"]}]}, date(2026, 12, 4))
+        with self.assertRaisesRegex(ValueError, "Contacto__c"):
+            fs.leer_flujo({"nombre": "Flujo x", "pasos": [{"nombre": "IVR", "campanas": ["1"], "consulta": "SELECT tel1 FROM t"}]},
+                          date(2026, 12, 4))
         with self.assertRaises(ValueError):
             fs.leer_flujo({"nombre": "x", "pasos": []}, date(2026, 12, 4))
 
@@ -220,7 +233,7 @@ class Recetas(unittest.TestCase):
         for clave, r in fs.RECETAS.items():
             for seg in r["segmentos"]:
                 f = fs.armar_receta(clave, "JURIDICO", seg[0], 5, self.HOY)
-                fs.leer_flujo(f, self.HOY)   # pasa la misma validación que el formulario
+                fs.leer_flujo(con_consulta(f), self.HOY)   # pasa la misma validación que el formulario
 
     def test_perdidos(self):
         f = fs.armar_receta("perdidos", "juridico", "rec", 6, self.HOY)
@@ -334,7 +347,7 @@ class Ruedita(unittest.TestCase):
         self.assertEqual((p[0]["skill"], p[0]["reintentos"], p[0]["control_pct"], p[1]["control_pct"]), ("9029", 3, 15, None))
         self.assertIn("15 %", p[0]["que_hacer"])
         self.assertEqual(f["faltan"], [])
-        fs.leer_flujo(f, self.HOY)
+        fs.leer_flujo(con_consulta(f), self.HOY)
         # sin ruedita: se arma igual y dice qué falta
         g = fs.armar_receta("perdidos", "JURIDICO", "REC", 6, self.HOY)
         self.assertTrue(g["pasos"][2]["crear"])
@@ -377,7 +390,7 @@ class TodasLasOperaciones(unittest.TestCase):
         self.assertTrue(any("skill de Digital" in x for x in f["faltan"]))
         self.assertTrue(any("destino de Satélites" in x for x in f["faltan"]))
         self.assertFalse(any("QNT_COBRO" in x for x in f["faltan"]))
-        g = fs.leer_flujo(f, self.HOY)    # pasa la validación del formulario y guarda por_operacion
+        g = fs.leer_flujo(con_consulta(f), self.HOY)    # pasa la validación del formulario y guarda por_operacion
         self.assertEqual(len(g["pasos"][0]["por_operacion"]), 5)
         with self.assertRaises(ValueError):
             fs.copiar_a_operacion({**f, "id": 1}, "RBK", self.HOY)
