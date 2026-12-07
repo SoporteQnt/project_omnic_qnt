@@ -122,6 +122,13 @@
 .ct .fl-r2.queda { border-style: dashed; background: transparent; }
 .ct .fl-r2 .reloj { font-size: 10.5px; color: var(--ink-3); }
 .ct .fl-tel { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin: 4px 0 0 4px; background: var(--surface-2); color: var(--ink-2); }
+/* Activar */
+.ct .fl-activar { border: 1px solid var(--primary-100, #cfe0f5); background: var(--primary-50, #f3f8fe); border-radius: 12px; padding: 10px 14px; margin: 8px 0; font-size: 13px; }
+.ct .fl-activar ol, .ct .fl-activar ul { margin: 6px 0; padding-left: 20px; display: grid; gap: 3px; }
+.ct .fl-activar.mal { border-color: var(--critical); background: color-mix(in srgb, var(--critical) 6%, transparent); }
+.ct .fl-activar.ok { border-color: var(--good); background: color-mix(in srgb, var(--good) 8%, transparent); }
+.ct .fl-activar .fa { color: var(--critical); } .ct .fl-activar .av { color: var(--ink-2); }
+.ct .fl-activar .bt { display: flex; gap: 6px; margin-top: 6px; }
 /* Formulario */
 .ct .fl-form { display: grid; gap: 12px; }
 .ct .fl-form .fila { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; }
@@ -249,7 +256,7 @@ const sumar = (a, b, campos) => { campos.forEach(c => { a[c] += Number(b?.[c] ||
 // el negocio de los IDs sale del resultado sin filtro del flujo (por_campana) y el del texto, de buscar=.
 async function medirPaso(p, desde, hasta, pTodos) {
   // Paso que Omnic crea: se mide por su código (la campaña lleva ese nombre al activarse).
-  if (!p.buscar && !p.campanas.length && p.crear && p.codigo) p = { ...p, buscar: p.codigo };
+  if (!p.buscar && !p.campanas.length && p.crear) p = { ...p, buscar: p.codigo || p._nombre_flujo };
   const filtros = [...p.campanas.map(id => ({ campana: id })), ...(p.buscar ? [{ buscar: p.buscar }] : [])];
   const tableros = await Promise.all(filtros.map(f => api('/api/ivr/dashboard', { desde, hasta, ...f })));
   const m = vacio(CIFRAS), res = {}, vistas = new Set();
@@ -287,7 +294,7 @@ async function medir(f) {
     const pTodos = conIds ? api('/api/ivr/resultados', { desde: f.medir_desde, hasta: f.medir_hasta }) : Promise.resolve(null);
     pTodos.catch(() => {});   // el error se maneja donde se espera (medirPaso)
     const pasos = await Promise.all(f.pasos.map(async p => {
-      const x = await medirPaso(p, f.medir_desde, f.medir_hasta, pTodos);
+      const x = await medirPaso({ ...p, _nombre_flujo: `FLUJO ${f.id} P${f.pasos.indexOf(p) + 1} ` }, f.medir_desde, f.medir_hasta, pTodos);
       avance(`Pasos listos: ${++listos} de ${f.pasos.length}…`);
       return x;
     }));
@@ -449,6 +456,36 @@ function pasoHtml(f, p, i, m) {
       ${neg}${porOperacionHtml(f, p, i, m)}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
 }
 
+// «Activar»: primero muestra qué va a crear (plan de hoy) y solo con «Sí, activar» lo hace en EstaQ.
+async function activar(f, caja) {
+  const zona = caja.querySelector('[data-activar-caja]');
+  zona.innerHTML = '<div class="fl-activar"><i class="fas fa-spinner fa-spin"></i> Revisando qué se crea…</div>';
+  let r;
+  try { r = await fetch(`/api/flujos/${f.id}/activar`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(x => x.json()); }
+  catch (e) { zona.innerHTML = `<div class="fl-activar mal">${esc(e.message || e)}</div>`; return; }
+  if (r.error) { zona.innerHTML = `<div class="fl-activar mal">${esc(r.error)}</div>`; return; }
+  const li = a => a.map(t => `<li>${esc(t)}</li>`).join('');
+  zona.innerHTML = `<div class="fl-activar ${r.faltan.length ? 'mal' : ''}"><b><i class="fas fa-rocket"></i> Activar hoy</b>
+    <ol>${li(r.plan)}</ol>
+    ${r.avisos.length ? `<div class="av"><b>Ojo:</b><ul>${li(r.avisos)}</ul></div>` : ''}
+    ${r.faltan.length ? `<div class="fa"><b>Antes de activar falta:</b><ul>${li(r.faltan)}</ul></div>` : ''}
+    <div class="bt">${r.faltan.length ? '' : '<button type="button" class="btn btn-primary btn-sm" data-si>Sí, activar (crea las campañas en EstaQ)</button>'}
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-no>Cerrar</button></div></div>`;
+  zona.querySelector('[data-no]').onclick = () => { zona.innerHTML = ''; };
+  const si = zona.querySelector('[data-si]');
+  if (si) si.onclick = async () => {
+    si.disabled = true; si.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Creando en EstaQ… (no cierres la página)';
+    const x = await fetch(`/api/flujos/${f.id}/activar`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmar: true }) }).then(y => y.json()).catch(e => ({ error: e.message || String(e) }));
+    if (x.error) { zona.innerHTML = `<div class="fl-activar mal">${esc(x.error)}</div>`; }
+    else { zona.innerHTML = `<div class="fl-activar ok"><i class="fas fa-circle-check"></i> ${esc(x.message)}</div>`; }
+    try {   // el chip «Activado hoy» y los IDs nuevos, sin perder el mensaje
+      const l = await api('/api/flujos'); Object.assign(f, l.flujos.find(z => z.id === f.id) || {});
+      const msg = zona.innerHTML; pintarFlujo(f); caja.querySelector('[data-activar-caja]').innerHTML = msg;
+    } catch (e) { /* el mensaje ya quedó */ }
+  };
+}
+
 // Detalle por operación de un paso de «Todas»: se mide solo al abrirlo (una consulta por operación).
 async function medirPorOperacion(f, i) {
   const m = medidas[f.id];
@@ -517,17 +554,21 @@ function pintarFlujoSinCuidar(f) {
   caja.innerHTML = `<div class="panel-head fl-cab"><div>
       <h3><i class="fas fa-diagram-project"></i> ${esc(f.nombre)}</h3>
       <div class="fl-chips">${[f.operacion, f.objetivo, rango].filter(Boolean).map(v => `<span class="fl-chip">${esc(v)}</span>`).join('')}
-        ${m?.segundos != null ? `<span class="fl-chip">medido en ${nf(m.segundos)} s</span>` : ''}</div></div>
-      <div class="fl-acc"><button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
+        ${m?.segundos != null ? `<span class="fl-chip">medido en ${nf(m.segundos)} s</span>` : ''}
+        ${f.activado && f.activado.fecha === hoy ? `<span class="fl-chip" style="background:${f.activado.error ? 'var(--critical)' : 'var(--good)'};color:#fff">${f.activado.error ? 'Activación con error' : 'Activado hoy ' + esc(f.activado.hora || '')}</span>` : ''}</div></div>
+      <div class="fl-acc">${ADMIN ? `<button type="button" class="btn btn-primary btn-sm" data-acc="activar" title="Crea hoy en EstaQ las campañas, programa la carga del paso 1 y arma los puentes"><i class="fas fa-rocket"></i> Activar</button>` : ''}
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
       ${ADMIN ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="editar" title="Editar"><i class="fas fa-pen"></i> Editar</button>
         ${f.operacion !== 'TODAS' ? '<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="copiar" title="Copiar a otra operación"><i class="fas fa-copy"></i> Copiar a…</button>' : ''}
         <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" title="Borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
+    <div data-activar-caja></div>
     ${kpis}
     ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
     <div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">${fuente0Html(f)}${f.pasos.map((p, i) => pasoHtml(f, p, i, m)).join('')}</div></div>
     ${f.notas ? `<p class="fl-aviso">${esc(f.notas)}</p>` : ''}`;
   caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
   if (ADMIN) {
+    caja.querySelector('[data-acc="activar"]').onclick = () => activar(f, caja);
     caja.querySelector('[data-acc="editar"]').onclick = () => formulario(f);
     const bCopiar = caja.querySelector('[data-acc="copiar"]');
     if (bCopiar) bCopiar.onclick = () => copiar(f);
@@ -553,7 +594,7 @@ async function iniciar() {
     <details class="notas"><summary>Cómo se mide</summary><ul>
       <li>Cada paso es una campaña del marcador: con su ID de EstaQ, con un texto del nombre (como el buscador del Tablero) o, en Predictivo e IVR mudo, una que Omnic creará con ${esc(textoDefecto)}.</li>
       <li>Las ramas las escoges tú: qué resultados del paso pasan a qué paso o se dejan de marcar. El número de cada rama es cuántos registros de la campaña quedaron en esos resultados (Tablero del marcador). Lo que no está en ninguna rama se queda en el paso.</li>
-      <li>Por ahora el flujo mide y dibuja; no mueve clientes. Al activarlo (siguiente fase) cada rama será un Puente en vivo que pasa esos clientes a la campaña del paso destino cada 3 minutos.</li>
+      <li>«Activar» crea HOY en EstaQ las campañas de los pasos «Omnic la crea», programa la carga de la consulta del paso 1 y arma un Puente en vivo por rama: quienes contestaron pasan en vivo desde EstaQ; los demás resultados (y los que van a otro teléfono) pasan con BigQuery desde la hora del paso destino. Mañana se activa otra vez.</li>
       <li>Contactos, acuerdos y recaudo: los de En vivo, atribuidos a la campaña que los generó (acuerdo → la campaña de la gestión que lo creó; pago → la de su último acuerdo o contacto en 30 días).</li>
       <li>Un flujo sin fecha final se mide hasta hoy; nunca más de 92 días hacia atrás.</li>
     </ul></details></div>`;
