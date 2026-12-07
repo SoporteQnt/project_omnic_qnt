@@ -174,6 +174,16 @@ class Flujos(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fs.normalizar_pasos([{"nombre": "Mudo", "canal": "IVR mudo", "crear": True, **malo}])
 
+    def test_consulta_y_fuente_del_paso(self):
+        sql = "WITH a AS (\r\n  SELECT 1\r\n)\nSELECT * FROM a"
+        p = fs.normalizar_pasos([{"nombre": "Base", "canal": "Predictivo", "crear": True, "consulta": sql,
+                                  "fuente": "  Consulta   7:00 · BigQuery "}])[0]
+        self.assertEqual(p["consulta"], "WITH a AS (\n  SELECT 1\n)\nSELECT * FROM a")   # guarda los saltos de línea
+        self.assertEqual(p["fuente"], "Consulta 7:00 · BigQuery")
+        self.assertEqual(fs.normalizar_pasos([{"nombre": "x", "canal": "IVR mudo", "crear": True}])[0]["consulta"], "")
+        with self.assertRaises(ValueError):
+            fs.normalizar_pasos([{"nombre": "x", "canal": "IVR mudo", "crear": True, "consulta": "x" * (fs.MAX_CONSULTA + 1)}])
+
 
 class Recetas(unittest.TestCase):
     HOY = date(2026, 12, 5)
