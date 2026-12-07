@@ -45,6 +45,7 @@ RESULTADOS = (
     ("Pendiente Marcar Telefono 3", "Pendiente teléfono 3"),
 )
 MAX_LINEAS = 30
+MAX_CONSULTA = 30000   # caracteres de la consulta de un paso (de dónde salen los datos)
 CODIGO_PASO = r"[A-Z0-9][A-Z0-9_-]{2,39}"   # JUR-PERD-REC-MUDO-1, QNT_COBRO-PERD-REC-PRED-3
 PARAR = "parar"        # destino de una rama: dejar de marcar a esos clientes en este flujo
 MAX_RAMAS_PASO = 8
@@ -98,6 +99,9 @@ def normalizar_pasos(pasos) -> list:
                 raise ValueError(f"Paso {i}: las líneas son un número.")
             if not 1 <= lineas <= MAX_LINEAS:
                 raise ValueError(f"Paso {i}: las líneas van de 1 a {MAX_LINEAS}.")
+        consulta = str(p.get("consulta") or "").replace("\r\n", "\n").strip()
+        if len(consulta) > MAX_CONSULTA:
+            raise ValueError(f"Paso {i}: la consulta pasa de {MAX_CONSULTA:,} caracteres.".replace(",", "."))
         skill = _texto(p.get("skill"), 20)
         if skill and not re.fullmatch(r"\d{1,10}", skill):
             raise ValueError(f"Paso {i}: la skill es el número de la cola en EstaQ (p. ej. 9028).")
@@ -106,7 +110,8 @@ def normalizar_pasos(pasos) -> list:
                        "codigo": codigo, "hora": _texto(p.get("hora"), 30), "lineas": lineas, "skill": skill,
                        "reintentos": _num(p.get("reintentos"), None, 0, 10, f"Paso {i}, reintentos"),
                        "remarcado_min": _num(p.get("remarcado_min"), None, 1, 120, f"Paso {i}, remarcado"),
-                       "control_pct": _num(p.get("control_pct"), None, 0, 50, f"Paso {i}, % de control")})
+                       "control_pct": _num(p.get("control_pct"), None, 0, 50, f"Paso {i}, % de control"),
+                       "fuente": _texto(p.get("fuente"), 80), "consulta": consulta})
         if p.get("por_operacion"):
             salida[-1]["por_operacion"] = normalizar_por_operacion(p["por_operacion"], i)
     for i, paso in enumerate(salida, 1):

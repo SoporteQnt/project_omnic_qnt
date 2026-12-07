@@ -64,6 +64,16 @@
 .ct .fl-porop .aj-tabla td, .ct .fl-porop .aj-tabla th { font-size: 11.5px; padding: 3px 5px; }
 .ct .fl-neg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; border-top: 1px dashed var(--line, var(--surface-2)); padding-top: 7px; font-size: 12px; }
 .ct .fl-neg span { color: var(--ink-3); } .ct .fl-neg b { float: right; font-variant-numeric: tabular-nums; }
+.ct .fl-fuente { display: flex; gap: 8px; align-items: flex-start; background: var(--primary-50); border: 1px solid var(--primary-100);
+  border-radius: 10px; padding: 6px 8px; font-size: 12px; color: var(--ink-2); }
+.ct .fl-fuente svg { flex: 0 0 auto; width: 26px; height: 30px; }
+.ct .fl-fuente .tx { flex: 1; min-width: 0; }
+.ct .fl-fuente .tx b { color: var(--ink); }
+.ct .fl-fuente details summary { cursor: pointer; color: var(--primary-600); font-weight: 600; }
+.ct .fl-fuente pre { max-height: 320px; overflow: auto; font-size: 11px; background: var(--surface); border: 1px solid var(--border, var(--primary-100));
+  border-radius: 8px; padding: 8px; margin: 6px 0 4px; white-space: pre; }
+.ct .fl-fuente .fl-copiar { font-size: 11px; border: 1px solid var(--primary-100); background: var(--surface); border-radius: 6px; padding: 1px 8px; cursor: pointer; }
+.ct .paso-f textarea[name="consulta"] { font-family: var(--font-mono, monospace); font-size: 12px; }
 .ct .fl-hacer { font-size: 11.5px; color: var(--ink-2); background: var(--surface-2); border-radius: 8px; padding: 5px 8px; }
 .ct .fl-aviso { color: var(--ink-3); font-size: 12.5px; }
 .ct .fl-hora { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin-top: 4px;
@@ -277,6 +287,27 @@ function porOperacionHtml(f, p, i, m) {
     <div class="tbl-wrap"><table class="aj-tabla"><thead><tr>${cab}</tr></thead><tbody>${filas}</tbody></table></div></details>`;
 }
 
+// De dónde salen los datos del paso: una consulta de BigQuery (se puede ver y copiar), el puente en vivo
+// o los resultados de un paso anterior. Ícono de base de datos (rodri 06/12/2026).
+const ICONO_BD = `<svg viewBox="0 0 26 30" aria-hidden="true"><g stroke="var(--surface)" stroke-width="1.2">
+  <path d="M1 22v4c0 2 5.4 3.5 12 3.5S25 28 25 26v-4z" fill="var(--primary-700)"/><ellipse cx="13" cy="22" rx="12" ry="3.5" fill="var(--primary-500)"/>
+  <path d="M1 14v4c0 2 5.4 3.5 12 3.5S25 20 25 18v-4z" fill="var(--primary-700)"/><ellipse cx="13" cy="14" rx="12" ry="3.5" fill="var(--primary-500)"/>
+  <path d="M1 6v4c0 2 5.4 3.5 12 3.5S25 12 25 10V6z" fill="var(--primary-700)"/><ellipse cx="13" cy="6" rx="12" ry="3.5" fill="var(--primary-500)"/></g></svg>`;
+function fuenteHtml(p) {
+  const puente = /puente/i.test(p.hora || '');
+  if (!p.consulta && !p.fuente && !puente) return '';
+  const titulo = p.fuente || (p.consulta ? 'Consulta de BigQuery' : 'Puente en vivo: lee de EstaQ quién contestó');
+  const ver = p.consulta ? `<details><summary>Ver consulta</summary><pre>${esc(p.consulta)}</pre>
+    <button type="button" class="fl-copiar" data-copiar-consulta><i class="far fa-copy"></i> Copiar</button></details>` : '';
+  return `<div class="fl-fuente">${ICONO_BD}<div class="tx"><b>De dónde salen los datos:</b> ${esc(titulo)}${ver}</div></div>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-copiar-consulta]');
+  if (!b) return;
+  const pre = b.parentElement.querySelector('pre');
+  navigator.clipboard?.writeText(pre ? pre.textContent : '').then(() => { b.innerHTML = '<i class="fas fa-check"></i> Copiada'; });
+});
+
 function pasoHtml(f, p, i, m) {
   const nOps = (p.por_operacion || []).length;
   const camp = nOps ? `<b>${nOps} campañas</b>, una por operación${p.campanas.length ? ` (destinos ${esc(p.campanas.join(', '))})` : ''}`
@@ -336,7 +367,7 @@ function pasoHtml(f, p, i, m) {
     <div class="cab"><span class="num">${i + 1}</span><div><div class="nom">${esc(p.nombre)}</div>
       <div class="sub"><b>${esc(p.canal)}</b> · ${camp}</div>
       ${p.codigo ? `<div class="fl-cod">${esc(p.codigo)}</div>` : ''}${p.hora ? `<span class="fl-hora"><i class="far fa-clock"></i> ${esc(p.hora)}</span>` : ''}</div></div>
-    <div class="cuerpo">${cuerpo}
+    <div class="cuerpo">${fuenteHtml(p)}${cuerpo}
       ${ramas || queda ? `<div class="fl-ramas"><h4>Resultados → a dónde van</h4>${ramas}${queda}</div>` : ''}
       ${neg}${porOperacionHtml(f, p, i, m)}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
 }
@@ -500,11 +531,13 @@ function pasoForm(p = {}) {
       <label>Hora<input class="form-control form-control-sm" name="hora" maxlength="30" value="${esc(p.hora || '')}" placeholder="08:00 o Puente cada 3 min"></label>
       <label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" name="lineas" value="${esc(String(p.lineas ?? ''))}" placeholder="${DEFECTO.lineas}"></label></div>
     ${nOps ? `<div class="fl-crear"><i class="fas fa-layer-group"></i> ${nOps} campañas, una por operación (${esc(p.por_operacion.map(o => o.clave).join(', '))}), con la skill y las líneas de Ajustes.</div>` : ''}
-    <details class="avanzado"><summary><i class="fas fa-sliders"></i> Avanzado: código, resultados → a dónde van y nota</summary>
+    <details class="avanzado"><summary><i class="fas fa-sliders"></i> Avanzado: código, resultados → a dónde van, consulta y nota</summary>
       <div class="fila"><label>Código de la campaña<input class="form-control form-control-sm" name="codigo" maxlength="40" value="${esc(p.codigo || '')}" placeholder="JUR-PERD-REC-MUDO-1"></label></div>
       <div class="ramas-tit">Resultados de este paso → a dónde van <small>(toca los resultados y escoge el paso; lo que no escojas se queda aquí)</small></div>
       <div class="ramas">${(p.ramas || []).map(ramaForm).join('')}</div>
       <div><button type="button" class="btn btn-outline-secondary btn-sm" data-mas-rama><i class="fas fa-code-branch"></i> Agregar rama</button></div>
+      <label>De dónde salen los datos (opcional)<input class="form-control form-control-sm" name="fuente" maxlength="80" value="${esc(p.fuente || '')}" placeholder="Consulta 7:00 · BigQuery"></label>
+      <label>Consulta (opcional)<textarea class="form-control form-control-sm" name="consulta" rows="5" placeholder="WITH … SELECT Contacto__c, tel1 …">${esc(p.consulta || '')}</textarea></label>
       <label>Nota (opcional)<input class="form-control form-control-sm" name="que_hacer" maxlength="200" value="${esc(p.que_hacer || '')}" placeholder="Audio 44 · de 9:00 a 12:00"></label>
     </details></div>`;
 }
@@ -598,7 +631,7 @@ function formulario(f = null, titulo = '') {
         let extra = {};
         try { extra = JSON.parse(t.dataset.extra || '{}'); } catch (e) { extra = {}; }
         return { ...extra, nombre: v('nombre'), canal: v('canal'), que_hacer: v('que_hacer'), crear,
-          codigo: v('codigo'), hora: v('hora'), lineas: v('lineas'),
+          codigo: v('codigo'), hora: v('hora'), lineas: v('lineas'), fuente: v('fuente'), consulta: v('consulta'),
           campanas: crear ? '' : v('campanas'), buscar: crear ? '' : v('buscar'),
           ramas: [...t.querySelectorAll('.rama-f')].map(rf => ({
             resultados: [...rf.querySelectorAll('.chips .on')].map(b => b.dataset.res),
