@@ -4,7 +4,7 @@
 --   1) los cierres de meses anteriores ya no van escritos a mano: {mes_1}, {mes_2} y {mes_3} los pone
 --      segmento_black.py (mes anterior, hace 2 y hace 3 meses del mes de la foto);
 --   2) old3 apuntaba a 2026_08 igual que old2: ahora es el mes de hace 3 meses;
---   3) entran CyC y QNT_COBRO_2.
+--   3) entran CyC y QNT_COBRO_2 (y AyS desde 04/12/2026).
 -- {interacciones} = Tablas_Mensuales.Interacciones_AAAA de los años que toca la ventana de 6 meses.
 -- Lo lee QNT_Comercial.Intradia_Satelites (it@, cada hora a los :30) para segmento_clasificacion.
 
@@ -73,6 +73,6 @@ LEFT JOIN `capable-arbor-209819.Tablas_Mensuales.Campanas_intradia_{mes_2}` AS o
 LEFT JOIN `capable-arbor-209819.Tablas_Mensuales.Campanas_intradia_{mes_3}` AS old3
   ON act.Contacto__c = old3.Contacto__c
 WHERE act.Operado_por__c IN ('QNT_COBRO', 'AVALOGIC', 'VICBRA', 'HELLO_BPO', 'SATELITE_1', 'ALVIA_TECH',
-                             'CyC', 'QNT_COBRO_2')
+                             'CyC', 'QNT_COBRO_2', 'AyS')
 QUALIFY ROW_NUMBER() OVER (PARTITION BY act.Contacto__C ORDER BY 1 DESC) = 1
 );
