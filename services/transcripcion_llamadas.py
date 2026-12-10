@@ -21,7 +21,15 @@ Calidad: desde el 12/11/2026 no se le pasa pista de vocabulario a Whisper (la re
 transcribir); si config trae una, va en hotwords. Si la pista sale en el texto, se quita; las
 repeticiones en bucle se colapsan a 3; sin voz (< 2 s o texto vacío) queda estado SIN_VOZ. La columna
 calidad lleva las banderas: sin_voz, pista, bucle, corta (y retranscrita en las que se volvieron a
-transcribir sin pista).
+transcribir sin pista). Desde el 02/12/2026 las formas en que Whisper escribe «QNT» (Cuenete, Cúnete,
+QNP, QNTE, Q&A…) quedan como QNT (corregir_vocabulario; lo ya guardado se corrige con --corregir).
+
+Lista prioritaria (02/12/2026, pedido de Analítica para las alertas de localización): cada corrida lee de
+BigQuery las llamadas de clientes NO_LOCALIZADO (intradía) con más de prioridad.min_hablado_s de HABLADO
+cuya gestión de esa llamada (regla de tipificacion_marcador) es NO CONTESTA o no tiene gestión (~250–500
+por día hábil, un tercio de skills que no están en la lista, como 9024, 9021, 9053). Se bajan primero,
+de cualquier skill, y se transcriben antes que todo lo demás con prioridad.modelo (medium); la columna
+prioridad dice por qué.
 
 CDR: el «Ver CDR» de EstaQ devuelve como máximo 2.000 filas, así que se pide campaña por campaña (y la
 que llega al tope, por horas con la casilla UsarHorario).
@@ -83,6 +91,8 @@ CONFIG_DEFECTO = {
     "dias_atras": 7, "max_dias_cola": 10, "lote_bigquery": 25,
     "tabla": "Temporal.transcripciones_llamadas", "tabla_anterior": "Temporal.transcripciones_9028",
     "carpeta_cola": "datos/transcripcion/cola", "pista_vocabulario": "",
+    # Lista prioritaria (ver el encabezado): se baja y transcribe primero, con su propio modelo.
+    "prioridad": {"activo": True, "modelo": "medium", "min_hablado_s": 30},
 }
 
 MIN_VOZ_S = 2          # menos voz que esto (VAD) = SIN_VOZ
@@ -121,6 +131,8 @@ COLUMNAS = [
     ("fecha_proceso", "DATETIME", "Cuándo se transcribió (hora Colombia)"),
     ("calidad", "STRING", "Banderas separadas por |: sin_voz, pista (se quitó la pista de vocabulario que "
                           "Whisper repitió), bucle (repeticiones colapsadas a 3), corta (menos de 10 palabras)"),
+    ("prioridad", "STRING", "Por qué se transcribió primero (lista prioritaria, desde el 02/12/2026): "
+                            "«NO_LOCALIZADO no contesta» o «NO_LOCALIZADO sin gestión»; vacío = cola normal"),
 ]
 
 
@@ -146,6 +158,9 @@ def leer_config(config: dict) -> dict:
                            "min_hablado_s": int(s.get("min_hablado_s") or t["min_hablado_s"])})
     t["skills"] = skills
     t["skill"] = skills[0]["skill"]
+    p = {**CONFIG_DEFECTO["prioridad"], **(((config or {}).get("transcripcion") or {}).get("prioridad") or {})}
+    t["prioridad"] = {"activo": bool(p["activo"]), "modelo": str(p["modelo"] or t["modelo"]),
+                      "min_hablado_s": int(p["min_hablado_s"])}
     return t
 
 
@@ -313,6 +328,76 @@ def ya_guardadas(client, cfg: dict, fecha) -> set:
         return {r.uniqueid for r in filas}
     except NotFound:
         return set()
+
+
+# Lista prioritaria: llamadas de clientes NO_LOCALIZADO (estado de hoy en el intradía) con más de @min_s de
+# HABLADO cuya gestión de esa llamada es NO CONTESTA o que no tienen gestión. La gestión de cada llamada sale
+# con la regla de tipificacion_marcador (GESTION_DE_LA_LLAMADA): de las del cliente desde 2 min antes de
+# empezar hasta 3 min después de colgar, la del asesor de la llamada y de mayor contacto, a igual contacto la
+# última; si no hay ahí, la primera hasta la siguiente llamada del cliente ese día o el fin del día. El
+# tiempo de voz real solo se sabe al transcribir: de las de esta lista ya transcritas (24/11–01/12), solo el
+# 5–9 % tenía más de 30 s de voz (el resto, timbre, buzón o silencio). Lee ~1,6 GB (qnt_GestionOportunidad no
+# tiene partición).
+SQL_PRIORIDAD = f"""
+WITH llam0 AS (
+  SELECT DISTINCT TRIM(Id_Llamada) AS uid, TRIM(Info1) AS cli, Fecha AS dia, TRIM(CodCampanna) AS camp,
+         COALESCE(NULLIF(TRIM(Skill), ''), REGEXP_EXTRACT(UPPER(audio), r'-(\\d{{4}})-[\\d.]+\\.WAV$')) AS skill,
+         SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) AS t,
+         SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', Fecha_Llamada) AS colgo,
+         SAFE_CAST(Tiempo_Hablado AS INT64) AS seg, NULLIF(TRIM(user_RBK), '') AS usr
+  FROM `{PROYECTO}.SalesForce.Campanas_Marcador`
+  WHERE Fecha BETWEEN @desde AND @hasta AND SAFE_CAST(Tiempo_Hablado AS INT64) > @min_s
+    AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO') AND IFNULL(TRIM(Id_Llamada), '') != ''
+    AND SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', FechaMod) IS NOT NULL
+),
+llam AS (
+  SELECT *, COALESCE(IF(sig > t, sig, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))) AS fin,
+         LEAST(COALESCE(IF(sig > t, sig, NULL), DATETIME(DATE_ADD(dia, INTERVAL 1 DAY))),
+               DATETIME_ADD(COALESCE(IF(colgo >= t, colgo, NULL), DATETIME_ADD(t, INTERVAL seg SECOND)),
+                            INTERVAL 3 MINUTE)) AS cerca
+  FROM (SELECT *, LEAD(t) OVER (PARTITION BY cli, dia ORDER BY t) AS sig FROM llam0)
+),
+i AS (SELECT Contacto__c, ANY_VALUE(localizado_historico) AS loc FROM `{PROYECTO}.Campanas.Campanas_intradia` GROUP BY 1),
+g AS (
+  SELECT ID_ContactoSalesforce AS cli, ges_fechaGestion AS f, UPPER(TRIM(ges_resultadoPrincipal)) AS res,
+         UPPER(TRIM(ges_estadoContacto)) AS est, NULLIF(TRIM(ges_userRbk), '') AS usr
+  FROM `{PROYECTO}.MySql.qnt_GestionOportunidad`
+  WHERE ges_fechaGestion >= DATETIME_SUB(DATETIME(@desde), INTERVAL 2 MINUTE)
+    AND ges_fechaGestion < DATETIME(DATE_ADD(@hasta, INTERVAL 1 DAY))
+    AND ID_ContactoSalesforce IN (SELECT cli FROM llam)
+),
+tip AS (
+  SELECT l.uid, ANY_VALUE(l.dia) AS dia, ANY_VALUE(l.skill) AS skill, ANY_VALUE(l.camp) AS camp, ANY_VALUE(l.cli) AS cli,
+         ARRAY_AGG(IF(g.f IS NULL, NULL, STRUCT(g.res AS res, g.est AS est)) IGNORE NULLS
+                   ORDER BY (g.f < l.cerca) DESC,
+                            IF(g.f < l.cerca, IFNULL(g.usr = l.usr, FALSE), FALSE) DESC,
+                            IF(g.f < l.cerca, CASE g.est WHEN 'CLIENTE CONTACTADO' THEN 3
+                                                         WHEN 'CONTACTO CON TERCERO' THEN 2 ELSE 1 END, 0) DESC,
+                            IF(g.f < l.cerca, DATETIME_DIFF(l.t, g.f, SECOND), DATETIME_DIFF(g.f, l.t, SECOND))
+                   LIMIT 1)[SAFE_OFFSET(0)] AS gestion
+  FROM llam l
+  LEFT JOIN g ON g.cli = l.cli AND g.f >= DATETIME_SUB(l.t, INTERVAL 2 MINUTE) AND g.f < l.fin
+  GROUP BY l.uid
+)
+SELECT tip.uid AS uniqueid, tip.dia AS fecha, tip.skill, tip.camp AS campana, tip.cli AS contacto,
+       IF(tip.gestion IS NULL, 'NO_LOCALIZADO sin gestión', 'NO_LOCALIZADO no contesta') AS motivo
+FROM tip JOIN i ON i.Contacto__c = tip.cli
+WHERE i.loc = 'NO_LOCALIZADO' AND tip.skill IS NOT NULL AND tip.camp IS NOT NULL
+  AND (tip.gestion IS NULL OR tip.gestion.res = 'NO CONTESTA')"""
+
+
+def lista_prioridad(client, cfg: dict, fechas: list) -> dict:
+    """{uniqueid: {fecha, skill, campana, contacto, motivo}} de la lista prioritaria en esas fechas (una consulta)."""
+    from google.cloud import bigquery
+    if not fechas:
+        return {}
+    fechas = sorted(str(f) for f in fechas)
+    filas = client.query(SQL_PRIORIDAD, job_config=bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ScalarQueryParameter("desde", "DATE", fechas[0]),
+        bigquery.ScalarQueryParameter("hasta", "DATE", fechas[-1]),
+        bigquery.ScalarQueryParameter("min_s", "INT64", cfg["prioridad"]["min_hablado_s"])])).result()
+    return {r.uniqueid: {"fecha": str(r.fecha), "skill": str(r.skill), "campana": r.campana, "contacto": r.contacto,
+                         "motivo": r.motivo} for r in filas if str(r.fecha) in fechas}
 
 
 def guardar(client, cfg: dict, filas: list):
@@ -531,7 +616,12 @@ def _escribir_manifiesto(carpeta: str, datos: dict):
 
 def _item(fecha, skill: str, uid: str, ruta: str, cdr: dict) -> dict:
     return {"fecha": str(fecha), "skill": str(skill), "uniqueid": uid, "ruta": ruta, "cdr": cdr,
-            "min_est": max(1, (cdr.get("hablado_cdr_s") or 0) - 5) / 60}
+            "min_est": max(1, (cdr.get("hablado_cdr_s") or 0) - 5) / 60, "prioridad": cdr.get("prioridad")}
+
+
+def _en_cola(carpeta: str) -> set:
+    with CANDADO_COLA:
+        return {n[:-4] for n in os.listdir(carpeta) if n.lower().endswith(".wav")} if os.path.isdir(carpeta) else set()
 
 
 def leer_cola(cfg: dict, skills=None, fechas=None) -> list:
@@ -583,13 +673,23 @@ def encolar_dia(client, cfg: dict, sk: dict, fecha, limite: int = None, log=prin
         cliente.login()
         cdr = cdr_estaq(cliente, fecha, campanas, sk["min_hablado_s"], sk["skill"])
     hechas = ya_guardadas(client, cfg, fecha)
-    carpeta = _carpeta(cfg, fecha, sk["skill"])
-    with CANDADO_COLA:
-        en_cola = {n[:-4] for n in os.listdir(carpeta) if n.lower().endswith(".wav")} if os.path.isdir(carpeta) else set()
+    en_cola = _en_cola(_carpeta(cfg, fecha, sk["skill"]))
     faltan = [c for c in cdr if c["uniqueid"] not in hechas and c["uniqueid"] not in en_cola]
     r.update(cdr=len(cdr), en_tabla=sum(c["uniqueid"] in hechas for c in cdr), en_cola=len(en_cola))
     if limite:
         faltan = faltan[:max(0, limite - len(en_cola))]
+    r["bajadas"], r["no_vinieron"] = _bajar_lotes(cfg, fecha, sk["skill"], faltan, parar, al_bajar)
+    log(f"🎙️ Transcripción {sk['skill']} {fecha}: {len(campanas)} campañas, {r['cdr']} llamadas en el CDR "
+        f"(≥ {sk['min_hablado_s']} s), {r['en_tabla']} ya en la tabla, {r['en_cola']} ya en la cola, "
+        f"{r['bajadas']} bajadas en {time.time() - t0:.0f} s" + (f", {r['no_vinieron']} no vinieron" if r["no_vinieron"] else ""))
+    return r
+
+
+def _bajar_lotes(cfg: dict, fecha, skill: str, faltan: list, parar=None, al_bajar=None) -> tuple:
+    """Baja a la cola (carpeta del día × skill) las grabaciones de estas filas del CDR, en ZIP de 50, con
+    SESION_UNICA por lote (entre lotes Omnic usa EstaQ). Devuelve (bajadas, no_vinieron)."""
+    from services.estaq_service import EstaqClient, SESION_UNICA
+    carpeta, bajadas, no = _carpeta(cfg, fecha, skill), 0, 0
     for i in range(0, len(faltan), LOTE_ZIP):
         if parar and parar():
             break
@@ -603,14 +703,50 @@ def encolar_dia(client, cfg: dict, sk: dict, fecha, limite: int = None, log=prin
                 manifiesto.update({c["uniqueid"]: c for c in lote})
                 _escribir_manifiesto(carpeta, manifiesto)
                 rutas, no_vinieron = descargar_zip(cliente, [c["uniqueid"] for c in lote], carpeta)
-        r["bajadas"] += len(rutas)
-        r["no_vinieron"] += len(no_vinieron)
+        bajadas += len(rutas)
+        no += len(no_vinieron)
         if al_bajar:
-            al_bajar([_item(fecha, sk["skill"], c["uniqueid"], rutas[c["uniqueid"]], c) for c in lote if c["uniqueid"] in rutas])
-    log(f"🎙️ Transcripción {sk['skill']} {fecha}: {len(campanas)} campañas, {r['cdr']} llamadas en el CDR "
-        f"(≥ {sk['min_hablado_s']} s), {r['en_tabla']} ya en la tabla, {r['en_cola']} ya en la cola, "
-        f"{r['bajadas']} bajadas en {time.time() - t0:.0f} s" + (f", {r['no_vinieron']} no vinieron" if r["no_vinieron"] else ""))
-    return r
+            al_bajar([_item(fecha, skill, c["uniqueid"], rutas[c["uniqueid"]], c) for c in lote if c["uniqueid"] in rutas])
+    return bajadas, no
+
+
+def encolar_prioridad(client, cfg: dict, prioritarias: dict, log=print, parar=None, al_bajar=None) -> dict:
+    """Baja primero las grabaciones de la lista prioritaria que no están ni en la tabla ni en la cola, de
+    cualquier skill (también las que no están en transcripcion.skills): por día (el más reciente primero) ×
+    skill, el CDR de EstaQ de sus campañas y solo esas llamadas. En el cdr.json quedan marcadas (prioridad),
+    así que la próxima corrida las sigue poniendo primero."""
+    from services.estaq_service import EstaqClient, SESION_UNICA
+    grupos = {}
+    for uid, p in prioritarias.items():
+        grupos.setdefault((p["fecha"], p["skill"]), {})[uid] = p
+    total = {"lista": len(prioritarias), "en_tabla": 0, "en_cola": 0, "sin_cdr": 0, "bajadas": 0, "no_vinieron": 0}
+    t0 = time.time()
+    for fecha, skill in sorted(grupos, key=lambda k: (k[0], k[1]), reverse=True):
+        if parar and parar():
+            break
+        lista = grupos[(fecha, skill)]
+        hechas = ya_guardadas(client, cfg, fecha)
+        en_cola = _en_cola(_carpeta(cfg, fecha, skill))
+        faltan_ids = {u for u in lista if u not in hechas and u not in en_cola}
+        total["en_tabla"] += sum(u in hechas for u in lista)
+        total["en_cola"] += sum(u in en_cola for u in lista)
+        if not faltan_ids:
+            continue
+        campanas = sorted({lista[u]["campana"] for u in faltan_ids})
+        with SESION_UNICA:
+            cliente = EstaqClient()
+            cliente.login()
+            cdr = cdr_estaq(cliente, fecha, campanas, max(0, cfg["prioridad"]["min_hablado_s"] - 5), skill)
+        faltan = [{**c, "prioridad": lista[c["uniqueid"]]["motivo"]} for c in cdr if c["uniqueid"] in faltan_ids]
+        total["sin_cdr"] += len(faltan_ids) - len(faltan)
+        bajadas, no = _bajar_lotes(cfg, fecha, skill, faltan, parar, al_bajar)
+        total["bajadas"] += bajadas
+        total["no_vinieron"] += no
+    log(f"🎙️ Transcripción · lista prioritaria: {total['lista']} llamadas · {total['en_tabla']} ya en la tabla · "
+        f"{total['en_cola']} ya en la cola · {total['bajadas']} bajadas en {time.time() - t0:.0f} s"
+        + (f" · {total['sin_cdr']} no salieron en el CDR" if total["sin_cdr"] else "")
+        + (f" · {total['no_vinieron']} no vinieron" if total["no_vinieron"] else ""))
+    return total
 
 
 # ──────────────────────────────────────────────────────────── Whisper
@@ -690,6 +826,20 @@ def _palabras(texto: str) -> list:
     return re.findall(r"[a-záéíóúüñ0-9]+", (texto or "").lower())
 
 
+# Cómo escribe Whisper «QNT» (medido el 02/12/2026 en las llamadas del 17/11 al 01/12 con texto: QNT 3.383
+# veces, Cuenete 606, QNP 182, Q&A 119, Cuénete 76, QNC 35, Cúnete 33, QNTE 25, QNTA 23, Q&T 17, QNTR 17,
+# QNTM 14…; con más de 30 s de voz, QNT bien escrito salía en el 49 % de las llamadas con medium y el 29 %
+# con small). En una llamada de cobranza ninguna de esas formas es otra cosa. No entran «cuente» («cuando
+# cuente con el recurso») ni «Conte» (apellido). La pista de vocabulario no sirvió (ver PISTA_VOCABULARIO).
+_QNT = re.compile(r"(?<![\w&])(?:cu?[eéóúou]n[eé]t[eé]|qu[eé]n[eé]t[eé]|q ?n ?t[a-z]{0,3}|q\. ?n\. ?t\.|qn[a-z]|q ?& ?[a-z])"
+                  r"(?![\w&])", re.IGNORECASE)
+
+
+def corregir_vocabulario(texto: str) -> str:
+    """Deja como «QNT» las formas en que Whisper escribe el nombre de la empresa (ver _QNT)."""
+    return _QNT.sub("QNT", texto or "")
+
+
 def es_pista(texto: str, pista: str, umbral: float = UMBRAL_PISTA) -> bool:
     """¿El texto trae la pista de vocabulario? (≥ umbral de sus palabras, en el mismo orden). Whisper la
     repite cuando no oye nada: en la prueba del 05/11 una llamada sin voz salió igual a la pista."""
@@ -738,7 +888,7 @@ def limpiar(partes: list, tiempo_voz_s: float, pista: str) -> dict:
         if pista and es_pista(t, pista):
             banderas.append("pista")
             continue
-        t, bucle = colapsar_bucles(t)
+        t, bucle = colapsar_bucles(corregir_vocabulario(t))
         if bucle:
             banderas.append("bucle")
         if t:
@@ -782,7 +932,7 @@ def _fila(c: dict, fecha, modelo: str, **extra) -> dict:
         "hablado_cdr_s": c.get("hablado_cdr_s"), "duracion_audio_s": None, "tiempo_voz_s": None,
         "transcripcion": None, "segmentos": None, "modelo": modelo, "segundos_proceso": None,
         "estado": "OK", "error": None, "fecha_proceso": _ahora().strftime("%Y-%m-%d %H:%M:%S"),
-        "calidad": None, **extra,
+        "calidad": None, "prioridad": c.get("prioridad"), **extra,
     }
 
 
@@ -907,11 +1057,13 @@ def estado_corrida(cfg: dict) -> dict:
 # ──────────────────────────────────────────────────────────── corrida
 
 class _Cola:
-    """Grabaciones por transcribir, la de más prioridad primero: skill en el orden de la lista, día más
-    reciente, y hora de la llamada. Las agrega el hilo que baja y las saca el que transcribe."""
+    """Grabaciones por transcribir, la de más prioridad primero: las de la lista prioritaria, luego skill en
+    el orden de la lista, día más reciente, y hora de la llamada. Las agrega el hilo que baja y las saca el
+    que transcribe."""
 
-    def __init__(self, orden: dict):
+    def __init__(self, orden: dict, prioritarias: dict = None):
         self.orden, self._heap, self._vistas, self._candado = orden, [], set(), threading.Lock()
+        self.prioritarias = prioritarias or {}
 
     def agregar(self, items: list) -> list:
         nuevos = []
@@ -921,7 +1073,10 @@ class _Cola:
                 if clave in self._vistas:
                     continue
                 self._vistas.add(clave)
-                prioridad = (self.orden.get(it["skill"], 99), -int(it["fecha"].replace("-", "")),
+                motivo = it["cdr"].get("prioridad") or (self.prioritarias.get(it["uniqueid"]) or {}).get("motivo")
+                if motivo:
+                    it["cdr"]["prioridad"] = it["prioridad"] = motivo
+                prioridad = (0 if motivo else 1, self.orden.get(it["skill"], 99), -int(it["fecha"].replace("-", "")),
                              it["cdr"].get("fecha_hora") or "", it["uniqueid"])
                 heapq.heappush(self._heap, (prioridad, it["uniqueid"], it))
                 nuevos.append(it)
@@ -942,7 +1097,14 @@ def _encolar_en(cfg: dict, cola: _Cola, items: list):
 
 
 def _bajar(client, cfg: dict, skills: list, fechas: list, limite, cola: _Cola, log, parar: threading.Event, hasta):
-    """Hilo que baja: skill por skill (por prioridad), día por día (el más reciente primero)."""
+    """Hilo que baja: primero la lista prioritaria (cola.prioritarias), luego skill por skill (por
+    prioridad), día por día (el más reciente primero)."""
+    if cola.prioritarias:
+        try:
+            encolar_prioridad(client, cfg, cola.prioritarias, log=log, parar=parar.is_set,
+                              al_bajar=lambda items: _encolar_en(cfg, cola, items))
+        except Exception as e:
+            log(f"❌ Transcripción · lista prioritaria: no se pudo bajar: {str(e)[:MAX_ERROR]}", "ERROR")
     for sk in skills:
         for fecha in fechas:
             if parar.is_set() or (hasta and _ahora() >= hasta):
@@ -983,7 +1145,8 @@ def _transcribir_cola(client, cfg: dict, cola: _Cola, bajando: threading.Thread,
                 pass
             _limpiar_carpetas([it["ruta"]])
             continue
-        nombre = skill_cfg(cfg, it["skill"])["modelo"]
+        # las de la lista prioritaria con su modelo; como van primero, se cambia de modelo pocas veces
+        nombre = cfg["prioridad"]["modelo"] if it.get("prioridad") else skill_cfg(cfg, it["skill"])["modelo"]
         if nombre not in modelos:          # un modelo en memoria a la vez (medium ~1,5 GB)
             modelos.clear()
             modelos[nombre] = ModeloPerezoso(cfg, nombre)
@@ -1002,6 +1165,8 @@ def _transcribir_cola(client, cfg: dict, cola: _Cola, bajando: threading.Thread,
             g["en_cola"] = max(0, g["en_cola"] - 1)
             g[{"OK": "ok", "SIN_VOZ": "sin_voz"}.get(fila["estado"], "error")] += 1
             g["min_hechos_est"] += it["min_est"]
+            if it.get("prioridad"):
+                AVANCE.setdefault("prioridad", {"lista": 0, "hechas": 0})["hechas"] += 1
             if res:
                 g["min_audio"] += res["duracion_audio_s"] / 60
                 AVANCE.setdefault("seg_modelo", {})[nombre] = AVANCE["seg_modelo"].get(nombre, 0) + segundos
@@ -1053,11 +1218,26 @@ def correr(cfg: dict, client=None, log=print, skills: list = None, fechas: list 
             AVANCE.update(origen=origen, inicio=_ahora().strftime("%Y-%m-%d %H:%M:%S"),
                           hasta=hasta.strftime("%Y-%m-%d %H:%M") if hasta else None, hilos=cfg["cpu_threads"],
                           skills=[s["skill"] for s in lista], fechas=fechas, grupos={}, seg_modelo={}, min_modelo={})
+        prioritarias = {}
+        if cfg["prioridad"]["activo"]:
+            try:
+                prioritarias = lista_prioridad(client, cfg, fechas)
+                if skills:                   # corrida de algunas skills: solo las de esas skills
+                    prioritarias = {u: p for u, p in prioritarias.items() if p["skill"] in orden}
+            except Exception as e:
+                log(f"⚠️ Transcripción: no se pudo leer la lista prioritaria, sigue sin ella: {str(e)[:MAX_ERROR]}",
+                    "WARNING")
+        with CANDADO_AVANCE:
+            AVANCE["prioridad"] = {"lista": len(prioritarias), "hechas": 0, "modelo": cfg["prioridad"]["modelo"]}
         nombres = ", ".join(s["skill"] + " " + s["modelo"] for s in lista)
         log(f"🎙️ Transcripción ({origen}): empieza · skills {nombres} · días {fechas[-1]} a {fechas[0]} · "
-            f"hasta {hasta.strftime('%d/%m %H:%M') if hasta else 'terminar'}")
-        cola = _Cola(orden)
-        previos = leer_cola(cfg, skills=list(orden), fechas=None if toda_la_cola else fechas)
+            f"hasta {hasta.strftime('%d/%m %H:%M') if hasta else 'terminar'}"
+            + (f" · lista prioritaria: {len(prioritarias)} llamadas, primero y con {cfg['prioridad']['modelo']}"
+               if prioritarias else ""))
+        cola = _Cola(orden, prioritarias)
+        # de la cola local, las de estas skills y las de la lista prioritaria (de cualquier skill)
+        previos = [it for it in leer_cola(cfg, fechas=None if toda_la_cola else fechas)
+                   if it["skill"] in orden or it["uniqueid"] in prioritarias or it["cdr"].get("prioridad")]
         _encolar_en(cfg, cola, previos)
         _avisar_cola_vieja(cfg, previos, log)
         bajando = threading.Thread(target=_bajar, args=(client, cfg, lista, fechas, limite, cola, log, parar, hasta),
@@ -1071,9 +1251,12 @@ def correr(cfg: dict, client=None, log=print, skills: list = None, fechas: list 
         ULTIMA.clear()
         ULTIMA.update(origen=origen, inicio=e.get("inicio"), fin=_ahora().strftime("%Y-%m-%d %H:%M:%S"),
                       grupos=e["grupos"], detenido=detenido, listas=e["listas"], total=e["total"])
+        pri = e.get("prioridad") or {}
         log(f"🎙️ Transcripción ({origen}): fin · " + " · ".join(
             f"{g['fecha']} {g['skill']}: OK {g['ok']}, sin voz {g['sin_voz']}, error {g['error']}"
-            for g in e["grupos"] if g["hechas"]) + (" · paró por la hora, sigue en la próxima corrida" if detenido else ""))
+            for g in e["grupos"] if g["hechas"])
+            + (f" · lista prioritaria: {pri.get('hechas', 0)} de {pri['lista']} transcritas en esta corrida" if pri.get("lista") else "")
+            + (" · paró por la hora, sigue en la próxima corrida" if detenido else ""))
         return e
     except Exception as e:
         ULTIMA.clear()
@@ -1140,6 +1323,7 @@ def main(argv=None):
     p.add_argument("--corregir", action="store_true", help="no transcribe: limpia las filas ya guardadas de --fecha")
     p.add_argument("--aplicar", action="store_true", help="con --corregir, hace el UPDATE (si no, solo muestra)")
     p.add_argument("--migrar", action="store_true", help="solo copia a la tabla nueva lo de la anterior")
+    p.add_argument("--prioridad", action="store_true", help="no transcribe: muestra la lista prioritaria de esas fechas")
     a = p.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     cfg = leer_config(_config_json())
@@ -1157,6 +1341,13 @@ def main(argv=None):
         return
     d0, d1 = date.fromisoformat(desde), date.fromisoformat(a.hasta or desde)
     fechas = [d1 - timedelta(days=i) for i in range((d1 - d0).days + 1)]
+    if a.prioridad:
+        lista = lista_prioridad(get_bigquery_client(), cfg, fechas)
+        for (f, sk, mot), n in sorted(Counter((x["fecha"], x["skill"], x["motivo"]) for x in lista.values()).items()):
+            print(f"  {f} {sk} {mot}: {n}")
+        print(f"lista prioritaria: {len(lista)} llamadas (modelo {cfg['prioridad']['modelo']}, "
+              f"> {cfg['prioridad']['min_hablado_s']} s de hablado)")
+        return
     t0 = time.time()
     e = correr(cfg, log=print, skills=a.skill, fechas=fechas, limite=a.limite, origen="línea de comandos",
                toda_la_cola=False)

@@ -32,7 +32,8 @@ CUPOS_HEREDADOS = {
     "QNT_RECAUDO_1_2": ["GENNIALS_BPO", "GENNIALS_BPO_2", "MAPNOVA", "ESTA_BIEN_GROUP", "QNT_COBRO",
                         "HELLO_BPO", "AVALOGIC", "ALVIA_TECH", "SATELITE_1", "VICBRA", "QNT_RECAUDO",
                         # satélites desde 11/2026 (no existían en octubre; jcdelgadillo 13/11/2026)
-                        "QNT_COBRO_2", "CyC"],
+                        "QNT_COBRO_2", "CyC",
+                        "AyS"],  # satélite desde 12/2026
     "QNT_RBK_2": ["QNT_RBK_1.1", "QNT_RBK_1.2", "QNT_RBK_2", "MANTENIMIENTO-QNT"],
     "DIGITAL_2": ["DIGITAL_ESPECIAL", "DIGITAL_1", "DIGITAL_2", "DIGITAL_MONTOS_BAJOS"],
     "QNT_JUD": ["QNT_JUD", "QNT_PERSONA_JURIDICA"],
@@ -55,6 +56,7 @@ OPERADORES_LICUADORA = [
     "MANTENIMIENTO-QNT-MORAS-ALTAS", "MANTENIMIENTO-ESP-QNT", "MANTENIMIENTO_DIGITAL",
     "MANTENIMIENTO-QNT", "AVALOGIC",
     "QNT_COBRO_2", "CyC",  # satélites desde 11/2026
+    "AyS",  # satélite desde 12/2026
 ]
 
 # Operadores que nunca reciben oferta (filtro de clientes, Pasos 2, 3 y 5).

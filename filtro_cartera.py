@@ -3,6 +3,8 @@ Filtro de cartera: clientes que Omnic quita SIEMPRE de toda base antes de cargar
 algo (Marcador/EstaQ, Robot/Wolkvox, SMS y Email; consulta, Excel y programaciones), bcrodriguez
 30/11/2026, reglas pasadas por jcdelgadillo:
 
+0. Toda operación: fuera los clientes fallecidos (Temporal.Omnic_Clientes_Fallecidos, cargada con fallecidos.py
+   desde el Excel del área «Fallecidos sin marcar en BPM», bcrodriguez 04/12/2026). Es el primer motivo: gana.
 1. Mantenimiento y Jurídico (la operación del cliente por su Operado_Por__c del intradía, con la
    regla de informe_marcador.operacion): fuera los de etapa judicial ETAPAS_FUERA o subetapa
    SUBETAPAS_FUERA. Sin etapa (vacía o NULL) el cliente se queda: con el SQL tal como se pasó
@@ -32,6 +34,7 @@ P ="capable-arbor-209819"
 TABLA_INTRADIA = f"{P}.Campanas.Campanas_intradia"
 TABLA_MANTENIMIENTO = f"{P}.QNT_Comercial.Intradia_Mantenimiento"
 TABLA_PAGOS = f"{P}.SalesForce.Registro_Pago__c"
+TABLA_FALLECIDOS = f"{P}.Temporal.Omnic_Clientes_Fallecidos"
 
 OPERACIONES_ETAPA = ("MANTENIMIENTO", "JURIDICO")
 ETAPAS_FUERA = ("CONCURSAL", "DEMANDA RECHAZADA", "INEFICAZ", "LIQUIDACION PATRIMONIAL", "TERMINADA",
@@ -41,6 +44,7 @@ MORA_FUERA = -99
 
 # Motivo → texto para pantallas y logs, en el orden en que se revisan (el primero que aplica gana).
 MOTIVOS = {
+    "fallecido": "fallecidos",
     "etapa_judicial": "etapa judicial cerrada (Mantenimiento/Jurídico)",
     "asesor_confirmacion": "con asesor de confirmación (Mantenimiento)",
     "mora_99": "Altura_mora -99 (Mantenimiento)",
@@ -66,9 +70,11 @@ def _texto(valor) -> str:
 def motivo(fila, operacion_de) -> str | None:
     """
     Por qué se quita un cliente (clave de MOTIVOS) o None si se queda.
-    fila: dict con operador, etapa, subetapa, mora, asesor (bool), recaudo_mes (bool).
+    fila: dict con operador, etapa, subetapa, mora, asesor (bool), recaudo_mes (bool), fallecido (bool).
     operacion_de: Operado_Por__c → operación (informe_marcador.operacion).
     """
+    if fila.get("fallecido"):
+        return "fallecido"
     operacion = operacion_de(_texto(fila.get("operador")))
     if operacion in OPERACIONES_ETAPA and (_texto(fila.get("etapa")) in ETAPAS_FUERA
                                            or _texto(fila.get("subetapa")) in SUBETAPAS_FUERA):
@@ -113,16 +119,28 @@ pagos AS (
   WHERE IFNULL(Estado__c, '') != 'ANULADO' AND NOT IFNULL(IsDeleted, FALSE) AND Valor_Pago__c > 0
     AND SAFE_CAST(SUBSTR(Fecha_Pago__c, 1, 10) AS DATE) >= @ini
     AND IFNULL(TRIM(Contacto__c), '') != ''
+),
+fallecidos AS (
+  SELECT DISTINCT TRIM(Contacto__c) AS cli FROM `{TABLA_FALLECIDOS}` WHERE IFNULL(TRIM(Contacto__c), '') != ''
 )
-SELECT COALESCE(i.cli, p.cli) AS cli, i.operador, i.etapa, i.subetapa, i.mora,
+SELECT COALESCE(i.cli, p.cli, f.cli) AS cli, i.operador, i.etapa, i.subetapa, i.mora,
        a.cli IS NOT NULL AS asesor,
-       (IFNULL(i.recaudo_intradia, FALSE) OR p.cli IS NOT NULL) AS recaudo_mes
+       (IFNULL(i.recaudo_intradia, FALSE) OR p.cli IS NOT NULL) AS recaudo_mes,
+       f.cli IS NOT NULL AS fallecido
 FROM i
 LEFT JOIN asesor a ON a.cli = i.cli
 FULL OUTER JOIN pagos p ON p.cli = i.cli
-WHERE p.cli IS NOT NULL OR i.recaudo_intradia OR a.cli IS NOT NULL OR i.mora = {MORA_FUERA}
+FULL OUTER JOIN fallecidos f ON f.cli = COALESCE(i.cli, p.cli)
+WHERE p.cli IS NOT NULL OR f.cli IS NOT NULL OR i.recaudo_intradia OR a.cli IS NOT NULL OR i.mora = {MORA_FUERA}
    OR i.etapa IN UNNEST(@etapas) OR i.subetapa IN UNNEST(@subetapas)
 """
+
+
+def sql_no_fallecido(col: str) -> str:
+    """Condición SQL «el cliente de col no es fallecido», para las consultas que arman bases (bases.py, terminator,
+    ciclo). Si la tabla no se puede leer la consulta falla: mejor sin base que con fallecidos."""
+    return (f"IFNULL(TRIM({col}), '') NOT IN (SELECT TRIM(Contacto__c) FROM `{TABLA_FALLECIDOS}` "
+            f"WHERE Contacto__c IS NOT NULL)")
 
 
 def leer_excluidos(client, hoy: date, operacion_de) -> dict:
@@ -137,7 +155,7 @@ def leer_excluidos(client, hoy: date, operacion_de) -> dict:
         filas = [dict(f) for f in client.query(SQL_CANDIDATOS, job_config=config).result()]
     except Exception as exc:   # sin el HTML que a veces trae el error de Google
         detalle = " ".join(str(exc).split("<!DOCTYPE")[0].split())[:300]
-        raise ErrorFiltroCartera(f"No se pudo leer el filtro de cartera (etapas judiciales y recaudo del mes): {detalle}")
+        raise ErrorFiltroCartera(f"No se pudo leer el filtro de cartera (fallecidos, etapas judiciales y recaudo del mes): {detalle}")
     excluidos = {}
     for fila in filas:
         m = motivo(fila, operacion_de)

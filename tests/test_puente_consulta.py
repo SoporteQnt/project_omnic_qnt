@@ -49,10 +49,50 @@ class ReglasConsulta(unittest.TestCase):
         self.assertNotIn("otro día", pi.resumen_vuelta(1, 10, 5, 0, 5, 0))
 
     def test_en_destino(self):
-        d = pi.en_destino([{"Info 1": "C1", "Teléfono": "3001234567"}, {"Info 1": "SENUELO", "Teléfono": "3000000001"}],
+        d = pi.en_destino([{"Info 1": "C1", "Teléfono": "3001234567"}, {"Info 1": "SENUELO", "Teléfono": "3000000001"},
+                           {"Info 1": "C5", "Teléfono": "", "Telefono 2": "3005550000", "Telefono 3": "123"}],
                           [("C2", "573009876543"), (None, "")])
-        self.assertEqual(d["contactos"], {"C1", "C2"})
-        self.assertEqual(d["telefonos"], {"3001234567", "3000000001", "3009876543"})
+        self.assertEqual(d["contactos"], {"C1", "C2", "C5"})
+        self.assertEqual(d["telefonos"], {"3001234567", "3000000001", "3009876543", "3005550000"})
+
+    def test_situacion_destino_por_api(self):
+        listado = [{"id": "1", "estado": "Pausada"}, {"id": "2", "estado": "En ejecución"},
+                   {"id": "3", "estado": "Terminada por fecha"}]
+        self.assertEqual(pi.situacion_destino(listado, "1")[0], "pausada")
+        self.assertEqual(pi.situacion_destino(listado, "2")[0], "marcando")
+        self.assertEqual(pi.situacion_destino(listado, "3")[0], "otro")
+        self.assertEqual(pi.situacion_destino(listado, "9"), ("no_esta", None))
+
+    def test_respuesta_ok(self):
+        ok = '{"status":1,"id_campa":172895,"cantidad_registros":50,"registros_creados":3760,"msg":""}'
+        self.assertTrue(pi.respuesta_ok(200, ok))
+        self.assertFalse(pi.respuesta_ok(200, '{"status":0,"msg":"CAMPAÑA NO EXISTE"}'))
+        self.assertFalse(pi.respuesta_ok(429, '{"status":0,"msg":"Demasiados intentos de autenticacion."}'))
+        self.assertFalse(pi.respuesta_ok(200, "Demasiados intentos de autenticacion"))
+        self.assertFalse(pi.respuesta_ok(500, ok))
+        self.assertTrue(pi.respuesta_ok(200, "OK"))
+
+    def test_no_contestados_al_terminar(self):
+        """Buzón, no contestó…: solo se leen de una campaña de origen que ya terminó (Flujos, 04/12/2026)."""
+        self.assertTrue(pi.es_al_terminar("Maquina Contestadora"))
+        self.assertTrue(pi.es_al_terminar("marcado,  no contestado"))
+        self.assertFalse(pi.es_al_terminar("Efectiva Audio 1"))
+        self.assertFalse(pi.es_al_terminar("Desconectado"))
+        self.assertTrue(pi.campana_terminada("Terminada por fecha"))
+        self.assertTrue(pi.campana_terminada("terminada"))
+        self.assertFalse(pi.campana_terminada("Pausada"))
+        self.assertFalse(pi.campana_terminada(None))
+        res = ["Efectiva Audio 1", "Maquina Contestadora"]
+        self.assertEqual(pi.resultados_de_campana(res, False), ["Efectiva Audio 1"])
+        self.assertEqual(pi.resultados_de_campana(res, True), res)
+        self.assertEqual(pi.resultados_de_campana(["Ocupado"], False), [])
+        self.assertEqual(pi.nota_sin_terminar([]), "")
+        self.assertIn("termine la campaña 181127", pi.nota_sin_terminar(["181127"]))
+        self.assertIn("terminen las campañas 1, 2", pi.nota_sin_terminar(["1", "2"]))
+
+    def test_resumen_sin_leidos(self):
+        self.assertEqual(pi.resumen_vuelta(1, None, 5, 2, 3, 0),
+                         "1 campaña(s), 5 positivos, 2 ya enviados hoy, 3 enviados")
 
     def test_nuevos_de_consulta(self):
         filas = [{"Contacto__c": "C1", "Telefono_1": "3001234567"},          # ya por contacto
@@ -155,6 +195,42 @@ class VueltasConElCodigoReal(unittest.TestCase):
         self.assertIn("No se envió nada", self.r["vuelta4"])
         self.assertEqual(self.r["api5"], [])
         self.assertIn("tutelas", self.r["vuelta5"])
+
+    def test_consulta_lee_la_destino_por_api(self):
+        self.assertTrue(self.r["consulta_destino_por_api"])
+
+    # ── fuente IVR por la API (04/12/2026) ──
+    def test_ivr_pide_solo_los_positivos(self):
+        self.assertEqual(self.r["ivr1_pedidos"], [["181100", [93, 92]]])
+        self.assertEqual(self.r["ivr1_api"], [["181200", "C_IVR1", "3101111111", "ANA"],
+                                              ["181200", "C_IVR2", "3102222222", ""]])
+        self.assertIn("2 positivos", self.r["ivr1"])
+        self.assertNotIn("registros leídos", self.r["ivr1"])
+
+    def test_ivr_destino_pausada_se_reanuda_con_la_pagina(self):
+        self.assertEqual(self.r["ivr1_acciones"], [["181200", "pausa"]])
+        self.assertIn("reanudada", self.r["ivr1"])
+
+    def test_ivr_no_necesita_la_sesion_web(self):
+        self.assertEqual(self.r["ivr2_api"], ["C_IVR5"])
+        self.assertTrue(self.r["ivr2_sin_sesion"])
+        self.assertNotIn("ocupado", self.r["ivr2"].lower())
+
+    def test_ivr_api_caida_no_envia_y_luego_sale(self):
+        self.assertEqual(self.r["ivr3_api"], [])
+        self.assertIn("No se envió nada", self.r["ivr3"])
+        self.assertEqual(self.r["ivr4_api"], ["C_IVR6"])
+
+    def test_no_contestados_esperan_a_que_termine_la_campana(self):
+        # sigue marcando: solo el código de los que contestaron, y el aviso de los que esperan
+        self.assertEqual(self.r["nc1_pedidos"], [["181100", [93]]])
+        self.assertEqual(self.r["nc1_api"], ["C_IVR1", "C_IVR5"])
+        self.assertIn("pasan cuando termine la campaña 181100", self.r["nc1"])
+        # terminó: una lectura de toda la campaña (4 códigos) y sale el que no contestó
+        self.assertEqual(self.r["nc2_pedidos"], [["181100", None]])
+        self.assertEqual(self.r["nc2_api"], ["C_IVR3"])
+        self.assertNotIn("pasan cuando termine", self.r["nc2"])
+        self.assertIn("registros leídos", self.r["nc2"])
 
 
 if __name__ == "__main__":

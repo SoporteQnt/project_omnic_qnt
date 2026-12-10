@@ -524,7 +524,7 @@ def _tapar_filas(filas: list, bloqueados: set) -> int:
 
 def sql_clientes(alcance: Alcance, desde: date, hasta: date, resultado: str = "", estado: str = "",
                  sin_tipificar: bool = False, solo_con_telefono: bool = True, franja: tuple = None,
-                 observacion: bool = False) -> str:
+                 observacion: bool = False, resultados: tuple = (), clientes_de: tuple = ()) -> str:
     """Consulta (con los valores escritos) de los clientes del alcance que pasaron a asesor y cuya
     ÚLTIMA tipificación del periodo es esa: quien después quedó con otra no sale (ya no es de
     esa tipificación), y «Sin tipificar» es quien no tuvo ninguna llamada tipificada.
@@ -535,10 +535,30 @@ def sql_clientes(alcance: Alcance, desde: date, hasta: date, resultado: str = ""
 
     observacion=True (solo el Excel de una tipificación de tercero, leer_clientes) agrega
     observacion y con_quien de la gestión. La consulta que se copia o va a Enviar no la trae:
-    la observación puede tener teléfonos y allá no se tapan."""
-    filtro = ("u.gestion IS NULL" if sin_tipificar else
-              "u.gestion IS NOT NULL AND IFNULL(u.gestion.res, @vacio) = @resultado"
-              " AND IFNULL(u.gestion.est, @vacio) = @estado")
+    la observación puede tener teléfonos y allá no se tapan.
+
+    resultados (Performance › Flujos, bcrodriguez 04/12/2026) = varias tipificaciones a la vez, solo por
+    el resultado de la gestión (sin mirar el estado de contacto; SIN_TIPIFICAR también vale); si viene,
+    manda sobre resultado / estado / sin_tipificar. clientes_de = IDs de campañas: solo los clientes que
+    también tuvieron un registro en alguna de ellas en el periodo o los 7 días antes (los que llegaron
+    por los pasos anteriores del flujo, no los de otras bases cargadas en la misma campaña)."""
+    reales = [r for r in dict.fromkeys(str(x).strip() for x in resultados or ()) if r and r != SIN_TIPIFICAR]
+    if resultados:
+        partes = (["u.gestion IS NOT NULL AND u.gestion.res IN UNNEST(@resultados)"] if reales else []) + (
+            ["u.gestion IS NULL"] if SIN_TIPIFICAR in resultados else [])
+        if not partes:
+            raise ValueError("Falta al menos una tipificación.")
+        filtro = "(" + " OR ".join(f"({x})" for x in partes) + ")"
+    else:
+        filtro = ("u.gestion IS NULL" if sin_tipificar else
+                  "u.gestion IS NOT NULL AND IFNULL(u.gestion.res, @vacio) = @resultado"
+                  " AND IFNULL(u.gestion.est, @vacio) = @estado")
+    previos = tuple(sorted({str(c).strip() for c in clientes_de or () if str(c).strip()}))
+    if any(not c.isdigit() or len(c) > 12 for c in previos):
+        raise ValueError("El ID de la campaña debe ser solo números.")
+    if previos:
+        filtro += (f"\n    AND cli IN (SELECT DISTINCT TRIM(Info1) FROM `{dm.TABLA_MARCADOR}`"
+                   f" WHERE Fecha BETWEEN DATE_SUB(@desde, INTERVAL 7 DAY) AND @hasta AND CodCampanna IN UNNEST(@clientes_de))")
     solo_tel = "\nWHERE p.tels IS NOT NULL" if solo_con_telefono else ""
     cond = (f"t >= DATETIME '{franja[0]:%Y-%m-%d %H:%M:%S}' AND t < DATETIME '{franja[1]:%Y-%m-%d %H:%M:%S}'"
             if franja else "")
@@ -594,8 +614,13 @@ ORDER BY campana_origen, llamada"""
         bigquery.ScalarQueryParameter("resultado", "STRING", resultado),
         bigquery.ScalarQueryParameter("estado", "STRING", estado),
         bigquery.ScalarQueryParameter("sin_tipificar", "STRING", SIN_TIPIFICAR),
+        bigquery.ArrayQueryParameter("resultados", "STRING", reales),
+        bigquery.ArrayQueryParameter("clientes_de", "STRING", list(previos)),
     ]
-    titulo = nombre_tipificacion(resultado, estado, sin_tipificar).replace("\n", " ").replace("\r", " ")
+    titulo = (" o ".join(dict.fromkeys(str(x).strip() for x in resultados if str(x).strip())) if resultados else
+              nombre_tipificacion(resultado, estado, sin_tipificar)).replace("\n", " ").replace("\r", " ")
+    if previos:
+        titulo += f" (solo clientes que también estuvieron en {', '.join(previos)})"
     sin_tel = "; el cliente sin ninguno permitido no sale" if solo_con_telefono else ""
     cabeza = f"""-- Omnic › Tipificación: clientes de {alcance.describir()} ({_periodo(desde, hasta)}) que pasaron
 -- a asesor ("{dm.RESULTADO_TRANSFERIDO}") y cuya última tipificación del periodo es: {titulo}

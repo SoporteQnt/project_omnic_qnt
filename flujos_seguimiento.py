@@ -121,6 +121,18 @@ def normalizar_pasos(pasos) -> list:
     return salida
 
 
+def exigir_consulta(pasos: list) -> list:
+    """Al guardar (rodri 07/12/2026): el paso 1 siempre dice de dónde salen los datos con una consulta
+    de BigQuery que trae Contacto__c; sin ella el flujo no puede funcionar. ValueError con el motivo."""
+    consulta = (pasos[0].get("consulta") or "") if pasos else ""
+    if not consulta:
+        raise ValueError("Paso 1: falta la consulta de BigQuery (de dónde salen los datos). "
+                         "Pégala o sube el archivo .sql en «De dónde salen los datos».")
+    if "contacto__c" not in consulta.lower():
+        raise ValueError("Paso 1: la consulta debe traer la columna Contacto__c.")
+    return pasos
+
+
 def revisar_desconectados(pasos: list, i: int) -> None:
     """Un «Desconectado» ya no contesta en ESE número: solo puede pasar a un paso que marca otro
     teléfono (2 o 3, que Omnic trae de Omnic_Telefonos_Cliente) o dejar de marcar (rodri 07/12/2026).
@@ -227,7 +239,7 @@ def leer_flujo(datos: dict, hoy: date) -> dict:
     if hasta and hasta < desde:
         raise ValueError("La fecha final es anterior a la inicial.")
     return {"nombre": nombre, "operacion": operacion or None, "objetivo": _texto(datos.get("objetivo"), 200) or None,
-            "desde": desde, "hasta": hasta, "pasos": normalizar_pasos(datos.get("pasos")),
+            "desde": desde, "hasta": hasta, "pasos": exigir_consulta(normalizar_pasos(datos.get("pasos"))),
             "notas": _texto(datos.get("notas"), 2000) or None}
 
 

@@ -198,6 +198,16 @@ def _ensure_puente_ivr_columns():
     db.session.commit()
 
 
+def _ensure_flujos_columns():
+    """flujos_seguimiento.activado (07/12/2026): la última vez que «Activar» creó sus campañas y puentes."""
+    inspector = inspect(db.engine)
+    if "flujos_seguimiento" not in inspector.get_table_names():
+        return
+    if "activado" not in {c["name"] for c in inspector.get_columns("flujos_seguimiento")}:
+        db.session.execute(text("ALTER TABLE flujos_seguimiento ADD COLUMN activado TEXT"))
+        db.session.commit()
+
+
 def _ensure_programacion_sms_columns():
     """Agrega columnas nuevas a programaciones_sms si la tabla ya existía."""
     inspector = inspect(db.engine)
@@ -268,6 +278,7 @@ def init_db(app):
         _ensure_programacion_sms_columns()
         _ensure_programacion_ivr_columns()
         _ensure_puente_ivr_columns()
+        _ensure_flujos_columns()
         _ensure_usuarios_columns()
         _quitar_columnas_retiradas()
         _avisar_columnas_faltantes()
@@ -1181,6 +1192,8 @@ class FlujoSeguimiento(db.Model):
     creado = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
     actualizado = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
     usuario = db.Column(db.String(100), nullable=True)
+    # JSON de la última activación: {fecha, campanas: {paso: id}, programacion, puentes: [id], usuario}
+    activado = db.Column(db.Text, nullable=True)
 
     def to_dict(self):
         import json
@@ -1195,7 +1208,16 @@ class FlujoSeguimiento(db.Model):
             "hasta": self.hasta.isoformat() if self.hasta else "",
             "pasos": pasos, "notas": self.notas or "", "usuario": self.usuario or "",
             "actualizado": self.actualizado.strftime("%Y-%m-%d %H:%M") if self.actualizado else "",
+            "activado": _json_o_nada(self.activado),
         }
+
+
+def _json_o_nada(texto):
+    import json
+    try:
+        return json.loads(texto) if texto else None
+    except ValueError:
+        return None
 
 
 class AjusteFlujos(db.Model):

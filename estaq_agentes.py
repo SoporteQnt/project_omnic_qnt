@@ -578,6 +578,7 @@ EQUIPOS_CAMPANA = (
     (("SAC",), "SAC", "SERVICIO AL CLIENTE"),
     (("TDC", "TDR", "RELACIONAMIENTO"), "TDR", "TDR / RELACIONAMIENTO"),
     (("CYC",), "EXTERNOS", "CYC"),
+    (("AYS",), "EXTERNOS", "AYS"),  # satélite desde 12/2026
     (("QNT COBRO",), "EXTERNOS", "QNT_COBRO"),
     (("AVALOGIC",), "EXTERNOS", "AVALOGIC"),
     (("VICBRA",), "EXTERNOS", "VICBRA"),

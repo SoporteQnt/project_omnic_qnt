@@ -166,6 +166,7 @@ OPERADORES_SMS = [
     "QNT_COBRO",
     "QNT_COBRO_2",
     "CyC",
+    "AyS",
     "VICBRA",
     "MORACERO_CD",
     "QNT_FALLECIDOS",
@@ -10689,6 +10690,168 @@ def flujos_copiar(flujo_id):
     return jsonify({"ok": True, "flujo": f.to_dict(), "avisos": avisos})
 
 
+@app.route("/api/flujos/<int:flujo_id>/activar", methods=["POST"])
+def flujos_activar(flujo_id):
+    """
+    «Activar» (rodri 07/12/2026): sin confirmar devuelve el plan de hoy (qué campañas crea, la carga del
+    paso 1 y los puentes de las ramas) y lo que falta; con {"confirmar": true} lo hace: crea en EstaQ las
+    campañas de los pasos «Omnic la crea», programa la carga de la consulta del paso 1 y crea un Puente en
+    vivo por rama. Si algo falla a mitad, para y dice qué alcanzó a crear (nunca se reintenta solo: cada
+    campaña creada es real). Una vez por día por flujo. Reglas en flujos_activar.py.
+    """
+    import flujos_activar as _fa
+    from database import FlujoSeguimiento
+    f = FlujoSeguimiento.query.get(flujo_id)
+    if f is None:
+        return jsonify({"error": "Ese flujo ya no existe."}), 404
+    d = request.get_json(silent=True) or {}
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    hoy = ahora.date().isoformat()
+    flujo = f.to_dict()
+    pl = _fa.plan(flujo, _flujos_ajustes(), ahora.strftime("%H:%M"))
+    previo = flujo.get("activado") or {}
+    if previo.get("fecha") == hoy:
+        pl["faltan"].insert(0, f"Este flujo ya se activó hoy a las {previo.get('hora', '?')} "
+                               f"(campañas {', '.join('#' + str(x) for x in (previo.get('campanas') or {}).values()) or '—'}).")
+    try:
+        from horario_contacto import motivo_fuera_de_horario
+        motivo = motivo_fuera_de_horario(ahora)
+        if motivo:
+            pl["faltan"].append(motivo)
+    except Exception:
+        pass
+    resumen = {"plan": _fa.texto_plan(pl, flujo["pasos"]), "faltan": pl["faltan"], "avisos": pl["avisos"]}
+    if not d.get("confirmar") or pl["faltan"]:
+        return jsonify({"ok": not pl["faltan"], **resumen})
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return jsonify({"error": "La copia de prueba no crea campañas en EstaQ ni puentes."}), 400
+    with _ESTAQ_EN_USO:
+        hecho, error = _flujos_ejecutar_activacion(f, flujo, pl, ahora)
+    f.activado = json.dumps({**hecho, "fecha": hoy, "hora": ahora.strftime("%H:%M"),
+                             "usuario": registro_logs.usuario_sesion(), "error": error}, ensure_ascii=False)
+    db.session.commit()
+    creadas = ", ".join(f"paso {int(k) + 1}: #{v}" for k, v in hecho["campanas"].items())
+    log_task(f"🚀 Flujo #{f.id} «{f.nombre}» activado: campañas {creadas or '—'}, programación "
+             f"{hecho.get('programacion') or '—'}, puentes {hecho['puentes'] or '—'}" + (f" · ERROR: {error}" if error else ""))
+    if error:
+        return jsonify({"error": f"{error} Alcanzó a crear: campañas {creadas or 'ninguna'}; "
+                                 f"puentes {', '.join('#' + str(x) for x in hecho['puentes']) or 'ninguno'}. "
+                                 f"Revísalo antes de volver a activar.", "hecho": hecho}), 500
+    return jsonify({"ok": True, "hecho": hecho, **resumen,
+                    "message": f"Flujo activado: campañas {creadas or 'existentes'}, "
+                               f"{len(hecho['puentes'])} puente(s)" + (", carga del paso 1 programada" if hecho.get("programacion") else "") + "."})
+
+
+def _flujos_ejecutar_activacion(f, flujo, pl, ahora):
+    """Hace el plan de flujos_activar. Devuelve (hecho, error o None); hecho = lo que sí quedó creado."""
+    import flujos_activar as _fa
+    import revision_predictivos as _rp
+    import puente_ivr as _pi
+    import puente_ivr_web as _piw
+    from database import ProgramacionIvr, PuenteIvr
+    from services.estaq_service import EstaqClient, preparar_campos_tipo, COLUMNA_CONTACTO, DESTINO_CONTACTO
+    hecho = {"campanas": {}, "programacion": None, "puentes": []}
+    hoy = ahora.date().isoformat()
+    usuario = registro_logs.usuario_sesion()
+    ids = {}
+    try:
+        cliente = None
+        for c in pl["campanas"]:
+            if not c["crear"]:
+                ids[c["paso"]] = [str(x) for x in flujo["pasos"][c["paso"]].get("campanas") or []]
+                continue
+            if cliente is None:
+                cliente = EstaqClient()
+                cliente.login()
+            campos = {"Nombre": c["nombre"], "DiaInicio": hoy, "DiaFinal": hoy, "HoraInicio": c["hora"],
+                      "Factor": str(c["lineas"]), "TiempoDial": "25"}
+            audios = {}
+            if c["tipo_marcado"] == "predictivo":
+                campos.update(_rp.campos_estaq())
+                campos["ColaDestino"] = str(c["skill"])
+            else:
+                audios["AudioInicial"] = ("silencio.wav", _fa.audio_silencio())
+            campos.update({"NroPasadas": str(c["vueltas"]), "TiempoRemarcar": str(c["remarcado_min"])})
+            datos = preparar_campos_tipo(c["tipo_marcado"], campos, audios)
+            campana_id, nombre = _ivr_crear_campana_estaq(cliente, datos, audios)
+            _ivr_guardar_cargue(campana_id, nombre, c["tipo_marcado"], None, [], [], "creada",
+                                f"Creada por «Activar» del flujo #{f.id}.", usuario=usuario)
+            hecho["campanas"][str(c["paso"])] = campana_id
+            ids[c["paso"]] = [str(campana_id)]
+            c["creada_nombre"] = nombre
+
+        carga = pl["carga"]
+        if carga and ids.get(0):
+            columnas = _flujos_columnas_consulta(carga["consulta"])
+            tel = next((x for x in (_fa.COLUMNA_TELEFONO, "Telefono", "telefono", "Telefono_1", "tel", "h1")
+                        if x in columnas), None)
+            if not tel:
+                raise ValueError("La consulta del paso 1 no trae una columna de teléfono (tel1).")
+            mapeo = {"Telefono 1": tel, DESTINO_CONTACTO: COLUMNA_CONTACTO}
+            for col, destino in (("tel2", "Telefono 2"), ("tel3", "Telefono 3")):
+                if col in columnas:
+                    mapeo[destino] = col
+            c0 = pl["campanas"][0]
+            cuando = datetime.strptime(f"{hoy} {carga['hora']}", "%Y-%m-%d %H:%M")
+            prog = ProgramacionIvr(nombre=(c0.get("creada_nombre") or c0["nombre"])[:100],
+                                   tipo_marcado=c0["tipo_marcado"] or "predictivo",
+                                   consulta_sql=carga["consulta"].strip().rstrip(";"),
+                                   campos="{}",
+                                   mapeo=json.dumps(mapeo, ensure_ascii=False), excluir_duplicados=True,
+                                   alcance_duplicados="general", fecha_programada=max(cuando, ahora + timedelta(minutes=1)),
+                                   tipo_programacion="simple", campana_id=ids[0][0], usuario=usuario)
+            db.session.add(prog)
+            db.session.flush()
+            # La campaña ya existe, pero la carga revisa los campos del tipo: nombre, skill o audio mudo.
+            campos_prog = {"Nombre": prog.nombre, "_descripcion_correo": f"Flujo {f.nombre}"[:300]}
+            if prog.tipo_marcado == "predictivo":
+                campos_prog["ColaDestino"] = str(c0.get("skill") or "")
+            else:
+                carpeta = os.path.join(IVR_CARPETA_AUDIOS, str(prog.id))
+                os.makedirs(carpeta, exist_ok=True)
+                ruta = os.path.join(carpeta, "AudioInicial.wav")
+                with open(ruta, "wb") as fh:
+                    fh.write(_fa.audio_silencio())
+                campos_prog["_audios"] = {"AudioInicial": ruta}
+            prog.campos = json.dumps(campos_prog, ensure_ascii=False)
+            db.session.commit()
+            agendar_programacion_ivr(prog)
+            hecho["programacion"] = prog.id
+
+        for b in pl["puentes"]:
+            origen, destino = ids.get(b["de"]) or [], (ids.get(b["a"]) or [None])[0]
+            if not origen or not destino:
+                continue
+            p = PuenteIvr(nombre=b["nombre"], usuario=usuario, campana_destino=str(destino),
+                          rutas="[]", resultados=json.dumps(b["resultados"], ensure_ascii=False),
+                          cada_minutos=b["cada_minutos"], hora_inicio=b["hora_inicio"],
+                          max_por_vuelta=_pi.MAX_POR_VUELTA_DEFECTO, activo=True)
+            if b["fuente"] == "ivr":
+                p.fuente, p.origen_ids = _pi.FUENTE_IVR, ", ".join(origen)
+            else:
+                p.fuente = _pi.FUENTE_CONSULTA
+                p.consulta_sql = _fa.consulta_rama(origen, b["resultados"], b["tel_origen"], b["telefono"])
+            db.session.add(p)
+            db.session.commit()
+            _piw.agendar(p)
+            hecho["puentes"].append(p.id)
+        return hecho, None
+    except Exception as exc:
+        db.session.rollback()
+        logger.exception(f"Flujo #{f.id}: falló «Activar»")
+        return hecho, " ".join(str(exc).split())[:500]
+
+
+def _flujos_columnas_consulta(sql):
+    """Columnas de una consulta con un dry run (no lee datos). [] si BigQuery no responde."""
+    from google.cloud import bigquery
+    if not _ivr_init_bq():
+        return []
+    job = bq_client.query(sql, job_config=bigquery.QueryJobConfig(dry_run=True, use_query_cache=False))
+    return [campo.name for campo in (job.schema or [])]
+
+
 @app.route("/api/flujos/<int:flujo_id>", methods=["DELETE"])
 def flujos_borrar(flujo_id):
     from database import FlujoSeguimiento
@@ -11082,6 +11245,7 @@ def ciclo_datos():
         logger.exception("Ciclo de clientes: error leyendo las cargas")
         cargas = {}
     return jsonify({
+        "aviso": _ci.AVISO_SIN_INBOUND if _ci.inbound_caido() else "",
         "cargas": cargas,
         "alertas": alertas, "dias_venta": {a: round(d, 1) for a, (_, d) in _ci.dias_venta(filas, _ciclo_ajustes()).items()},
         "envio": envio.isoformat(), "hoy": ahora.date().isoformat(), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
@@ -13498,7 +13662,15 @@ def _ivr_campana_en_estaq(cliente, campana_id, dia):
     """
     Fila del listado de EstaQ de ese día (AAAA-MM-DD, todos los estados) de la campaña, None si
     no aparece, o False si no se pudo leer el listado (entonces se sube como antes).
+    Con la API configurada se lee de Campanna_Listado (JSON, ~1 s: mismo estado y nombre).
     """
+    from services import estaq_api
+    if estaq_api.configurada():
+        try:
+            campanas = estaq_api.listado(str(dia), str(dia))
+            return next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
+        except estaq_api.EstaqApiError as exc:
+            logger.warning(f"IVR EstaQ: el listado por API falló ({exc}); se lee la página.")
     try:
         campanas = cliente.campanas_detalle(dia, dia)
     except Exception as exc:
@@ -14546,7 +14718,9 @@ def _puente_estimar_consulta(sql):
 
 import puente_ivr_web
 puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre, leer_consulta=_puente_leer_consulta,
-                        estimar_consulta=_puente_estimar_consulta)
+                        estimar_consulta=_puente_estimar_consulta,
+                        # Puentes de los otros PCs (puentes_bq.py) y órdenes entre PCs (03/12/2026).
+                        copia=lambda: _copia_nombre(), bq=lambda: bq_client or get_bigquery_client())
 
 
 # ==================== PROGRAMACIONES IVR (ESTAQ) ====================
@@ -16145,6 +16319,22 @@ def _copia_nombre():
 
 
 _PROG_BQ = {"fallo": False}
+_PUENTES_BQ = {"fallo": False}
+
+
+def _puentes_bq_sync(client, ahora):
+    """Sube los puentes en vivo de este PC que cambiaron (puentes_bq.py): si falla, las programaciones siguen."""
+    try:
+        subidos = puente_ivr_web.sincronizar_bq(client, _copia_nombre(), ahora)
+        if _PUENTES_BQ["fallo"]:
+            log_task("☁️ Puentes en vivo: se volvieron a subir a BigQuery.")
+        _PUENTES_BQ["fallo"] = False
+        if subidos:
+            logger.info(f"☁️ Puentes en vivo en BigQuery: {subidos} cambios.")
+    except Exception as exc:
+        if not _PUENTES_BQ["fallo"]:   # una sola advertencia hasta que vuelva a subir
+            logger.warning(f"Puentes en vivo: no se pudieron subir a BigQuery ({exc}); se reintenta cada minuto.")
+        _PUENTES_BQ["fallo"] = True
 
 
 def programaciones_bq_sync():
@@ -16171,6 +16361,7 @@ def programaciones_bq_sync():
         bloques = [b for b in hp.leer_carpeta(registro_logs.CARPETA / "envios", desde=desde)
                    if b["programacion"] is not None]
         subido = pbq.sincronizar(client, _copia_nombre(), filas, bloques, ahora)
+        _puentes_bq_sync(client, ahora)
         if _PROG_BQ["fallo"]:
             log_task("☁️ Programaciones: se volvieron a subir a BigQuery.")
         _PROG_BQ["fallo"] = False
@@ -16237,7 +16428,9 @@ def _pg_despachar(metodo, ruta, cuerpo=None, tipo="json", usuario=""):
             logger.exception(f"Orden de otro PC: falló {metodo} {ruta}")
             return False, f"Error en este PC: {exc}", 500
         datos = respuesta.get_json(silent=True) or {}
-        ok = respuesta.status_code < 400 and datos.get("success", True) is not False
+        # Unas rutas responden success y otras ok (las del Puente en vivo): false en cualquiera = falló.
+        ok = (respuesta.status_code < 400 and datos.get("success", True) is not False
+              and datos.get("ok", True) is not False)
         mensaje = datos.get("message") or datos.get("error") or ("Listo." if ok else f"HTTP {respuesta.status_code}")
         return ok, str(mensaje), respuesta.status_code
 
@@ -17990,6 +18183,20 @@ def ivr_estaq_campana_positivos(campana_id):
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+def _ivr_lineas_api(campana_id):
+    """Líneas de la campaña ahora mismo por la API de EstaQ (LlamadasSimultaneas = Factor del listado,
+    ~0,5 s, sin sesión), o None si la API no está configurada o falla."""
+    from services import estaq_api
+    if not estaq_api.configurada():
+        return None
+    try:
+        estado = estaq_api.estado_campana(campana_id)
+        return estado["lineas"] if estado else None
+    except estaq_api.EstaqApiError as exc:
+        logger.warning(f"EstaQ: no se pudieron leer las líneas de la campaña #{campana_id} por la API: {exc}")
+        return None
+
+
 @app.route("/api/ivr/estaq/campanas/<campana_id>/accion", methods=["POST"])
 @_con_estaq_exclusivo
 def ivr_estaq_campana_accion(campana_id):
@@ -18029,9 +18236,22 @@ def ivr_estaq_campana_accion(campana_id):
             return jsonify({"success": False, "message": f"La campaña #{campana_id} no está en el listado "
                                                          f"de EstaQ con esos filtros. Refresca."}), 404
         texto = IVR_ACCIONES_ESTAQ[accion] or campana["acciones"]["pausa_titulo"].lower() or "pausar/reanudar"
+        # Líneas: antes y después por la API (~0,5 s, en vivo) en vez de releer el listado (~15 s);
+        # la acción sigue siendo el enlace de la página (la API no cambia líneas). Sin API, como antes.
+        lineas_antes = campana["lineas"]
+        por_api = _ivr_lineas_api(campana_id) if accion in ("subir", "bajar") else None
+        if por_api is not None:
+            lineas_antes = por_api
         mensaje_estaq = cliente.accion_campana(campana, accion, cantidad)
-        despues = next((c for c in _ivr_listado_estaq(cliente, filtros, usar_cache=False)
-                        if c["id"] == campana_id), None)
+        despues = None
+        if por_api is not None:
+            lineas_despues = _ivr_lineas_api(campana_id)
+            if lineas_despues is not None:
+                campana["lineas"] = lineas_despues   # el listado guardado (5 min) queda al día
+                despues = campana
+        if despues is None:
+            despues = next((c for c in _ivr_listado_estaq(cliente, filtros, usar_cache=False)
+                            if c["id"] == campana_id), None)
     except ValueError as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
     except EstaqError as exc:
@@ -18048,9 +18268,9 @@ def ivr_estaq_campana_accion(campana_id):
     elif despues is None:
         ok, mensaje = True, f"Hecho ({texto}), pero la {etiqueta} ya no aparece con esos filtros."
     elif accion in ("subir", "bajar"):
-        ok = despues["lineas"] != campana["lineas"]
-        esperado = (campana["lineas"] or 0) + (cantidad if accion == "subir" else -cantidad)
-        mensaje = (f"Líneas de la {etiqueta}: {campana['lineas']} → {despues['lineas']}"
+        ok = despues["lineas"] != lineas_antes
+        esperado = (lineas_antes or 0) + (cantidad if accion == "subir" else -cantidad)
+        mensaje = (f"Líneas de la {etiqueta}: {lineas_antes} → {despues['lineas']}"
                    + ("." if despues["lineas"] == esperado else f" (se pidieron {cantidad}; EstaQ dejó {despues['lineas']}).")
                    if ok else
                    f"EstaQ dejó la {etiqueta} en {despues['lineas']} líneas"

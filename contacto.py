@@ -63,8 +63,9 @@ OPERADORES_PROHIBIDOS = (
     "QNT_INSOLVENCIA",
 )
 # Únicos Operado_Por__c que se clasifican como EXTERNOS (con las dos escrituras de HELLO BPO), en MAYÚSCULAS
-# porque se comparan con UPPER(). QNT_COBRO_2 y CyC (operaciones nuevas de noviembre 2026) desde 06/11/2026.
-OPERADORES_EXTERNOS = ("QNT_COBRO", "QNT_COBRO_2", "CYC", "AVALOGIC", "HELLO BPO", "HELLO_BPO", "VICBRA", "GENNIALS_BPO", "GENNIALS_BPO_2",
+# porque se comparan con UPPER(). QNT_COBRO_2 y CyC (operaciones nuevas de noviembre 2026) desde 06/11/2026;
+# AyS (nuevo satélite de diciembre 2026) desde 04/12/2026.
+OPERADORES_EXTERNOS = ("QNT_COBRO", "QNT_COBRO_2", "CYC", "AYS", "AVALOGIC", "HELLO BPO", "HELLO_BPO", "VICBRA", "GENNIALS_BPO", "GENNIALS_BPO_2",
                        "ALVIA_TECH", "SATELITE_1")
 
 GRUPOS = ("RBK", "JURIDICO", "RECAUDO", "MANTENIMIENTO", "DIGITAL", "EXTERNOS", "OTROS")

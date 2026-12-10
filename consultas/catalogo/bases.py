@@ -3,7 +3,8 @@ bases.py — arma una base del catálogo en una sola corrida (jcdelgadillo 30/11
 
 Cada entrada del catálogo es un .sql de esta carpeta que devuelve UNA fila por Contacto__c (quiénes) con sus columnas de
 detalle y usa los parámetros @desde / @hasta. bases.py le agrega lo que es igual para toda base para llamar:
-  - exclusiones estándar: paz y salvo (operador PAZ_SALVO o acuerdo PYS), Altura_mora -99, saldo 0, fuera del intradía
+  - exclusiones estándar: fallecidos (Temporal.Omnic_Clientes_Fallecidos, fallecidos.py), paz y salvo (operador
+    PAZ_SALVO o acuerdo PYS), Altura_mora -99, saldo 0, fuera del intradía
     y contacto efectivo hoy (gestiones o intradía; sin página web, Facebook ni Instagram);
   - operación = los 6 grupos (MANTENIMIENTO, RECAUDO, DIGITAL, RBK, JURIDICO, EXTERNOS; resto OTROS);
   - teléfono = estrategia de Esteban (último contacto efectivo, llamada primero, sin bloqueados; si no hay, el 1.º del
@@ -80,6 +81,15 @@ CATALOGO = {
         "orden": [("Fecha_ultimo_contacto", False)],
         "decidido": "01/12/2026",
     },
+    "localizados_castigo": {
+        "archivo": "localizados.sql", "titulo": "Localizados_menor_castigo",
+        "palabras": ("localizados menor castigo", "localizados castigo", "castigo mas bajo", "castigo más bajo",
+                     "localizados_castigo"),
+        "definicion": "igual que localizados, ordenados por menos meses de castigo (TiempoCastigo__c del intradía) primero; "
+                      "con --limite N quedan los N de castigo más reciente",
+        "orden": [("Meses_castigo", True)],
+        "decidido": "02/12/2026",
+    },
     "tiempo_hablado": {
         "archivo": "tiempo_hablado.sql", "titulo": "Tiempo_hablado",
         "palabras": ("tiempo hablado", "tiempo_hablado", "hablado", "base de tiempo hablado"),
@@ -99,6 +109,16 @@ CATALOGO = {
                       "pagaron desde @desde (@desde = hoy − 90 días)",
         "orden": [("Fecha_ultimo_contacto", False)],
         "decidido": "02/12/2026",
+    },
+    "nuevos_localizados_sin_contacto_mes": {
+        "archivo": "nuevos_localizados_sin_contacto_mes.sql", "titulo": "Nuevos_loc_sin_contacto_mes",
+        "palabras": ("nuevos localizados sin contacto", "nuevos localizados sin contacto en el mes",
+                     "nuevos localizados sin contacto este mes", "nuevos_localizados_sin_contacto_mes"),
+        "definicion": "nuevo localizado (Fecha_Primer_contacto >= @desde) con último contacto efectivo antes del 1.º del mes "
+                      "en curso (sin contacto este mes); salen los que firmaron acuerdo o pagaron desde @desde "
+                      "(@desde = hoy − 90 días)",
+        "orden": [("Fecha_ultimo_contacto", False)],
+        "decidido": "09/12/2026",
     },
     "mant_especial_localizados": {
         "archivo": "mant_especial_localizados.sql", "titulo": "Mant_especial_localizados",
@@ -147,6 +167,7 @@ def sql_grupo(col: str) -> str:
 
 
 def sql_base(clave: str) -> str:
+    from filtro_cartera import TABLA_FALLECIDOS
     q = open(os.path.join(AQUI, CATALOGO[clave]["archivo"]), encoding="utf-8").read()
     q = "\n".join(l for l in q.splitlines() if not l.lstrip().startswith("--")).strip().rstrip(";")
     return f"""
@@ -158,6 +179,7 @@ i AS (
   FROM `{P}.Campanas.Campanas_intradia`
   QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1
 ),
+fal AS (SELECT DISTINCT TRIM(Contacto__c) AS cli FROM `{TABLA_FALLECIDOS}` WHERE Contacto__c IS NOT NULL),
 pys AS (SELECT DISTINCT Contacto__c FROM `{P}.Temporal.Omnic_Acuerdos_Ultima`
         WHERE IFNULL(Contacto__c, '') != '' AND UPPER(IFNULL(Estado__c, '')) LIKE '%PYS%'),
 hoy AS (
@@ -166,7 +188,8 @@ hoy AS (
     AND UPPER(IFNULL(ges_canal, '')) NOT IN {WEB} AND ID_ContactoSalesforce IN (SELECT Contacto__c FROM q)
 )
 SELECT q.*, i.Saldo_Capital_cliente AS Saldo_capital, i.Operado_Por__c AS Operador, {sql_grupo('i.Operado_Por__c')} AS Operacion,
-  CASE WHEN i.Contacto__c IS NULL THEN 'no está en el intradía'
+  CASE WHEN fal.cli IS NOT NULL THEN 'fallecido'
+       WHEN i.Contacto__c IS NULL THEN 'no está en el intradía'
        WHEN UPPER(TRIM(IFNULL(i.Operado_Por__c, ''))) = 'PAZ_SALVO' OR pys.Contacto__c IS NOT NULL
             OR UPPER(IFNULL(i.Estado_Acuerdo_Pago_1, '')) LIKE '%PYS%' THEN 'paz y salvo / PYS'
        WHEN IFNULL(i.Altura_mora, 0) = -99 THEN 'mora -99'
@@ -176,6 +199,7 @@ SELECT q.*, i.Saldo_Capital_cliente AS Saldo_capital, i.Operado_Por__c AS Operad
 FROM q
 LEFT JOIN i ON i.Contacto__c = q.Contacto__c
 LEFT JOIN pys ON pys.Contacto__c = q.Contacto__c
+LEFT JOIN fal ON fal.cli = TRIM(q.Contacto__c)
 LEFT JOIN hoy ON hoy.cli = q.Contacto__c
 """
 

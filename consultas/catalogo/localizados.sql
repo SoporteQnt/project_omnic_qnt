@@ -24,7 +24,8 @@ pag AS (
 SELECT i.Contacto__c,
   DATE(i.Fecha_Ultimo_contacto) AS Fecha_ultimo_contacto, i.Canal_Ult_Contacto AS Canal_ultimo_contacto,
   i.Resultado_Detalle__c_mejor_gestion_mes AS Resultado_mejor_gestion_mes,
-  i.Explicacion__c_mejor_gestion_mes AS Explicacion_mejor_gestion_mes
+  i.Explicacion__c_mejor_gestion_mes AS Explicacion_mejor_gestion_mes,
+  SAFE_CAST(i.TiempoCastigo__c AS FLOAT64) AS Meses_castigo
 FROM i
 LEFT JOIN acu USING (Contacto__c) LEFT JOIN pag USING (Contacto__c)
 WHERE i.localizado_historico = 'LOCALIZADO'
