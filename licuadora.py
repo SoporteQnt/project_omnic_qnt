@@ -150,10 +150,13 @@ def descuento_autorizado(perfil: pd.DataFrame, reglas: pd.DataFrame) -> pd.Serie
     puntos = pd.Series(float(peso[tipo == "BASE"].iloc[0]), index=perfil.index)
     for v, f, t, p in zip(variable, frontera, tipo, peso):
         if t == "STR":
-            puntos = puntos + np.where(perfil[v].astype("string") == str(f), p, 0)
+            # fillna(False): con pandas 3 un campo vacío da NA (no False) y np.where se cae.
+            igual = (perfil[v].astype("string") == str(f)).fillna(False).to_numpy(dtype=bool)
+            puntos = puntos + np.where(igual, p, 0)
         elif t == "FLOAT":
             inf, sup = (float(x) for x in str(f).strip("[]").split(","))
-            puntos = puntos + np.where(perfil[v].between(inf, sup), p, 0)
+            dentro = pd.to_numeric(perfil[v], errors="coerce").astype(float).between(inf, sup).to_numpy(dtype=bool)
+            puntos = puntos + np.where(dentro, p, 0)
     return pd.Series(np.where(puntos < 10, 0.1, puntos / 100), index=perfil.index)
 
 
