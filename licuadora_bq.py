@@ -222,8 +222,19 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Fecha_Ultimo_contac
 SQL_TODOS_INTRADIA = f"SELECT DISTINCT Contacto__c FROM `{P}.Campanas.Campanas_intradia` WHERE Contacto__c IS NOT NULL"
 
 
-def _df(client, sql: str) -> pd.DataFrame:
-    return client.query(sql).result().to_dataframe(create_bqstorage_client=False)
+def _df(client, sql: str, intentos: int = 3) -> pd.DataFrame:
+    """Lectura con reintento: un corte de red (SSL EOF, conexión cerrada) no tumba todo el cálculo.
+    Solo lecturas (SELECT): repetirlas no cambia nada."""
+    import time
+    import requests
+    for n in range(1, intentos + 1):
+        try:
+            return client.query(sql).result().to_dataframe(create_bqstorage_client=False)
+        except (requests.exceptions.ConnectionError, ConnectionError) as e:
+            if n == intentos:
+                raise
+            print(f"⚠️ [LICUADORA] Corte de red leyendo BigQuery (intento {n}/{intentos}): {e}. Reintento en {5 * n} s")
+            time.sleep(5 * n)
 
 
 # ---------------------------------------------------------------- paso 1: calcular
