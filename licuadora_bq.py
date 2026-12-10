@@ -238,6 +238,21 @@ def _df(client, sql: str, intentos: int = 3) -> pd.DataFrame:
             time.sleep(5 * n)
 
 
+def quitar_filtro_cartera(client, df: pd.DataFrame) -> tuple:
+    """
+    Filtro de cartera de Omnic (filtro_cartera.py, regla de CLAUDE.md para toda base que se carga o
+    envía): Mantenimiento con asesor de confirmación o mora -99, Mantenimiento/Jurídico con etapa
+    judicial cerrada y todo cliente con recaudo este mes. Devuelve (df sin ellos, {motivo: n}).
+    Si no se puede leer lanza ErrorFiltroCartera: el cálculo o la publicación se cancelan.
+    """
+    import filtro_cartera
+    excluidos = filtro_cartera.cargar_excluidos(client)
+    clave = df["Contacto__c"].astype(str).str.strip()
+    motivos = clave.map(excluidos)
+    quitados = {str(k): int(v) for k, v in motivos.dropna().value_counts().items()}
+    return df[motivos.isna()].reset_index(drop=True), quitados
+
+
 # ---------------------------------------------------------------- paso 1: calcular
 
 def calcular(client, mes: str, avance=lambda texto: None, subir_temporal=True, copia_prueba=False) -> dict:
@@ -255,6 +270,10 @@ def calcular(client, mes: str, avance=lambda texto: None, subir_temporal=True, c
     estacion = _df(client, sql_estacion(mes))
     propuesta, conteo2 = L.filtrar_clientes(propuesta, estacion)
     conteo.update(conteo2)
+    avance("Aplicando el filtro de cartera…")
+    propuesta, quitados = quitar_filtro_cartera(client, propuesta)
+    conteo["sin_filtro_cartera"] = len(propuesta)
+    conteo["filtro_cartera_motivos"] = quitados
     propuesta["Hoja"] = propuesta["Operado_Por__c"].map(L.hoja_de)
     propuesta.to_parquet(ruta(mes, ARCHIVO_PROPUESTA), index=False)
 
@@ -421,6 +440,7 @@ def preparar_final(client, mes: str, avance=lambda t: None) -> tuple:
     """Aprobado + cargos + texto, solo los que hoy siguen pudiendo recibir oferta; Excel 1, 2 y 3."""
     aprobado = pd.read_parquet(ruta(mes, ARCHIVO_APROBADO))
     final = L.aplicar_cargos(aprobado, parametros(mes))
+    final, _ = quitar_filtro_cartera(client, final)
     avance("Revisando quién sigue pudiendo recibir oferta hoy…")
     campos = _df(client, sql_campos(mes))
     campos["Contacto__c"] = campos["Contacto__c"].astype(str).str.strip()
