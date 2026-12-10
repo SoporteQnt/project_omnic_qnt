@@ -263,7 +263,7 @@ def calcular(client, mes: str, avance=lambda texto: None, subir_temporal=True, c
         avance("Guardando la propuesta en BigQuery (Temporal)…")
         temporal = tabla_temporal(mes, hoy())
         client.load_table_from_dataframe(propuesta.drop(columns="Hoja"), temporal,
-                                         job_config=_reemplazar()).result()
+                                         job_config=_reemplazar(), timeout=CARGA_SEGUNDOS).result(timeout=CARGA_SEGUNDOS)
 
     avance("Armando el Excel para la aprobación…")
     escribir_excel_aprobacion(propuesta, ruta(mes, nombre_excel_aprobacion(mes)), parametros(mes))
@@ -276,6 +276,11 @@ def calcular(client, mes: str, avance=lambda texto: None, subir_temporal=True, c
         "segundos": round((datetime.now() - t0).total_seconds()),
     }, aprobacion=None, publicacion=None)
     return leer_estado(mes)["calculo"]
+
+
+# Tiempo límite de cada carga a BigQuery: sin él un corte de red la dejaba colgada para siempre
+# (10/12/2026: 25 min sin avanzar). Las cargas son WRITE_TRUNCATE: repetirlas no duplica nada.
+CARGA_SEGUNDOS = 300
 
 
 def _reemplazar():
@@ -444,7 +449,8 @@ def info_tabla(client, tabla: str):
 
 def subir_bigquery(client, mes: str, final: pd.DataFrame) -> dict:
     tabla = tabla_final(mes)
-    client.load_table_from_dataframe(L.tabla_licuadora(final), tabla, job_config=_reemplazar()).result()
+    client.load_table_from_dataframe(L.tabla_licuadora(final), tabla, job_config=_reemplazar(),
+                                     timeout=CARGA_SEGUNDOS).result(timeout=CARGA_SEGUNDOS)
     return {"tabla": tabla.replace(P + ".", ""), "filas": len(final)}
 
 
