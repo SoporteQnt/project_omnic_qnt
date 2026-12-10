@@ -969,6 +969,9 @@
       // Skill elegida: algunas solo aceptan ciertos operadores (filtro_skill.py, 9028 = Mantenimiento).
       const skillElegida = document.getElementById('colaDestino').value;
       if (skillElegida && !porOperacionActivo() && !modoExistente()) fd.append('skill', skillElegida);
+      // A una campaña existente: el servidor lee su skill en EstaQ y aplica el mismo filtro.
+      const idExistente = document.getElementById('campanaExistente').value.trim();
+      if (modoExistente() && idExistente) fd.append('campana_existente', idExistente);
       // Audio con voz y variables: la validación cuenta cuántos mensajes (campañas) salen.
       const voces = vocesActivas();
       if (vocesConVariables(voces)) fd.append('voces', JSON.stringify(voces));
@@ -1124,6 +1127,7 @@
     const p = new URLSearchParams(location.search);
     if (p.get('ciclo')) { cargarDesdeCiclo(p.get('ciclo'), Number(p.get('parte') || 1)); return; }
     if (p.get('tipificacion') === '1') { cargarDesdeTipificacion(p); return; }
+    if (p.get('reimpacto')) { cargarDesdeReimpacto(p); return; }
     if (p.get('modo') === 'operacion') {   // /ivr/campanas?modo=operacion
       document.querySelector('input[name="modo"][value="operacion"]').checked = true;
       aplicarModo();
@@ -1200,6 +1204,33 @@
       showToast(`Clientes de «${d.tipificacion}» de ${d.alcance}: elige la skill, revisa el horario y carga.`, 'info', 10000);
     } catch (e) {
       showToast(`No se pudo traer la consulta de la tipificación: ${e.message}`, 'danger');
+    }
+  }
+
+  // Desde Seguimiento de procesos › Reimpacto (jtortiz 09/12/2026):
+  // /ivr/campanas?reimpacto=<tipo>&desde=&hasta=&campanas=&buscar=. Pone la consulta de esos clientes
+  // (seguimiento_procesos.sql_reimpacto, ya con los filtros de siempre), el tipo Predictivo y un nombre,
+  // y valida; falta elegir la skill, revisar el horario y cargar.
+  async function cargarDesdeReimpacto(p) {
+    try {
+      const q = new URLSearchParams();
+      ['desde', 'hasta', 'campanas', 'buscar'].forEach(k => { if (p.has(k)) q.set(k, p.get(k)); });
+      q.set('tipo', p.get('reimpacto'));
+      const r = await fetch('/api/ivr/seguimiento/reimpacto/consulta?' + q);
+      const d = await r.json();
+      if (!r.ok || !d.success) throw new Error(d.message || ('HTTP ' + r.status));
+      document.querySelector('input[name="origen"][value="sql"]').checked = true;
+      aplicarOrigen();
+      tipoMarcado.value = 'predictivo';
+      aplicarTipoMarcado();
+      queryEl.value = d.sql;
+      nombreInput.value = `${PREFIJOS.predictivo || 'PREDICTIVO'} ${d.nombre}`;
+      nombreInput.dispatchEvent(new Event('input'));
+      invalidar();
+      await validar();
+      showToast(`Reimpacto «${d.titulo}»: elige la skill, revisa el horario y carga.`, 'info', 10000);
+    } catch (e) {
+      showToast(`No se pudo traer la consulta del reimpacto: ${e.message}`, 'danger');
     }
   }
 

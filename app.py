@@ -13583,6 +13583,7 @@ def ivr_validar():
     excluir = str(data.get("excluir_duplicados", True)).lower() not in ("false", "0")
     excluir_acuerdos = _ivr_excluir_acuerdos(data)
     skill = (data.get("skill") or "").strip() or None   # ColaDestino elegida (filtro_skill.py)
+    existente = re.sub(r"\D", "", data.get("campana_existente") or "")
     try:
         alcance = _ivr_alcance_formulario(data, excluir)
     except ValueError as exc:
@@ -13597,6 +13598,8 @@ def ivr_validar():
         return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
 
     try:
+        if existente and not skill:   # a una campaña existente: la skill es la que ya tiene en EstaQ
+            skill = _ivr_skill_campana(existente)
         if archivo:
             v = validar_registros_ivr(leer_bases_archivos(archivo, _ivr_operaciones_archivo()), excluir_ya_cargados=excluir,
                                       alcance=alcance, skill=skill, excluir_acuerdos_mes=excluir_acuerdos)
@@ -13664,6 +13667,33 @@ def _ivr_datos_campana(campana_id):
     origen = (IvrCargue.query.filter_by(campana_id=str(campana_id))
               .order_by(IvrCargue.fecha.asc(), IvrCargue.id.asc()).first())
     return (origen.tipo_marcado, origen.campana_nombre) if origen else (None, None)
+
+
+_ivr_skills_campanas = {}   # campaña → ColaDestino de EstaQ (la skill de una campaña no cambia)
+
+
+def _ivr_skill_campana(campana_id):
+    """
+    ColaDestino (skill) de una campaña EXISTENTE de EstaQ, leída de su formulario de edición (solo GET),
+    para el filtro de skill (filtro_skill.py). Antes (hasta 07/12/2026) las cargas y programaciones a una
+    campaña existente no pasaban skill y el filtro no corría: una base de Intradia_Mantenimiento cargada a
+    una campaña 9028 metía MANTENIMIENTO_DIGITAL y MANTENIMIENTO-QNT. None si la campaña no tiene cola
+    (audio). Lanza ValueError si no se pudo leer: la carga se cancela, como cuando el filtro no se puede revisar.
+    """
+    from services.estaq_service import EstaqClient
+    cid = re.sub(r"\D", "", str(campana_id or ""))
+    if not cid:
+        return None
+    if cid not in _ivr_skills_campanas:
+        try:
+            cliente = EstaqClient()
+            cliente.login()
+            valores = cliente.formulario_edicion(cid)["valores"]
+        except Exception as exc:
+            raise ValueError(f"No se pudo leer la skill de la campaña #{cid} en EstaQ para revisar los "
+                             f"operadores: {exc}")
+        _ivr_skills_campanas[cid] = (valores.get("ColaDestino") or "").strip() or None
+    return _ivr_skills_campanas[cid]
 
 
 def _ivr_crear_campana_estaq(cliente, campos, audios):
@@ -13794,7 +13824,7 @@ def ivr_cargar():
     try:
         # 1. Base (Excel o consulta) + validación propia del IVR
         # Skill de la campaña nueva (Predictivo) o cola de doble/triple vía: filtro_skill.py
-        skill = None if campana_existente else campos.get("ColaDestino")
+        skill = _ivr_skill_campana(campana_existente) if campana_existente else campos.get("ColaDestino")
         if archivo:
             v = validar_registros_ivr(leer_bases_archivos(archivo), excluir_ya_cargados=excluir, alcance=alcance,
                                       skill=skill, excluir_acuerdos_mes=excluir_acuerdos)
@@ -14747,7 +14777,8 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             try:
                 v = validar_consulta_ivr(prog.consulta_sql, excluir_ya_cargados=prog.excluir_duplicados,
                                          alcance=prog.alcance_duplicados or "general",
-                                         skill=json.loads(prog.campos or "{}").get("ColaDestino"),
+                                         skill=(json.loads(prog.campos or "{}").get("ColaDestino")
+                                                or _ivr_skill_campana(getattr(prog, "campana_fija", None))),
                                          excluir_acuerdos_mes=bool(getattr(prog, "excluir_acuerdos_mes", False)))
             except ValueError as exc:  # sin registros, sin columna de teléfono...
                 if vuelta and str(exc).startswith("La consulta no retornó registros"):
@@ -17481,6 +17512,94 @@ def ivr_seguimiento_agentes():
     import seguimiento_procesos as _sp
     return _seguimiento_responder("los agentes", lambda d, h, hoy, r: _sp.obtener_agentes(
         bq_client, _seguimiento_alcance(), d, h, hoy, refrescar=r))
+
+
+@app.route("/api/ivr/seguimiento/agentes/excel")
+def ivr_seguimiento_agentes_excel():
+    """Excel de Agentes (jtortiz 09/12/2026): los mismos datos de la página (misma lectura guardada, no
+    vuelve a leer BigQuery si ya se leyó), con resumen por agente, agente × hora y detalle."""
+    import seguimiento_procesos as _sp
+    try:
+        desde, hasta, hoy = _seguimiento_periodo()
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    alcance = _seguimiento_alcance()
+    # Un Excel por parte de la página: «agentes» (contacto, acuerdo y cierre) u «hora» (Agente × hora).
+    parte = request.args.get("parte") or "agentes"
+    if parte not in _sp.PARTES_EXCEL:
+        return jsonify({"success": False, "message": f"Parte de Excel no válida: {parte}"}), 400
+    try:
+        datos = _sp.obtener_agentes(bq_client, alcance, desde, hasta, hoy)
+        contenido = _sp.excel_agentes(datos, [c for c in (request.args.get("campanas") or "").split(",") if c.strip()],
+                                      parte=parte, metrica=request.args.get("metrica") or "contactos")
+    except Exception as exc:
+        logger.exception("Seguimiento: error armando el Excel de agentes")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    periodo = desde.strftime("%d-%m") + ("" if hasta == desde else "_a_" + hasta.strftime("%d-%m"))
+    nombre = "Agentes_contacto_acuerdo_cierre" if parte == "agentes" else "Agente_x_hora"
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=f"{nombre}_{periodo}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# Reimpacto (jtortiz 09/12/2026): bases que salen de lo que se ve en Seguimiento (acuerdo sin pago,
+# Efectiva Audio 1 sin asesor, clic en SMS sin contacto) y van a Marcador › Enviar ya armadas
+# (/ivr/campanas?reimpacto=<tipo>&…, como «Cargar en un Predictivo» de Tipificación). ~1,2 GB cada una:
+# solo con el botón. Ver seguimiento_procesos.REIMPACTOS.
+@app.route("/api/ivr/seguimiento/reimpacto")
+def ivr_seguimiento_reimpacto():
+    """Cuántos clientes quedan en ese reimpacto y por qué salieron los demás."""
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("el reimpacto", lambda d, h, hoy, r: _sp.obtener_reimpacto(
+        bq_client, request.args.get("tipo") or "", _seguimiento_alcance(), d, h, hoy,
+        buscar=request.args.get("buscar") or "", refrescar=r))
+
+
+@app.route("/api/ivr/seguimiento/reimpacto/consulta")
+def ivr_seguimiento_reimpacto_consulta():
+    """La consulta del reimpacto para Marcador › Enviar (Contacto__c, tel1, tel2 de los que quedan).
+    Solo arma el texto (acuerdo sin pago usa la lectura de agentes ya guardada)."""
+    import seguimiento_procesos as _sp
+
+    def armar(desde, hasta, hoy, _refrescar):
+        tipo = request.args.get("tipo") or ""
+        sql = _sp.sql_reimpacto(bq_client, tipo, _seguimiento_alcance(), desde, hasta, hoy,
+                                buscar=request.args.get("buscar") or "")
+        log_activity(f"🔁 Reimpacto «{_sp.REIMPACTOS[tipo]['titulo']}» llevado a Enviar")
+        return {"sql": _sp.sql_reimpacto_enviar(sql), "nombre": _sp._nombre_reimpacto(tipo, hasta),
+                "titulo": _sp.REIMPACTOS[tipo]["titulo"]}
+    return _seguimiento_responder("la consulta del reimpacto", armar)
+
+
+@app.route("/api/ivr/seguimiento/reimpacto/excel")
+def ivr_seguimiento_reimpacto_excel():
+    """Excel del reimpacto (jtortiz 09/12/2026): los clientes con su operación (listos y los que salieron,
+    con el motivo). Usa la misma lectura guardada del «Contar clientes»: no vuelve a leer BigQuery."""
+    import seguimiento_procesos as _sp
+    try:
+        desde, hasta, hoy = _seguimiento_periodo()
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    tipo = request.args.get("tipo") or ""
+    if tipo not in _sp.REIMPACTOS:
+        return jsonify({"success": False, "message": f"Reimpacto no válido: {tipo}"}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    periodo = desde.strftime("%d-%m") + ("" if hasta == desde else "_a_" + hasta.strftime("%d-%m"))
+    try:
+        leido = _sp._filas_reimpacto(bq_client, tipo, _seguimiento_alcance(), desde, hasta, hoy,
+                                     buscar=request.args.get("buscar") or "")
+        contenido = _sp.excel_reimpacto(tipo, leido["filas"], periodo.replace("_", " ").replace("-", "/"),
+                                        leido["leido"])
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Seguimiento: error armando el Excel del reimpacto")
+        return jsonify({"success": False, "message": str(exc)}), 500
+    nombre = _sp.REIMPACTOS[tipo]["nombre"].replace(" ", "_")
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=f"{nombre}_{periodo}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 # ─── Marcador › Destacadas (campanas_destacadas.py, bcrodriguez 27/11/2026) ───────────────────

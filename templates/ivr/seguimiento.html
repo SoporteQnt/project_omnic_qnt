@@ -231,6 +231,54 @@
   .det-modal .nada { color: var(--text-3); }
   .det-modal .pie { font-size: .74rem; color: var(--text-3); margin-top: 10px; }
 
+  /* ---------- Agregado (jtortiz 09/12/2026): embudo, tendencia por día, sin tipificar por agente y
+     reimpacto. Secciones nuevas: no cambian las de arriba. ---------- */
+  .sg .emb-dos[hidden] { display: none; }
+  .sg #embToggle i { transition: transform .15s; }
+  .sg #embToggle[aria-expanded="true"] i { transform: rotate(180deg); }
+  .sg .emb-dos { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--sp-3); align-items: stretch; }
+  @media (max-width: 1100px) { .sg .emb-dos { grid-template-columns: minmax(0, 1fr); } }
+  .sg .emb-dos > div { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 12px var(--sp-4); min-width: 0; }
+  .sg .emb { display: grid; gap: 2px; }
+  .sg .emb-paso { display: grid; grid-template-columns: 140px minmax(0, 1fr) 110px; gap: 12px; align-items: center; }
+  .sg .emb-lbl { font-size: .82rem; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; }
+  .sg .emb-lbl::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--k); flex: none; }
+  .sg .emb-barra { height: 26px; background: color-mix(in srgb, var(--border) 35%, transparent); border-radius: 6px; overflow: hidden; }
+  .sg .emb-barra i { display: block; height: 100%; background: var(--k); border-radius: 6px; }
+  .sg .emb-num { text-align: right; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .sg .emb-num b { font-size: 1.05rem; font-weight: 800; color: var(--text); }
+  .sg .emb-num span { display: block; font-size: .7rem; color: var(--text-3); }
+  .sg .emb-caida { margin-left: 152px; font-size: .74rem; color: var(--text-3); padding: 3px 0 3px 10px; border-left: 2px dashed var(--border-strong); }
+  .sg .emb-caida.peor { color: #b42318; font-weight: 600; border-left-color: currentColor; }
+  .sg .emb-nota { font-size: .74rem; color: var(--text-3); margin-top: 10px; }
+  @media (max-width: 576px) {
+    .sg .emb-paso { grid-template-columns: minmax(0, 1fr) 96px; gap: 4px 8px; }
+    .sg .emb-barra { grid-column: 1 / -1; grid-row: 2; }
+    .sg .emb-caida { margin-left: 0; }
+  }
+  .sg .ten-tabla { overflow-x: auto; margin-top: 10px; }
+  .sg .ten-tabla table.simple td, .sg .ten-tabla table.simple th { white-space: nowrap; }
+  .sg .ten-tabla tr.sel td { background: var(--surface-2); }
+  .sg .delta { font-size: .68rem; font-weight: 600; margin-left: 4px; }
+  .sg .delta.sube { color: #1baf7a; }
+  .sg .delta.baja { color: #b42318; }
+  .sg .delta.igual { color: var(--text-3); }
+  .sg .rei { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
+  @media (max-width: 1100px) { .sg .rei { grid-template-columns: minmax(0, 1fr); } }
+  .sg .rei .caja { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 12px var(--sp-4);
+    display: flex; flex-direction: column; gap: 8px; min-width: 0; box-shadow: inset 0 3px 0 var(--k); }
+  .sg .rei h4 { font-size: .9rem; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 6px; color: var(--text); }
+  .sg .rei h4 i { color: var(--k); }
+  .sg .rei .exp { font-size: .78rem; color: var(--text-2); line-height: 1.45; }
+  .sg .rei .pre { font-size: .78rem; color: var(--text-3); }
+  .sg .rei .res b.n { font-size: 1.5rem; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+  .sg .rei .res ul { margin: 4px 0 0; padding-left: 18px; font-size: .74rem; color: var(--text-3); }
+  .sg .rei .acc { margin-top: auto; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+  .sg .rei .acc .btn-buscar { width: auto; }
+  .sg .btn-sec { height: var(--control-h-sm, 32px); border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: var(--text);
+    font: inherit; font-size: .8rem; font-weight: 600; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .sg .btn-sec:disabled { opacity: .5; cursor: not-allowed; }
+
   @media (max-width: 768px) {
     .sg .campo select, .sg .campo input { font-size: 16px; }
     .sg .cab .der { margin-left: 0; }
@@ -272,6 +320,19 @@
     <div class="kpis6" id="kpiDia"></div>
   </div>
 
+  <!-- Embudo (jtortiz 09/12/2026): dónde se pierde la gente. Agentes e IVR aparte: son campañas distintas. -->
+  <section class="tarjeta" aria-labelledby="tEmb">
+    <div class="cab"><div><h3 id="tEmb"><i class="fas fa-filter"></i> Embudo: dónde se pierde la gente</h3>
+      <div class="sub">Cada paso sobre el anterior. Agentes e IVR van aparte: son campañas distintas y no se encadenan.</div></div>
+      <!-- Desplegable (jtortiz 09/12/2026): cerrado de entrada; se recuerda en este navegador -->
+      <div class="der"><button type="button" class="btn-sec" id="embToggle" aria-expanded="false" aria-controls="embCuerpo">
+        <i class="fas fa-chevron-down"></i> <span>Ver embudo</span></button></div></div>
+    <div class="emb-dos" id="embCuerpo" hidden>
+      <div><div class="sub-cab"><h4><i class="fas fa-headset"></i> Llamadas a asesor</h4></div><div id="embAge"></div></div>
+      <div><div class="sub-cab"><h4><i class="fas fa-voicemail"></i> IVR</h4></div><div id="embIvr"></div></div>
+    </div>
+  </section>
+
   <!-- 1 y 2. SMS e IVR: una sección como la de Agentes, con las dos gráficas lado a lado (una debajo de la otra
        en pantallas angostas) y las cabeceras alineadas (jtortiz 04/12/2026) -->
   <section class="tarjeta" aria-labelledby="tHora">
@@ -311,12 +372,30 @@
     </div>
   </section>
 
+  <!-- Tendencia por día (jtortiz 09/12/2026): con un rango de fechas, cada día y su cambio frente al anterior.
+       Una métrica a la vez en la gráfica (no se mezclan cantidades, % y plata); la tabla trae todas. -->
+  <section class="tarjeta" aria-labelledby="tTen">
+    <div class="cab">
+      <div><h3 id="tTen"><i class="fas fa-chart-line"></i> Tendencia por día</h3>
+        <div class="sub">Con un rango en Desde – Hasta: cada día y su cambio frente al día anterior (▲▼).</div></div>
+      <div class="der"><div class="campo"><label for="tMetrica">Mostrar</label>
+        <select id="tMetrica">
+          <option value="contactos">Contactos</option><option value="pct_contacto">% contacto</option>
+          <option value="acuerdos">Acuerdos</option><option value="cierres">Cierres (pagó)</option>
+          <option value="recaudo">Recaudo</option><option value="sin_tipificar">Sin tipificar</option>
+          <option value="ivr">IVR: Efectiva Audio 1</option>
+        </select></div></div>
+    </div>
+    <div id="tCuerpo"></div>
+  </section>
+
   <!-- 3. Agentes -->
   <section class="tarjeta" aria-labelledby="tAge">
     <div class="cab">
       <div><h3 id="tAge"><i class="fas fa-headset"></i> Agentes: contacto, acuerdo y cierre</h3>
         <div class="sub">Llamadas que pasaron a asesor en las campañas de la lista.</div></div>
       <div class="der">
+        <button type="button" class="btn-buscar" id="aExcel" title="Excel de Agentes: contacto, acuerdo y cierre por agente, con el detalle de cada contacto"><i class="fas fa-file-excel"></i> Excel</button>
         <button type="button" class="btn-buscar" id="aRefrescar" title="Vuelve a leer los agentes (≈2,5 GB en BigQuery)"><i class="fas fa-rotate"></i> Actualizar agentes</button>
       </div>
     </div>
@@ -334,11 +413,28 @@
             <span class="sub" id="aCalorSub">más oscuro = más · pase el mouse por una celda</span></div>
           <div class="der"><div class="campo"><label>Mostrar</label><div class="seg" id="aMetrica" role="group" aria-label="Métrica">
             <button type="button" data-v="contactos" class="on">Contactos</button><button type="button" data-v="acuerdos">Acuerdos</button>
-            <button type="button" data-v="cierres">Cierres</button><button type="button" data-v="llamadas">Llamadas</button></div></div></div></div>
+            <button type="button" data-v="cierres">Cierres</button><button type="button" data-v="llamadas">Llamadas</button></div></div>
+            <button type="button" class="btn-buscar" id="aExcelHora" title="Excel de Agente × hora: una hoja por métrica, primero la que se está viendo"><i class="fas fa-file-excel"></i> Excel</button></div></div>
         <div id="aCalor"></div>
         <div id="aCeros"></div>
       </div>
+      <!-- Sin tipificar por agente (jtortiz 09/12/2026) -->
+      <div class="caja">
+        <div class="sub-cab fila-ctl"><div class="tit"><h4><i class="fas fa-clipboard-question"></i> Sin tipificar por agente</h4>
+            <span class="sub" id="stSub">llamadas a asesor en las que el agente no guardó gestión</span></div>
+          <div class="der"><div class="campo"><label>Mostrar</label><div class="seg" id="stVista" role="group" aria-label="Qué mostrar">
+            <button type="button" data-v="n" class="on">Cantidad</button><button type="button" data-v="pct">% de sus llamadas</button></div></div></div></div>
+        <div class="lienzo" id="stCaja"></div>
+        <div id="stMas"></div>
+      </div>
     </div>
+  </section>
+
+  <!-- Reimpacto (jtortiz 09/12/2026): la base armada con los filtros de siempre, directo a Marcador › Enviar -->
+  <section class="tarjeta" aria-labelledby="tRei">
+    <div class="cab"><div><h3 id="tRei"><i class="fas fa-bolt"></i> Reimpacto: crear la campaña sin armar la consulta</h3>
+      <div class="sub">Cuenta los clientes con los filtros de siempre y los lleva a Marcador › Enviar como Predictivo: solo falta elegir la skill, revisar el horario y cargar.</div></div></div>
+    <div class="rei" id="rei"></div>
   </section>
 
   <!-- Reglas de las tres partes, juntas y cerradas -->
@@ -347,6 +443,21 @@
     <h4><i class="fas fa-comment-sms"></i> SMS</h4><div class="regla" id="sRegla"></div>
     <h4><i class="fas fa-voicemail"></i> IVR</h4><div class="regla" id="iRegla"></div>
     <h4><i class="fas fa-headset"></i> Agentes</h4><div class="regla" id="aRegla"></div>
+    <h4><i class="fas fa-filter"></i> Embudo y tendencia</h4><div class="regla">Embudo de agentes: los mismos totales del resumen
+      (llamadas a asesor → contacto → acuerdo → cierre), cada paso sobre el anterior; «mayor pérdida» = el paso con el menor % (sin contar el cierre, que puede subir: el pago de un acuerdo cuenta hasta 30 días después).
+      El IVR va aparte (marcados → Efectiva Audio 1) porque son otras campañas. Tendencia: los mismos totales separados por el
+      día de la llamada; ▲▼ = cambio frente al día anterior del rango (en Sin tipificar, bajar es bueno).</div>
+    <h4><i class="fas fa-clipboard-question"></i> Sin tipificar por agente</h4><div class="regla">Llamadas que pasaron a asesor y en
+      las que el agente no guardó gestión (la misma regla de Agentes). El % es sobre las llamadas de cada agente y solo muestra a
+      los que tienen 10 llamadas o más. «(sin agente)» = llamadas sin agente ni usuario de EstaQ: se cuentan aparte.</div>
+    <h4><i class="fas fa-bolt"></i> Reimpacto</h4><div class="regla">Acuerdo sin pago: contactos de Agentes con acuerdo y sin pago
+      (tel1 = el número marcado en esa llamada; no quita a los contactados hoy). Efectiva sin asesor: oyeron el audio completo en
+      los IVR de la lista y no pasaron a asesor en ninguna campaña desde el inicio del periodo hasta hoy. Clic sin contacto:
+      clic en un SMS del periodo (Omnic SMS, la búsqueda «Campaña» lo afina) y sin gestión «Cliente contactado» desde el inicio
+      del periodo. Filtros de siempre sobre el intradía: fuera MANTENIMIENTO_DIGITAL y MANTENIMIENTO-QNT, paz y salvo / PYS,
+      mora -99, saldo 0, pago este mes y etapas judiciales cerradas (concursal, desistimiento…); efectiva y clic, además, sin
+      acuerdo este mes y sin contacto hoy. Enviar vuelve a pasar sus filtros (cartera, tutelas, lista negra, ya cargados hoy, skill).
+      ~1,2 GB cada conteo: solo con el botón.</div>
   </details>
 </div>
 <div id="smsToastArea" class="sms-toast-area"></div>
@@ -368,7 +479,7 @@
   const OP_GUARDADA = 'omnic.seguimiento.operacion';
   let opGuardada = (() => { try { return localStorage.getItem(OP_GUARDADA) || ''; } catch (e) { return ''; } })();
   const MAX_IDS = 400;
-  let D = { campanas: [] }, SMS = null, IVR = null, AGE = null;
+  let D = { campanas: [] }, SMS = null, IVR = null, AGE = null, pAge = null;
   let vistaSms = 'clics', vistaSmsElegida = false, vistaIvr = 'efectiva', metricaAge = 'contactos';
   // Ventana «Mensajes enviados»: lo último pintado en la gráfica de SMS (por hora y campaña) y su filtro.
   let smsPorHora = new Map(), smsHoras = [], mMsjs = null, horaModal = null, buscaModal = '';
@@ -516,6 +627,7 @@
         `${pctTxt(t && pct(t.acuerdos, t.contactos))} de los contactos · cuota 1`, sinAge)
       + tarjeta('cierre', 'Cierres (pagó)', `${nf(t && t.cierres)} <small>${money(t && t.recaudo)}</small>`,
         `${pctTxt(t && pct(t.cierres, t.acuerdos))} de los acuerdos · recaudo`, sinAge);
+    pintarAgregados();   // embudo, tendencia, sin tipificar y reimpacto (jtortiz 09/12/2026)
   }
 
   /* ---------- 1. SMS ---------- */
@@ -743,7 +855,9 @@
   const tramos = a => ({ solo: Math.max(a.contactos - a.acuerdos, 0), acuerdo: Math.max(a.acuerdos - a.cierres, 0), cierre: a.cierres });
   async function cargarAgentes(lista, refrescar) {
     if (!lista.length) { AGE = null; ageCargando = false; pintarKpis(); el('aCaja').style.height = 'auto'; el('aCaja').innerHTML = '<div class="vacio corto">No hay campañas con estos filtros.</div>'; el('aCalor').innerHTML = ''; el('aMas').innerHTML = ''; el('aCeros').innerHTML = ''; return; }
-    const p = fechas(); p.set('campanas', lista.join(',')); if (refrescar) p.set('refrescar', '1');
+    const p = fechas(); p.set('campanas', lista.join(','));
+    pAge = new URLSearchParams(p);   // los del Excel: mismas fechas y campañas, sin refrescar
+    if (refrescar) p.set('refrescar', '1');
     ageCargando = true; pintarKpis();
     if (gAge) { gAge.destroy(); gAge = null; }
     el('aCaja').style.height = 'auto';
@@ -891,6 +1005,233 @@
     if (td && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); abrirDesdeCelda(td); }
   });
 
+  /* ---------- Agregado (jtortiz 09/12/2026): embudo, tendencia, sin tipificar por agente y reimpacto ----------
+     Usan los mismos datos ya leídos (SMS, IVR y agentes); solo el conteo del reimpacto va a BigQuery, con su botón.
+     pintarKpis las repinta cada vez que cambia algo. */
+  const SIN_AGENTE = '(sin agente)';
+  const COLOR = { contacto: '#007FBC', acuerdo: '#eb6834', cierre: '#1baf7a', asesor: '#667085', ivr: '#6941c6', alerta: '#b42318' };
+  function pintarAgregados() { pintarEmbudo(); pintarTendencia(); pintarSinTip(); pintarReimpacto(); }
+  const espera = txt => `<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> ${txt}</div>`;
+
+  // Embudo: barras a escala del primer paso; entre pasos, cuánto pasa y cuántos se quedan.
+  function pasosEmbudo(pasos) {
+    const base = pasos[0].n || 0;
+    let peor = -1, peorTasa = Infinity;   // el paso con menor % sobre el anterior (solo si hay 3 o más pasos)
+    for (let i = 1; i < pasos.length && pasos.length > 2; i++) {
+      if (pasos[i].sinPeor) continue;   // paso que todavía puede subir (cierre: pagos hasta 30 días después)
+      const t = pct(pasos[i].n, pasos[i - 1].n);
+      if (t != null && t < peorTasa) { peorTasa = t; peor = i; }
+    }
+    return pasos.map((p, i) => {
+      const ancho = base ? Math.max(p.n / base * 100, p.n ? 0.8 : 0) : 0;
+      const caida = i ? `<div class="emb-caida ${i === peor ? 'peor' : ''}">↓ pasa el ${pctTxt(pct(p.n, pasos[i - 1].n))} · se quedan ${nf(Math.max(pasos[i - 1].n - p.n, 0))}${i === peor ? ' · mayor pérdida' : ''}</div>` : '';
+      return caida + `<div class="emb-paso" style="--k:var(--k-${p.k})"><span class="emb-lbl">${p.nombre}</span>
+        <div class="emb-barra" role="img" aria-label="${p.nombre}: ${nf(p.n)}"><i style="width:${ancho}%"></i></div>
+        <div class="emb-num"><b>${nf(p.n)}</b><span>${i ? pctTxt(pct(p.n, base)) + ' del inicio' : '100 %'}</span>${p.extra ? `<span>${p.extra}</span>` : ''}</div></div>`;
+    }).join('');
+  }
+  function pintarEmbudo() {
+    const t = AGE && AGE.total, iv = IVR && IVR.total;
+    el('embAge').innerHTML = ageCargando ? espera('Leyendo los agentes…')
+      : !t || !t.llamadas ? '<div class="vacio corto">Sin llamadas a asesor en estas campañas.</div>'
+      : `<div class="emb">${pasosEmbudo([
+          { k: 'asesor', nombre: 'Llamadas a asesor', n: t.llamadas },
+          { k: 'contacto', nombre: 'Contacto (titular)', n: t.contactos },
+          { k: 'acuerdo', nombre: 'Acuerdo', n: t.acuerdos, extra: money(t.valor_acuerdos) + ' cuota 1' },
+          // Cierre no compite por «mayor pérdida»: el pago de un acuerdo cuenta hasta 30 días después,
+          // así que los acuerdos recientes todavía pueden cerrar (validación jtortiz 09/12/2026).
+          { k: 'cierre', nombre: 'Cierre (pagó)', n: t.cierres, sinPeor: true,
+            extra: money(t.recaudo) + ' recaudo · puede subir: el pago cuenta hasta 30 días después del acuerdo' }])}</div>`
+        + (t.sin_tipificar ? `<div class="emb-nota"><i class="fas fa-circle-info"></i> ${nf(t.sin_tipificar)} llamadas (${pctTxt(pct(t.sin_tipificar, t.llamadas))}) quedaron sin tipificar: si en alguna hubo contacto, no se cuenta. Ver «Sin tipificar por agente».</div>` : '');
+    el('embIvr').innerHTML = ivrCargando ? espera('Leyendo el IVR…')
+      : !iv || !iv.marcados ? '<div class="vacio corto">Sin llamadas de IVR en estas campañas.</div>'
+      : `<div class="emb">${pasosEmbudo([{ k: 'ivr', nombre: 'Marcados IVR', n: iv.marcados }, { k: 'ivr', nombre: 'Efectiva Audio 1', n: iv.efectiva }])}</div>`;
+  }
+
+  // Tendencia por día: agentes (por_dia) + IVR (celdas por fecha). Una métrica en la gráfica; la tabla, todas.
+  const MET_TEN = {
+    contactos: { nombre: 'Contactos', color: COLOR.contacto, v: d => d.contactos },
+    pct_contacto: { nombre: '% contacto', color: COLOR.contacto, v: d => pct(d.contactos, d.llamadas), tasa: true },
+    acuerdos: { nombre: 'Acuerdos', color: COLOR.acuerdo, v: d => d.acuerdos },
+    cierres: { nombre: 'Cierres (pagó)', color: COLOR.cierre, v: d => d.cierres },
+    recaudo: { nombre: 'Recaudo', color: COLOR.cierre, v: d => d.recaudo, plata: true },
+    sin_tipificar: { nombre: 'Sin tipificar', color: COLOR.asesor, v: d => d.sin_tipificar, alReves: true },
+    ivr: { nombre: 'IVR: Efectiva Audio 1', color: COLOR.ivr, v: d => d.ivr, deIvr: true },
+  };
+  let metricaTen = 'contactos', gTen = null;
+  function diasTendencia() {
+    const m = new Map(), conAge = !!(AGE && AGE.por_dia), conIvr = !!IVR;
+    const nuevo = f => ({ fecha: f, ...Object.fromEntries(['llamadas', 'contactos', 'acuerdos', 'valor_acuerdos', 'cierres', 'recaudo', 'sin_tipificar'].map(k => [k, conAge ? 0 : null])),
+                          ivr: conIvr ? 0 : null, marcados: conIvr ? 0 : null });
+    (conAge ? AGE.por_dia : []).forEach(d => m.set(d.fecha, { ...nuevo(d.fecha), ...d }));
+    (conIvr ? IVR.celdas : []).forEach(c => { const d = m.get(c.fecha) || nuevo(c.fecha); d.ivr += c.efectiva; d.marcados += c.marcados; m.set(c.fecha, d); });
+    return [...m.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
+  }
+  const fmtMet = (met, v) => v == null ? '–' : met.tasa ? pctTxt(v) : met.plata ? money(v) : nf(v);
+  function deltaMet(met, v, ant) {
+    if (v == null || ant == null) return '';
+    const d = v - ant;
+    if (Math.abs(d) < 1e-9) return '<span class="delta igual">=</span>';
+    const bueno = met.alReves ? d < 0 : d > 0;
+    const cuanto = met.tasa ? nf(Math.abs(d), 1) + ' pts' : met.plata ? money(Math.abs(d)) : nf(Math.abs(d));
+    return `<span class="delta ${bueno ? 'sube' : 'baja'}" title="frente al día anterior">${d > 0 ? '▲' : '▼'} ${cuanto}</span>`;
+  }
+  function pintarTendencia() {
+    if (gTen) { gTen.destroy(); gTen = null; }
+    const cuerpo = el('tCuerpo'), M = MET_TEN[metricaTen];
+    if (ageCargando && ivrCargando) { cuerpo.innerHTML = espera('Leyendo agentes e IVR…'); return; }
+    const dias = diasTendencia();
+    if (dias.length < 2) {
+      cuerpo.innerHTML = `<div class="vacio corto"><i class="fas fa-circle-info"></i> ${dias.length ? `Solo hay un día (${fechaCorta(dias[0].fecha)}).` : 'Sin datos con estos filtros.'} Elige un rango en Desde – Hasta (por ejemplo, del 1 al 9) para ver cómo cambia día a día.</div>`;
+      return;
+    }
+    const columnas = ['contactos', 'pct_contacto', 'acuerdos', 'cierres', 'recaudo', 'sin_tipificar', 'ivr'];
+    const tabla = `<div class="ten-tabla"><table class="simple"><thead><tr><th>Día</th><th>Llamadas a asesor</th>${columnas.map(k => `<th>${MET_TEN[k].nombre}</th>`).join('')}</tr></thead><tbody>` +
+      dias.map((d, i) => `<tr><td>${fechaCorta(d.fecha)}</td><td>${nf(d.llamadas)}</td>` + columnas.map(k => {
+        const met = MET_TEN[k], v = met.v(d), ant = i ? met.v(dias[i - 1]) : null;
+        return `<td>${fmtMet(met, v)}${i ? deltaMet(met, v, ant) : ''}</td>`;
+      }).join('') + '</tr>').join('') + '</tbody></table></div>';
+    const cargandoMet = M.deIvr ? ivrCargando : ageCargando;
+    cuerpo.innerHTML = (cargandoMet ? espera(M.deIvr ? 'Leyendo el IVR…' : 'Leyendo los agentes…')
+      : '<div class="lienzo"><canvas id="tGraf" aria-label="Tendencia por día"></canvas></div>') + tabla;
+    if (cargandoMet) return;
+    const valores = dias.map(M.v);
+    gTen = new Chart(el('tGraf'), {
+      type: 'line',
+      data: { labels: dias.map(d => fechaCorta(d.fecha)), datasets: [{ label: M.nombre, data: valores, borderColor: M.color, backgroundColor: M.color,
+              pointRadius: 4, pointHoverRadius: 6, borderWidth: 2, tension: 0.25, spanGaps: true }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: {
+          label: it => `${M.nombre}: ${fmtMet(M, it.raw)}`,
+          afterLabel: it => { if (!it.dataIndex) return ''; const ant = valores[it.dataIndex - 1]; if (it.raw == null || ant == null) return '';
+            const dd = it.raw - ant; return `vs. día anterior: ${dd > 0 ? '+' : dd < 0 ? '−' : ''}${M.tasa ? nf(Math.abs(dd), 1) + ' pts' : M.plata ? money(Math.abs(dd)) : nf(Math.abs(dd))}`; } } } },
+        scales: { x: { grid: { display: false } },
+                  y: { beginAtZero: true, grid: { color: C.rejilla }, title: { display: true, text: M.nombre },
+                       ticks: { callback: v => M.tasa ? nf(v, 1) + ' %' : M.plata ? money(v) : nf(v) } } } }
+    });
+  }
+
+  // Sin tipificar por agente: barras horizontales, los TOP_AGENTES primeros (con «Ver todos»).
+  const MIN_LLAMADAS_PCT = 10;
+  let vistaSt = 'n', verTodosSt = false, gSt = null;
+  function pintarSinTip() {
+    if (gSt) { gSt.destroy(); gSt = null; }
+    const caja = el('stCaja');
+    caja.style.height = 'auto'; el('stMas').innerHTML = '';
+    if (ageCargando) { caja.innerHTML = espera('Leyendo los agentes…'); return; }
+    if (!AGE || !AGE.total.llamadas) { caja.innerHTML = '<div class="vacio corto">Sin llamadas a asesor en estas campañas.</div>'; el('stSub').textContent = 'llamadas a asesor en las que el agente no guardó gestión'; return; }
+    const porPct = vistaSt === 'pct', t = AGE.total;
+    const sinAg = AGE.agentes.find(a => a.agente === SIN_AGENTE);
+    const todos = AGE.agentes.filter(a => a.agente !== SIN_AGENTE && a.sin_tipificar > 0 && (!porPct || a.llamadas >= MIN_LLAMADAS_PCT))
+      .sort(porPct ? (a, b) => pct(b.sin_tipificar, b.llamadas) - pct(a.sin_tipificar, a.llamadas) || b.sin_tipificar - a.sin_tipificar
+                   : (a, b) => b.sin_tipificar - a.sin_tipificar || b.llamadas - a.llamadas);
+    el('stSub').textContent = `${nf(t.sin_tipificar)} de ${nf(t.llamadas)} llamadas a asesor (${pctTxt(pct(t.sin_tipificar, t.llamadas))}) sin tipificar · ${nf(todos.length)} agentes` +
+      (sinAg && sinAg.sin_tipificar ? ` · ${nf(sinAg.sin_tipificar)} de «(sin agente)» van aparte` : '') + (porPct ? ` · solo agentes con ${MIN_LLAMADAS_PCT} llamadas o más` : '');
+    if (!todos.length) { caja.innerHTML = '<div class="vacio corto"><i class="fas fa-circle-check"></i> Ningún agente dejó llamadas sin tipificar.</div>'; return; }
+    const ag = verTodosSt ? todos : todos.slice(0, TOP_AGENTES);
+    el('stMas').innerHTML = todos.length > TOP_AGENTES
+      ? `<button type="button" class="lnk" id="stVerTodos">${verTodosSt ? `Ver solo los ${TOP_AGENTES} primeros` : `Ver los ${nf(todos.length)} agentes con llamadas sin tipificar`}</button>` : '';
+    if (el('stVerTodos')) el('stVerTodos').addEventListener('click', () => { verTodosSt = !verTodosSt; pintarSinTip(); });
+    caja.innerHTML = '<canvas id="stGraf" aria-label="Llamadas sin tipificar por agente"></canvas>';
+    caja.style.height = Math.max(200, ag.length * 26 + 70) + 'px';
+    gSt = new Chart(el('stGraf'), {
+      type: 'bar',
+      data: { labels: ag.map(a => a.agente), datasets: [{ label: porPct ? '% sin tipificar' : 'Sin tipificar',
+              data: ag.map(a => porPct ? pct(a.sin_tipificar, a.llamadas) : a.sin_tipificar), backgroundColor: COLOR.alerta, borderRadius: 4, maxBarThickness: 18 }] },
+      options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: {
+          label: it => { const a = ag[it.dataIndex]; return [`Sin tipificar: ${nf(a.sin_tipificar)} de ${nf(a.llamadas)} llamadas (${pctTxt(pct(a.sin_tipificar, a.llamadas))})`, `Contactos: ${nf(a.contactos)} · Acuerdos: ${nf(a.acuerdos)}`]; } } } },
+        scales: { x: { beginAtZero: true, grid: { color: C.rejilla }, title: { display: true, text: porPct ? '% de sus llamadas' : 'Llamadas sin tipificar' },
+                       ticks: porPct ? { callback: v => nf(v, 0) + ' %' } : { precision: 0 } },
+                  y: { grid: { display: false }, ticks: { autoSkip: false, font: { size: 11 } } } } }
+    });
+  }
+
+  // Reimpacto: cada tarjeta cuenta sus clientes (BigQuery, ~1,2 GB, solo con el botón) y los lleva a Enviar.
+  const REI = [
+    { tipo: 'acuerdo_sin_pago', titulo: 'Acuerdo sin pago', icono: 'fa-handshake', k: 'acuerdo',
+      exp: 'Contactos de Agentes que hicieron acuerdo y todavía no pagan. Para una campaña de recordatorio.' },
+    { tipo: 'efectiva_sin_asesor', titulo: 'Efectiva Audio 1 sin asesor', icono: 'fa-voicemail', k: 'ivr',
+      exp: 'Oyeron el audio completo en los IVR de la lista y no han pasado a asesor. Para llamarlos con agente.' },
+    { tipo: 'clic_sin_contacto', titulo: 'Clic en SMS sin contacto', icono: 'fa-comment-sms', k: 'sms',
+      exp: 'Abrieron el link de un SMS del periodo y no han tenido contacto. Para marcador o IVR.' },
+  ];
+  const reiEstado = {};   // tipo → { clave, cargando, datos, error }
+  function paramsRei(tipo) {
+    const p = fechas();
+    if (tipo === 'clic_sin_contacto') { const t = el('texto').value.trim(); if (t) p.set('buscar', t); }
+    else p.set('campanas', ids().lista.join(','));
+    return p;
+  }
+  // Clientes con acuerdo y sin pago en el detalle de agentes (como seguimiento_procesos.acuerdos_sin_pago).
+  function acuerdosSinPago() {
+    if (!AGE) return 0;
+    const pagaron = new Set(), acuerdo = new Set();
+    AGE.celdas.forEach(c => (c.detalle || []).forEach(d => { if (d.pagos) pagaron.add(d.cliente); else if (d.acuerdos) acuerdo.add(d.cliente); }));
+    return [...acuerdo].filter(x => !pagaron.has(x)).length;
+  }
+  function previaRei(tipo) {
+    if (tipo === 'acuerdo_sin_pago') {
+      if (ageCargando) return { txt: 'Esperando a los agentes…', listo: false };
+      const n = acuerdosSinPago();
+      return n ? { txt: `${nf(n)} contacto(s) con acuerdo y sin pago en Agentes`, listo: true } : { txt: 'No hay acuerdos sin pago en estas campañas.', listo: false };
+    }
+    if (tipo === 'efectiva_sin_asesor') {
+      if (ivrCargando) return { txt: 'Esperando al IVR…', listo: false };
+      const n = IVR && IVR.total ? IVR.total.efectiva : 0;
+      return n ? { txt: `${nf(n)} «Efectiva Audio 1» en los IVR de la lista`, listo: true } : { txt: 'No hay «Efectiva Audio 1» en estas campañas.', listo: false };
+    }
+    if (!SMS) return { txt: 'Esperando los SMS…', listo: false };
+    const n = SMS.filas.reduce((s, f) => s + f.con_clic, 0);
+    const ultimo = SMS.ultimo_dia ? ` Omnic SMS tiene clics hasta el ${fechaCorta(SMS.ultimo_dia)}: elige días hasta esa fecha.` : '';
+    return n ? { txt: `${nf(n)} SMS con clic en el periodo${el('texto').value.trim() ? ' (con la búsqueda «Campaña»)' : ''}`, listo: true }
+             : { txt: 'No hay SMS con clic en este periodo.' + ultimo, listo: false };
+  }
+  function pintarReimpacto() {
+    el('rei').innerHTML = REI.map(r => {
+      const pre = previaRei(r.tipo), clave = paramsRei(r.tipo).toString();
+      let st = reiEstado[r.tipo];
+      if (st && st.clave !== clave) { delete reiEstado[r.tipo]; st = null; }   // cambiaron los filtros: a contar de nuevo
+      let res = '';
+      if (st && st.cargando) res = espera('Contando los clientes…');
+      else if (st && st.error) res = `<div class="pre" style="color:#b42318">${esc(st.error)}</div>`;
+      else if (st && st.datos) {
+        const d = st.datos;
+        res = `<div><b class="n">${nf(d.quedan)}</b> cliente(s) listos de ${nf(d.base)}` +
+          (d.motivos.length ? `<ul>${d.motivos.map(m => `<li>${nf(m.n)} ${esc(m.motivo)}</li>`).join('')}</ul>` : '') + '</div>';
+      }
+      const listos = st && st.datos && st.datos.quedan > 0;
+      return `<div class="caja" style="--k:var(--k-${r.k})"><h4><i class="fas ${r.icono}"></i> ${r.titulo}</h4>
+        <div class="exp">${r.exp}</div><div class="pre">${pre.txt}</div><div class="res">${res}</div>
+        <div class="acc"><button type="button" class="btn-sec" data-contar="${r.tipo}" ${pre.listo && !(st && st.cargando) ? '' : 'disabled'}><i class="fas fa-calculator"></i> ${st && st.datos ? 'Volver a contar' : 'Contar clientes'}</button>
+          ${listos ? `<button type="button" class="btn-buscar" data-enviar="${r.tipo}"><i class="fas fa-paper-plane"></i> Crear campaña en Enviar</button>` : ''}
+          ${st && st.datos && st.datos.base > 0 ? `<button type="button" class="btn-sec" data-excel="${r.tipo}" title="Los clientes con su operación: listos, por operación y los que salieron con el motivo"><i class="fas fa-file-excel"></i> Excel</button>` : ''}</div></div>`;
+    }).join('');
+  }
+  async function contarRei(tipo, refrescar) {
+    const p = paramsRei(tipo), clave = p.toString();
+    p.set('tipo', tipo); if (refrescar) p.set('refrescar', '1');
+    reiEstado[tipo] = { clave, cargando: true };
+    pintarReimpacto();
+    try {
+      const d = await leerJson(await fetch('/api/ivr/seguimiento/reimpacto?' + p));
+      if (reiEstado[tipo] && reiEstado[tipo].clave === clave) reiEstado[tipo] = { clave, datos: d };
+    } catch (e) {
+      if (reiEstado[tipo] && reiEstado[tipo].clave === clave) reiEstado[tipo] = { clave, error: e.message };
+    }
+    pintarReimpacto();
+  }
+  el('rei').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    if (b.dataset.contar) contarRei(b.dataset.contar, !!(reiEstado[b.dataset.contar] && reiEstado[b.dataset.contar].datos));
+    if (b.dataset.enviar) {
+      const p = paramsRei(b.dataset.enviar); p.set('reimpacto', b.dataset.enviar);
+      window.open('/ivr/campanas?' + p, '_blank');
+    }
+    if (b.dataset.excel) {   // misma lectura guardada del conteo: no vuelve a leer BigQuery
+      const p = paramsRei(b.dataset.excel); p.set('tipo', b.dataset.excel);
+      window.location.href = '/api/ivr/seguimiento/reimpacto/excel?' + p;
+    }
+  });
+
   /* ---------- eventos ---------- */
   function marcarPreset() {
     const d = el('desde').value, h = el('hasta').value || d, hoy = iso(new Date()), ayer = ayerIso();
@@ -928,7 +1269,31 @@
   segmentos('sVista', v => { vistaSms = v; vistaSmsElegida = true; pintarSms(); });
   segmentos('iVista', v => { vistaIvr = v; pintarIvr(); });
   segmentos('aMetrica', v => { metricaAge = v; pintarCalor(); });
+  segmentos('stVista', v => { vistaSt = v; pintarSinTip(); });
+  el('tMetrica').addEventListener('change', () => { metricaTen = el('tMetrica').value; pintarTendencia(); });
+  // Embudo desplegable: cerrado de entrada, se recuerda abierto/cerrado en este navegador.
+  const EMB_ABIERTO = 'seguimiento_embudo_abierto';
+  function abrirEmbudo(abierto, guardar) {
+    el('embCuerpo').hidden = !abierto;
+    el('embToggle').setAttribute('aria-expanded', abierto ? 'true' : 'false');
+    el('embToggle').querySelector('span').textContent = abierto ? 'Ocultar embudo' : 'Ver embudo';
+    if (guardar) { try { localStorage.setItem(EMB_ABIERTO, abierto ? '1' : '0'); } catch (e) { /* sin almacenamiento: solo esta vez */ } }
+  }
+  abrirEmbudo((() => { try { return localStorage.getItem(EMB_ABIERTO) === '1'; } catch (e) { return false; } })(), false);
+  el('embToggle').addEventListener('click', () => abrirEmbudo(el('embCuerpo').hidden, true));
   el('aRefrescar').addEventListener('click', () => cargarAgentes(ids().lista, true));
+  // Excel de agentes: lo mismo que se ve (la lectura ya guardada en el servidor; no vuelve a leer BigQuery).
+  // Un Excel por parte: «agentes» (contacto, acuerdo y cierre) u «hora» (Agente × hora, primero la métrica que se ve).
+  function excelAgentes(parte) {
+    if (ageCargando) { showToast('Espera a que terminen de cargar los agentes.', 'warning'); return; }
+    if (!AGE || !pAge || !(AGE.agentes || []).length) { showToast('No hay agentes para descargar con estos filtros.', 'warning'); return; }
+    const p = new URLSearchParams(pAge);
+    p.set('parte', parte);
+    if (parte === 'hora') p.set('metrica', metricaAge);
+    window.location.href = '/api/ivr/seguimiento/agentes/excel?' + p;
+  }
+  el('aExcel').addEventListener('click', () => excelAgentes('agentes'));
+  el('aExcelHora').addEventListener('click', () => excelAgentes('hora'));
 
   marcarPreset();
   pintarKpis();

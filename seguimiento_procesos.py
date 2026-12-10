@@ -373,6 +373,7 @@ llam_pag AS (
 -- Sin nombre de agente en la llamada: el nombre de ese usuario en otras llamadas; si EstaQ nunca se lo
 -- trae (no lo reporta como agente), su usuario de EstaQ.
 SELECT COALESCE(t.agente, nu.agente, t.usuario, '{SIN_AGENTE}') AS agente, EXTRACT(HOUR FROM t.t) AS hora,
+       DATE(t.t) AS fecha,   -- Tendencia por día (jtortiz 09/12/2026); armar_agentes junta los días en agente × hora
        COUNT(*) AS llamadas,
        COUNTIF({ct.sql_contactado('t.gestion.est')} OR a.id IS NOT NULL) AS contactos,
        COUNTIF(a.id IS NOT NULL) AS acuerdos,
@@ -390,13 +391,15 @@ SELECT COALESCE(t.agente, nu.agente, t.usuario, '{SIN_AGENTE}') AS agente, EXTRA
            IFNULL(a.acuerdos, 0) AS acuerdos, ROUND(IFNULL(a.valor, 0)) AS valor_acuerdo,
            FORMAT_DATETIME('%Y-%m-%d %H:%M', a.creado) AS acuerdo_creado, CAST(a.fa AS STRING) AS acuerdo_fecha,
            IFNULL(p.pagos, 0) AS pagos, ROUND(IFNULL(p.recaudo, 0)) AS recaudo,
-           CAST(p.primer_pago AS STRING) AS primer_pago), NULL) IGNORE NULLS
+           CAST(p.primer_pago AS STRING) AS primer_pago,
+           -- teléfonos de la llamada (reimpacto «Acuerdo sin pago»; ya los lee llam, no suma GB)
+           t.tel_m AS tel_marcado, t.tel_a AS tel_registro, t.tel_b AS tel_otro), NULL) IGNORE NULLS
          ORDER BY IFNULL(p.pagos, 0) DESC, IFNULL(a.acuerdos, 0) DESC, t.t LIMIT {MAX_DETALLE_CELDA}) AS detalle
 FROM tip t
 LEFT JOIN llam_acu a ON a.id = t.id
 LEFT JOIN llam_pag p ON p.id = t.id
 LEFT JOIN nombre_usuario nu ON nu.usuario = t.usuario
-GROUP BY 1, 2"""
+GROUP BY 1, 2, 3"""
 
 
 CAMPOS_AGENTE = ("llamadas", "contactos", "acuerdos", "valor_acuerdos", "cierres", "recaudo", "sin_tipificar")
@@ -410,24 +413,44 @@ def _detalle_llamada(d: dict) -> dict:
     return d
 
 
+def _orden_detalle(d: dict) -> tuple:
+    """Mismo orden que el ARRAY_AGG de sql_agentes: primero los que pagaron y los de acuerdo."""
+    return (-d["pagos"], -d["acuerdos"], d.get("llamada") or "")
+
+
 def armar_agentes(filas: list) -> dict:
-    """Filas de sql_agentes → {celdas, agentes (ordenados por contactos), horas, total}. Puro."""
-    celdas, por_agente = [], {}
+    """Filas de sql_agentes (agente × hora × fecha) → {celdas (agente × hora, los días juntos), agentes
+    (ordenados por contactos), horas, total, por_dia}. Puro.
+    Cada fila trae hasta MAX_DETALLE_CELDA llamadas de su día; al juntar los días se reordenan y se
+    dejan las MAX_DETALLE_CELDA primeras: el mismo detalle que daba la consulta sin la fecha."""
+    por_celda, por_agente, por_dia = {}, {}, {}
     for f in filas:
         if f.get("hora") is None:
             continue
-        c = {"agente": f["agente"] or SIN_AGENTE, "hora": int(f["hora"])}
-        c.update({k: int(f.get(k) or 0) for k in CAMPOS_AGENTE})
-        c["detalle"] = [_detalle_llamada(d) for d in (f.get("detalle") or [])]
-        celdas.append(c)
-        a = por_agente.setdefault(c["agente"], {"agente": c["agente"], **{k: 0 for k in CAMPOS_AGENTE}})
+        agente, h = f["agente"] or SIN_AGENTE, int(f["hora"])
+        c = por_celda.setdefault((agente, h), {"agente": agente, "hora": h, **{k: 0 for k in CAMPOS_AGENTE}, "detalle": []})
+        valores = {k: int(f.get(k) or 0) for k in CAMPOS_AGENTE}
         for k in CAMPOS_AGENTE:
-            a[k] += c[k]
+            c[k] += valores[k]
+        c["detalle"].extend(_detalle_llamada(d) for d in (f.get("detalle") or []))
+        a = por_agente.setdefault(agente, {"agente": agente, **{k: 0 for k in CAMPOS_AGENTE}})
+        for k in CAMPOS_AGENTE:
+            a[k] += valores[k]
+        fecha = f.get("fecha")
+        if fecha is not None:
+            fecha = fecha.isoformat() if hasattr(fecha, "isoformat") else str(fecha)
+            d = por_dia.setdefault(fecha, {"fecha": fecha, **{k: 0 for k in CAMPOS_AGENTE}})
+            for k in CAMPOS_AGENTE:
+                d[k] += valores[k]
+    celdas = list(por_celda.values())
+    for c in celdas:
+        c["detalle"] = sorted(c["detalle"], key=_orden_detalle)[:MAX_DETALLE_CELDA]
     # Los que más contactos tuvieron arriba; «(sin agente)» siempre al final.
     agentes = sorted(por_agente.values(),
                      key=lambda a: (a["agente"] == SIN_AGENTE, -a["contactos"], -a["llamadas"], a["agente"]))
     total = {k: sum(a[k] for a in agentes) for k in CAMPOS_AGENTE}
-    return {"celdas": celdas, "agentes": agentes, "horas": sorted({c["hora"] for c in celdas}), "total": total}
+    return {"celdas": celdas, "agentes": agentes, "horas": sorted({c["hora"] for c in celdas}), "total": total,
+            "por_dia": [por_dia[k] for k in sorted(por_dia)]}
 
 
 def obtener_agentes(client, alcance: "tm.Alcance", desde: date, hasta: date, hoy: date,
@@ -439,6 +462,439 @@ def obtener_agentes(client, alcance: "tm.Alcance", desde: date, hasta: date, hoy
         datos["leido"] = _ahora()
         return datos
 
-    datos = ct._guardado(("seguimiento_agentes", alcance.clave(), desde, hasta), _ttl(hasta, hoy), calcular,
+    datos = ct._guardado(("seguimiento_agentes_v2", alcance.clave(), desde, hasta), _ttl(hasta, hoy), calcular,
                          refrescar=refrescar)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "regla": REGLAS["agentes"], **datos}
+
+
+# ─── Excel de agentes (jtortiz 09/12/2026) ─────────────────────────────────────────────────────
+# Lo mismo que muestra Seguimiento › Agentes, para descargar: resumen por agente, agente × hora por
+# métrica (como la tabla de la página, con totales) y el detalle de las llamadas con contacto.
+
+METRICAS_HORA = (("contactos", "Contactos x hora"), ("acuerdos", "Acuerdos x hora"),
+                 ("cierres", "Cierres x hora"), ("llamadas", "Llamadas x hora"))
+COLUMNAS_DETALLE = (("agente", "Agente"), ("hora", "Hora"), ("cliente", "Contacto__c"), ("nombre", "Cliente"),
+                    ("campana", "Campaña"), ("llamada", "Llamada"), ("segundos", "Segundos"),
+                    ("estado", "Estado de contacto"), ("resultado", "Resultado"), ("acuerdos", "Acuerdos"),
+                    ("valor_acuerdo", "Valor acuerdo"), ("acuerdo_creado", "Acuerdo creado"),
+                    ("acuerdo_fecha", "Fecha del acuerdo"), ("pagos", "Pagos"), ("recaudo", "Recaudo"),
+                    ("primer_pago", "Primer pago"))
+
+
+def _pct(n, d):
+    return round(n / d, 4) if d else 0
+
+
+PARTES_EXCEL = ("agentes", "hora")
+
+
+def excel_agentes(datos: dict, campanas: list = (), parte: str = "agentes", metrica: str = "contactos") -> bytes:
+    """obtener_agentes → .xlsx (bytes), uno por parte de la página (jtortiz 09/12/2026: «un Excel individual»).
+    parte="agentes" (Agentes: contacto, acuerdo y cierre): Por agente, Detalle y Notas.
+    parte="hora" (Agente × hora): una hoja por métrica, primero la que se ve (metrica), y Notas. Puro salvo openpyxl."""
+    if parte not in PARTES_EXCEL:
+        raise ValueError(f"Parte de Excel no válida: {parte}")
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    cab = PatternFill("solid", fgColor="D9E5F7")
+    negrita = Font(bold=True)
+    dinero, porcentaje = '"$"#,##0', "0.0%"
+
+    def hoja(titulo, encabezados, filas, formatos=None, total=None, anchos=None):
+        ws = wb.create_sheet(titulo[:31])
+        ws.append(list(encabezados))
+        for c in ws[1]:
+            c.font, c.fill = negrita, cab
+        for f in filas:
+            ws.append(list(f))
+        if total:
+            ws.append(list(total))
+            for c in ws[ws.max_row]:
+                c.font = negrita
+        for col, fmt in (formatos or {}).items():
+            for (celda,) in ws.iter_rows(min_row=2, min_col=col, max_col=col):
+                celda.number_format = fmt
+        for i, ancho in enumerate(anchos or [], start=1):
+            ws.column_dimensions[get_column_letter(i)].width = ancho
+        ws.freeze_panes = "B2"
+        return ws
+
+    agentes, total = datos.get("agentes") or [], datos.get("total") or {}
+
+    def fila_agente(a):
+        return [a["agente"], a["llamadas"], a["contactos"], _pct(a["contactos"], a["llamadas"]), a["acuerdos"],
+                a["valor_acuerdos"], a["cierres"], a["recaudo"], _pct(a["cierres"], a["contactos"]), a["sin_tipificar"]]
+
+    if parte == "agentes":
+        hoja("Por agente", ["Agente", "Llamadas", "Contactos", "% contacto", "Acuerdos", "Valor acuerdos", "Cierres",
+                            "Recaudo", "% cierre sobre contactos", "Sin tipificar"],
+             [fila_agente(a) for a in agentes], {4: porcentaje, 6: dinero, 8: dinero, 9: porcentaje},
+             fila_agente({"agente": "Total", **{k: total.get(k, 0) for k in CAMPOS_AGENTE}}) if agentes else None,
+             [38, 11, 11, 12, 11, 16, 10, 16, 14, 12])
+
+    horas = datos.get("horas") or []
+    mapa = {(c["agente"], c["hora"]): c for c in datos.get("celdas") or []}
+    orden = sorted(METRICAS_HORA, key=lambda x: x[0] != metrica)   # primero la métrica que se ve en la página
+    for m, titulo in (orden if parte == "hora" else ()):
+        filas = [[a["agente"]] + [(mapa.get((a["agente"], h)) or {}).get(m) or None for h in horas] + [a[m]]
+                 for a in sorted(agentes, key=lambda a: (-a[m], a["agente"])) if a["llamadas"]]
+        tot = ["Total"] + [sum((mapa.get((a["agente"], h)) or {}).get(m, 0) for a in agentes) for h in horas] + [total.get(m, 0)]
+        hoja(titulo, ["Agente"] + [f"{h:02d}:00" for h in horas] + ["Total"], filas, total=tot if filas else None,
+             anchos=[38] + [8] * len(horas) + [9])
+
+    det = [] if parte != "agentes" else [[c["agente"], f'{c["hora"]:02d}:00'] + [d.get(k) for k, _ in COLUMNAS_DETALLE[2:]]
+           for c in sorted(datos.get("celdas") or [], key=lambda c: (c["agente"], c["hora"])) for d in c.get("detalle") or []]
+    if parte == "agentes":
+        hoja("Detalle", [t for _, t in COLUMNAS_DETALLE], det, {11: dinero, 15: dinero},
+             anchos=[38, 7, 20, 30, 10, 17, 9, 20, 30, 9, 14, 17, 14, 7, 14, 12])
+
+    notas = wb.create_sheet("Notas")
+    for fila in (["Periodo", f'{datos.get("desde", "")} a {datos.get("hasta", "")}'],
+                 ["Campañas", ", ".join(str(c) for c in campanas) or "todas las de la lista"],
+                 ["Leído", str(datos.get("leido") or "")],
+                 ["Cómo se calcula", datos.get("regla") or ""],
+                 ["Detalle", f"Cada celda agente × hora trae hasta {MAX_DETALLE_CELDA} llamadas con contacto "
+                             "(primero las que pagaron y las de acuerdo)."]):
+        notas.append(fila)
+    notas.column_dimensions["A"].width, notas.column_dimensions["B"].width = 16, 120
+    for (c,) in notas.iter_rows(min_col=1, max_col=1):
+        c.font = negrita
+
+    wb.remove(wb["Sheet"])
+    salida = io.BytesIO()
+    wb.save(salida)
+    return salida.getvalue()
+
+
+# ─── Reimpacto (jtortiz 09/12/2026: «crear las campañas sin necesidad de hacer todo el proceso») ───
+# Tres bases que salen de lo que se ve en Seguimiento y van a Marcador › Enviar ya armadas (consulta
+# con los valores escritos, tipo Predictivo y nombre; falta la skill y el horario):
+#   - acuerdo_sin_pago: los contactos de Agentes con acuerdo y sin pago (el detalle de la lectura de
+#     agentes, que ya trae el número marcado en la llamada: no vuelve a leer las llamadas);
+#   - efectiva_sin_asesor: oyeron el audio completo («Efectiva Audio 1») en las campañas IVR de la
+#     lista y no pasaron a asesor en ninguna campaña desde @desde hasta hoy;
+#   - clic_sin_contacto: hicieron clic en un SMS del periodo (Omnic SMS; la búsqueda «Campaña» lo afina)
+#     y no tienen gestión «Cliente contactado» desde @desde (sin página web, Facebook ni Instagram).
+# Filtros de siempre sobre el intradía: fuera MANTENIMIENTO_DIGITAL y MANTENIMIENTO-QNT, paz y salvo /
+# PYS, mora -99, saldo 0, recaudo del mes y etapas judiciales cerradas (concursal, desistimiento…, con
+# IFNULL para no perder los NULL). Clic y efectiva: además sin acuerdo este mes y sin contacto hoy.
+# Acuerdo sin pago NO quita a los contactados hoy (muchos firmaron hoy, como bases.py «acuerdos_hoy»).
+# Cada cliente que sale lleva su motivo: la página muestra cuántos quedan y por qué salieron los demás.
+# Enviar vuelve a pasar sus filtros (cartera, tutelas, lista negra, ya cargados hoy, skill).
+
+OPERADORES_FUERA = ("MANTENIMIENTO_DIGITAL", "MANTENIMIENTO-QNT")
+ETAPAS_FUERA = ("CONCURSAL", "DEMANDA RECHAZADA", "INEFICAZ", "LIQUIDACION PATRIMONIAL", "TERMINADA",
+                "VENTA A TERCERO CESION", "VENTA A TERCEROS CESION", "VENTA DEUDU", "TERMINADO")
+SUBETAPAS_FUERA = ("CONCURSAL", "DESISTIMIENTO TACITO", "GARANTIA", "FRACASO", "DESISTIMIENTO", "PAGO TOTAL")
+CANALES_WEB = ("PAGINA WEB", "FACEBOOK", "INSTAGRAM")
+TABLA_INTRADIA = f"{ct.P}.Campanas.Campanas_intradia"
+TABLA_ACUERDOS_ULTIMA = f"{ct.P}.Temporal.Omnic_Acuerdos_Ultima"
+CONTACTADO = "UPPER(ges_estadoContacto) IN ('CLIENTE CONTACTADO', 'CLIENTE_CONTACTADO')"
+
+REIMPACTOS = {
+    "acuerdo_sin_pago": {
+        "titulo": "Acuerdo sin pago", "nombre": "REIMPACTO ACUERDO SIN PAGO",
+        "explica": "Contactos de los agentes con acuerdo y sin pago todavía (tel1 = el número al que se le marcó "
+                   "en esa llamada). No quita a los contactados hoy: muchos firmaron hoy.",
+        "sin_acuerdo_mes": False, "quitar_contactados_hoy": False},
+    "efectiva_sin_asesor": {
+        "titulo": "Efectiva Audio 1 sin asesor", "nombre": "REIMPACTO EFECTIVA SIN ASESOR",
+        "explica": f"Oyeron el audio completo («{EFECTIVA}») en las campañas IVR de la lista y no pasaron a asesor "
+                   "en ninguna campaña desde el inicio del periodo hasta hoy (tel1/tel2 = los del registro del IVR).",
+        "sin_acuerdo_mes": True, "quitar_contactados_hoy": True},
+    "clic_sin_contacto": {
+        "titulo": "Clic en SMS sin contacto", "nombre": "REIMPACTO CLIC SMS SIN CONTACTO",
+        "explica": "Hicieron clic en un SMS del periodo (Omnic SMS; la búsqueda «Campaña» lo afina) y no tienen "
+                   "gestión «Cliente contactado» desde el inicio del periodo (tel1 = el número al que llegó el SMS). "
+                   "Omnic SMS recibe los clics al día siguiente o después: hoy todavía no hay.",
+        "sin_acuerdo_mes": True, "quitar_contactados_hoy": True},
+}
+
+_SOLO_DIGITOS = "RIGHT(REGEXP_REPLACE(IFNULL({}, ''), r'\\D', ''), 10)"
+_ID_CLIENTE = re.compile(r"^[A-Za-z0-9]{15,18}$")
+_TELEFONO = re.compile(r"^\d{7,10}$")
+_MARCA_BASE = "__BASE_LITERAL__"
+
+
+def _lista_sql(valores) -> str:
+    return "(" + ", ".join(f"'{v}'" for v in valores) + ")"
+
+
+def _base_efectiva() -> str:
+    return f"""
+ef AS (
+  SELECT TRIM(Info1) AS Contacto__c,
+         ARRAY_AGG(STRUCT({_SOLO_DIGITOS.format('Telefono1')} AS t1, {_SOLO_DIGITOS.format('Telefono2')} AS t2)
+                   ORDER BY FechaMod DESC LIMIT 1)[OFFSET(0)] AS t
+  FROM `{dm.TABLA_MARCADOR}`
+  WHERE Fecha BETWEEN @desde AND @hasta AND CAST(CodCampanna AS STRING) IN UNNEST(@campanas)
+    AND Tipo IN UNNEST(@tipos_ivr) AND resultado = @efectiva
+    AND IFNULL(TRIM(Info1), '') NOT IN ('', 'SENUELO')
+  GROUP BY 1),
+-- pasaron a asesor en cualquier campaña desde el inicio del periodo hasta hoy
+ase AS (
+  SELECT DISTINCT TRIM(Info1) AS cli FROM `{dm.TABLA_MARCADOR}`
+  WHERE Fecha BETWEEN @desde AND @hoy AND resultado = @transferido
+    AND TRIM(Info1) IN (SELECT Contacto__c FROM ef)),
+base AS (
+  SELECT ef.Contacto__c, NULLIF(ef.t.t1, '') AS tel1, NULLIF(IF(ef.t.t2 = ef.t.t1, '', ef.t.t2), '') AS tel2,
+         ase.cli IS NOT NULL AS ya_gestionado
+  FROM ef LEFT JOIN ase ON ase.cli = ef.Contacto__c)"""
+
+
+def _base_clic() -> str:
+    return f"""
+cl AS (
+  SELECT TRIM(Contacto__c) AS Contacto__c,
+         ARRAY_AGG(RIGHT(CAST(`To` AS STRING), 10)
+                   ORDER BY SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', Communication_Start_Date) DESC LIMIT 1)[OFFSET(0)] AS tel1
+  FROM `{TABLA_SMS}`
+  WHERE Done_At BETWEEN @desde AND @hasta AND IFNULL(Clicks, 0) > 0 AND IFNULL(TRIM(Contacto__c), '') != ''
+    AND (@buscar = '' OR STRPOS(UPPER(CONCAT(IFNULL(Communication_Name, ''), ' ', IFNULL(Id_campana, ''), ' ',
+                                             IFNULL(Id_Mensaje_, ''))), @buscar) > 0)
+  GROUP BY 1),
+-- con gestión «Cliente contactado» desde el inicio del periodo (sin canales web)
+con AS (
+  SELECT DISTINCT ID_ContactoSalesforce AS cli FROM `{tm.TABLA_GESTIONES}`
+  WHERE ges_fechaGestion >= DATETIME(@desde) AND {CONTACTADO}
+    AND UPPER(IFNULL(ges_canal, '')) NOT IN {_lista_sql(CANALES_WEB)}
+    AND ID_ContactoSalesforce IN (SELECT Contacto__c FROM cl)),
+base AS (
+  SELECT cl.Contacto__c, NULLIF(cl.tel1, '') AS tel1, CAST(NULL AS STRING) AS tel2, con.cli IS NOT NULL AS ya_gestionado
+  FROM cl LEFT JOIN con ON con.cli = cl.Contacto__c)"""
+
+
+def _base_acuerdos(filas: list) -> str:
+    """CTE base con los clientes escritos (ya revisados: ID y teléfonos solo letras/números)."""
+    valores = ",\n    ".join(
+        f"('{f['cliente']}', " + ", ".join(f"'{f[k]}'" if f[k] else "NULL" for k in ("tel1", "tel2")) + ", FALSE)"
+        for f in filas)
+    return f"""
+base AS (
+  SELECT * FROM UNNEST(ARRAY<STRUCT<Contacto__c STRING, tel1 STRING, tel2 STRING, ya_gestionado BOOL>>[
+    {valores}]))"""
+
+
+def acuerdos_sin_pago(datos: dict) -> list:
+    """Clientes con acuerdo y sin pago en el detalle de agentes (la llamada más reciente de cada uno),
+    con tel1 = número marcado y tel2 = otro del registro. Quien pagó en otra llamada no sale. Puro."""
+    pagaron, ultimo = set(), {}
+    for c in datos.get("celdas") or []:
+        for d in c.get("detalle") or []:
+            cli = d.get("cliente") or ""
+            if not _ID_CLIENTE.match(cli):
+                continue
+            if d.get("pagos"):
+                pagaron.add(cli)
+            elif d.get("acuerdos") and (cli not in ultimo or (d.get("llamada") or "") > (ultimo[cli].get("llamada") or "")):
+                ultimo[cli] = d
+    filas = []
+    for cli, d in sorted(ultimo.items()):
+        if cli in pagaron:
+            continue
+        tels = [t for t in (d.get("tel_marcado"), d.get("tel_registro"), d.get("tel_otro")) if t and _TELEFONO.match(t)]
+        tels = list(dict.fromkeys(tels))
+        filas.append({"cliente": cli, "tel1": tels[0] if tels else None, "tel2": tels[1] if len(tels) > 1 else None})
+    return filas
+
+
+def _sql_filtros(regla: dict) -> str:
+    """Final común: cruza la base con el intradía y le pone a cada cliente su motivo de salida (NULL = queda)."""
+    extra = ""
+    if regla["sin_acuerdo_mes"]:
+        extra += "\n       WHEN IFNULL(i.acuerdo_1, '') >= @inicio_mes THEN 'acuerdo este mes'"
+    if regla["quitar_contactados_hoy"]:
+        extra += (f"\n       WHEN hoy.cli IS NOT NULL OR (DATE(i.ult_contacto) = @hoy AND UPPER(IFNULL(i.canal_ult, '')) "
+                  f"NOT IN {_lista_sql(CANALES_WEB)}) THEN 'contactado hoy'")
+    return f""",
+i AS (
+  SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS op, ANY_VALUE(Altura_mora) AS mora,
+         ANY_VALUE(Saldo_Capital_cliente) AS saldo, ANY_VALUE(Estado_Acuerdo_Pago_1) AS est_acuerdo,
+         ANY_VALUE(Recaudo_Mes_Actual) AS recaudo, ANY_VALUE(Etapa_Judicial__c) AS etapa,
+         ANY_VALUE(SubEtapa_Judicial__c) AS subetapa, ANY_VALUE(Fecha_Acuerdo_de_Pago__c_1) AS acuerdo_1,
+         ANY_VALUE(Fecha_Ultimo_contacto) AS ult_contacto, ANY_VALUE(Canal_Ult_Contacto) AS canal_ult,
+         ANY_VALUE(NombreCompleto) AS nombre
+  FROM `{TABLA_INTRADIA}` WHERE Contacto__c IN (SELECT Contacto__c FROM base) GROUP BY 1),
+pys AS (
+  SELECT DISTINCT Contacto__c FROM `{TABLA_ACUERDOS_ULTIMA}`
+  WHERE UPPER(IFNULL(Estado__c, '')) LIKE '%PYS%' AND Contacto__c IN (SELECT Contacto__c FROM base)),
+hoy AS (
+  SELECT DISTINCT ID_ContactoSalesforce AS cli FROM `{tm.TABLA_GESTIONES}`
+  WHERE DATE(ges_fechaGestion) = @hoy AND {CONTACTADO} AND UPPER(IFNULL(ges_canal, '')) NOT IN {_lista_sql(CANALES_WEB)}
+    AND ID_ContactoSalesforce IN (SELECT Contacto__c FROM base))
+SELECT b.Contacto__c, b.tel1, b.tel2, i.saldo AS saldo_capital, i.op AS operador, i.nombre,
+  CASE WHEN b.ya_gestionado THEN 'ya tuvo asesor o contacto en el periodo'
+       WHEN i.Contacto__c IS NULL THEN 'no está en el intradía'
+       WHEN UPPER(TRIM(IFNULL(i.op, ''))) IN {_lista_sql(OPERADORES_FUERA)} THEN 'MANTENIMIENTO DIGITAL / QNT'
+       WHEN UPPER(TRIM(IFNULL(i.op, ''))) = 'PAZ_SALVO' OR pys.Contacto__c IS NOT NULL
+            OR UPPER(IFNULL(i.est_acuerdo, '')) LIKE '%PYS%' THEN 'paz y salvo / PYS'
+       WHEN IFNULL(i.mora, 0) = -99 THEN 'mora -99'
+       WHEN IFNULL(i.saldo, 0) <= 0 THEN 'saldo 0'
+       WHEN i.recaudo IS NOT NULL THEN 'pagó este mes'
+       WHEN IFNULL(i.etapa, '') IN {_lista_sql(ETAPAS_FUERA)}
+            OR IFNULL(i.subetapa, '') IN {_lista_sql(SUBETAPAS_FUERA)} THEN 'etapa judicial cerrada (concursal, desistimiento…)'{extra}
+       WHEN b.tel1 IS NULL THEN 'sin teléfono'
+  END AS motivo
+FROM base b
+LEFT JOIN i ON i.Contacto__c = b.Contacto__c
+LEFT JOIN pys ON pys.Contacto__c = b.Contacto__c
+LEFT JOIN hoy ON hoy.cli = b.Contacto__c"""
+
+
+def _nombre_reimpacto(tipo: str, hasta: date) -> str:
+    meses = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"]
+    return f"{REIMPACTOS[tipo]['nombre']} - {hasta.day} {meses[hasta.month - 1]}"
+
+
+def sql_reimpacto(client, tipo: str, alcance: "tm.Alcance", desde: date, hasta: date, hoy: date,
+                  buscar: str = "") -> str:
+    """Consulta con los valores escritos: todos los clientes del reimpacto con su motivo (NULL = queda).
+    Acuerdo sin pago usa la lectura de agentes (la guardada si ya se leyó)."""
+    if tipo not in REIMPACTOS:
+        raise ValueError(f"Reimpacto no válido: {tipo}")
+    regla = REIMPACTOS[tipo]
+    params = [bigquery.ScalarQueryParameter("desde", "DATE", desde),
+              bigquery.ScalarQueryParameter("hasta", "DATE", hasta),
+              bigquery.ScalarQueryParameter("hoy", "DATE", hoy),
+              bigquery.ScalarQueryParameter("inicio_mes", "STRING", hoy.replace(day=1).isoformat())]
+    if tipo == "acuerdo_sin_pago":
+        filas = acuerdos_sin_pago(obtener_agentes(client, alcance, desde, hasta, hoy))
+        if not filas:
+            raise ValueError("No hay contactos con acuerdo y sin pago en estas campañas y este periodo.")
+        base = _MARCA_BASE
+    elif tipo == "efectiva_sin_asesor":
+        if not alcance.campanas:
+            raise ValueError("No hay campañas en la lista.")
+        base = _base_efectiva()
+        params += [bigquery.ArrayQueryParameter("campanas", "STRING", list(alcance.campanas)),
+                   bigquery.ArrayQueryParameter("tipos_ivr", "STRING", dm.TIPOS_IVR),
+                   bigquery.ScalarQueryParameter("efectiva", "STRING", EFECTIVA),
+                   bigquery.ScalarQueryParameter("transferido", "STRING", dm.RESULTADO_TRANSFERIDO)]
+    else:
+        base = _base_clic()
+        params.append(bigquery.ScalarQueryParameter("buscar", "STRING", (buscar or "").strip().upper()[:80]))
+    cabeza = (f"-- Omnic › Seguimiento › Reimpacto «{regla['titulo']}» ({tm._periodo(desde, hasta)}).\n"
+              f"-- {regla['explica']}\n"
+              "-- motivo NULL = el cliente queda; si no, por qué sale (filtros de siempre sobre el intradía).\n")
+    sql = cabeza + tm.con_literales("WITH" + base + _sql_filtros(regla), params)
+    if tipo == "acuerdo_sin_pago":
+        sql = sql.replace(_MARCA_BASE, _base_acuerdos(filas), 1)
+    return sql
+
+
+def sql_reimpacto_enviar(sql_motivos: str) -> str:
+    """La consulta para Marcador › Enviar: solo los que quedan, con Contacto__c, tel1 y tel2."""
+    return ("-- Para Enviar: solo los que quedan (motivo NULL), el de más saldo primero.\n"
+            "SELECT Contacto__c, tel1, tel2 FROM (\n" + sql_motivos + "\n)\nWHERE motivo IS NULL\nORDER BY saldo_capital DESC")
+
+
+def obtener_reimpacto(client, tipo: str, alcance: "tm.Alcance", desde: date, hasta: date, hoy: date,
+                      buscar: str = "", refrescar: bool = False) -> dict:
+    """Cuántos clientes quedan en el reimpacto y por qué salieron los demás (corre la consulta)."""
+    leido = _filas_reimpacto(client, tipo, alcance, desde, hasta, hoy, buscar, refrescar)
+    conteo = {}
+    for f in leido["filas"]:
+        conteo[f["motivo"]] = conteo.get(f["motivo"], 0) + 1
+    motivos = sorted(({"motivo": m, "n": n} for m, n in conteo.items() if m), key=lambda m: -m["n"])
+    regla = REIMPACTOS[tipo]
+    return {"tipo": tipo, "titulo": regla["titulo"], "explica": regla["explica"],
+            "nombre": _nombre_reimpacto(tipo, hasta), "quedan": conteo.get(None, 0),
+            "base": len(leido["filas"]), "motivos": motivos, "leido": leido["leido"]}
+
+
+def _filas_reimpacto(client, tipo: str, alcance: "tm.Alcance", desde: date, hasta: date, hoy: date,
+                     buscar: str = "", refrescar: bool = False) -> dict:
+    """Todos los clientes del reimpacto con su motivo, guardados: el conteo y el Excel usan la misma
+    lectura (jtortiz 09/12/2026: el Excel no vuelve a leer BigQuery si ya se contó)."""
+    sql = sql_reimpacto(client, tipo, alcance, desde, hasta, hoy, buscar)
+
+    def calcular():
+        filas = _leer(client, sql, [])
+        for f in filas:
+            f["saldo_capital"] = float(f["saldo_capital"]) if f.get("saldo_capital") is not None else None
+        return {"filas": filas, "leido": _ahora()}
+
+    return ct._guardado(("seguimiento_reimpacto_filas", tipo, sql), _ttl(hasta, hoy), calcular, refrescar=refrescar)
+
+
+def excel_reimpacto(tipo: str, filas: list, periodo: str, leido: str = "") -> bytes:
+    """Clientes del reimpacto → .xlsx (bytes) (jtortiz 09/12/2026: «el excel de esas personas con la
+    operación a la que pertenecen»): Listos (los que van a la campaña), Por operación, Salieron (con su
+    motivo) y Notas. Sin consultas (los Excel nunca llevan SQL). Puro salvo openpyxl."""
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    regla = REIMPACTOS[tipo]
+    wb = Workbook()
+    cab, negrita, dinero = PatternFill("solid", fgColor="D9E5F7"), Font(bold=True), '"$"#,##0'
+    sin_op = "(no está en el intradía)"
+
+    def ordenar(lista):
+        return sorted(lista, key=lambda f: (-(f.get("saldo_capital") or 0), f.get("Contacto__c") or ""))
+
+    def hoja(titulo, encabezados, filas_hoja, anchos, col_dinero=None):
+        ws = wb.create_sheet(titulo)
+        ws.append(encabezados)
+        for c in ws[1]:
+            c.font, c.fill = negrita, cab
+        for f in filas_hoja:
+            ws.append(f)
+        if col_dinero:
+            for (c,) in ws.iter_rows(min_row=2, min_col=col_dinero, max_col=col_dinero):
+                c.number_format = dinero
+        for i, a in enumerate(anchos):
+            ws.column_dimensions[chr(65 + i)].width = a
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+        return ws
+
+    def cliente(f):
+        return [f.get("Contacto__c"), f.get("nombre"), f.get("operador") or sin_op,
+                f.get("tel1"), f.get("tel2"), f.get("saldo_capital")]
+
+    listos = ordenar([f for f in filas if not f.get("motivo")])
+    salieron = ordenar([f for f in filas if f.get("motivo")])
+    columnas = ["Contacto__c", "Nombre", "Operación", "Teléfono 1", "Teléfono 2", "Saldo capital"]
+    anchos = [22, 34, 34, 14, 14, 16]
+    hoja("Listos", columnas, [cliente(f) for f in listos], anchos, col_dinero=6)
+
+    ops = {}
+    for f in filas:
+        o = ops.setdefault(f.get("operador") or sin_op, [0, 0, 0.0])
+        if f.get("motivo"):
+            o[1] += 1
+        else:
+            o[0] += 1
+            o[2] += f.get("saldo_capital") or 0
+    resumen = [[op, v[0], v[1], v[0] + v[1], v[2]] for op, v in sorted(ops.items(), key=lambda x: (-x[1][0], x[0]))]
+    resumen.append(["Total", len(listos), len(salieron), len(filas), sum(r[4] for r in resumen)])
+    ws = hoja("Por operación", ["Operación", "Listos", "Salieron", "Total", "Saldo de los listos"],
+              resumen, [34, 10, 10, 10, 20], col_dinero=5)
+    for c in ws[ws.max_row]:
+        c.font = negrita
+
+    hoja("Salieron", columnas + ["Por qué salió"], [cliente(f) + [f.get("motivo")] for f in salieron],
+         anchos + [44], col_dinero=6)
+
+    notas = wb.create_sheet("Notas")
+    for fila in (["Reimpacto", regla["titulo"]], ["Periodo", periodo], ["Leído", leido],
+                 ["Qué es", regla["explica"]],
+                 ["Listos", "Los que quedan después de los filtros de siempre: son los que van a la campaña "
+                            "con «Crear campaña en Enviar» (Enviar vuelve a pasar tutelas, lista negra, "
+                            "ya cargados hoy y skill)."],
+                 ["Salieron", "Los que no van, con el motivo."],
+                 ["Operación", "Operado_Por__c del intradía de hoy."]):
+        notas.append(fila)
+    notas.column_dimensions["A"].width, notas.column_dimensions["B"].width = 14, 120
+    for (c,) in notas.iter_rows(min_col=1, max_col=1):
+        c.font = negrita
+
+    wb.remove(wb["Sheet"])
+    salida = io.BytesIO()
+    wb.save(salida)
+    return salida.getvalue()

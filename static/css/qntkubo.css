@@ -2289,6 +2289,9 @@ label {
 }
 
 .sms-stats .row + .row { border-top: 1px dashed var(--border); }
+/* display:flex le ganaba al atributo hidden: «Fuera de la skill» y «Con acuerdo este mes» se veían en 0
+   aunque no aplicaran (jtortiz 07/12/2026). */
+.sms-stats .row[hidden] { display: none; }
 .sms-stats .label { color: var(--text-secondary); }
 .sms-stats .value { font-weight: 700; color: var(--text-primary); }
 .sms-stats .value.success { color: var(--success); }
