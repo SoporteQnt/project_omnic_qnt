@@ -81,6 +81,15 @@ CATALOGO = {
         "orden": [("Fecha_ultimo_contacto", False)],
         "decidido": "01/12/2026",
     },
+    "localizados_castigo": {
+        "archivo": "localizados.sql", "titulo": "Localizados_menor_castigo",
+        "palabras": ("localizados menor castigo", "localizados castigo", "castigo mas bajo", "castigo más bajo",
+                     "localizados_castigo"),
+        "definicion": "igual que localizados, ordenados por menos meses de castigo (TiempoCastigo__c del intradía) primero; "
+                      "con --limite N quedan los N de castigo más reciente",
+        "orden": [("Meses_castigo", True)],
+        "decidido": "02/12/2026",
+    },
     "tiempo_hablado": {
         "archivo": "tiempo_hablado.sql", "titulo": "Tiempo_hablado",
         "palabras": ("tiempo hablado", "tiempo_hablado", "hablado", "base de tiempo hablado"),
@@ -100,6 +109,16 @@ CATALOGO = {
                       "pagaron desde @desde (@desde = hoy − 90 días)",
         "orden": [("Fecha_ultimo_contacto", False)],
         "decidido": "02/12/2026",
+    },
+    "nuevos_localizados_sin_contacto_mes": {
+        "archivo": "nuevos_localizados_sin_contacto_mes.sql", "titulo": "Nuevos_loc_sin_contacto_mes",
+        "palabras": ("nuevos localizados sin contacto", "nuevos localizados sin contacto en el mes",
+                     "nuevos localizados sin contacto este mes", "nuevos_localizados_sin_contacto_mes"),
+        "definicion": "nuevo localizado (Fecha_Primer_contacto >= @desde) con último contacto efectivo antes del 1.º del mes "
+                      "en curso (sin contacto este mes); salen los que firmaron acuerdo o pagaron desde @desde "
+                      "(@desde = hoy − 90 días)",
+        "orden": [("Fecha_ultimo_contacto", False)],
+        "decidido": "09/12/2026",
     },
     "mant_especial_localizados": {
         "archivo": "mant_especial_localizados.sql", "titulo": "Mant_especial_localizados",
