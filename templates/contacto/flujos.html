@@ -29,12 +29,33 @@
 .ct .fl-kpi b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .ct .fl-kpi small { color: var(--ink-3); margin-left: 4px; }
 /* Diagrama: tarjetas en columnas y flechas en un SVG encima (se dibujan con la posición real). */
-.ct .fl-lienzo { position: relative; overflow-x: auto; padding: 8px 2px 14px; }
+/* Lienzo del orquestador (bcrodriguez 10/12/2026, diseño «Orquestador de flujos»): cuadrícula de puntos,
+   tarjetas por tipo de nodo (base, predictivo, IVR, SMS) y flechas punteadas con el embudo. */
+.ct .fl-lienzo { position: relative; overflow-x: auto; padding: 18px 14px 22px; border-radius: var(--r-lg);
+  border: 1px solid var(--border); background-color: var(--surface-2);
+  background-image: radial-gradient(color-mix(in srgb, var(--text-3) 35%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px; }
 .ct .fl-cols { display: flex; align-items: flex-start; gap: 72px; position: relative; z-index: 1; width: max-content; }
 .ct .fl-svg { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; overflow: visible; }
-.ct .fl-paso { width: 270px; border: 1px solid var(--line, var(--surface-2)); border-radius: 12px; background: var(--surface, #fff);
-  box-shadow: 0 1px 2px rgba(0,0,0,.05); overflow: hidden; }
-.ct .fl-paso .band { height: 5px; background: var(--c, var(--s1)); }
+.ct .fl-paso { width: 280px; border: 1px solid color-mix(in srgb, var(--c, var(--s1)) 30%, var(--border)); border-radius: 14px;
+  background: var(--surface); box-shadow: var(--shadow-sm); overflow: hidden; transition: box-shadow var(--dur-fast) var(--ease-out); }
+.ct .fl-paso:hover { box-shadow: var(--shadow-md); }
+.ct .fl-paso .band { height: 4px; background: var(--c, var(--s1)); }
+.ct .fl-tipo { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--c, var(--s1)); }
+.ct .fl-tipo i { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--c, var(--s1)) 14%, transparent); font-size: 10px; }
+/* SMS: burbuja del celular con el mensaje (las variables resaltadas) */
+.ct .fl-sms { background: color-mix(in srgb, var(--ch-sms) 6%, var(--surface)); border: 1px solid color-mix(in srgb, var(--ch-sms) 25%, transparent);
+  border-radius: 12px; padding: 8px; display: grid; gap: 5px; }
+.ct .fl-sms .burbuja { background: var(--surface); border-radius: 12px 12px 12px 3px; padding: 7px 9px; font-size: 12px; line-height: 1.4;
+  box-shadow: var(--shadow-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ct .fl-sms .burbuja .var { color: var(--ch-sms); font-weight: 600; }
+.ct .fl-sms .pie { font-size: 10.5px; color: var(--text-3); display: flex; justify-content: space-between; gap: 6px; }
+.ct .fl-sms.vacio .burbuja { color: var(--warning-fg); font-style: italic; }
+.ct .sms-f { border: 1px dashed var(--ch-sms); border-radius: 10px; padding: 8px 10px; display: grid; gap: 8px;
+  background: color-mix(in srgb, var(--ch-sms) 5%, transparent); }
+.ct .sms-f .t { font-weight: 600; font-size: 13px; color: var(--ch-sms); }
 .ct .fl-paso .cab { padding: 10px 12px 8px; display: flex; gap: 9px; align-items: flex-start; }
 .ct .fl-paso .num { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--c, var(--s1)); color: #fff; font-weight: 700;
   font-size: 13px; display: flex; align-items: center; justify-content: center; }
@@ -175,9 +196,65 @@
 .ct .fl-falta button { border: 0; background: none; color: var(--primary, var(--s1)); padding: 0; font-weight: 600; cursor: pointer; }
 @media (max-width: 768px) {
   .ct .fl-cols { gap: 56px; }
+  .ct .fl-lienzo { padding: 12px 8px 16px; }
   .ct .fl-paso { width: 250px; }
   .ct .rama-f { grid-template-columns: 1fr; }
 }
+
+/* Orquestador (10/12/2026): pestañas, lienzo con módulos circulares e inspector a la derecha. */
+.ct [data-flujo][hidden] { display: none !important; }
+.ct .fl-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.ct .fl-tab { border: 0; background: transparent; padding: 8px 14px; border-radius: 8px; font-weight: 600; color: var(--text-3); }
+.ct .fl-tab[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.ct .orq { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; margin-top: 10px; }
+@media (max-width: 1100px) { .ct .orq { grid-template-columns: minmax(0, 1fr); } }
+.ct .orq .canvas { overflow: auto; border: 1px solid var(--border); border-radius: 14px; max-height: 720px;
+  background: var(--surface-2) radial-gradient(color-mix(in srgb, var(--text-3) 40%, transparent) 1.2px, transparent 1.3px) 0 0 / 20px 20px; }
+.ct .orq .stage { position: relative; margin: 8px; }
+.ct .orq .stage > svg { position: absolute; inset: 0; }
+.ct .orq .edge { fill: none; stroke-width: 3; stroke-dasharray: 2 7; stroke-linecap: round; }
+.ct .orq .mod { border-radius: 50%; display: grid; place-items: center; color: var(--surface); flex: none; position: relative;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--c) 70%, var(--surface)), var(--c));
+  box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--surface) 18%, transparent), 0 8px 18px -6px color-mix(in srgb, var(--text) 35%, transparent); transition: transform .15s; }
+.ct .orq .node { position: absolute; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px;
+  border: 0; background: none; padding: 0; width: 180px; text-align: center; cursor: pointer; }
+.ct .orq .node:hover .mod { transform: scale(1.05); }
+.ct .orq .node[aria-pressed="true"] .mod { box-shadow: 0 0 0 5px var(--surface), 0 0 0 8px var(--c); }
+.ct .orq .bub { position: absolute; top: -8px; right: 30px; background: var(--surface); border: 2px solid var(--c); border-radius: 99px;
+  padding: 1px 8px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ct .orq .nt { font-weight: 700; font-size: 13px; line-height: 1.25; color: var(--text); }
+.ct .orq .ns { font-size: 11.5px; color: var(--text-3); line-height: 1.3; }
+.ct .orq .sec { font-size: 11px; font-weight: 600; color: var(--text-3); }
+.ct .orq .dbc { position: absolute; transform: translate(-50%, -50%); width: 260px; background: var(--surface); cursor: pointer;
+  border: 1.5px solid var(--primary-100); border-top: 4px solid var(--primary-500); border-radius: 14px; padding: 12px; display: grid; gap: 8px;
+  box-shadow: var(--shadow-md); text-align: left; }
+.ct .orq .dbc.pc { width: 250px; border-color: color-mix(in srgb, var(--c) 30%, var(--border)); border-top-color: var(--c); }
+.ct .orq .dbc[aria-pressed="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--primary-500)) 35%, transparent), var(--shadow-md); }
+.ct .orq .dbh { display: flex; gap: 10px; align-items: center; }
+.ct .orq .dbi svg { width: 34px; height: 40px; }
+.ct .orq .dbs { margin: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px;
+  font: 10.5px/1.5 var(--font-mono, monospace); white-space: pre-wrap; max-height: 84px; overflow: hidden; }
+.ct .orq .reglas { display: flex; flex-wrap: wrap; gap: 4px; }
+.ct .orq .reglas span { font-size: 10.5px; background: var(--primary-50); color: var(--primary-700); padding: 2px 8px; border-radius: 99px; font-weight: 500; }
+.ct .orq .mini3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.ct .orq .mini3 > div { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 7px; }
+.ct .orq .mini3 small { display: block; font-size: 10px; color: var(--text-3); }
+.ct .orq .mini3 b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.ct .orq .mini3 i { font-style: normal; font-size: 10.5px; color: var(--text-3); margin-left: 3px; }
+.ct .orq .lbl { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 6px; background: var(--surface);
+  border: 1.5px solid var(--t); color: var(--t); border-radius: 10px; padding: 4px 10px 4px 8px; font-size: 11.5px; font-weight: 600;
+  max-width: 220px; z-index: 2; box-shadow: var(--shadow-sm); }
+.ct .orq .lbl > span { display: flex; flex-direction: column; }
+.ct .orq .lbl b, .ct .orq .lbl small { font-weight: 500; font-size: 10.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ct .orq .lbl.fin { background: var(--success-bg); }
+.ct .orq .lbl .ok { width: 22px; height: 22px; border-radius: 50%; background: var(--t); color: var(--surface); display: grid; place-items: center; flex: none; font-size: 11px; }
+.ct .orq .endm { display: none; }
+.ct .orq .insp { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; position: sticky; top: 12px;
+  display: grid; gap: 10px; max-height: 760px; overflow: auto; }
+.ct .orq .insp .kick { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.ct .orq .insp .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary-500); }
+.ct .orq .insp .fl-paso { width: auto; box-shadow: none; }
+@media (max-width: 1100px) { .ct .orq .insp { position: static; max-height: none; } }
 </style>
 {% endblock %}
 
@@ -232,11 +309,16 @@ function filtrosConsulta(sql) {
   return f.concat(['Filtro de cartera al cargar']);
 }
 const $ = id => document.getElementById(id);
-let flujos = [], hoy = '';
+let flujos = [], hoy = '', pestana = null;
 const medidas = {};   // id del flujo → {pasos: [...], total} | {error}
 // Color de cada canal (paleta Omnic) y de cada paso destino de una flecha.
-const COLOR_CANAL = { 'Predictivo': 'var(--s7)', 'IVR audio': 'var(--s3)', 'IVR mudo': 'var(--s3)', 'Doble vía': 'var(--s1)',
-                      'Triple vía': 'var(--s1)', 'SMS': 'var(--s2)', 'Email': 'var(--s4)', 'Otro': 'var(--ink-3)' };
+const COLOR_CANAL = { 'Predictivo': 'var(--ch-voice)', 'IVR audio': 'var(--s3)', 'IVR mudo': 'var(--s3)', 'Doble vía': 'var(--s1)',
+                      'Triple vía': 'var(--s1)', 'SMS': 'var(--ch-sms)', 'Email': 'var(--ch-email)', 'Otro': 'var(--ink-3)' };
+const ICONO_CANAL = { 'Predictivo': 'fa-headset', 'IVR audio': 'fa-volume-high', 'IVR mudo': 'fa-phone-volume', 'Doble vía': 'fa-arrows-left-right',
+                      'Triple vía': 'fa-arrows-left-right', 'SMS': 'fa-comment-sms', 'Email': 'fa-envelope', 'Otro': 'fa-circle-nodes' };
+const PROVEEDORES_SMS = {{ proveedores_sms | list | tojson }};
+// Mensaje del SMS con las variables (llaves dobles) resaltadas (se escapa antes de resaltar).
+const smsHtml = t => esc(t || '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, '<span class="var">&#123;&#123;$1&#125;&#125;</span>');
 const colorPaso = p => COLOR_CANAL[p?.canal] || 'var(--s1)';
 const textoDefecto = `${DEFECTO.lineas} líneas · ${DEFECTO.reintentos} reintentos · remarcado cada ${DEFECTO.remarcado_min} min · remarca ${DEFECTO.remarcar}`;
 
@@ -260,11 +342,12 @@ const NEGOCIO = ['contactos', 'recontactos', 'nuevos', 'acuerdos', 'valor_acuerd
 const vacio = campos => Object.fromEntries(campos.map(c => [c, 0]));
 const sumar = (a, b, campos) => { campos.forEach(c => { a[c] += Number(b?.[c] || 0); }); return a; };
 
-// Mide un paso: cada ID con su detalle del tablero (campana=ID) y el texto con buscar=;
-// el negocio de los IDs sale del resultado sin filtro del flujo (por_campana) y el del texto, de buscar=.
-async function medirPaso(p, desde, hasta, pTodos) {
+// Mide un paso: campañas compartidas usan sus eventos atribuidos por origen del Puente.
+async function medirPaso(p, desde, hasta, pTodos, pAtribucion) {
   // Paso que Omnic crea: se mide por su código (la campaña lleva ese nombre al activarse).
   if (!p.buscar && !p.campanas.length && p.crear) p = { ...p, buscar: p.codigo || p._nombre_flujo };
+  const atribucion = await pAtribucion || {};
+  const compartidas = new Set(atribucion.campanas_compartidas || []);
   const filtros = [...p.campanas.map(id => ({ campana: id })), ...(p.buscar ? [{ buscar: p.buscar }] : [])];
   const tableros = await Promise.all(filtros.map(f => api('/api/ivr/dashboard', { desde, hasta, ...f })));
   const m = vacio(CIFRAS), res = {}, vistas = new Set();
@@ -280,12 +363,27 @@ async function medirPaso(p, desde, hasta, pTodos) {
   }));
   const neg = vacio(NEGOCIO);
   const resultadosTodos = p.campanas.length ? await pTodos : null;
-  p.campanas.forEach(id => sumar(neg, resultadosTodos?.por_campana?.[id], NEGOCIO));
+  const sinAtribuir = vacio(NEGOCIO);
+  p.campanas.forEach(id => {
+    const compartida = compartidas.has(id);
+    sumar(neg, compartida ? atribucion.por_campana?.[id] : resultadosTodos?.por_campana?.[id], NEGOCIO);
+    if (compartida && p._indice_paso === 0 && atribucion.mostrar_sin_atribuir)
+      sumar(sinAtribuir, atribucion.sin_atribuir?.[id], NEGOCIO);
+  });
   if (p.buscar) {
     const rb = await api('/api/ivr/resultados', { desde, hasta, buscar: p.buscar });
-    Object.entries(rb.por_campana || {}).forEach(([id, c]) => { if (!p.campanas.includes(id)) sumar(neg, c, NEGOCIO); });
+    Object.entries(rb.por_campana || {}).forEach(([id, c]) => {
+      if (p.campanas.includes(id)) return;
+      if (compartidas.has(id)) {
+        sumar(neg, atribucion.por_campana?.[id], NEGOCIO);
+        if (p._indice_paso === 0 && atribucion.mostrar_sin_atribuir)
+          sumar(sinAtribuir, atribucion.sin_atribuir?.[id], NEGOCIO);
+      } else sumar(neg, c, NEGOCIO);
+    });
   }
-  return { cifras: m, negocio: neg, campanas_vistas: [...vistas],
+  return { cifras: m, negocio: neg, sin_atribuir: sinAtribuir,
+           mostrar_sin_atribuir: p._indice_paso === 0 && atribucion.mostrar_sin_atribuir,
+           campanas_vistas: [...vistas],
            resultados: Object.values(res).sort((a, b) => b.registros - a.registros) };
 }
 
@@ -296,13 +394,17 @@ async function medir(f) {
   medidas[f.id] = { cargando: true, ronda, estado: 'Leyendo el marcador…' }; pintarFlujo(f);
   const t0 = Date.now();
   try {
-    // Todo en paralelo: el resultado de negocio sin filtro (los IDs salen de por_campana) y cada paso.
+    // Los resultados por campaña y la atribución compartida se leen en paralelo con cada paso.
     const conIds = f.pasos.some(p => p.campanas.length);
     let listos = 0;
     const pTodos = conIds ? api('/api/ivr/resultados', { desde: f.medir_desde, hasta: f.medir_hasta }) : Promise.resolve(null);
+    const pAtribucion = conIds ? api(`/api/flujos/${f.id}/atribucion`) : Promise.resolve({});
     pTodos.catch(() => {});   // el error se maneja donde se espera (medirPaso)
+    pAtribucion.catch(() => {});
     const pasos = await Promise.all(f.pasos.map(async p => {
-      const x = await medirPaso({ ...p, _nombre_flujo: `FLUJO ${f.id} P${f.pasos.indexOf(p) + 1} ` }, f.medir_desde, f.medir_hasta, pTodos);
+      const indice = f.pasos.indexOf(p);
+      const x = await medirPaso({ ...p, _indice_paso: indice,
+        _nombre_flujo: `FLUJO ${f.id} P${indice + 1} ` }, f.medir_desde, f.medir_hasta, pTodos, pAtribucion);
       avance(`Pasos listos: ${++listos} de ${f.pasos.length}…`);
       return x;
     }));
@@ -407,7 +509,10 @@ document.addEventListener('click', e => {
 
 function pasoHtml(f, p, i, m) {
   const nOps = (p.por_operacion || []).length;
-  const camp = nOps ? `<b>${nOps} campañas</b>, una por operación${p.campanas.length ? ` (destinos ${esc(p.campanas.join(', '))})` : ''}`
+  const esSms = p.canal === 'SMS';
+  const camp = esSms ? `<b>Programación SMS</b> por ${esc(p.proveedor || 'cocom')}`
+    : p.destino_operacion ? '<b>Predictivo de su operación</b> (⚙️ Ajustes)'
+    : nOps ? `<b>${nOps} campañas</b>, una por operación${p.campanas.length ? ` (destinos ${esc(p.campanas.join(', '))})` : ''}`
     : p.crear ? '<b>Omnic la crea</b> al activar'
     : [p.campanas.length ? 'IDs ' + esc(p.campanas.join(', ')) : '', p.buscar ? `nombre con «${esc(p.buscar)}»` : ''].filter(Boolean).join(' · ');
   const x = m && m.pasos ? m.pasos[i] : null;
@@ -465,13 +570,18 @@ function pasoHtml(f, p, i, m) {
     : `<div class="fl-neg">
       <div><span>Contactos</span><b>${nf(n.contactos)}</b></div><div><span>Acuerdos</span><b>${nf(n.acuerdos)}</b></div>
       <div><span>Valor acuerdos</span><b>${moneyM(n.valor_acuerdos)}</b></div><div><span>Recaudo</span><b>${moneyM(n.recaudo)}</b></div></div>`;
+  const sin = x?.sin_atribuir;
+  const avisoSin = x?.mostrar_sin_atribuir && sin && (sin.contactos || sin.acuerdos || sin.valor_acuerdos || sin.recaudo)
+    ? `<div class="fl-aviso">En las campañas compartidas quedan sin atribuir ${nf(sin.contactos)} contactos, ${nf(sin.acuerdos)} acuerdos (${moneyM(sin.valor_acuerdos)}) y ${moneyM(sin.recaudo)} de recaudo. No se suman a ningún flujo.</div>` : '';
+  const sms = esSms ? `<div class="fl-sms ${p.mensaje ? '' : 'vacio'}"><div class="burbuja">${p.mensaje ? smsHtml(p.mensaje) : 'Sin mensaje: al activar no se envía.'}</div>
+      <div class="pie"><span><i class="fas fa-mobile-screen"></i> ${p.mensaje ? p.mensaje.length + ' caracteres' : ''}</span><span>${esc(p.hora || '')}</span></div></div>` : '';
   return `<div class="fl-paso" data-paso="${i}" style="--c:${colorPaso(p)}"><div class="band"></div>
-    <div class="cab"><span class="num">${i + 1}</span><div><div class="nom">${esc(p.nombre)}</div>
+    <div class="cab"><span class="num">${i + 1}</span><div><span class="fl-tipo"><i class="fas ${ICONO_CANAL[p.canal] || 'fa-circle-nodes'}"></i>${esc(p.canal)}</span><div class="nom">${esc(p.nombre)}</div>
       <div class="sub"><b>${esc(p.canal)}</b> · ${camp}</div>
       ${p.codigo ? `<div class="fl-cod">${esc(p.codigo)}</div>` : ''}${p.hora ? `<span class="fl-hora"><i class="far fa-clock"></i> ${esc(p.hora)}</span>` : ''}${p.telefono > 1 ? `<span class="fl-tel"><i class="fas fa-phone"></i> Teléfono ${p.telefono}</span>` : ''}</div></div>
-    <div class="cuerpo">${i === 0 && (p.consulta || p.fuente) ? '' : fuenteHtml(p)}${cuerpo}
+    <div class="cuerpo">${i === 0 && (p.consulta || p.fuente) ? '' : fuenteHtml(p)}${sms}${esSms ? '' : cuerpo}
       ${ramas || queda ? `<div class="fl-ramas"><h4>Resultados → a dónde van</h4>${ramas}${queda}</div>` : ''}
-      ${neg}${porOperacionHtml(f, p, i, m)}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
+      ${neg}${avisoSin}${porOperacionHtml(f, p, i, m)}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
 }
 
 // «Activar»: primero muestra qué va a crear (plan de hoy) y solo con «Sí, activar» lo hace en EstaQ.
@@ -543,9 +653,122 @@ function flechas(caja) {
       ? `M${x1},${y1} C${x1 + 40},${y1} ${x1 + 40},${4} ${x1 + 70},${4} L${x2 - 70},${4} C${x2 - 30},${4} ${x2 - 40},${y2} ${x2},${y2}`
       : `M${x1},${y1} C${x1 + 45},${y1} ${x2 - 45},${y2} ${x2},${y2}`;
     const color = getComputedStyle(fila).getPropertyValue('--rc').trim() || '#888';
-    html += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" marker-end="url(#fl-pt)" opacity=".85"/>`;
+    html += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#fl-pt)" opacity=".9"/>`;
   });
   svg.innerHTML = html;
+}
+
+
+// ---------- Lienzo estilo orquestador (bcrodriguez 10/12/2026) ----------
+// Origen BigQuery a la izquierda, un módulo circular por paso (Predictivo como tarjeta), «Listo»/«Fin»
+// en verde, flechas punteadas con la etiqueta de la rama y su conteo. Al hacer clic en un nodo, su
+// detalle completo (ramas, por operación, SMS…) sale en el panel de la derecha.
+const seleccion = {};   // id del flujo → 'f0' | índice del paso
+const GLIFO = { 'Predictivo': 'fa-headset', 'IVR audio': 'fa-volume-high', 'IVR mudo': 'fa-phone-volume', 'Doble vía': 'fa-arrows-left-right',
+                'Triple vía': 'fa-arrows-left-right', 'SMS': 'fa-comment-sms', 'Email': 'fa-envelope', 'Otro': 'fa-circle-nodes' };
+const TONO_CAJA = { contesto: 'var(--good)', no_contesto: 'var(--warning)', maquina: 'var(--ch-voice)', malo: 'var(--critical)', sigue: 'var(--ink-3)' };
+const tonoRama = r => { const k = r.resultados.map(z => CAJA_DE[z]).find(Boolean); return TONO_CAJA[k] || 'var(--primary-500)'; };
+const modulo = (canal, tam) => `<div class="mod" style="width:${tam}px;height:${tam}px;--c:${COLOR_CANAL[canal] || 'var(--s1)'}"><i class="fas ${GLIFO[canal] || 'fa-circle-nodes'}" style="font-size:${Math.round(tam * .42)}px"></i></div>`;
+
+const PASO_X = 470;   // distancia entre columnas: deja sitio a la etiqueta de la flecha
+function disenoFlujo(f) {
+  const nodos = [], aristas = [];
+  const conFuente = !!(f.pasos[0] && (f.pasos[0].consulta || f.pasos[0].fuente));
+  const nivel = f.pasos.map(() => 0);
+  nivel[0] = 1;
+  for (let vuelta = 0; vuelta < f.pasos.length; vuelta++)
+    f.pasos.forEach((p, i) => (p.ramas || []).forEach(r => {
+      if (r.destino !== 'parar' && r.destino - 1 > i) nivel[r.destino - 1] = Math.max(nivel[r.destino - 1], nivel[i] + 1);
+    }));
+  f.pasos.forEach((p, i) => { if (!nivel[i]) nivel[i] = i + 1; });
+  if (conFuente) nodos.push({ id: 'f0', tipo: 'db', nivel: 0 });
+  f.pasos.forEach((p, i) => nodos.push({ id: i, tipo: p.canal === 'Predictivo' ? 'pred' : 'mod', nivel: nivel[i], p }));
+  if (conFuente) aristas.push({ de: 'f0', a: 0, txt: 'Carga ' + ((f.pasos[0].hora || '').match(/\d{1,2}:\d{2}/)?.[0] || ''), tono: 'var(--primary-500)' });
+  f.pasos.forEach((p, i) => (p.ramas || []).forEach((r, k) => {
+    if (r.destino === 'parar') {
+      const id = `fin-${i}-${k}`;
+      nodos.push({ id, tipo: 'fin', nivel: nivel[i] + 1, listo: esListo(r) });
+      aristas.push({ de: i, a: id, r, tono: esListo(r) ? 'var(--good)' : 'var(--ink-3)' });
+    } else aristas.push({ de: i, a: r.destino - 1, r, tono: tonoRama(r) });
+  }));
+  // Posición: una columna por nivel, filas repartidas en la altura.
+  const porNivel = {};
+  nodos.forEach(n => (porNivel[n.nivel] = porNivel[n.nivel] || []).push(n));
+  const filasMax = Math.max(...Object.values(porNivel).map(l => l.length));
+  const alto = Math.max(380, filasMax * 300);
+  const niveles = Math.max(...nodos.map(n => n.nivel));
+  const primero = conFuente ? 0 : 1;   // sin consulta, el paso 1 arranca a la izquierda
+  nodos.forEach(n => {
+    const l = porNivel[n.nivel], k = l.indexOf(n);
+    n.x = 150 + (n.nivel - primero) * PASO_X;
+    n.y = Math.round(alto * (k + 1) / (l.length + 1));
+  });
+  return { nodos, aristas, ancho: 150 + (niveles - primero) * PASO_X + 240, alto };
+}
+const radio = n => n.tipo === 'db' ? 132 : n.tipo === 'pred' ? 127 : n.tipo === 'fin' ? 26 : 50;
+
+function lienzoHtml(f, m) {
+  const { nodos, aristas, ancho, alto } = disenoFlujo(f);
+  const por = Object.fromEntries(nodos.map(n => [n.id, n]));
+  const sel = seleccion[f.id] ?? (por.f0 ? 'f0' : 0);
+  const medido = m && m.pasos;
+  let svg = '', etiquetas = '';
+  const puestas = [];   // etiquetas ya ubicadas: una nueva que choque baja 42 px
+  aristas.forEach(e => {
+    const a = por[e.de], b = por[e.a];
+    if (!a || !b) return;
+    const x1 = a.x + radio(a) + 4, x2 = b.x - radio(b) - 10;
+    const atras = x2 < x1;   // rama hacia un paso anterior o de la misma columna: rodea por abajo
+    const d = atras
+      ? `M${x1},${a.y} C${x1 + 80},${a.y} ${x1 + 80},${alto - 14} ${(x1 + x2) / 2},${alto - 14} S${x2 - 80},${b.y} ${x2},${b.y}`
+      : `M${x1},${a.y} C${x1 + Math.max(50, (x2 - x1) / 2)},${a.y} ${x2 - Math.max(50, (x2 - x1) / 2)},${b.y} ${x2},${b.y}`;
+    svg += `<path class="edge" d="${d}" stroke="${e.tono}"/>` + (b.tipo === 'fin' ? '' : `<circle cx="${x2}" cy="${b.y}" r="4" fill="${e.tono}"/>`);
+    if (!e.r) return;
+    const x = medido ? m.pasos[e.de] : null;
+    const cuenta = {}; (x?.resultados || []).forEach(z => { cuenta[z.resultado] = z.registros; });
+    const n = e.r.resultados.reduce((s, z) => s + (cuenta[z] || 0), 0);
+    // Etiqueta sobre la curva, cerca del origen: una rama que salta pasos no queda encima del paso del medio.
+    const t = Math.min(.5, (PASO_X / 2) / Math.max(1, x2 - x1)), u = 1 - t;
+    const bez = (p0, p1, p2, p3) => u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+    const dx = Math.max(50, (x2 - x1) / 2);
+    const lx = b.tipo === 'fin' ? b.x : atras ? (x1 + x2) / 2 : bez(x1, x1 + dx, x2 - dx, x2);
+    let ly = b.tipo === 'fin' ? b.y : atras ? alto - 14 : bez(a.y, a.y, b.y, b.y);
+    while (puestas.some(([px, py]) => Math.abs(px - lx) < 210 && Math.abs(py - ly) < 40)) ly += 42;
+    puestas.push([lx, ly]);
+    etiquetas += `<div class="lbl ${b.tipo === 'fin' ? 'fin' : ''}" style="left:${lx}px;top:${ly}px;--t:${e.tono}">
+      ${b.tipo === 'fin' ? `<span class="ok"><i class="fas ${b.listo ? 'fa-check' : 'fa-xmark'}"></i></span>` : '<i class="fas fa-filter"></i>'}
+      <span><span class="tx">${esc(textoRama(e.r.resultados).join(' · '))}</span>${b.tipo === 'fin' ? `<small>${b.listo ? 'Listo · sale del flujo' : 'Dejar de marcar'}</small>` : ''}
+      ${x ? `<b>${nf(n)} · ${pctTxt(n, x.cifras.marcados) || '0%'}</b>` : ''}</span></div>`;
+  });
+  const html = nodos.filter(n => n.tipo !== 'fin').map(n => {
+    const pres = String(sel) === String(n.id);
+    if (n.tipo === 'db') {
+      const p = f.pasos[0], hora = (p.hora || '').match(/\d{1,2}:\d{2}/)?.[0] || '';
+      return `<div class="dbc" data-nodo="f0" tabindex="0" aria-pressed="${pres}" style="left:${n.x}px;top:${n.y}px">
+        <div class="dbh"><div class="dbi">${ICONO_BD}</div><div><div class="sec">Origen · BigQuery${hora ? ' · ' + esc(hora) : ''}</div><div class="nt">${esc(p.fuente || 'Consulta de BigQuery')}</div></div></div>
+        ${p.consulta ? `<pre class="dbs">${sqlColor(p.consulta.split('\n').slice(0, 5).join('\n'))}</pre>` : ''}
+        <div class="reglas">${filtrosConsulta(p.consulta).map(x => `<span>${esc(x)}</span>`).join('')}</div></div>`;
+    }
+    const p = n.p, i = n.id, x = medido ? m.pasos[i] : null;
+    const sub = p.canal === 'SMS' ? `SMS · ${esc(p.proveedor || 'cocom')}` : p.destino_operacion ? 'Predictivo de su operación'
+      : (p.por_operacion || []).length ? `${p.por_operacion.length} operaciones` : p.crear ? 'Omnic la crea'
+      : p.campanas.length ? 'ID ' + esc(p.campanas.slice(0, 3).join(', ')) + (p.campanas.length > 3 ? '…' : '') : esc(p.buscar || '');
+    const extra = [p.hora && `<i class="far fa-clock"></i> ${esc(p.hora)}`, p.telefono > 1 && `<i class="fas fa-phone"></i> Tel. ${p.telefono}`].filter(Boolean).join(' · ');
+    if (n.tipo === 'pred') {
+      const c = x?.cifras;
+      return `<div class="dbc pc" data-nodo="${i}" tabindex="0" aria-pressed="${pres}" style="left:${n.x}px;top:${n.y}px;--c:${colorPaso(p)}">
+        <div class="dbh">${modulo(p.canal, 46)}<div><div class="sec">Paso ${i + 1} · Predictivo</div><div class="nt">${esc(p.nombre)}</div><div class="ns">${sub}</div></div></div>
+        ${c ? `<div class="mini3"><div><small>Base</small><b>${nf(c.base)}</b></div><div><small>Marcados</small><b>${nf(c.marcados)}</b><i>${pctTxt(c.marcados, c.base)}</i></div><div><small>Contestó</small><b>${nf(c.contestados)}</b><i>${pctTxt(c.contestados, c.marcados)}</i></div></div>` : ''}
+        ${extra ? `<div class="ns">${extra}</div>` : ''}</div>`;
+    }
+    return `<button type="button" class="node" data-nodo="${i}" aria-pressed="${pres}" style="left:${n.x}px;top:${n.y - 50}px;--c:${colorPaso(p)}">
+      ${modulo(p.canal, 100)}${x ? `<span class="bub">${nf(x.cifras.marcados)}</span>` : ''}
+      <span><span class="nt">${esc(p.nombre)}</span><br><span class="ns">Paso ${i + 1} · ${esc(p.canal)} · ${sub}</span>${extra ? `<br><span class="ns">${extra}</span>` : ''}</span></button>`;
+  }).join('') + nodos.filter(n => n.tipo === 'fin').map(n => `<div class="endm" style="left:${n.x}px;top:${n.y}px"></div>`).join('');
+  const insp = sel === 'f0' ? fuente0Html(f) : f.pasos[sel] ? pasoHtml(f, f.pasos[sel], sel, m) : '';
+  return `<div class="orq"><div class="canvas"><div class="stage" style="width:${ancho}px;height:${alto + 30}px">
+      <svg width="${ancho}" height="${alto + 30}" aria-hidden="true">${svg}</svg>${html}${etiquetas}</div></div>
+    <aside class="insp"><div class="kick"><span class="dot"></span> ELEMENTO SELECCIONADO</div>${insp}</aside></div>`;
 }
 
 function pintarFlujo(f) {
@@ -582,7 +805,7 @@ function pintarFlujoSinCuidar(f) {
     <div data-activar-caja></div>
     ${kpis}
     ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
-    <div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">${fuente0Html(f)}${f.pasos.map((p, i) => pasoHtml(f, p, i, m)).join('')}</div></div>
+    ${lienzoHtml(f, m)}
     ${f.notas ? `<p class="fl-aviso">${esc(f.notas)}</p>` : ''}`;
   caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
   if (ADMIN) {
@@ -599,14 +822,20 @@ function pintarFlujoSinCuidar(f) {
       requestAnimationFrame(() => flechas(caja));
     });
   });
-  requestAnimationFrame(() => flechas(caja));
+  caja.querySelectorAll('[data-nodo]').forEach(b => {
+    const ir = () => { const v = b.dataset.nodo; seleccion[f.id] = v === 'f0' ? 'f0' : Number(v); pintarFlujo(f); };
+    b.addEventListener('click', e => { if (!e.target.closest('a,button:not(.node),summary')) ir(); });
+    b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ir(); } });
+  });
 }
 window.addEventListener('resize', () => document.querySelectorAll('[data-flujo]').forEach(flechas));
 
 async function iniciar() {
   $('app').innerHTML = '<p class="estado">Cargando flujos…</p>';
   try { ({ flujos, hoy } = await api('/api/flujos')); } catch (e) { return error(e); }
-  const lista = flujos.length ? flujos.map(f => `<div class="panel" data-flujo="${f.id}"></div>`).join('')
+  const activo = flujos.some(f => f.id === pestana) ? pestana : flujos[0]?.id;
+  const tabs = flujos.length > 1 ? `<div class="fl-tabs" role="tablist">${flujos.map(f => `<button type="button" class="fl-tab" role="tab" data-tab="${f.id}" aria-selected="${f.id === activo}">${esc(f.nombre)}</button>`).join('')}</div>` : '';
+  const lista = flujos.length ? tabs + flujos.map(f => `<div class="panel" data-flujo="${f.id}" ${f.id === activo ? '' : 'hidden'}></div>`).join('')
     : `<div class="panel"><p class="estado">Todavía no hay flujos.${ADMIN ? ' Crea el primero con «Nuevo desde receta»: escoges el grupo (p. ej. Perdidos), la operación y el segmento, y el flujo sale armado.' : ''}</p></div>`;
   $('app').innerHTML = `<div class="page"><div id="fl-form-caja"></div>${lista}
     <details class="notas"><summary>Cómo se mide</summary><ul>
@@ -616,6 +845,11 @@ async function iniciar() {
       <li>Contactos, acuerdos y recaudo: los de En vivo, atribuidos a la campaña que los generó (acuerdo → la campaña de la gestión que lo creó; pago → la de su último acuerdo o contacto en 30 días).</li>
       <li>Un flujo sin fecha final se mide hasta hoy; nunca más de 92 días hacia atrás.</li>
     </ul></details></div>`;
+  $('app').querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+    pestana = Number(b.dataset.tab);
+    $('app').querySelectorAll('[data-tab]').forEach(t => t.setAttribute('aria-selected', t === b));
+    $('app').querySelectorAll('[data-flujo]').forEach(c => { c.hidden = Number(c.dataset.flujo) !== pestana; });
+  });
   for (const f of flujos) pintarFlujo(f);
   for (const f of flujos) await medir(f);   // uno a la vez para no pedir todo junto a BigQuery
 }
@@ -646,8 +880,11 @@ function ramaForm(r = {}) {
 // Lo que pone la receta y el formulario no muestra (skill, reintentos, remarcado, % de control y las
 // campañas por operación de «Todas»): viaja escondido para que guardar o editar no lo borre.
 const EXTRA_PASO = ['skill', 'reintentos', 'remarcado_min', 'control_pct', 'por_operacion'];
+// Vista del SMS mientras se escribe (formulario)
+function previaSms(t) { const m = t.querySelector('[name="mensaje"]'); const b = t.querySelector('.sms-f .burbuja');
+  if (m && b) { b.innerHTML = m.value ? smsHtml(m.value) : 'Escribe el mensaje…'; t.querySelector('.sms-f .cnt').textContent = m.value.length; } }
 function pasoForm(p = {}) {
-  const modo = p.crear ? 'crear' : 'id';
+  const modo = p.crear ? 'crear' : p.destino_operacion ? 'operacion' : 'id';
   const extra = Object.fromEntries(EXTRA_PASO.filter(k => p[k] != null && p[k] !== '').map(k => [k, p[k]]));
   const nOps = (p.por_operacion || []).length;
   return `<div class="paso-f" data-extra="${esc(JSON.stringify(extra))}">
@@ -658,7 +895,12 @@ function pasoForm(p = {}) {
     <div class="modo">
       <label><input type="radio" name="modo-${Math.random().toString(36).slice(2)}" value="id" ${modo === 'id' ? 'checked' : ''}> Campaña que ya existe</label>
       <label class="crear-op"><input type="radio" value="crear" ${modo === 'crear' ? 'checked' : ''}> Omnic la crea con valores por defecto</label>
+      <label class="oper-op" title="Cada cliente va a la campaña predictivo destino de su operación u operador en ⚙️ Ajustes"><input type="radio" value="operacion" ${modo === 'operacion' ? 'checked' : ''}> Predictivo de su operación (Ajustes)</label>
     </div>
+    <div class="sms-f"><div class="t"><i class="fas fa-comment-sms"></i> Mensaje del SMS</div>
+      <div class="fila"><label>Proveedor<select class="form-control form-control-sm" name="proveedor">${opcionesHtml(PROVEEDORES_SMS, p.proveedor || PROVEEDORES_SMS[0])}</select></label></div>
+      <label>Texto (variables con &#123;&#123;nombre&#125;&#125;; se envía una vez a la hora del paso, a los clientes de la rama o de la consulta)<textarea class="form-control form-control-sm" name="mensaje" rows="3" maxlength="480" placeholder="Hola &#123;&#123;nombre&#125;&#125;, tienes una oferta para ponerte al día…">${esc(p.mensaje || '')}</textarea></label>
+      <div class="fl-sms"><div class="burbuja"></div><div class="pie"><span><i class="fas fa-mobile-screen"></i> <span class="cnt">0</span> caracteres</span><span>Vista previa</span></div></div></div>
     <div class="fila modo-id">
       <label>IDs de campaña en EstaQ<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}" placeholder="181127"></label>
       <label>o un texto de su nombre<input class="form-control form-control-sm" name="buscar" maxlength="60" value="${esc(p.buscar || '')}" placeholder="RBK PERDIDOS MUDO"></label></div>
@@ -717,8 +959,17 @@ function formulario(f = null, titulo = '') {
       const opCrear = t.querySelector('.crear-op'), rCrear = opCrear.querySelector('input');
       opCrear.classList.toggle('off', !puedeCrear); rCrear.disabled = !puedeCrear;
       if (!puedeCrear && rCrear.checked) radios[0].checked = true;
-      const crear = rCrear.checked;
-      t.querySelector('.modo-id').hidden = crear; t.querySelector('.modo-crear').hidden = !crear;
+      const opOper = t.querySelector('.oper-op'), rOper = opOper.querySelector('input');
+      opOper.hidden = canal !== 'Predictivo';
+      if (canal !== 'Predictivo' && rOper.checked) radios[0].checked = true;
+      const esSms = canal === 'SMS';
+      const crear = rCrear.checked && !esSms, oper = rOper.checked && !esSms;
+      t.querySelector('.modo').hidden = esSms;
+      t.querySelector('.modo-id').hidden = crear || oper || esSms; t.querySelector('.modo-crear').hidden = !crear;
+      t.querySelector('.sms-f').hidden = !esSms;
+      t.querySelector('[name="lineas"]').closest('label').hidden = esSms;
+      t.querySelector('[name="telefono"]').closest('label').hidden = esSms;
+      previaSms(t);
       const usados = new Map();
       t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => usados.set(b.dataset.res, k)));
       t.querySelectorAll('.rama-f').forEach((rf, k) => {
@@ -756,7 +1007,8 @@ function formulario(f = null, titulo = '') {
     if (b && pasosF.children.length > 1) { b.closest('.paso-f').remove(); refrescar(); }
   });
   pasosF.addEventListener('change', refrescar);
-  pasosF.addEventListener('input', e => { if (e.target.name === 'nombre') refrescar(); });
+  pasosF.addEventListener('input', e => { if (e.target.name === 'nombre') refrescar();
+    if (e.target.name === 'mensaje') previaSms(e.target.closest('.paso-f')); });
   $('fl-mas').onclick = () => { if (pasosF.children.length < 8) { pasosF.insertAdjacentHTML('beforeend', pasoForm()); refrescar(); } };
   $('fl-cancelar').onclick = () => { caja.innerHTML = ''; };
   refrescar();
@@ -766,13 +1018,16 @@ function formulario(f = null, titulo = '') {
     const cuerpo = { nombre: val('nombre'), operacion: val('operacion'), objetivo: val('objetivo'), desde: val('desde'),
       hasta: val('hasta'), notas: val('notas'),
       pasos: [...pasosF.querySelectorAll('.paso-f')].map(t => {
-        const crear = t.querySelector('.crear-op input').checked;
+        const esSms = t.querySelector('[name="canal"]').value === 'SMS';
+        const crear = t.querySelector('.crear-op input').checked && !esSms;
+        const oper = t.querySelector('.oper-op input').checked && !esSms;
         const v = n => t.querySelector(`[name="${n}"]`).value;
         let extra = {};
         try { extra = JSON.parse(t.dataset.extra || '{}'); } catch (e) { extra = {}; }
         return { ...extra, nombre: v('nombre'), canal: v('canal'), que_hacer: v('que_hacer'), crear,
           codigo: v('codigo'), hora: v('hora'), lineas: v('lineas'), telefono: v('telefono'), fuente: v('fuente'), consulta: v('consulta'),
-          campanas: crear ? '' : v('campanas'), buscar: crear ? '' : v('buscar'),
+          campanas: crear || oper || esSms ? '' : v('campanas'), buscar: crear || oper || esSms ? '' : v('buscar'),
+          destino_operacion: oper, mensaje: esSms ? v('mensaje') : '', proveedor: esSms ? v('proveedor') : '',
           ramas: [...t.querySelectorAll('.rama-f')].map(rf => ({
             resultados: [...rf.querySelectorAll('.chips .on')].map(b => b.dataset.res),
             destino: rf.querySelector('[name="destino"]').value })) };

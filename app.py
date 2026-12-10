@@ -9834,6 +9834,36 @@ scheduler.add_job(
 )
 
 
+# ─── Reporte diario de acuerdos de ayer por operador (reporte_acuerdos.py, bcrodriguez 10/12/2026) ──
+# La consulta de acuerdos del área → Excel con tabla dinámica (operador × cuenta y suma de la cuota
+# inicial, filtro = ayer) → correo a las 7:00. Revisa cada 10 min y envía desde "hora" hasta
+# "hora_limite" si hoy aún no salió (máx. 3 intentos por día). Solo donde config.json tiene
+# "reporte_acuerdos" con activo = true (se lee en cada corrida); nunca en la copia de prueba.
+def reporte_acuerdos_programado():
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import reporte_acuerdos as _ra
+    if es_copia_prueba():
+        return
+    try:
+        msg = _ra.corrida_programada(get_bigquery_client, _be.load_config(), datetime.now(COLOMBIA_TZ))
+        if msg:
+            log_task(msg)
+    except Exception as e:
+        logger.exception(f"Reporte de acuerdos: no salió el correo: {e}")
+
+
+scheduler.add_job(
+    reporte_acuerdos_programado,
+    trigger=CronTrigger(minute="*/10", timezone=COLOMBIA_TZ),
+    id="reporte_acuerdos",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=300,
+)
+
+
 @app.route("/contacto/resumen-hora")
 def contacto_resumen_hora():
     """El cuadro de la hora (el mismo HTML del correo), calculado al abrirlo; lo abre el botón
@@ -10552,7 +10582,7 @@ def recaudo_ritmo_meta():
 def flujos_pagina():
     import flujos_seguimiento as _fs
     return render_template("contacto/flujos.html", canales=_fs.CANALES, operaciones=_fs.OPERACIONES,
-                           canales_crear=_fs.CANALES_CREAR, defecto_crear=_fs.DEFECTO_CREAR,
+                           canales_crear=_fs.CANALES_CREAR, defecto_crear=_fs.DEFECTO_CREAR, proveedores_sms=_fs.PROVEEDORES_SMS,
                            resultados=_fs.RESULTADOS, cajas=[[k, n, list(r)] for k, n, r in _fs.CAJAS],
                            recetas=_fs.recetas_para_pantalla(), max_lineas=_fs.MAX_LINEAS)
 
@@ -10573,6 +10603,46 @@ def flujos_lista():
             d["aviso"] = str(e)
         salida.append(d)
     return jsonify({"flujos": salida, "hoy": hoy.isoformat()})
+
+
+@app.route("/api/flujos/<int:flujo_id>/atribucion")
+def flujos_atribucion(flujo_id):
+    """Resultados de campañas compartidas, repartidos por origen del Puente sin exponer clientes."""
+    import flujos_seguimiento as _fs
+    from database import FlujoSeguimiento, PuenteIvrEnviado
+    flujo_db = FlujoSeguimiento.query.get(flujo_id)
+    if flujo_db is None:
+        return jsonify({"error": "Ese flujo ya no existe."}), 404
+    flujos = [f.to_dict() for f in FlujoSeguimiento.query.all()]
+    vacio = _fs.atribuir_eventos_compartidos(flujos, [], [], flujo_id)
+    campanas = vacio["campanas_compartidas"]
+    if not campanas:
+        return jsonify(vacio)
+
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde, hasta = _fs.rango(flujo_db.desde, flujo_db.hasta, hoy)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"error": "No se pudo inicializar BigQuery."}), 500
+    try:
+        from resultados_marcador import eventos_compartidos
+        import puente_ivr as _pi
+        eventos = eventos_compartidos(bq_client, desde, hasta, hoy, campanas)
+        for evento in eventos:
+            cliente = str(evento.get("cliente") or "").strip()
+            evento["clave"] = _pi.clave_cliente(cliente, "") if cliente and cliente.upper() != "SENUELO" else ""
+        envios = (PuenteIvrEnviado.query
+                  .filter(PuenteIvrEnviado.campana_destino.in_(campanas),
+                          PuenteIvrEnviado.dia <= hasta)
+                  .all())
+        datos_envios = [{"clave": e.clave, "campana_origen": e.campana_origen,
+                         "campana_destino": e.campana_destino} for e in envios]
+        return jsonify(_fs.atribuir_eventos_compartidos(flujos, eventos, datos_envios, flujo_id))
+    except Exception as exc:
+        logger.exception("Error atribuyendo resultados de campañas compartidas en Flujos")
+        return jsonify({"error": str(exc)}), 500
 
 
 @app.route("/api/flujos", methods=["POST"])
@@ -10749,27 +10819,26 @@ def _flujos_ejecutar_activacion(f, flujo, pl, ahora):
     import revision_predictivos as _rp
     import puente_ivr as _pi
     import puente_ivr_web as _piw
-    from database import ProgramacionIvr, PuenteIvr
+    from database import ProgramacionIvr, PuenteIvr, ProgramacionSms
     from services.estaq_service import EstaqClient, preparar_campos_tipo, COLUMNA_CONTACTO, DESTINO_CONTACTO
-    hecho = {"campanas": {}, "programacion": None, "puentes": []}
+    hecho = {"campanas": {}, "programacion": None, "puentes": [], "sms": []}
     hoy = ahora.date().isoformat()
     usuario = registro_logs.usuario_sesion()
-    ids = {}
+    ids, rutas = {}, {}   # rutas[paso] = [{clave, campana}]: cada cliente a la campaña de su operación
     try:
         cliente = None
-        for c in pl["campanas"]:
-            if not c["crear"]:
-                ids[c["paso"]] = [str(x) for x in flujo["pasos"][c["paso"]].get("campanas") or []]
-                continue
+
+        def crear(c, nombre_c, skill):
+            nonlocal cliente
             if cliente is None:
                 cliente = EstaqClient()
                 cliente.login()
-            campos = {"Nombre": c["nombre"], "DiaInicio": hoy, "DiaFinal": hoy, "HoraInicio": c["hora"],
+            campos = {"Nombre": nombre_c, "DiaInicio": hoy, "DiaFinal": hoy, "HoraInicio": c["hora"],
                       "Factor": str(c["lineas"]), "TiempoDial": "25"}
             audios = {}
             if c["tipo_marcado"] == "predictivo":
                 campos.update(_rp.campos_estaq())
-                campos["ColaDestino"] = str(c["skill"])
+                campos["ColaDestino"] = str(skill)
             else:
                 audios["AudioInicial"] = ("silencio.wav", _fa.audio_silencio())
             campos.update({"NroPasadas": str(c["vueltas"]), "TiempoRemarcar": str(c["remarcado_min"])})
@@ -10777,12 +10846,45 @@ def _flujos_ejecutar_activacion(f, flujo, pl, ahora):
             campana_id, nombre = _ivr_crear_campana_estaq(cliente, datos, audios)
             _ivr_guardar_cargue(campana_id, nombre, c["tipo_marcado"], None, [], [], "creada",
                                 f"Creada por «Activar» del flujo #{f.id}.", usuario=usuario)
+            return str(campana_id), nombre
+
+        for c in pl["campanas"]:
+            if c.get("sms"):
+                continue
+            if c.get("grupos"):   # un predictivo por operación/operador, cada uno con su skill
+                rutas[c["paso"]] = []
+                for g in c["grupos"]:
+                    cid, _ = crear(c, g["nombre"], g["skill"])
+                    rutas[c["paso"]].append({"clave": g["clave"], "campana": cid})
+                ids[c["paso"]] = [r["campana"] for r in rutas[c["paso"]]]
+                hecho["campanas"][str(c["paso"])] = ", ".join(ids[c["paso"]])
+                continue
+            if c.get("rutas") and not c["crear"]:
+                rutas[c["paso"]] = list(c["rutas"])
+                ids[c["paso"]] = [r["campana"] for r in c["rutas"]]
+                continue
+            if not c["crear"]:
+                ids[c["paso"]] = [str(x) for x in flujo["pasos"][c["paso"]].get("campanas") or []]
+                continue
+            campana_id, nombre = crear(c, c["nombre"], c["skill"])
             hecho["campanas"][str(c["paso"])] = campana_id
-            ids[c["paso"]] = [str(campana_id)]
+            ids[c["paso"]] = [campana_id]
             c["creada_nombre"] = nombre
 
         carga = pl["carga"]
-        if carga and ids.get(0):
+        if carga and rutas.get(0):
+            # Paso 1 de varias operaciones: puente con la consulta del paso 1 y una ruta por operación.
+            p0 = PuenteIvr(nombre=f"Flujo {f.id} · carga P1 por operación"[:120], usuario=usuario,
+                           campana_destino="", rutas=json.dumps(rutas[0], ensure_ascii=False), resultados="[]",
+                           fuente=_pi.FUENTE_CONSULTA, consulta_sql=carga["consulta"].strip().rstrip(";"),
+                           cada_minutos=_fa.CADA_CONSULTA_MIN,
+                           hora_inicio=carga["hora"] if carga["hora"] > ahora.strftime("%H:%M") else None,
+                           max_por_vuelta=_pi.MAX_POR_VUELTA_DEFECTO, activo=True)
+            db.session.add(p0)
+            db.session.commit()
+            _piw.agendar(p0)
+            hecho["puentes"].append(p0.id)
+        elif carga and ids.get(0):
             columnas = _flujos_columnas_consulta(carga["consulta"])
             tel = next((x for x in (_fa.COLUMNA_TELEFONO, "Telefono", "telefono", "Telefono_1", "tel", "h1")
                         if x in columnas), None)
@@ -10823,8 +10925,11 @@ def _flujos_ejecutar_activacion(f, flujo, pl, ahora):
             origen, destino = ids.get(b["de"]) or [], (ids.get(b["a"]) or [None])[0]
             if not origen or not destino:
                 continue
-            p = PuenteIvr(nombre=b["nombre"], usuario=usuario, campana_destino=str(destino),
-                          rutas="[]", resultados=json.dumps(b["resultados"], ensure_ascii=False),
+            rutas_b = rutas.get(b["a"]) or []
+            # Con rutas la general queda vacía: un cliente de una operación sin campaña no se pasa.
+            p = PuenteIvr(nombre=b["nombre"], usuario=usuario, campana_destino="" if rutas_b else str(destino),
+                          rutas=json.dumps(rutas_b, ensure_ascii=False),
+                          resultados=json.dumps(b["resultados"], ensure_ascii=False),
                           cada_minutos=b["cada_minutos"], hora_inicio=b["hora_inicio"],
                           max_por_vuelta=_pi.MAX_POR_VUELTA_DEFECTO, activo=True)
             if b["fuente"] == "ivr":
@@ -10836,6 +10941,26 @@ def _flujos_ejecutar_activacion(f, flujo, pl, ahora):
             db.session.commit()
             _piw.agendar(p)
             hecho["puentes"].append(p.id)
+
+        # SMS (bcrodriguez 10/12/2026): una programación SMS de una vez a la hora del paso. El envío
+        # aplica el filtro de cartera, tutelas, horario y la copia de prueba (agendar no la agenda).
+        for m in pl.get("sms") or []:
+            if m.get("resultados"):
+                origen = ids.get(m["de"]) or []
+                if not origen:
+                    continue
+                sql = _fa.consulta_rama(origen, m["resultados"], m["tel_origen"], m["telefono"])
+            else:
+                sql = m["consulta"].strip().rstrip(";")
+            cuando = datetime.strptime(f"{hoy} {m['hora']}", "%Y-%m-%d %H:%M")
+            prog_sms = ProgramacionSms(tipo_programacion="simple", consulta_sql=sql, plantilla=m["mensaje"],
+                                       campana=m["nombre"][:100], usuario=usuario or "flujos", estado="pendiente",
+                                       fecha_programada=max(cuando, ahora + timedelta(minutes=1)),
+                                       hora_inicio=m["hora"], proveedor=m["proveedor"])
+            db.session.add(prog_sms)
+            db.session.commit()
+            agendar_programacion_sms(prog_sms)
+            hecho["sms"].append(prog_sms.id)
         return hecho, None
     except Exception as exc:
         db.session.rollback()

@@ -188,6 +188,23 @@ def filtro_marcador_alcance(alcance):
     return "AND Tipo IN UNNEST(@tipos_alcance)", {"tipos_alcance": TIPOS_MARCADOR_ALCANCE[modo]}
 
 
+COLUMNAS_OTROS_TELEFONOS = ("tel2", "tel3", "tel4", "telefono2", "telefono3", "telefono4")
+
+
+def _sin_telefonos_malos(row, telefono_col, blacklist):
+    """Los teléfonos 2 a 4 de la fila también se marcan: si alguno está en tutela o lista negra, o no tiene
+    10 dígitos, se deja vacío (10/12/2026: los flujos ahora mandan el teléfono 2 y el 3 juntos)."""
+    malos = [k for k in row if k != telefono_col and str(k).strip().lower().replace(" ", "").replace("_", "")
+             in COLUMNAS_OTROS_TELEFONOS and row.get(k) not in (None, "")
+             and (len(telefono_estaq(row.get(k))) < 10 or telefono_bloqueado(row.get(k), blacklist))]
+    if not malos:
+        return row
+    limpia = dict(row)
+    for k in malos:
+        limpia[k] = None
+    return limpia
+
+
 def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados=True, cartera=None,
                           acuerdos_mes=None):
     """
@@ -239,7 +256,7 @@ def filtrar_registros_ivr(rows, blacklist, ya_cargados=None, excluir_ya_cargados
         if excluir_ya_cargados and ((contacto and contacto in contactos_hoy) or telefono in telefonos_hoy):
             ya_cargados_hoy += 1
             continue
-        a_cargar.append(row)
+        a_cargar.append(_sin_telefonos_malos(row, telefono_col, blacklist))
 
     return {
         "rows": rows,

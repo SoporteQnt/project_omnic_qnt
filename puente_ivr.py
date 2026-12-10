@@ -216,8 +216,12 @@ def nuevos_de_consulta(registros, telefono_col, destino) -> tuple:
         if clave in vistos:
             continue
         vistos.add(clave)
-        salida.append({"contacto": contacto, "telefono": telefono, "nombre": _campo(r, *COLUMNAS_NOMBRE),
-                       "estado": ESTADO_CONSULTA, "campana": ESTADO_CONSULTA, "clave": clave})
+        x = {"contacto": contacto, "telefono": telefono, "nombre": _campo(r, *COLUMNAS_NOMBRE),
+             "estado": ESTADO_CONSULTA, "campana": ESTADO_CONSULTA, "clave": clave}
+        tel2 = tel10(_campo(r, "tel2", "Telefono 2", "telefono2"))   # ya revisado por filtrar_registros_ivr
+        if tel2 and tel2 != telefono:
+            x["telefono2"] = tel2
+        salida.append(x)
     return salida, ya
 
 
@@ -352,9 +356,12 @@ def armar_data(positivos, consecutivo_inicial: int = 1, oblig: str = "OMNIC_PUEN
     """
     data = []
     for i, p in enumerate(positivos):
-        data.append({"id": str(consecutivo_inicial + i), "telefono1": p["telefono"],
-                     "nombre": p["contacto"] or p["telefono"], "consdirec": p.get("nombre") or "",
-                     "token_url_adminfo": p["contacto"] or "123", "oblig": oblig})
+        fila = {"id": str(consecutivo_inicial + i), "telefono1": p["telefono"],
+                "nombre": p["contacto"] or p["telefono"], "consdirec": p.get("nombre") or "",
+                "token_url_adminfo": p["contacto"] or "123", "oblig": oblig}
+        if p.get("telefono2"):
+            fila["telefono2"] = p["telefono2"]   # flujos: el teléfono 3 del cliente
+        data.append(fila)
     return data
 
 
@@ -449,10 +456,10 @@ def validar_puente(datos: dict) -> list:
     fuente = fuente_de(datos.get("fuente"))
     if not str(datos.get("nombre") or "").strip():
         faltan.append("el nombre del puente")
-    # La consulta generadora va siempre a UNA campaña destino; el destino por operación es de la fuente IVR.
-    rutas = leer_rutas(datos.get("rutas") or []) if fuente == FUENTE_IVR else []
+    # Destino por operación: en las dos fuentes (10/12/2026: los flujos reparten también lo que sale de BigQuery).
+    rutas = leer_rutas(datos.get("rutas") or [])
     if fuente == FUENTE_CONSULTA:
-        if not ids_de_texto(datos.get("campana_destino")):
+        if not ids_de_texto(datos.get("campana_destino")) and not rutas:
             faltan.append("la campaña destino (ID de EstaQ)")
         if not str(datos.get("consulta_sql") or "").strip():
             faltan.append("la consulta generadora")

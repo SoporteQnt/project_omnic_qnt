@@ -108,9 +108,7 @@ def _enviados_dias_anteriores(puente_id, origenes, dia) -> set:
 
 
 def _rutas(p) -> list:
-    """Destino por operación: solo en la fuente IVR (la consulta generadora va a una sola destino)."""
-    if pi.fuente_de(p.fuente) == pi.FUENTE_CONSULTA:
-        return []
+    """Destino por operación (las dos fuentes): cada cliente a la campaña de su operador u operación."""
     return [r for r in pi.leer_rutas(p.rutas or "[]") if r["clave"] and r["campana"]]
 
 
@@ -561,20 +559,36 @@ def _vuelta_consulta(p, ahora, etiqueta):
         _guardar(p, resumen=resumen)
         return resumen
 
-    # Quiénes ya están en la destino, por la API (sin la sesión web).
-    try:
-        registros_destino = estaq_api.telefonos(p.campana_destino)
-    except Exception as exc:
-        logger.exception(f"Puente IVR #{p.id}: no se pudo leer la campaña destino")
-        _guardar(p, error=f"No se pudo leer la campaña destino #{p.campana_destino} en EstaQ: {exc}. "
-                          f"No se envió nada.")
-        return p.ultimo_error
-
-    destino = pi.en_destino(registros_destino, _cargados_en_destino(p.campana_destino))
+    # Quiénes ya están en las destino, por la API (sin la sesión web). Con rutas: en cualquiera de ellas.
+    rutas = _rutas(p)
+    destino = {"contactos": set(), "telefonos": set()}
+    for cid in _destinos(p):
+        try:
+            registros_destino = estaq_api.telefonos(cid)
+        except Exception as exc:
+            logger.exception(f"Puente IVR #{p.id}: no se pudo leer la campaña destino {cid}")
+            _guardar(p, error=f"No se pudo leer la campaña destino #{cid} en EstaQ: {exc}. No se envió nada.")
+            return p.ultimo_error
+        d = pi.en_destino(registros_destino, _cargados_en_destino(cid))
+        destino["contactos"] |= d["contactos"]
+        destino["telefonos"] |= d["telefonos"]
     candidatos, en_campana = pi.nuevos_de_consulta(v["registros"], v["telefono_col"], destino)
     hoy = ahora.date()
     nuevos, ya = pi.quitar_enviados(candidatos, _enviados_hoy(p.id, hoy))
-    nuevos = nuevos[:max(1, int(p.max_por_vuelta or pi.MAX_POR_VUELTA_DEFECTO))]
+    sin_campana = 0
+    if rutas and nuevos:
+        try:
+            operadores = _operadores({x["contacto"] for x in nuevos if x["contacto"]}, hoy)
+        except Exception as exc:
+            logger.exception(f"Puente IVR #{p.id}: no se pudo leer la operación de los clientes")
+            _guardar(p, error=f"No se pudo leer la operación de los clientes en BigQuery: {exc}. No se envió nada.")
+            return p.ultimo_error
+        import informe_marcador as im
+        asignados, sin_campana = pi.repartir(nuevos, operadores, rutas, p.campana_destino, im.operacion)
+    else:
+        asignados = [(x, p.campana_destino) for x in nuevos]
+    asignados = asignados[:max(1, int(p.max_por_vuelta or pi.MAX_POR_VUELTA_DEFECTO))]
+    nuevos = [x for x, _ in asignados]
     filas, validos = v.get("total_consulta", 0), len(v["registros"])
     if not nuevos:
         resumen = pi.resumen_vuelta_consulta(filas, validos, en_campana, ya, 0, 0)
@@ -584,12 +598,15 @@ def _vuelta_consulta(p, ahora, etiqueta):
             resumen += f"; {nota}" if nota else ""
         _guardar(p, resumen=resumen, error=error)
         return resumen
+    datos_log = {"Fuente": "consulta generadora"}
+    if sin_campana:
+        datos_log["Sin campaña para su operación"] = str(sin_campana)
     return _enviar_y_cerrar(
-        p, [(x, p.campana_destino) for x in nuevos], hoy, ahora, inicio, etiqueta,
+        p, asignados, hoy, ahora, inicio, etiqueta,
         lambda env, err, por: pi.resumen_vuelta_consulta(filas, validos, en_campana, ya, env, err),
         clientes={"filas consulta": filas, "marcables": validos, "ya en la campaña": en_campana,
                   "ya enviados hoy": ya},
-        datos_log={"Fuente": "consulta generadora"}, que="cliente(s) nuevo(s)")
+        datos_log=datos_log, que="cliente(s) nuevo(s)", rutas=rutas)
 
 
 # ─── puentes de los otros PCs (puentes_bq.py + órdenes de programaciones_remoto.py) ───
