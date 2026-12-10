@@ -157,8 +157,8 @@
   function pintarCalculo(c) {
     if (!c) { $('lqCalculo').innerHTML = 'Todavía no se ha calculado la licuadora de este mes.'; return; }
     const k = c.conteo || {};
-    const embudo = [['intradía', k.intradia], ['con cupo', k.con_cupo], ['con parámetro', k.con_parametro], ['deuda > $500 mil', k.mas_de_500_mil],
-                    ['operador de licuadora', k.operador_licuadora], ['con estación', k.con_estacion], ['pueden recibir oferta', k.final]]
+    const embudo = [['intradía', k.intradia], ['con cupo', k.con_cupo], ['sin entidades excluidas', k.sin_entidad_excluida], ['con parámetro', k.con_parametro], ['deuda > $500 mil', k.mas_de_500_mil],
+                    ['operador de licuadora', k.operador_licuadora], ['con estación', k.con_estacion], ['estación y etapa permitidas', k.final], ['pueden recibir oferta (sin filtro de cartera)', k.sin_filtro_cartera]]
       .filter(x => x[1] != null).map(x => `<span>${x[0]} <b>${nf(x[1])}</b></span>`).join('<span>→</span>');
     const filas = [];
     (c.por_hoja || []).forEach(h => {

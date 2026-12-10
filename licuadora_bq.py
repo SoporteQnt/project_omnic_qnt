@@ -209,6 +209,7 @@ WITH base AS (
   WHERE (a.Altura_mora != -99 OR a.Altura_mora IS NULL)
     AND (DATE(a.Fecha_Ultimo_Pago) < DATE '{ini}' OR a.Fecha_Ultimo_Pago IS NULL)
     AND a.Operado_Por__c NOT IN ({_lista(L.OPERADORES_EXCLUIDOS)})
+    AND IFNULL(REPLACE(a.Entidad_principal, ' ', ''), '') NOT IN ({_lista(L.ENTIDADES_EXCLUIDAS)})
     AND (DATE(a.Fecha_Acuerdo_de_Pago__c_1) < DATE '{ini}' OR a.Fecha_Acuerdo_de_Pago__c_1 IS NULL)
     AND NOT EXISTS (SELECT 1 FROM `{P}.SalesForce.Gestion_Oportunidad__c` G
                     WHERE G.Contacto__c = a.Contacto__c
@@ -222,8 +223,34 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Fecha_Ultimo_contac
 SQL_TODOS_INTRADIA = f"SELECT DISTINCT Contacto__c FROM `{P}.Campanas.Campanas_intradia` WHERE Contacto__c IS NOT NULL"
 
 
-def _df(client, sql: str) -> pd.DataFrame:
-    return client.query(sql).result().to_dataframe(create_bqstorage_client=False)
+def _df(client, sql: str, intentos: int = 3) -> pd.DataFrame:
+    """Lectura con reintento: un corte de red (SSL EOF, conexión cerrada) no tumba todo el cálculo.
+    Solo lecturas (SELECT): repetirlas no cambia nada."""
+    import time
+    import requests
+    for n in range(1, intentos + 1):
+        try:
+            return client.query(sql).result().to_dataframe(create_bqstorage_client=False)
+        except (requests.exceptions.ConnectionError, ConnectionError) as e:
+            if n == intentos:
+                raise
+            print(f"⚠️ [LICUADORA] Corte de red leyendo BigQuery (intento {n}/{intentos}): {e}. Reintento en {5 * n} s")
+            time.sleep(5 * n)
+
+
+def quitar_filtro_cartera(client, df: pd.DataFrame) -> tuple:
+    """
+    Filtro de cartera de Omnic (filtro_cartera.py, regla de CLAUDE.md para toda base que se carga o
+    envía): Mantenimiento con asesor de confirmación o mora -99, Mantenimiento/Jurídico con etapa
+    judicial cerrada y todo cliente con recaudo este mes. Devuelve (df sin ellos, {motivo: n}).
+    Si no se puede leer lanza ErrorFiltroCartera: el cálculo o la publicación se cancelan.
+    """
+    import filtro_cartera
+    excluidos = filtro_cartera.cargar_excluidos(client)
+    clave = df["Contacto__c"].astype(str).str.strip()
+    motivos = clave.map(excluidos)
+    quitados = {str(k): int(v) for k, v in motivos.dropna().value_counts().items()}
+    return df[motivos.isna()].reset_index(drop=True), quitados
 
 
 # ---------------------------------------------------------------- paso 1: calcular
@@ -243,6 +270,10 @@ def calcular(client, mes: str, avance=lambda texto: None, subir_temporal=True, c
     estacion = _df(client, sql_estacion(mes))
     propuesta, conteo2 = L.filtrar_clientes(propuesta, estacion)
     conteo.update(conteo2)
+    avance("Aplicando el filtro de cartera…")
+    propuesta, quitados = quitar_filtro_cartera(client, propuesta)
+    conteo["sin_filtro_cartera"] = len(propuesta)
+    conteo["filtro_cartera_motivos"] = quitados
     propuesta["Hoja"] = propuesta["Operado_Por__c"].map(L.hoja_de)
     propuesta.to_parquet(ruta(mes, ARCHIVO_PROPUESTA), index=False)
 
@@ -251,7 +282,7 @@ def calcular(client, mes: str, avance=lambda texto: None, subir_temporal=True, c
         avance("Guardando la propuesta en BigQuery (Temporal)…")
         temporal = tabla_temporal(mes, hoy())
         client.load_table_from_dataframe(propuesta.drop(columns="Hoja"), temporal,
-                                         job_config=_reemplazar()).result()
+                                         job_config=_reemplazar(), timeout=CARGA_SEGUNDOS).result(timeout=CARGA_SEGUNDOS)
 
     avance("Armando el Excel para la aprobación…")
     escribir_excel_aprobacion(propuesta, ruta(mes, nombre_excel_aprobacion(mes)), parametros(mes))
@@ -264,6 +295,11 @@ def calcular(client, mes: str, avance=lambda texto: None, subir_temporal=True, c
         "segundos": round((datetime.now() - t0).total_seconds()),
     }, aprobacion=None, publicacion=None)
     return leer_estado(mes)["calculo"]
+
+
+# Tiempo límite de cada carga a BigQuery: sin él un corte de red la dejaba colgada para siempre
+# (10/12/2026: 25 min sin avanzar). Las cargas son WRITE_TRUNCATE: repetirlas no duplica nada.
+CARGA_SEGUNDOS = 300
 
 
 def _reemplazar():
@@ -404,6 +440,7 @@ def preparar_final(client, mes: str, avance=lambda t: None) -> tuple:
     """Aprobado + cargos + texto, solo los que hoy siguen pudiendo recibir oferta; Excel 1, 2 y 3."""
     aprobado = pd.read_parquet(ruta(mes, ARCHIVO_APROBADO))
     final = L.aplicar_cargos(aprobado, parametros(mes))
+    final, _ = quitar_filtro_cartera(client, final)
     avance("Revisando quién sigue pudiendo recibir oferta hoy…")
     campos = _df(client, sql_campos(mes))
     campos["Contacto__c"] = campos["Contacto__c"].astype(str).str.strip()
@@ -432,7 +469,8 @@ def info_tabla(client, tabla: str):
 
 def subir_bigquery(client, mes: str, final: pd.DataFrame) -> dict:
     tabla = tabla_final(mes)
-    client.load_table_from_dataframe(L.tabla_licuadora(final), tabla, job_config=_reemplazar()).result()
+    client.load_table_from_dataframe(L.tabla_licuadora(final), tabla, job_config=_reemplazar(),
+                                     timeout=CARGA_SEGUNDOS).result(timeout=CARGA_SEGUNDOS)
     return {"tabla": tabla.replace(P + ".", ""), "filas": len(final)}
 
 

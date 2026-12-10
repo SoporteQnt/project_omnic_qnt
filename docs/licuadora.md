@@ -73,6 +73,16 @@ con todos los asesores sin oferta. Los lotes que fallan se pueden reintentar sol
 se agregaron el 13/11/2026 (jcdelgadillo): no estaban en octubre porque no existían. Cuando llegue un
 satélite nuevo hay que agregarlo en las dos listas (y en la lista de satélites de Omnic, ver CLAUDE.md).
 
+`ENTIDADES_EXCLUIDAS` (`Entidad_principal` sin espacios): nunca reciben oferta, ni al calcular
+(`calcular_ofertas`, conteo `sin_entidad_excluida`) ni al publicar (`sql_campos`). Desde el 10/12/2026
+(jcdelgadillo): BANCODEBOGOTA9, cartera que salió (38.050 clientes en el intradía de noviembre → 4.935 en diciembre).
+
+**Filtro de cartera** (`quitar_filtro_cartera` en `licuadora_bq.py`, desde el 10/12/2026): el mismo de toda base de
+Omnic (`filtro_cartera.py`) se aplica al calcular (conteo `sin_filtro_cartera` y `filtro_cartera_motivos`) y
+otra vez al publicar (`preparar_final`, antes de los Excel de mensajería, BigQuery y BPM). Si no se puede leer,
+el cálculo o la publicación se cancelan (`ErrorFiltroCartera`). En diciembre quitó 29 (25 asesor de
+confirmación, 3 etapa judicial, 1 recaudo del mes).
+
 ## Pendientes
 
 - Mantenimiento de octubre se hizo aparte (`Temporal.LICUA_MAN_JUANCA`, 7.202, sumado a la tabla final:

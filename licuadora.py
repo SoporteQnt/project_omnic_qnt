@@ -66,6 +66,11 @@ OPERADORES_EXCLUIDOS = [
     "QNT_INSOLVENCIA", "VENTAS",
 ]
 
+# Entidades (Entidad_principal sin espacios) que nunca reciben oferta.
+ENTIDADES_EXCLUIDAS = [
+    "BANCODEBOGOTA9",  # jcdelgadillo 10/12/2026: cartera que salió (38.050 clientes en nov → 4.935 en dic)
+]
+
 ESTACIONES = [
     "A. NO LOCALIZADO BAJA", "B. NO LOCALIZADO MEDIA", "C. NO LOCALIZADO ALTA",
     "D. PERDIDO BAJA", "E. PERDIDO MEDIA", "F. PERDIDO ALTA",
@@ -150,10 +155,13 @@ def descuento_autorizado(perfil: pd.DataFrame, reglas: pd.DataFrame) -> pd.Serie
     puntos = pd.Series(float(peso[tipo == "BASE"].iloc[0]), index=perfil.index)
     for v, f, t, p in zip(variable, frontera, tipo, peso):
         if t == "STR":
-            puntos = puntos + np.where(perfil[v].astype("string") == str(f), p, 0)
+            # fillna(False): con pandas 3 un campo vacío da NA (no False) y np.where se cae.
+            igual = (perfil[v].astype("string") == str(f)).fillna(False).to_numpy(dtype=bool)
+            puntos = puntos + np.where(igual, p, 0)
         elif t == "FLOAT":
             inf, sup = (float(x) for x in str(f).strip("[]").split(","))
-            puntos = puntos + np.where(perfil[v].between(inf, sup), p, 0)
+            dentro = pd.to_numeric(perfil[v], errors="coerce").astype(float).between(inf, sup).to_numpy(dtype=bool)
+            puntos = puntos + np.where(dentro, p, 0)
     return pd.Series(np.where(puntos < 10, 0.1, puntos / 100), index=perfil.index)
 
 
@@ -200,6 +208,8 @@ def calcular_ofertas(clientes: pd.DataFrame, perfil: pd.DataFrame, reglas: pd.Da
         Plazo=1,  # Plazo__c siempre es 1 en el notebook
         Entidad_contacto__c=df["Entidad_contacto__c"].astype(str).str.replace(" ", "", regex=False),
     )
+    df = df[~df["Entidad_contacto__c"].isin(ENTIDADES_EXCLUIDAS)]
+    conteo["sin_entidad_excluida"] = df["Contacto__c"].nunique()
     df = df.merge(entidades[["Entidad", "Tipo"]], how="left", left_on="Entidad_contacto__c", right_on="Entidad")
     df["Perfil__c"] = pd.to_numeric(df["Perfil__c"], errors="coerce")
     ml = ml.assign(perfil=pd.to_numeric(ml["perfil"], errors="coerce"),
