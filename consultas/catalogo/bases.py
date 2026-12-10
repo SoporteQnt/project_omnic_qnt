@@ -116,6 +116,18 @@ CATALOGO = {
         "orden": [("Num_Barridos_mes", True), ("Total_Barridos", True)],
         "decidido": "02/12/2026",
     },
+    "campanas_pm": {
+        "archivo": "campanas_pm.sql", "titulo": "Campanas_PM",
+        "palabras": ("campanas pm", "campañas pm", "campana pm", "campaña pm", "franja tarde", "contactados en la tarde",
+                     "campanas_pm"),
+        "definicion": "Intradia_Mantenimiento (MANTENIMIENTO-ESP-QNT o MANTENIMIENTO-QNT-MORAS-ALTAS) sin AsesorConfirmacion, "
+                      "mora != -99, último contacto antes de @desde y la mayoría "
+                      "de sus días con contacto por llamada (toda la historia) en la tarde 12:00–17:59; sin acuerdo ni pago desde "
+                      "@desde; teléfono = el del último contacto en la tarde",
+        "orden": [("Fecha_ultimo_contacto_tarde", False)],
+        "telefono": "propio",   # la entrada trae su columna Telefono (no se usa la estrategia de Esteban)
+        "decidido": "07/12/2026",
+    },
 }
 
 
@@ -301,11 +313,17 @@ def main():
         return
 
     import pandas as pd
-    t, jt = telefonos(client, d["Contacto__c"].tolist())
-    b = d.merge(t, on="Contacto__c", how="left")
-    sin = int(b["Telefono"].isna().sum())
-    print(f"Teléfono (leyó {_gb(jt)} GB): " + " · ".join(f"{k} {v}" for k, v in b["Tipo_telefono"].value_counts().items())
-          + (f" · salen sin teléfono: {sin}" if sin else ""))
+    if cat.get("telefono") == "propio":   # la entrada ya trae el teléfono (p. ej. el del contacto en la tarde)
+        b = d.copy()
+        b["Tipo_telefono"], b["localizado_historico"] = "de la entrada", None
+        sin = int(b["Telefono"].isna().sum())
+        print("Teléfono: el de la entrada" + (f" · salen sin teléfono: {sin}" if sin else ""))
+    else:
+        t, jt = telefonos(client, d["Contacto__c"].tolist())
+        b = d.merge(t, on="Contacto__c", how="left")
+        sin = int(b["Telefono"].isna().sum())
+        print(f"Teléfono (leyó {_gb(jt)} GB): " + " · ".join(f"{k} {v}" for k, v in b["Tipo_telefono"].value_counts().items())
+              + (f" · salen sin teléfono: {sin}" if sin else ""))
     b = b[b["Telefono"].notna()]
     if a.limite and len(b) > a.limite:
         cols = [c for c, _ in cat["orden"]] + ["Contacto__c"]
