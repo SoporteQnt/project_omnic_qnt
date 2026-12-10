@@ -66,6 +66,11 @@ OPERADORES_EXCLUIDOS = [
     "QNT_INSOLVENCIA", "VENTAS",
 ]
 
+# Entidades (Entidad_principal sin espacios) que nunca reciben oferta.
+ENTIDADES_EXCLUIDAS = [
+    "BANCODEBOGOTA9",  # jcdelgadillo 10/12/2026: cartera que salió (38.050 clientes en nov → 4.935 en dic)
+]
+
 ESTACIONES = [
     "A. NO LOCALIZADO BAJA", "B. NO LOCALIZADO MEDIA", "C. NO LOCALIZADO ALTA",
     "D. PERDIDO BAJA", "E. PERDIDO MEDIA", "F. PERDIDO ALTA",
@@ -203,6 +208,8 @@ def calcular_ofertas(clientes: pd.DataFrame, perfil: pd.DataFrame, reglas: pd.Da
         Plazo=1,  # Plazo__c siempre es 1 en el notebook
         Entidad_contacto__c=df["Entidad_contacto__c"].astype(str).str.replace(" ", "", regex=False),
     )
+    df = df[~df["Entidad_contacto__c"].isin(ENTIDADES_EXCLUIDAS)]
+    conteo["sin_entidad_excluida"] = df["Contacto__c"].nunique()
     df = df.merge(entidades[["Entidad", "Tipo"]], how="left", left_on="Entidad_contacto__c", right_on="Entidad")
     df["Perfil__c"] = pd.to_numeric(df["Perfil__c"], errors="coerce")
     ml = ml.assign(perfil=pd.to_numeric(ml["perfil"], errors="coerce"),

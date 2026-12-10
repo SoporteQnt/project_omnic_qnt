@@ -209,6 +209,7 @@ WITH base AS (
   WHERE (a.Altura_mora != -99 OR a.Altura_mora IS NULL)
     AND (DATE(a.Fecha_Ultimo_Pago) < DATE '{ini}' OR a.Fecha_Ultimo_Pago IS NULL)
     AND a.Operado_Por__c NOT IN ({_lista(L.OPERADORES_EXCLUIDOS)})
+    AND IFNULL(REPLACE(a.Entidad_principal, ' ', ''), '') NOT IN ({_lista(L.ENTIDADES_EXCLUIDAS)})
     AND (DATE(a.Fecha_Acuerdo_de_Pago__c_1) < DATE '{ini}' OR a.Fecha_Acuerdo_de_Pago__c_1 IS NULL)
     AND NOT EXISTS (SELECT 1 FROM `{P}.SalesForce.Gestion_Oportunidad__c` G
                     WHERE G.Contacto__c = a.Contacto__c
