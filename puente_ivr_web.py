@@ -145,6 +145,15 @@ def _operadores(contactos, dia) -> dict:
         return {c: _operadores_hoy["datos"].get(c, "") for c in contactos}
 
 
+def _conteo_de_hoy(p, hoy):
+    """Las cuentas de la última vuelta (puente_ivr.conteo_vuelta) si son de hoy; None si no hay."""
+    try:
+        c = json.loads(getattr(p, "conteo_vuelta", None) or "null")
+    except ValueError:
+        return None
+    return c if isinstance(c, dict) and c.get("dia") == hoy.isoformat() else None
+
+
 def _a_dict(p) -> dict:
     hoy = _ahora().date()
     enviados = PuenteIvrEnviado.query.filter_by(puente_id=p.id, dia=hoy).count()
@@ -165,7 +174,7 @@ def _a_dict(p) -> dict:
         "activo": bool(p.activo), "enviados_hoy": enviados,
         "ultima_vuelta": p.ultima_vuelta.strftime("%Y-%m-%d %H:%M:%S") if p.ultima_vuelta else "",
         "resumen_vuelta": p.resumen_vuelta or "", "ultimo_error": p.ultimo_error or "",
-        "ultima_respuesta": p.ultima_respuesta or "",
+        "ultima_respuesta": p.ultima_respuesta or "", "conteo": _conteo_de_hoy(p, hoy),
         "proxima": proxima.astimezone(TZ).strftime("%H:%M:%S") if proxima else "",
         "corriendo": p.id in _corriendo, "usuario": p.usuario or "",
     }
@@ -373,7 +382,7 @@ def _vuelta(puente_id, manual):
         if not origenes:
             _guardar(p, resumen="No hay campañas de origen hoy (revisa los IDs o el texto del nombre).")
             return p.resumen_vuelta
-        positivos, leidos, contactos = [], 0, set()
+        positivos, leidos, contactos, marcar = [], 0, set(), 0
         resultados = _resultados(p)
         # No contestados (buzón, no contestó…): solo de las campañas de origen que ya terminaron.
         con_no_contestados = any(pi.es_al_terminar(r) for r in resultados)
@@ -394,11 +403,22 @@ def _vuelta(puente_id, manual):
             solo_filtrados = solo_filtrados and bool(codigos)
             registros = estaq_api.telefonos(cid, status=codigos)
             leidos += len(registros)
+            marcar += pi.por_marcar(registros)
             positivos += pi.positivos_de_registros(registros, res_cid, cid)
             if rutas:
                 contactos.update(pi.contactos_de_registros(registros))
+        total_origen = leidos
         if solo_filtrados:
             leidos = None   # solo trajo positivos: el resumen no muestra «registros leídos»
+            # Lo que le falta por marcar al origen, del estado de cada campaña (Total y Pendientes de
+            # EstaQ: lo mismo que contar sus registros No Marcado/Pendiente/Remarcar, 11/12/2026).
+            try:
+                estados = [estaq_api.estado_campana(cid) for cid in origenes]
+                total_origen = sum(e["total"] or 0 for e in estados if e)
+                marcar = sum(e["pendientes"] or 0 for e in estados if e)
+            except Exception as exc:   # es solo para la tarjeta: nunca frena el envío
+                logger.warning(f"Puente IVR #{p.id}: no se pudo leer el estado de las campañas de origen: {exc}")
+                total_origen = marcar = None
         espera = pi.nota_sin_terminar(sin_terminar)
     except estaq_api.EstaqApiError as exc:
         logger.warning(f"Puente IVR #{p.id}: no se pudo leer EstaQ por la API: {exc}")
@@ -433,8 +453,22 @@ def _vuelta(puente_id, manual):
             return p.ultimo_error
     import informe_marcador as im
     asignados, sin_campana = pi.repartir(nuevos, operadores, rutas, p.campana_destino, im.operacion)
+    asignables = list(asignados)
+    con_campana = {x["clave"] for x, _ in asignables}
+    sin_por = {}
+    for x in nuevos:
+        if x["clave"] not in con_campana:
+            op = operadores.get(x["contacto"]) or "sin operador"
+            sin_por[op] = sin_por.get(op, 0) + 1
+
+    def anotar_conteo():
+        p.conteo_vuelta = json.dumps(pi.conteo_vuelta(
+            len(unicos), asignables, _enviados_hoy(p.id, hoy), sin_por, antes, total_origen, marcar,
+            ahora.strftime("%H:%M"), hoy.isoformat()))
+
     asignados = asignados[:max(1, int(p.max_por_vuelta or pi.MAX_POR_VUELTA_DEFECTO))]
     if not asignados:
+        anotar_conteo()
         resumen = pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, 0, 0, sin_campana=sin_campana,
                                     antes=antes) + espera
         error = None
@@ -449,13 +483,20 @@ def _vuelta(puente_id, manual):
     datos_log = {"Campañas origen": ", ".join(origenes)}
     if sin_campana:
         datos_log["Sin campaña para su operación"] = str(sin_campana)
-    return _enviar_y_cerrar(
+    resumen = _enviar_y_cerrar(
         p, asignados, hoy, ahora, inicio, etiqueta,
         lambda env, err, por: pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, env, err,
                                                 por_destino=por if rutas else None, sin_campana=sin_campana,
                                                 antes=antes) + espera,
         clientes={"positivos": len(unicos), "ya enviados hoy": ya, "ya enviados otro día": antes},
         datos_log=datos_log, que="positivo(s)", rutas=rutas)
+    try:
+        anotar_conteo()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.exception(f"Puente IVR #{p.id}: no se pudo guardar el conteo de la vuelta")
+    return resumen
 
 
 def _enviar_y_cerrar(p, asignados, hoy, ahora, inicio, etiqueta, armar_resumen, clientes, datos_log, que, rutas=None):

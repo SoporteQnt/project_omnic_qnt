@@ -799,6 +799,7 @@
         const proveedorBadge = prog.proveedor === 'raptor'
           ? ' <span class="badge badge-primary" title="Sale por Raptor"><i class="fas fa-bolt"></i> Raptor</span>'
           : ' <span class="badge badge-light" title="Sale por COCOM (Infobip)">COCOM</span>';
+        const flashBadge = prog.flash ? ' <span class="badge badge-warning" title="SMS flash: se muestra en pantalla">⚡ Flash</span>' : '';
 
         const estadoMap = {
           'pendiente':  '<span class="badge badge-warning"><i class="fas fa-hourglass-half"></i> Pendiente</span>',
@@ -824,7 +825,7 @@
             <td><code class="text-primary">#${prog.id}</code></td>
             <td><strong class="text-truncate-cell" title="${esc(prog.campana)}">${esc(prog.campana) || '—'}</strong></td>
             <td>${esc(prog.usuario) || '—'}</td>
-            <td>${tipoBadge}${proveedorBadge}</td>
+            <td>${tipoBadge}${proveedorBadge}${flashBadge}</td>
             <td>${fmtFecha(prog.fecha_programada)}</td>
             <td>${prog.intervalo ? `<span class="small">${esc(prog.intervalo)}</span>` : (esc(prog.hora_inicio) || '—')}</td>
             <td>${esc(prog.fecha_fin) || '—'}</td>

@@ -1507,7 +1507,8 @@ def _enviar_sms_con_log(rows, plantilla, config, programacion=None, **kwargs):
     comun = dict(usuario=kwargs.get("usuario"), campana=kwargs.get("campaign") or "",
                  consulta=kwargs.get("query_sql") or "", programacion=programacion)
     datos = {"Plantilla": " ".join(str(plantilla or "").split())[:500],
-             "Reenvío": "sí (confirmó reenviar a quienes ya recibieron hoy)" if kwargs.get("allow_resend") else None}
+             "Reenvío": "sí (confirmó reenviar a quienes ya recibieron hoy)" if kwargs.get("allow_resend") else None,
+             "Tipo": "FLASH" if kwargs.get("flash") else None}
     try:
         r = enviar_sms_desde_filas(rows, plantilla, config, **kwargs)
     except Exception as exc:
@@ -1603,12 +1604,13 @@ def sms_send():
         if error_response:
             return error_response
         if (data.get("proveedor") or "cocom").strip().lower() == "raptor":
-            return _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend)
+            return _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend,
+                                      flash=_sms_flash(data, "raptor"))
         infobip_config = (CONFIG or load_config()).get("infobip", {})
         result = _enviar_sms_con_log(
             rows, plantilla, infobip_config,
             client=bq_client, campaign=campaign, usuario=usuario,
-            query_sql=origen, allow_resend=allow_resend
+            query_sql=origen, allow_resend=allow_resend, flash=_sms_flash(data, "cocom")
         )
         registrar_resumen_sms(campaign, usuario, origen, plantilla,
                              result["total_preparados"], result["enviados"],
@@ -1625,8 +1627,9 @@ def sms_send():
 # SMS › Enviar deja elegir por dónde sale: COCOM (Infobip, arriba) o Raptor (services/raptor_sms.py).
 # Raptor envía en segundo plano (máx. 8.000 SMS cada 5 min); la página consulta el avance.
 
-def _sms_raptor_datos(plantilla, allow_resend):
-    return {"Plataforma": "Raptor (API)", "Plantilla": " ".join(str(plantilla or "").split())[:500],
+def _sms_raptor_datos(plantilla, allow_resend, flash=False):
+    return {"Plataforma": "Raptor (API)" + (" · FLASH" if flash else ""),
+            "Plantilla": " ".join(str(plantilla or "").split())[:500],
             "Reenvío": "sí (confirmó reenviar a quienes ya recibieron hoy)" if allow_resend else None}
 
 
@@ -1652,11 +1655,11 @@ def _sms_raptor_registrar_final(t, *, rows, plantilla, campaign, usuario, origen
              f"{t['inciertos']} inciertos")
 
 
-def _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend):
+def _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend, flash=False):
     import services.raptor_sms as raptor_sms
     reloj = registro_logs.Cronometro()
     comun = dict(usuario=usuario, campana=campaign or "", consulta=origen or "")
-    datos = _sms_raptor_datos(plantilla, allow_resend)
+    datos = _sms_raptor_datos(plantilla, allow_resend, flash)
 
     def al_terminar(t):
         _sms_raptor_registrar_final(t, rows=rows, plantilla=plantilla, campaign=campaign, usuario=usuario,
@@ -1666,12 +1669,13 @@ def _sms_enviar_raptor(rows, plantilla, campaign, usuario, origen, allow_resend)
     try:
         r = raptor_sms.iniciar_envio(rows, plantilla, client=bq_client, config_general=(CONFIG or load_config()),
                                      campaign=campaign, usuario=usuario, query_sql=origen,
-                                     allow_resend=allow_resend, al_terminar=al_terminar)
+                                     allow_resend=allow_resend, al_terminar=al_terminar, flash=flash)
     except Exception as exc:
         registro_logs.registrar_envio("SMS", "ERROR", clientes={"filas": len(rows or [])}, datos=datos,
                                       error=f"{type(exc).__name__}: {exc}", duracion=reloj.segundos(), **comun)
         raise
-    log_task(f"📨 Raptor: '{campaign}' empezó, {r['a_enviar']} SMS (+{r['control']} de control)")
+    log_task(f"📨 Raptor{' FLASH' if flash else ''}: '{campaign}' empezó, {r['a_enviar']} SMS "
+             f"(+{r['control']} de control)")
     return jsonify({"success": True, "en_curso": True, "proveedor": "raptor", **r})
 
 
@@ -2045,6 +2049,7 @@ def execute_sms_schedule(schedule_id: str, reenvio=None):
                 usuario=prog.usuario or "sistema",
                 query_sql=prog.consulta_sql,
                 allow_resend=bool(prog.confirmar_reenvio),
+                flash=bool(prog.flash),
             )
 
             if tipo == 'simple':
@@ -2111,7 +2116,8 @@ def _sms_programado_raptor(prog, filas, tipo, config):
     prog_id, campana, usuario = prog.id, prog.campana or "", prog.usuario or "sistema"
     plantilla, consulta = prog.plantilla, prog.consulta_sql
     reloj = registro_logs.Cronometro()
-    datos = _sms_raptor_datos(plantilla, bool(prog.confirmar_reenvio))
+    flash = bool(getattr(prog, "flash", False))
+    datos = _sms_raptor_datos(plantilla, bool(prog.confirmar_reenvio), flash)
 
     def al_terminar(t):
         try:   # el log no puede dejar la programación pegada en 'enviando'
@@ -2156,7 +2162,8 @@ def _sms_programado_raptor(prog, filas, tipo, config):
     try:
         r = raptor_sms.iniciar_envio(filas, plantilla, client=bq_client, config_general=config,
                                      campaign=campana, usuario=usuario, query_sql=consulta,
-                                     allow_resend=bool(prog.confirmar_reenvio), al_terminar=al_terminar)
+                                     allow_resend=bool(prog.confirmar_reenvio), al_terminar=al_terminar,
+                                     flash=flash)
     except Exception as exc:
         from services.sms_service import SinDestinatariosSms
         if isinstance(exc, SinDestinatariosSms):
@@ -2230,7 +2237,7 @@ def _sms_ejecutar_vuelta(prog, reenvio=None):
                     nuevas, prog.plantilla, (CONFIG or load_config()).get("infobip", {}),
                     programacion=prog.id, client=bq_client, campaign=prog.campana or "",
                     usuario=prog.usuario or "sistema", query_sql=prog.consulta_sql,
-                    allow_resend=bool(prog.confirmar_reenvio),
+                    allow_resend=bool(prog.confirmar_reenvio), flash=bool(prog.flash),
                 )
                 salio = True
                 enviados = resultado.get("total_preparados", 0)
@@ -2416,6 +2423,14 @@ def _sms_proveedor(data):
     return proveedor
 
 
+def _sms_flash(data, proveedor):
+    """SMS flash: Raptor (is_flash = 1) y COCOM ("flash": true de Infobip). Solo true / 1 / "true"
+    / "1" / "si" cuentan como flash (el texto "false" no)."""
+    valor = data.get("flash")
+    si = valor is True or valor == 1 or str(valor).strip().lower() in ("true", "1", "si", "sí")
+    return si and proveedor in ("cocom", "raptor")
+
+
 SMS_RAPTOR_ENVIANDO = ("Raptor todavía está enviando esta programación: espera a que termine "
                        "(en SMS › Programaciones sale «Enviando (Raptor)»).")
 SMS_RAPTOR_SIN_INTERVALO = ("Cada N minutos por Raptor no está disponible (Raptor envía máx. 8.000 cada 5 min: "
@@ -2483,6 +2498,7 @@ def sms_programar_simple():
             hora_inicio=run_date.strftime("%H:%M"),
             filas_excel=filas_excel,
             proveedor=_sms_proveedor(data),
+            flash=_sms_flash(data, _sms_proveedor(data)),
             # Con Excel el link ya va en las filas; con consulta se aplica al ejecutar.
             link_whatsapp=None if filas_excel else ((data.get("link_whatsapp") or "").strip() or None),
         )
@@ -2590,6 +2606,7 @@ def sms_programar_recurrente():
             fecha_fin=fecha_fin,
             intervalo=intervalo,
             proveedor=proveedor,
+            flash=_sms_flash(data, proveedor),
         )
 
         from database import ProgramacionSms
@@ -7834,6 +7851,7 @@ def _sms_programacion_dict(prog):
             'ultimo_error': prog.ultimo_error or '',
             'intentos_hoy': prog.intentos_hoy or 0,
             'proveedor': prog.proveedor or 'cocom',
+            'flash': bool(prog.flash),
             **prog.intervalo_dict(),
     }
 
@@ -7871,6 +7889,8 @@ def api_update_programacion(prog_id):
         except ValueError as exc:
             db.session.rollback()
             return jsonify({"success": False, "error": str(exc)}), 400
+    if 'flash' in data:
+        prog.flash = _sms_flash(data, prog.proveedor or 'cocom')
     if prog.cada_minutos and (prog.proveedor or 'cocom') == 'raptor':
         db.session.rollback()
         return jsonify({"success": False, "error": SMS_RAPTOR_SIN_INTERVALO}), 400
@@ -14535,6 +14555,76 @@ def ivr_dashboard_datos():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
+# ─── Marcador › Analítica (jtortiz 14/12/2026: «una sección con las campañas solas de Analítica, con
+# el flujo completo de cada campaña, si realmente están siendo útiles, comparadas con las de los
+# gerentes»). La página usa /api/ivr/dashboard y /api/ivr/resultados (las cifras del Tablero) y estas
+# dos: la operación de cada campaña y la cadena del puente (ver analitica_marcador.py).
+
+@app.route("/ivr/analitica", methods=["GET"])
+def ivr_analitica_pagina():
+    return render_template("ivr/analitica.html")
+
+
+@app.route("/api/ivr/analitica/operaciones", methods=["GET"])
+def ivr_analitica_operaciones():
+    """{campana_id: {operacion, pct, clientes}} del periodo (la operación de la mayoría de sus clientes)
+    y {campana_id: creador} de EstaQ (caché de la Bitácora), con el equipo y lo que se excluye."""
+    from analitica_marcador import EQUIPO, EXCLUIR, cargadas_omnic, creadores_campanas, operaciones_campanas
+    from database import IvrCargue
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde = datetime.strptime(request.args.get("desde") or hoy.replace(day=1).isoformat(), "%Y-%m-%d").date()
+        hasta = datetime.strptime(request.args.get("hasta") or hoy.isoformat(), "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"success": False, "message": "Fechas con formato inválido (AAAA-MM-DD)."}), 400
+    if desde > hasta or (hasta - desde).days > 92:
+        return jsonify({"success": False, "message": "El rango debe ir de una fecha a otra posterior, máximo 3 meses."}), 400
+    if not _ivr_init_bq():
+        return jsonify({"success": False, "message": "No se pudo inicializar BigQuery."}), 500
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_ops = pool.submit(operaciones_campanas, bq_client, desde, hasta, hoy)
+            f_cre = pool.submit(creadores_campanas, desde, hasta)
+            ops, (creadores, aviso) = f_ops.result(), f_cre.result()
+        # Lo cargado desde Omnic en este PC (una campaña puede marcar días después de cargarse).
+        omnic = cargadas_omnic(db.session.query(IvrCargue.campana_id, IvrCargue.campana_nombre, IvrCargue.tipo_marcado)
+                               .filter(IvrCargue.fecha >= datetime.combine(desde - timedelta(days=15), datetime.min.time()),
+                                       IvrCargue.estado != "error").all())
+        return jsonify({"success": True, "operaciones": ops, "creadores": creadores, "aviso_creadores": aviso, "omnic": omnic,
+                        "equipo": list(EQUIPO), "excluir": EXCLUIR.pattern})
+    except Exception as exc:
+        logger.exception("Analítica: no se pudo leer la operación de las campañas")
+        return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.route("/api/ivr/analitica/cadena/<campana_id>", methods=["GET"])
+def ivr_analitica_cadena(campana_id):
+    """Lo que el puente en vivo mandó DESDE esta campaña (salen) y lo que le llegó (llegan), por
+    campaña, con el resultado que lo hizo positivo. De puentes_ivr_enviados de este PC."""
+    from database import PuenteIvr, PuenteIvrEnviado
+    from sqlalchemy import func
+    if not re.fullmatch(r"\d{1,20}", campana_id or ""):
+        return jsonify({"success": False, "message": "ID de campaña inválido."}), 400
+    nombres = {p.id: p.nombre for p in PuenteIvr.query.all()}
+    E = PuenteIvrEnviado
+
+    def leer(col_filtro, col_otra):
+        filas = (db.session.query(E.puente_id, col_otra, E.estado, func.count(), func.min(E.dia), func.max(E.dia))
+                 .filter(col_filtro == campana_id).group_by(E.puente_id, col_otra, E.estado).all())
+        salida = {}
+        for pid, otra, estado, n, d0, d1 in filas:
+            x = salida.setdefault((pid, otra), {"puente": nombres.get(pid) or f"Puente #{pid}", "campana": otra or "",
+                                                "enviados": 0, "por_resultado": {}, "desde": d0.isoformat(), "hasta": d1.isoformat()})
+            x["enviados"] += n
+            x["por_resultado"][estado or "—"] = x["por_resultado"].get(estado or "—", 0) + n
+            x["desde"], x["hasta"] = min(x["desde"], d0.isoformat()), max(x["hasta"], d1.isoformat())
+        return sorted(salida.values(), key=lambda x: -x["enviados"])
+
+    return jsonify({"success": True, "salen": leer(E.campana_origen, E.campana_destino),
+                    "llegan": leer(E.campana_destino, E.campana_origen)})
+
+
 @app.route("/api/ivr/ritmo", methods=["GET"])
 def ivr_ritmo_datos():
     """Agentes de un día (hoy por defecto) con los filtros del tablero: agentes con
@@ -17537,6 +17627,72 @@ def ivr_estaq_campanas():
                  "max_lineas_clic": IVR_MAX_LINEAS_POR_CLIC, "estaq_url": EstaqClient().base}
     _ivr_envivo_guardado[filtros] = (_time.time(), respuesta)
     return jsonify(respuesta)
+
+
+# ─── Alarma de campañas por terminar (jtortiz 11/12/2026: «que donde sea que yo esté, en Ciclo de
+# cliente, En vivo o Enviar, me salga una alerta a los 20 o 30 min de que se van a terminar»).
+# Sale del mismo pronóstico de En vivo («Termina ~HH:MM», estaq_service.estimar_fin). La alarma de
+# todas las páginas (static/omnic/alerta-fin-campanas.js) lee lo último que En vivo calculó sin
+# filtros (hoy, todos los estados); si tiene más de IVR_FIN_ALERTA_SEGUNDOS lo vuelve a calcular en
+# un hilo aparte (uno a la vez, solo en horario de contacto) y responde ya con lo que hay. Con En vivo
+# abierto (relee cada minuto) no agrega lecturas a EstaQ.
+IVR_FIN_ALERTA_SEGUNDOS = 180
+IVR_FIN_ALERTA_VIEJO_SEGUNDOS = 1800   # un pronóstico más viejo que esto no se muestra
+_IVR_FIN_HILO = _threading.Lock()
+
+
+def _ivr_fin_refrescar():
+    """Recalcula En vivo de hoy sin filtros (lo deja en _ivr_envivo_guardado, como si lo abriera la página)."""
+    if not _IVR_FIN_HILO.acquire(blocking=False):
+        return
+    try:
+        with app.test_request_context("/api/ivr/estaq/campanas"):
+            ivr_estaq_campanas()
+    except Exception:
+        logger.exception("Alarma de campañas por terminar: no se pudo recalcular En vivo")
+    finally:
+        _IVR_FIN_HILO.release()
+
+
+def campanas_por_terminar(respuesta, ahora):
+    """Campañas en ejecución con pronóstico de terminar hoy, de la más cercana a la más lejana:
+    [{id, nombre, operacion, creador, hora, minutos (desde ahora; negativo = ya debió terminar),
+    faltan, lineas}]. respuesta: la de /api/ivr/estaq/campanas."""
+    salida = []
+    for c in (respuesta or {}).get("campanas") or []:
+        f = c.get("fin_estimado") or {}
+        hora = str(f.get("hora") or "")
+        if f.get("estado") != "hoy" or c.get("estado") != "En ejecución" or not re.fullmatch(r"\d{2}:\d{2}", hora):
+            continue
+        h, m = int(hora[:2]), int(hora[3:])
+        salida.append({"id": str(c.get("id")), "nombre": c.get("nombre") or "", "operacion": c.get("operacion") or "",
+                       "creador": c.get("creador") or "", "hora": hora,
+                       "minutos": h * 60 + m - (ahora.hour * 60 + ahora.minute),
+                       "faltan": f.get("faltan"), "lineas": c.get("lineas") or 0})
+    return sorted(salida, key=lambda x: (x["minutos"], x["nombre"]))
+
+
+@app.route("/api/ivr/estaq/fin-alertas", methods=["GET"])
+def ivr_estaq_fin_alertas():
+    """Para la alarma de todas las páginas: campañas de hoy con pronóstico de terminar (campanas_por_terminar)."""
+    import time as _time
+    import horario_contacto as hc
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    try:
+        fuera = hc.motivo_fuera_de_horario(ahora) or ""
+    except Exception as exc:
+        fuera = str(exc)
+    guardado = _ivr_envivo_guardado.get((None, None, ""))
+    edad = _time.time() - guardado[0] if guardado else None
+    viejo = edad is None or edad > IVR_FIN_ALERTA_SEGUNDOS
+    if viejo and not fuera and not _IVR_FIN_HILO.locked():
+        _threading.Thread(target=_ivr_fin_refrescar, daemon=True, name="alarma_fin_campanas").start()
+    respuesta = guardado[1] if guardado and edad <= IVR_FIN_ALERTA_VIEJO_SEGUNDOS else None
+    if respuesta and respuesta.get("dia") != ahora.date().isoformat():
+        respuesta = None
+    return jsonify({"success": True, "campanas": campanas_por_terminar(respuesta, ahora),
+                    "hora": (respuesta or {}).get("hora") or "", "actualizando": viejo and not fuera,
+                    "fuera_de_horario": fuera, "ahora": ahora.strftime("%H:%M")})
 
 
 # ---------------------------------------------------------------------------

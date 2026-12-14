@@ -29,6 +29,13 @@
   .pt-kpis .n { font-size: 1.7rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .pt-kpis .l { font-size: .75rem; color: var(--text-secondary); }
   .pt-resumen { font-size: .8rem; color: var(--text-secondary); }
+  /* Cuentas de la última vuelta (jtortiz 11/12/2026: cuántos envió y cuántos faltan por enviar) */
+  .pt-kpis .falta .n { color: var(--warning-fg); }
+  .pt-kpis .nose .n { color: var(--danger-fg); }
+  .pt-kpis .cero .n { color: var(--text-secondary); }
+  .pt-cuenta { font-size: .82rem; line-height: 1.5; background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: var(--r-md); padding: 8px 12px; }
+  .pt-cuenta b { font-variant-numeric: tabular-nums; }
   .pt-error { font-size: .8rem; color: var(--danger-fg); background: var(--danger-bg); border: 1px solid var(--danger-border);
               border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
   .pt-acciones { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -264,6 +271,30 @@
     }).join('')}</div>`;
   }
 
+  // Cuentas de la última vuelta en palabras: de los positivos de hoy, cuántos se enviaron, cuántos faltan
+  // y por qué; y cuánto le falta por marcar al IVR de origen (de ahí salen más positivos).
+  function cuentaTexto(c, p) {
+    // Enviados que siguen saliendo como positivos en el origen; los demás (enviados_hoy de más) el IVR
+    // los volvió a marcar después de enviarlos (11/12/2026: 9 «Contestada sin Procesar» → Máquina contestadora).
+    const siguen = Math.max(0, c.positivos - c.por_enviar - c.sin_campana - (c.antes || 0));
+    const remarcados = Math.max(0, (p.enviados_hoy || 0) - siguen);
+    const por = Object.entries(c.sin_campana_por || {}).map(([op, n]) => `${esc(op)} ${num(n)}`).join(', ');
+    const partes = [`<b>${num(Math.max(siguen, p.enviados_hoy || 0))}</b> enviados`,
+      c.por_enviar ? `<b>${num(c.por_enviar)}</b> faltan por enviar (salen en la próxima vuelta)` : '<b>0</b> faltan por enviar',
+      c.sin_campana ? `<b>${num(c.sin_campana)}</b> no se envían: no hay campaña para su operación (${por})` : '',
+      c.antes ? `<b>${num(c.antes)}</b> ya enviados otro día` : ''].filter(Boolean);
+    let ivr = '';
+    if (c.registros != null && c.por_marcar != null) {
+      ivr = c.por_marcar
+        ? `<br>Al IVR de origen le faltan <b>${num(c.por_marcar)}</b> de ${num(c.registros)} registros por marcar: pueden salir más positivos.`
+        : `<br>El IVR de origen ya marcó todos sus ${num(c.registros)} registros: no van a salir más positivos.`;
+    }
+    const nota = remarcados
+      ? `<br><b>${num(remarcados)}</b> de los enviados ya no salen como positivos en el IVR: después de enviarlos el IVR los volvió a marcar (pasa con «Contestada sin Procesar»). Ya están en su campaña.`
+      : '';
+    return `<div class="pt-cuenta">A las ${esc(c.hora)}: ${partes.join(' · ')}. El IVR tiene <b>${num(c.positivos)}</b> positivos ahora.${nota}${ivr}</div>`;
+  }
+
   function tarjeta(p, k) {
     const estado = p.corriendo ? '<span class="pt-pill run">corriendo</span>'
       : p.activo ? '<span class="pt-pill on">activo</span>' : '<span class="pt-pill off">en pausa</span>';
@@ -279,6 +310,7 @@
       ? `<span class="pt-destinos">${p.rutas.map(r => `<span class="d">${esc(r.clave)} → ${esc(r.campana)} · <b>${num(hoyA[r.campana])}</b></span>`).join('')}${
           p.campana_destino ? `<span class="d">los demás → ${esc(p.campana_destino)} · <b>${num(hoyA[p.campana_destino])}</b></span>` : ''}</span>`
       : `campaña ${esc(p.campana_destino)}`;
+    const c = esConsulta ? null : p.conteo;
     return `<div class="pt-card ${p.activo ? 'activo' : ''} ${p.ultimo_error ? 'error' : ''}">
       <h4>${esc(p.nombre)} ${estado}</h4>
       <div class="pt-ruta">
@@ -291,10 +323,13 @@
       </div>
       <div class="pt-kpis">
         <div><div class="n">${num(p.enviados_hoy)}</div><div class="l">${esConsulta ? 'agregados hoy' : 'enviados hoy'}</div></div>
+        ${c ? `<div class="${c.por_enviar ? 'falta' : 'cero'}" title="Positivos con campaña destino que aún no se han enviado: salen en la próxima vuelta"><div class="n">${num(c.por_enviar)}</div><div class="l">faltan por enviar</div></div>
+        ${c.sin_campana ? `<div class="nose" title="No tienen campaña para su operación en el destino: no se envían"><div class="n">${num(c.sin_campana)}</div><div class="l">no se envían</div></div>` : ''}` : ''}
         <div><div class="n">${esc((p.ultima_vuelta || '').slice(11, 16)) || '—'}</div><div class="l">última vuelta</div></div>
         <div><div class="n">${esc((p.proxima || '').slice(0, 5)) || '—'}</div><div class="l">próxima</div></div>
       </div>
-      ${p.resumen_vuelta ? `<div class="pt-resumen">${esc(p.resumen_vuelta)}</div>` : ''}
+      ${c ? cuentaTexto(c, p) : ''}
+      ${p.resumen_vuelta ? `<details class="pt-resumen"><summary>Detalle de la última vuelta</summary>${esc(p.resumen_vuelta)}</details>` : ''}
       ${p.ultimo_error ? `<div class="pt-error"><i class="fas fa-triangle-exclamation mr-1"></i>${esc(p.ultimo_error)}</div>` : ''}
       ${p.ultima_respuesta ? `<div class="pt-resumen">Respuesta API: ${esc(p.ultima_respuesta.slice(0, 200))}</div>` : ''}
       ${ajeno && !p.remota ? `<div class="pt-resumen">${esc(p.copia)} tiene una versión de Omnic que no recibe cambios desde otro PC: cámbialo en ese PC.</div>` : `

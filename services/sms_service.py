@@ -406,10 +406,12 @@ def enviar_sms_desde_filas(
     campaign: str = "", 
     usuario: str = "", 
     query_sql: str = "", 
-    allow_resend: bool = False
+    allow_resend: bool = False,
+    flash: bool = False
 ) -> Dict:
     """
     Función principal: valida, genera mensajes, envía por lotes con callbackData.
+    flash=True: cada mensaje lleva "flash": true (SMS flash de Infobip; jtortiz 14/12/2026).
     🔥 MODIFICADO: Ahora captura y guarda message_id individual.
     """
     # En la copia de prueba no se envían SMS (#45): validar y vista previa sí.
@@ -477,12 +479,15 @@ def enviar_sms_desde_filas(
         if len(callback_str) > 4000:
             callback_str = callback_str[:3997] + "..."
         
-        messages.append({
+        mensaje = {
             "from": sender_id,
             "destinations": [{"to": item["phone"]}],
             "text": item["text"],
             "callbackData": callback_str
-        })
+        }
+        if flash:
+            mensaje["flash"] = True
+        messages.append(mensaje)
     
     # Dividir en lotes
     lotes = [messages[i:i + batch_size] for i in range(0, len(messages), batch_size)]
@@ -1127,7 +1132,8 @@ def guardar_programacion(
     filas_excel: str = None,
     link_whatsapp: str = None,
     intervalo: Dict = None,
-    proveedor: str = "cocom"
+    proveedor: str = "cocom",
+    flash: bool = False
 ) -> int:
     """intervalo: campos de programaciones_intervalo.leer_formulario (recurrente cada N minutos)."""
 
@@ -1155,6 +1161,7 @@ def guardar_programacion(
             filas_excel=filas_excel,
             link_whatsapp=link_whatsapp,
             proveedor=proveedor or "cocom",
+            flash=bool(flash),
             **(intervalo or {})
         )
 

@@ -18,6 +18,8 @@ Al terminar cada bloque guarda (por si Omnic se apaga a mitad de camino):
     Historial de envíos. resultado 'ENVIADO_RAPTOR' (también los inciertos) o 'FALLIDO';
     bulk_id 'RAPTOR-<trabajo>'; el polling de Infobip no los toma (solo mira PENDIENTE/ENVIADO...).
 La copia de prueba (modo_prueba) no envía.
+Flash (jtortiz 14/12/2026): con flash=True cada SMS sale con is_flash = 1 (el celular lo muestra
+en pantalla sin abrir la bandeja); por defecto is_flash = 0, mensaje normal.
 """
 
 import base64
@@ -85,7 +87,8 @@ def config_raptor(config_general: dict = None) -> dict:
 class RaptorSender:
     """POST /send de Raptor, una sesión HTTP por hilo (como el Colab)."""
 
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, flash: bool = False):
+        self.is_flash = 1 if flash else 0
         self.url = f"{cfg['base_url']}/send"
         self.headers = {"x-api-key": cfg["x-api-key"].strip(), "Content-Type": "application/json"}
         self.client = cfg.get("client") or CLIENT_ID
@@ -102,7 +105,7 @@ class RaptorSender:
     def enviar(self, telefono: str, texto: str) -> dict:
         """{ok, message_id, parts, error, incierto}. telefono: 10 dígitos (sin el 57)."""
         payload = {"client": self.client, "country_code": COUNTRY_CODE, "phone": telefono,
-                   "cost_center": self.cost_center, "is_flash": 0, "shorten_urls": True,
+                   "cost_center": self.cost_center, "is_flash": self.is_flash, "shorten_urls": True,
                    "body": base64.b64encode(texto.encode("utf-8")).decode("ascii")}
         vacio = {"ok": False, "message_id": "", "parts": None, "error": "", "incierto": False}
         ultimo_error = ""
@@ -148,8 +151,9 @@ def _de_la_fila(row: dict, *nombres) -> str:
     return None
 
 
-def filas_envios(items: list, *, campana: str, usuario: str, ahora_utc: datetime) -> list:
-    """Filas para Mensajeria.Omnic_SMS_Raptor_Envios (una por SMS intentado)."""
+def filas_envios(items: list, *, campana: str, usuario: str, ahora_utc: datetime, flash: bool = False) -> list:
+    """Filas para Mensajeria.Omnic_SMS_Raptor_Envios (una por SMS intentado). flash: si salió
+    como SMS flash (columna flash desde el 14/12/2026; lo anterior quedó en false)."""
     salida = []
     for it in items:
         r = it.get("raptor") or {}
@@ -168,6 +172,7 @@ def filas_envios(items: list, *, campana: str, usuario: str, ahora_utc: datetime
             "usuario": usuario or None,
             "cargado": ahora_utc.isoformat(),
             "clic": None, "fecha_clic": None, "clic_consultado": None,
+            "flash": bool(flash),
         })
     return salida
 
@@ -225,9 +230,10 @@ def detener(trabajo_id) -> bool:
 
 
 def iniciar_envio(rows, plantilla, *, client, config_general: dict, campaign: str = "", usuario: str = "",
-                  query_sql: str = "", allow_resend: bool = False, al_terminar=None) -> dict:
+                  query_sql: str = "", allow_resend: bool = False, al_terminar=None, flash: bool = False) -> dict:
     """Valida y prepara (en la petición, para responder errores al momento) y envía en segundo
-    plano. Devuelve {trabajo_id, a_enviar, control, details}. al_terminar(resumen) al final."""
+    plano. Devuelve {trabajo_id, a_enviar, control, details}. al_terminar(resumen) al final.
+    flash=True: SMS flash (is_flash = 1)."""
     from modo_prueba import es_copia_prueba
     if es_copia_prueba():
         raise SmsServiceError("Copia de prueba (WOLKVOX_COPIA_PRUEBA=1): aquí no se envían SMS. "
@@ -243,24 +249,24 @@ def iniciar_envio(rows, plantilla, *, client, config_general: dict, campaign: st
             "bloques": -(-len(items) // BLOQUE), "campana": campaign, "usuario": usuario,
             "inicio": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "fin": None, "error": None,
             "siguiente_bloque": None, "registro": {"envios": 0, "smslog": 0, "errores": []},
-            "errores_ejemplo": [], "detener": False,
+            "errores_ejemplo": [], "detener": False, "flash": bool(flash),
         }
     hilo = threading.Thread(target=_correr, name=f"raptor-{trabajo_id}", daemon=True,
                             args=(trabajo_id, items, plantilla, cfg, client, campaign, usuario, query_sql,
-                                  al_terminar))
+                                  al_terminar, flash))
     hilo.start()
     return {"trabajo_id": trabajo_id, "a_enviar": len(items) - n_control, "control": n_control,
             "details": details}
 
 
-def _correr(trabajo_id, items, plantilla, cfg, client, campaign, usuario, query_sql, al_terminar):
+def _correr(trabajo_id, items, plantilla, cfg, client, campaign, usuario, query_sql, al_terminar, flash=False):
     import pytz
     co = pytz.timezone("America/Bogota")
     t0 = time.time()
     try:
         with _un_envio_a_la_vez:
             _actualizar(trabajo_id, estado="enviando")
-            sender = RaptorSender(cfg)
+            sender = RaptorSender(cfg, flash=flash)
             bulk = f"RAPTOR-{trabajo_id}"
             bloques = [items[i:i + BLOQUE] for i in range(0, len(items), BLOQUE)]
             for n, bloque in enumerate(bloques, 1):
@@ -295,7 +301,7 @@ def _correr(trabajo_id, items, plantilla, cfg, client, campaign, usuario, query_
                                 t["fallidos"] += 1
                                 if len(t["errores_ejemplo"]) < 5 and r.get("error"):
                                     t["errores_ejemplo"].append(r["error"][:200])
-                _guardar_bloque(trabajo_id, client, hechos, campaign, usuario, plantilla)
+                _guardar_bloque(trabajo_id, client, hechos, campaign, usuario, plantilla, flash)
 
                 if n < len(bloques) and not estado(trabajo_id).get("detener"):
                     espera = INTERVALO_MINUTOS * 60 - (time.time() - inicio_bloque)
@@ -440,7 +446,7 @@ def actualizar_clics(client, config_general: dict = None) -> dict:
     return {"consultados": len(cand), "respondidos": len(filas), "con_clic": con_clic, "omnic_sms_actualizados": en_omnic}
 
 
-def _guardar_bloque(trabajo_id, client, hechos, campaign, usuario, plantilla):
+def _guardar_bloque(trabajo_id, client, hechos, campaign, usuario, plantilla, flash=False):
     """Guarda lo enviado en el bloque en Omnic_SMS_Raptor_Envios y SmsLog. Un error al guardar no
     deshace el envío: queda en el avance para que se vea."""
     if not hechos or not client:
@@ -448,7 +454,7 @@ def _guardar_bloque(trabajo_id, client, hechos, campaign, usuario, plantilla):
     errores = []
     try:
         _guardar_envios(client, filas_envios(hechos, campana=campaign, usuario=usuario,
-                                             ahora_utc=datetime.now(timezone.utc)))
+                                             ahora_utc=datetime.now(timezone.utc), flash=flash))
         guardadas_envios = len(hechos)
     except Exception as e:
         logger.error(f"❌ Envío Raptor {trabajo_id}: no se guardó en {TABLA_ENVIOS}: {e}")

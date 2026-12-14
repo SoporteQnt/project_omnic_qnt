@@ -184,6 +184,7 @@ def _ensure_puente_ivr_columns():
             "rutas": "ALTER TABLE puentes_ivr ADD COLUMN rutas TEXT DEFAULT '[]'",
             "fuente": "ALTER TABLE puentes_ivr ADD COLUMN fuente VARCHAR(20) NOT NULL DEFAULT 'ivr'",
             "consulta_sql": "ALTER TABLE puentes_ivr ADD COLUMN consulta_sql TEXT",
+            "conteo_vuelta": "ALTER TABLE puentes_ivr ADD COLUMN conteo_vuelta TEXT",
         },
         "puentes_ivr_enviados": {
             "campana_destino": "ALTER TABLE puentes_ivr_enviados ADD COLUMN campana_destino VARCHAR(20)"},
@@ -222,6 +223,7 @@ def _ensure_programacion_sms_columns():
         "intentos_hoy": "ALTER TABLE programaciones_sms ADD COLUMN intentos_hoy INTEGER DEFAULT 0",
         "fecha_ultimo_intento": "ALTER TABLE programaciones_sms ADD COLUMN fecha_ultimo_intento DATETIME",
         "proveedor": "ALTER TABLE programaciones_sms ADD COLUMN proveedor VARCHAR(10) DEFAULT 'cocom'",
+        "flash": "ALTER TABLE programaciones_sms ADD COLUMN flash BOOLEAN DEFAULT 0",
         **_migraciones_intervalo("programaciones_sms"),
     }
     for column, ddl in migrations.items():
@@ -734,6 +736,8 @@ class ProgramacionSms(_ColumnasIntervalo, db.Model):
     # Por dónde sale: 'cocom' (Infobip) o 'raptor' (services/raptor_sms.py; una vez y todos los días,
     # no cada N minutos). Mientras Raptor envía, estado = 'enviando'.
     proveedor = db.Column(db.String(10), default='cocom')
+    # SMS flash (Raptor is_flash = 1; COCOM "flash": true): el celular lo muestra en pantalla (jtortiz 14/12/2026).
+    flash = db.Column(db.Boolean, default=False)
     fecha_ejecucion = db.Column(
         db.DateTime,
         nullable=True
@@ -848,6 +852,9 @@ class PuenteIvr(db.Model):
     resumen_vuelta = db.Column(db.Text, nullable=True)
     ultimo_error = db.Column(db.Text, nullable=True)
     ultima_respuesta = db.Column(db.Text, nullable=True)       # texto de la API (recortado)
+    # JSON con las cuentas de la última vuelta (puente_ivr.conteo_vuelta): positivos, faltan por
+    # enviar, sin campaña y lo que le falta por marcar al IVR de origen (jtortiz 11/12/2026).
+    conteo_vuelta = db.Column(db.Text, nullable=True)
     usuario = db.Column(db.String(100), nullable=True)
     fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
     fecha_actualizacion = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)

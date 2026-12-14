@@ -524,6 +524,37 @@ def resumen_vuelta(origenes: int, leidos: int, positivos: int, ya: int, enviados
     return texto + (f", {_n(sin_campana)} sin campaña para su operación (no se envían)" if sin_campana else "")
 
 
+# Registros que el IVR de origen todavía va a marcar: No Marcado, Pendiente Marcar Teléfono 2 a 4 y
+# Remarcar (estaq_api.ESTADOS_TELEFONO). De ahí pueden salir más positivos.
+CODIGOS_POR_MARCAR = (0, 96, 97, 98, 126)
+
+
+def por_marcar(registros) -> int:
+    """Cuántos registros de una campaña de origen están por marcar (CODIGOS_POR_MARCAR)."""
+    return sum(1 for r in registros or [] if r.get("Estado código") in CODIGOS_POR_MARCAR)
+
+
+def conteo_vuelta(positivos: int, asignables, enviados_hoy, sin_campana_por: dict, antes: int,
+                  registros, por_marcar_n, hora: str, dia: str) -> dict:
+    """
+    Cuentas de la última vuelta para la tarjeta del puente (jtortiz 11/12/2026: «que me diga cuántos
+    envió y cuántos faltan por enviar»):
+      positivos   positivos únicos que tiene hoy el origen (enviados o no);
+      por_enviar  de los que sí tienen campaña destino, los que aún no se han enviado (salen en la
+                  próxima vuelta: los dejó el máximo por vuelta o un error de la API);
+      sin_campana los que no tienen campaña para su operación (no se envían) y sin_campana_por
+                  {operador: cuántos};
+      antes       ya enviados otro día; registros/por_marcar: del origen (None si no se leyó todo).
+    asignables = [(positivo, campaña)] antes del máximo por vuelta; enviados_hoy = claves enviadas hoy.
+    """
+    enviados = set(enviados_hoy or ())
+    sin = {str(k or "sin operador"): int(n) for k, n in (sin_campana_por or {}).items() if n}
+    return {"dia": dia, "hora": hora, "positivos": int(positivos or 0),
+            "por_enviar": sum(1 for x, _ in asignables or [] if x["clave"] not in enviados),
+            "sin_campana": sum(sin.values()), "sin_campana_por": dict(sorted(sin.items(), key=lambda kv: -kv[1])[:8]),
+            "antes": int(antes or 0), "registros": registros, "por_marcar": por_marcar_n}
+
+
 def resumen_vuelta_consulta(filas: int, validos: int, en_campana: int, ya: int, enviados: int,
                             errores: int) -> str:
     texto = (f"consulta: {_n(filas)} filas, {_n(validos)} marcables, {_n(en_campana)} ya en la campaña, "
