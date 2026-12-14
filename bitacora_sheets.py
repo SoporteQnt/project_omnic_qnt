@@ -7,8 +7,20 @@ sitio; si no existe, se agrega abajo.
 
 Columnas automáticas: Fecha, Día, ID EstaQ, Campaña, Operación, Objetivo, Tipo IVR,
 Base / segmento, Hora inicio, Hora fin, Cargados, Contestó, % contestó, Positivos,
-% positivos, Acuerdos. Sin Líneas ni Costo (bcrodriguez, 14/12/2026).
-Columnas A MANO (el job nunca las escribe): Audio (Campanas_Marcador no trae el audio del IVR), Hipótesis, Resultado vs su tipo, Nota, Decisión, Quién.
+% positivos, Acuerdos, Contactos, Quién. Sin Líneas ni Costo (bcrodriguez, 14/12/2026).
+Se llenan SOLO SI ESTÁN VACÍAS (lo escrito a mano manda): Descripción y Hipótesis (jtortiz 14/12/2026).
+Columnas A MANO (el job nunca las escribe): Audio (Campanas_Marcador no trae el audio del IVR), Resultado vs su tipo, Nota, Decisión.
+
+  Contactos   contactos + recontactos que generó la campaña ese día (resultados_marcador, las reglas de
+              En vivo y del Tablero).
+  Descripción si la campaña salió del Ciclo de cliente, la de su tarea (la misma del correo: título,
+              etapas y estrategia); si no, la que se escribió en Marcador › Enviar o en la ficha de la
+              Bitácora de tareas.
+  Hipótesis   la que dejó la carga de Omnic (con la misma consulta); si no, hipotesis_bitacora con la
+              misma tarea, el mismo nombre o la misma operación × tipo × etapa.
+  Quién       «Analítica» si la subió Juliana o Brayan (creador en EstaQ, analitica_marcador.EQUIPO), se
+              cargó desde Omnic (Enviar, Ciclo, programación, ficha) o su nombre es de Analítica (ANALI…:
+              las cargas de Omnic de antes de las fichas); si no, «Comercial» (jtortiz 14/12/2026).
 
 Fuentes:
   SalesForce.Campanas_Marcador   registros del día (cargados = clientes distintos, contestó = procesado y
@@ -33,9 +45,11 @@ CREDENCIALES = "config/google_key.json"
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 ENCABEZADOS = ["Fecha", "Día", "ID EstaQ", "Campaña", "Operación", "Objetivo", "Tipo IVR", "Audio",
                "Base / segmento", "Hora inicio", "Hora fin", "Cargados", "Contestó", "% contestó",
-               "Positivos", "% positivos", "Acuerdos",
-               "Hipótesis (antes de lanzar)", "Resultado vs su tipo", "Nota: qué aprendí", "Decisión", "Quién"]
-MANUALES = {"Audio", "Hipótesis (antes de lanzar)", "Resultado vs su tipo", "Nota: qué aprendí", "Decisión", "Quién"}
+               "Positivos", "% positivos", "Acuerdos", "Contactos", "Quién", "Descripción",
+               "Hipótesis", "Resultado vs su tipo", "Nota: qué aprendí", "Decisión"]
+MANUALES = {"Audio", "Resultado vs su tipo", "Nota: qué aprendí", "Decisión"}
+SOLO_SI_VACIA = {"Descripción", "Hipótesis"}
+SIN_PARECIDAS = "Sin campañas parecidas en los últimos 30 días: es una prueba nueva."
 TIPOS = ("Predictivo", "Audio", "Doble vía", "Triple vía")
 
 
@@ -130,9 +144,18 @@ def filas_dia(client, dia: date) -> list:
     cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("dia", "DATE", dia)])
     sql = sql_dia(list(bi.NO_CONTESTA), list(dm.RESULTADOS_POSITIVO_IVR),
                   bi._PROCESADO.replace("resultado", "r.resultado").replace("intentos", "r.intentos"))
+    import resultados_marcador as rm
+    hoy = datetime.now().date()
+    try:
+        res = rm.obtener_resultados(client, dia, dia, hoy).get("por_campana") or {}
+    except Exception as exc:
+        logger.warning("Bitácora Sheets: sin contactos (%s)", exc)
+        res = {}
     out = []
     for r in client.query(sql, job_config=cfg).result():
+        rc = res.get(str(r["id"])) or {}
         out.append({
+            "_tipo": r["tipo"] or "", "Contactos": (rc.get("contactos") or 0) + (rc.get("recontactos") or 0),
             "Fecha": dia.isoformat(), "Día": DIAS[dia.weekday()], "ID EstaQ": str(r["id"]),
             "Campaña": r["nombre"] or "", "Operación": im.operacion(r["operador"] or "") if r["operador"] else "",
             "Tipo IVR": tipo_de(r["tipo"], r["nombre"], r["wsp"]),
@@ -144,18 +167,89 @@ def filas_dia(client, dia: date) -> list:
     return out
 
 
-def completar_diseno(client, filas: list) -> None:
+def completar_diseno(client, filas: list, dia: date = None) -> None:
+    """Objetivo, Base / segmento, Descripción, Quién e Hipótesis de cada campaña."""
+    import analitica_marcador as am
     import bitacora_tareas as bt
+    dia = dia or datetime.now().date()
     ids = [f["ID EstaQ"] for f in filas]
     try:
         autos, fichas = bt.leer_automaticos(client, ids), bt.leer_fichas(client, ids)
     except Exception as exc:
         logger.warning("Bitácora Sheets: sin diseño (%s)", exc)
-        return
+        autos, fichas = {}, {}
+    creadores, totales = _creadores(dia)
+    equipo = {u.lower() for u in am.EQUIPO}
     for f in filas:
-        d = bt.elegir_diseno(fichas.get(f["ID EstaQ"]), autos.get(f["ID EstaQ"]))
+        i = f["ID EstaQ"]
+        ficha, auto = fichas.get(i) or {}, autos.get(i)
+        d = bt.elegir_diseno(ficha, auto)
         f["Objetivo"] = d.get("objetivo") or ""
         f["Base / segmento"] = " · ".join(x for x in [d.get("tarea"), d.get("diseno")] if x)[:300]
+        # Si salió del Ciclo de cliente, la descripción de su tarea; si no, la escrita en Enviar o en la ficha
+        # (jtortiz 14/12/2026).
+        if auto and auto.get("origen") in ("ciclo", "terminator"):
+            desc = auto.get("descripcion_ciclo") or " · ".join(auto.get("descripcion") or [])
+        else:
+            desc = ficha.get("descripcion") or ""
+        f["Descripción"] = " ".join(str(desc).split())[:1000]
+        # Las cargas de Omnic quedan en EstaQ con la cuenta del PC (en el de jtortiz, Alison.Gomez): las de
+        # antes de que cada carga dejara su ficha se reconocen por el nombre (ANALITICA, ANALI, ANA…).
+        de_analitica = (bool(ficha) or bool(auto) or (creadores.get(i) or "").strip().lower() in equipo
+                        or am.es_analitica(f["Campaña"]))
+        f["Quién"] = "Analítica" if de_analitica else "Comercial"
+        f["Hipótesis"] = ficha.get("hipotesis") or ""
+    _hipotesis(client, [f for f in filas if not f["Hipótesis"]], autos, totales, dia)
+
+
+def _creadores(dia: date) -> tuple:
+    """({campaña: creador en EstaQ}, {campaña: registros en EstaQ}) de la caché de la Bitácora (lee EstaQ
+    solo lo que falte); si EstaQ falla, lo guardado."""
+    import bitacora
+    try:
+        creadores = bitacora.creadores(dia, dia)
+    except Exception as exc:
+        logger.warning("Bitácora Sheets: sin creadores de EstaQ (%s)", exc)
+        try:
+            import json
+            creadores = json.loads(bitacora.ARCHIVO_CREADORES.read_text(encoding="utf-8")).get("campanas") or {}
+        except (OSError, ValueError):
+            creadores = {}
+    try:
+        totales = bitacora.totales_estaq()
+    except Exception:
+        totales = {}
+    return creadores, totales
+
+
+_recetas_dia = {}   # día → {campaña anterior: {consulta, tarea}}
+
+
+def _hipotesis(client, filas: list, autos: dict, totales: dict, dia: date) -> None:
+    """Hipótesis de las campañas que no la trajeron de su carga en Omnic (hipotesis_bitacora)."""
+    if not filas:
+        return
+    import analitica_marcador as am
+    import bitacora_tareas as bt
+    import hipotesis_bitacora as hb
+    try:
+        hist = hb.historial(client, dia)
+        if dia not in _recetas_dia:
+            previos = bt.leer_automaticos(client, [h["id"] for h in hist])
+            _recetas_dia.clear()
+            _recetas_dia[dia] = {i: {"consulta": "", "tarea": f"{a.get('origen')}:{a.get('tarea')}" if a.get("tarea") else ""}
+                                 for i, a in previos.items()}
+        ops = am.operaciones_campanas(client, dia, dia, datetime.now().date())
+    except Exception as exc:
+        logger.warning("Bitácora Sheets: sin hipótesis (%s)", exc)
+        return
+    for f in filas:
+        a = autos.get(f["ID EstaQ"]) or {}
+        nueva = {"id": f["ID EstaQ"], "nombre": f["Campaña"], "tipo": f.get("_tipo") or "",
+                 "operacion": (ops.get(f["ID EstaQ"]) or {}).get("operacion") or "", "consulta": "",
+                 "tarea": f"{a.get('origen')}:{a.get('tarea')}" if a.get("tarea") else "",
+                 "registros": totales.get(f["ID EstaQ"]) or 0}
+        f["Hipótesis"] = hb.sugerir(hist, nueva, _recetas_dia[dia])["texto"] or SIN_PARECIDAS
 
 
 def _col(i: int) -> str:
@@ -184,6 +278,8 @@ def fusionar(actuales: list, nuevas: list) -> tuple:
         valores = list(base)
         for h, i in idx.items():
             if h in MANUALES or h not in f:
+                continue
+            if h in SOLO_SI_VACIA and str(valores[i] or "").strip():
                 continue
             valores[i] = f[h]
         (act.append((n, valores)) if n else nuevas_filas.append(valores))
@@ -261,7 +357,7 @@ def correr(client, config: dict, dia: date = None, escribir_hoja: bool = True) -
     cfg = leer_config(config)
     dia = dia or datetime.now().date()
     filas = filas_dia(client, dia)
-    completar_diseno(client, filas)
+    completar_diseno(client, filas, dia)
     r = {"dia": dia.isoformat(), "campanas": len(filas), "filas": filas}
     if not escribir_hoja:
         return r
@@ -290,7 +386,11 @@ CAMPOS_BQ = [   # (columna BQ, encabezado de la hoja, tipo)
     ("hora_fin", "Hora fin", "STRING"), ("cargados", "Cargados", "INT64"),
     ("contesto", "Contestó", "INT64"), ("pct_contesto", "% contestó", "FLOAT64"), ("positivos", "Positivos", "INT64"),
     ("pct_positivos", "% positivos", "FLOAT64"), ("acuerdos", "Acuerdos", "INT64"),
+    # jtortiz 14/12/2026: contactos, quién (Analítica / Comercial), descripción e hipótesis.
+    ("contactos", "Contactos", "INT64"), ("quien", "Quién", "STRING"), ("descripcion", "Descripción", "STRING"),
+    ("hipotesis", "Hipótesis", "STRING"),
 ]
+COLUMNAS_NUEVAS = ("contactos", "quien", "descripcion", "hipotesis")   # se agregan a la tabla que ya existía
 
 
 def filas_bq(filas: list, ahora: datetime) -> list:
@@ -312,6 +412,9 @@ def subir_bq(client, dia: date, filas: list) -> int:
     from google.cloud import bigquery
     esquema = [bigquery.SchemaField(c, t) for c, _, t in CAMPOS_BQ] + [bigquery.SchemaField("actualizado", "DATETIME")]
     client.create_table(bigquery.Table(TABLA_BQ, schema=esquema), exists_ok=True)
+    tipos = {c: t for c, _, t in CAMPOS_BQ}
+    client.query(f"ALTER TABLE `{TABLA_BQ}` " + ", ".join(
+        f"ADD COLUMN IF NOT EXISTS {c} {tipos[c]}" for c in COLUMNAS_NUEVAS)).result()
     cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("dia", "DATE", dia)])
     client.query(f"DELETE FROM `{TABLA_BQ}` WHERE fecha = @dia", job_config=cfg).result()
     if filas:

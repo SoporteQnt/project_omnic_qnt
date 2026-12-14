@@ -25,6 +25,12 @@ Por campaña:
 Las fichas solo se agregan (una fila por cambio; vale la última). La copia de prueba usa
 Omnic_Bitacora_Fichas_Prueba.
 
+Cada carga de Omnic (Enviar, Ciclo, programaciones: app._ivr_guardar_cargue) agrega también una fila
+con la hipótesis automática (hipotesis_bitacora), la descripción y el objetivo que se escribieron en
+Enviar y quién cargó (jtortiz 14/12/2026). Esas filas llevan hipotesis (aunque sea ''); las de esta
+página no (NULL). Al leer: la ficha es la última fila de esta página o la última carga con descripción
+u objetivo; la hipótesis, la última no vacía; «cargó», el usuario de la primera carga.
+
 Sin Flask: el cliente de BigQuery llega como parámetro.
 """
 import json
@@ -67,9 +73,11 @@ def _asegurar(client):
         return
     T = bigquery.SchemaField
     obj = bigquery.Table(t, schema=[T("campana", "STRING", "REQUIRED"), *[T(c, "STRING") for c in CAMPOS_FICHA],
-                                    T("usuario", "STRING"), T("actualizado", "DATETIME")])
+                                    T("usuario", "STRING"), T("actualizado", "DATETIME"), T("hipotesis", "STRING")])
     obj.description = "Bitácora de tareas de EstaQ (bitacora_tareas.py): ficha de cada campaña, vale la última."
     client.create_table(obj, exists_ok=True)
+    # Tablas de antes del 14/12/2026: sin hipótesis (la columna se agrega una vez).
+    client.query(f"ALTER TABLE `{t}` ADD COLUMN IF NOT EXISTS hipotesis STRING").result()
     _listas.add(t)
 
 
@@ -103,7 +111,15 @@ def diseno_ciclo(t: dict) -> dict:
     if not lineas:
         lineas = [x for x in [t.get("motivo"), t.get("estrategia")] if x]
     terminator = t.get("origen") == "terminator" or bool(pedido.get("terminator"))
+    # La misma descripción del correo con los clientes (ciclo.descripcion_tarea): título · etapas · estrategia.
+    try:
+        import ciclo as _ci
+        dc = _ci.descripcion_tarea({**t, "etapas": [e for e in str(t.get("etapas") or "").split(",") if e]})
+        texto_ciclo = " · ".join(x for x in (dc.get("titulo"), dc.get("detalle")) if x)
+    except Exception:
+        texto_ciclo = ""
     return {
+        "descripcion_ciclo": texto_ciclo,
         "origen": "terminator" if terminator else "ciclo",
         "tarea": t.get("nombre") or t.get("archivo") or "",
         "objetivo": t.get("etapas") or "",
@@ -176,13 +192,23 @@ def leer_fichas(client, ids: list) -> dict:
     if not ids:
         return {}
     _asegurar(client)
-    sql = f"""SELECT * FROM `{tabla_fichas()}` WHERE campana IN UNNEST(@ids)
-              QUALIFY ROW_NUMBER() OVER (PARTITION BY campana ORDER BY actualizado DESC) = 1"""
+    # Ficha: la última fila de la página (hipotesis NULL) o de una carga con descripción u objetivo. Una
+    # carga sin descripción no borra la ficha escrita antes.
+    sql = f"""SELECT campana,
+                ARRAY_AGG(IF(hipotesis IS NULL OR CONCAT(IFNULL(objetivo, ''), IFNULL(diseno, ''), IFNULL(descripcion, '')) != '',
+                             STRUCT(objetivo, diseno, descripcion, usuario, actualizado), NULL)
+                          IGNORE NULLS ORDER BY actualizado DESC LIMIT 1)[SAFE_OFFSET(0)] AS f,
+                ARRAY_AGG(NULLIF(hipotesis, '') IGNORE NULLS ORDER BY actualizado DESC LIMIT 1)[SAFE_OFFSET(0)] AS hipotesis,
+                ARRAY_AGG(IF(hipotesis IS NOT NULL, usuario, NULL) IGNORE NULLS ORDER BY actualizado LIMIT 1)[SAFE_OFFSET(0)] AS cargo,
+                LOGICAL_OR(hipotesis IS NOT NULL) AS de_carga
+              FROM `{tabla_fichas()}` WHERE campana IN UNNEST(@ids) GROUP BY campana"""
     cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ArrayQueryParameter("ids", "STRING", ids)])
     out = {}
     for r in client.query(sql, job_config=cfg).result():
-        d = dict(r.items())
-        d["actualizado"] = d["actualizado"].strftime("%d/%m/%Y %H:%M") if d.get("actualizado") else ""
+        f = dict(r["f"].items()) if r["f"] else {}
+        d = {"campana": r["campana"], **{c: f.get(c) for c in CAMPOS_FICHA}, "usuario": f.get("usuario") or "",
+             "actualizado": f["actualizado"].strftime("%d/%m/%Y %H:%M") if f.get("actualizado") else "",
+             "hipotesis": r["hipotesis"] or "", "cargo": r["cargo"] or "", "de_carga": bool(r["de_carga"])}
         out[d["campana"]] = d
     return out
 
@@ -197,6 +223,25 @@ def guardar_ficha(client, campana: str, datos: dict, usuario: str, ahora: dateti
     errores = client.insert_rows_json(tabla_fichas(), [fila])
     if errores:
         raise RuntimeError(f"BigQuery no guardó la ficha: {errores}")
+    with _lock:
+        _cache.clear()
+    return fila
+
+
+def guardar_carga(client, campana: str, datos: dict, hipotesis: str, usuario: str, ahora: datetime) -> dict:
+    """Fila de una carga de Omnic: descripción y objetivo de Enviar (pueden ir vacíos), la hipótesis
+    automática ('' si no hubo parecidas) y quién cargó. Con un job de carga (no streaming): así ve la
+    columna hipotesis aunque se acabe de agregar."""
+    from google.cloud import bigquery
+    campana = str(campana or "").strip()
+    if not campana.isdigit():
+        raise ValueError("ID de campaña inválido")
+    _asegurar(client)
+    fila = {"campana": campana, **limpiar_ficha(datos or {}), "usuario": usuario or "",
+            "actualizado": ahora.replace(microsecond=0, tzinfo=None).isoformat(), "hipotesis": str(hipotesis or "")[:4000]}
+    job = client.load_table_from_json([fila], tabla_fichas(), job_config=bigquery.LoadJobConfig(
+        write_disposition="WRITE_APPEND", schema=client.get_table(tabla_fichas()).schema))
+    job.result(timeout=120)
     with _lock:
         _cache.clear()
     return fila

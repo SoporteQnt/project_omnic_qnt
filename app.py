@@ -13818,7 +13818,79 @@ def _ivr_guardar_cargue(campana_id, campana_nombre, tipo_marcado, query, filas, 
         db.session.rollback()
         logger.exception(f"No se pudo guardar el historial del cargue IVR (campaña {campana_id})")
         return None
+    if estado in ("cargado", "creada") and campana_id:
+        _bitacora_anotar_carga(campana_id, campana_nombre, tipo_marcado, query, len(filas or []), usuario,
+                               programacion_id)
     return cargue
+
+
+# ─── Bitácora de campañas EstaQ: cada carga de Omnic deja su ficha (jtortiz 14/12/2026: «que en Enviar
+# pueda escribir la descripción para subirla al Excel sin llenarlo a mano, quién lo subió y la hipótesis
+# la pones tú»). Descripción y objetivo: los de Enviar (o los guardados en la programación, "_bitacora");
+# hipótesis: hipotesis_bitacora con el historial de este PC; quién: el usuario de Omnic. Va en un hilo:
+# la carga ya pasó y no espera a BigQuery. La hoja la toma de ahí (bitacora_sheets).
+def _ivr_bitacora_form(form) -> dict:
+    """{"descripcion", "objetivo"} del bloque «Para la Bitácora» de Enviar ({} si no vienen)."""
+    datos = {"descripcion": str(form.get("bitacora_descripcion") or "").strip()[:2000],
+             "objetivo": str(form.get("bitacora_objetivo") or "").strip()[:40]}
+    return {k: v for k, v in datos.items() if v}
+
+
+def _ivr_bitacora_campos(form, guardados=None) -> dict:
+    """{"_bitacora": {...}} para los campos de una programación (con "_" no va a EstaQ). Al editar sin
+    esos campos en el formulario se conserva lo guardado."""
+    if "bitacora_descripcion" in form or "bitacora_objetivo" in form:
+        datos = _ivr_bitacora_form(form)
+    else:
+        datos = (guardados or {}).get("_bitacora") or {}
+    return {"_bitacora": datos} if datos else {}
+
+
+def _bitacora_anotar_carga(campana_id, nombre, tipo_marcado, query, registros, usuario, programacion_id):
+    from flask import has_request_context
+    from database import ProgramacionIvr
+    datos = {}
+    try:
+        # Abierta con «Cargar» del Ciclo: la descripción es la de su tarea (la pone bitacora_sheets).
+        if has_request_context() and request.method == "POST" and not request.form.get("ciclo_tarea"):
+            datos = _ivr_bitacora_form(request.form)
+        if not datos and programacion_id:
+            prog = db.session.get(ProgramacionIvr, programacion_id)
+            datos = (json.loads(prog.campos or "{}").get("_bitacora") or {}) if prog else {}
+    except Exception:
+        logger.exception("Bitácora: no se pudo leer la descripción de la carga")
+    usuario = usuario or (registro_logs.usuario_sesion() if has_request_context() else "") or ""
+
+    def anotar():
+        import analitica_marcador as _am
+        import bitacora_tareas as _bt
+        import hipotesis_bitacora as _hb
+        from database import IvrCargue
+        with app.app_context():
+            try:
+                if not _ivr_init_bq():
+                    return
+                ahora = datetime.now(COLOMBIA_TZ)
+                hoy = ahora.date()
+                hipotesis = ""
+                try:
+                    hist = _hb.historial(bq_client, hoy)
+                    filas = (db.session.query(IvrCargue.campana_id, IvrCargue.consulta_sql, IvrCargue.programacion_id)
+                             .filter(IvrCargue.fecha >= datetime.combine(hoy - timedelta(days=_hb.DIAS_HISTORIA + 1),
+                                                                         datetime.min.time()),
+                                     IvrCargue.estado != "error").all())
+                    nueva = {"id": str(campana_id), "nombre": nombre or "", "registros": registros,
+                             "tipo": _am.TIPO_DE_OMNIC.get((tipo_marcado or "").lower(), tipo_marcado or ""),
+                             "consulta": _hb.clave_consulta(query),
+                             "tarea": f"programacion:{programacion_id}" if programacion_id else ""}
+                    hipotesis = _hb.sugerir(hist, nueva, _hb.recetas_cargues(filas))["texto"]
+                except Exception:
+                    logger.exception(f"Bitácora: sin hipótesis para la campaña {campana_id}")
+                _bt.guardar_carga(bq_client, str(campana_id), datos, hipotesis, usuario, ahora)
+            except Exception:
+                logger.exception(f"Bitácora: no se pudo anotar la carga de la campaña {campana_id}")
+
+    _threading.Thread(target=anotar, name=f"bitacora-{campana_id}", daemon=True).start()
 
 
 def _ivr_avisar_a(form) -> list:
@@ -15870,7 +15942,8 @@ def ivr_programar():
         with open(ruta, "wb") as fh:
             fh.write(contenido)
         rutas[campo] = ruta
-    prog.campos = json.dumps({**campos, "_audios": rutas, **_ivr_descripcion_correo(form)}, ensure_ascii=False)
+    prog.campos = json.dumps({**campos, "_audios": rutas, **_ivr_descripcion_correo(form), **_ivr_bitacora_campos(form)},
+                             ensure_ascii=False)
     db.session.commit()
     agendar_programacion_ivr(prog)
     log_activity(f"🗓️ Programación IVR #{prog.id} '{prog.nombre}': {_ivr_texto_cuando(prog)}")
@@ -16234,7 +16307,8 @@ def ivr_programacion_editar(prog_id):
     # Descripción para el correo: la del formulario; si no la trae, sigue la guardada.
     descripcion = (_ivr_descripcion_correo(form) if "descripcion_correo" in form
                    else {k: v for k, v in guardados.items() if k == "_descripcion_correo"})
-    prog.campos = json.dumps({**campos, "_audios": rutas, **descripcion}, ensure_ascii=False)
+    prog.campos = json.dumps({**campos, "_audios": rutas, **descripcion, **_ivr_bitacora_campos(form, guardados)},
+                             ensure_ascii=False)
     for columna, valor in cuando.items():
         setattr(prog, columna, valor)
     antes = prog.estado
