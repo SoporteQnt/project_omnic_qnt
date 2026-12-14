@@ -87,8 +87,10 @@ def _no_contesta_sql() -> str:
 
 # ─── Consulta ────────────────────────────────────────────────────────────────
 
-def sql_bitacora(intradia_ant: str, tablas_sms: list) -> str:
+def sql_bitacora(intradia_ant: str, tablas_sms: list, solo_analitica: bool = True) -> str:
+    """solo_analitica=False: toda campaña de @ids, sin mirar el nombre (bitacora_tareas.py)."""
     from aviso_campanas import PATRON_ANALITICA
+    nombre_ok = f"REGEXP_CONTAINS(UPPER(nombre), r'{PATRON_ANALITICA.pattern}') AND " if solo_analitica else ""
     sms = "\nUNION ALL\n".join(
         f"SELECT Contacto__c, SAFE.PARSE_DATE('%Y-%m-%d', SUBSTR(fecha_, 1, 10)) AS dia, Mensajes FROM {t} "
         f"WHERE Mensajes > 0 AND fecha_ >= CAST(@desde AS STRING)" for t in tablas_sms)
@@ -103,7 +105,7 @@ WITH crudo AS (   -- Campanas_Marcador a veces repite cada registro idéntico: D
   WHERE Fecha BETWEEN @desde AND @hasta AND IFNULL(TRIM(Info1), '') != ''
 ),
 m AS (   -- de Analítica: nombre de Analítica Y subida por el equipo (@ids, del listado de EstaQ)
-  SELECT * FROM crudo WHERE REGEXP_CONTAINS(UPPER(nombre), r'{PATRON_ANALITICA.pattern}') AND id IN UNNEST(@ids)
+  SELECT * FROM crudo WHERE {nombre_ok}id IN UNNEST(@ids)
 ),
 cli AS (SELECT DISTINCT dia, id, c FROM m),
 clientes AS (SELECT DISTINCT c FROM cli),
@@ -316,14 +318,14 @@ def totales_estaq() -> dict:
 
 
 def obtener(client, corte: date, ahora: datetime, refrescar: bool = False, usuarios: list = None,
-            leer=_leer_estaq) -> list:
-    """Filas del mes de `corte`, del día 1 al corte (caché 10 min). Solo campañas con nombre
-    de Analítica subidas por `usuarios` (creador en EstaQ)."""
+            leer=_leer_estaq, solo_analitica: bool = True) -> list:
+    """Filas del mes de `corte`, del día 1 al corte (caché 10 min). Solo campañas subidas por
+    `usuarios` (creador en EstaQ) y, con solo_analitica, con nombre de Analítica."""
     from google.cloud import bigquery
     import contacto as ct
     import aviso_campanas as av
     desde = corte.replace(day=1)
-    clave = corte.isoformat()
+    clave = corte.isoformat() + ("" if solo_analitica else "|todas")
     with _cache_lock:
         hit = _cache.get(clave)
         if hit and not refrescar and time.time() - hit[0] < CACHE_SEG:
@@ -346,7 +348,7 @@ def obtener(client, corte: date, ahora: datetime, refrescar: bool = False, usuar
     hasta = _ultimo_dia_fuentes(client, desde, tablas_sms[0])
     registros = totales_estaq()
     filas = []
-    for r in client.query(sql_bitacora(intradia_ant, tablas_sms), job_config=cfg).result():
+    for r in client.query(sql_bitacora(intradia_ant, tablas_sms, solo_analitica), job_config=cfg).result():
         f = dict(r.items())
         f["fecha_corte"] = f["fecha_corte"].isoformat()
         for k in SUMABLES:

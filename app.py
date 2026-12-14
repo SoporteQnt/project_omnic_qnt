@@ -1295,7 +1295,8 @@ def _sms_filas_de_peticion(data):
     Mensaje del mensaje elegido va en las filas que no lo traen, con su link
     (PBX, PAG, LAND), y Contacto__c = Id Cliente para el filtro de cartera.
     """
-    from services.sms_excel import aplicar_link_whatsapp, completar_desde_pantalla, con_contacto
+    from services.sms_excel import (aplicar_link_whatsapp, aplicar_link_mensaje, completar_desde_pantalla,
+                                    con_contacto)
 
     link_whatsapp = (data.get("link_whatsapp") or "").strip()
     id_mensaje = (data.get("id_mensaje") or "").strip()
@@ -1322,13 +1323,34 @@ def _sms_filas_de_peticion(data):
                                        "del Excel (etapa judicial cerrada, asesor de confirmación, mora -99 o recaudo "
                                        "este mes)."}), 400)
         completar_desde_pantalla(filas, link_whatsapp, id_mensaje)
+        aplicar_link_mensaje(filas, data.get("link"))
         return filas, f"Excel: {cache['archivo']}", None
 
     query = (data.get("query") or "").strip()
     rows, error_response = _get_sms_rows(query)
     if rows:
         aplicar_link_whatsapp(rows, link_whatsapp, id_mensaje)
+        aplicar_link_mensaje(rows, data.get("link"))
     return rows, query, error_response
+
+
+def _sms_ids_de_peticion(data):
+    """ID del mensaje e ID de la campaña del constructor (van a Infobip en callbackData y campaignReferenceId)."""
+    return {"id_mensaje": (data.get("id_mensaje") or "").strip(),
+            "id_campana": (data.get("id_campana") or "").strip()}
+
+
+def _sms_guardar_ids(prog, data):
+    """Guarda en la programación los IDs y el link del constructor (se usan al ejecutarla)."""
+    ids = _sms_ids_de_peticion(data)
+    prog.id_mensaje = ids["id_mensaje"] or None
+    prog.id_campana = ids["id_campana"] or None
+    prog.link_mensaje = (data.get("link") or "").strip() or None
+    db.session.commit()
+
+
+def _sms_ids_de_programacion(prog):
+    return {"id_mensaje": prog.id_mensaje or "", "id_campana": prog.id_campana or ""}
 
 
 @app.route("/api/sms/excel", methods=["POST"])
@@ -1610,7 +1632,8 @@ def sms_send():
         result = _enviar_sms_con_log(
             rows, plantilla, infobip_config,
             client=bq_client, campaign=campaign, usuario=usuario,
-            query_sql=origen, allow_resend=allow_resend, flash=_sms_flash(data, "cocom")
+            query_sql=origen, allow_resend=allow_resend, flash=_sms_flash(data, "cocom"),
+            **_sms_ids_de_peticion(data)
         )
         registrar_resumen_sms(campaign, usuario, origen, plantilla,
                              result["total_preparados"], result["enviados"],
@@ -2029,7 +2052,10 @@ def execute_sms_schedule(schedule_id: str, reenvio=None):
                 filas = fetched["rows"]
                 if prog.link_whatsapp:
                     from services.sms_excel import aplicar_link_whatsapp
-                    aplicar_link_whatsapp(filas, prog.link_whatsapp)
+                    aplicar_link_whatsapp(filas, prog.link_whatsapp, prog.id_mensaje or "")
+            if prog.link_mensaje:
+                from services.sms_excel import aplicar_link_mensaje
+                aplicar_link_mensaje(filas, prog.link_mensaje)
 
             if (prog.proveedor or 'cocom') == 'raptor':
                 # Igual que COCOM: lo que lanza excepción pasa antes de llamar a Raptor (se reintenta
@@ -2049,7 +2075,7 @@ def execute_sms_schedule(schedule_id: str, reenvio=None):
                 usuario=prog.usuario or "sistema",
                 query_sql=prog.consulta_sql,
                 allow_resend=bool(prog.confirmar_reenvio),
-                flash=bool(prog.flash),
+                flash=bool(prog.flash), **_sms_ids_de_programacion(prog),
             )
 
             if tipo == 'simple':
@@ -2226,6 +2252,9 @@ def _sms_ejecutar_vuelta(prog, reenvio=None):
         if not fetched.get("success"):
             raise SmsServiceError(fetched.get("message", "Error en consulta"))
         filas = fetched["rows"]
+        if prog.link_mensaje:
+            from services.sms_excel import aplicar_link_mensaje
+            aplicar_link_mensaje(filas, prog.link_mensaje)
         columna = detectar_columna_telefono(filas) if filas else None
         nuevas, claves_nuevas, repetidas = _vuelta_filtrar("sms", prog, filas, lambda f: f.get(columna), hoy)
         claves = _vuelta_guardar_enviados("sms", prog, hoy, claves_nuevas)
@@ -2237,7 +2266,7 @@ def _sms_ejecutar_vuelta(prog, reenvio=None):
                     nuevas, prog.plantilla, (CONFIG or load_config()).get("infobip", {}),
                     programacion=prog.id, client=bq_client, campaign=prog.campana or "",
                     usuario=prog.usuario or "sistema", query_sql=prog.consulta_sql,
-                    allow_resend=bool(prog.confirmar_reenvio), flash=bool(prog.flash),
+                    allow_resend=bool(prog.confirmar_reenvio), flash=bool(prog.flash), **_sms_ids_de_programacion(prog),
                 )
                 salio = True
                 enviados = resultado.get("total_preparados", 0)
@@ -2505,6 +2534,7 @@ def sms_programar_simple():
 
         from database import ProgramacionSms
         prog = ProgramacionSms.query.get(schedule_id)
+        _sms_guardar_ids(prog, data)
         agendar_programacion_sms(prog)
 
         log_gui_action(
@@ -2611,6 +2641,7 @@ def sms_programar_recurrente():
 
         from database import ProgramacionSms
         prog = ProgramacionSms.query.get(schedule_id)
+        _sms_guardar_ids(prog, data)
         agendar_programacion_sms(prog)
 
         cuando = descripcion_intervalo(prog) or f"todos los días a las {hora_inicio}"
@@ -2758,17 +2789,61 @@ def sms_mensajes_operacion_flexible():
 
 
 # ==================== SMS - CRUD MENSAJES (SQLite) ====================
+# Constructor de mensajes igual a Valoro: plantilla por momento del cliente y etapa (1 a 4), con el
+# ID del mensaje, el ID de la campaña y el link que van en el envío a Infobip.
+
+MOMENTOS_SUGERIDOS = ["Mora corta", "Mora larga", "Cliente al día", "Acuerdo de pago",
+                      "Recordatorio de pago", "Paz y salvo"]
+ETAPAS_SMS = (1, 2, 3, 4)
+
+
+def _momentos_sms():
+    """Momentos sugeridos más los guardados en las plantillas SMS, sin repetir."""
+    from database import MensajeOperacion
+    guardados = [m for (m,) in db.session.query(MensajeOperacion.Momento).distinct()]
+    vistos, lista = set(), []
+    for momento in MOMENTOS_SUGERIDOS + sorted(m.strip() for m in guardados if m and m.strip()):
+        if momento.lower() not in vistos:
+            vistos.add(momento.lower())
+            lista.append(momento)
+    return lista
+
+
+def _leer_etapa(valor):
+    """Etapa 1 a 4, o None si viene vacía. ValueError si no es válida."""
+    if valor in (None, ""):
+        return None
+    etapa = int(valor)
+    if etapa not in ETAPAS_SMS:
+        raise ValueError("La etapa debe ser 1, 2, 3 o 4")
+    return etapa
+
+
+def _texto_o_none(valor):
+    return (str(valor or "")).strip() or None
+
 
 @app.route("/config-mensajes")
 def config_mensajes():
-    return render_template("config_mensajes.html")
+    return render_template("config_mensajes.html", momentos=_momentos_sms())
 
 
 @app.route("/api/sms/mensajes", methods=["GET"])
 def api_mensajes_list():
+    """Plantillas SMS. ?momento=X y ?etapa=N filtran; ?activos=1 solo las activas (constructor)."""
     try:
         from database import MensajeOperacion
-        mensajes = MensajeOperacion.query.order_by(MensajeOperacion.Operador, MensajeOperacion.Tipo, MensajeOperacion.id.desc()).all()
+        query = MensajeOperacion.query
+        momento = (request.args.get("momento") or "").strip()
+        if momento:
+            query = query.filter(MensajeOperacion.Momento == momento)
+        etapa = (request.args.get("etapa") or "").strip()
+        if etapa:
+            query = query.filter(MensajeOperacion.Etapa == int(etapa))
+        if request.args.get("activos") == "1":
+            query = query.filter(MensajeOperacion.Estado == 1)
+        mensajes = query.order_by(MensajeOperacion.Momento, MensajeOperacion.Etapa,
+                                  MensajeOperacion.id.desc()).all()
         return jsonify({"success": True, "items": [m.to_dict() for m in mensajes]})
     except Exception as exc:
         return jsonify({"success": False, "message": str(exc)}), 500
@@ -2779,15 +2854,19 @@ def api_mensajes_create():
     try:
         from database import MensajeOperacion, db
         data = request.get_json() or {}
-        operador = (data.get("operador") or "").strip()
+        momento = (data.get("momento") or "").strip()
         mensaje_texto = (data.get("mensaje") or "").strip()
-        tipo = (data.get("tipo") or "").strip()
-        operadores = (data.get("operadores") or "").strip()
-        categoria = (data.get("categoria") or "").strip()
-        estado = int(data.get("estado", 1))
-        if not operador or not mensaje_texto:
-            return jsonify({"success": False, "message": "Operador y mensaje son obligatorios"}), 400
-        nuevo = MensajeOperacion(Operador=operador, Mensaje=mensaje_texto, Tipo=tipo, Categoria=categoria, Operadores=operadores, Estado=estado)
+        if not momento or not mensaje_texto:
+            return jsonify({"success": False, "message": "Momento y mensaje son obligatorios"}), 400
+        try:
+            etapa = _leer_etapa(data.get("etapa"))
+        except ValueError:
+            return jsonify({"success": False, "message": "La etapa debe ser 1, 2, 3 o 4"}), 400
+        nuevo = MensajeOperacion(Momento=momento, Etapa=etapa, Mensaje=mensaje_texto,
+                                 Estado=int(data.get("estado", 1)), Operador="",
+                                 IdMensaje=_texto_o_none(data.get("id_mensaje")),
+                                 IdCampana=_texto_o_none(data.get("id_campana")),
+                                 Link=_texto_o_none(data.get("link")))
         db.session.add(nuevo)
         db.session.commit()
         return jsonify({"success": True, "message": "Mensaje creado", "item": nuevo.to_dict()})
@@ -2799,16 +2878,25 @@ def api_mensajes_create():
 def api_mensajes_update(mensaje_id):
     try:
         from database import MensajeOperacion, db
-        mensaje = MensajeOperacion.query.get(mensaje_id)
+        mensaje = db.session.get(MensajeOperacion, mensaje_id)
         if not mensaje:
             return jsonify({"success": False, "message": "Mensaje no encontrado"}), 404
         data = request.get_json() or {}
-        if "operador" in data: mensaje.Operador = data["operador"].strip()
-        if "mensaje" in data: mensaje.Mensaje = data["mensaje"].strip()
-        if "tipo" in data: mensaje.Tipo = data["tipo"].strip()
-        if "categoria" in data: mensaje.Categoria = data["categoria"].strip()
+        if "momento" in data: mensaje.Momento = (data["momento"] or "").strip()
+        if "etapa" in data:
+            try:
+                mensaje.Etapa = _leer_etapa(data["etapa"])
+            except ValueError:
+                db.session.rollback()
+                return jsonify({"success": False, "message": "La etapa debe ser 1, 2, 3 o 4"}), 400
+        if "mensaje" in data: mensaje.Mensaje = (data["mensaje"] or "").strip()
+        if "id_mensaje" in data: mensaje.IdMensaje = _texto_o_none(data["id_mensaje"])
+        if "id_campana" in data: mensaje.IdCampana = _texto_o_none(data["id_campana"])
+        if "link" in data: mensaje.Link = _texto_o_none(data["link"])
         if "estado" in data: mensaje.Estado = int(data["estado"])
-        if "operadores" in data: mensaje.Operadores = data["operadores"].strip()
+        if not mensaje.Momento or not mensaje.Mensaje:
+            db.session.rollback()
+            return jsonify({"success": False, "message": "Momento y mensaje son obligatorios"}), 400
         db.session.commit()
         return jsonify({"success": True, "message": "Mensaje actualizado", "item": mensaje.to_dict()})
     except Exception as exc:
@@ -3752,7 +3840,7 @@ def email_plantillas_eliminar(plantilla_id):
 @app.route("/plantillas")
 def plantillas_galeria():
     """Galería de plantillas de email y SMS (traída de Valoro): vista como le llega al cliente y CRUD."""
-    return render_template("plantillas.html")
+    return render_template("plantillas.html", momentos=_momentos_sms(), etapas=ETAPAS_SMS)
 
 
 @app.route("/programaciones")
@@ -8958,6 +9046,77 @@ def contacto_clientes_datos():
         client, _contacto_mes_pedido(ahora.date()), ahora, refrescar))
 
 
+# ─── Intensidad a la venta (intensidad_venta.py, docs/performance.md; bcrodriguez 11/12/2026) ──
+@app.route("/contacto/intensidad")
+def contacto_intensidad_pagina():
+    return render_template("contacto/intensidad.html")
+
+
+def _intensidad_args(hoy):
+    """(mes de referencia, mes en curso, grupo, operador). Referencia: un mes cerrado con foto
+    diaria (desde 2026-10); por defecto el anterior."""
+    import contacto as _ct
+    actual = _ct.mes_de(hoy)
+    cerrados = [m for m in _ct.meses_del_anio(hoy) if "2026-10" <= m < actual]
+    if not cerrados:
+        cerrados = [_ct.mes_anterior(actual)]
+    ref = (request.args.get("ref") or "").strip()
+    grupo, operador, _ = _contacto_filtros()
+    return (ref if ref in cerrados else cerrados[-1]), actual, cerrados, grupo, operador
+
+
+def _intensidad_datos(client, ahora, refrescar=False):
+    import intensidad_venta as _iv
+    hoy = ahora.date()
+    ref, actual, cerrados, grupo, operador = _intensidad_args(hoy)
+    filas_ref = _iv.agregado(client, ref, hoy, refrescar)
+    filas_act = _iv.agregado(client, actual, hoy, refrescar)
+    pares = sorted({(f["g"], f["o"]) for f in filas_ref + filas_act if f.get("o")})
+    return {"ref": ref, "mes": actual, "refs": cerrados, "grupo": grupo, "operador": operador,
+            "operadores": [{"grupo": g, "operador": o} for g, o in pares],
+            "resumen": _iv.analizar(filas_ref, filas_act, grupo, operador),
+            "por_operador": _iv.por_operador(filas_ref, filas_act, grupo)}
+
+
+@app.route("/api/contacto/intensidad")
+def contacto_intensidad_datos():
+    refrescar = request.args.get("refrescar") == "1"
+    return _contacto_responder(lambda client, ahora: _intensidad_datos(client, ahora, refrescar))
+
+
+@app.route("/api/contacto/intensidad/clientes.xlsx")
+def contacto_intensidad_excel():
+    """Contactados del mes SIN acuerdo, con cuartil y barridos que faltan para la meta (sin
+    teléfonos ni fallecidos). q = 1..4 o vacío (todos). Se registra como descarga."""
+    import intensidad_venta as _iv
+    ahora = datetime.now(COLOMBIA_TZ)
+    q = (request.args.get("q") or "").strip()
+    if q not in ("", "1", "2", "3", "4"):
+        return jsonify({"error": "Cuartil no válido"}), 400
+    try:
+        client = get_bigquery_client()
+        datos = _intensidad_datos(client, ahora)
+        res = datos["resumen"]
+        rango = next(([d, h] for k, d, h in res["rangos"] if str(k) == q), [None, None]) if q else [None, None]
+        if q and rango[0] is None:
+            return jsonify({"error": "Ese cuartil no existe para el filtro elegido"}), 400
+        # El último cuartil incluye a los que ya pasaron su tope (cuartil_de los manda al más cercano).
+        hasta_b = None if q and int(q) == res["rangos"][-1][0] else rango[1]
+        desde_b = None if q and int(q) == res["rangos"][0][0] else rango[0]
+        intradia, rebanca, hasta = _iv.tablas_y_corte(client, datos["mes"], ahora.date())
+        import contacto as _ct
+        filas = _ct._filas(client, _iv.sql_detalle(intradia, rebanca, datos["mes"], hasta, datos["grupo"],
+                                                   datos["operador"], desde_b, hasta_b))
+        contenido = _iv.excel(filas, res, q)
+    except Exception as e:
+        logger.exception("Intensidad a la venta: no se pudo descargar")
+        return jsonify({"error": f"No se pudo descargar: {e}"}), 500
+    nombre = re.sub(r"[^\w\-]+", "_", "_".join(x for x in ["intensidad", datos["mes"], datos["grupo"], datos["operador"],
+                                                             f"Q{q}" if q else "todos"] if x))
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre[:120] + ".xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @app.route("/api/contacto/alertas")
 def contacto_alertas_datos():
     import contacto as _ct
@@ -9843,6 +10002,37 @@ def resumen_hora_programado():
         logger.exception(f"Resumen de la hora: no se pudo armar: {e}")
 
 
+# ─── Bitácora de campañas EstaQ en Google Sheets (bitacora_sheets.py, bcrodriguez 14/12/2026) ──
+# Cada 2 horas (8:10–18:10 lun–sáb) y 19:10 de cierre. Solo donde config.json tiene
+# "bitacora_sheets" con activo = true (una sola copia). Nunca escribe las columnas manuales.
+def bitacora_sheets_programado():
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import bitacora_sheets as _bs
+    if es_copia_prueba():
+        return
+    cfg = _bs.leer_config(_be.load_config())
+    if not cfg["activo"]:
+        return
+    try:
+        r = _bs.correr(get_bigquery_client(), {"bitacora_sheets": cfg})
+        log_task(f"📒 Bitácora Sheets: {r['campanas']} campañas · {r.get('actualizadas', 0)} actualizadas · "
+                 f"{r.get('agregadas', 0)} nuevas")
+    except Exception as e:
+        logger.exception(f"Bitácora Sheets: no se pudo llenar: {e}")
+
+
+scheduler.add_job(
+    bitacora_sheets_programado,
+    trigger=CronTrigger(day_of_week="mon-sat", hour="8,10,12,14,16,18,19", minute=10, timezone=COLOMBIA_TZ),
+    id="bitacora_sheets",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=900,
+)
+
+
 scheduler.add_job(
     resumen_hora_programado,
     trigger=CronTrigger(minute=MINUTO_RESUMEN_HORA, timezone=COLOMBIA_TZ),
@@ -10060,6 +10250,92 @@ def bitacora_excel():
         return jsonify({"error": f"No se pudo armar el Excel: {e}"}), 500
     return send_file(io.BytesIO(contenido), as_attachment=True, download_name=f"bitacora_analitica_{corte}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# Marcador › Canales en vivo (canales_estaq.py, docs/marcador.md): canales usados de EstaQ
+# minuto a minuto y alerta al llegar al tope (430 por defecto).
+def _canales_cfg():
+    import backend as _be
+    import canales_estaq as _ce
+    return _ce.leer_config(_be.load_config())
+
+
+def _canales_avisar(texto):
+    log_activity(texto, "WARNING")
+
+
+@app.route("/ivr/canales")
+def ivr_canales_pagina():
+    return render_template("ivr/canales.html", umbral=_canales_cfg()["umbral"])
+
+
+@app.route("/api/ivr/canales")
+def ivr_canales_datos():
+    import canales_estaq as _ce
+    cfg = _canales_cfg()
+    datos = _ce.leer(cfg["umbral"], datetime.now(COLOMBIA_TZ).replace(tzinfo=None), avisar=_canales_avisar)
+    return jsonify({**datos, "monitor_activo": cfg["activo"]})
+
+
+def canales_estaq_programado():
+    """Cada minuto con canales_estaq.activo: lee EstaQ aunque nadie tenga la página abierta."""
+    import canales_estaq as _ce
+    cfg = _canales_cfg()
+    if not cfg["activo"]:
+        return
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    if not 6 <= ahora.hour < 21:
+        return
+    try:
+        _ce.leer(cfg["umbral"], ahora, avisar=_canales_avisar)
+    except Exception:
+        logger.exception("Canales EstaQ: no se pudo leer")
+
+
+scheduler.add_job(canales_estaq_programado, "interval", seconds=60, id="canales_estaq", replace_existing=True,
+                  max_instances=1, coalesce=True)
+
+
+# Marcador › Bitácora de tareas (bitacora_tareas.py, docs/marcador.md): diseño, descripción
+# y cómo va cada campaña que el equipo sube a EstaQ (todas, no solo las de Analítica).
+@app.route("/bitacora/tareas")
+def bitacora_tareas_pagina():
+    return render_template("bitacora_tareas.html", hoy=datetime.now(COLOMBIA_TZ).date().isoformat())
+
+
+@app.route("/api/bitacora/tareas")
+def bitacora_tareas_datos():
+    """?corte=AAAA-MM-DD (por defecto hoy) &refrescar=1: las campañas del mes del corte."""
+    import bitacora_tareas as _bt
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    try:
+        corte = _bitacora_corte(ahora)
+        datos = _bt.obtener(get_bigquery_client(), corte, ahora, _bitacora_usuarios(),
+                            request.args.get("refrescar") == "1")
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Bitácora de tareas: no se pudo armar")
+        return jsonify({"error": f"No se pudo armar la bitácora de tareas: {e}"}), 500
+    return jsonify(datos)
+
+
+@app.route("/api/bitacora/tareas/<campana>/ficha", methods=["POST"])
+def bitacora_tareas_ficha(campana):
+    """Guarda la ficha (objetivo, diseño, descripción) de una campaña. Solo Admin (no-GET)."""
+    import bitacora_tareas as _bt
+    from flask import g
+    usuario = getattr(getattr(g, "usuario", None), "usuario", "") or ""
+    try:
+        fila = _bt.guardar_ficha(get_bigquery_client(), campana, request.get_json(silent=True) or {}, usuario,
+                                 datetime.now(COLOMBIA_TZ))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.exception("Bitácora de tareas: no se pudo guardar la ficha")
+        return jsonify({"error": f"No se pudo guardar la ficha: {e}"}), 500
+    log_activity(f"📒 Bitácora de tareas: ficha de la campaña {fila['campana']} guardada por {usuario or 'sin usuario'}")
+    return jsonify({"ok": True, "actualizado": fila["actualizado"]})
 
 
 @app.route("/api/bitacora/prueba", methods=["POST"])
@@ -10604,7 +10880,10 @@ def flujos_pagina():
     return render_template("contacto/flujos.html", canales=_fs.CANALES, operaciones=_fs.OPERACIONES,
                            canales_crear=_fs.CANALES_CREAR, defecto_crear=_fs.DEFECTO_CREAR, proveedores_sms=_fs.PROVEEDORES_SMS,
                            resultados=_fs.RESULTADOS, cajas=[[k, n, list(r)] for k, n, r in _fs.CAJAS],
-                           recetas=_fs.recetas_para_pantalla(), max_lineas=_fs.MAX_LINEAS)
+                           recetas=_fs.recetas_para_pantalla(), max_lineas=_fs.MAX_LINEAS,
+                           mensajes_defecto=_fs.mensajes_defecto(),
+                           tipos_mensaje=[[k, n, l or _fs.MAX_MENSAJE_SMS, e] for k, n, l, e in _fs.TIPOS_MENSAJE],
+                           nombres_op={**_fs.NOMBRE_OPERACION, "OTROS": "Otros"})
 
 
 @app.route("/api/flujos")
@@ -10665,6 +10944,33 @@ def flujos_atribucion(flujo_id):
         return jsonify({"error": str(exc)}), 500
 
 
+@app.route("/api/flujos/<int:flujo_id>/recuperados")
+def flujos_recuperados(flujo_id):
+    """Perdidos que volvieron a tener contacto efectivo después de que el flujo los marcó, por
+    operación y contra la meta (flujos_recuperados.py). campanas = IDs medidos del flujo. Solo
+    cifras, sin clientes."""
+    import flujos_seguimiento as _fs
+    import flujos_recuperados as _fr
+    from database import FlujoSeguimiento
+    flujo_db = FlujoSeguimiento.query.get(flujo_id)
+    if flujo_db is None:
+        return jsonify({"error": "Ese flujo ya no existe."}), 404
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde, hasta = _fs.rango(flujo_db.desde, flujo_db.hasta, hoy)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"error": "No se pudo inicializar BigQuery."}), 500
+    try:
+        return jsonify(_fr.obtener(bq_client, request.args.get("campanas") or "", desde, hasta, hoy))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error midiendo los recuperados de un flujo")
+        return jsonify({"error": str(exc)}), 500
+
+
 @app.route("/api/flujos", methods=["POST"])
 @app.route("/api/flujos/<int:flujo_id>", methods=["POST"])
 def flujos_guardar(flujo_id=None):
@@ -10700,6 +11006,26 @@ def _flujos_ajustes():
         except ValueError:
             continue
     return _fs.ajustes_de_filas(filas)
+
+
+@app.route("/api/flujos/<int:flujo_id>/mensajes", methods=["POST"])
+def flujos_mensajes_guardar(flujo_id):
+    """Mensajes del flujo por operación: SMS, audio de la doble vía (solo para leerlo) y SMS a quien
+    escuchó y no marcó (Admin, como toda ruta no-GET). Vacío = el de por defecto."""
+    import flujos_seguimiento as _fs
+    from database import FlujoSeguimiento
+    f = FlujoSeguimiento.query.get(flujo_id)
+    if f is None:
+        return jsonify({"error": "Ese flujo ya no existe."}), 404
+    try:
+        mensajes = _fs.normalizar_mensajes(request.get_json(silent=True) or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    f.mensajes = json.dumps(mensajes, ensure_ascii=False)
+    f.actualizado = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    f.usuario = registro_logs.usuario_sesion()
+    db.session.commit()
+    return jsonify({"ok": True, "flujo": f.to_dict()})
 
 
 @app.route("/api/flujos/ajustes")
@@ -10773,7 +11099,7 @@ def flujos_copiar(flujo_id):
         return jsonify({"error": str(e)}), 400
     f = FlujoSeguimiento(nombre=campos["nombre"], operacion=campos["operacion"], objetivo=campos["objetivo"],
                          desde=campos["desde"], hasta=campos["hasta"], notas=campos["notas"],
-                         pasos=json.dumps(campos["pasos"], ensure_ascii=False),
+                         pasos=json.dumps(campos["pasos"], ensure_ascii=False), mensajes=origen.mensajes,
                          usuario=registro_logs.usuario_sesion())
     db.session.add(f)
     db.session.commit()
@@ -10972,11 +11298,17 @@ def _flujos_ejecutar_activacion(f, flujo, pl, ahora):
                 sql = _fa.consulta_rama(origen, m["resultados"], m["tel_origen"], m["telefono"])
             else:
                 sql = m["consulta"].strip().rstrip(";")
+            if m.get("mensajes"):   # sin mensaje propio: el de la operación de cada cliente
+                sql = _fa.sql_con_mensaje(sql, m["mensajes"])
             cuando = datetime.strptime(f"{hoy} {m['hora']}", "%Y-%m-%d %H:%M")
             prog_sms = ProgramacionSms(tipo_programacion="simple", consulta_sql=sql, plantilla=m["mensaje"],
                                        campana=m["nombre"][:100], usuario=usuario or "flujos", estado="pendiente",
                                        fecha_programada=max(cuando, ahora + timedelta(minutes=1)),
                                        hora_inicio=m["hora"], proveedor=m["proveedor"])
+            if m.get("cada_minutos"):
+                # Rama → SMS: vueltas solo de hoy; cada cliente lo recibe una vez, apenas aparece en la rama.
+                prog_sms.tipo_programacion, prog_sms.cada_minutos = "recurrente", m["cada_minutos"]
+                prog_sms.hora_fin, prog_sms.fecha_fin = _fa.HORA_FIN_SMS_RAMA, str(hoy)[:10]
             db.session.add(prog_sms)
             db.session.commit()
             agendar_programacion_sms(prog_sms)

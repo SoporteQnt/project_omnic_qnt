@@ -632,15 +632,16 @@
         <span class="val num">${nf(linSel)} <small>de ${nf(lin)} en total</small></span>
         <div class="medidor ${clase}" title="Todo el marcador contra el tope de ${nf(lim)} líneas"><div style="width:${Math.min(100, frac * 100).toFixed(1)}%"></div></div>
         <span class="pie">${nf(contadas.length)} de ${nf(ejec)} campañas marcando · todo el marcador: ${nf(lin)} / ${nf(lim)}, quedan ${nf(Math.max(0, lim - lin))}</span></div>`
-      : `<div class="kpi lineas-kpi ${clase}"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas simultáneas en ejecución</span>
-        <span class="val num">${nf(lin)} <small>/ ${nf(lim)}</small></span>
-        <div class="medidor ${clase}"><div style="width:${Math.min(100, frac * 100).toFixed(1)}%"></div></div>
-        <span class="pie">${nf(ejec)} campañas marcando · quedan ${nf(Math.max(0, lim - lin))} líneas antes del tope</span></div>`;
+      : `<div class="kpi lineas-kpi" id="kpiCanales"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas simultáneas en ejecución <span id="canCorte"></span></span>
+        <span class="val num" id="canValor">… <small>/ …</small></span>
+        <div class="medidor" id="canMedidor"><div style="width:0%"></div></div>
+        <span class="pie"><span id="canPie">Leyendo Canales en vivo de EstaQ…</span><br>${nf(ejec)} campañas marcando · líneas configuradas ${nf(lin)} / ${nf(lim)}</span></div>`;
     el('kpis').innerHTML = primera +
       ['Mover ya', 'Revisar', 'Mantener', 'Reforzar'].map(k => `
       <div class="kpi kc ${calSel === k ? 'on' : ''}" data-k="${k}" style="--c:${CAL[k].c}" title="Clic para ver solo estas" role="button" tabindex="0">
         <span class="lbl"><i class="fas ${CAL[k].i}" style="color:${CAL[k].c}"></i> ${k}</span>
         <span class="val num">${nf(conteo[k] || 0)}</span><span class="pie">${diaPasado() ? 'terminaron' : 'en ejecución'}${enFiltro} · ${sub[k]}</span></div>`).join('');
+    pintarCanales();
     el('kpis').querySelectorAll('.kpi.kc').forEach(t => t.addEventListener('click', () => {
       calSel = calSel === t.dataset.k ? '' : t.dataset.k; el('fCal').value = calSel; pintar();
     }));
@@ -966,6 +967,31 @@
     llenarSelects(); pintar();
     if (!R && !diaFuturo()) pintarNegocio(null, periodoDe(filtros, D.dia).split('|')[0]);   // «Calculando…»
   }
+  // Tarjeta «Líneas simultáneas»: canales en uso de EstaQ › Canales Usados (canales_estaq.py, /api/ivr/canales),
+  // con la hora del corte y contra su tope (430). Las líneas configuradas de las campañas van en el pie.
+  var CANALES = null;
+  function pintarCanales() {
+    const v = el('canValor'); if (!v) return;
+    const d = CANALES;
+    if (!d || d.actual === undefined || d.actual === null) {
+      if (d && d.error) el('canPie').textContent = d.error;
+      return;
+    }
+    const tope = d.umbral || 430, f = d.actual / tope, c = f >= 1 ? 'crit' : f >= 0.9 ? 'warn' : '';
+    el('kpiCanales').className = `kpi lineas-kpi ${c}`;
+    el('canMedidor').className = `medidor ${c}`;
+    el('canMedidor').firstElementChild.style.width = `${Math.min(100, f * 100).toFixed(1)}%`;
+    v.innerHTML = `${nf(d.actual)} <small>/ ${nf(tope)}</small>`;
+    el('canCorte').textContent = `· corte ${(d.ultimo_minuto ? d.ultimo_minuto.x : d.leido).slice(11, 16)}`;
+    el('canPie').innerHTML = `<a href="/ivr/canales">Canales en vivo</a> · quedan ${nf(Math.max(0, tope - d.actual))} antes del tope · máximo hoy ${nf(d.maximo)}`;
+  }
+  async function leerCanales() {
+    try { CANALES = await (await fetch('/api/ivr/canales')).json(); } catch (e) { CANALES = {error: 'No se pudo leer Canales en vivo'}; }
+    pintarCanales();
+  }
+  leerCanales();
+  setInterval(leerCanales, 30000);
+
   async function cargar(silencioso) {
     if (ocupado) return;
     const filtros = { desde: el('desde').value, hasta: el('hasta').value, estado: el('estado').value };

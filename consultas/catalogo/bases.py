@@ -100,6 +100,20 @@ CATALOGO = {
         "requiere": ("skill",),
         "decidido": "02/12/2026",
     },
+    "localizados_mes_pasado": {
+        "archivo": "localizados_mes_pasado.sql", "titulo": "Localizados_mes_pasado",
+        "palabras": ("recien localizados del mes pasado", "localizados_mes_pasado"),
+        "definicion": "primer contacto (Fecha_Primer_contacto) entre @desde y @hasta; salen acuerdo o pago desde @desde",
+        "orden": [("Fecha_ultimo_contacto", False)],
+        "decidido": "11/12/2026",
+    },
+    "tiempo_hablado_corto": {
+        "archivo": "tiempo_hablado_corto.sql", "titulo": "Tiempo_hablado_1a10",
+        "palabras": ("tiempo hablado 1 a 10", "tiempo_hablado_corto"),
+        "definicion": "como tiempo_hablado pero 1-10 s hablados y cualquier skill",
+        "orden": [("Fecha_llamada", False)],
+        "decidido": "11/12/2026",
+    },
     "nuevos_localizados_u_op": {
         "archivo": "nuevos_localizados_u_op.sql", "titulo": "Nuevos_loc_u_OP",
         "palabras": ("nuevos localizados u otras prioridades", "nuevos localizados o otras prioridades",
@@ -119,6 +133,27 @@ CATALOGO = {
                       "(@desde = hoy − 90 días)",
         "orden": [("Fecha_ultimo_contacto", False)],
         "decidido": "09/12/2026",
+    },
+    "contactados_meses_anteriores": {
+        "archivo": "contactados_meses_anteriores.sql", "titulo": "Contactados_meses_ant_sin_contacto",
+        "palabras": ("contactados meses anteriores", "contacto de octubre y noviembre", "contacto de noviembre y octubre",
+                     "contactados los dos meses anteriores sin contacto este mes", "super seguro", "súper seguro",
+                     "recontacto seguro", "contactados_meses_anteriores"),
+        "definicion": "contacto efectivo en el mes anterior (2+ días) Y en el de antes, ninguno desde @desde, sin acuerdo ni "
+                      "pago desde @desde (@desde = 1.º del mes; acuerdos viejos se quedan); Nivel 1 = 3+ días el mes "
+                      "anterior (~54 % de contacto si se marca), Nivel 2 = 2 días (~41 %)",
+        "orden": [("Nivel", True), ("Dias_contacto_mes_anterior", False), ("Intentos_marcador_este_mes", True)],
+        "decidido": "11/12/2026",
+    },
+    "op_asesoras": {
+        "archivo": "op_asesoras.sql", "titulo": "OP_asesoras_Emily_Carol_Angela",
+        "palabras": ("op asesoras", "otras prioridades por asesora", "contacto de emili", "contacto de emily",
+                     "op_asesoras"),
+        "definicion": "todo contacto efectivo entre @desde y @hasta de Emily González Osorio, Carol Calderón o Angela "
+                      "Cadavid (sin No contesta, fallas, reclamo, acuerdo cumplido), para pasarlo a otro asesor; salen "
+                      "acuerdo y pago del mes",
+        "orden": [("Asesora", True), ("Explicacion", True), ("Fecha_gestion", False)],
+        "decidido": "11/12/2026",
     },
     "mant_especial_localizados": {
         "archivo": "mant_especial_localizados.sql", "titulo": "Mant_especial_localizados",
