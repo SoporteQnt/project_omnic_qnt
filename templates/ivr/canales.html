@@ -1,0 +1,168 @@
+{% extends "layouts/adminlte.html" %}
+{# Marcador › Canales en vivo (canales_estaq.py): canales usados de EstaQ (Extensiones › Canales Usados)
+   minuto a minuto, hora por hora, y alerta (sonido + aviso + notificación) al llegar al tope. Datos: /api/ivr/canales #}
+{% block title %}Canales en vivo{% endblock %}
+{% block page_title %}Canales usados de EstaQ · en vivo{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Canales simultáneos minuto a minuto · alerta al llegar a {{ umbral }}</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Canales en vivo</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .ca-alerta { display: none; padding: 16px 20px; border-radius: var(--r-md); margin-bottom: 16px; font-size: 1.15rem; font-weight: 700;
+               background: var(--peligro, #C0392B); color: #fff; animation: ca-parpadeo 1s infinite; }
+  .ca-alerta.on { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  @keyframes ca-parpadeo { 50% { opacity: .65; } }
+  .ca-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+  .ca-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; }
+  .ca-kpi .l { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--text-3); }
+  .ca-kpi .v { font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ca-kpi .s { font-size: .78rem; color: var(--text-3); }
+  .ca-kpi.rojo .v { color: var(--peligro, #C0392B); }
+  .ca-kpi.ambar .v { color: var(--alerta, #B7791F); }
+  .ca-tabla td, .ca-tabla th { font-size: .82rem; white-space: nowrap; }
+  .ca-tabla .r { text-align: right; font-variant-numeric: tabular-nums; }
+  .ca-tabla tr.sobre td { color: var(--peligro, #C0392B); font-weight: 700; }
+  .ca-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ca-alerta" id="caAlerta">
+  <span><i class="fas fa-triangle-exclamation mr-2"></i><span id="caAlertaTexto"></span></span>
+  <button type="button" class="btn btn-light btn-sm" id="caSilenciar"><i class="fas fa-volume-xmark mr-1"></i> Silenciar 10 min</button>
+</div>
+
+<div class="card card-outline card-primary">
+  <div class="card-body d-flex flex-wrap align-items-center" style="gap:12px">
+    <button type="button" class="btn btn-primary btn-sm" id="caActivar"><i class="fas fa-bell mr-1"></i> Activar sonido y notificaciones</button>
+    <span id="caEstado" class="small text-muted">Cargando…</span>
+  </div>
+</div>
+
+<div class="ca-kpis" id="caKpis"></div>
+
+<div class="card card-outline card-secondary">
+  <div class="card-header"><h3 class="card-title"><i class="fas fa-chart-area mr-1"></i> Canales simultáneos minuto a minuto (hoy)</h3></div>
+  <div class="card-body"><div style="position:relative;height:320px"><canvas id="caGrafica"></canvas></div></div>
+</div>
+
+<div class="ca-grid">
+  <div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-clock mr-1"></i> Hora por hora</h3></div>
+    <div class="card-body p-0"><div class="tbl-wrap"><table class="table table-sm ca-tabla mb-0" id="caHoras"></table></div></div>
+  </div>
+  <div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-bullhorn mr-1"></i> Campañas usando canales ahora</h3></div>
+    <div class="card-body p-0"><div class="tbl-wrap"><table class="table table-sm ca-tabla mb-0" id="caCampanas"></table></div></div>
+  </div>
+</div>
+<div class="small text-muted mb-3">Fuente: EstaQ › Extensiones › Canales Usados (solo lectura). La página se actualiza cada 30 s; EstaQ se
+  consulta como máximo una vez por minuto. Con <code>canales_estaq.activo</code> en config.json, Omnic lo lee cada minuto aunque nadie
+  tenga la página abierta y deja la alerta en el log.</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="{{ url_for('static', filename='omnic/graficas.js') }}"></script>
+<script>
+(function () {
+  const UMBRAL = {{ umbral | tojson }};
+  const $ = id => document.getElementById(id);
+  const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const n = v => (v === null || v === undefined) ? '—' : Math.round(v).toLocaleString('es-CO');
+  const css = getComputedStyle(document.documentElement);
+  const col = (v, d) => (css.getPropertyValue(v) || '').trim() || d;
+  let grafica = null, audio = null, silencioHasta = 0, yaNotificado = 0;
+
+  // Sonido de sirena con Web Audio (sin archivos). El navegador exige un clic antes de sonar.
+  function sonar() {
+    if (!audio || Date.now() < silencioHasta) return;
+    const t0 = audio.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = 'square'; o.frequency.setValueAtTime(880, t0 + i * 0.5); o.frequency.setValueAtTime(660, t0 + i * 0.5 + 0.25);
+      g.gain.setValueAtTime(0.15, t0 + i * 0.5); g.gain.setValueAtTime(0, t0 + i * 0.5 + 0.45);
+      o.connect(g).connect(audio.destination); o.start(t0 + i * 0.5); o.stop(t0 + i * 0.5 + 0.5);
+    }
+  }
+  $('caActivar').addEventListener('click', async () => {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    await audio.resume();
+    if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
+    $('caActivar').innerHTML = '<i class="fas fa-bell mr-1"></i> Sonido y notificaciones activos';
+    $('caActivar').classList.replace('btn-primary', 'btn-success');
+  });
+  $('caSilenciar').addEventListener('click', () => { silencioHasta = Date.now() + 10 * 60000; });
+
+  function alertar(d) {
+    const on = !!d.alerta;
+    $('caAlerta').classList.toggle('on', on);
+    document.title = on ? `🚨 ${d.actual} canales · Omnic` : 'Canales en vivo · Omnic';
+    if (!on) return;
+    const texto = `¡${n(d.actual)} canales en uso! Llegamos al tope de ${n(UMBRAL)}.`;
+    $('caAlertaTexto').textContent = texto;
+    if (typeof registrarAvisoPantalla === 'function') registrarAvisoPantalla(texto, 'error');
+    sonar();
+    if ('Notification' in window && Notification.permission === 'granted' && Date.now() - yaNotificado > 60000
+        && Date.now() >= silencioHasta) {
+      yaNotificado = Date.now();
+      new Notification('🚨 Canales EstaQ al tope', {body: texto, requireInteraction: true, tag: 'canales-estaq'});
+    }
+  }
+
+  function kpis(d) {
+    const nivel = v => v >= UMBRAL ? 'rojo' : v >= UMBRAL * 0.9 ? 'ambar' : '';
+    const um = d.ultimo_minuto;
+    const cajas = [
+      ['Ahora', n(d.actual), nivel(d.actual || 0), d.instante !== null ? `instante ${n(d.instante)} · último minuto ${um ? n(um.y) : '—'}` : ''],
+      ['Tope', n(UMBRAL), '', `faltan ${n(Math.max(UMBRAL - (d.actual || 0), 0))}`],
+      ['Máximo de hoy', n(d.maximo), nivel(d.maximo || 0), ''],
+      ['Promedio de hoy', n(d.promedio), '', ''],
+      ['Minutos sobre el tope', n(d.minutos_sobre_umbral), d.minutos_sobre_umbral ? 'rojo' : '', d.primer_sobre_umbral ? `primera vez ${d.primer_sobre_umbral}` : 'ninguno hoy'],
+    ];
+    $('caKpis').innerHTML = cajas.map(([l, v, c, s]) => `<div class="ca-kpi ${c}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+  }
+
+  function dibujar(d) {
+    const labels = d.serie.map(p => p.x.slice(11, 16)), vals = d.serie.map(p => p.y);
+    const acento = col('--acento', '#2F6FED'), rojo = col('--peligro', '#C0392B');
+    if (!grafica) {
+      grafica = new Chart($('caGrafica'), {type: 'line', data: {labels, datasets: [
+        {label: 'Canales', data: vals, fill: true, borderColor: acento, backgroundColor: acento + '33', pointRadius: 0, borderWidth: 2, tension: .2,
+         segment: {borderColor: c => c.p1.parsed.y >= UMBRAL ? rojo : acento}},
+        {label: `Tope ${UMBRAL}`, data: labels.map(() => UMBRAL), borderColor: rojo, borderDash: [6, 4], pointRadius: 0, borderWidth: 2, fill: false}]},
+        options: {responsive: true, maintainAspectRatio: false, animation: false, interaction: {mode: 'index', intersect: false},
+          scales: {x: {ticks: {maxTicksLimit: 14}, grid: {display: false}}, y: {beginAtZero: true, suggestedMax: UMBRAL + 30}}}});
+    } else {
+      grafica.data.labels = labels;
+      grafica.data.datasets[0].data = vals;
+      grafica.data.datasets[1].data = labels.map(() => UMBRAL);
+      grafica.update('none');
+    }
+  }
+
+  function tablas(d) {
+    $('caHoras').innerHTML = '<thead><tr><th>Hora</th><th class="r">Máximo</th><th>Minuto del máximo</th><th class="r">Promedio</th><th class="r">Minutos</th></tr></thead><tbody>' +
+      d.por_hora.slice().reverse().map(h => `<tr class="${h.maximo >= UMBRAL ? 'sobre' : ''}"><td>${h.hora}</td><td class="r">${n(h.maximo)}</td><td>${h.minuto_max}</td><td class="r">${h.promedio.toLocaleString('es-CO')}</td><td class="r">${h.minutos}</td></tr>`).join('') + '</tbody>';
+    $('caCampanas').innerHTML = '<thead><tr><th>Campaña</th><th class="r">Timbrando</th><th class="r">En llamada</th><th class="r">Total</th></tr></thead><tbody>' +
+      (d.campanas.length ? d.campanas.map(c => `<tr><td>${esc(c.campaign)}</td><td class="r">${n(c.ring)}</td><td class="r">${n(c.up)}</td><td class="r">${n(c.total)}</td></tr>`).join('')
+        : '<tr><td colspan="4" class="text-muted">Ninguna campaña marcando ahora</td></tr>') + '</tbody>';
+  }
+
+  async function cargar() {
+    try {
+      const r = await fetch('/api/ivr/canales');
+      const d = await r.json();
+      if (!d.serie) throw new Error(d.error || 'sin datos');
+      kpis(d); dibujar(d); tablas(d); alertar(d);
+      $('caEstado').textContent = `Leído de EstaQ ${d.leido.slice(11)}` + (d.error ? ` · ${d.error}` : '') +
+        (d.monitor_activo ? ' · monitor de fondo activo' : ' · monitor de fondo apagado: deja esta página abierta');
+    } catch (e) {
+      $('caEstado').textContent = 'No se pudo leer: ' + e.message;
+    }
+  }
+  cargar();
+  setInterval(cargar, 30000);
+})();
+</script>
+{% endblock %}

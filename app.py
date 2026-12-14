@@ -9894,6 +9894,37 @@ def resumen_hora_programado():
         logger.exception(f"Resumen de la hora: no se pudo armar: {e}")
 
 
+# ─── Bitácora de campañas EstaQ en Google Sheets (bitacora_sheets.py, bcrodriguez 14/12/2026) ──
+# Cada 2 horas (8:10–18:10 lun–sáb) y 19:10 de cierre. Solo donde config.json tiene
+# "bitacora_sheets" con activo = true (una sola copia). Nunca escribe las columnas manuales.
+def bitacora_sheets_programado():
+    from modo_prueba import es_copia_prueba
+    import backend as _be
+    import bitacora_sheets as _bs
+    if es_copia_prueba():
+        return
+    cfg = _bs.leer_config(_be.load_config())
+    if not cfg["activo"]:
+        return
+    try:
+        r = _bs.correr(get_bigquery_client(), {"bitacora_sheets": cfg})
+        log_task(f"📒 Bitácora Sheets: {r['campanas']} campañas · {r.get('actualizadas', 0)} actualizadas · "
+                 f"{r.get('agregadas', 0)} nuevas")
+    except Exception as e:
+        logger.exception(f"Bitácora Sheets: no se pudo llenar: {e}")
+
+
+scheduler.add_job(
+    bitacora_sheets_programado,
+    trigger=CronTrigger(day_of_week="mon-sat", hour="8,10,12,14,16,18,19", minute=10, timezone=COLOMBIA_TZ),
+    id="bitacora_sheets",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=900,
+)
+
+
 scheduler.add_job(
     resumen_hora_programado,
     trigger=CronTrigger(minute=MINUTO_RESUMEN_HORA, timezone=COLOMBIA_TZ),
@@ -10111,6 +10142,92 @@ def bitacora_excel():
         return jsonify({"error": f"No se pudo armar el Excel: {e}"}), 500
     return send_file(io.BytesIO(contenido), as_attachment=True, download_name=f"bitacora_analitica_{corte}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# Marcador › Canales en vivo (canales_estaq.py, docs/marcador.md): canales usados de EstaQ
+# minuto a minuto y alerta al llegar al tope (430 por defecto).
+def _canales_cfg():
+    import backend as _be
+    import canales_estaq as _ce
+    return _ce.leer_config(_be.load_config())
+
+
+def _canales_avisar(texto):
+    log_activity(texto, "WARNING")
+
+
+@app.route("/ivr/canales")
+def ivr_canales_pagina():
+    return render_template("ivr/canales.html", umbral=_canales_cfg()["umbral"])
+
+
+@app.route("/api/ivr/canales")
+def ivr_canales_datos():
+    import canales_estaq as _ce
+    cfg = _canales_cfg()
+    datos = _ce.leer(cfg["umbral"], datetime.now(COLOMBIA_TZ).replace(tzinfo=None), avisar=_canales_avisar)
+    return jsonify({**datos, "monitor_activo": cfg["activo"]})
+
+
+def canales_estaq_programado():
+    """Cada minuto con canales_estaq.activo: lee EstaQ aunque nadie tenga la página abierta."""
+    import canales_estaq as _ce
+    cfg = _canales_cfg()
+    if not cfg["activo"]:
+        return
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    if not 6 <= ahora.hour < 21:
+        return
+    try:
+        _ce.leer(cfg["umbral"], ahora, avisar=_canales_avisar)
+    except Exception:
+        logger.exception("Canales EstaQ: no se pudo leer")
+
+
+scheduler.add_job(canales_estaq_programado, "interval", seconds=60, id="canales_estaq", replace_existing=True,
+                  max_instances=1, coalesce=True)
+
+
+# Marcador › Bitácora de tareas (bitacora_tareas.py, docs/marcador.md): diseño, descripción
+# y cómo va cada campaña que el equipo sube a EstaQ (todas, no solo las de Analítica).
+@app.route("/bitacora/tareas")
+def bitacora_tareas_pagina():
+    return render_template("bitacora_tareas.html", hoy=datetime.now(COLOMBIA_TZ).date().isoformat())
+
+
+@app.route("/api/bitacora/tareas")
+def bitacora_tareas_datos():
+    """?corte=AAAA-MM-DD (por defecto hoy) &refrescar=1: las campañas del mes del corte."""
+    import bitacora_tareas as _bt
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    try:
+        corte = _bitacora_corte(ahora)
+        datos = _bt.obtener(get_bigquery_client(), corte, ahora, _bitacora_usuarios(),
+                            request.args.get("refrescar") == "1")
+    except ValueError:
+        return jsonify({"error": "La fecha debe ser AAAA-MM-DD"}), 400
+    except Exception as e:
+        logger.exception("Bitácora de tareas: no se pudo armar")
+        return jsonify({"error": f"No se pudo armar la bitácora de tareas: {e}"}), 500
+    return jsonify(datos)
+
+
+@app.route("/api/bitacora/tareas/<campana>/ficha", methods=["POST"])
+def bitacora_tareas_ficha(campana):
+    """Guarda la ficha (objetivo, diseño, descripción) de una campaña. Solo Admin (no-GET)."""
+    import bitacora_tareas as _bt
+    from flask import g
+    usuario = getattr(getattr(g, "usuario", None), "usuario", "") or ""
+    try:
+        fila = _bt.guardar_ficha(get_bigquery_client(), campana, request.get_json(silent=True) or {}, usuario,
+                                 datetime.now(COLOMBIA_TZ))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.exception("Bitácora de tareas: no se pudo guardar la ficha")
+        return jsonify({"error": f"No se pudo guardar la ficha: {e}"}), 500
+    log_activity(f"📒 Bitácora de tareas: ficha de la campaña {fila['campana']} guardada por {usuario or 'sin usuario'}")
+    return jsonify({"ok": True, "actualizado": fila["actualizado"]})
 
 
 @app.route("/api/bitacora/prueba", methods=["POST"])

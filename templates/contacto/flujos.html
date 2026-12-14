@@ -850,7 +850,29 @@ function disenoFlujo(f) {
   nodos.forEach(n => { if (tarde(n)) n.y += bajar; });
   // Un «Listo» sigue a su paso.
   nodos.filter(n => n.tipo === 'fin').forEach(n => { const o = nodos.find(x => x.id === Number(n.id.split('-')[1])); if (o && tarde(o)) n.y += bajar; });
-  return { nodos, aristas, ancho: 150 + (niveles - primero) * PASO_X + 240, alto: alto + bajar };
+  // Dos pasos de la misma columna que se tocan (p. ej. un predictivo sin hora junto a un SMS de la tarde):
+  // el de abajo baja lo justo. Si no se tocan, nada se mueve.
+  const arriba = n => n.tipo === 'pred' ? 95 : n.tipo === 'fin' ? 35 : 60, abajo = n => n.tipo === 'pred' ? 95 : n.tipo === 'fin' ? 35 : 105;
+  Object.values(porNivel).forEach(l => {
+    const col = l.filter(n => n.tipo !== 'fin').sort((p, q) => p.y - q.y);   // los resultados no se mueven
+    for (let k = 1; k < col.length; k++) {
+      const min = col[k - 1].y + abajo(col[k - 1]) + arriba(col[k]) + (col[k].tipo === 'pred' || col[k - 1].tipo === 'pred' ? 70 : 20);
+      if (col[k].y < min) col[k].y = min;
+    }
+  });
+  // Un resultado de un predictivo que quedó encima de un paso sube arriba de la columna (cerca de su predictivo).
+  Object.values(porNivel).forEach(l => {
+    const pasos = l.filter(n => n.tipo !== 'fin');
+    if (!pasos.length) return;
+    let techo = Math.min(...pasos.map(n => n.y - arriba(n))) - 20;
+    l.filter(n => n.tipo === 'fin' && f.pasos[Number(n.id.split('-')[1])]?.canal === 'Predictivo' && pasos.some(p => n.y + 35 > p.y - arriba(p) && n.y - 35 < p.y + abajo(p)))
+      .forEach(n => { n.y = techo - 35; techo -= 80; n.subido = true; });
+    // Los demás resultados de ese mismo predictivo suben con él, encima (así no tapan el paso de abajo).
+    l.filter(n => n.tipo === 'fin' && !n.subido && l.some(m => m.subido && m.id.split('-')[1] === n.id.split('-')[1]))
+      .forEach(n => { const h = l.filter(m => m.subido && m.id.split('-')[1] === n.id.split('-')[1]); n.y = Math.min(...h.map(m => m.y)) - 80; n.subido = true; });
+  });
+  const fondo = Math.max(...nodos.map(n => n.y + abajo(n))) + 20;
+  return { nodos, aristas, ancho: 150 + (niveles - primero) * PASO_X + 240, alto: Math.max(alto + bajar, fondo) };
 }
 const radio = n => n.tipo === 'db' ? 132 : n.tipo === 'pred' ? 127 : n.tipo === 'fin' ? 26 : 50;
 
@@ -880,7 +902,7 @@ function lienzoHtml(f, m) {
     const dx = Math.max(50, (x2 - x1) / 2);
     const lx = b.tipo === 'fin' ? b.x : atras ? (x1 + x2) / 2 : bez(x1, x1 + dx, x2 - dx, x2);
     let ly = b.tipo === 'fin' ? b.y : atras ? alto - 14 : bez(a.y, a.y, b.y, b.y);
-    while (puestas.some(([px, py]) => Math.abs(px - lx) < 210 && Math.abs(py - ly) < 40)) ly += 42;
+    while (puestas.some(([px, py]) => Math.abs(px - lx) < 210 && Math.abs(py - ly) < 40)) ly += 62;
     puestas.push([lx, ly]);
     etiquetas += `<div class="lbl ${b.tipo === 'fin' ? 'fin' : ''}" style="left:${lx}px;top:${ly}px;--t:${e.tono}">
       ${b.tipo === 'fin' ? `<span class="ok"><i class="fas ${b.listo ? 'fa-check' : 'fa-xmark'}"></i></span>` : '<i class="fas fa-filter"></i>'}
@@ -919,7 +941,7 @@ function lienzoHtml(f, m) {
 
 function pintarFlujo(f) {
   const viejo = document.querySelector(`[data-flujo="${f.id}"] .canvas`);
-  const sx = viejo ? viejo.scrollLeft : 0, wy = window.scrollY;
+  const sx = viejo ? viejo.scrollLeft : 0, sy = viejo ? viejo.scrollTop : 0, wy = window.scrollY;
   try { pintarFlujoSinCuidar(f); }
   catch (e) {   // un dato raro no puede dejar la tarjeta en «Midiendo…»
     console.error('Flujos: error pintando', f.nombre, e);
@@ -927,7 +949,7 @@ function pintarFlujo(f) {
     if (caja) caja.insertAdjacentHTML('beforeend', `<p class="fl-aviso"><i class="fas fa-triangle-exclamation"></i> No se pudo dibujar: ${esc(e.message || e)}</p>`);
   }
   const nuevo = document.querySelector(`[data-flujo="${f.id}"] .canvas`);
-  if (nuevo) nuevo.scrollLeft = sx;
+  if (nuevo) { nuevo.scrollLeft = sx; nuevo.scrollTop = sy; }   // al medir se repinta varias veces: no saltar
   window.scrollTo(0, wy);
 }
 
@@ -1219,6 +1241,7 @@ function formulario(f = null, titulo = '') {
   function refrescar() {
     const tarjetas = [...pasosF.querySelectorAll('.paso-f')];
     const nombres = tarjetas.map((t, i) => t.querySelector('[name="nombre"]').value || `Paso ${i + 1}`);
+    const canales = tarjetas.map(t => t.querySelector('[name="canal"]').value);
     tarjetas.forEach((t, i) => {
       const canal = t.querySelector('[name="canal"]').value;
       t.style.setProperty('--c', COLOR_CANAL[canal] || 'var(--s1)');
@@ -1240,9 +1263,12 @@ function formulario(f = null, titulo = '') {
       t.querySelector('[name="lineas"]').closest('label').hidden = esSms;
       t.querySelector('[name="telefono"]').closest('label').hidden = esSms;
       previaSms(t);
-      const usados = new Map();
-      t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => usados.set(b.dataset.res, k)));
+      // Un resultado va a una sola rama, salvo hacia un SMS: el SMS sale a la vez que la otra rama.
+      const ramaSms = rf => canales[Number(rf.querySelector('[name="destino"]').value) - 1] === 'SMS';
+      const usadosNo = new Map(), usadosSms = new Map();
+      t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => (ramaSms(rf) ? usadosSms : usadosNo).set(b.dataset.res, k)));
       t.querySelectorAll('.rama-f').forEach((rf, k) => {
+        const usados = ramaSms(rf) ? usadosSms : usadosNo;
         rf.querySelectorAll('.chips button').forEach(b => { b.disabled = usados.has(b.dataset.res) && usados.get(b.dataset.res) !== k; });
         rf.querySelectorAll('.cajas button').forEach(b => {
           const res = CAJAS.find(c => c[0] === b.dataset.caja)[2];
@@ -1279,7 +1305,7 @@ function formulario(f = null, titulo = '') {
   pasosF.addEventListener('change', refrescar);
   pasosF.addEventListener('input', e => { if (e.target.name === 'nombre') refrescar();
     if (e.target.name === 'mensaje') previaSms(e.target.closest('.paso-f')); });
-  $('fl-mas').onclick = () => { if (pasosF.children.length < 8) { pasosF.insertAdjacentHTML('beforeend', pasoForm()); refrescar(); } };
+  $('fl-mas').onclick = () => { if (pasosF.children.length < 10) { pasosF.insertAdjacentHTML('beforeend', pasoForm()); refrescar(); } };
   $('fl-cancelar').onclick = () => { caja.innerHTML = ''; };
   refrescar();
   $('fl-form').onsubmit = async e => {

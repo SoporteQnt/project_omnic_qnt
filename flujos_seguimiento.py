@@ -15,7 +15,7 @@ Sin Flask ni BigQuery.
 import re
 from datetime import date, timedelta
 
-MAX_PASOS = 8
+MAX_PASOS = 10
 MAX_CAMPANAS_PASO = 20
 MAX_DIAS = 92          # el Tablero y los resultados no aceptan más de 3 meses
 CANALES = ("Predictivo", "IVR audio", "IVR mudo", "Doble vía", "Triple vía", "SMS", "Email", "Otro")
@@ -143,7 +143,8 @@ def normalizar_pasos(pasos) -> list:
         if p.get("por_operacion"):
             salida[-1]["por_operacion"] = normalizar_por_operacion(p["por_operacion"], i)
     for i, paso in enumerate(salida, 1):
-        paso["ramas"] = normalizar_ramas(paso["ramas"], i, len(salida))
+        paso["ramas"] = normalizar_ramas(paso["ramas"], i, len(salida),
+                                         {k for k, q in enumerate(salida, 1) if q["canal"] == CANAL_SMS})
         revisar_desconectados(salida, i)
     return salida
 
@@ -314,15 +315,16 @@ def normalizar_por_operacion(lista, paso: int) -> list:
     return salida
 
 
-def normalizar_ramas(ramas, paso: int, total: int) -> list:
-    """[{resultados: [..], destino: n.º de un paso POSTERIOR | "parar"}]. Un resultado va a una sola rama;
-    los que no están en ninguna se quedan en el paso. ValueError con el motivo."""
+def normalizar_ramas(ramas, paso: int, total: int, pasos_sms=frozenset()) -> list:
+    """[{resultados: [..], destino: n.º de un paso POSTERIOR | "parar"}]. Un resultado va a una sola rama,
+    salvo a un paso SMS (pasos_sms): el SMS sale a la vez que la otra rama (p. ej. predictivo + SMS a los
+    positivos del IVR mudo). Los que no están en ninguna se quedan en el paso. ValueError con el motivo."""
     if not isinstance(ramas, list):
         raise ValueError(f"Paso {paso}: ramas con formato inválido.")
     if len(ramas) > MAX_RAMAS_PASO:
         raise ValueError(f"Paso {paso}: máximo {MAX_RAMAS_PASO} ramas.")
     validos = {r for r, _ in RESULTADOS}
-    vistos, salida = set(), []
+    vistos, vistos_sms, salida = set(), set(), []
     for k, r in enumerate(ramas, 1):
         if not isinstance(r, dict):
             raise ValueError(f"Paso {paso}, rama {k}: formato inválido.")
@@ -332,11 +334,13 @@ def normalizar_ramas(ramas, paso: int, total: int) -> list:
         raros = [x for x in resultados if x not in validos]
         if raros:
             raise ValueError(f"Paso {paso}: resultado desconocido «{raros[0]}».")
-        repetidos = [x for x in resultados if x in vistos]
-        if repetidos:
-            raise ValueError(f"Paso {paso}: «{repetidos[0]}» está en dos ramas; cada resultado va a un solo lado.")
-        vistos.update(resultados)
         destino = str(r.get("destino") or "").strip().lower()
+        grupo = vistos_sms if destino.isdigit() and int(destino) in pasos_sms else vistos
+        repetidos = [x for x in resultados if x in grupo]
+        if repetidos:
+            raise ValueError(f"Paso {paso}: «{repetidos[0]}» está en dos ramas; cada resultado va a un solo lado "
+                             f"(solo se puede repetir hacia un SMS, que sale a la vez).")
+        grupo.update(resultados)
         if destino != PARAR:
             if not destino.isdigit() or not (paso < int(destino) <= total):
                 raise ValueError(f"Paso {paso}: cada rama va a un paso de más adelante (del {paso + 1} al {total}) "
