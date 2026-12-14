@@ -2,11 +2,11 @@
 
 {% block title %}Analítica · Marcador{% endblock %}
 {% block page_title %}Campañas de Analítica{% endblock %}
-{% block page_subtitle %}¿Están sirviendo? Cada campaña de Analítica contra las de los gerentes de su misma operación y tipo, con su flujo completo{% endblock %}
+{% block page_subtitle %}¿Están sirviendo? Cada campaña de Analítica contra las campañas externas de su misma operación y tipo, con su flujo completo{% endblock %}
 
 {% block extra_css %}
 <style>
-  /* Analítica = azul de la marca; gerentes = gris. Los textos usan tintas, nunca el color de la serie. */
+  /* Analítica = azul de la marca; campañas externas = gris. Los textos usan tintas, nunca el color de la serie. */
   .an { --c-ana: var(--primary-600); --c-ger: var(--n-400); --c-mal: var(--danger-fg); --c-bien: var(--success-fg);
         display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .an > *, .an .ficha-grid > * { min-width: 0; }   /* que el flujo y las tablas anchas hagan scroll dentro, no estiren la página */
@@ -58,7 +58,7 @@
   .an .estado { font-size: var(--fs-xs); color: var(--text-3); margin-left: auto; align-self: center; }
   .an .estado.error { color: var(--c-mal); }
 
-  /* Comparación principal: Analítica | Gerentes */
+  /* Comparación principal: Analítica | Campañas externas */
   .an .vs { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
   .an .vs .k { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; display: grid; gap: 6px; background: var(--surface); }
   .an .vs .k .t { font-size: var(--fs-xs); color: var(--text-2); font-weight: 600; }
@@ -162,9 +162,9 @@
   </div>
 
   <details class="panel" id="pResumen" open hidden>
-    <summary><i class="fas fa-scale-balanced"></i> Analítica contra gerentes <small id="resumenSub"></small><span class="tog"><span class="ver">Desplegar</span><span class="ocultar">Ocultar</span><i class="fas fa-chevron-down"></i></span></summary>
+    <summary><i class="fas fa-scale-balanced"></i> Analítica contra campañas externas <small id="resumenSub"></small><span class="tog"><span class="ver">Desplegar</span><span class="ocultar">Ocultar</span><i class="fas fa-chevron-down"></i></span></summary>
     <p class="sub">Cada indicador sobre lo marcado. Contactos, acuerdos y recaudo son los que generó la campaña (las mismas reglas del Tablero y En vivo).
-      <b>Gerentes con la misma mezcla</b>: el promedio de los gerentes en cada operación y tipo, pesado como lo marcó Analítica (si no, comparar
+      <b>Campañas externas con la misma mezcla</b>: el promedio de las campañas externas en cada operación y tipo, pesado como lo marcó Analítica (si no, comparar
       con un lado que tiene más IVR, que casi no da contactos, favorece al otro).</p>
     <div class="cuerpo"><div class="vs" id="vs"></div><div class="veredicto" id="veredicto"></div></div>
   </details>
@@ -175,8 +175,8 @@
       sus positivos pasan al predictivo). Con menos de 1.000 marcados de un lado no se da veredicto.</p>
     <div class="cuerpo">
       <div class="graficas-ops">
-        <div><h4>Predictivo · contactos por 1.000 marcados</h4><div class="grafica"><canvas id="gOps" aria-label="Predictivo: contactos por 1.000 marcados, Analítica contra gerentes"></canvas></div></div>
-        <div><h4>IVR · positivos por 1.000 marcados</h4><div class="grafica"><canvas id="gOpsIvr" aria-label="IVR: positivos por 1.000 marcados, Analítica contra gerentes"></canvas></div></div>
+        <div><h4>Predictivo · contactos por 1.000 marcados</h4><div class="grafica"><canvas id="gOps" aria-label="Predictivo: contactos por 1.000 marcados, Analítica contra campañas externas"></canvas></div></div>
+        <div><h4>IVR · positivos por 1.000 marcados</h4><div class="grafica"><canvas id="gOpsIvr" aria-label="IVR: positivos por 1.000 marcados, Analítica contra campañas externas"></canvas></div></div>
       </div>
       <div class="tabla" style="margin-top:12px"><table id="tOps"></table></div>
     </div>
@@ -214,13 +214,13 @@
       <ul>
         <li><b>Analítica</b>: la creó Juliana.Tique o Brayan.rodriguez en EstaQ, o su base se cargó desde Omnic en este PC (aunque EstaQ diga que la creó otra persona).
           No se evalúan las de <b>localización</b> (tampoco los IVR mudos de localización ni NO LOCALIZADOS), las que dicen <b>JEFF</b> ni las de <b>teléfonos nuevos</b>.
-          Si no se sabe quién la creó, decide el nombre (ANAL…, ANA o AN). Las demás son de los <b>gerentes</b>. Quién creó cada campaña sale del listado de EstaQ que guarda la Bitácora.</li>
+          Si no se sabe quién la creó, decide el nombre (ANAL…, ANA o AN). Las demás son <b>campañas externas</b>. Quién creó cada campaña sale del listado de EstaQ que guarda la Bitácora.</li>
         <li><b>Operación</b>: la de la mayoría de los clientes que marcó (su operador actual en el intradía). Si ninguna pasa del 60 % es <b>Varias</b>. <b>Tipo</b>: Predictivo o IVR (audio, cola, doble/triple vía).
           Las campañas que llegan a BigQuery sin nombre ni tipo toman los de su carga en Omnic; si no se cargaron desde Omnic quedan como <b>Sin tipo</b> (cuentan en los totales, no en las categorías).</li>
         <li><b>Categoría</b> = misma operación y mismo tipo, en el mismo periodo. El <b>predictivo</b> se mide por contactos por 1.000 marcados; el <b>IVR</b>, por positivos por 1.000 marcados
-          (el IVR casi no genera contactos propios: sus positivos pasan al predictivo). Cada campaña con 300 marcados o más se ubica entre las de los gerentes de su categoría:
+          (el IVR casi no genera contactos propios: sus positivos pasan al predictivo). Cada campaña con 300 marcados o más se ubica entre las campañas externas de su categoría:
           <b>Arriba</b> (mejor que 2 de cada 3), <b>En el medio</b> o <b>Abajo</b> (peor que 2 de cada 3).</li>
-        <li><b>Gerentes con la misma mezcla</b> (tarjetas de arriba): la tasa de los gerentes en cada categoría, pesada por lo que marcó Analítica en esa categoría.
+        <li><b>Campañas externas con la misma mezcla</b> (tarjetas de arriba): la tasa de las campañas externas en cada categoría, pesada por lo que marcó Analítica en esa categoría.
           Así ninguno de los dos lados gana o pierde solo por tener más IVR o más de una operación.</li>
         <li><b>Recaudo</b> va por la fecha del pago: un pago del periodo de una campaña que marcó antes del periodo no aparece aquí (sí en el total del Tablero).</li>
         <li><b>Marcados, contestados, máquina, positivos, al asesor y minutos hablados</b>: los del Tablero (Campanas_Marcador). <b>Contactos</b> (contactos + recontactos), <b>acuerdos</b> y <b>recaudo</b>: los que generó la campaña, con las reglas de En vivo (solo cuenta una llamada en la que el cliente habló con un asesor o interactuó).</li>
@@ -327,7 +327,7 @@
       armar(dash, res, ops.operaciones || {}, ops.creadores || {}, ops.omnic || {});
       filtrosUsados = { desde, hasta, porDia: res.por_campana_dia || [] };
       const n = C.filter(c => c.ana).length, sinBq = C.concat(excluidas).filter(c => c.sinNombreBq).length;
-      estado(`${nf(C.length + excluidas.length)} campañas del ${desde} al ${hasta}: ${nf(n)} de Analítica, ${nf(C.length - n)} de gerentes`
+      estado(`${nf(C.length + excluidas.length)} campañas del ${desde} al ${hasta}: ${nf(n)} de Analítica, ${nf(C.length - n)} externas`
         + ` y ${nf(excluidas.length)} de Analítica que no se evalúan (localización, JEFF, teléfonos nuevos).`
         + (sinBq ? ` ${nf(sinBq)} llegaron a BigQuery sin nombre ni tipo: se completan con lo cargado desde Omnic y se clasifican por quién las creó.` : '')
         + (ops.aviso_creadores ? ` ${ops.aviso_creadores}` : ''), !!ops.aviso_creadores);
@@ -364,7 +364,7 @@
         clientes_recaudo: r.clientes_recaudo || 0, recaudo: r.recaudo || 0, reco: (c.recomendacion || {}).accion || '',
       };
     });
-    // Localización, JEFF y teléfonos nuevos del equipo: fuera de la comparación (ni Analítica ni gerentes).
+    // Localización, JEFF y teléfonos nuevos del equipo: fuera de la comparación (ni Analítica ni externas).
     excluidas = C.filter(c => c.clase === 'excluida');
     C = C.filter(c => c.clase !== 'excluida');
     C.forEach(c => {
@@ -374,7 +374,7 @@
       c.cat = `${c.op}|${c.grupoTipo}`;
       c.k_main = c.ivr ? c.k_pos : c.k_cont;   // con qué se mide: IVR = positivos, predictivo = contactos
     });
-    // Posición de cada campaña entre las de los gerentes de su categoría (su indicador principal).
+    // Posición de cada campaña entre las campañas externas de su categoría (su indicador principal).
     const gerPorCat = {};
     C.filter(c => !c.ana && c.marcados >= MIN_CAMP).forEach(c => (gerPorCat[c.cat] = gerPorCat[c.cat] || []).push(c.k_main));
     C.forEach(c => {
@@ -402,9 +402,9 @@
     p_cont: ['contestados', 'marcados', 1], k_cont: ['contactos', 'marcados', 1000], k_acu: ['acuerdos', 'marcados', 1000],
     rpm: ['recaudo', 'marcados', 1], min_cont: ['min', 'contactos', 1], k_pos: ['positivos', 'marcados', 1000],
   };
-  // Gerentes con la misma mezcla que Analítica: en cada categoría (operación × tipo) la tasa de los
-  // gerentes, pesada por lo que Analítica tiene en esa categoría (su denominador). Las categorías sin
-  // gerentes no cuentan. Es la comparación justa: cada lado con la misma mezcla de operaciones y tipos.
+  // Campañas externas con la misma mezcla que Analítica: en cada categoría (operación × tipo) la tasa de las
+  // campañas externas, pesada por lo que Analítica tiene en esa categoría (su denominador). Las categorías sin
+  // campañas externas no cuentan. Es la comparación justa: cada lado con la misma mezcla de operaciones y tipos.
   function mismaMezcla(xs, k) {
     const [num, den, mult] = MET[k], g = {};
     xs.forEach(c => { const x = g[c.cat] = g[c.cat] || { an: 0, ad: 0, gn: 0, gd: 0 }; if (c.ana) { x.an += c[num] || 0; x.ad += c[den] || 0; } else { x.gn += c[num] || 0; x.gd += c[den] || 0; } });
@@ -423,7 +423,7 @@
   /* ---------- resumen ---------- */
   function pintarResumen() {
     const xs = delTipo(), A = sumar(xs.filter(c => c.ana)), G = sumar(xs.filter(c => !c.ana));
-    el('resumenSub').textContent = `${nf(A.campanas)} de Analítica · ${nf(G.campanas)} de gerentes` + (el('tipo').value ? ` · ${el('tipo').value}` : '');
+    el('resumenSub').textContent = `${nf(A.campanas)} de Analítica · ${nf(G.campanas)} externas` + (el('tipo').value ? ` · ${el('tipo').value}` : '');
     const pred = xs.filter(c => c.grupoTipo === 'Predictivo'), ivr = xs.filter(c => c.grupoTipo === 'IVR');
     // [título, clave, formato, 1 = más es mejor / -1 = menos es mejor / null = sin comparar, campañas que entran]
     const ind = [
@@ -436,12 +436,12 @@
     ];
     el('vs').innerHTML = ind.map(([t, k, f, mejor, base]) => {
       let a = A[k], g = G[k], aj = '';
-      if (mejor) {   // Analítica contra los gerentes con su misma mezcla de operación y tipo
+      if (mejor) {   // Analítica contra las campañas externas con su misma mezcla de operación y tipo
         const m = mismaMezcla(base, k);
         if (m.cubre) {
           const crudoA = sumar(base.filter(c => c.ana))[k], crudoG = sumar(base.filter(c => !c.ana))[k];
           a = m.a; g = m.g;
-          aj = `<span class="aj" title="Sin ajustar por la mezcla: Analítica ${f(crudoA)} · gerentes ${f(crudoG)}">sin ajustar: ${f(crudoA)} · ${f(crudoG)}</span>`;
+          aj = `<span class="aj" title="Sin ajustar por la mezcla: Analítica ${f(crudoA)} · externas ${f(crudoG)}">sin ajustar: ${f(crudoA)} · ${f(crudoG)}</span>`;
         } else { a = null; g = null; }
       }
       const max = Math.max(a || 0, g || 0) || 1;
@@ -455,13 +455,13 @@
       }
       return `<div class="k"><span class="t">${esc(t)}</span>
         <div class="f"><span class="q">Analítica</span><span class="barra"><i style="width:${(a || 0) / max * 100}%;background:${C_ANA}"></i></span><b>${f(a)}</b></div>
-        <div class="f"><span class="q">${mejor ? 'Gerentes*' : 'Gerentes'}</span><span class="barra"><i style="width:${(g || 0) / max * 100}%;background:${C_GER}"></i></span><b>${f(g)}</b></div>${gana}${aj}</div>`;
+        <div class="f"><span class="q">${mejor ? 'Externas*' : 'Externas'}</span><span class="barra"><i style="width:${(g || 0) / max * 100}%;background:${C_GER}"></i></span><b>${f(g)}</b></div>${gana}${aj}</div>`;
     }).join('');
     // Veredicto por categorías: en cuántas rinde más Analítica (contactos en predictivo, positivos en IVR).
     const cats = categorias(xs).filter(x => x.veredicto !== 'Pocos datos');
-    const gana = cats.filter(x => x.veredicto === 'Analítica mejor').length, pierde = cats.filter(x => x.veredicto === 'Gerentes mejor').length;
+    const gana = cats.filter(x => x.veredicto === 'Analítica mejor').length, pierde = cats.filter(x => x.veredicto === 'Externas mejor').length;
     el('veredicto').innerHTML = cats.length
-      ? `* Gerentes con la misma mezcla de operación y tipo que Analítica.<br>En <b>${gana} de ${cats.length}</b> categorías (operación × tipo) Analítica rinde más que los gerentes
+      ? `* Externas: campañas externas con la misma mezcla de operación y tipo que Analítica.<br>En <b>${gana} de ${cats.length}</b> categorías (operación × tipo) Analítica rinde más que las campañas externas
          (contactos en predictivo, positivos en IVR), en <b>${pierde}</b> menos y en ${cats.length - gana - pierde} parecido.
          ${A.marcados ? `Analítica marcó el <b>${pct(div(A.marcados, A.marcados + G.marcados), 0)}</b> de todo lo marcado y generó el <b>${pct(div(A.contactos, A.contactos + G.contactos), 0)}</b> de los contactos, el <b>${pct(div(A.acuerdos, A.acuerdos + G.acuerdos), 0)}</b> de los acuerdos y el <b>${pct(div(A.recaudo, A.recaudo + G.recaudo), 0)}</b> del recaudo del marcador.` : ''}`
       : 'Ninguna categoría tiene datos suficientes de los dos lados para comparar.';
@@ -477,7 +477,7 @@
       let veredicto = 'Pocos datos', r = null;
       if (x.tipo !== 'Sin tipo' && A.marcados >= MIN_COMP && G.marcados >= MIN_COMP && G[k]) {
         r = A[k] / G[k];
-        veredicto = r >= 1.1 ? 'Analítica mejor' : r <= 0.9 ? 'Gerentes mejor' : 'Parecido';
+        veredicto = r >= 1.1 ? 'Analítica mejor' : r <= 0.9 ? 'Externas mejor' : 'Parecido';
       }
       return { ...x, A, G, k, r, veredicto };
     }).sort((p, q) => (ORDEN_OP.indexOf(p.op) - ORDEN_OP.indexOf(q.op)) || p.tipo.localeCompare(q.tipo));
@@ -486,12 +486,12 @@
   /* ---------- por operación ---------- */
   function pintarOps() {
     const cats = categorias(delTipo()).filter(x => x.A.campanas);
-    const clase = v => v === 'Analítica mejor' ? 'bien' : v === 'Gerentes mejor' ? 'mal' : v === 'Parecido' ? 'medio' : 'gris';
+    const clase = v => v === 'Analítica mejor' ? 'bien' : v === 'Externas mejor' ? 'mal' : v === 'Parecido' ? 'medio' : 'gris';
     const NOM_K = { k_cont: 'Contactos/1.000', k_pos: 'Positivos/1.000' };
     const COLS_T = 12;
     el('tOps').innerHTML = `<thead><tr><th>Operación</th><th>Tipo</th><th>Se mide por</th><th class="n">Campañas Analítica</th><th class="n">Marcados Analítica</th>
-        <th class="n">Analítica</th><th class="n">Gerentes</th><th class="n">Acuerdos/1.000 Analítica</th>
-        <th class="n">Acuerdos/1.000 gerentes</th><th class="n">Recaudo/marcado Analítica</th><th class="n">Recaudo/marcado gerentes</th><th>Veredicto</th></tr></thead><tbody>` +
+        <th class="n">Analítica</th><th class="n">Externas</th><th class="n">Acuerdos/1.000 Analítica</th>
+        <th class="n">Acuerdos/1.000 externas</th><th class="n">Recaudo/marcado Analítica</th><th class="n">Recaudo/marcado externas</th><th>Veredicto</th></tr></thead><tbody>` +
       (cats.length ? cats.map((x, i) => `<tr class="cat-fila" data-i="${i}"><td><i class="fas fa-chevron-right"></i> ${esc(NOMBRE_OP[x.op] || x.op)}</td><td>${esc(x.tipo)}</td>
         <td>${esc(NOM_K[x.k])}</td><td class="n">${nf(x.A.campanas)}</td><td class="n">${nf(x.A.marcados)}</td>
         <td class="n"><b>${nf(x.A[x.k], 1)}</b></td><td class="n">${nf(x.G[x.k], 1)}</td>
@@ -499,7 +499,7 @@
         <td><span class="chip ${clase(x.veredicto)}">${esc(x.veredicto)}${x.r != null ? ` · ${nf(x.r, 2)}×` : ''}</span></td></tr>
         <tr class="cat-det" data-i="${i}" hidden><td colspan="${COLS_T}"></td></tr>`).join('')
         : `<tr><td colspan="${COLS_T}" class="vacio">No hay campañas de Analítica en este periodo.</td></tr>`) + '</tbody>';
-    // Clic en una categoría: se despliegan sus campañas de Analítica y las 5 mejores de los gerentes.
+    // Clic en una categoría: se despliegan sus campañas de Analítica y las 5 mejores campañas externas.
     el('tOps').querySelectorAll('tr.cat-fila').forEach(tr => tr.addEventListener('click', () => {
       const det = el('tOps').querySelector(`tr.cat-det[data-i="${tr.dataset.i}"]`), x = cats[+tr.dataset.i];
       const abrir = det.hidden;
@@ -533,7 +533,7 @@
       type: 'bar',
       data: { labels: con.map(x => NOMBRE_OP[x.op] || x.op), datasets: [
         { label: 'Analítica', data: con.map(x => x.A[k]), backgroundColor: C_ANA, borderRadius: 4 },
-        { label: 'Gerentes', data: con.map(x => x.G[k]), backgroundColor: C_GER, borderRadius: 4 }] },
+        { label: 'Campañas externas', data: con.map(x => x.G[k]), backgroundColor: C_GER, borderRadius: 4 }] },
       options: { maintainAspectRatio: false, plugins: { legend: { position: 'top', align: 'end' },
         tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${nf(ctx.raw, 1)} ${que} por 1.000 marcados` } } },
         scales: { y: { beginAtZero: true, title: { display: true, text: `${que[0].toUpperCase() + que.slice(1)} por 1.000 marcados` } }, x: { grid: { display: false } } } },
@@ -550,8 +550,8 @@
     const ger = x.g.filter(c => c.marcados >= MIN_CAMP).sort((p, q) => (q[x.k] || 0) - (p[x.k] || 0)).slice(0, 5);
     return `<div class="lado">Analítica · ${nf(ana.length)} ${ana.length === 1 ? 'campaña' : 'campañas'} (clic para ver su flujo)</div>
       <div class="tabla"><table>${cab}<tbody>${ana.map(fila).join('')}</tbody></table></div>
-      <div class="lado">Gerentes · las 5 mejores de ${nf(x.g.length)} (con ${MIN_CAMP} marcados o más)</div>
-      <div class="tabla"><table>${cab}<tbody>${ger.length ? ger.map(fila).join('') : '<tr><td colspan="7" class="vacio">Sin campañas de gerentes con datos suficientes.</td></tr>'}</tbody></table></div>`;
+      <div class="lado">Campañas externas · las 5 mejores de ${nf(x.g.length)} (con ${MIN_CAMP} marcados o más)</div>
+      <div class="tabla"><table>${cab}<tbody>${ger.length ? ger.map(fila).join('') : '<tr><td colspan="7" class="vacio">Sin campañas externas con datos suficientes.</td></tr>'}</tbody></table></div>`;
   }
 
   /* ---------- lista ---------- */
@@ -579,8 +579,8 @@
     ['acuerdos', 'Acuerdos', c => nf(c.acuerdos), true],
     ['recaudo', 'Recaudo', c => money(c.recaudo), true],
     ['min', 'Min. hablados', c => nf(c.min), true],
-    ['pos', 'Frente a gerentes', c => c.pos == null ? '<span class="chip gris">Pocos datos</span>'
-      : `<span class="chip ${c.posClase}" title="${c.ivr ? 'Positivos' : 'Contactos'} por 1.000 marcados: mejor que el ${nf(c.pos * 100, 0)} % de las ${c.posN} campañas de gerentes de su categoría">Mejor que ${nf(c.pos * 100, 0)} %</span>`, true],
+    ['pos', 'Frente a externas', c => c.pos == null ? '<span class="chip gris">Pocos datos</span>'
+      : `<span class="chip ${c.posClase}" title="${c.ivr ? 'Positivos' : 'Contactos'} por 1.000 marcados: mejor que el ${nf(c.pos * 100, 0)} % de las ${c.posN} campañas externas de su categoría">Mejor que ${nf(c.pos * 100, 0)} %</span>`, true],
   ];
 
   function filasLista() {
@@ -626,7 +626,7 @@
     el('pFicha').open = true;
     el('fichaSub').textContent = `${c.nombre} · #${c.id}`;
     el('fNombre').textContent = c.nombre;
-    el('fMeta').textContent = `#${c.id} · ${NOMBRE_TIPO[c.tipo] || c.tipo} · ${NOMBRE_OP[c.op] || c.op} · ${c.etapa} · ${c.ana ? 'Analítica' : 'Gerentes'}${c.creador ? ` · creada por ${c.creador}` : ''}${c.omnic ? ' · cargada desde Omnic' : ''}${c.sinNombreBq ? ' · llegó a BigQuery sin nombre' : ''}`;
+    el('fMeta').textContent = `#${c.id} · ${NOMBRE_TIPO[c.tipo] || c.tipo} · ${NOMBRE_OP[c.op] || c.op} · ${c.etapa} · ${c.ana ? 'Analítica' : 'Campaña externa'}${c.creador ? ` · creada por ${c.creador}` : ''}${c.omnic ? ' · cargada desde Omnic' : ''}${c.sinNombreBq ? ' · llegó a BigQuery sin nombre' : ''}`;
     el('fDatos').innerHTML = [
       ['Primera llamada', c.primera], ['Última llamada', c.ultima], ['Intentos (llamadas)', nf(c.llamadas)],
       ['Intentos por marcado', nf(div(c.llamadas, c.marcados), 1)], ['Llamadas con asesor', nf(c.atendidas)],
@@ -709,7 +709,7 @@
                  ['Contactos por 1.000 marcados', 'k_cont', v => nf(v, 1), 1],
                  ['Acuerdos por 1.000 marcados', 'k_acu', v => nf(v, 2), 1], ['Recaudo por marcado', 'rpm', money, 1],
                  ['Min. hablados por contacto', 'min_cont', v => nf(v, 1), -1]];
-    el('fComp').innerHTML = `<thead><tr><th></th><th class="n">Esta campaña</th><th class="n">Analítica</th><th class="n">Gerentes</th><th class="n">10 % mejor</th></tr></thead><tbody>` +
+    el('fComp').innerHTML = `<thead><tr><th></th><th class="n">Esta campaña</th><th class="n">Analítica</th><th class="n">Externas</th><th class="n">10 % mejor</th></tr></thead><tbody>` +
       ind.map(([t, k, f, s]) => {
         // «10 % mejor» = el percentil 90 de la categoría (el máximo solo lo pone una campaña rara).
         const vals = conDatos.map(x => x[k]).filter(v => v != null && isFinite(v)).sort((a, b) => s > 0 ? b - a : a - b);
@@ -718,8 +718,8 @@
         const celda = (v, cl) => `<td class="n ${cl || ''}">${f(v)}<div class="bar"><i style="width:${(v || 0) / max * 100}%"></i></div></td>`;
         return `<tr><td>${esc(t)}</td>${celda(c[k])}${celda(A[k])}${celda(G[k], 'ger')}${celda(mejor, 'mejor')}</tr>`;
       }).join('') + `</tbody><caption style="caption-side:bottom;font-size:var(--fs-xs);color:var(--text-3);padding-top:6px">
-        Categoría: ${esc(NOMBRE_OP[c.op] || c.op)} · ${esc(c.grupoTipo)} · ${nf(A.campanas)} de Analítica y ${nf(G.campanas)} de gerentes en el periodo.
-        «10 % mejor» = el valor que alcanza el 10 % mejor de las campañas de la categoría con ${MIN_CAMP} marcados o más.${c.pos != null ? ` Esta campaña contacta más que el ${nf(c.pos * 100, 0)} % de las de gerentes.` : ''}</caption>`;
+        Categoría: ${esc(NOMBRE_OP[c.op] || c.op)} · ${esc(c.grupoTipo)} · ${nf(A.campanas)} de Analítica y ${nf(G.campanas)} externas en el periodo.
+        «10 % mejor» = el valor que alcanza el 10 % mejor de las campañas de la categoría con ${MIN_CAMP} marcados o más.${c.pos != null ? ` Esta campaña contacta más que el ${nf(c.pos * 100, 0)} % de las campañas externas.` : ''}</caption>`;
   }
 
   function pintarHoras(det) {
