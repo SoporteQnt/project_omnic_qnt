@@ -203,9 +203,11 @@ def _ensure_flujos_columns():
     inspector = inspect(db.engine)
     if "flujos_seguimiento" not in inspector.get_table_names():
         return
-    if "activado" not in {c["name"] for c in inspector.get_columns("flujos_seguimiento")}:
-        db.session.execute(text("ALTER TABLE flujos_seguimiento ADD COLUMN activado TEXT"))
-        db.session.commit()
+    columnas = {c["name"] for c in inspector.get_columns("flujos_seguimiento")}
+    for columna in ("activado", "mensajes"):   # mensajes (11/12/2026): SMS y doble vía por operación del flujo
+        if columna not in columnas:
+            db.session.execute(text(f"ALTER TABLE flujos_seguimiento ADD COLUMN {columna} TEXT"))
+            db.session.commit()
 
 
 def _ensure_programacion_sms_columns():
@@ -1194,6 +1196,8 @@ class FlujoSeguimiento(db.Model):
     usuario = db.Column(db.String(100), nullable=True)
     # JSON de la última activación: {fecha, campanas: {paso: id}, programacion, puentes: [id], usuario}
     activado = db.Column(db.Text, nullable=True)
+    # JSON {sms|doble_via|sms_escucho: {OPERACION: texto}}; vacío = los de por defecto (flujos_seguimiento)
+    mensajes = db.Column(db.Text, nullable=True)
 
     def to_dict(self):
         import json
@@ -1209,6 +1213,7 @@ class FlujoSeguimiento(db.Model):
             "pasos": pasos, "notas": self.notas or "", "usuario": self.usuario or "",
             "actualizado": self.actualizado.strftime("%Y-%m-%d %H:%M") if self.actualizado else "",
             "activado": _json_o_nada(self.activado),
+            "mensajes": _json_o_nada(self.mensajes) or {},
         }
 
 

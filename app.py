@@ -8938,6 +8938,77 @@ def contacto_clientes_datos():
         client, _contacto_mes_pedido(ahora.date()), ahora, refrescar))
 
 
+# ─── Intensidad a la venta (intensidad_venta.py, docs/performance.md; bcrodriguez 11/12/2026) ──
+@app.route("/contacto/intensidad")
+def contacto_intensidad_pagina():
+    return render_template("contacto/intensidad.html")
+
+
+def _intensidad_args(hoy):
+    """(mes de referencia, mes en curso, grupo, operador). Referencia: un mes cerrado con foto
+    diaria (desde 2026-10); por defecto el anterior."""
+    import contacto as _ct
+    actual = _ct.mes_de(hoy)
+    cerrados = [m for m in _ct.meses_del_anio(hoy) if "2026-10" <= m < actual]
+    if not cerrados:
+        cerrados = [_ct.mes_anterior(actual)]
+    ref = (request.args.get("ref") or "").strip()
+    grupo, operador, _ = _contacto_filtros()
+    return (ref if ref in cerrados else cerrados[-1]), actual, cerrados, grupo, operador
+
+
+def _intensidad_datos(client, ahora, refrescar=False):
+    import intensidad_venta as _iv
+    hoy = ahora.date()
+    ref, actual, cerrados, grupo, operador = _intensidad_args(hoy)
+    filas_ref = _iv.agregado(client, ref, hoy, refrescar)
+    filas_act = _iv.agregado(client, actual, hoy, refrescar)
+    pares = sorted({(f["g"], f["o"]) for f in filas_ref + filas_act if f.get("o")})
+    return {"ref": ref, "mes": actual, "refs": cerrados, "grupo": grupo, "operador": operador,
+            "operadores": [{"grupo": g, "operador": o} for g, o in pares],
+            "resumen": _iv.analizar(filas_ref, filas_act, grupo, operador),
+            "por_operador": _iv.por_operador(filas_ref, filas_act, grupo)}
+
+
+@app.route("/api/contacto/intensidad")
+def contacto_intensidad_datos():
+    refrescar = request.args.get("refrescar") == "1"
+    return _contacto_responder(lambda client, ahora: _intensidad_datos(client, ahora, refrescar))
+
+
+@app.route("/api/contacto/intensidad/clientes.xlsx")
+def contacto_intensidad_excel():
+    """Contactados del mes SIN acuerdo, con cuartil y barridos que faltan para la meta (sin
+    teléfonos ni fallecidos). q = 1..4 o vacío (todos). Se registra como descarga."""
+    import intensidad_venta as _iv
+    ahora = datetime.now(COLOMBIA_TZ)
+    q = (request.args.get("q") or "").strip()
+    if q not in ("", "1", "2", "3", "4"):
+        return jsonify({"error": "Cuartil no válido"}), 400
+    try:
+        client = get_bigquery_client()
+        datos = _intensidad_datos(client, ahora)
+        res = datos["resumen"]
+        rango = next(([d, h] for k, d, h in res["rangos"] if str(k) == q), [None, None]) if q else [None, None]
+        if q and rango[0] is None:
+            return jsonify({"error": "Ese cuartil no existe para el filtro elegido"}), 400
+        # El último cuartil incluye a los que ya pasaron su tope (cuartil_de los manda al más cercano).
+        hasta_b = None if q and int(q) == res["rangos"][-1][0] else rango[1]
+        desde_b = None if q and int(q) == res["rangos"][0][0] else rango[0]
+        intradia, rebanca, hasta = _iv.tablas_y_corte(client, datos["mes"], ahora.date())
+        import contacto as _ct
+        filas = _ct._filas(client, _iv.sql_detalle(intradia, rebanca, datos["mes"], hasta, datos["grupo"],
+                                                   datos["operador"], desde_b, hasta_b))
+        contenido = _iv.excel(filas, res, q)
+    except Exception as e:
+        logger.exception("Intensidad a la venta: no se pudo descargar")
+        return jsonify({"error": f"No se pudo descargar: {e}"}), 500
+    nombre = re.sub(r"[^\w\-]+", "_", "_".join(x for x in ["intensidad", datos["mes"], datos["grupo"], datos["operador"],
+                                                             f"Q{q}" if q else "todos"] if x))
+    return send_file(io.BytesIO(contenido), as_attachment=True, download_name=nombre[:120] + ".xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @app.route("/api/contacto/alertas")
 def contacto_alertas_datos():
     import contacto as _ct
@@ -10584,7 +10655,10 @@ def flujos_pagina():
     return render_template("contacto/flujos.html", canales=_fs.CANALES, operaciones=_fs.OPERACIONES,
                            canales_crear=_fs.CANALES_CREAR, defecto_crear=_fs.DEFECTO_CREAR, proveedores_sms=_fs.PROVEEDORES_SMS,
                            resultados=_fs.RESULTADOS, cajas=[[k, n, list(r)] for k, n, r in _fs.CAJAS],
-                           recetas=_fs.recetas_para_pantalla(), max_lineas=_fs.MAX_LINEAS)
+                           recetas=_fs.recetas_para_pantalla(), max_lineas=_fs.MAX_LINEAS,
+                           mensajes_defecto=_fs.mensajes_defecto(),
+                           tipos_mensaje=[[k, n, l or _fs.MAX_MENSAJE_SMS, e] for k, n, l, e in _fs.TIPOS_MENSAJE],
+                           nombres_op={**_fs.NOMBRE_OPERACION, "OTROS": "Otros"})
 
 
 @app.route("/api/flujos")
@@ -10645,6 +10719,33 @@ def flujos_atribucion(flujo_id):
         return jsonify({"error": str(exc)}), 500
 
 
+@app.route("/api/flujos/<int:flujo_id>/recuperados")
+def flujos_recuperados(flujo_id):
+    """Perdidos que volvieron a tener contacto efectivo después de que el flujo los marcó, por
+    operación y contra la meta (flujos_recuperados.py). campanas = IDs medidos del flujo. Solo
+    cifras, sin clientes."""
+    import flujos_seguimiento as _fs
+    import flujos_recuperados as _fr
+    from database import FlujoSeguimiento
+    flujo_db = FlujoSeguimiento.query.get(flujo_id)
+    if flujo_db is None:
+        return jsonify({"error": "Ese flujo ya no existe."}), 404
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    try:
+        desde, hasta = _fs.rango(flujo_db.desde, flujo_db.hasta, hoy)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not _ivr_init_bq():
+        return jsonify({"error": "No se pudo inicializar BigQuery."}), 500
+    try:
+        return jsonify(_fr.obtener(bq_client, request.args.get("campanas") or "", desde, hasta, hoy))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception("Error midiendo los recuperados de un flujo")
+        return jsonify({"error": str(exc)}), 500
+
+
 @app.route("/api/flujos", methods=["POST"])
 @app.route("/api/flujos/<int:flujo_id>", methods=["POST"])
 def flujos_guardar(flujo_id=None):
@@ -10680,6 +10781,26 @@ def _flujos_ajustes():
         except ValueError:
             continue
     return _fs.ajustes_de_filas(filas)
+
+
+@app.route("/api/flujos/<int:flujo_id>/mensajes", methods=["POST"])
+def flujos_mensajes_guardar(flujo_id):
+    """Mensajes del flujo por operación: SMS, audio de la doble vía (solo para leerlo) y SMS a quien
+    escuchó y no marcó (Admin, como toda ruta no-GET). Vacío = el de por defecto."""
+    import flujos_seguimiento as _fs
+    from database import FlujoSeguimiento
+    f = FlujoSeguimiento.query.get(flujo_id)
+    if f is None:
+        return jsonify({"error": "Ese flujo ya no existe."}), 404
+    try:
+        mensajes = _fs.normalizar_mensajes(request.get_json(silent=True) or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    f.mensajes = json.dumps(mensajes, ensure_ascii=False)
+    f.actualizado = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    f.usuario = registro_logs.usuario_sesion()
+    db.session.commit()
+    return jsonify({"ok": True, "flujo": f.to_dict()})
 
 
 @app.route("/api/flujos/ajustes")
@@ -10753,7 +10874,7 @@ def flujos_copiar(flujo_id):
         return jsonify({"error": str(e)}), 400
     f = FlujoSeguimiento(nombre=campos["nombre"], operacion=campos["operacion"], objetivo=campos["objetivo"],
                          desde=campos["desde"], hasta=campos["hasta"], notas=campos["notas"],
-                         pasos=json.dumps(campos["pasos"], ensure_ascii=False),
+                         pasos=json.dumps(campos["pasos"], ensure_ascii=False), mensajes=origen.mensajes,
                          usuario=registro_logs.usuario_sesion())
     db.session.add(f)
     db.session.commit()
@@ -10952,11 +11073,17 @@ def _flujos_ejecutar_activacion(f, flujo, pl, ahora):
                 sql = _fa.consulta_rama(origen, m["resultados"], m["tel_origen"], m["telefono"])
             else:
                 sql = m["consulta"].strip().rstrip(";")
+            if m.get("mensajes"):   # sin mensaje propio: el de la operación de cada cliente
+                sql = _fa.sql_con_mensaje(sql, m["mensajes"])
             cuando = datetime.strptime(f"{hoy} {m['hora']}", "%Y-%m-%d %H:%M")
             prog_sms = ProgramacionSms(tipo_programacion="simple", consulta_sql=sql, plantilla=m["mensaje"],
                                        campana=m["nombre"][:100], usuario=usuario or "flujos", estado="pendiente",
                                        fecha_programada=max(cuando, ahora + timedelta(minutes=1)),
                                        hora_inicio=m["hora"], proveedor=m["proveedor"])
+            if m.get("cada_minutos"):
+                # Rama → SMS: vueltas solo de hoy; cada cliente lo recibe una vez, apenas aparece en la rama.
+                prog_sms.tipo_programacion, prog_sms.cada_minutos = "recurrente", m["cada_minutos"]
+                prog_sms.hora_fin, prog_sms.fecha_fin = _fa.HORA_FIN_SMS_RAMA, str(hoy)[:10]
             db.session.add(prog_sms)
             db.session.commit()
             agendar_programacion_sms(prog_sms)

@@ -35,6 +35,8 @@ python consultas/catalogo/bases.py tiempo_hablado --skill 9047 --operaciones EXT
 | `tiempo_hablado` | tiempo hablado, hablado, base de tiempo hablado | Llamada del marcador en el skill `--skill` con **más de 20 s hablados** (toda la historia hasta `@hasta`) cuya gestión **de esa llamada** (regla de Tipificación por campaña: de 2 min antes a 3 min después de colgar, la del asesor y de mayor contacto) es CLIENTE CONTACTADO y no es cuelga, no contesta, apagado, tercero, encuesta, acuerdo vigente, seguimiento acuerdo vigente ni pago realizado. Una fila por cliente (su última llamada que cumple). Salen los que firmaron acuerdo (no anulado) o pagaron desde `@desde`; los acuerdos viejos se quedan. Operador de hoy en el intradía con `--operadores`. | `--skill` (obligatorio), `--operadores` (opcional), `@desde` = desde cuándo saca acuerdo/pago, `@hasta` = ayer | 02/12/2026 bcrodriguez (1.863 de QNT_COBRO + QNT_COBRO_2, skill 9047, `--desde 2026-11-01`) |
 | `nuevos_localizados_u_op` | nuevos localizados, nuevos localizados u otras prioridades | Nuevo localizado (`Fecha_Primer_contacto` del intradía ≥ `@desde`) **o** «Otras prioridades» como mejor gestión del mes en algún cierre mensual desde el mes de `@desde` (o en el mes en curso). Salen los que firmaron acuerdo no anulado o pagaron desde `@desde`; acuerdos más viejos se quedan. Columna `Motivo` (NUEVO LOCALIZADO / OTRAS PRIORIDADES / AMBOS). | `@desde` = hoy − 90 días | 02/12/2026 (206 de CyC, `--operadores CyC --desde 2026-09-03`) |
 | `nuevos_localizados_sin_contacto_mes` | nuevos localizados sin contacto (este mes / en el mes) | Nuevo localizado (`Fecha_Primer_contacto` del intradía ≥ `@desde`) cuyo último contacto efectivo (`Fecha_Ultimo_contacto`) es antes del 1.º del mes en curso. Salen los que firmaron acuerdo no anulado o pagaron desde `@desde`; acuerdos más viejos se quedan. | `@desde` = hoy − 90 días | 09/12/2026 (176 de RBK, `--desde 2026-09-10`; 1.339 en todas) |
+| `contactados_meses_anteriores` | contacto de octubre y noviembre sin contacto en diciembre, súper seguro, recontacto seguro, contactados los dos meses anteriores | Contacto efectivo (`Temporal.Contacto_Foto_Diaria`, un día por fila) en el mes anterior **con 2 o más días** Y en el mes de antes, ninguno desde `@desde` (foto + intradía). Sin acuerdo firmado no anulado ni pago desde `@desde`; acuerdos más viejos se quedan. `Nivel` 1 = 3+ días el mes anterior, 2 = 2 días. Columnas: días con contacto, intentos del marcador este mes, hora recomendada. **Revisar el estado del teléfono** (`Omnic_Telefonos_Estado`): el 11/12 57 teléfonos de contacto quedaron «equivocado» después del contacto y se sacaron a mano. | `@desde` = 1.º del mes | 11/12/2026 bcrodriguez (592 en las 6 operaciones: Nivel 1 221 · Nivel 2 371) |
+| `op_asesoras` | contacto de Emili / Carol / Angela, pasar contacto a otro asesor | Todo contacto efectivo (CLIENTE CONTACTADO, sin No contesta, Fallas, reclamo, no reconoce, acuerdo cumplido) entre `@desde` y `@hasta` de Emily Geraldyn González Osorio, Carol Valentina Calderón Babativa o Angela Verónica Cadavid («Angela Suárez» no existe en gestiones), para pasarlo a otro asesor. Una fila por cliente (última gestión). Salen acuerdo no anulado o pago desde el 1.º del mes. Orden: asesora, explicación. | `@desde`, `@hasta` = la ventana | 11/12/2026 bcrodriguez (319 de MANTENIMIENTO, 03–09/12: Angela 211, Emily 69, Carol 39) |
 | `mant_especial_localizados` / `mant_especial_perdidos` | mantenimiento especial, moras altas, localizados, perdidos, menos barridos | `QNT_Comercial.Intradia_Mantenimiento` con `Operado_Por__c` MANTENIMIENTO-ESP-QNT o MANTENIMIENTO-QNT-MORAS-ALTAS, `AsesorConfirmacion` vacío, mora ≠ −99 y `localizado_historico` = LOCALIZADO (o PERDIDO). Salen acuerdo no anulado o pago desde `@desde`. Orden: menos `Num_Barridos_mes`, desempata `Total_Barridos`; con `--limite 1500` quedan los primeros. | `@desde` (02/12: 2026-11-01), `--limite` | 02/12/2026 (1.500 + 1.500; cumplían 2.198 localizados y 4.628 perdidos) |
 | `campanas_pm` | campañas PM, franja tarde, contactados en la tarde | `Intradia_Mantenimiento` con `Operado_Por__c` MANTENIMIENTO-ESP-QNT o MANTENIMIENTO-QNT-MORAS-ALTAS (sin MANTENIMIENTO_DIGITAL ni MANTENIMIENTO-QNT), sin `AsesorConfirmacion`, mora ≠ −99, último contacto antes de `@desde` (no contactados este mes; los intentos sin contestar no cuentan) y la **mayoría de sus días con contacto efectivo por llamada** (toda la historia, `qnt_GestionOportunidad`) en la tarde 12:00–17:59. Salen acuerdo no anulado (`Omnic_Acuerdos_Ultima` o `Fecha_Acuerdo_de_Pago__c_1` del intradía) o pago desde `@desde`. **Teléfono = el del último contacto en la tarde** (sin tutela ni lista negra), no la estrategia estándar. | `@desde` = 1.º del mes | 07/12/2026 jtortiz (2.229: ESP-QNT 1.120 + MORAS-ALTAS 1.109) |
 | `renuentes` | renuentes, renuente, clientes renuentes | Mejor gestión del mes (cierre del intradía `Tablas_Mensuales.Campanas_intradia_AAAA_MM`, mes de `@desde`) con resultado RENUENTE; «No interesado» no cuenta. Salen los que después del mes firmaron acuerdo no anulado o pagaron. Operación de hoy. | `@desde`, `@hasta` = el mes (p. ej. 2026-08-01 a 2026-08-31) | 30/11/2026 (540 de RBK, agosto) |
@@ -85,6 +87,25 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY ci.Contacto__c ORDER BY cm.Fecha DESC, g
 teléfono, ~30 s. Ojo: solo 264 tienen la llamada en nov–dic 2026, el resto viene de llamadas desde oct 2025 (por «toda
 la historia»); si se quiere solo lo reciente, hay que poner una fecha de inicio a `llam0`. Casi todos quedan con
 LOCALIZADO SIN ACUERDO (1.856 de 1.863); mediana 96 s hablados.
+
+### `contactados_meses_anteriores` (bcrodriguez 11/12/2026)
+
+**Para qué:** «pásame el contacto de noviembre y octubre con el que no hayamos tenido contacto en diciembre, que sea súper
+seguro que va a salir». Seguro = más días con contacto en los meses anteriores; se midió con el mes análogo.
+
+**Análogo (noviembre 2026):** clientes con contacto en septiembre (`Campanas_intradia_2026_09`) y en octubre (foto), sin
+contacto el 1–10/11, marcados el 11–30/11 → contacto efectivo el 11–30/11:
+
+| Días con contacto el mes anterior | Marcados | Contacto | % |
+|---|---|---|---|
+| Solo octubre (sin septiembre) | 4.571 | 897 | 19,6 % |
+| Sep y oct, 1 día | 2.600 | 802 | 30,8 % |
+| Sep y oct, 2 días (Nivel 2) | 974 | 403 | 41,4 % |
+| Sep y oct, 3+ días (Nivel 1) | 638 | 343 | 53,8 % |
+
+Con muchos intentos sin contacto en los primeros 10 días baja poco: con 11–20 intentos, Nivel 1 46 % y Nivel 2 43 %.
+El 11/12/2026 casi toda la base ya llevaba 11–20 intentos en diciembre. Con 1 día (Nivel 3) habrían entrado 1.516 más.
+Los de PAZ_SALVO (OTROS) no entran.
 
 ## Cómo se agrega una entrada
 

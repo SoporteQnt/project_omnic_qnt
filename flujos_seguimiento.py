@@ -453,6 +453,39 @@ def _hora_paso(clave: str, general: dict) -> str:
 # Operaciones de la ruedita: las del cargue por operación (ivr_validacion.ORDEN_OPERACION sin OTROS,
 # que se configura por operador). RECAUDO viene apagada: no estaba en las recetas.
 OPERACIONES_AJUSTE = ("RBK", "MANTENIMIENTO", "JURIDICO", "DIGITAL", "SATELITES", "RECAUDO")
+# Mensajes de cada flujo (bcrodriguez 11/12/2026: «no general, por cada flujo»), uno por operación:
+# SMS del flujo, lo que dice el audio de la doble vía (voz de Salomé, solo para leerlo) y el SMS a quien
+# escuchó y no marcó. Un paso SMS sin mensaje propio manda a cada cliente el de su operación
+# (Operado_Por__c del intradía). Se cambian en «Mensajes» de cada flujo.
+LINEA_SMS = "(+601) 918 31 31"
+LINK_SMS = "https://qnt.com.co/wp-content/llamar.html"
+MENSAJES_SMS = {
+    "RBK": f"QNT: Tienes una propuesta especial para tu obligacion. Llamanos al {LINEA_SMS} o ingresa a {LINK_SMS}",
+    "MANTENIMIENTO": f"QNT: Recuerda el pago de tu acuerdo. Si necesitas ayuda llama al {LINEA_SMS} o ingresa a {LINK_SMS}",
+    "JURIDICO": f"QNT: Tu obligacion esta en proceso juridico; aun puedes llegar a un acuerdo. Llama al {LINEA_SMS} o ingresa a {LINK_SMS}",
+    "DIGITAL": f"QNT: Te intentamos contactar. Conoce tu propuesta de pago en {LINK_SMS} o llama al {LINEA_SMS}",
+    "SATELITES": f"Te intentamos contactar por tu obligacion. Comunicate al {LINEA_SMS} o ingresa a {LINK_SMS}",
+    "RECAUDO": f"QNT: Recuerda tu pago de este mes. Si necesitas ayuda llama al {LINEA_SMS} o ingresa a {LINK_SMS}",
+}
+MENSAJE_SMS_OTROS = f"QNT: Te intentamos contactar por tu obligacion. Llama al {LINEA_SMS} o ingresa a {LINK_SMS}"
+LINEA_VOZ = "601 918 31 31"
+MENSAJES_DOBLE_VIA = {
+    "RBK": f"Hola, te llamamos de QNT. Tenemos una propuesta especial para que te pongas al dia con tu obligacion. Para hablar ahora con un asesor, marca 1. Si prefieres, llamanos al {LINEA_VOZ}.",
+    "MANTENIMIENTO": f"Hola, te llamamos de QNT para recordarte el pago de tu acuerdo. Si necesitas ayuda para ponerte al dia, marca 1 y te atiende un asesor. Tambien puedes llamarnos al {LINEA_VOZ}.",
+    "JURIDICO": f"Hola, te llamamos de QNT. Tu obligacion esta en proceso juridico, pero aun puedes llegar a un acuerdo. Marca 1 para hablar ahora con un asesor, o llamanos al {LINEA_VOZ}.",
+    "DIGITAL": f"Hola, te llamamos de QNT. Tienes una propuesta de pago disponible. Marca 1 para hablar con un asesor, o llamanos al {LINEA_VOZ}.",
+    "SATELITES": f"Hola, te llamamos por tu obligacion. Marca 1 para hablar ahora con un asesor, o llamanos al {LINEA_VOZ}.",
+    "RECAUDO": f"Hola, te llamamos de QNT para recordarte tu pago de este mes. Marca 1 para hablar con un asesor, o llamanos al {LINEA_VOZ}.",
+    "OTROS": f"Hola, te llamamos de QNT por tu obligacion. Marca 1 para hablar ahora con un asesor, o llamanos al {LINEA_VOZ}.",
+}
+_ESCUCHO = f"Te acabamos de llamar con una propuesta para tu obligacion. Llama al {LINEA_SMS} o ingresa a {LINK_SMS}"
+MENSAJES_SMS_ESCUCHO = {op: ("" if op == "SATELITES" else "QNT: ") + _ESCUCHO
+                        for op in ("RBK", "MANTENIMIENTO", "JURIDICO", "DIGITAL", "SATELITES", "RECAUDO", "OTROS")}
+MAX_MENSAJE_VOZ = 600
+# (clave, nombre en pantalla, largo máximo, ¿es SMS?)
+TIPOS_MENSAJE = (("sms", "SMS del flujo", None, True),
+                 ("doble_via", "Audio de la doble vía (lo que dice Salomé)", MAX_MENSAJE_VOZ, False),
+                 ("sms_escucho", "SMS a quien escuchó y no marcó", None, True))
 GENERAL_DEFECTO = {"hora_inicio": "08:00", "hora_segunda": "14:30", "hora_por_debajo": "17:00",
                    "control_pct": 10, "puente_min": 3}
 CAMPANA_DEFECTO = {"skill": "", "campana_destino": "", "lineas": DEFECTO_CREAR["lineas"],
@@ -506,6 +539,40 @@ def _codigo_corto(valor, defecto, quien) -> str:
     if not re.fullmatch(r"[A-Z0-9_]{2,12}", codigo or ""):
         raise ValueError(f"{quien}: el código corto lleva de 2 a 12 letras, números o _, sin guiones (p. ej. JUR).")
     return codigo
+
+
+def operaciones_mensaje() -> tuple:
+    return OPERACIONES_AJUSTE + ("OTROS",)
+
+
+def mensajes_defecto() -> dict:
+    """{tipo: {OPERACION: texto}} con la línea y el link de QNT."""
+    sms = dict(MENSAJES_SMS, OTROS=MENSAJE_SMS_OTROS)
+    return {"sms": sms, "doble_via": dict(MENSAJES_DOBLE_VIA), "sms_escucho": dict(MENSAJES_SMS_ESCUCHO)}
+
+
+def normalizar_mensajes(datos, estricto: bool = True) -> dict:
+    """Lo que manda la pantalla (o lo guardado en el flujo) → los 3 tipos × operaciones, vacío = el de
+    por defecto. estricto=False (lo guardado): un texto que ya no valida vuelve al de por defecto."""
+    datos = datos if isinstance(datos, dict) else {}
+    defecto = mensajes_defecto()
+    salida = {}
+    for clave, nombre, largo, _sms in TIPOS_MENSAJE:
+        largo = largo or MAX_MENSAJE_SMS
+        entrada = datos.get(clave) if isinstance(datos.get(clave), dict) else {}
+        salida[clave] = {}
+        for op in operaciones_mensaje():
+            texto = _texto(entrada.get(op), largo + 1) or defecto[clave][op]
+            if len(texto) > largo:
+                if estricto:
+                    raise ValueError(f"{nombre}, {NOMBRE_OPERACION.get(op, 'Otros')}: pasa de {largo} caracteres.")
+                texto = defecto[clave][op]
+            salida[clave][op] = texto
+    return salida
+
+
+def mensajes_del_flujo(flujo: dict) -> dict:
+    return normalizar_mensajes((flujo or {}).get("mensajes"), estricto=False)
 
 
 def normalizar_ajustes(datos: dict) -> dict:
