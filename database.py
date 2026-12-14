@@ -224,11 +224,29 @@ def _ensure_programacion_sms_columns():
         "intentos_hoy": "ALTER TABLE programaciones_sms ADD COLUMN intentos_hoy INTEGER DEFAULT 0",
         "fecha_ultimo_intento": "ALTER TABLE programaciones_sms ADD COLUMN fecha_ultimo_intento DATETIME",
         "proveedor": "ALTER TABLE programaciones_sms ADD COLUMN proveedor VARCHAR(10) DEFAULT 'cocom'",
+        # IDs del constructor (como Valoro): van en el callbackData y el campaignReferenceId de Infobip.
+        "id_mensaje": "ALTER TABLE programaciones_sms ADD COLUMN id_mensaje VARCHAR(100)",
+        "id_campana": "ALTER TABLE programaciones_sms ADD COLUMN id_campana VARCHAR(100)",
+        "link_mensaje": "ALTER TABLE programaciones_sms ADD COLUMN link_mensaje TEXT",
         **_migraciones_intervalo("programaciones_sms"),
     }
     for column, ddl in migrations.items():
         if column not in existing:
             db.session.execute(text(ddl))
+    db.session.commit()
+
+
+def _ensure_mensajes_columns():
+    """Columnas del constructor de mensajes (Valoro) en Mensajes_: Momento, Etapa, IDs y Link."""
+    inspector = inspect(db.engine)
+    if "Mensajes_" not in inspector.get_table_names():
+        return
+    existentes = {c["name"] for c in inspector.get_columns("Mensajes_")}
+    nuevas = {"Momento": "VARCHAR(100)", "Etapa": "INTEGER", "IdMensaje": "VARCHAR(100)",
+              "IdCampana": "VARCHAR(100)", "Link": "TEXT"}
+    for columna, tipo in nuevas.items():
+        if columna not in existentes:
+            db.session.execute(text(f'ALTER TABLE "Mensajes_" ADD COLUMN {columna} {tipo}'))
     db.session.commit()
 
 
@@ -278,6 +296,7 @@ def init_db(app):
         _ensure_programacion_campana_columns()
         _ensure_ivr_cargue_columns()
         _ensure_programacion_sms_columns()
+        _ensure_mensajes_columns()
         _ensure_programacion_ivr_columns()
         _ensure_puente_ivr_columns()
         _ensure_flujos_columns()
@@ -736,6 +755,10 @@ class ProgramacionSms(_ColumnasIntervalo, db.Model):
     # Por dónde sale: 'cocom' (Infobip) o 'raptor' (services/raptor_sms.py; una vez y todos los días,
     # no cada N minutos). Mientras Raptor envía, estado = 'enviando'.
     proveedor = db.Column(db.String(10), default='cocom')
+    # Del constructor de mensajes: ID del mensaje, ID de la campaña y link de {{Link}}.
+    id_mensaje = db.Column(db.String(100), nullable=True)
+    id_campana = db.Column(db.String(100), nullable=True)
+    link_mensaje = db.Column(db.Text, nullable=True)
     fecha_ejecucion = db.Column(
         db.DateTime,
         nullable=True
@@ -751,16 +774,29 @@ class MensajeOperacion(db.Model):
     __tablename__ = 'Mensajes_'
     
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    Operador = db.Column(db.String(100), nullable=False)
+    # Constructor de mensajes (igual a Valoro): momento del cliente, etapa 1 a 4, IDs y link.
+    Momento = db.Column(db.String(100))
+    Etapa = db.Column(db.Integer)
+    IdMensaje = db.Column(db.String(100))
+    IdCampana = db.Column(db.String(100))
+    Link = db.Column(db.Text)
+    # Columnas viejas (operador/tipo/categoría): se conservan; Operador es NOT NULL en las bases que ya existen.
+    Operador = db.Column(db.String(100), nullable=False, default='')
     Mensaje = db.Column(db.Text, nullable=False)
     Tipo = db.Column(db.String(50))
     Estado = db.Column(db.Integer, default=1)
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
-    Categoria = db.Column(db.String(100)) 
+    Categoria = db.Column(db.String(100))
     Operadores = db.Column(db.Text)
+
     def to_dict(self):
         return {
             'id': self.id,
+            'momento': self.Momento or '',
+            'etapa': self.Etapa,
+            'id_mensaje': self.IdMensaje or '',
+            'id_campana': self.IdCampana or '',
+            'link': self.Link or '',
             'operador': self.Operador,
             'mensaje': self.Mensaje,
             'tipo': self.Tipo,

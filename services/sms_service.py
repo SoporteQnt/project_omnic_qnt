@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
 from datetime import timedelta
@@ -16,6 +16,8 @@ import requests
 import logging
 import pandas as pd
 from services.sms_variables import columna_de_variable, parecidas, resolver_variables
+from services.errores import marcar_claro
+from services.variables import poner_ids
 
 logger = logging.getLogger(__name__)
 COLOMBIA_TZ = timezone(timedelta(hours=-5))
@@ -71,12 +73,17 @@ class InfobipSenderV2:
             "Accept": "application/json"
         })
 
-    def enviar_lote(self, lista_mensajes: List[Dict], reintentos: int = MAX_REINTENTOS) -> Optional[Dict]:
+    def enviar_lote(self, lista_mensajes: List[Dict], reintentos: int = MAX_REINTENTOS) -> Dict:
         """
-        Envía un lote de mensajes a Infobip con ACORTAMIENTO DE URLs.
+        Envía un lote de mensajes a Infobip con acortamiento de URLs y devuelve
+        su respuesta. Si no sale lanza SmsServiceError con la causa en claro
+        (sin conexión, límite, clave, rechazo de Infobip). Solo se reintenta
+        cuando el lote seguro no salió: no conectó, 429 (límite) o 503. Si
+        Infobip no respondió a tiempo el lote pudo haber salido: no se reintenta
+        (duplicaría los SMS).
         """
         url = f"{self.base_url}/sms/2/text/advanced"
-        
+
         payload = {
             "messages": lista_mensajes,
             "urlOptions": {
@@ -85,25 +92,113 @@ class InfobipSenderV2:
                 "removeProtocol": False
             }
         }
-        
+
         logger.info(f"📤 Enviando lote de {len(payload['messages'])} SMS a Infobip (URLs se acortarán automáticamente)")
         logger.debug(f"📦 Payload: {json.dumps(payload, ensure_ascii=False)[:500]}...")
-        
+
+        motivo = ""
         for intento in range(1, reintentos + 1):
             try:
-                resp = self.session.post(url, json=payload, timeout=30)
-                if resp.status_code in [200, 201]:
+                resp = self.session.post(url, json=payload, timeout=(6, 60))
+            except requests.exceptions.ConnectTimeout as e:
+                motivo = "Sin conexión con Infobip: no se pudo conectar. Revisa el internet del equipo."
+                logger.warning(f"⚠️ Intento {intento}/{reintentos}: {e}")
+            except requests.exceptions.ConnectionError as e:
+                if not re.search(r"NewConnectionError|Failed to establish|NameResolution|getaddrinfo", str(e)):
+                    # Se cortó con el lote ya enviado: pudo haber salido.
+                    logger.error(f"❌ Infobip cortó la conexión durante el envío del lote: {e}")
+                    raise marcar_claro(SmsServiceError(
+                        "Infobip cortó la conexión durante el envío: el lote pudo haber salido. "
+                        "Revisa el dashboard antes de reenviar."))
+                motivo = "Sin conexión con Infobip: no se pudo conectar. Revisa el internet del equipo."
+                logger.warning(f"⚠️ Intento {intento}/{reintentos}: {e}")
+            except requests.exceptions.Timeout as e:
+                logger.error(f"❌ Infobip no respondió a tiempo al enviar el lote: {e}")
+                raise marcar_claro(SmsServiceError(
+                    "Infobip no respondió a tiempo: el lote pudo haber salido. Revisa el dashboard antes de reenviar."))
+            else:
+                if resp.status_code in (200, 201):
                     logger.info(f"✅ Lote enviado exitosamente (URLs acortadas)")
                     return resp.json()
-                else:
-                    logger.warning(f"⚠️ Intento {intento}/{reintentos}: Error {resp.status_code} - {resp.text[:200]}")
-                    if intento < reintentos:
-                        time.sleep(2 * intento)
-            except requests.exceptions.RequestException as e:
-                logger.warning(f"⚠️ Intento {intento}/{reintentos}: {e}")
-                if intento < reintentos:
-                    time.sleep(2 * intento)
-        return None
+                detalle = _detalle_infobip(resp)
+                logger.warning(f"⚠️ Intento {intento}/{reintentos}: Infobip respondió {resp.status_code} {detalle}")
+                motivo = _motivo_http_infobip(resp.status_code, detalle)
+                if resp.status_code not in (429, 503):
+                    raise marcar_claro(SmsServiceError(motivo))
+            if intento < reintentos:
+                time.sleep((5 if "límite" in motivo else 2) * intento)
+        raise marcar_claro(SmsServiceError(motivo or "Infobip no aceptó el lote."))
+
+
+def _detalle_infobip(resp) -> str:
+    """Texto del error que manda Infobip (requestError.serviceException), o el inicio del cuerpo."""
+    try:
+        excepcion = (resp.json().get("requestError") or {}).get("serviceException") or {}
+        if excepcion:
+            return f"{excepcion.get('messageId', '')}: {excepcion.get('text', '')}".strip(": ")
+    except ValueError:
+        pass
+    return (resp.text or "")[:200]
+
+
+def _motivo_http_infobip(codigo: int, detalle: str) -> str:
+    """Causa en claro de una respuesta de Infobip que no es 200."""
+    if codigo in (401, 403):
+        return f"Infobip rechazó la clave de acceso (api_key en config.json): revísala. (HTTP {codigo})"
+    if codigo == 429:
+        return "Infobip no deja enviar tantos lotes seguidos (límite de la API, HTTP 429): espera unos minutos."
+    if codigo == 503:
+        return "Infobip no está disponible en este momento (HTTP 503): intenta en unos minutos."
+    if "credit" in detalle.lower() or "balance" in detalle.lower():
+        return f"Sin saldo en Infobip: recarga la cuenta para poder enviar. ({detalle})"
+    return f"Infobip rechazó el lote (HTTP {codigo}): {detalle or 'sin detalle'}"
+
+
+# Motivos de rechazo por mensaje (status.name de Infobip) → texto claro.
+MOTIVOS_RECHAZO = {
+    "REJECTED_NOT_ENOUGH_CREDITS": "sin saldo en Infobip (recarga la cuenta)",
+    "REJECTED_DESTINATION": "número de destino inválido o bloqueado",
+    "REJECTED_INVALID_DESTINATION": "número de destino inválido",
+    "REJECTED_PREFIX_MISSING": "número sin indicativo de país",
+    "REJECTED_SENDER": "remitente (sender_id) no permitido",
+    "REJECTED_ROUTE_NOT_AVAILABLE": "ruta no disponible para ese operador",
+    "REJECTED_FLOODING_FILTER": "Infobip los frenó por repetidos (filtro anti-flood)",
+    "REJECTED_NETWORK": "la red del operador no está disponible",
+}
+
+
+def resumen_filtros_sms(total_filas: int, details: Dict) -> str:
+    """'144 registros · 112 excluidos (110 ya recibieron hoy, 2 en lista negra)' para la consola."""
+    partes = [(details.get("duplicados_hoy") or 0, "ya recibieron hoy"),
+              (details.get("excluidos_lista_negra") or 0, "en lista negra"),
+              (details.get("invalid_numbers") or 0, "sin número válido")]
+    partes += [(n, str(motivo)) for motivo, n in (details.get("excluidos_reglas") or {}).items()]
+    partes = [(n, texto) for n, texto in partes if n]
+    texto = f"{total_filas} registros"
+    if partes:
+        texto += (f" · {sum(n for n, _ in partes)} excluidos ("
+                  + ", ".join(f"{n} {t}" for n, t in sorted(partes, key=lambda x: -x[0])) + ")")
+    return texto
+
+
+def motivo_rechazo(nombre: str) -> str:
+    return MOTIVOS_RECHAZO.get(nombre) or str(nombre).replace("REJECTED_", "").replace("_", " ").lower()
+
+
+def resumen_envio_sms(total: int, enviados: int, errores: List[str], rechazos: Dict[str, int]) -> str:
+    """
+    Resultado de un envío en una frase clara para la pantalla: cuántos salieron
+    y, si faltaron, por qué (rechazos de Infobip por mensaje o lotes que no salieron).
+    """
+    if total and enviados == total:
+        return f"{enviados} SMS enviados."
+    partes = [f"{enviados} de {total} SMS enviados."]
+    if rechazos:
+        detalle = "; ".join(f"{motivo_rechazo(m)} ({n})" for m, n in sorted(rechazos.items(), key=lambda x: -x[1]))
+        partes.append(f"Infobip rechazó {sum(rechazos.values())}: {detalle}.")
+    if errores:
+        partes.append(f"Lotes que no salieron: {errores[0]}")
+    return " ".join(partes)
 
 
 # ==================================================
@@ -177,6 +272,15 @@ def remover_tildes(texto: str) -> str:
     """Elimina tildes del texto para evitar problemas con encoding SMS."""
     nfkd_form = unicodedata.normalize('NFKD', texto)
     return "".join([c for c in nfkd_form if not unicodedata.combining(c)])
+
+
+def ids_en_callback(datos: Dict, id_mensaje: str = "", id_campana: str = "") -> Dict:
+    """
+    IDs del constructor en las columnas 'Id Mensaje' / 'Id Campaña' del
+    callbackData, en lugar de los de la consulta, para que el reporte de
+    Infobip muestre los asignados (misma regla que email: variables.poner_ids).
+    """
+    return poner_ids(datos, id_mensaje, id_campana)
 
 
 def validar_variables(rows: List[Dict], variables: List[str]) -> Tuple[List[str], Dict[str, int]]:
@@ -398,19 +502,50 @@ def mensajes_de_control(prepared: List[Dict], plantilla: str, config: Dict,
 # ==================================================
 
 
+def callback_data(fila: Dict, id_mensaje: str = "", id_campana: str = "", maximo: int = 4000) -> str:
+    """
+    callbackData de un SMS: JSON con todas las columnas de la fila como texto
+    (son las columnas del reporte de Infobip) y los IDs del constructor primero
+    (ids_en_callback). Infobip acepta hasta 4000 caracteres: si no cabe se
+    quitan columnas desde el final, así el JSON queda siempre válido y los IDs
+    (que van primero) no se pierden.
+    """
+    datos = {k: ("" if v is None else str(v).strip()) for k, v in fila.items()}
+    datos = ids_en_callback(datos, id_mensaje, id_campana)
+    texto = json.dumps(datos, ensure_ascii=False)
+    claves = list(datos)
+    while len(texto) > maximo and claves:
+        datos.pop(claves.pop())
+        texto = json.dumps(datos, ensure_ascii=False)
+    return texto
+
+
 def enviar_sms_desde_filas(
-    rows: List[Dict], 
-    plantilla: str, 
-    config: Dict, 
+    rows: List[Dict],
+    plantilla: str,
+    config: Dict,
     client=None,
-    campaign: str = "", 
-    usuario: str = "", 
-    query_sql: str = "", 
-    allow_resend: bool = False
+    campaign: str = "",
+    usuario: str = "",
+    query_sql: str = "",
+    allow_resend: bool = False,
+    id_mensaje: str = "",
+    id_campana: str = "",
+    progreso=None
 ) -> Dict:
     """
-    Función principal: valida, genera mensajes, envía por lotes con callbackData.
-    🔥 MODIFICADO: Ahora captura y guarda message_id individual.
+    Función principal (igual a Valoro): valida, arma los mensajes y los envía a
+    Infobip por lotes con callbackData.
+      - id_mensaje / id_campana (del constructor o la pantalla) van en el
+        callbackData de cada SMS y el de campaña también en campaignReferenceId.
+      - Solo los SMS de lotes que Infobip aceptó y que no rechazó van a SmsLog
+        (si no, el siguiente turno los tomaría como "ya recibieron hoy").
+      - Los rechazados por Infobip (sin saldo, número inválido…) no cuentan
+        como enviados y su motivo sale en claro en "message".
+      - progreso(texto): opcional, una línea para la consola antes de enviar.
+    Reglas de Omnic: no envía en la copia de prueba, revisa la ventana de
+    contacto (horario_contacto) justo antes de llamar a Infobip, y los números
+    de control (infobip.numeros_control) reciben cada envío sin contar en los totales.
     """
     # En la copia de prueba no se envían SMS (#45): validar y vista previa sí.
     from modo_prueba import es_copia_prueba
@@ -423,107 +558,96 @@ def enviar_sms_desde_filas(
     api_key = (config.get("api_key") or "").strip()
     base_url = (config.get("base_url") or "").strip()
     sender_id = (config.get("sender_id") or "").strip()
-    
-    # Validar configuración
+
     if not api_key or api_key.startswith("REEMPLAZAR_") or not base_url or not sender_id:
         raise SmsServiceError(
             "Configure infobip.api_key, infobip.base_url e infobip.sender_id en config.json antes de enviar."
         )
-    
-    # Preparar mensajes
+
     prepared, details = preparar_sms(rows, plantilla)
-    # Aplicar validaciones (lista negra, duplicados)
+    # Lista negra (si no se puede leer, cancela) y duplicados del día (también cancela).
     if client:
         phones = [item["phone"] for item in prepared]
         blocked = verificar_lista_negra(client, phones)
         duplicates = verificar_duplicados(client, phones)
-        
         allowed = [item for item in prepared if item["phone"] not in blocked]
-        
         if not allow_resend and duplicates:
             allowed = [item for item in allowed if item["phone"] not in duplicates]
-        
         details.update({
             "excluidos_lista_negra": len(blocked),
             "duplicados_hoy": len(duplicates),
             "total_validos": len(allowed)
         })
-        
         prepared = allowed
     if not prepared:
         raise SinDestinatariosSms("No hay destinatarios válidos después de aplicar las validaciones.")
 
-    # Números de control (#46): solo si hay clientes a quienes enviar, y sin
-    # contar en los totales.
+    # Números de control (#46): solo si hay clientes, y sin contar en los totales.
     control = mensajes_de_control(prepared, plantilla, config, details.get("phone_column"))
     if control:
         logger.info(f"📟 {len(control)} número(s) de control agregados al envío")
         prepared = control + prepared
-    
-    # Construir mensajes para Infobip con callbackData
+
     batch_size = max(1, min(int(config.get("batch_size", BATCH_SIZE)), 500))
+    id_mensaje = str(id_mensaje or "").strip()
+    id_campana = str(id_campana or "").strip()
     messages = []
-    
     for item in prepared:
-        # callbackData con todos los datos de la fila
-        datos_fila = {}
-        for key, value in item["row"].items():
-            if value is not None and str(value).strip() != "":
-                datos_fila[key] = str(value).strip()
-            else:
-                datos_fila[key] = ""
-        
-        callback_str = json.dumps(datos_fila, ensure_ascii=False)
-        if len(callback_str) > 4000:
-            callback_str = callback_str[:3997] + "..."
-        
-        messages.append({
+        mensaje_infobip = {
             "from": sender_id,
             "destinations": [{"to": item["phone"]}],
             "text": item["text"],
-            "callbackData": callback_str
-        })
-    
-    # Dividir en lotes
+            "callbackData": callback_data(item["row"], id_mensaje, id_campana),
+        }
+        if id_campana:
+            mensaje_infobip["campaignReferenceId"] = id_campana
+        messages.append(mensaje_infobip)
+
+    # Ventana de contacto (Ley 2300): se revisa justo antes de mandar a Infobip
+    # (si el equipo se suspendió a mitad de un envío, al despertar no sale fuera de horario).
+    from horario_contacto import motivo_fuera_de_horario
+    aviso_horario = motivo_fuera_de_horario(datetime.now(COLOMBIA_TZ).replace(tzinfo=None))
+    if aviso_horario:
+        logger.warning(f"⛔ SMS de la campaña '{campaign}' no enviados: {aviso_horario}")
+        raise marcar_claro(SmsServiceError(aviso_horario))
+
     lotes = [messages[i:i + batch_size] for i in range(0, len(messages), batch_size)]
-    ids_control = {id(m) for m in messages[:len(control)]}
-    
+    if progreso:
+        progreso(f"{resumen_filtros_sms(len(rows), details)} · enviando {len(messages) - len(control)} SMS a Infobip"
+                 + (f" en {len(lotes)} lotes" if len(lotes) > 1 else "")
+                 + (f" (+{len(control)} de control)" if control else "") + "…")
     logger.info(f"📦 Total mensajes: {len(messages)}, Lotes: {len(lotes)}, Batch size: {batch_size}")
-    
-    # Enviar lotes
+
     sender = InfobipSenderV2(api_key, base_url)
     results = []
     max_workers = max(1, min(int(config.get("max_workers", MAX_WORKERS)), 5))
-    
+    lotes_aceptados = set()  # índices de los lotes que Infobip aceptó
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = {executor.submit(sender.enviar_lote, lote): lote for lote in lotes}
+        futures = {executor.submit(sender.enviar_lote, lote): n for n, lote in enumerate(lotes)}
         for future in as_completed(futures):
-            # SMS de clientes del lote (los números de control no cuentan en los totales)
-            clientes = sum(1 for m in futures[future] if id(m) not in ids_control)
             try:
-                result = future.result(timeout=60)
+                result = future.result()
                 if result:
-                    results.append({"success": True, "data": result, "clientes": clientes})
-                    # Log de resultados individuales
-                    if "messages" in result:
-                        for msg in result["messages"]:
-                            status = msg.get("status", {}).get("name", "?")
-                            logger.info(f"   📱 {msg.get('to', '?')} | {status}")
+                    results.append({"success": True, "data": result})
+                    lotes_aceptados.add(futures[future])
                 else:
-                    results.append({"success": False, "message": "Error en lote", "clientes": clientes})
+                    results.append({"success": False, "message": "Infobip no aceptó el lote."})
             except Exception as e:
-                logger.error(f"Error en lote: {e}")
-                results.append({"success": False, "message": f"Error en lote: {e}", "clientes": clientes})
-    
-    # Procesar resultados
+                logger.error(f"❌ Lote no enviado: {e}")
+                results.append({"success": False, "message": str(e)})
+
     successful = [r for r in results if r.get("success")]
     failed = [r for r in results if not r.get("success")]
     bulk_ids = []
-    
+
+    # SMS de los lotes aceptados (messages[i] es el de prepared[i]).
+    en_lotes_aceptados = [item for n in sorted(lotes_aceptados)
+                          for item in prepared[n * batch_size:(n + 1) * batch_size]]
+
     # message_id y bulk_id de cada SMS: con ellos el polling actualiza su estado.
     # El teléfono se compara por sus últimos 10 dígitos (Infobip puede devolverlo con 57).
     sin_asignar = {}
-    for item in prepared:
+    for item in en_lotes_aceptados:
         sin_asignar.setdefault(telefono_10(item["phone"]), []).append(item)
     for r in successful:
         data = r.get("data", {})
@@ -536,67 +660,25 @@ def enviar_sms_desde_filas(
                 item = candidatos.pop(0)
                 item["message_id"] = msg_resp.get("messageId") or ""
                 item["bulk_id"] = bulk_id or ""
+                estado = msg_resp.get("status") or {}
+                if str(estado.get("groupName") or "").upper() == "REJECTED":
+                    item["rechazado"] = estado.get("name") or estado.get("description") or "REJECTED"
     sin_id = sum(len(v) for v in sin_asignar.values())
     if sin_id:
         logger.warning(f"⚠️ {sin_id} SMS quedaron sin message_id (el polling los busca por lote y teléfono)")
-    
-    # ============================================================
-    # GUARDAR BULKID EN ARCHIVO .TXT
-    # ============================================================
-    if bulk_ids:
-        archivo = "bulk_ids_registrados.txt"
-        fecha_actual = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        
-        try:
-            # Leer archivo existente
-            try:
-                with open(archivo, "r", encoding="utf-8") as f:
-                    lineas = f.readlines()
-            except FileNotFoundError:
-                lineas = []
-            
-            # Agregar nuevos bulkIds
-            for bulk_id in bulk_ids:
-                # Verificar si ya existe
-                existe = False
-                for linea in lineas:
-                    if f"BULK_ID: {bulk_id}" in linea:
-                        existe = True
-                        break
-                
-                if not existe:
-                    nueva_linea = (
-                        f"BULK_ID: {bulk_id} | "
-                        f"CAMPAÑA: {campaign} | "
-                        f"USUARIO: {usuario} | "
-                        f"TOTAL: {len(messages)} | "
-                        f"FECHA_ENVIO: {fecha_actual} | "
-                        f"ESTADO: PENDIENTE\n"
-                    )
-                    lineas.append(nueva_linea)
-                    logger.info(f"💾 BulkId guardado en archivo: {bulk_id}")
-            
-            # Guardar archivo
-            with open(archivo, "w", encoding="utf-8") as f:
-                f.writelines(lineas)
-            
-            logger.info(f"✅ Archivo actualizado: {archivo} ({len(bulk_ids)} bulkIds guardados)")
-            
-        except Exception as e:
-            logger.error(f"⚠️ Error guardando bulkId en archivo: {e}")
-    
-    # Recolectar errores
-    errores = []
-    for result in failed:
-        errores.append(result.get("message", "Error desconocido"))
-    
-    # Guardar en SmsLog (por partes). Un error aquí no deshace el envío, pero
-    # queda en el resultado para que se vea: sin registro no hay seguimiento.
-    registro_smslog = {"total": len(prepared), "guardados": 0, "errores": []}
-    if client and prepared:
+
+    _guardar_bulkids_txt(bulk_ids, campaign, usuario, len(messages))
+
+    errores = [r.get("message", "Error desconocido") for r in failed]
+
+    # SmsLog: solo los que salieron (lotes aceptados, sin rechazo). Un error aquí
+    # no deshace el envío, pero queda en el resultado: sin registro no hay seguimiento.
+    salieron = [item for item in en_lotes_aceptados if not item.get("rechazado")]
+    registro_smslog = {"total": len(salieron), "guardados": 0, "errores": []}
+    if client and salieron:
         try:
             registro_smslog = guardar_sms_log(
-                client, prepared,
+                client, salieron,
                 campaign=campaign,
                 usuario=usuario,
                 bulk_ids=bulk_ids,
@@ -610,15 +692,21 @@ def enviar_sms_desde_filas(
     if registro_smslog["errores"]:
         logger.error(f"❌ SmsLog: {registro_smslog['guardados']} de {registro_smslog['total']} SMS registrados. "
                      f"Errores: {registro_smslog['errores'][:3]}")
-    
-    enviados = sum(r["clientes"] for r in successful)
-    fallidos = sum(r["clientes"] for r in failed)
-    
-    # ============================================================
-    # NUEVO: Agregar bulk_ids al resultado
-    # ============================================================
+
+    # Totales solo de clientes (los números de control no cuentan).
+    clientes = [item for item in prepared if not item.get("control")]
+    rechazos = {}
+    for item in en_lotes_aceptados:
+        if item.get("rechazado") and not item.get("control"):
+            rechazos[item["rechazado"]] = rechazos.get(item["rechazado"], 0) + 1
+    enviados = sum(1 for item in salieron if not item.get("control"))
+    fallidos = len(clientes) - enviados
+    mensaje = resumen_envio_sms(len(clientes), enviados, errores, rechazos)
+    if fallidos:
+        logger.warning(f"⚠️ {mensaje}")
+
     return {
-        "total_preparados": len(messages) - len(control),  # sin los números de control
+        "total_preparados": len(clientes),
         "lotes_enviados": len(successful),
         "lotes_fallidos": len(failed),
         "enviados": enviados,
@@ -628,7 +716,32 @@ def enviar_sms_desde_filas(
         "details": details,
         "archivo_guardado": "bulk_ids_registrados.txt" if bulk_ids else None,
         "registro_smslog": registro_smslog,
+        "rechazos": rechazos,
+        "message": mensaje,
     }
+
+
+def _guardar_bulkids_txt(bulk_ids: List[str], campaign: str, usuario: str, total: int) -> None:
+    """Respaldo local de los bulkIds en bulk_ids_registrados.txt (como en Valoro).
+    El registro que vale es SmsLog.bulk_id en BigQuery."""
+    if not bulk_ids:
+        return
+    archivo = "bulk_ids_registrados.txt"
+    fecha_actual = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        try:
+            with open(archivo, "r", encoding="utf-8") as f:
+                lineas = f.readlines()
+        except FileNotFoundError:
+            lineas = []
+        for bulk_id in bulk_ids:
+            if not any(f"BULK_ID: {bulk_id}" in linea for linea in lineas):
+                lineas.append(f"BULK_ID: {bulk_id} | CAMPAÑA: {campaign} | USUARIO: {usuario} | "
+                              f"TOTAL: {total} | FECHA_ENVIO: {fecha_actual} | ESTADO: PENDIENTE\n")
+        with open(archivo, "w", encoding="utf-8") as f:
+            f.writelines(lineas)
+    except Exception as e:
+        logger.error(f"⚠️ Error guardando bulkId en archivo: {e}")
 
 
 def leer_bulkids_guardados():
@@ -811,27 +924,46 @@ def _normalizar_item_infobip(item: Dict) -> Dict:
     }
 
 
+LOGS_MAX_PAGINAS = 50
+
+
+def siguiente_cursor(data: Dict) -> Optional[str]:
+    """Cursor de la página siguiente de /sms/3/logs (useCursor=true), o None si no hay más."""
+    cursor = (data or {}).get("cursor") or {}
+    return cursor.get("nextCursor") if isinstance(cursor, dict) else None
+
+
 def consultar_estados_infobip(bulk_id: str, api_key: str, base_url: str) -> List[Dict]:
     """
     Estado de cada SMS de un lote. Primero los logs (/sms/3/logs: se pueden
     consultar varias veces durante 48 horas); si no responden, los reportes
     (/sms/3/reports, que Infobip entrega una sola vez).
     """
+    # Paginado con cursor: un lote de más de 1000 SMS trae varias páginas.
+    resultados, cursor = [], None
     try:
-        response = requests.get(
-            f"{base_url}/sms/3/logs",
-            headers={"Authorization": f"App {api_key}", "Accept": "application/json"},
-            params={"bulkId": bulk_id, "limit": 1000},
-            timeout=30,
-        )
-        if response.status_code == 200:
-            resultados = response.json().get("results", [])
-            if resultados:
-                return [_normalizar_item_infobip(r) for r in resultados]
-        else:
-            logger.warning(f"⚠️ Logs de Infobip {response.status_code} para {bulk_id}: {response.text[:200]}")
+        for _ in range(LOGS_MAX_PAGINAS):
+            params = {"bulkId": bulk_id, "limit": 1000, "useCursor": "true"}
+            if cursor:
+                params["cursor"] = cursor
+            response = requests.get(
+                f"{base_url}/sms/3/logs",
+                headers={"Authorization": f"App {api_key}", "Accept": "application/json"},
+                params=params,
+                timeout=30,
+            )
+            if response.status_code != 200:
+                logger.warning(f"⚠️ Logs de Infobip {response.status_code} para {bulk_id}: {response.text[:200]}")
+                break
+            data = response.json()
+            resultados.extend(data.get("results") or [])
+            cursor = siguiente_cursor(data)
+            if not cursor:
+                break
     except Exception as e:
         logger.warning(f"⚠️ No se pudieron leer los logs de Infobip para {bulk_id}: {e}")
+    if resultados:
+        return [_normalizar_item_infobip(r) for r in resultados]
     return [_normalizar_item_infobip(r) for r in consultar_reporte_infobip(bulk_id, api_key, base_url)]
 
 
@@ -1285,8 +1417,11 @@ def verificar_duplicados(client, phones: List[str]) -> Set[str]:
         return duplicates
     
     except Exception as e:
-        logger.warning(f"Error verificando duplicados: {e}")
-        return set()
+        # Sin revisar duplicados no se envía: les llegaría dos veces el mismo día.
+        logger.error(f"❌ No se pudieron revisar los duplicados del día en SmsLog: {e}")
+        raise SmsServiceError(
+            "No se pudo revisar quién ya recibió SMS hoy (SmsLog en BigQuery): no se envió nada. "
+            "Intenta en unos minutos.") from e
 
 
 def aplicar_validaciones(
