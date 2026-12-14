@@ -306,7 +306,7 @@ function escribirInstrucciones_(ss) {
     ['3. Columnas GRISES: las llena Omnic (Fecha, campaña, operación, tipo, base, horas, cargados, contestó, positivos, acuerdos, contactos, Quién). No las edites: avisa si lo intentas.'],
     ['4. Descripción: escríbela en Omnic › Marcador › Enviar, bloque «Para la Bitácora», al cargar o programar la campaña. Llega sola. Si viene del Ciclo de cliente sale la de la tarea.'],
     ['5. Hipótesis: la pone Omnic con el promedio de las veces anteriores con la misma consulta, tarea o nombre (o su misma operación, tipo y etapa) en los últimos 30 días. Puedes cambiarla: lo escrito a mano no se pisa.'],
-    ['6. Quién: Analítica si la subió Juliana o Brayan (o se cargó desde Omnic); Comercial si no.'],
+    ['6. Quién: Analítica si la subió Juliana o Brayan (o se cargó desde Omnic); Comercial si no. Las de localización (LOCALIZACIÓN, LOC, ILOC, IVR MUDO) siempre son de Comercial.'],
     ['7. Columnas AMARILLAS (a mano, al cerrar el día o al siguiente): Audio, Resultado vs su tipo, Nota: qué aprendí y Decisión.'],
     ['8. Positivos: en IVR, los que marcaron una opción; en predictivo, los que pasaron a un asesor. Acuerdos: los creados ese día; Contactos: con las reglas de Omnic (En vivo y Tablero).'],
     ['9. Las listas (operación, resultado, decisión) salen de la pestaña Listas: si falta una opción, agrégala ahí.'],

@@ -21,6 +21,7 @@ Columnas A MANO (el job nunca las escribe): Audio (Campanas_Marcador no trae el 
   Quién       «Analítica» si la subió Juliana o Brayan (creador en EstaQ, analitica_marcador.EQUIPO), se
               cargó desde Omnic (Enviar, Ciclo, programación, ficha) o su nombre es de Analítica (ANALI…:
               las cargas de Omnic de antes de las fichas); si no, «Comercial» (jtortiz 14/12/2026).
+              Las de localización (analitica_marcador.LOCALIZACION) siempre son «Comercial».
 
 Fuentes:
   SalesForce.Campanas_Marcador   registros del día (cargados = clientes distintos, contestó = procesado y
@@ -197,6 +198,9 @@ def completar_diseno(client, filas: list, dia: date = None) -> None:
         # antes de que cada carga dejara su ficha se reconocen por el nombre (ANALITICA, ANALI, ANA…).
         de_analitica = (bool(ficha) or bool(auto) or (creadores.get(i) or "").strip().lower() in equipo
                         or am.es_analitica(f["Campaña"]))
+        # Localización siempre es de Comercial, la haya subido quien la haya subido (jtortiz 14/12/2026).
+        if am.es_localizacion(f["Campaña"]):
+            de_analitica = False
         f["Quién"] = "Analítica" if de_analitica else "Comercial"
         f["Hipótesis"] = ficha.get("hipotesis") or ""
     _hipotesis(client, [f for f in filas if not f["Hipótesis"]], autos, totales, dia)

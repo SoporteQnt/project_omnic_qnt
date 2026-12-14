@@ -40,6 +40,10 @@ EQUIPO = ("Juliana.Tique", "Brayan.rodriguez")
 # teléfonos nuevos (IVR mudo teléfonos nuevos). Sobre el nombre sin tildes, con _ y - como espacio.
 # «LOCALIZADO» (p. ej. LICUADORA LOCALIZADO) sí se evalúa: son clientes ya localizados.
 EXCLUIR = re.compile(r"LOCALIZACI|NO LOCALIZ|\bLOC\b|JEFF|TELEFONOS? NUEVOS|TEL NUEVOS|NUEVOS TEL")
+# Campañas de localización (jtortiz 14/12/2026: «todo lo que sea localización no es de Analítica, es de
+# Comercial»): LOCALIZACIÓN, NO LOCALIZADOS, LOC, ILOC e IVR MUDO. «LOCALIZADO(S)» no: es contacto a
+# clientes ya localizados.
+LOCALIZACION = re.compile(r"LOCALIZACI|NO LOCALIZ|\bLOC\b|\bILOC\b|\bMUDOS?\b")
 
 # Etapa por el nombre (las campañas de los gerentes no tienen tarea del Ciclo). El orden importa:
 # «SIN CONTACTO» antes que «CONTACT».
@@ -89,6 +93,10 @@ def sin_tildes(texto) -> str:
 
 def es_analitica(nombre) -> bool:
     return bool(PATRON_ANALITICA.search(sin_tildes(nombre)))
+
+
+def es_localizacion(nombre) -> bool:
+    return bool(LOCALIZACION.search(sin_tildes(nombre).replace("_", " ").replace("-", " ")))
 
 
 def clasificar(nombre, creador, omnic: bool = False) -> str:
