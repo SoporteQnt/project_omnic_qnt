@@ -291,6 +291,7 @@ def creadores(desde: date, hasta: date, leer=_leer_estaq) -> dict:
     except (OSError, ValueError, KeyError):
         d, leido = {"campanas": {}}, None
     d.setdefault("totales", {})
+    d.setdefault("vigencia", {})   # {campaña: [inicio, fin]} de EstaQ (Marcador › Analítica: ¿va para más de un día?)
     rangos = [(ini, hasta)] if not leido else (
         ([(ini, leido[0] - timedelta(days=1))] if ini < leido[0] else [])
         + ([(max(leido[1], ini), hasta)] if hasta >= leido[1] else []))
@@ -300,12 +301,24 @@ def creadores(desde: date, hasta: date, leer=_leer_estaq) -> dict:
                 d["campanas"][str(e["id"])] = e.get("creador") or ""
                 if e.get("progreso") and e["progreso"][1]:
                     d["totales"][str(e["id"])] = e["progreso"][1]
+                if e.get("inicio"):
+                    d["vigencia"][str(e["id"])] = [e["inicio"], e.get("fin") or e["inicio"]]
     if rangos:
         d["desde"] = min(ini, leido[0]).isoformat() if leido else ini.isoformat()
         d["hasta"] = max(hasta, leido[1]).isoformat() if leido else hasta.isoformat()
         ARCHIVO_CREADORES.parent.mkdir(parents=True, exist_ok=True)
         ARCHIVO_CREADORES.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     return d["campanas"]
+
+
+def vigencias_estaq() -> dict:
+    """{campaña: [inicio, fin]} (AAAA-MM-DD) de la caché que llena creadores(). Solo tiene las campañas
+    leídas desde el 14/12/2026; las de antes no traen vigencia."""
+    import json
+    try:
+        return json.loads(ARCHIVO_CREADORES.read_text(encoding="utf-8")).get("vigencia") or {}
+    except (OSError, ValueError):
+        return {}
 
 
 def totales_estaq() -> dict:

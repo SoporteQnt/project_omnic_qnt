@@ -14923,8 +14923,16 @@ def ivr_analitica_operaciones():
         omnic = cargadas_omnic(db.session.query(IvrCargue.campana_id, IvrCargue.campana_nombre, IvrCargue.tipo_marcado)
                                .filter(IvrCargue.fecha >= datetime.combine(desde - timedelta(days=15), datetime.min.time()),
                                        IvrCargue.estado != "error").all())
+        # Vigencia en EstaQ (inicio y fin programados): la de la caché de la Bitácora y, encima, la del
+        # último listado de En vivo (más fresca si alguien le cambió las fechas hoy).
+        import bitacora
+        vigencia = dict(bitacora.vigencias_estaq())
+        for g in list(_ivr_listado_cache.values()):
+            for c in (g[1] if len(g) > 1 else None) or []:
+                if c.get("id") and c.get("inicio"):
+                    vigencia[str(c["id"])] = [c["inicio"], c.get("fin") or c["inicio"]]
         return jsonify({"success": True, "operaciones": ops, "creadores": creadores, "aviso_creadores": aviso, "omnic": omnic,
-                        "equipo": list(EQUIPO), "excluir": EXCLUIR.pattern})
+                        "vigencia": vigencia, "equipo": list(EQUIPO), "excluir": EXCLUIR.pattern})
     except Exception as exc:
         logger.exception("Analítica: no se pudo leer la operación de las campañas")
         return jsonify({"success": False, "message": str(exc)}), 500

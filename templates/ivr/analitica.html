@@ -130,6 +130,7 @@
 
   .an .ficha-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; padding: 12px 16px 16px; }
   .an .ficha-grid h4 { font-size: var(--fs-sm); font-weight: 700; margin: 0 0 8px; color: var(--text); }
+  .an .ficha-grid h4 .sub-h { font-weight: 500; font-size: var(--fs-xs); color: var(--text-3); }
   .an .comp td .bar { height: 6px; border-radius: 3px; background: var(--n-100); margin-top: 3px; overflow: hidden; }
   .an .comp td .bar i { display: block; height: 100%; background: var(--c-ana); }
   .an .comp td.ger .bar i { background: var(--c-ger); }
@@ -205,7 +206,7 @@
     <div class="ficha-grid">
       <div><h4>Frente a su categoría</h4><div class="tabla"><table class="comp" id="fComp"></table></div></div>
       <div><h4>Por hora del día</h4><div class="grafica" style="height:240px"><canvas id="gHoras"></canvas></div></div>
-      <div><h4>Por día</h4><div class="grafica" style="height:240px"><canvas id="gDias"></canvas></div></div>
+      <div id="cajaDias" hidden><h4>Por día <small class="sub-h" id="diasSub"></small></h4><div class="grafica" style="height:240px"><canvas id="gDias"></canvas></div></div>
     </div>
   </details>
 
@@ -279,6 +280,7 @@
 
   let C = [];               // campañas del periodo (las dos)
   let filtrosUsados = {};
+  let VIG = {};             // {campaña: [inicio, fin]} programados en EstaQ (si se conocen)
   let orden = { col: 'fecha', dir: -1 };
   let selId = '';
   const graf = {};
@@ -324,6 +326,7 @@
       if (yo !== pedido) return;
       if (ops.equipo) EQUIPO = ops.equipo.map(u => u.toLowerCase());
       if (ops.excluir) EXCLUIR = new RegExp(ops.excluir);
+      VIG = ops.vigencia || {};
       armar(dash, res, ops.operaciones || {}, ops.creadores || {}, ops.omnic || {});
       filtrosUsados = { desde, hasta, porDia: res.por_campana_dia || [] };
       const n = C.filter(c => c.ana).length, sinBq = C.concat(excluidas).filter(c => c.sinNombreBq).length;
@@ -628,12 +631,13 @@
     el('fNombre').textContent = c.nombre;
     el('fMeta').textContent = `#${c.id} · ${NOMBRE_TIPO[c.tipo] || c.tipo} · ${NOMBRE_OP[c.op] || c.op} · ${c.etapa} · ${c.ana ? 'Analítica' : 'Campaña externa'}${c.creador ? ` · creada por ${c.creador}` : ''}${c.omnic ? ' · cargada desde Omnic' : ''}${c.sinNombreBq ? ' · llegó a BigQuery sin nombre' : ''}`;
     el('fDatos').innerHTML = [
+      ['Programada en EstaQ', VIG[c.id] ? (VIG[c.id][0] === VIG[c.id][1] ? `solo el ${diaMes(VIG[c.id][0])}` : `del ${diaMes(VIG[c.id][0])} al ${diaMes(VIG[c.id][1])}`) : ''],
       ['Primera llamada', c.primera], ['Última llamada', c.ultima], ['Intentos (llamadas)', nf(c.llamadas)],
       ['Intentos por marcado', nf(div(c.llamadas, c.marcados), 1)], ['Llamadas con asesor', nf(c.atendidas)],
       ['Minutos hablados', nf(c.min)], ['Min. por llamada con asesor', nf(div(c.min, c.atendidas), 1)],
       ['Nuevos localizados', nf(c.nuevos)], ['Valor acuerdos (cuota 1)', money(c.valor_acuerdos)],
       ['Operación', c.op === 'VARIAS' ? `Varias (${nf(c.opPct, 0)} % ${NOMBRE_OP[c.opMayor] || c.opMayor})` : `${NOMBRE_OP[c.op] || c.op}${c.opPct != null ? ` (${nf(c.opPct, 0)} % de sus clientes)` : ''}`],
-    ].map(([t, v]) => `<span>${esc(t)}: <b>${esc(v || '–')}</b></span>`).join('');
+    ].filter(([t, v]) => v || t !== 'Programada en EstaQ').map(([t, v]) => `<span>${esc(t)}: <b>${esc(v || '–')}</b></span>`).join('');
     pintarFlujo(c, null);
     pintarComparacion(c);
     if (desplazar) el('pFicha').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -737,21 +741,47 @@
     });
   }
 
+  const diaMes = f => f ? `${f.slice(8, 10)}/${f.slice(5, 7)}` : '';
+  function diasEntre(a, b, max) {   // AAAA-MM-DD de a a b, ambos incluidos
+    const xs = [], d = new Date(a + 'T12:00:00'), fin = new Date(b + 'T12:00:00');
+    while (d <= fin && xs.length < max) { xs.push(iso(d)); d.setDate(d.getDate() + 1); }
+    return xs;
+  }
+
+  // «Por día» solo si la campaña va para más de un día (jtortiz 14/12/2026: «si va hasta pasado mañana,
+  // muéstrala; si no está programada y su fin es hoy mismo, no»): programada en EstaQ con fin después del
+  // inicio, o con llamadas en 2 días o más. El eje va del primer al último día programado: los días que
+  // aún no llegan salen vacíos.
   function pintarDias(c, det) {
-    if (graf.dias) graf.dias.destroy();
+    if (graf.dias) { graf.dias.destroy(); graf.dias = null; }
     const ds = (det && det.dias) || [];
     const cont = {};
     (filtrosUsados.porDia || []).filter(x => x.campana_id === c.id).forEach(x => { cont[x.fecha] = (cont[x.fecha] || 0) + (x.contactos || 0) + (x.recontactos || 0); });
-    const fechas = [...new Set([...ds.map(d => d.fecha), ...Object.keys(cont)])].sort();
     const porF = Object.fromEntries(ds.map(d => [d.fecha, d]));
-    graf.dias = new Chart(el('gDias'), {
-      type: 'bar',
-      data: { labels: fechas.map(f => f.slice(8, 10) + '/' + f.slice(5, 7)), datasets: [
-        { type: 'bar', label: 'Marcados', data: fechas.map(f => (porF[f] || {}).marcados || 0), backgroundColor: C_GER, borderRadius: 3, yAxisID: 'y' },
-        { type: 'line', label: 'Contactos', data: fechas.map(f => cont[f] || 0), borderColor: C_ANA, backgroundColor: C_ANA, yAxisID: 'c', tension: .3, pointRadius: 3 }] },
-      options: { maintainAspectRatio: false, plugins: { legend: { position: 'top', align: 'end', labels: { boxWidth: 10 } } },
-        scales: { y: { beginAtZero: true }, c: { position: 'right', beginAtZero: true, grid: { display: false } }, x: { grid: { display: false } } } },
-    });
+    const conDatos = [...new Set([...ds.filter(d => d.marcados).map(d => d.fecha), ...Object.keys(cont).filter(f => cont[f])])].sort();
+    const v = VIG[c.id], programada = !!(v && v[1] > v[0]);
+    el('cajaDias').hidden = !(programada || conDatos.length > 1);
+    if (!el('cajaDias').hidden) {
+      const hoy = iso(new Date()), extremos = [...conDatos, ...(programada ? v : [])].sort();
+      // Sin días antes del periodo consultado (no hay datos de ellos); hacia adelante, hasta el fin programado
+      // solo si el periodo llega a hoy.
+      const a = extremos[0] < filtrosUsados.desde ? filtrosUsados.desde : extremos[0];
+      let b = extremos[extremos.length - 1];
+      if (filtrosUsados.hasta < hoy && b > filtrosUsados.hasta) b = filtrosUsados.hasta;
+      const fechas = diasEntre(a, b, 92), faltan = fechas.filter(f => f > hoy).length;
+      el('diasSub').textContent = (programada ? `programada del ${diaMes(v[0])} al ${diaMes(v[1])} · ` : '')
+        + `llamó ${conDatos.length} de ${fechas.length} días` + (faltan ? ` · faltan ${faltan}` : '');
+      graf.dias = new Chart(el('gDias'), {
+        type: 'bar',
+        data: { labels: fechas.map(f => diaMes(f) + (f > hoy ? ' ·' : '')), datasets: [
+          { type: 'bar', label: 'Marcados', data: fechas.map(f => f > hoy ? null : (porF[f] || {}).marcados || 0), backgroundColor: C_GER, borderRadius: 3, yAxisID: 'y' },
+          // Contactos solo en los días que llamó (un día sin llamadas no es «0 contactos»): la línea los une.
+          { type: 'line', label: 'Contactos', data: fechas.map(f => conDatos.includes(f) ? cont[f] || 0 : null), borderColor: C_ANA, backgroundColor: C_ANA, yAxisID: 'c', tension: 0, pointRadius: 3, spanGaps: true }] },
+        options: { maintainAspectRatio: false, plugins: { legend: { position: 'top', align: 'end', labels: { boxWidth: 10 } },
+          tooltip: { callbacks: { title: it => { const f = fechas[it[0].dataIndex]; return diaMes(f) + (f > hoy ? ' (aún no llega)' : ''); } } } },
+          scales: { y: { beginAtZero: true }, c: { position: 'right', beginAtZero: true, grid: { display: false } }, x: { grid: { display: false } } } },
+      });
+    }
     if (det && det.error) el('fNota').textContent = `No se pudo leer el detalle por hora: ${det.error}`;
     else if (el('fNota').textContent.startsWith('Leyendo')) el('fNota').textContent = '';
   }
