@@ -1295,7 +1295,8 @@ def _sms_filas_de_peticion(data):
     Mensaje del mensaje elegido va en las filas que no lo traen, con su link
     (PBX, PAG, LAND), y Contacto__c = Id Cliente para el filtro de cartera.
     """
-    from services.sms_excel import aplicar_link_whatsapp, completar_desde_pantalla, con_contacto
+    from services.sms_excel import (aplicar_link_whatsapp, aplicar_link_mensaje, completar_desde_pantalla,
+                                    con_contacto)
 
     link_whatsapp = (data.get("link_whatsapp") or "").strip()
     id_mensaje = (data.get("id_mensaje") or "").strip()
@@ -1322,13 +1323,34 @@ def _sms_filas_de_peticion(data):
                                        "del Excel (etapa judicial cerrada, asesor de confirmación, mora -99 o recaudo "
                                        "este mes)."}), 400)
         completar_desde_pantalla(filas, link_whatsapp, id_mensaje)
+        aplicar_link_mensaje(filas, data.get("link"))
         return filas, f"Excel: {cache['archivo']}", None
 
     query = (data.get("query") or "").strip()
     rows, error_response = _get_sms_rows(query)
     if rows:
         aplicar_link_whatsapp(rows, link_whatsapp, id_mensaje)
+        aplicar_link_mensaje(rows, data.get("link"))
     return rows, query, error_response
+
+
+def _sms_ids_de_peticion(data):
+    """ID del mensaje e ID de la campaña del constructor (van a Infobip en callbackData y campaignReferenceId)."""
+    return {"id_mensaje": (data.get("id_mensaje") or "").strip(),
+            "id_campana": (data.get("id_campana") or "").strip()}
+
+
+def _sms_guardar_ids(prog, data):
+    """Guarda en la programación los IDs y el link del constructor (se usan al ejecutarla)."""
+    ids = _sms_ids_de_peticion(data)
+    prog.id_mensaje = ids["id_mensaje"] or None
+    prog.id_campana = ids["id_campana"] or None
+    prog.link_mensaje = (data.get("link") or "").strip() or None
+    db.session.commit()
+
+
+def _sms_ids_de_programacion(prog):
+    return {"id_mensaje": prog.id_mensaje or "", "id_campana": prog.id_campana or ""}
 
 
 @app.route("/api/sms/excel", methods=["POST"])
@@ -1608,7 +1630,7 @@ def sms_send():
         result = _enviar_sms_con_log(
             rows, plantilla, infobip_config,
             client=bq_client, campaign=campaign, usuario=usuario,
-            query_sql=origen, allow_resend=allow_resend
+            query_sql=origen, allow_resend=allow_resend, **_sms_ids_de_peticion(data)
         )
         registrar_resumen_sms(campaign, usuario, origen, plantilla,
                              result["total_preparados"], result["enviados"],
@@ -2025,7 +2047,10 @@ def execute_sms_schedule(schedule_id: str, reenvio=None):
                 filas = fetched["rows"]
                 if prog.link_whatsapp:
                     from services.sms_excel import aplicar_link_whatsapp
-                    aplicar_link_whatsapp(filas, prog.link_whatsapp)
+                    aplicar_link_whatsapp(filas, prog.link_whatsapp, prog.id_mensaje or "")
+            if prog.link_mensaje:
+                from services.sms_excel import aplicar_link_mensaje
+                aplicar_link_mensaje(filas, prog.link_mensaje)
 
             if (prog.proveedor or 'cocom') == 'raptor':
                 # Igual que COCOM: lo que lanza excepción pasa antes de llamar a Raptor (se reintenta
@@ -2045,6 +2070,7 @@ def execute_sms_schedule(schedule_id: str, reenvio=None):
                 usuario=prog.usuario or "sistema",
                 query_sql=prog.consulta_sql,
                 allow_resend=bool(prog.confirmar_reenvio),
+                **_sms_ids_de_programacion(prog),
             )
 
             if tipo == 'simple':
@@ -2219,6 +2245,9 @@ def _sms_ejecutar_vuelta(prog, reenvio=None):
         if not fetched.get("success"):
             raise SmsServiceError(fetched.get("message", "Error en consulta"))
         filas = fetched["rows"]
+        if prog.link_mensaje:
+            from services.sms_excel import aplicar_link_mensaje
+            aplicar_link_mensaje(filas, prog.link_mensaje)
         columna = detectar_columna_telefono(filas) if filas else None
         nuevas, claves_nuevas, repetidas = _vuelta_filtrar("sms", prog, filas, lambda f: f.get(columna), hoy)
         claves = _vuelta_guardar_enviados("sms", prog, hoy, claves_nuevas)
@@ -2230,7 +2259,7 @@ def _sms_ejecutar_vuelta(prog, reenvio=None):
                     nuevas, prog.plantilla, (CONFIG or load_config()).get("infobip", {}),
                     programacion=prog.id, client=bq_client, campaign=prog.campana or "",
                     usuario=prog.usuario or "sistema", query_sql=prog.consulta_sql,
-                    allow_resend=bool(prog.confirmar_reenvio),
+                    allow_resend=bool(prog.confirmar_reenvio), **_sms_ids_de_programacion(prog),
                 )
                 salio = True
                 enviados = resultado.get("total_preparados", 0)
@@ -2489,6 +2518,7 @@ def sms_programar_simple():
 
         from database import ProgramacionSms
         prog = ProgramacionSms.query.get(schedule_id)
+        _sms_guardar_ids(prog, data)
         agendar_programacion_sms(prog)
 
         log_gui_action(
@@ -2594,6 +2624,7 @@ def sms_programar_recurrente():
 
         from database import ProgramacionSms
         prog = ProgramacionSms.query.get(schedule_id)
+        _sms_guardar_ids(prog, data)
         agendar_programacion_sms(prog)
 
         cuando = descripcion_intervalo(prog) or f"todos los días a las {hora_inicio}"
@@ -2741,17 +2772,61 @@ def sms_mensajes_operacion_flexible():
 
 
 # ==================== SMS - CRUD MENSAJES (SQLite) ====================
+# Constructor de mensajes igual a Valoro: plantilla por momento del cliente y etapa (1 a 4), con el
+# ID del mensaje, el ID de la campaña y el link que van en el envío a Infobip.
+
+MOMENTOS_SUGERIDOS = ["Mora corta", "Mora larga", "Cliente al día", "Acuerdo de pago",
+                      "Recordatorio de pago", "Paz y salvo"]
+ETAPAS_SMS = (1, 2, 3, 4)
+
+
+def _momentos_sms():
+    """Momentos sugeridos más los guardados en las plantillas SMS, sin repetir."""
+    from database import MensajeOperacion
+    guardados = [m for (m,) in db.session.query(MensajeOperacion.Momento).distinct()]
+    vistos, lista = set(), []
+    for momento in MOMENTOS_SUGERIDOS + sorted(m.strip() for m in guardados if m and m.strip()):
+        if momento.lower() not in vistos:
+            vistos.add(momento.lower())
+            lista.append(momento)
+    return lista
+
+
+def _leer_etapa(valor):
+    """Etapa 1 a 4, o None si viene vacía. ValueError si no es válida."""
+    if valor in (None, ""):
+        return None
+    etapa = int(valor)
+    if etapa not in ETAPAS_SMS:
+        raise ValueError("La etapa debe ser 1, 2, 3 o 4")
+    return etapa
+
+
+def _texto_o_none(valor):
+    return (str(valor or "")).strip() or None
+
 
 @app.route("/config-mensajes")
 def config_mensajes():
-    return render_template("config_mensajes.html")
+    return render_template("config_mensajes.html", momentos=_momentos_sms())
 
 
 @app.route("/api/sms/mensajes", methods=["GET"])
 def api_mensajes_list():
+    """Plantillas SMS. ?momento=X y ?etapa=N filtran; ?activos=1 solo las activas (constructor)."""
     try:
         from database import MensajeOperacion
-        mensajes = MensajeOperacion.query.order_by(MensajeOperacion.Operador, MensajeOperacion.Tipo, MensajeOperacion.id.desc()).all()
+        query = MensajeOperacion.query
+        momento = (request.args.get("momento") or "").strip()
+        if momento:
+            query = query.filter(MensajeOperacion.Momento == momento)
+        etapa = (request.args.get("etapa") or "").strip()
+        if etapa:
+            query = query.filter(MensajeOperacion.Etapa == int(etapa))
+        if request.args.get("activos") == "1":
+            query = query.filter(MensajeOperacion.Estado == 1)
+        mensajes = query.order_by(MensajeOperacion.Momento, MensajeOperacion.Etapa,
+                                  MensajeOperacion.id.desc()).all()
         return jsonify({"success": True, "items": [m.to_dict() for m in mensajes]})
     except Exception as exc:
         return jsonify({"success": False, "message": str(exc)}), 500
@@ -2762,15 +2837,19 @@ def api_mensajes_create():
     try:
         from database import MensajeOperacion, db
         data = request.get_json() or {}
-        operador = (data.get("operador") or "").strip()
+        momento = (data.get("momento") or "").strip()
         mensaje_texto = (data.get("mensaje") or "").strip()
-        tipo = (data.get("tipo") or "").strip()
-        operadores = (data.get("operadores") or "").strip()
-        categoria = (data.get("categoria") or "").strip()
-        estado = int(data.get("estado", 1))
-        if not operador or not mensaje_texto:
-            return jsonify({"success": False, "message": "Operador y mensaje son obligatorios"}), 400
-        nuevo = MensajeOperacion(Operador=operador, Mensaje=mensaje_texto, Tipo=tipo, Categoria=categoria, Operadores=operadores, Estado=estado)
+        if not momento or not mensaje_texto:
+            return jsonify({"success": False, "message": "Momento y mensaje son obligatorios"}), 400
+        try:
+            etapa = _leer_etapa(data.get("etapa"))
+        except ValueError:
+            return jsonify({"success": False, "message": "La etapa debe ser 1, 2, 3 o 4"}), 400
+        nuevo = MensajeOperacion(Momento=momento, Etapa=etapa, Mensaje=mensaje_texto,
+                                 Estado=int(data.get("estado", 1)), Operador="",
+                                 IdMensaje=_texto_o_none(data.get("id_mensaje")),
+                                 IdCampana=_texto_o_none(data.get("id_campana")),
+                                 Link=_texto_o_none(data.get("link")))
         db.session.add(nuevo)
         db.session.commit()
         return jsonify({"success": True, "message": "Mensaje creado", "item": nuevo.to_dict()})
@@ -2782,16 +2861,25 @@ def api_mensajes_create():
 def api_mensajes_update(mensaje_id):
     try:
         from database import MensajeOperacion, db
-        mensaje = MensajeOperacion.query.get(mensaje_id)
+        mensaje = db.session.get(MensajeOperacion, mensaje_id)
         if not mensaje:
             return jsonify({"success": False, "message": "Mensaje no encontrado"}), 404
         data = request.get_json() or {}
-        if "operador" in data: mensaje.Operador = data["operador"].strip()
-        if "mensaje" in data: mensaje.Mensaje = data["mensaje"].strip()
-        if "tipo" in data: mensaje.Tipo = data["tipo"].strip()
-        if "categoria" in data: mensaje.Categoria = data["categoria"].strip()
+        if "momento" in data: mensaje.Momento = (data["momento"] or "").strip()
+        if "etapa" in data:
+            try:
+                mensaje.Etapa = _leer_etapa(data["etapa"])
+            except ValueError:
+                db.session.rollback()
+                return jsonify({"success": False, "message": "La etapa debe ser 1, 2, 3 o 4"}), 400
+        if "mensaje" in data: mensaje.Mensaje = (data["mensaje"] or "").strip()
+        if "id_mensaje" in data: mensaje.IdMensaje = _texto_o_none(data["id_mensaje"])
+        if "id_campana" in data: mensaje.IdCampana = _texto_o_none(data["id_campana"])
+        if "link" in data: mensaje.Link = _texto_o_none(data["link"])
         if "estado" in data: mensaje.Estado = int(data["estado"])
-        if "operadores" in data: mensaje.Operadores = data["operadores"].strip()
+        if not mensaje.Momento or not mensaje.Mensaje:
+            db.session.rollback()
+            return jsonify({"success": False, "message": "Momento y mensaje son obligatorios"}), 400
         db.session.commit()
         return jsonify({"success": True, "message": "Mensaje actualizado", "item": mensaje.to_dict()})
     except Exception as exc:
@@ -3735,7 +3823,7 @@ def email_plantillas_eliminar(plantilla_id):
 @app.route("/plantillas")
 def plantillas_galeria():
     """Galería de plantillas de email y SMS (traída de Valoro): vista como le llega al cliente y CRUD."""
-    return render_template("plantillas.html")
+    return render_template("plantillas.html", momentos=_momentos_sms(), etapas=ETAPAS_SMS)
 
 
 @app.route("/programaciones")

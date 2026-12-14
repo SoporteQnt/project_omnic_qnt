@@ -298,44 +298,56 @@
       <!-- PANEL ENVIAR -->
       <div class="sms-tab-panel active" id="panel-send">
 
-        <!-- CONSTRUCTOR DE MENSAJE -->
+        <!-- CONSTRUCTOR DE MENSAJE (igual a Valoro): plantilla por momento del cliente y etapa, con IDs y link -->
         <div class="sms-auto-section">
           <div class="section-title">
-            <i class="fas fa-puzzle-piece"></i> Constructor de Mensaje
-            <span class="badge" style="background:#E2E4EE;color:var(--text-secondary);font-size:0.7rem;">Opcional</span>
+            <i class="fas fa-puzzle-piece"></i> Constructor de mensaje
+            <span class="badge" style="background:var(--surface-2);color:var(--text-2);font-size:0.7rem;">Opcional</span>
+            <a href="/config-mensajes" style="margin-left:auto;font-size:0.75rem;font-weight:600;">Plantillas SMS <i class="fas fa-arrow-right"></i></a>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
-            <div style="flex:1;min-width:150px;">
-              <label style="font-size:0.72rem;font-weight:600;color:var(--text-secondary);">Operador(es)</label>
-              <div class="multi-select-container" id="msOperadorContainer">
-                <div class="multi-select-trigger" id="msOperadorTrigger">
-                  <span class="multi-select-placeholder">-- Selecciona --</span>
-                </div>
-                <div class="multi-select-dropdown" id="msOperadorDropdown"></div>
-              </div>
-            </div>
-            <div style="flex:1;min-width:130px;">
-              <label style="font-size:0.72rem;font-weight:600;color:var(--text-secondary);">Categoría</label>
-              <select id="maFiltroCategoria" class="form-control form-control-sm">
-                <option value="">-- Categoría --</option>
+            <div style="flex:1;min-width:180px;">
+              <label for="maMomento" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">Momento del cliente</label>
+              <select id="maMomento" class="form-control form-control-sm">
+                <option value="">-- Todos --</option>
               </select>
             </div>
-            <div style="flex:1;min-width:130px;">
-              <label style="font-size:0.72rem;font-weight:600;color:var(--text-secondary);">Tipo</label>
-              <select id="maFiltroIntensidad" class="form-control form-control-sm">
-                <option value="">Tipo</option>
+            <div style="flex:0 0 130px;">
+              <label for="maEtapa" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">Etapa</label>
+              <select id="maEtapa" class="form-control form-control-sm">
+                <option value="">-- Todas --</option>
+                <option value="1">Etapa 1</option>
+                <option value="2">Etapa 2</option>
+                <option value="3">Etapa 3</option>
+                <option value="4">Etapa 4</option>
               </select>
             </div>
-            <div style="flex:2;min-width:200px;">
-              <label style="font-size:0.72rem;font-weight:600;color:var(--text-secondary);">Mensaje</label>
+            <div style="flex:2;min-width:240px;">
+              <label for="maMensajeSelect" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">Mensaje</label>
               <select id="maMensajeSelect" class="form-control form-control-sm">
                 <option value="">-- Selecciona mensaje --</option>
               </select>
             </div>
           </div>
-          <div style="margin-top:6px;font-size:0.7rem;color:var(--text-secondary);">
-            <i class="fas fa-info-circle"></i> 
-            Selecciona combinación de Operador(es), Categoría y/o Tipo para cargar una plantilla.
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <div style="flex:1;min-width:160px;">
+              <label for="idMensaje" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">ID del mensaje</label>
+              <input id="idMensaje" class="form-control form-control-sm" placeholder="Ej: MC01" maxlength="100" autocomplete="off">
+            </div>
+            <div style="flex:1;min-width:160px;">
+              <label for="idCampana" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">ID de la campaña</label>
+              <input id="idCampana" class="form-control form-control-sm" placeholder="Ej: CAMP-2026-12" maxlength="100" autocomplete="off">
+            </div>
+            <div style="flex:2;min-width:240px;">
+              <label for="linkMensaje" style="font-size:0.72rem;font-weight:600;color:var(--text-2);">Link <span style="font-weight:400;">(va en {{ '{{' }}Link{{ '}}' }})</span></label>
+              <input id="linkMensaje" type="url" class="form-control form-control-sm" placeholder="https://..." autocomplete="off">
+            </div>
+          </div>
+          <div style="margin-top:6px;font-size:0.72rem;color:var(--text-2);">
+            <i class="fas fa-info-circle"></i>
+            Elige el momento del cliente, la etapa y una plantilla: se copia abajo y puedes ajustarla.
+            Los IDs y el link vienen de la plantilla (puedes cambiarlos) y van en el envío a Infobip (callbackData y campaignReferenceId).
+            El link reemplaza {{ '{{' }}Link{{ '}}' }} para todos (la consulta no necesita traerlo) e Infobip lo acorta.
           </div>
         </div>
 
@@ -403,7 +415,6 @@
           </div>
         </div>
 
-        <input type="hidden" id="idMensajeHidden" value="">
 
         <!-- PLATAFORMA DE ENVÍO -->
         <div class="sms-field" style="margin-bottom:6px;">
@@ -576,7 +587,6 @@
 
   let previewData = null;
   let totalAEnviar = 0;
-  let msOperador = null;
 
   // ========== ORIGEN: CONSULTA O EXCEL (issue #39) ==========
   const excelFileEl = document.getElementById('excelFile');
@@ -629,7 +639,9 @@
   }
   // Link como lo completa el servidor al enviar: WS → Link WhatsApp de pantalla; PBX, PAG, LAND → fijo.
   function linkDelEjemplo(fila) {
-    const idMensaje = String(fila['Id Mensaje'] || document.getElementById('idMensajeHidden').value || '').toUpperCase();
+    const linkConstructor = document.getElementById('linkMensaje').value.trim();
+    if (linkConstructor) return linkConstructor;
+    const idMensaje = String(fila['Id Mensaje'] || document.getElementById('idMensaje').value || '').toUpperCase();
     if (idMensaje.includes('WS')) return document.getElementById('linkWhatsapp').value.trim();
     const par = (excelInfo.links_id_mensaje || []).find(([marca]) => idMensaje.includes(marca));
     return par ? par[1] : '';
@@ -691,13 +703,13 @@
   }
 
   function pintarIdMensaje() {
-    const id = document.getElementById('idMensajeHidden').value;
+    const id = document.getElementById('idMensaje').value;
     const caja = document.getElementById('idMensajeInfo');
     caja.innerHTML = id ? `Id Mensaje del mensaje elegido: <code>${escapeHtml(id)}</code> (con Excel va en las filas que no lo traen y define el Link)` +
       `<button type="button" title="Quitar" id="quitarIdMensaje">&times;</button>` : '';
     const quitar = document.getElementById('quitarIdMensaje');
     if (quitar) quitar.addEventListener('click', () => {
-      document.getElementById('idMensajeHidden').value = '';
+      document.getElementById('idMensaje').value = '';
       pintarIdMensaje(); actualizarMockup();
     });
   }
@@ -806,7 +818,9 @@
       usuario: usuarioEl.value.trim(),
       link_whatsapp: document.getElementById('linkWhatsapp').value.trim(),
       confirmar_reenvio: confirmarReenvioEl.checked,
-      id_mensaje: document.getElementById('idMensajeHidden').value || null,
+      id_mensaje: document.getElementById('idMensaje').value.trim() || null,
+      id_campana: document.getElementById('idCampana').value.trim() || null,
+      link: document.getElementById('linkMensaje').value.trim() || null,
       proveedor: proveedor
     };
     if (esRecurrente) {
@@ -838,7 +852,9 @@
       phoneBubble.textContent = 'Escribe tu plantilla para ver una vista previa aquí…';
       phoneBubble.classList.add('is-placeholder');
     } else {
-      phoneBubble.textContent = texto;
+      // Con link del constructor, la vista previa lo muestra en lugar de {{Link}}.
+      const link = document.getElementById('linkMensaje').value.trim();
+      phoneBubble.textContent = link ? texto.replace(/\{\{\s*link\s*\}\}/gi, link) : texto;
       phoneBubble.classList.remove('is-placeholder');
     }
     const quien = conExcel ? ' · primer cliente del Excel' : '';
@@ -903,229 +919,59 @@
     return data;
   }
 
-  // ========== MULTI-SELECT ==========
-  function initMultiSelect(containerId, triggerId, dropdownId, onChange) {
-    const trigger = document.getElementById(triggerId);
-    const dropdown = document.getElementById(dropdownId);
-    let selected = [];
+  // ========== CONSTRUCTOR: PLANTILLAS POR MOMENTO Y ETAPA ==========
+  const momentoSel = document.getElementById('maMomento');
+  const etapaSel = document.getElementById('maEtapa');
+  const mensajeSel = document.getElementById('maMensajeSelect');
+  let plantillasSms = [];
 
-    function actualizarTrigger() {
-      if (selected.length === 0) {
-        trigger.innerHTML = '<span class="multi-select-placeholder">-- Selecciona --</span>';
-      } else if (selected.length <= 3) {
-        trigger.innerHTML = selected.map(v => 
-          `<span class="multi-select-chip">${escapeHtml(v)}<span class="remove-chip" data-val="${escapeHtml(v)}">&times;</span></span>`
-        ).join('');
-      } else {
-        trigger.innerHTML = `<span class="multi-select-chip">${selected.length} seleccionados</span>`;
-      }
-      trigger.querySelectorAll('.remove-chip').forEach(chip => {
-        chip.addEventListener('click', (e) => {
-          e.stopPropagation();
-          selected = selected.filter(v => v !== chip.dataset.val);
-          actualizarTrigger();
-          sincronizarCheckboxes();
-          if (onChange) onChange(selected);
-        });
-      });
-    }
-
-    function sincronizarCheckboxes() {
-      const container = dropdown.querySelector('.multi-select-options');
-      if (!container) return;
-      container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-        cb.checked = selected.includes(cb.value);
-      });
-    }
-
-    function filtrarOpciones(texto) {
-      const container = dropdown.querySelector('.multi-select-options');
-      if (!container) return;
-      const filtro = texto.toLowerCase().trim();
-      container.querySelectorAll('label').forEach(label => {
-        label.style.display = label.textContent.trim().toLowerCase().includes(filtro) ? '' : 'none';
-      });
-    }
-
-    function construirDropdown(opciones) {
-      let html = `<div class="multi-select-search"><input type="text" placeholder="Buscar operador..." class="multi-select-filter"></div><div class="multi-select-options">`;
-      opciones.forEach(op => { html += `<label><input type="checkbox" value="${escapeHtml(op)}"> ${escapeHtml(op)}</label>`; });
-      html += `</div><div class="multi-select-actions"><button class="btn-todos">Todos</button><button class="btn-ninguno">Ninguno</button><button class="btn-aplicar">Aplicar</button></div>`;
-      dropdown.innerHTML = html;
-
-      dropdown.querySelector('.multi-select-filter')?.addEventListener('input', (e) => filtrarOpciones(e.target.value));
-
-      dropdown.querySelector('.btn-todos').addEventListener('click', (e) => {
-        e.stopPropagation();
-        selected = [...dropdown.querySelectorAll('.multi-select-options label')].filter(l => l.style.display !== 'none').map(l => l.querySelector('input').value);
-        actualizarTrigger(); sincronizarCheckboxes();
-        if (onChange) onChange(selected);
-        dropdown.classList.remove('open');
-      });
-
-      dropdown.querySelector('.btn-ninguno').addEventListener('click', (e) => {
-        e.stopPropagation();
-        selected = []; actualizarTrigger(); sincronizarCheckboxes();
-        if (onChange) onChange(selected);
-        dropdown.classList.remove('open');
-      });
-
-      dropdown.querySelector('.btn-aplicar').addEventListener('click', (e) => {
-        e.stopPropagation();
-        selected = [...dropdown.querySelectorAll('.multi-select-options input:checked')].map(cb => cb.value);
-        actualizarTrigger();
-        if (onChange) onChange(selected);
-        dropdown.classList.remove('open');
-      });
-
-      dropdown.querySelectorAll('.multi-select-options label').forEach(label => {
-        label.addEventListener('click', (e) => e.stopPropagation());
-        label.querySelector('input')?.addEventListener('change', () => {
-          selected = [...dropdown.querySelectorAll('.multi-select-options input:checked')].map(c => c.value);
-          actualizarTrigger();
-          if (onChange) onChange(selected);
-        });
-      });
-
-      sincronizarCheckboxes();
-    }
-
-    trigger.addEventListener('click', (e) => {
-      e.stopPropagation();
-      dropdown.classList.toggle('open');
-      if (dropdown.classList.contains('open')) setTimeout(() => dropdown.querySelector('.multi-select-filter')?.focus(), 50);
-    });
-    document.addEventListener('click', () => dropdown.classList.remove('open'));
-
-    return {
-      setOpciones: construirDropdown,
-      getSelected: () => selected,
-      setSelected: (valores) => { selected = [...valores]; actualizarTrigger(); sincronizarCheckboxes(); },
-      limpiar: () => { selected = []; actualizarTrigger(); sincronizarCheckboxes(); }
-    };
-  }
-
-  // ========== FILTROS ==========
-  async function cargarTiposPorOperador(operadoresSeleccionados) {
-    const selTipo = document.getElementById('maFiltroIntensidad');
-    const selMensaje = document.getElementById('maMensajeSelect');
-    selTipo.innerHTML = '<option value="">Cargando...</option>';
-    selMensaje.innerHTML = '<option value="">-- Selecciona mensaje --</option>';
-    const primerOperador = operadoresSeleccionados?.[0];
-    if (!primerOperador) { selTipo.innerHTML = '<option value="">Tipo</option>'; return; }
+  // Momentos que tienen plantillas activas.
+  async function cargarMomentos() {
     try {
-      const resp = await fetch(`/api/sms/tipos-por-operador?operador=${encodeURIComponent(primerOperador)}`);
-      const data = await resp.json();
-      if (data.success && data.items?.length > 0) {
-        selTipo.innerHTML = '<option value="">Tipo</option>' + data.items.map(t => `<option value="${t}">${t}</option>`).join('');
-      } else {
-        selTipo.innerHTML = '<option value="">No hay tipos</option>';
-      }
-    } catch (e) { selTipo.innerHTML = '<option value="">Error</option>'; }
+      const data = await (await fetch('/api/sms/mensajes?activos=1')).json();
+      const momentos = [...new Set((data.items || []).map(m => m.momento).filter(Boolean))].sort();
+      momentoSel.innerHTML = '<option value="">-- Todos --</option>' +
+        momentos.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+      await cargarPlantillasSms();
+    } catch (e) { console.error('Error cargando momentos:', e); }
   }
 
-  async function cargarDatosIniciales() {
+  // Plantillas activas del momento y la etapa elegidos (sin filtro = todas).
+  async function cargarPlantillasSms() {
+    mensajeSel.innerHTML = '<option value="">Cargando...</option>';
     try {
-      const respOps = await fetch('/api/sms/operadores');
-      const dataOps = await respOps.json();
-      if (dataOps.success) {
-        if (!msOperador) {
-          msOperador = initMultiSelect('msOperadorContainer', 'msOperadorTrigger', 'msOperadorDropdown', (selected) => {
-            cargarCategorias(selected);
-            const categoria = document.getElementById('maFiltroCategoria').value;
-            if (selected.length > 0) {
-              categoria ? cargarTipos(selected, categoria) : cargarTiposPorOperador(selected);
-            }
-          });
-        }
-        msOperador.setOpciones(dataOps.items);
-      }
-      await cargarCategorias([]);
-    } catch (e) { console.error('Error cargando datos iniciales:', e); }
+      const params = new URLSearchParams({ activos: '1' });
+      if (momentoSel.value) params.append('momento', momentoSel.value);
+      if (etapaSel.value) params.append('etapa', etapaSel.value);
+      const data = await (await fetch(`/api/sms/mensajes?${params}`)).json();
+      plantillasSms = data.items || [];
+      mensajeSel.innerHTML = plantillasSms.length === 0 ? '<option value="">-- Sin mensajes --</option>' :
+        '<option value="">-- Selecciona mensaje --</option>' + plantillasSms.map(m => {
+          const etiqueta = [momentoSel.value ? '' : (m.momento || 'Sin momento'),
+                            etapaSel.value || !m.etapa ? '' : `Etapa ${m.etapa}`].filter(Boolean).join(' · ');
+          return `<option value="${m.id}">${etiqueta ? escapeHtml(etiqueta) + ' · ' : ''}${escapeHtml((m.mensaje || '').substring(0, 60))}</option>`;
+        }).join('');
+    } catch (e) { mensajeSel.innerHTML = '<option value="">-- Error --</option>'; }
   }
 
-  async function cargarCategorias(operadoresSeleccionados) {
-    const selCategoria = document.getElementById('maFiltroCategoria');
-    const categoriaActual = selCategoria.value;
-    selCategoria.innerHTML = '<option value="">-- Categoría --</option>';
-    try {
-      let url = '/api/sms/categorias';
-      const primerOperador = operadoresSeleccionados?.[0];
-      if (primerOperador) url = `/api/sms/categorias-por-operador?operador=${encodeURIComponent(primerOperador)}`;
-      const resp = await fetch(url);
-      const data = await resp.json();
-      if (data.success) {
-        const items = data.items || [];
-        selCategoria.innerHTML = '<option value="">-- Categoría --</option>' + items.map(c => `<option value="${c}">${c}</option>`).join('');
-        if (categoriaActual && items.includes(categoriaActual)) selCategoria.value = categoriaActual;
-        if (selCategoria.value) cargarTipos(operadoresSeleccionados, selCategoria.value);
-      }
-    } catch (e) { console.error('Error cargando categorías:', e); }
-  }
+  momentoSel.addEventListener('change', cargarPlantillasSms);
+  etapaSel.addEventListener('change', cargarPlantillasSms);
 
-  async function cargarTipos(operadoresSeleccionados, categoria) {
-    const selTipo = document.getElementById('maFiltroIntensidad');
-    selTipo.innerHTML = '<option value="">Tipo</option>';
-    const primerOperador = operadoresSeleccionados?.[0];
-    try {
-      const params = new URLSearchParams();
-      if (primerOperador) params.append('operador', primerOperador);
-      if (categoria) params.append('categoria', categoria);
-      const resp = await fetch(`/api/sms/tipos?${params}`);
-      const data = await resp.json();
-      if (data.success) selTipo.innerHTML = '<option value="">Tipo</option>' + (data.items || []).map(t => `<option value="${t}">${t}</option>`).join('');
-    } catch (e) { console.error('Error cargando tipos:', e); }
-  }
-
-  async function cargarMensajes(operadoresSeleccionados, categoria, tipo) {
-    const selMensaje = document.getElementById('maMensajeSelect');
-    selMensaje.innerHTML = '<option value="">Cargando...</option>';
-    const primerOperador = operadoresSeleccionados?.[0];
-    try {
-      const params = new URLSearchParams();
-      if (tipo) params.append('tipo', tipo);
-      if (primerOperador) params.append('operador', primerOperador);
-      if (categoria) params.append('categoria', categoria);
-      const resp = await fetch(`/api/sms/mensajes-operacion?${params}`);
-      const data = await resp.json();
-      if (data.success) {
-        const items = data.items || [];
-        selMensaje.innerHTML = items.length === 0 ? '<option value="">-- Sin mensajes --</option>' :
-          '<option value="">-- Selecciona mensaje --</option>' + items.map((m, i) => `<option value="${m.id}" data-mensaje="${escapeHtml(m.mensaje || '')}">${i+1}: ${escapeHtml((m.mensaje||'').substring(0,50))}...</option>`).join('');
-        if (items.length === 1) { selMensaje.value = items[0].id; selMensaje.dispatchEvent(new Event('change')); }
-      }
-    } catch (e) { selMensaje.innerHTML = '<option value="">-- Error --</option>'; }
-  }
-
-  document.getElementById('maFiltroCategoria').addEventListener('change', function() {
-    const categoria = this.value;
-    const operadores = msOperador ? msOperador.getSelected() : [];
-    if (categoria) cargarTipos(operadores, categoria);
-    else {
-      document.getElementById('maFiltroIntensidad').innerHTML = '<option value="">Tipo</option>';
-      document.getElementById('maMensajeSelect').innerHTML = '<option value="">-- Selecciona mensaje --</option>';
-    }
+  mensajeSel.addEventListener('change', function() {
+    const m = plantillasSms.find(x => String(x.id) === this.value);
+    if (!m) return;
+    plantillaEl.value = m.mensaje;
+    // IDs y link por defecto de la plantilla (se pueden cambiar a mano).
+    document.getElementById('idMensaje').value = m.id_mensaje || '';
+    document.getElementById('idCampana').value = m.id_campana || '';
+    document.getElementById('linkMensaje').value = m.link || '';
+    actualizarMockup();
+    showToast('✅ Plantilla cargada', 'success', 2000);
   });
 
-  document.getElementById('maFiltroIntensidad').addEventListener('change', function() {
-    const tipo = this.value;
-    const categoria = document.getElementById('maFiltroCategoria').value;
-    const operadores = msOperador ? msOperador.getSelected() : [];
-    if (tipo) cargarMensajes(operadores, categoria, tipo);
-    else document.getElementById('maMensajeSelect').innerHTML = '<option value="">-- Selecciona mensaje --</option>';
-  });
+  ['idMensaje', 'linkMensaje'].forEach(id => document.getElementById(id).addEventListener('input', actualizarMockup));
 
-  document.getElementById('maMensajeSelect').addEventListener('change', function() {
-    const mensaje = this.options[this.selectedIndex]?.getAttribute('data-mensaje');
-    if (mensaje) {
-      plantillaEl.value = mensaje;
-      document.getElementById('idMensajeHidden').value = this.value;
-      actualizarMockup();
-      showToast('✅ Plantilla cargada', 'success', 2000);
-    }
-  });
-
-  cargarDatosIniciales();
+  cargarMomentos();
 
   // ========== PROBAR CONSULTA ==========
   previewBtn.addEventListener('click', async () => {
@@ -1366,12 +1212,10 @@
     esRecurrenteEl.checked = false; recurrenciaOpciones.style.display = 'none';
     scheduleRecurrentBtn.style.display = 'none'; scheduleBtn.style.display = 'inline-flex';
     horaRecurrenteEl.value = '08:00'; fechaLimiteEl.value = ''; intervalo.limpiar();
-    document.getElementById('idMensajeHidden').value = '';
+    document.getElementById('idMensaje').value = '';
     pintarIdMensaje();
-    if (msOperador) msOperador.limpiar();
-    document.getElementById('maFiltroCategoria').innerHTML = '<option value="">-- Categoría --</option>';
-    document.getElementById('maFiltroIntensidad').innerHTML = '<option value="">Tipo</option>';
-    document.getElementById('maMensajeSelect').innerHTML = '<option value="">-- Selecciona mensaje --</option>';
+    document.getElementById('idCampana').value = ''; document.getElementById('linkMensaje').value = '';
+    momentoSel.value = ''; etapaSel.value = ''; cargarPlantillasSms();
     phoneBubble.textContent = 'Escribe tu plantilla...'; phoneBubble.classList.add('is-placeholder');
     phoneMetaCount.textContent = '0 caracteres'; charCounter.textContent = '0 caracteres · 1 segmento';
     rowCount.textContent = '0 filas'; document.getElementById('duplicateFlag').className = 'sms-flag';
