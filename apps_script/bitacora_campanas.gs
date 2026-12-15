@@ -15,7 +15,9 @@
  *
  * Instalar o actualizar (una vez): Extensiones › Apps Script › reemplazar todo por este archivo ›
  * Servicios (+) › BigQuery API › Agregar › Guardar › correr instalar() y aceptar los permisos.
- * instalar() deja la actualización cada 2 horas y prepara la hoja (encabezados, colores, listas).
+ * instalar() solo deja la actualización cada 2 horas: no cambia colores, columnas ni formato de la hoja
+ * (jtortiz 15/12/2026: «déjala como antes, sin los colores ni las columnas»). prepararHoja() sigue
+ * disponible para correrla a mano desde el editor si algún día se quiere ese formato.
  */
 const PROYECTO = 'capable-arbor-209819';
 const TABLA = '`capable-arbor-209819.Temporal.Omnic_Bitacora_Campanas`';
@@ -64,7 +66,6 @@ function instalar() {
     .filter(t => t.getHandlerFunction() === 'actualizar')
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('actualizar').timeBased().everyHours(2).create();
-  prepararHoja();
   actualizar();
 }
 
@@ -76,7 +77,6 @@ function onOpen() {
     .addItem('Ver todo', 'verTodo')
     .addSeparator()
     .addItem('Actualizar ahora', 'actualizar')
-    .addItem('Preparar la hoja (encabezados, colores, listas)', 'prepararHoja')
     .addToUi();
   try { verHoy(); } catch (e) { /* solo lectura: se ve sin filtro */ }
 }
