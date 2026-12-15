@@ -176,6 +176,9 @@
             <label>Audio a reproducir *</label>
             <div class="ep-actual"></div>
             <input type="file" accept=".wav,audio/*" class="form-control form-control-sm" aria-label="Cambiar el audio a reproducir">
+            <label class="ep-ayuda" style="display:flex; gap:6px; align-items:center; margin-top:6px; cursor:pointer;">
+              <input type="checkbox" id="epMudo"> IVR mudo: sin audio (Omnic pone un silencio de 3 s)
+            </label>
           </div>
           <div class="ep-campo ep-audio" data-audio="AudioIVR">
             <label id="epLabelAudioIVR">Audio IVR *</label>
@@ -600,14 +603,24 @@
     aplicarTipo();
   });
 
+  // IVR mudo: el silencio lo pone el servidor; el archivo que se hubiera elegido se quita y se oculta.
+  $('epMudo').addEventListener('change', () => {
+    const input = fondo.querySelector('.ep-audio[data-audio="AudioInicial"] input[type=file]');
+    if ($('epMudo').checked) input.value = '';
+    input.style.display = ($('epMudo').checked || remota) ? 'none' : '';
+  });
+
   function pintarAudios() {
+    $('epMudo').checked = false;
     fondo.querySelectorAll('.ep-audio').forEach(box => {
       const campo = box.dataset.audio, actual = box.querySelector('.ep-actual');
       box.querySelector('input[type=file]').value = '';
       actual.innerHTML = '';
       const nombre = (editando.audios || {})[campo];
       // Los audios son archivos de ese PC: desde otro PC se ven pero no se cambian ni se oyen.
+      // style.display y no solo hidden: .form-control le gana al atributo hidden y el campo seguía visible.
       box.querySelector('input[type=file]').hidden = remota;
+      box.querySelector('input[type=file]').style.display = remota ? 'none' : '';
       actual.appendChild(Object.assign(document.createElement('div'), {
         className: 'ep-ayuda',
         textContent: remota
@@ -810,10 +823,19 @@
     fd.append('mapeo', JSON.stringify(mapeo));
     if (!agregarAlcance(fd)) return null;
     fd.append('descripcion_correo', $('epDescCorreo').value.trim());
+    const mudo = !fija && info.audios.includes('AudioInicial') && $('epMudo').checked;
+    if (mudo) fd.append('audio_mudo', 'true');
     for (const box of fondo.querySelectorAll('.ep-audio')) {
       const campo = box.dataset.audio, archivo = box.querySelector('input[type=file]').files[0];
       if (!info.audios.includes(campo)) continue;
-      if (archivo && remota) return aviso('Los audios no se pueden enviar a otro PC: cámbialos en ese PC.');
+      if (mudo && campo === 'AudioInicial') continue;   // el silencio lo pone el servidor
+      if (archivo && remota) {
+        if (campo === 'AudioInicial' && !fija) {
+          return aviso(`Los archivos de audio no viajan a ${ProgramacionRemota.copia || 'otro PC'}. Para IVR mudo marca «IVR mudo» `
+                       + '(Omnic pone el silencio allá); para un audio de verdad, edítala en ese PC.');
+        }
+        return aviso(`Los archivos de audio no viajan a ${ProgramacionRemota.copia || 'otro PC'}: cambia ese audio en ese PC.`);
+      }
       if (archivo) fd.append(campo, archivo);
       else if (!(editando.audios || {})[campo]) return aviso(`Sube el ${campo === 'AudioIVR' ? 'audio IVR' : 'audio a reproducir'}`);
     }

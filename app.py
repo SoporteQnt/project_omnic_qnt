@@ -3669,6 +3669,39 @@ def email_cancelar_recurrente(prog_id):
     return jsonify({"success": True, "message": f"Email recurrente #{prog.id} cancelado."})
 
 
+@app.route("/api/email/programaciones-recurrentes/<int:prog_id>/pausar", methods=["POST"])
+def email_pausar_recurrente(prog_id):
+    """Pausa un email recurrente: se le quita el job y no envía hasta que se reanude."""
+    from database import ProgramacionEmailRecurrente
+    prog = db.session.get(ProgramacionEmailRecurrente, prog_id)
+    if not prog:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    if prog.estado != "pendiente":
+        return jsonify({"success": False, "message": f"Solo se pausan las pendientes (está {prog.estado})."}), 409
+    if ("email", str(prog_id)) in _EN_MARCHA:
+        return jsonify({"success": False, "message": "Está enviando ahora: espera a que termine."}), 409
+    prog.estado = "pausado"
+    db.session.commit()
+    agendar_email_recurrente(prog)  # quita el job
+    log_activity(f"⏸️ Email recurrente #{prog.id} '{prog.campana}' pausado")
+    return jsonify({"success": True, "message": f"Email recurrente #{prog.id} pausado: no envía hasta que lo reanudes."})
+
+
+@app.route("/api/email/programaciones-recurrentes/<int:prog_id>/reanudar", methods=["POST"])
+def email_reanudar_recurrente(prog_id):
+    from database import ProgramacionEmailRecurrente
+    prog = db.session.get(ProgramacionEmailRecurrente, prog_id)
+    if not prog:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    if prog.estado != "pausado":
+        return jsonify({"success": False, "message": f"Solo se reanudan los pausados (está {prog.estado})."}), 409
+    prog.estado = "pendiente"
+    db.session.commit()
+    agendar_email_recurrente(prog)
+    log_activity(f"▶️ Email recurrente #{prog.id} '{prog.campana}' reanudado")
+    return jsonify({"success": True, "message": f"Email recurrente #{prog.id} reanudado: vuelve a enviar en su horario."})
+
+
 @app.route("/api/email/programaciones-recurrentes/<int:prog_id>/eliminar", methods=["POST"])
 def email_eliminar_recurrente(prog_id):
     """Borra un email recurrente (menos mientras envía): su job y sus clientes de las vueltas."""
@@ -7498,6 +7531,58 @@ def detener_campana_programacion(prog_id):
     return jsonify(result), status
 
 
+@app.route("/auto-campaigns/programaciones/<int:prog_id>/pausar", methods=["POST"])
+def pausar_programacion_wolkvox(prog_id):
+    """
+    Pausa una programación del Robot: el escáner solo toma 'pendiente'/'enviado', así que no
+    carga hasta que se reanude. No toca Wolkvox. Una simple que ya cargó (en curso) no se pausa:
+    se saltaría su cierre en hora_fin; esa se cancela (detiene y limpia).
+    """
+    from database import ProgramacionCampana
+    from wolkvox_programaciones import estado_para_mostrar, ESTADO_EN_CURSO
+    prog = db.session.get(ProgramacionCampana, prog_id)
+    if not prog:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    # Una recurrente queda en 'enviado' tras su primera carga y sigue activa (el escáner toma las dos).
+    if prog.estado not in ("pendiente", "enviado"):
+        return jsonify({"success": False, "message": f"Solo se pausan las activas (está {prog.estado})."}), 400
+    if estado_para_mostrar(prog) == ESTADO_EN_CURSO:
+        return jsonify({"success": False, "message": "Ya cargó su campaña en Wolkvox (en curso): cancélala en vez de "
+                        "pausarla, así se detiene y se limpia."}), 409
+    if prog.id in _programaciones_cargando:
+        return jsonify({"success": False, "message": "Está cargando ahora: espera a que termine."}), 409
+    prog.estado = "pausado"
+    prog.fecha_actualizacion = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    db.session.commit()
+    log_activity(f"⏸️ Programación Robot #{prog.id} '{prog.nombre}' pausada")
+    return jsonify({"success": True, "message": f"Programación #{prog.id} pausada: no carga hasta que la reanudes."})
+
+
+@app.route("/auto-campaigns/programaciones/<int:prog_id>/reanudar", methods=["POST"])
+def reanudar_programacion_wolkvox(prog_id):
+    """Vuelve a 'pendiente' una pausada del Robot. Una simple cuya hora final ya pasó no se reanuda."""
+    from database import ProgramacionCampana
+    prog = db.session.get(ProgramacionCampana, prog_id)
+    if not prog:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    if prog.estado != "pausado":
+        return jsonify({"success": False, "message": f"Solo se reanudan las pausadas (está {prog.estado})."}), 400
+    ahora = datetime.now(COLOMBIA_TZ).replace(tzinfo=None)
+    aviso = " Vuelve a cargar en su horario."
+    if prog.tipo_programacion == "simple" and prog.fecha_programada:
+        dia, hora = prog.fecha_programada.date(), ahora.strftime("%H:%M")
+        if dia < ahora.date() or (dia == ahora.date() and prog.hora_fin and hora >= prog.hora_fin):
+            return jsonify({"success": False, "message": f"Su horario ({prog.fecha_programada:%Y-%m-%d} "
+                            f"{prog.hora_inicio or ''}–{prog.hora_fin or ''}) ya pasó: cámbiale la fecha en «Editar»."}), 400
+        if dia == ahora.date() and prog.hora_inicio and hora >= prog.hora_inicio:
+            aviso = " Su hora ya llegó: carga en el próximo minuto (dentro del horario de contacto)."
+    prog.estado = "pendiente"
+    prog.fecha_actualizacion = ahora
+    db.session.commit()
+    log_activity(f"▶️ Programación Robot #{prog.id} '{prog.nombre}' reanudada")
+    return jsonify({"success": True, "message": f"Programación #{prog.id} reanudada.{aviso}"})
+
+
 @app.route("/auto-campaigns/programaciones/estado-wolkvox", methods=["GET"])
 def estado_wolkvox_programaciones():
     """
@@ -8075,6 +8160,48 @@ def api_reejecutar_programacion(prog_id):
     except Exception as e:
         db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route("/api/sms/programaciones/<int:prog_id>/pausar", methods=["POST"])
+def api_pausar_programacion_sms(prog_id):
+    """Pausa una pendiente: se le quita el job y no envía (ni al reiniciar la app) hasta que se reanude."""
+    from database import ProgramacionSms
+    prog = db.session.get(ProgramacionSms, prog_id)
+    if not prog:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    if prog.estado != "pendiente":
+        return jsonify({"success": False, "message": f"Solo se pausan las pendientes (está {prog.estado})."}), 400
+    if ("sms", str(prog_id)) in _EN_MARCHA:
+        return jsonify({"success": False, "message": "Está enviando ahora: espera a que termine."}), 409
+    prog.estado = "pausado"
+    prog.fecha_actualizacion = datetime.utcnow()
+    db.session.commit()
+    _sms_desagendar(prog)
+    log_activity(f"⏸️ SMS programado #{prog.id} '{prog.campana}' pausado")
+    return jsonify({"success": True, "message": f"Programación de SMS #{prog.id} pausada: no envía hasta que la reanudes."})
+
+
+@app.route("/api/sms/programaciones/<int:prog_id>/reanudar", methods=["POST"])
+def api_reanudar_programacion_sms(prog_id):
+    """Vuelve a agendar una pausada. Una de una vez cuya hora ya pasó no se reanuda (saldría ya)."""
+    from database import ProgramacionSms
+    prog = db.session.get(ProgramacionSms, prog_id)
+    if not prog:
+        return jsonify({"success": False, "message": "Programación no encontrada."}), 404
+    if prog.estado != "pausado":
+        return jsonify({"success": False, "message": f"Solo se reanudan las pausadas (está {prog.estado})."}), 400
+    if (prog.tipo_programacion or "simple").lower() == "simple" and prog.fecha_programada:
+        fecha = prog.fecha_programada
+        fecha = COLOMBIA_TZ.localize(fecha) if fecha.tzinfo is None else fecha.astimezone(COLOMBIA_TZ)
+        if fecha <= _sms_now():
+            return jsonify({"success": False, "message": f"Su hora ({fecha:%Y-%m-%d %H:%M}) ya pasó: usa «Reintentar» "
+                            "o cámbiale la fecha en «Editar»."}), 400
+    prog.estado = "pendiente"
+    prog.fecha_actualizacion = datetime.utcnow()
+    db.session.commit()
+    agendar_programacion_sms(prog)
+    log_activity(f"▶️ SMS programado #{prog.id} '{prog.campana}' reanudado")
+    return jsonify({"success": True, "message": f"Programación de SMS #{prog.id} reanudada: vuelve a enviar en su horario."})
 
 # ══════════════════════════════════════════════════════════════════════
 # Excel: Funciones y subida de excel
@@ -16270,6 +16397,12 @@ def ivr_programacion_editar(prog_id):
         archivo = request.files.get(campo)
         if archivo and archivo.filename:
             nuevos[campo] = (archivo.filename, archivo.read())
+    # IVR mudo (jtortiz 11/12/2026: pasar un Predictivo a IVR mudo): el audio a reproducir es un silencio
+    # que arma Omnic (el mismo de Flujos › Activar). Va como campo de texto, así sirve también desde otro PC,
+    # donde no se pueden mandar archivos.
+    if (form.get("audio_mudo") or "").lower() == "true" and "AudioInicial" in usa and "AudioInicial" not in nuevos:
+        import flujos_activar as _fa
+        nuevos["AudioInicial"] = ("silencio.wav", _fa.audio_silencio())
     # Los demás campos guardados que el formulario no trae siguen igual.
     campos = {**{k: v for k, v in guardados.items() if not k.startswith("_")},
               **{k: v for k, v in campos.items() if k not in ("DiaInicio", "DiaFinal", "HoraInicio")}}
@@ -16707,6 +16840,8 @@ def _pg_hoy(prog, tipo, hoy, estado, fecha_una_vez=None, desde=None, hasta=None)
     if tipo == "una_vez":
         if not fecha_una_vez or fecha_una_vez.date() != hoy or estado in ("cancelado", "bloqueado_copia"):
             return [], "", None
+        if estado == "pausado":
+            return [], "Pausada: hoy no corre hasta que la reanuden.", None
         hora = fecha_una_vez.strftime("%H:%M")
         try:
             efectiva = hc.hora_de_carga_efectiva(hoy, hora)
@@ -16779,11 +16914,22 @@ def _pg_robot(ahora):
         proxima = (_pg_fecha(p.fecha_programada) if tipo == "una_vez" and estado == "pendiente"
                    else _pg_fecha(siguiente_vuelta(p, ahora, p.fecha_fin)) if tipo == "vueltas" and estado in _PG_VIVAS
                    else "")
-        acciones = ([_pg_accion("cancelar", "Cancelar", f"/auto-campaigns/programaciones/{p.id}/cancelar",
-                                "¿Cancelar esta programación del Robot? Si ya cargó su campaña, se detiene y se limpia en Wolkvox.",
-                                True)] if p.estado in ("pendiente", "enviado") else [])
+        url = f"/auto-campaigns/programaciones/{p.id}"
+        acciones = []
+        # Pausar: no una simple en curso (se saltaría su cierre en hora_fin) ni mientras carga.
+        if p.estado in ("pendiente", "enviado") and estado != ESTADO_EN_CURSO and p.id not in _programaciones_cargando:
+            acciones.append(_pg_accion("pausar", "Pausar", url + "/pausar",
+                                       "¿Pausar esta programación del Robot? No carga a su hora hasta que la reanudes "
+                                       "(no toca Wolkvox)."))
+        if p.estado == "pausado":
+            acciones.append(_pg_accion("reanudar", "Reanudar", url + "/reanudar",
+                                       "¿Reanudar esta programación del Robot? Vuelve a cargar en su horario."))
+        if p.estado in ("pendiente", "enviado"):
+            acciones.append(_pg_accion("cancelar", "Cancelar", url + "/cancelar",
+                                       "¿Cancelar esta programación del Robot? Si ya cargó su campaña, se detiene y se "
+                                       "limpia en Wolkvox.", True))
         # Como en Robot › Programaciones: una «en curso» se cancela primero (eso limpia Wolkvox).
-        if (p.estado in ("pendiente", "completado", "fallido", "cancelado") and estado != ESTADO_EN_CURSO
+        if (p.estado in ("pendiente", "pausado", "completado", "fallido", "cancelado") and estado != ESTADO_EN_CURSO
                 and p.id not in _programaciones_cargando):
             acciones.append(_pg_eliminar(f"/auto-campaigns/programaciones/{p.id}", "esta programación del Robot",
                                          "DELETE"))
@@ -16856,10 +17002,16 @@ def _pg_sms(ahora):
             acciones.append(_pg_accion("reintentar", "Reintentar", url + "/reejecutar",
                                        "¿Reintentar este SMS? Vuelve a correr la consulta y envía ya "
                                        "(los que ya recibieron hoy se excluyen solos)."))
-        if p.estado == "pendiente":
+        if p.estado == "pendiente" and ("sms", str(p.id)) not in _EN_MARCHA:
+            acciones.append(_pg_accion("pausar", "Pausar", url + "/pausar",
+                                       "¿Pausar esta programación de SMS? No envía hasta que la reanudes."))
+        if p.estado == "pausado":
+            acciones.append(_pg_accion("reanudar", "Reanudar", url + "/reanudar",
+                                       "¿Reanudar esta programación de SMS? Vuelve a enviar en su horario."))
+        if p.estado in ("pendiente", "pausado"):
             acciones.append(_pg_accion("cancelar", "Cancelar", url + "/cancelar",
                                        "¿Cancelar esta programación de SMS? No se envía más.", True))
-        if (p.estado in ("pendiente", "completado", "fallido", "cancelado")
+        if (p.estado in ("pendiente", "pausado", "completado", "fallido", "cancelado")
                 and ("sms", str(p.id)) not in _EN_MARCHA):
             acciones.append(_pg_eliminar(url, "esta programación de SMS", "DELETE"))
         filas.append(_pg_fila(
@@ -16887,9 +17039,17 @@ def _pg_email_recurrentes(ahora):
         desde, hasta = _pg_dia(p.fecha_inicio) or _pg_dia(p.fecha_creacion), _pg_dia(p.fecha_fin)
         horas, motivo, hechas = _pg_hoy(p, tipo, hoy, p.estado, None, desde, hasta)
         horario, vigencia = _pg_horario(p, tipo)
-        acciones = ([_pg_accion("cancelar", "Cancelar", f"/api/email/programaciones-recurrentes/{p.id}/cancelar",
-                                "¿Cancelar este email recurrente? No se envía más.", True)]
-                    if p.estado == "pendiente" else [])
+        url = f"/api/email/programaciones-recurrentes/{p.id}"
+        acciones = []
+        if p.estado == "pendiente" and ("email", str(p.id)) not in _EN_MARCHA:
+            acciones.append(_pg_accion("pausar", "Pausar", url + "/pausar",
+                                       "¿Pausar este email recurrente? No envía hasta que lo reanudes."))
+        if p.estado == "pausado":
+            acciones.append(_pg_accion("reanudar", "Reanudar", url + "/reanudar",
+                                       "¿Reanudar este email recurrente? Vuelve a enviar en su horario."))
+        if p.estado == "pendiente":
+            acciones.append(_pg_accion("cancelar", "Cancelar", url + "/cancelar",
+                                       "¿Cancelar este email recurrente? No se envía más.", True))
         if ("email", str(p.id)) not in _EN_MARCHA:
             acciones.append(_pg_eliminar(f"/api/email/programaciones-recurrentes/{p.id}/eliminar",
                                          "este email recurrente"))
