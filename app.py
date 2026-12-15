@@ -14355,6 +14355,59 @@ def _ivr_campana_en_estaq(cliente, campana_id, dia):
     return next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
 
 
+# Campañas del día que EstaQ no quiso reanudar (memoria): la siguiente vuelta crea otra como antes.
+_IVR_NO_REANUDA = set()
+
+
+def _ivr_fila_para_reanudar(cliente, campana_id, dia):
+    """
+    Fila del listado WEB de EstaQ (la API no trae los enlaces) si la campaña ofrece «Reanudar»;
+    None si no lo ofrece o no se pudo leer (entonces la vuelta crea otra, como antes). Se mira
+    ANTES de subir: si no se puede reanudar, los nuevos no deben quedar en una campaña muerta.
+    """
+    try:
+        campanas = cliente.campanas_detalle(dia, dia)
+    except Exception as exc:
+        logger.warning(f"IVR EstaQ: no se pudo leer el listado para reanudar la campaña #{campana_id}: {exc}")
+        return None
+    campana = next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
+    acciones = (campana or {}).get("acciones") or {}
+    titulo = " ".join(str(acciones.get("pausa_titulo") or "").lower().split())
+    if not acciones.get("pausa") or titulo == "pausar":
+        return None
+    return campana
+
+
+def _ivr_reanudar_terminada(cliente, campana, dia):
+    """
+    Vuelta a una campaña «Terminada» (marcó toda su base): ya se le subieron los nuevos; da el
+    «Reanudar» del listado web de EstaQ (la API no reanuda) y confirma que quedó marcando.
+    campana = la fila de _ivr_fila_para_reanudar. Devuelve (ok, estado que muestra EstaQ al final).
+    """
+    import time as _time
+    from ivr_programaciones import reanudada
+    campana_id = campana.get("id")
+    cliente.accion_campana(campana, "pausa")
+    # EstaQ puede tardar unos segundos en mostrar «En ejecución»: un falso «no reanudó» dejaría los
+    # clientes ya subidos como pendientes y la próxima vuelta los volvería a subir. Hasta 3 lecturas.
+    despues = None
+    for intento in range(3):
+        if intento:
+            _time.sleep(5)
+        despues = _ivr_campana_en_estaq(cliente, campana_id, dia)
+        if not despues:
+            try:
+                campanas = cliente.campanas_detalle(dia, dia)
+                despues = next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
+            except Exception as exc:
+                logger.warning(f"IVR EstaQ: no se pudo leer la campaña #{campana_id} después de reanudar: {exc}")
+                despues = None
+        if reanudada(despues):
+            break
+    estado = (despues or {}).get("estado") or "sin estado"
+    return reanudada(despues), estado
+
+
 def _ivr_quitar_ya_en_campana(cliente, campana_id, registros, telefono_col):
     """
     Programación a una campaña existente (campana_fija): quita de la base a quien ya está en esa
@@ -15688,7 +15741,7 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
         log_activity(f"📞 {etiqueta}: " + ("en curso" if vuelta else f"intento {prog.intentos} de {IVR_MAX_INTENTOS}"))
 
         claves, nuevos, repetidos, senuelos_prog = set(), 0, 0, 0
-        total_antes = total_despues = aviso_suma = aviso_campana = None
+        total_antes = total_despues = aviso_suma = aviso_campana = reanudar_fila = None
         try:
             # 1. Horario de contacto
             motivo = motivo_fuera_de_horario(inicio)
@@ -15768,10 +15821,18 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             elif vuelta and prog.campana_id:
                 # Vueltas siguientes: la campaña del día debe seguir viva en EstaQ. Si la borraron o
                 # terminó, lo que se le suba no se marca: se crea otra para el resto del día.
-                from ivr_programaciones import campana_para_vuelta
+                from ivr_programaciones import campana_para_vuelta, se_puede_reanudar
                 fila_estaq = _ivr_campana_en_estaq(cliente, prog.campana_id, hoy)
                 if fila_estaq is not False:
                     accion, aviso_campana = campana_para_vuelta(fila_estaq)
+                    if (accion == "crear" and se_puede_reanudar(fila_estaq)
+                            and str(prog.campana_id) not in _IVR_NO_REANUDA):
+                        # Terminó porque marcó toda su base: si EstaQ ofrece «Reanudar», los nuevos
+                        # van a la misma y se reanuda (jtortiz 15/12/2026: una sola campaña al día).
+                        reanudar_fila = _ivr_fila_para_reanudar(cliente, prog.campana_id, hoy)
+                        if reanudar_fila:
+                            accion, aviso_campana = "subir", None
+                            nombre = fila_estaq.get("nombre") or nombre
                     if accion == "crear":
                         aviso_campana = f"{aviso_campana} (#{prog.campana_id}): se creó otra para el resto del día"
                         log_activity(f"🔁 {etiqueta}: {aviso_campana}.", "WARNING")
@@ -15807,6 +15868,18 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                 prog.campana_id = cliente.crear_campana(campos, audios)
                 db.session.commit()
             cargue = cliente.subir_registros(prog.campana_id, filas, destinos)
+            if reanudar_fila:
+                reanudar_id = str(reanudar_fila.get("id"))
+                ok_reanudar, estado_final = _ivr_reanudar_terminada(cliente, reanudar_fila, hoy)
+                if not ok_reanudar:
+                    # Lo subido no se marca: vuelven a quedar pendientes y la próxima vuelta crea otra.
+                    _IVR_NO_REANUDA.add(reanudar_id)
+                    raise RuntimeError(
+                        f"la campaña #{reanudar_id} estaba «Terminada» y EstaQ no la reanudó ({estado_final}); "
+                        f"los clientes quedan para la próxima vuelta, que crea otra campaña")
+                aviso_campana = (f"la campaña #{reanudar_id} estaba «Terminada»: se le subieron los nuevos "
+                                 f"y se reanudó ({estado_final})")
+                log_activity(f"▶️ {etiqueta}: {aviso_campana}.")
             total_despues, aviso_suma = _ivr_aviso_suma(cliente, prog.campana_id, total_antes, len(filas))
             if aviso_suma:
                 cargue["mensaje"] = " · ".join(x for x in (cargue.get("mensaje"), aviso_suma) if x)
