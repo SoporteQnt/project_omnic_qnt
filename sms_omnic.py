@@ -4,12 +4,23 @@ sms_omnic.py - Copia diaria de Mensajeria.Mensajeria_SMS a Mensajeria.Omnic_SMS 
 Mensajeria.Omnic_SMS es UNA sola tabla con los SMS de las dos plataformas:
   - COCOM: copia de Mensajeria.Mensajeria_SMS (lo que sube el Colab cada mañana).
   - Raptor: Traffic_Source = 'RAPTOR PORTAL' (informe del portal) o 'RAPTOR API' (detalle de la API), sms_raptor.py.
+  - COCOM por la API de Infobip (días sin Colab, desde el 05/12/2026): Traffic_Source = 'COCOM API' /
+    'COCOM PORTAL', sms_cocom_api.py. Entran de inmediato y no cuentan como Colab.
+    REEMPLAZO (jtortiz 15/12/2026: «de la API se copia de inmediato a Omnic y, cuando el Colab traiga
+    los SMS, se reemplaza con el Colab, que trae los clics»): el Colab trae TODO lo de la cuenta, también
+    lo enviado por la API (Traffic_Source 'API'; validado: mismos SMS por día). Cuando el Colab trae un
+    día completo (al menos UMBRAL_COLAB de los SMS de la API), en ese día: 1) se copia el Colab;
+    2) a sus SMS 'API' (el Colab no les trae cliente, campaña, usuario ni hora) se les pasan esos datos
+    del mismo SMS 'COCOM API' (mismo teléfono y día, uno de cada lado); 3) se borran las filas
+    'COCOM API' / 'COCOM PORTAL' de ese día. Es lo ÚNICO que esta copia borra. Si el Colab trae menos,
+    se espera y se avisa. Un día con API y sin Colab se sigue revisando DIAS_REEMPLAZO días.
 Mismas 26 columnas que Mensajeria_SMS, partida por Done_At. Se creó el 05/11/2026 con una copia
 completa de Mensajeria_SMS más los SMS de Raptor; desde el 09/11/2026 solo guarda desde el 01/09/2026
 (lo anterior sigue en Mensajeria_SMS).
 
 Regla: la parte COCOM de cada día de Omnic_SMS debe tener lo mismo que ese día de Mensajeria_SMS.
-Ni de más (repetidos) ni de menos (faltantes). La copia nunca borra nada. Cada corrida revisa los
+Ni de más (repetidos) ni de menos (faltantes). La copia nunca borra nada del Colab ni de Raptor (solo
+las filas de la API de un día que el Colab ya trajo completo, ver REEMPLAZO). Cada corrida revisa los
 días desde el último día ya verificado (o los últimos DIAS_ATRAS, si es más atrás):
   - filas de Mensajeria_SMS del día: metadatos de la partición (no cuesta);
   - filas COCOM de Omnic_SMS del día: una consulta de la columna Traffic_Source de esas
@@ -39,7 +50,13 @@ P = "capable-arbor-209819"
 FUENTE = f"{P}.Mensajeria.Mensajeria_SMS"
 TABLA = f"{P}.Mensajeria.Omnic_SMS"
 RAPTOR = "('RAPTOR PORTAL', 'RAPTOR API')"   # Traffic_Source de Raptor (= sms_raptor.EN_RAPTOR), para SQL
+COCOM_API = "('COCOM API', 'COCOM PORTAL')"   # COCOM desde la API de Infobip (= sms_cocom_api.EN_COCOM_API)
+NO_COLAB = "('RAPTOR PORTAL', 'RAPTOR API', 'COCOM API', 'COCOM PORTAL')"   # lo que NO viene del Colab
 DIAS_ATRAS = 10          # días recientes que siempre se vuelven a revisar
+DIAS_REEMPLAZO = 60      # un día con SMS de la API y sin Colab se sigue revisando hasta 60 días (Colab tardío)
+UMBRAL_COLAB = 0.99      # el Colab reemplaza la API solo si trae al menos el 99 % de sus SMS (el reporte
+                         # puede dejar por fuera unos pocos, p. ej. 29 Expired el 06/11/2026)
+CLAVE_API = "cocom_api_cargando"   # candado de sms_cocom_api en el control
 INICIO_REGISTRO = "control: "
 DESCRIPCION = ("SMS de COCOM (copia diaria de Mensajeria.Mensajeria_SMS) y de Raptor (Traffic_Source = "
                "'RAPTOR PORTAL' / 'RAPTOR API'), mismas columnas que Mensajeria_SMS. Copia: sms_omnic.py. No editar el control.")
@@ -68,8 +85,18 @@ def filas_dia(client, tabla: str, dia: date) -> int:
 def cocom_en_omnic(client, desde: date, hasta: date) -> dict:
     """{día: filas que NO son de Raptor} en Omnic_SMS. Lee solo Traffic_Source de esas particiones."""
     from google.cloud import bigquery
-    q = f"""SELECT Done_At AS d, COUNTIF(IFNULL(Traffic_Source, '') NOT IN {RAPTOR}) AS n
+    q = f"""SELECT Done_At AS d, COUNTIF(IFNULL(Traffic_Source, '') NOT IN {NO_COLAB}) AS n
             FROM `{TABLA}` WHERE Done_At BETWEEN @desde AND @hasta GROUP BY 1"""
+    cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("desde", "DATE", desde),
+                                                    bigquery.ScalarQueryParameter("hasta", "DATE", hasta)])
+    return {r.d: r.n for r in client.query(q, job_config=cfg).result()}
+
+
+def api_en_omnic(client, desde: date, hasta: date) -> dict:
+    """{día: filas de COCOM cargadas por la API de Infobip (sms_cocom_api)} en Omnic_SMS."""
+    from google.cloud import bigquery
+    q = f"""SELECT Done_At AS d, COUNT(*) AS n FROM `{TABLA}`
+            WHERE Done_At BETWEEN @desde AND @hasta AND Traffic_Source IN {COCOM_API} GROUP BY 1"""
     cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("desde", "DATE", desde),
                                                     bigquery.ScalarQueryParameter("hasta", "DATE", hasta)])
     return {r.d: r.n for r in client.query(q, job_config=cfg).result()}
@@ -96,7 +123,7 @@ def _guardar(client, tabla, registro: dict):
         raise Ocupado("Otra copia de Omnic cambió Omnic_SMS al mismo tiempo; se intenta en la próxima corrida.") from e
 
 
-CLAVES_AJENAS = ("raptor_cargando",)   # del control, las escribe sms_raptor (su candado entre copias)
+CLAVES_AJENAS = ("raptor_cargando", "cocom_api_cargando")   # del control: candados de sms_raptor y sms_cocom_api
 
 
 def _con_claves_ajenas(registro: dict, actual: dict):
@@ -120,7 +147,7 @@ WITH s AS (
 ),
 t AS (
   SELECT TO_JSON_STRING(y) AS h, COUNT(*) AS c
-  FROM `{TABLA}` y WHERE y.Done_At = '{d}' AND IFNULL(y.Traffic_Source, '') NOT IN {RAPTOR}
+  FROM `{TABLA}` y WHERE y.Done_At = '{d}' AND IFNULL(y.Traffic_Source, '') NOT IN {NO_COLAB}
   GROUP BY 1
 )
 SELECT s.* EXCEPT (h, k) FROM s LEFT JOIN t USING (h) WHERE s.k > IFNULL(t.c, 0)"""
@@ -139,8 +166,50 @@ def revisar(client, registro: dict, hoy: date) -> list:
     return dias
 
 
+def _api_ocupada(registro: dict) -> str:
+    """Aviso si sms_cocom_api está cargando ahora (su candado en el control, sin vencer); si no, ""."""
+    from datetime import datetime, timezone
+    otro = registro.get(CLAVE_API) or {}
+    try:
+        desde = datetime.fromisoformat(otro["desde"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+    if datetime.now(timezone.utc) - desde < timedelta(minutes=60):
+        return f"La carga de COCOM por la API está escribiendo (desde {otro['desde']}); se intenta en la próxima corrida."
+    return ""
+
+
+def sql_completar_api(dia: date) -> str:
+    """UPDATE: a los SMS 'API' del Colab de ese día (enviados desde Omnic; el Colab no les trae cliente,
+    campaña, usuario ni hora) les pasa esos datos del mismo SMS 'COCOM API'. Mismo SMS = mismo teléfono y
+    día, cuando hay UNO de cada lado (si un teléfono tuvo dos ese día no se sabe cuál es cuál: se dejan)."""
+    d = dia.isoformat()
+    return f"""
+UPDATE `{TABLA}` t SET
+  Contacto__c = COALESCE(NULLIF(t.Contacto__c, ''), s.Contacto__c),
+  Communication_Name = COALESCE(NULLIF(t.Communication_Name, ''), s.Communication_Name),
+  Communication_Start_Date = COALESCE(NULLIF(t.Communication_Start_Date, ''), s.Communication_Start_Date),
+  User_Name = COALESCE(NULLIF(t.User_Name, ''), s.User_Name),
+  Id_Mensaje_ = COALESCE(NULLIF(t.Id_Mensaje_, ''), s.Id_Mensaje_),
+  Nombre_Banco = COALESCE(NULLIF(t.Nombre_Banco, ''), s.Nombre_Banco)
+FROM (
+  SELECT `To`, ANY_VALUE(Contacto__c) AS Contacto__c, ANY_VALUE(Communication_Name) AS Communication_Name,
+         ANY_VALUE(Communication_Start_Date) AS Communication_Start_Date, ANY_VALUE(User_Name) AS User_Name,
+         ANY_VALUE(Id_Mensaje_) AS Id_Mensaje_, ANY_VALUE(Nombre_Banco) AS Nombre_Banco
+  FROM `{TABLA}` WHERE Done_At = '{d}' AND Traffic_Source = 'COCOM API' AND `To` IS NOT NULL
+  GROUP BY `To` HAVING COUNT(*) = 1) s
+WHERE t.Done_At = '{d}' AND t.Traffic_Source = 'API' AND t.`To` = s.`To`
+  AND t.`To` IN (SELECT `To` FROM `{TABLA}` WHERE Done_At = '{d}' AND Traffic_Source = 'API'
+                 GROUP BY 1 HAVING COUNT(*) = 1)"""
+
+
+def sql_borrar_api(dia: date) -> str:
+    return f"DELETE FROM `{TABLA}` WHERE Done_At = '{dia.isoformat()}' AND Traffic_Source IN {COCOM_API}"
+
+
 def copiar(client, hoy: date, seco: bool = False) -> dict:
-    """Pone al día la parte COCOM de Omnic_SMS. Devuelve {copiados, completados, avisos, por_hacer, segundos}."""
+    """Pone al día la parte COCOM de Omnic_SMS y reemplaza por el Colab lo de la API de los días que el
+    Colab ya trajo completos. Devuelve {copiados, completados, reemplazados, avisos, por_hacer, segundos}."""
     import modo_prueba
     from google.cloud import bigquery
     t0 = time.time()
@@ -148,55 +217,78 @@ def copiar(client, hoy: date, seco: bool = False) -> dict:
         tabla = client.get_table(TABLA)
         registro = leer_registro(tabla)
         if registro.get("copiando"):
-            return {"copiados": {}, "completados": {}, "segundos": 0, "avisos": [
+            return {"copiados": {}, "completados": {}, "reemplazados": {}, "segundos": 0, "avisos": [
                 f"Quedó a medias la copia del {registro['copiando']} (se cortó el proceso). Revisar a mano ese "
                 f"día (python sms_omnic.py --seco) y quitar 'copiando' del control; mientras, no se copia nada."]}
+        ocupada = _api_ocupada(registro)
+        if ocupada and not seco:
+            raise Ocupado(ocupada)
         dias = revisar(client, registro, hoy)
-        resultado = {"copiados": {}, "completados": {}, "avisos": [], "por_hacer": {}}
+        dias_api = api_en_omnic(client, dias[0][0], hoy) if dias else {}
+        resultado = {"copiados": {}, "completados": {}, "reemplazados": {}, "avisos": [], "por_hacer": {}}
         for d, fuente, omnic in dias:
+            api, k = dias_api.get(d, 0), d.isoformat()
             if omnic > fuente:
                 resultado["avisos"].append(f"{d}: Omnic_SMS tiene {omnic:,} filas de COCOM y Mensajeria_SMS "
                                            f"{fuente:,}; no se borra nada (revisar a mano).")
-            elif omnic < fuente:
-                resultado["por_hacer"][d.isoformat()] = {"fuente": fuente, "en_omnic": omnic}
+                continue
+            if api and fuente and fuente < api * UMBRAL_COLAB:
+                resultado["avisos"].append(f"{k}: el Colab trae {fuente:,} SMS y la API {api:,}; se espera a que "
+                                           f"el Colab traiga el día completo para reemplazar lo de la API.")
+                continue
+            if omnic < fuente or (api and fuente):
+                resultado["por_hacer"][k] = {"fuente": fuente, "en_omnic": omnic, "api_a_reemplazar": api}
         if seco or not resultado["por_hacer"]:
             if not seco:
-                _actualizar_hasta(client, tabla, registro, dias, hoy)
+                _actualizar_hasta(client, tabla, registro, dias, hoy, dias_api)
             resultado["segundos"] = round(time.time() - t0, 1)
             return resultado
         if modo_prueba.es_copia_prueba():
             raise modo_prueba.AccionBloqueadaEnCopia("La copia de prueba no escribe en BigQuery.")
 
         for d, fuente, omnic in dias:
-            if omnic >= fuente:
+            k = d.isoformat()
+            if k not in resultado["por_hacer"]:
                 continue
-            registro["copiando"] = d.isoformat()
+            registro["copiando"] = k
             tabla = _guardar(client, tabla, registro)        # candado entre copias de Omnic
             try:
                 if omnic == 0:                               # el día entero: copia gratis
                     client.copy_table(f"{FUENTE}${_particion(d)}", f"{TABLA}${_particion(d)}",
                                       job_config=bigquery.CopyJobConfig(write_disposition="WRITE_APPEND")).result()
-                    resultado["copiados"][d.isoformat()] = fuente
-                else:                                        # solo las filas que faltan
+                    resultado["copiados"][k] = fuente
+                elif omnic < fuente:                         # solo las filas que faltan
                     job = client.query(sql_faltantes(d))
                     job.result()
-                    resultado["completados"][d.isoformat()] = job.num_dml_affected_rows or 0
+                    resultado["completados"][k] = job.num_dml_affected_rows or 0
+                # REEMPLAZO: con el Colab completo, sus SMS 'API' toman los datos de la API y se borra lo de la API.
+                if dias_api.get(d) and cocom_en_omnic(client, d, d).get(d, 0) >= fuente:
+                    client.query(sql_completar_api(d)).result()
+                    job = client.query(sql_borrar_api(d))
+                    job.result()
+                    resultado["reemplazados"][k] = job.num_dml_affected_rows or 0
             finally:
                 registro.pop("copiando", None)
                 tabla = client.get_table(TABLA)
                 _con_claves_ajenas(registro, leer_registro(tabla))
                 tabla = _guardar(client, tabla, registro)
-        _actualizar_hasta(client, tabla, registro, revisar(client, registro, hoy), hoy)
+        dias = revisar(client, registro, hoy)
+        _actualizar_hasta(client, tabla, registro, dias, hoy,
+                          api_en_omnic(client, dias[0][0], hoy) if dias else {})
         resultado["segundos"] = round(time.time() - t0, 1)
         return resultado
 
 
-def _actualizar_hasta(client, tabla, registro, dias, hoy):
-    """'hasta' = último día viejo (antes de la ventana reciente) que ya cuadra, sin huecos antes."""
+def _actualizar_hasta(client, tabla, registro, dias, hoy, dias_api=None):
+    """'hasta' = último día viejo (antes de la ventana reciente) que ya cuadra, sin huecos antes. Un día
+    con SMS de la API que espera al Colab no cuenta como listo hasta que pasen DIAS_REEMPLAZO días."""
     limite = hoy - timedelta(days=DIAS_ATRAS)
+    limite_api = hoy - timedelta(days=DIAS_REEMPLAZO)
     hasta = registro.get("hasta")
     for d, fuente, omnic in dias:
         if d > limite or omnic != fuente:
+            break
+        if (dias_api or {}).get(d) and d > limite_api:
             break
         hasta = d.isoformat()
     if hasta and hasta != registro.get("hasta"):
