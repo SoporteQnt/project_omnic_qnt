@@ -41,9 +41,9 @@ EQUIPO = ("Juliana.Tique", "Brayan.rodriguez")
 # «LOCALIZADO» (p. ej. LICUADORA LOCALIZADO) sí se evalúa: son clientes ya localizados.
 EXCLUIR = re.compile(r"LOCALIZACI|NO LOCALIZ|\bLOC\b|JEFF|TELEFONOS? NUEVOS|TEL NUEVOS|NUEVOS TEL")
 # Campañas de localización (jtortiz 14/12/2026: «todo lo que sea localización no es de Analítica, es de
-# Comercial»): LOCALIZACIÓN, NO LOCALIZADOS, LOC, ILOC e IVR MUDO. «LOCALIZADO(S)» no: es contacto a
-# clientes ya localizados.
-LOCALIZACION = re.compile(r"LOCALIZACI|NO LOCALIZ|\bLOC\b|\bILOC\b|\bMUDOS?\b")
+# Comercial»): LOCALIZACIÓN, NO LOCALIZADOS, ILOCALIZADOS, LOC, ILOC e IVR MUDO. «LOCALIZADO(S)» no: es
+# contacto a clientes ya localizados.
+LOCALIZACION = re.compile(r"LOCALIZACI|NO LOCALIZ|ILOCALIZ|\bLOC\b|\bILOC\b|\bMUDOS?\b")
 
 # Etapa por el nombre (las campañas de los gerentes no tienen tarea del Ciclo). El orden importa:
 # «SIN CONTACTO» antes que «CONTACT».
