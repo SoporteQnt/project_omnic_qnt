@@ -193,7 +193,7 @@ def completar_diseno(client, filas: list, dia: date = None) -> None:
             desc = auto.get("descripcion_ciclo") or " · ".join(auto.get("descripcion") or [])
         else:
             desc = ficha.get("descripcion") or ""
-        f["Descripción"] = " ".join(str(desc).split())[:1000]
+        f["Descripción"] = corto(desc)
         # Las cargas de Omnic quedan en EstaQ con la cuenta del PC (en el de jtortiz, Alison.Gomez): las de
         # antes de que cada carga dejara su ficha se reconocen por el nombre (ANALITICA, ANALI, ANA…).
         de_analitica = (bool(ficha) or bool(auto) or (creadores.get(i) or "").strip().lower() in equipo
@@ -204,6 +204,16 @@ def completar_diseno(client, filas: list, dia: date = None) -> None:
         f["Quién"] = "Analítica" if de_analitica else "Comercial"
         f["Hipótesis"] = ficha.get("hipotesis") or ""
     _hipotesis(client, [f for f in filas if not f["Hipótesis"]], autos, totales, dia)
+
+
+def corto(texto, largo: int = 400) -> str:
+    """Texto de una celda legible: hasta `largo` caracteres, cortado en el último « · » (o espacio)."""
+    t = " ".join(str(texto or "").split())
+    if len(t) <= largo:
+        return t
+    corte = t.rfind(" · ", 0, largo)
+    corte = corte if corte > largo // 2 else t.rfind(" ", 0, largo)
+    return t[:corte].rstrip(" ·,;") + "…"
 
 
 def _creadores(dia: date) -> tuple:
