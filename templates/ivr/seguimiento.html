@@ -21,11 +21,18 @@
 <style>
   .sg { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
   .sg .panel { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 12px var(--sp-4); min-width: 0; }
-  /* Filtros a lo ancho (jtortiz 04/12/2026: «horizontal y no todo amontonado a la izquierda»): una rejilla
-     de 6 columnas iguales; las dos filas (EstaQ y filtros de la lista) quedan alineadas columna a columna. */
-  .sg .toolbar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: end; gap: 10px 12px; }
-  .sg .grupo-f { display: contents; }
-  .sg .campo.buscar { grid-column: span 3; }   /* 2.ª fila: Campaña (3) + 3 listas = 6 columnas (sin Calificación, jtortiz 04/12/2026) */
+  /* Filtros en dos franjas con nombre (jtortiz 15/12/2026: «que tenga una estructura más adecuada»):
+     Periodo (qué días) y Campañas (cuáles de la lista de EstaQ), cada una en su fila. */
+  .sg .toolbar { display: flex; flex-direction: column; gap: 10px; }
+  .sg .fila-f { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+  .sg .fila-f + .fila-f { border-top: 1px solid var(--border); padding-top: 10px; }
+  .sg .eti-f { flex: 0 0 92px; align-self: center; font-size: .7rem; font-weight: 700; letter-spacing: .04em;
+       text-transform: uppercase; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
+  .sg .fila-f > .campo { flex: 0 1 170px; }
+  .sg .fila-f > .campo.dia { flex: 0 0 auto; }
+  .sg .fila-f > .campo.fecha { flex: 0 1 150px; }
+  .sg .fila-f > .campo.buscar { flex: 2 1 260px; }
+  .sg .fila-f > .btn-buscar { width: auto; }
   .sg .campo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .sg .campo > label { font-size: .7rem; font-weight: 600; color: var(--text-2); margin: 0; }
   .sg .campo select, .sg .campo input { height: var(--control-h-sm, 32px); border: 1px solid var(--border-strong); border-radius: var(--r-md);
@@ -38,21 +45,21 @@
        font-size: var(--fs-sm); font-weight: var(--fw-semibold); padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; width: 100%; white-space: nowrap; }
   .sg .mostrando { font-size: .8rem; color: var(--text-2); display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; align-self: center; line-height: 1.3; }
   .sg .mostrando b { color: var(--text); }
-  .sg .resumen-f { grid-column: 1 / -1; font-size: .8rem; color: var(--text-2); }
-  @media (max-width: 1100px) {
-    .sg .toolbar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .sg .mostrando { grid-column: 1 / -1; }
-    .sg .mostrando:empty { display: none; }
-  }
-  @media (max-width: 576px) {
-    .sg .toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .sg .campo.buscar { grid-column: 1 / -1; }
+  .sg .mostrando { flex: 1 1 200px; }
+  .sg .mostrando:empty { display: none; }
+  .sg .resumen-f { flex: 0 1 auto; margin-left: auto; align-self: center; font-size: .8rem; color: var(--text-2); }
+  @media (max-width: 760px) {
+    .sg .eti-f { flex-basis: 100%; }
+    .sg .fila-f > .campo, .sg .fila-f > .campo.fecha { flex: 1 1 140px; }
+    .sg .fila-f > .campo.buscar { flex-basis: 100%; }
+    .sg .resumen-f { margin-left: 0; flex-basis: 100%; }
   }
   .sg .resumen-f b { color: var(--text); }
   .sg .aviso { font-size: .82rem; padding: 8px 12px; border-radius: var(--r-md); background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border); }
   .sg .aviso:empty { display: none; }
 
   .sg .tarjeta { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 14px var(--sp-4); min-width: 0; }
+  .sg .tarjeta[hidden] { display: none; }
   .sg .cab { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 14px; margin-bottom: 8px; }
   .sg .cab h3 { font-size: 1rem; font-weight: 700; margin: 0; color: var(--text); display: flex; align-items: center; gap: 8px; }
   .sg .cab h3 i { color: var(--acento); }
@@ -279,6 +286,68 @@
     font: inherit; font-size: .8rem; font-weight: 600; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
   .sg .btn-sec:disabled { opacity: .5; cursor: not-allowed; }
 
+  /* ---------- Estilo (jtortiz 15/12/2026: «déjalas, solo cambia el estilo»): tarjetas con sombra suave,
+     íconos en una ficha de color, embudo más legible y números escritos en las barras. ---------- */
+  .sg .tarjeta { box-shadow: 0 1px 2px rgba(16, 24, 40, .05); padding: 16px var(--sp-4) 18px; }
+  .sg .cab { margin-bottom: 12px; }
+  .sg .cab h3 { font-size: 1.02rem; }
+  .sg .cab h3 i { width: 30px; height: 30px; border-radius: 8px; display: inline-grid; place-items: center; font-size: .85rem;
+    background: color-mix(in srgb, var(--acento) 12%, transparent); }
+  .sg .sub-cab h4 i { width: 24px; height: 24px; border-radius: 6px; display: inline-grid; place-items: center; font-size: .72rem;
+    background: color-mix(in srgb, var(--acento) 10%, transparent); margin-right: 2px; }
+  .sg .age-pila .caja, .sg .dos.par .caja, .sg .emb-dos > div, .sg .sms-ok .caja { background: var(--surface); border-color: var(--border); }
+  .sg .emb-paso { grid-template-columns: 150px minmax(0, 1fr) 120px; padding: 2px 0; }
+  .sg .emb-barra { height: 30px; border-radius: 8px; }
+  .sg .emb-barra i { border-radius: 8px; background: linear-gradient(90deg, var(--k), color-mix(in srgb, var(--k) 72%, #fff)); }
+  .sg .emb-num b { font-size: 1.15rem; }
+  .sg .emb-caida { margin-left: 162px; }
+  .sg .emb-caida.peor { background: color-mix(in srgb, #b42318 6%, transparent); border-radius: 0 6px 6px 0; }
+  .sg table.calor.llena thead th { background: var(--surface-2); }
+  .sg table.calor.llena td.tot { background: color-mix(in srgb, var(--acento) 10%, var(--surface)); }
+
+  /* ---------- 4. ¿El SMS está funcionando? (jtortiz 15/12/2026) ---------- */
+  .sg .sms-ok { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); align-items: stretch; }
+  .sg .sms-ok .caja { border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px var(--sp-4) 14px; min-width: 0; display: flex; flex-direction: column; }
+  .sg .sms-ok .caja.ancha { grid-column: 1 / -1; }
+  @media (max-width: 1100px) { .sg .sms-ok { grid-template-columns: minmax(0, 1fr); } }
+  .sg .nota-s { font-size: .76rem; color: var(--text-2); margin-top: 8px; line-height: 1.45; }
+  .sg .nota-s b { color: var(--text); }
+  .sg .r-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+  @media (max-width: 768px) { .sg .r-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .sg .r-k { border: 1px solid var(--border); border-radius: var(--r-md); padding: 8px 12px; box-shadow: inset 0 3px 0 var(--k); display: grid; gap: 2px; }
+  .sg .r-k span { font-size: .72rem; color: var(--text-2); font-weight: 600; }
+  .sg .r-k b { font-size: 1.3rem; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .sg .r-k small { font-size: .72rem; color: var(--text-3); }
+  .sg .r-clic { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: .78rem; color: var(--text-2);
+    background: color-mix(in srgb, var(--k-sms) 7%, var(--surface)); border: 1px solid color-mix(in srgb, var(--k-sms) 22%, transparent);
+    border-radius: var(--r-md); padding: 8px 12px; margin-bottom: 10px; }
+  .sg .r-clic .x { font-weight: 800; color: var(--k-sms); font-size: .9rem; }
+  .sg .tbl-r { overflow-x: auto; }
+  .sg .tbl-r table { width: 100%; border-collapse: collapse; font-size: .8rem; font-variant-numeric: tabular-nums; }
+  .sg .tbl-r th { font-size: .68rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); font-weight: 600; text-align: right;
+    padding: 6px 8px; border-bottom: 2px solid var(--border); white-space: nowrap; background: var(--surface-2); }
+  .sg .tbl-r td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: right; vertical-align: top; white-space: nowrap; }
+  .sg .tbl-r th:first-child, .sg .tbl-r td:first-child { text-align: left; white-space: normal; min-width: 260px; }
+  .sg .tbl-r td .s { display: block; font-size: .7rem; color: var(--text-3); }
+  .sg .tbl-r td .msj { display: block; font-size: .72rem; color: var(--text-3); max-width: 460px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sg .tbl-r tr.nada td:first-child b::after { content: 'no trajo nada'; font-size: .62rem; font-weight: 700; color: #b42318; background: color-mix(in srgb, #b42318 10%, transparent);
+    border-radius: 999px; padding: 1px 7px; margin-left: 6px; vertical-align: 1px; }
+  .sg .chip-p { font-size: .62rem; font-weight: 700; border-radius: 999px; padding: 1px 7px; margin-left: 6px; color: var(--text-2); border: 1px solid var(--border-strong); vertical-align: 1px; }
+  .sg .rk { display: grid; gap: 8px; }
+  .sg .rk-f { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 2px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .sg .rk-f:last-child { border-bottom: 0; }
+  .sg .rk-n { font-size: .8rem; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sg .rk-n small { font-weight: 500; color: var(--text-3); margin-left: 6px; }
+  .sg .rk-v { text-align: right; font-weight: 800; font-size: .85rem; font-variant-numeric: tabular-nums; color: var(--text); grid-row: span 2; }
+  .sg .rk-b { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--border) 40%, transparent); overflow: hidden; }
+  .sg .rk-b i { display: block; height: 100%; border-radius: 4px; background: #1baf7a; }
+  .sg .rk-f.bajo .rk-b i { background: #b42318; }
+  .sg .rk-f.bajo .rk-v { color: #b42318; }
+  .sg .rk-m { grid-column: 1 / -1; font-size: .72rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sg .dos-c { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
+  @media (max-width: 1100px) { .sg .dos-c { grid-template-columns: minmax(0, 1fr); } }
+  .sg .dos-c .lienzo { height: 240px; }
+
   @media (max-width: 768px) {
     .sg .campo select, .sg .campo input { font-size: 16px; }
     .sg .cab .der { margin-left: 0; }
@@ -290,26 +359,28 @@
 <div class="sg">
   <div class="panel">
     <div class="toolbar">
-      <div class="grupo-f" title="Estos filtros se buscan en EstaQ (los mismos de En vivo)">
-        <div class="campo"><label>Día</label><div class="presets" id="presets">
+      <div class="fila-f" title="Estos filtros se buscan en EstaQ (los mismos de En vivo)">
+        <span class="eti-f"><i class="fas fa-calendar-day"></i> Periodo</span>
+        <div class="campo dia"><label>Día</label><div class="presets" id="presets">
           <button type="button" data-p="hoy" title="Las campañas que EstaQ muestra hoy">Hoy</button>
           <button type="button" data-p="ayer" title="Las campañas de ayer">Ayer</button></div></div>
-        <div class="campo"><label for="desde">Desde</label><input type="date" id="desde" autocomplete="off"></div>
-        <div class="campo"><label for="hasta">Hasta</label><input type="date" id="hasta" autocomplete="off"></div>
-        <div class="campo"><label for="estado">Estado</label>
+        <div class="campo fecha"><label for="desde">Desde</label><input type="date" id="desde" autocomplete="off"></div>
+        <div class="campo fecha"><label for="hasta">Hasta</label><input type="date" id="hasta" autocomplete="off"></div>
+        <button type="button" class="btn-buscar" id="btnBuscar" title="Vuelve a leer las campañas en EstaQ"><i class="fas fa-rotate"></i> Actualizar</button>
+        <span class="mostrando" id="mostrando" aria-live="polite"></span>
+      </div>
+      <div class="fila-f">
+        <span class="eti-f"><i class="fas fa-list-check"></i> Campañas</span>
+        <div class="campo buscar"><label for="texto">Buscar</label><input type="search" id="texto" placeholder="Nombre, ID o quién la creó"></div>
+        <div class="campo"><label for="fOp">Operación</label><select id="fOp"><option value="">Todas</option></select></div>
+        <div class="campo"><label for="fTipo">Tipo</label><select id="fTipo"><option value="">Todos</option></select></div>
+        <div class="campo"><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
+        <div class="campo"><label for="estado">Estado en EstaQ</label>
           <select id="estado" autocomplete="off"><option value="">Todos</option>
             {% for valor, texto in estados.items() %}<option value="{{ valor }}">{{ texto }}</option>{% endfor %}
           </select></div>
-        <button type="button" class="btn-buscar" id="btnBuscar"><i class="fas fa-rotate"></i> Buscar en EstaQ</button>
-        <span class="mostrando" id="mostrando" aria-live="polite"></span>
+        <div class="resumen-f" id="resumenF"></div>
       </div>
-      <div class="grupo-f">
-        <div class="campo buscar"><label for="texto">Campaña</label><input type="search" id="texto" placeholder="Nombre, ID o quién la creó"></div>
-        <div class="campo"><label for="fOp">Operación</label><select id="fOp"><option value="">Todas</option></select></div>
-        <div class="campo"><label for="fTipo">Tipo de campaña</label><select id="fTipo"><option value="">Todos</option></select></div>
-        <div class="campo"><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
-      </div>
-      <div class="resumen-f" id="resumenF"></div>
     </div>
   </div>
   <div class="aviso" id="aviso"></div>
@@ -344,7 +415,7 @@
       <div class="caja">
         <div class="sub-cab fila-ctl">
           <div class="tit"><h4 id="tSms"><i class="fas fa-comment-sms"></i> Clics de SMS por hora</h4>
-            <span class="sub">SMS enviados en cada hora y sus clics (Omnic SMS; hoy, los enviados desde Omnic)</span></div>
+            <span class="sub">SMS enviados en cada hora y sus clics (Colab, con clics; los días sin Colab, la API de Infobip: los mismos del Inicio, sin clics)</span></div>
           <div class="der">
             <div class="campo"><label for="sPlat">Plataforma</label><select id="sPlat"><option value="">Todas</option></select></div>
             <div class="campo"><label for="sEst">Estado del SMS</label><select id="sEst"><option value="">Todos</option></select></div>
@@ -372,12 +443,51 @@
     </div>
   </section>
 
+  <!-- 4. ¿El SMS está funcionando? (jtortiz 15/12/2026): qué consiguió cada campaña, ranking de textos,
+       mejor hora y cansancio. Datos: /api/ivr/seguimiento/sms_resultado y /sms_analisis. -->
+  <section class="tarjeta" aria-labelledby="tSmsOk">
+    <div class="cab">
+      <div><h3 id="tSmsOk"><i class="fas fa-bullseye"></i> ¿El SMS está funcionando?</h3>
+        <div class="sub">Qué consiguió cada campaña, qué textos y horas tienen más clic, y cuántos SMS recibe cada cliente a la semana.</div></div>
+      <div class="der"><button type="button" class="btn-sec" id="okRefrescar" title="Vuelve a leer (≈3 GB en BigQuery)"><i class="fas fa-rotate"></i> Actualizar SMS</button></div>
+    </div>
+    <div class="sms-ok">
+      <div class="caja ancha">
+        <div class="sub-cab fila-ctl"><div class="tit"><h4><i class="fas fa-flag-checkered"></i> Qué consiguió cada campaña</h4>
+            <span class="sub" id="rSub">contacto, acuerdo y pago de sus clientes después del SMS</span></div>
+          <div class="der"><div class="campo"><label>Ordenar por</label><div class="seg" id="rOrden" role="group" aria-label="Ordenar por">
+            <button type="button" data-v="acuerdos" class="on">Acuerdos</button><button type="button" data-v="pagos">Pagos</button>
+            <button type="button" data-v="pct_contacto">% contacto</button><button type="button" data-v="clientes">Clientes</button></div></div></div></div>
+        <div id="rCuerpo"><div class="vacio corto">Cargando…</div></div>
+      </div>
+      <div class="caja">
+        <div class="sub-cab fila-ctl"><div class="tit"><h4><i class="fas fa-ranking-star"></i> Ranking de campañas y textos</h4>
+            <span class="sub" id="rkSub">% de clic por campaña, con su mensaje</span></div>
+          <div class="der"><div class="seg" id="rkVista" role="group" aria-label="Qué ver">
+            <button type="button" data-v="mejores" class="on">Más clic</button><button type="button" data-v="peores">Menos clic</button></div></div></div>
+        <div id="rkCuerpo"><div class="vacio corto">Cargando…</div></div>
+      </div>
+      <div class="caja">
+        <div class="sub-cab fila-ctl"><div class="tit"><h4><i class="fas fa-clock"></i> La mejor hora para enviar</h4>
+            <span class="sub" id="hSub">% de clic según la hora</span></div></div>
+        <div class="lienzo" id="hCaja"><canvas id="hGraf" aria-label="Porcentaje de clic por hora"></canvas></div>
+        <div class="nota-s" id="hNota"></div>
+      </div>
+      <div class="caja ancha">
+        <div class="sub-cab fila-ctl"><div class="tit"><h4><i class="fas fa-battery-quarter"></i> Cansancio: cuántos SMS recibe cada cliente a la semana</h4>
+            <span class="sub" id="cSub">teléfonos según los SMS que recibieron en 7 días</span></div></div>
+        <div class="dos-c"><div class="lienzo" id="cCaja"><canvas id="cGraf" aria-label="Teléfonos según SMS recibidos en la semana"></canvas></div><div id="cTabla"></div></div>
+        <div class="nota-s" id="cNota"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- Tendencia por día (jtortiz 09/12/2026): con un rango de fechas, cada día y su cambio frente al anterior.
        Una métrica a la vez en la gráfica (no se mezclan cantidades, % y plata); la tabla trae todas. -->
-  <section class="tarjeta" aria-labelledby="tTen">
+  <section class="tarjeta" aria-labelledby="tTen" id="secTen" hidden>
     <div class="cab">
       <div><h3 id="tTen"><i class="fas fa-chart-line"></i> Tendencia por día</h3>
-        <div class="sub">Con un rango en Desde – Hasta: cada día y su cambio frente al día anterior (▲▼).</div></div>
+        <div class="sub">Cada día del rango y su cambio frente al día anterior (▲▼).</div></div>
       <div class="der"><div class="campo"><label for="tMetrica">Mostrar</label>
         <select id="tMetrica">
           <option value="contactos">Contactos</option><option value="pct_contacto">% contacto</option>
@@ -399,15 +509,9 @@
         <button type="button" class="btn-buscar" id="aRefrescar" title="Vuelve a leer los agentes (≈2,5 GB en BigQuery)"><i class="fas fa-rotate"></i> Actualizar agentes</button>
       </div>
     </div>
-    <!-- Ranking arriba y agente × hora debajo, cada uno en su contenedor a todo lo ancho; el mapa llena su
-         contenedor y sus columnas se angostan a medida que entran horas (jtortiz 04/12/2026) -->
+    <!-- Agente × hora a todo lo ancho; el mapa llena su contenedor y sus columnas se angostan a medida que
+         entran horas (jtortiz 04/12/2026). Ranking, Sin tipificar y Reimpacto se quitaron (jtortiz 16/12/2026). -->
     <div class="age-pila">
-      <div class="caja rank">
-        <div class="sub-cab fila-ctl"><div class="tit"><h4><i class="fas fa-ranking-star"></i> Ranking por contactos</h4><span class="sub">cada barra, partida en hasta dónde llegó</span></div>
-          <div class="der"><div class="leyenda-a" id="aLeyenda"></div></div></div>
-        <div class="lienzo" id="aCaja"><canvas id="aGraf" aria-label="Contacto, acuerdo y cierre por agente"></canvas></div>
-        <div id="aMas"></div>
-      </div>
       <div class="caja mapa">
         <div class="sub-cab fila-ctl"><div class="tit"><h4><i class="fas fa-table-cells"></i> Agente × hora <span class="estado-dia" id="aDia" hidden></span></h4>
             <span class="sub" id="aCalorSub">más oscuro = más · pase el mouse por una celda</span></div>
@@ -418,23 +522,7 @@
         <div id="aCalor"></div>
         <div id="aCeros"></div>
       </div>
-      <!-- Sin tipificar por agente (jtortiz 09/12/2026) -->
-      <div class="caja">
-        <div class="sub-cab fila-ctl"><div class="tit"><h4><i class="fas fa-clipboard-question"></i> Sin tipificar por agente</h4>
-            <span class="sub" id="stSub">llamadas a asesor en las que el agente no guardó gestión</span></div>
-          <div class="der"><div class="campo"><label>Mostrar</label><div class="seg" id="stVista" role="group" aria-label="Qué mostrar">
-            <button type="button" data-v="n" class="on">Cantidad</button><button type="button" data-v="pct">% de sus llamadas</button></div></div></div></div>
-        <div class="lienzo" id="stCaja"></div>
-        <div id="stMas"></div>
-      </div>
     </div>
-  </section>
-
-  <!-- Reimpacto (jtortiz 09/12/2026): la base armada con los filtros de siempre, directo a Marcador › Enviar -->
-  <section class="tarjeta" aria-labelledby="tRei">
-    <div class="cab"><div><h3 id="tRei"><i class="fas fa-bolt"></i> Reimpacto: crear la campaña sin armar la consulta</h3>
-      <div class="sub">Cuenta los clientes con los filtros de siempre y los lleva a Marcador › Enviar como Predictivo: solo falta elegir la skill, revisar el horario y cargar.</div></div></div>
-    <div class="rei" id="rei"></div>
   </section>
 
   <!-- Reglas de las tres partes, juntas y cerradas -->
@@ -442,22 +530,12 @@
     <summary><i class="fas fa-circle-info"></i> ¿Cómo se calcula?</summary>
     <h4><i class="fas fa-comment-sms"></i> SMS</h4><div class="regla" id="sRegla"></div>
     <h4><i class="fas fa-voicemail"></i> IVR</h4><div class="regla" id="iRegla"></div>
+    <h4><i class="fas fa-bullseye"></i> ¿El SMS está funcionando?</h4><div class="regla" id="okRegla"></div>
     <h4><i class="fas fa-headset"></i> Agentes</h4><div class="regla" id="aRegla"></div>
     <h4><i class="fas fa-filter"></i> Embudo y tendencia</h4><div class="regla">Embudo de agentes: los mismos totales del resumen
       (llamadas a asesor → contacto → acuerdo → cierre), cada paso sobre el anterior; «mayor pérdida» = el paso con el menor % (sin contar el cierre, que puede subir: el pago de un acuerdo cuenta hasta 30 días después).
       El IVR va aparte (marcados → Efectiva Audio 1) porque son otras campañas. Tendencia: los mismos totales separados por el
       día de la llamada; ▲▼ = cambio frente al día anterior del rango (en Sin tipificar, bajar es bueno).</div>
-    <h4><i class="fas fa-clipboard-question"></i> Sin tipificar por agente</h4><div class="regla">Llamadas que pasaron a asesor y en
-      las que el agente no guardó gestión (la misma regla de Agentes). El % es sobre las llamadas de cada agente y solo muestra a
-      los que tienen 10 llamadas o más. «(sin agente)» = llamadas sin agente ni usuario de EstaQ: se cuentan aparte.</div>
-    <h4><i class="fas fa-bolt"></i> Reimpacto</h4><div class="regla">Acuerdo sin pago: contactos de Agentes con acuerdo y sin pago
-      (tel1 = el número marcado en esa llamada; no quita a los contactados hoy). Efectiva sin asesor: oyeron el audio completo en
-      los IVR de la lista y no pasaron a asesor en ninguna campaña desde el inicio del periodo hasta hoy. Clic sin contacto:
-      clic en un SMS del periodo (Omnic SMS, la búsqueda «Campaña» lo afina) y sin gestión «Cliente contactado» desde el inicio
-      del periodo. Filtros de siempre sobre el intradía: fuera MANTENIMIENTO_DIGITAL y MANTENIMIENTO-QNT, paz y salvo / PYS,
-      mora -99, saldo 0, pago este mes y etapas judiciales cerradas (concursal, desistimiento…); efectiva y clic, además, sin
-      acuerdo este mes y sin contacto hoy. Enviar vuelve a pasar sus filtros (cartera, tutelas, lista negra, ya cargados hoy, skill).
-      ~1,2 GB cada conteo: solo con el botón.</div>
   </details>
 </div>
 <div id="smsToastArea" class="sms-toast-area"></div>
@@ -483,12 +561,11 @@
   let vistaSms = 'clics', vistaSmsElegida = false, vistaIvr = 'efectiva', metricaAge = 'contactos';
   // Ventana «Mensajes enviados»: lo último pintado en la gráfica de SMS (por hora y campaña) y su filtro.
   let smsPorHora = new Map(), smsHoras = [], mMsjs = null, horaModal = null, buscaModal = '';
-  let gSms = null, gAge = null, gIvr = null, pedido = 0, esperaFiltros = null;
+  let gSms = null, gIvr = null, pedido = 0, esperaFiltros = null;
   // Resumen de arriba: totales de SMS con los filtros de su tarjeta; agentes en lectura = «…».
   let smsTot = null, ivrCargando = false, ageCargando = false;
-  // Agentes: el ranking muestra los TOP_AGENTES primeros; el mapa esconde a los que están en 0.
-  const TOP_AGENTES = 10;
-  let verTodosAge = false, verCerosAge = false;
+  // Agentes: el mapa esconde a los que están en 0 (con «Ver»).
+  let verCerosAge = false;
   // Usuario de EstaQ (Nombre.Apellido, sin espacios): EstaQ no trajo su nombre de agente.
   const esUsuario = n => /^[^\s.]+\.[^\s]+$/.test(n || '');
 
@@ -520,10 +597,12 @@
     if (!j.success) throw new Error(j.message || 'No se pudo leer.');
     return j;
   }
+  // Desde = Hasta = hoy no se manda: es «hoy en vivo» (el listado de EstaQ de siempre, no el de un día pasado).
   const fechas = () => {
-    const p = new URLSearchParams();
-    if (el('desde').value) p.set('desde', el('desde').value);
-    if (el('hasta').value) p.set('hasta', el('hasta').value);
+    const p = new URLSearchParams(), d = el('desde').value, h = el('hasta').value, hoy = iso(new Date());
+    if (d === hoy && (!h || h === hoy)) return p;
+    if (d) p.set('desde', d);
+    if (h) p.set('hasta', h);
     return p;
   };
 
@@ -564,11 +643,9 @@
   function esperarListado(texto) {
     IVR = null; AGE = null; ivrCargando = true; ageCargando = true;
     if (gIvr) { gIvr.destroy(); gIvr = null; }
-    if (gAge) { gAge.destroy(); gAge = null; }
     const espera = `<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> ${texto}</div>`;
     el('iCuerpo').innerHTML = espera;
-    el('aCaja').style.height = 'auto'; el('aCaja').innerHTML = espera;
-    el('aCalor').innerHTML = ''; el('aMas').innerHTML = ''; el('aCeros').innerHTML = '';
+    el('aCalor').innerHTML = espera; el('aCeros').innerHTML = ''; el('aDia').hidden = true;
     el('resumenF').textContent = '';
     pintarKpis();
   }
@@ -582,6 +659,7 @@
     if (!automatico) esperarListado(`Esperando las campañas de ${dia} en EstaQ…`);
     const p = fechas(); if (el('estado').value) p.set('estado', el('estado').value);
     cargarSms(automatico);
+    if (!automatico) { cargarSmsAnalisis(false); cargarSmsResultado(false); }   // ~3 GB: no con el temporizador
     try {
       const j = await leerJson(await fetch('/api/ivr/seguimiento/campanas?' + p));
       if (yo !== pedido) return;
@@ -597,7 +675,7 @@
       if (!automatico) {
         ivrCargando = false; ageCargando = false; pintarKpis();
         const msg = '<div class="vacio corto">Sin el listado de campañas de EstaQ no se puede leer esta parte. Vuelva a buscar.</div>';
-        el('iCuerpo').innerHTML = msg; el('aCaja').innerHTML = msg;
+        el('iCuerpo').innerHTML = msg; el('aCalor').innerHTML = msg;
       }
     }
   }
@@ -627,7 +705,7 @@
         `${pctTxt(t && pct(t.acuerdos, t.contactos))} de los contactos · cuota 1`, sinAge)
       + tarjeta('cierre', 'Cierres (pagó)', `${nf(t && t.cierres)} <small>${money(t && t.recaudo)}</small>`,
         `${pctTxt(t && pct(t.cierres, t.acuerdos))} de los acuerdos · recaudo`, sinAge);
-    pintarAgregados();   // embudo, tendencia, sin tipificar y reimpacto (jtortiz 09/12/2026)
+    pintarAgregados();   // embudo y tendencia (jtortiz 09/12/2026)
   }
 
   /* ---------- 1. SMS ---------- */
@@ -732,9 +810,9 @@
     const tot = [...porHora.values()].reduce((a, x) => ({ enviados: a.enviados + x.enviados, con_clic: a.con_clic + x.con_clic, clics: a.clics + x.clics }), { enviados: 0, con_clic: 0, clics: 0 });
     smsTot = tot; pintarKpis();
     const ultimo = SMS.ultimo_dia ? ` Último día con SMS en la tabla: <b>${fechaCorta(SMS.ultimo_dia)}</b>.` : '';
-    // Días que salen del registro de envíos de Omnic (aún no están en Omnic SMS): sin clics todavía.
+    // Días sin Colab: COCOM sale de la API de Infobip (y Raptor, si aún no llega, del registro de Omnic): sin clics.
     const enVivo = (SMS.dias_en_vivo || []).length
-      ? ` <b>${SMS.dias_en_vivo.map(fechaCorta).join(', ')}</b>: SMS enviados desde Omnic, clics pendientes hasta que el día llegue a Omnic SMS.` : '';
+      ? ` <b>${SMS.dias_en_vivo.map(fechaCorta).join(', ')}</b>: sin Colab, COCOM sale de la API de Infobip (todo lo de la cuenta QNT, un SMS por ID de mensaje), sin clics.` : '';
     el('sRegla').innerHTML = esc(SMS.regla) + ultimo + enVivo + (SMS.leido ? ` Leído a las ${esc(SMS.leido)}.` : '');
     // Si en lo filtrado no hay ni un clic (p. ej. hoy, que solo trae enviados) y la persona no ha
     // escogido vista, se muestran los enviados para que la gráfica no salga en ceros.
@@ -758,12 +836,14 @@
     if (gSms) gSms.destroy();
     gSms = new Chart(el('sGraf'), {
       type: 'bar',
-      data: { labels: horas.map(hora), datasets: [{ label: nombre, data: datos, backgroundColor: C.s1, borderRadius: 4, maxBarThickness: 36 }] },
-      options: { maintainAspectRatio: false,
+      // Estilo (jtortiz 15/12/2026): color de SMS, la hora en curso más oscura y el número sobre cada barra.
+      data: { labels: horas.map(hora), datasets: [{ label: nombre, data: datos, borderRadius: 6, maxBarThickness: 38,
+              backgroundColor: horas.map(h => D.es_hoy !== false && h === new Date().getHours() ? K.sms : claro(K.sms, .7)) }] },
+      options: { maintainAspectRatio: false, layout: { padding: { top: 18 } },
         // Clic en una barra: abre «Mensajes enviados» en esa hora.
         onClick: (ev, els) => { if (els.length) abrirMensajes(horas[els[0].index]); },
         onHover: (ev, els) => { ev.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
-        plugins: { legend: { display: false }, tooltip: { bodyFont: { size: 11 }, footerFont: { size: 11, weight: 'normal' }, footerColor: '#e4e7ec', callbacks: {
+        plugins: { legend: { display: false }, etq: { fmt: v => tasa ? nf(v, 2) : nf(v), ocultarCero: true }, tooltip: { bodyFont: { size: 11 }, footerFont: { size: 11, weight: 'normal' }, footerColor: '#e4e7ec', callbacks: {
           title: it => `De ${it[0].label} a ${hora(horas[it[0].dataIndex] + 1)}`,
           label: it => { const x = porHora.get(horas[it.dataIndex]); return [`Clics: ${nf(x.clics)}`, `SMS con clic: ${nf(x.con_clic)}`, `Enviados: ${nf(x.enviados)}`, `% de clic: ${pctTxt(pct(x.con_clic, x.enviados))}`]; },
           // Los mensajes de esa hora: las 3 campañas con más SMS, cada una con su texto.
@@ -777,8 +857,8 @@
             lineas.push('', camps.length > 3 ? `… y ${camps.length - 3} campaña(s) más · clic para verlas todas` : 'Clic para ver los mensajes completos');
             return lineas;
           } } } },
-        scales: { x: { grid: { display: false }, title: { display: true, text: 'Hora del envío' } },
-                  y: { beginAtZero: true, grid: { color: C.rejilla }, title: { display: true, text: tasa ? '% de SMS con clic' : env ? 'SMS enviados' : 'Clics' },
+        scales: { x: { grid: { display: false } },
+                  y: { beginAtZero: true, grid: { color: C.rejilla }, border: { display: false }, title: { display: true, text: tasa ? '% de SMS con clic' : env ? 'SMS enviados' : 'Clics' },
                        ticks: { callback: v => tasa ? nf(v, 1) + ' %' : nf(v) } } } }
     });
   }
@@ -807,12 +887,24 @@
     if (lista.length > IVR_MAX_CAMP) lineas.push(`… y ${nf(lista.length - IVR_MAX_CAMP)} campañas más`);
     return ['', lista.length === 1 ? 'Campaña:' : `Por campaña (${nf(lista.length)}):`, ...lineas];
   }
+  // IVR vacío (jtortiz 15/12/2026: «está mal, hoy sí hay IVR»): con Operación Mantenimiento la lista solo
+  // tenía Predictivos (MAN …) y el IVR de hoy era de RBK, Jurídico y Satélites. Decir que es el filtro.
+  const TIPOS_IVR = ['Audio', 'Cola', 'ColaOpcion'];
+  function ivrVacioTxt() {
+    const lista = filtradas(), conIvr = lista.filter(c => TIPOS_IVR.includes(c.tipo)).length;
+    if (conIvr) return `Las ${nf(conIvr)} campañas IVR de la lista todavía no tienen llamadas en BigQuery en ese periodo (llegan con ~30 min de retraso).`;
+    const otras = (D.campanas || []).filter(c => TIPOS_IVR.includes(c.tipo));
+    if (!otras.length) return 'No hay campañas IVR en el listado de EstaQ de ese periodo.';
+    const ops = [...new Set(otras.map(c => c.operacion ? nombreOp(c.operacion) : 'sin operación'))].join(', ');
+    return `Ninguna de las ${nf(lista.length)} campañas de la lista es IVR: los filtros de arriba (Operación, Tipo, Creada por o la búsqueda) las dejan por fuera. `
+      + `En el listado hay ${nf(otras.length)} campañas IVR (${esc(ops)}): ponga Operación en «Todas» para verlas.`;
+  }
   function pintarIvr() {
     if (!IVR) return;
     const tasa = vistaIvr === 'tasa';
     pintarKpis();
     el('iRegla').innerHTML = esc(IVR.regla) + (IVR.leido ? ` Leído a las ${esc(IVR.leido)}.` : '');
-    if (!IVR.celdas.length) { if (gIvr) { gIvr.destroy(); gIvr = null; } el('iCuerpo').innerHTML = '<div class="vacio corto"><i class="fas fa-circle-info"></i> Estas campañas no tienen llamadas de IVR en BigQuery en ese periodo (llegan con ~30 min de retraso).</div>'; return; }
+    if (!IVR.celdas.length) { if (gIvr) { gIvr.destroy(); gIvr = null; } el('iCuerpo').innerHTML = `<div class="vacio corto"><i class="fas fa-circle-info"></i> ${ivrVacioTxt()}</div>`; return; }
     const val = c => c ? (tasa ? pct(c.efectiva, c.marcados) : c.efectiva) : null;
     const mapa = new Map(IVR.celdas.map(c => [c.fecha + '|' + c.hora, c]));
     if (IVR.fechas.length === 1) {
@@ -822,12 +914,13 @@
       if (gIvr) gIvr.destroy();
       gIvr = new Chart(el('iGraf'), {
         type: 'bar',
-        data: { labels: IVR.horas.map(hora), datasets: [{ label: 'Efectiva Audio 1', data: IVR.horas.map(h => val(mapa.get(f + '|' + h))), backgroundColor: C.s1, borderRadius: 4, maxBarThickness: 36 }] },
-        options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: {
+        data: { labels: IVR.horas.map(hora), datasets: [{ label: 'Efectiva Audio 1', data: IVR.horas.map(h => val(mapa.get(f + '|' + h))), borderRadius: 6, maxBarThickness: 38,
+                backgroundColor: IVR.horas.map(h => D.es_hoy !== false && h === new Date().getHours() ? K.ivr : claro(K.ivr, .7)) }] },
+        options: { maintainAspectRatio: false, layout: { padding: { top: 18 } }, plugins: { legend: { display: false }, etq: { fmt: v => tasa ? nf(v, 1) : nf(v), ocultarCero: true }, tooltip: { callbacks: {
             title: it => `${fechaCorta(f)} · ${it[0].label}`,
             label: it => { const c = mapa.get(f + '|' + IVR.horas[it.dataIndex]); return [`Efectiva Audio 1: ${nf(c.efectiva)}`, `Marcados IVR: ${nf(c.marcados)}`, `% efectiva: ${pctTxt(pct(c.efectiva, c.marcados))}`, ...lineasCampIvr(c)]; } } } },
-          scales: { x: { grid: { display: false }, title: { display: true, text: 'Hora' } },
-                    y: { beginAtZero: true, grid: { color: C.rejilla }, title: { display: true, text: tasa ? '% de los marcados' : 'Efectiva Audio 1' },
+          scales: { x: { grid: { display: false } },
+                    y: { beginAtZero: true, grid: { color: C.rejilla }, border: { display: false }, title: { display: true, text: tasa ? '% de los marcados' : 'Efectiva Audio 1' },
                          ticks: { callback: v => tasa ? nf(v, 1) + ' %' : nf(v) } } } }
       });
       return;
@@ -847,55 +940,26 @@
   }
 
   /* ---------- 3. Agentes ---------- */
-  const TRAMOS = [
-    { k: 'solo', nombre: 'Contacto (sin acuerdo)', color: C.s1 },
-    { k: 'acuerdo', nombre: 'Acuerdo (sin pago aún)', color: C.s2 },
-    { k: 'cierre', nombre: 'Cierre (pagó)', color: C.s3 },
-  ];
-  const tramos = a => ({ solo: Math.max(a.contactos - a.acuerdos, 0), acuerdo: Math.max(a.acuerdos - a.cierres, 0), cierre: a.cierres });
   async function cargarAgentes(lista, refrescar) {
-    if (!lista.length) { AGE = null; ageCargando = false; pintarKpis(); el('aCaja').style.height = 'auto'; el('aCaja').innerHTML = '<div class="vacio corto">No hay campañas con estos filtros.</div>'; el('aCalor').innerHTML = ''; el('aMas').innerHTML = ''; el('aCeros').innerHTML = ''; return; }
+    if (!lista.length) { AGE = null; ageCargando = false; pintarKpis(); el('aCalor').innerHTML = '<div class="vacio corto">No hay campañas con estos filtros.</div>'; el('aCeros').innerHTML = ''; el('aDia').hidden = true; return; }
     const p = fechas(); p.set('campanas', lista.join(','));
     pAge = new URLSearchParams(p);   // los del Excel: mismas fechas y campañas, sin refrescar
     if (refrescar) p.set('refrescar', '1');
     ageCargando = true; pintarKpis();
-    if (gAge) { gAge.destroy(); gAge = null; }
-    el('aCaja').style.height = 'auto';
-    el('aCaja').innerHTML = '<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> Leyendo los agentes (tipificación, acuerdos y pagos)…</div>';
-    el('aCalor').innerHTML = ''; el('aMas').innerHTML = ''; el('aCeros').innerHTML = '';
+    el('aCalor').innerHTML = '<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> Leyendo los agentes (tipificación, acuerdos y pagos)…</div>';
+    el('aCeros').innerHTML = ''; el('aDia').hidden = true;
     try { AGE = await leerJson(await fetch('/api/ivr/seguimiento/agentes?' + p)); ageCargando = false; pintarAgentes(); }
-    catch (e) { ageCargando = false; pintarKpis(); el('aCaja').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; }
+    catch (e) { ageCargando = false; pintarKpis(); el('aCalor').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; }
   }
   function pintarAgentes() {
     if (!AGE) return;
     pintarKpis();
-    el('aLeyenda').innerHTML = TRAMOS.map(x => `<span><i style="background:${x.color}"></i>${x.nombre}</span>`).join('');
     el('aRegla').innerHTML = esc(AGE.regla) + (AGE.leido ? ` Leído a las ${esc(AGE.leido)}.` : '');
-    const todos = AGE.agentes.filter(a => a.contactos > 0);
-    if (gAge) { gAge.destroy(); gAge = null; }
-    if (!todos.length) {
-      el('aCaja').style.height = 'auto'; el('aMas').innerHTML = '';
-      el('aCaja').innerHTML = `<div class="vacio corto">${AGE.agentes.length ? 'Ningún agente tuvo contactos en estas campañas.' : 'Estas campañas no tienen llamadas a asesor en ese periodo.'}</div>`;
-      pintarCalor(); return;
+    if (!AGE.celdas.length) {
+      el('aDia').hidden = true; el('aCeros').innerHTML = '';
+      el('aCalor').innerHTML = '<div class="vacio corto">Estas campañas no tienen llamadas a asesor en ese periodo.</div>';
+      return;
     }
-    // Ranking: los TOP_AGENTES con más contactos (ya vienen ordenados); «Ver todos» los muestra todos.
-    const ag = verTodosAge ? todos : todos.slice(0, TOP_AGENTES);
-    el('aMas').innerHTML = todos.length > TOP_AGENTES
-      ? `<button type="button" class="lnk" id="aVerTodos">${verTodosAge ? `Ver solo los ${TOP_AGENTES} primeros` : `Ver los ${nf(todos.length)} agentes con contactos`}</button>` : '';
-    if (el('aVerTodos')) el('aVerTodos').addEventListener('click', () => { verTodosAge = !verTodosAge; pintarAgentes(); });
-    el('aCaja').innerHTML = '<canvas id="aGraf" aria-label="Contacto, acuerdo y cierre por agente"></canvas>';
-    el('aCaja').style.height = Math.max(220, ag.length * 26 + 70) + 'px';
-    gAge = new Chart(el('aGraf'), {
-      type: 'bar',
-      data: { labels: ag.map(a => a.agente), datasets: TRAMOS.map(x => ({ label: x.nombre, data: ag.map(a => tramos(a)[x.k]), backgroundColor: x.color,
-              borderColor: getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || '#fff', borderWidth: { right: 2 }, borderSkipped: false, maxBarThickness: 18 })) },
-      options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { mode: 'index', callbacks: {
-          label: () => null,
-          afterBody: it => { const a = ag[it[0].dataIndex]; return [`Llamadas a asesor: ${nf(a.llamadas)}`, `Contactos: ${nf(a.contactos)} (${pctTxt(pct(a.contactos, a.llamadas))})`,
-            `Acuerdos: ${nf(a.acuerdos)} · ${money(a.valor_acuerdos)}`, `Cierres: ${nf(a.cierres)} · ${money(a.recaudo)}`, `% cierre sobre contactos: ${pctTxt(pct(a.cierres, a.contactos))}`]; } } } },
-        scales: { x: { stacked: true, beginAtZero: true, grid: { color: C.rejilla }, title: { display: true, text: 'Contactos' }, ticks: { precision: 0 } },
-                  y: { stacked: true, grid: { display: false }, ticks: { autoSkip: false, font: { size: 11 } } } } }
-    });
     pintarCalor();
   }
   // Agente × hora: solo los agentes con algo en la métrica elegida (los que están en 0, con «Ver»),
@@ -1010,7 +1074,7 @@
      pintarKpis las repinta cada vez que cambia algo. */
   const SIN_AGENTE = '(sin agente)';
   const COLOR = { contacto: '#007FBC', acuerdo: '#eb6834', cierre: '#1baf7a', asesor: '#667085', ivr: '#6941c6', alerta: '#b42318' };
-  function pintarAgregados() { pintarEmbudo(); pintarTendencia(); pintarSinTip(); pintarReimpacto(); }
+  function pintarAgregados() { pintarEmbudo(); pintarTendencia(); }
   const espera = txt => `<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> ${txt}</div>`;
 
   // Embudo: barras a escala del primer paso; entre pasos, cuánto pasa y cuántos se quedan.
@@ -1042,7 +1106,7 @@
           // así que los acuerdos recientes todavía pueden cerrar (validación jtortiz 09/12/2026).
           { k: 'cierre', nombre: 'Cierre (pagó)', n: t.cierres, sinPeor: true,
             extra: money(t.recaudo) + ' recaudo · puede subir: el pago cuenta hasta 30 días después del acuerdo' }])}</div>`
-        + (t.sin_tipificar ? `<div class="emb-nota"><i class="fas fa-circle-info"></i> ${nf(t.sin_tipificar)} llamadas (${pctTxt(pct(t.sin_tipificar, t.llamadas))}) quedaron sin tipificar: si en alguna hubo contacto, no se cuenta. Ver «Sin tipificar por agente».</div>` : '');
+        + (t.sin_tipificar ? `<div class="emb-nota"><i class="fas fa-circle-info"></i> ${nf(t.sin_tipificar)} llamadas (${pctTxt(pct(t.sin_tipificar, t.llamadas))}) quedaron sin tipificar: si en alguna hubo contacto, no se cuenta.</div>` : '');
     el('embIvr').innerHTML = ivrCargando ? espera('Leyendo el IVR…')
       : !iv || !iv.marcados ? '<div class="vacio corto">Sin llamadas de IVR en estas campañas.</div>'
       : `<div class="emb">${pasosEmbudo([{ k: 'ivr', nombre: 'Marcados IVR', n: iv.marcados }, { k: 'ivr', nombre: 'Efectiva Audio 1', n: iv.efectiva }])}</div>`;
@@ -1076,8 +1140,12 @@
     const cuanto = met.tasa ? nf(Math.abs(d), 1) + ' pts' : met.plata ? money(Math.abs(d)) : nf(Math.abs(d));
     return `<span class="delta ${bueno ? 'sube' : 'baja'}" title="frente al día anterior">${d > 0 ? '▲' : '▼'} ${cuanto}</span>`;
   }
+  // Solo con un rango de varios días en Desde – Hasta (jtortiz 15/12/2026): con un día no aporta y se esconde.
+  const esRango = () => { const d = el('desde').value, h = el('hasta').value; return !!(d && h && h > d); };
   function pintarTendencia() {
     if (gTen) { gTen.destroy(); gTen = null; }
+    el('secTen').hidden = !esRango();
+    if (el('secTen').hidden) return;
     const cuerpo = el('tCuerpo'), M = MET_TEN[metricaTen];
     if (ageCargando && ivrCargando) { cuerpo.innerHTML = espera('Leyendo agentes e IVR…'); return; }
     const dias = diasTendencia();
@@ -1110,127 +1178,173 @@
     });
   }
 
-  // Sin tipificar por agente: barras horizontales, los TOP_AGENTES primeros (con «Ver todos»).
-  const MIN_LLAMADAS_PCT = 10;
-  let vistaSt = 'n', verTodosSt = false, gSt = null;
-  function pintarSinTip() {
-    if (gSt) { gSt.destroy(); gSt = null; }
-    const caja = el('stCaja');
-    caja.style.height = 'auto'; el('stMas').innerHTML = '';
-    if (ageCargando) { caja.innerHTML = espera('Leyendo los agentes…'); return; }
-    if (!AGE || !AGE.total.llamadas) { caja.innerHTML = '<div class="vacio corto">Sin llamadas a asesor en estas campañas.</div>'; el('stSub').textContent = 'llamadas a asesor en las que el agente no guardó gestión'; return; }
-    const porPct = vistaSt === 'pct', t = AGE.total;
-    const sinAg = AGE.agentes.find(a => a.agente === SIN_AGENTE);
-    const todos = AGE.agentes.filter(a => a.agente !== SIN_AGENTE && a.sin_tipificar > 0 && (!porPct || a.llamadas >= MIN_LLAMADAS_PCT))
-      .sort(porPct ? (a, b) => pct(b.sin_tipificar, b.llamadas) - pct(a.sin_tipificar, a.llamadas) || b.sin_tipificar - a.sin_tipificar
-                   : (a, b) => b.sin_tipificar - a.sin_tipificar || b.llamadas - a.llamadas);
-    el('stSub').textContent = `${nf(t.sin_tipificar)} de ${nf(t.llamadas)} llamadas a asesor (${pctTxt(pct(t.sin_tipificar, t.llamadas))}) sin tipificar · ${nf(todos.length)} agentes` +
-      (sinAg && sinAg.sin_tipificar ? ` · ${nf(sinAg.sin_tipificar)} de «(sin agente)» van aparte` : '') + (porPct ? ` · solo agentes con ${MIN_LLAMADAS_PCT} llamadas o más` : '');
-    if (!todos.length) { caja.innerHTML = '<div class="vacio corto"><i class="fas fa-circle-check"></i> Ningún agente dejó llamadas sin tipificar.</div>'; return; }
-    const ag = verTodosSt ? todos : todos.slice(0, TOP_AGENTES);
-    el('stMas').innerHTML = todos.length > TOP_AGENTES
-      ? `<button type="button" class="lnk" id="stVerTodos">${verTodosSt ? `Ver solo los ${TOP_AGENTES} primeros` : `Ver los ${nf(todos.length)} agentes con llamadas sin tipificar`}</button>` : '';
-    if (el('stVerTodos')) el('stVerTodos').addEventListener('click', () => { verTodosSt = !verTodosSt; pintarSinTip(); });
-    caja.innerHTML = '<canvas id="stGraf" aria-label="Llamadas sin tipificar por agente"></canvas>';
-    caja.style.height = Math.max(200, ag.length * 26 + 70) + 'px';
-    gSt = new Chart(el('stGraf'), {
-      type: 'bar',
-      data: { labels: ag.map(a => a.agente), datasets: [{ label: porPct ? '% sin tipificar' : 'Sin tipificar',
-              data: ag.map(a => porPct ? pct(a.sin_tipificar, a.llamadas) : a.sin_tipificar), backgroundColor: COLOR.alerta, borderRadius: 4, maxBarThickness: 18 }] },
-      options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: {
-          label: it => { const a = ag[it.dataIndex]; return [`Sin tipificar: ${nf(a.sin_tipificar)} de ${nf(a.llamadas)} llamadas (${pctTxt(pct(a.sin_tipificar, a.llamadas))})`, `Contactos: ${nf(a.contactos)} · Acuerdos: ${nf(a.acuerdos)}`]; } } } },
-        scales: { x: { beginAtZero: true, grid: { color: C.rejilla }, title: { display: true, text: porPct ? '% de sus llamadas' : 'Llamadas sin tipificar' },
-                       ticks: porPct ? { callback: v => nf(v, 0) + ' %' } : { precision: 0 } },
-                  y: { grid: { display: false }, ticks: { autoSkip: false, font: { size: 11 } } } } }
+  /* ---------- Números escritos en las barras (jtortiz 15/12/2026) ----------
+     Plugin propio: con options.plugins.etq.fmt escribe el valor de cada barra (encima, o a la derecha si
+     las barras son horizontales). Sin fmt no hace nada. */
+  const ETQ = { id: 'etq', afterDatasetsDraw(ch, args, o) {
+    if (!o || !o.fmt) return;
+    const ctx = ch.ctx, horiz = ch.options.indexAxis === 'y';
+    ctx.save();
+    ctx.font = `600 11px ${Chart.defaults.font.family}`;
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--text-2').trim() || '#4D5762';
+    ctx.textAlign = horiz ? 'left' : 'center'; ctx.textBaseline = horiz ? 'middle' : 'bottom';
+    ch.getDatasetMeta(0).data.forEach((b, i) => {
+      const v = ch.data.datasets[0].data[i];
+      if (v == null || (o.ocultarCero && !v)) return;
+      const t = o.fmt(v, i);
+      if (horiz) ctx.fillText(t, b.x + 6, b.y); else ctx.fillText(t, b.x, b.y - 4);
     });
+    ctx.restore();
+  } };
+  Chart.register(ETQ);
+  const K = { sms: '#0e9384', ivr: '#6941c6', bueno: '#1baf7a', malo: '#b42318', gris: '#c3cbd4' };
+  const claro = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, '0');
+
+  /* ---------- 4. ¿El SMS está funcionando? (jtortiz 15/12/2026) ---------- */
+  let SANA = null, SRES = null, anaCargando = false, resCargando = false, gHora = null, gCans = null;
+  let ordenRes = 'acuerdos', vistaRk = 'mejores', verTodasRes = false;
+  const MAX_FILAS_RES = 15;
+  const rangoTxt = (d, h) => d === h ? fechaCorta(d) : `${fechaCorta(d)} – ${fechaCorta(h)}`;
+  async function cargarSmsAnalisis(refrescar) {
+    const p = fechas(); if (refrescar) p.set('refrescar', '1');
+    anaCargando = true; pintarSmsAnalisis();
+    try { SANA = await leerJson(await fetch('/api/ivr/seguimiento/sms_analisis?' + p)); }
+    catch (e) { SANA = { error: e.message }; }
+    anaCargando = false; pintarSmsAnalisis();
+  }
+  async function cargarSmsResultado(refrescar) {
+    const p = fechas(); if (refrescar) p.set('refrescar', '1');
+    resCargando = true; pintarResultado();
+    try { SRES = await leerJson(await fetch('/api/ivr/seguimiento/sms_resultado?' + p)); }
+    catch (e) { SRES = { error: e.message }; }
+    resCargando = false; pintarResultado();
+  }
+  function pintarReglaOk() {
+    el('okRegla').innerHTML = [SRES && SRES.regla, SANA && SANA.regla].filter(Boolean).map(esc).join(' ');
   }
 
-  // Reimpacto: cada tarjeta cuenta sus clientes (BigQuery, ~1,2 GB, solo con el botón) y los lleva a Enviar.
-  const REI = [
-    { tipo: 'acuerdo_sin_pago', titulo: 'Acuerdo sin pago', icono: 'fa-handshake', k: 'acuerdo',
-      exp: 'Contactos de Agentes que hicieron acuerdo y todavía no pagan. Para una campaña de recordatorio.' },
-    { tipo: 'efectiva_sin_asesor', titulo: 'Efectiva Audio 1 sin asesor', icono: 'fa-voicemail', k: 'ivr',
-      exp: 'Oyeron el audio completo en los IVR de la lista y no han pasado a asesor. Para llamarlos con agente.' },
-    { tipo: 'clic_sin_contacto', titulo: 'Clic en SMS sin contacto', icono: 'fa-comment-sms', k: 'sms',
-      exp: 'Abrieron el link de un SMS del periodo y no han tenido contacto. Para marcador o IVR.' },
-  ];
-  const reiEstado = {};   // tipo → { clave, cargando, datos, error }
-  function paramsRei(tipo) {
-    const p = fechas();
-    if (tipo === 'clic_sin_contacto') { const t = el('texto').value.trim(); if (t) p.set('buscar', t); }
-    else p.set('campanas', ids().lista.join(','));
-    return p;
-  }
-  // Clientes con acuerdo y sin pago en el detalle de agentes (como seguimiento_procesos.acuerdos_sin_pago).
-  function acuerdosSinPago() {
-    if (!AGE) return 0;
-    const pagaron = new Set(), acuerdo = new Set();
-    AGE.celdas.forEach(c => (c.detalle || []).forEach(d => { if (d.pagos) pagaron.add(d.cliente); else if (d.acuerdos) acuerdo.add(d.cliente); }));
-    return [...acuerdo].filter(x => !pagaron.has(x)).length;
-  }
-  function previaRei(tipo) {
-    if (tipo === 'acuerdo_sin_pago') {
-      if (ageCargando) return { txt: 'Esperando a los agentes…', listo: false };
-      const n = acuerdosSinPago();
-      return n ? { txt: `${nf(n)} contacto(s) con acuerdo y sin pago en Agentes`, listo: true } : { txt: 'No hay acuerdos sin pago en estas campañas.', listo: false };
+  // A. Qué consiguió cada campaña
+  function pintarResultado() {
+    const cuerpo = el('rCuerpo');
+    if (resCargando) { cuerpo.innerHTML = espera('Cruzando los SMS con contactos, acuerdos y pagos (≈20 s)…'); return; }
+    if (!SRES) return;
+    if (SRES.error) { cuerpo.innerHTML = `<div class="vacio corto">${esc(SRES.error)}</div>`; return; }
+    pintarReglaOk();
+    const t = SRES.total, d = SRES.dias;
+    el('rSub').textContent = `${rangoTxt(SRES.desde, SRES.hasta)} · contacto, acuerdo y pago hasta ${d} días después del SMS` +
+      (SRES.ventana_abierta ? ` · los SMS de los últimos ${d} días todavía pueden sumar` : '');
+    if (!t.clientes) { cuerpo.innerHTML = '<div class="vacio corto"><i class="fas fa-circle-info"></i> No hay SMS entregados con cliente en ese periodo.</div>'; return; }
+    const kpi = (k, titulo, valor, pie) => `<div class="r-k" style="--k:var(--k-${k})"><span>${titulo}</span><b>${valor}</b><small>${pie}</small></div>`;
+    let html = `<div class="r-kpis">` +
+      kpi('sms', 'Clientes con SMS', nf(t.clientes), 'entregados, cada cliente una vez') +
+      kpi('contacto', 'Contacto', nf(t.contactos), `${pctTxt(pct(t.contactos, t.clientes))} de los clientes`) +
+      kpi('acuerdo', 'Acuerdos', nf(t.acuerdos), `${money(t.valor_acuerdos)} cuota 1 · ${pctTxt(pct(t.acuerdos, t.clientes))}`) +
+      kpi('cierre', 'Pagos', nf(t.pagos), `${money(t.recaudo)} recaudo · ${pctTxt(pct(t.pagos, t.clientes))}`) + `</div>`;
+    const cc = SRES.por_clic.con_clic, sc = SRES.por_clic.sin_clic;
+    if (cc && sc && cc.clientes && sc.clientes) {
+      const veces = k => { const a = pct(cc[k], cc.clientes), b = pct(sc[k], sc.clientes); return b ? `${nf(a / b, 1)}×` : '–'; };
+      html += `<div class="r-clic"><span><i class="fas fa-hand-pointer"></i> Los <b>${nf(cc.clientes)}</b> que hicieron clic frente a los ${nf(sc.clientes)} que no:</span>
+        <span><span class="x">${veces('contactos')}</span> contacto</span><span><span class="x">${veces('acuerdos')}</span> acuerdos</span><span><span class="x">${veces('pagos')}</span> pagos</span></div>`;
     }
-    if (tipo === 'efectiva_sin_asesor') {
-      if (ivrCargando) return { txt: 'Esperando al IVR…', listo: false };
-      const n = IVR && IVR.total ? IVR.total.efectiva : 0;
-      return n ? { txt: `${nf(n)} «Efectiva Audio 1» en los IVR de la lista`, listo: true } : { txt: 'No hay «Efectiva Audio 1» en estas campañas.', listo: false };
-    }
-    if (!SMS) return { txt: 'Esperando los SMS…', listo: false };
-    const n = SMS.filas.reduce((s, f) => s + f.con_clic, 0);
-    const ultimo = SMS.ultimo_dia ? ` Omnic SMS tiene clics hasta el ${fechaCorta(SMS.ultimo_dia)}: elige días hasta esa fecha.` : '';
-    return n ? { txt: `${nf(n)} SMS con clic en el periodo${el('texto').value.trim() ? ' (con la búsqueda «Campaña»)' : ''}`, listo: true }
-             : { txt: 'No hay SMS con clic en este periodo.' + ultimo, listo: false };
+    const clave = { acuerdos: c => [c.acuerdos, c.pagos, c.contactos], pagos: c => [c.pagos, c.recaudo, c.acuerdos],
+                    pct_contacto: c => [pct(c.contactos, c.clientes) || 0, c.contactos], clientes: c => [c.clientes] }[ordenRes];
+    const lista = [...SRES.campanas].sort((a, b) => { const x = clave(a), y = clave(b); for (let i = 0; i < x.length; i++) if (y[i] !== x[i]) return y[i] - x[i]; return 0; });
+    const filas = verTodasRes ? lista : lista.slice(0, MAX_FILAS_RES);
+    html += `<div class="tbl-r"><table><thead><tr><th>Campaña</th><th>Clientes</th><th>Clic</th><th>Contacto</th><th>Acuerdos</th><th>Pagos</th></tr></thead><tbody>` +
+      filas.map(c => `<tr class="${!c.acuerdos && !c.pagos ? 'nada' : ''}"><td><b>${esc(c.campana)}</b>${c.plataforma === 'Raptor' ? '<span class="chip-p">Raptor</span>' : ''}
+          ${c.mensaje ? `<span class="msj" title="${esc(c.mensaje)}">${esc(c.mensaje)}</span>` : ''}</td>
+        <td>${nf(c.clientes)}</td>
+        <td>${c.con_dato_clic ? pctTxt(pct(c.con_clic, c.con_dato_clic)) + `<span class="s">${nf(c.con_clic)}</span>` : '<span class="s">sin dato</span>'}</td>
+        <td>${nf(c.contactos)}<span class="s">${pctTxt(pct(c.contactos, c.clientes))}</span></td>
+        <td>${nf(c.acuerdos)}<span class="s">${money(c.valor_acuerdos)}</span></td>
+        <td>${nf(c.pagos)}<span class="s">${money(c.recaudo)}</span></td></tr>`).join('') + '</tbody></table></div>';
+    if (lista.length > MAX_FILAS_RES)
+      html += `<button type="button" class="lnk" id="rVerTodas">${verTodasRes ? `Ver solo las ${MAX_FILAS_RES} primeras` : `Ver las ${nf(lista.length)} campañas`}</button>`;
+    html += `<div class="nota-s">«No trajo nada» = ni acuerdos ni pagos de sus clientes en esos ${d} días. Un cliente que recibió dos campañas cuenta en las dos.</div>`;
+    cuerpo.innerHTML = html;
+    if (el('rVerTodas')) el('rVerTodas').addEventListener('click', () => { verTodasRes = !verTodasRes; pintarResultado(); });
   }
-  function pintarReimpacto() {
-    el('rei').innerHTML = REI.map(r => {
-      const pre = previaRei(r.tipo), clave = paramsRei(r.tipo).toString();
-      let st = reiEstado[r.tipo];
-      if (st && st.clave !== clave) { delete reiEstado[r.tipo]; st = null; }   // cambiaron los filtros: a contar de nuevo
-      let res = '';
-      if (st && st.cargando) res = espera('Contando los clientes…');
-      else if (st && st.error) res = `<div class="pre" style="color:#b42318">${esc(st.error)}</div>`;
-      else if (st && st.datos) {
-        const d = st.datos;
-        res = `<div><b class="n">${nf(d.quedan)}</b> cliente(s) listos de ${nf(d.base)}` +
-          (d.motivos.length ? `<ul>${d.motivos.map(m => `<li>${nf(m.n)} ${esc(m.motivo)}</li>`).join('')}</ul>` : '') + '</div>';
-      }
-      const listos = st && st.datos && st.datos.quedan > 0;
-      return `<div class="caja" style="--k:var(--k-${r.k})"><h4><i class="fas ${r.icono}"></i> ${r.titulo}</h4>
-        <div class="exp">${r.exp}</div><div class="pre">${pre.txt}</div><div class="res">${res}</div>
-        <div class="acc"><button type="button" class="btn-sec" data-contar="${r.tipo}" ${pre.listo && !(st && st.cargando) ? '' : 'disabled'}><i class="fas fa-calculator"></i> ${st && st.datos ? 'Volver a contar' : 'Contar clientes'}</button>
-          ${listos ? `<button type="button" class="btn-buscar" data-enviar="${r.tipo}"><i class="fas fa-paper-plane"></i> Crear campaña en Enviar</button>` : ''}
-          ${st && st.datos && st.datos.base > 0 ? `<button type="button" class="btn-sec" data-excel="${r.tipo}" title="Los clientes con su operación: listos, por operación y los que salieron con el motivo"><i class="fas fa-file-excel"></i> Excel</button>` : ''}</div></div>`;
-    }).join('');
+
+  // B, C y D
+  function pintarSmsAnalisis() {
+    if (anaCargando) {
+      el('rkCuerpo').innerHTML = espera('Leyendo campañas…');
+      if (gHora) { gHora.destroy(); gHora = null; } el('hCaja').innerHTML = espera('Leyendo horas…'); el('hNota').textContent = '';
+      if (gCans) { gCans.destroy(); gCans = null; } el('cCaja').innerHTML = espera('Contando SMS por teléfono…'); el('cTabla').innerHTML = ''; el('cNota').textContent = '';
+      return;
+    }
+    if (!SANA) return;
+    if (SANA.error) { ['rkCuerpo', 'hCaja', 'cCaja'].forEach(id => { el(id).innerHTML = `<div class="vacio corto">${esc(SANA.error)}</div>`; }); return; }
+    pintarReglaOk(); pintarRanking(); pintarHora(); pintarCansancio();
   }
-  async function contarRei(tipo, refrescar) {
-    const p = paramsRei(tipo), clave = p.toString();
-    p.set('tipo', tipo); if (refrescar) p.set('refrescar', '1');
-    reiEstado[tipo] = { clave, cargando: true };
-    pintarReimpacto();
-    try {
-      const d = await leerJson(await fetch('/api/ivr/seguimiento/reimpacto?' + p));
-      if (reiEstado[tipo] && reiEstado[tipo].clave === clave) reiEstado[tipo] = { clave, datos: d };
-    } catch (e) {
-      if (reiEstado[tipo] && reiEstado[tipo].clave === clave) reiEstado[tipo] = { clave, error: e.message };
-    }
-    pintarReimpacto();
+  const sinColab = () => '<div class="vacio corto"><i class="fas fa-circle-info"></i> No hay SMS con clics hasta esa fecha: los clics solo vienen del Colab.</div>';
+  function pintarRanking() {
+    const r = SANA.ranking, v = SANA.ventana_clic;
+    if (!v || !r.campanas) { el('rkCuerpo').innerHTML = sinColab(); return; }
+    el('rkSub').textContent = `Colab del ${rangoTxt(v.desde, v.hasta)} · ${nf(r.campanas)} campañas con 2.000 SMS o más · mediana ${nf(r.mediana, 2)} %`;
+    const lista = vistaRk === 'peores' && r.peores.length ? r.peores : r.mejores;
+    const max = Math.max(...r.mejores.map(x => x.pct), 0.0001);
+    el('rkCuerpo').innerHTML = `<div class="rk">` + lista.map(x => `<div class="rk-f ${x.bajo_mediana ? 'bajo' : ''}">
+        <div class="rk-n" title="${esc(x.campana)}">${esc(x.campana)}<small>${nf(x.enviados)} SMS</small></div>
+        <div class="rk-v">${nf(x.pct, 2)} %</div>
+        <div class="rk-b"><i style="width:${Math.max(x.pct / max * 100, x.pct ? 1.5 : 0)}%"></i></div>
+        <div class="rk-m" title="${esc(x.mensaje || '')}">${esc(x.mensaje || '(sin texto)')}</div></div>`).join('') + `</div>` +
+      `<div class="nota-s">En rojo, las que quedan por debajo de la mediana (${nf(r.mediana, 2)} %): candidatas a reescribir el texto o dejar de enviar.</div>`;
   }
-  el('rei').addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b || b.disabled) return;
-    if (b.dataset.contar) contarRei(b.dataset.contar, !!(reiEstado[b.dataset.contar] && reiEstado[b.dataset.contar].datos));
-    if (b.dataset.enviar) {
-      const p = paramsRei(b.dataset.enviar); p.set('reimpacto', b.dataset.enviar);
-      window.open('/ivr/campanas?' + p, '_blank');
-    }
-    if (b.dataset.excel) {   // misma lectura guardada del conteo: no vuelve a leer BigQuery
-      const p = paramsRei(b.dataset.excel); p.set('tipo', b.dataset.excel);
-      window.location.href = '/api/ivr/seguimiento/reimpacto/excel?' + p;
-    }
-  });
+  function pintarHora() {
+    if (gHora) { gHora.destroy(); gHora = null; }
+    const v = SANA.ventana_clic, filas = (SANA.hora || []).filter(x => x.enviados > 0);
+    if (!v || !filas.length) { el('hCaja').innerHTML = sinColab(); el('hNota').textContent = ''; return; }
+    el('hSub').textContent = `SMS entregados del Colab, ${rangoTxt(v.desde, v.hasta)}`;
+    const totEnv = filas.reduce((a, x) => a + x.enviados, 0);
+    const conVolumen = filas.filter(x => x.enviados >= totEnv * 0.02);   // mejor / peor solo entre horas con volumen
+    const tasa = x => pct(x.con_clic, x.enviados);
+    const mejor = conVolumen.reduce((a, x) => !a || tasa(x) > tasa(a) ? x : a, null);
+    const peor = conVolumen.reduce((a, x) => !a || tasa(x) < tasa(a) ? x : a, null);
+    el('hCaja').innerHTML = '<canvas id="hGraf" aria-label="Porcentaje de clic por hora"></canvas>';
+    gHora = new Chart(el('hGraf'), {
+      type: 'bar',
+      data: { labels: filas.map(x => hora(x.hora)), datasets: [{ label: '% de clic', data: filas.map(tasa), borderRadius: 6, maxBarThickness: 38,
+        backgroundColor: filas.map(x => x === mejor ? K.bueno : x === peor ? K.malo : x.enviados < totEnv * 0.02 ? K.gris : claro(K.sms, .75)) }] },
+      options: { maintainAspectRatio: false, layout: { padding: { top: 18 } },
+        plugins: { legend: { display: false }, etq: { fmt: v => nf(v, 2) },
+          tooltip: { callbacks: { label: it => { const x = filas[it.dataIndex]; return [`% de clic: ${pctTxt(tasa(x))}`, `SMS entregados: ${nf(x.enviados)}`, `Con clic: ${nf(x.con_clic)}`]; } } } },
+        scales: { x: { grid: { display: false } }, y: { beginAtZero: true, grid: { color: C.rejilla }, ticks: { callback: v => nf(v, 2) + ' %' } } } }
+    });
+    el('hNota').innerHTML = mejor && peor && mejor !== peor
+      ? `<b>Mejor:</b> ${hora(mejor.hora)} (${nf(tasa(mejor), 2)} %, ${nf(mejor.enviados)} SMS) · <b>Peor:</b> ${hora(peor.hora)} (${nf(tasa(peor), 2)} %, ${nf(peor.enviados)} SMS). ` +
+        `La hora es la de inicio de la campaña en el Colab, no la del envío de cada SMS. En gris, horas con poco volumen.`
+      : '';
+  }
+  function pintarCansancio() {
+    if (gCans) { gCans.destroy(); gCans = null; }
+    const filas = SANA.cansancio || [];
+    const hasta = SANA.frecuencia_hasta, desde = (() => { const d = new Date(hasta + 'T12:00:00'); d.setDate(d.getDate() - 6); return iso(d); })();
+    el('cSub').textContent = `Teléfonos según los SMS que recibieron del ${rangoTxt(desde, hasta)} (API de Infobip)`;
+    const conTel = filas.filter(x => x.telefonos);
+    if (!conTel.length) { el('cCaja').innerHTML = '<div class="vacio corto">No hay SMS de COCOM en esa semana.</div>'; el('cTabla').innerHTML = ''; el('cNota').textContent = ''; return; }
+    const totSms = conTel.reduce((a, x) => a + x.sms, 0), totTel = conTel.reduce((a, x) => a + x.telefonos, 0);
+    el('cCaja').innerHTML = '<canvas id="cGraf" aria-label="Teléfonos según SMS recibidos en la semana"></canvas>';
+    gCans = new Chart(el('cGraf'), {
+      type: 'bar',
+      data: { labels: conTel.map(x => x.grupo === '1' ? '1 SMS' : x.grupo + ' SMS'), datasets: [{ label: 'Teléfonos', data: conTel.map(x => x.telefonos), borderRadius: 6, maxBarThickness: 26,
+        backgroundColor: conTel.map(x => ['4-5', '6-9', '10+'].includes(x.grupo) ? K.malo : claro(K.sms, .75)) }] },
+      options: { indexAxis: 'y', maintainAspectRatio: false, layout: { padding: { right: 64 } },
+        plugins: { legend: { display: false }, etq: { fmt: v => nf(v) },
+          tooltip: { callbacks: { label: it => { const x = conTel[it.dataIndex]; return [`Teléfonos: ${nf(x.telefonos)} (${pctTxt(pct(x.telefonos, totTel))})`, `SMS: ${nf(x.sms)} (${pctTxt(pct(x.sms, totSms))} de los SMS)`]; } } } },
+        scales: { x: { beginAtZero: true, grid: { color: C.rejilla }, ticks: { callback: v => nf(v) } }, y: { grid: { display: false } } } }
+    });
+    const hayClic = filas.some(x => x.pct_clic_sms != null), sc = SANA.semana_clic;
+    el('cTabla').innerHTML = `<div class="tbl-r"><table><thead><tr><th>SMS en la semana</th><th>Teléfonos</th><th>% de los SMS</th>${hayClic ? '<th>Clic por SMS</th>' : ''}</tr></thead><tbody>` +
+      filas.map(x => `<tr><td>${x.grupo === '1' ? '1 SMS' : esc(x.grupo) + ' SMS'}</td><td>${nf(x.telefonos)}</td><td>${pctTxt(pct(x.sms, totSms))}</td>` +
+        (hayClic ? `<td>${x.pct_clic_sms == null ? '–' : nf(x.pct_clic_sms, 2) + ' %'}</td>` : '') + '</tr>').join('') + '</tbody></table></div>';
+    const muchos = conTel.filter(x => ['4-5', '6-9', '10+'].includes(x.grupo)).reduce((a, x) => a + x.sms, 0);
+    const uno = filas.find(x => x.grupo === '1'), cuatro = filas.find(x => x.grupo === '4-5');
+    el('cNota').innerHTML = `El <b>${pctTxt(pct(muchos, totSms))}</b> de los SMS de la semana fue a teléfonos que recibieron 4 o más.` +
+      (hayClic && uno && cuatro && uno.pct_clic_sms != null && cuatro.pct_clic_sms != null
+        ? ` Clic por SMS (Colab, ${rangoTxt(sc.desde, sc.hasta)}): <b>${nf(uno.pct_clic_sms, 2)} %</b> con 1 SMS en la semana y <b>${nf(cuatro.pct_clic_sms, 2)} %</b> con 4 o 5. Un tope por semana ahorraría SMS que casi no suman clic.`
+        : '');
+  }
 
   /* ---------- eventos ---------- */
   function marcarPreset() {
@@ -1239,7 +1353,7 @@
       b.dataset.p === 'hoy' ? (!d || (d === hoy && h === hoy)) : (d === ayer && h === ayer)));
   }
   el('presets').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
-    const f = b.dataset.p === 'ayer' ? ayerIso() : '';
+    const f = b.dataset.p === 'ayer' ? ayerIso() : iso(new Date());
     el('desde').value = f; el('hasta').value = f;
     clearTimeout(esperaFiltros); marcarPreset(); cargar(false);
   }));
@@ -1269,7 +1383,9 @@
   segmentos('sVista', v => { vistaSms = v; vistaSmsElegida = true; pintarSms(); });
   segmentos('iVista', v => { vistaIvr = v; pintarIvr(); });
   segmentos('aMetrica', v => { metricaAge = v; pintarCalor(); });
-  segmentos('stVista', v => { vistaSt = v; pintarSinTip(); });
+  segmentos('rOrden', v => { ordenRes = v; pintarResultado(); });
+  segmentos('rkVista', v => { vistaRk = v; if (SANA && !SANA.error) pintarRanking(); });
+  el('okRefrescar').addEventListener('click', () => { cargarSmsAnalisis(true); cargarSmsResultado(true); });
   el('tMetrica').addEventListener('change', () => { metricaTen = el('tMetrica').value; pintarTendencia(); });
   // Embudo desplegable: cerrado de entrada, se recuerda abierto/cerrado en este navegador.
   const EMB_ABIERTO = 'seguimiento_embudo_abierto';
@@ -1295,6 +1411,9 @@
   el('aExcel').addEventListener('click', () => excelAgentes('agentes'));
   el('aExcelHora').addEventListener('click', () => excelAgentes('hora'));
 
+  // Desde y Hasta arrancan con el día de hoy ya escrito: para otro día solo se cambia el número (jtortiz 16/12/2026).
+  if (!el('desde').value) el('desde').value = iso(new Date());
+  if (!el('hasta').value) el('hasta').value = el('desde').value;
   marcarPreset();
   pintarKpis();
   cargar(false);

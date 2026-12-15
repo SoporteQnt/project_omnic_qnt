@@ -18562,6 +18562,22 @@ def ivr_seguimiento_agentes():
         bq_client, _seguimiento_alcance(), d, h, hoy, refrescar=r))
 
 
+# ¿El SMS está funcionando? (jtortiz 15/12/2026): mejor hora, ranking de campañas y cansancio (~1 GB,
+# caché) y qué consiguió cada campaña (contacto, acuerdo y pago en 3 días; ~1,8 GB: se lee con agentes).
+@app.route("/api/ivr/seguimiento/sms_analisis")
+def ivr_seguimiento_sms_analisis():
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("el análisis de SMS", lambda d, h, hoy, r: _sp.obtener_sms_analisis(
+        bq_client, d, h, hoy, refrescar=r))
+
+
+@app.route("/api/ivr/seguimiento/sms_resultado")
+def ivr_seguimiento_sms_resultado():
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("el resultado de los SMS", lambda d, h, hoy, r: _sp.obtener_sms_resultado(
+        bq_client, d, h, hoy, refrescar=r))
+
+
 @app.route("/api/ivr/seguimiento/agentes/excel")
 def ivr_seguimiento_agentes_excel():
     """Excel de Agentes (jtortiz 09/12/2026): los mismos datos de la página (misma lectura guardada, no
