@@ -18636,18 +18636,11 @@ def ivr_seguimiento_agentes():
 
 
 # ¿El SMS está funcionando? (jtortiz 15/12/2026): mejor hora, ranking de campañas y cansancio (~1 GB,
-# caché) y qué consiguió cada campaña (contacto, acuerdo y pago en 3 días; ~1,8 GB: se lee con agentes).
+# caché). «Qué consiguió cada campaña» se quitó (jtortiz 16/12/2026).
 @app.route("/api/ivr/seguimiento/sms_analisis")
 def ivr_seguimiento_sms_analisis():
     import seguimiento_procesos as _sp
     return _seguimiento_responder("el análisis de SMS", lambda d, h, hoy, r: _sp.obtener_sms_analisis(
-        bq_client, d, h, hoy, refrescar=r))
-
-
-@app.route("/api/ivr/seguimiento/sms_resultado")
-def ivr_seguimiento_sms_resultado():
-    import seguimiento_procesos as _sp
-    return _seguimiento_responder("el resultado de los SMS", lambda d, h, hoy, r: _sp.obtener_sms_resultado(
         bq_client, d, h, hoy, refrescar=r))
 
 
