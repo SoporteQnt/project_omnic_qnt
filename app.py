@@ -18316,21 +18316,40 @@ def _ivr_fin_refrescar():
         _IVR_FIN_HILO.release()
 
 
+def vuelta_de_campana(c):
+    """(vuelta en curso, total de vueltas) de una campaña del listado web de EstaQ, o None si no lo trae.
+    El listado web da «reintentos» = [vueltas HECHAS, total] (la API da las que QUEDAN: no sirve aquí);
+    comprobado el 16/12/2026: PISCINA LOC HIS 02 web 1/4, API 3/4, progreso de nuevo en 294/1.634."""
+    r = c.get("reintentos")
+    if not r or len(r) != 2 or r[0] is None or not r[1]:
+        return None
+    return min(r[0] + 1, r[1]), r[1]
+
+
 def campanas_por_terminar(respuesta, ahora):
-    """Campañas en ejecución con pronóstico de terminar hoy, de la más cercana a la más lejana:
-    [{id, nombre, operacion, creador, hora, minutos (desde ahora; negativo = ya debió terminar),
-    faltan, lineas}]. respuesta: la de /api/ivr/estaq/campanas."""
+    """Campañas en ejecución en su ÚLTIMA vuelta con pronóstico de terminar hoy, de la más cercana a la
+    más lejana: [{id, clave, nombre, operacion, creador, hora, minutos (desde ahora; negativo = ya debió
+    terminar), faltan, lineas, vuelta, vueltas}]. respuesta: la de /api/ivr/estaq/campanas.
+    El pronóstico («Termina ~HH:MM») es el de la pasada en curso: en las vueltas anteriores la campaña
+    vuelve a empezar, así que no se avisa (jtortiz 16/12/2026: «que me avise en la última vuelta, ya
+    sean 1, 2 o 4; ahorita me avisa por cada vuelta y así es más complejo ver cuál de verdad va a
+    terminar»). Sin el dato de vueltas se avisa igual (mejor de más que perder el fin)."""
     salida = []
     for c in (respuesta or {}).get("campanas") or []:
         f = c.get("fin_estimado") or {}
         hora = str(f.get("hora") or "")
         if f.get("estado") != "hoy" or c.get("estado") != "En ejecución" or not re.fullmatch(r"\d{2}:\d{2}", hora):
             continue
+        v = vuelta_de_campana(c)
+        if v and v[0] < v[1]:
+            continue
         h, m = int(hora[:2]), int(hora[3:])
-        salida.append({"id": str(c.get("id")), "nombre": c.get("nombre") or "", "operacion": c.get("operacion") or "",
+        salida.append({"id": str(c.get("id")), "clave": f"{c.get('id')}-v{v[0] if v else 0}",
+                       "nombre": c.get("nombre") or "", "operacion": c.get("operacion") or "",
                        "creador": c.get("creador") or "", "hora": hora,
                        "minutos": h * 60 + m - (ahora.hour * 60 + ahora.minute),
-                       "faltan": f.get("faltan"), "lineas": c.get("lineas") or 0})
+                       "faltan": f.get("faltan"), "lineas": c.get("lineas") or 0,
+                       "vuelta": v[0] if v else None, "vueltas": v[1] if v else None})
     return sorted(salida, key=lambda x: (x["minutos"], x["nombre"]))
 
 

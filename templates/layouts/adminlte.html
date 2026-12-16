@@ -493,7 +493,7 @@ window.registrarAvisoPantalla = (function () {
 })();
 </script>
 {% if usuario_actual and puede_ver('/api/ivr/estaq/fin-alertas') %}
-<script src="{{ url_for('static', filename='omnic/alerta-fin-campanas.js') }}"></script>
+<script src="{{ url_for('static', filename='omnic/alerta-fin-campanas.js', v='20261216b') }}"></script>
 {% endif %}
 {% block extra_js %}{% endblock %}
 </body>
