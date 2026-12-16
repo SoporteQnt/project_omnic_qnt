@@ -163,7 +163,8 @@ class EstaqFalso:
         campana = self.campanas.get(str(campana_id))
         if campana is None or campana["borrada"]:
             return []
-        return [{"CodCliente": cod, "Info 1": r["contacto"], "Teléfono": r["telefono"], "Estado": "No Marcado"}
+        return [{"CodCliente": cod, "Info 1": r["contacto"], "Teléfono": r["telefono"],
+                 "Estado": r.get("estado") or "No Marcado"}
                 for cod, r in campana["registros"].items()]
 
     def total_registros(self, campana_id):
@@ -282,10 +283,16 @@ if MODO == "horas_fijas":
 if MODO == "campana_fija":
     def _terminar_la_fija():
         EstaqFalso.campanas["777"]["estado"] = "Terminada"
+
+    def _marcados_menos_c6():
+        # El lunes la campaña marcó a todos menos a C6, que sigue por marcar el martes temprano.
+        for r in EstaqFalso.campanas["777"]["registros"].values():
+            r["estado"] = "No Marcado" if r["contacto"] == "C6" else "Marcado, no contestado"
+    # Cada día empieza en 0 (jtortiz 16/12/2026): lo de otro día ya marcado vuelve a subir.
     ESCENARIO = {
-        (DIA1, "08:00"): ([1, 2, 3, 4], None),             # C1 y C2 ya están en la campaña → suben C3 y C4
-        (DIA1, "09:30"): ([1, 2, 3, 4, 5, 6], None),       # suben C5 y C6
-        (DIA2, "08:00"): ([1, 2, 3, 4, 5, 6, 7], None),    # otro día: solo C7 (los demás ya están en la campaña)
+        (DIA1, "08:00"): ([1, 2, 3, 4], None),             # C1 y C2 siguen por marcar en la campaña → suben C3 y C4
+        (DIA1, "09:30"): ([1, 2, 3, 4, 5, 6], None),       # suben C5 y C6 (C3 y C4 ya se cargaron hoy)
+        (DIA2, "08:00"): ([1, 2, 3, 4, 5, 6, 7], _marcados_menos_c6),   # otro día: todos menos C6 (por marcar)
         (DIA2, "09:30"): ([1, 2, 3, 4, 5, 6, 7, 8], _terminar_la_fija),   # terminó: no sube ni crea otra
     }
 # La app corre la vuelta 09:30 tarde, a las 09:31:30 (el job sale IVR_ANTICIPO antes de la hora).

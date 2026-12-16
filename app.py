@@ -14341,9 +14341,10 @@ def _ivr_campana_en_estaq(cliente, campana_id, dia):
     Con la API configurada se lee de Campanna_Listado (JSON, ~1 s: mismo estado y nombre).
     """
     from services import estaq_api
+    dia = str(dia) if dia else None   # None = las de hoy y las vigentes (campaña existente de otro día)
     if estaq_api.configurada():
         try:
-            campanas = estaq_api.listado(str(dia), str(dia))
+            campanas = estaq_api.listado(dia, dia)
             return next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
         except estaq_api.EstaqApiError as exc:
             logger.warning(f"IVR EstaQ: el listado por API falló ({exc}); se lee la página.")
@@ -14355,7 +14356,8 @@ def _ivr_campana_en_estaq(cliente, campana_id, dia):
     return next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
 
 
-# Campañas del día que EstaQ no quiso reanudar (memoria): la siguiente vuelta crea otra como antes.
+# (campaña, día) que EstaQ no quiso reanudar (memoria): la siguiente vuelta crea otra como antes; una
+# programación a campaña existente lo vuelve a intentar al otro día.
 _IVR_NO_REANUDA = set()
 
 
@@ -14364,9 +14366,10 @@ def _ivr_fila_para_reanudar(cliente, campana_id, dia):
     Fila del listado WEB de EstaQ (la API no trae los enlaces) si la campaña ofrece «Reanudar»;
     None si no lo ofrece o no se pudo leer (entonces la vuelta crea otra, como antes). Se mira
     ANTES de subir: si no se puede reanudar, los nuevos no deben quedar en una campaña muerta.
+    dia None = el listado de hoy y las vigentes (campaña existente creada otro día).
     """
     try:
-        campanas = cliente.campanas_detalle(dia, dia)
+        campanas = cliente.campanas_detalle(dia, dia) if dia else cliente.campanas_detalle()
     except Exception as exc:
         logger.warning(f"IVR EstaQ: no se pudo leer el listado para reanudar la campaña #{campana_id}: {exc}")
         return None
@@ -14397,7 +14400,7 @@ def _ivr_reanudar_terminada(cliente, campana, dia):
         despues = _ivr_campana_en_estaq(cliente, campana_id, dia)
         if not despues:
             try:
-                campanas = cliente.campanas_detalle(dia, dia)
+                campanas = cliente.campanas_detalle(dia, dia) if dia else cliente.campanas_detalle()
                 despues = next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
             except Exception as exc:
                 logger.warning(f"IVR EstaQ: no se pudo leer la campaña #{campana_id} después de reanudar: {exc}")
@@ -14408,21 +14411,32 @@ def _ivr_reanudar_terminada(cliente, campana, dia):
     return reanudada(despues), estado
 
 
-def _ivr_quitar_ya_en_campana(cliente, campana_id, registros, telefono_col):
+def _ivr_quitar_ya_en_campana(cliente, campana_id, registros, telefono_col, dia):
     """
-    Programación a una campaña existente (campana_fija): quita de la base a quien ya está en esa
-    campaña, por Contacto__c o teléfono — su «Ver Teléfonos» de EstaQ más lo que Omnic le cargó
-    (IvrCargueRegistro), igual que el puente por consulta. Así no se duplica ni el mismo día ni los
-    siguientes. Devuelve (registros que quedan, cuántos ya estaban). Si EstaQ no responde, lanza: sin
-    poder revisarlo no se sube (duplicaría).
+    Programación a una campaña existente (campana_fija): quita de la base, por Contacto__c o teléfono,
+    a quien ya está en esa campaña HOY. Cada día empieza en 0 (jtortiz 16/12/2026: «que queden siempre
+    en la misma, pero cada día ejecute la consulta y traiga los datos nuevos de ese día»): lo que se
+    cargó otro día y ya se marcó puede volver a subir. Se quita a quien:
+      - Omnic le cargó hoy (IvrCargueRegistro de cargues de `dia` a esa campaña: cualquier programación
+        o carga a mano, no solo esta), o
+      - sigue por marcar en EstaQ (su «Ver Teléfonos»: no marcado o pendiente, de cualquier día):
+        subirlo otra vez lo dejaría dos veces en la misma campaña.
+    Devuelve (registros que quedan, cuántos ya estaban). Si EstaQ no responde, lanza: sin poder
+    revisarlo no se sube (duplicaría).
     """
     import puente_ivr as _pi
     from database import IvrCargue, IvrCargueRegistro
     from ivr_validacion import COLUMNA_CONTACTO
+    desde = datetime.combine(dia, datetime.min.time())
     cargados = (db.session.query(IvrCargueRegistro.contacto_id, IvrCargueRegistro.telefono)
                 .join(IvrCargue, IvrCargue.id == IvrCargueRegistro.cargue_id)
-                .filter(IvrCargue.campana_id == str(campana_id), IvrCargue.estado == "cargado").all())
-    destino = _pi.en_destino(cliente.registros_campana(campana_id), cargados)
+                .filter(IvrCargue.campana_id == str(campana_id), IvrCargue.estado == "cargado",
+                        IvrCargue.fecha >= desde, IvrCargue.fecha < desde + timedelta(days=1)).all())
+    por_marcar = [r for r in cliente.registros_campana(campana_id)
+                  if r.get("Estado código") in _pi.CODIGOS_POR_MARCAR
+                  or _pi.normalizar(r.get("Estado")) in ("no marcado", "remarcar")
+                  or _pi.normalizar(r.get("Estado")).startswith("pendiente")]
+    destino = _pi.en_destino(por_marcar, cargados)
     quedan, ya = [], 0
     for fila in registros:
         contacto = str(fila.get(COLUMNA_CONTACTO) or "").strip()
@@ -15791,25 +15805,33 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             if not registros:
                 raise _IvrSinReintento("No quedan registros para cargar tras la validación.")
             # 2b. A una campaña existente (campana_fija): debe seguir viva en EstaQ (esta programación
-            # nunca crea otra) y solo van los clientes que todavía no están en ella.
+            # nunca crea otra) y solo van los clientes que no se le cargaron hoy (cada día empieza en 0).
             fija = re.sub(r"\D", "", getattr(prog, "campana_fija", None) or "")
             cliente, fila_estaq = None, None
             if fija:
-                from ivr_programaciones import campana_para_vuelta
+                from ivr_programaciones import campana_para_vuelta, se_puede_reanudar
                 cliente = EstaqClient()
                 cliente.login()
                 fila_estaq = _ivr_campana_en_estaq(cliente, fija, None)   # hoy y las vigentes
                 if fila_estaq is not False:
                     accion, aviso_campana = campana_para_vuelta(fila_estaq)
+                    if (accion == "crear" and se_puede_reanudar(fila_estaq)
+                            and (fija, hoy) not in _IVR_NO_REANUDA):
+                        # «Terminada» porque marcó toda su base (no por fecha): los nuevos se le suben y se
+                        # reanuda, como en las vueltas (jtortiz 16/12/2026: «que queden siempre en la misma»).
+                        reanudar_fila = _ivr_fila_para_reanudar(cliente, fija, None)
+                        if reanudar_fila:
+                            accion, aviso_campana = "subir", None
                     if accion == "crear":
                         raise _IvrSinReintento(
                             f"No se cargó: {aviso_campana} (#{fija}). Esta programación carga a esa campaña y no "
                             f"crea otra: alárgale las fechas (Campañas EstaQ › lápiz) o cambia el ID.")
-                registros, ya_en_campana = _ivr_quitar_ya_en_campana(cliente, fija, registros, v["telefono_col"])
+                registros, ya_en_campana = _ivr_quitar_ya_en_campana(cliente, fija, registros, v["telefono_col"],
+                                                                     inicio.date())
                 if ya_en_campana:
-                    aviso_campana = " · ".join(x for x in (aviso_campana, f"{ya_en_campana} ya estaban en la campaña") if x)
+                    aviso_campana = " · ".join(x for x in (aviso_campana, f"{ya_en_campana} ya estaban en la campaña hoy") if x)
                 if not registros:
-                    texto = f"los clientes de la consulta ya están en la campaña #{fija} ({ya_en_campana})"
+                    texto = f"los clientes de la consulta ya están hoy en la campaña #{fija} ({ya_en_campana})"
                     if vuelta:
                         raise SinClientesNuevos(f"Vuelta {vuelta}: {texto}.")
                     raise _IvrSinReintento(f"No quedan registros para cargar: {texto}.")
@@ -15841,7 +15863,7 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                 if fila_estaq is not False:
                     accion, aviso_campana = campana_para_vuelta(fila_estaq)
                     if (accion == "crear" and se_puede_reanudar(fila_estaq)
-                            and str(prog.campana_id) not in _IVR_NO_REANUDA):
+                            and (str(prog.campana_id), hoy) not in _IVR_NO_REANUDA):
                         # Terminó porque marcó toda su base: si EstaQ ofrece «Reanudar», los nuevos
                         # van a la misma y se reanuda (jtortiz 15/12/2026: una sola campaña al día).
                         reanudar_fila = _ivr_fila_para_reanudar(cliente, prog.campana_id, hoy)
@@ -15885,10 +15907,16 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             cargue = cliente.subir_registros(prog.campana_id, filas, destinos)
             if reanudar_fila:
                 reanudar_id = str(reanudar_fila.get("id"))
-                ok_reanudar, estado_final = _ivr_reanudar_terminada(cliente, reanudar_fila, hoy)
+                # Campaña existente de otro día: el listado con la fecha de hoy no la trae (None = vigentes).
+                ok_reanudar, estado_final = _ivr_reanudar_terminada(cliente, reanudar_fila, None if fija else hoy)
                 if not ok_reanudar:
                     # Lo subido no se marca: vuelven a quedar pendientes y la próxima vuelta crea otra.
-                    _IVR_NO_REANUDA.add(reanudar_id)
+                    _IVR_NO_REANUDA.add((reanudar_id, hoy))
+                    if fija:
+                        # Quedaron subidos en la campaña (por marcar): las vueltas siguientes no los repiten.
+                        raise _IvrSinReintento(
+                            f"la campaña #{reanudar_id} estaba «Terminada»: se le subieron los clientes pero EstaQ no "
+                            f"la reanudó ({estado_final}). Dale «Reanudar» en Campañas EstaQ para que los marque")
                     raise RuntimeError(
                         f"la campaña #{reanudar_id} estaba «Terminada» y EstaQ no la reanudó ({estado_final}); "
                         f"los clientes quedan para la próxima vuelta, que crea otra campaña")
