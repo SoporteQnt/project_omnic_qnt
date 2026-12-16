@@ -15523,9 +15523,24 @@ def _puente_estimar_consulta(sql):
     return (job.total_bytes_processed or 0) / 1e9
 
 
+def _puente_revisar_consulta(sql):
+    """
+    Validador del puente (jtortiz 16/12/2026): dry run (gratis) → {"gb", "columnas": [(nombre, tipo)]}.
+    El esquema del resultado viene en el mismo dry run. Lanza el error de BigQuery tal cual.
+    """
+    from google.cloud import bigquery as _bq
+    from consulta_segura import verificar_consulta_lectura
+    from auto_campaign_executor import bq_client as _cliente
+    texto = verificar_consulta_lectura(_cliente, sql)
+    job = _cliente.query(texto, job_config=_bq.QueryJobConfig(dry_run=True, use_query_cache=False))
+    esquema = getattr(job, "schema", None) or []
+    return {"gb": (job.total_bytes_processed or 0) / 1e9,
+            "columnas": [(c.name, c.field_type) for c in esquema]}
+
+
 import puente_ivr_web
 puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre, leer_consulta=_puente_leer_consulta,
-                        estimar_consulta=_puente_estimar_consulta,
+                        estimar_consulta=_puente_estimar_consulta, revisar_consulta=_puente_revisar_consulta,
                         # Puentes de los otros PCs (puentes_bq.py) y órdenes entre PCs (03/12/2026).
                         copia=lambda: _copia_nombre(), bq=lambda: bq_client or get_bigquery_client())
 
