@@ -137,7 +137,7 @@
 
   /* ---------- Rediseño (jtortiz 04/12/2026): resumen arriba, SMS e IVR lado a lado, agentes en dos
      columnas, reglas en «¿Cómo se calcula?». Tarjetas con el estilo de En vivo (.neg). ---------- */
-  .sg { --k-sms: #0e9384; --k-ivr: #6941c6; --k-asesor: #667085; --k-contacto: #007FBC; --k-acuerdo: #eb6834; --k-cierre: #1baf7a; }
+  .sg { --k-sms: #0d9488; --k-ivr: #7c3aed; --k-asesor: #667085; --k-contacto: #2563eb; --k-acuerdo: #c026d3; --k-cierre: #059669; }
   .sg .resumen { display: grid; gap: var(--sp-2); }
   .sg .resumen .rcab { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: var(--fs-xs); color: var(--text-3); }
   .sg .resumen .rcab b { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--acento-texto, var(--acento)); }
@@ -429,6 +429,23 @@
   .sg .sub-cab h4 i { width: 24px; height: 24px; border-radius: 6px; display: inline-grid; place-items: center; font-size: .72rem;
     background: color-mix(in srgb, var(--acento) 10%, transparent); margin-right: 2px; }
   .sg .age-pila .caja, .sg .concl > div { background: var(--surface); border-color: var(--border); }
+  /* Mismo estilo que el resumen (jtortiz 17/12/2026: «que las gráficas tomen el estilo de los KPIs, en efectos y
+     colores»): cada tarjeta con su degradado (franja arriba e ícono), esquinas de 18 px y sombra suave. */
+  .sg .tarjeta { --g1: #0891b2; --g2: #1d4ed8; border-radius: 18px;
+       box-shadow: 0 14px 30px -22px rgba(16, 24, 40, .45), 0 1px 2px rgba(16, 24, 40, .05);
+       background: linear-gradient(90deg, var(--g1), var(--g2)) top / 100% 4px no-repeat, var(--surface); }
+  .sg .tarjeta[aria-labelledby="tSms"] { --g1: #0d9488; --g2: #134e4a; }
+  .sg .tarjeta[aria-labelledby="tIvr"] { --g1: #7c3aed; --g2: #4c1d95; }
+  .sg .tarjeta[aria-labelledby="tPred"] { --g1: #2563eb; --g2: #1e3a8a; }
+  .sg .tarjeta[aria-labelledby="tTen"] { --g1: #2563eb; --g2: #1e3a8a; }
+  .sg .tarjeta[aria-labelledby="tAge"] { --g1: #c026d3; --g2: #6b21a8; }
+  .sg .tarjeta[aria-labelledby="tEq"] { --g1: #0891b2; --g2: #1d4ed8; }
+  .sg .cab h3 i { width: 34px; height: 34px; border-radius: 10px; color: #fff;
+       background: linear-gradient(135deg, var(--g1), var(--g2)); box-shadow: 0 8px 14px -8px var(--g2), inset 0 1px 0 rgba(255, 255, 255, .25); }
+  .sg .pr-it i { border-radius: 50%; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35); }
+  .sg .eq-av { color: #fff; background: linear-gradient(135deg, var(--g), color-mix(in srgb, var(--g) 55%, #000));
+       box-shadow: 0 6px 12px -6px var(--g), inset 0 1px 0 rgba(255, 255, 255, .25); }
+  .sg .calor td.osc { text-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
   .sg table.calor.llena thead th { background: var(--surface-2); }
   .sg table.calor.llena td.tot { background: color-mix(in srgb, var(--acento) 10%, var(--surface)); }
 
@@ -801,7 +818,7 @@
     D_.scale.ticks.padding = 8;
     D_.scale.title.font = { size: 11, weight: '600' };
     D_.scale.title.color = v('--text-2', '#4D5762');
-    D_.elements.bar.borderRadius = { topLeft: 4, topRight: 4 };
+    D_.elements.bar.borderRadius = { topLeft: 6, topRight: 6 };
     D_.elements.bar.borderSkipped = 'start';
     D_.datasets.bar.maxBarThickness = 24;
     D_.datasets.bar.categoryPercentage = 0.72;
@@ -1384,7 +1401,9 @@
     catch (e) { ivrCargando = false; pintarKpis(); el('iCuerpo').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; }
   }
   // Color secuencial (un solo azul, claro → oscuro) según la fracción del máximo.
-  const tono = f => `rgba(${SEQ.join(',')},${(0.08 + 0.86 * f).toFixed(3)})`;
+  const tono = (f, rgb = SEQ) => `rgba(${rgb.join(',')},${(0.08 + 0.86 * f).toFixed(3)})`;
+  // Agente × hora con el color de su KPI (jtortiz 17/12/2026); el IVR por fecha × hora, violeta.
+  const RGB_MET = { contactos: [37, 99, 235], acuerdos: [192, 38, 211], cierres: [5, 150, 105], llamadas: [8, 145, 178] }, RGB_IVR = [124, 58, 237];
   // De qué IVR salió cada hora (jtortiz 04/12/2026): «al pasar el mouse por la barra me debería decir de
   // qué IVR fue». Líneas «#ID nombre: efectivas de marcados (%)», las que más efectivas primero.
   const IVR_MAX_CAMP = 8;
@@ -1446,7 +1465,7 @@
         const c = mapa.get(f + '|' + h), v = val(c);
         if (v == null) return '<td></td>';
         const fr = v / max;
-        return `<td style="background:${tono(fr)}" class="${fr > .55 ? 'osc' : ''}" title="${esc([`${fechaCorta(f)} ${hora(h)} · Efectiva Audio 1 ${nf(c.efectiva)} de ${nf(c.marcados)} marcados (${pctTxt(pct(c.efectiva, c.marcados))})`, ...lineasCampIvr(c).slice(1)].join('\n'))}">${tasa ? nf(v, 1) : nf(v)}</td>`;
+        return `<td style="background:${tono(fr, RGB_IVR)}" class="${fr > .55 ? 'osc' : ''}" title="${esc([`${fechaCorta(f)} ${hora(h)} · Efectiva Audio 1 ${nf(c.efectiva)} de ${nf(c.marcados)} marcados (${pctTxt(pct(c.efectiva, c.marcados))})`, ...lineasCampIvr(c).slice(1)].join('\n'))}">${tasa ? nf(v, 1) : nf(v)}</td>`;
       }).join('') + (() => { const x = totFecha(f); return `<td class="tot">${tasa ? pctTxt(pct(x.efectiva, x.marcados)) : nf(x.efectiva)}</td>`; })() + '</tr>').join('') +
       '</tbody></table></div>';
   }
@@ -1456,9 +1475,9 @@
      EstaQ pero solo con tres resultados. Las horas sin marcaciones entre la primera y la última salen vacías. */
   let PRED = null, gPred = null, predPedido = 0;
   const PRED_SERIES = [
-    ['Predictivo - Contesto Agente', 'Contesto Agente', '#007FBC'],
-    ['Ingreso Cola', 'Ingreso Cola', '#1baf7a'],
-    ['Contestada sin Procesar', 'Contestada sin Procesar', '#eda100'],
+    ['Predictivo - Contesto Agente', 'Contesto Agente', '#2563eb'],
+    ['Ingreso Cola', 'Ingreso Cola', '#0d9488'],
+    ['Contestada sin Procesar', 'Contestada sin Procesar', '#c026d3'],
   ];
   async function cargarPredictivo(lista) {
     const yo = ++predPedido;
@@ -1646,7 +1665,7 @@
           // Con detalle (contactos, acuerdos, cierres): clic → de qué cliente, campaña, acuerdo y pago sale.
           const clic = m !== 'llamadas' && (c.detalle || []).length;
           const attrs = clic ? ` data-ag="${esc(a.agente)}" data-h="${h}" tabindex="0" role="button"` : '';
-          return `<td style="background:${tono(fr)}" class="${fr > .55 ? 'osc' : ''} ${marca(h)}${clic ? ' clic' : ''}"${attrs} title="${esc(a.agente)} · ${hora(h)}&#10;Llamadas ${nf(c.llamadas)} · Contactos ${nf(c.contactos)}&#10;Acuerdos ${nf(c.acuerdos)} (${money(c.valor_acuerdos)}) · Cierres ${nf(c.cierres)} (${money(c.recaudo)})${clic ? '&#10;Clic: ver de qué clientes sale' : ''}">${nf(c[m])}</td>`;
+          return `<td style="background:${tono(fr, RGB_MET[m] || SEQ)}" class="${fr > .55 ? 'osc' : ''} ${marca(h)}${clic ? ' clic' : ''}"${attrs} title="${esc(a.agente)} · ${hora(h)}&#10;Llamadas ${nf(c.llamadas)} · Contactos ${nf(c.contactos)}&#10;Acuerdos ${nf(c.acuerdos)} (${money(c.valor_acuerdos)}) · Cierres ${nf(c.cierres)} (${money(c.recaudo)})${clic ? '&#10;Clic: ver de qué clientes sale' : ''}">${nf(c[m])}</td>`;
         }).join('') + (() => {
           const clic = m !== 'llamadas' && a[m] > 0 && AGE.celdas.some(c => c.agente === a.agente && (c.detalle || []).length);
           return `<td class="tot${clic ? ' clic' : ''}"${clic ? ` data-ag="${esc(a.agente)}" data-h="" tabindex="0" role="button" title="Clic: ver de qué clientes sale (todas las horas)"` : ''}>${nf(a[m])}</td></tr>`;
@@ -1721,7 +1740,7 @@
      Usan los mismos datos ya leídos (SMS, IVR y agentes); solo el conteo del reimpacto va a BigQuery, con su botón.
      pintarKpis las repinta cada vez que cambia algo. */
   const SIN_AGENTE = '(sin agente)';
-  const COLOR = { contacto: '#007FBC', acuerdo: '#eb6834', cierre: '#1baf7a', asesor: '#667085', ivr: '#6941c6', alerta: '#b42318' };
+  const COLOR = { contacto: '#2563eb', acuerdo: '#c026d3', cierre: '#059669', asesor: '#667085', ivr: '#7c3aed', alerta: '#b42318' };   // los de los KPIs
   const espera = txt => `<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> ${txt}</div>`;
 
   // Tendencia por día: agentes (por_dia) + IVR (celdas por fecha). Una métrica en la gráfica; la tabla, todas.
@@ -1813,13 +1832,54 @@
     ctx.restore();
   } };
   Chart.register(ETQ);
+  /* Degradado (jtortiz 17/12/2026: «que las gráficas tomen el estilo de los KPIs, en efectos y colores»): cada color
+     sólido de barra pasa a un degradado vertical (abajo el color, arriba más claro) con sombra suave, como las
+     tarjetas del resumen; las líneas llevan un área del mismo color que se desvanece. Vale para todas las gráficas. */
+  const hexRgb = col => { const m = /^#([0-9a-f]{6})$/i.exec(String(col || '').trim()); if (!m) return null; const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+  const aclarar = (rgb, t) => `rgb(${rgb.map(x => Math.round(x + (255 - x) * t)).join(',')})`;
+  function degradadoBarra(ch, col, horiz) {
+    const a = ch.chartArea, rgb = hexRgb(col);
+    if (!a || !rgb) return col;
+    const g = horiz ? ch.ctx.createLinearGradient(a.left, 0, a.right, 0) : ch.ctx.createLinearGradient(0, a.bottom, 0, a.top);
+    g.addColorStop(0, `rgb(${rgb.join(',')})`); g.addColorStop(1, aclarar(rgb, .32));
+    return g;
+  }
+  const DEG = { id: 'degradado',
+    beforeUpdate(ch) {
+      const horiz = ch.options.indexAxis === 'y';
+      ch.data.datasets.forEach(d => {
+        if (d.$deg) return;
+        d.$deg = true;
+        const tipo = d.type || ch.config.type;
+        if (tipo === 'bar') {
+          const base = d.backgroundColor;
+          d.backgroundColor = c => degradadoBarra(c.chart,
+            typeof base === 'function' ? base(c) : Array.isArray(base) ? base[c.dataIndex ?? 0] : base, horiz);
+        } else if (tipo === 'line' && d.fill === undefined && hexRgb(d.borderColor)) {
+          const rgb = hexRgb(d.borderColor).join(',');
+          d.fill = 'origin';
+          d.backgroundColor = c => { const a = c.chart.chartArea; if (!a) return 'transparent';
+            const g = c.chart.ctx.createLinearGradient(0, a.top, 0, a.bottom);
+            g.addColorStop(0, `rgba(${rgb},.28)`); g.addColorStop(1, `rgba(${rgb},0)`); return g; };
+        }
+      });
+    },
+    beforeDatasetDraw(ch, args) {
+      if ((ch.data.datasets[args.index].type || ch.config.type) !== 'bar') return;
+      const x = ch.ctx; x.save(); x.shadowColor = 'rgba(16, 24, 40, .18)'; x.shadowBlur = 8; x.shadowOffsetY = 3;
+    },
+    afterDatasetDraw(ch, args) {
+      if ((ch.data.datasets[args.index].type || ch.config.type) === 'bar') ch.ctx.restore();
+    } };
+  Chart.register(DEG);
   // Colores sólidos: SMS = azul de Omnic (C.s1); IVR = violeta; mejor / peor = verde y rojo de estado
   // (siempre con su palabra en la nota y el cuadro). La hora en curso va un paso más oscuro del mismo color.
-  const K = { sms: C.s1, smsAhora: '#005A86', ivr: '#6250d6', ivrAhora: '#4532b0', bueno: '#0ca30c', malo: '#d03b3b', gris: '#C9D0D8' };
+  // Colores de los KPIs (jtortiz 17/12/2026): SMS turquesa, IVR violeta, bien verde, mal rojo.
+  const K = { sms: '#0d9488', smsAhora: '#115e59', ivr: '#7c3aed', ivrAhora: '#5b21b6', bueno: '#059669', malo: '#dc2626', gris: '#C9D0D8' };
   // Plataformas de SMS en la gráfica por hora (jtortiz 16/12/2026): COCOM (Colab o API de Infobip) y Raptor.
   const ORDEN_PLAT = ['COCOM', 'API', 'Raptor'];
   const NOMBRE_PLAT = { COCOM: 'COCOM', API: 'COCOM (API)', Raptor: 'Raptor' };
-  const COLOR_PLAT = { COCOM: C.s1, API: C.s3, Raptor: C.s2 };   // los tres primeros de la paleta validada
+  const COLOR_PLAT = { COCOM: '#0d9488', API: '#2563eb', Raptor: '#c026d3' };   // colores de los KPIs
   // Barras apiladas: la punta redondeada solo en el segmento de arriba de cada hora y 2 px de blanco entre segmentos.
   const arribaDe = ctx => { const ch = ctx.chart, i = ctx.dataIndex; let k = -1;
     ch.data.datasets.forEach((d, j) => { if (ch.isDatasetVisible(j) && +d.data[i] > 0) k = j; }); return k; };
