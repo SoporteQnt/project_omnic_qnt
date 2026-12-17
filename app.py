@@ -18706,6 +18706,14 @@ def ivr_seguimiento_ivr():
         bq_client, _seguimiento_alcance(), d, h, hoy, refrescar=r))
 
 
+@app.route("/api/ivr/seguimiento/predictivo")
+def ivr_seguimiento_predictivo():
+    """Predictivo: Contesto Agente, Contestada sin Procesar e Ingreso Cola por cuarto de hora (jtortiz 17/12/2026)."""
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("el Predictivo", lambda d, h, hoy, r: _sp.obtener_predictivo(
+        bq_client, _seguimiento_alcance(), d, h, hoy, refrescar=r))
+
+
 @app.route("/api/ivr/seguimiento/agentes")
 def ivr_seguimiento_agentes():
     import seguimiento_procesos as _sp

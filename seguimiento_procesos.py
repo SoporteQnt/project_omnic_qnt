@@ -42,6 +42,7 @@ import pytz
 from google.cloud import bigquery
 
 import contacto as ct
+import analitica_marcador as am
 import dashboard_marcador as dm
 import tipificacion_marcador as tm
 
@@ -63,7 +64,10 @@ EFECTIVA = dm.RESULTADOS_ESCUCHO[0]    # "Efectiva Audio 1"
 REGLAS = {
     "sms": ("La hora es la del envío del SMS (la tabla no guarda la hora del clic). COCOM: si el día está en "
             "Omnic SMS (Colab), de ahí, con clics; si no, de la API de Infobip: todo lo de la cuenta QNT (portal y "
-            "Omnic), un SMS por ID de mensaje, sin clics. Lo enviado con la cuenta Infobip de Valoro no se cuenta."),
+            "Omnic), un SMS por ID de mensaje, sin clics. Lo enviado con la cuenta Infobip de Valoro no se cuenta. "
+            "Operación: cada campaña de SMS cuenta entera para la operación de la mayoría de sus clientes (dueño del "
+            "teléfono según el Operado_Por del intradía, por el contacto o el número), como las campañas de EstaQ; "
+            "los teléfonos que no están en la cartera no cuentan para decidirla."),
     "sms_analisis": (f"Mejor hora y ranking: SMS entregados del Colab (el único con clics) en sus últimos {DIAS_CLIC} días hasta "
                      f"«Hasta»; la hora es la de inicio de la campaña, no la del envío de cada SMS. Ranking: campañas con "
                      f"{f'{MIN_ENVIADOS_RANKING:,}'.replace(',', '.')} SMS o más; «bajo la mediana» = menos clic que la mitad de las campañas. "
@@ -71,6 +75,10 @@ REGLAS = {
                      "por ID de mensaje) y, del Colab, el % de clic por SMS según cuántos recibió el cliente esa semana."),
     "ivr": (f"«{EFECTIVA}» = el cliente oyó el audio completo. Hora = cuando se marcó (FechaMod). "
             "Las llamadas llegan a BigQuery con ~30 min de retraso."),
+    "predictivo": ("Marcaciones de las campañas Predictivo de la lista con resultado «Predictivo - Contesto Agente», "
+                   "«Contestada sin Procesar» o «Ingreso Cola», por cuarto de hora de cuando se marcó (FechaMod), "
+                   "como la gráfica «Total Marcaciones» de EstaQ; con varios días, por hora (suma de los días). "
+                   "Llegan a BigQuery con ~30 min de retraso."),
     "agentes": (f"Contacto = la gestión que el asesor guardó en la llamada quedó «Cliente contactado» (titular). "
                 f"Acuerdo = acuerdo del comité creado hasta {ACUERDO_MIN} min después de la llamada (antes de la "
                 f"siguiente llamada con asesor del cliente). Cierre = el cliente pagó desde el día del acuerdo hasta "
@@ -123,6 +131,7 @@ TABLA_INFOBIP_QNT = f"{ct.P}.Temporal.SmsInfobip"
 EN_VIVO = "en_vivo"
 PORTAL_COCOM = "Portal COCOM"
 _ES_RAPTOR = "REGEXP_CONTAINS(UPPER(IFNULL(Traffic_Source, '')), r'RAPTOR|RATOR')"
+SIN_DATOS_OP = "SIN DATOS"   # SMS a un teléfono que no está en la cartera (intradía): sin operación
 EN_COCOM_API = "('COCOM API', 'COCOM PORTAL')"   # = sms_cocom_api.EN_COCOM_API (COCOM copiado de la API a Omnic_SMS)
 
 SQL_SMS = f"""
@@ -134,7 +143,7 @@ ya_api AS (   -- message_id que sms_cocom_api ya copió a Omnic_SMS (salen de ah
   SELECT DISTINCT Id_Mensaje_ AS message_id FROM `{TABLA_SMS}`
   WHERE Done_At BETWEEN @desde AND @hasta AND Traffic_Source IN {EN_COCOM_API} AND Id_Mensaje_ IS NOT NULL),
 api AS (   -- COCOM por la API de Infobip: un SMS por message_id, solo días sin Colab y lo aún no copiado
-  SELECT message_id, ANY_VALUE(bulk_id) AS bulk_id, MIN(sent_at) AS sent_at,
+  SELECT message_id, ANY_VALUE(bulk_id) AS bulk_id, MIN(sent_at) AS sent_at, ANY_VALUE(destino) AS destino,
          ARRAY_AGG(estado ORDER BY fecha_actualizacion DESC LIMIT 1)[OFFSET(0)] AS estado, ANY_VALUE(texto) AS texto
   FROM `{TABLA_INFOBIP_QNT}`
   WHERE sent_at >= TIMESTAMP(@desde, '{ct.TZ}') AND sent_at < TIMESTAMP(DATE_ADD(@hasta, INTERVAL 1 DAY), '{ct.TZ}')
@@ -146,6 +155,17 @@ log_api AS (   -- campaña y usuario de lo que salió desde Omnic
          ANY_VALUE(NULLIF(TRIM(plantilla), '')) AS plantilla
   FROM `{TABLA_SMS_LOG}`
   WHERE message_id IN (SELECT message_id FROM api)
+  GROUP BY 1),
+cli AS (   -- operación del cliente (Operado_Por__c del intradía), como el filtro Operación de la página
+  SELECT cli, {am._GRUPO_SQL} AS operacion
+  FROM (SELECT Contacto__c AS cli, MAX(Operado_Por__c) AS o FROM `{dm.TABLA_INTRADIA}`
+        WHERE Contacto__c IS NOT NULL GROUP BY 1)),
+tel AS (   -- operación de cada teléfono (últimos 10 dígitos); si un número es de varios clientes, gana una operación de QNT
+  SELECT tel, ARRAY_AGG(operacion ORDER BY IF(operacion IN ('OTROS', '{SIN_DATOS_OP}'), 1, 0), operacion LIMIT 1)[OFFSET(0)] AS operacion
+  FROM (SELECT DISTINCT RIGHT(REGEXP_REPLACE(t, r'\\D', ''), 10) AS tel, c.operacion
+        FROM `{dm.TABLA_INTRADIA}` i, UNNEST([i.Telefono_1, i.Telefono_2, i.Telefono_3]) t
+        JOIN cli c ON c.cli = i.Contacto__c
+        WHERE t IS NOT NULL AND LENGTH(REGEXP_REPLACE(t, r'\\D', '')) >= 10)
   GROUP BY 1)
 SELECT EXTRACT(HOUR FROM SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', Communication_Start_Date)) AS hora,
        IF({_ES_RAPTOR}, 'Raptor', 'COCOM') AS plataforma,
@@ -153,41 +173,48 @@ SELECT EXTRACT(HOUR FROM SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', Communication_
        IFNULL(NULLIF(TRIM(User_Name), ''), '{SIN_DATO}') AS usuario,
        IFNULL(NULLIF(TRIM(Communication_Name), ''), '{SIN_DATO}') AS campana,
        CAST(NULL AS DATE) AS dia_en_vivo,
+       COALESCE(oc.operacion, ot.operacion, '{SIN_DATOS_OP}') AS operacion,
        COUNT(*) AS enviados,
        COUNTIF(IFNULL(Clicks, 0) > 0) AS con_clic,
        CAST(IFNULL(SUM(Clicks), 0) AS INT64) AS clics,
        MIN(Text) AS texto_a, MAX(Text) AS texto_b
-FROM `{TABLA_SMS}`
+FROM `{TABLA_SMS}` s
+LEFT JOIN cli oc ON oc.cli = s.Contacto__c
+LEFT JOIN tel ot ON ot.tel = RIGHT(CAST(s.`To` AS STRING), 10)
 WHERE Done_At BETWEEN @desde AND @hasta
   AND (@buscar = '' OR STRPOS(UPPER(CONCAT(IFNULL(Communication_Name, ''), ' ', IFNULL(Id_campana, ''), ' ',
                                            IFNULL(Id_Mensaje_, ''))), @buscar) > 0)
-GROUP BY 1, 2, 3, 4, 5, 6
+GROUP BY 1, 2, 3, 4, 5, 6, 7
 UNION ALL
 SELECT EXTRACT(HOUR FROM DATETIME(a.sent_at, '{ct.TZ}')) AS hora, 'COCOM' AS plataforma,
        IFNULL(INITCAP(NULLIF(TRIM(a.estado), '')), '{SIN_DATO}') AS estado,
        COALESCE(NULLIF(TRIM(l.usuario), ''), '{PORTAL_COCOM}') AS usuario,
        COALESCE(NULLIF(TRIM(l.campana), ''), CONCAT('{PORTAL_COCOM} · lote ', IFNULL(NULLIF(a.bulk_id, ''), '{SIN_DATO}'))) AS campana,
        DATE(a.sent_at, '{ct.TZ}') AS dia_en_vivo,
+       IFNULL(ap.operacion, '{SIN_DATOS_OP}') AS operacion,
        COUNT(*) AS enviados, 0 AS con_clic, 0 AS clics,
        MIN(COALESCE(l.plantilla, a.texto)) AS texto_a, MAX(COALESCE(l.plantilla, a.texto)) AS texto_b
 FROM api a LEFT JOIN log_api l USING (message_id)
+LEFT JOIN tel ap ON ap.tel = RIGHT(REGEXP_REPLACE(IFNULL(a.destino, ''), r'\\D', ''), 10)
 WHERE @buscar = '' OR STRPOS(UPPER(CONCAT(IFNULL(l.campana, ''), ' ', IFNULL(a.bulk_id, ''))), @buscar) > 0
-GROUP BY 1, 2, 3, 4, 5, 6
+GROUP BY 1, 2, 3, 4, 5, 6, 7
 UNION ALL
 SELECT EXTRACT(HOUR FROM DATETIME(fecha_envio, '{ct.TZ}')) AS hora, 'Raptor' AS plataforma,
        IFNULL(NULLIF(TRIM(resultado), ''), '{SIN_DATO}') AS estado,
        IFNULL(NULLIF(TRIM(usuario), ''), '{SIN_DATO}') AS usuario,
        IFNULL(NULLIF(TRIM(campana), ''), '{SIN_DATO}') AS campana,
        DATE(fecha_envio, '{ct.TZ}') AS dia_en_vivo,
+       IFNULL(rt.operacion, '{SIN_DATOS_OP}') AS operacion,
        COUNT(*) AS enviados, 0 AS con_clic, 0 AS clics,
        MIN(COALESCE(NULLIF(TRIM(plantilla), ''), mensaje)) AS texto_a,
        MAX(COALESCE(NULLIF(TRIM(plantilla), ''), mensaje)) AS texto_b
 FROM `{TABLA_SMS_LOG}`
+LEFT JOIN tel rt ON rt.tel = RIGHT(REGEXP_REPLACE(IFNULL(telefono, ''), r'\\D', ''), 10)
 WHERE DATE(fecha_envio, '{ct.TZ}') BETWEEN @desde AND @hasta
   AND (resultado = 'ENVIADO_RAPTOR' OR STARTS_WITH(IFNULL(bulk_id, ''), 'RAPTOR-'))
   AND DATE(fecha_envio, '{ct.TZ}') NOT IN (SELECT dia FROM dias_tabla WHERE plataforma = 'Raptor')
   AND (@buscar = '' OR STRPOS(UPPER(IFNULL(campana, '')), @buscar) > 0)
-GROUP BY 1, 2, 3, 4, 5, 6"""
+GROUP BY 1, 2, 3, 4, 5, 6, 7"""
 
 
 # ─── Texto del mensaje de cada campaña (jtortiz 04/12/2026: «que salgan los mensajes que se enviaron
@@ -261,7 +288,8 @@ def armar_sms(filas: list) -> dict:
         muestras.setdefault(campana, []).extend([f.get("texto_a"), f.get("texto_b")])
         por_campana[campana] = por_campana.get(campana, 0) + int(f["enviados"] or 0)
         salida.append({"hora": int(f["hora"]), "plataforma": f["plataforma"], "estado": f["estado"],
-                       "usuario": f["usuario"], "campana": campana, "enviados": int(f["enviados"] or 0),
+                       "usuario": f["usuario"], "campana": campana, "operacion": f.get("operacion") or SIN_DATOS_OP,
+                       "enviados": int(f["enviados"] or 0),
                        "con_clic": int(f["con_clic"] or 0), "clics": int(f["clics"] or 0),
                        "fuente": EN_VIVO if dia else "tabla"})
 
@@ -291,7 +319,7 @@ def obtener_sms(client, desde: date, hasta: date, hoy: date, buscar: str = "", r
         datos["leido"] = _ahora()
         return datos
 
-    datos = ct._guardado(("seguimiento_sms", desde, hasta, buscar), _ttl(hasta, hoy), calcular, refrescar=refrescar)
+    datos = ct._guardado(("seguimiento_sms_op", desde, hasta, buscar), _ttl(hasta, hoy), calcular, refrescar=refrescar)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "regla": REGLAS["sms"], **datos}
 
 
@@ -347,6 +375,49 @@ def obtener_ivr(client, alcance: "tm.Alcance", desde: date, hasta: date, hoy: da
     datos = ct._guardado(("seguimiento_ivr", alcance.clave(), desde, hasta), _ttl(hasta, hoy), calcular,
                          refrescar=refrescar)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "regla": REGLAS["ivr"], **datos}
+
+
+# ─── 2b. Predictivo: total marcaciones por cuarto de hora (jtortiz 17/12/2026) ─────────────
+# «Como la gráfica Total Marcaciones de EstaQ, pero solo Contesto Agente, Contestada sin Procesar e
+# Ingreso Cola». Solo las campañas Predictivo de la lista.
+RESULTADOS_PREDICTIVO = ["Predictivo - Contesto Agente", "Contestada sin Procesar", "Ingreso Cola"]
+
+SQL_PREDICTIVO = f"""
+SELECT Fecha AS fecha, EXTRACT(HOUR FROM t) AS hora, DIV(EXTRACT(MINUTE FROM t), 15) * 15 AS minuto,
+       resultado, COUNT(*) AS n
+FROM (SELECT Fecha, resultado, {_HORA_LLAMADA} AS t
+      FROM {dm.MARCADOR_SIN_REPETIDOS}
+      WHERE {tm.FILTRO_ALCANCE} AND Tipo = 'Predictivo' AND resultado IN UNNEST(@res_pred))
+WHERE t IS NOT NULL
+GROUP BY 1, 2, 3, 4
+ORDER BY 1, 2, 3, 4"""
+
+
+def armar_predictivo(filas: list) -> dict:
+    """Filas de SQL_PREDICTIVO → {filas: [{fecha, hora, minuto, resultado, n}], resultados, total}. Puro."""
+    out = []
+    for f in filas:
+        if f.get("hora") is None or f.get("resultado") not in RESULTADOS_PREDICTIVO:
+            continue
+        fecha = f["fecha"].isoformat() if hasattr(f["fecha"], "isoformat") else str(f["fecha"])
+        out.append({"fecha": fecha, "hora": int(f["hora"]), "minuto": int(f.get("minuto") or 0),
+                    "resultado": f["resultado"], "n": int(f.get("n") or 0)})
+    total = {r: sum(x["n"] for x in out if x["resultado"] == r) for r in RESULTADOS_PREDICTIVO}
+    return {"filas": out, "resultados": RESULTADOS_PREDICTIVO, "total": total,
+            "fechas": sorted({x["fecha"] for x in out})}
+
+
+def obtener_predictivo(client, alcance: "tm.Alcance", desde: date, hasta: date, hoy: date, refrescar: bool = False) -> dict:
+    params = alcance.parametros(desde, hasta) + [bigquery.ArrayQueryParameter("res_pred", "STRING", RESULTADOS_PREDICTIVO)]
+
+    def calcular():
+        datos = armar_predictivo(_leer(client, SQL_PREDICTIVO, params))
+        datos["leido"] = _ahora()
+        return datos
+
+    datos = ct._guardado(("seguimiento_predictivo", alcance.clave(), desde, hasta), _ttl(hasta, hoy), calcular,
+                         refrescar=refrescar)
+    return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "regla": REGLAS["predictivo"], **datos}
 
 
 # ─── 3. Agentes: contacto, acuerdo y cierre por agente × hora ──────────────
