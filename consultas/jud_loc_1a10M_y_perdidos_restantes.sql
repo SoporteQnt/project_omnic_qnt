@@ -1,12 +1,12 @@
--- JURÍDICO · LOCALIZADOS + PERDIDOS RESTANTES con saldo de 1 a 10 millones (jtortiz 16/12/2026)
--- QNT_JUD y QNT_PERSONA_JURIDICA con Saldo_Capital_cliente >= 1.000.000 y < 10.000.000:
---   · todos los LOCALIZADO (contacto efectivo en los últimos 6 meses, pero no este mes);
---   · los PERDIDO que NO están en los 1.500 mejores (consultas/jud_mejores_perdidos_1500.sql; aquí se recalculan con el
---     mismo orden: contacto más reciente, más días con contacto, Contacto__c), así ninguno se repite.
--- Mismos filtros y teléfono que los 1.500: etapas judiciales cerradas fuera (con IFNULL: sin etapa se queda), mora
--- distinta de -99, sin acuerdo desde el 01/12, sin recaudo del mes, último contacto antes del 01/12, con Telefono_1.
--- Telefono_1 = el del último contacto efectivo si se puede marcar; si no, el del intradía (tel2 = alterno).
--- Orden: localizados primero, luego perdidos; dentro de cada uno, contacto más reciente primero.
+-- JURÍDICO · localizados de 1 a 10 millones + todos los perdidos que NO carga «MEJOR 1.5M PERDIDOS JUD ANA AM» (jtortiz 16/12/2026)
+-- QNT_JUD y QNT_PERSONA_JURIDICA, sin etapas judiciales cerradas (con IFNULL), mora distinta de -99, sin acuerdo desde
+-- el 01/12, sin recaudo del mes y con último contacto antes del 01/12 (los mismos filtros de la programación #11).
+--   LOCALIZADO: todos los de saldo capital >= 1.000.000 y < 10.000.000.
+--   PERDIDO: todos (cualquier saldo) menos los 1.500 de la programación #11 (mejores_1500 repite su orden y su LIMIT;
+--            el 16/12/2026 no había empates en el corte, así que salen los mismos).
+-- Teléfono: el del último contacto efectivo que se puede marcar; si no, el del intradía (tel2 = el del intradía).
+-- El 16/12/2026: 308 localizados + 9.253 perdidos, 0 repetidos con la programación. Lee ~1,7 GB.
+-- Si la programación #11 cambia su consulta, cambiar también base / mejores_1500.
 WITH a AS (
   SELECT * FROM `capable-arbor-209819.Campanas.Campanas_intradia`
   QUALIFY ROW_NUMBER() OVER (PARTITION BY Contacto__c ORDER BY Contacto__c) = 1
@@ -27,35 +27,20 @@ g AS (
     AND UPPER(IFNULL(ges_canal, '')) NOT IN ('PAGINA WEB', 'FACEBOOK', 'INSTAGRAM')
     AND ID_ContactoSalesforce IN (SELECT Contacto__c FROM a WHERE Operado_Por__c IN ('QNT_JUD', 'QNT_PERSONA_JURIDICA'))
 ),
-bloq AS (   -- números que no se marcan: tutela, lista negra o desconectado. El «equivocado» DESPUÉS del contacto no
-            -- saca el número (regla del teléfono del contacto, 26/11/2026; el intradía hace lo mismo)
+bloq AS (
   SELECT Contacto__c AS cli, telefono AS tel FROM `capable-arbor-209819.Temporal.Omnic_Telefonos_Estado`
   WHERE estado IN ('lista_negra', 'desconectado')
   UNION DISTINCT
   SELECT g.cli, g.tel FROM g JOIN `capable-arbor-209819.Tablas_Reporteria.Telefonos_Tutela` t
     ON RIGHT(REGEXP_REPLACE(IFNULL(t.Telefono, ''), r'\D', ''), 10) = g.tel
 ),
-uc AS (     -- teléfono del último contacto efectivo que se puede marcar
+uc AS (
   SELECT g.cli, g.tel FROM g LEFT JOIN bloq ON bloq.cli = g.cli AND bloq.tel = g.tel
   WHERE bloq.tel IS NULL AND REGEXP_CONTAINS(g.tel, r'^(3\d{9}|60\d{8})$')
   QUALIFY ROW_NUMBER() OVER (PARTITION BY g.cli ORDER BY IF(STARTS_WITH(g.canal, 'WHATSAPP'), 1, 0), g.f DESC) = 1
 ),
-base AS (
-  SELECT a.Contacto__c,
-         COALESCE(uc.tel, a.Telefono_1) AS Telefono_1,
-         IF(uc.tel IS NOT NULL AND uc.tel != RIGHT(REGEXP_REPLACE(a.Telefono_1, r'\D', ''), 10), a.Telefono_1, NULL) AS tel2,
-         IF(uc.tel IS NOT NULL, 'último contacto', 'intradía') AS Origen_telefono,
-         a.Operado_Por__c,
-         a.localizado_historico AS Estado,
-         a.Fecha_Ultimo_contacto,
-         DATE(a.Fecha_Ultimo_contacto) AS Ultimo_contacto,
-         IFNULL(d.dias_contacto, 0) AS Dias_con_contacto,
-         a.Saldo_Capital_cliente,
-         a.Etapa_Judicial__c,
-         a.SubEtapa_Judicial__c,
-         -- puesto dentro de su estado: entre los PERDIDO es el mismo orden de los 1.500 mejores
-         ROW_NUMBER() OVER (PARTITION BY a.localizado_historico
-                            ORDER BY a.Fecha_Ultimo_contacto DESC, IFNULL(d.dias_contacto, 0) DESC, a.Contacto__c) AS puesto
+base AS (   -- los mismos filtros de la programación «MEJOR 1.5M PERDIDOS JUD ANA AM» (#11)
+  SELECT a.*, IFNULL(d.dias_contacto, 0) AS Dias_con_contacto, uc.tel AS tel_contacto
   FROM a
   LEFT JOIN dias d USING (Contacto__c)
   LEFT JOIN uc ON uc.cli = a.Contacto__c
@@ -64,17 +49,30 @@ base AS (
         "TERMINADA", "VENTA A TERCERO CESION", "VENTA A TERCEROS CESION", "VENTA DEUDU", "TERMINADO")
     AND IFNULL(a.SubEtapa_Judicial__c, "") NOT IN ("CONCURSAL", "DESISTIMIENTO TACITO", "GARANTIA", "FRACASO",
         "DESISTIMIENTO", "PAGO TOTAL")
-    AND a.localizado_historico IN ("LOCALIZADO", "PERDIDO")
     AND (a.Altura_mora != -99 OR a.Altura_mora IS NULL)
     AND (a.Fecha_Acuerdo_de_Pago__c_1 < "2026-12-01" OR a.Fecha_Acuerdo_de_Pago__c_1 IS NULL)
     AND a.Recaudo_Mes_Actual IS NULL
     AND a.Fecha_Ultimo_contacto < "2026-12-01"
     AND a.Telefono_1 IS NOT NULL
+),
+mejores_1500 AS (   -- los que carga la programación #11: perdidos, mismo orden y LIMIT 1500
+  SELECT Contacto__c FROM base
+  WHERE localizado_historico = "PERDIDO"
+  ORDER BY Fecha_Ultimo_contacto DESC, Dias_con_contacto DESC
+  LIMIT 1500
 )
-SELECT Contacto__c, Telefono_1, tel2, Estado, Origen_telefono, Operado_Por__c, Ultimo_contacto, Dias_con_contacto,
-       Saldo_Capital_cliente, Etapa_Judicial__c, SubEtapa_Judicial__c
-FROM base
-WHERE Saldo_Capital_cliente >= 1000000
-  AND Saldo_Capital_cliente < 10000000
-  AND NOT (Estado = "PERDIDO" AND puesto <= 1500)      -- los perdidos que ya van en los 1.500 mejores, fuera
-ORDER BY IF(Estado = "LOCALIZADO", 0, 1), Fecha_Ultimo_contacto DESC, Dias_con_contacto DESC, Contacto__c
+SELECT b.Contacto__c,
+       COALESCE(b.tel_contacto, b.Telefono_1) AS Telefono_1,
+       IF(b.tel_contacto IS NOT NULL AND b.tel_contacto != RIGHT(REGEXP_REPLACE(b.Telefono_1, r'\D', ''), 10), b.Telefono_1, NULL) AS tel2,
+       b.localizado_historico AS Estado,
+       IF(b.tel_contacto IS NOT NULL, 'último contacto', 'intradía') AS Origen_telefono,
+       b.Operado_Por__c,
+       DATE(b.Fecha_Ultimo_contacto) AS Ultimo_contacto,
+       b.Dias_con_contacto,
+       b.Saldo_Capital_cliente,
+       b.Etapa_Judicial__c,
+       b.SubEtapa_Judicial__c
+FROM base b
+WHERE (b.localizado_historico = "LOCALIZADO" AND b.Saldo_Capital_cliente >= 1000000 AND b.Saldo_Capital_cliente < 10000000)
+   OR (b.localizado_historico = "PERDIDO" AND b.Contacto__c NOT IN (SELECT Contacto__c FROM mejores_1500))
+ORDER BY IF(b.localizado_historico = "LOCALIZADO", 0, 1), b.Fecha_Ultimo_contacto DESC, b.Dias_con_contacto DESC, b.Contacto__c
