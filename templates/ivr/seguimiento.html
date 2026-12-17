@@ -530,6 +530,41 @@
   // Paleta validada de Omnic (CT.C en contacto/base.html), en el mismo orden.
   const C = { s1: '#007FBC', s2: '#eb6834', s3: '#1baf7a', gris: '#98A3AF', rejilla: '#DFE4EA' };
   const SEQ = [0, 127, 188];   // rampa secuencial del azul de Omnic (mapa de calor: claro → oscuro)
+  // Estilo de las gráficas (jtortiz 16/12/2026: «se ven como borrosas, cambia el estilo a algo más profesional»):
+  // lienzo al doble de resolución (nítido con el escalado de Windows), colores sólidos (antes al 70 %),
+  // barras de 24 px como máximo con la punta redondeada, rejilla de una línea fina y textos en tinta, no en gris claro.
+  // Superficie de la tarjeta (blanco, o el gris oscuro del tema oscuro): espacios entre segmentos y aro de los puntos.
+  const SUP = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || '#fff';
+  (function () {
+    const css = getComputedStyle(document.documentElement), v = (n, d) => css.getPropertyValue(n).trim() || d;
+    const D_ = Chart.defaults;
+    D_.devicePixelRatio = Math.max(2, window.devicePixelRatio || 1);
+    D_.color = v('--text-3', '#667085');
+    D_.font.size = 12;
+    D_.scale.grid.color = v('--surface-2', '#EEF1F4');   // rejilla un paso sobre la superficie
+    D_.scale.grid.tickLength = 0;
+    D_.scale.border.display = false;
+    D_.scale.ticks.padding = 8;
+    D_.scale.title.font = { size: 11, weight: '600' };
+    D_.scale.title.color = v('--text-2', '#4D5762');
+    D_.elements.bar.borderRadius = { topLeft: 4, topRight: 4 };
+    D_.elements.bar.borderSkipped = 'start';
+    D_.datasets.bar.maxBarThickness = 24;
+    D_.datasets.bar.categoryPercentage = 0.72;
+    D_.elements.line.borderWidth = 2;
+    D_.elements.line.borderCapStyle = 'round';
+    D_.elements.line.borderJoinStyle = 'round';
+    D_.elements.point.radius = 4;
+    D_.elements.point.hoverRadius = 6;
+    D_.elements.point.borderColor = SUP;
+    D_.elements.point.borderWidth = 2;
+    const t = D_.plugins.tooltip;
+    t.padding = 10; t.boxPadding = 4; t.usePointStyle = true;
+    t.titleFont = { size: 12, weight: '600' }; t.bodyFont = { size: 12 }; t.titleMarginBottom = 6;
+    const l = D_.plugins.legend.labels;
+    l.usePointStyle = true; l.pointStyle = 'rectRounded'; l.boxWidth = 10; l.boxHeight = 10; l.padding = 14;
+    l.color = v('--text-2', '#4D5762');
+  })();
   const NOMBRE_TIPO = { Predictivo: 'Predictivo', Audio: 'IVR Audio', ColaOpcion: 'IVR doble/triple vía', Cola: 'Cola' };
   // Operación de cada campaña (la misma de En vivo), en su orden; se recuerda en este navegador.
   const ORDEN_OP = ['DIGITAL', 'SATELITES', 'MANTENIMIENTO', 'RBK', 'JURIDICO', 'RECAUDO', 'OTROS', 'SIN DATOS'];
@@ -859,18 +894,16 @@
     // Enviados: una serie por plataforma, apiladas (qué plataforma envía a cada hora). La hora en curso más fuerte.
     const plats = [...new Set(horas.flatMap(h => Object.keys(porHora.get(h).plat || {})))].sort((a, b) => ORDEN_PLAT.indexOf(a) - ORDEN_PLAT.indexOf(b));
     const apilar = env && plats.length > 1;
-    const color = (base, h) => h === ahora ? base : claro(base, .7);
+    const color = (base, h) => h === ahora && base === K.sms ? K.smsAhora : base;
     let series;
     if (apilar) {
       series = plats.map(pl => ({ label: NOMBRE_PLAT[pl] || pl, data: horas.map(h => (porHora.get(h).plat || {})[pl] || 0), stack: 's',
-        backgroundColor: horas.map(h => color(COLOR_PLAT[pl] || K.gris, h)), borderRadius: 4, maxBarThickness: 38 }));
+        backgroundColor: COLOR_PLAT[pl] || K.gris, borderRadius: radioPila, borderColor: SUP, borderWidth: bordePila }));
     } else {
-      series = [{ label: nombre, data: datos, borderRadius: 6, maxBarThickness: 38, backgroundColor: horas.map(h => color(K.sms, h)) }];
-      // Clics: además la línea del % de clic de cada hora (eje derecho), para ver cantidad y calidad juntas.
-      if (!env && !tasa && tot.clics) series.push({ type: 'line', label: '% de clic', yAxisID: 'y1', data: horas.map(h => pct(porHora.get(h).con_clic, porHora.get(h).enviados)),
-        borderColor: '#344054', backgroundColor: '#344054', borderWidth: 2, pointRadius: 3, cubicInterpolationMode: 'monotone', order: -1 });
+      // Sin la línea del % de clic en un segundo eje (16/12/2026): dos escalas en una gráfica confunden;
+      // el % de clic tiene su propia vista («% de clic») y sale en el cuadro de cada hora.
+      series = [{ label: nombre, data: datos, backgroundColor: horas.map(h => color(K.sms, h)) }];
     }
-    const conLinea = series.some(x => x.type === 'line');
     if (gSms) gSms.destroy();
     gSms = new Chart(el('sGraf'), {
       type: 'bar',
@@ -882,7 +915,7 @@
         // Clic en una barra: abre «Mensajes enviados» en esa hora.
         onClick: (ev, els) => { if (els.length) abrirMensajes(horas[els[0].index]); },
         onHover: (ev, els) => { ev.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
-        plugins: { legend: { display: apilar || conLinea, position: 'top', align: 'end', labels: { boxWidth: 12, boxHeight: 12, font: { size: 11 } } },
+        plugins: { legend: { display: apilar, position: 'top', align: 'end' },
           etq: { fmt: v => tasa ? nf(v, 2) : nf(v), ocultarCero: true, total: apilar },
           tooltip: { bodyFont: { size: 11 }, footerFont: { size: 11, weight: 'normal' }, footerColor: '#e4e7ec', filter: it => it.datasetIndex === 0, callbacks: {
           title: it => `De ${it[0].label} a ${hora(horas[it[0].dataIndex] + 1)}`,
@@ -902,10 +935,8 @@
             return lineas;
           } } } },
         scales: { x: { stacked: apilar, grid: { display: false } },
-                  y: { stacked: apilar, beginAtZero: true, grace: '10%', grid: { color: C.rejilla }, border: { display: false }, title: { display: true, text: tasa ? '% de SMS con clic' : env ? 'SMS enviados' : 'Clics' },
-                       ticks: { callback: v => tasa ? nf(v, 1) + ' %' : nf(v) } },
-                  y1: { display: conLinea, position: 'right', beginAtZero: true, grace: '10%', grid: { display: false }, border: { display: false },
-                        title: { display: true, text: '% de clic' }, ticks: { callback: v => nf(v, 2) + ' %' } } } }
+                  y: { stacked: apilar, beginAtZero: true, grace: '10%', title: { display: true, text: tasa ? '% de SMS con clic' : env ? 'SMS enviados' : 'Clics' },
+                       ticks: { maxTicksLimit: 6, callback: v => tasa ? nf(v, 1) + ' %' : nf(v) } } } }
     });
   }
 
@@ -960,14 +991,14 @@
       if (gIvr) gIvr.destroy();
       gIvr = new Chart(el('iGraf'), {
         type: 'bar',
-        data: { labels: IVR.horas.map(hora), datasets: [{ label: 'Efectiva Audio 1', data: IVR.horas.map(h => val(mapa.get(f + '|' + h))), borderRadius: 6, maxBarThickness: 38,
-                backgroundColor: IVR.horas.map(h => D.es_hoy !== false && h === new Date().getHours() ? K.ivr : claro(K.ivr, .7)) }] },
+        data: { labels: IVR.horas.map(hora), datasets: [{ label: 'Efectiva Audio 1', data: IVR.horas.map(h => val(mapa.get(f + '|' + h))),
+                backgroundColor: IVR.horas.map(h => D.es_hoy !== false && h === new Date().getHours() ? K.ivrAhora : K.ivr) }] },
         options: { maintainAspectRatio: false, layout: { padding: { top: 18 } }, plugins: { legend: { display: false }, etq: { fmt: v => tasa ? nf(v, 1) : nf(v), ocultarCero: true }, tooltip: { callbacks: {
             title: it => `${fechaCorta(f)} · ${it[0].label}`,
             label: it => { const c = mapa.get(f + '|' + IVR.horas[it.dataIndex]); return [`Efectiva Audio 1: ${nf(c.efectiva)}`, `Marcados IVR: ${nf(c.marcados)}`, `% efectiva: ${pctTxt(pct(c.efectiva, c.marcados))}`, ...lineasCampIvr(c)]; } } } },
           scales: { x: { grid: { display: false } },
-                    y: { beginAtZero: true, grid: { color: C.rejilla }, border: { display: false }, title: { display: true, text: tasa ? '% de los marcados' : 'Efectiva Audio 1' },
-                         ticks: { callback: v => tasa ? nf(v, 1) + ' %' : nf(v) } } } }
+                    y: { beginAtZero: true, grace: '10%', title: { display: true, text: tasa ? '% de los marcados' : 'Efectiva Audio 1' },
+                         ticks: { maxTicksLimit: 6, callback: v => tasa ? nf(v, 1) + ' %' : nf(v) } } } }
       });
       return;
     }
@@ -1212,15 +1243,15 @@
     const valores = dias.map(M.v);
     gTen = new Chart(el('tGraf'), {
       type: 'line',
-      data: { labels: dias.map(d => fechaCorta(d.fecha)), datasets: [{ label: M.nombre, data: valores, borderColor: M.color, backgroundColor: M.color,
-              pointRadius: 4, pointHoverRadius: 6, borderWidth: 2, tension: 0.25, spanGaps: true }] },
+      data: { labels: dias.map(d => fechaCorta(d.fecha)), datasets: [{ label: M.nombre, data: valores, borderColor: M.color, pointBackgroundColor: M.color,
+              tension: 0.25, spanGaps: true }] },
       options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: {
           label: it => `${M.nombre}: ${fmtMet(M, it.raw)}`,
           afterLabel: it => { if (!it.dataIndex) return ''; const ant = valores[it.dataIndex - 1]; if (it.raw == null || ant == null) return '';
             const dd = it.raw - ant; return `vs. día anterior: ${dd > 0 ? '+' : dd < 0 ? '−' : ''}${M.tasa ? nf(Math.abs(dd), 1) + ' pts' : M.plata ? money(Math.abs(dd)) : nf(Math.abs(dd))}`; } } } },
         scales: { x: { grid: { display: false } },
-                  y: { beginAtZero: true, grid: { color: C.rejilla }, title: { display: true, text: M.nombre },
-                       ticks: { callback: v => M.tasa ? nf(v, 1) + ' %' : M.plata ? money(v) : nf(v) } } } }
+                  y: { beginAtZero: true, grace: '10%', title: { display: true, text: M.nombre },
+                       ticks: { maxTicksLimit: 6, callback: v => M.tasa ? nf(v, 1) + ' %' : M.plata ? money(v) : nf(v) } } } }
     });
   }
 
@@ -1232,7 +1263,7 @@
     const ctx = ch.ctx, horiz = ch.options.indexAxis === 'y';
     ctx.save();
     ctx.font = `600 11px ${Chart.defaults.font.family}`;
-    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--text-2').trim() || '#4D5762';
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--text').trim() || '#101828';
     ctx.textAlign = horiz ? 'left' : 'center'; ctx.textBaseline = horiz ? 'middle' : 'bottom';
     // Barras apiladas (o.total): el total de cada pila encima de la barra más alta; si no, el valor de la primera serie.
     const barras = ch.data.datasets.map((d, k) => k).filter(k => (ch.data.datasets[k].type || ch.config.type) === 'bar' && ch.isDatasetVisible(k));
@@ -1247,12 +1278,18 @@
     ctx.restore();
   } };
   Chart.register(ETQ);
-  const K = { sms: '#0e9384', ivr: '#6941c6', bueno: '#1baf7a', malo: '#b42318', gris: '#c3cbd4' };
+  // Colores sólidos: SMS = azul de Omnic (C.s1); IVR = violeta; mejor / peor = verde y rojo de estado
+  // (siempre con su palabra en la nota y el cuadro). La hora en curso va un paso más oscuro del mismo color.
+  const K = { sms: C.s1, smsAhora: '#005A86', ivr: '#6250d6', ivrAhora: '#4532b0', bueno: '#0ca30c', malo: '#d03b3b', gris: '#C9D0D8' };
   // Plataformas de SMS en la gráfica por hora (jtortiz 16/12/2026): COCOM (Colab o API de Infobip) y Raptor.
   const ORDEN_PLAT = ['COCOM', 'API', 'Raptor'];
   const NOMBRE_PLAT = { COCOM: 'COCOM', API: 'COCOM (API)', Raptor: 'Raptor' };
-  const COLOR_PLAT = { COCOM: '#0e9384', API: '#5fd3c6', Raptor: '#f79009' };
-  const claro = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, '0');
+  const COLOR_PLAT = { COCOM: C.s1, API: C.s3, Raptor: C.s2 };   // los tres primeros de la paleta validada
+  // Barras apiladas: la punta redondeada solo en el segmento de arriba de cada hora y 2 px de blanco entre segmentos.
+  const arribaDe = ctx => { const ch = ctx.chart, i = ctx.dataIndex; let k = -1;
+    ch.data.datasets.forEach((d, j) => { if (ch.isDatasetVisible(j) && +d.data[i] > 0) k = j; }); return k; };
+  const radioPila = ctx => ctx.datasetIndex === arribaDe(ctx) ? { topLeft: 4, topRight: 4 } : 0;
+  const bordePila = ctx => ctx.datasetIndex === arribaDe(ctx) ? 0 : { top: 2, left: 0, right: 0, bottom: 0 };
 
   /* ---------- 4. ¿El SMS está funcionando? (jtortiz 15/12/2026) ---------- */
   let SANA = null, anaCargando = false, gHora = null, gCans = null;
@@ -1317,12 +1354,14 @@
     el('hCaja').innerHTML = '<canvas id="hGraf" aria-label="Porcentaje de clic por hora"></canvas>';
     gHora = new Chart(el('hGraf'), {
       type: 'bar',
-      data: { labels: filas.map(x => hora(x.hora)), datasets: [{ label: '% de clic', data: filas.map(tasa), borderRadius: 6, maxBarThickness: 38,
-        backgroundColor: filas.map(x => x === mejor ? K.bueno : x === peor ? K.malo : x.enviados < totEnv * 0.02 ? K.gris : claro(K.sms, .75)) }] },
+      data: { labels: filas.map(x => hora(x.hora)), datasets: [{ label: '% de clic', data: filas.map(tasa),
+        backgroundColor: filas.map(x => x === mejor ? K.bueno : x === peor ? K.malo : x.enviados < totEnv * 0.02 ? K.gris : K.sms) }] },
       options: { maintainAspectRatio: false, layout: { padding: { top: 18 } },
         plugins: { legend: { display: false }, etq: { fmt: v => nf(v, 2) },
-          tooltip: { callbacks: { label: it => { const x = filas[it.dataIndex]; return [`% de clic: ${pctTxt(tasa(x))}`, `SMS entregados: ${nf(x.enviados)}`, `Con clic: ${nf(x.con_clic)}`]; } } } },
-        scales: { x: { grid: { display: false } }, y: { beginAtZero: true, grid: { color: C.rejilla }, ticks: { callback: v => nf(v, 2) + ' %' } } } }
+          tooltip: { callbacks: { label: it => { const x = filas[it.dataIndex]; return [
+            ...(x === mejor ? ['▲ Mejor hora'] : x === peor ? ['▼ Peor hora'] : x.enviados < totEnv * 0.02 ? ['Poco volumen'] : []),
+            `% de clic: ${pctTxt(tasa(x))}`, `SMS entregados: ${nf(x.enviados)}`, `Con clic: ${nf(x.con_clic)}`]; } } } },
+        scales: { x: { grid: { display: false } }, y: { beginAtZero: true, grace: '10%', ticks: { maxTicksLimit: 6, callback: v => nf(v, 2) + ' %' } } } }
     });
     el('hNota').innerHTML = mejor && peor && mejor !== peor
       ? `<b>Mejor:</b> ${hora(mejor.hora)} (${nf(tasa(mejor), 2)} %, ${nf(mejor.enviados)} SMS) · <b>Peor:</b> ${hora(peor.hora)} (${nf(tasa(peor), 2)} %, ${nf(peor.enviados)} SMS). ` +
@@ -1356,8 +1395,8 @@
     gCans = new Chart(el('cGraf'), {
       type: 'bar',
       data: { labels: lista.map(nombre), datasets: [{ label: usaClic ? 'Clic por SMS' : 'Teléfonos',
-        data: lista.map(x => usaClic ? x.pct_clic_sms : x.telefonos), borderRadius: 6, maxBarThickness: 56,
-        backgroundColor: lista.map(x => muchos(x) ? K.malo : x.grupo === '1' ? K.bueno : claro(K.sms, .75)) }] },
+        data: lista.map(x => usaClic ? x.pct_clic_sms : x.telefonos),
+        backgroundColor: lista.map(x => muchos(x) ? K.malo : x.grupo === '1' ? K.bueno : K.sms) }] },
       options: { maintainAspectRatio: false, layout: { padding: { top: 20 } },
         plugins: { legend: { display: false }, etq: { fmt: v => usaClic ? nf(v, 2) + ' %' : nf(v) },
           tooltip: { callbacks: { title: it => `Recibieron ${nombre(lista[it[0].dataIndex])} en la semana`,
@@ -1365,7 +1404,7 @@
               ...(x.pct_clic_sms != null ? [`Clic por SMS: ${nf(x.pct_clic_sms, 2)} %`] : []),
               `Teléfonos: ${nf(x.telefonos)}`, `SMS: ${nf(x.sms)} (${pctTxt(pct(x.sms, totSms))} de la semana)`]; } } } },
         scales: { x: { grid: { display: false }, title: { display: true, text: 'SMS que recibió el cliente en la semana' } },
-          y: { beginAtZero: true, grid: { color: C.rejilla }, ticks: { callback: v => usaClic ? nf(v, 2) + ' %' : nf(v) },
+          y: { beginAtZero: true, grace: '10%', ticks: { maxTicksLimit: 6, callback: v => usaClic ? nf(v, 2) + ' %' : nf(v) },
             title: { display: true, text: usaClic ? 'Clic por cada SMS' : 'Teléfonos' } } } }
     });
   }
