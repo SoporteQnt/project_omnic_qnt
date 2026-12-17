@@ -15877,6 +15877,20 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                         db.session.commit()
                     elif fila_estaq:
                         nombre = fila_estaq.get("nombre") or nombre
+            elif prog.campana_id:
+                # Carga normal con el ID de un intento anterior: solo sirve si esa campaña es de hoy. Al
+                # reprogramar una «Una vez» ya completada quedaba el ID de la campaña vieja («Terminada por
+                # fecha») y EstaQ no sumaba a nadie (jtortiz 17/12/2026: #7 → 183186 y #23 → 182216).
+                if cliente is None:
+                    cliente = EstaqClient()
+                    cliente.login()
+                fila_estaq = _ivr_campana_en_estaq(cliente, prog.campana_id, hoy)
+                if fila_estaq is not False and (
+                        fila_estaq is None or "fecha" in str(fila_estaq.get("estado") or "").lower()):
+                    log_activity(f"🆕 {etiqueta}: la campaña #{prog.campana_id} de una carga anterior ya no está "
+                                 f"vigente hoy en EstaQ; se crea la de hoy.", "WARNING")
+                    prog.campana_id = None
+                    db.session.commit()
             # Señuelos cuando se monta la campaña: nueva, o una que un intento anterior creó y no
             # alcanzó a cargar. Sumar clientes a una campaña ya cargada no los repite.
             existente = bool(prog.campana_id)
@@ -16563,6 +16577,8 @@ def ivr_programacion_editar(prog_id):
     antes = prog.estado
     # Fallida, cancelada o completada con una carga por delante: vuelve a quedar pendiente.
     if prog.estado not in ("pendiente", "pausado") and fecha > ahora:
+        if antes in ("completado", "cancelado") and not fija:
+            prog.campana_id = None   # carga nueva: crea su campaña, no sube a la de la vez anterior
         prog.estado, prog.intentos, prog.ultimo_error = "pendiente", 0, None
     db.session.commit()
     agendar_programacion_ivr(prog)  # quita el job anterior; lo vuelve a crear si sigue pendiente
