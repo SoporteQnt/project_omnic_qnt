@@ -440,8 +440,10 @@
   .sg .tarjeta[aria-labelledby="tTen"] { --g1: #2563eb; --g2: #1e3a8a; }
   .sg .tarjeta[aria-labelledby="tAge"] { --g1: #c026d3; --g2: #6b21a8; }
   .sg .tarjeta[aria-labelledby="tEq"] { --g1: #0891b2; --g2: #1d4ed8; }
-  .sg .cab h3 i { width: 34px; height: 34px; border-radius: 10px; color: #fff;
-       background: linear-gradient(135deg, var(--g1), var(--g2)); box-shadow: 0 8px 14px -8px var(--g2), inset 0 1px 0 rgba(255, 255, 255, .25); }
+  /* Ícono del título sutil (jtortiz 17/12/2026: «pueden ser un poco más sutil»): fondo suave del color de la tarjeta e ícono en ese color. */
+  .sg .cab h3 i { width: 30px; height: 30px; border-radius: 9px; font-size: .8rem; color: var(--g1); box-shadow: none;
+       background: linear-gradient(135deg, color-mix(in srgb, var(--g1) 13%, transparent), color-mix(in srgb, var(--g2) 6%, transparent));
+       border: 1px solid color-mix(in srgb, var(--g1) 16%, transparent); }
   .sg .pr-it i { border-radius: 50%; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35); }
   .sg .eq-av { color: #fff; background: linear-gradient(135deg, var(--g), color-mix(in srgb, var(--g) 55%, #000));
        box-shadow: 0 6px 12px -6px var(--g), inset 0 1px 0 rgba(255, 255, 255, .25); }
