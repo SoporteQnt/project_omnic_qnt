@@ -18721,6 +18721,15 @@ def ivr_seguimiento_agentes():
         bq_client, _seguimiento_alcance(), d, h, hoy, refrescar=r))
 
 
+@app.route("/api/ivr/seguimiento/operadores")
+def ivr_seguimiento_operadores():
+    """Operador (Operado_Por__c de la mayoría de sus clientes) de cada campaña del periodo: el filtro Operación
+    se despliega por operador (jtortiz 18/12/2026: «Jurídico → QNT_JUD, QNT_PERSONA_JURIDICA»)."""
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("los operadores de las campañas", lambda d, h, hoy, r: _sp.obtener_operadores(
+        bq_client, d, h, hoy, refrescar=r))
+
+
 # ¿El SMS está funcionando? (jtortiz 15/12/2026): mejor hora, ranking de campañas y cansancio (~1 GB,
 # caché). «Qué consiguió cada campaña» se quitó (jtortiz 16/12/2026).
 @app.route("/api/ivr/seguimiento/sms_analisis")

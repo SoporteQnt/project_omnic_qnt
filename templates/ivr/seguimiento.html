@@ -230,6 +230,21 @@
   .sg .sg-card .sg-btn:hover, .sg .sg-card .sg-btn:focus-visible { background: rgba(255, 255, 255, .88); }
   .sg .sg-paso .sk, .sg .sg-card .sk { background: linear-gradient(90deg, rgba(255, 255, 255, .16) 25%, rgba(255, 255, 255, .34) 50%, rgba(255, 255, 255, .16) 75%);
        background-size: 200% 100%; }
+  /* De dónde viene y clic para el detalle (jtortiz 18/12/2026) */
+  .sg .sg-de { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  .sg .sg-de span { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; border-radius: 6px; font-size: .7rem; line-height: 1.5;
+       background: rgba(0, 0, 0, .16); color: rgba(255, 255, 255, .85); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sg .sg-de em { font-style: normal; overflow: hidden; text-overflow: ellipsis; }
+  .sg .sg-de b { color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .sg .sg-de .mas { background: transparent; padding-left: 2px; }
+  .sg .sg-paso.clic { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+  .sg .sg-paso.clic:hover { transform: translateY(-2px); box-shadow: 0 18px 30px -16px var(--g2), inset 0 1px 0 rgba(255, 255, 255, .22); }
+  .sg .sg-paso.clic:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .sg .sg-ver { margin-top: auto; padding-top: 4px; font-size: .7rem; font-weight: 600; color: rgba(255, 255, 255, .7); display: inline-flex; align-items: center; gap: 5px; }
+  .sg .sg-ver i { font-size: .6rem; transition: transform .15s; }
+  .sg .sg-paso.clic:hover .sg-ver { color: #fff; }
+  .sg .sg-paso.clic:hover .sg-ver i { transform: translateX(2px); }
+  @media (prefers-reduced-motion: reduce) { .sg .sg-paso.clic, .sg .sg-ver i { transition: none; } .sg .sg-paso.clic:hover { transform: none; } }
   @media (max-width: 1450px) { .sg .sg-flujo { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 28px; } }
   @media (max-width: 1000px) { .sg .sg-hero { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 640px) { .sg .sg-flujo { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sg .sg-num { font-size: 42px; } }
@@ -310,15 +325,24 @@
      cambia por cliente), filtro por hora y buscador. Está fuera de .sg (va en el body). */
   .msj-modal .modal-box { max-width: 1000px; width: 96%; display: flex; flex-direction: column; overflow: hidden; }
   .msj-modal .modal-header { align-items: flex-start; gap: 12px; }
-  .msj-modal .modal-header h3 i { color: #0e9384; }
+  .msj-modal .modal-header h3 i { color: var(--g1); }
   .msj-modal .msub { font-size: .8rem; color: var(--text-3); margin-top: 2px; }
   .msj-modal .mbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px var(--sp-6); border-bottom: 1px solid var(--border); background: var(--surface-2); }
   .msj-modal .mchips { display: flex; flex-wrap: wrap; gap: 6px; }
   .msj-modal .mchips[hidden] { display: none; }   /* horas solo en «Mensajes»; Más/Menos clic solo en «Ranking de clic» */
-  .msj-modal .mchips button { font: inherit; font-size: .78rem; font-weight: 600; color: var(--text-2); background: var(--surface); border: 1px solid var(--border-strong);
-    border-radius: 999px; padding: 3px 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-  .msj-modal .mchips button small { font-size: .7rem; opacity: .7; font-variant-numeric: tabular-nums; }
-  .msj-modal .mchips button.on { background: #0e9384; border-color: #0e9384; color: #fff; }
+  /* Estilo de los controles del dashboard (jtortiz 18/12/2026), en el turquesa del SMS: cada grupo en una pastilla gris
+     y lo elegido con degradado. Operación lleva su título afuera de la pastilla. */
+  .msj-modal { --g1: #0d9488; --g2: #134e4a; }
+  .msj-modal #mMsjsHoras, .msj-modal #mMsjsRk, .msj-modal .mseg, .msj-modal .mtabs { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px;
+       border: 1px solid var(--border); border-radius: 16px; background: var(--surface); max-width: 100%; overflow: visible; }
+  .msj-modal #mMsjsHoras[hidden], .msj-modal #mMsjsRk[hidden] { display: none; }
+  .msj-modal .mchips button, .msj-modal .mtabs button { font: inherit; font-size: .78rem; font-weight: 600; color: var(--text-2); background: transparent; border: 0;
+       border-radius: 13px; height: 32px; padding: 0 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background .15s, color .15s, box-shadow .15s; }
+  .msj-modal .mchips button small { font-size: .7rem; color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .msj-modal .mchips button:hover, .msj-modal .mtabs button:hover { color: var(--text); background: color-mix(in srgb, var(--g1) 9%, transparent); }
+  .msj-modal .mchips button.on, .msj-modal .mtabs button.on { color: #fff; background: linear-gradient(135deg, var(--g1), var(--g2));
+       box-shadow: 0 6px 12px -6px var(--g2), inset 0 1px 0 rgba(255, 255, 255, .25); }
+  .msj-modal .mchips button.on small { color: rgba(255, 255, 255, .85); }
   /* Operación (jtortiz 17/12/2026): fila propia arriba de las horas; en cada mensaje, a qué operaciones fue */
   .msj-modal #mMsjsOps { flex-basis: 100%; align-items: center; }
   .msj-modal #mMsjsOps .lbl { font-size: .68rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin-right: 4px; }
@@ -345,11 +369,8 @@
   .msj-modal .mnum { display: grid; grid-template-columns: repeat(3, auto); gap: 18px; text-align: right; }
   .msj-modal .mnum b { display: block; font-size: 1.15rem; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.2; }
   .msj-modal .mnum span { font-size: .7rem; color: var(--text-3); white-space: nowrap; }
-  .msj-modal .mtabs { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r-md); overflow: hidden; margin-top: 8px; }
-  .msj-modal .mtabs button { font: inherit; font-size: .8rem; font-weight: 600; color: var(--text-2); background: var(--surface); border: 0; padding: 6px 14px; cursor: pointer; }
-  .msj-modal .mtabs button + button { border-left: 1px solid var(--border-strong); }
-  .msj-modal .mtabs button.on { background: #0e9384; color: #fff; }
-  .msj-modal .mtabs button:focus-visible, .msj-modal .mchips button:focus-visible { outline: 2px solid var(--primary-600); outline-offset: 1px; }
+  .msj-modal .mtabs { margin-top: 8px; background: var(--surface-2); }
+  .msj-modal .mtabs button:focus-visible, .msj-modal .mchips button:focus-visible { outline: 2px solid var(--g1); outline-offset: 1px; }
   .msj-modal .rk-pie { font-size: .76rem; color: var(--text-2); margin-top: 12px; line-height: 1.45; }
   .msj-modal .mvacio { padding: 32px 8px; text-align: center; color: var(--text-3); font-size: .85rem; }
   @media (max-width: 640px) {
@@ -374,6 +395,40 @@
   .det-modal td.num b { font-size: .9rem; }
   .det-modal .nada { color: var(--text-3); }
   .det-modal .pie { font-size: .74rem; color: var(--text-3); margin-top: 10px; }
+  /* Títulos de columna fijos (jtortiz 18/12/2026: «los nombres de columnas están bajando junto, deberían ser estáticos»):
+     la tabla baja dentro de su propia caja y el encabezado se queda arriba (antes la caja de la tabla no tenía alto y el
+     que bajaba era la ventana, así que el encabezado se iba con las filas). */
+  .det-modal .tbl-wrap { max-height: min(62vh, 640px); overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .det-modal .tbl-wrap thead th { position: sticky; top: 0; z-index: 3; background: var(--surface); box-shadow: inset 0 -1px 0 var(--border); }
+  .det-modal .tbl-wrap thead th:first-child { z-index: 5; }
+  .det-modal .tbl-wrap tfoot td { position: sticky; bottom: 0; z-index: 2; }
+  /* Detalle de las tarjetas del resumen (jtortiz 18/12/2026): reparto por canal (botones), por agente y canal en cada fila */
+  /* Mismo estilo que los controles del dashboard (jtortiz 18/12/2026: «déjalos con el mismo estilo del dashboard, con su
+     color»): pastilla gris y la opción elegida con el degradado de la tarjeta que abrió la ventana. */
+  .det-modal { --g1: #1e3a5f; --g2: #0f2340; }
+  .det-modal[data-kpi="contacto"] { --g1: #2563eb; --g2: #1e3a8a; }
+  .det-modal[data-kpi="acuerdo"] { --g1: #c026d3; --g2: #6b21a8; }
+  .det-modal[data-kpi="cierre"] { --g1: #059669; --g2: #064e3b; }
+  .det-modal[data-kpi="ivr"] { --g1: #7c3aed; --g2: #4c1d95; }
+  .det-modal .modal-header h3 i { color: var(--g1); }
+  .det-modal .det-chips { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; margin: 0 0 12px; border: 1px solid var(--border);
+       border-radius: 16px; background: var(--surface-2); max-width: 100%; }
+  .det-modal .det-chips button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border: 0; border-radius: 13px;
+       background: transparent; color: var(--text-2); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; transition: background .15s, color .15s, box-shadow .15s; }
+  .det-modal .det-chips button i { color: var(--g1); font-size: .72rem; }
+  .det-modal .det-chips button b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .det-modal .det-chips button span { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .det-modal .det-chips button:hover { color: var(--text); background: color-mix(in srgb, var(--g1) 9%, transparent); }
+  .det-modal .det-chips button.on { color: #fff; background: linear-gradient(135deg, var(--g1), var(--g2));
+       box-shadow: 0 6px 12px -6px var(--g2), inset 0 1px 0 rgba(255, 255, 255, .25); }
+  .det-modal .det-chips button.on i, .det-modal .det-chips button.on b, .det-modal .det-chips button.on span { color: #fff; }
+  .det-modal .det-chips button:focus-visible { outline: 2px solid var(--g1); outline-offset: 2px; }
+  .det-modal .canal { display: inline-flex; align-items: center; gap: 5px; margin-top: 3px; padding: 1px 7px; border-radius: 5px; font-size: .68rem; font-weight: 600;
+       color: var(--g1); background: color-mix(in srgb, var(--g1) 9%, transparent); white-space: nowrap; }
+  .det-modal .canal i { font-size: .62rem; }
+  .det-modal .det-barra { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; margin-top: 6px; }
+  .det-modal .det-barra i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--g1), var(--g2)); }
+  .det-modal tfoot td { border-top: 2px solid var(--border); border-bottom: 0; background: var(--surface-2); }
 
   /* ---------- Agregado (jtortiz 09/12/2026): tendencia por día, sin tipificar por agente y
      reimpacto. Secciones nuevas: no cambian las de arriba. ---------- */
@@ -433,9 +488,12 @@
      colores»): cada tarjeta con su degradado (franja arriba e ícono), esquinas de 18 px y sombra suave. */
   .sg .tarjeta { --g1: #0891b2; --g2: #1d4ed8; border-radius: 18px;
        box-shadow: 0 14px 30px -22px rgba(16, 24, 40, .45), 0 1px 2px rgba(16, 24, 40, .05);
-       background: linear-gradient(90deg, var(--g1), var(--g2)) top / 100% 4px no-repeat, var(--surface); }
+       background: var(--surface); }   /* sin la franja de color arriba (jtortiz 18/12/2026: «de todas quita esas líneas») */
   .sg .tarjeta[aria-labelledby="tSms"] { --g1: #0d9488; --g2: #134e4a; }
   .sg .tarjeta[aria-labelledby="tIvr"] { --g1: #7c3aed; --g2: #4c1d95; }
+  /* Solo SMS e IVR conservan la franja de color arriba (jtortiz 18/12/2026) */
+  .sg .tarjeta[aria-labelledby="tSms"], .sg .tarjeta[aria-labelledby="tIvr"] {
+       background: linear-gradient(90deg, var(--g1), var(--g2)) top / 100% 4px no-repeat, var(--surface); }
   .sg .tarjeta[aria-labelledby="tPred"] { --g1: #2563eb; --g2: #1e3a8a; }
   .sg .tarjeta[aria-labelledby="tTen"] { --g1: #2563eb; --g2: #1e3a8a; }
   .sg .tarjeta[aria-labelledby="tAge"] { --g1: #c026d3; --g2: #6b21a8; }
@@ -448,6 +506,8 @@
   .sg .eq-av { color: #fff; background: linear-gradient(135deg, var(--g), color-mix(in srgb, var(--g) 55%, #000));
        box-shadow: 0 6px 12px -6px var(--g), inset 0 1px 0 rgba(255, 255, 255, .25); }
   .sg .calor td.osc { text-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+  /* «11/2»: los acuerdos después de la barra, en negrita (jtortiz 18/12/2026) */
+  .sg .calor .c-acu { font-weight: 800; font-size: .92em; margin-left: 1px; }
   .sg table.calor.llena thead th { background: var(--surface-2); }
   .sg table.calor.llena td.tot { background: color-mix(in srgb, var(--acento) 10%, var(--surface)); }
 
@@ -471,6 +531,57 @@
   .sg .concl .nota-s:empty { display: none; }
   .sg .concl > div.ancho { grid-column: 1 / -1; }
   .sg .concl .pc-lienzo { height: 280px; }
+  /* ---------- Conclusiones más profesional (jtortiz 18/12/2026: «mejora el diseño, algo más profesional, con colores
+     profesionales»): estilo de informe. Azul marino y grises; verde y rojo apagados solo para lo bueno y lo malo;
+     cifras en una franja con divisiones finas; encabezado de cada bloque con número y línea; nota con ícono. ---------- */
+  .sg .con-modal { --cn-navy: #1e3a5f; --cn-navy-2: #2f4b6e; --cn-bien: #067647; --cn-mal: #b42318; --cn-neutro: #475467; }
+  .sg .con-modal .modal-box { border-radius: 14px; box-shadow: 0 24px 48px -12px rgba(16, 24, 40, .28); }
+  .sg .con-modal .modal-header { padding: 20px 28px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .sg .con-modal .mico { width: 44px; height: 44px; border-radius: 10px; font-size: 1rem; color: #fff; background: var(--cn-navy);
+       box-shadow: 0 4px 10px -4px rgba(30, 58, 95, .55); }
+  .sg .con-modal .modal-header h3 { font-size: 1.2rem; font-weight: 700; letter-spacing: -.01em; }
+  .sg .con-modal .msub { font-size: .82rem; color: var(--text-3); max-width: 720px; line-height: 1.45; }
+  .sg .con-modal .macc .btn-sec { height: 36px; border-radius: 8px; border: 1px solid var(--border-strong, var(--border)); background: var(--surface);
+       color: var(--text-2); font-weight: 600; padding: 0 14px; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); }
+  .sg .con-modal .macc .btn-sec i { color: var(--cn-navy); }
+  .sg .con-modal .macc .btn-sec:hover { color: var(--text); border-color: var(--cn-navy); }
+  .sg .con-modal .modal-close { width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
+       color: var(--text-3); font-size: 1.3rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  .sg .con-modal .modal-close:hover { color: var(--text); background: var(--surface-2); }
+  .sg .con-modal .modal-body { padding: 24px 28px 28px; background: var(--surface-2); }
+  .sg .con-modal .concl { gap: 20px; }
+  .sg .con-modal .concl > div { border-radius: 12px; padding: 22px 24px 18px; gap: 16px; border: 1px solid var(--border);
+       box-shadow: 0 1px 3px rgba(16, 24, 40, .06), 0 1px 2px rgba(16, 24, 40, .04); }
+  .sg .con-modal .concl .sub-cab { padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+  .sg .con-modal .concl .sub-cab .tit { gap: 4px; }
+  .sg .con-modal .concl .sub-cab h4 { font-size: 1rem; font-weight: 700; letter-spacing: -.005em; gap: 10px; }
+  .sg .con-modal .concl .sub-cab h4 .num { width: 26px; height: 26px; border-radius: 7px; margin: 0; font-size: .74rem; font-weight: 700;
+       background: color-mix(in srgb, var(--cn-navy) 10%, var(--surface)); color: var(--cn-navy);
+       border: 1px solid color-mix(in srgb, var(--cn-navy) 22%, transparent); font-variant-numeric: tabular-nums; }
+  .sg .con-modal .concl .sub-cab .sub { padding-left: 36px; font-size: .78rem; }
+  /* Cifras: una franja con divisiones finas (cada hallazgo separado por una línea, sin cajas de color) */
+  .sg .con-modal .ins { gap: 0; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); border: 1px solid var(--border);
+       border-radius: 10px; overflow: hidden; background: var(--surface); }
+  .sg .con-modal .ins-c { --k: var(--cn-neutro); border: 0; border-radius: 0; background: transparent; padding: 14px 16px;
+       box-shadow: -1px -1px 0 var(--border); }
+  .sg .con-modal .ins-c.bien { --k: var(--cn-bien); } .sg .con-modal .ins-c.mal { --k: var(--cn-mal); }
+  .sg .con-modal .ins-c .t { gap: 8px; font-size: .68rem; font-weight: 600; letter-spacing: .05em; color: var(--text-3); }
+  .sg .con-modal .ins-c .t i { width: 22px; height: 22px; border-radius: 6px; flex: none; display: inline-grid; place-items: center; font-size: .66rem;
+       color: var(--k); background: color-mix(in srgb, var(--k) 10%, transparent); }
+  .sg .con-modal .ins-c .v { font-size: 1.55rem; font-weight: 700; letter-spacing: -.02em; margin-top: 8px; color: var(--text); }
+  .sg .con-modal .ins-c.bien .v, .sg .con-modal .ins-c.mal .v { color: var(--k); }
+  .sg .con-modal .ins-c .d { font-size: .75rem; color: var(--text-3); margin-top: 3px; }
+  /* Nota al pie: línea fina e ícono de información */
+  .sg .con-modal .concl .nota-s { display: flex; gap: 8px; align-items: flex-start; padding-top: 12px; border-top: 1px solid var(--border);
+       font-size: .74rem; line-height: 1.5; color: var(--text-3); }
+  .sg .con-modal .concl .nota-s::before { content: "\f05a"; font-family: "Font Awesome 6 Free"; font-weight: 900; color: var(--cn-navy-2);
+       opacity: .7; flex: none; margin-top: 1px; }
+  .sg .con-modal .concl .nota-s:empty { display: none; }
+  @media (max-width: 768px) {
+    .sg .con-modal .modal-header { padding: 16px; flex-wrap: wrap; }
+    .sg .con-modal .modal-body { padding: 16px; }
+    .sg .con-modal .concl > div { padding: 18px 16px 14px; }
+    .sg .con-modal .concl .sub-cab .sub { padding-left: 0; } }
   .sg .tbl-r { overflow-x: auto; }
   .sg .tbl-r table { width: 100%; border-collapse: collapse; font-size: .8rem; font-variant-numeric: tabular-nums; }
   .sg .tbl-r th { font-size: .68rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); font-weight: 600; text-align: right;
@@ -478,17 +589,6 @@
   .sg .tbl-r td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: right; vertical-align: top; white-space: nowrap; }
   .sg .tbl-r th:first-child, .sg .tbl-r td:first-child { text-align: left; white-space: normal; min-width: 260px; }
   .sg .tbl-r td .s { display: block; font-size: .7rem; color: var(--text-3); }
-  .msj-modal .rk { display: grid; gap: 8px; }
-  .msj-modal .rk-f { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 2px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
-  .msj-modal .rk-f:last-child { border-bottom: 0; }
-  .msj-modal .rk-n { font-size: .8rem; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .msj-modal .rk-n small { font-weight: 500; color: var(--text-3); margin-left: 6px; }
-  .msj-modal .rk-v { text-align: right; font-weight: 800; font-size: .85rem; font-variant-numeric: tabular-nums; color: var(--text); grid-row: span 2; }
-  .msj-modal .rk-b { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--border) 40%, transparent); overflow: hidden; }
-  .msj-modal .rk-b i { display: block; height: 100%; border-radius: 4px; background: #1baf7a; }
-  .msj-modal .rk-f.bajo .rk-b i { background: #b42318; }
-  .msj-modal .rk-f.bajo .rk-v { color: #b42318; }
-  .msj-modal .rk-m { grid-column: 1 / -1; font-size: .72rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sg .cans-msg { display: grid; gap: 4px; margin: 4px 0 12px; }
   .sg .cans-msg p { margin: 0; font-size: .95rem; color: var(--text); line-height: 1.4; }
   .sg .cans-msg p b { font-weight: 800; }
@@ -526,6 +626,20 @@
   .sg .msel-pop label.todos { border-bottom: 1px solid var(--border); font-weight: var(--fw-semibold); }
   .sg .msel-pop input[type="checkbox"] { width: auto; height: auto; padding: 0; border: 0; margin: 0; accent-color: var(--primary-600); flex: none; }
   .sg .msel-pop .n { margin-left: auto; padding-left: 14px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  /* Operación con sus operadores (jtortiz 18/12/2026): la flecha abre los operadores, con sangría y su conteo. */
+  .sg .msel-pop { max-height: min(70vh, 520px); overflow-y: auto; }
+  .sg .msel-fila { display: flex; align-items: center; }
+  .sg .msel-fila label { flex: 1; min-width: 0; }
+  .sg .msel-abrir { width: 30px; height: 30px; flex: none; margin-right: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3);
+       display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: .7rem; }
+  .sg button.msel-abrir:hover { background: var(--surface-2); color: var(--text); }
+  .sg .msel-abrir i { transition: transform .15s; transform: rotate(-90deg); }
+  .sg .msel-grupo.abierta .msel-abrir i { transform: none; }
+  .sg .msel-hijos { padding: 2px 0 6px; background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+  .sg .msel-hijos[hidden] { display: none; }
+  .sg .msel-hijos label { padding-left: 34px; font-size: .78rem; }
+  .sg .msel-nota { padding: 4px 12px 2px 34px; font-size: .7rem; color: var(--text-3); }
+  .sg .msel-grupo + .msel-grupo { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 
   /* Por equipo (jtortiz 17/12/2026: «más bonito»): franja de cifras de QNT, y la tabla con iniciales del equipo en su
      color, el % efectividad en pastilla con barra, quién está en línea y los equipos que no son de QNT abajo, aparte. */
@@ -590,7 +704,7 @@
      de cada gráfica en fichas y el «En vivo» con punto que late. El panel de filtros usa el azul del resumen. ---------- */
   .sg .filtros-p { --g1: #0891b2; --g2: #1d4ed8; border-radius: 18px;
        box-shadow: 0 14px 30px -22px rgba(16, 24, 40, .45), 0 1px 2px rgba(16, 24, 40, .05);
-       background: linear-gradient(90deg, var(--g1), var(--g2)) top / 100% 4px no-repeat, var(--surface); }
+       background: var(--surface); }   /* sin la franja de color arriba (jtortiz 18/12/2026) */
   .sg .filtros-p .f-lista { background: color-mix(in srgb, var(--g1) 4%, var(--surface)); }
   /* Control segmentado (Periodo y «Mostrar»): pastilla gris, la opción elegida con degradado */
   .sg .seg, .sg .presets { display: inline-flex; align-items: stretch; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 999px;
@@ -652,6 +766,76 @@
   .sg .estado-dia.cerrado { color: #fff; background: linear-gradient(135deg, #64748b, #334155); }
   @keyframes sg-late { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
   @media (prefers-reduced-motion: reduce) { .sg .estado-dia.vivo::before { animation: none; } }
+  /* Agentes, todo del magenta de sus botones (jtortiz 18/12/2026: «que todo esto sea del mismo color que están los botones»):
+     En vivo, hora en curso, totales, encabezados, nombre al pasar el mouse y el borde de la celda con clic. */
+  .sg .tarjeta[aria-labelledby="tAge"] .estado-dia.vivo { background: linear-gradient(135deg, var(--g1), var(--g2)); box-shadow: 0 4px 10px -4px var(--g2); }
+  .sg .tarjeta[aria-labelledby="tAge"] table.calor.llena thead th { background: color-mix(in srgb, var(--g1) 8%, var(--surface)); color: color-mix(in srgb, var(--g2) 75%, var(--text)); }
+  .sg .tarjeta[aria-labelledby="tAge"] table.calor.llena th.ahora { color: var(--g1); }
+  .sg .tarjeta[aria-labelledby="tAge"] table.calor.llena td.ahora:empty { background: color-mix(in srgb, var(--g1) 8%, transparent); }
+  .sg .tarjeta[aria-labelledby="tAge"] table.calor.llena tbody tr:hover th.fila { color: var(--g1); }
+  .sg .tarjeta[aria-labelledby="tAge"] table.calor td.tot,
+  .sg .tarjeta[aria-labelledby="tAge"] table.calor tr.total th, .sg .tarjeta[aria-labelledby="tAge"] table.calor tr.total td { background: color-mix(in srgb, var(--g1) 12%, var(--surface)); }
+  .sg .tarjeta[aria-labelledby="tAge"] table.calor td.clic:hover, .sg .tarjeta[aria-labelledby="tAge"] table.calor td.clic:focus-visible { outline-color: var(--g1); }
+  .sg .tarjeta[aria-labelledby="tAge"] .sub-cab h4 i { color: var(--g1); }
+  /* ---------- Predictivo: total y resultados con el estilo de los controles del dashboard (jtortiz 18/12/2026: «déjalos
+     con el mismo estilo del dashboard, con su color»): una pastilla gris; lo elegido con degradado, el total en el azul de
+     la tarjeta y cada resultado en su color (el de su barra). Clic = ver solo ese en la gráfica. ---------- */
+  .sg .pred-res { display: inline-flex; flex-wrap: wrap; align-items: stretch; gap: 3px; padding: 3px; margin: 2px 0 12px; border: 1px solid var(--border);
+       border-radius: 16px; background: var(--surface-2); max-width: 100%; }
+  .sg .pred-res button.pr-tot, .sg .pred-res button.pr-it { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 4px 14px; margin: 0;
+       border: 0; border-radius: 13px; background: transparent; box-shadow: none; color: var(--text-2); font: inherit; font-size: .8rem; font-weight: 600;
+       cursor: pointer; transition: background .15s, color .15s, box-shadow .15s; }
+  .sg .pred-res button.pr-tot { --c: var(--g1, #2563eb); }
+  .sg .pred-res button b { color: var(--text); font-weight: 800; font-variant-numeric: tabular-nums; }
+  .sg .pred-res button.pr-tot b { font-size: 1.05rem; }
+  .sg .pred-res button.pr-tot span, .sg .pred-res button em { color: var(--text-3); font-weight: 500; font-style: normal; font-variant-numeric: tabular-nums; }
+  .sg .pred-res button:hover { color: var(--text); background: color-mix(in srgb, var(--c) 10%, transparent); }
+  .sg .pred-res button.on { color: #fff; background: linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c) 58%, #000));
+       box-shadow: 0 6px 12px -6px var(--c), inset 0 1px 0 rgba(255, 255, 255, .25); }
+  .sg .pred-res button.on b, .sg .pred-res button.on span, .sg .pred-res button.on em { color: #fff; }
+  .sg .pred-res button.on i { box-shadow: 0 0 0 2px rgba(255, 255, 255, .9); }
+  .sg .pred-res button:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .sg .pred-res button, .det-modal .det-chips button, .msj-modal .mchips button, .msj-modal .mtabs button { transition: none; } }
+  /* ---------- Conclusiones: cada hallazgo como las tarjetas del dashboard (jtortiz 18/12/2026: «que estas también manejen
+     el mismo estilo»): degradado, texto blanco, ícono en ficha translúcida y sombra del color. Verde = bueno, rojo = malo;
+     lo neutro, el color de su bloque (SMS turquesa, Predictivo azul). ---------- */
+  .sg .con-modal .concl > div { --g1: #0d9488; --g2: #134e4a; }
+  .sg .con-modal .concl > div.ancho { --g1: #2563eb; --g2: #1e3a8a; }
+  .sg .con-modal .concl .ins { gap: 12px; border: 0; border-radius: 0; overflow: visible; background: transparent;
+       grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  .sg .con-modal .concl .ins-c { --a: var(--g1); --b: var(--g2); position: relative; overflow: hidden; padding: 14px 16px 15px; border: 1px solid rgba(255, 255, 255, .12);
+       border-radius: 16px; color: #fff; box-shadow: 0 12px 24px -16px var(--b), inset 0 1px 0 rgba(255, 255, 255, .22);
+       background: radial-gradient(circle at 110% 120%, rgba(255, 255, 255, .14) 0 54px, transparent 55px), linear-gradient(135deg, var(--a), var(--b)); }
+  .sg .con-modal .concl .ins-c.bien { --a: #059669; --b: #064e3b; }
+  .sg .con-modal .concl .ins-c.mal { --a: #dc2626; --b: #7f1d1d; }
+  .sg .con-modal .concl .ins-c .t { color: rgba(255, 255, 255, .9); }
+  .sg .con-modal .concl .ins-c .t i { color: #fff; background: rgba(255, 255, 255, .2); }
+  .sg .con-modal .concl .ins-c .v, .sg .con-modal .concl .ins-c.bien .v, .sg .con-modal .concl .ins-c.mal .v { color: #fff; font-weight: 800; }
+  .sg .con-modal .concl .ins-c .d { color: rgba(255, 255, 255, .8); }
+  /* ---------- Ranking de clic con el estilo del dashboard (jtortiz 18/12/2026: «este ranking también, con el mismo
+     estilo que tiene el dashboard»): tarjetas como las de «Mensajes»; turquesa = sobre la mediana, rojo = debajo. ---------- */
+  .msj-modal .rk { display: grid; gap: 10px; }
+  .msj-modal .rk-c { --a: var(--g1); --b: var(--g2); display: grid; grid-template-columns: auto minmax(0, 1fr) 150px; gap: 14px; align-items: start;
+       padding: 14px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface);
+       box-shadow: 0 10px 22px -18px rgba(16, 24, 40, .45), 0 1px 2px rgba(16, 24, 40, .04); }
+  .msj-modal .rk-c.bajo { --a: #dc2626; --b: #7f1d1d; }
+  .msj-modal .rk-pos { width: 34px; height: 34px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #fff;
+       font-weight: 800; font-size: .85rem; font-variant-numeric: tabular-nums; background: linear-gradient(135deg, var(--a), var(--b));
+       box-shadow: 0 6px 12px -6px var(--b), inset 0 1px 0 rgba(255, 255, 255, .25); }
+  .msj-modal .rk-cab { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .msj-modal .rk-nom { font-weight: 700; font-size: .86rem; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .msj-modal .rk-sms { flex: none; font-size: .7rem; font-weight: 600; color: var(--text-2); background: var(--surface-2); border-radius: 6px; padding: 1px 7px;
+       font-variant-numeric: tabular-nums; }
+  .msj-modal .rk-msj { margin-top: 8px; padding: 9px 12px; border-radius: 12px; font-size: .78rem; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere;
+       background: color-mix(in srgb, var(--a) 7%, var(--surface)); border: 1px solid color-mix(in srgb, var(--a) 18%, transparent); }
+  .msj-modal .rk-msj .ph { font-family: var(--font-mono, monospace); font-size: .74rem; color: var(--primary-600); background: var(--surface-2); border-radius: 3px; padding: 0 4px; }
+  .msj-modal .rk-lado { display: grid; justify-items: end; gap: 4px; }
+  .msj-modal .rk-pct { color: #fff; font-weight: 800; font-size: .95rem; font-variant-numeric: tabular-nums; padding: 4px 12px; border-radius: 999px;
+       background: linear-gradient(135deg, var(--a), var(--b)); box-shadow: 0 6px 12px -6px var(--b), inset 0 1px 0 rgba(255, 255, 255, .25); }
+  .msj-modal .rk-de { font-size: .68rem; color: var(--text-3); }
+  .msj-modal .rk-barra { width: 100%; height: 8px; border-radius: 99px; background: color-mix(in srgb, var(--a) 12%, var(--surface-2)); overflow: hidden; }
+  .msj-modal .rk-barra i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--b), var(--a)); }
+  @media (max-width: 640px) { .msj-modal .rk-c { grid-template-columns: auto minmax(0, 1fr); } .msj-modal .rk-lado { grid-column: 1 / -1; justify-items: start; } }
 </style>
 {% endblock %}
 
@@ -680,13 +864,14 @@
         <button type="button" class="btn-buscar" id="btnBuscar" title="Vuelve a leer las campañas en EstaQ"><i class="fas fa-rotate"></i> Actualizar</button></div>
     </div>
     <div class="f-fila f-lista">
-      <div class="campo buscar"><label for="texto">Buscar campaña</label>
-        <div class="con-ico"><i class="fas fa-magnifying-glass" aria-hidden="true"></i><input type="search" id="texto" placeholder="Nombre, ID o quién la creó"></div></div>
+      <div class="campo buscar"><label for="texto">Buscar campaña o agente</label>
+        <div class="con-ico"><i class="fas fa-magnifying-glass" aria-hidden="true"></i><input type="search" id="texto" placeholder="Campaña (nombre, ID, quién la creó) o agente"></div></div>
       <!-- Operación y Tipo: selección múltiple (jtortiz 17/12/2026) -->
       <div class="campo"><label id="lOp">Operación</label><div class="msel" id="fOp">
         <button type="button" class="msel-btn" aria-haspopup="true" aria-expanded="false" aria-labelledby="lOp"><span>Todas</span><i class="fas fa-chevron-down"></i></button>
         <div class="msel-pop" hidden></div></div></div>
-      <div class="campo"><label id="lTipo">Tipo</label><div class="msel" id="fTipo">
+      <!-- «Tipo» ahora se llama «Canal» (jtortiz 18/12/2026: «cambia esto a canales») -->
+      <div class="campo"><label id="lTipo">Canal</label><div class="msel" id="fTipo">
         <button type="button" class="msel-btn" aria-haspopup="true" aria-expanded="false" aria-labelledby="lTipo"><span>Todos</span><i class="fas fa-chevron-down"></i></button>
         <div class="msel-pop" hidden></div></div></div>
       <div class="campo"><label for="creador">Creada por</label><select id="creador"><option value="">Todos</option></select></div>
@@ -709,7 +894,7 @@
       <div class="modal-header">
         <div class="mtit"><span class="mico" aria-hidden="true"><i class="fas fa-lightbulb"></i></span>
           <div><h3 id="tCon">Conclusiones</h3>
-            <div class="msub">Lo que dicen los SMS (a qué hora conviene enviar y qué pasa cuando un cliente recibe muchos) y el Predictivo (cuántos llegan de una al asesor).</div></div></div>
+            <div class="msub">Lo que dicen los SMS (a qué hora conviene enviar y qué pasa cuando un cliente recibe muchos) y el Predictivo (a qué hora contesta más el titular).</div></div></div>
         <div class="macc">
           <button type="button" class="btn-sec okRefrescar" title="Vuelve a leer mejor hora y cansancio (≈1 GB en BigQuery)"><i class="fas fa-rotate"></i> Actualizar</button>
           <button type="button" class="modal-close" aria-label="Cerrar">&times;</button></div>
@@ -731,10 +916,12 @@
             <div class="nota-s" id="cPie"></div>
           </div>
           <div class="ancho">
-            <div class="sub-cab"><div class="tit"><h4 id="tPc"><span class="num">3</span> Predictivo: ¿el cliente que contesta llega de una al asesor?</h4>
+            <!-- jtortiz 18/12/2026: «quítame esto (¿llega de una al asesor?), pon mejor qué hora del Predictivo del día de
+                 hoy va súper bien en contacto». Sale de la lectura de agentes (llamadas a asesor y contactos por hora). -->
+            <div class="sub-cab"><div class="tit"><h4 id="tPc"><span class="num">3</span> <span id="pcTit">Predictivo de hoy: ¿a qué hora va mejor el contacto?</span></h4>
               <span class="sub" id="pcSub">campañas Predictivo de la lista, con el periodo de arriba</span></div></div>
             <div class="ins" id="pcIns"></div>
-            <div class="lienzo pc-lienzo" id="pcCaja"><div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> Leyendo el Predictivo…</div></div>
+            <div class="lienzo pc-lienzo" id="pcCaja"><div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> Leyendo los agentes…</div></div>
             <div class="nota-s" id="pcNota"></div>
           </div>
         </div>
@@ -772,6 +959,8 @@
       <div class="ctl-t">
         <div class="campo"><label>Mostrar</label><div class="seg" id="iVista" role="group" aria-label="Qué mostrar"><button type="button" data-v="efectiva" class="on">Cantidad</button><button type="button" data-v="tasa">% de los marcados</button></div></div>
       </div>
+      <!-- Resumen en una línea, como el de SMS (jtortiz 18/12/2026: «algo parecido para IVR, con los datos de IVR») -->
+      <div class="s-res" id="iRes" aria-live="polite"></div>
       <div id="iCuerpo"><div class="vacio corto">Cargando…</div></div>
     </section>
   </div>
@@ -922,6 +1111,8 @@
   const MSEL = { fOp: new Set(), fTipo: new Set() }, MSEL_INFO = {};
   const MAX_IDS = 400;
   let D = { campanas: [] }, SMS = null, IVR = null, AGE = null, pAge = null;
+  // Agentes: AGE_TODO = lo leído; AGE = lo que se ve (solo los agentes del filtro Agente, si tiene algo).
+  let AGE_TODO = null, listaAge = '';   // listaAge: campañas de la última lectura de agentes
   let vistaSms = 'clics', vistaSmsElegida = false, vistaIvr = 'efectiva', metricaAge = 'contactos';
   // Ventana «Mensajes enviados»: lo último pintado en la gráfica de SMS (por hora y campaña) y su filtro.
   let smsPorHora = new Map(), smsHoras = [], mMsjs = null, horaModal = null, buscaModal = '', vistaModal = 'mensajes';
@@ -972,11 +1163,44 @@
   };
 
   /* ---------- campañas de En vivo y sus filtros ---------- */
+  // Operación por operador (jtortiz 18/12/2026: «que Jurídico se despliegue y salgan QNT_JUD y QNT_PERSONA_JURIDICA»):
+  // en MSEL.fOp van las operaciones («JURIDICO») y los operadores con «opr:» delante («opr:QNT_JUD»). El operador
+  // de cada campaña es el de la mayoría de sus clientes (/api/ivr/seguimiento/operadores; llega después del listado).
+  const OPR = 'opr:';
+  const esOpr = v => String(v).startsWith(OPR);
+  const enOperacion = c => { const s = MSEL.fOp; return !s.size || s.has(c.operacion) || (!!c.operador && s.has(OPR + c.operador)); };
+  // Operaciones que tocan lo marcado (la de cada operador elegido): SMS y Por equipo no tienen operador, van por operación.
+  function opsEfectivas() {
+    const s = new Set();
+    MSEL.fOp.forEach(v => {
+      if (!esOpr(v)) s.add(v);
+      else D.campanas.forEach(c => { if (c.operador && OPR + c.operador === v && c.operacion) s.add(c.operacion); });
+    });
+    return s;
+  }
+  /* «Buscar campaña o agente» (jtortiz 18/12/2026: «en el filtro que ya existe, Buscar campaña: emily; y elimina
+     Agente»). Lo escrito es un AGENTE si coincide con el nombre (o usuario) de un agente de las campañas de los otros
+     filtros, o si no coincide con ninguna campaña: la lista de campañas no cambia y Agentes, el resumen, sus ventanas y
+     Conclusiones quedan solo con ese agente. Si no, busca CAMPAÑAS (nombre, ID o quién la creó), como antes. */
+  const palabrasTexto = () => normaliza(el('texto').value).split(/\s+/).filter(Boolean);
+  const coincideCamp = (c, pal) => pal.every(p => normaliza(`${c.nombre} ${c.id} ${c.creador}`).includes(p));
+  const coincideAgente = (n, pal) => pal.every(p => normaliza(n).includes(p));
+  let AGE_BASE = null;   // {clave, nombres}: agentes leídos para la lista SIN la búsqueda (para reconocer un agente)
+  function campanasBase() {
+    const creador = el('creador').value, tipos = MSEL.fTipo;
+    return D.campanas.filter(c => enOperacion(c) && (!tipos.size || tipos.has(c.tipo)) && (!creador || c.creador === creador));
+  }
+  const claveLista = l => l.map(c => String(c.id)).slice(0, MAX_IDS).join(',');
+  function modoBusqueda() {
+    const pal = palabrasTexto();
+    if (!pal.length) return '';
+    const base = campanasBase();
+    if (AGE_BASE && AGE_BASE.clave === claveLista(base) && AGE_BASE.nombres.some(n => coincideAgente(n, pal))) return 'agente';
+    return base.some(c => coincideCamp(c, pal)) ? 'campana' : 'agente';
+  }
   function filtradas() {
-    const creador = el('creador').value, tipos = MSEL.fTipo, ops = MSEL.fOp;
-    const palabras = normaliza(el('texto').value).split(/\s+/).filter(Boolean);
-    return D.campanas.filter(c => (!ops.size || ops.has(c.operacion)) && (!tipos.size || tipos.has(c.tipo)) && (!creador || c.creador === creador)
-      && (!palabras.length || palabras.every(p => normaliza(`${c.nombre} ${c.id} ${c.creador}`).includes(p))));
+    const base = campanasBase(), pal = palabrasTexto();
+    return modoBusqueda() === 'campana' ? base.filter(c => coincideCamp(c, pal)) : base;
   }
   function llenar(sel, valores, todos, nombre) {
     const actual = sel.value;
@@ -997,7 +1221,11 @@
   function marcarMulti(id) {
     const sel = MSEL[id], info = MSEL_INFO[id], caja = el(id);
     if (!info) return;
-    caja.querySelectorAll('.msel-pop input').forEach(i => { i.checked = i.value ? sel.has(i.value) : !sel.size; });
+    // Un operador se ve marcado también cuando está marcada su operación entera.
+    caja.querySelectorAll('.msel-pop input').forEach(i => {
+      const grupo = esOpr(i.value) && i.closest('.msel-grupo');
+      i.checked = i.value ? sel.has(i.value) || !!(grupo && sel.has(grupo.dataset.op)) : !sel.size;
+    });
     const marcados = info.valores.filter(([v]) => sel.has(v)).map(([v]) => info.nombre(v));
     caja.querySelector('.msel-btn span').textContent = !marcados.length ? info.todos
       : marcados.length <= 2 ? marcados.join(', ') : `${marcados.length} ${info.plural}`;
@@ -1005,40 +1233,102 @@
     caja.classList.toggle('marcado', marcados.length > 0);
   }
   const contar = (lista, f) => { const m = new Map(); lista.forEach(x => { const k = f(x); if (k) m.set(k, (m.get(k) || 0) + 1); }); return [...m]; };
-  function llenarSelects() {
+  // Operación: cada operación con sus operadores debajo (se abren con la flecha). Las que estaban abiertas siguen abiertas.
+  const opAbiertas = new Set();
+  let oprRestaurados = false;
+  function llenarOperacion() {
     const posOp = o => { const i = ORDEN_OP.indexOf(o); return i < 0 ? 99 : i; };
-    llenarMulti('fOp', contar(D.campanas, c => c.operacion).sort((a, b) => posOp(a[0]) - posOp(b[0]) || a[0].localeCompare(b[0])), 'Todas', nombreOp, 'operaciones');
-    // Las operaciones recordadas se aplican la primera vez que aparecen en el listado.
-    if (!MSEL.fOp.size && opGuardada.length) {
-      opGuardada.forEach(o => { if (D.campanas.some(c => c.operacion === o)) MSEL.fOp.add(o); });
-      marcarMulti('fOp');
+    const ops = contar(D.campanas, c => c.operacion).sort((a, b) => posOp(a[0]) - posOp(b[0]) || a[0].localeCompare(b[0]));
+    const hijos = new Map(ops.map(([o]) => [o, contar(D.campanas.filter(c => c.operacion === o), c => c.operador ? OPR + c.operador : null)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))]));
+    const nombre = v => esOpr(v) ? v.slice(OPR.length) : nombreOp(v);
+    llenarMulti('fOp', ops.flatMap(x => [x, ...hijos.get(x[0])]), 'Todas', nombre, 'operaciones');
+    const sinOpr = o => D.campanas.filter(c => c.operacion === o && !c.operador).length;
+    el('fOp').querySelector('.msel-pop').innerHTML = `<label class="todos"><input type="checkbox" value=""> Todas</label>` + ops.map(([o, n]) => {
+      const hs = hijos.get(o), abierta = opAbiertas.has(o) && hs.length, falta = sinOpr(o);
+      return `<div class="msel-grupo${abierta ? ' abierta' : ''}" data-op="${esc(o)}"><div class="msel-fila">
+          <label><input type="checkbox" value="${esc(o)}"> ${esc(nombreOp(o))}<span class="n">${nf(n)}</span></label>` +
+        (hs.length ? `<button type="button" class="msel-abrir" aria-expanded="${!!abierta}" title="Ver los operadores de ${esc(nombreOp(o))}" aria-label="Ver los operadores de ${esc(nombreOp(o))}"><i class="fas fa-chevron-down"></i></button>`
+                   : '<span class="msel-abrir vacio" aria-hidden="true"></span>') + '</div>' +
+        (hs.length ? `<div class="msel-hijos"${abierta ? '' : ' hidden'}>${hs.map(([v, k]) => `<label><input type="checkbox" value="${esc(v)}"> ${esc(nombre(v))}<span class="n">${nf(k)}</span></label>`).join('')}` +
+          (falta ? `<div class="msel-nota">${nf(falta)} sin operador todavía (sin marcaciones en BigQuery)</div>` : '') + '</div>' : '') + '</div>';
+    }).join('');
+    // Las operaciones recordadas se aplican la primera vez que aparecen en el listado; los operadores, cuando llegan.
+    if (!MSEL.fOp.size && opGuardada.length) opGuardada.forEach(o => { if (!esOpr(o) && D.campanas.some(c => c.operacion === o)) MSEL.fOp.add(o); });
+    if (!oprRestaurados && D.campanas.some(c => c.operador)) {
+      oprRestaurados = true;
+      opGuardada.forEach(o => { if (esOpr(o) && D.campanas.some(c => c.operador && OPR + c.operador === o)) MSEL.fOp.add(o); });
     }
+    marcarMulti('fOp');
+  }
+  function llenarSelects() {
+    llenarOperacion();
     llenar(el('creador'), contar(D.campanas, c => c.creador).sort((a, b) => a[0].localeCompare(b[0])), 'Todos');
-    llenarMulti('fTipo', contar(D.campanas, c => c.tipo).sort((a, b) => a[0].localeCompare(b[0])), 'Todos', t => NOMBRE_TIPO[t] || t, 'tipos');
+    llenarCanal();
+  }
+  // Canal (jtortiz 18/12/2026: «agrega SMS»): SMS primero (con cuántas campañas de SMS hay) y los tipos de EstaQ.
+  // Con canales marcados sin SMS, la parte de SMS queda vacía; solo SMS = ninguna campaña de EstaQ (IVR, Predictivo
+  // y agentes sin campañas). Se vuelve a armar cuando llegan los SMS, para poner su número.
+  const CANAL_SMS = 'SMS';
+  const smsEnCanal = () => !MSEL.fTipo.size || MSEL.fTipo.has(CANAL_SMS);
+  function llenarCanal() {
+    const nSms = SMS ? new Set((SMS.filas || []).map(f => f.campana)).size : null;
+    llenarMulti('fTipo', [[CANAL_SMS, nSms], ...contar(D.campanas, c => c.tipo).sort((a, b) => a[0].localeCompare(b[0]))],
+                'Todos', t => t === CANAL_SMS ? 'SMS' : NOMBRE_TIPO[t] || t, 'canales');
+  }
+  // Operador de cada campaña (cuesta poco y queda guardado en el servidor). Se lee después del listado y, al llegar,
+  // se pinta la lista de Operación; si había operadores elegidos, se vuelven a leer IVR, Predictivo y agentes.
+  let OPRS = null, oprPedido = 0;
+  const aplicarOperadores = () => { if (OPRS) D.campanas.forEach(c => { const x = OPRS.operadores[String(c.id)]; c.operador = x ? x.operador : null; }); };
+  async function cargarOperadores() {
+    const yo = ++oprPedido, clave = fechas().toString();
+    try {
+      const j = await leerJson(await fetch('/api/ivr/seguimiento/operadores?' + fechas()));
+      if (yo !== oprPedido) return;
+      OPRS = { ...j, clave };
+      const antes = ids().lista.join(',');
+      aplicarOperadores(); llenarOperacion(); pintarResumen();
+      if (ids().lista.join(',') !== antes) cambiarCampanas(false);
+    } catch (e) { /* sin operadores: la Operación sigue sin desplegarse */ }
   }
   function ids() {
     const l = filtradas().map(c => String(c.id));
     return { lista: l.slice(0, MAX_IDS), total: l.length };
   }
   const hayFiltros = () => !!(el('texto').value.trim() || MSEL.fOp.size || MSEL.fTipo.size || el('creador').value || el('estado').value);
+  // Filtro Agente: todas las palabras en el nombre (o usuario de EstaQ), sin tildes ni mayúsculas. Los totales se
+  // vuelven a sumar con los agentes que quedan; la Tendencia por día sigue con todos (no viene por agente).
+  const palabrasAgente = () => modoBusqueda() === 'agente' ? palabrasTexto() : [];
+  const textoBusca = () => el('texto').value.trim();
+  const CAMPOS_AGE = ['llamadas', 'contactos', 'acuerdos', 'valor_acuerdos', 'cierres', 'recaudo', 'sin_tipificar'];
+  function filtrarAge(todo) {
+    const pal = todo ? palabrasAgente() : [];
+    if (!pal.length) return todo;
+    const ok = a => coincideAgente(a, pal);
+    const agentes = todo.agentes.filter(a => ok(a.agente));
+    return { ...todo, agentes, celdas: todo.celdas.filter(c => ok(c.agente)),
+      por_campana_hora: (todo.por_campana_hora || []).filter(x => ok(x.agente)),
+      total: Object.fromEntries(CAMPOS_AGE.map(k => [k, agentes.reduce((n, a) => n + (a[k] || 0), 0)])) };
+  }
   function pintarResumen() {
     el('btnLimpiar').hidden = !hayFiltros();
     const { total } = ids();
     el('resumenF').textContent = `${nf(total)} de ${nf(D.campanas.length)} campañas con estos filtros` +
-      (total > MAX_IDS ? ` · se toman las primeras ${MAX_IDS}: afina los filtros` : '');
+      (total > MAX_IDS ? ` · se toman las primeras ${MAX_IDS}: afina los filtros` : '') +
+      (modoBusqueda() === 'agente' ? ` · «${textoBusca()}» se busca como agente: se ven todas las campañas de los otros filtros` : '');
   }
 
   // Al cambiar el periodo o los filtros de EstaQ, IVR y agentes se vacían ya: no pueden seguir mostrando
   // el periodo anterior mientras EstaQ busca las campañas (un día pasado tarda; jtortiz 04/12/2026:
   // «no está tomando el filtro» = se veían los agentes de hoy con el 23/11 elegido).
   function esperarListado(texto) {
-    IVR = null; AGE = null; ivrCargando = true; ageCargando = true;
+    IVR = null; AGE = null; AGE_TODO = null; listaAge = ''; ivrCargando = true; ageCargando = true;
     PRED = null; if (gPred) { gPred.destroy(); gPred = null; }
     el('pRes').innerHTML = ''; el('pCuerpo').innerHTML = `<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> ${texto}</div>`;
-    pintarConclPred(`<i class="fas fa-spinner fa-spin"></i> ${texto}`);
+    pintarConclContacto(`<i class="fas fa-spinner fa-spin"></i> ${texto}`);
     if (gIvr) { gIvr.destroy(); gIvr = null; }
     const espera = `<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> ${texto}</div>`;
-    el('iCuerpo').innerHTML = espera;
+    el('iCuerpo').innerHTML = espera; el('iRes').innerHTML = '';
     el('aCalor').innerHTML = espera; el('aCeros').innerHTML = ''; el('aDia').hidden = true;
     el('resumenF').textContent = '';
     pintarKpis();
@@ -1062,8 +1352,10 @@
       el('mostrando').classList.toggle('vivo', !!D.es_hoy);
       el('mostrando').textContent = `${D.es_hoy ? 'Hoy, en vivo' : (el('desde').value && el('hasta').value && el('desde').value !== el('hasta').value ? `${fechaCorta(el('desde').value)} al ${fechaCorta(el('hasta').value)}` : fechaCorta(D.dia))} · listado de EstaQ de las ${D.hora || ''}`;
       el('aviso').textContent = D.aviso || '';
+      if (OPRS && OPRS.clave === fechas().toString()) aplicarOperadores();   // los del mismo periodo, ya leídos
       llenarSelects();
       cambiarCampanas(automatico);
+      cargarOperadores();
     } catch (e) {
       if (yo !== pedido) return;
       el('mostrando').textContent = '';
@@ -1115,8 +1407,9 @@
   function pintarEquipos() {
     if (!EQ) return;
     const E = EQ.equipos || [], T = E.find(e => e.total);
-    const grupos = new Set([...MSEL.fOp].map(o => GRUPO_DE_OP[o]).filter(Boolean));
-    const ops = [...MSEL.fOp].filter(o => GRUPO_DE_OP[o]).map(nombreOp).join(', ');
+    const opsE = opsEfectivas();   // con un operador elegido, su operación (los equipos no tienen operador)
+    const grupos = new Set([...opsE].map(o => GRUPO_DE_OP[o]).filter(Boolean));
+    const ops = [...opsE].filter(o => GRUPO_DE_OP[o]).map(nombreOp).join(', ');
     const periodo = EQ.desde === EQ.hasta ? `el ${fechaCorta(EQ.desde)}` : `del ${fechaCorta(EQ.desde)} al ${fechaCorta(EQ.hasta)}`;
     el('eqSub').textContent = `Todos los asesores de QNT ${EQ.en_vivo ? 'de hoy' : periodo}, no solo los de las campañas de la lista` +
       (grupos.size ? ` · solo ${ops}` : '') + ` · datos de las ${String(EQ.actualizado || '').slice(-5)} · clic en un equipo para ver sus asesores.`;
@@ -1173,20 +1466,57 @@
         <span>· La barra compara con el mejor equipo.</span></div>`;
   }
 
+  /* ---------- Canal de cada campaña (jtortiz 18/12/2026: «que me diga de dónde viene: cuánto del Predictivo,
+     cuántos de IVR») = el tipo de la campaña en EstaQ (Predictivo, IVR Audio, IVR doble/triple vía, Cola). ---------- */
+  let canalMapa = new Map(), canalD = null;
+  const canalDe = id => {
+    if (canalD !== D) { canalD = D; canalMapa = new Map((D.campanas || []).map(c => [String(c.id), NOMBRE_TIPO[c.tipo] || c.tipo || 'Otro canal'])); }
+    return canalMapa.get(String(id)) || 'Otro canal';
+  };
+  const ICO_CANAL = { 'Predictivo': 'fa-phone-volume', 'IVR Audio': 'fa-voicemail', 'IVR doble/triple vía': 'fa-arrows-split-up-and-left', 'Cola': 'fa-people-line' };
+  // {canal: suma del campo} de los agentes (por_campana_hora: todas las llamadas, sin el tope del detalle), de mayor a menor.
+  function canalesAge(campo, filtroHora) {
+    const m = new Map();
+    ((AGE && AGE.por_campana_hora) || []).forEach(x => {
+      if (filtroHora && !filtroHora(x.hora)) return;
+      const k = canalDe(x.campana); m.set(k, (m.get(k) || 0) + (x[campo] || 0));
+    });
+    return [...m].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  }
+  function canalesIvr(campo) {
+    const m = new Map();
+    ((IVR && IVR.celdas) || []).forEach(c => (c.campanas || []).forEach(x => { const k = canalDe(x.id); m.set(k, (m.get(k) || 0) + (x[campo] || 0)); }));
+    return [...m].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  }
+
   /* ---------- Resumen de arriba (6 tarjetas, estilo En vivo) ---------- */
   function pintarKpis() {
     const t = AGE && AGE.total, iv = IVR && IVR.total;
     const sinSms = !smsTot, sinAge = ageCargando || !t, sinIvr = ivrCargando || !iv;
     const sk = (w, h = '1em') => `<span class="sk" style="width:${w};height:${h}"></span>`;
     const ancho = v => v == null || !isFinite(v) ? 0 : Math.max(0, Math.min(100, v));
-    // Un paso del recorrido: color, ícono, título, valor, tasa (pastilla; «neutra» = gris), aclaración y barra (0–100).
-    const paso = (k, ico, titulo, o) => `<div class="sg-paso k-${k}${o.cargando ? ' cargando' : ''}" style="--k:var(--k-${k})">
+    // De dónde viene (jtortiz 18/12/2026): el reparto por canal (o plataforma, en SMS), los dos primeros y «+N» con el resto.
+    const deHtml = lista => {
+      if (!lista || !lista.length) return '';
+      const vis = lista.slice(0, 2), resto = lista.slice(2);
+      return `<div class="sg-de" title="${esc(lista.map(([k, n]) => `${k}: ${nf(n)}`).join(' · '))}">` +
+        vis.map(([k, n]) => `<span><em>${esc(k)}</em><b>${nf(n)}</b></span>`).join('') +
+        (resto.length ? `<span class="mas">+${nf(resto.reduce((a, x) => a + x[1], 0))} ${resto.length === 1 ? esc(resto[0][0]) : 'otros'}</span>` : '') + '</div>';
+    };
+    // Un paso del recorrido: color, ícono, título, valor, tasa (pastilla; «neutra» = gris), aclaración, barra (0–100),
+    // reparto (o.de) y, con datos, clic = ventana con el detalle (jtortiz 18/12/2026).
+    const paso = (k, ico, titulo, o) => {
+      const clic = !o.cargando && o.valor != null && o.valor !== '0';
+      return `<div class="sg-paso k-${k}${o.cargando ? ' cargando' : ''}${clic ? ' clic' : ''}" style="--k:var(--k-${k})"${clic ? ` data-k="${k}" role="button" tabindex="0" aria-label="${esc(titulo)}: ver el detalle"` : ''}>
       <span class="sg-art" aria-hidden="true"><i class="fas ${ico}"></i></span>
       <div class="l">${titulo}</div>
       <div class="v">${o.cargando ? sk('70%', '1.1em') : o.valor}</div>
       ${o.cargando || o.barra != null ? `<div class="sg-medidor" aria-hidden="true"><span style="width:${o.cargando ? 0 : ancho(o.barra)}%"></span></div>` : ''}
       ${o.cargando ? sk('60%', '.9em') : o.tasa ? `<span class="tasa${o.neutra ? ' neutra' : ''}">${o.tasa}</span>` : ''}
-      <div class="s">${o.cargando ? sk('90%', '.8em') : o.pie || ''}</div></div>`;
+      <div class="s">${o.cargando ? sk('90%', '.8em') : o.pie || ''}</div>
+      ${o.cargando ? '' : deHtml(o.de)}
+      ${clic ? '<span class="sg-ver">Ver detalle <i class="fas fa-chevron-right"></i></span>' : ''}</div>`;
+    };
 
     // Izquierda: llamadas a asesor y en qué terminaron (contacto con el titular, otra tipificación, sin tipificar).
     const n = t ? t.llamadas || 0 : 0;
@@ -1210,20 +1540,20 @@
     const sms = sinSms ? paso('sms', 'fa-comment-sms', 'SMS', { cargando: true })
       : !smsTot.enviados ? paso('sms', 'fa-comment-sms', 'SMS', { valor: '0', pie: 'Sin SMS en el periodo con estos filtros', barra: null })
       : smsTot.clics ? paso('sms', 'fa-comment-sms', 'SMS · % de clic', { valor: pctTxt(pClic), tasa: `${nf(smsTot.con_clic)} con clic`,
-          pie: `de ${nf(smsTot.enviados)} enviados`, barra: pClic })
+          pie: `de ${nf(smsTot.enviados)} enviados`, barra: pClic, de: smsTot.plat })
       : paso('sms', 'fa-comment-sms', 'SMS enviados', { valor: nf(smsTot.enviados), tasa: 'sin dato de clic', neutra: true,
-          pie: 'Los clics solo llegan con el Colab', barra: null });
+          pie: 'Los clics solo llegan con el Colab', barra: null, de: smsTot.plat });
     el('kpiDia').innerHTML = grande + `<div class="sg-der">
-      <div class="sg-der-cab">Recorrido del cliente</div>
+      <div class="sg-der-cab">Recorrido del cliente <span>clic en una tarjeta para ver de dónde sale</span></div>
       <div class="sg-flujo">` + sms +
       paso('ivr', 'fa-voicemail', 'IVR · % efectiva', sinIvr ? { cargando: true }
-        : { valor: pctTxt(pIvr), tasa: `${nf(iv.efectiva)} oyeron el audio`, pie: `de ${nf(iv.marcados)} marcados`, barra: pIvr }) +
+        : { valor: pctTxt(pIvr), tasa: `${nf(iv.efectiva)} oyeron el audio`, pie: `de ${nf(iv.marcados)} marcados`, barra: pIvr, de: canalesIvr('efectiva') }) +
       paso('contacto', 'fa-user-check', 'Contactos', sinAge ? { cargando: true }
-        : { valor: nf(t.contactos), tasa: `${pctTxt(pCon)} de las llamadas`, pie: 'Titular contactado por el asesor', barra: pCon }) +
+        : { valor: nf(t.contactos), tasa: `${pctTxt(pCon)} de las llamadas`, pie: 'Titular contactado por el asesor', barra: pCon, de: canalesAge('contactos') }) +
       paso('acuerdo', 'fa-handshake', 'Acuerdos', sinAge ? { cargando: true }
-        : { valor: nf(t.acuerdos), tasa: `${pctTxt(pAcu)} de los contactos`, pie: `${money(t.valor_acuerdos)} en cuota 1`, barra: pAcu }) +
+        : { valor: nf(t.acuerdos), tasa: `${pctTxt(pAcu)} de los contactos`, pie: `${money(t.valor_acuerdos)} en cuota 1`, barra: pAcu, de: canalesAge('acuerdos') }) +
       paso('cierre', 'fa-sack-dollar', 'Cierres (pagó)', sinAge ? { cargando: true }
-        : { valor: nf(t.cierres), tasa: `${pctTxt(pCie)} de los acuerdos`, pie: `${money(t.recaudo)} de recaudo`, barra: pCie }) +
+        : { valor: nf(t.cierres), tasa: `${pctTxt(pCie)} de los acuerdos`, pie: `${money(t.recaudo)} de recaudo`, barra: pCie, de: canalesAge('cierres') }) +
       `</div></div>`;
     el('kVerConcl').addEventListener('click', () => {
       abrirConclusiones();
@@ -1233,12 +1563,13 @@
 
   /* ---------- 1. SMS ---------- */
   async function cargarSms(automatico) {
-    const p = fechas(); const t = el('texto').value.trim(); if (t) p.set('buscar', t);
+    const p = fechas(); const t = el('texto').value.trim(); if (t && modoBusqueda() !== 'agente') p.set('buscar', t);   // un agente no busca SMS
     try {
       SMS = await leerJson(await fetch('/api/ivr/seguimiento/sms?' + p));
       llenar(el('sPlat'), SMS.plataformas.map(o => [o.valor, o.enviados]), 'Todas');
       llenar(el('sEst'), SMS.estados.map(o => [o.valor, o.enviados]), 'Todos');
       llenar(el('sUsu'), SMS.usuarios.map(o => [o.valor, o.enviados]), 'Todos');
+      llenarCanal();
       pintarSms();
     } catch (e) { el('sCaja').style.height = 'auto'; el('sCaja').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; gSms = null; }
   }
@@ -1288,7 +1619,7 @@
   function abrirMensajes(h) {
     if (!mMsjs) crearModalMsjs();
     horaModal = h == null ? null : h; buscaModal = ''; el('mMsjsBusca').value = ''; vistaModal = 'mensajes';
-    opModal = MSEL.fOp.size ? new Set(MSEL.fOp) : null;   // empieza con la Operación de arriba
+    opModal = MSEL.fOp.size ? opsEfectivas() : null;   // empieza con la Operación de arriba (un operador: su operación)
     pintarModalMsjs();
     mMsjs.classList.add('active'); document.body.style.overflow = 'hidden';
     mMsjs.querySelector('.modal-body').scrollTop = 0;
@@ -1323,9 +1654,9 @@
     const porOp = new Map();
     smsBase.forEach(f => porOp.set(f.opc, (porOp.get(f.opc) || 0) + f.enviados));
     const totBase = [...porOp.values()].reduce((a, n) => a + n, 0);
-    el('mMsjsOps').innerHTML = `<span class="lbl">Operación</span><button type="button" data-op="" class="${!opModal ? 'on' : ''}">Todas <small>${nf(totBase)}</small></button>` +
+    el('mMsjsOps').innerHTML = `<span class="lbl">Operación</span><span class="mseg"><button type="button" data-op="" class="${!opModal ? 'on' : ''}">Todas <small>${nf(totBase)}</small></button>` +
       [...porOp].sort((a, b) => b[1] - a[1]).map(([o, n]) => `<button type="button" data-op="${esc(o)}" class="${opModal && opModal.has(o) ? 'on' : ''}">
-        <i class="opdot" style="background:${colorOp(o)}"></i>${esc(nomOp(o))} <small>${nf(n)}</small></button>`).join('');
+        <i class="opdot" style="background:${colorOp(o)}"></i>${esc(nomOp(o))} <small>${nf(n)}</small></button>`).join('') + '</span>';
     // Una sola etiqueta por mensaje (jtortiz 17/12/2026: «¿no se ve muy repetitivo?»): la operación a la que cuenta
     // la campaña y qué parte de sus SMS fue a esa operación; el reparto completo va en el tooltip.
     const opHtml = g => {
@@ -1369,12 +1700,14 @@
       SMS.filas.forEach(f => { f.opc = opc.get(f.campana); });
       SMS.conOpc = true;
     }
-    const ops = MSEL.fOp;
-    el('sOpTxt').textContent = ops.size ? ` · Solo campañas de ${[...ops].map(nombreOp).join(', ')} (la operación de la mayoría de sus clientes).` : '';
+    const ops = opsEfectivas();   // los SMS no traen operador: con un operador elegido, su operación
+    const conSms = smsEnCanal();
+    el('sOpTxt').textContent = !conSms ? ' · El Canal elegido arriba no incluye SMS: marque «SMS» en Canal para verlos.'
+      : ops.size ? ` · Solo campañas de ${[...ops].map(nombreOp).join(', ')} (la operación de la mayoría de sus clientes).` : '';
     // Por hora y, dentro de cada hora, por campaña (para el mensaje en el detalle y en «Mensajes enviados»).
     const porHora = new Map();
-    smsBase = SMS.filas.filter(f => (!plat || f.plataforma === plat) && (!est || f.estado === est) && (!usu || f.usuario === usu));
-    smsBase.filter(f => !ops.size || ops.has(f.opc)).forEach(f => {
+    smsBase = !conSms ? [] : SMS.filas.filter(f => (!plat || f.plataforma === plat) && (!est || f.estado === est) && (!usu || f.usuario === usu));
+    smsBase.filter(f => conSms && (!ops.size || ops.has(f.opc))).forEach(f => {
       const x = porHora.get(f.hora) || { enviados: 0, con_clic: 0, clics: 0, camp: new Map() };
       x.enviados += f.enviados; x.con_clic += f.con_clic; x.clics += f.clics; porHora.set(f.hora, x);
       x.plat = x.plat || {}; x.plat[f.plataforma] = (x.plat[f.plataforma] || 0) + f.enviados;
@@ -1388,6 +1721,10 @@
     el('sPista').textContent = `${nf(nCamp)} campaña(s) · o clic en una barra para ver los de esa hora`;
     if (mMsjs && mMsjs.classList.contains('active')) pintarModalMsjs();
     const tot = [...porHora.values()].reduce((a, x) => ({ enviados: a.enviados + x.enviados, con_clic: a.con_clic + x.con_clic, clics: a.clics + x.clics }), { enviados: 0, con_clic: 0, clics: 0 });
+    // Reparto por plataforma para la tarjeta del resumen (jtortiz 18/12/2026: «de dónde viene»).
+    const porPlat = new Map();
+    porHora.forEach(x => Object.entries(x.plat || {}).forEach(([k, n]) => porPlat.set(k, (porPlat.get(k) || 0) + n)));
+    tot.plat = [...porPlat].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
     smsTot = tot; pintarKpis();
     const ultimo = SMS.ultimo_dia ? ` Último día con SMS en la tabla: <b>${fechaCorta(SMS.ultimo_dia)}</b>.` : '';
     // Días sin Colab: COCOM sale de la API de Infobip (y Raptor, si aún no llega, del registro de Omnic): sin clics.
@@ -1405,7 +1742,10 @@
     if (!horas.length) {
       if (gSms) { gSms.destroy(); gSms = null; }
       el('sCaja').style.height = 'auto';
-      el('sCaja').innerHTML = `<div class="vacio corto"><i class="fas fa-circle-info"></i> No hay SMS en ese periodo con estos filtros.${ultimo}</div>`;
+      el('sRes').innerHTML = '';   // sin los totales de la lectura anterior (salía «244.407 SMS» con «No hay SMS»)
+      el('sCaja').innerHTML = !conSms
+        ? '<div class="vacio corto"><i class="fas fa-circle-info"></i> El Canal elegido arriba no incluye SMS: marque «SMS» en Canal (o «Todos») para verlos.</div>'
+        : `<div class="vacio corto"><i class="fas fa-circle-info"></i> No hay SMS en ese periodo con estos filtros.${ultimo}</div>`;
       return;
     }
     el('sCaja').style.height = '';
@@ -1463,16 +1803,17 @@
 
   /* ---------- 2. IVR ---------- */
   async function cargarIvr(lista) {
-    if (!lista.length) { IVR = null; ivrCargando = false; pintarKpis(); el('iCuerpo').innerHTML = '<div class="vacio corto">No hay campañas con estos filtros.</div>'; return; }
+    if (!lista.length) { IVR = null; ivrCargando = false; pintarKpis(); el('iRes').innerHTML = ''; el('iCuerpo').innerHTML = '<div class="vacio corto">No hay campañas con estos filtros.</div>'; return; }
     const p = fechas(); p.set('campanas', lista.join(','));
     if (!IVR) { ivrCargando = true; pintarKpis(); el('iCuerpo').innerHTML = '<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> Leyendo el IVR…</div>'; }
     try { IVR = await leerJson(await fetch('/api/ivr/seguimiento/ivr?' + p)); ivrCargando = false; pintarIvr(); }
-    catch (e) { ivrCargando = false; pintarKpis(); el('iCuerpo').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; }
+    catch (e) { ivrCargando = false; pintarKpis(); el('iRes').innerHTML = ''; el('iCuerpo').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; }
   }
   // Color secuencial (un solo azul, claro → oscuro) según la fracción del máximo.
   const tono = (f, rgb = SEQ) => `rgba(${rgb.join(',')},${(0.08 + 0.86 * f).toFixed(3)})`;
   // Agente × hora con el color de su KPI (jtortiz 17/12/2026); el IVR por fecha × hora, violeta.
-  const RGB_MET = { contactos: [37, 99, 235], acuerdos: [192, 38, 211], cierres: [5, 150, 105], llamadas: [8, 145, 178] }, RGB_IVR = [124, 58, 237];
+  // Agente × hora: todo en el magenta de los botones de Agentes (jtortiz 18/12/2026), sea cual sea la métrica.
+  const RGB_AGE = [192, 38, 211], RGB_IVR = [124, 58, 237];
   // De qué IVR salió cada hora (jtortiz 04/12/2026): «al pasar el mouse por la barra me debería decir de
   // qué IVR fue». Líneas «#ID nombre: efectivas de marcados (%)», las que más efectivas primero.
   const IVR_MAX_CAMP = 8;
@@ -1496,7 +1837,7 @@
     const otras = (D.campanas || []).filter(c => TIPOS_IVR.includes(c.tipo));
     if (!otras.length) return 'No hay campañas IVR en el listado de EstaQ de ese periodo.';
     const ops = [...new Set(otras.map(c => c.operacion ? nombreOp(c.operacion) : 'sin operación'))].join(', ');
-    return `Ninguna de las ${nf(lista.length)} campañas de la lista es IVR: los filtros de arriba (Operación, Tipo, Creada por o la búsqueda) las dejan por fuera. `
+    return `Ninguna de las ${nf(lista.length)} campañas de la lista es IVR: los filtros de arriba (Operación, Canal, Creada por o la búsqueda) las dejan por fuera. `
       + `En el listado hay ${nf(otras.length)} campañas IVR (${esc(ops)}): ponga Operación en «Todas» para verlas.`;
   }
   function pintarIvr() {
@@ -1504,6 +1845,13 @@
     const tasa = vistaIvr === 'tasa';
     pintarKpis();
     el('iRegla').innerHTML = esc(IVR.regla) + (IVR.leido ? ` Leído a las ${esc(IVR.leido)}.` : '');
+    // Resumen como el de SMS: marcados, hora con más efectivas (suma de los días) y cuántos oyeron el audio.
+    const porH = new Map();
+    IVR.celdas.forEach(c => porH.set(c.hora, (porH.get(c.hora) || 0) + c.efectiva));
+    const pico = [...porH].reduce((a, x) => !a || x[1] > a[1] ? x : a, null), T = IVR.total || {};
+    el('iRes').innerHTML = !IVR.celdas.length ? '' : `<span><b>${nf(T.marcados)}</b> marcados</span>` +
+      (pico && pico[1] ? `<span>Hora con más efectivas: <b>${hora(pico[0])}</b> (${nf(pico[1])})</span>` : '') +
+      `<span><b>${nf(T.efectiva)}</b> oyeron el audio · <b>${pctTxt(pct(T.efectiva, T.marcados))}</b> efectiva</span>`;
     if (!IVR.celdas.length) { if (gIvr) { gIvr.destroy(); gIvr = null; } el('iCuerpo').innerHTML = `<div class="vacio corto"><i class="fas fa-circle-info"></i> ${ivrVacioTxt()}</div>`; return; }
     const val = c => c ? (tasa ? pct(c.efectiva, c.marcados) : c.efectiva) : null;
     const mapa = new Map(IVR.celdas.map(c => [c.fecha + '|' + c.hora, c]));
@@ -1542,7 +1890,7 @@
   /* ---------- 2b. Predictivo: total marcaciones (jtortiz 17/12/2026) ----------
      Barras apiladas por cuarto de hora (un día) o por hora (varios días, suma), como «Total Marcaciones» de
      EstaQ pero solo con tres resultados. Las horas sin marcaciones entre la primera y la última salen vacías. */
-  let PRED = null, gPred = null, predPedido = 0;
+  let PRED = null, gPred = null, predPedido = 0, predSolo = null;   // predSolo: índice de la serie que se ve sola
   const PRED_SERIES = [
     ['Predictivo - Contesto Agente', 'Contesto Agente', '#2563eb'],
     ['Ingreso Cola', 'Ingreso Cola', '#0d9488'],
@@ -1553,7 +1901,7 @@
     if (!lista.length) {
       PRED = null; if (gPred) { gPred.destroy(); gPred = null; }
       el('pRes').innerHTML = ''; el('pCuerpo').innerHTML = '<div class="vacio corto">No hay campañas con estos filtros.</div>';
-      pintarConclPred('No hay campañas con estos filtros.'); return;
+      return;
     }
     const p = fechas(); p.set('campanas', lista.join(','));
     if (!PRED) el('pCuerpo').innerHTML = '<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> Leyendo el Predictivo…</div>';
@@ -1563,13 +1911,12 @@
       PRED = j; pintarPredictivo();
     } catch (e) {
       if (yo !== predPedido) return;
-      if (!PRED) { el('pRes').innerHTML = ''; el('pCuerpo').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; pintarConclPred(esc(e.message)); }
+      if (!PRED) { el('pRes').innerHTML = ''; el('pCuerpo').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; }
     }
   }
   function pintarPredictivo() {
     if (!PRED) return;
     el('pRegla').innerHTML = esc(PRED.regla) + (PRED.leido ? ` Leído a las ${esc(PRED.leido)}.` : '');
-    pintarConclPred();
     const tot = PRED.total || {}, suma = PRED_SERIES.reduce((a, [r]) => a + (tot[r] || 0), 0);
     if (!PRED.filas.length) {
       if (gPred) { gPred.destroy(); gPred = null; }
@@ -1577,7 +1924,7 @@
       const conPred = filtradas().some(c => c.tipo === 'Predictivo');
       el('pCuerpo').innerHTML = `<div class="vacio corto"><i class="fas fa-circle-info"></i> ${conPred
         ? 'Las campañas Predictivo de la lista todavía no tienen estas marcaciones en BigQuery en ese periodo (llegan con ~30 min de retraso).'
-        : 'Ninguna campaña de la lista es Predictivo: los filtros de arriba (Operación, Tipo, Creada por o la búsqueda) las dejan por fuera.'}</div>`;
+        : 'Ninguna campaña de la lista es Predictivo: los filtros de arriba (Operación, Canal, Creada por o la búsqueda) las dejan por fuera.'}</div>`;
       return;
     }
     // Un día: cuarto de hora; varios días: hora (suma de los días).
@@ -1590,15 +1937,17 @@
     const etq = t => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
     el('pSub').textContent = `Contesto Agente, Contestada sin Procesar e Ingreso Cola ${unDia ? 'por cuarto de hora' : 'por hora (suma de los días)'} · campañas Predictivo de la lista`;
     // Resumen: total y cada resultado con su parte.
-    el('pRes').innerHTML = `<div class="pr-tot"><b>${nf(suma)}</b><span>marcaciones</span></div>` + PRED_SERIES.map(([r, nom, col]) =>
-      `<div class="pr-it"><i style="background:${col}"></i><span>${nom}</span><b>${nf(tot[r] || 0)}</b><em>${pctTxt(pct(tot[r] || 0, suma))}</em></div>`).join('');
+    // Cada resultado es un botón (jtortiz 18/12/2026: «al dar clic en Contesto Agente que me muestre solo eso»): deja solo
+    // esa serie en la gráfica; otro clic en el mismo (o en el total) vuelve a las tres.
+    el('pRes').innerHTML = `<button type="button" class="pr-tot${predSolo == null ? ' on' : ''}" data-i="" aria-pressed="${predSolo == null}" title="Ver los tres resultados"><b>${nf(suma)}</b><span>marcaciones</span></button>` + PRED_SERIES.map(([r, nom, col], i) =>
+      `<button type="button" class="pr-it${predSolo === i ? ' on' : ''}" data-i="${i}" style="--c:${col}" aria-pressed="${predSolo === i}" title="${predSolo === i ? 'Volver a ver los tres' : `Ver solo ${esc(nom)}`}"><i style="background:${col}"></i><span>${nom}</span><b>${nf(tot[r] || 0)}</b><em>${pctTxt(pct(tot[r] || 0, suma))}</em></button>`).join('');
     el('pCuerpo').innerHTML = '<div class="lienzo pred-lienzo"><canvas id="pGraf" aria-label="Total de marcaciones del Predictivo por cuarto de hora"></canvas></div>';
     if (gPred) gPred.destroy();
     const ahora = D.es_hoy !== false && unDia ? (() => { const d = new Date(); return d.getHours() * 60 + Math.floor(d.getMinutes() / 15) * 15; })() : null;
     gPred = new Chart(el('pGraf'), {
       type: 'bar',
-      data: { labels: tiempos.map(etq), datasets: PRED_SERIES.map(([r, nom, col]) => ({
-        label: nom, data: tiempos.map(t => (porT.get(t) || {})[r] || 0), backgroundColor: col, stack: 'm',
+      data: { labels: tiempos.map(etq), datasets: PRED_SERIES.map(([r, nom, col], i) => ({
+        label: nom, data: tiempos.map(t => (porT.get(t) || {})[r] || 0), backgroundColor: col, stack: 'm', hidden: predSolo != null && predSolo !== i,
         borderRadius: 0, borderSkipped: false, borderColor: SUP, borderWidth: { top: 1 } })) },
       options: { maintainAspectRatio: false, layout: { padding: { top: 18 } },
         interaction: { mode: 'index', intersect: false },
@@ -1614,86 +1963,85 @@
     });
   }
 
-  /* Conclusiones del Predictivo (jtortiz 17/12/2026: «agrega abajo de SMS las conclusiones del predictivo»).
-     De los clientes que contestan (los tres resultados): Contesto Agente = habló de una con el asesor;
-     Ingreso Cola = contestó y esperó en cola; Contestada sin Procesar = contestó y colgó antes del asesor.
-     Por hora (suma de los días); mejor / peor hora solo entre horas con al menos el 2 % de las llamadas. */
+  /* Conclusiones 3 (jtortiz 18/12/2026: «quítame lo de si llega de una al asesor; pon mejor qué hora del Predictivo
+     del día de hoy va súper bien en contacto»). De la lectura de agentes (por_campana_hora), solo las campañas cuyo
+     canal es Predictivo: por hora de la llamada, % contacto = titulares contactados ÷ llamadas que pasaron a asesor.
+     Mejor y peor hora solo entre horas con al menos el 3 % de las llamadas (una hora de 4 llamadas no cuenta). */
   let gCPred = null;
-  function pintarConclPred(msg) {
+  function pintarConclContacto(msg) {
     if (gCPred) { gCPred.destroy(); gCPred = null; }
     const vacio = html => { el('pcCaja').innerHTML = `<div class="vacio corto">${html}</div>`; el('pcIns').innerHTML = ''; el('pcNota').textContent = ''; };
-    if (!PRED) return vacio(msg || '<i class="fas fa-spinner fa-spin"></i> Leyendo el Predictivo…');
-    const varios = (PRED.fechas || []).length > 1;
-    el('pcSub').textContent = `Campañas Predictivo de la lista, ${rangoTxt(PRED.desde, PRED.hasta)} · por hora${varios ? ' (suma de los días)' : ''}`;
-    if (!PRED.filas.length) return vacio('<i class="fas fa-circle-info"></i> Sin marcaciones del Predictivo en ese periodo con estos filtros.');
-    const [CA, IC, CSP] = PRED_SERIES.map(x => x[0]);
+    const hoy = D.es_hoy !== false && (!el('desde').value || el('desde').value === iso(new Date())) && (!el('hasta').value || el('hasta').value === el('desde').value);
+    el('pcTit').textContent = `Predictivo${hoy ? ' de hoy' : ''}: ¿a qué hora va mejor el contacto?`;
+    el('pcSub').textContent = `Campañas Predictivo de la lista · ${hoy ? 'hoy, en vivo' : periodoTxt()} · por hora de la llamada`;
+    if (!AGE) return vacio(msg || '<i class="fas fa-spinner fa-spin"></i> Leyendo los agentes…');
     const porH = new Map();
-    PRED.filas.forEach(f => {
-      const x = porH.get(f.hora) || { hora: f.hora, [CA]: 0, [IC]: 0, [CSP]: 0 };
-      x[f.resultado] = (x[f.resultado] || 0) + f.n; porH.set(f.hora, x);
+    (AGE.por_campana_hora || []).forEach(x => {
+      if (canalDe(x.campana) !== 'Predictivo') return;
+      const y = porH.get(x.hora) || { hora: x.hora, llamadas: 0, contactos: 0, acuerdos: 0 };
+      y.llamadas += x.llamadas; y.contactos += x.contactos; y.acuerdos += x.acuerdos; porH.set(x.hora, y);
     });
-    const filas = [...porH.values()].sort((a, b) => a.hora - b.hora);
-    filas.forEach(x => { x.tot = x[CA] + x[IC] + x[CSP]; });
-    const tot = filas.reduce((a, x) => a + x.tot, 0), suma = r => filas.reduce((a, x) => a + x[r], 0);
-    const poco = x => x.tot < tot * 0.02, conVol = filas.filter(x => !poco(x));
-    const pNo = x => pct(x[IC] + x[CSP], x.tot);
-    const pico = filas.reduce((a, x) => !a || x[CA] > a[CA] ? x : a, null);
-    const peor = conVol.reduce((a, x) => !a || pNo(x) > pNo(a) ? x : a, null);
-    const mejor = conVol.reduce((a, x) => !a || pNo(x) < pNo(a) ? x : a, null);
-    const dir = pct(suma(CA), tot), colgo = pct(suma(CSP), tot);
+    const filas = [...porH.values()].filter(x => x.llamadas > 0).sort((a, b) => a.hora - b.hora);
+    if (!filas.length) return vacio('<i class="fas fa-circle-info"></i> Sin llamadas del Predictivo a asesor con estos filtros (o todavía no llegan a BigQuery: ~30 min de retraso).');
+    const tot = filas.reduce((a, x) => ({ llamadas: a.llamadas + x.llamadas, contactos: a.contactos + x.contactos, acuerdos: a.acuerdos + x.acuerdos }), { llamadas: 0, contactos: 0, acuerdos: 0 });
+    const tasa = x => pct(x.contactos, x.llamadas);
+    const ahora = hoy ? new Date().getHours() : null;
+    const poco = x => x.llamadas < tot.llamadas * 0.03, conVol = filas.filter(x => !poco(x));
+    const mejor = conVol.reduce((a, x) => !a || tasa(x) > tasa(a) ? x : a, null);
+    const peor = conVol.reduce((a, x) => !a || tasa(x) < tasa(a) ? x : a, null);
+    const pico = filas.reduce((a, x) => !a || x.contactos > a.contactos ? x : a, null);
+    const enCurso = x => x.hora === ahora ? ' (en curso)' : '';
     el('pcIns').innerHTML =
-      hallazgo('bien', 'fa-headset', 'Directo al asesor', `${nf(dir, 1)} %`, `de los que contestan hablan de una con el asesor (${nf(suma(CA))})`) +
-      hallazgo('', 'fa-chart-column', 'Hora pico', hora(pico.hora), `${nf(pico[CA])} hablaron con el asesor`) +
-      (peor && mejor && peor !== mejor
-        ? hallazgo('bien', 'fa-arrow-trend-up', 'Mejor hora', hora(mejor.hora), `solo ${nf(pNo(mejor), 1)} % esperó en cola o colgó`) +
-          hallazgo('mal', 'fa-hourglass-half', 'Hora con más espera', hora(peor.hora), `${nf(pNo(peor), 1)} % esperó en cola o colgó: faltan asesores libres`)
-        : '') +
-      hallazgo(colgo >= 5 ? 'mal' : '', 'fa-phone-slash', 'Colgaron sin atender', `${nf(colgo, 1)} %`, `${nf(suma(CSP))} contestaron y colgaron antes del asesor`);
-    el('pcNota').textContent = 'Barras: de cada 100 que contestan en esa hora, cuántos esperaron en cola o colgaron (lo demás habló de una con el asesor). ' +
-      'La hora es la de la marcación. En gris, horas con poco volumen (menos del 2 % de las llamadas).';
-    el('pcCaja').innerHTML = '<canvas id="pcGraf" aria-label="Porcentaje que esperó en cola o colgó, por hora"></canvas>';
-    const serie = (r, nom, col) => ({ label: nom, stack: 'p', data: filas.map(x => pct(x[r], x.tot)),
-      backgroundColor: filas.map(x => poco(x) ? K.gris : col), borderColor: SUP, borderWidth: { top: 1 } });
+      (mejor ? hallazgo('bien', 'fa-arrow-trend-up', 'Mejor hora para contactar', hora(mejor.hora), `${nf(tasa(mejor), 1)} % de contacto · ${nf(mejor.contactos)} de ${nf(mejor.llamadas)} llamadas${enCurso(mejor)}`) : '') +
+      hallazgo('', 'fa-user-check', 'Hora con más contactos', hora(pico.hora), `${nf(pico.contactos)} titulares contactados${pico.acuerdos ? ` · ${nf(pico.acuerdos)} con acuerdo` : ''}${enCurso(pico)}`) +
+      (peor && mejor && peor !== mejor ? hallazgo('mal', 'fa-arrow-trend-down', 'Hora más floja', hora(peor.hora), `${nf(tasa(peor), 1)} % de contacto · ${nf(peor.contactos)} de ${nf(peor.llamadas)} llamadas`) : '') +
+      hallazgo('', 'fa-phone-volume', hoy ? 'Contacto del día' : 'Contacto del periodo', `${nf(tasa(tot), 1)} %`, `${nf(tot.contactos)} contactos de ${nf(tot.llamadas)} llamadas a asesor`);
+    el('pcNota').textContent = 'Barras: % de contacto de cada hora = titulares contactados por el asesor ÷ llamadas del Predictivo que pasaron a asesor. ' +
+      'La hora es la de la llamada. En gris, horas con poco volumen (menos del 3 % de las llamadas)' + (hoy ? '; la hora en curso todavía no termina.' : '.');
+    el('pcCaja').innerHTML = '<canvas id="pcGraf" aria-label="Porcentaje de contacto del Predictivo por hora"></canvas>';
     gCPred = new Chart(el('pcGraf'), {
       type: 'bar',
-      data: { labels: filas.map(x => hora(x.hora)), datasets: [
-        serie(IC, 'Esperó en cola (Ingreso Cola)', PRED_SERIES[1][2]),
-        serie(CSP, 'Colgó antes del asesor (Contestada sin Procesar)', PRED_SERIES[2][2])] },
+      data: { labels: filas.map(x => hora(x.hora)), datasets: [{ label: '% de contacto', data: filas.map(tasa), $deg: true,
+        backgroundColor: filas.map(x => x === mejor ? KC.bueno : x === peor ? KC.malo : poco(x) ? KC.gris : KC.base) }] },
       options: { maintainAspectRatio: false, layout: { padding: { top: 20 } },
-        interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { display: true, position: 'top', align: 'end', labels: { boxWidth: 10, boxHeight: 10 } },
-          etq: { fmt: v => nf(v, 1), ocultarCero: true, total: true },
+        plugins: { legend: { display: false }, etq: { fmt: v => nf(v, 1), ocultarCero: true },
           tooltip: { callbacks: {
             title: it => { const x = filas[it[0].dataIndex];
-              return `${it[0].label}${x === peor ? ' · ▼ más espera' : x === mejor ? ' · ▲ mejor hora' : poco(x) ? ' · poco volumen' : ''}`; },
-            label: it => { const x = filas[it.dataIndex], r = it.datasetIndex ? CSP : IC; return `${it.dataset.label}: ${pctTxt(it.raw)} (${nf(x[r])})`; },
-            footer: it => { const x = filas[it[0].dataIndex];
-              return [`Hablaron de una con el asesor: ${pctTxt(pct(x[CA], x.tot))} (${nf(x[CA])})`, `Contestaron: ${nf(x.tot)}`]; } } } },
-        scales: { x: { stacked: true, grid: { display: false } },
-          y: { stacked: true, beginAtZero: true, grace: '12%', title: { display: true, text: '% de los que contestan' },
-               ticks: { maxTicksLimit: 6, callback: v => nf(v, 0) + ' %' } } } }
+              return `${it[0].label}${enCurso(x)}${x === mejor ? ' · ▲ mejor hora' : x === peor ? ' · ▼ más floja' : poco(x) ? ' · poco volumen' : ''}`; },
+            label: it => { const x = filas[it.dataIndex];
+              return [`% de contacto: ${pctTxt(tasa(x))}`, `Contactos: ${nf(x.contactos)}`, `Llamadas a asesor: ${nf(x.llamadas)}`, `Con acuerdo: ${nf(x.acuerdos)}`]; } } } },
+        scales: { x: { grid: { display: false } },
+          y: { beginAtZero: true, grace: '12%', title: { display: true, text: '% de contacto' }, ticks: { maxTicksLimit: 6, callback: v => nf(v, 0) + ' %' } } } }
     });
   }
 
   /* ---------- 3. Agentes ---------- */
   async function cargarAgentes(lista, refrescar) {
-    if (!lista.length) { AGE = null; ageCargando = false; pintarKpis(); el('aCalor').innerHTML = '<div class="vacio corto">No hay campañas con estos filtros.</div>'; el('aCeros').innerHTML = ''; el('aDia').hidden = true; return; }
+    if (!lista.length) { AGE = null; AGE_TODO = null; ageCargando = false; pintarKpis(); pintarConclContacto('No hay campañas con estos filtros.'); el('aCalor').innerHTML = '<div class="vacio corto">No hay campañas con estos filtros.</div>'; el('aCeros').innerHTML = ''; el('aDia').hidden = true; return; }
     const p = fechas(); p.set('campanas', lista.join(','));
     pAge = new URLSearchParams(p);   // los del Excel: mismas fechas y campañas, sin refrescar
     if (refrescar) p.set('refrescar', '1');
     ageCargando = true; pintarKpis();
     el('aCalor').innerHTML = '<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> Leyendo los agentes (tipificación, acuerdos y pagos)…</div>';
     el('aCeros').innerHTML = ''; el('aDia').hidden = true;
-    try { AGE = await leerJson(await fetch('/api/ivr/seguimiento/agentes?' + p)); ageCargando = false; pintarAgentes(); }
-    catch (e) { ageCargando = false; pintarKpis(); el('aCalor').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; }
+    try {
+      AGE_TODO = await leerJson(await fetch('/api/ivr/seguimiento/agentes?' + p));
+      listaAge = lista.join(',');
+      if (listaAge === claveLista(campanasBase())) AGE_BASE = { clave: listaAge, nombres: AGE_TODO.agentes.map(a => a.agente) };
+      AGE = filtrarAge(AGE_TODO); ageCargando = false; pintarAgentes(); pintarResumen();
+    }
+    catch (e) { ageCargando = false; pintarKpis(); pintarConclContacto(esc(e.message)); el('aCalor').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; }
   }
   function pintarAgentes() {
     if (!AGE) return;
     pintarKpis();
+    pintarConclContacto();
     el('aRegla').innerHTML = esc(AGE.regla) + (AGE.leido ? ` Leído a las ${esc(AGE.leido)}.` : '');
     if (!AGE.celdas.length) {
       el('aDia').hidden = true; el('aCeros').innerHTML = '';
-      el('aCalor').innerHTML = '<div class="vacio corto">Estas campañas no tienen llamadas a asesor en ese periodo.</div>';
+      el('aCalor').innerHTML = palabrasAgente().length && AGE_TODO && AGE_TODO.celdas.length
+        ? `<div class="vacio corto"><i class="fas fa-circle-info"></i> Ningún agente de estas campañas coincide con «${esc(textoBusca())}».</div>`
+        : '<div class="vacio corto">Estas campañas no tienen llamadas a asesor en ese periodo.</div>';
       return;
     }
     pintarCalor();
@@ -1713,13 +2061,19 @@
     const max = Math.max(...AGE.celdas.map(c => c[m]), 1);
     const totHora = h => AGE.celdas.filter(c => c.hora === h).reduce((s, c) => s + (c[m] || 0), 0);
     const nombre = a => `${esc(a.agente)} ${esUsuario(a.agente) ? '<span class="etq-usr" title="EstaQ no trajo el nombre de agente: es el usuario con que atendió">usuario EstaQ</span>' : ''}`;
+    // Contactos con acuerdo (jtortiz 18/12/2026: «9/1 = 9 contactos y 1 acuerdo, solo a los que tienen acuerdo»):
+    // en la vista Contactos, la celda con acuerdos lleva «/acuerdos»; sin acuerdos, solo el número.
+    const conAcu = (v, acu) => m === 'contactos' && acu > 0 ? `${nf(v)}<span class="c-acu">/${nf(acu)}</span>` : nf(v);
+    const acuHora = h => AGE.celdas.filter(c => c.hora === h).reduce((s, c) => s + (c.acuerdos || 0), 0);
     // Hoy: la hora en curso marcada («en curso») y el día «En vivo»; un día pasado: «Jornada completa».
     const ahora = D.es_hoy !== false ? new Date().getHours() : null;
     const marca = h => h === ahora ? 'ahora' : '';
     el('aDia').hidden = false;
     el('aDia').className = 'estado-dia ' + (ahora == null ? 'cerrado' : 'vivo');
     el('aDia').textContent = ahora == null ? 'Jornada completa' : 'En vivo';
-    el('aCalorSub').textContent = (horas.length ? `De ${hora(horas[0])} a ${hora(horas[horas.length - 1] + 1)} · ` : '') +
+    el('aCalorSub').textContent = (palabrasAgente().length ? `Solo agentes con «${textoBusca()}» · ` : '') +
+      (horas.length ? `De ${hora(horas[0])} a ${hora(horas[horas.length - 1] + 1)} · ` : '') +
+      (m === 'contactos' ? '11/2 = 11 contactos, 2 con acuerdo · ' : '') +
       (ahora == null ? 'más oscuro = más · pase el mouse por una celda' : 'se suma una columna con cada hora · más oscuro = más · pase el mouse por una celda');
     // La tabla llena el contenedor y las horas se reparten el ancho; por debajo de ~46 px por hora, barra.
     const minAncho = 270 + 86 + horas.length * 46;
@@ -1734,12 +2088,12 @@
           // Con detalle (contactos, acuerdos, cierres): clic → de qué cliente, campaña, acuerdo y pago sale.
           const clic = m !== 'llamadas' && (c.detalle || []).length;
           const attrs = clic ? ` data-ag="${esc(a.agente)}" data-h="${h}" tabindex="0" role="button"` : '';
-          return `<td style="background:${tono(fr, RGB_MET[m] || SEQ)}" class="${fr > .55 ? 'osc' : ''} ${marca(h)}${clic ? ' clic' : ''}"${attrs} title="${esc(a.agente)} · ${hora(h)}&#10;Llamadas ${nf(c.llamadas)} · Contactos ${nf(c.contactos)}&#10;Acuerdos ${nf(c.acuerdos)} (${money(c.valor_acuerdos)}) · Cierres ${nf(c.cierres)} (${money(c.recaudo)})${clic ? '&#10;Clic: ver de qué clientes sale' : ''}">${nf(c[m])}</td>`;
+          return `<td style="background:${tono(fr, RGB_AGE)}" class="${fr > .55 ? 'osc' : ''} ${marca(h)}${clic ? ' clic' : ''}"${attrs} title="${esc(a.agente)} · ${hora(h)}&#10;Llamadas ${nf(c.llamadas)} · Contactos ${nf(c.contactos)}&#10;Acuerdos ${nf(c.acuerdos)} (${money(c.valor_acuerdos)}) · Cierres ${nf(c.cierres)} (${money(c.recaudo)})${clic ? '&#10;Clic: ver de qué clientes sale' : ''}">${conAcu(c[m], c.acuerdos)}</td>`;
         }).join('') + (() => {
           const clic = m !== 'llamadas' && a[m] > 0 && AGE.celdas.some(c => c.agente === a.agente && (c.detalle || []).length);
-          return `<td class="tot${clic ? ' clic' : ''}"${clic ? ` data-ag="${esc(a.agente)}" data-h="" tabindex="0" role="button" title="Clic: ver de qué clientes sale (todas las horas)"` : ''}>${nf(a[m])}</td></tr>`;
+          return `<td class="tot${clic ? ' clic' : ''}"${clic ? ` data-ag="${esc(a.agente)}" data-h="" tabindex="0" role="button" title="Clic: ver de qué clientes sale (todas las horas)"` : ''}>${conAcu(a[m], a.acuerdos)}</td></tr>`;
         })()).join('') +
-        `<tr class="total"><th class="fila">Total</th>${horas.map(h => `<td>${nf(totHora(h))}</td>`).join('')}<td>${nf(AGE.total[m])}</td></tr>` +
+        `<tr class="total"><th class="fila">Total</th>${horas.map(h => `<td>${conAcu(totHora(h), acuHora(h))}</td>`).join('')}<td>${conAcu(AGE.total[m], AGE.total.acuerdos)}</td></tr>` +
         '</tbody></table></div>';
     el('aCeros').innerHTML = enCero.length
       ? `<button type="button" class="lnk" id="aVerCeros">${verCerosAge ? `Ocultar los ${nf(enCero.length)} agentes en 0` : `Ver los ${nf(enCero.length)} agentes con llamadas y 0 ${NOMBRE_METRICA[m]}`}</button>` : '';
@@ -1767,6 +2121,8 @@
   function abrirDetalle(agente, h) {
     if (!AGE) return;
     const m = metricaAge;
+    if (!mDet) crearModalDet();
+    mDet.dataset.kpi = { contactos: 'contacto', acuerdos: 'acuerdo', cierres: 'cierre' }[m] || '';
     const celdas = AGE.celdas.filter(c => c.agente === agente && (h == null || c.hora === h));
     const cuenta = m === 'acuerdos' ? d => d.acuerdos > 0 : m === 'cierres' ? d => d.pagos > 0 : () => true;
     const filas = celdas.flatMap(c => c.detalle || []).filter(cuenta).sort((a, b) => (a.llamada || '').localeCompare(b.llamada || ''));
@@ -1803,6 +2159,106 @@
   el('aCalor').addEventListener('keydown', e => {
     const td = e.target.closest('td.clic');
     if (td && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); abrirDesdeCelda(td); }
+  });
+
+  /* ---------- Detalle de las tarjetas del resumen (jtortiz 18/12/2026: «al dar clic que me aparezca una ventana
+     emergente con los detalles de cómo salieron esos datos: si son 6 acuerdos, que salgan todos los que generaron
+     acuerdo, contactos, y así»). SMS abre «Mensajes enviados»; IVR, cada campaña IVR con lo que marcó y cuántos oyeron
+     el audio; Contactos, Acuerdos y Cierres, cada llamada que contó (cliente, agente, campaña y canal, tipificación,
+     acuerdo y pago). Arriba, el reparto por canal: clic en uno deja solo ese. Sin volver a leer BigQuery. ---------- */
+  const KPI_DET = {
+    contacto: { m: 'contactos', titulo: 'Contactos', ico: 'fa-user-check', cuenta: () => true },
+    acuerdo: { m: 'acuerdos', titulo: 'Acuerdos', ico: 'fa-handshake', cuenta: d => d.acuerdos > 0 },
+    cierre: { m: 'cierres', titulo: 'Cierres (pagó)', ico: 'fa-sack-dollar', cuenta: d => d.pagos > 0 },
+  };
+  let kpiCanal = null;   // canal elegido en la ventana (null = todos)
+  const periodoTxt = () => D.es_hoy ? 'hoy' : rangoTxt(el('desde').value || D.dia, el('hasta').value || el('desde').value || D.dia);
+  function abrirKpi(k) {
+    if (k === 'sms') { abrirMensajes(null); return; }
+    if (!mDet) crearModalDet();
+    if (!mDet.$chips) {
+      mDet.$chips = true;
+      el('mDetCuerpo').addEventListener('click', e => {
+        const b = e.target.closest('.det-chips button');
+        if (!b) return;
+        kpiCanal = b.dataset.canal || null;
+        if (mDet.dataset.kpi === 'ivr') pintarDetIvr(); else pintarDetKpi(mDet.dataset.kpi);
+      });
+    }
+    kpiCanal = null;
+    if (k === 'ivr') pintarDetIvr(); else pintarDetKpi(k);
+    mDet.classList.add('active'); document.body.style.overflow = 'hidden';
+    mDet.querySelector('.modal-body').scrollTop = 0;
+  }
+  const chipsCanal = (lista, total) => `<div class="det-chips" role="group" aria-label="Canal">
+      <button type="button" data-canal="" class="${kpiCanal == null ? 'on' : ''}" aria-pressed="${kpiCanal == null}">Todos los canales <b>${nf(total)}</b></button>` +
+    lista.map(([k, n]) => `<button type="button" data-canal="${esc(k)}" class="${kpiCanal === k ? 'on' : ''}" aria-pressed="${kpiCanal === k}">
+      <i class="fas ${ICO_CANAL[k] || 'fa-circle'}"></i>${esc(k)} <b>${nf(n)}</b><span>${pctTxt(pct(n, total))}</span></button>`).join('') + '</div>';
+  function pintarDetKpi(k) {
+    const K_ = KPI_DET[k];
+    if (!AGE || !K_) return;
+    mDet.dataset.kpi = k;
+    const nombres = new Map((D.campanas || []).map(x => [String(x.id), x.nombre]));
+    const deCanal = campo => { const t = AGE.total[campo] || 0; return kpiCanal == null ? t : ((canalesAge(campo).find(x => x[0] === kpiCanal) || [])[1] || 0); };
+    const filas = AGE.celdas.flatMap(c => (c.detalle || []).filter(K_.cuenta).map(d => ({ ...d, agente: c.agente, canal: canalDe(d.campana) })))
+      .filter(d => kpiCanal == null || d.canal === kpiCanal).sort((a, b) => (b.llamada || '').localeCompare(a.llamada || ''));
+    const total = deCanal(K_.m);
+    el('mDetTit').innerHTML = `<i class="fas ${K_.ico}"></i> ${K_.titulo}: de dónde salen`;
+    el('mDetSub').textContent = `${nf(total)} ${K_.titulo.toLowerCase()}${kpiCanal ? ' de ' + kpiCanal : ''}` +
+      (k === 'acuerdo' ? ` · ${money(deCanal('valor_acuerdos'))} en cuota 1` : k === 'cierre' ? ` · ${money(deCanal('recaudo'))} de recaudo` : '') +
+      ` · campañas de la lista${palabrasAgente().length ? ` · agentes con «${textoBusca()}»` : ''} · ${periodoTxt()} · la más reciente arriba`;
+    const pie = filas.length < total
+      ? `<div class="pie">Se muestran ${nf(filas.length)} de ${nf(total)}: cada agente × hora trae hasta ${nf(100)} contactos (primero los que pagaron y los de acuerdo).</div>` : '';
+    el('mDetCuerpo').innerHTML = chipsCanal(canalesAge(K_.m), AGE.total[K_.m] || 0) +
+      (!filas.length ? '<div class="nada">Sin detalle con este canal.</div>' :
+      `<div class="tbl-wrap"><table><thead><tr><th>Cliente</th><th>Agente</th><th>Campaña</th><th>Llamada</th><th>Tipificación</th><th style="text-align:right">Acuerdo</th><th style="text-align:right">Pago</th></tr></thead><tbody>` +
+      filas.map(d => {
+        const nomC = nombres.get(String(d.campana));
+        const acuerdo = d.acuerdos
+          ? `<b>${money(d.valor_acuerdo)}</b><span class="s">cuota 1${d.acuerdos > 1 ? ` · ${nf(d.acuerdos)} acuerdos` : ''}</span><span class="s">creado ${esc(fechaHora(d.acuerdo_creado))}</span>`
+          : '<span class="nada">—</span>';
+        const pago = d.pagos
+          ? `<b>${money(d.recaudo)}</b><span class="s">${d.pagos > 1 ? `${nf(d.pagos)} pagos · desde ` : ''}${esc(fechaCorta(d.primer_pago || ''))}</span>`
+          : (d.acuerdos ? '<span class="nada">aún no paga</span>' : '<span class="nada">—</span>');
+        return `<tr><td>${esc(d.nombre || '')}<span class="s id">${esc(d.cliente || '')}</span></td>` +
+          `<td>${esc(d.agente)}</td>` +
+          `<td>#${esc(d.campana || '')}${nomC ? `<span class="s">${esc(nomC)}</span>` : ''}<span class="canal"><i class="fas ${ICO_CANAL[d.canal] || 'fa-circle'}"></i>${esc(d.canal)}</span></td>` +
+          `<td>${esc(fechaHora(d.llamada))}<span class="s">${d.segundos ? `${nf(d.segundos)} s hablados` : ''}</span></td>` +
+          `<td>${esc(d.resultado || 'Sin tipificar')}<span class="s">${esc(d.estado || '')}</span></td>` +
+          `<td class="num">${acuerdo}</td><td class="num">${pago}</td></tr>`;
+      }).join('') + '</tbody></table></div>') + pie;
+  }
+  function pintarDetIvr() {
+    if (!IVR) return;
+    mDet.dataset.kpi = 'ivr';
+    const nombres = new Map((D.campanas || []).map(x => [String(x.id), x.nombre]));
+    const m = new Map();
+    IVR.celdas.forEach(c => (c.campanas || []).forEach(x => {
+      const id = String(x.id), y = m.get(id) || { id, efectiva: 0, marcados: 0, horas: new Set() };
+      y.efectiva += x.efectiva; y.marcados += x.marcados; y.horas.add(c.hora); m.set(id, y);
+    }));
+    const filas = [...m.values()].map(x => ({ ...x, canal: canalDe(x.id) })).filter(x => kpiCanal == null || x.canal === kpiCanal)
+      .sort((a, b) => b.efectiva - a.efectiva || b.marcados - a.marcados);
+    const tot = filas.reduce((a, x) => ({ efectiva: a.efectiva + x.efectiva, marcados: a.marcados + x.marcados }), { efectiva: 0, marcados: 0 });
+    const maxP = Math.max(...filas.map(x => pct(x.efectiva, x.marcados) || 0), 1);
+    el('mDetTit').innerHTML = '<i class="fas fa-voicemail"></i> IVR: de dónde sale';
+    el('mDetSub').textContent = `${nf(tot.efectiva)} oyeron el audio de ${nf(tot.marcados)} marcados (${pctTxt(pct(tot.efectiva, tot.marcados))})${kpiCanal ? ' · ' + kpiCanal : ''} · ${nf(filas.length)} campaña(s) IVR · ${periodoTxt()}`;
+    const horasTxt = s => { const l = [...s].sort((a, b) => a - b); return l.length ? (l.length === 1 ? hora(l[0]) : `${hora(l[0])} – ${hora(l[l.length - 1] + 1)}`) : ''; };
+    el('mDetCuerpo').innerHTML = chipsCanal(canalesIvr('efectiva'), IVR.total.efectiva || 0) +
+      (!filas.length ? '<div class="nada">Sin campañas IVR con este canal.</div>' :
+      `<div class="tbl-wrap"><table><thead><tr><th>Campaña</th><th>Canal</th><th>Horas</th><th style="text-align:right">Marcados</th><th style="text-align:right">Oyeron el audio</th><th style="min-width:150px">% efectiva</th></tr></thead><tbody>` +
+      filas.map(x => { const p = pct(x.efectiva, x.marcados);
+        return `<tr><td>#${esc(x.id)}${nombres.get(x.id) ? `<span class="s">${esc(nombres.get(x.id))}</span>` : ''}</td>` +
+          `<td><span class="canal"><i class="fas ${ICO_CANAL[x.canal] || 'fa-circle'}"></i>${esc(x.canal)}</span></td><td>${horasTxt(x.horas)}</td>` +
+          `<td class="num">${nf(x.marcados)}</td><td class="num"><b>${nf(x.efectiva)}</b></td>` +
+          `<td><div class="det-barra"><i style="width:${Math.max(p ? 2 : 0, (p || 0) / maxP * 100).toFixed(1)}%"></i></div><span class="s">${pctTxt(p)}</span></td></tr>`; }).join('') +
+      `</tbody><tfoot><tr><td colspan="3"><b>Total</b></td><td class="num"><b>${nf(tot.marcados)}</b></td><td class="num"><b>${nf(tot.efectiva)}</b></td><td><b>${pctTxt(pct(tot.efectiva, tot.marcados))}</b></td></tr></tfoot></table></div>`) +
+      '<div class="pie">Oyeron el audio = «Efectiva Audio 1» del marcador. Mismo periodo y campañas de la lista que la tarjeta.</div>';
+  }
+  el('kpiDia').addEventListener('click', e => { const c = e.target.closest('.sg-paso.clic'); if (c) abrirKpi(c.dataset.k); });
+  el('kpiDia').addEventListener('keydown', e => {
+    const c = e.target.closest('.sg-paso.clic');
+    if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); abrirKpi(c.dataset.k); }
   });
 
   /* ---------- Agregado (jtortiz 09/12/2026): tendencia, sin tipificar por agente y reimpacto ----------
@@ -1967,7 +2423,10 @@
     anaCargando = false; pintarSmsAnalisis();
   }
   function pintarReglaOk() {
-    el('okRegla').innerHTML = SANA && SANA.regla ? esc(SANA.regla) : '';
+    el('okRegla').innerHTML = (SANA && SANA.regla ? esc(SANA.regla) + ' ' : '') +
+      'Predictivo (bloque 3): campañas de la lista cuyo canal en EstaQ es Predictivo; % de contacto de cada hora = titulares ' +
+      'contactados por el asesor ÷ llamadas que pasaron a asesor (los mismos datos de Agentes). Mejor y peor hora solo entre horas ' +
+      'con al menos el 3 % de las llamadas.';
   }
 
   // Mejor hora y cansancio (el ranking se pinta en la ventana «Mensajes enviados»)
@@ -1996,16 +2455,23 @@
     const lista = base.filter(x => !palabras.length || palabras.every(p => normaliza(`${x.campana} ${x.mensaje || ''}`).includes(p)));
     const max = Math.max(...r.mejores.map(x => x.pct), 0.0001);
     const html = !lista.length ? '<div class="mvacio"><i class="fas fa-circle-info"></i> Ninguna campaña del ranking coincide con la búsqueda.</div>'
-      : `<div class="rk">` + lista.map((x, i) => `<div class="rk-f ${x.bajo_mediana ? 'bajo' : ''}">
-        <div class="rk-n" title="${esc(x.campana)}">${i + 1}. ${esc(x.campana)}<small>${nf(x.enviados)} SMS</small></div>
-        <div class="rk-v">${nf(x.pct, 2)} %</div>
-        <div class="rk-b"><i style="width:${Math.max(x.pct / max * 100, x.pct ? 1.5 : 0)}%"></i></div>
-        <div class="rk-m" title="${esc(x.mensaje || '')}">${esc(x.mensaje || '(sin texto)')}</div></div>`).join('') + `</div>` +
+      // Estilo del dashboard (jtortiz 18/12/2026): tarjeta por campaña, puesto en círculo con degradado, el texto en su
+      // burbuja y el % de clic en pastilla con su barra; turquesa sobre la mediana, rojo debajo.
+      : `<div class="rk">` + lista.map((x, i) => `<article class="rk-c${x.bajo_mediana ? ' bajo' : ''}">
+        <span class="rk-pos" aria-label="Puesto ${i + 1}">${i + 1}</span>
+        <div class="rk-cuerpo">
+          <div class="rk-cab"><span class="rk-nom" title="${esc(x.campana)}">${esc(x.campana)}</span><span class="rk-sms">${nf(x.enviados)} SMS</span></div>
+          <div class="rk-msj">${conHuecos(x.mensaje || '(sin texto)')}</div></div>
+        <div class="rk-lado"><span class="rk-pct">${nf(x.pct, 2)} %</span><span class="rk-de">de clic</span>
+          <div class="rk-barra" aria-hidden="true"><i style="width:${Math.max(x.pct / max * 100, x.pct ? 2 : 0).toFixed(1)}%"></i></div></div></article>`).join('') + `</div>` +
       `<div class="rk-pie">En rojo, las que quedan por debajo de la mediana (${nf(r.mediana, 2)} %): candidatas a reescribir el texto o dejar de enviar. ` +
       `El ranking no depende de la hora ni de los filtros de la página: son las campañas del Colab de esas fechas.</div>`;
     return { sub, html };
   }
   // Un hallazgo de Conclusiones: tono (bien / mal / ''), ícono, título, cifra grande y aclaración.
+  // Colores de las gráficas de Conclusiones (jtortiz 18/12/2026: «colores profesionales»): barras grises azuladas y
+  // solo la mejor en verde y la peor en rojo, apagados. Sin degradado ($deg).
+  const KC = { base: '#9fb3c8', bueno: '#067647', malo: '#b42318', gris: '#e3e8ef' };
   const hallazgo = (tono, ico, titulo, cifra, detalle) => `<div class="ins-c ${tono}"><div class="t"><i class="fas ${ico}"></i>${titulo}</div>
     <div class="v">${cifra}</div><div class="d">${detalle}</div></div>`;
   function pintarHora() {
@@ -2021,8 +2487,8 @@
     el('hCaja').innerHTML = '<canvas id="hGraf" aria-label="Porcentaje de clic por hora"></canvas>';
     gHora = new Chart(el('hGraf'), {
       type: 'bar',
-      data: { labels: filas.map(x => hora(x.hora)), datasets: [{ label: '% de clic', data: filas.map(tasa),
-        backgroundColor: filas.map(x => x === mejor ? K.bueno : x === peor ? K.malo : x.enviados < totEnv * 0.02 ? K.gris : K.sms) }] },
+      data: { labels: filas.map(x => hora(x.hora)), datasets: [{ label: '% de clic', data: filas.map(tasa), $deg: true,
+        backgroundColor: filas.map(x => x === mejor ? KC.bueno : x === peor ? KC.malo : x.enviados < totEnv * 0.02 ? KC.gris : KC.base) }] },
       options: { maintainAspectRatio: false, layout: { padding: { top: 18 } },
         plugins: { legend: { display: false }, etq: { fmt: v => nf(v, 2) },
           tooltip: { callbacks: { label: it => { const x = filas[it.dataIndex]; return [
@@ -2066,8 +2532,8 @@
     gCans = new Chart(el('cGraf'), {
       type: 'bar',
       data: { labels: lista.map(nombre), datasets: [{ label: usaClic ? 'Clic por SMS' : 'Teléfonos',
-        data: lista.map(x => usaClic ? x.pct_clic_sms : x.telefonos),
-        backgroundColor: lista.map(x => muchos(x) ? K.malo : x.grupo === '1' ? K.bueno : K.sms) }] },
+        data: lista.map(x => usaClic ? x.pct_clic_sms : x.telefonos), $deg: true,
+        backgroundColor: lista.map(x => muchos(x) ? KC.malo : x.grupo === '1' ? KC.bueno : KC.base) }] },
       options: { maintainAspectRatio: false, layout: { padding: { top: 20 } },
         plugins: { legend: { display: false }, etq: { fmt: v => usaClic ? nf(v, 2) + ' %' : nf(v) },
           tooltip: { callbacks: { title: it => `Recibieron ${nombre(lista[it[0].dataIndex])} en la semana`,
@@ -2122,9 +2588,14 @@
     if (conTexto) cargarSms(false);
     cambioLista();
   });
-  // Filtros de la lista: pausa corta para no leer en cada tecla.
+  // Filtros de la lista: pausa corta para no leer en cada tecla. Si las campañas siguen siendo las mismas (p. ej. se
+  // busca un agente), no se vuelve a leer: solo se filtran los agentes ya leídos.
   let esperaLista = null;
-  const cambioLista = () => { pintarResumen(); clearTimeout(esperaLista); esperaLista = setTimeout(() => cambiarCampanas(false), 1200); };
+  const cambioLista = () => {
+    pintarResumen(); clearTimeout(esperaLista);
+    if (AGE_TODO && ids().lista.join(',') === listaAge) { AGE = filtrarAge(AGE_TODO); pintarAgentes(); return; }
+    esperaLista = setTimeout(() => cambiarCampanas(false), 1200);
+  };
   el('creador').addEventListener('change', cambioLista);
   // Operación y Tipo: el botón abre/cierra su lista; clic afuera o Escape la cierra. «Todas» desmarca lo demás.
   function cerrarMultis() {
@@ -2140,15 +2611,36 @@
     });
     pop.addEventListener('change', e => {
       const v = e.target.value, sel = MSEL[id];
-      if (!v) sel.clear(); else if (e.target.checked) sel.add(v); else sel.delete(v);
+      const grupo = id === 'fOp' && e.target.closest('.msel-grupo');
+      if (!v) sel.clear();
+      else if (grupo && !esOpr(v)) {
+        // La operación entera: sus operadores sueltos sobran.
+        grupo.querySelectorAll('.msel-hijos input').forEach(i => sel.delete(i.value));
+        if (e.target.checked) sel.add(v); else sel.delete(v);
+      } else if (grupo) {
+        const op = grupo.dataset.op, hermanos = [...grupo.querySelectorAll('.msel-hijos input')].map(i => i.value);
+        // Con la operación entera marcada, quitar un operador = quedarse con los demás.
+        if (sel.has(op)) { sel.delete(op); hermanos.forEach(h => { if (h !== v) sel.add(h); }); }
+        else if (e.target.checked) sel.add(v); else sel.delete(v);
+        // Todos sus operadores marcados = la operación entera.
+        if (hermanos.length && hermanos.every(h => sel.has(h))) { hermanos.forEach(h => sel.delete(h)); sel.add(op); }
+      } else if (e.target.checked) sel.add(v); else sel.delete(v);
       marcarMulti(id);
       if (id === 'fOp') {
         opGuardada = [...sel];
         try { localStorage.setItem(OP_GUARDADA, JSON.stringify(opGuardada)); } catch (err) { /* sin almacenamiento: solo esta vez */ }
         pintarEquipos(); pintarSms();
-      }
+      } else pintarSms();   // Canal: con o sin SMS
       cambioLista();
     });
+  });
+  // Flecha de cada operación: abre o cierra sus operadores (la lista queda abierta).
+  el('fOp').querySelector('.msel-pop').addEventListener('click', e => {
+    const b = e.target.closest('button.msel-abrir');
+    if (!b) return;
+    const g = b.closest('.msel-grupo'), hijos = g.querySelector('.msel-hijos'), abrir = hijos.hidden;
+    hijos.hidden = !abrir; g.classList.toggle('abierta', abrir); b.setAttribute('aria-expanded', abrir);
+    if (abrir) opAbiertas.add(g.dataset.op); else opAbiertas.delete(g.dataset.op);
   });
   document.addEventListener('click', e => { if (!e.target.closest('.msel')) cerrarMultis(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarMultis(); });
@@ -2175,6 +2667,16 @@
   segmentos('sVista', v => { vistaSms = v; vistaSmsElegida = true; pintarSms(); });
   segmentos('iVista', v => { vistaIvr = v; pintarIvr(); });
   segmentos('aMetrica', v => { metricaAge = v; pintarCalor(); });
+  // Predictivo: clic en un resultado = solo esa serie; otra vez (o en el total) = las tres.
+  el('pRes').addEventListener('click', e => {
+    const b = e.target.closest('button[data-i]');
+    if (!b) return;
+    const i = b.dataset.i === '' ? null : +b.dataset.i;
+    predSolo = i == null || predSolo === i ? null : i;
+    pintarPredictivo();
+    const nuevo = el('pRes').querySelector(`button[data-i="${i == null ? '' : i}"]`);
+    if (nuevo) nuevo.focus({ preventScroll: true });
+  });
   document.querySelectorAll('.okRefrescar').forEach(b => b.addEventListener('click', () => cargarSmsAnalisis(true)));
   el('tMetrica').addEventListener('change', () => { metricaTen = el('tMetrica').value; pintarTendencia(); });
   // Conclusiones en ventana emergente (jtortiz 17/12/2026). Las gráficas se pintan aunque la ventana esté cerrada;

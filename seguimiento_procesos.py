@@ -481,6 +481,9 @@ llam_pag AS (
 -- trae (no lo reporta como agente), su usuario de EstaQ.
 SELECT COALESCE(t.agente, nu.agente, t.usuario, '{SIN_AGENTE}') AS agente, EXTRACT(HOUR FROM t.t) AS hora,
        DATE(t.t) AS fecha,   -- Tendencia por día (jtortiz 09/12/2026); armar_agentes junta los días en agente × hora
+       -- Campaña (jtortiz 18/12/2026: «que me diga de dónde viene, cuánto del Predictivo, cuánto de IVR»): la página
+       -- le pone el canal con el tipo de la campaña en EstaQ; armar_agentes junta las campañas en agente × hora.
+       CAST(t.camp AS STRING) AS campana,
        COUNT(*) AS llamadas,
        COUNTIF({ct.sql_contactado('t.gestion.est')} OR a.id IS NOT NULL) AS contactos,
        COUNTIF(a.id IS NOT NULL) AS acuerdos,
@@ -506,7 +509,7 @@ FROM tip t
 LEFT JOIN llam_acu a ON a.id = t.id
 LEFT JOIN llam_pag p ON p.id = t.id
 LEFT JOIN nombre_usuario nu ON nu.usuario = t.usuario
-GROUP BY 1, 2, 3"""
+GROUP BY 1, 2, 3, 4"""
 
 
 CAMPOS_AGENTE = ("llamadas", "contactos", "acuerdos", "valor_acuerdos", "cierres", "recaudo", "sin_tipificar")
@@ -526,11 +529,13 @@ def _orden_detalle(d: dict) -> tuple:
 
 
 def armar_agentes(filas: list) -> dict:
-    """Filas de sql_agentes (agente × hora × fecha) → {celdas (agente × hora, los días juntos), agentes
-    (ordenados por contactos), horas, total, por_dia}. Puro.
-    Cada fila trae hasta MAX_DETALLE_CELDA llamadas de su día; al juntar los días se reordenan y se
-    dejan las MAX_DETALLE_CELDA primeras: el mismo detalle que daba la consulta sin la fecha."""
-    por_celda, por_agente, por_dia = {}, {}, {}
+    """Filas de sql_agentes (agente × hora × fecha × campaña) → {celdas (agente × hora, los días y campañas
+    juntos), agentes (ordenados por contactos), horas, total, por_dia, por_campana_hora}. Puro.
+    Cada fila trae hasta MAX_DETALLE_CELDA llamadas; al juntar se reordenan y se dejan las MAX_DETALLE_CELDA
+    primeras (primero las que pagaron y las de acuerdo).
+    por_campana_hora: [{agente, campana, hora, llamadas, contactos, ...}] con todos los días, para separar por canal
+    (y por agente, con el filtro Agente de la página: jtortiz 18/12/2026)."""
+    por_celda, por_agente, por_dia, por_camp = {}, {}, {}, {}
     for f in filas:
         if f.get("hora") is None:
             continue
@@ -549,6 +554,10 @@ def armar_agentes(filas: list) -> dict:
             d = por_dia.setdefault(fecha, {"fecha": fecha, **{k: 0 for k in CAMPOS_AGENTE}})
             for k in CAMPOS_AGENTE:
                 d[k] += valores[k]
+        camp = str(f.get("campana") or "")
+        x = por_camp.setdefault((agente, camp, h), {"agente": agente, "campana": camp, "hora": h, **{k: 0 for k in CAMPOS_AGENTE}})
+        for k in CAMPOS_AGENTE:
+            x[k] += valores[k]
     celdas = list(por_celda.values())
     for c in celdas:
         c["detalle"] = sorted(c["detalle"], key=_orden_detalle)[:MAX_DETALLE_CELDA]
@@ -557,7 +566,8 @@ def armar_agentes(filas: list) -> dict:
                      key=lambda a: (a["agente"] == SIN_AGENTE, -a["contactos"], -a["llamadas"], a["agente"]))
     total = {k: sum(a[k] for a in agentes) for k in CAMPOS_AGENTE}
     return {"celdas": celdas, "agentes": agentes, "horas": sorted({c["hora"] for c in celdas}), "total": total,
-            "por_dia": [por_dia[k] for k in sorted(por_dia)]}
+            "por_dia": [por_dia[k] for k in sorted(por_dia)],
+            "por_campana_hora": sorted(por_camp.values(), key=lambda x: (x["agente"], x["campana"], x["hora"]))}
 
 
 def obtener_agentes(client, alcance: "tm.Alcance", desde: date, hasta: date, hoy: date,
@@ -569,9 +579,47 @@ def obtener_agentes(client, alcance: "tm.Alcance", desde: date, hasta: date, hoy
         datos["leido"] = _ahora()
         return datos
 
-    datos = ct._guardado(("seguimiento_agentes_v2", alcance.clave(), desde, hasta), _ttl(hasta, hoy), calcular,
+    datos = ct._guardado(("seguimiento_agentes_v4", alcance.clave(), desde, hasta), _ttl(hasta, hoy), calcular,
                          refrescar=refrescar)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "regla": REGLAS["agentes"], **datos}
+
+
+# ─── 3b. Operador de cada campaña (jtortiz 18/12/2026) ─────────────────────────────────────────
+# «En Operación, que Jurídico se despliegue y salgan QNT_JUD y QNT_PERSONA_JURIDICA, para todas con sus
+# operadores». El operador de una campaña es el Operado_Por__c de HOY (intradía) de la mayoría de los clientes
+# que marcó en el periodo, como la operación (analitica_marcador.SQL_OPERACIONES); también va el reparto.
+SQL_OPERADORES_CAMPANA = f"""
+WITH m AS (
+  SELECT DISTINCT CAST(CodCampanna AS STRING) AS c, TRIM(Info1) AS cli FROM `{dm.TABLA_MARCADOR}`
+  WHERE Fecha BETWEEN @desde AND @hasta AND IFNULL(TRIM(Info1), '') != '' AND IFNULL(Tipo, '') != 'Agente'),
+i AS (SELECT Contacto__c, UPPER(TRIM(MAX(Operado_Por__c))) AS o FROM `{dm.TABLA_INTRADIA}`
+      WHERE Contacto__c IS NOT NULL GROUP BY 1),
+x AS (SELECT m.c, i.o, COUNT(*) AS n FROM m JOIN i ON i.Contacto__c = m.cli WHERE IFNULL(i.o, '') != '' GROUP BY 1, 2)
+SELECT c AS campana, ARRAY_AGG(STRUCT(o AS operador, n) ORDER BY n DESC, o) AS operadores
+FROM x GROUP BY 1"""
+
+
+def armar_operadores(filas: list) -> dict:
+    """Filas de SQL_OPERADORES_CAMPANA → {campana: {operador (el de la mayoría), pct, operadores: [[operador, n]]}}. Puro."""
+    salida = {}
+    for f in filas:
+        lista = [[str(o["operador"]), int(o["n"] or 0)] for o in (f.get("operadores") or []) if o.get("operador")]
+        if not f.get("campana") or not lista:
+            continue
+        total = sum(n for _, n in lista)
+        salida[str(f["campana"])] = {"operador": lista[0][0], "pct": round(100.0 * lista[0][1] / total, 1) if total else None,
+                                     "operadores": lista}
+    return salida
+
+
+def obtener_operadores(client, desde: date, hasta: date, hoy: date, refrescar: bool = False) -> dict:
+    params = [bigquery.ScalarQueryParameter("desde", "DATE", desde), bigquery.ScalarQueryParameter("hasta", "DATE", hasta)]
+
+    def calcular():
+        return {"operadores": armar_operadores(_leer(client, SQL_OPERADORES_CAMPANA, params)), "leido": _ahora()}
+
+    datos = ct._guardado(("seguimiento_operadores", desde, hasta), _ttl(hasta, hoy), calcular, refrescar=refrescar)
+    return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), **datos}
 
 
 # ─── 4. ¿El SMS está funcionando? (jtortiz 15/12/2026) ─────────────────────────────────────────
