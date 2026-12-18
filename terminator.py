@@ -26,6 +26,11 @@ fecha de pago (Fecha_Cuota_1__c / Fecha_Siguiente_Pago__c / Dia_Pago_Cuota_Mensu
 reales de Registro_Pago__c. Recaudo_Mes_Actual del intradía viene NULL en el 99,97 % y solo ve 146 de
 los 572 que pagaron en noviembre: el pago del mes sale de Registro_Pago__c (el intradía es respaldo).
 
+Mantenimiento y Jurídico (jcdelgadillo 03/12/2026, las reglas de filtro_cartera, que antes solo se aplicaban
+al cargar): fuera la etapa judicial cerrada (fc.ETAPAS_FUERA / fc.SUBETAPAS_FUERA; sin etapa se queda) y, en
+Mantenimiento, quien tiene asesor de confirmación (QNT_Comercial.Intradia_Mantenimiento). Mantenimiento = solo
+MANT_OPERADORES (MANTENIMIENTO-ESP-QNT y MANTENIMIENTO-QNT-MORAS-ALTAS).
+
 Fuera de todo: fallecidos (filtro_cartera.TABLA_FALLECIDOS), operadores prohibidos, PAZ_SALVO, Altura_mora -99, acuerdo PAGADO PTE PYS, pago este
 mes (Registro_Pago__c o Recaudo_Mes_Actual), grupo OTROS, sin teléfono que se pueda marcar. Un acuerdo
 abierto con la próxima fecha a más de VENTANA_RECAUDO días = al día: no se llama.
@@ -54,6 +59,7 @@ import pytz
 from google.cloud import bigquery
 
 import ciclo as ci
+import filtro_cartera as fc
 import contacto as ct
 from filtro_cartera import sql_no_fallecido
 import positivos_sms as ps
@@ -67,6 +73,9 @@ VENTANA_RECAUDO = 7   # días después del envío en que vence la cuota para ent
 MESES_CAIDO = 6       # fecha incumplida hace más de esto: ya no es Caído (va por su contacto)
 PAGO_ANTES = 7        # los pagos desde 7 días antes de la firma cuentan para el acuerdo (lógica oficial de caídos)
 
+# Mantenimiento: solo estos operadores (jcdelgadillo 03/12/2026: «nos quedamos únicamente con especial y moras
+# altas»; MANTENIMIENTO_DIGITAL y MANTENIMIENTO-QNT quedan fuera de toda tarea de Terminator)
+MANT_OPERADORES = ("MANTENIMIENTO-ESP-QNT", "MANTENIMIENTO-QNT-MORAS-ALTAS")
 ABIERTOS = ("VIGENTE", "PENDIENTE APROBACION", "GENERADO")
 ORDEN = ("recaudo", "caidos", "venta", "contacto", "localizacion")   # prioridad
 CAMPANAS = {
@@ -192,12 +201,18 @@ tac AS (
   WHERE g.tel IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY g.cli ORDER BY g.f DESC) = 1
 ),
 tcli AS ({{tel_cte}}),
+-- Mantenimiento con asesor de confirmación (jcdelgadillo 03/12/2026, regla de filtro_cartera)
+ase AS (SELECT DISTINCT TRIM(Contacto__c) AS cli FROM `{fc.TABLA_MANTENIMIENTO}` WHERE AsesorConfirmacion IS NOT NULL),
 c AS (
   SELECT i.Contacto__c AS cli, i.Operado_Por__c AS operador, {grupo} AS grupo,
+    (UPPER(TRIM(IFNULL(i.Etapa_Judicial__c, ''))) IN ({_lista(fc.ETAPAS_FUERA)})
+     OR UPPER(TRIM(IFNULL(i.SubEtapa_Judicial__c, ''))) IN ({_lista(fc.SUBETAPAS_FUERA)})) AS etapa_cerrada,
+    i.Contacto__c IN (SELECT cli FROM ase) AS asesor_conf,
     i.localizado_historico AS loc, i.Estado_Contacto_Inicio_Mes AS inicio_mes,
     IFNULL(i.Saldo_Capital_cliente, 0) AS saldo, IFNULL(i.Productos_cliente, 0) AS productos,
     UPPER(TRIM(IFNULL(CAST(i.Entidad_principal AS STRING), ''))) AS entidad, SAFE_CAST(i.TiempoCastigo__c AS FLOAT64) AS castigo,
     IFNULL(i.intensidad_Telefono_1, 0) AS intensidad, i.Fecha_Ultimo_contacto AS fuc,
+    UPPER(TRIM(IFNULL(CAST(i.Nivel_p AS STRING), ''))) AS nivel_p,
     IFNULL(SAFE_CAST(i.Num_Barridos_mes AS INT64), 0) AS barridos,
     UPPER(IFNULL(i.Resultado_Detalle__c_mejor_gestion_mes, '')) AS mejor_det,
     IFNULL(i.Explicacion__c_mejor_gestion_mes, '') AS mejor_expl,
@@ -242,6 +257,9 @@ k AS (
     CASE
       WHEN est1 = 'PAGADO PTE PYS' OR ult_est = 'PAGADO PTE PYS' THEN 'paz y salvo en trámite'
       WHEN grupo = 'OTROS' THEN 'operación OTROS'
+      WHEN grupo IN ({_lista(fc.OPERACIONES_ETAPA)}) AND etapa_cerrada THEN 'etapa judicial cerrada'
+      WHEN grupo = 'MANTENIMIENTO' AND UPPER(TRIM(operador)) NOT IN ({_lista(MANT_OPERADORES)}) THEN 'Mantenimiento fuera de Especial y Moras altas'
+      WHEN grupo = 'MANTENIMIENTO' AND asesor_conf THEN 'con asesor de confirmación'
       WHEN abierto AND f_c1 IS NULL THEN 'acuerdo sin fecha de pago'
       WHEN es_caido OR es_recaudo THEN NULL       -- por valor: un abono parcial no lo saca
       WHEN pago_mes THEN 'pagó este mes'
@@ -273,7 +291,9 @@ SELECT cli, operador, grupo, IF(grupo = 'SATELITES', UPPER(TRIM(operador)), grup
     WHEN 'contacto' THEN IF(loc = 'LOCALIZADO', 'localizado', 'perdido')
     WHEN 'localizacion' THEN 'no_localizado'
   END AS sub,
-  positivo, contacto_hoy, vence, ult_fa, saldo, barridos, entidad, castigo, loc, DATE(fuc, '{ci.TZ}') AS f_ult_contacto,
+  positivo, contacto_hoy, vence, ult_fa, saldo, barridos, entidad, castigo, loc, nivel_p,
+  -- Fecha_Ultimo_contacto trae hora Colombia rotulada UTC: DATE(col), sin zona (CLAUDE.md)
+  DATE(fuc) AS f_ult_contacto,
   -- orden dentro de la campaña (k1 y k2 ascendentes)
   CASE campana
     WHEN 'venta' THEN CASE WHEN inicio_mes IN ('NO_LOCALIZADO', 'PERDIDO') THEN 0
@@ -309,7 +329,7 @@ def leer(client, hoy: date, envio: date) -> pd.DataFrame:
 
 
 CACHE_MIN = 30   # medir / base reusan la lectura de los últimos 30 min; subir siempre lee de nuevo
-VERSION_CACHE = 5   # súbela cuando cambien las columnas de sql_clientes
+VERSION_CACHE = 7   # súbela cuando cambien las columnas de sql_clientes
 
 
 def leer_con_cache(client, hoy: date, envio: date, fresco: bool = False) -> pd.DataFrame:
@@ -369,7 +389,8 @@ def con_telefono(df: pd.DataFrame, canal: str) -> pd.DataFrame:
 
 def filtrar(df: pd.DataFrame, saldo_min: float = 0, saldo_max: float = 0, perdidos_desde: date = None,
             perdidos_hasta: date = None, barridos_menos: int = 0, entidades: list = None,
-            castigo_max: float = 0) -> tuple:
+            castigo_max: float = 0, contacto_desde: date = None, contacto_hasta: date = None,
+            operadores: list = None, niveles_p: list = None) -> tuple:
     """Condiciones del pedido (jcdelgadillo 11/11/2026): saldo capital entre saldo_min y saldo_max
     (0 = sin límite), perdidos solo con el último contacto desde perdidos_desde (los más viejos salen;
     los demás clientes no cambian) y barridos_menos = solo clientes con menos de N barridos en el mes
@@ -377,6 +398,15 @@ def filtrar(df: pd.DataFrame, saldo_min: float = 0, saldo_max: float = 0, perdid
     que empieza por alguno de esos textos (BANCOLOMBIA toma BANCOLOMBIA2, BANCOLOMBIA3P1…) y castigo_max =
     solo clientes con TiempoCastigo__c (meses desde el castigo más antiguo) menor a N (jcdelgadillo 02/12/2026). Devuelve (df filtrado, texto de las condiciones)."""
     texto = []
+    # operador (Operado_Por__c) y Nivel_p del intradía (jcdelgadillo 12/12/2026: «DIGITAL_1 con nivel P1 y P2»)
+    if operadores:
+        ops = [o.strip().upper() for o in operadores if o.strip()]
+        df = df[df["operador"].fillna("").str.strip().str.upper().isin(ops)]
+        texto.append("operador " + " o ".join(ops))
+    if niveles_p:
+        nps = [n.strip().upper() for n in niveles_p if n.strip()]
+        df = df[df["nivel_p"].isin(nps)]
+        texto.append("Nivel P " + ", ".join(nps))
     if saldo_min:
         df = df[df["saldo"] >= saldo_min]
     if saldo_max:
@@ -403,7 +433,36 @@ def filtrar(df: pd.DataFrame, saldo_min: float = 0, saldo_max: float = 0, perdid
     if castigo_max:
         df = df[df["castigo"] < castigo_max]
         texto.append(f"menos de {_fmt(castigo_max)} meses de castigo (TiempoCastigo__c)")
+    # último contacto efectivo (Fecha_Ultimo_contacto del intradía) en un rango, para todos (jcdelgadillo 07/12/2026:
+    # «contacto de octubre y noviembre sin contacto en diciembre»)
+    if contacto_desde or contacto_hasta:
+        f = pd.to_datetime(df["f_ult_contacto"]).dt.date
+        ok = f.notna()
+        if contacto_desde:
+            ok &= f >= contacto_desde
+        if contacto_hasta:
+            ok &= f <= contacto_hasta
+        df = df[ok]
+        texto.append("último contacto efectivo" + (f" desde {contacto_desde.strftime('%d/%m/%Y')}" if contacto_desde else "")
+                     + (f" hasta {contacto_hasta.strftime('%d/%m/%Y')}" if contacto_hasta else ""))
     return df, " · ".join(texto)
+
+
+def barridos_mes_anterior(client, df: pd.DataFrame, hoy: date, maximo: int) -> tuple:
+    """Solo clientes con Num_Barridos_mes <= maximo en el cierre del mes anterior
+    (Tablas_Mensuales.Campanas_intradia_AAAA_MM; jcdelgadillo 07/12/2026: «el localizado histórico que tuvo
+    menos barridos en noviembre», cuartil bajo de JURÍDICO). Quien no está en el cierre sale."""
+    from google.cloud import bigquery
+    mes = (hoy.replace(day=1) - timedelta(days=1)).replace(day=1)
+    tabla = f"capable-arbor-209819.Tablas_Mensuales.Campanas_intradia_{mes:%Y_%m}"
+    sql = f"""SELECT Contacto__c AS cli, MAX(IFNULL(SAFE_CAST(Num_Barridos_mes AS INT64), 0)) AS bar_ant
+      FROM `{tabla}` WHERE Contacto__c IN UNNEST(@c) GROUP BY 1"""
+    cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ArrayQueryParameter("c", "STRING", list(df["cli"].dropna().unique()))])
+    r = client.query(sql, job_config=cfg).to_dataframe()
+    ok = set(r.loc[r["bar_ant"] <= maximo, "cli"])
+    meses = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+    return df[df["cli"].isin(ok)], (f"hasta {maximo} barridos en {meses[mes.month - 1]} de {mes.year} "
+                                    f"(Num_Barridos_mes del cierre {tabla.split('.')[-1]}: días en que fue marcado)")
 
 
 def medir(df: pd.DataFrame, ocupados: set, hoy: date, envio: date) -> pd.DataFrame:
@@ -434,7 +493,7 @@ def antes_de_condiciones(df0: pd.DataFrame, df: pd.DataFrame, campana: str, arch
 
 
 def base(df: pd.DataFrame, campana: str, archivo: str, canal: str, tamano: int, ocupados: set,
-         hoy: date, envio: date, sub: str = "") -> pd.DataFrame:
+         hoy: date, envio: date, sub: str = "", orden_nivel_p: bool = False) -> pd.DataFrame:
     """La base de una tarea: una campaña, una operación, un canal. En el orden de la campaña, sin
     los que ya están en una llamada del Ciclo ese día (si el canal es llamada), sin contactados hoy
     si la tarea es para hoy, sin el teléfono pedido no entra. Renuente / No interesado nunca van a
@@ -460,7 +519,12 @@ def base(df: pd.DataFrame, campana: str, archivo: str, canal: str, tamano: int, 
         d = paso(d[~d["contacto_hoy"]], "contactados hoy")
     if canal != "SMS":
         d = paso(d[~d["cli"].isin(ocupados)], "ya están en otra llamada del Ciclo ese día")
-    d = paso(con_telefono(d.sort_values(["k1", "k2", "cli"]), canal),
+    if orden_nivel_p:   # P1 primero … P5, sin nivel al final; dentro de cada nivel el orden de la campaña
+        d = d.assign(_np=d["nivel_p"].map(lambda x: int(x[1:]) if isinstance(x, str) and len(x) == 2 and x[0] == "P" and x[1].isdigit() else 9))
+        d = d.sort_values(["_np", "k1", "k2", "cli"]).drop(columns="_np")
+    else:
+        d = d.sort_values(["k1", "k2", "cli"])
+    d = paso(con_telefono(d, canal),
              "sin celular" if canal == "SMS" else "sin teléfono que se pueda marcar para este canal")
     b = paso(d.head(min(tamano or DEFECTO[canal], TOPE[canal])), "no cupieron en el tamaño pedido (quedan para otra tarea)")
     b = b.copy()
@@ -476,7 +540,7 @@ MEZCLA_ORDEN = {
 
 
 def base_mixta(df: pd.DataFrame, campanas: list, archivo: str, canal: str, tamano: int, ocupados: set,
-               hoy: date, envio: date, orden: str = "reciente", intensidad: str = "") -> pd.DataFrame:
+               hoy: date, envio: date, orden: str = "reciente", intensidad: str = "", orden_nivel_p: bool = False) -> pd.DataFrame:
     """Tarea mixta (jcdelgadillo 27/11/2026, estrategia de cierre con Esteban): varias campañas de una
     operación en UNA tarea, excepción pedida a «sin mezclar campañas». Cada cliente conserva su campaña
     y su regla de teléfono. orden 'reciente' = del contacto más reciente hacia atrás; 'prioridad' = ORDEN.
@@ -517,6 +581,9 @@ def base_mixta(df: pd.DataFrame, campanas: list, archivo: str, canal: str, taman
     else:
         d = d.assign(_p=d["campana"].map(ORDEN.index), _s=(d["sub"] == "perdido").astype(int)) \
              .sort_values(["_p", "_s", "k1", "k2", "cli"]).drop(columns=["_p", "_s"])
+    if orden_nivel_p:   # P1 primero; dentro de cada nivel el orden pedido (sort estable)
+        d = d.assign(_np=d["nivel_p"].map(lambda x: int(x[1:]) if isinstance(x, str) and len(x) == 2 and x[0] == "P" and x[1].isdigit() else 9))
+        d = d.sort_values("_np", kind="stable").drop(columns="_np")
     d = paso(con_telefono(d, canal), "sin celular" if canal == "SMS" else "sin teléfono que se pueda marcar para este canal")
     b = paso(d.head(min(tamano or TOPE[canal], TOPE[canal])), "no cupieron en el tamaño pedido (quedan para otra tarea)")
     b = b.copy()
@@ -606,6 +673,8 @@ ESTADO_TEXTO = {"contacto": "ya contestó el titular", "tercero": "contestó un 
                 "sin_historia": "sin historia en la tabla de teléfonos"}
 SIEMPRE_FUERA = ("pagaron este mes (nunca se les vuelve a llamar en el mes), paz y salvo o acuerdo pagado pendiente de "
                  "paz y salvo, acuerdo al día (cuota a más de 7 días), operadores prohibidos, mora -99 y operación OTROS; "
+                 "en Mantenimiento y Jurídico la etapa judicial cerrada; en Mantenimiento el asesor de confirmación y los operadores "
+                 "que no son Especial ni Moras altas; "
                  "nunca se marcan teléfonos desconectados, equivocados, de lista negra, de otro cliente o fuera de la familia")
 
 
@@ -785,8 +854,14 @@ def _cli():
     ap.add_argument("--perdidos-desde", help="solo perdidos con último contacto desde AAAA-MM-DD")
     ap.add_argument("--perdidos-hasta", help="solo perdidos con último contacto hasta AAAA-MM-DD")
     ap.add_argument("--barridos-menos", type=int, default=0, help="solo clientes con menos de N barridos en el mes")
+    ap.add_argument("--barridos-ant-max", type=int, default=0, help="solo clientes con hasta N barridos en el cierre del mes anterior")
     ap.add_argument("--entidad", default="", help="solo estas entidades (Entidad_principal que empieza así), separadas por coma")
     ap.add_argument("--castigo-max", type=float, default=0, help="solo clientes con menos de N meses de castigo")
+    ap.add_argument("--contacto-desde", help="solo clientes con último contacto efectivo desde AAAA-MM-DD")
+    ap.add_argument("--contacto-hasta", help="solo clientes con último contacto efectivo hasta AAAA-MM-DD")
+    ap.add_argument("--operador", default="", help="solo estos operadores (Operado_Por__c), separados por coma")
+    ap.add_argument("--nivel-p", default="", help="solo estos Nivel_p del intradía, separados por coma (p. ej. P1,P2)")
+    ap.add_argument("--orden-nivel-p", action="store_true", help="ordenar por Nivel_p (P1 primero) antes del orden de la campaña")
     ap.add_argument("--mezcla", default="", help="tarea mixta: campañas separadas por coma (p. ej. venta,contacto)")
     ap.add_argument("--orden", default="reciente", choices=("reciente", "prioridad"), help="orden de la tarea mixta")
     ap.add_argument("--intensidad", default="", choices=("", "baja", "alta"), help="tarea mixta partida por barridos (mediana de cada grupo)")
@@ -828,7 +903,18 @@ def _cli():
     hasta = datetime.strptime(a.perdidos_hasta, "%Y-%m-%d").date() if a.perdidos_hasta else None
     df0 = df
     df, condiciones = filtrar(df, a.saldo_min, a.saldo_max, desde, hasta, a.barridos_menos,
-                             [e for e in a.entidad.split(",") if e.strip()], a.castigo_max)
+                             [e for e in a.entidad.split(",") if e.strip()], a.castigo_max,
+                             datetime.strptime(a.contacto_desde, "%Y-%m-%d").date() if a.contacto_desde else None,
+                             datetime.strptime(a.contacto_hasta, "%Y-%m-%d").date() if a.contacto_hasta else None,
+                             [o for o in a.operador.split(",") if o.strip()], [n for n in a.nivel_p.split(",") if n.strip()])
+    if a.barridos_ant_max:
+        base_ops = df
+        if a.operacion:
+            base_ops = df[df["archivo"].isin([x.strip().upper() for x in a.operacion.split(",") if x.strip()])]
+        df, txt = barridos_mes_anterior(client, base_ops, hoy, a.barridos_ant_max)
+        condiciones = " · ".join(x for x in (condiciones, txt) if x)
+    if a.orden_nivel_p:
+        condiciones = " · ".join(x for x in (condiciones, "ordenados por Nivel P (P1 primero, luego P2, P3…; dentro de cada nivel el orden de la campaña)") if x)
     if condiciones:
         print("Condiciones:", condiciones)
     print(f"Intradía de {hoy} · envío {envio} · {len(df):,} clientes · {len(ocupados):,} ya en llamadas del Ciclo ese día".replace(",", "."))
@@ -860,14 +946,14 @@ def _cli():
             print(f"\n=== {archivo}")
         if a.mezcla:
             camps = [c.strip() for c in a.mezcla.split(",") if c.strip()]
-            b = base_mixta(df, camps, archivo, a.canal, a.tamano, ocupados, hoy, envio, a.orden, a.intensidad)
+            b = base_mixta(df, camps, archivo, a.canal, a.tamano, ocupados, hoy, envio, a.orden, a.intensidad, a.orden_nivel_p)
             previo = len(df0[df0["campana"].isin(camps) & (df0["archivo"] == archivo)])
             if previo > b.attrs["universo"]:
                 b.attrs["fuera_previo"] = {"no cumplen las condiciones de este pedido": previo - b.attrs["universo"]}
                 b.attrs["universo"] = previo
             nombre_camp = "Mixta (" + " + ".join(CAMPANAS[c]["nombre"] for c in camps) + ")"
         else:
-            b = base(df, a.campana, archivo, a.canal, a.tamano, ocupados, hoy, envio, a.sub)
+            b = base(df, a.campana, archivo, a.canal, a.tamano, ocupados, hoy, envio, a.sub, a.orden_nivel_p)
             b.attrs.update(antes_de_condiciones(df0, df, a.campana, archivo, a.sub))
             nombre_camp = CAMPANAS[a.campana]["nombre"]
         minimo = MINIMO.get(a.canal, 0)

@@ -509,3 +509,33 @@ Juan Camilo: `Telefono_1` no puede quedar vacío; es el que usa la operación en
 - `Telefono_1` = teléfono del contacto → mejor nota del modelo → relleno (equivocado sin contacto → desconectado → prioridad 0).
 - Columna nueva `Telefono_1_relleno` (BOOL) al final del intradía: TRUE cuando el `Telefono_1` es relleno. Las bases de mensajes (SMS, WhatsApp, correo) deben excluir `Telefono_1_relleno = TRUE`.
 - Con los clientes del 26/11 (versión sin Omnic, modelo fijo): `Telefono_1` vacío 513 (hoy 724), relleno 3.665 (3.393 no localizados). Los 513 solo tienen números con tutela, lista negra o de otro cliente, o ninguno: no se pueden llenar.
+
+## Fase 4a — `top3_actualizada`: solo `Telefono_1` = teléfono del contacto (15/12/2026)
+
+Juan Camilo: el teléfono del contacto (TC) es lo que más ha funcionado, así que el `Telefono_1` del intradía debe tomar ese número. Se decidió el cambio mínimo, sin el resto de la fase 4, con el nombre **`top3_actualizada`** (16/12/2026: no llamarla «Esteban»):
+- **Solo cambia `Motor_Localizacion.Telefonos_top3`** (consulta programada «Telefonos_top3» de it@, todos los días 23:30 UTC = 18:30 Colombia; transferConfig 6126908f-0000-23a0-a0a9-582429b44c80, verificado 16/12). El intradía no se toca: lee top3 con `SELECT *` y la tabla conserva las mismas columnas.
+- `Telefono_1` = TC: número del último contacto efectivo en toda la historia (MySql + Salesforce), **celular antes que fijo** (16/12/2026, Juan Camilo: el fijo solo si el cliente nunca contestó en un celular; con la regla pura 6.764 `Telefono_1` del intradía eran fijos del contacto y 6.415 de esos clientes tenían celular en T2/T3), luego voz antes que digital, sin formularios web/FB/IG; si está en tutela, lista negra o tiene 2+ desconectados seguidos, el siguiente con contacto. Fuera de la preferencia por celular, es la regla de `telefonos_intradia_sin_omnic.py`, igual en 99,6 % a la que usan Infobip y `/bases`. Sin TC = el primer celular del orden de hoy de `Telefonos_orden_2` (16/12/2026, Juan Camilo; antes el orden 1, que en 8.897 clientes del intradía era un fijo) y el fijo solo si no hay ningún celular.
+- `Telefono_2` y `Telefono_3` = el orden de hoy de `Telefonos_orden_2`, sin repetir el `Telefono_1`. P4/P5, el relleno y la columna `Telefono_1_relleno` quedan para después.
+- No depende de Omnic: solo lee tablas que la cadena de it@ ya usa. Lee 19,8 GB y tarda unos 18 s, una vez al día.
+
+Archivos: `consultas/telefonos_top3_actualizada.py` (`--prueba` crea `Temporal.Omnic_Telefonos_top3_Actualizada`, que vence en 30 días; `--resumen` compara; `--sql` escribe el archivo para IT), `consultas/telefonos_top3_actualizada.sql` (lo que pega IT, solo ASCII: dentro de los textos las tildes van como `\u00d1`), `consultas/telefonos_top3_respaldo_20261215.sql` (la consulta de hoy, para volver atrás).
+
+Prueba del 16/12 con celular primero, con y sin contacto (top3 de hoy contra el nuevo):
+
+| | Toda la base (1.221.862) | Clientes del intradía (470.970) |
+|---|--:|--:|
+| `Telefono_1` = TC | 365.662 (26.333 por contacto digital) | 279.837 |
+| `Telefono_1` cambia | 61.829 | 48.550 (perdidos 33.572, localizados 8.418, no localizados 6.560) |
+| Número que hoy no está en T1–T3 | 16.820 | — |
+| `Telefono_1` fijo | — | 3.138 (hoy 12.595): 1.830 TC de clientes que nunca contestaron en celular + 1.308 sin ningún celular marcable |
+| `Telefono_1` vacío | — (235 clientes nuevos en top3: solo tienen TC) | 563 (hoy 699): sin ningún número usable (tutela, lista negra o ninguno) |
+| `Telefono_2` / `Telefono_3` iguales a hoy | 1.160.033 / 1.197.297 | — |
+| Números repetidos entre T1–T3 | 0 | — |
+
+Vacíos (16/12/2026, decidido dejarlos vacíos): de los 563, 275 no tienen ningún teléfono en la base madre (en `qnt_Ubicaciones` solo correos o números falsos), 132 solo tienen números en tutela y 156 solo tienen números con prioridad 0 (93 nunca gestionados, 39 equivocados); en los últimos 30 días se marcó a 30. Llenarlos con prioridad 0 se descartó: el número lo anuló alguien y las bases de SMS lo tomarían como bueno.
+
+Por operación (intradía 16/12, llamadas de 30 días de `Campanas_Marcador`, puede tener repetidos): MANTENIMIENTO es la más marcada (37,4 por cliente) y la que más cambia (`Telefono_1` distinto en el 24 %); EXTERNOS 15,5, JURIDICO 13,4, RBK 10,5, RECAUDO 7,8, DIGITAL 6,4, OTROS 0,7. Después del cambio, medir primero el contacto de MANTENIMIENTO antes y después.
+
+Antes de las 18:30 hay que avisar a quienes leen los puestos que la serie de `Intensidad_Telefonos_Persona` / `seguimiento_contacto_telefonos` se quiebra el día del cambio. Validación después del cambio: correr `--prueba` y `--resumen` el mismo día; el `Telefono_1` de top3 debe ser igual al de la prueba (salvo los contactos que entren entre las dos corridas).
+
+**En producción desde el 16/12/2026.** Erick (emancilla@) cambió la consulta programada «Telefonos_top3» (texto idéntico a `consultas/telefonos_top3_actualizada.sql`) y la corrió a mano a las 09:06 (19,8 GB, sin error). Validación: top3 = prueba de las 09:17 en 99,99 % (101 distintos por gestiones y marcador cargados a las 09:15); el intradía de las 09:45 trae `Telefono_1..3` iguales a top3 en los 470.970 clientes: celular 467.277, fijo 3.130, vacío 563, sin formatos raros ni repetidos. Hallazgo aparte: `MySql.qnt_Ubicaciones` no se actualiza desde el 06/12/2026 01:11 (caída de BigQuery). Siguiente: medir el contacto por operación antes y después, empezando por MANTENIMIENTO.
