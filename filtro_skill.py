@@ -19,9 +19,10 @@ Sin Flask ni base de datos: el cliente de BigQuery llega como parámetro (se pru
 from filtro_cartera import TABLA_INTRADIA, columna_contacto
 
 # skill (valor de ColaDestino en EstaQ) → operadores que puede recibir.
-OPERADORES_POR_SKILL = {
-    "9028": ("MANTENIMIENTO-ESP-QNT", "MANTENIMIENTO-QNT-MORAS-ALTAS"),
-}
+# Apagado por ahora (jtortiz 18/12/2026: «quita ese filtro por el momento»; la 9028 quitaba 750 de QNT_RBK_2 de
+# una base de Mantenimiento del Ciclo). Para volver a prenderlo:
+#     "9028": ("MANTENIMIENTO-ESP-QNT", "MANTENIMIENTO-QNT-MORAS-ALTAS"),
+OPERADORES_POR_SKILL = {}
 
 SIN_OPERADOR = "SIN OPERADOR"
 COLUMNA_OPERADOR = "operado_por__c"

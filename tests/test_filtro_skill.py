@@ -1,7 +1,12 @@
 """Pruebas del filtro por skill (filtro_skill.py), sin red: python -m unittest tests.test_filtro_skill -v"""
 import unittest
+from unittest import mock
 
 import filtro_skill as fs
+
+# El filtro está apagado por ahora (jtortiz 18/12/2026: OPERADORES_POR_SKILL = {}). Las pruebas ponen la regla de la
+# 9028 solo mientras corren, para seguir probando la lógica del filtro para cuando se vuelva a prender.
+REGLA_9028 = {"9028": ("MANTENIMIENTO-ESP-QNT", "MANTENIMIENTO-QNT-MORAS-ALTAS")}
 
 
 def fila(cli, operador=None, **extra):
@@ -12,6 +17,11 @@ def fila(cli, operador=None, **extra):
 
 
 class FiltroSkillTest(unittest.TestCase):
+    def setUp(self):
+        regla = mock.patch.dict(fs.OPERADORES_POR_SKILL, REGLA_9028)
+        regla.start()
+        self.addCleanup(regla.stop)
+
     def test_skill_sin_regla_no_filtra(self):
         filas = [fila("a"), fila("b")]
         r = fs.aplicar(filas, "9020", {"a": "MANTENIMIENTO_DIGITAL"})
