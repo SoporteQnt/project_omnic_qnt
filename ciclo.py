@@ -628,7 +628,7 @@ def describir(p: dict) -> list:
     manual = tipo.startswith("manual")
     if not toma:   # Nueva tarea o una aprobada sin el detalle por etapa
         toma = {e: (int(p.get("registros") or 0) if len(etapas) == 1 else None) for e in etapas}
-    calentar = tipo == "calentar" or p.get("estr") == "calentar"
+    calentar = tipo == "calentar" or p.get("estr") == "calentar" or bool(p.get("calentar"))         or partes_medida(tipo)[1] == CALENTAR_MEDIDA
     out = []
     for k, n in toma.items():
         if n == 0:
@@ -909,6 +909,109 @@ def proponer_tarde(filas: list, hoy: date, ajustes: dict, nc: dict = None, table
     return props
 
 
+# ─── A la medida: una recomendación para cualquier combinación de filtros ────
+# jcdelgadillo 07/12/2026: «para cualquier combinación debería tener una recomendación sin importar
+# cuál sea». proponer arma solo lo del journey del día; a_la_medida arma, por operación × día ×
+# franja × canal × etapa, la tarea que tendría sentido con los clientes libres que quedan, respetando
+# lo que nunca va (NO_VA, Renuente / No interesado nunca a predictivo, Recaudo y Recuperación solas).
+# La página las muestra solo para las operaciones que con los filtros no tienen ninguna propuesta.
+CANAL_MEDIDA = {"Predictivo": "pred", "Audio": "audio", "Doble vía": "doble", "SMS": "sms"}
+TOPE_MEDIDA = {"Predictivo": PRED_MAX, "Audio": AUDIO_PROPUESTA, "Doble vía": DOBLE_VIA_CAMPANA, "SMS": SMS_MAX}
+ORDEN_MEDIDA = ("venta", "recuperacion", "recaudo", "sin_contacto", "perdidos", "localizacion", "calentar")
+CALENTAR_MEDIDA = "calentar"   # «etapa» de los Renuente / No interesado (dentro de Venta)
+
+
+def es_medida(tipo) -> bool:
+    return str(tipo or "").startswith("medida-")
+
+
+def partes_medida(tipo) -> tuple:
+    """'medida-sms-calentar-am' → ('sms', 'calentar', 'AM'); otro tipo → ('', '', '')."""
+    if not es_medida(tipo):
+        return "", "", ""
+    resto = str(tipo)[len("medida-"):]
+    canal, _, resto = resto.partition("-")
+    etapa, _, franja = resto.rpartition("-")
+    return canal, etapa, franja.upper()
+
+
+def canal_va(etapa: str, canal: str) -> bool:
+    """¿Esa etapa puede ir por ese canal? (JOURNEY; calentar = solo SMS o audio)."""
+    if etapa == CALENTAR_MEDIDA:
+        return canal in ("SMS", "Audio")
+    if etapa == "venta" and canal == "SMS":   # el SMS de Venta es solo para los que no quieren pagar (calentar)
+        return False
+    return canal in JOURNEY.get(etapa, {}) and canal not in NO_VA.get(etapa, {})
+
+
+def dias_medida(hoy: date, ahora) -> list:
+    """[(fecha, franja)] en que se puede armar una tarea a la medida: el día de envío (mañana y
+    tarde) y hoy si es hábil: la mañana hasta HORA_TARDE y la tarde hasta FIN_TARDE."""
+    out = []
+    if dia_habil(hoy):
+        t = ahora.time()
+        if t < HORA_TARDE:
+            out.append((hoy, "AM"))
+        if t < FIN_TARDE:
+            out.append((hoy, "PM"))
+    envio = fecha_envio(hoy)
+    return out + [(envio, "AM"), (envio, "PM")]
+
+
+def a_la_medida(filas: list, hoy: date, ahora, ya: set = None) -> list:
+    """Propuestas «a la medida» (Por aprobar) de cada operación × día × franja × canal × etapa con
+    clientes libres. Tamaño = lo libre hasta el tope del canal (predictivo PRED_MAX, audio
+    AUDIO_PROPUESTA, doble vía DOBLE_VIA_CAMPANA, SMS SMS_MAX). Las llamadas cuentan los libres de
+    ese día (hoy: sin los contactados hoy); el SMS, a toda la etapa (no cruza las llamadas). ya = ids
+    ya aprobados (no se vuelven a proponer). Al aprobarlas se arman como cualquier propuesta (armar):
+    no toman clientes de otras tareas del día."""
+    ya = ya or set()
+    libre_hoy, tel, _ = _conteo(filas, "libre_hoy")
+    libre_envio = _conteo(filas, "libre_envio")[0]
+    todos = _conteo(filas, "n")[0]
+    archivos = sorted({f["archivo"] for f in filas}, key=_orden_archivo)
+    grupo_de = {f["archivo"]: f["grupo"] for f in filas}
+    out = []
+    for fecha, franja in dias_medida(hoy, ahora):
+        libres = libre_hoy if fecha == hoy else libre_envio
+        for a in archivos:
+            for k, e in enumerate(ORDEN_MEDIDA):
+                for canal, slug in CANAL_MEDIDA.items():
+                    if not canal_va(e, canal):
+                        continue
+                    disp = int((todos if canal == "SMS" else libres).get((a, e), 0))
+                    if disp <= 0:
+                        continue
+                    tipo = f"medida-{slug}-{e}-{franja.lower()}"
+                    pid = f"{fecha.isoformat()}|{a}|{tipo}"
+                    if pid in ya:
+                        continue
+                    etapa = "venta" if e == CALENTAR_MEDIDA else e
+                    r = min(disp, TOPE_MEDIDA[canal])
+                    toma = {etapa: r}
+                    notas = []
+                    if canal == "Predictivo" and r < PRED_MIN:
+                        notas.append(_nota_minimo(r))
+                    if canal == "Audio":
+                        notas.append(f"{-(-r // AUDIO_CAMPANA)} campaña(s) de hasta 10.000.")
+                    if canal == "SMS":
+                        notas.append("Va aunque el cliente tenga una llamada ese día (el SMS no la cruza).")
+                    if disp > r:
+                        notas.append(f"Quedan {nf_entero(disp - r)} más para otra tarea.")
+                    p = {"id": pid, "fecha": fecha.isoformat(), "franja": franja, "aprobable": True, "archivo": a,
+                         "grupo": grupo_de[a], "tipo": tipo, "etapas": [etapa], "canal": canal,
+                         "registros": r, "disponible": min(disp, TOPE_MANUAL.get(canal, disp)), "toma": toma,
+                         "estrategia": ESTRATEGIA["calentar" if e == CALENTAR_MEDIDA else e],
+                         "nota": " ".join(x for x in notas if x), "telefonos": _disponibles(tel, a, toma, canal),
+                         "solo": "", "a_medida": True, "orden_medida": k}
+                    if e == CALENTAR_MEDIDA:
+                        p["calentar"] = True
+                    if e == "localizacion" and canal == "Audio":
+                        p["tel_def"] = "barrido"
+                    out.append(p)
+    return out
+
+
 # ─── Alertas y prioridad (sin BigQuery) ──────────────────────────────────────
 
 DIAS_VENTA_CRITICO, DIAS_VENTA_AVISO = 1, 3   # días de predictivo que alcanza la base de Venta
@@ -961,6 +1064,10 @@ def priorizar(props: list, filas: list, ajustes: dict) -> list:
                                 "titulo": f"{a}: predictivo {p['franja']} con {total:,} clientes".replace(",", "."),
                                 "texto": "Menos de 1.500: el brazo queda con poca carga y ya se completó con las etapas "
                                          "anteriores del flujo. Revisa si conviene juntar el grupo con otro."})
+        elif es_medida(tipo):
+            e = partes_medida(tipo)[1]
+            p["prioridad"] = 3 if e == CALENTAR_MEDIDA else 1 if p["canal"] == "Predictivo" else 2
+            p["por_que"] = "Recomendación a la medida de los filtros: los clientes libres de esa etapa por ese canal."
         elif tipo == "localizacion_final":
             p["prioridad"], p["por_que"] = 1, "Un teléfono suyo ya contestó: el predictivo lo puede localizar."
         elif tipo == "venta_audio":
@@ -1662,7 +1769,8 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
     Contacto__c o alguno de sus teléfonos esté ahí (el agente del marcador: lo que Comercial ya cargó
     hoy), y se escoge entre los que quedan para que la base se llene."""
     telefonos, nc = telefonos or {}, nc or {}
-    cal_de = lambda p: bool(p.get("propia")) or p["tipo"] == "calentar" or p.get("estr") == "calentar"
+    cal_de = lambda p: (bool(p.get("propia")) or p["tipo"] == "calentar" or p.get("estr") == "calentar"
+                        or bool(p.get("calentar")) or partes_medida(p["tipo"])[1] == CALENTAR_MEDIDA)
     # Varias propuestas pueden tomar de la misma etapa: cada una lee lo de todas (no se repite un cliente).
     juntas = {}
     for p in props:
@@ -1695,7 +1803,8 @@ def armar(client, hoy: date, props: list, abiertos_sql: str = "", telefonos: dic
                                 (p.get("pruebas") or {}).get("cupo", 0) for _ in (p.get("pruebas") or {}).get("estrs", [])),
                             "tel": telefonos.get(p["id"], p.get("tel_def", "recomendado")), "cel": p["canal"] == "SMS",
                             # la tarde y las tareas manuales de hoy no toman a quien ya contestó hoy
-                            "tarde": p["tipo"].startswith("tarde") or (p["tipo"] == "manual" and p["fecha"] == hoy.isoformat()),
+                            "tarde": p["tipo"].startswith("tarde") or ((p["tipo"] == "manual" or es_medida(p["tipo"]))
+                                                                       and p["fecha"] == hoy.isoformat()),
                             "estr": p.get("estr", ""), "ents": p.get("ents", ""),
                             "tag": p.get("estr") or PRINCIPAL, "pref": (p.get("pref") or {}).get(e, ""),
                             "propia": bool(p.get("propia")), "manual": p["tipo"] == "manual",
@@ -1870,6 +1979,10 @@ def dia_del_nombre(nombre: str, hoy: date):
 def nombre_tarea(p: dict) -> str:
     if p["tipo"] == "manual":
         return f"{p['archivo']} · {'Mañana' if p['franja'] == 'AM' else 'Tarde'} · {p['estrategia']} · {p['canal']} (manual)"[:200]
+    if es_medida(p["tipo"]):
+        _, e, franja = partes_medida(p["tipo"])
+        etapa = NOMBRE_CALENTAR if e == CALENTAR_MEDIDA else ETAPAS.get(e, e)
+        return f"{p['archivo']} · {'Mañana' if franja == 'AM' else 'Tarde'} · {etapa} · {p['canal']} (a la medida)"
     if p["tipo"] == "localizacion":
         return f"{p['archivo']} · {ETAPAS['localizacion']} · IVR mudo (barrido)"
     if p["tipo"] == "localizacion_final":
@@ -1929,6 +2042,11 @@ def plan_carga(t: dict) -> dict:
     sms = t["canal"] == "SMS"
     marcado = {"Audio": "audio", "Doble vía": "doble_via"}.get(t["canal"], "predictivo")
     etapa = next((e for e in (t["etapas"] or []) if e in CODIGO_ETAPA), "")
+    if es_medida(tipo):   # a la medida: predictivo como el del grupo; lo demás por su etapa
+        e = partes_medida(tipo)[1]
+        tipo = ("pred" if t["canal"] == "Predictivo" else "calentar" if e == CALENTAR_MEDIDA
+                else "recaudo_doble" if t["canal"] == "Doble vía" else e)
+        tipo = {"sin_contacto": "sin_contacto_audio", "venta": "venta_audio"}.get(tipo, tipo)
     if tipo.startswith("manual"):   # Nueva tarea: la etiqueta sale de su etapa
         tipo = "pred" if t["canal"] == "Predictivo" else ("calentar" if "Renuente" in (t["estrategia"] or "") else etapa)
     etiqueta = (f"{t['franja']} {CODIGO_ETAPA[etapa]}" if etapa else t["franja"]) if tipo.startswith(("pred", "tarde"))         else ETIQUETA_NOMBRE.get(tipo, tipo.upper())
