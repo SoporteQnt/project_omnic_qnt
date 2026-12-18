@@ -18,6 +18,7 @@
 <style>
 .ct td.descarga { text-align: center; }
 .ct td.descarga .btn { padding: 2px 8px; }
+.ct td.hoy-col { font-weight: 700; background: var(--surface-2, transparent); }
 </style>
 {% endblock %}
 
@@ -182,6 +183,7 @@ function pintar() {
     `${ka && ka.pct_recontacto != null && k.pct_recontacto != null ? deltaPts(k.pct_recontacto - ka.pct_recontacto, false) + ' vs mes anterior al mismo punto' : ''}`);
   h += `</div>`;
   h += diaEnCurso();
+  h += cuadroMetas();
 
   // Comparativo: mes vs mes anterior vs mejor mes (mismo punto y total)
   const mp = c.mejor_mismo_punto, mt = c.mejor_total;
@@ -229,7 +231,38 @@ function pintar() {
   h += `</div>`;
   document.getElementById('app').innerHTML = h;
   document.querySelectorAll('#app [data-dia]').forEach(b => b.addEventListener('click', () => CT.excel('contactos_dia', { ...filtros(), fecha: b.dataset.dia })));
+  document.querySelectorAll('#app [data-mes-completo]').forEach(b => b.addEventListener('click', () => CT.excel('contactos_dia', filtros())));
   activarPops();
+}
+
+// Cuadro de metas por operación (era la Hoja2 del Excel de Mauricio): meta = mejor mes de contacto
+// del año, 75 % en los días hábiles del 3 al 19 y 25 % del 20 al cierre; «Llevan» = únicos de hoy.
+function cuadroMetas() {
+  const q = D.cuadro_metas;
+  if (!q) return '';
+  const t1 = q.tramo1, t2 = q.tramo2, p1 = Math.round(q.pct_tramo1 * 100);
+  const nombre = g => g === 'EXTERNOS' ? 'SATÉLITES' : g;
+  const color = p => p == null ? '' : p >= 1 ? 't-good' : p >= 0.7 ? 't-warn' : 't-crit';
+  const r1 = x => nf(Math.round(x));
+  const filaMeta = (x, tot) => `<tr class="${tot ? 'total' : ''}"><td>${tot ? 'TOTAL' : esc(nombre(x.grupo))}</td>
+    <td>${tot ? '' : x.mejor_mes ? nombreMes(x.mejor_mes) : '–'}</td><td>${nf(x.contactos)}</td>
+    <td>${r1(x.meta_tramo1)}</td><td>${r1(x.meta_tramo2)}</td>
+    <td class="${q.tramo === 1 ? 'hoy-col' : ''}">${r1(x.diaria_tramo1)}</td><td class="${q.tramo === 2 ? 'hoy-col' : ''}">${r1(x.diaria_tramo2)}</td></tr>`;
+  const filaHoy = (x, tot) => `<tr class="${tot ? 'total' : ''}"><td>${tot ? 'TOTAL' : esc(nombre(x.grupo))}</td>
+    <td>${r1(x.meta_hoy)}</td><td><b>${nf(x.llevan)}</b></td><td>${x.faltan > 0 ? r1(x.faltan) : '<span style="color:var(--good);font-weight:600">cumplida</span>'}</td>
+    <td class="${color(x.pct)}"><b>${x.pct == null ? '–' : nf(x.pct * 100, 0) + '%'}</b></td></tr>`;
+  return `<div class="grid"><div class="panel c7"><div class="panel-head"><h3><i class="fas fa-bullseye"></i> Metas de contacto por operación · ${nombreMes(D.mes)}</h3>
+      <p class="sub">Meta del mes = mejor mes de contacto del año de cada operación (Contactos_Dias_Habiles, sin prohibidos) ·
+        ${p1}% en los ${t1.dias} días hábiles del ${t1.desde} al ${t1.hasta} y ${100 - p1}% en los ${t2.dias} del ${t2.desde} al ${t2.hasta}</p></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Operación</th><th>Mejor mes</th><th>Contactos</th>
+      <th>Meta ${t1.desde} al ${t1.hasta} (${p1}%)</th><th>Meta ${t2.desde} al ${t2.hasta} (${100 - p1}%)</th>
+      <th>Diaria ${t1.desde} al ${t1.hasta}</th><th>Diaria ${t2.desde} al ${t2.hasta}</th></tr></thead><tbody>
+    ${q.filas.map(x => filaMeta(x)).join('')}${filaMeta(q.total, true)}</tbody></table></div></div>
+  <div class="panel c5"><div class="panel-head"><h3><i class="fas fa-list-check"></i> Seguimiento de hoy · ${fecha(q.hoy)}</h3>
+      <p class="sub">Llevan = contactos únicos de hoy (nuevo localizado + primer contacto del mes, sin recontactos), los mismos de «Contacto día a día» ·
+        meta diaria del tramo ${q.tramo === 1 ? t1.desde + ' al ' + t1.hasta : t2.desde + ' al ' + t2.hasta}</p></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Operación</th><th>Meta de hoy</th><th>Llevan</th><th>Faltan</th><th>%</th></tr></thead><tbody>
+    ${q.filas.map(x => filaHoy(x)).join('')}${filaHoy(q.total, true)}</tbody></table></div></div></div>`;
 }
 
 // Contacto día a día: minigráficos arriba; barras en los tipos, flechas del
@@ -278,7 +311,9 @@ function tablaDiaria() {
       <th title="Excel con los contactos del día (uno por cliente, la última gestión contactada): observación, resultados y asesor">Descargar contactos</th></tr></thead><tbody>
     ${filas}
     <tr class="total"><td>Total mes</td><td>${nf(tot.N)}</td><td>${nf(tot.C)}</td><td>${nf(tot.R)}</td><td>${nf(tot.T)}</td>
-      <td>${nf(tot.U)}</td><td></td><td></td><td>${nf(tot.U)}</td><td>${pct(pRec)}</td><td></td></tr>
+      <td>${nf(tot.U)}</td><td></td><td></td><td>${nf(tot.U)}</td><td>${pct(pRec)}</td>
+      <td class="descarga">${tot.T ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-mes-completo="1"
+        title="Descargar los ${nf(tot.T)} contactos de todo el mes (uno por cliente × día)"><i class="fas fa-download"></i></button>` : ''}</td></tr>
     </tbody></table></div></div>`;
 }
 

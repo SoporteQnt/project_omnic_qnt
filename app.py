@@ -250,8 +250,18 @@ def _tema_temporada():
 @app.route("/")
 def index():
     """Inicio: resumen del día por canal. Los datos los trae la página desde las
-    APIs de cada tablero (no consulta nada aquí)."""
-    return render_template("inicio.html")
+    APIs de cada tablero (no consulta nada aquí). Lleva los días hábiles de cada mes
+    del año (lunes a sábado sin festivos, como el comité) para que el calendario del
+    desglose resalte, en cada mes, el día al que le faltaban los mismos días hábiles
+    para el cierre que hoy."""
+    import contacto as _ct
+    hoy = datetime.now(pytz.timezone("America/Bogota")).date()
+    try:
+        habiles = {m: [d.isoformat() for d in _ct.dias_habiles(m)] for m in _ct.meses_del_anio(hoy)}
+    except Exception:
+        logger.exception("Inicio: no se pudieron calcular los días hábiles del año")
+        habiles = {}
+    return render_template("inicio.html", habiles_anio=habiles)
 
 
 @app.route("/campanas-en-vivo")
@@ -8622,6 +8632,9 @@ def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
         "nuevos_historico": nuevos_hist,
         "semana_hora": sh, "semana_hora_anterior": sh_ant, "alertas": alertas,
         "intradia": _ct.hora_intradia(mes, hoy),
+        # Cuadro de metas por operación (Hoja2 del Excel de Mauricio): mejor mes del año
+        # repartido 75/25 en los días hábiles 3–19 y 20–cierre vs los únicos de hoy.
+        "cuadro_metas": _ct.cuadro_metas_contacto(historico, agg, mes, hoy),
     }
 
 
@@ -8756,6 +8769,7 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None, operacion=""):
     if operacion:
         filtrar = lambda d: {m: _ct.filtrar_operacion(filas, operacion) for m, filas in d.items()}
         comite = {**comite, "acuerdos": filtrar(comite["acuerdos"]), "recaudo": filtrar(comite["recaudo"]),
+                  "acuerdos_grandes": filtrar(comite.get("acuerdos_grandes") or {}),
                   "contactos": _ct.filtrar_operacion(comite["contactos"], operacion)}
         clientes, por_mes = filtrar(clientes), filtrar(por_mes)
     habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(ref)}
@@ -8779,11 +8793,21 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None, operacion=""):
         # no hasta el último día con datos: "6" del sábado se leía como lo de hoy (09/11/2026).
         return diario + [0] * (pos_hoy - len(diario))
 
+    # Cada cuadro contra los otros meses cuando les faltaban los mismos días hábiles para el
+    # cierre que hoy (como contacto y nuevos, y el calendario del desglose; 16/12/2026).
+    restantes = len(hab_mes) - pos_hoy
+
+    def con_fecha(c):
+        if c:
+            f = _ct.fecha_con_mismos_restantes(_ct.dias_habiles(c["mes"]), restantes)
+            c["fecha"] = f.isoformat() if f else None
+        return c
+
     for kpi, (filas, largos) in fuentes.items():
         s = _ct.serie_grafica(filas, mes, largos, dia_actual=dia_corte)
-        dia = s["dia_actual"]
-        salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
-                       "diario": hasta_hoy(_ct.diario_de_acumulado(s["series"].get(mes) or [])),
+        comp_k = _ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_mismos_restantes(s["series"], restantes, mes), mes)
+        con_fecha(comp_k["anterior"]), con_fecha(comp_k["mejor"])
+        salida[kpi] = {**comp_k, "diario": hasta_hoy(_ct.diario_de_acumulado(s["series"].get(mes) or [])),
                        "fecha": fecha_hoy}
         series_cierre[kpi] = (filas, largos, s)
     # Contacto como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2,
@@ -8805,10 +8829,18 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None, operacion=""):
     dias_cerrados = pos_hoy - (1 if hoy_en_curso else 0)
     metas = _ct.metas_mes_inicio(client, mes, hoy, refrescar, operacion)
     meta_de = {"recaudo": "recaudo", "acuerdos": "acuerdos", "contacto": "contacto", "nuevos": "nuevos"}
+    grandes = _inicio_grandes(comite.get("acuerdos_grandes") or {}, comite["acuerdos"], mes, habiles,
+                              dias_cerrados, len(hab_mes), dia_corte)
     for kpi, (filas, largos, s) in series_cierre.items():
         cierres = {m: v[-1] for m, v in s["series"].items() if v and m != mes}
+        curva, recta = s["resumen"]["proyeccion_total"], None
+        if kpi == "valor_acuerdos" and grandes:
+            # Los acuerdos grandes no se multiplican con la curva (jcdelgadillo 05/12/2026).
+            curva, recta = grandes["curva"], grandes["recta"]
         cierre = _ct.proyeccion_cierre(s["series"].get(mes) or [], dias_cerrados, len(hab_mes), cierres, mes,
-                                       metas.get(meta_de.get(kpi)), s["resumen"]["proyeccion_total"])
+                                       metas.get(meta_de.get(kpi)), curva, recta)
+        if kpi == "valor_acuerdos" and grandes:
+            cierre["grandes"] = grandes["info"]
         if corte is not None:
             # Cómo cerró de verdad, para ver qué tan bien proyectaba ese día.
             completa = _ct.serie_grafica(filas, mes, largos)["series"].get(mes) or []
@@ -8817,6 +8849,42 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None, operacion=""):
     salida["dias_cerrados"], salida["dias_mes"], salida["simulado"] = dias_cerrados, len(hab_mes), \
         corte.isoformat() if corte else None
     return salida
+
+
+def _inicio_grandes(grandes, acuerdos, mes, habiles, dias_cerrados, total, dia_corte):
+    """Valor de los acuerdos sin multiplicar los grandes (cuota 1 ≥ contacto.UMBRAL_ACUERDO_GRANDE;
+    jcdelgadillo 05/12/2026). La curva y la recta se calculan sobre el valor SIN los grandes
+    (los meses cerrados también sin los suyos) y se suman: los grandes que ya trae el mes, una
+    vez, más los que se esperan en los días que quedan por el promedio diario de los meses
+    cerrados del año. → {curva, recta, info} o None si el mes no tiene días cerrados."""
+    import contacto as _ct
+    if dias_cerrados < 1:
+        return None
+    # Valor sin los grandes: cada fila de acuerdos suma su valor y cada fila de grandes lo resta.
+    sin = {m: [{**f, "n": f.get("valor") or 0} for f in filas] for m, filas in acuerdos.items()}
+    for m, filas in grandes.items():
+        sin.setdefault(m, []).extend({**f, "n": -(f.get("valor") or 0)} for f in filas)
+    s_sin = _ct.serie_grafica(_ct.a_dia_habil(sin), mes, habiles, dia_actual=dia_corte)
+    s_gr = _ct.serie_grafica(_ct.a_dia_habil({m: [{**f, "n": f.get("valor") or 0} for f in filas]
+                                              for m, filas in grandes.items()}), mes, habiles, dia_actual=dia_corte)
+    serie_sin = s_sin["series"].get(mes) or []
+    serie_gr = s_gr["series"].get(mes) or []
+    d = min(dias_cerrados, len(serie_sin))
+    if d < 1:
+        return None
+    gr_mes = serie_gr[-1] if serie_gr else 0
+    n_mes = sum(f.get("n_grande") or 0 for f in (acuerdos.get(mes) or []))
+    # Promedio diario de grandes de los meses cerrados del año (por días hábiles).
+    cerrados = [m for m in grandes if m < mes and m[:4] == mes[:4]]
+    prom_dia = (sum(sum(f.get("valor") or 0 for f in grandes[m]) for m in cerrados)
+                / sum(habiles.get(m) or len(_ct.dias_habiles(m)) for m in cerrados)) if cerrados else 0
+    quedan = max(0, total - d)
+    esperados = round(prom_dia * quedan)
+    curva_sin = s_sin["resumen"]["proyeccion_total"]
+    recta_sin = round(serie_sin[d - 1] / d * total)
+    base = gr_mes + esperados
+    return {"curva": None if curva_sin is None else curva_sin + base, "recta": recta_sin + base,
+            "info": {"valor": gr_mes, "n": n_mes, "esperados": esperados, "umbral": _ct.UMBRAL_ACUERDO_GRANDE}}
 
 
 @app.route("/api/inicio/mes")
@@ -9451,6 +9519,41 @@ scheduler.add_job(
     trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=4)),
     id="segmento_black_arranque",
     replace_existing=True,
+)
+
+
+# ========== INTERACCIONES TEMPORAL (interacciones_temporal.py) ==========
+# Temporal.Interacciones_2026_Omnic = copia de Tablas_Mensuales.Interacciones_2026 de IT sin las conexiones
+# de Cloud SQL caídas (su programación falla desde el 07/12/2026). Lunes a sábado a las 7, 10, 13, 16 y
+# 19 h (~31 GB cada vez); no se repite si otra copia la rehizo hace menos de 2,5 h. Quitar cuando IT
+# arregle la suya.
+
+def interacciones_temporal_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import interacciones_temporal as _it
+    client = get_bigquery_client()
+    try:
+        if _it.al_dia(client):
+            return
+        r = _it.actualizar(client)
+        log_task(f"📇 Interacciones_2026_Omnic rehecha en {r['segundos']} s ({r['gb']} GB): "
+                 f"{r['filas']:,} filas".replace(",", ".")
+                 + ("" if r.get("inbound_vivo") else " · inbound congelado (la conexión MySQL falló)"))
+    except Exception as e:
+        logger.exception(f"Interacciones_2026_Omnic: no se pudo actualizar: {e}")
+
+
+scheduler.add_job(
+    interacciones_temporal_programado,
+    trigger=CronTrigger(day_of_week="mon-sat", hour=__import__("interacciones_temporal").HORAS,
+                        minute=5, timezone=COLOMBIA_TZ),
+    id="interacciones_temporal",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
 )
 
 
@@ -11122,6 +11225,21 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     return envio, props, tarde, previas, filas
 
 
+def _ciclo_a_medida(hoy, ahora, filas):
+    """Propuestas a la medida (ciclo.a_la_medida: una para cualquier combinación de filtros de
+    Aprobar), con nombre, descripción y prioridad, sin las que ya se aprobaron. Sin BigQuery nuevo:
+    usa los conteos y las tareas abiertas que ya leyó _ciclo_propuestas (en caché)."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    ya = {t["propuesta_id"] for t in _cb.abiertas(get_bigquery_client(), hoy)}
+    medida = _ci.a_la_medida(filas, hoy, ahora, ya)
+    for p in medida:
+        p["nombre"], p["estado"] = _ci.nombre_tarea(p), "Por aprobar"
+        p["descripcion"] = _ci.describir(p)
+    _ci.priorizar(medida, filas, _ciclo_ajustes())
+    return medida
+
+
 def _ciclo_registrar_carga(campana_id, nombre, cargado_por, origen, clientes, dia=None):
     """Si la campaña recién cargada a EstaQ es de una tarea del Ciclo, la anota (ciclo_bq.registrar_carga):
     así el equipo ve en el Ciclo qué tareas ya se cargaron. dia = día en que empieza a marcar (texto
@@ -11239,6 +11357,11 @@ def ciclo_datos():
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
     alertas = _ci.priorizar(props + tarde, filas, _ciclo_ajustes())
     try:
+        a_medida = _ciclo_a_medida(ahora.date(), ahora, filas)
+    except Exception:
+        logger.exception("Ciclo de clientes: error armando las propuestas a la medida")
+        a_medida = []
+    try:
         import ciclo_bq as _cb
         cargas = _cb.cargas(get_bigquery_client(), ahora.date(), request.args.get("refrescar") == "1")
     except Exception:
@@ -11250,7 +11373,7 @@ def ciclo_datos():
         "alertas": alertas, "dias_venta": {a: round(d, 1) for a, (_, d) in _ci.dias_venta(filas, _ciclo_ajustes()).items()},
         "envio": envio.isoformat(), "hoy": ahora.date().isoformat(), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
         "etapas": list(_ci.ETAPAS.items()), "etapa_detalle": _ci.ETAPA_DETALLE, "orden_pred": list(_ci.ORDEN_PRED), "propuestas": props,
-        "tarde": tarde, "ventana_tarde": _ci.ventana_tarde(ahora), "bloques": _ci.BLOQUES,
+        "tarde": tarde, "a_medida": a_medida, "no_va": _ci.NO_VA, "ventana_tarde": _ci.ventana_tarde(ahora), "bloques": _ci.BLOQUES,
         "hora_tarde": _ci.HORA_TARDE.strftime("%H:%M"), "fin_tarde": _ci.FIN_TARDE.strftime("%H:%M"),
         "telefonos": list(_ci.TELEFONOS.items()),
         "banco": {e: [{"id": i, "nombre": n, "detalle": d, "cond": list(c) if isinstance(c, tuple) else c}
@@ -11340,16 +11463,18 @@ def ciclo_aprobar():
             client = get_bigquery_client()
             # refrescar: otra copia de Omnic pudo aprobar lo mismo hace segundos.
             _cb.abiertas(client, hoy, refrescar=True)
-            envio, props, tarde, _, _ = _ciclo_propuestas(hoy, ahora=ahora)
+            envio, props, tarde, _, filas = _ciclo_propuestas(hoy, ahora=ahora)
+            # A la medida (cualquier combinación de filtros): solo si se pidió alguna.
+            medida = _ciclo_a_medida(hoy, ahora, filas) if any("|medida-" in i for i in ids) else []
             # Lo de hoy (tarde) se arma primero: un cliente va a una sola tarea y gana la primera.
-            pedidas = sorted((p for p in props + tarde if p["id"] in ids and p["estado"] == "Por aprobar"),
+            pedidas = sorted((p for p in props + tarde + medida if p["id"] in ids and p["estado"] == "Por aprobar"),
                              key=lambda p: p["fecha"])
             if not pedidas:
                 if any(p["id"] in ids and p["estado"] == "Plan" for p in props):
                     return jsonify({"error": f"La tarde se arma el mismo día desde las {_ci.HORA_TARDE:%H:%M}, "
                                              "con lo que pasó en la mañana."}), 409
                 # Qué pasó con cada una, para que se vea en el aviso y en el log.
-                por_id = {p["id"]: p for p in props + tarde}
+                por_id = {p["id"]: p for p in props + tarde + medida}
                 motivos = [f"{por_id[i]['nombre']} ({por_id[i]['estado'].lower()})" if i in por_id
                            else f"{i} (ya no está entre las propuestas de hoy)" for i in ids]
                 return jsonify({"error": "No se aprobó: " + "; ".join(motivos)[:600] + ". La página se actualiza."}), 409
