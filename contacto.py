@@ -251,11 +251,13 @@ def sql_filas(intradia: str, rebanca, desde: date, hasta_excl: date, dia_intradi
     tipo (consulta del equipo, con la fecha en hora Colombia).
 
     dia_intradia (hoy, en el mes en curso): ese día cuenta los contactos del intradía
-    (Fecha_Ultimo_contacto = ese día), no las gestiones; los días anteriores siguen con las
-    gestiones. Verificado 26/11/2026: del 17 al 25/11 las dos reglas dan los mismos clientes
-    cada día (1 de diferencia en 9 días); hoy el intradía va detrás de Salesforce hasta que
-    recalcula (411 vs 484 a las 16:00). Sin dia_intradia (fotos, meses cerrados, Resultado del
-    marcador), todo por gestiones."""
+    (Fecha_Ultimo_contacto = ese día) MÁS los contactados en Salesforce que el intradía aún no
+    trae (un cliente una vez; jcdelgadillo 04/12/2026: lo más actualizado posible); los días
+    anteriores siguen con las gestiones. Verificado 26/11/2026: del 17 al 25/11 las dos reglas
+    dan los mismos clientes cada día (1 de diferencia en 9 días), pero hoy el intradía va detrás
+    de Salesforce hasta que recalcula (411 vs 484 a las 16:00 del 26/11; 232 vs ~520 a las 14:44
+    del 04/12). Sin dia_intradia (fotos, meses cerrados, Resultado del marcador), todo por
+    gestiones. Cambiar la frescura de estos datos necesita el aprobado de jcdelgadillo."""
     d = desde.isoformat()
     # Sin Fecha_Primer_contacto = NO_LOCALIZADO en el intradía (nunca contactado; verificado
     # 26/11/2026: los 183 mil NO_LOCALIZADO la tienen vacía y ningún otro). El intradía la llena solo
@@ -279,10 +281,25 @@ gestiones_dia AS (
     WHERE {sql_contactado('g.Estado_Contacto__c')}
       AND {_rango_ts('g.Fecha_Gestion__c', dia_intradia, dia_intradia + timedelta(days=1))}
 ),
+hoy_intradia AS ({_sql_gestiones_dia_intradia(dia_intradia)}
+),
+-- Lo más reciente (jcdelgadillo 04/12/2026): los contactados de hoy en Salesforce que el
+-- intradía aún no trae (recalcula a las :45 de unas pocas horas; el 04/12 a las 14:44 traía
+-- hasta las 10:59: 232 contra ~520). Su última gestión contactada del día.
+hoy_sf AS (
+    SELECT s.Contacto__c, DATE '{dia_intradia.isoformat()}' AS Fecha_Gestion, s.Fecha_Gestion_Col,
+           s.User_RBK__c, s.Name, s.Estado_Contacto__c, 1 AS rn
+    FROM gestiones_dia s
+    LEFT JOIN hoy_intradia h ON h.Contacto__c = s.Contacto__c
+    WHERE h.Contacto__c IS NULL AND s.Contacto__c IS NOT NULL
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY s.Contacto__c ORDER BY s.ts DESC, s.User_RBK__c DESC) = 1
+),
 gestiones AS (
     SELECT * FROM gestiones_sf
     UNION ALL
-    {_sql_gestiones_dia_intradia(dia_intradia)}
+    SELECT * FROM hoy_intradia
+    UNION ALL
+    SELECT * FROM hoy_sf
 ),"""
     else:
         dia_cte = "\ngestiones AS (SELECT * FROM gestiones_sf),"
@@ -424,8 +441,8 @@ ORDER BY f.Fecha_Gestion_Col, f.Operado_Por__c, f.Contacto__c
 
 def sql_clientes(intradia, rebanca, desde: date, hasta_excl: date, dia_intradia: date = None) -> str:
     """Clientes del intradía por estado de localización (consulta del equipo).
-    dia_intradia (hoy): los contactados de ese día por el intradía (Fecha_Ultimo_contacto),
-    los días anteriores por gestiones (ver sql_filas)."""
+    dia_intradia (hoy): los contactados de ese día por el intradía (Fecha_Ultimo_contacto) más
+    los de Salesforce que el intradía aún no trae; los días anteriores por gestiones (ver sql_filas)."""
     hoy_intradia = (f"""
     UNION DISTINCT
     SELECT Contacto__c FROM {intradia}
@@ -435,7 +452,7 @@ WITH gestiones AS (
     SELECT DISTINCT Contacto__c
     FROM `{P}.SalesForce.Gestion_Oportunidad__c`
     WHERE {sql_contactado('Estado_Contacto__c')}
-      AND {_rango_ts('Fecha_Gestion__c', desde, dia_intradia or hasta_excl)}{hoy_intradia}
+      AND {_rango_ts('Fecha_Gestion__c', desde, hasta_excl)}{hoy_intradia}
 ),
 excluir AS ({_excluir(rebanca)}),
 base AS (
@@ -881,8 +898,10 @@ def agregado_mes(client, mes: str, hoy: date, refrescar=False) -> list:
 
 
 def hora_corte(filas, hoy: date, hora: int) -> int:
-    """Hora hasta la que se comparan los contactos de hoy (Hoy vs lo que viene, día en curso):
-    los de hoy salen del intradía, que va detrás de la hora actual hasta que recalcula. Se
+    """Hora hasta la que se comparan los contactos de hoy (Hoy vs lo que viene, día en curso).
+    Desde el 04/12/2026 hoy suma Salesforce (llega cada hora a las :15), así que el corte casi
+    siempre es la hora actual; queda para cuando Salesforce también se atrase. Antes los de hoy
+    salían solo del intradía, que va detrás de la hora actual hasta que recalcula. Se
     compara hasta la hora del último contacto de hoy que trae, CON esa hora (el intradía la trae
     hasta su corte; 27/11/2026 a las 10:46 traía hasta las 7:59 y sin ella hoy daba 0), no hasta
     la hora actual: si no, hoy salía bajo contra días que sí tienen esas horas. Si el intradía
@@ -1303,11 +1322,24 @@ def comparar_con_meses(actual, puntos: dict, mes: str) -> dict:
     }
 
 
-def puntos_al_mismo_dia(series: dict, dia: int) -> dict:
-    """Valor acumulado de cada mes en la posición 'dia' de su serie (eje de serie_grafica)."""
-    if not dia or dia < 1:
-        return {}
-    return {m: s[min(dia, len(s)) - 1] for m, s in series.items() if s}
+def puntos_mismos_restantes(series: dict, restantes: int, mes: str) -> dict:
+    """Valor acumulado de cada mes cuando le faltaban 'restantes' días hábiles para el
+    cierre, como hoy al mes en curso (eje de serie_grafica: una posición por día hábil).
+    Toda comparación del Inicio va así, «faltando los mismos días para el cierre»
+    (jcdelgadillo 16/12/2026; antes estos cuadros iban por el mismo día hábil desde el 1,
+    que con meses de distinto largo daba otra fecha: 16 dic ↔ 18 nov en vez de 14 nov).
+    El mes en curso va con lo que lleva; un mes más corto que lo que falta queda fuera."""
+    salida = {}
+    for m, s in series.items():
+        if not s:
+            continue
+        if m == mes:
+            salida[m] = s[-1]
+            continue
+        k = len(s) - max(0, restantes)
+        if k >= 1:
+            salida[m] = s[k - 1]
+    return salida
 
 
 def nuevos_hasta(filas, fecha_iso: str) -> int:
@@ -1324,13 +1356,14 @@ def nuevos_comparados(por_mes: dict, mes: str, hoy: date, habiles_de=dias_habile
     restantes = len(hab) - posicion_habil(hab, min(hoy, fin_mes(mes)))
     filas = por_mes.get(mes, [])
     actual = nuevos_hasta(filas, hoy.isoformat())
-    puntos = {}
+    puntos, cortes = {}, {}
     for m, filas_m in por_mes.items():
         if m == mes:
             continue
         corte = fecha_con_mismos_restantes(habiles_de(m), restantes)
         if corte:
             puntos[m] = nuevos_hasta(filas_m, corte.isoformat())
+            cortes[m] = corte.isoformat()
     por_dia = {}
     for f in filas:
         if f["t"] == "Nuevo_Localizado":
@@ -1338,13 +1371,24 @@ def nuevos_comparados(por_mes: dict, mes: str, hoy: date, habiles_de=dias_habile
             por_dia[d] = por_dia.get(d, 0) + f["n"]
     # Hasta hoy aunque hoy no lleve nuevos localizados todavía (cuenta 0).
     ultimo = max(max(por_dia, default=0), posicion_habil(hab, min(hoy, fin_mes(mes))))
-    return {**comparar_con_meses(actual, puntos, mes),
+    comp = comparar_con_meses(actual, puntos, mes)
+    for c in (comp["anterior"], comp["mejor"]):
+        if c:
+            c["fecha"] = cortes.get(c["mes"])
+    return {**comp,
             "diario": [por_dia.get(d, 0) for d in range(1, ultimo + 1)],
             "fecha": hab[ultimo - 1].isoformat() if 1 <= ultimo <= len(hab) else None}
 
 
+# Primeros días hábiles del mes: la curva divide lo que va por la parte que los meses
+# anteriores llevaban a esa altura; si es muy pequeña (el recaudo llega al final), cualquier
+# variación se multiplica (05/12/2026: $87 M en 4 días → $3.736 M). Hasta este día hábil
+# cerrado la proyección se marca poco confiable y se muestra el rango recta–curva.
+DIAS_PROYECCION_POCO_CONFIABLE = 5
+
+
 def proyeccion_cierre(serie_mes: list, dias_cerrados: int, total: int, cierres: dict, mes: str,
-                      meta=None, curva=None) -> dict:
+                      meta=None, curva=None, recta=None) -> dict:
     """Cómo cerraría el mes por los días hábiles que quedan, todos con el mismo peso
     (sábado = martes, decidido con jcdelgadillo 02/12/2026). curva = proyección de
     serie_grafica (cómo se llenaron los meses cerrados con los mismos días por
@@ -1352,15 +1396,20 @@ def proyeccion_cierre(serie_mes: list, dias_cerrados: int, total: int, cierres: 
     mes) y la línea recta (lo que va ÷ días cerrados × días del mes) erraba −30 a −70 %.
     Se compara con el cierre real del mes anterior y del mejor mes del año, y con la
     meta del comité (lo que hay que traer por día en los días que quedan).
-    serie_mes: acumulado por día hábil del mes; cierres: {mes: total del mes}."""
+    serie_mes: acumulado por día hábil del mes; cierres: {mes: total del mes}.
+    recta: la línea recta ya calculada (valor de los acuerdos, sin multiplicar los grandes).
+    En los primeros DIAS_PROYECCION_POCO_CONFIABLE días hábiles: poco_confiable y rango."""
     d = min(dias_cerrados, len(serie_mes))
     lleva = serie_mes[d - 1] if d >= 1 else 0
     quedan = max(0, total - d)
     ritmo = lleva / d if d >= 1 else None
-    recta = round(ritmo * total) if ritmo is not None else None
+    if recta is None:
+        recta = round(ritmo * total) if ritmo is not None else None
     proy = curva if (curva is not None and d >= 1) else recta
     if quedan == 0:
         proy = serie_mes[-1] if serie_mes else lleva
+    poco = bool(quedan and d >= 1 and d <= DIAS_PROYECCION_POCO_CONFIABLE
+                and curva is not None and recta is not None and recta != proy)
     ant = mes_anterior(mes)
     v_ant = cierres.get(ant)
     otros = {m: v for m, v in cierres.items() if m < mes and m[:4] == mes[:4] and v}
@@ -1370,6 +1419,7 @@ def proyeccion_cierre(serie_mes: list, dias_cerrados: int, total: int, cierres: 
         "recta": recta, "esperado_dia": (proy - lleva) / quedan if (quedan and proy is not None) else None,
         "anterior": {"mes": ant, "valor": v_ant, "var": variacion(proy, v_ant)},
         "mejor": m_mejor and {"mes": m_mejor, "valor": otros[m_mejor], "var": variacion(proy, otros[m_mejor])},
+        "poco_confiable": poco, "rango": [min(recta, proy), max(recta, proy)] if poco else None,
     }
     if meta:
         salida["meta"] = {"valor": meta, "pct": proy / meta if proy is not None else None,
@@ -1545,15 +1595,25 @@ def sql_filas_acuerdo_comite(desde: date, con_hora=False, con_momento=False) -> 
       AND m.ID_AcuerdoSalesforce NOT IN (SELECT Id FROM `{P}.SalesForce.Acuerdo_Pago__c` WHERE {sf_desde}){pie}"""
 
 
+# Acuerdo grande (cuota 1 ≥ $20 M): unos 8 al mes en 2026, ~10 % del valor (nov 7 por $185 M).
+# En el valor de los acuerdos del Inicio no se multiplican con la curva del mes: los del mes
+# se suman una vez y los que faltan, por el promedio diario de los meses cerrados
+# (jcdelgadillo 05/12/2026: el 03/12 uno de $100 M y uno de $50 M eran el 35 % del mes).
+UMBRAL_ACUERDO_GRANDE = 20_000_000
+
+
 def sql_acuerdos_comite(desde: date) -> str:
     """Acuerdos como los Cierres del comité: Acuerdo_Pago__c por
     Fecha_Acuerdo_de_Pago__c, última versión de cada Id, estados vigente /
     pendiente aprobación / generado / pagado pte pys, sin tarjeta de crédito;
     operador del intradía de hoy, solo los días que ese operador tiene meta
     (_sql_con_meta_dia); los que Salesforce aún no trae, de MySql
-    (sql_filas_acuerdo_comite). valor = cuota 1 → f, g, o, n, valor."""
+    (sql_filas_acuerdo_comite). valor = cuota 1 → f, g, o, n, valor; n_grande y
+    valor_grande = los de cuota 1 ≥ UMBRAL_ACUERDO_GRANDE (proyección del Inicio)."""
     return f"""
-SELECT Fecha f, {sql_grupo('Operado_Por__c')} g, Operado_Por__c o, COUNT(Contacto__c) n, ROUND(SUM(IFNULL(Vr_Cuota_1__c, 0))) valor
+SELECT Fecha f, {sql_grupo('Operado_Por__c')} g, Operado_Por__c o, COUNT(Contacto__c) n, ROUND(SUM(IFNULL(Vr_Cuota_1__c, 0))) valor,
+       COUNTIF(Vr_Cuota_1__c >= {UMBRAL_ACUERDO_GRANDE}) n_grande,
+       ROUND(SUM(IF(Vr_Cuota_1__c >= {UMBRAL_ACUERDO_GRANDE}, Vr_Cuota_1__c, 0))) valor_grande
 FROM ({sql_filas_acuerdo_comite(desde)})
 WHERE {_sql_con_meta_dia('Fecha', 'Operado_Por__c')}
 GROUP BY 1, 2, 3"""
@@ -1835,13 +1895,17 @@ def sql_corte_comite(hoy: date) -> str:
     """Hora (Colombia) de lo último que traen las fuentes del Inicio: el último
     pago registrado en MySql.qnt_RegistroPago y el último acuerdo de hoy modificado
     en MySql.qnt_AcuerdoPago (ambos en hora Colombia; van adelante de reporteMes y
-    Acuerdo_Pago__c, ver sql_filas_recaudo_mes y sql_filas_acuerdo_comite) → recaudo, acuerdos."""
+    Acuerdo_Pago__c, ver sql_filas_recaudo_mes y sql_filas_acuerdo_comite) → recaudo, acuerdos.
+    Acuerdos con fecha hasta hoy: hay acuerdos con la fecha mal digitada (2027, 2033, 2045,
+    actualizados el 06/03/2025) y, mientras hoy no tenía acuerdos, el corte decía «6 mar»
+    (jcdelgadillo 05/12/2026). Sin acuerdos hoy queda la hora del último de ayer."""
     return f"""
 SELECT (SELECT SUBSTR(CAST(MAX(reg_fechaRegistro) AS STRING), 1, 16) FROM `{P}.MySql.qnt_RegistroPago`
         WHERE SUBSTR(CAST(reg_fechaRecaudo AS STRING), 1, 10) <= '{hoy.isoformat()}') recaudo,
        (SELECT SUBSTR(CAST(MAX(acu_FechaActualiza) AS STRING), 1, 16)
         FROM `{P}.MySql.qnt_AcuerdoPago`
-        WHERE SUBSTR(CAST(acu_FechaAcuerdoDePago AS STRING), 1, 10) >= '{hoy.isoformat()}') acuerdos"""
+        WHERE SUBSTR(CAST(acu_FechaAcuerdoDePago AS STRING), 1, 10)
+              BETWEEN '{(hoy - timedelta(days=7)).isoformat()}' AND '{hoy.isoformat()}') acuerdos"""
 
 
 def _por_mes(filas) -> dict:
@@ -1873,6 +1937,10 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
                 futuros["recaudo_comite"] = ex.submit(recaudo_mes_comite, client, mes_c)
             datos = {k: f.result() for k, f in futuros.items()}
         acuerdos = _por_mes(f for f in datos["acuerdos"] if f["f"] and f["f"][:4] == str(hoy.year) and f["f"] <= hoy.isoformat())
+        # Acuerdos grandes de cada mes, de las filas vivas (las fotos de los meses cerrados no
+        # los separan): n = cuántos, valor = su cuota 1.
+        grandes = {m: [{**f, "n": f.get("n_grande") or 0, "valor": f.get("valor_grande") or 0}
+                       for f in filas if f.get("n_grande")] for m, filas in acuerdos.items()}
         # Acuerdos de los meses cerrados desde las fotos del comité, con el operador de ese día
         # (con el de hoy se iban a OTROS; jcdelgadillo 02/12/2026, acuerdos_cerrados_foto).
         for m, filas_foto in acuerdos_cerrados_foto(client, hoy, mes_c).items():
@@ -1890,7 +1958,7 @@ def inicio_comite(client, hoy: date, refrescar=False) -> dict:
         if mes_c != mes:
             recaudo[mes_c] = datos["recaudo_comite"]
         corte = (datos["corte"] or [{}])[0]
-        return {"acuerdos": acuerdos, "recaudo": recaudo, "contactos": datos["contactos"], "mes_comite": mes_c,
+        return {"acuerdos": acuerdos, "acuerdos_grandes": grandes, "recaudo": recaudo, "contactos": datos["contactos"], "mes_comite": mes_c,
                 "corte": {"recaudo": corte.get("recaudo"), "acuerdos": corte.get("acuerdos"),
                           "consulta": datetime.now(pytz.timezone(TZ)).strftime("%Y-%m-%d %H:%M")}}
     return _guardado(("inicio_comite", hoy), TTL_INICIO, calcular, refrescar, VENCIDO_INICIO)
@@ -2903,3 +2971,63 @@ def seguimiento_tareas(tareas: list, medidas: dict, ahora: datetime) -> dict:
     return {"tareas": filas, "totales": {**tot, "contactabilidad": referencia,
                                          "efectividad": _pct(tot["efectivos"], tot["gestionados"]),
                                          "cobertura": _pct(tot["gestionados"], tot["registros"])}}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Cuadro de metas de contacto por operación (cuadro de Mauricio, jcdelgadillo 18/12/2026)
+# ─────────────────────────────────────────────────────────────────────────────
+# Era la Hoja2 del Excel «CUADRO VENTAS NUEVO MAURICIO»: la meta del mes de cada
+# operación es su mejor mes de contacto del año (Contactos_Dias_Habiles sin
+# prohibidos, la misma serie del «Comparativo»), el 75 % se reparte entre los días
+# hábiles del 3 al 19 y el 25 % entre los del 20 al cierre. «Llevan» = contactos
+# únicos de hoy (nuevo localizado + primer contacto del mes, sin recontactos), los
+# mismos de la tabla «Contacto día a día». No lee nada nuevo de BigQuery.
+CUADRO_GRUPOS = ("JURIDICO", "EXTERNOS", "RECAUDO", "MANTENIMIENTO", "RBK", "DIGITAL")
+CUADRO_DESDE_DIA = 3
+CUADRO_CORTE_DIA = 19
+CUADRO_PCT_TRAMO1 = 0.75
+
+
+def cuadro_metas_contacto(historico, agg, mes: str, hoy: date, habiles_de=dias_habiles,
+                          desde_dia=CUADRO_DESDE_DIA, corte_dia=CUADRO_CORTE_DIA, pct1=CUADRO_PCT_TRAMO1) -> dict:
+    """historico: filas (m, d, g, v) de Contactos_Dias_Habiles del año; agg: filas
+    (f, g, t, n) del mes (agregado_mes). Solo para el mes en curso; si no, None."""
+    if mes != mes_de(hoy):
+        return None
+    habiles = habiles_de(mes)
+    t1 = [d for d in habiles if desde_dia <= d.day <= corte_dia]
+    t2 = [d for d in habiles if d.day > corte_dia]
+    tramo = 2 if hoy.day > corte_dia else 1
+    # Mejor mes de cada grupo entre los meses cerrados del año (si no hay, también el actual).
+    por = {}
+    for f in historico:
+        if f.get("g") in CUADRO_GRUPOS and f.get("m"):
+            k = (f["g"], f["m"])
+            por[k] = por.get(k, 0) + (f.get("v") or 0)
+    cerrados = {m for _, m in por if m < mes}
+    hoy_iso = hoy.isoformat()
+    llevan = {}
+    for f in agg:
+        if f.get("f") == hoy_iso and f.get("t") in ("Nuevo_Localizado", "Contacto_Mes"):
+            llevan[f.get("g")] = llevan.get(f.get("g"), 0) + (f.get("n") or 0)
+    filas = []
+    for g in CUADRO_GRUPOS:
+        meses = {m: v for (gg, m), v in por.items() if gg == g and (m in cerrados or not cerrados)}
+        mejor = max(meses, key=lambda m: (meses[m], m)) if meses else None
+        contactos = meses.get(mejor, 0) if mejor else 0
+        meta1 = contactos * pct1
+        meta2 = contactos - meta1
+        d1 = meta1 / len(t1) if t1 else 0
+        d2 = meta2 / len(t2) if t2 else 0
+        meta_hoy = d2 if tramo == 2 else d1
+        n = llevan.get(g, 0)
+        filas.append({"grupo": g, "mejor_mes": mejor, "contactos": contactos, "meta_tramo1": meta1,
+                      "meta_tramo2": meta2, "diaria_tramo1": d1, "diaria_tramo2": d2,
+                      "meta_hoy": meta_hoy, "llevan": n, "faltan": meta_hoy - n,
+                      "pct": (n / meta_hoy) if meta_hoy else None})
+    tot = {k: sum(f[k] for f in filas) for k in ("contactos", "meta_tramo1", "meta_tramo2", "diaria_tramo1",
+                                                  "diaria_tramo2", "meta_hoy", "llevan", "faltan")}
+    tot["pct"] = (tot["llevan"] / tot["meta_hoy"]) if tot["meta_hoy"] else None
+    return {"filas": filas, "total": tot, "tramo": tramo, "hoy": hoy_iso, "pct_tramo1": pct1,
+            "tramo1": {"desde": desde_dia, "hasta": corte_dia, "dias": len(t1)},
+            "tramo2": {"desde": corte_dia + 1, "hasta": fin_mes(mes).day, "dias": len(t2)}}

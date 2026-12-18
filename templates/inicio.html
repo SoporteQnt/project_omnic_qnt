@@ -85,6 +85,9 @@
 .ini-meta { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.45; }
 .ini-meta b { color: var(--text); font-variant-numeric: tabular-nums; }
 .ini-meta .bien { color: var(--success-fg); font-weight: var(--fw-bold); } .ini-meta .mal { color: var(--danger-fg); font-weight: var(--fw-bold); }
+.ini-cierre .aviso { font-size: var(--fs-xs); color: var(--warning-fg); background: var(--warning-bg); border: 1px solid var(--warning-border);
+  border-radius: var(--r-sm); padding: 2px 6px; margin-top: 2px; line-height: 1.4; }
+.ini-cierre .gr { font-size: var(--fs-xs); color: var(--text-2); line-height: 1.4; }
 .ini-real { font-size: var(--fs-xs); color: var(--text-2); border-top: 1px dashed var(--border); padding-top: var(--sp-2); }
 .ini-op { display: inline-block; min-width: 170px; vertical-align: middle; }
 .ini-op .fo-btn { padding: 2px 8px; font-size: .8rem; }
@@ -125,7 +128,8 @@
   background: var(--surface-2); color: var(--text-2); }
 
 /* Desglose de un cuadro del mes: ventana con filtros, por hora, por día y share por operación. */
-.dg-fondo { position: fixed; inset: 0; z-index: 1060; background: rgba(20, 24, 29, .5); display: flex; align-items: flex-start;
+/* Encima del menú lateral (#sidebar, z-index 1100), que si no tapa el lado izquierdo de la ventana. */
+.dg-fondo { position: fixed; inset: 0; z-index: 1110; background: rgba(20, 24, 29, .5); display: flex; align-items: flex-start;
   justify-content: center; padding: 32px 16px; overflow-y: auto; }
 .dg-fondo[hidden] { display: none; }
 .dg { --k: var(--primary-500); width: min(1180px, 100%); background: var(--surface); border-radius: var(--r-lg, 12px);
@@ -154,6 +158,44 @@
 .dg-presets button + button { border-left: 1px solid var(--border); }
 .dg-presets button.on { background: var(--k); color: #FFFFFF; font-weight: var(--fw-semibold); }
 .dg-filtros .estado { margin-left: auto; font-size: var(--fs-xs); color: var(--text-3); align-self: center; }
+/* Calendario del desglose: el día con los mismos días hábiles por cerrar que hoy va con anillo del color
+   del cuadro en cada mes; abajo, fichas «del 1 al día equivalente» de cada mes para compararlos rápido. */
+.dg-filtros { position: relative; }
+.dg-fecha-btn { height: 32px; min-width: 150px; padding: 2px 8px; font-size: var(--fs-sm); display: flex; align-items: center;
+  justify-content: space-between; gap: 8px; text-align: left; }
+.dg-fecha-btn i { color: var(--text-3); }
+.dg-fecha-btn.abierto { border-color: var(--k); box-shadow: 0 0 0 2px color-mix(in srgb, var(--k) 25%, transparent); }
+.dg-cal { position: absolute; z-index: 20; top: 100%; margin-top: 4px; width: 320px; max-width: calc(100vw - 32px); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-lg, 0 20px 40px rgba(0, 0, 0, .2));
+  padding: var(--sp-3); display: grid; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text); }
+.dg-cal[hidden] { display: none; }
+.dg-cal .cal-cab { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.dg-cal .cal-cab b { font-weight: var(--fw-semibold); }
+.dg-cal .cal-nav { border: 0; background: transparent; width: 30px; height: 30px; border-radius: var(--r-md); color: var(--text-2); }
+.dg-cal .cal-nav:hover:not(:disabled) { background: var(--surface-2); }
+.dg-cal .cal-nav:disabled { opacity: .3; }
+.dg-cal .cal-grilla { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.dg-cal .cal-sem { font-size: var(--fs-xs); color: var(--text-3); font-weight: var(--fw-semibold); padding: 2px 0; }
+.dg-cal .cal-dia { border: 0; background: transparent; height: 34px; border-radius: 50%; font-variant-numeric: tabular-nums; color: var(--text);
+  position: relative; padding: 0; }
+.dg-cal .cal-dia:hover:not(:disabled) { background: var(--surface-2); }
+.dg-cal .cal-dia:disabled { color: var(--text-3); opacity: .45; }
+.dg-cal .cal-dia.no-habil { color: var(--text-3); }
+.dg-cal .cal-dia.rango { background: color-mix(in srgb, var(--k) 12%, transparent); border-radius: 0; }
+.dg-cal .cal-dia.mismo { box-shadow: inset 0 0 0 2px var(--k); font-weight: var(--fw-bold); }
+.dg-cal .cal-dia.mismo.rango { border-radius: 50%; }
+.dg-cal .cal-dia.elegido { background: var(--k); color: #FFFFFF; font-weight: var(--fw-bold); border-radius: 50%; }
+.dg-cal .cal-dia.hoy::after { content: ''; position: absolute; left: 50%; bottom: 4px; width: 4px; height: 4px; margin-left: -2px;
+  border-radius: 50%; background: currentColor; }
+.dg-cal .cal-nota { font-size: var(--fs-xs); color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.dg-cal .cal-nota i { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--k); }
+.dg-cal .cal-comp { border-top: 1px solid var(--border); padding-top: var(--sp-2); display: grid; gap: 6px; }
+.dg-cal .cal-comp > span { font-size: var(--fs-xs); color: var(--text-3); font-weight: var(--fw-semibold); }
+.dg-cal .cal-fichas { display: flex; flex-wrap: wrap; gap: 4px; }
+.dg-cal .cal-fichas button { border: 1px solid var(--border); background: var(--surface); border-radius: 99px; padding: 2px 10px;
+  font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+.dg-cal .cal-fichas button:hover { border-color: var(--k); color: var(--text); }
+.dg-cal .cal-fichas button.on { background: var(--k); border-color: var(--k); color: #FFFFFF; font-weight: var(--fw-semibold); }
 .dg-graficas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
 @media (max-width: 900px) { .dg-graficas { grid-template-columns: 1fr; } }
 .dg-panel { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); display: grid; gap: var(--sp-2); min-width: 0; align-content: start; }
@@ -207,6 +249,10 @@ button.dg-fila:hover { background: var(--surface-2); }
   .dg-filtros { display: grid; grid-template-columns: 1fr 1fr; align-items: end; }
   .dg-filtros .dg-presets, .dg-filtros > .dg-campo, .dg-filtros .estado { grid-column: 1 / -1; }
   .dg-filtros input[type=date] { width: 100%; min-width: 0; }
+  .dg-filtros > .dg-fecha { grid-column: auto; min-width: 0; }
+  .dg-fecha-btn { width: 100%; min-width: 0; font-size: 16px; }
+  .dg-cal { left: 0 !important; right: 0; width: auto; max-width: none; }
+  .dg-cal .cal-dia { height: 40px; }
   .dg-filtros > label { min-width: 0; }
   .dg-filtros .fo { min-width: 0; width: 100%; }
   .dg-filtros .estado { margin-left: 0; }
@@ -263,8 +309,13 @@ button.dg-fila:hover { background: var(--surface-2); }
           <button type="button" data-p="hoy">Hoy</button><button type="button" data-p="ayer">Ayer</button>
           <button type="button" data-p="7">7 días</button><button type="button" data-p="mes">Este mes</button>
           <button type="button" data-p="ant">Mes anterior</button></div>
-        <label>Desde<input type="date" class="form-control" id="dg-desde" autocomplete="off"></label>
-        <label>Hasta<input type="date" class="form-control" id="dg-hasta" autocomplete="off"></label>
+        {# Calendario propio (el del navegador no deja resaltar días): en cada mes marca el día al que
+           le faltaban los mismos días hábiles para el cierre que hoy. #}
+        <div class="dg-campo dg-fecha"><span>Desde</span><input type="hidden" id="dg-desde">
+          <button type="button" class="form-control dg-fecha-btn" data-para="dg-desde" aria-haspopup="dialog"><span>–</span><i class="far fa-calendar"></i></button></div>
+        <div class="dg-campo dg-fecha"><span>Hasta</span><input type="hidden" id="dg-hasta">
+          <button type="button" class="form-control dg-fecha-btn" data-para="dg-hasta" aria-haspopup="dialog"><span>–</span><i class="far fa-calendar"></i></button></div>
+        <div class="dg-cal" id="dg-cal" role="dialog" aria-label="Elegir fecha" hidden></div>
         <div class="dg-campo"><span>Operación</span><div id="dg-operacion"></div></div>
         <span class="estado" id="dg-estado"></span>
       </div>
@@ -472,10 +523,11 @@ button.dg-fila:hover { background: var(--surface-2); }
     };
     // Cada cuadro abre su desglose (por hora, por día y por operación); el enlace a su
     // pantalla de detalle queda al pie de la ventana.
-    // Barras del cierre proyectado contra el cierre real del anterior y del mejor mes.
-    const barrasCierre = (c, mes, fmt) => {
-      const filas = [[mesCorto(mes), c.proyeccion, 'actual proy'], [mesCorto(c.anterior && c.anterior.mes), c.anterior && c.anterior.valor, ''],
-                     [c.mejor ? mesCorto(c.mejor.mes) : '', c.mejor && c.mejor.valor, '']].filter(f => f[1] != null);
+    // Cómo vamos: lo que va del mes contra el anterior y el mejor del año al mismo punto del
+    // mes (jcdelgadillo 07/12/2026: el cierre proyectado queda solo en el cuadro gris).
+    const barras = (k, mes, fmt) => {
+      const filas = [[mesCorto(mes), k.actual, 'actual'], [mesCorto(k.anterior && k.anterior.mes), k.anterior && k.anterior.valor, ''],
+                     [k.mejor ? mesCorto(k.mejor.mes) : '', k.mejor && k.mejor.valor, '']].filter(f => f[1] != null);
       const max = Math.max(...filas.map(f => f[1]), 1);
       return `<div class="ini-barras">${filas.map(([m, v, cls]) => `<div class="ini-barra ${cls}"><span>${m}</span>
         <span class="riel"><i style="width:${Math.max(2, v / max * 100).toFixed(1)}%"></i></span><b>${fmt(v)}</b></div>`).join('')}</div>`;
@@ -487,7 +539,14 @@ button.dg-fila:hover { background: var(--surface-2); }
       // el cierre; no se repite en el cuadro gris, solo la meta.
       const cerro = c.quedan === 0;
       let html = cerro ? '' : `<div class="ini-cierre"><span class="t">Cierre proyectado</span><span class="v">${fmt(c.proyeccion)}</span>
-        <span class="s">lleva ${fmt(c.lleva)} en ${nf(c.dias_cerrados)} de ${nf(c.total)} días hábiles; en los ${nf(c.quedan)} que quedan se esperan ${fmt(c.esperado_dia)} por día, como se llenaron los meses anteriores</span></div>`;
+        <span class="s">lleva ${fmt(c.lleva)} en ${nf(c.dias_cerrados)} de ${nf(c.total)} días hábiles; en los ${nf(c.quedan)} que quedan se esperan ${fmt(c.esperado_dia)} por día, como se llenaron los meses anteriores</span>`
+        // Primeros días hábiles: la curva multiplica mucho lo que va (jcdelgadillo 05/12/2026).
+        + (c.poco_confiable && c.rango ? `<span class="aviso">Poco confiable: van solo ${nf(c.dias_cerrados)} ${c.dias_cerrados === 1 ? 'día hábil' : 'días hábiles'}.
+            Puede cerrar entre <b>${fmt(c.rango[0])}</b> y <b>${fmt(c.rango[1])}</b>: lo primero, si sigue al ritmo de lo que va; lo segundo, si se llena como los meses anteriores.</span>` : '')
+        // Acuerdos grandes: se suman una vez, no se multiplican con la curva.
+        + (c.grandes && (c.grandes.valor || c.grandes.esperados) ? `<span class="gr">Los acuerdos grandes (cuota 1 desde ${fmt(c.grandes.umbral)}) no se multiplican:
+            los ${nf(c.grandes.n)} del mes (${fmt(c.grandes.valor)}) se suman una vez, más ${fmt(c.grandes.esperados)} que se esperan en los días que quedan, como en los meses anteriores.</span>` : '')
+        + `</div>`;
       if (c.meta) {
         const m = c.meta, cls = m.pct >= 1 ? 'bien' : 'mal';
         html += `<div class="ini-meta">Meta del mes <b>${fmt(m.valor)}</b> · ${cerro ? 'cerró en el' : 'el cierre proyectado es el'} <span class="${cls}">${nf(m.pct * 100, 0)} %</span> de la meta`
@@ -502,10 +561,12 @@ button.dg-fila:hover { background: var(--surface-2); }
       }
       return html;
     };
+    // «nov al 14»: el día de ese mes al que le faltaban los mismos días hábiles para el cierre que hoy.
+    const alPunto = c => c.fecha ? `${mesCorto(c.mes)} al ${+c.fecha.slice(8, 10)}` : mesCorto(c.mes) + ' al mismo punto';
     const cuadro = (kpi, k, titulo, url, fmt, mes, familia, nota, largo) => {
       if (!k) return '';
       INFO[kpi] = { titulo, url, fmt, familia, nota };
-      const c = k.cierre || {}, ant = c.anterior || {}, mej = c.mejor, cerro = c.quedan === 0;
+      const c = k.cierre || {}, ant = k.anterior || {}, mej = k.mejor, cerro = c.quedan === 0;
       const corte = !k.fecha ? '' : cerro ? `cerró el ${fechaCorta(k.fecha)} · ${nf(c.total)} días hábiles` : 'lo que va hasta el ' + fechaCorta(k.fecha);
       return `<div class="ini-kpi k-${familia}${largo ? ' largo' : ''}" role="button" tabindex="0" data-kpi="${kpi}"
           title="${esc((nota ? nota + ' ' : '') + 'Clic para ver el desglose.')}">
@@ -513,9 +574,9 @@ button.dg-fila:hover { background: var(--surface-2); }
           <div class="cab"><span class="lbl">${titulo}</span><span class="corte">${corte}</span></div>
           <div class="val">${fmt(k.actual)}</div>
           ${bloqueCierre(k.cierre, fmt)}
-          <div class="ini-comp">${ficha(ant, (cerro ? 'vs cierre de ' : 'cierre proyectado vs cierre de ') + mesCorto(ant.mes))}${ficha(mej, mej ? 'vs mejor cierre del año · ' + mesCorto(mej.mes) : 'sin mejor mes')}</div>
+          <div class="ini-comp">${ficha(ant, cerro ? 'vs cierre de ' + mesCorto(ant.mes) : 'vs ' + alPunto(ant))}${ficha(mej, mej ? (cerro ? 'vs mejor cierre del año · ' + mesCorto(mej.mes) : 'vs mejor mes del año · ' + alPunto(mej)) : 'sin mejor mes')}</div>
         </div>
-        <div class="bloque der">${barrasCierre(c, mes, fmt)}${spark(k.diario, k.fecha, fmt)}<span class="abrir">Ver desglose →</span></div></div>`;
+        <div class="bloque der">${barras(k, mes, fmt)}${spark(k.diario, k.fecha, fmt)}<span class="abrir">Ver desglose →</span></div></div>`;
     };
     const familia = (clase, titulo) => `<div class="ini-familia k-${clase}">${titulo}</div>`;
     // Hora de lo último que trae cada fuente: "26 oct 2:30 p. m." (hoy solo la hora).
@@ -591,7 +652,100 @@ button.dg-fila:hover { background: var(--surface-2); }
       const r = [$d('dg-desde').value, $d('dg-hasta').value].join();
       $d('dg-presets').querySelectorAll('button').forEach(b => b.classList.toggle('on', PRESETS[b.dataset.p]().join() === r));
     };
-    const ponerFechas = ([d0, d1]) => { $d('dg-desde').value = d0; $d('dg-hasta').value = d1; marcarPreset(); };
+    const ponerFechas = ([d0, d1]) => { $d('dg-desde').value = d0; $d('dg-hasta').value = d1; marcarPreset(); pintarBotonesFecha(); };
+
+    // ── Calendario de Desde/Hasta. En cada mes resalta el día al que le faltaban los mismos días
+    // hábiles para el cierre (lunes a sábado sin festivos, como el comité) que hoy, o que el día de
+    // «Ver como el día» si está puesto; las fichas de abajo ponen «del 1 a ese día» de cada mes.
+    const HABILES = {{ habiles_anio | tojson }};
+    const SEMANA = ['lu', 'ma', 'mi', 'ju', 'vi', 'sá', 'do'];
+    const cal = { para: null, mes: null };
+    const fechaBoton = f => f ? new Date(f + 'T12:00').toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '–';
+    function pintarBotonesFecha() {
+      document.querySelectorAll('.dg-fecha-btn').forEach(b => { b.querySelector('span').textContent = fechaBoton($d(b.dataset.para).value); });
+    }
+    function mismoPunto() {
+      const corte = document.getElementById('mes-corte')?.value;
+      const ref = corte && HABILES[corte.slice(0, 7)] ? corte : hoy;
+      const hab = HABILES[ref.slice(0, 7)] || [];
+      const restantes = hab.length - hab.filter(d => d <= ref).length;
+      const eq = {};
+      if (hab.some(d => d <= ref)) {
+        Object.entries(HABILES).forEach(([m, h]) => {
+          const k = h.length - restantes;
+          if (k >= 1) eq[m] = h[Math.min(k, h.length) - 1];
+        });
+      }
+      return { ref, restantes, eq, propio: ref === hoy ? 'hoy' : 'el ' + fechaCorta(ref) };
+    }
+    const sumarMes = (m, n) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1 + n, 1); return iso(d).slice(0, 7); };
+    function pintarCal() {
+      const caja = $d('dg-cal'), m = cal.mes, valor = $d(cal.para).value;
+      const min = $d(cal.para).min || '0000', max = $d(cal.para).max || '9999';
+      const d0 = $d('dg-desde').value, d1 = $d('dg-hasta').value;
+      const mp = mismoPunto(), eq = mp.eq[m], hab = new Set(HABILES[m] || []);
+      const y = +m.slice(0, 4), mm = +m.slice(5, 7), dias = new Date(y, mm, 0).getDate();
+      const hueco = (new Date(y, mm - 1, 1).getDay() + 6) % 7;
+      const nota = mp.restantes === 1 ? 'Falta 1 día hábil' : `Faltan ${nf(mp.restantes)} días hábiles`;
+      let celdas = SEMANA.map(s => `<span class="cal-sem">${s}</span>`).join('') + '<span></span>'.repeat(hueco);
+      for (let i = 1; i <= dias; i++) {
+        const f = `${m}-${pad(i)}`, cls = ['cal-dia'];
+        if (f === valor) cls.push('elegido');
+        else if (d0 && d1 && f >= d0 && f <= d1) cls.push('rango');
+        if (f === eq) cls.push('mismo');
+        if (f === hoy) cls.push('hoy');
+        if (!hab.has(f)) cls.push('no-habil');
+        const titulo = f === eq ? `${nota} para el cierre, como ${mp.propio}` : '';
+        celdas += `<button type="button" class="${cls.join(' ')}" data-f="${f}"${f < min || f > max ? ' disabled' : ''}${titulo ? ` title="${esc(titulo)}"` : ''}>${i}</button>`;
+      }
+      // Fichas: del 1 al día equivalente de cada mes, del más reciente al más viejo.
+      const fichas = Object.keys(mp.eq).sort().reverse().map(mes => {
+        const a = mes + '-01' < min ? min : mes + '-01', b = mp.eq[mes];
+        return `<button type="button" data-d0="${a}" data-d1="${b}" class="${a === d0 && b === d1 ? 'on' : ''}"
+          title="Del ${esc(fechaCorta(a))} al ${esc(fechaCorta(b))}">${esc(mesCorto(mes))} al ${+b.slice(8, 10)}</button>`;
+      }).join('');
+      caja.innerHTML = `<div class="cal-cab"><button type="button" class="cal-nav" data-n="-1" aria-label="Mes anterior"${m <= min.slice(0, 7) ? ' disabled' : ''}>‹</button>
+          <b>${esc(mesLargo(m))} ${y}</b>
+          <button type="button" class="cal-nav" data-n="1" aria-label="Mes siguiente"${m >= max.slice(0, 7) ? ' disabled' : ''}>›</button></div>
+        <div class="cal-grilla">${celdas}</div>
+        ${Object.keys(mp.eq).length ? `<div class="cal-nota"><i></i><span>${nota} para el cierre, como ${esc(mp.propio)}${eq ? '' : ' (este mes no tiene un día así)'}</span></div>
+        <div class="cal-comp"><span>Comparar el mes en el mismo punto (del 1 a ese día)</span><div class="cal-fichas">${fichas}</div></div>` : ''}`;
+    }
+    function abrirCal(boton) {
+      const caja = $d('dg-cal');
+      if (!caja.hidden && cal.para === boton.dataset.para) { cerrarCal(); return; }
+      document.querySelectorAll('.dg-fecha-btn').forEach(b => b.classList.toggle('abierto', b === boton));
+      cal.para = boton.dataset.para;
+      cal.mes = ($d(cal.para).value || hoy).slice(0, 7);
+      pintarCal();
+      caja.hidden = false;
+      const ancho = caja.parentElement.clientWidth;
+      caja.style.left = Math.max(0, Math.min(boton.offsetLeft, ancho - caja.offsetWidth)) + 'px';
+      caja.style.top = (boton.offsetTop + boton.offsetHeight + 4) + 'px';
+    }
+    function cerrarCal() {
+      $d('dg-cal').hidden = true;
+      document.querySelectorAll('.dg-fecha-btn').forEach(b => b.classList.remove('abierto'));
+    }
+    const fijarFechas = (d0, d1) => {
+      ponerFechas([d0, d1]);
+      $d('dg-hasta').dispatchEvent(new Event('change'));
+    };
+    document.querySelectorAll('.dg-fecha-btn').forEach(b => b.addEventListener('click', () => abrirCal(b)));
+    $d('dg-cal').addEventListener('click', e => {
+      const nav = e.target.closest('.cal-nav'), dia = e.target.closest('.cal-dia'), ficha = e.target.closest('.cal-fichas button');
+      if (nav) { cal.mes = sumarMes(cal.mes, +nav.dataset.n); pintarCal(); return; }
+      if (ficha) { fijarFechas(ficha.dataset.d0, ficha.dataset.d1); cerrarCal(); return; }
+      if (!dia || dia.disabled) return;
+      const f = dia.dataset.f;
+      let d0 = $d('dg-desde').value, d1 = $d('dg-hasta').value;
+      if (cal.para === 'dg-desde') { d0 = f; if (!d1 || d1 < f) d1 = f; } else { d1 = f; if (!d0 || d0 > f) d0 = f; }
+      fijarFechas(d0, d1);
+      cerrarCal();
+    });
+    document.addEventListener('mousedown', e => {
+      if (!$d('dg-cal').hidden && !e.target.closest('#dg-cal, .dg-fecha-btn')) cerrarCal();
+    });
     const color = v => getComputedStyle($d('dg')).getPropertyValue(v).trim();
     const fmtCorto = (fmt, v) => fmt === moneyM ? (Math.abs(v) >= 1e6 ? '$' + nf(v / 1e6, 0) + ' M' : '$' + nf(v)) : nf(v);
 
@@ -734,6 +888,7 @@ button.dg-fila:hover { background: var(--surface-2); }
       consultar();
     }
     function cerrar() {
+      cerrarCal();
       fondo.hidden = true;
       document.body.style.overflow = '';
       dg.pedido++;
@@ -749,7 +904,11 @@ button.dg-fila:hover { background: var(--surface-2); }
     });
     $d('dg-cerrar').addEventListener('click', cerrar);
     fondo.addEventListener('click', e => { if (e.target === fondo) cerrar(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !fondo.hidden && !document.querySelector('.fo-panel:not([hidden])')) cerrar(); });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || fondo.hidden) return;
+      if (!$d('dg-cal').hidden) { cerrarCal(); return; }
+      if (!document.querySelector('.fo-panel:not([hidden])')) cerrar();
+    });
     $d('dg-presets').addEventListener('click', e => {
       const b = e.target.closest('button[data-p]');
       if (b) { ponerFechas(PRESETS[b.dataset.p]()); consultar(); }
