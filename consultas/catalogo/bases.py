@@ -54,6 +54,16 @@ CATALOGO = {
         "orden": [("Fecha_ultimo_contacto", False)],
         "decidido": "30/11/2026",
     },
+    "otras_prioridades_gestion": {
+        "archivo": "otras_prioridades_gestion.sql", "titulo": "OP_gestiones",
+        "palabras": ("otras prioridades ultimas semanas", "otras prioridades últimas semanas",
+                     "otras prioridades en las gestiones", "otras_prioridades_gestion"),
+        "definicion": "alguna gestión con explicación «Otras prioridades» entre @desde y @hasta (por defecto últimos 14 días, "
+                      "cruza de mes), sin acuerdo ni pago desde el 1.º del mes en curso",
+        "orden": [("Fecha_ultima_OP", False), ("Gestiones_OP", False)],
+        "desde": 14,
+        "decidido": "10/12/2026",
+    },
     "vigentes": {
         "archivo": "vigentes.sql", "titulo": "Vigentes",
         "palabras": ("vigentes", "clientes vigentes", "acuerdos vigentes"),
@@ -70,6 +80,28 @@ CATALOGO = {
                       "salen los que después del mes firmaron acuerdo o pagaron; operación de hoy",
         "orden": [("Fecha_mejor_gestion_mes", False)],
         "decidido": "30/11/2026",
+    },
+    "renuentes_sin_cierre_localizados": {
+        "archivo": "renuentes_sin_cierre_localizados.sql", "titulo": "Renuentes_sin_cierre_localizados",
+        "palabras": ("renuentes sin cierre localizados", "altamente renuentes localizados", "renuentes duros localizados",
+                     "hablados sin cierre localizados", "renuentes_sin_cierre_localizados"),
+        "definicion": "LOCALIZADO hoy que habló con nosotros (CLIENTE CONTACTADO sin web/FB/IG, sin cuelga ni encuesta; MySql + "
+                      "respaldo Salesforce, toda la historia) y nunca firmó acuerdo no anulado ni pagó; primero los que alguna "
+                      "vez quedaron RENUENTE o NO INTERESADO, luego más días con conversación, luego mayor saldo",
+        "orden": [("Renuente_o_no_interesado", False), ("Dias_con_conversacion", False), ("Saldo_capital", False)],
+        "desde": 3650,
+        "decidido": "16/12/2026",
+    },
+    "renuentes_sin_cierre_perdidos": {
+        "archivo": "renuentes_sin_cierre_perdidos.sql", "titulo": "Renuentes_sin_cierre_perdidos",
+        "palabras": ("renuentes sin cierre perdidos", "altamente renuentes perdidos", "renuentes duros perdidos",
+                     "hablados sin cierre perdidos", "renuentes_sin_cierre_perdidos"),
+        "definicion": "PERDIDO hoy que habló con nosotros (CLIENTE CONTACTADO sin web/FB/IG, sin cuelga ni encuesta; MySql + "
+                      "respaldo Salesforce, toda la historia) y nunca firmó acuerdo no anulado ni pagó; primero los que alguna "
+                      "vez quedaron RENUENTE o NO INTERESADO, luego más días con conversación, luego mayor saldo",
+        "orden": [("Renuente_o_no_interesado", False), ("Dias_con_conversacion", False), ("Saldo_capital", False)],
+        "desde": 3650,
+        "decidido": "16/12/2026",
     },
     "localizados": {
         "archivo": "localizados.sql", "titulo": "Localizados",
@@ -88,6 +120,16 @@ CATALOGO = {
                       "con --limite N quedan los N de castigo más reciente",
         "orden": [("Meses_castigo", True)],
         "decidido": "02/12/2026",
+    },
+    "loc_perd_mayor_saldo": {
+        "archivo": "loc_perd_mayor_saldo.sql", "titulo": "Loc_perd_mayor_saldo",
+        "palabras": ("localizados o perdidos de mayor saldo", "mayor saldo capital", "saldo capital mas alto",
+                     "saldo capital más alto", "loc_perd_mayor_saldo"),
+        "definicion": "estado de contacto de hoy en el intradía = LOCALIZADO o PERDIDO, sin acuerdo ni pago este mes "
+                      "(@desde = 1.º del mes; acuerdos viejos se quedan), ordenados por Saldo_Capital_cliente de mayor a menor; "
+                      "con --limite N quedan los N de mayor saldo",
+        "orden": [("Saldo_capital", False)],
+        "decidido": "14/12/2026",
     },
     "tiempo_hablado": {
         "archivo": "tiempo_hablado.sql", "titulo": "Tiempo_hablado",
@@ -118,6 +160,38 @@ CATALOGO = {
                       "(@desde = hoy − 90 días)",
         "orden": [("Fecha_ultimo_contacto", False)],
         "decidido": "09/12/2026",
+    },
+    "contacto_asegurado": {
+        "archivo": "contacto_asegurado.sql", "titulo": "Contacto_asegurado",
+        "palabras": ("contacto asegurado", "asegurar contacto", "asegurar el contacto", "los que mas contestan",
+                     "los que más contestan", "contacto_asegurado"),
+        "definicion": "contacto efectivo (gestiones, sin web) entre @desde y @hasta (por defecto últimos 10 días); más días "
+                      "contactado primero; salen último contacto renuente/no interesado, tercero, NO PERTENECE después del "
+                      "contacto y acuerdo o pago desde el 1.º del mes",
+        "orden": [("Dias_contactado", False), ("Fecha_ultimo_contacto", False), ("Contactos_efectivos", False)],
+        "desde": 10,
+        "decidido": "10/12/2026",
+    },
+    "contacto_historico_sin_contacto_mes": {
+        "archivo": "contacto_historico_sin_contacto_mes.sql", "titulo": "Contacto_historico_sin_contacto_mes",
+        "palabras": ("contacto asegurado sin contacto", "contacto historico", "contacto histórico",
+                     "asegurar contacto por historia", "contacto_historico_sin_contacto_mes"),
+        "definicion": "contacto efectivo entre @desde y @hasta (por defecto los 6 meses cerrados) y SIN contacto este mes; más "
+                      "meses contactado primero; salen último contacto renuente/no interesado, tercero, NO PERTENECE después del "
+                      "contacto, acuerdo o pago este mes y acuerdo abierto hoy; solo celular",
+        "orden": [("Meses_contactado", False), ("Dias_contactado", False), ("Fecha_ultimo_contacto", False)],
+        "desde": "6meses", "hasta": "fin_mes_anterior", "solo_celular": True,
+        "decidido": "11/12/2026",
+    },
+    "voluntad_pago_2026": {
+        "archivo": "voluntad_pago_2026.sql", "titulo": "Voluntad_pago_sin_contacto_mes",
+        "palabras": ("voluntad de pago", "voluntad de pago sin contacto", "voluntad de pago del año",
+                     "voluntad de pago del ano", "voluntad_pago_2026"),
+        "definicion": "en algún mes entre @desde y @hasta el último contacto efectivo del mes (gestiones) quedó «En negociación "
+                      "con voluntad de pago»; salen contacto u «Otras prioridades» este mes, acuerdo o pago este mes y acuerdo "
+                      "abierto hoy; último contacto más antiguo primero",
+        "orden": [("Fecha_ultimo_contacto", True)],
+        "decidido": "11/12/2026",
     },
     "mant_especial_localizados": {
         "archivo": "mant_especial_localizados.sql", "titulo": "Mant_especial_localizados",
@@ -275,8 +349,25 @@ def main():
     cat = CATALOGO[clave]
     hoy = date.today()
     # valores por defecto: los de la entrada del catálogo («hoy») o 1.º del mes y ayer
-    desde = date.fromisoformat(a.desde) if a.desde else (hoy if cat.get("desde") == "hoy" else hoy.replace(day=1))
-    hasta = date.fromisoformat(a.hasta) if a.hasta else (hoy if cat.get("hasta") == "hoy" else hoy - timedelta(days=1))
+    if a.desde:
+        desde = date.fromisoformat(a.desde)
+    elif cat.get("desde") == "hoy":
+        desde = hoy
+    elif isinstance(cat.get("desde"), int):  # días hacia atrás desde hoy
+        desde = hoy - timedelta(days=cat["desde"])
+    elif cat.get("desde") == "6meses":  # 1.º del mes, 6 meses atrás (ventana de meses cerrados)
+        m = hoy.year * 12 + hoy.month - 1 - 6
+        desde = date(m // 12, m % 12 + 1, 1)
+    else:
+        desde = hoy.replace(day=1)
+    if a.hasta:
+        hasta = date.fromisoformat(a.hasta)
+    elif cat.get("hasta") == "hoy":
+        hasta = hoy
+    elif cat.get("hasta") == "fin_mes_anterior":
+        hasta = hoy.replace(day=1) - timedelta(days=1)
+    else:
+        hasta = hoy - timedelta(days=1)
     ops = [o.strip().upper() for o in a.operaciones.split(",") if o.strip()] or list(OPERACIONES)
     malas = [o for o in ops if o not in OPERACIONES]
     if malas:
@@ -326,6 +417,10 @@ def main():
     print(f"Teléfono (leyó {_gb(jt)} GB): " + " · ".join(f"{k} {v}" for k, v in b["Tipo_telefono"].value_counts().items())
           + (f" · salen sin teléfono: {sin}" if sin else ""))
     b = b[b["Telefono"].notna()]
+    if cat.get("solo_celular"):
+        cel = b["Telefono"].astype(str).str.replace(r"\D", "", regex=True).str[-10:].str.match(r"^3\d{9}$")
+        print(f"  salen sin celular (fijo u otro): {int((~cel).sum())}")
+        b = b[cel]
     if a.limite and len(b) > a.limite:
         cols = [c for c, _ in cat["orden"]] + ["Contacto__c"]
         b = b.sort_values(cols, ascending=[x for _, x in cat["orden"]] + [True]).head(a.limite)
