@@ -28,6 +28,9 @@
         a[href="/auto-campaigns/new"], a[href="/auto-campaigns/programar"], a[href="/auto-campaigns/excel"],
         a[href="/config-sms"], a[href="/config-email"], a[href="/ivr/campanas"], a[href="/saludos-robot"],
         a[href="/config-servers"], a[href="/config-bigquery"] { display: none !important; }
+        /* Marcador › En vivo (Comercial lo ve desde 18/12/2026): líneas, pausar, cambiar base, fechas, borrar y corregir */
+        .eq .stepper, .eq .herr [data-a="pausa"], .eq .herr [data-a="cambiar"], .eq .herr [data-a="editar"],
+        .eq .herr [data-a="borrar"], .eq .herr .div, #alertaPred .corregir { display: none !important; }
     </style>
     {% endif %}
     {% block extra_css %}{% endblock %}
