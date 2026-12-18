@@ -44,7 +44,7 @@ ESQUEMA = [T("copia", "STRING", "REQUIRED"), T("id", "STRING", "REQUIRED"), T("d
 CAMPOS = ("id", "nombre", "fuente", "consulta_sql", "origen_ids", "origen_nombre", "campana_destino", "rutas",
           "destino_texto", "enviados_por_destino", "resultados", "cada_minutos", "hora_inicio", "hora_fin",
           "max_por_vuelta", "activo", "enviados_hoy", "ultima_vuelta", "resumen_vuelta", "ultimo_error",
-          "ultima_respuesta", "proxima", "usuario")
+          "ultima_respuesta", "proxima", "usuario", "conteo")
 # Cambian solos cada pocos minutos aunque el puente no haga nada (la próxima vuelta): no cuentan
 # para decidir si se sube otra fila.
 FUERA_DE_FIRMA = ("proxima",)
@@ -126,6 +126,9 @@ def fila_de_datos(r: dict, ahora: datetime) -> dict:
     hoy = ahora.date().isoformat()
     if datos.get("dia") != hoy:
         p["enviados_hoy"], p["enviados_por_destino"] = 0, {}
+    # Cuentas de la última vuelta (faltan por enviar…): solo las de hoy.
+    conteo = p.get("conteo")
+    p["conteo"] = conteo if isinstance(conteo, dict) and conteo.get("dia") == hoy else None
     # La próxima vuelta que reportó ya pasó (o es de otro día): no se muestra.
     if datos.get("dia") != hoy or not p["proxima"] or p["proxima"] < ahora.strftime("%H:%M:%S"):
         p["proxima"] = ""

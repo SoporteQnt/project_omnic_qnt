@@ -1,4 +1,4 @@
-# Diseño, Inicio y celular
+no pero# Diseño, Inicio y celular
 
 Detalle movido desde `CLAUDE.md` el 05/11/2026 (el resumen de cada módulo sigue allí). Agregar aquí las reglas, validaciones e historia nuevas de estos módulos.
 

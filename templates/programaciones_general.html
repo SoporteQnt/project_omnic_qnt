@@ -452,7 +452,11 @@
       const i = ES_ADMIN ? (p.acciones || []).findIndex(a => a.accion === 'eliminar') : -1;
       const eliminar = i >= 0
         ? `<button type="button" class="btn btn-sm btn-outline-danger" data-accion="${i}" data-clave="${esc(clave(p))}" title="Eliminar la programación"><i class="fas fa-trash"></i></button>` : '';
-      return `<span class="pg-acc"><button type="button" class="btn btn-sm btn-outline-secondary" data-ver="${esc(clave(p))}" title="Ver el detalle, el día a día y la consulta"><i class="fas fa-eye"></i></button>${editar}${eliminar}</span>`;
+      // Pausar / Reanudar en la fila, como Editar (también las de otro PC: van como orden).
+      const j = ES_ADMIN ? (p.acciones || []).findIndex(a => a.accion === 'pausar' || a.accion === 'reanudar') : -1;
+      const pausa = j >= 0
+        ? `<button type="button" class="btn btn-sm btn-outline-${p.acciones[j].accion === 'pausar' ? 'warning' : 'success'}" data-accion="${j}" data-clave="${esc(clave(p))}" title="${p.acciones[j].accion === 'pausar' ? 'Pausar: no corre hasta que la reanudes' : 'Reanudar: vuelve a correr en su horario'}"><i class="fas ${ICONOS_ACCION[p.acciones[j].accion]}"></i></button>` : '';
+      return `<span class="pg-acc"><button type="button" class="btn btn-sm btn-outline-secondary" data-ver="${esc(clave(p))}" title="Ver el detalle, el día a día y la consulta"><i class="fas fa-eye"></i></button>${editar}${pausa}${eliminar}</span>`;
     }
 
     // Un chip por turno: hora + resultado (+ clientes si corrió).

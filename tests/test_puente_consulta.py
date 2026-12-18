@@ -115,6 +115,77 @@ class ReglasConsulta(unittest.TestCase):
                          "consulta: 1.200 filas, 900 marcables, 800 ya en la campaña, 50 ya enviados hoy, "
                          "50 nuevos enviados")
 
+    # ── destino por operación en la consulta generadora (jtortiz 16/12/2026) ──
+    def test_validar_rutas_en_consulta(self):
+        base = {"nombre": "x", "fuente": "consulta", "cada_minutos": 10, "consulta_sql": "SELECT 1"}
+        rutas = [{"clave": "DIGITAL", "campana": "181607"}, {"clave": "AVALOGIC", "campana": "181559"}]
+        self.assertEqual(pi.validar_puente({**base, "campana_destino": "181240", "rutas": rutas}), [])
+        self.assertEqual(pi.validar_puente({**base, "rutas": rutas}), [])   # sin general: vale con rutas
+        self.assertTrue(pi.validar_puente(base))                            # ni general ni rutas
+        repetidas = rutas + [{"clave": "digital", "campana": "181608"}]
+        self.assertTrue(any("repetido" in f for f in pi.validar_puente({**base, "rutas": repetidas})))
+        incompleta = [{"clave": "RBK", "campana": ""}]
+        self.assertTrue(any("cada fila" in f for f in pi.validar_puente({**base, "campana_destino": "1812",
+                                                                          "rutas": incompleta})))
+
+    def test_operador_de_la_consulta(self):
+        filas = [{"Contacto__c": "C1", "Telefono_1": "3001111111", "Operado_Por__c": " avalogic "},
+                 {"Contacto__c": "C2", "Telefono_1": "3002222222", "Operado_Por__c": None},
+                 {"Contacto__c": "C3", "Telefono_1": "3003333333"}]
+        nuevos, _ = pi.nuevos_de_consulta(filas, "Telefono_1", {})
+        self.assertEqual([n.get("operador") for n in nuevos], ["AVALOGIC", None, None])
+        rutas = [{"clave": "AVALOGIC", "campana": "181559"}, {"clave": "RBK", "campana": "181542"}]
+        operadores = {"C1": "AVALOGIC", "C2": "QNT_RBK_2", "C3": ""}
+        asignados, sin = pi.repartir(nuevos, operadores, rutas, "181240", lambda op: "RBK" if "RBK" in op else "")
+        self.assertEqual([c for _, c in asignados], ["181559", "181542", "181240"])
+        self.assertEqual(sin, 0)
+
+    def test_revisar_columnas(self):
+        suya = [("Contacto__c", "STRING"), ("segundos_hablados", "INTEGER"), ("Telefono_1", "STRING"),
+                ("Operado_Por__c", "STRING"), ("ges_fechaGestion", "DATETIME")]
+        items = pi.revisar_columnas(suya, con_rutas=True)
+        self.assertFalse([i for i in items if i["nivel"] in ("error", "aviso")])
+        self.assertTrue(any("sale de Operado_Por__c" in i["texto"] for i in items))
+        self.assertTrue(any("segundos_hablados, ges_fechaGestion" in i["texto"] for i in items))
+        # sin Contacto__c, teléfono FLOAT, rutas sin operador
+        items = pi.revisar_columnas([("tel1", "FLOAT")], con_rutas=True)
+        niveles = [i["nivel"] for i in items]
+        self.assertEqual(niveles.count("error"), 2)
+        self.assertIn("aviso", niveles)
+        self.assertTrue(any("Falta una columna de teléfono" in i["texto"]
+                            for i in pi.revisar_columnas([("Contacto__c", "STRING"), ("x", "STRING")])))
+        self.assertTrue(any("repetidas" in i["texto"] for i in pi.revisar_columnas(
+            [("Contacto__c", "STRING"), ("contacto__c", "STRING"), ("tel1", "STRING")])))
+
+    def test_revisar_texto_consulta(self):
+        sql = ("SELECT a FROM t WHERE cm.Fecha >= \"2026-12-01\" -- '2025-01-01'\n"
+               "AND f >= DATETIME(CURRENT_DATE('America/Bogota'))")
+        items = pi.revisar_texto_consulta(sql)
+        self.assertEqual(len(items), 1)
+        self.assertIn("2026-12-01", items[0]["texto"])
+        self.assertNotIn("2025-01-01", items[0]["texto"])
+        self.assertEqual(pi.revisar_texto_consulta("SELECT * FROM t WHERE d = CURRENT_DATE() LIMIT 10")[0]["nivel"],
+                         "aviso")
+        self.assertEqual(len(pi.revisar_texto_consulta("SELECT * FROM t WHERE d = CURRENT_DATE() LIMIT 10")), 3)
+
+    def test_explicar_error_bigquery(self):
+        sql = "SELECT Contacto__c\nFROM a\nWHERE Fecha_Ultimo_contacto < 1"
+        e = pi.explicar_error_bigquery("400 POST https://bigquery.googleapis.com/x: Unrecognized name: "
+                                       "Fecha_Ultimo_contacto at [3:7]; reason: invalidQuery", sql)
+        self.assertIn("No existe la columna Fecha_Ultimo_contacto", e["texto"])
+        self.assertEqual((e["linea"], e["columna"]), (3, 7))
+        self.assertEqual(e["fragmento"], "WHERE Fecha_Ultimo_contacto < 1\n      ^")
+        self.assertEqual(pi.explicar_error_bigquery("Solo se permiten consultas SELECT o WITH.", sql)["texto"],
+                         "Solo se permiten consultas SELECT o WITH.")
+        self.assertIn("Error de sintaxis: Expected end of input but got keyword QUALIFY", pi.explicar_error_bigquery(
+            "400 Syntax error: Expected end of input but got keyword QUALIFY at [2:1]", sql)["texto"])
+
+    def test_resumen_consulta_por_destino(self):
+        r = pi.resumen_vuelta_consulta(100, 80, 10, 0, 70, 0, por_destino={"181559": 40, "181240": 30},
+                                       sin_campana=5)
+        self.assertIn("(40 a 181559, 30 a 181240)", r)
+        self.assertIn("5 sin campaña para su operación", r)
+
 
 _IGNORAR = shutil.ignore_patterns("__pycache__", "*.pyc", "*.db", "*.log", "config.json", "google_key.json")
 
@@ -198,6 +269,26 @@ class VueltasConElCodigoReal(unittest.TestCase):
 
     def test_consulta_lee_la_destino_por_api(self):
         self.assertTrue(self.r["consulta_destino_por_api"])
+
+    # ── validador de la consulta (16/12/2026) ──
+    def test_validador_error_en_palabras(self):
+        e = self.r["val_error"]
+        self.assertEqual((e["status"], e["valida"]), (200, False))
+        self.assertIn("ci.Contacto__c", e["texto"])
+        self.assertIn("línea 1, columna 8", e["texto"])
+        self.assertEqual(e["fragmento"], "SELECT MAL\n       ^")
+
+    def test_validador_revisar_no_corre_la_consulta(self):
+        self.assertEqual(self.r["val_ok"], {"valida": True, "niveles": ["ok", "ok", "ok", "info"], "prueba": False})
+
+    def test_validador_probar_cuenta_sin_enviar(self):
+        self.assertEqual(self.r["val_probar"], {
+            "filas": 9, "marcables": 7, "en_campana": 3, "ya_hoy": 3, "nuevos": 1, "sin_campana": 0,
+            "por_destino": [{"campana": "180376", "razon": "MANT", "n": 1}], "con_enviados_hoy": True,
+            "leyo_destino": True})
+        self.assertEqual(self.r["val_probar_filtros"], {"lista_negra": 1, "invalidos": 1})
+        self.assertEqual(self.r["val_probar_muestra"], ["C_NUEVO4"])
+        self.assertTrue(self.r["val_no_envia"])
 
     # ── fuente IVR por la API (04/12/2026) ──
     def test_ivr_pide_solo_los_positivos(self):

@@ -284,6 +284,26 @@
           </div>
         </div>
 
+        <!-- Bitácora de campañas EstaQ (hoja de Google): lo que se escribe aquí llega solo a la hoja,
+             con la hipótesis automática y «Quién» (jtortiz 14/12/2026). Vale al cargar ahora y al programar. -->
+        <div class="sms-auto-section" id="secBitacora">
+          <div class="section-title"><i class="fas fa-book" style="color:var(--primary-600);"></i> Para la Bitácora <small class="text-muted">(opcional)</small></div>
+          <div class="ivr-grid" style="grid-template-columns:minmax(160px,220px) minmax(0,1fr);">
+            <div class="sms-field"><label for="bitacoraObjetivo">Objetivo</label>
+              <select id="bitacoraObjetivo" class="form-control form-control-sm">
+                <option value="">Sin elegir</option>
+                <option value="CONT">Contacto</option>
+                <option value="LOC">Localización</option>
+                <option value="VENTA">Venta / acuerdo</option>
+              </select></div>
+            <div class="sms-field"><label for="bitacoraDescripcion">Descripción de la campaña</label>
+              <textarea id="bitacoraDescripcion" class="form-control form-control-sm" rows="2" maxlength="2000"
+                        placeholder="Ej.: RBK perdidos de 6 a 12 meses, teléfono recomendado, misma consulta de ayer con intensidad 4"></textarea></div>
+          </div>
+          <div class="sms-help"><span>Llega sola a la hoja <b>Bitácora campañas EstaQ</b> (en la próxima actualización, cada 2 horas). La <b>hipótesis</b> la pone Omnic con el promedio de las veces anteriores con la misma consulta, tarea o nombre, y <b>Quién</b> queda como Analítica (las de localización quedan como Comercial).</span></div>
+          <div class="sms-help" id="bitacoraDelCiclo" hidden><span><i class="fas fa-arrows-spin"></i> Esta campaña sale del <b>Ciclo de cliente</b>: a la hoja va la descripción de su tarea, no hace falta escribirla.</span></div>
+        </div>
+
         <div id="resultBox" class="result-box">
           <div id="resultContent" class="result-content"></div>
         </div>
@@ -1240,6 +1260,13 @@
     return div.innerHTML;
   }
 
+  // Abierta con «Cargar» del Ciclo: la descripción para la Bitácora es la de la tarea (no se escribe).
+  if (new URLSearchParams(location.search).get('ciclo')) {
+    ['bitacoraObjetivo', 'bitacoraDescripcion'].forEach(id => { document.getElementById(id).disabled = true; });
+    document.getElementById('bitacoraDescripcion').placeholder = 'Se toma la descripción de la tarea del Ciclo de cliente';
+    document.getElementById('bitacoraDelCiclo').hidden = false;
+  }
+
   // Arma el FormData de /api/ivr/cargar y /api/ivr/programar; null si falta algo (ya avisó).
   function armarFormulario(programar) {
     // Programar a una campaña existente: va su ID (campana_existente) y no los datos de una campaña nueva.
@@ -1255,6 +1282,9 @@
     // Abierta con «Cargar» del Ciclo: el correo lleva la descripción de esa tarea (el servidor revisa que los clientes sean suyos).
     const tareaCiclo = new URLSearchParams(location.search).get('ciclo');
     if (tareaCiclo) fd.append('ciclo_tarea', tareaCiclo);
+    // Bitácora de campañas EstaQ: descripción y objetivo (la hipótesis y «Quién» los pone el servidor).
+    fd.append('bitacora_objetivo', document.getElementById('bitacoraObjetivo').value);
+    fd.append('bitacora_descripcion', document.getElementById('bitacoraDescripcion').value.trim());
 
     if (sinRegistros) {
       // Solo la campaña: sin registros ni columnas.

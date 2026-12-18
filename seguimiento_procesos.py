@@ -6,8 +6,8 @@ hora a hora para seguir cómo van los procesos del día.
      del ENVÍO del SMS (Communication_Start_Date, 'dd/mm/aaaa hh:mm:ss'), así que se lee «clics de
      los SMS enviados a esa hora». COCOM llega a la tabla al día siguiente (Mensajeria_SMS se carga
      temprano con el día anterior): hoy casi solo hay Raptor. Raptor no trae clics salvo los SMS
-     enviados desde Omnic (raptor_sms.actualizar_clics pone Clicks = 1). Los días que aún no están en
-     Omnic_SMS se completan con Temporal.SmsLog (lo enviado desde Omnic, sin clics) — ver SQL_SMS.
+     enviados desde Omnic (raptor_sms.actualizar_clics pone Clicks = 1). Los días sin COCOM en Omnic_SMS
+     (el Colab dejó de cargarse el 04/12/2026) salen de Temporal.SmsInfobip (API de Infobip, sin clics) — ver SQL_SMS.
   2. IVR: «Efectiva Audio 1» (el cliente oyó el audio completo, dm.RESULTADOS_ESCUCHO) por fecha × hora
      de la llamada (FechaMod, la hora en que se marcó; Fecha_Llamada es el FIN y viene vacía en ~36 %),
      con los marcados de las campañas IVR (dm.TIPOS_IVR) para la tasa.
@@ -27,7 +27,7 @@ hora a hora para seguir cómo van los procesos del día.
 Las campañas son las que En vivo lista con sus filtros (día, estado, tipo, calificación, creada por,
 búsqueda): la página manda sus IDs (tipificacion_marcador.Alcance, máximo 400).
 
-Costos: SMS ~100 MB por día del rango (lee el texto para armar el mensaje de cada campaña); IVR ~5 MB por día; agentes ~1,5 GB por lectura (lee
+Costos: SMS ~100 MB por día del rango con Colab, ~250 MB por día sin Colab (lee el texto de la API de Infobip) (lee el texto para armar el mensaje de cada campaña); IVR ~5 MB por día; agentes ~1,5 GB por lectura (lee
 MySql.qnt_GestionOportunidad, sin partición, como la tipificación): se lee solo cuando la persona
 busca, nunca con temporizador. Caché 5 min con hoy, 1 h los periodos cerrados (contacto._guardado).
 
@@ -42,6 +42,7 @@ import pytz
 from google.cloud import bigquery
 
 import contacto as ct
+import analitica_marcador as am
 import dashboard_marcador as dm
 import tipificacion_marcador as tm
 
@@ -51,6 +52,9 @@ CACHE_HOY = 300
 CACHE_CERRADO = 3600
 ACUERDO_MIN = 90      # acuerdo creado hasta 90 min después de la llamada (como resultados_marcador.ACUERDO_GESTION_MIN)
 PAGO_DIAS = 30        # pago hasta 30 días después del acuerdo (como resultados_marcador.VENTANA_PAGO)
+DIAS_CLIC = 30        # SMS: días del Colab (el único con clics) para mejor hora y ranking
+MIN_ENVIADOS_RANKING = 2000
+TOP_RANKING = 10
 SIN_AGENTE = "(sin agente)"
 DIAS_NOMBRE_AGENTE = 7   # dónde buscar el nombre de agente de un usuario cuando la llamada no lo trae
 MAX_DETALLE_CELDA = 100  # contactos con su acuerdo/pago que trae cada celda agente × hora (clic en el número)
@@ -58,12 +62,23 @@ SIN_DATO = "(sin dato)"
 EFECTIVA = dm.RESULTADOS_ESCUCHO[0]    # "Efectiva Audio 1"
 
 REGLAS = {
-    "sms": ("La hora es la del envío del SMS (la tabla no guarda la hora del clic). Omnic SMS recibe COCOM al "
-            "día siguiente: mientras un día no llega, se muestran los SMS enviados desde Omnic (registro de "
-            "envíos), sin clics todavía y sin los enviados desde el portal de COCOM. Solo SMS de la cuenta de "
-            "QNT: lo enviado con la cuenta Infobip de Valoro no se cuenta."),
+    "sms": ("La hora es la del envío del SMS (la tabla no guarda la hora del clic). COCOM: si el día está en "
+            "Omnic SMS (Colab), de ahí, con clics; si no, de la API de Infobip: todo lo de la cuenta QNT (portal y "
+            "Omnic), un SMS por ID de mensaje, sin clics. Lo enviado con la cuenta Infobip de Valoro no se cuenta. "
+            "Operación: cada campaña de SMS cuenta entera para la operación de la mayoría de sus clientes (dueño del "
+            "teléfono según el Operado_Por del intradía, por el contacto o el número), como las campañas de EstaQ; "
+            "los teléfonos que no están en la cartera no cuentan para decidirla."),
+    "sms_analisis": (f"Mejor hora y ranking: SMS entregados del Colab (el único con clics) en sus últimos {DIAS_CLIC} días hasta "
+                     f"«Hasta»; la hora es la de inicio de la campaña, no la del envío de cada SMS. Ranking: campañas con "
+                     f"{f'{MIN_ENVIADOS_RANKING:,}'.replace(',', '.')} SMS o más; «bajo la mediana» = menos clic que la mitad de las campañas. "
+                     "Cansancio: teléfonos según cuántos SMS recibieron en los 7 días hasta «Hasta» (API de Infobip, un SMS "
+                     "por ID de mensaje) y, del Colab, el % de clic por SMS según cuántos recibió el cliente esa semana."),
     "ivr": (f"«{EFECTIVA}» = el cliente oyó el audio completo. Hora = cuando se marcó (FechaMod). "
             "Las llamadas llegan a BigQuery con ~30 min de retraso."),
+    "predictivo": ("Marcaciones de las campañas Predictivo de la lista con resultado «Predictivo - Contesto Agente», "
+                   "«Contestada sin Procesar» o «Ingreso Cola», por cuarto de hora de cuando se marcó (FechaMod), "
+                   "como la gráfica «Total Marcaciones» de EstaQ; con varios días, por hora (suma de los días). "
+                   "Llegan a BigQuery con ~30 min de retraso."),
     "agentes": (f"Contacto = la gestión que el asesor guardó en la llamada quedó «Cliente contactado» (titular). "
                 f"Acuerdo = acuerdo del comité creado hasta {ACUERDO_MIN} min después de la llamada (antes de la "
                 f"siguiente llamada con asesor del cliente). Cierre = el cliente pagó desde el día del acuerdo hasta "
@@ -98,60 +113,108 @@ def _ahora() -> str:
 # Una fila por hora × plataforma × estado × quién envió: pocas filas, y la página filtra plataforma,
 # estado y quién envió sin volver a BigQuery. La búsqueda (nombre o Id de la campaña) sí va en la consulta.
 #
-# En vivo (jtortiz 04/12/2026: «que salgan los mensajes que se enviaron»): los días que Omnic_SMS todavía
-# no tiene (hoy, porque COCOM llega al día siguiente) se completan con Temporal.SmsLog, donde Omnic deja
-# cada SMS al enviarlo (SMS › Enviar y programaciones, COCOM/Infobip y Raptor). SmsLog no trae clics
-# (salen en 0 hasta que el día llega a Omnic_SMS) ni los SMS enviados desde el portal de COCOM. Solo
-# se usa en días sin ninguna fila en Omnic_SMS, para no contar dos veces el mismo SMS. ~15 MB (sin partición).
-#
-# Solo QNT (jtortiz 04/12/2026: «me están trayendo datos de Valoro, debería ser QNT»): SmsLog también guarda
-# lo que personas de QNT envían desde Omnic con la cuenta Infobip de Valoro (MOM6/MOM7 REGISTROS EXITOSOS…)
-# y no tiene columna de cuenta. Regla validada el 12/11/2026: el lote es de QNT si su bulk_id está en
-# Temporal.SmsInfobip (copia de la cuenta Infobip de QNT); ni el texto ni el nombre de la campaña sirven
-# (hay lotes de Valoro llamados «… QNT DIA 0»). Se dejan Raptor y los que no llegaron a Infobip (sin
-# bulk_id). Un lote de QNT recién enviado aparece cuando corre sms_infobip_sync (cada 5 min).
+# COCOM sin Colab (jtortiz 15/12/2026: «mi compañera renunció, toca solo por la API; que funcione de los
+# dos, del Colab o de la API»). Mensajeria_SMS (Colab) quedó en el 04/12/2026. Por cada día:
+#   - si Omnic_SMS tiene COCOM de ese día (Colab) → Omnic_SMS, con sus clics;
+#   - si no → Temporal.SmsInfobip (API de Infobip, cuenta QNT, sms_infobip_sync cada 5 min): TODO lo de la
+#     cuenta, del portal de COCOM y de Omnic. Cada SMS una sola vez por message_id (la tabla trae algunas
+#     filas repetidas del mismo message_id). Validado el 15/12/2026: del 24/11 al 04/12 los message_id
+#     distintos de cada día son exactamente los SMS del Colab, y los estados cuadran uno a uno.
+#     Campaña y usuario: los de SmsLog por message_id (lo enviado desde Omnic); lo del portal no trae
+#     nombre: «Portal COCOM · lote <bulk_id>». Sin clics (los logs de Infobip no los traen).
+#   El mismo teléfono puede recibir varios SMS a distintas horas: cuentan aparte (message_id distinto).
+#   Solo QNT: SmsInfobip es la cuenta de QNT; lo de Valoro enviado desde Omnic no está ahí.
+# Raptor: Omnic_SMS (cada hora); los días que Omnic_SMS aún no tiene Raptor, los de SmsLog (enviados
+# desde Omnic, sin clics). SmsInfobip borra a los 90 días (DIAS_HISTORIA de infobip_sync).
 TABLA_SMS_LOG = f"{ct.P}.Temporal.SmsLog"
 TABLA_INFOBIP_QNT = f"{ct.P}.Temporal.SmsInfobip"
 EN_VIVO = "en_vivo"
+PORTAL_COCOM = "Portal COCOM"
+_ES_RAPTOR = "REGEXP_CONTAINS(UPPER(IFNULL(Traffic_Source, '')), r'RAPTOR|RATOR')"
+SIN_DATOS_OP = "SIN DATOS"   # SMS a un teléfono que no está en la cartera (intradía): sin operación
+EN_COCOM_API = "('COCOM API', 'COCOM PORTAL')"   # = sms_cocom_api.EN_COCOM_API (COCOM copiado de la API a Omnic_SMS)
 
 SQL_SMS = f"""
-WITH dias_tabla AS (
-  SELECT DISTINCT Done_At AS dia FROM `{TABLA_SMS}` WHERE Done_At BETWEEN @desde AND @hasta),
-lotes_qnt AS (
-  SELECT DISTINCT bulk_id FROM `{TABLA_INFOBIP_QNT}`
-  WHERE sent_at >= TIMESTAMP_SUB(TIMESTAMP(@desde, '{ct.TZ}'), INTERVAL 1 DAY) AND bulk_id IS NOT NULL)
+WITH dias_tabla AS (   -- 'COCOM' = días con Colab; lo cargado por sms_cocom_api ('COCOM API'/'PORTAL') no cuenta aquí
+  SELECT DISTINCT Done_At AS dia,
+         CASE WHEN {_ES_RAPTOR} THEN 'Raptor' WHEN Traffic_Source IN {EN_COCOM_API} THEN 'API' ELSE 'COCOM' END AS plataforma
+  FROM `{TABLA_SMS}` WHERE Done_At BETWEEN @desde AND @hasta),
+ya_api AS (   -- message_id que sms_cocom_api ya copió a Omnic_SMS (salen de ahí, no se repiten)
+  SELECT DISTINCT Id_Mensaje_ AS message_id FROM `{TABLA_SMS}`
+  WHERE Done_At BETWEEN @desde AND @hasta AND Traffic_Source IN {EN_COCOM_API} AND Id_Mensaje_ IS NOT NULL),
+api AS (   -- COCOM por la API de Infobip: un SMS por message_id, solo días sin Colab y lo aún no copiado
+  SELECT message_id, ANY_VALUE(bulk_id) AS bulk_id, MIN(sent_at) AS sent_at, ANY_VALUE(destino) AS destino,
+         ARRAY_AGG(estado ORDER BY fecha_actualizacion DESC LIMIT 1)[OFFSET(0)] AS estado, ANY_VALUE(texto) AS texto
+  FROM `{TABLA_INFOBIP_QNT}`
+  WHERE sent_at >= TIMESTAMP(@desde, '{ct.TZ}') AND sent_at < TIMESTAMP(DATE_ADD(@hasta, INTERVAL 1 DAY), '{ct.TZ}')
+    AND DATE(sent_at, '{ct.TZ}') NOT IN (SELECT dia FROM dias_tabla WHERE plataforma = 'COCOM')
+    AND message_id NOT IN (SELECT message_id FROM ya_api)
+  GROUP BY 1),
+log_api AS (   -- campaña y usuario de lo que salió desde Omnic
+  SELECT message_id, ANY_VALUE(campana) AS campana, ANY_VALUE(usuario) AS usuario,
+         ANY_VALUE(NULLIF(TRIM(plantilla), '')) AS plantilla
+  FROM `{TABLA_SMS_LOG}`
+  WHERE message_id IN (SELECT message_id FROM api)
+  GROUP BY 1),
+cli AS (   -- operación del cliente (Operado_Por__c del intradía), como el filtro Operación de la página
+  SELECT cli, {am._GRUPO_SQL} AS operacion
+  FROM (SELECT Contacto__c AS cli, MAX(Operado_Por__c) AS o FROM `{dm.TABLA_INTRADIA}`
+        WHERE Contacto__c IS NOT NULL GROUP BY 1)),
+tel AS (   -- operación de cada teléfono (últimos 10 dígitos); si un número es de varios clientes, gana una operación de QNT
+  SELECT tel, ARRAY_AGG(operacion ORDER BY IF(operacion IN ('OTROS', '{SIN_DATOS_OP}'), 1, 0), operacion LIMIT 1)[OFFSET(0)] AS operacion
+  FROM (SELECT DISTINCT RIGHT(REGEXP_REPLACE(t, r'\\D', ''), 10) AS tel, c.operacion
+        FROM `{dm.TABLA_INTRADIA}` i, UNNEST([i.Telefono_1, i.Telefono_2, i.Telefono_3]) t
+        JOIN cli c ON c.cli = i.Contacto__c
+        WHERE t IS NOT NULL AND LENGTH(REGEXP_REPLACE(t, r'\\D', '')) >= 10)
+  GROUP BY 1)
 SELECT EXTRACT(HOUR FROM SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', Communication_Start_Date)) AS hora,
-       IF(REGEXP_CONTAINS(UPPER(IFNULL(Traffic_Source, '')), r'RAPTOR|RATOR'), 'Raptor', 'COCOM') AS plataforma,
+       IF({_ES_RAPTOR}, 'Raptor', 'COCOM') AS plataforma,
        IFNULL(NULLIF(TRIM(Status), ''), '{SIN_DATO}') AS estado,
        IFNULL(NULLIF(TRIM(User_Name), ''), '{SIN_DATO}') AS usuario,
        IFNULL(NULLIF(TRIM(Communication_Name), ''), '{SIN_DATO}') AS campana,
        CAST(NULL AS DATE) AS dia_en_vivo,
+       COALESCE(oc.operacion, ot.operacion, '{SIN_DATOS_OP}') AS operacion,
        COUNT(*) AS enviados,
        COUNTIF(IFNULL(Clicks, 0) > 0) AS con_clic,
        CAST(IFNULL(SUM(Clicks), 0) AS INT64) AS clics,
        MIN(Text) AS texto_a, MAX(Text) AS texto_b
-FROM `{TABLA_SMS}`
+FROM `{TABLA_SMS}` s
+LEFT JOIN cli oc ON oc.cli = s.Contacto__c
+LEFT JOIN tel ot ON ot.tel = RIGHT(CAST(s.`To` AS STRING), 10)
 WHERE Done_At BETWEEN @desde AND @hasta
   AND (@buscar = '' OR STRPOS(UPPER(CONCAT(IFNULL(Communication_Name, ''), ' ', IFNULL(Id_campana, ''), ' ',
                                            IFNULL(Id_Mensaje_, ''))), @buscar) > 0)
-GROUP BY 1, 2, 3, 4, 5, 6
+GROUP BY 1, 2, 3, 4, 5, 6, 7
 UNION ALL
-SELECT EXTRACT(HOUR FROM DATETIME(fecha_envio, '{ct.TZ}')) AS hora,
-       IF(resultado = 'ENVIADO_RAPTOR' OR STARTS_WITH(IFNULL(bulk_id, ''), 'RAPTOR-'), 'Raptor', 'COCOM') AS plataforma,
+SELECT EXTRACT(HOUR FROM DATETIME(a.sent_at, '{ct.TZ}')) AS hora, 'COCOM' AS plataforma,
+       IFNULL(INITCAP(NULLIF(TRIM(a.estado), '')), '{SIN_DATO}') AS estado,
+       COALESCE(NULLIF(TRIM(l.usuario), ''), '{PORTAL_COCOM}') AS usuario,
+       COALESCE(NULLIF(TRIM(l.campana), ''), CONCAT('{PORTAL_COCOM} · lote ', IFNULL(NULLIF(a.bulk_id, ''), '{SIN_DATO}'))) AS campana,
+       DATE(a.sent_at, '{ct.TZ}') AS dia_en_vivo,
+       IFNULL(ap.operacion, '{SIN_DATOS_OP}') AS operacion,
+       COUNT(*) AS enviados, 0 AS con_clic, 0 AS clics,
+       MIN(COALESCE(l.plantilla, a.texto)) AS texto_a, MAX(COALESCE(l.plantilla, a.texto)) AS texto_b
+FROM api a LEFT JOIN log_api l USING (message_id)
+LEFT JOIN tel ap ON ap.tel = RIGHT(REGEXP_REPLACE(IFNULL(a.destino, ''), r'\\D', ''), 10)
+WHERE @buscar = '' OR STRPOS(UPPER(CONCAT(IFNULL(l.campana, ''), ' ', IFNULL(a.bulk_id, ''))), @buscar) > 0
+GROUP BY 1, 2, 3, 4, 5, 6, 7
+UNION ALL
+SELECT EXTRACT(HOUR FROM DATETIME(fecha_envio, '{ct.TZ}')) AS hora, 'Raptor' AS plataforma,
        IFNULL(NULLIF(TRIM(resultado), ''), '{SIN_DATO}') AS estado,
        IFNULL(NULLIF(TRIM(usuario), ''), '{SIN_DATO}') AS usuario,
        IFNULL(NULLIF(TRIM(campana), ''), '{SIN_DATO}') AS campana,
        DATE(fecha_envio, '{ct.TZ}') AS dia_en_vivo,
+       IFNULL(rt.operacion, '{SIN_DATOS_OP}') AS operacion,
        COUNT(*) AS enviados, 0 AS con_clic, 0 AS clics,
        MIN(COALESCE(NULLIF(TRIM(plantilla), ''), mensaje)) AS texto_a,
        MAX(COALESCE(NULLIF(TRIM(plantilla), ''), mensaje)) AS texto_b
 FROM `{TABLA_SMS_LOG}`
+LEFT JOIN tel rt ON rt.tel = RIGHT(REGEXP_REPLACE(IFNULL(telefono, ''), r'\\D', ''), 10)
 WHERE DATE(fecha_envio, '{ct.TZ}') BETWEEN @desde AND @hasta
-  AND DATE(fecha_envio, '{ct.TZ}') NOT IN (SELECT dia FROM dias_tabla)
-  AND (IFNULL(bulk_id, '') = '' OR STARTS_WITH(bulk_id, 'RAPTOR')
-       OR bulk_id IN (SELECT bulk_id FROM lotes_qnt))
+  AND (resultado = 'ENVIADO_RAPTOR' OR STARTS_WITH(IFNULL(bulk_id, ''), 'RAPTOR-'))
+  AND DATE(fecha_envio, '{ct.TZ}') NOT IN (SELECT dia FROM dias_tabla WHERE plataforma = 'Raptor')
   AND (@buscar = '' OR STRPOS(UPPER(IFNULL(campana, '')), @buscar) > 0)
-GROUP BY 1, 2, 3, 4, 5, 6"""
+GROUP BY 1, 2, 3, 4, 5, 6, 7"""
 
 
 # ─── Texto del mensaje de cada campaña (jtortiz 04/12/2026: «que salgan los mensajes que se enviaron
@@ -225,7 +288,8 @@ def armar_sms(filas: list) -> dict:
         muestras.setdefault(campana, []).extend([f.get("texto_a"), f.get("texto_b")])
         por_campana[campana] = por_campana.get(campana, 0) + int(f["enviados"] or 0)
         salida.append({"hora": int(f["hora"]), "plataforma": f["plataforma"], "estado": f["estado"],
-                       "usuario": f["usuario"], "campana": campana, "enviados": int(f["enviados"] or 0),
+                       "usuario": f["usuario"], "campana": campana, "operacion": f.get("operacion") or SIN_DATOS_OP,
+                       "enviados": int(f["enviados"] or 0),
                        "con_clic": int(f["con_clic"] or 0), "clics": int(f["clics"] or 0),
                        "fuente": EN_VIVO if dia else "tabla"})
 
@@ -255,7 +319,7 @@ def obtener_sms(client, desde: date, hasta: date, hoy: date, buscar: str = "", r
         datos["leido"] = _ahora()
         return datos
 
-    datos = ct._guardado(("seguimiento_sms", desde, hasta, buscar), _ttl(hasta, hoy), calcular, refrescar=refrescar)
+    datos = ct._guardado(("seguimiento_sms_op", desde, hasta, buscar), _ttl(hasta, hoy), calcular, refrescar=refrescar)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "regla": REGLAS["sms"], **datos}
 
 
@@ -311,6 +375,49 @@ def obtener_ivr(client, alcance: "tm.Alcance", desde: date, hasta: date, hoy: da
     datos = ct._guardado(("seguimiento_ivr", alcance.clave(), desde, hasta), _ttl(hasta, hoy), calcular,
                          refrescar=refrescar)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "regla": REGLAS["ivr"], **datos}
+
+
+# ─── 2b. Predictivo: total marcaciones por cuarto de hora (jtortiz 17/12/2026) ─────────────
+# «Como la gráfica Total Marcaciones de EstaQ, pero solo Contesto Agente, Contestada sin Procesar e
+# Ingreso Cola». Solo las campañas Predictivo de la lista.
+RESULTADOS_PREDICTIVO = ["Predictivo - Contesto Agente", "Contestada sin Procesar", "Ingreso Cola"]
+
+SQL_PREDICTIVO = f"""
+SELECT Fecha AS fecha, EXTRACT(HOUR FROM t) AS hora, DIV(EXTRACT(MINUTE FROM t), 15) * 15 AS minuto,
+       resultado, COUNT(*) AS n
+FROM (SELECT Fecha, resultado, {_HORA_LLAMADA} AS t
+      FROM {dm.MARCADOR_SIN_REPETIDOS}
+      WHERE {tm.FILTRO_ALCANCE} AND Tipo = 'Predictivo' AND resultado IN UNNEST(@res_pred))
+WHERE t IS NOT NULL
+GROUP BY 1, 2, 3, 4
+ORDER BY 1, 2, 3, 4"""
+
+
+def armar_predictivo(filas: list) -> dict:
+    """Filas de SQL_PREDICTIVO → {filas: [{fecha, hora, minuto, resultado, n}], resultados, total}. Puro."""
+    out = []
+    for f in filas:
+        if f.get("hora") is None or f.get("resultado") not in RESULTADOS_PREDICTIVO:
+            continue
+        fecha = f["fecha"].isoformat() if hasattr(f["fecha"], "isoformat") else str(f["fecha"])
+        out.append({"fecha": fecha, "hora": int(f["hora"]), "minuto": int(f.get("minuto") or 0),
+                    "resultado": f["resultado"], "n": int(f.get("n") or 0)})
+    total = {r: sum(x["n"] for x in out if x["resultado"] == r) for r in RESULTADOS_PREDICTIVO}
+    return {"filas": out, "resultados": RESULTADOS_PREDICTIVO, "total": total,
+            "fechas": sorted({x["fecha"] for x in out})}
+
+
+def obtener_predictivo(client, alcance: "tm.Alcance", desde: date, hasta: date, hoy: date, refrescar: bool = False) -> dict:
+    params = alcance.parametros(desde, hasta) + [bigquery.ArrayQueryParameter("res_pred", "STRING", RESULTADOS_PREDICTIVO)]
+
+    def calcular():
+        datos = armar_predictivo(_leer(client, SQL_PREDICTIVO, params))
+        datos["leido"] = _ahora()
+        return datos
+
+    datos = ct._guardado(("seguimiento_predictivo", alcance.clave(), desde, hasta), _ttl(hasta, hoy), calcular,
+                         refrescar=refrescar)
+    return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "regla": REGLAS["predictivo"], **datos}
 
 
 # ─── 3. Agentes: contacto, acuerdo y cierre por agente × hora ──────────────
@@ -374,6 +481,9 @@ llam_pag AS (
 -- trae (no lo reporta como agente), su usuario de EstaQ.
 SELECT COALESCE(t.agente, nu.agente, t.usuario, '{SIN_AGENTE}') AS agente, EXTRACT(HOUR FROM t.t) AS hora,
        DATE(t.t) AS fecha,   -- Tendencia por día (jtortiz 09/12/2026); armar_agentes junta los días en agente × hora
+       -- Campaña (jtortiz 18/12/2026: «que me diga de dónde viene, cuánto del Predictivo, cuánto de IVR»): la página
+       -- le pone el canal con el tipo de la campaña en EstaQ; armar_agentes junta las campañas en agente × hora.
+       CAST(t.camp AS STRING) AS campana,
        COUNT(*) AS llamadas,
        COUNTIF({ct.sql_contactado('t.gestion.est')} OR a.id IS NOT NULL) AS contactos,
        COUNTIF(a.id IS NOT NULL) AS acuerdos,
@@ -399,7 +509,7 @@ FROM tip t
 LEFT JOIN llam_acu a ON a.id = t.id
 LEFT JOIN llam_pag p ON p.id = t.id
 LEFT JOIN nombre_usuario nu ON nu.usuario = t.usuario
-GROUP BY 1, 2, 3"""
+GROUP BY 1, 2, 3, 4"""
 
 
 CAMPOS_AGENTE = ("llamadas", "contactos", "acuerdos", "valor_acuerdos", "cierres", "recaudo", "sin_tipificar")
@@ -419,11 +529,13 @@ def _orden_detalle(d: dict) -> tuple:
 
 
 def armar_agentes(filas: list) -> dict:
-    """Filas de sql_agentes (agente × hora × fecha) → {celdas (agente × hora, los días juntos), agentes
-    (ordenados por contactos), horas, total, por_dia}. Puro.
-    Cada fila trae hasta MAX_DETALLE_CELDA llamadas de su día; al juntar los días se reordenan y se
-    dejan las MAX_DETALLE_CELDA primeras: el mismo detalle que daba la consulta sin la fecha."""
-    por_celda, por_agente, por_dia = {}, {}, {}
+    """Filas de sql_agentes (agente × hora × fecha × campaña) → {celdas (agente × hora, los días y campañas
+    juntos), agentes (ordenados por contactos), horas, total, por_dia, por_campana_hora}. Puro.
+    Cada fila trae hasta MAX_DETALLE_CELDA llamadas; al juntar se reordenan y se dejan las MAX_DETALLE_CELDA
+    primeras (primero las que pagaron y las de acuerdo).
+    por_campana_hora: [{agente, campana, hora, llamadas, contactos, ...}] con todos los días, para separar por canal
+    (y por agente, con el filtro Agente de la página: jtortiz 18/12/2026)."""
+    por_celda, por_agente, por_dia, por_camp = {}, {}, {}, {}
     for f in filas:
         if f.get("hora") is None:
             continue
@@ -442,6 +554,10 @@ def armar_agentes(filas: list) -> dict:
             d = por_dia.setdefault(fecha, {"fecha": fecha, **{k: 0 for k in CAMPOS_AGENTE}})
             for k in CAMPOS_AGENTE:
                 d[k] += valores[k]
+        camp = str(f.get("campana") or "")
+        x = por_camp.setdefault((agente, camp, h), {"agente": agente, "campana": camp, "hora": h, **{k: 0 for k in CAMPOS_AGENTE}})
+        for k in CAMPOS_AGENTE:
+            x[k] += valores[k]
     celdas = list(por_celda.values())
     for c in celdas:
         c["detalle"] = sorted(c["detalle"], key=_orden_detalle)[:MAX_DETALLE_CELDA]
@@ -450,7 +566,8 @@ def armar_agentes(filas: list) -> dict:
                      key=lambda a: (a["agente"] == SIN_AGENTE, -a["contactos"], -a["llamadas"], a["agente"]))
     total = {k: sum(a[k] for a in agentes) for k in CAMPOS_AGENTE}
     return {"celdas": celdas, "agentes": agentes, "horas": sorted({c["hora"] for c in celdas}), "total": total,
-            "por_dia": [por_dia[k] for k in sorted(por_dia)]}
+            "por_dia": [por_dia[k] for k in sorted(por_dia)],
+            "por_campana_hora": sorted(por_camp.values(), key=lambda x: (x["agente"], x["campana"], x["hora"]))}
 
 
 def obtener_agentes(client, alcance: "tm.Alcance", desde: date, hasta: date, hoy: date,
@@ -462,9 +579,188 @@ def obtener_agentes(client, alcance: "tm.Alcance", desde: date, hasta: date, hoy
         datos["leido"] = _ahora()
         return datos
 
-    datos = ct._guardado(("seguimiento_agentes_v2", alcance.clave(), desde, hasta), _ttl(hasta, hoy), calcular,
+    datos = ct._guardado(("seguimiento_agentes_v4", alcance.clave(), desde, hasta), _ttl(hasta, hoy), calcular,
                          refrescar=refrescar)
     return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "regla": REGLAS["agentes"], **datos}
+
+
+# ─── 3b. Operador de cada campaña (jtortiz 18/12/2026) ─────────────────────────────────────────
+# «En Operación, que Jurídico se despliegue y salgan QNT_JUD y QNT_PERSONA_JURIDICA, para todas con sus
+# operadores». El operador de una campaña es el Operado_Por__c de HOY (intradía) de la mayoría de los clientes
+# que marcó en el periodo, como la operación (analitica_marcador.SQL_OPERACIONES); también va el reparto.
+SQL_OPERADORES_CAMPANA = f"""
+WITH m AS (
+  SELECT DISTINCT CAST(CodCampanna AS STRING) AS c, TRIM(Info1) AS cli FROM `{dm.TABLA_MARCADOR}`
+  WHERE Fecha BETWEEN @desde AND @hasta AND IFNULL(TRIM(Info1), '') != '' AND IFNULL(Tipo, '') != 'Agente'),
+i AS (SELECT Contacto__c, UPPER(TRIM(MAX(Operado_Por__c))) AS o FROM `{dm.TABLA_INTRADIA}`
+      WHERE Contacto__c IS NOT NULL GROUP BY 1),
+x AS (SELECT m.c, i.o, COUNT(*) AS n FROM m JOIN i ON i.Contacto__c = m.cli WHERE IFNULL(i.o, '') != '' GROUP BY 1, 2)
+SELECT c AS campana, ARRAY_AGG(STRUCT(o AS operador, n) ORDER BY n DESC, o) AS operadores
+FROM x GROUP BY 1"""
+
+
+def armar_operadores(filas: list) -> dict:
+    """Filas de SQL_OPERADORES_CAMPANA → {campana: {operador (el de la mayoría), pct, operadores: [[operador, n]]}}. Puro."""
+    salida = {}
+    for f in filas:
+        lista = [[str(o["operador"]), int(o["n"] or 0)] for o in (f.get("operadores") or []) if o.get("operador")]
+        if not f.get("campana") or not lista:
+            continue
+        total = sum(n for _, n in lista)
+        salida[str(f["campana"])] = {"operador": lista[0][0], "pct": round(100.0 * lista[0][1] / total, 1) if total else None,
+                                     "operadores": lista}
+    return salida
+
+
+def obtener_operadores(client, desde: date, hasta: date, hoy: date, refrescar: bool = False) -> dict:
+    params = [bigquery.ScalarQueryParameter("desde", "DATE", desde), bigquery.ScalarQueryParameter("hasta", "DATE", hasta)]
+
+    def calcular():
+        return {"operadores": armar_operadores(_leer(client, SQL_OPERADORES_CAMPANA, params)), "leido": _ahora()}
+
+    datos = ct._guardado(("seguimiento_operadores", desde, hasta), _ttl(hasta, hoy), calcular, refrescar=refrescar)
+    return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), **datos}
+
+
+# ─── 4. ¿El SMS está funcionando? (jtortiz 15/12/2026) ─────────────────────────────────────────
+# Tres piezas para decidir sobre los envíos de SMS (jtortiz 16/12/2026: «Qué consiguió cada campaña» se quitó):
+#   - hora: % de clic por hora (mejor hora para enviar);
+#   - ranking: campañas y textos con más y menos clic (mediana para la alerta);
+#   - cansancio: teléfonos según cuántos SMS recibieron en la semana (API de Infobip) y el clic por SMS de
+#     cada grupo (Colab).
+# Los clics solo vienen del Colab (Mensajeria_SMS → Omnic_SMS), que quedó en el 04/12/2026: hora, ranking y
+# el clic del cansancio usan los últimos DIAS_CLIC días que el Colab tenga hasta «Hasta», y lo dicen.
+# En el Colab la hora es la de INICIO de la campaña (Communication_Start_Date), no la del envío de cada SMS.
+_NO_COLAB = "('RAPTOR PORTAL', 'RAPTOR API', 'COCOM API', 'COCOM PORTAL')"   # = sms_omnic.NO_COLAB
+_ES_COLAB = f"IFNULL(Traffic_Source, '') NOT IN {_NO_COLAB}"
+TABLA_COLAB = f"{ct.P}.Mensajeria.Mensajeria_SMS"
+_HORA_COLAB = "EXTRACT(HOUR FROM SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', Communication_Start_Date))"
+_GRUPO_N = ("CASE WHEN n = 1 THEN '1' WHEN n = 2 THEN '2' WHEN n = 3 THEN '3' WHEN n <= 5 THEN '4-5' "
+            "WHEN n <= 9 THEN '6-9' ELSE '10+' END")
+GRUPOS_N = ["1", "2", "3", "4-5", "6-9", "10+"]
+
+# Último día del Colab hasta «Hasta»: metadatos de las particiones de Mensajeria_SMS (no lee la tabla).
+SQL_ULTIMO_COLAB = f"""
+SELECT MAX(PARSE_DATE('%Y%m%d', partition_id)) AS ultimo
+FROM `{ct.P}.Mensajeria.INFORMATION_SCHEMA.PARTITIONS`
+WHERE table_name = 'Mensajeria_SMS' AND REGEXP_CONTAINS(partition_id, r'^[0-9]{{8}}$') AND total_rows > 0
+  AND PARSE_DATE('%Y%m%d', partition_id) <= @hasta"""
+
+SQL_HORA_CLIC = f"""
+SELECT {_HORA_COLAB} AS hora, COUNT(*) AS enviados, COUNTIF(IFNULL(Clicks, 0) > 0) AS con_clic
+FROM `{TABLA_SMS}`
+WHERE Done_At BETWEEN @d1 AND @d2 AND {_ES_COLAB} AND Status = 'Delivered'
+GROUP BY 1 HAVING hora IS NOT NULL ORDER BY 1"""
+
+SQL_RANKING = f"""
+SELECT IFNULL(NULLIF(TRIM(Communication_Name), ''), '{SIN_DATO}') AS campana, COUNT(*) AS enviados,
+       COUNTIF(IFNULL(Clicks, 0) > 0) AS con_clic, MIN(Done_At) AS primero, MAX(Done_At) AS ultimo,
+       MIN(Text) AS texto_a, MAX(Text) AS texto_b
+FROM `{TABLA_SMS}`
+WHERE Done_At BETWEEN @d1 AND @d2 AND {_ES_COLAB} AND Status = 'Delivered'
+GROUP BY 1 HAVING enviados >= @minimo"""
+
+# Teléfonos según SMS recibidos en los 7 días hasta «Hasta» (API de Infobip: todo lo de la cuenta QNT).
+SQL_FRECUENCIA = f"""
+WITH s AS (
+  SELECT destino, COUNT(DISTINCT message_id) AS n FROM `{TABLA_INFOBIP_QNT}`
+  WHERE sent_at >= TIMESTAMP(DATE_SUB(@hasta, INTERVAL 6 DAY), '{ct.TZ}')
+    AND sent_at < TIMESTAMP(DATE_ADD(@hasta, INTERVAL 1 DAY), '{ct.TZ}') AND destino IS NOT NULL
+  GROUP BY 1)
+SELECT {_GRUPO_N} AS grupo, COUNT(*) AS telefonos, SUM(n) AS sms FROM s GROUP BY 1"""
+
+# Clic por SMS según cuántos SMS del Colab recibió el cliente en la semana que termina en @d2.
+SQL_CANSANCIO_CLIC = f"""
+WITH s AS (
+  SELECT TRIM(Contacto__c) AS cli, COUNT(*) AS n, COUNTIF(IFNULL(Clicks, 0) > 0) AS clics
+  FROM `{TABLA_SMS}`
+  WHERE Done_At BETWEEN DATE_SUB(@d2, INTERVAL 6 DAY) AND @d2 AND {_ES_COLAB} AND Status = 'Delivered'
+    AND IFNULL(TRIM(Contacto__c), '') != ''
+  GROUP BY 1)
+SELECT {_GRUPO_N} AS grupo, COUNT(*) AS clientes, SUM(n) AS sms, SUM(clics) AS con_clic,
+       COUNTIF(clics > 0) AS clientes_con_clic
+FROM s GROUP BY 1"""
+
+
+def _mediana(valores):
+    v = sorted(valores)
+    if not v:
+        return None
+    m = len(v) // 2
+    return v[m] if len(v) % 2 else (v[m - 1] + v[m]) / 2
+
+
+def armar_ranking(filas: list) -> dict:
+    """Filas de SQL_RANKING → {mejores, peores, mediana, campanas}. Cada campaña con su % de clic y la
+    plantilla del texto. Puro."""
+    lista = []
+    for f in filas:
+        env, clic = int(f["enviados"] or 0), int(f["con_clic"] or 0)
+        if not env:
+            continue
+        lista.append({"campana": f["campana"], "enviados": env, "con_clic": clic,
+                      "pct": round(100.0 * clic / env, 3),
+                      "desde": f["primero"].isoformat() if hasattr(f.get("primero"), "isoformat") else f.get("primero"),
+                      "hasta": f["ultimo"].isoformat() if hasattr(f.get("ultimo"), "isoformat") else f.get("ultimo"),
+                      "mensaje": plantilla_de([f.get("texto_a"), f.get("texto_b")], env)})
+    lista.sort(key=lambda x: (-x["pct"], -x["enviados"]))
+    mediana = _mediana([x["pct"] for x in lista])
+    for x in lista:
+        x["bajo_mediana"] = mediana is not None and x["pct"] < mediana
+    n = min(TOP_RANKING, len(lista) // 2) if len(lista) > TOP_RANKING else len(lista)
+    mejores = lista[:n] if len(lista) > TOP_RANKING else lista
+    peores = sorted(lista[-n:], key=lambda x: (x["pct"], -x["enviados"])) if len(lista) > TOP_RANKING else []
+    return {"mejores": mejores, "peores": peores, "mediana": mediana, "campanas": len(lista),
+            "enviados": sum(x["enviados"] for x in lista)}
+
+
+def armar_cansancio(frecuencia: list, clic: list) -> list:
+    """Una fila por grupo (1, 2, 3, 4-5, 6-9, 10+): teléfonos y SMS de la API, y clic por SMS del Colab. Puro."""
+    fr = {f["grupo"]: f for f in frecuencia}
+    cl = {f["grupo"]: f for f in clic}
+    salida = []
+    for g in GRUPOS_N:
+        a, b = fr.get(g) or {}, cl.get(g) or {}
+        if not a and not b:
+            continue
+        sms_c, clic_c = int(b.get("sms") or 0), int(b.get("con_clic") or 0)
+        salida.append({"grupo": g, "telefonos": int(a.get("telefonos") or 0), "sms": int(a.get("sms") or 0),
+                       "clientes_colab": int(b.get("clientes") or 0), "sms_colab": sms_c,
+                       "pct_clic_sms": round(100.0 * clic_c / sms_c, 3) if sms_c else None,
+                       "pct_clientes_clic": (round(100.0 * int(b.get("clientes_con_clic") or 0) / int(b["clientes"]), 2)
+                                             if b.get("clientes") else None)})
+    return salida
+
+
+def obtener_sms_analisis(client, desde: date, hasta: date, hoy: date, refrescar: bool = False) -> dict:
+    """Hora, ranking y cansancio. Hora y ranking: los DIAS_CLIC días del Colab que terminan en su último
+    día hasta «Hasta». Cansancio: la semana que termina en «Hasta» (API) y su clic en la última semana del Colab."""
+    def p(**kw):
+        tipos = {date: "DATE", int: "INT64"}
+        return [bigquery.ScalarQueryParameter(k, tipos[type(v)], v) for k, v in kw.items()]
+
+    def calcular():
+        r = _leer(client, SQL_ULTIMO_COLAB, p(hasta=hasta))
+        ultimo = r[0]["ultimo"] if r else None
+        datos = {"ventana_clic": None, "hora": [], "ranking": armar_ranking([]),
+                 "frecuencia_hasta": hasta.isoformat()}
+        clic_semana = []
+        if ultimo:
+            d1 = ultimo - timedelta(days=DIAS_CLIC - 1)
+            datos["ventana_clic"] = {"desde": d1.isoformat(), "hasta": ultimo.isoformat()}
+            datos["hora"] = [{"hora": int(f["hora"]), "enviados": int(f["enviados"]), "con_clic": int(f["con_clic"])}
+                             for f in _leer(client, SQL_HORA_CLIC, p(d1=d1, d2=ultimo))]
+            datos["ranking"] = armar_ranking(_leer(client, SQL_RANKING, p(d1=d1, d2=ultimo, minimo=MIN_ENVIADOS_RANKING)))
+            clic_semana = _leer(client, SQL_CANSANCIO_CLIC, p(d2=ultimo))
+            datos["semana_clic"] = {"desde": (ultimo - timedelta(days=6)).isoformat(), "hasta": ultimo.isoformat()}
+        datos["cansancio"] = armar_cansancio(_leer(client, SQL_FRECUENCIA, p(hasta=hasta)), clic_semana)
+        datos["leido"] = _ahora()
+        return datos
+
+    # 1 h también con hoy: hora y ranking solo cambian cuando llega un Colab y el conteo por teléfono no
+    # necesita estar al minuto (~1 GB por lectura).
+    datos = ct._guardado(("seguimiento_sms_analisis", hasta), CACHE_CERRADO, calcular, refrescar=refrescar)
+    return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "regla": REGLAS["sms_analisis"], **datos}
 
 
 # ─── Excel de agentes (jtortiz 09/12/2026) ─────────────────────────────────────────────────────

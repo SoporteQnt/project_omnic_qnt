@@ -28,13 +28,58 @@
 .ct .fl-kpi span { display: block; font-size: 11.5px; color: var(--ink-3); }
 .ct .fl-kpi b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .ct .fl-kpi small { color: var(--ink-3); margin-left: 4px; }
+/* Recuperados contra la meta (bcrodriguez 11/12/2026): verde si ya la pasó, rojo si va por debajo. */
+.ct .fl-kpi small.ok, .ct .fl-recup td.ok { color: var(--good); font-weight: 600; }
+.ct .fl-kpi small.bajo, .ct .fl-recup td.bajo { color: var(--critical); font-weight: 600; }
+.ct .fl-recup { margin: 2px 0 8px; }
+.ct .fl-recup summary { font-size: 11.5px; color: var(--ink-2); cursor: pointer; font-weight: 600; }
+.ct .fl-recup .aj-tabla td, .ct .fl-recup .aj-tabla th { font-size: 11.5px; padding: 3px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.ct .fl-recup .aj-tabla td:first-child, .ct .fl-recup .aj-tabla th:first-child { text-align: left; }
+.ct .fl-recup .nota { font-size: 11px; color: var(--ink-3); margin: 4px 0 0; max-width: 900px; }
 /* Diagrama: tarjetas en columnas y flechas en un SVG encima (se dibujan con la posición real). */
-.ct .fl-lienzo { position: relative; overflow-x: auto; padding: 8px 2px 14px; }
+/* Lienzo del orquestador (bcrodriguez 10/12/2026, diseño «Orquestador de flujos»): cuadrícula de puntos,
+   tarjetas por tipo de nodo (base, predictivo, IVR, SMS) y flechas punteadas con el embudo. */
+.ct .fl-lienzo { position: relative; overflow-x: auto; padding: 18px 14px 22px; border-radius: var(--r-lg);
+  border: 1px solid var(--border); background-color: var(--surface-2);
+  background-image: radial-gradient(color-mix(in srgb, var(--text-3) 35%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px; }
 .ct .fl-cols { display: flex; align-items: flex-start; gap: 72px; position: relative; z-index: 1; width: max-content; }
 .ct .fl-svg { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; overflow: visible; }
-.ct .fl-paso { width: 270px; border: 1px solid var(--line, var(--surface-2)); border-radius: 12px; background: var(--surface, #fff);
-  box-shadow: 0 1px 2px rgba(0,0,0,.05); overflow: hidden; }
-.ct .fl-paso .band { height: 5px; background: var(--c, var(--s1)); }
+.ct .fl-paso { width: 280px; border: 1px solid color-mix(in srgb, var(--c, var(--s1)) 30%, var(--border)); border-radius: 14px;
+  background: var(--surface); box-shadow: var(--shadow-sm); overflow: hidden; transition: box-shadow var(--dur-fast) var(--ease-out); }
+.ct .fl-paso:hover { box-shadow: var(--shadow-md); }
+.ct .fl-paso .band { height: 4px; background: var(--c, var(--s1)); }
+.ct .fl-tipo { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--c, var(--s1)); }
+.ct .fl-tipo i { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--c, var(--s1)) 14%, transparent); font-size: 10px; }
+/* Mensajes SMS por operación (paso SMS sin mensaje propio y ⚙️ Ajustes) */
+.fl-sms-ops{display:grid;gap:var(--s2);margin-top:var(--s2)}
+.fl-sms-ops-t{font-size:12px;font-weight:600;color:var(--ch-sms)}
+.fl-sms-op b{font-size:12px}
+.fl-sms-op .burbuja{background:var(--surface-2);border:1px solid var(--border);border-radius:12px 12px 12px 3px;padding:6px 9px;font-size:12px;line-height:1.35;word-break:break-word}
+.fl-sms-op small,.fl-sms-ops-pie{color:var(--text-3);font-size:11px}
+.fl-msj{margin:var(--s2) 0;padding:var(--s3);border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:var(--shadow-sm);display:grid;gap:var(--s2);animation:fl-pop .15s ease-out}
+.fl-msj-cab{display:flex;gap:var(--s2);align-items:baseline;flex-wrap:wrap}
+.fl-msj-cab small{color:var(--text-3);flex:1}
+.fl-msj [hidden]{display:none!important}
+.fl-msj .aj-msjs{column-gap:var(--s3)}
+.fl-msj-pie{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
+.aj-msjs{display:grid;gap:var(--s2);grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
+.aj-msjs label{display:grid;gap:4px;margin:0}
+.aj-msjs label>span{display:flex;justify-content:space-between;font-size:12px}
+.aj-cnt{color:var(--text-3)}
+/* SMS: burbuja del celular con el mensaje (las variables resaltadas) */
+.ct .fl-sms { background: color-mix(in srgb, var(--ch-sms) 6%, var(--surface)); border: 1px solid color-mix(in srgb, var(--ch-sms) 25%, transparent);
+  border-radius: 12px; padding: 8px; display: grid; gap: 5px; }
+.ct .fl-sms .burbuja { background: var(--surface); border-radius: 12px 12px 12px 3px; padding: 7px 9px; font-size: 12px; line-height: 1.4;
+  box-shadow: var(--shadow-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ct .fl-sms .burbuja .var { color: var(--ch-sms); font-weight: 600; }
+.ct .fl-sms .pie { font-size: 10.5px; color: var(--text-3); display: flex; justify-content: space-between; gap: 6px; }
+.ct .fl-sms.vacio .burbuja { color: var(--warning-fg); font-style: italic; }
+.ct .sms-f { border: 1px dashed var(--ch-sms); border-radius: 10px; padding: 8px 10px; display: grid; gap: 8px;
+  background: color-mix(in srgb, var(--ch-sms) 5%, transparent); }
+.ct .sms-f .t { font-weight: 600; font-size: 13px; color: var(--ch-sms); }
 .ct .fl-paso .cab { padding: 10px 12px 8px; display: flex; gap: 9px; align-items: flex-start; }
 .ct .fl-paso .num { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--c, var(--s1)); color: #fff; font-weight: 700;
   font-size: 13px; display: flex; align-items: center; justify-content: center; }
@@ -175,10 +220,78 @@
 .ct .fl-falta button { border: 0; background: none; color: var(--primary, var(--s1)); padding: 0; font-weight: 600; cursor: pointer; }
 @media (max-width: 768px) {
   .ct .fl-cols { gap: 56px; }
+  .ct .fl-lienzo { padding: 12px 8px 16px; }
   .ct .fl-paso { width: 250px; }
   .ct .rama-f { grid-template-columns: 1fr; }
 }
-</style>
+
+/* Orquestador (10/12/2026): pestañas, lienzo con módulos circulares; ventanita sobre el nodo (11/12). */
+.ct [data-flujo][hidden] { display: none !important; }
+.ct .fl-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.ct .fl-tab { border: 0; background: transparent; padding: 8px 14px; border-radius: 8px; font-weight: 600; color: var(--text-3); }
+.ct .fl-tab[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.ct .orq { margin-top: 12px; }
+.ct .orq-ayuda { margin: 6px 2px 0; font-size: 12px; }
+.ct .orq .canvas { overflow: auto; border: 1px solid var(--border); border-radius: 16px; box-shadow: inset 0 1px 3px color-mix(in srgb, var(--text) 6%, transparent);
+  background: var(--surface-2) radial-gradient(color-mix(in srgb, var(--text-3) 40%, transparent) 1.2px, transparent 1.3px) 0 0 / 20px 20px; }
+.ct .orq .stage { position: relative; margin: 8px; }
+.ct .orq .stage > svg { position: absolute; inset: 0; }
+.ct .orq .edge { fill: none; stroke-width: 3; stroke-dasharray: 2 7; stroke-linecap: round; }
+.ct .orq .mod { border-radius: 50%; display: grid; place-items: center; color: var(--surface); flex: none; position: relative;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--c) 70%, var(--surface)), var(--c));
+  box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--surface) 18%, transparent), 0 8px 18px -6px color-mix(in srgb, var(--text) 35%, transparent); transition: transform .15s; }
+.ct .orq .node { position: absolute; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px;
+  border: 0; background: none; padding: 0; width: 180px; text-align: center; cursor: pointer; }
+.ct .orq .node:hover .mod { transform: scale(1.05); }
+.ct .orq .node[aria-pressed="true"] .mod { box-shadow: 0 0 0 5px var(--surface), 0 0 0 8px var(--c); }
+.ct .orq .bub { position: absolute; top: -8px; right: 30px; background: var(--surface); border: 2px solid var(--c); border-radius: 99px;
+  padding: 1px 8px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ct .orq .nt { font-weight: 700; font-size: 13px; line-height: 1.25; color: var(--text); }
+.ct .orq .ns { font-size: 11.5px; color: var(--text-3); line-height: 1.3; }
+.ct .orq .sec { font-size: 11px; font-weight: 600; color: var(--text-3); }
+.ct .orq .dbc { position: absolute; transform: translate(-50%, -50%); width: 260px; background: var(--surface); cursor: pointer;
+  border: 1.5px solid var(--primary-100); border-top: 4px solid var(--primary-500); border-radius: 14px; padding: 12px; display: grid; gap: 8px;
+  box-shadow: var(--shadow-md); text-align: left; }
+.ct .orq .dbc.pc { width: 250px; border-color: color-mix(in srgb, var(--c) 30%, var(--border)); border-top-color: var(--c); }
+.ct .orq .dbc[aria-pressed="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--primary-500)) 35%, transparent), var(--shadow-md); }
+.ct .orq .dbh { display: flex; gap: 10px; align-items: center; }
+.ct .orq .dbi svg { width: 34px; height: 40px; }
+.ct .orq .dbs { margin: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px;
+  font: 10.5px/1.5 var(--font-mono, monospace); white-space: pre-wrap; max-height: 84px; overflow: hidden; }
+.ct .orq .reglas { display: flex; flex-wrap: wrap; gap: 4px; }
+.ct .orq .reglas span { font-size: 10.5px; background: var(--primary-50); color: var(--primary-700); padding: 2px 8px; border-radius: 99px; font-weight: 500; }
+.ct .orq .mini3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.ct .orq .mini3 > div { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 7px; }
+.ct .orq .mini3 small { display: block; font-size: 10px; color: var(--text-3); }
+.ct .orq .mini3 b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.ct .orq .mini3 i { font-style: normal; font-size: 10.5px; color: var(--text-3); margin-left: 3px; }
+.ct .orq .lbl { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 6px; background: var(--surface);
+  border: 1.5px solid var(--t); color: var(--t); border-radius: 10px; padding: 4px 10px 4px 8px; font-size: 11.5px; font-weight: 600;
+  max-width: 220px; z-index: 2; box-shadow: var(--shadow-sm); }
+.ct .orq .lbl > span { display: flex; flex-direction: column; }
+.ct .orq .lbl b, .ct .orq .lbl small { font-weight: 500; font-size: 10.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ct .orq .lbl.fin { background: var(--success-bg); }
+.ct .orq .lbl .ok { width: 22px; height: 22px; border-radius: 50%; background: var(--t); color: var(--surface); display: grid; place-items: center; flex: none; font-size: 11px; }
+.ct .orq .endm { display: none; }
+.ct .orq .pop { position: absolute; z-index: 5; width: 380px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow-lg); display: grid; animation: fl-pop .14s var(--ease-out, ease-out); text-align: left; }
+@keyframes fl-pop { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+.ct .orq .pop-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 14px;
+  border-bottom: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 14px 14px 0 0; font-size: 13px; }
+.ct .orq .pop-x { border: 0; background: none; font-size: 20px; line-height: 1; color: var(--text-3); cursor: pointer; }
+.ct .orq .pop-cuerpo { padding: 10px 12px; max-height: 440px; overflow: auto; }
+.ct .orq .pop-cuerpo .fl-paso { width: auto; border: 0; box-shadow: none; }
+.ct .orq .pop-cuerpo .fl-paso .band { display: none; }
+.ct .orq .pop-acc { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); align-items: center; }
+.ct .orq .pop-err { color: var(--critical); font-size: 12px; padding: 0 12px 8px; }
+.ct .orq .pop-err:empty { display: none; }
+.ct .orq .pop-form { display: grid; gap: 8px; font-size: 12px; }
+.ct .orq .pop-form label { display: grid; gap: 3px; color: var(--text-2); font-weight: 600; }
+.ct .orq .pop-form .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ct .orq .pop-form .pop-acc { padding: 8px 0 0; }
+.ct .orq .node .nt { background: color-mix(in srgb, var(--surface) 85%, transparent); border-radius: 6px; padding: 0 4px; }
+.ct .orq .dbc:hover { transform: translate(-50%, -50%) translateY(-2px); transition: transform .15s; }
+@media (max-width: 1100px) { </style>
 {% endblock %}
 
 {% block acciones %}
@@ -232,11 +345,78 @@ function filtrosConsulta(sql) {
   return f.concat(['Filtro de cartera al cargar']);
 }
 const $ = id => document.getElementById(id);
-let flujos = [], hoy = '';
+let flujos = [], hoy = '', pestana = null;
 const medidas = {};   // id del flujo → {pasos: [...], total} | {error}
 // Color de cada canal (paleta Omnic) y de cada paso destino de una flecha.
-const COLOR_CANAL = { 'Predictivo': 'var(--s7)', 'IVR audio': 'var(--s3)', 'IVR mudo': 'var(--s3)', 'Doble vía': 'var(--s1)',
-                      'Triple vía': 'var(--s1)', 'SMS': 'var(--s2)', 'Email': 'var(--s4)', 'Otro': 'var(--ink-3)' };
+const COLOR_CANAL = { 'Predictivo': 'var(--ch-voice)', 'IVR audio': 'var(--s3)', 'IVR mudo': 'var(--s3)', 'Doble vía': 'var(--s1)',
+                      'Triple vía': 'var(--s1)', 'SMS': 'var(--ch-sms)', 'Email': 'var(--ch-email)', 'Otro': 'var(--ink-3)' };
+const ICONO_CANAL = { 'Predictivo': 'fa-headset', 'IVR audio': 'fa-volume-high', 'IVR mudo': 'fa-phone-volume', 'Doble vía': 'fa-arrows-left-right',
+                      'Triple vía': 'fa-arrows-left-right', 'SMS': 'fa-comment-sms', 'Email': 'fa-envelope', 'Otro': 'fa-circle-nodes' };
+const PROVEEDORES_SMS = {{ proveedores_sms | list | tojson }};
+// Mensajes de cada flujo por operación (bcrodriguez 11/12/2026): SMS, audio de la doble vía (solo para
+// leerlo: los audios son los de Salomé) y SMS a quien escuchó y no marcó. Vacío = el de por defecto.
+const MENSAJES_DEFECTO = {{ mensajes_defecto | tojson }};
+const TIPOS_MENSAJE = {{ tipos_mensaje | tojson }};          // [[clave, nombre, largo máximo, ¿es SMS?], …]
+const NOMBRE_OP_MSJ = {{ nombres_op | tojson }};
+const ORDEN_OP_MSJ = ['RBK', 'MANTENIMIENTO', 'JURIDICO', 'DIGITAL', 'SATELITES', 'RECAUDO', 'OTROS'];
+const mensajesDe = (f, clave) => ({ ...MENSAJES_DEFECTO[clave], ...Object.fromEntries(Object.entries((f.mensajes || {})[clave] || {}).filter(([, t]) => t)) });
+// ¿A este paso SMS llegan los que escucharon el audio y no marcaron? → su SMS de seguimiento.
+const esSmsEscucho = (f, i) => f.pasos.some(q => (q.ramas || []).some(r => String(r.destino) === String(i + 1) && r.resultados.includes('Efectiva Audio 1')));
+function smsPorOperacionHtml(f, i) {
+  const clave = esSmsEscucho(f, i) ? 'sms_escucho' : 'sms', textos = mensajesDe(f, clave);
+  return `<div class="fl-sms-ops"><div class="fl-sms-ops-t"><i class="fas fa-layer-group"></i> ${clave === 'sms_escucho' ? 'SMS a quien escuchó y no marcó: sale una vez, apenas llega' : 'Cada cliente recibe el de su operación'}</div>
+    ${ORDEN_OP_MSJ.map(op => `<div class="fl-sms-op"><b>${esc(NOMBRE_OP_MSJ[op] || op)}</b>
+      <div class="burbuja">${smsHtml(textos[op])}</div><small>${textos[op].length} caracteres</small></div>`).join('')}
+    <small class="fl-sms-ops-pie">Se cambian en «Mensajes» de este flujo. Escribe un mensaje en el paso solo si todos deben recibir el mismo.</small></div>`;
+}
+
+// Editor de los mensajes del flujo: 3 pestañas (SMS, doble vía, escuchó y no marcó) × operación.
+function mensajesHtml(f) {
+  const tabs = TIPOS_MENSAJE.map(([k, n], x) => `<button type="button" class="fl-tab" data-msj-tab="${k}" aria-selected="${x === 0}">${esc(n)}</button>`).join('');
+  const grupos = TIPOS_MENSAJE.map(([k, n, largo, esSms], x) => { const t = mensajesDe(f, k);
+    return `<div class="aj-msjs" data-msj-grupo="${k}" ${x === 0 ? '' : 'hidden'}>${ORDEN_OP_MSJ.map(op => `<label><span><b>${esc(NOMBRE_OP_MSJ[op] || op)}</b>
+      <small class="aj-cnt">${t[op].length}${esSms ? ' / 160' : ''}</small></span>
+      <textarea class="form-control form-control-sm" rows="${esSms ? 3 : 4}" maxlength="${largo}" data-op="${op}" ${ADMIN ? '' : 'readonly'}>${esc(t[op])}</textarea></label>`).join('')}</div>`; }).join('');
+  return `<div class="fl-msj"><div class="fl-msj-cab"><b><i class="fas fa-comment-dots"></i> Mensajes de este flujo</b>
+      <small>Uno por operación. El de la doble vía es lo que dice el audio (voz de Salomé), solo para leerlo.</small>
+      <button type="button" class="pop-x" data-msj="cerrar" aria-label="Cerrar">×</button></div>
+    <div class="fl-tabs">${tabs}</div>${grupos}
+    ${ADMIN ? `<div class="fl-msj-pie"><button type="button" class="btn btn-primary btn-sm" data-msj="guardar"><i class="fas fa-check"></i> Guardar mensajes</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-msj="defecto" title="Vuelve a los textos con la línea y el link de QNT">Por defecto</button>
+      <span class="pop-err" data-msj-err></span></div>` : ''}</div>`;
+}
+function abrirMensajes(f, caja) {
+  const zona = caja.querySelector('[data-mensajes-caja]');
+  if (zona.innerHTML) { zona.innerHTML = ''; return; }
+  zona.innerHTML = mensajesHtml(f);
+  zona.querySelectorAll('[data-msj-tab]').forEach(b => b.onclick = () => {
+    zona.querySelectorAll('[data-msj-tab]').forEach(o => o.setAttribute('aria-selected', String(o === b)));
+    zona.querySelectorAll('[data-msj-grupo]').forEach(g => { g.hidden = g.dataset.msjGrupo !== b.dataset.msjTab; });
+  });
+  zona.querySelectorAll('textarea').forEach(t => t.oninput = () => {
+    const c = t.closest('label').querySelector('.aj-cnt'); c.textContent = t.value.length + (c.textContent.includes('/') ? ' / 160' : ''); });
+  zona.onclick = async e => {
+    const b = e.target.closest('[data-msj]'); if (!b) return;
+    if (b.dataset.msj === 'cerrar') { zona.innerHTML = ''; return; }
+    if (b.dataset.msj === 'defecto') {
+      zona.querySelectorAll('[data-msj-grupo]').forEach(g => g.querySelectorAll('textarea').forEach(t => { t.value = MENSAJES_DEFECTO[g.dataset.msjGrupo][t.dataset.op]; t.oninput(); }));
+      return;
+    }
+    const datos = Object.fromEntries([...zona.querySelectorAll('[data-msj-grupo]')].map(g => [g.dataset.msjGrupo,
+      Object.fromEntries([...g.querySelectorAll('textarea')].map(t => [t.dataset.op, t.value.trim()]))]));
+    const err = zona.querySelector('[data-msj-err]'); err.textContent = ''; b.disabled = true;
+    try {
+      const r = await fetch(`/api/flujos/${f.id}/mensajes`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      f.mensajes = j.flujo.mensajes;
+      err.style.color = 'var(--good)'; err.innerHTML = '<i class="fas fa-check"></i> Guardado.';
+    } catch (x) { err.style.color = 'var(--critical)'; err.textContent = x.message || x; }
+    b.disabled = false;
+  };
+}
+// Mensaje del SMS con las variables (llaves dobles) resaltadas (se escapa antes de resaltar).
+const smsHtml = t => esc(t || '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, '<span class="var">&#123;&#123;$1&#125;&#125;</span>');
 const colorPaso = p => COLOR_CANAL[p?.canal] || 'var(--s1)';
 const textoDefecto = `${DEFECTO.lineas} líneas · ${DEFECTO.reintentos} reintentos · remarcado cada ${DEFECTO.remarcado_min} min · remarca ${DEFECTO.remarcar}`;
 
@@ -260,11 +440,12 @@ const NEGOCIO = ['contactos', 'recontactos', 'nuevos', 'acuerdos', 'valor_acuerd
 const vacio = campos => Object.fromEntries(campos.map(c => [c, 0]));
 const sumar = (a, b, campos) => { campos.forEach(c => { a[c] += Number(b?.[c] || 0); }); return a; };
 
-// Mide un paso: cada ID con su detalle del tablero (campana=ID) y el texto con buscar=;
-// el negocio de los IDs sale del resultado sin filtro del flujo (por_campana) y el del texto, de buscar=.
-async function medirPaso(p, desde, hasta, pTodos) {
+// Mide un paso: campañas compartidas usan sus eventos atribuidos por origen del Puente.
+async function medirPaso(p, desde, hasta, pTodos, pAtribucion) {
   // Paso que Omnic crea: se mide por su código (la campaña lleva ese nombre al activarse).
   if (!p.buscar && !p.campanas.length && p.crear) p = { ...p, buscar: p.codigo || p._nombre_flujo };
+  const atribucion = await pAtribucion || {};
+  const compartidas = new Set(atribucion.campanas_compartidas || []);
   const filtros = [...p.campanas.map(id => ({ campana: id })), ...(p.buscar ? [{ buscar: p.buscar }] : [])];
   const tableros = await Promise.all(filtros.map(f => api('/api/ivr/dashboard', { desde, hasta, ...f })));
   const m = vacio(CIFRAS), res = {}, vistas = new Set();
@@ -280,12 +461,27 @@ async function medirPaso(p, desde, hasta, pTodos) {
   }));
   const neg = vacio(NEGOCIO);
   const resultadosTodos = p.campanas.length ? await pTodos : null;
-  p.campanas.forEach(id => sumar(neg, resultadosTodos?.por_campana?.[id], NEGOCIO));
+  const sinAtribuir = vacio(NEGOCIO);
+  p.campanas.forEach(id => {
+    const compartida = compartidas.has(id);
+    sumar(neg, compartida ? atribucion.por_campana?.[id] : resultadosTodos?.por_campana?.[id], NEGOCIO);
+    if (compartida && p._indice_paso === 0 && atribucion.mostrar_sin_atribuir)
+      sumar(sinAtribuir, atribucion.sin_atribuir?.[id], NEGOCIO);
+  });
   if (p.buscar) {
     const rb = await api('/api/ivr/resultados', { desde, hasta, buscar: p.buscar });
-    Object.entries(rb.por_campana || {}).forEach(([id, c]) => { if (!p.campanas.includes(id)) sumar(neg, c, NEGOCIO); });
+    Object.entries(rb.por_campana || {}).forEach(([id, c]) => {
+      if (p.campanas.includes(id)) return;
+      if (compartidas.has(id)) {
+        sumar(neg, atribucion.por_campana?.[id], NEGOCIO);
+        if (p._indice_paso === 0 && atribucion.mostrar_sin_atribuir)
+          sumar(sinAtribuir, atribucion.sin_atribuir?.[id], NEGOCIO);
+      } else sumar(neg, c, NEGOCIO);
+    });
   }
-  return { cifras: m, negocio: neg, campanas_vistas: [...vistas],
+  return { cifras: m, negocio: neg, sin_atribuir: sinAtribuir,
+           mostrar_sin_atribuir: p._indice_paso === 0 && atribucion.mostrar_sin_atribuir,
+           campanas_vistas: [...vistas],
            resultados: Object.values(res).sort((a, b) => b.registros - a.registros) };
 }
 
@@ -296,25 +492,71 @@ async function medir(f) {
   medidas[f.id] = { cargando: true, ronda, estado: 'Leyendo el marcador…' }; pintarFlujo(f);
   const t0 = Date.now();
   try {
-    // Todo en paralelo: el resultado de negocio sin filtro (los IDs salen de por_campana) y cada paso.
+    // Los resultados por campaña y la atribución compartida se leen en paralelo con cada paso.
     const conIds = f.pasos.some(p => p.campanas.length);
     let listos = 0;
     const pTodos = conIds ? api('/api/ivr/resultados', { desde: f.medir_desde, hasta: f.medir_hasta }) : Promise.resolve(null);
+    const pAtribucion = conIds ? api(`/api/flujos/${f.id}/atribucion`) : Promise.resolve({});
     pTodos.catch(() => {});   // el error se maneja donde se espera (medirPaso)
+    pAtribucion.catch(() => {});
     const pasos = await Promise.all(f.pasos.map(async p => {
-      const x = await medirPaso({ ...p, _nombre_flujo: `FLUJO ${f.id} P${f.pasos.indexOf(p) + 1} ` }, f.medir_desde, f.medir_hasta, pTodos);
+      const indice = f.pasos.indexOf(p);
+      const x = await medirPaso({ ...p, _indice_paso: indice,
+        _nombre_flujo: `FLUJO ${f.id} P${indice + 1} ` }, f.medir_desde, f.medir_hasta, pTodos, pAtribucion);
       avance(`Pasos listos: ${++listos} de ${f.pasos.length}…`);
       return x;
     }));
     if (medidas[f.id]?.ronda !== ronda) return;
     const total = { cifras: vacio(CIFRAS), negocio: vacio(NEGOCIO) };
     pasos.forEach(x => { sumar(total.cifras, x.cifras, CIFRAS); sumar(total.negocio, x.negocio, NEGOCIO); });
-    medidas[f.id] = { pasos, total, ronda, segundos: Math.round((Date.now() - t0) / 1000) };
+    medidas[f.id] = { pasos, total, ronda, segundos: Math.round((Date.now() - t0) / 1000), recup: { cargando: true } };
+    medirRecuperados(f, ronda, pasos);   // llega después y repinta la tarjeta «Recuperados»
   } catch (e) {
     console.error('Flujos: error midiendo', f.nombre, e);
     if (medidas[f.id]?.ronda === ronda) medidas[f.id] = { error: 'No se pudo medir: ' + (e.message || e), ronda };
   }
   pintarFlujo(f);
+}
+
+// Recuperados: perdidos al inicio del mes que el flujo marcó y volvieron a tener contacto efectivo,
+// por operación contra la meta (línea base de las tareas de perdidos). Ver flujos_recuperados.py.
+const recupAbiertos = new Set();   // «Recuperados por operación» abierto, para que no se cierre al repintar
+async function medirRecuperados(f, ronda, pasos) {
+  const ids = [...new Set(pasos.flatMap(x => x.campanas_vistas || []))];
+  let r;
+  try { r = await api(`/api/flujos/${f.id}/recuperados`, { campanas: ids.join(',') }); }
+  catch (e) { r = { error: e.message || String(e) }; }
+  if (medidas[f.id]?.ronda !== ronda) return;
+  medidas[f.id].recup = r;
+  pintarFlujo(f);
+}
+const claseAvance = a => a == null ? '' : a >= 100 ? 'ok' : 'bajo';
+const pctRecup = x => x == null ? '–' : nf(x, 2) + '%';
+function recupKpi(m) {
+  const r = m?.recup;
+  if (!r) return '';
+  if (r.cargando) return '<div class="fl-kpi"><span>Recuperados</span><b>…</b><small>midiendo</small></div>';
+  if (r.error) return `<div class="fl-kpi" title="${esc(r.error)}"><span>Recuperados</span><b>–</b><small>sin medir</small></div>`;
+  const t = r.total;
+  return `<div class="fl-kpi" title="Perdidos al inicio del mes que el flujo marcó y volvieron a tener contacto efectivo">
+    <span>Recuperados</span><b>${nf(t.recuperados)}</b><small class="${claseAvance(t.avance)}">meta ${nf(t.meta, 0)}${t.avance != null ? ' · ' + nf(t.avance) + '%' : ''}</small></div>`;
+}
+function recupDetalle(f, m) {
+  const r = m?.recup;
+  if (!r || r.cargando || r.error || !r.por_operacion) return '';
+  const fila = (nombre, x, md) => `<td>${nombre}</td><td>${nf(x.marcados)}</td><td>${nf(x.recuperados)}</td><td>${pctRecup(x.pct)}</td>
+    <td>${md == null ? '' : nf(md, 1)}</td><td>${nf(x.meta, 1)}</td><td class="${claseAvance(x.avance)}">${x.avance == null ? '–' : nf(x.avance) + '%'}</td>`;
+  const filas = r.por_operacion.map(x => `<tr>${fila(`<b>${esc(x.operacion)}</b>`, x, r.meta_dia?.[x.operacion])}</tr>`).join('');
+  const sumaDia = Object.values(r.meta_dia || {}).reduce((a, b) => a + Number(b || 0), 0);
+  return `<details class="fl-recup" data-recup="${f.id}" ${recupAbiertos.has(f.id) ? 'open' : ''}>
+    <summary>Recuperados por operación</summary>
+    <div class="tbl-wrap"><table class="aj-tabla"><thead><tr><th>Operación</th><th>Perdidos marcados</th><th>Recuperados</th><th>%</th>
+      <th>Meta por día hábil</th><th>Meta a hoy</th><th>Avance</th></tr></thead>
+    <tbody>${filas || '<tr><td colspan="7">El flujo todavía no ha marcado perdidos.</td></tr>'}</tbody>
+    <tfoot><tr>${fila('Total', r.total, sumaDia)}</tr></tfoot></table></div>
+    <p class="nota">Recuperado: empezó el mes perdido y tuvo contacto efectivo el día que el flujo lo marcó o después.
+      Meta: ${esc(r.linea_base)} Por los ${nf(r.dias_habiles)} días hábiles medidos.${(r.avisos || []).map(a => ' ' + esc(a)).join('')}</p>
+  </details>`;
 }
 
 const pctTxt = (a, b) => b ? nf(100 * a / b, 0) + '%' : '';
@@ -407,7 +649,10 @@ document.addEventListener('click', e => {
 
 function pasoHtml(f, p, i, m) {
   const nOps = (p.por_operacion || []).length;
-  const camp = nOps ? `<b>${nOps} campañas</b>, una por operación${p.campanas.length ? ` (destinos ${esc(p.campanas.join(', '))})` : ''}`
+  const esSms = p.canal === 'SMS';
+  const camp = esSms ? `<b>Programación SMS</b> por ${esc(p.proveedor || 'cocom')}`
+    : p.destino_operacion ? '<b>Predictivo de su operación</b> (⚙️ Ajustes)'
+    : nOps ? `<b>${nOps} campañas</b>, una por operación${p.campanas.length ? ` (destinos ${esc(p.campanas.join(', '))})` : ''}`
     : p.crear ? '<b>Omnic la crea</b> al activar'
     : [p.campanas.length ? 'IDs ' + esc(p.campanas.join(', ')) : '', p.buscar ? `nombre con «${esc(p.buscar)}»` : ''].filter(Boolean).join(' · ');
   const x = m && m.pasos ? m.pasos[i] : null;
@@ -465,13 +710,19 @@ function pasoHtml(f, p, i, m) {
     : `<div class="fl-neg">
       <div><span>Contactos</span><b>${nf(n.contactos)}</b></div><div><span>Acuerdos</span><b>${nf(n.acuerdos)}</b></div>
       <div><span>Valor acuerdos</span><b>${moneyM(n.valor_acuerdos)}</b></div><div><span>Recaudo</span><b>${moneyM(n.recaudo)}</b></div></div>`;
+  const sin = x?.sin_atribuir;
+  const avisoSin = x?.mostrar_sin_atribuir && sin && (sin.contactos || sin.acuerdos || sin.valor_acuerdos || sin.recaudo)
+    ? `<div class="fl-aviso">En las campañas compartidas quedan sin atribuir ${nf(sin.contactos)} contactos, ${nf(sin.acuerdos)} acuerdos (${moneyM(sin.valor_acuerdos)}) y ${moneyM(sin.recaudo)} de recaudo. No se suman a ningún flujo.</div>` : '';
+  const sms = !esSms ? '' : p.mensaje ? `<div class="fl-sms"><div class="burbuja">${smsHtml(p.mensaje)}</div>
+      <div class="pie"><span><i class="fas fa-mobile-screen"></i> ${p.mensaje.length} caracteres</span><span>${esc(p.hora || '')}</span></div></div>`
+    : smsPorOperacionHtml(f, i);
   return `<div class="fl-paso" data-paso="${i}" style="--c:${colorPaso(p)}"><div class="band"></div>
-    <div class="cab"><span class="num">${i + 1}</span><div><div class="nom">${esc(p.nombre)}</div>
+    <div class="cab"><span class="num">${i + 1}</span><div><span class="fl-tipo"><i class="fas ${ICONO_CANAL[p.canal] || 'fa-circle-nodes'}"></i>${esc(p.canal)}</span><div class="nom">${esc(p.nombre)}</div>
       <div class="sub"><b>${esc(p.canal)}</b> · ${camp}</div>
       ${p.codigo ? `<div class="fl-cod">${esc(p.codigo)}</div>` : ''}${p.hora ? `<span class="fl-hora"><i class="far fa-clock"></i> ${esc(p.hora)}</span>` : ''}${p.telefono > 1 ? `<span class="fl-tel"><i class="fas fa-phone"></i> Teléfono ${p.telefono}</span>` : ''}</div></div>
-    <div class="cuerpo">${i === 0 && (p.consulta || p.fuente) ? '' : fuenteHtml(p)}${cuerpo}
+    <div class="cuerpo">${i === 0 && (p.consulta || p.fuente) ? '' : fuenteHtml(p)}${sms}${esSms ? '' : cuerpo}
       ${ramas || queda ? `<div class="fl-ramas"><h4>Resultados → a dónde van</h4>${ramas}${queda}</div>` : ''}
-      ${neg}${porOperacionHtml(f, p, i, m)}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
+      ${neg}${avisoSin}${porOperacionHtml(f, p, i, m)}${p.que_hacer ? `<div class="fl-hacer"><i class="fas fa-note-sticky"></i> ${esc(p.que_hacer)}</div>` : ''}</div></div>`;
 }
 
 // «Activar»: primero muestra qué va a crear (plan de hoy) y solo con «Sí, activar» lo hace en EstaQ.
@@ -543,19 +794,276 @@ function flechas(caja) {
       ? `M${x1},${y1} C${x1 + 40},${y1} ${x1 + 40},${4} ${x1 + 70},${4} L${x2 - 70},${4} C${x2 - 30},${4} ${x2 - 40},${y2} ${x2},${y2}`
       : `M${x1},${y1} C${x1 + 45},${y1} ${x2 - 45},${y2} ${x2},${y2}`;
     const color = getComputedStyle(fila).getPropertyValue('--rc').trim() || '#888';
-    html += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" marker-end="url(#fl-pt)" opacity=".85"/>`;
+    html += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#fl-pt)" opacity=".9"/>`;
   });
   svg.innerHTML = html;
 }
 
+
+// ---------- Lienzo estilo orquestador (bcrodriguez 10/12/2026) ----------
+// Origen BigQuery a la izquierda, un módulo circular por paso (Predictivo como tarjeta), «Listo»/«Fin»
+// en verde, flechas punteadas con la etiqueta de la rama y su conteo. Al hacer clic en un nodo, su
+// detalle completo (ramas, por operación, SMS…) sale en el panel de la derecha.
+const seleccion = {};   // id del flujo → 'f0' | índice del paso
+const GLIFO = { 'Predictivo': 'fa-headset', 'IVR audio': 'fa-volume-high', 'IVR mudo': 'fa-phone-volume', 'Doble vía': 'fa-arrows-left-right',
+                'Triple vía': 'fa-arrows-left-right', 'SMS': 'fa-comment-sms', 'Email': 'fa-envelope', 'Otro': 'fa-circle-nodes' };
+const TONO_CAJA = { contesto: 'var(--good)', no_contesto: 'var(--warning)', maquina: 'var(--ch-voice)', numero_malo: 'var(--critical)', sigue: 'var(--ink-3)' };
+const tonoRama = r => { const k = r.resultados.map(z => CAJA_DE[z]).find(Boolean); return TONO_CAJA[k] || 'var(--primary-500)'; };
+const modulo = (canal, tam) => `<div class="mod" style="width:${tam}px;height:${tam}px;--c:${COLOR_CANAL[canal] || 'var(--s1)'}"><i class="fas ${GLIFO[canal] || 'fa-circle-nodes'}" style="font-size:${Math.round(tam * .42)}px"></i></div>`;
+
+const PASO_X = 470;   // distancia entre columnas: deja sitio a la etiqueta de la flecha
+function disenoFlujo(f) {
+  const nodos = [], aristas = [];
+  const conFuente = !!(f.pasos[0] && (f.pasos[0].consulta || f.pasos[0].fuente));
+  const nivel = f.pasos.map(() => 0);
+  nivel[0] = 1;
+  for (let vuelta = 0; vuelta < f.pasos.length; vuelta++)
+    f.pasos.forEach((p, i) => (p.ramas || []).forEach(r => {
+      if (r.destino !== 'parar' && r.destino - 1 > i) nivel[r.destino - 1] = Math.max(nivel[r.destino - 1], nivel[i] + 1);
+    }));
+  f.pasos.forEach((p, i) => { if (!nivel[i]) nivel[i] = i + 1; });
+  if (conFuente) nodos.push({ id: 'f0', tipo: 'db', nivel: 0 });
+  f.pasos.forEach((p, i) => nodos.push({ id: i, tipo: p.canal === 'Predictivo' ? 'pred' : 'mod', nivel: nivel[i], p }));
+  if (conFuente) aristas.push({ de: 'f0', a: 0, txt: 'Carga ' + ((f.pasos[0].hora || '').match(/\d{1,2}:\d{2}/)?.[0] || ''), tono: 'var(--primary-500)' });
+  f.pasos.forEach((p, i) => (p.ramas || []).forEach((r, k) => {
+    if (r.destino === 'parar') {
+      const id = `fin-${i}-${k}`;
+      nodos.push({ id, tipo: 'fin', nivel: nivel[i] + 1, listo: esListo(r) });
+      aristas.push({ de: i, a: id, r, tono: esListo(r) ? 'var(--good)' : 'var(--ink-3)' });
+    } else aristas.push({ de: i, a: r.destino - 1, r, tono: tonoRama(r) });
+  }));
+  // Posición: una columna por nivel, filas repartidas en la altura.
+  const porNivel = {};
+  nodos.forEach(n => (porNivel[n.nivel] = porNivel[n.nivel] || []).push(n));
+  const filasMax = Math.max(...Object.values(porNivel).map(l => l.length));
+  const alto = Math.max(380, filasMax * 300);
+  const niveles = Math.max(...nodos.map(n => n.nivel));
+  const primero = conFuente ? 0 : 1;   // sin consulta, el paso 1 arranca a la izquierda
+  nodos.forEach(n => {
+    const l = porNivel[n.nivel], k = l.indexOf(n);
+    n.x = 150 + (n.nivel - primero) * PASO_X;
+    n.y = Math.round(alto * (k + 1) / (l.length + 1));
+  });
+  // Carril de la tarde: los pasos de las 12:00 en adelante van más abajo (se lee la hora del día).
+  const tarde = n => n.p && Number(((n.p.hora || '').match(/(\d{1,2}):\d{2}/) || [])[1]) >= 12;
+  const bajar = nodos.some(tarde) ? 170 : 0;
+  nodos.forEach(n => { if (tarde(n)) n.y += bajar; });
+  // Un «Listo» sigue a su paso.
+  nodos.filter(n => n.tipo === 'fin').forEach(n => { const o = nodos.find(x => x.id === Number(n.id.split('-')[1])); if (o && tarde(o)) n.y += bajar; });
+  // Dos pasos de la misma columna que se tocan (p. ej. un predictivo sin hora junto a un SMS de la tarde):
+  // el de abajo baja lo justo. Si no se tocan, nada se mueve.
+  const arriba = n => n.tipo === 'pred' ? 95 : n.tipo === 'fin' ? 35 : 60, abajo = n => n.tipo === 'pred' ? 95 : n.tipo === 'fin' ? 35 : 105;
+  Object.values(porNivel).forEach(l => {
+    const col = l.filter(n => n.tipo !== 'fin').sort((p, q) => p.y - q.y);   // los resultados no se mueven
+    for (let k = 1; k < col.length; k++) {
+      const min = col[k - 1].y + abajo(col[k - 1]) + arriba(col[k]) + (col[k].tipo === 'pred' || col[k - 1].tipo === 'pred' ? 70 : 20);
+      if (col[k].y < min) col[k].y = min;
+    }
+  });
+  // Un resultado de un predictivo que quedó encima de un paso sube arriba de la columna (cerca de su predictivo).
+  Object.values(porNivel).forEach(l => {
+    const pasos = l.filter(n => n.tipo !== 'fin');
+    if (!pasos.length) return;
+    let techo = Math.min(...pasos.map(n => n.y - arriba(n))) - 20;
+    l.filter(n => n.tipo === 'fin' && f.pasos[Number(n.id.split('-')[1])]?.canal === 'Predictivo' && pasos.some(p => n.y + 35 > p.y - arriba(p) && n.y - 35 < p.y + abajo(p)))
+      .forEach(n => { n.y = techo - 35; techo -= 80; n.subido = true; });
+    // Los demás resultados de ese mismo predictivo suben con él, encima (así no tapan el paso de abajo).
+    l.filter(n => n.tipo === 'fin' && !n.subido && l.some(m => m.subido && m.id.split('-')[1] === n.id.split('-')[1]))
+      .forEach(n => { const h = l.filter(m => m.subido && m.id.split('-')[1] === n.id.split('-')[1]); n.y = Math.min(...h.map(m => m.y)) - 80; n.subido = true; });
+  });
+  const fondo = Math.max(...nodos.map(n => n.y + abajo(n))) + 20;
+  return { nodos, aristas, ancho: 150 + (niveles - primero) * PASO_X + 240, alto: Math.max(alto + bajar, fondo) };
+}
+const radio = n => n.tipo === 'db' ? 132 : n.tipo === 'pred' ? 127 : n.tipo === 'fin' ? 26 : 50;
+
+function lienzoHtml(f, m) {
+  const { nodos, aristas, ancho, alto } = disenoFlujo(f);
+  const por = Object.fromEntries(nodos.map(n => [n.id, n]));
+  const sel = seleccion[f.id] ?? null;
+  const medido = m && m.pasos;
+  let svg = '', etiquetas = '';
+  const puestas = [];   // etiquetas ya ubicadas: una nueva que choque baja 42 px
+  aristas.forEach(e => {
+    const a = por[e.de], b = por[e.a];
+    if (!a || !b) return;
+    const x1 = a.x + radio(a) + 4, x2 = b.x - radio(b) - 10;
+    const atras = x2 < x1;   // rama hacia un paso anterior o de la misma columna: rodea por abajo
+    const d = atras
+      ? `M${x1},${a.y} C${x1 + 80},${a.y} ${x1 + 80},${alto - 14} ${(x1 + x2) / 2},${alto - 14} S${x2 - 80},${b.y} ${x2},${b.y}`
+      : `M${x1},${a.y} C${x1 + Math.max(50, (x2 - x1) / 2)},${a.y} ${x2 - Math.max(50, (x2 - x1) / 2)},${b.y} ${x2},${b.y}`;
+    svg += `<path class="edge" d="${d}" stroke="${e.tono}"/>` + (b.tipo === 'fin' ? '' : `<circle cx="${x2}" cy="${b.y}" r="4" fill="${e.tono}"/>`);
+    if (!e.r) return;
+    const x = medido ? m.pasos[e.de] : null;
+    const cuenta = {}; (x?.resultados || []).forEach(z => { cuenta[z.resultado] = z.registros; });
+    const n = e.r.resultados.reduce((s, z) => s + (cuenta[z] || 0), 0);
+    // Etiqueta sobre la curva, cerca del origen: una rama que salta pasos no queda encima del paso del medio.
+    const t = Math.min(.5, (PASO_X / 2) / Math.max(1, x2 - x1)), u = 1 - t;
+    const bez = (p0, p1, p2, p3) => u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+    const dx = Math.max(50, (x2 - x1) / 2);
+    const lx = b.tipo === 'fin' ? b.x : atras ? (x1 + x2) / 2 : bez(x1, x1 + dx, x2 - dx, x2);
+    let ly = b.tipo === 'fin' ? b.y : atras ? alto - 14 : bez(a.y, a.y, b.y, b.y);
+    while (puestas.some(([px, py]) => Math.abs(px - lx) < 210 && Math.abs(py - ly) < 40)) ly += 62;
+    puestas.push([lx, ly]);
+    etiquetas += `<div class="lbl ${b.tipo === 'fin' ? 'fin' : ''}" style="left:${lx}px;top:${ly}px;--t:${e.tono}">
+      ${b.tipo === 'fin' ? `<span class="ok"><i class="fas ${b.listo ? 'fa-check' : 'fa-xmark'}"></i></span>` : '<i class="fas fa-filter"></i>'}
+      <span><span class="tx">${esc(textoRama(e.r.resultados).join(' · '))}</span>${b.tipo === 'fin' ? `<small>${b.listo ? 'Listo · sale del flujo' : 'Dejar de marcar'}</small>` : ''}
+      ${x ? `<b>${nf(n)} · ${pctTxt(n, x.cifras.marcados) || '0%'}</b>` : ''}</span></div>`;
+  });
+  const html = nodos.filter(n => n.tipo !== 'fin').map(n => {
+    const pres = String(sel) === String(n.id);
+    if (n.tipo === 'db') {
+      const p = f.pasos[0], hora = (p.hora || '').match(/\d{1,2}:\d{2}/)?.[0] || '';
+      return `<div class="dbc" data-nodo="f0" tabindex="0" aria-pressed="${pres}" style="left:${n.x}px;top:${n.y}px">
+        <div class="dbh"><div class="dbi">${ICONO_BD}</div><div><div class="sec">Origen · BigQuery${hora ? ' · ' + esc(hora) : ''}</div><div class="nt">${esc(p.fuente || 'Consulta de BigQuery')}</div></div></div>
+        ${p.consulta ? `<pre class="dbs">${sqlColor(p.consulta.split('\n').slice(0, 5).join('\n'))}</pre>` : ''}
+        <div class="reglas">${filtrosConsulta(p.consulta).map(x => `<span>${esc(x)}</span>`).join('')}</div></div>`;
+    }
+    const p = n.p, i = n.id, x = medido ? m.pasos[i] : null;
+    const sub = p.canal === 'SMS' ? `SMS · ${esc(p.proveedor || 'cocom')}` : p.destino_operacion ? 'Predictivo de su operación'
+      : (p.por_operacion || []).length ? `${p.por_operacion.length} operaciones` : p.crear ? 'Omnic la crea'
+      : p.campanas.length ? 'ID ' + esc(p.campanas.slice(0, 3).join(', ')) + (p.campanas.length > 3 ? '…' : '') : esc(p.buscar || '');
+    const extra = [p.hora && `<i class="far fa-clock"></i> ${esc(p.hora)}`, p.telefono > 1 && `<i class="fas fa-phone"></i> Tel. ${p.telefono}`].filter(Boolean).join(' · ');
+    if (n.tipo === 'pred') {
+      const c = x?.cifras;
+      return `<div class="dbc pc" data-nodo="${i}" tabindex="0" aria-pressed="${pres}" style="left:${n.x}px;top:${n.y}px;--c:${colorPaso(p)}">
+        <div class="dbh">${modulo(p.canal, 46)}<div><div class="sec">Paso ${i + 1} · Predictivo</div><div class="nt">${esc(p.nombre)}</div><div class="ns">${sub}</div></div></div>
+        ${c ? `<div class="mini3"><div><small>Base</small><b>${nf(c.base)}</b></div><div><small>Marcados</small><b>${nf(c.marcados)}</b><i>${pctTxt(c.marcados, c.base)}</i></div><div><small>Contestó</small><b>${nf(c.contestados)}</b><i>${pctTxt(c.contestados, c.marcados)}</i></div></div>` : ''}
+        ${extra ? `<div class="ns">${extra}</div>` : ''}</div>`;
+    }
+    return `<button type="button" class="node" data-nodo="${i}" aria-pressed="${pres}" style="left:${n.x}px;top:${n.y - 50}px;--c:${colorPaso(p)}">
+      ${modulo(p.canal, 100)}${x ? `<span class="bub">${nf(x.cifras.marcados)}</span>` : ''}
+      <span><span class="nt">${esc(p.nombre)}</span><br><span class="ns">Paso ${i + 1} · ${esc(p.canal)} · ${sub}</span>${extra ? `<br><span class="ns">${extra}</span>` : ''}</span></button>`;
+  }).join('') + nodos.filter(n => n.tipo === 'fin').map(n => `<div class="endm" style="left:${n.x}px;top:${n.y}px"></div>`).join('');
+  return `<div class="orq"><div class="canvas"><div class="stage" style="width:${ancho}px;height:${alto + 30}px">
+      <svg width="${ancho}" height="${alto + 30}" aria-hidden="true">${svg}</svg>${html}${etiquetas}<div class="pop" hidden></div></div></div>
+    <p class="fl-aviso orq-ayuda"><i class="far fa-hand-pointer"></i> Haz clic en un paso para ver su detalle${ADMIN ? ', editarlo o agregar otro después' : ''}.</p></div>`;
+}
+
 function pintarFlujo(f) {
+  const viejo = document.querySelector(`[data-flujo="${f.id}"] .canvas`);
+  const sx = viejo ? viejo.scrollLeft : 0, sy = viejo ? viejo.scrollTop : 0, wy = window.scrollY;
   try { pintarFlujoSinCuidar(f); }
   catch (e) {   // un dato raro no puede dejar la tarjeta en «Midiendo…»
     console.error('Flujos: error pintando', f.nombre, e);
     const caja = document.querySelector(`[data-flujo="${f.id}"]`);
     if (caja) caja.insertAdjacentHTML('beforeend', `<p class="fl-aviso"><i class="fas fa-triangle-exclamation"></i> No se pudo dibujar: ${esc(e.message || e)}</p>`);
   }
+  const nuevo = document.querySelector(`[data-flujo="${f.id}"] .canvas`);
+  if (nuevo) { nuevo.scrollLeft = sx; nuevo.scrollTop = sy; }   // al medir se repinta varias veces: no saltar
+  window.scrollTo(0, wy);
 }
+
+// ---------- Ventanita sobre el nodo: detalle y edición rápida (bcrodriguez 11/12/2026) ----------
+// Se abre junto al ícono sin repintar la página (no salta arriba). Editar guarda el flujo entero con
+// el mismo POST del formulario; las ramas y la consulta se cambian en «Editor completo».
+function cerrarPop(caja) { const pop = caja.querySelector('.pop'); if (pop) { pop.hidden = true; pop.innerHTML = ''; }
+  caja.querySelectorAll('[data-nodo][aria-pressed="true"]').forEach(x => x.setAttribute('aria-pressed', 'false')); }
+function ubicarPop(caja, nodo) {
+  const pop = caja.querySelector('.pop'), stage = caja.querySelector('.stage');
+  const sr = stage.getBoundingClientRect(), nr = nodo.getBoundingClientRect();
+  const w = 380;
+  let x = nr.right - sr.left + 14;
+  if (x + w > stage.scrollWidth - 4) x = Math.max(4, nr.left - sr.left - w - 14);
+  pop.style.left = x + 'px';
+  pop.style.top = Math.max(4, nr.top - sr.top - 10) + 'px';
+}
+function abrirPop(f, caja, nodo, i) {
+  const pop = caja.querySelector('.pop');
+  if (!pop) return;
+  const ya = !pop.hidden && pop.dataset.i === String(i);
+  cerrarPop(caja);
+  if (ya) return;   // segundo clic cierra
+  nodo.setAttribute('aria-pressed', 'true');
+  pop.dataset.i = String(i);
+  const m = medidas[f.id];
+  const p = i === 'f0' ? f.pasos[0] : f.pasos[i];
+  const titulo = i === 'f0' ? 'De dónde salen los datos' : `Paso ${i + 1} · ${p.nombre}`;
+  const cuerpo = i === 'f0' ? fuente0Html(f) : pasoHtml(f, p, i, m);
+  const botones = ADMIN ? `<div class="pop-acc">
+      ${i === 'f0' ? '' : '<button type="button" class="btn btn-primary btn-sm" data-pop="editar"><i class="fas fa-pen"></i> Editar paso</button>'}
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-pop="agregar"><i class="fas fa-plus"></i> Paso después</button>
+      ${i === 'f0' || f.pasos.length < 2 ? '' : '<button type="button" class="btn btn-outline-danger btn-sm" data-pop="quitar" title="Quitar este paso"><i class="fas fa-trash"></i></button>'}
+      <button type="button" class="btn btn-link btn-sm" data-pop="completo">Editor completo</button></div>` : '';
+  pop.innerHTML = `<div class="pop-cab" style="--c:${i === 'f0' ? 'var(--primary-500)' : colorPaso(p)}"><b>${esc(titulo)}</b>
+      <button type="button" class="pop-x" data-pop="cerrar" aria-label="Cerrar">×</button></div>
+    <div class="pop-cuerpo">${cuerpo}</div>${botones}<div class="pop-err"></div>`;
+  pop.hidden = false;
+  ubicarPop(caja, nodo);
+  pop.onclick = e => {
+    const b = e.target.closest('[data-pop]');
+    if (!b) return;
+    const acc = b.dataset.pop;
+    if (acc === 'cerrar') cerrarPop(caja);
+    else if (acc === 'completo') { cerrarPop(caja); formulario(f); }
+    else if (acc === 'editar') editarPop(f, caja, i);
+    else if (acc === 'agregar') agregarPaso(f, caja, i === 'f0' ? -1 : i);
+    else if (acc === 'quitar') quitarPaso(f, caja, i);
+  };
+}
+async function guardarPasos(f, caja, pasos) {
+  const err = caja.querySelector('.pop-err');
+  const cuerpo = { nombre: f.nombre, operacion: f.operacion, objetivo: f.objetivo, desde: f.desde, hasta: f.hasta, notas: f.notas, pasos };
+  const r = await fetch('/api/flujos/' + f.id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) { if (err) err.textContent = j.error || ('HTTP ' + r.status); return false; }
+  const l = await api('/api/flujos');
+  Object.assign(f, l.flujos.find(z => z.id === f.id) || {});
+  pintarFlujo(f);
+  return true;
+}
+const copiaPasos = f => JSON.parse(JSON.stringify(f.pasos));
+// Destinos de las ramas al insertar (+1) o quitar (−1) un paso; las ramas al paso quitado se quitan.
+function renumerar(pasos, desde, delta, quitado = null) {
+  pasos.forEach(p => {
+    p.ramas = (p.ramas || []).filter(r => quitado == null || String(r.destino) !== String(quitado))
+      .map(r => r.destino === 'parar' || Number(r.destino) < desde ? r : { ...r, destino: Number(r.destino) + delta });
+  });
+}
+function agregarPaso(f, caja, i) {
+  const pasos = copiaPasos(f);
+  renumerar(pasos, i + 2, 1);
+  pasos.splice(i + 1, 0, { nombre: 'Paso nuevo', canal: 'Predictivo', crear: true, ramas: [] });
+  guardarPasos(f, caja, pasos).then(ok => { if (ok) { const n = document.querySelector(`[data-flujo="${f.id}"] [data-nodo="${i + 1}"]`); if (n) abrirPop(f, n.closest('[data-flujo]'), n, i + 1); } });
+}
+function quitarPaso(f, caja, i) {
+  if (!window.confirm(`¿Quitar el paso ${i + 1} «${f.pasos[i].nombre}»? Las ramas que iban a él se quitan.`)) return;
+  const pasos = copiaPasos(f);
+  pasos.splice(i, 1);
+  renumerar(pasos, i + 2, -1, i + 1);
+  guardarPasos(f, caja, pasos);
+}
+function editarPop(f, caja, i) {
+  const p = f.pasos[i], pop = caja.querySelector('.pop');
+  const esSms = p.canal === 'SMS';
+  pop.querySelector('.pop-cuerpo').innerHTML = `<form class="pop-form">
+    <label>Nombre<input class="form-control form-control-sm" name="nombre" value="${esc(p.nombre || '')}" maxlength="80"></label>
+    <div class="dos"><label>Canal<select class="form-control form-control-sm" name="canal">${opcionesHtml(CANALES, p.canal)}</select></label>
+      <label>Hora<input class="form-control form-control-sm" name="hora" value="${esc(p.hora || '')}" placeholder="08:00"></label></div>
+    <label>IDs de campaña (vacío = Omnic la crea)<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}"></label>
+    <div class="dos"><label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" name="lineas" value="${esc(p.lineas ?? '')}"></label>
+      <label>Teléfono<select class="form-control form-control-sm" name="telefono">${[1, 2, 3].map(t => `<option value="${t}" ${Number(p.telefono || 1) === t ? 'selected' : ''}>Teléfono ${t}</option>`).join('')}</select></label></div>
+    <div class="sms-p" ${esSms ? '' : 'hidden'}><label>Mensaje SMS <small>(vacío = el de cada operación, «Mensajes» del flujo)</small><textarea class="form-control form-control-sm" name="mensaje" rows="3" maxlength="480">${esc(p.mensaje || '')}</textarea></label>
+      <label>Proveedor<select class="form-control form-control-sm" name="proveedor">${opcionesHtml(PROVEEDORES_SMS, p.proveedor || PROVEEDORES_SMS[0])}</select></label></div>
+    <label>Qué hacer (nota)<input class="form-control form-control-sm" name="que_hacer" value="${esc(p.que_hacer || '')}"></label>
+    <div class="pop-acc"><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-check"></i> Guardar</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-pop="cerrar">Cancelar</button></div></form>`;
+  pop.querySelector('.pop-acc:not(form .pop-acc)')?.remove();
+  const form = pop.querySelector('form');
+  form.canal.onchange = () => { form.querySelector('.sms-p').hidden = form.canal.value !== 'SMS'; };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const v = k => form[k].value.trim();
+    const pasos = copiaPasos(f), q = pasos[i];
+    const ids = v('campanas').split(/[\s,;]+/).filter(Boolean);
+    Object.assign(q, { nombre: v('nombre'), canal: v('canal'), hora: v('hora'), campanas: ids, crear: !ids.length && !q.buscar,
+      lineas: v('lineas') ? Number(v('lineas')) : null, telefono: Number(v('telefono')), que_hacer: v('que_hacer'),
+      mensaje: v('canal') === 'SMS' ? v('mensaje') : '', proveedor: v('canal') === 'SMS' ? v('proveedor') : '' });
+    if (ids.length) q.destino_operacion = false;
+    form.querySelector('[type=submit]').disabled = true;
+    if (!await guardarPasos(f, caja, pasos)) form.querySelector('[type=submit]').disabled = false;
+  };
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('[data-flujo]').forEach(cerrarPop); });
 
 function pintarFlujoSinCuidar(f) {
   const caja = document.querySelector(`[data-flujo="${f.id}"]`);
@@ -567,7 +1075,7 @@ function pintarFlujoSinCuidar(f) {
       <div class="fl-kpi"><span>Contestaron</span><b>${nf(t.cifras.contestados)}</b><small>${pctTxt(t.cifras.contestados, t.cifras.marcados)}</small></div>
       <div class="fl-kpi"><span>Contactos</span><b>${nf(t.negocio.contactos)}</b></div>
       <div class="fl-kpi"><span>Acuerdos</span><b>${nf(t.negocio.acuerdos)}</b><small>${moneyM(t.negocio.valor_acuerdos)}</small></div>
-      <div class="fl-kpi"><span>Recaudo</span><b>${moneyM(t.negocio.recaudo)}</b></div></div>` : '';
+      <div class="fl-kpi"><span>Recaudo</span><b>${moneyM(t.negocio.recaudo)}</b></div>${recupKpi(m)}</div>${recupDetalle(f, m)}` : '';
   const rango = f.medir_desde ? `${fecha(f.medir_desde)} al ${fecha(f.medir_hasta)}${f.hasta ? '' : ' · sigue corriendo'}` : '';
   caja.innerHTML = `<div class="panel-head fl-cab"><div>
       <h3><i class="fas fa-diagram-project"></i> ${esc(f.nombre)}</h3>
@@ -576,15 +1084,18 @@ function pintarFlujoSinCuidar(f) {
         ${f.activado && f.activado.fecha === hoy ? `<span class="fl-chip" style="background:${f.activado.error ? 'var(--critical)' : 'var(--good)'};color:#fff">${f.activado.error ? 'Activación con error' : 'Activado hoy ' + esc(f.activado.hora || '')}</span>` : ''}</div></div>
       <div class="fl-acc">${ADMIN ? `<button type="button" class="btn btn-primary btn-sm" data-acc="activar" title="Crea hoy en EstaQ las campañas, programa la carga del paso 1 y arma los puentes"><i class="fas fa-rocket"></i> Activar</button>` : ''}
       <button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-acc="mensajes" title="SMS, doble vía y SMS a quien escuchó, por operación"><i class="fas fa-comment-dots"></i> Mensajes</button>
       ${ADMIN ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="editar" title="Editar"><i class="fas fa-pen"></i> Editar</button>
         ${f.operacion !== 'TODAS' ? '<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="copiar" title="Copiar a otra operación"><i class="fas fa-copy"></i> Copiar a…</button>' : ''}
         <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" title="Borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
     <div data-activar-caja></div>
+    <div data-mensajes-caja></div>
     ${kpis}
     ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
-    <div class="fl-lienzo"><svg class="fl-svg"></svg><div class="fl-cols">${fuente0Html(f)}${f.pasos.map((p, i) => pasoHtml(f, p, i, m)).join('')}</div></div>
+    ${lienzoHtml(f, m)}
     ${f.notas ? `<p class="fl-aviso">${esc(f.notas)}</p>` : ''}`;
   caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
+  caja.querySelector('[data-acc="mensajes"]').onclick = () => abrirMensajes(f, caja);
   if (ADMIN) {
     caja.querySelector('[data-acc="activar"]').onclick = () => activar(f, caja);
     caja.querySelector('[data-acc="editar"]').onclick = () => formulario(f);
@@ -592,6 +1103,10 @@ function pintarFlujoSinCuidar(f) {
     if (bCopiar) bCopiar.onclick = () => copiar(f);
     caja.querySelector('[data-acc="borrar"]').onclick = () => borrar(f);
   }
+  caja.querySelectorAll('details.fl-recup').forEach(d => d.addEventListener('toggle', () => {
+    if (d.open) recupAbiertos.add(f.id); else recupAbiertos.delete(f.id);
+    requestAnimationFrame(() => flechas(caja));
+  }));
   caja.querySelectorAll('details.fl-porop').forEach(d => {
     d.addEventListener('toggle', () => {
       const i = Number(d.dataset.porop.split('-').pop());
@@ -599,14 +1114,20 @@ function pintarFlujoSinCuidar(f) {
       requestAnimationFrame(() => flechas(caja));
     });
   });
-  requestAnimationFrame(() => flechas(caja));
+  caja.querySelectorAll('[data-nodo]').forEach(b => {
+    const ir = () => { const v = b.dataset.nodo; abrirPop(f, caja, b, v === 'f0' ? 'f0' : Number(v)); };
+    b.addEventListener('click', e => { if (!e.target.closest('a,button:not(.node),summary')) ir(); });
+    b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ir(); } });
+  });
 }
 window.addEventListener('resize', () => document.querySelectorAll('[data-flujo]').forEach(flechas));
 
 async function iniciar() {
   $('app').innerHTML = '<p class="estado">Cargando flujos…</p>';
   try { ({ flujos, hoy } = await api('/api/flujos')); } catch (e) { return error(e); }
-  const lista = flujos.length ? flujos.map(f => `<div class="panel" data-flujo="${f.id}"></div>`).join('')
+  const activo = flujos.some(f => f.id === pestana) ? pestana : flujos[0]?.id;
+  const tabs = flujos.length > 1 ? `<div class="fl-tabs" role="tablist">${flujos.map(f => `<button type="button" class="fl-tab" role="tab" data-tab="${f.id}" aria-selected="${f.id === activo}">${esc(f.nombre)}</button>`).join('')}</div>` : '';
+  const lista = flujos.length ? tabs + flujos.map(f => `<div class="panel" data-flujo="${f.id}" ${f.id === activo ? '' : 'hidden'}></div>`).join('')
     : `<div class="panel"><p class="estado">Todavía no hay flujos.${ADMIN ? ' Crea el primero con «Nuevo desde receta»: escoges el grupo (p. ej. Perdidos), la operación y el segmento, y el flujo sale armado.' : ''}</p></div>`;
   $('app').innerHTML = `<div class="page"><div id="fl-form-caja"></div>${lista}
     <details class="notas"><summary>Cómo se mide</summary><ul>
@@ -616,6 +1137,11 @@ async function iniciar() {
       <li>Contactos, acuerdos y recaudo: los de En vivo, atribuidos a la campaña que los generó (acuerdo → la campaña de la gestión que lo creó; pago → la de su último acuerdo o contacto en 30 días).</li>
       <li>Un flujo sin fecha final se mide hasta hoy; nunca más de 92 días hacia atrás.</li>
     </ul></details></div>`;
+  $('app').querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+    pestana = Number(b.dataset.tab);
+    $('app').querySelectorAll('[data-tab]').forEach(t => t.setAttribute('aria-selected', t === b));
+    $('app').querySelectorAll('[data-flujo]').forEach(c => { c.hidden = Number(c.dataset.flujo) !== pestana; });
+  });
   for (const f of flujos) pintarFlujo(f);
   for (const f of flujos) await medir(f);   // uno a la vez para no pedir todo junto a BigQuery
 }
@@ -646,8 +1172,11 @@ function ramaForm(r = {}) {
 // Lo que pone la receta y el formulario no muestra (skill, reintentos, remarcado, % de control y las
 // campañas por operación de «Todas»): viaja escondido para que guardar o editar no lo borre.
 const EXTRA_PASO = ['skill', 'reintentos', 'remarcado_min', 'control_pct', 'por_operacion'];
+// Vista del SMS mientras se escribe (formulario)
+function previaSms(t) { const m = t.querySelector('[name="mensaje"]'); const b = t.querySelector('.sms-f .burbuja');
+  if (m && b) { b.innerHTML = m.value ? smsHtml(m.value) : 'Escribe el mensaje…'; t.querySelector('.sms-f .cnt').textContent = m.value.length; } }
 function pasoForm(p = {}) {
-  const modo = p.crear ? 'crear' : 'id';
+  const modo = p.crear ? 'crear' : p.destino_operacion ? 'operacion' : 'id';
   const extra = Object.fromEntries(EXTRA_PASO.filter(k => p[k] != null && p[k] !== '').map(k => [k, p[k]]));
   const nOps = (p.por_operacion || []).length;
   return `<div class="paso-f" data-extra="${esc(JSON.stringify(extra))}">
@@ -658,7 +1187,12 @@ function pasoForm(p = {}) {
     <div class="modo">
       <label><input type="radio" name="modo-${Math.random().toString(36).slice(2)}" value="id" ${modo === 'id' ? 'checked' : ''}> Campaña que ya existe</label>
       <label class="crear-op"><input type="radio" value="crear" ${modo === 'crear' ? 'checked' : ''}> Omnic la crea con valores por defecto</label>
+      <label class="oper-op" title="Cada cliente va a la campaña predictivo destino de su operación u operador en ⚙️ Ajustes"><input type="radio" value="operacion" ${modo === 'operacion' ? 'checked' : ''}> Predictivo de su operación (Ajustes)</label>
     </div>
+    <div class="sms-f"><div class="t"><i class="fas fa-comment-sms"></i> Mensaje del SMS</div>
+      <div class="fila"><label>Proveedor<select class="form-control form-control-sm" name="proveedor">${opcionesHtml(PROVEEDORES_SMS, p.proveedor || PROVEEDORES_SMS[0])}</select></label></div>
+      <label>Texto (variables con &#123;&#123;nombre&#125;&#125;; se envía una vez a la hora del paso, a los clientes de la rama o de la consulta)<textarea class="form-control form-control-sm" name="mensaje" rows="3" maxlength="480" placeholder="Vacío = cada cliente recibe el mensaje de su operación («Mensajes» del flujo)">${esc(p.mensaje || '')}</textarea></label>
+      <div class="fl-sms"><div class="burbuja"></div><div class="pie"><span><i class="fas fa-mobile-screen"></i> <span class="cnt">0</span> caracteres</span><span>Vista previa</span></div></div></div>
     <div class="fila modo-id">
       <label>IDs de campaña en EstaQ<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}" placeholder="181127"></label>
       <label>o un texto de su nombre<input class="form-control form-control-sm" name="buscar" maxlength="60" value="${esc(p.buscar || '')}" placeholder="RBK PERDIDOS MUDO"></label></div>
@@ -707,6 +1241,7 @@ function formulario(f = null, titulo = '') {
   function refrescar() {
     const tarjetas = [...pasosF.querySelectorAll('.paso-f')];
     const nombres = tarjetas.map((t, i) => t.querySelector('[name="nombre"]').value || `Paso ${i + 1}`);
+    const canales = tarjetas.map(t => t.querySelector('[name="canal"]').value);
     tarjetas.forEach((t, i) => {
       const canal = t.querySelector('[name="canal"]').value;
       t.style.setProperty('--c', COLOR_CANAL[canal] || 'var(--s1)');
@@ -717,11 +1252,23 @@ function formulario(f = null, titulo = '') {
       const opCrear = t.querySelector('.crear-op'), rCrear = opCrear.querySelector('input');
       opCrear.classList.toggle('off', !puedeCrear); rCrear.disabled = !puedeCrear;
       if (!puedeCrear && rCrear.checked) radios[0].checked = true;
-      const crear = rCrear.checked;
-      t.querySelector('.modo-id').hidden = crear; t.querySelector('.modo-crear').hidden = !crear;
-      const usados = new Map();
-      t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => usados.set(b.dataset.res, k)));
+      const opOper = t.querySelector('.oper-op'), rOper = opOper.querySelector('input');
+      opOper.hidden = canal !== 'Predictivo';
+      if (canal !== 'Predictivo' && rOper.checked) radios[0].checked = true;
+      const esSms = canal === 'SMS';
+      const crear = rCrear.checked && !esSms, oper = rOper.checked && !esSms;
+      t.querySelector('.modo').hidden = esSms;
+      t.querySelector('.modo-id').hidden = crear || oper || esSms; t.querySelector('.modo-crear').hidden = !crear;
+      t.querySelector('.sms-f').hidden = !esSms;
+      t.querySelector('[name="lineas"]').closest('label').hidden = esSms;
+      t.querySelector('[name="telefono"]').closest('label').hidden = esSms;
+      previaSms(t);
+      // Un resultado va a una sola rama, salvo hacia un SMS: el SMS sale a la vez que la otra rama.
+      const ramaSms = rf => canales[Number(rf.querySelector('[name="destino"]').value) - 1] === 'SMS';
+      const usadosNo = new Map(), usadosSms = new Map();
+      t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => (ramaSms(rf) ? usadosSms : usadosNo).set(b.dataset.res, k)));
       t.querySelectorAll('.rama-f').forEach((rf, k) => {
+        const usados = ramaSms(rf) ? usadosSms : usadosNo;
         rf.querySelectorAll('.chips button').forEach(b => { b.disabled = usados.has(b.dataset.res) && usados.get(b.dataset.res) !== k; });
         rf.querySelectorAll('.cajas button').forEach(b => {
           const res = CAJAS.find(c => c[0] === b.dataset.caja)[2];
@@ -756,8 +1303,9 @@ function formulario(f = null, titulo = '') {
     if (b && pasosF.children.length > 1) { b.closest('.paso-f').remove(); refrescar(); }
   });
   pasosF.addEventListener('change', refrescar);
-  pasosF.addEventListener('input', e => { if (e.target.name === 'nombre') refrescar(); });
-  $('fl-mas').onclick = () => { if (pasosF.children.length < 8) { pasosF.insertAdjacentHTML('beforeend', pasoForm()); refrescar(); } };
+  pasosF.addEventListener('input', e => { if (e.target.name === 'nombre') refrescar();
+    if (e.target.name === 'mensaje') previaSms(e.target.closest('.paso-f')); });
+  $('fl-mas').onclick = () => { if (pasosF.children.length < 10) { pasosF.insertAdjacentHTML('beforeend', pasoForm()); refrescar(); } };
   $('fl-cancelar').onclick = () => { caja.innerHTML = ''; };
   refrescar();
   $('fl-form').onsubmit = async e => {
@@ -766,13 +1314,16 @@ function formulario(f = null, titulo = '') {
     const cuerpo = { nombre: val('nombre'), operacion: val('operacion'), objetivo: val('objetivo'), desde: val('desde'),
       hasta: val('hasta'), notas: val('notas'),
       pasos: [...pasosF.querySelectorAll('.paso-f')].map(t => {
-        const crear = t.querySelector('.crear-op input').checked;
+        const esSms = t.querySelector('[name="canal"]').value === 'SMS';
+        const crear = t.querySelector('.crear-op input').checked && !esSms;
+        const oper = t.querySelector('.oper-op input').checked && !esSms;
         const v = n => t.querySelector(`[name="${n}"]`).value;
         let extra = {};
         try { extra = JSON.parse(t.dataset.extra || '{}'); } catch (e) { extra = {}; }
         return { ...extra, nombre: v('nombre'), canal: v('canal'), que_hacer: v('que_hacer'), crear,
           codigo: v('codigo'), hora: v('hora'), lineas: v('lineas'), telefono: v('telefono'), fuente: v('fuente'), consulta: v('consulta'),
-          campanas: crear ? '' : v('campanas'), buscar: crear ? '' : v('buscar'),
+          campanas: crear || oper || esSms ? '' : v('campanas'), buscar: crear || oper || esSms ? '' : v('buscar'),
+          destino_operacion: oper, mensaje: esSms ? v('mensaje') : '', proveedor: esSms ? v('proveedor') : '',
           ramas: [...t.querySelectorAll('.rama-f')].map(rf => ({
             resultados: [...rf.querySelectorAll('.chips .on')].map(b => b.dataset.res),
             destino: rf.querySelector('[name="destino"]').value })) };

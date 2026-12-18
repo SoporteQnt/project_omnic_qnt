@@ -128,13 +128,13 @@ def _recaudo_sql(desde: date, hasta: date, hoy: date) -> str:
     return "\n    UNION ALL\n    ".join(partes)
 
 
-def sql_marcador(client, desde: date, hasta: date, hoy: date) -> str:
-    """Resultados atribuidos a cada campaña por día y grupo de operación del cliente."""
+def sql_marcador(client, desde: date, hasta: date, hoy: date, detalle: bool = False) -> str:
+    """Resultados atribuidos por campaña; en detalle, conserva el cliente para Flujos."""
     ini = desde - timedelta(days=VENTANA_PAGO)
     grupo = dm._GRUPO_OPERACION_SQL.replace("Operado_Por__c", "i.Operado_Por__c")
     op_pago, joins_pago = ct.sql_operador_pago("prod.Operado_Por__c", "a.Contacto__c",
                                                "SAFE_CAST(SUBSTR(a.Fecha_Pago__c, 1, 10) AS DATE)")
-    return f"""
+    base = f"""
 WITH camp AS (
   SELECT CodCampanna AS id, ANY_VALUE(Tipo) AS Tipo, TRIM(REGEXP_REPLACE(ANY_VALUE(Nombre), r'\\s+', ' ')) AS Nombre
   FROM `{dm.TABLA_MARCADOR}` WHERE Fecha BETWEEN @ini AND @hasta GROUP BY 1
@@ -276,6 +276,17 @@ ev AS (
   SELECT e.*, e.id AS CodCampanna, e.c AS Info1, k.Tipo, k.Nombre
   FROM eventos e LEFT JOIN camp k ON k.id = e.id
 )
+"""
+    if detalle:
+        return base + f"""
+SELECT ev.Fecha AS fecha, ev.CodCampanna AS campana_id, ev.Info1 AS cliente,
+       SUM(ev.contactos) AS contactos, SUM(ev.recontactos) AS recontactos, SUM(ev.nuevos) AS nuevos,
+       SUM(ev.acuerdos) AS acuerdos, ROUND(SUM(ev.valor_acuerdos)) AS valor_acuerdos,
+       SUM(ev.clientes_recaudo) AS clientes_recaudo, ROUND(SUM(ev.recaudo)) AS recaudo
+FROM ev
+WHERE {dm._FILTRO} AND ev.CodCampanna IN UNNEST(@campanas_ids)
+GROUP BY 1, 2, 3"""
+    return base + f"""
 SELECT ev.Fecha AS fecha, ev.CodCampanna AS campana_id, ANY_VALUE(ev.Tipo) AS tipo, ANY_VALUE(ev.Nombre) AS nombre,
        IF(i.Contacto__c IS NULL, '{dm.SIN_OPERACION}', {grupo}) AS grupo,
        SUM(contactos) AS contactos, SUM(recontactos) AS recontactos, SUM(nuevos) AS nuevos,
@@ -297,6 +308,24 @@ LEFT JOIN (SELECT Contacto__c, ANY_VALUE(Operado_Por__c) AS Operado_Por__c
            FROM `{dm.TABLA_INTRADIA}` GROUP BY Contacto__c) i ON i.Contacto__c = ev.Info1
 WHERE {dm._FILTRO}
 GROUP BY 1, 2, 5, canal_fuera"""
+
+
+def eventos_compartidos(client, desde: date, hasta: date, hoy: date, campanas: list) -> list:
+    """Eventos de negocio por cliente, solo para campañas compartidas entre flujos."""
+    ids = sorted({str(c) for c in campanas if re.fullmatch(r"\d{1,20}", str(c))})
+    if not ids:
+        return []
+    ttl = CACHE_HOY if hasta >= hoy else CACHE_CERRADO
+
+    def calcular():
+        params = dm._parametros_filtro(desde, hasta, "", "", "", [], [], False) + [
+            bigquery.ScalarQueryParameter("ini", "DATE", desde - timedelta(days=VENTANA_PAGO)),
+            bigquery.ArrayQueryParameter("campanas_ids", "STRING", ids),
+        ]
+        return dm._ejecutar(client, sql_marcador(client, desde, hasta, hoy, detalle=True), params)
+
+    clave = ("resultados_flujos_compartidos", desde.isoformat(), hasta.isoformat(), tuple(ids))
+    return ct._guardado(clave, ttl, calcular)
 
 
 def _comite_anio(client, anio: int, hoy: date) -> dict:

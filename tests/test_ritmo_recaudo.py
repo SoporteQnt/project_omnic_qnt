@@ -6,6 +6,8 @@ import unittest
 from datetime import date
 
 import flujos_seguimiento as fs
+import puente_ivr as pi
+import ritmo_recaudo as rr
 
 SQL1 = "SELECT Contacto__c, tel1 FROM t"
 
@@ -14,7 +16,6 @@ def con_consulta(f):
     """La receta deja la consulta del paso 1 para que la persona la ponga; las pruebas le ponen una."""
     f["pasos"][0]["consulta"] = SQL1
     return f
-import ritmo_recaudo as rr
 
 LUNES = date(2026, 12, 7)
 SABADO = date(2026, 12, 5)
@@ -196,6 +197,39 @@ class Flujos(unittest.TestCase):
         self.assertEqual(fs.normalizar_pasos([{"nombre": "x", "canal": "IVR mudo", "crear": True}])[0]["consulta"], "")
         with self.assertRaises(ValueError):
             fs.normalizar_pasos([{"nombre": "x", "canal": "IVR mudo", "crear": True, "consulta": "x" * (fs.MAX_CONSULTA + 1)}])
+
+
+class AtribucionFlujos(unittest.TestCase):
+    def test_comparte_eventos_por_origen_y_deja_ambiguos_aparte(self):
+        flujos = [
+            {"id": 1, "pasos": [{"campanas": ["101"], "ramas": [{"destino": 2}]},
+                                {"campanas": ["900"]}]},
+            {"id": 2, "pasos": [{"campanas": ["102"], "ramas": [{"destino": 2}]},
+                                {"campanas": ["900"]}]},
+            {"id": 3, "pasos": [{"campanas": ["900"]}]},
+        ]
+        claves = {cliente: pi.clave_cliente(cliente, "") for cliente in ("c1", "c2", "c3", "c4")}
+        envios = [
+            {"campana_origen": "101", "campana_destino": "900", "clave": claves["c1"]},
+            {"campana_origen": "102", "campana_destino": "900", "clave": claves["c2"]},
+            {"campana_origen": "999", "campana_destino": "900", "clave": claves["c4"]},
+        ]
+        eventos = [{"campana_id": "900", "clave": claves[cliente], "contactos": 1,
+                    "acuerdos": 1, "valor_acuerdos": valor, "recaudo": pago}
+                   for cliente, valor, pago in (("c1", 100, 10), ("c2", 200, 20),
+                                                ("c3", 300, 30), ("c4", 400, 40))]
+
+        por_flujo = {fid: fs.atribuir_eventos_compartidos(flujos, eventos, envios, fid)
+                     for fid in (1, 2, 3)}
+
+        self.assertEqual(por_flujo[1]["por_campana"]["900"]["valor_acuerdos"], 100)
+        self.assertEqual(por_flujo[2]["por_campana"]["900"]["valor_acuerdos"], 200)
+        self.assertEqual(por_flujo[3]["por_campana"]["900"]["valor_acuerdos"], 300)
+        self.assertEqual(por_flujo[3]["sin_atribuir"]["900"]["valor_acuerdos"], 400)
+        self.assertEqual(sum(r["por_campana"]["900"]["acuerdos"] for r in por_flujo.values()), 3)
+        self.assertEqual(por_flujo[3]["sin_atribuir"]["900"]["recaudo"], 40)
+        self.assertTrue(por_flujo[3]["mostrar_sin_atribuir"])
+        self.assertFalse(por_flujo[1]["mostrar_sin_atribuir"])
 
 
 class Desconectados(unittest.TestCase):

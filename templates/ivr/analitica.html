@@ -1,0 +1,793 @@
+{% extends "layouts/adminlte.html" %}
+
+{% block title %}Analítica · Marcador{% endblock %}
+{% block page_title %}Campañas de Analítica{% endblock %}
+{% block page_subtitle %}¿Están sirviendo? Cada campaña de Analítica contra las campañas externas de su misma operación y tipo, con su flujo completo{% endblock %}
+
+{% block extra_css %}
+<style>
+  /* Analítica = azul de la marca; campañas externas = gris. Los textos usan tintas, nunca el color de la serie. */
+  .an { --c-ana: var(--primary-600); --c-ger: var(--n-400); --c-mal: var(--danger-fg); --c-bien: var(--success-fg);
+        display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .an > *, .an .ficha-grid > * { min-width: 0; }   /* que el flujo y las tablas anchas hagan scroll dentro, no estiren la página */
+  .an .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); }
+  .an .panel > h3 { font-size: var(--fs-md); font-weight: 700; margin: 0; padding: 14px 16px 0; color: var(--text); display: flex; gap: 8px; align-items: center; }
+  .an .panel > h3 small { font-weight: 500; font-size: var(--fs-xs); color: var(--text-3); }
+  .an .panel > .sub { padding: 2px 16px 0; font-size: var(--fs-xs); color: var(--text-3); margin: 0; }
+  .an .cuerpo { padding: 12px 16px 16px; }
+  /* Secciones desplegables (jtortiz 14/12/2026: «hazlo desplegables») */
+  /* Barra de título = botón: se ve que abre y cierra (14/12/2026: «no me sale como desplegable»). */
+  .an details.panel > summary { list-style: none; cursor: pointer; padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center;
+    font-size: var(--fs-md); font-weight: 700; color: var(--text); border-radius: var(--r-lg); user-select: none; }
+  .an details.panel[open] > summary { border-bottom: 1px solid var(--border); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+  .an details.panel > summary:hover { background: var(--n-50); }
+  .an details.panel > summary:focus-visible { outline: 2px solid var(--primary-600); outline-offset: 2px; }
+  .an details.panel > summary::-webkit-details-marker { display: none; }
+  .an details.panel > summary small { font-weight: 500; font-size: var(--fs-xs); color: var(--text-3); }
+  .an details.panel > summary .tog { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px;
+    border: 1px solid var(--primary-600); border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 600; color: var(--primary-600); background: var(--surface); }
+  .an details.panel > summary:hover .tog { background: var(--primary-50); }
+  .an details.panel > summary .tog i { transition: transform var(--dur-fast, .15s); }
+  .an details.panel[open] > summary .tog i { transform: rotate(180deg); }
+  .an details.panel[open] > summary .tog .ver, .an details.panel:not([open]) > summary .tog .ocultar { display: none; }
+  .an details.panel > .sub { padding-top: 10px; }
+  /* Categoría que se despliega con sus campañas */
+  .an tr.cat-fila { cursor: pointer; }
+  .an tr.cat-fila td:first-child { white-space: nowrap; }
+  .an tr.cat-fila:hover td { background: var(--primary-50); }
+  .an tr.cat-fila td:first-child i { color: var(--text-3); width: 14px; transition: transform var(--dur-fast, .15s); }
+  .an tr.cat-fila.abierta td:first-child i { transform: rotate(90deg); }
+  .an tr.cat-det > td { background: var(--n-50); padding: 8px 12px 12px 34px; }
+  .an tr.cat-det table { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
+  .an tr.cat-det .lado { font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); margin: 6px 0 4px; }
+  .an .graficas-ops { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .an .graficas-ops h4 { font-size: var(--fs-sm); font-weight: 700; margin: 0 0 6px; color: var(--text); }
+  .an .vs .k .aj { font-size: 10px; color: var(--text-3); }
+
+  /* Filtros */
+  .an .filtros { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; padding: 14px 16px; }
+  .an .filtros label { display: block; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); margin: 0 0 4px; }
+  .an .filtros input, .an .filtros select { height: 32px; border: 1px solid var(--border-strong); border-radius: var(--r-md);
+    padding: 0 8px; background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-sm); }
+  .an .presets { display: flex; flex-wrap: wrap; gap: 4px; }
+  .an .presets button, .an .btn-a { height: 32px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md);
+    background: var(--surface); color: var(--text-2); font: inherit; font-size: var(--fs-sm); cursor: pointer; white-space: nowrap; }
+  .an .presets button.on { background: var(--primary-50); border-color: var(--primary-600); color: var(--primary-700); font-weight: 600; }
+  .an .btn-a.prim { background: var(--primary-600); border-color: var(--primary-600); color: var(--text-on-primary, #fff); font-weight: 600; }
+  .an .btn-a:disabled { opacity: .6; cursor: wait; }
+  .an .estado { font-size: var(--fs-xs); color: var(--text-3); margin-left: auto; align-self: center; }
+  .an .estado.error { color: var(--c-mal); }
+
+  /* Comparación principal: Analítica | Campañas externas */
+  .an .vs { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .an .vs .k { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 12px; display: grid; gap: 6px; background: var(--surface); }
+  .an .vs .k .t { font-size: var(--fs-xs); color: var(--text-2); font-weight: 600; }
+  .an .vs .k .f { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; align-items: center; font-size: var(--fs-sm); }
+  .an .vs .k .f .q { font-size: var(--fs-xs); color: var(--text-3); }
+  .an .vs .k .f .barra { height: 6px; border-radius: 3px; background: var(--n-100); overflow: hidden; }
+  .an .vs .k .f .barra i { display: block; height: 100%; }
+  .an .vs .k .f b { font-variant-numeric: tabular-nums; }
+  .an .vs .k .gana { font-size: var(--fs-xs); font-weight: 700; }
+  .an .vs .k .gana.si { color: var(--c-bien); } .an .vs .k .gana.no { color: var(--c-mal); } .an .vs .k .gana.igual { color: var(--text-3); }
+  .an .veredicto { margin-top: 12px; padding: 10px 14px; border-radius: var(--r-md); background: var(--surface-2, var(--n-50));
+    border-left: 4px solid var(--c-ana); font-size: var(--fs-sm); color: var(--text); }
+
+  /* Tablas */
+  .an .tabla { width: 100%; overflow-x: auto; }
+  .an table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+  .an th { text-align: left; font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); padding: 8px 10px; border-bottom: 1px solid var(--border-strong);
+    background: var(--surface-2, var(--n-50)); white-space: nowrap; position: sticky; top: 0; }
+  .an th.ord { cursor: pointer; } .an th.ord:hover { color: var(--primary-600); }
+  .an td { padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .an td.n, .an th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #tLista td:first-child { white-space: nowrap; }
+  .an tr.clic { cursor: pointer; } .an tr.clic:hover td { background: var(--primary-50); }
+  .an tr.sel td { background: var(--primary-50); }
+  .an td .nom { font-weight: 600; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  .an td .id { font-size: var(--fs-xs); color: var(--text-3); }
+  .an .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--r-pill); font-size: 11px; font-weight: 700;
+    border: 1px solid currentColor; white-space: nowrap; }
+  .an .chip.bien { color: var(--c-bien); } .an .chip.mal { color: var(--c-mal); } .an .chip.medio { color: var(--warning-fg); } .an .chip.gris { color: var(--text-3); }
+  .an .lista-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 0 16px 10px; }
+  .an .lista-filtros label { display: block; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); margin: 0 0 4px; }
+  .an .lista-filtros input, .an .lista-filtros select { height: 30px; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 8px;
+    background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-sm); }
+  .an .lista-filtros .cuenta { font-size: var(--fs-xs); color: var(--text-3); align-self: center; }
+  .an .vacio { padding: 24px; text-align: center; color: var(--text-3); font-size: var(--fs-sm); }
+  .an .grafica { position: relative; height: 280px; }
+
+  /* Ficha de la campaña */
+  .an .ficha-cab { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; padding: 14px 16px 0; }
+  .an .ficha-cab h3 { font-size: var(--fs-lg); font-weight: 700; margin: 0; color: var(--text); }
+  .an .ficha-cab .meta { font-size: var(--fs-xs); color: var(--text-3); }
+  .an .ficha-cab .cerrar { margin-left: auto; }
+  .an .ficha-datos { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 16px 0; font-size: var(--fs-sm); color: var(--text-2); }
+  .an .ficha-datos b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+  /* Flujo horizontal: fila 1 nodos y flechas, fila 2 lo que se pierde en cada paso */
+  .an .flujo-wrap { overflow-x: auto; padding: 14px 16px 6px; }
+  .an .flujo { --an-nodo: 128px; --an-flecha: 100px; display: grid; grid-template-rows: auto auto; gap: 0; align-items: stretch; min-width: max-content; }
+  .an .flujo .nodo { border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 10px 10px 8px; background: var(--surface);
+    display: grid; gap: 2px; align-content: start; border-top: 4px solid var(--c-ana); }
+  .an .flujo .nodo.cad { border-top-color: var(--warning-fg); border-style: dashed; }
+  .an .flujo .nodo.fin { border-top-color: var(--c-bien); }
+  .an .flujo .nodo small { font-size: 11px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: .02em; }
+  .an .flujo .nodo b { font-size: 22px; line-height: 26px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+  .an .flujo .nodo span { font-size: 11px; color: var(--text-3); line-height: 1.35; }
+  .an .flujo .flecha { display: grid; place-items: center; align-content: center; gap: 2px; color: var(--text-3); }
+  .an .flujo .flecha i { font-size: 18px; color: var(--border-strong); }
+  .an .flujo .flecha em { font-style: normal; font-size: 12px; font-weight: 700; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .an .flujo .fuga { margin: 8px 4px 0; border-radius: var(--r-sm); padding: 6px 6px; background: var(--n-50); border: 1px dashed var(--border-strong);
+    font-size: 11px; color: var(--text-2); line-height: 1.4; align-self: start; }
+  .an .flujo .fuga b { color: var(--c-mal); font-variant-numeric: tabular-nums; }
+  .an .flujo .fuga .t { display: block; font-weight: 700; color: var(--c-mal); margin-bottom: 2px; }
+  .an .destinos { display: grid; gap: 3px; margin-top: 4px; }
+  .an .destinos button { font: inherit; font-size: 11px; text-align: left; border: 0; background: none; padding: 0; color: var(--link, var(--primary-600));
+    cursor: pointer; display: flex; justify-content: space-between; gap: 6px; }
+  .an .destinos button:hover { text-decoration: underline; }
+  .an .flujo .destinos b { font-size: 11px; line-height: 1.4; font-weight: 700; }
+  .an .nota { font-size: var(--fs-xs); color: var(--text-3); padding: 0 16px; margin: 6px 0 0; }
+
+  .an .ficha-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; padding: 12px 16px 16px; }
+  .an .ficha-grid h4 { font-size: var(--fs-sm); font-weight: 700; margin: 0 0 8px; color: var(--text); }
+  .an .ficha-grid h4 .sub-h { font-weight: 500; font-size: var(--fs-xs); color: var(--text-3); }
+  .an .comp td .bar { height: 6px; border-radius: 3px; background: var(--n-100); margin-top: 3px; overflow: hidden; }
+  .an .comp td .bar i { display: block; height: 100%; background: var(--c-ana); }
+  .an .comp td.ger .bar i { background: var(--c-ger); }
+  .an .comp td.mejor .bar i { background: var(--c-bien); }
+  .an details.leyenda { padding: 12px 16px; font-size: var(--fs-sm); color: var(--text-2); }
+  .an details.leyenda summary { cursor: pointer; font-weight: 600; color: var(--text); }
+  .an details.leyenda li { margin: 4px 0; }
+  @media (max-width: 640px) { .an .estado { margin-left: 0; width: 100%; } .an .ficha-grid { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="an" id="an">
+  <div class="panel">
+    <div class="filtros">
+      <div><label>Periodo</label>
+        <div class="presets" id="presets">
+          <button type="button" data-p="mes" class="on">Este mes</button>
+          <button type="button" data-p="mes_ant">Mes anterior</button>
+          <button type="button" data-p="30">Últimos 30 días</button>
+          <button type="button" data-p="90">Últimos 3 meses</button>
+        </div></div>
+      <div><label for="desde">Desde</label><input type="date" id="desde"></div>
+      <div><label for="hasta">Hasta</label><input type="date" id="hasta"></div>
+      <div><label for="tipo">Tipo de campaña</label>
+        <select id="tipo"><option value="">Todas</option><option value="Predictivo">Predictivo</option><option value="IVR">IVR (audio, cola, doble/triple vía)</option></select></div>
+      <button type="button" class="btn-a prim" id="btnBuscar"><i class="fas fa-sync-alt"></i> Actualizar</button>
+      <span class="estado" id="estado" aria-live="polite"></span>
+    </div>
+  </div>
+
+  <details class="panel" id="pResumen" open hidden>
+    <summary><i class="fas fa-scale-balanced"></i> Analítica contra campañas externas <small id="resumenSub"></small><span class="tog"><span class="ver">Desplegar</span><span class="ocultar">Ocultar</span><i class="fas fa-chevron-down"></i></span></summary>
+    <p class="sub">Cada indicador sobre lo marcado. Contactos, acuerdos y recaudo son los que generó la campaña (las mismas reglas del Tablero y En vivo).
+      <b>Campañas externas con la misma mezcla</b>: el promedio de las campañas externas en cada operación y tipo, pesado como lo marcó Analítica (si no, comparar
+      con un lado que tiene más IVR, que casi no da contactos, favorece al otro).</p>
+    <div class="cuerpo"><div class="vs" id="vs"></div><div class="veredicto" id="veredicto"></div></div>
+  </details>
+
+  <details class="panel" id="pOps" hidden>
+    <summary><i class="fas fa-layer-group"></i> Analítica dentro de cada operación <small id="opsSub">misma operación y mismo tipo</small><span class="tog"><span class="ver">Desplegar</span><span class="ocultar">Ocultar</span><i class="fas fa-chevron-down"></i></span></summary>
+    <p class="sub">Predictivo: contactos por 1.000 marcados. IVR: positivos por 1.000 marcados (el IVR casi no genera contactos propios:
+      sus positivos pasan al predictivo). Con menos de 1.000 marcados de un lado no se da veredicto.</p>
+    <div class="cuerpo">
+      <div class="graficas-ops">
+        <div><h4>Predictivo · contactos por 1.000 marcados</h4><div class="grafica"><canvas id="gOps" aria-label="Predictivo: contactos por 1.000 marcados, Analítica contra campañas externas"></canvas></div></div>
+        <div><h4>IVR · positivos por 1.000 marcados</h4><div class="grafica"><canvas id="gOpsIvr" aria-label="IVR: positivos por 1.000 marcados, Analítica contra campañas externas"></canvas></div></div>
+      </div>
+      <div class="tabla" style="margin-top:12px"><table id="tOps"></table></div>
+    </div>
+  </details>
+
+  <details class="panel" id="pLista" hidden>
+    <summary><i class="fas fa-flask"></i> Campañas de Analítica <small id="listaSub">clic en una para ver su flujo</small><span class="tog"><span class="ver">Desplegar</span><span class="ocultar">Ocultar</span><i class="fas fa-chevron-down"></i></span></summary>
+    <div class="lista-filtros" style="padding-top:10px">
+      <div><label for="fOp">Operación</label><select id="fOp"><option value="">Todas</option></select></div>
+      <div><label for="fEtapa">Etapa (por el nombre)</label><select id="fEtapa"><option value="">Todas</option></select></div>
+      <div><label for="fPos">Frente a su categoría</label><select id="fPos"><option value="">Todas</option>
+        <option value="bien">Arriba</option><option value="medio">En el medio</option><option value="mal">Abajo</option><option value="gris">Pocos datos</option></select></div>
+      <div><label for="fTexto">Buscar</label><input type="search" id="fTexto" placeholder="Nombre o ID"></div>
+      <span class="cuenta" id="cuenta"></span>
+    </div>
+    <div class="tabla" style="max-height:520px"><table id="tLista"></table></div>
+  </details>
+
+  <details class="panel" id="pFicha" open hidden>
+    <summary><i class="fas fa-diagram-project"></i> Flujo de la campaña <small id="fichaSub"></small><span class="tog"><span class="ver">Desplegar</span><span class="ocultar">Ocultar</span><i class="fas fa-chevron-down"></i></span></summary>
+    <div class="ficha-cab"><h3 id="fNombre"></h3><span class="meta" id="fMeta"></span>
+      <button type="button" class="btn-a cerrar" id="fCerrar"><i class="fas fa-xmark"></i> Cerrar</button></div>
+    <div class="ficha-datos" id="fDatos"></div>
+    <div class="flujo-wrap"><div class="flujo" id="fFlujo"></div></div>
+    <p class="nota" id="fNota"></p>
+    <div class="ficha-grid">
+      <div><h4>Frente a su categoría</h4><div class="tabla"><table class="comp" id="fComp"></table></div></div>
+      <div><h4>Por hora del día</h4><div class="grafica" style="height:240px"><canvas id="gHoras"></canvas></div></div>
+      <div id="cajaDias" hidden><h4>Por día <small class="sub-h" id="diasSub"></small></h4><div class="grafica" style="height:240px"><canvas id="gDias"></canvas></div></div>
+    </div>
+  </details>
+
+  <div class="panel">
+    <details class="leyenda"><summary>Cómo se calcula</summary>
+      <ul>
+        <li><b>Analítica</b>: la creó Juliana.Tique o Brayan.rodriguez en EstaQ, o su base se cargó desde Omnic en este PC (aunque EstaQ diga que la creó otra persona).
+          No se evalúan las de <b>localización</b> (tampoco los IVR mudos de localización ni NO LOCALIZADOS), las que dicen <b>JEFF</b> ni las de <b>teléfonos nuevos</b>.
+          Si no se sabe quién la creó, decide el nombre (ANAL…, ANA o AN). Las demás son <b>campañas externas</b>. Quién creó cada campaña sale del listado de EstaQ que guarda la Bitácora.</li>
+        <li><b>Operación</b>: la de la mayoría de los clientes que marcó (su operador actual en el intradía). Si ninguna pasa del 60 % es <b>Varias</b>. <b>Tipo</b>: Predictivo o IVR (audio, cola, doble/triple vía).
+          Las campañas que llegan a BigQuery sin nombre ni tipo toman los de su carga en Omnic; si no se cargaron desde Omnic quedan como <b>Sin tipo</b> (cuentan en los totales, no en las categorías).</li>
+        <li><b>Categoría</b> = misma operación y mismo tipo, en el mismo periodo. El <b>predictivo</b> se mide por contactos por 1.000 marcados; el <b>IVR</b>, por positivos por 1.000 marcados
+          (el IVR casi no genera contactos propios: sus positivos pasan al predictivo). Cada campaña con 300 marcados o más se ubica entre las campañas externas de su categoría:
+          <b>Arriba</b> (mejor que 2 de cada 3), <b>En el medio</b> o <b>Abajo</b> (peor que 2 de cada 3).</li>
+        <li><b>Campañas externas con la misma mezcla</b> (tarjetas de arriba): la tasa de las campañas externas en cada categoría, pesada por lo que marcó Analítica en esa categoría.
+          Así ninguno de los dos lados gana o pierde solo por tener más IVR o más de una operación.</li>
+        <li><b>Recaudo</b> va por la fecha del pago: un pago del periodo de una campaña que marcó antes del periodo no aparece aquí (sí en el total del Tablero).</li>
+        <li><b>Marcados, contestados, máquina, positivos, al asesor y minutos hablados</b>: los del Tablero (Campanas_Marcador). <b>Contactos</b> (contactos + recontactos), <b>acuerdos</b> y <b>recaudo</b>: los que generó la campaña, con las reglas de En vivo (solo cuenta una llamada en la que el cliente habló con un asesor o interactuó).</li>
+        <li><b>Puente</b>: los positivos que el puente en vivo de este PC mandó de la campaña a un predictivo (y los que le llegaron).</li>
+        <li>El marcador llega a BigQuery con ~30 min de retraso; acuerdos y pagos siguen llegando días después del contacto.</li>
+      </ul>
+    </details>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="{{ url_for('static', filename='omnic/graficas.js') }}"></script>
+<script>
+(function () {
+  'use strict';
+  const el = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const nf = (n, d = 0) => (n == null || !isFinite(n)) ? '–' : Number(n).toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pct = (v, d = 1) => v == null || !isFinite(v) ? '–' : nf(v * 100, d) + ' %';
+  const money = n => (n == null || !isFinite(n)) ? '–' : (Math.abs(n) >= 1e6 ? '$' + nf(n / 1e6, 1) + ' M' : '$' + nf(n));
+  const div = (a, b) => b ? (a || 0) / b : null;
+  const dos = n => String(n).padStart(2, '0');
+  const iso = d => `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`;
+  const css = getComputedStyle(document.documentElement);
+  const tok = (n, d) => (css.getPropertyValue(n) || '').trim() || d;
+  const C_ANA = tok('--primary-600', '#1570ef'), C_GER = tok('--n-400', '#98a2b3'), C_BIEN = tok('--success-fg', '#067647');
+
+  const MIN_COMP = 1000;     // marcados por lado para dar veredicto en una categoría
+  const MIN_CAMP = 300;      // marcados para ubicar una campaña en su categoría
+  const MIN_OP_PCT = 60;     // menos que esto de una operación = Varias
+  const TIPOS_IVR = ['Audio', 'Cola', 'ColaOpcion'];
+  const NOMBRE_OP = { DIGITAL: 'Digital', SATELITES: 'Satélites', MANTENIMIENTO: 'Mantenimiento', RBK: 'RBK', JURIDICO: 'Jurídico',
+                      RECAUDO: 'Recaudo', OTROS: 'Otros', 'SIN DATOS': 'Sin datos', VARIAS: 'Varias' };
+  const ORDEN_OP = ['DIGITAL', 'SATELITES', 'MANTENIMIENTO', 'RBK', 'JURIDICO', 'RECAUDO', 'VARIAS', 'OTROS', 'SIN DATOS'];
+  const NOMBRE_TIPO = { Predictivo: 'Predictivo', Audio: 'IVR audio', Cola: 'IVR cola', ColaOpcion: 'IVR doble/triple vía' };
+
+  // Analítica = la subió el equipo (creador en EstaQ) y no es de localización, JEFF ni teléfonos nuevos
+  // (esas quedan aparte). Sin creador conocido decide el nombre. Igual que analitica_marcador.clasificar.
+  const normaliza = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+  const PATRON_ANA = /(^|[^A-Z0-9])(ANAL|ANA(?![A-Z0-9])|AN(?![A-Z0-9]))/;
+  let EQUIPO = ['juliana.tique', 'brayan.rodriguez'];
+  let EXCLUIR = /LOCALIZACI|NO LOCALIZ|\bLOC\b|JEFF|TELEFONOS? NUEVOS|TEL NUEVOS|NUEVOS TEL/;
+  // omnic: la base se cargó desde Omnic en este PC: la subió el equipo aunque EstaQ diga otro creador.
+  function clasificar(nombre, creador, omnic) {
+    const delEquipo = omnic || (creador ? EQUIPO.includes(String(creador).trim().toLowerCase()) : PATRON_ANA.test(normaliza(nombre)));
+    if (!delEquipo) return 'gerentes';
+    return EXCLUIR.test(normaliza(nombre).replace(/[_-]/g, ' ')) ? 'excluida' : 'analitica';
+  }
+  let excluidas = [];
+  const ETAPAS = [['Perdidos', /PERDID|PERIDO|PERD\b|PERDI\b/], ['Localización', /LOCALIZ|\bLOC\b/],
+                  ['Sin contacto', /SIN CONT|\bSINC\b|NO CONT|NO CONAT/], ['Acuerdo caído', /CAID|RECUPERA/],
+                  ['Positivos', /POSITIV|\bPOS\b/], ['Contactados', /CONTACT|\bCONT\b/]];
+  const etapaDe = nombre => { const n = normaliza(nombre).replace(/[_-]/g, ' '); const e = ETAPAS.find(([, p]) => p.test(n)); return e ? e[0] : 'Otra'; };
+
+  let C = [];               // campañas del periodo (las dos)
+  let filtrosUsados = {};
+  let VIG = {};             // {campaña: [inicio, fin]} programados en EstaQ (si se conocen)
+  let orden = { col: 'fecha', dir: -1 };
+  let selId = '';
+  const graf = {};
+
+  function showToast(msg, type) { if (window.registrarAvisoPantalla) registrarAvisoPantalla(msg, type); }
+  function estado(txt, error) { const e = el('estado'); e.textContent = txt; e.className = 'estado' + (error ? ' error' : ''); }
+
+  /* ---------- periodo ---------- */
+  function preset(p) {
+    const h = new Date();
+    let d = new Date(h.getFullYear(), h.getMonth(), 1), a = h;
+    if (p === 'mes_ant') { d = new Date(h.getFullYear(), h.getMonth() - 1, 1); a = new Date(h.getFullYear(), h.getMonth(), 0); }
+    if (p === '30') { d = new Date(h); d.setDate(d.getDate() - 29); }
+    if (p === '90') { d = new Date(h); d.setDate(d.getDate() - 89); }
+    el('desde').value = iso(d); el('hasta').value = iso(a);
+    document.querySelectorAll('#presets button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
+  }
+  document.querySelectorAll('#presets button').forEach(b => b.addEventListener('click', () => { preset(b.dataset.p); buscar(); }));
+  ['desde', 'hasta'].forEach(id => el(id).addEventListener('change', () => document.querySelectorAll('#presets button').forEach(b => b.classList.remove('on'))));
+  el('btnBuscar').addEventListener('click', buscar);
+  el('tipo').addEventListener('change', pintarTodo);
+
+  async function leer(url) {
+    const r = await fetch(url, { headers: { Accept: 'application/json' } });
+    const t = await r.text();
+    let d; try { d = JSON.parse(t); } catch (e) { throw new Error(`Error del servidor (HTTP ${r.status}).`); }
+    if (!d.success) throw new Error(d.message || 'No se pudo leer.');
+    return d;
+  }
+
+  /* ---------- carga ---------- */
+  let pedido = 0;
+  async function buscar() {
+    const desde = el('desde').value, hasta = el('hasta').value;
+    if (!desde || !hasta || desde > hasta) { estado('Revisa las fechas.', true); return; }
+    const yo = ++pedido;
+    el('btnBuscar').disabled = true;
+    estado('Leyendo el marcador, los resultados y las operaciones (puede tardar con 3 meses)…');
+    const q = `desde=${desde}&hasta=${hasta}`;
+    try {
+      const [dash, res, ops] = await Promise.all([leer(`/api/ivr/dashboard?${q}`), leer(`/api/ivr/resultados?${q}`),
+                                                  leer(`/api/ivr/analitica/operaciones?${q}`)]);
+      if (yo !== pedido) return;
+      if (ops.equipo) EQUIPO = ops.equipo.map(u => u.toLowerCase());
+      if (ops.excluir) EXCLUIR = new RegExp(ops.excluir);
+      VIG = ops.vigencia || {};
+      armar(dash, res, ops.operaciones || {}, ops.creadores || {}, ops.omnic || {});
+      filtrosUsados = { desde, hasta, porDia: res.por_campana_dia || [] };
+      const n = C.filter(c => c.ana).length, sinBq = C.concat(excluidas).filter(c => c.sinNombreBq).length;
+      estado(`${nf(C.length + excluidas.length)} campañas del ${desde} al ${hasta}: ${nf(n)} de Analítica, ${nf(C.length - n)} externas`
+        + ` y ${nf(excluidas.length)} de Analítica que no se evalúan (localización, JEFF, teléfonos nuevos).`
+        + (sinBq ? ` ${nf(sinBq)} llegaron a BigQuery sin nombre ni tipo: se completan con lo cargado desde Omnic y se clasifican por quién las creó.` : '')
+        + (ops.aviso_creadores ? ` ${ops.aviso_creadores}` : ''), !!ops.aviso_creadores);
+      selId = ''; el('pFicha').hidden = true;
+      llenarFiltrosLista();
+      pintarTodo();
+    } catch (e) {
+      if (yo === pedido) estado(e.message, true);
+    } finally {
+      if (yo === pedido) el('btnBuscar').disabled = false;
+    }
+  }
+
+  function armar(dash, res, ops, creadores, omnic) {
+    const rc = res.por_campana || {};
+    // Las campañas que llegan a BigQuery sin nombre ni tipo (el 30/11/2026 llegaron así 80) NO se
+    // descartan: nombre y tipo salen de lo cargado desde Omnic y se clasifican por quién las creó.
+    C = (dash.campanas || []).filter(c => c.tipo !== 'Agente').map(c => {
+      const id = String(c.campana_id), r = rc[id] || {}, o = ops[id] || {}, om = omnic[id];
+      const nombre = c.nombre || (om && om.nombre) || '', tipo = c.tipo || (om && om.tipo) || '';
+      const creador = creadores[id] || '', clase = clasificar(nombre, creador, !!om);
+      const op = !o.operacion ? 'SIN DATOS' : (o.pct != null && o.pct < MIN_OP_PCT ? 'VARIAS' : o.operacion);
+      const m = c.marcados || 0, cont = (r.contactos || 0) + (r.recontactos || 0), min = (c.segundos_hablados || 0) / 60;
+      const ivr = TIPOS_IVR.includes(tipo);
+      return {
+        id, nombre: nombre || '(sin nombre en BigQuery)', sinNombreBq: !c.nombre, tipo: tipo || 'Sin tipo',
+        grupoTipo: ivr ? 'IVR' : tipo === 'Predictivo' ? 'Predictivo' : 'Sin tipo', ivr, ana: clase === 'analitica', clase, creador, omnic: !!om,
+        etapa: etapaDe(nombre), op, opPct: o.pct, opMayor: o.operacion, fecha: c.fecha || '', primera: c.primera || '', ultima: c.ultima || '',
+        base: c.base || 0, marcados: m, sin_marcar: Math.max(0, (c.base || 0) - m), contestados: c.contestados || 0,
+        maquina: c.maquina || 0, no_contesta: c.no_contesta || 0, desconectado: c.desconectado || 0, otro: c.otro || 0,
+        positivos: c.positivos_ivr || 0, escucho: c.escucho || 0, interactuo: c.interactuo || 0, sin_procesar: c.sin_procesar || 0,
+        al_agente: c.al_agente || 0, atendidas: c.atendidas_agente || 0, llamadas: c.llamadas || 0, min,
+        contactos: cont, nuevos: r.nuevos || 0, acuerdos: r.acuerdos || 0, valor_acuerdos: r.valor_acuerdos || 0,
+        clientes_recaudo: r.clientes_recaudo || 0, recaudo: r.recaudo || 0, reco: (c.recomendacion || {}).accion || '',
+      };
+    });
+    // Localización, JEFF y teléfonos nuevos del equipo: fuera de la comparación (ni Analítica ni externas).
+    excluidas = C.filter(c => c.clase === 'excluida');
+    C = C.filter(c => c.clase !== 'excluida');
+    C.forEach(c => {
+      c.k_cont = div(c.contactos * 1000, c.marcados); c.k_acu = div(c.acuerdos * 1000, c.marcados);
+      c.k_pos = div(c.positivos * 1000, c.marcados);
+      c.p_cont = div(c.contestados, c.marcados); c.rpm = div(c.recaudo, c.marcados); c.min_cont = div(c.min, c.contactos);
+      c.cat = `${c.op}|${c.grupoTipo}`;
+      c.k_main = c.ivr ? c.k_pos : c.k_cont;   // con qué se mide: IVR = positivos, predictivo = contactos
+    });
+    // Posición de cada campaña entre las campañas externas de su categoría (su indicador principal).
+    const gerPorCat = {};
+    C.filter(c => !c.ana && c.marcados >= MIN_CAMP).forEach(c => (gerPorCat[c.cat] = gerPorCat[c.cat] || []).push(c.k_main));
+    C.forEach(c => {
+      const g = gerPorCat[c.cat] || [];
+      if (c.marcados < MIN_CAMP || g.length < 3 || c.grupoTipo === 'Sin tipo') { c.pos = null; c.posClase = 'gris'; return; }
+      c.pos = g.filter(v => v < c.k_main).length / g.length;
+      c.posN = g.length;
+      c.posClase = c.pos >= 2 / 3 ? 'bien' : c.pos >= 1 / 3 ? 'medio' : 'mal';
+    });
+  }
+
+  function sumar(xs) {
+    const t = { campanas: xs.length };
+    ['base', 'marcados', 'contestados', 'positivos', 'al_agente', 'min', 'contactos', 'nuevos', 'acuerdos', 'valor_acuerdos', 'recaudo',
+     'maquina', 'no_contesta', 'desconectado', 'otro', 'sin_marcar', 'atendidas', 'llamadas'].forEach(k => { t[k] = xs.reduce((s, c) => s + (c[k] || 0), 0); });
+    t.k_cont = div(t.contactos * 1000, t.marcados); t.k_acu = div(t.acuerdos * 1000, t.marcados);
+    t.k_pos = div(t.positivos * 1000, t.marcados);
+    t.p_cont = div(t.contestados, t.marcados); t.rpm = div(t.recaudo, t.marcados); t.min_cont = div(t.min, t.contactos);
+    t.p_marc = div(t.marcados, t.base);
+    return t;
+  }
+
+  // Indicadores como numerador / denominador (para sumar y para la misma mezcla).
+  const MET = {
+    p_cont: ['contestados', 'marcados', 1], k_cont: ['contactos', 'marcados', 1000], k_acu: ['acuerdos', 'marcados', 1000],
+    rpm: ['recaudo', 'marcados', 1], min_cont: ['min', 'contactos', 1], k_pos: ['positivos', 'marcados', 1000],
+  };
+  // Campañas externas con la misma mezcla que Analítica: en cada categoría (operación × tipo) la tasa de las
+  // campañas externas, pesada por lo que Analítica tiene en esa categoría (su denominador). Las categorías sin
+  // campañas externas no cuentan. Es la comparación justa: cada lado con la misma mezcla de operaciones y tipos.
+  function mismaMezcla(xs, k) {
+    const [num, den, mult] = MET[k], g = {};
+    xs.forEach(c => { const x = g[c.cat] = g[c.cat] || { an: 0, ad: 0, gn: 0, gd: 0 }; if (c.ana) { x.an += c[num] || 0; x.ad += c[den] || 0; } else { x.gn += c[num] || 0; x.gd += c[den] || 0; } });
+    let sa = 0, sw = 0, sg = 0;
+    Object.values(g).forEach(x => { if (x.ad > 0 && x.gd > 0) { sw += x.ad; sa += x.an; sg += x.ad * (x.gn / x.gd); } });
+    return sw ? { a: sa / sw * mult, g: sg / sw * mult, cubre: sw } : { a: null, g: null, cubre: 0 };
+  }
+  const delTipo = () => { const t = el('tipo').value; return C.filter(c => !t || c.grupoTipo === t); };
+
+  function pintarTodo() {
+    if (!C.length) return;
+    pintarResumen(); pintarOps(); pintarLista();
+    if (selId) abrirFicha(selId, false);
+  }
+
+  /* ---------- resumen ---------- */
+  function pintarResumen() {
+    const xs = delTipo(), A = sumar(xs.filter(c => c.ana)), G = sumar(xs.filter(c => !c.ana));
+    el('resumenSub').textContent = `${nf(A.campanas)} de Analítica · ${nf(G.campanas)} externas` + (el('tipo').value ? ` · ${el('tipo').value}` : '');
+    const pred = xs.filter(c => c.grupoTipo === 'Predictivo'), ivr = xs.filter(c => c.grupoTipo === 'IVR');
+    // [título, clave, formato, 1 = más es mejor / -1 = menos es mejor / null = sin comparar, campañas que entran]
+    const ind = [
+      ['Campañas', 'campanas', nf, null], ['Marcados', 'marcados', nf, null],
+      ['% contestación', 'p_cont', v => pct(v), 1, xs],
+      ['Contactos por 1.000 marcados (predictivo)', 'k_cont', v => nf(v, 1), 1, pred],
+      ['Positivos por 1.000 marcados (IVR)', 'k_pos', v => nf(v, 1), 1, ivr],
+      ['Acuerdos por 1.000 marcados', 'k_acu', v => nf(v, 2), 1, xs], ['Recaudo por marcado', 'rpm', v => money(v), 1, xs],
+      ['Minutos hablados por contacto (predictivo)', 'min_cont', v => nf(v, 1), -1, pred],
+    ];
+    el('vs').innerHTML = ind.map(([t, k, f, mejor, base]) => {
+      let a = A[k], g = G[k], aj = '';
+      if (mejor) {   // Analítica contra las campañas externas con su misma mezcla de operación y tipo
+        const m = mismaMezcla(base, k);
+        if (m.cubre) {
+          const crudoA = sumar(base.filter(c => c.ana))[k], crudoG = sumar(base.filter(c => !c.ana))[k];
+          a = m.a; g = m.g;
+          aj = `<span class="aj" title="Sin ajustar por la mezcla: Analítica ${f(crudoA)} · externas ${f(crudoG)}">sin ajustar: ${f(crudoA)} · ${f(crudoG)}</span>`;
+        } else { a = null; g = null; }
+      }
+      const max = Math.max(a || 0, g || 0) || 1;
+      let gana = '';
+      if (mejor && a != null && g != null && g > 0) {
+        const r = a / g;
+        const bien = mejor > 0 ? r >= 1.05 : r <= 0.95, malo = mejor > 0 ? r <= 0.95 : r >= 1.05;
+        gana = bien ? `<span class="gana si">Analítica ${mejor > 0 ? nf((r - 1) * 100) + ' % más' : nf((1 - r) * 100) + ' % menos'}</span>`
+          : malo ? `<span class="gana no">Analítica ${mejor > 0 ? nf((1 - r) * 100) + ' % menos' : nf((r - 1) * 100) + ' % más'}</span>`
+          : '<span class="gana igual">Parecido</span>';
+      }
+      return `<div class="k"><span class="t">${esc(t)}</span>
+        <div class="f"><span class="q">Analítica</span><span class="barra"><i style="width:${(a || 0) / max * 100}%;background:${C_ANA}"></i></span><b>${f(a)}</b></div>
+        <div class="f"><span class="q">${mejor ? 'Externas*' : 'Externas'}</span><span class="barra"><i style="width:${(g || 0) / max * 100}%;background:${C_GER}"></i></span><b>${f(g)}</b></div>${gana}${aj}</div>`;
+    }).join('');
+    // Veredicto por categorías: en cuántas rinde más Analítica (contactos en predictivo, positivos en IVR).
+    const cats = categorias(xs).filter(x => x.veredicto !== 'Pocos datos');
+    const gana = cats.filter(x => x.veredicto === 'Analítica mejor').length, pierde = cats.filter(x => x.veredicto === 'Externas mejor').length;
+    el('veredicto').innerHTML = cats.length
+      ? `* Externas: campañas externas con la misma mezcla de operación y tipo que Analítica.<br>En <b>${gana} de ${cats.length}</b> categorías (operación × tipo) Analítica rinde más que las campañas externas
+         (contactos en predictivo, positivos en IVR), en <b>${pierde}</b> menos y en ${cats.length - gana - pierde} parecido.
+         ${A.marcados ? `Analítica marcó el <b>${pct(div(A.marcados, A.marcados + G.marcados), 0)}</b> de todo lo marcado y generó el <b>${pct(div(A.contactos, A.contactos + G.contactos), 0)}</b> de los contactos, el <b>${pct(div(A.acuerdos, A.acuerdos + G.acuerdos), 0)}</b> de los acuerdos y el <b>${pct(div(A.recaudo, A.recaudo + G.recaudo), 0)}</b> del recaudo del marcador.` : ''}`
+      : 'Ninguna categoría tiene datos suficientes de los dos lados para comparar.';
+    el('pResumen').hidden = false;
+  }
+
+  function categorias(xs) {
+    const g = {};
+    xs.forEach(c => { const x = g[c.cat] = g[c.cat] || { op: c.op, tipo: c.grupoTipo, a: [], g: [] }; (c.ana ? x.a : x.g).push(c); });
+    return Object.values(g).map(x => {
+      const A = sumar(x.a), G = sumar(x.g);
+      const k = x.tipo === 'IVR' ? 'k_pos' : 'k_cont';   // IVR se mide por positivos; predictivo, por contactos
+      let veredicto = 'Pocos datos', r = null;
+      if (x.tipo !== 'Sin tipo' && A.marcados >= MIN_COMP && G.marcados >= MIN_COMP && G[k]) {
+        r = A[k] / G[k];
+        veredicto = r >= 1.1 ? 'Analítica mejor' : r <= 0.9 ? 'Externas mejor' : 'Parecido';
+      }
+      return { ...x, A, G, k, r, veredicto };
+    }).sort((p, q) => (ORDEN_OP.indexOf(p.op) - ORDEN_OP.indexOf(q.op)) || p.tipo.localeCompare(q.tipo));
+  }
+
+  /* ---------- por operación ---------- */
+  function pintarOps() {
+    const cats = categorias(delTipo()).filter(x => x.A.campanas);
+    const clase = v => v === 'Analítica mejor' ? 'bien' : v === 'Externas mejor' ? 'mal' : v === 'Parecido' ? 'medio' : 'gris';
+    const NOM_K = { k_cont: 'Contactos/1.000', k_pos: 'Positivos/1.000' };
+    const COLS_T = 12;
+    el('tOps').innerHTML = `<thead><tr><th>Operación</th><th>Tipo</th><th>Se mide por</th><th class="n">Campañas Analítica</th><th class="n">Marcados Analítica</th>
+        <th class="n">Analítica</th><th class="n">Externas</th><th class="n">Acuerdos/1.000 Analítica</th>
+        <th class="n">Acuerdos/1.000 externas</th><th class="n">Recaudo/marcado Analítica</th><th class="n">Recaudo/marcado externas</th><th>Veredicto</th></tr></thead><tbody>` +
+      (cats.length ? cats.map((x, i) => `<tr class="cat-fila" data-i="${i}"><td><i class="fas fa-chevron-right"></i> ${esc(NOMBRE_OP[x.op] || x.op)}</td><td>${esc(x.tipo)}</td>
+        <td>${esc(NOM_K[x.k])}</td><td class="n">${nf(x.A.campanas)}</td><td class="n">${nf(x.A.marcados)}</td>
+        <td class="n"><b>${nf(x.A[x.k], 1)}</b></td><td class="n">${nf(x.G[x.k], 1)}</td>
+        <td class="n">${nf(x.A.k_acu, 2)}</td><td class="n">${nf(x.G.k_acu, 2)}</td><td class="n">${money(x.A.rpm)}</td><td class="n">${money(x.G.rpm)}</td>
+        <td><span class="chip ${clase(x.veredicto)}">${esc(x.veredicto)}${x.r != null ? ` · ${nf(x.r, 2)}×` : ''}</span></td></tr>
+        <tr class="cat-det" data-i="${i}" hidden><td colspan="${COLS_T}"></td></tr>`).join('')
+        : `<tr><td colspan="${COLS_T}" class="vacio">No hay campañas de Analítica en este periodo.</td></tr>`) + '</tbody>';
+    // Clic en una categoría: se despliegan sus campañas de Analítica y las 5 mejores campañas externas.
+    el('tOps').querySelectorAll('tr.cat-fila').forEach(tr => tr.addEventListener('click', () => {
+      const det = el('tOps').querySelector(`tr.cat-det[data-i="${tr.dataset.i}"]`), x = cats[+tr.dataset.i];
+      const abrir = det.hidden;
+      tr.classList.toggle('abierta', abrir);
+      det.hidden = !abrir;
+      if (abrir && !det.dataset.hecho) { det.firstElementChild.innerHTML = detalleCategoria(x); det.dataset.hecho = '1';
+        det.querySelectorAll('tr[data-id]').forEach(f => f.addEventListener('click', ev => { ev.stopPropagation(); abrirFicha(f.dataset.id, true); })); }
+    }));
+    const conVer = cats.filter(x => x.veredicto !== 'Pocos datos');
+    el('opsSub').textContent = conVer.length
+      ? `Analítica rinde más en ${conVer.filter(x => x.veredicto === 'Analítica mejor').length} de ${conVer.length} categorías (operación × tipo) · clic en una fila para ver sus campañas`
+      : 'misma operación y mismo tipo · clic en una fila para ver sus campañas';
+    catsOps = cats;
+    el('pOps').hidden = false;
+    dibujarGraficasOps();
+  }
+
+  // Las gráficas se dibujan con la sección abierta: dentro de un desplegable cerrado el lienzo mide 0 y quedan vacías.
+  let catsOps = null;
+  function dibujarGraficasOps() {
+    if (!catsOps || !el('pOps').open) return;
+    graficaOps('ops', 'gOps', catsOps.filter(x => x.tipo === 'Predictivo' && x.G.campanas), 'k_cont', 'contactos');
+    graficaOps('opsIvr', 'gOpsIvr', catsOps.filter(x => x.tipo === 'IVR' && x.G.campanas), 'k_pos', 'positivos');
+    catsOps = null;
+  }
+  el('pOps').addEventListener('toggle', dibujarGraficasOps);
+
+  function graficaOps(clave, canvas, con, k, que) {
+    if (graf[clave]) graf[clave].destroy();
+    graf[clave] = new Chart(el(canvas), {
+      type: 'bar',
+      data: { labels: con.map(x => NOMBRE_OP[x.op] || x.op), datasets: [
+        { label: 'Analítica', data: con.map(x => x.A[k]), backgroundColor: C_ANA, borderRadius: 4 },
+        { label: 'Campañas externas', data: con.map(x => x.G[k]), backgroundColor: C_GER, borderRadius: 4 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: 'top', align: 'end' },
+        tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${nf(ctx.raw, 1)} ${que} por 1.000 marcados` } } },
+        scales: { y: { beginAtZero: true, title: { display: true, text: `${que[0].toUpperCase() + que.slice(1)} por 1.000 marcados` } }, x: { grid: { display: false } } } },
+    });
+  }
+
+  function detalleCategoria(x) {
+    const fila = c => `<tr class="clic" data-id="${esc(c.id)}"><td><span class="nom" title="${esc(c.nombre)}">${esc(c.nombre)}</span><span class="id">#${esc(c.id)} · ${esc(c.fecha)}${c.creador ? ' · ' + esc(c.creador) : ''}</span></td>
+      <td class="n">${nf(c.marcados)}</td><td class="n"><b>${nf(c[x.k], 1)}</b></td><td class="n">${nf(c.contactos)}</td><td class="n">${nf(c.acuerdos)}</td><td class="n">${money(c.recaudo)}</td>
+      <td>${c.ana ? (c.pos == null ? '<span class="chip gris">Pocos datos</span>' : `<span class="chip ${c.posClase}">Mejor que ${nf(c.pos * 100, 0)} %</span>`) : ''}</td></tr>`;
+    const cab = `<thead><tr><th>Campaña</th><th class="n">Marcados</th><th class="n">${x.k === 'k_pos' ? 'Positivos/1.000' : 'Contactos/1.000'}</th>
+      <th class="n">Contactos</th><th class="n">Acuerdos</th><th class="n">Recaudo</th><th></th></tr></thead>`;
+    const ana = [...x.a].sort((p, q) => (q[x.k] || 0) - (p[x.k] || 0));
+    const ger = x.g.filter(c => c.marcados >= MIN_CAMP).sort((p, q) => (q[x.k] || 0) - (p[x.k] || 0)).slice(0, 5);
+    return `<div class="lado">Analítica · ${nf(ana.length)} ${ana.length === 1 ? 'campaña' : 'campañas'} (clic para ver su flujo)</div>
+      <div class="tabla"><table>${cab}<tbody>${ana.map(fila).join('')}</tbody></table></div>
+      <div class="lado">Campañas externas · las 5 mejores de ${nf(x.g.length)} (con ${MIN_CAMP} marcados o más)</div>
+      <div class="tabla"><table>${cab}<tbody>${ger.length ? ger.map(fila).join('') : '<tr><td colspan="7" class="vacio">Sin campañas externas con datos suficientes.</td></tr>'}</tbody></table></div>`;
+  }
+
+  /* ---------- lista ---------- */
+  function llenarFiltrosLista() {
+    const ana = C.filter(c => c.ana);
+    const ops = ORDEN_OP.filter(o => ana.some(c => c.op === o));
+    el('fOp').innerHTML = '<option value="">Todas</option>' + ops.map(o => `<option value="${esc(o)}">${esc(NOMBRE_OP[o] || o)} (${ana.filter(c => c.op === o).length})</option>`).join('');
+    const etapas = [...new Set(ana.map(c => c.etapa))].sort();
+    el('fEtapa').innerHTML = '<option value="">Todas</option>' + etapas.map(e => `<option value="${esc(e)}">${esc(e)} (${ana.filter(c => c.etapa === e).length})</option>`).join('');
+  }
+  ['fOp', 'fEtapa', 'fPos'].forEach(id => el(id).addEventListener('change', pintarLista));
+  el('fTexto').addEventListener('input', pintarLista);
+
+  const COLS = [
+    ['fecha', 'Fecha', c => esc(c.fecha), false],
+    ['nombre', 'Campaña', c => `<span class="nom" title="${esc(c.nombre)}">${esc(c.nombre)}</span><span class="id">#${esc(c.id)}</span>`, false],
+    ['op', 'Operación', c => esc(NOMBRE_OP[c.op] || c.op) + (c.op === 'VARIAS' ? ` <span class="id">(${nf(c.opPct, 0)} % ${esc(NOMBRE_OP[c.opMayor] || c.opMayor)})</span>` : ''), false],
+    ['tipo', 'Tipo', c => esc(NOMBRE_TIPO[c.tipo] || c.tipo), false],
+    ['etapa', 'Etapa', c => esc(c.etapa), false],
+    ['marcados', 'Marcados', c => nf(c.marcados), true],
+    ['p_cont', '% contestación', c => pct(c.p_cont), true],
+    ['contactos', 'Contactos', c => nf(c.contactos), true],
+    ['k_cont', 'Contactos/1.000', c => c.ivr ? nf(c.k_cont, 1) : `<b>${nf(c.k_cont, 1)}</b>`, true],
+    ['k_pos', 'Positivos/1.000', c => c.ivr ? `<b>${nf(c.k_pos, 1)}</b>` : '–', true],
+    ['acuerdos', 'Acuerdos', c => nf(c.acuerdos), true],
+    ['recaudo', 'Recaudo', c => money(c.recaudo), true],
+    ['min', 'Min. hablados', c => nf(c.min), true],
+    ['pos', 'Frente a externas', c => c.pos == null ? '<span class="chip gris">Pocos datos</span>'
+      : `<span class="chip ${c.posClase}" title="${c.ivr ? 'Positivos' : 'Contactos'} por 1.000 marcados: mejor que el ${nf(c.pos * 100, 0)} % de las ${c.posN} campañas externas de su categoría">Mejor que ${nf(c.pos * 100, 0)} %</span>`, true],
+  ];
+
+  function filasLista() {
+    const op = el('fOp').value, et = el('fEtapa').value, ps = el('fPos').value, txt = normaliza(el('fTexto').value).trim();
+    return delTipo().filter(c => c.ana && (!op || c.op === op) && (!et || c.etapa === et) && (!ps || c.posClase === ps)
+      && (!txt || normaliza(`${c.nombre} ${c.id}`).includes(txt)));
+  }
+
+  function pintarLista() {
+    const xs = filasLista();
+    const v = c => { const x = c[orden.col]; return x == null ? -Infinity : x; };
+    xs.sort((a, b) => { const p = v(a), q = v(b); return (typeof p === 'string' ? p.localeCompare(q) : p - q) * orden.dir; });
+    el('cuenta').textContent = `${nf(xs.length)} campañas`;
+    el('listaSub').textContent = `${nf(xs.length)} ${xs.length === 1 ? 'campaña' : 'campañas'} · clic en una para ver su flujo`;
+    el('tLista').innerHTML = `<thead><tr>${COLS.map(([k, t, , n]) => `<th class="ord${n ? ' n' : ''}" data-k="${k}">${t}${orden.col === k ? (orden.dir < 0 ? ' ▼' : ' ▲') : ''}</th>`).join('')}</tr></thead><tbody>` +
+      (xs.length ? xs.map(c => `<tr class="clic${c.id === selId ? ' sel' : ''}" data-id="${esc(c.id)}">${COLS.map(([, , f, n]) => `<td${n ? ' class="n"' : ''}>${f(c)}</td>`).join('')}</tr>`).join('')
+        : `<tr><td colspan="${COLS.length}" class="vacio">No hay campañas de Analítica con esos filtros.</td></tr>`) + '</tbody>';
+    el('tLista').querySelectorAll('th[data-k]').forEach(th => th.addEventListener('click', () => {
+      orden = orden.col === th.dataset.k ? { col: orden.col, dir: -orden.dir } : { col: th.dataset.k, dir: -1 }; pintarLista();
+    }));
+    el('tLista').querySelectorAll('tr[data-id]').forEach(tr => tr.addEventListener('click', () => abrirFicha(tr.dataset.id, true)));
+    el('pLista').hidden = false;
+  }
+
+  /* ---------- ficha y flujo ---------- */
+  el('fCerrar').addEventListener('click', () => { selId = ''; el('pFicha').hidden = true; pintarLista(); });
+
+  function nodo(t, n, sub, clase) { return `<div class="nodo ${clase || ''}"><small>${esc(t)}</small><b>${n}</b>${sub ? `<span>${sub}</span>` : ''}</div>`; }
+  // Más de 100 % no es un paso del embudo (p. ej. el puente también manda «Contestada sin Procesar» y
+  // BigQuery va ~30 min atrás): no se muestra.
+  function flecha(p) { return `<div class="flecha"><i class="fas fa-arrow-right-long"></i><em>${p == null || p > 1 ? '' : pct(p, 0)}</em></div>`; }
+  function fuga(titulo, partes) {
+    const xs = partes.filter(([, v]) => v > 0);
+    return xs.length ? `<div class="fuga"><span class="t">${esc(titulo)}</span>${xs.map(([t, v]) => `${esc(t)}: <b>${nf(v)}</b>`).join('<br>')}</div>` : '';
+  }
+
+  async function abrirFicha(id, desplazar) {
+    const c = C.find(x => x.id === id);
+    if (!c) return;
+    selId = id;
+    pintarLista();
+    el('pFicha').hidden = false;
+    el('pFicha').open = true;
+    el('fichaSub').textContent = `${c.nombre} · #${c.id}`;
+    el('fNombre').textContent = c.nombre;
+    el('fMeta').textContent = `#${c.id} · ${NOMBRE_TIPO[c.tipo] || c.tipo} · ${NOMBRE_OP[c.op] || c.op} · ${c.etapa} · ${c.ana ? 'Analítica' : 'Campaña externa'}${c.creador ? ` · creada por ${c.creador}` : ''}${c.omnic ? ' · cargada desde Omnic' : ''}${c.sinNombreBq ? ' · llegó a BigQuery sin nombre' : ''}`;
+    el('fDatos').innerHTML = [
+      ['Programada en EstaQ', VIG[c.id] ? (VIG[c.id][0] === VIG[c.id][1] ? `solo el ${diaMes(VIG[c.id][0])}` : `del ${diaMes(VIG[c.id][0])} al ${diaMes(VIG[c.id][1])}`) : ''],
+      ['Primera llamada', c.primera], ['Última llamada', c.ultima], ['Intentos (llamadas)', nf(c.llamadas)],
+      ['Intentos por marcado', nf(div(c.llamadas, c.marcados), 1)], ['Llamadas con asesor', nf(c.atendidas)],
+      ['Minutos hablados', nf(c.min)], ['Min. por llamada con asesor', nf(div(c.min, c.atendidas), 1)],
+      ['Nuevos localizados', nf(c.nuevos)], ['Valor acuerdos (cuota 1)', money(c.valor_acuerdos)],
+      ['Operación', c.op === 'VARIAS' ? `Varias (${nf(c.opPct, 0)} % ${NOMBRE_OP[c.opMayor] || c.opMayor})` : `${NOMBRE_OP[c.op] || c.op}${c.opPct != null ? ` (${nf(c.opPct, 0)} % de sus clientes)` : ''}`],
+    ].filter(([t, v]) => v || t !== 'Programada en EstaQ').map(([t, v]) => `<span>${esc(t)}: <b>${esc(v || '–')}</b></span>`).join('');
+    pintarFlujo(c, null);
+    pintarComparacion(c);
+    if (desplazar) el('pFicha').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // Cadena del puente y detalle por hora / día (una campaña a la vez).
+    const q = `desde=${filtrosUsados.desde}&hasta=${filtrosUsados.hasta}&campana=${encodeURIComponent(id)}`;
+    const [cad, det] = await Promise.all([leer(`/api/ivr/analitica/cadena/${encodeURIComponent(id)}`).catch(() => null),
+                                         leer(`/api/ivr/dashboard?${q}`).catch(e => ({ error: e.message }))]);
+    if (selId !== id) return;
+    pintarFlujo(c, cad);
+    pintarHoras(det);
+    pintarDias(c, det);
+  }
+
+  function pintarFlujo(c, cad) {
+    const partes = [];   // [{html del nodo, html de la fuga bajo la flecha que llega a él, % de paso}]
+    const llegan = (cad && cad.llegan) || [], salen = (cad && cad.salen) || [];
+    if (llegan.length) {
+      const n = llegan.reduce((s, x) => s + x.enviados, 0);
+      partes.push({ nodo: nodo('Le llegan del puente', nf(n), llegan.slice(0, 4).map(x => `${esc(nombreCamp(x.campana))}: ${nf(x.enviados)}`).join('<br>'), 'cad') });
+    }
+    partes.push({ nodo: nodo('Base', nf(c.base), 'registros cargados') });
+    partes.push({ nodo: nodo('Marcados', nf(c.marcados), 'llamados al menos una vez'), p: div(c.marcados, c.base),
+                  fuga: fuga('Sin marcar', [['quedaron sin llamar', c.sin_marcar]]) });
+    partes.push({ nodo: nodo('Contestaron', nf(c.contestados), 'contestó una persona'), p: div(c.contestados, c.marcados),
+                  fuga: fuga('No contestaron', [['Máquina', c.maquina], ['No contesta / ocupado', c.no_contesta], ['Desconectado', c.desconectado], ['Otro', c.otro]]) });
+    if (c.ivr) {
+      partes.push({ nodo: nodo('Positivos IVR', nf(c.positivos), `escuchó ${nf(c.escucho)} · interactuó ${nf(c.interactuo)}`), p: div(c.positivos, c.contestados),
+                    fuga: fuga('Contestó sin positivo', [['Colgó antes del audio', c.sin_procesar], ['Otro', Math.max(0, c.contestados - c.positivos - c.sin_procesar)]]) });
+      if (salen.length) {
+        const n = salen.reduce((s, x) => s + x.enviados, 0);
+        partes.push({ nodo: `<div class="nodo cad"><small>Al predictivo (puente)</small><b>${nf(n)}</b><span>${salen.length} ${salen.length === 1 ? 'campaña' : 'campañas'} destino</span>
+            <div class="destinos">${salen.map(x => `<button type="button" data-ir="${esc(x.campana)}" title="${esc(x.puente)} · del ${esc(x.desde)} al ${esc(x.hasta)}"><span>${esc(nombreCamp(x.campana))}</span><b>${nf(x.enviados)}</b></button>`).join('')}</div></div>`,
+                      p: div(n, c.positivos + c.sin_procesar),
+                      fuga: fuga('Sin enviar', [['no pasaron al predictivo', Math.max(0, c.positivos + c.sin_procesar - n)]]) });
+      }
+    } else {
+      partes.push({ nodo: nodo('Pasaron a asesor', nf(c.al_agente), `${nf(c.min)} min hablados`), p: div(c.al_agente, c.contestados),
+                    fuga: fuga('Contestó sin asesor', [['colgó o no había asesor', Math.max(0, c.contestados - c.al_agente)]]) });
+    }
+    const antes = c.ivr ? c.positivos : c.al_agente;
+    partes.push({ nodo: nodo('Contactos', nf(c.contactos), `${nf(c.nuevos)} nuevos localizados`), p: div(c.contactos, antes),
+                  fuga: fuga(c.ivr ? 'Positivos sin contacto' : 'Asesor sin contacto', [[c.ivr ? 'sin contacto en esta campaña' : 'tercero, equivocado, sin gestión…', Math.max(0, antes - c.contactos)]]) });
+    partes.push({ nodo: nodo('Acuerdos', nf(c.acuerdos), money(c.valor_acuerdos) + ' cuota 1', 'fin'), p: div(c.acuerdos, c.contactos),
+                  fuga: fuga('Sin acuerdo', [['contactos sin acuerdo', Math.max(0, c.contactos - c.acuerdos)]]) });
+    partes.push({ nodo: nodo('Recaudo', money(c.recaudo), `${nf(c.clientes_recaudo)} clientes pagaron`, 'fin'), p: div(c.clientes_recaudo, c.acuerdos) });
+    // Grilla de dos filas: arriba nodo, flecha, nodo…; abajo, bajo cada flecha, lo que se perdió en ese paso.
+    let html = '';
+    partes.forEach((x, i) => {
+      const col = 2 * i + 1;
+      if (i) {
+        html += flecha(x.p).replace('<div class="flecha"', `<div class="flecha" style="grid-row:1;grid-column:${col - 1}"`);
+        html += `<div style="grid-row:2;grid-column:${col - 1} / span 1">${x.fuga || ''}</div>`;
+      }
+      html += x.nodo.replace('<div class="nodo', `<div style="grid-row:1;grid-column:${col}" class="nodo`);
+    });
+    el('fFlujo').innerHTML = html;
+    el('fFlujo').style.gridTemplateColumns = partes.map((_, i) => i ? 'var(--an-flecha) var(--an-nodo)' : 'var(--an-nodo)').join(' ');
+    el('fFlujo').querySelectorAll('[data-ir]').forEach(b => b.addEventListener('click', () => {
+      if (C.some(x => x.id === b.dataset.ir)) abrirFicha(b.dataset.ir, true);
+      else showToast(`La campaña #${b.dataset.ir} no marcó en este periodo.`, 'info');
+    }));
+    el('fNota').textContent = (c.ivr && salen.length
+      ? 'Los contactos y acuerdos de los positivos que el puente mandó quedan en las campañas destino (clic para verlas); cada destino recibe también de otros orígenes. '
+      : '') + (cad ? '' : 'Leyendo el puente y el detalle por hora…');
+  }
+  const nombreCamp = id => { const x = C.find(c => c.id === String(id)); return x ? `${NOMBRE_OP[x.op] || x.op} #${id}` : `#${id}`; };
+
+  function pintarComparacion(c) {
+    const misma = C.filter(x => x.cat === c.cat);
+    const A = sumar(misma.filter(x => x.ana)), G = sumar(misma.filter(x => !x.ana));
+    const conDatos = misma.filter(x => x.marcados >= MIN_CAMP);
+    const ind = [['% contestación', 'p_cont', v => pct(v), 1], ...(c.ivr ? [['Positivos por 1.000 marcados', 'k_pos', v => nf(v, 1), 1]] : []),
+                 ['Contactos por 1.000 marcados', 'k_cont', v => nf(v, 1), 1],
+                 ['Acuerdos por 1.000 marcados', 'k_acu', v => nf(v, 2), 1], ['Recaudo por marcado', 'rpm', money, 1],
+                 ['Min. hablados por contacto', 'min_cont', v => nf(v, 1), -1]];
+    el('fComp').innerHTML = `<thead><tr><th></th><th class="n">Esta campaña</th><th class="n">Analítica</th><th class="n">Externas</th><th class="n">10 % mejor</th></tr></thead><tbody>` +
+      ind.map(([t, k, f, s]) => {
+        // «10 % mejor» = el percentil 90 de la categoría (el máximo solo lo pone una campaña rara).
+        const vals = conDatos.map(x => x[k]).filter(v => v != null && isFinite(v)).sort((a, b) => s > 0 ? b - a : a - b);
+        const mejor = vals.length ? vals[Math.floor(vals.length * 0.1)] : null;
+        const max = Math.max(c[k] || 0, A[k] || 0, G[k] || 0, mejor || 0) || 1;
+        const celda = (v, cl) => `<td class="n ${cl || ''}">${f(v)}<div class="bar"><i style="width:${(v || 0) / max * 100}%"></i></div></td>`;
+        return `<tr><td>${esc(t)}</td>${celda(c[k])}${celda(A[k])}${celda(G[k], 'ger')}${celda(mejor, 'mejor')}</tr>`;
+      }).join('') + `</tbody><caption style="caption-side:bottom;font-size:var(--fs-xs);color:var(--text-3);padding-top:6px">
+        Categoría: ${esc(NOMBRE_OP[c.op] || c.op)} · ${esc(c.grupoTipo)} · ${nf(A.campanas)} de Analítica y ${nf(G.campanas)} externas en el periodo.
+        «10 % mejor» = el valor que alcanza el 10 % mejor de las campañas de la categoría con ${MIN_CAMP} marcados o más.${c.pos != null ? ` Esta campaña contacta más que el ${nf(c.pos * 100, 0)} % de las campañas externas.` : ''}</caption>`;
+  }
+
+  function pintarHoras(det) {
+    if (graf.horas) graf.horas.destroy();
+    const hs = (det && det.horas) || [];
+    graf.horas = new Chart(el('gHoras'), {
+      type: 'bar',
+      data: { labels: hs.map(h => `${dos(h.hora)}:00`), datasets: [
+        { type: 'bar', label: 'Marcados', data: hs.map(h => h.marcados), backgroundColor: C_GER, borderRadius: 3, yAxisID: 'y' },
+        { type: 'bar', label: 'Contestaron', data: hs.map(h => h.contestados), backgroundColor: C_ANA, borderRadius: 3, yAxisID: 'y' },
+        { type: 'line', label: '% contestación', data: hs.map(h => h.pct_contacto), borderColor: C_BIEN, backgroundColor: C_BIEN, yAxisID: 'p', tension: .3, pointRadius: 2 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: 'top', align: 'end', labels: { boxWidth: 10 } } },
+        scales: { y: { beginAtZero: true, grid: { display: true } }, p: { position: 'right', beginAtZero: true, grid: { display: false }, ticks: { callback: v => v + ' %' } },
+                  x: { grid: { display: false } } } },
+    });
+  }
+
+  const diaMes = f => f ? `${f.slice(8, 10)}/${f.slice(5, 7)}` : '';
+  function diasEntre(a, b, max) {   // AAAA-MM-DD de a a b, ambos incluidos
+    const xs = [], d = new Date(a + 'T12:00:00'), fin = new Date(b + 'T12:00:00');
+    while (d <= fin && xs.length < max) { xs.push(iso(d)); d.setDate(d.getDate() + 1); }
+    return xs;
+  }
+
+  // «Por día» solo si la campaña va para más de un día (jtortiz 14/12/2026: «si va hasta pasado mañana,
+  // muéstrala; si no está programada y su fin es hoy mismo, no»): programada en EstaQ con fin después del
+  // inicio, o con llamadas en 2 días o más. El eje va del primer al último día programado: los días que
+  // aún no llegan salen vacíos.
+  function pintarDias(c, det) {
+    if (graf.dias) { graf.dias.destroy(); graf.dias = null; }
+    const ds = (det && det.dias) || [];
+    const cont = {};
+    (filtrosUsados.porDia || []).filter(x => x.campana_id === c.id).forEach(x => { cont[x.fecha] = (cont[x.fecha] || 0) + (x.contactos || 0) + (x.recontactos || 0); });
+    const porF = Object.fromEntries(ds.map(d => [d.fecha, d]));
+    const conDatos = [...new Set([...ds.filter(d => d.marcados).map(d => d.fecha), ...Object.keys(cont).filter(f => cont[f])])].sort();
+    const v = VIG[c.id], programada = !!(v && v[1] > v[0]);
+    el('cajaDias').hidden = !(programada || conDatos.length > 1);
+    if (!el('cajaDias').hidden) {
+      const hoy = iso(new Date()), extremos = [...conDatos, ...(programada ? v : [])].sort();
+      // Sin días antes del periodo consultado (no hay datos de ellos); hacia adelante, hasta el fin programado
+      // solo si el periodo llega a hoy.
+      const a = extremos[0] < filtrosUsados.desde ? filtrosUsados.desde : extremos[0];
+      let b = extremos[extremos.length - 1];
+      if (filtrosUsados.hasta < hoy && b > filtrosUsados.hasta) b = filtrosUsados.hasta;
+      const fechas = diasEntre(a, b, 92), faltan = fechas.filter(f => f > hoy).length;
+      el('diasSub').textContent = (programada ? `programada del ${diaMes(v[0])} al ${diaMes(v[1])} · ` : '')
+        + `llamó ${conDatos.length} de ${fechas.length} días` + (faltan ? ` · faltan ${faltan}` : '');
+      graf.dias = new Chart(el('gDias'), {
+        type: 'bar',
+        data: { labels: fechas.map(f => diaMes(f) + (f > hoy ? ' ·' : '')), datasets: [
+          { type: 'bar', label: 'Marcados', data: fechas.map(f => f > hoy ? null : (porF[f] || {}).marcados || 0), backgroundColor: C_GER, borderRadius: 3, yAxisID: 'y' },
+          // Contactos solo en los días que llamó (un día sin llamadas no es «0 contactos»): la línea los une.
+          { type: 'line', label: 'Contactos', data: fechas.map(f => conDatos.includes(f) ? cont[f] || 0 : null), borderColor: C_ANA, backgroundColor: C_ANA, yAxisID: 'c', tension: 0, pointRadius: 3, spanGaps: true }] },
+        options: { maintainAspectRatio: false, plugins: { legend: { position: 'top', align: 'end', labels: { boxWidth: 10 } },
+          tooltip: { callbacks: { title: it => { const f = fechas[it[0].dataIndex]; return diaMes(f) + (f > hoy ? ' (aún no llega)' : ''); } } } },
+          scales: { y: { beginAtZero: true }, c: { position: 'right', beginAtZero: true, grid: { display: false } }, x: { grid: { display: false } } } },
+      });
+    }
+    if (det && det.error) el('fNota').textContent = `No se pudo leer el detalle por hora: ${det.error}`;
+    else if (el('fNota').textContent.startsWith('Leyendo')) el('fNota').textContent = '';
+  }
+
+  preset('mes');
+  buscar();
+})();
+</script>
+{% endblock %}

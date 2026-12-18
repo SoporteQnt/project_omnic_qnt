@@ -183,6 +183,22 @@ def campana_para_vuelta(campana):
     return "subir", None
 
 
+def se_puede_reanudar(campana) -> bool:
+    """
+    ¿La campaña del día terminó solo porque marcó toda su base («Terminada», no «Terminada por
+    fecha» ni borrada)? Entonces la vuelta le sube los nuevos y le da «Reanudar» en vez de crear
+    otra (jtortiz 15/12/2026: la #182977 terminaba sus 16 nuevos en 20 min y cada vuelta creaba
+    «NOMBRE 2», «NOMBRE 3»…; EstaQ ofrece «Reanudar» en una Terminada).
+    """
+    return campana is not None and _estado_simple(campana.get("estado")) == "terminada"
+
+
+def reanudada(campana) -> bool:
+    """Después de «Reanudar»: ¿EstaQ la muestra marcando (o programada para marcar)?"""
+    estado = _estado_simple((campana or {}).get("estado"))
+    return estado.startswith("en ejecucion") or estado.startswith("programada")
+
+
 def aviso_suma(total_antes, total_despues, subidos: int):
     """
     Texto si EstaQ no sumó todos los registros subidos a una campaña que ya tenía

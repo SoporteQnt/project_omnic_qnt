@@ -83,6 +83,7 @@ CADA_MINUTOS_CONSULTA_OPCIONES = (5, 10, 15, 20, 30, 60)
 CADA_MINUTOS_CONSULTA_DEFECTO = 10
 ESTADO_CONSULTA = "consulta"   # «estado» que queda en PuenteIvrEnviado para esta fuente
 COLUMNAS_NOMBRE = ("Nombre del Cliente", "NombreCliente", "Nombre_Cliente", "Nombre", "Name")
+COLUMNAS_OPERADOR = ("Operado_Por__c", "Operado_Por", "OperadoPor")
 
 
 def fuente_de(valor) -> str:
@@ -216,8 +217,16 @@ def nuevos_de_consulta(registros, telefono_col, destino) -> tuple:
         if clave in vistos:
             continue
         vistos.add(clave)
-        salida.append({"contacto": contacto, "telefono": telefono, "nombre": _campo(r, *COLUMNAS_NOMBRE),
-                       "estado": ESTADO_CONSULTA, "campana": ESTADO_CONSULTA, "clave": clave})
+        x = {"contacto": contacto, "telefono": telefono, "nombre": _campo(r, *COLUMNAS_NOMBRE),
+             "estado": ESTADO_CONSULTA, "campana": ESTADO_CONSULTA, "clave": clave}
+        # Destino por operación: si la consulta ya trae el operador, no hay que buscarlo en el intradía.
+        operador = clave_ruta(_campo(r, *COLUMNAS_OPERADOR))
+        if operador:
+            x["operador"] = operador
+        tel2 = tel10(_campo(r, "tel2", "Telefono 2", "telefono2"))   # ya revisado por filtrar_registros_ivr
+        if tel2 and tel2 != telefono:
+            x["telefono2"] = tel2
+        salida.append(x)
     return salida, ya
 
 
@@ -352,9 +361,12 @@ def armar_data(positivos, consecutivo_inicial: int = 1, oblig: str = "OMNIC_PUEN
     """
     data = []
     for i, p in enumerate(positivos):
-        data.append({"id": str(consecutivo_inicial + i), "telefono1": p["telefono"],
-                     "nombre": p["contacto"] or p["telefono"], "consdirec": p.get("nombre") or "",
-                     "token_url_adminfo": p["contacto"] or "123", "oblig": oblig})
+        fila = {"id": str(consecutivo_inicial + i), "telefono1": p["telefono"],
+                "nombre": p["contacto"] or p["telefono"], "consdirec": p.get("nombre") or "",
+                "token_url_adminfo": p["contacto"] or "123", "oblig": oblig}
+        if p.get("telefono2"):
+            fila["telefono2"] = p["telefono2"]   # flujos: el teléfono 3 del cliente
+        data.append(fila)
     return data
 
 
@@ -449,27 +461,25 @@ def validar_puente(datos: dict) -> list:
     fuente = fuente_de(datos.get("fuente"))
     if not str(datos.get("nombre") or "").strip():
         faltan.append("el nombre del puente")
-    # La consulta generadora va siempre a UNA campaña destino; el destino por operación es de la fuente IVR.
-    rutas = leer_rutas(datos.get("rutas") or []) if fuente == FUENTE_IVR else []
+    # Destino por operación: en las dos fuentes (10/12/2026: los flujos reparten también lo que sale de BigQuery).
+    rutas = leer_rutas(datos.get("rutas") or [])
+    if not ids_de_texto(datos.get("campana_destino")) and not rutas:
+        faltan.append("la campaña destino (ID de EstaQ) o al menos un destino por operación")
+    vistas = set()
+    for r in rutas:
+        if not r["clave"] or not r["campana"]:
+            faltan.append("la operación y la campaña (ID) en cada fila de «destino por operación»")
+            break
+        if r["clave"] in vistas:
+            faltan.append(f"una sola campaña para {r['clave']} (está repetido)")
+            break
+        vistas.add(r["clave"])
+    if len(rutas) > MAX_RUTAS:
+        faltan.append(f"máximo {MAX_RUTAS} destinos por operación")
     if fuente == FUENTE_CONSULTA:
-        if not ids_de_texto(datos.get("campana_destino")):
-            faltan.append("la campaña destino (ID de EstaQ)")
         if not str(datos.get("consulta_sql") or "").strip():
             faltan.append("la consulta generadora")
     else:
-        if not ids_de_texto(datos.get("campana_destino")) and not rutas:
-            faltan.append("la campaña destino (ID de EstaQ) o al menos un destino por operación")
-        vistas = set()
-        for r in rutas:
-            if not r["clave"] or not r["campana"]:
-                faltan.append("la operación y la campaña (ID) en cada fila de «destino por operación»")
-                break
-            if r["clave"] in vistas:
-                faltan.append(f"una sola campaña para {r['clave']} (está repetido)")
-                break
-            vistas.add(r["clave"])
-        if len(rutas) > MAX_RUTAS:
-            faltan.append(f"máximo {MAX_RUTAS} destinos por operación")
         if not ids_de_texto(datos.get("origen_ids")) and not str(datos.get("origen_nombre") or "").strip():
             faltan.append("las campañas de origen (IDs o texto del nombre)")
     try:
@@ -517,8 +527,207 @@ def resumen_vuelta(origenes: int, leidos: int, positivos: int, ya: int, enviados
     return texto + (f", {_n(sin_campana)} sin campaña para su operación (no se envían)" if sin_campana else "")
 
 
+# Registros que el IVR de origen todavía va a marcar: No Marcado, Pendiente Marcar Teléfono 2 a 4 y
+# Remarcar (estaq_api.ESTADOS_TELEFONO). De ahí pueden salir más positivos.
+CODIGOS_POR_MARCAR = (0, 96, 97, 98, 126)
+
+
+def por_marcar(registros) -> int:
+    """Cuántos registros de una campaña de origen están por marcar (CODIGOS_POR_MARCAR)."""
+    return sum(1 for r in registros or [] if r.get("Estado código") in CODIGOS_POR_MARCAR)
+
+
+def conteo_vuelta(positivos: int, asignables, enviados_hoy, sin_campana_por: dict, antes: int,
+                  registros, por_marcar_n, hora: str, dia: str) -> dict:
+    """
+    Cuentas de la última vuelta para la tarjeta del puente (jtortiz 11/12/2026: «que me diga cuántos
+    envió y cuántos faltan por enviar»):
+      positivos   positivos únicos que tiene hoy el origen (enviados o no);
+      por_enviar  de los que sí tienen campaña destino, los que aún no se han enviado (salen en la
+                  próxima vuelta: los dejó el máximo por vuelta o un error de la API);
+      sin_campana los que no tienen campaña para su operación (no se envían) y sin_campana_por
+                  {operador: cuántos};
+      antes       ya enviados otro día; registros/por_marcar: del origen (None si no se leyó todo).
+    asignables = [(positivo, campaña)] antes del máximo por vuelta; enviados_hoy = claves enviadas hoy.
+    """
+    enviados = set(enviados_hoy or ())
+    sin = {str(k or "sin operador"): int(n) for k, n in (sin_campana_por or {}).items() if n}
+    return {"dia": dia, "hora": hora, "positivos": int(positivos or 0),
+            "por_enviar": sum(1 for x, _ in asignables or [] if x["clave"] not in enviados),
+            "sin_campana": sum(sin.values()), "sin_campana_por": dict(sorted(sin.items(), key=lambda kv: -kv[1])[:8]),
+            "antes": int(antes or 0), "registros": registros, "por_marcar": por_marcar_n}
+
+
 def resumen_vuelta_consulta(filas: int, validos: int, en_campana: int, ya: int, enviados: int,
-                            errores: int) -> str:
+                            errores: int, por_destino: dict = None, sin_campana: int = 0) -> str:
+    """por_destino = {campaña: enviados} cuando el puente reparte por operación (como resumen_vuelta)."""
     texto = (f"consulta: {_n(filas)} filas, {_n(validos)} marcables, {_n(en_campana)} ya en la campaña, "
              f"{_n(ya)} ya enviados hoy, {_n(enviados)} nuevos enviados")
-    return texto + (f", {_n(errores)} con error" if errores else "")
+    if por_destino and (len(por_destino) > 1 or sin_campana):
+        texto += " (" + ", ".join(f"{_n(n)} a {c}" for c, n in por_destino.items()) + ")"
+    texto += f", {_n(errores)} con error" if errores else ""
+    return texto + (f", {_n(sin_campana)} sin campaña para su operación (no se envían)" if sin_campana else "")
+
+
+# ─── validador de la consulta generadora (jtortiz 16/12/2026) ────────────────
+# «Revisar consulta» (dry run: gratis) y «Probar con datos» (la corre una vez, sin enviar nada) en la
+# pantalla del puente. Aquí solo las reglas: qué columnas sirven, avisos del texto y cómo explicar en
+# palabras un error de BigQuery.
+GB_AVISO_POR_VUELTA = 2.0       # más que esto por vuelta: se avisa (se cobra cada vuelta)
+HORAS_CONTACTO = 11             # ~11 h de horario de contacto (las mismas cuentas de Guardar)
+TIPOS_NUMERO_DECIMAL = ("FLOAT", "FLOAT64", "NUMERIC", "BIGNUMERIC", "DECIMAL", "BIGDECIMAL")
+
+
+def vueltas_al_dia(cada_minutos) -> int:
+    try:
+        cada = int(cada_minutos or 0)
+    except (TypeError, ValueError):
+        cada = 0
+    cada = cada if cada > 0 else CADA_MINUTOS_CONSULTA_DEFECTO
+    return max(1, HORAS_CONTACTO * 60 // cada)
+
+
+def revisar_columnas(columnas, con_rutas=False) -> list:
+    """
+    Lo que trae la consulta (columnas = [(nombre, tipo)] del esquema del dry run) contra lo que necesita
+    el puente. [{"nivel": ok|aviso|error|info, "texto"}]; con algún «error» el puente no sirve.
+    """
+    from ivr_validacion import COLUMNAS_TELEFONO, detectar_columna_telefono
+    columnas = [(str(n), str(t or "").upper()) for n, t in columnas or []]
+    nombres = [n for n, _ in columnas]
+    tipo = {normalizar(n): t for n, t in columnas}
+    items = []
+
+    def item(nivel, texto):
+        items.append({"nivel": nivel, "texto": texto})
+
+    vistos, repetidas = set(), []
+    for n in nombres:
+        if normalizar(n) in vistos and n not in repetidas:
+            repetidas.append(n)
+        vistos.add(normalizar(n))
+    if repetidas:
+        item("error", f"Columnas repetidas en el resultado: {', '.join(repetidas)}. Ponle un alias distinto a cada una.")
+
+    usadas = set()
+    contacto = next((n for n in nombres if normalizar(n) == "contacto__c"), None)
+    if contacto:
+        usadas.add(contacto)
+        item("ok", f"Trae {contacto}: con él se sabe si el cliente ya está en la campaña destino.")
+    else:
+        item("error", "Falta la columna Contacto__c (escríbela así o con «AS Contacto__c»): sin ella no se puede "
+                      "saber si el cliente ya está en la campaña ni a qué operación pertenece.")
+
+    try:
+        tel = detectar_columna_telefono(nombres)
+    except ValueError:
+        tel = None
+    if tel:
+        usadas.add(tel)
+        if tipo.get(normalizar(tel)) in TIPOS_NUMERO_DECIMAL:
+            item("error", f"La columna de teléfono {tel} es {tipo[normalizar(tel)]}: llega como 3001234567.0 y "
+                          f"el teléfono queda inválido. Conviértela: CAST(CAST({tel} AS INT64) AS STRING) AS {tel}.")
+        else:
+            item("ok", f"Teléfono: {tel}.")
+    else:
+        item("error", "Falta una columna de teléfono. Llámala con uno de estos nombres: "
+                      f"{', '.join(COLUMNAS_TELEFONO)} (sin importar mayúsculas).")
+
+    nombre = next((n for n in nombres if normalizar(n) in {normalizar(c) for c in COLUMNAS_NOMBRE}), None)
+    if nombre:
+        usadas.add(nombre)
+        item("ok", f"Nombre del cliente: {nombre}.")
+    else:
+        item("info", "Sin columna de nombre (opcional): en EstaQ el cliente queda sin nombre.")
+
+    tel2 = next((n for n in nombres if normalizar(n).replace(" ", "").replace("_", "") in ("tel2", "telefono2")), None)
+    if tel2:
+        usadas.add(tel2)
+        item("ok", f"Segundo teléfono: {tel2} (también pasa por tutelas y lista negra).")
+
+    operador = next((n for n in nombres if normalizar(n) in {normalizar(c) for c in COLUMNAS_OPERADOR}), None)
+    if operador:
+        usadas.add(operador)
+    if con_rutas:
+        if operador:
+            item("ok", f"Destino por operación: el operador sale de {operador} (no hace falta leer el intradía).")
+        else:
+            item("aviso", "Destino por operación sin columna Operado_Por__c: el operador se busca en el intradía "
+                          "(una consulta pequeña más). Si la consulta ya lo tiene, agrégalo al SELECT.")
+
+    otras = [n for n in nombres if n not in usadas]
+    if otras:
+        item("info", f"No se usan (no llegan a EstaQ): {', '.join(otras[:8])}{'…' if len(otras) > 8 else ''}.")
+    return items
+
+
+def revisar_texto_consulta(sql) -> list:
+    """Avisos del texto de la consulta que el dry run no ve (fechas fijas, día en UTC)."""
+    texto = str(sql or "")
+    sin_comentarios = re.sub(r"--[^\n]*|/\*.*?\*/", " ", texto, flags=re.S)
+    items = []
+    fechas = sorted(set(re.findall(r"""["'](\d{4}-\d{2}-\d{2})(?:[ T][\d:.]+)?["']""", sin_comentarios)))
+    if fechas:
+        items.append({"nivel": "info", "texto": f"Fechas fijas: {', '.join(fechas)}. Al cambiar de mes (después "
+                                                f"del cierre) hay que actualizarlas a mano."})
+    if re.search(r"\bCURRENT_(DATE|DATETIME)\s*\(\s*\)", sin_comentarios, re.I):
+        items.append({"nivel": "aviso", "texto": "CURRENT_DATE() / CURRENT_DATETIME() sin zona horaria usan la hora "
+                                                 "UTC: desde las 7:00 p. m. ya es «mañana». Usa "
+                                                 "CURRENT_DATE('America/Bogota')."})
+    if re.search(r"\bSELECT\s+\*", sin_comentarios, re.I):
+        items.append({"nivel": "aviso", "texto": "SELECT * lee todas las columnas y cada vuelta cuesta más: "
+                                                 "pide solo las que usa el puente."})
+    if re.search(r"\bLIMIT\s+\d+", sin_comentarios, re.I):
+        items.append({"nivel": "aviso", "texto": "La consulta tiene LIMIT: si quedó de una prueba, quítalo o el "
+                                                 "puente solo verá esas filas."})
+    return items
+
+
+_TRADUCCIONES_BQ = (
+    (r"Column name ([\w.`:-]+) is ambiguous",
+     "La columna {0} está en varias de las tablas: ponle el alias de la tabla (por ejemplo ci.{0})."),
+    (r"Unrecognized name: ([\w.`:-]+)",
+     "No existe la columna {0} en esas tablas (¿mal escrita o le falta el alias de la tabla?)."),
+    (r"Not found: Table ([\w.`:-]+)", "No existe la tabla {0} (o la cuenta de Omnic no tiene acceso)."),
+    (r"Not found: Dataset ([\w.`:-]+)", "No existe el conjunto de datos {0}."),
+    (r"No matching signature for (?:function|operator) ([\w.`:-]+)",
+     "Los tipos no cuadran en {0} (por ejemplo comparar una fecha con un texto o un número)."),
+    (r"Could not cast literal \"?([^\"]+?)\"? to type ([\w.`:-]+)", "El valor «{0}» no se puede leer como {1}."),
+    (r"Syntax error: (.+?)(?: at \[|$)", "Error de sintaxis: {0}."),
+    (r"Duplicate column names in the result are not supported. Found duplicate\(s\): ([\w.`:-]+)",
+     "La columna {0} sale dos veces en el resultado: ponle otro alias a una."),
+    (r"QUALIFY clause must be used in conjunction with WHERE or GROUP BY or HAVING",
+     "QUALIFY necesita un WHERE, GROUP BY o HAVING antes."),
+)
+
+
+def explicar_error_bigquery(mensaje, sql) -> dict:
+    """
+    Error de BigQuery (o de consulta_segura) en palabras: {"texto", "original", "linea", "columna",
+    "fragmento"}. La línea y columna salen de «at [L:C]» y se cuentan sobre la consulta sin espacios
+    al inicio (lo mismo que recibe BigQuery). fragmento = la línea con una marca debajo.
+    """
+    original = re.sub(r"\s+", " ", str(mensaje or "")).strip()
+    original = re.sub(r"^\d{3}\s+", "", original)
+    original = re.sub(r"^(GET|POST)\s+https?://\S+:\s*", "", original)
+    original = original.split("; reason:")[0].strip()
+    texto = original
+    for patron, plantilla in _TRADUCCIONES_BQ:
+        m = re.search(patron, original)
+        if m:
+            texto = plantilla.format(*[g.strip("`.") for g in m.groups()])
+            break
+    sugerencia = re.search(r"Did you mean ([\w.`:-]+)\?", original)
+    if sugerencia and texto != original:
+        texto += f" ¿Quisiste decir {sugerencia.group(1).strip('`')}?"
+    salida = {"texto": texto, "original": original, "linea": None, "columna": None, "fragmento": ""}
+    m = re.search(r"at \[(\d+):(\d+)\]", original)
+    if m:
+        linea, columna = int(m.group(1)), int(m.group(2))
+        lineas = str(sql or "").strip().splitlines()
+        if 1 <= linea <= len(lineas):
+            fila = lineas[linea - 1].replace("\t", " ")
+            salida.update(linea=linea, columna=columna,
+                          fragmento=f"{fila}\n{' ' * max(0, columna - 1)}^")
+            salida["texto"] += f" (línea {linea}, columna {columna})"
+    return salida

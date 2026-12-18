@@ -6,6 +6,8 @@ Un flujo es una lista de pasos en orden (p. ej. RBK · Perdidos: 1) IVR audio al
 IDs de EstaQ (CodCampanna) y/o un texto del nombre (el "buscar" del Tablero, p. ej. "RBK-PERD-IVR").
 La página mide cada paso con /api/ivr/dashboard (resultados del marcador) y /api/ivr/resultados
 (contactos, acuerdos, recaudo atribuidos a la campaña), las mismas cifras del Tablero y En vivo.
+Cuando una campaña ID se comparte entre flujos, sus resultados se reparten por el origen registrado
+en PuenteIvrEnviado; lo que no se puede atribuir no se suma a ningún flujo.
 
 Sin Flask ni BigQuery.
 """
@@ -13,7 +15,7 @@ Sin Flask ni BigQuery.
 import re
 from datetime import date, timedelta
 
-MAX_PASOS = 8
+MAX_PASOS = 10
 MAX_CAMPANAS_PASO = 20
 MAX_DIAS = 92          # el Tablero y los resultados no aceptan más de 3 meses
 CANALES = ("Predictivo", "IVR audio", "IVR mudo", "Doble vía", "Triple vía", "SMS", "Email", "Otro")
@@ -24,6 +26,11 @@ MAX_POR_OPERACION = 16
 # Pasos sin ID: Omnic crea la campaña con valores fijos (rodri 04/12/2026), solo en los canales que no
 # necesitan audio. Se crean al «Activar» el flujo (fase 2); hoy solo quedan guardados.
 CANALES_CREAR = ("Predictivo", "IVR mudo")
+# Canal SMS (bcrodriguez 10/12/2026): no es una campaña del marcador; «Activar» deja una programación SMS
+# de una vez a la hora del paso con los clientes de la rama (o con la consulta, si es el paso 1).
+CANAL_SMS = "SMS"
+PROVEEDORES_SMS = ("cocom", "raptor")
+MAX_MENSAJE_SMS = 480
 DEFECTO_CREAR = {"lineas": 7, "reintentos": 4, "remarcado_min": 5, "remarcar": "todos los resultados"}
 
 # Resultados del marcador (columna resultado de Campanas_Marcador = «Estado» de Ver Teléfonos en
@@ -49,6 +56,8 @@ MAX_CONSULTA = 30000   # caracteres de la consulta de un paso (de dónde salen l
 CODIGO_PASO = r"[A-Z0-9][A-Z0-9_-]{2,39}"   # JUR-PERD-REC-MUDO-1, QNT_COBRO-PERD-REC-PRED-3
 PARAR = "parar"        # destino de una rama: dejar de marcar a esos clientes en este flujo
 MAX_RAMAS_PASO = 8
+CAMPOS_NEGOCIO = ("contactos", "recontactos", "nuevos", "acuerdos", "valor_acuerdos",
+                  "clientes_recaudo", "recaudo")
 
 
 def _texto(valor, largo) -> str:
@@ -80,10 +89,18 @@ def normalizar_pasos(pasos) -> list:
             raise ValueError(f"Paso {i}: máximo {MAX_CAMPANAS_PASO} campañas.")
         buscar = _texto(p.get("buscar"), 60)
         crear = bool(p.get("crear")) and not campanas and not buscar
+        # «Predictivo de su operación»: cada cliente va a la campaña destino de su operación u operador en
+        # la ruedita (bcrodriguez 10/12/2026: antes eran 8 IDs y Activar mandaba todo a la primera).
+        destino_operacion = bool(p.get("destino_operacion")) and canal == "Predictivo" and not crear
+        if destino_operacion:
+            campanas, buscar = [], ""
+        es_sms = canal == CANAL_SMS
+        if es_sms:
+            crear = False
         if crear and canal not in CANALES_CREAR:
             raise ValueError(f"Paso {i} ({nombre}): Omnic solo crea sola la campaña de {' o '.join(CANALES_CREAR)}; "
                              f"para {canal} pon el ID de una campaña ya creada (lleva audio).")
-        if not crear and not campanas and len(buscar) < 3:
+        if not crear and not campanas and len(buscar) < 3 and not destino_operacion and not es_sms:
             raise ValueError(f"Paso {i} ({nombre}): pon los IDs de las campañas, un texto del nombre de 3 letras o más, "
                              f"o marca «Crear con valores por defecto» (solo {' o '.join(CANALES_CREAR)}).")
         codigo = _texto(p.get("codigo"), 40).upper()
@@ -113,10 +130,21 @@ def normalizar_pasos(pasos) -> list:
                        "control_pct": _num(p.get("control_pct"), None, 0, 50, f"Paso {i}, % de control"),
                        "fuente": _texto(p.get("fuente"), 80), "consulta": consulta,
                        "telefono": _num(p.get("telefono"), 1, 1, 3, f"Paso {i}, teléfono")})
+        if destino_operacion:
+            salida[-1]["destino_operacion"] = True
+        if es_sms:
+            mensaje = str(p.get("mensaje") or "").replace("\r\n", "\n").strip()
+            if len(mensaje) > MAX_MENSAJE_SMS:
+                raise ValueError(f"Paso {i}: el mensaje del SMS pasa de {MAX_MENSAJE_SMS} caracteres.")
+            proveedor = _texto(p.get("proveedor"), 10).lower() or PROVEEDORES_SMS[0]
+            if proveedor not in PROVEEDORES_SMS:
+                raise ValueError(f"Paso {i}: el proveedor del SMS es {' o '.join(PROVEEDORES_SMS)}.")
+            salida[-1].update({"mensaje": mensaje, "proveedor": proveedor, "ramas": []})
         if p.get("por_operacion"):
             salida[-1]["por_operacion"] = normalizar_por_operacion(p["por_operacion"], i)
     for i, paso in enumerate(salida, 1):
-        paso["ramas"] = normalizar_ramas(paso["ramas"], i, len(salida))
+        paso["ramas"] = normalizar_ramas(paso["ramas"], i, len(salida),
+                                         {k for k, q in enumerate(salida, 1) if q["canal"] == CANAL_SMS})
         revisar_desconectados(salida, i)
     return salida
 
@@ -146,6 +174,112 @@ def revisar_desconectados(pasos: list, i: int) -> None:
             raise ValueError(f"Paso {i}: «Desconectado» va al paso {r['destino']}, que marca el mismo teléfono "
                              f"({paso.get('telefono', 1)}); ese número ya no contesta. En el paso {r['destino']} "
                              f"escoge «Teléfono 2» o «Teléfono 3», o manda Desconectado a «dejar de marcar».")
+
+
+def campanas_paso(flujo: dict, indice: int) -> list:
+    """IDs conocidos de un paso, incluidos los creados en la última activación."""
+    pasos = flujo.get("pasos") or []
+    if not 0 <= indice < len(pasos):
+        return []
+    paso = pasos[indice]
+    ids = list(paso.get("campanas") or [])
+    for grupo in paso.get("por_operacion") or []:
+        ids.extend(grupo.get("campanas") or [])
+    activadas = (flujo.get("activado") or {}).get("campanas") or {}
+    if activadas.get(str(indice)) not in (None, ""):
+        ids.append(activadas[str(indice)])
+    return list(dict.fromkeys(str(c).strip() for c in ids if str(c).strip()))
+
+
+def _rutas_campanas(flujo: dict) -> list:
+    """Pares de campañas origen → destino definidos por las ramas del flujo."""
+    pasos = flujo.get("pasos") or []
+    rutas = []
+    for i, paso in enumerate(pasos):
+        for rama in paso.get("ramas") or []:
+            destino = rama.get("destino")
+            if not str(destino or "").isdigit():
+                continue
+            j = int(destino) - 1
+            if not i < j < len(pasos):
+                continue
+            rutas.extend((origen, final) for origen in campanas_paso(flujo, i)
+                         for final in campanas_paso(flujo, j))
+    return rutas
+
+
+def campanas_compartidas(flujos: list) -> set:
+    usos = {}
+    for flujo in flujos:
+        fid = str(flujo.get("id"))
+        for i in range(len(flujo.get("pasos") or [])):
+            for cid in campanas_paso(flujo, i):
+                usos.setdefault(cid, set()).add(fid)
+    return {cid for cid, fids in usos.items() if len(fids) > 1}
+
+
+def atribuir_eventos_compartidos(flujos: list, eventos: list, envios: list, flujo_id: int) -> dict:
+    """Reparte eventos de campañas repetidas por origen del Puente; lo ambiguo queda sin atribuir."""
+    primeros = {}
+    por_flujo = {}
+    for flujo in flujos:
+        fid = str(flujo.get("id"))
+        ids = set()
+        for i in range(len(flujo.get("pasos") or [])):
+            ids.update(campanas_paso(flujo, i))
+        por_flujo[fid] = ids
+        if flujo.get("pasos"):
+            for cid in campanas_paso(flujo, 0):
+                primeros.setdefault(cid, set()).add(fid)
+    compartidas = campanas_compartidas(flujos)
+    del_flujo = sorted(compartidas & por_flujo.get(str(flujo_id), set()))
+    if not del_flujo:
+        return {"campanas_compartidas": [], "por_campana": {}, "sin_atribuir": {},
+                "mostrar_sin_atribuir": False}
+
+    rutas = {}
+    for flujo in flujos:
+        fid = str(flujo.get("id"))
+        for origen, destino in _rutas_campanas(flujo):
+            if destino in compartidas:
+                rutas.setdefault((destino, origen), set()).add(fid)
+
+    por_clave = {}
+    destinos = set(del_flujo)
+    for envio in envios:
+        destino = str(envio.get("campana_destino") or "")
+        clave = str(envio.get("clave") or "")
+        origen = str(envio.get("campana_origen") or "")
+        if destino not in destinos or not clave:
+            continue
+        candidatos = rutas.get((destino, origen), set())
+        por_clave.setdefault((destino, clave), set()).update(candidatos)
+
+    por_campana = {cid: {campo: 0 for campo in CAMPOS_NEGOCIO} for cid in del_flujo}
+    sin_atribuir = {cid: {campo: 0 for campo in CAMPOS_NEGOCIO} for cid in del_flujo}
+    mostrar_sin_atribuir = any(str(flujo.get("id")) == str(flujo_id)
+                               and any(cid in compartidas for cid in campanas_paso(flujo, 0))
+                               for flujo in flujos)
+    for evento in eventos:
+        cid = str(evento.get("campana_id") or "")
+        if cid not in compartidas:
+            continue
+        clave = str(evento.get("clave") or "")
+        candidatos = por_clave.get((cid, clave)) if clave else None
+        if candidatos is not None:
+            propietario = next(iter(candidatos)) if len(candidatos) == 1 else None
+        else:
+            candidatos = primeros.get(cid, set())
+            propietario = next(iter(candidatos)) if len(candidatos) == 1 else None
+        if propietario is not None and propietario != str(flujo_id):
+            continue
+        destino = por_campana.get(cid) if propietario is not None else sin_atribuir.get(cid)
+        if destino is None:
+            continue
+        for campo in CAMPOS_NEGOCIO:
+            destino[campo] += evento.get(campo) or 0
+    return {"campanas_compartidas": del_flujo, "por_campana": por_campana,
+            "sin_atribuir": sin_atribuir, "mostrar_sin_atribuir": mostrar_sin_atribuir}
 
 
 def normalizar_por_operacion(lista, paso: int) -> list:
@@ -181,15 +315,16 @@ def normalizar_por_operacion(lista, paso: int) -> list:
     return salida
 
 
-def normalizar_ramas(ramas, paso: int, total: int) -> list:
-    """[{resultados: [..], destino: n.º de un paso POSTERIOR | "parar"}]. Un resultado va a una sola rama;
-    los que no están en ninguna se quedan en el paso. ValueError con el motivo."""
+def normalizar_ramas(ramas, paso: int, total: int, pasos_sms=frozenset()) -> list:
+    """[{resultados: [..], destino: n.º de un paso POSTERIOR | "parar"}]. Un resultado va a una sola rama,
+    salvo a un paso SMS (pasos_sms): el SMS sale a la vez que la otra rama (p. ej. predictivo + SMS a los
+    positivos del IVR mudo). Los que no están en ninguna se quedan en el paso. ValueError con el motivo."""
     if not isinstance(ramas, list):
         raise ValueError(f"Paso {paso}: ramas con formato inválido.")
     if len(ramas) > MAX_RAMAS_PASO:
         raise ValueError(f"Paso {paso}: máximo {MAX_RAMAS_PASO} ramas.")
     validos = {r for r, _ in RESULTADOS}
-    vistos, salida = set(), []
+    vistos, vistos_sms, salida = set(), set(), []
     for k, r in enumerate(ramas, 1):
         if not isinstance(r, dict):
             raise ValueError(f"Paso {paso}, rama {k}: formato inválido.")
@@ -199,11 +334,13 @@ def normalizar_ramas(ramas, paso: int, total: int) -> list:
         raros = [x for x in resultados if x not in validos]
         if raros:
             raise ValueError(f"Paso {paso}: resultado desconocido «{raros[0]}».")
-        repetidos = [x for x in resultados if x in vistos]
-        if repetidos:
-            raise ValueError(f"Paso {paso}: «{repetidos[0]}» está en dos ramas; cada resultado va a un solo lado.")
-        vistos.update(resultados)
         destino = str(r.get("destino") or "").strip().lower()
+        grupo = vistos_sms if destino.isdigit() and int(destino) in pasos_sms else vistos
+        repetidos = [x for x in resultados if x in grupo]
+        if repetidos:
+            raise ValueError(f"Paso {paso}: «{repetidos[0]}» está en dos ramas; cada resultado va a un solo lado "
+                             f"(solo se puede repetir hacia un SMS, que sale a la vez).")
+        grupo.update(resultados)
         if destino != PARAR:
             if not destino.isdigit() or not (paso < int(destino) <= total):
                 raise ValueError(f"Paso {paso}: cada rama va a un paso de más adelante (del {paso + 1} al {total}) "
@@ -320,6 +457,39 @@ def _hora_paso(clave: str, general: dict) -> str:
 # Operaciones de la ruedita: las del cargue por operación (ivr_validacion.ORDEN_OPERACION sin OTROS,
 # que se configura por operador). RECAUDO viene apagada: no estaba en las recetas.
 OPERACIONES_AJUSTE = ("RBK", "MANTENIMIENTO", "JURIDICO", "DIGITAL", "SATELITES", "RECAUDO")
+# Mensajes de cada flujo (bcrodriguez 11/12/2026: «no general, por cada flujo»), uno por operación:
+# SMS del flujo, lo que dice el audio de la doble vía (voz de Salomé, solo para leerlo) y el SMS a quien
+# escuchó y no marcó. Un paso SMS sin mensaje propio manda a cada cliente el de su operación
+# (Operado_Por__c del intradía). Se cambian en «Mensajes» de cada flujo.
+LINEA_SMS = "(+601) 918 31 31"
+LINK_SMS = "https://qnt.com.co/wp-content/llamar.html"
+MENSAJES_SMS = {
+    "RBK": f"QNT: Tienes una propuesta especial para tu obligacion. Llamanos al {LINEA_SMS} o ingresa a {LINK_SMS}",
+    "MANTENIMIENTO": f"QNT: Recuerda el pago de tu acuerdo. Si necesitas ayuda llama al {LINEA_SMS} o ingresa a {LINK_SMS}",
+    "JURIDICO": f"QNT: Tu obligacion esta en proceso juridico; aun puedes llegar a un acuerdo. Llama al {LINEA_SMS} o ingresa a {LINK_SMS}",
+    "DIGITAL": f"QNT: Te intentamos contactar. Conoce tu propuesta de pago en {LINK_SMS} o llama al {LINEA_SMS}",
+    "SATELITES": f"Te intentamos contactar por tu obligacion. Comunicate al {LINEA_SMS} o ingresa a {LINK_SMS}",
+    "RECAUDO": f"QNT: Recuerda tu pago de este mes. Si necesitas ayuda llama al {LINEA_SMS} o ingresa a {LINK_SMS}",
+}
+MENSAJE_SMS_OTROS = f"QNT: Te intentamos contactar por tu obligacion. Llama al {LINEA_SMS} o ingresa a {LINK_SMS}"
+LINEA_VOZ = "601 918 31 31"
+MENSAJES_DOBLE_VIA = {
+    "RBK": f"Hola, te llamamos de QNT. Tenemos una propuesta especial para que te pongas al dia con tu obligacion. Para hablar ahora con un asesor, marca 1. Si prefieres, llamanos al {LINEA_VOZ}.",
+    "MANTENIMIENTO": f"Hola, te llamamos de QNT para recordarte el pago de tu acuerdo. Si necesitas ayuda para ponerte al dia, marca 1 y te atiende un asesor. Tambien puedes llamarnos al {LINEA_VOZ}.",
+    "JURIDICO": f"Hola, te llamamos de QNT. Tu obligacion esta en proceso juridico, pero aun puedes llegar a un acuerdo. Marca 1 para hablar ahora con un asesor, o llamanos al {LINEA_VOZ}.",
+    "DIGITAL": f"Hola, te llamamos de QNT. Tienes una propuesta de pago disponible. Marca 1 para hablar con un asesor, o llamanos al {LINEA_VOZ}.",
+    "SATELITES": f"Hola, te llamamos por tu obligacion. Marca 1 para hablar ahora con un asesor, o llamanos al {LINEA_VOZ}.",
+    "RECAUDO": f"Hola, te llamamos de QNT para recordarte tu pago de este mes. Marca 1 para hablar con un asesor, o llamanos al {LINEA_VOZ}.",
+    "OTROS": f"Hola, te llamamos de QNT por tu obligacion. Marca 1 para hablar ahora con un asesor, o llamanos al {LINEA_VOZ}.",
+}
+_ESCUCHO = f"Te acabamos de llamar con una propuesta para tu obligacion. Llama al {LINEA_SMS} o ingresa a {LINK_SMS}"
+MENSAJES_SMS_ESCUCHO = {op: ("" if op == "SATELITES" else "QNT: ") + _ESCUCHO
+                        for op in ("RBK", "MANTENIMIENTO", "JURIDICO", "DIGITAL", "SATELITES", "RECAUDO", "OTROS")}
+MAX_MENSAJE_VOZ = 600
+# (clave, nombre en pantalla, largo máximo, ¿es SMS?)
+TIPOS_MENSAJE = (("sms", "SMS del flujo", None, True),
+                 ("doble_via", "Audio de la doble vía (lo que dice Salomé)", MAX_MENSAJE_VOZ, False),
+                 ("sms_escucho", "SMS a quien escuchó y no marcó", None, True))
 GENERAL_DEFECTO = {"hora_inicio": "08:00", "hora_segunda": "14:30", "hora_por_debajo": "17:00",
                    "control_pct": 10, "puente_min": 3}
 CAMPANA_DEFECTO = {"skill": "", "campana_destino": "", "lineas": DEFECTO_CREAR["lineas"],
@@ -328,6 +498,7 @@ MAX_REINTENTOS = 10
 MAX_REMARCADO_MIN = 120
 MAX_CONTROL_PCT = 50
 MAX_OPERADORES = 30
+MIN_DIGITOS_CAMPANA = 6   # IDs de campaña de EstaQ: 181542; skills (colas): 9028
 _HORA = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
@@ -351,6 +522,14 @@ def _ajuste_campana(d: dict, quien: str) -> dict:
     destino = _texto(d.get("campana_destino"), 20)
     if destino and not re.fullmatch(r"\d{1,20}", destino):
         raise ValueError(f"{quien}: la campaña predictivo destino es el ID de EstaQ (solo números).")
+    # 10/12/2026 la ruedita tenía los dos cruzados (skill 181542, campaña 9020): la cola de EstaQ tiene
+    # 4-5 dígitos y el ID de una campaña 6 o más.
+    if len(skill) >= MIN_DIGITOS_CAMPANA:
+        raise ValueError(f"{quien}: {skill} parece un ID de campaña, no una skill (la cola tiene 4 dígitos, "
+                         f"p. ej. 9028). ¿Va en «Campaña predictivo destino»?")
+    if destino and len(destino) < MIN_DIGITOS_CAMPANA:
+        raise ValueError(f"{quien}: {destino} parece una skill, no un ID de campaña (los IDs tienen 6 dígitos, "
+                         f"p. ej. 181542). ¿Va en «Skill»?")
     return {"skill": skill, "campana_destino": destino,
             "lineas": _num(d.get("lineas"), CAMPANA_DEFECTO["lineas"], 1, MAX_LINEAS, f"{quien}, líneas"),
             "reintentos": _num(d.get("reintentos"), CAMPANA_DEFECTO["reintentos"], 0, MAX_REINTENTOS,
@@ -364,6 +543,40 @@ def _codigo_corto(valor, defecto, quien) -> str:
     if not re.fullmatch(r"[A-Z0-9_]{2,12}", codigo or ""):
         raise ValueError(f"{quien}: el código corto lleva de 2 a 12 letras, números o _, sin guiones (p. ej. JUR).")
     return codigo
+
+
+def operaciones_mensaje() -> tuple:
+    return OPERACIONES_AJUSTE + ("OTROS",)
+
+
+def mensajes_defecto() -> dict:
+    """{tipo: {OPERACION: texto}} con la línea y el link de QNT."""
+    sms = dict(MENSAJES_SMS, OTROS=MENSAJE_SMS_OTROS)
+    return {"sms": sms, "doble_via": dict(MENSAJES_DOBLE_VIA), "sms_escucho": dict(MENSAJES_SMS_ESCUCHO)}
+
+
+def normalizar_mensajes(datos, estricto: bool = True) -> dict:
+    """Lo que manda la pantalla (o lo guardado en el flujo) → los 3 tipos × operaciones, vacío = el de
+    por defecto. estricto=False (lo guardado): un texto que ya no valida vuelve al de por defecto."""
+    datos = datos if isinstance(datos, dict) else {}
+    defecto = mensajes_defecto()
+    salida = {}
+    for clave, nombre, largo, _sms in TIPOS_MENSAJE:
+        largo = largo or MAX_MENSAJE_SMS
+        entrada = datos.get(clave) if isinstance(datos.get(clave), dict) else {}
+        salida[clave] = {}
+        for op in operaciones_mensaje():
+            texto = _texto(entrada.get(op), largo + 1) or defecto[clave][op]
+            if len(texto) > largo:
+                if estricto:
+                    raise ValueError(f"{nombre}, {NOMBRE_OPERACION.get(op, 'Otros')}: pasa de {largo} caracteres.")
+                texto = defecto[clave][op]
+            salida[clave][op] = texto
+    return salida
+
+
+def mensajes_del_flujo(flujo: dict) -> dict:
+    return normalizar_mensajes((flujo or {}).get("mensajes"), estricto=False)
 
 
 def normalizar_ajustes(datos: dict) -> dict:
@@ -468,10 +681,16 @@ def grupos_todas(ajustes: dict) -> list:
     grupos = [{"clave": op, "operacion": op, "codigo": a["codigo"], "ajuste": a}
               for op, a in ops.items() if a["activa"]]
     activas = {g["operacion"] for g in grupos}
+    # Un operador con su propia skill o campaña cuenta aunque su operación esté apagada (10/12/2026:
+    # Satélites apagada, pero CYC, AVALOGIC y QNT_COBRO tienen cada uno su predictivo).
     grupos += [{"clave": n, "operacion": a["operacion"], "codigo": a["codigo"], "ajuste": a}
-               for n, a in ajustes["operadores"].items() if a["operacion"] in activas]
+               for n, a in ajustes["operadores"].items() if a["operacion"] in activas or _propio(a)]
     orden = {op: k for k, op in enumerate(ops)}
     return sorted(grupos, key=lambda g: (orden.get(g["operacion"], 99), g["clave"] != g["operacion"], g["clave"]))
+
+
+def _propio(a: dict) -> bool:
+    return bool(a.get("skill") or a.get("campana_destino"))
 
 
 def faltantes_todas(ajustes: dict, con_puente: bool = True) -> list:
@@ -507,7 +726,8 @@ def agrupar_con_ajustes(grupos: list, ajustes: dict) -> tuple:
     juntos, sin = {}, []
     for g in grupos or []:
         clave = str(g.get("clave") or "").upper()
-        if clave in propios and ajustes["operadores"][clave]["operacion"] in activas:
+        if clave in propios and (ajustes["operadores"][clave]["operacion"] in activas
+                                 or _propio(ajustes["operadores"][clave])):
             destino, codigo = clave, ajustes["operadores"][clave]["codigo"]
         elif g.get("operacion") in activas:
             destino, codigo = g["operacion"], ajustes["operaciones"][g["operacion"]]["codigo"]

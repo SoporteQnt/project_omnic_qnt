@@ -119,6 +119,7 @@ DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboard
              "/api/ivr/tipificacion/completo.xlsx",   # todas las tipificaciones (sin teléfonos)
              "/api/ivr/destacadas/clientes.csv",      # clientes de un grupo de Destacadas (sin teléfonos)
              "/api/contacto/retencion/clientes.xlsx",  # clientes de una celda de Retención del contacto (sin teléfonos)
+             "/api/contacto/intensidad/clientes.xlsx",  # contactados sin acuerdo por cuartil de barridos (sin teléfonos)
              "/api/recaudo-esperado/descargar",  # cuotas de Recaudo esperado (sin teléfonos)
              "/api/ivr/seguimiento/agentes/excel",     # Seguimiento de procesos: agentes
              "/api/ivr/seguimiento/reimpacto/excel"}   # Seguimiento de procesos: reimpacto

@@ -12,15 +12,16 @@ Reglas en puente_ivr.py (puras). Aquí:
     PuenteIvrEnviado + logs/envios → si el listado de la API dice que la campaña destino está
     pausada (así amanece), se toma la sesión web solo para reanudarla con el enlace de EstaQ
     (_reanudar_destinos; la API no reanuda).
-  - Destino por operación (rutas, 25/11/2026, solo fuente IVR): el operador de cada cliente sale
+  - Destino por operación (rutas, 25/11/2026; desde el 16/12/2026 también la consulta generadora,
+    que toma el operador de su columna Operado_Por__c si la trae): el operador de cada cliente sale
     del intradía (Campanas_intradia: Contacto__c → Operado_Por__c, ~0,02 GB por consulta) para
     todos los clientes de las campañas de origen, una vez por día (_operadores guarda en memoria).
     Con rutas la API trae todos los registros (no solo los positivos). Si BigQuery falla no se envía nada esa
     vuelta (nunca a la campaña de otra operación): se reintenta en la siguiente.
   - Fuente «consulta generadora» (jtortiz 30/11/2026): la vuelta corre la consulta en BigQuery
     (leer_consulta = mismos filtros de Enviar), lee «Ver Teléfonos» de la campaña destino (API) y envía
-    solo a quien no está en ella (ni en su cargue de Omnic, ni enviado hoy por el puente). Siempre
-    a UNA campaña destino (sin rutas). El envío y la reanudación de la destino son los mismos de
+    solo a quien no está en ella (ni en su cargue de Omnic, ni enviado hoy por el puente). Con
+    rutas, a la campaña de su operación (y no está en ninguna). El envío y la reanudación son los mismos de
     la fuente IVR (_enviar_y_cerrar).
   - Copia de prueba: no lee EstaQ ni llama la API (registra BLOQUEADO).
   - Nunca dos vueltas del mismo puente a la vez.
@@ -62,6 +63,7 @@ _app = None
 _otro_pc = None
 _leer_consulta = None      # sql → resultado de validar_registros_ivr (o None si no trajo filas)
 _estimar_consulta = None   # sql → GB que lee (dry run; lanza si no es una consulta de lectura)
+_revisar_consulta = None   # sql → {"gb", "columnas": [(nombre, tipo)]} (dry run, para el validador)
 _copia = None              # () → nombre de este PC en lo compartido (config.json copia.nombre)
 _bq = None                 # () → cliente de BigQuery (puentes de los otros PCs y órdenes)
 ACCIONES_REMOTAS = {"activo": "Activar", "correr": "Correr ahora", "eliminar": "Eliminar"}
@@ -108,9 +110,7 @@ def _enviados_dias_anteriores(puente_id, origenes, dia) -> set:
 
 
 def _rutas(p) -> list:
-    """Destino por operación: solo en la fuente IVR (la consulta generadora va a una sola destino)."""
-    if pi.fuente_de(p.fuente) == pi.FUENTE_CONSULTA:
-        return []
+    """Destino por operación (las dos fuentes): cada cliente a la campaña de su operador u operación."""
     return [r for r in pi.leer_rutas(p.rutas or "[]") if r["clave"] and r["campana"]]
 
 
@@ -147,6 +147,15 @@ def _operadores(contactos, dia) -> dict:
         return {c: _operadores_hoy["datos"].get(c, "") for c in contactos}
 
 
+def _conteo_de_hoy(p, hoy):
+    """Las cuentas de la última vuelta (puente_ivr.conteo_vuelta) si son de hoy; None si no hay."""
+    try:
+        c = json.loads(getattr(p, "conteo_vuelta", None) or "null")
+    except ValueError:
+        return None
+    return c if isinstance(c, dict) and c.get("dia") == hoy.isoformat() else None
+
+
 def _a_dict(p) -> dict:
     hoy = _ahora().date()
     enviados = PuenteIvrEnviado.query.filter_by(puente_id=p.id, dia=hoy).count()
@@ -167,7 +176,7 @@ def _a_dict(p) -> dict:
         "activo": bool(p.activo), "enviados_hoy": enviados,
         "ultima_vuelta": p.ultima_vuelta.strftime("%Y-%m-%d %H:%M:%S") if p.ultima_vuelta else "",
         "resumen_vuelta": p.resumen_vuelta or "", "ultimo_error": p.ultimo_error or "",
-        "ultima_respuesta": p.ultima_respuesta or "",
+        "ultima_respuesta": p.ultima_respuesta or "", "conteo": _conteo_de_hoy(p, hoy),
         "proxima": proxima.astimezone(TZ).strftime("%H:%M:%S") if proxima else "",
         "corriendo": p.id in _corriendo, "usuario": p.usuario or "",
     }
@@ -375,7 +384,7 @@ def _vuelta(puente_id, manual):
         if not origenes:
             _guardar(p, resumen="No hay campañas de origen hoy (revisa los IDs o el texto del nombre).")
             return p.resumen_vuelta
-        positivos, leidos, contactos = [], 0, set()
+        positivos, leidos, contactos, marcar = [], 0, set(), 0
         resultados = _resultados(p)
         # No contestados (buzón, no contestó…): solo de las campañas de origen que ya terminaron.
         con_no_contestados = any(pi.es_al_terminar(r) for r in resultados)
@@ -396,11 +405,22 @@ def _vuelta(puente_id, manual):
             solo_filtrados = solo_filtrados and bool(codigos)
             registros = estaq_api.telefonos(cid, status=codigos)
             leidos += len(registros)
+            marcar += pi.por_marcar(registros)
             positivos += pi.positivos_de_registros(registros, res_cid, cid)
             if rutas:
                 contactos.update(pi.contactos_de_registros(registros))
+        total_origen = leidos
         if solo_filtrados:
             leidos = None   # solo trajo positivos: el resumen no muestra «registros leídos»
+            # Lo que le falta por marcar al origen, del estado de cada campaña (Total y Pendientes de
+            # EstaQ: lo mismo que contar sus registros No Marcado/Pendiente/Remarcar, 11/12/2026).
+            try:
+                estados = [estaq_api.estado_campana(cid) for cid in origenes]
+                total_origen = sum(e["total"] or 0 for e in estados if e)
+                marcar = sum(e["pendientes"] or 0 for e in estados if e)
+            except Exception as exc:   # es solo para la tarjeta: nunca frena el envío
+                logger.warning(f"Puente IVR #{p.id}: no se pudo leer el estado de las campañas de origen: {exc}")
+                total_origen = marcar = None
         espera = pi.nota_sin_terminar(sin_terminar)
     except estaq_api.EstaqApiError as exc:
         logger.warning(f"Puente IVR #{p.id}: no se pudo leer EstaQ por la API: {exc}")
@@ -435,8 +455,22 @@ def _vuelta(puente_id, manual):
             return p.ultimo_error
     import informe_marcador as im
     asignados, sin_campana = pi.repartir(nuevos, operadores, rutas, p.campana_destino, im.operacion)
+    asignables = list(asignados)
+    con_campana = {x["clave"] for x, _ in asignables}
+    sin_por = {}
+    for x in nuevos:
+        if x["clave"] not in con_campana:
+            op = operadores.get(x["contacto"]) or "sin operador"
+            sin_por[op] = sin_por.get(op, 0) + 1
+
+    def anotar_conteo():
+        p.conteo_vuelta = json.dumps(pi.conteo_vuelta(
+            len(unicos), asignables, _enviados_hoy(p.id, hoy), sin_por, antes, total_origen, marcar,
+            ahora.strftime("%H:%M"), hoy.isoformat()))
+
     asignados = asignados[:max(1, int(p.max_por_vuelta or pi.MAX_POR_VUELTA_DEFECTO))]
     if not asignados:
+        anotar_conteo()
         resumen = pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, 0, 0, sin_campana=sin_campana,
                                     antes=antes) + espera
         error = None
@@ -451,13 +485,20 @@ def _vuelta(puente_id, manual):
     datos_log = {"Campañas origen": ", ".join(origenes)}
     if sin_campana:
         datos_log["Sin campaña para su operación"] = str(sin_campana)
-    return _enviar_y_cerrar(
+    resumen = _enviar_y_cerrar(
         p, asignados, hoy, ahora, inicio, etiqueta,
         lambda env, err, por: pi.resumen_vuelta(len(origenes), leidos, len(unicos), ya, env, err,
                                                 por_destino=por if rutas else None, sin_campana=sin_campana,
                                                 antes=antes) + espera,
         clientes={"positivos": len(unicos), "ya enviados hoy": ya, "ya enviados otro día": antes},
         datos_log=datos_log, que="positivo(s)", rutas=rutas)
+    try:
+        anotar_conteo()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.exception(f"Puente IVR #{p.id}: no se pudo guardar el conteo de la vuelta")
+    return resumen
 
 
 def _enviar_y_cerrar(p, asignados, hoy, ahora, inicio, etiqueta, armar_resumen, clientes, datos_log, que, rutas=None):
@@ -532,13 +573,57 @@ def _cargados_en_destino(campana_id) -> list:
             .filter(IvrCargue.campana_id == str(campana_id), IvrCargue.estado == "cargado").all())
 
 
+class _SinEnvio(Exception):
+    """La vuelta (o la prueba del validador) no puede seguir; el texto explica por qué."""
+
+
+def _calcular_consulta(v, puente_id, campana_destino, rutas, hoy, leer_destino=True) -> dict:
+    """
+    A quién agrega la consulta generadora y a qué campaña: lo mismo para la vuelta y para «Probar con
+    datos» del validador (que no envía). v = resultado de _leer_consulta. Lee quiénes ya están en las
+    destino («Ver Teléfonos» por la API + el cargue de Omnic; con rutas, en cualquiera de ellas), quita
+    lo enviado hoy por el puente y reparte por operación. leer_destino=False (copia de prueba o sin API)
+    no lee EstaQ. Lanza _SinEnvio si no se puede leer la destino o la operación de los clientes.
+    """
+    from services import estaq_api
+    destino = {"contactos": set(), "telefonos": set()}
+    for cid in (pi.destinos_del_puente(rutas, campana_destino) if leer_destino else []):
+        try:
+            registros_destino = estaq_api.telefonos(cid)
+        except Exception as exc:
+            logger.exception(f"Puente IVR #{puente_id}: no se pudo leer la campaña destino {cid}")
+            raise _SinEnvio(f"No se pudo leer la campaña destino #{cid} en EstaQ: {exc}.")
+        d = pi.en_destino(registros_destino, _cargados_en_destino(cid))
+        destino["contactos"] |= d["contactos"]
+        destino["telefonos"] |= d["telefonos"]
+    candidatos, en_campana = pi.nuevos_de_consulta(v["registros"], v["telefono_col"], destino)
+    nuevos, ya = pi.quitar_enviados(candidatos, _enviados_hoy(puente_id, hoy) if puente_id else set())
+    operadores, sin_campana = {}, 0
+    if rutas and nuevos:
+        # El operador sale de la misma consulta si trae Operado_Por__c; si no (o viene vacío), del
+        # intradía. Si BigQuery falla no se envía nada (nunca a la campaña de otra operación).
+        operadores = {x["contacto"]: x["operador"] for x in nuevos if x["contacto"] and x.get("operador")}
+        faltan = {x["contacto"] for x in nuevos if x["contacto"] and x["contacto"] not in operadores}
+        if faltan:
+            try:
+                operadores.update(_operadores(faltan, hoy))
+            except Exception as exc:
+                logger.exception(f"Puente IVR #{puente_id}: no se pudo leer la operación de los clientes")
+                raise _SinEnvio(f"No se pudo leer la operación de los clientes en BigQuery: {exc}.")
+        import informe_marcador as im
+        asignados, sin_campana = pi.repartir(nuevos, operadores, rutas, campana_destino, im.operacion)
+    else:
+        asignados = [(x, campana_destino) for x in nuevos]
+    return {"en_campana": en_campana, "ya": ya, "nuevos": nuevos, "asignados": asignados,
+            "sin_campana": sin_campana, "operadores": operadores}
+
+
 def _vuelta_consulta(p, ahora, etiqueta):
     """
     Fuente «consulta generadora»: corre la consulta (BigQuery, filtros de Enviar), lee quiénes ya
     están en la campaña destino («Ver Teléfonos» de EstaQ por la API + el cargue de Omnic) y envía
     el resto. Si no se puede leer la destino, no se envía nada (se duplicarían tareas).
     """
-    from services import estaq_api
     from wolkvox_filtros import ErrorTutelas
 
     if not _leer_consulta:
@@ -561,35 +646,100 @@ def _vuelta_consulta(p, ahora, etiqueta):
         _guardar(p, resumen=resumen)
         return resumen
 
-    # Quiénes ya están en la destino, por la API (sin la sesión web).
-    try:
-        registros_destino = estaq_api.telefonos(p.campana_destino)
-    except Exception as exc:
-        logger.exception(f"Puente IVR #{p.id}: no se pudo leer la campaña destino")
-        _guardar(p, error=f"No se pudo leer la campaña destino #{p.campana_destino} en EstaQ: {exc}. "
-                          f"No se envió nada.")
-        return p.ultimo_error
-
-    destino = pi.en_destino(registros_destino, _cargados_en_destino(p.campana_destino))
-    candidatos, en_campana = pi.nuevos_de_consulta(v["registros"], v["telefono_col"], destino)
+    rutas = _rutas(p)
     hoy = ahora.date()
-    nuevos, ya = pi.quitar_enviados(candidatos, _enviados_hoy(p.id, hoy))
-    nuevos = nuevos[:max(1, int(p.max_por_vuelta or pi.MAX_POR_VUELTA_DEFECTO))]
+    try:
+        c = _calcular_consulta(v, p.id, p.campana_destino, rutas, hoy)
+    except _SinEnvio as exc:
+        _guardar(p, error=f"{exc} No se envió nada.")
+        return p.ultimo_error
+    en_campana, ya, asignados, sin_campana = c["en_campana"], c["ya"], c["asignados"], c["sin_campana"]
+    asignados = asignados[:max(1, int(p.max_por_vuelta or pi.MAX_POR_VUELTA_DEFECTO))]
+    nuevos = [x for x, _ in asignados]
     filas, validos = v.get("total_consulta", 0), len(v["registros"])
     if not nuevos:
-        resumen = pi.resumen_vuelta_consulta(filas, validos, en_campana, ya, 0, 0)
+        resumen = pi.resumen_vuelta_consulta(filas, validos, en_campana, ya, 0, 0, sin_campana=sin_campana)
         error = None
         if _reanudar_pendiente.get(p.id):   # la vuelta anterior no pudo revisar la destino
             nota, error = _reanudar_destinos(p, sorted(_reanudar_pendiente[p.id]))
             resumen += f"; {nota}" if nota else ""
         _guardar(p, resumen=resumen, error=error)
         return resumen
+    datos_log = {"Fuente": "consulta generadora"}
+    if sin_campana:
+        datos_log["Sin campaña para su operación"] = str(sin_campana)
     return _enviar_y_cerrar(
-        p, [(x, p.campana_destino) for x in nuevos], hoy, ahora, inicio, etiqueta,
-        lambda env, err, por: pi.resumen_vuelta_consulta(filas, validos, en_campana, ya, env, err),
+        p, asignados, hoy, ahora, inicio, etiqueta,
+        lambda env, err, por: pi.resumen_vuelta_consulta(filas, validos, en_campana, ya, env, err,
+                                                         por_destino=por if rutas else None, sin_campana=sin_campana),
         clientes={"filas consulta": filas, "marcables": validos, "ya en la campaña": en_campana,
                   "ya enviados hoy": ya},
-        datos_log={"Fuente": "consulta generadora"}, que="cliente(s) nuevo(s)")
+        datos_log=datos_log, que="cliente(s) nuevo(s)", rutas=rutas)
+
+
+def _probar_consulta(sql, d, rutas, campana, gb, sin_esquema=False) -> dict:
+    """
+    «Probar con datos» del validador: corre la consulta UNA vez (se cobra) con los filtros de Enviar y
+    cuenta lo que haría una vuelta ahora (_calcular_consulta), sin enviar ni anotar nada.
+    """
+    import time as _time
+    import informe_marcador as im
+    from services import estaq_api
+    from wolkvox_filtros import ErrorTutelas
+    if not _leer_consulta:
+        return {"error": "Esta copia de Omnic no tiene la lectura de consultas para el puente."}
+    inicio = _time.monotonic()
+    try:
+        v = _leer_consulta(sql)
+    except ErrorTutelas as exc:
+        return {"error": f"No se pudo leer la lista de tutelas: {exc}. El puente no enviaría nada."}
+    except Exception as exc:
+        return {"error": "La consulta falló al correrla: " + pi.explicar_error_bigquery(str(exc), sql)["texto"]}
+    log_activity(f"🔎 Validador del puente: corrió una consulta generadora de prueba ({gb:.2f} GB, sin enviar).")
+    segundos = round(_time.monotonic() - inicio, 1)
+    salida = {"segundos": segundos, "filas": (v or {}).get("total_consulta", 0)}
+    if not v:
+        return {**salida, "marcables": 0, "nuevos": 0, "nota": "La consulta no trae filas ahora."}
+    if sin_esquema and v.get("rows"):
+        salida["items"] = pi.revisar_columnas([(k, "") for k in v["rows"][0].keys()], con_rutas=bool(rutas))
+    salida["filtros"] = {"cartera": v.get("filtro_cartera", 0), "cartera_motivos": v.get("filtro_cartera_motivos") or {},
+                         "invalidos": v.get("invalidos", 0), "lista_negra": v.get("lista_negra", 0),
+                         "duplicados": v.get("duplicados_consulta", 0)}
+    salida["marcables"] = len(v.get("registros") or [])
+    if not salida["marcables"]:
+        return {**salida, "nuevos": 0, "nota": "Ninguna fila pasa los filtros de Enviar."}
+
+    leer_destino = estaq_api.configurada() and not es_copia_prueba()
+    pid = str(d.get("id") or "").strip()
+    puente_id = int(pid) if pid.isdigit() and not d.get("copia") else None   # de otro PC: su app.db no está aquí
+    hoy = _ahora().date()
+    try:
+        c = _calcular_consulta(v, puente_id, campana, rutas, hoy, leer_destino=leer_destino)
+    except _SinEnvio as exc:
+        return {**salida, "error": f"{exc} En una vuelta el puente no enviaría nada."}
+    por, muestra = {}, []
+    for x, camp in c["asignados"]:
+        operador = c["operadores"].get(x["contacto"]) or x.get("operador") or ""
+        razon = pi.destino_de(operador, rutas, campana, im.operacion)[1] if rutas else ""
+        por[(camp, razon)] = por.get((camp, razon), 0) + 1
+        if len(muestra) < 10:
+            muestra.append({"contacto": x["contacto"], "telefono": x["telefono"], "nombre": x.get("nombre") or "",
+                            "operador": operador, "campana": camp, "razon": razon})
+    con_campana = {x["clave"] for x, _ in c["asignados"]}
+    sin_por = {}
+    for x in c["nuevos"]:
+        if x["clave"] not in con_campana:
+            op = c["operadores"].get(x["contacto"]) or "sin operador"
+            sin_por[op] = sin_por.get(op, 0) + 1
+    try:
+        maximo = max(1, min(5000, int(d.get("max_por_vuelta") or pi.MAX_POR_VUELTA_DEFECTO)))
+    except (TypeError, ValueError):
+        maximo = pi.MAX_POR_VUELTA_DEFECTO
+    return {**salida, "en_campana": c["en_campana"], "ya_hoy": c["ya"], "nuevos": len(c["asignados"]),
+            "sin_campana": c["sin_campana"], "sin_campana_por": dict(sorted(sin_por.items(), key=lambda kv: -kv[1])[:8]),
+            "por_destino": [{"campana": k[0], "razon": k[1], "n": n} for k, n in sorted(por.items(), key=lambda kv: -kv[1])],
+            "primera_vuelta": min(len(c["asignados"]), maximo), "max_por_vuelta": maximo, "muestra": muestra,
+            "leyo_destino": leer_destino, "con_enviados_hoy": puente_id is not None}
 
 
 # ─── puentes de los otros PCs (puentes_bq.py + órdenes de programaciones_remoto.py) ───
@@ -665,9 +815,8 @@ def _datos_formulario(d: dict) -> dict:
         "origen_ids": ", ".join(pi.ids_de_texto(d.get("origen_ids"))),
         "origen_nombre": str(d.get("origen_nombre") or "").strip()[:120],
         "campana_destino": (pi.ids_de_texto(d.get("campana_destino")) or [""])[0],
-        # La consulta generadora va siempre a UNA campaña destino: sin destino por operación.
-        "rutas": (pi.leer_rutas(d.get("rutas") if isinstance(d.get("rutas"), list) else [])
-                  if fuente == pi.FUENTE_IVR else []),
+        # Destino por operación en las dos fuentes (jtortiz 16/12/2026: también la consulta generadora).
+        "rutas": pi.leer_rutas(d.get("rutas") if isinstance(d.get("rutas"), list) else []),
         "resultados": [str(r).strip() for r in (d.get("resultados") or []) if str(r).strip()],
         "cada_minutos": d.get("cada_minutos"),
         "hora_inicio": str(d.get("hora_inicio") or "").strip(),
@@ -690,7 +839,7 @@ def _guardar_puente(d: dict, puente_id=None):
         try:
             gb = float(_estimar_consulta(datos["consulta_sql"]))
         except Exception as exc:
-            return jsonify({"ok": False, "message": f"La consulta no sirve: {exc}"}), 400
+            return jsonify({"ok": False, "message": "La consulta no sirve: " + pi.explicar_error_bigquery(str(exc), datos["consulta_sql"])["texto"] + " Usa «Revisar consulta» para ver dónde."}), 400
         vueltas = 11 * 60 // int(datos["cada_minutos"])   # ~11 h de horario de contacto
         nota_gb = (f" Cada vuelta lee {gb:.2f} GB de BigQuery (unos {gb * vueltas:.0f} GB al día "
                    f"con {vueltas} vueltas).")
@@ -712,10 +861,11 @@ def _guardar_puente(d: dict, puente_id=None):
     return jsonify({"ok": True, "message": f"Puente «{p.nombre}» guardado.{nota_gb}", "puente": _a_dict(p)})
 
 
-def instalar(app, otro_pc=None, leer_consulta=None, estimar_consulta=None, copia=None, bq=None):
-    global _app, _otro_pc, _leer_consulta, _estimar_consulta, _copia, _bq
+def instalar(app, otro_pc=None, leer_consulta=None, estimar_consulta=None, copia=None, bq=None,
+             revisar_consulta=None):
+    global _app, _otro_pc, _leer_consulta, _estimar_consulta, _revisar_consulta, _copia, _bq
     _app, _otro_pc = app, otro_pc
-    _leer_consulta, _estimar_consulta = leer_consulta, estimar_consulta
+    _leer_consulta, _estimar_consulta, _revisar_consulta = leer_consulta, estimar_consulta, revisar_consulta
     _copia, _bq = copia, bq
 
     @app.route("/ivr/puente")
@@ -747,6 +897,49 @@ def instalar(app, otro_pc=None, leer_consulta=None, estimar_consulta=None, copia
         return jsonify({"ok": True, "consulta_sql": c.consulta_sql, "campana_nombre": c.campana_nombre or "",
                         "message": f"Consulta del cargue del {c.fecha:%d/%m %H:%M} ({c.enviados} registros, "
                                    f"{c.usuario or 'sin usuario'})."})
+
+    @app.route("/api/ivr/puente/validar-consulta", methods=["POST"])
+    def ivr_puente_validar_consulta():
+        """
+        Validador de la consulta generadora (jtortiz 16/12/2026). Paso 1, siempre y gratis (dry run):
+        el error de BigQuery en palabras y la línea donde está, las columnas que necesita el puente,
+        avisos del texto y cuántos GB lee. Paso 2 (probar=true, se cobra una corrida): la corre con los
+        filtros de Enviar y cuenta a quién agregaría ahora y a qué campaña, sin enviar nada.
+        """
+        d = request.get_json(silent=True) or {}
+        sql = str(d.get("consulta_sql") or "").strip()
+        if not sql:
+            return jsonify({"ok": False, "message": "Escribe la consulta o tráela de la campaña destino."}), 400
+        if not _revisar_consulta:
+            return jsonify({"ok": False, "message": "Esta copia de Omnic no puede revisar consultas."}), 500
+        rutas = [r for r in pi.leer_rutas(d.get("rutas") if isinstance(d.get("rutas"), list) else [])
+                 if r["clave"] and r["campana"]]
+        campana = (pi.ids_de_texto(d.get("campana_destino")) or [""])[0]
+        vueltas = pi.vueltas_al_dia(d.get("cada_minutos"))
+        try:
+            r = _revisar_consulta(sql)
+        except Exception as exc:
+            error = pi.explicar_error_bigquery(str(exc), sql)
+            return jsonify({"ok": True, "valida": False, "error": error, "message": error["texto"], "items": []})
+        gb = float(r.get("gb") or 0)
+        columnas = list(r.get("columnas") or [])
+        alto = gb > pi.GB_AVISO_POR_VUELTA
+        items = [{"nivel": "aviso" if alto else "ok",
+                  "texto": f"Cada vuelta lee {gb:.2f} GB de BigQuery (unos {gb * vueltas:.0f} GB al día con {vueltas} "
+                           f"vueltas)." + (" Es bastante: filtra antes o pide menos columnas." if alto else "")}]
+        if columnas:
+            items += pi.revisar_columnas(columnas, con_rutas=bool(rutas))
+        else:
+            items.append({"nivel": "aviso", "texto": "BigQuery no dijo qué columnas trae: se revisan con «Probar con datos»."})
+        items += pi.revisar_texto_consulta(sql)
+        if not campana and not rutas:
+            items.append({"nivel": "aviso", "texto": "Falta la campaña destino (o un destino por operación) para "
+                                                     "saber quién ya está en ella."})
+        salida = {"ok": True, "valida": not any(i["nivel"] == "error" for i in items), "gb": round(gb, 3),
+                  "vueltas": vueltas, "items": items, "columnas": [n for n, _ in columnas]}
+        if d.get("probar") and salida["valida"]:
+            salida["prueba"] = _probar_consulta(sql, d, rutas, campana, gb, sin_esquema=not columnas)
+        return jsonify(salida)
 
     @app.route("/api/ivr/puente")
     def ivr_puente_lista():
@@ -847,7 +1040,7 @@ def instalar(app, otro_pc=None, leer_consulta=None, estimar_consulta=None, copia
             try:
                 gb = float(_estimar_consulta(datos["consulta_sql"]))
             except Exception as exc:
-                return jsonify({"ok": False, "message": f"La consulta no sirve: {exc}"}), 400
+                return jsonify({"ok": False, "message": "La consulta no sirve: " + pi.explicar_error_bigquery(str(exc), datos["consulta_sql"])["texto"] + " Usa «Revisar consulta» para ver dónde."}), 400
             nota = f" Cada vuelta leerá {gb:.2f} GB de BigQuery."
         cuerpo = {**cuerpo, "id": p["id"]}
         return _pedir(p, otros, "Editar", f"/api/ivr/puente/{p['id']}/editar", cuerpo, nota)

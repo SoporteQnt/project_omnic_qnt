@@ -29,6 +29,15 @@
     "max_workers": 5,
     "senuelos": []
   },
+  "canales_estaq": {
+    "activo": false,
+    "umbral": 430
+  },
+  "bitacora_sheets": {
+    "activo": false,
+    "sheet_id": "",
+    "pestana": "Bitácora"
+  },
   "ivr_gastos": {
     "hoja": "",
     "pestana": ""
@@ -50,6 +59,16 @@
     "dias": [0, 1, 2, 3, 4, 5],
     "horas": [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
     "horas_sabado": [8, 9, 10, 11, 12, 13, 14, 15],
+    "usuario": "",
+    "clave_app": ""
+  },
+  "reporte_acuerdos": {
+    "activo": false,
+    "para": [],
+    "cc": [],
+    "dias": [0, 1, 2, 3, 4, 5, 6],
+    "hora": 7,
+    "hora_limite": 11,
     "usuario": "",
     "clave_app": ""
   },
