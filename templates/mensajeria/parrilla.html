@@ -1,0 +1,186 @@
+{% extends "layouts/adminlte.html" %}
+{# SMS › Parrilla (parrilla_web.py, 18/12/2026): las líneas del día de Mensajeria.Omnic_Parrilla.
+   Revisar y cargar cada una por la API de COCOM o Raptor (Admin y mensajeria.cargadores). #}
+{% block title %}Parrilla SMS{% endblock %}
+{% block page_title %}Parrilla de mensajería{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Las líneas del día: revisa la base de cada una y cárgala directo en COCOM o Raptor</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Parrilla</li>{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='omnic/parrilla.css') }}">{% endblock %}
+
+{% block content %}
+<div class="pm-barra">
+  <div class="form-group"><label for="pmFecha">Día</label><input type="date" id="pmFecha" class="form-control form-control-sm"></div>
+  <div class="form-group"><label for="pmFamilia">Familia</label><select id="pmFamilia" class="form-control form-control-sm"><option value="">Todas</option></select></div>
+  <div class="form-group"><label><input type="checkbox" id="pmCargadas" checked> Mostrar las ya cargadas</label></div>
+  <div class="form-group"><label><input type="checkbox" id="pmAnuladas"> Ver anuladas</label></div>
+  <button class="btn btn-outline-secondary btn-sm" id="pmActualizar"><i class="fas fa-rotate"></i> Actualizar</button>
+  {% if puede_cargar %}<button class="btn btn-outline-primary btn-sm" id="pmNueva"><i class="fas fa-plus"></i> Nueva línea</button>{% endif %}
+  <a class="btn btn-outline-secondary btn-sm" href="/sms/apoyos"><i class="fas fa-file-arrow-up"></i> Subir apoyo</a>
+  <a class="btn btn-outline-secondary btn-sm" href="/sms/bitacora" id="pmIrBitacora"><i class="fas fa-book"></i> Bitácora</a>
+  <a class="btn btn-outline-secondary btn-sm" href="/sms/en-vivo"><i class="fas fa-tower-broadcast"></i> En vivo</a>
+</div>
+<div class="pm-avisos" id="pmAvisos"></div>
+<div class="pm-kpis" id="pmKpis"></div>
+<div class="pm-caja">
+  <table class="pm-tabla">
+    <thead><tr><th>Estado</th><th>Sección</th><th>ID Campaña</th><th>Query</th><th>Campaña</th><th>Operadores</th><th>Características</th>
+      <th>Objetivo</th><th>¿Qué se le debería decir?</th><th class="num">Sem.</th><th>Día</th><th>ID SMS · CTA</th><th>SMS</th>
+      <th class="num">PT</th><th>Env.</th><th>Días enviados</th><th class="num">Base Omnic</th><th>Cargues desde Omnic</th><th></th></tr></thead>
+    <tbody id="pmCuerpo"><tr><td colspan="19" class="pm-sub">Cargando…</td></tr></tbody>
+  </table>
+</div>
+{% if usuario_actual and usuario_actual.perfil == 'admin' %}
+<details style="margin-top:16px"><summary class="pm-sub">Ajustes del mes (bitácora y Sheet de la parrilla)</summary>
+  <div class="pm-form" style="margin-top:8px">
+    <div><label>Bitácora del mes (link del Google Sheet)</label><input id="ajBitacora" class="form-control form-control-sm"></div>
+    <div><label>Parrilla en Google Sheets (link)</label><input id="ajSheet" class="form-control form-control-sm"></div>
+    <div><label>Hoja de la parrilla</label><input id="ajHoja" class="form-control form-control-sm" placeholder="PARRILLA SMS DICIEMBRE 2026"></div>
+    <div style="align-self:end"><button class="btn btn-outline-primary btn-sm" id="ajGuardar">Guardar</button></div>
+  </div>
+  <div class="pm-sub">Los Sheets deben estar compartidos como Editor con la cuenta de servicio de Omnic. Vacío = no se escribe.</div>
+</details>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/parrilla.js') }}"></script>
+<script>
+(function () {
+  const { $, fmt, escapar, aviso, api, chipCta, chipCargue } = PM;
+  const PUEDE = {{ 'true' if puede_cargar else 'false' }};
+  const ES_ADMIN = {{ 'true' if es_admin else 'false' }};
+  const hoy = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+  $('pmFecha').value = new URLSearchParams(location.search).get('fecha') || hoy;
+  let datos = null;
+  const TIPO = { estrategia: 'Estrategia del mes', fija: 'Campañas fijas', apoyo: 'Apoyos' };
+
+  async function leer() {
+    $('pmCuerpo').innerHTML = '<tr><td colspan="19" class="pm-sub">Cargando…</td></tr>';
+    const r = await api(`/api/sms/parrilla?fecha=${$('pmFecha').value}&anuladas=${$('pmAnuladas').checked ? 1 : 0}`);
+    if (!r.success) { aviso(r.message, 'error'); $('pmCuerpo').innerHTML = `<tr><td colspan="19">${escapar(r.message)}</td></tr>`; return; }
+    datos = r;
+    const familias = [...new Set(r.lineas.map(l => l.familia).filter(Boolean))].sort();
+    const sel = $('pmFamilia'), actual = sel.value;
+    sel.innerHTML = '<option value="">Todas</option>' + familias.map(f => `<option>${escapar(f)}</option>`).join('');
+    sel.value = familias.includes(actual) ? actual : '';
+    pintar();
+  }
+
+  function pintar() {
+    const r = datos;
+    const avisos = [];
+    if (r.copia_prueba) avisos.push(['info', 'Copia de prueba: aquí se puede revisar todo, pero la API se niega a enviar.']);
+    if (r.es_hoy && r.fuera_de_horario) avisos.push(['warn', r.fuera_de_horario]);
+    if (!r.es_hoy) avisos.push(['info', 'Este día no es hoy: solo se pueden cargar las líneas de hoy.']);
+    if (!r.lineas.length) avisos.push(['warn', 'No hay líneas para este día. La skill /mensajeria las sube al arrancar el día; los apoyos se arman en SMS › Subir apoyo.']);
+    const fam = $('pmFamilia').value;
+    const todas = r.lineas.filter(l => !fam || l.familia === fam);
+    const enBitacora = l => (l.bitacora || []).length > 0;
+    const cargadas = todas.filter(enBitacora);
+    const porCargar = todas.filter(l => !enBitacora(l) && l.estado === 'activa');
+    const porAprobar = todas.filter(l => l.estado === 'por_aprobar');
+    if (porAprobar.length) avisos.push(['warn', `${porAprobar.length} apoyo(s) esperan aprobación: ${porAprobar.map(l => l.campana).join(', ')}.`]);
+    const lineas = $('pmCargadas').checked ? todas : todas.filter(l => !enBitacora(l));
+    const salieron = cargadas.reduce((s, l) => s + l.bitacora.reduce((a, b) => a + (b.cantidad || 0), 0), 0);
+    const base = porCargar.reduce((s, l) => s + (l.clientes || 0), 0);
+    $('pmAvisos').innerHTML = avisos.map(([c, t]) => `<div class="pm-aviso ${c}">${escapar(t)}</div>`).join('');
+    $('pmIrBitacora').href = `/sms/bitacora?fecha=${$('pmFecha').value}`;
+    $('pmKpis').innerHTML = [
+      ['Por cargar', fmt(porCargar.length), `de ${fmt(todas.length)} líneas del día`],
+      ['Clientes por cargar', fmt(base), `${fmt(porCargar.reduce((s, l) => s + (l.control || 0), 0))} de control (no se envían)`],
+      ['Cargadas (en la Bitácora)', fmt(cargadas.length), `<a href="/sms/bitacora?fecha=${$('pmFecha').value}">ver la Bitácora</a>`],
+      ['SMS que salieron', fmt(salieron), 'según la Bitácora del día'],
+    ].map(([l, v, s]) => `<div class="pm-kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+    let html = '', grupo = '';
+    lineas.forEach((l, i) => {
+      if (l.tipo !== grupo) { grupo = l.tipo; html += `<tr class="grupo"><td colspan="19">${escapar(TIPO[grupo] || grupo)}</td></tr>`; }
+      const largo = l.largo > 160 ? `<span class="pm-chip ojo">${l.largo} car. · 2 SMS</span>` : `<span class="pm-sub">${l.largo} car.</span>`;
+      const errores = (l.errores || []).length ? `<div class="pm-aviso err" style="margin-top:4px">${escapar(l.errores.join(' '))}</div>` : '';
+      const enBit = (l.bitacora || []).map(b => `<span class="pm-chip ok">Cargada ${escapar((b.cargado_en || '').slice(11, 16))} · ${fmt(b.cantidad)} SMS</span>`).join(' ');
+      const enCurso = (l.cargues || []).some(c => ['preparado', 'enviando'].includes(c.estado));
+      const estado = l.estado === 'anulada' ? '<span class="pm-sub">Anulada</span>'
+        : l.estado === 'por_aprobar' ? '<span class="pm-chip ojo">Por aprobar</span>'
+        : l.estado === 'rechazada' ? `<span class="pm-chip mal">No aprobado</span><div class="pm-sub">${escapar(l.motivo_rechazo || '')}</div>`
+        : enBit ? `${enBit}<div class="pm-sub"><a href="/sms/bitacora?fecha=${l.fecha}">ver en la Bitácora</a></div>`
+        : enCurso ? '<span class="pm-chip ojo">Cargando…</span>'
+        : (l.errores || []).length ? '<span class="pm-chip mal">Por cargar · falta algo</span>'
+        : '<span class="pm-chip">Por cargar</span>';
+      const cargues = (l.cargues || []).map(chipCargue).join(' ') || '<span class="pm-sub">—</span>';
+      const query = !l.query || l.query.length < 30 ? escapar(l.query || '') :
+        `<details><summary>SQL</summary><pre class="pm-sql">${escapar(l.query)}</pre></details>`;
+      html += `<tr class="${['anulada', 'rechazada'].includes(l.estado) ? 'anulada' : enBitacora(l) ? 'cargada' : ''}">
+        <td class="nw">${estado}</td>
+        <td>${escapar(l.seccion || TIPO[l.tipo] || l.tipo)}</td>
+        <td class="nw">${escapar(l.id_campana || '')}</td>
+        <td>${query}</td>
+        <td class="c-camp"><div class="pm-campana">${escapar(l.campana)}</div>${l.solicitado_por ? `<div class="pm-sub">pidió ${escapar(l.solicitado_por)}</div>` : ''}${l.fila_sheet ? `<div class="pm-sub">fila ${l.fila_sheet} del Sheet</div>` : ''}</td>
+        <td class="nw">${escapar(l.familia || '')}</td>
+        <td class="c-larga">${escapar(l.caracteristicas || l.operacion || '')}</td>
+        <td>${escapar(l.objetivo || '')}</td>
+        <td class="c-larga">${escapar(l.notas || '')}</td>
+        <td class="num">${escapar(l.semana || '')}</td>
+        <td>${escapar(l.dia || '')}</td>
+        <td class="nw">${escapar(l.id_mensaje)}<br>${chipCta(l.cta)} <span class="pm-sub">${escapar(l.proveedor)}</span></td>
+        <td class="c-sms">${escapar(l.texto)}<div>${largo} <span class="pm-sub">· [Operador] = ${escapar(l.presentacion)} · [link] = ${escapar(l.link_final || '—')}</span></div>${errores}</td>
+        <td class="num">${l.pt ?? ''}</td>
+        <td>${l.enviado ? '<span class="pm-chip ok">Sí</span>' : '<span class="pm-sub">No</span>'}</td>
+        <td>${escapar(l.dias_enviados || '')}</td>
+        <td class="num">${fmt(l.clientes)}<div class="pm-sub">+${fmt(l.control)} control</div></td>
+        <td>${cargues}</td>
+        <td><div class="pm-acciones">
+          ${l.estado === 'por_aprobar' && ES_ADMIN ? `<button class="btn btn-success btn-sm" data-ap="${i}">Aprobar</button><button class="btn btn-outline-danger btn-sm" data-no="${i}">No aprobar</button>` : ''}
+          ${l.estado === 'activa' && !enBitacora(l) ? `<button class="btn btn-primary btn-sm" data-rev="${i}">Revisar y cargar</button>` : ''}
+          ${l.estado === 'activa' && !enBitacora(l) && (PUEDE || l.tipo === 'apoyo') ? `<button class="btn btn-outline-success btn-sm" data-mc="${i}" title="Se cargó a mano en COCOM o Raptor">Ya se cargó</button>` : ''}
+          ${PUEDE ? `<button class="btn btn-outline-secondary btn-sm" data-ed="${i}">Editar</button>` : ''}</div></td></tr>`;
+    });
+    $('pmCuerpo').innerHTML = html || '<tr><td colspan="19" class="pm-sub">Sin líneas.</td></tr>';
+    $('pmCuerpo').querySelectorAll('[data-rev]').forEach(b => b.onclick = () => PM.revisarYCargar(lineas[b.dataset.rev], PUEDE || lineas[b.dataset.rev].tipo === 'apoyo'));
+    $('pmCuerpo').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => PM.editarLinea(lineas[b.dataset.ed], leer));
+    $('pmCuerpo').querySelectorAll('[data-mc]').forEach(b => b.onclick = () => PM.marcarCargada(lineas[b.dataset.mc], {}, leer));
+    $('pmCuerpo').querySelectorAll('[data-ap]').forEach(b => b.onclick = () => decidir(lineas[b.dataset.ap], true));
+    $('pmCuerpo').querySelectorAll('[data-no]').forEach(b => b.onclick = () => decidir(lineas[b.dataset.no], false));
+  }
+
+  async function decidir(l, aprobar) {
+    let motivo = '';
+    if (!aprobar) { motivo = prompt(`¿Por qué no se aprueba «${l.campana}»? Lo verá quien lo pidió.`) || ''; if (!motivo.trim()) return; }
+    const r = await api(`/api/sms/parrilla/${encodeURIComponent(l.linea_id)}/aprobar`, { method: 'POST', body: { aprobar, motivo } });
+    if (!r.success) { aviso(r.message, 'error'); return; }
+    aviso(aprobar ? 'Apoyo aprobado: ya se puede cargar.' : 'Apoyo marcado como no aprobado.', 'success');
+    leer();
+  }
+
+  function nueva() {
+    PM.editarLinea({ campana: '(nueva)', texto: '', id_mensaje: '', presentacion: 'COBRO DIRECTO', link: '', proveedor: 'COCOM', notas: '' });
+    // La línea nueva necesita nombre y familia: se piden aquí y se agrega la base desde Apoyos o la skill.
+    const form = document.querySelector('#pmVentana .pm-form');
+    form.insertAdjacentHTML('afterbegin', `<div><label>Campaña (sin fecha)</label><input id="peCamp" class="form-control" placeholder="APOYO AZUL ..."></div>`);
+    $('peAnular').remove();
+    $('peGuardar').onclick = async () => {
+      const r = await api('/api/sms/parrilla/linea', { method: 'POST', body: {
+        fecha: $('pmFecha').value, campana: $('peCamp').value, familia: $('peFam').value, tipo: 'estrategia',
+        texto: $('peTexto').value, id_mensaje: $('peId').value, presentacion: $('pePres').value, link: $('peLink').value,
+        proveedor: $('peProv').value, notas: $('peNotas').value } });
+      if (!r.success) { aviso(r.message, 'error'); return; }
+      aviso('Línea creada. Súbele la base desde la skill o desde Subir apoyo.', 'success');
+      PM.cerrar(); leer();
+    };
+  }
+
+  $('pmActualizar').onclick = leer;
+  $('pmFecha').onchange = leer;
+  $('pmAnuladas').onchange = leer;
+  $('pmCargadas').onchange = pintar;
+  $('pmFamilia').onchange = pintar;
+  if ($('pmNueva')) $('pmNueva').onclick = nueva;
+  PM.alCerrar = () => { if (datos) leer(); };
+  if ($('ajGuardar')) $('ajGuardar').onclick = async () => {
+    const r = await api('/api/sms/parrilla/ajustes', { method: 'POST', body: {
+      mes: $('pmFecha').value.slice(0, 7), bitacora: $('ajBitacora').value || null,
+      parrilla_sheet: $('ajSheet').value || null, parrilla_hoja: $('ajHoja').value || null } });
+    aviso(r.success ? 'Ajustes guardados.' : r.message, r.success ? 'success' : 'error');
+  };
+  leer();
+})();
+</script>
+{% endblock %}

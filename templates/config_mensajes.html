@@ -6,7 +6,7 @@
   <div class="d-flex align-items-center gap-2 mb-1">
     <h1 class="h3 font-weight-bold mb-0 text-dark">Plantillas de SMS</h1>
   </div>
-  <small class="text-muted">Gestión de plantillas SMS por operador y categoría</small>
+  <small class="text-muted">Textos de SMS guardados por operador y categoría</small>
 {% endblock %}
 
 {% block breadcrumb %}
@@ -331,6 +331,7 @@
 {% endblock %}
 
 {% block content %}
+{% with grupo='plantillas', activa='textos' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}
 <div class="container-fluid">
 
   <!-- Toast Container -->

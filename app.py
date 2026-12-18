@@ -14847,6 +14847,18 @@ puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre, leer_consulta=_puente_le
                         # Puentes de los otros PCs (puentes_bq.py) y órdenes entre PCs (03/12/2026).
                         copia=lambda: _copia_nombre(), bq=lambda: bq_client or get_bigquery_client())
 
+# SMS › Parrilla, Apoyos, En vivo y Resultados (parrilla_omnic.py / parrilla_bq.py / parrilla_web.py,
+# jcdelgadillo 18/12/2026): la parrilla del mes en BigQuery (Mensajeria.Omnic_Parrilla), cargar cada línea
+# por la API de COCOM o Raptor, apoyos desde Excel y su seguimiento.
+import parrilla_web
+parrilla_web.instalar(app, bq=lambda: bq_client or get_bigquery_client())
+with app.app_context():
+    parrilla_web.marcar_interrumpidos()
+# Biblioteca de mensajes de Subir apoyo (biblioteca_mensajes.py): los últimos 3 días de lo enviado, cada mañana.
+import biblioteca_mensajes
+scheduler.add_job(biblioteca_mensajes.actualizar_diario, "cron", hour=5, minute=40, id="biblioteca_mensajes_sms",
+                  replace_existing=True)
+
 
 # ==================== PROGRAMACIONES IVR (ESTAQ) ====================
 # Mismo patrón que las programaciones de SMS y los correos programados:

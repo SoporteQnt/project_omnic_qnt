@@ -502,15 +502,15 @@ input:focus:not(:focus-visible) {
    si la tabla cabe, no se nota. Las tablas que empiezan con casilla (.sel-col, Ciclo) fijan la
    casilla y la columna siguiente. */
 :is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
     .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > :is(th, td):first-child,
 :is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
     .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > .sel-col:first-child + :is(th, td) {
   position: sticky; left: 0; z-index: 2;
 }
 :is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
     .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > th:is(:first-child, .sel-col + th) { z-index: 4; }
 /* La columna que va después de la casilla arranca donde termina la casilla (34 px; 28 en la tabla de estrategias). */
 :is(.tbl-wrap, .table-responsive, .tabla-wrap) table > * > tr > .sel-col:first-child { width: 34px; min-width: 34px; max-width: 34px; }
@@ -519,23 +519,23 @@ input:focus:not(:focus-visible) {
 :is(.tbl-wrap, .table-responsive, .tabla-wrap) table.tabla-estr > * > tr > .sel-col:first-child + :is(th, td) { left: 28px; }
 /* Fondo y línea divisoria con prioridad cero: el color propio de cada fila (total, alerta, hover) manda. */
 :where(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-       .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+       .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
        .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > :where(th, td):where(:first-child:not(.sel-col), .sel-col + *) {
   background-color: var(--surface);
   box-shadow: inset -1px 0 0 var(--border);
 }
 :where(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-       .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+       .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
        .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > .sel-col:first-child { background-color: var(--surface); }
 /* Filas de grupo o de aviso que ocupan varias columnas (colspan ≥ 3): la celda no puede quedarse
    fija porque es casi tan ancha como la fila; se fija su primer elemento (el nombre del grupo). */
 :is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
     .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > td[colspan]:not([colspan="1"], [colspan="2"]) {
   position: static; box-shadow: none;
 }
 :is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
     .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table > * > tr > td[colspan]:not([colspan="1"], [colspan="2"]):is(:first-child, .sel-col + td) > :first-child {
   position: sticky; left: 12px; display: inline-block;
 }
@@ -544,20 +544,20 @@ input:focus:not(:focus-visible) {
    reportes de Email, personas de Positivos): el layout marca esa columna con .col-fija y
    data-col-fija en la tabla (script "Columna fija" en layouts/adminlte.html); la fecha se desliza. */
 :is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
     .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table[data-col-fija] > * > tr > :is(th, td):first-child {
   position: static; box-shadow: none;
 }
 :is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
     .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table[data-col-fija] > * > tr > .col-fija {
   position: sticky; left: 0; z-index: 2;
 }
 :is(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+    .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
     .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table[data-col-fija] > * > tr > th.col-fija { z-index: 4; }
 :where(.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja,
-       .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
+       .rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla,
        .table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body) table[data-col-fija] > * > tr > .col-fija {
   background-color: var(--surface);
   box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border);

@@ -94,6 +94,7 @@
 {% endblock %}
 
 {% block content %}
+{% if request.args.get('canal') == 'sms' %}{% with grupo='plantillas', activa='galeria' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}{% endif %}
 <div id="smsToastArea"></div>
 <datalist id="listaCategorias"></datalist>
 

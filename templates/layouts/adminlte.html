@@ -105,15 +105,15 @@
     ]},
     {'id': 'sms', 'titulo': 'SMS', 'icono': 'fa-sms', 'items': [
         {'sec': 'Resultados', 'url': '/dashboards', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'dashboards_page'},
-        {'sec': 'Resultados', 'url': '/sms/positivos', 'texto': 'Positivos', 'icono': 'fa-check-circle', 'activo': ep == 'sms_positivos_pagina'},
+        {'sec': 'Resultados', 'url': '/sms/resultados', 'texto': 'Resultados por campaña', 'icono': 'fa-bullseye', 'activo': ep in ['sms_resultados_pagina', 'sms_positivos_pagina']},
         {'sec': 'Resultados', 'url': '/gastos-sms', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_sms_pagina'},
-        {'sec': 'Descargas', 'url': '/sms/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'sms_reportes_pagina'},
-        {'sec': 'Descargas', 'url': '/envios?canal=sms', 'texto': 'Envíos', 'icono': 'fa-paper-plane', 'activo': ep == 'envios_pagina' and request.args.get('canal') == 'sms'},
-        {'sec': 'Operación', 'url': '/config-sms', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep == 'config_sms'},
-        {'sec': 'Operación', 'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']},
-        {'sec': 'Operación', 'url': '/programaciones?canal=sms', 'texto': 'Historial', 'icono': 'fa-clock-rotate-left', 'activo': ep == 'programaciones_historial' and request.args.get('canal') == 'sms'},
-        {'sec': 'Ajustes', 'url': '/config-mensajes', 'texto': 'Comunicaciones', 'icono': 'fa-comment-dots', 'activo': ep == 'config_mensajes'},
-        {'sec': 'Ajustes', 'url': '/plantillas?canal=sms', 'texto': 'Galería', 'icono': 'fa-images', 'activo': ep == 'plantillas_galeria' and request.args.get('canal') == 'sms'},
+        {'sec': 'Descargas', 'url': '/sms/reportes', 'texto': 'Reportes', 'icono': 'fa-file-excel', 'activo': ep == 'sms_reportes_pagina' or (ep == 'envios_pagina' and request.args.get('canal') == 'sms')},
+        {'sec': 'Operación', 'url': '/sms/parrilla', 'texto': 'Parrilla de hoy', 'icono': 'fa-table-list', 'activo': ep == 'sms_parrilla_pagina'},
+        {'sec': 'Operación', 'url': '/sms/apoyos', 'texto': 'Subir apoyo', 'icono': 'fa-file-arrow-up', 'activo': ep == 'sms_apoyos_pagina'},
+        {'sec': 'Operación', 'url': '/sms/bitacora', 'texto': 'Bitácora', 'icono': 'fa-book', 'activo': ep in ['sms_bitacora_pagina', 'sms_en_vivo_pagina']},
+        {'sec': 'Operación', 'url': '/config-sms', 'texto': 'Envío por consulta', 'icono': 'fa-upload', 'activo': ep == 'config_sms'},
+        {'sec': 'Operación', 'url': '/api/sms/ver_programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': (ep in ['auto_campaigns_programacioness', 'auto_campaigns_programars']) or (ep == 'programaciones_historial' and request.args.get('canal') == 'sms')},
+        {'sec': 'Ajustes', 'url': '/plantillas?canal=sms', 'texto': 'Plantillas', 'icono': 'fa-images', 'activo': (ep == 'plantillas_galeria' and request.args.get('canal') == 'sms') or ep == 'config_mensajes'},
     ]},
     {'id': 'whatsapp', 'titulo': 'WhatsApp', 'familia': 'fa-brands', 'icono': 'fa-whatsapp', 'items': [
         {'sec': 'Resultados', 'url': '/whatsapp/tablero', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'whatsapp_tablero_pagina'},
@@ -347,7 +347,7 @@ window.registrarAvisoPantalla = (function () {
 // Solo mira los títulos; las tablas con casilla de selección (.sel-col) llevan su propia regla.
 (function () {
     const CAJAS = '.tbl-wrap, .table-responsive, .tabla-wrap, .eq-wrap, .bi-caja, .matrix-wrap, .ep-tabla-caja, .pr-tabla-caja, ' +
-        '.rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla, ' +
+        '.rp-tabla-caja, .he-tabla-wrap, .sp-tabla-caja, .pm-caja, .rs-tabla-caja, .ib-scroll, .hp-tabla-wrap, .cal-wrap, .pop-tabla, ' +
         '.table-card .card-body, .ds-scroll, .dm-scroll, .gw-dias, .ib-modal .modal-body';
     const PRIMERA_SIN_NOMBRE = /^(fecha|enviado|entrega|última llamada|primer sms|cuándo|id|sms)\b/i;
     const NOMBRE = /^(campaña|nombre|agente|tarea|cliente)\b/i;
