@@ -72,6 +72,12 @@ EXCLUIBLES = ("acuerdo", "pago", "paz_salvo", "mantenimiento", "otras_prioridade
 #   (no se elige); None = no usa fechas. `ayuda` es lo que ve Comercial debajo del calendario.
 FECHAS = {
     "todos": (None, "No usa fechas: todos los clientes de hoy."),
+    # estrategias que bcrodriguez y jtortiz agregaron a /bases el 07–11/12/2026
+    "localizados_mes_pasado": ("periodo", "Clientes con primer contacto entre «desde» y «hasta». Salen acuerdos o pagos desde «desde»."),
+    "tiempo_hablado_corto": ("periodo", "Llamadas de 1 a 10 s hablados (cualquier skill) hasta «hasta». Salen acuerdos o pagos desde «desde»."),
+    "contactados_meses_anteriores": ("desde", "Contacto en los dos meses antes de «desde» y ninguno desde «desde» (1.º del mes)."),
+    "op_asesoras": ("periodo", "Contacto efectivo de Emily, Carol o Angela entre «desde» y «hasta»."),
+    "campanas_pm": ("desde", "Mantenimiento que contesta en la tarde y sin contacto desde «desde» (1.º del mes)."),
     "caidos": ("periodo", "Cuotas que vencieron entre «desde» y «hasta» y no se pagaron completas."),
     "otras_prioridades": ("mes", "Solo el mes en curso (la mejor gestión del mes del intradía). Para meses anteriores "
                                  "usa «Otras prioridades en las gestiones» o el botón «Últimos 6 meses»."),
