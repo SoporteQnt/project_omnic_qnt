@@ -98,6 +98,12 @@
   .sg .par-t { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); align-items: stretch; }
   @media (max-width: 1100px) { .sg .par-t { grid-template-columns: minmax(0, 1fr); } }
   .sg .par-t > .tarjeta { display: flex; flex-direction: column; }
+  /* SMS e IVR proporcionales (jtortiz 18/12/2026: «las barras están pequeñas…», luego «se ven muy desproporcionales las
+     dos»): las dos gráficas del mismo alto (300 px) y pegadas abajo, sobre su pie («Ver mensajes» / «Ver campañas»), para
+     que los ejes queden a la misma altura. El espacio que sobra en IVR (no tiene la fila de filtros) queda arriba. */
+  .sg .par-t .lienzo { height: 300px; }
+  .sg .par-t #iCuerpo { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: flex-end; min-height: 0; }
+  .sg .par-t #iCuerpo > .vacio { margin-bottom: auto; }
   .sg .ctl-t { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; margin-bottom: 12px; }
   .sg .cab { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 14px; margin-bottom: 8px; }
   .sg .cab h3 { font-size: 1rem; font-weight: 700; margin: 0; color: var(--text); display: flex; align-items: center; gap: 8px; }
@@ -962,6 +968,11 @@
       <!-- Resumen en una línea, como el de SMS (jtortiz 18/12/2026: «algo parecido para IVR, con los datos de IVR») -->
       <div class="s-res" id="iRes" aria-live="polite"></div>
       <div id="iCuerpo"><div class="vacio corto">Cargando…</div></div>
+      <!-- Pie como el de SMS (jtortiz 18/12/2026): abre el detalle por campaña (el mismo de la tarjeta IVR del resumen) -->
+      <div class="pie-caja" id="iPie" hidden>
+        <button type="button" class="btn-msjs" id="iVerCamp"><i class="fas fa-list"></i> Ver campañas <span class="n" id="iNCamp">0</span></button>
+        <span class="pista">cada campaña IVR con lo que marcó y cuántos oyeron el audio</span>
+      </div>
     </section>
   </div>
 
@@ -1328,7 +1339,7 @@
     pintarConclContacto(`<i class="fas fa-spinner fa-spin"></i> ${texto}`);
     if (gIvr) { gIvr.destroy(); gIvr = null; }
     const espera = `<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> ${texto}</div>`;
-    el('iCuerpo').innerHTML = espera; el('iRes').innerHTML = '';
+    el('iCuerpo').innerHTML = espera; el('iRes').innerHTML = ''; el('iPie').hidden = true;
     el('aCalor').innerHTML = espera; el('aCeros').innerHTML = ''; el('aDia').hidden = true;
     el('resumenF').textContent = '';
     pintarKpis();
@@ -1803,11 +1814,11 @@
 
   /* ---------- 2. IVR ---------- */
   async function cargarIvr(lista) {
-    if (!lista.length) { IVR = null; ivrCargando = false; pintarKpis(); el('iRes').innerHTML = ''; el('iCuerpo').innerHTML = '<div class="vacio corto">No hay campañas con estos filtros.</div>'; return; }
+    if (!lista.length) { IVR = null; ivrCargando = false; pintarKpis(); el('iRes').innerHTML = ''; el('iPie').hidden = true; el('iCuerpo').innerHTML = '<div class="vacio corto">No hay campañas con estos filtros.</div>'; return; }
     const p = fechas(); p.set('campanas', lista.join(','));
     if (!IVR) { ivrCargando = true; pintarKpis(); el('iCuerpo').innerHTML = '<div class="vacio corto"><i class="fas fa-spinner fa-spin"></i> Leyendo el IVR…</div>'; }
     try { IVR = await leerJson(await fetch('/api/ivr/seguimiento/ivr?' + p)); ivrCargando = false; pintarIvr(); }
-    catch (e) { ivrCargando = false; pintarKpis(); el('iRes').innerHTML = ''; el('iCuerpo').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; }
+    catch (e) { ivrCargando = false; pintarKpis(); el('iRes').innerHTML = ''; el('iPie').hidden = true; el('iCuerpo').innerHTML = `<div class="vacio corto">${esc(e.message)}</div>`; }
   }
   // Color secuencial (un solo azul, claro → oscuro) según la fracción del máximo.
   const tono = (f, rgb = SEQ) => `rgba(${rgb.join(',')},${(0.08 + 0.86 * f).toFixed(3)})`;
@@ -1849,6 +1860,8 @@
     const porH = new Map();
     IVR.celdas.forEach(c => porH.set(c.hora, (porH.get(c.hora) || 0) + c.efectiva));
     const pico = [...porH].reduce((a, x) => !a || x[1] > a[1] ? x : a, null), T = IVR.total || {};
+    el('iPie').hidden = !IVR.celdas.length;
+    el('iNCamp').textContent = nf(new Set(IVR.celdas.flatMap(c => (c.campanas || []).map(x => x.id))).size);
     el('iRes').innerHTML = !IVR.celdas.length ? '' : `<span><b>${nf(T.marcados)}</b> marcados</span>` +
       (pico && pico[1] ? `<span>Hora con más efectivas: <b>${hora(pico[0])}</b> (${nf(pico[1])})</span>` : '') +
       `<span><b>${nf(T.efectiva)}</b> oyeron el audio · <b>${pctTxt(pct(T.efectiva, T.marcados))}</b> efectiva</span>`;
@@ -2661,6 +2674,7 @@
   let esperaSms = null;
   ['sPlat', 'sEst', 'sUsu'].forEach(id => el(id).addEventListener('change', pintarSms));
   el('sVerMsjs').addEventListener('click', () => abrirMensajes(null));
+  el('iVerCamp').addEventListener('click', () => abrirKpi('ivr'));
   const segmentos = (id, fijar) => el(id).querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
     el(id).querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); fijar(b.dataset.v);
   }));
