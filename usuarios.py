@@ -80,6 +80,14 @@ BLOQUEADAS_LECTORES = (
     "/usuarios", "/registro",
 )
 
+# Comercial: páginas de BLOQUEADAS_LECTORES que sí puede ver (solo GET, jcdelgadillo 18/12/2026):
+# Marcador › En vivo y Seguimiento de procesos. Sus acciones (líneas, pausar, cambiar base,
+# fechas, borrar) van por POST y siguen siendo solo de Admin; los botones se ocultan en la página.
+VISIBLES_COMERCIAL = (
+    "/ivr/campanas-estaq", "/api/ivr/estaq",
+    "/ivr/seguimiento", "/api/ivr/seguimiento",
+)
+
 # Analítica y Comercial: lo único que no es GET que pueden usar. Lecturas que van
 # por POST y las acciones aprobadas el 15/10 (no cargan a Wolkvox, SMS, email ni IVR).
 ESCRITURAS_LECTORES = {
@@ -113,8 +121,11 @@ DESCARGAS = {"/positivos/descargar", "/ivr/positivos/descargar", "/api/dashboard
              "/api/ivr/tipificacion/completo.xlsx",   # todas las tipificaciones (sin teléfonos)
              "/api/ivr/destacadas/clientes.csv",      # clientes de un grupo de Destacadas (sin teléfonos)
              "/api/contacto/retencion/clientes.xlsx",  # clientes de una celda de Retención del contacto (sin teléfonos)
-             "/api/recaudo-esperado/descargar"}  # cuotas de Recaudo esperado (sin teléfonos)
-PREFIJOS_DESCARGAS = ("/downloads/", "/api/mensajeria/archivo/", "/api/email/reportes/descargar/", "/api/licuadora/descargar/",
+             "/api/contacto/intensidad/clientes.xlsx",  # contactados sin acuerdo por cuartil de barridos (sin teléfonos)
+             "/api/recaudo-esperado/descargar",  # cuotas de Recaudo esperado (sin teléfonos)
+             "/api/ivr/seguimiento/agentes/excel",     # Seguimiento de procesos: agentes
+             "/api/ivr/seguimiento/reimpacto/excel"}   # Seguimiento de procesos: reimpacto
+PREFIJOS_DESCARGAS = ("/downloads/", "/api/email/reportes/descargar/", "/api/licuadora/descargar/",
                       "/api/ivr/estaq/campanas/")  # positivos de una campaña EstaQ (sus POST ya se guardan)
 
 # Canal de cada ruta (el primero que coincide). "/" va aparte.
@@ -181,6 +192,8 @@ def puede(perfil, ruta, metodo="GET"):
         return True
     metodo = (metodo or "GET").upper()
     if metodo in ("GET", "HEAD"):
+        if perfil == "comercial" and any(_bajo(ruta, p) for p in VISIBLES_COMERCIAL):
+            return True
         return not any(_bajo(ruta, p) for p in BLOQUEADAS_LECTORES)
     if ruta in ESCRITURAS_BLOQUEADAS_LECTORES:
         return False

@@ -593,12 +593,14 @@ def cargar_blacklist_tutelas(client) -> set:
     """
     if client is None:
         raise ErrorTutelas("No hay conexión a BigQuery para consultar la lista de tutelas.")
+    import numeros_excluidos
     try:
         df = client.query(QUERY_TUTELAS).to_dataframe()
         telefonos = df['telefono'].astype(str)
     except Exception as exc:
         raise ErrorTutelas(f"No fue posible consultar la lista de tutelas: {exc}") from exc
-    return construir_blacklist(telefonos)
+    # Más los números que Omnic quita siempre (numeros_excluidos.py).
+    return construir_blacklist(list(telefonos) + sorted(numeros_excluidos.telefonos()))
 
 
 def telefonos_para_tutela(valor, prefijo=None) -> set:

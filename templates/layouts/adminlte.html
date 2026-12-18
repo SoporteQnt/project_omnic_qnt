@@ -28,6 +28,9 @@
         a[href="/auto-campaigns/new"], a[href="/auto-campaigns/programar"], a[href="/auto-campaigns/excel"],
         a[href="/config-sms"], a[href="/config-email"], a[href="/ivr/campanas"], a[href="/saludos-robot"],
         a[href="/config-servers"], a[href="/config-bigquery"] { display: none !important; }
+        /* Marcador › En vivo (Comercial lo ve desde 18/12/2026): líneas, pausar, cambiar base, fechas, borrar y corregir */
+        .eq .stepper, .eq .herr [data-a="pausa"], .eq .herr [data-a="cambiar"], .eq .herr [data-a="editar"],
+        .eq .herr [data-a="borrar"], .eq .herr .div, #alertaPred .corregir { display: none !important; }
     </style>
     {% endif %}
     {% block extra_css %}{% endblock %}
@@ -77,18 +80,22 @@
         {'sec': 'Planeación', 'url': '/acuerdos', 'texto': 'Acuerdos', 'icono': 'fa-handshake', 'activo': ep == 'acuerdos_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/diario', 'texto': 'Diario', 'icono': 'fa-sun', 'activo': ep == 'contacto_diario_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/graficas', 'texto': 'Gráficas', 'icono': 'fa-chart-line', 'activo': ep == 'contacto_graficas_pagina'},
+        {'sec': 'Contacto', 'url': '/contacto/intensidad', 'texto': 'Intensidad a la venta', 'icono': 'fa-fire', 'activo': ep == 'contacto_intensidad_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/alertas', 'texto': 'Alertas', 'icono': 'fa-bell', 'activo': ep == 'contacto_alertas_pagina'},
         {'sec': 'Contacto', 'url': '/contacto/seguimiento', 'texto': 'Seguimiento tareas', 'icono': 'fa-list-check', 'activo': ep == 'contacto_seguimiento_pagina'},
     ]},
     {'id': 'ivr', 'titulo': 'Marcador', 'icono': 'fa-voicemail', 'items': [
         {'sec': 'Resultados', 'url': '/ivr/dashboard', 'texto': 'Tablero', 'icono': 'fa-chart-line', 'activo': ep == 'ivr_dashboard_pagina'},
+        {'sec': 'Resultados', 'url': '/ivr/analitica', 'texto': 'Analítica', 'icono': 'fa-flask', 'activo': ep == 'ivr_analitica_pagina'},
         {'sec': 'Resultados', 'url': '/ivr/positivos', 'texto': 'Positivos', 'icono': 'fa-circle-check', 'activo': ep == 'ivr_positivos_pagina'},
         {'sec': 'Resultados', 'url': '/gastos-ivr', 'texto': 'Gastos', 'icono': 'fa-dollar-sign', 'activo': ep == 'gastos_ivr_pagina'},
+        {'sec': 'Resultados', 'url': '/bitacora/tareas', 'texto': 'Bitácora de tareas', 'icono': 'fa-clipboard-check', 'activo': ep == 'bitacora_tareas_pagina'},
         {'sec': 'Descargas', 'url': '/bitacora', 'texto': 'Bitácora', 'icono': 'fa-book', 'activo': ep == 'bitacora_pagina'},
+        {'sec': 'Operación', 'url': '/ivr/canales', 'texto': 'Canales en vivo', 'icono': 'fa-signal', 'activo': ep == 'ivr_canales_pagina'},
         {'sec': 'Operación', 'url': '/ivr/campanas-estaq', 'texto': 'En vivo', 'icono': 'fa-tower-broadcast', 'activo': ep == 'ivr_campanas_estaq_pagina'},
         {'sec': 'Operación', 'url': '/ivr/censo', 'texto': 'Censo', 'icono': 'fa-clipboard-list', 'activo': ep == 'ivr_censo_pagina'},
         {'sec': 'Operación', 'url': '/ivr/seguimiento', 'texto': 'Seguimiento de procesos', 'icono': 'fa-chart-column', 'activo': ep == 'ivr_seguimiento_pagina'},
-        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_campanas_estaq_pagina', 'ivr_positivos_pagina', 'ivr_puente_pagina', 'ivr_censo_pagina', 'ivr_seguimiento_pagina']},
+        {'sec': 'Operación', 'url': '/ivr/campanas', 'texto': 'Enviar', 'icono': 'fa-upload', 'activo': ep.startswith('ivr_') and ep not in ['ivr_programaciones_pagina', 'ivr_dashboard_pagina', 'ivr_analitica_pagina', 'ivr_campanas_estaq_pagina', 'ivr_positivos_pagina', 'ivr_puente_pagina', 'ivr_censo_pagina', 'ivr_seguimiento_pagina', 'ivr_canales_pagina']},
         {'sec': 'Operación', 'url': '/ivr/programaciones', 'texto': 'Programaciones', 'icono': 'fa-calendar-alt', 'activo': ep == 'ivr_programaciones_pagina'},
         {'sec': 'Operación', 'url': '/ivr/puente', 'texto': 'Puente en vivo', 'icono': 'fa-bridge', 'activo': ep == 'ivr_puente_pagina'},
     ]},
@@ -231,6 +238,11 @@
                     {%- elif ep == 'index' -%}Inicio{%- else -%}Omnic{%- endif -%}
                 {% endblock %}</span>
             </div>
+            {% if usuario_actual and puede_ver('/api/ivr/estaq/fin-alertas') %}
+            {# Alarma de campañas por terminar (static/omnic/alerta-fin-campanas.js, jtortiz 11/12/2026) #}
+            <div class="nav-right"><button type="button" class="alarma-fin-btn" id="alarmaFinBtn" aria-haspopup="true">
+                <i class="fas fa-bell-slash"></i><span class="txt">Alarma</span></button></div>
+            {% endif %}
         </nav>
 
         <!-- CONTENT -->
@@ -483,6 +495,9 @@ window.registrarAvisoPantalla = (function () {
     });
 })();
 </script>
+{% if usuario_actual and puede_ver('/api/ivr/estaq/fin-alertas') %}
+<script src="{{ url_for('static', filename='omnic/alerta-fin-campanas.js', v='20261216b') }}"></script>
+{% endif %}
 {% block extra_js %}{% endblock %}
 </body>
 </html>

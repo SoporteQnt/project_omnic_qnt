@@ -1,93 +1,89 @@
 {% extends "layouts/adminlte.html" %}
 {# Galería de plantillas de email (miniatura del correo) y SMS (como se ve en el celular),
-   traída de Valoro (bcrodriguez, 22/10/2026), con CRUD: crear, editar, duplicar,
-   activar/desactivar y eliminar. Usa las APIs de cada canal: /api/email/plantillas
-   (PlantillaEmail) y /api/sms/mensajes (Mensajes_: operadores, categoría y tipo). #}
+   con CRUD: crear, editar, duplicar, activar/desactivar y eliminar. Usa las APIs de
+   cada canal: /api/email/plantillas y /api/sms/mensajes. #}
 
 {% block title %}Plantillas{% endblock %}
 
-{% block page_title %}Galería de plantillas{% endblock %}
+{% block page_title %}<h1>Galería de plantillas</h1>{% endblock %}
 {% block page_subtitle %}Todas las plantillas de email y SMS: verlas como le llegan al cliente, crearlas, editarlas, duplicarlas y desactivarlas.{% endblock %}
 
 {% block extra_css %}
 <style>
   .gp-barra { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
-  .gp-tabs { display: flex; gap: 2px; background: var(--surface-2); border-radius: var(--r-md); padding: 4px; }
+  .gp-tabs { display: flex; gap: 2px; background: var(--border-light); border-radius: 10px; padding: 4px; }
   .gp-tabs button {
-    border: 0; background: transparent; border-radius: var(--r-sm); padding: 8px 18px; font-weight: 600;
-    font-size: var(--fs-sm); color: var(--text-2); cursor: pointer;
+    border: 0; background: transparent; border-radius: 8px; padding: 8px 18px; font-weight: 600;
+    font-size: 0.84rem; color: var(--text-secondary); cursor: pointer;
   }
-  .gp-tabs button.activo { background: var(--surface); color: var(--acento, var(--primary-600)); box-shadow: var(--shadow-sm); }
-  .gp-tabs .num { font-size: var(--fs-xs); opacity: 0.75; margin-left: 4px; }
+  .gp-tabs button.activo { background: var(--bg-card); color: var(--primary); box-shadow: var(--shadow-sm); }
+  .gp-tabs .num { font-size: 0.72rem; opacity: 0.75; margin-left: 4px; }
   .gp-barra input, .gp-barra select {
-    border: 1px solid var(--border); border-radius: var(--r-sm); padding: 6px 12px; font-size: var(--fs-sm);
-    background: var(--surface); color: var(--text); height: 36px;
+    border: 1.5px solid var(--border); border-radius: 8px; padding: 6px 12px; font-size: 0.82rem;
+    background: var(--surface); color: var(--text-primary); height: 36px;
   }
-  .gp-barra input[type="search"] { min-width: 220px; flex: 1; max-width: 380px; }
-  .gp-barra label { font-size: var(--fs-sm); color: var(--text-2); display: flex; gap: 6px; align-items: center; margin: 0; }
+  .gp-barra input[type="search"] { min-width: 240px; flex: 1; max-width: 380px; }
+  .gp-barra label { font-size: 0.82rem; color: var(--text-secondary); display: flex; gap: 6px; align-items: center; margin: 0; }
   .gp-barra .der { margin-left: auto; display: flex; gap: 8px; }
 
-  .gp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 18px; }
+  .gp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
   .gp-card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
-    box-shadow: var(--shadow-sm); overflow: hidden; display: flex; flex-direction: column; transition: box-shadow var(--dur-fast) var(--ease-out);
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg);
+    box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; transition: var(--transition);
   }
-  .gp-card:hover { box-shadow: var(--shadow-md); }
+  .gp-card:hover { box-shadow: var(--shadow-md); transform: translateY(-2px); }
   .gp-card.inactiva .gp-mini, .gp-card.inactiva .gp-celular { opacity: 0.45; }
   .gp-mini { position: relative; height: 340px; overflow: hidden; background: var(--surface); cursor: zoom-in; border-bottom: 1px solid var(--border); }
   /* Miniatura: el correo a 600 px de ancho, escalado al ancho de la tarjeta; no recibe clics. */
   .gp-mini iframe { border: 0; width: 600px; height: 1600px; transform-origin: 0 0; pointer-events: none; display: block; }
   .gp-mini::after {
     content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 50px;
-    background: linear-gradient(to bottom, transparent, var(--surface));
+    background: linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0.95));
   }
   .gp-info { padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
-  .gp-info strong { font-size: var(--fs-md); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .gp-info .asunto { font-size: var(--fs-sm); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .gp-info .meta { font-size: var(--fs-xs); color: var(--text-3); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .gp-acciones { padding: 10px 14px; border-top: 1px solid var(--border); display: flex; gap: 5px; justify-content: flex-end; flex-wrap: wrap; }
-  .gp-acciones .btn { padding: 4px 9px; font-size: var(--fs-xs); }
+  .gp-info strong { font-size: 0.9rem; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gp-info .asunto { font-size: 0.8rem; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gp-info .meta { font-size: 0.72rem; color: var(--text-muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .gp-acciones { padding: 10px 14px; border-top: 1px solid var(--border-light); display: flex; gap: 5px; justify-content: flex-end; flex-wrap: wrap; }
+  .gp-acciones .btn { padding: 4px 9px; font-size: 0.78rem; }
 
   /* SMS: burbuja como en el celular */
-  .gp-celular { background: var(--surface-2); padding: 18px 16px; min-height: 180px; cursor: zoom-in; border-bottom: 1px solid var(--border); }
-  .gp-remitente { font-size: var(--fs-xs); color: var(--text-3); text-align: center; margin-bottom: 10px; }
+  .gp-celular { background: var(--esm-50); padding: 18px 16px; min-height: 180px; cursor: zoom-in; border-bottom: 1px solid var(--border); }
+  .gp-remitente { font-size: 0.7rem; color: var(--text-muted); text-align: center; margin-bottom: 10px; }
   .gp-burbuja {
-    background: var(--surface); border-radius: 16px 16px 16px 4px; padding: 10px 13px; font-size: var(--fs-sm);
-    color: var(--text); box-shadow: var(--shadow-sm); white-space: pre-wrap; word-break: break-word; max-width: 92%;
+    background: var(--surface); border-radius: 16px 16px 16px 4px; padding: 10px 13px; font-size: 0.84rem;
+    color: var(--text); box-shadow: 0 1px 2px var(--n-200); white-space: pre-wrap; word-break: break-word; max-width: 92%;
   }
-  .gp-burbuja .var { background: var(--primary-50); color: var(--primary-700); border-radius: 4px; padding: 0 3px; font-weight: 600; }
-  .gp-largo { font-size: var(--fs-xs); color: var(--text-3); margin-top: 6px; }
+  .gp-burbuja .var { background: var(--success-bg); color: var(--success-fg); border-radius: 4px; padding: 0 3px; font-weight: 600; }
+  .gp-largo { font-size: 0.7rem; color: var(--text-muted); margin-top: 6px; }
   .gp-largo.largo { color: var(--warning-fg); font-weight: 700; }
 
-  .gp-vacio { text-align: center; padding: 60px 20px; color: var(--text-2); }
+  .gp-vacio { text-align: center; padding: 60px 20px; color: var(--text-secondary); }
   .gp-vacio i { font-size: 2.6rem; display: block; margin-bottom: 12px; opacity: 0.3; }
 
   /* Ver en grande */
   #verModal .modal-box { max-width: 960px; width: 96vw; }
   #verModal .modal-body { padding: 0; }
-  .gp-ver-meta { padding: 12px 18px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+  .gp-ver-meta { padding: 12px 18px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 0.84rem; }
   .gp-ver-meta div + div { margin-top: 3px; }
-  .gp-ver-nav { display: flex; gap: 6px; align-items: center; margin-left: auto; margin-right: 10px; font-size: var(--fs-sm); color: var(--text-2); }
+  .gp-ver-nav { display: flex; gap: 6px; align-items: center; margin-right: 10px; font-size: 0.8rem; color: var(--text-secondary); }
   .gp-ver-marco { max-height: 74vh; overflow: auto; background: var(--surface); }
   .gp-ver-marco iframe { border: 0; width: 100%; height: 600px; display: block; }
-  .gp-ver-sms { padding: 30px; background: var(--surface-2); display: flex; justify-content: center; }
-  .gp-ver-sms .gp-burbuja { max-width: 380px; font-size: var(--fs-md); }
+  .gp-ver-sms { padding: 30px; background: var(--esm-50); display: flex; justify-content: center; }
+  .gp-ver-sms .gp-burbuja { max-width: 380px; font-size: 0.95rem; }
 
   /* Editor (crear / editar) */
   #editModal .modal-box { max-width: 1200px; width: 97vw; }
   .gp-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
   .gp-editor .sms-field { margin-bottom: 12px; }
   .gp-editor .fila { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .gp-editor textarea.html { font-family: var(--font-mono); font-size: var(--fs-xs); min-height: 380px; }
+  .gp-editor textarea.html { font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 0.78rem; min-height: 380px; }
   .gp-editor textarea.sms { min-height: 140px; }
-  .gp-editor-vista { border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; display: flex; flex-direction: column; min-height: 420px; }
-  .gp-editor-vista .titulo { padding: 8px 12px; font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-3); background: var(--surface-2); border-bottom: 1px solid var(--border); }
+  .gp-editor-vista { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; display: flex; flex-direction: column; min-height: 420px; }
+  .gp-editor-vista .titulo { padding: 8px 12px; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); background: var(--surface-2); border-bottom: 1px solid var(--border); }
   .gp-editor-vista iframe { border: 0; width: 100%; flex: 1; min-height: 540px; background: var(--surface); }
   .gp-editor-vista .gp-ver-sms { flex: 1; align-items: flex-start; }
   .gp-vars { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
-  .gp-operadores { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: 2px 10px; max-height: 170px; overflow-y: auto;
-                   border: 1px solid var(--border); border-radius: var(--r-sm); padding: 8px 10px; }
-  .gp-operadores label { display: flex; gap: 6px; align-items: center; margin: 0; font-size: var(--fs-xs); font-weight: 400; color: var(--text); text-transform: none; letter-spacing: 0; }
   @media (max-width: 900px) { .gp-editor, .gp-editor .fila { grid-template-columns: 1fr; } }
   @media (max-width: 768px) { .gp-barra .der { margin-left: 0; } }
 </style>
@@ -96,15 +92,15 @@
 {% block content %}
 {% if request.args.get('canal') == 'sms' %}{% with grupo='plantillas', activa='galeria' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}{% endif %}
 <div id="smsToastArea"></div>
-<datalist id="listaCategorias"></datalist>
+<datalist id="listaMomentos">{% for m in momentos %}<option value="{{ m }}">{% endfor %}</datalist>
 
 <div class="gp-barra">
   <div class="gp-tabs">
     <button type="button" data-canal="email" class="activo"><i class="fas fa-envelope"></i> Email <span class="num" id="numEmail"></span></button>
     <button type="button" data-canal="sms"><i class="fas fa-sms"></i> SMS <span class="num" id="numSms"></span></button>
   </div>
-  <input type="search" id="fBuscar" placeholder="Buscar por nombre, asunto o texto..." aria-label="Buscar plantilla">
-  <select id="fOperador" aria-label="Operador" style="display:none;"><option value="">Todos los operadores</option></select>
+  <input type="search" id="fBuscar" placeholder="Buscar por nombre, asunto o texto...">
+  <select id="fMomento"><option value="">Todos los momentos</option></select>
   <label><input type="checkbox" id="fInactivas"> Ver inactivas</label>
   <div class="der">
     <button class="btn btn-primary btn-sm" id="btnNueva"><i class="fas fa-plus"></i> Nueva plantilla</button>
@@ -123,7 +119,7 @@
         <span id="verCuenta"></span>
         <button class="btn btn-outline-secondary btn-sm" id="verNext" title="Siguiente">&rsaquo;</button>
       </span>
-      <button class="modal-close" data-cerrar="verModal" aria-label="Cerrar">&times;</button>
+      <button class="modal-close" data-cerrar="verModal">&times;</button>
     </div>
     <div class="modal-body">
       <div class="gp-ver-meta" id="verMeta"></div>
@@ -138,52 +134,75 @@
   <div class="modal-box">
     <div class="modal-header">
       <h3><i class="fas fa-edit"></i> <span id="editTitulo">Nueva plantilla</span></h3>
-      <button class="modal-close" data-cerrar="editModal" aria-label="Cerrar">&times;</button>
+      <button class="modal-close" data-cerrar="editModal">&times;</button>
     </div>
     <div class="modal-body">
       <div class="gp-editor">
         <div>
           <!-- Email -->
           <div class="solo-email">
-            <div class="sms-field">
-              <label for="eNombre">Nombre <span class="badge-required">requerido</span></label>
-              <input class="form-control" id="eNombre" maxlength="120">
+            <div class="fila">
+              <div class="sms-field">
+                <label>Nombre <span class="badge-required">requerido</span></label>
+                <input class="form-control" id="eNombre" maxlength="120">
+              </div>
+              <div class="sms-field">
+                <label>Momento del cliente</label>
+                <input class="form-control" id="eMomento" list="listaMomentos" maxlength="100" placeholder="Ej. Primer Momento">
+              </div>
+            </div>
+            <div class="fila">
+              <div class="sms-field">
+                <label>ID del mensaje</label>
+                <input class="form-control" id="eIdMensaje" maxlength="100" placeholder="Ej: MC01">
+              </div>
+              <div class="sms-field">
+                <label>ID de la campaña</label>
+                <input class="form-control" id="eIdCampana" maxlength="100" placeholder="Ej: CAMP-2026-10">
+              </div>
             </div>
             <div class="sms-field">
-              <label for="eAsunto">Asunto</label>
+              <label>Asunto</label>
               <input class="form-control" id="eAsunto" maxlength="255" placeholder="Hola {{ '{{' }}nombre{{ '}}' }}, ...">
             </div>
             <div class="sms-field">
-              <label for="eHtml">Contenido HTML <span class="badge-required">requerido</span></label>
+              <label>Contenido HTML <span class="badge-required">requerido</span></label>
               <textarea class="form-control html" id="eHtml" spellcheck="false"></textarea>
-              <div class="sms-help"><span>Usa {{ '{{' }}variable{{ '}}' }} con el nombre de la columna de la consulta (sin importar mayúsculas, tildes, espacios ni guiones bajos). Estilos en línea recomendados.</span></div>
+              <div class="sms-help"><span>Usa {{ '{{' }}variable{{ '}}' }} con el nombre de la columna de la consulta. Estilos en línea recomendados.</span></div>
               <div class="gp-vars" id="eVars"></div>
             </div>
           </div>
           <!-- SMS -->
           <div class="solo-sms">
-            <div class="sms-field">
-              <label>Operadores <span class="badge-required">requerido</span></label>
-              <div class="gp-operadores" id="sOperadores"></div>
-            </div>
             <div class="fila">
               <div class="sms-field">
-                <label for="sCategoria">Categoría</label>
-                <input class="form-control" id="sCategoria" list="listaCategorias" maxlength="100" placeholder="Ej: Promoción, Cobro, Extracto...">
+                <label>Momento del cliente <span class="badge-required">requerido</span></label>
+                <input class="form-control" id="sMomento" list="listaMomentos" maxlength="100">
               </div>
               <div class="sms-field">
-                <label for="sTipo">Tipo</label>
-                <select class="form-control" id="sTipo">
-                  <option value="">Sin tipo</option>
-                  <option value="baja">Baja</option>
-                  <option value="media">Media</option>
-                  <option value="media-alta">Media-Alta</option>
-                  <option value="alta">Alta</option>
+                <label>Etapa</label>
+                <select class="form-control" id="sEtapa">
+                  <option value="">Sin etapa</option>
+                  {% for e in etapas %}<option value="{{ e }}">Etapa {{ e }}</option>{% endfor %}
                 </select>
               </div>
             </div>
+            <div class="fila">
+              <div class="sms-field">
+                <label>ID del mensaje</label>
+                <input class="form-control" id="sIdMensaje" maxlength="100">
+              </div>
+              <div class="sms-field">
+                <label>ID de la campaña</label>
+                <input class="form-control" id="sIdCampana" maxlength="100">
+              </div>
+            </div>
             <div class="sms-field">
-              <label for="sMensaje">Mensaje <span class="badge-required">requerido</span></label>
+              <label>Link <small class="text-muted">(va en {{ '{{' }}Link{{ '}}' }}; Infobip lo acorta)</small></label>
+              <input class="form-control" id="sLink" type="url" placeholder="https://...">
+            </div>
+            <div class="sms-field">
+              <label>Mensaje <span class="badge-required">requerido</span></label>
               <textarea class="form-control sms" id="sMensaje"></textarea>
               <div class="sms-help"><span id="sLargo">0 caracteres</span></div>
             </div>
@@ -245,47 +264,41 @@
   }
 
   let canal = 'email';
-  let EMAIL = [], SMS = [], OPERADORES = [];
+  let EMAIL = [], SMS = [];
   let visibles = [], viendo = -1;
 
   async function cargar() {
-    const [email, sms, ops] = await Promise.allSettled([
+    const [email, sms] = await Promise.allSettled([
       api('/api/email/plantillas?todas=1'),
-      api('/api/sms/mensajes'),
-      OPERADORES.length ? Promise.resolve({ items: OPERADORES }) : api('/api/sms/operadores')
+      api('/api/sms/mensajes')
     ]);
     if (email.status === 'fulfilled') EMAIL = email.value.plantillas || [];
     else toast('No se pudieron cargar las plantillas de email: ' + email.reason.message, 'danger');
     if (sms.status === 'fulfilled') SMS = sms.value.items || [];
     else toast('No se pudieron cargar las plantillas SMS: ' + sms.reason.message, 'danger');
-    if (ops.status === 'fulfilled') OPERADORES = ops.value.items || [];
     $('numEmail').textContent = EMAIL.length;
     $('numSms').textContent = SMS.length;
-    $('listaCategorias').innerHTML = [...new Set(SMS.map(p => p.categoria).filter(Boolean))].sort()
-      .map(c => `<option value="${esc(c)}">`).join('');
     pintar();
   }
 
-  // Operadores de un SMS: el principal y la lista (columna Operadores, separada por comas).
-  const operadoresDe = p => [...new Set([p.operador, ...String(p.operadores || '').split(',')]
-    .map(o => String(o || '').trim()).filter(Boolean))];
+  const momentoDe = p => p.momento || 'Sin momento';
   const activa = p => canal === 'email' ? p.activa : p.estado === 1;
 
   function filtrar() {
     const lista = canal === 'email' ? EMAIL : SMS;
-    const q = $('fBuscar').value.trim().toLowerCase(), operador = $('fOperador').value, inactivas = $('fInactivas').checked;
+    const q = $('fBuscar').value.trim().toLowerCase(), momento = $('fMomento').value, inactivas = $('fInactivas').checked;
     return lista.filter(p =>
-      (inactivas || activa(p)) && (canal === 'email' || !operador || operadoresDe(p).includes(operador)) &&
-      (!q || (canal === 'email' ? `${p.nombre} ${p.asunto} ${p.usuario}` : `${p.mensaje} ${p.categoria} ${p.tipo} ${operadoresDe(p).join(' ')}`).toLowerCase().includes(q)));
+      (inactivas || activa(p)) && (!momento || momentoDe(p) === momento) &&
+      (!q || (canal === 'email' ? `${p.nombre} ${p.asunto} ${p.momento} ${p.id_mensaje} ${p.id_campana}` : `${p.mensaje} ${p.momento} ${p.id_mensaje} ${p.id_campana}`).toLowerCase().includes(q)));
   }
 
-  function pintarOperadores() {
-    $('fOperador').style.display = canal === 'sms' ? '' : 'none';
-    const todos = [...new Set(SMS.flatMap(operadoresDe))].sort();
-    const actual = $('fOperador').value;
-    $('fOperador').innerHTML = '<option value="">Todos los operadores</option>' +
-      todos.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('');
-    $('fOperador').value = todos.includes(actual) ? actual : '';
+  function pintarMomentos() {
+    const lista = canal === 'email' ? EMAIL : SMS;
+    const momentos = [...new Set(lista.map(momentoDe))].sort();
+    const actual = $('fMomento').value;
+    $('fMomento').innerHTML = '<option value="">Todos los momentos</option>' +
+      momentos.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+    $('fMomento').value = momentos.includes(actual) ? actual : '';
   }
 
   // {{Variable}} resaltada en el texto del SMS.
@@ -299,7 +312,7 @@
 
   // Botones de cada tarjeta (data-accion + data-i).
   const btn = (accion, i, icono, texto, clase) =>
-    `<button class="btn ${clase || 'btn-outline-secondary'}" data-accion="${accion}" data-i="${i}" title="${texto}"><i class="fas ${icono}"></i>${['ver'].includes(accion) ? ' ' + texto : ''}</button>`;
+    `<button class="btn ${clase || 'btn-outline-secondary'}" data-accion="${accion}" data-i="${i}" title="${texto}"><i class="fas ${icono}"></i>${['ver', 'usar'].includes(accion) ? ' ' + texto : ''}</button>`;
 
   function tarjetaEmail(p, i) {
     return `<div class="gp-card ${p.activa ? '' : 'inactiva'}">
@@ -307,10 +320,12 @@
       <div class="gp-info">
         <strong title="${esc(p.nombre)}">${esc(p.nombre)}</strong>
         <span class="asunto" title="${esc(p.asunto)}"><i class="fas fa-envelope"></i> ${esc(p.asunto) || '(Sin asunto)'}</span>
-        <span class="meta">${p.activa ? '' : '<span class="badge badge-secondary">Inactiva</span>'}
-          ${p.usos ? `usada ${p.usos} ${p.usos === 1 ? 'vez' : 'veces'}` : 'sin usar'}${p.usuario ? ' · ' + esc(p.usuario) : ''}</span>
+        <span class="meta"><span class="badge badge-info">${esc(momentoDe(p))}</span>
+          ${p.activa ? '' : '<span class="badge badge-secondary">Inactiva</span>'}
+          ${p.usos ? `usada ${p.usos} ${p.usos === 1 ? 'vez' : 'veces'}` : 'sin usar'}</span>
+        <span class="meta">ID mensaje: <b>${esc(p.id_mensaje) || '—'}</b> · ID campaña: <b>${esc(p.id_campana) || '—'}</b></span>
       </div>
-      <div class="gp-acciones acciones-fila">
+      <div class="gp-acciones">
         ${btn('ver', i, 'fa-expand', 'Ver')}
         ${btn('editar', i, 'fa-edit', 'Editar', 'btn-outline-primary')}
         ${btn('duplicar', i, 'fa-copy', 'Duplicar')}
@@ -322,7 +337,6 @@
   }
 
   function tarjetaSms(p, i) {
-    const ops = operadoresDe(p);
     return `<div class="gp-card ${p.estado === 1 ? '' : 'inactiva'}">
       <div class="gp-celular" data-accion="ver" data-i="${i}" title="Ver en grande">
         <div class="gp-remitente">SMS</div>
@@ -330,12 +344,14 @@
         ${largoSms(p.mensaje)}
       </div>
       <div class="gp-info">
-        <span class="meta">${p.categoria ? `<span class="badge badge-info">${esc(p.categoria)}</span>` : ''}
-          ${p.tipo ? `<span class="badge badge-primary">${esc(p.tipo)}</span>` : ''}
+        <span class="meta"><span class="badge badge-info">${esc(momentoDe(p))}</span>
+          ${p.etapa ? `<span class="badge badge-primary">Etapa ${p.etapa}</span>` : ''}
           ${p.estado === 1 ? '' : '<span class="badge badge-secondary">Inactiva</span>'}</span>
-        <span class="meta" title="${esc(ops.join(', '))}"><i class="fas fa-users"></i> ${esc(ops.slice(0, 3).join(', ')) || '—'}${ops.length > 3 ? ` y ${ops.length - 3} más` : ''}</span>
+        <span class="meta">ID mensaje: <b>${esc(p.id_mensaje) || '—'}</b></span>
+        <span class="meta">ID campaña: <b>${esc(p.id_campana) || '—'}</b></span>
+        ${p.link ? `<span class="meta" title="${esc(p.link)}"><i class="fas fa-link"></i> ${esc(p.link.length > 48 ? p.link.slice(0, 48) + '…' : p.link)}</span>` : ''}
       </div>
-      <div class="gp-acciones acciones-fila">
+      <div class="gp-acciones">
         ${btn('ver', i, 'fa-expand', 'Ver')}
         ${btn('editar', i, 'fa-edit', 'Editar', 'btn-outline-primary')}
         ${btn('duplicar', i, 'fa-copy', 'Duplicar')}
@@ -354,7 +370,7 @@
   }
 
   function pintar() {
-    pintarOperadores();
+    pintarMomentos();
     visibles = filtrar();
     const total = (canal === 'email' ? EMAIL : SMS).length;
     if (!visibles.length) {
@@ -375,7 +391,7 @@
   async function accion(que, p, el, i) {
     if (!p) return;
     const sms = canal === 'sms';
-    const nombre = sms ? 'este SMS' : `"${p.nombre}"`;
+    const nombre = sms ? `el SMS de "${momentoDe(p)}"` : `"${p.nombre}"`;
     try {
       if (que === 'ver') return abrir(i);
       if (que === 'editar') return abrirEditor(p);
@@ -386,8 +402,8 @@
       }
       if (que === 'duplicar') {
         if (sms) {
-          await api('/api/sms/mensajes', 'POST', { operador: p.operador, operadores: p.operadores || p.operador,
-            categoria: p.categoria || '', tipo: p.tipo || '', mensaje: p.mensaje, estado: 0 });
+          await api('/api/sms/mensajes', 'POST', { momento: p.momento, etapa: p.etapa, mensaje: p.mensaje,
+            id_mensaje: p.id_mensaje, id_campana: p.id_campana, link: p.link, estado: 0 });
           toast('SMS duplicado (queda inactivo hasta que lo revises y actives).', 'success');
         } else {
           const r = await api(`/api/email/plantillas/${p.id}/duplicar`, 'POST', {});
@@ -424,7 +440,8 @@
     if (canal === 'email') {
       $('verTitulo').textContent = p.nombre;
       $('verMeta').innerHTML = `<div><strong>Asunto:</strong> ${esc(p.asunto) || '(Sin asunto)'}</div>
-        <div>${p.activa ? 'Activa' : 'Inactiva'} · ${p.usos ? 'usada ' + p.usos + ' veces' : 'sin usar'}${p.usuario ? ' · creada por ' + esc(p.usuario) : ''}</div>
+        <div><strong>Momento:</strong> ${esc(momentoDe(p))} · ${p.activa ? 'Activa' : 'Inactiva'} · ${p.usos ? 'usada ' + p.usos + ' veces' : 'sin usar'}</div>
+        <div><strong>ID mensaje:</strong> ${esc(p.id_mensaje) || '—'} · <strong>ID campaña:</strong> ${esc(p.id_campana) || '—'}</div>
         ${p.variables && p.variables.length ? `<div><strong>Variables:</strong> ${p.variables.map(v => `<span class="badge badge-secondary">${esc(v)}</span>`).join(' ')}</div>` : ''}`;
       $('verCuerpo').innerHTML = '<div class="gp-ver-marco"><iframe sandbox="allow-same-origin" title="Plantilla en grande"></iframe></div>';
       const iframe = $('verCuerpo').querySelector('iframe');
@@ -435,12 +452,13 @@
       };
       iframe.srcdoc = p.html || '';
     } else {
-      $('verTitulo').textContent = `SMS${p.categoria ? ' · ' + p.categoria : ''}${p.tipo ? ' · ' + p.tipo : ''}`;
-      $('verMeta').innerHTML = `<div><strong>Operadores:</strong> ${esc(operadoresDe(p).join(', ')) || '—'} · ${p.estado === 1 ? 'Activa' : 'Inactiva'}</div>`;
+      $('verTitulo').textContent = `SMS · ${momentoDe(p)}${p.etapa ? ' · Etapa ' + p.etapa : ''}`;
+      $('verMeta').innerHTML = `<div><strong>ID mensaje:</strong> ${esc(p.id_mensaje) || '—'} · <strong>ID campaña:</strong> ${esc(p.id_campana) || '—'} · ${p.estado === 1 ? 'Activa' : 'Inactiva'}</div>
+        ${p.link ? `<div><strong>Link</strong> (va en {{ '{{' }}Link{{ '}}' }}): ${esc(p.link)}</div>` : ''}`;
       $('verCuerpo').innerHTML = `<div class="gp-ver-sms"><div><div class="gp-burbuja">${textoSms(p.mensaje)}</div>${largoSms(p.mensaje)}</div></div>`;
     }
-    $('verAcciones').innerHTML = `<span class="acciones-fila"><button class="btn btn-outline-primary" id="verEditar"><i class="fas fa-edit"></i> Editar</button>
-      ${canal === 'email' && p.activa ? `<a class="btn btn-primary" href="/config-email?plantilla=${p.id}"><i class="fas fa-paper-plane"></i> Usar para enviar</a>` : ''}</span>`;
+    $('verAcciones').innerHTML = `<button class="btn btn-outline-primary" id="verEditar"><i class="fas fa-edit"></i> Editar</button>
+      ${canal === 'email' && p.activa ? `<a class="btn btn-primary" href="/config-email?plantilla=${p.id}"><i class="fas fa-paper-plane"></i> Usar para enviar</a>` : ''}`;
     $('verEditar').addEventListener('click', () => { cerrar('verModal'); abrirEditor(p); });
     $('verModal').classList.add('active');
   }
@@ -455,13 +473,6 @@
     document.querySelectorAll('#editModal .solo-sms').forEach(el => el.style.display = canal === 'sms' ? '' : 'none');
   }
 
-  function pintarCasillasOperadores(marcados) {
-    const todos = [...new Set([...OPERADORES, ...marcados])];
-    $('sOperadores').innerHTML = todos.map(o =>
-      `<label><input type="checkbox" value="${esc(o)}"${marcados.includes(o) ? ' checked' : ''}> ${esc(o)}</label>`).join('')
-      || '<span class="text-muted small">No se pudo leer la lista de operadores.</span>';
-  }
-
   function abrirEditor(p) {
     editando = p || null;
     mostrarCanalEditor();
@@ -469,13 +480,18 @@
     if (canal === 'email') {
       $('editTitulo').textContent = nuevo ? 'Nueva plantilla de email' : `Editar "${p.nombre}"`;
       $('eNombre').value = nuevo ? '' : p.nombre;
+      $('eMomento').value = nuevo ? ($('fMomento').value || '') : (p.momento || '');
+      $('eIdMensaje').value = nuevo ? '' : (p.id_mensaje || '');
+      $('eIdCampana').value = nuevo ? '' : (p.id_campana || '');
       $('eAsunto').value = nuevo ? '' : (p.asunto || '');
       $('eHtml').value = nuevo ? '' : (p.html || '');
     } else {
-      $('editTitulo').textContent = nuevo ? 'Nuevo SMS' : 'Editar SMS';
-      pintarCasillasOperadores(nuevo ? ($('fOperador').value ? [$('fOperador').value] : []) : operadoresDe(p));
-      $('sCategoria').value = nuevo ? '' : (p.categoria || '');
-      $('sTipo').value = nuevo ? '' : (p.tipo || '');
+      $('editTitulo').textContent = nuevo ? 'Nuevo SMS' : `Editar SMS de "${momentoDe(p)}"`;
+      $('sMomento').value = nuevo ? ($('fMomento').value || '') : (p.momento || '');
+      $('sEtapa').value = nuevo || !p.etapa ? '' : String(p.etapa);
+      $('sIdMensaje').value = nuevo ? '' : (p.id_mensaje || '');
+      $('sIdCampana').value = nuevo ? '' : (p.id_campana || '');
+      $('sLink').value = nuevo ? '' : (p.link || '');
       $('sMensaje').value = nuevo ? '' : (p.mensaje || '');
       $('sActiva').checked = nuevo ? true : p.estado === 1;
     }
@@ -500,7 +516,9 @@
   ['eHtml', 'eAsunto', 'sMensaje'].forEach(id => $(id).addEventListener('input', vistaEditor));
 
   async function guardarEmail(comoNueva) {
-    const body = { nombre: $('eNombre').value.trim(), asunto: $('eAsunto').value.trim(), html: $('eHtml').value.trim() };
+    const body = { nombre: $('eNombre').value.trim(), momento: $('eMomento').value.trim(),
+                   id_mensaje: $('eIdMensaje').value.trim(), id_campana: $('eIdCampana').value.trim(),
+                   asunto: $('eAsunto').value.trim(), html: $('eHtml').value.trim() };
     if (comoNueva) body.como_nueva = true;
     const faltan = [];
     if (!body.nombre) faltan.push('nombre');
@@ -523,11 +541,11 @@
   }
 
   async function guardarSms() {
-    const operadores = [...$('sOperadores').querySelectorAll('input:checked')].map(c => c.value);
-    const body = { operador: operadores[0] || '', operadores: operadores.join(', '), categoria: $('sCategoria').value.trim(),
-                   tipo: $('sTipo').value, mensaje: $('sMensaje').value.trim(), estado: $('sActiva').checked ? 1 : 0 };
+    const body = { momento: $('sMomento').value.trim(), etapa: $('sEtapa').value || null,
+                   id_mensaje: $('sIdMensaje').value.trim(), id_campana: $('sIdCampana').value.trim(),
+                   link: $('sLink').value.trim(), mensaje: $('sMensaje').value.trim(), estado: $('sActiva').checked ? 1 : 0 };
     const faltan = [];
-    if (!operadores.length) faltan.push('operadores');
+    if (!body.momento) faltan.push('momento');
     if (!body.mensaje) faltan.push('mensaje');
     if (faltan.length) throw new Error('Faltan datos obligatorios: ' + faltan.join(', '));
     if (editando) await api(`/api/sms/mensajes/${editando.id}`, 'PUT', body);
@@ -552,7 +570,7 @@
   // ========== MODALES Y FILTROS ==========
   function cerrar(id) { $(id).classList.remove('active'); }
   document.querySelectorAll('[data-cerrar]').forEach(b => b.addEventListener('click', () => cerrar(b.dataset.cerrar)));
-  $('verModal').addEventListener('click', e => { if (e.target.id === 'verModal') cerrar('verModal'); });
+  ['verModal', 'editModal'].forEach(id => $(id).addEventListener('click', e => { if (e.target.id === id && id === 'verModal') cerrar(id); }));
   document.addEventListener('keydown', e => {
     if ($('editModal').classList.contains('active')) { if (e.key === 'Escape') cerrar('editModal'); return; }
     if (!$('verModal').classList.contains('active')) return;
@@ -561,23 +579,23 @@
     if (e.key === 'ArrowRight' && viendo < visibles.length - 1) abrir(viendo + 1);
   });
 
-  function elegirCanal(nuevo) {
-    canal = nuevo;
-    document.querySelectorAll('.gp-tabs button').forEach(x => x.classList.toggle('activo', x.dataset.canal === canal));
-  }
   document.querySelectorAll('.gp-tabs button').forEach(b => b.addEventListener('click', () => {
-    elegirCanal(b.dataset.canal);
-    $('fOperador').value = '';
-    history.replaceState(null, '', canal === 'sms' ? '?canal=sms' : location.pathname);
+    document.querySelectorAll('.gp-tabs button').forEach(x => x.classList.toggle('activo', x === b));
+    canal = b.dataset.canal;
+    $('fMomento').value = '';
+    history.replaceState(null, '', canal === 'sms' ? '#sms' : location.pathname);
     pintar();
   }));
   $('fBuscar').addEventListener('input', pintar);
-  $('fOperador').addEventListener('change', pintar);
+  $('fMomento').addEventListener('change', pintar);
   $('fInactivas').addEventListener('change', pintar);
   window.addEventListener('resize', escalarMiniaturas);
 
-  // /plantillas?canal=sms (menú SMS) o #sms abre directo la pestaña de SMS.
-  if (new URLSearchParams(location.search).get('canal') === 'sms' || location.hash === '#sms') elegirCanal('sms');
+  // /plantillas#sms abre directo la pestaña de SMS.
+  if (location.hash === '#sms') {
+    canal = 'sms';
+    document.querySelectorAll('.gp-tabs button').forEach(x => x.classList.toggle('activo', x.dataset.canal === 'sms'));
+  }
   cargar();
 })();
 </script>

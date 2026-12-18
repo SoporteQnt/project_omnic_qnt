@@ -29,6 +29,15 @@
     "max_workers": 5,
     "senuelos": []
   },
+  "canales_estaq": {
+    "activo": false,
+    "umbral": 430
+  },
+  "bitacora_sheets": {
+    "activo": false,
+    "sheet_id": "",
+    "pestana": "Bitácora"
+  },
   "ivr_gastos": {
     "hoja": "",
     "pestana": ""

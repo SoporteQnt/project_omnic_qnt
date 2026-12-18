@@ -800,10 +800,12 @@
         const proveedorBadge = prog.proveedor === 'raptor'
           ? ' <span class="badge badge-primary" title="Sale por Raptor"><i class="fas fa-bolt"></i> Raptor</span>'
           : ' <span class="badge badge-light" title="Sale por COCOM (Infobip)">COCOM</span>';
+        const flashBadge = prog.flash ? ' <span class="badge badge-warning" title="SMS flash: se muestra en pantalla">⚡ Flash</span>' : '';
 
         const estadoMap = {
           'pendiente':  '<span class="badge badge-warning"><i class="fas fa-hourglass-half"></i> Pendiente</span>',
-          'enviado':    '<span class="badge badge-success"><i class="fas fa-check-circle"></i> Enviado</span>',
+          'pausado':    '<span class="badge badge-secondary" title="No envía hasta que la reanuden (Programaciones › General)"><i class="fas fa-pause"></i> Pausado</span>',
+          'enviado':   '<span class="badge badge-success"><i class="fas fa-check-circle"></i> Enviado</span>',
           'completado': '<span class="badge badge-success" style="background:#17A673;color:#fff;"><i class="fas fa-check-double"></i> Completado</span>',
           'fallido':    '<span class="badge badge-danger"><i class="fas fa-times-circle"></i> Fallido</span>',
           'cancelado':  '<span class="badge badge-secondary"><i class="fas fa-ban"></i> Cancelado</span>',
@@ -811,7 +813,7 @@
         };
         const estadoHtml = estadoMap[prog.estado] || `<span class="badge badge-secondary">${esc(prog.estado)}</span>`;
 
-        const puedeEliminar   = ['pendiente','completado','fallido','cancelado'].includes(prog.estado);
+        const puedeEliminar   = ['pendiente','pausado','completado','fallido','cancelado'].includes(prog.estado);
         // Recurrente que agotó los 2 intentos del día: se puede reactivar a mano (#44).
         const agotada = prog.tipo_programacion === 'recurrente' && prog.estado === 'pendiente'
                         && prog.ultimo_error && (prog.intentos_hoy || 0) >= 2;
@@ -825,7 +827,7 @@
             <td><code class="text-primary">#${prog.id}</code></td>
             <td><strong class="text-truncate-cell" title="${esc(prog.campana)}">${esc(prog.campana) || '—'}</strong></td>
             <td>${esc(prog.usuario) || '—'}</td>
-            <td>${tipoBadge}${proveedorBadge}</td>
+            <td>${tipoBadge}${proveedorBadge}${flashBadge}</td>
             <td>${fmtFecha(prog.fecha_programada)}</td>
             <td>${prog.intervalo ? `<span class="small">${esc(prog.intervalo)}</span>` : (esc(prog.hora_inicio) || '—')}</td>
             <td>${esc(prog.fecha_fin) || '—'}</td>

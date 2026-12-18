@@ -28,6 +28,12 @@ TABLA_MARCADOR = f"{PROYECTO}.SalesForce.Campanas_Marcador"
 TABLA_TELEFONOS = f"{PROYECTO}.Temporal.Omnic_Telefonos_Cliente"
 TIPO_MARCADO = {"Predictivo": "predictivo", "IVR mudo": "audio"}   # tipo de Enviar de cada canal que se crea
 MAX_NOMBRE = 30          # EstaQ guarda 45 y Omnic agrega " - DD MES" (y " 2" si se repite)
+# SMS de una rama (p. ej. escuchó y no marcó): sale una vez a cada cliente apenas llega, en vueltas
+# cada 30 min (lo mínimo de programaciones_intervalo; Campanas_Marcador llega ~30 min tarde) hasta
+# HORA_FIN_SMS_RAMA, solo a los nuevos de cada vuelta (ClienteEnviadoVuelta).
+CADA_SMS_RAMA_MIN = 30
+HORA_FIN_SMS_RAMA = "18:30"
+RESULTADOS_ESCUCHO = {"Efectiva Audio 1"}
 CADA_CONSULTA_MIN = 15   # puentes con consulta: cada vuelta se cobra en BigQuery
 COLUMNA_TELEFONO = "tel1"
 COLUMNA_TELEFONO_2 = "tel2"   # el siguiente teléfono del cliente (el marcador lo marca si el 1.º no sale)
@@ -72,7 +78,7 @@ def consulta_rama(origen_ids: list, resultados: list, tel_origen: int, tel_desti
     """
     ids = _lista_sql(origen_ids)
     base = f"""WITH m AS (
-  SELECT CAST(Info1 AS STRING) AS Contacto__c, CAST(Telefono AS STRING) AS marcado, resultado
+  SELECT CAST(Info1 AS STRING) AS Contacto__c, CAST(Telefono1 AS STRING) AS marcado, resultado
   FROM `{TABLA_MARCADOR}`
   WHERE Fecha = CURRENT_DATE('America/Bogota') AND CAST(CodCampanna AS STRING) IN ({ids})
     AND Info1 IS NOT NULL AND Info1 != 'SENUELO'
@@ -94,6 +100,46 @@ otros AS (
 )
 SELECT Contacto__c, tels[SAFE_OFFSET({salto})] AS {COLUMNA_TELEFONO}, tels[SAFE_OFFSET({salto + 1})] AS {COLUMNA_TELEFONO_2}
 FROM otros WHERE tels[SAFE_OFFSET({salto})] IS NOT NULL"""
+
+
+COLUMNA_MENSAJE = "Mensaje_Operacion"
+PLANTILLA_POR_OPERACION = "{{" + COLUMNA_MENSAJE + "}}"
+TABLA_INTRADIA = f"{PROYECTO}.Campanas.Campanas_intradia"
+
+
+def _texto_sql(t: str) -> str:
+    """Texto como literal de BigQuery (sin barras invertidas; comillas escapadas)."""
+    return "'" + str(t).replace(chr(92), "").replace("'", chr(92) + "'") + "'"
+
+
+def sql_operacion(col: str, valores: dict) -> str:
+    """CASE de BigQuery con la regla de informe_marcador.operacion sobre el operador `col` → valores[op]."""
+    import informe_marcador as im
+    o = f"UPPER(TRIM(IFNULL({col}, '')))"
+    v = lambda op: _texto_sql(valores.get(op) or valores["OTROS"])
+    return (f"CASE WHEN STARTS_WITH({o}, 'DIGITAL') THEN {v('DIGITAL')}"
+            f" WHEN {o} IN ({_lista_sql(sorted(im.SATELITES))}) THEN {v('SATELITES')}"
+            f" WHEN {o} LIKE '%MANT%' THEN {v('MANTENIMIENTO')}"
+            f" WHEN STARTS_WITH({o}, 'QNT_RBK') THEN {v('RBK')}"
+            f" WHEN {o} IN ({_lista_sql(sorted(im.JURIDICO))}) THEN {v('JURIDICO')}"
+            f" WHEN {o} = 'QNT_RECAUDO' THEN {v('RECAUDO')} ELSE {v('OTROS')} END")
+
+
+def sql_con_mensaje(sql: str, mensajes: dict) -> str:
+    """La consulta del SMS + la columna Mensaje_Operacion: el mensaje de la operación de cada cliente
+    (Operado_Por__c del intradía; sin cliente en el intradía, el de OTROS). La plantilla es {{Mensaje_Operacion}}."""
+    base = sql.strip().rstrip(";")
+    return f"""WITH base AS (
+{base}
+),
+op AS (
+  SELECT CAST(Contacto__c AS STRING) AS cli, ANY_VALUE(Operado_Por__c) AS operador
+  FROM `{TABLA_INTRADIA}`
+  WHERE CAST(Contacto__c AS STRING) IN (SELECT CAST(Contacto__c AS STRING) FROM base)
+  GROUP BY 1
+)
+SELECT base.*, {sql_operacion('op.operador', mensajes)} AS {COLUMNA_MENSAJE}
+FROM base LEFT JOIN op ON op.cli = CAST(base.Contacto__c AS STRING)"""
 
 
 def _ajuste(ajustes: dict, operacion: str) -> dict:
@@ -122,6 +168,7 @@ def plan(flujo: dict, ajustes: dict, ahora_hhmm: str) -> dict:
     mixto = operacion not in fs.OPERACIONES_AJUSTE   # OTRA / TODAS: clientes de varias operaciones
     rutas_ruedita = fs.rutas_del_puente(ajustes) if ajustes and ajustes.get("operaciones") else []
 
+    mensajes = fs.mensajes_del_flujo(flujo)
     for i, p in enumerate(pasos):
         n = i + 1
         hora = hora_de(p.get("hora")) or (ahora_hhmm if i == 0 else None)
@@ -131,9 +178,8 @@ def plan(flujo: dict, ajustes: dict, ahora_hhmm: str) -> dict:
         if p.get("canal") == fs.CANAL_SMS:
             c.update({"sms": True, "id": None, "crear": False, "mensaje": p.get("mensaje") or "",
                       "proveedor": p.get("proveedor") or fs.PROVEEDORES_SMS[0], "hora": hora or ahora_hhmm})
-            if not c["mensaje"]:
-                avisos.append(f"Paso {n} ({p.get('nombre')}): SMS sin mensaje; no se envía (escríbelo y vuelve a activar).")
-                c["omitir"] = True
+            if not c["mensaje"]:   # sin mensaje propio: el de la operación de cada cliente (Mensajes del flujo)
+                c.update({"mensaje": PLANTILLA_POR_OPERACION, "mensajes": mensajes["sms"]})
             campanas.append(c)
             continue
         if p.get("destino_operacion"):
@@ -193,6 +239,7 @@ def plan(flujo: dict, ajustes: dict, ahora_hhmm: str) -> dict:
         elif not campanas[0].get("omitir"):
             sms.append({"paso": 0, "consulta": p1["consulta"], "hora": campanas[0]["hora"],
                         "mensaje": campanas[0]["mensaje"], "proveedor": campanas[0]["proveedor"],
+                        "mensajes": campanas[0].get("mensajes"),
                         "nombre": f"Flujo {flujo.get('id') or ''} · P1 SMS"})
     elif p1.get("consulta") and (campanas[0].get("grupos") or campanas[0].get("rutas")):
         # Paso 1 de varias operaciones: la consulta entra por un puente con consulta que reparte a cada
@@ -219,8 +266,12 @@ def plan(flujo: dict, ajustes: dict, ahora_hhmm: str) -> dict:
             if destino.get("sms"):
                 if not destino.get("omitir"):
                     hora_sms = destino["hora"] if destino["hora"] > ahora_hhmm else ahora_hhmm
+                    # Quien escuchó el audio y no marcó recibe su SMS de seguimiento (Mensajes del flujo).
+                    escucho = destino.get("mensajes") and set(r["resultados"]) & RESULTADOS_ESCUCHO
                     sms.append({"paso": a, "de": i, "resultados": list(r["resultados"]), "tel_origen": origen["telefono"],
                                 "telefono": destino["telefono"], "hora": hora_sms, "mensaje": destino["mensaje"],
+                                "mensajes": mensajes["sms_escucho"] if escucho else destino.get("mensajes"),
+                                "cada_minutos": CADA_SMS_RAMA_MIN,
                                 "proveedor": destino["proveedor"],
                                 "nombre": f"Flujo {flujo.get('id') or ''} · P{i + 1} → P{a + 1} SMS"})
                 continue
@@ -247,7 +298,8 @@ def texto_plan(pl: dict, pasos: list) -> list:
         nom = pasos[c["paso"]].get("nombre")
         if c.get("sms"):
             if not c.get("omitir"):
-                lineas.append(f"Paso {c['paso'] + 1} ({nom}): SMS por {c['proveedor']} a las {c['hora']}: «{c['mensaje'][:80]}».")
+                lineas.append(f"Paso {c['paso'] + 1} ({nom}): SMS por {c['proveedor']} a las {c['hora']}: " + (
+                    "cada cliente con el mensaje de su operación (Mensajes del flujo)." if c.get("mensajes") else f"«{c['mensaje'][:80]}»."))
         elif c.get("grupos"):
             lineas.append(f"Paso {c['paso'] + 1} ({nom}): crea {len(c['grupos'])} predictivos, uno por operación: "
                           + ", ".join(f"{g['clave']} (skill {g['skill']})" for g in c["grupos"]) + f", desde las {c['hora']}.")

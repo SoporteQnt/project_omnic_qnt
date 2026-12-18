@@ -107,6 +107,21 @@
   .eq .ops .tip-todas + .tip-todas { margin-left: 6px; }
   .eq .ops .tip-excel i { color: var(--success-fg); }
   .eq .ops .tip-todas:disabled { opacity: .6; cursor: wait; }
+  /* Operación sin campaña de Analítica hoy (jtortiz 14/12/2026) */
+  .eq .ops button .sin-ana { color: var(--warning-fg); font-size: var(--fs-xs); }
+  .eq .aviso-ana { display: flex; gap: 10px; align-items: flex-start; margin: var(--sp-3) var(--sp-4) 0; padding: 10px 14px;
+    border: 1px solid var(--warning-border); border-left: 4px solid var(--warning-fg); border-radius: var(--r-md);
+    background: var(--warning-bg); color: var(--text); font-size: var(--fs-sm); }
+  .eq .aviso-ana[hidden] { display: none; }
+  .eq .aviso-ana > i { color: var(--warning-fg); margin-top: 3px; }
+  .eq .aviso-ana b { font-weight: var(--fw-semibold); }
+  .eq .aviso-ana .ops-sin { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .eq .aviso-ana .ops-sin button { font: inherit; font-size: var(--fs-xs); font-weight: var(--fw-semibold); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: var(--r-pill);
+    border: 1px solid var(--warning-border); background: var(--surface); color: var(--text-2); }
+  .eq .aviso-ana .ops-sin button:hover { color: var(--c); border-color: var(--c); }
+  .eq .aviso-ana .ops-sin .pt { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+  .eq .aviso-ana .nota { font-size: var(--fs-xs); color: var(--text-3); margin-top: 4px; }
 
   /* Tabla */
   .eq .tabla-wrap { overflow: auto; max-height: calc(100vh - 220px); }
@@ -351,6 +366,7 @@
       </div>
     </div>
     <div class="ops" id="ops"></div>
+    <div class="aviso-ana" id="avisoAna" role="status" hidden></div>
     <div class="tabla-wrap" id="lista"><div class="vacio"><i class="fas fa-spinner fa-spin"></i>Leyendo campañas de EstaQ…</div></div>
     <div class="ocultas" id="ocultas"></div>
   </div>
@@ -482,14 +498,59 @@
             texto && `«${texto}»`, !sinCal && calSel].filter(Boolean).join(' · ');
   }
 
+  /* ---------- operaciones sin campaña de Analítica hoy ---------- */
+  // jtortiz 14/12/2026: «saber en qué operaciones no tenemos por lo menos una campaña de Analítica
+  // subida». Es de Analítica si su NOMBRE lo dice con cualquier abreviatura: una palabra que empieza
+  // por ANAL (ANAL, ANALI, ANALIT, ANALÍTICA, ANALITIA…) o las palabras ANA o AN. Como en
+  // aviso_campanas.PATRON_ANALITICA, más AN; aquí solo cuenta el nombre (no quién la subió). El guion
+  // bajo separa palabras («QNT_ANALITICA»), y AN/ANA tienen que ir solas (MANTENIMIENTO o SEMANA no cuentan).
+  const OPS_ANALITICA = ['DIGITAL', 'SATELITES', 'MANTENIMIENTO', 'RBK', 'JURIDICO', 'RECAUDO'];
+  const PATRON_ANA = /(^|[^A-Z0-9Ñ])(ANAL|ANA(?![A-Z0-9Ñ])|AN(?![A-Z0-9Ñ]))/;
+  const esAnalitica = c => PATRON_ANA.test(normaliza(c.nombre));
+  // null = no aplica: solo hoy y con «Estado: Todos» (con otro estado faltarían las que ya terminaron).
+  // Cuentan solo las campañas de HOY (hoy entre su inicio y su fin), también las que aún no marcan:
+  // EstaQ lista además campañas de días anteriores (las «ocultas»), y una «ANA» de ayer no cubre
+  // la operación hoy. Sin fechas, cuenta si tiene llamadas hoy.
+  const esDeHoy = c => c.inicio ? (c.inicio <= D.dia && (c.fin || c.inicio) >= D.dia) : calDe(c) !== 'Sin datos';
+  function opsSinAnalitica() {
+    if (D.es_hoy !== true || filtrosUsados.estado || !D.campanas.length) return null;
+    const con = new Set(D.campanas.filter(c => esDeHoy(c) && esAnalitica(c)).map(c => c.operacion));
+    return OPS_ANALITICA.filter(o => !con.has(o));
+  }
+  // Las campañas de Analítica de hoy de una operación (para decir en la pestaña cuál la cubre;
+  // las que aún no marcan están ocultas en la lista y si no, no se entendería por qué no avisa).
+  const analiticaDe = o => D.campanas.filter(c => c.operacion === o && esDeHoy(c) && esAnalitica(c));
+  function ayudaAna(o, sinAna) {
+    if (opsSinAnalitica() === null || !OPS_ANALITICA.includes(o)) return '';
+    if (sinAna.includes(o)) return `${nombreOp(o)} no tiene campañas de Analítica hoy`;
+    const xs = analiticaDe(o);
+    return `Campañas de Analítica hoy (${xs.length}): ` + xs.map(c => `#${c.id} ${c.nombre}${calDe(c) === 'Sin datos' ? ' (oculta: aún no marca)' : ''}`).join(' · ');
+  }
+  function pintarAvisoAna(sin) {
+    const caja = el('avisoAna');
+    if (!sin || !sin.length) { caja.hidden = true; caja.innerHTML = ''; return; }
+    const total = o => D.campanas.filter(c => c.operacion === o && esDeHoy(c)).length;
+    caja.innerHTML = `<i class="fas fa-triangle-exclamation"></i><div>
+      <b>${sin.length === 1 ? `${esc(nombreOp(sin[0]))} no tiene campañas de Analítica hoy` : `${sin.length} operaciones no tienen campañas de Analítica hoy`}</b>
+      <div class="ops-sin">${sin.map(o => `<button type="button" data-o="${esc(o)}" style="--c:${COLOR_OP[o]}"
+        title="Ver ${esc(nombreOp(o))}"><span class="pt"></span>${esc(nombreOp(o))} · ${total(o) ? `${nf(total(o))} ${total(o) === 1 ? 'campaña' : 'campañas'}, ninguna de Analítica` : 'sin campañas hoy'}</button>`).join('')}</div>
+      <div class="nota">Cuenta como de Analítica la campaña con «Analítica» en el nombre o una abreviatura (ANALITICA, ANALIT, ANALI, ANAL, ANA, AN). Revisa todas las campañas subidas hoy, también las que aún no marcan.</div></div>`;
+    caja.hidden = false;
+    caja.querySelectorAll('button[data-o]').forEach(b => b.addEventListener('click', () => {
+      opSel = b.dataset.o; guardarOp(opSel); pintar(); leerResumenes();
+    }));
+  }
+
   function pintarOps() {
     const base = visibles(), conteo = {};
     base.forEach(c => { conteo[c.operacion] = (conteo[c.operacion] || 0) + 1; });
+    const sinAna = opsSinAnalitica() || [];
+    pintarAvisoAna(sinAna);
     // La pestaña elegida se ve aunque hoy no tenga campañas (si no, la lista vacía no se entendería).
     const ops = ORDEN_OP.filter(o => conteo[o] || (o === opSel && COLOR_OP[o]));
     el('ops').innerHTML = `<button type="button" data-o="" class="${opSel ? '' : 'on'}" style="--c:var(--text)">Todas <span class="ct">${nf(base.length)}</span></button>` +
-      ops.map(o => `<button type="button" data-o="${esc(o)}" class="${o === opSel ? 'on' : ''}" style="--c:${COLOR_OP[o]}">
-        <span class="pt"></span>${esc(o.charAt(0) + o.slice(1).toLowerCase())} <span class="ct">${nf(conteo[o] || 0)}</span></button>`).join('');
+      ops.map(o => `<button type="button" data-o="${esc(o)}" class="${o === opSel ? 'on' : ''}" style="--c:${COLOR_OP[o]}"${ayudaAna(o, sinAna) ? ` title="${esc(ayudaAna(o, sinAna))}"` : ''}>
+        <span class="pt"></span>${esc(o.charAt(0) + o.slice(1).toLowerCase())} <span class="ct">${nf(conteo[o] || 0)}</span>${sinAna.includes(o) ? '<i class="fas fa-triangle-exclamation sin-ana" aria-label="sin campañas de Analítica"></i>' : ''}</button>`).join('');
     // Al cambiar de pestaña, el avance en vivo de EstaQ de sus campañas se lee ya (no al minuto).
     el('ops').querySelectorAll('button[data-o]').forEach(b => b.addEventListener('click', () => {
       opSel = b.dataset.o; guardarOp(opSel); pintar(); leerResumenes();
@@ -571,15 +632,16 @@
         <span class="val num">${nf(linSel)} <small>de ${nf(lin)} en total</small></span>
         <div class="medidor ${clase}" title="Todo el marcador contra el tope de ${nf(lim)} líneas"><div style="width:${Math.min(100, frac * 100).toFixed(1)}%"></div></div>
         <span class="pie">${nf(contadas.length)} de ${nf(ejec)} campañas marcando · todo el marcador: ${nf(lin)} / ${nf(lim)}, quedan ${nf(Math.max(0, lim - lin))}</span></div>`
-      : `<div class="kpi lineas-kpi ${clase}"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas simultáneas en ejecución</span>
-        <span class="val num">${nf(lin)} <small>/ ${nf(lim)}</small></span>
-        <div class="medidor ${clase}"><div style="width:${Math.min(100, frac * 100).toFixed(1)}%"></div></div>
-        <span class="pie">${nf(ejec)} campañas marcando · quedan ${nf(Math.max(0, lim - lin))} líneas antes del tope</span></div>`;
+      : `<div class="kpi lineas-kpi" id="kpiCanales"><span class="lbl"><i class="fas fa-tower-cell"></i> Líneas simultáneas en ejecución <span id="canCorte"></span></span>
+        <span class="val num" id="canValor">… <small>/ …</small></span>
+        <div class="medidor" id="canMedidor"><div style="width:0%"></div></div>
+        <span class="pie"><span id="canPie">Leyendo Canales en vivo de EstaQ…</span><br>${nf(ejec)} campañas marcando · líneas configuradas ${nf(lin)} / ${nf(lim)}</span></div>`;
     el('kpis').innerHTML = primera +
       ['Mover ya', 'Revisar', 'Mantener', 'Reforzar'].map(k => `
       <div class="kpi kc ${calSel === k ? 'on' : ''}" data-k="${k}" style="--c:${CAL[k].c}" title="Clic para ver solo estas" role="button" tabindex="0">
         <span class="lbl"><i class="fas ${CAL[k].i}" style="color:${CAL[k].c}"></i> ${k}</span>
         <span class="val num">${nf(conteo[k] || 0)}</span><span class="pie">${diaPasado() ? 'terminaron' : 'en ejecución'}${enFiltro} · ${sub[k]}</span></div>`).join('');
+    pintarCanales();
     el('kpis').querySelectorAll('.kpi.kc').forEach(t => t.addEventListener('click', () => {
       calSel = calSel === t.dataset.k ? '' : t.dataset.k; el('fCal').value = calSel; pintar();
     }));
@@ -905,6 +967,31 @@
     llenarSelects(); pintar();
     if (!R && !diaFuturo()) pintarNegocio(null, periodoDe(filtros, D.dia).split('|')[0]);   // «Calculando…»
   }
+  // Tarjeta «Líneas simultáneas»: canales en uso de EstaQ › Canales Usados (canales_estaq.py, /api/ivr/canales),
+  // con la hora del corte y contra su tope (430). Las líneas configuradas de las campañas van en el pie.
+  var CANALES = null;
+  function pintarCanales() {
+    const v = el('canValor'); if (!v) return;
+    const d = CANALES;
+    if (!d || d.actual === undefined || d.actual === null) {
+      if (d && d.error) el('canPie').textContent = d.error;
+      return;
+    }
+    const tope = d.umbral || 430, f = d.actual / tope, c = f >= 1 ? 'crit' : f >= 0.9 ? 'warn' : '';
+    el('kpiCanales').className = `kpi lineas-kpi ${c}`;
+    el('canMedidor').className = `medidor ${c}`;
+    el('canMedidor').firstElementChild.style.width = `${Math.min(100, f * 100).toFixed(1)}%`;
+    v.innerHTML = `${nf(d.actual)} <small>/ ${nf(tope)}</small>`;
+    el('canCorte').textContent = `· corte ${(d.ultimo_minuto ? d.ultimo_minuto.x : d.leido).slice(11, 16)}`;
+    el('canPie').innerHTML = `<a href="/ivr/canales">Canales en vivo</a> · quedan ${nf(Math.max(0, tope - d.actual))} antes del tope · máximo hoy ${nf(d.maximo)}`;
+  }
+  async function leerCanales() {
+    try { CANALES = await (await fetch('/api/ivr/canales')).json(); } catch (e) { CANALES = {error: 'No se pudo leer Canales en vivo'}; }
+    pintarCanales();
+  }
+  leerCanales();
+  setInterval(leerCanales, 30000);
+
   async function cargar(silencioso) {
     if (ocupado) return;
     const filtros = { desde: el('desde').value, hasta: el('hasta').value, estado: el('estado').value };

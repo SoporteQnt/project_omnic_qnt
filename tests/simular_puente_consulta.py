@@ -259,6 +259,38 @@ with A.app.app_context():
 res["consulta_destino_por_api"] = all(c[0] == DESTINO and c[1] is None
                                       for c in LLAMADAS_API["telefonos"]) and bool(LLAMADAS_API["telefonos"])
 
+# ── Validador de la consulta (jtortiz 16/12/2026): revisar (dry run) y probar con datos, sin enviar ──
+A.get_blacklist_phones = lambda: {"3004444444"}
+
+
+def _revisar(sql):
+    if "MAL" in sql:
+        raise Exception("400 Column name Contacto__c is ambiguous at [1:8]; reason: invalidQuery, location: query")
+    return {"gb": 0.98, "columnas": [("Contacto__c", "STRING"), ("Telefono_1", "STRING"), ("Operado_Por__c", "STRING")]}
+
+
+assert W._revisar_consulta is A._puente_revisar_consulta, "app.py no instaló revisar_consulta"
+W._revisar_consulta = _revisar   # el real hace un dry run en BigQuery
+ENVIADOS_API.clear()
+r = cli.post("/api/ivr/puente/validar-consulta", json={"consulta_sql": "SELECT MAL", "campana_destino": DESTINO})
+d = r.get_json()
+res["val_error"] = {"status": r.status_code, "valida": d.get("valida"), "texto": d["error"]["texto"],
+                    "fragmento": d["error"]["fragmento"]}
+r = cli.post("/api/ivr/puente/validar-consulta", json={"consulta_sql": CONSULTA, "campana_destino": DESTINO,
+                                                       "cada_minutos": 10})
+d = r.get_json()
+res["val_ok"] = {"valida": d["valida"], "niveles": [i["nivel"] for i in d["items"]], "prueba": "prueba" in d}
+# Probar con destino por operación (MANT → la destino) y el id del puente: descuenta lo que ya envió hoy.
+r = cli.post("/api/ivr/puente/validar-consulta", json={
+    "consulta_sql": CONSULTA, "campana_destino": "", "rutas": [{"clave": "MANT", "campana": DESTINO}],
+    "id": pid, "probar": True, "max_por_vuelta": 500})
+pr = r.get_json()["prueba"]
+res["val_probar"] = {k: pr.get(k) for k in ("filas", "marcables", "en_campana", "ya_hoy", "nuevos", "sin_campana",
+                                            "por_destino", "con_enviados_hoy", "leyo_destino")}
+res["val_probar_filtros"] = {k: pr["filtros"][k] for k in ("lista_negra", "invalidos")}
+res["val_probar_muestra"] = [m["contacto"] for m in pr["muestra"]]
+res["val_no_envia"] = ENVIADOS_API == []
+
 # ── Fuente IVR por la API ────────────────────────────────────────────────
 A.get_blacklist_phones = lambda: {"3004444444"}
 r = cli.post("/api/ivr/puente", json={"nombre": "IVR API", "campana_destino": DESTINO_IVR, "origen_ids": ORIGEN_IVR,

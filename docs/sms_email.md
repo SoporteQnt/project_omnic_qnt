@@ -67,3 +67,11 @@ Reemplaza la «Mensajería de hoy» del 12/12. El proceso que hacía Catalina (p
 
 `filtros_intradia.py`: árbol de condiciones Y / O (máx. 3 niveles, 30 condiciones) sobre ~60 columnas curadas del intradía (`CAMPOS`: nombre claro, tipo num/cat/fecha/bool, grupo, ayuda; Banco sin el código de cartera). Nadie escribe SQL: columnas de la lista y valores siempre como parámetros (`FiltroInvalido` si no). Sugerencias por tipo (`/api/sms/apoyos/campo`, 10 min en memoria): número = mínimo, máximo y cuartos con clientes; lista = valores con clientes; fecha = rango y atajos (últimos N días, este mes, mes pasado). Conteo en vivo (`/api/sms/apoyos/contar`, una consulta < 0,1 GB) con cuántos cumple cada condición sola. En el consolidado entra como motivo «Fuera de los filtros» (`sql_apoyo(..., filtro)`); con filtros no se aplican las exclusiones comerciales de «Todos»; la frase en español va a Características. «Quién lo pide» = nombre del usuario de Omnic (no se escribe). Pendiente (etapa 2): guardar el filtro como estrategia propia con aprobación de Admin.
 
+## Envío SMS como Valoro (14/12/2026)
+
+- Constructor en `/config-sms`: momento + etapa (1–4) + plantilla de `Mensajes_` + ID mensaje + ID campaña + link. Plantillas en `/config-mensajes` y `/plantillas` (`/api/sms/mensajes?momento=&etapa=&activos=1`).
+- El link reemplaza la columna `link` / `{{Link}}` en cada fila (`sms_excel.aplicar_link_mensaje`).
+- Infobip `/sms/2/text/advanced`: los IDs van en `callbackData` y el ID de campaña en `campaignReferenceId`. `ProgramacionSms` guarda `id_mensaje`, `id_campana`, `link_mensaje` (envío inmediato, programaciones y cada N minutos).
+- Ley 2300 se revisa justo antes de llamar a Infobip. Mensajes rechazados o lotes fallidos no van a `SmsLog`. Si falla la revisión de duplicados se cancela el envío. El estado se consulta en `/sms/3/logs` paginado (máx. 50 páginas).
+- Pendiente: email como Valoro (lotes de 5.000, créditos, IDs), IDs en la lista de programaciones SMS y en Raptor.
+- Pruebas: `python -m unittest tests.test_sms_variables tests.test_envio_sms_valoro`.

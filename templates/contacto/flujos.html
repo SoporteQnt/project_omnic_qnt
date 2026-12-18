@@ -28,6 +28,14 @@
 .ct .fl-kpi span { display: block; font-size: 11.5px; color: var(--ink-3); }
 .ct .fl-kpi b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .ct .fl-kpi small { color: var(--ink-3); margin-left: 4px; }
+/* Recuperados contra la meta (bcrodriguez 11/12/2026): verde si ya la pasó, rojo si va por debajo. */
+.ct .fl-kpi small.ok, .ct .fl-recup td.ok { color: var(--good); font-weight: 600; }
+.ct .fl-kpi small.bajo, .ct .fl-recup td.bajo { color: var(--critical); font-weight: 600; }
+.ct .fl-recup { margin: 2px 0 8px; }
+.ct .fl-recup summary { font-size: 11.5px; color: var(--ink-2); cursor: pointer; font-weight: 600; }
+.ct .fl-recup .aj-tabla td, .ct .fl-recup .aj-tabla th { font-size: 11.5px; padding: 3px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.ct .fl-recup .aj-tabla td:first-child, .ct .fl-recup .aj-tabla th:first-child { text-align: left; }
+.ct .fl-recup .nota { font-size: 11px; color: var(--ink-3); margin: 4px 0 0; max-width: 900px; }
 /* Diagrama: tarjetas en columnas y flechas en un SVG encima (se dibujan con la posición real). */
 /* Lienzo del orquestador (bcrodriguez 10/12/2026, diseño «Orquestador de flujos»): cuadrícula de puntos,
    tarjetas por tipo de nodo (base, predictivo, IVR, SMS) y flechas punteadas con el embudo. */
@@ -45,6 +53,22 @@
   text-transform: uppercase; color: var(--c, var(--s1)); }
 .ct .fl-tipo i { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
   background: color-mix(in srgb, var(--c, var(--s1)) 14%, transparent); font-size: 10px; }
+/* Mensajes SMS por operación (paso SMS sin mensaje propio y ⚙️ Ajustes) */
+.fl-sms-ops{display:grid;gap:var(--s2);margin-top:var(--s2)}
+.fl-sms-ops-t{font-size:12px;font-weight:600;color:var(--ch-sms)}
+.fl-sms-op b{font-size:12px}
+.fl-sms-op .burbuja{background:var(--surface-2);border:1px solid var(--border);border-radius:12px 12px 12px 3px;padding:6px 9px;font-size:12px;line-height:1.35;word-break:break-word}
+.fl-sms-op small,.fl-sms-ops-pie{color:var(--text-3);font-size:11px}
+.fl-msj{margin:var(--s2) 0;padding:var(--s3);border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:var(--shadow-sm);display:grid;gap:var(--s2);animation:fl-pop .15s ease-out}
+.fl-msj-cab{display:flex;gap:var(--s2);align-items:baseline;flex-wrap:wrap}
+.fl-msj-cab small{color:var(--text-3);flex:1}
+.fl-msj [hidden]{display:none!important}
+.fl-msj .aj-msjs{column-gap:var(--s3)}
+.fl-msj-pie{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
+.aj-msjs{display:grid;gap:var(--s2);grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
+.aj-msjs label{display:grid;gap:4px;margin:0}
+.aj-msjs label>span{display:flex;justify-content:space-between;font-size:12px}
+.aj-cnt{color:var(--text-3)}
 /* SMS: burbuja del celular con el mensaje (las variables resaltadas) */
 .ct .fl-sms { background: color-mix(in srgb, var(--ch-sms) 6%, var(--surface)); border: 1px solid color-mix(in srgb, var(--ch-sms) 25%, transparent);
   border-radius: 12px; padding: 8px; display: grid; gap: 5px; }
@@ -201,14 +225,14 @@
   .ct .rama-f { grid-template-columns: 1fr; }
 }
 
-/* Orquestador (10/12/2026): pestañas, lienzo con módulos circulares e inspector a la derecha. */
+/* Orquestador (10/12/2026): pestañas, lienzo con módulos circulares; ventanita sobre el nodo (11/12). */
 .ct [data-flujo][hidden] { display: none !important; }
 .ct .fl-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
 .ct .fl-tab { border: 0; background: transparent; padding: 8px 14px; border-radius: 8px; font-weight: 600; color: var(--text-3); }
 .ct .fl-tab[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
-.ct .orq { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; margin-top: 10px; }
-@media (max-width: 1100px) { .ct .orq { grid-template-columns: minmax(0, 1fr); } }
-.ct .orq .canvas { overflow: auto; border: 1px solid var(--border); border-radius: 14px; max-height: 720px;
+.ct .orq { margin-top: 12px; }
+.ct .orq-ayuda { margin: 6px 2px 0; font-size: 12px; }
+.ct .orq .canvas { overflow: auto; border: 1px solid var(--border); border-radius: 16px; box-shadow: inset 0 1px 3px color-mix(in srgb, var(--text) 6%, transparent);
   background: var(--surface-2) radial-gradient(color-mix(in srgb, var(--text-3) 40%, transparent) 1.2px, transparent 1.3px) 0 0 / 20px 20px; }
 .ct .orq .stage { position: relative; margin: 8px; }
 .ct .orq .stage > svg { position: absolute; inset: 0; }
@@ -249,13 +273,25 @@
 .ct .orq .lbl.fin { background: var(--success-bg); }
 .ct .orq .lbl .ok { width: 22px; height: 22px; border-radius: 50%; background: var(--t); color: var(--surface); display: grid; place-items: center; flex: none; font-size: 11px; }
 .ct .orq .endm { display: none; }
-.ct .orq .insp { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; position: sticky; top: 12px;
-  display: grid; gap: 10px; max-height: 760px; overflow: auto; }
-.ct .orq .insp .kick { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
-.ct .orq .insp .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary-500); }
-.ct .orq .insp .fl-paso { width: auto; box-shadow: none; }
-@media (max-width: 1100px) { .ct .orq .insp { position: static; max-height: none; } }
-</style>
+.ct .orq .pop { position: absolute; z-index: 5; width: 380px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow-lg); display: grid; animation: fl-pop .14s var(--ease-out, ease-out); text-align: left; }
+@keyframes fl-pop { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+.ct .orq .pop-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 14px;
+  border-bottom: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 14px 14px 0 0; font-size: 13px; }
+.ct .orq .pop-x { border: 0; background: none; font-size: 20px; line-height: 1; color: var(--text-3); cursor: pointer; }
+.ct .orq .pop-cuerpo { padding: 10px 12px; max-height: 440px; overflow: auto; }
+.ct .orq .pop-cuerpo .fl-paso { width: auto; border: 0; box-shadow: none; }
+.ct .orq .pop-cuerpo .fl-paso .band { display: none; }
+.ct .orq .pop-acc { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); align-items: center; }
+.ct .orq .pop-err { color: var(--critical); font-size: 12px; padding: 0 12px 8px; }
+.ct .orq .pop-err:empty { display: none; }
+.ct .orq .pop-form { display: grid; gap: 8px; font-size: 12px; }
+.ct .orq .pop-form label { display: grid; gap: 3px; color: var(--text-2); font-weight: 600; }
+.ct .orq .pop-form .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ct .orq .pop-form .pop-acc { padding: 8px 0 0; }
+.ct .orq .node .nt { background: color-mix(in srgb, var(--surface) 85%, transparent); border-radius: 6px; padding: 0 4px; }
+.ct .orq .dbc:hover { transform: translate(-50%, -50%) translateY(-2px); transition: transform .15s; }
+@media (max-width: 1100px) { </style>
 {% endblock %}
 
 {% block acciones %}
@@ -317,6 +353,68 @@ const COLOR_CANAL = { 'Predictivo': 'var(--ch-voice)', 'IVR audio': 'var(--s3)',
 const ICONO_CANAL = { 'Predictivo': 'fa-headset', 'IVR audio': 'fa-volume-high', 'IVR mudo': 'fa-phone-volume', 'Doble vía': 'fa-arrows-left-right',
                       'Triple vía': 'fa-arrows-left-right', 'SMS': 'fa-comment-sms', 'Email': 'fa-envelope', 'Otro': 'fa-circle-nodes' };
 const PROVEEDORES_SMS = {{ proveedores_sms | list | tojson }};
+// Mensajes de cada flujo por operación (bcrodriguez 11/12/2026): SMS, audio de la doble vía (solo para
+// leerlo: los audios son los de Salomé) y SMS a quien escuchó y no marcó. Vacío = el de por defecto.
+const MENSAJES_DEFECTO = {{ mensajes_defecto | tojson }};
+const TIPOS_MENSAJE = {{ tipos_mensaje | tojson }};          // [[clave, nombre, largo máximo, ¿es SMS?], …]
+const NOMBRE_OP_MSJ = {{ nombres_op | tojson }};
+const ORDEN_OP_MSJ = ['RBK', 'MANTENIMIENTO', 'JURIDICO', 'DIGITAL', 'SATELITES', 'RECAUDO', 'OTROS'];
+const mensajesDe = (f, clave) => ({ ...MENSAJES_DEFECTO[clave], ...Object.fromEntries(Object.entries((f.mensajes || {})[clave] || {}).filter(([, t]) => t)) });
+// ¿A este paso SMS llegan los que escucharon el audio y no marcaron? → su SMS de seguimiento.
+const esSmsEscucho = (f, i) => f.pasos.some(q => (q.ramas || []).some(r => String(r.destino) === String(i + 1) && r.resultados.includes('Efectiva Audio 1')));
+function smsPorOperacionHtml(f, i) {
+  const clave = esSmsEscucho(f, i) ? 'sms_escucho' : 'sms', textos = mensajesDe(f, clave);
+  return `<div class="fl-sms-ops"><div class="fl-sms-ops-t"><i class="fas fa-layer-group"></i> ${clave === 'sms_escucho' ? 'SMS a quien escuchó y no marcó: sale una vez, apenas llega' : 'Cada cliente recibe el de su operación'}</div>
+    ${ORDEN_OP_MSJ.map(op => `<div class="fl-sms-op"><b>${esc(NOMBRE_OP_MSJ[op] || op)}</b>
+      <div class="burbuja">${smsHtml(textos[op])}</div><small>${textos[op].length} caracteres</small></div>`).join('')}
+    <small class="fl-sms-ops-pie">Se cambian en «Mensajes» de este flujo. Escribe un mensaje en el paso solo si todos deben recibir el mismo.</small></div>`;
+}
+
+// Editor de los mensajes del flujo: 3 pestañas (SMS, doble vía, escuchó y no marcó) × operación.
+function mensajesHtml(f) {
+  const tabs = TIPOS_MENSAJE.map(([k, n], x) => `<button type="button" class="fl-tab" data-msj-tab="${k}" aria-selected="${x === 0}">${esc(n)}</button>`).join('');
+  const grupos = TIPOS_MENSAJE.map(([k, n, largo, esSms], x) => { const t = mensajesDe(f, k);
+    return `<div class="aj-msjs" data-msj-grupo="${k}" ${x === 0 ? '' : 'hidden'}>${ORDEN_OP_MSJ.map(op => `<label><span><b>${esc(NOMBRE_OP_MSJ[op] || op)}</b>
+      <small class="aj-cnt">${t[op].length}${esSms ? ' / 160' : ''}</small></span>
+      <textarea class="form-control form-control-sm" rows="${esSms ? 3 : 4}" maxlength="${largo}" data-op="${op}" ${ADMIN ? '' : 'readonly'}>${esc(t[op])}</textarea></label>`).join('')}</div>`; }).join('');
+  return `<div class="fl-msj"><div class="fl-msj-cab"><b><i class="fas fa-comment-dots"></i> Mensajes de este flujo</b>
+      <small>Uno por operación. El de la doble vía es lo que dice el audio (voz de Salomé), solo para leerlo.</small>
+      <button type="button" class="pop-x" data-msj="cerrar" aria-label="Cerrar">×</button></div>
+    <div class="fl-tabs">${tabs}</div>${grupos}
+    ${ADMIN ? `<div class="fl-msj-pie"><button type="button" class="btn btn-primary btn-sm" data-msj="guardar"><i class="fas fa-check"></i> Guardar mensajes</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-msj="defecto" title="Vuelve a los textos con la línea y el link de QNT">Por defecto</button>
+      <span class="pop-err" data-msj-err></span></div>` : ''}</div>`;
+}
+function abrirMensajes(f, caja) {
+  const zona = caja.querySelector('[data-mensajes-caja]');
+  if (zona.innerHTML) { zona.innerHTML = ''; return; }
+  zona.innerHTML = mensajesHtml(f);
+  zona.querySelectorAll('[data-msj-tab]').forEach(b => b.onclick = () => {
+    zona.querySelectorAll('[data-msj-tab]').forEach(o => o.setAttribute('aria-selected', String(o === b)));
+    zona.querySelectorAll('[data-msj-grupo]').forEach(g => { g.hidden = g.dataset.msjGrupo !== b.dataset.msjTab; });
+  });
+  zona.querySelectorAll('textarea').forEach(t => t.oninput = () => {
+    const c = t.closest('label').querySelector('.aj-cnt'); c.textContent = t.value.length + (c.textContent.includes('/') ? ' / 160' : ''); });
+  zona.onclick = async e => {
+    const b = e.target.closest('[data-msj]'); if (!b) return;
+    if (b.dataset.msj === 'cerrar') { zona.innerHTML = ''; return; }
+    if (b.dataset.msj === 'defecto') {
+      zona.querySelectorAll('[data-msj-grupo]').forEach(g => g.querySelectorAll('textarea').forEach(t => { t.value = MENSAJES_DEFECTO[g.dataset.msjGrupo][t.dataset.op]; t.oninput(); }));
+      return;
+    }
+    const datos = Object.fromEntries([...zona.querySelectorAll('[data-msj-grupo]')].map(g => [g.dataset.msjGrupo,
+      Object.fromEntries([...g.querySelectorAll('textarea')].map(t => [t.dataset.op, t.value.trim()]))]));
+    const err = zona.querySelector('[data-msj-err]'); err.textContent = ''; b.disabled = true;
+    try {
+      const r = await fetch(`/api/flujos/${f.id}/mensajes`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+      f.mensajes = j.flujo.mensajes;
+      err.style.color = 'var(--good)'; err.innerHTML = '<i class="fas fa-check"></i> Guardado.';
+    } catch (x) { err.style.color = 'var(--critical)'; err.textContent = x.message || x; }
+    b.disabled = false;
+  };
+}
 // Mensaje del SMS con las variables (llaves dobles) resaltadas (se escapa antes de resaltar).
 const smsHtml = t => esc(t || '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, '<span class="var">&#123;&#123;$1&#125;&#125;</span>');
 const colorPaso = p => COLOR_CANAL[p?.canal] || 'var(--s1)';
@@ -411,12 +509,54 @@ async function medir(f) {
     if (medidas[f.id]?.ronda !== ronda) return;
     const total = { cifras: vacio(CIFRAS), negocio: vacio(NEGOCIO) };
     pasos.forEach(x => { sumar(total.cifras, x.cifras, CIFRAS); sumar(total.negocio, x.negocio, NEGOCIO); });
-    medidas[f.id] = { pasos, total, ronda, segundos: Math.round((Date.now() - t0) / 1000) };
+    medidas[f.id] = { pasos, total, ronda, segundos: Math.round((Date.now() - t0) / 1000), recup: { cargando: true } };
+    medirRecuperados(f, ronda, pasos);   // llega después y repinta la tarjeta «Recuperados»
   } catch (e) {
     console.error('Flujos: error midiendo', f.nombre, e);
     if (medidas[f.id]?.ronda === ronda) medidas[f.id] = { error: 'No se pudo medir: ' + (e.message || e), ronda };
   }
   pintarFlujo(f);
+}
+
+// Recuperados: perdidos al inicio del mes que el flujo marcó y volvieron a tener contacto efectivo,
+// por operación contra la meta (línea base de las tareas de perdidos). Ver flujos_recuperados.py.
+const recupAbiertos = new Set();   // «Recuperados por operación» abierto, para que no se cierre al repintar
+async function medirRecuperados(f, ronda, pasos) {
+  const ids = [...new Set(pasos.flatMap(x => x.campanas_vistas || []))];
+  let r;
+  try { r = await api(`/api/flujos/${f.id}/recuperados`, { campanas: ids.join(',') }); }
+  catch (e) { r = { error: e.message || String(e) }; }
+  if (medidas[f.id]?.ronda !== ronda) return;
+  medidas[f.id].recup = r;
+  pintarFlujo(f);
+}
+const claseAvance = a => a == null ? '' : a >= 100 ? 'ok' : 'bajo';
+const pctRecup = x => x == null ? '–' : nf(x, 2) + '%';
+function recupKpi(m) {
+  const r = m?.recup;
+  if (!r) return '';
+  if (r.cargando) return '<div class="fl-kpi"><span>Recuperados</span><b>…</b><small>midiendo</small></div>';
+  if (r.error) return `<div class="fl-kpi" title="${esc(r.error)}"><span>Recuperados</span><b>–</b><small>sin medir</small></div>`;
+  const t = r.total;
+  return `<div class="fl-kpi" title="Perdidos al inicio del mes que el flujo marcó y volvieron a tener contacto efectivo">
+    <span>Recuperados</span><b>${nf(t.recuperados)}</b><small class="${claseAvance(t.avance)}">meta ${nf(t.meta, 0)}${t.avance != null ? ' · ' + nf(t.avance) + '%' : ''}</small></div>`;
+}
+function recupDetalle(f, m) {
+  const r = m?.recup;
+  if (!r || r.cargando || r.error || !r.por_operacion) return '';
+  const fila = (nombre, x, md) => `<td>${nombre}</td><td>${nf(x.marcados)}</td><td>${nf(x.recuperados)}</td><td>${pctRecup(x.pct)}</td>
+    <td>${md == null ? '' : nf(md, 1)}</td><td>${nf(x.meta, 1)}</td><td class="${claseAvance(x.avance)}">${x.avance == null ? '–' : nf(x.avance) + '%'}</td>`;
+  const filas = r.por_operacion.map(x => `<tr>${fila(`<b>${esc(x.operacion)}</b>`, x, r.meta_dia?.[x.operacion])}</tr>`).join('');
+  const sumaDia = Object.values(r.meta_dia || {}).reduce((a, b) => a + Number(b || 0), 0);
+  return `<details class="fl-recup" data-recup="${f.id}" ${recupAbiertos.has(f.id) ? 'open' : ''}>
+    <summary>Recuperados por operación</summary>
+    <div class="tbl-wrap"><table class="aj-tabla"><thead><tr><th>Operación</th><th>Perdidos marcados</th><th>Recuperados</th><th>%</th>
+      <th>Meta por día hábil</th><th>Meta a hoy</th><th>Avance</th></tr></thead>
+    <tbody>${filas || '<tr><td colspan="7">El flujo todavía no ha marcado perdidos.</td></tr>'}</tbody>
+    <tfoot><tr>${fila('Total', r.total, sumaDia)}</tr></tfoot></table></div>
+    <p class="nota">Recuperado: empezó el mes perdido y tuvo contacto efectivo el día que el flujo lo marcó o después.
+      Meta: ${esc(r.linea_base)} Por los ${nf(r.dias_habiles)} días hábiles medidos.${(r.avisos || []).map(a => ' ' + esc(a)).join('')}</p>
+  </details>`;
 }
 
 const pctTxt = (a, b) => b ? nf(100 * a / b, 0) + '%' : '';
@@ -573,8 +713,9 @@ function pasoHtml(f, p, i, m) {
   const sin = x?.sin_atribuir;
   const avisoSin = x?.mostrar_sin_atribuir && sin && (sin.contactos || sin.acuerdos || sin.valor_acuerdos || sin.recaudo)
     ? `<div class="fl-aviso">En las campañas compartidas quedan sin atribuir ${nf(sin.contactos)} contactos, ${nf(sin.acuerdos)} acuerdos (${moneyM(sin.valor_acuerdos)}) y ${moneyM(sin.recaudo)} de recaudo. No se suman a ningún flujo.</div>` : '';
-  const sms = esSms ? `<div class="fl-sms ${p.mensaje ? '' : 'vacio'}"><div class="burbuja">${p.mensaje ? smsHtml(p.mensaje) : 'Sin mensaje: al activar no se envía.'}</div>
-      <div class="pie"><span><i class="fas fa-mobile-screen"></i> ${p.mensaje ? p.mensaje.length + ' caracteres' : ''}</span><span>${esc(p.hora || '')}</span></div></div>` : '';
+  const sms = !esSms ? '' : p.mensaje ? `<div class="fl-sms"><div class="burbuja">${smsHtml(p.mensaje)}</div>
+      <div class="pie"><span><i class="fas fa-mobile-screen"></i> ${p.mensaje.length} caracteres</span><span>${esc(p.hora || '')}</span></div></div>`
+    : smsPorOperacionHtml(f, i);
   return `<div class="fl-paso" data-paso="${i}" style="--c:${colorPaso(p)}"><div class="band"></div>
     <div class="cab"><span class="num">${i + 1}</span><div><span class="fl-tipo"><i class="fas ${ICONO_CANAL[p.canal] || 'fa-circle-nodes'}"></i>${esc(p.canal)}</span><div class="nom">${esc(p.nombre)}</div>
       <div class="sub"><b>${esc(p.canal)}</b> · ${camp}</div>
@@ -666,7 +807,7 @@ function flechas(caja) {
 const seleccion = {};   // id del flujo → 'f0' | índice del paso
 const GLIFO = { 'Predictivo': 'fa-headset', 'IVR audio': 'fa-volume-high', 'IVR mudo': 'fa-phone-volume', 'Doble vía': 'fa-arrows-left-right',
                 'Triple vía': 'fa-arrows-left-right', 'SMS': 'fa-comment-sms', 'Email': 'fa-envelope', 'Otro': 'fa-circle-nodes' };
-const TONO_CAJA = { contesto: 'var(--good)', no_contesto: 'var(--warning)', maquina: 'var(--ch-voice)', malo: 'var(--critical)', sigue: 'var(--ink-3)' };
+const TONO_CAJA = { contesto: 'var(--good)', no_contesto: 'var(--warning)', maquina: 'var(--ch-voice)', numero_malo: 'var(--critical)', sigue: 'var(--ink-3)' };
 const tonoRama = r => { const k = r.resultados.map(z => CAJA_DE[z]).find(Boolean); return TONO_CAJA[k] || 'var(--primary-500)'; };
 const modulo = (canal, tam) => `<div class="mod" style="width:${tam}px;height:${tam}px;--c:${COLOR_CANAL[canal] || 'var(--s1)'}"><i class="fas ${GLIFO[canal] || 'fa-circle-nodes'}" style="font-size:${Math.round(tam * .42)}px"></i></div>`;
 
@@ -703,14 +844,42 @@ function disenoFlujo(f) {
     n.x = 150 + (n.nivel - primero) * PASO_X;
     n.y = Math.round(alto * (k + 1) / (l.length + 1));
   });
-  return { nodos, aristas, ancho: 150 + (niveles - primero) * PASO_X + 240, alto };
+  // Carril de la tarde: los pasos de las 12:00 en adelante van más abajo (se lee la hora del día).
+  const tarde = n => n.p && Number(((n.p.hora || '').match(/(\d{1,2}):\d{2}/) || [])[1]) >= 12;
+  const bajar = nodos.some(tarde) ? 170 : 0;
+  nodos.forEach(n => { if (tarde(n)) n.y += bajar; });
+  // Un «Listo» sigue a su paso.
+  nodos.filter(n => n.tipo === 'fin').forEach(n => { const o = nodos.find(x => x.id === Number(n.id.split('-')[1])); if (o && tarde(o)) n.y += bajar; });
+  // Dos pasos de la misma columna que se tocan (p. ej. un predictivo sin hora junto a un SMS de la tarde):
+  // el de abajo baja lo justo. Si no se tocan, nada se mueve.
+  const arriba = n => n.tipo === 'pred' ? 95 : n.tipo === 'fin' ? 35 : 60, abajo = n => n.tipo === 'pred' ? 95 : n.tipo === 'fin' ? 35 : 105;
+  Object.values(porNivel).forEach(l => {
+    const col = l.filter(n => n.tipo !== 'fin').sort((p, q) => p.y - q.y);   // los resultados no se mueven
+    for (let k = 1; k < col.length; k++) {
+      const min = col[k - 1].y + abajo(col[k - 1]) + arriba(col[k]) + (col[k].tipo === 'pred' || col[k - 1].tipo === 'pred' ? 70 : 20);
+      if (col[k].y < min) col[k].y = min;
+    }
+  });
+  // Un resultado de un predictivo que quedó encima de un paso sube arriba de la columna (cerca de su predictivo).
+  Object.values(porNivel).forEach(l => {
+    const pasos = l.filter(n => n.tipo !== 'fin');
+    if (!pasos.length) return;
+    let techo = Math.min(...pasos.map(n => n.y - arriba(n))) - 20;
+    l.filter(n => n.tipo === 'fin' && f.pasos[Number(n.id.split('-')[1])]?.canal === 'Predictivo' && pasos.some(p => n.y + 35 > p.y - arriba(p) && n.y - 35 < p.y + abajo(p)))
+      .forEach(n => { n.y = techo - 35; techo -= 80; n.subido = true; });
+    // Los demás resultados de ese mismo predictivo suben con él, encima (así no tapan el paso de abajo).
+    l.filter(n => n.tipo === 'fin' && !n.subido && l.some(m => m.subido && m.id.split('-')[1] === n.id.split('-')[1]))
+      .forEach(n => { const h = l.filter(m => m.subido && m.id.split('-')[1] === n.id.split('-')[1]); n.y = Math.min(...h.map(m => m.y)) - 80; n.subido = true; });
+  });
+  const fondo = Math.max(...nodos.map(n => n.y + abajo(n))) + 20;
+  return { nodos, aristas, ancho: 150 + (niveles - primero) * PASO_X + 240, alto: Math.max(alto + bajar, fondo) };
 }
 const radio = n => n.tipo === 'db' ? 132 : n.tipo === 'pred' ? 127 : n.tipo === 'fin' ? 26 : 50;
 
 function lienzoHtml(f, m) {
   const { nodos, aristas, ancho, alto } = disenoFlujo(f);
   const por = Object.fromEntries(nodos.map(n => [n.id, n]));
-  const sel = seleccion[f.id] ?? (por.f0 ? 'f0' : 0);
+  const sel = seleccion[f.id] ?? null;
   const medido = m && m.pasos;
   let svg = '', etiquetas = '';
   const puestas = [];   // etiquetas ya ubicadas: una nueva que choque baja 42 px
@@ -733,7 +902,7 @@ function lienzoHtml(f, m) {
     const dx = Math.max(50, (x2 - x1) / 2);
     const lx = b.tipo === 'fin' ? b.x : atras ? (x1 + x2) / 2 : bez(x1, x1 + dx, x2 - dx, x2);
     let ly = b.tipo === 'fin' ? b.y : atras ? alto - 14 : bez(a.y, a.y, b.y, b.y);
-    while (puestas.some(([px, py]) => Math.abs(px - lx) < 210 && Math.abs(py - ly) < 40)) ly += 42;
+    while (puestas.some(([px, py]) => Math.abs(px - lx) < 210 && Math.abs(py - ly) < 40)) ly += 62;
     puestas.push([lx, ly]);
     etiquetas += `<div class="lbl ${b.tipo === 'fin' ? 'fin' : ''}" style="left:${lx}px;top:${ly}px;--t:${e.tono}">
       ${b.tipo === 'fin' ? `<span class="ok"><i class="fas ${b.listo ? 'fa-check' : 'fa-xmark'}"></i></span>` : '<i class="fas fa-filter"></i>'}
@@ -765,20 +934,136 @@ function lienzoHtml(f, m) {
       ${modulo(p.canal, 100)}${x ? `<span class="bub">${nf(x.cifras.marcados)}</span>` : ''}
       <span><span class="nt">${esc(p.nombre)}</span><br><span class="ns">Paso ${i + 1} · ${esc(p.canal)} · ${sub}</span>${extra ? `<br><span class="ns">${extra}</span>` : ''}</span></button>`;
   }).join('') + nodos.filter(n => n.tipo === 'fin').map(n => `<div class="endm" style="left:${n.x}px;top:${n.y}px"></div>`).join('');
-  const insp = sel === 'f0' ? fuente0Html(f) : f.pasos[sel] ? pasoHtml(f, f.pasos[sel], sel, m) : '';
   return `<div class="orq"><div class="canvas"><div class="stage" style="width:${ancho}px;height:${alto + 30}px">
-      <svg width="${ancho}" height="${alto + 30}" aria-hidden="true">${svg}</svg>${html}${etiquetas}</div></div>
-    <aside class="insp"><div class="kick"><span class="dot"></span> ELEMENTO SELECCIONADO</div>${insp}</aside></div>`;
+      <svg width="${ancho}" height="${alto + 30}" aria-hidden="true">${svg}</svg>${html}${etiquetas}<div class="pop" hidden></div></div></div>
+    <p class="fl-aviso orq-ayuda"><i class="far fa-hand-pointer"></i> Haz clic en un paso para ver su detalle${ADMIN ? ', editarlo o agregar otro después' : ''}.</p></div>`;
 }
 
 function pintarFlujo(f) {
+  const viejo = document.querySelector(`[data-flujo="${f.id}"] .canvas`);
+  const sx = viejo ? viejo.scrollLeft : 0, sy = viejo ? viejo.scrollTop : 0, wy = window.scrollY;
   try { pintarFlujoSinCuidar(f); }
   catch (e) {   // un dato raro no puede dejar la tarjeta en «Midiendo…»
     console.error('Flujos: error pintando', f.nombre, e);
     const caja = document.querySelector(`[data-flujo="${f.id}"]`);
     if (caja) caja.insertAdjacentHTML('beforeend', `<p class="fl-aviso"><i class="fas fa-triangle-exclamation"></i> No se pudo dibujar: ${esc(e.message || e)}</p>`);
   }
+  const nuevo = document.querySelector(`[data-flujo="${f.id}"] .canvas`);
+  if (nuevo) { nuevo.scrollLeft = sx; nuevo.scrollTop = sy; }   // al medir se repinta varias veces: no saltar
+  window.scrollTo(0, wy);
 }
+
+// ---------- Ventanita sobre el nodo: detalle y edición rápida (bcrodriguez 11/12/2026) ----------
+// Se abre junto al ícono sin repintar la página (no salta arriba). Editar guarda el flujo entero con
+// el mismo POST del formulario; las ramas y la consulta se cambian en «Editor completo».
+function cerrarPop(caja) { const pop = caja.querySelector('.pop'); if (pop) { pop.hidden = true; pop.innerHTML = ''; }
+  caja.querySelectorAll('[data-nodo][aria-pressed="true"]').forEach(x => x.setAttribute('aria-pressed', 'false')); }
+function ubicarPop(caja, nodo) {
+  const pop = caja.querySelector('.pop'), stage = caja.querySelector('.stage');
+  const sr = stage.getBoundingClientRect(), nr = nodo.getBoundingClientRect();
+  const w = 380;
+  let x = nr.right - sr.left + 14;
+  if (x + w > stage.scrollWidth - 4) x = Math.max(4, nr.left - sr.left - w - 14);
+  pop.style.left = x + 'px';
+  pop.style.top = Math.max(4, nr.top - sr.top - 10) + 'px';
+}
+function abrirPop(f, caja, nodo, i) {
+  const pop = caja.querySelector('.pop');
+  if (!pop) return;
+  const ya = !pop.hidden && pop.dataset.i === String(i);
+  cerrarPop(caja);
+  if (ya) return;   // segundo clic cierra
+  nodo.setAttribute('aria-pressed', 'true');
+  pop.dataset.i = String(i);
+  const m = medidas[f.id];
+  const p = i === 'f0' ? f.pasos[0] : f.pasos[i];
+  const titulo = i === 'f0' ? 'De dónde salen los datos' : `Paso ${i + 1} · ${p.nombre}`;
+  const cuerpo = i === 'f0' ? fuente0Html(f) : pasoHtml(f, p, i, m);
+  const botones = ADMIN ? `<div class="pop-acc">
+      ${i === 'f0' ? '' : '<button type="button" class="btn btn-primary btn-sm" data-pop="editar"><i class="fas fa-pen"></i> Editar paso</button>'}
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-pop="agregar"><i class="fas fa-plus"></i> Paso después</button>
+      ${i === 'f0' || f.pasos.length < 2 ? '' : '<button type="button" class="btn btn-outline-danger btn-sm" data-pop="quitar" title="Quitar este paso"><i class="fas fa-trash"></i></button>'}
+      <button type="button" class="btn btn-link btn-sm" data-pop="completo">Editor completo</button></div>` : '';
+  pop.innerHTML = `<div class="pop-cab" style="--c:${i === 'f0' ? 'var(--primary-500)' : colorPaso(p)}"><b>${esc(titulo)}</b>
+      <button type="button" class="pop-x" data-pop="cerrar" aria-label="Cerrar">×</button></div>
+    <div class="pop-cuerpo">${cuerpo}</div>${botones}<div class="pop-err"></div>`;
+  pop.hidden = false;
+  ubicarPop(caja, nodo);
+  pop.onclick = e => {
+    const b = e.target.closest('[data-pop]');
+    if (!b) return;
+    const acc = b.dataset.pop;
+    if (acc === 'cerrar') cerrarPop(caja);
+    else if (acc === 'completo') { cerrarPop(caja); formulario(f); }
+    else if (acc === 'editar') editarPop(f, caja, i);
+    else if (acc === 'agregar') agregarPaso(f, caja, i === 'f0' ? -1 : i);
+    else if (acc === 'quitar') quitarPaso(f, caja, i);
+  };
+}
+async function guardarPasos(f, caja, pasos) {
+  const err = caja.querySelector('.pop-err');
+  const cuerpo = { nombre: f.nombre, operacion: f.operacion, objetivo: f.objetivo, desde: f.desde, hasta: f.hasta, notas: f.notas, pasos };
+  const r = await fetch('/api/flujos/' + f.id, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) { if (err) err.textContent = j.error || ('HTTP ' + r.status); return false; }
+  const l = await api('/api/flujos');
+  Object.assign(f, l.flujos.find(z => z.id === f.id) || {});
+  pintarFlujo(f);
+  return true;
+}
+const copiaPasos = f => JSON.parse(JSON.stringify(f.pasos));
+// Destinos de las ramas al insertar (+1) o quitar (−1) un paso; las ramas al paso quitado se quitan.
+function renumerar(pasos, desde, delta, quitado = null) {
+  pasos.forEach(p => {
+    p.ramas = (p.ramas || []).filter(r => quitado == null || String(r.destino) !== String(quitado))
+      .map(r => r.destino === 'parar' || Number(r.destino) < desde ? r : { ...r, destino: Number(r.destino) + delta });
+  });
+}
+function agregarPaso(f, caja, i) {
+  const pasos = copiaPasos(f);
+  renumerar(pasos, i + 2, 1);
+  pasos.splice(i + 1, 0, { nombre: 'Paso nuevo', canal: 'Predictivo', crear: true, ramas: [] });
+  guardarPasos(f, caja, pasos).then(ok => { if (ok) { const n = document.querySelector(`[data-flujo="${f.id}"] [data-nodo="${i + 1}"]`); if (n) abrirPop(f, n.closest('[data-flujo]'), n, i + 1); } });
+}
+function quitarPaso(f, caja, i) {
+  if (!window.confirm(`¿Quitar el paso ${i + 1} «${f.pasos[i].nombre}»? Las ramas que iban a él se quitan.`)) return;
+  const pasos = copiaPasos(f);
+  pasos.splice(i, 1);
+  renumerar(pasos, i + 2, -1, i + 1);
+  guardarPasos(f, caja, pasos);
+}
+function editarPop(f, caja, i) {
+  const p = f.pasos[i], pop = caja.querySelector('.pop');
+  const esSms = p.canal === 'SMS';
+  pop.querySelector('.pop-cuerpo').innerHTML = `<form class="pop-form">
+    <label>Nombre<input class="form-control form-control-sm" name="nombre" value="${esc(p.nombre || '')}" maxlength="80"></label>
+    <div class="dos"><label>Canal<select class="form-control form-control-sm" name="canal">${opcionesHtml(CANALES, p.canal)}</select></label>
+      <label>Hora<input class="form-control form-control-sm" name="hora" value="${esc(p.hora || '')}" placeholder="08:00"></label></div>
+    <label>IDs de campaña (vacío = Omnic la crea)<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}"></label>
+    <div class="dos"><label>Líneas<input type="number" min="1" max="${MAX_LINEAS}" class="form-control form-control-sm" name="lineas" value="${esc(p.lineas ?? '')}"></label>
+      <label>Teléfono<select class="form-control form-control-sm" name="telefono">${[1, 2, 3].map(t => `<option value="${t}" ${Number(p.telefono || 1) === t ? 'selected' : ''}>Teléfono ${t}</option>`).join('')}</select></label></div>
+    <div class="sms-p" ${esSms ? '' : 'hidden'}><label>Mensaje SMS <small>(vacío = el de cada operación, «Mensajes» del flujo)</small><textarea class="form-control form-control-sm" name="mensaje" rows="3" maxlength="480">${esc(p.mensaje || '')}</textarea></label>
+      <label>Proveedor<select class="form-control form-control-sm" name="proveedor">${opcionesHtml(PROVEEDORES_SMS, p.proveedor || PROVEEDORES_SMS[0])}</select></label></div>
+    <label>Qué hacer (nota)<input class="form-control form-control-sm" name="que_hacer" value="${esc(p.que_hacer || '')}"></label>
+    <div class="pop-acc"><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-check"></i> Guardar</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-pop="cerrar">Cancelar</button></div></form>`;
+  pop.querySelector('.pop-acc:not(form .pop-acc)')?.remove();
+  const form = pop.querySelector('form');
+  form.canal.onchange = () => { form.querySelector('.sms-p').hidden = form.canal.value !== 'SMS'; };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const v = k => form[k].value.trim();
+    const pasos = copiaPasos(f), q = pasos[i];
+    const ids = v('campanas').split(/[\s,;]+/).filter(Boolean);
+    Object.assign(q, { nombre: v('nombre'), canal: v('canal'), hora: v('hora'), campanas: ids, crear: !ids.length && !q.buscar,
+      lineas: v('lineas') ? Number(v('lineas')) : null, telefono: Number(v('telefono')), que_hacer: v('que_hacer'),
+      mensaje: v('canal') === 'SMS' ? v('mensaje') : '', proveedor: v('canal') === 'SMS' ? v('proveedor') : '' });
+    if (ids.length) q.destino_operacion = false;
+    form.querySelector('[type=submit]').disabled = true;
+    if (!await guardarPasos(f, caja, pasos)) form.querySelector('[type=submit]').disabled = false;
+  };
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('[data-flujo]').forEach(cerrarPop); });
 
 function pintarFlujoSinCuidar(f) {
   const caja = document.querySelector(`[data-flujo="${f.id}"]`);
@@ -790,7 +1075,7 @@ function pintarFlujoSinCuidar(f) {
       <div class="fl-kpi"><span>Contestaron</span><b>${nf(t.cifras.contestados)}</b><small>${pctTxt(t.cifras.contestados, t.cifras.marcados)}</small></div>
       <div class="fl-kpi"><span>Contactos</span><b>${nf(t.negocio.contactos)}</b></div>
       <div class="fl-kpi"><span>Acuerdos</span><b>${nf(t.negocio.acuerdos)}</b><small>${moneyM(t.negocio.valor_acuerdos)}</small></div>
-      <div class="fl-kpi"><span>Recaudo</span><b>${moneyM(t.negocio.recaudo)}</b></div></div>` : '';
+      <div class="fl-kpi"><span>Recaudo</span><b>${moneyM(t.negocio.recaudo)}</b></div>${recupKpi(m)}</div>${recupDetalle(f, m)}` : '';
   const rango = f.medir_desde ? `${fecha(f.medir_desde)} al ${fecha(f.medir_hasta)}${f.hasta ? '' : ' · sigue corriendo'}` : '';
   caja.innerHTML = `<div class="panel-head fl-cab"><div>
       <h3><i class="fas fa-diagram-project"></i> ${esc(f.nombre)}</h3>
@@ -799,15 +1084,18 @@ function pintarFlujoSinCuidar(f) {
         ${f.activado && f.activado.fecha === hoy ? `<span class="fl-chip" style="background:${f.activado.error ? 'var(--critical)' : 'var(--good)'};color:#fff">${f.activado.error ? 'Activación con error' : 'Activado hoy ' + esc(f.activado.hora || '')}</span>` : ''}</div></div>
       <div class="fl-acc">${ADMIN ? `<button type="button" class="btn btn-primary btn-sm" data-acc="activar" title="Crea hoy en EstaQ las campañas, programa la carga del paso 1 y arma los puentes"><i class="fas fa-rocket"></i> Activar</button>` : ''}
       <button type="button" class="btn btn-outline-secondary btn-sm" data-acc="medir"><i class="fas fa-sync-alt"></i> Medir</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-acc="mensajes" title="SMS, doble vía y SMS a quien escuchó, por operación"><i class="fas fa-comment-dots"></i> Mensajes</button>
       ${ADMIN ? `<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="editar" title="Editar"><i class="fas fa-pen"></i> Editar</button>
         ${f.operacion !== 'TODAS' ? '<button type="button" class="btn btn-outline-secondary btn-sm" data-acc="copiar" title="Copiar a otra operación"><i class="fas fa-copy"></i> Copiar a…</button>' : ''}
         <button type="button" class="btn btn-outline-danger btn-sm" data-acc="borrar" title="Borrar"><i class="fas fa-trash"></i></button>` : ''}</div></div>
     <div data-activar-caja></div>
+    <div data-mensajes-caja></div>
     ${kpis}
     ${m && m.error ? `<p class="fl-aviso"><i class="fas fa-circle-info"></i> ${esc(m.error)}</p>` : ''}
     ${lienzoHtml(f, m)}
     ${f.notas ? `<p class="fl-aviso">${esc(f.notas)}</p>` : ''}`;
   caja.querySelector('[data-acc="medir"]').onclick = () => medir(f);
+  caja.querySelector('[data-acc="mensajes"]').onclick = () => abrirMensajes(f, caja);
   if (ADMIN) {
     caja.querySelector('[data-acc="activar"]').onclick = () => activar(f, caja);
     caja.querySelector('[data-acc="editar"]').onclick = () => formulario(f);
@@ -815,6 +1103,10 @@ function pintarFlujoSinCuidar(f) {
     if (bCopiar) bCopiar.onclick = () => copiar(f);
     caja.querySelector('[data-acc="borrar"]').onclick = () => borrar(f);
   }
+  caja.querySelectorAll('details.fl-recup').forEach(d => d.addEventListener('toggle', () => {
+    if (d.open) recupAbiertos.add(f.id); else recupAbiertos.delete(f.id);
+    requestAnimationFrame(() => flechas(caja));
+  }));
   caja.querySelectorAll('details.fl-porop').forEach(d => {
     d.addEventListener('toggle', () => {
       const i = Number(d.dataset.porop.split('-').pop());
@@ -823,7 +1115,7 @@ function pintarFlujoSinCuidar(f) {
     });
   });
   caja.querySelectorAll('[data-nodo]').forEach(b => {
-    const ir = () => { const v = b.dataset.nodo; seleccion[f.id] = v === 'f0' ? 'f0' : Number(v); pintarFlujo(f); };
+    const ir = () => { const v = b.dataset.nodo; abrirPop(f, caja, b, v === 'f0' ? 'f0' : Number(v)); };
     b.addEventListener('click', e => { if (!e.target.closest('a,button:not(.node),summary')) ir(); });
     b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ir(); } });
   });
@@ -899,7 +1191,7 @@ function pasoForm(p = {}) {
     </div>
     <div class="sms-f"><div class="t"><i class="fas fa-comment-sms"></i> Mensaje del SMS</div>
       <div class="fila"><label>Proveedor<select class="form-control form-control-sm" name="proveedor">${opcionesHtml(PROVEEDORES_SMS, p.proveedor || PROVEEDORES_SMS[0])}</select></label></div>
-      <label>Texto (variables con &#123;&#123;nombre&#125;&#125;; se envía una vez a la hora del paso, a los clientes de la rama o de la consulta)<textarea class="form-control form-control-sm" name="mensaje" rows="3" maxlength="480" placeholder="Hola &#123;&#123;nombre&#125;&#125;, tienes una oferta para ponerte al día…">${esc(p.mensaje || '')}</textarea></label>
+      <label>Texto (variables con &#123;&#123;nombre&#125;&#125;; se envía una vez a la hora del paso, a los clientes de la rama o de la consulta)<textarea class="form-control form-control-sm" name="mensaje" rows="3" maxlength="480" placeholder="Vacío = cada cliente recibe el mensaje de su operación («Mensajes» del flujo)">${esc(p.mensaje || '')}</textarea></label>
       <div class="fl-sms"><div class="burbuja"></div><div class="pie"><span><i class="fas fa-mobile-screen"></i> <span class="cnt">0</span> caracteres</span><span>Vista previa</span></div></div></div>
     <div class="fila modo-id">
       <label>IDs de campaña en EstaQ<input class="form-control form-control-sm" name="campanas" value="${esc((p.campanas || []).join(', '))}" placeholder="181127"></label>
@@ -949,6 +1241,7 @@ function formulario(f = null, titulo = '') {
   function refrescar() {
     const tarjetas = [...pasosF.querySelectorAll('.paso-f')];
     const nombres = tarjetas.map((t, i) => t.querySelector('[name="nombre"]').value || `Paso ${i + 1}`);
+    const canales = tarjetas.map(t => t.querySelector('[name="canal"]').value);
     tarjetas.forEach((t, i) => {
       const canal = t.querySelector('[name="canal"]').value;
       t.style.setProperty('--c', COLOR_CANAL[canal] || 'var(--s1)');
@@ -970,9 +1263,12 @@ function formulario(f = null, titulo = '') {
       t.querySelector('[name="lineas"]').closest('label').hidden = esSms;
       t.querySelector('[name="telefono"]').closest('label').hidden = esSms;
       previaSms(t);
-      const usados = new Map();
-      t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => usados.set(b.dataset.res, k)));
+      // Un resultado va a una sola rama, salvo hacia un SMS: el SMS sale a la vez que la otra rama.
+      const ramaSms = rf => canales[Number(rf.querySelector('[name="destino"]').value) - 1] === 'SMS';
+      const usadosNo = new Map(), usadosSms = new Map();
+      t.querySelectorAll('.rama-f').forEach((rf, k) => rf.querySelectorAll('.chips .on').forEach(b => (ramaSms(rf) ? usadosSms : usadosNo).set(b.dataset.res, k)));
       t.querySelectorAll('.rama-f').forEach((rf, k) => {
+        const usados = ramaSms(rf) ? usadosSms : usadosNo;
         rf.querySelectorAll('.chips button').forEach(b => { b.disabled = usados.has(b.dataset.res) && usados.get(b.dataset.res) !== k; });
         rf.querySelectorAll('.cajas button').forEach(b => {
           const res = CAJAS.find(c => c[0] === b.dataset.caja)[2];
@@ -1009,7 +1305,7 @@ function formulario(f = null, titulo = '') {
   pasosF.addEventListener('change', refrescar);
   pasosF.addEventListener('input', e => { if (e.target.name === 'nombre') refrescar();
     if (e.target.name === 'mensaje') previaSms(e.target.closest('.paso-f')); });
-  $('fl-mas').onclick = () => { if (pasosF.children.length < 8) { pasosF.insertAdjacentHTML('beforeend', pasoForm()); refrescar(); } };
+  $('fl-mas').onclick = () => { if (pasosF.children.length < 10) { pasosF.insertAdjacentHTML('beforeend', pasoForm()); refrescar(); } };
   $('fl-cancelar').onclick = () => { caja.innerHTML = ''; };
   refrescar();
   $('fl-form').onsubmit = async e => {

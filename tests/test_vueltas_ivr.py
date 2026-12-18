@@ -264,16 +264,24 @@ class DiaConCampanaFija(unittest.TestCase):
         self.assertEqual(sorted(self.r["campanas"]), ["777"])
         self.assertTrue(all(not x.get("creadas") for x in self.r["vueltas"]))
 
-    def test_solo_suben_los_que_no_estan_ni_otro_dia(self):
-        # C1 y C2 ya estaban; cada cliente queda una sola vez aunque la consulta lo traiga los dos días.
-        clientes = [c for c in self.contactos() if c != "SENUELO"]
-        self.assertEqual(clientes, ["C1", "C2", "C3", "C4", "C5", "C6", "C7"])
-        self.assertEqual(len(clientes), len(set(clientes)))
+    def cargados(self):
+        return [[x for x in c["contactos"] if x != "SENUELO"] for c in self.r["cargues"]
+                if c["campana_id"] == "777" and c["estado"] == "cargado"]
+
+    def test_mismo_dia_no_repite(self):
+        # Lunes: C1 y C2 siguen por marcar en la campaña; la 2.ª vuelta solo sube los nuevos.
+        lunes = self.cargados()[:2]
+        self.assertEqual(lunes, [["C3", "C4"], ["C5", "C6"]])
+
+    def test_otro_dia_empieza_en_0(self):
+        # jtortiz 16/12/2026: el martes vuelven a subir los que el lunes ya se marcaron (todos menos C6,
+        # que sigue por marcar en la campaña: subirlo lo dejaría dos veces).
         self.assertEqual(len(self.v[("2026-11-24", "08:00")]["subidas"]), 1)
-        self.assertIn("08:00: 1 enviados", self.v[("2026-11-24", "08:00")]["resumen"] or "")
-        martes = [c for c in self.r["cargues"] if c["campana_id"] == "777" and c["estado"] == "cargado"][-1]
-        self.assertEqual([x for x in martes["contactos"] if x != "SENUELO"], ["C7"])
-        self.assertIn("6 ya estaban en la campaña", martes["mensaje"] or "")
+        self.assertIn("08:00: 6 enviados", self.v[("2026-11-24", "08:00")]["resumen"] or "")
+        martes = self.cargados()[-1]
+        self.assertEqual(martes, ["C1", "C2", "C3", "C4", "C5", "C7"])
+        cargue = [c for c in self.r["cargues"] if c["campana_id"] == "777" and c["estado"] == "cargado"][-1]
+        self.assertIn("1 ya estaban en la campaña hoy", cargue["mensaje"] or "")
 
     def test_campana_terminada_no_sube_ni_crea_otra(self):
         v = self.v[("2026-11-24", "09:30")]

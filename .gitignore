@@ -53,3 +53,5 @@ datos/mensajeria/
 # Copias locales de config.json (tienen claves) y archivos temporales de Office
 config_backup_*.json
 ~$*
+# Repositorio de terceros: archivos de proveedores con datos de clientes (terceros_carga.py)
+datos/terceros/

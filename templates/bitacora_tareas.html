@@ -1,0 +1,251 @@
+{% extends "layouts/adminlte.html" %}
+{# Marcador › Bitácora de tareas (bitacora_tareas.py): diseño, descripción y cómo va cada campaña que el
+   equipo sube a EstaQ. Datos: /api/bitacora/tareas?corte= ; ficha: POST /api/bitacora/tareas/<id>/ficha (Admin). #}
+{% block title %}Bitácora de tareas{% endblock %}
+{% block page_title %}Bitácora de tareas de EstaQ{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Qué se subió, cómo se diseñó y cómo nos está yendo, campaña por campaña</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Bitácora de tareas</li>{% endblock %}
+
+{% block extra_css %}
+<style>
+  .bt-filtros { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .bt-filtros .form-group { margin-bottom: 0; }
+  .bt-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+  .bt-kpi { background: var(--surface); border-radius: var(--r-md); padding: 12px 16px; }
+  .bt-kpi .l { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--text-3); }
+  .bt-kpi .v { font-size: 1.45rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .bt-tarea { border: 1px solid var(--border); border-radius: var(--r-md); margin-bottom: 12px; background: var(--bg, transparent); }
+  .bt-cab { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 14px; cursor: pointer; }
+  .bt-cab .nom { font-weight: 700; flex: 1 1 260px; }
+  .bt-cab .meta { font-size: .78rem; color: var(--text-3); }
+  .bt-chip { display: inline-block; border-radius: 12px; padding: 1px 9px; font-size: .72rem; font-weight: 600;
+             background: var(--surface); border: 1px solid var(--border); }
+  .bt-chip.sin { color: var(--peligro, var(--text)); border-color: currentColor; }
+  .bt-mini { font-variant-numeric: tabular-nums; font-size: .8rem; white-space: nowrap; }
+  .bt-cuerpo { display: none; border-top: 1px solid var(--border); padding: 12px 14px;
+               grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 16px; }
+  .bt-tarea.abierta .bt-cuerpo { display: grid; }
+  .bt-sec h6 { font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--text-3); margin: 0 0 6px; }
+  .bt-sec p, .bt-sec li { font-size: .84rem; margin-bottom: 4px; }
+  .bt-sec ul { padding-left: 18px; margin-bottom: 8px; }
+  .bt-auto { border-left: 3px solid var(--border); padding-left: 10px; margin-top: 8px; color: var(--text-3); }
+  .bt-embudo { width: 100%; font-size: .82rem; }
+  .bt-embudo td { padding: 3px 6px; }
+  .bt-embudo td.r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bt-barra { height: 8px; background: var(--surface); border-radius: 4px; overflow: hidden; min-width: 80px; }
+  .bt-barra i { display: block; height: 100%; background: var(--acento); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-primary">
+  <div class="card-body">
+    <div class="bt-filtros">
+      <div class="form-group">
+        <label for="btCorte">Mes hasta</label>
+        <input type="date" id="btCorte" class="form-control form-control-sm" value="{{ hoy }}" max="{{ hoy }}">
+      </div>
+      <div class="form-group">
+        <label for="btBuscar">Buscar</label>
+        <input type="search" id="btBuscar" class="form-control form-control-sm" placeholder="ID, nombre, diseño…">
+      </div>
+      <div class="form-group">
+        <label for="btOrigen">Diseño</label>
+        <select id="btOrigen" class="form-control form-control-sm"><option value="">Todos</option></select>
+      </div>
+      <div class="form-group">
+        <label for="btOperacion">Operación</label>
+        <select id="btOperacion" class="form-control form-control-sm"><option value="">Todas</option></select>
+      </div>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="btRefrescar"><i class="fas fa-sync-alt mr-1"></i> Actualizar</button>
+    </div>
+    <div id="btEstado" class="mt-2 small text-muted">Cargando…</div>
+  </div>
+</div>
+
+<div class="bt-kpis" id="btKpis"></div>
+<div id="btLista"></div>
+
+<div class="small text-muted mb-3">Entran todas las campañas que el equipo creó en EstaQ (también las cargas de Omnic). El diseño sale de la
+  ficha escrita aquí; si no hay, del Ciclo/Terminator o de la programación que la cargó. Contactados = titular o tercero; acuerdos y recaudo
+  se atribuyen a la campaña del último contacto antes del acuerdo (igual que la Bitácora). BigQuery llega con ~30 min de atraso.</div>
+
+{% if usuario_actual and usuario_actual.perfil == 'admin' %}
+<div class="modal fade" id="btModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title">Ficha de la campaña <span id="btModalId"></span></h5>
+      <button type="button" class="close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button></div>
+    <div class="modal-body">
+      <div class="form-group"><label for="btObjetivo">Objetivo / KPI</label>
+        <input id="btObjetivo" class="form-control form-control-sm" placeholder="Ej.: Venta — contactados sin acuerdo de RBK"></div>
+      <div class="form-group"><label for="btDiseno">Diseño</label>
+        <input id="btDiseno" class="form-control form-control-sm" placeholder="Canal, segmento, teléfono, tamaño, franja, vueltas…"></div>
+      <div class="form-group"><label for="btDescripcion">Descripción (una idea por línea)</label>
+        <textarea id="btDescripcion" class="form-control form-control-sm" rows="7" placeholder="Quiénes son, en qué orden, qué se excluyó, qué esperamos…"></textarea></div>
+      <div id="btModalMsg" class="small"></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal" data-bs-dismiss="modal">Cancelar</button>
+      <button type="button" class="btn btn-primary btn-sm" id="btGuardar"><i class="fas fa-save mr-1"></i> Guardar ficha</button>
+    </div>
+  </div></div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const ADMIN = {{ 'true' if usuario_actual and usuario_actual.perfil == 'admin' else 'false' }};
+  const $ = id => document.getElementById(id);
+  const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const n = v => (v === null || v === undefined) ? '—' : Math.round(v).toLocaleString('es-CO');
+  const p = v => (v === null || v === undefined) ? '—' : `${v.toLocaleString('es-CO', {minimumFractionDigits: 1, maximumFractionDigits: 1})} %`;
+  const plata = v => '$ ' + n(v);
+  const fc = iso => iso ? iso.split('-').reverse().join('/') : '';
+  let datos = null, abiertas = new Set(), editando = null;
+
+  function filtradas() {
+    const q = $('btBuscar').value.trim().toLowerCase(), o = $('btOrigen').value, op = $('btOperacion').value;
+    return (datos?.tareas || []).filter(t => (!o || t.origen === o) && (!op || t.operacion === op) &&
+      (!q || JSON.stringify([t.campana, t.nombre, t.operador, t.diseno]).toLowerCase().includes(q)));
+  }
+
+  function kpis(ts) {
+    const s = k => ts.reduce((a, t) => a + (t[k] || 0), 0);
+    const base = s('base'), cont = s('contactos'), acu = s('cierre');
+    const cajas = [['Campañas', n(ts.length)], ['Sin diseño', n(ts.filter(t => t.diseno.origen === 'sin_diseno').length)],
+      ['Registros', n(base)], ['Contactados', n(cont)], ['% contactados', p(base ? 100 * cont / base : null)],
+      ['Nuevos localizados', n(s('localizacion'))], ['Acuerdos', n(acu)], ['Valor acuerdos', plata(s('valor_acuerdos'))],
+      ['Recaudo', plata(s('recaudo'))]];
+    $('btKpis').innerHTML = cajas.map(([l, v]) => `<div class="bt-kpi"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('');
+  }
+
+  function bloqueDiseno(d) {
+    const lista = (d.descripcion || []).length ? `<ul>${d.descripcion.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+    return `${d.tarea ? `<p><b>Tarea:</b> ${esc(d.tarea)}</p>` : ''}
+      ${d.objetivo ? `<p><b>Objetivo:</b> ${esc(d.objetivo)}</p>` : ''}
+      ${d.diseno ? `<p><b>Diseño:</b> ${esc(d.diseno)}</p>` : ''}${lista}
+      ${d.autor ? `<p class="text-muted small">Por ${esc(d.autor)}${d.actualizado ? ' · ' + esc(d.actualizado) : ''}</p>` : ''}`;
+  }
+
+  function fila(l, v, pct) {
+    const barra = pct === undefined ? '<td></td>' : `<td><div class="bt-barra"><i style="width:${Math.min(pct || 0, 100)}%"></i></div></td>`;
+    return `<tr><td>${l}</td><td class="r">${v}</td>${barra}<td class="r text-muted">${pct === undefined ? '' : p(pct)}</td></tr>`;
+  }
+
+  function tarjeta(t) {
+    const d = t.diseno, sin = d.origen === 'sin_diseno';
+    const pb = v => t.base ? 100 * v / t.base : null;
+    return `<div class="bt-tarea${abiertas.has(t.campana) ? ' abierta' : ''}" data-id="${esc(t.campana)}">
+      <div class="bt-cab">
+        <span class="nom"><i class="fas fa-chevron-${abiertas.has(t.campana) ? 'down' : 'right'} mr-1 text-muted"></i>${esc(t.nombre)}
+          <span class="meta">· ${esc(t.campana)} · ${esc(t.tipo || '')}</span></span>
+        <span class="bt-chip${sin ? ' sin' : ''}">${esc(t.origen)}</span>
+        <span class="meta">${esc(t.operacion || '')}${t.operador ? ' · ' + esc(t.operador) : ''} · ${fc(t.desde)}${t.hasta !== t.desde ? ' → ' + fc(t.hasta) : ''}</span>
+        <span class="bt-mini">${n(t.base)} reg · ${n(t.contactos)} contact. (${p(t.pct_contacto_base)}) · ${n(t.cierre)} acuerdos · ${plata(t.recaudo)}</span>
+      </div>
+      <div class="bt-cuerpo">
+        <div class="bt-sec"><h6>Diseño y descripción</h6>
+          ${sin ? '<p class="text-muted">Esta campaña no tiene diseño registrado.</p>' : bloqueDiseno(d)}
+          ${d.automatico ? `<div class="bt-auto"><h6>Lo que guardó Omnic (${esc(d.automatico.origen)})</h6>${bloqueDiseno(d.automatico)}</div>` : ''}
+          ${ADMIN ? `<button type="button" class="btn btn-outline-primary btn-sm mt-2" data-ficha="${esc(t.campana)}"><i class="fas fa-pen mr-1"></i> ${d.origen === 'ficha' ? 'Editar ficha' : 'Escribir ficha'}</button>` : ''}
+        </div>
+        <div class="bt-sec"><h6>Cómo nos está yendo</h6>
+          <table class="bt-embudo"><tbody>
+            ${fila('Registros', n(t.base))}
+            ${fila('Procesados', n(t.toma), pb(t.toma))}
+            ${fila('Contestados', n(t.contestado), pb(t.contestado))}
+            ${fila('Con asesor', n(t.gestion_m), pb(t.gestion_m))}
+            ${fila('Contactados', n(t.contactos), pb(t.contactos))}
+            ${fila('Nuevos localizados', n(t.localizacion), pb(t.localizacion))}
+            ${fila('Acuerdos', n(t.cierre), pb(t.cierre))}
+            ${fila('Valor acuerdos', plata(t.valor_acuerdos))}
+            ${fila('Recaudo', plata(t.recaudo))}
+            ${fila('Acuerdos / recaudo 7 días', `${n(t.cierre_7d)} · ${plata(t.recaudo_7d)}`)}
+          </tbody></table>
+          <p class="small text-muted mt-2">${n(t.intentos)} llamadas · ${n(t.tipificacion)} gestiones · % acuerdo sobre contactados ${p(t.pct_acuerdo_contacto)} ·
+            marcó ${t.dias.length} día(s). Porcentajes sobre los registros.</p>
+        </div>
+      </div></div>`;
+  }
+
+  function pintar() {
+    const ts = filtradas();
+    kpis(ts);
+    $('btLista').innerHTML = ts.length ? ts.map(tarjeta).join('') : '<div class="text-muted p-3">No hay campañas con estos filtros.</div>';
+  }
+
+  function opciones(sel, valores, todos) {
+    const actual = sel.value;
+    sel.innerHTML = `<option value="">${todos}</option>` + [...new Set(valores.filter(Boolean))].sort().map(v => `<option>${esc(v)}</option>`).join('');
+    sel.value = actual;
+  }
+
+  async function cargar(refrescar) {
+    $('btEstado').textContent = 'Cargando… (la primera vez del día puede tardar ~1–2 min: se lee el listado de EstaQ)';
+    try {
+      const r = await fetch(`/api/bitacora/tareas?corte=${$('btCorte').value}${refrescar ? '&refrescar=1' : ''}`);
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      datos = j;
+      opciones($('btOrigen'), j.tareas.map(t => t.origen), 'Todos');
+      opciones($('btOperacion'), j.tareas.map(t => t.operacion), 'Todas');
+      $('btEstado').textContent = `Del ${fc(j.desde)} al ${fc(j.corte)} · ${j.total.campanas} campañas (${j.total.sin_diseno} sin diseño) · generado ${j.generado}`;
+      pintar();
+    } catch (e) {
+      $('btEstado').textContent = 'No se pudo cargar: ' + e.message;
+    }
+  }
+
+  $('btLista').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-ficha]');
+    if (b) return abrirFicha(b.dataset.ficha);
+    const cab = ev.target.closest('.bt-cab');
+    if (!cab) return;
+    const id = cab.parentElement.dataset.id;
+    abiertas.has(id) ? abiertas.delete(id) : abiertas.add(id);
+    pintar();
+  });
+  ['btBuscar', 'btOrigen', 'btOperacion'].forEach(id => $(id).addEventListener('input', pintar));
+  $('btCorte').addEventListener('change', () => cargar(false));
+  $('btRefrescar').addEventListener('click', () => cargar(true));
+
+  function modal(accion) {
+    const el = $('btModal');
+    if (window.bootstrap?.Modal) return bootstrap.Modal.getOrCreateInstance(el)[accion]();
+    if (window.jQuery) return jQuery(el).modal(accion);
+  }
+
+  function abrirFicha(id) {
+    const t = datos.tareas.find(x => x.campana === id);
+    const d = t.diseno.origen === 'ficha' ? t.diseno : (t.diseno.automatico || t.diseno);
+    editando = id;
+    $('btModalId').textContent = `${id} · ${t.nombre}`;
+    $('btObjetivo').value = d.objetivo || '';
+    $('btDiseno').value = d.diseno || '';
+    $('btDescripcion').value = (d.descripcion || []).join('\n');
+    $('btModalMsg').textContent = '';
+    modal('show');
+  }
+
+  if (ADMIN) $('btGuardar').addEventListener('click', async () => {
+    $('btModalMsg').textContent = 'Guardando…';
+    try {
+      const r = await fetch(`/api/bitacora/tareas/${encodeURIComponent(editando)}/ficha`, {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({objetivo: $('btObjetivo').value, diseno: $('btDiseno').value, descripcion: $('btDescripcion').value})});
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      modal('hide');
+      abiertas.add(editando);
+      cargar(false);   // la ficha borra la caché de diseños; el embudo no se vuelve a leer
+    } catch (e) {
+      $('btModalMsg').textContent = 'No se pudo guardar: ' + e.message;
+    }
+  });
+
+  cargar(false);
+})();
+</script>
+{% endblock %}

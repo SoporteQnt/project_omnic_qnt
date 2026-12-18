@@ -184,6 +184,7 @@ def _ensure_puente_ivr_columns():
             "rutas": "ALTER TABLE puentes_ivr ADD COLUMN rutas TEXT DEFAULT '[]'",
             "fuente": "ALTER TABLE puentes_ivr ADD COLUMN fuente VARCHAR(20) NOT NULL DEFAULT 'ivr'",
             "consulta_sql": "ALTER TABLE puentes_ivr ADD COLUMN consulta_sql TEXT",
+            "conteo_vuelta": "ALTER TABLE puentes_ivr ADD COLUMN conteo_vuelta TEXT",
         },
         "puentes_ivr_enviados": {
             "campana_destino": "ALTER TABLE puentes_ivr_enviados ADD COLUMN campana_destino VARCHAR(20)"},
@@ -203,9 +204,11 @@ def _ensure_flujos_columns():
     inspector = inspect(db.engine)
     if "flujos_seguimiento" not in inspector.get_table_names():
         return
-    if "activado" not in {c["name"] for c in inspector.get_columns("flujos_seguimiento")}:
-        db.session.execute(text("ALTER TABLE flujos_seguimiento ADD COLUMN activado TEXT"))
-        db.session.commit()
+    columnas = {c["name"] for c in inspector.get_columns("flujos_seguimiento")}
+    for columna in ("activado", "mensajes"):   # mensajes (11/12/2026): SMS y doble vía por operación del flujo
+        if columna not in columnas:
+            db.session.execute(text(f"ALTER TABLE flujos_seguimiento ADD COLUMN {columna} TEXT"))
+            db.session.commit()
 
 
 def _ensure_programacion_sms_columns():
@@ -222,11 +225,30 @@ def _ensure_programacion_sms_columns():
         "intentos_hoy": "ALTER TABLE programaciones_sms ADD COLUMN intentos_hoy INTEGER DEFAULT 0",
         "fecha_ultimo_intento": "ALTER TABLE programaciones_sms ADD COLUMN fecha_ultimo_intento DATETIME",
         "proveedor": "ALTER TABLE programaciones_sms ADD COLUMN proveedor VARCHAR(10) DEFAULT 'cocom'",
+        "flash": "ALTER TABLE programaciones_sms ADD COLUMN flash BOOLEAN DEFAULT 0",
+        # IDs del constructor (como Valoro): van en el callbackData y el campaignReferenceId de Infobip.
+        "id_mensaje": "ALTER TABLE programaciones_sms ADD COLUMN id_mensaje VARCHAR(100)",
+        "id_campana": "ALTER TABLE programaciones_sms ADD COLUMN id_campana VARCHAR(100)",
+        "link_mensaje": "ALTER TABLE programaciones_sms ADD COLUMN link_mensaje TEXT",
         **_migraciones_intervalo("programaciones_sms"),
     }
     for column, ddl in migrations.items():
         if column not in existing:
             db.session.execute(text(ddl))
+    db.session.commit()
+
+
+def _ensure_mensajes_columns():
+    """Columnas del constructor de mensajes (Valoro) en Mensajes_: Momento, Etapa, IDs y Link."""
+    inspector = inspect(db.engine)
+    if "Mensajes_" not in inspector.get_table_names():
+        return
+    existentes = {c["name"] for c in inspector.get_columns("Mensajes_")}
+    nuevas = {"Momento": "VARCHAR(100)", "Etapa": "INTEGER", "IdMensaje": "VARCHAR(100)",
+              "IdCampana": "VARCHAR(100)", "Link": "TEXT"}
+    for columna, tipo in nuevas.items():
+        if columna not in existentes:
+            db.session.execute(text(f'ALTER TABLE "Mensajes_" ADD COLUMN {columna} {tipo}'))
     db.session.commit()
 
 
@@ -276,6 +298,7 @@ def init_db(app):
         _ensure_programacion_campana_columns()
         _ensure_ivr_cargue_columns()
         _ensure_programacion_sms_columns()
+        _ensure_mensajes_columns()
         _ensure_programacion_ivr_columns()
         _ensure_puente_ivr_columns()
         _ensure_flujos_columns()
@@ -734,6 +757,12 @@ class ProgramacionSms(_ColumnasIntervalo, db.Model):
     # Por dónde sale: 'cocom' (Infobip) o 'raptor' (services/raptor_sms.py; una vez y todos los días,
     # no cada N minutos). Mientras Raptor envía, estado = 'enviando'.
     proveedor = db.Column(db.String(10), default='cocom')
+    # SMS flash (Raptor is_flash = 1; COCOM "flash": true): el celular lo muestra en pantalla (jtortiz 14/12/2026).
+    flash = db.Column(db.Boolean, default=False)
+    # Del constructor de mensajes: ID del mensaje, ID de la campaña y link de {{Link}}.
+    id_mensaje = db.Column(db.String(100), nullable=True)
+    id_campana = db.Column(db.String(100), nullable=True)
+    link_mensaje = db.Column(db.Text, nullable=True)
     fecha_ejecucion = db.Column(
         db.DateTime,
         nullable=True
@@ -749,16 +778,29 @@ class MensajeOperacion(db.Model):
     __tablename__ = 'Mensajes_'
     
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    Operador = db.Column(db.String(100), nullable=False)
+    # Constructor de mensajes (igual a Valoro): momento del cliente, etapa 1 a 4, IDs y link.
+    Momento = db.Column(db.String(100))
+    Etapa = db.Column(db.Integer)
+    IdMensaje = db.Column(db.String(100))
+    IdCampana = db.Column(db.String(100))
+    Link = db.Column(db.Text)
+    # Columnas viejas (operador/tipo/categoría): se conservan; Operador es NOT NULL en las bases que ya existen.
+    Operador = db.Column(db.String(100), nullable=False, default='')
     Mensaje = db.Column(db.Text, nullable=False)
     Tipo = db.Column(db.String(50))
     Estado = db.Column(db.Integer, default=1)
     fecha_creacion = db.Column(db.DateTime, default=datetime.utcnow)
-    Categoria = db.Column(db.String(100)) 
+    Categoria = db.Column(db.String(100))
     Operadores = db.Column(db.Text)
+
     def to_dict(self):
         return {
             'id': self.id,
+            'momento': self.Momento or '',
+            'etapa': self.Etapa,
+            'id_mensaje': self.IdMensaje or '',
+            'id_campana': self.IdCampana or '',
+            'link': self.Link or '',
             'operador': self.Operador,
             'mensaje': self.Mensaje,
             'tipo': self.Tipo,
@@ -848,6 +890,9 @@ class PuenteIvr(db.Model):
     resumen_vuelta = db.Column(db.Text, nullable=True)
     ultimo_error = db.Column(db.Text, nullable=True)
     ultima_respuesta = db.Column(db.Text, nullable=True)       # texto de la API (recortado)
+    # JSON con las cuentas de la última vuelta (puente_ivr.conteo_vuelta): positivos, faltan por
+    # enviar, sin campaña y lo que le falta por marcar al IVR de origen (jtortiz 11/12/2026).
+    conteo_vuelta = db.Column(db.Text, nullable=True)
     usuario = db.Column(db.String(100), nullable=True)
     fecha_creacion = db.Column(db.DateTime, default=_ahora_colombia)
     fecha_actualizacion = db.Column(db.DateTime, default=_ahora_colombia, onupdate=_ahora_colombia)
@@ -1194,6 +1239,8 @@ class FlujoSeguimiento(db.Model):
     usuario = db.Column(db.String(100), nullable=True)
     # JSON de la última activación: {fecha, campanas: {paso: id}, programacion, puentes: [id], usuario}
     activado = db.Column(db.Text, nullable=True)
+    # JSON {sms|doble_via|sms_escucho: {OPERACION: texto}}; vacío = los de por defecto (flujos_seguimiento)
+    mensajes = db.Column(db.Text, nullable=True)
 
     def to_dict(self):
         import json
@@ -1209,6 +1256,7 @@ class FlujoSeguimiento(db.Model):
             "pasos": pasos, "notas": self.notas or "", "usuario": self.usuario or "",
             "actualizado": self.actualizado.strftime("%Y-%m-%d %H:%M") if self.actualizado else "",
             "activado": _json_o_nada(self.activado),
+            "mensajes": _json_o_nada(self.mensajes) or {},
         }
 
 
