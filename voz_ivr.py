@@ -24,6 +24,7 @@ espacios ni guiones bajos).
 import asyncio
 import io
 import re
+import sys
 import wave
 from collections import OrderedDict
 
@@ -182,7 +183,10 @@ def generar_wav(texto: str, voz: str = VOZ_POR_DEFECTO, velocidad: str = "normal
         import edge_tts
         import miniaudio
     except ImportError as exc:
-        raise ErrorVoz("Falta instalar las librerías de voz: pip install edge-tts miniaudio") from exc
+        # Dice qué módulo falló y en qué Python: el aviso genérico escondía la causa (jtortiz 18/12/2026).
+        falta = getattr(exc, "name", None) or str(exc)
+        raise ErrorVoz(f"Falta instalar las librerías de voz (no carga «{falta}» en {sys.executable}): "
+                       f"\"{sys.executable}\" -m pip install edge-tts miniaudio") from exc
 
     async def mp3():
         partes = []
