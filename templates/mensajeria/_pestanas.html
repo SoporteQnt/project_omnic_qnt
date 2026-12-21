@@ -1,0 +1,26 @@
+{# Pestañas del capítulo SMS (18/12/2026): páginas que en el menú son UNA entrada. Uso:
+   {% with grupo='resultados', activa='parrilla' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %} #}
+{% set _grupos = {
+  'resultados': [('parrilla', '/sms/resultados', 'Líneas de la parrilla', 'Qué respondió cada línea frente a su grupo de control'),
+                 ('mes', '/sms/positivos', 'Todos los SMS del mes', 'Clic, llamada, WhatsApp o pago después del último SMS del mes, por campaña')],
+  'reportes': [('reportes', '/sms/reportes', 'Reportes', 'Resumen diario, detalle de mensajes y embudo, en CSV'),
+               ('envios', '/envios?canal=sms', 'Envíos uno por uno', 'Cada envío hecho desde Omnic, con su detalle')],
+  'bitacora': [('bitacora', '/sms/bitacora', 'Bitácora', 'Lo que salió cada día, quién lo cargó y qué respondió'),
+               ('vivo', '/sms/en-vivo', 'Hoy en vivo', 'Lo que va saliendo hoy, se refresca solo')],
+  'programaciones': [('activas', '/api/sms/ver_programaciones', 'Programaciones', 'Envíos automáticos que se repiten'),
+                     ('historial', '/programaciones?canal=sms', 'Historial', 'Qué corrió cada programación y su resultado')],
+  'plantillas': [('galeria', '/plantillas?canal=sms', 'Galería', 'Plantillas de SMS con vista de celular'),
+                 ('textos', '/config-mensajes', 'Textos por operador', 'Textos de SMS por operador y tipo')],
+} %}
+<nav class="sms-pestanas" aria-label="Pestañas">
+  {% for clave, url, texto, ayuda in _grupos[grupo] %}{% if puede_ver is not defined or puede_ver(url) %}
+  <a href="{{ url }}" class="{{ 'activa' if clave == activa else '' }}" title="{{ ayuda }}" {% if clave == activa %}aria-current="page"{% endif %}>{{ texto }}</a>
+  {% endif %}{% endfor %}
+</nav>
+<style>
+  .sms-pestanas { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+  .sms-pestanas a { padding: 8px 14px; font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text-3);
+                    border-bottom: 2px solid transparent; margin-bottom: -1px; text-decoration: none; }
+  .sms-pestanas a:hover { color: var(--text); }
+  .sms-pestanas a.activa { color: var(--primary-500); border-bottom-color: var(--primary-500); }
+</style>

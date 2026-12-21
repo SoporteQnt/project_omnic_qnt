@@ -1,0 +1,100 @@
+{% extends "layouts/adminlte.html" %}
+{# SMS › En vivo (parrilla_web.py, 18/12/2026): cada línea de la parrilla del día con lo que salió (desde Omnic
+   o cargado a mano en COCOM, reconocido en Infobip por el texto), entregados y respuestas del día frente
+   al grupo de control. Se actualiza cada 10 minutos (pausa-refresco.js lo detiene de noche o sin uso). #}
+{% block title %}En vivo SMS{% endblock %}
+{% block page_title %}Bitácora · hoy en vivo{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Qué salió hoy de cada línea de la parrilla y quién respondió, frente al control</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">En vivo</li>{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='omnic/parrilla.css') }}">{% endblock %}
+
+{% block content %}
+{% with grupo='bitacora', activa='vivo' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}
+<div class="pm-barra">
+  <div class="form-group"><label for="evFecha">Día</label><input type="date" id="evFecha" class="form-control form-control-sm"></div>
+  <div class="form-group"><label for="evFamilia">Familia</label><select id="evFamilia" class="form-control form-control-sm"><option value="">Todas</option></select></div>
+  <button class="btn btn-outline-secondary btn-sm" id="evActualizar"><i class="fas fa-rotate"></i> Actualizar</button>
+  <span class="pm-sub" id="evHora"></span>
+</div>
+<div class="pm-aviso info" style="margin-bottom:12px">Infobip llega cada 5 minutos. Los SMS cargados a mano en COCOM se reconocen por el texto
+  (y por el celular si la línea tiene base). Respuestas del día: llamada al inbound (9057 opción 1), WhatsApp y pago, de los clientes
+  a los que les llegó frente a los de control. Los clics llegan al día siguiente: están en Resultados.</div>
+<div class="pm-kpis franja-kpis" id="evKpis"></div>
+<div class="pm-caja">
+  <table class="pm-tabla">
+    <thead><tr><th>Campaña</th><th>CTA</th><th class="num">Base</th><th class="num">Salieron</th><th class="num">Entregados</th>
+      <th class="num">Fallidos</th><th>Hora</th><th class="num">Respondió (enviados)</th><th class="num">Respondió (control)</th><th>Estado</th></tr></thead>
+    <tbody id="evCuerpo"><tr><td colspan="10" class="pm-sub">Cargando…</td></tr></tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/parrilla.js') }}"></script>
+<script>
+(function () {
+  const { $, fmt, pct, escapar, aviso, api, chipCta, chipCargue } = PM;
+  const hoy = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+  $('evFecha').value = hoy;
+  let datos = null;
+
+  async function leer(refrescar) {
+    const r = await api(`/api/sms/en-vivo?fecha=${$('evFecha').value}${refrescar ? '&refrescar=1' : ''}`);
+    if (!r.success) { aviso(r.message, 'error'); return; }
+    datos = r;
+    const familias = [...new Set(r.lineas.map(l => l.familia).filter(Boolean))].sort();
+    const sel = $('evFamilia'), actual = sel.value;
+    sel.innerHTML = '<option value="">Todas</option>' + familias.map(f => `<option>${escapar(f)}</option>`).join('');
+    sel.value = familias.includes(actual) ? actual : '';
+    $('evHora').textContent = `Leído a las ${r.hora}`;
+    pintar();
+  }
+
+  function respuesta(v, g) {
+    const n = v[`${g}_clientes`] || 0;
+    if (!n) return '<span class="pm-sub">—</span>';
+    const alguna = v[`${g}_alguna`] || 0;
+    return `<b>${pct(v[`${g}_tasa_alguna`])}</b> <span class="pm-sub">${fmt(alguna)} de ${fmt(n)}</span>`
+      + `<div class="pm-sub">llamó ${fmt(v[`${g}_inbound`])} · WhatsApp ${fmt(v[`${g}_whatsapp`])} · pagó ${fmt(v[`${g}_pago`])}</div>`;
+  }
+
+  function pintar() {
+    const fam = $('evFamilia').value;
+    const lineas = datos.lineas.filter(l => !fam || l.familia === fam);
+    const s = k => lineas.reduce((a, l) => a + (l.vivo[k] || 0), 0);
+    const salieron = s('por_omnic') + s('por_fuera');
+    const conSalida = lineas.filter(l => (l.vivo.por_omnic || 0) + (l.vivo.por_fuera || 0) > 0).length;
+    $('evKpis').innerHTML = [
+      ['Líneas con envío', `${fmt(conSalida)} / ${fmt(lineas.length)}`, 'las demás no han salido'],
+      ['SMS que salieron', fmt(salieron), `${fmt(s('por_omnic'))} desde Omnic · ${fmt(s('por_fuera'))} por fuera`],
+      ['Entregados', fmt(s('entregados')), salieron ? `${pct(s('entregados') / salieron * 100)} de lo que salió · ${fmt(s('fallidos'))} fallidos` : ''],
+      ['Clientes que respondieron hoy', fmt(s('env_alguna')), `de ${fmt(s('env_clientes'))} a los que les llegó`],
+      ['Control que respondió', fmt(s('ctl_alguna')), `de ${fmt(s('ctl_clientes'))} de control`],
+    ].map(([l, v, sub]) => `<div class="pm-kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`).join('');
+    $('evCuerpo').innerHTML = lineas.map(l => {
+      const v = l.vivo || {};
+      const salio = (v.por_omnic || 0) + (v.por_fuera || 0);
+      const estado = (l.cargues || []).map(chipCargue).join(' ')
+        || (v.por_fuera ? '<span class="pm-chip va">Cargada por fuera</span>' : '<span class="pm-chip ojo">No ha salido</span>');
+      return `<tr>
+        <td><div class="pm-campana">${escapar(l.campana)}</div><div class="pm-sub">${escapar(l.familia || '')} · ${escapar(l.id_mensaje)}</div></td>
+        <td>${chipCta(l.cta)}</td>
+        <td class="num">${fmt(v.base_envio)}<div class="pm-sub">+${fmt(v.base_control)} control</div></td>
+        <td class="num">${fmt(salio)}<div class="pm-sub">${v.por_fuera ? fmt(v.por_fuera) + ' por fuera' : ''}</div></td>
+        <td class="num">${fmt(v.entregados)}<div class="pm-sub">${salio ? pct(v.entregados / salio * 100) : ''}</div></td>
+        <td class="num">${fmt(v.fallidos)}</td>
+        <td>${v.primera ? `${escapar(v.primera)}–${escapar(v.ultima)}` : ''}</td>
+        <td class="num">${respuesta(v, 'env')}</td>
+        <td class="num">${respuesta(v, 'ctl')}</td>
+        <td>${estado}</td></tr>`;
+    }).join('') || '<tr><td colspan="10" class="pm-sub">No hay líneas este día.</td></tr>';
+  }
+
+  $('evActualizar').onclick = () => leer(true);
+  $('evFecha').onchange = () => leer(false);
+  $('evFamilia').onchange = pintar;
+  setInterval(() => { if ($('evFecha').value === hoy) leer(false); }, 600000);  // cada 10 min (la lectura queda guardada 10 min)
+  leer(false);
+})();
+</script>
+{% endblock %}

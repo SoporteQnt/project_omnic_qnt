@@ -1,0 +1,611 @@
+{% extends "layouts/adminlte.html" %}
+{# SMS › Subir apoyo (parrilla_web.py + apoyos_comercial.py, 18/12/2026). Comercial arma el apoyo sin Excel:
+   1) a quién (estrategia de /bases, operación, segmento, operador, contacto del mes), 2) qué mensaje (buscador de los
+   ya usados), 3) consolidado (cuántos salen y por qué, como Envío por consulta), 4) enviar a aprobar. Un Admin o quien
+   carga la mensajería lo aprueba y se carga desde aquí o desde la Parrilla. El Excel queda abajo para quien ya lo tiene. #}
+{% block title %}Subir apoyo SMS{% endblock %}
+{% block page_title %}Subir apoyo{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Arma un apoyo de SMS en 4 pasos: a quién, qué mensaje, cuántos salen y enviar a aprobar</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Subir apoyo</li>{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='omnic/parrilla.css') }}">{% endblock %}
+
+{% block content %}
+{% if not puede_cargar %}<div class="pm-aviso warn">Tu usuario puede ver los apoyos pero no armarlos. Pídeselo a un Admin.</div>{% endif %}
+<div class="pm-aviso info" style="margin-bottom:16px">
+  Todo apoyo llega a la Parrilla de hoy «Por aprobar» y solo un Admin lo aprueba. Después se carga desde la Parrilla o desde aquí.
+  {% if aprueba %}Como eres Admin, los ves abajo con «Aprobar» y «No aprobar».{% endif %}
+</div>
+
+<div class="ap-paso" id="apPaso1">
+  <div class="ap-num">1</div>
+  <div class="ap-cuerpo">
+    <h5>¿A quién le escribimos?</h5>
+    <div class="pm-form">
+      <div class="ancho"><label for="apEstrategia">Estrategia (las bases aprobadas de /bases)</label>
+        <select id="apEstrategia" class="form-control"><option>Cargando…</option></select>
+        <div class="pm-sub" id="apDefinicion"></div></div>
+      <div class="ancho" id="apFechasCaja"><label>Fechas de la estrategia</label>
+        <div class="ap-fechas">
+          <div><label for="apDesde" class="pm-sub">Desde</label><input type="date" id="apDesde" class="form-control"></div>
+          <div id="apHastaCaja"><label for="apHasta" class="pm-sub">Hasta</label><input type="date" id="apHasta" class="form-control"></div>
+          <div class="ap-rapidos" id="apRapidos">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-meses="0">Este mes</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-meses="3">Últimos 3 meses</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-meses="6">Últimos 6 meses</button>
+            <button type="button" class="btn btn-sm btn-link" id="apFechasDefecto">Fechas de la estrategia</button>
+          </div>
+        </div>
+        <div class="pm-sub" id="apAyudaFechas"></div></div>
+      <div id="apSkillCaja" hidden><label for="apSkill">Skill del marcador</label><input id="apSkill" class="form-control" placeholder="9047"></div>
+      <div class="ancho"><label>Operación</label><div class="ap-chips" id="apOperaciones"></div></div>
+      <div class="ancho"><label>Operador <span class="pm-sub">(opcional: si no eliges, van todos los de la operación)</span></label>
+        <div class="ap-chips" id="apOperadores"><span class="pm-sub">Elige una operación.</span></div>
+        <div class="pm-sub">[Operador] del mensaje se pone solo con el operador de cada cliente: AZUL (Digital y RBK), Montos Bajos y Mantenimiento = «QNT»; BLACK y Jurídico = «COBRO DIRECTO».</div></div>
+      <div class="ancho"><label>Etapa del cliente <span class="pm-sub">(opcional, como en Ciclo de clientes)</span></label>
+        <div class="ap-chips" id="apEtapas"></div>
+        <div class="pm-sub">Sin etapa = todos los de la estrategia.</div></div>
+      <div class="ancho"><label>Filtros del intradía <span class="pm-sub">(opcional: busca una variable y Omnic te sugiere rangos o valores)</span></label>
+        <div id="apFiltros"></div>
+        <div class="ap-fil-pie">
+          <button type="button" class="btn btn-sm btn-outline-primary" id="apFilCond">+ Condición</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="apFilGrupo">+ Grupo</button>
+          <button type="button" class="btn btn-sm btn-link" id="apFilLimpiar" hidden>Quitar filtros</button>
+          <span class="ap-fil-total" id="apFilTotal"></span>
+        </div>
+        <div class="ap-fil-frase" id="apFilFrase"></div>
+        <datalist id="apCampos"></datalist></div>
+      <div class="ancho"><label class="ap-switch"><input type="checkbox" id="apSinContactoMes">
+        <span>Quitar a los clientes con contacto efectivo este mes</span></label>
+        <div class="pm-sub">Viene encendido solo con «Todos». En las estrategias de /bases viene apagado porque cada una ya define a quién toma (los caídos y los vigentes casi siempre tuvieron contacto este mes).</div></div>
+      <div class="ancho"><label class="ap-switch"><input type="checkbox" id="apYaRecibieron">
+        <span>Enviar también a quienes ya recibieron un SMS hoy</span></label>
+        <div class="pm-sub">Apagado, se quitan los que ya recibieron hoy (lo normal para no repetir).</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="ap-paso" id="apPaso2">
+  <div class="ap-num">2</div>
+  <div class="ap-cuerpo">
+    <h5>¿Qué le decimos?</h5>
+    <div class="ap-buscador">
+      <input id="apBuscar" class="form-control" placeholder="Busca por palabras: navidad descuento, whatsapp, abono…">
+      <button class="btn btn-outline-primary" id="apBuscarBtn" type="button"><i class="fas fa-search"></i> Buscar</button>
+    </div>
+    <div class="pm-sub" style="margin:4px 0 8px">Mensajes ya usados en la parrilla (últimos 6 meses). Pulsa «Usar este» y ajústalo si hace falta, o escribe uno nuevo abajo.</div>
+    <div id="apResultados" class="ap-mensajes"></div>
+    <div class="pm-form" style="margin-top:12px">
+      <div class="ancho"><label for="apTexto">Mensaje (variables: [Nombre] [Banco] [Porcentaje] [Operador] [link])</label>
+        <textarea id="apTexto" class="form-control" rows="3"></textarea><div class="pm-largo" id="apLargo"></div></div>
+      <div><label for="apPrefijo">Qué respuesta buscamos</label>
+        <select id="apPrefijo" class="form-control">
+          <option value="PBX">Que llame al inbound (PBX)</option><option value="WS">Que escriba por WhatsApp (WS)</option>
+          <option value="PAG">Que pague (PAG)</option><option value="LAND">Que entre a la página (LAND)</option></select></div>
+      <div><label for="apId">ID del mensaje <a href="#" id="apSiguiente">(siguiente libre)</a></label>
+        <input id="apId" class="form-control" placeholder="APOSAT-PBX47"><div class="pm-largo" id="apCta"></div></div>
+      <div><label for="apLink">WhatsApp o link ([link])</label><input id="apLink" class="form-control" placeholder="Vacío = el del CTA (PBX → página de llamar)"></div>
+    </div>
+  </div>
+</div>
+
+<div class="ap-paso" id="apPaso3">
+  <div class="ap-num">3</div>
+  <div class="ap-cuerpo">
+    <h5>¿Cuántos clientes se enviarían?</h5>
+    <button class="btn btn-primary" id="apConsolidar" type="button" {% if not puede_cargar %}disabled{% endif %}>Ver consolidado</button>
+    <span class="pm-sub" id="apConsEstado">Arma la base con todo lo de arriba y le aplica las mismas exclusiones que al cargar (puede tardar hasta un minuto).</span>
+    <div id="apConsolidado" style="margin-top:12px"></div>
+  </div>
+</div>
+
+<div class="ap-paso" id="apPaso4">
+  <div class="ap-num">4</div>
+  <div class="ap-cuerpo">
+    <h5>Enviar a aprobar</h5>
+    <div class="pm-form">
+      <div><label for="apCampana">Nombre del apoyo (sin fecha)</label><input id="apCampana" class="form-control" placeholder="APOYO BLACK RENUENTES ANDREA"></div>
+      <div><label for="apSolicita">Quién lo pide</label><input id="apSolicita" class="form-control" value="{{ solicita }}" readonly title="Se llena con tu usuario de Omnic"></div>
+      <div><label for="apObj">Objetivo</label><input id="apObj" class="form-control" placeholder="Generar acuerdo, Incentivar pago…"></div>
+      <div><label for="apProv">Cargar por</label><select id="apProv" class="form-control"><option value="COCOM">COCOM (Infobip)</option><option value="RAPTOR">Raptor</option></select></div>
+      <div class="ancho"><label for="apNotas">Notas para quien aprueba</label><input id="apNotas" class="form-control"></div>
+      <div class="ancho pm-pie"><button class="btn btn-success" id="apEnviar" type="button" disabled>Enviar a aprobar</button>
+        <span class="pm-sub" id="apEnviarNota">Primero mira el consolidado (paso 3).</span></div>
+    </div>
+  </div>
+</div>
+
+<h5 style="margin-top:24px">Apoyos de hoy</h5>
+<div class="pm-caja">
+  <table class="pm-tabla">
+    <thead><tr><th>Estado</th><th>Campaña</th><th>ID · CTA</th><th>Texto</th><th class="num">Base</th><th>Quién</th><th></th></tr></thead>
+    <tbody id="apCuerpo"><tr><td colspan="7" class="pm-sub">Cargando…</td></tr></tbody>
+  </table>
+</div>
+
+<details class="ap-excel">
+  <summary>¿Ya tienes la base en Excel? Súbela aquí</summary>
+  <form id="apForm" class="pm-form" autocomplete="off" style="margin-top:12px">
+    <div class="ancho"><label for="axArchivo">Base en Excel (columnas Celular, Nombre Cliente, Id Cliente… como la plantilla de COCOM)</label>
+      <input type="file" id="axArchivo" name="archivo" accept=".xlsx,.xls,.csv" class="form-control" required></div>
+    <div><label for="axCampana">Nombre del apoyo (sin fecha)</label><input id="axCampana" name="campana" class="form-control" required></div>
+    <div><label for="axFamilia">Familia</label>
+      <select id="axFamilia" name="familia" class="form-control">
+        <option value="AZUL">AZUL (Digital / RBK)</option><option value="BLACK">BLACK (satélites / especiales)</option>
+        <option value="JUD">JUD (Jurídico)</option><option value="TDR">TDR (Tarjeta / Programa QNT)</option>
+        <option value="MANTENIMIENTO">MANTENIMIENTO</option><option value="LOCALIZACION">LOCALIZACIÓN</option>
+        <option value="OTRA">OTRA</option></select></div>
+    <div><label for="axId">ID del mensaje</label><input id="axId" name="id_mensaje" class="form-control" placeholder="APOSAT-PBX47" required></div>
+    <div class="ancho"><label for="axTexto">Mensaje</label><textarea id="axTexto" name="texto" class="form-control" rows="2" required></textarea></div>
+    <div><label for="axLink">WhatsApp o link</label><input id="axLink" name="link" class="form-control"></div>
+    <div><label for="axSolicita">Quién lo pide</label><input id="axSolicita" name="solicitado_por" class="form-control"></div>
+    <input type="hidden" name="pct_control" value="0"><input type="hidden" name="presentacion" value="COBRO DIRECTO">
+    <div class="ancho pm-pie"><button type="submit" class="btn btn-outline-primary" id="axSubir" {% if not puede_cargar %}disabled{% endif %}>Subir Excel</button></div>
+  </form>
+</details>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/parrilla.js') }}"></script>
+<script>
+(function () {
+  const { $, fmt, escapar, aviso, api, chipCta, chipCargue } = PM;
+  const PUEDE = {{ 'true' if puede_cargar else 'false' }};
+  const APRUEBA = {{ 'true' if aprueba else 'false' }};
+  const CTA = id => { const m = /-([A-Z]+)\d*$/.exec((id || '').toUpperCase()); return m ? ({ PBX: 'PBX', OPBX: 'PBX', WS: 'WS', PAG: 'PAG', LAND: 'LAND', LAN: 'LAND', DIAG: 'LAND' }[m[1]] || '') : ''; };
+  let op = null, token = '', lineas = [];
+
+  // ── Paso 1: a quién ──
+  const marcados = id => [...$(id).querySelectorAll('input:checked')].map(x => x.value);
+  const chip = (valor, texto, sub) => `<label class="ap-chip"><input type="checkbox" value="${escapar(valor)}"><span>${escapar(texto)}${sub ? ` <small>${sub}</small>` : ''}</span></label>`;
+  async function opciones() {
+    const r = await api('/api/sms/apoyos/opciones');
+    if (!r.success) { aviso(r.message, 'error'); return; }
+    op = r;
+    $('apEstrategia').innerHTML = r.estrategias.map(e => `<option value="${e.clave}">${escapar(e.titulo)}</option>`).join('');
+    $('apOperaciones').innerHTML = r.operaciones.map(o => chip(o, o)).join('');
+    $('apEtapas').innerHTML = r.etapas.map(e => chip(e.clave, e.nombre)).join('');
+    $('apEstrategia').onchange = definicion; definicion();
+    $('apOperaciones').onchange = () => { operadores(); cambio(); siguiente(); if (filtrosLimpios()) filtroCambio(); };
+    $('apEtapas').onchange = () => { etapas(); cambio(); };
+  }
+  const estrategia = () => op.estrategias.find(x => x.clave === $('apEstrategia').value) || {};
+  function definicion() {
+    const e = estrategia();
+    $('apDefinicion').textContent = (e.definicion || '') + (e.decidido ? ` (aprobada ${e.decidido})` : '');
+    $('apSkillCaja').hidden = !(e.requiere || []).includes('skill');
+    // Las estrategias de /bases ya dicen a quién toman: quitar a los contactados del mes las vaciaba (Caídos, Vigentes).
+    $('apSinContactoMes').checked = e.clave === 'todos' && !marcados('apEtapas').includes('venta');
+    fechasDefecto();
+  }
+  // Calendario: lo que significan las fechas depende de la estrategia (apoyos_comercial.FECHAS).
+  function fechasDefecto() {
+    const e = estrategia();
+    $('apFechasCaja').hidden = !e.fechas;
+    $('apHastaCaja').hidden = e.fechas !== 'periodo';
+    $('apDesde').disabled = $('apHasta').disabled = e.fechas === 'mes';
+    $('apRapidos').querySelectorAll('[data-meses]').forEach(b => { b.hidden = e.fechas === 'mes' && b.dataset.meses !== '6'; });
+    $('apDesde').value = e.desde || ''; $('apHasta').value = e.hasta || '';
+    $('apAyudaFechas').textContent = e.ayuda_fechas || '';
+    cambio();
+  }
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  function rapido(meses) {
+    let e = estrategia();
+    if (e.fechas === 'mes') {   // «Otras prioridades» es solo del mes: los meses anteriores salen de las gestiones
+      $('apEstrategia').value = 'otras_prioridades_gestion'; definicion(); e = estrategia();
+      aviso('Cambié a «Otras prioridades en las gestiones»: la otra solo mira el mes en curso.', 'info');
+    }
+    const hoy = new Date(), ini = new Date(hoy.getFullYear(), hoy.getMonth() - meses, 1);
+    $('apDesde').value = iso(ini);
+    if (e.fechas === 'periodo') $('apHasta').value = iso(hoy);
+    cambio();
+  }
+  $('apRapidos').querySelectorAll('[data-meses]').forEach(b => b.onclick = () => rapido(Number(b.dataset.meses)));
+  $('apFechasDefecto').onclick = fechasDefecto;
+  $('apDesde').onchange = cambio; $('apHasta').onchange = cambio; $('apYaRecibieron').onchange = cambio;
+  function operadores() {
+    const ops = marcados('apOperaciones'), antes = new Set(marcados('apOperadores'));
+    const lista = op.operadores.filter(o => ops.includes(o.operacion));
+    $('apOperadores').innerHTML = lista.length
+      ? lista.map(o => chip(o.operador, o.operador, fmt(o.clientes) + ' · ' + o.segmento)).join('') : '<span class="pm-sub">Elige una operación.</span>';
+    $('apOperadores').querySelectorAll('input').forEach(x => { x.checked = antes.has(x.value); });
+    $('apOperadores').onchange = () => { cambio(); siguiente(); if (filtrosLimpios()) filtroCambio(); };
+  }
+  // «Contactados sin acuerdo» son justamente los contactados del mes: con esa etapa no se pueden quitar.
+  function etapas() {
+    const venta = marcados('apEtapas').includes('venta');
+    $('apSinContactoMes').disabled = venta;
+    if (venta) $('apSinContactoMes').checked = false;
+  }
+  $('apSinContactoMes').onchange = cambio; $('apSkill').oninput = cambio;
+
+  // ── Paso 2: qué mensaje ──
+  function medir() {
+    const n = PM.largo($('apTexto').value);
+    $('apLargo').innerHTML = !$('apTexto').value.trim() ? '' : n > 160 ? `<span class="pm-chip ojo">${n} caracteres: 2 SMS por cliente (el doble de costo)</span>`
+      : `${n} caracteres aprox. con datos reales (máximo 160 para 1 SMS)` + (/[áéíóú¡¿]/i.test($('apTexto').value) ? ' · <span class="pm-chip ojo">tiene tildes: cuenta como Unicode (70 por SMS)</span>' : '');
+  }
+  function verCta() {
+    const c = CTA($('apId').value);
+    $('apCta').innerHTML = !$('apId').value.trim() ? 'Pulsa «siguiente libre»' : c ? `CTA ${chipCta(c)} · ${escapar(PM.CTA[c])}` : '<span class="pm-chip mal">El ID debe terminar en PBX, WS, PAG o LAND + número</span>';
+  }
+  // Prefijo del ID por el segmento del primer operador elegido (o el de la operación): APODIG, APOSAT, APOJUD, APOMANT.
+  const SEG_OPERACION = { DIGITAL: 'AZUL', RBK: 'AZUL', EXTERNOS: 'BLACK', RECAUDO: 'BLACK', JURIDICO: 'JUD', MANTENIMIENTO: 'MANTENIMIENTO' };
+  function prefijo() {
+    if (!op) return `APODIG-${$('apPrefijo').value}`;
+    const oper = op.operadores.find(o => o.operador === marcados('apOperadores')[0]);
+    const seg = oper ? oper.segmento : SEG_OPERACION[marcados('apOperaciones')[0]];
+    return `${op.prefijos[seg] || 'APODIG'}-${$('apPrefijo').value}`;
+  }
+  async function siguiente() {
+    const r = await api(`/api/sms/apoyos/siguiente-id?prefijo=${encodeURIComponent(prefijo())}`);
+    if (r.success) { $('apId').value = r.id; verCta(); cambio(); } else aviso(r.message, 'error');
+  }
+  $('apSiguiente').onclick = e => { e.preventDefault(); siguiente(); };
+  $('apPrefijo').onchange = siguiente;
+  $('apTexto').oninput = () => { medir(); cambio(); };
+  $('apId').oninput = () => { verCta(); cambio(); };
+  ['apLink'].forEach(id => { $(id).oninput = cambio; });
+  medir(); verCta();
+
+  let mensajes = [];
+  async function buscar() {
+    $('apResultados').innerHTML = '<span class="pm-sub">Buscando…</span>';
+    const r = await api(`/api/sms/apoyos/mensajes?q=${encodeURIComponent($('apBuscar').value)}`);
+    if (!r.success) { $('apResultados').innerHTML = `<div class="pm-aviso err">${escapar(r.message)}</div>`; return; }
+    mensajes = r.mensajes;
+    $('apResultados').innerHTML = mensajes.map((m, i) => `<div class="ap-mensaje">
+        <div class="pm-texto">${escapar(m.texto)}</div>
+        <div class="pm-sub">${chipCta(m.cta)} ${escapar(m.id_mensaje)} · ${escapar(m.familias)} · ${m.enviados ? `${fmt(m.veces)} SMS enviados (${escapar(m.campanas)})` : `usado ${fmt(m.veces)} ${m.veces == 1 ? 'vez' : 'veces'} en la parrilla`}, la última el ${escapar(m.ultima_fecha)} · ${fmt(m.largo)} caracteres</div>
+        <button class="btn btn-sm btn-outline-primary" data-m="${i}" type="button">Usar este</button></div>`).join('')
+      || `<span class="pm-sub">No hay mensajes con ${r.palabras.length ? '«' + escapar(r.palabras.join(' ')) + '»' : 'esas palabras'}. Escribe uno nuevo abajo.</span>`;
+    $('apResultados').querySelectorAll('[data-m]').forEach(b => b.onclick = () => usar(mensajes[b.dataset.m]));
+  }
+  async function usar(m) {
+    $('apTexto').value = m.texto; $('apLink').value = m.link || '';
+    if (m.cta) $('apPrefijo').value = m.cta;
+    medir();
+    if (m.id_mes) { $('apId').value = m.id_mes; verCta(); cambio(); } else await siguiente();   // mismo texto este mes = mismo ID
+    $('apTexto').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  $('apBuscarBtn').onclick = buscar;
+  $('apBuscar').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); buscar(); } };
+
+  // ── Constructor de filtros (filtros_intradia.py): árbol de condiciones Y / O sobre el intradía ──
+  let campos = [], filtros = { union: 'Y', items: [] }, tFil = null;
+  const sugCache = {};
+  const campoDe = c => campos.find(x => x.clave === c);
+  const corto = v => { v = Number(v); if (!isFinite(v)) return ''; const a = Math.abs(v);
+    return a >= 1e6 ? (v / 1e6).toFixed(1).replace('.', ',').replace(',0', '') + ' M' : a >= 1e3 ? fmt(Math.round(v)) : String(Math.round(v * 100) / 100); };
+  const numero = s => { s = String(s || '').toLowerCase().replace(/\s|\$/g, ''); if (!s) return null;
+    let m = 1; if (/m$/.test(s)) { m = 1e6; s = s.slice(0, -1); } else if (/k$/.test(s)) { m = 1e3; s = s.slice(0, -1); }
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '');
+    const n = Number(s.replace(',', '.')); return isFinite(n) ? n * m : null; };
+  async function cargarCampos() {
+    const r = await api('/api/sms/apoyos/campos');
+    if (!r.success) return;
+    campos = r.campos;
+    $('apCampos').innerHTML = campos.map(c => `<option value="${escapar(c.nombre)}">${escapar(c.grupo)}${c.ayuda ? ' · ' + escapar(c.ayuda) : ''}</option>`).join('');
+    pintarFiltros();
+  }
+  async function sugerencias(c) {
+    const ops = marcados('apOperaciones').join(','), k = c + '|' + ops;
+    if (!sugCache[k]) sugCache[k] = api(`/api/sms/apoyos/campo?c=${encodeURIComponent(c)}&ops=${encodeURIComponent(ops)}`);
+    return sugCache[k];
+  }
+  function filtrosLimpios(n = filtros) {
+    if (n.items) {
+      const items = n.items.map(x => filtrosLimpios(x)).filter(Boolean);
+      return items.length ? { union: n.union, items } : null;
+    }
+    const c = campoDe(n.campo);
+    if (!c || !n.op) return null;
+    const sin = ['vacio', 'no_vacio', 'este_mes', 'mes_pasado', 'si', 'no'];
+    if (sin.includes(n.op)) return { campo: n.campo, op: n.op };
+    if (Array.isArray(n.valor) ? !n.valor.length : (n.valor === null || n.valor === undefined || n.valor === '')) return null;
+    if (n.op === 'entre' && (n.valor2 === null || n.valor2 === undefined || n.valor2 === '')) return null;
+    return { campo: n.campo, op: n.op, valor: n.valor, valor2: n.valor2 };
+  }
+  const nuevaCond = () => ({ campo: '', op: '', valor: null, valor2: null });
+  function union(n, ruta) {
+    return `<span class="ap-union" data-ruta="${ruta}">${['Y', 'O'].map(u => `<button type="button" data-u="${u}" class="${n.union === u ? 'on' : ''}">${u === 'Y' ? 'Y (todas)' : 'O (alguna)'}</button>`).join('')}</span>`;
+  }
+  function pintarGrupo(n, ruta, nivel) {
+    const items = n.items.map((x, i) => x.items ? pintarGrupo(x, `${ruta}.${i}`, nivel + 1) : pintarCond(x, `${ruta}.${i}`)).join('');
+    const cab = nivel === 0
+      ? (n.items.length > 1 ? `<div class="ap-grupo-cab">Que cumplan ${union(n, ruta)}</div>` : '')
+      : `<div class="ap-grupo-cab">Grupo: que cumplan ${union(n, ruta)}
+           <button type="button" class="btn btn-sm btn-link p-0" data-add="${ruta}">+ condición en el grupo</button>
+           <span class="pm-sub" data-cuenta-grupo="${ruta}"></span>
+           <button type="button" class="ap-x" data-del="${ruta}" title="Quitar el grupo">×</button></div>`;
+    return nivel === 0 && !n.items.length ? '<span class="pm-sub">Sin filtros: van todos los de la estrategia.</span>'
+      : `<div class="ap-grupo">${cab}${items}</div>`;
+  }
+  // Texto corto de una condición lista («Banco es uno de BANCO DE BOGOTA, BANCOLOMBIA»).
+  function fraseCond(c) {
+    const cp = campoDe(c.campo), op = cp ? (cp.operadores.find(o => o[0] === c.op) || [])[1] : '';
+    const v = x => cp && cp.tipo === 'num' ? corto(x) : x;
+    if (['vacio', 'no_vacio', 'este_mes', 'mes_pasado', 'si', 'no'].includes(c.op)) return `${cp.nombre} ${op}`;
+    if (c.op === 'entre') return `${cp.nombre} entre ${v(c.valor)} y ${v(c.valor2)}`;
+    if (c.op === 'ultimos') return `${cp.nombre} en los últimos ${c.valor} días`;
+    if (Array.isArray(c.valor)) return `${cp.nombre} ${op} ${c.valor.slice(0, 6).join(', ')}${c.valor.length > 6 ? ` y ${c.valor.length - 6} más` : ''}`;
+    return `${cp.nombre} ${op} ${v(c.valor)}`;
+  }
+  function pintarCond(c, ruta) {
+    const cp = campoDe(c.campo);
+    if (c.listo && cp && filtrosLimpios(c)) {   // aceptada: una sola línea, con Editar
+      return `<div class="ap-cond ap-cond-lista" data-ruta="${ruta}">
+        <div class="ap-cond-resumen">✓ ${escapar(fraseCond(c))} <span class="pm-sub" data-cuenta>${c.cuenta != null ? '· ' + fmt(c.cuenta) + ' clientes' : ''}</span></div>
+        <button type="button" class="btn btn-sm btn-link p-0" data-editar="${ruta}">Editar</button>
+        <button type="button" class="ap-x" data-del="${ruta}" title="Quitar la condición">×</button></div>`;
+    }
+    const ops = cp ? cp.operadores.map(([k, t]) => `<option value="${k}" ${k === c.op ? 'selected' : ''}>${escapar(t)}</option>`).join('') : '';
+    return `<div class="ap-cond" data-ruta="${ruta}">
+      <div><input class="form-control" list="apCampos" placeholder="Busca la variable: saldo, banco, mora…" data-campo value="${cp ? escapar(cp.nombre) : ''}">
+        ${cp && cp.ayuda ? `<div class="pm-sub">${escapar(cp.ayuda)}</div>` : ''}</div>
+      <div>${cp ? `<select class="form-control" data-op>${ops}</select>` : ''}</div>
+      <div data-valor></div>
+      <button type="button" class="ap-x" data-del="${ruta}" title="Quitar la condición">×</button>
+      <div class="ap-cond-pie"><span class="ap-cond-cuenta" data-cuenta></span>
+        ${cp ? `<button type="button" class="btn btn-sm btn-primary" data-aceptar="${ruta}">Aceptar</button>` : ''}</div></div>`;
+  }
+  const nodo = ruta => ruta.split('.').slice(1).reduce((n, i) => n.items[Number(i)], filtros);
+  function pintarFiltros() {
+    $('apFiltros').innerHTML = pintarGrupo(filtros, 'r', 0);
+    $('apFilLimpiar').hidden = !filtros.items.length;
+    $('apFiltros').querySelectorAll('.ap-cond:not(.ap-cond-lista)').forEach(el => valorCond(el, nodo(el.dataset.ruta)));
+  }
+  async function valorCond(el, c) {
+    const caja = el.querySelector('[data-valor]'), cp = campoDe(c.campo);
+    if (!cp || !c.op) { caja.innerHTML = ''; return; }
+    const set = (k, v) => { c[k] = v; filtroCambio(); };
+    const sin = ['vacio', 'no_vacio', 'este_mes', 'mes_pasado', 'si', 'no'];
+    if (sin.includes(c.op)) { caja.innerHTML = ''; return; }
+    if (cp.tipo === 'num') {
+      const dos = c.op === 'entre';
+      caja.innerHTML = `<div class="ap-dos"><input class="form-control" data-v1 placeholder="${dos ? 'desde' : 'valor'}" value="${c.valor ?? ''}">
+        ${dos ? `<span>y</span><input class="form-control" data-v2 placeholder="hasta" value="${c.valor2 ?? ''}">` : ''}</div>
+        <div class="ap-sug"><span class="pm-sub">Cargando rangos…</span></div>`;
+      caja.querySelector('[data-v1]').onchange = e => set('valor', numero(e.target.value));
+      if (dos) caja.querySelector('[data-v2]').onchange = e => set('valor2', numero(e.target.value));
+      const r = await sugerencias(c.campo);
+      const sug = caja.querySelector('.ap-sug'); if (!sug) return;
+      if (!r.success) { sug.innerHTML = `<span class="pm-sub">${escapar(r.message)}</span>`; return; }
+      sug.innerHTML = `<span class="pm-sub">De ${corto(r.minimo)} a ${corto(r.maximo)}${r.vacios ? ` · ${fmt(r.vacios)} sin dato` : ''}. Cuartos:</span>`
+        + r.tramos.map(t => `<button type="button" data-d="${t.desde}" data-h="${t.hasta}">${corto(t.desde)} – ${corto(t.hasta)} · ${fmt(t.clientes)}</button>`).join('');
+      sug.querySelectorAll('button').forEach(b => b.onclick = () => {
+        c.op = 'entre'; c.valor = Number(b.dataset.d); c.valor2 = Number(b.dataset.h); pintarFiltros(); filtroCambio(); });
+      return;
+    }
+    if (cp.tipo === 'fecha') {
+      const tipo = c.op === 'ultimos' ? 'number' : 'date';
+      caja.innerHTML = `<div class="ap-dos"><input class="form-control" type="${tipo}" data-v1 value="${c.valor ?? ''}" ${tipo === 'number' ? 'placeholder="días" min="1"' : ''}>
+        ${c.op === 'entre' ? `<span>y</span><input class="form-control" type="date" data-v2 value="${c.valor2 ?? ''}">` : ''}</div>
+        <div class="ap-sug"></div>`;
+      caja.querySelector('[data-v1]').onchange = e => set('valor', e.target.value);
+      if (c.op === 'entre') caja.querySelector('[data-v2]').onchange = e => set('valor2', e.target.value);
+      const sug = caja.querySelector('.ap-sug');
+      if (c.op === 'ultimos') {
+        sug.innerHTML = [7, 30, 90, 180, 365].map(d => `<button type="button" data-d="${d}">${d} días</button>`).join('');
+        sug.querySelectorAll('button').forEach(b => b.onclick = () => { c.valor = Number(b.dataset.d); pintarFiltros(); filtroCambio(); });
+      }
+      const r = await sugerencias(c.campo);
+      if (r.success && caja.querySelector('.ap-sug')) caja.querySelector('.ap-sug').insertAdjacentHTML('beforeend',
+        `<span class="pm-sub">Hay fechas del ${escapar(r.minimo)} al ${escapar(r.maximo)}${r.vacios ? ` · ${fmt(r.vacios)} sin dato` : ''}</span>`);
+      return;
+    }
+    if (c.op === 'contiene' || c.op === 'no_contiene') {
+      caja.innerHTML = `<input class="form-control" data-v1 placeholder="palabra" value="${escapar(c.valor || '')}">`;
+      caja.querySelector('[data-v1]').onchange = e => set('valor', e.target.value.trim());
+      return;
+    }
+    // es uno de / no es ninguno de: lista con casillas y cuántos clientes hay en cada valor
+    const elegidos = new Set(Array.isArray(c.valor) ? c.valor : []);
+    caja.innerHTML = `<input class="form-control" data-busca placeholder="Filtrar la lista…"><div class="ap-valores"><span class="pm-sub">Cargando valores…</span></div>`;
+    const r = await sugerencias(c.campo);
+    const lista = caja.querySelector('.ap-valores'); if (!lista) return;
+    if (!r.success) { lista.innerHTML = `<span class="pm-sub">${escapar(r.message)}</span>`; return; }
+    lista.innerHTML = r.valores.filter(v => v.valor !== '(vacío)').map(v => `<label><input type="checkbox" value="${escapar(v.valor)}" ${elegidos.has(v.valor) ? 'checked' : ''}>
+      <span>${escapar(v.valor)}</span><small>${fmt(v.clientes)}</small></label>`).join('');
+    lista.onchange = () => set('valor', [...lista.querySelectorAll('input:checked')].map(x => x.value));
+    caja.querySelector('[data-busca]').oninput = e => { const q = e.target.value.toUpperCase();
+      lista.querySelectorAll('label').forEach(l => { l.hidden = q && !l.textContent.toUpperCase().includes(q); }); };
+  }
+  $('apFiltros').addEventListener('change', e => {
+    const el = e.target.closest('.ap-cond'); if (!el) return;
+    const c = nodo(el.dataset.ruta);
+    if (e.target.matches('[data-campo]')) {
+      const cp = campos.find(x => x.nombre.toLowerCase() === e.target.value.trim().toLowerCase());
+      if (!cp) { aviso('Elige una variable de la lista.', 'warning'); return; }
+      c.campo = cp.clave; c.op = cp.operadores[0][0]; c.valor = c.valor2 = null;
+      if (cp.tipo === 'num') c.op = 'entre';
+      pintarFiltros(); filtroCambio();
+    } else if (e.target.matches('[data-op]')) {
+      c.op = e.target.value; c.valor = c.valor2 = null; pintarFiltros(); filtroCambio();
+    }
+  });
+  $('apFiltros').addEventListener('click', e => {
+    const u = e.target.closest('.ap-union button');
+    if (u) { nodo(u.parentElement.dataset.ruta).union = u.dataset.u; pintarFiltros(); filtroCambio(); return; }
+    const del = e.target.closest('[data-del]');
+    if (del) { const partes = del.dataset.del.split('.'), i = Number(partes.pop());
+      nodo(partes.join('.')).items.splice(i, 1); pintarFiltros(); filtroCambio(); return; }
+    const ok = e.target.closest('[data-aceptar]');
+    if (ok) { const c = nodo(ok.dataset.aceptar);
+      if (!filtrosLimpios(c)) { aviso('Completa la condición: elige o escribe el valor.', 'warning'); return; }
+      c.listo = true; pintarFiltros(); filtroCambio(); return; }
+    const ed = e.target.closest('[data-editar]');
+    if (ed) { nodo(ed.dataset.editar).listo = false; pintarFiltros(); return; }
+    const add = e.target.closest('[data-add]');
+    if (add) { nodo(add.dataset.add).items.push(nuevaCond()); pintarFiltros(); }
+  });
+  $('apFilCond').onclick = () => { filtros.items.push(nuevaCond()); pintarFiltros(); };
+  $('apFilGrupo').onclick = () => { filtros.items.push({ union: 'O', items: [nuevaCond(), nuevaCond()] }); pintarFiltros(); };
+  $('apFilLimpiar').onclick = () => { filtros = { union: 'Y', items: [] }; pintarFiltros(); filtroCambio(); };
+  // Conteo en vivo: cuántos del intradía cumplen y cuántos cumple cada condición sola (para ver cuál vacía la base).
+  function filtroCambio() {
+    cambio();
+    clearTimeout(tFil);
+    tFil = setTimeout(contarFiltros, 700);
+  }
+  async function contarFiltros() {
+    const f = filtrosLimpios();
+    if (!f) { $('apFilTotal').textContent = ''; $('apFilFrase').textContent = '';
+      $('apFiltros').querySelectorAll('[data-cuenta]').forEach(x => { x.textContent = ''; }); return; }
+    if (!marcados('apOperaciones').length) { $('apFilTotal').textContent = 'Elige una operación para contar.'; return; }
+    $('apFilTotal').textContent = 'Contando…';
+    const r = await api('/api/sms/apoyos/contar', { method: 'POST', body: pedido() });
+    if (!r.success) { $('apFilTotal').textContent = r.message; return; }
+    $('apFilTotal').textContent = `→ ${fmt(r.total)} clientes cumplen los filtros (de ${fmt(r.universo)} en la operación)`;
+    $('apFilFrase').textContent = r.frase;
+    // la cuenta de cada condición del primer nivel (las que quedaron completas, en orden)
+    const completas = filtros.items.map((x, i) => [i, filtrosLimpios(x)]).filter(([, x]) => x);
+    completas.forEach(([i], k) => {
+      const cuenta = r.condiciones[k]; if (!cuenta) return;
+      const el = $('apFiltros').querySelector(`.ap-cond[data-ruta="r.${i}"] [data-cuenta]`) || $('apFiltros').querySelector(`[data-cuenta-grupo="r.${i}"]`);
+      filtros.items[i].cuenta = cuenta.clientes;
+      if (el) el.textContent = filtros.items[i].listo ? `· ${fmt(cuenta.clientes)} clientes`
+        : `Sola, ${filtros.items[i].items ? 'este grupo' : 'esta condición'} la cumplen ${fmt(cuenta.clientes)} clientes`;
+    });
+  }
+
+  // ── Paso 3: consolidado ──
+  function pedido() {
+    return { estrategia: $('apEstrategia').value, desde: $('apDesde').value, hasta: $('apHasta').value, etapas: marcados('apEtapas'),
+             incluir_ya_recibieron: $('apYaRecibieron').checked, operaciones: marcados('apOperaciones'),
+             operadores: marcados('apOperadores'), quitar_contacto_mes: $('apSinContactoMes').checked, skill: $('apSkill').value,
+             texto: $('apTexto').value, id_mensaje: $('apId').value, link: $('apLink').value,
+             campana: $('apCampana').value, filtros: filtrosLimpios() };
+  }
+  function cambio() {
+    if (!token) return;
+    token = '';
+    $('apEnviar').disabled = true;
+    $('apEnviarNota').textContent = 'Cambiaste algo: vuelve a «Ver consolidado».';
+    $('apConsolidado').style.opacity = .45;
+  }
+  const fila = (l, v, clase) => `<tr class="${clase || ''}"><td>${l}</td><td class="num">${v}</td></tr>`;
+  async function consolidar() {
+    const p = pedido();
+    if (!p.operaciones.length && !p.operadores.length) { aviso('Elige al menos una operación (paso 1).', 'warning'); return; }
+    if (!p.texto.trim() || !p.id_mensaje.trim()) { aviso('Falta el mensaje o su ID (paso 2).', 'warning'); return; }
+    $('apConsolidar').disabled = true; $('apConsEstado').textContent = 'Armando la base…';
+    $('apConsolidado').style.opacity = 1;
+    $('apConsolidado').innerHTML = '<div class="pm-barra-progreso"><div style="width:45%"></div></div>';
+    const r = await api('/api/sms/apoyos/consolidado', { method: 'POST', body: p });
+    $('apConsolidar').disabled = !PUEDE; $('apConsEstado').textContent = '';
+    if (!r.success) { $('apConsolidado').innerHTML = `<div class="pm-aviso err">${escapar(r.message)}</div>`; return; }
+    const s = r.resumen, salenBase = s.motivos, salenCarga = Object.entries(r.quitados || {});
+    const salen = salenBase.reduce((a, [, n]) => a + n, 0) + salenCarga.reduce((a, [, n]) => a + n, 0);
+    $('apConsolidado').innerHTML = `
+      <div class="pm-kpis">
+        <div class="pm-kpi"><div class="l">Cumplen la estrategia</div><div class="v">${fmt(s.cumplen)}</div><div class="s">${escapar(s.periodo)}</div></div>
+        <div class="pm-kpi"><div class="l">Salen por exclusiones</div><div class="v">${fmt(salen)}</div><div class="s">detalle abajo</div></div>
+        <div class="pm-kpi"><div class="l">Se enviarían</div><div class="v">${fmt(r.a_enviar)}</div><div class="s">clientes</div></div>
+        <div class="pm-kpi"><div class="l">SMS</div><div class="v">${fmt(r.partes)}</div><div class="s">${r.dos_o_mas ? fmt(r.dos_o_mas) + ' clientes con 2 SMS' : '1 SMS por cliente'}</div></div>
+      </div>
+      <div class="ap-cols">
+        <table class="pm-tabla"><thead><tr><th>Cómo queda la base</th><th class="num">Clientes</th></tr></thead><tbody>
+          ${fila('Cumplen la estrategia', fmt(s.cumplen))}
+          ${salenBase.map(([k, n]) => fila('− ' + escapar(k), fmt(n), 'ap-sale')).join('')}
+          ${salenCarga.map(([k, n]) => fila('− ' + escapar(k), fmt(n), 'ap-sale')).join('')}
+          ${fila('<b>Se enviarían</b>', '<b>' + fmt(r.a_enviar) + '</b>')}
+        </tbody></table>
+        <table class="pm-tabla"><thead><tr><th>Por operación · operador</th><th class="num">En la base</th></tr></thead><tbody>
+          ${Object.entries(s.por_operador).map(([k, n]) => fila(escapar(k), fmt(n))).join('') || fila('—', 0)}
+        </tbody></table>
+        <table class="pm-tabla"><thead><tr><th>Por etapa (Ciclo de clientes)</th><th class="num">En la base</th></tr></thead><tbody>
+          ${Object.entries(s.por_etapa || {}).map(([k, n]) => fila(escapar(k), fmt(n))).join('') || fila('—', 0)}
+        </tbody></table>
+      </div>
+      <div class="pm-sub" style="margin-top:6px">${s.comerciales ? 'Con «Todos» y sin etapa se quitan además acuerdos, pagos y otras prioridades (regla de las bases diarias).' : 'Acuerdos, pagos y otras prioridades los decide la estrategia o la etapa elegida.'}
+        ${s.quitar_contacto_mes ? '' : ' No se quitaron los contactados este mes.'}</div>
+      ${r.filtro_cartera ? `<div class="pm-sub" style="margin-top:6px">${escapar(r.filtro_cartera)}</div>` : ''}
+      ${(r.ejemplos || []).length ? `<div class="pm-sub" style="margin-top:10px">Así les llegaría ([Operador] según el operador de cada cliente):</div>` + r.ejemplos.map(e => `<div class="pm-ejemplo"><b>${escapar(e.celular)}</b> ${escapar(e.texto)}</div>`).join('') : ''}`;
+    token = r.token || '';
+    $('apEnviar').disabled = !token || !PUEDE;
+    $('apEnviarNota').textContent = token ? `Listo para enviar a aprobar (el consolidado vale ${r.minutos} minutos).` : 'No quedó ningún cliente para enviar.';
+    if (!$('apCampana').value) {
+      const e = op.estrategias.find(x => x.clave === p.estrategia);
+      $('apCampana').value = ['APOYO', ...(p.operadores.length ? p.operadores : p.operaciones), e && e.clave !== 'todos' ? e.titulo : ''].filter(Boolean).join(' ').toUpperCase();
+    }
+  }
+  $('apConsolidar').onclick = consolidar;
+
+  // ── Paso 4: enviar a aprobar ──
+  async function enviar(reemplazar) {
+    const body = { ...pedido(), token, solicitado_por: $('apSolicita').value, objetivo: $('apObj').value,
+                   notas: $('apNotas').value, proveedor: $('apProv').value, reemplazar: !!reemplazar };
+    if (!body.campana.trim()) { aviso('Ponle nombre al apoyo.', 'warning'); return; }
+    $('apEnviar').disabled = true; $('apEnviarNota').textContent = 'Guardando…';
+    const r = await api('/api/sms/apoyos/enviar-aprobar', { method: 'POST', body });
+    if (!r.success && r.existe) { if (confirm(r.message)) return enviar(true); $('apEnviar').disabled = false; return; }
+    if (!r.success) { aviso(r.message, 'error'); $('apEnviar').disabled = false; $('apEnviarNota').textContent = ''; return; }
+    token = ''; $('apEnviarNota').textContent = '';
+    aviso(`Apoyo enviado a aprobar: ${fmt(r.linea.clientes)} clientes. Ya está en la Parrilla de hoy «Por aprobar».`, 'success');
+    await leer();
+  }
+  $('apEnviar').onclick = () => enviar(false);
+
+  // ── Apoyos de hoy ──
+  function estado(l) {
+    if (l.estado === 'por_aprobar') return '<span class="pm-chip ojo">Por aprobar</span>';
+    if (l.estado === 'rechazada') return `<span class="pm-chip mal">No aprobado</span><div class="pm-sub">${escapar(l.motivo_rechazo)} · ${escapar(l.aprobado_por)}</div>`;
+    const c = (l.cargues || []).map(chipCargue).join(' ') || ((l.bitacora || []).length ? '<span class="pm-chip ok">Cargado</span>' : '<span class="pm-chip va">Aprobado · por cargar</span>');
+    return c + (l.aprobado_por ? `<div class="pm-sub">aprobó ${escapar(l.aprobado_por)}</div>` : '');
+  }
+  function acciones(l, i) {
+    if (l.estado === 'por_aprobar' && APRUEBA)
+      return `<div class="pm-acciones"><button class="btn btn-success btn-sm" data-a="${i}">Aprobar</button><button class="btn btn-outline-danger btn-sm" data-r="${i}">No aprobar</button></div>`;
+    if (l.estado === 'activa' && PUEDE) return `<button class="btn btn-primary btn-sm" data-c="${i}">Revisar y cargar</button>`;
+    return '';
+  }
+  async function leer() {
+    const r = await api('/api/sms/parrilla?anuladas=1');
+    if (!r.success) { $('apCuerpo').innerHTML = `<tr><td colspan="7">${escapar(r.message)}</td></tr>`; return; }
+    lineas = r.lineas.filter(l => l.tipo === 'apoyo' && l.estado !== 'anulada');
+    const orden = { por_aprobar: 0, activa: 1, rechazada: 2 };
+    lineas.sort((a, b) => (orden[a.estado] ?? 3) - (orden[b.estado] ?? 3));
+    $('apCuerpo').innerHTML = lineas.map((l, i) => `<tr>
+      <td>${estado(l)}</td>
+      <td><div class="pm-campana">${escapar(l.campana)}</div><div class="pm-sub">${escapar(l.caracteristicas || l.familia)}</div></td>
+      <td class="nw">${escapar(l.id_mensaje)}<br>${chipCta(l.cta)}</td>
+      <td class="pm-texto">${escapar(l.texto)}</td>
+      <td class="num">${fmt(l.clientes)}${l.control ? `<div class="pm-sub">+${fmt(l.control)} control</div>` : ''}</td>
+      <td>${escapar(l.solicitado_por || l.creado_por || '')}${l.notas ? `<div class="pm-sub">${escapar(l.notas)}</div>` : ''}</td>
+      <td>${acciones(l, i)}</td></tr>`).join('')
+      || '<tr><td colspan="7" class="pm-sub">Todavía no hay apoyos hoy.</td></tr>';
+    $('apCuerpo').querySelectorAll('[data-c]').forEach(b => b.onclick = () => PM.revisarYCargar(lineas[b.dataset.c], PUEDE));
+    $('apCuerpo').querySelectorAll('[data-a]').forEach(b => b.onclick = () => decidir(lineas[b.dataset.a], true));
+    $('apCuerpo').querySelectorAll('[data-r]').forEach(b => b.onclick = () => decidir(lineas[b.dataset.r], false));
+  }
+  async function decidir(l, aprobar) {
+    let motivo = '';
+    if (!aprobar) { motivo = prompt(`¿Por qué no se aprueba «${l.campana}»? Lo verá quien lo pidió.`) || ''; if (!motivo.trim()) return; }
+    const r = await api(`/api/sms/parrilla/${encodeURIComponent(l.linea_id)}/aprobar`, { method: 'POST', body: { aprobar, motivo } });
+    if (!r.success) { aviso(r.message, 'error'); return; }
+    aviso(aprobar ? 'Apoyo aprobado: ya se puede cargar.' : 'Apoyo marcado como no aprobado.', 'success');
+    await leer();
+  }
+  PM.alCerrar = leer;
+
+  // ── Excel (para quien ya tiene la base) ──
+  async function subirExcel(reemplazar) {
+    const form = new FormData($('apForm'));
+    if (reemplazar) form.append('reemplazar', '1');
+    $('axSubir').disabled = true;
+    const r = await api('/api/sms/apoyos', { method: 'POST', form });
+    $('axSubir').disabled = false;
+    if (!r.success && r.existe) { if (confirm(r.message)) return subirExcel(true); return; }
+    if (!r.success) { aviso(r.message, 'error'); return; }
+    aviso(`Excel subido y enviado a aprobar: ${fmt(r.linea.clientes)} clientes.`, 'success');
+    await leer();
+  }
+  $('apForm').onsubmit = e => { e.preventDefault(); subirExcel(false); };
+
+  opciones().then(siguiente);
+  cargarCampos();
+  leer();
+})();
+</script>
+{% endblock %}

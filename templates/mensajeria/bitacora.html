@@ -1,0 +1,156 @@
+{% extends "layouts/adminlte.html" %}
+{# SMS › Bitácora (parrilla_web.py, 18/12/2026): lo que salió de la parrilla, en BigQuery Mensajeria.Omnic_Parrilla_Bitacora.
+   Entra solo al cargar desde Omnic; lo cargado a mano en COCOM/Raptor se pasa con «Ya se cargó» o desde «Vistas en Infobip». #}
+{% block title %}Bitácora SMS{% endblock %}
+{% block page_title %}Bitácora de mensajería{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Lo que salió de la parrilla: cuándo, cuánto, por dónde y quién lo cargó</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Bitácora</li>{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='omnic/parrilla.css') }}">{% endblock %}
+
+{% block content %}
+{% with grupo='bitacora', activa='bitacora' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}
+<div class="pm-barra">
+  <div class="form-group"><label for="btDesde">Desde</label><input type="date" id="btDesde" class="form-control form-control-sm"></div>
+  <div class="form-group"><label for="btHasta">Hasta</label><input type="date" id="btHasta" class="form-control form-control-sm"></div>
+  <div class="form-group"><label for="btDias">Respuesta en</label><select id="btDias" class="form-control form-control-sm">
+    <option value="1">el mismo día</option><option value="3" selected>3 días</option><option value="7">7 días</option></select></div>
+  <button class="btn btn-outline-secondary btn-sm" id="btVer"><i class="fas fa-rotate"></i> Actualizar</button>
+  <button class="btn btn-outline-secondary btn-sm" id="btCsv"><i class="fas fa-file-csv"></i> CSV</button>
+  <a class="btn btn-outline-secondary btn-sm" id="btParrilla" href="/sms/parrilla"><i class="fas fa-table-list"></i> Parrilla</a>
+</div>
+<div class="pm-avisos" id="btAvisos"></div>
+<div class="pm-kpis franja-kpis" id="btKpis"></div>
+<div class="pm-kpis" id="btCtas" style="margin-top:8px"></div>
+<div class="pm-sub" style="margin:6px 0 10px">Respuesta = clientes a los que les llegó el SMS y que después: llamaron al inbound (PBX, skill 9057 opción 1),
+  escribieron por WhatsApp (WS), pagaron (PAG) o dieron clic (LAND). Hoy cuenta lo del mismo día; los días anteriores, la ventana elegida
+  (los clics de COCOM llegan al día siguiente). Control = el 10 % que no recibió el SMS: la diferencia es lo que aportó el mensaje.</div>
+<div id="btDetectadas"></div>
+<div class="pm-caja">
+  <table class="pm-tabla">
+    <thead><tr><th>Fecha</th><th>Hora</th><th>Canal</th><th>Envío</th><th>ID Campaña</th><th>ID Mensaje</th><th>Operador</th>
+      <th>Texto</th><th class="num">Cantidad</th><th class="num">Entregados</th><th>CTA</th><th class="num">Respuesta del CTA</th>
+      <th class="num">Control</th><th>Otras respuestas</th><th>Por</th><th>Cómo</th><th>Quién</th><th>Notas</th><th></th></tr></thead>
+    <tbody id="btCuerpo"><tr><td colspan="19" class="pm-sub">Cargando…</td></tr></tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/parrilla.js') }}"></script>
+<script>
+(function () {
+  const { $, fmt, escapar, aviso, api } = PM;
+  const hoy = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+  const q = new URLSearchParams(location.search);
+  $('btDesde').value = q.get('desde') || q.get('fecha') || hoy;
+  $('btHasta').value = q.get('hasta') || q.get('fecha') || $('btDesde').value;
+  const COMO = { omnic: 'Cargada desde Omnic', manual: 'Marcada a mano', detectada: 'Vista en Infobip' };
+  let datos = null;
+
+  async function leer(refrescar) {
+    $('btCuerpo').innerHTML = '<tr><td colspan="19" class="pm-sub">Cargando…</td></tr>';
+    const r = await api(`/api/sms/bitacora?desde=${$('btDesde').value}&hasta=${$('btHasta').value}&dias=${$('btDias').value}${refrescar ? '&refrescar=1' : ''}`);
+    if (!r.success) { aviso(r.message, 'error'); $('btCuerpo').innerHTML = `<tr><td colspan="19">${escapar(r.message)}</td></tr>`; return; }
+    datos = r;
+    pintar();
+  }
+
+  function pintar() {
+    const r = datos, regs = r.registros;
+    $('btParrilla').href = `/sms/parrilla?fecha=${r.desde}`;
+    const total = regs.reduce((s, x) => s + (x.cantidad || 0), 0);
+    const porProv = p => regs.filter(x => x.proveedor === p).reduce((s, x) => s + (x.cantidad || 0), 0);
+    $('btKpis').innerHTML = [
+      ['Envíos en la bitácora', fmt(regs.length), r.desde === r.hasta ? r.desde : `${r.desde} a ${r.hasta}`],
+      ['SMS que salieron', fmt(total), 'suma de Cantidad'],
+      ['Por COCOM / Raptor', `${fmt(porProv('COCOM'))} / ${fmt(porProv('RAPTOR'))}`, 'SMS'],
+      ['Vistas en Infobip sin bitácora', fmt(r.detectadas.length), r.desde === r.hasta ? 'revisa y pásalas' : 'solo se buscan con un día'],
+    ].map(([l, v, s]) => `<div class="pm-kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+
+    const QUE = { PBX: ['Llamadas al inbound', 'clientes que llamaron'], WS: ['WhatsApp', 'clientes que escribieron'],
+                  PAG: ['Pagos', 'clientes que pagaron'], LAND: ['Clics', 'clientes que dieron clic'] };
+    $('btCtas').innerHTML = Object.entries(QUE).map(([c, [titulo, sub]]) => {
+      const del = regs.filter(x => x.cta === c);
+      if (!del.length) return '';
+      const n = del.reduce((s, x) => s + (x.respuesta.n || 0), 0), base = del.reduce((s, x) => s + (x.respuesta.base || 0), 0);
+      return `<div class="pm-kpi"><div class="l">${PM.chipCta(c)} ${titulo}</div><div class="v">${fmt(n)}</div>
+        <div class="s">${sub} · ${base ? (100 * n / base).toFixed(2).replace('.', ',') + ' %' : '—'} de ${fmt(base)} con SMS · ${del.length} envíos</div></div>`;
+    }).join('');
+    if (r.aviso_respuestas) aviso(r.aviso_respuestas, 'warning');
+    $('btDetectadas').innerHTML = !r.detectadas.length ? '' : `
+      <div class="pm-aviso warn" style="margin-bottom:8px">Estas líneas ya tienen SMS en Infobip pero no están en la Bitácora
+        (se cargaron a mano en COCOM). Revisa la cantidad y pásalas.</div>
+      <div class="pm-caja" style="max-height:none;margin-bottom:16px"><table class="pm-tabla">
+        <thead><tr><th>Envío</th><th>ID Mensaje</th><th>Operador</th><th class="num">SMS vistos</th><th>Primera</th><th>Última</th><th></th></tr></thead>
+        <tbody>${r.detectadas.map((d, i) => `<tr><td class="c-camp"><b>${escapar(d.campana)}</b></td><td class="nw">${escapar(d.id_mensaje)}</td>
+          <td>${escapar(d.familia || '')}</td><td class="num">${fmt(d.cantidad)}</td><td>${escapar(d.primera || '')}</td><td>${escapar(d.ultima || '')}</td>
+          <td>${r.puede_cargar ? `<button class="btn btn-primary btn-sm" data-det="${i}">Pasar a la Bitácora</button>` : ''}</td></tr>`).join('')}</tbody>
+      </table></div>`;
+    document.querySelectorAll('[data-det]').forEach(b => b.onclick = () => {
+      const d = r.detectadas[b.dataset.det];
+      PM.marcarCargada({ ...d, fecha: r.desde }, { cantidad: d.cantidad, hora: d.primera, origen: 'detectada', proveedor: d.proveedor }, () => leer());
+    });
+
+    $('btCuerpo').innerHTML = regs.map((x, i) => `<tr>
+      <td class="nw">${escapar(x.fecha)}</td><td class="nw">${escapar((x.cargado_en || '').slice(11, 16))}</td><td>${escapar(x.canal)}</td>
+      <td class="c-camp"><b>${escapar(x.envio)}</b></td><td class="nw">${escapar(x.id_campana)}</td><td class="nw">${escapar(x.id_mensaje)}</td>
+      <td>${escapar(x.operador)}</td><td class="c-sms">${escapar(x.texto)}</td>
+      <td class="num">${fmt(x.cantidad)}</td>
+      <td class="num">${x.entregados == null ? '—' : fmt(x.entregados)}${x.fallidos ? `<div class="pm-sub">${fmt(x.fallidos)} fallidos</div>` : ''}</td>
+      <td>${PM.chipCta(x.cta)}</td>
+      ${respuesta(x.respuesta)}
+      <td>${escapar(x.proveedor)}</td><td>${escapar(COMO[x.origen] || x.origen)}</td><td class="nw">${escapar((x.usuario || '').split('@')[0])}</td>
+      <td class="c-larga">${escapar(x.notas || '')}</td>
+      <td>${r.puede_cargar ? `<div class="pm-acciones"><button class="btn btn-outline-secondary btn-sm" data-cor="${i}">Corregir</button>
+        <button class="btn btn-outline-danger btn-sm" data-qui="${i}">Quitar</button></div>` : ''}</td></tr>`).join('')
+      || '<tr><td colspan="19" class="pm-sub">Nada en la bitácora para estas fechas.</td></tr>';
+    document.querySelectorAll('[data-cor]').forEach(b => b.onclick = () => {
+      const x = regs[b.dataset.cor];
+      PM.marcarCargada({ linea_id: x.linea_id, campana: x.envio, id_mensaje: x.id_mensaje, proveedor: x.proveedor },
+        { cantidad: x.cantidad, hora: (x.cargado_en || '').slice(11, 16), proveedor: x.proveedor, notas: x.notas,
+          origen: x.origen === 'omnic' ? 'manual' : x.origen, registro_id: x.registro_id }, () => leer());
+    });
+    document.querySelectorAll('[data-qui]').forEach(b => b.onclick = async () => {
+      const x = regs[b.dataset.qui];
+      if (!confirm(`¿Quitar «${x.envio}» de la Bitácora? La línea vuelve a «Por cargar» en la Parrilla (no borra ningún SMS).`)) return;
+      const r2 = await api(`/api/sms/parrilla/bitacora/${x.registro_id}/anular?fecha=${x.fecha}`, { method: 'POST', body: {} });
+      aviso(r2.success ? 'Quitado de la Bitácora.' : r2.message, r2.success ? 'success' : 'error');
+      if (r2.success) leer();
+    });
+  }
+
+  const pc = v => v == null ? '—' : `${Number(v).toFixed(2).replace('.', ',')} %`;
+  function respuesta(rp) {
+    if (rp.sin_datos) return `<td class="num pm-sub" colspan="3">${rp.ventana === 'hoy' ? 'Aún sin datos de hoy' : 'Sin datos (COCOM reporta al día siguiente)'}</td>`;
+    const QUE = { inbound: 'llamaron', whatsapp: 'escribieron por WS', pago: 'pagaron', clic: 'dieron clic' };
+    const cta = rp.n == null ? '<span class="pm-sub">sin CTA</span>'
+      : `<b>${fmt(rp.n)}</b> ${QUE[rp.que]}<div class="pm-sub">${pc(rp.tasa)} de ${fmt(rp.base)} · ${escapar(rp.ventana)}</div>`;
+    const ctl = rp.tasa_control == null || !rp.ctl_base ? '<span class="pm-sub">sin control</span>'
+      : `${pc(rp.tasa_control)}<div class="pm-sub">efecto ${rp.efecto >= 0 ? '+' : ''}${String(rp.efecto).replace('.', ',')} pts</div>`;
+    const otras = [['inbound', 'llamaron'], ['whatsapp', 'WS'], ['pago', 'pagaron'], ['clic', 'clic']]
+      .filter(([k]) => k !== rp.que && rp[k]).map(([k, t]) => `${fmt(rp[k])} ${t}`).join(' · ')
+      + (rp.valor_pago ? ` · $${fmt(Math.round(rp.valor_pago))} pagado` : '');
+    return `<td class="num">${cta}</td><td class="num">${ctl}</td><td class="pm-sub">${otras || '—'}</td>`;
+  }
+
+  $('btCsv').onclick = () => {
+    if (!datos) return;
+    const cols = ['fecha', 'cargado_en', 'canal', 'envio', 'id_campana', 'id_mensaje', 'operador', 'texto', 'cantidad', 'entregados', 'proveedor', 'origen', 'usuario', 'notas'];
+    const ext = ['cta', 'respuesta_cta', 'clientes_con_sms', 'tasa_cta', 'tasa_control', 'efecto', 'llamaron', 'whatsapp', 'pagaron', 'clic', 'valor_pago', 'ventana'];
+    const fila = x => cols.map(c => x[c]).concat([x.cta, x.respuesta.n, x.respuesta.base, x.respuesta.tasa, x.respuesta.tasa_control,
+      x.respuesta.efecto, x.respuesta.inbound, x.respuesta.whatsapp, x.respuesta.pago, x.respuesta.clic, x.respuesta.valor_pago, x.respuesta.ventana]);
+    const csv = '\ufeff' + [cols.concat(ext).join(';')].concat(datos.registros.map(x => fila(x).map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';'))).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = `bitacora_sms_${datos.desde}_${datos.hasta}.csv`;
+    a.click();
+  };
+  $('btVer').onclick = () => leer(true);
+  $('btDesde').onchange = () => { if ($('btHasta').value < $('btDesde').value) $('btHasta').value = $('btDesde').value; leer(); };
+  $('btHasta').onchange = () => leer();
+  $('btDias').onchange = () => leer();
+  PM.alCerrar = () => {};
+  leer();
+})();
+</script>
+{% endblock %}

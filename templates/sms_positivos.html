@@ -3,9 +3,9 @@
    operación con su Excel, tortas por campaña) más la tabla por campaña y la lista de personas.
    Datos: /api/sms/positivos (positivos_sms.resumen); Excel: /api/sms/positivos/descargar. #}
 {% block title %}Positivos SMS{% endblock %}
-{% block page_title %}Positivos de SMS{% endblock %}
+{% block page_title %}Resultados por campaña{% endblock %}
 {% block page_subtitle %}<small class="text-muted">Clientes que después del SMS hicieron clic en el link, llamaron, escribieron por WhatsApp o pagaron, por operación y campaña</small>{% endblock %}
-{% block breadcrumb %}<li class="breadcrumb-item active">Positivos SMS</li>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Resultados por campaña</li>{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -59,6 +59,7 @@
 {% endblock %}
 
 {% block content %}
+{% with grupo='resultados', activa='mes' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}
 <div class="card card-outline card-primary">
   <div class="card-header"><h3 class="card-title"><i class="fas fa-filter mr-1"></i> Filtros</h3></div>
   <div class="card-body">

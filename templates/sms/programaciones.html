@@ -400,6 +400,7 @@
 {% endblock %}
 
 {% block content %}
+{% with grupo='programaciones', activa='activas' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}
 
 <div id="smsToastArea"></div>
 
