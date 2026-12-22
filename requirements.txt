@@ -4,6 +4,7 @@ APScheduler>=3.10
 requests>=2.31
 openpyxl>=3.0
 google-cloud-bigquery>=3.0
+pydata-google-auth>=1.8
 pandas>=2.0
 pytz
 holidays>=0.50

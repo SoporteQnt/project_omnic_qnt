@@ -10,6 +10,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
 from google.oauth2 import service_account
+import credenciales_google
 
 # Ruta a tu llave JSON de Google Cloud (MUY IMPORTANTE)
 BASE_DIR = Path(__file__).resolve().parent
@@ -31,7 +32,15 @@ CREDENTIAL_PATHS.extend([
 creds = None
 client = None
 selected_key_path = None
-for key_path in CREDENTIAL_PATHS:
+# La sesión de una persona (config/google_usuario.json) va antes que la cuenta de servicio;
+# GOOGLE_APPLICATION_CREDENTIALS, si está definida, sigue mandando.
+if not ENV_CREDENTIAL_PATH:
+    creds = credenciales_google.credenciales_usuario()
+    if creds is not None:
+        selected_key_path = credenciales_google.ARCHIVO_USUARIO
+        client = bigquery.Client(credentials=creds, project=PROJECT_ID)
+        print(f"[OK] Credenciales de usuario cargadas desde: {selected_key_path}")
+for key_path in (CREDENTIAL_PATHS if client is None else []):
     try:
         if key_path and key_path.exists():
             selected_key_path = key_path
