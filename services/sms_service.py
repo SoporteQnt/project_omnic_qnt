@@ -1374,7 +1374,10 @@ def verificar_lista_negra(client, phones: List[str]) -> Set[str]:
         
         rows = client.query(query, job_config=job_config).result()
         blocked_10 = {str(row.telefono).strip() for row in rows}
-        
+        # Más los números que Omnic quita siempre (numeros_excluidos.py).
+        import numeros_excluidos
+        blocked_10 |= phones_10 & numeros_excluidos.telefonos()
+
         logger.info(f"📋 Lista negra: {len(blocked_10)} teléfonos de la consulta están en tutelas")
         
         # Encontrar qué teléfonos originales están bloqueados

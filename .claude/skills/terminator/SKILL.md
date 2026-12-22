@@ -30,7 +30,15 @@ positivos → saldo > 4 M con 3+ productos → saldo.
 **Fuera de todo:** operadores prohibidos, PAZ_SALVO, `Altura_mora` -99, acuerdo PAGADO PTE PYS, **pagó este
 mes** (nunca se le vuelve a llamar en el mes), grupo OTROS, sin teléfono que se pueda marcar (desconectado,
 equivocado, lista negra, ajeno o fuera de la familia ya vienen quitados por `telefonos_estado`). Acuerdo abierto
-con la próxima cuota a más de 7 días = **al día**: no se llama. Acuerdo del mes que no está ni en Recaudo ni en
+con la próxima cuota a más de 7 días = **al día**: no se llama.
+**Mantenimiento y Jurídico** (jcdelgadillo 03/12/2026, las mismas reglas de `filtro_cartera.py`, que antes solo
+se aplicaban al cargar): fuera la **etapa judicial cerrada** (`Etapa_Judicial__c` CONCURSAL, DEMANDA RECHAZADA,
+INEFICAZ, LIQUIDACION PATRIMONIAL, TERMINADA/TERMINADO, VENTA A TERCERO(S) CESION, VENTA DEUDU; o
+`SubEtapa_Judicial__c` CONCURSAL, DESISTIMIENTO TACITO, GARANTIA, FRACASO, DESISTIMIENTO, PAGO TOTAL; sin etapa
+se queda) y, solo en Mantenimiento, quien tiene **asesor de confirmación** (`QNT_Comercial.Intradia_Mantenimiento`).
+**Mantenimiento = solo MANTENIMIENTO-ESP-QNT y MANTENIMIENTO-QNT-MORAS-ALTAS** (`MANT_OPERADORES`; MANTENIMIENTO_DIGITAL
+y MANTENIMIENTO-QNT nunca entran a una tarea).
+Toda base de esas dos operaciones, aunque salga de una consulta de otra persona, lleva estos filtros. Acuerdo del mes que no está ni en Recaudo ni en
 Caídos: fuera. Si la tarea es para hoy, también sale quien tuvo contacto hoy.
 
 ### Por qué así (no lo cambies sin hablarlo)
@@ -75,7 +83,7 @@ campañas** en una tarea, y las llamadas (predictivo, audio, doble vía) nunca c
 `--saldo-min` / `--saldo-max` (saldo capital en pesos), `--perdidos-desde` / `--perdidos-hasta` (fecha del
 último contacto del perdido, AAAA-MM-DD; «perdidos de diciembre 2025 para atrás» = `--perdidos-hasta
 2025-12-31`), `--entidad "BANCOLOMBIA,BANCO DE BOGOTA"` (Entidad_principal que empieza así: toma
-BANCOLOMBIA2, BANCOLOMBIA3P1…), `--castigo-max 60` (menos de N meses de castigo, `TiempoCastigo__c`). Si una condición se puede leer de dos formas, muestra las dos cifras y pregunta. Quedan escritas
+BANCOLOMBIA2, BANCOLOMBIA3P1…), `--castigo-max 60` (menos de N meses de castigo, `TiempoCastigo__c`), `--barridos-ant-max 13` (hasta N días con barrido en el **cierre del mes anterior**, `Tablas_Mensuales.Campanas_intradia_AAAA_MM`; `--barridos-menos` usa el mes en curso). Si una condición se puede leer de dos formas, muestra las dos cifras y pregunta. Quedan escritas
 en la estrategia de la tarea.
 
 ## Cómo trabajas

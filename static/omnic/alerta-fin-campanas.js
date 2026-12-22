@@ -6,7 +6,9 @@
    ritmo de hoy), que da /api/ivr/estaq/fin-alertas (app.py, ivr_estaq_fin_alertas).
      · Se activa en cada navegador con la campana de la barra de arriba (apagada por defecto: así
        también se pide permiso para los avisos de Windows y se habilita el sonido).
-     · Avisa cuando a una campaña le faltan el umbral (30 o 20 min) y otra vez a los 10 min: aviso
+     · Solo en la ÚLTIMA vuelta de la campaña (1/1, 2/2, 4/4…): en las anteriores vuelve a empezar la base
+       y no termina (jtortiz 16/12/2026). El servidor ya manda solo esas.
+     · Avisa cuando a una campaña le faltan 20 min y otra vez a los 10 min (fijo: jtortiz 16/12/2026): aviso
        grande arriba de la página, sonido y aviso de Windows (sale aunque Omnic esté minimizado).
      · El aviso queda en todas las páginas y pestañas hasta «Entendido» (localStorage, por día).
      · Pregunta cada 45 s: menos de 1 minuto, para que pausa-refresco.js no la detenga con la
@@ -15,10 +17,10 @@
   const API = '/api/ivr/estaq/fin-alertas';
   const EN_VIVO = '/ivr/campanas-estaq';
   const CLAVE_CFG = 'omnicAlarmaFin';      // {activa, umbral, sonido}
-  const CLAVE_DIA = 'omnicAlarmaFinDia';   // {dia, avisadas: {id: nivel}, cerradas: {id: nivel}}
+  const CLAVE_DIA = 'omnicAlarmaFinDia';   // {dia, avisadas: {clave: nivel}, cerradas: {clave: nivel}}; clave = id-vVUELTA
   const CADA = 45 * 1000;
   const SEGUNDO_AVISO = 10;                // minutos
-  const UMBRALES = [30, 20];
+  const UMBRAL = 20;                       // minutos: primer aviso (fijo; antes se elegía 30 o 20)
   const DESDE_H = 6, HASTA_H = 20;
 
   const btn = document.getElementById('alarmaFinBtn');
@@ -31,7 +33,8 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nf = n => (n == null || n === '' ? '–' : Number(n).toLocaleString('es-CO'));
 
-  function cfg() { return Object.assign({ activa: false, umbral: 30, sonido: true }, leer(CLAVE_CFG, {})); }
+  // El umbral es fijo: un «30» guardado de antes en este navegador no cuenta.
+  function cfg() { return Object.assign({ activa: false, sonido: true }, leer(CLAVE_CFG, {}), { umbral: UMBRAL }); }
   function ponerCfg(cambios) { guardar(CLAVE_CFG, Object.assign(cfg(), cambios)); }
   function estadoDia() {
     const e = leer(CLAVE_DIA, {});
@@ -50,6 +53,8 @@
     if (min <= SEGUNDO_AVISO && umbral > SEGUNDO_AVISO) return 2;
     return min <= umbral ? 1 : 0;
   }
+  const claveDe = x => x.clave || x.id;   // por vuelta: lo avisado en una vuelta anterior no tapa la última
+  const vueltaTxt = x => (x.vueltas ? ` · última vuelta (${x.vuelta}/${x.vueltas})` : '');
   function enCuanto(min) {
     if (min == null) return '';
     if (min <= 0) return 'ya debería estar terminando';
@@ -157,8 +162,8 @@
       try {
         const min = faltanMin(x.hora);
         const n = new Notification(`⏰ ${x.nombre} termina ${enCuanto(min)}`, {
-          body: `~${x.hora} · #${x.id} · ${x.operacion} · faltan ${nf(x.faltan)} registros · ${nf(x.lineas)} ${x.lineas === 1 ? 'línea' : 'líneas'}`,
-          tag: `omnic-fin-${x.id}-${x.nivel}`, requireInteraction: true });
+          body: `~${x.hora} · #${x.id} · ${x.operacion}${vueltaTxt(x)} · faltan ${nf(x.faltan)} registros · ${nf(x.lineas)} ${x.lineas === 1 ? 'línea' : 'líneas'}`,
+          tag: `omnic-fin-${claveDe(x)}-${x.nivel}`, requireInteraction: true });
         n.onclick = () => { window.focus(); n.close(); };
       } catch (e) { /* sin avisos de Windows */ }
     });
@@ -185,7 +190,8 @@
     const e = estadoDia(), nuevas = [];
     ultimas.forEach(x => {
       const n = nivelDe(faltanMin(x.hora), c.umbral);
-      if (n && (e.avisadas[x.id] || 0) < n) { e.avisadas[x.id] = n; nuevas.push(Object.assign({ nivel: n }, x)); }
+      const k = claveDe(x);
+      if (n && (e.avisadas[k] || 0) < n) { e.avisadas[k] = n; nuevas.push(Object.assign({ nivel: n }, x)); }
     });
     if (nuevas.length) {
       guardar(CLAVE_DIA, e);
@@ -197,8 +203,8 @@
 
   function visibles() {
     const e = estadoDia();
-    return ultimas.filter(x => (e.avisadas[x.id] || 0) > (e.cerradas[x.id] || 0))
-      .map(x => Object.assign({ nivel: e.avisadas[x.id], min: faltanMin(x.hora) }, x))
+    return ultimas.filter(x => (e.avisadas[claveDe(x)] || 0) > (e.cerradas[claveDe(x)] || 0))
+      .map(x => Object.assign({ nivel: e.avisadas[claveDe(x)], min: faltanMin(x.hora) }, x))
       .sort((a, b) => (a.min == null ? 1e9 : a.min) - (b.min == null ? 1e9 : b.min));
   }
   function cerrar(ids) {
@@ -225,16 +231,16 @@
       ${xs.map(x => `<div class="it n${x.nivel}">
         <div class="h num">~${esc(x.hora)}<small>${esc(enCuanto(x.min))}</small></div>
         <div style="min-width:0"><div class="n" title="${esc(x.nombre)}">${esc(x.nombre)}</div>
-          <div class="s">#${esc(x.id)} · ${esc(x.operacion)}${x.creador ? ` · ${esc(x.creador)}` : ''}</div>
+          <div class="s">#${esc(x.id)} · ${esc(x.operacion)}${x.creador ? ` · ${esc(x.creador)}` : ''}${esc(vueltaTxt(x))}</div>
           <div class="s">Faltan ${nf(x.faltan)} registros · ${nf(x.lineas)} ${x.lineas === 1 ? 'línea' : 'líneas'}</div></div>
-        <div class="acc"><a href="${EN_VIVO}">Ver en En vivo</a><button type="button" data-cerrar="${esc(x.id)}">Entendido</button></div></div>`).join('')}
-      <div class="pie">Pronóstico de En vivo${horaListado ? ` de las ${esc(horaListado)}` : ''} (primera pasada por la base, al ritmo de hoy).
+        <div class="acc"><a href="${EN_VIVO}">Ver en En vivo</a><button type="button" data-cerrar="${esc(claveDe(x))}">Entendido</button></div></div>`).join('')}
+      <div class="pie">Pronóstico de En vivo${horaListado ? ` de las ${esc(horaListado)}` : ''} (la vuelta en curso, al ritmo de hoy). Solo campañas en su última vuelta.
         Avisa a los ${c.umbral} y a los ${SEGUNDO_AVISO} min.</div>`;
     const estaba = !panel.hidden;
     panel.hidden = false;
     if (recienSono || !estaba) { panel.classList.remove('nueva'); void panel.offsetWidth; panel.classList.add('nueva'); }
     recienSono = false;
-    panel.querySelector('[data-todas]').addEventListener('click', () => cerrar(xs.map(x => x.id)));
+    panel.querySelector('[data-todas]').addEventListener('click', () => cerrar(xs.map(claveDe)));
     panel.querySelectorAll('[data-cerrar]').forEach(b => b.addEventListener('click', () => cerrar([b.dataset.cerrar])));
   }
 
@@ -247,11 +253,11 @@
     else notif = '<button type="button" class="sec" data-permiso>Activar avisos de Windows</button>';
     menu.innerHTML = `<b><i class="fas fa-bell"></i> Alarma de campañas por terminar</b>
       <label><input type="checkbox" data-activa ${c.activa ? 'checked' : ''}> Activada en este navegador</label>
-      <div class="fila">Avisar cuando falten <select data-umbral>${UMBRALES.map(u => `<option value="${u}" ${u === c.umbral ? 'selected' : ''}>${u} min</option>`).join('')}</select> (y otra vez a los ${SEGUNDO_AVISO})</div>
+      <div class="fila">Avisa cuando falten <b>${UMBRAL} min</b> y otra vez a los <b>${SEGUNDO_AVISO} min</b></div>
       <div class="fila"><label><input type="checkbox" data-sonido ${c.sonido ? 'checked' : ''}> Con sonido</label><button type="button" class="sec" data-probar>Probar</button></div>
       ${notif}
-      <span class="nota">Sale en cualquier página de Omnic, con el pronóstico «Termina ~HH:MM» de En vivo (todas las operaciones).
-        ${c.activa && leida ? (fuera ? `Ahora no revisa: ${esc(fuera)}.` : `${ultimas.length ? `${ultimas.length} ${ultimas.length === 1 ? 'campaña con pronóstico' : 'campañas con pronóstico'} de terminar hoy.` : 'Ninguna campaña con pronóstico de terminar hoy todavía.'}${horaListado ? ` Listado de las ${esc(horaListado)}.` : ''}`) : ''}</span>`;
+      <span class="nota">Sale en cualquier página de Omnic, con el pronóstico «Termina ~HH:MM» de En vivo (todas las operaciones), solo cuando la campaña va en su última vuelta.
+        ${c.activa && leida ? (fuera ? `Ahora no revisa: ${esc(fuera)}.` : `${ultimas.length ? `${ultimas.length} ${ultimas.length === 1 ? 'campaña en su última vuelta' : 'campañas en su última vuelta'} con pronóstico de terminar hoy.` : 'Ninguna campaña en su última vuelta con pronóstico de terminar hoy todavía.'}${horaListado ? ` Listado de las ${esc(horaListado)}.` : ''}`) : ''}</span>`;
     menu.querySelector('[data-activa]').addEventListener('change', ev => {
       ponerCfg({ activa: ev.target.checked });
       if (ev.target.checked) {
@@ -261,7 +267,6 @@
       }
       pintar(); pintarMenu();
     });
-    menu.querySelector('[data-umbral]').addEventListener('change', ev => { ponerCfg({ umbral: +ev.target.value }); revisar(); pintarMenu(); });
     menu.querySelector('[data-sonido]').addEventListener('change', ev => ponerCfg({ sonido: ev.target.checked }));
     menu.querySelector('[data-probar]').addEventListener('click', () => { audio(); setTimeout(() => sonar(true), 60); });
     const p = menu.querySelector('[data-permiso]');

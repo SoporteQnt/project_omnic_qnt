@@ -1,0 +1,112 @@
+{% extends "layouts/adminlte.html" %}
+{# SMS › Resultados parrilla (parrilla_web.py, 18/12/2026): cada línea de la parrilla del periodo con lo que
+   pidió su CTA (PBX llamada, WS WhatsApp, PAG pago, LAND clic) en los clientes a los que les llegó, frente
+   al grupo de control de su base. Lo usa la skill /parrilla-mes para evaluar el mes y proponer el siguiente. #}
+{% block title %}Resultados de la parrilla{% endblock %}
+{% block page_title %}Resultados por campaña{% endblock %}
+{% block page_subtitle %}<small class="text-muted">Qué obtuvo cada línea según su CTA, frente a los clientes de control que no recibieron el SMS</small>{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Resultados por campaña</li>{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', filename='omnic/parrilla.css') }}">{% endblock %}
+
+{% block content %}
+{% with grupo='resultados', activa='parrilla' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}
+<div class="pm-barra">
+  <div class="form-group"><label for="reDesde">Desde</label><input type="date" id="reDesde" class="form-control form-control-sm"></div>
+  <div class="form-group"><label for="reHasta">Hasta</label><input type="date" id="reHasta" class="form-control form-control-sm"></div>
+  <div class="form-group"><label for="reDias">Respuesta en</label>
+    <select id="reDias" class="form-control form-control-sm"><option value="1">el mismo día</option><option value="3" selected>3 días</option><option value="7">7 días</option></select></div>
+  <div class="form-group"><label for="reFamilia">Familia</label><select id="reFamilia" class="form-control form-control-sm"><option value="">Todas</option></select></div>
+  <div class="form-group"><label for="reCta">CTA</label><select id="reCta" class="form-control form-control-sm"><option value="">Todos</option>
+    <option>PBX</option><option>WS</option><option>PAG</option><option>LAND</option></select></div>
+  <button class="btn btn-outline-secondary btn-sm" id="reVer"><i class="fas fa-magnifying-glass"></i> Ver</button>
+  <button class="btn btn-outline-secondary btn-sm" id="reCsv"><i class="fas fa-file-csv"></i> CSV</button>
+</div>
+<div class="pm-aviso info" style="margin-bottom:12px">Enviados = clientes a los que les llegó el SMS de la línea (lo cargado desde Omnic
+  se ve el mismo día; lo cargado en COCOM, desde el día siguiente). Control = el grupo de control de la base de la línea, que no recibió ese SMS.
+  <b>Efecto</b> = tasa de la respuesta del CTA en enviados − tasa en control (puntos): lo que aportó el SMS. Una línea sin control no tiene efecto.</div>
+<div class="pm-kpis franja-kpis" id="reCtas"></div>
+<div class="pm-caja">
+  <table class="pm-tabla">
+    <thead><tr><th>Campaña</th><th>Fecha</th><th>CTA</th><th class="num">Enviados</th><th class="num">Respuesta del CTA</th>
+      <th class="num">Control</th><th class="num">Efecto</th><th class="num">Llamó</th><th class="num">WhatsApp</th><th class="num">Pagó</th>
+      <th class="num">Clic</th><th class="num">Recaudo</th></tr></thead>
+    <tbody id="reCuerpo"><tr><td colspan="12" class="pm-sub">Elige el periodo y pulsa Ver.</td></tr></tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='omnic/parrilla.js') }}"></script>
+<script>
+(function () {
+  const { $, fmt, pct, escapar, aviso, api, chipCta } = PM;
+  const hoy = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+  $('reDesde').value = hoy.slice(0, 8) + '01';
+  $('reHasta').value = hoy;
+  let filas = [];
+  const RESP = { PBX: 'llamada', WS: 'WhatsApp', PAG: 'pago', LAND: 'clic' };
+
+  async function leer(refrescar) {
+    $('reCuerpo').innerHTML = '<tr><td colspan="12" class="pm-sub">Leyendo…</td></tr>';
+    const r = await api(`/api/sms/resultados?desde=${$('reDesde').value}&hasta=${$('reHasta').value}&dias=${$('reDias').value}${refrescar ? '&refrescar=1' : ''}`);
+    if (!r.success) { aviso(r.message, 'error'); $('reCuerpo').innerHTML = `<tr><td colspan="12">${escapar(r.message)}</td></tr>`; return; }
+    filas = r.filas;
+    const familias = [...new Set(filas.map(f => f.familia).filter(Boolean))].sort();
+    const sel = $('reFamilia'), actual = sel.value;
+    sel.innerHTML = '<option value="">Todas</option>' + familias.map(f => `<option>${escapar(f)}</option>`).join('');
+    sel.value = familias.includes(actual) ? actual : '';
+    pintar();
+  }
+
+  const efecto = e => e === null || e === undefined ? '<span class="pm-sub">—</span>'
+    : `<span class="pm-efecto ${e > 0 ? 'pos' : e < 0 ? 'neg' : ''}">${e > 0 ? '+' : ''}${Number(e).toLocaleString('es-CO', { maximumFractionDigits: 2 })} pp</span>`;
+
+  function visibles() {
+    return filas.filter(f => (!$('reFamilia').value || f.familia === $('reFamilia').value) && (!$('reCta').value || f.cta === $('reCta').value));
+  }
+
+  function pintar() {
+    const lista = visibles();
+    // Tarjeta por CTA: tasa ponderada por clientes y efecto ponderado de las líneas con control.
+    $('reCtas').innerHTML = ['PBX', 'WS', 'PAG', 'LAND'].map(c => {
+      const ls = lista.filter(f => f.cta === c);
+      const env = ls.reduce((a, f) => a + (f.env_clientes || 0), 0);
+      const resp = ls.reduce((a, f) => a + (f.env_clientes || 0) * (f.tasa_cta || 0) / 100, 0);
+      const conCtl = ls.filter(f => f.efecto !== null && f.efecto !== undefined);
+      const peso = conCtl.reduce((a, f) => a + (f.env_clientes || 0), 0);
+      const ef = peso ? conCtl.reduce((a, f) => a + (f.efecto || 0) * (f.env_clientes || 0), 0) / peso : null;
+      return `<div class="pm-kpi"><div class="l">${chipCta(c)} ${escapar(PM.CTA[c])}</div>
+        <div class="v">${env ? pct(resp / env * 100) : '—'}</div>
+        <div class="s">${fmt(ls.length)} líneas · ${fmt(env)} clientes · efecto ${ef === null ? '—' : (ef > 0 ? '+' : '') + ef.toFixed(2) + ' pp'}</div></div>`;
+    }).join('');
+    $('reCuerpo').innerHTML = lista.map(f => `<tr>
+      <td><div class="pm-campana">${escapar(f.campana)}</div><div class="pm-sub">${escapar(f.familia || '')} · ${escapar(f.id_mensaje)} · ${escapar(f.tipo)}</div></td>
+      <td>${escapar(f.fecha)}</td><td>${chipCta(f.cta)}</td>
+      <td class="num">${fmt(f.env_clientes)}</td>
+      <td class="num"><b>${pct(f.tasa_cta)}</b><div class="pm-sub">${escapar(RESP[f.cta] || '')}</div></td>
+      <td class="num">${f.ctl_clientes ? `${f.tasa_cta_control === null ? '—' : pct(f.tasa_cta_control)}<div class="pm-sub">${fmt(f.ctl_clientes)} clientes</div>` : '<span class="pm-sub">sin control</span>'}</td>
+      <td class="num">${efecto(f.efecto)}</td>
+      <td class="num">${fmt(f.env_inbound)}<div class="pm-sub">${pct(f.env_tasa_inbound)}</div></td>
+      <td class="num">${fmt(f.env_whatsapp)}<div class="pm-sub">${pct(f.env_tasa_whatsapp)}</div></td>
+      <td class="num">${fmt(f.env_pago)}<div class="pm-sub">${pct(f.env_tasa_pago)}</div></td>
+      <td class="num">${fmt(f.env_clic)}</td>
+      <td class="num">${f.env_valor_pago ? '$ ' + fmt(Math.round(f.env_valor_pago)) : '—'}</td></tr>`).join('')
+      || '<tr><td colspan="12" class="pm-sub">No hay líneas en el periodo.</td></tr>';
+  }
+
+  $('reCsv').onclick = () => {
+    const cols = ['fecha', 'familia', 'tipo', 'campana', 'id_mensaje', 'cta', 'env_clientes', 'tasa_cta', 'ctl_clientes', 'tasa_cta_control',
+                  'efecto', 'env_inbound', 'env_whatsapp', 'env_pago', 'env_clic', 'env_valor_pago', 'ctl_inbound', 'ctl_whatsapp', 'ctl_pago', 'texto'];
+    const csv = [cols.join(';')].concat(visibles().map(f => cols.map(c => `"${String(f[c] ?? '').replace(/"/g, '""')}"`).join(';'))).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+    a.download = `resultados_parrilla_${$('reDesde').value}_${$('reHasta').value}.csv`;
+    a.click();
+  };
+  $('reVer').onclick = () => leer(true);
+  $('reFamilia').onchange = pintar;
+  $('reCta').onchange = pintar;
+  leer(false);
+})();
+</script>
+{% endblock %}

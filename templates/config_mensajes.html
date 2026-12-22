@@ -57,6 +57,7 @@
 {% endblock %}
 
 {% block content %}
+{% with grupo='plantillas', activa='textos' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}
 <div id="smsToastArea"></div>
 
 <!-- Filtros -->

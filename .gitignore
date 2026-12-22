@@ -48,7 +48,10 @@ cache/
 datos/transcripcion/
 # Licuadora: propuesta, aprobado y Excel con datos de clientes (licuadora_bq.py)
 datos/licuadora/
+datos/mensajeria/
 
 # Copias locales de config.json (tienen claves) y archivos temporales de Office
 config_backup_*.json
 ~$*
+# Repositorio de terceros: archivos de proveedores con datos de clientes (terceros_carga.py)
+datos/terceros/

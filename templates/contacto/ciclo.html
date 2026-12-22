@@ -300,6 +300,10 @@ const predDe = a => datos.propuestas.filter(p => p.archivo === a && p.tipo.start
 const tardeDe = (a, lista) => lista.filter(p => p.archivo === a && p.tipo.startsWith('tarde'));
 // La tarde de hoy (si la ventana está abierta) y las propuestas del día de envío.
 const todasProps = () => [...datos.tarde, ...datos.propuestas];
+// Con las a la medida (una recomendación para cualquier combinación de filtros): para buscar por id.
+const conMedida = () => [...todasProps(), ...(datos.a_medida || [])];
+const medidaAbierta = new Set();   // operaciones donde se pidió ver todas las a la medida
+const MEDIDA_POR_OP = 4;           // a la medida que se ven por operación antes de «Ver todas»
 const PRIO = { 1: 'Alta', 2: 'Media', 3: 'Baja' };
 // Teléfono de cada propuesta: el que se eligió en su fila, o el suyo (barrido / el que contestó), o el de "en todas".
 const telDe = p => telSel[p.id] || p.tel_def || telTodas;
@@ -441,18 +445,58 @@ function pintar() {
 
   // ── Aprobar: solo lo que está por aprobar, con filtros de varias opciones.
   const porDecidir = todasProps().filter(p => p.estado === 'Por aprobar');
-  const lista = porDecidir.filter(p => pasa('op', p.archivo) && pasa('dia', p.fecha) && pasa('franja', p.franja) && pasa('canal', p.canal)
-    && pasa('etapa', p.etapas_filtro || p.etapas) && pasa('prio', String(p.prioridad || 3)))
+  // pasaSin(p, sin): pasa los filtros salvo los de la lista sin (para relajar las a la medida).
+  const pasaSin = (p, sin = []) => ['op', 'dia', 'franja', 'canal', 'etapa', 'prio'].every(c => sin.includes(c) || pasa(c, {
+    op: p.archivo, dia: p.fecha, franja: p.franja, canal: p.canal, etapa: p.etapas_filtro || p.etapas, prio: String(p.prioridad || 3) }[c]));
+  const regulares = porDecidir.filter(p => pasaSin(p))
     .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0) || (a.prioridad || 3) - (b.prioridad || 3));
+  // A la medida (jcdelgadillo 07/12/2026: «para cualquier combinación debería tener una recomendación»):
+  // cada operación que con estos filtros no tiene propuestas recibe las del servidor que los cumplen; si
+  // ninguna los cumple (nunca va por ese canal, o no quedan clientes libres así) se quitan filtros de a
+  // uno (prioridad → canal → franja → día → etapa) y se dice cuál y por qué.
+  const RELAJAR = [['prio', 'la prioridad'], ['canal', 'el canal'], ['franja', 'la franja'], ['dia', 'el día'], ['etapa', 'la etapa']];
+  const ordenMedida = (a, b) => (a.prioridad || 3) - (b.prioridad || 3) || (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0)
+    || (a.franja < b.franja ? -1 : a.franja > b.franja ? 1 : 0) || a.orden_medida - b.orden_medida;
+  const notaMedida = {}, totalMedida = {}, medida = [];
+  const nombresFiltro = campo => [...fs[campo]].map(v => campo === 'etapa' ? (E[v] || v).toLowerCase()
+    : campo === 'franja' ? (v === 'AM' ? 'mañana' : 'tarde') : campo === 'dia' ? (v === datos.hoy ? 'hoy' : `${DIA_SEM(v)} ${fecha(v)}`)
+    : campo === 'prio' ? (PRIO[v] || v).toLowerCase() : v).join(' o ');
+  const porQueNo = () => {
+    const ets = [...fs.etapa], cans = [...fs.canal], no = datos.no_va || {};
+    if (ets.length && cans.length) {
+      const motivos = ets.flatMap(e => cans.map(c => (no[e] || {})[c] ? `${(E[e] || e).toLowerCase()} no va por ${c} (${no[e][c]})` : ''))
+        .filter(Boolean);
+      if (motivos.length) return motivos.join('; ');
+    }
+    if (fs.dia.has(datos.hoy)) return 'hoy ya no hay franja abierta o no quedan clientes libres';
+    return 'no quedan clientes libres con esa combinación';
+  };
+  (fs.op.size ? archivos().filter(a => fs.op.has(a)) : archivos()).forEach(a => {
+    if (regulares.some(p => p.archivo === a)) return;
+    const suyas = (datos.a_medida || []).filter(p => p.archivo === a);
+    const activos = RELAJAR.filter(([c]) => fs[c].size);
+    let elegidas = [], quitados = [];
+    for (let k = 0; k <= activos.length && !elegidas.length; k++) {
+      quitados = activos.slice(0, k);
+      elegidas = suyas.filter(p => pasaSin(p, quitados.map(([c]) => c)));
+    }
+    if (!elegidas.length) return;
+    elegidas.sort(ordenMedida);
+    totalMedida[a] = elegidas.length;
+    if (quitados.length) notaMedida[a] = `Con ${quitados.map(([c, n]) => `${n} ${nombresFiltro(c)}`).join(', ')} no hay nada que enviar: `
+      + `${porQueNo()}. Lo más cercano, sin ${quitados.length > 1 ? 'esos filtros' : 'ese filtro'}:`;
+    medida.push(...(medidaAbierta.has(a) ? elegidas : elegidas.slice(0, MEDIDA_POR_OP)));
+  });
+  const lista = [...regulares, ...medida];
   const chipF = (campo, v, txt) => `<button class="chip" data-fc="${campo}" data-v="${esc(v)}" aria-pressed="${fs[campo].has(v)}">${esc(txt)}</button>`;
   const filaF = (campo, titulo, ops) => `<div class="chips"><span class="t">${titulo}</span><button class="chip" data-fc="${campo}" data-v="" aria-pressed="${!fs[campo].size}">Todas</button>${ops.map(([v, x]) => chipF(campo, v, x)).join('')}</div>`;
-  const dias = [...new Set(porDecidir.map(p => p.fecha))].sort();
+  const dias = [...new Set([...porDecidir, ...(datos.a_medida || [])].map(p => p.fecha))].sort();
   const hayFiltro = Object.values(fs).some(s => s.size);
   const filtrosAprobar = `<div class="filtros-chips">
     ${filaF('op', 'OPERACIÓN', archivos().map(a => [a, a]))}
     ${filaF('dia', 'DÍA', dias.map(d => [d, d === datos.hoy ? 'Hoy' : `${DIA_SEM(d)} ${fecha(d)}`]))}
     ${filaF('franja', 'FRANJA', [['AM', 'Mañana'], ['PM', 'Tarde']])}
-    ${filaF('canal', 'CANAL', [...new Set(porDecidir.map(p => p.canal))].map(c => [c, c]))}
+    ${filaF('canal', 'CANAL', [...new Set([...porDecidir, ...(datos.a_medida || [])].map(p => p.canal))].map(c => [c, c]))}
     ${filaF('etapa', 'ETAPA', Object.entries(E))}
     ${filaF('prio', 'PRIORIDAD', [['1', 'Alta'], ['2', 'Media'], ['3', 'Baja']])}
     ${hayFiltro ? '<div><button class="btn btn-link btn-sm p-0" id="b-sin-filtros">Quitar filtros</button></div>' : ''}</div>`;
@@ -467,7 +511,7 @@ function pintar() {
     return `<tr>
       <td class="sel-col">${ADMIN && !armando.has(p.id) ? `<input type="checkbox" class="marca" data-marca="${esc(p.id)}" ${marcadas.has(p.id) ? 'checked' : ''} aria-label="Seleccionar para aprobar">` : ''}</td>
       <td class="izq" title="${esc(p.por_que || '')}"><span class="prio p${p.prioridad || 3}">${PRIO[p.prioridad] || 'Baja'}</span></td>
-      <td class="txt"><b>${esc(nombreCorto(p))}</b>${descHTML(p)}${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}</td>
+      <td class="txt"><b>${esc(nombreCorto(p))}</b>${p.a_medida ? ' <span class="pill" title="Recomendación para estos filtros: no estaba entre las propuestas del día">A la medida</span>' : ''}${descHTML(p)}${p.nota ? `<div class="nota">${esc(p.nota)}</div>` : ''}</td>
       <td class="izq">${canalHTML(p.canal)}</td>
       <td class="izq">${cuandoTxt(p.fecha, p.franja)}</td>
       <td class="izq">${selTel(p)}</td>
@@ -488,11 +532,13 @@ function pintar() {
     <tbody>${opsLista.map(a => {
       const ps = lista.filter(p => p.archivo === a), ids = libres(ps);
       return `<tr class="op-fila"><td class="sel-col">${ADMIN && ids.length ? `<input type="checkbox" class="marca-grupo" data-ids="${esc(JSON.stringify(ids))}" ${todasMarcadas(ids) ? 'checked' : ''} aria-label="Seleccionar las de ${esc(a)}">` : ''}</td>
-        <td colspan="6" class="izq"><b>${esc(a)}</b> <span class="note">${nf(ps.length)} por aprobar · ${nf(ps.reduce((s, p) => s + tamDe(p), 0))} registros</span></td>
+        <td colspan="6" class="izq"><b>${esc(a)}</b> <span class="note">${nf(ps.length)} por aprobar · ${nf(ps.reduce((s, p) => s + tamDe(p), 0))} registros</span>
+          ${totalMedida[a] ? `<div class="note">${notaMedida[a] ? esc(notaMedida[a]) : 'No tenía propuestas con estos filtros: estas son a la medida.'}
+            ${totalMedida[a] > MEDIDA_POR_OP ? `<button class="btn btn-link btn-sm p-0" data-medida-op="${esc(a)}">${medidaAbierta.has(a) ? 'Ver menos' : `Ver las ${nf(totalMedida[a])}`}</button>` : ''}</div>` : ''}</td>
         <td class="acc">${ADMIN && ids.length ? `<button class="btn btn-outline-primary btn-sm" data-aprobar-ids="${esc(JSON.stringify(ids))}">Aprobar las ${nf(ids.length)}</button>` : ''}</td></tr>
         ${ps.map(filaHTML).join('')}`;
     }).join('')}</tbody></table></div>`
-    : `<p class="note">${porDecidir.length ? 'No hay propuestas por aprobar con estos filtros.' : 'No queda nada por aprobar.'} Lo aprobado está en <a href="#" data-ir-tab="carga">Carga</a>.</p>`;
+    : `<p class="note">${fs.op.size ? 'Esta operación ya no tiene' : 'Ya no quedan'} clientes libres en ninguna etapa ni canal: todos están en una tarea de hoy o del día de envío. Lo aprobado está en <a href="#" data-ir-tab="carga">Carga</a>; con <b>Nueva tarea</b> puedes armar una base propia.</p>`;
   const planes = todasProps().filter(p => p.estado === 'Plan').length;
   const telTodasHTML = ADMIN && lista.length ? `<label class="tel-todas">Teléfono a marcar en todas las visibles
       <select class="tel" id="tel-todas">${datos.telefonos.map(([k, v]) => `<option value="${k}" ${telTodas === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>` : '';
@@ -867,12 +913,17 @@ function pintar() {
   document.querySelectorAll('select[data-tel]').forEach(s => s.addEventListener('change', () => { telSel[s.dataset.tel] = s.value; }));
   $('tel-todas')?.addEventListener('change', e => { telTodas = e.target.value; lista.forEach(p => delete telSel[p.id]); pintar(); });
   document.querySelectorAll('input[data-tam]').forEach(i => i.addEventListener('change', () => {
-    const p = todasProps().find(x => x.id === i.dataset.tam), n = Math.round(Number(i.value));
+    const p = conMedida().find(x => x.id === i.dataset.tam), n = Math.round(Number(i.value));
     if (!p) return;
     if (!n || n < 1) { delete tamSel[p.id]; } else { tamSel[p.id] = Math.min(n, topeDe(p)); }
     pintar();
   }));
   document.querySelectorAll('[data-aprobar]').forEach(b => b.addEventListener('click', () => aprobar([b.dataset.aprobar])));
+  document.querySelectorAll('[data-medida-op]').forEach(b => b.addEventListener('click', () => {
+    const a = b.dataset.medidaOp;
+    if (medidaAbierta.has(a)) medidaAbierta.delete(a); else medidaAbierta.add(a);
+    pintar();
+  }));
   document.querySelectorAll('[data-aprobar-ids]').forEach(b => b.addEventListener('click', () => aprobar(JSON.parse(b.dataset.aprobarIds))));
   document.querySelectorAll('[data-cancelar]').forEach(b => b.addEventListener('click', () => { modal = null; cancelar(b.dataset.cancelar); }));
   $('b-pred')?.addEventListener('click', () => aprobar(sinPred.flatMap(a => predDe(a).filter(p => p.estado === 'Por aprobar')).map(p => p.id)));
@@ -956,9 +1007,9 @@ async function leerEstados(diasCal) {
 }
 
 function pintarBarra() {
-  const vigentes = new Set([...datos.propuestas, ...datos.tarde].filter(p => p.estado === 'Por aprobar').map(p => p.id));
+  const vigentes = new Set(conMedida().filter(p => p.estado === 'Por aprobar').map(p => p.id));
   [...marcadas].forEach(id => { if (!vigentes.has(id)) marcadas.delete(id); });
-  const todas = [...datos.propuestas, ...datos.tarde].filter(p => marcadas.has(p.id));
+  const todas = conMedida().filter(p => marcadas.has(p.id));
   const registros = todas.reduce((t, p) => t + tamDe(p), 0);
   if (!$('barra-sel')) return;
   $('barra-sel').hidden = !marcadas.size;
@@ -988,7 +1039,7 @@ function aprobar(ids) {
 
 async function aprobarYa(ids) {
   try {
-    const todas = [...datos.propuestas, ...datos.tarde];
+    const todas = conMedida();
     const telefonos = Object.fromEntries(ids.map(id => { const p = todas.find(x => x.id === id); return [id, p ? telDe(p) : 'recomendado']; }));
     const tamanos = Object.fromEntries(ids.filter(id => tamSel[id]).map(id => [id, tamSel[id]]));
     const d = await enviar('/api/ciclo/aprobar', { ids, telefonos, tamanos });

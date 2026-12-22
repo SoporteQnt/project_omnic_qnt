@@ -22,6 +22,7 @@
 {% endblock %}
 
 {% block content %}
+{% with grupo='reportes', activa='reportes' %}{% include 'mensajeria/_pestanas.html' %}{% endwith %}
 <div class="card card-outline card-primary">
   <div class="card-body">
     <div class="rs-filtros">

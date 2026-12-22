@@ -250,8 +250,18 @@ def _tema_temporada():
 @app.route("/")
 def index():
     """Inicio: resumen del día por canal. Los datos los trae la página desde las
-    APIs de cada tablero (no consulta nada aquí)."""
-    return render_template("inicio.html")
+    APIs de cada tablero (no consulta nada aquí). Lleva los días hábiles de cada mes
+    del año (lunes a sábado sin festivos, como el comité) para que el calendario del
+    desglose resalte, en cada mes, el día al que le faltaban los mismos días hábiles
+    para el cierre que hoy."""
+    import contacto as _ct
+    hoy = datetime.now(pytz.timezone("America/Bogota")).date()
+    try:
+        habiles = {m: [d.isoformat() for d in _ct.dias_habiles(m)] for m in _ct.meses_del_anio(hoy)}
+    except Exception:
+        logger.exception("Inicio: no se pudieron calcular los días hábiles del año")
+        habiles = {}
+    return render_template("inicio.html", habiles_anio=habiles)
 
 
 @app.route("/campanas-en-vivo")
@@ -8857,6 +8867,9 @@ def _contacto_diario(client, mes, grupo, operador, ahora, refrescar=False):
         "nuevos_historico": nuevos_hist,
         "semana_hora": sh, "semana_hora_anterior": sh_ant, "alertas": alertas,
         "intradia": _ct.hora_intradia(mes, hoy),
+        # Cuadro de metas por operación (Hoja2 del Excel de Mauricio): mejor mes del año
+        # repartido 75/25 en los días hábiles 3–19 y 20–cierre vs los únicos de hoy.
+        "cuadro_metas": _ct.cuadro_metas_contacto(historico, agg, mes, hoy),
     }
 
 
@@ -8991,6 +9004,7 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None, operacion=""):
     if operacion:
         filtrar = lambda d: {m: _ct.filtrar_operacion(filas, operacion) for m, filas in d.items()}
         comite = {**comite, "acuerdos": filtrar(comite["acuerdos"]), "recaudo": filtrar(comite["recaudo"]),
+                  "acuerdos_grandes": filtrar(comite.get("acuerdos_grandes") or {}),
                   "contactos": _ct.filtrar_operacion(comite["contactos"], operacion)}
         clientes, por_mes = filtrar(clientes), filtrar(por_mes)
     habiles = {m: len(_ct.dias_habiles(m)) for m in _ct.meses_del_anio(ref)}
@@ -9014,11 +9028,21 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None, operacion=""):
         # no hasta el último día con datos: "6" del sábado se leía como lo de hoy (09/11/2026).
         return diario + [0] * (pos_hoy - len(diario))
 
+    # Cada cuadro contra los otros meses cuando les faltaban los mismos días hábiles para el
+    # cierre que hoy (como contacto y nuevos, y el calendario del desglose; 16/12/2026).
+    restantes = len(hab_mes) - pos_hoy
+
+    def con_fecha(c):
+        if c:
+            f = _ct.fecha_con_mismos_restantes(_ct.dias_habiles(c["mes"]), restantes)
+            c["fecha"] = f.isoformat() if f else None
+        return c
+
     for kpi, (filas, largos) in fuentes.items():
         s = _ct.serie_grafica(filas, mes, largos, dia_actual=dia_corte)
-        dia = s["dia_actual"]
-        salida[kpi] = {**_ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_al_mismo_dia(s["series"], dia), mes),
-                       "diario": hasta_hoy(_ct.diario_de_acumulado(s["series"].get(mes) or [])),
+        comp_k = _ct.comparar_con_meses(s["resumen"]["actual"], _ct.puntos_mismos_restantes(s["series"], restantes, mes), mes)
+        con_fecha(comp_k["anterior"]), con_fecha(comp_k["mejor"])
+        salida[kpi] = {**comp_k, "diario": hasta_hoy(_ct.diario_de_acumulado(s["series"].get(mes) or [])),
                        "fecha": fecha_hoy}
         series_cierre[kpi] = (filas, largos, s)
     # Contacto como "Primer contacto en el mes" del comité (Contactos_Dias_Habiles_2,
@@ -9040,10 +9064,18 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None, operacion=""):
     dias_cerrados = pos_hoy - (1 if hoy_en_curso else 0)
     metas = _ct.metas_mes_inicio(client, mes, hoy, refrescar, operacion)
     meta_de = {"recaudo": "recaudo", "acuerdos": "acuerdos", "contacto": "contacto", "nuevos": "nuevos"}
+    grandes = _inicio_grandes(comite.get("acuerdos_grandes") or {}, comite["acuerdos"], mes, habiles,
+                              dias_cerrados, len(hab_mes), dia_corte)
     for kpi, (filas, largos, s) in series_cierre.items():
         cierres = {m: v[-1] for m, v in s["series"].items() if v and m != mes}
+        curva, recta = s["resumen"]["proyeccion_total"], None
+        if kpi == "valor_acuerdos" and grandes:
+            # Los acuerdos grandes no se multiplican con la curva (jcdelgadillo 05/12/2026).
+            curva, recta = grandes["curva"], grandes["recta"]
         cierre = _ct.proyeccion_cierre(s["series"].get(mes) or [], dias_cerrados, len(hab_mes), cierres, mes,
-                                       metas.get(meta_de.get(kpi)), s["resumen"]["proyeccion_total"])
+                                       metas.get(meta_de.get(kpi)), curva, recta)
+        if kpi == "valor_acuerdos" and grandes:
+            cierre["grandes"] = grandes["info"]
         if corte is not None:
             # Cómo cerró de verdad, para ver qué tan bien proyectaba ese día.
             completa = _ct.serie_grafica(filas, mes, largos)["series"].get(mes) or []
@@ -9052,6 +9084,42 @@ def _inicio_mes(client, ahora, refrescar=False, corte=None, operacion=""):
     salida["dias_cerrados"], salida["dias_mes"], salida["simulado"] = dias_cerrados, len(hab_mes), \
         corte.isoformat() if corte else None
     return salida
+
+
+def _inicio_grandes(grandes, acuerdos, mes, habiles, dias_cerrados, total, dia_corte):
+    """Valor de los acuerdos sin multiplicar los grandes (cuota 1 ≥ contacto.UMBRAL_ACUERDO_GRANDE;
+    jcdelgadillo 05/12/2026). La curva y la recta se calculan sobre el valor SIN los grandes
+    (los meses cerrados también sin los suyos) y se suman: los grandes que ya trae el mes, una
+    vez, más los que se esperan en los días que quedan por el promedio diario de los meses
+    cerrados del año. → {curva, recta, info} o None si el mes no tiene días cerrados."""
+    import contacto as _ct
+    if dias_cerrados < 1:
+        return None
+    # Valor sin los grandes: cada fila de acuerdos suma su valor y cada fila de grandes lo resta.
+    sin = {m: [{**f, "n": f.get("valor") or 0} for f in filas] for m, filas in acuerdos.items()}
+    for m, filas in grandes.items():
+        sin.setdefault(m, []).extend({**f, "n": -(f.get("valor") or 0)} for f in filas)
+    s_sin = _ct.serie_grafica(_ct.a_dia_habil(sin), mes, habiles, dia_actual=dia_corte)
+    s_gr = _ct.serie_grafica(_ct.a_dia_habil({m: [{**f, "n": f.get("valor") or 0} for f in filas]
+                                              for m, filas in grandes.items()}), mes, habiles, dia_actual=dia_corte)
+    serie_sin = s_sin["series"].get(mes) or []
+    serie_gr = s_gr["series"].get(mes) or []
+    d = min(dias_cerrados, len(serie_sin))
+    if d < 1:
+        return None
+    gr_mes = serie_gr[-1] if serie_gr else 0
+    n_mes = sum(f.get("n_grande") or 0 for f in (acuerdos.get(mes) or []))
+    # Promedio diario de grandes de los meses cerrados del año (por días hábiles).
+    cerrados = [m for m in grandes if m < mes and m[:4] == mes[:4]]
+    prom_dia = (sum(sum(f.get("valor") or 0 for f in grandes[m]) for m in cerrados)
+                / sum(habiles.get(m) or len(_ct.dias_habiles(m)) for m in cerrados)) if cerrados else 0
+    quedan = max(0, total - d)
+    esperados = round(prom_dia * quedan)
+    curva_sin = s_sin["resumen"]["proyeccion_total"]
+    recta_sin = round(serie_sin[d - 1] / d * total)
+    base = gr_mes + esperados
+    return {"curva": None if curva_sin is None else curva_sin + base, "recta": recta_sin + base,
+            "info": {"valor": gr_mes, "n": n_mes, "esperados": esperados, "umbral": _ct.UMBRAL_ACUERDO_GRANDE}}
 
 
 @app.route("/api/inicio/mes")
@@ -9757,6 +9825,41 @@ scheduler.add_job(
     trigger=DateTrigger(run_date=datetime.now(COLOMBIA_TZ) + timedelta(minutes=4)),
     id="segmento_black_arranque",
     replace_existing=True,
+)
+
+
+# ========== INTERACCIONES TEMPORAL (interacciones_temporal.py) ==========
+# Temporal.Interacciones_2026_Omnic = copia de Tablas_Mensuales.Interacciones_2026 de IT sin las conexiones
+# de Cloud SQL caídas (su programación falla desde el 07/12/2026). Lunes a sábado a las 7, 10, 13, 16 y
+# 19 h (~31 GB cada vez); no se repite si otra copia la rehizo hace menos de 2,5 h. Quitar cuando IT
+# arregle la suya.
+
+def interacciones_temporal_programado():
+    from modo_prueba import es_copia_prueba
+    if es_copia_prueba():
+        return
+    import interacciones_temporal as _it
+    client = get_bigquery_client()
+    try:
+        if _it.al_dia(client):
+            return
+        r = _it.actualizar(client)
+        log_task(f"📇 Interacciones_2026_Omnic rehecha en {r['segundos']} s ({r['gb']} GB): "
+                 f"{r['filas']:,} filas".replace(",", ".")
+                 + ("" if r.get("inbound_vivo") else " · inbound congelado (la conexión MySQL falló)"))
+    except Exception as e:
+        logger.exception(f"Interacciones_2026_Omnic: no se pudo actualizar: {e}")
+
+
+scheduler.add_job(
+    interacciones_temporal_programado,
+    trigger=CronTrigger(day_of_week="mon-sat", hour=__import__("interacciones_temporal").HORAS,
+                        minute=5, timezone=COLOMBIA_TZ),
+    id="interacciones_temporal",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=3600,
 )
 
 
@@ -11793,6 +11896,21 @@ def _ciclo_propuestas(hoy, refrescar=False, ahora=None):
     return envio, props, tarde, previas, filas
 
 
+def _ciclo_a_medida(hoy, ahora, filas):
+    """Propuestas a la medida (ciclo.a_la_medida: una para cualquier combinación de filtros de
+    Aprobar), con nombre, descripción y prioridad, sin las que ya se aprobaron. Sin BigQuery nuevo:
+    usa los conteos y las tareas abiertas que ya leyó _ciclo_propuestas (en caché)."""
+    import ciclo as _ci
+    import ciclo_bq as _cb
+    ya = {t["propuesta_id"] for t in _cb.abiertas(get_bigquery_client(), hoy)}
+    medida = _ci.a_la_medida(filas, hoy, ahora, ya)
+    for p in medida:
+        p["nombre"], p["estado"] = _ci.nombre_tarea(p), "Por aprobar"
+        p["descripcion"] = _ci.describir(p)
+    _ci.priorizar(medida, filas, _ciclo_ajustes())
+    return medida
+
+
 def _ciclo_registrar_carga(campana_id, nombre, cargado_por, origen, clientes, dia=None):
     """Si la campaña recién cargada a EstaQ es de una tarea del Ciclo, la anota (ciclo_bq.registrar_carga):
     así el equipo ve en el Ciclo qué tareas ya se cargaron. dia = día en que empieza a marcar (texto
@@ -11910,6 +12028,11 @@ def ciclo_datos():
         return jsonify({"error": f"No se pudieron leer los datos de BigQuery: {e}"}), 500
     alertas = _ci.priorizar(props + tarde, filas, _ciclo_ajustes())
     try:
+        a_medida = _ciclo_a_medida(ahora.date(), ahora, filas)
+    except Exception:
+        logger.exception("Ciclo de clientes: error armando las propuestas a la medida")
+        a_medida = []
+    try:
         import ciclo_bq as _cb
         cargas = _cb.cargas(get_bigquery_client(), ahora.date(), request.args.get("refrescar") == "1")
     except Exception:
@@ -11921,7 +12044,7 @@ def ciclo_datos():
         "alertas": alertas, "dias_venta": {a: round(d, 1) for a, (_, d) in _ci.dias_venta(filas, _ciclo_ajustes()).items()},
         "envio": envio.isoformat(), "hoy": ahora.date().isoformat(), "actualizado": ahora.strftime("%d/%m/%Y %H:%M"),
         "etapas": list(_ci.ETAPAS.items()), "etapa_detalle": _ci.ETAPA_DETALLE, "orden_pred": list(_ci.ORDEN_PRED), "propuestas": props,
-        "tarde": tarde, "ventana_tarde": _ci.ventana_tarde(ahora), "bloques": _ci.BLOQUES,
+        "tarde": tarde, "a_medida": a_medida, "no_va": _ci.NO_VA, "ventana_tarde": _ci.ventana_tarde(ahora), "bloques": _ci.BLOQUES,
         "hora_tarde": _ci.HORA_TARDE.strftime("%H:%M"), "fin_tarde": _ci.FIN_TARDE.strftime("%H:%M"),
         "telefonos": list(_ci.TELEFONOS.items()),
         "banco": {e: [{"id": i, "nombre": n, "detalle": d, "cond": list(c) if isinstance(c, tuple) else c}
@@ -12011,16 +12134,18 @@ def ciclo_aprobar():
             client = get_bigquery_client()
             # refrescar: otra copia de Omnic pudo aprobar lo mismo hace segundos.
             _cb.abiertas(client, hoy, refrescar=True)
-            envio, props, tarde, _, _ = _ciclo_propuestas(hoy, ahora=ahora)
+            envio, props, tarde, _, filas = _ciclo_propuestas(hoy, ahora=ahora)
+            # A la medida (cualquier combinación de filtros): solo si se pidió alguna.
+            medida = _ciclo_a_medida(hoy, ahora, filas) if any("|medida-" in i for i in ids) else []
             # Lo de hoy (tarde) se arma primero: un cliente va a una sola tarea y gana la primera.
-            pedidas = sorted((p for p in props + tarde if p["id"] in ids and p["estado"] == "Por aprobar"),
+            pedidas = sorted((p for p in props + tarde + medida if p["id"] in ids and p["estado"] == "Por aprobar"),
                              key=lambda p: p["fecha"])
             if not pedidas:
                 if any(p["id"] in ids and p["estado"] == "Plan" for p in props):
                     return jsonify({"error": f"La tarde se arma el mismo día desde las {_ci.HORA_TARDE:%H:%M}, "
                                              "con lo que pasó en la mañana."}), 409
                 # Qué pasó con cada una, para que se vea en el aviso y en el log.
-                por_id = {p["id"]: p for p in props + tarde}
+                por_id = {p["id"]: p for p in props + tarde + medida}
                 motivos = [f"{por_id[i]['nombre']} ({por_id[i]['estado'].lower()})" if i in por_id
                            else f"{i} (ya no está entre las propuestas de hoy)" for i in ids]
                 return jsonify({"error": "No se aprobó: " + "; ".join(motivos)[:600] + ". La página se actualiza."}), 409
@@ -14424,9 +14549,10 @@ def _ivr_campana_en_estaq(cliente, campana_id, dia):
     Con la API configurada se lee de Campanna_Listado (JSON, ~1 s: mismo estado y nombre).
     """
     from services import estaq_api
+    dia = str(dia) if dia else None   # None = las de hoy y las vigentes (campaña existente de otro día)
     if estaq_api.configurada():
         try:
-            campanas = estaq_api.listado(str(dia), str(dia))
+            campanas = estaq_api.listado(dia, dia)
             return next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
         except estaq_api.EstaqApiError as exc:
             logger.warning(f"IVR EstaQ: el listado por API falló ({exc}); se lee la página.")
@@ -14438,21 +14564,87 @@ def _ivr_campana_en_estaq(cliente, campana_id, dia):
     return next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
 
 
-def _ivr_quitar_ya_en_campana(cliente, campana_id, registros, telefono_col):
+# (campaña, día) que EstaQ no quiso reanudar (memoria): la siguiente vuelta crea otra como antes; una
+# programación a campaña existente lo vuelve a intentar al otro día.
+_IVR_NO_REANUDA = set()
+
+
+def _ivr_fila_para_reanudar(cliente, campana_id, dia):
     """
-    Programación a una campaña existente (campana_fija): quita de la base a quien ya está en esa
-    campaña, por Contacto__c o teléfono — su «Ver Teléfonos» de EstaQ más lo que Omnic le cargó
-    (IvrCargueRegistro), igual que el puente por consulta. Así no se duplica ni el mismo día ni los
-    siguientes. Devuelve (registros que quedan, cuántos ya estaban). Si EstaQ no responde, lanza: sin
-    poder revisarlo no se sube (duplicaría).
+    Fila del listado WEB de EstaQ (la API no trae los enlaces) si la campaña ofrece «Reanudar»;
+    None si no lo ofrece o no se pudo leer (entonces la vuelta crea otra, como antes). Se mira
+    ANTES de subir: si no se puede reanudar, los nuevos no deben quedar en una campaña muerta.
+    dia None = el listado de hoy y las vigentes (campaña existente creada otro día).
+    """
+    try:
+        campanas = cliente.campanas_detalle(dia, dia) if dia else cliente.campanas_detalle()
+    except Exception as exc:
+        logger.warning(f"IVR EstaQ: no se pudo leer el listado para reanudar la campaña #{campana_id}: {exc}")
+        return None
+    campana = next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
+    acciones = (campana or {}).get("acciones") or {}
+    titulo = " ".join(str(acciones.get("pausa_titulo") or "").lower().split())
+    if not acciones.get("pausa") or titulo == "pausar":
+        return None
+    return campana
+
+
+def _ivr_reanudar_terminada(cliente, campana, dia):
+    """
+    Vuelta a una campaña «Terminada» (marcó toda su base): ya se le subieron los nuevos; da el
+    «Reanudar» del listado web de EstaQ (la API no reanuda) y confirma que quedó marcando.
+    campana = la fila de _ivr_fila_para_reanudar. Devuelve (ok, estado que muestra EstaQ al final).
+    """
+    import time as _time
+    from ivr_programaciones import reanudada
+    campana_id = campana.get("id")
+    cliente.accion_campana(campana, "pausa")
+    # EstaQ puede tardar unos segundos en mostrar «En ejecución»: un falso «no reanudó» dejaría los
+    # clientes ya subidos como pendientes y la próxima vuelta los volvería a subir. Hasta 3 lecturas.
+    despues = None
+    for intento in range(3):
+        if intento:
+            _time.sleep(5)
+        despues = _ivr_campana_en_estaq(cliente, campana_id, dia)
+        if not despues:
+            try:
+                campanas = cliente.campanas_detalle(dia, dia) if dia else cliente.campanas_detalle()
+                despues = next((c for c in campanas if str(c.get("id")) == str(campana_id)), None)
+            except Exception as exc:
+                logger.warning(f"IVR EstaQ: no se pudo leer la campaña #{campana_id} después de reanudar: {exc}")
+                despues = None
+        if reanudada(despues):
+            break
+    estado = (despues or {}).get("estado") or "sin estado"
+    return reanudada(despues), estado
+
+
+def _ivr_quitar_ya_en_campana(cliente, campana_id, registros, telefono_col, dia):
+    """
+    Programación a una campaña existente (campana_fija): quita de la base, por Contacto__c o teléfono,
+    a quien ya está en esa campaña HOY. Cada día empieza en 0 (jtortiz 16/12/2026: «que queden siempre
+    en la misma, pero cada día ejecute la consulta y traiga los datos nuevos de ese día»): lo que se
+    cargó otro día y ya se marcó puede volver a subir. Se quita a quien:
+      - Omnic le cargó hoy (IvrCargueRegistro de cargues de `dia` a esa campaña: cualquier programación
+        o carga a mano, no solo esta), o
+      - sigue por marcar en EstaQ (su «Ver Teléfonos»: no marcado o pendiente, de cualquier día):
+        subirlo otra vez lo dejaría dos veces en la misma campaña.
+    Devuelve (registros que quedan, cuántos ya estaban). Si EstaQ no responde, lanza: sin poder
+    revisarlo no se sube (duplicaría).
     """
     import puente_ivr as _pi
     from database import IvrCargue, IvrCargueRegistro
     from ivr_validacion import COLUMNA_CONTACTO
+    desde = datetime.combine(dia, datetime.min.time())
     cargados = (db.session.query(IvrCargueRegistro.contacto_id, IvrCargueRegistro.telefono)
                 .join(IvrCargue, IvrCargue.id == IvrCargueRegistro.cargue_id)
-                .filter(IvrCargue.campana_id == str(campana_id), IvrCargue.estado == "cargado").all())
-    destino = _pi.en_destino(cliente.registros_campana(campana_id), cargados)
+                .filter(IvrCargue.campana_id == str(campana_id), IvrCargue.estado == "cargado",
+                        IvrCargue.fecha >= desde, IvrCargue.fecha < desde + timedelta(days=1)).all())
+    por_marcar = [r for r in cliente.registros_campana(campana_id)
+                  if r.get("Estado código") in _pi.CODIGOS_POR_MARCAR
+                  or _pi.normalizar(r.get("Estado")) in ("no marcado", "remarcar")
+                  or _pi.normalizar(r.get("Estado")).startswith("pendiente")]
+    destino = _pi.en_destino(por_marcar, cargados)
     quedan, ya = [], 0
     for fila in registros:
         contacto = str(fila.get(COLUMNA_CONTACTO) or "").strip()
@@ -15555,11 +15747,38 @@ def _puente_estimar_consulta(sql):
     return (job.total_bytes_processed or 0) / 1e9
 
 
+def _puente_revisar_consulta(sql):
+    """
+    Validador del puente (jtortiz 16/12/2026): dry run (gratis) → {"gb", "columnas": [(nombre, tipo)]}.
+    El esquema del resultado viene en el mismo dry run. Lanza el error de BigQuery tal cual.
+    """
+    from google.cloud import bigquery as _bq
+    from consulta_segura import verificar_consulta_lectura
+    from auto_campaign_executor import bq_client as _cliente
+    texto = verificar_consulta_lectura(_cliente, sql)
+    job = _cliente.query(texto, job_config=_bq.QueryJobConfig(dry_run=True, use_query_cache=False))
+    esquema = getattr(job, "schema", None) or []
+    return {"gb": (job.total_bytes_processed or 0) / 1e9,
+            "columnas": [(c.name, c.field_type) for c in esquema]}
+
+
 import puente_ivr_web
 puente_ivr_web.instalar(app, otro_pc=_otro_pc_la_corre, leer_consulta=_puente_leer_consulta,
-                        estimar_consulta=_puente_estimar_consulta,
+                        estimar_consulta=_puente_estimar_consulta, revisar_consulta=_puente_revisar_consulta,
                         # Puentes de los otros PCs (puentes_bq.py) y órdenes entre PCs (03/12/2026).
                         copia=lambda: _copia_nombre(), bq=lambda: bq_client or get_bigquery_client())
+
+# SMS › Parrilla, Apoyos, En vivo y Resultados (parrilla_omnic.py / parrilla_bq.py / parrilla_web.py,
+# jcdelgadillo 18/12/2026): la parrilla del mes en BigQuery (Mensajeria.Omnic_Parrilla), cargar cada línea
+# por la API de COCOM o Raptor, apoyos desde Excel y su seguimiento.
+import parrilla_web
+parrilla_web.instalar(app, bq=lambda: bq_client or get_bigquery_client())
+with app.app_context():
+    parrilla_web.marcar_interrumpidos()
+# Biblioteca de mensajes de Subir apoyo (biblioteca_mensajes.py): los últimos 3 días de lo enviado, cada mañana.
+import biblioteca_mensajes
+scheduler.add_job(biblioteca_mensajes.actualizar_diario, "cron", hour=5, minute=40, id="biblioteca_mensajes_sms",
+                  replace_existing=True)
 
 
 # ==================== PROGRAMACIONES IVR (ESTAQ) ====================
@@ -15773,7 +15992,7 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
         log_activity(f"📞 {etiqueta}: " + ("en curso" if vuelta else f"intento {prog.intentos} de {IVR_MAX_INTENTOS}"))
 
         claves, nuevos, repetidos, senuelos_prog = set(), 0, 0, 0
-        total_antes = total_despues = aviso_suma = aviso_campana = None
+        total_antes = total_despues = aviso_suma = aviso_campana = reanudar_fila = None
         try:
             # 1. Horario de contacto
             motivo = motivo_fuera_de_horario(inicio)
@@ -15808,25 +16027,33 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             if not registros:
                 raise _IvrSinReintento("No quedan registros para cargar tras la validación.")
             # 2b. A una campaña existente (campana_fija): debe seguir viva en EstaQ (esta programación
-            # nunca crea otra) y solo van los clientes que todavía no están en ella.
+            # nunca crea otra) y solo van los clientes que no se le cargaron hoy (cada día empieza en 0).
             fija = re.sub(r"\D", "", getattr(prog, "campana_fija", None) or "")
             cliente, fila_estaq = None, None
             if fija:
-                from ivr_programaciones import campana_para_vuelta
+                from ivr_programaciones import campana_para_vuelta, se_puede_reanudar
                 cliente = EstaqClient()
                 cliente.login()
                 fila_estaq = _ivr_campana_en_estaq(cliente, fija, None)   # hoy y las vigentes
                 if fila_estaq is not False:
                     accion, aviso_campana = campana_para_vuelta(fila_estaq)
+                    if (accion == "crear" and se_puede_reanudar(fila_estaq)
+                            and (fija, hoy) not in _IVR_NO_REANUDA):
+                        # «Terminada» porque marcó toda su base (no por fecha): los nuevos se le suben y se
+                        # reanuda, como en las vueltas (jtortiz 16/12/2026: «que queden siempre en la misma»).
+                        reanudar_fila = _ivr_fila_para_reanudar(cliente, fija, None)
+                        if reanudar_fila:
+                            accion, aviso_campana = "subir", None
                     if accion == "crear":
                         raise _IvrSinReintento(
                             f"No se cargó: {aviso_campana} (#{fija}). Esta programación carga a esa campaña y no "
                             f"crea otra: alárgale las fechas (Campañas EstaQ › lápiz) o cambia el ID.")
-                registros, ya_en_campana = _ivr_quitar_ya_en_campana(cliente, fija, registros, v["telefono_col"])
+                registros, ya_en_campana = _ivr_quitar_ya_en_campana(cliente, fija, registros, v["telefono_col"],
+                                                                     inicio.date())
                 if ya_en_campana:
-                    aviso_campana = " · ".join(x for x in (aviso_campana, f"{ya_en_campana} ya estaban en la campaña") if x)
+                    aviso_campana = " · ".join(x for x in (aviso_campana, f"{ya_en_campana} ya estaban en la campaña hoy") if x)
                 if not registros:
-                    texto = f"los clientes de la consulta ya están en la campaña #{fija} ({ya_en_campana})"
+                    texto = f"los clientes de la consulta ya están hoy en la campaña #{fija} ({ya_en_campana})"
                     if vuelta:
                         raise SinClientesNuevos(f"Vuelta {vuelta}: {texto}.")
                     raise _IvrSinReintento(f"No quedan registros para cargar: {texto}.")
@@ -15853,10 +16080,18 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
             elif vuelta and prog.campana_id:
                 # Vueltas siguientes: la campaña del día debe seguir viva en EstaQ. Si la borraron o
                 # terminó, lo que se le suba no se marca: se crea otra para el resto del día.
-                from ivr_programaciones import campana_para_vuelta
+                from ivr_programaciones import campana_para_vuelta, se_puede_reanudar
                 fila_estaq = _ivr_campana_en_estaq(cliente, prog.campana_id, hoy)
                 if fila_estaq is not False:
                     accion, aviso_campana = campana_para_vuelta(fila_estaq)
+                    if (accion == "crear" and se_puede_reanudar(fila_estaq)
+                            and (str(prog.campana_id), hoy) not in _IVR_NO_REANUDA):
+                        # Terminó porque marcó toda su base: si EstaQ ofrece «Reanudar», los nuevos
+                        # van a la misma y se reanuda (jtortiz 15/12/2026: una sola campaña al día).
+                        reanudar_fila = _ivr_fila_para_reanudar(cliente, prog.campana_id, hoy)
+                        if reanudar_fila:
+                            accion, aviso_campana = "subir", None
+                            nombre = fila_estaq.get("nombre") or nombre
                     if accion == "crear":
                         aviso_campana = f"{aviso_campana} (#{prog.campana_id}): se creó otra para el resto del día"
                         log_activity(f"🔁 {etiqueta}: {aviso_campana}.", "WARNING")
@@ -15864,6 +16099,20 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                         db.session.commit()
                     elif fila_estaq:
                         nombre = fila_estaq.get("nombre") or nombre
+            elif prog.campana_id:
+                # Carga normal con el ID de un intento anterior: solo sirve si esa campaña es de hoy. Al
+                # reprogramar una «Una vez» ya completada quedaba el ID de la campaña vieja («Terminada por
+                # fecha») y EstaQ no sumaba a nadie (jtortiz 17/12/2026: #7 → 183186 y #23 → 182216).
+                if cliente is None:
+                    cliente = EstaqClient()
+                    cliente.login()
+                fila_estaq = _ivr_campana_en_estaq(cliente, prog.campana_id, hoy)
+                if fila_estaq is not False and (
+                        fila_estaq is None or "fecha" in str(fila_estaq.get("estado") or "").lower()):
+                    log_activity(f"🆕 {etiqueta}: la campaña #{prog.campana_id} de una carga anterior ya no está "
+                                 f"vigente hoy en EstaQ; se crea la de hoy.", "WARNING")
+                    prog.campana_id = None
+                    db.session.commit()
             # Señuelos cuando se monta la campaña: nueva, o una que un intento anterior creó y no
             # alcanzó a cargar. Sumar clientes a una campaña ya cargada no los repite.
             existente = bool(prog.campana_id)
@@ -15892,6 +16141,24 @@ def ejecutar_programacion_ivr(prog_id, reenvio=None):
                 prog.campana_id = cliente.crear_campana(campos, audios)
                 db.session.commit()
             cargue = cliente.subir_registros(prog.campana_id, filas, destinos)
+            if reanudar_fila:
+                reanudar_id = str(reanudar_fila.get("id"))
+                # Campaña existente de otro día: el listado con la fecha de hoy no la trae (None = vigentes).
+                ok_reanudar, estado_final = _ivr_reanudar_terminada(cliente, reanudar_fila, None if fija else hoy)
+                if not ok_reanudar:
+                    # Lo subido no se marca: vuelven a quedar pendientes y la próxima vuelta crea otra.
+                    _IVR_NO_REANUDA.add((reanudar_id, hoy))
+                    if fija:
+                        # Quedaron subidos en la campaña (por marcar): las vueltas siguientes no los repiten.
+                        raise _IvrSinReintento(
+                            f"la campaña #{reanudar_id} estaba «Terminada»: se le subieron los clientes pero EstaQ no "
+                            f"la reanudó ({estado_final}). Dale «Reanudar» en Campañas EstaQ para que los marque")
+                    raise RuntimeError(
+                        f"la campaña #{reanudar_id} estaba «Terminada» y EstaQ no la reanudó ({estado_final}); "
+                        f"los clientes quedan para la próxima vuelta, que crea otra campaña")
+                aviso_campana = (f"la campaña #{reanudar_id} estaba «Terminada»: se le subieron los nuevos "
+                                 f"y se reanudó ({estado_final})")
+                log_activity(f"▶️ {etiqueta}: {aviso_campana}.")
             total_despues, aviso_suma = _ivr_aviso_suma(cliente, prog.campana_id, total_antes, len(filas))
             if aviso_suma:
                 cargue["mensaje"] = " · ".join(x for x in (cargue.get("mensaje"), aviso_suma) if x)
@@ -16532,6 +16799,8 @@ def ivr_programacion_editar(prog_id):
     antes = prog.estado
     # Fallida, cancelada o completada con una carga por delante: vuelve a quedar pendiente.
     if prog.estado not in ("pendiente", "pausado") and fecha > ahora:
+        if antes in ("completado", "cancelado") and not fija:
+            prog.campana_id = None   # carga nueva: crea su campaña, no sube a la de la vez anterior
         prog.estado, prog.intentos, prog.ultimo_error = "pendiente", 0, None
     db.session.commit()
     agendar_programacion_ivr(prog)  # quita el job anterior; lo vuelve a crear si sigue pendiente
@@ -18368,21 +18637,40 @@ def _ivr_fin_refrescar():
         _IVR_FIN_HILO.release()
 
 
+def vuelta_de_campana(c):
+    """(vuelta en curso, total de vueltas) de una campaña del listado web de EstaQ, o None si no lo trae.
+    El listado web da «reintentos» = [vueltas HECHAS, total] (la API da las que QUEDAN: no sirve aquí);
+    comprobado el 16/12/2026: PISCINA LOC HIS 02 web 1/4, API 3/4, progreso de nuevo en 294/1.634."""
+    r = c.get("reintentos")
+    if not r or len(r) != 2 or r[0] is None or not r[1]:
+        return None
+    return min(r[0] + 1, r[1]), r[1]
+
+
 def campanas_por_terminar(respuesta, ahora):
-    """Campañas en ejecución con pronóstico de terminar hoy, de la más cercana a la más lejana:
-    [{id, nombre, operacion, creador, hora, minutos (desde ahora; negativo = ya debió terminar),
-    faltan, lineas}]. respuesta: la de /api/ivr/estaq/campanas."""
+    """Campañas en ejecución en su ÚLTIMA vuelta con pronóstico de terminar hoy, de la más cercana a la
+    más lejana: [{id, clave, nombre, operacion, creador, hora, minutos (desde ahora; negativo = ya debió
+    terminar), faltan, lineas, vuelta, vueltas}]. respuesta: la de /api/ivr/estaq/campanas.
+    El pronóstico («Termina ~HH:MM») es el de la pasada en curso: en las vueltas anteriores la campaña
+    vuelve a empezar, así que no se avisa (jtortiz 16/12/2026: «que me avise en la última vuelta, ya
+    sean 1, 2 o 4; ahorita me avisa por cada vuelta y así es más complejo ver cuál de verdad va a
+    terminar»). Sin el dato de vueltas se avisa igual (mejor de más que perder el fin)."""
     salida = []
     for c in (respuesta or {}).get("campanas") or []:
         f = c.get("fin_estimado") or {}
         hora = str(f.get("hora") or "")
         if f.get("estado") != "hoy" or c.get("estado") != "En ejecución" or not re.fullmatch(r"\d{2}:\d{2}", hora):
             continue
+        v = vuelta_de_campana(c)
+        if v and v[0] < v[1]:
+            continue
         h, m = int(hora[:2]), int(hora[3:])
-        salida.append({"id": str(c.get("id")), "nombre": c.get("nombre") or "", "operacion": c.get("operacion") or "",
+        salida.append({"id": str(c.get("id")), "clave": f"{c.get('id')}-v{v[0] if v else 0}",
+                       "nombre": c.get("nombre") or "", "operacion": c.get("operacion") or "",
                        "creador": c.get("creador") or "", "hora": hora,
                        "minutos": h * 60 + m - (ahora.hour * 60 + ahora.minute),
-                       "faltan": f.get("faltan"), "lineas": c.get("lineas") or 0})
+                       "faltan": f.get("faltan"), "lineas": c.get("lineas") or 0,
+                       "vuelta": v[0] if v else None, "vueltas": v[1] if v else None})
     return sorted(salida, key=lambda x: (x["minutos"], x["nombre"]))
 
 
@@ -18695,11 +18983,37 @@ def ivr_seguimiento_ivr():
         bq_client, _seguimiento_alcance(), d, h, hoy, refrescar=r))
 
 
+@app.route("/api/ivr/seguimiento/predictivo")
+def ivr_seguimiento_predictivo():
+    """Predictivo: Contesto Agente, Contestada sin Procesar e Ingreso Cola por cuarto de hora (jtortiz 17/12/2026)."""
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("el Predictivo", lambda d, h, hoy, r: _sp.obtener_predictivo(
+        bq_client, _seguimiento_alcance(), d, h, hoy, refrescar=r))
+
+
 @app.route("/api/ivr/seguimiento/agentes")
 def ivr_seguimiento_agentes():
     import seguimiento_procesos as _sp
     return _seguimiento_responder("los agentes", lambda d, h, hoy, r: _sp.obtener_agentes(
         bq_client, _seguimiento_alcance(), d, h, hoy, refrescar=r))
+
+
+@app.route("/api/ivr/seguimiento/operadores")
+def ivr_seguimiento_operadores():
+    """Operador (Operado_Por__c de la mayoría de sus clientes) de cada campaña del periodo: el filtro Operación
+    se despliega por operador (jtortiz 18/12/2026: «Jurídico → QNT_JUD, QNT_PERSONA_JURIDICA»)."""
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("los operadores de las campañas", lambda d, h, hoy, r: _sp.obtener_operadores(
+        bq_client, d, h, hoy, refrescar=r))
+
+
+# ¿El SMS está funcionando? (jtortiz 15/12/2026): mejor hora, ranking de campañas y cansancio (~1 GB,
+# caché). «Qué consiguió cada campaña» se quitó (jtortiz 16/12/2026).
+@app.route("/api/ivr/seguimiento/sms_analisis")
+def ivr_seguimiento_sms_analisis():
+    import seguimiento_procesos as _sp
+    return _seguimiento_responder("el análisis de SMS", lambda d, h, hoy, r: _sp.obtener_sms_analisis(
+        bq_client, d, h, hoy, refrescar=r))
 
 
 @app.route("/api/ivr/seguimiento/agentes/excel")

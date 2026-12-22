@@ -1298,3 +1298,46 @@ class AjusteFlujos(db.Model):
     datos = db.Column(db.Text, nullable=False, default='{}')
     actualizado = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
     usuario = db.Column(db.String(100), nullable=True)
+
+
+class CargueParrilla(db.Model):
+    """
+    Un cargue de una línea de la parrilla de mensajería (parrilla_web.py, jcdelgadillo 18/12/2026):
+    la línea vive en BigQuery (Mensajeria.Omnic_Parrilla); aquí queda cada vez que alguien la
+    cargó por la API de COCOM (Infobip) o Raptor: a cuántos, cuántos salieron, quitados por
+    motivo, quién y cuándo. Nunca teléfonos. estado: en_cola | enviando | terminado | parcial |
+    fallido | detenido. bitacora: '' | 'ok' | 'error: …'. Tabla nueva: la crea db.create_all.
+    """
+    __tablename__ = 'cargue_parrilla'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    fecha = db.Column(db.String(10), nullable=False, index=True)       # AAAA-MM-DD (Colombia)
+    linea_id = db.Column(db.String(160), nullable=False, index=True)
+    campana = db.Column(db.String(250), nullable=False)
+    proveedor = db.Column(db.String(10), nullable=False, default='COCOM')
+    estado = db.Column(db.String(12), nullable=False, default='en_cola')
+    a_enviar = db.Column(db.Integer, default=0)
+    enviados = db.Column(db.Integer, default=0)
+    fallidos = db.Column(db.Integer, default=0)
+    quitados = db.Column(db.Text, nullable=True)                       # JSON {motivo: n}
+    trabajo_id = db.Column(db.String(20), nullable=True)               # Raptor
+    error = db.Column(db.String(900), nullable=True)
+    bitacora = db.Column(db.String(300), nullable=True, default='')
+    usuario = db.Column(db.String(100), nullable=True)
+    inicio = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)
+    fin = db.Column(db.DateTime, nullable=True)
+
+
+class AjusteMensajeria(db.Model):
+    """
+    Ajustes de la parrilla de mensajería por clave: 'bitacora:AAAA-MM' = ID del Google Sheet de
+    la bitácora del mes; 'parrilla_sheet:AAAA-MM' y 'parrilla_hoja:AAAA-MM' = el Sheet y la hoja
+    de la parrilla donde se copian los apoyos mientras se prueba. Tabla nueva: la crea db.create_all.
+    """
+    __tablename__ = 'ajuste_mensajeria'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(150), nullable=False, unique=True)
+    valor = db.Column(db.Text, nullable=False, default='')
+    usuario = db.Column(db.String(100), nullable=True)
+    actualizado = db.Column(db.DateTime, default=_ahora_colombia, nullable=False)

@@ -84,6 +84,27 @@
   .pt-ordenes .fallo i, .pt-ordenes .rechazada i, .pt-ordenes .vencida i { color: var(--danger-fg); }
   .pt-remoto-aviso { background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--info-border);
                      border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: .85rem; }
+  /* Validador de la consulta generadora (jtortiz 16/12/2026) */
+  .pt-val { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 10px 12px;
+            font-size: .85rem; display: flex; flex-direction: column; gap: 8px; }
+  .pt-val.vieja { opacity: .55; }
+  .pt-val-tit { font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pt-val-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .pt-val-items li { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; }
+  .pt-val-items i { width: 16px; text-align: center; margin-top: 3px; flex: none; }
+  .pt-val-items .ok i { color: var(--success-fg); }
+  .pt-val-items .aviso i { color: var(--warning-fg); }
+  .pt-val-items .error i { color: var(--danger-fg); }
+  .pt-val-items .info i { color: var(--text-secondary); }
+  .pt-val-items .info { color: var(--text-secondary); }
+  .pt-val pre { margin: 0; font-size: 12px; background: var(--n-100); border-radius: 6px; padding: 6px 8px;
+                overflow-x: auto; white-space: pre; color: var(--danger-fg); }
+  .pt-val details summary { cursor: pointer; color: var(--text-secondary); font-size: .8rem; }
+  .pt-val-sep { border-top: 1px dashed var(--border); }
+  .pt-val-tabla { overflow-x: auto; }
+  .pt-val-tabla table { width: 100%; font-size: .78rem; border-collapse: collapse; }
+  .pt-val-tabla th, .pt-val-tabla td { padding: 3px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  .pt-val-tabla th { color: var(--text-secondary); font-weight: 600; }
 </style>
 {% endblock %}
 
@@ -117,7 +138,7 @@
       <i class="fas fa-arrow-right"></i>
       <div class="paso"><b>Clientes nuevos</b>los que aún no están en la campaña destino</div>
       <i class="fas fa-arrow-right"></i>
-      <div class="paso"><b>Campaña destino</b>una sola; se agregan con la API</div>
+      <div class="paso"><b>Campaña destino</b>la de su operación, o una sola; se agregan con la API</div>
     </div>
   </div>
 </div>
@@ -150,9 +171,9 @@
       <div class="pt-form-grid">
         <div class="form-group"><label for="ptNombre">Nombre</label>
           <input class="form-control" id="ptNombre" maxlength="120" placeholder="MANT-CONT-PRED-2 puente"></div>
-        <div class="form-group"><label for="ptDestino">Campaña destino<span class="solo-ivr"> general</span> (ID EstaQ)</label>
+        <div class="form-group"><label for="ptDestino">Campaña destino general (ID EstaQ)</label>
           <input class="form-control" id="ptDestino" inputmode="numeric" placeholder="181240">
-          <small class="text-muted solo-ivr">Con destino por operación: los que no tengan campaña de su operación (si la dejas vacía, esos no se envían).</small></div>
+          <small class="text-muted">Con destino por operación: los que no tengan campaña de su operación (si la dejas vacía, esos no se envían).</small></div>
         <div class="form-group solo-ivr"><label for="ptOrigenIds">Campañas de origen (IDs)</label>
           <input class="form-control" id="ptOrigenIds" placeholder="181234, 181235"></div>
         <div class="form-group solo-ivr"><label for="ptOrigenNombre">…o campañas de hoy cuyo nombre contiene</label>
@@ -174,12 +195,21 @@
         </div>
         <textarea class="form-control mt-2" id="ptConsulta" spellcheck="false" placeholder="SELECT Contacto__c, Telefono_1 … FROM …"></textarea>
         <small class="text-muted">Debe traer <code>Contacto__c</code> y una columna de teléfono (Telefono_1, tel1, celular…); el nombre es opcional (<code>Nombre</code>). Pasa por los mismos filtros de Enviar: tutelas, lista negra, teléfonos inválidos y duplicados. Solo se agrega a quien no esté ya en la campaña destino (lo que muestra «Ver Teléfonos» en EstaQ, lo que Omnic le cargó y lo que el puente ya envió hoy). Cada vuelta corre la consulta en BigQuery y se cobra: al guardar te digo cuántos GB lee.</small>
+        <div class="pt-acciones mt-2">
+          <button type="button" class="btn btn-sm btn-outline-primary" id="ptRevisar"
+                  title="Dry run en BigQuery: no lee datos ni se cobra">
+            <i class="fas fa-check-double mr-1"></i> Revisar consulta <small>(gratis)</small></button>
+          <button type="button" class="btn btn-sm btn-outline-warning" id="ptProbar" hidden
+                  title="Corre la consulta una vez y cuenta a quién agregaría ahora, sin enviar nada">
+            <i class="fas fa-vial mr-1"></i> <span>Probar con datos</span></button>
+        </div>
+        <div class="pt-val mt-2" id="ptValidacion" aria-live="polite" hidden></div>
       </div>
-      <div class="form-group mt-3 solo-ivr"><label>Destino según la operación del cliente <small class="text-muted">(opcional)</small></label>
+      <div class="form-group mt-3"><label>Destino según la operación del cliente <small class="text-muted">(opcional)</small></label>
         <datalist id="ptClaves">{% for c in claves_ruta %}<option value="{{ c }}">{% endfor %}</datalist>
         <div class="pt-rutas" id="ptRutas"></div>
         <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="ptRutaMas"><i class="fas fa-plus mr-1"></i> Agregar operación</button>
-        <small class="text-muted d-block mt-1">Escribe un operador como sale en Operado_Por__c (AVALOGIC, QNT_RBK_2, MANTENIMIENTO-ESP-QNT…) o una operación ({{ operaciones | join(', ') }}). Gana el operador; si no está, su operación; si tampoco, la campaña destino general.</small>
+        <small class="text-muted d-block mt-1">Escribe un operador como sale en Operado_Por__c (AVALOGIC, QNT_RBK_2, MANTENIMIENTO-ESP-QNT…) o una operación ({{ operaciones | join(', ') }}). Gana el operador; si no está, su operación; si tampoco, la campaña destino general.<span class="solo-consulta" hidden> Con consulta generadora, el operador sale de su columna <code>Operado_Por__c</code> si la trae; si no, del intradía. Un cliente que ya esté en cualquiera de estas campañas no se vuelve a agregar.</span></small>
       </div>
       <div class="form-group mt-3 solo-ivr"><label>Cuenta como positivo</label>
         <div class="pt-res" id="ptResultados">
@@ -384,6 +414,7 @@
     $('ptOrigenIds').value = p ? p.origen_ids : '';
     $('ptOrigenNombre').value = p ? p.origen_nombre : '';
     $('ptConsulta').value = p ? p.consulta_sql : '';
+    limpiarValidacion();
     ponerFuente(p ? p.fuente : 'ivr', p ? p.cada_minutos : null);
     $('ptMax').value = p ? p.max_por_vuelta : 500;
     $('ptIni').value = p ? p.hora_inicio : '';
@@ -423,9 +454,121 @@
     const d = await api(`/api/ivr/puente/consulta-de/${encodeURIComponent(destino.match(/\d{3,}/)[0])}`);
     if (!d.ok) return showToast(d.message || 'No se encontró la consulta.', 'warning');
     $('ptConsulta').value = d.consulta_sql;
+    marcarVieja();
     if (!$('ptNombre').value.trim() && d.campana_nombre) $('ptNombre').value = `${d.campana_nombre} (puente)`;
     showToast(d.message, 'success');
   };
+
+  // ── Validador de la consulta generadora (jtortiz 16/12/2026) ──
+  // «Revisar» = dry run (gratis): errores en palabras, columnas, avisos y GB.
+  // «Probar con datos» = la corre una vez y cuenta a quién agregaría ahora, sin enviar.
+  const ICONO = { ok: 'fa-circle-check', aviso: 'fa-triangle-exclamation', error: 'fa-circle-xmark', info: 'fa-circle-info' };
+  const rutasForm = () => [...$('ptRutas').querySelectorAll('.fila')]
+    .map(f => ({ clave: f.querySelector('[data-clave]').value.trim(), campana: f.querySelector('[data-campana]').value.trim() }))
+    .filter(r => r.clave || r.campana);
+  const listaItems = items => `<ul class="pt-val-items">${(items || []).map(i =>
+    `<li class="${esc(i.nivel)}"><i class="fas ${ICONO[i.nivel] || ICONO.info}" aria-hidden="true"></i><span>${esc(i.texto)}</span></li>`).join('')}</ul>`;
+  let revisada = null;   // la consulta tal como se revisó: si cambia, el resultado queda viejo
+
+  function marcarVieja() {
+    if (revisada === null) return;
+    const vieja = $('ptConsulta').value.trim() !== revisada;
+    $('ptValidacion').classList.toggle('vieja', vieja);
+    if (vieja) $('ptProbar').hidden = true;
+  }
+  function limpiarValidacion() {
+    revisada = null;
+    $('ptValidacion').hidden = true;
+    $('ptValidacion').innerHTML = '';
+    $('ptProbar').hidden = true;
+  }
+  $('ptConsulta').addEventListener('input', marcarVieja);
+
+  function pintarPrueba(pr) {
+    const tit = `<div class="pt-val-sep"></div><div class="pt-val-tit"><i class="fas fa-vial"></i> Si el puente corriera ahora
+      <small class="text-muted font-weight-normal">(no se envió nada${pr.segundos != null ? ` · ${pr.segundos} s` : ''})</small></div>`;
+    if (pr.nuevos === undefined && pr.error) return tit + listaItems([{ nivel: 'error', texto: pr.error }]);
+    const f = pr.filtros || {};
+    const motivos = Object.entries(f.cartera_motivos || {}).map(([m, n]) => `${m} ${num(n)}`).join(', ');
+    const quitados = [f.cartera ? `${num(f.cartera)} por filtro de cartera${motivos ? ` (${esc(motivos)})` : ''}` : '',
+      f.lista_negra ? `${num(f.lista_negra)} en tutelas o lista negra` : '',
+      f.invalidos ? `${num(f.invalidos)} con teléfono inválido` : '',
+      f.duplicados ? `${num(f.duplicados)} teléfonos repetidos` : ''].filter(Boolean);
+    let html = tit + `<div class="pt-kpis">
+        <div><div class="n">${num(pr.filas)}</div><div class="l">filas de la consulta</div></div>
+        <div><div class="n">${num(pr.marcables)}</div><div class="l">marcables</div></div>
+        ${pr.en_campana !== undefined ? `<div class="cero"><div class="n">${num(pr.en_campana)}</div><div class="l">ya en la campaña</div></div>` : ''}
+        ${pr.con_enviados_hoy ? `<div class="cero"><div class="n">${num(pr.ya_hoy)}</div><div class="l">ya enviados hoy</div></div>` : ''}
+        <div class="${pr.nuevos ? 'falta' : 'cero'}"><div class="n">${num(pr.nuevos)}</div><div class="l">agregaría</div></div>
+        ${pr.sin_campana ? `<div class="nose"><div class="n">${num(pr.sin_campana)}</div><div class="l">sin campaña</div></div>` : ''}
+      </div>`;
+    if (quitados.length) html += `<div class="text-muted">Filtros de Enviar: ${quitados.join(' · ')}.</div>`;
+    if (pr.nuevos && pr.primera_vuelta < pr.nuevos) {
+      html += `<div>En la primera vuelta salen <b>${num(pr.primera_vuelta)}</b> (máximo por vuelta ${num(pr.max_por_vuelta)}); el resto en las siguientes.</div>`;
+    }
+    if ((pr.por_destino || []).length) {
+      html += `<div class="pt-destinos">${pr.por_destino.map(x =>
+        `<span class="d">${x.razon ? `${esc(x.razon)} → ` : ''}${esc(x.campana)} · <b>${num(x.n)}</b></span>`).join('')}</div>`;
+    }
+    const avisos = [];
+    if (pr.sin_campana) {
+      const por = Object.entries(pr.sin_campana_por || {}).map(([op, n]) => `${op} ${num(n)}`).join(', ');
+      avisos.push({ nivel: 'aviso', texto: `${num(pr.sin_campana)} no tienen campaña para su operación (${por}): no se enviarían. Agrégales una fila o pon una campaña destino general.` });
+    }
+    if (pr.leyo_destino === false) avisos.push({ nivel: 'aviso', texto: 'No se leyó la campaña destino en EstaQ (copia de prueba o sin la API): «ya en la campaña» no está descontado.' });
+    if (pr.error) avisos.push({ nivel: 'error', texto: pr.error });
+    if (pr.nota) avisos.push({ nivel: 'info', texto: pr.nota });
+    html += listaItems([...(pr.items || []), ...avisos]);
+    if ((pr.muestra || []).length) {
+      const conOp = pr.muestra.some(m => m.operador);
+      html += `<details><summary>Ver los primeros ${pr.muestra.length} que agregaría</summary><div class="pt-val-tabla"><table>
+        <thead><tr><th>Contacto__c</th><th>Teléfono</th><th>Nombre</th>${conOp ? '<th>Operador</th>' : ''}<th>Campaña</th></tr></thead>
+        <tbody>${pr.muestra.map(m => `<tr><td>${esc(m.contacto)}</td><td>${esc(m.telefono)}</td><td>${esc(m.nombre)}</td>
+          ${conOp ? `<td>${esc(m.operador)}</td>` : ''}<td>${esc(m.campana)}${m.razon ? ` <small class="text-muted">(${esc(m.razon)})</small>` : ''}</td></tr>`).join('')}</tbody>
+      </table></div></details>`;
+    }
+    return html;
+  }
+
+  function pintarValidacion(d) {
+    const caja = $('ptValidacion');
+    caja.hidden = false;
+    caja.classList.remove('vieja');
+    if (d.error) {
+      caja.innerHTML = `<div class="pt-val-tit"><i class="fas fa-circle-xmark" style="color:var(--danger-fg)"></i> BigQuery no acepta la consulta</div>
+        ${listaItems([{ nivel: 'error', texto: d.error.texto }])}
+        ${d.error.fragmento ? `<pre>${esc(d.error.fragmento)}</pre>` : ''}
+        ${d.error.original && d.error.original !== d.error.texto ? `<details><summary>Mensaje original de BigQuery</summary>${esc(d.error.original)}</details>` : ''}`;
+      return;
+    }
+    const avisos = (d.items || []).filter(i => i.nivel === 'aviso').length;
+    const tit = d.valida
+      ? `<i class="fas fa-circle-check" style="color:var(--success-fg)"></i> La consulta sirve para el puente${avisos ? ` <small class="text-muted font-weight-normal">(${avisos} aviso${avisos > 1 ? 's' : ''})</small>` : ''}`
+      : '<i class="fas fa-circle-xmark" style="color:var(--danger-fg)"></i> Falta corregir algo para que el puente la pueda usar';
+    caja.innerHTML = `<div class="pt-val-tit">${tit}</div>${listaItems(d.items)}${d.prueba ? pintarPrueba(d.prueba) : ''}`;
+  }
+
+  async function validar(probar) {
+    const sql = $('ptConsulta').value.trim();
+    if (!sql) return showToast('Escribe la consulta o tráela de la campaña destino.', 'warning');
+    const boton = probar ? $('ptProbar') : $('ptRevisar');
+    const antes = boton.innerHTML;
+    $('ptRevisar').disabled = $('ptProbar').disabled = true;
+    boton.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i> ${probar ? 'Corriendo la consulta…' : 'Revisando…'}`;
+    const d = await api('/api/ivr/puente/validar-consulta', {
+      consulta_sql: sql, campana_destino: $('ptDestino').value, rutas: rutasForm(),
+      cada_minutos: Number($('ptCada').value), max_por_vuelta: Number($('ptMax').value),
+      id: $('ptId').value || null, copia: $('ptCopia').value || '', probar });
+    $('ptRevisar').disabled = $('ptProbar').disabled = false;
+    boton.innerHTML = antes;
+    if (!d.ok) return showToast(d.message || 'No se pudo revisar la consulta.', 'danger');
+    revisada = sql;
+    pintarValidacion(d);
+    $('ptProbar').hidden = !d.valida;
+    if (d.valida) $('ptProbar').querySelector('span').textContent = `Probar con datos (lee ${Number(d.gb).toFixed(2)} GB)`;
+  }
+  $('ptRevisar').onclick = () => validar(false);
+  $('ptProbar').onclick = () => validar(true);
 
   $('ptForm').onsubmit = async ev => {
     ev.preventDefault();
@@ -436,9 +579,7 @@
       cada_minutos: Number($('ptCada').value), max_por_vuelta: Number($('ptMax').value),
       hora_inicio: $('ptIni').value, hora_fin: $('ptFin').value,
       resultados: [...$('ptResultados').querySelectorAll('input:checked')].map(c => c.value),
-      rutas: [...$('ptRutas').querySelectorAll('.fila')]
-        .map(f => ({ clave: f.querySelector('[data-clave]').value.trim(), campana: f.querySelector('[data-campana]').value.trim() }))
-        .filter(r => r.clave || r.campana),
+      rutas: rutasForm(),
     };
     const boton = ev.submitter || $('ptForm').querySelector('button[type="submit"]');
     boton.disabled = true;
